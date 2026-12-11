@@ -1239,6 +1239,8 @@ public sealed class KKCardShot : BaseUnityPlugin {
             // (Shader.SetGlobalFloat), named shot-torso.<label>.png; the value is read back before the shot and the
             // global put back after it (ERROR_LOG 264-96: is the reference's body outline drawn at all? _linewidthG is a
             // global, the body material has no property of that name, 264-93).
+            // OK_KK_MAT_AB_VIEW=<view> (default torso): which view the global and material arms re-shoot, e.g. head for the eye ring (264-218).
+            string matAbView = Environment.GetEnvironmentVariable("OK_KK_MAT_AB_VIEW"); if (string.IsNullOrEmpty(matAbView)) matAbView = "torso";
             string globalAb = Environment.GetEnvironmentVariable("OK_KK_GLOBAL_AB");
             if (!string.IsNullOrEmpty(globalAb)) {
                 foreach (string item in globalAb.Split(';')) {
@@ -1259,13 +1261,13 @@ public sealed class KKCardShot : BaseUnityPlugin {
                     string was = vec ? V4(wasV) : R(wasF);
                     string now = vec ? V4(Shader.GetGlobalVector(global)) : R(Shader.GetGlobalFloat(global));
                     foreach (var v in views) {
-                        if ((string)v[0] != "torso") continue;
+                        if ((string)v[0] != matAbView) continue;
                         Vector3 c = (Vector3)v[1]; float size = (float)v[2];
                         camera.orthographicSize = size;
                         camera.transform.position = c + new Vector3(0f, 0f, 3f); camera.transform.LookAt(c);
                         camera.Render();
                         RenderTexture.active = rt; capture.ReadPixels(new Rect(0, 0, W, H), 0, 0); capture.Apply();
-                        File.WriteAllBytes(output + ".shot-torso." + label + ".png", capture.EncodeToPNG());
+                        File.WriteAllBytes(output + ".shot-" + matAbView + "." + label + ".png", capture.EncodeToPNG());
                     }
                     if (vec) Shader.SetGlobalVector(global, wasV); else Shader.SetGlobalFloat(global, wasF);
                     string restored = vec ? V4(Shader.GetGlobalVector(global)) : R(Shader.GetGlobalFloat(global));
@@ -1306,13 +1308,13 @@ public sealed class KKCardShot : BaseUnityPlugin {
                     string was = vec ? wasC.ToString("R") : R(wasF);
                     string now = vec ? mat.GetColor(prop).ToString("R") : R(mat.GetFloat(prop));
                     foreach (var v in views) {
-                        if ((string)v[0] != "torso") continue;
+                        if ((string)v[0] != matAbView) continue;
                         Vector3 c = (Vector3)v[1]; float size = (float)v[2];
                         camera.orthographicSize = size;
                         camera.transform.position = c + new Vector3(0f, 0f, 3f); camera.transform.LookAt(c);
                         camera.Render();
                         RenderTexture.active = rt; capture.ReadPixels(new Rect(0, 0, W, H), 0, 0); capture.Apply();
-                        File.WriteAllBytes(output + ".shot-torso." + label + ".png", capture.EncodeToPNG());
+                        File.WriteAllBytes(output + ".shot-" + matAbView + "." + label + ".png", capture.EncodeToPNG());
                     }
                     if (vec) mat.SetColor(prop, wasC); else mat.SetFloat(prop, wasF);
                     string restored = vec ? mat.GetColor(prop).ToString("R") : R(mat.GetFloat(prop));

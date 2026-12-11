@@ -27182,3 +27182,19 @@ release → released 0 slot(s)                          ← 因为我本来就�
 ⇒ (b)：c04 kage 唯一偏蓝紫的颜色是 `_shadowcolor`（×255 ≈ (161,163,190)；参考环调色前 (198,195,215)、调色后 (196,178,220)，同色相）；`_Color` 暖白。⇒ **候选（未量）**：`toon_eyew_lod0` 的 kage 在 null 贴图（取样白）下画出「`_Color` 与 `_shadowcolor` 之间按光照混」的颜色，眼周那一圈落在偏 `_shadowcolor` 那一侧。要坐实：原作 `--mat-ab` 把 c04 kage 的 `_shadowcolor` 设成白／红，看环跟不跟。
 ⇒ **淡紫 vs 黑不在 kage**：c07 的 kage 与 c04 同 `_shadowcolor`、`_Color` 只差一点，而 c07 的眼线本体 `_MainTex` null＋`_Color` 黑 ⇒ 按「null 取样白」它会把整个眼线网格画成实心黑，较可能就是那个「黑环」（盖在 kage 之上或之外）。264-152 的「5 张有色、淡紫 vs 黑分不开」⇒ 分界候选改成「眼线本体 slot 0 的贴图是不是 null」（c04 RT、c07 null；c05 c09 c11 没读）。
 **(a) 的连结**（协调者，A 线候选）：我们把 kage 的 `_MainTex` 移除实作成透明，Unity 语义是白（264-216：我们的 kage 预设画 5 px）。修成白之后我们应画出环，颜色取决于我们那张 kage 材质有没有拿到 `_shadowcolor` 并按原作的方式混——那是下一个要读的（我们 kage 材质的 `_shadowcolor` 值与用法）。**梯子注记**：第一级「先比两张合成」有前提——那个东西要在贴图里；环是 kage 部件，不在脸贴图里。
+## 264-218（2026-12-11，F 树，f-yvonne）：c04 淡紫环的机制两侧都量了——**原作**：kage（`cf_O_eyeline` 材质 [1]）的 `_shadowcolor` 设红 ⇒ 环变红 (242,0,0)、设白 ⇒ 环变成 `_Color` 的暖白 (242,235,226) ⇒ **环色＝kage 的 `_Color` 乘上 `_shadowcolor`**，坐实；**我们**（`OK_HEAD_DETAIL_TAKEN_OFF=1` 让 kage 画出来）：设成原作那个淡紫 (0.630,0.640,0.747) **0 个像素变**，设红才变 ⇒ 灰阶扫描：0.9／0.6 不动、0.4 微暗、0.2 明显暗、0 全黑 ⇒ **我们的 kage 把 `_shadowcolor` 当成约 `saturate(2×值)` 来乘**，原作那个淡紫（每通道 >0.5）在我们这里被吃成 1 ⇒ 协调者第三支：「颜色会变，但混法不同」
+
+**原作**（`run_kk_card_shot.lua --tag StudioKageAB2_1211 --cards c04.png --ab-view head --mat-ab 'red:cf_O_eyeline:1:_shadowcolor=1,0,0,1;white:…=1,1,1,1;c0red:cf_O_eyeline:1:_Color=1,0,0,1'`，BepInEx 0 差，每臂读回、还原；原拍对 `KKShotCoord12` c04 head 只差 121 通道）。**新加的 `--ab-view`**（`KKCardShot.cs` 的 `OK_KK_MAT_AB_VIEW`，预设 torso）让 `--global-ab`／`--mat-ab` 的臂改拍别的视角——这一趟要 head；第一趟 `StudioKageAB1211` 用的是旧 DLL（没重建）所以臂还是拍 torso，作废，重建（`build_kk.lua`，18:20）后重跑。
+| 臂（只改 kage 一个属性） | 淡紫遮罩（原拍调色前 `B−R≥10`、`B≥G`、`sum>450`，4,951 px）中位 | 跟原拍有差的像素 |
+|---|---|---|
+| 原拍 | (198,195,215) | — |
+| `_shadowcolor` = 红 | **(242,0,0)** | 4,837（x688–911 y604–669） |
+| `_shadowcolor` = 白 | **(242,235,226)** | 4,735 |
+| `_Color` = 红 | (208,0,0) | 9,149（范围较大） |
+⇒ 环的颜色跟着 `_shadowcolor` 走，白的时候就是 `_Color` 本身（c04 kage `_Color` (0.951,0.921,0.887)×255＝(243,235,226)）⇒ **淡紫＝`_Color`×`_shadowcolor`（在环那一圈整个落在「影」那一侧）**；四个比值 R 198/242＝0.82、G 0.83、B 0.95，不是 sRGB 直接相乘（会是 ≈0.63），较像线性空间的乘（0.63^(1/2.2)≈0.81），B 对不上，混法细节没读。
+**我们**（读卡器 c04 head，①：`OK_NO_LUT=1;OK_HEAD_DETAIL_TAKEN_OFF=1`＋tm0；`ok.Mat show eyeline_kage`：8 个 `MID_M_ForgeEyeWhiteLod_Flat_*`，`_Color` (0.871,0.700,0.657)、`_shadowcolor` (1,1,1,1)、`__A` 1、`_MainTex` 8×8 `Texture2D_54`）：
+- `RingOurs1211`（slot 18:22–18:23）叠加 `rep;;sc=_shadowcolor 0.6298235 0.6403289 0.747 1;;sca=_shadowcolor__A 1;;red=_shadowcolor 1 0 0 1`：rep **0**、sc **0**、sca **0**、red **8,249 px**（x688–911 y616–687，环那一圈，(226,197,186)→(226,0,0)）。
+- `RingSweep1211`（slot 18:24–18:27）灰阶 `_shadowcolor` g g g 1，淡紫遮罩（原作座标，我们取 y−5）上的中位：原拍 (226,197,186)；**0.9 同、0.6 同**、0.4 (205,179,168)、0.2 (149,131,122)、0 (4,4,3)。
+⇒ 0.4 → 205/226≈0.91≈sRGB(0.8)、0.2 → 149/226≈0.66≈sRGB(0.4) ⇒ **我们乘的是约 `min(1, 2×_shadowcolor)`**（线性）；原作淡紫每通道 0.63–0.75，乘二后全过 1 ⇒ 被吃成白 ⇒ **就算我们的 kage 画出来、而且拿到原作的 `_shadowcolor`，也只会是一圈 `_Color` 的暖色环，不会是淡紫**。
+⇒ **成因有名字**：我们 kage 材质（`M_ForgeEyeWhiteLod_Flat`）对 `_shadowcolor` 的用法跟原作 `toon_eyew_lod0` 不同（看起来多乘了 2，或是 0.5 为中点的 remap）——交 A 线读两侧的式子。另：我们 kage 的 `_Color` (0.871,0.700,0.657) 跟原作 c04 的 (0.951,0.921,0.887) 也不一样（偏暖偏暗；没查是不是色彩空间换算）。(a)「我们 kage 预设不画」（A 线：移除 `_MainTex` 实作成透明）与这一条是两件事：修 (a) 只会得到暖环。
+**表补满**（`StudioKageAB1211`，c05 c09 c11 的眼线本体 slot 0）：c05 slot0 `_MainTex` RT、`_Color` 黑；c09 slot0 **null**、`_Color` 黑；c11 slot0 RT、`_Color` 黑；四张 kage 都 null、`_shadowcolor` 都是 (0.630,0.640,0.747)。连同 c04（RT、灰）、c07（null、黑）：**眼线本体 slot0 贴图 null 的是 c07 c09＝原作黑环那两张；RT 的 c04 c05 c11＝淡紫那三张** ⇒ 264-152 那个「淡紫 vs 黑」的分界＝**眼线本体 slot0 的 `_MainTex` 是不是 null**（5／5）。
