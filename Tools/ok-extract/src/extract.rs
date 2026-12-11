@@ -1177,6 +1177,7 @@ pub(crate) fn extract_session_from_info(
             mesh.mat.as_ref().and_then(|m| m.floats.get("_linetexon"))));
         let (p, tex) = emit_part(out_dir, &mut session_parts, "body", "body", mesh, body_blend, false)?;
         crate::material_editor::apply_me_shadow_color(parsed_card.as_ref(), outfit, "body", mesh, &mut session_parts);
+        crate::material_editor::report_skin_shade("body", mesh);
         profile_tick("body draw+emit", t_mark); t_mark = Instant::now();
         check_preempted()?; // a background warm gives way to the card the user opens
         if let Some(part) = session_parts.last_mut() {
@@ -1666,6 +1667,7 @@ pub(crate) fn extract_session_from_info(
         let (p, tex) =
             emit_part(out_dir, &mut session_parts, "head", "head", &mesh, face_blend, false)?;
         crate::material_editor::apply_me_shadow_color(parsed_card.as_ref(), outfit, "head", &mesh, &mut session_parts);
+        crate::material_editor::report_skin_shade("head", &mesh);
         seen_meshes.insert(mesh.name.to_ascii_lowercase());
         parts.push(ManifestPart {
             role: "head".into(),

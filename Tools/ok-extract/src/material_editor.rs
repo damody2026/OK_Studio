@@ -831,6 +831,58 @@ pub(crate) fn relief_stats(w: u32, h: u32, luma: &[u8], r: u32, cells: u32)
     (deepest, inner, c10, c20, c30, grid)
 }
 
+/// **The skin shading family as the material carries it**, for the two parts whose shading is KKUTS's own.
+///
+/// The forehead (ours 25 steps darker than the reference) and the body's midline residual are their own item:
+/// they are KKUTS parts, their varyings do hand over a world normal, and their ramp slot (`_RampGx`) has a
+/// declared `white` default that neither side binds -- so neither the `v3=0` defect nor the step ramp can
+/// explain them. What is left on the parameter side is this family, and it has two halves that are easy to
+/// confuse: the **colours** (`_1st_ShadeColor` 0.75 grey and `_2nd_ShadeColor` 0.6 grey by declaration) say how
+/// dark a shaded area is, while the **steps and feathers** (`_1st_ShadeColor_Step` 0.5, `_1st_ShadeColor_Feather`
+/// 0.04, `_2nd_ShadeColor_Step` 0.8, ...) say *where* the shading starts and how soft its edge is. A forehead
+/// that is uniformly darker is a colour; a forehead whose shaded region reaches further is a step.
+///
+/// `absent` means the material does not carry the property, so the shader's declared default applies -- and
+/// that is a different finding from carrying a value equal to the default, because only the second one can be
+/// blamed on the card. Printed for the body and the face, both unconditionally: two lines per open, and they
+/// are the two parts this item is about.
+///
+/// **Read a number here only after checking that its family routes it.** Every recipe has two tables on the
+/// UE side: `G<family>Uniforms` maps a name to a constant-buffer offset, and `G<family>Properties` only
+/// declares a type and a default. A key in the second table and not the first reaches no register, so the
+/// compiled program cannot read it and its value cannot show on screen. `_ShadowColor` and `_ShadowExtend` are
+/// exactly that for `ForgeSkin`, `KKUTS`, `KKUTSAlpha` and `KKUTSItem` -- the skin families, which is to say
+/// the two parts this diagnostic prints (`KKUTSHair` does route `_ShadowColor`, at offset 1008). So the warm
+/// `(1, 0.8963, 0.836)` the card's material carries here is inert, in the original too, and a side-by-side of
+/// it costs a whole round and explains nothing. 2026-12-11: I asked the B line for exactly that comparison
+/// before checking the routing, and the answer was that the difference is decorative.
+pub(crate) fn report_skin_shade(role: &str, mesh: &crate::unity::ExtractedMesh) {
+    let Some(mat) = mesh.mat.as_ref() else {
+        crate::profile::line(format!(
+            "ok-extract: SKINSHADE role={role} part={} material=none (no reading about the shade family)",
+            mesh.name));
+        return;
+    };
+    let mut out = String::new();
+    for key in ["_ShadowColor", "_1st_ShadeColor", "_2nd_ShadeColor"] {
+        match mat.color(key) {
+            Some(c) => out.push_str(&format!(" {key}=({:.4},{:.4},{:.4})", c[0], c[1], c[2])),
+            None => out.push_str(&format!(" {key}=absent")),
+        }
+    }
+    for key in ["_1st_ShadeColor_Step", "_1st_ShadeColor_Feather", "_2nd_ShadeColor_Step",
+                "_2nd_ShadeColor_Feather", "_ShadeColor_Step", "_BaseShade_Feather",
+                "_Tweak_SystemShadowsLevel", "_ShadowExtend"] {
+        match mat.float(key) {
+            Some(v) => out.push_str(&format!(" {key}={v:.4}")),
+            None => out.push_str(&format!(" {key}=absent")),
+        }
+    }
+    crate::profile::line(format!(
+        "ok-extract: SKINSHADE role={role} part={} material={} shader={}{out}",
+        mesh.name, mat.name, mat.shader));
+}
+
 /// **The card's MaterialEditor shade colour, applied to the part that was just emitted.**
 ///
 /// `push.rs:659` has done this for clothes and accessories all along; the character's own meshes are emitted at
@@ -857,12 +909,24 @@ pub(crate) fn apply_me_shadow_color(
         // entry for `cf_m_eyeline_kage` that the kage's own emit did not pick up, and without this line the
         // only way to tell those apart is to guess.
         if std::env::var_os("OK_ME_COLOR_RAW").is_some() {
+            let key = mesh.mat.as_ref().map(|m| crate::card::me_mat_key(&m.name));
+            // **The count alone cannot say why we missed.** `entries_for_key=1` with no shade colour applied
+            // has two readings with different fixes: the card's one entry is some other property (so this cut
+            // was never going to touch the part), or it *is* `shadowcolor` filed under an object type,
+            // coordinate or slot we did not ask for (a pairing defect of this cut). Those look identical in a
+            // count and are told apart by the full tuple, so print every entry that shares the material key
+            // with its own ot/coord/slot/property next to the ones we asked for.
+            let mut found = String::new();
+            for k in card.me_color.keys().filter(|k| Some(&k.3) == key.as_ref()) {
+                found.push_str(&format!(" [ot={} coord={} slot={} property={}]", k.0, k.1, k.2, k.4));
+            }
             crate::profile::line(format!(
-                "ok-extract: ME-SHADOW-MISS role={role} part={} ot={:?} slot={:?} key={:?} entries_for_key={}",
-                mesh.name, me_object_type(role), me_slot(role, None),
-                mesh.mat.as_ref().map(|m| crate::card::me_mat_key(&m.name)),
-                card.me_color.keys().filter(|k| Some(&k.3) == mesh.mat.as_ref()
-                    .map(|m| crate::card::me_mat_key(&m.name)).as_ref()).count()));
+                "ok-extract: ME-SHADOW-MISS role={role} part={} asked ot={:?} coord={:?} slot={:?} key={key:?} \
+                 property=shadowcolor; card has{}",
+                mesh.name, me_object_type(role),
+                if me_object_type(role) == Some(4) { Some(0) } else { Some(outfit) },
+                me_slot(role, None),
+                if found.is_empty() { " nothing for this material".to_string() } else { found }));
         }
         return;
     };
