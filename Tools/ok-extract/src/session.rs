@@ -9554,6 +9554,17 @@ rest_lo_mm={:.4} rest_hi_mm={:.4}",
             .filter(|p| p.name == "cf_O_eyeline" || p.name == "cf_O_eyeline_low")
             .map(|p| (p.name.clone(), p.positions.clone()))
             .collect();
+        // **窄带的中心**：虹膜（`cf_Ohitomi_L`）的质心 x。
+        // **一团点的平均不是一条线**（§AR57）⇒ 要在单眼的一个窄带里取最高／最低。
+        if let Some(iris) = s.parts.iter().find(|p| p.name == "cf_Ohitomi_L") {
+            let n = iris.positions.len().max(1) as f64;
+            let cx: f64 = iris.positions.iter().map(|q| q[0] as f64).sum::<f64>() / n;
+            let cy: f64 = iris.positions.iter().map(|q| q[1] as f64).sum::<f64>() / n;
+            eprintln!("EYEIRIS cf_Ohitomi_L verts={} cx_mm={:.4} cy_mm={:.4}",
+                iris.positions.len(), cx * 1000.0, cy * 1000.0);
+        } else {
+            eprintln!("EYEIRIS 没有 cf_Ohitomi_L —— 窄带没有中心可用");
+        }
         (face.positions.clone(), face.rest_positions.clone(), eyeline)
     }
 
@@ -9606,6 +9617,26 @@ rest_lo_mm={:.4} rest_hi_mm={:.4}",
         assert!(!moved.is_empty(),
             "EYELID: 权重 0 与 0.92 之间脸网格一个顶点都没动 ⇒ 这把尺不具分辨力，停");
         eprintln!("EYELID verts total={} moved={}", p_open.len(), moved.len());
+        // **把那一组的 index 清单导出来**（协调者③-1，2026-12-11）：
+        // B 线要拿它在原作 BakeMesh 的档里配对同样那两个睑缘顶点。
+        // **而行序（index 空间）一致不是定义上成立的** ⇒ 那个配对本身就是在验它
+        // ⇒ 通不过就停在「index 空间不同」，不要去配对顶点算 mm。
+        if let Ok(path) = std::env::var("OK_EYELID_DUMP") {
+            let mut out = String::from("index\tdx_mm\tdy_mm\tdz_mm\tcluster\t\
+y_at_0.92_mm\ty_at_0_mm\n");
+            for (i, dv) in &moved {
+                let d = [p_open[*i][0] - p_zero[*i][0], p_open[*i][1] - p_zero[*i][1],
+                         p_open[*i][2] - p_zero[*i][2]];
+                out += &format!("{}\t{:.4}\t{:.4}\t{:.4}\t{}\t{:.4}\t{:.4}\n",
+                    i, d[0] * 1000.0, d[1] * 1000.0, d[2] * 1000.0,
+                    if *dv > 0.0 { "upper" } else { "lower" },
+                    p_open[*i][1] * 1000.0, p_zero[*i][1] * 1000.0);
+            }
+            match std::fs::write(&path, out) {
+                Ok(()) => eprintln!("EYELID dumped {} rows to {path}", moved.len()),
+                Err(e) => eprintln!("EYELID dump 失败 {path}: {e}"),
+            }
+        }
         crate::ffi::ffi_log(1, &format!("EYELID moved={}", moved.len()));
 
         for (label, pos) in [("delivered@0.92", &p_open), ("delivered@0", &p_zero),
@@ -9648,6 +9679,38 @@ rest_lo_mm={:.4} rest_hi_mm={:.4}",
         eprintln!("EYEWIN window x=[{:.1},{:.1}] y=[{:.1},{:.1}] z=[{:.1},{:.1}] (mm)",
             lo[0] * 1000.0, hi[0] * 1000.0, lo[1] * 1000.0, hi[1] * 1000.0,
             lo[2] * 1000.0, hi[2] * 1000.0);
+        // **窄带：一条真正的睑缘线**（§AR57 的下一刀）。
+        // 中心用虹膜质心的 x（上面 EYEIRIS 那一行印了它），半宽 5 mm；
+        // 在带内取「被 morph 动到的顶点」的**最高与最低**，而不是一团点的平均。
+        {
+            let iris_cx = std::env::var("OK_EYELID_IRIS_CX_MM").ok()
+                .and_then(|v| v.parse::<f32>().ok());
+            if let Some(cx) = iris_cx {
+                let half = 5.0f32;
+                for (label, pos) in [("delivered@0.92", &p_open), ("delivered@0", &p_zero)] {
+                    let mut top = f32::MIN;
+                    let mut bot = f32::MAX;
+                    let mut n = 0usize;
+                    for (i, _) in &moved {
+                        if *i >= pos.len() { continue }
+                        let x = pos[*i][0] * 1000.0;
+                        if (x - cx).abs() > half { continue }
+                        let y = pos[*i][1] * 1000.0;
+                        if y > top { top = y }
+                        if y < bot { bot = y }
+                        n += 1;
+                    }
+                    if n == 0 {
+                        eprintln!("EYEBAND {label} 带内 0 个顶点 —— 不具分辨力");
+                    } else {
+                        eprintln!("EYEBAND {label} n={n} top_mm={top:.4} bottom_mm={bot:.4} \
+gap_mm={:.4}", top - bot);
+                    }
+                }
+            } else {
+                eprintln!("EYEBAND 要 OK_EYELID_IRIS_CX_MM（从上面 EYEIRIS 那一行的 cx 取）");
+            }
+        }
         for (name, pos) in &eyeline_open {
             let inside: Vec<&[f32; 3]> = pos.iter()
                 .filter(|q| q[0] >= lo[0] && q[0] <= hi[0] && q[2] >= lo[2] && q[2] <= hi[2])
