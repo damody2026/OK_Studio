@@ -512,3 +512,37 @@ mod cpu_path_only_tests {
             "只改了 Rust 那一侧的栏位、没改送给 UE 的那一份 ⇒ UE 读到的还是旧骨名");
     }
 }
+
+
+#[cfg(test)]
+mod rest_seam_tests {
+    //! **①②之间那条接缝的门。**
+    //!
+    //! ①在开卡时算一次、②在每帧算 —— **若两者对同一根骨算出不同的结果，
+    //! 使用者按下播放的瞬间会看到子饰品跳一下。**
+
+    /// ①必须呼叫**和②同一支几何** —— 接缝由构造保证，而这道门钉住那个构造。
+    #[test]
+    fn the_rest_pass_uses_the_same_geometry_as_the_per_frame_one() {
+        let sess = include_str!("../session.rs");
+        assert!(sess.len() > 100_000, "来源档读不到或太短：{}", sess.len());
+        let at = sess.find("fn apply_acc_parents_at_rest").expect("①那支不见了");
+        // **窗口要切在这支函式结尾** —— 1200 字会溢出到隔壁那支，
+        // 而隔壁的名字正是针 ⇒ 那道门会自我满足（2026-12-11 的反面臂当场抓到）。
+        let rest = &sess[at..];
+        let end = rest.find("\n    ///").unwrap_or(rest.len().min(1200));
+        let body = &rest[..end];
+        assert!(body.contains("acc_parent_bone_world"),
+            "①不再走那支共用几何了 ⇒ 静止与播放第一帧可能算出不同的位置，按下播放会跳一下");
+        assert!(body.contains("ext_parent_world"),
+            "①算了却没写回去 ⇒ 静止态还是旧位置，而读数会说「算得出来」");
+    }
+
+    /// 两个出口都要走 —— **少一个，那条路上的卡静止时就是错的，而它不会吵**。
+    #[test]
+    fn both_open_paths_apply_it() {
+        let sess = include_str!("../session.rs");
+        let n = sess.matches("apply_acc_parents_at_rest()").count();
+        assert!(n >= 2, "开卡的两条出口（OK 卡快取那条、原作卡那条）要各走一次，数到 {n} 次");
+    }
+}

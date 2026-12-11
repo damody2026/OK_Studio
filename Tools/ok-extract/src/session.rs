@@ -5256,12 +5256,14 @@ fn open_unconfigured(game: &Path, card: Option<&Path>, outfit: i32) -> Result<Ok
             } else { drop(claim); if let Ok(bytes) = sess.to_preview_bytes() { crate::oklib::session_cache_store(&k, &bytes, &fallback); } }
         }
         if std::env::var_os("OK_PROFILE").is_some() { crate::profile::line(format!("ok-extract: PROFILE open cache store {:>8.1}ms", t.elapsed().as_secs_f64() * 1e3)); }
+        sess.apply_acc_parents_at_rest();  // ①：静止态也要对
         return Ok(sess);
     }
     // An original card on the installation is built every time: its SQL session cache never answered an open (the
     // key moved with every signature it covers) and storing an entry doubled the session in memory (a 257 MB
     // buffer for one card) and wrote tens of MB into the installation's .ok_cache.sqlite per open.
-    let sess = crate::extract_session(game, card, outfit, None)?;
+    let mut sess = crate::extract_session(game, card, outfit, None)?;
+    sess.apply_acc_parents_at_rest();  // ①：原作卡这条路也走同一步
     log_shader_inputs(&sess);
     Ok(sess)
 }
@@ -9122,6 +9124,31 @@ impl OkSession {
     ///
     /// `rows` 是这一套收进来的条目数；`solved` 是其中**真的拿到父饰品解算後挂点**的那几个
     /// （拿不到就留 `None`、走既有那条路 ⇒ 两个数不一样时，画面上那几个没有挂上去）。
+    /// **①：静止时也套用一次。**
+    ///
+    /// **挂接是几何的、不是动态的** ⇒ 父饰品在静止姿势下那根骨也有明确位置。
+    /// 而读卡器的**预设状态就是静止**（开一张卡、翻一张卡，多数时候没有动画在播）
+    /// ⇒ 不做这一刀，这个功能**对多数使用者在多数时候什么都不做**。
+    ///
+    /// **接缝**：这里呼叫的 `acc_parent_bone_world` **正是每帧那条路用的同一支几何**
+    /// ⇒ 静止时的位置与「开始播放後第一帧」的位置**由构造相同**，
+    /// 使用者按下播放的瞬间不会看到子饰品跳一下。（而那一条仍要量，不是只靠构造。）
+    pub(crate) fn apply_acc_parents_at_rest(&mut self) {
+        if self.acc_parents.is_empty() { return }
+        let want: Vec<(usize, crate::pose::Mat4)> = self.acc_parents.iter()
+            .filter_map(|e| {
+                let w = self.acc_parent_bone_world(&e.bone)?;
+                Some(self.parts_of_accessory_slot(e.slot).into_iter().map(move |i| (i, w)))
+            })
+            .flatten()
+            .collect();
+        for (i, w) in want {
+            if let Some(r) = self.parts.get_mut(i).and_then(|p| p.runtime_accessory.as_mut()) {
+                r.ext_parent_world = Some(w);
+            }
+        }
+    }
+
     /// **(i) 的解析那一半**：一根**饰品**骨的世界变换。
     ///
     /// `okAp` 已经指名了是哪一个 part 的 rig ⇒ **不会有同名骨的歧义**。

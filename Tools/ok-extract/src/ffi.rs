@@ -2816,7 +2816,12 @@ pub unsafe extern "C" fn ok_apply_shape_live(s:*mut OkSession,body:*const f32,n_
     if body.is_null()||face.is_null()||n_body<0||n_face<0{return 1;}
     let body=std::slice::from_raw_parts(body,n_body as usize);let face=std::slice::from_raw_parts(face,n_face as usize);
     if body.len()!=sess.shape_body.len()||face.len()!=sess.shape_face.len()||body.iter().chain(face).any(|v|!v.is_finite()){return 1;}
-    sess.apply_shape_live(body,face);0
+    sess.apply_shape_live(body,face);
+    // **①：静止时也套用一次。**开卡那一刻父的私有 rig 还没解算 ⇒ 在那里算不出来
+    // （2026-12-11 实机：挂在开卡出口时静止态仍是 `not-handed-off-this-frame`）。
+    // 这里是读卡器静止姿势走的那条（UE 的 `ApplyPoseFrame` → `ApplyShapeLive`）。
+    sess.apply_acc_parents_at_rest();
+    0
 }
 
 #[no_mangle]

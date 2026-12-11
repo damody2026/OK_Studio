@@ -517,11 +517,21 @@ pub(crate) fn resolve_head_detail_texture(
         // `OK_HEAD_DETAIL_TAKEN_OFF=notint` is the reverse arm: it writes the untinted white again, so the
         // one card whose slot colour is black must come out white. An arm with no reverse arm is not measured.
         let mode = std::env::var("OK_HEAD_DETAIL_TAKEN_OFF").unwrap_or_default();
-        if mode == "1" || mode == "notint" {
+        // **The two families this is now the default for: the stroke and the eyebrow.** `2307637d9` substituted
+        // the declaration for them from `extract.rs`, *after* this function has returned -- so the shape came out
+        // right and the colour did not: the shoot measured c09's ring at (255,255,255) against a (0,0,0)
+        // reference, and c12's eyebrow white against (169,156,168) (B's 264-168). The colour is baked into the
+        // PNG in this family (`:599` `tint_png`), and that bake only runs on the path that *found* a texture, so
+        // a substitute written anywhere later is white by construction. Writing it here is what gives it the
+        // slot's colour. **kage and the nose stay out**: kage needs the recipe branch and the ambient alpha
+        // together (readings 四十九/五十三), and the nose is already correct as "draw nothing" -- a coloured
+        // opaque quad there would bring back the band the shoot just measured at 0 and +0.9.
+        let drawn_line = (ln.contains("eyeline") && !ln.ends_with("_kage")) || ln.contains("mayuge");
+        if mode == "1" || mode == "notint" || drawn_line {
             // So the shoot's "which arms this run actually ran on" can see it: that report greps the reader's log
             // for `OK arm NAME=VALUE` (`Tools/kk_reader_shots.lua:682`), and this env-var arm printed nothing at
             // all -- the line said `<none>` while the arm was on, which is a false guarantee that looks true.
-            crate::profile::announce_arm("OK_HEAD_DETAIL_TAKEN_OFF", &mode);
+            if !mode.is_empty() { crate::profile::announce_arm("OK_HEAD_DETAIL_TAKEN_OFF", &mode); }
             let color = me_color.unwrap_or(tint);
             // **rgb from the tint, alpha 1** -- "multiply by the tint" and "use the tint as the texture" are
             // not the same thing, and the difference is alpha: the normal path multiplies a *white* PNG
@@ -531,9 +541,14 @@ pub(crate) fn resolve_head_detail_texture(
             // it is written this way because the one it differs on is a card nobody has in hand yet.
             let written = if mode == "notint" { [1.; 4] } else { [color[0], color[1], color[2], 1.] };
             mesh.texture_png = crate::unity::solid_png(written, 8, 8);
-            eprintln!("ok-extract: head detail {ln} cat={cat} id={id}: arm={mode}, substituted the shader's \
-                declared default (opaque white) times the slot colour: written={written:?} \
-                tint={tint:?} me_color={me_color:?}");
+            // Through `profile::line` (stderr **and** `ffi_log`), not a bare `eprintln!`: this is now a
+            // product-path line, and the shoot reads the reader's own log, where a raw stderr write never
+            // arrives (2026-12-11, the pain-point line spent a measurement on exactly that).
+            crate::profile::line(format!(
+                "ok-extract: head detail {ln} cat={cat} id={id}: substituted the shader's declared default \
+                 (opaque white) times the slot colour: written={written:?} tint={tint:?} \
+                 me_color={me_color:?} source={}",
+                if mode.is_empty() { "default for the drawn-line families" } else { mode.as_str() }));
             return;
         }
     }

@@ -1792,6 +1792,14 @@ pub(crate) fn extract_session_from_info(
                 // part drew nothing -- the missing ring on 8 of the 12 KK reference cards (readings 四十/四十五).
                 // The shoot measured the declaration substituted: black group 2/2 on (0,0,0) with the right ring
                 // shape. Same rule the teeth below have always used.
+                //
+                // **Last resort only, since 2026-12-11 (B's 264-168).** The substitute for these two families is
+                // written inside `head_body.rs`'s missing-texture branch now, where the slot colour is in scope
+                // and gets baked in -- written here it is *white*, which is what the shoot measured: c09's ring
+                // (255,255,255) against a (0,0,0) reference, c12's eyebrow white against (169,156,168). This
+                // branch is only reached when that one did not run at all (no `head_detail_source_spec` for the
+                // part, so no colour to bake either), and then an opaque white ring is still better than a
+                // transparent one that the `_Cutoff` clip erases entirely.
                 mesh.texture_png = crate::unity::solid_png([1.0; 4], 8, 8);
             } else if ln.contains("tooth") || ln.contains("canine") || ln.contains("tang") {
                 // A missing source MainTex uses the shader's white default.
