@@ -6024,3 +6024,64 @@ OK rigid follow bone unavailable _yure_hair_02d part=accessory   ×3
   —— **它描述的是 Rust 的 `parts`，那一侧确实没有它**，而 UE 侧现在跟上了
   ⇒ **这句话现在会误导读的人，下一刀要改它。**
 
+## §AR35　眼开合：**最可疑的那一层从原作源码排除了** —— 乘数一字不差
+
+目标照协调者改过的问法（遮挡者／开口是谁决定的），而这一刀**只读码**
+（原作反编译 ＋ 我们这一侧），**没开读卡器、没领 slot**。
+
+### 候选：静止态的眼睛 FBS 权重
+
+我们这一侧 `face_shapes.rs:240`：
+```rust
+pub(crate) fn eye_controller_open_max(status: f32) -> f32 { status.clamp(0.0, 0.92) }
+```
+而 `neutral_fbs_weight` 的注解写着「eyes (`siro*`, line) source-clamped OpenMax (default .92)」
+⇒ **静止态眼睛那一族就用这个 0.92 当权重** ⇒ **最可疑的那一层。**
+
+### 原作源码（`D:\KoikatuSunshinezz\kks_decomp`）
+
+```cs
+// ChaControl.cs:7434
+public void ChangeEyesOpenMax(float maxValue) {
+    float num = Mathf.Clamp(maxValue, 0f, 1f);
+    base.fileStatus.eyesOpenMax = num;
+    base.eyesCtrl.OpenMax = Mathf.Clamp(maxValue, 0f, 0.92f);   // ← 同一个 0.92
+    if (!base.fileStatus.eyesBlink) { base.eyesCtrl.SetOpenRateForce(num); }
+}
+// FBSBase.cs:147
+float b = ((correctOpenMax < 0f) ? OpenMax : correctOpenMax);
+float num = Mathf.Lerp(OpenMin, b, openRate);
+// FBSBlinkControl.cs:CalcBlink  blinkMode 0（全开）⇒ num = 1f ⇒ openRate = 1
+```
+
+⇒ **原作静止态的实际权重 = `Lerp(OpenMin, 0.92, 1.0) = 0.92`**
+⇒ **与我们一字不差** ⇒ **那个 `clamp(0, 0.92)` 不是我抄错的，而是原作自己的常数**
+⇒ **开口高出 +9／+10 px（B 线 264-201）不是这一层来的。**
+
+### ⇒ 下一刀（范围缩小了一层）
+
+剩下两层：
+- **几何目标**：`_def_cl`／`_def_op` 那两个目标网格（权重一样，而目标不同 ⇒ 开口就不同）；
+- **我们驱动了哪些 FBS 控制**：`siro*` 与 line 那一族的成员是否与原作同一组。
+
+**而这两层都在 `face_shapes.rs` 与来源 FBS 资料之间，仍然读码就能走。**
+
+### ⇒ 而协调者 2026-12-11 的降级，照办（它写错的，不是我量错的）
+
+原话「**『我们的处理把眼部网格非等比地变形了』已经是结论**」⇒ **前半对、後半错**：
+- **「rest 到交付之间有一个逐部件的非等比变换」是读数**（无单位，成立）；
+- **而「那是我们的缺陷」没量过** —— **一个非等比的变换正是脸型滑桿该产生的东西**
+（卡片把脸调窄或调高，眼部网格就该被非等比地带着走；而 `eyeline` 跨的区域与眼白不同，
+比值不一样也可能是对的）
+⇒ **所以 §AR32／§AR33 里那三个比值，只说明「我们做了一个逐部件的非等比变换」，
+没说明它做错了** ⇒ **要变成缺陷，需要参考那一侧的同一个量**。
+
+### 参考那一侧目前给不出判准（B 线 264-199／264-201）
+
+- **虹膜宽**：那把蓝测尺（`B−R>12`）**在参考侧对上色敏感、在我们侧不敏感**
+  ⇒ 「我们宽 +3」**撤回成未定**；
+- **虹膜高 +7–8 px**：两个阶段都站着，**而它量的是「可见色素」（画面像素、经过遮挡与投影）**，
+  **我的是「网格」bbox（世界座标 mm、无遮挡）** ⇒ **不是同一个东西，不能对我的 0.69**；
+- **而 264-201 把目标换掉了**：**开口高度中位参考 26／27 px、我们 35／37 px**
+  ⇒ **虹膜不是独立一格，它并进「我们的眼开合更高」。**
+
