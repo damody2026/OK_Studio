@@ -258,12 +258,22 @@ pub(crate) fn report_me_shader_list_unavailable(shader: &str) {
 /// textures were loaded and drawn on 9 of the 12 KK cards while the original drew nothing (B 線 2026-12-04). The same
 /// collision put C041's jacket on the feet as a seal head accessory (2026-11-29). Refused in `lookup_entry` now, so
 /// no caller has to remember. `OK_SILENT_STAND_IN=1` keeps it quiet (reverse test).
+///
+/// **It is our table's property, not the card's defect, and the row now says so.** The original queries
+/// `(category, id)`: `ChaListControl.GetListInfo` (KK `ChaListControl.cs:41-53`) indexes
+/// `Dictionary<CategoryNo, Dictionary<int, ListInfoBase>>` (`:9`) and returns null when either level misses,
+/// and all 13 `GetListInfo(` call sites in `ChaControl.cs` check that null -- so **a cross-category answer cannot
+/// reach the game at all**; the concept exists only because we fold the catalogue into one flat table. Measured
+/// 2026-12-11: **46 rows over 37 of the 47 KK cards that open**, so this line is the most-printed of the gap
+/// family -- and the card-facing "which mods am I missing" list must not read it as 46 defects. The row keeps the
+/// `part=other-category` tag so such a list can place it below the real missing-GUID rows.
 pub(crate) fn report_cross_category(asked_category: i32, asked_id: i32, guid: &str, found_category: i32, found: &str) {
     static QUIET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *QUIET.get_or_init(|| std::env::var("OK_SILENT_STAND_IN").as_deref() == Ok("1")) { return; }
     let row = format!("part=other-category cat={asked_category} id={asked_id} guid={guid} \
-        source=cat{found_category}:{found} why=no item of this category has that id; the only one that does is \
-        another category's, so it is a number collision and nothing is worn");
+        source=cat{found_category}:{found} why=a number collision in OUR catalogue, not a gap in the card: \
+        one flat table answers across categories, while the game asks per category and never sees this row. \
+        Nothing is worn, and the original wears nothing either");
     if !remember(format!("other-category|{asked_category}|{asked_id}|{guid}"), row.clone()) { return; }
     let line = format!("ok-extract: other category {row}");
     eprintln!("{line}");

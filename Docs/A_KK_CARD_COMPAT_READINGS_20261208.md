@@ -2491,6 +2491,47 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 而是**仪器根本没对准那一类**。
 ⇒ **规矩**：数「某一类报告有几笔」之前，先从**印它的那一行程式**抄下行首字串，不要凭记忆写匹配词。
 
+## 2026-12-11（三十二）那 437 笔「没有 `why`」：**不是 (a) 也不是 (b)，是两个发射点共用一个去重键**
+
+**预测写在读之前**（互斥）：(a) 多数是同一原因、只是走了不记录它的路 ⇒ 修仪器；
+(b) 真的不同原因 ⇒ 要像五个出口那样画新图。**读程式的答案是 (a) 的实质，但机制比预期的更前面。**
+
+- `report_empty_slot` 有 **5 个呼叫点，全部传非空的 `why`**：
+  `extract.rs:2015`（`no archive here declares its GUID`）、`:2159`／`:2165`（`no catalogue entry for it…`）、
+  `:2259`、`accessory_extract.rs:101`（变数 `why`）⇒ **没有「不设 `why` 的路径」这种东西。**
+- **而 `outfit_gaps::log`（`:290-300`）是第二个发射点**，印的字眼一模一样
+  （`ok-extract: card … outfit N item missing part=… cat=… id=… guid=…`），
+  **按构造没有 `source=`／`why=`**：它的资料是 `Gap`，而 `Gap` 只有 `part/category/id/guid`（`:33-39`）。
+  它只从 `extract.rs:3642` 被叫一次 —— **目录那一趟**。
+- **两者注册同一个去重键**（`:295` 的注解自己写了）⇒ **同一个缺口最后带不带原因，取决于哪一趟先到**
+  ⇒ 216／437 那个分裂**不是不同原因**，是**哪一趟先到**。
+- 复核（12 张代表卡，折行接回后）：`item missing` **293 笔、取到 `why` 的 141 笔**，
+  而 `why` 分布只有**一种**值（`no archive here declares its GUID`）⇒ 与上面的机制一致：
+  有 `why` 的全部来自 `report_empty_slot` 的同一个呼叫点。
+
+**要修的是仪器，而它比「在那条路上也设 `why`」贵一点**：目录那一趟（`of_outfit`，`:59-`）是从
+`select_card_clothes` 回 `None` 推出缺口的，**原因留在选取路径里面**（`lookup_entry` 那一层）
+⇒ 要让 `Gap` 带原因，得把它从选取路径接出来。
+**最便宜的中间步**：让两条行**可区分**（目录那一趟印 `item missing (catalogue pass)`），
+这样「数某一类有几笔」不会再把两者混成一堆。**提案，未落。**
+
+## 2026-12-11（三十一之二）`other category` 那一行现在讲出自己的来历
+
+那一行 **37／47 张卡都会印**，而它进的是卡面向的 `empty_slots()` 清单
+⇒ 一行把**我们资料结构的性质**说成卡的缺陷，污染的正好是「我缺哪些 mod」那张清单。
+改成（`outfit_gaps.rs:264-267`）：
+
+```
+why=a number collision in OUR catalogue, not a gap in the card: one flat table answers across
+categories, while the game asks per category and never sees this row. Nothing is worn, and the
+original wears nothing either
+```
+
+并在注解里写明原作侧依据（`ChaListControl.cs:9/41-53`、`ChaControl.cs` 的 13/13 null 检查）、
+它是这一族**印最多**的一行（46 笔／37 of 47），以及它保留 `part=other-category` 标签
+供卡面向清单把它排在真正缺 GUID 的行之下。
+（改之前核过：既有测试只钉 `part=`／`cat=`／`source=`，**没钉 `why=`**。）
+
 ## 2026-12-11（三十一）出口 ③ 的原作侧答案：**原作也跳过** ⇒ 我们对齐（预测 A）
 
 **预测写在读之前**（互斥）：A＝原作的查表**按分类** ⇒ 自己分类落空即 null ⇒ 那件东西被丢掉
