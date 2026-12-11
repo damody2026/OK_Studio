@@ -9614,3 +9614,66 @@ mod rigid_offset_selfcheck {
         }
     }
 }
+
+
+#[cfg(test)]
+mod eye_white_rig_input {
+    //! **眼白那个纯 rig 的非等比，输入是什么**（2026-12-11 协调者派，而答法是跑多张卡）。
+    //! 比值随卡片变 ⇒ 输入是卡片的脸型参数 ⇒ **那个非等比很可能本来就对**；
+    //! 比值完全相同 ⇒ 与卡片无关 ⇒ 常数或写死的缩放 ⇒ 缺陷。
+    //!
+    //! **而这一趟带见证**（我自己立的那条）：**先印两张卡的脸型参数确实不同** ——
+    //! 否则「比值相同」分不开「与卡片无关」与「这两张卡的脸其实一样」，
+    //! **而那个警报会指向错的方向**。
+    //! `OK_EYEW_GAME`／`OK_EYEW_CARDS`（逗号分隔，至少两张）。
+
+    #[test]
+    #[ignore = "需要原作游戏与几张卡"]
+    fn the_eye_white_rig_ratio_follows_the_card() {
+        let game = std::env::var("OK_EYEW_GAME").unwrap_or_default();
+        let list = std::env::var("OK_EYEW_CARDS").unwrap_or_default();
+        let cards: Vec<&str> = list.split(',').filter(|s| !s.is_empty()).collect();
+        assert!(cards.len() >= 2, "至少要两张卡（读到 {}）", cards.len());
+        let mut first_face: Option<Vec<f32>> = None;
+        for card in &cards {
+            let s = crate::session::open(std::path::Path::new(&game),
+                Some(std::path::Path::new(card)), 0).expect("开卡失败");
+            let short = std::path::Path::new(card).file_stem()
+                .map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+            // **见证**：这张卡的脸型参数与第一张差几项、差多少。
+            let face = s.shape_face.clone();
+            let (diff_n, diff_max) = match &first_face {
+                None => (usize::MAX, f32::NAN),
+                Some(f0) => {
+                    let mut n = 0;
+                    let mut m = 0.0f32;
+                    for (a, b) in f0.iter().zip(face.iter()) {
+                        let d = (a - b).abs();
+                        if d > 1e-4 { n += 1 }
+                        if d > m { m = d }
+                    }
+                    (n, m)
+                }
+            };
+            if diff_n == usize::MAX {
+                println!("EYEIN card={short} face_len={} (这是基准卡)", face.len());
+            } else {
+                println!("EYEIN card={short} face_len={} diff_vs_first={} max_diff={:.4}",
+                    face.len(), diff_n, diff_max);
+            }
+            if first_face.is_none() { first_face = Some(face) }
+            for p in s.parts.iter().filter(|p| p.name.starts_with("cf_Ohitomi_L")) {
+                let bb = |v: &[[f32; 3]], k: usize| {
+                    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+                    for q in v { if q[k] < lo { lo = q[k] } if q[k] > hi { hi = q[k] } }
+                    (hi - lo) * 1000.0
+                };
+                if p.positions.is_empty() || p.rest_positions.is_empty() { continue }
+                let (rw, rh) = (bb(&p.rest_positions, 0), bb(&p.rest_positions, 1));
+                let (dw, dh) = (bb(&p.positions, 0), bb(&p.positions, 1));
+                println!("EYEIN   {} name={} rest=({:.2},{:.2}) delivered=({:.2},{:.2}) \
+                    w_ratio={:.4} h_ratio={:.4}", short, p.name, rw, rh, dw, dh, dw / rw, dh / rh);
+            }
+        }
+    }
+}
