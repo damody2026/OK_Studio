@@ -2545,6 +2545,44 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（四十六）眉毛那道蓝边**是 `_shadowcolor`**，而我们用白色把它关掉了（枚举答出来的）
+
+### 枚举：`Shader Forge/toon_eyew_lod0` 宣告的输入**只有 4 个**
+
+| 输入 | 宣告预设（`--oklib shader-prop`，16 行／4 个 bundle 都一致） | 我们绑了吗 |
+|---|---|---|
+| `_MainTex` | `deftex=white` | **绑**（眉毛 18264 bytes） |
+| `_Color` | `0.5, 0.5, 0.5, 1` | **绑**（而眉色我们是**烘进贴图**：`tint_png`） |
+| `_Cutoff` | `0.5`（已烘进程式，`a<0.5` clip） | — |
+| **`_shadowcolor`** | **`0.6298235, 0.6403289, 0.7469999, 1`** ⇒ **B > R、B > G ⇒ 蓝／淡紫** | **绑**（见下） |
+
+⇒ **那道「眉毛下缘的蓝／紫笔画」只能是 `_shadowcolor`** —— 枚举的好处正是它答得出「没有别的候选」。
+
+### 两侧都对得上，而我们把它关掉了
+
+1. **我们自己的表里也是同一个蓝值**：`ForgeEyeWhiteLodBindings.inl:19`
+   `_shadowcolor = (0.62982350587844849, 0.64032888412475586, 0.74699997901916504, 1)`
+   —— 与游戏宣告**逐位元相同**；`:7` 说它在 **cb0[5]**（offset 80），`_Color` 在 cb0[4]（offset 64）；
+2. **程式确实消费它**：`ForgeEyeWhiteLodProgram.inl` 里 `r1.xyz = r1.xyz * cb0[5].xyz`
+   与 `0.5 < cb0[5].x` 的混合模式分支，之后再乘 cb0[4]（`_Color`）与 `r0`（`_MainTex`）
+   ⇒ **阴影色进得了输出**；
+3. **而我们把它改成白的**：`KKRuntimeSharedMaterial.cpp` 的注解自己写著
+   「the card-resolved `_ShadowColor`（ME overrides, **the 0.628 shader default**）」，
+   紧接着 **`if(!Scene.EnableShadows && U.Name==TEXT("_ShadowColor")) V = FLinearColor::White;`**；
+   `KKPreviewActor.cpp:1356` 的预览材质路径同样 `ShadowTint = FLinearColor::White`
+   ⇒ **`EnableShadows=False` 下那个蓝色贡献整个消失** ⇒ **只剩灰色**。
+   （名字大小写不同仍然匹配，因为 UE 的 `FString::operator==` 不分大小写。）
+4. **负控也吻合**：c04 c06 是**细深眉** ⇒ 下缘那道阴影笔画本来就几乎看不见 ⇒ **两边一样**，
+   正是 B 线量到的。
+
+### 判定：这一格落在「无阴影美术方向」那条排除里，而**那条排除的名字比它涵盖的小**
+
+⇒ (丙)3 的成因**不是卡相容缺陷**，是**我们自己的产品设定**（`EnableShadows=False`）
+顺手关掉了 **toon 阴影色**，而原作用那个色在眉毛下缘画了一道蓝／紫。
+⇒ 这正是协调者转述的那件事（`_ShadowColor` 设白、`_ambientshadowG.a` 设 1）的**一个具体后果**，
+而它该归到那条**措辞修正后**的排除里 —— **归类由协调者裁**（B 线正在改那条文字）。
+⇒ **我没有去动 `EnableShadows`**：那是产品决定，而且会动到所有卡的受光。
+
 ## 2026-12-11（四十五）缺 GUID 清单补上 head detail 整类 ⇒ **c12 的眉毛从 (丙) 变 (甲)**
 
 ### 为什么漏（量到的）
