@@ -2565,6 +2565,47 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（八十九）**那张 cooked `M_KKUTS` 里跑的就是转录的那支程式** ⇒ 嫌疑落在它外面
+
+### 一、第一支排除：**我们没有另写一份「N·L → 明暗」**
+
+| 读数 | 依据 |
+|---|---|
+| 那张父材质是一支 **`UMaterialExpressionCustom`**，而它的 body 就是转录的程式 | `PrepareRuntimeSharedMaterial.cpp:212`（建节点）、**`:275` `FString Program = OKRuntimeSharedMaterialProgram(Recipe);`**、`:300` `PS->Code = Code + Program;` |
+| 所有 cb 常数**由宣告清单自动写出**（`cb{I}[{J}]` 逐格） | `:232-242`（先全部清 0，再按 `L.Uniforms` 每一项写回） |
+| **step／feather 全族都在程式里**（不是硬阈值） | `KKUTSProgram.inl:438-441`（`cb0[14].z` − `cb0[14].w` ＝ `_1st_ShadeColor_Step` − `_Feather` 的平滑段）、**`:449-452`**（第二段同形，`cb0[15].x/.y`） |
+
+⇒ **「我们少实作了那一族里的某几项」不成立** ⇒ **而协调者连带问的那份「宣告里有而图里没实作」的清单，
+在这个结构下是空的**：**那张图不是手写的节点图，cb 是从宣告清单生成的**
+⇒ **宣告里有的键一定有一格放它**（而它有没有被程式读到，由程式决定，不由我们决定）。
+
+### 二、而嫌疑落在程式**外面**，有一个具体的候选
+
+那支 Custom 节点的输出有两条接法：
+```
+:301  if (LitOnly) { Ed->BaseColor.Expression = PS; ... Roughness .55 / Specular .35 / 自订法线 }
+:311  else        { Ed->EmissiveColor.Expression = PS; }
+```
+⇒ **`-LitOnly` 是另一组父材质**（`:155`「-LitOnly is its own set of parents」）
+⇒ **B 线报的 `M_KKUTS`（没有 Lit 后缀）走的是 `EmissiveColor`** ⇒ **UE 不再打一次光**（这一支也排除）
+⇒ **但它仍然要过 UE 的 tone curve。**
+
+| 读数 | 依据 |
+|---|---|
+| **`ToneCurveAmount` 预设 1.0**，而注解写明「**Set ToneCurveAmount and ExpandGamut to 0.0 to fully disable tone curve**」 | 引擎 `Scene.cpp:438`、`Scene.h:1592-1593` |
+| **人群场景刻意把它关掉** | `OKCrowdScene.cpp:498` `Post.ToneCurveAmount = FilmComparison ? 1 : 0`，并在 `:501` 把 `toneCurve=`／`expandGamut=` 印进 log |
+| **而读卡器从不碰它** —— 它只动 `ColorGradingLUT`（显示滤镜） | `KKPreviewActor.cpp:12565-12671` 全族只有 `bOverride_ColorGradingLUT`／`ColorGradingIntensity` |
+
+⇒ **所以读卡器的拍摄是过 filmic 曲线 ＋ ExpandGamut 的，而人群场景不是**
+⇒ **而那种曲线只改「同一个亮度映到哪个阶」，不改分界在哪、也不改过渡宽度**
+⇒ **这正是 B 线三条扫描线的形状**（分界中点与过渡宽度两侧**完全相同**、只有落差差 +6~12／+3~4 阶）。
+
+**而这是候选不是定论，而且判它很便宜**：**把 `ToneCurveAmount` 与 `ExpandGamut` 设成 0 重拍**
+⇒ **落差收敛 ⇒ 成因坐实**（而那时要讨论的是「读卡器该不该关它」，**那是产品预设，我不自己翻**）；
+**不收敛 ⇒ 曲线排除**，嫌疑回到那一族参数的值（B 线正在对的 step 族）。
+⇒ **而要注意方向**：S 曲线对阴影是压暗还是抬亮要**量**，不能从形状推
+（我只敢说「它只动落差、不动位置」，那一点是可以从它的定义讲的）。
+
 ## 2026-12-11（八十八）**`cm_m_body`：名字是对的，用途不是** —— 我们把「合成用的材质」当成了交付材质
 
 ### 一、名字不是我们造的，而且与原作逐字同一条规则
