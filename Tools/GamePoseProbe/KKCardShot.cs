@@ -321,6 +321,39 @@ public sealed class KKCardShot : BaseUnityPlugin {
             }
             cha.ChangeEyesBlinkFlag(false); cha.ChangeEyesOpenMax(1f);
             blinkLines.Add(eyeW("at_off"));
+            // OK_KK_GAZE_LEVEL=1 (264-240): point the eye-look target straight ahead of the eyes, at eye height, so
+            // EyeLookCalc's angleVRate goes to 0 -- does correctOpenMax then come back to OpenMax? A new GameObject at
+            // n_eyebase + 1 m forward (head forward) is put into every Transform field of EyeLookController and
+            // EyeLookCalc (the camera itself is never moved). blink.tsv records which fields were set.
+            // OK_KK_EYE_PTN=<n> (264-240): ChaControl.ChangeLookEyesPtn(n) through reflection -- the game's own way to
+            // change where the eyes look (moving EyeLookController.target did not move the angles: the Studio scene puts
+            // the camera back each frame). blink.tsv says whether the call was found.
+            string eyePtn = Environment.GetEnvironmentVariable("OK_KK_EYE_PTN");
+            if (!string.IsNullOrEmpty(eyePtn)) {
+                var mi = cha.GetType().GetMethod("ChangeLookEyesPtn", new Type[] { typeof(int) });
+                if (mi != null) { mi.Invoke(cha, new object[] { int.Parse(eyePtn) }); blinkLines.Add("eye_ptn\t" + eyePtn + "\tcalled"); }
+                else blinkLines.Add("eye_ptn\t" + eyePtn + "\tno ChangeLookEyesPtn(int)");
+            }
+            if (Environment.GetEnvironmentVariable("OK_KK_GAZE_LEVEL") == "1") {
+                Transform eyeBase = null;
+                foreach (var t in cha.GetComponentsInChildren<Transform>(true)) if (t.name == "n_eyebase") { eyeBase = t; break; }
+                var go = new GameObject("OK_gaze_level_target");
+                Transform head = eyeBase != null ? eyeBase : cha.transform;
+                // 10 m, not 1 m: a near target makes the eyes converge (angleHRate +/-0.22 at 1 m).
+                go.transform.position = head.position + cha.transform.forward * 10f;
+                var set = new List<string>();
+                var fl = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+                foreach (var comp in cha.GetComponentsInChildren<Component>(true)) {
+                    if (comp == null) continue; string tn = comp.GetType().Name;
+                    // Only the controller's target: EyeLookCalc's rootNode / trfCenter are its own reference frame
+                    // (the first try replaced them too and the angles went wrong, 264-240).
+                    if (tn != "EyeLookController") continue;
+                    for (var ty = comp.GetType(); ty != null && ty != typeof(MonoBehaviour); ty = ty.BaseType)
+                        foreach (var f in ty.GetFields(fl | System.Reflection.BindingFlags.DeclaredOnly))
+                            if (f.FieldType == typeof(Transform) && f.Name == "target") { var was = f.GetValue(comp) as Transform; f.SetValue(comp, go.transform); set.Add(tn + "." + f.Name + " was=" + (was == null ? "null" : was.name)); }
+                }
+                blinkLines.Add("gaze_level\teyebase=" + (eyeBase == null ? "none" : R(eyeBase.position.x) + "," + R(eyeBase.position.y) + "," + R(eyeBase.position.z)) + "\ttarget=" + R(go.transform.position.x) + "," + R(go.transform.position.y) + "," + R(go.transform.position.z) + "\tset=" + string.Join("; ", set.ToArray()));
+            }
             // OK_KK_NO_EXPRESSION=1: Studio adds an ExpressionBone (AddObjectFemale.cs:70 InitializeExpression); the
             // maker never does (CustomScene has no InitializeExpression), so a maker-semantics reference turns it off.
             if (Environment.GetEnvironmentVariable("OK_KK_NO_EXPRESSION") == "1") cha.enableExpression = false;
@@ -344,6 +377,12 @@ public sealed class KKCardShot : BaseUnityPlugin {
                         foreach (var f in ty.GetFields(flags | System.Reflection.BindingFlags.DeclaredOnly)) {
                             var ft = f.FieldType;
                             Func<Type, bool> simple = t => t.IsPrimitive || t.IsEnum || t == typeof(string) || t == typeof(Vector2) || t == typeof(Vector3) || t == typeof(Vector4);
+                            if (ft == typeof(float[])) { // e.g. EyeLookCalc.angleHRate (index 0 = L), 264-240
+                                var arr = f.GetValue(comp) as float[];
+                                var parts = new List<string>(); if (arr != null) foreach (var a in arr) parts.Add(R(a));
+                                cl.Add("field\t" + ty.Name + "." + f.Name + "\t" + (arr == null ? "null" : "[" + string.Join(",", parts.ToArray()) + "]"));
+                                continue;
+                            }
                             if (!simple(ft)) {
                                 // One level into a plain game-class field (e.g. FaceBlendShape.EyesCtrl, an FBSCtrlEyes):
                                 // its simple fields as <field>.<sub> (264-239: FixedRate lives there).
