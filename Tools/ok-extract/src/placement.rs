@@ -40,6 +40,19 @@ pub(crate) fn emit_part(
     blend: &str,
     unlit: bool,
 ) -> Result<(String, Option<String>), String> {let _spot=crate::profile::spot("emit_part");
+    // **The four parts whose symptoms share one quantity.** With the configured ramp a hard step at 0.5, the
+    // *extent* a shade colour is drawn over is exactly the set of vertices with `N·L < 0.5` -- so the forehead
+    // being dark, the body's midline residual, the kage ring's reach and c12's whole eyebrow going lilac are
+    // four readings of one number. Printed here, the source end for every one of them in a single open; the
+    // delivered end comes from `ffi.rs`. Named parts only: a line per part would bury it.
+    // Behind `OK_FACE_NORMALS=1`, which is the arm the shoot already sets for the per-region face read: `head`
+    // covers every head detail, so unconditionally this would add ~18 lines to every card open.
+    if std::env::var_os("OK_FACE_NORMALS").is_some() {
+        let n = mesh.name.to_ascii_lowercase();
+        if n.contains("eyeline_kage") || n.contains("mayuge") || role == "body" || role == "head" {
+            crate::material_editor::report_ndotl_split(&mesh.name, "as_emitted", &mesh.normals);
+        }
+    }
     session_parts.push(crate::session::SessionPart::from_mesh(
         role, mesh, blend, unlit,
     ));

@@ -2065,8 +2065,14 @@ pub(crate) unsafe extern "C" fn part_at(s: *mut OkSession, i: i32, out: *mut OkM
     // normals are transformed between the part being prepared and the view being handed over, so the split read
     // at the prepare end (`extract.rs`, `stage=as_prepared`) is not a claim about this one. Two ends, because
     // "we compute the right extent" and "we deliver the right extent" have different fixes.
-    if p.name.to_ascii_lowercase().contains("kage") {
-        crate::material_editor::report_ndotl_split(&p.name, "as_delivered", &p.normals);
+    {
+        let n = p.name.to_ascii_lowercase();
+        let wanted = n.contains("kage")
+            || (std::env::var_os("OK_FACE_NORMALS").is_some()
+                && (n.contains("mayuge") || p.role == "body" || p.role == "head"));
+        // The kage unconditionally: it is the part whose extent the ramp's step actually governs, and one line
+        // is what lets a shoot's own log say whether the extent we delivered is the extent we computed.
+        if wanted { crate::material_editor::report_ndotl_split(&p.name, "as_delivered", &p.normals); }
     }
     // **The delivered line-pass flag, on the boundary the reader actually crosses.** The extract prints what it
     // *wrote* (`body line pass ... stage=as_written_here`), and that answers "what did we compute", never "what
