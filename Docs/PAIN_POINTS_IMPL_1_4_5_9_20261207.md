@@ -12704,3 +12704,42 @@ cause beside the three in *Sources of a complete but wrong reading*: **a deliber
 Before calling it a loss, grep the slot name in the binding code -- the writer is usually one line, and it
 usually has a comment.
 
+## AR199  What `:91` multiplies is the raw `_MainTex`, so the bulk difference is in the albedo
+
+### (1) Read, not inferred
+
+Between `:15` (`r1.xyzw = Texture2.Sample(Sampler0, ...)`, i.e. `_MainTex`) and `:91`
+(`r1.xyz = r1.xyz * r3.yzw`), **only `r1.w` is ever written** -- `r1.w` at the relative lines 15, 16, 22,
+43, 44, 57 and nothing else. So **`r1.xyz` at `:91` is the raw `_MainTex` RGB.**
+
+The whole program is therefore:
+```
+o0 = _MainTex.rgb
+     x lerp-chain(1, _Color/_Color2/_Color3, _ColorMask)      (:91)
+     x the shadow / ramp shaping                              (:123-144)
+     x 1.32 on back faces                                     (:145)
+     x max(_LightColor0*0.6 + 0.4, _ambientshadowG)           (:146-148)
+   + the gloss add (:136) + the rim add (:139)
+```
+
+### (2) So B line's numbers put the bulk in the albedo or the mask, not in a term
+
+B line (`637df4cd9`): `_rimV = 0` drops the rim tail 137 -> 79 but whole hair only **47.1 -> 42.4**,
+against the original's **6.2**; and under a red `_Color` 69% of hair pixels fall to G<16, so **the bulk is
+multiplied by `_Color`**. `:136` is *after* `:91`, so by B line's own test it cannot be the bulk either.
+
+**Both sides run the same installed DXBC**, so the 0.4 floor, `_ambientshadowG`, the back-face 1.32 and
+the shadow tail are identical by construction. That leaves the two things we deliver:
+**`_MainTex` and `_ColorMask`.**
+
+### (3) And the ratio has a shape
+
+47.1 against 6.2 is about **7.6x**. A mid-dark hair texel at sRGB 0.2 is linear 0.033; **reading the same
+texel as linear when it should be sRGB is about 6x**, and larger for darker texels. That is the size and
+the direction of the difference.
+
+**So the sharpest next reading is the hair `_MainTex` on both sides: its sRGB flag and its mean.**
+B line's probe already reports that field (it reported `_ColorMask` as non-sRGB and `_DetailMask` as sRGB
+in the same breath). **Stated plainly: this is a hypothesis from an order of magnitude, not a measurement
+-- the ratio fits, and nothing has been read on either side's `_MainTex` yet.**
+
