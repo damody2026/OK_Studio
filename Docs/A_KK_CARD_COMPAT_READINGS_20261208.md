@@ -2565,6 +2565,53 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（七十九）kage：**mesh 与 UV 就是原作那一份**，差在「拆成 part」与 recipe
+
+### 一、我们怎么做出 kage（`head_body.rs:114` 起，逐行）
+
+```rust
+let mut shadow = stroke.clone();                                   // ← eyeline 的**同一份 mesh**
+shadow.name = format!("{}_kage", stroke.name);
+let from_renderer = source.renderer_material_slot(&stroke.renderer_ids, 1);   // ← renderer 的**第 1 个材质槽**
+shadow.mat = from_renderer.or_else(|| source.material_named("cf_m_eyeline_kage"));
+shadow.texture_png = None; shadow.runtime_textures.remove("_MainTex");        // ← 刻意拿掉 _MainTex
+```
+⇒ **第 1 问**：我们的 kage **不是另造的几何** —— 它是 **eyeline 的 clone ＋ 那个 renderer 的第 1 号材质**，
+**也就是原作「同一个 renderer 的第 2 个材质」那一份**，只是**我们把它画成一个独立 part**。
+⇒ **第 2 问已经有量过的读数，就写在那段注解里**（2026-12-11 的一次探针）：
+**index 0 = `cf_m_eyeline_00_up`、index 1 = `cf_m_eyeline_kage`、再往下没有，十二张卡都如此**
+⇒ **同一份 mesh、同一组 UV、第二个材质槽** ⇒ **与原作结构一致。**
+⇒ **而 `_MainTex` 我们是刻意拿掉的** ⇒ **与 B 线量到的原作 `_MainTex null` 一致**（c01）。
+⇒ **所以协调者三支里的第一支成立：mesh／UV 相同，只是拆成两个 part。**
+
+### 二、而剩下的那一半（第 3 问）是 recipe，而它有一个具体的嫌疑
+
+- 我们的 kage **沿用那个 slot-1 材质自己的 shader** ⇒ **它是哪一支，取决於那张材质被 ME 换过没有**；
+- **而 B 线量到原作那一侧是 KKUTS（c01）／KKUTSeyew（c12）** ⇒ **原作那张材质被 ME 换过**；
+- **而我们的 ME 套用有一个槽的条件**：
+  ```rust
+  // accessories.rs:1300
+  if *t == 4 && *coord == 0 && *s == 0 && *material == name {      // ← s 必须是 0
+  ```
+  ⇒ **若卡的 ME 条目把 kage 记在 slot 1，这个条件会把它整条挡掉**
+  ⇒ **那样我们的 kage 就留在原本的 `toon_eyew_lod0`，而原作在 KKUTS** ——
+  **而那正好是白族／淡紫族那一组的形状**（我们那条路交付 `white × _Color`）。
+- **而这是候选、不是读数**：`s` 在那个键里的语义我还没有从 `card.rs` 的 parser 确认，
+  **而我手上没有那 12 张卡，所以我验不了**（`parse_material_editor_colors`，`card.rs:992`）。
+⇒ **要两件读数才定案，两件都在 B 线那一侧**：
+  ① **那些卡的 ME 条目里，kage 那张材质记的 slot 是 0 还是 1**；
+  ② **我们实机那个 kage part 的 recipe／shader 是什么**（若是 `toon_eyew_lod0` 而原作是 KKUTS ⇒ 成因坐实）。
+
+### 三、今天的两笔结案一并记
+
+- **眉色那个 0.955 是巧合，已排除**（原作 c12 的 `_Color` **也是 0.7**、`_MainTex` **也是 null** ⇒ 两侧同积）
+  —— **留在帳本当「已排除的巧合」，不删**；
+- **原作 `_shadowcolor` (0.630,0.640,0.747) 转 linear ≈ (0.354,0.367,0.517) ＝ 我们阴影开时那个 MID 的值，
+  逐位元相同** ⇒ **又一笔「我们是忠实的」**。
+  ⇒ **规矩**：**两侧数字对不上时，先问它们是不是同一个色彩空间**（这一笔未换算前看起来差 0.28）。
+  **而这一条我今天也用过一次**：`0.449／0.523` ≈ `linear(0.70)／linear(0.75)` —— 当时我标成假设，
+  **现在它多了一个同形的实例，但仍然没有被证实**（那条路上我找不到转换）。
+
 ## 2026-12-11（七十八）**撤回 ramp 那个成因**，而那个选单的静默无效是**漏接**
 
 ### 一、撤回（我上一节写成了成因，现在作废）
