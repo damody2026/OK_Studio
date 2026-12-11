@@ -149,9 +149,18 @@ pub(crate) fn eyeline_shadow_mesh(source:&crate::unity::ParsedBundle,stroke:&Ext
     // wrong is the **kage material's own** `_MainTex` slot: the original's `cf_m_eyeline_kage`
     // (`toon_eyew_lod0`) ships none, which is why clearing matches it; a mod or MaterialEditor that does
     // supply one is the single case where the original would draw a texture and we would draw solid white.
-    crate::ok_log!("ok-extract: kage clearing _MainTex part={} kage_mat={} kage_own_maintex={} clone_brought={}",
+    // **Every texture slot the kage material names, not just `_MainTex`.** B 線 probed the live original
+    // on 2026-12-12 and read a real 512x512 `_MainTex` on `cf_m_eyeline_kage` (with `_Color`
+    // 1,0.9598,0.9598,1), while this side reads none in the serialized material -- the two readings are
+    // probably of different quantities (the asset vs. what the game assigns at runtime), and that question
+    // should be answerable from our own log instead of by comparing across trees. Printing the whole slot
+    // list also catches the case where the texture is there under another name.
+    let kage_slots = shadow.mat.as_ref().map(|m| m.tex_slots.iter()
+        .map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(",")).unwrap_or_default();
+    crate::ok_log!("ok-extract: kage clearing _MainTex part={} kage_mat={} kage_own_maintex={} slots=[{}] clone_brought={}",
         shadow.name, shadow.mat.as_ref().map_or("-", |m| m.name.as_str()),
         shadow.mat.as_ref().and_then(|m| m.slot("_MainTex")).unwrap_or("none"),
+        if kage_slots.is_empty() {"none"} else {kage_slots.as_str()},
         if shadow.texture_png.is_some() {"the stroke's"} else {"nothing"});
     shadow.texture_png=None;shadow.runtime_textures.remove("_MainTex");shadow
 }
@@ -585,6 +594,25 @@ pub(crate) fn resolve_head_detail_texture(
         crate::profile::line(format!(
             "ok-extract: eyeline shadow color written=_Color tint={tint:?} me_color={me_color:?} \
              prefab_was={prefab_color:?} (ChaControl UpdateEyelineShadowColor)"));
+    } else if ln.contains("eyeline") {
+        // **And the eye lines themselves, which until now kept the prefab's white.**
+        //
+        // `head_detail_source_spec` already picks `eyelineColor` for the upper and lower line (`:222/:226`),
+        // and our own log printed it -- but only the `_kage` branch above ever wrote a colour, so the
+        // material kept the prefab's 1 and the lines came out as light as the texture. Measured by the B
+        // line on 2026-12-12: dark part 43,39,37 against the original's 29,27,25; `_Color`=0 drove it to
+        // 19,15,15 (so the material does consume it), and the card's own 0.35 landed on 33,29,28 -- the gap
+        // from +14 to +4. The value goes in **raw**: 0.35 as authored is what matched, so this is not the
+        // place for a colour-space conversion (and `KKRuntimeSharedMaterial.cpp:112` already decides that
+        // question one layer down, for every colour alike).
+        let color = me_color.unwrap_or(tint);
+        if let Some(mat) = mesh.mat.as_mut() {
+            // Alpha stays 1 for the same reason as the shadow above: opacity comes from `_MainTex.a`.
+            mat.colors.insert("_Color".to_string(), [color[0], color[1], color[2], 1.0]);
+        }
+        crate::profile::line(format!(
+            "ok-extract: eyeline color written=_Color part={ln} tint={tint:?} me_color={me_color:?} \
+             prefab_was={prefab_color:?} (the card's eyelineColor, raw)"));
     }
     // **Every card colour whose blue beats its red**, unconditional. The eyeline shadow the original draws on
     // some cards is measurably blue-dominant while every colour we feed it (`skinMainColor`, the prefab's
