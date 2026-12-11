@@ -329,6 +329,35 @@ public sealed class KKCardShot : BaseUnityPlugin {
             // change where the eyes look (moving EyeLookController.target did not move the angles: the Studio scene puts
             // the camera back each frame). blink.tsv says whether the call was found.
             string eyePtn = Environment.GetEnvironmentVariable("OK_KK_EYE_PTN");
+            // OK_KK_EYE_ONLY=<suffix> (264-241): the gaze switches below apply only to the card whose output name ends
+            // with it (e.g. Card02), so one run can load the same card twice -- as is, and with the gaze moved.
+            string eyeOnly = Environment.GetEnvironmentVariable("OK_KK_EYE_ONLY");
+            bool eyeHere = string.IsNullOrEmpty(eyeOnly) || output.EndsWith(eyeOnly);
+            if (!eyeHere) eyePtn = null;
+            // OK_KK_EYE_TARGET=<targetType> (264-241): ChaControl.ChangeLookEyesTarget(targetType, far target, defaults)
+            // through reflection, the target a new GameObject 50 m straight ahead of n_eyebase at eye height, so the
+            // eyes look level and do not converge. blink.tsv records the method's signature and the target.
+            string eyeTarget = Environment.GetEnvironmentVariable("OK_KK_EYE_TARGET");
+            if (eyeHere && !string.IsNullOrEmpty(eyeTarget)) {
+                Transform eb = null;
+                foreach (var t in cha.GetComponentsInChildren<Transform>(true)) if (t.name == "n_eyebase") { eb = t; break; }
+                var far = new GameObject("OK_gaze_far_target");
+                far.transform.position = (eb != null ? eb.position : cha.transform.position) + cha.transform.forward * 50f;
+                System.Reflection.MethodInfo ct = null;
+                foreach (var m2 in cha.GetType().GetMethods()) if (m2.Name == "ChangeLookEyesTarget") { ct = m2; break; }
+                if (ct == null) blinkLines.Add("eye_target\tno ChangeLookEyesTarget");
+                else {
+                    var ps = ct.GetParameters(); var args = new object[ps.Length]; var sig = new List<string>();
+                    for (int k = 0; k < ps.Length; k++) {
+                        sig.Add(ps[k].ParameterType.Name + " " + ps[k].Name + (ps[k].IsOptional ? "=" + ps[k].DefaultValue : ""));
+                        if (k == 0) args[k] = int.Parse(eyeTarget);
+                        else if (ps[k].ParameterType == typeof(Transform)) args[k] = far.transform;
+                        else args[k] = ps[k].IsOptional ? ps[k].DefaultValue : (ps[k].ParameterType.IsValueType ? Activator.CreateInstance(ps[k].ParameterType) : null);
+                    }
+                    ct.Invoke(cha, args);
+                    blinkLines.Add("eye_target\t" + eyeTarget + "\tcalled ChangeLookEyesTarget(" + string.Join(", ", sig.ToArray()) + ")\tfar=" + R(far.transform.position.x) + "," + R(far.transform.position.y) + "," + R(far.transform.position.z));
+                }
+            }
             if (!string.IsNullOrEmpty(eyePtn)) {
                 var mi = cha.GetType().GetMethod("ChangeLookEyesPtn", new Type[] { typeof(int) });
                 if (mi != null) { mi.Invoke(cha, new object[] { int.Parse(eyePtn) }); blinkLines.Add("eye_ptn\t" + eyePtn + "\tcalled"); }
