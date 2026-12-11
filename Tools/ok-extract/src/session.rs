@@ -9079,8 +9079,17 @@ impl OkSession {
         // **而「没挂上」要说得出是哪一种** —— 一个只回 `solved: 0` 的读数，
         // 和「画面看起来不对」一样说不出下一步该查什么。
         let why = |e: &crate::acc_parent_ext::AccBoneParent| -> String {
+            // **分清三件事**：这个槽完全没有 part／有 part 但不是每帧解算的（刚性饰品，
+            // 开卡时就烘焙进身体空间、`rigid_follow_bone` 指的是身体或头的骨）／有而且是 runtime。
+            let any: Vec<usize> = self.parts.iter().enumerate()
+                .filter(|(_, p)| p.source_property.as_deref()
+                    .and_then(crate::accessory_slot_from_property) == Some(e.slot))
+                .map(|(i, _)| i).collect();
             let kids = self.parts_of_accessory_slot(e.slot);
-            let Some(&kid) = kids.first() else { return "slot-has-no-renderer".into() };
+            let Some(&kid) = kids.first() else {
+                return if any.is_empty() { "slot-has-no-part".into() }
+                    else { format!("slot-is-a-rigid-accessory ({} part(s), not solved per frame)", any.len()) };
+            };
             let Some(child) = self.parts.get(kid) else { return "slot-missing".into() };
             let targets = self.parts_of_accessory_slot(e.target_slot);
             let Some(&ti) = targets.first() else { return "target-has-no-renderer".into() };
