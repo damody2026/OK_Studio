@@ -243,9 +243,15 @@ pub(crate) fn extract_session_from_info(
     let mut body_head_scale = [1.0f32; 3];
     if let (Some(sk), Some(card)) = (body_skel.as_mut(), parsed_card.as_ref()) {
         if !card.shape_body.is_empty() && std::env::var("OK_NOSHAPE").is_err() {
-            // The male 身長 the original forces is applied in `shape::apply_body_shape_keys_masked`, the one
-            // funnel this open and every later re-apply share: doing it here would be undone the moment the
-            // reader moves another slider (§AR138, Docs/MEASUREMENT_RULES.md).
+            // **We keep the card's 身長, and that is measured, not assumed.** KK's code forces a male card's
+            // `shapeValueBody[0]` to `exType != 0 ? 1 : 0.6` in three independent places (`ChaControl.cs`
+            // `:5184-5186` set, `:5236-5239` send to `sibBody`, `:239` rewrite the stored value) -- and applying
+            // that made us wrong: on the reference machine's CharaStudio, c12 (`chaM_001`) is drawn at the card's
+            // own value. Measured side by side with an orthographic camera (B 線 264-269-F, 2026-12-12): ear to
+            // ear 391 px in the original against 393 px for this code, while forcing 0.6 gave 375 px and dropped
+            // the crown by 230 px. So those three sites are real but do not run on the path that draws her --
+            // most likely because `exType` is not 0 there, which is the one branch that makes the original leave
+            // the stored value alone. **Do not re-apply this without measuring the original first** (§AR145).
             body_head_scale = crate::shape::apply_body_shape(
                 game_root,
                 sk,
