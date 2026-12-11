@@ -8058,3 +8058,50 @@ B 线 `837ca4c0a` 的读数（原作 c06，与 33／67 同一帧），协调者�
 ⇒ **若没有，就等「视线摆正」那一跑一次拍两个状态**（往下 31% 与居中各一张）
 ⇒ **那时画面依据再填，并写明是哪一笔。**
 **在那之前，画面那条腿只有一个不完整身分的旧读数** —— **据此不下任何结论。**
+
+## §AR77　**「这个绿取自哪一次建置」那个洞补掉了** —— 而同一趟印出一个不是我的失败
+
+§六 记下的那个洞（**脚本三次建置写同一个 log ⇒ 正面 automation 的 `action(s)` 被後两次覆写掉
+⇒ 我手上只剩一个推论**）照原定修法重跑了：**每次建置自己的档名，每一行印它读的是哪个档**，
+**而正面排在两趟绿建置之後。**
+
+```
+BUILD target=OpenKoikatsuEditor exit=0 compiled=0 Result: Succeeded  <- v3_b1_editor.log
+BUILD target=OpenKoikatsu       exit=0 compiled=0 Result: Succeeded  <- v3_b1_game.log
+AUTO  exit=0                                                          <- v3_auto1.log
+```
+
+### ① 那个洞的现况：**可答了**
+
+**`compiled=0`** ⇒ **这两趟没有编任何东西** ⇒ **这一趟的绿取自「`a17ffcb29` 那次建置产出的二进位」**
+（这一轮最後一次真的编过的建置）⇒ **「取自哪一次」现在是一个读数，不是推论。**
+**而那正是这个修法要的东西**：**不是让它每次都重编，是让「它读的是哪个档」写在每一行上。**
+
+### ② 正面的内容（`v3_auto1.log`，`OpenKoikatsu.Studio`）
+
+**23 个测跑完，22 绿、1 红。** AppearanceOps 那一族**全绿**：
+`AppearanceOpsSurvivesTheScene`、`AppearanceOpsReachesEveryOpen`、`AppearanceOpsAreCutIntoRequests`、
+`AppearanceOpsIsNamedAtEveryCopy`、`AppearanceOpsIsPartOfTheState`、`AppearanceEditsAreStagedOnly`、
+`AppearanceChangesMerge`／`EditsMerge`／`MovesMerge`、`AppearanceCardPathIsResolved`、
+`AppearanceOutfitCountIsTheCards`、`AppearanceReadSecondsAreMeasured`、`AppearanceRequestsAreUtf8`、
+`AppearanceSourceDefaultIsPickable`。
+
+**而那三道源码扫描的分母印出来了**（§六 那个 `key=145465` 的坑的守门）：
+**`key=325` 对 `code=172177`** ⇒ **远在 `code/8` 以内**；另两个 VNGE 本体对 `code=279918`；
+**`chars=1 json=3767 ops=114`** 与帐上记的一致。
+⇒ **那个「锚点按错的行尾惯例拼」的坑，这一趟仍然守得住。**
+
+### ③ 而那一红不是我的：`OpenKoikatsu.Studio.AnimatedChildPoint`
+
+**这是先前就归档给 `f-studio-ui` 的那一条**（不是这一刀造成的）
+⇒ **这里只记它仍然红**，**不动它**（别组的格）。
+**而要写明的是**：**这一趟的 23 个测里有 1 个红，所以「全绿」这句话在这一趟不成立**
+—— **成立的是「AppearanceOps 那一族全绿」。**
+
+### 没做的那一半（明写）
+
+- **没有让它重编一次再跑**（`compiled=0`）⇒ **这一趟不验「新编的二进位也绿」**，
+  只验「这一趟的绿取自哪一个档」可答；
+- **没有碰 `AnimatedChildPoint`**（别组的格）；
+- **那支脚本仍在 scratchpad**（量测脚本，不进版控）⇒ **下一个人要重跑，得照 §六 与这一节的形状重写。**
+
