@@ -5014,3 +5014,48 @@ if (bPublishFrame && PoseMode == 2 && Session.ApplyAnimFrame(AnimPhase, 0.f))
 2. **①**：静止时也套用 —— **等 (ii)**（否则补的是一个没有人读的值）；
 3. **刚性子饰品**：(i) 已经让解析器指得到私有 rig，**而它只覆盖 CPU 路**，
    且同样要等 (ii) 才看得到效果。
+
+## §AR12　真正的入口找到了（而它在 Rust 侧，不是 UE 侧），**而第一次改动到了不该动的那个**
+
+### 为什么那两道接缝 0 次：机制解释
+
+`update_render_impl` 的前半段：
+
+```rust
+let parent = bone_world(body, head, &self.parent_key)?;      // ← 源头，只查身体＋头
+let placement = mat_mul(&parent, &self.local_placement);
+…
+if self.source.deferred_dbones.is_none() { return self.skin_palette_with_policy(smr_skel, &placement, …) }
+if dbones.is_empty()                     { return self.skin_palette_with_policy(smr_skel, &placement, …) }
+…                                                             // ← 我的接缝在这之後
+```
+
+⇒ **顶点位置由 `placement` 决定，而 `placement` 的源头那一行完全没看 `ext_parent_world`**；
+而我原本那两道接缝在**动态骨那一段**，**这个部件 early return 就走了，永远到不了**
+⇒ **这就是「两支接缝各 0 次」的机制解释。**
+
+⇒ **而协调者担心的那一点（「挂点不能是事後套一个变换，必须作为输入进到那次解算里」）成立**，
+**但范围比预期小**：入口就是 `parent` 那一行，**在 Rust 侧**
+⇒ **先前把 (ii) 判成「UE 侧接线」是错的，这一笔更正它。**
+
+### 而第一次照着改，动到的是**父**不是子
+
+把那一行改成「有 `ext_parent_world` 就用它」，实机读数：
+
+| 部件 | 改前 | 改後 |
+|---|---:|---:|
+| 子（part 18，`drawn_xyz` Z） | 138.57 | **138.57（没动）** |
+| **父（part 17，`target_drawn_xyz` Z）** | 140.42 | **116.76（掉了 23.7 cm，XY 也变了）** |
+
+⇒ **效果是真的，而它落在错的部件上** ⇒ **那是一个回归** ⇒ **退回那一行，不留在树上。**
+
+### ⇒ 下一刀要先答的那一问（一个读数就够）
+
+**到底是哪些 part 身上带着 `ext_parent_world`？**
+印一行「每个 part 索引 → ext 是不是 Some」即可。两支先写死：
+- **只有 18 带** ⇒ 那么父移动是别的原因（例如父子共用某个状态），要再分；
+- **17 也带（或只有 17 带）** ⇒ **槽号 → part 索引那一层又错了一次**
+  （今天第四次栽在两个索引空间上），而修法就在那一层。
+
+**在那一问答完之前不要再改渲染那一行** —— 它已经证明自己会动到东西，
+**而「会动到东西」与「动对了东西」是两件事**。

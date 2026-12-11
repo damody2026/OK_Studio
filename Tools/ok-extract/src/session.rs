@@ -467,6 +467,15 @@ impl AccessoryRuntime {
         let profiling=policy.profiling;
         let phase_start=std::time::Instant::now();
         let sync_trace=crate::native_profile::Scope::new(8);
+        // **挂到别的饰品那一格的真正入口**（2026-12-11 二分出来的）：
+        // 下面两条 early return（`deferred_dbones` 是 None、或 `dbones.is_empty()`）
+        // 直接拿 `placement` 去蒙皮 ⇒ **顶点位置由这一行决定**，
+        // 而我原本那两道接缝在动态骨那一段（再往下），**这个部件永远到不了**
+        // ⇒ 实机读到「两支接缝各 0 次」就是这个。
+        // ⇒ 所以挂点**要在这里进到那次解算里**，不是事後套一个变换。
+        // **而第一次这样改会动到不该动的那个**（2026-12-11 实机：子没动、
+        // 而父从 140.4 掉到 116.8）⇒ 先退回来，不留回归。
+        // 下一刀要先答的是：**到底是哪些 part 身上带着 `ext_parent_world`**。
         let parent = if self.copy_weights_body && self.parent_key.is_empty() { crate::pose::ident() }
             else { crate::bone_world(body, head, &self.parent_key)? };
         let placement = crate::pose::mat_mul_pub(&parent, &self.local_placement);
