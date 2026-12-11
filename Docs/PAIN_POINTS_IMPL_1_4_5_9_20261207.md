@@ -10614,3 +10614,56 @@ if (_sex == 0) { base.chaFile.custom.body.shapeValueBody[0] = ((base.exType != 0
 **验收（先写死）**：**c12 的身体 y 跨距落到 140.9 cm 那一带，而其余 11 张的 OBJ 逐点一个位元都不变**
 （**而後者可以用同一把 OBJ 尺验：那 11 张走的是 `sex != 0`，按构造不进那个分支，但要量过才算**）。
 
+## §AR139　**成因定案并修了**：`apply` 从来没写衣服的 `part.positions`，而开卡读的就是它
+
+### ① B 线那一趟把范围翻了（264-265-F，`b8441b3ef`）
+
+**洞只在「开卡那一次」**：执行时 `set 0 → 20 → 40` 身体与衣服一起吹、外套完整、没有洞；
+**而开卡时同样的 `size=40`、同样的 `preg-moved`（身体 235、衬衫 239、外套 280），画面上就是洞。**
+**而我落的四处 log 里有三处整份 log 一声都没响**（那道 ffi 门、`native source changed`、`rewriting verts`）
+⇒ **它们不在活路上**；**只有 `rebuilt_kind1=1 left_to_stream=26` 在每次执行时设定都印、开卡时完全没印**
+⇒ **开卡根本不走 `RefreshEditorGeometry`。**
+
+### ⇒ ② 成因（读碼定案，`pregnancy.rs` 私有那一支 ＋ `session.rs:3756-3765`）
+
+```rust
+// apply 的私有 rig 那一支：换 runtime 的 source，而 part 自己的阵列一个字都没动
+runtime.replace_source(changed);
+// 而填 part.positions 的是这个（执行时的刷新路径会呼叫它，开卡那条不会）
+fn query_private_geometry(&mut self,index:usize)->bool { … part.positions=positions; … }
+```
+⇒ **身体那一支是就地改 `part.rest_positions`** ⇒ **开卡时它看得到形变**；
+**而衣服的形变只进了 runtime 的 source** ⇒ **开卡时建显示用的是 `part.positions`（还是被 push 时那份）**
+⇒ **肚子鼓了、衣服没跟** ⇒ **这正是那个不对称的全部内容**（而执行时之所以对，是因为刷新路径之後
+会呼叫 `query_private_geometry`）。
+
+### ⇒ ③ 修法：**让开卡做执行时做的那件事**（协调者③-3 那一句）
+
+`apply` 收集被换过来源的私有部件，**回圈之後逐个呼叫 `session.query_private_geometry(index)`**
+⇒ **开卡与刷新两条路从此产生同一份衣服几何。**
+
+**而这一刀自己带读数（新增 `preg-resolved`，一部件一行）**：
+
+| `OK_PREG_APPLY=40` | moved | max_disp |
+|---|---|---|
+| `o_inner_a` | **239/3434** | **39.18 mm** |
+| `o_top_jacket01_a` | **129/3599** | **31.12 mm** |
+| `o_shorts_a` | 200/1000 | 32.31 mm |
+| `cf_shoes_o_baseball`／`o_emblem_01_a` | **0** | 0.00 mm |
+
+⇒ **那三个非零的量就是「开卡时本来丢掉的东西」**；**鞋与贴布 0 是这一行自己的反面臂**；
+**而 `OK_PREG_APPLY=0` 时一行都不印** ⇒ **不该动的时候不动**（第二个反面臂）。
+
+### ④ 而画面验收只能在读卡器（已交 B 线），**而这次目标是一张已经拍出来的图**
+
+`F:\OpenKoikatsu\Saved\Tests\PregUpload_1212\c12_load_0_20_40.png` 的 **set 40 那一格**就是基准
+⇒ **修好之後「开卡那一张」要和它一致**（不穿出、外套完整、衬衫下摆鼓）。
+**而 CLI 的 OBJ 量不到这一刀**（§AR133：`apply` 写 rest／`query_private_geometry` 写 `positions`，
+而 CLI 写出的 OBJ 两种状态逐点相同）⇒ **所以 headless 的证据是上面那张 `preg-resolved` 表，不是 OBJ。**
+
+### ⑤ 而我欠一笔代价（协调者②）
+
+**AGENTS.md 明写「每加一条新警报，先让那个条件发生一次、看它响」** ⇒ **而那四处里有三处我没做这一步**
+⇒ **代价是 B 线一整趟（合并、建置、开卡、grep）换回三行沉默，而沉默在这件事上与「没发生」长得一样。**
+⇒ **这一刀的 `preg-resolved` 我先让它响过了**（`=40` 五行、`=0` 零行），**而那正是上面那两个反面臂。**
+
