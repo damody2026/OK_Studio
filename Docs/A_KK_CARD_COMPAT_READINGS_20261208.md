@@ -2565,6 +2565,60 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-12（一百四十）**脸有两支 shader，而我上一封读的是另一支** —— 而这件事本身答掉了那两个候选
+
+### 零、自报：族读错了
+
+**我们这边 `cf_O_face` 的 shader 是 `Shader Forge/main_skin`**（我自己的 `SKINSHADE` 一直印着它）
+⇒ **它走 ForgeSkin 那一族，不是 KKUTS** ⇒ **而我上一封（一百三十九）读的 `KKUTSProgram.inl:321-323` 是 KKUTS 的链。**
+**那条读数本身没错，但它适用的是「脸在 KKUTS 上」的卡** ⇒ **而「哪一支」现在是这一格的第一问。**
+
+### 一、ForgeSkin 的 `_DetailMask` 链（它取样两次，而两次用不同通道）
+
+`ForgeSkinBindings.inl`：`_DetailMask` 是 **reg 10**（宣告预设 **black**）、`_LineMask` 是 **reg 13**。
+**取样点 A（`ForgeSkinProgram.inl:200-205`）** ——
+```
+r8    = DM.sample(uv_A);   r8.xyz = 1 - r8.ywz        // r8.x = 1 − DM.G
+r4.w  = min(r6.x, r8.x)                               // r6.x = 1 − LineMask.B × _DetailNormalMapScale
+r2.w += r4.w × r3.w ;  r1.w = r1.w × r2.w             // 进「亮／暗混合」那条纯量
+```
+**而那条纯量的落点（`:229-232`）**：`r3.w = min(r1.w, r3.w)` ⇒ `r1.xyz = 1 + r3.w×r1.xyz`
+⇒ **`r1.xyz = albedo × (1 + s·X) + R³ × _SpecularColor`**
+**取样点 B（`:216-221`）** ——
+```
+r9 = DM.sample(uv_B);  t = saturate(DM.R × 1.6667);  r6.xzw = t³ × cb0[14].xyz   // cb0[14] = _SpecularColor
+```
+⇒ **①G 走 `1 − G`，而且是经 `min()` 与 `_LineMask` 合并（不是相乘 ⇒ 两个遮罩不会复利）**
+**②R 走 `R³ × 镜面色`** ⇒ **那是高光，不是压暗**
+**③而 ForgeSkin 根本没有 `_DetailMaskScale` 这个 uniform**（`ForgeSkinBindings.inl` 里只有 `_DetailMask_ST`／贴图／预设）
+⇒ **它在这一族是「宣告了也没布线」那一类**（和 `_ShadowColor` 在 skin 族同一个状况，见一百二十八）。
+
+### 二、所以协调者剩下的那两个候选，碼这样判
+
+| 候选 | 判 |
+|---|---|
+| **`_2nd_ShadeColor` 那一条** | **两支的 DM 链里都没有它**；1st／2nd shade 是 KKUTS 族的概念，ForgeSkin 的 DM 根本不碰 ⇒ **死** |
+| **「另一个通道」** | **成立，而且有两个**：**R（经 R³ 乘镜面色）**；而更重要的是 **`min()` 的另一半是 `_LineMask.B × _DetailNormalMapScale`** ⇒ **一个与 DM 无关的遮罩在同一条纯量上压暗** ⇒ **这正好解释「原作 G=0 而我们仍降 5」**（若那里 LineMask 不是 0）——**而前提是 c12 的脸在 ForgeSkin 上** |
+
+### 三、而一个推论，它比上面两条都重要
+
+**B 线的臂「`ok.Mat set cf_O_face _DetailMaskScale 0` ⇒ 250」有效** ⇒ **而 `_DetailMaskScale` 只在 KKUTS 族布线**
+⇒ **c12 的脸很可能在 KKUTS 上，不是 ForgeSkin** ⇒ **那麼一百三十九那条公式（加在 albedo 上、`k_spec·R − G`）才是 c12 的那一支**，
+**而这一节的 ForgeSkin 链是我本机卡的那一支。**
+⇒ **要 B 线给一行就能定案**：**c12 开卡时 `SKINSHADE role=head part=cf_O_face … shader=` 印的是哪一个。**
+⇒ **而两条路各自的下一步不同**：
+**KKUTS ⇒ 去读 `_notusetexspecular` 与 DM 的 R**（一百三十九那三个数，而那一族只有一个 G 项）；
+**ForgeSkin ⇒ 去读 `_LineMask` 与 `_DetailNormalMapScale`**（那里的第二个压暗来源不是 DM）。
+
+### 四、两条规矩（一条是协调者自报的，一条是我的）
+
+> **一个吻合的数值模型不是一个机制** —— 协调者两次给出误差 3% 以内的模型，两次机制都错（`t`、`t²`）。
+> **而用一个点定公式，吻合也不算证据**：要两个条件不同的点；今晚救回来的是阴影侧那只耳朵。
+
+> **而我这一条**：**读一支 shader 的公式之前，先确认那个部件真的走那一支** —— 我有一支一直在印 shader 名的仪器
+> （`SKINSHADE`），而我仍然照着族名去读了另一支的链。**「同一个属性名在不同族里的布线完全不同」这件事我自己在
+> 一百二十八写过**（`_ShadowColor` 在 `KKUTSHair` 布线、在 skin 族没有）⇒ **写过而没用上，等於没有。**
+
 ## 2026-12-12（一百三十九）那条公式读出来了 —— **它是加在 albedo 上的，不是调制阴影**；而要对的是三个数
 
 ### 一、公式（`KKUTSProgram.inl:321-323`，而这支是原作 DXBC 的移植）
