@@ -3020,6 +3020,7 @@ pub(crate) fn extract_session_from_info(
         hidden_parts: Vec::new(),
         cover_ready: None,
         acc_cache: Default::default(),
+        acc_parents: Vec::new(),
         face_runtime: Default::default(),
         anim_parameters: std::collections::HashMap::new(),
         anim_clock:Default::default(),anim_crossfade:None,anim_layer_crossfades:Default::default(),
