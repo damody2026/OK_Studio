@@ -1560,6 +1560,14 @@ pub(crate) fn report_texture_relief(part: &str, png: &[u8]) {
 /// question confidently and wrongly in **either** direction, so the gate pins both ends.
 #[cfg(test)]
 mod me_shadow_call_site_tests {
+    // **The two gates here guard different things, and neither is redundant.**
+    // `me_head_shadow_tests::a_head_materials_me_shadow_colour_resolves` guards *the key is computed right*:
+    // the (objectType, coordinate, slot, me_mat_key, property) tuple a head material's entry hashes to. It
+    // stays green on a build where nothing ever calls the lookup.
+    // `every_character_emit_asks_for_the_cards_shade_colour` guards *somebody is using it*: that the four
+    // character emits still ask. It stays green if the key shape drifts.
+    // Delete either and the other will not notice (2026-12-12, after a night in which a gate asserting the
+    // upstream table was counted four times across three lines).
     /// **The rule this cut changed is "the character's own emits ask for the card's shade colour".**
     /// `a_head_materials_me_shadow_colour_resolves` pins the lookup's key shape and
     /// `the_override_lands_on_the_part_that_was_just_emitted` pins the helper -- but both of those were already

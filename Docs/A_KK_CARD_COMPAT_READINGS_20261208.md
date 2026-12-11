@@ -2582,6 +2582,28 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 **出处**：KK `ChaControl.cs:8846/8870`、KKS `ChaControl.cs:10717/10741` ⇒ `CustomTextureCreate.cs:39` 的
 `new RenderTexture`。**那是游戏自己的常数，不是 `system.xml` 的画质项，也不是来源贴图的尺寸。**
 
+**而「参考机器」那一栏不是保真度目标** —— **它是一个 mod 设定（KSOX `Texture size limit = OriginalX2`）下的结果。**
+**下一个看到 2048 就想追的人，追的是那个玩家的设定，不是原作的行为。**（协调者 2026-12-12 批准 A 时的标题句。）
+
+### 二之二（切出来的一格）**同一个画布、不同的取样** —— 而这一格留在 A 里面
+
+**问题**：在同样 1024 的画布上，**原作是怎麼把一张 4096 的 overlay 降下来的？**
+**原作那一侧有出处**：`CustomTextureCreate.cs:39-40` ⇒ `createTex = new RenderTexture(baseW, baseH, 0, rtFormat)`、
+**`createTex.useMipMap = true`**；而画的那一刀是 **`:186 Graphics.Blit(texMain, createTex, matCreate, 0)`**
+⇒ **GPU 过的一张全屏四边形，硬体过滤，而缩小时会依 UV 导数挑 mip**（**若来源贴图有 mip chain**）。
+**我们那一侧**：`composite_overlay_rgba` 是 **CPU 在 base 的 texel 中心做一次双线性取样**
+⇒ **没有 mip、没有导数、没有 LOD** ⇒ **4:1 缩小时永远取最高一层。**
+⇒ **所以同一个 1024 画布上，两侧的取样可能不同**：**原作若取到 mip 2，那是面积平均（柔）；我们永远是点取样（花）。**
+**而那一半没有出处**：**overlay 的 `Texture2D` 有没有 mip，取决於 KSOX 建它的时候怎麼写的**
+⇒ **那是 mod 的碼，我们这棵树上没有** ⇒ **明写「没有出处」，不要猜。**
+
+**而验证它有一个陷阱（协调者点的，正是今晚那条）**：
+**B 线量到两侧的脸贴图在额头与脸颊只差 ±2** ⇒ **而那两处是平坦场**
+> **一个在平坦场上做的对照，无法回答任何关於解析度的问题。**
+⇒ **要比的是高频处**：**眼线、唇线、DetailMask G 那些硬边** ⇒ **比边缘的锐利度与有没有锯齿／摩尔纹，不是中位数。**
+**我们那张用 `OK_FACE_DUMP` 导得出**（`face_composed.png`、`detailmask_cf_O_face.png`），**原作那张 B 线有。**
+⇒ **这一格的结论决定 A 是不是真的「与原作一致」** —— **A 的前提就是那四个字。**
+
 ### 二、影响面与机制（两句话）
 
 **影响面**：**B 线量的 12 张里 8 张带脸 overlay，全部被我们缩到 1024**；而我本机 8 张里 7 张带 KSOX
