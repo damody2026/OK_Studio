@@ -9721,3 +9721,50 @@ off.contains(&(ot, coord, slot, name.clone()))       // name ＝ 那个 mesh 自
 **它要验的那个候选已经死了**（没有一笔落在上衣槽）⇒ **跑它只会得到「没有变化」，而那不说明任何事**
 ⇒ **留着那一臂的设计，等下一个候选需要它时再用**（而它目前也需要改码才关得掉，照协调者④：先说一句，不为它动共用程式）。
 
+## §AR116　我这一侧把那两个症状都查到底了：**三件都画了、贴图两张卡逐字节相同、合成出来 0% 透明**
+
+**跑法**：`ok-extract F:/Koikatsu/Koikatsu1/Koikatu <输出> F:/OpenKoikatsu/Saved/KKCompatCards/c12.png`
+（c08 同），输出在 scratchpad，**只读 F**。
+
+### ① 「内层衬衫整件不见」在我们这一侧**不成立** —— 三件都画了
+
+c12 的 manifest 有 **27 件**，上衣类 **3 件**：
+```
+role=clothes_top name=ワイシャツ    o_inner_a         (id 52005)
+role=clothes_top name=ブレザーA     o_top_jacket01_a  (id 2003262)
+role=clothes_top name=ブレザーA     o_emblem_01_a
+```
+⇒ **与 B 线读到的原作 `ct_clothesTop`（`o_inner_a`／`o_top_jacket01_a`／`o_emblem_01_a` 都 active）同名同数**
+⇒ **候选 2（subpart 挑错／被取下）死**：**我们挑到的 subpart 与原作同名，而且画了。**
+（c08 只有 2 件：没有 emblem。）
+
+### ⇒ ② 而那件衣服的贴图**两张卡逐字节相同**
+
+```
+normal map role=clothes_top name=o_inner_a        … fnv=a7cdf0a8d15542ae   （c12 与 c08 相同）
+normal map role=clothes_top name=o_top_jacket01_a … fnv=0f933cbe408170bc   （同上）
+```
+⇒ **同一件原版衣服的同一份来源** ⇒ **贴图解析那条路（候选 1）在「取到哪一张」这一层没有差别。**
+
+### ⇒ ③ 而合成出来的 MainTex **两张卡都 0% 透明**
+
+| 卡 | 合成贴图 | 透明 | 半透 |
+|---|---|---|---|
+| c12 | `…o_top_jacket01_a….png` RGBA 1024² | **0.00%** | 0.00% |
+| c12 | `…o_inner_a….png` | **0.00%** | 0.00% |
+| c08 | 同两张 | **0.00%** | 0.00% |
+
+⇒ **洞不在我们这一侧合成的 albedo 里** ⇒ **而 CLI 这条路到此为止是乾净的。**
+
+### ⇒ ④ 所以那个洞只能发生在**合成之後**：`_AlphaMask` 与渲染那一层
+
+**剩下的差别只有三个**（都已读出来，未验）：
+1. **c12 的上衣 subpart id 是 52005，c08 是 0**（两者的 entry 同名 `ワイシャツ`、同 `ab=chara/cpo_jacket_a_00.unity3d`、同 `data=p_o_top_inner01`）⇒ **来源列不同，而取到的东西相同**；
+2. **c12 多一个 emblem**（`clothes emblem kind=0 id1=9 got1=loaded`，`catalog texture cat=431 id=9 name=西 asset=emblem_08`）**而 c08 没有** ⇒ **而 emblem 是合成进 MainTex 的**（那张图 0% 透明，所以它没有打洞）；
+3. **两张卡都走 `clothes CPU fallback key=MainTex`**（KK 卡的 create 合成走的是另一条路，注解自己说 Koikatsu 1 的 `Shader Forge/create_topN` 常数布局与验证过的 Koikano 不同）⇒ **这一条两张卡相同，不是差别。**
+
+⇒ **所以下一问要问读卡器那一侧**：**那件外套在画面上拿到的 `_AlphaMask` 是什麼、`clothes_alpha_state` 给它的两个通道是什麼**
+⇒ **而那是 B 线的 `t:<name>` 能答的** ⇒ **已交给它。**
+⇒ **而协调者那条「两个相邻的症状不一定同源」在这一笔里反过来用了一次**：
+**症状②（内层下半截）在我们这一侧根本不存在为「部件缺失」** ⇒ **它和症状①很可能是同一个 alpha 的两段。**
+
