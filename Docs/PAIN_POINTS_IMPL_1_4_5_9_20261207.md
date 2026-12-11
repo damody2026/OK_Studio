@@ -12743,3 +12743,71 @@ B line's probe already reports that field (it reported `_ColorMask` as non-sRGB 
 in the same breath). **Stated plainly: this is a hypothesis from an order of magnitude, not a measurement
 -- the ratio fits, and nothing has been read on either side's `_MainTex` yet.**
 
+## AR200  What `EnableShadows=False` actually gates -- and why it is not the hidden bias
+
+### (1) It gates exactly two things
+
+Every consumer, listed:
+
+| site | effect |
+|---|---|
+| `KKRuntimeSharedMaterial.cpp:480` | `_ShadowColor` -> white for families that declare that slot |
+| `KKPreviewActor.cpp:1356` | `ShadowTint = White` in the toon shadow capture |
+| `KKPreviewActor.cpp:922/:5958/:6954` | plumbing only (the flag's default and where it is passed) |
+| `OKCrowdRuntimeScene.cpp:667` | the crowd scene decides its own (`!HGStyle`), unrelated |
+
+**Nothing else.** No ambient occlusion, no ramp dark side, no shadow map is switched off by this flag.
+
+### (2) So the worry is answerable from a measurement we already have
+
+B line measured the first of those two directly: setting `_ShadowColor` to the original's three values
+changed **0 px** on c12's hair. The second only affects the toon shadow capture's tint.
+**So the configuration difference contributes about nothing to the hair brightness**, and the comparisons
+made tonight do not rest on it.
+
+### (3) Why `False` is the default: a product style, written down
+
+`Config/DefaultGame.ini` carries it next to `RampTexture=KKPreview/MinimalistRamp.png`, and
+`Docs/CHARACTER_MINIMALIST_NO_SHADOW.md` step 3 is literally
+"关闭角色阴影强度与即时阴影深度撷取，保留轮廓和材质高光".
+**It is a chosen look, not an unfinished feature.** (The ini itself carries no comment saying so -- the
+reason lives only in that doc. Worth one line in the ini.)
+
+### (4) Running a measurement with shadows on, without touching the versioned ini
+
+UE's own command line does it: **`-ini:Game:[OpenKoikatsu.CharacterDisplay]:EnableShadows=True`**.
+No new lever needed. **Unverified here**; the cheapest check is that with it on,
+`OK_SHADOWCOLOR_RULE=1` prints **nothing** (that line only fires when the rule fires).
+
+## AR201  The hair `_MainTex`: our code already handles the original's null, so the question moves
+
+B line read the original (`23e82277e`): `cf_m_hair_b_01_00` on `main_hair` has **`tex 0 _MainTex null`**,
+while ours binds `Texture2D_64`, 1024 x 1024, sRGB. The original therefore multiplies `_Color` by the
+shader's white default, which is why its hair is 6.2 while ours is 47.
+
+**And `accessories.rs:1643-1663` already does the right thing for exactly this case:**
+```rust
+if is_native_hair_shader(&shader) || ... {
+    ...
+    // A serialized null _MainTex uses the shader's white default.
+    let null_main = m.mat.as_ref().is_some_and(|mat| mat.slot("_MainTex").is_none_or(str::is_empty));
+    if m.texture_png.is_none() || (null_main && !main_from_me) {
+        m.texture_png = crate::unity::solid_png([1.0; 4], 8, 8);   // 8x8 white
+    }
+```
+with a comment that even explains why it must stay 8x8 white rather than baking the mask into it.
+
+**So the branch exists and the hair should be getting white.** That leaves two readings, and they are
+cheap:
+
+1. **does `mat.slot("_MainTex")` return a name for `cf_m_hair_b_01_00` on our side?**
+   If it does, `null_main` is false and we decode that texture -- i.e. the serialized material records a
+   texture *name* while the original binds null at runtime. That is a difference in how the slot is read,
+   not a missing branch.
+2. **is `main_from_me` true for this part?** Then the card's Material Editor supplies the albedo and the
+   branch is skipped deliberately -- and the question becomes why the original does not show it.
+
+Either way the fix is not "add a null case"; it is to find which of those two is true.
+**This sits in `accessories.rs`, which is not in either line's assigned set -- raised to the coordinator
+rather than edited.**
+
