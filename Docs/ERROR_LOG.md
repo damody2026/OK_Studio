@@ -26579,3 +26579,14 @@ release → released 0 slot(s)                          ← 因为我本来就�
 **读数**（x 705–744 每列中位，预设＝`Accept1211b`，同座标）：眉毛主体 y600–618 预设 (177,166,174)→开阴影 **(16,10,56)**（整条深藏青）；眉上皮肤 y588–598 预设 (232,207,211)→开阴影 (223,188,193)。参考眉毛 (169,156,168)。
 ⇒ **两支都不是**：没有掉到 ≈169，也没有维持 ≈177；开阴影把眉毛整条推到暗部色（与 264-165 眉毛变深藏青同一个现象）。这个开关对眉毛是全有或全无，量不出一个约 0.95 的温和项 ⇒ 「0.95 来自阴影项」这一笔用这个开关**判不了**，仍留在 A 线那条机制问。同一张图的眉毛 MID：`M_ForgeEyeWhiteLod_Fg_Flat`，`_shadowcolor = 0.354 0.368 0.518 1`、`_ambientshadowG = 0.019 0.027 0.039 0.218`。
 **规矩补标**：①自报与交付值分岔，最常见的是「後面还有一次写入」而不是有人重算 ⇒ 每次写入标 `stage=`；②c09 的卡自己把身体线关掉（`_linetexon=0`）⇒ 用 c09 谈「那条线该不该出现」的读数要先排除它（264-163／166／169 的 c09 那一栏都适用）；③264-173 的锁骨／肩延後条件是**被讲出来作废的**（遮罩已证同一份、那几笔不在线项），不是默默丢掉。
+## 264-175（2026-12-11，F 树，f-yvonne）：`_ambientshadowG.a = 0.218` 是这个 KK 安装 `system.xml` 的 `<shadowDepth>0.2179487</shadowDepth>`，原样交付——不是 C++ 又乘一次，也不是我们算错；0.26 只是 `system.xml` 没有这一项时的退回值
+
+**做法**：读码＋读档，没有跑 CLI。`late float write` 那支仪器只盯 `LATE_WRITE_KEYS`（`_linetexon`、`_linewidthG`、`_DetailNormalMapScale`、`_LineMask_ST`，`profile.rs`），**不含 `_ambientshadowG`／`_ShadowColor`**，跑它答不了这一问 ⇒ 改走读码。
+**每一阶段**：
+1. 档：`F:/Koikatsu/Koikatsu1/Koikatu/UserData/config/system.xml` 有 `<SelfShadow>True</SelfShadow>`、`<shadowDepth>0.2179487</shadowDepth>`。
+2. Rust `material_editor.rs` `configured_shadow_depth`：读 `<shadowDepth>`，读不到才用 0.26，回传 `1 - depth` ⇒ 这个安装是 1 − 0.2179487 = 0.7820513 ⇒ `session.shadow_depth`（`extract.rs:3026`）→ FFI `shadow_depth`。
+3. C++ `KKPreviewActor.cpp:5948`：`ShadowParams.AmbientDepth = View.shadow_depth`（0.782）；`:5964` 非 Studio 比对时 `AmbientAlpha = 1 - AmbientDepth`（0.218），rgb `(0.019, 0.027, 0.039)`。
+4. `KKRuntimeSharedMaterial.cpp:391`：`_ambientshadowG` = `Scene.Ambient`，`.A = StudioShadowGlobals ? _ShadowDepth : 1 - _ShadowDepth`；`EnableShadows=False` 且不是 KoikanoSkin 时 `.A = 1`。阴影开 ⇒ 不进那个 `=1` ⇒ 0.218。
+⇒ 读码判：这一路只有两次「1 −」互相抵消，没有乘法；实机 0.218 就是档里那个数。**与 rgb 一致**：实机读到的 rgb (0.019, 0.027, 0.039) 正是 `:5966` 的常数。`_ShadowColor` 那一路（`:415-416`）：卡解析出的值，`EnableShadows=False` 时改白；实机 (0.354, 0.368, 0.518) 是哪一步写的没有追。
+**协调者三支**：都不是原样的那三支——Rust 算出来的也不是 0.26（是 0.782，交付前再取 1 −）；没有 late write，因为这个键不在仪器里。答案是：**值来自使用者这个安装的设定档，0.26 只是缺省**。
+**未量**：参考截图（`KKShotCoord12`）是不是用同一份 `system.xml` 拍的；原作 `GraphicData.shadowDepth` 在角色模式下怎么用（`Manager.Character` 直接用 depth，那一侧由 A 线答）。若参考也读这份档，两边都是 0.218，那个「阴影开了暗约 3 倍」就不在这个数上。
