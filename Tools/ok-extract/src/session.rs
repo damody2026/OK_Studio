@@ -2830,17 +2830,6 @@ impl OkSession {
                 }
             }
         };
-        if !ext_order.is_empty() {
-            // 这一帧要解算的那些（和下面同一个筛法）。
-            let here: Vec<usize> = self.parts.iter().enumerate()
-                .filter(|(i,p)| p.runtime_accessory.is_some() && leader_of[*i].is_none() && !hidden(*i) && pass.wants(*i))
-                .map(|(i,_)| i).collect();
-            let (sequential, _) = crate::acc_parent_ext::partition_for_solve(&ext_order, &here);
-            for index in sequential {
-                let Some(part) = self.parts.get_mut(index) else { continue };
-                update((index, part));
-            }
-        }
         if parallel&&self.parts.iter().filter(|p|p.runtime_accessory.is_some()).count()>=8 {
             // The biggest first (longest job first): her body tights, at index 35 of 36, started 0.6 ms after the others and
             // its cover push ended the whole solve (OK_ACC_PART_PROFILE, 2026-11-10). Each part is still solved on its own.
@@ -2857,6 +2846,25 @@ impl OkSession {
             let update=&update;
             native_parallel_work(||rayon::scope_fifo(|s|for item in order {s.spawn_fifo(move|_|update(item));}));
         } else {self.parts.iter_mut().enumerate().for_each(update);}
+        // **循序段跑在并行段之後**（协调者 2026-12-11 的 (a)）：
+        // 父饰品若**不带** `okAp` 条目，它留在并行段 ⇒ 循序段若先跑，读到的是**还没解算的它**。
+        // 放在之後，父饰品已经解完；循序段只需要在「参与的槽」之间维持拓扑序。
+        // (b)「`involved` 取传递闭包」也正确，但会把父饰品从并行段抽走 ——
+        // 而父饰品可能正是耗时大的那几个（那条按耗时排序的注解讲的就是这个代价）。
+        if !ext_order.is_empty() {
+            debug_assert!(crate::acc_parent_ext::schedule_is_dependency_safe(&ext_order, &self.acc_parents).is_ok(),
+                "排程不满足依赖：{:?}", crate::acc_parent_ext::schedule_is_dependency_safe(&ext_order, &self.acc_parents));
+            // 这一帧要解算的那些（和下面同一个筛法）。
+            let here: Vec<usize> = self.parts.iter().enumerate()
+                .filter(|(i,p)| p.runtime_accessory.is_some() && leader_of[*i].is_none() && !hidden(*i) && pass.wants(*i))
+                .map(|(i,_)| i).collect();
+            let (sequential, _) = crate::acc_parent_ext::partition_for_solve(&ext_order, &here);
+            for index in sequential {
+                let Some(part) = self.parts.get_mut(index) else { continue };
+                update((index, part));
+            }
+        }
+
         // The early pass leaves the followers and the cover field to the pass after her clothes.
         if pass.early() {self.cover_ready=Some(cover_field);if let Some(k)=keep {self.acc_cache.leaders=Some((k,leaders_owned,particle_ids));}crate::okanim::prof::add(19,t_parts);return;}
         if leader_of.iter().any(Option::is_some) {

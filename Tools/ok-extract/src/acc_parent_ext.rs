@@ -277,7 +277,8 @@ pub fn attach_point_on_accessory(
     Some(crate::pose::mat_mul_pub(&crate::pose::mat_mul_pub(parent_world, x_local), &b))
 }
 
-/// **解算顺序**：父饰品要先算完。回传槽号的拓扑序（只含 `outfit` 这一套、且参与挂接的那些），
+/// **解算顺序**：父饰品要先算完。回传槽号的拓扑序 —— **只含自己带 `okAp` 条目的那些**
+/// （没有条目的祖先留在并行段，见 `children_done` 那一段的注解），且只含 `outfit` 这一套，
 /// **有环就回 `None`** —— 呼叫端必须拒绝那一套的扩展挂点，
 /// 不可以挂死、不可以堆叠溢出、也不可以静默吃掉一帧。
 pub fn solve_order(outfit: usize, ext: &[AccBoneParent]) -> Option<Vec<usize>> {
@@ -292,7 +293,11 @@ pub fn solve_order(outfit: usize, ext: &[AccBoneParent]) -> Option<Vec<usize>> {
         while let Some((at, children_done)) = stack.pop() {
             if children_done {
                 state.insert(at, 2);
-                order.push(at);
+                // **只收自己有条目的槽**（协调者 2026-12-11 的 (a)）：没有条目的祖先留在
+                // **并行段**，而并行段跑在循序段之前 ⇒ 它已经解完。把它也收进来就成了 (b)
+                // （传递闭包），会把可能最耗时的父饰品从并行段抽走。
+                // 走访仍然经过它（环要侦测得到、顺序要排得对），只是不放进结果。
+                if mine.iter().any(|e| e.slot == at) { order.push(at); }
                 continue;
             }
             match state.get(&at).copied().unwrap_or(0) {
@@ -554,10 +559,14 @@ mod partition_tests {
         let (seq, par) = partition_for_solve(&order, &indices);
 
         // 循序那一段是拓扑序（父在前），不是 indices 的顺序。
+        // **槽 1 不在循序段**：它自己没有 `okAp` 条目 ⇒ 按 (a) 留在并行段，而并行段跑在
+        // 循序段**之前** ⇒ 它已经解完。（2026-12-11 改的：原本 `solve_order` 把没有条目的
+        // 祖先也收进来，那是 (b)，会把可能最耗时的父饰品从并行段抽走。）
+        assert!(!seq.contains(&1), "没有自己条目的祖先被收进循序段了（那是 (b)）：{seq:?}");
         let at = |s: usize| seq.iter().position(|x| *x == s).expect("不在循序段里");
-        assert!(at(1) < at(2) && at(2) < at(3), "循序段不是父先算：{seq:?}");
-        // 并行那一段保住原顺序。
-        assert_eq!(par, vec![35, 7, 0], "并行段被动了顺序或收了参与的槽");
+        assert!(at(2) < at(3), "循序段不是父先算：{seq:?}");
+        // 并行那一段保住原顺序，而且**含那个没有条目的父槽**。
+        assert_eq!(par, vec![35, 7, 1, 0], "并行段被动了顺序，或没收那个没有条目的父槽");
         // 不重叠、不漏：两段合起来正好是这一帧要解算的那些。
         let mut all = seq.clone(); all.extend(par.iter().copied());
         all.sort_unstable();
@@ -619,5 +628,73 @@ mod untouched_fast_path_tests {
         assert!(empty_guards >= 1, "`acc_parents` 空时的早退不见了 —— 每张卡都会走进新路");
         assert_eq!(session.matches("if ext_order.contains(&index) {return;}").count(), 1,
             "update 里那个跳过循序段的判断不见了，或写法变了（这道门只认这一种写法）");
+    }
+}
+
+/// **排程的依赖安全**：每一条扩展挂点的 `target_slot`，要么**不在循序段里**
+/// （那它在**并行段**、已经解完 —— 循序段跑在并行段之後），要么在循序段里**更前面**。
+///
+/// 这一格**今天量不到对错**（扩展挂点 0 笔 ⇒ 任何次序都对），所以它靠门，不靠跑一次。
+/// 回 `Err` 时**指名是哪一个槽**。
+pub fn schedule_is_dependency_safe(sequential: &[usize], ext: &[AccBoneParent]) -> Result<(), String> {
+    let pos = |s: usize| sequential.iter().position(|x| *x == s);
+    for e in ext {
+        let Some(child) = pos(e.slot) else { continue };   // 这一帧没解算它
+        match pos(e.target_slot) {
+            // 父也在循序段 ⇒ 必须更前面。
+            Some(parent) if parent >= child => return Err(format!(
+                "槽 {} 挂在槽 {} 上，而它在循序段里排在 {} 之後（{sequential:?}）",
+                e.slot, e.target_slot, e.target_slot)),
+            // 父不在循序段 ⇒ 它在并行段，而并行段先跑完 ⇒ 安全。
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod schedule_order_tests {
+    use super::*;
+
+    fn e(slot: usize, target: usize) -> AccBoneParent {
+        AccBoneParent { outfit: 0, slot, target_slot: target, bone: "b".into() }
+    }
+
+    /// **「父饰品不带 `okAp`、子带」那个夹具** —— 协调者点名的那一格，而它正是
+    /// 「循序段跑在并行段之前」会错、而**今天量不到**的那一格（扩展挂点 0 笔）。
+    ///
+    /// 夹具：槽 1 是父（**自己不带任何 `okAp` 条目** ⇒ 它留在**并行段**），槽 2 是子。
+    /// ⇒ 循序段只有 `[2]`，而父在并行段 ⇒ **只有「循序段跑在并行段之後」才安全**。
+    ///
+    /// **这个夹具自带「它测不测得到次序」的断言**（规矩「夹具以你没预料的方式失败时…」）：
+    /// 若父也进了循序段，那这个夹具测的就变成「循序段内部的顺序」，
+    /// 而**不是**「父在并行段」那一格 —— 下面那条 `assert!(!sequential.contains(&1))` 就是它。
+    #[test]
+    fn a_parent_without_an_okap_entry_is_solved_in_the_parallel_segment_which_runs_first() {
+        let ext = vec![e(2, 1)];                       // 2 挂在 1 的骨上；1 自己没有条目
+        let order = solve_order(0, &ext).expect("没有环");
+        let here = vec![1, 2, 7];
+        let (sequential, parallel) = partition_for_solve(&order, &here);
+
+        // 夹具自检：父**不在**循序段（否则这个夹具测的是别的东西）。
+        assert!(!sequential.contains(&1),
+            "夹具退化了：父也进了循序段，那这条测的就不是「父在并行段」那一格（{sequential:?}）");
+        assert!(parallel.contains(&1), "父不在并行段，那它这一帧没人解算（{parallel:?}）");
+        assert!(sequential.contains(&2), "子不在循序段（{sequential:?}）");
+
+        // 性质：这个排程是依赖安全的 —— 父在并行段，而并行段跑在循序段**之前**。
+        schedule_is_dependency_safe(&sequential, &ext).expect("父在并行段，该是安全的");
+
+        // 循序段内部也要对：3 挂 2、2 挂 1，三个都带条目 ⇒ 循序段里父要更前面。
+        let chain = vec![e(3, 2), e(2, 1)];
+        let order = solve_order(0, &chain).unwrap();
+        let (seq, _) = partition_for_solve(&order, &[1, 2, 3]);
+        schedule_is_dependency_safe(&seq, &chain).expect("拓扑序该是安全的");
+
+        // **反面臂的那一面**：把循序段颠倒 ⇒ 必须被指名拒绝，而且讯息要点出哪个槽。
+        let mut reversed = seq.clone(); reversed.reverse();
+        let err = schedule_is_dependency_safe(&reversed, &chain)
+            .expect_err("顺序反了却说安全");
+        assert!(err.contains("挂在槽"), "错误讯息没有指名是哪个槽：{err}");
     }
 }
