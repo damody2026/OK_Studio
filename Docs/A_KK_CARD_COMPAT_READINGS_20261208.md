@@ -2565,6 +2565,46 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（一百一十九）ramp 结案：**同一个安装、同一个 id、同一张 `gt_ramp_01`** —— 而「id 不是身分」有一个实例
+
+### 一、两侧读的是同一个 `system.xml`
+
+| 侧 | 游戏根目录 | `rampId` | `rampGUID` |
+|---|---|---|---|
+| 参考（B 线那一跑） | `F:\Koikatsu\Koikatsu1\Koikatu` | **1** | **（没有这一行）** |
+| 我这几跑的 CLI | 同上 | **1** | **（没有这一行）** |
+
+⇒ **同一个档、同一个设定** ⇒ **协调者的第一支** ⇒ **而资产身分也印出来了**：
+
+```
+ok-extract: RAMP source id=1 guid=<none> bundle=chara/mt_ramp_00.unity3d tex=gt_ramp_01
+            root=F:/Koikatsu/Koikatsu1/Koikatu
+ok-extract: RAMP label=session bound=yes size=256x4 bytes=474 digest=6bbaba33bb1bc2f4 （u=0.5 的硬阶梯）
+```
+⇒ **原作读的也是这个安装的 `abdata/chara/mt_ramp_00.unity3d` 里的 `gt_ramp_01`**
+⇒ **ramp 结案**（B 线那一侧产不出 digest，所以这一格的强度到「同设定、同资产」为止，不到「同位元」）。
+
+### 二、而顺手撞到一个实例：**`rampId` 不是身分**
+
+**读卡器设定的游戏根目录是 `D:/KoikatuSunshinezz`（KKS）**（`Saved/Config/WindowsEditor/GameUserSettings.ini`
+的 `[OKGameRoot] Root=`，它覆写 ini），**而那个安装的 `system.xml` 是 `rampId=1` ＋ `rampGUID=Augh.MinimalShadow`**
+⇒ **同一个 id 1 在两个安装里是两张不同的图**（一边 vanilla 的 `gt_ramp_01`、一边一个 zipmod 的「最小阴影」）
+⇒ **所以「两边都是 rampId=1」不等於「同一张 ramp」。**
+**而它不会污染这十二张 KK 卡的比较**：**KK1 的卡开不进 KKS 安装**（CLI 明讲
+`klara.png is a Koikatsu 1 card`）⇒ **KK 卡的开卡一定走 KK1 那个根目录。**
+⇒ **但 B 线那一侧要讲清楚一件事**：**它拍我们这一侧时读卡器用的是哪一个根目录** ——
+**若将来拿 KKS 卡做同样的比较，我们这一侧会用 `Augh.MinimalShadow` 而 KKS 原作那一跑也会**，仍是同侧对同侧；
+**真正要防的是「一边 KK1、一边 KKS」的跨安装比较。**
+⇒ **写成规矩**：**ramp 的身分是（安装、id、GUID），不是 id。**
+
+### 三、而这一跑有两件要照实说，都是别线的
+
+- **整套测试有一跑红**：`catalog_textures::catalogue_resolve_tests::an_absent_archive_takes_a_vanilla_shaped_id_off_…`
+  （`catalog_textures.rs:1469`）⇒ **隔离跑：拿掉我那一笔印字 EXIT=0、放回去也 EXIT=0**
+  ⇒ **不是我的那一笔**；而**乾净重跑整套 767/0 绿** ⇒ **当时树上有别线正在写 `session.rs`**
+  ⇒ **记成「整套跑的一次 flake，隔离与重跑都绿，归不到我的改动」，不记成「绿」。**
+- **编辑器目标第一次 `LNK1104`**（`OKHGShading.dll` 被别组的编辑器锁着）⇒ **没动他们的程序，稍後重试 EDITOR=0。**
+
 ## 2026-12-11（一百一十八）法线那一读做成两端，而它一次服务两格 —— 而额头那一格的数据指反方向
 
 ### 一、仪器（`stage=` 两端，kage 的那一支多了交付端）

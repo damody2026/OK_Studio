@@ -423,6 +423,13 @@ pub(crate) fn configured_ramp_png_uncached(game_root: &Path, vanilla: &ChaListCa
         });
     }
     let entry = vanilla.get(432, id)?;
+    // **The asset the id resolves to, said out loud.** `rampId` is an index into that *installation's* category
+    // 432, so the same number names a different texture in two installs -- the KK1 tree answers it from vanilla
+    // abdata while the KKS tree has `rampGUID=Augh.MinimalShadow` on the same id 1. An id is therefore not an
+    // identity: comparing two sides by `rampId` alone would call two different ramps the same ramp.
+    crate::profile::line(format!(
+        "ok-extract: RAMP source id={id} guid=<none> bundle={} tex={} root={}",
+        entry.info("MainTexAB"), entry.main_tex, game_root.display()));
     let bundle = crate::gamefs::read_source(game_root.join("abdata").join(entry.info("MainTexAB"))).ok()?;
     crate::unity::named_png_from_bytes(bundle, &[&entry.main_tex]).map(|(_, b)| b)
 }
