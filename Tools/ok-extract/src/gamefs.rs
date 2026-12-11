@@ -223,6 +223,14 @@ fn fallback_roots() -> Option<std::sync::RwLockReadGuard<'static, Vec<Fallback>>
 pub fn fallback_active() -> bool { !FALLBACK.read().unwrap().is_empty() }
 
 /// Game settings files (logical keys) read from the installation when one is given (see `read`).
+///
+/// **Reading one more of this machine's settings means adding it here in the same change.** This list is what
+/// an OK card carries with it; a setting read but left out of it makes a card that looks one way on the
+/// machine it was converted on and another way everywhere else, and that breaks the one promise an OK card
+/// makes -- it opens from itself. A card that renders differently per machine is worse than a setting we never
+/// read, because nothing announces it (2026-12-12, while weighing whether to follow KSOX's `Texture size
+/// limit`: the setting decides the composite canvas, so its absence here would silently halve or double a
+/// card's face texture elsewhere).
 const INSTALLATION_SETTINGS: &[&str] = &["userdata/config/system.xml", "bepinex/config/com.deathweasel.bepinex.uncensorselector.cfg"];
 
 /// The game installation exposed by the current fallback, if any.
