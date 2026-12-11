@@ -2565,6 +2565,43 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（一百一十七）那一组是 **9 个族，不是 31 个**（而它们全是眼睛／眉毛，kage 是其中一个）
+
+### 一、先更正一个数
+
+**「40 对 9」是两个独立的计数，不是 40 里面分出 31**：
+**40 个族宣告大写 `_ShadowColor`、9 个族宣告小写 `_shadowcolor`**，而**两者的交集是 0**（机械核过）。
+**而改动的方向是**：旧的比较不分大小写 ⇒ `U.Name == TEXT("_ShadowColor")` **也打到小写的那 9 个**
+⇒ 它们在无阴影预设下被洗白 ⇒ **修好之後不洗的就是那 9 个**（大写那 40 个行为不变）。
+
+### 二、那 9 个族与它们的 shader 名
+
+| 族 | shader 名 | 来源包 |
+|---|---|---|
+| `ForgeEye` | `Shader Forge/toon_eye_lod0` | KK 原版（Shader Forge） |
+| `ForgeEyeWhite` | `Shader Forge/toon_eyew_lod0` | 同上 |
+| **`ForgeEyeWhiteLod`** | `Shader Forge/toon_eyew_lod0` | 同上 —— **kage 走的就是这一个** |
+| `KKUTSEye` | `KKUTSeye` | KKUTS |
+| `KKUTSEyeWhite` | `KKUTSeyew` | KKUTS |
+| `KoikanoEye` | `Koikano/main_eye` | Koikano 头 mod |
+| `KoikanoEyeWhite` | `Koikano/main_eyew` | 同上 |
+| `KoikanoBrow` | `Koikano/main_eyeb` | 同上（**唯一的眉毛**） |
+| `XukmiEyeWhite` | `xukmi/EyeWPlus` | xukmi shader pack |
+
+⇒ **部件面是同一小把：虹膜、眼白、kage、眉毛**，**而它跨五个 shader 包**（Forge／KKUTS／Koikano／xukmi）
+⇒ **所以 B 线要量的不是「30 个没人看过的族」，而是「眼睛那一组部件，在每张卡实际落到哪个包」。**
+**klara（KK1）实测**：虹膜 `cf_ohitomi_l02`／`r02` → `toon_eye_lod0`（ForgeEye），
+而 manifest 里的部件名有 `hitomi`×12、`eyeline`×9、`mayuge`×3、`kage`×3、`eyew`×0。
+
+### 三、所以那一刀的影响面讲清楚了
+
+**先前被洗白、现在不洗的是「虹膜／眼白／kage／眉毛」这一组** ——
+**kage 是其中一个（所以环出现了），而另外那几个部件没有人单独看过。**
+⇒ **三支（给 B 线）**：**往原作走 ⇒ 顺手的收获**；**离开原作 ⇒ 回归，那时再谈要不要只对 kage 那一族恢复旧行为**；
+**在那 12 张卡上根本不出现（Koikano／xukmi 这两包要装了头 mod 才有）⇒ 记一格「改对了而且在现有样本上无影响」。**
+⇒ **而方向上要先讲明一件事**：**原作那一侧这些材质也带着 `_shadowcolor` 的宣告值**
+⇒ **「不洗白」本来就是忠实的那一边** ⇒ **若量出来离开原作，要先怀疑我们对那个值的用法，而不是回去洗白。**
+
 ## 2026-12-11（一百一十六）那 27 处的影响面：**只有一个名字的行为变了**（而两族要在帳上分开）
 
 ### 一、清单（机械产生：27 个呼叫处、22 个不同字面，对照 292 个宣告为 uniform 的名字）
