@@ -976,12 +976,17 @@ pub(crate) fn report_detail_mask(role: &str, mesh: &crate::unity::ExtractedMesh)
     // from" are two different claims: the mark lives in `resolve_head_detail_texture`, and whether the face
     // passes through that function at open is exactly what this field answers (2026-12-12, after the reader
     // showed the texture arriving without an sRGB flag while both gates were green).
+    // And every key this mesh carries. On the KKS tree the face reached this point with `_DetailMask`
+    // **absent** while `attach_material_texs` had written it with `srgb=1` seven times -- and no instrumented
+    // remove fired. Two meshes can share a name and a material name and still be different objects, so the
+    // key set tells "the entry was removed" apart from "this is not the mesh that got it" (2026-12-12).
+    let keys = mesh.runtime_textures.keys().cloned().collect::<Vec<_>>();
     let rt = mesh.runtime_textures.get("_DetailMask")
         .map_or("<absent>".to_owned(), |s| format!("[filter{} wrap{},{} srgb{} mip{}]", s[0], s[1], s[2], s[3], s[4]));
     let Some(png) = mesh.detail_mask_png.as_ref() else {
         crate::profile::line(format!(
             "ok-extract: DETAILMASK role={role} part={} NO MASK BOUND (asset slot={slot}) rt={rt} \
-             _DetailMaskScale={scale} _notusetexspecular={spec}", mesh.name));
+             _DetailMaskScale={scale} _notusetexspecular={spec} keys={keys:?}", mesh.name));
         return;
     };
     let rect = std::env::var("OK_FACE_UV_RECT").ok()
@@ -1020,7 +1025,7 @@ pub(crate) fn report_detail_mask(role: &str, mesh: &crate::unity::ExtractedMesh)
     }
     crate::profile::line(format!(
         "ok-extract: DETAILMASK role={role} part={} slot={slot} rt={rt} size={w}x{h} rect={rect:?} \
-         rect_mean={} rect_px={n_in} whole_mean={} _DetailMaskScale={scale} _notusetexspecular={spec}{wrote}",
+         rect_mean={} rect_px={n_in} whole_mean={} _DetailMaskScale={scale} _notusetexspecular={spec}{wrote} keys={keys:?}",
         mesh.name, mean(inside, n_in.max(1) as f64), mean(all, (w as u64 * h as u64).max(1) as f64)));
 }
 

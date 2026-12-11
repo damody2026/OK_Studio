@@ -1635,7 +1635,17 @@ pub(crate) fn extract_session_from_info(
             let _seg_me = crate::unity::segment("face/me masks");
             if let Some(png) = me_texture(Some(&card.me_tex), outfit, "head", None, &mesh, "detailmask") {
                 mesh.detail_mask_png = Some(png.to_vec());
-                mesh.runtime_textures.remove("_DetailMask");
+                // Dropping the bundle's sampling record is right -- it described the bundle's texture, and this one
+            // replaces it. **But the face's mask is still sRGB**, and for four attempts this `remove` was why
+            // the flag never reached the picture: the entry was not overwritten with 0, it was absent, so the
+            // renderer fell back to its own default (`srgb=0` in the audit). The mark was put at three other
+            // sites first, each on a path the face does not take on the tree the reader uses (2026-12-12).
+            mesh.runtime_textures.remove("_DetailMask");
+            crate::material_editor::log_rt_site(
+                "extract.me-detailmask-replaced", &mesh.name, "_DetailMask", None);
+            crate::head_body::mark_face_detail_mask_srgb(&mesh.name.to_ascii_lowercase(), &mut mesh);
+            crate::material_editor::log_rt_site("extract.me-detailmask-remarked", &mesh.name, "_DetailMask",
+                mesh.runtime_textures.get("_DetailMask").copied());
             }
             if let Some(png) = me_texture(Some(&card.me_tex), outfit, "head", None, &mesh, "linemask") {
                 mesh.line_mask_png = Some(png.to_vec());
