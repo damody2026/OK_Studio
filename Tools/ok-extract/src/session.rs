@@ -2921,10 +2921,10 @@ impl OkSession {
                         let target = self.parts.get(*self.parts_of_accessory_slot(e.target_slot).first()?)?;
                         let t = target.runtime_accessory.as_ref()?;
                         let rig = t.solved_rig()?;
-                        let t_parent = match &t.ext_parent_world { Some(w) => *w,
-                            None => crate::bone_world(body, head, &t.parent_key)? };
-                        crate::acc_parent_ext::attach_point_on_accessory(
-                            &t_parent, &t.local_placement, rig, &e.bone)
+                        // **已解算的 rig 就是世界空间的** —— 再乘 `parent_world · x_local`
+                        // 会多算一次（2026-12-11 实机：骨自己 1.1491 m，乘完 2.2560 m）。
+                        // 两条路（静止那支与这一支）要用同一个结论，否则接缝会跳。
+                        crate::acc_parent_ext::bone_in_private_rig(rig, &e.bone)
                     });
                 let Some(part) = self.parts.get_mut(index) else { continue };
                 if let Some(r) = part.runtime_accessory.as_mut() { r.ext_parent_world = ext; }
@@ -9158,11 +9158,13 @@ impl OkSession {
         let idx = *self.parts_of_accessory_slot(e.target_slot).first()?;
         let t = self.parts.get(idx)?.runtime_accessory.as_ref()?;
         let rig = t.solved_rig()?;
-        let t_parent = match &t.ext_parent_world {
-            Some(w) => *w,
-            None => crate::bone_world(self.body_skel.as_ref(), self.head_skel.as_ref(), &t.parent_key)?,
-        };
-        crate::acc_parent_ext::attach_point_on_accessory(&t_parent, &t.local_placement, rig, bone)
+        // **已解算的 rig 本身就是世界空间的** —— 2026-12-11 实机量到：
+        // 那根骨在 rig 里自己的平移是 1.1491 m（≈114.9 cm，角色尺度），
+        // 而再乘一次 `parent_world · x_local` 得到 2.2560 ≈ 1.1491 + 1.1069 ⇒ **多乘了一次**。
+        // （`attach_point_on_accessory` 的前提是**作者给的**本地 rig；
+        // 我把 `solved_rig()` 喂进去，前提就不成立了。）
+        let _ = &t.local_placement;
+        crate::acc_parent_ext::bone_in_private_rig(rig, bone)
     }
 
     pub fn acc_parents_report(&self) -> serde_json::Value {
@@ -9221,6 +9223,18 @@ impl OkSession {
             // 「被画出来的那个东西在那里」是两件事（2026-12-11 栽过两次）。
             // UE 用这个索引去拿 component 的世界位置，填成 `drawn_xyz`。
             "part_index": self.parts_of_accessory_slot(e.slot).first().map(|i| *i as i64),
+            // **那根骨在父的 rig 里自己的平移** —— 一个读数就定得了
+            // 「`parent_world · x_local` 是不是多乘的」：
+            // 若它本身已经接近世界高度，那个 rig 就是世界空间的，组合就错了。
+            "bone_raw_xyz": self.parts_of_accessory_slot(e.target_slot).first()
+                .and_then(|i| self.parts.get(*i))
+                .and_then(|p| p.runtime_accessory.as_ref())
+                .and_then(|t| t.solved_rig())
+                .and_then(|rig| crate::acc_parent_ext::bone_in_private_rig(rig, &e.bone))
+                .map(|b| serde_json::json!([b[0][3], b[1][3], b[2][3]])),
+            // **父自己画在哪** —— 用来分辨两个候选：画的那条路没吃挂点，
+            // 还是**挂点本身算在错的空间**（父是头发饰品，它该在头附近）。
+            "target_part_index": self.parts_of_accessory_slot(e.target_slot).first().map(|i| *i as i64),
             "attach_xyz": self.acc_parent_bone_world(&e.bone).map(|m| serde_json::json!(
                 [m[0][3], m[1][3], m[2][3]])),
             // **而 on／off 要在同一次跑里读得出来**：跨两次跑的截图比不了（相位不同），

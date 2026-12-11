@@ -207,6 +207,16 @@ static FMCPObject State(UOKCharacterController* G,FOKCharacterMCPState& S,bool b
       Xyz.Add(MakeShared<FJsonValueNumber>(Loc.Z));
       (*E)->SetArrayField(TEXT("drawn_xyz"),Xyz);
       (*E)->SetStringField(TEXT("drawn_follow_bone"),Part.RigidFollowBone.IsNone()?TEXT(""):Part.RigidFollowBone.ToString());
+      // 父饰品自己画在哪：若父的 drawn 在头附近而挂点远高於它，错的是**挂点的空间**。
+      int32 TIndex=-1;
+      if((*E)->TryGetNumberField(TEXT("target_part_index"),TIndex)&&G->PreviewActor->Parts.IsValidIndex(TIndex)){
+       const FKKLoadedPart& TPart=G->PreviewActor->Parts[TIndex];
+       if(IsValid(TPart.Comp)){const FVector TLoc=TPart.Comp->Bounds.Origin;
+        TArray<TSharedPtr<FJsonValue>> TXyz;
+        TXyz.Add(MakeShared<FJsonValueNumber>(TLoc.X));
+        TXyz.Add(MakeShared<FJsonValueNumber>(TLoc.Y));
+        TXyz.Add(MakeShared<FJsonValueNumber>(TLoc.Z));
+        (*E)->SetArrayField(TEXT("target_drawn_xyz"),TXyz);}}
      }
     R->SetObjectField(TEXT("accessory_parents"),Parsed);}}}
  if(G->PropertyStatus)R->SetStringField(TEXT("property_status"),G->PropertyStatus->GetText().ToString());if(G->AppearanceStatus)R->SetStringField(TEXT("appearance_status"),G->AppearanceStatus->GetText().ToString());if(G->LightingFilterStatus)R->SetStringField(TEXT("filter_status"),G->LightingFilterStatus->GetText().ToString());
