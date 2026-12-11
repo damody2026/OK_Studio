@@ -9857,3 +9857,45 @@ c08  MAT o_top_jacket01_a （同上，逐字相同）
 - **「两张卡走不同的合成路径」已排除**：**两张卡都走 `clothes CPU fallback key=MainTex`**（KK 的 create 那条）
   ⇒ **不是差别，而这一句本身排掉了一个候选。**
 
+## §AR119　**c12 是男体**，而我们给男体套的是女装的罩 —— 整件事要重新叙述
+
+B 线的新读数把两条路都关掉之後（`_AlphaMask` 两张卡同一个物件、同一个 ST；**而外套根本没有 alpha 罩**，
+两侧都是 `T_white(1x1)`，原作那侧也是 `null`）⇒ **没有任何 alpha 能在外套上切出一个洞**
+⇒ **它提出「是身体穿过来了」，而那个洞里看得到肚脐。**
+
+### ① 我手上的开卡读数证实了前半：**c12 的身体是男体**
+
+```
+c12  body draw mat=cm_m_body  shader=Shader Forge/main_skin  replaced=cm_m_body|Shader Forge/main_skin
+c08  body draw mat=cf_m_body  shader=Shader Forge/main_skin  replaced=<none>
+```
+⇒ **c12 画的是 `cm_m_body`（男体材质），c08 是 `cf_m_body`（女体）**
+⇒ **而 c12 的 ME 身体覆写针对的是 `cf_m_body`**（`me shader switch role=body material=cf_m_body … became=KKUTS`）
+⇒ **ME 那一族在身体上也对不上**（同一个结构性理由：键里有名字）。
+
+### ⇒ ② 而我们给身体套的那张罩**没有分男女**
+
+`over_body_mask_png`（`clothes_texture.rs:1738`）⇒ `over_layer_mask_png(..., "OverBodyMask")`
+⇒ **那张罩来自「那件衣服那一列」的 `OverBodyMask` 栏位**（c12 是 `cf_inner01_body_mab`，
+见 §AR104①）⇒ **而那是为女体的 UV 画的**
+⇒ **碼里没有任何 `cm_`／男体的分支**（grep `cm_m_body`／`chaM`／`is_male` 在罩这一族只命中
+`mods.rs:1751` 的 color_mask 与一处 uncensor 描述，**不在 `over_*_mask` 这条路上**）。
+
+⇒ **所以候选（强，未验）**：**我们把一张女体 UV 的罩套在男体上** ⇒ **该被藏起来的腹部没有被藏**
+⇒ **男体的肚子从女装底下透出来** ⇒ **而那正好解释「两层在同一块一起不见，而那块有肚脐」。**
+**（第二种可能：男体几何本来就比女体胖一圈，直接穿出衣服外；两者都与「衣服破了」无关。）**
+
+### ⇒ ③ 分辨这两种的臂（B 线那一侧，很便宜）
+
+**把身体藏起来或往後推，再看那件外套在底下完不完整**：
+- **完整 ⇒ 是身体透出来**（本节的候选）⇒ **而接着要问「罩有没有套上、套的是哪一张 UV」**；
+- **外套仍然有洞 ⇒ 那才是衣服自己的事** ⇒ 回到渲染那一层。
+**而第二问**：**男体那一侧，我们绑给 `cm_m_body` 的罩是不是 `cf_inner01_body_mab`**（女体 UV）。
+
+### ④ 而这一笔要改写之前的叙述范围
+
+**「外套肚子上一个洞」这个说法从一开始就带着一个假设：洞在外套上。**
+**B 线量到外套根本没有 alpha 罩** ⇒ **那个假设是错的**
+⇒ **而我前面五层的「两张卡都相同」仍然成立，它们只是回答了一个问错的问题的一半**
+—— **而那正是它们有价值的地方：把成因逼出衣服这一侧。**
+
