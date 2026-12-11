@@ -1837,10 +1837,94 @@ pub(crate) fn composite_overlay(base:&[u8],overlay:&[u8])->Option<Vec<u8>> {
     composite_overlay_space(base,overlay,true,true)
 }
 
+/// KSOX's own configuration file, which states the canvas rule this module follows.
+pub(crate) const KSOX_CONFIG: &str = "BepInEx/config/KSOX.cfg";
+
+/// **How much larger than the base the composite may get, in the plugin's own words.**
+///
+/// `KSOX.cfg` documents `Texture size limit` itself: "If an overlay has a higher resolution than the base
+/// image, allow the finished texture to be this much larger than the base image size. Original will force the
+/// same resolution as the original texture, OriginalX2 will allow sizes up to twice as large", with
+/// `Acceptable values: Original, OriginalX2, Unlimited` and `Default value: OriginalX2`. So the rule needed no
+/// experiment -- the file on the machine spells it out, and that is worth remembering before designing one.
+///
+/// **An absent file still means 2, not 1.** `OriginalX2` is the plugin's own default, so a player who
+/// installed KSOX and never touched the setting is on 2; falling back to 1 would quietly give the smaller
+/// canvas to exactly the common case.
+pub(crate) fn ksox_size_limit_mult(text: Option<&str>) -> u32 {
+    let Some(text) = text else { return 2 };
+    // Twin of `mods::uncensor_config_value`, except KSOX writes its keys under `[General]`. Kept here rather
+    // than shared because that function lives in a file another line is actively changing.
+    let mut section = "";
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') && line.ends_with(']') { section = &line[1..line.len() - 1]; continue }
+        if !section.eq_ignore_ascii_case("General") || line.starts_with('#') || line.is_empty() { continue }
+        if let Some((key, value)) = line.split_once('=') {
+            if key.trim().eq_ignore_ascii_case("Texture size limit") {
+                return match value.trim().to_ascii_lowercase().as_str() {
+                    "original" => 1,
+                    "unlimited" => u32::MAX,
+                    _ => 2,
+                };
+            }
+        }
+    }
+    2
+}
+
+/// The configuration of the installation being opened, or the one an OK card recorded.
+///
+/// Shaped after `mods::uncensor_config_text`: an installation answers from its own file, an OK card from the
+/// bytes it carries, and an original card from wherever it is opened, recorded into the card being made. That
+/// last step is why `KSOX_CONFIG` has to be in `gamefs::INSTALLATION_SETTINGS`: a setting that decides the
+/// canvas but does not travel with the card would make the same card render at two sizes on two machines.
+fn ksox_config_text() -> Option<String> {
+    let game_root = crate::gamefs::fallback_installation()?;
+    let path = game_root.join(KSOX_CONFIG);
+    if !crate::gamefs::serves_from_library(&game_root) { return crate::gamefs::read_to_string(path).ok() }
+    if let Some(bytes) = crate::gamefs::overlay_bytes(&path) { return String::from_utf8(bytes).ok() }
+    let text = std::fs::read_to_string(&path).ok()?;
+    crate::gamefs::record_overlay_bytes(&path, text.as_bytes());
+    Some(text)
+}
+
+/// Our own ceiling on the canvas, which is not the game's rule and is reported when it bites.
+///
+/// `Unlimited` with a 1024 base and a 4096 overlay is a 4096 canvas: 64 MB of RGBA for one face, on a target
+/// machine of 16 GB RAM and 8 GB VRAM with ten characters in the street scene. So the game's rule is followed
+/// up to this, and past it we clamp and say so -- being faithful and being runnable are two different things,
+/// and saying "we clamped" is the honest half of choosing the second.
+fn our_canvas_cap() -> u32 {
+    std::env::var("OK_OVERLAY_CANVAS_CAP").ok().and_then(|v| v.parse().ok()).unwrap_or(2048)
+}
+
+/// **The canvas the composite runs on: the game's rule first, then our ceiling.**
+///
+/// The game's rule, from the cfg above: grow to the overlay when it is finer, but never past `base * mult`.
+/// Then our own cap, which can never take the canvas below the base -- shrinking the base would throw away
+/// what the card actually carries, which is a different defect from the one this solves.
+///
+/// Returns the canvas and whether our cap (not the game's rule) decided it, so the caller can report that.
+pub(crate) fn overlay_canvas(base: (u32, u32), over: (u32, u32), mult: u32, cap: u32) -> ((u32, u32), bool) {
+    let grow = |b: u32, o: u32| {
+        let limit = b.saturating_mul(mult);
+        o.max(b).min(limit)
+    };
+    let (w, h) = (grow(base.0, over.0), grow(base.1, over.1));
+    let ceiling = |b: u32| cap.max(b);
+    let (cw, ch) = (w.min(ceiling(base.0)), h.min(ceiling(base.1)));
+    ((cw, ch), (cw, ch) != (w, h))
+}
+
 pub(crate) fn composite_overlay_space(base:&[u8],overlay:&[u8],base_srgb:bool,output_srgb:bool)->Option<Vec<u8>> {
     if !crate::okstrict::assembling() { return Some(base.to_vec()); }
-    let mut parameters=Vec::with_capacity(overlay.len()+2);parameters.extend([base_srgb as u8,output_srgb as u8]);parameters.extend_from_slice(overlay);
-    png_transform_cache::transform("composite_overlay_v1",base,&parameters,||composite_overlay_space_uncached(base,overlay,base_srgb,output_srgb))
+    let mut parameters=Vec::with_capacity(overlay.len()+10);parameters.extend([base_srgb as u8,output_srgb as u8]);
+    // The canvas now depends on the machine's KSOX setting and on our cap, so both belong in the cache key:
+    // without them one machine's 2048 result would be served to a machine set to `Original` (2026-12-12).
+    parameters.extend_from_slice(&ksox_size_limit_mult(ksox_config_text().as_deref()).to_le_bytes());
+    parameters.extend_from_slice(&our_canvas_cap().to_le_bytes());
+    parameters.extend_from_slice(overlay);
+    png_transform_cache::transform("composite_overlay_v2",base,&parameters,||composite_overlay_space_uncached(base,overlay,base_srgb,output_srgb))
 }
 pub(crate) fn composite_overlay_space_uncached(base:&[u8],overlay:&[u8],base_srgb:bool,output_srgb:bool)->Option<Vec<u8>> {
     let mut dst=crate::teximg::load_from_memory(base).ok()?.into_rgba8();let over=crate::teximg::load_from_memory(overlay).ok()?.into_rgba8();
@@ -1860,6 +1944,29 @@ pub(crate) fn composite_overlay_rgba(dst:&mut image::RgbaImage,over:&image::Rgba
     // log says so. The check sits in this function rather than in the PNG wrapper because the body chains its
     // steps on decoded images and never passes through the wrapper -- put it there and the body, the one part
     // with a 2048 overlay, is the single case it misses (2026-12-12: it did).
+    // **And since 2026-12-12 the canvas grows instead of dropping that detail.** The game does not composite
+    // on the base's size: `CustomTextureCreate` makes its own RenderTexture and KSOX lets it reach the
+    // overlay's resolution, capped at `base * Texture size limit` (whose default is `OriginalX2`, so most
+    // installations are on 2). Growing the base here with a bilinear resize is what `Graphics.Blit` into the
+    // larger RT does on their side; the loop below then walks the canvas, so the overlay is sampled at its own
+    // rate rather than one texel in sixteen.
+    let mult = ksox_size_limit_mult(ksox_config_text().as_deref());
+    let ((cw, ch), capped) = overlay_canvas((w, h), over.dimensions(), mult, our_canvas_cap());
+    if (cw, ch) != (w, h) {
+        crate::profile::line(format!(
+            "ok-extract: OVERLAY-CANVAS base={w}x{h} overlay={}x{} canvas={cw}x{ch} limit=x{} (KSOX \
+             `Texture size limit`)", over.width(), over.height(),
+            if mult == u32::MAX { "unlimited".to_owned() } else { mult.to_string() }));
+        *dst = image::imageops::resize(dst, cw, ch, image::imageops::FilterType::Triangle);
+    }
+    if capped {
+        // Ours, not the game's: the one line that keeps this from being a silent downgrade.
+        crate::profile::line(format!(
+            "ok-extract: OVERLAY-CLAMP base={w}x{h} overlay={}x{} canvas={cw}x{ch} our_cap={} (the game's \
+             rule allowed more; set OK_OVERLAY_CANVAS_CAP to raise it)",
+            over.width(), over.height(), our_canvas_cap()));
+    }
+    let (w, h) = dst.dimensions();
     if over.width()>w||over.height()>h {
         crate::profile::line(format!(
             "ok-extract: OVERLAY-RATE base={w}x{h} overlay={}x{} out={w}x{h} (overlay finer than base: that \
@@ -2158,5 +2265,53 @@ mod body_me_detail_normal_tests {
         let (x, y) = shader_xy(&super::convert_runtime_normal_map(flat_bundle_png()));
         assert!(x.abs() < 0.02, "x moved: {x}");
         assert!((y + 0.57).abs() < 0.03, "raw bundle bytes read as sRGB should give y about -0.57, got {y}");
+    }
+}
+#[cfg(test)]
+mod overlay_canvas_tests {
+    use super::{ksox_size_limit_mult, overlay_canvas};
+
+    /// The rule is the plugin's, quoted in `ksox_size_limit_mult`'s doc: grow to the overlay when it is finer,
+    /// never past `base * mult`, and `Original` forces the base's own resolution.
+    #[test]
+    fn the_canvas_follows_the_setting_and_never_shrinks_the_base() {
+        // OriginalX2 with a finer overlay: the case every measured card is in.
+        assert_eq!(overlay_canvas((1024, 1024), (2048, 2048), 2, 4096), ((2048, 2048), false));
+        // The overlay is finer than twice the base: the limit, not the overlay, decides.
+        assert_eq!(overlay_canvas((1024, 1024), (4096, 4096), 2, 4096), ((2048, 2048), false));
+        // `Original` forces the base's resolution -- this is what we did for every setting before.
+        assert_eq!(overlay_canvas((1024, 1024), (4096, 4096), 1, 4096), ((1024, 1024), false));
+        // A coarser overlay never shrinks the canvas.
+        assert_eq!(overlay_canvas((2048, 2048), (512, 512), 2, 4096), ((2048, 2048), false));
+        // `Unlimited` reaches the overlay, and then our cap bites and says so.
+        assert_eq!(overlay_canvas((1024, 1024), (4096, 4096), u32::MAX, 4096), ((4096, 4096), false));
+        assert_eq!(overlay_canvas((1024, 1024), (4096, 4096), u32::MAX, 2048), ((2048, 2048), true));
+        // And our cap can never take the canvas below what the card carries: a 4096 base stays 4096.
+        assert_eq!(overlay_canvas((4096, 4096), (4096, 4096), 2, 2048), ((4096, 4096), false));
+    }
+
+    /// `Original` must not be read as the default: the plugin's own default is `OriginalX2`, so an absent or
+    /// silent configuration means 2. Reading it as 1 would quietly give the smaller canvas to the common case.
+    #[test]
+    fn an_absent_setting_means_the_plugins_own_default() {
+        assert_eq!(ksox_size_limit_mult(None), 2);
+        assert_eq!(ksox_size_limit_mult(Some("[General]\nCompress overlay textures in RAM = false\n")), 2);
+        assert_eq!(ksox_size_limit_mult(Some("[General]\nTexture size limit = Original\n")), 1);
+        assert_eq!(ksox_size_limit_mult(Some("[General]\nTexture size limit = OriginalX2\n")), 2);
+        assert_eq!(ksox_size_limit_mult(Some("[General]\nTexture size limit = Unlimited\n")), u32::MAX);
+        // A key of the same name in another section is not this setting.
+        assert_eq!(ksox_size_limit_mult(Some("[Maker]\nTexture size limit = Original\n")), 2);
+        // And the file really is laid out this way: `# Default value: OriginalX2` sits in `[General]` above
+        // the key, as a comment, which is why comment lines are skipped rather than parsed.
+        assert_eq!(ksox_size_limit_mult(Some("[General]\n# Texture size limit = Original\nTexture size limit = Unlimited\n")), u32::MAX);
+    }
+
+    /// And that the composite still asks: the arithmetic above stays green on a build that never calls it.
+    #[test]
+    fn the_composite_still_asks_for_a_canvas() {
+        let needle = concat!("overlay_canvas((w, h), over.dimensions()", ", mult, our_canvas_cap())");
+        assert!(include_str!("clothes_texture.rs").contains(needle),
+            "composite_overlay_rgba has to keep asking for the canvas; without it the overlay is sampled one \
+             texel in sixteen again and only the OVERLAY-RATE line says so");
     }
 }
