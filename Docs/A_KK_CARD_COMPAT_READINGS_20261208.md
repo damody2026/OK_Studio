@@ -2565,6 +2565,56 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（七十二）`_ambientshadowG`：**原作自己的两条路就不同，而我们逐位元等於捏人路**
+
+### 一、捏人／人物路（KK `Assembly-CSharp`，逐行）
+
+```csharp
+// Manager/Character.cs:338-342
+if (shadowD) {
+    shadowDepth = Config.EtcData.shadowDepth;          // system.xml 的 <shadowDepth>
+    ChaShader.ChangeAmbientShaodwColor(shadowDepth);
+}
+
+// ChaShader.cs:250-255（原作的拼字就是 "Shaodw"）
+public static void ChangeAmbientShaodwColor(float depth)
+{
+    Color value = new Color(0.019f, 0.027f, 0.039f);   // rgb：硬常数
+    value.a = depth;                                    // alpha = depth，**不是 1 − depth**
+    Shader.SetGlobalColor(_ambientshadowG, value);
+}
+```
+⇒ **rgb 是那三个常数、alpha 是 `shadowDepth` 本身**（这台机器 0.2179487 ⇒ **0.218**）。
+**全 decomp 里只有这一个呼叫者**（另一个是 VR 的同一支）。
+
+### 二、Studio 路（KK `CharaStudio_Data\Assembly-CSharp`，逐行）
+
+```csharp
+// SceneInfo.cs:163   場景的环境阴影颜色，预设灰 128
+ambientShadow  = Utility.ConvertColor(128, 128, 128);   // 128/255 = 0.50196 ⇒ **0.502**
+// SceneInfo.cs:166   而深度的预设是同一个 system.xml 的值
+ambientShadowG = Manager.Config.EtcData.shadowDepth;
+// SystemButtonCtrl.cs:1143（B 线读的）  a = 1 - ambientShadowG  ⇒ 1 − 0.2179487 = **0.782**
+```
+⇒ **Studio 的 rgb 是场景参数（预设灰 128 ＝ 0.502，而且使用者可调：`icAmbientShadow`）**，
+**捏人路根本没有这个参数**（那里是硬常数）；
+⇒ **而 alpha 两条路用的是同一个 `shadowDepth`，只是约定相反**（`depth` vs `1 − depth`）。
+
+### 三、⇒ 三支里的第一支成立
+
+| | 原作捏人路 | 原作 Studio 路 | 我们 |
+|---|---|---|---|
+| rgb | **(0.019, 0.027, 0.039)** 常数 | **0.502** 场景参数（可调） | **(0.019, 0.027, 0.039)** ⇒ **等於捏人路** |
+| alpha | **`depth` = 0.218** | **`1 − depth` = 0.782** | 阴影开 **0.218** ⇒ **等於捏人路**；**产品预设强制 1** |
+
+- **我们交付的值与原作捏人路逐位元相同** ⇒ **没有第二次反转、没有 bug**
+  （协调者第二支证伪；而那个 0.218／0.782 是**同一个数的两面**，两侧都没算错）；
+- **参考那一组 (0.502,…,0.782) 只可能来自 Studio** ⇒ **差异是「参考在 Studio、我们在捏人」**
+  ⇒ **归属是「对照条件不一致」，不是缺陷**（而决定权回到使用者那句「同一个场景语义」）；
+- **而 rgb 那 13–26× 的差，是原作自己两条路之间的差** —— 不是我们与原作的差。
+- **仍是我们自己的产品选择的那一半**：**无阴影画风把 alpha 强制成 1**（1 vs 捏人路的 0.218），
+  **这一笔与参考用哪条路无关**，照旧挂在那条「要被看见」的排除上。
+
 ## 2026-12-11（七十一）**两侧贴图量完了**：内容两侧相同，所以差在「怎么用它」
 
 ### 一、仪器差点答成反话（自己抓到）
