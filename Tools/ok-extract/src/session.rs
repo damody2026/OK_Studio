@@ -9518,8 +9518,27 @@ mod eye_white_range_diag {
                 }
             }
         };
-        shot(&s, "card-shape");
+        shot(&s, "eyes-open-0.92");
         witness(&s, "card-shape");
+        // **把 rig 与 morph 分开**（2026-12-11 协调者派的分解）。
+        // `apply_default_fbs` 把 FBS 位移**直接加进 `mesh.positions`**
+        // （`face_shapes.rs:217`）⇒ **交付那一端含 0.92 的开眼 morph**
+        // ⇒ 所以上面那组比值是 **rig × morph**，不是纯 rig。
+        // 这里把开眼上限设成 0 再开一次同一张卡：
+        //   **0 那一组相对 rest 的比值 ＝ rig 的贡献**；
+         //  **0 与 0.92 之间的差 ＝ morph 的贡献**。
+        {
+            // **直接 store 这个 atomic 没有用**：`extract.rs` 在开卡流程里会覆盖它
+            // （第一次这样写，两组读数一模一样 ⇒ 实验无效，而不是「morph 没贡献」）
+            // ⇒ 走那个与 `OK_MOUTH_PTN` 同族的覆写。
+            std::env::set_var("OK_EYES_OPEN_MAX", "0");
+            let s0 = crate::session::open(std::path::Path::new(&game),
+                Some(std::path::Path::new(&card)), 0).expect("第二次开卡失败");
+            // **活性证明**：若这一组与上面完全相同，那就是这个 atomic 没流到 morph 上
+            // （而不是「morph 没有贡献」）⇒ 两组都印，让差自己说话。
+            shot(&s0, "eyes-open-0");
+            std::env::remove_var("OK_EYES_OPEN_MAX");
+        }
         // **「全 0.5」，不叫「中性」** —— 不是每个滑杆的中点都是 0.5；
         // 这一刀只问「换一组完全不同的捏人值，那三个比值会不会动」。
         {

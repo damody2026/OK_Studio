@@ -138,8 +138,15 @@ pub(crate) fn extract_session_from_info(
     let mut skin_sub = skin_tint;
     profile_tick("parse_card", t);
     t = Instant::now();
+    // `OK_EYES_OPEN_MAX`：**只给诊断用的覆写**（与 `OK_MOUTH_PTN`／`OK_FBS_DEFCL` 同族）。
+    // 2026-12-11：要把「rig 的贡献」与「开眼 morph 的贡献」分开，必须能把开眼设成 0；
+    // **而在测试里直接 store 这个 atomic 没有用** —— 这一行在开卡流程里会把它覆盖回去
+    // （两组读数一模一样就是这样来的，而我靠「两组都印」当场看出来）。
+    let eyes_open_max = std::env::var("OK_EYES_OPEN_MAX").ok()
+        .and_then(|v| v.parse::<f32>().ok())
+        .unwrap_or_else(|| parsed_card.as_ref().map_or(1.0, |c| c.eyes_open_max));
     EYES_OPEN_MAX_BITS.store(
-        eye_controller_open_max(parsed_card.as_ref().map_or(1.0,|c| c.eyes_open_max)).to_bits(),
+        eye_controller_open_max(eyes_open_max).to_bits(),
         std::sync::atomic::Ordering::Relaxed,
     );
     EYEBROW_OPEN_MAX_BITS.store(
