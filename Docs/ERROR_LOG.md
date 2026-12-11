@@ -26514,7 +26514,7 @@ release → released 0 slot(s)                          ← 因为我本来就�
 
 **建置**：merge e/master（含 `daa3900df` 仪器）⇒ HEAD `4ff84637e`；`ok-extract.exe` 12:34:12（CLI，不开读卡器、不占 slot）。`OK_LINEMASK_G=1` 只对这一趟设，跑完移除。KK 安装同前，新资料夹 `Saved/Tests/LineMaskG1211/cNN/`，三张结束码 0。
 **读数**（三张逐字相同）：`LINEMASK-G part=o_body_a texels-read=1048576 size=1024x1024 min=0 max=255 mean=0.33 hist[0..255 by 10]=[1045846, 458, 458, 303, 295, 269, 303, 267, 224, 153]`（log 里那一行被主控台在 `[104` 处折行，接起来是 1045846；十格合计 1048576）。同一条 log 的 `body draw … line=31985`：三张用的是同一张 31,985 bytes 的线稿遮罩 ⇒ 三张相同是预期的。`texels-read` 不为 0 ⇒ 仪器有读到东西，这是关于遮罩的读数。
-**判别**（照协调者给的极性：`r0.w = pow(base≈0.758, g)`，g=0 中性、g 高处出线）：0 占 1,045,846／1,048,576 = 99.74%，非 0 有 2,730 个、分布在各格（458…153，像软边）、max 255 ⇒ 与 A 线在 `klara` 上量到的分布相同 ⇒ **第一支：遮罩没问题、病灶在下游**（A 线在读 `min(r5.w, r0.w)` 的 `r5.w`）。遮罩逐卡相同也与「参考每张卡都有那条线」（264-166）一致。
+**判别**（照协调者给的极性：`r0.w = pow(base≈0.758, g)`，g=0 中性、g 高处出线）：0 占 1,045,846／1,048,576 = 99.74%，非 0 有 2,730 个、分布在各格（458…153，像软边）、max 255 ⇒ 与 A 线在 `klara` 上量到的分布相同 ⇒ **第一支：遮罩没问题、病灶在下游**（**范围更正**：这笔读数答的是「我们交付的遮罩长什么样」，不是「实机那条线该不该出现」——实机身体画的是 cooked 的 `M_KKUTS`，读哪个通道、怎么用未量，见 264-171）（A 线在读 `min(r5.w, r0.w)` 的 `r5.w`）。遮罩逐卡相同也与「参考每张卡都有那条线」（264-166）一致。
 **没做的**：仪器不输出遮罩图，这一趟没有图；只有直方图与 min／max／mean。**补（规矩）**：几个样本给出逐位元相同的读数时，要说出它为什么相同——否则「它们真的共用同一份资料」与「仪器把同一个东西读了几次」分不开。这里的理由是同一份 log 的 `body draw … line=31985` 三张一样（共用同一张遮罩），也解释了 264-166「参考每张卡都有线、我们解析的 0／1 在参考侧不分组」。
 **建置陷阱（协调者转，264-163／168 自查）**：「先自己 `cargo build` 再建 UE」时，`build-release.cmd` 看 `.lib` 已经是新的就不更新 build stamp ⇒ UBT 不重连 ⇒ 读卡器跑旧 Rust；三种顺序都印 `Result: Succeeded` ⇒ 成功讯息不是新产物在位的证据。判准：`UnrealEditor-KKUnityBundle.dll`（Rust 连进这里）、`UnrealEditor-OpenKoikatsu.dll`、`OpenKoikatsu.exe` 要比 `ok_extract.lib` 新。**自查**：264-168 的建置 lib 12:16:51、stamp 12:16:52、KKUnityBundle.dll 12:17:29、OpenKoikatsu.dll 12:19:30、exe 12:22:07 ⇒ 有重连，读数有效。264-163 那次的 DLL 时间已被覆盖、无法回核；间接证据是 lib（09:50:50）比我自己 cargo 产的 exe（09:50:01）晚，表示 UE 建置时 `build-release.cmd` 又建了一次 lib（会更新 stamp）——只是推定。以后：不先单独 cargo，让 UE 建置自己触发；建完回核上面那几个 mtime。
 **同族四例（「我测的不是我建的那个产物」）**：①只建 game 却跑读卡器（读卡器跑 editor DLL）；②`eprintln!` 与 `ffi_log` 走不同行程；③`cargo check` 不产 `.lib`；④**先建 Rust 让 UE 不重连——最反直觉：它看起来是更仔细的做法**。
@@ -26530,3 +26530,14 @@ release → released 0 slot(s)                          ← 因为我本来就�
 - 鼻梁带−侧：c06 **0**、c12 **+0.9**（与 264-168 相同）⇒ 过。
 - 白族 c01 (254,231,226)／c02 (255,240,233)（第一刀 239，差 1）／c10 (255,236,226)；淡紫族 c04 (245,230,220)／c05 (252,231,225)／c11 (246,222,204)：与第一刀逐位元相同（c02 G 差 1）⇒ 不变，过。
 - 部件数：10 张部件名集合与第一刀完全相同（21×7、c06 23、c07 31、c12 27，差集为空）⇒ 过。
+
+## 264-171（2026-12-11，F 树，f-yvonne）：实机身体材质——`o_body_a` 画的是 cooked 的 `M_KKUTS`（不是 ForgeSkin／main_skin 原生材质）；`_LineMask` 绑着一张 1024×1024、`_linewidthG` 0.302564、`_linetexon` c01 c04 是 1 ⇒ 绑对了、开着，线仍不出现 ⇒ 病灶在 cooked 材质那一侧；另：c09 实机 `_linetexon=0`，与 CLI 自报的 1 不一致（未解）；读卡器在 checkout 里跑的是 editor 建置
+
+**建置**：同 264-170（HEAD `004088631`，`UnrealEditor-KKUnityBundle.dll` 12:46:09 比 lib 12:45:50 新）。slot 12:56–12:59，release。
+**① 「native preview skin」那一行**：264-170 那趟的读卡器 log（`Saved/Logs/CardReader/20261211-124707-2b3ad2e9.log`）里 **0 笔**——不是 `error=Runtime uses cooked common skin parent`，是**整行没印**。读码：那一行在 `KKPreviewActor.cpp:6876` 的 `#if WITH_EDITOR` 里，而且外层条件是 `(shader_kind==5||7) && !ShadowParams.CookedMaterial`（`:6878`）⇒ 只要部件走 cooked 共用 parent 就不会进去。**而读卡器跑的是 editor 建置**：同一份 log 的命令列是 `OpenKoikatsu.uproject … -game`，载入 `F:/OpenKoikatsu/Plugins/KKUnityBundle/Binaries/Win64/UnrealEditor-KKUnityBundle.dll`（`ok-game-mcp` `reader.rs:2` 也写「the editor build, UnrealEditor -game」）⇒ 「读卡器跑 game 目标所以那支被编掉」这个前提在 checkout 里不成立；实机没跑原生皮肤，原因是 cooked parent 那个分支，不是编译开关。
+**② 身体部件的实机材质**（`kk_reader_shots --exec 'ok.Mat show o_body_a;;ok.Mat list o_body_a'`，torso，c01 c04 c09，`Saved/Tests/BodyMat1211/CardNN.exec1.txt`）：`o_body_a` 的 `Mouth_0`／`Skel_0` 都是 `MID_M_KKUTS_N parent=M_KKUTS`（每张 4–8 个 MID，值逐 MID 相同）。
+- `t _LineMask = Texture2D_NN(1024x1024)`（c01 `_40`、c04 `_83`、c09 `_103`），address Wrap、resolved AnisotropicPoint ⇒ **有绑、尺寸与 264-169 读到的遮罩相同**（同一张与否，这一行看不出）。
+- `s _linewidthG = 0.302564`（与原作同值）；`v _LineMask_ST = 1 1 0 0`；`v _LineColorG = 0.5 0.5 0.5 0`。
+- `s _linetexon`：**c01 1、c04 1、c09 0**。
+⇒ c01 c04：绑对、开着、宽度非 0，线仍不出现 ⇒ 照协调者写死的第二支：**病灶在 cooked `M_KKUTS` 自己的内容里**（那一侧不是文字）。
+**未解的不一致**：c09 实机 MID 是 `_linetexon=0`，而 264-166 CLI 自报 c09 是 `_linetexon=1 (card.body_draw_add_line=true)`。同一份 Rust、同一个 KK 安装；差别在哪里没查。照实列着，不替它解释。
