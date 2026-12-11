@@ -429,7 +429,26 @@ bool OKPrepareRuntimeSharedMaterialBinding(const FKKRuntimeMaterialPart& P,const
     if(bArmPoison){V.R+=0.01f;V.G+=0.01f;V.B+=0.01f;}}}
   // The card-resolved _ShadowColor (ME overrides, the 0.628 shader default)
   // is what the character renderer uses; the prefab value is only its seed.
-  if(OKNameIs(U.Name,TEXT("_ShadowColor"))&&Recipe!=EKKRuntimeMaterialRecipe::KoikanoSkin)if(const auto* X=P.Values.Find(TEXT("_ShadowColor")))if(!X->ContainsNaN())V=Convert(FLinearColor(X->X,X->Y,X->Z,X->W),U.Gamma);
+  // **Delivery takes either spelling; the whitening rule on the next line still takes only the upper-case one.**
+  // Nine families spell this uniform `_shadowcolor` (the eye and brow ones: Forge/KKUTS/Koikano/Xukmi eyes and
+  // whites, `KoikanoBrow`), forty spell it `_ShadowColor`, and no family declares both. Making these comparisons
+  // case-sensitive stopped the `:433` rule from whitening the nine -- which was the point, and it is verified --
+  // but it also stopped *this* line from handing those nine the material's own value, so every brow and kage
+  // fell back to its layout's declared default. That is why 12 brows and 9 kages all read the same
+  // (0.3545, 0.3677, 0.5179): it is `ForgeEyeWhiteLod`'s declared 0.62982… in linear, not a per-material value
+  // (B line, 2026-12-11: the four cards whose original is *not* that lilac -- c06's brow, c08's brow and kage,
+  // c12's kage -- are exactly the four we got wrong, and the sixteen whose original *is* lilac we got right).
+  // The value itself is read and delivered correctly (`session.rs:1240`, per material, confirmed part by part
+  // on klara), so what was missing was the mapping, not the read.
+  //
+  // **A MID's parameter keys do not distinguish case, so one MID must never be written under both spellings.**
+  // `B.Vectors` is a `TMap<FName,…>` and `:512` sets the MID from it, so two spellings would collapse into one
+  // slot and the last write would win (B line proved it on c04: setting `_ShadowColor` on a MID that stores
+  // `_shadowcolor` turned the ring red). Today that cannot happen -- `:457` is the only writer of this slot and
+  // it uses the uniform's own spelling, nothing in the tree sets either spelling by hand, and no family declares
+  // both -- and the last of those is asserted by `OpenKoikatsu.Runtime.ShadowColor.NameCase`, which is what keeps
+  // this condition true without anyone remembering it. Add a second writer and that invariant is gone.
+  if((OKNameIs(U.Name,TEXT("_ShadowColor"))||OKNameIs(U.Name,TEXT("_shadowcolor")))&&Recipe!=EKKRuntimeMaterialRecipe::KoikanoSkin)if(const auto* X=P.Values.Find(TEXT("_ShadowColor")))if(!X->ContainsNaN())V=Convert(FLinearColor(X->X,X->Y,X->Z,X->W),U.Gamma);
   if(!Scene.EnableShadows&&OKNameIs(U.Name,TEXT("_ShadowColor")))V=FLinearColor::White;
   // The card reader's item outline (KKMainItemPlus, kinds 2/8/9/11) also scales by the material's own _LineWidthS.
   if(OKNameIs(U.Name,TEXT("__OK_OutlineWidth"))){V.R=1;if(const auto* X=P.Values.Find(TEXT("_LineWidth")))V.R=X->X;if(P.ShaderKind==2||P.ShaderKind==8||P.ShaderKind==9||P.ShaderKind==11)if(const auto* S=FindValue(TEXT("_LineWidthS")))V.R*=S->R;if(Recipe==EKKRuntimeMaterialRecipe::KKUTS||Recipe==EKKRuntimeMaterialRecipe::KKUTSItem||Recipe==EKKRuntimeMaterialRecipe::KKUTSHair)if(const auto* Adj=FindValue(TEXT("_OutlineAdjust")))V.R*=Adj->R/3.f;}
