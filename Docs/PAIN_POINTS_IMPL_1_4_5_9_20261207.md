@@ -5632,3 +5632,55 @@ okAp rigid name=hibarizipper  slot_acc=0 can_skel=0 skel_kind=0 parent_bone= fol
 | 刚性的 socket／GPU 路 | **不适用**（0/239，两个独立原因） |
 | **(i) 覆盖的 `RigidFollowBone` 那条** | **未判** —— 需要骨名合法的刚性子饰品卡 |
 
+## §AR27　一趟两个量测：**(a) follow 那条也是对的，(b) 我们对那个开关的理解错了**
+
+照协调者的三步一趟做（步 1 的锚在 `d2f83a372` 已落）。
+
+### (a) `update_render_follow` —— 协调者第一支：**那条路也是对的**
+
+卡：**C001 的 slot 2 当子**（`parts: [20, 21]`，**2 个 renderer**），
+父取 slot 3（骨名 `_yure_hair_02d`，**用一张 runtime 子的 probe 卡枚举出来的**）。
+尺：**顶点质心**（runtime 的尺）。
+
+| 状态 | 挂接点→cm | 顶点质心→cm | **质心 − 挂点** |
+|---|---:|---:|---:|
+| 静止 | 110.96 | 111.80 | **+0.84** |
+| 播放 | 115.57 | 116.49 | **+0.91** |
+
+`ext_parts: [20, 21]`（**两个 renderer 都带着挂接点**）、`solved: 2`、`why: "ok"`、顶点数 1983；
+**而锚坐实了它真的走那条路**：`okAp render` **436 次**，
+内容 **`ext=1 chain=Some(2) state_len=Some(2)`**。
+⇒ **两态一致（差 0.07 cm）⇒ 那条路也是对的**（仍写成「**一个样本**」）。
+
+### (b) 刚性的 socket／GPU 路 —— 协调者第三支：**理解错了，而错的是开关**
+
+`OK_SKELMESH=1` ＋ 刚性子（C001 slot 16，父 slot 3，骨名合法）：
+
+| 量 | 无 `OK_SKELMESH` | **`OK_SKELMESH=1`** |
+|---|---:|---:|
+| `okAp rigid` 行数 | 239 | **239** |
+| `slot_acc=1` | 0 | **0** |
+| `can_skel=1` | 48 | **48** |
+| `can_skel=0` | 191 | **191** |
+| `follow` 非 `None` | 63 | **63** |
+
+⇒ **两次完全相同 ⇒ 那个环境变量一点影响都没有。**
+⇒ **而 `can_skel=1` 有 48 个** ⇒ **`OKSkelMeshEnabled()` 本来就是真的**
+（它是 `GSkelEnabled || GLiveGpu`，而 live GPU 已经让它为真）
+⇒ **我上一笔把 `OK_SKELMESH=1` 写成那条路的条件是错的。**
+
+⇒ **`bSlotAcc` 为假的唯一原因是 `!ParentBone.IsEmpty()` 不成立**：
+**`parent_bone` 在 239/239 个部件上全是空字串。**
+⇒ 所以那条路**不适用**，而依据要改成这一条（**与开关无关**）：
+**`View.parent_bone` 在这个产品里没有任何部件填它。**
+
+### ⇒ #8a 的未量集合现在是空的，而每一条都带它的强度
+
+| 路 | 状态 |
+|---|---|
+| 两条 early return（不会晃的子） | **一个样本通过**（§AR19） |
+| 动态骨段（会晃的子） | **一个样本通过**（§AR22／§AR23） |
+| `update_render_follow`（多 renderer 的子） | **一个样本通过**（本节，锚 436 次坐实） |
+| 刚性的 socket／GPU 路 | **不适用**（`parent_bone` 239/239 全空，与 `OK_SKELMESH` 无关） |
+| 刚性子饰品本身 | **挂不上，而它大声说了**（§AR26） |
+
