@@ -89,6 +89,19 @@ pub(crate) fn portable_export()->Scope{
 /// `eprintln!` alone is lost there and an open inside the game cannot be profiled at all (2026-11-24: that is why
 /// the packaged reader's 6.9 s open had no breakdown). Same two ways as okstrict.rs's gap trace. Without a host
 /// (the CLI, tests) `ffi_log` does nothing and this is just the eprintln.
+/// **A diagnostic that both sides can hear.** UE's log collects the registered callback, so a bare `eprintln!`
+/// is silent inside the reader and the game -- and "no warning" gets read as "did not happen" (AGENTS.md;
+/// ERROR_LOG 2026-12-11). The CLI has no callback registered, so `ffi_log` alone is silent there. `line` writes
+/// both, and this macro is the same thing in `eprintln!`'s shape so converting a call site is one token, not a
+/// rewrite of its parentheses.
+///
+/// Measurement instruments that only ever run from the CLI (`APPEARANCE_PROFILE`, `COLOR_SPACE_ORACLE`) stay on
+/// `eprintln!` on purpose: they would be noise in a reader log and nobody reads them there.
+#[macro_export]
+macro_rules! ok_log {
+    ($($arg:tt)*) => { $crate::profile::line(format!($($arg)*)) };
+}
+
 pub(crate) fn line(text: String) {
     eprintln!("{text}");
     crate::ffi::ffi_log(0, &text);

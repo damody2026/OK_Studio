@@ -33,7 +33,7 @@ pub(crate) fn resolve_face_entry(
         )
         .or_else(|| {
             let row = vanilla.get(100, 0).cloned();
-            eprintln!(
+            crate::ok_log!(
                 "ok-extract: face head guid={} slot={} has no list row; default head row 0 like the original ({})",
                 r.mod_id, r.slot, row.as_ref().map(|e| e.name.as_str()).unwrap_or("missing")
             );
@@ -220,9 +220,9 @@ pub(crate) fn compose_face_texture(
         });
         crate::view_memo(format!("compose_face|{:016x}|{skin:?}|{skin_sub:?}|{overlays:?}", card.source_digest),
             || face_create_source::compose(game_root, vanilla, mod_catalog, card, skin, skin_sub, outfit, guid_index)
-                .map(|png| { eprintln!("ok-extract: face compose path=create_skinface"); png })
+                .map(|png| { crate::ok_log!("ok-extract: face compose path=create_skinface"); png })
                 .or_else(|| {
-                    eprintln!("ok-extract: face compose path=legacy");
+                    crate::ok_log!("ok-extract: face compose path=legacy");
                     compose_face_texture_legacy(game_root, vanilla, mod_catalog, card, head_texs, body_texs, skin, skin_sub, outfit, guid_index)
                 }))
     }
@@ -254,14 +254,14 @@ pub(crate) fn compose_face_texture_legacy(
         .unwrap_or_else(|| "cf_face_00_t".to_string());
     let Some(base) = face_named_png(game_root, entry.as_ref(), &base_name, "MainTexAB", head_texs)
     else {
-        eprintln!(
+        crate::ok_log!(
             "ok-extract: face tex missing headId={} entry={:?}",
             card.head_id,
             entry.as_ref().map(|e| e.name.as_str())
         );
         return None;
     };
-    eprintln!(
+    crate::ok_log!(
         "ok-extract: face tex headId={} entry={} bytes={}",
         card.head_id,
         entry.as_ref().map(|e| e.name.as_str()).unwrap_or("vanilla-fallback"),
@@ -284,7 +284,7 @@ pub(crate) fn compose_face_texture_legacy(
     // matches the exact IEC transfer curve (99.58% of channel bytes), while
     // retaining decoder bytes makes the mouth/chin patch nearly half as bright.
     let color_space = face_base_color_space(game_root, entry.as_ref(), &base_name, &base);
-    eprintln!("ok-extract: face source colorSpace={color_space:?}");
+    crate::ok_log!("ok-extract: face source colorSpace={color_space:?}");
     let base = if color_space == Some(0) {
         linear_texture_to_srgb_png(&base).unwrap_or(base)
     } else {
@@ -301,7 +301,7 @@ pub(crate) fn compose_face_texture_legacy(
     let img = crate::teximg::load_from_memory(&base).ok()?.into_rgba8();
     let (w, h) = img.dimensions();
     if std::env::var("OK_OVER_DUMP").is_ok() {
-        eprintln!(
+        crate::ok_log!(
             "ok-extract: FACECOMPOSE overlay={} flat={:?} lip_id={}",
             std::env::var("OK_FACE_OVERLAY").is_ok(),
             std::env::var("OK_FACE_FLAT").ok(),
@@ -543,7 +543,7 @@ pub(crate) fn compose_face_texture_legacy(
             let m = mod_catalog
                 .get(403, card.lip_id)
                 .map(|e| (e.main_ab.clone(), e.info("LipTex"), e.main_tex.clone()));
-            eprintln!("ok-extract: LIPDIAG id={} vanilla={v:?} mod={m:?}", card.lip_id);
+            crate::ok_log!("ok-extract: LIPDIAG id={} vanilla={v:?} mod={m:?}", card.lip_id);
         }
         if let Some(over) = load_catalog_png_allow0(
             game_root,
@@ -592,7 +592,7 @@ pub(crate) fn compose_face_texture_legacy(
             body_texs,
         );
         if std::env::var("OK_DIAG").is_ok() {
-            eprintln!(
+            crate::ok_log!(
                 "ok-extract: mole id={} layout={:?} hokuro=({hx:.4},{hy:.4},{hw:.4}) tex={}",
                 card.mole_id,
                 card.mole_layout,
@@ -702,7 +702,7 @@ pub(crate) fn load_card_makeup_png(
             if let Some(entry) = catalog.get_slot(cat, resolve.slot, resolve.local_slot) {
                 let tex = entry.info(key);
                 if std::env::var("OK_DIAG").is_ok() {
-                    eprintln!("ok-extract: makeup resolve guid={} cat={} slot={} local={} row={} row_id={} ab={} tex={} zip={}",
+                    crate::ok_log!("ok-extract: makeup resolve guid={} cat={} slot={} local={} row={} row_id={} ab={} tex={} zip={}",
                         resolve.mod_id, cat, resolve.slot, resolve.local_slot, entry.name,
                         entry.id, entry.main_ab, tex, zip.display());
                 }
@@ -716,15 +716,15 @@ pub(crate) fn load_card_makeup_png(
                         return Some(png);
                     }
                 }
-                eprintln!("ok-extract: ERROR makeup asset missing guid={} cat={} slot={} local={} tex={}",
+                crate::ok_log!("ok-extract: ERROR makeup asset missing guid={} cat={} slot={} local={} tex={}",
                     resolve.mod_id, cat, resolve.slot, resolve.local_slot, tex);
                 return None;
             }
-            eprintln!("ok-extract: ERROR makeup row missing guid={} cat={} slot={} local={}",
+            crate::ok_log!("ok-extract: ERROR makeup row missing guid={} cat={} slot={} local={}",
                 resolve.mod_id, cat, resolve.slot, resolve.local_slot);
             return None;
         }
-        eprintln!("ok-extract: ERROR makeup mod missing guid={} cat={} slot={}",
+        crate::ok_log!("ok-extract: ERROR makeup mod missing guid={} cat={} slot={}",
             resolve.mod_id, cat, resolve.slot);
         return None;
     }

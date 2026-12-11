@@ -19,10 +19,10 @@ fn source(game: &Path, entry: &ListEntry, ab: &str, name: &str) -> Option<ImageS
     // those two. Reporting it from here printed "missing PNG" on every such card while nothing was wrong
     // (D:\KKS人物卡\素材包（1）, 2026-11-25), so whoever has the fallback reports it when that fails too.
     let png = super::png_in_runtime_row_order(game, entry, ab, &[&name])?;
-    let sampling = super::named_texture_sampling(game, entry, ab, &[&name]).or_else(||{eprintln!("face-create missing sampler {ab} {name}");None})?;
+    let sampling = super::named_texture_sampling(game, entry, ab, &[&name]).or_else(||{crate::ok_log!("face-create missing sampler {ab} {name}");None})?;
     let gpu=if super::sideloader_png(entry.extra.get("__zip").map(String::as_str),game,ab,&[&name]).is_some() {
         crate::face_create_gpu::png_texture(&png,sampling)?
-    } else {super::named_texture_gpu(game,entry,ab,&name).or_else(||{eprintln!("face-create missing GPU payload {ab} {name}");None})?};
+    } else {super::named_texture_gpu(game,entry,ab,&name).or_else(||{crate::ok_log!("face-create missing GPU payload {ab} {name}");None})?};
     Some(ImageSource { image: crate::teximg::load_from_memory(&png).ok()?.into_rgba8(), sampling:gpu.sampling, gpu })
 }
 
@@ -69,7 +69,7 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
     } else {
         source(game,&entry,&main_ab,&main_name)
             .or_else(|| (main_name == "cf_face_00_t").then(|| source(game, &entry, "chara/bo_head_00.unity3d", &main_name)).flatten())
-            .or_else(|| { eprintln!("ok-extract: face create main texture {main_name} is in neither {main_ab} nor the vanilla head bundle"); None })?
+            .or_else(|| { crate::ok_log!("ok-extract: face create main texture {main_name} is in neither {main_ab} nor the vanilla head bundle"); None })?
     };
     // Hooks.OverlayBlitImpl creates a temporary sRGB RT only for underlays.
     // Linear source bytes must first undergo that Blit before its overlay.
@@ -90,7 +90,7 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
         .or_else(|| {
             // An empty name or AB is the catalog saying "no colour mask"; a named one that nothing holds is not.
             let asked = ![mask_name.as_str(), mask_ab.as_str()].iter().any(|s| s.is_empty() || *s == "0");
-            if asked { eprintln!("ok-extract: face create colour mask {mask_name} is in neither {mask_ab} nor the vanilla head bundle"); }
+            if asked { crate::ok_log!("ok-extract: face create colour mask {mask_name} is in neither {mask_ab} nor the vanilla head bundle"); }
             None
         });
     // The skin colour this row cannot get from the shader is put on the source first, exactly where the legacy
@@ -101,7 +101,7 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
     // questions do not (2026-11-30).
     if !bakes_a_tinted_face(&main_name, &main_ab, mask.is_some()) {
         if std::env::var_os("OK_DEBUG_FACE_CREATE").is_some() {
-            eprintln!("FACECREATE head={} cannot be tinted by the shader (main={main_name}@{main_ab} mask={mask_name}@{mask_ab} found={}): tinting the source with the skin colour",
+            crate::ok_log!("FACECREATE head={} cannot be tinted by the shader (main={main_name}@{main_ab} mask={mask_name}@{mask_ab} found={}): tinting the source with the skin colour",
                 card.head_id, mask.is_some());
         }
         if let Some(tinted) = super::encode_png(&main.image).and_then(|png| crate::unity::tint_png(&png, skin)) {
@@ -123,7 +123,7 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
     };
     let (bytes,bundle,material) = crate::mods::override_bundle(&game.join("mods"),ab).map(crate::unity::SourceBytes::from).and_then(candidate)
         .or_else(||crate::gamefs::read_source(game.join("abdata").join(ab)).ok().and_then(candidate))?;
-    if material.shader != "Koikano/create_skinface" { eprintln!("face-create unexpected shader {}",material.shader);return None; }
+    if material.shader != "Koikano/create_skinface" { crate::ok_log!("face-create unexpected shader {}",material.shader);return None; }
     let paint_mask = material.slot("_paintmask").and_then(|name| {
         let (_, png) = crate::unity::named_png_from_bytes(bytes.clone(), &[name])?;
         let png = super::flip_runtime_blit_v(png);
@@ -163,7 +163,7 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
             let sum = s.image.pixels().fold([0f64; 4], |mut a, p| { for c in 0..4 { a[c] += p.0[c] as f64; } a });
             sum.map(|v| (v / n).round() as u32)
         };
-        eprintln!("FACECREATE head={} main={main_name}@{main_ab} mask={mask_name}@{mask_ab} mask_found={} main_mean={:?} mask_mean={:?} skin={skin:?} material_main={:?} material_mask={:?}",
+        crate::ok_log!("FACECREATE head={} main={main_name}@{main_ab} mask={mask_name}@{mask_ab} mask_found={} main_mean={:?} mask_mean={:?} skin={skin:?} material_main={:?} material_mask={:?}",
             card.head_id, mask.is_some(), mean(&main), mask.as_ref().map(mean),
             material.slot("_MainTex"), material.slot("_ColorMask"));
     }
@@ -178,7 +178,7 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
             .and_then(|b|crate::unity::parse_bundle_ref(&b).shader_pixel_dxbc_named("Koikano/create_skinface")))?;
     let quality=crate::clothes_gpu::quality(game)?;
     let png=match crate::face_create_gpu::bake(&shader,&textures,&inputs,size,size,quality) {
-        Ok(png)=>png,Err(error)=>{eprintln!("ok-extract: native face create GPU failed: {error}");return None;}
+        Ok(png)=>png,Err(error)=>{crate::ok_log!("ok-extract: native face create GPU failed: {error}");return None;}
     };
     if let Some(overlay) = super::ksox_overlay_png(card,outfit,2) {
         super::composite_overlay(&png,&overlay)
