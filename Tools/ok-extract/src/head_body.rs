@@ -135,6 +135,32 @@ pub(crate) fn eyeline_shadow_mesh(source:&crate::unity::ParsedBundle,stroke:&Ext
     shadow.texture_png=None;shadow.runtime_textures.remove("_MainTex");shadow
 }
 
+/// **Whether the kage becomes a part at all** -- and the answer cannot be "does it have a texture".
+///
+/// `eyeline_shadow_mesh` clears `texture_png` and the `_MainTex` binding on purpose, to match the
+/// original, whose kage material (`cf_m_eyeline_kage`, `toon_eyew_lod0`) has a null `_MainTex`. Unity
+/// samples a null texture as **opaque white**, and so do we: the cooked parent gives every texture slot a
+/// stand-in from the declaration (`"white"` -> `FColor::White`, alpha 255, built in
+/// `PrepareRuntimeSharedMaterial.cpp:184-192`), the runtime only checks that default exists
+/// (`KKRuntimeSharedMaterial.cpp:491`) and binds just the slots the part supplies (`:494`). So an absent
+/// `_MainTex` is a *correct* reproduction, not an empty part -- which is why gating emission on
+/// `texture_png.is_some()` deleted the kage outright on every card and we drew no eye shadow at all, while
+/// `OK_HEAD_DETAIL_TAKEN_OFF=1` (which forces the texture to opaque white, so the field becomes `Some`)
+/// made the ring appear. B line measured the hole: hiding our kage moved 5 px, against the reference's
+/// 4,767 px ring (2026-12-11).
+///
+/// What the part needs to exist is its **material**: the kage's identity is renderer slot 1, and the
+/// material is also what resolves its shader family. Taking the stroke's family instead once dropped the
+/// whole part (`extract.rs`'s note on kks_Saria: the stroke had the KKUSS shader while the shadow stayed
+/// `Koikano/main_eyew`), so the caller keeps using the kage's own blend.
+///
+/// **Prediction when this opens** (so the shoot can falsify it): the part is produced and the ring appears,
+/// but in **white**, not the reference's lilac -- that lilac is the shader's own `_shadowcolor` default
+/// (`ForgeEyeWhiteLodBindings.inl:19`), and `KKRuntimeSharedMaterial.cpp:415` washes it to white whenever
+/// shadows are off, because `FString::operator==` ignores case and the rule is written for `_ShadowColor`.
+/// So the acceptance for this change is "the ring is there", never "the ring is lilac".
+pub(crate) fn kage_is_a_part(kage:&ExtractedMesh)->bool { kage.mat.is_some() }
+
 pub(crate) fn head_detail_source_spec(card:&CardInfo,ln:&str)->Option<(i32,i32,Vec<&'static str>,[f32;4])> {
     Some(if ln.contains("mayuge") {
         (406,card.eyebrow_id,vec!["EyebrowTex"],card.eyebrow_color)
