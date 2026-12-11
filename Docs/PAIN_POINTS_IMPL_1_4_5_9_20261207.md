@@ -12654,3 +12654,53 @@ on a few cards, and confirm the list is the one intended.**
 and from both DXBC halves), and on c12 it is **too small to see**. The rebake stays unscheduled, for the
 original reason: we cannot say what the picture gets wrong if we do not fix it.
 
+## AR198  The hair `_ShadowColor` is not lost: `EnableShadows=False` replaces it on purpose
+
+### (1) Where it becomes white
+
+`KKRuntimeSharedMaterial.cpp:473`:
+```cpp
+if(!Scene.EnableShadows && OKNameIs(U.Name, TEXT("_ShadowColor"))) V = FLinearColor::White;
+```
+`Scene.EnableShadows` comes from `KKPreviewActor.cpp:6954` <- `OKCharacterDisplayShadowsEnabled()`
+(`KKRuntimeDisplayProfile.cpp:14`), which reads `[OpenKoikatsu.CharacterDisplay] EnableShadows` from
+`Config/DefaultGame.ini` -- **and that file says `EnableShadows=False`.**
+
+### (2) So it is **not** an override bug, a default fill, or a layout that fails to hook the slot
+
+It is a deliberate product rule with four lines of comment above it and a spec test pinning its behaviour
+(`KKRuntimeShadowColorCase.spec.cpp`, `OpenKoikatsu.Runtime.ShadowColor.NameCase`): with shadows off a
+`_ShadowColor` family must go white, while the ten `_shadowcolor` families (the eye-shadow / eye-white
+group) must keep their lilac -- which is why the comparison is case-sensitive, and the test fails if
+anyone "tidies" that.
+**So this must not be "fixed".** Removing it would change the shipped no-shadow look for every family that
+declares the slot, and break a pinned behaviour, to repair something that was never broken.
+
+### (3) What was actually wrong: the rule was **silent**
+
+Rust delivered `0.830,0.866,0.941` (byte-identical to the original's), the reader read `1,1,1`, and nothing
+anywhere said why. That cost an evening. Added `OK_SHADOWCOLOR_RULE=1`, which prints what arrived and what
+replaced it, at the line that does the replacing. **No behaviour change; off by default** (one line per
+material slot would drown the log).
+
+**Made it ring once, as the rule requires** -- one reader run on `Alice_keiyuu`, **150 lines**, e.g.
+```
+part=cf_hair_07_00_a recipe=5 delivered=(0.787412,0.787412,0.827571,1) -> white (EnableShadows=0)
+part=cf_O_eyeline    recipe=3 delivered=(0.787412,0.787412,0.787412,1) -> white
+part=cf_O_namida_S   recipe=50 delivered=(0.352212,...)                -> white
+part=cf_O_tooth      recipe=4 delivered=(0.739670,0.760421,0.791298,1) -> white
+```
+and the breadth is visible in that one run: **tears, eyeline, tooth and hair, not only hair.**
+
+### (4) The criterion the coordinator asked for, with this case as its first test
+
+**picture consequence x size of the change x is it a spreading correctness defect.**
+* rebake: consequence cannot be stated, change is product-wide -> **no**;
+* this one: it is **not a defect at all** -> nothing to fix; what was missing was a way to *see* the rule,
+  and that is cheap, local and off by default -> **do that instead**.
+
+**And the lesson for the ledger:** "a value was delivered and the runtime shows another" has a fourth
+cause beside the three in *Sources of a complete but wrong reading*: **a deliberate rule replaced it.**
+Before calling it a loss, grep the slot name in the binding code -- the writer is usually one line, and it
+usually has a comment.
+

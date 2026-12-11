@@ -470,7 +470,20 @@ bool OKPrepareRuntimeSharedMaterialBinding(const FKKRuntimeMaterialPart& P,const
   // both -- and the last of those is asserted by `OpenKoikatsu.Runtime.ShadowColor.NameCase`, which is what keeps
   // this condition true without anyone remembering it. Add a second writer and that invariant is gone.
   if((OKNameIs(U.Name,TEXT("_ShadowColor"))||OKNameIs(U.Name,TEXT("_shadowcolor")))&&Recipe!=EKKRuntimeMaterialRecipe::KoikanoSkin)if(const auto* X=P.Values.Find(TEXT("_ShadowColor")))if(!X->ContainsNaN())V=Convert(FLinearColor(X->X,X->Y,X->Z,X->W),U.Gamma);
-  if(!Scene.EnableShadows&&OKNameIs(U.Name,TEXT("_ShadowColor")))V=FLinearColor::White;
+  // **This rule is deliberate, and it is the reason a delivered `_ShadowColor` reads 1,1,1 at runtime.**
+  // `EnableShadows=False` sits in `Config/DefaultGame.ini`, so on the shipped default every family that
+  // declares `_ShadowColor` (the skin and hair self-shadow group) has it replaced by white here, whatever the
+  // card or the asset delivered. It is not a value getting lost: `OK_SHADOWCOLOR_RULE=1` prints what arrived
+  // and what replaced it, because the rule was invisible at runtime and cost an evening on 2026-12-12 --
+  // Rust delivered 0.830,0.866,0.941 (byte-identical to the original's), the reader showed 1,1,1, and nothing
+  // said why. Off by default: one line per material slot would drown the log.
+  if(!Scene.EnableShadows&&OKNameIs(U.Name,TEXT("_ShadowColor")))
+  {
+   static const bool bSay=!FPlatformMisc::GetEnvironmentVariable(TEXT("OK_SHADOWCOLOR_RULE")).IsEmpty();
+   if(bSay)UE_LOG(LogTemp,Display,TEXT("OK shadowcolor rule part=%s recipe=%d delivered=%s -> white (EnableShadows=0)"),
+    *P.Name,int32(Recipe),*V.ToString());
+   V=FLinearColor::White;
+  }
   // The card reader's item outline (KKMainItemPlus, kinds 2/8/9/11) also scales by the material's own _LineWidthS.
   if(OKNameIs(U.Name,TEXT("__OK_OutlineWidth"))){V.R=1;if(const auto* X=P.Values.Find(TEXT("_LineWidth")))V.R=X->X;if(P.ShaderKind==2||P.ShaderKind==8||P.ShaderKind==9||P.ShaderKind==11)if(const auto* S=FindValue(TEXT("_LineWidthS")))V.R*=S->R;if(Recipe==EKKRuntimeMaterialRecipe::KKUTS||Recipe==EKKRuntimeMaterialRecipe::KKUTSItem||Recipe==EKKRuntimeMaterialRecipe::KKUTSHair)if(const auto* Adj=FindValue(TEXT("_OutlineAdjust")))V.R*=Adj->R/3.f;}
   if(OKNameIs(U.Name,TEXT("__OK_OutlineSkinWidth"))){V.R=1;if(const auto* X=P.Values.Find(TEXT("_SkinLineWidth")))V.R=X->X;}
