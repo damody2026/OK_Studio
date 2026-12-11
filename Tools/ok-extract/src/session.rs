@@ -9171,6 +9171,8 @@ impl OkSession {
     /// 使用者按下播放的瞬间不会看到子饰品跳一下。（而那一条仍要量，不是只靠构造。）
     /// 有几个 part 身上带着 `ext_parent_world` —— 给上面那支 FFI 回报用，
     /// **而「写进去了」与「画出来动了」是两件事**，所以它只报前者。
+    /// 顶点质心 —— 给上面那条验收腿用。空的回 `[0,0,0]`，而 `vtx_count` 会说它是空的
+    /// （**一个 `[0,0,0]` 有两个意思，所以数量一起印**）。
     pub(crate) fn ext_parent_part_count(&self) -> i32 {
         self.parts.iter().filter(|p| p.runtime_accessory.as_ref()
             .is_some_and(|r| r.ext_parent_world.is_some())).count() as i32
@@ -9309,6 +9311,15 @@ impl OkSession {
             // **嫌疑是我读错了是谁**。
             // **稳定对应**：序号在两边不是同一个空间（UE 少一个 head ⇒ 整段差 1）
             // ⇒ 改报「role ＋ 它在该 role 里的第几个」，UE 照这个找。
+            // **分得开的那条验收腿**：`part.positions` 是蒙皮後的顶点本身。
+            // 包围盒原点在静止态分辨不出顶点变化（骨骼不动、它不重算），
+            // 而这个质心在同一次跑里的 on／off 两个状态都印得到 ⇒ 对齐，而且分得开。
+            "vtx_centroid": self.parts_of_accessory_slot(e.slot).first()
+                .and_then(|i| self.parts.get(*i)).map(|p| crate::acc_parent_ext::centroid_of(&p.positions)),
+            "vtx_count": self.parts_of_accessory_slot(e.slot).first()
+                .and_then(|i| self.parts.get(*i)).map(|p| p.positions.len() as i64),
+            "target_vtx_centroid": self.parts_of_accessory_slot(e.target_slot).first()
+                .and_then(|i| self.parts.get(*i)).map(|p| crate::acc_parent_ext::centroid_of(&p.positions)),
             "part_nth": self.parts_of_accessory_slot(e.slot).first().map(|i|
                 self.parts[..*i].iter().filter(|p| p.role == self.parts[*i].role).count() as i64),
             "target_part_nth": self.parts_of_accessory_slot(e.target_slot).first().map(|i|
