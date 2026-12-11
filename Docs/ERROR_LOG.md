@@ -27442,3 +27442,22 @@ release → released 0 slot(s)                          ← 因为我本来就�
 ⇒ **值的缺陷在 MID 上是真的，但在 c12 这个视角下画面上看不到**（可能整块落在 `N·L≥0.5` 的亮端、或 kage 贴图在这张卡上没有那一段——没量）⇒ 记成「值的缺陷，c12 画面无症状」；它在别张卡（kage 走 `KKUTSeyew` 而 `N·L<0.5` 有覆盖的卡）会画出原作没有的环。**成因没读**（我们 kage 的 `_shadowcolor` 从哪来：是不是同一个宣告预设、没读 KKUTSeyew 材质自己的值）——交 A 线。
 **眉毛同族**：`Brow12_1211` 那一趟的 `ok.Mat show mayuge` 表头 `parent=M_ForgeEyeWhiteLod_Fg_Flat`（8 行），原作 c12 眉毛 `Shader Forge/toon_eyew_lod0`（264-234）⇒ **同族、同值**（`_shadowcolor` 都是那个淡紫）⇒ 眉毛只差范围（法线），范围那一刀照原计画。（「我们的族读不出来」那句（264-233）是我没看到 `parent=` 已经带族名；那 12 张卡的落点可以用 `ok.Mat list <部件>` 一趟读完。）
 **登记（协调者）**：原作眉毛 `_Color` 0.7 对我们 (1,1,1) ——范围修好之后亮端会露出来，那时与原作 178 灰再比一次，差约 30% ⇒ `_Color` 是下一个候选（「一个修法会揭开下一层」第二例）。**另记**：原作 `cf_m_namida_00`（`toon_glasses_lod0`）只宣告大写 `_ShadowColor` 0.628 ⇒ 原作资料里大小写两种拼法是两个不同的属性 ⇒ 区分大小写是资料本身要求的。
+## 264-236（2026-12-11，F 树，f-yvonne）：那 9 族在 12 张卡上的落点（我们这一侧，`ok.Mat list` 的 `parent=M_<族>_…`）——**kage 走 `KKUTSEyeWhite` 的只有 c12** ⇒ c12 kage 那个值的缺陷（264-235）**在这 12 张里没有一张会现形**；眉毛 11 张走 `ForgeEyeWhiteLod`、**c08 走 `XukmiEyeWhite`（没有参考读数的族，单独标）**
+
+**读**：读卡器一趟 12 张 head，`--exec 'ShowFlag.Tonemapper 0;;ok.Mat list eyeline;;ok.Mat list mayuge;;ok.Mat list hitomi;;ok.Mat show eyeline_kage _shadowcolor'`（`Saved/Tests/FamMap1211`，slot 21:08–21:15，claim 单独执行）。c06、c07 取景失败（要 `--offset`，这一趟没给），**MID 读数照样有**（exec 在拍照之前），画面那条腿这两张没拍。族名去掉 MID 编号：
+| 卡 | eyeline（全部 slot） | 眉毛 | 瞳／眼白（hitomi 过滤） | **kage** | kage `_shadowcolor` |
+|---|---|---|---|---|---|
+| c01 | ForgeEyeWhiteLod_Fg、KKUTS | ForgeEyeWhiteLod_Fg | ForgeEye_Fg、ForgeEyeWhiteLod_Fg | KKUTS | （无此属性） |
+| c02 | 同 c01 | ForgeEyeWhiteLod_Fg | 同 | KKUTS | （无） |
+| c03 | ForgeEyeWhiteLod_Fg、ForgeEyeWhiteLod、KKUSS | ForgeEyeWhiteLod_Fg | 同 | ForgeEyeWhiteLod | 淡紫 |
+| c04 | ForgeEyeWhiteLod_Fg、ForgeEyeWhiteLod | ForgeEyeWhiteLod_Fg | 同 | ForgeEyeWhiteLod | 淡紫 |
+| c05 | 同 c04 | ForgeEyeWhiteLod_Fg | 同 | ForgeEyeWhiteLod | 淡紫 |
+| c06 | ForgeAlphaTranslucent、ForgeEyeWhiteLod_Fg | ForgeEyeWhiteLod_Fg | 同 | **ForgeAlphaTranslucent** | **白** |
+| c07 | 同 c04 | ForgeEyeWhiteLod_Fg | ForgeAlphaMasked、ForgeEye_Fg | ForgeEyeWhiteLod | 淡紫 |
+| c08 | ForgeEyeWhiteLod_Fg、XukmiEyeWhite | **XukmiEyeWhite_Fg** | ForgeEye_Fg、XukmiEyeWhite_Fg | **XukmiEyeWhite** | 淡紫 |
+| c09 | 同 c04 | ForgeEyeWhiteLod_Fg | 同 | ForgeEyeWhiteLod | 淡紫 |
+| c10 | 同 c01 | ForgeEyeWhiteLod_Fg | 同 | KKUTS | （无） |
+| c11 | 同 c04 | ForgeEyeWhiteLod_Fg | 同 | ForgeEyeWhiteLod | 淡紫 |
+| c12 | ForgeEyeWhiteLod_Fg、KKUTSEyeWhite_Fg、KKUTSEyeWhite | ForgeEyeWhiteLod_Fg | ForgeEyeWhiteLod_Fg、KKUTSEye_Fg | **KKUTSEyeWhite** | 淡紫（原作白，264-235） |
+⇒ **影响面**（区分大小写那一刀，9 族）：12 张的眼睛那一组都有部件落在 9 族里（`ForgeEyeWhiteLod_Fg` 每张都有）。**眉毛**：11 张 `ForgeEyeWhiteLod`（与原作 c12 的 `toon_eyew_lod0` 同族）、**c08 `XukmiEyeWhite`**（没有原作读数，范围那一刀落下后单独验）。**kage**：`KKUTSEyeWhite` 只有 c12 ⇒ 「我们把 KKUTSeyew 那一材质的白读成淡紫」这个缺陷在这 12 张里**只有 c12 有**，而 c12 画面两侧都没有环（264-235）⇒ **样本里没有现形的卡**；修后验收只能在参数层（c12 kage MID 读到白）＋ c12 眼窗淡紫计数留在 0–3（不回归）。另：c06 的 kage 走 `ForgeAlphaTranslucent`、`_shadowcolor` 白；c01／c02／c10 走 `KKUTS`、没有这个属性——kage 的族跨卡差很多，读数一律逐卡标族。**c08 的 `XukmiEyeWhite`（kage、眉毛、眼白都是）是这一族唯一的样本，没有原作读数。**
+**规矩（协调者裁定）**：画面是裁判——但当一个参数与原作自己的资料直接矛盾、而看不出来的原因是这张卡的几何或光照恰好不触发时，那仍是缺陷：验收下到参数层，画面那条腿降级为「不回归」，并说出它会在什么条件下现形（`KKUTSeyew` 族、且那一块有 `N·L<0.5` 覆盖的卡）。反过来：「参数不同但画面一样」若说不出任何现形条件，那不是缺陷，是用法不同。
