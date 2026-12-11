@@ -26195,3 +26195,30 @@ AGENTS.md 已有的兄弟是同一句的另一个方向：`git commit -o <档>` 
   那次的 `EXIT=255` 不是工具失败。
 
 **规矩**：工具回的是**明确的错误讯息**时，先把它当「我的输入不合」读，不要当读数、也不要当工具坏了。
+
+## 2026-12-11　`claim` 回 `queued` 我却照建：**同一个呼叫里的下一行也是一条链**（e-painpoints）
+
+AGENTS.md 写着 `may-build`／`claim` **「不要接进管线或 `&&` 链」**，理由是它们**用结束码表达结果**。
+我没有用管线、也没有用 `&&` —— 我把 `claim` 和两次 `Build.bat` 放在**同一个 Bash 呼叫的相邻几行**，
+于是：
+
+```
+claim → queued: f-yvonne has higher priority and is waiting
+Build.bat OpenKoikatsu      → Result: Succeeded      ← 没领到 slot 却建了
+Build.bat OpenKoikatsuEditor → Result: Succeeded      ← 同上
+release → released 0 slot(s)                          ← 因为我本来就没有
+```
+
+**我没领到 slot，而两次 UBT 建置照跑** ⇒ 在 `f-yvonne` 排队等的时候占了机器。
+（当下 `may-build` 先回过 `go`，但那是**更早一刻**的机器状态；`claim` 才是「我现在可不可以」的答案，
+而我没读它就往下走。）
+
+**错在哪**：那条规矩的字面是「管线／`&&`」，而它要防的是
+**「不读结束码就执行下一步」** ——
+⇒ **同一个呼叫里的下一行，和 `&&` 是同一条链**：两者都让下一步在我看到结果之前就发生了。
+
+**改法**：`may-build`／`claim`／`release` **各自单独一个呼叫**，读完那一行与结束码再决定下一步；
+`claim` 回 `queued`（结束码 2）就**不要建**，要等就用 `claim --wait`。
+
+**影响**：两次建置已经跑完（都 Succeeded），`release` 回 `released 0 slot(s)`（我本来就没有），
+查 `status` 时 `f-yvonne` 已持有 slot1、queue 空 ⇒ 没有持续占用，但那段时间是我抢走的。

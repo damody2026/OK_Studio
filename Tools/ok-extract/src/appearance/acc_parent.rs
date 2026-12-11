@@ -209,7 +209,14 @@ mod tests {
     /// （门的三种空转之③：看的不是交付物。）
     #[test]
     fn the_action_really_goes_through_the_gated_function() {
-        let me = include_str!("acc_parent.rs");
+        // **读自己这个档，所以要切掉门自己** —— 下面那段文字就在这行断言里，
+        // 整档比的话：`apply` 不再走 `apply_to_blocks` 了，这道门**照样绿**
+        // （2026-12-11 的第二个实例，而它正是钉「呼叫链被钉住」那一条的门）。
+        // 两向活性：切出来的要**比整档短**（切了），**而且含锚点**（切对了）。
+        let whole_me = include_str!("acc_parent.rs");
+        let me = &whole_me[..whole_me.find("#[cfg(test)]").expect("找不到测试段的起点")];
+        assert!(me.len() < whole_me.len(), "没切到东西");
+        assert!(me.contains("pub(super) fn apply("), "切过头了：`apply` 不在切出来的这段里");
         assert!(me.contains("let rows = apply_to_blocks(&mut blocks, outfit, &existing, r)?;"),
             "`apply` 不再走 `apply_to_blocks` 了 —— 上面那条门就守着一个没人调的函数");
         let host = include_str!("../appearance.rs");
