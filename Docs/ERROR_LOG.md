@@ -26607,4 +26607,17 @@ release → released 0 slot(s)                          ← 因为我本来就�
 **对我们**：读卡器（264-175）`_ambientshadowG` = rgb (0.019, 0.027, 0.039)、a 0.218。原作 Studio：rgb 128/255、**a = 0.782 = 1 − 0.2179487**（`system.xml` 那个数，Studio 那条路取 1 −，与 `SystemButtonCtrl.cs:1143` 一致）。⇒ 同一份档，**两条路取的是互补的 alpha**，rgb 也差约 26 倍。
 **侧证升级**：264-175 补列的 12 份 Studio 探针 rgb 也是 0.5019608，**rgb 这一半重现了**；alpha 那些是 1、这里是 0.782，差在哪（那几份的 `system.xml`／场景）没核。
 **协调者三支**：第二支——**参考侧与我们明显不同 ⇒ 环境候选成立**。成因与「该对哪一个环境」不在这笔读数里。
-**仪器限界**：`--uniforms` 只印我给的名字，不是「整张全域表」；194 个名字里实际以 `src=global` 回来的是上面这 10 个，其余是材质值。没列进名单的全域（如 `unity_*`、`_Time`）这一趟没有。SH 另在 `CardNN.sh.tsv`。
+**仪器限界**：`--uniforms` 只印我给的名字，不是「整张全域表」；194 个名字里实际以 `src=global` 回来的是上面这 10 个，其余是材质值。没列进名单的全域（如 `unity_*`、`_Time`）这一趟没有。SH 另在 `CardNN.sh.tsv`。**补（两侧对照表，同卡 c01 c12、身体）**：我们这一侧 `kk_reader_shots --only 1,12 --views torso --exec 'ok.Mat show o_body_a'`（预设设定、`EnableShadows=False`；与 264-170 同一份建置，editor DLL 12:46；slot 13:50–13:52，release，0 failed），`Saved/Tests/OurGlobals1211`。我们身体是 `MID_M_KKUTS_N parent=M_KKUTS`，参考身体是 `cf_m_body` shader `KKUTS`（两张卡都是）。
+| 键 | 参考 CharaStudio（c01＝c12） | 我们读卡器（c01＝c12） |
+|---|---|---|
+| `_ambientshadowG` | (0.502, 0.502, 0.502, **0.782**) | (0.019, 0.027, 0.039, **1.000**) |
+| `_LightColor0` | (1,1,1,1) | (1,1,1,1) |
+| `_WorldSpaceLightPos0` | (0, 0.6427876, 0.7660446, 0) | (0, 0.642788, 0.766045, 0) |
+| `_linewidthG` | 0.3025641 | 0.302564 |
+| `_LineColorG` | (0.5,0.5,0.5,0) | (0.5,0.5,0.5,0) |
+| `_FaceNormalG`／`_FaceShadowG` | 0／0 | 0／0 |
+| `_RampG_ST` | (1,1,0,0) | 我们 M_KKUTS 上没有这个参数（只有 `_RampGx_ST` = (1,1,0,0)） |
+| `_WorldSpaceCameraPos` | (0, 2.09, 4.21) | 不是材质参数，没有可比的值 |
+| `_ShadowColor`（材质，不是全域） | c01 c12 都是 (1, 0.8963, 0.836, 1) | 我们 M_KKUTS 上**没有这个参数**；有的是 `_1st_ShadeColor` 0.449、`_2nd_ShadeColor` 0.523（灰） |
+⇒ **只有 `_ambientshadowG` 一栏不同**；光的方向与颜色两侧相同 ⇒ 照协调者第一支：环境差异就是这一个量。
+**更正 264-175／176 的「我们交付 0.218」**：0.218 是**开阴影**时、而且是在**眉毛 MID** 上读到的（`ShadeBrowC12`）。**产品预设（`EnableShadows=False`）下我们身体交付的 alpha 是 1.000**（`KKRuntimeSharedMaterial.cpp:391`：不开阴影且不是 KoikanoSkin ⇒ `.A=1`）。所以预设画面那一格是：参考 0.782、我们 1.000；rgb 参考 0.502、我们 0.019／0.027／0.039。
