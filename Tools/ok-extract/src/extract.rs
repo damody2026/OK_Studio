@@ -1753,11 +1753,40 @@ pub(crate) fn extract_session_from_info(
             if ln.contains("hitomi") {
                 mesh.texture_png = simple_iris_png();
             } else if ln.contains("noseline") || ln.contains("nose") {
-                mesh.texture_png = crate::unity::solid_png([0.04, 0.03, 0.04, 0.35], 32, 32);
-            } else if ln.contains("eyeline") || ln.contains("mayuge") {
-                // A missing line texture must not become an opaque dark quad over the eyes. The game simply has
-                // no texture on that pass.
+                // **Nothing drawn, and the reference is why.** With the mod absent the original has no texture
+                // here, and the reference shots have **no band at all**: the strip minus its sides is 0 on c06 and
+                // +0.9 on c12, while ours was -31 and -35.9 with the dark translucent quad this line used to
+                // substitute (B's 264-167 / `d8688fb59`, numbers off the images; controls c01 -0.5, c09 +0.1, so
+                // the band really was only on the two cards whose nose mod is missing).
+                //
+                // Alpha 0 is what makes it invisible, and `ForgeNoseProgram.inl` is the whole reason: that family
+                // has **no `_Cutoff` clip**, its one output alpha is `o0.w = r0.w * cb0[3].w` (`:10`) -- the
+                // texture's own alpha times `_Color.a` -- so a=0 draws nothing while a=0.35 drew 35% of a dark
+                // quad, which is exactly the -31 measured. Note the declared default is **not** the answer here:
+                // Unity's `black` is *opaque* black, and through `o0.xyz = _Color*(1-R) + G` (`:9`) it paints a
+                // solid `_Color` band -- which is what the shoot saw when the arm substituted the declaration
+                // ("the nose band went from grey to white"). So this family's correct behaviour is "do not draw",
+                // not "use the declaration"; the acceptance is the number, not the implementation path.
                 mesh.texture_png = crate::unity::solid_png([0.0, 0.0, 0.0, 0.0], 32, 32);
+            } else if ln.contains("eyeline") && ln.ends_with("_kage") {
+                // **Not in this cut.** The shadow slot keeps today's behaviour: with the declaration substituted
+                // the shoot measured the black group matching (0,0,0) but the white group getting an almost
+                // invisible pale skin ring and the lilac group an opaque peach one, because its `_Color` is the
+                // skin tone and the ambient-shadow term runs at full strength (readings 四十九/五十三). It needs
+                // the recipe branch (ME swaps this slot to KKUTS on the white group) and the alpha together, so
+                // moving it with this cut would trade one family for another.
+                mesh.texture_png = crate::unity::solid_png([0.0, 0.0, 0.0, 0.0], 32, 32);
+            } else if ln.contains("eyeline") || ln.contains("mayuge") {
+                // **The shader's declared default, which for this family is an opaque white texture** --
+                // `toon_eyew_lod0` declares `_MainTex` with `deftex=white` (`ForgeEyeWhiteLodBindings.inl:17`),
+                // and that is also what Unity hands a null property, so the original draws a solid stroke in
+                // `eyelineColor` (black on the black group). This line used to substitute a **transparent** quad
+                // instead: a third behaviour that is neither the original's nor a declaration, and since
+                // `ForgeEyeWhiteLodProgram.inl:9-13` clips on `r0.w - 0.5`, every texel was clipped and the whole
+                // part drew nothing -- the missing ring on 8 of the 12 KK reference cards (readings 四十/四十五).
+                // The shoot measured the declaration substituted: black group 2/2 on (0,0,0) with the right ring
+                // shape. Same rule the teeth below have always used.
+                mesh.texture_png = crate::unity::solid_png([1.0; 4], 8, 8);
             } else if ln.contains("tooth") || ln.contains("canine") || ln.contains("tang") {
                 // A missing source MainTex uses the shader's white default.
                 mesh.texture_png = crate::unity::solid_png([1.0; 4], 8, 8);

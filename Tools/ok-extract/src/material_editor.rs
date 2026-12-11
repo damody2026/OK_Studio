@@ -603,6 +603,53 @@ pub(crate) fn first_load_option(name: &str) -> bool {
 }
 
 #[cfg(test)]
+mod head_detail_substitute_tests {
+    /// **The two facts this cut rests on, read out of the UE side rather than restated here.** The substitutes in
+    /// `extract.rs` are per family because the families' shaders differ, and each choice is only correct while the
+    /// shader it was chosen for still works that way:
+    ///
+    /// 1. the eyeline/eyebrow family (`toon_eyew_lod0`) declares `_MainTex` with **`deftex=white`** -- that is what
+    ///    makes "substitute an opaque white texture" the same thing Unity does with a null property;
+    /// 2. the nose family's program has **no clip** and its only alpha is the texture's own
+    ///    (`o0.w = r0.w * cb0[3].w`) -- that is what makes "substitute alpha 0" draw nothing. If that line ever
+    ///    becomes something else (a clip, a constant alpha, `_Color.a` alone), a transparent substitute stops
+    ///    being invisible and the nose band comes back.
+    ///
+    /// Liveness: both files must be found and both patterns must be present, or this gate pins nothing.
+    #[test]
+    fn the_head_detail_substitutes_match_the_shaders_they_were_chosen_for() {
+        let shaders = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../Plugins/KKRuntimePose/Source/KKRuntimePose/Private/SharedShaders");
+        let read = |name: &str| -> String {
+            let p = shaders.join(name);
+            std::fs::read_to_string(&p)
+                .unwrap_or_else(|e| panic!("this gate's other half is {}: {e}", p.display()))
+        };
+        let eye = read("ForgeEyeWhiteLodBindings.inl");
+        assert!(eye.contains("TEXT(\"_MainTex\")") && eye.contains("TEXT(\"white\")"),
+            "`toon_eyew_lod0` no longer declares a white `_MainTex` default: the eyeline/eyebrow substitute in \
+             extract.rs was chosen to equal that declaration, so it has to be re-derived, not kept");
+        let nose = read("ForgeNoseProgram.inl");
+        assert!(nose.contains("o0.w=(r0.w*cb0[3].w)"),
+            "the nose program's alpha is no longer `_MainTex.a * _Color.a`: an alpha-0 substitute may now draw \
+             something, and the nose band (band-minus-side 0 on the reference, -31/-35.9 before this cut) can \
+             come back. Re-read the program before changing the substitute.");
+        assert!(!nose.contains("clip("),
+            "the nose program now clips: alpha 0 may be clipped rather than blended away, which changes what a \
+             transparent substitute means for the part's visibility (and for the part count)");
+        // And the cut's own choices, so a later edit to extract.rs cannot quietly drop one of them.
+        let extract = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/extract.rs")).expect("own source");
+        for (family, needle) in [("nose", "solid_png([0.0, 0.0, 0.0, 0.0], 32, 32)"),
+                                 ("eyeline/eyebrow", "solid_png([1.0; 4], 8, 8)")] {
+            assert!(extract.contains(needle),
+                "the {family} substitute `{needle}` is gone from extract.rs: this gate and the shoot's \
+                 acceptance numbers were written for it");
+        }
+    }
+}
+
+#[cfg(test)]
 mod body_line_base_tests {
     use super::*;
     /// **Both branches of the scalar that can flatten the body line**, each with what it stands for:
