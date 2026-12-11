@@ -7597,3 +7597,78 @@ C003 的刚性饰品现在挂在 **`a_n_headside`、`a_n_waist`、`a_n_back`、`
 **而更省的一条是「子件的落点直接用 `Exact` 算」** —— **位置已经精确了，
 所以那条路要解决的只剩姿态**）。
 
+## §AR67　**原作那个 0.67 找到了：它是 `correctOpenMax`，＝ 1 − `EyeLookUpCorrect`** —— 而两侧都已经有这段逻辑，差在层
+
+只读碼、没改任何东西（协调者 2026-12-11 的要求）。
+
+### ① 原作那条链（行号都在 `D:\KoikatuSunshinezz\kks_decomp\Assembly-CSharp`）
+
+**`FaceBlendShape.LateUpdate`**（`FaceBlendShape.cs:40-69`）每一帧：
+
+```
+42  BlinkCtrl.CalcBlink();
+49  num = (fBSBlinkControl.GetFixedFlags() != 0) ? -1f : fBSBlinkControl.GetOpenRate();
+50  if ((bool)EyeLookController) {
+55     float num2 = 1f - EyeLookUpCorrect;          // ← 那个 0.67 的来源
+56-58  if (num2 > EyesCtrl.OpenMax) num2 = EyesCtrl.OpenMax;
+61-62  num3 = 视线的上／下／侧修正（LerpAccel，angleVRate／angleHRate）
+63     num3 = Clamp(num3, -max(Down,Side), EyeLookUpCorrect)
+64     num3 *= 1f - (1f - EyesCtrl.OpenMax);        // ＝ num3 * OpenMax
+65     EyesCtrl.SetCorrectOpenMax(num2 + num3);
+    }
+68  EyesCtrl.CalcBlend(num);
+```
+
+**`FBSCtrlEyes.CalcBlend`**（`FBSCtrlEyes.cs:6-13`）：`if (0f <= blinkRate) openRate = blinkRate;`
+⇒ **`num == -1`（眨眼被固定）时不更新 `openRate`** ——
+**这就是「关掉眨眼会把 `openRate` 冻住」那件事的确切机制**（§AR59 ③ 那个怀疑的出处）。
+
+**`FBSBase.CalculateBlendShape`**（`FBSBase.cs:141-187`）：
+```
+147  float b = ((correctOpenMax < 0f) ? OpenMax : correctOpenMax);
+148  float num = Mathf.Lerp(OpenMin, b, openRate);
+149-152 if (0f <= FixedRate) num = FixedRate;      // 第三条路：直接盖掉
+168  int num3 = (int)Clamp(num * 100f, 0f, 100f);
+173-180 Close += … * (100 - num3);  Open += … * num3;
+186  skinnedMeshRenderer.SetBlendShapeWeight(item.Key, item.Value);
+```
+
+### ⇒ ② 三件答案
+
+**(1) `OpenMax` 0.92 与那个 0.67 不是同一个量。**
+**`OpenMax` 在这条链上只做两件事**：**给 `num2` 设上限**（56-58）、**缩放视线修正项**（64）。
+**最後交给 `SetBlendShapeWeight` 的是** `num = Lerp(OpenMin, correctOpenMax, openRate)`。
+⇒ **而视线居中时 `num3 = 0`、`openRate = 1`、`OpenMin = 0`**
+⇒ **`num = num2 = 1 − EyeLookUpCorrect`**
+⇒ **0.67 ⇒ 那颗头的 `EyeLookUpCorrect` ＝ 0.33。**
+（**栏位的预设是 `0.1f`**，`FaceBlendShape.cs:20` ⇒ **0.33 是那个资产自己写的值。**）
+
+**(2) 那个输入是资产（prefab）的值，不是卡片参数、也不是系统设定。**
+`EyeLookUpCorrect`／`DownCorrect`／`SideCorrect` 是**头部 `FaceBlendShape` 元件上的栏位**
+（`FaceBlendShape.cs:20,23,26`，`Morphing.cs:19,22,25` 是另一套同样的）
+⇒ **每颗头各自不同** ⇒ **而它在执行时还随视线变**（61-63 用 `angleHRate`／`angleVRate`）
+⇒ **所以「原作交付 0.67」只在视线居中时成立。**
+
+**(3) 我们这一侧已经读了、也已经套了 —— 而我报的那个 92 来自另一层。**
+- **读**：`Tools/ok-extract/src/unity.rs:3354`（`face_runtime_settings` 的 8／9／10 格，
+  预设 `0.1／0.3／0.1` 写在 `unity.rs:3331`，与原作栏位预设一致）；
+- **套**：`Plugins/KKUnityBundle/.../KKPreviewActor.cpp:10526-10530`
+  —— `OKEyeCorrectOpenMax(Maximum, EyeGaze[0], EyeGaze[2], Setting(8), Setting(9), Setting(10))`，
+  **而它被 `Session.FaceRuntimeSetting(11) != 0` 这个闸门守着**；
+- **而 §AR59 那个 `FBSW … eye_face.f00_def_op=92` 是 `face_shapes.rs::apply_default_fbs` 印的**
+  ⇒ **那是「开卡时烘进网格的预设权重」，不是每帧那条**
+  ⇒ **它用的是 `eyes_open_max` 的 `clamp(0, 0.92)`、没有 `correctOpenMax`。**
+
+### ⇒ ③ 所以缺口的形状变了，而下一问很具体（**便宜，一趟 slot**）
+
+**不是「我们没读那个输入」** ⇒ **而是「哪一层交付给画面」**：
+1. **`FaceRuntimeSetting(11)`（那个闸门）在这些卡上是 0 还是 1？**
+2. **`FaceRuntimeSetting(8)` 读到的是 0.33 还是预设 0.1？**
+3. **而 B 线量到的 35 px 是画面** ⇒ **画面由每帧那条决定** ⇒
+   **若闸门是 1 且 Setting(8)=0.33，那每帧那条应该已经给 0.67** ⇒ **那 35 px 就另有成因**；
+   **若闸门是 0 ⇒ 缺口就是那个闸门。**
+
+**量法**：开一张 B 线用的同一张卡，读 `FaceRuntimeSetting(8)`／`(11)` 与 `EffectiveFaceRate(1)`
+（前两个 `KKFaceBlendShape.spec.cpp:355` 那条路已经在读，MCP 还没曝）。
+**而在那之前不改任何东西**（协调者的要求）。
+
