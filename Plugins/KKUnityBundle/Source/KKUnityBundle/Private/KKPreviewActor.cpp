@@ -9710,10 +9710,18 @@ int32 AKKPreviewActor::ApplyRigidFollowersFromSession()
 			{
 				const FVector ExactT=Exact.GetOrigin(), FitT=Component.GetOrigin();
 				const FVector ExactS=Exact.GetScaleVector(), FitS=Transform.GetScale3D();
+				// **量级检查**（协调者 2026-12-11）：那个 attach 父的位移是 100 cm，
+				// 而症状是 3–5 mm ⇒ 差 200 倍 ⇒ **单纯漏乘一个常数位移会让静止也错 100 cm**，
+				// 而静止是对的 ⇒ **唯一还说得通的形是「那个位移放在旋转的错边」**
+				// ⇒ 误差 ＝ `(R₁ − R₂) · offset` ⇒ **静止时两个旋转相同 ⇒ 误差 0**。
+				// ⇒ 判准：**偏差 ≈ 2·sin(θ/2)·100 cm**（3 mm ⇒ θ ≈ 0.17°）
+				// ⇒ θ 只有零点几度 ⇒ 坐实；θ 好几度而偏差只有 3 mm ⇒ 另找候选。
+				const double RotDeg = FMath::RadiansToDegrees(Transform.GetRotation().GetAngle());
 				UE_LOG(LogTemp, Display,
-					TEXT("okAp rigid-compose bone=%s exact_fits=%d trans_err_cm=%.4f")
-					TEXT(" exact_scale=(%.4f,%.4f,%.4f) fit_scale=(%.4f,%.4f,%.4f)"),
-					*Entry.Key.ToString(), bExactFits?1:0, (ExactT-FitT).Size(),
+					TEXT("okAp rigid-compose bone=%s exact_fits=%d trans_err_cm=%.4f rot_deg=%.4f")
+					TEXT(" pred_err_cm=%.4f exact_scale=(%.4f,%.4f,%.4f) fit_scale=(%.4f,%.4f,%.4f)"),
+					*Entry.Key.ToString(), bExactFits?1:0, (ExactT-FitT).Size(), RotDeg,
+					2.0 * FMath::Sin(FMath::DegreesToRadians(RotDeg) * 0.5) * 100.0,
 					ExactS.X, ExactS.Y, ExactS.Z, FitS.X, FitS.Y, FitS.Z);
 			}
 		}
