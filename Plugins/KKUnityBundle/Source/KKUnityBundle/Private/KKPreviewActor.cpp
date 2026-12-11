@@ -8436,9 +8436,10 @@ bool AKKPreviewActor::LoadSessionBatch(FString& OutError, int32 PartLimit, bool 
 		// ⇒ **静止时它一个部件的顶点都不重做**，静止几何完全是 `LoadSession` 建立时产生的。
 		// 所以「套完再触发一帧」那种做法**必然无效**（试过、量过、退回了）。
 		//
-		// ⇒ 下一刀的落点：**在建某个 part 的顶点之前就套上**
-		// （`BuildSessionPartRange` 的回圈里，父的鉴链此时已解得出来），
-		// 而不是建完再补。在那之前，**静止画在降级点、播放画在挂点，开始播放会跳 ~20 cm**。
+		// ⇒ 而上一刀少排除了一支：**Rust 产了新顶点、而 UE 没上传** ——
+		// `ApplyPoseFrame` 在 `PoseMode == 0` 时不会 `RefreshSkinnedDisplay()`（没有那个分支）
+		// ⇒ 这里自己走那两步：**先让 Rust 重产一次静止帧的顶点，再把它们送上去**。
+		if (PoseMode == 0 && Session.StaticInteractionFrame(0.f)) RefreshSkinnedDisplay();
 	}
 	return true;
 }

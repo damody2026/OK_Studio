@@ -464,6 +464,13 @@ impl AccessoryRuntime {
         -> Option<(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32;4]>)>
     {
         // Clothes are parented to objTop, outside the animated cf_j_root.
+        // **锚放在顶点生产这一步上**（2026-12-11 协调者那一问）：
+        // 前一个锚放在「写挂接点」那条分支上、它响了，而画出来的没动
+        // ⇒ **一个响了的锚只排除一半** ⇒ 这个锚答的是「这个部件有没有经过顶点生产」。
+        if std::env::var("OK_OKAP_TRACE").is_ok() {
+            crate::ffi::ffi_log(0, &format!("okAp vtx name={} ext={} emit={}",
+                self.source.name, self.ext_parent_world.is_some() as u8, emit_geometry as u8));
+        }
         let profiling=policy.profiling;
         let phase_start=std::time::Instant::now();
         let sync_trace=crate::native_profile::Scope::new(8);
