@@ -9643,3 +9643,45 @@ log 的行号（`mask293.log`）：**7／11／15 是三笔 stand-in，而 20 才
 ⇒ **而「谁问的」那一问需要一行诊断**（在 `report_vanilla_stand_in` 带上呼叫点与 outfit）
 ⇒ **同一个档族、同样要付两次建置** ⇒ **写进待搭车清单，与 §AR112 那一行并排，一起落最省。**
 
+## §AR114　**ME 那个候选两半都死了 —— 而杀死它的两支读数都早就在树上（第八、第九个）**
+
+### ① 先做那件免费的（协调者②），而它找到的不是一支，是两支
+
+- **`card.rs` 的 `#[ignore]` 测试 `diag_kk384283_material_editor`**：把卡的 `RendererPropertyList` 逐项印出来，
+  **而且正好只印 `prop == 0`**（可见度那一族）。它本来钉死在一张卡上
+  （`test_support::game_path(\UserData\chara\female\KK_384283.png)`），
+  **但 `game_path` 认 `OK_TEST_GAME_ROOT`**（`test_support.rs:44`）
+  ⇒ **把要看的卡摆成那个档名放进自己的 scratch root，就能读任何一张，源码一行不改。**
+- **而更直接的一支**：**`ok-extract <游戏> --oklib me-tex <卡>`**（`oklib.rs:4720`）
+  **印 `OKMETEX`／`OKMEVAL`／`OKMESHADER`／`OKMEREND`／`OKMETEX2`** ——
+  **`OKMEREND object= coord= slot= renderer= state=` 就是那 41 笔的键。**
+⇒ **所以 `card.rs:656` 那一笔待搭车的改动不必落了**（已从清单撤下，并注明为什麼）。
+
+### ⇒ ② 读数一：**没有一笔 `off` 打在上衣那一槽**（c12，42 笔）
+
+| `ot` | 它关掉的是什麼 | 槽 |
+|---|---|---|
+| **2（饰品）** | `ChildOf-hair`（七个 coord 各一笔）、`hair`、`Small Tube`、裙子的几个 `cf_o_bot_longmade_*` | 0／1／16／24 |
+| **1（衣服）** | `Gun`／`Gun holster`／`holster-l,r`／`rover-l,r`（槽 1）、`o_bra_a,b`／`a_sling_*`（槽 2）、`o_body_allbodytights_bot_b_0`／`o_bra_*_0`（槽 5）、`o_socks_high01`（槽 6）、`heell/heelr.001`（槽 7、8） | **1、2、5、6、7、8** |
+
+⇒ **衣服那一类（`ot=1`）一笔都没有落在槽 0（上衣）** ⇒ **而 `slot=0` 的七笔全是饰品的 `ChildOf-hair`。**
+⇒ **B 线预测的 `o_inner_a` 在 42 笔里一次都没出现** ⇒ **那个假说死。**
+
+### ⇒ ③ 读数二：**上衣槽的 ME 覆写指的是「那个缺席 mod 自己的材质」**
+
+c12 `object=1 coord=0 slot=0` 的 10 笔，材质名是 **`c1-1`／`c1-3`／`cf_m_usa_military_shirt_combat`**
+⇒ **那是那件缺席 mod（军装衬衫）自己的材质** ⇒ **原版 jacket01 上没有这些名字** ⇒ **套不上去。**
+（对照 c08 的两笔是 `cf_m_top_inner01`／`m_top_sweater_sk`，而 c08 没有洞。）
+⇒ **所以 ME 的贴图／数值那一半也不构成成因** ⇒ **§AR112 的候选两半都死。**
+
+### ⇒ ④ 那现在剩下什麼（而这一格要诚实写）
+
+**已排除**：穿错衣服（§AR104）／那一列残留 mod 栏位（§AR113，按构造）／`top_state`（§AR107）／
+**ME 的 renderer off（本节②）／ME 的材质覆写（本节③）**。
+**仍在场**：**「被带过 stand-in 的那两样」里的另一样 —— 贴图解析那条路**
+（`guid_path` 回 None 之後，create 槽、over mask、`_AlphaMask` 各自怎麼回退），
+**以及上衣 subpart 那条路**（`select_card_top_subparts` 对缺席 mod 的 subpart 怎麼办，
+而原作那一侧是 `defaultId` → row 0，`accessories.rs:262-272`）。
+⇒ **而下一个读数该先问哪一个，取决於那个洞「缺的是衣服还是透明」** ——
+**而那一问 B 线的像素图答得了**（洞里是皮肤 ⇒ 若同时内层衬衫整件不见 ⇒ 指向 subpart 那条路）。
+
