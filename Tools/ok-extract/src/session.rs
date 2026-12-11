@@ -892,6 +892,12 @@ pub struct SessionPart {
     pub unlit: bool,
     pub parent_bone: Option<String>,
     pub rigid_follow_bone: Option<String>,
+    /// **换父之前**那根跟随骨（`okAp` 的 retarget 会覆盖 `rigid_follow_bone`）。
+    /// **「搬过去」要用它**：子相对旧父的 offset，就是它该相对新父保持的那个 offset。
+    pub(crate) rigid_follow_orig: Option<String>,
+    /// 这个刚性子的顶点已经被搬到新父了（`apply_acc_parents_at_rest` 每次都会被呼叫，
+    /// 而这件事只能做一次）。
+    pub(crate) rigid_reparented: bool,
     pub(crate) runtime_accessory: Option<AccessoryRuntime>,
     pub mouth_patterns: Vec<(i32, i32)>,
     pub eye_patterns: Vec<(i32, i32)>,
@@ -1396,6 +1402,8 @@ impl SessionPart {
             unlit,
             parent_bone: mesh.parent_bone.clone(),
             rigid_follow_bone: mesh.rigid_follow_bone.clone(),
+            rigid_follow_orig: None,
+            rigid_reparented: false,
             runtime_accessory: None,
             mouth_patterns: Vec::new(),
             eye_patterns: Vec::new(),
@@ -5145,6 +5153,8 @@ impl PartBlob {
             unlit: self.unlit,
             parent_bone: self.parent_bone,
             rigid_follow_bone: self.rigid_follow_bone,
+            rigid_follow_orig: None,
+            rigid_reparented: false,
             runtime_accessory: self.runtime_accessory,
             mouth_patterns: self.mouth_patterns,
             eye_patterns: self.eye_patterns,
@@ -5205,6 +5215,10 @@ pub fn open(game: &Path, card: Option<&Path>, outfit: i32) -> Result<OkSession, 
             }
             for (i, bone) in retarget {
                 let Some(part) = sess.parts.get_mut(i) else { continue };
+                // **先存旧名**（2026-12-11）：「搬过去」要拿它算子相对旧父的 offset。
+                if part.rigid_follow_orig.is_none() {
+                    part.rigid_follow_orig = part.rigid_follow_bone.clone();
+                }
                 part.rigid_follow_bone = Some(bone.clone());
                 part.rigid_follow_c = std::ffi::CString::new(bone).unwrap_or_default();
             }
@@ -9199,9 +9213,17 @@ impl OkSession {
     /// **而「写进去了」与「画出来动了」是两件事**，所以它只报前者。
     /// 顶点质心 —— 给上面那条验收腿用。空的回 `[0,0,0]`，而 `vtx_count` 会说它是空的
     /// （**一个 `[0,0,0]` 有两个意思，所以数量一起印**）。
+    /// UE 用这个数决定「要不要重传一帧」。
+    ///
+    /// **2026-12-11：它原本只数 runtime 子 ⇒ 只有刚性子的那张卡回 0**
+    /// ⇒ UE 那个 `if (Rested > 0)` 的 refresh 分支不进
+    /// （`okAp reparent` 锚响了 3 次，而 `OK okAp applied at rest` 一行都没印 ⇒ 就是这样来的）
+    /// ⇒ **把搬过的刚性子也算进去**。
     pub(crate) fn ext_parent_part_count(&self) -> i32 {
-        self.parts.iter().filter(|p| p.runtime_accessory.as_ref()
-            .is_some_and(|r| r.ext_parent_world.is_some())).count() as i32
+        let runtime = self.parts.iter().filter(|p| p.runtime_accessory.as_ref()
+            .is_some_and(|r| r.ext_parent_world.is_some())).count();
+        let moved = self.parts.iter().filter(|p| p.rigid_reparented).count();
+        (runtime + moved) as i32
     }
 
     pub(crate) fn apply_acc_parents_at_rest(&mut self) {
@@ -9216,6 +9238,47 @@ impl OkSession {
         for (i, w) in want {
             if let Some(r) = self.parts.get_mut(i).and_then(|p| p.runtime_accessory.as_mut()) {
                 r.ext_parent_world = Some(w);
+            }
+        }
+        self.reparent_rigid_children();
+    }
+
+    /// **「搬过去」那一半**（2026-12-11）。
+    ///
+    /// runtime 子走 `placement` ＋ `ext_parent_world`，**摆放是重新算的**；
+    /// **刚性子的顶点在开卡时就烘进世界空间了，没有人搬它** ⇒ 量到：那个包原本离它的骨
+    /// `a_n_headside` 4.62 cm（三维 9.79），换父到 `_yure_hair_02d` 之後离新骨 18.55 cm,
+    /// **而一个顶点都没动** ⇒ 「跟着动」做了、「搬过去」没做。
+    ///
+    /// 这里补的就是那一半：`M = new_parent_world × old_parent_world⁻¹`，套在顶点上
+    /// ⇒ **子相对新父的 offset 等於它原本相对旧父的 offset**（对旋转与缩放都安全，
+    /// 而「高度差 −4.62」只是它的一维投影）。
+    /// **只动 `positions`，不动 `rest_positions`** —— 後者是量测的「来源端」。
+    fn reparent_rigid_children(&mut self) {
+        let rows = self.acc_parents.clone();
+        for e in &rows {
+            let Some(new_w) = self.acc_parent_bone_world(&e.bone) else { continue };
+            for i in self.parts_of_accessory_slot_any(e.slot) {
+                let (orig, done, rigid) = match self.parts.get(i) {
+                    Some(p) => (p.rigid_follow_orig.clone(), p.rigid_reparented,
+                        p.runtime_accessory.is_none()),
+                    None => continue,
+                };
+                if done || !rigid { continue }
+                let Some(orig) = orig else { continue };
+                let Some(old_w) = crate::bone_world(self.body_skel.as_ref(),
+                    self.head_skel.as_ref(), &orig) else { continue };
+                let m = crate::pose::mat_mul_pub(&new_w, &crate::pose::mat_inv_pub(&old_w));
+                let Some(p) = self.parts.get_mut(i) else { continue };
+                for v in p.positions.iter_mut() {
+                    *v = crate::pose::mat_vec(&m, *v);
+                }
+                p.rigid_reparented = true;
+                if std::env::var("OK_OKAP_TRACE").is_ok() {
+                    crate::ffi::ffi_log(0, &format!(
+                        "okAp reparent part={} old={} new={} verts={}",
+                        p.name, orig, e.bone, p.positions.len()));
+                }
             }
         }
     }

@@ -6256,3 +6256,52 @@ B 线量到的**开口高 +9／+10 px** 仍未解释，而 rig 这一层已排�
 ⇒ 剩下：**①遮挡者的几何**（脸网格的眼睑区）、**②我们的 FBS 目标**（`_def_cl`／`_def_op`）、
 **③参考那一侧的量法**（B 线那边已换过两把尺）。
 
+## §AR40　「搬过去」那一刀：**顶点搬了，而不变量没守住** —— 一个保距警报
+
+照协调者的裁决与参照（**runtime 那一侧用 `placement` ＋ `ext_parent_world` 重新摆放，
+刚性那一侧没走那条路 ⇒ 把刚性接到同一个语义上，不要另发明**）。
+
+### 这一刀
+
+- `SessionPart` 加 **`rigid_follow_orig`**（换父前那根骨，(i) 的 retarget 会覆盖 `rigid_follow_bone`）
+  与 **`rigid_reparented`**（只能搬一次）；
+- `apply_acc_parents_at_rest` 之後跑 **`reparent_rigid_children()`**：
+  `M = new_parent_world × old_parent_world⁻¹` 套在 `positions` 上
+  （**只动 `positions`，不动 `rest_positions`** —— 後者是量测的「来源端」）；
+- UE：`ApplyAccessoryParentsAtRest()` 之後 **`RefreshSkinnedDisplay()`**（上传顶点 ＋ 让每帧跟随跑一次）；
+- 而 `ext_parent_part_count()` **原本只数 runtime 子 ⇒ 只有刚性子的那张卡回 0**
+  ⇒ UE 那个 `if (Rested > 0)` 分支不进（**`okAp reparent` 锚响了 3 次而
+  `OK okAp applied at rest` 一行都没印，就是这样来的**）⇒ 已把搬过的刚性子算进去。
+
+### 读数（C001_B，静止）
+
+| 量 | 修前 | **修後** |
+|---|---|---|
+| `okAp reparent` 锚 | — | **3**（`part=MP40_bag old=a_n_headside new=_yure_hair_02d verts=409`） |
+| `vtx_centroid` | (−0.0556, **1.2952**, 0.0486) | **(0.1527, 1.1043, 0.0444)** |
+| 挂接点 | (0.1627, 1.1096, 0.0453) | 同 |
+| 质心 − 挂点（三维） | **9.79 cm**（相对旧骨 `a_n_headside`） | **1.14 cm**（相对新骨） |
+
+⇒ **顶点确实搬到挂点旁了**（质心从 129.5 cm 掉到 110.4 cm，挂点 111.0）。
+
+### ⇒ **而有一个警报：那个不变量没守住**
+
+**刚性变换保距** ⇒ 子到父的**三维距离**是旋转不变量
+⇒ **9.79 应该保持，而量到 1.14** ⇒ **差 8.6 倍**
+⇒ **所以 `M` 里带了缩放**（最可能：`_yure_hair_02d` 这根头发动态骨的世界矩阵带缩放，
+或两边的骨空间尺度不同）⇒ **「保持原本的 offset」这个语义目前没有达成。**
+
+**而协调者②正是为这件事钉的判准**：**要印三样 ——
+旧父局部座标下的 offset、新父局部座标下的 offset、两者的差**（差在 mm 内才算过）
+⇒ **那三个读数还没做** ⇒ **所以这一刀目前是「搬了，而未验收」。**
+
+### 明写没做的那一半
+
+1. **那三个 parent-local offset 读数**（协调者②的判准）—— **下一刀第一件**；
+2. **`M` 要不要剥掉缩放**（取决於 1 的读数：若 new/old 的缩放不同，
+   `offset` 要在「无缩放」的父空间里保持）；
+3. **UE 侧有没有真的上传**：`okAp rigid-session-follow` 在静止态 **0 行**
+   （那一刀靠的是 `Rested > 0`，而那个数刚修好、**还没重量**）；
+   **而 `drawn_xyz`／`bounds_z` 在这一格不具分辨力**（`Bounds.Origin` 静止时不从顶点重算，今天早上量过）；
+4. **一张卡一个样本。**
+

@@ -8440,6 +8440,12 @@ bool AKKPreviewActor::LoadSessionBatch(FString& OutError, int32 PartLimit, bool 
 	if (const int32 Rested = Session.ApplyAccessoryParentsAtRest(); Rested > 0)
 	{
 		UE_LOG(LogTemp, Display, TEXT("OK okAp applied at rest: %d part(s)"), Rested);
+		// **顶点被搬动了就要重传一帧**（2026-12-11）：Rust 的 `reparent_rigid_children`
+		// 把刚性子的顶点搬到新父（`new_parent_world × old_parent_world⁻¹`），
+		// **而静止态没有人上传** —— `ApplyPoseFrame` 在 `PoseMode == 0` 没有分支。
+		// `RefreshSkinnedDisplay()` 同时做两件事：**上传顶点**，并让
+		// `UpdateRigidFollowers` 跑一次（那条每帧的跟随平常只在动画／改姿势时跑）。
+		RefreshSkinnedDisplay();
 		// **这个值现在写进去了，而静止时还画不出来 —— 而原因已经量到了：**
 		// `ApplyPoseFrame` 只有 `PoseMode == 1/2/3/4` 的分支，**没有 `== 0`**
 		// ⇒ **静止时它一个部件的顶点都不重做**，静止几何完全是 `LoadSession` 建立时产生的。
