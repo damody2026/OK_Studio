@@ -2565,6 +2565,62 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（一百一十）那个比较改成区分大小写了 —— **而影响面不只 kage：是眼睛那一族 9 个**
+
+### 一、影响面（量出来的，不是估的）
+
+| | `_ShadowColor`（大写 C） | `_shadowcolor` |
+|---|---|---|
+| **以 uniform 宣告**（会进 binding、会被那条规则碰到） | **40 族** | **9 族** |
+| 只在 property 清单（宣告预设，不进 binding） | 44 − 40 = **4 族**（**`ForgeSkin` 是其中之一**） | 10 − 9 = 1 族 |
+
+**而那 9 族正好是眼睛那一族**：`ForgeEye`、`ForgeEyeWhite`、`ForgeEyeWhiteLod`、`KKUTSEye`、`KKUTSEyeWhite`、
+`KoikanoBrow`、`KoikanoEye`、`KoikanoEyeWhite`、`XukmiEyeWhite`
+⇒ **所以这一刀改的不只是 kage 那个环**：**每张卡的眼白、眼睛、眉毛的阴影端，在无阴影（我们的预设）下
+原本都被洗成白，现在会用各自的 `_shadowcolor`**
+⇒ **这要请 B 线连眼睛一起重拍，不能只看 kage。**
+**而没有任何一族同时以 uniform 宣告两种拼法**（量过）⇒ **不会在 `FName` 键的 binding 里塌成一格 ⇒ 这一刀是够的。**
+**而「只在 property」那 4 族（含 `ForgeSkin`）两种情况下都没被影响** —— 它们的 `_ShadowColor` 根本不进 binding。
+
+### 二、改了什么
+
+`KKRuntimeSharedMaterial.cpp`：新增 `OKNameIs`（`FString` 与 **`FName`** 两个 overload，都用
+`ESearchCase::CaseSensitive`），**把该档 27 处 `U.Name==TEXT(...)`／`V.Key==TEXT(...)` 全部换掉**。
+**两种键都要**：layout 的名字是 `FString`，而 binding 的 map 是 **`FName` 键 —— 而 `FName` 的比较同样不分大小写**。
+**改之前验过安全**：**那 22 个不同字面每一个都有「完全同拼法」的宣告**（或根本不是 layout 名）
+⇒ **没有任何一处匹配是靠大小写不敏感才成立的** ⇒ **唯一会改变结果的就是 `_ShadowColor` 那一组。**
+
+### 三、守门：一支**测行为**的自动化测试（而它抓到我两个错）
+
+`KKRuntimeShadowColorCase.spec.cpp` / `OpenKoikatsu.Runtime.ShadowColor.NameCase`：
+**在 `EnableShadows=false` 下真的跑一次 binding** —— `toon_eyew_lod0` 必须保住它的淡紫、而 `main_hair`
+的 `_ShadowColor` 必须仍然被洗成白；外加「两种拼法必须分属不同族」与「眼白那族宣告的是小写」。
+**跑的结果：`Result={Success}`**（而 spec 改动 18:49:46 → `UnrealEditor-KKRuntimePose.dll` 18:50:53 →
+测试 18:51:09 ⇒ **它跑的是新碼**）。
+**而它第一次与第二次跑都抓到我自己的错**：
+1. **我用 sRGB 的数字去断言一个线性空间的值**（层给出的是 (0.354473, 0.367664, 0.517860)，sRGB 回去才是
+   0.62982／0.64033／0.74700）⇒ **又是「同一个色彩空间」那一面**；
+2. **我拿 `ForgeSkin` 当对照** —— 而它的 `_ShadowColor` 只在 property 清单里、**从来不进 binding**
+   ⇒ 对照臂读到空值 ⇒ **改用 `ForgeHair`（而它要 `Unlit` 才解得出 recipe）。**
+
+### 四、**而我的量测工具自己踩了同一个坑三次**（要记）
+
+| 次 | 工具 | 症状 |
+|---|---|---|
+| 1 | PowerShell 的 `-ne` | `"_shadowcolor" -ne "_ShadowColor"` 是 **false** ⇒ 那一对被我自己滤掉，第一次扫出「0 个碰撞」 |
+| 2 | PowerShell 的 hashtable | **键不分大小写** ⇒ 三种拼法共用一个桶，`Keys` 里只有一种 |
+| 3 | `Group-Object` | 同样不分大小写 ⇒ `ForgeEye/_shadowcolor` 被归到 `_ShadowColor` 组 |
+
+⇒ **规矩**：**量一个「大小写造成的 bug」时，量测工具本身可能带着同一个 bug**
+⇒ **先用一个已知答案的最小例子验工具**（我若先问「`_shadowcolor` 与 `_ShadowColor` 在我的工具里相等吗」，
+三次都会当场发现）⇒ **这是「仪器的覆盖范围要自己断言」那一条的新面。**
+
+### 五、而第二个表面没动（C024 那一笔不在这一刀里）
+
+**`P.Values` 是 `TMap<FString,FVector4f>`、binding 是 `TMap<FName,...>`，两者的查找都不分大小写**
+⇒ **「卡的 `_shadowcolor` 被一个 `_ShadowColor` 的查找找到」那一半仍在**（该档 `:320-321/:338` 记的
+C024 近黑头发就是它）⇒ **我这一刀修的是「规则打到谁」，不是「查找找到谁」** ⇒ **两者是同一个成因的两个表面。**
+
 ## 2026-12-11（一百零九）(b)：**我们吃 `_shadowcolor`，而预设就是那个淡紫** —— 而无阴影那条路用大小写不敏感的比较把它洗白
 
 ### 一、混法（`ForgeEyeWhiteLodProgram.inl:20-45`，逐行）
