@@ -3122,7 +3122,7 @@ pub(crate) fn extract_session_from_info(
     apply_copy_body_material(&mut session_parts, &copy_body_targets);
     apply_foreground_eyes(&mut session_parts, foreground_queues.as_deref(), parsed_card.as_ref());
     assign_draw_layers(&mut session_parts);
-    Ok(crate::session::OkSession {
+    let session = crate::session::OkSession {
         pair_third:None,
         accessory_context,
         editor_pregnancy:Default::default(),
@@ -3209,7 +3209,13 @@ pub(crate) fn extract_session_from_info(
         head_shaped: None,
         head_full_rest,
         head_full_posed: head_full_skel,
-    })
+    };
+    // The premises of the Pregnancy+ filters, on every open: `moved=0` has many causes, a bone count
+    // of 0 has one (crate::pregnancy::log_eligibility). The CLI never runs `pregnancy::apply`, so
+    // without this line the only place to ask "can this garment inflate at all" was the reader.
+    crate::pregnancy::log_eligibility(&session, parsed_card.as_ref()
+        .map_or(0., |card| if card.pregnancy.enabled { card.pregnancy.get("inflationSize") } else { 0. }));
+    Ok(session)
 }
 
 /// The body and head an open builds from the base bundles (ChaControl.Load, LoadCharaFbxData, the head armature and
