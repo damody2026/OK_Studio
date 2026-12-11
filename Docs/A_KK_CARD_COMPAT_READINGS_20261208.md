@@ -2565,6 +2565,61 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-12（一百六十二）`v1` 不是顶点色，是**每个族自己定义的 varying** —— 而髮族那一支一个字都没设
+
+### 一、`v1.xy` 是 UV，证据在它自己的用法
+
+`ForgeHairProgram.inl` 里 `v1.xy` 被**五次**配上 `_ST` 式的 scale/offset 常数
+（`cb0[7]`、`cb0[4]`、`cb0[8]`、`cb0[13]`、`cb0[9]`）去取样五张贴图 ⇒ **它是 UV，不是 COLOR。**
+⇒ **所以「Unity 对缺席的 COLOR 给 (1,1,1,1)」那一句在这一格不适用**（痛点线量的 `colors=0` 仍然有用：
+**它排除了顶点色这个候选**，而它量的通道这支程式从头到尾没读）。
+
+### 二、而 `v1` 在我们这一侧是**每个 recipe 自己写的**
+
+`KKRuntimeSharedMaterial.cpp` 的 varyings 函式里，`v1.zw` 由各族明写：
+```
+ForgeSkin      :758  v1.zw=float2(SecondaryUV.x,1-SecondaryUV.y)   ← UV2
+KKUTSEye       :786  同上
+ForgeGlasses   :789  同上
+KoikanoSkin    :791  同上
+KKUTSEyeWhite  :787  v1.zw=float2(1,0)                             ← 字面常数
+KKUSS／KKUSSHair :782-783  v1=float4(t.x,b.x,wn.x,wp.x)            ← 整个 v1 是 TBN 打包
+```
+**而 `ForgeHair` 没有自己的 arm** ⇒ 它落到 `:790` 的 `Packed`，**那一段只设 `v2`／`v3`／`v4`，`v1` 一个字都没动**
+⇒ **所以髮族的 `v1.zw` 是预设（0,0），而不是 UV2。**
+
+### 三、而那正好打在那个影色项的输入上
+
+```
+:96   r2.x = mad(r0.w, 0.005, v1.z)
+:100  r2.z = mad(r0.w, r1.w,  v1.w)
+```
+⇒ **`v1.z`／`v1.w` 都被那条链读** ⇒ **我们永远喂 0，而原作的髮 vertex program 喂什麼是具名未知。**
+
+### 四、而「头发有没有 UV2」我量了，答案是**有些有**
+
+`OK_TBN_FULL` 一趟（KKS 卡）：
+```
+hair_f143.SideL      verts=574  uv2=0     ← 没有
+hair_f143.SideR      verts=1009 uv2=0     ← 没有
+cf_hair_f_31_02_i_c  verts=441  uv2=441   ← 有
+```
+⇒ **有 UV2 的部件上，我们丢掉了一个原作可能在用的逐顶点输入** ⇒ **那是一个有範围的真缺口**
+（没有 UV2 的部件上两侧都拿预设，不是缺口）。
+
+### 五、而要把它变成结论，差一个读数（具名）
+
+> **原作 `Shader Forge/main_hair` 的 vertex program 往 `TEXCOORD1`（也就是 `v1.zw`）写的是什麼？**
+**若是 UV2 ⇒ 修法是一行**（照 `ForgeSkin` 的形状加 `v1.zw=float2(SecondaryUV.x,1-SecondaryUV.y)`）；
+**若是别的（打包的旗标、位移、字面常数，像 `KKUTSEyeWhite` 那样）⇒ 要照那一支写。**
+**⇒ 而在那之前不要改**：**`KKUTSEyeWhite` 写的是字面 `(1,0)`，所以「别族都填 UV2」不足以推论髮族也是。**
+
+### 六、而那同时解掉协调者那个矛盾
+
+它的两支出路（两侧预设不同／预设相同）**都建立在「`v1.z` 是顶点色」上，而那个前提是错的**
+⇒ **真正的形状是：两侧的 `v1.zw` 由各自的 vertex program 决定，而我们那一支写的是 0。**
+⇒ **所以「所有影色臂都没反应」仍然可能是缺陷，而不是预期行为** —— **但成因在 varying，不在参数，也不在顶点色。**
+
 ## 2026-12-12（一百六十一）那三问答了：「注册」在两侧是两个意思，**而那是刻意的** —— c03 是具名的例外
 
 ### 一、我们的判准（三层，按顺序）
