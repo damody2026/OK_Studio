@@ -1668,9 +1668,9 @@ pub(crate) fn dump_arm_chain(skel: &Skeleton, stage: &str) {
     crate::profile::line(format!("OKARM stage={stage} station={station} found={found}/{}", CHAIN.len()));
 }
 
-// `#[track_caller]` so the `rest` and `after_shape` dump lines name the station that called *this*,
-// not this function's own line (`note_station`).
-#[track_caller]
+// **Kept above the comment block below, not between it and the function**: that block ends in the
+// `#[track_caller]` the funnel needs, and anything inserted after it takes the attribute with it -- which
+// is exactly how `shape::station_tests::a_label_survives_a_forwarding_layer` went red (2026-12-12).
 /// **A male body's 身長 is the original's, not the card's** (`ChaControl.cs:5184-5186`: `SetShapeBodyValue`
 /// replaces index 0 with `exType != 0 ? 1f : 0.6f`; `:5236-5239` sends that same value to `sibBody`;
 /// `Initialize` `:239` even rewrites the stored value). Measured on c12 before this existed: we drew her
@@ -1690,6 +1690,10 @@ fn kk_forced_male_height(sex:i32,stored:Option<&f32>)->Option<f32> {
     if stored.is_some_and(|value|(value-forced).abs()<1e-6) {return None;}
     Some(forced)
 }
+
+// `#[track_caller]` so the `rest` and `after_shape` dump lines name the station that called *this*,
+// not this function's own line (`note_station`).
+#[track_caller]
 
 pub(crate) fn apply_body_shape_keys_masked(
     skel:&mut Skeleton, keys:&HashMap<String,Vec<Keyframe>>,shape_body:&[f32],correct:&[CorrectInfo],
