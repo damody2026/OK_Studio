@@ -26806,3 +26806,23 @@ release → released 0 slot(s)                          ← 因为我本来就�
 （c04 是女体 8954 顶点、c12 是男体 8302。）交付值比来源小几度、方向数也不同 ⇒ 交付前法线有被处理过（身形／姿势），**但没有被压平、也没有送 null**。
 ⇒ 协调者三支里的第二支：**交付是 41–62°（与来源同量级）⇒ 眉毛没有受光／阴影分界的成因在材质怎么用法线，不在交付** ⇒ 而照协调者先前的安排，那道蓝紫就落回 kage。
 ⇒ ①②合起来：**躯干的分界几何（位置、宽度）两侧相同、只差强度；眉毛的法线也送到了** ⇒ 下一步都在「着色怎么把 N·L 变成明暗」那一段，不在几何。
+## 264-192（2026-12-11，F 树，f-yvonne）：KKUTS 把 N·L 映成明暗的那一族——**两侧会生效的参数全部同值**（`_1st_ShadeColor_Step` 0.85／`_Feather` 0.38、`_2nd_ShadeColor_Step` 0.9／`_Feather` 0.21、`_Use_BaseAs1st` 1、`_Use_1stAs2nd` 1、`_Set_SystemShadowsToBase` 1、`_Tweak_SystemShadowsLevel` 0、`_ShadowExtend` 0.1469）；我们没绑的那几个（`_BaseColor_Step`、`_BaseShade_Feather`、`_ShadeColor_Step`、`_1st2nd_Shades_Feather`、`_StepOffset`）**在原作上也是 inert**（逐个 `--mat-ab` 0 像素，对照组 `_1st_ShadeColor_Step` 0.5 动 42.9 万通道）⇒ 协调者第二支：**参数相同，差在我们 cooked 的 `M_KKUTS` 怎么用它们**（A 线那一侧）
+
+**原作**（264-176 的 `StudioGlobals1211/Card01.texinfo.tsv`，`src=material`，c01 `cf_m_body` KKUTS）：上面那几个值，外加 `_BaseColor_Step` 0.5、`_BaseShade_Feather` 0.0001、`_ShadeColor_Step` 0、`_1st2nd_Shades_Feather` 0.0001、`_StepOffset` 0。
+**我们**（读卡器 c01 torso，`--exec 'ok.Mat show o_body_a Step;;…Feather;;…Shadow;;…_Use_'`，slot 15:49–15:51，release，`Saved/Tests/StepDump1211/Card01.exec{1..4}.txt`；8 个 MID 同值）：`_1st_ShadeColor_Step` **0.85**、`_2nd_ShadeColor_Step` **0.9**、`_1st_ShadeColor_Feather` **0.38**、`_2nd_ShadeColor_Feather` **0.21**、`_Use_BaseAs1st` 1、`_Use_1stAs2nd` 1、`_Set_SystemShadowsToBase` 1、`_Tweak_SystemShadowsLevel` 0、`_ShadowExtend` 0.146944 ⇒ **与原作逐值相同**。
+**「我们没有那个键」那一支照规矩配宣告**：`KKUTSBindings.inl` 的绑定表（前 70 行，读卡器送进 shader 的那张）有 `_1st/_2nd_ShadeColor_Step/_Feather`，**没有** `_BaseColor_Step`、`_BaseShade_Feather`、`_ShadeColor_Step`、`_1st2nd_Shades_Feather`、`_StepOffset`（它们只在 196–204 行的属性预设表里）。⇒ 先问原作用不用：`run_kk_card_shot.lua --mat-ab`（c01，`--tag StudioStepAB1211`，BepInEx 0 差），对原拍 >8 阶的通道数：
+| 标签 | 设定 | 通道数（max） |
+|---|---|---|
+| same | `_1st_ShadeColor_Step` 0.85（原值） | 0（1） |
+| st1 | `_1st_ShadeColor_Step` 0.5（对照） | **429,239（64）** |
+| bcs | `_BaseColor_Step` 0.5→0.9 | 0（1） |
+| bsf | `_BaseShade_Feather` 0.0001→0.5 | 0（1） |
+| scs | `_ShadeColor_Step` 0→0.9 | 0（1） |
+| ssf | `_1st2nd_Shades_Feather` 0.0001→0.5 | 0（1） |
+| sto | `_StepOffset` 0→0.4 | 0（1） |
+⇒ 那五个在原作 KKUTS 上也 inert（另一个变体的参数），**我们没绑它们是对的**，不是缺口。
+⇒ **结论**：分界位置、宽度（264-191）与决定它们的 Step／Feather 两侧都一样；落差（我们多 9–16 阶）不来自这一族的值 ⇒ 落在我们 cooked 材质把「1st／2nd 阴影色 × 受光色」合成出来的那一段（A 线读码）。
+
+**更正（协调者）**：
+- **264-191 末尾**「那道蓝紫就落回 kage」**撤回，改回未量**。我们的法线到了、眉毛仍没有分界 ⇒ 只说明**我们这支材质没用它**；原作的眉毛是 `toon_eyew_lod0`、不是同一支 shader，它完全可能用得到 ⇒ 「那道蓝紫是眉毛自己的阴影还是 kage 盖上去」仍然**未量**。**延後的那一笔（带名字）**：head 取景下隐藏 `cf_O_eyeline` 的拍摄（`--hide-ab` 目前只拍 torso，要扩成也拍 head）；**出生条件**：着色阶段那个成因修好之後，我们眉毛下缘仍然没有那道笔画。现在不改探针。
+- **(丙)6a 的描述改成**：**分界位置与宽度两侧相同，而我们的落差大（阴影侧暗 6–12 阶、受光侧亮 3–4 阶，三条扫描线落差 82／50／52 对原作 66／37／43）** ⇒ 排除了几何与范围（取代「背光皮肤太暗」）。
