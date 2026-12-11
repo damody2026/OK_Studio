@@ -1498,7 +1498,16 @@ pub fn mask_report(game_root: &Path, card_path: &Path) -> Result<Vec<String>, St
         let guids = if wanted.is_empty() { Default::default() } else { crate::mods::find_guids(&mods_dir, Some(&wanted)) };
         for key in ["OverBodyMask", "OverBraMask", "OverInnerMask"] {
             let kind = match key { "OverBodyMask" => "BodyMask", "OverBraMask" => "BraMask", _ => "InnerMask" };
-            let Some(entry) = active_clothes_mask_entry(&card, &vanilla, &mod_catalog, &guids, outfit, key) else { continue };
+            let Some(entry) = active_clothes_mask_entry(&card, &vanilla, &mod_catalog, &guids, outfit, key) else {
+                // **A silent skip and an unchecked outfit look the same in the report.** Nine of the twelve KK
+                // reference cards are topless (top id 0 on both sides), so their mask report printed nothing at
+                // all and the reader had to guess whether the outfit wears no garment or was never examined --
+                // the coordinator lined up two candidates over those nine zeroes before that was clear.
+                // (Rode along with this commit per Docs/PENDING_ONE_LINE_CHANGES.md: the builds were paid for.)
+                rows.push(format!("none {} outfit {outfit} {key}: no garment selected",
+                    card_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+                continue;
+            };
             let (name, ab) = (entry.info(key), entry.info(&format!("{key}AB")));
             let item = format!("{} outfit {outfit} {key}", card_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
             if card.clothes_masks.contains_key(&(outfit, kind.to_string())) { rows.push(format!("ok   {item}: in the card")); continue; }
@@ -1772,7 +1781,21 @@ pub(crate) fn body_mask_for_alpha_state_uncached(mask_png: &[u8], enabled: [bool
 /// KSOX skin overlay for (outfit, kind); mirrors `KoikatsuSkinOverlayData.TryGetTexture`
 /// (use the outfit's coordinate, else coordinate 0, else the first).
 pub(crate) fn ksox_overlay_png(card: &CardInfo, outfit: i32, kind: i32) -> Option<Vec<u8>> {
-    card.ksox.get(&(ksox_overlay_coordinate(card, outfit, kind)?, kind)).cloned()
+    let coord = ksox_overlay_coordinate(card, outfit, kind)?;
+    let png = card.ksox.get(&(coord, kind)).cloned()?;
+    // **This path had no log line at all, and that silence was read as "we do not apply KSOX".** There are
+    // nine call sites (body/face over and under, four eye slots); one line here covers every one of them, and
+    // it carries the overlay's own size because the size is what decides whether the composite loses detail --
+    // `composite_overlay_space_uncached` prints the other half, the rate the composite actually ran at.
+    // 2026-12-12: the B line inferred "not read" from a log that contained no such line; a silence with no
+    // speaker is not evidence either way (ERROR_LOG, same day).
+    let size = if png.len() >= 24 && &png[1..4] == b"PNG" {
+        let n = |o: usize| u32::from_be_bytes([png[o], png[o + 1], png[o + 2], png[o + 3]]);
+        format!("{}x{}", n(16), n(20))
+    } else { "?x?".to_owned() };
+    crate::profile::line(format!(
+        "ok-extract: KSOX-READ type={kind} coord={coord} outfit={outfit} size={size} bytes={}", png.len()));
+    Some(png)
 }
 
 /// The coordinate whose overlay of this kind `ksox_overlay_png` gives (None: no overlay).
@@ -1830,6 +1853,18 @@ pub(crate) fn composite_overlay_space_uncached(base:&[u8],overlay:&[u8],base_srg
 /// None: an empty image, which the wrapper reports as before.
 pub(crate) fn composite_overlay_rgba(dst:&mut image::RgbaImage,over:&image::RgbaImage,base_srgb:bool,output_srgb:bool)->Option<()> {
     let (w,h)=dst.dimensions();if w==0||h==0||over.width()==0||over.height()==0{return None;}
+    // **The rate the composite ran at, which is the other half of the overlay story.** The loop below walks
+    // the *base*'s texels and samples the overlay, so the output is the base's size: a 2048 overlay on a 1024
+    // base comes out 1024, while the game composites on its own canvas (face 1024, body 2048) and KSOX may
+    // take that to twice the base. `overlay > base` here is a resolution we dropped, and nothing else in the
+    // log says so. The check sits in this function rather than in the PNG wrapper because the body chains its
+    // steps on decoded images and never passes through the wrapper -- put it there and the body, the one part
+    // with a 2048 overlay, is the single case it misses (2026-12-12: it did).
+    if over.width()>w||over.height()>h {
+        crate::profile::line(format!(
+            "ok-extract: OVERLAY-RATE base={w}x{h} overlay={}x{} out={w}x{h} (overlay finer than base: that \
+             detail is lost here)", over.width(), over.height()));
+    }
     // Each texel reads only the overlay and its own base texel: the rows go in parallel (a 2048 body took ~90 ms on
     // one thread). The bytes are the ones the texel-by-texel loop produced.
     use rayon::prelude::*;

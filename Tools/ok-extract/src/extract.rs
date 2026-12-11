@@ -3752,6 +3752,7 @@ fn lists_stage(game_root: &Path, parsed_card: &Option<CardInfo>, outfit: i32, ou
     // this be compared with the original's in a message instead of in a picture.
     crate::material_editor::report_ramp_profile("session", ramp_png.as_ref());
         if let Some(c) = parsed_card.as_ref() { crate::material_editor::report_card_texture_sizes(c); }
+        if let Some(c) = parsed_card.as_ref() { crate::material_editor::report_ksox_overlays(c); }
     profile_tick("lists: ramp", t_sub);
     if std::env::var("OK_DUMP_HAIR_INPUTS").as_deref() == Ok("1")
         || std::env::var("OK_DUMP_MATERIAL_INPUTS").as_deref() == Ok("1") {
