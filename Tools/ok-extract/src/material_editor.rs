@@ -792,9 +792,10 @@ pub(crate) fn report_line_mask_green(part: &str, png: &[u8]) {
 /// `_MainTex` instead -- so the open question is whether **our texture already lacks the contrast** or **our
 /// shading flattens it**, and that is only answerable with the same unit on both sides of the comparison.
 pub(crate) fn relief_stats(w: u32, h: u32, luma: &[u8], r: u32, cells: u32)
-    -> (f32, u64, u64, u64, Vec<String>) {
+    -> (f32, f32, u64, u64, u64, Vec<String>) {
     let at = |x: u32, y: u32| f32::from(luma[(y.min(h - 1) * w + x.min(w - 1)) as usize]);
     let (mut deepest, mut c10, mut c20, mut c30) = (0f32, 0u64, 0u64, 0u64);
+    let mut inner = 0f32;
     let mut best = vec![0f32; (cells * cells) as usize];
     for y in 0..h {
         for x in 0..w {
@@ -807,6 +808,12 @@ pub(crate) fn relief_stats(w: u32, h: u32, luma: &[u8], r: u32, cells: u32)
             if d <= -20.0 { c20 += 1; }
             if d <= -30.0 { c30 += 1; }
             deepest = deepest.min(d);
+            // **The interior extreme, reported next to the whole-image one.** At the edges the neighbourhood is
+            // clamped, so a texture that is perfectly flat inside still reads a deep `deepest` from its own
+            // border -- and on 2026-12-11 I read exactly that as "the strokes are baked into the alpha" for
+            // nine sections running, with the grid that showed the frame sitting unread in the same log. A
+            // neighbourhood measure has to say whether its extreme came from the boundary condition.
+            if x >= r && y >= r && x + r < w && y + r < h { inner = inner.min(d); }
             let cell = ((y * cells / h).min(cells - 1) * cells + (x * cells / w).min(cells - 1)) as usize;
             best[cell] = best[cell].min(d);
         }
@@ -814,7 +821,7 @@ pub(crate) fn relief_stats(w: u32, h: u32, luma: &[u8], r: u32, cells: u32)
     let grid = (0..cells).map(|cy| (0..cells).map(|cx| match best[(cy * cells + cx) as usize] {
         d if d <= -30.0 => '#', d if d <= -20.0 => '3', d if d <= -10.0 => '2', d if d <= -4.0 => '1', _ => '.',
     }).collect()).collect();
-    (deepest, c10, c20, c30, grid)
+    (deepest, inner, c10, c20, c30, grid)
 }
 
 /// `OK_TEX_RELIEF=1`: the above, on the texture we hand UE for a part. Both ways, with `texels-read=` first for the
@@ -838,10 +845,10 @@ pub(crate) fn report_texture_relief(part: &str, png: &[u8]) {
     // looking at the dumped picture). A channel the content lives in is not a detail of the unit.
     let alpha: Vec<u8> = img.pixels().map(|p| p.0[3]).collect();
     for (chan, v) in [("luma", &luma), ("alpha", &alpha)] {
-        let (deepest, c10, c20, c30, grid) = relief_stats(w, h, v, 5, 16);
+        let (deepest, inner, c10, c20, c30, grid) = relief_stats(w, h, v, 5, 16);
         crate::profile::say_once(format!(
             "ok-extract: RELIEF part={part} chan={chan} texels-read={} size={w}x{h} bytes={} deepest={deepest:.1} \
-             below-10={c10} below-20={c20} below-30={c30}", v.len(), png.len()));
+             interior-deepest={inner:.1} below-10={c10} below-20={c20} below-30={c30}", v.len(), png.len()));
         for (row, text) in grid.into_iter().enumerate() {
             crate::profile::say_once(format!(
                 "ok-extract: RELIEF part={part} chan={chan} grid y{row:02}/16 |{text}|"));
@@ -860,10 +867,36 @@ mod relief_tests {
     #[test]
     fn flat_skin_has_no_relief_anywhere() {
         let (w, h) = (64u32, 64u32);
-        let (deepest, c10, c20, c30, grid) = relief_stats(w, h, &vec![230u8; (w * h) as usize], 5, 16);
+        let (deepest, inner, c10, c20, c30, grid) = relief_stats(w, h, &vec![230u8; (w * h) as usize], 5, 16);
         assert_eq!((c10, c20, c30), (0, 0, 0));
         assert!(deepest > -0.5, "flat texture read {deepest}");
+        assert!(inner > -0.5, "flat texture read {inner} inside");
         assert!(grid.iter().all(|r| r.chars().all(|c| c == '.')), "{}", grid.join("\n"));
+    }
+
+    #[test]
+    fn a_border_only_artefact_is_not_reported_as_content() {
+        // **The reading that cost nine sections.** A texture that is flat inside but has a different frame reads a
+        // deep whole-image `deepest` purely from the clamped neighbourhood at its edge: the game's own
+        // `cf_body_00_t` read -16.2 that way and I called it "the strokes are baked into the alpha" until the grid
+        // showed every marked cell sitting on row 0, row 15 or column 0/15. Both arms: the whole-image extreme
+        // still reports the frame (it is real, and hiding it would be a second kind of lie), while
+        // `interior-deepest` says the inside is flat.
+        let (w, h) = (64u32, 64u32);
+        let mut t = vec![255u8; (w * h) as usize];
+        for y in 0..h { for x in 0..w {
+            if x == 0 || y == 0 || x == w - 1 || y == h - 1 { t[(y * w + x) as usize] = 200; }
+        } }
+        let (deepest, inner, _, _, _, grid) = relief_stats(w, h, &t, 5, 16);
+        assert!(deepest < -8.0, "the frame itself must still be visible in the whole-image extreme: {deepest}");
+        assert!(inner > -0.5, "a flat interior must read flat, not {inner}");
+        // And the grid has to localise it, which is the half I failed to read.
+        for (y, row) in grid.iter().enumerate() {
+            for (x, c) in row.chars().enumerate() {
+                let on_frame = x == 0 || y == 0 || x == 15 || y == 15;
+                assert!(!(c != '.' && !on_frame), "cell ({x},{y}) {c:?} away from the frame\n{}", grid.join("\n"));
+            }
+        }
     }
 
     #[test]
@@ -874,7 +907,7 @@ mod relief_tests {
         let (w, h) = (64u32, 64u32);
         let mut t = vec![230u8; (w * h) as usize];
         for y in 10..54 { t[(y * w + 32) as usize] = 190; }
-        let (deepest, c10, c20, c30, grid) = relief_stats(w, h, &t, 5, 16);
+        let (deepest, _inner, c10, c20, c30, grid) = relief_stats(w, h, &t, 5, 16);
         // Mid-line the window holds 11 of the line's texels (`230 - 40*11/121 = 226.4`, so `190 - 226.4 = -36.4`);
         // at the line's ends the window is clipped and holds only 6, which reads **deeper** (-38.0). Both are the
         // same stroke, so the band has to cover the clipped end too -- a range pinned to the mid-line value alone
@@ -896,7 +929,7 @@ mod relief_tests {
         let (w, h) = (64u32, 64u32);
         let mut t = vec![230u8; (w * h) as usize];
         for y in 10..54 { t[(y * w + 32) as usize] = 228; }
-        let (deepest, c10, _, _, _) = relief_stats(w, h, &t, 5, 16);
+        let (deepest, _inner, c10, _, _, _) = relief_stats(w, h, &t, 5, 16);
         assert!(deepest > -3.0 && c10 == 0, "a 2-step line read {deepest} with {c10} below -10");
     }
 }
