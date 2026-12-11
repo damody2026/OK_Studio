@@ -2054,6 +2054,24 @@ pub(crate) unsafe extern "C" fn part_at(s: *mut OkSession, i: i32, out: *mut OkM
             if p.normals.is_empty() { "empty (null)" } else { "sent" },
             if p.normals.len() == p.positions.len() { "matches" } else { "MISMATCH" }));
     }
+    // **The delivered line-pass flag, on the boundary the reader actually crosses.** The extract prints what it
+    // *wrote* (`body line pass ... stage=as_written_here`), and that answers "what did we compute", never "what
+    // did the material get" -- which is how a fix can look landed while every body MID still reads 1 (B line,
+    // 2026-12-11). Everything in between is accounted for by reading: `SessionPart::from_mesh` takes the
+    // material's `_linetexon` (absent -> 1), the view copies the part's field, `OKDescribeRuntimeMaterialPart`
+    // sends it as `_LineTexOn`, and the C++ binding turns that into `_linetexon` (asserted by
+    // `OpenKoikatsu.Runtime.LineTexOn.Delivery`, both arms). So this is the one number none of those can
+    // explain away: whatever reaches here is what the material is built from.
+    //
+    // Always on for body and head, like the detail-scale line: absence is the interesting case on skin, and a
+    // diagnostic that needs an environment variable is one nobody has set when the surprise arrives. An OK card
+    // replays recorded answers, so a card converted before a fix still carries the old value -- that is exactly
+    // the difference this line makes visible, because it prints per open, not per conversion.
+    if p.role == "body" || p.role == "head" {
+        crate::profile::line(format!(
+            "ok-extract: line pass delivered role={} part={} line_tex_on={:.3} stage=as_delivered",
+            p.role, p.name, p.line_tex_on));
+    }
     *out = OkMeshView {
         role: p.role_c.as_ptr(),
         name: p.name_c.as_ptr(),

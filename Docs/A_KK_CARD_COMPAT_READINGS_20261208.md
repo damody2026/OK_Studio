@@ -2565,6 +2565,75 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（一百一十一）三件答完：`:415` 坐实（反面臂）、`_linetexon` 的 C++ 无罪（两臂）、而开阴影有一条不改 ini 的路
+
+### 一、`:415` 的 authored vs delivered：**坐实，而且是用反面臂**
+
+| | 值 |
+|---|---|
+| **authored**（宣告预设，没有任何规则时它就是这个） | **淡紫**（线性 0.354473／0.367664／0.517860 ＝ sRGB 0.62982／0.64033／0.74700） |
+| **delivered（旧行为）** | **白 (1,1,1)** |
+| **delivered（改成区分大小写後）** | **淡紫** |
+
+**反面臂怎么做的**：把 `OKNameIs` 的 `FString` overload 临时改回 `ESearchCase::IgnoreCase`（**等价於旧的 `==`，而且一行就改到全部 27 处**）⇒ 重建 ⇒ `OpenKoikatsu.Runtime.ShadowColor.NameCase`
+**红，并印出 `keeps its lilac, got 1.0000,1.0000,1.0000`** ⇒ **白只能来自那一行** ⇒ **`:415` 就是写它的人**
+（而 B 线在实机读到的 (1,1,1,1) 与这个数字一致）。还原後重建 **EDITOR=0**（dll 19:07:27）。
+⇒ **而这同时答了「authored 有没有被印出来」**：**不必印** —— **宣告预设就是 authored，而它在层里读得到。**
+
+### 二、开阴影不必改 `ini`（给 B 线那条验收腿）
+
+`KKRuntimeDisplayProfile.cpp:13-15`：
+```cpp
+bool OKCharacterDisplayShadowsEnabled(){
+ bool Enabled=true;if(GConfig)GConfig->GetBool(TEXT("OpenKoikatsu.CharacterDisplay"),TEXT("EnableShadows"),Enabled,GGameIni);return Enabled;
+}
+```
+⇒ **它每次呼叫都重读 `GConfig`、没有 cache** ⇒ **UE 的命令列 ini 覆写就够**：
+```
+-ini:Game:[OpenKoikatsu.CharacterDisplay]:EnableShadows=True
+```
+⇒ **磁碟上的 `DefaultGame.ini` 一个字都不动，产品预设不变** ⇒ **那条腿回到 B 线手上。**
+
+### 三、`_linetexon`：**C++ 的 binding 无罪（两臂都测了）**，而链上每一步都该是 0
+
+**新守门**：`KKRuntimeLineTexOn.spec.cpp` / `OpenKoikatsu.Runtime.LineTexOn.Delivery` ——
+**直接喂一个带 `_LineTexOn=0` 的零件进 binding** ⇒ **`_linetexon` 绑成 0（Success）**；
+**对照臂送 1 ⇒ 绑成 1**（所以这支测试有分辨力，不是「预设刚好一致」）。
+**而链上每一段都读过了**：
+
+| 步 | 行 | 值 |
+|---|---|---|
+| extract 写 | `extract.rs:950` | **0**（印 `stage=as_written_here`） |
+| 零件取 | `session.rs:1318` `mesh.mat.float("_linetexon").unwrap_or(1.0)` | 该是 0（`:1160` 的 emit 在 `:744` 那个 block 内，缩排 8 ⇒ **同一个 `mesh`**） |
+| view 取 | `session.rs:5021` `line_tex_on: p.line_tex_on` | 零件的值 |
+| 送进 C++ | `KKRuntimeMaterial.cpp:257` `Scalar(TEXT("_LineTexOn"),V.line_tex_on)` | 进 `P.Values` |
+| binding | `KKRuntimeSharedMaterial.cpp:446` | **照送（上面那支测试证的）** |
+
+**而那条 skin 路径（`KKPreviewActor.cpp:6889-6924` 的 `SkinScalar(TEXT("_LineTexOn"),…)`）不是正常路径**：
+`:6886-6887` 只在 `WITH_EDITOR` **且没有 cooked 共用父材质**时跑，注解自己写着
+「**a part on a shared parent draws with that instance; no skin graph of its own**」。
+**而本机 CLI 两张卡都没有 `late float write` 那一行** ⇒ **新鲜抽取时没有人覆写我的 0。**
+
+⇒ **所以剩下的候选是「那一次开卡读的不是新鲜抽取的值」** —— **OK 卡会重放录好的答案**
+（AGENTS.md 那一条：**程式修好了、录着旧答案**）⇒ **在修之前转的卡，录的 `line_tex_on` 还是 1。**
+⇒ **而为此加了一个常设诊断**（`ffi.rs`，`OkMeshView` 建立处，身体与头一律印）：
+```
+ok-extract: line pass delivered role=body part=o_body_a line_tex_on=0.000 stage=as_delivered
+```
+⇒ **它印的是跨 ABI 的那个数字** ⇒ **它与 `as_written_here` 那一行一比，就知道是「值没算对」还是「值被重放盖掉」**
+⇒ **请 B 线在下一次开卡时一起 grep 这两行。**
+
+### 四、而 kage 的 `_Color`：**诊断已经在印了，不必新加**
+
+`head_body.rs:127-128` 每次开卡都印：
+```
+ok-extract: eyeline shadow slot1_from=renderer|named-fallback renderer=[...]
+```
+⇒ **`named-fallback` 代表我们没拿到 renderer 的 slot 1、而是按名字找了 `cf_m_eyeline_kage`**
+⇒ **那两张材质的 authored `_Color` 不同是理所当然的** ⇒ **请 B 线报那个字** ——
+**`renderer` ⇒ 来源对、差别在别处；`named-fallback` ⇒ 来源就不是同一张材质，那是成因。**
+（而协调者已排除「拿到肤色」那一支：c04 的身体／脸是 (0.957,0.732,0.617)，与我们的 (0.871,0.700,0.657) 不同。）
+
 ## 2026-12-11（一百一十）那个比较改成区分大小写了 —— **而影响面不只 kage：是眼睛那一族 9 个**
 
 ### 一、影响面（量出来的，不是估的）
