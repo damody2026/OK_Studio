@@ -2565,6 +2565,51 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-12（一百四十六）那个上限不必用臂去分辨 —— **KSOX 自己的 cfg 把规则写出来了**，而预设就是 ×2
+
+### 一、出处：这台机器上的 `KSOX.cfg`（`BepInEx/config/KSOX.cfg`，Skin Overlay Mod v7.1）
+
+```
+[General]
+## If an overlay has a higher resolution than the base image, allow the finished texture to be this much
+## larger than the base image size. Original will force the same resolution as the original texture,
+## OriginalX2 will allow sizes up to twice as large. …
+# Setting type: TextureSizeLimit
+# Default value: OriginalX2
+# Acceptable values: Original, OriginalX2, Unlimited
+Texture size limit = OriginalX2
+```
+
+⇒ **规则不是归纳出来的，是那个 plugin 自己描述的**：
+> **画布只在「overlay 比 base 大」时长大，而长大的上限是 base 的倍数：`Original` ＝ ×1（强制 base）、
+> `OriginalX2` ＝ ×2、`Unlimited` ＝ 不设限。**
+
+⇒ **而协调者那两个模型因此判了**：**①「上限＝base × KSOX 的倍数」成立**；
+**②「恒为 base×2、与设定无关」被 cfg 的描述否掉**（`Original` 明写「强制与原贴图同解析度」）
+⇒ **那个臂（把设定改成 `Original` 重拍）会确认它，而答案已经有出处，不必等。**
+
+### 二、而有一件把「影响面」整个翻过来：**预设就是 `OriginalX2`**
+
+**`# Default value: OriginalX2`** ⇒ **一个装了这个 mod、从来没动过设定的玩家，拿到的就是 ×2**
+⇒ **所以这不是「开了那个设定的少数机器」** ⇒ **是「装了 KSOX 且没特意关掉的所有机器」**
+⇒ **而「我们固定 base」在那些机器上一律偏小** ⇒ **这让「跟那个设定」的理由比我原本评估的强。**
+（**而这也是今晚那条「原作是多少有两个答案」的延伸**：**连「使用者那台」也有两个答案 —— 他改过的，和 mod 的预设。**）
+
+### 三、所以那条画布规则（脸与身体同一段逻辑）
+
+**`canvas = clamp(max(base, 最大的 overlay), base, base × mult)`**，`mult` ＝ 1／2／∞（照 `Texture size limit`）
+⇒ **我们现在是 `canvas = base`** ⇒ **＝ `mult = 1` 的那一支** ⇒ **在设 `Original` 的机器上我们已经对了。**
+⇒ **而缺的那一半是「有更大的 overlay 时长到它、并夹在上限」** ⇒ **脸与身体是同一段逻辑的两个呼叫点**（协调者①）
+⇒ **所以身体不必引入新画布机制，我原本那句「要先引入一个画布」可以收回：
+「输出＝base 自己的尺寸」本来就是这条规则在 `mult=1` 或「没有更大 overlay」时的样子。**
+
+### 四、而我自己一个范围要更正（协调者④）
+
+**我写过「眼 overlay 原生 2048–4096」** —— **那不是从 B 线那 12 张来的，是从我本机这 8 张来的**
+（`lan` 的眼 overlay 4096²、`mz` 的 512²）⇒ **而 B 线那 12 张里只有 c12 有眼 overlay，且是 512²（＝眼画布）。**
+⇒ **两个人各自都对，而差别在量的是哪几张卡** ⇒ **所以那张三栏表的每一个数都要带卡群**：
+**「原作画布」来自 decomp（与卡无关）；「overlay 原生」我这一栏是本机 8 张，B 线那一栏是它的 12 张。**
+
 ## 2026-12-12（一百四十五）答两件：**我们不读那个设定**，而「换两个常数」不够 —— 身体那一侧根本没有画布
 
 ### 一、①我们读不读 KSOX 的 `Texture size limit`？**不读。**
