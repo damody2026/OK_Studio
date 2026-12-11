@@ -9142,9 +9142,24 @@ impl OkSession {
     /// 而 `self.parts` 是**渲染器**那一侧的 —— **两个不同的索引空间**，
     /// 一个槽还可以有好几个 renderer。2026-12-11 第一版把两者当成同一个，
     /// 读数出口当场回 `why: "slot-not-an-accessory"` ⇒ 那正是它存在的理由。
+    /// **只收 runtime 饰品的 parts**（每帧由动态骨那条路更新的那些）。
+    /// **要「这一槽的所有 part，刚性的也算」用 [`Self::parts_of_accessory_slot_any`]**
+    /// —— 2026-12-11：(i) 的 retarget 用了这一支去找刚性 part，与外层的
+    /// `runtime_accessory.is_none()` 互斥 ⇒ 恒为空集 ⇒ 它从落地那天起一次都没跑过。
     pub(crate) fn parts_of_accessory_slot(&self, slot: usize) -> Vec<usize> {
         self.parts.iter().enumerate()
             .filter(|(_, p)| p.runtime_accessory.is_some())
+            .filter(|(_, p)| p.source_property.as_deref()
+                .and_then(crate::accessory_slot_from_property) == Some(slot))
+            .map(|(i, _)| i).collect()
+    }
+
+    /// **这一槽的所有 part，刚性的也算。**
+    /// 诊断与报告要用这一支：用上面那一支时，刚性槽回空，而
+    /// `part_index`／`vtx_centroid`／`part_role` 全是 `null`
+    /// ⇒ 读的人会以为「Rust 这一侧没有这个部件」，而其实有。
+    pub(crate) fn parts_of_accessory_slot_any(&self, slot: usize) -> Vec<usize> {
+        self.parts.iter().enumerate()
             .filter(|(_, p)| p.source_property.as_deref()
                 .and_then(crate::accessory_slot_from_property) == Some(slot))
             .map(|(i, _)| i).collect()
@@ -9235,13 +9250,29 @@ impl OkSession {
                 .filter(|(_, p)| p.source_property.as_deref()
                     .and_then(crate::accessory_slot_from_property) == Some(e.slot))
                 .map(|(i, _)| i).collect();
-            let kids = self.parts_of_accessory_slot(e.slot);
+            let kids = self.parts_of_accessory_slot_any(e.slot);
             let Some(&kid) = kids.first() else {
                 return if any.is_empty() { "slot-has-no-part".into() }
                     else { format!("slot-is-a-rigid-accessory ({} part(s), not solved per frame)", any.len()) };
             };
             let Some(child) = self.parts.get(kid) else { return "slot-missing".into() };
-            let targets = self.parts_of_accessory_slot(e.target_slot);
+            // **刚性子（不走 Rust 每帧那条）**。
+            // 旧的那一句留在这里，它是「(i) 曾经从未生效」那段历史的一部分：
+            //   `slot-is-a-rigid-accessory (N part(s), not solved per frame)`
+            // 它描述的是 **Rust 的 `parts`**（刚性的确实不走每帧那条路），
+            // **而 2026-12-11 之後 UE 侧每帧用 `Session.BoneWorldMatrix` 跟上了**
+            // （`e087b300e`：`loc_z` +4.848 对挂接点 +4.588）⇒ 那句话会让读的人
+            // 以为刚性子没有每帧更新 ⇒ 改成下面这句。
+            // **而「静止那一帧停在旧位置」那句话我写过一次，它是错的**（同日撤回）：
+            // `UpdateRigidFollowers` 在 `pose_mode 0` 确实不被呼叫，**而它不需要被呼叫** ——
+            // neutral 与顶点烘焙在**同一个姿势**拍，所以静止那一帧的 delta 本来就是 identity。
+            // 量到的（同一次执行）：**绘制 − 挂点 静止 16.905 cm、播放 17.005 cm，差 1.0 mm**
+            // ⇒ **偏差恒定 ⇒ 两格都在正确的相对位置上**（那 16.9 cm 是这个包的几何离那根骨的距离）。
+            if child.runtime_accessory.is_none() {
+                return format!("rigid-child ({} part(s); UE follows it per frame since 2026-12-11; \
+                    the offset to the bone holds to 1 mm in both the rest and the playing frame)", any.len());
+            }
+            let targets = self.parts_of_accessory_slot_any(e.target_slot);
             let Some(&ti) = targets.first() else { return "target-has-no-renderer".into() };
             let Some(target) = self.parts.get(ti) else { return "target-missing".into() };
             let Some(t) = target.runtime_accessory.as_ref() else { return "target-not-an-accessory".into() };
@@ -9273,8 +9304,8 @@ impl OkSession {
             .filter(|(_, p)| p.runtime_accessory.as_ref().is_some_and(|r| r.ext_parent_world.is_some()))
             .map(|(i, _)| i as i64).collect();
         let slot_parts: Vec<serde_json::Value> = self.acc_parents.iter().map(|e| serde_json::json!({
-            "slot": e.slot, "parts": self.parts_of_accessory_slot(e.slot),
-            "target_slot": e.target_slot, "target_parts": self.parts_of_accessory_slot(e.target_slot),
+            "slot": e.slot, "parts": self.parts_of_accessory_slot_any(e.slot),
+            "target_slot": e.target_slot, "target_parts": self.parts_of_accessory_slot_any(e.target_slot),
         })).collect();
         serde_json::json!({
             // **两边的 part 数**：UE 的 `Parts` 与 Rust 的 `parts` 是不是同一个索引空间，
@@ -9300,7 +9331,7 @@ impl OkSession {
             // **那个部件最後落在哪，要由画它的那一侧说** —— 「算出来了」与
             // 「被画出来的那个东西在那里」是两件事（2026-12-11 栽过两次）。
             // UE 用这个索引去拿 component 的世界位置，填成 `drawn_xyz`。
-            "part_index": self.parts_of_accessory_slot(e.slot).first().map(|i| *i as i64),
+            "part_index": self.parts_of_accessory_slot_any(e.slot).first().map(|i| *i as i64),
             // **那根骨在父的 rig 里自己的平移** —— 一个读数就定得了
             // 「`parent_world · x_local` 是不是多乘的」：
             // 若它本身已经接近世界高度，那个 rig 就是世界空间的，组合就错了。
@@ -9308,7 +9339,7 @@ impl OkSession {
             // 变成一个有分母的读数（协调者 2026-12-11）。
             "head_xyz": crate::bone_world(self.body_skel.as_ref(), self.head_skel.as_ref(), "cf_j_head")
                 .map(|m| serde_json::json!([m[0][3], m[1][3], m[2][3]])),
-            "bone_raw_xyz": self.parts_of_accessory_slot(e.target_slot).first()
+            "bone_raw_xyz": self.parts_of_accessory_slot_any(e.target_slot).first()
                 .and_then(|i| self.parts.get(*i))
                 .and_then(|p| p.runtime_accessory.as_ref())
                 .and_then(|t| t.solved_rig())
@@ -9316,7 +9347,7 @@ impl OkSession {
                 .map(|b| serde_json::json!([b[0][3], b[1][3], b[2][3]])),
             // **父自己画在哪** —— 用来分辨两个候选：画的那条路没吃挂点，
             // 还是**挂点本身算在错的空间**（父是头发饰品，它该在头附近）。
-            "target_part_index": self.parts_of_accessory_slot(e.target_slot).first().map(|i| *i as i64),
+            "target_part_index": self.parts_of_accessory_slot_any(e.target_slot).first().map(|i| *i as i64),
             // **第三个索引空间**：UE 的 `Parts` 与 Rust 的 `parts` 对不对齐，没人验过。
             // 用名字对一次 —— 上一刀「父掉了 23.7 cm」而那个值接近挂接点，
             // **嫌疑是我读错了是谁**。
@@ -9325,30 +9356,30 @@ impl OkSession {
             // **分得开的那条验收腿**：`part.positions` 是蒙皮後的顶点本身。
             // 包围盒原点在静止态分辨不出顶点变化（骨骼不动、它不重算），
             // 而这个质心在同一次跑里的 on／off 两个状态都印得到 ⇒ 对齐，而且分得开。
-            "vtx_centroid": self.parts_of_accessory_slot(e.slot).first()
+            "vtx_centroid": self.parts_of_accessory_slot_any(e.slot).first()
                 .and_then(|i| self.parts.get(*i)).map(|p| crate::acc_parent_ext::centroid_of(&p.positions)),
-            "vtx_count": self.parts_of_accessory_slot(e.slot).first()
+            "vtx_count": self.parts_of_accessory_slot_any(e.slot).first()
                 .and_then(|i| self.parts.get(*i)).map(|p| p.positions.len() as i64),
-            "target_vtx_centroid": self.parts_of_accessory_slot(e.target_slot).first()
+            "target_vtx_centroid": self.parts_of_accessory_slot_any(e.target_slot).first()
                 .and_then(|i| self.parts.get(*i)).map(|p| crate::acc_parent_ext::centroid_of(&p.positions)),
-            "part_nth": self.parts_of_accessory_slot(e.slot).first().map(|i|
+            "part_nth": self.parts_of_accessory_slot_any(e.slot).first().map(|i|
                 self.parts[..*i].iter().filter(|p| p.role == self.parts[*i].role).count() as i64),
-            "target_part_nth": self.parts_of_accessory_slot(e.target_slot).first().map(|i|
+            "target_part_nth": self.parts_of_accessory_slot_any(e.target_slot).first().map(|i|
                 self.parts[..*i].iter().filter(|p| p.role == self.parts[*i].role).count() as i64),
-            "target_role": self.parts_of_accessory_slot(e.target_slot).first()
+            "target_role": self.parts_of_accessory_slot_any(e.target_slot).first()
                 .and_then(|i| self.parts.get(*i)).map(|p| p.role.clone()),
-            "part_role": self.parts_of_accessory_slot(e.slot).first()
+            "part_role": self.parts_of_accessory_slot_any(e.slot).first()
                 .and_then(|i| self.parts.get(*i)).map(|p| p.role.clone()),
-            "part_name": self.parts_of_accessory_slot(e.slot).first()
+            "part_name": self.parts_of_accessory_slot_any(e.slot).first()
                 .and_then(|i| self.parts.get(*i)).map(|p| p.name.clone()),
-            "target_part_name": self.parts_of_accessory_slot(e.target_slot).first()
+            "target_part_name": self.parts_of_accessory_slot_any(e.target_slot).first()
                 .and_then(|i| self.parts.get(*i)).map(|p| p.name.clone()),
             "attach_xyz": self.acc_parent_bone_world(&e.bone).map(|m| serde_json::json!(
                 [m[0][3], m[1][3], m[2][3]])),
             // **而 on／off 要在同一次跑里读得出来**：跨两次跑的截图比不了（相位不同），
             // 而换成「挂接点 vs 降级点」两个数字，**一次跑就有差值**，且与姿势无关。
             // 降级点 = 卡片自己那个合法 `parentKey`（原作认得的那 54 个之一）解出来的位置。
-            "downgrade_xyz": self.parts_of_accessory_slot(e.slot).first()
+            "downgrade_xyz": self.parts_of_accessory_slot_any(e.slot).first()
                 .and_then(|i| self.parts.get(*i))
                 .and_then(|p| p.runtime_accessory.as_ref().map(|r| r.parent_key.clone())
                     .or_else(|| p.rigid_follow_bone.clone()))
