@@ -1992,7 +1992,7 @@ fn refresh_dependent_child(lib: &Path, card: &Path) -> Result<(String, usize, Ve
     let digest = session_hash_outfit(lib, card, 0);
     if nocache.is_none() { std::env::remove_var("OK_NOCACHE"); }
     let (digest, parts, _) = digest.map_err(|e| explain("", e, whole.len()))?;
-    let made = ok_card_with_answers(&own, &touched, &digest)?;
+    let made = ok_card_with_answers(&own, &touched, &digest, parts)?;
     let pack = png_chunk(&made, PACK_CHUNK).map_or(0, <[u8]>::len);
     eprintln!("ok-extract: {}: 保持依賴父母（她自己 {:.1} MB，整包會是 {:.1} MB；digest {digest}）",
         card.display(), made.len() as f64 / 1e6, whole.len() as f64 / 1e6);
@@ -2023,7 +2023,19 @@ fn refresh_edited_ok_card(lib: &Path, card: &Path) -> Result<Option<(String, usi
     if nocache.is_none() { std::env::remove_var("OK_NOCACHE"); }
     let (digest, parts, _) = digest?;
     crate::profile_tick("refresh: models+digest (outfit 0)", t_digest);
-    let made = ok_card_with_answers(&bytes, &touched, &digest)?;
+    // The gate for an operation that claims to keep her appearance (2026-12-11, after a card opened `ok` with
+    // five garment parts gone and nothing said so): this path rewrites the same character's same wardrobe, so
+    // the parts a strict open assembles must not DECREASE. Equality is not the test -- an edit may add -- and a
+    // card written before `parts` was recorded has no number to compare, which is why this says nothing instead
+    // of failing.
+    if let Some(before) = library_card_parts(&bytes) {
+        if parts < before {
+            return Err(format!("{}: saving this card would lose {} of its {before} parts (it assembles {parts} \
+now). Its own pack or the library no longer answers for what it used to show, and saving would make that loss \
+permanent.", card.display(), before - parts));
+        }
+    }
+    let made = ok_card_with_answers(&bytes, &touched, &digest, parts)?;
     let pack = png_chunk(&made, PACK_CHUNK).map_or(0, <[u8]>::len);
     eprintln!("ok-extract: {}: edited OK card kept its own pack and answers (digest {digest})", card.display());
     Ok(Some((digest, parts, made, pack)))
@@ -2032,12 +2044,17 @@ fn refresh_edited_ok_card(lib: &Path, card: &Path) -> Result<Option<(String, usi
 /// The `okLb` of an edited OK card written again: the models it already named plus the ones this round's opens read
 /// from the library, and the digest of a strict open of outfit 0. Shared by `refresh_edited_ok_card` (which opens the
 /// card itself) and `okclothes::file::wear_into` (which takes both from the sealing step's report, so it opens nothing).
-pub(crate) fn ok_card_with_answers(bytes: &[u8], touched: &[String], digest: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn ok_card_with_answers(bytes: &[u8], touched: &[String], digest: &str, parts: usize) -> Result<Vec<u8>, String> {
     let mut models: Vec<String> = card_models(bytes).unwrap_or_default();
     models.extend(touched.iter().cloned());
     models.sort();
     models.dedup();
-    let payload = serde_json::to_vec(&serde_json::json!({"format":"oklib-card","version":1,"digest":digest,"models":models})).unwrap();
+    // `parts` rides along with the digest (2026-12-11): how many parts a strict open of outfit 0 assembled.
+    // It is what lets an operation that claims to keep her appearance check itself -- the count is computed at
+    // seal time either way, and without it recorded nothing can compare "before" with "after" without a second
+    // open. A card written before this carries no `parts`, which reads as "no such number" (never as zero), so
+    // such a card simply has nothing to check against.
+    let payload = serde_json::to_vec(&serde_json::json!({"format":"oklib-card","version":1,"digest":digest,"parts":parts,"models":models})).unwrap();
     crate::tree_answers::with_chunk(bytes, CARD_CHUNK, &payload)
 }
 
@@ -2046,6 +2063,18 @@ pub(crate) fn remake_from_card_data(lib: &Path, game: &Path, card: &Path) -> Res
     let source = card_as_made(card)?;
     let (digest, parts, bytes, pack) = make_ok_card(lib, game, source.as_ref().map_or(card, |t| &t.0))?;
     let input = std::fs::read(card).map_err(|e| e.to_string())?;
+    // The same gate as in `refresh_edited_ok_card`, on the path that makes an OK card again from its card data
+    // and this machine's mods: making it again on a machine that lacks a zipmod the card used drops the parts
+    // that zipmod answered for (Docs/ERROR_LOG.md 2026-12-01 saw accessories go that way), and the card it
+    // writes keeps the same okId -- so the loss lands on her, silently. A card whose `okLb` records no parts
+    // (written before that number existed) has nothing to compare, and says nothing.
+    if let Some(before) = library_card_parts(&input) {
+        if parts < before {
+            return Err(format!("{}: making this card again here would lose {} of its {before} parts (it \
+assembles {parts} now) -- this machine does not have everything the card was made with. The card was left \
+alone.", card.display(), before - parts));
+        }
+    }
     Ok((digest, parts, keep_identity(&input, bytes)?, pack))
 }
 
@@ -2132,6 +2161,13 @@ pub fn card_models(bytes: &[u8]) -> Option<Vec<String>> {
 }
 
 /// The session digest an OK card recorded when it was made (its `okLb` payload).
+/// The parts an `okLb` recorded, when it has the number: a card written before `parts` was recorded has none,
+/// and that is "no such number", never zero (an operation with nothing to compare against stays silent).
+pub fn library_card_parts(bytes: &[u8]) -> Option<usize> {
+    let payload: serde_json::Value = serde_json::from_slice(png_chunk(bytes, CARD_CHUNK)?).ok()?;
+    payload["parts"].as_u64().map(|n| n as usize)
+}
+
 pub fn library_card_digest(card: &Path) -> Option<String> {
     let bytes = std::fs::read(card).ok()?;
     if bytes.len() < 8 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" { return None; }
@@ -2863,7 +2899,7 @@ fn make_ok_card_for_outfit(lib: &Path, game: &Path, card: &Path, outfit: i32) ->
     let empty = pack.records.is_empty() && pack.index.files.is_empty() && pack.index.dirs.is_empty() && pack.index.zips.is_empty();
     let pack = if empty { None } else { Some(encode_card_pack(&pack)?) };
     lap("encode");
-    let payload = serde_json::to_vec(&serde_json::json!({"format":"oklib-card","version":1,"digest":digest,"models":models})).unwrap();
+    let payload = serde_json::to_vec(&serde_json::json!({"format":"oklib-card","version":1,"digest":digest,"parts":parts,"models":models})).unwrap();
     let bytes = library_card_with_pack(&original, &payload, pack.as_deref())?;
     let bytes = crate::tree_answers::with_answers(&bytes, &answers?)?;
     let bytes = if absent_gaps.is_empty() { bytes } else { crate::tree_answers::with_chunk(&bytes, ABSENT_CHUNK, absent_gaps.join("\n").as_bytes())? };
@@ -4351,7 +4387,12 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             let outfit: i32 = args.get(3).and_then(|v| v.parse().ok()).unwrap_or(0);
             std::env::set_var("OK_NOCACHE", "1");
             let session = crate::session::open(&lib, Some(&card), outfit)?;
-            println!("PARTLISTCARD {} outfit={outfit} parts={}", card.display(), session.parts.len());
+            // `recorded` is what the card's own `okLb` says a strict open of outfit 0 assembled, `?` when the card
+            // was written before that number was recorded. Printing both makes the preservation gate observable:
+            // `parts` below `recorded` is exactly what a save of this card now refuses to write.
+            let recorded = crate::oklib::library_card_parts(&std::fs::read(&card).unwrap_or_default())
+                .map_or_else(|| "?".to_owned(), |n| n.to_string());
+            println!("PARTLISTCARD {} outfit={outfit} parts={} recorded={recorded}", card.display(), session.parts.len());
             for (i, p) in session.parts.iter().enumerate() {
                 println!("PARTLIST {i}\t{}\t{}", p.role, p.name);
             }
@@ -4521,7 +4562,7 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                     deactivate();
                     crate::gamefs::deactivate();
                     let original = std::fs::read(card).unwrap_or_default();
-                    let ok_card = match &replay { Ok((digest, _, _)) => library_card(&original, &serde_json::to_vec(&serde_json::json!({"format":"oklib-card","version":1,"digest":digest,"models":models})).unwrap()).ok(), Err(_) => None };
+                    let ok_card = match &replay { Ok((digest, parts, _)) => library_card(&original, &serde_json::to_vec(&serde_json::json!({"format":"oklib-card","version":1,"digest":digest,"parts":parts,"models":models})).unwrap()).ok(), Err(_) => None };
                     let ratio = ok_card.as_ref().map(|c| c.len() as f64 / original.len().max(1) as f64).unwrap_or(0.);
                     let verdict = match (&live, &replay) {
                         (Ok((a, _, _)), Ok((b, _, _))) if a == b => "MATCH",

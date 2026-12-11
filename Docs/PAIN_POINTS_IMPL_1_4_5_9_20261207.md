@@ -8675,3 +8675,54 @@ image_diff  changed_in=8203  changed_out=78   mean_in=50.3  mean_out=0.05
 - **闸门还没装进 `reseal` 与封回**（等上面那一行）；
 - **而这一刀没有再跑一次眼睑三臂**：那是 B 线用新二进位要做的。
 
+## §AR92　闸门装上了，**而装上的过程里走错了两次路**（反面臂两臂都有了）
+
+协调者④那一刀：「件数不得减少」。做了三件，而其中一件是**找到那个判准真正装得上的地方**。
+
+### ① `okLb` 现在录件数（而旧卡读成 `?`，不是 0）
+
+`ok_card_with_answers`／`make_ok_card`／`record` 三个写入点都多写一个 `"parts"`
+（件数本来就在手上，`let (digest, parts, _) = …`），读取是 `library_card_parts`。
+**而 `part-list` 多印一栏 `recorded=`**，让前值看得见：
+
+| 卡 | 读到 |
+|---|---|
+| 新二进位穿出来的 `worn2.png` | `parts=53 recorded=53` |
+| 旧二进位写的 `worn.png` | `parts=53 recorded=?` |
+
+⇒ **录得进去，而旧卡是「没有这个数」而不是「0 件」**（`parts=?` 那条规矩的形状）。
+
+### ② 而我先把闸门装在 `refresh_edited_ok_card`，两次都没走到它
+
+- **第一次**：`clothes-wear` 带 `OK_SEAL_NO_REPORT=1`，想逼它落到 remake 分支
+  ⇒ **它照样拿到了 report、直接写 `okLb`** ⇒ 没进那个函式。
+- **第二次**（这一条是真正的发现）：**走读卡器的「另存」** —— 开 `claims60.png`（卡内录 60、实开 53）、
+  `reader_call save` ⇒ **卡写出来了，闸门没响**。查那张卡：
+  `okId=64 okLc=63859539 okLt=5924 okLb=3041`、**`parts=53 recorded=60`**
+  ⇒ **另存走的是「写回修补过的位元、`okLb` 原样留着」那条**（`appearance.rs:544` 本来就这麼写）
+  ⇒ **它不开卡、也不重算，所以那里没有「後值」可比** ⇒ **闸门装不到另存上。**
+
+⇒ **而这带出一条要记的限制**：**另存会把一个陈旧的 `recorded` 原样带过去**
+⇒ **那个数的新鲜度只到「最後一次真的重新封过的操作」，不是「最後一次存档」。**
+
+### ③ 於是把同一个判准装在 CLI 走得到、而且**正是出事那条**路上
+
+`remake_from_card_data`（`--oklib card` 对一张 OK 卡 ⇒ `ok_cards.lua remake` 走的那条）：
+**在缺 zipmod 的机器上重做，会掉那个 zipmod 答的部件，而写出来的卡 `okId` 不变**
+（ERROR_LOG 2026-12-01 的饰品就是这样掉的）⇒ **损失直接落在她身上，而且安静。**
+
+**两臂都跑了**（`--oklib card`，游戏 `D:/KoikatuSunshinezz`）：
+
+| 臂 | 结果 |
+|---|---|
+| **反面**：`claims60.png`（录 60、做得出 53） | **被拒**：`making this card again here would lose 7 of its 60 parts (it assembles 53 now) …The card was left alone.`，**而且没写出档案**（`ls` 0 个） |
+| **正面**：`worn2.png`（录 53、做得出 53） | **通过**：`OKCARD … parts=53 digest=f489f15d… 7.6s`，档案写出 |
+
+### 范围（明写）
+
+- **`refresh_edited_ok_card` 那一侧的闸门仍然没被跑到**（`ok_okcard_make` 的 FFI、`okchara`、`breed` 会走到它）
+  ⇒ **按「一个没跑起来的反面臂等於没有反面臂」，那一处算未验**；要验它得从那三条之一进去。
+- **反面臂用的是一张被我改过 `okLb` 的卡**（把 60 写进去）：**它测的是比较与讯息，不是环境**；
+  **真实的「缺 zipmod」情境没有重现**（这台机器有那些 mod）。
+- **`clothes-wear` 照 §AR91 不装这道闸门**（换装件数两向都会变）。
+

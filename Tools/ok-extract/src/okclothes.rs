@@ -1178,8 +1178,8 @@ pub mod file {
         // (an older ok-extract.exe beside the library, OK_SEAL_NO_REPORT=1, or the narrowing is on another outfit so
         // outfit 0 was never opened) fall back to making the card again, exactly as before.
         let (digest, made, pack) = match (&report.digest, report.reported) {
-            (Some((digest, _)), true) => {
-                let made = crate::oklib::ok_card_with_answers(&sealed, &report.models, digest)?;
+            (Some((digest, parts)), true) => {
+                let made = crate::oklib::ok_card_with_answers(&sealed, &report.models, digest, *parts)?;
                 let pack = crate::oklib::png_chunk(&made, crate::oklib::PACK_CHUNK).map_or(0, <[u8]>::len);
                 crate::profile_tick("wear: okLb from the seal's report (no open)", t);
                 (digest.clone(), made, pack)
