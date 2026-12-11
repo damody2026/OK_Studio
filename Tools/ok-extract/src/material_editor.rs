@@ -619,6 +619,41 @@ pub(crate) fn first_load_option(name: &str) -> bool {
 /// Prints a 10-bucket histogram plus min/max/mean, and **`texels-read=` first**: a run that decodes nothing must
 /// not read like "the mask is empty" (the fourth no-op shape -- the fixture never loaded). Both ways
 /// (stderr and `ffi_log`), so the same line can be read back from a CLI run or from the reader's own log.
+/// **Where** the green texels are, as text: a `cells`x`cells` occupancy grid over the whole mask, one character per
+/// cell (`.` none, `1`-`9` that many, `#` ten or more above `thresh`). Pure, so the gate can put a blob at a known
+/// place and read the grid back.
+///
+/// 2026-12-11, why text and not only a PNG: the question changed. It used to be "has this channel any structure"
+/// (a histogram answers that) and is now **"which strokes are in it"** -- and the shoot read, on the live MID, that
+/// our line pass draws **the collarbone V, one stroke per shoulder and a dot at the navel, with nothing under the
+/// chest**, while the reference has a chest midline, a rib arc and an inner collarbone we never draw. A grid says
+/// which of those the mask itself contains without anyone opening an image. (A tool's reach is only ever adequate
+/// *to the question being asked*: when the question changes, the old verdict on the tool has to be re-taken.)
+pub(crate) fn green_grid(w: u32, h: u32, greens: &[u8], cells: u32, thresh: u8) -> Vec<String> {
+    let mut counts = vec![0u64; (cells * cells) as usize];
+    for (i, g) in greens.iter().enumerate() {
+        if *g <= thresh { continue; }
+        let (x, y) = (i as u32 % w.max(1), i as u32 / w.max(1));
+        let (cx, cy) = ((x * cells / w.max(1)).min(cells - 1), (y * cells / h.max(1)).min(cells - 1));
+        counts[(cy * cells + cx) as usize] += 1;
+    }
+    (0..cells).map(|cy| (0..cells).map(|cx| match counts[(cy * cells + cx) as usize] {
+        0 => '.', n @ 1..=9 => char::from(b'0' + n as u8), _ => '#' }).collect()).collect()
+}
+
+/// The non-zero extent, as texels and as UV, or `None` when nothing is above `thresh`. The grid says roughly where;
+/// this says how far the strokes reach, which is what "our mask has a different stroke set" has to rest on.
+pub(crate) fn green_bbox(w: u32, h: u32, greens: &[u8], thresh: u8) -> Option<(u32, u32, u32, u32)> {
+    let mut b: Option<(u32, u32, u32, u32)> = None;
+    for (i, g) in greens.iter().enumerate() {
+        if *g <= thresh { continue; }
+        let (x, y) = (i as u32 % w.max(1), i as u32 / w.max(1));
+        b = Some(match b { None => (x, y, x, y),
+            Some((x0, y0, x1, y1)) => (x0.min(x), y0.min(y), x1.max(x), y1.max(y)) });
+    }
+    b
+}
+
 pub(crate) fn report_line_mask_green(part: &str, png: &[u8]) {
     if std::env::var_os("OK_LINEMASK_G").is_none() { return; }
     let Some(img) = image::load_from_memory(png).ok().map(|i| i.to_rgba8()) else {
@@ -643,9 +678,125 @@ pub(crate) fn report_line_mask_green(part: &str, png: &[u8]) {
     assert!(read > 0, "LINEMASK-G decoded a {w}x{h} image with no texels: the instrument is broken, and a \
         zero-length reading here would be indistinguishable from an empty mask");
     let mean = sum as f64 / read as f64;
+    // **Which file this is.** The shoot sees `Texture2D_NN(1024x1024)` on the live material and `line=31985` bytes
+    // on the CLI side, and three cards sharing one mask; the 12 reference cards are not on this machine, so the
+    // only way my grid can speak about theirs is if the bytes are the same bytes. `digest` is FNV-1a, a
+    // non-cryptographic tag for "same file or not", never a provenance claim on its own.
+    let digest = png.iter().fold(0xcbf2_9ce4_8422_2325u64,
+        |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3));
     crate::profile::say_once(format!(
         "ok-extract: LINEMASK-G part={part} texels-read={read} size={w}x{h} min={min} max={max} mean={mean:.2} \
-         hist[0..255 by 10]={hist:?}"));
+         bytes={} digest={digest:016x} hist[0..255 by 10]={hist:?}", png.len()));
+    // Where, not just how much. `thresh=16` keeps compression noise out of the occupancy: the strokes in this
+    // channel reach 255 while the flat area reads 0, so nothing real sits in the first bucket.
+    // **All three channels, not only green.** The line term has *two* inputs from this texture:
+    // `linePower = pow(base, Line.g)` and `lineMaskR = (1 - Line.r*Scale)*0.5 + 0.5`, combined with `min`
+    // (`KKPreviewActor.cpp:2355-2357`, and `ForgeSkinProgram.inl:197-203/299-304` for the same math). So a stroke
+    // can live in **red** and be drawn through `Scale` instead -- and with `Scale=0`, `lineMaskR` is 1 and every
+    // red stroke disappears while the green ones stay. 2026-12-11: the shoot reads exactly that shape -- our
+    // collarbone/navel (green) too strong, the reference's chest midline and rib arc missing entirely.
+    for (chan, name) in [(0usize, "R"), (2, "B")] {
+        let v: Vec<u8> = img.pixels().map(|p| p.0[chan]).collect();
+        let above = v.iter().filter(|c| **c > 16).count();
+        crate::profile::say_once(format!(
+            "ok-extract: LINEMASK-{name} part={part} texels-read={read} above={above} bbox={:?}",
+            green_bbox(w, h, &v, 16)));
+        for (row, text) in green_grid(w, h, &v, 16, 16).into_iter().enumerate() {
+            crate::profile::say_once(format!("ok-extract: LINEMASK-{name} part={part} grid y{row:02}/16 |{text}|"));
+        }
+        if let Ok(dir) = std::env::var("OK_LINEMASK_G") {
+            if dir.contains('/') || dir.contains('\\') {
+                let safe: String = part.chars()
+                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+                let path = std::path::Path::new(&dir).join(format!("linemask-{name}-{safe}.png"));
+                match image::GrayImage::from_raw(w, h, v).expect("one sample per texel").save(&path) {
+                    Ok(()) => crate::profile::say_once(format!(
+                        "ok-extract: LINEMASK-{name} part={part} wrote={}", path.display())),
+                    Err(e) => crate::profile::say_once(format!(
+                        "ok-extract: LINEMASK-{name} part={part} write-failed={} err={e} (instrument failure)",
+                        path.display())),
+                }
+            }
+        }
+    }
+    let greens: Vec<u8> = img.pixels().map(|p| p.0[1]).collect();
+    let thresh = 16u8;
+    let above = greens.iter().filter(|g| **g > thresh).count();
+    match green_bbox(w, h, &greens, thresh) {
+        None => crate::profile::say_once(format!(
+            "ok-extract: LINEMASK-G part={part} texels-read={read} above={above} bbox=none (nothing over {thresh})")),
+        Some((x0, y0, x1, y1)) => crate::profile::say_once(format!(
+            "ok-extract: LINEMASK-G part={part} texels-read={read} above={above} bbox=({x0},{y0})-({x1},{y1}) \
+             uv=({:.3},{:.3})-({:.3},{:.3})",
+            f64::from(x0) / f64::from(w), f64::from(y0) / f64::from(h),
+            f64::from(x1) / f64::from(w), f64::from(y1) / f64::from(h))),
+    }
+    for (row, text) in green_grid(w, h, &greens, 16, thresh).into_iter().enumerate() {
+        crate::profile::say_once(format!("ok-extract: LINEMASK-G part={part} grid y{row:02}/16 |{text}|"));
+    }
+    // And the picture itself, when `OK_LINEMASK_G` names a directory instead of a flag: the grid answers "which
+    // region", a PNG answers "which stroke". `wrote=`/`write-failed=` so a missing file is never read as a
+    // statement about the mask either.
+    let want = std::env::var("OK_LINEMASK_G").unwrap_or_default();
+    if want.contains('/') || want.contains('\\') {
+        let safe: String = part.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+        let path = std::path::Path::new(&want).join(format!("linemask-g-{safe}.png"));
+        let gray = image::GrayImage::from_raw(w, h, greens).expect("one green per texel");
+        match gray.save(&path) {
+            Ok(()) => crate::profile::say_once(format!(
+                "ok-extract: LINEMASK-G part={part} wrote={} ({w}x{h}, green channel as grey)", path.display())),
+            Err(e) => crate::profile::say_once(format!(
+                "ok-extract: LINEMASK-G part={part} write-failed={} err={e} (instrument failure, not a reading)",
+                path.display())),
+        }
+    }
+}
+
+/// The "where" half of the G instrument (2026-12-11). A grid that puts the strokes in the wrong cell would answer
+/// the new question (*which* strokes) confidently and wrongly, so the gate pins a blob at a known place.
+#[cfg(test)]
+mod green_grid_tests {
+    use crate::material_editor::{green_bbox, green_grid};
+
+    /// 32x32, one 4x4 blob at (20..24, 4..8): with 16 cells each cell is 2x2 texels, so the blob covers cells
+    /// x=10,11 y=2,3 -- the top right of the picture, and nowhere else.
+    fn blob() -> (u32, u32, Vec<u8>) {
+        let (w, h) = (32u32, 32u32);
+        let mut g = vec![0u8; (w * h) as usize];
+        for y in 4..8 { for x in 20..24 { g[(y * w + x) as usize] = 255; } }
+        (w, h, g)
+    }
+
+    #[test]
+    fn it_puts_the_blob_in_the_cells_it_actually_occupies() {
+        let (w, h, g) = blob();
+        let rows = green_grid(w, h, &g, 16, 16);
+        assert_eq!(rows.len(), 16);
+        for (y, row) in rows.iter().enumerate() {
+            for (x, c) in row.chars().enumerate() {
+                let inside = (10..=11).contains(&x) && (2..=3).contains(&y);
+                assert_eq!(c != '.', inside, "cell ({x},{y}) char {c:?}\n{}", rows.join("\n"));
+            }
+        }
+    }
+
+    #[test]
+    fn the_bbox_is_the_blob_and_the_uv_follows_it() {
+        let (w, h, g) = blob();
+        assert_eq!(green_bbox(w, h, &g, 16), Some((20, 4, 23, 7)));
+        // Nothing above the threshold is not the same statement as an empty picture: it must say so, not pick a box.
+        assert_eq!(green_bbox(w, h, &vec![8u8; (w * h) as usize], 16), None);
+    }
+
+    #[test]
+    fn an_empty_channel_reads_as_empty_everywhere() {
+        let rows = green_grid(32, 32, &vec![0u8; 32 * 32], 16, 16);
+        assert!(rows.iter().all(|r| r.chars().all(|c| c == '.')), "{}", rows.join("\n"));
+        // And the count characters say how many, so "one stray texel" cannot look like a stroke.
+        let mut g = vec![0u8; 32 * 32];
+        g[0] = 255;
+        assert_eq!(green_grid(32, 32, &g, 16, 16)[0].chars().next(), Some('1'));
+    }
 }
 
 /// The late-write instrument (2026-12-11). What it has to hold is not the text but **the two halves**: the keys
