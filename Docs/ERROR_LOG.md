@@ -26761,3 +26761,11 @@ release → released 0 slot(s)                          ← 因为我本来就�
 ⇒ **6a 换位置**：两侧的 `_1st`／`_2nd` 相同，而 264-179 把我们的 `_1st`／`_2nd` 改成暖近白才让腹部对上 ⇒ 原作阴影区的暖色不是从 `_1st`／`_2nd` 来；原作材质上还有 **`_ShadowColor` (1, 0.896, 0.836)**，我们的 cooked `M_KKUTS` **没有这个参数**（264-176 补）⇒ 候选：原作的 KKUTS 用 `_ShadowColor` 染阴影区、我们没有这一项。原作 shader 怎么用它没读。
 **④ 另一笔有来源的差（c12 身体）**：原作 c12 的 `o_body_a` 材质是 **`cf_m_body`**（KKUTS，`_1st` (0.902, 0.824, 0.812, 0.804)、`_2nd` 0.749），**我们是 `cm_m_body`**，而 CLI 在 `cm_m_body` 上**没有任何 `me_color` 写入**（只有 xml 预设 0.85／0.75）⇒ 卡的 ME 颜色条目若记在 `cf_m_body` 名下，我们那张名字对不上、整组没套上。c12 的身体路径是 `chaM_001/…/p_cm_body_00`。没再查 ME 条目本身记的材质名。
 **撤回（协调者）**：「我们 `body.png` luma −7.7、原作 `cf_body_00_t` 0.0 ⇒ 我们 RGB 多一层结构」是**跨阶段**的比较（我们那张是合成後、原作那张是合成前），作废。改写：**我们自己的 `body.png` 在那几条线上有 −7.7 的 luma，画面上只剩 −1.6（中线）／−4.5（肋弧）⇒ 我们的着色把自己贴图里已有的结构压平了**；alpha −16.2 两侧相同那一半照旧（合成不动 alpha）。这是 (丙)7 剩下那一半。
+## 264-189（2026-12-11，F 树，f-yvonne）：c12 身体的 ME 条目——**shader 清单里 `cf_m_body` 与 `cm_m_body` 两个名字都有**（`ot=4 coord=0 slot=0`，都是 KKUTS）；而 ME **颜色**清单没有现成的原样输出，`me_color` 在 c12 身体上有没有条目、记在哪个名字下，这一趟读不到 ⇒ 请 A 线加一行颜色清单的原样输出
+
+**做法**：CLI `OK_ME_SHADER_RAW=1`，`Saved/Tests/MeBody1211/{c01,c12}`，结束码 0（PowerShell 把第一行 stderr 包成 NativeCommandError，是显示，不是失败）。
+**读数**（`ot`／`coord`／`slot`／材质名／shader，照 264-184 格式）：
+- c01：`ot=4 coord=0 slot=0 material=cf_m_body name=KKUTS queue=1`（身体只有这一笔；c01 身体确实收到 `me_color`，264-188）。全卡 ot1=14、ot2=147、ot4=3。
+- c12：`ot=4 coord=0 slot=0 material=cf_m_body name=KKUTS queue=0` **与** `ot=4 coord=0 slot=0 material=cm_m_body name=KKUTS queue=0` 两笔都有。全卡 ot1=49、ot2=90、ot4=8。
+⇒ 卡的 ME 在 c12 身体上**两个名字都记了**（shader 那一半）。我们取的是 `cm_m_body`（`me shader switch … material=cm_m_body … became=KKUTS`，264-188），shader 照套；原作画的是 `cf_m_body`。**颜色那一半**：`parse_material_editor_colors`（`card.rs:992`）没有像 `OK_ME_SHADER_RAW` 那样的原样输出，`me_color` 的条目在 `cm_m_body` 名下有没有、在 `cf_m_body` 名下有没有，**现成工具读不到** ⇒ 协调者三支都还判不了；只能说「若颜色条目只记在 `cf_m_body` 名下，我们拿 `cm_m_body` 比就整批跳过」这一支**没被排除**。请 A 线在那里加一行（照 `OK_ME_SHADER_RAW` 的格式，带 `ot`／`coord`／`slot`／材质名／属性名）。
+**补（264-179 那一条，协调者裁定）**：把我们的 `_1st`／`_2nd_ShadeColor` 调暖让腹部对上，**定位了成因所在的那一族（阴影色），不是修法处方**——264-188 证实 `_1st`／`_2nd` 两侧同值（忠实），缺的是原作 KKUTS 上的 `_ShadowColor` (1, 0.896, 0.836) 那一项（我们 cooked `M_KKUTS` 没有）。照 264-179 去改 `_1st`／`_2nd` 会把一个忠实的值改坏、把真正的缺口藏起来。
