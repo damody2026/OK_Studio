@@ -9308,7 +9308,7 @@ impl OkSession {
             // ⇒ **偏差恒定 ⇒ 两格都在正确的相对位置上**（那 16.9 cm 是这个包的几何离那根骨的距离）。
             if child.runtime_accessory.is_none() {
                 return format!("rigid-child ({} part(s); UE follows it per frame since 2026-12-11; \
-                    verified by bone_local_at_apply_cm (the component origin in the follow bone's frame, taken from the SAME matrix the apply used): constant to 0.12 mm across rest, phase 0.324 and a paused phase 19.13. Do NOT read drawn_xyz or bone_local_cm for this: an AABB origin is not invariant under rotation, and the live bone matrix is sampled at a different moment than the apply (that is where the 3-4 mm of 2026-12-11 came from))", any.len());
+                    verified by bone_local_at_apply_EXACT_cm (the component origin in the follow bone's frame, from the SAME matrix the apply used AND with that matrix's full inverse): identical to 4 decimals across rest, a standing clip and a jumping clip on two cards -- 0.00000 mm, the follow is exact. Read the exact one only. bone_local_at_apply_cm builds its frame with FTransform(matrix), which CANNOT hold the shear these bones have (exact_fits=0) -- a lossy frame drifts with the rotation, and that is the whole of the 0.58 mm seen on C003 and the 0.013 mm on C001. drawn_xyz and bone_local_cm are worse still: an AABB origin is not invariant under rotation, and the live matrix is sampled at another moment than the apply (the 3-4 mm of 2026-12-11))", any.len());
             }
             let targets = self.parts_of_accessory_slot_any(e.target_slot);
             let Some(&ti) = targets.first() else { return "target-has-no-renderer".into() };
@@ -9532,12 +9532,20 @@ mod acc_bone_list_diag {
         // body 604 ＋ head 97 根，`yure` 命中 0 ⇒ C001_B 那根 `_yure_hair_02d`
         // 是**那个头发饰品自己的** 动态骨，最後由 UE 在该 part 的私有 rig 里查）
         // ⇒ 所以这里印 part 自己的骨名。
-        // **而 part 自己的 rig 骨名不在 session 结构里**（只经 FFI 出去，`skel_export`）
-        // ⇒ **候选骨的清单要从读卡器那一侧拿**，而那与四笔量测同一个 slot ⇒ 不额外花钱。
-        // 这里印的是**现在挂在哪根身体骨上**（挑 `slot`／`target_slot` 要看它）。
+        // **候选骨的来源，读碼读出来的**（`ffi::ok_bone_world_matrix`）：
+        // 身体＋头查不到时回退 `acc_parent_bone_world` ⇒ 它取
+        // **`target_slot` 那个 part 的 `runtime_accessory.solved_rig()`**
+        // ⇒ **所以候选骨 ＝ 那个 runtime 饰品已解算 rig 里的骨名**
+        // ⇒ **而只有 runtime 的饰品有 rig**（刚性的开卡时就烘进身体空间）。
         for p in s.parts.iter().filter(|p| p.role.contains("accessor")) {
-            eprintln!("ACCPART {} role={} rigid_follow={:?} verts={}",
-                p.name, p.role, p.rigid_follow_bone, p.positions.len());
+            let rt = p.runtime_accessory.as_ref();
+            let rig = rt.and_then(|r| r.solved_rig());
+            let n = rig.map(|r| r.names.len()).unwrap_or(0);
+            let hit: Vec<&str> = rig.map(|r| r.names.iter().map(|x| x.as_str())
+                .filter(|b| b.contains(filter.as_str())).collect()).unwrap_or_default();
+            eprintln!("ACCPART {} runtime={} rig_bones={} matching_{filter}={} rigid_follow={:?}",
+                p.name, rt.is_some(), n, hit.len(), p.rigid_follow_bone);
+            for b in hit.iter().take(5) { eprintln!("     {b}"); }
         }
     }
 }

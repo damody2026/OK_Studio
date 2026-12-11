@@ -242,6 +242,13 @@ static FMCPObject State(UOKCharacterController* G,FOKCharacterMCPState& S,bool b
           TArray<TSharedPtr<FJsonValue>> Ls;
           for(double Sv:{StoredCm.X,StoredCm.Y,StoredCm.Z}) Ls.Add(MakeShared<FJsonValueNumber>(Sv));
           O->SetArrayField(TEXT("bone_local_at_apply_cm"),Ls);}
+         // **第三把尺**：同一个点、同一份骨矩阵，而参考系不经过 `FTransform`
+         // ⇒ 与上面那一笔相比，就分得开「摆放错了」与「尺的参考系丢了 shear」。
+         FVector ExactCm;
+         if(G->PreviewActor->RigidFollowLocalOffsetStoredExact(Rig,ExactCm)){
+          TArray<TSharedPtr<FJsonValue>> Le;
+          for(double Ev:{ExactCm.X,ExactCm.Y,ExactCm.Z}) Le.Add(MakeShared<FJsonValueNumber>(Ev));
+          O->SetArrayField(TEXT("bone_local_at_apply_exact_cm"),Le);}
          Rigids.Add(MakeShared<FJsonValueObject>(O));
         }
         (*E)->SetArrayField(TEXT("rigid_on_bone"),Rigids);

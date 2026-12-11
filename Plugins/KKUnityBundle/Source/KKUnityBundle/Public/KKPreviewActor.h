@@ -972,6 +972,8 @@ public:
 	bool RigidFollowLocalOffset(const FKKLoadedPart& Part, FVector& OutLocalCm) const;
 	/// 同上，而用 `LastRigidFollowBoneWorld` 那一份骨矩阵（apply 当时用的）。
 	bool RigidFollowLocalOffsetStored(const FKKLoadedPart& Part, FVector& OutLocalCm) const;
+	/// 同一个点、同一份骨矩阵，而参考系用**完整矩阵的逆**（不经过 `FTransform`，所以不丢 shear）。
+	bool RigidFollowLocalOffsetStoredExact(const FKKLoadedPart& Part, FVector& OutLocalCm) const;
 	void UpdateRigidFollowers();
 	void SyncMouthPose();
 	/** The pair's display work that reads nothing of the session (ok.Anim.PairLateDisplay): her face parts' pose and the

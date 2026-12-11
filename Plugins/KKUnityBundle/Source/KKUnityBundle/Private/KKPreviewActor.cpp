@@ -9693,6 +9693,22 @@ bool AKKPreviewActor::RigidFollowLocalOffsetStored(const FKKLoadedPart& Part, FV
 	return true;
 }
 
+// **同一个点、同一份骨矩阵，而这一支不经过 `FTransform`**（2026-12-11）。
+// 上面那支用 `FTransform(*Used)` 当参考系，而 **`FTransform` 装不下 shear**
+// （`exact_fits=0` 实测两次都是 0）⇒ **那把尺自己的参考系是有损的**
+// ⇒ 而有损的参考系造成的误差**随转角长、零转角时为零**，
+// 这正是 2026-12-11 量到的形状（静止 对 站立01 差 0.58 mm，而 蹦跳 回到 0.003 mm）。
+// ⇒ **所以这一支用完整矩阵的逆**：两者相比就分得开
+// 「摆放错了」与「尺的参考系有损」。
+bool AKKPreviewActor::RigidFollowLocalOffsetStoredExact(const FKKLoadedPart& Part, FVector& OutLocalCm) const
+{
+	if (!IsValid(Part.Comp) || Part.RigidFollowBone.IsNone()) { return false; }
+	const FMatrix* Used = LastRigidFollowBoneWorld.Find(Part.RigidFollowBone);
+	if (!Used) { return false; }
+	OutLocalCm = Used->Inverse().TransformPosition(Part.Comp->GetRelativeTransform().GetTranslation());
+	return true;
+}
+
 int32 AKKPreviewActor::ApplyRigidFollowersFromSession()
 {
 	TMap<FName,FTransform> Deltas;
