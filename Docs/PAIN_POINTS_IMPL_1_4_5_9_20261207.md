@@ -12000,3 +12000,43 @@ normal detail scale stage=as_delivered role=head mesh=cf_O_face present=true val
 **`o_inner_a` 是 `verts=2887 normals=2887 tangents=0`** ⇒ **那个部件没有 authored tangent**
 ⇒ **它不影响这一格（头发都有 tangent），但若哪一天有人追「某件内衣的高光方向不对」，这是起点。**
 
+## §AR181　**「同一个人身上两种肤色逻辑」不是我们的错配 —— 那是卡自己的材质这样写的**
+
+### ① 第一问（最便宜的那个）关闭：两侧都 vanilla 的卡上，我们两处都是同一支
+
+**c08 与 c07（KK，B 线那张 ME 表里「两者都是 vanilla `main_skin`」的那两张）**，各跑一次 CLI：
+```
+c08  SKINSHADE role=body part=o_body_a   material=cf_m_body     shader=Shader Forge/main_skin
+     SKINSHADE role=head part=cf_O_face  material=cf_m_face_00  shader=Shader Forge/main_skin
+c07  同上（两行一字不差）
+```
+⇒ **我们在那种卡上两处都是 `ForgeSkin`** ⇒ **协调者的第一支判读：这一问关闭。**
+
+### ② 而那张 KKS 卡上的「两族」是卡自己的材质，不是我们换的
+
+**`Alice_keiyuu`（KKS）**：
+```
+SKINSHADE role=body part=o_body_a  material=cf_m_body     shader=Koikano/main_skin
+SKINSHADE role=head part=cf_O_face material=cf_m_face_00  shader=Shader Forge/main_skin
+me shader ask role=body material=cf_m_body want=- supported=-        ← 卡没有要求换
+body draw mat=cf_m_body shader=Koikano/main_skin replaced=<none>     ← 我们也没有换
+```
+⇒ **那个身体材质自己带着 `Koikano/main_skin`**（多半来自身体替换那一族 mod）
+⇒ **原作读同一个资产，所以它那一侧也会跑两支** ⇒ **不是我们的错配。**
+
+### ③ 第二问：`M_KoikanoSkin` 不是一个世代名字
+
+**`KKRuntimeSharedMaterial.cpp:254/:255`**：`"Koikano/main_skin"` ⇒ `KoikanoSkin`、
+`"Shader Forge/main_skin"` ⇒ `ForgeSkin` ⇒ **两者是*两支不同的来源 shader*，不是同一支的两代**
+⇒ **`Koikano/*` 与 `KKUTS`／`KKUSS` 同类：第三方 shader 家族**，而 `Shader Forge/*` 是原版
+⇒ **所以这里没有「两代共用一个名字」那个问题**（那一条仍然成立，只是不适用於这一格）。
+
+### ④ 第三问（可证伪的画面预期）：交界在哪里，以及我为什麼预期量不到缺陷
+
+**交界是 `cf_O_face`（component `Mouth_1`／`Skel_1`／`SkinOutline_1`）与 `o_body_a`（`Mouth_0`／`Skel_0`／
+`SkinOutline_0`）在**脖子**相接的那一圈**；在读卡器「臉部」取景下大约在画面下三分之一、下巴以下。
+**⇒ 而我的预期是：量不到缺陷等级的色差** —— **理由不是「两族恰好等价」，而是*原作在同一张卡上也跑两支***
+⇒ **所以要量的不是「我们两族之间有没有缝」，而是「我们那条缝与原作那条缝一不一样」。**
+**⇒ 数值触发条件**：**在一张身体材质是 `Koikano/*` 的卡上，脖子那一圈我们与原作的 luma 差超过 ±3
+⇒ 开一格**；**而「我们自己两侧之间有缝」本身不构成缺陷。**
+
