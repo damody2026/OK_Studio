@@ -2565,6 +2565,55 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（七十六）阴影色：**「固定 vs 推导」这个形状不成立**，而真正的问题在 shader 本身
+
+### 一、重标加两笔
+
+| 笔 | 依据 | 范围 |
+|---|---|---|
+| **`_ambientshadowG` 整条结案**（三支全死） | **(文)＋(实)** 两侧 | 不留半开候选 |
+| **（丙)6 拆成 6a／6b，而 6a 已定位** | **(实)** B 线代入（腹部差 1–2 阶） | 6a＝背光皮肤太暗；6b＝受光色调＋胸口线＋眉色，**未答** |
+
+### 二、我们那两个值是谁写的（逐行）
+
+```rust
+// accessories.rs:1297-1311   卡自己的 MaterialEditor 颜色，按材质名比对，**无白名单**
+for ((t, coord, s, material, prop), value) in &card.me_color {
+    if *t == 4 && *coord == 0 && *s == 0 && *material == name {
+        let requested = if prop.starts_with('_') { prop.clone() } else { format!("_{prop}") };
+        mat.colors.retain(|existing, _| !existing.eq_ignore_ascii_case(&requested));
+        mat.colors.insert(key, *value);      // ← 任何 key，含 _1st/_2nd_ShadeColor
+    }
+}
+```
+⇒ **我们没有「从卡的某个欄位推导阴影色」的式子** —— 三个可能的来源都是**别人写好的值**：
+**卡自己的 ME 颜色**（上面这段）、**ME shader XML 预设**（`accessories.rs:844-853`）、
+**bundle 材质自带的颜色**。
+⇒ **所以「他们固定、我们推导」这个形状不成立**；B 线看到的「逐卡逐 MID 不同」，
+**正是卡自己的 ME 资料逐卡逐材质不同**。
+
+### 三、而原作那个值也是「写好的」，这把问题逼到 shader 本身
+
+- **原作人物程式没有任何地方设身体的 `_ShadowColor`**（七十五节；全 decomp 只有 Studio 道具用的）
+  ⇒ **它是材质资产自带的常数** ⇒ **逐卡相同 (1,0.896,0.836,1) 正是这个形状。**
+- **而两侧的键根本不是同一组**：`_ShadowColor` 是 **main_skin 那一族**的属性；
+  **KKUTS 没有这个键**，它有的是 `_1st/_2nd_ShadeColor`（而 ramp 也换成 `_RampGx`）。
+⇒ **真正要先答的是一个结构问题，而它只能在 B 线那一侧量**：
+> **参考那张 `cf_m_body` 的 _shader_ 名字是什么？**
+> （`cf_m_body` 是**材质名**，ME 换 shader 之後材质名不变 ⇒ **材质名相同不代表 shader 相同**。）
+- **参考也是 KKUTS** ⇒ 两边同一支 shader、而值不同 ⇒ 回到「谁写了那些值」；
+- **参考是 `Shader Forge/main_skin`（没换）而我们换成了 KKUTS** ⇒ **那才是 6a／(b) 的共同成因**，
+  而且一次解释三件事：阴影色的键不同、ramp 的键不同、我们对那些量的反应与原作不同。
+⇒ **而这一支与我们自己的记录冲突，要讲明**：`accessories.rs:1115` 的注解写著
+「12 KK cards … every KKUTS body's values match the reference after it」(ledger 264-10)
+⇒ **当时的证据支持「原作也换到 KKUTS」** ⇒ **两笔证据冲突，我不选，交给那一问的读数。**
+
+### 四、修法先不要落（理由是 B 线自己的读数）
+
+**我们的值逐 MID 不同** ⇒ **一刀全设成同一个常数是错的修法**；
+而「改成原作的推导式」也不成立 —— **原作那一侧没有推导式，它是材质自带的常数**。
+⇒ **在第三节那一问答完之前，这一族没有正确的修法可落。**
+
 ## 2026-12-11（七十五）**ramp 那一族名字不同，而 KKUTS 那个槽我们从来没绑过**
 
 ### 一、`_ambientshadowG` 整条结案（三支都死，收成一笔）
