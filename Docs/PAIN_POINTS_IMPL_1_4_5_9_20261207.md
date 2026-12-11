@@ -8814,3 +8814,49 @@ OKCARD size 100.0% of the original card plus its zipmods (0 bytes)
 ⇒ **`cargo test --release --lib ⇒ 769 passed / 0 failed / 602 ignored`**（本机实跑，148.96s）
 ⇒ **「测试数不可得」那条替代验证行撤掉。**
 
+## §AR95　`seal` 那一侧：**按构造只增不减 ⇒ 不装，而理由读出来了**（照协调者③，先读再决定付不付）
+
+协调者③：在付「向 strict 要 report」那个成本之前，先读一件 —— **`seal` 有可能让件数减少吗？**
+
+### ① 读到的三段（`oklib.rs`）
+
+1. **`complete` 那一步是加**：`seal_card_mode`（`:3041`）跑 `seal-step … complete`，
+   它的进度标签就是「封裝：把卡片缺的共用資源複製進去」，而落地的是 `merge_additions`（`:1120-1130`）：
+   `index.files`／`dirs`／`zips` 全是 **`or_insert`**，`records` 是
+   **`extend(adds.filter(|k| !have.contains(k)))`** ⇒ **没有一行会移除**。
+2. **`answers` 那一步可能换掉答案**（`Answers::Record`，CLI 的 `seal` 走这个）——
+   **而卡丢了只有它知道的答案，开卡是硬错**（`the OK card has N unanswered question(s)`，
+   AGENTS 与 ERROR_LOG 2026-12-01 都写着）⇒ **不是「少一件」，是开不起来。**
+3. **而 `seal` 最後一定跑一次 strict，而且只有它过了才写**（`:3049-3057` 的 `check?`）
+   ⇒ **②那种丢答案的情形会在那里被挡掉。**
+
+⇒ **结论：`seal` 这条路上，「件数减少」不是由 seal 自己造成的**
+⇒ **按协调者③的第一支：不装，记这一行理由。**
+
+### ⇒ ② 而读的时候发现一件更好的事：**那个数在 seal 里本来就几乎免费**
+
+`seal_card_mode`（`:3046-3048`）**在 `report` 为真时本来就带 `--report` 跑 strict**，
+而那个 report 的栏位就是 `digest: Option<(String, usize)>` —— **`usize` 就是件数**
+⇒ **走 reporting 变体的呼叫者（`clothes-wear` 那一族）手上早就有这个数**
+（§AR93 的 `OKPARTS` 也正是这样拿到前後两个数的）。
+**而 CLI 的 `seal` 动词走的是 `seal_card`（`report=false`）** ⇒ 它没要
+⇒ **若哪天要它有，成本只是「多印两行」**：**digest 本来就算了（`797e0e5fe`），而那个成本我量过是量不出来的**（§AR88）。
+⇒ **所以这一格的结论不是「太贵所以不装」，是「不需要装；而若要装，成本已知且极小」。**
+
+### ⇒ ③ 「没有」那一族补上第五面（协调者②）
+
+| 面 | 它长什麼样 | 处方 |
+|---|---|---|
+| ① | 按构造看不见 | 去读那个扰动的规格 |
+| ② | 我读的那一行不含这个资讯 | 换一行读数 |
+| ③ | 我的扫法扫不到 | 换扫法 |
+| ④ | 有人把它关掉了 | 去看呼叫端 |
+| **⑤** | **它发生了，而讯息被包进别人的讯息里** | **「先试 A、不行再试 B」时，A 的失败要自己有一行** |
+
+### ⇒ ④ 而 §AR92 那个「未验」的状态改掉
+
+**§AR92 写「`refresh_edited_ok_card` 那一侧仍然没被跑到、算未验」** ⇒ **已验**：
+§AR93 的红臂里它自己响了（`OKPARTS lost	saving this card	…`），
+**而它是靠 `remake_ok_card`（`:1945`）「先试 refresh、失败才落到重做」那个 fallback 走到的**。
+**上一趟看不到它，是因为 `:1950` 把它的失败写成後者错误的括号内容**（第⑤面的第一个实例）。
+
