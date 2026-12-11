@@ -5779,3 +5779,55 @@ q[3] = to_unorm8(lerp_f(sub[3], base[3], shade));
 ⇒ **若量到的差是「亮度」类的，先问它会不会落在那一笔上**；
 **而「范围／几何」类的差与它无关** ⇒ **所以先量范围、再谈亮度**（这一笔就是范围类的）。
 
+## §AR30　(i) 修好了一半：**Rust 那一侧生效了，而 UE 消费它的那一段没走到**
+
+照协调者的三样做。
+
+### 1. 换掉那个查找（纯函式）
+
+新增 `acc_parent_ext::rigid_retarget_plan(entries, parts)`
+（`parts` 是每个 part 的 `(槽, 是不是 runtime)`）——
+**抽成纯函式，门才断言得了它的大小**。
+`session.rs` 改成呼叫它，并加一条**空集自己吵**的警报
+（有 `okAp` 列 ＋ 有刚性饰品 ＋ 集合空 ⇒ `ffi_log` ＋ `eprintln!` 两边都写）。
+
+### 2. 那道门断言集合大小，而反面臂跑过红
+
+`rigid_retarget_tests`：
+- `a_rigid_child_is_picked_and_the_plan_is_not_empty` —— 断言 **`!plan.is_empty()`** 与挑中的是刚性那一个；
+- `a_runtime_only_slot_yields_nothing` —— 没有刚性子时必须是空的（否则上面那道门会在任何输入上都绿）。
+
+**反面臂**：把那个互斥的过滤器放回去（挑的时候只收 runtime 的）⇒ **FAILED（2 failed）** ⇒ 放回去 ⇒ 绿。
+
+**而旧那道门在修好之後变红了** ——
+`only_rigid_children_get_their_follow_source_retargeted` **断言的是源码文字**
+（「那个 `runtime_accessory.is_none()` 的筛子在不在」）
+⇒ **那段文字不在了，所以它红** ⇒ **它对那个空集一声都没响，而对修好反而有意见**
+⇒ 改写成**接线检查**（那段确实呼叫了纯函式、两份栏位都改），
+**行为由上面那两道门保证**，理由写在它旁边。
+
+### 3. 验收（刚性的尺 = component／bounds 位置）
+
+| 量 | 修前 | **修後** |
+|---|---|---|
+| `rigid_on_bone` | `[]` | **`[{comp: "Part_30", bounds_z: 127.868, loc_z: -1.23}]`** |
+| log `follow=_yure…` | 0 | **3** |
+| `okAp WARN`（空集警报） | — | **0** |
+| `okAp rigid-solve` | 0 | **0** |
+| `CPU rigid socket unavailable` | 0 | **0** |
+| `bounds_z` 静止 → 播放 | — | **127.86834502220154 → 127.86834502220154（连小数都一样）** |
+| 同期挂接点 | — | 110.96 → **115.57**（动了 4.6 cm） |
+
+⇒ **第一样通过**（`rigid_on_bone` 非空、`follow` 改成了那根饰品骨 ⇒ **(i) 的 Rust 那一半真的生效了**）；
+⇒ **第三样不通过**：那个刚性子**一动都没动**，而挂点动了 4.6 cm；
+⇒ **而 `rigid-solve` 与 `unavailable` 都是 0** ⇒ **那个 part 根本没进 UE 那段 CPU 解骨回圈**
+（既没成功、也没失败）⇒ **照协调者第三支：报它。**
+
+### ⇒ 下一刀第一步的候选（**是候选，不是断言**）
+
+那段回圈的守卫是
+`if (Part.RigidFollowBone.IsNone() || Part.bRuntimeAccessory || Part.bSlotAttached || CpuRigidNeutralBones.Contains(...)) continue;`
+⇒ **`bSlotAttached` 为真**是最省的候选（印它要再建一次）；
+而 `RigidFollowBone` 已经非空、`bRuntimeAccessory` 为假（它是刚性的）
+⇒ **剩下两个合取项里只有 `bSlotAttached` 与那个 `Contains` 没量过。**
+

@@ -501,13 +501,18 @@ mod cpu_path_only_tests {
     /// 把它们的跟随源也改掉会让两条路同时动同一个部件。
     #[test]
     fn only_rigid_children_get_their_follow_source_retargeted() {
+        // **2026-12-11 改写**：这道门原本断言「那个 `runtime_accessory.is_none()` 的筛子在不在」
+        // ⇒ 它**验的是源码文字** ⇒ 而那段当时恒为空集（两个过滤器互斥），**它一声都没响**；
+        // 修好之後（改用 `rigid_retarget_plan`）它反而变红 —— 因为那段文字不在了。
+        // ⇒ **行为由 `acc_parent_ext::rigid_retarget_tests` 的那两道门保证**（断言集合大小，
+        // 反面臂跑过红）；这里只留**接线检查**：那段确实呼叫了那个纯函式，而且两份栏位都改。
         let sess = include_str!("../session.rs");
         assert!(sess.len() > 100_000, "来源档读不到或太短：{}", sess.len());
-        let at = sess.find("let retarget: Vec<(usize, String)>").expect("那段改跟随源的不见了");
+        let at = sess.find("rigid_retarget_plan(").expect("那段改跟随源的不见了");
         let body: String = sess[at..].chars().take(1200).collect();
         let body = body.as_str();
-        assert!(body.contains("runtime_accessory.is_none()"),
-            "那个「只改刚性」的筛子不见了 ⇒ runtime 饰品会被两条路同时动");
+        assert!(body.contains("rigid_follow_bone"),
+            "没改 Rust 那一侧的栏位");
         assert!(body.contains("rigid_follow_c"),
             "只改了 Rust 那一侧的栏位、没改送给 UE 的那一份 ⇒ UE 读到的还是旧骨名");
     }

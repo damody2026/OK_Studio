@@ -828,3 +828,52 @@ pub fn centroid_of(positions: &[[f32; 3]]) -> [f32; 3] {
     for p in positions { for k in 0..3 { acc[k] += p[k] as f64 } }
     [(acc[0] / n) as f32, (acc[1] / n) as f32, (acc[2] / n) as f32]
 }
+
+/// 挑出「要把 `rigid_follow_bone` 改掉」的那些 part —— **抽成纯函式，门才断言得了它的大小**。
+///
+/// 2026-12-11：原本那段写在 `open()` 里，用 `parts_of_accessory_slot`（它自己先
+/// `runtime_accessory.is_some()`）去挑，外层再 `.is_none()` ⇒ **两个条件互斥 ⇒ 恒为空集**
+/// ⇒ **(i) 从落地那天起一次都没跑过**，而它的反面测试验的是源码文字、对空集没有意见。
+///
+/// `parts`：每个 part 的 `(饰品槽, 是不是 runtime)`，顺序与 `session.parts` 相同。
+pub fn rigid_retarget_plan(
+    entries: &[AccBoneParent],
+    parts: &[(Option<usize>, bool)],
+) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    for e in entries {
+        for (i, (slot, is_runtime)) in parts.iter().enumerate() {
+            if *slot != Some(e.slot) || *is_runtime { continue }
+            out.push((i, e.bone.clone()));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod rigid_retarget_tests {
+    use super::*;
+
+    fn entry(slot: usize, bone: &str) -> AccBoneParent {
+        AccBoneParent { outfit: 0, slot, target_slot: 0, bone: bone.to_string() }
+    }
+
+    /// **这道门断言的是那个集合的大小，不是某一行源码在不在。**
+    /// 把那个互斥的过滤器放回去（挑的时候只收 runtime 的）⇒ 这里会变成 0 ⇒ FAILED。
+    #[test]
+    fn a_rigid_child_is_picked_and_the_plan_is_not_empty() {
+        // part 0：runtime 的同槽（不该被挑）；part 1：刚性的同槽（该被挑）；part 2：别的槽。
+        let parts = [(Some(3usize), true), (Some(3usize), false), (Some(4usize), false)];
+        let plan = rigid_retarget_plan(&[entry(3, "_yure_hair_02d")], &parts);
+        assert!(!plan.is_empty(), "挑出来的集合是空的 —— (i) 那一笔就是这样从未生效过");
+        assert_eq!(plan, vec![(1usize, "_yure_hair_02d".to_string())],
+            "该挑刚性那一个（index 1），而不是 runtime 的那一个");
+    }
+
+    /// 没有刚性子时应该是空的 —— 否则上面那道门会在任何输入上都绿。
+    #[test]
+    fn a_runtime_only_slot_yields_nothing() {
+        let parts = [(Some(3usize), true), (Some(3usize), true)];
+        assert!(rigid_retarget_plan(&[entry(3, "b")], &parts).is_empty());
+    }
+}

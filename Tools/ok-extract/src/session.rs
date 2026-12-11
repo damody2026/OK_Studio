@@ -5186,12 +5186,23 @@ pub fn open(game: &Path, card: Option<&Path>, outfit: i32) -> Result<OkSession, 
             // **边界写在脸上**：这一刀**只覆盖 CPU 那条路**（`skel_kind == 0`，
             // 走 `Session.BoneWorldMatrix`）。**骨架／GPU 那条仍然指不到私有 rig**
             // （它走 `BodySkel->GetBoneIndex`，只有身体那一份）。
-            let retarget: Vec<(usize, String)> = sess.acc_parents.iter()
-                .flat_map(|e| sess.parts_of_accessory_slot(e.slot).into_iter()
-                    .map(move |i| (i, e.bone.clone())))
-                .filter(|(i, _)| sess.parts.get(*i)
-                    .is_some_and(|p| p.runtime_accessory.is_none()))  // runtime 的走每帧那条
+            // **2026-12-11 修**：原本这里用 `parts_of_accessory_slot` 去挑，
+            // **而那个查找自己先 `runtime_accessory.is_some()`**，外层再 `.is_none()`
+            // ⇒ **两个条件互斥 ⇒ 恒为空集 ⇒ (i) 从 `00ee69314` 起一次都没跑过**。
+            // 现在走 `rigid_retarget_plan`（纯函式，门断言它的大小 ≥ 1）。
+            let slots_runtime: Vec<(Option<usize>, bool)> = sess.parts.iter()
+                .map(|p| (p.source_property.as_deref()
+                    .and_then(crate::accessory_slot_from_property),
+                    p.runtime_accessory.is_some()))
                 .collect();
+            let retarget = crate::acc_parent_ext::rigid_retarget_plan(
+                &sess.acc_parents, &slots_runtime);
+            // **而那个空集要自己吵**（今天的教训：门验源码文字时，空集静静通过）。
+            if retarget.is_empty() && !sess.acc_parents.is_empty()
+                && slots_runtime.iter().any(|(slot, rt)| !*rt && slot.is_some()) {
+                crate::ffi::ffi_log(1, "okAp WARN: 有 okAp 列与刚性饰品，而 retarget 是空的");
+                eprintln!("okAp WARN: retarget empty with rigid accessories present");
+            }
             for (i, bone) in retarget {
                 let Some(part) = sess.parts.get_mut(i) else { continue };
                 part.rigid_follow_bone = Some(bone.clone());
