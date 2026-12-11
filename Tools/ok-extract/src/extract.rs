@@ -1993,7 +1993,10 @@ pub(crate) fn extract_session_from_info(
         // So the difference here is real (we deleted a texture the original has) and has no consequence on
         // this card. **Reopen it when a card's kage band differs from the original by more than 3 in any
         // RGB channel** -- that is the reading that would say the colour stopped matching. The catalogue
-        // side of the same fact is tabulated in `head_body::original_draws_nothing_without_texture`.
+        // side of the same fact -- which categories keep drawing from the runtime composite even though the
+        // catalogue id is `99999999` -- is tabulated in the ledger (PAIN_POINTS_IMPL_1_4_5_9_20261207.md,
+        // the 414 entry). It lived here as a table and a gate for a few hours; both were taken out again
+        // when hiding that layer turned out to change nothing anyone can see.
         if let Some(kage) = kage.filter(|kage| crate::head_body::kage_is_a_part(kage)) {
             // slot1 is its own material (eyeline_shadow_mesh keeps it), so its blend is its own too. Taking the
             // stroke's dropped the whole part on kks_Saria: Material Editor had given her stroke the KKUSS shader
@@ -3151,7 +3154,7 @@ pub(crate) fn extract_session_from_info(
     apply_copy_body_material(&mut session_parts, &copy_body_targets);
     apply_foreground_eyes(&mut session_parts, foreground_queues.as_deref(), parsed_card.as_ref());
     assign_draw_layers(&mut session_parts);
-    let mut session = crate::session::OkSession {
+    let session = crate::session::OkSession {
         pair_third:None,
         accessory_context,
         editor_pregnancy:Default::default(),
@@ -3242,21 +3245,6 @@ pub(crate) fn extract_session_from_info(
     // The premises of the Pregnancy+ filters, on every open: `moved=0` has many causes, a bone count
     // of 0 has one (crate::pregnancy::log_eligibility). The CLI never runs `pregnancy::apply`, so
     // without this line the only place to ask "can this garment inflate at all" was the reader.
-    // **The layers the original draws nothing for, hidden here and not earlier.** `render_visible` lives on
-    // the part, and `head_body` only has the mesh when it finds out; and it has to be the **last** writer,
-    // because `card_plugins` writes the same field (`card_plugins.rs:1027/:1039/:1048`) -- the previous value
-    // is printed so a card whose plugin had turned the layer on shows up instead of being reasoned about.
-    // The part stays in the session, so every catalogue question was still asked: `okLt` and `absent=` do not
-    // change and existing OK cards still open. That makes our mechanism different from the original's (it
-    // draws nothing because the texture is null, with its renderer still enabled) while the result matches --
-    // a deliberate trade, recorded because "same output" is not "same mechanism".
-    for name in crate::head_body::take_layers_not_drawn() {
-        for part in session.parts.iter_mut().filter(|p| p.name.eq_ignore_ascii_case(&name)) {
-            crate::ok_log!("ok-extract: not drawn by the original part={} was render_visible={} (its mod is \
-                 absent, so the original's texture id is 99999999 and it draws nothing)", part.name, part.render_visible);
-            part.render_visible = false;
-        }
-    }
     crate::pregnancy::log_eligibility(&session, parsed_card.as_ref()
         .map_or(0., |card| if card.pregnancy.enabled { card.pregnancy.get("inflationSize") } else { 0. }));
     // **`OK_PREG_APPLY=<inflationSize>` applies Pregnancy+ here, for diagnosis only.** The CLI never calls
