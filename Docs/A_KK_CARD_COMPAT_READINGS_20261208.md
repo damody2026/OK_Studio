@@ -2565,6 +2565,50 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（八十八）**`cm_m_body`：名字是对的，用途不是** —— 我们把「合成用的材质」当成了交付材质
+
+### 一、名字不是我们造的，而且与原作逐字同一条规则
+
+| 侧 | 读数 |
+|---|---|
+| 我们 | `extract.rs:739` `bundle.material_named(if card.sex == 0 { "cm_m_body" } else { "cf_m_body" })` |
+| **原作** | **`ChaControl.cs:8837`（KK）`string drawMatName = ((base.sex != 0) ? "cf_m_body" : "cm_m_body");`** |
+
+⇒ **同一条规则、同一组名字** ⇒ **「我们自己按 sex 造了一个名字」那一支不成立。**
+
+### 二、而原作那张是 **draw material**，不是 renderer 上的材质
+
+`ChaControl.cs:8835-8848`：那个名字连同 `createMatName = "cf_m_body_create"` 一起交给
+**`CustomTextureControl.Initialize(...)`** ⇒ **它是「合成身体贴图」用的那张材质**
+（而 `sex==0 && exType==1` 时整组换成 `cm_m_ex_body_00`，`:8839-8844`）。
+⇒ **而 renderer（`o_body_a`）上的材质是另一张** —— B 线实机读到 **`cf_m_body|KKUTS`**，
+**而卡的 ME 颜色条目就是记在那个名字下**（c12：只有 `material=cf_m_body`，**完全没有 `cm_m_body` 那一条**）。
+
+### 三、而我们这一侧只有一张，所以那张就被当成交付材质
+
+新印行（`extract.rs:771-786`，`body draw mat=… replaced=…`）：
+```
+body draw mat=cf_m_body shader=Shader Forge/main_skin replaced=<none> …   （klara，女卡）
+```
+⇒ **`replaced=<none>`** ⇒ **身体 mesh 原本不带任何材质** ⇒ **我们不是覆写掉 renderer 的材质，
+而是那张 draw material 是唯一来源** ⇒ **renderer 自己的材质从来没被读进来**
+（`ExtractedMesh` 上也没有那个栏位）。
+⇒ **所以**：**女卡两者同名（都 `cf_m_body`）⇒ 看起来对**；
+**男卡 draw 是 `cm_m_body`、renderer 是 `cf_m_body` ⇒ 名字对不上 ⇒ 整组 ME 颜色被跳过**
+⇒ **这解释了为什么这一笔只打到男卡**，与 B 线的资料一致（c01 女 610 条生效；c12 男 423 条、身体那两个 shade color 从未套用）。
+
+### 四、修法形状**两条**，而我不替协调者选（因为代价不同）
+
+| 修法 | 作用点 | 代价 |
+|---|---|---|
+| **①把 renderer 的材质读进来**（照 `head_body.rs:1035` 对其它部件的做法：`material_named(&part.material)`） | 结构正确，连 shader 家族一起对上 | **动的是交付的材质本身**；而 B 实机看到 body 跑 **KKUTS**（来自卡的 ME shader switch），若 renderer 那张的 shader 家族不同，交付的家族会变 ⇒ **要先量，不能盲修** |
+| **②只在 ME 比对时做名字正规化**（`cm_m_body` → `cf_m_body`） | 窄，只影响查表 | 不修正「我们交付的是 draw material」这件事 ⇒ 治症不治因 |
+
+⇒ **而协调者问「改那个名字会不会动到别的地方」，答案是会**：交付的材质名同时被
+**ME float 查表**（`me_float` 的 key）、**ME 颜色查表**、**shader 家族的 recipe**（按 `AdditionalShader` 选父材质）
+与**读卡器那一侧按名字找 MID**（B 线 grep 的就是那些名字）用到
+⇒ **直接改名是共用面上的改动，不是一行修法** ⇒ **②窄而安全、①正确而要先量**，建议顺序是先②止血、再量①。
+
 ## 2026-12-11（八十七）**那条 alpha 在 KKUTS 里只做 clip** ⇒ 它不是线条的来源
 
 ### 一、逐行（`KKUTSProgram.inl`，而 `_MainTex` 是 **Texture16**，不是 Texture13）

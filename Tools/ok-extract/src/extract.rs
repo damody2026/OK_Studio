@@ -768,10 +768,26 @@ pub(crate) fn extract_session_from_info(
                 mesh.normal_map_png = mat.slot("_NormalMap")
                     .and_then(|name| bundle.texture_png_named(name))
                     .or_else(|| mesh.normal_map_png.take());
-                eprintln!("ok-extract: body draw mat={} shader={} detail={} line={} normal={} shadow_extend={:?}",
-                    mat.name, mat.shader, mesh.detail_mask_png.as_ref().map_or(0, Vec::len),
+                // **`renderer_mat=` is the name the card's MaterialEditor entries address, and it is not
+                // always the one we are about to deliver.** KK keeps two materials for the body: the *draw*
+                // material that `CustomTextureControl` composites from (`ChaControl.cs:8837`, sex-dependent:
+                // `cm_m_body` for male, `cf_m_body` for female) and the material on the `o_body_a` renderer.
+                // The line below delivers the draw material, so on a male card the delivered name is
+                // `cm_m_body` while the card's colour entries are keyed on the renderer's name -- and every
+                // body colour override then misses. On a female card the two names coincide, which is why
+                // this reads as correct on most cards. Printed next to the draw name so one line answers
+                // "are they the same material?" without a second run. `replaced=` is whatever the mesh
+                // already carried, i.e. the material this assignment **discards** -- `<none>` says the
+                // renderer's own material never reached here in the first place, which is a different
+                // defect from "it reached here and we overwrote it".
+                crate::profile::line(format!(
+                    "ok-extract: body draw mat={} shader={} replaced={} detail={} line={} normal={} \
+                     shadow_extend={:?}",
+                    mat.name, mat.shader,
+                    mesh.mat.as_ref().map_or("<none>".to_owned(), |m| format!("{}|{}", m.name, m.shader)),
+                    mesh.detail_mask_png.as_ref().map_or(0, Vec::len),
                     mesh.line_mask_png.as_ref().map_or(0, Vec::len),
-                    mesh.normal_map_png.as_ref().map_or(0, Vec::len), mat.float("_ShadowExtend"));
+                    mesh.normal_map_png.as_ref().map_or(0, Vec::len), mat.float("_ShadowExtend")));
                 mesh.mat = Some(mat);
             }
         }
