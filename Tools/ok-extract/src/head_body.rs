@@ -518,6 +518,10 @@ pub(crate) fn resolve_head_detail_texture(
         // one card whose slot colour is black must come out white. An arm with no reverse arm is not measured.
         let mode = std::env::var("OK_HEAD_DETAIL_TAKEN_OFF").unwrap_or_default();
         if mode == "1" || mode == "notint" {
+            // So the shoot's "which arms this run actually ran on" can see it: that report greps the reader's log
+            // for `OK arm NAME=VALUE` (`Tools/kk_reader_shots.lua:682`), and this env-var arm printed nothing at
+            // all -- the line said `<none>` while the arm was on, which is a false guarantee that looks true.
+            crate::profile::announce_arm("OK_HEAD_DETAIL_TAKEN_OFF", &mode);
             let color = me_color.unwrap_or(tint);
             // **rgb from the tint, alpha 1** -- "multiply by the tint" and "use the tint as the texture" are
             // not the same thing, and the difference is alpha: the normal path multiplies a *white* PNG

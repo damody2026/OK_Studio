@@ -876,7 +876,23 @@ pub(crate) fn extract_session_from_info(
                 mat.floats.insert("_DetailNormalMapScale".into(), card.body_detail_power);
                 // VisibleAddBodyLine overwrites the draw material after it is
                 // loaded; mm_base's serialized default is always on.
-                mat.floats.insert("_linetexon".into(), if card.body_draw_add_line { 1.0 } else { 0.0 });
+                let line_on = if card.body_draw_add_line { 1.0 } else { 0.0 };
+                // **Said, because it is the discriminator for (丙)7 and nothing printed it.** The reference has a
+                // fine dark contour under the breast and in the cleavage; we have none, and `main_skin` declares
+                // exactly one line pass: `_LineMask` (`deftex=black`) gated by `_linetexon` (declared default 1).
+                // Measured 2026-12-11: `_ShadowColor` is **not** the cause (the shoot restored it with
+                // `EnableShadows=True` and the line still did not appear; its declared value is neutral grey
+                // 0.628³, which darkens areas rather than drawing a line). So the first thing to know is whether
+                // we hand the pass a 0 while the original hands it a 1 -- one value, and no dump can say it
+                // (`dump_outfit_audit.rs:122-126` prints `_ShadowColor`/`_LineColor`/`_DetailNormalMapScale`, not
+                // this). Same shape as the arms report: one line per distinct value, both ways, so the shoot can
+                // read it back from the reader's own log instead of trusting the card. **Not** through
+                // `announce_arm`: the shoot reports everything matching `OK arm OK_...=` as an arm that ran, and
+                // this is a card value, not a switch -- saying it that way would claim an arm is on.
+                crate::profile::say_once(format!(
+                    "ok-extract: body line pass _linetexon={line_on} (card.body_draw_add_line={})",
+                    card.body_draw_add_line));
+                mat.floats.insert("_linetexon".into(), line_on);
             }
             if let Some(line) = load_catalog_png(
                 game_root, &vanilla, &mod_catalog, Some(card), &guid_index, 420, card.body_detail_id,
