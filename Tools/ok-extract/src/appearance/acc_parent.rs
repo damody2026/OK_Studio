@@ -15,6 +15,19 @@
 use super::*;
 use crate::acc_parent_ext::{self, AccBoneParent};
 
+/// **写侧与读侧共用的那个栏位名。**
+///
+/// 协调者 2026-12-11 点的那个环节：`apply_to_blocks` 改的是哪一个栏位、
+/// `parent_keys_from_blocks` 读的是不是同一个 —— **各自手写就是「同一份东西手写两次」**，
+/// 而它的症状是「**存了但读不回来**」，要跑真卡才看得出来。做成一个常数之後，
+/// 一侧写错就是编译期或门的事，不是实机的事。
+///
+/// （chunk 名 `okAp` 本来就已经是共用常数 `acc_parent_ext::CHUNK`，写侧读侧都用它；
+/// 而 `"Coordinate"` 这个区段名在整个 crate 有 57 处、是既有的写法，
+/// 收成常数会动到别条线的档 —— 不在这一刀的范围。）
+pub(super) const PARENT_KEY: &str = "parentKey";
+
+
 /// 读出某一套每个槽现在的 `parentKey`（降级要靠它找最近的合法祖先）。
 pub(super) fn parent_keys(original: &[u8], outfit: usize) -> Result<Vec<String>, String> {
     parent_keys_from_blocks(&blocks_from_card(original)?, outfit)
@@ -35,7 +48,7 @@ pub(super) fn parent_keys_from_blocks(blocks: &std::collections::BTreeMap<String
             let parts = crate::card::map_get(&data, "parts").and_then(Value::as_array)
                 .ok_or("配件资料缺少 parts")?;
             return Ok(parts.iter()
-                .map(|p| crate::card::map_get(p, "parentKey").and_then(|v| v.as_str()).unwrap_or("").to_string())
+                .map(|p| crate::card::map_get(p, PARENT_KEY).and_then(|v| v.as_str()).unwrap_or("").to_string())
                 .collect());
         }
         pos += n;
@@ -88,7 +101,7 @@ pub(super) fn apply_to_blocks(
             let bytes = bin.get(pos..pos + n).ok_or("服装资料截断")?;
             let mut data = decode(bytes)?;
             if section == "accessory" {
-                *at(&mut data, &format!("parts.{slot}.parentKey"))? = downgraded.clone().into();
+                *at(&mut data, &format!("parts.{slot}.{PARENT_KEY}"))? = downgraded.clone().into();
             }
             let b = encode(&data)?;
             out.extend((b.len() as u32).to_le_bytes());
@@ -123,7 +136,7 @@ mod tests {
     /// （同一份 `decode`／`encode`／`at`），只有 PNG 容器那一层由 `apply` 负责。
     pub(super) fn blocks_fixture(parents: &[&str]) -> std::collections::BTreeMap<String, Vec<u8>> {
         let parts: Vec<Value> = parents.iter().map(|k| Value::Map(vec![
-            (Value::from("parentKey"), Value::from(*k)),
+            (Value::from(PARENT_KEY), Value::from(*k)),
             (Value::from("type"), Value::from(1)),
         ])).collect();
         let accessory = encode(&Value::Map(vec![(Value::from("parts"), Value::Array(parts))])).unwrap();
@@ -294,5 +307,53 @@ mod real_card_diag {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod one_spelling_tests {
+    /// **写侧与读侧用的是同一个常数** —— 协调者点名那个环节。
+    ///
+    /// 这一条看的是**原始码文字**，所以照那条规矩带活性，并把**支援的写法**写在旁边：
+    /// 写侧 `format!("parts.{slot}.{PARENT_KEY}")`、读侧 `map_get(p, PARENT_KEY)`。
+    /// 换成字面值 `"parentKey"` 一样会跑得通，**而症状是「存了但读不回来」**，
+    /// 要跑真卡才看得出来 —— 所以这道门存在。
+    #[test]
+    fn both_sides_spell_the_field_through_the_same_constant() {
+        let whole = include_str!("acc_parent.rs");
+        assert!(whole.len() > 4000, "来源档读不到：{}", whole.len());
+        // **先把「门自己」切掉**：这几条断言的讯息里就带著它们要找的那段文字，
+        // 在整个档上比会**自我满足** —— 写侧改坏了，门照样绿（2026-12-11 的反面臂抓到的，
+        // 和 `OK_NO_LUT` 那次同一个形状）。所以只看第一个 `#[cfg(test)]` 之前的生产码。
+        let me = &whole[..whole.find("#[cfg(test)]").expect("找不到测试段的起点")];
+        assert!(me.len() > 3000 && me.len() < whole.len(), "切出来的生产码不对：{}", me.len());
+
+        // 生产用途那三处都走常数：定义一处、写侧一处、读侧一处、夹具一处。
+        assert_eq!(me.matches("const PARENT_KEY: &str = \"parentKey\"").count(), 1,
+            "那个常数的定义不见了，或写法变了");
+        assert!(me.contains("format!(\"parts.{slot}.{PARENT_KEY}\")"),
+            "写侧不走那个常数了 —— 换回字面值的症状是「存了但读不回来」");
+        assert!(me.contains("map_get(p, PARENT_KEY)"),
+            "读侧不走那个常数了");
+
+        // 而**除了那一处定义**，生产码里不该再有这个字面值。
+        // （注解、门自己的讯息与断言字串不算：它们在 `///`、`//` 或 `assert` 行上。）
+        let strays: Vec<_> = me.lines().enumerate()
+            .filter(|(_, l)| l.contains("\"parentKey\""))
+            .filter(|(_, l)| !l.trim_start().starts_with("///") && !l.trim_start().starts_with("//"))
+            .filter(|(_, l)| !l.contains("const PARENT_KEY"))
+            .filter(|(_, l)| !l.contains("assert"))
+            .map(|(i, l)| format!("{}: {}", i + 1, l.trim()))
+            .collect();
+        assert!(strays.is_empty(), "这个栏位名又被手写了一次：{strays:?}");
+
+        // chunk 名那一侧：读侧（`session.rs` `open`）与写侧用的是同一个常数。
+        let open = include_str!("../session.rs");
+        assert!(open.len() > 200_000, "来源档读不到：{}", open.len());
+        assert!(open.contains("crate::oklib::png_chunk(&bytes, crate::acc_parent_ext::CHUNK)"),
+            "开卡那侧不走 `acc_parent_ext::CHUNK` 了");
+        assert!(me.contains("with_chunk(&card, acc_parent_ext::CHUNK,"),
+            "存卡那侧不走 `acc_parent_ext::CHUNK` 了");
+        assert_eq!(open.matches("b\"okAp\"").count(), 0, "开卡那侧出现了 chunk 名的字面值");
     }
 }
