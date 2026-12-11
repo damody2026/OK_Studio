@@ -9308,7 +9308,7 @@ impl OkSession {
             // ⇒ **偏差恒定 ⇒ 两格都在正确的相对位置上**（那 16.9 cm 是这个包的几何离那根骨的距离）。
             if child.runtime_accessory.is_none() {
                 return format!("rigid-child ({} part(s); UE follows it per frame since 2026-12-11; \
-                    drawn_xyz does NOT verify the per-frame follow: it is an AABB origin, whose distance to the bone is not invariant under rotation (2026-12-11: 2.085 rest / 2.201 / 2.434 cm across two loads; the earlier 1 mm reading was two near-identical poses))", any.len());
+                    verified by bone_local_at_apply_cm (the component origin in the follow bone's frame, taken from the SAME matrix the apply used): constant to 0.12 mm across rest, phase 0.324 and a paused phase 19.13. Do NOT read drawn_xyz or bone_local_cm for this: an AABB origin is not invariant under rotation, and the live bone matrix is sampled at a different moment than the apply (that is where the 3-4 mm of 2026-12-11 came from))", any.len());
             }
             let targets = self.parts_of_accessory_slot_any(e.target_slot);
             let Some(&ti) = targets.first() else { return "target-has-no-renderer".into() };
@@ -9496,6 +9496,118 @@ mod rigid_vs_runtime_diag {
     }
 }
 
+#[cfg(test)]
+mod eye_lid_gap_diag {
+    //! **眼睑开口**（2026-12-11，协调者的眼睑那一刀）：
+    //! 在**脸网格**上量上下眼睑边缘的垂直间距，**权重 0 与 0.92 并排**，
+    //! 而**来源端与交付端两端都印**。
+    //!
+    //! **那组「眼睑边缘顶点」是怎么选的**（这一句是读数的一部分）：
+    //! **＝ 在 `OK_EYES_OPEN_MAX=0` 与预设（0.92）两次开卡之间，位置有差的那些顶点**
+    //! ——**定义上就是眼开合那个 morph 动到的那一组**，不靠人挑、不靠座标范围猜。
+    //! 再按那个差的**垂直分量的正负**分成上睑簇与下睑簇
+    //! （上睑往上、下睑往下），**各取簇内垂直座标的平均**，两者之差就是开口。
+    //!
+    //! **量级判准（协调者）**：参考端与我们差 +9／+10 px ＝ **4.5–5 mm**
+    //! ⇒ **一个候选要解释得了这个量级**；0.5 mm 或 50 mm 都不是它。
+    //!
+    //! **诚实的边界**：「来源端」是 `rest_positions`（我们解码出来的 rest 几何，
+    //! 而 `rest_positions` 里**也含 FBS**，§AR 已记）⇒ 抓得到解码之後的处理，
+    //! **抓不到解码本身的偏差**。
+    //! 用法：`OK_EYELID_GAME`／`OK_EYELID_CARD`，`cargo test --release --lib -- 
+    //! eye_lid_gap_diag --ignored --nocapture`。
+
+    fn face_positions(game: &str, card: &str, open_max: Option<&str>)
+        -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
+        match open_max {
+            Some(v) => std::env::set_var("OK_EYES_OPEN_MAX", v),
+            None => std::env::remove_var("OK_EYES_OPEN_MAX"),
+        }
+        let s = crate::session::open(std::path::Path::new(game),
+            Some(std::path::Path::new(card)), 0).expect("开卡失败");
+        let face = s.parts.iter().find(|p| p.name == "cf_O_face")
+            .expect("没有 cf_O_face —— 活性证明不成立，停");
+        (face.positions.clone(), face.rest_positions.clone())
+    }
+
+    /// 上睑簇与下睑簇的**各自平均高度**，以及两者之差（公尺）。
+    ///
+    /// **两栏要分开报**（协调者 2026-12-11）：**开口是两者的差，而差相同不代表位置相同**
+    /// ⇒ 「上睑抬高」与「整只眼睛上移」在「开口」这一个数上长得一样。
+    /// 回 `(上睑 y, 下睑 y, 差, 上睑点数, 下睑点数)`。
+    fn lid_ys(pos: &[[f32; 3]], moved: &[(usize, f32)], axis: usize)
+        -> (f32, f32, f32, usize, usize) {
+        let (mut up, mut up_n) = (0.0f64, 0usize);
+        let (mut dn, mut dn_n) = (0.0f64, 0usize);
+        for (i, dv) in moved {
+            if *i >= pos.len() { continue }
+            if *dv > 0.0 { up += pos[*i][axis] as f64; up_n += 1 }
+            else { dn += pos[*i][axis] as f64; dn_n += 1 }
+        }
+        if up_n == 0 || dn_n == 0 { return (f32::NAN, f32::NAN, f32::NAN, up_n, dn_n) }
+        let (u, d) = ((up / up_n as f64) as f32, (dn / dn_n as f64) as f32);
+        (u, d, u - d, up_n, dn_n)
+    }
+
+    #[test]
+    /// **谁在什麼时候跑它**（2026-12-11，协调者）：**它挡不了任何东西**（`#[ignore]`，
+    /// 需要原作游戏与一张卡）⇒ **它是一把尺，不是一道门**。
+    /// **触发者**：动到 FBS／开眼权重／脸形缩放／`apply_default_fbs` 的人，
+    /// 在那一笔的验收时手动跑它，**并把读数贴进**
+    /// `Docs/PAIN_POINTS_IMPL_1_4_5_9_20261207.md` 的眼睑那一格。
+    /// 不贴读数就等於没跑 —— 它没有别的痕迹。
+    #[ignore = "需要原作游戏与一张卡；触发者见上面那段注解"]
+    fn eyelid_opening_at_zero_and_default_weight() {
+        let game = std::env::var("OK_EYELID_GAME").unwrap_or_default();
+        let card = std::env::var("OK_EYELID_CARD").unwrap_or_default();
+        assert!(!game.is_empty() && !card.is_empty(), "要 OK_EYELID_GAME 与 OK_EYELID_CARD");
+
+        let (p_open, r_open) = face_positions(&game, &card, None);        // 预设 ＝ 0.92
+        let (p_zero, r_zero) = face_positions(&game, &card, Some("0"));   // 权重 0
+        assert_eq!(p_open.len(), p_zero.len(), "两次开卡的脸网格顶点数不同 —— 不能逐点比");
+
+        // **那一组顶点**：两次之间位置有差的（> 0.01 mm），带着差的垂直分量。
+        let moved: Vec<(usize, f32)> = (0..p_open.len())
+            .filter_map(|i| {
+                let d = [p_open[i][0] - p_zero[i][0], p_open[i][1] - p_zero[i][1],
+                         p_open[i][2] - p_zero[i][2]];
+                let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                if n > 1.0e-5 { Some((i, d[1])) } else { None }
+            })
+            .collect();
+        // **活性证明**：动到的顶点数 > 0，否则这把尺什么都没量。
+        assert!(!moved.is_empty(),
+            "EYELID: 权重 0 与 0.92 之间脸网格一个顶点都没动 ⇒ 这把尺不具分辨力，停");
+        eprintln!("EYELID verts total={} moved={}", p_open.len(), moved.len());
+        crate::ffi::ffi_log(1, &format!("EYELID moved={}", moved.len()));
+
+        for (label, pos) in [("delivered@0.92", &p_open), ("delivered@0", &p_zero),
+                             ("rest@0.92", &r_open), ("rest@0", &r_zero)] {
+            let (u, d, gap, up_n, dn_n) = lid_ys(pos, &moved, 1);
+            let line = format!(
+                "EYELID {label} upper_mm={:.4} lower_mm={:.4} gap_mm={:.4} upper_n={} lower_n={}",
+                u * 1000.0, d * 1000.0, gap * 1000.0, up_n, dn_n);
+            eprintln!("{line}");
+            crate::ffi::ffi_log(1, &line);
+        }
+
+        // 并排的那个差：0.92 相对 0 把眼睛开了多少。
+        // **四个端点的上睑与下睑各自的位移**，而不是只报开口 ——
+        // 「上睑抬高」与「整只眼睛上移」在开口这一个数上长得一样。
+        let (u_open, d_open, g_open, ..) = lid_ys(&p_open, &moved, 1);
+        let (u_zero, d_zero, g_zero, ..) = lid_ys(&p_zero, &moved, 1);
+        let (u_ropen, d_ropen, g_ropen, ..) = lid_ys(&r_open, &moved, 1);
+        let (u_rzero, d_rzero, g_rzero, ..) = lid_ys(&r_zero, &moved, 1);
+        eprintln!("EYELID by_weight delivered upper={:.4} lower={:.4} gap={:.4} (mm)",
+            (u_open - u_zero) * 1000.0, (d_open - d_zero) * 1000.0, (g_open - g_zero) * 1000.0);
+        eprintln!("EYELID by_weight rest      upper={:.4} lower={:.4} gap={:.4} (mm)",
+            (u_ropen - u_rzero) * 1000.0, (d_ropen - d_rzero) * 1000.0, (g_ropen - g_rzero) * 1000.0);
+        // **判准要下在「来源与交付之差」上，不是「上睑的行程」上**（2026-12-11）：
+        // 上睑的绝对行程约 10 mm，而与画面侧那 9 px ≈ 4.5 mm 同量级的是两端之差。
+        eprintln!("EYELID rest_minus_delivered upper={:.4} lower={:.4} gap={:.4} (mm, @0.92)",
+            (u_ropen - u_open) * 1000.0, (d_ropen - d_open) * 1000.0, (g_ropen - g_open) * 1000.0);
+    }
+}
 #[cfg(test)]
 mod eye_white_range_diag {
     //! **两端都印**（2026-12-11 协调者派的样式）：眼白网格在**我们处理之前**与**交付时**

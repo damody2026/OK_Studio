@@ -2054,6 +2054,12 @@ pub(crate) unsafe extern "C" fn part_at(s: *mut OkSession, i: i32, out: *mut OkM
             if p.normals.is_empty() { "empty (null)" } else { "sent" },
             if p.normals.len() == p.positions.len() { "matches" } else { "MISMATCH" }));
     }
+    // **The delivered end of the forehead question** (`OK_FACE_NORMALS=1`), the same two regions the extract
+    // prints as `as_emitted`. Only the head: the question is the face's forehead against its own cheek.
+    if p.role == "head" {
+        crate::material_editor::report_face_normal_regions(
+            &p.name, "as_delivered", &p.positions, &p.normals);
+    }
     // **The delivered line-pass flag, on the boundary the reader actually crosses.** The extract prints what it
     // *wrote* (`body line pass ... stage=as_written_here`), and that answers "what did we compute", never "what
     // did the material get" -- which is how a fix can look landed while every body MID still reads 1 (B line,

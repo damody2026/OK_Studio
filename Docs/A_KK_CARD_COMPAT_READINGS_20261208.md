@@ -2565,6 +2565,88 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（一百一十四）kage 三问：**submesh 那一支死（而死因是结构性的）**、`_Color` 不是第四个实例、而形状剩一个候选
+
+### 一、submesh：**资料说只有一个**，而 Unity 的规则让这一支不可能成立
+
+**新栏位**（加在既有那条诊断上，开卡就有）：
+```
+ok-extract: eyeline shadow slot1_from=renderer renderer=[4843885811896750693] submeshes=1
+            ranges=[(0, 1716, 0)] indices=1716 clone_covers=whole mesh (the only submesh)
+```
+⇒ **没有 submesh 1 可以限制**；
+⇒ **而更强的一点在 Unity 的规则**：**材质数多於 submesh 数时，多出来的材质重画「最後一个」submesh**
+（**我们自己的注解早就记着**：`head_body.rs:112`「Unity renders slot1 of rendEyelineUp on the **same last
+submesh** as slot0」）⇒ **所以原作的材质 [1] 也覆盖整个 mesh** ⇒ **「原作只画 submesh 1」不成立**
+⇒ **协调者第二支** ⇒ **而覆盖面不是差别的来源。**
+**而边界要讲明**：**这个数字是 klara（KK1）的** —— **眼线 mesh 随卡／mod 不同**
+⇒ **请 B 线在 c04 上读同一行**；**若 c04 是 2，这一支复活。**
+
+### 二、而 alpha 也不是（读了那支程式的 alpha 链）
+
+`ForgeEyeWhiteLodProgram.inl`：
+```
+:9-10  r0 = Texture0.Sample(_MainTex, uv*_MainTex_ST…)
+:11-13 if (r0.w − 0.5 < 0) clip(-1)        // ← 对 _MainTex.a 的 0.5 alpha test
+:32    o0.w = r0.w                          // 输出 alpha 也是 _MainTex.a
+```
+⇒ **两侧的 kage `_MainTex` 都是 null ⇒ 取样成白 ⇒ alpha 1 ⇒ 不裁、也不渐变**
+⇒ **覆盖面与 alpha 两侧相同** ⇒ **形状差只剩「同一支程式里唯一随位置变的项」：`N·L` 查 `_RampG`**
+（`:33-42`，而那一族的着色**只**走这一条）⇒ **而 `_RampG` 是 session 层的贴图**（`clothes_texture.rs:669/691`：
+`CaptureRuntimeMaterials` 里第一个 `Add` 胜出）⇒ **它不是白、而且两侧都该是游戏的那张**
+⇒ **所以下一个要比的是「那个环上各处的法线」**，而那正好是我新仪器量的东西（一百一十三节），**只是要换到眼线那个零件上。**
+
+### 三、`_Color`：**不是第四个实例，根因的出生条件不触发**
+
+**`slot1_from=renderer`** ⇒ **我们拿的就是 renderer 的材质 [1]、就是原作那一张**
+⇒ **不是 draw material** ⇒ **「我们交付 draw material」那一格没有第四个实例。**
+**而那个值的差有一个机制候选，它也在我们自己的注解里**：
+**`materials[1] = EyelineShadowTex × skinMainColor`**（`extract.rs:1912`，`ChaControl.cs:4046/4073`）、
+而 **`UpdateEyelineShadowColor` 只在 `2 > materials.Length` 时提早返回**（`head_body.rs:462`，KK `:4140`／KKS `:4065-4073`）
+⇒ **这个 renderer 有 slot 1 ⇒ 原作那一侧「会」写 `skinMainColor`**
+⇒ **而原作读到的 (0.951,0.921,0.887) 比 c04 的肤色 (0.957,0.732,0.617) 淡得多**
+⇒ **所以要分辨的是「原作写进去的是什么」与「我们交付的是材质的 authored 值还是写过的值」**
+⇒ **而这两个数我们本来就印**（`head_body.rs:467` 的 `prefab_color=` ＝ 材质 authored 的 `_Color`，
+与那一行的 `skinMainColor`）⇒ **请 B 线在 c04 上报这两个数**：
+**ours ＝ authored ⇒ 我们少做那一次写入（成因有名字）；ours ＝ skinMainColor ⇒ 那原作写的不是它，要回头读 KKS 那一段。**
+
+## 2026-12-11（一百一十三）逐区法线读完了：**额头的 N·L 比脸颊「高」** ⇒ 那一支不只不成立，方向是反的
+
+### 一、读数（`OK_FACE_NORMALS=1`，klara 的 `cf_O_face`，as_emitted，unity 空间 +Y 上 +Z 前）
+
+| 区 | 顶点 | 平均法线 | coherence | **N·L** |
+|---|---|---|---|---|
+| **forehead_top** | 71 | (−0.0000, **+0.3055**, 0.9522) | 0.857 | **0.9258** |
+| **cheek_control** | 154 | (0.0000, **−0.1986**, 0.9801) | 0.738 | **0.6232** |
+
+（bbox (−0.105, 1.361, −0.073)..(0.105, 1.570, 0.085)，全脸 2695 顶点。）
+
+⇒ **额头是「上前方」、而光也是上前方 (0, 0.6428, 0.7660)** ⇒ **额头更朝光**
+⇒ **若 N·L 驱动着色，额头该比脸颊「亮」0.9258/0.6232 ≈ 1.49 倍**
+⇒ **而实测额头比脸颊暗 25 阶** ⇒ **方向相反** ⇒ **协调者第三支（「N·L 与脸颊接近 ⇒ 不是 N·L 来的」）成立，而且更强：不是接近，是高。**
+⇒ **而我自己先前那句「朝上变暗在正确实作里也会发生」在这张脸上不适用** ——
+**因为那个「朝上」的区在这个网格上是朝上「前」，不是朝上**（脸颊才是略朝下的那一个）。
+
+### 二、所以下一步是协调者第三支指的那一族
+
+**B 线量过原作是关的**：`_RimLight` 0、`_HighColor_Power` 0、`_Tweak_*` 0。
+**而我们这一侧那一族是开着的**（既有诊断，每张卡都印）：
+```
+ok-extract: face material=cf_m_face_00 shader=Shader Forge/main_skin rimV=Some(0.4) rimPower=Some(0.1) faceNormal=None shadowColor=Some([1.0, 0.8963008, 0.836, 1.0])
+```
+⇒ **而要讲清楚边界**：**klara 是 KK1 的 `Shader Forge/main_skin`，不是 c12 的 KKUTS**
+⇒ **这只说明「那条诊断印得出来」，不说明 c12 的值** ⇒ **请 B 线在 c12 上读同一行。**
+
+### 三、仪器
+
+`material_editor.rs` 的 `report_face_normal_regions(part, stage, positions, normals)`：
+**逐区**（区界从零件自己的 bbox 来，换一个头的尺度仍成立）、**印平均方向＋coherence（1.0 ＝ 该区自洽）＋N·L＋顶点数**，
+**而不是一个全脸 spread**（`PART-NORMALS` 的 175.7° 是脸自己的曲率，对逐区没有分辨力）。
+**两端都接了**：`extract.rs` 的 face/emit（`as_emitted`）与 `ffi.rs` 的 `OkMeshView`（`as_delivered`）
+⇒ **「我们有没有把法线变换错」不必拍照就能答**（读卡器那一端要 B 线跑，本机 CLI 不建 view）。
+**两个防护**：**法线数与顶点数不符时印 `MISMATCH (no region read)` 并放弃**（否则会把 i 的位置配到别人的法线），
+**而空的区印「region empty …, so this is not a reading about normals」**（一个空读数不能被当成「那里没有倾斜」）。
+
 ## 2026-12-11（一百一十二）**ramp 正式结案 —— 而是从原作 shader 自己的属性表读的**（顺带验了四个预设与一个 1.5）
 
 ### 一、读法（这一笔的价值在来源，不在数字）

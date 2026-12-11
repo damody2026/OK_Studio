@@ -1638,6 +1638,12 @@ pub(crate) fn extract_session_from_info(
         }
         crate::mod_forward::post_texture("head", &mesh.name, outfit, &mut mesh.texture_png);
         let _seg_emit = crate::unity::segment("face/emit");
+        // **The source end of the forehead question** (`OK_FACE_NORMALS=1`). This is the face as we assembled
+        // it, before anything crosses the ABI; `ffi.rs` prints the same two regions on the delivered side, so
+        // the pair answers "did we transform the normals" with no shoot. The cheek region is the control -- it
+        // already matches the reference, so a difference there would mean something else entirely.
+        crate::material_editor::report_face_normal_regions(
+            &mesh.name, "as_emitted", &mesh.positions, &mesh.normals);
         let (p, tex) =
             emit_part(out_dir, &mut session_parts, "head", "head", &mesh, face_blend, false)?;
         seen_meshes.insert(mesh.name.to_ascii_lowercase());

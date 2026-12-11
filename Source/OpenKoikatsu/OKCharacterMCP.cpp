@@ -235,6 +235,13 @@ static FMCPObject State(UOKCharacterController* G,FOKCharacterMCPState& S,bool b
           TArray<TSharedPtr<FJsonValue>> L;
           for(double Lv:{LocalCm.X,LocalCm.Y,LocalCm.Z}) L.Add(MakeShared<FJsonValueNumber>(Lv));
           O->SetArrayField(TEXT("bone_local_cm"),L);}
+         // **同一根骨、两个取样时刻**：这一笔用 apply 当时存下的那一份骨矩阵。
+         // 两笔若差 3-4 mm，那个「漂」是取样时刻的差，不是跟随的误差。
+         FVector StoredCm;
+         if(G->PreviewActor->RigidFollowLocalOffsetStored(Rig,StoredCm)){
+          TArray<TSharedPtr<FJsonValue>> Ls;
+          for(double Sv:{StoredCm.X,StoredCm.Y,StoredCm.Z}) Ls.Add(MakeShared<FJsonValueNumber>(Sv));
+          O->SetArrayField(TEXT("bone_local_at_apply_cm"),Ls);}
          Rigids.Add(MakeShared<FJsonValueObject>(O));
         }
         (*E)->SetArrayField(TEXT("rigid_on_bone"),Rigids);

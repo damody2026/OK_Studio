@@ -124,8 +124,18 @@ pub(crate) fn eyeline_shadow_mesh(source:&crate::unity::ParsedBundle,stroke:&Ext
     // `cf_m_eyeline_kage`, nothing beyond, on all twelve cards) turned 13 tests red, and reverting just this
     // probe turned them green again -- a lookup for an absent slot perturbs state the suite compares. A probe
     // that reads is still a probe that runs; park such questions in a one-off run, not in the open path.
-    crate::profile::line(format!("ok-extract: eyeline shadow slot1_from={} renderer={:?}",
-        if from_renderer.is_some() { "renderer" } else { "named-fallback" }, stroke.renderer_ids));
+    // **Coverage, because the shape question needs it.** The reference's shadow sits above and beside the eye
+    // with almost nothing below, ours is a full ring -- and the first candidate for that is "Unity's
+    // `materials[1]` draws submesh 1, while we hand slot 1 the whole mesh". These numbers answer it from the
+    // data instead of from the model: `submeshes=1` means there is no submesh 1 to restrict to, and Unity then
+    // draws the **last** submesh again for the extra material (which is what the comment above records), so a
+    // one-submesh eyeline makes that candidate impossible and the difference has to be alpha or the mesh.
+    crate::profile::line(format!(
+        "ok-extract: eyeline shadow slot1_from={} renderer={:?} submeshes={} ranges={:?} indices={} \
+         clone_covers={}",
+        if from_renderer.is_some() { "renderer" } else { "named-fallback" }, stroke.renderer_ids,
+        stroke.submesh_ranges.len(), stroke.submesh_ranges, stroke.indices.len(),
+        if stroke.submesh_ranges.len() <= 1 { "whole mesh (the only submesh)" } else { "whole mesh (NOT restricted to submesh 1)" }));
     shadow.mat=from_renderer
         .or_else(||source.material_named("cf_m_eyeline_kage"));
     if shadow.mat.is_none() {

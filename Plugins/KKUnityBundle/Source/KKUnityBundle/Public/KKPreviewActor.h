@@ -964,7 +964,14 @@ public:
 	/// （**网格上的一个材料点**，不是包围盒）在**跟随骨的局部座标系**里的位置，公分。
 	/// 包围盒中心会随姿势变形 ⇒ 它对骨的距离不是不变量（见 Docs/MEASUREMENT_RULES.md）；
 	/// **而这一个量在跟随正确时，跨帧与跨载入都应该恒定。**
+	/// **同一根骨、两个取样时刻**（2026-12-11 第三候选）：
+	/// `ApplyRigidFollowersFromSession` 算 delta 时用的那一份骨矩阵，存下来。
+	/// 尺读到的是**报告那一刻**的骨矩阵 ⇒ 若那根动态骨在两刻之间动了，
+	/// **尺量到的「漂」就是两个时刻的差，而不是跟随的误差。**
+	TMap<FName, FMatrix> LastRigidFollowBoneWorld;
 	bool RigidFollowLocalOffset(const FKKLoadedPart& Part, FVector& OutLocalCm) const;
+	/// 同上，而用 `LastRigidFollowBoneWorld` 那一份骨矩阵（apply 当时用的）。
+	bool RigidFollowLocalOffsetStored(const FKKLoadedPart& Part, FVector& OutLocalCm) const;
 	void UpdateRigidFollowers();
 	void SyncMouthPose();
 	/** The pair's display work that reads nothing of the session (ok.Anim.PairLateDisplay): her face parts' pose and the
