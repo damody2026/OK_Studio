@@ -1740,6 +1740,38 @@ mod kage_tint_tests {
         let stroke = head_detail_source_spec(&card, "cf_o_eyeline_up").expect("stroke has a source spec");
         assert_eq!(stroke.3, card.eyeline_color, "control: the stroke stays on eyelineColor");
     }
+
+    /// **The eye line's colour is written, not only chosen.**
+    ///
+    /// The test above guards the choice (`eyelineColor` for the stroke); this one guards that somebody writes
+    /// it onto the material -- the two are different claims, and for months only the first was true: the
+    /// branch that wrote `_Color` tested `ln.ends_with("_kage")`, so the lines themselves kept the prefab's
+    /// white while our log printed the colour we had picked. That is the third time in one night that a value
+    /// we computed never reached the material (the `_DetailMask` sRGB bit, the 2048 canvas, this), so the
+    /// write site is pinned here by name: delete the `else if ln.contains("eyeline")` arm and this fails.
+    #[test]
+    fn the_eye_lines_colour_reaches_the_material() {
+        let source = include_str!("head_body.rs");
+        // Anchored on this branch's own first line, not on `ln.contains("eyeline")`: that spelling occurs
+        // three times in the file, so `find` would have pinned somebody else's branch and the window would
+        // have spanned both -- a gate that passes because its window is too wide is as blind as one whose
+        // window is too narrow (2026-12-12).
+        let arm = "**And the eye lines themselves, which until now kept the prefab's white.**";
+        assert!(source.contains(arm),
+            "the eye line branch that writes `_Color` is gone: the lines would keep the prefab's white, \
+             which measured 43,39,37 against the original's 29,27,25 (B line, 2026-12-12)");
+        // And it must write the colour, not merely log it. The window is the branch's own text -- from the
+        // arm to the line that reports it -- and not a fixed number of characters: a fixed window is how this
+        // very gate first failed on a branch that was perfectly correct (2026-12-12, the third short window
+        // in one night). A window with a named end cannot be too short by accident.
+        let start = source.find(arm).unwrap();
+        let end = source[start..].find("ok-extract: eyeline color written=_Color part=")
+            .expect("the branch's own report line is gone, so this gate can no longer see its body");
+        let body = &source[start..start + end];
+        assert!(body.contains("colors.insert(\"_Color\""),
+            "the branch exists and reports a colour but writes nothing onto the material -- exactly the \
+             shape this gate was added for: a log that says we sent it while the material keeps its own value");
+    }
 }
 
 #[cfg(test)]
