@@ -26180,4 +26180,7 @@ MoreAccessories 是每套一个 `<accessorySet type="N">`。抄漏了的那一�
 - **(丙) 10：头发外轮廓线我们较黑较粗**（c08 c12 明显），可能与 #6 色调同源，也可能属描边宽度那一族（帐上 `_OutlineAdjust`），成因未指派、不查。
 - **c12 鞋：对上了**（同一双运动鞋、鞋带一致，`cmp/c12_shoes.png`）；鞋底参考较白、我们偏灰，归 #6 色调。(甲) 已无「未看」。
 - **c07 裙摆**留 frame-dependent 不判。**背视颜色定为未判、不再为它建工具**（正面色调已由 #6 覆盖）。
-- **仪器事实**：读卡器会把灯光设定写回 `Saved/Config/WindowsEditor/GameUserSettings.ini` ⇒ 从外面改 ini 不会存活；`ok.ReaderScreen set key=control.LightingYawSlider=…`／`set LightingYaw=…` 都不受理（`not in the registry`／`no shown control`）。要改读卡器设定用 `--launch-extra -ini:…`（启动参数，不写档）或 `kk_reader_shots --control`（有回读）。
+- **仪器事实**：读卡器会把灯光设定写回 `Saved/Config/WindowsEditor/GameUserSettings.ini` ⇒ 从外面改 ini 不会存活；`ok.ReaderScreen set key=control.LightingYawSlider=…`／`set LightingYaw=…` 都不受理（`not in the registry`／`no shown control`）。要改读卡器设定用 `--launch-extra -ini:…`（启动参数，不写档）或 `kk_reader_shots --control`（有回读）。**补二（规矩与 #7 裁定）**：
+- **规矩：按构造不可能生效的变体，读数是「没有变化」，但意思是「什么都没测」，不是「没有影响」。** 本条两笔并列：① `cf_O_eyeline_kage` 变体——名字在 HEAD 匹配不到任何部件；② #7 的 `-ini … EnableShadows=True`——开关只接到阴影色那一半，投影没有 key light 补丁按构造是 no-op。没有逐变体的活性证明，就不列成结果。
+- **#7 留 (丙)，依据是论证不是量测**：参考那个特征是一条细的暗轮廓线；不论哪一支让那块变暗，暗部都不会变成一条线 ⇒ 不是受光／阴影差异 ⇒ 不落在「无阴影画风」那条排除里。
+- **投影那一支不测**，理由：①线的形状不是投影会产生的；②要测得把 12-04 的 key light 补丁打进临时树，那是改产品码，这一趟的规矩是只搬对照；③线稿那条假设更便宜，已在 A 线手上（鼻梁暗带、`cat 420` 的 `LineMask`／`NormallMapDetail`）。**唤醒条件：A 线的线稿／`cat 420` 假设若死了，投影那一支才值得那个补丁的代价。**
