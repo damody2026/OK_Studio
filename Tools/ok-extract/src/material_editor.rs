@@ -752,8 +752,116 @@ pub(crate) fn report_line_mask_green(part: &str, png: &[u8]) {
     }
 }
 
+/// **How deep the strokes drawn *into a texture* are**, in the shoot's own unit: luma minus the mean of the
+/// `2r+1` square around it, so a thin dark line reads as a negative number and flat skin reads as ~0. Returns
+/// `(deepest, count<=-10, count<=-20, count<=-30, grid)`, the grid holding the deepest value per cell.
+///
+/// 2026-12-11, why: the shoot measures the reference's chest midline at **-33.6** and ours at **-1.6**, and the
+/// `_LineMask` chain is closed (that mask has no chest stroke at all, on either side). The strokes are in the body
+/// `_MainTex` instead -- so the open question is whether **our texture already lacks the contrast** or **our
+/// shading flattens it**, and that is only answerable with the same unit on both sides of the comparison.
+pub(crate) fn relief_stats(w: u32, h: u32, luma: &[u8], r: u32, cells: u32)
+    -> (f32, u64, u64, u64, Vec<String>) {
+    let at = |x: u32, y: u32| f32::from(luma[(y.min(h - 1) * w + x.min(w - 1)) as usize]);
+    let (mut deepest, mut c10, mut c20, mut c30) = (0f32, 0u64, 0u64, 0u64);
+    let mut best = vec![0f32; (cells * cells) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let (mut sum, mut n) = (0f32, 0f32);
+            for dy in y.saturating_sub(r)..=(y + r).min(h - 1) {
+                for dx in x.saturating_sub(r)..=(x + r).min(w - 1) { sum += at(dx, dy); n += 1.0; }
+            }
+            let d = at(x, y) - sum / n;
+            if d <= -10.0 { c10 += 1; }
+            if d <= -20.0 { c20 += 1; }
+            if d <= -30.0 { c30 += 1; }
+            deepest = deepest.min(d);
+            let cell = ((y * cells / h).min(cells - 1) * cells + (x * cells / w).min(cells - 1)) as usize;
+            best[cell] = best[cell].min(d);
+        }
+    }
+    let grid = (0..cells).map(|cy| (0..cells).map(|cx| match best[(cy * cells + cx) as usize] {
+        d if d <= -30.0 => '#', d if d <= -20.0 => '3', d if d <= -10.0 => '2', d if d <= -4.0 => '1', _ => '.',
+    }).collect()).collect();
+    (deepest, c10, c20, c30, grid)
+}
+
+/// `OK_TEX_RELIEF=1`: the above, on the texture we hand UE for a part. Both ways, with `texels-read=` first for the
+/// same reason as the mask instrument: a run that decodes nothing must not read like "the texture is flat".
+pub(crate) fn report_texture_relief(part: &str, png: &[u8]) {
+    if std::env::var_os("OK_TEX_RELIEF").is_none() { return; }
+    let Some(img) = image::load_from_memory(png).ok().map(|i| i.to_rgba8()) else {
+        crate::profile::say_once(format!(
+            "ok-extract: RELIEF part={part} texels-read=0 ({} bytes did not decode -- instrument failure, not a \
+             reading about the texture)", png.len()));
+        return;
+    };
+    let (w, h) = (img.width(), img.height());
+    let luma: Vec<u8> = img.pixels()
+        .map(|p| (0.299 * f32::from(p.0[0]) + 0.587 * f32::from(p.0[1]) + 0.114 * f32::from(p.0[2])) as u8)
+        .collect();
+    assert!(!luma.is_empty(), "RELIEF decoded {w}x{h} with no texels: the instrument is broken");
+    let (deepest, c10, c20, c30, grid) = relief_stats(w, h, &luma, 5, 16);
+    crate::profile::say_once(format!(
+        "ok-extract: RELIEF part={part} texels-read={} size={w}x{h} bytes={} deepest={deepest:.1} \
+         below-10={c10} below-20={c20} below-30={c30}", luma.len(), png.len()));
+    for (row, text) in grid.into_iter().enumerate() {
+        crate::profile::say_once(format!("ok-extract: RELIEF part={part} grid y{row:02}/16 |{text}|"));
+    }
+}
+
 /// The "where" half of the G instrument (2026-12-11). A grid that puts the strokes in the wrong cell would answer
 /// the new question (*which* strokes) confidently and wrongly, so the gate pins a blob at a known place.
+/// The relief instrument. A unit that reads "-33" on flat skin, or "0" on a real stroke, would answer the shoot's
+/// question confidently and wrongly in **either** direction, so the gate pins both ends.
+#[cfg(test)]
+mod relief_tests {
+    use crate::material_editor::relief_stats;
+
+    #[test]
+    fn flat_skin_has_no_relief_anywhere() {
+        let (w, h) = (64u32, 64u32);
+        let (deepest, c10, c20, c30, grid) = relief_stats(w, h, &vec![230u8; (w * h) as usize], 5, 16);
+        assert_eq!((c10, c20, c30), (0, 0, 0));
+        assert!(deepest > -0.5, "flat texture read {deepest}");
+        assert!(grid.iter().all(|r| r.chars().all(|c| c == '.')), "{}", grid.join("\n"));
+    }
+
+    #[test]
+    fn a_drawn_line_reads_about_as_deep_as_it_is_drawn() {
+        // A one-texel vertical line 40 below the skin around it: with an 11x11 window the line's own texel pulls
+        // the mean down by ~40/11 per row it occupies, so the reading lands near -36 -- the shoot's -33.6 is this
+        // shape, and anything that returned ~0 here would have called the reference flat.
+        let (w, h) = (64u32, 64u32);
+        let mut t = vec![230u8; (w * h) as usize];
+        for y in 10..54 { t[(y * w + 32) as usize] = 190; }
+        let (deepest, c10, c20, c30, grid) = relief_stats(w, h, &t, 5, 16);
+        // Mid-line the window holds 11 of the line's texels (`230 - 40*11/121 = 226.4`, so `190 - 226.4 = -36.4`);
+        // at the line's ends the window is clipped and holds only 6, which reads **deeper** (-38.0). Both are the
+        // same stroke, so the band has to cover the clipped end too -- a range pinned to the mid-line value alone
+        // would have failed on a correct instrument.
+        assert!((-39.0..=-32.0).contains(&deepest), "a 40-step line read {deepest}");
+        assert!(c30 > 0 && c20 >= c30 && c10 >= c20, "counts must nest: {c10} {c20} {c30}");
+        // And it has to be *where the line is*: column 32 of 64 with 16 cells is cell x=8.
+        for (y, row) in grid.iter().enumerate() {
+            for (x, c) in row.chars().enumerate() {
+                let on_line = x == 8 && (2..=13).contains(&y);
+                assert!(!(c != '.' && !on_line), "cell ({x},{y}) {c:?} away from the line\n{}", grid.join("\n"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_faint_line_is_not_reported_as_a_strong_one() {
+        // Ours reads -1.6 on screen; a unit that cannot tell -2 from -30 cannot decide which side lost the stroke.
+        let (w, h) = (64u32, 64u32);
+        let mut t = vec![230u8; (w * h) as usize];
+        for y in 10..54 { t[(y * w + 32) as usize] = 228; }
+        let (deepest, c10, _, _, _) = relief_stats(w, h, &t, 5, 16);
+        assert!(deepest > -3.0 && c10 == 0, "a 2-step line read {deepest} with {c10} below -10");
+    }
+}
+
 #[cfg(test)]
 mod green_grid_tests {
     use crate::material_editor::{green_bbox, green_grid};

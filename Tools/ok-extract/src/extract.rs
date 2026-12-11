@@ -758,6 +758,12 @@ pub(crate) fn extract_session_from_info(
                 // that matters, but filtering here would hide which part actually answered.
                 if let Some(mask) = mesh.line_mask_png.as_deref() {
                     crate::material_editor::report_line_mask_green(&mesh.name, mask);
+                // And the other half of that comparison: the strokes drawn into the texture itself. The mask's
+                // chest is empty on both sides (`771566770`), so the reference's midline/rib arc must come from
+                // here -- `OK_TEX_RELIEF=1` says how deep they are in what we hand UE, in the shoot's own unit.
+                if let Some(tex) = mesh.texture_png.as_deref() {
+                    crate::material_editor::report_texture_relief(&mesh.name, tex);
+                }
                 }
                 mesh.normal_map_png = mat.slot("_NormalMap")
                     .and_then(|name| bundle.texture_png_named(name))
