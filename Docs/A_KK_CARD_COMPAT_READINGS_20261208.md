@@ -2565,6 +2565,46 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-12（一百五十四）**KK 卡的脸从来没有走过真正的合成** —— 挡住它的是一个 shader 名字
+
+### 一、读数（同一支 CLI、同一个指令，只换游戏树）
+
+| 树 | `cf_m_face_create` 的 shader | 结果 |
+|---|---|---|
+| **KK**（`F:/Koikatsu/Koikatsu1/Koikatu`） | **`Shader Forge/create_head`** | **`FACECREATE-REJECT` ⇒ `path=legacy`** |
+| **KKS**（`D:/KoikatuSunshinezz`） | `Koikano/create_skinface` | **`path=create_skinface`** |
+
+挡住它的那一行是 **`face_create_source.rs:130`**：
+`if material.shader != "Koikano/create_skinface" { return None; }`
+（**而同一个名字还在 `:176` 被用来找 pixel DXBC** ⇒ 两处都只认 KKS 的拼法。）
+
+### 二、而这不是「保真度差一点」，是两个不同的合成
+
+- **create 那一支**（`face_create::bake`）**画原作那一组分层**：mask 调制的 main ＋ **cheek ＋ lipline ＋ paint×2 ＋ mole**，
+  每层有自己的 UV 矩形与颜色（`face_create.rs:67-75`，顺序与 `ChaControl.cs:3610…3768` 一致）；
+- **legacy 那一支**（`compose_face_texture_legacy`）**是手写的近似**：基底贴图 ＋ tint ＋ **口腔填色**（`face_texture.rs:440-469`）
+  ⇒ **那几层它一层都不画。**
+⇒ **所以 B 线量到的「下唇线比较细、比较浅」（~1 px／最暗 194 对原作 ~3 px／176，而且 1024 与 2048 逐值相同）
+有了成因**：**我们显示的是基底贴图自带的那条线，而不是原作画上去的 lipline 那一层。**
+⇒ **而它一次解释一整族**：**cheek、paint、mole 同样没画** ⇒ **那张「我们少画了一层」的清单其实是「少画了五层」。**
+
+### 三、而四个出口原本全部无声（这一格的方法论）
+
+`path=legacy` 只说结果 ⇒ **它从不说是哪一个测试拒绝的**。这一趟补了四个名字：
+`FACECREATE-FALLBACK`（list entry／GPU quality）与 **`FACECREATE-REJECT`**（材质不存在／**shader 名字不符**）。
+⇒ **而找到它要四轮**，而其中两轮是我自己的错：
+**①我先答了「六层我们全都画」—— 那是 create 那一支的碼，而两张卡与读卡器走的都是 legacy**
+（**今晚第三次「答了另一条路」**）；
+**②而我扫 `?` 出口的 regex 窗口只到 `:92`，函式却长到 `:215`** ⇒ **漏掉真正的那一个**
+（**今晚第二次窗口太短**；上一次的教训是「先数出现次数」，这一次是「先确认窗口覆盖整个函式」）。
+
+### 四、修法的形状（未落刀，要协调者裁）
+
+**认 KK 的拼法**（`Shader Forge/create_head`）＋ **`:176` 的 DXBC 查询同样加上那个名字**
+⇒ **而那会让每一张 KK 卡的脸从「手写近似」换成「原作的合成」** ⇒ **那是一个很大的画面变化**，
+⇒ **所以要 B 线先量**：**换过去之後，脸整体与原作的差是变小还是变大**（**下唇线该变成 ~3 px／176 那一带**）
+⇒ **而这一刀落下去之前，`absent=`／`okLt` 那一类的影响也要想**（**create 那一支会去读 create 材质与它的贴图**）。
+
 ## 2026-12-12（一百五十三）眉色那一刀：**Rust 送的就是原作那个值**，而多那一次解码在 UE，**而它带着一个成文的理由**
 
 ### 一、我们这一侧的读数（klara，KK 树，`OK_PROFILE=1`）

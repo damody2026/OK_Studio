@@ -53,7 +53,16 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
     card: &CardInfo, skin: [f32; 4], skin_sub: [f32; 4], outfit: i32,
     guids: &HashMap<String, PathBuf>) -> Option<Vec<u8>> {
     let mut lists = HashMap::new();
-    let entry = super::resolve_face_entry(vanilla, card, guids, &mut lists)?;
+    // The first silent exit of this function, and on a KK tree the one that fires: without the face's list
+    // entry there is nothing to composite from, so the face falls to the legacy approximation -- which draws
+    // none of the original's layers. Named here because `path=legacy` alone never said which of this
+    // function's four exits took it (2026-12-12).
+    let Some(entry) = super::resolve_face_entry(vanilla, card, guids, &mut lists) else {
+        crate::ok_log!("ok-extract: FACECREATE-FALLBACK no face list entry resolved (head_id={}) -- \
+                        the face takes the legacy approximation, which does not draw \
+                        cheek/lipline/paint/mole as layers", card.head_id);
+        return None;
+    };
     let main_name = entry.main_tex.clone();
     let main_ab=entry_ab(&entry,"MainTexAB");
     // A head row with no create texture at all (`MainTex`/`MainTexAB` = 0, and the `cf_m_face_create` material has no
@@ -117,8 +126,19 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
     // containing only clothes assets cannot hide the vanilla face material.
     let candidate = |bytes:crate::unity::SourceBytes| {
         let bundle=crate::unity::parse_bundle_ref(&bytes);
-        let material=bundle.material_named("cf_m_face_create")?;
-        if material.shader != "Koikano/create_skinface" { return None; }
+        // Both rejections named. `Koikano/create_skinface` is the KKS spelling: a KK tree carries the same
+        // material under its own shader name, and the comparison above then rejects it silently -- so every
+        // KK card would take the legacy approximation with nothing in the log saying which test refused it
+        // (2026-12-12; `path=legacy` names the outcome, never the reason).
+        let Some(material)=bundle.material_named("cf_m_face_create") else {
+            crate::ok_log!("ok-extract: FACECREATE-REJECT no material \"cf_m_face_create\" in this bundle");
+            return None;
+        };
+        if material.shader != "Koikano/create_skinface" {
+            crate::ok_log!("ok-extract: FACECREATE-REJECT material cf_m_face_create has shader {:?}, \
+                            not \"Koikano/create_skinface\"", material.shader);
+            return None;
+        }
         Some((bytes,bundle,material))
     };
     let (bytes,bundle,material) = crate::mods::override_bundle(&game.join("mods"),ab).map(crate::unity::SourceBytes::from).and_then(candidate)
@@ -167,16 +187,63 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
             card.head_id, mask.is_some(), mean(&main), mask.as_ref().map(mean),
             material.slot("_MainTex"), material.slot("_ColorMask"));
     }
+    // **Every layer of the face composite, with the rectangle and the colour it is drawn with.**
+    //
+    // "Do we draw the lip line at all?" is answered by reading `face_create::bake`: all six are drawn
+    // (cheek, lip line, two paints, mole, plus the mask-modulated main), in the original's own order. That
+    // leaves the harder question -- the line is thinner and lighter than the original's (~1 px / darkest 194
+    // against ~3 px / 176, B line 2026-12-12, and measured identical at 1024 and 2048 so it is not
+    // resolution). Thinner is a rectangle; lighter is a colour or an alpha. So this prints both per layer,
+    // next to whether the texture was found: an absent layer and a layer drawn with a degenerate rect look
+    // the same in the picture and nowhere else.
+    if std::env::var_os("OK_FACE_LAYERS").is_some() || std::env::var_os("OK_CARD_TEX_SIZES").is_some() {
+        let shape = |t: &Option<ImageSource>| t.as_ref()
+            .map_or("absent".to_owned(), |s| format!("{}x{}", s.image.width(), s.image.height()));
+        crate::ok_log!(
+            "ok-extract: FACELAYERS head={} cheek={} uv={:?} col={:?} | lipline={} uv={:?} col={:?} \
+             | paint0={} uv={:?} col={:?} | paint1={} uv={:?} col={:?} | mole={} uv={:?} col={:?} \
+             | paint_mask={} (colours are the card's raw sRGB values; `face_create::bake` decodes them)",
+            card.head_id,
+            shape(&cheek), inputs.cheek_uv, inputs.colors[3],
+            shape(&lipline), inputs.lipline_uv, inputs.colors[4],
+            shape(&paint[0]), inputs.paint_uv[0], inputs.colors[2],
+            shape(&paint[1]), inputs.paint_uv[1], inputs.colors[6],
+            shape(&mole), inputs.mole_uv, inputs.colors[5],
+            shape(&paint_mask));
+    }
     let size = if super::character_hi_poly() { 1024 } else { 512 };
     let transparent=||{let mut t=crate::clothes_gpu::Texture::white();t.data=vec![0;4];t};
     let overlay=|s:&Option<ImageSource>|s.as_ref().map(|s|s.gpu.clone()).unwrap_or_else(transparent);
     let textures=[mask.as_ref().map(|s|s.gpu.clone()).unwrap_or_else(crate::clothes_gpu::Texture::white),
         overlay(&cheek),main.gpu.clone(),overlay(&lipline),overlay(&paint[0]),
         paint_mask.as_ref().map(|s|s.gpu.clone()).unwrap_or_else(crate::clothes_gpu::Texture::white),overlay(&paint[1]),overlay(&mole)];
-    let shader=bundle.shader_pixel_dxbc_named("Koikano/create_skinface")
+    // **Say why we are about to fall back.** A `?` here hands the face to `compose_face_texture_legacy`, a
+    // hand-written approximation that does NOT draw the original's layer set (cheek, lip line, two paints,
+    // mole, each with its own rect and colour) -- it tints the base texture and fills the mouth cavity. So
+    // the fallback is not a small loss of fidelity, it is a different composite, and until 2026-12-12 the
+    // only trace of it was `face compose path=legacy` with no reason attached. `Koikano/create_skinface` is
+    // the KKS shader name; a KK tree may not carry it at all, in which case every KK card takes the
+    // approximation and no reading says so.
+    let shader=match bundle.shader_pixel_dxbc_named("Koikano/create_skinface")
         .or_else(||crate::gamefs::read_source(game.join("abdata").join(ab)).ok()
-            .and_then(|b|crate::unity::parse_bundle_ref(&b).shader_pixel_dxbc_named("Koikano/create_skinface")))?;
-    let quality=crate::clothes_gpu::quality(game)?;
+            .and_then(|b|crate::unity::parse_bundle_ref(&b).shader_pixel_dxbc_named("Koikano/create_skinface"))) {
+        Some(s)=>s,
+        None=>{
+            crate::ok_log!("ok-extract: FACECREATE-FALLBACK no \"Koikano/create_skinface\" pixel shader in \
+                            the head bundle or {} -- the face takes the legacy approximation, which does not \
+                            draw cheek/lipline/paint/mole as layers", ab);
+            return None;
+        }
+    };
+    // The third silent exit, and the one a CLI run always takes: this composite is baked on the GPU, so
+    // without a device there is no create path at all. That matters for what a CLI reading can and cannot
+    // say about the face -- `ok-extract` on its own can only ever show the legacy approximation.
+    let Some(quality)=crate::clothes_gpu::quality(game) else {
+        crate::ok_log!("ok-extract: FACECREATE-FALLBACK no GPU compositing quality for {} -- the face takes \
+                        the legacy approximation, which does not draw cheek/lipline/paint/mole as layers",
+            game.display());
+        return None;
+    };
     let png=match crate::face_create_gpu::bake(&shader,&textures,&inputs,size,size,quality) {
         Ok(png)=>png,Err(error)=>{crate::ok_log!("ok-extract: native face create GPU failed: {error}");return None;}
     };
