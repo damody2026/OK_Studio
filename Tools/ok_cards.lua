@@ -338,8 +338,14 @@ elseif cmd == "verify" and pos[1] then
   -- so it means the two numbers are not counting the same thing.
   local denom = ("%d of %d outfits lack items"):format(lacking, scanned)
   if scanned == 0 then
-    denom = ("%d outfits lack items, OF AN UNMEASURED TOTAL -- no `OKGAPS outfits` line came back from %d card(s):"
-      .. " this ok-extract does not print it (rebuild it), so the %d has no denominator"):format(lacking, #cards, lacking)
+    -- Two causes give this same silence, and until 2026-12-11 this line named only the first: an ok-extract too old
+    -- to print the line, OR a card that made the `outfit-gaps` phase bail before printing it (a card that is not an
+    -- OK card does exactly that -- measured: a stripped card prints `ok` in both phases while this guard counts a
+    -- failure, with a current binary). Naming one cause sends the reader to rebuild a binary that is already current.
+    denom = ("%d outfits lack items, OF AN UNMEASURED TOTAL -- no `OKGAPS outfits` line came back from %d card(s),"
+      .. " so the %d has no denominator. Two causes look alike here: this ok-extract is too old to print the line"
+      .. " (rebuild it), or the `outfit-gaps` phase ended early for these cards (a non-OK card does) -- read that"
+      .. " phase's section in the stderr log below before assuming either"):format(lacking, #cards, lacking)
     failed = failed + 1
   elseif lacking > scanned then
     denom = denom .. (" -- IMPOSSIBLE: more lacking outfits than outfits scanned, so these two do not count the"

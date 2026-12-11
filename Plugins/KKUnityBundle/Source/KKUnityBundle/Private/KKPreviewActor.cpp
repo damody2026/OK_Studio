@@ -10529,6 +10529,14 @@ void AKKPreviewActor::ForceBlink()
         [](int32 Min,int32 ExclusiveMax){return ExclusiveMax>Min?FMath::RandRange(Min,ExclusiveMax-1):Min;});
 }
 
+// ok.EyeCorrect: the gate of the source's gaze correction (FaceBlendShape.cs:50-65), overridden at runtime.
+// -1 (default) follows the head asset's own flag (FaceRuntimeSetting(11)); 0 forces it off, 1 forces it on.
+// Why it exists (2026-12-11): setting the gaze moves the iris AND changes the opening, so a picture of one
+// gaze cannot separate them. With the gate off the iris still moves and the opening stays at OpenMax, so the
+// difference between the two pictures is the iris alone -- and that same arm measures whether an eye-opening
+// ruler built on 'pixels inside the eye' is immune to the iris moving.
+static TAutoConsoleVariable<int32> CVarOKEyeCorrect(TEXT("ok.EyeCorrect"),-1,
+ TEXT("-1: the head asset's own gaze-correction flag; 0: force it off; 1: force it on"));
 float AKKPreviewActor::EffectiveFaceRate(int32 Control) const
 {
     if(Control==0&&MouthOpenHeld>=0.f) return MouthOpenHeld;
@@ -10539,7 +10547,9 @@ float AKKPreviewActor::EffectiveFaceRate(int32 Control) const
     const float Fixed=Session.FaceRuntimeSetting(6+Index);
     if(Fixed>=0.f) return Fixed;
     float Maximum=Session.FaceDefaultRate(Control);
-    if(Control==1 && Session.FaceRuntimeSetting(11)!=0.f)
+    const int32 CorrectOverride=CVarOKEyeCorrect.GetValueOnAnyThread();
+    const bool bGazeCorrect=CorrectOverride<0 ? Session.FaceRuntimeSetting(11)!=0.f : CorrectOverride!=0;
+    if(Control==1 && bGazeCorrect)
     {
         const float Correct=OKEyeCorrectOpenMax(Maximum,EyeGaze[0],EyeGaze[2],Session.FaceRuntimeSetting(8),Session.FaceRuntimeSetting(9),Session.FaceRuntimeSetting(10));
         if(Correct>=0.f) Maximum=Correct; // FBSBase negative sentinel.
@@ -10566,7 +10576,7 @@ float AKKPreviewActor::EffectiveFaceRate(int32 Control) const
             UE_LOG(LogTemp,Display,
                 TEXT("okEye rate=%.6f default_max=%.6f gate11=%.3f up8=%.4f down9=%.4f side10=%.4f")
                 TEXT(" min4=%.4f fixed6=%.4f blink_rate=%.4f gaze_h=%.4f gaze_v=%.4f"),
-                Rate, Session.FaceDefaultRate(Control), Session.FaceRuntimeSetting(11),
+                Rate, Session.FaceDefaultRate(Control), bGazeCorrect?1.f:0.f,
                 Session.FaceRuntimeSetting(8), Session.FaceRuntimeSetting(9),
                 Session.FaceRuntimeSetting(10), Session.FaceRuntimeSetting(4),
                 Session.FaceRuntimeSetting(6), BlinkEyeRate, EyeGaze[0], EyeGaze[2]);
@@ -10590,6 +10600,20 @@ static TAutoConsoleVariable<int32> CVarOKEyeGazeLog(TEXT("ok.EyeGazeLog"),0,TEXT
 // (FaceBlendShape.cs:49-65), so comparing our opening with a reference shot at another gaze
 // compares two different inputs. With this the two sides can be given the SAME gaze.
 // It prints the readback, not what was asked: a set that does not take must not look like one that did.
+// Reads back the gate that is in force, not the value asked for: a flag that did not take must not look like one
+// that did (the same rule as ok.EyeGaze). The rate printed alongside is this frame's delivered eye opening.
+static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOkEyeCorrect(TEXT("ok.EyeCorrect.Set"),
+ TEXT("ok.EyeCorrect.Set [-1|0|1]: -1 the head asset's own gaze-correction flag, 0 off, 1 on; no args reads"),
+ FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args,UWorld* World,FOutputDevice& Out){
+  if(!World)return;
+  if(Args.Num()>=1) CVarOKEyeCorrect->Set(FCString::Atoi(*Args[0]),ECVF_SetByConsole);
+  const int32 Now=CVarOKEyeCorrect.GetValueOnAnyThread();
+  for(TActorIterator<AKKPreviewActor> It(World);It;++It){AKKPreviewActor* A=*It;
+   const float Asset=A->Session.FaceRuntimeSetting(11);
+   Out.Logf(TEXT("%s: ok.EyeCorrect override=%d asset_flag=%.0f in_force=%d rate=%.6f gaze=(%.4f,%.4f,%.4f)"),
+    *A->GetName(),Now,Asset,(Now<0?(Asset!=0.f?1:0):(Now!=0?1:0)),A->EffectiveFaceRate(1),
+    A->EyeGaze[0],A->EyeGaze[1],A->EyeGaze[2]);}
+ }));
 static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOkEyeGaze(TEXT("ok.EyeGaze"),
  TEXT("ok.EyeGaze [<leftH> <rightH> <vertical>]: each rate is -1..1 as the source's GetAngleHRate/GetAngleVRate; no args reads"),
  FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args,UWorld* World,FOutputDevice& Out){
