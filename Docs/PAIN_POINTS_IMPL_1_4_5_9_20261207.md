@@ -12184,3 +12184,80 @@ body draw mat=cf_m_body shader=Koikano/main_skin replaced=<none>     ← 我们�
 ⇒ **而那一步本来就该是 B 线做**：它有像素级、同取景的 harness，而那正是这支臂要回答的那个量。
 ⇒ **我这一侧能保证的是**：**两个目标都建过；预设关 ⇒ 今天的画面一个位元都不变。**
 
+## §AR186　**原作的 hair vertex program 读到了：`TEXCOORD1` 就是 UV2** —— 而工具是一般的
+
+### ① 那支工具：`Tools/dump_shader_stage.lua`
+
+```
+Tools\lua\lua.exe Tools\dump_shader_stage.lua --shader "Shader Forge/main_hair" --stage vertex \
+    [--keywords DIRECTIONAL] [--list] [--bundle <unity3d>] [--out <dir>]
+```
+**印出该阶段的输入／输出签章，与每一个 `o<n>` 暂存器被写了什麼**；`--list` 列出那个 shader 底下
+全部子程式（阶段＋关键字＋sha），**不知道关键字时先跑它**。
+
+**而「阶段」是从 DXBC 自己读的，不是信 Unity 的 `m_ProgramType`、也不是信扫描顺序**：
+vertex 与 pixel 的子程式**交错在同一张扁平表里**（所以既有的产生器才会写死 `sub_program_at(raw, 8, 8)`
+这种字面索引），而裸的 DXBC 扫描序**不等于** Unity 的 blob 索引。
+⇒ 读 `SHEX`／`SHDR` chunk 的 version token 高半（0 像素／1 顶点／…）**是唯一不会错的那一个**。
+
+**而它自带一个正面对照**：`--list` 列出的 `[12] fragment DIRECTIONAL` 的 sha256 是
+`b756d52d…b4c8310c` ⇒ **与我们已经装着的 `ForgeHairProgram.inl` 第一行逐字相同**
+⇒ **这支工具在已知答案上先对了一次，再去答未知的那一半。**
+
+### ② 读数（两支头发 shader 完全相同）
+
+| | |
+|---|---|
+| 输入 | `TEXCOORD0 → v3`、**`TEXCOORD1 → v4`（mesh 的第二套 UV）** |
+| `o1.xy` | **`mov o1.xy, v3.xyxx`** ⇒ UV0 原样，**`_ST` 缩放在像素程式里**（证实 A 线的读法） |
+| `o1.zw` | **`mov o1.zw, v4.xxxy`** ⇒ **UV2 原样，不翻 v、不乘 `_ST`** |
+
+⇒ **`Shader Forge/main_hair` 与 `Shader Forge/main_hair_front` 一字不差** ⇒ **前髮也纳入那支臂。**
+⇒ **而这个读数救了一次**：`KKUTSEyeWhite` 往同一个 slot 写的是字面 `(1,0)`，
+**所以「别族都填 UV2」本来推不出髮族也是** —— 现在是读到的，不是猜的。
+
+### ③ 而仍然预设关，但**剩下的疑点换了一个**
+
+**不再是「是不是 UV2」（已读），而是「要不要翻 v」**：我们写 `1-SecondaryUV.y`，而原作是直拷。
+**那是一个约定论证**（我们的匯入翻 V，而 `ForgeSkin`／`KKUTSEye`／`KoikanoSkin` 都这样补偿）
+⇒ **一致，但没量过** ⇒ **而这一项喂的是每一张卡的深髮阴影** ⇒ **等画面。**
+
+## §AR187　**那支臂的开关放错了层（我的错）** —— 而 B 线那个 0 px 不是读数
+
+### ① 事实
+
+**`OKRuntimeSharedMaterialVaryings` 在遊戲執行時根本不會被呼叫。**
+它產生的 varyings 由 **`Tools/GpuPoseAudit/.../PrepareRuntimeSharedMaterial.cpp:263`** 烘進共用材質資產
+（`/Game/IndependentResources/RuntimeMaterials/`），讀卡器再 instance 那些資產
+（`ok.Mat list` 看到的 `MID_M_ForgeHair_* parent=M_ForgeHair`）。
+**唯一的執行時呼叫是 `KKPreviewActor.cpp:6957` 的 `OKMakeNativeSkinMaterial`，那是皮膚陰影，不是頭髮。**
+⇒ **所以 `OK_HAIR_UV2` 要在「跑那支產生資產的工具」時才讀得到** ⇒ **重建遊戲、重開讀卡器，永遠不會生效。**
+
+### ② 所以 B 线那两趟要重读
+
+**off／on 跑的是同一份已烘好的材质** ⇒ **c08 的 8 px（领口 y980–998）与 c12 的 3 px 是两次启动之间的噪音**
+⇒ **那个 0 不证明 `v1.z` 惰性、也不证明 UV2 没用** ⇒ **它只说那支臂没有进到画面里。**
+**⇒ 而 B 线的线索②（`parent=M_ForgeHair` 是资产）就是答案本身** —— 它问对了。
+
+### ③ 而这是我自己立的规矩被我自己违反
+
+> **一个开关要放在它被读到的那一层。**
+
+**我把它写在一个只在烘资产时跑的函式里，却照着「执行时开关」去交代用法** ⇒ **B 线照我的话做，丢了一对读数。**
+⇒ **修法**：把那个事实写进碼（函式开头第一段就讲明它不在执行时跑），**并加一行 engage log**
+（印在**烘资产那一侧**的 log 里，因为那才是它真正 engage 的地方；而**只在开的时候印**，
+所以「没有那一行」本身就告诉对面它没接上）。
+⇒ **要不要重烘共用材质资产交协调者**：那个路径 C／E／F 共用，我不自己动。
+
+### ④ 而协调者要的那个数（决定在哪张卡上量）
+
+**c12 的头发就是 `cf_hair_idol_b_00`…`_04`，与 c08 同一套，全部有 UV2**
+（1871／1985／2759／2808／3890，逐顶点满）
+⇒ **c12 量得到，而原作侧 12.9 的基线就在 c12 上** ⇒ **不必补一趟原作探针。**
+
+### ⑤ 而协调者要的那个「分成两半」的叙述
+
+- **原作自己的头发 mesh（`cf_hair_*`）都有 UV2** ⇒ **我们丢掉了一个原作在用的逐顶点输入** ⇒ **真缺口**；
+- **第三方 mod 加的头发（`*_mesh`／`*_kami*`）没有 UV2** ⇒ **两侧都拿预设** ⇒ **不是缺口**，
+  **那一类若也有亮度差，成因另找。**
+

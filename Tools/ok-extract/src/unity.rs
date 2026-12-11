@@ -2305,6 +2305,35 @@ fn shader_bundle_declares_property_unity(bytes: &[u8], shader_name: &str, proper
 /// Unity Material.HasProperty queries the Shader declaration, not the
 /// material's saved float map. A mod material can omit a property when it is
 /// still at the shader default, so retain the declaration for runtime rules.
+/// **The `[Gamma]` attribute, read from the game's own shader asset.**
+///
+/// Unity serializes each shader property's attributes as `m_Flags` beside `m_Name`, and `[Gamma]`
+/// is bit 32 (`ShaderPropertyFlags::Gamma`). It decides whether the value a material saves is
+/// sRGB-authored: with it, Unity converts on the way into the shader, so a saved 0.6298 arrives as
+/// 0.3545; without it the shader sees 0.6298. Our own property tables carry a `Gamma` bool per
+/// entry and every `_shadowcolor` row says `false` (`ForgeEyeWhiteLodBindings.inl:19` and its
+/// family), so the attribute is the difference between those two numbers on the eye lines and brows
+/// -- and it is exactly the direction B line measures (ours brighter). Read rather than assumed:
+/// the shader source is not in either decomp as text, but the flags are in the bundle we already
+/// open for `_rimV`, so this costs no extra read (2026-12-12).
+pub(crate) fn shader_property_flags(object: &UnityObject, wanted: &str) -> Option<i64> {
+    let parsed = object.class.properties().get("m_ParsedForm")?.as_object()?;
+    let props = match parsed.get("m_PropInfo")?.as_object()?.get("m_Props")? {
+        unity_asset_core::UnityValue::Array(props) => props,
+        _ => return None,
+    };
+    props.iter().find_map(|prop| {
+        let entry = prop.as_object()?;
+        if entry.get("m_Name").and_then(|n| n.as_str())? != wanted { return None; }
+        entry.get("m_Flags").and_then(|f| f.as_i64())
+    })
+}
+
+/// Whether that property carries `[Gamma]`. `None` means the shader does not declare it at all.
+pub(crate) fn shader_property_is_gamma(object: &UnityObject, wanted: &str) -> Option<bool> {
+    shader_property_flags(object, wanted).map(|flags| flags & 32 != 0)
+}
+
 fn shader_declares_property(object: &UnityObject, wanted: &str) -> Option<bool> {
     let parsed = object.class.properties().get("m_ParsedForm")?.as_object()?;
     let prop_info = parsed.get("m_PropInfo")?.as_object()?;

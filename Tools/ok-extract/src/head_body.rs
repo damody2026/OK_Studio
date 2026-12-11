@@ -355,7 +355,7 @@ pub(crate) fn resolve_head_detail_texture(
         let ln = mesh.name.to_ascii_lowercase();
         if ln.contains("eyeline") || ln.contains("mayuge") {
             crate::profile::line(format!(
-                "ok-extract: HDET-ENTRY part={} shader={:?} has_tex={} has_spec={}",
+                "ok-extract: HDET-ENTRY part={} prefab_shader={:?} has_tex={} has_spec={}",
                 mesh.name,
                 mesh.mat.as_ref().map(|m| m.shader.clone()),
                 mesh.texture_png.is_some(),
