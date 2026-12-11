@@ -2565,6 +2565,67 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（六十五）**我们追的那支 program 不是实机在跑的那一支**（(甲)），而它撞上第四侧
+
+### 一、哪一支在跑（读出来的）
+
+| 事实 | 依据 |
+|---|---|
+| 身体的 shader 名字是 **`Shader Forge/main_skin`** ⇒ recipe = **ForgeSkin** | 我手上四张 KK1 卡的 CLI log 各 3 笔；`KKRuntimeSharedMaterial.cpp:236-237` 的名字→recipe |
+| **而那支「原生皮肤材质」只支援 `KoikanoSkin`** ⇒ ForgeSkin 直接 `return nullptr`（`"Unsupported native preview skin recipe"`） | `KKNativeSkin.cpp:28-29` |
+| **而它整支在非编辑器建置里被编掉**：`#else` ⇒ `return nullptr`，讯息 **`"Runtime uses cooked common skin parent"`** | `KKNativeSkin.cpp:27/106-107` |
+| 而读卡器跑的是 **game 目标**（非编辑器）⇒ `OKSharedParents()` **无条件 true** | `KKPreviewActor.cpp:814-822` |
+
+⇒ **结论：`ForgeSkinProgram.inl` 那支 DXBC 转录，在读卡器里从来没有跑过。**
+我（和协调者）从六十三往前所有「抄链」读到的那条路，是**编辑器那一侧**的；
+实机跑的是 **cooked common skin parent**（`M_ForgeSkin` 那一族，`KKRuntimeSharedMaterial.cpp:699`）。
+
+### 二、而那条链的公式本身是忠实移植（所以那些读数没有白做）
+
+`KKPreviewActor.cpp:2355-2370` 用 C++ 组出来的那支图，逐项对得上 DXBC 的尾巴：
+
+| 图 | DXBC |
+|---|---|
+| `lineMaskR = (1 − Line.r*Scale)*0.5 + 0.5` | **`r5.w`**（`:203`，红通道 ＋ `_DetailNormalMapScale`） |
+| `linePower = pow((1−LineWidth)*0.8+0.2, Line.g)` | **`:299-303`**（G 当指数） |
+| `lineWeight = lerp(1, min(lineMaskR, linePower), saturate(LineTexOn))` | **`:304`／`:306`**（`min` ＋ `_linetexon`） |
+| `return lineWeight*(finalDiffuse − lineOverlay) + lineOverlay` | **`:307`** `o0.xyz=mad(r0.www,r1.xyz,r0.xyz)` |
+
+⇒ 公式、极性、各量的意义**都成立**；我那些排除（`r5.w` 只会加强、`_LineColorG` 两侧同式、
+`_linewidthG` 与原作同值、`_linetexon` 是卡的欄位）**在这支图上一样成立**。
+（而 `lineDepth=1 ⇒ lineAlpha=0 ⇒ lineOverlay=0 ⇒ `return lineWeight*finalDiffuse`` —— **线仍在**，
+所以 `lineDepth` 也不是病灶；我本来以为抓到了，读了 `:2366-2370` 才看清。）
+
+### 三、而遮罩**两条路都有交付** ⇒ 「没绑上」这一支死了
+
+- PNG 路：`LineTex = LinearTextureFromPngBytes(View.line_mask, …)`（`:6734-6738`），
+  `SkinTexture(TEXT("_LineMask"),LineTex)`（`:6928`）；条件里的 `OK_SKIP_PART_MAPS` **预设空**；
+- cooked 路：**`Add(TEXT("_LineMask"), V.line_mask, V.line_mask_len, true)` 就在那张烘焙清单里**
+  （`KKRuntimeMaterial.cpp:333`）⇒ cooked 材质自己带着它。
+- 而**若** `LineTex` 是 null，图会取 `Constant4Vector` **黑**（`:2379-2382`）⇒ `Line.g=0` ⇒
+  `linePower=1`、`lineMaskR=1` ⇒ **`lineWeight=1` ⇒ 完全没有线** —— 这是那一支的**机制**，
+  但前提（没交付）已被上面两条排除。
+
+### 四、⇒ 这一问撞上第四侧，而下一步不在文字里
+
+实机那张材质是 **cooked parent（`.uasset`）** ⇒ **它的图有没有那个线项、`_LineMask` 参数有没有被绑，
+不是可 grep 的文字**（正是今天那个「类级门做不到」的同一个盲区）。
+⇒ **下一个量必须在跑著的读卡器里取**，而且有两个现成的抓法：
+1. **读卡器 log 里那一行**：`OK native preview skin name=… textures=N ready=0 error=…`
+   （`KKPreviewActor.cpp:6949`）—— 在 game 目标里它应该是
+   **`ready=0 error=Runtime uses cooked common skin parent`**；**那一行就证明实机走的是 cooked parent**；
+2. 身体那个部件实机材质的**参数**：`_LineMask` 绑了什么、`_LineTexOn`／`_LineWidth` 是多少
+   （`CookedTexture` 走的是 `CookedMaterial->GetTextureParameterValue`，所以那些参数在材质上）。
+⇒ **这两件都在 B 线那一侧（它有跑著的读卡器），我这边只有 CLI。**
+
+### 五、而我那支 G 通道仪器的适用范围要缩小（自我更正）
+
+它量的是**我们交付给材质的那张 PNG**（`line_mask`），那一侧是对的、读数也有效
+（`klara`：1,048,576 texel、99.74% 全 0 ＋ 2,730 个有结构）。
+**但「G 是那条线的指数」这句话属于那支 program／那支图**，而**实机那张 cooked 材质读哪个通道、
+读不读，未量** ⇒ 所以 **B 线在 c01 c04 c09 上跑出的 G 分布，不能单独判定实机有没有线**。
+⇒ **仪器没错，它答的问题比我原本以为的窄。**
+
 ## 2026-12-11（六十四）颜色那一刀：**上色确实被跳过了**（协调者两支里的第一支）
 
 ### 读出来的（不是照假设改）
