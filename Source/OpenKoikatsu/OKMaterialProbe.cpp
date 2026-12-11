@@ -172,6 +172,18 @@ FAutoConsoleCommandWithWorldArgsAndOutputDevice GMatCommand(TEXT("ok.Mat"),
 	}
 	if (Verb == TEXT("hide") || Verb == TEXT("unhide"))
 	{
+		// **Visibility is not a parameter, so it cannot be ignored -- that is the whole point of this arm.**
+		// The substitute was "set the layer's colour red and see what moves", and it fails silently when the
+		// material does not consume the parameter: `M_ForgeNose_Flat` ignores `_Color`, so
+		// `ok.Mat set noseline _Color 1 0 0 1` changed 0 px on a card that visibly has a smudge there, and
+		// that 0 px reads exactly like "it draws nothing" (2026-12-12). Hiding cannot lie that way.
+		//
+		// **But it is an EXCLUDING arm, not an identifying one.** Our head details are merged into grouped
+		// components (`ok.Mat hide noseline` hides a component called `Mouth_2`), so a reading says "nothing
+		// in this group draws that" or "something in it does" -- never "that layer draws it". And a 0 px
+		// result needs its framing: in a full-body view hiding that whole group changed 0 px, because the
+		// face is a few dozen pixels there. Put the camera on the head first.
+		//
 		// **"Hide a layer and see what disappears" -- the one arm the original side has had all along and we
 		// did not.** On the reference machine that arm settled three questions in one evening (whether the
 		// original draws its nose line, its eye line, its kage), while on this side the same question needed a
