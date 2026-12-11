@@ -26747,3 +26747,17 @@ release → released 0 slot(s)                          ← 因为我本来就�
 - 再排除「开关没到」：同一个 `--launch-env` 里的 `OK_HEAD_DETAIL_TAKEN_OFF=1` 在 log 里印了 `OK arm`（工具的 arms 行列出它），两个是同一个 `;` 分隔、同一段迴圈设的。
 - **原因（读码）**：那一行在 `ffi.rs:1146-1155` 的 **`ok_part_skin_palette`** 里；读卡器 `KKPreviewActor.cpp` 不呼叫它（`git grep` 的呼叫者是 `KKRuntimeMesh.cpp`／`KKRuntimeNativeSession.h`、匯入 commandlet、`OKCrowdQuality.cpp`），读卡器取部件法线是 `Session.PartAt(...)` 的 **`OkMeshView`**（`KKPreviewActor.cpp:6163`、`:8846`；Rust 侧 `ffi.rs:2050` `normals: if p.normals.is_empty() {…}`）。`say_once` 对每段不同文字至少印一次，全 log 0 行 ⇒ 那个函式在这一趟根本没被叫到。
 ⇒ 照协调者第三支：**交付侧读不到**，原因是仪器位置不在读卡器路径上；要量得把同一行搬到 `OkMeshView` 交付那里（Rust 侧，A 线）。另：那一行没印部件名，搬的时候要带上，否则多个部件的值分不开。
+## 264-188（2026-12-11，F 树，f-yvonne）：颜色版 late write＋原作脸／身体材质——**我们的 `_1st`／`_2nd_ShadeColor` 与 `_BaseColor` 都是忠实的**：CLI 写的是 0.700893／0.75／0.98（sRGB 值），实机 MID 上的 0.449／0.523／0.955 是它们转线性，而原作材质上就是 0.7008928／0.75／0.98 ⇒ 6b 的 `_BaseColor` 候选划掉；6a 换了位置：原作 KKUTS 还带一个 `_ShadowColor` (1, 0.896, 0.836)，我们的 M_KKUTS 没有这个参数
+
+**建置**：merge e/master（含 `8970b23b2`）⇒ HEAD `31094aea5`；CLI `ok-extract.exe` 重建。`Saved/Tests/LateColor1211/{c01,c12}`，结束码 0。原作那一侧用 264-176 的 `StudioGlobals1211`（同一批 194 个名字里本来就有这几个键，没再开原作）。
+**① CLI 的颜色 late write**（`profile.rs` `LATE_WRITE_COLOR_KEYS`，常开）：
+- c01 身体 `cf_m_body`：`me_xml_defaults` 写 `_1st` 0.85、`_2nd` 0.75、`_BaseColor` 1 → `me_color` 把 `_1st` 改成 **0.700893**；c01 脸 `cf_m_face_00`：`me_xml_defaults` 0.85／0.75／1，之後没有写入者。
+- c12 身体 **`cm_m_body`**：只有 `me_xml_defaults` 0.85／0.75／1；c12 脸：`me_color` 把 `_BaseColor` 改成 **0.98**、`_2nd` 改成 (0.8, 0.688, 0.672)、`_1st` 改成 (0.9, 0.822, 0.81, 0.804)。
+**② 与实机 MID（264-179／180）对照**：sRGB→线性：0.700893→0.449、0.75→0.5225、0.85→0.692、0.98→0.955、(0.9, 0.822, 0.81)→(0.787, 0.641, 0.621) ⇒ **实机那几个数就是 CLI 写的值转线性**，逐个对上（c01 身体那两组 0.449 与 0.692 就是「ME 改过的」与「没改的」两种 MID）。⇒ 协调者两支：换算发生在交付之後，**而它是色彩空间的换算（线性色彩空间下颜色属性本来就要转），不是缺陷**。
+**③ 原作材质**（`StudioGlobals1211`，`src=material`）：
+- c01 身体 `cf_m_body` KKUTS：`_1st` **0.7008928**、`_2nd` **0.75**、`_BaseColor` 1、`_Color` (0.981, 0.872, 0.808)、**`_ShadowColor` (1, 0.896, 0.836)**；c01 脸 `_1st` 0.85、`_2nd` 0.75、`_BaseColor` 1。
+- c12 脸 `cf_m_face_00` KKUTS：`_BaseColor` **0.98**、`_1st` (0.9, 0.822, 0.81, 0.804)、`_2nd` (0.8, 0.688, 0.672) ⇒ 与我们 CLI 逐值相同。
+⇒ **6b：原作脸的 `_BaseColor` 也是 0.98（线性 0.955）⇒ 我们是忠实的，那 +4／+6／+7 不在这里，划掉。**
+⇒ **6a 换位置**：两侧的 `_1st`／`_2nd` 相同，而 264-179 把我们的 `_1st`／`_2nd` 改成暖近白才让腹部对上 ⇒ 原作阴影区的暖色不是从 `_1st`／`_2nd` 来；原作材质上还有 **`_ShadowColor` (1, 0.896, 0.836)**，我们的 cooked `M_KKUTS` **没有这个参数**（264-176 补）⇒ 候选：原作的 KKUTS 用 `_ShadowColor` 染阴影区、我们没有这一项。原作 shader 怎么用它没读。
+**④ 另一笔有来源的差（c12 身体）**：原作 c12 的 `o_body_a` 材质是 **`cf_m_body`**（KKUTS，`_1st` (0.902, 0.824, 0.812, 0.804)、`_2nd` 0.749），**我们是 `cm_m_body`**，而 CLI 在 `cm_m_body` 上**没有任何 `me_color` 写入**（只有 xml 预设 0.85／0.75）⇒ 卡的 ME 颜色条目若记在 `cf_m_body` 名下，我们那张名字对不上、整组没套上。c12 的身体路径是 `chaM_001/…/p_cm_body_00`。没再查 ME 条目本身记的材质名。
+**撤回（协调者）**：「我们 `body.png` luma −7.7、原作 `cf_body_00_t` 0.0 ⇒ 我们 RGB 多一层结构」是**跨阶段**的比较（我们那张是合成後、原作那张是合成前），作废。改写：**我们自己的 `body.png` 在那几条线上有 −7.7 的 luma，画面上只剩 −1.6（中线）／−4.5（肋弧）⇒ 我们的着色把自己贴图里已有的结构压平了**；alpha −16.2 两侧相同那一半照旧（合成不动 alpha）。这是 (丙)7 剩下那一半。
