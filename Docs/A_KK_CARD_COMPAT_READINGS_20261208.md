@@ -2565,6 +2565,53 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-12（一百四十九）脸贴图的生产者：**两条路都在 Rust**，而画布写死在 create 那一支
+
+### 一、生产者（协调者问的三件，读碼答）
+
+**①谁产生**：`face_texture.rs:208-227` 只有两条路，**都是 Rust**：
+`face_create_source::compose`（log `face compose path=create_skinface`）与 `compose_face_texture_legacy`（`path=legacy`）。
+**而 create 那一支里面有一个 GPU 烘焙**：`face_create_source.rs:180`
+`crate::face_create_gpu::bake(&shader, &textures, &inputs, size, size, quality)`
+⇒ **它不是另一个「最终贴图的生产者」，而是 create 这条路的实作** ⇒ **而 CLI 上它回 None、落到 legacy**
+（本机两张卡都印 `path=legacy`）⇒ **所以 CLI 与读卡器走的可能是不同的那一支，这一点本身要印出来才知道。**
+
+**②画布从哪里来**：**`face_create_source.rs:170` 写死 `if character_hi_poly() {1024} else {512}`**，
+而那个 `size` 直接喂给 `bake(size, size, …)` ⇒ **脸的 base 画布是 1024**；
+**而 KSOX 的 overlay 在 `:184` 之後才套**（`composite_overlay`）⇒ **我那一刀长大的是「合成的输出」，不是 create 的画布**
+⇒ **两件事都对、但不是同一个尺寸**：B 线在读卡器 log 读到的 `canvas=2048` 是合成那一步，**而 create 仍然在 1024 烘**。
+
+**③那个 srgb 位**：与 GPU 无关 —— 它走的是 part 的 `runtime_textures`（已修，一百四十八）。
+
+### 二、所以那一行 log 加了（协调者要的那个，永久挡掉这一类来回）
+
+**`FACETEX part= size= bytes= _MainTex=[srgb… mip…]`**（`report_face_main_texture`，**不behind env var，两边都写**）
+⇒ 它印的是**part 交出去的那份 bytes**（尺寸直接读 PNG 的 IHDR）⇒
+**读卡器里把它与 `ok.Mat show cf_O_face _MainTex` 并排，就把问题切成两半**：
+- **FACETEX 2048 而 UE 1024 ⇒ 掉在 UE 那一侧**；
+- **FACETEX 1024 ⇒ 掉在我们这一侧**（合成的输出没有成为 part 的贴图）。
+**本机读数**：`luo_tianyi_2024`／`klara` 都是 `size=1024x1024 _MainTex=[srgb1 mip1]`、`path=legacy`
+⇒ **而两张都没有脸 overlay** ⇒ **本机复现不了那个案例，那一行要在读卡器上读。**
+
+### 三、而顺手发现一个快取的洞（还没改）
+
+`face_texture.rs:221` 的 `view_memo` 键是 `card.source_digest ＋ skin ＋ skin_sub ＋ overlays 的雜凑`
+⇒ **不含 KSOX 的倍数、也不含我们的夹限** ⇒ **同一个 process 里若那个政策变了，会拿到旧尺寸的结果。**
+（`png_transform_cache` 那一层我已经把两者放进键了，而这一层没有。）
+⇒ **读卡器一个 process 一个政策 ⇒ 目前无害**；**而它是「新读一份设定要问三个地方」的第三个** ⇒ 见下一条规矩。
+
+### 四、规矩（协调者①要的那条，而它现在有三个洞不是两个）
+
+> **每多读一份那台机器上的设定，要同时问三件**：
+> **①它要不要进 OK 卡的清单**（`gamefs::INSTALLATION_SETTINGS` —— 否则卡不可携）
+> **②它要不要进快取的键**（`png_transform_cache` —— 否则跨设定互相污染）
+> **③它要不要进 process 内的 memo 键**（`view_memo` 那一族 —— 否则同一次执行里改了政策会拿到旧答案）。
+
+### 五、而那条画布规则现在有两处独立复现（协调者要的注明）
+
+**B 线归纳（7 点，有效样本 3）＋ 我这边 3 例（含「不长大」那一支的负例）** ⇒ **共 6 例、两处独立、含负例**
+⇒ **`canvas = clamp(max(base, 最大 overlay), base, base × mult)` 从归纳升级为可以依赖的规则。**
+
 ## 2026-12-12（一百四十八）那一刀的位元没走到画面 —— **而两道门全绿，因为它们守的是「我们写对了」**
 
 ### 一、读数（协调者的②，一行就分辨出来）

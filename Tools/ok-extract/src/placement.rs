@@ -82,6 +82,9 @@ pub(crate) fn emit_part(
         // uniforms that scale it: that line is additive on the albedo, so a mask the original uses gently
         // (because its R adds back) bites at full strength here if `_notusetexspecular` never arrived.
         crate::material_editor::report_detail_mask("head", mesh);
+        // And the face's own main texture, always (not behind an env var): this is the line that tells a
+        // reader-side reading apart from a CLI one when "we changed it and the picture did not move".
+        crate::material_editor::report_face_main_texture(mesh);
     }
     if let Some(sp) = session_parts.last() {
         let n = mesh.name.to_ascii_lowercase();

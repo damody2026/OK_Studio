@@ -910,6 +910,32 @@ pub(crate) fn report_face_composite(png: &[u8]) {
 /// (`OK_FACE_UV_RECT`, the band `report_face_uv_rect` resolved to vertices), so the original's 92 has
 /// something to be compared against. `_notusetexspecular` is listed as `declared-default` when the material
 /// never carried it: our declared default is 0 (`KKUTSBindings.inl:311`), which removes the R term entirely.
+/// **The face's final main texture: who made it, how big it is, and what sRGB it carries.**
+///
+/// This exists because of a whole night of "Rust is right and the picture did not move". The face's texture
+/// has two producers (`face_create_source::compose` -> `face_create_gpu::bake` at the hard-coded create
+/// canvas, else the legacy CPU path) and then the KSOX overlay composite may grow the canvas on top of that
+/// (`clothes_texture::overlay_canvas`); UE then creates its own texture from whatever reached the part. Three
+/// places, and a reading from any one of them answers something different. So this line reports the one that
+/// matters -- the bytes the part is handing over -- with its size read straight out of the PNG header and the
+/// sRGB entry the renderer will be given, printed on both sides (`ok_log!`) so the reader's log carries it too.
+pub(crate) fn report_face_main_texture(mesh: &crate::unity::ExtractedMesh) {
+    let Some(png) = mesh.texture_png.as_ref() else {
+        crate::ok_log!("ok-extract: FACETEX part={} NO MAIN TEXTURE", mesh.name);
+        return;
+    };
+    // IHDR, the same read `report_card_texture_sizes` uses: width and height without decoding the image.
+    let size = if png.len() >= 24 && png.starts_with(b"\x89PNG") {
+        let n = |o: usize| u32::from_be_bytes([png[o], png[o + 1], png[o + 2], png[o + 3]]);
+        format!("{}x{}", n(16), n(20))
+    } else { "?x?".to_owned() };
+    let rt = mesh.runtime_textures.get("_MainTex")
+        .map_or("<absent>".to_owned(), |s| format!("srgb{} mip{}", s[3], s[4]));
+    crate::ok_log!("ok-extract: FACETEX part={} size={size} bytes={} _MainTex=[{rt}] \
+                    (what the part hands over; UE creates its texture from this)",
+        mesh.name, png.len());
+}
+
 pub(crate) fn report_detail_mask(role: &str, mesh: &crate::unity::ExtractedMesh) {
     if std::env::var_os("OK_CARD_TEX_SIZES").is_none() && std::env::var_os("OK_FACE_DUMP").is_none() { return }
     let floats = mesh.mat.as_ref().map(|m| &m.floats);
