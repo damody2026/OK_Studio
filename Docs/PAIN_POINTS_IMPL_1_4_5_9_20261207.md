@@ -11576,3 +11576,58 @@ c01 / c12 → kage clearing _MainTex part=cf_O_eyeline_kage kage_mat=cf_m_eyelin
 ⇒ **碼没丢，而那一笔在我的提交与讯息下** ⇒ **不要把它当成我的改动而回退**（协调者的交代）。
 ⇒ **而规矩不变**：`-o` 仍然是对的做法（AGENTS.md 那一段已写明它这两个洞）。
 
+## §AR169　**414 那一刀落了**：原作在那一层没有贴图时什麼都不画，而我们不再退回 prefab 的贴图
+
+### ① 条件写成通则，而範围按类别划 —— **因为那个通则对别的类别不成立**
+
+**协调者要我「照通则写，不要 c12 特判」** ⇒ **照做了，而实作时发现那个通则不能直接写成「贴图不存在就不画」**：
+> **「目录 id 被取下」只表示*目录*里没有那一层的贴图 —— 它不表示原作在执行时没有贴图，**
+> **因为游戏自己会合成其中几层（`CustomTextureControl`）并把结果指派给材质。**
+
+**而那正是 kage 那件事的同一个事实**（我们读 `slots=[none]`、而活的原作有一张 512² RT）⇒ 逐类别的读数：
+
+| cat | 层 | 原作 | 我们 | 在範围里 |
+|---|---|---|---|---|
+| **414** | `cf_o_noseline` | **什麼都不画**（隐藏 0 px、`_Color` 设红 0 px） | 一道灰影 | **是** |
+| 412 | `cf_o_eyeline` | 与我们一样的深色实心 | 同样 | 否（**隐藏它会是回归**） |
+| 412 | `cf_o_eyeline_kage` | runtime RT、alpha 1.93/255 ⇒ 被裁掉 | 不透明白 | **自己一格（後落）** |
+| 406 | `cf_o_mayuge` | 实心（null × `_Color` 0.7） | 实质实心（8×8 全 178） | 否 |
+| 423 | `nipId` | 不画 | 不画（已对齐） | 否 |
+
+⇒ **所以 `original_draws_nothing_without_texture(cat) = (cat == 414)`**，**而那张表与每一列的证据都写在那个函式的注解里**
+⇒ **「加一个类别进来要有它自己的并排读数」也写在那里。**
+
+### ② 实作（协调者③的第 2 种，而取舍明写）
+
+**`head_body.rs` 在那个分支登记部件名**（`LAYERS_NOT_DRAWN`）⇒ **`extract.rs` 在 parts 存在之後套用**：
+```
+for name in take_layers_not_drawn() { … part.render_visible = false; }
+```
+⇒ **而它刻意是最後一个写入者**：**`card_plugins.rs:1027`／`:1039`／`:1048` 也写同一个栏位**
+⇒ **而写之前的值一起印出来**（协调者④的最低要求）⇒
+**`not drawn by the original part=cf_O_noseline was render_visible=true (…)`**
+⇒ **这样「插件把它开回来」这件事会在第一次发生时自己暴露，而不是靠事前推理。**
+
+**而取舍照规矩明写**：**我们的机制与原作不同**（原作是「贴图 null ⇒ 画面上没有东西」，**而它的 renderer
+仍然 enabled**）⇒ **我们选「结果一致、机制不同」**，**理由是它完全不动我们问基础库的问题**：
+**part 仍在 session 里 ⇒ 所有目录查询都已经问过 ⇒ `okLt`／`absent=` 一个都不变 ⇒ 既有 OK 卡照样开得了**
+（使用者的硬规矩）。
+
+### ③ 本机能验的四项（画面那三条等 B 线）
+
+- **门**：`head_body::undrawn_layer_tests::only_the_nose_line_is_left_undrawn_when_its_texture_is_missing`
+  —— 1 passed；**反面臂**把範围放宽成「全部类别」⇒ **FAILED**（`src\head_body.rs:1599`，
+  `412: both sides draw the same dark solid -- hiding ours would be a regression`）⇒ 还原 ⇒ ok，残留 0。
+- **实跑四张**：**c06 与 c12 都印出那一行、`was render_visible=true`**；**c03 与 c08 静默**
+  ⇒ **c08 正是协调者要的那个新对照臂**（**它的 noseline 贴图存在 ⇒ 两侧都该画 ⇒ 我们不能动它**）⇒ **没动。**
+- **而 c06 跟着变，正是 §AR165 推出来的那一条**（我们对两张做同一个决定 ⇒ 必然同向）⇒ **那条验收因此已经
+  在碼上成立，而不是等画面来证明。**
+- **全套 `cargo test --release --lib`**：见提交讯息的验证行。
+
+### ④ 明写没做的
+
+- **画面那三条**（c12 鼻下落到 240.3 那一带且 sd 下降／同高度脸颊不变／kage 一个位元不变）**要 B 线的图**；
+- **kage 那一格後落**（协调者定的顺序：**若 kage 先改，414 的那条守门就失效**）；
+- **而 `clear_layers_not_drawn()` 写好了但没有呼叫点** —— **`take_` 在消费时就清空，足够应付同一个 process
+  连转多张卡**；**留着那个函式是给「extract 中途失败、没走到消费」那条路**，**而那条路目前没有人接**（明写）。
+

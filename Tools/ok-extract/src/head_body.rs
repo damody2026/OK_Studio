@@ -197,6 +197,47 @@ pub(crate) fn eyeline_shadow_mesh(source:&crate::unity::ParsedBundle,stroke:&Ext
 /// (`ForgeEyeWhiteLodBindings.inl:19`), and `KKRuntimeSharedMaterial.cpp:415` washes it to white whenever
 /// shadows are off, because `FString::operator==` ignores case and the rule is written for `_ShadowColor`.
 /// So the acceptance for this change is "the ring is there", never "the ring is lilac".
+/// Head-detail layers **the original draws nothing for**, by part name, collected while the meshes are
+/// prepared and applied once the session's parts exist (`extract.rs`). A name is here because the card
+/// names a mod this machine does not have, so the original's catalogue id is `99999999` and
+/// `ChaControl.GetTexture` returns null for it -- while we were handing the part the prefab's own texture,
+/// which draws something the original does not (c12's nose: a soft grey smudge under it, luma 229.6 sd 12.1
+/// against the original's 240.3 sd 7.9; B 線 2026-12-12).
+static LAYERS_NOT_DRAWN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// **Which categories that rule actually holds for, and why it is not all of them.** "The id is taken off"
+/// means the *catalogue* has no texture for the slot -- it does **not** mean the original has no texture
+/// there at runtime, because the game composites some of these layers itself (`CustomTextureControl`) and
+/// assigns the result to the material. Measured side by side on the reference machine (B 線 2026-12-12),
+/// every one of them with the mod missing:
+///
+/// | cat | layer | the original | ours | in scope |
+/// |---|---|---|---|---|
+/// | 414 | `cf_o_noseline` | **nothing at all** (hide it: 0 px, `_Color` red: 0 px) | a grey smudge | **yes** |
+/// | 412 | `cf_o_eyeline` | the same dark solid we draw | same | no |
+/// | 412 | `cf_o_eyeline_kage` | a runtime RenderTexture, alpha 1.93/255 -> clipped | opaque white | **its own grid** |
+/// | 406 | `cf_o_mayuge` | solid (null x `_Color` 0.7) | effectively solid (8x8 all 178) | no |
+/// | 423 | `nipId` | nothing | nothing (already aligned) | no |
+///
+/// So 414 is the one category where "no catalogue texture" really means "nothing is drawn". The eye lines
+/// keep drawing because their texture comes from the runtime composite, not the catalogue -- which is the
+/// same fact that made `cf_m_eyeline_kage` read `slots=[none]` on this side while the live original has a
+/// 512x512 `_MainTex` on it. **Adding a category here needs its own side-by-side reading**; the kage is
+/// deliberately left out so the 414 change can be verified against "the kage does not move".
+pub(crate) fn original_draws_nothing_without_texture(cat: i32) -> bool { cat == 414 }
+
+pub(crate) fn note_layer_not_drawn(name: &str) {
+    let mut list = LAYERS_NOT_DRAWN.lock().unwrap_or_else(|e| e.into_inner());
+    if !list.iter().any(|n| n.eq_ignore_ascii_case(name)) { list.push(name.to_owned()); }
+}
+
+/// Takes the list (so a later card in the same process starts empty).
+pub fn take_layers_not_drawn() -> Vec<String> {
+    std::mem::take(&mut *LAYERS_NOT_DRAWN.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+pub fn clear_layers_not_drawn() { LAYERS_NOT_DRAWN.lock().unwrap_or_else(|e| e.into_inner()).clear(); }
+
 pub(crate) fn kage_is_a_part(kage:&ExtractedMesh)->bool { kage.mat.is_some() }
 
 /// **The body's render material carries no line pass**, because in the original it does not either.
@@ -342,6 +383,26 @@ pub(crate) fn resolve_head_detail_texture(
     head_texs: &[(String, Vec<u8>)],
     body_texs: &[(String, Vec<u8>)],
 ) {
+    // **Unconditional, for the eye lines only: did this function run at all, and on what.**
+    //
+    // 2026-12-12: the eye-line colour write landed and was measured working in the CLI
+    // (`prefab_was=Some([1,1,1,1])` -> the card's own colour), and in the reader the material stayed 1,1,1,1
+    // with **neither** the new report nor the older `_kage` one in the log -- while another line printed
+    // through the same channel in the same open. `profile::line` writes `eprintln!` *and* `ffi_log`, so the
+    // pipe is not the suspect: either this function did not run for those parts, or it returned before the
+    // write. One stamp at the entry tells those apart, and it has to be unconditional, because the whole
+    // point is that the switch-gated reports did not appear. Four lines per open, named parts only.
+    {
+        let ln = mesh.name.to_ascii_lowercase();
+        if ln.contains("eyeline") || ln.contains("mayuge") {
+            crate::profile::line(format!(
+                "ok-extract: HDET-ENTRY part={} shader={:?} has_tex={} has_spec={}",
+                mesh.name,
+                mesh.mat.as_ref().map(|m| m.shader.clone()),
+                mesh.texture_png.is_some(),
+                head_detail_source_spec(card, &ln).is_some()));
+        }
+    }
     // Native stderr can synchronously stall a redirected pipe/file. Runtime
     // selection timings are returned as structured data; per-asset text is
     // opt-in diagnostics and must not block ordinary editing.
@@ -668,6 +729,11 @@ pub(crate) fn resolve_head_detail_texture(
     // making it transparent here changed the part count on 8 of the 12 cards in a way no picture explains yet. So
     // this prints what the original takes off and leaves the drawing alone until B 線 shoots it.
     if crate::face_texture::texture_id_taken_off(vanilla, mod_catalog, card, guid_index, cat, id, property) {
+        // **And for the one category where the original really draws nothing, stop drawing it.** Recorded
+        // here and applied where the parts exist, because `render_visible` lives on `SessionPart` and this
+        // stage only has the mesh (`original_draws_nothing_without_texture` carries the per-category
+        // evidence).
+        if original_draws_nothing_without_texture(cat) { note_layer_not_drawn(&mesh.name); }
         // The shader name is part of the question, not decoration: what a null `_MainTex` draws is whatever that
         // shader **declares** as the property's default (Unity substitutes it). `--oklib shader-prop _MainTex chara`
         // reads them; over all 608 `chara` bundles `Shader Forge/toon_eyew_lod0` declares `deftex=white` in
@@ -1541,5 +1607,18 @@ mod face_detail_srgb_tests {
         assert!(include_str!("head_body.rs").contains(needle),
             "resolve_head_detail_texture has to keep marking the face's detail mask; without the call the \
              card renders with a linear mask again and nothing errors -- the face just comes out too dark");
+    }
+}
+
+#[cfg(test)]
+mod undrawn_layer_tests {
+    use super::original_draws_nothing_without_texture as undrawn;
+    #[test]
+    fn only_the_nose_line_is_left_undrawn_when_its_texture_is_missing() {
+        assert!(undrawn(414), "414: the original draws nothing there (hide it: 0 px, _Color red: 0 px)");
+        assert!(!undrawn(412), "412: both sides draw the same dark solid -- hiding ours would be a regression");
+        assert!(!undrawn(406), "406: the original draws a solid (null x _Color 0.7); ours is effectively solid too");
+        assert!(!undrawn(423), "423: already aligned -- neither side draws");
+        assert!(!undrawn(407) && !undrawn(413), "and no category gets in here without its own reading");
     }
 }
