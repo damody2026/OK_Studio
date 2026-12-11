@@ -9527,6 +9527,26 @@ mod eye_lid_gap_diag {
             Some(std::path::Path::new(card)), 0).expect("开卡失败");
         let face = s.parts.iter().find(|p| p.name == "cf_O_face")
             .expect("没有 cf_O_face —— 活性证明不成立，停");
+        // **B 线量的是哪一条边**（2026-12-11）：画面上的「上睫毛线」与「下睑线」
+        // 是 `cf_O_eyeline`／`cf_O_eyeline_low` 这些**独立部件**，
+        // 而不是 `cf_O_face` 上被 morph 动到的顶点 ⇒ **两把尺要量到同一条边才能比。**
+        // 这里印那两个部件的垂直范围（交付与来源两端），好让它与画面侧的 px 对上。
+        for name in ["cf_O_eyeline", "cf_O_eyeline_low"] {
+            if let Some(p) = s.parts.iter().find(|p| p.name == name) {
+                let span = |v: &[[f32; 3]]| {
+                    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+                    for q in v { if q[1] < lo { lo = q[1] } if q[1] > hi { hi = q[1] } }
+                    (lo, hi)
+                };
+                let (dlo, dhi) = span(&p.positions);
+                let (rlo, rhi) = span(&p.rest_positions);
+                eprintln!("EYELINE {name} verts={} delivered_lo_mm={:.4} delivered_hi_mm={:.4} \
+rest_lo_mm={:.4} rest_hi_mm={:.4}",
+                    p.positions.len(), dlo * 1000.0, dhi * 1000.0, rlo * 1000.0, rhi * 1000.0);
+            } else {
+                eprintln!("EYELINE {name} 不在这张卡的 parts 里 —— 这把尺对它不具分辨力");
+            }
+        }
         (face.positions.clone(), face.rest_positions.clone())
     }
 
