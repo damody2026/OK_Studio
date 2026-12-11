@@ -5868,3 +5868,59 @@ q[3] = to_unorm8(lerp_f(sub[3], base[3], shade));
 ⇒ 第一步仍是读码 ＋ 一个 CLI 读数（**把捏人参数设成中性再印一次同一组 bbox**
 ⇒ 若两端比例回到 1.0，那个缩放就来自捏人那一串）。
 
+## §AR32　三支全部作废：那一段**根本没执行** —— 而真正的主腿点名了那根骨
+
+**更正 §AR30 的归因，而读数全是读码 ＋ 既有 log**（没建置、没开读卡器、没领 slot）。
+
+### 协调者的三支全部作废，答案比三支都更早一步
+
+那段 CPU 刚性 socket 回圈的**进入条件是 `if (!BodySkel)`**
+（`KKPreviewActor.cpp:9583`），**不是守卫的那四个合取项**。
+而 `SharedSkel` 非空就立刻建出 `BodySkel`（`:8232–8239`），
+**而我已有读数 `can_skel=1` 48 次 ⇒ `SharedSkel` 非空 ⇒ `BodySkel` 非空**
+⇒ **那整段根本不执行** ⇒ 所以 `rigid-solve` 与 `unavailable` **两个都是 0**。
+⇒ **`bSlotAttached` 与那个 `Contains` 都不必量了。**
+
+### ⇒ 那个 part 去了哪里：骨架那条，**而它大声印了**
+
+`BodySkel` 非空时走的是 `:9603` 起那段：
+```cpp
+if (BodySkel->GetBoneIndex(Part.RigidFollowBone) != INDEX_NONE) { … }
+else UE_LOG(Warning, TEXT("OK rigid follow bone unavailable %s part=%s"));
+```
+**而 `BodySkel` 只有身体骨架** ⇒ 私有 rig 的饰品骨查不到 ⇒ 走 else。
+
+**既有 log 里就有，点名那根骨**：
+```
+OK rigid follow bone unavailable _yure_hair_02d part=accessory   ×3
+```
+（**3 次，与 `follow=_yure…` 的 3 次一致** ⇒ (i) 写进去的那根骨，正是被这里退回的那根。）
+
+### ⇒ 完整因果（三步，而第二步是我自己写下的边界）
+
+| 步 | 发生了什么 |
+|---|---|
+| 1 | **(i) 改对了** `rigid_follow_bone`（Rust 侧）✓ |
+| 2 | **消费它的 CPU 那段在 `!BodySkel` 之下，本树 `BodySkel` 非空 ⇒ 整段不跑** |
+| 3 | **骨架那段跑了，而 `BodySkel` 查不到私有 rig 的骨 ⇒ 大声退回 3 次 ⇒ 位置不动** |
+
+**而第 2／3 步正是我在 (i) 的注解里自己写下的那条边界**：
+「这一刀**只覆盖 CPU 那条路**（`skel_kind == 0`）；**骨架／GPU 那条仍然指不到私有 rig**
+（它走 `BodySkel->GetBoneIndex`，只有身体那一份）。」
+⇒ **我写对了边界，而我没把它连到验收腿上** —— 验收时我去查 CPU 那条的锚，
+**而这张卡走的是骨架那条。**
+
+### ⇒ 修法方向（交协调者排，而它不是小修）
+
+**让骨架那条也指得到私有 rig**：把饰品私有 rig 的骨**加进 `BodySkel`**，
+或**对这类骨改走每帧 `Session.BoneWorldMatrix`**（CPU 那条现在做的事）。
+⇒ 这是一个设计选择，不是「换一个查找」。
+
+### 两条腿（协调者 ③ 要的保护，而今天它自己也被更正了）
+
+- **`bounds_z` 没动**：**单独拿出来不可靠**（早上才踩过 `Bounds.Origin` 在静止时不从顶点重算）⇒ **只是旁证**；
+- **`rigid-solve` 与 `unavailable` 都是 0**：**我原本当成主腿，而今天它被更正了** ——
+  那两个 0 的成因是**整段不跑**，不是「没进回圈」；
+- **真正的主腿是那条点名骨头的警报**（`OK rigid follow bone unavailable _yure_hair_02d` ×3）
+  ⇒ 它直接说出**是谁、在哪一条路上、被退回了几次**。
+
