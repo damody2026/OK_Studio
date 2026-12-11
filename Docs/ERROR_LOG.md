@@ -26589,4 +26589,9 @@ release → released 0 slot(s)                          ← 因为我本来就�
 4. `KKRuntimeSharedMaterial.cpp:391`：`_ambientshadowG` = `Scene.Ambient`，`.A = StudioShadowGlobals ? _ShadowDepth : 1 - _ShadowDepth`；`EnableShadows=False` 且不是 KoikanoSkin 时 `.A = 1`。阴影开 ⇒ 不进那个 `=1` ⇒ 0.218。
 ⇒ 读码判：这一路只有两次「1 −」互相抵消，没有乘法；实机 0.218 就是档里那个数。**与 rgb 一致**：实机读到的 rgb (0.019, 0.027, 0.039) 正是 `:5966` 的常数。`_ShadowColor` 那一路（`:415-416`）：卡解析出的值，`EnableShadows=False` 时改白；实机 (0.354, 0.368, 0.518) 是哪一步写的没有追。
 **协调者三支**：都不是原样的那三支——Rust 算出来的也不是 0.26（是 0.782，交付前再取 1 −）；没有 late write，因为这个键不在仪器里。答案是：**值来自使用者这个安装的设定档，0.26 只是缺省**。
-**未量**：参考截图（`KKShotCoord12`）是不是用同一份 `system.xml` 拍的；原作 `GraphicData.shadowDepth` 在角色模式下怎么用（`Manager.Character` 直接用 depth，那一侧由 A 线答）。若参考也读这份档，两边都是 0.218，那个「阴影开了暗约 3 倍」就不在这个数上。
+**未量**：参考截图（`KKShotCoord12`）是不是用同一份 `system.xml` 拍的；原作 `GraphicData.shadowDepth` 在角色模式下怎么用（`Manager.Character` 直接用 depth，那一侧由 A 线答）。若参考也读这份档，两边都是 0.218，那个「阴影开了暗约 3 倍」就不在这个数上。**补（参考图是不是同一份 `system.xml`）**：**档是同一份、值不一定同**。
+- 档：`F:/Koikatsu/Koikatsu1/Koikatu/UserData/config/system.xml` mtime 2022-11-02、ctime 2026-12-02 21:56（复制进来的时间）；`KKShotCoord12` 拍於 2026-12-04（`cards.tsv` 00:28）⇒ 拍摄时档就是现在这份、`shadowDepth=0.2179487`（推定：mtime 在拍摄之前且之後没变；拍摄当下没有把值写进任何纪录）。
+- **但参考是 CharaStudio 拍的**（`KKShotCoord12/REFERENCE.md`：`KKCardShot.cs`、`AddObjectFemale.Add`），而 Studio 的 `_ambientshadowG` 由场景设定（`SystemButtonCtrl.cs:1143`，`a = 1 - ambientShadowG`），不是我们读卡器那条「maker 用 raw depth」的路（`KKPreviewActor.cpp:5959-5964` 的注解）。**`KKShotCoord12` 本身没有记 shader 全域值**（那一批只有 `shots/coord/parts.tsv`、log、图）⇒ 参考那一侧的 `_ambientshadowG` **未量**。
+- 旁证（不是同一批）：12-02／12-04 其他 Studio 探针的 `Card0.json.shader-globals.tsv`（`AliceBare1202c4`、`HsinHeadTpose1204` 等 12 份）全部是 `_ambientshadowG (0.5019608, 0.5019608, 0.5019608, 1)`；哪个游戏拍的这份资料夹没写，未核。**若参考那批也是这个值，rgb 与 alpha 都和我们（0.019, 0.027, 0.039, 0.218）不同。**
+⇒ 协调者两支的第二支方向：**不能说「两侧都是 0.218」**；凡是用 `KKShotCoord12` 判阴影深浅的读数（264-165 的预测、「阴影开了暗约 3 倍」）都要先知道参考那一侧的这个全域值。要量就是 `run_kk_card_shot.lua --uniforms _ambientshadowG`（它会印 `src=global`），那要开原作，不是这一趟。
+另：协调者要的规矩已写进 `Docs/MEASUREMENT_RULES.md`（每一支判别式附「凭什么分得开」，三个实例）。
