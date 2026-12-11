@@ -27669,3 +27669,21 @@ release → released 0 slot(s)                          ← 因为我本来就�
 | `_shadowcolor`（小写） | absent | absent | absent | absent |
 | **`_ShadowColor`（大写）** | **(1, 0.8963, 0.836)**（gamma；脸身同；c06 c12 同） | **absent**（父 `M_KKUTSItem_Flat` 没有这个参数） | 同 | absent |
 ⇒ **协调者三支**：①「两个拼法都有值」⇒ **没有**（我们两个都没有）⇒ 「同一个 MID 不写两个拼法」不受挑战。②「任何一项不同 ⇒ 候选 1」⇒ **数值都相同**；**唯一不同的是 `_ShadowColor` 在原作材质上有值、在我们的父材质上不存在**——它是否进原作 KKUTS 的计算没读码（原作 shader 宣告它不等于用它），所以只能报为「参数存在性不同」，不判候选 1 成立或死。③ShadeMap：原作 null，Unity 没绑的贴图取 shader 宣告的预设（UTS 宣告 white 的话就等价于我们的 T_white）——推论，没验。注：`ok.Mat show cf_O_face` 列出的部件名是 `Mouth_1`（脸）与 `Skel_1`（身），c12 脸身数值不同、对得上原作脸身。
+## 264-248（2026-12-11，F 树，f-yvonne）：①**kage 重验（含 `31ce10c76`）：c08 kage 过、c12 kage 没过**——c12 那一行是 `ME-SHADOW-MISS … cf_O_eyeline_kage … entries_for_key=1`（＞0）而值仍是淡紫 ⇒ 照预写：**这一刀在 c12 kage 上没生效**；②**经验臂：原作 `_ShadowColor` 设红，额头与中线一个像素都不变（四张图 0 px）⇒ 宣告而未用**——264-247 那个存在性差异是摆设，{额头、中线} 回到贴图／合成那一侧
+
+**建**：F `4bbccebfb`（合并 e/master 含 `31ce10c76`；合并后 ERROR_LOG 3,873,993 → 3,903,025 位元组，没缩）；`may-build` go；editor 0、game 0；lib 23:16:50 < dll 23:17:25／26 < exe 23:18:35 < 读卡器 23:20:39。claim 单独执行 23:20:39–23:24:37、release。
+**① kage**（c08、c12 同一个读卡器依序开，`OK_ME_COLOR_RAW=1`，两次开卡逐行相同，`Kage{1,2}_31ce`＋`reader.log`；开测前 `override=-1 in_force=1`）：**前置检查（那一刀自己的 log 行）**——第一张卡（c08）：`ME-SHADOW role=head part=cf_O_mayuge was=[0.6298,0.6403,0.747] me=[0.8348×3] now=[0.8348×3]` 与 **`part=cf_O_eyeline_kage` 同样一行** ⇒ 这个建置涵盖 kage。第二张卡（c12）：`ME-SHADOW-MISS role=head part=cf_O_eyeline_kage key=Some("cf_m_eyeline_kage") entries_for_key=1`、`cf_O_mayuge … entries_for_key=0`、`cf_O_face … =3`、`o_body_a … =2`。
+| 处 | 目标 | 读到（两次） | 判 |
+|---|---|---|---|
+| c08 眉 | 0.835 ⇒ 0.6649 | 0.664540 ×3 | 过（同 264-246） |
+| **c08 kage** | 0.835 ⇒ 0.6649 | **0.664540 ×3**（修前淡紫） | **过**（在脸罩下，参数而已） |
+| c12 眉（原作淡紫） | 淡紫 | 淡紫（`entries_for_key=0`） | 守住 |
+| **c12 kage** | (1,1,1) | **淡紫**（`ME-SHADOW-MISS … entries_for_key=1`） | **没生效**（>0 而值仍淡紫 ⇒ 照协调者预写那一支「报」） |
+⇒ c08 的眉与 kage 同成因、都被这一刀补上；c12 kage 是另一支：那把 key 有 1 条 ME 覆写，但没有落成 shadowcolor——是那一条不是 shadowcolor、还是比对没中，没读码，交 A 线。
+**② 经验臂**（原作，探针 `--mat-ab` 已有的功能：`renderer.materials[0]` 实例设值、读回、拍、还原并读回；c06＋c12，head 视图拍 `cf_O_face`、torso 视图拍 `o_body_a`；`ShColH_1211`、`ShColT_1211`；BepInEx 0 差异）：每一臂 `set=RGBA(1,0,0,1)`、`restored=` 原值。图差（三通道 >8，对同一跑的基线）：
+| 臂 | c06 脸／身 | c12 脸／身 |
+|---|---|---|
+| **活性：`_1st_ShadeColor`＝红** | **4,967／20,901 px 变红** | **9,233／33,014 px 变红** |
+| **`_ShadowColor`＝红** | **0／0**（max 2） | **0／0**（max 1） |
+| `_Color`＝红 | 0／0 | 0／0 |
+⇒ 设定器有效（同一支设定器设 `_1st_ShadeColor` 画面就红）⇒ **`_ShadowColor` 原作 KKUTS 宣告而未用（至少在这两个视图的光照下）** ⇒ 264-247 那个「原作有、我们没有」是摆设 ⇒ **候选 1（着色参数）死**，{额头、中线} 剩贴图／合成。**顺带一个读数**：原作 `_Color` 设红也 0 px——那个材质的 `_Color` 在这两个视图也不画（我们这一侧 `_Color` 同值，是否被用没查）。
