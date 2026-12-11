@@ -3332,6 +3332,14 @@ pub unsafe extern "C" fn ok_session_refresh_body_physics(s:*mut OkSession)->i32 
 }
 /// Her clothes' and accessories' DynamicBone chains as simulated now, as JSON (the reader's ok.Debug.DynamicChains).
 /// Query with a null `out` for the size, then copy; -1 on failure.
+/// 挂到别的饰品那一格：这一套收进来的条目数、其中真的拿到父饰品解算後挂点的数目，与条目本身。
+/// JSON。`out` 给 null 可以先问长度。完成定义的第三条腿（与画面独立的读数）。
+#[no_mangle]
+pub unsafe extern "C" fn ok_session_acc_parents_json(s:*mut OkSession,out:*mut u8,cap:i32)->i32 {
+    let Some(s)=sess_ref(s) else{return -1;};
+    let Ok(bytes)=serde_json::to_vec(&s.acc_parents_report()) else{return -1;};
+    copy_resource(&bytes,out,cap)
+}
 #[no_mangle]
 pub unsafe extern "C" fn ok_session_dynamic_chains_json(s:*mut OkSession,out:*mut u8,cap:i32)->i32 {
     let Some(s)=sess_ref(s) else{return -1;};

@@ -158,6 +158,13 @@ pub(crate) struct AccessoryRuntime {
     source_validation: PrivateSourceValidation,
     parent_key: String,
     local_placement: crate::pose::Mat4,
+    /// **挂到另一个饰品的骨（`okAp`）时，父饰品那个挂点的世界变换。**
+    ///
+    /// `None` ＝ 这个饰品挂在身体／头的骨上（既有那条路，**一个字都没动**）。
+    /// `Some` 只会由每帧那段循序前置设上去，而循序段跑在并行段**之後**
+    /// ⇒ 设上去的那个值是父饰品**解算後**的（它的动态骨已经动过 `bone`）。
+    #[serde(skip)]
+    ext_parent_world: Option<crate::pose::Mat4>,
     /// AssignedWeightsAndSetBounds replaces only exact matching SMR slots.
     /// The remaining slots skin against the surviving private prefab rig.
     copy_weights_body: bool,
@@ -410,7 +417,7 @@ impl AccessoryRuntime {
         source.deferred_dbones = Some(dbones);
         source.rest_positions = source.positions.clone();
         source.rest_normals = source.normals.clone();
-        Some(Self { source, source_validation: Default::default(), parent_key: parent_key.into(), local_placement, copy_weights_body: false,
+        Some(Self { source, source_validation: Default::default(), parent_key: parent_key.into(), local_placement, ext_parent_world: None, copy_weights_body: false,
             implants_active:false,implanted_bones:Default::default(),body_bridges:Vec::new(),
             clothes_component:String::new(),coordinated:false,removed_accessory_bones:Default::default(),
             state, collider_flags: None })
@@ -471,6 +478,7 @@ impl AccessoryRuntime {
         }
         let physics_trace=crate::native_profile::Scope::new(9);
         let attachment_chain=if self.copy_weights_body {None}
+            else if let Some(w)=&self.ext_parent_world {crate::placement::ext_accessory_chain(w,&self.local_placement)}
             else {crate::attachment_transform_chain(body,head,&self.parent_key,&self.local_placement)};
         // A state built from a placement alone (from_placed_source: hair under cf_J_FaceUp_ty, head-local hair) has no
         // attachment ancestry; once the live chain is known it could never be bound (length mismatch), every update
@@ -526,14 +534,18 @@ impl AccessoryRuntime {
         -> Option<Option<(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32;4]>)>>
     {
         if self.state.is_none() || self.copy_weights_body {return None;}
-        let parent = crate::bone_world(body, head, &self.parent_key)?;
+        // 挂在另一个饰品的骨上时，父是**那个饰品解算後的挂点**，不是身体／头的骨。
+        let parent = match &self.ext_parent_world { Some(w) => *w,
+            None => crate::bone_world(body, head, &self.parent_key)? };
         let placement = crate::pose::mat_mul_pub(&parent, &self.local_placement);
         self.collider_flags = Some(flags);
         if let Some(body)=body {
             if let Some(skel)=&mut self.source.smr_skel {crate::dbone::implant::sync(skel,body,&self.body_bridges);}
             if let Some(state)=&mut self.state {crate::dbone::implant::sync(&mut state.skel,body,&self.body_bridges);}
         }
-        let attachment_chain=crate::attachment_transform_chain(body,head,&self.parent_key,&self.local_placement);
+        let attachment_chain=match &self.ext_parent_world {
+            Some(w)=>crate::placement::ext_accessory_chain(w,&self.local_placement),
+            None=>crate::attachment_transform_chain(body,head,&self.parent_key,&self.local_placement)};
         let state=self.state.as_mut()?;
         if let Some(chain)=&attachment_chain {if state.attachment_len()!=chain.len()||!state.set_attachment_chain_for_step(chain,true){return None;}}
         else if !state.set_placement_for_step(&placement,true) {return None;}
@@ -2762,8 +2774,19 @@ impl OkSession {
                 _ => {
                     // 环 ⇒ 拒绝整套的扩展挂点（`solve_order` 回 None），不是挂死也不是崩。
                     let outfit = self.acc_parents.first().map(|e| e.outfit).unwrap_or(0);
-                    let computed = crate::acc_parent_ext::solve_order(outfit, &self.acc_parents)
+                    // `solve_order` 回的是**槽号**（卡片那一侧），而这一段下面用的是
+                    // **`parts` 的索引**（渲染器那一侧）—— **两个索引空间**，换算在这里做一次，
+                    // 换算後的结果才进快取（快取键已经含 `ext_fingerprint_rows`）。
+                    // 一个槽可以有好几个 renderer ⇒ 每一个都要进循序段，顺序照槽的拓扑序。
+                    let by_slot = crate::acc_parent_ext::solve_order(outfit, &self.acc_parents)
                         .unwrap_or_default();
+                    // **依赖安全是槽号那一侧的性质**，所以断言在这里 —— 换算成 part 索引之後
+                    // 再比，它会一条也找不到、永远 Ok（又一个空转的门，2026-12-11 差点留下）。
+                    debug_assert!(crate::acc_parent_ext::schedule_is_dependency_safe(
+                        &by_slot, &self.acc_parents).is_ok(), "排程不满足依赖：{:?}",
+                        crate::acc_parent_ext::schedule_is_dependency_safe(&by_slot, &self.acc_parents));
+                    let computed: Vec<usize> = by_slot.iter()
+                        .flat_map(|slot| self.parts_of_accessory_slot(*slot)).collect();
                     self.acc_cache.order = Some((fp, computed.clone()));
                     computed
                 }
@@ -2854,8 +2877,6 @@ impl OkSession {
         // (b)「`involved` 取传递闭包」也正确，但会把父饰品从并行段抽走 ——
         // 而父饰品可能正是耗时大的那几个（那条按耗时排序的注解讲的就是这个代价）。
         if !ext_order.is_empty() {
-            debug_assert!(crate::acc_parent_ext::schedule_is_dependency_safe(&ext_order, &self.acc_parents).is_ok(),
-                "排程不满足依赖：{:?}", crate::acc_parent_ext::schedule_is_dependency_safe(&ext_order, &self.acc_parents));
             // 这一帧要解算的那些（和下面同一个筛法）。
             let here: Vec<usize> = self.parts.iter().enumerate()
                 .filter(|(i,p)| p.runtime_accessory.is_some() && leader_of[*i].is_none() && !hidden(*i) && pass.wants(*i))
@@ -2864,7 +2885,27 @@ impl OkSession {
             debug_assert!(crate::acc_parent_ext::schedule_solves_each_once(&parallel_seen, &sequential, &here).is_ok(),
                 "{:?}", crate::acc_parent_ext::schedule_solves_each_once(&parallel_seen, &sequential, &here));
             for index in sequential {
+                // **父饰品解算後的挂点**交给子饰品。父在并行段已经解完（循序段跑在它之後），
+                // 或在循序段里更前面（拓扑序）⇒ 这里读到的是**解算後**的它。
+                //
+                // 读不出来（父这一帧没解算、骨名不在它的私有骨架里）⇒ **留 `None`**，
+                // 那这个饰品就走既有那条路（挂在自己 `parentKey` 那个身体／头的骨上，
+                // 也就是存卡时写进去的**合法降级值**）—— **失败要回「没有」，不要回一个看起来像成功的值。**
+                let ext = self.acc_parents.iter()
+                    // **槽号 → part 索引**（两个索引空间，见 `parts_of_accessory_slot`）。
+                    .find(|e| self.parts_of_accessory_slot(e.slot).contains(&index))
+                    .and_then(|e| {
+                        // 父槽的第一个 renderer 带那个骨架（一个槽可以有好几个）。
+                        let target = self.parts.get(*self.parts_of_accessory_slot(e.target_slot).first()?)?;
+                        let t = target.runtime_accessory.as_ref()?;
+                        let rig = t.solved_rig()?;
+                        let t_parent = match &t.ext_parent_world { Some(w) => *w,
+                            None => crate::bone_world(body, head, &t.parent_key)? };
+                        crate::acc_parent_ext::attach_point_on_accessory(
+                            &t_parent, &t.local_placement, rig, &e.bone)
+                    });
                 let Some(part) = self.parts.get_mut(index) else { continue };
+                if let Some(r) = part.runtime_accessory.as_mut() { r.ext_parent_world = ext; }
                 update((index, part));
             }
         }
@@ -5573,7 +5614,7 @@ mod tests {
     fn private_skin_source_revision_lifecycle() {
         let source=ExtractedMesh {rest_positions:vec![[1.,2.,3.]],rest_normals:vec![[0.,0.,1.]],
             tangents:vec![[1.,0.,0.,-1.]],weights:vec![[1.5,-0.5,0.,0.]],bone_idx:vec![[0,1,65535,65535]],..Default::default()};
-        let mut runtime=AccessoryRuntime {source,source_validation:Default::default(),
+        let mut runtime=AccessoryRuntime {ext_parent_world:None,source,source_validation:Default::default(),
             parent_key:String::new(),local_placement:crate::pose::ident(),copy_weights_body:false,
             implants_active:false,implanted_bones:Default::default(),body_bridges:Vec::new(),
             clothes_component:String::new(),coordinated:false,removed_accessory_bones:Default::default(),state:None,collider_flags:None};
@@ -5965,7 +6006,7 @@ mod tests {
                 2=>tf.scale[0]=2.,_=>tf.name="changed".into()};
             assert_ne!(original,authored_rig_bytes(&changed,&[]).unwrap());
         }
-        let runtime=AccessoryRuntime{source:ExtractedMesh{smr_skel:Some(rig),..Default::default()},source_validation:Default::default(),
+        let runtime=AccessoryRuntime{ext_parent_world:None,source:ExtractedMesh{smr_skel:Some(rig),..Default::default()},source_validation:Default::default(),
             parent_key:"socket".into(),local_placement:crate::pose::ident(),
             copy_weights_body:false,implants_active:false,implanted_bones:[1,2].into(),
             body_bridges:vec![(2,"body-root".into())],clothes_component:String::new(),coordinated:false,
@@ -8993,5 +9034,73 @@ mod jump_probe_tests {
         }
         for (i,p) in s.parts.iter().enumerate() { eprintln!("worst part[{i}] {} rt={} {:.3}",p.name,p.runtime_accessory.is_some(),worst[i]); }
         unsafe{crate::ffi::session_free(out);}
+    }
+}
+
+impl OkSession {
+    /// **饰品槽号 → `parts` 的索引。**
+    ///
+    /// `okAp` 里的槽号是**卡片**那一侧的（`Coordinate.accessory.parts[i]`），
+    /// 而 `self.parts` 是**渲染器**那一侧的 —— **两个不同的索引空间**，
+    /// 一个槽还可以有好几个 renderer。2026-12-11 第一版把两者当成同一个，
+    /// 读数出口当场回 `why: "slot-not-an-accessory"` ⇒ 那正是它存在的理由。
+    pub(crate) fn parts_of_accessory_slot(&self, slot: usize) -> Vec<usize> {
+        self.parts.iter().enumerate()
+            .filter(|(_, p)| p.runtime_accessory.is_some())
+            .filter(|(_, p)| p.source_property.as_deref()
+                .and_then(crate::accessory_slot_from_property) == Some(slot))
+            .map(|(i, _)| i).collect()
+    }
+}
+
+impl AccessoryRuntime {
+    /// 这个饰品**解算後**的私有骨架（动态骨已经动过它的骨）。
+    ///
+    /// `state` 是这一帧步进过的那个；没有 `state`（还没建起来、或这一帧没解算）就回 `None`
+    /// —— 回 `source.smr_skel` 那个**未解算**的会让子饰品挂在旧位置上，
+    /// 而那正是「回一个看起来像成功的值」。
+    pub(crate) fn solved_rig(&self) -> Option<&Skeleton> {
+        self.state.as_ref().map(|s| &s.skel)
+    }
+}
+
+impl OkSession {
+    /// **挂到别的饰品那一格的读数出口**（完成定义的第三条腿）。
+    ///
+    /// 理由：**「画面上看得到」若是唯一证据，那一格就只有一个证据** ——
+    /// 画面可以因为任何别的原因看起来对（位置巧合、被挡住、我们画了另一个东西）
+    /// ⇒ 要有一个**与画面独立**的读数指着同一件事。
+    ///
+    /// `rows` 是这一套收进来的条目数；`solved` 是其中**真的拿到父饰品解算後挂点**的那几个
+    /// （拿不到就留 `None`、走既有那条路 ⇒ 两个数不一样时，画面上那几个没有挂上去）。
+    pub fn acc_parents_report(&self) -> serde_json::Value {
+        let solved = self.parts.iter().filter(|p| p.runtime_accessory.as_ref()
+            .is_some_and(|r| r.ext_parent_world.is_some())).count();
+        // **而「没挂上」要说得出是哪一种** —— 一个只回 `solved: 0` 的读数，
+        // 和「画面看起来不对」一样说不出下一步该查什么。
+        let why = |e: &crate::acc_parent_ext::AccBoneParent| -> String {
+            let kids = self.parts_of_accessory_slot(e.slot);
+            let Some(&kid) = kids.first() else { return "slot-has-no-renderer".into() };
+            let Some(child) = self.parts.get(kid) else { return "slot-missing".into() };
+            let targets = self.parts_of_accessory_slot(e.target_slot);
+            let Some(&ti) = targets.first() else { return "target-has-no-renderer".into() };
+            let Some(target) = self.parts.get(ti) else { return "target-missing".into() };
+            let Some(t) = target.runtime_accessory.as_ref() else { return "target-not-an-accessory".into() };
+            let Some(rig) = t.solved_rig() else { return "target-not-solved".into() };
+            if crate::acc_parent_ext::bone_in_private_rig(rig, &e.bone).is_none() {
+                let names: Vec<&str> = rig.tfs.values().map(|t| t.name.as_str()).take(12).collect();
+                return format!("bone-not-in-target-rig (has: {})", names.join(","));
+            }
+            if child.runtime_accessory.as_ref().is_some_and(|r| r.ext_parent_world.is_some()) {
+                "ok".into()
+            } else { "not-handed-off-this-frame".into() }
+        };
+        serde_json::json!({
+            "rows": self.acc_parents.len(),
+            "solved": solved,
+            "entries": self.acc_parents.iter().map(|e| serde_json::json!({
+                "slot": e.slot, "target_slot": e.target_slot, "bone": e.bone, "why": why(e),
+            })).collect::<Vec<_>>(),
+        })
     }
 }

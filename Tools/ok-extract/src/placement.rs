@@ -484,8 +484,16 @@ pub(crate) fn accessory_attachment_chain(
     local: &crate::pose::Mat4,
 ) -> Option<Vec<crate::pose::Tf>> {
     let world = crate::acc_parent_ext::attach_point_on_accessory(parent_world, x_local, rig, bone)?;
-    // 一段代表那个世界变换的链，加上这个饰品自己的本地摆放 —— 和既有那条链同一个形状
-    // （呼叫端拿到的是 `Vec<Tf>`，fold 起来等於 world * local）。
+    ext_accessory_chain(&world, local)
+}
+
+/// **已经算好的挂点世界变换 ＋ 这个饰品自己的本地摆放 → 那条链。**
+///
+/// 和既有那条链（`attachment_transform_chain`）同一个形状：一串 `Tf`，fold 起来等於 `world * local`。
+/// 而那支**一个字都没动** —— 没有 `okAp` 的卡走的还是它（`acc_parent_ext` 那道快路径门钉着）。
+pub(crate) fn ext_accessory_chain(world:&crate::pose::Mat4, local:&crate::pose::Mat4)
+    -> Option<Vec<crate::pose::Tf>>
+{
     let mut at = crate::pose::Tf { name: "__ok_acc_attach".into(), parent: None, sibling_index: None,
         pos: [0.; 3], rot: [0., 0., 0., 1.], scale: [1.; 3] };
     crate::pose::replace_local_trs(&mut at, &world);

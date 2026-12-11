@@ -441,3 +441,35 @@ mod in_place_whitelist_tests {
             "拒绝的讯息没说清楚为什么");
     }
 }
+
+#[cfg(test)]
+mod index_space_tests {
+    /// **两个索引空间：卡片的「饰品槽号」与 session 的 `parts` 索引。**
+    ///
+    /// 2026-12-11 这件事咬了两次，而两次都是**实机的读数出口**抓到的，不是测试：
+    /// 第一次 `why: "slot-not-an-accessory"`（拿槽号去索引 `parts`）；
+    /// 第二次是同一个错在上一层（`solve_order` 回槽号，而分区吃 part 索引）。
+    ///
+    /// ⇒ 这道门钉的是**换算真的在路上**：两处都必须经过 `parts_of_accessory_slot`。
+    /// 看的是 `session.rs`（**别的档** ⇒ 不必切掉门自己）。
+    #[test]
+    fn the_slot_number_is_converted_before_it_indexes_parts() {
+        let s = include_str!("../session.rs");
+        assert!(s.len() > 100_000, "来源档读不到：{}", s.len());
+
+        // 换算那支存在，而且说得出两个空间不同。
+        assert!(s.contains("pub(crate) fn parts_of_accessory_slot(&self, slot: usize) -> Vec<usize>"),
+            "换算那支不见了 —— 槽号又会被直接拿去索引 `parts`");
+        // ① 每帧那段：拿槽号找 part，不是直接比。
+        assert!(s.contains(".find(|e| self.parts_of_accessory_slot(e.slot).contains(&index))"),
+            "每帧那段又把槽号当 part 索引了");
+        // ② 拓扑序换算成 part 索引之後才进分区。
+        assert!(s.contains(".flat_map(|slot| self.parts_of_accessory_slot(*slot)).collect()"),
+            "拓扑序没换算就进分区了 —— 那一段会一条也对不上，而且是**静默**的");
+        // ③ 依赖安全那条断言留在**槽号**那一侧（换算後再比会永远 Ok ⇒ 空转）。
+        let dep = s.find("schedule_is_dependency_safe(").expect("那条断言不见了");
+        let by_slot = s.find("let by_slot = crate::acc_parent_ext::solve_order").expect("`by_slot` 不见了");
+        assert!(dep > by_slot && dep - by_slot < 1200,
+            "依赖安全那条断言离开了槽号那一段 —— 拿 part 索引比它会永远 Ok（{by_slot} vs {dep}）");
+    }
+}
