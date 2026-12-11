@@ -26737,4 +26737,4 @@ release → released 0 slot(s)                          ← 因为我本来就�
 **查过的**：`Saved/Tests/CliProbe1211/c12/head_cf_O_mayuge.obj`（298 顶点）、`head_cf_O_eyeline_kage.obj`／`head_cf_O_eyeline.obj`（364）、`MeKage1211/c04/head_cf_O_mayuge.obj`：`vn` 行数 0；`git grep OK_*NORMAL*` 只有身体法线贴图那几支（`OK_NORMAL_RAW`、`OK_ME_BODY_NORMAL_*` 等），没有部件顶点法线的输出。读卡器 `ok.Mat` 只读材质参数。
 **排除一个看起来像的**：我们眉毛的材质叫 `M_ForgeEyeWhiteLod_Fg_Flat`，MID 上有 `__OK_FaceFlatten`／`__OK_FaceFlatDir`——但 `__OK_FaceFlatten` = **0**（`ShadeBrowC12` 两个 MID 都是），所以那个「压平」没在作用，不是「整条一个值」的来源（读数，不是推论）。
 **类的写法（协调者裁定）**：眉毛受光／阴影分界、眉毛下缘蓝紫笔画、淡紫环＝**一个共同成因类别（阴影项套用到哪里、套多少），三笔各自的量**；不声称一个修法解三个。
-**又一笔「我们是忠实的」**：c04 kage `_Color` 两侧逐位元相同（264-184）——今天第四笔（rgb 常数、阴影开时的 alpha、`_shadowcolor` 换算後、这一笔）。
+**又一笔「我们是忠实的」**：c04 kage `_Color` 两侧逐位元相同（264-184）——今天第四笔（rgb 常数、阴影开时的 alpha、`_shadowcolor` 换算後、这一笔）。**补（264-185 的强度与顺序，协调者裁定）**：隐藏 `cf_O_eyeline` 後的变化范围 x 728–871、y 0–26 贴上缘 ⇒ eyeline 的影响伸到 torso 取景之上，与「kage 盖到眉毛下缘」**同向、未证**（那张图看不到眉毛）。探针不为它改：法线那一笔（264-186，交 A 线印）会顺手答掉——原作眉毛法线有变化、我们均匀 ⇒ 蓝紫是眉毛自己的阴影；两侧都均匀 ⇒ 只能来自别的部件。规矩：一个已排在前面的量测可能顺手答掉後面那一问 ⇒ 先跑它，再决定要不要为後面那一问改工具。
