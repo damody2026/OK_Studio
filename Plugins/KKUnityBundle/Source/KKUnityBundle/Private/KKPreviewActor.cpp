@@ -8635,6 +8635,14 @@ bool AKKPreviewActor::RefreshEditorGeometry()
  }
  // Private clothing streams detect the native source revision and upload only
  // changed buffers. Their materials and renderer components remain installed.
+ // **Two different paths, and only one of them can silently not happen**: the body (`skel_kind==1`) is
+ // rebuilt right here, while a private-rig garment waits for its stream to notice the new source. So say
+ // out loud how many of each this call handled -- a geometry change that moves the belly but not the
+ // clothes looks identical to one that moves both until these two numbers are side by side.
+ {int32 Rebuilt=0,Private=0;
+  for(const auto& Part:Parts){OkMeshView V{};if(!Session.PartAt(Part.SessionIndex,V))continue;
+   if(V.skel_kind==1)++Rebuilt;else ++Private;}
+  UE_LOG(LogTemp,Display,TEXT("OK preg-upload RefreshEditorGeometry rebuilt_kind1=%d left_to_stream=%d"),Rebuilt,Private);}
  RefreshSkinnedDisplay();return true;
 }
 
@@ -8777,7 +8785,10 @@ bool AKKPreviewActor::UpdatePrivateGpuDisplay(FKKLoadedPart& Part,bool AllowPrep
   }
   State.MarkQueryDirty();
   TRACE_CPUPROFILER_EVENT_SCOPE(KK_PrivateGpuReceipts);
-  if(Pending){if(Session.PrivateSkinSourceRevision(Part.SessionIndex)!=State.Source.Revision)return Restore(TEXT("Native source changed"),false);return true;} // Reserve queued publication.
+  if(Pending){const uint64 Now=Session.PrivateSkinSourceRevision(Part.SessionIndex);
+   if(Now!=State.Source.Revision){UE_LOG(LogTemp,Display,TEXT("OK preg-upload native source changed part=%d staged=%llu current=%llu"),Part.SessionIndex,State.Source.Revision,Now);
+    return Restore(TEXT("Native source changed"),false);}
+   return true;} // Reserve queued publication.
   if(!State.HasGeneration)State.HasGeneration=true;
   else if(State.InstallQueued&&!State.Installed){State.Installed=true;Part.PrivateGpuTransientRejects=0;UE_LOG(LogTemp,Display,TEXT("OK private GPU installed actor=%s part=%d source_vertices=%d sections=%d bounds_groups=%d"),*GetName(),Part.SessionIndex,State.Source.Vertices.Num(),State.Draw.Num(),State.Bounds.Groups.Num());}
   if(State.PreparedPoseFrame==GFrameCounter){Pose=MoveTemp(State.PreparedPose);State.PreparedPoseFrame=MAX_uint64;bPreparedBox=State.bPreparedBox;PreparedBox=State.PreparedBox;}
@@ -8859,6 +8870,8 @@ void AKKPreviewActor::EnsurePrivateGpuQueryGeometry(UProceduralMeshComponent* Co
   if(Section!=INDEX_NONE&&(!State.QuerySections.IsValidIndex(Section)||!State.QuerySections[Section]))continue;
   if(State.QuerySourceDirty&&State.Installed&&!State.QueryNativeReady&&!Session.QueryPrivateSkinGeometry(Part.SessionIndex))continue;
   OkMeshView View{};if(!Session.PartAt(Part.SessionIndex,View)||!View.positions||!View.normals||View.n_verts!=Part.BaseVertices.Num())continue;
+  // **Did this frame actually rewrite the vertices.** `QuerySourceDirty` alone only says it was asked to.
+  if(State.QuerySourceDirty)UE_LOG(LogTemp,Display,TEXT("OK preg-upload rewriting verts part=%d n=%d"),Part.SessionIndex,View.n_verts);
   if(State.QuerySourceDirty){for(int32 I=0;I<View.n_verts;++I){Part.BaseVertices[I]=OkToUe(View.positions[I*3],View.positions[I*3+1],View.positions[I*3+2]);Part.BaseNormals[I]=OkToUeDir(View.normals[I*3],View.normals[I*3+1],View.normals[I*3+2]);}State.QuerySourceDirty=false;}
   for(int32 S=0;S<State.Draw.Num();++S){if(!State.QuerySections[S]||(Section!=INDEX_NONE&&Section!=S))continue;auto* CPU=Part.Comp->GetProcMeshSection(S);if(!CPU||CPU->ProcVertexBuffer.Num()!=State.Draw[S].Num())continue;
    for(int32 D=0;D<CPU->ProcVertexBuffer.Num();++D){const auto& Draw=Part.PrivateGpuDisplay->Draw[S][D];const int32 I=Draw.Binding.X;FQuat Q=FQuat::Identity;

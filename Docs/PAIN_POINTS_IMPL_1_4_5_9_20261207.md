@@ -10502,3 +10502,36 @@ c12（KK，128 MB 原作卡）转出来 **147,850,135 bytes = 原作卡加 zipmo
 **②不设它就完全不改变行为**：那一段在 `if let Ok(request) = std::env::var("OK_PREG_APPLY")` 里面，
 **不设 ⇒ 分支不进、`Ok(session)` 原样返回**（而读卡器从来不设它，它走编辑器那条把卡自己的设定推进来）。
 
+## §AR136　`inflationSize` **不是只当开关** —— 而那把我自己上一封的「顺带读数」推翻
+
+### ① 协调者②那个是非题的答案：**没有缺陷，而我上一封说错了**
+
+| 问 | 答 |
+|---|---|
+| `inflationMultiplier` 是从卡上读的吗 | **是**（c12 实测 `inflationMultiplier: 0.0074191093`，与 `inflationFatFold: 1.3919`、`inflationMoveY: -0.0181` 等一起从卡上来） |
+| `inflationSize` 只当开关吗 | **不是** —— **`pregnancy.rs:80`：`mix(p, v, s.get("inflationSize")/40.)`** ⇒ **它线性缩放整个形变**（40 ⇒ 全量，5 ⇒ 12.5%） |
+
+⇒ **所以「每张带 Pregnancy＋ 的卡都画成同一个大小」这个缺陷不存在** ——
+**而它之所以被怀疑，是因为我上一封只看了 `sculpt` 开头那一行 `if …get("inflationSize")==0.{return p;}`
+就下了「只当开关」的结论，没有把那个函式读到底**（它在 `:80` 的回传处才用那个值做混合）。
+⇒ **而协调者要求的那条验收仍然值得做**：**修好之後也验一个中间值（`=20`）** —— 不是因为有缺陷，
+**而是因为那条路（线性混合）从来没有被一个非极端值验过。**
+
+### ② 为 B 线落的四处诊断（它不碰碼，而 `ffi.rs`／`Plugins/` 是共用的）
+
+| 位置 | 印什麼 |
+|---|---|
+| `ffi.rs` `private_render_exclusions` | **那道门拒掉整份清单时**：`part`、`staged_revision`、`current_revision` |
+| `KKPreviewActor.cpp` `RefreshEditorGeometry` | **`rebuilt_kind1=` 与 `left_to_stream=`** —— 两条路各处理了几个 |
+| `KKPreviewActor.cpp` 收据那一支 | **「native source changed」**：`part`、`staged`、`current` |
+| `KKPreviewActor.cpp` `EnsurePrivateGpuQueryGeometry` | **「rewriting verts」**：`part`、`n` —— **这一帧有没有真的重写顶点** |
+
+⇒ **全部是 `OK preg-upload` 前缀**，一次 grep 就能把那一趟的四个问题分开。
+
+### ③ 而那个不对称（协调者①）写进来：**它在 B 线跑之前就是旁证**
+
+**身体 `max_disp=31.01mm` ⇒ 画面上肚子鼓了**（B 线 `c12_preg40.png`）；
+**衣服 `max_disp=37.39mm`（更远）⇒ 画面上完全没跟**
+⇒ **同一支 `apply`、同一颗球、两种结果** ⇒ **差别只在「身体是 `kind=1` 无私有 rig，衣服是 `kind=4` 有私有 rig」**
+⇒ **而那正是「private source revision」那一族门的适用范围** ⇒ **两者完全重合。**
+

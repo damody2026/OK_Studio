@@ -3227,8 +3227,10 @@ pub(crate) fn extract_session_from_info(
         if let Ok(size) = request.trim().parse::<f32>() {
             settings.values.insert("inflationSize".to_string(), size);
         }
-        crate::ok_log!("ok-extract: preg-apply requested size={} enabled={}",
-            settings.get("inflationSize"), settings.enabled);
+        // Every value the card carries, because `sculpt` takes its radius from `inflationMultiplier` and
+        // uses `inflationSize` only as an on/off gate -- so what the card asks for and what we draw can
+        // differ without any of these lines disagreeing.
+        crate::ok_log!("ok-extract: preg-apply enabled={} values={:?}", settings.enabled, settings.values);
         let changed = crate::pregnancy::apply(&mut session, &settings);
         crate::ok_log!("ok-extract: preg-apply changed={changed}");
         return Ok(session);

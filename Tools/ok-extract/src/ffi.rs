@@ -1219,7 +1219,15 @@ unsafe fn private_render_exclusions(s:&OkSession,indices:*const i32,revisions:*c
     let mut excluded=Vec::with_capacity(count as usize);
     for n in 0..count as usize{let i=*indices.add(n);let revision=*revisions.add(n);if i<0||revision==0{return None;}
         let runtime=s.parts.get(i as usize)?.runtime_accessory.as_ref()?;
-        if runtime.current_private_source_revision()!=Some(revision){return None;}excluded.push(i as usize);
+        // **Loud, because the whole list is refused here and the caller then falls back for every part.**
+        // A stale revision means the native private source moved under the renderer (`replace_source`, e.g.
+        // a Pregnancy+ apply): the garment keeps being drawn, so nothing on screen says this fired.
+        if runtime.current_private_source_revision()!=Some(revision){
+            crate::ok_log!("ok-extract: preg-upload exclusions refused part={i} staged_revision={revision} current_revision={:?}",
+                runtime.current_private_source_revision());
+            return None;
+        }
+        excluded.push(i as usize);
     }
     excluded.sort_unstable();if excluded.windows(2).any(|w|w[0]==w[1]){return None;}Some(excluded)
 }
