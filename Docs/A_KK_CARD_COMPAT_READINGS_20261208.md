@@ -2565,6 +2565,60 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（八十六）**`_ShadowColor` 那一支要更正**，而 `cm_m_body` 只有一个判断点
+
+### 一、更正：**KKUTS 根本没有宣告 `_ShadowColor`**
+
+| 读数 | 依据 |
+|---|---|
+| **KKUTS 宣告的是 `_1st_ShadeColor`（预设 0.75）与 `_2nd_ShadeColor`（预设 0.60）** | `KKUTSBindings.inl:11/14/185/189` |
+| **KKUTS 的宣告里没有 `_ShadowColor`**（整份 0 笔） | 同上 |
+| **而 `_ShadowColor` 是 ForgeSkin／main_skin 那一族的键**（宣告预设 0.628） | `ForgeSkinBindings.inl:81` |
+
+⇒ **所以「原作的 KKUTS 上有 `_ShadowColor`，而我们的 cooked `M_KKUTS` 缺了这个项」这个说法要更正**：
+**Unity 的材质会保留它换 shader 之前序列化的属性** ——
+`cf_m_body` 原本是 main_skin（那一族有 `_ShadowColor`），**卡的 ME 把它换成 KKUTS 之後，
+那个属性仍然留在材质上、但新 shader 不宣告它** ⇒ **KKUTS 读不到它** ⇒ **它是 inert 的残留。**
+⇒ **而我们的 cooked `M_KKUTS` 没有那个参数，正是「照 KKUTS 的宣告建的」应有的样子**
+⇒ **这不是缺口。**
+⇒ **而这是候选不是定论**：我读的是**我们转录的那支 KKUTS**；若原作那一侧装的是**另一个版本的
+ME shader 包**（它的 KKUTS 真的宣告了 `_ShadowColor`），结论就反过来
+⇒ **B 线那侧可判**：**在原作里改 `_ShadowColor` 重拍，画面动不动** ——
+**不动 ⇒ inert，我这支成立；动 ⇒ 它们那支 KKUTS 真的吃它。**
+
+**而协调者那条规矩仍然成立，而且更强**：
+> **一个「改 A 就让画面对了」的结果，在 A 本身已被证明忠实时，意味着缺的是别的东西**
+⇒ 所以 264-179 那一趟**不能当修法**（把忠实的 `_1st/_2nd` 改坏去凑画面）—— **这一点不受上面的更正影响。**
+
+### 二、`cm_m_body`：**只有一个判断点，而它就是卡的 sex**
+
+```rust
+// extract.rs:3206-3217
+// ChaControl.Load: sexFemale selects p_cf_body_00 or p_cm_body_00.
+if parsed_card.as_ref().is_some_and(|card| card.sex == 0) {
+    let (male_meshes,_) = parsed_body.meshes_for_maindata("p_cm_body_00");
+    ...
+    eprintln!("ok-extract: selected male body prefab p_cm_body_00");
+}
+```
+⇒ **我们选 `cm_` 的唯一原因是 `card.sex == 0`（男）** —— **没有别的路径会走到那个 prefab。**
+⇒ **而它自己就印一行** ⇒ **B 线在 c12 的 CLI log 里 grep `selected male body prefab`**：
+- **有那一行** ⇒ **我们把 c12 判成男卡**：若 c12 是女卡 ⇒ **一笔有来源的缺陷，而且远不止颜色**
+  （整个身体 prefab、骨架、材质都会是男性那一套）；
+- **没有那一行而材质仍叫 `cm_m_body`** ⇒ 那名字来自别处 ⇒ **换一个问题**。
+⇒ **而原作那一侧用的是同一条规则**（`ChaControl.Load` 依 sexFemale 选）⇒
+**若两侧的 sex 相同，两侧的 prefab 就该相同** ⇒ **「原作画 `cf_m_body`、我们画 `cm_m_body`」本身就说明
+两侧对那张卡的 sex 判定不一致**，而这与 ME 颜色条目记在哪个名字下**是两件事**（协调者说得对）。
+
+### 三、而 ME 颜色那条 raw 印行补上了（协调者要的三件之一）
+
+`OK_ME_COLOR_RAW=1` ⇒ `ME-COLOR-RAW ot=.. coord=.. slot=.. material=.. key=.. property=..`
+（`card.rs:1023-1033`，**印在那两个 `continue` 之後、写进 map 之前**，而**多印 `key=`**：
+`me_mat_key(mat)` 才是我们实际比对用的东西，而这一问正是关於比对）。
+**活性**：`lan` 上 **38 笔**（例：`material=cf_m_face_脸 key=cf_m_face_脸 property=overcolor2`）
+⇒ **B 线可以直接跑 c01／c12 看那些颜色条目记在 `cf_m_body` 还是 `cm_m_body` 下。**
+**而 `PART-NORMALS` 搬到 `OkMeshView` 那件已於 `3dec9f8c6` 落地**（含 part/role 与 `delivered=`／`count=`）。
+
 ## 2026-12-11（八十五）仪器搬家：**那道 ABI 不是读卡器跨的那一道**
 
 ### 一、我错在哪（而逻辑上它是对的，所以更该记）
