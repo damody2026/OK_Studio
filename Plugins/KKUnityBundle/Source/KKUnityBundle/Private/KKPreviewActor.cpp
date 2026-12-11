@@ -10549,8 +10549,30 @@ float AKKPreviewActor::EffectiveFaceRate(int32 Control) const
         const float SyncRate=bBrowSyncBlink?0.5f*(EyeOpenLR[0]+EyeOpenLR[1]):1.f;
         return FMath::Lerp(Session.FaceRuntimeSetting(4+Index),Maximum,SyncRate);
     }
-    return FMath::Lerp(Session.FaceRuntimeSetting(4+Index),Maximum,
+    const float Rate=FMath::Lerp(Session.FaceRuntimeSetting(4+Index),Maximum,
         Control==1?BlinkEyeRate:BlinkBrowRate);
+    // **哪一层交付给画面**（2026-12-11，协调者点的那三个数）：
+    // 原作那一侧 `FaceBlendShape.cs:55,65` 把 `correctOpenMax = (1−EyeLookUpCorrect) + gaze·OpenMax`
+    // 交给 `FBSBase`（`FBSBase.cs:147-148`）⇒ 实机量到 cl 33／op 67（那颗头 EyeLookUpCorrect=0.33）；
+    // 而我们这一侧**烘进网格的那一份**是 `apply_default_fbs` 的 clamp(0,0.92) ⇒ 8／92。
+    // ⇒ 所以要知道**每帧这一条**算出什麼、闸门开不开、以及那三个资产值读到多少。
+    // 只印、不改行为；值变化超过 1e-4 才印一行（否则每帧一行会淹掉 log）。
+    if(Control==1 && FPlatformMisc::GetEnvironmentVariable(TEXT("OK_EYERATE_TRACE"))==TEXT("1"))
+    {
+        static float LastLogged=-999.f;
+        if(FMath::Abs(Rate-LastLogged)>1.e-4f)
+        {
+            LastLogged=Rate;
+            UE_LOG(LogTemp,Display,
+                TEXT("okEye rate=%.6f default_max=%.6f gate11=%.3f up8=%.4f down9=%.4f side10=%.4f")
+                TEXT(" min4=%.4f fixed6=%.4f blink_rate=%.4f gaze_h=%.4f gaze_v=%.4f"),
+                Rate, Session.FaceDefaultRate(Control), Session.FaceRuntimeSetting(11),
+                Session.FaceRuntimeSetting(8), Session.FaceRuntimeSetting(9),
+                Session.FaceRuntimeSetting(10), Session.FaceRuntimeSetting(4),
+                Session.FaceRuntimeSetting(6), BlinkEyeRate, EyeGaze[0], EyeGaze[2]);
+        }
+    }
+    return Rate;
 }
 
 // The iris tiling's axes against the mesh's coordinates: U the same way (mirrored made her eyes look apart, each out to
