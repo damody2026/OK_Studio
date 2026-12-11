@@ -8770,3 +8770,47 @@ image_diff  changed_in=8203  changed_out=78   mean_in=50.3  mean_out=0.05
   （要件数得向 strict 要 report）⇒ **装它要先决定那个成本，而成本那一格已经量过一次的是 `strict-check`，不是 seal**；
 - **真实的「缺 zipmod」情境仍然没有重现**（反面臂用的是我改过 `okLb` 的卡）。
 
+## §AR94　**那个真实情境的反面臂过了 —— 而原因不是「补偿路径」，是那张卡自足**（照协调者的要求立刻报）
+
+协调者③：拿一张 `recorded=53` 的卡、在「没有那些 zipmod」下 remake ⇒ **闸门必须拒绝并点名 5 件**；
+**而若它意外地过了，立刻报。** **它过了。**
+
+### ① 读数
+
+```
+ok-extract X:/NoGame --oklib card <lib> worn2.png out.png
+OKPARTS ok  saving this card  …/worn2.png  recorded=53  now=53
+OKCARD …/worn2.png parts=53 digest=f489f15d… models=73 9.9s hits=5922 misses=0
+OKCARD size 100.0% of the original card plus its zipmods (0 bytes)
+档案写出: 1
+```
+
+### ⇒ ② 为什麼（而这一句比那个读数重要）
+
+**`X:/NoGame` 下仍然 53 件，因为那张卡是一张自足的 OK 卡**（`okLc` 63.8 MB）
+⇒ **`remake_ok_card` 先试 `refresh_edited_ok_card`，而它从卡自己的 pack ＋ 共用资源就答完了**
+⇒ **「从卡资料重建」那条路（`remake_from_card_data`）根本没有跑** ⇒ **没有东西可掉。**
+**⇒ 这不是「缺 zipmod 时有别的补偿路径」** —— **那正是「OK 卡自足」的定义**
+（而它也是 `hits=5922 misses=0`、`0 bytes` 新增 pack 的来源）。
+
+### ⇒ ③ 所以 2026-12-01 那一笔的结论不变，而它的适用范围要写清楚
+
+**那一笔的掉件发生在「卡答不出、落到从卡资料重建」时** ——
+**也就是 `ok_cards.lua remake` 真正的对象：那些 strict 开不起来的卡。**
+⇒ **一张自足的 OK 卡在缺 zipmod 的机器上重做不会掉件，而那是对的。**
+
+### ⇒ ④ 而这带出这道闸门今天最大的限制（明写）
+
+**会掉件的那些卡，正是 strict 开不起来的旧卡** ⇒ **而旧卡没有 `parts`**
+⇒ **闸门在它们身上会印 `OKPARTS n/a`** ⇒ **它对最需要它的那一批今天是惰性的**，
+**直到那些卡被新二进位重新封过一次。**
+⇒ **而那正是「前值不可得要说不适用」那条规矩在挡的事**：**它至少会说出来，而不是假装验过。**
+**⇒ 要让它对那一批生效，得先有一次「把件数补录进旧卡」的动作**（一次 reseal 扫过那些卡）
+⇒ **而那要先决定 seal 那一侧的成本（§AR93 ④ 留着的那一格）。**
+
+### ⑤ 测试数回来了
+
+**A 线修好了 `material_editor.rs`**（`31ce10c76` 改用 `SessionPart::from_mesh`）
+⇒ **`cargo test --release --lib ⇒ 769 passed / 0 failed / 602 ignored`**（本机实跑，148.96s）
+⇒ **「测试数不可得」那条替代验证行撤掉。**
+
