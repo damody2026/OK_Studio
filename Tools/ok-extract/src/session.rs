@@ -5141,6 +5141,13 @@ pub fn open(game: &Path, card: Option<&Path>, outfit: i32) -> Result<OkSession, 
             let rows = crate::acc_parent_ext::decode(raw)?;
             let want = outfit.max(0) as usize;
             sess.acc_parents = rows.into_iter().filter(|e| e.outfit == want).collect();
+        // **活性锚**：这一行印在一个**我知道一定发生**的条件上（开卡读到了 `okAp`）。
+        // 没有它，下面那条每帧 trace 的沉默有**两个**原因（那段没跑／trace 没接上），
+        // 而「没有警报」的两个原因正是 2026-12-11 咬了我一次的那件事。
+        if std::env::var("OK_OKAP_TRACE").is_ok() {
+            crate::ffi::ffi_log(0, &format!("okAp trace OPEN outfit={want} rows={} (活性锚：这一行一定会有)",
+                sess.acc_parents.len()));
+        }
         }
         // An OK character card (okCh) replaces the base character's renderers with its authored parts.
         crate::okchara::apply(&mut sess, &bytes)?;
