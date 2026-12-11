@@ -2565,6 +2565,74 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（六十八）**前提更正两笔，与 c09 那个分岔的机制**
+
+### 〇、一条跟着今天全部验收走的限界（协调者的，我照收）
+
+> **今天所有像素验收都在 editor build（`UnrealEditor -game`）上做的；打包後的读卡器是 game exe**
+> ⇒ **两者可能走不同分支** ⇒ 这正是 AGENTS.md 要求「打完包要走一轮」的那个理由，
+> 而**今天没有任何一笔读数来自打包版**。**这不是翻案，是一句必须跟着结论走的限界。**
+
+### 一、我那条理由错了（结论活）
+
+**我写的**：读卡器跑 game 目标 ⇒ `#else` ⇒ 那支原生皮肤被编掉。
+**而 B 线量到**：这棵 checkout 的读卡器是 **editor build**（log 载入 `UnrealEditor-KKUnityBundle.dll`）。
+⇒ **那个编译开关在这里没有生效**；我核了真正的原因，就在上面两行：
+
+```cpp
+#if WITH_EDITOR                                                        // :6876
+if ((View.shader_kind == 5 || View.shader_kind == 7) && !ShadowParams.CookedMaterial)  // :6878
+```
+⇒ **挂在 cooked shared parent 上的部件永远进不去** ⇒ 那一行**实测 0 次出现**
+（不是印了 `error=Runtime uses cooked…`）。
+⇒ **结论不变（那支 program 没跑），而理由是 cooked-parent 那个分支。**
+**而我那条理由本身就是一个我没核过的前提** ——「读卡器是 game 目标」我从没量过，
+**正是我前一节刚立的那条规矩**。
+
+### 二、而「身体是 ForgeSkin」只对我的卡成立
+
+- `OKRuntimeSharedMaterialParentName` 的 parent 名字由 **recipe** 决定（`M_KKUTS` ⇔ recipe KKUTS，`:699`）；
+  `AdditionalShader == "KKUTS"` ⇒ recipe KKUTS（`:274`）；
+- **B 线实机列出的是 `MID_M_KKUTS_N parent=M_KKUTS`** ⇒ 那些卡的身体是 **KKUTS**；
+- **而我手上四张卡的 log：`Shader Forge/main_skin` 各 3 笔，`KKUTS` 0 笔、`xukmi` 0 笔**
+  ⇒ **这一族是逐卡而定的**（看那张卡的 ME 有没有换 shader）；
+- **而程式里早有记载**：`accessories.rs:1115` 的注解写著
+  「**12 KK cards, ledger 264-10: every KKUTS body's values match the reference after it**」。
+⇒ **要看的图是 `M_KKUTS` 的；而重标的问句照协调者改成：
+「这个部件走的是 cooked parent 吗？若是，实机那张 parent 是哪一个？」**（这一问有读数可答。）
+
+### 三、c09 的 `_linetexon`：**自报 1、实机 0 —— 机制找到了，是「两笔讲的不是同一个时刻」**
+
+| 环节 | 读到／写到什么 |
+|---|---|
+| 我的自报 | `extract.rs:898` 印 `card.body_draw_add_line` ⇒ **写进去那一刻的值** |
+| **交付值** | **`session.rs:1279`：`mesh.mat.float("_linetexon").unwrap_or(1.0)`** ⇒ session 组装时**再读一次** |
+| **而中间有两个写入者** | **`apply_me_floats`（`accessories.rs:1079-`）没有 key 白名单** —— 卡的 ME 指名什么 key 就写什么，大小写不敏感地**替换**既有的；**`apply_me_shader_xml_defaults`（`:844`）**写 XML 的 keys，而**那 12 张卡的身体正好走这条（换到 KKUTS）** |
+
+⇒ **所以协调者那两支里是第一支**：**交付路上有人重写它**，而**我的自报不知道那件事发生过**。
+⇒ **而这是一个类，不是一笔**：任何「我在某一点印了一个值」的自报，都只答「我们算了什么」，
+**不答「材质最後拿到什么」**。
+**⇒ 我不预设 B 线读错**（它那一栏是 `ok.Mat` 从实机材质读的、c01 c04 都是 1、只有 c09 是 0，有组内对照）。
+
+### 四、仪器（这一刀落了）
+
+- **`profile::LATE_WRITE_KEYS` ＋ `late_write_line`／`late_write`**（`profile.rs`）：
+  四个 key（`_linetexon`、`_linewidthG`、`_DetailNormalMapScale`、`_LineMask_ST`）——
+  **「某个早期仪器已经把它印成我们的值」的那一族**。
+- 接在**两个写入者**上：`me_override`（ME floats）与 `me_xml_defaults`（shader 切换的 XML 预设），
+  **都带 `was=`** —— 「ME 写了 0」与「ME 把我们的 1 盖成 0」是两个不同的发现。
+- **自报那一行改标 `stage=as_written_here`** ⇒ 它不再看起来像交付值。
+- **先前那支只对 `_DetailNormalMapScale` 开的报告**（`accessories.rs:1105`）併进来 ——
+  **同一个盲区咬了第二个 key**，所以它该是一族、不是一笔。
+- 守门三支（`late_float_write_tests`）：四个 key 全覆盖、`was`／`now`／`stage` 都在、
+  **不相关的 key 必须不响**（`_Color`／`_MainTex_ST`／`_nipsize`／`_ShadowColor`）；
+  **反面测试**：把 `_linetexon` 从清单拿掉 ⇒ **`REVERSE_EXIT=101`，两支红并点名那个 key**。
+
+⇒ **B 线现在可以直接答 c09**：拿我这支 CLI 跑 c09，看有没有
+`late float write stage=me_override key=_linetexon was=Some(1.0) now=0.000000`（或 `me_xml_defaults`）。
+**有** ⇒ 分岔解释完，而「卡的 ME 关掉了线稿」本身可能就是对的（那时两边都没错）；
+**没有** ⇒ 分岔在 ABI 之後（UE 侧），而那时要查的是 `View.line_tex_on` 到 MID 之间。
+
 ## 2026-12-11（六十七）验收全过（B 线 264-170／`16fadbc2a`）⇒ **三笔关掉**，与盘点重述
 
 ### 一、拍到的（四条预测逐条命中）

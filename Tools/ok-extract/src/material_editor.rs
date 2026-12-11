@@ -648,6 +648,48 @@ pub(crate) fn report_line_mask_green(part: &str, png: &[u8]) {
          hist[0..255 by 10]={hist:?}"));
 }
 
+/// The late-write instrument (2026-12-11). What it has to hold is not the text but **the two halves**: the keys
+/// some earlier instrument self-reports are covered, and a key nobody self-reports stays silent -- a line for every
+/// ME float would bury the four that matter among a card's hundreds.
+#[cfg(test)]
+mod late_float_write_tests {
+    use crate::profile::{late_write_line, LATE_WRITE_KEYS};
+
+    #[test]
+    fn it_covers_every_key_an_earlier_instrument_already_printed() {
+        // `extract.rs` self-reports `_linetexon` and `_linewidthG`; `session::from_mesh` prints the detail scale
+        // as `stage=as_delivered`; `_LineMask_ST` is the line pass's UV, read out in the same readings. A key
+        // added to one of those reports without being added here goes back to having no author.
+        for key in ["_linetexon", "_linewidthG", "_DetailNormalMapScale", "_LineMask_ST"] {
+            assert!(LATE_WRITE_KEYS.iter().any(|k| k.eq_ignore_ascii_case(key)),
+                "{key} is self-reported early, so a later writer of it must be named");
+            assert!(late_write_line("me_override", "body", "o_body_a", key, Some(1.0), 0.0).is_some(),
+                "{key} must report a late write");
+        }
+    }
+
+    #[test]
+    fn it_says_the_stage_the_old_value_and_the_new_one() {
+        // The reading is useless without `was`: "ME wrote 0" and "ME wrote 0 over our 1" are different findings,
+        // and only the second one explains a self-report that disagrees with the live material.
+        let text = late_write_line("me_override", "body", "o_body_a", "_linetexon", Some(1.0), 0.0).unwrap();
+        assert!(text.contains("stage=me_override"), "{text}");
+        assert!(text.contains("key=_linetexon"), "{text}");
+        assert!(text.contains("was=Some(1.0)"), "{text}");
+        assert!(text.contains("now=0.000000"), "{text}");
+        // Case: Unity keys keep their authored case, and the card's properties are parsed lowercase.
+        assert!(late_write_line("me_xml_defaults", "", "o_body_a", "_LineTexOn", None, 1.0).is_some());
+    }
+
+    #[test]
+    fn an_unrelated_key_stays_silent() {
+        for key in ["_Color", "_MainTex_ST", "_nipsize", "_ShadowColor"] {
+            assert!(late_write_line("me_override", "body", "o_body_a", key, None, 1.0).is_none(),
+                "{key} is not self-reported early, so a line for it is only noise");
+        }
+    }
+}
+
 #[cfg(test)]
 mod line_mask_green_tests {
     /// The instrument on a known image: a mask whose left half is g=0 and right half g=255 must report

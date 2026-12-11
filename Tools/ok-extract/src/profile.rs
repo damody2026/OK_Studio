@@ -130,6 +130,35 @@ pub(crate) fn say_once(text: String) {
 /// claim an arm is on. Card values go through `say_once` with their own prefix.
 pub(crate) fn announce_arm(name: &str, value: &str) { say_once(arm_line(name, value)); }
 
+/// The keys whose value **some earlier instrument already printed as ours**: `extract.rs`'s
+/// `body line pass _linetexon=`, and `session::from_mesh`'s `stage=as_delivered` for the detail scale. A writer
+/// that replaces one of them later makes those readings disagree with what the material finally carries, and
+/// **without a line here the disagreement has no author**.
+///
+/// 2026-12-11, why this exists: our CLI self-reported `_linetexon=1` for c09 (it printed `card.body_draw_add_line`,
+/// the value *we computed at that point*) while the shoot read **0** off the live MID. The delivered value is read
+/// at `session.rs`'s `mesh.mat.float("_linetexon")`, so **anything that writes the key between those two points
+/// wins, and our self-report does not know it happened**. Both writers below can: `apply_me_floats` takes
+/// **any** key the card's ME names (no whitelist), and `apply_me_shader_xml_defaults` writes the XML's keys after
+/// a shader switch -- and the 12 KK reference cards' bodies do switch (to KKUTS).
+pub(crate) const LATE_WRITE_KEYS: [&str; 4] =
+    ["_linetexon", "_linewidthG", "_DetailNormalMapScale", "_LineMask_ST"];
+
+/// The line for a late write of one of `LATE_WRITE_KEYS`, or `None` for a key nobody self-reports early (pure, so
+/// the gate can check both halves: that the four keys are covered and that an unrelated key stays silent).
+pub(crate) fn late_write_line(stage: &str, role: &str, material: &str, key: &str, was: Option<f32>, now: f32)
+    -> Option<String> {
+    if !LATE_WRITE_KEYS.iter().any(|k| key.eq_ignore_ascii_case(k)) { return None; }
+    Some(format!("ok-extract: late float write stage={stage} key={key} role={role} material={material} \
+        was={was:?} now={now:.6}"))
+}
+
+/// Says it when the key is one of `LATE_WRITE_KEYS`. Once per distinct text: a card can name the same key on many
+/// materials, and the thing the shoot needs to see is *that it happened and with what value*, not the count.
+pub(crate) fn late_write(stage: &str, role: &str, material: &str, key: &str, was: Option<f32>, now: f32) {
+    if let Some(text) = late_write_line(stage, role, material, key, was, now) { say_once(text); }
+}
+
 /// OK_PROFILE: total wall time and call count per named hot spot, printed and reset by `dump_spots` (once per
 /// extraction), so nested helpers called from many places show their share without a sampling profiler.
 pub(crate) struct Spot(&'static str,Option<std::time::Instant>);

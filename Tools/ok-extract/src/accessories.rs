@@ -843,6 +843,11 @@ pub(crate) fn me_shader_xml_defaults(game_root: &Path, shader: &str) -> Option<M
 /// with the XML's. Returns how many were written.
 pub(crate) fn apply_me_shader_xml_defaults(defaults: &MeShaderDefaults, mat: &mut crate::unity::MeshMaterial) -> usize {
     for (key, value) in &defaults.0 {
+        // The other writer that can land after `extract.rs`'s own self-report: see `LATE_WRITE_KEYS`. The 12 KK
+        // reference cards' bodies take this path (the switch to KKUTS), so if the XML names a line-pass key, this
+        // is where our self-reported value stops being the delivered one.
+        let was = mat.floats.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| *v);
+        crate::profile::late_write("me_xml_defaults", "", &mat.name, key, was, *value);
         mat.floats.retain(|k, _| !k.eq_ignore_ascii_case(key));
         mat.floats.insert(key.clone(), *value);
     }
@@ -1102,10 +1107,12 @@ pub(crate) fn apply_me_floats(
             // four writers of `_DetailNormalMapScale` this is the only one that can write anything
             // other than the card's own `detailPower`. Without this line, "the card's ME overrode
             // it" and "we computed detailPower wrong" give the same reading.
-            if key.eq_ignore_ascii_case("_DetailNormalMapScale") {
-                crate::profile::line(format!("ok-extract: normal detail scale stage=me_override \
-                    role={role} material={name} was={:?} now={value:.6}", was));
-            }
+            //
+            // 2026-12-11: generalised to `LATE_WRITE_KEYS`, because the same blind spot bit a second key.
+            // This loop has **no whitelist** -- it writes whatever the card's ME names -- so it can replace
+            // `_linetexon` after `extract.rs` already self-reported the value we computed, and that is a
+            // candidate for c09 reading 1 in our log and 0 on the live material.
+            crate::profile::late_write("me_override", role, &name, &key, was, *value);
         }
     }
 }
