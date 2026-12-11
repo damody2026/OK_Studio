@@ -2028,13 +2028,7 @@ fn refresh_edited_ok_card(lib: &Path, card: &Path) -> Result<Option<(String, usi
     // the parts a strict open assembles must not DECREASE. Equality is not the test -- an edit may add -- and a
     // card written before `parts` was recorded has no number to compare, which is why this says nothing instead
     // of failing.
-    if let Some(before) = library_card_parts(&bytes) {
-        if parts < before {
-            return Err(format!("{}: saving this card would lose {} of its {before} parts (it assembles {parts} \
-now). Its own pack or the library no longer answers for what it used to show, and saving would make that loss \
-permanent.", card.display(), before - parts));
-        }
-    }
+    parts_not_lost("saving this card", card, &bytes, parts)?;
     let made = ok_card_with_answers(&bytes, &touched, &digest, parts)?;
     let pack = png_chunk(&made, PACK_CHUNK).map_or(0, <[u8]>::len);
     eprintln!("ok-extract: {}: edited OK card kept its own pack and answers (digest {digest})", card.display());
@@ -2068,13 +2062,7 @@ pub(crate) fn remake_from_card_data(lib: &Path, game: &Path, card: &Path) -> Res
     // that zipmod answered for (Docs/ERROR_LOG.md 2026-12-01 saw accessories go that way), and the card it
     // writes keeps the same okId -- so the loss lands on her, silently. A card whose `okLb` records no parts
     // (written before that number existed) has nothing to compare, and says nothing.
-    if let Some(before) = library_card_parts(&input) {
-        if parts < before {
-            return Err(format!("{}: making this card again here would lose {} of its {before} parts (it \
-assembles {parts} now) -- this machine does not have everything the card was made with. The card was left \
-alone.", card.display(), before - parts));
-        }
-    }
+    parts_not_lost("making this card again", card, &input, parts)?;
     Ok((digest, parts, keep_identity(&input, bytes)?, pack))
 }
 
@@ -2161,6 +2149,27 @@ pub fn card_models(bytes: &[u8]) -> Option<Vec<String>> {
 }
 
 /// The session digest an OK card recorded when it was made (its `okLb` payload).
+/// The preservation gate, said out loud in all three cases (2026-12-11, after the first version passed silently when
+/// the card carried no recorded count): `parts` must not fall below what the card's `okLb` recorded. A card written
+/// before that number existed has NO previous value, and this says so -- it must not read as "checked and fine",
+/// because the oldest cards are exactly the ones most likely to have lost something. `what` names the operation.
+pub(crate) fn parts_not_lost(what: &str, card: &Path, input: &[u8], parts: usize) -> Result<(), String> {
+    let line = match library_card_parts(input) {
+        None => format!("OKPARTS n/a\t{what}\t{}\tnow={parts}\tthis card records no part count (written before it was recorded), so this check does not apply", card.display()),
+        Some(before) if parts < before => {
+            let line = format!("OKPARTS lost\t{what}\t{}\trecorded={before}\tnow={parts}", card.display());
+            eprintln!("{line}");
+            crate::ffi::ffi_log(2, &line);
+            return Err(format!("{}: {what} here would lose {} of its {before} parts (it assembles {parts} now) -- this machine does not have everything the card was made with. The card was left alone.",
+                card.display(), before - parts));
+        }
+        Some(before) => format!("OKPARTS ok\t{what}\t{}\trecorded={before}\tnow={parts}", card.display()),
+    };
+    eprintln!("{line}");
+    crate::ffi::ffi_log(1, &line);
+    Ok(())
+}
+
 /// The parts an `okLb` recorded, when it has the number: a card written before `parts` was recorded has none,
 /// and that is "no such number", never zero (an operation with nothing to compare against stays silent).
 pub fn library_card_parts(bytes: &[u8]) -> Option<usize> {

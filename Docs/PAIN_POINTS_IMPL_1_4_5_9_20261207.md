@@ -8726,3 +8726,47 @@ image_diff  changed_in=8203  changed_out=78   mean_in=50.3  mean_out=0.05
   **真实的「缺 zipmod」情境没有重现**（这台机器有那些 mod）。
 - **`clothes-wear` 照 §AR91 不装这道闸门**（换装件数两向都会变）。
 
+## §AR93　三支都说出来了 —— **而那一趟顺手把 §AR92 说「未验」的那一处验掉了**
+
+协调者②那条我没做：**前值不可得时我是悄悄通过的。** 补了，而三支都跑了。
+
+### ① 形状：一个共用的 `parts_not_lost(what, card, input, parts)`，三支各说一句
+
+| 情形 | 印出来的 | 行为 |
+|---|---|---|
+| 减少 | `OKPARTS lost	<操作>	<卡>	recorded=60	now=53` | **红**，卡不动 |
+| 都有且没减少 | `OKPARTS ok	<操作>	<卡>	recorded=53	now=53` | 过 |
+| **前值不可得** | `OKPARTS n/a	<操作>	<卡>	now=53	this card records no part count …so this check does not apply` | **明说不适用**，不算通过 |
+
+**两边都写**（`eprintln!` 给 CLI、`crate::ffi::ffi_log` 给 UE）——
+**因为 UE 的 log 收的是註册的 callback，raw stderr 进不去**（AGENTS 那一条）。
+
+### ② 三臂的读数（`--oklib card`，游戏 `D:/KoikatuSunshinezz`）
+
+```
+① claims60.png（录 60、做得出 53）
+   OKPARTS lost  saving this card        …/claims60.png  recorded=60  now=53
+   OKPARTS lost  making this card again  …/claims60.png  recorded=60  now=53
+   档案写出: 0
+② worn2.png（录 53、做得出 53）
+   OKPARTS ok    saving this card        …/worn2.png     recorded=53  now=53   ⇒ 档案写出: 1
+③ worn.png（旧卡，recorded=?）
+   OKPARTS n/a   saving this card        …/worn.png      now=53  …does not apply  ⇒ 档案写出: 1
+```
+
+### ⇒ ③ 而第①支里有两行，那解掉了 §AR92 的「未验」
+
+**`saving this card` 那一行来自 `refresh_edited_ok_card`** ——
+**也就是 §AR92 明写「仍然没被跑到、算未验」的那一处。**
+原因是 `remake_ok_card`（`:1945`）**先试 refresh、失败才落到 `remake_from_card_data`**
+⇒ **两个装设点在同一趟里都响了** ⇒ **§AR92 那句「未验」在这一刀之後不再成立。**
+**而我上一趟没看到它，是因为那时 refresh 那一支的错误被当成後者的上下文吞掉了**
+（`:1950` 的 `format!("{e} (with its own pack and answers: {own})")`）
+⇒ **一个被包进别人讯息里的失败，看起来像没有发生过。**
+
+### 没做的那一半（明写）
+
+- **`reseal`（`--oklib seal`）那一侧仍然没装**：那条路用 `seal_card`，**手上没有件数**
+  （要件数得向 strict 要 report）⇒ **装它要先决定那个成本，而成本那一格已经量过一次的是 `strict-check`，不是 seal**；
+- **真实的「缺 zipmod」情境仍然没有重现**（反面臂用的是我改过 `okLb` 的卡）。
+
