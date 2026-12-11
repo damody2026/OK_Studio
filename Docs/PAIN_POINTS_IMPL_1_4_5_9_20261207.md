@@ -11724,3 +11724,33 @@ for name in take_layers_not_drawn() { … part.render_visible = false; }
 **⇒ 而我那两行「动它会看到什麼」的注解要补第三条**：**它之所以看不出来，是因为那一层的颜色恰好等於
 它後面的东西 —— 换一个颜色或换一个背景，这一层就会出现。**（**待办，这一笔只改文档。**）
 
+## §AR173　**A 线那个「函式没跑」的嫌疑否掉了** —— 而否掉它的是我上一趟读卡器自己的 log
+
+### ① 读数（手上现成的，没有新跑任何东西）
+
+**我为了验 `ok.Mat hide` 开过一趟读卡器**（`Saved/Logs/CardReader/20261212-055318-4db4d015.log`），
+**而那个建置是我在 A 线的 stamp 被扫进 `c6706227d` 之後建的 ⇒ 它含那支 stamp。** 查那个 log：
+
+- **`HDET-ENTRY` 出现 12 次**，四个部件（`cf_O_mayuge`／`cf_O_eyeline`／`cf_O_eyeline_low`／
+  `cf_O_eyeline_kage`），全部 `shader=Some("Shader Forge/toon_eyew_lod0") has_tex=false has_spec=true`
+  ⇒ **与 CLI 上那四行一字不差** ⇒
+  > **`resolve_head_detail_texture` 在读卡器上有跑，而且它的 log 到得了读卡器的 log。**
+- **⇒ 所以之前那一趟没有这四行，解释只剩一个：那个建置里没有这支 stamp**（当时它还没提交、也还没进任何
+  建置）⇒ **不是管道、不是呼叫路径，是「那支碼还不在那个 exe 里」。**
+- **⇒ 而这是「两条路只有一条会沉默」的一个新变体**：**这次两条路都没问题，沉默的是时间**
+  —— **一个诊断的第一次读数，要先确认它在不在那个建置里。**
+
+### ② 顺带两个免费读数
+
+- **kage 的 clear 在同一个 log 里响 3 次，而 `clone_size=1024`**（KKS 卡），**不是 KK 卡上的 512²**
+  ⇒ **那个尺寸是每张卡的** ⇒ **「512×512 相同不是同一性」那条又多一个佐证：它连在自己这一侧都不是常数。**
+- **`not drawn by the original` 在这张 KKS 卡上 0 次** ⇒ **414 那一刀在「mod 都装着」的卡上完全静默**
+  ⇒ **那是一条我本来没有的对照臂，而它是免费的。**
+
+### ③ 而我那个 clear 与那支 stamp 是同一条路（协调者②问的）
+
+**`eyeline_shadow_mesh` 在 `extract.rs:1959` 被呼叫，而 `resolve_head_detail_texture` 就在下一行 `:1960`**
+——**两者都在 `extract_session_from_info` 里** ⇒ **同一条路、相邻两行。**
+**⇒ 而另外还有一个呼叫点**：**`session.rs:4246`（包在 `appearance::timings::measure("detail.resolve")` 里）**
+⇒ **那是读卡器的即时外观更新路，CLI 上没有** ⇒ **要比较两侧行为时，这第二个呼叫点要算进去。**
+
