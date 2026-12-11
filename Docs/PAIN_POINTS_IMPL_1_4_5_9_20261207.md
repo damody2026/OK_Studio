@@ -11960,3 +11960,43 @@ normal detail scale stage=as_delivered role=head mesh=cf_O_face present=true val
 
 **它是一支臂，不是一个修法** ⇒ **下一次有人怀疑「我们的脸 parent 不对」时，这一问一行就能重答。**
 
+## §AR180　**髮族那一半：头发有法线、不退化** ⇒ 那个 NdotL 的法线输入排除，成因留给顶点色
+
+### ① 怎麼问的（一次 CLI dump，不需要 Unreal）
+
+**`OK_TBN_FULL=<dir> ok-extract <KKS> <out> <卡>`**（`skel_export.rs:200`）⇒ **每个部件每个顶点的
+`rest_positions`／`rest_normals`／`rest_tangents`，就是我们从 bundle 解出来、`bake_part_dirs` 重新绑定*之前*的值。**
+`Alice_keiyuu`，112 个档、56 个部件。
+
+### ② 读数
+
+**每一个部件的表头都写着 `verts=N normals=N`** ⇒ **头发没有一个缺法线通道的**
+（`cf_hair_07_00_a` 4536／4536、`A00_O_kamiFR00_0` 2814／2814、`35_mesh` 3528／3528…）。
+**而零向量 0 个**，方向也不退化（平均向量长 = 1 才表示全部同向）：
+
+| 部件 | 顶点 | 零向量 | 平均向量长 |
+|---|---:|---:|---:|
+| `o_body_a`（对照） | 8899 | 0 | 0.168 |
+| `cf_O_face`（对照） | 2695 | 0 | 0.492 |
+| `cf_hair_07_00_a` | 4536 | 0 | 0.164 |
+| `cf_hair_f_14_i_base` | 1983 | 0 | 0.491 |
+| `A00_O_kamiFR00_0` | 2814 | 0 | 0.037 |
+| `35_mesh` | 3528 | 0 | 0.014 |
+| `cf_hair_f_31_01_b` | 290 | 0 | 0.674 |
+
+⇒ **头发的法线散布与脸、身体同一个范围** ⇒ **三支判读里的第二支**：
+> **有法线而方向合理 ⇒ 那一半排除 ⇒ 那个 NdotL 权重的成因留给 `v1.z`（顶点色／AO 遮罩，A 线在读）。**
+
+### ③ 而这条结论的边界（明写）
+
+- **这是「我们从 bundle 解出来的」那一份**，**`bake_part_dirs` 重新绑定之後的值没有量**
+  ⇒ **若要把「交付给 shader 的法线」也盖住，要再量一次重绑之後的**（而 view 上还有 `reference_normals`
+  这一路，`KKSkeletalBuilder.cpp:696`／`:859` 优先用它）；
+- **而蒙皮会再用 skin 矩阵变换一次** —— 两侧都做，不是差异；
+- **一张卡**（`Alice_keiyuu`，KKS）⇒ **而髮族那一格的读数是在 c12（KK 卡）上取的** ⇒ **跨世代那一句仍然要补。**
+
+### ④ 一个顺手捡到的、不属於这一格的事实
+
+**`o_inner_a` 是 `verts=2887 normals=2887 tangents=0`** ⇒ **那个部件没有 authored tangent**
+⇒ **它不影响这一格（头发都有 tangent），但若哪一天有人追「某件内衣的高光方向不对」，这是起点。**
+
