@@ -9113,3 +9113,61 @@ impl OkSession {
         })
     }
 }
+
+#[cfg(test)]
+mod rigid_vs_runtime_diag {
+    /// **分母**：被当作「挂到饰品骨上」那一端的饰品，**刚性**与 **runtime** 各几笔。
+    ///
+    /// 协调者 2026-12-11 的裁决：先量这个再决定下一刀 ——
+    /// 若**刚性是多数**，那条一次性摆放才是主路，而每帧那条是特例（我这一刀接的是特例）。
+    ///
+    /// `OK_ACCMIX_GAME=<遊戲根>`、`OK_ACCMIX_CARDS=<卡片资料夹>`、`OK_ACCMIX_N=<张数>`。
+    /// 输出 `ACCMIX <卡> slot=<n> runtime=<0|1> bones=<n>`，最後一行 `ACCMIXSUM ...`。
+    #[test]
+    #[ignore]
+    fn diag_rigid_vs_runtime_accessories() {
+        let game = std::env::var("OK_ACCMIX_GAME").unwrap_or_default();
+        let dir = std::env::var("OK_ACCMIX_CARDS").unwrap_or_default();
+        let n: usize = std::env::var("OK_ACCMIX_N").ok().and_then(|v| v.parse().ok()).unwrap_or(12);
+        if game.is_empty() || dir.is_empty() { println!("ACCMIX no-input"); return }
+
+        let mut cards: Vec<std::path::PathBuf> = std::fs::read_dir(&dir).map(|rd| rd.flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("png"))
+            .filter(|p| !p.file_name().unwrap().to_string_lossy().starts_with('.'))
+            .collect()).unwrap_or_default();
+        cards.sort();
+        cards.truncate(n);
+        // **活性证明在输入那一侧**（规矩四之④）：读到 0 张就说出来，不要回一个 0 的分布。
+        println!("ACCMIX cards-read={}", cards.len());
+        assert!(!cards.is_empty(), "一张卡都没读到：{dir}");
+
+        let (mut rigid, mut runtime, mut opened, mut failed) = (0usize, 0usize, 0usize, 0usize);
+        let mut with_bones = 0usize;
+        for card in &cards {
+            let s = match crate::session::open(std::path::Path::new(&game), Some(card), 0) {
+                Ok(s) => s,
+                Err(e) => { failed += 1; println!("ACCMIX {} open-failed {}", card.display(), &e[..e.len().min(60)]); continue }
+            };
+            opened += 1;
+            let name = card.file_name().unwrap().to_string_lossy().to_string();
+            let mut seen: std::collections::BTreeMap<usize, (bool, usize)> = Default::default();
+            for p in &s.parts {
+                let Some(slot) = p.source_property.as_deref()
+                    .and_then(crate::accessory_slot_from_property) else { continue };
+                let is_runtime = p.runtime_accessory.is_some();
+                let bones = p.runtime_accessory.as_ref().map(|r| r.source.bone_names.len()).unwrap_or(0);
+                let e = seen.entry(slot).or_insert((false, 0));
+                e.0 |= is_runtime;
+                e.1 = e.1.max(bones);
+            }
+            for (slot, (is_runtime, bones)) in seen {
+                println!("ACCMIX {name} slot={slot} runtime={} bones={bones}", if is_runtime {1} else {0});
+                if is_runtime { runtime += 1; if bones > 0 { with_bones += 1; } } else { rigid += 1; }
+            }
+        }
+        let total = rigid + runtime;
+        println!("ACCMIXSUM cards={} opened={opened} failed={failed} slots={total} rigid={rigid} runtime={runtime} runtime_with_bones={with_bones}",
+            cards.len());
+    }
+}
