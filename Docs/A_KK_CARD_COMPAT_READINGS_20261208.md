@@ -2565,6 +2565,43 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（一百二十五）成因是一行：`ForgeEyeWhiteLod` 的 varyings 把法线那一槽交成 `0`
+
+### 一、那一行与那条链
+
+**`KKRuntimeSharedMaterial.cpp:760`**：`ForgeEyeWhiteLod` 的 varyings 是 `v2=float4(wp,1); v3=0;`
+**而它的程式把 `v3` 当法线**（`ForgeEyeWhiteLodProgram.inl`）：
+```
+:33-35  rsqrt(dot(v3.xyz,v3.xyz)) * v3.xyz        // normalize(v3)
+:36-39  dot(normalize(cb1[0]), 上式)              // cb1[0] = _WorldSpaceLightPos0
+:40-41  mad(那个 dot, _RampG_ST) → Texture1.Sample // 这一族唯一的着色项
+```
+⇒ **`v3 = 0` ⇒ `rsqrt(0)` 是 inf、`inf*0` 是 NaN ⇒ ramp 以 NaN 取样 ⇒ 每个顶点都落在阴影端**
+⇒ **「整条眉毛淡紫」（B 线逐像素 21／21，原作 3／20）、kage 环过大、而下方 ×4 正好与模型说的「下方最少」相反。**
+⇒ **而这同时否掉三个候选**：**不是光**（两侧已验相同）、**不是空间**、**不是法线被变换改掉**
+—— **法线根本没有交进那一族的程式。**
+⇒ **而 `_RampG` 那一问仍值得报**：它正好把「贴图没绑」与「法线没交」这两个候选分开
+（**绑的是真 ramp ⇒ 这一行就是成因**）。
+
+### 二、刀与门
+
+**源头改成 `v3=float4(wn,0)`。**
+**而门写成一般形式**：`OpenKoikatsu.Runtime.Varyings.NormalizedSlots` ——
+**对每个 recipe，凡是程式里出现 `dot(vN.xyz,vN.xyz)`（它自己承认把那一槽当方向）的槽位，
+varyings 不得交常数进去**；并且断言「至少检查到一个槽」，**免得变成空跑的绿**。
+**反面臂**：把 `v3=0` 放回 ⇒ **`Result={Fail}`，而讯息是 `hands v3 a direction, not a constant (got "0")`**
+⇒ **红成那个常数本身**（协调者升格的那条形式）。还原後两个目标各重建（`BACK_EDITOR=0`、`BACK_GAME=0`）。
+
+### 三、而有一个部署事实，范围不在我这一棵树
+
+**那个字串只有离线产生器在读**（`PrepareRuntimeSharedMaterial.cpp:263`），**而它一律拒绝重烘已存在的 root**（`:175`）
+⇒ **现有每一个 `M_ForgeEyeWhiteLod*` 都还带着 `v3=0`**，而它们分布在几十个 root
+（`R777`…`R1145`、`StreetDisplay*`、`StreetHG*`、`Studio*`，含 `_Fg`／`_Flat`／`_Fg_Flat`），**而且在版控内**
+⇒ **要生效必须重烘，而那是跨 C／E／F 的共享版控资产，会改变每张卡的眼白／kage／眉毛着色**
+⇒ **我没有自行重烘、也没有删任何资产；这一步交协调者。**
+**而落下後的预期先写死**：**眉毛从「整条」变成「下缘一条细带」（模型：上 0.0%／下 88.9%）、kage 下方那个 ×4 收回**；
+**若 11 张眉毛的颜色也变了，那是没预期到的副作用，要报。**
+
 ## 2026-12-11（一百二十四）逐窗口的预测对上了**原作**，而我们整片都在阴影端 ⇒ 范围那一格有了一个新的首选成因
 
 ### 一、新读数（`NDOTL-WIN`，两端都印；klara，来源端）

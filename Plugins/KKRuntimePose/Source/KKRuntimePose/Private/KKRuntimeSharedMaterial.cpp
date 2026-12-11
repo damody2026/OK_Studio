@@ -757,7 +757,18 @@ FString OKRuntimeSharedMaterialVaryings(EKKRuntimeMaterialRecipe R){
  if(R==EKKRuntimeMaterialRecipe::OilPainting){const int32 CB=AdditionalLayout(R)->Sizes.Num()-1;return Common+FString::Printf(TEXT("v1.xy=float2(UV.x,1-UV.y)*cb%d[0].xy+cb%d[0].zw;\n"),CB,CB);}
  if(R==EKKRuntimeMaterialRecipe::ForgeStudio)return Common+TEXT("v2=float4(wp,1);v3=float4(wn,0);v4=float4(normalize(t),0);v5=float4(normalize(b),0);\n");
  if(R==EKKRuntimeMaterialRecipe::ForgeEmission)return Common+TEXT("v2=float4(wp,1);v3=float4(wn,0);v4=float4(normalize(t),0);v5=float4(normalize(b),0);v6=float4(front,0,0,0);\n");
- if(R==EKKRuntimeMaterialRecipe::ForgeEyeWhiteLod)return Common+TEXT("v2=float4(wp,1);v3=0;\n");
+ // **`v3` is the world normal this family shades with, not a spare slot.** Its program normalizes `v3`
+ // (`ForgeEyeWhiteLodProgram.inl:33-35` `rsqrt(dot(v3,v3))*v3`) and dots it with `_WorldSpaceLightPos0` to get
+ // the `_RampG` lookup -- the family's only shading term. Handing it a literal 0 makes `rsqrt(0)` infinite and
+ // `inf*0` a NaN, so the ramp is sampled at a NaN coordinate and every vertex comes out on the shade end: the
+ // whole eyebrow lilac instead of the reference's thin lower band (B line measured 21/21 painted pixels on c12
+ // against the original's 3/20, and the source-end model predicts 0% upper / 88.9% lower -- which is the
+ // original's picture, not ours). `OpenKoikatsu.Runtime.Varyings.NormalizedSlots` now fails on any recipe that
+ // hands 0 to a slot its program normalizes.
+ // **The parents already baked still carry the old code**: this string is only read by the offline generator
+ // (`PrepareRuntimeSharedMaterial.cpp:263`), which refuses a root that exists (`:175`), so every
+ // `M_ForgeEyeWhiteLod*` under `Content/IndependentResources/RuntimeMaterials/` keeps `v3=0` until it is re-baked.
+ if(R==EKKRuntimeMaterialRecipe::ForgeEyeWhiteLod)return Common+TEXT("v2=float4(wp,1);v3=float4(wn,0);\n");
  // xukmi/EyeWPlus 1.3.1 vertex program: o3 = world position, o4 = normalized world normal (pixel reads v1.xy and v4.xyz).
  if(R==EKKRuntimeMaterialRecipe::XukmiEyeWhite)return Common+TEXT("v3=float4(wp,1);v4=float4(wn,0);\n");
  if(R==EKKRuntimeMaterialRecipe::KKUSS)return Common+TEXT("v1=float4(t.x,b.x,wn.x,wp.x);v2=float4(t.y,b.y,wn.y,wp.y);v3=float4(t.z,b.z,wn.z,wp.z);v4=VertexColor;v6=float4(UV.x,1-UV.y,SecondaryUV.x,1-SecondaryUV.y);v7=float4(ThirdUV.x,1-ThirdUV.y,FourthUV.x,1-FourthUV.y);v8=float4(wp,1);v9=float4(wn,0);v10=float4(normalize(t),0);v11=float4(normalize(b),0);v13=0;\n");
