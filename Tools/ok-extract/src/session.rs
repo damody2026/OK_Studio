@@ -9518,7 +9518,7 @@ mod eye_lid_gap_diag {
     //! eye_lid_gap_diag --ignored --nocapture`。
 
     fn face_positions(game: &str, card: &str, open_max: Option<&str>)
-        -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
+        -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<(String, Vec<[f32; 3]>)>) {
         match open_max {
             Some(v) => std::env::set_var("OK_EYES_OPEN_MAX", v),
             None => std::env::remove_var("OK_EYES_OPEN_MAX"),
@@ -9527,7 +9527,45 @@ mod eye_lid_gap_diag {
             Some(std::path::Path::new(card)), 0).expect("开卡失败");
         let face = s.parts.iter().find(|p| p.name == "cf_O_face")
             .expect("没有 cf_O_face —— 活性证明不成立，停");
-        (face.positions.clone(), face.rest_positions.clone())
+        // **B 线量的是哪一条边**（2026-12-11）：画面上的「上睫毛线」与「下睑线」
+        // 是 `cf_O_eyeline`／`cf_O_eyeline_low` 这些**独立部件**，
+        // 而不是 `cf_O_face` 上被 morph 动到的顶点 ⇒ **两把尺要量到同一条边才能比。**
+        // 这里印那两个部件的垂直范围（交付与来源两端），好让它与画面侧的 px 对上。
+        for name in ["cf_O_eyeline", "cf_O_eyeline_low"] {
+            if let Some(p) = s.parts.iter().find(|p| p.name == name) {
+                let span = |v: &[[f32; 3]]| {
+                    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+                    for q in v { if q[1] < lo { lo = q[1] } if q[1] > hi { hi = q[1] } }
+                    (lo, hi)
+                };
+                let (dlo, dhi) = span(&p.positions);
+                let (rlo, rhi) = span(&p.rest_positions);
+                eprintln!("EYELINE {name} verts={} delivered_lo_mm={:.4} delivered_hi_mm={:.4} \
+rest_lo_mm={:.4} rest_hi_mm={:.4}",
+                    p.positions.len(), dlo * 1000.0, dhi * 1000.0, rlo * 1000.0, rhi * 1000.0);
+            } else {
+                eprintln!("EYELINE {name} 不在这张卡的 parts 里 —— 这把尺对它不具分辨力");
+            }
+        }
+        // **那条边的身分不能假设**（协调者 2026-12-11）：画面侧量的是
+        // 「眼内部从哪里开始可见」＝ 开口的边界，而挡出它的几何可能是脸网格的睑缘，
+        // **也可能是这些独立部件** ⇒ 把它们的顶点带出去，在窗口里取最上缘。
+        let eyeline: Vec<(String, Vec<[f32; 3]>)> = s.parts.iter()
+            .filter(|p| p.name == "cf_O_eyeline" || p.name == "cf_O_eyeline_low")
+            .map(|p| (p.name.clone(), p.positions.clone()))
+            .collect();
+        // **窄带的中心**：虹膜（`cf_Ohitomi_L`）的质心 x。
+        // **一团点的平均不是一条线**（§AR57）⇒ 要在单眼的一个窄带里取最高／最低。
+        if let Some(iris) = s.parts.iter().find(|p| p.name == "cf_Ohitomi_L") {
+            let n = iris.positions.len().max(1) as f64;
+            let cx: f64 = iris.positions.iter().map(|q| q[0] as f64).sum::<f64>() / n;
+            let cy: f64 = iris.positions.iter().map(|q| q[1] as f64).sum::<f64>() / n;
+            eprintln!("EYEIRIS cf_Ohitomi_L verts={} cx_mm={:.4} cy_mm={:.4}",
+                iris.positions.len(), cx * 1000.0, cy * 1000.0);
+        } else {
+            eprintln!("EYEIRIS 没有 cf_Ohitomi_L —— 窄带没有中心可用");
+        }
+        (face.positions.clone(), face.rest_positions.clone(), eyeline)
     }
 
     /// 上睑簇与下睑簇的**各自平均高度**，以及两者之差（公尺）。
@@ -9562,8 +9600,8 @@ mod eye_lid_gap_diag {
         let card = std::env::var("OK_EYELID_CARD").unwrap_or_default();
         assert!(!game.is_empty() && !card.is_empty(), "要 OK_EYELID_GAME 与 OK_EYELID_CARD");
 
-        let (p_open, r_open) = face_positions(&game, &card, None);        // 预设 ＝ 0.92
-        let (p_zero, r_zero) = face_positions(&game, &card, Some("0"));   // 权重 0
+        let (p_open, r_open, eyeline_open) = face_positions(&game, &card, None);        // 预设 ＝ 0.92
+        let (p_zero, r_zero, _ez) = face_positions(&game, &card, Some("0"));   // 权重 0
         assert_eq!(p_open.len(), p_zero.len(), "两次开卡的脸网格顶点数不同 —— 不能逐点比");
 
         // **那一组顶点**：两次之间位置有差的（> 0.01 mm），带着差的垂直分量。
@@ -9579,6 +9617,26 @@ mod eye_lid_gap_diag {
         assert!(!moved.is_empty(),
             "EYELID: 权重 0 与 0.92 之间脸网格一个顶点都没动 ⇒ 这把尺不具分辨力，停");
         eprintln!("EYELID verts total={} moved={}", p_open.len(), moved.len());
+        // **把那一组的 index 清单导出来**（协调者③-1，2026-12-11）：
+        // B 线要拿它在原作 BakeMesh 的档里配对同样那两个睑缘顶点。
+        // **而行序（index 空间）一致不是定义上成立的** ⇒ 那个配对本身就是在验它
+        // ⇒ 通不过就停在「index 空间不同」，不要去配对顶点算 mm。
+        if let Ok(path) = std::env::var("OK_EYELID_DUMP") {
+            let mut out = String::from("index\tdx_mm\tdy_mm\tdz_mm\tcluster\t\
+y_at_0.92_mm\ty_at_0_mm\n");
+            for (i, dv) in &moved {
+                let d = [p_open[*i][0] - p_zero[*i][0], p_open[*i][1] - p_zero[*i][1],
+                         p_open[*i][2] - p_zero[*i][2]];
+                out += &format!("{}\t{:.4}\t{:.4}\t{:.4}\t{}\t{:.4}\t{:.4}\n",
+                    i, d[0] * 1000.0, d[1] * 1000.0, d[2] * 1000.0,
+                    if *dv > 0.0 { "upper" } else { "lower" },
+                    p_open[*i][1] * 1000.0, p_zero[*i][1] * 1000.0);
+            }
+            match std::fs::write(&path, out) {
+                Ok(()) => eprintln!("EYELID dumped {} rows to {path}", moved.len()),
+                Err(e) => eprintln!("EYELID dump 失败 {path}: {e}"),
+            }
+        }
         crate::ffi::ffi_log(1, &format!("EYELID moved={}", moved.len()));
 
         for (label, pos) in [("delivered@0.92", &p_open), ("delivered@0", &p_zero),
@@ -9606,6 +9664,66 @@ mod eye_lid_gap_diag {
         // 上睑的绝对行程约 10 mm，而与画面侧那 9 px ≈ 4.5 mm 同量级的是两端之差。
         eprintln!("EYELID rest_minus_delivered upper={:.4} lower={:.4} gap={:.4} (mm, @0.92)",
             (u_ropen - u_open) * 1000.0, (d_ropen - d_open) * 1000.0, (g_ropen - g_open) * 1000.0);
+
+        // **候选 2，量对**（先前用整个部件的 bbox ⇒ 两个部件 364 顶点、范围几乎相同
+        // ⇒ 不具分辨力）：窗口 ＝ 上睑簇的 x／z 范围，在窗口内取最上缘与最下缘。
+        let mut lo = [f32::MAX; 3];
+        let mut hi = [f32::MIN; 3];
+        for (i, dv) in &moved {
+            if *dv <= 0.0 || *i >= p_open.len() { continue }
+            for k in 0..3 {
+                if p_open[*i][k] < lo[k] { lo[k] = p_open[*i][k] }
+                if p_open[*i][k] > hi[k] { hi[k] = p_open[*i][k] }
+            }
+        }
+        eprintln!("EYEWIN window x=[{:.1},{:.1}] y=[{:.1},{:.1}] z=[{:.1},{:.1}] (mm)",
+            lo[0] * 1000.0, hi[0] * 1000.0, lo[1] * 1000.0, hi[1] * 1000.0,
+            lo[2] * 1000.0, hi[2] * 1000.0);
+        // **窄带：一条真正的睑缘线**（§AR57 的下一刀）。
+        // 中心用虹膜质心的 x（上面 EYEIRIS 那一行印了它），半宽 5 mm；
+        // 在带内取「被 morph 动到的顶点」的**最高与最低**，而不是一团点的平均。
+        {
+            let iris_cx = std::env::var("OK_EYELID_IRIS_CX_MM").ok()
+                .and_then(|v| v.parse::<f32>().ok());
+            if let Some(cx) = iris_cx {
+                let half = 5.0f32;
+                for (label, pos) in [("delivered@0.92", &p_open), ("delivered@0", &p_zero)] {
+                    let mut top = f32::MIN;
+                    let mut bot = f32::MAX;
+                    let mut n = 0usize;
+                    for (i, _) in &moved {
+                        if *i >= pos.len() { continue }
+                        let x = pos[*i][0] * 1000.0;
+                        if (x - cx).abs() > half { continue }
+                        let y = pos[*i][1] * 1000.0;
+                        if y > top { top = y }
+                        if y < bot { bot = y }
+                        n += 1;
+                    }
+                    if n == 0 {
+                        eprintln!("EYEBAND {label} 带内 0 个顶点 —— 不具分辨力");
+                    } else {
+                        eprintln!("EYEBAND {label} n={n} top_mm={top:.4} bottom_mm={bot:.4} \
+gap_mm={:.4}", top - bot);
+                    }
+                }
+            } else {
+                eprintln!("EYEBAND 要 OK_EYELID_IRIS_CX_MM（从上面 EYEIRIS 那一行的 cx 取）");
+            }
+        }
+        for (name, pos) in &eyeline_open {
+            let inside: Vec<&[f32; 3]> = pos.iter()
+                .filter(|q| q[0] >= lo[0] && q[0] <= hi[0] && q[2] >= lo[2] && q[2] <= hi[2])
+                .collect();
+            if inside.is_empty() {
+                eprintln!("EYEWIN {name} 窗口内 0 个顶点 —— 不具分辨力");
+                continue;
+            }
+            let (mut ylo, mut yhi) = (f32::MAX, f32::MIN);
+            for q in &inside { if q[1] < ylo { ylo = q[1] } if q[1] > yhi { yhi = q[1] } }
+            eprintln!("EYEWIN {name} in_window={} top_mm={:.4} bottom_mm={:.4}",
+                inside.len(), yhi * 1000.0, ylo * 1000.0);
+        }
     }
 }
 #[cfg(test)]

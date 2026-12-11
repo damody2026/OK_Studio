@@ -824,6 +824,83 @@ pub(crate) fn relief_stats(w: u32, h: u32, luma: &[u8], r: u32, cells: u32)
     (deepest, inner, c10, c20, c30, grid)
 }
 
+/// **Where the ramp's step falls on a part**, always printed for the parts that shade only through it.
+///
+/// The configured ramp is a hard step (256x4, black up to u=0.4 and white from u=0.5 on this machine's game
+/// setting), so for the eyeline family -- whose shading is `lerp(shade, lit, ramp(max(N·L,0)))` and nothing
+/// else -- **the drawn shape is the `N·L = 0.5` contour on that mesh**: vertices above it get the lit end,
+/// vertices below it the shade end, with no gradient between. That makes the ring's shape a property of the
+/// normals, measurable without a shoot: the fraction below the step is the fraction of the ring drawn with the
+/// shade colour. Reported as a split plus the extremes, because "all of it is above" and "half is above" are
+/// different findings and a mean would hide both.
+pub(crate) fn report_ndotl_split(part: &str, normals: &[[f32; 3]]) {
+    if normals.is_empty() {
+        crate::profile::line(format!("ok-extract: NDOTL part={part} normals=0 (nothing to read)"));
+        return;
+    }
+    const LIGHT: [f32; 3] = [0.0, 0.6427876, 0.7660446];
+    let (mut below, mut min, mut max, mut sum) = (0usize, f32::MAX, f32::MIN, 0.0f64);
+    for n in normals {
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        // An unnormalized or zero normal is not a direction; counting it would invent a side for it.
+        if !(len > 1e-6) { continue; }
+        let d = (n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2]) / len;
+        let d = d.max(0.0);
+        if d < 0.5 { below += 1; }
+        min = min.min(d);
+        max = max.max(d);
+        sum += d as f64;
+    }
+    crate::profile::line(format!(
+        "ok-extract: NDOTL part={part} normals={} below_step={below} ({:.1}%) min={min:.3} max={max:.3} \
+         mean={:.3} step=0.5 (the ramp's own, not a chosen threshold)",
+        normals.len(), 100.0 * below as f32 / normals.len() as f32, sum / normals.len() as f64));
+}
+
+/// **The shadow ramp's grayscale profile**, always printed once (it is one line and it decides a whole family).
+///
+/// The eyeline/kage/mayuge family shades *only* through `N·L -> _RampG` (`ForgeEyeWhiteLodProgram.inl:33-42`),
+/// so that one texture decides where around the ring the shadow end is reached. `_RampG` has **no property
+/// entry** in those families -- it is a Unity global, set by `Character.UpdateGlobalShader` -- so an unbound
+/// slot does not fall back to "white": the cooked parent's stand-in for a slot with no declared default is
+/// `FColor(0,0,0,0)` (`PrepareRuntimeSharedMaterial.cpp:191`), which would clamp the whole family to its shade
+/// end. We do bind one per part (`KKRuntimeMaterial.cpp:318` adds `V.ramp_png` as `_RampG`, linear and
+/// clamped), so what is left to compare against the original is the **content**, and a size plus a profile is
+/// what makes two ramps comparable in a message instead of in a picture.
+///
+/// `u` is the sampled coordinate, which is `max(N·L, 0)` run through `_RampG_ST`; the profile is read along
+/// that axis at the texture's vertical middle.
+pub(crate) fn report_ramp_profile(label: &str, png: Option<&Vec<u8>>) {
+    let Some(bytes) = png else {
+        crate::profile::line(format!(
+            "ok-extract: RAMP label={label} bound=no (the family that shades only through the ramp would \
+             clamp to its shade end)"));
+        return;
+    };
+    let Some(img) = image::load_from_memory(bytes).ok().map(|i| i.to_rgba8()) else {
+        crate::profile::line(format!(
+            "ok-extract: RAMP label={label} bound=yes bytes={} decode=FAILED (instrument failure, not a flat ramp)",
+            bytes.len()));
+        return;
+    };
+    let (w, h) = (img.width(), img.height());
+    let row = h.saturating_sub(1).min(h / 2);
+    let mut profile = String::new();
+    for step in 0..=10 {
+        let u = step as f32 / 10.0;
+        let x = ((u * w.saturating_sub(1) as f32).round() as u32).min(w.saturating_sub(1));
+        let px = img.get_pixel(x, row);
+        // Printed per channel, because a ramp that tints (a warm shade end) is a different finding from one
+        // that only darkens, and a single luma would hide it.
+        profile.push_str(&format!(" u{u:.1}=({},{},{})", px[0], px[1], px[2]));
+    }
+    let digest = bytes.iter().fold(0xcbf2_9ce4_8422_2325u64,
+        |h, b| (h ^ *b as u64).wrapping_mul(0x100_0000_01b3));
+    crate::profile::line(format!(
+        "ok-extract: RAMP label={label} bound=yes size={w}x{h} bytes={} row={row} digest={digest:016x}{profile}",
+        bytes.len()));
+}
+
 /// **Per-region normal directions on the face, with the cheek as the control**, `OK_FACE_NORMALS=1`.
 ///
 /// The forehead reads 25 steps darker than the reference while the cheek matches it (242/243 against our
@@ -1044,6 +1121,29 @@ pub(crate) fn report_texture_relief(part: &str, png: &[u8]) {
 /// the new question (*which* strokes) confidently and wrongly, so the gate pins a blob at a known place.
 /// The relief instrument. A unit that reads "-33" on flat skin, or "0" on a real stroke, would answer the shoot's
 /// question confidently and wrongly in **either** direction, so the gate pins both ends.
+#[cfg(test)]
+mod kage_tint_tests {
+    use crate::head_body::head_detail_source_spec;
+
+    #[test]
+    fn the_kage_is_tinted_with_the_cards_skin_colour_and_the_stroke_is_not() {
+        // `UpdateEyelineShadowColor` writes `materials[1]._Color = skinMainColor`; slot 0, the stroke, keeps
+        // `eyelineColor`. Both arms, because a test that only checked the kage would also pass if every
+        // eyeline part were given the skin colour -- which would repaint the stroke.
+        let mut card = crate::card::CardInfo::default();
+        card.skin_color = [0.11, 0.22, 0.33, 1.0];
+        card.eyeline_color = [0.44, 0.55, 0.66, 1.0];
+        let kage = head_detail_source_spec(&card, "cf_o_eyeline_kage").expect("kage has a source spec");
+        assert_eq!(kage.3, card.skin_color,
+            "the eyeline shadow takes the card's skinMainColor (ChaControl.cs:4046/4073); the prefab's \
+             authored _Color is what we used to deliver instead");
+        assert_eq!(kage.0, 412, "it is category 412 with the up eyeline's id");
+        assert!(kage.2.contains(&"EyelineShadowTex"), "and the shadow texture, not the stroke's");
+        let stroke = head_detail_source_spec(&card, "cf_o_eyeline_up").expect("stroke has a source spec");
+        assert_eq!(stroke.3, card.eyeline_color, "control: the stroke stays on eyelineColor");
+    }
+}
+
 #[cfg(test)]
 mod face_normal_region_tests {
     use crate::material_editor::report_face_normal_regions;

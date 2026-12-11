@@ -465,6 +465,36 @@ pub(crate) fn resolve_head_detail_texture(
     // differ card by card; printed here so "the card has no such colour" and "the colour is not from the card"
     // stop looking alike.
     let prefab_color = mesh.mat.as_ref().and_then(|m| m.color("_Color"));
+    // **The kage's `_Color` is the card's `skinMainColor`, and the game writes it at runtime.**
+    // `UpdateEyelineShadowColor` (KK `ChaControl.cs:4140`, KKS `:4065-4073`) sets `materials[1]._Color` to
+    // `skinMainColor` whenever the renderer has a slot 1 -- and it does here (`slot1_from=renderer`). We were
+    // delivering the prefab's authored `_Color` instead, which B line pinned as an identity on c04: delivered
+    // (0.871367, 0.700373, 0.656731) is sRGB->linear of the prefab's (0.9411765, 0.8545074, 0.8304498) to the
+    // fifth decimal in all three channels, while the value the original carries is `skinMainColor`
+    // (0.95089287, 0.9213291, 0.887217). So the ring came out warmer and darker than the reference, in the
+    // direction measured: ours (205,187,211) against (198,195,215), too much red and too little blue.
+    //
+    // **Written into `_Color`, not baked into a texture**, which is what the drawn-line arm below does for the
+    // stroke and the eyebrow: the kage's `_MainTex` has to stay absent, because absent is what Unity and our
+    // cooked parent both sample as opaque white, and that is what makes the part draw at all (`kage_is_a_part`).
+    // Baking a solid PNG here would also take alpha from the colour field, while the program reads
+    // `o0.w = _MainTex.a` (`ForgeEyeWhiteLodProgram.inl:32`). This is also why the exclusion recorded below
+    // ("kage needs the recipe branch and the ambient alpha together") does not apply to this write: it is the
+    // colour, not the texture, and it touches neither.
+    //
+    // The card's own MaterialEditor override wins over it, as it does for the stroke: on that side ME is applied
+    // to the renderer's material after the game's write.
+    if ln.ends_with("_kage") {
+        let color = me_color.unwrap_or(tint);
+        if let Some(mat) = mesh.mat.as_mut() {
+            // Alpha stays 1: the program takes opacity from `_MainTex.a`, and every card's `skinMainColor.a`
+            // in hand is 1.0 -- writing the field's alpha would be a second, unmeasured change.
+            mat.colors.insert("_Color".to_string(), [color[0], color[1], color[2], 1.0]);
+        }
+        crate::profile::line(format!(
+            "ok-extract: eyeline shadow color written=_Color tint={tint:?} me_color={me_color:?} \
+             prefab_was={prefab_color:?} (ChaControl UpdateEyelineShadowColor)"));
+    }
     // **Every card colour whose blue beats its red**, unconditional. The eyeline shadow the original draws on
     // some cards is measurably blue-dominant while every colour we feed it (`skinMainColor`, the prefab's
     // authored `_Color`, `eyeshadowColor`) is red-dominant, so "no card field can produce it" is a claim about

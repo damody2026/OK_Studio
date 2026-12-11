@@ -1943,6 +1943,10 @@ pub(crate) fn extract_session_from_info(
             // (head, shader Koikano/main_eyew)" (2026-11-18).
             let (blend, unlit) = blend_for_mesh("head", &kage);
             head_fbs_sources.insert(kage.name.to_ascii_lowercase(), key.clone());
+            // **The ring's shape, as the mechanism defines it.** With the configured ramp a hard step, this
+            // part's drawn colour is decided per vertex by `N·L` against 0.5 -- so the split below is the
+            // shape, and it is comparable with the reference's picture without choosing a threshold of our own.
+            crate::material_editor::report_ndotl_split(&kage.name, &kage.normals);
             eprintln!("ok-extract: KAGE {} slot1={}",kage.name,
                 kage.mat.as_ref().map(|m|m.name.as_str()).unwrap_or(""));
             let kstem = format!("head_{}", sanitize(&kage.name));
@@ -3704,6 +3708,11 @@ fn lists_stage(game_root: &Path, parsed_card: &Option<CardInfo>, outfit: i32, ou
     profile_tick("lists: vanilla", t_sub);
     let t_sub = Instant::now();
     let ramp_png = configured_ramp_png(game_root, &vanilla);
+    // **One line, unconditional**: the eyeline/kage/mayuge family shades *only* through `N·L -> _RampG`, so
+    // this texture is the whole shading of those parts -- and `_RampG` has no declared default there, so
+    // "absent" is not "white" but the cooked parent's (0,0,0,0) stand-in. A size and a profile is what lets
+    // this be compared with the original's in a message instead of in a picture.
+    crate::material_editor::report_ramp_profile("session", ramp_png.as_ref());
     profile_tick("lists: ramp", t_sub);
     if std::env::var("OK_DUMP_HAIR_INPUTS").as_deref() == Ok("1")
         || std::env::var("OK_DUMP_MATERIAL_INPUTS").as_deref() == Ok("1") {
