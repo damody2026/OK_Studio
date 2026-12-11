@@ -384,9 +384,10 @@ mod open_reads_it_diag {
         // **照 FFI 那一支的次序**：OK 卡要先经 `root_for_card`，否则 `session::open` 会把它
         // 当原作卡、去找 abdata（2026-12-11 这个诊断第一次就是这样错的）。
         let p = std::path::Path::new(&card);
-        let root = crate::oklib::root_for_card(std::path::Path::new("X:/NoGame"), Some(p));
+        let game = std::env::var("OK_OKAP_GAME").unwrap_or_else(|_| "X:/NoGame".into());
+        let root = crate::oklib::root_for_card(std::path::Path::new(&game), Some(p));
         match crate::session::open(&root, Some(p), 0) {
-            Ok(s) => println!("OKAPOPEN {card} rows={} {:?}", s.acc_parents.len(), s.acc_parents),
+            Ok(s) => println!("OKAPOPEN {card} {}", s.acc_parents_report()),
             Err(e) => println!("OKAPOPEN {card} open-failed {e}"),
         }
     }

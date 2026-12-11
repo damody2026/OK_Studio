@@ -2876,12 +2876,18 @@ impl OkSession {
         // 放在之後，父饰品已经解完；循序段只需要在「参与的槽」之间维持拓扑序。
         // (b)「`involved` 取传递闭包」也正确，但会把父饰品从并行段抽走 ——
         // 而父饰品可能正是耗时大的那几个（那条按耗时排序的注解讲的就是这个代价）。
+        if std::env::var("OK_OKAP_TRACE").is_ok() {
+            crate::ffi::ffi_log(0, &format!("okAp trace rows={} ext_order={ext_order:?}", self.acc_parents.len()));
+        }
         if !ext_order.is_empty() {
             // 这一帧要解算的那些（和下面同一个筛法）。
             let here: Vec<usize> = self.parts.iter().enumerate()
                 .filter(|(i,p)| p.runtime_accessory.is_some() && leader_of[*i].is_none() && !hidden(*i) && pass.wants(*i))
                 .map(|(i,_)| i).collect();
             let (sequential, parallel_seen) = crate::acc_parent_ext::partition_for_solve(&ext_order, &here);
+            if std::env::var("OK_OKAP_TRACE").is_ok() {
+                crate::ffi::ffi_log(0, &format!("okAp trace ext_order={ext_order:?} here={here:?} sequential={sequential:?}"));
+            }
             debug_assert!(crate::acc_parent_ext::schedule_solves_each_once(&parallel_seen, &sequential, &here).is_ok(),
                 "{:?}", crate::acc_parent_ext::schedule_solves_each_once(&parallel_seen, &sequential, &here));
             for index in sequential {
@@ -9110,8 +9116,10 @@ impl OkSession {
         // 改成这样：**挂不上就吵** ⇒ 「设了、存了、画面上什么都没发生」永远不会是安静的。
         if solved < self.acc_parents.len() {
             for e in &self.acc_parents {
-                eprintln!("ok-extract: okAp NOT ATTACHED slot={} target={} bone={} why={}",
-                    e.slot, e.target_slot, e.bone, why(e));
+                // **在 UE 里 `eprintln!` 不会进 log** —— 那些 `LogOkExtract:` 行走的是**注册的 callback**。
+                // （2026-12-11：我用 `eprintln!` 写了这条「大声报」，而它在读卡器里一声都没有。）
+                crate::ffi::ffi_log(0, &format!("okAp NOT ATTACHED slot={} target={} bone={} why={}",
+                    e.slot, e.target_slot, e.bone, why(e)));
             }
         }
         serde_json::json!({
