@@ -909,12 +909,24 @@ pub(crate) fn apply_me_shadow_color(
         // entry for `cf_m_eyeline_kage` that the kage's own emit did not pick up, and without this line the
         // only way to tell those apart is to guess.
         if std::env::var_os("OK_ME_COLOR_RAW").is_some() {
+            let key = mesh.mat.as_ref().map(|m| crate::card::me_mat_key(&m.name));
+            // **The count alone cannot say why we missed.** `entries_for_key=1` with no shade colour applied
+            // has two readings with different fixes: the card's one entry is some other property (so this cut
+            // was never going to touch the part), or it *is* `shadowcolor` filed under an object type,
+            // coordinate or slot we did not ask for (a pairing defect of this cut). Those look identical in a
+            // count and are told apart by the full tuple, so print every entry that shares the material key
+            // with its own ot/coord/slot/property next to the ones we asked for.
+            let mut found = String::new();
+            for k in card.me_color.keys().filter(|k| Some(&k.3) == key.as_ref()) {
+                found.push_str(&format!(" [ot={} coord={} slot={} property={}]", k.0, k.1, k.2, k.4));
+            }
             crate::profile::line(format!(
-                "ok-extract: ME-SHADOW-MISS role={role} part={} ot={:?} slot={:?} key={:?} entries_for_key={}",
-                mesh.name, me_object_type(role), me_slot(role, None),
-                mesh.mat.as_ref().map(|m| crate::card::me_mat_key(&m.name)),
-                card.me_color.keys().filter(|k| Some(&k.3) == mesh.mat.as_ref()
-                    .map(|m| crate::card::me_mat_key(&m.name)).as_ref()).count()));
+                "ok-extract: ME-SHADOW-MISS role={role} part={} asked ot={:?} coord={:?} slot={:?} key={key:?} \
+                 property=shadowcolor; card has{}",
+                mesh.name, me_object_type(role),
+                if me_object_type(role) == Some(4) { Some(0) } else { Some(outfit) },
+                me_slot(role, None),
+                if found.is_empty() { " nothing for this material".to_string() } else { found }));
         }
         return;
     };
