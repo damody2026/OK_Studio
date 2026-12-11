@@ -1,3 +1,24 @@
+// **Two layers live in this file, and they are changed in different ways. Check which one you are editing
+// before you rebuild and look at the picture.**
+//
+//   BAKED -- goes into the shared material assets under /Game/IndependentResources/RuntimeMaterials/ when
+//   Tools/GpuPoseAudit/.../PrepareRuntimeSharedMaterial.cpp runs. Editing one of these and rebuilding the
+//   game changes NOTHING on screen until those assets are baked again:
+//     OKRuntimeSharedMaterialVaryings, ...Program, ...Layout, OKRuntimeOutline{Program,Layout,
+//     VertexProgram,VertexLayout}, ...ParentName, ...BlendMode, ...Translucent, ...TwoSided,
+//     ...UsesVertexAmbient
+//
+//   RUNTIME -- read while a character loads, so a rebuild is enough:
+//     OKRuntimeSharedMaterialRecipe (which recipe a part takes; lever OK_FORGE_ALPHA_MASKED),
+//     OKRuntimeFlatFaceParent (which asset is parented; lever OK_NO_FLAT_FACE_PARENT),
+//     OKPrepareRuntimeSharedMaterialBinding (the values pushed into the MID; levers OK_SHARED_DBG,
+//     OK_MATERIAL_BINDING_AUDIT, OK_MATERIAL_KEY_FOLD, OK_ARM_AMBSHADOW), the MID itself, and everything
+//     `ok.Mat` does.
+//
+// **And the trap: the same function can be in both columns, depending on who calls it.** The three baked
+// ones above are baked for the reader's parts, and runtime for KKNativeSkin.cpp (the skin shadow material)
+// and the crowd probes. So "I changed it, built both targets, the picture did not move" is expected on one
+// path and a defect on the other. B 線 lost a pair of runs to this on 2026-12-12 (OK_HAIR_UV2).
 #include "KKRuntimeSharedMaterial.h"
 #include "KKRuntimeMaterial.h"
 #include "Engine/Texture2D.h"
