@@ -8250,3 +8250,50 @@ mean_in=58.46    mean_out=0.12    worst tile=165.2 @ (120,360)  整图 mean=3.33
 
 **而它们是 CharacterMCP 的脸部视图** ⇒ **与 B 线那把在自己取景上校准的开口尺不可比**
 （协调者点的，对）⇒ **像素那一比要在 B 线自己那条路上设 `ok.EyeGaze` 再量。**
+
+## §AR80　这一刀的终点：**穿完那张 `verify` 过了** —— 而协调者那条「免费反面臂」不红，理由是构造
+
+协调者③：把「记录没掉」推到「卡还开得了」（`Tools/ok_cards.lua verify`，不占 slot、不开读卡器）。
+
+### ① 正面：过
+
+```
+ok      worn.png
+verify: 1 cards, 0 failed, 0 of 7 outfits lack items (0 severe)
+```
+⇒ **穿完那张开得了，七套服装没有一套缺件** ⇒ **§AR79 那个「记录没掉」推到了「卡还开得了」。**
+
+### ⇒ ② 协调者那条「免费反面臂」（trim 那张该失败）**不红 —— 而那不是没牙，是扰动按构造看不见**
+
+```
+ok      trimmed.png
+verify: 1 cards, 0 failed, 0 of 7 outfits lack items (0 severe)
+```
+**理由在 `pack-trim` 自己的注解里**（`oklib.rs:4321-4323`）：
+**「a pack holding only what opening it reads (every outfit) plus the models its index names」**
+⇒ **它按构造只砍掉开卡不会读的东西** ⇒ **砍 693 笔之後它当然还开得了。**
+⇒ **这是帐上那个「第四种：扰动按构造看不见」的又一例**（§六 臂 E 那一条）。
+**而它顺带是一个读数**：**那 693 笔确实不是开卡需要的**
+⇒ **§AR79 说的「我那个判准守不住整体不缩水」仍然成立，而「缩水」这件事对可开性没有後果。**
+
+### ⇒ ③ 换一条真的会咬的：**把 `okLt`（答案表）整块拿掉 ⇒ FAIL**
+
+```
+stripped okLt x1: 64,770,692 -> 64,764,756 bytes
+FAIL    no_oklt.png     OKSTRICT error … strict open failed: outfit 0: …
+        the OK card has no okLt answers (made before 2026-10-28; …)
+verify: 1 cards, 2 failed, …
+```
+⇒ **`verify` 这把尺有牙，而且讯息指名了缺的是什麼。**
+
+**两件要写明**：
+- **判定取自那行 `FAIL`，不是取自结束码**：这一趟的 `NEG2_EXIT=0` 是**管线尾端 `grep` 的**结束码
+  ⇒ **又一次印证专案那条「不要把工具接进管线看结束码」**；
+- **失败那一趟的 outfit 缺件数没有分母**（verify 自己说的：
+  `OF AN UNMEASURED TOTAL -- no OKGAPS outfits line came back from 1 card(s)`）
+  ⇒ **FAIL 的卡不要拿它的 `0 outfits lack items` 当读数。**
+
+### 范围（照协调者④，不补量）
+
+**C010 outfit 0 → C006、`scope=keep-hair`，一组**；`--all`／`--clothes-only`、其他卡与其他套 **未覆盖**。
+
