@@ -1154,7 +1154,11 @@ pub unsafe extern "C" fn ok_part_skin_palette(s:*mut OkSession,index:i32,out:*mu
 pub unsafe extern "C" fn ok_bone_world_matrix(s:*mut OkSession,name:*const c_char,out:*mut f32)->i32 {
     if name.is_null()||out.is_null(){return -1;}
     let Some(s)=sess_ref(s) else{return -1;};let Ok(name)=CStr::from_ptr(name).to_str() else{return -1;};
-    let Some(m)=crate::bone_world(s.body_skel.as_ref(),s.head_skel.as_ref(),name) else{return -1;};
+    // **(i)**：身体＋头查不到时，回退到**已解算的私有 rig**（`okAp` 指名的那一个 part）。
+    // ⇒ 这让 `RigidFollowBone` 那个**本来就是每帧的**机制指得到一根饰品骨。
+    // **边界**：这条回退只救 CPU 那条路；骨架／GPU 路走 `BodySkel->GetBoneIndex`，仍只有身体。
+    let Some(m)=crate::bone_world(s.body_skel.as_ref(),s.head_skel.as_ref(),name)
+        .or_else(||s.acc_parent_bone_world(name)) else{return -1;};
     if m.iter().flatten().any(|v|!v.is_finite()){return -1;}
     ptr::copy_nonoverlapping(m.as_ptr().cast::<f32>(),out,16);0
 }

@@ -753,6 +753,12 @@ pub(crate) fn extract_session_from_info(
                 mesh.line_mask_png = mat.slot("_LineMask")
                     .and_then(|name| bundle.texture_png_named(name).map(orient_raw_mask))
                     .or_else(|| mesh.line_mask_png.take());
+                // `OK_LINEMASK_G=1` only: the green channel is what the body line pass raises its base to, so it
+                // is the one quantity on that path still unmeasured. Reported **per part** -- the body is the part
+                // that matters, but filtering here would hide which part actually answered.
+                if let Some(mask) = mesh.line_mask_png.as_deref() {
+                    crate::material_editor::report_line_mask_green(&mesh.name, mask);
+                }
                 mesh.normal_map_png = mat.slot("_NormalMap")
                     .and_then(|name| bundle.texture_png_named(name))
                     .or_else(|| mesh.normal_map_png.take());
