@@ -9518,7 +9518,7 @@ mod eye_lid_gap_diag {
     //! eye_lid_gap_diag --ignored --nocapture`。
 
     fn face_positions(game: &str, card: &str, open_max: Option<&str>)
-        -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
+        -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<(String, Vec<[f32; 3]>)>) {
         match open_max {
             Some(v) => std::env::set_var("OK_EYES_OPEN_MAX", v),
             None => std::env::remove_var("OK_EYES_OPEN_MAX"),
@@ -9547,7 +9547,14 @@ rest_lo_mm={:.4} rest_hi_mm={:.4}",
                 eprintln!("EYELINE {name} 不在这张卡的 parts 里 —— 这把尺对它不具分辨力");
             }
         }
-        (face.positions.clone(), face.rest_positions.clone())
+        // **那条边的身分不能假设**（协调者 2026-12-11）：画面侧量的是
+        // 「眼内部从哪里开始可见」＝ 开口的边界，而挡出它的几何可能是脸网格的睑缘，
+        // **也可能是这些独立部件** ⇒ 把它们的顶点带出去，在窗口里取最上缘。
+        let eyeline: Vec<(String, Vec<[f32; 3]>)> = s.parts.iter()
+            .filter(|p| p.name == "cf_O_eyeline" || p.name == "cf_O_eyeline_low")
+            .map(|p| (p.name.clone(), p.positions.clone()))
+            .collect();
+        (face.positions.clone(), face.rest_positions.clone(), eyeline)
     }
 
     /// 上睑簇与下睑簇的**各自平均高度**，以及两者之差（公尺）。
@@ -9582,8 +9589,8 @@ rest_lo_mm={:.4} rest_hi_mm={:.4}",
         let card = std::env::var("OK_EYELID_CARD").unwrap_or_default();
         assert!(!game.is_empty() && !card.is_empty(), "要 OK_EYELID_GAME 与 OK_EYELID_CARD");
 
-        let (p_open, r_open) = face_positions(&game, &card, None);        // 预设 ＝ 0.92
-        let (p_zero, r_zero) = face_positions(&game, &card, Some("0"));   // 权重 0
+        let (p_open, r_open, eyeline_open) = face_positions(&game, &card, None);        // 预设 ＝ 0.92
+        let (p_zero, r_zero, _ez) = face_positions(&game, &card, Some("0"));   // 权重 0
         assert_eq!(p_open.len(), p_zero.len(), "两次开卡的脸网格顶点数不同 —— 不能逐点比");
 
         // **那一组顶点**：两次之间位置有差的（> 0.01 mm），带着差的垂直分量。
@@ -9626,6 +9633,34 @@ rest_lo_mm={:.4} rest_hi_mm={:.4}",
         // 上睑的绝对行程约 10 mm，而与画面侧那 9 px ≈ 4.5 mm 同量级的是两端之差。
         eprintln!("EYELID rest_minus_delivered upper={:.4} lower={:.4} gap={:.4} (mm, @0.92)",
             (u_ropen - u_open) * 1000.0, (d_ropen - d_open) * 1000.0, (g_ropen - g_open) * 1000.0);
+
+        // **候选 2，量对**（先前用整个部件的 bbox ⇒ 两个部件 364 顶点、范围几乎相同
+        // ⇒ 不具分辨力）：窗口 ＝ 上睑簇的 x／z 范围，在窗口内取最上缘与最下缘。
+        let mut lo = [f32::MAX; 3];
+        let mut hi = [f32::MIN; 3];
+        for (i, dv) in &moved {
+            if *dv <= 0.0 || *i >= p_open.len() { continue }
+            for k in 0..3 {
+                if p_open[*i][k] < lo[k] { lo[k] = p_open[*i][k] }
+                if p_open[*i][k] > hi[k] { hi[k] = p_open[*i][k] }
+            }
+        }
+        eprintln!("EYEWIN window x=[{:.1},{:.1}] y=[{:.1},{:.1}] z=[{:.1},{:.1}] (mm)",
+            lo[0] * 1000.0, hi[0] * 1000.0, lo[1] * 1000.0, hi[1] * 1000.0,
+            lo[2] * 1000.0, hi[2] * 1000.0);
+        for (name, pos) in &eyeline_open {
+            let inside: Vec<&[f32; 3]> = pos.iter()
+                .filter(|q| q[0] >= lo[0] && q[0] <= hi[0] && q[2] >= lo[2] && q[2] <= hi[2])
+                .collect();
+            if inside.is_empty() {
+                eprintln!("EYEWIN {name} 窗口内 0 个顶点 —— 不具分辨力");
+                continue;
+            }
+            let (mut ylo, mut yhi) = (f32::MAX, f32::MIN);
+            for q in &inside { if q[1] < ylo { ylo = q[1] } if q[1] > yhi { yhi = q[1] } }
+            eprintln!("EYEWIN {name} in_window={} top_mm={:.4} bottom_mm={:.4}",
+                inside.len(), yhi * 1000.0, ylo * 1000.0);
+        }
     }
 }
 #[cfg(test)]
