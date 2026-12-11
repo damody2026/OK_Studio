@@ -758,6 +758,12 @@ pub(crate) fn extract_session_from_info(
                 // that matters, but filtering here would hide which part actually answered.
                 if let Some(mask) = mesh.line_mask_png.as_deref() {
                     crate::material_editor::report_line_mask_green(&mesh.name, mask);
+                // And the other half of that comparison: the strokes drawn into the texture itself. The mask's
+                // chest is empty on both sides (`771566770`), so the reference's midline/rib arc must come from
+                // here -- `OK_TEX_RELIEF=1` says how deep they are in what we hand UE, in the shoot's own unit.
+                if let Some(tex) = mesh.texture_png.as_deref() {
+                    crate::material_editor::report_texture_relief(&mesh.name, tex);
+                }
                 }
                 mesh.normal_map_png = mat.slot("_NormalMap")
                     .and_then(|name| bundle.texture_png_named(name))
@@ -1695,8 +1701,14 @@ pub(crate) fn extract_session_from_info(
             }
         }
         if std::env::var("OK_DIAG").is_ok() {
+            // `spread=` because the count alone cannot answer the question it keeps being asked: 298 copies of
+            // one direction and 298 different ones both print `normals=298`, and the family that draws eyeline,
+            // kage and mayuge shades **only** through `N·L` into `_RampG`
+            // (`ForgeEyeWhiteLodProgram.inl:33-42`) -- so a uniform normal is a uniform part by construction.
+            let (spread, dirs) = crate::material_editor::normal_spread(&mesh.normals);
             eprintln!(
-                "ok-extract: HDET {} path={} partskel={} binds={} verts={} normals={}",
+                "ok-extract: HDET {} path={} partskel={} binds={} verts={} normals={} spread={spread:.1}deg \
+                 dirs={dirs}",
                 mesh.name,
                 mesh.path_id,
                 part_skel.as_ref().map(|s| s.names.len()).unwrap_or(0),

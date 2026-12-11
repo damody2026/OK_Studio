@@ -141,8 +141,38 @@ pub(crate) fn announce_arm(name: &str, value: &str) { say_once(arm_line(name, va
 /// wins, and our self-report does not know it happened**. Both writers below can: `apply_me_floats` takes
 /// **any** key the card's ME names (no whitelist), and `apply_me_shader_xml_defaults` writes the XML's keys after
 /// a shader switch -- and the 12 KK reference cards' bodies do switch (to KKUTS).
-pub(crate) const LATE_WRITE_KEYS: [&str; 4] =
-    ["_linetexon", "_linewidthG", "_DetailNormalMapScale", "_LineMask_ST"];
+/// `_ambientshadowG` is here as well as in the colour list: it is argued about as a scalar depth (`shadowDepth`)
+/// and delivered as a colour, and a question asked about it must not miss by landing on the other half's list.
+pub(crate) const LATE_WRITE_KEYS: [&str; 5] =
+    ["_linetexon", "_linewidthG", "_DetailNormalMapScale", "_LineMask_ST", "_ambientshadowG"];
+
+/// The **colour** half (2026-12-11). Same shape as `LATE_WRITE_KEYS`, and the list is written out here **so that
+/// what it covers can be asserted** rather than assumed: a `late float write` was once sent to answer a question
+/// about `_ambientshadowG`, which **was not in the float list at all** -- so one of the three branches written
+/// down before that run was decided by the instrument's reach, not by the subject. A list nobody can check is a
+/// list that answers by omission.
+///
+/// Covers what the shade/tone family is argued from: the body and face base colour (`_BaseColor`), the two KKUTS
+/// shade colours, the main_skin shadow colour under both spellings, the per-material `_Color` (the drawn-line
+/// families' delivered tint), and the ambient global.
+pub(crate) const LATE_WRITE_COLOR_KEYS: [&str; 7] = ["_BaseColor", "_1st_ShadeColor", "_2nd_ShadeColor",
+    "_ShadowColor", "_Color", "_shadowcolor", "_ambientshadowG"];
+
+/// The line for a late colour write, or `None` for a key outside the list (pure, for the same reason as the
+/// float version: the gate has to be able to check both halves).
+pub(crate) fn late_write_color_line(stage: &str, role: &str, material: &str, key: &str,
+    was: Option<[f32; 4]>, now: [f32; 4]) -> Option<String> {
+    if !LATE_WRITE_COLOR_KEYS.iter().any(|k| key.eq_ignore_ascii_case(k)) { return None; }
+    let fmt = |v: [f32; 4]| format!("({:.6},{:.6},{:.6},{:.6})", v[0], v[1], v[2], v[3]);
+    Some(format!("ok-extract: late colour write stage={stage} key={key} role={role} material={material} \
+        was={} now={}", was.map_or("none".into(), fmt), fmt(now)))
+}
+
+/// Says it when the key is one of `LATE_WRITE_COLOR_KEYS`. Once per distinct text, as for floats.
+pub(crate) fn late_write_color(stage: &str, role: &str, material: &str, key: &str,
+    was: Option<[f32; 4]>, now: [f32; 4]) {
+    if let Some(text) = late_write_color_line(stage, role, material, key, was, now) { say_once(text); }
+}
 
 /// The line for a late write of one of `LATE_WRITE_KEYS`, or `None` for a key nobody self-reports early (pure, so
 /// the gate can check both halves: that the four keys are covered and that an unrelated key stays silent).

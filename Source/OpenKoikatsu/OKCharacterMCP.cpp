@@ -188,13 +188,35 @@ static FMCPObject State(UOKCharacterController* G,FOKCharacterMCPState& S,bool b
     // **两者都不是「被画出来的那个东西在那里」**（2026-12-11 栽过两次：`rows:1 solved:0`
     // 「读到了没挂上」，以及截图看不出差别那次）。这里报 component 自己的世界位置。
     // `drawn_role` 是那个索引对不对的 sanity check（对上了就该是 accessory 那一类）。
+    // UE 侧的 part 数：与 Rust 的 `parts_len` 对不上，这两个索引就不是同一个空间。
+    Parsed->SetNumberField(TEXT("drawn_parts_num"),G->PreviewActor->Parts.Num());
+    {TArray<TSharedPtr<FJsonValue>> Roles;
+     for(const FKKLoadedPart& P:G->PreviewActor->Parts)Roles.Add(MakeShared<FJsonValueString>(P.Role));
+     Parsed->SetArrayField(TEXT("drawn_roles"),Roles);}
     const TArray<TSharedPtr<FJsonValue>>* Entries=nullptr;
     if(Parsed->TryGetArrayField(TEXT("entries"),Entries)&&Entries)
      for(const TSharedPtr<FJsonValue>& V:*Entries){
       const TSharedPtr<FJsonObject>* E=nullptr; if(!V.IsValid()||!V->TryGetObject(E)||!E) continue;
-      int32 Index=-1; if(!(*E)->TryGetNumberField(TEXT("part_index"),Index)||!G->PreviewActor->Parts.IsValidIndex(Index)) continue;
+      // **按 role ＋ 第几个找，不要用序号**：两边的 part 序列不是同一个空间
+      // （2026-12-11 实机：Rust 54 个、UE 53 个，UE 少一个 head ⇒ 从那之後整段差 1
+      // ⇒ 我用序号读到的一直是隔壁那个部件）。
+      auto FindByRoleNth=[&](const FString& Role,int32 Nth)->int32{
+       int32 Seen=0;
+       for(int32 i=0;i<G->PreviewActor->Parts.Num();++i){
+        if(G->PreviewActor->Parts[i].Role!=Role) continue;
+        if(Seen==Nth) return i;
+        ++Seen;}
+       return INDEX_NONE;};
+      FString PartRole; int32 Nth=-1;
+      if(!(*E)->TryGetStringField(TEXT("part_role"),PartRole)||!(*E)->TryGetNumberField(TEXT("part_nth"),Nth)) continue;
+      const int32 Index=FindByRoleNth(PartRole,Nth);
+      if(!G->PreviewActor->Parts.IsValidIndex(Index)) continue;
+      (*E)->SetNumberField(TEXT("drawn_index"),Index);
       const FKKLoadedPart& Part=G->PreviewActor->Parts[Index];
       (*E)->SetStringField(TEXT("drawn_role"),Part.Role);
+      // **第三个索引空间的验钞机**：UE 的 `Parts` 与 Rust 的 `parts` 对不对齐，
+      // 在这之前没人验过。名字对得上才算这个索引是同一个东西。
+      if(IsValid(Part.Comp))(*E)->SetStringField(TEXT("drawn_comp"),Part.Comp->GetName());
       if(!IsValid(Part.Comp)) continue;
       // **component 的变换说不了话**：runtime 饰品的位置**在顶点里**
       // （UE 侧那段注解讲死了：「Runtime accessories already contain the animated socket
@@ -208,15 +230,18 @@ static FMCPObject State(UOKCharacterController* G,FOKCharacterMCPState& S,bool b
       (*E)->SetArrayField(TEXT("drawn_xyz"),Xyz);
       (*E)->SetStringField(TEXT("drawn_follow_bone"),Part.RigidFollowBone.IsNone()?TEXT(""):Part.RigidFollowBone.ToString());
       // 父饰品自己画在哪：若父的 drawn 在头附近而挂点远高於它，错的是**挂点的空间**。
-      int32 TIndex=-1;
-      if((*E)->TryGetNumberField(TEXT("target_part_index"),TIndex)&&G->PreviewActor->Parts.IsValidIndex(TIndex)){
+      FString TRole; int32 TNth=-1;
+      if((*E)->TryGetStringField(TEXT("target_role"),TRole)&&(*E)->TryGetNumberField(TEXT("target_part_nth"),TNth)){
+       const int32 TIndex=FindByRoleNth(TRole,TNth);
+       (*E)->SetNumberField(TEXT("target_drawn_index"),TIndex);
+       if(G->PreviewActor->Parts.IsValidIndex(TIndex)){
        const FKKLoadedPart& TPart=G->PreviewActor->Parts[TIndex];
        if(IsValid(TPart.Comp)){const FVector TLoc=TPart.Comp->Bounds.Origin;
         TArray<TSharedPtr<FJsonValue>> TXyz;
         TXyz.Add(MakeShared<FJsonValueNumber>(TLoc.X));
         TXyz.Add(MakeShared<FJsonValueNumber>(TLoc.Y));
         TXyz.Add(MakeShared<FJsonValueNumber>(TLoc.Z));
-        (*E)->SetArrayField(TEXT("target_drawn_xyz"),TXyz);}}
+        (*E)->SetArrayField(TEXT("target_drawn_xyz"),TXyz);}}}
      }
     R->SetObjectField(TEXT("accessory_parents"),Parsed);}}}
  if(G->PropertyStatus)R->SetStringField(TEXT("property_status"),G->PropertyStatus->GetText().ToString());if(G->AppearanceStatus)R->SetStringField(TEXT("appearance_status"),G->AppearanceStatus->GetText().ToString());if(G->LightingFilterStatus)R->SetStringField(TEXT("filter_status"),G->LightingFilterStatus->GetText().ToString());

@@ -818,3 +818,13 @@ mod solved_once_tests {
         schedule_solves_each_once(&par0, &seq0, &here).expect("空集合时也该是一次");
     }
 }
+
+/// 顶点质心。空的回 `[0.0; 3]` —— **而呼叫端要把顶点数一起印**：
+/// 一个 `[0,0,0]` 有两个意思（真的在原点／根本没有顶点），今天已经栽过一次。
+pub fn centroid_of(positions: &[[f32; 3]]) -> [f32; 3] {
+    if positions.is_empty() { return [0.0; 3] }
+    let n = positions.len() as f64;
+    let mut acc = [0.0f64; 3];
+    for p in positions { for k in 0..3 { acc[k] += p[k] as f64 } }
+    [(acc[0] / n) as f32, (acc[1] / n) as f32, (acc[2] / n) as f32]
+}

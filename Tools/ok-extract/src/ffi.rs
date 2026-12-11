@@ -1143,6 +1143,18 @@ pub unsafe extern "C" fn ok_part_skin_palette(s:*mut OkSession,index:i32,out:*mu
     if matrices.is_null(){return if capacity==0{count}else{-1};}
     if out.is_null()||capacity<count{return -1;}
     for (i,m) in palette.iter().enumerate(){ptr::copy_nonoverlapping(m.as_ptr().cast::<f32>(),matrices.add(i*16),16);}
+    // **What crosses the ABI, not what we computed.** `OK_PART_NORMALS=1`. The family that draws eyeline, kage
+    // and mayuge shades only through `N·L` into `_RampG` (`ForgeEyeWhiteLodProgram.inl:33-42`), so a part that
+    // arrives with **null** normals (the `len()==n` guard below sends null on any mismatch) or with one
+    // direction is uniform by construction -- and the CLI's OBJ writes no `vn` at all, so the shoot cannot tell
+    // those apart from its side. Both ways (`profile::line`), because this has to be readable from the reader's
+    // own log as well as a CLI run.
+    if std::env::var_os("OK_PART_NORMALS").is_some() {
+        let (spread,dirs)=crate::material_editor::normal_spread(normals);
+        crate::profile::say_once(format!("ok-extract: PART-NORMALS verts={n} normals={} delivered={} \
+            spread={spread:.1}deg dirs={dirs}", normals.len(),
+            if normals.len()==n {"yes"} else {"null (count mismatch)"}));
+    }
     ptr::write(out,OkSkinPaletteView{
         positions:positions.as_ptr().cast(),normals:if normals.len()==n{normals.as_ptr().cast()}else{ptr::null()},
         tangents:if tangents.len()==n{tangents.as_ptr().cast()}else{ptr::null()},
@@ -3343,6 +3355,18 @@ pub unsafe extern "C" fn ok_session_refresh_body_physics(s:*mut OkSession)->i32 
 /// Query with a null `out` for the size, then copy; -1 on failure.
 /// 挂到别的饰品那一格：这一套收进来的条目数、其中真的拿到父饰品解算後挂点的数目，与条目本身。
 /// JSON。`out` 给 null 可以先问长度。完成定义的第三条腿（与画面独立的读数）。
+/// **静止时也把挂点套上去。**开卡时鉴链还没解出来（那时算不出来），
+/// 而载入全部做完之後可以 ⇒ 由 UE 在载入後显式呼叫一次。
+///
+/// 不这么做的话：静止画在降级点、播放画在挂点，**开始播放的瞬间会跳 ~20 cm**
+/// （2026-12-11 实机：136.71 → 116.77）。
+/// 回传真的写进去的 part 数，`-1` 表示 session 无效。
+#[no_mangle]
+pub unsafe extern "C" fn ok_session_apply_acc_parents_at_rest(s:*mut OkSession)->i32 {
+    let Some(sess)=s.as_mut() else { return -1 };
+    sess.apply_acc_parents_at_rest();
+    sess.ext_parent_part_count()
+}
 #[no_mangle]
 pub unsafe extern "C" fn ok_session_acc_parents_json(s:*mut OkSession,out:*mut u8,cap:i32)->i32 {
     let Some(s)=sess_ref(s) else{return -1;};

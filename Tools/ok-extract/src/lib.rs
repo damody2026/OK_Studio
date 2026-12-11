@@ -1422,6 +1422,12 @@ pub fn limit_threads() {
     let _ = rayon::ThreadPoolBuilder::new().num_threads(cpu_threads()).build_global();
 }
 
+/// How deep the strokes drawn into `png` are, in the shoot's unit (luma minus its 11x11 neighbourhood), printed
+/// under `OK_TEX_RELIEF`. A thin forwarder so `main`'s `OK_TEX_RELIEF_FILE` mode can measure **a file on either
+/// side of a comparison** without `material_editor` becoming public: the question it serves is always two-sided
+/// ("ours reads -2" decides nothing until the same number exists for the reference).
+pub fn report_texture_relief(label: &str, png: &[u8]) { material_editor::report_texture_relief(label, png) }
+
 /// `f` with these garment states requested for the opens it makes (tools: ok-card-open-bench).
 pub fn with_clothes_states<R>(states: [u8; 9], f: impl FnOnce() -> R) -> R {
     let _states = crate::unity::request_clothes_states(states);

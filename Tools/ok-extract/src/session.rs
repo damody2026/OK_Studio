@@ -464,11 +464,33 @@ impl AccessoryRuntime {
         -> Option<(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32;4]>)>
     {
         // Clothes are parented to objTop, outside the animated cf_j_root.
+        // **锚放在顶点生产这一步上**（2026-12-11 协调者那一问）：
+        // 前一个锚放在「写挂接点」那条分支上、它响了，而画出来的没动
+        // ⇒ **一个响了的锚只排除一半** ⇒ 这个锚答的是「这个部件有没有经过顶点生产」。
+        if std::env::var("OK_OKAP_TRACE").is_ok() {
+            crate::ffi::ffi_log(0, &format!("okAp vtx name={} ext={} emit={}",
+                self.source.name, self.ext_parent_world.is_some() as u8, emit_geometry as u8));
+        }
         let profiling=policy.profiling;
         let phase_start=std::time::Instant::now();
         let sync_trace=crate::native_profile::Scope::new(8);
-        let parent = if self.copy_weights_body && self.parent_key.is_empty() { crate::pose::ident() }
-            else { crate::bone_world(body, head, &self.parent_key)? };
+        // **挂到别的饰品那一格的真正入口**（2026-12-11 二分出来的）：
+        // 下面两条 early return（`deferred_dbones` 是 None、或 `dbones.is_empty()`）
+        // 直接拿 `placement` 去蒙皮 ⇒ **顶点位置由这一行决定**，
+        // 而我原本那两道接缝在动态骨那一段（再往下），**这个部件永远到不了**
+        // ⇒ 实机读到「两支接缝各 0 次」就是这个。
+        // ⇒ 所以挂点**要在这里进到那次解算里**，不是事後套一个变换。
+        // **挂到别的饰品那一格的真正入口。**下面两条 early return 直接拿 `placement`
+        // 去蒙皮 ⇒ **顶点位置由这一行决定**，而它原本只查身体＋头。
+        //
+        // 2026-12-11 第一次这样改，读数说「子没动、父掉了 23.7 cm」⇒ 当成回归退掉了；
+        // **而那是读错了是谁** —— UE 的 `Parts` 比 Rust 的 `parts` 少一个 head，
+        // 从那之後整段差 1 ⇒ 我读的「父」其实是子。对齐之後重读才放回来。
+        let parent = match &self.ext_parent_world {
+            Some(w) => *w,
+            None => if self.copy_weights_body && self.parent_key.is_empty() { crate::pose::ident() }
+                else { crate::bone_world(body, head, &self.parent_key)? },
+        };
         let placement = crate::pose::mat_mul_pub(&parent, &self.local_placement);
         // KKS_Colliders updates ordinary collider references/freeze axis in
         // place; it does not restart all hair/skirt particle chains. The live
@@ -9147,6 +9169,15 @@ impl OkSession {
     /// **接缝**：这里呼叫的 `acc_parent_bone_world` **正是每帧那条路用的同一支几何**
     /// ⇒ 静止时的位置与「开始播放後第一帧」的位置**由构造相同**，
     /// 使用者按下播放的瞬间不会看到子饰品跳一下。（而那一条仍要量，不是只靠构造。）
+    /// 有几个 part 身上带着 `ext_parent_world` —— 给上面那支 FFI 回报用，
+    /// **而「写进去了」与「画出来动了」是两件事**，所以它只报前者。
+    /// 顶点质心 —— 给上面那条验收腿用。空的回 `[0,0,0]`，而 `vtx_count` 会说它是空的
+    /// （**一个 `[0,0,0]` 有两个意思，所以数量一起印**）。
+    pub(crate) fn ext_parent_part_count(&self) -> i32 {
+        self.parts.iter().filter(|p| p.runtime_accessory.as_ref()
+            .is_some_and(|r| r.ext_parent_world.is_some())).count() as i32
+    }
+
     pub(crate) fn apply_acc_parents_at_rest(&mut self) {
         if self.acc_parents.is_empty() { return }
         let want: Vec<(usize, crate::pose::Mat4)> = self.acc_parents.iter()
@@ -9224,7 +9255,29 @@ impl OkSession {
                     e.slot, e.target_slot, e.bone, why(e)));
             }
         }
+        // **到底是哪些 part 身上带着那个值** —— 2026-12-11 把挂点喂进渲染那一行时，
+        // **动的是父不是子** ⇒ 在知道这个之前不要再改那一行。
+        // 同时印每个槽解出来的 part 索引，**两个索引空间的错今天已经栽过四次**。
+        let ext_parts: Vec<i64> = self.parts.iter().enumerate()
+            .filter(|(_, p)| p.runtime_accessory.as_ref().is_some_and(|r| r.ext_parent_world.is_some()))
+            .map(|(i, _)| i as i64).collect();
+        let slot_parts: Vec<serde_json::Value> = self.acc_parents.iter().map(|e| serde_json::json!({
+            "slot": e.slot, "parts": self.parts_of_accessory_slot(e.slot),
+            "target_slot": e.target_slot, "target_parts": self.parts_of_accessory_slot(e.target_slot),
+        })).collect();
         serde_json::json!({
+            // **两边的 part 数**：UE 的 `Parts` 与 Rust 的 `parts` 是不是同一个索引空间，
+            // 在这之前没人验过 —— 而这一刀的读数就是靠那个索引去拿位置的。
+            "parts_len": self.parts.len() as i64,
+            // **两边各一串 role 序列** —— 差在哪一格一看就知道，
+            // 而这比去读载入器里每一个 `continue` 便宜得多（那些分支今天已经找错过一次）。
+            "roles": self.parts.iter().map(|p| p.role.clone()).collect::<Vec<_>>(),
+            // **多出来的那一个是谁**：两边差的是一个 `head`（Rust 16 个、UE 15 个）
+            // ⇒ 把 head 那一段的名字点出来，而这一笔与饰品那个功能无关，是主线的。
+            "head_parts": self.parts.iter().filter(|p| p.role == "head")
+                .map(|p| p.name.clone()).collect::<Vec<_>>(),
+            "ext_parts": ext_parts,
+            "slot_parts": slot_parts,
             "rows": self.acc_parents.len(),
             "solved": solved,
             "entries": self.acc_parents.iter().map(|e| serde_json::json!({
@@ -9253,6 +9306,32 @@ impl OkSession {
             // **父自己画在哪** —— 用来分辨两个候选：画的那条路没吃挂点，
             // 还是**挂点本身算在错的空间**（父是头发饰品，它该在头附近）。
             "target_part_index": self.parts_of_accessory_slot(e.target_slot).first().map(|i| *i as i64),
+            // **第三个索引空间**：UE 的 `Parts` 与 Rust 的 `parts` 对不对齐，没人验过。
+            // 用名字对一次 —— 上一刀「父掉了 23.7 cm」而那个值接近挂接点，
+            // **嫌疑是我读错了是谁**。
+            // **稳定对应**：序号在两边不是同一个空间（UE 少一个 head ⇒ 整段差 1）
+            // ⇒ 改报「role ＋ 它在该 role 里的第几个」，UE 照这个找。
+            // **分得开的那条验收腿**：`part.positions` 是蒙皮後的顶点本身。
+            // 包围盒原点在静止态分辨不出顶点变化（骨骼不动、它不重算），
+            // 而这个质心在同一次跑里的 on／off 两个状态都印得到 ⇒ 对齐，而且分得开。
+            "vtx_centroid": self.parts_of_accessory_slot(e.slot).first()
+                .and_then(|i| self.parts.get(*i)).map(|p| crate::acc_parent_ext::centroid_of(&p.positions)),
+            "vtx_count": self.parts_of_accessory_slot(e.slot).first()
+                .and_then(|i| self.parts.get(*i)).map(|p| p.positions.len() as i64),
+            "target_vtx_centroid": self.parts_of_accessory_slot(e.target_slot).first()
+                .and_then(|i| self.parts.get(*i)).map(|p| crate::acc_parent_ext::centroid_of(&p.positions)),
+            "part_nth": self.parts_of_accessory_slot(e.slot).first().map(|i|
+                self.parts[..*i].iter().filter(|p| p.role == self.parts[*i].role).count() as i64),
+            "target_part_nth": self.parts_of_accessory_slot(e.target_slot).first().map(|i|
+                self.parts[..*i].iter().filter(|p| p.role == self.parts[*i].role).count() as i64),
+            "target_role": self.parts_of_accessory_slot(e.target_slot).first()
+                .and_then(|i| self.parts.get(*i)).map(|p| p.role.clone()),
+            "part_role": self.parts_of_accessory_slot(e.slot).first()
+                .and_then(|i| self.parts.get(*i)).map(|p| p.role.clone()),
+            "part_name": self.parts_of_accessory_slot(e.slot).first()
+                .and_then(|i| self.parts.get(*i)).map(|p| p.name.clone()),
+            "target_part_name": self.parts_of_accessory_slot(e.target_slot).first()
+                .and_then(|i| self.parts.get(*i)).map(|p| p.name.clone()),
             "attach_xyz": self.acc_parent_bone_world(&e.bone).map(|m| serde_json::json!(
                 [m[0][3], m[1][3], m[2][3]])),
             // **而 on／off 要在同一次跑里读得出来**：跨两次跑的截图比不了（相位不同），

@@ -1,4 +1,4 @@
-use std::env;
+﻿use std::env;
 use std::path::PathBuf;
 
 #[global_allocator]
@@ -9,6 +9,20 @@ fn main() {
     std::panic::set_hook(Box::new(|info| {
         eprintln!("ok-extract error: {info}");
     }));
+    // `OK_TEX_RELIEF_FILE=a.png,b.png`: measure drawn-stroke depth in existing PNGs and stop. **Both sides of a
+    // texture comparison, in one unit**: ours is the composite we write out, the other side is whatever the shoot
+    // or the original install provides -- and "our texture reads -2" decides nothing until the same number exists
+    // for the reference (2026-12-11; the in-pipeline call site sees the *pre-composite* texture, which is flat, so
+    // a file mode is the only way to measure the picture that actually carries the strokes).
+    if let Ok(list) = env::var("OK_TEX_RELIEF_FILE") {
+        for path in list.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+            match std::fs::read(path) {
+                Ok(bytes) => ok_extract::report_texture_relief(path, &bytes),
+                Err(e) => eprintln!("ok-extract: RELIEF file={path} read-failed err={e} (instrument failure)"),
+            }
+        }
+        return;
+    }
     let mut args = env::args().skip(1);
     let Some(game) = args.next() else {
         eprintln!("usage: ok-extract <game_root> <out_dir> [card.png]");
@@ -298,3 +312,4 @@ fn main() {
         }
     }
 }
+
