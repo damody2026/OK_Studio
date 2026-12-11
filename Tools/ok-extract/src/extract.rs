@@ -924,7 +924,7 @@ pub(crate) fn extract_session_from_info(
                 mat.floats.insert("_DetailNormalMapScale".into(), card.body_detail_power);
                 // VisibleAddBodyLine overwrites the draw material after it is
                 // loaded; mm_base's serialized default is always on.
-                let line_on = if card.body_draw_add_line { 1.0 } else { 0.0 };
+                let line_on = crate::material_editor::body_render_line_pass_flag(card.body_draw_add_line);
                 // **Said, because it is the discriminator for (丙)7 and nothing printed it.** The reference has a
                 // fine dark contour under the breast and in the cleavage; we have none, and `main_skin` declares
                 // exactly one line pass: `_LineMask` (`deftex=black`) gated by `_linetexon` (declared default 1).

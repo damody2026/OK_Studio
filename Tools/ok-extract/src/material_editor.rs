@@ -824,6 +824,32 @@ pub(crate) fn relief_stats(w: u32, h: u32, luma: &[u8], r: u32, cells: u32)
     (deepest, inner, c10, c20, c30, grid)
 }
 
+/// **The body's line pass belongs to the composite, not to the renderer** -- so the renderer's flag is 0,
+/// whatever the card says.
+///
+/// KK hands `body.drawAddLine` to `matDraw`, the material `CustomTextureControl` composites the body texture
+/// with (`ChaControl.cs:4877`), and hands `mt_body_detail`'s `_LineMask` to the same `matDraw`
+/// (`:4893`). Its *renderer* material gets neither: measured on the original, `_LineMask` is null there and
+/// setting `_linetexon` to 0 moves **zero** pixels (B line, 2026-12-11) -- the line pass on that side draws
+/// nothing at all. We deliver the draw material as the renderer's material, so both the mask and the card's
+/// flag landed on the render pass and we drew strokes the original does not draw there: the collarbone V, one
+/// stroke per shoulder and a dot at the navel, 2949 texels of the mask's green channel. The A/B that proves
+/// the target: with the flag at 0 the collarbone ridge goes -23.7 -> **-11.1** against the reference's -10.6,
+/// and the midline and central torso do not move -- so 0 lands on the reference, and the remaining -11 is the
+/// texture and shading, not this pass.
+///
+/// **Returning a constant is the point**: not writing the key would leave KKUTS's *declared* default of 1
+/// (`KKUTSBindings.inl:310`) in force, which is the opposite of the intent. A later writer -- the card's own
+/// MaterialEditor entry for this material -- still wins, and should: on that side ME addresses the renderer.
+///
+/// This is the **third** instance of one cause (`cm_m_body` colour lookups and `_OutlineAdjust` falling back to
+/// its declared default are the other two): **we deliver the draw material, so everything that lives on the
+/// draw material gets used as a render parameter.** Fixing the cause would re-point three consumers at once
+/// (ME float/colour lookups, the shader-family recipe, and the reader finding MIDs by name), so each instance
+/// is deliberately fixed minimally and faithfully instead; the cause is parked with two birth conditions (a
+/// fourth instance, or a need for the renderer material's parameters as a set).
+pub(crate) fn body_render_line_pass_flag(_card_draw_add_line: bool) -> f32 { 0.0 }
+
 /// **How many texels of this texture one centimetre of body is worth**, `OK_UV_DENSITY=1`. A ridge measured on a
 /// picture and one measured on a texture are not the same reading until both windows cover the same distance *on
 /// the body*: the shoot's 11 px box is 0.78 cm at its framing, so the texture-side box has to be whatever texel
@@ -940,6 +966,27 @@ pub(crate) fn report_texture_relief(part: &str, png: &[u8]) {
 /// the new question (*which* strokes) confidently and wrongly, so the gate pins a blob at a known place.
 /// The relief instrument. A unit that reads "-33" on flat skin, or "0" on a real stroke, would answer the shoot's
 /// question confidently and wrongly in **either** direction, so the gate pins both ends.
+#[cfg(test)]
+mod body_line_pass_tests {
+    use crate::material_editor::body_render_line_pass_flag;
+
+    #[test]
+    fn the_renderers_body_line_pass_is_off_whatever_the_card_asks() {
+        // **Both arms of the card's field**, because the whole point is that the renderer's flag does not
+        // follow it: KK gives `body.drawAddLine` to the composite's material, not to the renderer's
+        // (`ChaControl.cs:4877`). A test that only checked the `true` card would pass just as well on the old
+        // `if draw { 1 } else { 0 }`, which is what this replaces.
+        assert_eq!(body_render_line_pass_flag(true), 0.0,
+            "the card asking for the added line must not turn on the render pass: that line belongs to the \
+             composite, and drawing it here is the collarbone we draw and the original does not");
+        assert_eq!(body_render_line_pass_flag(false), 0.0);
+        // And it must be *written*, not omitted: KKUTS declares `_linetexon` default 1, so an absent key
+        // leaves the pass on. This asserts the shape of the value, which is what the caller inserts.
+        assert!(body_render_line_pass_flag(true).to_bits() == 0.0f32.to_bits(),
+            "the flag has to be a real 0 the caller can insert, not a sentinel");
+    }
+}
+
 #[cfg(test)]
 mod relief_tests {
     use crate::material_editor::relief_stats;
