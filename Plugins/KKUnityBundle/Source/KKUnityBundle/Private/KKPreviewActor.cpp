@@ -6370,6 +6370,15 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 				? ((bHead || bHairPart) ? FName(TEXT("cf_s_head")) : NAME_None)
 				: FName(*BakedFollowBone);
 		}
+		// **刚性子饰品走哪一条的判别锚**（2026-12-11 协调者钉的三样之二）：
+		// `bSlotAcc` 为真 ⇒ UE 不设 `RigidFollowBone`、改用 socket 挂身体骨架
+		// ⇒ 那个刚性子饰品跟的是身体、不是父饰品 ⇒ 那就是缺口。
+		// **带名字** —— 今天第四次栽在「分不出是哪一个」上。
+		if (FPlatformMisc::GetEnvironmentVariable(TEXT("OK_OKAP_TRACE")) == TEXT("1"))
+			UE_LOG(LogTemp, Display,
+				TEXT("okAp rigid name=%s slot_acc=%d can_skel=%d skel_kind=%d parent_bone=%s follow=%s"),
+				*Name, bSlotAcc ? 1 : 0, bCanSkel ? 1 : 0, View.skel_kind, *ParentBone,
+				*Part.RigidFollowBone.ToString());
 		if (bHairPart && !bCanSkel)
 		{
 			UE_LOG(LogTemp, Display, TEXT("OK hair static %s kind=%d parent=%s"), *Name, View.skel_kind, *ParentBone);
@@ -9580,8 +9589,14 @@ void AKKPreviewActor::CaptureRigidFollowerNeutral()
             if (Part.RigidFollowBone.IsNone() || Part.bRuntimeAccessory || Part.bSlotAttached || CpuRigidNeutralBones.Contains(Part.RigidFollowBone)) continue;
             float Matrix[16];
             if (Session.BoneWorldMatrix(Part.RigidFollowBone.ToString(),Matrix))
+            {
+                // **第三样：那根骨解不解得出来**（判别的後半，印在同一行最省）。
+                if (FPlatformMisc::GetEnvironmentVariable(TEXT("OK_OKAP_TRACE")) == TEXT("1"))
+                    UE_LOG(LogTemp, Display, TEXT("okAp rigid-solve follow=%s solved=1"),
+                        *Part.RigidFollowBone.ToString());
                 CpuRigidNeutralBones.Add(Part.RigidFollowBone,OKSkinPaletteToUnreal(Matrix));
-            else UE_LOG(LogTemp,Warning,TEXT("OK CPU rigid socket unavailable %s"),*Part.RigidFollowBone.ToString());
+            }
+            else UE_LOG(LogTemp,Warning,TEXT("OK CPU rigid socket unavailable %s (okAp rigid-solve solved=0)"),*Part.RigidFollowBone.ToString());
         }
 		return;
 	}

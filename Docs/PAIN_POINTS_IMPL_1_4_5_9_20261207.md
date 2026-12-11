@@ -5585,3 +5585,50 @@ const bool bSlotAcc = OKSkelMeshEnabled() && BodySkel && !ParentBone.IsEmpty() &
 | `update_render_follow` | 子饰品自己有多个 renderer | **一张卡**（C001 slot 2 已找到） | 第二支：值得量 |
 | 刚性的 socket／GPU 路 | **`OK_SKELMESH=1` 或 live GPU** | **一个环境变量** | 第三支变体：延後带名字，而可立刻触发 |
 
+## §AR26　那把尺做出来了，而它第一个读数就说「那条路在这里不适用」
+
+照协调者钉的：锚印三样（`bSlotAcc`、`RigidFollowBone`、`BoneWorldMatrix` 解不解得出来）
+**并带部件名字**（今天第四次栽在「分不出是哪一个」上）。
+
+### 读数（`C001_probe.png`，`OK_OKAP_TRACE=1`）
+
+| 量 | 读数 |
+|---|---:|
+| `okAp rigid name=…` 行数 | **239** |
+| 其中 **`slot_acc=1`** | **0** |
+| `parent_bone` 非空 | **0**（全部是空字串） |
+| `okAp rigid-solve` | **0** |
+
+样本：
+```
+okAp rigid name=o_body_a      slot_acc=0 can_skel=1 skel_kind=1 parent_bone= follow=None
+okAp rigid name=MP40_bag      slot_acc=0 can_skel=0 skel_kind=0 parent_bone= follow=a_n_headside
+okAp rigid name=hibarizipper  slot_acc=0 can_skel=0 skel_kind=0 parent_bone= follow=a_n_bust
+```
+
+### ⇒ 判（协调者的三支，落在第一支＋第三支）
+
+1. **`bSlotAcc` 一个都没有为真（0/239）** ⇒ **那条 socket／GPU 路在读卡器默认下走不到**
+   —— 两个独立的原因**各自足够**：`OK_SKELMESH` 未设（`OKSkelMeshEnabled()` 为假），
+   **而 `ParentBone` 全部是空字串**（`!ParentBone.IsEmpty()` 也不成立）
+   ⇒ 照协调者第一支：**写成「不适用」，而不是「未验」**，依据就是这两条。
+2. **而这张 probe 卡判不了 (i) 那一条**：它的骨名是 `__probe__`（非法）
+   ⇒ `rigid_follow_bone` 解不出来 ⇒ **保留降级点**（`follow=a_n_headside`／`a_n_bust`）
+   ⇒ **那是正确行为，不是缺口** ⇒ **不能拿这张卡判**（照协调者第三支「照实报」）。
+3. **`okAp rigid-solve` 0 次** ⇒ 那个 CPU 解骨分支这次没跑到
+   ⇒ 要判 (i) 覆盖的那一条，**需要一张骨名合法的刚性子饰品卡**。
+
+### ⇒ 下一刀（很小）
+
+**先探出 C001 slot 2 的合法骨名**（拿一个 **runtime** 子去探，才会走到
+`bone-not-in-target-rig (has: …)` 那条枚举式的拒绝；刚性子在更早一步就被拒绝，**枚举不到**），
+再用那个骨名重做一张**刚性子**的卡，然後读 `okAp rigid` 与 `okAp rigid-solve`。
+
+### 现在的未量集合
+
+| 路 | 状态 |
+|---|---|
+| `update_render_follow` | 条件已知（槽有多个 renderer），**C001 slot 2 符合**，未量 |
+| 刚性的 socket／GPU 路 | **不适用**（0/239，两个独立原因） |
+| **(i) 覆盖的 `RigidFollowBone` 那条** | **未判** —— 需要骨名合法的刚性子饰品卡 |
+
