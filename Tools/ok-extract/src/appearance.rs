@@ -617,6 +617,21 @@ fn export_edited(root:&Path,r:&J,raw:&[u8],output:&Path)->Result<J,String>{
 }
 pub fn request(root:&Path,path:&Path)->Result<J,String>{
  let r:J=serde_json::from_slice(&crate::gamefs::read(path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+ // **`in_place` 的白名单，由码强制。**
+ //
+ // `in_place` **跳过预览重建**。对挂点是对的（**挂点不改任何部件** ⇒ 没有东西需要重建），
+ // **而对任何会改变外观的编辑就是错的**：那张卡会留着一张**与内容不符的预览**，
+ // 症状是「**卡看起来没变、打开才发现变了**」—— 半年後才咬人的那一种。
+ //
+ // ⇒ **一个「跳过重建」的捷径，正确性取决于呼叫端的种类 ⇒ 那个条件必须由码强制，不能靠记得。**
+ // 放在这里（而不是那个分支里）是因为：**任何**带 `in_place` 的请求都会经过这里。
+ if r["in_place"].as_bool()==Some(true){
+  const SKIPS_REBUILD_SAFELY:&[&str]=&["accessory_bone_parent"]; // 只改 parentKey 与 okAp，不动部件
+  let action=text(&r,"action")?;
+  if !SKIPS_REBUILD_SAFELY.contains(&action){
+   return Err(format!("`{action}` 会改变外观，不能用 `in_place` 跳过预览重建 —— 那会留下一张与内容不符的预览。可以这样用的只有：{SKIPS_REBUILD_SAFELY:?}"));
+  }
+ }
  // The street's clinics and salon: a copy of her card with someone else's face shape and/or dyed hair (properties::restyle).
  // No game root or cache: the card alone. Request: card, output, donor (a card path, optional), hair_rgb ("#rrggbb", optional),
  // dress ([{outfit, part, id, color}], the shops' clothes, or [{outfit, accessory, id, parent, colors}], their accessories,

@@ -326,7 +326,12 @@ mod one_spelling_tests {
         // 在整个档上比会**自我满足** —— 写侧改坏了，门照样绿（2026-12-11 的反面臂抓到的，
         // 和 `OK_NO_LUT` 那次同一个形状）。所以只看第一个 `#[cfg(test)]` 之前的生产码。
         let me = &whole[..whole.find("#[cfg(test)]").expect("找不到测试段的起点")];
-        assert!(me.len() > 3000 && me.len() < whole.len(), "切出来的生产码不对：{}", me.len());
+        // **两向**（协调者 2026-12-11）：只断言「比整档短」是**单向**的 ——
+        // 切过头也满足它（`session.rs` 那次切出 382 字，当然比整档短，而那条抓不到）。
+        // ⇒ 再钉一个**锚点**：本来要量的那个东西必须**在切出来的这段里**。
+        assert!(me.len() < whole.len(), "没切到东西：{} vs {}", me.len(), whole.len());
+        assert!(me.contains("pub(super) fn apply_to_blocks("),
+            "切过头了：要量的那支函数不在切出来的这段里（{} 字）", me.len());
 
         // 生产用途那三处都走常数：定义一处、写侧一处、读侧一处、夹具一处。
         assert_eq!(me.matches("const PARENT_KEY: &str = \"parentKey\"").count(), 1,
@@ -399,5 +404,33 @@ mod ignoring_reader_tests {
         // 开关一开，那段读取整个不走：`filter` 挂在 `png_chunk` 的结果上。
         assert!(prod.contains(".filter(|_| !ignore_okap)"),
             "开关没有真的挡住那段读取（写法变了就改这道门，并说出原本钉的是什么）");
+    }
+}
+
+#[cfg(test)]
+mod in_place_whitelist_tests {
+    /// **`in_place` 只接受已知不改部件的请求种类。**
+    ///
+    /// `in_place` 跳过预览重建 ⇒ 对挂点是对的（不改部件），**而对任何会改外观的编辑就是错的**：
+    /// 卡会留着一张**与内容不符的预览**，症状是「卡看起来没变、打开才发现变了」。
+    /// ⇒ **一个「跳过重建」的捷径，正确性取决于呼叫端的种类 ⇒ 那个条件必须由码强制，不能靠记得。**
+    ///
+    /// 这道门看的是 `appearance.rs`（**另一个档** ⇒ 不必切掉门自己）。
+    #[test]
+    fn in_place_is_refused_for_anything_that_changes_how_she_looks() {
+        let host = include_str!("../appearance.rs");
+        assert!(host.len() > 100_000, "来源档读不到：{}", host.len());
+
+        // 白名单存在，而且**今天只有挂点那一种**。
+        assert!(host.contains(r#"const SKIPS_REBUILD_SAFELY:&[&str]=&["accessory_bone_parent"];"#),
+            "白名单不见了，或多／少了种类 —— 加一种之前要先确认它真的不改部件");
+        // 检查在**入口**，不在那个分支里：任何带 `in_place` 的请求都要经过它。
+        let at_entry = host.find(r#"if r["in_place"].as_bool()==Some(true){"#).expect("入口那段不见了");
+        let at_branch = host.find(r#"if text(&r,"action")?=="accessory_bone_parent""#).expect("那个 action 不见了");
+        assert!(at_entry < at_branch,
+            "白名单跑到那个 action 的分支後面了 —— 新加的 action 就绕得过它（{at_entry} vs {at_branch}）");
+        // 拒绝时**指名是哪一种**。
+        assert!(host.contains("会改变外观，不能用 `in_place` 跳过预览重建"),
+            "拒绝的讯息没说清楚为什么");
     }
 }
