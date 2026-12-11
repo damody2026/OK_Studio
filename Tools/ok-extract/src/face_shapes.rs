@@ -203,6 +203,20 @@ pub(crate) fn apply_default_fbs(mesh: &mut ExtractedMesh, authored_fbs: Option<&
     }
     let names: Vec<&str> = mesh.blend_shapes.iter().map(|(name, _)| name.as_str()).collect();
     let weights = default_fbs_weights(&mesh.name, &names, authored_fbs);
+    // **我们交付的 FBS 权重，一个可以直接读的出口**（2026-12-11，B 线要同卡对照）。
+    // 原作那一侧是 `SetBlendShapeWeight(index, value)`，而探针在活游戏里读到
+    // `eye_face.f00_def_cl = 33` / `def_op = 67`（c06）⇒ 要与我们这一行并排看。
+    // **两边都要看得到** ⇒ `ffi_log`（读卡器／游戏）＋ `eprintln!`（CLI）各一份。
+    if std::env::var("OK_EYE_WEIGHTS").is_ok() {
+        let shown: Vec<String> = names.iter().zip(&weights)
+            .filter(|(_, w)| **w > 0.0)
+            .map(|(n, w)| format!("{n}={w:.4}"))
+            .collect();
+        let line = format!("FBSW {} channels={} nonzero={} [{}]",
+            mesh.name, names.len(), shown.len(), shown.join(" "));
+        eprintln!("{line}");
+        crate::ffi::ffi_log(1, &line);
+    }
     let n = mesh.positions.len();
     let mut touched = 0usize;
     let mut maxd = 0.0f32;
