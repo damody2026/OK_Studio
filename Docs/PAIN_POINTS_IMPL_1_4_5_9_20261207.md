@@ -11927,3 +11927,36 @@ normal detail scale stage=as_delivered role=head mesh=cf_O_face present=true val
 ⇒ **而 `ok.Mat list <filter>` 会把两个名字与 parent 一起印，所以它是找「哪个字串碰得到」的那一步。**
 **⇒ 判準：一个过滤器要讲明它比对什麼，否则 0 永远分不出「没有」与「碰不到」。**
 
+## §AR179　**`_Flat` 那个未验项结清了：0 px** —— 推论变成读数，而那句保留一次都不必加
+
+### ① 为什麼这件要先做（协调者的杠杆）
+
+**读卡器走 live 那条路 ⇒ 今晚每一个画面读数都是经过 `_Flat` parent 取的**
+⇒ **若那个 parent 在别处与本尊不同，今晚所有「我们对原作」的差里都混着它。**
+**⇒ 而我先前只能说「强度 0 ⇒ 应该没差」，那是推论。**
+
+### ② 做法：让本尊 parent 上画面一次（协调者给的第 1 条路）
+
+**`OK_NO_FLAT_FACE_PARENT=1`**（`KKRuntimeSharedMaterial.cpp` 的 `OKRuntimeFlatFaceParent` 开头，debug only）
+⇒ **用环境变数而不是 cvar，因为 parent 是在建材质时选的，那时主控台指令还没机会跑**；读一次，一个 process 一次 `getenv`。
+
+| | 脸的 parent（`ok.Mat list cf_O_face`） |
+|---|---|
+| 预设 | `M_ForgeSkin_Flat`／`M_ForgeSkin_Outline_Flat`（而 `__OK_FaceFlatten = 0.000000`，每个 slot） |
+| `OK_NO_FLAT_FACE_PARENT=1` | `M_ForgeSkin`／`M_ForgeSkin_Outline` |
+
+**同一张卡（`Alice_keiyuu`）、同一个「臉部」取景、两趟读卡器**（先本尊、後 `_Flat`）⇒ `image_diff`：
+> **changed_px = 0，mean 0.05，最差 tile 0.5**（人物区 544–1168 × 140–900）
+
+**⇒ 结论（读数，不是推论）**：**`_Flat` parent 在强度 0 下与本尊画得一模一样**
+⇒ **今晚所有读数不需要加那句保留，一次都不必。**
+
+### ③ 而一个取景上的坑（差点把 0 读成 25,264）
+
+**第一次比对报 25,264 px、最差 tile 130 在 y=72** ⇒ **那是「已載入3D」那条绿色提示**（一张有、一张没有）
+⇒ **避开它重量才是 0** ⇒ **而这正是「一个 0 要带取景」的反面**：**一个非 0 也要带取景，否则 UI 会冒充差异。**
+
+### ④ 而那支开关留着
+
+**它是一支臂，不是一个修法** ⇒ **下一次有人怀疑「我们的脸 parent 不对」时，这一问一行就能重答。**
+

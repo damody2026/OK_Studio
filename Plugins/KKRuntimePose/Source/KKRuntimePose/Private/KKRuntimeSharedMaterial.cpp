@@ -569,6 +569,14 @@ UMaterialInterface* OKRuntimeFlatFaceParent(UMaterialInterface* Parent,bool bLiv
  // Turned to 0 later it stays on the _Flat parents at strength 0, so turning it up again needs no reload. The card
  // reader asks live: its slider turns it on whenever (with the default 0 it never could).
  static const bool StartedOff=OKFaceFlattenStrength()<=0;
+ // **`OK_NO_FLAT_FACE_PARENT=1`: keep the plain parent, for diagnosis only.** The reader asks live, so every head
+ // part is drawn through the `_Flat` parent even at strength 0 -- which means every "ours against the original"
+ // reading taken in the reader went through it. That it changes nothing at strength 0 was an inference until this
+ // switch let the two parents be photographed on the same card and subtracted (2026-12-12). An environment
+ // variable rather than a cvar because the parent is chosen while the materials are built, before a console
+ // command could run; read once, so it costs one `getenv` per process.
+ static const bool Plain=!FPlatformMisc::GetEnvironmentVariable(TEXT("OK_NO_FLAT_FACE_PARENT")).IsEmpty();
+ if(Plain)return nullptr;
  if(!Parent||(StartedOff&&!bLive))return nullptr;
  static TMap<TWeakObjectPtr<UMaterialInterface>,TWeakObjectPtr<UMaterialInterface>> Cache;static TSet<TWeakObjectPtr<UMaterialInterface>> Absent;
  if(const auto* Hit=Cache.Find(Parent))if(Hit->IsValid())return Hit->Get();
