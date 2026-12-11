@@ -112,7 +112,27 @@ pub(crate) fn log_eligibility(session:&OkSession,size:f32){
    if named(&BELLY){on_belly+=1;}
    if named(&BUST){on_bust+=1;}
   }
-  crate::ok_log!("ok-extract: preg-eligible part={} role={} kind={} private_rig={} inflated={} size={size} skel_bones={} belly={belly} bust={bust} verts_on_belly={on_belly}/{} verts_on_bust={on_bust}",
+  // **A private-rig part is judged on its own skeleton, not on the body's** -- that is what the branch at
+  // the top of `apply` does, so the counts above (weights against the body bind skeleton) are the wrong
+  // ruler for `kind=4`. These three read that branch's own premises: whether `editor_bind_source` yields
+  // anything at all during an open, how many of the private rig's bone names are `BELLY`, and how many of
+  // its vertices carry a weight on one.
+  let (mut bind,mut priv_belly,mut priv_on_belly,mut priv_total)=("n/a",0usize,0usize,0usize);
+  if let Some(runtime)=part.runtime_accessory.as_ref() {
+   bind="no";
+   if let Some((mesh,_))=runtime.editor_bind_source(&rest) {
+    bind="yes";priv_total=mesh.rest_positions.len();
+    if let Some(private)=&mesh.smr_skel {
+     priv_belly=private.names.iter().filter(|n|BELLY.contains(&n.as_str())).count();
+     for j in 0..mesh.rest_positions.len() {
+      let Some(indices)=mesh.bone_idx.get(j) else{continue;};let Some(weights)=mesh.weights.get(j) else{continue;};
+      if indices.iter().zip(weights).any(|(b,w)|*w>0.
+        &&private.names.get(*b as usize).is_some_and(|n|BELLY.contains(&n.as_str()))){priv_on_belly+=1;}
+     }
+    }
+   }
+  }
+  crate::ok_log!("ok-extract: preg-eligible part={} role={} kind={} private_rig={} inflated={} size={size} skel_bones={} belly={belly} bust={bust} verts_on_belly={on_belly}/{} verts_on_bust={on_bust} priv_bind={bind} priv_belly={priv_belly} priv_verts_on_belly={priv_on_belly}/{priv_total}",
    part.name,part.role,part.skel_kind,part.runtime_accessory.is_some(),
    part.skel_kind==1&&part.runtime_accessory.is_none(),
    rest.names.len(),part.rest_positions.len());
