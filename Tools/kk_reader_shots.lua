@@ -298,8 +298,19 @@ local function main()
   local before
   local okv, err = xpcall(function()
     -- "gameroot=<folder> user=yes|no" (OKReaderScreen.cpp): a folder that was not the user's own goes back to "default".
-    local g = call("ui_exec", { command = "ok.ReaderScreen gameroot" })
-    local root, user = g:match("gameroot=(.-) user=(%a+)")
+    -- reader_launch can return while the UI channel is not listening yet: the 4th "no game answers on the UI
+    -- channel" of 2026-12-12 stopped the reader 5 s after launch with its log still in engine init (264-274-F
+    -- addendum 39). So the first question is retried for up to 60 s, each retry printed; it still fails if the
+    -- channel never answers.
+    local g, root, user
+    local t_first = ok.time.time()
+    while true do
+      g = call("ui_exec", { command = "ok.ReaderScreen gameroot" })
+      root, user = g:match("gameroot=(.-) user=(%a+)")
+      if root or ok.time.time() > t_first + 60 then break end
+      print(("UI channel not answering yet (%.0f s after launch), retrying"):format(ok.time.time() - t_first))
+      ok.time.sleep(3)
+    end
     if not root then error("cannot read the reader's game folder: " .. g, 0) end
     before = user == "yes" and root or "default"
     print("game root before: " .. root .. " user=" .. user)
