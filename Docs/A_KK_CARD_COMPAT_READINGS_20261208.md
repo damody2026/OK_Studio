@@ -2493,6 +2493,26 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 ## 2026-12-11（三十六）主线收口条件的盘点（写完就停，不据它自己开新工作）
 
+> ### 计数（**2026-12-11 晚：协调者撤回一笔归类後，重述**）
+> **当前：9 (丙)**，而上一版报的「8 (丙)」已失效。这一轮的两次移动：
+>
+> | 笔 | 先前 | 现在 | 为什么动 |
+> |---|---|---|---|
+> | c12 的眉毛（清单补对） | (丙) | **(甲)** | 缺 mod 代入白 ⇒ 两侧同因（`7ed9e20e4`），**没有被撤回** |
+> | 眉毛那道蓝线（7 张） | 一度 (甲) | **回到 (丙)** | B 线开阴影後整条眉毛变**深藏青／紫**，而原作是**灰眉＋只在下缘一道** ⇒ 「我们把它关掉了」讲不通，**因为打开也是错的** |
+> | 淡紫那一圈（3 张） | 一度「暂 (甲)」 | **回到 (丙)** | 开阴影後是**暗李子色**（c04 (66,25,67)／c11 (67,19,54)／c05 (76,28,69)）：**色相对、暗约 3 倍、铺满整圈** |
+>
+> ⇒ **10 → 8 → 9**：c12 那一笔仍是 (甲)，而眉毛与淡紫**合成一笔 (丙)**（下面量到它们同一个成因）。
+> 系统性仍剩 **2**（眼睑开合、色调），**(丙)7 是「读数已过期、待重拍」**，
+> 而 **(丙)4（粉色亮面）已排除与阴影项有关**（B 线：开阴影後完全不变）。
+>
+> ### 而那一笔归进排除、**要被看见**（这一句**仍然成立**，只是范围缩小）：
+> **无阴影画风把原作 `_shadowcolor` 画的那道笔画整条关掉**，影响 12 张里 7 张的脸。
+> 这不是「阴影变淡」那种差异 —— 原作用那个属性画的是一道**看起来像线稿**的笔画。
+> 使用者可能会说「我没打算连眉毛的细节一起拿掉」，而他要**看得到这个代价**才决定得了。
+> ⇒ **一笔归进排除但被看见的差异，和一笔被忽略的差异，不是同一件事。**
+> **而「关掉」只是其中一半**：打开之後我们画成**全域满强度**，所以它**同时**是一笔 (丙)。
+
 > ### 一句话结论（2026-12-11 修正，原来那句**低估**了缺口）
 > **唯一还没对上的画面差异是「眼线环」，涉及八张卡（c01 c02 c04 c05 c07 c09 c10 c11）；
 > 其中六张的机制已经量清，另三张（淡紫 c04 c05 c11）还缺一个读数。**
@@ -2544,6 +2564,345 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 | `Forge/main_alpha` 那一笔（c06） | 有表可查、**单一个案**（表里没有 `_Color`）⇒ 不是一族 | `717b18be1` |
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
+
+## 2026-12-11（五十三）`_ambientshadowG`：**两侧都是全域常数，而 rgb 逐位元相同** ⇒ 差异不在它的值
+
+### 一、它是什么（我们这侧，读表）
+
+**常数（float4 uniform），每一支 shader 都是**，从来不是贴图、也不是逐顶点：
+`_ambientshadowG` 在 **70 个** `*Bindings.inl` 的 uniform 表里出现（`ForgeSkin:42` offset 496、
+`ForgeEyeWhiteLod:8` offset 96、`KKUTS:88`、`Koikano*`、`Outline*`…），**全部是 `,4,0,0`（float4）**，
+而 texture 表里**一次都没有**。喂它的是 `KKRuntimeSharedMaterial.cpp:391`：`V=Scene.Ambient`
+（一个**场景全域**），alpha 从 `_ShadowDepth` 来。
+⇒ **协调者那条「常数 ⇒ 全域均匀」的支成立**，而下面一节说明它**不足以**解释差异。
+
+### 二、原作那一侧（KK 世代 decomp，`kk_decomp/Assembly-CSharp/ChaShader.cs:250-255`）
+
+```csharp
+public static void ChangeAmbientShaodwColor(float depth) {
+    Color value = new Color(0.019f, 0.027f, 0.039f);
+    value.a = depth;
+    Shader.SetGlobalColor(_ambientshadowG, value);
+}
+```
+
+⇒ **原作也是一个全域常数**（`SetGlobalColor`），而 rgb 是 **(0.019, 0.027, 0.039)**。
+我们这侧 `KKRuntimeDisplayProfile.cpp:18` 写的是 **`FLinearColor(0.019f, 0.027f, 0.039f, 0.f)`**
+⇒ **三个数逐位元相同**（那一行的注解本来就写著它取自 `ChaShader.ChangeAmbientShaodwColor`）。
+
+⇒ **所以「色相对」是必然的**：那个常数 **B(0.039) > G(0.027) > R(0.019)** ⇒ **蓝紫**，
+而那正是 B 线量到的 (66,25,67)／(67,19,54)／(76,28,69) 的色相。**那个蓝紫是原作自己的颜色。**
+
+### 三、alpha：原作 **0.26**，而我们**在无阴影时强制 1**
+
+- 原作：`Character.cs:285` `shadowDepth = Config.EtcData.shadowDepth`，预设 **0.26**
+  （`Config/EtceteraSystem.cs:17`、`Character.cs:29`、`CustomConfig.cs:156` 重设也是 0.26）；
+- 我们：`material_editor.rs:493` 从 `system.xml` 读 `<shadowDepth>`（缺省 0.26）後**存 `1−depth`**，
+  UE 端 `V.A = StudioShadowGlobals ? X : 1−X`，而 maker 设定档里 `StudioShadowGlobals=false`
+  ⇒ **算回 0.26，是对的**；
+- **但** `KKRuntimeSharedMaterial.cpp:391` 末端：`if(!Scene.EnableShadows && Recipe!=KoikanoSkin) V.A=1;`
+  ⇒ **产品预设（无阴影）下 alpha 被强制 1**，即原作量的 **1/0.26 ≈ 3.85 倍**。
+
+### 四、而这解释哪一半、不解释哪一半（分清）
+
+| 现象 | 这一节解释了吗 |
+|---|---|
+| **色相**（蓝紫、B≥R） | **解释**：两侧同一个常数 |
+| **产品预设下的量** | **解释**：alpha 被强制 1 ⇒ ≈3.85 倍 |
+| **B 线开阴影那一组仍然暗 3 倍** | **不解释** —— 那一组 alpha 走的是 `1−X`＝0.26、是对的 ⇒ 暗出来的量**另有来源** |
+| **「全域、满强度」而原作「局部、沿缘」** | **不是常数造成的** —— 一个全域常数**没有位置**；位置来自**乘在它上面的逐像素那一项**，而在 kage／眉毛这一族那一项是 `_MainTex × _Color`，**而我们的 `_MainTex` 是代入物**（眼线实测 217 bytes／32×32／a≡0；kage 是宣告的白）⇒ **和链 1 同一个成因**，阴影项只是放大器 |
+| **身体斑块、虹膜浅蓝** | **没量** —— 那些部件有**真的**贴图，上面那条「缺贴图」的说法**用不上**；不要顺手算进去 |
+
+⇒ **一句话**：那个常数两侧相同，所以它定了**色相**；**量**在产品预设下被 alpha=1 放大约 3.85 倍；
+而**位置**（全域 vs 沿缘）要问那一项逐像素的因子，**在眉毛与 kage 上就是我们代入的那张贴图**。
+⇒ 眉毛 7 张与淡紫 3 张**合成一笔 (丙)**，而它和链 1 是**同一个机制的两面**。
+**我没有动 `EnableShadows` 或那个 display profile 的预设**（产品决定）。
+
+## 2026-12-11（五十二）`_linetexon` 自报的**活性证明**：它印得出来，而且**分得开**（1 与 0 都量到）
+
+同一支 release CLI、**KK 安装**（`F:\Koikatsu\Koikatsu1\Koikatu`）、`Content/CharacterCards/RefCards20261109`
+的 4 张**KK1 世代**卡，每张 EXIT=0：
+
+| 卡 | 自报那一行 |
+|---|---|
+| `klara` | `body line pass _linetexon=1 (card.body_draw_add_line=true)` |
+| `lan` | `body line pass _linetexon=1 (card.body_draw_add_line=true)` |
+| `qiu_wuji` | `body line pass _linetexon=0 (card.body_draw_add_line=false)` |
+| `luo_tianyi_ai` | `body line pass _linetexon=0 (card.body_draw_add_line=false)` |
+
+⇒ 三件事同时得到：**①那一行真的印**（4/4，不是「0 个档」那种空转）；
+**②它不是常数**（1 与 0 都出现 ⇒ 它**分得开**，一个永远印同一个值的仪器答不了这一问）；
+**③我们这侧的接线是通的** —— 交付值**等于**卡的 `body_draw_add_line`
+⇒ **线稿那一关在我们这侧不是被整体关掉的**。
+
+### 而 (丙)7 那 12 张的值**不在这台机器上**（明写）
+
+`F:\Koikatsu\Koikatsu1\Koikatu\UserData\chara\female` **现在是空的**
+⇒ 那 12 张今天我开不了 ⇒ **那一格的读数要从 B 线那一侧取**，而自报已经进了读卡器的 log，
+正是 `kk_reader_shots` 读回的地方。两条出路都已经先写死：
+- 那 7 张交付 **1** 而线仍没出现 ⇒ 往 **`_LineMask` 的内容**去问（那时才值得动那个 dump）；
+- 那 7 张交付 **0** ⇒ 问题在**我们为什么给 0**（卡的欄位解析，或原作并不看这个欄位）。
+
+## 2026-12-11（五十一）那一行「目前开着哪些臂」补上环境变数臂：**修法在印的那一侧**
+
+### 洞在哪（量到的）
+
+`Tools/kk_reader_shots.lua:671-686` 的做法是**读回读卡器自己的 log**、grep `OK arm NAME=VALUE`
+（**刻意不从 `--launch-env` 取**：一支悄悄掉出去的臂会让那一趟每张表都声称一个它没有的状态，
+ERROR_LOG 264-67）。而 **`OK_HEAD_DETAIL_TAKEN_OFF` 自报 0 处**（实测 grep）
+⇒ 那一行印 `<none>` 而臂其实开着 ⇒ **一个看起来和真的一模一样的假保证**。
+
+### 改了什么
+
+`profile.rs` 加两个东西（而不是在呼叫点各写一份字串）：
+- `arm_line(name, value)` —— **纯函数**，就是 `OK arm NAME=VALUE` 这个形状，让门能拿它去比；
+- `announce_arm(name, value)` —— 走 `profile::line`（**stderr ＋ `ffi_log` 两路**，因为视窗化的
+  Unreal 没有 console，而那支扫描看的就是读卡器的 log），**每个 `NAME=VALUE` 说一次**
+  （每进程一次会「第一张卡印、其余看起来像没有臂」）。
+`head_body.rs` 那支臂生效处呼叫它。
+
+### 门（两道）
+
+1. **形状从对侧读**：门去读 `Tools/kk_reader_shots.lua`、断言它真的含 `OK arm (OK_`
+   （**找不到就 FAIL** —— 否则这道门钉的是我自己的复述），再检查我们那一行满足那个 Lua pattern
+   的要求（值非空、不含 `:`、不含空白，否则会被截断）；
+2. **说一次／值变了再说一次／另一支臂不被吞掉**：`announce_once` 的纯版本直接断言三种情形。
+
+### 范围（明写）
+
+我**只**让这一支臂自报。Rust 侧 `OK_*` 的环境读取有数十处，而**大多不是臂**（快取、诊断、开关），
+**全面盘点不在这一问里** ⇒ 这一刀修的是「那一行看不见环境变数臂」这个**机制**（helper ＋ 门），
+而**哪些臂该自报要一支一支来**。
+
+## 2026-12-11（五十）两条规矩：**从对侧读格式**，与**在共用活树上怎么干净地验自己那一刀**
+
+（两条都该进 `Docs/MEASUREMENT_RULES.md`，**而那个档此刻带着别条线的未提交改动** ⇒ `-o` 洞① ⇒ 先留这里。）
+
+### 一、一道门要比对「两侧是否一致」时，**从对侧的档读出它的格式，不要在门里复述**
+
+2026-12-11 的实例：臂自报那道门不自己写 `OK arm NAME=VALUE` 的 pattern，
+而是**读 `Tools/kk_reader_shots.lua`**、断言那个档里真的有 `OK arm (OK_`（找不到就 FAIL），
+再拿我们要印的那一行去比它所要求的形状（值里不能有空白、不能有 `:`，否则那个 Lua pattern 会截断）。
+⇒ **复述的那种门，钉住的是「我对对侧的信念」，不是对侧。** 两侧于是不可能悄悄漂开。
+（同族：「一道门钉住的是你当时以为对的那个构造」——而这一条是那一族**做得到的处方**。）
+
+### 二、共用活工作树上，**只有「HEAD ＋ 只有我的改动」是干净的验法**
+
+别条线未提交的改动会让整个 crate 的**测试建置**红掉（今天两次：`acc_parents`、`ext_parent_world`），
+而那不是我的 bug、也不该让我的刀无限期押着。做法：
+
+```powershell
+git archive HEAD Tools/ok-extract Tools/ok-card-mods Tools/vendor Tools/kk_reader_shots.lua Plugins Source Config -o t.tar
+tar -xf t.tar -C <干净树>        # 105 MB，含 path 依赖与门要读的那几个档
+# 覆盖进自己那几个档，然后在那里跑全套测试与 --no-default-features
+```
+
+**而 UE 两个目标不必搬进去**：那种破坏只在**测试码**，而**非测试 lib 的 `cargo check` 是绿的**
+⇒ **UE 连的是 lib，不是测试** ⇒ 两个目标在主树就建得起来。
+⇒ 组合：**测试走干净树、UE 两目标走主树**，而**提交讯息要讲明哪一项在哪里验的**
+（「报『测过了』时连 scope 一起报」的具体形式）。
+
+## 2026-12-11（四十九）淡紫那一族：我们这侧算出的是**无阴影的肤色**，而淡紫来自**被我们白化的那个阴影项**
+
+### 追程式与表（不做代数）
+
+`ForgeEyeWhiteLodBindings.inl` 的 offset → cb0 槽，逐行抄下来：
+
+| 输入 | offset | cb0 槽 | 宣告预设 |
+|---|---:|---|---|
+| `_Color` | 64 | **cb0[4]** | `0.5, 0.5, 0.5, 1` |
+| **`_shadowcolor`** | 80 | **cb0[5]** | **`0.6298235, 0.6403289, 0.7469999, 1`（B 最高）** |
+| **`_ambientshadowG`** | 96 | **cb0[6]** | — |
+| `_MainTex` | 贴图槽 0 | — | **`deftex=white`** |
+
+而 `ForgeEyeWhiteLodProgram.inl` 实际算的顺序（只抄它写了什么）：
+
+1. `r0 = Texture0.Sample(…)`（`_MainTex`）；`r0.w − 0.5 < 0 ⇒ clip`；
+2. `r1 = (-cb0[6].wxyz + 1)`、`r1.xyz = mad(-r1.xxx, r1.yzw, 1)`、`r1.w = mad(cb0[6].w, 0.5, 0.5)`
+   ⇒ **阴影项由 `_ambientshadowG` 建出来**；
+3. `r1.xyz = r1.xyz * cb0[5].xyz`、`r3 = (0.5 < cb0[5].xyz)`、`r1 = saturate(select(r3 ? r2 : r1))`
+   ⇒ **那个阴影项再与 `_shadowcolor` 逐通道叠（overlay 形状：大于 0.5 走另一支）**；
+4. `r2.xyz = r0.xyz * cb0[4].xyz` ⇒ **`_MainTex × _Color`**；`r1.xyz = r1.xyz * r2.xyz`；
+   `r0.xyz = mad(r0.xyz, cb0[4].xyz, -r1.xyz)` ⇒ 最後由光照／ramp 在「亮」与「暗」之间选。
+
+### 我们这侧那三个输入实际是什么
+
+| 输入 | 我们给它什么 | 依据 |
+|---|---|---|
+| `_MainTex` | **没有** —— `eyeline_shadow_mesh` 明确 `shadow.texture_png=None; runtime_textures.remove("_MainTex")` ⇒ UE 绑不到东西 ⇒ 用**宣告的 white** ⇒ `a=1` ⇒ **不被 clip** | `head_body.rs` 的 `eyeline_shadow_mesh`、绑定表 `_MainTex deftex=white` |
+| **`_shadowcolor`** | **被白化** —— `if(!Scene.EnableShadows && U.Name==TEXT("_ShadowColor")) V=FLinearColor::White;`（大小写不敏感，匹配得到 `_shadowcolor`） | `KKRuntimeSharedMaterial.cpp` |
+| **`_ambientshadowG`** | 同一个模式下 **alpha = 1** —— 那段注解自己写著「Other families still use alpha 1 in that mode; **their self-shadow is removed with `_ShadowColor`**」 | 同上 |
+
+⇒ 第 2、3 步的阴影项被**中性化**，剩下的就是第 4 步的 **`_MainTex(white) × _Color`**
+⇒ **一片平的肤色调**。
+
+### 而这个预测正是 B 线量到的
+
+**臂关＝肤色、臂开＝不透明桃色**（不是淡紫）⇒ 与「阴影项被白化後只剩 `white × _Color`」一致。
+⇒ **淡紫在原作来自那个阴影项**（偏蓝的 `_shadowcolor` 叠在肤色上），而**我们把那一项白掉了**
+⇒ **与眉毛那道蓝线同一个成因**（四十六），只是这一次被白化的结果不是「少一道线」而是「整片变肤色」。
+
+### 我**没有**做的事（界线）
+
+**我没有**把那个 overlay 算成数字去预测 `(198,170,218)`。
+我能说的只有**方向**：宣告的 `_shadowcolor` 是 **B 最高**，而参考那个环也是 **B 最高**（198,170,218）
+—— 这是**方向性证据，不是数值吻合**。要真的对上数字，需要原作侧的 `_ambientshadowG` 与光照项，
+**那两个我没量**。⇒ 所以这一节的结论只到「**成因是那个被白化的阴影项**」，不到「淡紫＝某个公式」。
+
+### 白族（c01 c02 c10）不在这一节里
+
+它们的 kage **被 ME 换成 KKUTS** ⇒ 输入集合不同（`_ColorMask` 那一族）⇒ 分开问，这一节不碰。
+
+## 2026-12-11（四十八）**仪器没做到你以为它做到的事 —— 四种，而四种都长成「绿／没有变化」**
+
+（这一条本来要搬进 `Docs/MEASUREMENT_RULES.md`，**而那个档此刻又带着别条线的未提交改动**
+（三节繁体：「一支回報『我們沒有這個問題』的掃描…」等）⇒ **`-o` 洞①** ⇒ 先留在这里，等它干净再搬。）
+
+| # | 形状 | 实例 |
+|---|---|---|
+| ① | **门量到了自己** | `OK_NO_LUT` 数到自己的 log 字串；断言文字就在断言自己里面 |
+| ② | **变体按构造不可能生效** | `cf_O_eyeline_kage` 在 HEAD 不存在；`EnableShadows=True` 只接到一半 |
+| ③ | **你以为你弄坏了，其实没弄坏** | 反面臂的替换字串带中文注解 ⇒ PowerShell 编码让它没匹配上 ⇒ 那一臂根本没装上，而门「通过」 |
+| ④ | **夹具／仪器根本没被载入** | `OK_SHADER_DIAG_DUMP` 只设了一半；补齐后那段码又接在我没走的入口上 ⇒ **两次「0 个档」都不是读数** |
+
+⇒ **处方同一个：每一步都要有活性证明** —— 门要证明它看的是**交付物**、变体要证明**设定生效**、
+弄坏要证明**真的弄坏了**、而吃外部夹具的门**要先断言它读到的笔数 > 0**。
+（④ 是协调者**预测**出来的，而它在同一天就撞上了：预测有效的规矩比事后解释的规矩值钱。）
+
+## 2026-12-11（四十七）身体那条细线**不是 `_ShadowColor`**（说死），而同一支 shader 里的候选是 `_LineMask`×`_linetexon`
+
+### 枚举：`Shader Forge/main_skin` 宣告 **40 个**输入，其中与 shadow／line 有关的四个
+
+| 输入 | 原作宣告 | 我们的表 | 一致？ |
+|---|---|---|---|
+| `_ShadowColor` | `0.628000020980835` ×3, 1 ⇒ **中性灰** | `ForgeSkinBindings:81` = `0.62800002098083496` ×3 | **逐位元相同** |
+| `_linetexon` | `def=1,0,0,0` ⇒ **预设开** | `:23` cb0 offset 308、`:93` 预设 `1.0` | 相同 |
+| `_LineMask` | `deftex=black` | `:66` 槽 13／sampler 5、`:79` 预设 black、`:18` `_LineMask_ST` offset 256 | 相同 |
+| `_ShadowExtend` | `def=1,0,1,0` | （身体 skin 有绑） | — |
+
+### 判定：那条细线**不是 `_ShadowColor`**，两个互相独立的理由
+
+1. **B 线的负控**：`--launch-extra` 开 `EnableShadows=True` 时**阴影颜色那一半确实生效了**
+   （c09 c10 长出斑块），**而那条细线仍然没有出现** ⇒ 若它是 `_ShadowColor`，它本来应该出现；
+2. **宣告值是中性灰**（`0.628`³，不像眼线那个 `0.630/0.640/0.747` 是蓝的）
+   ⇒ 它画的是**大面积的暗**，不是一道**界线分明的细线** —— 而「斑块」正是中性灰阴影该有的样子。
+
+⇒ **说死**：身体那条细暗线／乳沟线**不是** `_ShadowColor`。
+（而「`EnableShadows=False` 把身体的 `_ShadowColor` 也改成白」这件事**仍然成立** ——
+那个白化是无条件的，不分 recipe；它只是**不解释那条线**。）
+
+### 同一支 shader 里剩下的候选：`_LineMask` × `_linetexon`
+
+那正是原作的「线稿」通道（`VisibleAddBodyLine` 切的就是 `_linetexon`），而**两侧的宣告完全一致**，
+我们也都绑了（`_LineMask` 在身体 skin 的表里 6 处、`_linetexon` 4 处），
+而身体的 `_LineMask` **每张卡都有 bytes**（31985 ～ 429754，见四十一）。
+
+**而它缺的两个读数我今天量不到，明写**：
+1. **`_linetexon` 的交付值**（1 还是 0）—— 它来自 `card.body_draw_add_line`（`extract.rs:879`），
+   而**没有任何诊断印它**（`dump_outfit_audit.rs:122-126` 印 `_ShadowColor`／`_LineColor`／
+   `_DetailNormalMapScale`，**没有** `_linetexon`）；
+2. **`_LineMask` 的内容**（那条胸下线在不在那张遮罩里）—— 唯一会把它写成档的 dump
+   （`session.rs:5179` 的 `log_shader_inputs`，门是 **`OK_SHADER_DIAG`＋`OK_SHADER_DIAG_DUMP`**）
+   **只接在另一个 session 入口上**，CLI 这条路**到不了它**（实测：两个开关都设、`dump 档数 = 0`、
+   log 里 `SHADER_INPUT` **0 行**）。
+
+### 而这一次的 0 正是**预测中的第四种仪器空转**
+
+我先只设了 `OK_SHADER_DIAG_DUMP`、没设 `OK_SHADER_DIAG` ⇒ dump 目录空的；
+补上之后**还是 0**，因为那段码接在我没走的入口上。
+⇒ **两次「0 个档」都不是读数，是仪器没响** —— 而我能分辨出来，只因为先问了
+「**>0 才算仪器有响**」。这就是协调者预测的第四种：**夹具根本没被载入**。
+
+## 2026-12-11（四十六）眉毛那道蓝边**是 `_shadowcolor`**，而我们用白色把它关掉了（枚举答出来的）
+
+### 枚举：`Shader Forge/toon_eyew_lod0` 宣告的输入**只有 4 个**
+
+| 输入 | 宣告预设（`--oklib shader-prop`，16 行／4 个 bundle 都一致） | 我们绑了吗 |
+|---|---|---|
+| `_MainTex` | `deftex=white` | **绑**（眉毛 18264 bytes） |
+| `_Color` | `0.5, 0.5, 0.5, 1` | **绑**（而眉色我们是**烘进贴图**：`tint_png`） |
+| `_Cutoff` | `0.5`（已烘进程式，`a<0.5` clip） | — |
+| **`_shadowcolor`** | **`0.6298235, 0.6403289, 0.7469999, 1`** ⇒ **B > R、B > G ⇒ 蓝／淡紫** | **绑**（见下） |
+
+⇒ **那道「眉毛下缘的蓝／紫笔画」只能是 `_shadowcolor`** —— 枚举的好处正是它答得出「没有别的候选」。
+
+### 两侧都对得上，而我们把它关掉了
+
+1. **我们自己的表里也是同一个蓝值**：`ForgeEyeWhiteLodBindings.inl:19`
+   `_shadowcolor = (0.62982350587844849, 0.64032888412475586, 0.74699997901916504, 1)`
+   —— 与游戏宣告**逐位元相同**；`:7` 说它在 **cb0[5]**（offset 80），`_Color` 在 cb0[4]（offset 64）；
+2. **程式确实消费它**：`ForgeEyeWhiteLodProgram.inl` 里 `r1.xyz = r1.xyz * cb0[5].xyz`
+   与 `0.5 < cb0[5].x` 的混合模式分支，之后再乘 cb0[4]（`_Color`）与 `r0`（`_MainTex`）
+   ⇒ **阴影色进得了输出**；
+3. **而我们把它改成白的**：`KKRuntimeSharedMaterial.cpp` 的注解自己写著
+   「the card-resolved `_ShadowColor`（ME overrides, **the 0.628 shader default**）」，
+   紧接着 **`if(!Scene.EnableShadows && U.Name==TEXT("_ShadowColor")) V = FLinearColor::White;`**；
+   `KKPreviewActor.cpp:1356` 的预览材质路径同样 `ShadowTint = FLinearColor::White`
+   ⇒ **`EnableShadows=False` 下那个蓝色贡献整个消失** ⇒ **只剩灰色**。
+   （名字大小写不同仍然匹配，因为 UE 的 `FString::operator==` 不分大小写。）
+4. **负控也吻合**：c04 c06 是**细深眉** ⇒ 下缘那道阴影笔画本来就几乎看不见 ⇒ **两边一样**，
+   正是 B 线量到的。
+
+### 判定：这一格落在「无阴影美术方向」那条排除里，而**那条排除的名字比它涵盖的小**
+
+⇒ (丙)3 的成因**不是卡相容缺陷**，是**我们自己的产品设定**（`EnableShadows=False`）
+顺手关掉了 **toon 阴影色**，而原作用那个色在眉毛下缘画了一道蓝／紫。
+⇒ 这正是协调者转述的那件事（`_ShadowColor` 设白、`_ambientshadowG.a` 设 1）的**一个具体后果**，
+而它该归到那条**措辞修正后**的排除里 —— **归类由协调者裁**（B 线正在改那条文字）。
+⇒ **我没有去动 `EnableShadows`**：那是产品决定，而且会动到所有卡的受光。
+
+## 2026-12-11（四十五）缺 GUID 清单补上 head detail 整类 ⇒ **c12 的眉毛从 (丙) 变 (甲)**
+
+### 为什么漏（量到的）
+
+- 说出它的只有 `head_body.rs:465` 那条 **eprintln**，而它**不经过** `report_*`、不进 `empty_slots()`；
+- **而 `catalog_textures.rs:941-945` 其实早就有同一个两分支回报** —— 只是 head detail 这一族
+  **从来没走到那里**：c12 的 `catalog resolve cat=` 行**只有 401 与 403**，
+  而它的眉毛（画面上整条没有）在 14 笔缺口行里被点名 **0 次**。
+
+### 改了什么（`head_body.rs:465` 的 `texture_id_taken_off` 分支）
+
+| 条件 | 报哪一条 | 那个理由为什么成立 |
+|---|---|---|
+| `vanilla.get(cat,id).or(mods.get(cat,id))` 是 `Some(e)` | `report_missing_mod_part(cat,id,guid,&e.name)` | 「那个 id 是纯原版项目，所以部件脱掉」**只有**在那个 row 存在时才真 |
+| 是 `None` | `report_missing_mod_texture(cat,id,guid)` | 「那个分类里没有任何项目有这个 id，所以什么都不画」 |
+
+guid 取**同一个** resolve（与 `texture_id_taken_off` 同一个 predicate）——
+`face_texture.rs:970-972` 警告过：较松的匹配会取到同分类的**另一个** resolve、**报错 mod**。
+去重键是 `(kind, cat, id, guid)` ⇒ 在这里再说一次**不会**重复报（下面的 13→11 就是它在工作）。
+
+### 活性证明（12 张参考卡，改完之后）
+
+| 卡 | 新增的缺口行 |
+|---|---|
+| c01 c02 c04 c05 c09 c10 c11 | 各 1 笔 `cat412/id9986` |
+| c07 | 1 笔 `cat412/id1899` |
+| c06 | 1 笔 `cat414/id511` |
+| **c12** | **2 笔：`cat414/id1914`、`cat406/id502`** ← 眉毛 |
+| c03 c08 | 0 笔 |
+| **合计** | **11 笔／9 张卡** |
+
+**13 条 eprintln ⇒ 11 笔**：c07 c09 的 `eyeline` 与 `eyeline_kage` 同 `cat412`、同 id
+⇒ 去重并成一笔，这正是去重键该做的（而不是漏报）。
+
+### 门
+
+`head_body.rs` 的 `head_detail_reported_categories::every_head_detail_category_is_still_reachable_by_name`：
+**纯函数**（不要卡、不要游戏、不要 bundle），钉 **名字 → 分类** 四条
+（`cf_o_mayuge`→406、`cf_o_eyeline`→412、`cf_o_eyeline_low`→413、`cf_o_noseline`→414），
+活性证明是「四条都要找到」。
+**反面臂**：把其中一条指到错的分类 ⇒ 门红并**点名那一行**
+（`` `cf_o_noseline` now resolves category 414 instead of 999 ``）；还原后绿。
+
+**而第一次做反面臂时我自己踩了一次**：替换字串里带中文注解，PowerShell 的编码让它**没匹配上**
+⇒ 那一臂根本没装上，而门「通过」了 ⇒ 第二次改用**不含中文**的字串，并**先验证档案真的变了**
+（印出「档案里现在有 999 吗? True」）再跑。
+⇒ **反面臂本身也要有活性证明**：先证明你真的弄坏了它，再去看它红不红。
+
+### 回报
+
+**c12 的眉毛从「不明缺陷」变成「已写明的排除」**（卡点名了而 mod 不在、原作也设 null）
+⇒ **一笔 (丙) 变一笔 (甲)**，靠把清单补对，**不是**靠改画面。
 
 ## 2026-12-11（四十四）眉毛那 7 张**不是代入的实色，是真贴图** ⇒ 与 c09 的眼线**不同成因**
 

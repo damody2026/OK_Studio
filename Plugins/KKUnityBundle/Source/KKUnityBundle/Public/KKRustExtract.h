@@ -290,6 +290,9 @@ public:
  bool SetBodyDynamicEnabled(int32 Kind,bool bEnabled);
  // Her dynamic chains as read (owner, component, root, parameters, colliders), JSON, for ok.Debug.DynamicChains.
  FString DynamicChainsJson() const;
+ /** 挂到别的饰品那一格（okAp）：这一套的条目数、其中真的拿到父饰品解算後挂点的数目、条目本身。
+  * 与画面独立的读数 —— 「画面上看得到」若是唯一证据，那一格就只有一个证据。 */
+ FString AccessoryParentsJson() const;
  // Her posed colliders, JSON, for the read-only overlay (ok.Reader.ShowColliders): the authored fields and the
  // capsule the solver collides against, in her Unity space, plus the four groups' counts and the flags this
  // installation resolved. Read-only -- it configures nothing and changes no collision.

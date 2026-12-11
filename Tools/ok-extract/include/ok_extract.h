@@ -622,6 +622,9 @@ int32_t ok_session_reset_dynamics(OkSession* session);
 int32_t ok_session_set_body_dynamic_enabled(OkSession* session, int32_t kind, int32_t enabled);
 /* Her dynamic chains as read: owner, component, root, parameters and colliders, JSON. Size with a null out. */
 int32_t ok_session_dynamic_chains_json(OkSession* session, uint8_t* out, int32_t cap);
+/* Accessories hung on another accessory's bone (okAp): rows read for this outfit, how many got the parent's
+ * solved attach point, and the entries. JSON. Size with a null out. */
+int32_t ok_session_acc_parents_json(OkSession* session, uint8_t* out, int32_t cap);
 /* Her skin where he lifts it cut finer, one-on-one only: once, after opening, before the mesh is built. The vertices
  * added, -1 without a session. */
 int32_t ok_session_refine_belly(OkSession* session);

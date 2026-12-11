@@ -656,6 +656,8 @@ pub fn schedule_solves_each_once(parallel: &[usize], sequential: &[usize], here:
     Ok(())
 }
 
+/// **`sequential` 这里是槽号**（卡片那一侧），不是 `parts` 的索引 ——
+/// 两个索引空间，拿 part 索引来比会一条也找不到、永远 `Ok`（空转）。
 pub fn schedule_is_dependency_safe(sequential: &[usize], ext: &[AccBoneParent]) -> Result<(), String> {
     let pos = |s: usize| sequential.iter().position(|x| *x == s);
     for e in ext {

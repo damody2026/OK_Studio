@@ -2074,6 +2074,16 @@ FString FOkSession::DynamicChainsJson() const
     return UTF8_TO_TCHAR(reinterpret_cast<const char*>(Bytes.GetData()));
 }
 
+FString FOkSession::AccessoryParentsJson() const
+{
+    if (!Handle) return {};
+    const int32 Size=ok_session_acc_parents_json(Handle,nullptr,0);
+    if (Size<=0) return {};
+    TArray<uint8> Bytes; Bytes.SetNumZeroed(Size+1);
+    if (ok_session_acc_parents_json(Handle,Bytes.GetData(),Size)!=Size) return {};
+    return UTF8_TO_TCHAR(reinterpret_cast<const char*>(Bytes.GetData()));
+}
+
 FString FOkSession::BodyCollidersJson() const
 {
     if (!Handle) return {};

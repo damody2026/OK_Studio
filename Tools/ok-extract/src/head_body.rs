@@ -475,6 +475,24 @@ pub(crate) fn resolve_head_detail_texture(
         // is clipped and `:29/:31` leave `rgb = 1 * _Color`. The original therefore draws the whole eyeline patch
         // solid in the slot's `_Color`, and B 線's shoot of the original matches that: a solid opaque ring around
         // each eye. What the colour is comes from the card, so `registered id ... colors=` prints it.
+        // **And it reaches the list the user sees.** Until 2026-12-11 this branch said it only here, on stderr:
+        // the head-detail categories never reach `catalog_textures`'s reporting branch (measured on c12: only
+        // cat 401 and 403 have a `catalog resolve` line, while its eyebrow -- gone from the picture -- had **no**
+        // row in the 14 gaps at all). So a visible missing part was known to us and never shown, which is the
+        // same defect `report_missing_mod_part` was written for. Two rows, mirroring `catalog_textures.rs:941`,
+        // because only one reason is true at a time: "the id is a plain vanilla item" holds only when such a row
+        // exists. The dedup key is `(kind, cat, id, guid)`, so saying it here as well cannot double-report.
+        {
+            // The same resolve `texture_id_taken_off` matched, found the same way: a looser match can take a
+            // different resolve of this category and name the wrong mod (`face_texture.rs:970-972`).
+            let guid = card.resolves.iter()
+                .find(|r| r.category_no == cat && property.is_none_or(|p| r.property.eq_ignore_ascii_case(p)))
+                .map_or(String::new(), |r| r.mod_id.clone());
+            match vanilla.get(cat, id).or_else(|| mod_catalog.get(cat, id)) {
+                Some(e) => crate::outfit_gaps::report_missing_mod_part(cat, id, &guid, &e.name),
+                None => crate::outfit_gaps::report_missing_mod_texture(cat, id, &guid),
+            }
+        }
         eprintln!("ok-extract: head detail {ln} cat={cat} id={id} shader={}: the mod is not installed, so the \
             original has 99999999 here and its texture is null; we keep the prefab's own (not yet changed)",
             mesh.mat.as_ref().map_or("-", |m| m.shader.as_str()));
@@ -500,6 +518,10 @@ pub(crate) fn resolve_head_detail_texture(
         // one card whose slot colour is black must come out white. An arm with no reverse arm is not measured.
         let mode = std::env::var("OK_HEAD_DETAIL_TAKEN_OFF").unwrap_or_default();
         if mode == "1" || mode == "notint" {
+            // So the shoot's "which arms this run actually ran on" can see it: that report greps the reader's log
+            // for `OK arm NAME=VALUE` (`Tools/kk_reader_shots.lua:682`), and this env-var arm printed nothing at
+            // all -- the line said `<none>` while the arm was on, which is a false guarantee that looks true.
+            crate::profile::announce_arm("OK_HEAD_DETAIL_TAKEN_OFF", &mode);
             let color = me_color.unwrap_or(tint);
             // **rgb from the tint, alpha 1** -- "multiply by the tint" and "use the tint as the texture" are
             // not the same thing, and the difference is alpha: the normal path multiplies a *white* PNG
@@ -1106,6 +1128,40 @@ pub(crate) fn is_hidden_part(name: &str) -> bool {
         || n == "cf_o_canine"
         || n == "cf_o_tooth"
         || n == "o_tang"
+}
+
+#[cfg(test)]
+mod head_detail_reported_categories {
+    /// **The card-facing missing-GUID list must cover the head-detail族.** Measured 2026-12-11: on the twelve KK
+    /// reference cards nine have at least one `head detail …: the mod is not installed` line (13 lines in all), and
+    /// **c12's eyebrow is gone from the picture while the 14 gap rows named it zero times** -- the categories here
+    /// never reach `catalog_textures`'s reporting branch (c12 has `catalog resolve` lines for cat 401 and 403 only).
+    /// The branch at `:465` now reports them; this pins the mapping that decides *which* categories exist at all,
+    /// so a renamed mesh or a dropped arm cannot silently take a class out of the list.
+    ///
+    /// Pure: no card, no game, no bundle. Liveness: all four must be found, or the loop asserted nothing
+    /// (reverse-armed 2026-12-11: pointing one row at the wrong cat makes this red and **names** that row).
+    #[test]
+    fn every_head_detail_category_is_still_reachable_by_name() {
+        let card = crate::card::CardInfo::default();
+        let expected: [(&str, i32); 4] = [
+            ("cf_o_mayuge", 406),       // 眉毛
+            ("cf_o_eyeline", 412),      // 上眼线
+            ("cf_o_eyeline_low", 413),  // 下眼线
+            ("cf_o_noseline", 414),     // 鼻线
+        ];
+        let mut found = 0;
+        for (mesh, cat) in expected {
+            let spec = super::head_detail_source_spec(&card, mesh)
+                .unwrap_or_else(|| panic!("`{mesh}` no longer maps to a head-detail source at all: the \
+                    missing-GUID list loses that whole class without this test saying so"));
+            assert_eq!(spec.0, cat, "`{mesh}` now resolves category {} instead of {cat}: the row the player \
+                gets would name the wrong category, and `absent_mod_takes_the_id_off` would answer about it",
+                spec.0);
+            found += 1;
+        }
+        assert_eq!(found, 4, "the loop checked {found} of 4 head-detail categories");
+    }
 }
 
 #[cfg(test)]

@@ -175,6 +175,14 @@ static FMCPObject State(UOKCharacterController* G,FOKCharacterMCPState& S,bool b
  R->SetBoolField(TEXT("partner_loaded"),IsValid(G->PartnerActor)&&G->PartnerActor->Session.IsOpen());R->SetBoolField(TEXT("partner_loading"),G->bPartnerLoadInFlight);
  if(IsValid(G->PartnerActor)){R->SetNumberField(TEXT("partner_pose_mode"),G->PartnerActor->PoseMode);R->SetBoolField(TEXT("partner_ticking"),G->PartnerActor->IsActorTickEnabled());R->SetNumberField(TEXT("partner_anim_phase"),G->PartnerActor->AnimPhase);}
  if(IsValid(G->PreviewActor))R->SetNumberField(TEXT("anim_phase"),G->PreviewActor->AnimPhase);
+ // 挂到别的饰品那一格（okAp）：**与画面独立的那个读数**。
+ // 「画面上看得到」若是唯一证据，那一格就只有一个证据 —— 画面可以因为任何别的原因看起来对。
+ // `rows` ＝ 这一套收进来的条目数；`solved` ＝ 其中真的拿到父饰品解算後挂点的那几个。
+ if(IsValid(G->PreviewActor)&&G->PreviewActor->Session.IsOpen()){
+  const FString AccParents=G->PreviewActor->Session.AccessoryParentsJson();
+  if(!AccParents.IsEmpty()){TSharedPtr<FJsonObject> Parsed;
+   const TSharedRef<TJsonReader<>> Reader=TJsonReaderFactory<>::Create(AccParents);
+   if(FJsonSerializer::Deserialize(Reader,Parsed)&&Parsed.IsValid())R->SetObjectField(TEXT("accessory_parents"),Parsed);}}
  if(G->PropertyStatus)R->SetStringField(TEXT("property_status"),G->PropertyStatus->GetText().ToString());if(G->AppearanceStatus)R->SetStringField(TEXT("appearance_status"),G->AppearanceStatus->GetText().ToString());if(G->LightingFilterStatus)R->SetStringField(TEXT("filter_status"),G->LightingFilterStatus->GetText().ToString());
  // What this card carries that the property editor cannot reach yet: KKEx sections ok-extract does not know. An
  // audit reads this instead of having to diff the card by hand, and a new one shows up on the first card that has it.
