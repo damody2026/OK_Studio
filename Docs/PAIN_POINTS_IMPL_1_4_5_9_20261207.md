@@ -8997,3 +8997,80 @@ ok_cards.lua selftest ⇒ selftest: ok
 ⇒ **而这一族的规矩**：**一条判准在一条路上生效，不代表它在该用它的每一条路上都在**
 ⇒ **耐久的形式是把那些路点名写在判准旁边，而不是记住它。**
 
+## §AR99　回本线：那一栏（#1 与 #9 在真套件上）—— **完整套件卡在别条线的资料，而程式那一半有路，已开始**
+
+### ① 本线四条的状态（挑下一件的依据）
+
+| # | 状态 |
+|---|---|
+| 1 装 mod | **落了**（D1／D2 ＋ 7 条 Rust、3 条 UE、五条反面臂） |
+| 4 工作室饰品 | **E1／E2a／E2b／E2c-a／E2c-b 都落了**，剩 §L.4 两条路**等使用者定** |
+| 5 碰撞可视化 | **落了**（B1／B2 ＋ 五条 Rust ＋ UE 叠加层） |
+| 9 滤镜 | **落了**（A1／A2／A3 ＋ 7 条 UE ＋ 三条臂） |
+
+⇒ **计画表自己点名的下一件是「两欄还缺的那一欄」：#1 与 #9 都碰读卡器的出货路径，而从没在真套件上跑过。**
+
+### ② 完整套件在 preflight 就停了，停在**别条线的资料**上
+
+`package_studio_release.lua --cards <6 张>` ⇒
+**`missing:` 9 行 —— HairDeck 的 8 个权重档（`ckpt/*`、`data/*`、`third_party/weights/dinov3/model.safetensors`）
+＋ DINOv3 授权**（`HAIRDECK_FILES`，`:109-112`；`Docs/HAIRDECK.md`）
+⇒ **不在版控、是别条线的素材** ⇒ **完整套件要等那份资料，或由那条线打。**
+**而 preflight 这样停是对的**：它一次列全九个缺口并点名 `--hairdeck-data`。
+
+### ③ 而我上面那句「这棵树 0 个 `.exe`、0 个 `PACKAGE.json`」要更正
+
+**那是 `Saved/StudioRelease`（那是日志目录）**。**这台机器上有现成的完整套件**：
+
+| 套件 | `PACKAGE.json` | exe | 卡 |
+|---|---|---|---|
+| `E:/OKPackage/NoV1Check6` | 2026-11-30 15:11 | 2026-11-30 15:08 | 0 |
+| `E:/OKPackage/UiSetsCheck` | 2026-11-28 12:30 | 2026-11-28 11:58 | 0 |
+| `E:/OKPackage/overlay-test-1124f` | 2026-11-30 15:27 | 2026-11-29 00:25 | 0 |
+
+⇒ **它们全是 11 月底的** ⇒ **答不了这一栏**（#1 与 #9 是 12-07 之後落的）
+⇒ **但它们正是 `--program-only` 要的那个「完整套件来对照」**（`--resources-from`）。
+⇒ **而这一格的教训**：**「这棵树没有套件」与「这台机器没有套件」是两句话**，而我写成了一句。
+
+### ④ 所以走的是：`--program-only --resources-from E:/OKPackage/NoV1Check6`（已开始，背景）
+
+**它打的是「盖在一个安装上的程式」，而这一栏问的正是程式那一半。**
+两次 preflight 各挡一次（先是 HairDeck，再是「没有对照套件」），**两次都点名了该带的旗标。**
+
+### ⑤ 这一栏要问的两件，先写死（免得打完才想）
+
+- **#1**：套件里**「重建索引」那个控制在不在**（`ui_widgets` 找得到）、**按了会不会动**（它的回报 ＋ `mods_index.db` 的 mtime）；
+- **#9**：套件里**滤镜那一列有几项**（分母：目录 N 项、能用 M 项）、**选了画面变不变**（`image_diff`，取景与视线固定）。
+- **而两件都要在「套件的根」下跑**（`OK_ROOT` 指到套件，`reader_launch --root`）——
+  **AGENTS 那条写着：套件的读卡器把通道註册在那个根下，指错了会在 checkout 里找、而且永远是绿的。**
+
+## §AR100　而那三次 preflight 里的第三次，**讯息把原因说错了**（已修，两臂）
+
+打这个包试了三次，**每一次都被 preflight 挡住，而三次的原因不同**：
+
+| 次 | 讯息 | 真正缺的 |
+|---|---|---|
+| ① | `missing:` 9 行 HairDeck 权重 ＋ DINOv3 授权 | **别条线的资料**（不在版控） |
+| ② | `a full package to check the program against (--resources-from …; none found beside <out>)` | **我没带那个旗标** |
+| ③ | **同一句话**，而我**带了** `--resources-from E:/OKPackage/NoV1Check6` | **那个套件里没有 `base_v1`** |
+
+⇒ **第③次那句讯息把我送去找「第四个套件」** —— **而这台机器上的三个里本来就有一个合格**
+（`overlay-test-1124f` 有 `base_v1`，另两个没有）。
+⇒ **而那是「一个讯息把两个成因写成一句」**，正是今天那一族（`ok_cards.lua:340` 那一笔的同形）。
+
+**已修**（`package_studio_release.lua` 的 preflight 拆成两支），**两臂各跑一次**：
+
+```
+① --resources-from 指到没有 base_v1 的套件 ⇒
+   E:\OKPackage\NoV1Check6 has no Content/IndependentResources/base_v1, so the program cannot be
+   checked against it (--resources-from needs a FULL package, not a program-only one)
+② 不带它、旁边也没有合格的 ⇒
+   a full package to check the program against (--resources-from <folder>; none beside <out> has a
+   full PACKAGE.json with Content/IndependentResources/base_v1)
+```
+⇒ **而两句话里都说出了「合格」是什麼**（完整的 `PACKAGE.json` ＋ `base_v1`），
+**那是上一句没有的那一半。**
+
+**而包本身**（`--program-only --resources-from E:/OKPackage/overlay-test-1124f`）**正在跑**，
+那一栏的两问（#1 的重建索引控制、#9 的滤镜列）等它打完在**套件的根**下跑。
+
