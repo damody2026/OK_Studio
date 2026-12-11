@@ -26518,3 +26518,15 @@ release → released 0 slot(s)                          ← 因为我本来就�
 **没做的**：仪器不输出遮罩图，这一趟没有图；只有直方图与 min／max／mean。**补（规矩）**：几个样本给出逐位元相同的读数时，要说出它为什么相同——否则「它们真的共用同一份资料」与「仪器把同一个东西读了几次」分不开。这里的理由是同一份 log 的 `body draw … line=31985` 三张一样（共用同一张遮罩），也解释了 264-166「参考每张卡都有线、我们解析的 0／1 在参考侧不分组」。
 **建置陷阱（协调者转，264-163／168 自查）**：「先自己 `cargo build` 再建 UE」时，`build-release.cmd` 看 `.lib` 已经是新的就不更新 build stamp ⇒ UBT 不重连 ⇒ 读卡器跑旧 Rust；三种顺序都印 `Result: Succeeded` ⇒ 成功讯息不是新产物在位的证据。判准：`UnrealEditor-KKUnityBundle.dll`（Rust 连进这里）、`UnrealEditor-OpenKoikatsu.dll`、`OpenKoikatsu.exe` 要比 `ok_extract.lib` 新。**自查**：264-168 的建置 lib 12:16:51、stamp 12:16:52、KKUnityBundle.dll 12:17:29、OpenKoikatsu.dll 12:19:30、exe 12:22:07 ⇒ 有重连，读数有效。264-163 那次的 DLL 时间已被覆盖、无法回核；间接证据是 lib（09:50:50）比我自己 cargo 产的 exe（09:50:01）晚，表示 UE 建置时 `build-release.cmd` 又建了一次 lib（会更新 stamp）——只是推定。以后：不先单独 cargo，让 UE 建置自己触发；建完回核上面那几个 mtime。
 **同族四例（「我测的不是我建的那个产物」）**：①只建 game 却跑读卡器（读卡器跑 editor DLL）；②`eprintln!` 与 `ffi_log` 走不同行程；③`cargo check` 不产 `.lib`；④**先建 Rust 让 UE 不重连——最反直觉：它看起来是更仔细的做法**。
+
+## 264-170（2026-12-11，F 树，f-yvonne）：颜色那一刀 `8c01fa0d9` 验收——**预测全中**：c09 环 (0,0,0)、c07 目视黑环、c12 眉毛灰 (177,166,174)（参考 (169,156,168)）；回归三项都过（鼻梁 0／+0.9、白族淡紫族不变、部件数不变）
+
+**建置**：merge e/master（含 `8c01fa0d9`）⇒ HEAD `004088631`；**没有先单独建 Rust**，由 UE 建置触发 `build-release.cmd`：`ok_extract.lib` 12:45:50 → stamp 12:45:52 → `UnrealEditor-KKUnityBundle.dll` 12:46:09（editor 建置印 `[13/16] Link … UnrealEditor-KKUnityBundle.dll`）→ `UnrealEditor-OpenKoikatsu.dll` 12:46:10 → `OpenKoikatsu.exe` 12:46:51（game 印 `[3/4] Link … OpenKoikatsu.exe`）⇒ 三个都比 lib 新、两边都真的重连，含要量的改动。slot 12:47–12:54，release。拍 `Saved/Tests/Accept1211b`（head；8 张 0 failed；c07 `--offset -5.92`、c06 `--offset -8.87` 各 frame ok dy=2）。对照：上一刀 `Accept1211`。图 `Accept1211b/accept2.png`（参考｜第一刀｜第二刀）。
+**预测 vs 读数**（虹膜上方 16×6 中位；参考／第一刀／第二刀）：
+- c09 环：(0,0,0)／(255,255,255)／**(0,0,0)** ⇒ 中。
+- c07：目视第二刀是黑环（第一刀白），与参考一致 ⇒ 中（色块取不到环，不给数）。
+- c12 眉毛（眉中 40×6）：(169,156,168)／(255,255,255)／**(177,166,174)** ⇒ 中（差约 8–10）；下缘蓝紫照预期仍缺。
+**回归**：
+- 鼻梁带−侧：c06 **0**、c12 **+0.9**（与 264-168 相同）⇒ 过。
+- 白族 c01 (254,231,226)／c02 (255,240,233)（第一刀 239，差 1）／c10 (255,236,226)；淡紫族 c04 (245,230,220)／c05 (252,231,225)／c11 (246,222,204)：与第一刀逐位元相同（c02 G 差 1）⇒ 不变，过。
+- 部件数：10 张部件名集合与第一刀完全相同（21×7、c06 23、c07 31、c12 27，差集为空）⇒ 过。
