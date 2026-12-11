@@ -1840,6 +1840,83 @@ mod me_shader_xukmi_gate_tests {
     /// nothing -- and a parser that finds nothing must FAIL, not pass vacuously, so the count and the anchors
     /// below are asserted before any set comparison (reverse-armed 2026-12-11: breaking the match token makes
     /// this test red with "parsed only 0 names", it does not pass).
+    /// A name we bind under that **no declaration table declares** is a write into nothing: the value travels, and
+    /// reaches no shader. Measured twice in one place 2026-12-11 (`_NormalDetailScale`, `_NormalDetail_ST`, both
+    /// live: 22-33 parts a card carry a non-zero detail scale, ME overriding it to 1.5 on c01's body), and c06 is
+    /// its mirror from the other side (the game writes `_Color`, `Forge/main_alpha` does not declare it).
+    ///
+    /// Scope is deliberate: this gate pins **the detail-normal trio** (`_NormalMapDetail`, its `_ST`, its scale),
+    /// not every bound name -- enumerating all of them is the candidate class fix, not this cut.
+    ///
+    /// Supported spellings of the UE side, so a rewrite does not make this find nothing silently:
+    /// `SkinScalar(TEXT("x"),...)`, `SkinColor(TEXT("x"),...)`, `SkinTexture(TEXT("x"),...)`. The parse must find
+    /// all three members or FAIL -- a gate that parsed nothing passes vacuously, which is the no-op this project
+    /// has met four times (reverse-armed 2026-12-11: renaming the binder tokens makes this red, not green).
+    #[test]
+    fn the_detail_normal_bindings_use_names_our_tables_declare() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let actor = root.join("Plugins/KKUnityBundle/Source/KKUnityBundle/Private/KKPreviewActor.cpp");
+        let src = std::fs::read_to_string(&actor)
+            .unwrap_or_else(|e| panic!("the UE binding site is this gate's other half: {} ({e})", actor.display()));
+        // Names bound by the three skin binders, each paired with the field it carries.
+        let mut bound: Vec<(String, String)> = Vec::new();
+        for line in src.lines() {
+            for binder in ["SkinScalar(TEXT(\"", "SkinColor(TEXT(\"", "SkinTexture(TEXT(\""] {
+                let mut rest = line;
+                while let Some(at) = rest.find(binder) {
+                    rest = &rest[at + binder.len()..];
+                    let Some(end) = rest.find('"') else { continue };
+                    let name = rest[..end].to_string();
+                    // After the name comes `")` -- `TEXT(...)`'s own paren -- and then the argument up to the
+                    // binder's `)`. Splitting before stripping that prefix yields an empty argument for every
+                    // binding (caught by the liveness assert below on first run, 2026-12-11).
+                    let after = &rest[end..];
+                    let after = after.strip_prefix("\")").unwrap_or(after);
+                    let arg = after.split(')').next().unwrap_or("").to_string();
+                    bound.push((name, arg));
+                }
+            }
+        }
+        assert!(bound.len() >= 20, "parsed only {} bound names from {} -- the checks below would pass \
+            vacuously, so the parser is what is broken", bound.len(), actor.display());
+        // The trio, found by the data each carries (not by the name, which is what is under test).
+        let found = |needle: &str| -> String {
+            bound.iter().find(|(_, arg)| arg.contains(needle)).map(|(n, _)| n.clone())
+                .unwrap_or_else(|| panic!("no binding carries `{needle}` any more: either the detail normal stopped \
+                    being delivered, or the binder was rewritten -- both need a human, not a green test"))
+        };
+        let trio = [
+            found("ShadowParams.NormalDetailTex"),
+            found("ShadowParams.NormalDetailST"),
+            found("View.normal_detail_scale"),
+        ];
+        // Our own declaration tables: every `SharedShaders/*.inl` under Plugins.
+        let mut declared = String::new();
+        let mut tables = 0usize;
+        for plugin in std::fs::read_dir(root.join("Plugins")).expect("Plugins/ is readable").flatten() {
+            let mut stack = vec![plugin.path()];
+            while let Some(dir) = stack.pop() {
+                let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+                for e in entries.flatten() {
+                    let p = e.path();
+                    if p.is_dir() { stack.push(p); }
+                    else if p.extension().is_some_and(|x| x == "inl")
+                        && p.parent().is_some_and(|d| d.ends_with("SharedShaders")) {
+                        if let Ok(t) = std::fs::read_to_string(&p) { declared.push_str(&t); tables += 1; }
+                    }
+                }
+            }
+        }
+        assert!(tables >= 10, "found only {tables} declaration tables -- the lookup below would say \
+            \"not declared\" about everything, so the scan is what is broken");
+        for name in &trio {
+            assert!(declared.contains(&format!("TEXT(\"{name}\")")),
+                "`{name}` is bound at KKPreviewActor.cpp but **no** declaration table declares it: the value \
+                 travels and reaches no shader (this is exactly what `_NormalDetailScale` and `_NormalDetail_ST` \
+                 did until 2026-12-11). Bind the declared name, do not add a declaration to make this green.");
+        }
+    }
+
     fn ue_compared_shader_names() -> Vec<String> {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../Plugins/KKRuntimePose/Source/KKRuntimePose/Private/KKRuntimeSharedMaterial.cpp");

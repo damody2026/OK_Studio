@@ -6899,11 +6899,22 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 			auto SkinColor=[&](const TCHAR* Key,const FLinearColor& Value){SkinPart.Values.Add(Key,FVector4f(Value.R,Value.G,Value.B,Value.A));};
 			SkinColor(TEXT("_OverColor1"),Part.OverColor);SkinColor(TEXT("_OverColor2"),ShadowParams.OverColor2);
 			SkinColor(TEXT("_SpecularColor"),FLinearColor(View.specular_color[0],View.specular_color[1],View.specular_color[2],View.specular_color[3]));
-			SkinScalar(TEXT("_ShadowExtend"),View.shadow_extend);SkinScalar(TEXT("_NormalDetailScale"),View.normal_detail_scale);
+			// `_DetailNormalMapScale`, not `_NormalDetailScale`: the second half of the same cut as the texture above.
+	// The declared name is the original's own (`_DetailNormalMapScale`, 87 declarations across this machine's game
+	// bundles and zipmods; `session.rs` reads that very key off the material), and our own tables declare it 26 times
+	// (`ForgeSkinBindings.inl:22`, `KKUTSBindings.inl:103`, `KoikanoSkinBindings.inl:18`, ...). `_NormalDetailScale`
+	// is declared **nowhere** on either side, so this value reached no shader. Measured 2026-12-11 on the 12 KK
+	// reference cards: 22-33 parts per card carry a non-zero scale, and ME actively overrides it
+	// (c01's body: `was=Some(0.0) now=1.5`) -- a live gap, not a latent one.
+	SkinScalar(TEXT("_ShadowExtend"),View.shadow_extend);SkinScalar(TEXT("_DetailNormalMapScale"),View.normal_detail_scale);
 			SkinScalar(TEXT("_FaceNormal"),View.face_normal);SkinScalar(TEXT("_LineTexOn"),View.line_tex_on);
 			SkinScalar(TEXT("_SpecularHeight"),View.spec_height);SkinScalar(TEXT("_SpecularPower"),View.specular_power);
 			SkinScalar(TEXT("_SpecularPowerNail"),View.specular_power_nail);SkinScalar(TEXT("_NoTexSpecular"),View.no_tex_specular);
-			SkinColor(TEXT("_NormalDetail_ST"),ShadowParams.NormalDetailST);
+			// `_NormalMapDetail_ST`: the tiling/offset belongs to the texture property above, and Unity's generated name for
+	// it is the texture's own name plus `_ST` -- which is what our tables declare (9 times, `ForgeSkinBindings.inl:21`,
+	// `KKUTSBindings.inl:95`, ...) and what `session.rs` reads off the material (`_NormalMapDetail_ST_x..w`).
+	// `_NormalDetail_ST` is declared nowhere, so this value reached no shader either.
+	SkinColor(TEXT("_NormalMapDetail_ST"),ShadowParams.NormalDetailST);
 			TMap<FString,TObjectPtr<UTexture2D>> SkinTextures;
 			// Source.ShaderTexture contains additional named slots; the legacy
 			// skin slots are delivered by OkMeshView. Bind both transports.
