@@ -126,6 +126,7 @@ p:flag("--shadow-ab", { help = "also shoot head and torso with the character lig
   p:opt("--also-scale", { help = "1..4: in --hide-ab, each no-shadow arm also shot at that many times the 1x pixels in the same run (KKCardShot OK_KK_ALSO_SCALE, 264-124)" })
   p:opt("--hide-ab", { help = "comma-separated renderer names: shot-torso.hide.png with them disabled, plus each renderer's shader, pass count, OUTLINE enabled and keywords (264-98)" })
   p:opt("--global-ab", { help = "label:global=value[;..]: the torso view again with that shader global set (float, or x,y,z,w for a vector), shot-torso.<label>.png (264-96)" })
+  p:opt("--mat-ab", { help = "label:renderer:index:property=value[;..]: the torso view again with that material's own property set (Color for x,y,z,w, float otherwise) on renderer.materials[index], shot-torso.<label>.png; read back, then restored" })
   p:opt("--mat-floats", { help = "comma-separated float properties: Card<i>.matfloats.tsv lists them for every material of the character (absent = the shader has no such property)" })
   p:opt("--yaw", { help = "comma-separated degrees: full-y<deg> and torso-y<deg> views with the camera turned about the vertical (the Studio light stays put)" })
   p:flag("--kks", { help = "with --maker: a KKS install's KoikatsuSunshine.exe and OpenKoikatsu.KKSCardShot.dll (build_kk.lua --kks)" })
@@ -202,6 +203,7 @@ if a.sh then fs.setenv("OK_KK_SH", "1") end
   if a.mat_floats then fs.setenv("OK_KK_MAT_FLOATS", a.mat_floats) end
   -- --global-ab lw0:_linewidthG=0;lw3:_linewidthG=0.9: shot-torso.<label>.png with one shader global set (KKCardShot OK_KK_GLOBAL_AB).
   if a.global_ab then fs.setenv("OK_KK_GLOBAL_AB", a.global_ab) end
+  if a.mat_ab then fs.setenv("OK_KK_MAT_AB", a.mat_ab) end
   -- --hide-ab o_body_a: shot-torso.hide.png with those renderers off, plus renderer_pass lines (KKCardShot OK_KK_HIDE_AB).
   if a.hide_ab then fs.setenv("OK_KK_HIDE_AB", a.hide_ab) end
   if a.scale then fs.setenv("OK_KK_SCALE", a.scale) end

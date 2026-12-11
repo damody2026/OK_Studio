@@ -26769,3 +26769,20 @@ release → released 0 slot(s)                          ← 因为我本来就�
 - c12：`ot=4 coord=0 slot=0 material=cf_m_body name=KKUTS queue=0` **与** `ot=4 coord=0 slot=0 material=cm_m_body name=KKUTS queue=0` 两笔都有。全卡 ot1=49、ot2=90、ot4=8。
 ⇒ 卡的 ME 在 c12 身体上**两个名字都记了**（shader 那一半）。我们取的是 `cm_m_body`（`me shader switch … material=cm_m_body … became=KKUTS`，264-188），shader 照套；原作画的是 `cf_m_body`。**颜色那一半**：`parse_material_editor_colors`（`card.rs:992`）没有像 `OK_ME_SHADER_RAW` 那样的原样输出，`me_color` 的条目在 `cm_m_body` 名下有没有、在 `cf_m_body` 名下有没有，**现成工具读不到** ⇒ 协调者三支都还判不了；只能说「若颜色条目只记在 `cf_m_body` 名下，我们拿 `cm_m_body` 比就整批跳过」这一支**没被排除**。请 A 线在那里加一行（照 `OK_ME_SHADER_RAW` 的格式，带 `ot`／`coord`／`slot`／材质名／属性名）。
 **补（264-179 那一条，协调者裁定）**：把我们的 `_1st`／`_2nd_ShadeColor` 调暖让腹部对上，**定位了成因所在的那一族（阴影色），不是修法处方**——264-188 证实 `_1st`／`_2nd` 两侧同值（忠实），缺的是原作 KKUTS 上的 `_ShadowColor` (1, 0.896, 0.836) 那一项（我们 cooked `M_KKUTS` 没有）。照 264-179 去改 `_1st`／`_2nd` 会把一个忠实的值改坏、把真正的缺口藏起来。
+## 264-190（2026-12-11，F 树，f-yvonne）：三件——① c12 **确实是男卡、两侧都载男体**（我们 `selected male body prefab p_cm_body_00`、`sex=0`；原作 `chaM_001/…/p_cm_body_00/…/o_body_a`），而原作那个男体 `o_body_a` 的材质名叫 **`cf_m_body`**、我们的叫 `cm_m_body`；② c12 的 ME **颜色**条目在身体上**只记在 `cf_m_body` 名下**（`1st_shadecolor`、`2nd_shadecolor`），`cm_m_body` 名下 0 笔 ⇒ **我们拿 `cm_m_body` 比、整组跳过：一笔有来源的缺陷**；③ 原作改 `cf_m_body` 的 `_ShadowColor` **画面一个像素都不动**（对照 `_BaseColor` 改了动 90 万个通道）⇒ **`_ShadowColor` 在原作 KKUTS 上是 inert 残留**，A 线的更正成立，6a 不是「我们缺这一项」
+
+**① grep**：CLI log（`LateColor1211/c12.log`、`MeBody1211/c12.log`）有 `ok-extract: selected male body prefab p_cm_body_00` 与 `card body identity sex=0`；c01 没有那一行、`sex=1`。原作 `KKShotCoord12/Card12.parts.tsv`：`CommonSpace/chaM_001/BodyTop/p_cm_body_00/cf_o_root/n_cm_body/o_body_a … cf_m_body|KKUTS` ⇒ 原作也是男体 prefab，**只是那个 renderer 上的材质名是 `cf_m_body`**（264-188 那一栏复核：读的是 `o_body_a` 第 0 号材质，没读错）。⇒ 协调者第三支（男卡、我们判对）；材质名为什么在原作是 `cf_m_body` 没查。
+**② ME 颜色原样**（merge e/master 含 `e447a9c7b` ⇒ HEAD `ae5302caf`；CLI `OK_ME_COLOR_RAW=1`，`Saved/Tests/MeColorRaw1211`，结束码 0）：`ot=4` 那几笔——
+- c01（对照，会动的那张）：`material=cf_m_body key=cf_m_body` 的 `1st_shadecolor`、`highcolor`、`specularcolor`、`matcapcolor`、`liquidtiling`；全卡 610 笔。
+- c12：`material=cf_m_body key=cf_m_body` 的 **`1st_shadecolor`、`2nd_shadecolor`**；**没有任何 `cm_m_body` 的条目**；另有 `cf_m_face_00`、`Face_Main`、`cf_m_tang`、`cf_m_eyeline_kage`（`basecolor`）等；全卡 423 笔。
+⇒ 照协调者第一支：**ME 写的是 `cf_m_body`，我们拿 `cm_m_body` 去比 ⇒ 整组颜色被跳过** ⇒ 一笔有来源的缺陷（c12 身体的阴影色两笔没套上；原作 c12 身体 `_1st` (0.902, 0.824, 0.812, 0.804)、`_2nd` 0.749，264-188）。修法在我们这一侧，「为什么我们的男体材质叫 `cm_m_body`、原作叫 `cf_m_body`」交 A 线。
+**③ 探针扩充＋`_ShadowColor` A／B**：`KKCardShot.cs` 加 `OK_KK_MAT_AB`（`run_kk_card_shot.lua --mat-ab label:renderer:index:prop=value[;..]`）：对 `renderer.materials[index]`（实例，不动共享资产）设颜色或浮点，读回、拍 torso、还原；材质没有那个属性就报 `no-property` 不拍。`build_kk.lua` 重建。跑 c01（`--tag StudioMatAB1211`，原作开一次，BepInEx 0 差）：
+| 标签 | 设定 | was → set → restored | 对原拍 >8 阶通道 |
+|---|---|---|---|
+| same | `_BaseColor` (1,1,1,1) | 同值 | **0**（噪声） |
+| ctl | `_BaseColor` 0.5 灰 | (1,1,1,1)→0.5→(1,1,1,1) | **907,122**（max 127）⇒ 设定生效 |
+| scblue | `_ShadowColor` (0,0,1,1) | (1, 0.896, 0.836)→(0,0,1)→还原 | **0**（max 1） |
+| scgrey | `_ShadowColor` 0.449 灰 | 同上 | **0** |
+| sh1 | `_1st_ShadeColor` (0,0,1,1) | 0.7009→(0,0,1)→还原 | 330,352（**max 18**） |
+⇒ **`_ShadowColor` 在原作 KKUTS 上 inert**（改成纯蓝一个像素都不动，而同一支 set 改 `_BaseColor` 是动的）⇒ 6a 的「原作有 `_ShadowColor`、我们没有」**不是缺口**，划掉；264-188 第③点那句随之作废。
+**顺带一个读数**：原作 `_1st_ShadeColor` 改成**纯蓝**，最大也只动 18 阶 ⇒ 原作的第一阴影色只作用在很窄／很淡的范围；而我们把 `_1st` 调暖，腹部就动了 8–11 阶（264-179）。两边对同一个参数的敏感度差很多——这比「值不同」更像 6a 的形状（阴影区的面积或强度），没再量。

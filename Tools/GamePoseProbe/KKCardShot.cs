@@ -1272,6 +1272,53 @@ public sealed class KKCardShot : BaseUnityPlugin {
                     w.WriteLine("global_ab\t" + label + "\t" + global + "\twas=" + was + "\tset=" + now + "\trestored=" + restored + "\trt_aa=" + rt.antiAliasing);
                 }
             }
+            // OK_KK_MAT_AB=<label>:<renderer>:<material index>:<property>=<value>[;...] (2026-12-11): the global A/B's
+            // counterpart for one material's own property. The torso view again, shot-torso.<label>.png, with
+            // renderer.materials[index] (the instance, so the shared asset is untouched) given the value (Color for
+            // x,y,z,w, float otherwise), read back before the shot and restored after it. A property the material
+            // does not have is reported as no-property and not shot: a material keeps serialized properties its
+            // current shader may not read, so "set and read back" proves the write, not that the shader uses it.
+            string matAb = Environment.GetEnvironmentVariable("OK_KK_MAT_AB");
+            if (!string.IsNullOrEmpty(matAb)) {
+                foreach (string item in matAb.Split(';')) {
+                    string[] head = item.Split(new[] { ':' }, 4);
+                    int eq = head.Length == 4 ? head[3].IndexOf('=') : -1;
+                    int index;
+                    if (head.Length != 4 || eq <= 0 || !int.TryParse(head[2], out index)) { w.WriteLine("mat_ab\tFAILED unparsed " + item); continue; }
+                    string label = head[0], rname = head[1], prop = head[3].Substring(0, eq);
+                    string[] parts = head[3].Substring(eq + 1).Split(',');
+                    var vals = new float[parts.Length];
+                    bool parsed = parts.Length == 1 || parts.Length == 4;
+                    for (int j = 0; parsed && j < parts.Length; ++j)
+                        parsed = float.TryParse(parts[j], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out vals[j]);
+                    if (!parsed) { w.WriteLine("mat_ab\tFAILED unparsed " + item); continue; }
+                    Renderer target = null;
+                    foreach (var r in cha.GetComponentsInChildren<Renderer>(true)) if (r.gameObject.name == rname) { target = r; break; }
+                    if (target == null) { w.WriteLine("mat_ab\t" + label + "\t" + rname + "\tno-renderer"); continue; }
+                    var mats = target.materials;
+                    if (index < 0 || index >= mats.Length || mats[index] == null) { w.WriteLine("mat_ab\t" + label + "\t" + rname + "\tno-material " + index + "/" + mats.Length); continue; }
+                    var mat = mats[index];
+                    if (!mat.HasProperty(prop)) { w.WriteLine("mat_ab\t" + label + "\t" + rname + "[" + index + "] " + mat.name + "\t" + prop + "\tno-property shader=" + (mat.shader == null ? "" : mat.shader.name)); continue; }
+                    bool vec = parts.Length == 4;
+                    Color wasC = vec ? mat.GetColor(prop) : Color.clear;
+                    float wasF = vec ? 0f : mat.GetFloat(prop);
+                    if (vec) mat.SetColor(prop, new Color(vals[0], vals[1], vals[2], vals[3])); else mat.SetFloat(prop, vals[0]);
+                    string was = vec ? wasC.ToString("R") : R(wasF);
+                    string now = vec ? mat.GetColor(prop).ToString("R") : R(mat.GetFloat(prop));
+                    foreach (var v in views) {
+                        if ((string)v[0] != "torso") continue;
+                        Vector3 c = (Vector3)v[1]; float size = (float)v[2];
+                        camera.orthographicSize = size;
+                        camera.transform.position = c + new Vector3(0f, 0f, 3f); camera.transform.LookAt(c);
+                        camera.Render();
+                        RenderTexture.active = rt; capture.ReadPixels(new Rect(0, 0, W, H), 0, 0); capture.Apply();
+                        File.WriteAllBytes(output + ".shot-torso." + label + ".png", capture.EncodeToPNG());
+                    }
+                    if (vec) mat.SetColor(prop, wasC); else mat.SetFloat(prop, wasF);
+                    string restored = vec ? mat.GetColor(prop).ToString("R") : R(mat.GetFloat(prop));
+                    w.WriteLine("mat_ab\t" + label + "\t" + rname + "[" + index + "] " + mat.name + "\t" + prop + "\tshader=" + (mat.shader == null ? "" : mat.shader.name) + "\twas=" + was + "\tset=" + now + "\trestored=" + restored);
+                }
+            }
         }
         RenderTexture.active = previous; camera.targetTexture = null;
         foreach (var go in ladderParts) UnityEngine.Object.Destroy(go);
