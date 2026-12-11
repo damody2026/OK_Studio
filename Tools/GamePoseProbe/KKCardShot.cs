@@ -293,11 +293,34 @@ public sealed class KKCardShot : BaseUnityPlugin {
                 }
                 File.WriteAllText(output + ".coordswap.tsv", string.Join("\n", lines.ToArray()) + "\n");
             }
+            // OK_KK_BLINK_DELAY=<seconds> (264-231): let the blink run that long before switching it off. If the live eye
+            // weight (33/67 at the default moment) is the blink ramp frozen where it was switched off, a different moment
+            // gives a different weight; blink.tsv records cf_O_face's eye cl/op right at the switch-off and after the wait.
+            string blinkDelay = Environment.GetEnvironmentVariable("OK_KK_BLINK_DELAY");
+            var blinkLines = new List<string>();
+            Func<string, string> eyeW = when => {
+                foreach (var smr in cha.GetComponentsInChildren<SkinnedMeshRenderer>(true)) {
+                    if (smr.name != "cf_O_face" || smr.sharedMesh == null) continue;
+                    var mm = smr.sharedMesh; var parts = new List<string>();
+                    for (int b = 0; b < mm.blendShapeCount; b++) { float wv = smr.GetBlendShapeWeight(b); if (wv != 0f && mm.GetBlendShapeName(b).StartsWith("eye_face.")) parts.Add(mm.GetBlendShapeName(b) + "=" + R(wv)); }
+                    return when + "\tt=" + R(Time.realtimeSinceStartup) + "\t" + string.Join(" ", parts.ToArray());
+                }
+                return when + "\tno cf_O_face";
+            };
+            if (!string.IsNullOrEmpty(blinkDelay)) {
+                cha.ChangeEyesBlinkFlag(true);
+                blinkLines.Add(eyeW("blink_on"));
+                yield return new WaitForSecondsRealtime(float.Parse(blinkDelay, System.Globalization.CultureInfo.InvariantCulture));
+                blinkLines.Add(eyeW("before_off delay=" + blinkDelay));
+            }
             cha.ChangeEyesBlinkFlag(false); cha.ChangeEyesOpenMax(1f);
+            blinkLines.Add(eyeW("at_off"));
             // OK_KK_NO_EXPRESSION=1: Studio adds an ExpressionBone (AddObjectFemale.cs:70 InitializeExpression); the
             // maker never does (CustomScene has no InitializeExpression), so a maker-semantics reference turns it off.
             if (Environment.GetEnvironmentVariable("OK_KK_NO_EXPRESSION") == "1") cha.enableExpression = false;
             yield return new WaitForSecondsRealtime(1f);
+            blinkLines.Add(eyeW("after_wait_1s"));
+            try { File.WriteAllText(output + ".blink.tsv", string.Join("\n", blinkLines.ToArray()) + "\n"); } catch (Exception) { }
             // What the flags actually were when this card was read, so a reference says what it is a synthesis of.
             try {
                 File.WriteAllText(output + ".flags.tsv",
