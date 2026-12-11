@@ -27169,3 +27169,16 @@ release → released 0 slot(s)                          ← 因为我本来就�
 - **正向遮罩**（参考 `.graded` 的淡紫：`B−R≥10`、`B≥G`、`sum>450`，参考座标、我们取 y−5）：**4,767 px**、框 x689–910 y604–668（两眼周围，与 264-196／197 的 4,715 px 同一块）；参考 (196,178,220)｜我们 (239,221,208)（皮肤色）。
 ⇒ **这一格的形状是「我们缺那个环」**：参考两眼周围有一圈淡紫，我们那里画的是皮肤；不是同一块区域两种颜色，也不是位移。与 264-151／152 接上：我们的 kage 只在 `OK_HEAD_DETAIL_TAKEN_OFF=1`（贴图换成不透明白）时才画出一圈，而那时的颜色一律近白／肤色；原作 kage 保留 `toon_eyew_lod0` 的 5 张（c04 c05 c11 淡紫、c07 c09 黑）环是有色的，颜色来源 264-152 时没找到。⇒ 梯子的「先比两张合成」在这一格不适用（环不是脸贴图的一部分，是 kage 那个部件）；下一问是「我们的 kage 为什么在预设下不画」（贴图／alpha？）与「原作 kage 的颜色从哪来」。
 **规矩**（协调者，264-215 那一趟）：见证不成立时，要么解释它为什么不成立并换一个稳定性检查，要么放弃那个读数——不要默默忽略它（264-215：n 两侧不等，给了几何理由，改用「三组窗设定中位稳定在 ±2」当替代检查）。
+## 264-217（2026-12-11，F 树，f-yvonne）：原作 kage 的颜色——原作**没有** `cf_O_eyeline_kage` 这个 renderer，kage 是 `cf_O_eyeline` 的**第 1 个材质** `cf_m_eyeline_kage`（`Shader Forge/toon_eyew_lod0`，`_MainTex` **null**，`_ALPHAPREMULTIPLY_ON`）；c04 上它的 `_Color` 是暖白 (0.951,0.921,0.887)，**`_shadowcolor` 是蓝紫 (0.630,0.640,0.747)（B＞R）** ⇒ 协调者第一支的变体：**淡紫来自 kage 的 `_shadowcolor`，不是 `_Color`**；而 c07（黑环）的 kage 与 c04 **同值**，差在第 0 个材质（眼线本体：`_MainTex` null、`_Color` 黑）⇒ 264-152 那个「淡紫 vs 黑」的分界不在 kage 上
+
+**拍**：`run_kk_card_shot.lua --tag StudioKageColor2_1211 --cards c04.png c07.png --tex-info --tex-renderers cf_O_eyeline --tex-props … --dump-props _MainTex --uniforms _Color,_Color2,_Color3,_ShadowColor,_shadowcolor,…`（BepInEx 0 差）。先跑的 `StudioKageColor1211`（`--tex-renderers cf_O_eyeline_kage`）回 `cf_O_eyeline_kage null` ⇒ 原作没有这个 renderer；我们读卡器那个部件名是自己从眼线 clone 出来的（A 线读 `head_body.rs:114`）。
+| 卡 | 材质 | `_MainTex` | `_Color` | `_shadowcolor` | `_Cutoff` |
+|---|---|---|---|---|---|
+| c04（原作淡紫环） | [0] `cf_m_eyeline_00_up` | RT 1024²（R=G=B 0–255 均 16.2、A 均 27.6，`pixfnv=84d29b635b44c93d`） | (0.744,0.744,0.744) | (0.488,0.488,0.488) | 0.5 |
+| | [1] `cf_m_eyeline_kage` | **null** | **(0.951,0.921,0.887)** | **(0.630,0.640,0.747)** | 0.5 |
+| c07（原作黑环） | [0] `cf_m_eyeline_00_up` | **null** | **(0,0,0)** | (0.630,0.640,0.747) | 0.5 |
+| | [1] `cf_m_eyeline_kage` | **null** | (1,0.908,0.88) | **(0.630,0.640,0.747)** | 0.5 |
+（`_Color2`／`_Color3`／`_ShadowColor`／`_LineColor`／`_EmissionColor`／`_TintColor`／`_alpha` 等都是 `src=global` 0 ⇒ 这个 shader 没有这些名字。）
+⇒ (b)：c04 kage 唯一偏蓝紫的颜色是 `_shadowcolor`（×255 ≈ (161,163,190)；参考环调色前 (198,195,215)、调色后 (196,178,220)，同色相）；`_Color` 暖白。⇒ **候选（未量）**：`toon_eyew_lod0` 的 kage 在 null 贴图（取样白）下画出「`_Color` 与 `_shadowcolor` 之间按光照混」的颜色，眼周那一圈落在偏 `_shadowcolor` 那一侧。要坐实：原作 `--mat-ab` 把 c04 kage 的 `_shadowcolor` 设成白／红，看环跟不跟。
+⇒ **淡紫 vs 黑不在 kage**：c07 的 kage 与 c04 同 `_shadowcolor`、`_Color` 只差一点，而 c07 的眼线本体 `_MainTex` null＋`_Color` 黑 ⇒ 按「null 取样白」它会把整个眼线网格画成实心黑，较可能就是那个「黑环」（盖在 kage 之上或之外）。264-152 的「5 张有色、淡紫 vs 黑分不开」⇒ 分界候选改成「眼线本体 slot 0 的贴图是不是 null」（c04 RT、c07 null；c05 c09 c11 没读）。
+**(a) 的连结**（协调者，A 线候选）：我们把 kage 的 `_MainTex` 移除实作成透明，Unity 语义是白（264-216：我们的 kage 预设画 5 px）。修成白之后我们应画出环，颜色取决于我们那张 kage 材质有没有拿到 `_shadowcolor` 并按原作的方式混——那是下一个要读的（我们 kage 材质的 `_shadowcolor` 值与用法）。**梯子注记**：第一级「先比两张合成」有前提——那个东西要在贴图里；环是 kage 部件，不在脸贴图里。
