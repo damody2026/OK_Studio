@@ -7277,3 +7277,40 @@ FBSW cf_O_face channels=81 nonzero=4
 **(i)(ii) 过（同一组几何、两次）；另一组几何未覆盖，已排程** ——
 **而这一笔把「排程」变成「卡挑好了、缺一个清单」。**
 
+## §AR61　**那根骨不在身体／头骨架里** —— 候选清单只能从读卡器那一侧拿（而 C003 的挂点家族不一样）
+
+新诊断 `acc_bone_list_diag`（`#[ignore]`、CLI、不占 slot）：
+`OK_BONELIST_CARD` 指卡、`OK_BONELIST_FILTER` 过滤子字串。
+
+### ① 第一个读数就否掉了我的假设
+
+```
+BONELIST body total=604 matching_yure=0
+BONELIST head total=97 matching_yure=0
+```
+
+⇒ **身体 604 根 ＋ 头 97 根里，一根 `yure` 都没有**
+⇒ **C001_B 用的那根 `_yure_hair_02d` 不在这两副骨架里**
+⇒ 它是**那个头发饰品自己的**动态骨，**最後由 UE 在该 part 的私有 rig 里查**
+（而这与 `rigid_reparent_neutral` 一致：那支查的是 **旧** 父 `bone_world(body, head, orig)`，
+旧父才是身体骨；**新** 父是饰品骨，不经 Rust 查）。
+
+### ② 而 part 的私有 rig 骨名不在 session 结构里
+
+`SessionPart` 没有 `bone_names`（那是 draw mesh 的栏位，且建构时填空）
+⇒ **私有 rig 只经 FFI 出去**（`skel_export`）
+⇒ **候选骨的清单要从读卡器那一侧拿** ——
+**而那与四笔量测是同一个 slot ⇒ 不额外花钱**（下一刀一起做）。
+
+### ③ 而这一跑给了另一件有用的：C003 的挂点家族与 C001_B 不同
+
+C003 的刚性饰品现在挂在 **`a_n_headside`、`a_n_waist`、`a_n_back`、`a_n_bust`** 上
+（C001_B 那一组是头部那一家）
+⇒ **「换挂点骨」这个条件在 C003 上本来就成立** ⇒ **它是一个合格的独立样本**。
+
+### ④ 而 `manifest.json` 那条路也否掉了（§AR60 ④）
+
+⇒ **两条「不开读卡器就拿到骨名」的路都试过、都不行** ——
+**而这不是白走**：它把「那根骨是谁的」钉清楚了（**饰品自己的 rig，不是身体骨架**），
+而那一点本身就是这一格的语义。
+

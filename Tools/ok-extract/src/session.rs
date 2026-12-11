@@ -9497,6 +9497,51 @@ mod rigid_vs_runtime_diag {
 }
 
 #[cfg(test)]
+/// **挂点候选骨的清单**（2026-12-11，为独立样本找「另一个饰品 rig 上的骨」）。
+///
+/// **谁在什麼时候跑它**：要为一张新卡写 `okAp` 之前，手动跑一次，
+/// 从输出里挑一根**与 C001_B 用的 `_yure_hair_02d` 不同**的骨。
+///
+/// **为什麼查身体／头骨架**：刚性那条路的骨名最後是由 `rigid_reparent_neutral`
+/// → `crate::bone_world(body_skel, head_skel, name)` 查的 ——
+/// `placement::accessory_attachment_chain` 那条**没有生产呼叫端**（只有定义与源码门）。
+/// ⇒ **所以候选集合就是这两副骨架里的骨名**，不是某个 part 自己的 rig。
+#[cfg(test)]
+mod acc_bone_list_diag {
+    /// `OK_BONELIST_CARD` 指卡，`OK_BONELIST_GAME` 指游戏，`OK_BONELIST_FILTER`
+    /// 是子字串过滤（预设 `yure`）。
+    #[test]
+    #[ignore]
+    fn list_candidate_bones() {
+        let game = std::env::var("OK_BONELIST_GAME")
+            .unwrap_or_else(|_| "D:/KoikatuSunshinezz".to_string());
+        let card = std::env::var("OK_BONELIST_CARD").expect("OK_BONELIST_CARD");
+        let filter = std::env::var("OK_BONELIST_FILTER").unwrap_or_else(|_| "yure".into());
+        let s = crate::session::open(std::path::Path::new(&game),
+            Some(std::path::Path::new(&card)), 0).expect("开卡失败");
+        for (label, skel) in [("body", s.body_skel.as_ref()), ("head", s.head_skel.as_ref())] {
+            let Some(sk) = skel else { eprintln!("BONELIST {label} 没有骨架"); continue };
+            let all: Vec<&str> = sk.names.iter().map(|x| x.as_str()).collect();
+            let hit: Vec<&str> = all.iter().copied()
+                .filter(|n| n.contains(filter.as_str())).collect();
+            eprintln!("BONELIST {label} total={} matching_{filter}={}", all.len(), hit.len());
+            for n in hit.iter().take(40) { eprintln!("   {n}"); }
+        }
+        // 而饰品 part 各自挂在哪根骨上，一起印 —— 挑 target_slot 时要看它。
+        // **候选骨在各饰品自己的 rig 里，不在身体／头骨架**（这一跑量到：
+        // body 604 ＋ head 97 根，`yure` 命中 0 ⇒ C001_B 那根 `_yure_hair_02d`
+        // 是**那个头发饰品自己的** 动态骨，最後由 UE 在该 part 的私有 rig 里查）
+        // ⇒ 所以这里印 part 自己的骨名。
+        // **而 part 自己的 rig 骨名不在 session 结构里**（只经 FFI 出去，`skel_export`）
+        // ⇒ **候选骨的清单要从读卡器那一侧拿**，而那与四笔量测同一个 slot ⇒ 不额外花钱。
+        // 这里印的是**现在挂在哪根身体骨上**（挑 `slot`／`target_slot` 要看它）。
+        for p in s.parts.iter().filter(|p| p.role.contains("accessor")) {
+            eprintln!("ACCPART {} role={} rigid_follow={:?} verts={}",
+                p.name, p.role, p.rigid_follow_bone, p.positions.len());
+        }
+    }
+}
+
 mod eye_lid_gap_diag {
     //! **眼睑开口**（2026-12-11，协调者的眼睑那一刀）：
     //! 在**脸网格**上量上下眼睑边缘的垂直间距，**权重 0 与 0.92 并排**，
