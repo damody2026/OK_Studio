@@ -2545,6 +2545,59 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（四十五）缺 GUID 清单补上 head detail 整类 ⇒ **c12 的眉毛从 (丙) 变 (甲)**
+
+### 为什么漏（量到的）
+
+- 说出它的只有 `head_body.rs:465` 那条 **eprintln**，而它**不经过** `report_*`、不进 `empty_slots()`；
+- **而 `catalog_textures.rs:941-945` 其实早就有同一个两分支回报** —— 只是 head detail 这一族
+  **从来没走到那里**：c12 的 `catalog resolve cat=` 行**只有 401 与 403**，
+  而它的眉毛（画面上整条没有）在 14 笔缺口行里被点名 **0 次**。
+
+### 改了什么（`head_body.rs:465` 的 `texture_id_taken_off` 分支）
+
+| 条件 | 报哪一条 | 那个理由为什么成立 |
+|---|---|---|
+| `vanilla.get(cat,id).or(mods.get(cat,id))` 是 `Some(e)` | `report_missing_mod_part(cat,id,guid,&e.name)` | 「那个 id 是纯原版项目，所以部件脱掉」**只有**在那个 row 存在时才真 |
+| 是 `None` | `report_missing_mod_texture(cat,id,guid)` | 「那个分类里没有任何项目有这个 id，所以什么都不画」 |
+
+guid 取**同一个** resolve（与 `texture_id_taken_off` 同一个 predicate）——
+`face_texture.rs:970-972` 警告过：较松的匹配会取到同分类的**另一个** resolve、**报错 mod**。
+去重键是 `(kind, cat, id, guid)` ⇒ 在这里再说一次**不会**重复报（下面的 13→11 就是它在工作）。
+
+### 活性证明（12 张参考卡，改完之后）
+
+| 卡 | 新增的缺口行 |
+|---|---|
+| c01 c02 c04 c05 c09 c10 c11 | 各 1 笔 `cat412/id9986` |
+| c07 | 1 笔 `cat412/id1899` |
+| c06 | 1 笔 `cat414/id511` |
+| **c12** | **2 笔：`cat414/id1914`、`cat406/id502`** ← 眉毛 |
+| c03 c08 | 0 笔 |
+| **合计** | **11 笔／9 张卡** |
+
+**13 条 eprintln ⇒ 11 笔**：c07 c09 的 `eyeline` 与 `eyeline_kage` 同 `cat412`、同 id
+⇒ 去重并成一笔，这正是去重键该做的（而不是漏报）。
+
+### 门
+
+`head_body.rs` 的 `head_detail_reported_categories::every_head_detail_category_is_still_reachable_by_name`：
+**纯函数**（不要卡、不要游戏、不要 bundle），钉 **名字 → 分类** 四条
+（`cf_o_mayuge`→406、`cf_o_eyeline`→412、`cf_o_eyeline_low`→413、`cf_o_noseline`→414），
+活性证明是「四条都要找到」。
+**反面臂**：把其中一条指到错的分类 ⇒ 门红并**点名那一行**
+（`` `cf_o_noseline` now resolves category 414 instead of 999 ``）；还原后绿。
+
+**而第一次做反面臂时我自己踩了一次**：替换字串里带中文注解，PowerShell 的编码让它**没匹配上**
+⇒ 那一臂根本没装上，而门「通过」了 ⇒ 第二次改用**不含中文**的字串，并**先验证档案真的变了**
+（印出「档案里现在有 999 吗? True」）再跑。
+⇒ **反面臂本身也要有活性证明**：先证明你真的弄坏了它，再去看它红不红。
+
+### 回报
+
+**c12 的眉毛从「不明缺陷」变成「已写明的排除」**（卡点名了而 mod 不在、原作也设 null）
+⇒ **一笔 (丙) 变一笔 (甲)**，靠把清单补对，**不是**靠改画面。
+
 ## 2026-12-11（四十四）眉毛那 7 张**不是代入的实色，是真贴图** ⇒ 与 c09 的眼线**不同成因**
 
 ### 读数（12 张的 `cf_O_mayuge` 的 `_MainTex`，既有 FIELDS 行 ＋ 导出档逐像素）
