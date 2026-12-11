@@ -9683,6 +9683,16 @@ bool AKKPreviewActor::RigidFollowLocalOffset(const FKKLoadedPart& Part, FVector&
 	return true;
 }
 
+bool AKKPreviewActor::RigidFollowLocalOffsetStored(const FKKLoadedPart& Part, FVector& OutLocalCm) const
+{
+	if (!IsValid(Part.Comp) || Part.RigidFollowBone.IsNone()) { return false; }
+	const FMatrix* Used = LastRigidFollowBoneWorld.Find(Part.RigidFollowBone);
+	if (!Used) { return false; }
+	const FTransform BoneLocal(*Used);
+	OutLocalCm = BoneLocal.InverseTransformPosition(Part.Comp->GetRelativeTransform().GetTranslation());
+	return true;
+}
+
 int32 AKKPreviewActor::ApplyRigidFollowersFromSession()
 {
 	TMap<FName,FTransform> Deltas;
@@ -9696,6 +9706,8 @@ int32 AKKPreviewActor::ApplyRigidFollowersFromSession()
 			const FTransform Transform(Exact);
 			Deltas.Add(Entry.Key,Transform);
 			const FMatrix Component=Transform.ToMatrixWithScale();
+			// **存下 apply 这一刻用的那一份骨矩阵**（第三候选的判别）。
+			LastRigidFollowBoneWorld.Add(Entry.Key,OKSkinPaletteToUnreal(Matrix));
 			const bool bExactFits=Exact.Equals(Component,1.e-6);
 			Residuals.Add(Entry.Key,bExactFits?FMatrix::Identity:Exact*Component.Inverse());
 			// **判别那 3-5 mm 的漂**（2026-12-11）：合成的次序是对的
