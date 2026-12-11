@@ -326,6 +326,35 @@ public sealed class KKCardShot : BaseUnityPlugin {
             if (Environment.GetEnvironmentVariable("OK_KK_NO_EXPRESSION") == "1") cha.enableExpression = false;
             yield return new WaitForSecondsRealtime(1f);
             blinkLines.Add(eyeW("after_wait_1s"));
+            // OK_KK_COMP_DUMP=<substr,substr> (264-239): every component under the character whose type name contains one
+            // of them: each instance field (public or not) of a simple type, and the value of each zero-argument method
+            // named Get* that returns float -- e.g. FaceBlendShape's EyeLookUp/Down/SideCorrect and EyeLookCalc's
+            // GetAngleVRate, read in the same frame as blink.tsv's after_wait_1s line.
+            string compDump = Environment.GetEnvironmentVariable("OK_KK_COMP_DUMP");
+            if (!string.IsNullOrEmpty(compDump)) {
+                var cl = new List<string>();
+                var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+                foreach (var comp in cha.GetComponentsInChildren<Component>(true)) {
+                    if (comp == null) continue;
+                    string tn = comp.GetType().Name; bool want = false;
+                    foreach (var s in compDump.Split(',')) if (tn.Contains(s)) want = true;
+                    if (!want) continue;
+                    cl.Add("# " + tn + "\t" + PathOf(comp.transform));
+                    for (var ty = comp.GetType(); ty != null && ty != typeof(MonoBehaviour); ty = ty.BaseType)
+                        foreach (var f in ty.GetFields(flags | System.Reflection.BindingFlags.DeclaredOnly)) {
+                            var ft = f.FieldType;
+                            if (!(ft.IsPrimitive || ft.IsEnum || ft == typeof(string) || ft == typeof(Vector2) || ft == typeof(Vector3) || ft == typeof(Vector4))) continue;
+                            object val; try { val = f.GetValue(comp); } catch (Exception) { val = "?"; }
+                            cl.Add("field\t" + ty.Name + "." + f.Name + "\t" + (val is float ? R((float)val) : Convert.ToString(val, System.Globalization.CultureInfo.InvariantCulture)));
+                        }
+                    foreach (var mi in comp.GetType().GetMethods(flags)) {
+                        if (!mi.Name.StartsWith("Get") || mi.GetParameters().Length != 0 || mi.ReturnType != typeof(float)) continue;
+                        object val; try { val = mi.Invoke(comp, null); } catch (Exception) { val = "?"; }
+                        cl.Add("method\t" + mi.Name + "()\t" + (val is float ? R((float)val) : Convert.ToString(val)));
+                    }
+                }
+                try { File.WriteAllText(output + ".comp.tsv", string.Join("\n", cl.ToArray()) + "\n"); } catch (Exception) { }
+            }
             try { File.WriteAllText(output + ".blink.tsv", string.Join("\n", blinkLines.ToArray()) + "\n"); } catch (Exception) { }
             // What the flags actually were when this card was read, so a reference says what it is a synthesis of.
             try {

@@ -112,6 +112,7 @@ local function main()
   p:flag("--ladder", { help = "eight unlit patches (linear 0..7/8) along the top 10% of every shot, to read the output path level by level (ERROR_LOG 264-54)" })
   p:flag("--render-matrix", { help = "also write Card<i>.rmatrix.tsv: renderer / transform / rootBone localToWorldMatrix of every KKUTS renderer, and how far each 3x3 is from symmetric (asym)" })
   p:flag("--maker-limbs", { help = "CharaStudio with the maker's limb corrections on (enableCorrectArmSize/HandSize = true): a synthetic reference for the card reader's clip=\"\" (Maker) state" })
+  p:opt("--comp-dump", { help = "comma-separated substrings of component type names (e.g. FaceBlendShape,EyeLook): Card<i>.comp.tsv, every simple-typed field and every zero-argument float Get* method of each matching component, read with blink.tsv's after_wait_1s (264-239)" })
   p:opt("--blink-delay", { help = "seconds to let the blink run before the probe switches it off (264-231: is the live eye weight the blink ramp frozen at the switch-off?); Card<i>.blink.tsv has cf_O_face's eye weights at the switch-off and 1 s later" })
   p:flag("--no-expression", { help = "turn Studio's ExpressionBone off after the load (the maker never adds one)" })
   p:flag("--sh", { help = "also write Card<i>.sh.tsv: RenderSettings.ambientProbe and the SH interpolated at o_body_a (raw coefficients, and unity_SHA*/SHB*/SHC packed from them)" })
@@ -199,6 +200,7 @@ p:flag("--shadow-ab", { help = "also shoot head and torso with the character lig
   if a.maker_limbs then fs.setenv("OK_KK_MAKER_LIMBS", "1") end
   if a.no_expression then fs.setenv("OK_KK_NO_EXPRESSION", "1") end
 if a.blink_delay then fs.setenv("OK_KK_BLINK_DELAY", a.blink_delay) end
+if a.comp_dump then fs.setenv("OK_KK_COMP_DUMP", a.comp_dump) end
   if a.shadow_ab then fs.setenv("OK_KK_SHADOW_AB", "1") end
 if a.coord_swap then fs.setenv("OK_KK_COORD_SWAP", "1") end
 if a.sh then fs.setenv("OK_KK_SH", "1") end
