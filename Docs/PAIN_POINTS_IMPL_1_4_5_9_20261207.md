@@ -7792,3 +7792,55 @@ okEye rate=0.920000 default_max=0.920000 gate11=1.000
 **位置精确（0.00000 mm，两张卡、两组几何、三种姿势）；
 姿态有 1.3%–3.3% 的斜切误差，画面上看不出来，不修。**
 
+## §AR70　dump 出来了：**我们读对了，资产自己就写 `EyeLookUpCorrect = 0`** ⇒ 候选 B 死，而冒出一个更好的解释：**原作那 0.67 可能是「往下看」**
+
+新印一份（`OK_FACE_PROPS=1`，`unity.rs::face_runtime_settings_unity`，只印不改行为）。
+**卡：`C001_B`**（协调者要的身分：**不是 B 线那张 c06／`chaM_001`**）：
+
+```
+FACEPROPS head=p_cf_head_00 keys=12
+ [BlinkCtrl=·  EyeLookController=·
+  EyeLookDownCorrect=0.3300  EyeLookSideCorrect=0.1700  EyeLookUpCorrect=0.0000
+  EyebrowCtrl=·  EyesCtrl=·  MouthCtrl=·  m_Enabled=1.0000  m_GameObject=·  m_Name=·  m_Script=·]
+```
+
+### ① 候选 B（读错位一格）**死**
+
+**属性名就在那里、值也对得上**：`Up=0.0000`、`Down=0.3300`、`Side=0.1700`
+⇒ **我们按名字取、取到的就是那三个** ⇒ **没有错位。**
+⇒ **而那个 0 是资产自己写的** —— **这一格的「第三种值」有了解释**：
+**0 不是「取错属性」，是那颗头真的写 0**（**而原作的栏位预设 0.1 只在属性不存在时才会用上**）。
+
+### ⇒ ② 而 `Down = 0.3300` 让一个更好的解释浮出来：**原作那 0.67 可能是「往下看」**
+
+原作 `FaceBlendShape.cs:61`：
+`num3 = (angleVRate > 0) ? LerpAccel(0, UpCorrect, angleVRate) : −LerpAccel(0, DownCorrect, −angleVRate)`
+而 `MathfEx.LerpAccel(from, to, t) = Lerp(from, to, √t)`（`MathfEx.cs:6-9`）
+⇒ **往下看时 `num3 = −0.33·√(−angleVRate)`。**
+
+**而 `num2 = min(1 − Up, OpenMax) = min(1, 0.92) = 0.92`**
+⇒ **`correctOpenMax = 0.92 + num3`** ⇒ **要得到 0.67 需要 `num3 = −0.25`**
+⇒ **`0.33·√t = 0.25` ⇒ `t = 0.574`** ⇒ **`angleVRate ≈ −0.57`（往下看约 57%）。**
+
+⇒ **所以「原作 0.67 对我们 0.92」可以完全不是缺陷**：
+**同一份资产值、不同的视线状态。**
+**而我们这一侧实测 `gaze_v = 0`（视线居中）** ⇒ **两侧的视线状态不同就会给出这个差。**
+
+### ⇒ ③ 一个可证伪的预测（给 B 线，便宜）
+
+> **若探针那五跑里 `EyeLookController.eyeLookScript.GetAngleVRate()` ≈ −0.57
+> （或任何让 `0.33·√(−angleV) + 0.17·√|angleH| ≈ 0.25` 成立的组合），
+> 那 0.67 就全部由视线解释，两侧资产值相同、我们没有缺陷。**
+
+**三支**：
+- **角度对上 ⇒ 这一格关掉**（而判准要改成「两侧视线都居中时比」）；
+- **角度是 0（真的居中）⇒ 那颗头的 `EyeLookUpCorrect` 真的是 0.33**
+  ⇒ **候选 A 坐实，而问题变成「我们载入的头与原作用的不是同一份资产」**
+  （同一个 `p_cf_head_00` 名字、不同内容）；
+- **两者都不是 ⇒ 还有第三条路**（例如 `FixedRate` 被设了，`FBSBase.cs:149-152`）。
+
+### ④ 而身分照协调者的要求写清
+
+**我这一笔是 `C001_B`（头 `p_cf_head_00`）**，**而原作那 0.67 是 c06／`chaM_001`**
+⇒ **候选 A 还没被同卡测过** ⇒ **跑 c06 那一趟仍然要做，排在这之後。**
+
