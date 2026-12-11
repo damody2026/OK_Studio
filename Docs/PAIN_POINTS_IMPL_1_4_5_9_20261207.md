@@ -12601,3 +12601,56 @@ though not to zero).
 **Superseded.** That ~27 is the mean of a bright tail, not a constant floor, so there is no constant
 addition to match it; the brightness is accounted for by the gloss collapse and the rim addition.
 
+## AR196  Who set the sRGB bit on our hair `_DetailMask`: the source bundle, not today's cut
+
+### (1) The cut is face-only, by a name test
+
+`head_body.rs:320-332`:
+```rust
+pub(crate) fn mark_face_detail_mask_srgb_map(ln: &str, has_mask: bool, runtime_textures: ...) {
+    if !ln.contains("face") || !has_mask { return }
+    match runtime_textures.get_mut("_DetailMask") {
+        Some(settings) => settings[3] = 1,
+        None => { runtime_textures.insert("_DetailMask".into(), [1, 0, 0, 1, 0]); }
+    }
+}
+```
+and its only caller, `unity.rs:5849`, passes `scope = "<mesh name> <material name>"` lowercased.
+Hair parts are `cf_hair_idol_b_00` with `cf_m_hair_*` materials -- **no "face" anywhere** ->
+**the cut never fires on hair.** So "today's cut reached further than we thought" does **not** apply here.
+
+### (2) Our hair's sRGB bit is the source bundle's own
+
+`unity.rs:5834-5837` writes the slot from the texture's own sampling record:
+```rust
+m.runtime_textures.insert("_DetailMask".into(),
+    [sampling.filter, sampling.wrap_u, sampling.wrap_v, i32::from(sampling.srgb), sampling.mip_count]);
+```
+**So `_DetailMask` arrives flagged sRGB because the source texture says sRGB.**
+Prediction for B line's reading on the original side: **the same flag**, because it is the same texture
+record. If that is what comes back, the "we flagged it and they did not" candidate dies and the rim
+difference has to come from `_rimpower` / `_rimV` instead -- which is the `_rimV = 0` arm.
+
+### (3) A fragility worth naming (not fixed here: `head_body.rs` belongs to the A line)
+
+The gate is `ln.contains("face")` on **mesh name + material name joined**. Any part whose mesh *or*
+material name happens to contain "face" takes the cut, whatever it is. Today that set is the face; it is
+not a set anyone declared. **A named check would be: list every part whose joined name contains "face"
+on a few cards, and confirm the list is the one intended.**
+
+## AR197  The hair cell has turned four times -- the whole path, one line each
+
+1. **UV2 is a candidate**: the original's vertex program writes UV2 into `TEXCOORD1`, we write 0 (read
+   from both DXBC halves).
+2. **Split apart on a wrong premise**: "the original's `_Color` is black, so any multiplier chain ends at
+   0" -- but `_Color` enters only as `lerp(1, _Color, _ColorMask.r)`, a masked branch, not a master switch.
+3. **Merged back**: `v1.zw` turned out to be the `_HairGloss` UV, so feeding 0 collapses the angel-ring
+   band into a constant -- the gap and the symptom became one story again.
+4. **The picture evidence was withdrawn**: B line found those 5,863 px all sit on the hair/face/neck
+   inner boundary and are skin in our image -- registration residue from framing our picture with the
+   original's mask, not a shading term.
+
+**Where it stands:** `:136` really does degenerate into a constant on our side (a fact read from the code
+and from both DXBC halves), and on c12 it is **too small to see**. The rebake stays unscheduled, for the
+original reason: we cannot say what the picture gets wrong if we do not fix it.
+
