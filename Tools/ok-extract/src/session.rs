@@ -9226,6 +9226,10 @@ impl OkSession {
             // **那根骨在父的 rig 里自己的平移** —— 一个读数就定得了
             // 「`parent_world · x_local` 是不是多乘的」：
             // 若它本身已经接近世界高度，那个 rig 就是世界空间的，组合就错了。
+            // **分母**：这张卡头部骨的 world —— 让「挂接点高过头」从一句观察
+            // 变成一个有分母的读数（协调者 2026-12-11）。
+            "head_xyz": crate::bone_world(self.body_skel.as_ref(), self.head_skel.as_ref(), "cf_j_head")
+                .map(|m| serde_json::json!([m[0][3], m[1][3], m[2][3]])),
             "bone_raw_xyz": self.parts_of_accessory_slot(e.target_slot).first()
                 .and_then(|i| self.parts.get(*i))
                 .and_then(|p| p.runtime_accessory.as_ref())
