@@ -881,6 +881,9 @@ pub(crate) fn resolve_head_detail_texture(
     }
 }
 
+/// `body_sex` is the **resolved body's** sex (crate::mods::body_sex_for_card), not the card's: the colour
+/// mask is registered per body (`UncensorSelector.cs:1215/1217`), so a male card naming
+/// `Default.Body.Female` composites with `cf_body_00_mc` -- the same name `extract.rs` wrote it under.
 pub(crate) fn compose_body_texture(
     mesh: &mut ExtractedMesh,
     card: Option<&CardInfo>,
@@ -888,6 +891,7 @@ pub(crate) fn compose_body_texture(
     sub: [f32; 4],
     body_texs: &[(String, Vec<u8>)],
     outfit: i32,
+    body_sex: i32,
 ) {let _spot=crate::profile::spot("compose_body_texture");
     // The same composite for the same inputs in every open of a view (crate::view_memo): the body mesh as it comes in
     // (its content, not only its outfit: a garment state may change it), the outfit, the colours and the textures.
@@ -912,13 +916,13 @@ pub(crate) fn compose_body_texture(
         let [a, b] = h;
         let h = ((a.finalize() as u64) << 32) | b.finalize() as u64;
         match card {
-            Some(card) => format!("compose_body_texture|{:016x}|{skin:?}|{sub:?}|{h:016x}", card.source_digest),
-            None => format!("compose_body_texture|-|{skin:?}|{sub:?}|{h:016x}"),
+            Some(card) => format!("compose_body_texture|{:016x}|{skin:?}|{sub:?}|{h:016x}|{body_sex}", card.source_digest),
+            None => format!("compose_body_texture|-|{skin:?}|{sub:?}|{h:016x}|{body_sex}"),
         }
     };
     let made = crate::view_memo(key, || {
         let mut made = ExtractedMesh { texture_png: mesh.texture_png.clone(), ..Default::default() };
-        compose_body_texture_uncached(&mut made, card, skin, sub, body_texs, outfit);
+        compose_body_texture_uncached(&mut made, card, skin, sub, body_texs, outfit, body_sex);
         (made.texture_name.is_empty()).then_some(None).unwrap_or(Some((made.texture_png, made.texture_name)))
     });
     if let Some((png, name)) = made {
@@ -935,6 +939,7 @@ fn compose_body_texture_uncached(
     sub: [f32; 4],
     body_texs: &[(String, Vec<u8>)],
     outfit: i32,
+    body_sex: i32,
 ) {
     if !crate::okstrict::assembling() { return; }
     // ChaControl.CreateBodyTexture assigns cf_body_00_t and cf_body_00_mc
@@ -975,7 +980,7 @@ fn compose_body_texture_uncached(
     // per-transform cache entries this path does not go through.
     // OK_NO_CHAINED_BODY=1: every composite goes step by step through PNG (to compare with the chained path).
     if !crate::memosnap::active(crate::memosnap::TEX) && !chained_body_off() {
-        if let Some(out) = compose_body_texture_chained(&png, card, skin, sub, body_texs, outfit) {
+        if let Some(out) = compose_body_texture_chained(&png, card, skin, sub, body_texs, outfit, body_sex) {
             mesh.texture_png = Some(out);
             mark_runtime_main_texture(mesh);
             mesh.texture_name = "cf_body_00_t".into();
@@ -993,7 +998,7 @@ fn compose_body_texture_uncached(
             png = composited;body_source_srgb=true;
         }
     }
-    let mask_name=if card.is_some_and(|c|c.sex==0){"cm_body_00_mc"}else{"cf_body_00_mc"};
+    let mask_name=if body_sex==0{"cm_body_00_mc"}else{"cf_body_00_mc"};
     if let Some((_, mask)) = pick_named_png(body_texs, &[mask_name]) {
         let nail = card.map(|c| c.nail_color).unwrap_or([1.0; 4]);
         if let Some(blended) = crate::unity::apply_body_create_colors_sampled(&png,&mask,skin,sub,nail,body_source_srgb) {
@@ -1025,6 +1030,7 @@ fn compose_body_texture_chained(
     sub: [f32; 4],
     body_texs: &[(String, Vec<u8>)],
     outfit: i32,
+    body_sex: i32,
 ) -> Option<Vec<u8>> {
     let _spot = crate::profile::spot("compose_body_texture chained");
     let mut img = crate::teximg::load_from_memory(png).ok()?.into_rgba8();
@@ -1036,7 +1042,7 @@ fn compose_body_texture_chained(
         crate::clothes_texture::composite_overlay_rgba(&mut img, &over, false, true)?;
         body_source_srgb = true;
     }
-    let mask_name = if card.is_some_and(|c| c.sex == 0) { "cm_body_00_mc" } else { "cf_body_00_mc" };
+    let mask_name = if body_sex == 0 { "cm_body_00_mc" } else { "cf_body_00_mc" };
     if let Some((_, mask)) = pick_named_png(body_texs, &[mask_name]) {
         let nail = card.map(|c| c.nail_color).unwrap_or([1.0; 4]);
         let mask = crate::teximg::load_from_memory(&mask).ok()?.into_rgba8();

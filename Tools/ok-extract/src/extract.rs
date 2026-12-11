@@ -567,6 +567,13 @@ pub(crate) fn extract_session_from_info(
         .or_else(|| pick_named(&body_meshes, "o_body_a").cloned())
         .or_else(|| pick_largest(&body_meshes).cloned());
     profile_tick("body tf/pose prelude", t_mark); t_mark = Instant::now();
+    // **The body's assets follow the resolved body's sex, not the card's** (crate::mods::body_sex_for_card:
+    // UncensorSelector.cs:1209-1223 registers asset, material and colour mask per registered body, and :157
+    // keeps a cross-sex GUID while Genderbender is allowed). c12 is a male card naming Default.Body.Female:
+    // asking the card drew it as a male body under female clothes, and the female-UV OverBodyMask left its
+    // belly uncovered, so the belly showed through both the shirt and the jacket (README/ERROR_LOG: §AR122).
+    let body_sex = parsed_card.as_ref().map_or(1, |card|
+        crate::mods::body_sex_for_card(&game_root, card.body_guid.as_deref(), card.sex));
     let mut replaced_body = false;
     let mut replacement_genitals: Vec<ExtractedMesh> = Vec::new();
     if let Some(card) = parsed_card.as_ref() {
@@ -593,7 +600,7 @@ pub(crate) fn extract_session_from_info(
             // UncensorSelector's CreateBodyTexture transpiler redirects OOBase,
             // BodyMainTex and the sex-specific BodyColorMask, not just geometry.
             for (index,(name,alias)) in [(&source.main_texture,"cf_body_00_t"),
-                (&source.color_mask,if card.sex==0{"cm_body_00_mc"}else{"cf_body_00_mc"})].into_iter().enumerate() {
+                (&source.color_mask,if source.sex==0{"cm_body_00_mc"}else{"cf_body_00_mc"})].into_iter().enumerate() {
                 if let Some(png)=decoded.0[index].clone() {
                     let bytes=png.len();
                     body_texs.retain(|(n,_)|!n.eq_ignore_ascii_case(alias));
@@ -743,7 +750,7 @@ pub(crate) fn extract_session_from_info(
     }
     if let Some(mesh) = body_mesh.as_mut() {
         if let Some(bundle) = skin_material_bundle.as_ref() {
-            if let Some(mat) = bundle.material_named(if parsed_card.as_ref().is_some_and(|c|c.sex==0) {"cm_m_body"}else{"cf_m_body"}) {
+            if let Some(mat) = bundle.material_named(if body_sex==0 {"cm_m_body"}else{"cf_m_body"}) {
                 if let Some(name) = mat.slot("_DetailMask") {
                     if let Some(png) = bundle.texture_png_named(name) {
                         mesh.detail_mask_png = Some(orient_raw_mask(png));
@@ -913,6 +920,7 @@ pub(crate) fn extract_session_from_info(
             skin_sub,
             &body_texs,
             outfit,
+            body_sex,
         );
         // ChaControl.ChangeSettingBodyDetail assigns the list's normal and
         // line detail to the draw material, then sets DetailNormalMapScale.
@@ -3327,7 +3335,13 @@ fn base_bundles_stage(game_root: &Path, parsed_card: &Option<CardInfo>, vanilla:
     parsed_body.configure_game_references(game_root);
     // ChaControl.Load: sexFemale selects p_cf_body_00 or p_cm_body_00.
     // Filtering the requested prefab prevents a largest-mesh female fallback.
-    if parsed_card.as_ref().is_some_and(|card|card.sex==0) {
+    // **Which sex is the resolved body's, not the card's** (crate::mods::body_sex_for_card):
+    // UncensorSelector.cs:1209/1211 registers the asset per registered body, so a male card naming
+    // Default.Body.Female gets p_cf_body_00 -- and taking it from the card is what put c12's male belly
+    // through its female jacket (§AR122).
+    let body_sex = parsed_card.as_ref().map_or(1, |card|
+        crate::mods::body_sex_for_card(game_root, card.body_guid.as_deref(), card.sex));
+    if body_sex == 0 {
         let (male_meshes,_)=parsed_body.meshes_for_maindata("p_cm_body_00");
         if !male_meshes.iter().any(|m|m.name.eq_ignore_ascii_case("o_body_a")) {
             return Err("male body prefab p_cm_body_00 has no o_body_a".into());
@@ -3343,7 +3357,7 @@ fn base_bundles_stage(game_root: &Path, parsed_card: &Option<CardInfo>, vanilla:
     ) {
         // The female body's renderer is bound to p_cf_body_bone (Skeleton::overwrite_shared_locals); OK_BODY_BONE_LOCALS=0
         // keeps the body prefab's own copy, for before/after comparisons.
-        if !parsed_card.as_ref().is_some_and(|card| card.sex == 0) && std::env::var("OK_BODY_BONE_LOCALS").ok().as_deref() != Some("0") {
+        if body_sex != 0 && std::env::var("OK_BODY_BONE_LOCALS").ok().as_deref() != Some("0") {
             body.overwrite_shared_locals(&bone_prefab);
         }
         let added = body.merge_missing_tree_transforms(&bone_prefab);

@@ -1753,7 +1753,31 @@ fn default_body_source(explicit: Option<&str>, game_root: &Path) -> Option<Uncen
     })
 }
 
-pub(crate) fn uncensor_body_for_card(game_root:&Path,explicit:Option<&str>,sex:i32)->Option<(UncensorBodySource,Vec<u8>)> {let _spot=crate::profile::spot("uncensor_body_for_card");
+/// The sex whose body **assets** this card gets -- **the resolved body's, not the card's**.
+///
+/// `UncensorSelector.cs:1209-1223` registers the asset (`p_cf_body_00` / `p_cm_body_00`), the body
+/// material (`cf_m_body` / `cm_m_body`) and the colour mask (`cf_body_00_mc` / `cm_body_00_mc`) **per
+/// registered body**, and `:157` keeps a cross-sex GUID while Genderbender is allowed (this
+/// installation) -- so a male card naming `Default.Body.Female` is drawn with the **female** body,
+/// material and mask. Asking the card's own `sex` at those call sites is what drew c12 as a male body
+/// under female clothes: the female-UV `OverBodyMask` covered its chest and not its belly, so the belly
+/// showed through both the shirt and the jacket (`Docs/PAIN_POINTS_IMPL_1_4_5_9_20261207.md` §AR122,
+/// and the original's own c12 body renderer carries `cf_m_body`).
+///
+/// Memoised per view: the resolution's log lines are printed once per open, and every caller agrees.
+pub(crate) fn body_sex_for_card(game_root:&Path,explicit:Option<&str>,card_sex:i32)->i32 {
+    body_source_for_card(game_root,explicit,card_sex).map_or(card_sex,|source|source.sex)
+}
+
+/// The body this card resolves to (the card's GUID, else the configured default), or `None` to keep the
+/// base mesh. Memoised per view so both this and `body_sex_for_card` ask it once, and the lines below
+/// are printed once per open.
+pub(crate) fn body_source_for_card(game_root:&Path,explicit:Option<&str>,sex:i32)->Option<UncensorBodySource> {
+    crate::view_memo(format!("body_source_for_card|{}|{explicit:?}|{sex}",game_root.display()),
+        ||body_source_for_card_uncached(game_root,explicit,sex))
+}
+
+fn body_source_for_card_uncached(game_root:&Path,explicit:Option<&str>,sex:i32)->Option<UncensorBodySource> {let _spot=crate::profile::spot("body_source_for_card");
     // **`Default.Body.Female` / `Default.Body.Male` are registered bodies, not "no choice".**
     //
     // Until 2026-12-04 this only printed a line reading "card body guid is the mosaic default; using
@@ -1791,7 +1815,7 @@ pub(crate) fn uncensor_body_for_card(game_root:&Path,explicit:Option<&str>,sex:i
         eprintln!("ok-extract: card names body guid {} (sex {}, asset {}): the base body of that sex, \
             as the selector registers it -- not the configured body (card sex {sex})",
             source.guid, source.sex, source.asset);
-        return crate::gamefs::read_source(&source.zipmod).ok().map(|b| (source, b.to_vec()));
+        return Some(source);
     }
     let config=uncensor_config_text(game_root);
     let default=config.as_deref().and_then(|text|uncensor_config_default(text,sex));
@@ -1809,12 +1833,23 @@ pub(crate) fn uncensor_body_for_card(game_root:&Path,explicit:Option<&str>,sex:i
         else {eprintln!("ok-extract: base body kept: card body {explicit:?} / configured {default:?} not among {} installed bodies", sources.len());}
         return None;
     };
-    let want=format!("abdata/{}",selected.file.replace('\\',"/")).to_ascii_lowercase();
-    let Some(bytes)=zipmod_entry_suffix(&selected.zipmod,&want) else {
-        eprintln!("ok-extract: base body kept: {} ({}) has no {want}", selected.guid, selected.zipmod.display());
+    Some(selected)
+}
+
+/// That body's bundle bytes. `Default.Body.*` is the game's own `abdata/chara/oo_base.unity3d`; every other
+/// registered body is an entry inside its zipmod.
+pub(crate) fn uncensor_body_for_card(game_root:&Path,explicit:Option<&str>,sex:i32)->Option<(UncensorBodySource,Vec<u8>)> {
+    let _spot=crate::profile::spot("uncensor_body_for_card");
+    let source=body_source_for_card(game_root,explicit,sex)?;
+    if matches!(source.guid.as_str(),"Default.Body.Female"|"Default.Body.Male") {
+        return crate::gamefs::read_source(&source.zipmod).ok().map(|b| (source, b.to_vec()));
+    }
+    let want=format!("abdata/{}",source.file.replace('\\',"/")).to_ascii_lowercase();
+    let Some(bytes)=zipmod_entry_suffix(&source.zipmod,&want) else {
+        crate::ok_log!("ok-extract: base body kept: {} ({}) has no {want}", source.guid, source.zipmod.display());
         return None;
     };
-    Some((selected,(*bytes).clone()))
+    Some((source,(*bytes).clone()))
 }
 
 /// The bytes of the zipmod entry named `want` (lower case, `/`), or ending in `/want`; read once per archive
@@ -2210,6 +2245,24 @@ pub(crate) fn uncensor_genital_for_card(
 #[test]
 fn uncensor_draw_source_uses_nested_metadata_and_sex_defaults() {
     let xml="<body><guid>a</guid><sex>female</sex><oo_base><file>chara/a.unity3d</file><mm_base>chara/custom.unity3d</mm_base><material>custom_draw</material></oo_base></body><body><guid>b</guid><sex>male</sex><oo_base><file>chara/b.unity3d</file><mm_base> </mm_base><material></material></oo_base></body>";
+#[test]
+fn body_sex_follows_the_resolved_body_not_the_card() {
+    // `UncensorSelector.cs:1209-1223` registers the asset, the body material and the colour mask per
+    // registered body, and `:157` keeps a cross-sex GUID while Genderbender is allowed, so **a male card
+    // naming `Default.Body.Female` is drawn with the female body**. Taking it from the card is what put
+    // c12's male belly through its female jacket. `default_body_source` is pure, so no game is needed.
+    let no_game = Path::new("X:/NoGame");
+    let female = default_body_source(Some("Default.Body.Female"), no_game).expect("registered body");
+    assert_eq!((female.sex, female.asset.as_str(), female.body_material.as_str(), female.color_mask.as_str()),
+        (1, "p_cf_body_00", "cf_m_body", "cf_body_00_mc"), "a male card's named female body stays female");
+    let male = default_body_source(Some("Default.Body.Male"), no_game).expect("registered body");
+    assert_eq!((male.sex, male.asset.as_str(), male.body_material.as_str(), male.color_mask.as_str()),
+        (0, "p_cm_body_00", "cm_m_body", "cm_body_00_mc"), "and the male one stays male");
+    // The other arm: a card that names no registered body keeps its own sex (nothing resolves, so there
+    // is no body to follow). Without this line the assertions above also pass if the rule ignored the GUID.
+    assert!(default_body_source(None, no_game).is_none(), "no GUID resolves to no registered body");
+    assert!(default_body_source(Some("bp.sac_innie"), no_game).is_none(), "a third-party body is not this pair");
+}
     let sources=uncensor_body_descriptors(xml,Path::new("test.zipmod"));
     assert_eq!(sources.len(),2);
     assert_eq!(sources[0].mm_base,"chara/custom.unity3d");
