@@ -2565,6 +2565,54 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（五十七）那个标量**不是断点**（0.3025641，而且与原作同值）；ST 也不是 ⇒ **只剩遮罩内容**
+
+### 一、`_linewidthG`：**交付 0.3025641，而原作在同一个安装上是同一个值**
+
+链（逐段都读了）：`material_editor.rs:506` 读 `system.xml` 的 `<lineWidth>`（缺省 0.5、clamp 0..1）
+→ `extract.rs:2977` 的 `line_width` → ffi → `KKRuntimeMaterial.cpp:256` 的 `_LineWidth`
+→ **`KKRuntimeSharedMaterial.cpp:419`：`if(U.Name==TEXT("_linewidthG")) V.R=_LineWidth`**。
+
+| | 值 | 来源 |
+|---|---|---|
+| **我们交付** | **0.3025641** | 这个安装的 `UserData/config/system.xml`（自报实测，见下） |
+| **原作读的同一格** | **0.3025641** | 同一个档（`Character.UpdateGlobalShader` → `ChangeLineWidth`） |
+| 原作出厂预设 | 0.307 | `Config/EtceteraSystem.cs:21`（`:86` 重设亦同） |
+
+⇒ **不是 0** ⇒ `pow(mad(1−w,0.8,0.2), g)` 的**基非 1** ⇒ **那条线没有被这个标量压平**
+⇒ **协调者那两支里的第二支成立**。
+（顺带读到同一个档的 `<shadowDepth>` 是 **0.2179487**、`<lineDepth>` 是 **1**。）
+
+**自报已经加上**（`material_editor.rs`，与 `_linetexon` 同形）：
+`ok-extract: body line base _linewidthG=0.3025641 (read from system.xml)`，
+**而它说得出是「读到的」还是「用预设的」** —— 因为一张卡在它自己的遊戲外被打开时会落到 0.5，
+那两种情形在画面上不一样、在读数上必须分得开。
+门：`body_line_base_tests` 钉三支 —— 树里**有** `<lineWidth>` ⇒ 用它；**没有** ⇒ 0.5；
+**而两支必须不相等**（否则那一行分不开「读到」与「预设」，它喂的量测就没有价值）；外加 clamp 那一支。
+
+### 二、`_LineMask_ST`：**名字对、值是恒等变换** ⇒ 也不是断点
+
+`KKRuntimeMaterial.cpp:261` 确实写 **`_LineMask_ST`**（而表里有 **25 处**宣告 ⇒ 名字活的），
+而值来自 `session.rs:1234`，**缺省 `(1,1,0,0)`** ⇒ **UV 不会塌**。
+⇒ 「ST 没被写 ⇒ 取到单一 texel ⇒ 均匀没有线」这一支**死了**。
+
+### 三、而同一趟抓到**第二类的新实例**（死的 `_ST` 名字，这次有两个写它的地方）
+
+| 名字 | 表里宣告 | C++ 写它 |
+|---|---:|---|
+| **`_NormalDetail_ST`** | **0 处** | **`KKRuntimeMaterial.cpp:261`、`KKRuntimeSharedMaterial.cpp:367`** |
+| `_NormalMapDetail_ST` | 9 处 | `KKRuntimeSharedMaterial.cpp:368`、`KKPreviewActor.cpp:6917`（**今天改对的那一个**） |
+
+⇒ 我今天那一刀（`3c5dda279`）只改到**三个写者里的一个** ⇒ **另外两个还在写一个没有人宣告的名字**。
+⇒ **这正是那个「逐名字对照全部绑定 vs 全部宣告」的类级门该抓的东西**（候选，未排程）。
+**我没有顺手改**（共用码、而范围是协调者的；这是一笔**新发现、待裁**）。
+
+### 四、所以现在只剩一个
+
+**遮罩的内容**：`_LineMask` 的 **G 通道**（`ForgeSkinProgram.inl:301-303` 拿它当指数）。
+我方身体部件的 `_LineMask` 有 bytes（31985–429754），**而里面是什么没量**
+⇒ **那个 dump 现在是对的下一步**（协调者已预先批在这个条件下）。
+
 ## 2026-12-11（五十六）身体那条线的 pass **整条都在、而且被消费** ⇒ 走第二支（内容或绑定）
 
 ### 问的是什么

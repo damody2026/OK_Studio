@@ -504,13 +504,25 @@ pub(crate) fn configured_shadow_depth(game_root: &Path) -> f32 {
 /// Character.UpdateGlobalShader sets `_linewidthG` from GraphicData.lineWidth.
 /// This controls the main_skin `_linetexon` line-mask tail.
 pub(crate) fn configured_line_width(game_root: &Path) -> f32 {
-    crate::gamefs::read_to_string(game_root.join("UserData/config/system.xml"))
+    let read = crate::gamefs::read_to_string(game_root.join("UserData/config/system.xml"))
         .ok()
         .and_then(|xml| xml.split_once("<lineWidth>")
             .and_then(|(_, tail)| tail.split_once("</lineWidth>"))
-            .and_then(|(value, _)| value.trim().parse::<f32>().ok()))
-        .unwrap_or(0.5)
-        .clamp(0.0, 1.0)
+            .and_then(|(value, _)| value.trim().parse::<f32>().ok()));
+    let width = read.unwrap_or(0.5).clamp(0.0, 1.0);
+    // **Said, because this one scalar can flatten the whole body line and nothing printed it.**
+    // `ForgeSkinProgram.inl:299-303` builds the line as `pow(mad(1-_linewidthG, 0.8, 0.2), _LineMask.g)`:
+    // at `_linewidthG == 0` the base is 1 and `pow(1, g) == 1` for every texel, so **a correct mask and
+    // `_linetexon == 1` still draw nothing**. Which value lands also depends on where the card is opened
+    // (this install's `system.xml` says 0.3025641, the original's own default is 0.307
+    // `Config/EtceteraSystem.cs:21`, and a card opened with no game root falls back to 0.5), so the value
+    // and **whether it was read or defaulted** both belong in the line. Same shape as the `_linetexon`
+    // report: once per distinct text, stderr and the host log, so the shoot reads it back from the
+    // reader's own log instead of trusting the tree it ran in.
+    crate::profile::say_once(format!(
+        "ok-extract: body line base _linewidthG={width} ({})",
+        if read.is_some() { "read from system.xml" } else { "no <lineWidth> here, default" }));
+    width
 }
 
 /// Character.UpdateGlobalShader passes GraphicData.lineDepth to
@@ -588,6 +600,36 @@ pub(crate) fn first_load_option(name: &str) -> bool {
     VALUE.get_or_init(|| std::env::var("OK_FIRSTLOAD").ok().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| "A2,A3".into()).split(',')
         .map(|v| v.trim().to_ascii_uppercase()).filter(|v| !v.is_empty()).collect())
         .iter().any(|v| v == "ALL" || v == name)
+}
+
+#[cfg(test)]
+mod body_line_base_tests {
+    use super::*;
+    /// **Both branches of the scalar that can flatten the body line**, each with what it stands for:
+    /// a tree with the setting (the value is read and used) and a tree without it (the 0.5 fallback).
+    /// The second is the one that matters for a card opened away from its game -- and it is also the
+    /// reverse arm of the report: if the two branches ever return the same number, the report cannot
+    /// distinguish "read" from "defaulted" and the measurement it feeds is worthless.
+    #[test]
+    fn the_line_base_is_read_when_the_tree_has_it_and_falls_back_when_it_does_not() {
+        let dir = std::env::temp_dir().join(format!("ok_line_base_{}", std::process::id()));
+        let cfg = dir.join("UserData/config");
+        std::fs::create_dir_all(&cfg).expect("the fixture tree is this test's other half");
+        // No <lineWidth> here yet: the fallback branch.
+        std::fs::write(cfg.join("system.xml"), "<root><shadowDepth>0.26</shadowDepth></root>")
+            .expect("fixture written");
+        let fallback = configured_line_width(&dir);
+        assert_eq!(fallback, 0.5, "a tree with no <lineWidth> must give the documented fallback");
+        std::fs::write(cfg.join("system.xml"), "<root><lineWidth>0.3025641</lineWidth></root>")
+            .expect("fixture written");
+        let read = configured_line_width(&dir);
+        assert!((read - 0.3025641).abs() < 1e-6, "the value in the tree must be the one used, got {read}");
+        assert_ne!(read, fallback, "the two branches must differ, or the report cannot tell them apart");
+        // The clamp is the third branch: a hand-edited config must not reach the shader as a negative base.
+        std::fs::write(cfg.join("system.xml"), "<root><lineWidth>-3</lineWidth></root>").expect("fixture");
+        assert_eq!(configured_line_width(&dir), 0.0, "out-of-range values are clamped, not passed through");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(test)]
