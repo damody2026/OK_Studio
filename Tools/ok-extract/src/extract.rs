@@ -924,6 +924,13 @@ pub(crate) fn extract_session_from_info(
                 mat.floats.insert("_DetailNormalMapScale".into(), card.body_detail_power);
                 // VisibleAddBodyLine overwrites the draw material after it is
                 // loaded; mm_base's serialized default is always on.
+                // **Scope: the body, and only the body.** This sits inside `body_mesh`'s block (opened at the
+                // `if let Some(mesh) = body_mesh.as_mut()` above), so the face's own KKUTS material keeps its
+                // `_linetexon` -- and it must: the face is the one non-body part that both carries this
+                // parameter and actually draws with it (24 px on c12's head, B line 2026-12-11), so a "fix"
+                // generalised to the KKUTS *family* would delete those. ForgeHair/ForgeOpaque do not declare
+                // the parameter at all, and every non-body part already drew 0-2 px (flicker at one point,
+                // not a line) before this change.
                 let line_on = crate::material_editor::body_render_line_pass_flag(card.body_draw_add_line);
                 // **Said, because it is the discriminator for (丙)7 and nothing printed it.** The reference has a
                 // fine dark contour under the breast and in the cleavage; we have none, and `main_skin` declares
