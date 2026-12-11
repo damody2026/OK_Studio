@@ -1122,6 +1122,29 @@ pub(crate) fn report_texture_relief(part: &str, png: &[u8]) {
 /// The relief instrument. A unit that reads "-33" on flat skin, or "0" on a real stroke, would answer the shoot's
 /// question confidently and wrongly in **either** direction, so the gate pins both ends.
 #[cfg(test)]
+mod kage_tint_tests {
+    use crate::head_body::head_detail_source_spec;
+
+    #[test]
+    fn the_kage_is_tinted_with_the_cards_skin_colour_and_the_stroke_is_not() {
+        // `UpdateEyelineShadowColor` writes `materials[1]._Color = skinMainColor`; slot 0, the stroke, keeps
+        // `eyelineColor`. Both arms, because a test that only checked the kage would also pass if every
+        // eyeline part were given the skin colour -- which would repaint the stroke.
+        let mut card = crate::card::CardInfo::default();
+        card.skin_color = [0.11, 0.22, 0.33, 1.0];
+        card.eyeline_color = [0.44, 0.55, 0.66, 1.0];
+        let kage = head_detail_source_spec(&card, "cf_o_eyeline_kage").expect("kage has a source spec");
+        assert_eq!(kage.3, card.skin_color,
+            "the eyeline shadow takes the card's skinMainColor (ChaControl.cs:4046/4073); the prefab's \
+             authored _Color is what we used to deliver instead");
+        assert_eq!(kage.0, 412, "it is category 412 with the up eyeline's id");
+        assert!(kage.2.contains(&"EyelineShadowTex"), "and the shadow texture, not the stroke's");
+        let stroke = head_detail_source_spec(&card, "cf_o_eyeline_up").expect("stroke has a source spec");
+        assert_eq!(stroke.3, card.eyeline_color, "control: the stroke stays on eyelineColor");
+    }
+}
+
+#[cfg(test)]
 mod face_normal_region_tests {
     use crate::material_editor::report_face_normal_regions;
 
