@@ -11816,3 +11816,41 @@ B 线整晚量的「脸区平均 |diff|」很可能同源。**
 > 建置之後写。**
 **⇒ 操作面**：**追笔只放文档；要带碼就回到「先建再提交」。**
 
+## §AR176　**同一个 log 再 grep 一次，答掉三件（零次新跑）** —— 而其中一件命中「ME 换 shader」那条线索
+
+**来源**：同一个 `Saved/Logs/CardReader/20261212-055318-4db4d015.log`（KKS 卡 `Alice_keiyuu`，
+而它开头还有一次 c12 被挡下的纪录：读卡器的游戏目录指着 KKS）。
+
+### ① 写入那一行**在**：`eyeline color written` 出现 **3 次** ⇒ 那一支在读卡器上有跑
+
+⇒ **A 线那个「函式没跑／log 不通」的嫌疑第二次被否掉**（第一次是 `HDET-ENTRY`，§AR173）。
+**而三次都是同一个部件**：**`part=cf_o_eyeline_low`**（`tint=[0.3785,0.3381,0.3094,1]`、`me_color=None`、
+`prefab_was=Some([1,1,1,1])`）⇒ **`cf_o_eyeline`（上眼线）与 kage 一次都没有。**
+
+### ② 而为什麼只有 `_low` —— 两个 id 的登记形状就不一样
+
+```
+registered id property=eyelineUpId   cat=412 … colors=materials[0]._Color=eyelineColor(0.3785,0.3381,0.3094,1)
+                                               materials[1]._Color=skinMainColor(0.9800,0.9310,0.9383,1)
+registered id property=eyelineDownId cat=413 … colors=material._Color=eyelineColor(0.3785,0.3381,0.3094,1)
+```
+⇒ **412 是 `materials[N]`（两个 slot），413 是单数的 `material.`** ⇒
+> **「没有写入那一行」很可能不是「没写」，而是**那条多材质的路不印那一行** —— 两条路，只有一条会出声。**
+**⇒ 这是今晚那个形状的第六次**（**而这一次沉默的是*另一条实作路径*，不是时间、不是管道**）
+⇒ **判读要 A 线从碼上确认，我只给读数。**
+**⇒ 而顺带一件对 kage 那一格重要**：**412 的 slot 1 的 `_Color` 是 `skinMainColor`**
+⇒ **那正是「kage 那条带两侧都是肤色」的来源，而它是原作自己登记的。**
+
+### ③ 而「我们没套 ME 的 shader 替换」这个嫌疑，在这个 log 里是**反的**
+
+```
+me shader switch role=head material=cf_m_eyeline_00_up want=Shader Forge/main_alpha registered=true
+                  why=in-list rim=Some(true) was=Shader Forge/toon_eyew_lod0
+```
+⇒ **我们有套，而且有纪录：`toon_eyew_lod0` → `main_alpha`。**
+**⇒ 而 B 线量到原作那一侧活的是 `KKUTSeyew`** ⇒
+> **两侧都换了，而换到的不是同一支** ⇒ **缺口不是「我们不套」，是「我们换成另一支」。**
+**⇒ 那把那条线索的问题换掉了**：**不是「有没有套」，而是「那张卡要求的是哪一支、我们的清单（`why=in-list`）
+凭什麼选 `main_alpha`」。**
+**⇒ 而注意分母**：**这是 KKS 卡的读数** ⇒ **KK 卡上要另外 grep 同样三个字串才算。**
+
