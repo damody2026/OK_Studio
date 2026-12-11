@@ -9269,15 +9269,46 @@ impl OkSession {
                 let Some(old_w) = crate::bone_world(self.body_skel.as_ref(),
                     self.head_skel.as_ref(), &orig) else { continue };
                 let m = crate::pose::mat_mul_pub(&new_w, &crate::pose::mat_inv_pub(&old_w));
+                let c_before = self.parts.get(i)
+                    .map(|p| crate::acc_parent_ext::centroid_of(&p.positions))
+                    .unwrap_or([0.0; 3]);
                 let Some(p) = self.parts.get_mut(i) else { continue };
                 for v in p.positions.iter_mut() {
                     *v = crate::pose::mat_vec(&m, *v);
                 }
                 p.rigid_reparented = true;
+                // **验收腿**（协调者 2026-12-11 ②）：**父局部座标系里的 offset**。
+                // `new_local == old_local` **按构造必然成立**（`M = new × old⁻¹`）
+                // ⇒ 所以把它印出来只是一道回归门；
+                // **真正要读的是两个父的世界缩放** —— 它解释那个「三维距离从 9.79 掉到 1.14」：
+                // 原作 `ChaControl.ChangeAccessoryParent` 走
+                // `SetParent(referenceInfo.transform, worldPositionStays: false)`
+                // ⇒ **保留局部变换** ⇒ 世界位置 = 新父 × 原本的局部 offset
+                // ⇒ **距离随新父的缩放改变，是原作的语义，不是 bug。**
+                let scale_of = |m: &crate::pose::Mat4| -> [f32; 3] {
+                    let col = |k: usize| (m[0][k] * m[0][k] + m[1][k] * m[1][k]
+                        + m[2][k] * m[2][k]).sqrt();
+                    [col(0), col(1), col(2)]
+                };
+                let (so, sn) = (scale_of(&old_w), scale_of(&new_w));
+                let c_after = crate::acc_parent_ext::centroid_of(&p.positions);
+                let ol = crate::pose::mat_vec(&crate::pose::mat_inv_pub(&old_w), c_before);
+                let nl_ = crate::pose::mat_vec(&crate::pose::mat_inv_pub(&new_w), c_after);
+                let line = format!(
+                    "okAp reparent part={} old={} new={} verts={} \
+                     old_scale=({:.4},{:.4},{:.4}) new_scale=({:.4},{:.4},{:.4}) \
+                     old_local_cm=({:.3},{:.3},{:.3}) new_local_cm=({:.3},{:.3},{:.3}) \
+                     local_diff_mm={:.4}",
+                    p.name, orig, e.bone, p.positions.len(),
+                    so[0], so[1], so[2], sn[0], sn[1], sn[2],
+                    ol[0] * 100.0, ol[1] * 100.0, ol[2] * 100.0,
+                    nl_[0] * 100.0, nl_[1] * 100.0, nl_[2] * 100.0,
+                    (((ol[0] - nl_[0]).powi(2) + (ol[1] - nl_[1]).powi(2)
+                        + (ol[2] - nl_[2]).powi(2)).sqrt()) * 1000.0);
                 if std::env::var("OK_OKAP_TRACE").is_ok() {
-                    crate::ffi::ffi_log(0, &format!(
-                        "okAp reparent part={} old={} new={} verts={}",
-                        p.name, orig, e.bone, p.positions.len()));
+                    // **两边都写**：UE 的 log 只收註册的 callback，而 CLI 里那个 callback 不存在。
+                    crate::ffi::ffi_log(0, &line);
+                    eprintln!("{line}");
                 }
             }
         }
@@ -9645,6 +9676,22 @@ mod rigid_offset_selfcheck {
         let card = std::env::var("OK_RIGID_CARD").unwrap_or_default();
         let want = std::env::var("OK_RIGID_PART").unwrap_or_else(|_| "MP40_bag".into());
         // **OK_NO_OKAP=1：不读 okAp** ⇒ 这是那个包**原本**挂在哪里的状态。
+        // 两趟：**不读 okAp**（原本挂在哪里）与**读 okAp**（搬过去之後）。
+        // 第二趟的 `okAp reparent` 那一行带两个父的缩放与父局部 offset ——
+        // **那就是协调者钉的验收腿**。
+        if std::env::var("OK_RIGID_WITH_OKAP").is_ok() {
+            std::env::set_var("OK_OKAP_TRACE", "1");
+            let mut s2 = crate::session::open(std::path::Path::new(&game),
+                Some(std::path::Path::new(&card)), 0).expect("开卡失败（带 okAp）");
+            s2.apply_acc_parents_at_rest();
+            if let Some(p) = s2.parts.iter().find(|p| p.name == want) {
+                let c = crate::acc_parent_ext::centroid_of(&p.positions);
+                println!("RIGOFF with-okAp centroid_cm=({:.3},{:.3},{:.3}) follow={:?} moved={}",
+                    c[0] * 100.0, c[1] * 100.0, c[2] * 100.0, p.rigid_follow_bone,
+                    p.rigid_reparented);
+            }
+            std::env::remove_var("OK_OKAP_TRACE");
+        }
         std::env::set_var("OK_NO_OKAP", "1");
         let s = crate::session::open(std::path::Path::new(&game),
             Some(std::path::Path::new(&card)), 0).expect("开卡失败");
