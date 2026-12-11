@@ -917,7 +917,14 @@ pub(crate) fn report_texture_relief(part: &str, png: &[u8]) {
     // original's texture has no strokes" about a texture that is nothing but strokes (2026-12-11, caught by
     // looking at the dumped picture). A channel the content lives in is not a detail of the unit.
     let alpha: Vec<u8> = img.pixels().map(|p| p.0[3]).collect();
-    for (chan, v) in [("luma", &luma), ("alpha", &alpha)] {
+    // **Both brightness definitions, same window.** This instrument weighted Rec.601 while the shoot's side of
+    // the comparison used a plain `(R+G+B)/3`, and two ridges measured with different luma are not comparable
+    // numbers however well the box and the statistic line up -- the kind of mismatch that reads as a finding.
+    // Printing both costs one more pass and means neither side has to re-run when the other's definition wins.
+    let mean3: Vec<u8> = img.pixels()
+        .map(|p| ((f32::from(p.0[0]) + f32::from(p.0[1]) + f32::from(p.0[2])) / 3.0) as u8)
+        .collect();
+    for (chan, v) in [("luma601", &luma), ("mean3", &mean3), ("alpha", &alpha)] {
         let (deepest, inner, c10, c20, c30, grid) = relief_stats(w, h, v, 5, 16);
         crate::profile::say_once(format!(
             "ok-extract: RELIEF part={part} chan={chan} texels-read={} size={w}x{h} bytes={} deepest={deepest:.1} \

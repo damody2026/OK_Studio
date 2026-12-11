@@ -2565,6 +2565,53 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（九十九）**第二支：同样两张图、不同阶段** —— 原作把线烘进贴图，我们交给渲染 shader
+
+### 一、原作合成（`cf_m_body_create` ＝ `matDraw`）的输入清单（KK 反编译，逐行）
+
+`ChaControl.cs` 的 `customTexCtrlBody` 呼叫共 **40** 笔，其中：
+
+| 输入 | 行 |
+|---|---|
+| `SetMainTexture(mainTexture)`（`cf_body_00_t`）、`_ColorMask` | `:4655`／`:4686` |
+| `_Color`（肤色）、`_Color2`（sub）、`_Color4`（晒痕）、`_Color5`（指甲） | `:4661`／`:4692`／`:4778`／`:4784` |
+| **两层 paint**：`_Color3`＋`_paint1`、`_Color6`＋`_paint2` | `:4708/4728`／`:4743/4763` |
+| **`mt_nip`（乳晕）＋ `_nipsize`／`_nip_specular`／`_overcolor1`** | `:4803/4814/4825/4836` |
+| **`mt_underhair` ＋ `_overcolor2`** | `:4851/4866` |
+| **`_linetexon = body.drawAddLine`，设在 `matDraw` 上** | **`:4877`** |
+| **`mt_body_detail` → `_NormalMapDetail` 与 `_LineMask`，两次，设在 `matDraw` 上** | **`:4892-4893`** |
+| `_DetailNormalMapScale = body.detailPower`、`_SpecularPower(Nail)` | `:4904/4916/4927` |
+
+### 二、而我们读的是**同样那两张**、同样两个 key ⇒ **「少读一张」否证**
+
+`extract.rs:937-957`：category **420**（`mt_body_detail`）的 **`LineMask`** 与 **`NormallMapDetail`**
+—— **与原作 `:4892-4893` 的两个 key 逐字相同**。
+⇒ **差别是阶段**：
+
+| | `_LineMask`／`_NormalMapDetail` 交给谁 | `_linetexon` 写在哪 |
+|---|---|---|
+| **原作** | **`matDraw`（create 材质）** ⇒ **烘进那张 2048 RT 的 RGB** | **`matDraw`**（`:4877`） |
+| **我们** | **渲染 shader**（`mesh.line_mask_png`／`body_normal_detail_png`） | **渲染材质**（`extract.rs:935`） |
+
+⇒ **协调者三支里的第二支**，而它把今天一串读数一次串起来：
+- **原作那张 RT 的 RGB 很深（R 低到 83）而来源贴图是平的** ⇒ **那些线就是 create 那一步画的**；
+- **我们的贴图只有 −7.7／−8.2**（肤色乘法的结果）⇒ **线不在贴图里**；
+- **而我们画面上仍有锁骨那一笔、甚至更深** ⇒ **那是 KKUTS 的线条通道即时算的**（另一套算法与参数）
+  ⇒ **「有的浅有的深」终於有一个机制上的解释：两侧的线由不同阶段产生。**
+
+### 三、一个可判的预测（请 B 线量，一行就够）
+
+**若原作的线是烘进贴图的，那它渲染材质上的 `_linetexon` 没有理由再开一次**
+⇒ **预测：原作 `cf_m_body`（渲染材质）上的 `_linetexon` 应为 0**（或线会被画两次）。
+⇒ **而我们那一侧是 1**（`extract.rs:935` 写在渲染材质上）⇒ **两侧若如此，这一笔就从「差异」变成「我们把阶段搬错了」。**
+⇒ **而修法形状**：**把 `_LineMask`／`_NormalMapDetail` 搬进合成那一步**（像脸那条路读 create 材质那样），
+**同时关掉渲染端的线条通道** —— **而那是两处一起改，不是加一个旗标。**
+
+### 四、而两种亮度都印了（B 线要对齐的最後一条）
+
+`chan=luma601` 与 `chan=mean3` 同窗同方框各印一次。实测（内部）：
+**我们 `body.png` 601 = −7.7、平均 = −8.2**；**原作来源贴图两者都是 0.0** ⇒ **B 线那把尺上我们是 −8.2。**
+
 ## 2026-12-11（九十八）B 线在等的那个数字：**方框 = 11 texels**，而我现用的就是它
 
 ### 一、读数（`klara`／`o_body_a`，`OK_UV_DENSITY=1`）
