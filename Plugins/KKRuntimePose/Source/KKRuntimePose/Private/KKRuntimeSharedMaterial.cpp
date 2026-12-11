@@ -749,6 +749,26 @@ bool OKRuntimeSharedMaterialIsEyeWhite(EKKRuntimeMaterialRecipe R){using E=EKKRu
 bool OKRuntimeSharedMaterialIsIris(EKKRuntimeMaterialRecipe R){using E=EKKRuntimeMaterialRecipe;return R==E::KoikanoEye||R==E::ForgeEye||R==E::KKUTSEye;}
 bool OKRuntimeSharedMaterialTranslucent(EKKRuntimeMaterialRecipe R){return (R>=EKKRuntimeMaterialRecipe::KoikanoGlasses0&&R<=EKKRuntimeMaterialRecipe::KoikanoGlasses11)||R==EKKRuntimeMaterialRecipe::KKUSSAlpha||R==EKKRuntimeMaterialRecipe::KKUTSAlpha||R==EKKRuntimeMaterialRecipe::KKUTSEye||R==EKKRuntimeMaterialRecipe::KKUTSEyeWhite||R==EKKRuntimeMaterialRecipe::ForgeStudio||R==EKKRuntimeMaterialRecipe::KoikanoLowAlphaCull||R==EKKRuntimeMaterialRecipe::KoikanoLowAlpha||R==EKKRuntimeMaterialRecipe::ForgeEyeWhiteLod||R==EKKRuntimeMaterialRecipe::Goo||R==EKKRuntimeMaterialRecipe::BetterMatcap||R==EKKRuntimeMaterialRecipe::XukmiItem||R==EKKRuntimeMaterialRecipe::ForgeGlasses||R==EKKRuntimeMaterialRecipe::IBLAlpha||R==EKKRuntimeMaterialRecipe::KoikanoClothesItemTranslucent||R==EKKRuntimeMaterialRecipe::KoikanoClothesItemAlphaTranslucent||R==EKKRuntimeMaterialRecipe::KoikanoNose||R==EKKRuntimeMaterialRecipe::KoikanoBrow||R==EKKRuntimeMaterialRecipe::KoikanoClothesAlphaCull||R==EKKRuntimeMaterialRecipe::KoikanoClothesAlpha||R==EKKRuntimeMaterialRecipe::ForgeAlphaTranslucent||R==EKKRuntimeMaterialRecipe::ForgeStudioAlpha||R==EKKRuntimeMaterialRecipe::ForgeEyeWhite||R==EKKRuntimeMaterialRecipe::ForgeEye||R==EKKRuntimeMaterialRecipe::KoikanoEyeWhite||R==EKKRuntimeMaterialRecipe::KoikanoEye||R==EKKRuntimeMaterialRecipe::ForgeNose||R==EKKRuntimeMaterialRecipe::XukmiEyeWhite;}
 bool OKRuntimeSharedMaterialTwoSided(EKKRuntimeMaterialRecipe R){return R!=EKKRuntimeMaterialRecipe::KKUSSAlpha&&R!=EKKRuntimeMaterialRecipe::KKUTSEye&&R!=EKKRuntimeMaterialRecipe::KKUTSEyeWhite&&R!=EKKRuntimeMaterialRecipe::KoikanoLowAlphaCull&&R!=EKKRuntimeMaterialRecipe::Goo&&R!=EKKRuntimeMaterialRecipe::BetterMatcap&&R!=EKKRuntimeMaterialRecipe::ForgeEyeWhiteLod&&R!=EKKRuntimeMaterialRecipe::ForgeGlasses&&R!=EKKRuntimeMaterialRecipe::ForgeMDK&&R!=EKKRuntimeMaterialRecipe::IBLDepth&&R!=EKKRuntimeMaterialRecipe::IBLAlpha&&R!=EKKRuntimeMaterialRecipe::KoikanoSkin&&R!=EKKRuntimeMaterialRecipe::KoikanoNose&&R!=EKKRuntimeMaterialRecipe::KoikanoBrow&&R!=EKKRuntimeMaterialRecipe::KoikanoClothesAlphaCull&&R!=EKKRuntimeMaterialRecipe::ForgeStudioAlpha&&R!=EKKRuntimeMaterialRecipe::ForgeEyeWhite&&R!=EKKRuntimeMaterialRecipe::ForgeEye&&R!=EKKRuntimeMaterialRecipe::KoikanoEyeWhite&&R!=EKKRuntimeMaterialRecipe::KoikanoEye&&R!=EKKRuntimeMaterialRecipe::ForgeNose&&R!=EKKRuntimeMaterialRecipe::XukmiEyeWhite;}
+/// **`OK_HAIR_UV2=1`: an arm, not a fix.** `ForgeHair` has no varyings case of its own, so it falls to `Packed`,
+/// which sets `v2/v3/v4` and leaves `v1.zw` at 0 -- while `ForgeHairProgram.inl:96` reads it
+/// (`r2.x = mad(r0.w, 0.005, v1.z)`), so that term is inert on every hair part and the deep-hair region does not
+/// darken (ours 49.0 against the original's 12.9; A 線/B 線 2026-12-12). Every other family that reads `v1.zw`
+/// writes it: `ForgeSkin`, `KKUTSEye`, `ForgeGlasses` and `KoikanoSkin` put UV2 there.
+///
+/// **It stays off by default even if it looks right, because "the effect matches" is not "the cause matches".**
+/// `KKUTSEyeWhite` writes the literal `float2(1,0)` into the same slot, so "the others use UV2" does not imply
+/// hair does; what the original's `Shader Forge/main_hair` vertex program writes to `TEXCOORD1` has not been read
+/// yet (it is reachable: `Tools/generate_runtime_forge_hair.lua` already walks that bundle for the pixel blob,
+/// and the vertex sub-programs sit beside it). Turning this on before that reading would bake a guess into every
+/// card. **And one card cannot refute it either**: hair parts differ in whether they carry UV2 at all
+/// (`cf_hair_f_31_02_i_c` has 441 of 441, others have none), so on a card whose hair has no UV2 this arm is 0 px
+/// by construction -- that 0 says nothing.
+static bool OKHairSecondaryUVArm()
+{
+ static const bool On = !FPlatformMisc::GetEnvironmentVariable(TEXT("OK_HAIR_UV2")).IsEmpty();
+ return On;
+}
+
 FString OKRuntimeSharedMaterialVaryings(EKKRuntimeMaterialRecipe R){
  if(R==EKKRuntimeMaterialRecipe::ForgeStudioOpaque)R=EKKRuntimeMaterialRecipe::ForgeStudio;
  if(int32(R)<13||int32(R)>int32(EKKRuntimeMaterialRecipe::XukmiEyeWhite)||R==EKKRuntimeMaterialRecipe::IBLDepth)return {};
@@ -790,6 +810,10 @@ FString OKRuntimeSharedMaterialVaryings(EKKRuntimeMaterialRecipe R){
  FString Packed=Common+TEXT("v2=float4(t.x,b.x,wn.x,wp.x);v3=float4(t.y,b.y,wn.y,wp.y);v4=float4(t.z,b.z,wn.z,wp.z);v5=0;v6=0;\n");
  if(R==EKKRuntimeMaterialRecipe::KoikanoSkin)Packed=Common+TEXT("v1.zw=float2(SecondaryUV.x,1-SecondaryUV.y);v2=float4(ThirdUV.x,1-ThirdUV.y,FourthUV.x,1-FourthUV.y);v3=float4(t.x,b.x,wn.x,wp.x);v4=float4(t.y,b.y,wn.y,wp.y);v5=float4(t.z,b.z,wn.z,wp.z);v6=VertexColor;v7=0;\n");
  if((int32(R)>=17&&int32(R)<=22)||R==EKKRuntimeMaterialRecipe::KoikanoLowAlphaCull||R==EKKRuntimeMaterialRecipe::KoikanoLowAlpha){const int32 CB=AdditionalLayout(R)->Sizes.Num()-1;Packed+=FString::Printf(TEXT("v1.xy=float2(UV.x,1-UV.y)*cb%d[0].xy+cb%d[0].zw;\n"),CB,CB);if(R!=EKKRuntimeMaterialRecipe::KoikanoClothesItem&&R!=EKKRuntimeMaterialRecipe::KoikanoClothesItemAlpha)Packed+=FString::Printf(TEXT("v1.zw=float2(SecondaryUV.x,1-SecondaryUV.y)*cb%d[1].xy+cb%d[1].zw;\n"),CB,CB);}
+ // The hair arm (`OK_HAIR_UV2`, off by default -- see `OKHairSecondaryUVArm`). `ForgeHairFront` is deliberately
+ // left out: the reading that found this is in `ForgeHairProgram.inl:96`, and the front-hair program has not been
+ // read for the same line.
+ if(R==EKKRuntimeMaterialRecipe::ForgeHair&&OKHairSecondaryUVArm())Packed+=TEXT("v1.zw=float2(SecondaryUV.x,1-SecondaryUV.y);\n");
  if(OKRuntimeSharedMaterialUsesVertexAmbient(R))Packed+=R==EKKRuntimeMaterialRecipe::KoikanoSkin?TEXT("v7.xyz=VertexAmbient;\n"):(R==EKKRuntimeMaterialRecipe::KoikanoClothesItem||R==EKKRuntimeMaterialRecipe::KoikanoClothesItemAlpha)?TEXT("v6.xyz=VertexAmbient;\n"):TEXT("v5.xyz=VertexAmbient;\n");
  return Packed;
 }
