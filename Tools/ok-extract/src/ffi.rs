@@ -1143,18 +1143,12 @@ pub unsafe extern "C" fn ok_part_skin_palette(s:*mut OkSession,index:i32,out:*mu
     if matrices.is_null(){return if capacity==0{count}else{-1};}
     if out.is_null()||capacity<count{return -1;}
     for (i,m) in palette.iter().enumerate(){ptr::copy_nonoverlapping(m.as_ptr().cast::<f32>(),matrices.add(i*16),16);}
-    // **What crosses the ABI, not what we computed.** `OK_PART_NORMALS=1`. The family that draws eyeline, kage
-    // and mayuge shades only through `N·L` into `_RampG` (`ForgeEyeWhiteLodProgram.inl:33-42`), so a part that
-    // arrives with **null** normals (the `len()==n` guard below sends null on any mismatch) or with one
-    // direction is uniform by construction -- and the CLI's OBJ writes no `vn` at all, so the shoot cannot tell
-    // those apart from its side. Both ways (`profile::line`), because this has to be readable from the reader's
-    // own log as well as a CLI run.
-    if std::env::var_os("OK_PART_NORMALS").is_some() {
-        let (spread,dirs)=crate::material_editor::normal_spread(normals);
-        crate::profile::say_once(format!("ok-extract: PART-NORMALS verts={n} normals={} delivered={} \
-            spread={spread:.1}deg dirs={dirs}", normals.len(),
-            if normals.len()==n {"yes"} else {"null (count mismatch)"}));
-    }
+    // (The `PART-NORMALS` line used to sit here. `ok_part_skin_palette` **is** an ABI boundary -- just not the
+    // one the reader crosses: its callers are `KKRuntimeMesh.cpp`, `KKRuntimeNativeSession.h`, the import
+    // commandlet and `OKCrowdQuality.cpp`, while the reader takes part geometry through `Session.PartAt(...)`
+    // -> `OkMeshView`. It produced **zero** lines on a correctly built run. Moved to that path; see
+    // `OkMeshView` below. Rule: **before putting an instrument at "the moment it crosses", check which border
+    // the live path crosses** -- a grep for the function's callers is the whole check.)
     ptr::write(out,OkSkinPaletteView{
         positions:positions.as_ptr().cast(),normals:if normals.len()==n{normals.as_ptr().cast()}else{ptr::null()},
         tangents:if tangents.len()==n{tangents.as_ptr().cast()}else{ptr::null()},
@@ -2041,6 +2035,24 @@ pub(crate) unsafe extern "C" fn part_at(s: *mut OkSession, i: i32, out: *mut OkM
             "OKTEXABI-PUSH {idx} role={} name={} normal_map[{}] png[{}] shader_keys={} keys={:?}",
             p.role, p.name, shown(&p.normal_map), shown(&p.png), p.shader_textures.len(),
             p.shader_textures.keys().collect::<Vec<_>>()));
+    }
+    // **What crosses the ABI on the path the reader actually uses**, `OK_PART_NORMALS=1`. The family that draws
+    // eyeline, kage and mayuge shades only through `N·L` into `_RampG` (`ForgeEyeWhiteLodProgram.inl:33-42`), so
+    // a part arriving with null or single-direction normals is uniform by construction, and the CLI's OBJ writes
+    // no `vn` at all, so the shoot cannot tell those apart from its side.
+    //
+    // **`delivered=` is read off the branch below, not copied from the other path**: here the condition is
+    // `p.normals.is_empty()`, with **no count check** -- so a normals array that disagrees with `n_verts` is
+    // still sent, which is a different hazard and gets its own `count=` field. (The skin-palette path nulls on
+    // `len() != n`; printing that judgement here would state something this path never does.)
+    if std::env::var_os("OK_PART_NORMALS").is_some() {
+        let (spread, dirs) = crate::material_editor::normal_spread(&p.normals);
+        crate::profile::say_once(format!(
+            "ok-extract: PART-NORMALS part={} role={} verts={} normals={} delivered={} count={} \
+             spread={spread:.1}deg dirs={dirs}",
+            p.name, p.role, p.positions.len(), p.normals.len(),
+            if p.normals.is_empty() { "empty (null)" } else { "sent" },
+            if p.normals.len() == p.positions.len() { "matches" } else { "MISMATCH" }));
     }
     *out = OkMeshView {
         role: p.role_c.as_ptr(),
