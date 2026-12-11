@@ -1974,6 +1974,15 @@ pub(crate) fn extract_session_from_info(
         // **Its material, not its texture** (`kage_is_a_part`): `eyeline_shadow_mesh` clears `_MainTex` on
         // purpose to match the original's null, and a null `_MainTex` samples opaque white on both sides, so
         // the old `texture_png.is_some()` gate deleted the part outright instead of reproducing it.
+        // **And the two sides reach that white by different routes, so read the match carefully.** The
+        // original's kage material (`cf_m_eyeline_kage`, `toon_eyew_lod0`) ships a null `_MainTex` of its own,
+        // which is why clearing ours matches it for every card -- we are not implementing the `99999999`
+        // rule here, and on a card whose eyeline mod is missing the original arrives at the same white from
+        // that other direction entirely (`head_body.rs`'s taken-off branch). Two consequences: **removing
+        // this clear stops the kage being solid**, a regression that will look unrelated to whatever change
+        // removes it; and **a kage whose texture a mod or MaterialEditor does supply would be drawn solid
+        // white by us while the original draws that texture** -- unmeasured, and the one case this
+        // unconditional clear can get wrong (2026-12-12, Docs/PAIN_POINTS_IMPL_1_4_5_9_20261207.md §AR158).
         if let Some(kage) = kage.filter(|kage| crate::head_body::kage_is_a_part(kage)) {
             // slot1 is its own material (eyeline_shadow_mesh keeps it), so its blend is its own too. Taking the
             // stroke's dropped the whole part on kks_Saria: Material Editor had given her stroke the KKUSS shader

@@ -142,6 +142,17 @@ pub(crate) fn eyeline_shadow_mesh(source:&crate::unity::ParsedBundle,stroke:&Ext
         eprintln!("ok-extract: eyeline shadow material slot1 missing renderer={:?}",stroke.renderer_ids);
         shadow.mat=stroke.mat.clone().map(|mut m| {m.name="cf_m_eyeline_kage".into();m});
     }
+    // **What we are clearing, and whose it is.** `shadow` is a clone of the stroke, so the texture it
+    // arrives with is the *stroke's lash texture*, not the kage's -- reporting that as "the kage had a
+    // texture" would be the wrong ruler for the decision made here (2026-12-12: the first version of this
+    // line did exactly that and read `had_tex=yes` on every card). What decides whether this clear can be
+    // wrong is the **kage material's own** `_MainTex` slot: the original's `cf_m_eyeline_kage`
+    // (`toon_eyew_lod0`) ships none, which is why clearing matches it; a mod or MaterialEditor that does
+    // supply one is the single case where the original would draw a texture and we would draw solid white.
+    crate::ok_log!("ok-extract: kage clearing _MainTex part={} kage_mat={} kage_own_maintex={} clone_brought={}",
+        shadow.name, shadow.mat.as_ref().map_or("-", |m| m.name.as_str()),
+        shadow.mat.as_ref().and_then(|m| m.slot("_MainTex")).unwrap_or("none"),
+        if shadow.texture_png.is_some() {"the stroke's"} else {"nothing"});
     shadow.texture_png=None;shadow.runtime_textures.remove("_MainTex");shadow
 }
 
