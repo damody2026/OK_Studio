@@ -5494,3 +5494,47 @@ on／off 两张静止截图**裁切范围不同**（`y=71`／高 929 对 `y=119`
 - **已量**：不会晃的子、会晃的子 —— 各一个样本，静止与播放两态都落在挂接点上；
 - **未量**：`update_render_follow` 那一条，**0 个样本，没有分母**。
 
+## §AR24　刚性那一侧：**卡找到了，而那把尺对它不适用** —— 而它是大声的
+
+协调者排的最後一条（**刚性子饰品的 GPU 路**），照同一个办法：先找卡 ＋ 同一把尺。
+
+### 怎么找的（照协调者「把找不到也当成一种答案、而且要写出怎么找的」）
+
+1. **读出分界条件**（`KKPreviewActor.cpp:6360` 一带）：
+   - `bSlotAcc = OKSkelMeshEnabled() && BodySkel && !ParentBone.IsEmpty() && !bCanSkel && !bIrisWithoutEyeDraw`；
+   - **`bSlotAcc` 为真时 UE 不设 `Part.RigidFollowBone`** ⇒ 走 socket 挂到身体骨架
+     ⇒ **(i) 那个 `BoneWorldMatrix` fallback 不会跑**；
+   - 为假且 `skel_kind == 0` 时才设 `RigidFollowBone` ⇒ **(i) 覆盖的就是这一条**。
+2. **找有刚性槽的卡**：`ACCMIX … runtime=0` ⇒ **C001 有 slot 16/17/19/20/23/24/25**；
+   父取 C001 的 slot 2（10 根骨、dchain=3）。
+3. 写 `C001_probe.png`（slot 16 当子，骨名先给 `__probe__`，**拿拒绝当枚举器**）。
+
+### 读数
+
+```
+why: "slot-is-a-rigid-accessory (1 part(s), not solved per frame)"
+slot_parts: [{ slot: 16, parts: [], target_slot: 2, target_parts: [20, 21] }]
+vtx_centroid: null   vtx_count: null   solved: 0
+```
+
+⇒ **两件事，而第二件取消了这一刀原本的做法**：
+1. **刚性子饰品是大声拒绝的**，不是静默画错
+   —— 讯息自己说出理由（`not solved per frame`），log 里 100 条
+   ⇒ **协调者先前问的「静默还是大声」，刚性这一侧的答案是「大声」**；
+2. **刚性饰品根本不参与每帧求解** ⇒ `ext_parent_world` 从不写到它身上
+   ⇒ **顶点质心那把尺对它不适用**（`vtx_centroid: null`，而那是对的，不是坏的）
+   ⇒ **协调者写的「同一把尺」在这一格不成立** —— 正是「一条验收腿换格要重验」那条规矩。
+
+### ⇒ 所以这一条的第一步不是量，是**先给它一把尺**
+
+刚性那一侧要量的不是顶点，是 **UE 侧那两个值**：
+`Part.RigidFollowBone` 有没有被设成那根饰品骨、以及 `BoneWorldMatrix` 解不解得出来。
+⇒ **下一刀的第一步：在 UE 侧加一个锚印 `bSlotAcc` 与 `RigidFollowBone`**（一行 log），
+再判它走哪一条。**而在那个锚之前，这一条无法判定** —— 不要用别的量替代。
+
+### 现在的状态（明写）
+
+- **刚性子饰品：挂不上，而它大声说了**（`slot-is-a-rigid-accessory`）；
+- **(i) 那一半覆盖的是 `RigidFollowBone` 那一条**，而**这张卡的 slot 16 走哪一条还没判**；
+- **`update_render_follow`（`attachment_chain`）那一条**：仍然 0 样本（§AR23）。
+
