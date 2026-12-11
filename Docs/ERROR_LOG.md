@@ -27006,3 +27006,16 @@ release → released 0 slot(s)                          ← 因为我本来就�
 ⇒ 中线在画面上原作 −29、我们 −1.7，而两侧贴图都只有 −3.7 ⇒ **那一笔是着色时才出现的**（原作的着色把某个输入画成线、我们没有）。原作材质上另外几张 RT 有结构：`_NormalMap`（G／B 97–255、A 0–224）、`_NormalMapDetail`、`_DetailMask`——**候选（没量）：法线贴图那一类**。
 **边界**：我们这一侧比的是 CLI 的 body.png，读卡器执行期绑的是 1024² 的 `Texture2D_38`；那一步降解析度会不会把细线吃掉，这一趟没量（中线在 2048 那张里本来就只有 −3.7，降采样只会更浅，不影响「合成里没有」这个结论）。
 **撤回（协调者转述的旧读数）**：「我们合成 alpha −16.2 ⇒ 笔画还在 alpha」已由 A 线 `349f9121e` 撤回成边界 artifact；原作 RT A=255 与之一致、不是差异。规矩（协调者）：转述别人的读数前先确认它最新的状态——作废不会跟着引用传播。
+## 264-204（2026-12-11，F 树，f-yvonne）：原作身体材质另外三张有结构的贴图在胸口中线**都是平的**——`_NormalMap`（2048）无折痕、`_DetailMask`（512）中线两侧都是 0、`_NormalMapDetail`（1024）只有平铺的细纹 ⇒ 协调者第三支：**那一笔不在任何贴图里**，是原作着色自己画出来的（几何边缘／描边那一类，候选、未量）
+
+**拍**：`run_kk_card_shot.lua --tag StudioDetail1211 --cards c01.png --tex-info --dump-props _DetailMask,_NormalMapDetail`（BepInEx 0 差）。三张都是 RT、ARGB32 sRGB；`_NormalMap` 与 264-202 那两趟 `pixfnv` 相同（26e8030a59cd6649）。dumpstats：`_DetailMask` 512² R 0–203、G 0–237、B 0–255、A 0–255（均 252）；`_NormalMapDetail` 1024² R 255、G＝B 140–229、A 70–194。（`KKUTSItemSlots1208` 那张旧 `_DetailMask` 不是这张卡这一刻的，不用。）
+**尺**：照 264-202 的 ridge，但**逐通道**（`scratchpad/chridge.cs`：值＝该通道 0–255 本身，alpha 也直接当 L；框按贴图尺寸缩放——2048 用 11、1024 用 5、512 用 3，都约 0.78 cm）；窗＝胸骨／中线（2048 座标 x310–346 y240–460，按比例缩）；平皮对照窗（2048 座标 x1400–1500，贴图空白处）。UV：`uv_quarter_compare.png`（`Saved/Tests/StudioDetail1211/`）目视三张与 `_MainTex` 同一个身体展开。
+| 贴图 | 通道 | 中线窗 ridge min／max | 平皮对照 | 中线一行的读法 |
+|---|---|---|---|---|
+| `_NormalMap` 2048 | A（法线 X） | −11.6／+9.5 | 0 | y350 横切 125–132 起伏、**没有跨中线的正负翻转**（折痕会是 X 分量换号） |
+| | G（法线 Y） | −12.4／+12.1 | 0 | |
+| | R | 0 | 0 | 全 255 |
+| `_DetailMask` 512 | R／G／B | −11.2／−12.1／−15.2 | 0 | 中线那几列（x66–98，y65–95）**全是 0**；只有 y110 附近有 13–38 的一片（乳下） |
+| | A | 0 | 0 | 全 255 |
+| `_NormalMapDetail` 1024 | A | −4.2／+4.0 | 0 | 平铺细纹 |
+⇒ 画面上原作中线 −29（264-197，含投影与否都一样 264-200），而 `_MainTex`（264-203）、`_NormalMap`、`_DetailMask`、`_NormalMapDetail` 在那一带都没有对应的结构 ⇒ **那一笔不在贴图里** ⇒ 是着色时算出来的。候选（没量）：几何边缘那一类——原作 KKUTS 有 `OUTLINE` pass（264-176 tsv `passes … names=OUTLINE FORWARD FORWARD_DELTA SHADOWCASTER`），乳沟中线是几何折起来的地方；我们这一侧 264-173 量过中线不随 `_linewidthG` 变。原作那一侧的中线随不随 `_linewidthG`／关 OUTLINE pass 变，没量——这是下一刀的判别（`--global-ab` 已能设 `_linewidthG`、`--hide-ab` 的 arm 能关 pass）。
