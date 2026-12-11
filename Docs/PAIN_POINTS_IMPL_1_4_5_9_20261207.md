@@ -4828,3 +4828,38 @@ if (bPublishFrame && PoseMode == 2 && Session.ApplyAnimFrame(AnimPhase, 0.f))
 —— **一个「看起来像没算出来」的值，其实是旧码算出来的。**
 ⇒ 便宜的检查就是协调者给的那条：**比对 mtime** ——
 `ok_extract.lib` 12:11:05 → `UnrealEditor-KKUnityBundle.dll` 12:11:44 ⇒ 这次带得上。
+
+## §AR7　①（静止时也套用一次）：**接上了，还没生效** —— 而卡在「那一刻父的 rig 还没解算」
+
+### 做了什么
+
+`apply_acc_parents_at_rest()`：对每个 `okAp` 条目算出挂接点、写进子饰品的 `ext_parent_world`。
+**它呼叫的是 `acc_parent_bone_world` —— 和每帧那条路同一支几何** ⇒ ①② 的接缝由构造一致。
+
+挂了两个位置，**而两个都还不够**：
+
+| 挂在哪 | 实机读数 | 为什么 |
+|---|---|---|
+| `open()` 的两个出口 | 静止仍 `not-handed-off-this-frame` | **开卡那一刻父的私有 rig 还没解算** |
+| `ok_apply_shape_live`（UE 的 `ApplyPoseFrame` 走的那条） | 静止仍 `not-handed-off-this-frame` | 那一刻**也还没解算**（`solved_rig()` 回 `None` ⇒ 什么都没写） |
+
+⇒ **这不是「还没验」，是「还没做到」** —— 而判准明确：
+`why` 那一支的条件就是 **`child.runtime_accessory.ext_parent_world.is_some()`**
+⇒ **一旦写进去了，读数自己会从 `not-handed-off-this-frame` 变成 `ok`。**
+
+### ⇒ 下一刀的第一步，仍然是一个读数
+
+要问的是：**在静止那条路上，父饰品的私有 rig 是在哪一步变成「已解算」的？**
+（`attach_xyz` 在报告时**算得出来** ⇒ 到那个时间点它已经解算了，
+所以「解算」确实发生，只是**发生在我挂的那两个点之後**。）
+⇒ 找到那一步，把 `apply_acc_parents_at_rest()` 挂在它後面；
+**或者**让它变成惰性的（第一次有人要那个变换时算），而惰性版本要小心每帧那条路的所有权。
+
+### 而这一刀顺手收了两条仪器的帐
+
+- **`cargo check` 不产生新的 `.lib`**，而**我自己先 `cargo build` 反而更糟**：
+  UE 的 PreBuildStep 跑 `build-release.cmd`，它看到 lib 已经新於来源就**不更新 build stamp**
+  ⇒ **UBT 不重连** ⇒ DLL 比 lib 旧。**mtime 当场抓到**（lib 12:30:27 / DLL 12:26:52）。
+  ⇒ 正确做法：**让 `build-release.cmd` 自己跑**（它会更新 stamp），然後比 mtime 确认 DLL 比 lib 新。
+- **读卡器开着会让建置失败**（`Unable to build while Live Coding is active`）
+  ⇒ 量完**先关读卡器再建**，不要先建再关。
