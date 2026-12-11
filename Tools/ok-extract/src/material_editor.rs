@@ -831,6 +831,49 @@ pub(crate) fn relief_stats(w: u32, h: u32, luma: &[u8], r: u32, cells: u32)
     (deepest, inner, c10, c20, c30, grid)
 }
 
+/// **Where on the part the step's shade side sits**, split into the same three windows a shoot measures.
+///
+/// The step model predicts *where* the shade colour is drawn, not how many pixels it covers -- so a count that
+/// is "+80% upper, +15% side, x4 lower" against a reference can only be set against it per window. The split is
+/// on the part's own bounding box in Unity space (+Y up): upper and lower thirds by height, and `side` is the
+/// outer quarter of the width in the middle third, which is where a shoot's side window lands on an eye ring.
+/// Printed with each window's vertex count, because a window holding ten vertices cannot say anything about a
+/// ratio measured over hundreds of pixels, and that limit has to travel with the number.
+pub(crate) fn report_ndotl_windows(part: &str, stage: &str, positions: &[[f32; 3]], normals: &[[f32; 3]]) {
+    if positions.len() != normals.len() || positions.is_empty() {
+        crate::profile::line(format!(
+            "ok-extract: NDOTL-WIN part={part} stage={stage} MISMATCH positions={} normals={} \
+             (no window read; this is an instrument failure, not a reading)", positions.len(), normals.len()));
+        return;
+    }
+    const LIGHT: [f32; 3] = [0.0, 0.6427876, 0.7660446];
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for p in positions {
+        for k in 0..3 { lo[k] = lo[k].min(p[k]); hi[k] = hi[k].max(p[k]); }
+    }
+    let span = |k: usize| (hi[k] - lo[k]).max(1e-6);
+    let mut win: [(usize, usize); 3] = [(0, 0); 3]; // (below step, total) for upper / side / lower
+    for (p, n) in positions.iter().zip(normals) {
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        if !(len > 1e-6) { continue; }
+        let d = ((n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2]) / len).max(0.0);
+        let ty = (p[1] - lo[1]) / span(1);
+        let tx = ((p[0] - lo[0]) / span(0) - 0.5).abs() * 2.0;
+        let w = if ty >= 2.0 / 3.0 { 0 } else if ty <= 1.0 / 3.0 { 2 } else if tx >= 0.5 { 1 } else { continue };
+        win[w].1 += 1;
+        if d < 0.5 { win[w].0 += 1; }
+    }
+    let names = ["upper", "side", "lower"];
+    let mut out = String::new();
+    for (i, (below, total)) in win.iter().enumerate() {
+        let pct = if *total > 0 { 100.0 * *below as f32 / *total as f32 } else { f32::NAN };
+        out.push_str(&format!(" {}={below}/{total} ({pct:.1}%)", names[i]));
+    }
+    crate::profile::line(format!(
+        "ok-extract: NDOTL-WIN part={part} stage={stage} step=0.5{out} \
+         (below the step is the shade side; counts are vertices, not pixels)"));
+}
+
 /// **Where the ramp's step falls on a part**, always printed for the parts that shade only through it.
 ///
 /// The configured ramp is a hard step (256x4, black up to u=0.4 and white from u=0.5 on this machine's game
