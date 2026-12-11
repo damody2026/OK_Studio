@@ -473,11 +473,17 @@ impl AccessoryRuntime {
         // 而我原本那两道接缝在动态骨那一段（再往下），**这个部件永远到不了**
         // ⇒ 实机读到「两支接缝各 0 次」就是这个。
         // ⇒ 所以挂点**要在这里进到那次解算里**，不是事後套一个变换。
-        // **而第一次这样改会动到不该动的那个**（2026-12-11 实机：子没动、
-        // 而父从 140.4 掉到 116.8）⇒ 先退回来，不留回归。
-        // 下一刀要先答的是：**到底是哪些 part 身上带着 `ext_parent_world`**。
-        let parent = if self.copy_weights_body && self.parent_key.is_empty() { crate::pose::ident() }
-            else { crate::bone_world(body, head, &self.parent_key)? };
+        // **挂到别的饰品那一格的真正入口。**下面两条 early return 直接拿 `placement`
+        // 去蒙皮 ⇒ **顶点位置由这一行决定**，而它原本只查身体＋头。
+        //
+        // 2026-12-11 第一次这样改，读数说「子没动、父掉了 23.7 cm」⇒ 当成回归退掉了；
+        // **而那是读错了是谁** —— UE 的 `Parts` 比 Rust 的 `parts` 少一个 head，
+        // 从那之後整段差 1 ⇒ 我读的「父」其实是子。对齐之後重读才放回来。
+        let parent = match &self.ext_parent_world {
+            Some(w) => *w,
+            None => if self.copy_weights_body && self.parent_key.is_empty() { crate::pose::ident() }
+                else { crate::bone_world(body, head, &self.parent_key)? },
+        };
         let placement = crate::pose::mat_mul_pub(&parent, &self.local_placement);
         // KKS_Colliders updates ordinary collider references/freeze axis in
         // place; it does not restart all hair/skirt particle chains. The live
@@ -9247,6 +9253,9 @@ impl OkSession {
             // **两边的 part 数**：UE 的 `Parts` 与 Rust 的 `parts` 是不是同一个索引空间，
             // 在这之前没人验过 —— 而这一刀的读数就是靠那个索引去拿位置的。
             "parts_len": self.parts.len() as i64,
+            // **两边各一串 role 序列** —— 差在哪一格一看就知道，
+            // 而这比去读载入器里每一个 `continue` 便宜得多（那些分支今天已经找错过一次）。
+            "roles": self.parts.iter().map(|p| p.role.clone()).collect::<Vec<_>>(),
             "ext_parts": ext_parts,
             "slot_parts": slot_parts,
             "rows": self.acc_parents.len(),
@@ -9280,6 +9289,16 @@ impl OkSession {
             // **第三个索引空间**：UE 的 `Parts` 与 Rust 的 `parts` 对不对齐，没人验过。
             // 用名字对一次 —— 上一刀「父掉了 23.7 cm」而那个值接近挂接点，
             // **嫌疑是我读错了是谁**。
+            // **稳定对应**：序号在两边不是同一个空间（UE 少一个 head ⇒ 整段差 1）
+            // ⇒ 改报「role ＋ 它在该 role 里的第几个」，UE 照这个找。
+            "part_nth": self.parts_of_accessory_slot(e.slot).first().map(|i|
+                self.parts[..*i].iter().filter(|p| p.role == self.parts[*i].role).count() as i64),
+            "target_part_nth": self.parts_of_accessory_slot(e.target_slot).first().map(|i|
+                self.parts[..*i].iter().filter(|p| p.role == self.parts[*i].role).count() as i64),
+            "target_role": self.parts_of_accessory_slot(e.target_slot).first()
+                .and_then(|i| self.parts.get(*i)).map(|p| p.role.clone()),
+            "part_role": self.parts_of_accessory_slot(e.slot).first()
+                .and_then(|i| self.parts.get(*i)).map(|p| p.role.clone()),
             "part_name": self.parts_of_accessory_slot(e.slot).first()
                 .and_then(|i| self.parts.get(*i)).map(|p| p.name.clone()),
             "target_part_name": self.parts_of_accessory_slot(e.target_slot).first()
