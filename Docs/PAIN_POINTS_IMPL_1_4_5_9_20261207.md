@@ -12443,3 +12443,80 @@ mad  o0.xyz, r0.xyzx, r1.wwww, r1.xyzx           ← o0 = 著色结果×(1-a) + 
 ⇒ **执行时是 1 ⇒ 那个 1 是 Rust 送的** ⇒ **那一问在 A 线。**
 （**而「宣告预设 0.628」与「执行时 1」本来就不矛盾**：宣告的是 shader 的预设，送上来的会覆盖它。）
 
+## AR193  Hair program: full classification -- and `v1.zw` is the `_HairGloss` UV
+
+### (1) cb0[n] and texture slots, named (`ForgeHairBindings.inl`, offset / 16)
+
+| slot | name | | texture | name |
+|---|---|---|---|---|
+| `cb0[2]` | `_LightColor0` | | `Texture0`/`Sampler2` | `_NormalMap` |
+| `cb0[4]` | `_MainTex_ST` | | `Texture1`/`Sampler1` | `_AlphaMask` |
+| `cb0[5]` | `_rimpower` | | `Texture2`/`Sampler0` | `_MainTex` |
+| `cb0[6]` | `_ShadowColor`(declared default **0.628**) | | `Texture3`/`Sampler5` | `_ColorMask` |
+| `cb0[10]` | `.x=_rimV .y=_SpeclarHeight .z=_ShadowExtend` | | **`Texture4`/`Sampler7`** | **`_HairGloss`** |
+| `cb0[12]` | `_Color` (**appears once**) | | `Texture5`/`Sampler6` | `_RampG` |
+| `cb0[14]/[15]` | `_Color2` / `_Color3` | | `Texture6`/`Sampler4` | `_AnotherRamp` |
+| `cb0[17]` | `_ambientshadowG` | | `Texture7`/`Sampler3` | `_DetailMask` |
+| `cb0[18]` | **`_HairGloss_ST`** | | | |
+
+### (2) **`v1.zw` is the `_HairGloss` UV** -- this reconnects the arm to the symptom
+
+```
+:96   r2.x = mad(NdotL, 0.005, v1.z)
+:102  r2   = mad(r2.xyxz, _HairGloss_ST, ...)
+:103  r6   = _HairGloss.Sample(r2.xy)      <- sampled twice
+:104  r2   = _HairGloss.Sample(r2.zw)
+:105  r0.w = (r6.x - r2.x) * 0.5           <- a difference => a BAND
+```
+Feeding `v1.zw = 0` makes both samples land on one fixed texel (only the `_ST` offset is left),
+so the difference is always 0 and the value is a constant: **the angel-ring highlight band collapses
+into one flat value spread over the whole part.**
+That is the shape asked for: **an area of brightness that `_Color` does not touch**
+(B line measured 5,863 px / 10.6% / mean 151.5).
+It also puts the UV2 gap and the 9x brightness back into one story -- last round they were split, and
+the reason for splitting them (that `_Color` is a master switch) was itself wrong.
+**How to settle it:** if that patch follows the part's extent rather than a band along the hair, this is it.
+
+### (3) Terms reaching `o0` without `_Color`, in the two shapes asked for
+
+**(a) whole-area**
+
+| term | code | input |
+|---|---|---|
+| final light multiplier **has a 0.4 floor** | `:147 r1=mad(_LightColor0,0.6,0.4)` | `_LightColor0` |
+| **`_ambientshadowG` adds another floor** | `:147 r1=max(r1,_ambientshadowG)` | `cb0[17]` |
+| **back faces 1.32x brighter** | `:50/:146 r4.y = isFrontFace ? 1.0 : 1.32` | `SV_IsFrontFace` |
+| `_ShadowColor` shaping | `:115-121` (two 0.5 threshold branches) | `cb0[6]` (declared 0.628, ours 1 at runtime) |
+| shadow colour lerped back to white | `:142-143 lerp(r2.yzw,1,r0.w)` | `_ShadowExtend` |
+| **`_HairGloss` when it collapses** (see 2) | `:103-105` | **`v1.zw` (ours is 0)** |
+
+**(b) a patch only**
+
+| term | code | input |
+|---|---|---|
+| rim | `:136-138` times `_rimV` and `_DetailMask.g`, **added** at `:139` | `_rimpower`/`_rimV`/`_DetailMask` |
+| `_AnotherRamp` (view-dependent band) | `:74` UV = NdotV x `_AnotherRamp_ST` | `cb0[11]` |
+| `_RampG` (NdotL lookup) | `:98` UV = NdotL x `_RampG_ST` | `cb0[16]` |
+| `_HairGloss` when correct | `:103-105` | `v1.zw` |
+
+### (4) The 27/255 ~= 0.106 check, from the cb side
+
+**No constant addition matches it.** The literal constants in this program are `0.005` (:96),
+`5.0 / -1.5` (:80), `0.33` (:46, the rim colour wheel), `0.6 / 0.4` (:147) and `1.32` (back faces).
+The 0.4 floor and the 1.32 back-face factor are **multiplications, not additions**, so if that ~27 is
+multiplied it wants a multiplicand of ~0.26, not an addend of 0.106.
+**Stated plainly: I did not work back from the picture, and I did not find a cb that matches.**
+
+### (5) `main_alpha` has no "overlay a tinted texture at the end" step
+
+| | `Shader Forge/main_alpha` (our stand-in) | `xukmi/MainAlphaPlus` (what the card asks for) |
+|---|---|---|
+| textures | **9** | **13** |
+| last sample | line **221** of 299 | **immediately before the composite** (`sample r1 <- t12`) |
+| ending | `o0 = lerp(r0, r2 x light floor, r0.w)`, and **`r2` is an earlier chain, not a freshly sampled texture** | `o0 = shaded x (1-a) + (t12 x cb0[46] x cb0[47].x) x a` |
+
+So: **no.** Our stand-in is missing that last covering layer -- and that layer belongs on top of the iris,
+so **one cause explains both the colour difference and the ordering difference**.
+B line measured `cb0[46].rgb` to be the card's `skinMainColor` (within 2.5% per channel), so that layer
+is tinted with the card's own skin colour.
+
