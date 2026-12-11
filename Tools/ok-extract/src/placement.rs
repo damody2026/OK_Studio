@@ -78,6 +78,10 @@ pub(crate) fn emit_part(
         // UV-to-screen correspondence nobody has built. Outside the eye-family branch below on purpose: the
         // face is not in that family, and putting the call inside it would have printed nothing at all.
         crate::material_editor::report_face_uv_rect(mesh);
+        // And the mask that `KKUTSProgram.inl:321-323` subtracts from the face's albedo, with the two
+        // uniforms that scale it: that line is additive on the albedo, so a mask the original uses gently
+        // (because its R adds back) bites at full strength here if `_notusetexspecular` never arrived.
+        crate::material_editor::report_detail_mask("head", mesh);
     }
     if let Some(sp) = session_parts.last() {
         let n = mesh.name.to_ascii_lowercase();
