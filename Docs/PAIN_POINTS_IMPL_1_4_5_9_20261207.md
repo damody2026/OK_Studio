@@ -10502,3 +10502,64 @@ c12（KK，128 MB 原作卡）转出来 **147,850,135 bytes = 原作卡加 zipmo
 **②不设它就完全不改变行为**：那一段在 `if let Ok(request) = std::env::var("OK_PREG_APPLY")` 里面，
 **不设 ⇒ 分支不进、`Ok(session)` 原样返回**（而读卡器从来不设它，它走编辑器那条把卡自己的设定推进来）。
 
+## §AR136　`inflationSize` **不是只当开关** —— 而那把我自己上一封的「顺带读数」推翻
+
+### ① 协调者②那个是非题的答案：**没有缺陷，而我上一封说错了**
+
+| 问 | 答 |
+|---|---|
+| `inflationMultiplier` 是从卡上读的吗 | **是**（c12 实测 `inflationMultiplier: 0.0074191093`，与 `inflationFatFold: 1.3919`、`inflationMoveY: -0.0181` 等一起从卡上来） |
+| `inflationSize` 只当开关吗 | **不是** —— **`pregnancy.rs:80`：`mix(p, v, s.get("inflationSize")/40.)`** ⇒ **它线性缩放整个形变**（40 ⇒ 全量，5 ⇒ 12.5%） |
+
+⇒ **所以「每张带 Pregnancy＋ 的卡都画成同一个大小」这个缺陷不存在** ——
+**而它之所以被怀疑，是因为我上一封只看了 `sculpt` 开头那一行 `if …get("inflationSize")==0.{return p;}`
+就下了「只当开关」的结论，没有把那个函式读到底**（它在 `:80` 的回传处才用那个值做混合）。
+⇒ **而协调者要求的那条验收仍然值得做**：**修好之後也验一个中间值（`=20`）** —— 不是因为有缺陷，
+**而是因为那条路（线性混合）从来没有被一个非极端值验过。**
+
+### ② 为 B 线落的四处诊断（它不碰碼，而 `ffi.rs`／`Plugins/` 是共用的）
+
+| 位置 | 印什麼 |
+|---|---|
+| `ffi.rs` `private_render_exclusions` | **那道门拒掉整份清单时**：`part`、`staged_revision`、`current_revision` |
+| `KKPreviewActor.cpp` `RefreshEditorGeometry` | **`rebuilt_kind1=` 与 `left_to_stream=`** —— 两条路各处理了几个 |
+| `KKPreviewActor.cpp` 收据那一支 | **「native source changed」**：`part`、`staged`、`current` |
+| `KKPreviewActor.cpp` `EnsurePrivateGpuQueryGeometry` | **「rewriting verts」**：`part`、`n` —— **这一帧有没有真的重写顶点** |
+
+⇒ **全部是 `OK preg-upload` 前缀**，一次 grep 就能把那一趟的四个问题分开。
+
+### ③ 而那个不对称（协调者①）写进来：**它在 B 线跑之前就是旁证**
+
+**身体 `max_disp=31.01mm` ⇒ 画面上肚子鼓了**（B 线 `c12_preg40.png`）；
+**衣服 `max_disp=37.39mm`（更远）⇒ 画面上完全没跟**
+⇒ **同一支 `apply`、同一颗球、两种结果** ⇒ **差别只在「身体是 `kind=1` 无私有 rig，衣服是 `kind=4` 有私有 rig」**
+⇒ **而那正是「private source revision」那一族门的适用范围** ⇒ **两者完全重合。**
+
+## §AR137　那个 revision **会变** ⇒ 协调者的第一支：问题在 UE 侧的时机，B 线那一趟是必要的
+
+### ① 一次 grep 的答案（`session.rs:230-250`）
+
+```rust
+let revision = PRIVATE_SOURCE_REVISION.fetch_update(…, |v| v.checked_add(1)).expect("source revision exhausted");
+*cached = Some((palette_count, revision, valid));
+```
+⇒ **那个 revision 是一个全域单调计数器，在 `source_validation` 被清掉之後的「下一次查询」才分配**
+⇒ **而 `replace_source`（`session.rs:224-227`）正是清掉它** ⇒ **所以 `apply` 换过来源之後，
+`current_private_source_revision()` 回的是一个比 staged 更大的新值** ⇒ **revision 一定会变。**
+
+| 协调者框的支 | 结果 |
+|---|---|
+| **`apply` 走 `replace_source` ⇒ revision 会变 ⇒ 问题在 UE 侧的侦测时机** | **是** ⇒ **B 线那一趟是必要的，不是确认** |
+| `apply` 就地改写、revision 不变 ⇒ 当场定案 | 否（**衣服那一支走 `replace_source`**） |
+| `apply` 改的是另一份副本 | 否（**改的就是 runtime 的 source**；而**身体那一支**确实是就地改 `part.rest_positions`，**但身体没有私有 rig、不过那道门**） |
+
+### ② 而顺带两个性质（都会影响怎麼读那一趟的 log）
+
+- **那个计数器是「被查询时」才分配的**，不是「被改时」⇒ **所以同一份来源连续查两次回同一个值**（cache 住），
+  **而清掉之後第一次查就跳号** ⇒ **UE 侧看到的差异不是「内容雜凑不同」而是「号码变大了」**；
+- **它与内容无关** ⇒ **内容没变而 cache 被清掉，号码照样跳** ⇒ **侦测端会「误判为变了」而重传一次**
+  ⇒ **那是安全的方向**（多传一次，不会少传）⇒ **所以「没重传」不可能是号码没变造成的。**
+
+⇒ **因此剩下的可能都在 UE 侧那条事件式的路上**（侦测的时机、`Restore` 之後退回哪一条、
+`QuerySourceDirty` 有没有被看到）⇒ **而那正是 `02a695bfb` 落的四行要印的东西。**
+
