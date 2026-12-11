@@ -171,6 +171,39 @@ pub(crate) fn eyeline_shadow_mesh(source:&crate::unity::ParsedBundle,stroke:&Ext
 /// So the acceptance for this change is "the ring is there", never "the ring is lilac".
 pub(crate) fn kage_is_a_part(kage:&ExtractedMesh)->bool { kage.mat.is_some() }
 
+/// **The body's render material carries no line pass**, because in the original it does not either.
+///
+/// KK hands both halves of that pass to the *composite*: `_LineMask` and `_linetexon` go to `matDraw`, the
+/// material `CustomTextureControl` bakes the body texture with (`ChaControl.cs:4877`/`:4893`). Its renderer's
+/// material gets neither, which is why the reference draws no collarbone V, no finger strokes and no navel dot
+/// there, and why setting the original's `_linetexon` to 0 moves zero pixels: the flag is at its declared 1 on
+/// that side too, and the *mask* is what is absent. An absent mask samples **black** -- the shader asset itself
+/// declares `_LineMask`'s default as `black` (read from the installed KKUTS zipmod's property table) -- so the
+/// pass multiplies by nothing.
+///
+/// We deliver the draw material as the renderer's, so both halves landed on the render pass and we drew strokes
+/// the original does not: 136 px on c01's torso and 1,157 px on c12's, whose body includes the hands (B line,
+/// 2026-12-11). **Not writing the flag is not enough and was the first attempt's mistake**: `_linetexon`'s
+/// declared default is 1 (the same property table), so an absent key leaves the pass on -- the card reader
+/// measured every body MID at 1 while the extract wrote 0 somewhere upstream. What turns it off the way the
+/// original has it off is leaving the mask unbound, and that is what this does: `KKRuntimeMaterial.cpp` only
+/// adds `_LineMask` when the view carries bytes for it.
+///
+/// Scope is the body, and the flag is left alone: the face is the one non-body part that both carries
+/// `_linetexon` and draws with it (24 px on c12's head), so a change made for the KKUTS *family* would delete
+/// those. Keeping `line_mask_png` out of the delivered material does not throw the mask away as source data --
+/// it is still what a future body composite would bake, which is where it belongs.
+pub(crate) fn strip_body_render_line_inputs(mesh:&mut ExtractedMesh) {
+    mesh.line_mask_png=None;
+    mesh.runtime_textures.remove("_LineMask");
+    if let Some(mat)=mesh.mat.as_mut() {
+        // The flag is not ours to write on this material: on that side it is simply not set, and its declared
+        // default is what applies. Writing 0 reaches the same picture by a state the original never has, and it
+        // hides why the mask was bound in the first place.
+        mat.floats.remove("_linetexon");
+    }
+}
+
 pub(crate) fn head_detail_source_spec(card:&CardInfo,ln:&str)->Option<(i32,i32,Vec<&'static str>,[f32;4])> {
     Some(if ln.contains("mayuge") {
         (406,card.eyebrow_id,vec!["EyebrowTex"],card.eyebrow_color)

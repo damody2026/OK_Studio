@@ -931,7 +931,14 @@ pub(crate) fn extract_session_from_info(
                 // generalised to the KKUTS *family* would delete those. ForgeHair/ForgeOpaque do not declare
                 // the parameter at all, and every non-body part already drew 0-2 px (flicker at one point,
                 // not a line) before this change.
-                let line_on = crate::material_editor::body_render_line_pass_flag(card.body_draw_add_line);
+                // **The write that used to be here is gone, and the reason is the acceptance that failed.**
+                // It wrote `_linetexon = 0`, and the card reader then measured every body MID at 1: the
+                // parameter's declared default *is* 1, so an absent key leaves the pass on, and a 0 written here
+                // is overwritten by any later writer (`session.rs`'s `mesh.mat.float`). What the original has is
+                // not a 0 -- it is **no mask**, and the pass multiplies by the mask's `black` default. So the cut
+                // moved to `strip_body_render_line_inputs`, called below once the mask has finished loading
+                // (`:963` assigns it after this block, so stripping here would strip nothing).
+                let _ = &card.body_draw_add_line;
                 // **Said, because it is the discriminator for (丙)7 and nothing printed it.** The reference has a
                 // fine dark contour under the breast and in the cleavage; we have none, and `main_skin` declares
                 // exactly one line pass: `_LineMask` (`deftex=black`) gated by `_linetexon` (declared default 1).
@@ -951,10 +958,11 @@ pub(crate) fn extract_session_from_info(
                 // answers "what did we compute", never "what did the material get". `profile::late_write` says
                 // when a later writer replaced it (`LATE_WRITE_KEYS`).
                 crate::profile::say_once(format!(
-                    "ok-extract: body line pass _linetexon={line_on} stage=as_written_here \
-                     (card.body_draw_add_line={})",
+                    "ok-extract: body line pass stage=as_written_here written=nothing \
+                     (card.body_draw_add_line={}; the flag keeps its declared 1, as the original's renderer \
+                     material does, and the mask is taken off below)",
                     card.body_draw_add_line));
-                mat.floats.insert("_linetexon".into(), line_on);
+                let _ = &mat;
             }
             if let Some(line) = load_catalog_png(
                 game_root, &vanilla, &mod_catalog, Some(card), &guid_index, 420, card.body_detail_id,
@@ -1157,6 +1165,16 @@ pub(crate) fn extract_session_from_info(
             body_normal_detail_png = body_normal_detail_png.map(crate::clothes_texture::body_detail_normal_for_srgb_slot);
             crate::clothes_texture::mark_native_runtime_normal_texture(mesh, "_NormalMapDetail");
         }
+        // **The line pass comes off the body's render material here**, after every writer that could put the mask
+        // back (`:963` loads it from category 420, and an uncensor replacement inherits the body's at `:629`).
+        // The original gives this material neither half of that pass -- both go to the composite -- so we drew
+        // strokes it does not: 136 px on c01's torso and 1,157 px on c12's, whose body includes the hands.
+        crate::head_body::strip_body_render_line_inputs(mesh);
+        crate::profile::line(format!(
+            "ok-extract: body line pass stage=as_delivered line_mask={} _linetexon={:?} \
+             (both absent is the original's state)",
+            if mesh.line_mask_png.is_some() { "present" } else { "absent" },
+            mesh.mat.as_ref().and_then(|m| m.floats.get("_linetexon"))));
         let (p, tex) = emit_part(out_dir, &mut session_parts, "body", "body", mesh, body_blend, false)?;
         profile_tick("body draw+emit", t_mark); t_mark = Instant::now();
         check_preempted()?; // a background warm gives way to the card the user opens
