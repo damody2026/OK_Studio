@@ -2565,6 +2565,43 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-12（一百五十二）头发的阴影色：**原作那个值是一个 mod 写进卡里的，而我们四个套用点里没有一个是头发**
+
+### 一、先把「我们少了阴影项」那一支判掉
+
+`ForgeHairBindings.inl` **routed**：`{"_ShadowColor", 0, 96, 4, 0, 0}` ⇒ **cb 偏移 96 ⇒ `cb0[6]`**；
+而 `ForgeHairProgram.inl`（**header 带 `Exact installed DXBC; SHA256 b756d52d…` ⇒ 它就是原作装着的那支**）
+**读 `cb0[6]` 五次** ⇒ **那一族确实消费这个参数** ⇒ **「我们少了那一项」死了。**
+**而宣告预设是 `0.628, 0.628, 0.628`**（`GForgeHairProperties`）⇒ **所以「我们是 1」不是预设，是被谁覆写的。**
+
+### 二、原作那个值从哪来：**一个角色编辑器的 mod**
+
+`kk_decomp\plugins\KK_Plugins\KK_HairShadowColorControl\HairShadowColorControlPlugin.cs`（**KK 世代**）：
+`:34 ShadowColorPropertyName = "ShadowColor"`、`:104 SetShadowColor(...)`、`:118`
+`component.SetMaterialColorProperty((int)kind, MaterialEditorCharaController.ObjectType.Hair, val.material, "ShadowColor", …)`
+⇒ **玩家在捏人画面选髮影色，plugin 把它写进 MaterialEditor 的角色资料** ⇒ **也就是存在卡里**
+（ObjectType **3 ＝ hair**，属性键 **`shadowcolor`** —— 没有底线，而我们那一侧 `trim_start_matches('_')` 正好对得上）。
+
+### 三、而我们那一侧少了什麼（候选，在我的区）
+
+`apply_me_shadow_color` 的**全部四个呼叫点**：`extract.rs:1196`（**body**）、`:1686`（**head**）、
+`:2003`（**head**）、`:2030`（**head**）⇒ **没有一个是 `hair`**，
+**而头发在 Rust 侧是自己的 role**（`extract.rs:2153/2161/2183/2230/2240/2245` 的 `role.contains("hair")`）
+⇒ **候选：卡里有髮影色，而我们从不套到头发** ⇒ 材质留在资产的 1 ⇒ **不压暗 ⇒ 深发区亮 3.5 倍。**
+
+### 四、而这个候选有一个前提要先量，不要直接落刀
+
+**它只解释「卡里真的有那一笔 ME 资料」的卡** ⇒ **要 B 线答一件**：
+**那几张卡的 ME 颜色里有没有 `ObjectType=3`（hair）、属性 `shadowcolor` 的项？**
+- **有 ⇒ 成因定案，修法是把那个套用点补到头发那一支**；
+- **没有 ⇒ 原作的 0.830／0.866／0.941 来自别处**（plugin 的 `_DefaultColor` 在载入时套、或资产本身）
+  ⇒ **而那时「补套用点」会是一个套不到东西的改动。**
+
+**而还有一件对不上，要 B 线一起答**：**它用 `ok.Mat set` 设了 40 个 slot 却一个像素都没动**
+⇒ **若绑的是 ForgeHair，`cb0[6]` 被读五次，设了该有变化** ⇒ **所以要它回报头发那些 slot 的材质名**
+（`ok.Mat show`）：**`KoikanoHairSun0..7`／`KKUSSHair`／`ForgeHairFront` 都是另一族、另一套 cb**
+⇒ **这正是「臂没反应有两种意思」的第三种：臂打在另一族上。**
+
 ## 2026-12-12（一百五十一）停止猜落点：**让每一个 writer 自己报名** —— 而那个仪器一半已经存在
 
 ### 一、为什麼不再猜
