@@ -1983,6 +1983,17 @@ pub(crate) fn extract_session_from_info(
         // removes it; and **a kage whose texture a mod or MaterialEditor does supply would be drawn solid
         // white by us while the original draws that texture** -- unmeasured, and the one case this
         // unconditional clear can get wrong (2026-12-12, Docs/PAIN_POINTS_IMPL_1_4_5_9_20261207.md §AR158).
+        //
+        // **And then the picture said both sides draw it, which is why this clear is still here.** Measured
+        // side by side on c12 (B 線 2026-12-12): the kage band is 178,161,159 on the original against
+        // 177,161,162 on ours, over 128 px against 127 -- same colour, same area. The original's `_MainTex`
+        // is a runtime RenderTexture whose alpha **mean** is 1.93/255, which looks like "all of it is clipped
+        // away" and is not: the strip the band sits on is opaque, and setting the original's kage `_Color`
+        // red moves those same 128 px. **A texture's overall mean does not answer what one band on it is.**
+        // So the difference here is real (we deleted a texture the original has) and has no consequence on
+        // this card. **Reopen it when a card's kage band differs from the original by more than 3 in any
+        // RGB channel** -- that is the reading that would say the colour stopped matching. The catalogue
+        // side of the same fact is tabulated in `head_body::original_draws_nothing_without_texture`.
         if let Some(kage) = kage.filter(|kage| crate::head_body::kage_is_a_part(kage)) {
             // slot1 is its own material (eyeline_shadow_mesh keeps it), so its blend is its own too. Taking the
             // stroke's dropped the whole part on kks_Saria: Material Editor had given her stroke the KKUSS shader

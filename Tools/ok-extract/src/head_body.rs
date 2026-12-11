@@ -219,6 +219,13 @@ static LAYERS_NOT_DRAWN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(V
 /// | 406 | `cf_o_mayuge` | solid (null x `_Color` 0.7) | effectively solid (8x8 all 178) | no |
 /// | 423 | `nipId` | nothing | nothing (already aligned) | no |
 ///
+/// **"The catalogue has none" is not "there is none at runtime" -- three places say so, and they are the
+/// same fact.** (1) 414 above, where the catalogue really is the whole story; (2) the two 412 rows, where
+/// it is not: the eye lines keep drawing from the runtime composite; (3) the kage, where our serialized
+/// material reads `slots=[none]` while the live original has a 512x512 `_MainTex` on it
+/// (`eyeline_shadow_mesh` in this file, and the note in `extract.rs`). Read any of the three before
+/// adding a category here.
+///
 /// So 414 is the one category where "no catalogue texture" really means "nothing is drawn". The eye lines
 /// keep drawing because their texture comes from the runtime composite, not the catalogue -- which is the
 /// same fact that made `cf_m_eyeline_kage` read `slots=[none]` on this side while the live original has a

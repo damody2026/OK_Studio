@@ -8,6 +8,8 @@
 //   ok.Mat list [filter]                 the mesh components whose name contains `filter`, with their material slots
 //   ok.Mat show <filter> [param-filter]  every parameter of those materials: parent, vectors, scalars, textures
 //   ok.Mat set <filter> <param> <v...>   1 value sets a scalar, 3 or 4 set a vector; prints what it changed
+//   ok.Mat hide|unhide <filter>          stops drawing those components, so "which layer draws this" is one
+//                                        command instead of a diagnostic plus a rebuild (debug only)
 //
 // `filter` matches the component's name (the part name, e.g. cf_hair_b_03_00), case-insensitively; an empty filter
 // is every mesh component in the world, which is a lot, so `list` is the one to start from.
@@ -168,6 +170,35 @@ FAutoConsoleCommandWithWorldArgsAndOutputDevice GMatCommand(TEXT("ok.Mat"),
 		Out.Logf(TEXT("ok %s set on %d material slot(s)"), *Param.ToString(), Changed);
 		return;
 	}
-	Out.Log(TEXT("ok.Mat list [filter] | show <filter> [param] | set <filter> <param> <v [v v [v]]>"));
+	if (Verb == TEXT("hide") || Verb == TEXT("unhide"))
+	{
+		// **"Hide a layer and see what disappears" -- the one arm the original side has had all along and we
+		// did not.** On the reference machine that arm settled three questions in one evening (whether the
+		// original draws its nose line, its eye line, its kage), while on this side the same question needed a
+		// new diagnostic, a rebuild and a reopen each time -- and twice the substitute arm said nothing at all,
+		// because the material does not consume the parameter we set (`M_ForgeNose_Flat` ignores `_Color`, so
+		// `set noseline _Color 1 0 0 1` changed 0 px on a card that visibly has that smudge). Visibility is not
+		// a parameter, so it cannot be ignored that way: whatever the layer draws, hiding it removes it.
+		//
+		// Per component, not per slot: our parts are separate components (the `OKPart=` tag), which is exactly
+		// the granularity "which layer draws this" asks about. Debug only -- nothing calls it, it is not read
+		// by any default path, and it does not touch `render_visible` on the session (that is the extractor's
+		// field; this is the component the reader is drawing right now).
+		if (Filter.IsEmpty()) { Out.Log(TEXT("failed hide|unhide <filter>")); return; }
+		const bool bHide = Verb == TEXT("hide");
+		TSet<UMeshComponent*> Seen;
+		ForEachMaterial(World, Filter, [&](UMeshComponent& C, int32, UMaterialInterface&)
+		{
+			if (Seen.Contains(&C)) return;
+			Seen.Add(&C);
+			const bool bWas = C.IsVisible();
+			C.SetVisibility(!bHide, false);
+			Out.Logf(TEXT("%s visible %s -> %s"), *C.GetName(), bWas ? TEXT("true") : TEXT("false"),
+				C.IsVisible() ? TEXT("true") : TEXT("false"));
+		});
+		Out.Logf(TEXT("ok %d component(s) %s"), Seen.Num(), bHide ? TEXT("hidden") : TEXT("shown"));
+		return;
+	}
+	Out.Log(TEXT("ok.Mat list [filter] | show <filter> [param] | set <filter> <param> <v [v v [v]]> | hide|unhide <filter>"));
 }));
 }
