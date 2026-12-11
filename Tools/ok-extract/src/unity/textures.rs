@@ -847,6 +847,24 @@ pub(crate) fn materials_in(ser: &unity_asset_binary::asset::SerializedFile, tex_
             // Our own tables say `Gamma=false` for every `_shadowcolor` row, which sends the saved 0.6298 as
             // is; with the attribute the original's shader sees 0.3545 instead. One line per shader that
             // declares the property, so the answer is in any log that touched the bundle (2026-12-12).
+            // **The whole declared property list, for a shader named in `OK_SHADER_PROPS`.**
+            // A measurement read-out, not a silence detector, so it is behind a variable: printing every
+            // property of every shader in a card's bundles is hundreds of lines. Comma-separated
+            // substrings, case-insensitive: `OK_SHADER_PROPS=main_hair,mainalphaplus`.
+            if !n.is_empty() {
+                if let Ok(want) = std::env::var("OK_SHADER_PROPS") {
+                    let low = n.to_ascii_lowercase();
+                    if want == "1" || want.split(',').any(|w| !w.trim().is_empty() && low.contains(&w.trim().to_ascii_lowercase())) {
+                        let props = super::shader_property_list(&object);
+                        let shown: Vec<String> = props.iter()
+                            .map(|(name, kind, flags)| format!("{name}:{}({kind}){}", super::shader_property_type_name(*kind),
+                                if *flags > 0 { format!("/flags{flags}") } else { String::new() }))
+                            .collect();
+                        crate::profile::line(format!(
+                            "ok-extract: SHADERPROPS shader={n} count={} props=[{}]", props.len(), shown.join(" ")));
+                    }
+                }
+            }
             if !n.is_empty() {
                 for name in ["_shadowcolor", "_ShadowColor"] {
                     if let Some(flags) = super::shader_property_flags(&object, name) {
