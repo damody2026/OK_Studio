@@ -694,9 +694,29 @@ impl<'a, 's> PushCtx<'a, 's> {
             // 4 = accessory skinned by its own persistent DynamicBone rig.
             part.skel_kind = 4;
         }
-        if let Some(color) = me_shadow_color(me_color, outfit, role, property.as_deref(), &mesh) {
+        let me_shadow = me_shadow_color(me_color, outfit, role, property.as_deref(), &mesh);
+        if let Some(color) = me_shadow {
             if let Some(part) = session_parts.last_mut() {
                 part.shadow_color = color;
+            }
+        }
+        // **What the hair actually hands over as its shadow colour, and where that value came from.**
+        //
+        // The reference machine draws hair with (0.830, 0.866, 0.941) and we draw it with (1, 1, 1), while
+        // the shader's own declared default is 0.628 and the card carries **no** hair MaterialEditor colour
+        // at all (c12: 412 colour records, 0 of them `ot=3`). That number is the literal `_DefaultColor` of
+        // the KK_HairShadowColorControl plugin, whose only writer is a maker slider -- so either the
+        // reference pushes that plugin default at load, or the two sides load hair materials with different
+        // serialized values. This line tells those apart from our side alone: `from=me` is the card's
+        // record, `from=material` the asset's own value, `from=default` the 0.628 fallback (2026-12-12).
+        if role.contains("hair") && !role.contains("acc") {
+            if let Some(part) = session_parts.last() {
+                let asset = mesh.mat.as_ref().and_then(|m| m.color("_ShadowColor"));
+                let from = if me_shadow.is_some() { "me" } else if asset.is_some() { "material" } else { "default" };
+                crate::profile::line(format!(
+                    "ok-extract: HAIRSHADOW part={} material={} from={from} delivered={:?} asset={asset:?} \
+                     me={me_shadow:?} (shader's declared default is 0.628)",
+                    mesh.name, mesh.mat.as_ref().map_or("-", |m| m.name.as_str()), part.shadow_color));
             }
         }
         if let Some(color) = me_material_color(me_color, outfit, role, property.as_deref(), &mesh, "linecolor") {

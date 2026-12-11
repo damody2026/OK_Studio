@@ -731,7 +731,12 @@ pub(crate) fn resolve_head_detail_texture(
         // below, which already substitutes the declared default rather than keeping the prefab's texture.
         //
         // **And the tint has to be multiplied in here.** In this family `_Color` is not left on the draw
-        // material: `:378-380` bakes it into the PNG with `tint_png`, after `:360-371` pick it (the part's own
+        // material **because the colour is already in the texture** -- leaving both multiplies it twice, and
+        // the picture comes out `color^2` (0.35 squared is 0.12, not 0.35). That is not hypothetical: a cut
+        // of mine wrote `_Color` in the eye-line branch above without returning, so a part reaching this
+        // substitution got both, and only the reason spelled out here would have stopped it (2026-12-12).
+        // The rule the next reader needs is the *why*, not the prohibition.
+        // `:378-380` bakes it into the PNG with `tint_png`, after `:360-371` pick it (the part's own
         // base colour, then the card's ME `_Color` over it). So an arm that writes plain white produces
         // `rgb = 1` -- while the program this comment cites does `rgb = 1 * _Color` (`:434` above). The first
         // version of this arm wrote the untinted white and returned before `:378` ever ran, so every ring came
