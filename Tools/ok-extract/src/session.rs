@@ -9378,30 +9378,40 @@ mod rigid_vs_runtime_diag {
 
         let (mut rigid, mut runtime, mut opened, mut failed) = (0usize, 0usize, 0usize, 0usize);
         let mut with_bones = 0usize;
+        // **那条未覆盖的路的分母**：`deferred_dbones` 非空的饰品走
+        // `update_render_follow` 的 `attachment_chain` 那一段（不是两条 early return）
+        // ⇒ 挂接点那一刀**没覆盖它** ⇒ 先量它有多常见。
+        let mut dchain = 0usize;
         for card in &cards {
             let s = match crate::session::open(std::path::Path::new(&game), Some(card), 0) {
                 Ok(s) => s,
-                Err(e) => { failed += 1; println!("ACCMIX {} open-failed {}", card.display(), &e[..e.len().min(60)]); continue }
+                Err(e) => { failed += 1; println!("ACCMIX {} open-failed {}", card.display(), e.chars().take(60).collect::<String>()); continue }
             };
             opened += 1;
             let name = card.file_name().unwrap().to_string_lossy().to_string();
-            let mut seen: std::collections::BTreeMap<usize, (bool, usize)> = Default::default();
+            let mut seen: std::collections::BTreeMap<usize, (bool, usize, usize)> = Default::default();
             for p in &s.parts {
                 let Some(slot) = p.source_property.as_deref()
                     .and_then(crate::accessory_slot_from_property) else { continue };
                 let is_runtime = p.runtime_accessory.is_some();
                 let bones = p.runtime_accessory.as_ref().map(|r| r.source.bone_names.len()).unwrap_or(0);
-                let e = seen.entry(slot).or_insert((false, 0));
+                let dch = p.runtime_accessory.as_ref()
+                    .and_then(|r| r.source.deferred_dbones.as_ref())
+                    .map(|d| d.len()).unwrap_or(0);
+                let e = seen.entry(slot).or_insert((false, 0, 0));
                 e.0 |= is_runtime;
                 e.1 = e.1.max(bones);
+                e.2 = e.2.max(dch);
             }
-            for (slot, (is_runtime, bones)) in seen {
-                println!("ACCMIX {name} slot={slot} runtime={} bones={bones}", if is_runtime {1} else {0});
+            for (slot, (is_runtime, bones, dch)) in seen {
+                println!("ACCMIX {name} slot={slot} runtime={} bones={bones} dchain={dch}",
+                    if is_runtime {1} else {0});
+                if dch > 0 { dchain += 1 }
                 if is_runtime { runtime += 1; if bones > 0 { with_bones += 1; } } else { rigid += 1; }
             }
         }
         let total = rigid + runtime;
-        println!("ACCMIXSUM cards={} opened={opened} failed={failed} slots={total} rigid={rigid} runtime={runtime} runtime_with_bones={with_bones}",
+        println!("ACCMIXSUM cards={} opened={opened} failed={failed} slots={total} rigid={rigid} runtime={runtime} dchain={dchain} runtime_with_bones={with_bones}",
             cards.len());
     }
 }
