@@ -1671,10 +1671,39 @@ pub(crate) fn dump_arm_chain(skel: &Skeleton, stage: &str) {
 // `#[track_caller]` so the `rest` and `after_shape` dump lines name the station that called *this*,
 // not this function's own line (`note_station`).
 #[track_caller]
+/// **A male body's 身長 is the original's, not the card's** (`ChaControl.cs:5184-5186`: `SetShapeBodyValue`
+/// replaces index 0 with `exType != 0 ? 1f : 0.6f`; `:5236-5239` sends that same value to `sibBody`;
+/// `Initialize` `:239` even rewrites the stored value). Measured on c12 before this existed: we drew her
+/// 13.2 cm taller than the original and 11.5 cm wider across the shoulders, and every garment followed the
+/// skeleton (so this cannot poke a body through its clothes) -- §AR138.
+///
+/// **`exType` is not available here, and 0.6 is the deliberate answer.** This function is the one funnel both
+/// the open and every re-apply pass through (`session.rs:2400`, `:3122`), and the session carries `sex` but no
+/// `exType`; threading it would reach seven call sites in three lines' code. We do not support `exType != 0`
+/// at all -- such a card already gets `unsupported_ex_type_warning` at open, naming the 34 things we do not
+/// port -- so the 1.0 branch would be dressing a body we cannot assemble. The line below says out loud which
+/// value it forced and what the card stored, so the day an `exType != 0` card matters, the log contradicts it
+/// instead of drawing it silently.
+fn kk_forced_male_height(sex:i32,stored:Option<&f32>)->Option<f32> {
+    if sex!=0 {return None;}
+    let forced=0.6f32;
+    if stored.is_some_and(|value|(value-forced).abs()<1e-6) {return None;}
+    Some(forced)
+}
+
 pub(crate) fn apply_body_shape_keys_masked(
     skel:&mut Skeleton, keys:&HashMap<String,Vec<Keyframe>>,shape_body:&[f32],correct:&[CorrectInfo],
     sex:i32,type_bone:i32,nip_stand_rate:f32, enabled:[[bool;9];2],
 ) -> [f32;3] {
+    let forced_height=kk_forced_male_height(sex,shape_body.first());
+    let forced_body;
+    let shape_body=if let Some(height)=forced_height {
+        let mut values=shape_body.to_vec();
+        if let Some(slot)=values.first_mut() {*slot=height;}
+        crate::ok_log!("ok-extract: kk-male-height forced shapeValueBody[0]={height} (card stored {:?}, exType not known here)",
+            shape_body.first());
+        forced_body=values;&forced_body[..]
+    } else {shape_body};
     // Landing ①: before anything in this function touches `skel`, so this is our rest.
     dump_arm_chain(skel, "rest");
     if keys.is_empty() {
@@ -2065,4 +2094,14 @@ mod tests {
             b.scl[0]
         );
     }
+}
+
+#[test]
+fn kk_male_height_replaces_the_cards_value_for_a_male_body() {
+    // The rule this gate is on is the replacement itself, not the slider table upstream of it: flip the
+    // `sex!=0` early return or the 0.6 and this fails. c12 stores 1.1499999 and the original draws 0.6.
+    assert_eq!(kk_forced_male_height(0,Some(&1.1499999)),Some(0.6),"a male body uses the original's height");
+    assert_eq!(kk_forced_male_height(1,Some(&1.1499999)),None,"a female body keeps the card's height");
+    assert_eq!(kk_forced_male_height(0,Some(&0.6)),None,"a male card already storing it needs no replacement");
+    assert_eq!(kk_forced_male_height(0,None),Some(0.6),"an empty slider array still gets the forced value");
 }

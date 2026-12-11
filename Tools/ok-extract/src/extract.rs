@@ -243,25 +243,13 @@ pub(crate) fn extract_session_from_info(
     let mut body_head_scale = [1.0f32; 3];
     if let (Some(sk), Some(card)) = (body_skel.as_mut(), parsed_card.as_ref()) {
         if !card.shape_body.is_empty() && std::env::var("OK_NOSHAPE").is_err() {
-            // **`OK_KK_MALE_HEIGHT=1` forces the original's male 身長, to measure what we owe it.** KK
-            // ignores a male card's stored `shapeValueBody[0]` and uses `exType != 0 ? 1 : 0.6`
-            // (`ChaControl.cs:5184-5186`, `:5235-5237`, written at Initialize `:239`), **and we keep the
-            // stored value** -- the gap recorded at the card-identity line above. Behind a gate because the
-            // first question is how far apart the two are, in millimetres, and on how many cards; a gate
-            // also gives the before/after pair one binary can produce.
-            let forced = (sex == 0 && std::env::var("OK_KK_MALE_HEIGHT").is_ok()).then(|| {
-                let mut values = card.shape_body.clone();
-                if let Some(height) = values.first_mut() {
-                    *height = if card.ex_type != 0 { 1.0 } else { 0.6 };
-                }
-                crate::ok_log!("ok-extract: kk-male-height forcing shapeValueBody[0] {:?} -> {:?} (exType {})",
-                    card.shape_body.first(), values.first(), card.ex_type);
-                values
-            });
+            // The male 身長 the original forces is applied in `shape::apply_body_shape_keys_masked`, the one
+            // funnel this open and every later re-apply share: doing it here would be undone the moment the
+            // reader moves another slider (§AR138, Docs/MEASUREMENT_RULES.md).
             body_head_scale = crate::shape::apply_body_shape(
                 game_root,
                 sk,
-                forced.as_deref().unwrap_or(&card.shape_body),
+                &card.shape_body,
                 &correct,
                 sex,
                 type_bone,

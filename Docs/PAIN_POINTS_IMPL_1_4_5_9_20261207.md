@@ -10667,3 +10667,43 @@ fn query_private_geometry(&mut self,index:usize)->bool { … part.positions=posi
 ⇒ **代价是 B 线一整趟（合并、建置、开卡、grep）换回三行沉默，而沉默在这件事上与「没发生」长得一样。**
 ⇒ **这一刀的 `preg-resolved` 我先让它响过了**（`=40` 五行、`=0` 零行），**而那正是上面那两个反面臂。**
 
+## §AR140　身長那一刀落在漏斗里：**c12 154.109 → 140.905 cm，其余逐位元不变**
+
+### ① 位置：**不是 `apply_body_shape`，是 `apply_body_shape_keys_masked`**
+
+**查了才知道协调者裁的②指的那个函式不是漏斗**：`apply_body_shape` 只有开卡与测试在呼叫
+（`extract.rs:261`、`tests.rs` 两处）；**而开卡与重套两条路真正的交会点是
+`shape::apply_body_shape_keys_masked`**（`shape.rs:1674`；`apply_body_shape` → `apply_body_shape_keys`
+→ 它，而 `session.rs:2400`／`:3122` 的重套直接呼叫它，`mmdd.rs` 两处也是）
+⇒ **所以「唯一漏斗」这件事自己也要查，不能照名字猜。**
+
+### ② 而 `ex_type` 在那一点拿不到，所以 0.6 是明写的选择（协调者②）
+
+**session 带 `sex`、不带 `ex_type`**（`session.rs:1549` 有 `pub sex: i32`，没有 `ex_type`）
+⇒ 穿进去要改七个呼叫点、跨三条线的碼。**而我们本来就完全不支援 `exType != 0`**
+（那种卡开卡时已经吃到 `unsupported_ex_type_warning`，点名 34 项没移植的东西）⇒ **1.0 那一支等於替一个
+我们组不出来的身体穿衣服** ⇒ **取 0.6，而且配一条 log 把「强制了什麼」与「卡上原本存什麼」一起印出来**：
+```
+ok-extract: kk-male-height forced shapeValueBody[0]=0.6 (card stored Some(1.1499999), exType not known here)
+```
+⇒ **所以哪一天 `exType != 0` 的卡真的要紧，log 会先反驳它，而不是默默画。**
+
+### ③ 而③（解析卡时就改写）**否掉，理由是资料损失**（协调者①，写进帐）
+
+**③最像原作（`Initialize:239` 连卡的资料本身都改写）** ⇒ **但原作改的是它自己记忆体里的那一份，
+而我们同一个位置改的会被烤进 OK 卡** ⇒ **AGENTS.md 对 OK 卡的要求是「捏人參數原樣保留」**
+⇒ **卡上原本的 1.1499999 会永久消失** ⇒ **一个不可逆的资料损失，换来省掉一个参数** ⇒ **否。**
+
+### ④ 验收五条，逐条的读数
+
+| 验收 | 读数 |
+|---|---|
+| c12 落到 140.9 那一带 | **154.109 → 140.905 cm** ✓ |
+| 其余卡一个位元都不变 | **c01／c08 的 `body.obj` md5 逐位元相同**（`02f72c38…`／`55d8a588…` 两次相同）✓ |
+| 动别的滑杆不跳回去 | **按构造**：改在重套也会走的那个漏斗里（`session.rs:2400`／`:3122`）⇒ **而这一条的画面验证要读卡器，没做** |
+| 那道门指名跑过 | `shape::kk_male_height_replaces_the_cards_value_for_a_male_body … ok`（**1 passed**，名字出现在结果里）✓ |
+| 反面臂 | 把 `if sex!=0 {return None;}` 翻成永不强制 ⇒ **FAILED**，`assertion left == right failed: a male body uses the original's height`（`shape.rs:2103`）⇒ 还原後 **ok**，而档案里 `NEGATIVE ARM` 剩 **0** 个 ✓ |
+
+（**那个反面臂的翻动窗口压在同一支脚本里**：翻、跑、还原在一次执行内完成，没有人为暂停，
+所以共用工作树里别人把这个档放进 `-o` 的窗口是秒级的 —— **而规矩仍然是「要宣告」，这一次用「让窗口不存在」代替。**）
+
