@@ -4303,3 +4303,41 @@ A 线独立编了十～十三，和我的十／十一／十二**三个号全撞*
 `ext` 还没有存在 session 上，`attachment_transform_chain` 还只认 body／head 两张表，
 开卡存卡也还没读写 `okAp` ⇒ **`okAp` 仍然没有生产者，画面上什么都不会变。**
 这一轮把**和并行冲突**这件量出来，并把分割的形状钉死（含守门与一个瞄对了的臂）。
+
+## §AG　每帧那一段接上了（而「没 `okAp` 的卡逐位元不变」是**由构造**保证的）
+
+### 落地
+
+| 哪里 | 做了什么 |
+|---|---|
+| `OkSession` | 多一格 `acc_parents: Vec<AccBoneParent>`（**今天永远是空的** —— 开卡还没读 `okAp`） |
+| `AccCache` | 多一格 `order: Option<(u64, Vec<usize>)>`，键是 `acc_fingerprint` |
+| `acc_fingerprint` | 多 hash 一个 `ext_fingerprint_rows(&self.acc_parents)`（新函数，含套号那一栏、排列无关） |
+| 每帧解算 | `acc_parents` 非空时取／算拓扑序 → `partition_for_solve` → **循序段先跑**；`update` 里 `if ext_order.contains(&index) {return;}` 免得再跑一次 |
+| `placement.rs` | 新入口 `accessory_attachment_chain`，**`attachment_transform_chain` 一个字都没动** |
+
+### 协调者点名那道门：**没有 `okAp` 的卡，输出逐位元不变**
+
+**这一条主要由构造保证，门钉的是那个构造**（四件）：
+
+1. `attachment_transform_chain` **零改动**（`git diff` 里只有新注解提到它的名字），
+   挂到饰品骨走**另一个入口** ⇒ 既有呼叫端同一份码、没有新分支；
+2. 循序前置段整个包在 `if !ext_order.is_empty()`，而 `ext_order` 在 `acc_parents`
+   为空时**根本不计算**（`is_empty()` 早退）；
+3. `update` 新增的那一行在 `ext_order` 空时**恒为 false**；
+4. `partition_for_solve(&[], indices)` 的并行段**逐位元**是传进来的顺序（已有门）。
+
+新门 `untouched_fast_path_tests` 钉 1 与 3 的**形状**，而且照「以原始码文字为量的门」
+那条的要求办：**带活性证明**（两个档的长度下限 ＋ 那两个名字一定在）、
+**把支援的写法写在门旁边**（`is_empty()` / `.len()==0` 两种；`update` 那一行只认一种写法）。
+
+**反面臂两个方向，都响**：
+- 拿掉 `acc_parents.is_empty()` 早退 ⇒ `` `acc_parents` 空时的早退不见了 —— 每张卡都会走进新路``；
+- 把新路的任何一块搬进既有那支 ⇒ `新路渗进既有那支了 —— 没有 okAp 的卡就不再是同一条路`。
+
+### 还没做
+
+**开卡还没读 `okAp`、存卡还没写 `okAp`** ⇒ `acc_parents` 永远是空的
+⇒ **`okAp` 仍然没有生产者，画面上什么都不会变。**
+下一刀是存卡那一侧（带协调者③那条门：**走一次真正的存卡路径**，
+断言写出去的 `parentKey` 在那 54 个 `a_n_*` 里）。

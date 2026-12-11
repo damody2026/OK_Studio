@@ -467,6 +467,34 @@ pub(crate) fn attachment_transform_chain(body:Option<&crate::pose::Skeleton>,hea
     Some(chain)
 }
 
+/// **挂到另一个饰品的骨上时的那条链** —— 刻意是**另一个入口**，
+/// `attachment_transform_chain` 一个字都没动。
+///
+/// 这样「没有 `okAp` 的卡，输出逐位元不变」就是**由构造保证的**：
+/// 既有的呼叫端全部还呼叫既有那支，而它的函式体没有新分支。
+/// （协调者点名的那道门：这一刀的风险不在新功能，在那 99% 不用这个功能的卡。）
+///
+/// `parent_world` 是挂点所属饰品自己挂的那根**身体骨**的世界变换 —— 由既有那条
+/// 已对齐原作的路算（`bone_world`／`attachment_transform_chain`），**这里不重算**。
+pub(crate) fn accessory_attachment_chain(
+    parent_world: &crate::pose::Mat4,
+    x_local: &crate::pose::Mat4,
+    rig: &crate::pose::Skeleton,
+    bone: &str,
+    local: &crate::pose::Mat4,
+) -> Option<Vec<crate::pose::Tf>> {
+    let world = crate::acc_parent_ext::attach_point_on_accessory(parent_world, x_local, rig, bone)?;
+    // 一段代表那个世界变换的链，加上这个饰品自己的本地摆放 —— 和既有那条链同一个形状
+    // （呼叫端拿到的是 `Vec<Tf>`，fold 起来等於 world * local）。
+    let mut at = crate::pose::Tf { name: "__ok_acc_attach".into(), parent: None, sibling_index: None,
+        pos: [0.; 3], rot: [0., 0., 0., 1.], scale: [1.; 3] };
+    crate::pose::replace_local_trs(&mut at, &world);
+    let mut extra = crate::pose::Tf { name: "__ok_attachment_local".into(), parent: None, sibling_index: None,
+        pos: [0.; 3], rot: [0., 0., 0., 1.], scale: [1.; 3] };
+    crate::pose::replace_local_trs(&mut extra, local);
+    Some(vec![at, extra])
+}
+
 pub(crate) fn accessory_slot_from_property(property: &str) -> Option<usize> {
     let p = property.to_ascii_lowercase();
     let i = p.find("accessory")?;

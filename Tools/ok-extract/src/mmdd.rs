@@ -5380,6 +5380,7 @@ mod tests {
         });
         let head_rest = tpl.head_rest.clone();
         let mut sess = crate::session::OkSession {
+            acc_parents: Vec::new(),
             pair_third: None,
             accessory_context: None,
             editor_pregnancy: Default::default(),

@@ -435,6 +435,20 @@ mod geometry_tests {
 ///
 /// **条目的先后顺序不算组态的一部分**：同样的集合换个排列，指纹一样
 /// （否则一次无关的重排就会白白让顺序失效，而 1 对 1 场景有 120 FPS 的目标）。
+/// 整组条目的指纹（**含套号那一栏**），给 session 的组态指纹用 ——
+/// session 不保存套号（它是 `open` 的参数），而它的 `acc_parents` 本来就只装自己那一套的。
+/// 和 `ext_fingerprint` 一样**排列无关**。
+pub fn ext_fingerprint_rows(ext: &[AccBoneParent]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut rows: Vec<(usize, usize, usize, &str)> = ext.iter()
+        .map(|e| (e.outfit, e.slot, e.target_slot, e.bone.as_str()))
+        .collect();
+    rows.sort_unstable();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    rows.hash(&mut h);
+    h.finish()
+}
+
 pub fn ext_fingerprint(outfit: usize, ext: &[AccBoneParent]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut rows: Vec<(usize, usize, &str)> = ext.iter()
@@ -554,5 +568,56 @@ mod partition_tests {
         let (seq2, par2) = partition_for_solve(&order, &[3, 0]);
         assert_eq!(seq2, vec![3], "循序段收了这一帧不解算的槽");
         assert_eq!(par2, vec![0]);
+    }
+}
+
+#[cfg(test)]
+mod untouched_fast_path_tests {
+    /// **没有 `okAp` 的卡，输出逐位元不变 —— 而这一条主要是由构造保证的，门只钉那个构造。**
+    ///
+    /// 协调者点名的那道门：这一刀动的是**每张卡都走**的每帧解算，
+    /// **风险不在新功能，在那 99% 不用这个功能的卡**。所以这一刀是这样切的：
+    ///
+    /// 1. `placement::attachment_transform_chain` **一个字都没动**，
+    ///    挂到饰品骨走的是**另一个入口** `accessory_attachment_chain`
+    ///    ⇒ 既有呼叫端的输出不可能变（同一份码、没有新分支）；
+    /// 2. 每帧那一段的循序前置段整个包在 `if !ext_order.is_empty()` 里，
+    ///    而 `ext_order` 在 `acc_parents` 为空时**根本不计算**（`is_empty()` 早退）；
+    /// 3. `update` 里新增的那一行是 `if ext_order.contains(&index) {return;}`，
+    ///    `ext_order` 空时**恒为 false**；
+    /// 4. `partition_for_solve(&[], indices)` 回的并行段**逐位元**是传进来的顺序
+    ///    （`partition_tests` 那条门）。
+    ///
+    /// 这里钉 1 与 3 的**形状**（源码层，照「以原始码文字为量的门」那一条的要求：
+    /// 带活性证明、把支援的写法写在门旁边）。反面臂：拿掉那个 `is_empty()` 早退、
+    /// 或把 `accessory_attachment_chain` 的内容搬进 `attachment_transform_chain` ⇒ 这条要红。
+    #[test]
+    fn the_cards_without_an_okap_section_go_down_the_very_same_path() {
+        let placement = include_str!("placement.rs");
+        let session = include_str!("session.rs");
+        // 活性证明：两个档都读进来了，而且里面真的有那两个名字。
+        assert!(placement.len() > 20_000, "placement.rs 只有 {} 字元", placement.len());
+        assert!(session.len() > 100_000, "session.rs 只有 {} 字元", session.len());
+
+        // ① 挂到饰品骨是另一个入口，而既有那支仍然只有一个定义。
+        assert_eq!(placement.matches("pub(crate) fn attachment_transform_chain(").count(), 1);
+        assert_eq!(placement.matches("pub(crate) fn accessory_attachment_chain(").count(), 1);
+        // 既有那支的函式体里不许出现新路的任何一块（`attach_point_on_accessory` 只在新入口用）。
+        let old_start = placement.find("pub(crate) fn attachment_transform_chain(").unwrap();
+        let old_end = placement[old_start..].find("\npub(crate) fn ").unwrap() + old_start;
+        let old_body = &placement[old_start..old_end];
+        assert!(!old_body.contains("attach_point_on_accessory"),
+            "新路渗进既有那支了 —— 没有 okAp 的卡就不再是同一条路");
+        assert!(!old_body.contains("acc_parent_ext"),
+            "既有那支开始认识扩展挂点了 —— 那就不是「一个字都没动」");
+
+        // ② 每帧那一段：空集合早退 ＋ update 的那一行。两种写法都量
+        //    （`is_empty()` 与 `.len()==0`；这道门只支援这两种，写在这里）。
+        let empty_guards = session.matches("self.acc_parents.is_empty()").count()
+            + session.matches("self.acc_parents.len() == 0").count()
+            + session.matches("self.acc_parents.len()==0").count();
+        assert!(empty_guards >= 1, "`acc_parents` 空时的早退不见了 —— 每张卡都会走进新路");
+        assert_eq!(session.matches("if ext_order.contains(&index) {return;}").count(), 1,
+            "update 里那个跳过循序段的判断不见了，或写法变了（这道门只认这一种写法）");
     }
 }
