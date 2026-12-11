@@ -2565,6 +2565,50 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-12（一百三十八）脸那一支在 albedo 之後乘的东西：**26 张贴图的穷举**，而嫌疑落在 `_overtex`
+
+### 一、我们那支 KKUTS 脸程式实际取样的全部贴图（寄存器 ＝ `GKKUTSTextures` 的第一栏）
+
+| reg | 槽名 | 来源 | 取样次数 |
+|---:|---|---|---:|
+| 0／2 | `_1st_ShadeMap`／`_2nd_ShadeMap` | 原作材质（宣告 white） | 1／1 |
+| 1 | `_ShadingGradeMap` | 原作材质 | 1 |
+| 3／4 | `_Set_HighColorMask`／`_HighColor_Tex` | 原作材质 | 1／1 |
+| 5 | `_Set_RimLightMask` | 原作材质 | 1 |
+| 6／7／8 | `_NormalMapForMatCap`／`_MatCap_Sampler`／`_Set_MatcapMask` | 原作材质 | 1 each |
+| 9 | `_Emissive_Tex` | 原作材质 | 1 |
+| 10 | `unity_ProbeVolumeSH` | 引擎 | 1 |
+| **11／12／13** | **`_overtex1`／`_overtex2`／`_overtex3`** | **卡的 ME（`property=overtex1..3`）** | 1 each |
+| 14／15 | `_Texture2`／`_Texture3` | 原作材质（液体） | 1／1 |
+| **16** | **`_MainTex`** | 我们合成的脸贴图 | 1 |
+| 17 | `_NormalMap` | 原作材质／ME | 1 |
+| 18 | `_AlphaMask` | 原作材质 | 1 |
+| **19** | **`_DetailMask`** | 原作材质／**ME（`property=detailmask`）** | **3（唯一多於一次的）** |
+| 20 | `_NormalMapDetail` | 原作材质／ME | 1 |
+| 21 | `_ColorMask` | 原作材质／**ME（`property=colormask`）** | 1 |
+| 22／23 | `_liquidmask`／`_LineMask` | 原作材质 | 1／1 |
+| 24 | `_RampGx` | **宣告 white、两侧都不绑** | 1 |
+| 25 | `_NormalMask` | 原作材质 | 1 |
+
+⇒ **「albedo 之後乘上去的东西」是这张表减掉 `_MainTex`** ⇒ **而其中卡能改的只有四族**：
+**`_overtex1/2/3`、`_DetailMask`、`_ColorMask`、`_NormalMap(Detail)`**（其余跟着原作材质走，两侧同一个 bundle）。
+
+### 二、而嫌疑落在 `_overtex`，理由有三
+
+**①它是卡绑的**：本机 8 张里 **klara／lan／luo_tianyi_sg 都在脸材质上绑了 `overtex2`（`cf_m_face_脸`，1024²）与 `overtex3`
+（`cf_m_face_00_lian`，1024²）**，而 **luo_tianyi_2024／ai／mz／qiu_wuji 一张都没有** ⇒ **「只有某些卡有」这个性质天然成立。**
+**②它不在 `_MainTex` 里** ⇒ **正好解释 B 线那个矛盾**（两侧合成 albedo 只差 ±2，而画面差 24 阶）。
+**③一张手绘的 overlay 正是「跟着发际线、下缘一条硬线」的形状** —— 那是人画的边界，不是光照算出来的。
+
+### 三、给 B 线的清单（照协调者的判读②）
+
+**在原作侧量这四族在额头区域的值，并与我们的并排**：
+**`_overtex1`／`_overtex2`／`_overtex3`（先量这三个）、`_DetailMask`（它被取样三次）、`_ColorMask`、`_NormalMapDetail`**。
+**而我们这一侧的读数已经可以直接拿**：`OK_CARD_TEX_SIZES=1` 的 `CARDTEX me_tex ot=4 material=cf_m_face_* property=…`
+⇒ **c12 绑了哪几个、多大，一行就有**；**而 c03（没有洞的那张）同样跑一次，差集就是嫌疑。**
+**判读**：**c12 有而 c03 没有的那一项 ⇒ 成因**；**两张都有而内容不同 ⇒ 比那张图的额头区域**；
+**两张都没有 ⇒ 这四族清空，回到原作材质那一侧（那时两侧是同一个 bundle，差别只能在我们读错槽或读错方向）。**
+
 ## 2026-12-12（一百三十七）我那道门也是「断言了上游那张已经对的表」—— 而现在补上了钉呼叫点的那一道
 
 ### 一、自核的结论：是，那个形状在我这里也成立
@@ -2627,6 +2671,9 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 ## 2026-12-12（一百三十五）那块不透明矩形**不在**我们合成完的脸上，而那个 UV 矩形确实落在额头那一带
 
 ### 一、三栏尺寸表（那个产品决定要看的东西）
+**（2026-12-12 补，B 线的分布）**：**12 张里 8 张带脸 overlay，而我们把它们全部缩到 1024**
+⇒ **这一格不是「一张卡的现象」，是八张卡都中** ⇒ 而那把它从「值得记」推到「值得排进产品决定」。
+
 
 | 部位 | 原版（游戏常数） | 那台参考机器（常数 × KSOX `OriginalX2`） | overlay 原生 | 我们现在 |
 |---|---|---|---|---|
