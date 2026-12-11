@@ -343,7 +343,21 @@ public sealed class KKCardShot : BaseUnityPlugin {
                     for (var ty = comp.GetType(); ty != null && ty != typeof(MonoBehaviour); ty = ty.BaseType)
                         foreach (var f in ty.GetFields(flags | System.Reflection.BindingFlags.DeclaredOnly)) {
                             var ft = f.FieldType;
-                            if (!(ft.IsPrimitive || ft.IsEnum || ft == typeof(string) || ft == typeof(Vector2) || ft == typeof(Vector3) || ft == typeof(Vector4))) continue;
+                            Func<Type, bool> simple = t => t.IsPrimitive || t.IsEnum || t == typeof(string) || t == typeof(Vector2) || t == typeof(Vector3) || t == typeof(Vector4);
+                            if (!simple(ft)) {
+                                // One level into a plain game-class field (e.g. FaceBlendShape.EyesCtrl, an FBSCtrlEyes):
+                                // its simple fields as <field>.<sub> (264-239: FixedRate lives there).
+                                if (!ft.IsClass || typeof(UnityEngine.Object).IsAssignableFrom(ft) || ft.Assembly != comp.GetType().Assembly) continue;
+                                object sub; try { sub = f.GetValue(comp); } catch (Exception) { sub = null; }
+                                if (sub == null) { cl.Add("field\t" + ty.Name + "." + f.Name + "\tnull"); continue; }
+                                for (var st = sub.GetType(); st != null && st != typeof(object); st = st.BaseType)
+                                    foreach (var sf in st.GetFields(flags | System.Reflection.BindingFlags.DeclaredOnly)) {
+                                        if (!simple(sf.FieldType)) continue;
+                                        object sv; try { sv = sf.GetValue(sub); } catch (Exception) { sv = "?"; }
+                                        cl.Add("field\t" + ty.Name + "." + f.Name + "." + sf.Name + "\t" + (sv is float ? R((float)sv) : Convert.ToString(sv, System.Globalization.CultureInfo.InvariantCulture)));
+                                    }
+                                continue;
+                            }
                             object val; try { val = f.GetValue(comp); } catch (Exception) { val = "?"; }
                             cl.Add("field\t" + ty.Name + "." + f.Name + "\t" + (val is float ? R((float)val) : Convert.ToString(val, System.Globalization.CultureInfo.InvariantCulture)));
                         }
