@@ -489,3 +489,70 @@ mod order_cache_tests {
             "第 0 套都是空的，指纹该一样");
     }
 }
+
+/// **解算要分成两段，因为既有的饰品解算是并行的。**
+///
+/// `session.rs` 的那一段（`:2800` 一带）把饰品**并行**解算
+/// （`rayon::scope_fifo`，而且按上一帧的耗时排序抢吞吐 —— 那是为了 120 FPS 的那个目标）。
+/// 而「父饰品先算完」是**循序依赖** ⇒ **两者冲突**：把一个 FIFO 并行 spawn 重排，
+/// 并不会得到依赖保证。
+///
+/// 所以分成两段：**参与扩展挂点的那几个槽拿出来按拓扑序循序解算，其余照旧并行**。
+/// 扩展挂点在今天的卡上是 **0 笔**（259 张卡量过）⇒ **快路径一动都不动**。
+///
+/// 回传 `(循序, 并行)`。`order` 是 `solve_order` 给的拓扑序（父在前）；
+/// `indices` 是这一帧要解算的槽，**原本的顺序要保住**（那个顺序是耗时排序的结果）。
+pub fn partition_for_solve(order: &[usize], indices: &[usize]) -> (Vec<usize>, Vec<usize>) {
+    if order.is_empty() { return (Vec::new(), indices.to_vec()) }   // 今天的常态：原样照旧
+    let involved: std::collections::HashSet<usize> = order.iter().copied().collect();
+    // 循序那一段照拓扑序，而且只收这一帧真的要解算的。
+    let here: std::collections::HashSet<usize> = indices.iter().copied().collect();
+    let sequential: Vec<usize> = order.iter().copied().filter(|i| here.contains(i)).collect();
+    // 其余照原本的顺序（耗时排序）并行。
+    let parallel: Vec<usize> = indices.iter().copied().filter(|i| !involved.contains(i)).collect();
+    (sequential, parallel)
+}
+
+#[cfg(test)]
+mod partition_tests {
+    use super::*;
+
+    /// **没有扩展挂点时，这一帧的解算和今天逐位元相同** —— 那是这一刀的安全条件：
+    /// 扩展挂点在今天的卡上是 0 笔（259 张量过），所以快路径必须一动都不动。
+    #[test]
+    fn with_no_extension_the_solve_is_exactly_what_it_is_today() {
+        let indices = vec![35, 2, 7, 0];          // 耗时排序的结果，顺序有意义
+        let (seq, par) = partition_for_solve(&[], &indices);
+        assert!(seq.is_empty(), "没有扩展挂点却排了循序的一段：{seq:?}");
+        assert_eq!(par, indices, "并行那一段的顺序被动过了 —— 那个顺序是耗时排序的结果");
+    }
+
+    /// 有扩展挂点时：**参与的照拓扑序循序**，**其余照原顺序并行**，而且两段**不重叠、不漏**。
+    #[test]
+    fn the_involved_slots_go_sequential_in_order_and_the_rest_stay_parallel() {
+        // 3 挂 2、2 挂 1 ⇒ 拓扑序 1,2,3。
+        let ext = vec![
+            AccBoneParent { outfit: 0, slot: 3, target_slot: 2, bone: "b".into() },
+            AccBoneParent { outfit: 0, slot: 2, target_slot: 1, bone: "b".into() },
+        ];
+        let order = solve_order(0, &ext).unwrap();
+        let indices = vec![35, 3, 2, 7, 1, 0];
+        let (seq, par) = partition_for_solve(&order, &indices);
+
+        // 循序那一段是拓扑序（父在前），不是 indices 的顺序。
+        let at = |s: usize| seq.iter().position(|x| *x == s).expect("不在循序段里");
+        assert!(at(1) < at(2) && at(2) < at(3), "循序段不是父先算：{seq:?}");
+        // 并行那一段保住原顺序。
+        assert_eq!(par, vec![35, 7, 0], "并行段被动了顺序或收了参与的槽");
+        // 不重叠、不漏：两段合起来正好是这一帧要解算的那些。
+        let mut all = seq.clone(); all.extend(par.iter().copied());
+        all.sort_unstable();
+        let mut want = indices.clone(); want.sort_unstable();
+        assert_eq!(all, want, "两段合起来不等於这一帧要解算的集合");
+
+        // 拓扑序里有、这一帧没有要解算的（被藏起来、或 leader 带走了）⇒ 循序段不收它。
+        let (seq2, par2) = partition_for_solve(&order, &[3, 0]);
+        assert_eq!(seq2, vec![3], "循序段收了这一帧不解算的槽");
+        assert_eq!(par2, vec![0]);
+    }
+}
