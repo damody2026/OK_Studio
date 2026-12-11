@@ -2565,6 +2565,46 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（八十七）**那条 alpha 在 KKUTS 里只做 clip** ⇒ 它不是线条的来源
+
+### 一、逐行（`KKUTSProgram.inl`，而 `_MainTex` 是 **Texture16**，不是 Texture13）
+
+**先更正一个我自己差点踩的陷阱**：那三个栏位是 **`{Name, Index, Sampler, Dim}`**
+（`KKRuntimeSharedMaterial.cpp:25`）⇒ `{_MainTex, **16**, 13, 2}` 是 **Texture16／Sampler13**；
+**照「第二个数字是槽」去追会追到 `_overtex3`**（`{_overtex3, 13, 12, 2}`）。
+
+```
+:19  r0.xyzw = Texture16.Sample(...)            // _MainTex：rgb 是底色，w 是那条 alpha
+:21  r1.xyzw = Texture18.Sample(...)            // _AlphaMask
+:25  r0.w = min(r0.w, r1.x)                     // alpha 与 _AlphaMask 取小
+:26  r0.w = r0.w - cb0[53].x                    // cb0[53] = _Cutoff（offset 848 = 53*16）
+:27-28  if (r0.w < 0) clip(-1.0);               // 丢掉这个 pixel
+:30  r0.w = dot(r1.xy, r1.xy)                   // **立刻被覆写**
+```
+⇒ **`_MainTex` 的 alpha 在 KKUTS 下只是 alpha-test 的输入，不进任何着色项**
+⇒ **协调者那一问的答案是：它不被用。**
+⇒ **而推论是**：`cf_body_00_t`（RGB 纯白、笔画全在 alpha）**在 KKUTS 下不可能画出那些线**
+⇒ **原作的身体 `_MainTex` 不是那张来源贴图，而是执行期合成出来的那张**
+（KK 的 `CustomTextureControl` 把各层烘进一张 render texture）
+⇒ **所以「我们合成一张 body.png」这件事本身是对的方向，而两侧要比的是合成**後**的 RGB。**
+
+### 二、而「我们的 RGB −7.7 → 画面 −1.6」仍然是我们这一侧的事实，嫌疑换成那两层 overlay
+
+底色之後，程式把两层叠上去，**而两层都是「往一个颜色拉」的 lerp**：
+```
+:52-55  r2 = Texture12.Sample(...)              // _overtex2，cb0[69] = _overcolor2（offset 1104）
+        r0.w = r2.w * _overcolor2.w             // 权重 = 那层的 alpha × 颜色的 a
+        r0.xyz = lerp(r0.xyz, r2.xyz*_overcolor2.xyz, r0.w)
+:57-60  同样一段，Texture13 = _overtex3，cb0[70] = _overcolor3（offset 1120）
+```
+⇒ **若这两层在我们这一侧是「满版、几乎不透明」的，它们会把底色的线直接盖平**
+⇒ **这正好能产生「贴图里有 −7.7、画面只剩 −1.6」的形状**，而它**只用我们自己这一侧的东西就能查**。
+⇒ **下一步（我这侧可做）**：量我们交给 body 的 `_overtex2/_overtex3` 与 `_overcolor2/3`
+（**存不存在、alpha 的分布、颜色的 a**）—— **而三支先写死**：
+**两层都不存在或 a=0** ⇒ 不是它们，嫌疑回到底色合成的强度；
+**存在而 a 很大** ⇒ **一笔有来源的缺陷**（我们多叠了原作没有的层，或叠错了值）；
+**存在而 a 小** ⇒ 盖不平那么多 ⇒ 嫌疑回到合成。
+
 ## 2026-12-11（八十六）**`_ShadowColor` 那一支要更正**，而 `cm_m_body` 只有一个判断点
 
 ### 一、更正：**KKUTS 根本没有宣告 `_ShadowColor`**
