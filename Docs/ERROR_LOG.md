@@ -27019,3 +27019,18 @@ release → released 0 slot(s)                          ← 因为我本来就�
 | | A | 0 | 0 | 全 255 |
 | `_NormalMapDetail` 1024 | A | −4.2／+4.0 | 0 | 平铺细纹 |
 ⇒ 画面上原作中线 −29（264-197，含投影与否都一样 264-200），而 `_MainTex`（264-203）、`_NormalMap`、`_DetailMask`、`_NormalMapDetail` 在那一带都没有对应的结构 ⇒ **那一笔不在贴图里** ⇒ 是着色时算出来的。候选（没量）：几何边缘那一类——原作 KKUTS 有 `OUTLINE` pass（264-176 tsv `passes … names=OUTLINE FORWARD FORWARD_DELTA SHADOWCASTER`），乳沟中线是几何折起来的地方；我们这一侧 264-173 量过中线不随 `_linewidthG` 变。原作那一侧的中线随不随 `_linewidthG`／关 OUTLINE pass 变，没量——这是下一刀的判别（`--global-ab` 已能设 `_linewidthG`、`--hide-ab` 的 arm 能关 pass）。
+## 264-205（2026-12-11，F 树，f-yvonne）：**原作的胸口中线是描边 pass 画的**——原作把身体的描边宽度设 0（全域 `_linewidthG` 0，或只对 `o_body_a` 的 MPB 设 0，或 `_OutlineAdjust` 0）⇒ 中线从 −235.8 掉到 **−2.3**、乳下缘从 −210／−209 掉到 **−34／−36**，而身体剪影外缘（控制组）从 −154 掉到 −30 ⇒ 开关生效；**锁骨内侧（−10.6）、肋弧残量（−11.6）、肚脐（−14.4）不动** ⇒ (丙)7 里**中线与乳下缘细边是同一个成因（描边），锁骨那一笔不是**
+
+**拍**：`run_kk_card_shot.lua --tag StudioOutline1211 --cards c01.png --hide-ab o_body_a`（BepInEx 0 差）。`hide-ab` 那一组臂（全部是**无投影**的 `ns.` 图、只拍 torso）：`base`、`lw0`（全域 `_linewidthG` 0）、`nool`（`o_body_a` 的 MPB `_linewidthG` 0，`nool_mpb … during=0 after=empty`）、`oa0`（MPB `_OutlineAdjust` 0）、`lineoff`（MPB `_linetexon` 0）、`cut0`、`hide`；拍完 `_linewidthG` 还原成 0.3025641（log `linewidth_restored`）。`renderer_pass o_body_a KKUTS passCount=4 outline_enabled=True keywords=… _OUTLINE_ON`。
+**控制组**（对 `ns.base`，`[int]`）：lw0 12,036 通道（max 255）、nool 7,830、oa0 7,830、**lineoff 0** ⇒ 前三个生效、`_linetexon` 在这里没作用。
+**ridge**（264-202 的尺；原作座标的窗）：
+| 窗 | base | lw0 | nool | oa0 | lineoff |
+|---|---|---|---|---|---|
+| 胸口中线 | **−235.8** | **−2.3** | −2.3 | −2.3 | −235.8 |
+| 乳下缘 左／右 | **−210.9／−209.5** | **−33.7／−35.5** | 同 lw0 | 同 lw0 | 同 base |
+| 身体剪影左缘（控制，x640–700 y420–520） | −154.2 | −30.4 | 同 | 同 | 同 base |
+| 锁骨内侧 | −10.6 | −10.6 | 同 | 同 | 同 |
+| 肋弧（无投影後的残量） | −11.6 | −11.6 | 同 | 同 | 同 |
+| 肚脐 | −14.4 | −14.4 | 同 | 同 | 同 |
+⇒ 协调者第一支：**中线是原作 outline pass 画的**；乳下缘那道细边也是（描边关掉後 −34／−36，跟我们①的 −34／−37 一致，264-197）。**锁骨、肋弧残量、肚脐都不是描边** ⇒ (丙)7 拆成：**中线＋乳下缘细边**（原作描边在身体内部折处画线，我们的不画——我们这一侧中线不随 `_linewidthG` 动，264-173）与**锁骨那一笔**（另一个成因）。下一问（交 A 线）：我们的描边实作在什么条件下画线、侦不侦测内部折。
+**边界（没解开）**：`ns.base` 跟 264-200 的无投影原拍（同一种「关投影」，不同的拍法）差 28,590 通道（max 255），中线在 `ns.base` 是 −235.8（近黑一整个像素）、在一般拍法是 −29 ⇒ 这组臂的截图跟一般截图的画线方式不同（像是一般截图把一像素宽的黑线平均掉了，可能是反锯齿或缩放差异，没查）。**臂与臂之间的比较是同一种拍法、自洽**；但这一组的绝对数（−235.8）不能拿去跟 −29 或我们的数比。
