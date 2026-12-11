@@ -12261,3 +12261,305 @@ vertex 与 pixel 的子程式**交错在同一张扁平表里**（所以既有�
 - **第三方 mod 加的头发（`*_mesh`／`*_kami*`）没有 UV2** ⇒ **两侧都拿预设** ⇒ **不是缺口**，
   **那一类若也有亮度差，成因另找。**
 
+## §AR188　**`KKRuntimeSharedMaterial.cpp` 的两层**：烘的与执行时的 —— 而「翻 v」被碼读掉了
+
+### ① 两栏表（协调者要的，预防性）
+
+| **烘焙期决定（改了要重烘资产）** | **执行时决定（改了重建就生效）** |
+|---|---|
+| `OKRuntimeSharedMaterialVaryings`（**今晚那支髮族的臂在这一栏**） | `OKRuntimeSharedMaterialRecipe`（哪个部件走哪支 recipe；杆子 `OK_FORGE_ALPHA_MASKED`） |
+| `...Program`、`...Layout`、`OKRuntimeOutline{Program,Layout,VertexProgram,VertexLayout}` | `OKRuntimeFlatFaceParent`（挑哪个资产当 parent；杆子 `OK_NO_FLAT_FACE_PARENT` —— **我们量到过画面**） |
+| `...ParentName`（资产叫什麼）、`...BlendMode`、`...Translucent`、`...TwoSided`、`...UsesVertexAmbient` | `OKPrepareRuntimeSharedMaterialBinding`（推进 MID 的参数值；杆子 `OK_SHARED_DBG`、`OK_MATERIAL_BINDING_AUDIT`、`OK_MATERIAL_KEY_FOLD`、`OK_ARM_AMBSHADOW`） |
+| 呼叫者：`Tools/GpuPoseAudit/.../PrepareRuntimeSharedMaterial.cpp` | MID 建立与 `SetScalar/Vector/TextureParameterValue`（`:530`）、`ok.Mat` 全部的动作 |
+
+**⇒ 而最容易咬人的一点**：**同一支函式可以同时在两栏** —— `...Layout`／`...Program`／`...Varyings`
+**对读卡器的部件是烘的**，**而对 `KKNativeSkin.cpp`（皮肤阴影材质）与 `OKCrowdRuntimeGpuProbe` 是执行时的**
+⇒ **所以「我改了这支函式，建了两个目标，画面没变」在读卡器上是预期，在人群探针上是缺陷。**
+
+### ② 而那根「现成的杆子」有，但只接在一个 recipe 上
+
+**`OKKKUTSDebugParent`（`:611`，`OK_KKUTS_DEBUG`，`#if WITH_EDITOR`）**：把烘好的 parent
+`DuplicateObject` 成一份**暂存**材质，往它的 Custom program 插一条叙述（磁碟上的资产不动）
+⇒ **正是协调者要的那个形状。**
+**但 `:694` 只对 `Try==KKUTS && !Outline` 套用** ⇒ **髮族拿不到。**
+**而还有第二个限制**：它把叙述插在 `return o0;` **之前**（程式尾），**而 varyings 在同一串字串的开头**
+⇒ **要用它试髮族那支臂，得多一个「插在程式之前」的模式。**
+⇒ **成本**：`:694` 的闸门加髮族 ＋ 一个 prepend 模式，**约 5–10 行＋一次建置**；**要不要加由协调者裁。**
+
+### ③ 而「翻 v」不必画面、也不必比 raw UV2 —— 同一串字串里就写着
+
+**`KKNativeSkin.cpp:52`（与 Prepare 用的是同一串）**：
+```
+const float UVFlip=1;  float4 v1=float4(UV.x, 1-UV.y, 0,0);  …  Code += Varyings;
+```
+**而取样一律是 `lerp(y, 1.0-y, UVFlip)`，UVFlip 是编译期常数 1** ⇒ **取样那一刻一定翻回去。**
+⇒ **所以这串程式里的 `v1` 是「Unity 空间的 UV」**：`v1.xy` 就是 `1-UV.y` 建出来的
+⇒ **`v1.zw` 写 `1-SecondaryUV.y` 与同一行上方的 `v1.xy` 完全一致** ⇒ **我们那支臂的形状是对的**
+⇒ **而协调者提的 `=2`（直拷）模式会与同一串里的 `v1.xy` 自相矛盾，不要做。**
+**⇒ 而这答掉了那支臂最後一个未验项，没有开过一次游戏。**
+
+### ④ 而 `v1.zw` 实际喂什麼（`cb0[13]` 不是它）
+
+- **`cb0[13]` 在 `:84` 是 `mad(v1.xy, cb0[13].xy, cb0[13].zw)`** ⇒ **那是 UV0 的 `_ST`，与 `v1.zw` 无关**；
+- **`v1.z`／`v1.w` 只出现在 `:96`／`:100`**：`r2.x=mad(NdotL, 0.005, v1.z)`、`r2.z=mad(cb0[10].y-1, r1.w, v1.w)`
+  ⇒ 再经 `cb0[18]` 的 `_ST` ⇒ **`Texture4` 取样两次（`r2.xy` 与 `r2.zw`）** ⇒ **两者相减 ×0.5 进遮色**。
+⇒ **所以 `v1.zw` 是一张贴图的基底座标，而 NdotL 只是一个 0.005 的微偏移**
+⇒ **「暗落在髮根还是髮梢」这个判准成立**（翻错 V 会把那张图上下颠倒）**，而它量的是 `Texture4` 而不是 AO 概念**。
+
+### ⑤ 而 `xukmi/MainAlphaPlus` 的像素程式（c07 等的那三问）
+
+**前向那一支是 `--index 6`（sha `9770f471…`）**，13 张贴图、6 个 constant buffer。**收尾三行是答案**：
+```
+mad r1.xy, v1.xyxx, cb0[45].xyxx, cb0[45].zwzz   ← UV0 的 _ST
+sample r1.xyzw, r1.xyxx, t12.xyzw, s12           ← 第 13 张贴图
+mul  r2.xyz, cb0[46].xyzx, cb0[47].xxxx          ← 一个颜色常数 × 一个纯量增益
+mad  r1.w,  -r1.w, cb0[46].w, l(1.000000)        ← 1 - 遮罩×强度
+mad  o0.xyz, r0.xyzx, r1.wwww, r1.xyzx           ← o0 = 著色结果×(1-a) + 染色贴图×a
+```
+1. **有一张在最後盖上去的贴图（t12）**，而**没有看到 ramp 式的「标量查成 RGB」**（13 张都是 texture2d，
+   而这一支的收尾是覆盖不是查表）；
+2. **有加法，也有增益**：**`cb0[47].x` 是一个纯量乘在颜色常数上，没有被 saturate** ⇒ **它可以 >1**
+   ⇒ **「R 比贴图的 238 还亮」在这里有入口**；
+3. **`cb0[46]` 是那个颜色常数（`.w` 当强度）** ⇒ **若它是暖色，R>G>B 就是它。**
+
+**⇒ 而明写一个没做到的**：**那些 `cb0[n]` 的*名字*我拿不到** —— 要把扁平表的索引与 parsed form 的
+`m_ConstantBuffers` 对起来（那是第三套编号，`m_BlobIndex` 与扫描序、扁平表索引都不同）
+⇒ **所以我只能说「`cb0[46]` 是一个颜色常数」，不能说它叫 `_EmissionColor`。** **要不要我补这个 join，请裁。**
+
+## §AR189　**UV2 那一问不必比资料：四个通道都翻 V，而髮族的 `SecondaryUV` 就是 Unity 的 UV2**
+
+### ① 协调者③那个前置，碼里就答了（而它比资料比对强，因为它连「为什麼」都给）
+
+**`KKSkeletalBuilder.cpp:898-927`，四个 UE UV 通道全部写 `1.0f - v`**：
+```
+:905  SetVertexUV(v,0, (U[0], 1.0f-U[1]))                     ← UV0
+:913  SetVertexUV(v,1, (U4[0], 1.0f-U4[1]))                   ← SecondaryUV
+:922  SetVertexUV(v,2, (U2[0], 1.0f-U2[1]))                   ← ThirdUV
+:926  SetVertexUV(v,3, (U3[0], 1.f -U3[1]))                   ← FourthUV
+```
+⇒ **翻转是全通道一致的** ⇒ **`v1.xy=(UV.x,1-UV.y)` 的先例原样转到 `v1.zw`**
+⇒ **`1-SecondaryUV.y` 第二次被确认是对的**（第一次是 `UVFlip=1` 那一条）。
+
+### ② 而顺手挖到一个真的会咬人的东西：**通道映射不是恒等**
+
+**`:909`**：UE 通道 1（`SecondaryUV`）← `View.uv2` **只在** overlay 或 **`bHairGloss`** 时；否则 ← `View.uv4`。
+**而 `:806` `bHairGloss = shader_kind==1 || shader_kind==10`（就是髮族）**
+⇒ **髮族的 `SecondaryUV` 确实是 Unity 的第二套 UV** ⇒ **那支臂指对了通道。**
+⇒ **但别的 recipe 不见得**：**一个「照 `ForgeSkin` 抄一行」的 varying，在通道映射不同的 recipe 上会取到别的东西。**
+
+### ③ 而那条 fallback 有量过的来历，正好补上「没有 UV2 的头发」那一半
+
+**`:910` `if(!Source && bHairGloss) Source = View.uvs;`**，注解：
+> `Match Unity's missing hair UV1 vertex binding (native A/B oracle).`
+
+⇒ **原作在第二套 UV 缺席时绑的是 UV0，而那是量过的（native A/B）**
+⇒ **所以 mod 头发（没有 UV2）上那支臂喂进去的 UV0 也与原作一致** ⇒ **那支臂在两类头发上都站得住。**
+
+### ④ 这一格现在的状态（协调者要的一行）
+
+> **成因与修法位置都定案，而画面确认挡在一个产品层的重烘上，而那个重烘等两个读数
+> （原作侧的归因、UV2 的翻转）齐备才排。**
+
+**⇒ 而「UV2 的翻转」这一个今晚答掉了（本条 ①②③）** ⇒ **剩下 B 线原作侧那一趟。**
+**⇒ 而那一行 engage log 是**具名未验**：它第一次响要在将来重烘那一趟一起确认。**
+**⇒ 而 `ForgeHairFront` 是「有读数支持」而不是未覆盖项**（两支 shader 的 vertex DXBC **sha256 完全相同**：
+`4a3340535decda419d158fc569e258b42f6b79be7b4b95bfb37c6cdf79e624ef`）。
+
+## §AR190　**那张两栏表搬进档案开头** —— 而会碰它的人是打开那个档案的人
+
+**协调者裁：那张表不要只放帐上，放进 `KKRuntimeSharedMaterial.cpp` 的开头注解。** 已搬，并保留三件：
+**①两栏各自列了哪些函式 ②执行时那一栏各自的杆子名字 ③那个陷阱**（**同一支函式可以同时在两栏，看谁呼叫**）
+与它的代价（**B 线 2026-12-12 的那一对读数**）。
+
+**⇒ 而这一条本身是一个形状**：**一个「下一个人会踩」的知识，要放在他会打开的那个档案里，
+而不是放在一份他不知道存在的帐上。** 帐是给追溯用的，注解是给当场用的。
+
+## §AR191　**髮族那一格被降级**（协调者转述 B 线 `5cbfb7fb6`，c12，n=55,306）
+
+**读数**：**原作 hair `_Color` ＝ (0,0,0,1) 纯黑** ⇒ 贴图 × 黑 ＝ 黑；**我们的 `_Color` ≈ 0.0196（也是黑）
+而画出 57.2**。而 `ForgeHairProgram.inl:123` 那条链算出来的是一个**乘数**，乘数後面还要乘 `_Color`＝0
+⇒ **仍然是 0** ⇒ **`v1.z`／UV2 解释不了那个 57。**
+
+**⇒ 所以那支臂现在要答的是一个**缺口**（「我们丢掉了一个原作在用的逐顶点输入」——读碼＋两侧 DXBC 都证实），
+而**不是**那个亮 9 倍的症状** ⇒ **而缺口已被读数证实，不需要画面来确认它存在。**
+**⇒ 协调者据此裁：那根 debug 杆子先不加**（**多一条没有消费者的路**）⇒ **等 B 线那支定位臂（我们的 `_Color`
+两端）回来**；**而 `cb0[n]` 的 join 也不做**，改由 B 线把那个材质的**全部**属性倒出来找 `cb0[46]` 的名字。
+
+**⇒ 而这一格的状态改写成**：
+> **缺口成立（原作写 UV2、我们写 0），修法位置在烘焙输入；而它不是深髮区亮 9 倍的成因 ——
+> 那个成因另找，而线索是「一个没有被乘到 `_Color` 的项」。**
+
+## §AR192　**`_Color` 不是整支程式的乘数** —— 那个「贴图 × 黑 ＝ 黑」的前提不成立
+
+### ① 事实（`ForgeHairProgram.inl`，151 行，整支只出现一次 `cb0[12]`）
+
+**`cb0[12]` ＝ `_Color`**（`ForgeHairBindings.inl` offset 192），而它**只在 `:83` 出现一次**：
+```
+:83  r3.yzw = _Color.xyz - 1
+:84  r4.xz  = mad(v1.xy, _ColorMask_ST.xy, _ColorMask_ST.zw)
+:85  r5     = _ColorMask.Sample(...)
+:86  r3.yzw = mad(r5.x, r3.yzw, 1)          ⇒ lerp(1, _Color,  mask.r)
+:87-88 r3.yzw = mad(r5.y, (_Color2 - r3), r3) ⇒ lerp(…, _Color2, mask.g)
+:89-90 r3.yzw = mad(r5.z, (_Color3 - r3), r3) ⇒ lerp(…, _Color3, mask.b)
+:91  r1.xyz = r1.xyz * r3.yzw
+```
+⇒ **`_Color` 只在 `_ColorMask` 的红通道有值的地方生效** ⇒ **遮罩 ＝ 0 的地方，那个因子是 1（纯白），
+`_Color` 是不是黑完全不影响。**
+
+### ② 所以那个裁决的前提要收回（而我上一轮也替它背书了，一并自认）
+
+**协调者写的**：「原作 `_Color` ＝ 纯黑 ⇒ 贴图 × 黑 ＝ 黑 ⇒ 原作的暗不需要任何来源 ⇒ 乘数後面再乘 0 还是 0
+⇒ UV2 解释不了 57」。**而我上一轮回信说「任何乘数链路的结果都是 0」—— 两个人都错在同一句。**
+⇒ **正确的说法**：**「黑 `_Color`」只在 `_ColorMask.r` 有值的地方把头发压黑** ⇒
+**那条推论只在遮罩 ＝ 1 的像素上成立。**
+
+### ③ 而它换来一个**更强的候选**，而且与症状的方向完全相符
+
+**`ForgeHairBindings.inl:47`：`_ColorMask` 的预设贴图是 `black`。**
+⇒ **遮罩若没填到（或填成黑），三个 lerp 全部塌成 1** ⇒ **`_Color`／`_Color2`／`_Color3` 一个都不生效**
+⇒ **头发保持 `_MainTex` 的原亮度** ⇒ **正是「我们 57.2、原作 6.2」那个方向。**
+⇒ **而 B 线量到「我们的 `_Color` ≈ 0.0196（黑）却画出 57.2」与这个解释完全一致** ——
+**不是 `_Color` 没送到，是它没有被乘上去。**
+
+**⇒ 下一个读数（便宜、B 线一趟就有）**：**`ok.Mat show <髮部件> _ColorMask`** ——
+**看那张贴图是不是预设的黑**；以及**原作那一侧同一张遮罩是什麼**。
+**⇒ 而我们这一侧确实有填的路**：`KKPreviewActor.cpp:5690` `Add(View.color_mask, View.color_mask_len, …)`
+⇒ **所以问题是「这张卡这个部件有没有送上来」，不是「我们从来不送」。**
+
+### ④ 而 `o0` 的最後一步有一个**下限**，与 `_Color` 无关
+
+```
+:147  r1.xyz = max( mad(_LightColor0.xyz, 0.6, 0.4), _ambientshadowG.xyz )
+:148  o0.xyz = r0.xyz * r1.xyz
+```
+⇒ **即使光是黑的，那个乘数也有 0.4 的地板；而 `_ambientshadowG` 再给一个下限。**
+⇒ **所以「到得了 `o0` 而不经过 `_Color`」的不是某几项 —— 是整条主链**；
+**`_Color` 是一个被遮罩闸住的支线，不是总开关。**
+
+### ⑤ 而 `_ShadowColor` 那个 0.628 归谁：**不是我这一侧**
+
+**`ForgeHairBindings.inl:42` 宣告的预设是 0.628**，**而 `KKRuntimeMaterial.cpp:260` 是
+`Vec(TEXT("_ShadowColor"), V.shadow_color)`** ⇒ **UE 这一侧原样推送 Rust 送上来的值，不做替换**
+⇒ **执行时是 1 ⇒ 那个 1 是 Rust 送的** ⇒ **那一问在 A 线。**
+（**而「宣告预设 0.628」与「执行时 1」本来就不矛盾**：宣告的是 shader 的预设，送上来的会覆盖它。）
+
+## AR193  Hair program: full classification -- and `v1.zw` is the `_HairGloss` UV
+
+### (1) cb0[n] and texture slots, named (`ForgeHairBindings.inl`, offset / 16)
+
+| slot | name | | texture | name |
+|---|---|---|---|---|
+| `cb0[2]` | `_LightColor0` | | `Texture0`/`Sampler2` | `_NormalMap` |
+| `cb0[4]` | `_MainTex_ST` | | `Texture1`/`Sampler1` | `_AlphaMask` |
+| `cb0[5]` | `_rimpower` | | `Texture2`/`Sampler0` | `_MainTex` |
+| `cb0[6]` | `_ShadowColor`(declared default **0.628**) | | `Texture3`/`Sampler5` | `_ColorMask` |
+| `cb0[10]` | `.x=_rimV .y=_SpeclarHeight .z=_ShadowExtend` | | **`Texture4`/`Sampler7`** | **`_HairGloss`** |
+| `cb0[12]` | `_Color` (**appears once**) | | `Texture5`/`Sampler6` | `_RampG` |
+| `cb0[14]/[15]` | `_Color2` / `_Color3` | | `Texture6`/`Sampler4` | `_AnotherRamp` |
+| `cb0[17]` | `_ambientshadowG` | | `Texture7`/`Sampler3` | `_DetailMask` |
+| `cb0[18]` | **`_HairGloss_ST`** | | | |
+
+### (2) **`v1.zw` is the `_HairGloss` UV** -- this reconnects the arm to the symptom
+
+```
+:96   r2.x = mad(NdotL, 0.005, v1.z)
+:102  r2   = mad(r2.xyxz, _HairGloss_ST, ...)
+:103  r6   = _HairGloss.Sample(r2.xy)      <- sampled twice
+:104  r2   = _HairGloss.Sample(r2.zw)
+:105  r0.w = (r6.x - r2.x) * 0.5           <- a difference => a BAND
+```
+Feeding `v1.zw = 0` makes both samples land on one fixed texel (only the `_ST` offset is left),
+so the difference is always 0 and the value is a constant: **the angel-ring highlight band collapses
+into one flat value spread over the whole part.**
+That is the shape asked for: **an area of brightness that `_Color` does not touch**
+(B line measured 5,863 px / 10.6% / mean 151.5).
+It also puts the UV2 gap and the 9x brightness back into one story -- last round they were split, and
+the reason for splitting them (that `_Color` is a master switch) was itself wrong.
+**How to settle it:** if that patch follows the part's extent rather than a band along the hair, this is it.
+
+### (3) Terms reaching `o0` without `_Color`, in the two shapes asked for
+
+**(a) whole-area**
+
+| term | code | input |
+|---|---|---|
+| final light multiplier **has a 0.4 floor** | `:147 r1=mad(_LightColor0,0.6,0.4)` | `_LightColor0` |
+| **`_ambientshadowG` adds another floor** | `:147 r1=max(r1,_ambientshadowG)` | `cb0[17]` |
+| **back faces 1.32x brighter** | `:50/:146 r4.y = isFrontFace ? 1.0 : 1.32` | `SV_IsFrontFace` |
+| `_ShadowColor` shaping | `:115-121` (two 0.5 threshold branches) | `cb0[6]` (declared 0.628, ours 1 at runtime) |
+| shadow colour lerped back to white | `:142-143 lerp(r2.yzw,1,r0.w)` | `_ShadowExtend` |
+| **`_HairGloss` when it collapses** (see 2) | `:103-105` | **`v1.zw` (ours is 0)** |
+
+**(b) a patch only**
+
+| term | code | input |
+|---|---|---|
+| rim | `:136-138` times `_rimV` and `_DetailMask.g`, **added** at `:139` | `_rimpower`/`_rimV`/`_DetailMask` |
+| `_AnotherRamp` (view-dependent band) | `:74` UV = NdotV x `_AnotherRamp_ST` | `cb0[11]` |
+| `_RampG` (NdotL lookup) | `:98` UV = NdotL x `_RampG_ST` | `cb0[16]` |
+| `_HairGloss` when correct | `:103-105` | `v1.zw` |
+
+### (4) The 27/255 ~= 0.106 check, from the cb side
+
+**No constant addition matches it.** The literal constants in this program are `0.005` (:96),
+`5.0 / -1.5` (:80), `0.33` (:46, the rim colour wheel), `0.6 / 0.4` (:147) and `1.32` (back faces).
+The 0.4 floor and the 1.32 back-face factor are **multiplications, not additions**, so if that ~27 is
+multiplied it wants a multiplicand of ~0.26, not an addend of 0.106.
+**Stated plainly: I did not work back from the picture, and I did not find a cb that matches.**
+
+### (5) `main_alpha` has no "overlay a tinted texture at the end" step
+
+| | `Shader Forge/main_alpha` (our stand-in) | `xukmi/MainAlphaPlus` (what the card asks for) |
+|---|---|---|
+| textures | **9** | **13** |
+| last sample | line **221** of 299 | **immediately before the composite** (`sample r1 <- t12`) |
+| ending | `o0 = lerp(r0, r2 x light floor, r0.w)`, and **`r2` is an earlier chain, not a freshly sampled texture** | `o0 = shaded x (1-a) + (t12 x cb0[46] x cb0[47].x) x a` |
+
+So: **no.** Our stand-in is missing that last covering layer -- and that layer belongs on top of the iris,
+so **one cause explains both the colour difference and the ordering difference**.
+B line measured `cb0[46].rgb` to be the card's `skinMainColor` (within 2.5% per channel), so that layer
+is tinted with the card's own skin colour.
+
+## AR194  The two additions after `:91` -- and the rim one matches B line's picture
+
+`_Color` enters at `:91` (`r1.xyz *= r3.yzw`). Exactly **two** additions after that reach `o0`:
+
+### (a) `:136`  `r1.xyz = mad(r2.xxx, r1.wwww, r1.xyz)`   -- the gloss add
+
+* **what is added:** `r2.x` x `r1.w`.
+  * `r2.x` is the `_HairGloss` sample from `:104` (it is never overwritten after that line -- `:108`,
+    `:113`, `:116`, `:121` all write `r2.yzw` only).
+  * `r1.w` is `mad(r5.x, 0.5, 0.5)` from `:129`, and `r5` is the `_RampG` sample at `:98`, whose UV is
+    **NdotL** x `_RampG_ST`.
+* **shape:** the `_HairGloss` texture, whose UV comes from **`v1.zw`** (`:96`/`:100` -> `:102` `_HairGloss_ST`).
+* **so:** area-wide if `v1.zw` is constant (ours is 0 -> one fixed texel), a band if it is the real UV2.
+
+### (b) `:139`  `r0.xyz = saturate(mad(r1.wwww, r0.xyz, r1.xyz))`   -- **the rim add**
+
+* **what is added:** `r0.xyz` x `r1.w`.
+  * `r0.xyz` is the hue-wheel colour built at `:43-46`, multiplied at `:81` by a **fresnel**
+    (`:76-80`: `pow(1-NdotV, mad(_rimpower, 17, 1))`, then `saturate(mad(f, 5, -1.5))`, clamped to 0.5).
+  * `r1.w` is `(1 - _DetailMask.y) x _rimV x (1 - _DetailMask.z)` (`:132`, `:137`, `:138`).
+* **shape:** **a fresnel rim** -- the silhouette edge, gated per texel by `_DetailMask`.
+* **inputs:** `_rimpower` (`cb0[5]`), `_rimV` (`cb0[10].x`), `_DetailMask` (`Texture7`, channels g and b).
+
+**B line's picture matches (b):** the un-multiplied pixels are the outer silhouette on top and the sides
+plus the hairline ring at the forehead, 2,449 px / 4%, base luma 137 -- that is what a fresnel rim draws.
+**And (b) is an addition after `_Color`, so no amount of black `_Color` can remove it.**
+
+### The lead that follows from it
+
+B line also reports our hair `_DetailMask` (`Texture2D_66`) is flagged **sRGB**. `_DetailMask` is the gate
+on this rim (`1 - g`, `1 - b`). Reading a mask through sRGB raises mid values, so `1 - mask` moves, and the
+rim gets a different strength everywhere. **This is the same class as the 414 cell** -- the face
+`_DetailMask` nose line read too strong for the same reason -- so it has a precedent that was measured.
+**Not measured here: whether this mask should be linear, and how much the rim moves if it is.**
+
+### The dark unchanged block is **not in this program**
+
+The second group (2,580 px, luma 0-32, 63% on the edges) looks like the outline, and the outline is its own
+material with its own program (`OKRuntimeOutline{Program,Layout,VertexProgram,VertexLayout}`, a separate
+entry in the baked column; B line also saw 20 outline slots that have no `_ShadowColor` at all).
+**So it can never be found in `ForgeHairProgram.inl`** -- that is the fourth time tonight a search was
+pointed at a path the thing does not take.
+

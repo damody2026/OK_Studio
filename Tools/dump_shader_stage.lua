@@ -60,14 +60,30 @@ local function main()
   p:opt("--stage", { default = "vertex" })
   p:opt("--keywords", { default = "" })
   p:opt("--bundle", { default = "" })
+  p:opt("--zipmod", { default = "" })
+  p:opt("--member", { default = "abdata/chara/xukmi/shaders/vanillaplus.unity3d" })
   p:opt("--platform", { default = "4" })
   p:opt("--stride", { default = "8" })
+  -- Several sub-programs can share a keyword set (a shader with more than one pass has an unkeyworded
+  -- fragment in each), so `--keywords` cannot always name one: `--index` takes the number `--list` printed.
+  p:opt("--index", { default = "" })
   p:opt("--out", { default = "" })
   p:flag("--list")
   local a = p:parse(arg)
 
-  local bundle = a.bundle ~= "" and a.bundle
-    or (ok.game_root(true) .. "/kks_decomp/plugins/KKS_Plugins/KKS_MaterialEditor/KK_Plugins.Resources.EC_Shaders.unity3d")
+  -- Third-party shader families (`xukmi/*`, `KKUTS*`) live inside a zipmod, not in the MaterialEditor bundle:
+  -- `--zipmod <file>` pulls `--member` out of it rather than making the caller unzip by hand.
+  local bundle
+  if a.zipmod ~= "" then
+    assert(path.is_file(a.zipmod), "no such zipmod: " .. a.zipmod)
+    bundle = path.temp("_stagezip") .. "/" .. path.name(a.member)
+    path.mkdir(path.parent(bundle), true)
+    ok.kit.call({ "zip-member", a.zipmod, a.member, bundle })
+    assert(path.is_file(bundle), ("%s has no member %s"):format(a.zipmod, a.member))
+  else
+    bundle = a.bundle ~= "" and a.bundle
+      or (ok.game_root(true) .. "/kks_decomp/plugins/KKS_Plugins/KKS_MaterialEditor/KK_Plugins.Resources.EC_Shaders.unity3d")
+  end
   assert(path.is_file(bundle), "no such bundle: " .. bundle)
 
   local tree = cg.shader_tree(bundle, a.shader)
@@ -84,11 +100,20 @@ local function main()
     return
   end
 
+  -- "pixel" is what the D3D side calls it and what people type; the signature block and Unity call it fragment.
+  if a.stage == "pixel" then a.stage = "fragment" end
+
   local wanted = {}
   for w in a.keywords:gmatch("[^,%s]+") do wanted[#wanted + 1] = w end
   local best
+  if a.index ~= "" then
+    local want = math.tointeger(tonumber(a.index))
+    for _, sp in ipairs(all) do if sp.index == want then best = sp break end end
+    assert(best, ("no sub-program %s; run with --list"):format(a.index))
+    assert(best.stage == a.stage, ("sub-program %d is %s, not %s"):format(best.index, tostring(best.stage), a.stage))
+  end
   for _, sp in ipairs(all) do
-    if sp.stage == a.stage then
+    if not best and sp.stage == a.stage then
       if #wanted > 0 then
         if cg.list_eq(sp.keywords, wanted) then best = sp break end
       elseif not best or #sp.keywords < #best.keywords then

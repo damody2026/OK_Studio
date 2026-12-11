@@ -774,6 +774,20 @@ pub(crate) fn resolve_head_detail_texture(
                  (opaque white) times the slot colour: written={written:?} tint={tint:?} \
                  me_color={me_color:?} source={}",
                 if mode.is_empty() { "default for the drawn-line families" } else { mode.as_str() }));
+            // **And `_Color` goes back to white, because the colour is now IN the texture.**
+            //
+            // This is a defect my own cut introduced (`9bfcf169b`): the eye-line branch above writes
+            // `_Color = eyelineColor` on the draw material and does **not** return, so a part that then
+            // takes this substitution gets the same colour a second time -- once as the texture's own
+            // value here, once as the material's multiplier -- and the picture comes out `color^2`
+            // (0.35 squared is 0.12, not 0.35). That regime is the *default* for the stroke and the brow
+            // (`drawn_line` above), so it is not a corner: it is every card whose eye-line texture the
+            // original takes off, which the ledger counts as 8 of the 12 reference cards. The comment at
+            // the head of this arm already said this family does not leave `_Color` on the draw material;
+            // the cut did not read it (2026-12-12).
+            if let Some(mat) = mesh.mat.as_mut() {
+                mat.colors.insert("_Color".to_string(), [1., 1., 1., 1.]);
+            }
             return;
         }
     }
