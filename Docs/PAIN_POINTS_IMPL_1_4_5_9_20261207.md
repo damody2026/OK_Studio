@@ -11308,3 +11308,61 @@ Unity 用不透明白替代、`ForgeEyeWhiteLodProgram.inl:11-13/32` 於是不�
 4. **而 kage 一个位元都不能变** —— **它已经对齐**（§AR154、本节）⇒
    **若 kage 变了，表示这一刀的範围跑掉了**（这是一条守门，不是一个期望）。
 
+## §AR159　**闸门改成三种结果：已检查／未评估／失败** —— 而批次那一支也补上了
+
+### ① 裁决（协调者）：**不换分母，让闸门自己说「我评不了」**
+
+**理由**：那个分母（原作卡 ＋ 它用到的 zipmods）**只在「来源材料齐全」时才回答得了原本那个意图**
+（转换有没有膨胀）⇒ **所以缺的不是一个新分母，是一个「前提不成立时不要给判决」的闸门。**
+⇒ **而那正是「三种状态」第一次用在一道闸门上**：
+> **一道闸门也该有三种结果 —— 只有两种的闸门，会把「我评不了」说成「它坏了」。**
+
+### ② 实作
+
+**`SizeVerdict { Pass / Unevaluated / TooBig }`** ＋ **`check_ok_card_size_with_sources(…, absent)`**：
+**`absent > 0`（卡指名而这台机器没有的 zipmod 数，`LAST_ABSENT_ZIPMODS`）⇒ `Unevaluated`**，
+**并说出缺几个、以及实际找到多少 bytes**；**`absent == 0` ⇒ 照旧的 100%／110% 判。**
+⇒ **旧的 `check_ok_card_size` 留着当内层**（其他呼叫点不动）。
+⇒ **而「未评估」不是失败**：**卡照样写在要求的路径上**（只有 `TooBig` 才改名成 `.refused-not-a-card`）。
+
+**批次（`"cards"`）**：**本来完全没有闸门** ⇒ 现在**量在写之前、三种结果都印在 `size=` 那一栏**；
+**`Unevaluated` 仍算 made**，**只有来源齐全而超限的才算 failed**（并把 bytes 写成 `.refused-not-a-card`）。
+⇒ **所以「批次拒绝 11/12」不会发生，而「这 11 张没被评估」会被看见** —— 那正是裁决要的形状。
+
+### ③ 实跑（同一台机器、同一批卡）
+
+**单卡 c12**：`exit=0`、
+`OKCARD size not evaluated: 16 zipmod(s) this card names are missing here, so "the original card plus its zipmods" (224537 bytes found) is not the material it was made from`，
+**而档案正常写成 `c12_ok.png`**（不再是 `.refused-not-a-card`）。
+⇒ **而那行印出来的分母是 224,537 bytes** ⇒ **比我先前用 c07 的 3.4 MB 估的还极端**：
+**c12 那个 115.2% 是拿一张 OK 卡去比 224 KB 的来源材料** ⇒ **分母塌掉这件事现在有自己的读数。**
+
+**批次 c03＋c12**：两张都印 `size=not evaluated: …`，**`2 made, 0 failed`**，资料夹里是 `c03.png` 与 `c12.png`。
+
+### ④ 门与反面臂
+
+**门**：`oklib::refused_conversion_tests::the_size_gate_says_it_cannot_judge_when_the_sources_are_missing`
+（三臂：来源齐全且合限 ⇒ Pass；来源齐全且超限 ⇒ TooBig；**同一张超限的卡但缺 3 个 zipmod ⇒ Unevaluated
+且 `is_too_big()` 为假、讯息里要有「3 zipmod」**）⇒ **1 passed。**
+**反面臂**：把 `if absent > 0` 改成 `if false` ⇒ **FAILED**（`src\oklib.rs:5842`，
+`a missing source must give no verdict, neither pass nor fail`）⇒ 还原 ⇒ ok，`grep -c 'NEGATIVE ARM'` = 0。
+
+### ⑤ 而两件不做，各有理由（不是待办）
+
+- **按来源游戏分别校准**：**不做** —— **那是在替一个坏分母找补偿係数**（协调者）；KKS 本来就过，
+  而 KK 只要来源齐全也会落回正常範围。
+- **与机器无关的绝对预算**（一张 OK 卡不得超过 X MB）：**先不开** —— **它要先问使用者要不要**，
+  而**使用者 2026-11-23 说过发布包没有大小上限** ⇒ **这件事不一定该做。**
+
+## §AR160　**今晚第四次踩同一件事：那个数字答的不是我的问题**
+
+**编在一起（协调者要的）**：
+1. **`left_to_stream=26` 当分母** —— 那是「还没串流的部件数」，不是「该变的部件数」；
+2. **`verts_on_bust`** —— 那是「有多少顶点在胸的权重里」，不是「画面上胸口有没有变」；
+3. **存值对上传值** —— 卡里存的 `_ShadowColor` 不是画面上用的那一个；
+4. **而这一次是一道闸门** —— **它的分母取决於「这台机器装了多少 mod」。**
+
+⇒ **四次之後它不是一条规矩，是这个专案的头号陷阱。**
+⇒ **而第 4 次比前三次贵**：**前三次是读错一个数，这一次那个数会替你做决定**
+（**11/12 张卡会被它拒绝，而原因与那些卡无关**）。
+
