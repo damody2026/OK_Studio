@@ -157,11 +157,19 @@ pub(crate) fn eyeline_shadow_mesh(source:&crate::unity::ParsedBundle,stroke:&Ext
     // list also catches the case where the texture is there under another name.
     let kage_slots = shadow.mat.as_ref().map(|m| m.tex_slots.iter()
         .map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(",")).unwrap_or_default();
-    crate::ok_log!("ok-extract: kage clearing _MainTex part={} kage_mat={} kage_own_maintex={} slots=[{}] clone_brought={}",
+    // The size comes from the PNG header already in hand (bytes 16..24), **not** from a lookup: a probe in
+    // the open path is not free -- enumerating renderer slots here once turned 13 tests red (see the note
+    // above). So the kage slot contributes its name, and the texture we are discarding contributes its size.
+    let png_size = |png: &Option<Vec<u8>>| png.as_ref().filter(|b| b.len() >= 24).map(|b| {
+        let d = |o: usize| u32::from_be_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+        format!("{}x{}", d(16), d(20))
+    }).unwrap_or_else(|| "-".to_string());
+    crate::ok_log!("ok-extract: kage clearing _MainTex part={} kage_mat={} kage_own_maintex={} slots=[{}] clone_brought={} clone_size={}",
         shadow.name, shadow.mat.as_ref().map_or("-", |m| m.name.as_str()),
         shadow.mat.as_ref().and_then(|m| m.slot("_MainTex")).unwrap_or("none"),
         if kage_slots.is_empty() {"none"} else {kage_slots.as_str()},
-        if shadow.texture_png.is_some() {"the stroke's"} else {"nothing"});
+        if shadow.texture_png.is_some() {"the stroke's"} else {"nothing"},
+        png_size(&shadow.texture_png));
     shadow.texture_png=None;shadow.runtime_textures.remove("_MainTex");shadow
 }
 
