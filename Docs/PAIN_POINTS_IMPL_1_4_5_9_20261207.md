@@ -12184,3 +12184,41 @@ body draw mat=cf_m_body shader=Koikano/main_skin replaced=<none>     ← 我们�
 ⇒ **而那一步本来就该是 B 线做**：它有像素级、同取景的 harness，而那正是这支臂要回答的那个量。
 ⇒ **我这一侧能保证的是**：**两个目标都建过；预设关 ⇒ 今天的画面一个位元都不变。**
 
+## §AR186　**原作的 hair vertex program 读到了：`TEXCOORD1` 就是 UV2** —— 而工具是一般的
+
+### ① 那支工具：`Tools/dump_shader_stage.lua`
+
+```
+Tools\lua\lua.exe Tools\dump_shader_stage.lua --shader "Shader Forge/main_hair" --stage vertex \
+    [--keywords DIRECTIONAL] [--list] [--bundle <unity3d>] [--out <dir>]
+```
+**印出该阶段的输入／输出签章，与每一个 `o<n>` 暂存器被写了什麼**；`--list` 列出那个 shader 底下
+全部子程式（阶段＋关键字＋sha），**不知道关键字时先跑它**。
+
+**而「阶段」是从 DXBC 自己读的，不是信 Unity 的 `m_ProgramType`、也不是信扫描顺序**：
+vertex 与 pixel 的子程式**交错在同一张扁平表里**（所以既有的产生器才会写死 `sub_program_at(raw, 8, 8)`
+这种字面索引），而裸的 DXBC 扫描序**不等于** Unity 的 blob 索引。
+⇒ 读 `SHEX`／`SHDR` chunk 的 version token 高半（0 像素／1 顶点／…）**是唯一不会错的那一个**。
+
+**而它自带一个正面对照**：`--list` 列出的 `[12] fragment DIRECTIONAL` 的 sha256 是
+`b756d52d…b4c8310c` ⇒ **与我们已经装着的 `ForgeHairProgram.inl` 第一行逐字相同**
+⇒ **这支工具在已知答案上先对了一次，再去答未知的那一半。**
+
+### ② 读数（两支头发 shader 完全相同）
+
+| | |
+|---|---|
+| 输入 | `TEXCOORD0 → v3`、**`TEXCOORD1 → v4`（mesh 的第二套 UV）** |
+| `o1.xy` | **`mov o1.xy, v3.xyxx`** ⇒ UV0 原样，**`_ST` 缩放在像素程式里**（证实 A 线的读法） |
+| `o1.zw` | **`mov o1.zw, v4.xxxy`** ⇒ **UV2 原样，不翻 v、不乘 `_ST`** |
+
+⇒ **`Shader Forge/main_hair` 与 `Shader Forge/main_hair_front` 一字不差** ⇒ **前髮也纳入那支臂。**
+⇒ **而这个读数救了一次**：`KKUTSEyeWhite` 往同一个 slot 写的是字面 `(1,0)`，
+**所以「别族都填 UV2」本来推不出髮族也是** —— 现在是读到的，不是猜的。
+
+### ③ 而仍然预设关，但**剩下的疑点换了一个**
+
+**不再是「是不是 UV2」（已读），而是「要不要翻 v」**：我们写 `1-SecondaryUV.y`，而原作是直拷。
+**那是一个约定论证**（我们的匯入翻 V，而 `ForgeSkin`／`KKUTSEye`／`KoikanoSkin` 都这样补偿）
+⇒ **一致，但没量过** ⇒ **而这一项喂的是每一张卡的深髮阴影** ⇒ **等画面。**
+

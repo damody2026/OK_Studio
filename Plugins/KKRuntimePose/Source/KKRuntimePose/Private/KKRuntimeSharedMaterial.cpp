@@ -755,14 +755,21 @@ bool OKRuntimeSharedMaterialTwoSided(EKKRuntimeMaterialRecipe R){return R!=EKKRu
 /// darken (ours 49.0 against the original's 12.9; A 線/B 線 2026-12-12). Every other family that reads `v1.zw`
 /// writes it: `ForgeSkin`, `KKUTSEye`, `ForgeGlasses` and `KoikanoSkin` put UV2 there.
 ///
-/// **It stays off by default even if it looks right, because "the effect matches" is not "the cause matches".**
-/// `KKUTSEyeWhite` writes the literal `float2(1,0)` into the same slot, so "the others use UV2" does not imply
-/// hair does; what the original's `Shader Forge/main_hair` vertex program writes to `TEXCOORD1` has not been read
-/// yet (it is reachable: `Tools/generate_runtime_forge_hair.lua` already walks that bundle for the pixel blob,
-/// and the vertex sub-programs sit beside it). Turning this on before that reading would bake a guess into every
-/// card. **And one card cannot refute it either**: hair parts differ in whether they carry UV2 at all
-/// (`cf_hair_f_31_02_i_c` has 441 of 441, others have none), so on a card whose hair has no UV2 this arm is 0 px
-/// by construction -- that 0 says nothing.
+/// **The original does write UV2 there -- that is now read, not guessed.** `Tools/dump_shader_stage.lua`
+/// disassembles the installed vertex program beside the pixel one we already ship, and both hair shaders say the
+/// same thing (`--shader "Shader Forge/main_hair" --stage vertex --keywords DIRECTIONAL`, and `main_hair_front`):
+///     Input  TEXCOORD1 -> v4        (the mesh's second UV set)
+///     mov o1.xy, v3.xyxx            (TEXCOORD0 = UV0, untouched; the `_ST` scaling is in the pixel program)
+///     mov o1.zw, v4.xxxy            (TEXCOORD1 = UV2, untouched)
+/// The reading mattered: `KKUTSEyeWhite` writes the literal `float2(1,0)` into the same slot, so "the others use
+/// UV2" would not have implied hair does.
+///
+/// **It is still off by default, and the remaining doubt is the v flip, not the channel.** Our `1-SecondaryUV.y`
+/// is a convention argument -- our import flips V, and `ForgeSkin`/`KKUTSEye`/`KoikanoSkin` all compensate the
+/// same way -- while the original copies straight. That argument is consistent but unmeasured, and this term
+/// feeds the deep-hair shadow on every card, so it waits for a picture. **And one card cannot settle it either**:
+/// hair parts differ in whether they carry UV2 at all (vanilla `cf_hair_*` do, mod-added hair does not), so on a
+/// card whose hair has no UV2 this arm is 0 px by construction -- that 0 says nothing.
 static bool OKHairSecondaryUVArm()
 {
  static const bool On = !FPlatformMisc::GetEnvironmentVariable(TEXT("OK_HAIR_UV2")).IsEmpty();
@@ -810,10 +817,9 @@ FString OKRuntimeSharedMaterialVaryings(EKKRuntimeMaterialRecipe R){
  FString Packed=Common+TEXT("v2=float4(t.x,b.x,wn.x,wp.x);v3=float4(t.y,b.y,wn.y,wp.y);v4=float4(t.z,b.z,wn.z,wp.z);v5=0;v6=0;\n");
  if(R==EKKRuntimeMaterialRecipe::KoikanoSkin)Packed=Common+TEXT("v1.zw=float2(SecondaryUV.x,1-SecondaryUV.y);v2=float4(ThirdUV.x,1-ThirdUV.y,FourthUV.x,1-FourthUV.y);v3=float4(t.x,b.x,wn.x,wp.x);v4=float4(t.y,b.y,wn.y,wp.y);v5=float4(t.z,b.z,wn.z,wp.z);v6=VertexColor;v7=0;\n");
  if((int32(R)>=17&&int32(R)<=22)||R==EKKRuntimeMaterialRecipe::KoikanoLowAlphaCull||R==EKKRuntimeMaterialRecipe::KoikanoLowAlpha){const int32 CB=AdditionalLayout(R)->Sizes.Num()-1;Packed+=FString::Printf(TEXT("v1.xy=float2(UV.x,1-UV.y)*cb%d[0].xy+cb%d[0].zw;\n"),CB,CB);if(R!=EKKRuntimeMaterialRecipe::KoikanoClothesItem&&R!=EKKRuntimeMaterialRecipe::KoikanoClothesItemAlpha)Packed+=FString::Printf(TEXT("v1.zw=float2(SecondaryUV.x,1-SecondaryUV.y)*cb%d[1].xy+cb%d[1].zw;\n"),CB,CB);}
- // The hair arm (`OK_HAIR_UV2`, off by default -- see `OKHairSecondaryUVArm`). `ForgeHairFront` is deliberately
- // left out: the reading that found this is in `ForgeHairProgram.inl:96`, and the front-hair program has not been
- // read for the same line.
- if(R==EKKRuntimeMaterialRecipe::ForgeHair&&OKHairSecondaryUVArm())Packed+=TEXT("v1.zw=float2(SecondaryUV.x,1-SecondaryUV.y);\n");
+ // The hair arm (`OK_HAIR_UV2`, off by default -- see `OKHairSecondaryUVArm`). `ForgeHairFront` is in scope
+ // because its vertex program writes `o1.zw` from the second UV set exactly as `main_hair` does.
+ if((R==EKKRuntimeMaterialRecipe::ForgeHair||R==EKKRuntimeMaterialRecipe::ForgeHairFront)&&OKHairSecondaryUVArm())Packed+=TEXT("v1.zw=float2(SecondaryUV.x,1-SecondaryUV.y);\n");
  if(OKRuntimeSharedMaterialUsesVertexAmbient(R))Packed+=R==EKKRuntimeMaterialRecipe::KoikanoSkin?TEXT("v7.xyz=VertexAmbient;\n"):(R==EKKRuntimeMaterialRecipe::KoikanoClothesItem||R==EKKRuntimeMaterialRecipe::KoikanoClothesItemAlpha)?TEXT("v6.xyz=VertexAmbient;\n"):TEXT("v5.xyz=VertexAmbient;\n");
  return Packed;
 }
