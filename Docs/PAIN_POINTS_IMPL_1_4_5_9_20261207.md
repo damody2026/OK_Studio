@@ -12326,3 +12326,42 @@ mad  o0.xyz, r0.xyzx, r1.wwww, r1.xyzx           ← o0 = 著色结果×(1-a) + 
 `m_ConstantBuffers` 对起来（那是第三套编号，`m_BlobIndex` 与扫描序、扁平表索引都不同）
 ⇒ **所以我只能说「`cb0[46]` 是一个颜色常数」，不能说它叫 `_EmissionColor`。** **要不要我补这个 join，请裁。**
 
+## §AR189　**UV2 那一问不必比资料：四个通道都翻 V，而髮族的 `SecondaryUV` 就是 Unity 的 UV2**
+
+### ① 协调者③那个前置，碼里就答了（而它比资料比对强，因为它连「为什麼」都给）
+
+**`KKSkeletalBuilder.cpp:898-927`，四个 UE UV 通道全部写 `1.0f - v`**：
+```
+:905  SetVertexUV(v,0, (U[0], 1.0f-U[1]))                     ← UV0
+:913  SetVertexUV(v,1, (U4[0], 1.0f-U4[1]))                   ← SecondaryUV
+:922  SetVertexUV(v,2, (U2[0], 1.0f-U2[1]))                   ← ThirdUV
+:926  SetVertexUV(v,3, (U3[0], 1.f -U3[1]))                   ← FourthUV
+```
+⇒ **翻转是全通道一致的** ⇒ **`v1.xy=(UV.x,1-UV.y)` 的先例原样转到 `v1.zw`**
+⇒ **`1-SecondaryUV.y` 第二次被确认是对的**（第一次是 `UVFlip=1` 那一条）。
+
+### ② 而顺手挖到一个真的会咬人的东西：**通道映射不是恒等**
+
+**`:909`**：UE 通道 1（`SecondaryUV`）← `View.uv2` **只在** overlay 或 **`bHairGloss`** 时；否则 ← `View.uv4`。
+**而 `:806` `bHairGloss = shader_kind==1 || shader_kind==10`（就是髮族）**
+⇒ **髮族的 `SecondaryUV` 确实是 Unity 的第二套 UV** ⇒ **那支臂指对了通道。**
+⇒ **但别的 recipe 不见得**：**一个「照 `ForgeSkin` 抄一行」的 varying，在通道映射不同的 recipe 上会取到别的东西。**
+
+### ③ 而那条 fallback 有量过的来历，正好补上「没有 UV2 的头发」那一半
+
+**`:910` `if(!Source && bHairGloss) Source = View.uvs;`**，注解：
+> `Match Unity's missing hair UV1 vertex binding (native A/B oracle).`
+
+⇒ **原作在第二套 UV 缺席时绑的是 UV0，而那是量过的（native A/B）**
+⇒ **所以 mod 头发（没有 UV2）上那支臂喂进去的 UV0 也与原作一致** ⇒ **那支臂在两类头发上都站得住。**
+
+### ④ 这一格现在的状态（协调者要的一行）
+
+> **成因与修法位置都定案，而画面确认挡在一个产品层的重烘上，而那个重烘等两个读数
+> （原作侧的归因、UV2 的翻转）齐备才排。**
+
+**⇒ 而「UV2 的翻转」这一个今晚答掉了（本条 ①②③）** ⇒ **剩下 B 线原作侧那一趟。**
+**⇒ 而那一行 engage log 是**具名未验**：它第一次响要在将来重烘那一趟一起确认。**
+**⇒ 而 `ForgeHairFront` 是「有读数支持」而不是未覆盖项**（两支 shader 的 vertex DXBC **sha256 完全相同**：
+`4a3340535decda419d158fc569e258b42f6b79be7b4b95bfb37c6cdf79e624ef`）。
+
