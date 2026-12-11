@@ -9530,8 +9530,13 @@ mod eye_lid_gap_diag {
         (face.positions.clone(), face.rest_positions.clone())
     }
 
-    /// 上睑簇与下睑簇的平均高度之差（公尺）。`axis` ＝ 垂直轴（1）。
-    fn lid_gap(pos: &[[f32; 3]], moved: &[(usize, f32)], axis: usize) -> (f32, usize, usize) {
+    /// 上睑簇与下睑簇的**各自平均高度**，以及两者之差（公尺）。
+    ///
+    /// **两栏要分开报**（协调者 2026-12-11）：**开口是两者的差，而差相同不代表位置相同**
+    /// ⇒ 「上睑抬高」与「整只眼睛上移」在「开口」这一个数上长得一样。
+    /// 回 `(上睑 y, 下睑 y, 差, 上睑点数, 下睑点数)`。
+    fn lid_ys(pos: &[[f32; 3]], moved: &[(usize, f32)], axis: usize)
+        -> (f32, f32, f32, usize, usize) {
         let (mut up, mut up_n) = (0.0f64, 0usize);
         let (mut dn, mut dn_n) = (0.0f64, 0usize);
         for (i, dv) in moved {
@@ -9539,12 +9544,19 @@ mod eye_lid_gap_diag {
             if *dv > 0.0 { up += pos[*i][axis] as f64; up_n += 1 }
             else { dn += pos[*i][axis] as f64; dn_n += 1 }
         }
-        if up_n == 0 || dn_n == 0 { return (f32::NAN, up_n, dn_n) }
-        (((up / up_n as f64) - (dn / dn_n as f64)) as f32, up_n, dn_n)
+        if up_n == 0 || dn_n == 0 { return (f32::NAN, f32::NAN, f32::NAN, up_n, dn_n) }
+        let (u, d) = ((up / up_n as f64) as f32, (dn / dn_n as f64) as f32);
+        (u, d, u - d, up_n, dn_n)
     }
 
     #[test]
-    #[ignore = "需要原作游戏与一张卡"]
+    /// **谁在什麼时候跑它**（2026-12-11，协调者）：**它挡不了任何东西**（`#[ignore]`，
+    /// 需要原作游戏与一张卡）⇒ **它是一把尺，不是一道门**。
+    /// **触发者**：动到 FBS／开眼权重／脸形缩放／`apply_default_fbs` 的人，
+    /// 在那一笔的验收时手动跑它，**并把读数贴进**
+    /// `Docs/PAIN_POINTS_IMPL_1_4_5_9_20261207.md` 的眼睑那一格。
+    /// 不贴读数就等於没跑 —— 它没有别的痕迹。
+    #[ignore = "需要原作游戏与一张卡；触发者见上面那段注解"]
     fn eyelid_opening_at_zero_and_default_weight() {
         let game = std::env::var("OK_EYELID_GAME").unwrap_or_default();
         let card = std::env::var("OK_EYELID_CARD").unwrap_or_default();
@@ -9571,17 +9583,29 @@ mod eye_lid_gap_diag {
 
         for (label, pos) in [("delivered@0.92", &p_open), ("delivered@0", &p_zero),
                              ("rest@0.92", &r_open), ("rest@0", &r_zero)] {
-            let (gap, up_n, dn_n) = lid_gap(pos, &moved, 1);
-            let line = format!("EYELID {label} gap_mm={:.4} upper_n={} lower_n={}",
-                gap * 1000.0, up_n, dn_n);
+            let (u, d, gap, up_n, dn_n) = lid_ys(pos, &moved, 1);
+            let line = format!(
+                "EYELID {label} upper_mm={:.4} lower_mm={:.4} gap_mm={:.4} upper_n={} lower_n={}",
+                u * 1000.0, d * 1000.0, gap * 1000.0, up_n, dn_n);
             eprintln!("{line}");
             crate::ffi::ffi_log(1, &line);
         }
 
         // 并排的那个差：0.92 相对 0 把眼睛开了多少。
-        let (g_open, ..) = lid_gap(&p_open, &moved, 1);
-        let (g_zero, ..) = lid_gap(&p_zero, &moved, 1);
-        eprintln!("EYELID opening_by_weight_mm={:.4}  (0.92 对 0)", (g_open - g_zero) * 1000.0);
+        // **四个端点的上睑与下睑各自的位移**，而不是只报开口 ——
+        // 「上睑抬高」与「整只眼睛上移」在开口这一个数上长得一样。
+        let (u_open, d_open, g_open, ..) = lid_ys(&p_open, &moved, 1);
+        let (u_zero, d_zero, g_zero, ..) = lid_ys(&p_zero, &moved, 1);
+        let (u_ropen, d_ropen, g_ropen, ..) = lid_ys(&r_open, &moved, 1);
+        let (u_rzero, d_rzero, g_rzero, ..) = lid_ys(&r_zero, &moved, 1);
+        eprintln!("EYELID by_weight delivered upper={:.4} lower={:.4} gap={:.4} (mm)",
+            (u_open - u_zero) * 1000.0, (d_open - d_zero) * 1000.0, (g_open - g_zero) * 1000.0);
+        eprintln!("EYELID by_weight rest      upper={:.4} lower={:.4} gap={:.4} (mm)",
+            (u_ropen - u_rzero) * 1000.0, (d_ropen - d_rzero) * 1000.0, (g_ropen - g_rzero) * 1000.0);
+        // **判准要下在「来源与交付之差」上，不是「上睑的行程」上**（2026-12-11）：
+        // 上睑的绝对行程约 10 mm，而与画面侧那 9 px ≈ 4.5 mm 同量级的是两端之差。
+        eprintln!("EYELID rest_minus_delivered upper={:.4} lower={:.4} gap={:.4} (mm, @0.92)",
+            (u_ropen - u_open) * 1000.0, (d_ropen - d_open) * 1000.0, (g_ropen - g_open) * 1000.0);
     }
 }
 #[cfg(test)]
