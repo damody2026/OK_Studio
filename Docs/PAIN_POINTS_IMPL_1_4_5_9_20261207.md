@@ -5354,6 +5354,10 @@ on／off 两张静止截图**裁切范围不同**（`y=71`／高 929 对 `y=119`
 | 原作卡 12 张（`UserData/chara/female`） | 184 | 123 | **91** | **74%** |
 | `Content/CharacterCards/CrowdAPNG` 10 张 | 163 | 97 | **68** | **70%** |
 
+**而那一组的标签要讲清楚**：`CrowdAPNG` 里是**原作卡，不是 OK 卡**
+（带 `X:/NoGame` 跑时每张都回「這張是原作卡，要開它得有原作遊戲的 abdata」）
+⇒ **计数不变、标签错了** ⇒ **我们还没量过 OK 卡的分布。**
+
 ⇒ **那条未覆盖的路不是边缘情形**：
 一个饰品自己带动态骨链时，它当**子**挂上去就走 `update_render_follow` 的
 `attachment_chain` 那一段 —— **而那一段挂接点这一刀没覆盖**
@@ -5371,4 +5375,213 @@ on／off 两张静止截图**裁切范围不同**（`y=71`／高 929 对 `y=119`
 2. **更正自己的一条记录**：`Content/CharacterCards/CrowdAPNG` 里那些**是原作卡，不是 OK 卡**
    —— 带 `X:/NoGame` 跑时它们每一张都回
    「這張是原作卡，要開它得有原作遊戲的 abdata」。先前帐本把它们写成「OK 卡」是错的。
+
+## §AR21　挑下一条：**九条里的相容性缺口已经清空了** —— 一个读数就看出来
+
+协调者要「一行结论 ＋ 让我挑它的读数」。
+
+### 读数：原作的饰品父只有那 54 个挂接点
+
+`ChaReference.RefObjKey`（`D:/KoikatuSunshinezz/kks_decomp/Assembly-CSharp/ChaReference.cs`）：
+
+| | 个数 | 内容 |
+|---|---:|---|
+| 全部 | **138** | |
+| `a_n_*` | **54** | 原作认得的饰品挂接点 |
+| 其余 | **84** | **身体／脸部物件**：`HeadParent`、`HairParent`、`ObjFace`、`ObjBody`、`k_f_handL_00`、`CORRECT_ARM_L`、`CORRECT_TONGUE_TOP` … |
+
+⇒ **一个衣服骨都没有，一个饰品骨都没有**
+⇒ **#8a 的 (ii) 与 (iii) 都是「造新东西」，不是「修复遗失」**（和 #6 同一个判法）。
+
+### ⇒ 盘点剩下的空格子，照准则四过一遍
+
+| 剩下的 | 原作有吗 | 判 |
+|---|---|---|
+| **#8a(iii) 挂衣服骨** | **没有**（上面那张表） | **造新东西** ⇒ 同 #6，待使用者定 |
+| **#5 第二步：在画面上改碰撞** | **没有**（原作没有碰撞编辑介面） | **造新东西** ⇒ 待使用者定 |
+| #3 的窗、#8b 的「新增一套」按钮 | 核心已做，缺 UI | **准则三**：会逼出一个还没人决定的选择 ⇒ 不做 |
+
+⇒ **一行结论：九条痛点里「原作有、我们没有」的缺口已经清空了** ——
+剩下的每一条都是**新增功能**或**会替使用者做决定的 UI 尾巴**，
+**而按准则四与准则三，两类都不该由这条线自己挑。**
+
+### ⇒ 所以最值得做的那一条**不在那九条里**，而它仍然有权威可验收
+
+**#8a 自己那条未覆盖的路（会晃的子饰品，约七成）。**
+理由不是「原作有」，而是**更强的一个**：
+**我们已经交付的那个功能只覆盖三成** ——
+验收的权威不是原作，而是**这个功能自己在另外三成上的表现**
+（静止／播放两态的「顶点质心 − 挂接点」已经是一把量过的尺：+0.72／+0.81 cm）
+⇒ **同一把尺拿到会晃的那种子饰品上跑一次，就知道它是对的还是坏的。**
+
+⇒ **而这正是准则一**：**一个便宜的量测能决定「整条要不要做」** ——
+那一刀的第一步不是实作，是**找一张子饰品会晃的卡，用同一把尺量一次**。
+
+## §AR22　**两个候选都答了，而它们都成立** —— 那条「未覆盖的路」其实覆盖着
+
+协调者要的那个读数：**一个「子饰品自己有动态骨」的子，是「静默画错」还是「大声拒绝」？**
+三支都写好了决定。**而读数落在三支之外的第四种：它本来就是对的。**
+
+### 做法
+
+拿 C003 的 **slot 3**（`cf_hair_f_20`，**dchain=3**，自己带动态骨链）当子，
+挂在 slot 0（47 骨那个饰品）的 `_yure_hair_R01d` 上，写成 `C003_dchain.png`。
+
+### 读数（同一次跑，session `838D064D`）
+
+| 状态 | 挂接点→cm | 顶点质心→cm | **质心 − 挂点** | 三成那一侧（§AR19） |
+|---|---:|---:|---:|---:|
+| 静止 | 114.91 | 115.61 | **+0.70** | +0.72 |
+| 播放 | 117.42 | 118.21 | **+0.79** | +0.81 |
+
+顶点数 1020（两态相同）、`why: "ok"`、`solved: 1`、`ext_parts: [20]`；
+锚：`okAp vtx name=cf_hair_f_20 ext=1 emit=1` **962 次**（另有套用前的 `ext=0` × 3）；
+**任何警报 0 条**（没有 `NOT ATTACHED`、没有 `accNone`）。
+
+⇒ **会晃的子饰品两态都落在挂接点上，而且偏移量与不会晃的那一侧一致（差 ≤0.02 cm）。**
+
+### ⇒ 为什么？我当初那个「它绕过去」的判断是错的
+
+`ext_parent_world` 进的是 **`placement`**，
+而 `update_render_follow` 的 `attachment_chain` 那一段**用的是同一个 `placement`** ——
+**我当初以为那一段会绕过它。** 所以：
+**两条 early return 与 attachment_chain 吃的是同一个输入** ⇒ **三条路一起覆盖了。**
+
+⇒ **那个「只覆盖三成、另外七成未验」的说法作废** ——
+覆盖率不是三成；而**这一笔是一张卡、一个子的读数**，
+所以正确的说法是：**会晃与不会晃各有一个样本通过，而不是「全部覆盖」**（分母写在旁边）。
+
+### ⇒ 照协调者写好的三支：三支都不适用
+
+- 不是「大声拒绝」（没有任何讯息，**而这次不需要**）；
+- 不是「静默画错」（**它画对了**）；
+- 也不是「分不出来」（锚 962 次，分得很清楚）。
+
+⇒ **所以那一刀（dchain 路的实作）不必做了** —— 它已经在。
+而**要补的只剩文档**：把「未覆盖」改成「各有一个样本通过」。
+
+## §AR23　③那个锚补上了，而它更正我自己的理由：**是两条路，不是三条**
+
+协调者要的第三样（**证明那个子确实走 `attachment_chain`**）——
+我上一笔**没做到**：那时的锚在 `update_render_impl`（共用入口），不是那条分支的证据。
+
+### 读数（同一次跑的 log，`20261211-151835`）
+
+| 锚 | 次数 | 内容 |
+|---|---:|---|
+| `okAp render-impl` | **1137** | **`ext=1 copy_body=false chain=Some(2) dbones=3`** |
+| `okAp render`（`update_render_follow`／`attachment_chain`） | **0** | — |
+
+⇒ **两件事**：
+1. 那个子**确实带动态骨链**（`dbones=3`、`chain=Some(2)`）⇒ **协调者第一支的前提成立**
+   —— 它不是「因为根本没走那条路所以看起来对」；
+2. **而它走的是 `update_render_impl` 的动态骨段**，**不是** `update_render_follow`。
+
+### ⇒ 更正我上一笔那句「三条路一起覆盖了」
+
+**是两条**：
+- `update_render_impl` 的**两条 early return**（C003 的 slot 1，§AR19）；
+- `update_render_impl` 的**动态骨段**（C003 的 slot 3，§AR22；锚 1137 次）。
+
+**而第三条 `update_render_follow`（`attachment_chain`）仍然 0 次** ——
+**我手上两张卡都不走它** ⇒ 它**不是「量过是对的」，是「还没有任何样本」**。
+⇒ 出生条件照旧：**找到一张会走 `update_render_follow` 的卡**，
+而那一条**现在连分母都没有**（dchain 那个七成量的是「子自己带动态骨」，**不是**「走 follow」）。
+
+### ⇒ #8a 的状态（照协调者第一支）
+
+**结案**，而边界是两句：
+- **已量**：不会晃的子、会晃的子 —— 各一个样本，静止与播放两态都落在挂接点上；
+- **未量**：`update_render_follow` 那一条，**0 个样本，没有分母**。
+
+## §AR24　刚性那一侧：**卡找到了，而那把尺对它不适用** —— 而它是大声的
+
+协调者排的最後一条（**刚性子饰品的 GPU 路**），照同一个办法：先找卡 ＋ 同一把尺。
+
+### 怎么找的（照协调者「把找不到也当成一种答案、而且要写出怎么找的」）
+
+1. **读出分界条件**（`KKPreviewActor.cpp:6360` 一带）：
+   - `bSlotAcc = OKSkelMeshEnabled() && BodySkel && !ParentBone.IsEmpty() && !bCanSkel && !bIrisWithoutEyeDraw`；
+   - **`bSlotAcc` 为真时 UE 不设 `Part.RigidFollowBone`** ⇒ 走 socket 挂到身体骨架
+     ⇒ **(i) 那个 `BoneWorldMatrix` fallback 不会跑**；
+   - 为假且 `skel_kind == 0` 时才设 `RigidFollowBone` ⇒ **(i) 覆盖的就是这一条**。
+2. **找有刚性槽的卡**：`ACCMIX … runtime=0` ⇒ **C001 有 slot 16/17/19/20/23/24/25**；
+   父取 C001 的 slot 2（10 根骨、dchain=3）。
+3. 写 `C001_probe.png`（slot 16 当子，骨名先给 `__probe__`，**拿拒绝当枚举器**）。
+
+### 读数
+
+```
+why: "slot-is-a-rigid-accessory (1 part(s), not solved per frame)"
+slot_parts: [{ slot: 16, parts: [], target_slot: 2, target_parts: [20, 21] }]
+vtx_centroid: null   vtx_count: null   solved: 0
+```
+
+⇒ **两件事，而第二件取消了这一刀原本的做法**：
+1. **刚性子饰品是大声拒绝的**，不是静默画错
+   —— 讯息自己说出理由（`not solved per frame`），log 里 100 条
+   ⇒ **协调者先前问的「静默还是大声」，刚性这一侧的答案是「大声」**；
+2. **刚性饰品根本不参与每帧求解** ⇒ `ext_parent_world` 从不写到它身上
+   ⇒ **顶点质心那把尺对它不适用**（`vtx_centroid: null`，而那是对的，不是坏的）
+   ⇒ **协调者写的「同一把尺」在这一格不成立** —— 正是「一条验收腿换格要重验」那条规矩。
+
+### ⇒ 所以这一条的第一步不是量，是**先给它一把尺**
+
+刚性那一侧要量的不是顶点，是 **UE 侧那两个值**：
+`Part.RigidFollowBone` 有没有被设成那根饰品骨、以及 `BoneWorldMatrix` 解不解得出来。
+⇒ **下一刀的第一步：在 UE 侧加一个锚印 `bSlotAcc` 与 `RigidFollowBone`**（一行 log），
+再判它走哪一条。**而在那个锚之前，这一条无法判定** —— 不要用别的量替代。
+
+### 现在的状态（明写）
+
+- **刚性子饰品：挂不上，而它大声说了**（`slot-is-a-rigid-accessory`）；
+- **(i) 那一半覆盖的是 `RigidFollowBone` 那一条**，而**这张卡的 slot 16 走哪一条还没判**；
+- **`update_render_follow`（`attachment_chain`）那一条**：仍然 0 样本（§AR23）。
+
+## §AR25　两条未量的路：**先读条件，而两个答案都不是「找卡」**
+
+照协调者「先问什么条件会选到这条路」，两条都用读码答，各十分钟。
+
+### 一、`update_render_follow`（`attachment_chain`）
+
+**条件**（`session.rs:2790` 一带）：
+> 「同一个 prefab 的多个 renderer 共用一次求解：第一个解，其余的拿它的 bone locals（`update_render_follow`）。」
+`shared_solve = dt > 0.0 && acc_shared_solve()`（`OK_ACC_SHARED_SOLVE=0` 可关），
+而 follower 必须有 `leader_of[index] = Some(leader)`。
+
+⇒ **条件 = 那个饰品槽自己有多个 renderer**（同 socket、同 placement、同模拟骨、同一 part）。
+⇒ 我手上两张卡的子都只有 **1** 个 renderer（C003 slot 1 → `[18]`、slot 3 → `[20]`）
+⇒ **所以它们当然不走 follow** —— **这不是「功能没覆盖」，是「我挑的卡不触发它」。**
+⇒ **而我已经手上就有一个触发它的槽**：**C001 的 slot 2 → `target_parts: [20, 21]`（2 个 renderer）**
+⇒ 落在协调者**第二支：条件成立而且找得到** ⇒ 值得一次「C001 slot 2 当子 ＋ 同一把尺」。
+
+### 二、刚性子饰品的「GPU 路」
+
+**条件**（`KKPreviewActor.cpp:6358`／`KKSkeletalBuilder.cpp:116`）：
+```cpp
+bool OKSkelMeshEnabled() { … GSkelEnabled = GetEnvironmentVariable("OK_SKELMESH") == "1"; return GSkelEnabled || GLiveGpu; }
+const bool bSlotAcc = OKSkelMeshEnabled() && BodySkel && !ParentBone.IsEmpty() && !bCanSkel && !bIrisWithoutEyeDraw;
+```
+⇒ **读卡器默认下（没有 `OK_SKELMESH=1`、没有 live GPU）`bSlotAcc` 为假**
+⇒ 走 `if (!bCanSkel && !bSlotAcc && !bRuntimeAccessory && skel_kind == 0)` ⇒ **设 `RigidFollowBone`**
+⇒ **那正是 (i) 覆盖的那一条。**
+
+⇒ 落在**第三支的变体**：那条未覆盖的路**不是由卡决定，是由一个开关决定** ——
+**它的名字是 `OK_SKELMESH=1`（或 live GPU 开着）** ⇒ 照协调者的话，
+**延後、带条件，而条件写成那个情形的名字**，不写「以後遇到」。
+**而它可以立刻触发**（一个环境变量），所以它比「找卡」便宜。
+
+### ⇒ 顺带更正我上一笔的一句
+
+我写「刚性那一侧**那把尺不适用**」—— **只对顶点质心那把尺成立**。
+刚性饰品的位置**就是 component 的 transform**（不是蒙皮出来的顶点）
+⇒ **它的尺是 component 位置**，而那一格是有定义的
+⇒ 正确的说法：**顶点质心对刚性没有定义，而刚性有它自己的尺。**
+
+### 现在的未量集合（两条，形状相同）
+
+| 未量的路 | 条件 | 触发代价 | 落在哪一支 |
+|---|---|---|---|
+| `update_render_follow` | 子饰品自己有多个 renderer | **一张卡**（C001 slot 2 已找到） | 第二支：值得量 |
+| 刚性的 socket／GPU 路 | **`OK_SKELMESH=1` 或 live GPU** | **一个环境变量** | 第三支变体：延後带名字，而可立刻触发 |
 

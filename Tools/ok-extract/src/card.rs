@@ -1020,6 +1020,17 @@ fn parse_material_editor_colors(plugin: &Value, out: &mut MeColorMap) {
             .and_then(|x| x.as_i64())
             .unwrap_or(0) as i32;
         let slot = map_get(item, "Slot").and_then(|x| x.as_i64()).unwrap_or(0) as i32;
+        // **`OK_ME_COLOR_RAW=1`: the colour side of `OK_ME_SHADER_RAW`.** The shader list already prints its
+        // raw `ot/coord/slot/material/shader`, and that reading showed a card naming the body **twice**
+        // (`cf_m_body` and `cm_m_body`) -- but the colour entries had no such line, so "the colours are only
+        // under one of those names" could not be told from "there are no colour entries for it". Same fields,
+        // plus the key we actually match on (`me_mat_key`) and the lowercased property, because the match is
+        // what the question is about. Both ways (`profile::line`), and read in the CLI.
+        if std::env::var_os("OK_ME_COLOR_RAW").is_some() {
+            crate::profile::line(format!(
+                "ok-extract: ME-COLOR-RAW ot={ot} coord={coord} slot={slot} material={mat} \
+                 key={} property={}", me_mat_key(mat), prop.to_ascii_lowercase()));
+        }
         // 第一列贏，見上。
         out.entry((ot, coord, slot, me_mat_key(mat), prop.to_ascii_lowercase()))
             .or_insert_with(|| parse_color(val));
