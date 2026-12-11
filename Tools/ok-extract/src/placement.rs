@@ -56,6 +56,33 @@ pub(crate) fn emit_part(
     session_parts.push(crate::session::SessionPart::from_mesh(
         role, mesh, blend, unlit,
     ));
+    // **What shade colour this part actually carries**, for the eye families only, and unconditional.
+    // The runtime sets a MID's vectors from a `TMap<FName,…>` (`KKRuntimeSharedMaterial.cpp:512`), and `FName`
+    // ignores case -- so `_ShadowColor` and `_shadowcolor` are **one key** there, and a part that delivers the
+    // upper-case one lands in the lower-case slot of a family that declares only that spelling (the nine eye
+    // families). The 27 case-sensitive comparisons fixed the uniform *matching*; they cannot separate two
+    // spellings inside one FName-keyed map. So "which value did we hand over" is the question that decides
+    // whether a KKUTSeyew kage reading the KK lilac came from us or from the parent's baked default -- and the
+    // parent is baked once and never baked over (`PrepareRuntimeSharedMaterial.cpp:175`), so the two have
+    // different fixes.
+    // **After the push**, so `last()` is this part. My first version read it *before* the push, which printed the
+    // previous part's value against this part's material -- an off-by-one that looked exactly like a real
+    // defect (half the eye parts "delivering the wrong colour"). Verified by the lookup rule: `color()` falls
+    // back case-insensitively (`unity.rs:620-626`), so a material carrying only `_shadowcolor` cannot produce
+    // the grey fallback, which is what the bad reading claimed.
+    if let Some(sp) = session_parts.last() {
+        let n = mesh.name.to_ascii_lowercase();
+        if n.contains("eyeline") || n.contains("mayuge") || n.contains("hitomi") {
+            crate::profile::line(format!(
+                "ok-extract: EYEFAMILY part={} shader={:?} delivered _ShadowColor={:?} mat_shadowcolor={:?} \
+                 mat_Color={:?}",
+                mesh.name,
+                mesh.mat.as_ref().map(|m| m.shader.clone()),
+                sp.shadow_color,
+                mesh.mat.as_ref().and_then(|m| m.color("_shadowcolor")),
+                mesh.mat.as_ref().and_then(|m| m.color("_Color"))));
+        }
+    }
     if let Some(dir) = out_dir {
         let (p, tex) = write_mesh(dir, stem, mesh, None).map_err(|e| e.to_string())?;
         // Optional source-input audit. These are the exact PNG bytes handed
