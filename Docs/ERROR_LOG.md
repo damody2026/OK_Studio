@@ -26458,3 +26458,11 @@ release → released 0 slot(s)                          ← 因为我本来就�
 
 **影响**：两次建置已经跑完（都 Succeeded），`release` 回 `released 0 slot(s)`（我本来就没有），
 查 `status` 时 `f-yvonne` 已持有 slot1、queue 空 ⇒ 没有持续占用，但那段时间是我抢走的。
+
+
+## 264-166（2026-12-11，F 树，f-yvonne）：12 张参考卡的 `_linetexon` 交付值——**c01 c02 c03 c04 c09 c12 是 1、c05 c06 c07 c08 c10 c11 是 0**；而原作胸下细线在 9 张裸身卡**全都有**（与我们的值无关），我们给 1 的那几张照样没有 ⇒ (丙)7 走判别式的第二支：不是「我们关着线条」
+
+**建置**：merge e/master（含 `83ae685ee` 自报、`460d04243`）进 F ⇒ HEAD `6837ea670`；`ok-extract.exe` 10:57:03（cargo `--bin`，只用 CLI：那一行由 Rust 抽取路径自己印，与读卡器同一份码，不需 Unreal、不占 slot）。KK 安装 `F:/Koikatsu/Koikatsu1/Koikatu`（与读卡器那几趟同），新输出资料夹 `Saved/Tests/LineTex1211/cNN/`，log `cNN.log`，12 张结束码都是 0。
+**表**（`ok-extract: body line pass _linetexon=<值> (card.body_draw_add_line=<bool>)`）：c01 1／true、c02 1／true、c03 1／true、c04 1／true、c05 0／false、c06 0／false、c07 0／false、c08 0／false、c09 1／true、c10 0／false、c11 0／false、c12 1／true。括号里的 bool 是**我们解析卡片**读到的值，不是原作那一侧的读数。
+**原作那一侧的卡片栏位**：探针 `KKShotCoord12` 的 tsv 没有这一栏（grep `AddLine|BodyLine|drawAddLine|linetex` 0 笔）⇒ **未取**；不拿我们的交付值去推卡里写了什么。
+**判别**：原作胸下近黑像素（torso 视角，x 680–920、y 330–560、`R+G+B<200`，只读参考图）：c01 142、c02 153、c03 151、c04 135、c05 123、c06 134、c09 211、c10 212、c11 100 ⇒ **9 张裸身卡全都有那条线**；我们给 0 的 c05 c06 c10 c11 与给 1 的 c01–c04 c09 在原作侧没有分别。我们侧（264-163）c01 c04 c09（给 1）与 c10（给 0）都是 0 px ⇒ **给 1 的照样画不出** ⇒ 不是「原作开着身体线条、我们关着」，照协调者的判别式走第二支：往 `_LineMask` 的内容去问（或那条线根本不是 body line pass），**不替它编解释**。限界：近黑计数没排除乳头等深色，但目视（`ArmOff1211/chestline.png`）四张都是那条下缘弧线。
