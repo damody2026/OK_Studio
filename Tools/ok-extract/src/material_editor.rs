@@ -870,6 +870,49 @@ mod relief_tests {
     }
 }
 
+/// The colour half of the late-write instrument. **The first test is the condition the coordinator asked for**,
+/// and it exists because of a real miss: a `late float write` was sent to answer a question about
+/// `_ambientshadowG` while that key was not in the float list at all, so one of three pre-written branches was
+/// decided by the instrument's reach instead of by the subject.
+#[cfg(test)]
+mod late_colour_write_tests {
+    use crate::profile::{late_write_color_line, LATE_WRITE_COLOR_KEYS, LATE_WRITE_KEYS};
+
+    #[test]
+    fn every_key_the_shade_family_is_argued_from_is_covered() {
+        for key in ["_BaseColor", "_1st_ShadeColor", "_2nd_ShadeColor", "_ShadowColor", "_Color",
+                    "_shadowcolor", "_ambientshadowG"] {
+            assert!(LATE_WRITE_COLOR_KEYS.iter().any(|k| k.eq_ignore_ascii_case(key)),
+                "{key} is argued about from live material values, so a late write of it must be named");
+            assert!(late_write_color_line("me_color", "", "cf_m_body", key, None, [1.0; 4]).is_some(), "{key}");
+        }
+        // Argued as a scalar depth *and* delivered as a colour: a question about it must not miss by landing on
+        // the other half's list.
+        assert!(LATE_WRITE_KEYS.iter().any(|k| k.eq_ignore_ascii_case("_ambientshadowG")));
+    }
+
+    #[test]
+    fn it_says_the_stage_the_old_colour_and_the_new_one() {
+        let text = late_write_color_line("me_xml_defaults", "", "cf_m_body", "_2nd_ShadeColor",
+            Some([0.6, 0.6, 0.6, 1.0]), [0.75, 0.75, 0.75, 1.0]).unwrap();
+        assert!(text.contains("stage=me_xml_defaults"), "{text}");
+        assert!(text.contains("key=_2nd_ShadeColor"), "{text}");
+        assert!(text.contains("was=(0.600000,0.600000,0.600000,1.000000)"), "{text}");
+        assert!(text.contains("now=(0.750000,0.750000,0.750000,1.000000)"), "{text}");
+        // No previous value is its own reading: "the card set it" and "the card replaced ours" differ.
+        assert!(late_write_color_line("me_color", "", "m", "_BaseColor", None, [0.955105; 4])
+            .unwrap().contains("was=none"));
+    }
+
+    #[test]
+    fn an_unrelated_colour_stays_silent() {
+        for key in ["_overcolor3", "_LineColorG", "_GlossColor", "_Color2"] {
+            assert!(late_write_color_line("me_color", "", "m", key, None, [1.0; 4]).is_none(),
+                "{key} is not part of the shade/tone argument, so a line for it is only noise");
+        }
+    }
+}
+
 #[cfg(test)]
 mod green_grid_tests {
     use crate::material_editor::{green_bbox, green_grid};

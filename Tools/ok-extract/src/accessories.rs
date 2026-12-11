@@ -852,6 +852,10 @@ pub(crate) fn apply_me_shader_xml_defaults(defaults: &MeShaderDefaults, mat: &mu
         mat.floats.insert(key.clone(), *value);
     }
     for (key, value) in &defaults.1 {
+        // The other colour writer, for the same reason as the float one above: a shader switch's XML defaults
+        // land after everything we computed, and `_1st/_2nd_ShadeColor` are exactly what it writes.
+        let was = mat.colors.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| *v);
+        crate::profile::late_write_color("me_xml_defaults", "", &mat.name, key, was, *value);
         mat.colors.retain(|k, _| !k.eq_ignore_ascii_case(key));
         mat.colors.insert(key.clone(), *value);
     }
@@ -1305,6 +1309,11 @@ pub(crate) fn apply_native_skin_draw_settings(
                     .find(|existing| existing.eq_ignore_ascii_case(&requested))
                     .cloned()
                     .unwrap_or_else(|| requested.clone());
+                // Who wrote the shade/tone colours. The shoot reads `_1st/_2nd_ShadeColor` and `_BaseColor` off
+                // the live material and cannot tell "the card authored this" from "we computed it"; this line
+                // can, and `was=` separates "the card set 0.955" from "the card dimmed our 1.0 to 0.955".
+                let was = mat.colors.iter().find(|(k, _)| k.eq_ignore_ascii_case(&requested)).map(|(_, v)| *v);
+                crate::profile::late_write_color("me_color", "", &mat.name, &requested, was, *value);
                 mat.colors.retain(|existing, _| !existing.eq_ignore_ascii_case(&requested));
                 mat.colors.insert(key, *value);
             }
