@@ -7576,3 +7576,24 @@ C003 的刚性饰品现在挂在 **`a_n_headside`、`a_n_waist`、`a_n_back`、`
 2. **第三把尺要成为默认**：**`bone_local_cm` 与 `bone_local_at_apply_cm` 还留着**
    （它们是「尺坏在哪里」的证据）⇒ **而任何新的判准都要写 exact 那一把。**
 
+### §AR66 附　**还剩一个角落没量**：被丢掉的 shear 影响的是子件自己的**姿态**，不是它的位置
+
+§AR66 证明的是**位置**：**component 原点在跟随骨的座标系里恆定（0.00000 mm，三姿势两卡）。**
+**而 `exact_fits=0` 说的是 `SetRelativeTransform` 收到的那个 `FTransform` 装不下 `Exact`**
+⇒ **装不下的那一部分（shear／非等比的斜交）不会移动原点**
+（**一个线性变换把原点映到原点**）⇒ **所以位置那一腿看不到它**
+⇒ **它会表现在子件自己的朝向／斜切上**（**一个本来被斜拉的方块，拟合後变成不斜的**）。
+
+**而这一格的判准一直是位置** ⇒ **所以「(i)(ii) 过」的范围要写成「位置精确」**，
+**不包含「姿态与 `Exact` 逐元素相同」。**
+
+**要量它的话（没跑，写在这里给下一个人）**：
+`ApplyRigidFollowersFromSession` 已经算了 `Residuals`（`Exact * Component.Inverse()`）
+⇒ **印它与单位矩阵的最大元素差**（现在没印）
+⇒ **≈0 ⇒ 连姿态都没差，这一格完全收**；
+**不为 0 ⇒ 那个数就是 shear 被丢掉的量，而要不要修由画面决定**
+（**协调者给的处方**：`KKExactSkinning` 用三根 rank-one TRS alias bones 表示这类矩阵，
+见 [Docs/COMPLETE_CHARACTER_ANIMATION372.md](COMPLETE_CHARACTER_ANIMATION372.md)；
+**而更省的一条是「子件的落点直接用 `Exact` 算」** —— **位置已经精确了，
+所以那条路要解决的只剩姿态**）。
+
