@@ -794,12 +794,20 @@ pub(crate) fn extract_session_from_info(
                 // defect from "it reached here and we overwrote it".
                 crate::profile::line(format!(
                     "ok-extract: body draw mat={} shader={} replaced={} detail={} line={} normal={} \
-                     shadow_extend={:?}",
+                     shadow_extend={:?} outline_adjust={:?} linewidth={:?}",
                     mat.name, mat.shader,
                     mesh.mat.as_ref().map_or("<none>".to_owned(), |m| format!("{}|{}", m.name, m.shader)),
                     mesh.detail_mask_png.as_ref().map_or(0, Vec::len),
                     mesh.line_mask_png.as_ref().map_or(0, Vec::len),
-                    mesh.normal_map_png.as_ref().map_or(0, Vec::len), mat.float("_ShadowExtend")));
+                    // **The outline hull's width scalars, read off the material we are about to deliver.** The
+                    // hull width is `_linewidthG * _OutlineAdjust * 0.001 * smoothstep(camera distance)`
+                    // (`KKUTSOutlinePrograms.inl:647-666`), and `_OutlineAdjust`'s **declared default is 3.0**
+                    // while the original's material carries **1.5** (B line, 2026-12-11) -- so a material that
+                    // does not carry the value makes our shell twice as wide, which is the shape of the
+                    // measured 1.09/0.69 px against the reference's 0.15/0.31. `None` here is therefore a
+                    // reading, not a blank: it says the declared default is what the hull will use.
+                    mesh.normal_map_png.as_ref().map_or(0, Vec::len), mat.float("_ShadowExtend"),
+                    mat.float("_OutlineAdjust"), mat.float("_linewidthG")));
                 mesh.mat = Some(mat);
             }
         }

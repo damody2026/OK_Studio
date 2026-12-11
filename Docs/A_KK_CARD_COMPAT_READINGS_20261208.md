@@ -2565,6 +2565,51 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（一百零三）`_DetailMask` 解释不了 7 倍，而**同一条链上有一个 2 倍**：`_OutlineAdjust`
+
+### 一、②答了：**取样、B 通道、当宽度乘数**（而数字一算它就不够）
+
+```
+:658  r1 = Texture2.Sample(...)          // _DetailMask（vertex 侧的 Texture2）
+:659  r0.y = 1 − r1.z                    // ← B 通道，而且是「1 减」⇒ B 大 ⇒ 宽度小
+:663  r0.x *= r0.y                       // 乘进宽度
+```
+⇒ **第一支的机制成立**，**但量不对**：原作那张的身体区 **B = 13–38**（协调者给的）
+⇒ `1 − B/255` = **0.85–0.95**，而我们预设 black ⇒ ×1
+⇒ **我们最多宽 1/0.85 ≈ 1.18 倍**，**而实测差是 1.09/0.15 ≈ 7 倍、0.69/0.31 ≈ 2.2 倍**
+⇒ **`_DetailMask` 最多解释几个百分点，不是那个差** ⇒ **照规矩，它过不了自己的验收。**
+⇒ **而它的分布也限定了它**：中线 B=0 ⇒ 那里本来就 ×1 ⇒ **它连「中线为什么没有」都碰不到**（协调者已归到 shell 预设关）。
+
+### 二、而同一条链上有一个确切的 2 倍（新读数）
+
+**链**（`KKUTSOutlinePrograms.inl:647-666`）：
+```
+t = saturate((|pos − camera| − _Nearest_Distance) / (_Farthest_Distance − _Nearest_Distance))
+width = t²(3−2t) × _linewidthG × _OutlineAdjust × 0.001 × (1 − _DetailMask.B) × _Outline_Sampler.R
+```
+| 参数 | 原作（B 线 dump） | 我们 | 结果 |
+|---|---|---|---|
+| `_Farthest_Distance` | **100** | **我们一笔都没供** ⇒ 宣告预设 **100**（`:489`） | **相同** |
+| `_Nearest_Distance` | **0.5** | 同上 ⇒ 预设 **0.5**（`:490`） | **相同** |
+| **`_OutlineAdjust`** | **1.5** | **交付的材质不带它** ⇒ 宣告预设 **3.0**（`:551`） | **我们 2 倍** |
+| `_linewidthG` | 全域 0.3025641 | 全域（`Character.UpdateGlobalShader`，不在材质上） | 待比 |
+
+**新印行**（`extract.rs` 的 body draw mat 那一行加两栏）在 `klara` 上读到：
+```
+body draw mat=cf_m_body shader=Shader Forge/main_skin … outline_adjust=None linewidth=None
+```
+⇒ **`None` 是读数不是空白**：它说「这张材质不带那个值 ⇒ 壳会用宣告预设 3.0」
+⇒ **2 倍正好对上 0.69 对 0.31（2.2 倍）那一对**，而 1.09 对 0.15 还差一个因子
+⇒ **所以这一格是「至少两个乘数」，不是一个。**
+
+### 三、而这一笔接回八十八节那个结构错
+
+**我们交付的是 draw material**（`CustomTextureControl` 那张），**而描边参数住在 renderer 的材质上**
+⇒ **「交付错一张材质」不只影响颜色查表，它也让描边的宽度参数整个落回预设**
+⇒ **协调者要我单独立一格的那一句（「凡是按交付材质的名字／值去查的东西都受它影响」）有了第二个实例。**
+⇒ **给 B 线一问**：**在 c01／c12 上跑新印行**，看 `outline_adjust=` 是 `Some(1.5)` 还是 `None`
+（**`klara` 是 KK1 的 ForgeSkin，不能代表 KKUTS 那一族**）。
+
 ## 2026-12-11（一百零二）描边宽度的全链：**`_BakedNormal` 被旗标关着，而宽度遮罩是 `_Outline_Sampler`**
 
 ### 一、`_BakedNormal` 的语义（而它预设不参与 ⇒ 不是成因）
