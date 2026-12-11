@@ -11888,3 +11888,42 @@ SKINSHADE role=head part=cf_O_face material=cf_m_face_00 shader=Shader Forge/mai
 **以及法线那一支**（`normal detail scale stage=as_delivered role=head mesh=cf_O_face present=true value=0.449000`
 已经在同一个 log 里 —— **那是一个我们喂进去的值，而原作喂的是多少没有量过**）。
 
+## §AR178　**法线那一半排除掉了：我们的脸带的是原作自己写的法线**（协调者派的分界，纯读碼）
+
+### ① 读数链（每一环都指得出来）
+
+| 环节 | 碼 | 读数 |
+|---|---|---|
+| 解码 | `unity/mesh_channels.rs:103 decode_normals` | **读 Unity 的 normal 通道（VertexAttribute index 1）**，而那支函式的注解自己写着理由：**「Illusion 的脸有内腔三角形，所以几何法线算不出它们」** |
+| 传出 | `ffi.rs:1266` | `normals: if mesh.rest_normals.len()==n { … } else { ptr::null() }` |
+| 建 mesh | `KKSkeletalBuilder.cpp:696`／`:859` | 用 `View.reference_normals ? … : View.normals` |
+| 资产路 | `KKImportIndependentCardCommandlet.cpp:254` | **`bRecomputeNormals=false`** |
+
+**⇒ 三支判读里的第一支：带原作的，不是我们自己算的** ⇒ **法线／几何那一半排除**
+⇒ **而 ok-extract 里没有任何「重算部件法线」的碼**（`cross(` 的命中全在 `belly_bulge`，那是另一个功能）。
+
+### ② 而边界要写出来（它们是这条结论的条件）
+
+- **法线通道缺席时** `decode_normals` 回空 ⇒ **FFI 传 `null`** ⇒ **那时画面上的法线是 UE 给的，而那是一个差异来源**
+  —— **而脸不是这一种**（它的通道在，否则 `SKINSHADE` 那一带不会有明暗）；
+- **蒙皮会用 skin 矩阵变换法线** —— **那是两侧都做的事，不是差异**；
+- **`cloth_refine.rs:111` 会对衣物法线做 lerp、`card_plugins.rs:301` 在插件路上把 `rest_normals` 设成
+  `normals`** ⇒ **两者都不在脸这条路上**（明写，因为它们是「某些部件走另一条」的实例）。
+
+### ③ 而剩下那一半（detail）我这边有一个现成的指标可以交给 B 线
+
+同一个读卡器 log 里：
+```
+normal detail scale stage=as_delivered role=head mesh=cf_O_face present=true value=0.449000
+```
+（`session.rs:1311` 印的）⇒ **那是我们交付的法线细节强度** ⇒ **而原作喂多少没有量过**
+⇒ **若 B 线那支臂指向 `_DetailMask`／`_NormalMapDetail`，这个 0.449 就是第一个要并排的数。**
+
+### ④ 而 `ok.Mat` 的过滤规则照 B 线的要求写进说明了
+
+**它比对两样、都是不分大小写的子字串**：**component 的名字**（`Part_12`、`Mouth_2`）与
+**`OKPart=` 标签里的部件名**（`cf_O_noseline`）⇒ **不比对材质实例名、也不比对 parent**
+⇒ **所以 `hide KKUTS_Outline` 一个都碰不到，而 `hide SkinOutline` 透过标签碰到同样那四个**（B 線 2026-12-12）
+⇒ **而 `ok.Mat list <filter>` 会把两个名字与 parent 一起印，所以它是找「哪个字串碰得到」的那一步。**
+**⇒ 判準：一个过滤器要讲明它比对什麼，否则 0 永远分不出「没有」与「碰不到」。**
+

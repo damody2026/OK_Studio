@@ -31,6 +31,14 @@ namespace
 {
 // Every (component, slot, material) whose component name contains `Filter`. Components are iterated rather than
 // walked from an actor: the preview builds its meshes under several owners and this has to see all of them.
+//
+// **What the filter matches, so that a 0 can be told apart from "cannot reach it".** Two things, both
+// case-insensitive substrings: the **component's name** (`Part_12`, `Mouth_2`, `Skel_2`) and the **part name in
+// its `OKPart=` tag** (`cf_O_noseline`). It does **not** match the material instance's name (`MID_M_ForgeHair_0`)
+// and it does **not** match the **parent** material (`M_KKUTS_Outline_Flat`), which is why
+// `ok.Mat hide KKUTS_Outline` reaches nothing while `ok.Mat hide SkinOutline` reaches the same four components
+// through their `OKPart=` tag (B 線 2026-12-12). `ok.Mat list <filter>` prints both names next to each parent,
+// so it is the way to find the string that does reach a part.
 void ForEachMaterial(UWorld* World, const FString& Filter,
 	TFunctionRef<void(UMeshComponent&, int32, UMaterialInterface&)> Fn)
 {
@@ -212,5 +220,6 @@ FAutoConsoleCommandWithWorldArgsAndOutputDevice GMatCommand(TEXT("ok.Mat"),
 		return;
 	}
 	Out.Log(TEXT("ok.Mat list [filter] | show <filter> [param] | set <filter> <param> <v [v v [v]]> | hide|unhide <filter>"));
+	Out.Log(TEXT("  filter = substring of the component name or of its OKPart= tag; NOT the material or its parent"));
 }));
 }
