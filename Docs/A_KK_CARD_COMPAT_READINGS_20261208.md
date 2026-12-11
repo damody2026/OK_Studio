@@ -2545,6 +2545,46 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（三十九）粉色亮面那个三叉：**支①与支③都排除，剩支②（同一张贴图，材质把它画成粉色）**
+
+### 支①「我们扫的那张不是真正被画的那张」——**排除**
+
+两件读数合起来：
+
+| 读数 | 内容 |
+|---|---|
+| 长度对照（5 张卡） | 导出的 `head.png` 与 `OKTEXSET-FIELDS` 印的 `cf_O_face` **`_MainTex` 欄位长度逐张相同**（c01 263415、c04 432591、c05 457229、c06 289241、c12 328157）⇒ 我扫的就是那个欄位 |
+| 那两笔 ME 记录 | `OKTEXSET-SLOTS … name=cf_O_face runtime=6 shader_textures=4 **record_without_bytes=2 ["_MainTex","_NormalMap"]**` ⇒ ME 记了要换 `_MainTex`，**而没有 bytes** |
+
+而 UE 那侧（`KKRuntimeMaterial.cpp:283-333`，唯读）三件事决定结果：
+1. `Add` 在 `!Bytes && Length==0` 时 **什么都不绑**（`:284`）；
+2. `Add` 是**先写者赢**（`:285` 的 `for(Existing) … return true`）；
+3. `shader_textures` 回圈跑在 `Add(TEXT("_MainTex"),V.png,…)` **之前**（`:321` vs `:333`），
+   而**脸是 skin**（`ShaderKind` 不在 `2/8/9/11` 那个 item 分支里）。
+
+⇒ 那两笔「有记录没 bytes」是 **no-op** ⇒ **绑进 `cf_O_face._MainTex` 的就是 `V.png`**，
+而 `V.png` 就是 part 的 `png`（`ffi.rs:2058`），也就是导出那一份（`session.rs:6172` 的断言：
+`part.png == mesh.texture_png`）。**⇒ 支①排除。**
+
+### 支③「是同一张的其中一层，而合成的后一步覆盖掉了」——**排除**
+
+那层淡紫是在**最终合成结果**里量到的（7375 命中、最近点 `(332,156) rgb=(198,170,218)`，
+c01 c10 为 0 的负控），而上面刚证明**最终合成结果就是被绑的那一份** ⇒ **没有「后一步」** ⇒ 排除。
+
+### ⇒ 剩**支②**：同一张贴图，而材质／shader 把它画成粉色亮面
+
+**而这是消去法得到的，不是正面量到的** —— 我**没有**量到高光／gloss／ramp 把淡紫变粉的那一步。
+支②里**已排除一个候选**：ME 把 `cf_m_face_00` 切成 **KKUTS** 这件事**不区分两组** ——
+12 张里 9 张都切（c04 c05 c09 c11 受影响，而 **c01 c02 c03 c10 c12 也切**，c06 切 `KKUTSitem`、
+c07 c08 没切）⇒ 「因为切了 KKUTS 才粉」这条死。
+
+### 这一问的形状，和我们反复踩的那个同族
+
+**「你量的那个产出物，是不是真的就是被用的那一个」** —— 同族的前两次是
+「`cargo test --lib` 不建 `ok-extract.exe`」与「断言押在被生成的输出、而变量住在产生器」。
+这次的分辨方式是**一条链**：档 ← `p.png` → FFI `V.png` → UE `Add(_MainTex, V.png)`，
+而链上那个会抢先的东西（ME 的 `shader_textures`）被量出**没有 bytes**。
+
 ## 2026-12-11（三十八）**一个机制解释三笔 (丙)**：head detail 的「mod 不在」我们保留 prefab 贴图、原作设 null
 
 ### 读数（12 张参考卡，既有的 `head detail … the mod is not installed` 行，没加探针）
