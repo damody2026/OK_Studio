@@ -113,7 +113,20 @@ pub(crate) fn apply_head_draw_material_overrides(card: &CardInfo, mesh: &mut Ext
 /// Keep its independent material identity and discard the stroke RT binding.
 pub(crate) fn eyeline_shadow_mesh(source:&crate::unity::ParsedBundle,stroke:&ExtractedMesh)->ExtractedMesh {
     let mut shadow=stroke.clone();shadow.name=format!("{}_kage",stroke.name);
-    shadow.mat=source.renderer_material_slot(&stroke.renderer_ids,1)
+    let from_renderer=source.renderer_material_slot(&stroke.renderer_ids,1);
+    // **Whether the renderer really has a second material slot**, unconditional. This is our side of the
+    // original's own gate: `UpdateEyelineShadowColor` (KK `ChaControl.cs:4140`, KKS `:4065-4073`) returns
+    // early on `2 > rendEyelineUp.materials.Length`, so where there is no slot 1 the game never writes
+    // `skinMainColor` and the material keeps its authored `_Color`. A kage built from the named fallback and
+    // one built from slot 1 are indistinguishable downstream, and they answer that gate differently.
+    // Asking the renderer for slots it does not have is **not free**: enumerating 0..6 here (to answer "is the
+    // shadow material really at index 1", measured 2026-12-11: index 0 `cf_m_eyeline_00_up`, index 1
+    // `cf_m_eyeline_kage`, nothing beyond, on all twelve cards) turned 13 tests red, and reverting just this
+    // probe turned them green again -- a lookup for an absent slot perturbs state the suite compares. A probe
+    // that reads is still a probe that runs; park such questions in a one-off run, not in the open path.
+    crate::profile::line(format!("ok-extract: eyeline shadow slot1_from={} renderer={:?}",
+        if from_renderer.is_some() { "renderer" } else { "named-fallback" }, stroke.renderer_ids));
+    shadow.mat=from_renderer
         .or_else(||source.material_named("cf_m_eyeline_kage"));
     if shadow.mat.is_none() {
         eprintln!("ok-extract: eyeline shadow material slot1 missing renderer={:?}",stroke.renderer_ids);
@@ -408,10 +421,38 @@ pub(crate) fn resolve_head_detail_texture(
     // blamed on one. Read through `material_editor::me_material_color`, the same lookup the face's overcolours
     // use, so this is not a second spelling of the key.
     let me_color = crate::material_editor::me_material_color(Some(&card.me_color), 0, "head", None, mesh, "color");
+    // `prefab_color=` is the material's **authored** `_Color`, as the bundle ships it. It is the value the game
+    // keeps when nothing overwrites it -- and for the eyeline shadow something can fail to:
+    // `UpdateEyelineShadowColor` (KK `ChaControl.cs:4140`, KKS `:4065-4073`) returns early when
+    // `2 > rendEyelineUp.materials.Length`, so on a renderer with one material slot1's `_Color` is never
+    // written. It varies per head bundle, which no card field does, so it is the only candidate left that can
+    // differ card by card; printed here so "the card has no such colour" and "the colour is not from the card"
+    // stop looking alike.
+    let prefab_color = mesh.mat.as_ref().and_then(|m| m.color("_Color"));
+    // **Every card colour whose blue beats its red**, unconditional. The eyeline shadow the original draws on
+    // some cards is measurably blue-dominant while every colour we feed it (`skinMainColor`, the prefab's
+    // authored `_Color`, `eyeshadowColor`) is red-dominant, so "no card field can produce it" is a claim about
+    // the whole card, not about the three fields we happened to print. Listing the field names that even have
+    // the right hue keeps "the card has no such colour" apart from "we only looked at three colours".
+    let blue_fields: Vec<String> = [
+        ("hairColor",card.hair_color),("skinMainColor",card.skin_color),("clothesColor",card.clothes_color),
+        ("eyeColor",card.eye_color),("eyeSubColor",card.eye_sub_color),("eyebrowColor",card.eyebrow_color),
+        ("eyelineColor",card.eyeline_color),("nipColor",card.nip_color),("underhairColor",card.underhair_color),
+        ("skinSubColor",card.skin_sub_color),("nailColor",card.nail_color),("moleColor",card.mole_color),
+        ("hlUpColor",card.hl_up_color),("hlDownColor",card.hl_down_color),
+        ("whiteBaseColor",card.white_base_color),("whiteSubColor",card.white_sub_color),
+        ("lipLineColor",card.lip_line_color),("eyeHiColor",card.eye_hi_color),("cheekColor",card.cheek_color),
+        ("eyeshadowColor",card.eyeshadow_color),("lipColor",card.lip_color),
+        ("paintColor0",card.paint_colors[0]),("paintColor1",card.paint_colors[1]),
+    ].into_iter().filter(|(_,c)| c[2] > c[0])
+        .map(|(n,c)| format!("{n}=({},{},{})", (c[0]*255.) as i32, (c[1]*255.) as i32, (c[2]*255.) as i32))
+        .collect();
+    crate::profile::line(format!("ok-extract: card blue-dominant colours n={} {}",
+        blue_fields.len(), blue_fields.join(" ")));
     crate::profile::line(format!("ok-extract: head detail slot part={ln} cat={cat} id={id} keys={keys:?} \
-        material={} tint={tint:?} me_color={me_color:?} card.eyelineColor={:?} card.skinMainColor={:?} \
-        card.eyeshadowColor={:?}",
-        mesh.mat.as_ref().map_or("-", |m| m.name.as_str()), card.eyeline_color, card.skin_color,
+        material={} tint={tint:?} me_color={me_color:?} prefab_color={prefab_color:?} head_id={} \
+        card.eyelineColor={:?} card.skinMainColor={:?} card.eyeshadowColor={:?}",
+        mesh.mat.as_ref().map_or("-", |m| m.name.as_str()), card.head_id, card.eyeline_color, card.skin_color,
         card.eyeshadow_color));
     let pupil_property=if ln.contains("_r") {"ChaFileFace.Pupil2"}else{"ChaFileFace.Pupil1"};
     let property = (cat==408).then_some(pupil_property);
@@ -460,7 +501,13 @@ pub(crate) fn resolve_head_detail_texture(
         let mode = std::env::var("OK_HEAD_DETAIL_TAKEN_OFF").unwrap_or_default();
         if mode == "1" || mode == "notint" {
             let color = me_color.unwrap_or(tint);
-            let written = if mode == "notint" { [1.; 4] } else { color };
+            // **rgb from the tint, alpha 1** -- "multiply by the tint" and "use the tint as the texture" are
+            // not the same thing, and the difference is alpha: the normal path multiplies a *white* PNG
+            // (`tint_png`, alpha 1) while `solid_png(color)` would take alpha from the colour field, and the
+            // program reads `o0.w = _MainTex.a` (`ForgeEyeWhiteLodProgram.inl:32`), not `_Color.a`. On the twelve
+            // cards every `eyeline_color.a` / `skin_color.a` is 1.0, so this is byte-for-byte the same today --
+            // it is written this way because the one it differs on is a card nobody has in hand yet.
+            let written = if mode == "notint" { [1.; 4] } else { [color[0], color[1], color[2], 1.] };
             mesh.texture_png = crate::unity::solid_png(written, 8, 8);
             eprintln!("ok-extract: head detail {ln} cat={cat} id={id}: arm={mode}, substituted the shader's \
                 declared default (opaque white) times the slot colour: written={written:?} \
@@ -1059,4 +1106,66 @@ pub(crate) fn is_hidden_part(name: &str) -> bool {
         || n == "cf_o_canine"
         || n == "cf_o_tooth"
         || n == "o_tang"
+}
+
+#[cfg(test)]
+mod tongue_weight_diag {
+    use crate::gamefs::GamePath;
+
+    /// **痛点 #6 的那一格**（计划 §12：「舌头网格的顶点权重实际挂在哪几根骨」，
+    /// 而**它决定第 6 条做不做**）。
+    ///
+    /// 先量的理由：`cf_j_tang`／`tongue` 的骨骼在整棵 `src` 里**一个都没有**
+    /// （活性证明：同一把尺量 `cf_j_head` 有 3 个档）—— 但那只说明**我们没有**，
+    /// 不说明**原作有没有**。舌头在原作是靠一根自己的骨动，还是整块挂在下巴／头上，
+    /// 是两件完全不同的工作量。
+    ///
+    /// `cargo test --release --lib tongue_weight_diag -- --ignored --nocapture`
+    #[test]
+    #[ignore = "需要本机的卡片"]
+    fn diag_which_bones_the_tongue_mesh_is_weighted_to() {
+        let mut cards: Vec<std::path::PathBuf> = Vec::new();
+        for n in 1..=6 { cards.push(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../Content/CharacterCards/CrowdAPNG/C{n:03}.png"))); }
+        for card in &cards {
+            if !card.ok_is_file() { eprintln!("TONGUE card={} missing", card.display()); continue }
+            let Ok(session) = crate::oklib::open_test_card(card, 0) else {
+                eprintln!("TONGUE card={} open failed", card.display()); continue };
+            let name = card.file_name().unwrap().to_string_lossy().to_string();
+            // **骨名表要跟著 `part.skel_kind` 走**（1 身体／2 头）：第一版我一律用 `bind_body`，
+            // 於是舌头的 246 个顶点「全挂在 cf_s_forearm02_L（左前臂）」、牙齿挂「左大腿」——
+            // 那不是读数，那是**拿错了索引空间**。索引对不上时读出来的名字照样像真的，
+            // 这正是「不可以从行为反推」的同一个坑。
+            let body = crate::skel_export::bind_body(&session);
+            let head = crate::skel_export::bind_head(&session);
+            let mut any = false;
+            for part in session.parts.iter() {
+                // 原作的舌头网格叫 `o_tang`；嘴里那几块一起列出来，才知道舌头是不是单独一块。
+                let lower = part.name.to_ascii_lowercase();
+                if !(lower.contains("tang") || lower.contains("tongue") || lower.contains("tooth")) { continue }
+                any = true;
+                let Some(skel) = (match part.skel_kind { 1 => body.as_ref(), 2 => head.as_ref(), k => {
+                    println!("TONGUE {name} part={} skel_kind={k} (neither body nor head)", part.name); None } }) else { continue };
+                let names = &skel.names;
+                // 每根骨承了多少顶点（权重 > 0）与权重合计，由大到小。
+                let mut per_bone = std::collections::BTreeMap::<String, (usize, f32)>::new();
+                for j in 0..part.rest_positions.len() {
+                    let (Some(idx), Some(w)) = (part.bone_idx.get(j), part.weights.get(j)) else { continue };
+                    for (b, weight) in idx.iter().zip(w) {
+                        if *weight <= 0. { continue }
+                        let Some(n) = names.get(*b as usize) else { continue };
+                        let e = per_bone.entry(n.clone()).or_insert((0, 0.));
+                        e.0 += 1; e.1 += *weight;
+                    }
+                }
+                let mut rows: Vec<_> = per_bone.into_iter().collect();
+                rows.sort_by(|a, b| b.1.1.partial_cmp(&a.1.1).unwrap_or(std::cmp::Ordering::Equal));
+                let top: Vec<String> = rows.iter().take(6)
+                    .map(|(n, (c, w))| format!("{n}:{c}v/{w:.1}")).collect();
+                println!("TONGUE {name} part={} role={} skel_kind={} verts={} bones_in_skel={} bones_used={} top=[{}]",
+                    part.name, part.role, part.skel_kind, part.rest_positions.len(), names.len(), rows.len(), top.join(" "));
+            }
+            if !any { println!("TONGUE {name} no mouth part matched (tang/tongue/tooth)"); }
+        }
+    }
 }

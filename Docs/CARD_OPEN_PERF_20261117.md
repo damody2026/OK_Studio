@@ -851,6 +851,10 @@ Tools\lua\lua.exe Tools\card_open_baseline.lua [-Cards DIR] [-Library DIR] [-Rou
 ```
 
 - **固定六张代表卡**：`crowd_C001`／`crowd_C006`／`crowd_C049`／`demo_C050`／`heroine_klara`／`heroine_megumin`
+  —— **这六张是时间夹具，不是画面夹具**（2026-12-11）：`heroine_klara` 在 ME 清单上有
+  **14 笔同身分冲突**，而 `fb4063ac9` 把折叠从「取最后一列」改成原作的「取第一列」
+  ⇒ **那一刀前后它的画面不同**。时间读数不受影响（这里量的是开卡做多少工），
+  但要拿这六张对画面，先读 `Docs/PAIN_POINTS_IMPL_1_4_5_9_20261207.md` §T／§T.2 的名单。
   （就是第三节正确性比对用的那组）。少任何一张会**报错并列出少哪几张**，不会悄悄跑短一趟——
   四张卡的基准和六张的不可比，而数字本身不会告诉你。卡片目录预设找 `E:/OKPackage/TestCards-20261118`，
   其次 `Content/CharacterCards/CrowdAPNG`；都没有就 `-Cards <目录>`。

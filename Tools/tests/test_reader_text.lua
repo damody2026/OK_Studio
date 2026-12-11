@@ -470,4 +470,37 @@ print(("文字表 reader.* id：%d（三個語言一致時）"):format(#sorted(T
 print(("程式與頁面定義檔問到的 id：%d"):format(#sorted(ASKED)))
 print(("還寫死在程式裡的中文：%d 條（%d 個檔案）"):format(hardcoded()))
 
+T:case("a_generated_table_does_not_smuggle_screen_text_past_the_term_table", function(t)
+  -- **一个被生成的档会绕过所有只看手写来源的门。** 2026-12-11：七根碰撞体滑桿的中文标签
+  -- 被我硬写进 `Tools/generate_bone_controls.lua`，而这支测试当时 11 tests OK ——
+  -- 它扫的是 `Source/OpenKoikatsu` 的 `.cpp`／`.inl`，看不到产生器；
+  -- 而 UE 那道 `OpenKoikatsu.Gallery.ChineseSettings` 检查的是「label 有没有中文」，
+  -- 我那个字**已经是中文**，所以也照样绿。画面上出来的是「腰部碰撞範圍 2 縮放 位移 X」
+  -- （绕过词条表 ⇒ 别的语言拿不到；而 `advanced` 的 `split(label, " Scale")` 又切不掉中文）。
+  --
+  -- 所以这里量的是**产生器自己**：`OKBoneControls.h` 的标签是 emit 时由 `M.translate_label`
+  -- 翻出来的 ⇒ **产生器里的程式必须是 ASCII**，画面上的字一律由词条表给。
+  -- 注解不算（它到不了标签），所以先去掉 Lua 注解再看。
+  local GENERATORS = { "Tools/generate_bone_controls.lua" }
+  local function strip_lua_comments(src)
+    src = src:gsub("%-%-%[%[.-%]%]", "")            -- --[[ 块注解 ]]
+    return (src:gsub("%-%-[^\n]*", ""))            -- -- 行注解
+  end
+  local bad = {}
+  for _, rel in ipairs(GENERATORS) do
+    local src = assert(ok.path.read_text(rel), rel .. " 读不到 —— 这支检查的沉默会和通过一样")
+    -- 活性证明：档案真的读进来了，而且里面真的有字串可量。
+    t:truthy(#src > 2000, rel .. " 只有 " .. #src .. " 个字元，这把尺没有在量东西")
+    local code = strip_lua_comments(src)
+    t:truthy(code:find('TEXT(', 1, true) or code:find('"', 1, true), rel .. " 去掉注解后没有字串了")
+    for line in code:gmatch("[^\n]+") do
+      if line:find("[\194-\244][\128-\191]") then
+        bad[#bad + 1] = rel .. ": " .. line:gsub("^%s+", "")
+      end
+    end
+  end
+  table.sort(bad)
+  t:eq(bad, {})
+end)
+
 T:run()

@@ -3479,6 +3479,11 @@ public:
 	TArray<TSharedPtr<FJsonObject>> AccPickItems;     // 這一頁的素材（key／id／name／guid／parent／hide_hair）
 	TArray<TSharedPtr<int32>> AccCategoryOptions, AccPickOptions;
 	TMap<int32, TSharedPtr<FJsonObject>> AccChangeStaged; // 暫存的換件：槽 → 那一筆 `accessory_change`
+	// 複製／轉移（§Q）：目的槽 → 那一筆 `accessory_transfer`／`accessory_copy`。槽的清單和上面的「槽」同一份
+	// （卡片報回來幾個就是幾個，額外飾品槽本來就在裡面），套數來自 `properties` 報告的 `outfits`。
+	TMap<int32, TSharedPtr<FJsonObject>> AccMoveStaged;
+	TArray<TSharedPtr<int32>> AccMoveFromOptions, AccMoveOutfitOptions;
+	int32 AccMoveFrom = 0, AccMoveOutfit = 0, AccOutfits = 1;
 	int32 AccPickCategory = 121, AccPickPage = 0, AccPickTotal = 0, AccPickAt = 0;
 	FString AccPickNote;                              // 那一趟自己報的件數、頁與秒數
 	bool bAccPickBusy = false;
@@ -3569,7 +3574,12 @@ public:
 					for (const TSharedPtr<FJsonValue>& V : *Parents)
 					{ const TSharedPtr<FJsonObject>* P = nullptr; if (V.IsValid() && V->TryGetObject(P) && P) Self->AccParents.Add(*P); }
 				Self->AccRowsFor = Self->AccRows.IsEmpty() ? FString() : Who;
-				Self->AccReadNote = FString::Printf(TEXT("%d 列／%.2f 秒／%s"), Self->AccRows.Num(), Took,
+				// 套數是卡片自己的（`appearance.rs` 的 `properties` 報告帶 `outfits`，`coordinate_ops::count`）：
+				// 複製那一列要用它列「從第幾套」。報告沒有這個欄位（舊的 ok-extract）就當一套，那一列自己不出現。
+				double Outfits = 1;
+				Self->AccOutfits = Data->TryGetNumberField(TEXT("outfits"), Outfits) && Outfits >= 1 && Outfits <= 4096
+					? int32(Outfits) : 1;
+				Self->AccReadNote = FString::Printf(TEXT("%d 列／%d 套／%.2f 秒／%s"), Self->AccRows.Num(), Self->AccOutfits, Took,
 					Root.IsEmpty() ? TEXT("沒有遊戲目錄：說不出哪些槽有東西") : TEXT("有遊戲目錄"));
 				Self->SetStatus(Self->AccRows.IsEmpty() ? FString(TEXT("這張卡沒有飾品的可編輯欄位")) : TEXT("飾品欄位：") + Self->AccReadNote);
 				Self->RebuildProperties();
@@ -3667,6 +3677,70 @@ public:
 		FJsonSerializer::Serialize(Merged, TJsonWriterFactory<>::Create(&Out));
 		return true;
 	}
+	/** 把暫存的複製／轉移併進既有的 `AppearanceOps`：**寫到同一個目的槽**的舊那一筆取代掉，別的原樣留著。
+	 *
+	 *  目的槽怎麼認：`accessory_transfer` 看 `to`，`accessory_copy` 看 `slots` 的第一個（面板一次只排一槽）。
+	 *  兩種 op 都進同一個暫存集，因為它們寫的是同一個東西 —— 這一槽 —— 只是來源不同。
+	 *
+	 *  **這一支是純函數**，守門是 OKStudioAppearanceOpsTest.cpp 的 AppearanceMovesMerge。空的暫存集回 false。 */
+	static bool MergeAccessoryMoves(const FString& Existing, const TMap<int32, TSharedPtr<FJsonObject>>& Staged, FString& Out)
+	{
+		if (Staged.IsEmpty()) return false;
+		TArray<TSharedPtr<FJsonValue>> Merged;
+		if (!Existing.IsEmpty() && !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Existing), Merged)) return false;
+		Merged.RemoveAll([&Staged](const TSharedPtr<FJsonValue>& V)
+		{
+			const TSharedPtr<FJsonObject>* O = nullptr;
+			FString Name;
+			if (!(V.IsValid() && V->TryGetObject(O) && O && (*O)->TryGetStringField(TEXT("op"), Name))) return false;
+			double To = 0;
+			if (Name == TEXT("accessory_transfer")) return (*O)->TryGetNumberField(TEXT("to"), To) && Staged.Contains(int32(To));
+			if (Name != TEXT("accessory_copy")) return false;
+			const TArray<TSharedPtr<FJsonValue>>* Slots = nullptr;
+			return (*O)->TryGetArrayField(TEXT("slots"), Slots) && Slots && Slots->Num() > 0
+				&& Staged.Contains(int32((*Slots)[0]->AsNumber()));
+		});
+		for (const TPair<int32, TSharedPtr<FJsonObject>>& Pair : Staged)
+			if (Pair.Value.IsValid()) Merged.Add(MakeShared<FJsonValueObject>(Pair.Value));
+		Out.Reset();
+		FJsonSerializer::Serialize(Merged, TJsonWriterFactory<>::Create(&Out));
+		return true;
+	}
+	/** 這兩個來源下拉的值：`0..Count-1` 裡**跳過 `Excluded`**（目的本身不在清單裡）。
+	 *
+	 *  **這是實機那一趟抓到的**（§Q.2 ③）：原本只 `Clamp`，於是預設值 0 落在被排除掉的那一項上 ——
+	 *  下拉顯示「槽 0」而清單從「槽 1」開始，第一次按「排進來」一定無效（會被擋下並報
+	 *  「來源和目的是同一個槽」）。不會寫錯東西，但那一下使用者按了等於沒按。
+	 *
+	 *  沒有別的可挑時（`Count<=1`，或只有被排除的那一個）回 `Excluded`：那時清單是空的，
+	 *  那兩列本來就不畫。 */
+	static int32 PickableOther(int32 Current, int32 Count, int32 Excluded)
+	{
+		if (Count <= 1) return Excluded;
+		Current = FMath::Clamp(Current, 0, Count - 1);
+		if (Current != Excluded) return Current;
+		return Excluded == 0 ? 1 : 0;
+	}
+	/** 同一套裡把另一個槽複製到這一槽（原作的「轉移」窗，來源那一槽**留著**）。 */
+	static TSharedPtr<FJsonObject> AccessoryTransferOp(int32 From, int32 To)
+	{
+		const TSharedRef<FJsonObject> Op = MakeShared<FJsonObject>();
+		Op->SetStringField(TEXT("op"), TEXT("accessory_transfer"));
+		Op->SetNumberField(TEXT("from"), From);
+		Op->SetNumberField(TEXT("to"), To);
+		return Op;
+	}
+	/** 從別的一套服裝把**同一個槽號**複製過來（原作的「複製」窗；`accessory_copy` 的語意就是同槽對同槽）。 */
+	static TSharedPtr<FJsonObject> AccessoryCopyOp(int32 FromOutfit, int32 Slot)
+	{
+		const TSharedRef<FJsonObject> Op = MakeShared<FJsonObject>();
+		Op->SetStringField(TEXT("op"), TEXT("accessory_copy"));
+		Op->SetNumberField(TEXT("from_outfit"), FromOutfit);
+		TArray<TSharedPtr<FJsonValue>> Slots;
+		Slots.Add(MakeShared<FJsonValueNumber>(Slot));
+		Op->SetArrayField(TEXT("slots"), Slots);
+		return Op;
+	}
 	/** 這一槽要換上哪一件：`accessory_change` 一筆（`id` 為 null ＝ 脫下，而分類照樣要帶，因為 target key
 	 *  是 `accessory<槽>_<分類>`）。欄位一個不多一個不少，就是 `accessory_ops::changes` 讀的那幾個。 */
 	static TSharedPtr<FJsonObject> AccessoryChangeOp(int32 Slot, int32 Category, const TSharedPtr<FJsonObject>& Item)
@@ -3724,7 +3798,7 @@ public:
 	/** 套用暫存的那幾列與那幾筆換件：一次寫進 `AppearanceOps`、一次 `Changed()`、一次重建。 */
 	void ApplyStagedAccessoryEdits(FOKSceneObject& X)
 	{
-		if (AccStaged.IsEmpty() && AccChangeStaged.IsEmpty()) return;
+		if (AccStaged.IsEmpty() && AccChangeStaged.IsEmpty() && AccMoveStaged.IsEmpty()) return;
 		FString Json = X.Character.AppearanceOps;
 		if (!AccChangeStaged.IsEmpty())
 		{
@@ -3740,9 +3814,17 @@ public:
 			{ SetStatus(TEXT("這個角色既有的外觀編輯不是 JSON 陣列，沒有動它：") + X.Character.AppearanceOps.Left(120)); return; }
 			Json = WithEdits;
 		}
+		if (!AccMoveStaged.IsEmpty())
+		{
+			FString WithMoves;
+			if (!MergeAccessoryMoves(Json, AccMoveStaged, WithMoves))
+			{ SetStatus(TEXT("這個角色既有的外觀編輯不是 JSON 陣列，沒有動它：") + X.Character.AppearanceOps.Left(120)); return; }
+			Json = WithMoves;
+		}
 		X.Character.AppearanceOps = Json;
 		AccStaged.Reset();
 		AccChangeStaged.Reset();
+		AccMoveStaged.Reset();
 		Changed();
 	}
 	/** 飾品的外觀編輯（E2a，計畫 §E.2a）：掛點／位移／顏色／停止擺動 四列，一次看一個槽。
@@ -3753,8 +3835,8 @@ public:
 	void CharacterAccessoryEdits(FOKSceneObject* O)
 	{
 		if (!O) return;
-		const int32 Id = O->Id;
-		const FString Card = O->Character.Card, Who = Card + TEXT("|") + FString::FromInt(O->Character.Outfit);
+		const int32 Id = O->Id, Outfit = O->Character.Outfit;
+		const FString Card = O->Character.Card, Who = Card + TEXT("|") + FString::FromInt(Outfit);
 		Label(TEXT("飾品的外觀編輯（掛點／位移／顏色）"));
 		Row(bAccBusy ? TEXT("讀取中") : AccRowsFor == Who ? TEXT("可編輯欄位") : TEXT("可編輯欄位（未讀）"),
 			OKStudioStyle::Button(TAttribute<FText>::CreateLambda([this, Who]
@@ -3947,7 +4029,70 @@ public:
 				{ const TSharedPtr<FJsonValue> V = AccValue(Key); bool bOn = false; return V.IsValid() && V->TryGetBool(bOn) && bOn; },
 				[this, Key](bool bOn) { AccStaged.Add(Key, MakeShared<FJsonValueBoolean>(bOn)); }), 0.3f);
 		}
-		Row(FString::Printf(TEXT("暫存 %d 筆／換件 %d"), AccStaged.Num(), AccChangeStaged.Num()), SNew(SHorizontalBox)
+		// 複製／轉移（§Q）：同一套裡從別的槽搬過來，或從別的一套把**同一個槽號**搬過來。槽的清單就是上面那一份
+		// （卡片報回來幾個就是幾個 ⇒ MoreAccessories 的額外槽本來就在裡面，不必再開一條路），
+		// 套數是 `properties` 報告的 `outfits`（卡片自己的數，不是常數）。
+		// 一槽只排一件事：這一槽已經暫存了換件就不給排複製 —— 兩筆寫同一個槽，誰先誰後決定結果，
+		// 而那個順序今天沒有定義，所以寧可不給排。
+		{
+			const bool bChangeHere = AccChangeStaged.Contains(Slot);
+			const TSharedPtr<FJsonObject>* Staged = AccMoveStaged.Find(Slot);
+			AccMoveFrom = PickableOther(AccMoveFrom, Slots, Slot);
+			AccMoveFromOptions.Reset();
+			for (int32 I = 0; I < Slots; ++I) if (I != Slot) AccMoveFromOptions.Add(MakeShared<int32>(I));
+			AccMoveOutfit = PickableOther(AccMoveOutfit, AccOutfits, Outfit);
+			AccMoveOutfitOptions.Reset();
+			for (int32 I = 0; I < AccOutfits; ++I) if (I != Outfit) AccMoveOutfitOptions.Add(MakeShared<int32>(I));
+			FString Note = TEXT("沒有排");
+			if (Staged && Staged->IsValid())
+			{
+				FString Name;
+				double From = 0, FromOutfit = 0;
+				(*Staged)->TryGetStringField(TEXT("op"), Name);
+				if (Name == TEXT("accessory_transfer") && (*Staged)->TryGetNumberField(TEXT("from"), From))
+					Note = FString::Printf(TEXT("＊從槽 %d 複製過來"), int32(From));
+				else if ((*Staged)->TryGetNumberField(TEXT("from_outfit"), FromOutfit))
+					Note = FString::Printf(TEXT("＊從第 %d 套複製過來"), int32(FromOutfit) + 1);
+			}
+			else if (bChangeHere) Note = TEXT("這一槽已經排了換件");
+			Row(TEXT("複製到這一槽"), OKStudioStyle::Label(FText::FromString(Note), 10.f), 0.3f);
+			if (!bChangeHere && !AccMoveFromOptions.IsEmpty())
+				Row(TEXT("從同一套的哪一槽"), SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0.f, 0.f, 1.f, 0.f)
+					[
+						Combo(&AccMoveFromOptions, [](int32 I) { return FString::Printf(TEXT("槽 %d"), I); },
+							[this] { return AccMoveFrom; }, [this](int32 I) { AccMoveFrom = I; RebuildProperties(); })
+					]
+					+ SHorizontalBox::Slot().FillWidth(1.f)
+					[
+						OKStudioStyle::Button(FText::FromString(TEXT("排進來")), [this, Slot]
+							{
+								if (AccMoveFrom == Slot) { SetStatus(TEXT("來源和目的是同一個槽")); return; }
+								AccMoveStaged.Add(Slot, AccessoryTransferOp(AccMoveFrom, Slot));
+								RebuildProperties();
+							}, 0.f, 18.f, false, 10.f, OKStudioStyle::Input())
+					], 0.3f);
+			if (!bChangeHere && !AccMoveOutfitOptions.IsEmpty())
+				Row(TEXT("從哪一套服裝"), SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0.f, 0.f, 1.f, 0.f)
+					[
+						Combo(&AccMoveOutfitOptions, [](int32 I) { return FString::Printf(TEXT("第 %d 套"), I + 1); },
+							[this] { return AccMoveOutfit; }, [this](int32 I) { AccMoveOutfit = I; RebuildProperties(); })
+					]
+					+ SHorizontalBox::Slot().FillWidth(1.f)
+					[
+						OKStudioStyle::Button(FText::FromString(TEXT("排進來（同槽號）")), [this, Slot, Outfit]
+							{
+								if (AccMoveOutfit == Outfit) { SetStatus(TEXT("來源和目的是同一套服裝")); return; }
+								AccMoveStaged.Add(Slot, AccessoryCopyOp(AccMoveOutfit, Slot));
+								RebuildProperties();
+							}, 0.f, 18.f, false, 10.f, OKStudioStyle::Input())
+					], 0.3f);
+			if (Staged)
+				Row(TEXT(""), OKStudioStyle::Button(FText::FromString(TEXT("取消這一槽的複製")),
+					[this, Slot] { AccMoveStaged.Remove(Slot); RebuildProperties(); }, 0.f, 18.f, false, 10.f), 0.3f);
+		}
+		Row(FString::Printf(TEXT("暫存 %d 筆／換件 %d／複製 %d"), AccStaged.Num(), AccChangeStaged.Num(), AccMoveStaged.Num()), SNew(SHorizontalBox)
 			+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0.f, 0.f, 1.f, 0.f)
 			[
 				OKStudioStyle::Button(FText::FromString(TEXT("套用（重建角色）")), [this, Id]
@@ -3956,7 +4101,7 @@ public:
 			]
 			+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0.f, 0.f, 1.f, 0.f)
 			[
-				OKStudioStyle::Button(FText::FromString(TEXT("放棄暫存")), [this] { AccStaged.Reset(); AccChangeStaged.Reset(); RebuildProperties(); }, 0.f, 18.f, false, 10.f)
+				OKStudioStyle::Button(FText::FromString(TEXT("放棄暫存")), [this] { AccStaged.Reset(); AccChangeStaged.Reset(); AccMoveStaged.Reset(); RebuildProperties(); }, 0.f, 18.f, false, 10.f)
 			]
 			+ SHorizontalBox::Slot().FillWidth(1.f)
 			[
@@ -3967,6 +4112,7 @@ public:
 						X->Character.AppearanceOps.Reset();
 						AccStaged.Reset();
 						AccChangeStaged.Reset();
+						AccMoveStaged.Reset();
 						Changed();
 						RebuildProperties();
 					}, 0.f, 18.f, false, 10.f)

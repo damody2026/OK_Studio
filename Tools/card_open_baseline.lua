@@ -28,6 +28,13 @@ local root = path.parent(path.parent(path.abs(arg[0])))
 
 -- The fixed set: OK 卡 C001／C006／C049／C050 ＋ klara ＋ megumin (Docs/CARD_OPEN_PERF_20261117.md 第三节). Fixed on
 -- purpose — a baseline whose input moves measures nothing. Names, not paths: cards never enter version control.
+-- 這六張是**時間夾具，不是畫面夾具**。
+-- `heroine_klara` 在 ME 的清單上有 **14 筆同身分衝突**（同一個
+-- `(ObjectType, CoordinateIndex, Slot, MaterialName, Property)` 出現多列而值不同）⇒
+-- `fb4063ac9` 之前我們取最後一列、之後取第一列（原作一律 `FirstOrDefault`），
+-- **那一刀前後它的畫面不同**。時間讀數不受影響（這裡量的是開卡做多少工），
+-- 但**要拿這六張對畫面之前先讀這一段**：出處與名單在
+-- `Docs/PAIN_POINTS_IMPL_1_4_5_9_20261207.md` §T／§T.2。
 local CARDS = {
   "crowd_C001.png", "crowd_C006.png", "crowd_C049.png",
   "demo_C050.png", "heroine_klara.png", "heroine_megumin.png",

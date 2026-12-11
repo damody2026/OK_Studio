@@ -212,3 +212,69 @@ pub fn decode(binary: &[u8]) -> Vec<AbmBone> {
     }
     res
 }
+
+#[cfg(test)]
+mod collider_bone_value_diag {
+    /// **痛点 #5「补那 7 根滑桿」的价值分母**：真卡上有多少张带着那 7 根碰撞体骨的
+    /// ABMX 值，而那些值是不是 1.0（＝与不改无异）。
+    ///
+    /// 型别层面「可能」才值得数：ABMX 的资料是**按名字的任意骨**（`AbmBone { name: String, … }`），
+    /// 而 ABMX 的**进阶介面**（`KKABMX_AdvancedGUI.cs:243` 的 `BoneSearcher.GetAllBones`）
+    /// 列出骨架上的全部骨 ⇒ 原作使用者改得到这 7 根，只是**基本介面**（`InterfaceData.cs`）
+    /// 没有给它们标签 —— 而我们那张表是从基本介面产生的。
+    ///
+    /// `OK_ABMX_CARDS=<dir>[;<dir>] cargo test --release --lib collider_bone_value_diag -- --ignored --nocapture`
+    #[test]
+    #[ignore = "需要本机的卡片"]
+    fn diag_cards_carrying_values_on_the_seven_collider_bones() {
+        const MISSING: [&str; 7] = ["cf_hit_bust00", "cf_hit_neck", "cf_hit_spine02",
+            "cf_hit_spine03", "cf_hit_spine03_2", "cf_hit_waist01", "cf_hit_waist02"];
+        // 活性证明用的那一边：这 11 根**有**滑桿（`InterfaceData.cs` 给了标签）。
+        const HAVE: [&str; 11] = ["cf_hit_arm_", "cf_hit_berry", "cf_hit_bust02_", "cf_hit_head",
+            "cf_hit_shoulder_", "cf_hit_siri_", "cf_hit_spine01", "cf_hit_spine02_",
+            "cf_hit_thigh01_", "cf_hit_thigh02_", "cf_hit_waist_"];
+        let Ok(dirs) = std::env::var("OK_ABMX_CARDS") else { eprintln!("ABMXCOL set OK_ABMX_CARDS"); return };
+        for dir in dirs.split(';').filter(|d| !d.is_empty()) {
+            let Ok(rd) = std::fs::read_dir(dir) else { eprintln!("ABMXCOL dir={dir} unreadable"); continue };
+            let (mut cards, mut with_abm) = (0usize, 0usize);
+            let (mut cards_missing, mut cards_missing_nonunit) = (0usize, 0usize);
+            let (mut cards_have, mut cards_have_nonunit) = (0usize, 0usize);
+            let mut per_bone = std::collections::BTreeMap::<String, (usize, usize)>::new();
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.extension().and_then(|x| x.to_str()).map(|x| !x.eq_ignore_ascii_case("png")).unwrap_or(true) { continue }
+                let Ok(info) = crate::card::parse_card(&p) else { continue };
+                cards += 1;
+                if info.abm.is_empty() { continue }
+                with_abm += 1;
+                let (mut hit_missing, mut hit_missing_nonunit) = (false, false);
+                let (mut hit_have, mut hit_have_nonunit) = (false, false);
+                for b in &info.abm {
+                    // 「非 1.0」＝ 任一 coord 的 scale／length 偏离 1、或 pos／rot 偏离 0。
+                    let nonunit = b.coord.iter().any(|c| c.scale.iter().any(|v| (v - 1.0).abs() > 1e-6)
+                        || (c.length - 1.0).abs() > 1e-6
+                        || c.pos.iter().chain(c.rot.iter()).any(|v| v.abs() > 1e-6));
+                    if MISSING.contains(&b.name.as_str()) {
+                        hit_missing = true;
+                        if nonunit { hit_missing_nonunit = true }
+                        let slot = per_bone.entry(b.name.clone()).or_default();
+                        slot.0 += 1;
+                        if nonunit { slot.1 += 1 }
+                    } else if HAVE.iter().any(|h| b.name.starts_with(h)) {
+                        hit_have = true;
+                        if nonunit { hit_have_nonunit = true }
+                    }
+                }
+                if hit_missing { cards_missing += 1 }
+                if hit_missing_nonunit { cards_missing_nonunit += 1 }
+                if hit_have { cards_have += 1 }
+                if hit_have_nonunit { cards_have_nonunit += 1 }
+            }
+            println!("ABMXCOL dir={dir} cards={cards} with_abm={with_abm} \
+                missing7_cards={cards_missing} missing7_nonunit={cards_missing_nonunit} \
+                have11_cards={cards_have} have11_nonunit={cards_have_nonunit}");
+            let per: Vec<String> = per_bone.iter().map(|(b, (n, nu))| format!("{b}:{n}/{nu}nonunit")).collect();
+            println!("ABMXCOL dir={dir} per_bone=[{}]", per.join(" "));
+        }
+    }
+}

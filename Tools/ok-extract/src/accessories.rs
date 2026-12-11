@@ -643,10 +643,12 @@ pub(crate) fn me_shader_registration_in_tree(game_root: &Path, shader: &str,
         let Some((_, tail)) = tag.split_once("AssetBundle=\"") else { continue; };
         let Some((bundle_name, _)) = tail.split_once('"') else { continue; };
         let Some(bundle) = crate::mods::zipmod_bundle_named(&zip, bundle_name) else { continue; };
-        // Migrate nested-table registrations for the implemented native
-        // MainItemPlus adapter. Other new Vanilla+ families need their own UE
-        // programs before replacing the established preview shader path.
-        let usable=if shader.eq_ignore_ascii_case("xukmi/MainItemPlus") {
+        // Migrate nested-table registrations for the Vanilla+ families the UE side has its own program
+        // for -- `XUKMI_WITH_UE_PROGRAM`, which the gate keeps equal to the names that file compares
+        // against. Spelling the condition from that list instead of by hand is the point: the hand-written
+        // one refused `xukmi/EyeWPlus` for months after UE grew its program (measured 2026-12-11).
+        // The rest still need their own UE programs before replacing the established preview shader path.
+        let usable=if XUKMI_WITH_UE_PROGRAM.iter().any(|n|shader.eq_ignore_ascii_case(n)) {
             crate::unity::shader_bundle_has_dxbc(&bundle,shader)
         } else if shader.to_ascii_lowercase().starts_with("xukmi/") { false } else {crate::unity::shader_bundle_has_legacy_dxbc(&bundle,shader)};
         if usable {
@@ -1831,6 +1833,151 @@ mod me_shader_recording_tests {
             .and_then(|v| bincode::deserialize(v).ok())
             .expect("the card carries an answer for this shader");
         assert_eq!(recorded, answered, "the recorded answer is the one the open used");
+    }
+}
+
+/// The `xukmi/*` shader names whose MaterialEditor switch we honour, because the UE side has its own
+/// program for each. Kept pinned to that side by
+/// `me_shader_xukmi_gate_tests::the_two_hand_written_lists_have_not_drifted_apart`: the names here and
+/// the names `KKRuntimeSharedMaterial.cpp` compares against must agree in BOTH directions, because the
+/// drift measured on 2026-12-11 went both ways (`EyeWPlus` had a UE recipe while this side refused it;
+/// `MainAlphaPlus` is accepted here while UE has no program of its own for it).
+pub(crate) const XUKMI_WITH_UE_PROGRAM: &[&str] = &["xukmi/MainItemPlus", "xukmi/EyeWPlus"];
+
+/// Accepted without a UE program of its own, by a named stand-in recipe (`why=xukmi-standin`). Each entry
+/// is an exception to the gate above, and the gate also pins the exception the other way: a name here that
+/// *gains* a UE program must be moved to `XUKMI_WITH_UE_PROGRAM`, or the exception goes stale in silence.
+pub(crate) const XUKMI_STANDIN: &[&str] = &["xukmi/MainAlphaPlus"];
+
+#[cfg(test)]
+mod me_shader_xukmi_gate_tests {
+    /// Both forms the UE side writes the comparison in (`Shader==TEXT("x")` and
+    /// `Shader.Equals(TEXT("x"),ESearchCase::IgnoreCase)`). A rewrite into a table or a loop makes this find
+    /// nothing -- and a parser that finds nothing must FAIL, not pass vacuously, so the count and the anchors
+    /// below are asserted before any set comparison (reverse-armed 2026-12-11: breaking the match token makes
+    /// this test red with "parsed only 0 names", it does not pass).
+    /// A name we bind under that **no declaration table declares** is a write into nothing: the value travels, and
+    /// reaches no shader. Measured twice in one place 2026-12-11 (`_NormalDetailScale`, `_NormalDetail_ST`, both
+    /// live: 22-33 parts a card carry a non-zero detail scale, ME overriding it to 1.5 on c01's body), and c06 is
+    /// its mirror from the other side (the game writes `_Color`, `Forge/main_alpha` does not declare it).
+    ///
+    /// Scope is deliberate: this gate pins **the detail-normal trio** (`_NormalMapDetail`, its `_ST`, its scale),
+    /// not every bound name -- enumerating all of them is the candidate class fix, not this cut.
+    ///
+    /// Supported spellings of the UE side, so a rewrite does not make this find nothing silently:
+    /// `SkinScalar(TEXT("x"),...)`, `SkinColor(TEXT("x"),...)`, `SkinTexture(TEXT("x"),...)`. The parse must find
+    /// all three members or FAIL -- a gate that parsed nothing passes vacuously, which is the no-op this project
+    /// has met four times (reverse-armed 2026-12-11: renaming the binder tokens makes this red, not green).
+    #[test]
+    fn the_detail_normal_bindings_use_names_our_tables_declare() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let actor = root.join("Plugins/KKUnityBundle/Source/KKUnityBundle/Private/KKPreviewActor.cpp");
+        let src = std::fs::read_to_string(&actor)
+            .unwrap_or_else(|e| panic!("the UE binding site is this gate's other half: {} ({e})", actor.display()));
+        // Names bound by the three skin binders, each paired with the field it carries.
+        let mut bound: Vec<(String, String)> = Vec::new();
+        for line in src.lines() {
+            for binder in ["SkinScalar(TEXT(\"", "SkinColor(TEXT(\"", "SkinTexture(TEXT(\""] {
+                let mut rest = line;
+                while let Some(at) = rest.find(binder) {
+                    rest = &rest[at + binder.len()..];
+                    let Some(end) = rest.find('"') else { continue };
+                    let name = rest[..end].to_string();
+                    // After the name comes `")` -- `TEXT(...)`'s own paren -- and then the argument up to the
+                    // binder's `)`. Splitting before stripping that prefix yields an empty argument for every
+                    // binding (caught by the liveness assert below on first run, 2026-12-11).
+                    let after = &rest[end..];
+                    let after = after.strip_prefix("\")").unwrap_or(after);
+                    let arg = after.split(')').next().unwrap_or("").to_string();
+                    bound.push((name, arg));
+                }
+            }
+        }
+        assert!(bound.len() >= 20, "parsed only {} bound names from {} -- the checks below would pass \
+            vacuously, so the parser is what is broken", bound.len(), actor.display());
+        // The trio, found by the data each carries (not by the name, which is what is under test).
+        let found = |needle: &str| -> String {
+            bound.iter().find(|(_, arg)| arg.contains(needle)).map(|(n, _)| n.clone())
+                .unwrap_or_else(|| panic!("no binding carries `{needle}` any more: either the detail normal stopped \
+                    being delivered, or the binder was rewritten -- both need a human, not a green test"))
+        };
+        let trio = [
+            found("ShadowParams.NormalDetailTex"),
+            found("ShadowParams.NormalDetailST"),
+            found("View.normal_detail_scale"),
+        ];
+        // Our own declaration tables: every `SharedShaders/*.inl` under Plugins.
+        let mut declared = String::new();
+        let mut tables = 0usize;
+        for plugin in std::fs::read_dir(root.join("Plugins")).expect("Plugins/ is readable").flatten() {
+            let mut stack = vec![plugin.path()];
+            while let Some(dir) = stack.pop() {
+                let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+                for e in entries.flatten() {
+                    let p = e.path();
+                    if p.is_dir() { stack.push(p); }
+                    else if p.extension().is_some_and(|x| x == "inl")
+                        && p.parent().is_some_and(|d| d.ends_with("SharedShaders")) {
+                        if let Ok(t) = std::fs::read_to_string(&p) { declared.push_str(&t); tables += 1; }
+                    }
+                }
+            }
+        }
+        assert!(tables >= 10, "found only {tables} declaration tables -- the lookup below would say \
+            \"not declared\" about everything, so the scan is what is broken");
+        for name in &trio {
+            assert!(declared.contains(&format!("TEXT(\"{name}\")")),
+                "`{name}` is bound at KKPreviewActor.cpp but **no** declaration table declares it: the value \
+                 travels and reaches no shader (this is exactly what `_NormalDetailScale` and `_NormalDetail_ST` \
+                 did until 2026-12-11). Bind the declared name, do not add a declaration to make this green.");
+        }
+    }
+
+    fn ue_compared_shader_names() -> Vec<String> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../Plugins/KKRuntimePose/Source/KKRuntimePose/Private/KKRuntimeSharedMaterial.cpp");
+        let src = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("the UE recipe table is this gate's other half and could not be read: {} ({e})", path.display()));
+        let mut out = Vec::new();
+        for line in src.lines() {
+            if !line.contains("AdditionalShader") { continue; }
+            let mut rest = line;
+            while let Some(at) = rest.find("TEXT(\"") {
+                rest = &rest[at + 6..];
+                if let Some(end) = rest.find('"') { out.push(rest[..end].to_string()); }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_two_hand_written_lists_have_not_drifted_apart() {
+        let compared = ue_compared_shader_names();
+        // Liveness: a parser that found nothing (or almost nothing) is broken, not evidence of agreement.
+        assert!(compared.len() >= 20, "parsed only {} names out of the UE recipe table -- the comparison \
+            below would pass vacuously, so the parser is what is broken: {compared:?}", compared.len());
+        for anchor in ["KKUTS", "xukmi/EyeWPlus", "KKUSSitem"] {
+            assert!(compared.iter().any(|n| n == anchor),
+                "anchor {anchor:?} missing from the parsed UE names -- the parser no longer matches how that \
+                file is written ({} names parsed)", compared.len());
+        }
+        let ue: std::collections::BTreeSet<&str> = compared.iter()
+            .filter(|n| n.starts_with("xukmi/")).map(String::as_str).collect();
+        let ours: std::collections::BTreeSet<&str> = super::XUKMI_WITH_UE_PROGRAM.iter()
+            .chain(super::XUKMI_STANDIN).copied().collect();
+        let ue_only: Vec<&str> = ue.difference(&ours).copied().collect();
+        let ours_only: Vec<&str> = ours.difference(&ue).copied().collect();
+        // The stand-in exceptions are the only names allowed to be ours-only, and each must still need the
+        // exception: one that gained a UE program has to move, or this gate stops meaning anything.
+        let undeclared: Vec<&str> = ours_only.iter().copied()
+            .filter(|n| !super::XUKMI_STANDIN.contains(n)).collect();
+        let stale: Vec<&str> = super::XUKMI_STANDIN.iter().copied().filter(|n| ue.contains(n)).collect();
+        assert!(ue_only.is_empty() && undeclared.is_empty() && stale.is_empty(),
+            "the two hand-written lists have drifted apart.\n\
+             UE has a program, we refuse the switch: {ue_only:?}\n\
+             we accept, UE has no program and it is not a declared stand-in: {undeclared:?}\n\
+             declared stand-in that now HAS a UE program (move it): {stale:?}\n\
+             UE xukmi names parsed: {ue:?}; ours: {ours:?}");
     }
 }
 

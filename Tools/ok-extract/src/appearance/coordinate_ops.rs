@@ -162,6 +162,25 @@ mod tests {
   assert!(s1[s1.len()-1]==s0[s0.len()-1],"the appended blob is not the source blob");
  }
 
+ /// The `properties` report names how many outfits the card has, because the panel cannot ask for "copy this slot
+ /// from outfit k" without it -- and because the number is the card's, not a constant (痛点 §8b).
+ #[test]
+ fn the_properties_report_names_how_many_outfits_the_card_has(){
+  let Some(bytes)=card() else{return};
+  let dir=std::path::Path::new(crate::test_support::project_path!("")).join("Saved/Tests/CoordinateCount")
+   .join(format!("{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+  std::fs::create_dir_all(&dir).unwrap();
+  let request=serde_json::json!({"action":"properties","card":crate::test_support::project_path!("Content/CharacterCards/CrowdAPNG/C001.png"),
+   "outfit":0,"cache":dir.to_string_lossy()});
+  let request_path=dir.join("request.json");
+  std::fs::write(&request_path,request.to_string()).unwrap();
+  let report=super::super::request(std::path::Path::new("X:/NoGame"),&request_path).unwrap();
+  assert_eq!(report["valid"],serde_json::json!(true),"{}",report["error"]);
+  assert_eq!(report["outfits"],serde_json::json!(count(&bytes).unwrap()),"the report's outfit count is not the card's");
+  assert!(report["outfits"].as_u64().unwrap()>1,"a one-outfit card cannot show that this is read, not assumed");
+  let _=std::fs::remove_dir_all(&dir);
+ }
+
  /// The whole action, end to end, on a raw card and with no game folder (`raw_card`, the path OK Studio's work card
  /// takes): a report that says `valid`, and a card on disk that holds one more outfit.
  #[test]

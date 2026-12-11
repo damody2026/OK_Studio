@@ -977,10 +977,10 @@ fn parse_material_editor_textures_cached(plugin:&Value,dictionary:Option<&[u8]>,
         if texture_diagnostics {
             eprintln!("ME texture saved object={ot} coord={coord} slot={slot} material={mat:?} property={prop:?} bytes={}",png.len());
         }
-        out.insert(
-            (ot, coord, slot, me_mat_key(mat), prop.to_ascii_lowercase()),
-            png.clone(),
-        );
+        // **第一列贏**（原作 `MaterialEditorCharaController.cs` 的每一支讀取都是 `FirstOrDefault`）。
+        // 真卡上同身分重複的列確實存在，見 `appearance::material_ops` 的 `MECOLL` 讀數。
+        out.entry((ot, coord, slot, me_mat_key(mat), prop.to_ascii_lowercase()))
+            .or_insert_with(|| png.clone());
     }
     if !out.is_empty() && card_diagnostics_enabled() {
         eprintln!("ok-extract: material editor textures {}", out.len());
@@ -1020,10 +1020,9 @@ fn parse_material_editor_colors(plugin: &Value, out: &mut MeColorMap) {
             .and_then(|x| x.as_i64())
             .unwrap_or(0) as i32;
         let slot = map_get(item, "Slot").and_then(|x| x.as_i64()).unwrap_or(0) as i32;
-        out.insert(
-            (ot, coord, slot, me_mat_key(mat), prop.to_ascii_lowercase()),
-            parse_color(val),
-        );
+        // 第一列贏，見上。
+        out.entry((ot, coord, slot, me_mat_key(mat), prop.to_ascii_lowercase()))
+            .or_insert_with(|| parse_color(val));
     }
 }
 
@@ -1074,7 +1073,8 @@ fn parse_material_editor_shaders(plugin: &Value, out: &mut MeShaderMap) {
         // An entry may change only the render queue (ShaderName nil): extra.png's tights at 3200, drawn after the
         // skin-tight suit under them; skipped, they drew first and their depth hid the suit's lower half (2026-11-12).
         if material.is_empty() || (shader.is_empty() && queue.is_none()) { continue; }
-        out.insert((ot, coord, slot, me_mat_key(material)), (shader.to_string(), queue));
+        // 第一列贏，見上。
+        out.entry((ot, coord, slot, me_mat_key(material))).or_insert_with(|| (shader.to_string(), queue));
     }
 }
 
@@ -1110,7 +1110,7 @@ fn parse_material_editor_floats(plugin: &Value, out: &mut MeFloatMap) {
         let ot = map_get(item, "ObjectType").and_then(Value::as_i64).unwrap_or(0) as i32;
         let coord = map_get(item, "CoordinateIndex").and_then(Value::as_i64).unwrap_or(0) as i32;
         let slot = map_get(item, "Slot").and_then(Value::as_i64).unwrap_or(0) as i32;
-        out.insert((ot, coord, slot, material, property), value);
+        out.entry((ot, coord, slot, material, property)).or_insert(value); // 第一列贏，見上。
     }
 }
 
@@ -1134,7 +1134,7 @@ fn parse_material_editor_texture_transforms(plugin: &Value, out: &mut MeFloatMap
             let pair:Option<Vec<f32>>=values.iter().map(|v|v.as_f64().map(|n|n as f32).filter(|n|n.is_finite())).collect();
             let Some(pair)=pair else{continue};
             for (axis,value) in axes.iter().zip(pair) {
-                out.insert((ot,coord,slot,material.clone(),format!("{property}_st_{axis}")),value);
+                out.entry((ot,coord,slot,material.clone(),format!("{property}_st_{axis}"))).or_insert(value); // 第一列贏
             }
         }
     }
@@ -2917,6 +2917,59 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
 
 #[cfg(test)]
 mod tests {
+    /// **同身分重複的列：第一列贏。** 原作 `MaterialEditorCharaController.cs` 的每一支讀取
+    /// （`:1937` float、`:2037` color、`:2347` shader、`:2126` texture…）都是 `FirstOrDefault`
+    /// ⇒ 後面那些列被忽略。我們這側四個折疊點原本都是 `out.insert` ⇒ **最後一列贏** ⇒ 在那種卡上
+    /// 畫面和原作不同（實例：C072 的 `yifu` MainTex 原作用 `TexID 18`、我們用 `1`；
+    /// C092 的 `衣服二` 原作 `KKUTS`、我們 `main_opaque`；C083 `ShadowExtend` 原作 1、我們 0.66）。
+    ///
+    /// 分母量過（`appearance::material_ops::tests::diag_rows_lists_and_collisions`）：
+    /// CrowdAPNG 101 張／71577 列裡同身分重複 **304 筆**，其中**值不同的真衝突 38 筆**；
+    /// 本機原作卡 146 張／89215 列裡 378／**69**。不是零。
+    ///
+    /// 這道門用手搭的 `Value`，**不需要卡片**（見 `Docs/MEASUREMENT_RULES.md`
+    /// 「只能掛 `#[ignore]` 的門，等於沒有門」）。
+    #[test]
+    fn me_duplicate_rows_keep_the_first_one_like_the_original() {
+        use rmpv::Value as V;
+        fn row(prop: &str, value: V, original: V) -> V {
+            V::Map(vec![("ObjectType".into(), 1.into()), ("CoordinateIndex".into(), 0.into()),
+                ("Slot".into(), 0.into()), ("MaterialName".into(), "yifu".into()),
+                ("Property".into(), prop.into()), ("Value".into(), value), ("ValueOriginal".into(), original)])
+        }
+        fn plugin(list: &str, rows: Vec<V>) -> V {
+            let packed = { let mut b = Vec::new(); rmpv::encode::write_value(&mut b, &V::Array(rows)).expect("pack"); b };
+            V::Map(vec![("data".into(), V::Map(vec![(list.into(), V::Binary(packed))]))])
+        }
+
+        // float：第一列 1、第二列 0.66 ⇒ 要拿到 1。
+        let mut floats = super::MeFloatMap::new();
+        super::parse_material_editor_floats(
+            &plugin("MaterialFloatPropertyList", vec![row("ShadowExtend", "1".into(), "0.66".into()),
+                row("ShadowExtend", "0.66".into(), "1".into())]), &mut floats);
+        assert_eq!(floats.get(&(1, 0, 0, "yifu".to_string(), "shadowextend".to_string())), Some(&1.0),
+            "float 取了後面那一列：{floats:?}");
+
+        // shader：第一列 KKUTS ⇒ 要拿到 KKUTS。
+        let srow = |name: &str| V::Map(vec![("ObjectType".into(), 1.into()), ("CoordinateIndex".into(), 0.into()),
+            ("Slot".into(), 0.into()), ("MaterialName".into(), "yifu".into()), ("ShaderName".into(), name.into())]);
+        let mut shaders = super::MeShaderMap::new();
+        super::parse_material_editor_shaders(
+            &plugin("MaterialShaderList", vec![srow("KKUTS"), srow("Shader Forge/main_opaque")]), &mut shaders);
+        assert_eq!(shaders.get(&(1, 0, 0, "yifu".to_string())).map(|(s, _)| s.as_str()), Some("KKUTS"),
+            "shader 取了後面那一列：{shaders:?}");
+
+        // color：第一列黑 ⇒ 要拿到黑。
+        let crow = |v: [f32; 4]| V::Map(vec![("ObjectType".into(), 1.into()), ("CoordinateIndex".into(), 0.into()),
+            ("Slot".into(), 0.into()), ("MaterialName".into(), "yifu".into()), ("Property".into(), "ShadowColor".into()),
+            ("Value".into(), V::Array(v.iter().map(|x| V::F32(*x)).collect()))]);
+        let mut colors = super::MeColorMap::new();
+        super::parse_material_editor_colors(
+            &plugin("MaterialColorPropertyList", vec![crow([0.0, 0.0, 0.0, 1.0]), crow([1.0, 1.0, 1.0, 1.0])]), &mut colors);
+        assert_eq!(colors.get(&(1, 0, 0, "yifu".to_string(), "shadowcolor".to_string())), Some(&[0.0, 0.0, 0.0, 1.0]),
+            "color 取了後面那一列：{colors:?}");
+    }
+
     /// Material Editor PNGs go through Unity's LoadImage gamma: the levels the original Studio sampled (2026-12-02,
     /// `run_card_sweep.lua --dump-tex`, C037; the dump is linear, so sRGB-decoded here) from stored levels.
     /// Reverse: `OK_ME_PNG_GAMMA=0` keeps the stored bytes and this fails.

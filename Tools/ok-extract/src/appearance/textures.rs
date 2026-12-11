@@ -45,10 +45,10 @@ impl Row {
         Ok(Self { object, coordinate, slot: c["slot"].as_i64().unwrap_or(0), material, property })
     }
 }
-fn mget<'a>(v: &'a Value, k: &str) -> Option<&'a Value> {
+pub(super) fn mget<'a>(v: &'a Value, k: &str) -> Option<&'a Value> {
     v.as_map()?.iter().find(|(key, _)| key.as_str() == Some(k)).map(|(_, v)| v)
 }
-fn mset(v: &mut Value, k: &str, val: Value) -> Result<(), String> {
+pub(super) fn mset(v: &mut Value, k: &str, val: Value) -> Result<(), String> {
     let Value::Map(m) = v else { return Err("贴图列格式错误".into()) };
     if let Some((_, slot)) = m.iter_mut().find(|(key, _)| key.as_str() == Some(k)) { *slot = val; }
     else { m.push((k.into(), val)); }
@@ -138,13 +138,13 @@ pub(super) fn list(original: &[u8], outfit: usize) -> Result<Vec<J>, String> {
 }
 
 /// 一笔修改。`png` 是档案路径（原作就是 `SetMaterialTextureFromFile`，整个档案的 bytes 原封不动存进字典）；
-/// `clear` 清掉贴图；`offset`／`scale` 给两个数就写、给 null 就移除。
-pub(super) fn apply(original: &[u8], outfit: usize, changes: &[J]) -> Result<Vec<u8>, String> {
-    if changes.is_empty() { return Err("缺少修改清单".into()) }
-    let mut blocks = blocks_from_card(original)?;
-    let mut v = decode(blocks.get("KKEx").ok_or("缺少模组资料")?)?;
-    let data = section_data(&mut v)?;
-    let (mut rows, mut dict) = (packed(data, LIST), packed_map(data, DICT));
+/// `apply` 的那一半**不碰卡片**：对著列与字典做修改，然后照 `NullCheck` 与 `PurgeUnusedTextures` 收尾。
+///
+/// 抽出来是为了**守门**：清除贴图之后「这一列还在不在」这件事，今天没有任何一张卡能试
+/// （现实的卡上没有一列带 `Offset`／`Scale`，见 `diag_rows_that_carry_offset_or_scale`）⇒
+/// 只能用手搭的列来钉它，而手搭的列进不了 `apply`（它要一张真卡）。
+fn edit_rows(rows: &mut Vec<Value>, dict: &mut Vec<(i64, Vec<u8>)>, outfit: usize, changes: &[J]) -> Result<(), String>
+{
     for c in changes {
         let want = Row::from_request(c, outfit)?;
         let at = rows.iter().position(|r| Row::of(r).as_ref() == Some(&want));
@@ -188,6 +188,17 @@ pub(super) fn apply(original: &[u8], outfit: usize, changes: &[J]) -> Result<Vec
     // `PurgeUnusedTextures`：没有任何列引用的字典项丢掉。原作每次存档都做。
     let used: Vec<i64> = rows.iter().filter_map(|r| mget(r, "TexID").and_then(Value::as_i64)).collect();
     dict.retain(|(k, _)| used.contains(k));
+    Ok(())
+}
+
+/// `clear` 清掉贴图；`offset`／`scale` 给两个数就写、给 null 就移除。
+pub(super) fn apply(original: &[u8], outfit: usize, changes: &[J]) -> Result<Vec<u8>, String> {
+    if changes.is_empty() { return Err("缺少修改清单".into()) }
+    let mut blocks = blocks_from_card(original)?;
+    let mut v = decode(blocks.get("KKEx").ok_or("缺少模组资料")?)?;
+    let data = section_data(&mut v)?;
+    let (mut rows, mut dict) = (packed(data, LIST), packed_map(data, DICT));
+    edit_rows(&mut rows, &mut dict, outfit, changes)?;
     let pack = |v: &Value| -> Result<Value, String> { Ok(Value::Binary(encode(v)?)) };
     mset(data, LIST, if rows.is_empty() { Value::Nil } else { pack(&Value::Array(rows))? })?;
     mset(data, DICT, if dict.is_empty() { Value::Nil }
@@ -231,6 +242,76 @@ mod tests {
         assert!(a.iter().all(|x| matches!(x, Value::F32(_))), "WriteSingle 写 float32：{value}");
         // 同一个 resolver 的 Vector2Formatter 写 2 个 float32，所以我们也这样写。
         assert_eq!(vec2_value([0.25, -0.5]), Value::Array(vec![Value::F32(0.25), Value::F32(-0.5)]));
+    }
+
+    /// 手搭一列：`(ObjectType, CoordinateIndex, Slot, MaterialName, Property)` ＋ 想带的值。
+    fn row(tex: Option<i64>, offset: Option<[f32; 2]>) -> Value {
+        let mut m = vec![("ObjectType".into(), 1i64.into()), ("CoordinateIndex".into(), 0i64.into()),
+            ("Slot".into(), 0i64.into()), ("MaterialName".into(), "cf_m_top".into()),
+            ("Property".into(), "MainTex".into())];
+        if let Some(id) = tex { m.push(("TexID".into(), id.into())); }
+        if let Some(o) = offset { m.push(("Offset".into(), vec2_value([o[0] as f64, o[1] as f64]))); }
+        Value::Map(m)
+    }
+    fn clear_one() -> J {
+        json!({ "object": 1, "coordinate": 0, "slot": 0, "material": "cf_m_top", "property": "MainTex", "clear": true })
+    }
+
+    /// **痛点 #2**：原作的 `RemoveMaterialTexture`（KK `MaterialEditorCharaController.cs:2920`）
+    /// 只把 `TexID` 设成 null，**不动 `Offset`／`Scale`**，整列只有在三个都空的时候才被 `NullCheck` 删掉。
+    ///
+    /// 今天我们这侧「清除之后画面回到原图」靠的是**写完就重开那张卡**
+    /// （`OKGalleryProperties.cpp:282` 的 `ApplyTextureChanges` 回呼），所以它成立；
+    /// 而**以后有人为了省开卡时间改成增量套用**，这一条就会安静地变回原作那个样子。
+    /// 这道门钉的是资料那一半：清除不是删列。
+    ///
+    /// 用手搭的列，不是真卡 —— `diag_rows_that_carry_offset_or_scale` 量过：现实的卡上没有一列带
+    /// `Offset`／`Scale`，所以这条分支在任何一张卡上都试不出来。
+    #[test]
+    fn clearing_a_texture_keeps_the_rows_offset_and_scale() {
+        // ① 这一列还带偏移 ⇒ 清除之后列要留著，偏移原封不动，只有 TexID 变 null。
+        let (mut rows, mut dict) = (vec![row(Some(7), Some([0.25, -0.5]))], vec![(7i64, vec![1u8, 2, 3])]);
+        edit_rows(&mut rows, &mut dict, 0, &[clear_one()]).expect("清除");
+        assert_eq!(rows.len(), 1, "带偏移的列被整列删掉了：{rows:?}");
+        assert!(mget(&rows[0], "TexID").is_none_or(Value::is_nil), "TexID 没清掉：{:?}", rows[0]);
+        assert_eq!(mget(&rows[0], "Offset"), Some(&vec2_value([0.25, -0.5])), "偏移跟著不见了：{:?}", rows[0]);
+        assert!(dict.is_empty(), "没有列引用的字典项要被 purge 掉：{dict:?}");
+
+        // ② 这一列只有 TexID ⇒ `NullCheck` 三个都空，整列才消失。
+        let (mut rows, mut dict) = (vec![row(Some(7), None)], vec![(7i64, vec![1u8, 2, 3])]);
+        edit_rows(&mut rows, &mut dict, 0, &[clear_one()]).expect("清除");
+        assert!(rows.is_empty(), "只有 TexID 的列清除后应该整列消失：{rows:?}");
+
+        // ③ 别人的列不受波及（同材质不同属性）。
+        let mut other = row(Some(8), None);
+        mset(&mut other, "Property", "AlphaMask".into()).expect("改属性");
+        let (mut rows, mut dict) = (vec![row(Some(7), None), other.clone()], vec![(7i64, vec![1u8]), (8i64, vec![2u8])]);
+        edit_rows(&mut rows, &mut dict, 0, &[clear_one()]).expect("清除");
+        assert_eq!(rows, vec![other], "清除波及了别的属性：{rows:?}");
+        assert_eq!(dict, vec![(8i64, vec![2u8])], "别人还在用的字典项被 purge 掉了：{dict:?}");
+    }
+
+    /// 分母：现实的卡上有多少列带 `Offset`／`Scale`。
+    /// `OK_TEX_CARDS=<资料夹> cargo test --release --lib textures::tests::diag -- --ignored --nocapture`
+    #[test]
+    #[ignore = "需要本机的卡片"]
+    fn diag_rows_that_carry_offset_or_scale() {
+        let dir = std::env::var("OK_TEX_CARDS").expect("OK_TEX_CARDS");
+        let (mut cards, mut rows, mut with_off, mut with_scale, mut with_tex) = (0, 0, 0, 0, 0);
+        for e in fs::read_dir(&dir).expect("读资料夹").flatten() {
+            let p = e.path();
+            if p.extension().is_none_or(|x| x != "png") { continue }
+            let Ok(card) = fs::read(&p) else { continue };
+            let Ok(list) = list(&card, 0) else { continue };
+            cards += 1;
+            for r in &list {
+                rows += 1;
+                if !r["offset"].is_null() { with_off += 1 }
+                if !r["scale"].is_null() { with_scale += 1 }
+                if !r["tex_id"].is_null() { with_tex += 1 }
+            }
+        }
+        println!("TEXOFF cards={cards} rows={rows} with_tex={with_tex} with_offset={with_off} with_scale={with_scale}");
     }
 
     /// 一张真有贴图覆写的卡上的来回：读 → 清除 → 指派 → 同 bytes 重用 id。

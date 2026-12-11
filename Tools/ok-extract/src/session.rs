@@ -1387,6 +1387,10 @@ pub(crate) struct AccCache {
     early: Option<(u64, Option<Vec<bool>>)>,
     radii: Option<u64>,
     leaders: Option<(u64, Vec<Option<usize>>, HashMap<usize, Vec<i64>>)>,
+    /// 挂到别的饰品的骨（`okAp`）时，父先算的那个顺序。**不每帧算**：
+    /// 键是 `acc_fingerprint`（它已含 `ext_fingerprint`）⇒ 集合改变时才重算。
+    /// 和上面几格一样是**执行期**的（不写档、不按卡片 id 建索引、session 一关就没）。
+    order: Option<(u64, Vec<usize>)>,
 }
 
 fn acc_cache_on() -> bool { std::env::var("OK_ACC_CACHE").ok().as_deref() != Some("0") }
@@ -1543,6 +1547,11 @@ pub struct OkSession {
     pub(crate) cover_ready: Option<Option<crate::belly_bulge::CoverField>>,
     /// What the accessory pass works out from her parts alone, kept while they stay the same (AccCache).
     pub(crate) acc_cache: AccCache,
+    /// 卡片 `okAp` 区段里的「挂到别的饰品的骨」。**今天永远是空的** ——
+    /// 开卡还没读 `okAp`（那是存卡那一刀）⇒ 空的时候整条每帧解算走的是
+    /// **和这一刀之前逐位元相同**的那条路（`partition_for_solve` 的空集合分支，
+    /// 而 `attachment_transform_chain` 一个字都没动）。
+    pub(crate) acc_parents: Vec<crate::acc_parent_ext::AccBoneParent>,
     pub(crate) face_runtime: FaceRuntimeState,
     pub body_shaped: Option<Skeleton>,
     // Runtime-only allocation reuse; restored from the complete current shaped
@@ -2578,6 +2587,9 @@ impl OkSession {
             r.source.smr_skel.as_ref().map(|s|s.names.len()).hash(&mut h);
             r.state.as_ref().map(|s|(s.chain_count(),s.skel.names.len())).hash(&mut h);
         }
+        // 扩展挂点（`okAp`）也是这一组饰品组态的一部分：改了它，父先算的那个顺序要跟着失效。
+        // 空的时候这只是多 hash 一个固定值（键整体换一次，快取失效一次，不影响正确性）。
+        crate::acc_parent_ext::ext_fingerprint_rows(&self.acc_parents).hash(&mut h);
         self.body_colliders.layout_hash(&mut h);
         self.body_skel.as_ref().map(|b|b.tfs.len()).hash(&mut h);
         self.clothes_dynamic_runtime.as_ref().map(|(_,s)|s.particle_ids()).hash(&mut h);
@@ -2738,6 +2750,25 @@ impl OkSession {
         let (leaders_owned,particle_ids)=(leader_of,particle_ids);
         let leader_of=&leaders_owned;
         let keep=match key {Some(key) if shared_solve=>Some(key),_=>None};
+        // **挂到别的饰品的骨（`okAp`）：父先算的那几个槽循序解算，其余照旧。**
+        // 下面那一段是**并行**的（`rayon::scope_fifo`，还按上一帧耗时排序抢吞吐），
+        // 而「父先算完」是循序依赖 ⇒ 两者冲突 ⇒ 参与的拿出来先跑。
+        // **`acc_parents` 空（今天的每一张卡）⇒ `ext_order` 空 ⇒ 这一段整个跳过，
+        // 下面那条路一个字都没动** —— 这一刀的风险在那 99% 不用这个功能的卡，所以这样切。
+        let ext_order: Vec<usize> = if self.acc_parents.is_empty() { Vec::new() } else {
+            let fp = key.unwrap_or_else(|| self.acc_fingerprint(flags));
+            match self.acc_cache.order.as_ref() {
+                Some((was, cached)) if *was == fp => cached.clone(),
+                _ => {
+                    // 环 ⇒ 拒绝整套的扩展挂点（`solve_order` 回 None），不是挂死也不是崩。
+                    let outfit = self.acc_parents.first().map(|e| e.outfit).unwrap_or(0);
+                    let computed = crate::acc_parent_ext::solve_order(outfit, &self.acc_parents)
+                        .unwrap_or_default();
+                    self.acc_cache.order = Some((fp, computed.clone()));
+                    computed
+                }
+            }
+        };
         let physics=&self.physics;
         crate::okanim::prof::add(18,t_prepare);
         let t_parts=std::time::Instant::now();
@@ -2800,7 +2831,11 @@ impl OkSession {
         if parallel&&self.parts.iter().filter(|p|p.runtime_accessory.is_some()).count()>=8 {
             // The biggest first (longest job first): her body tights, at index 35 of 36, started 0.6 ms after the others and
             // its cover push ended the whole solve (OK_ACC_PART_PROFILE, 2026-11-10). Each part is still solved on its own.
-            let order:Vec<(usize,&mut SessionPart)>=self.parts.iter_mut().enumerate().filter(|(_,p)|p.runtime_accessory.is_some()).collect();
+            // 参与扩展挂点的槽**不进并行段** —— 它们在并行段之後按拓扑序循序跑（(a)）。
+            // 筛子在这里、**不在 `update` 里面**：放在 `update` 里会把循序段自己那一趟也挡掉
+            // （2026-12-11 的真 bug：那些槽会整帧没人解算）。`ext_order` 空时这个 filter 恒为 true。
+            let order:Vec<(usize,&mut SessionPart)>=self.parts.iter_mut().enumerate()
+                .filter(|(i,p)|p.runtime_accessory.is_some()&&!ext_order.contains(i)).collect();
             // By what each took last frame (its solve and its cover push), else its size: a fully dressed heroine's top,
             // started 2.6 ms in by its size, took 1.9 ms pushing her clothes over her skin and ended the solve 5 ms in
             // (OK_ACC_PART_PROFILE, 2026-11-13). Only the order changes: each part is solved as before.
@@ -2812,7 +2847,28 @@ impl OkSession {
             // first, so her bras, second in line, still started 2.3 ms in (2026-11-13).
             let update=&update;
             native_parallel_work(||rayon::scope_fifo(|s|for item in order {s.spawn_fifo(move|_|update(item));}));
-        } else {self.parts.iter_mut().enumerate().for_each(update);}
+        } else {self.parts.iter_mut().enumerate().filter(|(i,_)|!ext_order.contains(i)).for_each(update);}
+        // **循序段跑在并行段之後**（协调者 2026-12-11 的 (a)）：
+        // 父饰品若**不带** `okAp` 条目，它留在并行段 ⇒ 循序段若先跑，读到的是**还没解算的它**。
+        // 放在之後，父饰品已经解完；循序段只需要在「参与的槽」之间维持拓扑序。
+        // (b)「`involved` 取传递闭包」也正确，但会把父饰品从并行段抽走 ——
+        // 而父饰品可能正是耗时大的那几个（那条按耗时排序的注解讲的就是这个代价）。
+        if !ext_order.is_empty() {
+            debug_assert!(crate::acc_parent_ext::schedule_is_dependency_safe(&ext_order, &self.acc_parents).is_ok(),
+                "排程不满足依赖：{:?}", crate::acc_parent_ext::schedule_is_dependency_safe(&ext_order, &self.acc_parents));
+            // 这一帧要解算的那些（和下面同一个筛法）。
+            let here: Vec<usize> = self.parts.iter().enumerate()
+                .filter(|(i,p)| p.runtime_accessory.is_some() && leader_of[*i].is_none() && !hidden(*i) && pass.wants(*i))
+                .map(|(i,_)| i).collect();
+            let (sequential, parallel_seen) = crate::acc_parent_ext::partition_for_solve(&ext_order, &here);
+            debug_assert!(crate::acc_parent_ext::schedule_solves_each_once(&parallel_seen, &sequential, &here).is_ok(),
+                "{:?}", crate::acc_parent_ext::schedule_solves_each_once(&parallel_seen, &sequential, &here));
+            for index in sequential {
+                let Some(part) = self.parts.get_mut(index) else { continue };
+                update((index, part));
+            }
+        }
+
         // The early pass leaves the followers and the cover field to the pass after her clothes.
         if pass.early() {self.cover_ready=Some(cover_field);if let Some(k)=keep {self.acc_cache.leaders=Some((k,leaders_owned,particle_ids));}crate::okanim::prof::add(19,t_parts);return;}
         if leader_of.iter().any(Option::is_some) {
@@ -4722,6 +4778,7 @@ impl SessionBlob {
         hand_shapes: crate::shape::hand::HandShapes) -> OkSession {
         OkSession {
             accessory_context:None,
+                        acc_parents: Vec::new(),
             editor_pregnancy:Default::default(),
             pv_config:self.pv_config,pv_mask:15,pv_fk:false,
             eye_look_config:self.eye_look_config,
@@ -5009,6 +5066,14 @@ pub fn open(game: &Path, card: Option<&Path>, outfit: i32) -> Result<OkSession, 
     let mut sess = open_unconfigured(game, card, outfit)?;
     if let Some(bytes) = card.and_then(|c| crate::card::card_file_bytes(c).ok()) {
         sess.physics = crate::okphysics::CardPhysics::read_card(&bytes);
+        // 挂到另一个饰品的骨（`okAp`）：只收**这一套**的条目 —— 槽按套各自一份。
+        // 坏掉的 chunk **不当成空的**：开卡就报错（那是「失败要回『没有』」的同族 ——
+        // 静默吞掉会让饰品挂在降级值上，而使用者以为自己设的那个挂点生效了）。
+        if let Some(raw) = crate::oklib::png_chunk(&bytes, crate::acc_parent_ext::CHUNK) {
+            let rows = crate::acc_parent_ext::decode(raw)?;
+            let want = outfit.max(0) as usize;
+            sess.acc_parents = rows.into_iter().filter(|e| e.outfit == want).collect();
+        }
         // An OK character card (okCh) replaces the base character's renderers with its authored parts.
         crate::okchara::apply(&mut sess, &bytes)?;
         // (HairDeck hair the card keeps, okHk, goes on where the display puts the reader's own: ok_session_apply_card_hairdeck;

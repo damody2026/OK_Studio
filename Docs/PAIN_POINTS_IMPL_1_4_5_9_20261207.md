@@ -3031,6 +3031,16 @@ rows=[("o_normal_a",384),("o_normal_a",358),("o_normal_a",384)]`
 
 ## §N　痛点 #8a(i) 落地（2026-12-11）：身体关节可以当饰品挂点了 —— 而那一问是量出来的
 
+> **这一刀的边界（2026-12-11 补写，协调者点名要写在刀旁边）：那 36 个 `cf_j_*` 挂点
+> 依赖使用者装了 `KK_MoreAccessoryParents`。** 原作的挂点是 enum `RefObjKey`
+> （`ChaControl.cs:2373` 走 `Enum.Parse`，`:2410` `catch → return false`），
+> 身体关节**不在那个 enum 里** —— 那支外挂是靠 patch `Enum.Parse`（`MoreAccParents.cs:175`）
+> 与 `GetValues`／`GetNames`／`GetName`／`GetReverseParent`／`CreateReferenceInfo` 做到的。
+> ⇒ **我们写进卡片的这些挂点，在没装该外挂的原作里挂不上，饰品会留在角色根上。**
+> 这不是 bug（mod 生态的常态），但它是这一刀的边界。
+> **而我当时只量了「我们这侧解不解析得到」，没量「原作读不读得懂」** ——
+> 那个教训写成了通则，见 [量测规矩](MEASUREMENT_RULES.md)「写进卡片的值要答两个问题」。
+
 计画 `Docs/PAIN_POINTS_PLAN_20261207.md` §8a 把这一步钉在一个未读的格子上：
 「一个 `cf_j_*` 的名字在结构上**有机会**直接解析得到 —— **未量**，一张卡就能试出来」。
 
@@ -3156,3 +3166,1398 @@ right: (…同样的衣服, 26, 27, 6)                     ← 来源那一套
 - **ME 以外、MoreAccessories 以外**还有没有别的外挂以 coordinate 为键，**没有扫**；
   守门的四项读数只看得到这两家。
 - 画面上没有开过这张 8 套的卡。
+
+## §P　痛点 #8c（复制那一半）落地（2026-12-11）：一个额外饰品槽存在两个地方
+
+计画 `Docs/PAIN_POINTS_PLAN_20261207.md` §8c 的第二件：
+「复制／转移支援 20+ 槽」。怀孕那一半是第 7 条，已经做完（§M）。
+
+**先量那个未读的格子**（`diag_what_an_extra_slot_copy_would_have_to_carry`，`#[ignore]`，C001）：
+
+```
+ACCX outfit=0 base_parts=51 extra_slots=31 worn_extra=[(20,"122","a_n_headside"), (21,"122","a_n_headtop"), … 19 个]
+ACCX outfit=1..6 base_parts=26 extra_slots=6 worn_extra=[(24,…), (25,…)]
+ACCX resolver_rows=164 accessory_rows=144 rows_naming_an_extra_slot=22
+ACCX row 例：outfit0.accessory21.ChaFileAccessory.PartsInfo.id
+```
+
+这一量**推翻了两个假设**：
+1. **`Coordinate` blob 里的 `parts` 阵列不是 20 个，是 20＋额外槽**（outfit 0 是 51 = 20+31，
+   其余是 26 = 20+6）⇒ 额外槽的 `PartsInfo` **本来就在 blob 里**，原本那条「额外槽只在 KKEx XML」
+   的注解只对了一半。
+2. **sideloader 的解析列对额外槽用的是同一个拼法**（`outfit0.accessory21.…`，22 列）
+   ⇒ 解析那一半**不用改一行**。
+
+⇒ 所以挡住这件事的只有一处：`moves()` 的 `.filter(|n| *n < 20)`。
+而「一个额外槽存在**两个**地方」才是这把刀真正要处理的：blob 里的 `PartsInfo`（游戏读的）
+与 XML 里的 `<accessory>` 节点（外挂读的，带 `parentKey`、三组 move、颜色），两边要一致。
+
+**落刀**
+- `moves()` 的上限改成语法上限 `20+4096`（和 `changes()` 同一个），
+  **真正的上限是那张卡自己的**，由 `apply` 对着资料检查（`parts.get_mut` 的「飾品欄超出範圍」）。
+- `apply()` 补第二半：`extra::copy_slot` 把目的的 `<accessory>` 节点换成来源节点的属性**原样**
+  （连不认识的属性一起）。
+- **混着抄（卡片本身的槽 ↔ 额外槽）明确拒绝**，不半套：那要拿一边的记录去造另一边
+  （`PartsInfo` → XML 属性，一个一个对），而一个会静默漏栏位的映射正是「抄了」与「抄错了」
+  在画面上分不开的来源。它是另一把刀。
+
+**守门两道**
+1. `copying_an_extra_slot_carries_its_xml_node_and_its_resolve_row`（C001，outfit 0 → outfit 1，槽 20 与 21）：
+   **那两个槽是挑过的** —— 20 是原作素材（**没有**解析列），21 是 mod 素材（有 `outfit0.accessory21.…`），
+   所以一次同时考到「解析列要跟过去」与「没有解析列也要能抄」。
+   断言：目的穿上了、`<accessory>` 节点**逐属性**等于来源的、来源那一套不变、
+   `outfit1.accessory21.…` 出现而 `outfit0.accessory21.…` 还在、
+   目的那一套的**卡片本身 20 个槽逐位元不变**、blob 里那两个额外 part 真的变了。
+   印 `ACCCOPY src=… dst_before=… dst_after=…`。
+2. `copying_between_a_base_slot_and_an_extra_slot_is_refused`：两个方向都要报出「一個是卡片本身的欄」。
+
+**三条反面臂，各自跑过并读了输出**
+
+| 臂 | 改什么 | 它印出来的 |
+|---|---|---|
+| A | 只抄 blob、不抄 XML 节点 | `outfit 1 did not get extra slot 20: [(24, "126", "a_n_headside"), (25, "126", "a_n_headside")]` |
+| B | 混着抄不挡 | `copying slot 0 onto 24 was allowed (78636930 bytes written)` |
+| C | 维持旧的 `< 20` 上限 | `called Result::unwrap() on an Err value: "slots 只能是 0..19 的飾品欄"` |
+
+**这一刀没做什么**
+- **混着抄仍然不行**（上面写了原因）。计画 §8c 的反面测试原本写「来源是 20+ 槽 ⇒ 今天必须拒绝」，
+  现在改成「**混着**才拒绝」，纯额外槽之间可以抄。
+- **UI 没动**：这一刀只是让后端收得下更大的槽号。
+  （**更正，2026-12-11 §Q**：这里原本写著「读卡器／Studio 的复制窗今天列的还是 0..19 那 20 个槽」，
+  那是推论不是读数，而且两处都错 —— 当时**根本没有任何 UI 组出这两种 op**，
+  而 Studio 面板的「槽」下拉早就是资料决定的。量过之后才知道，见 §Q。）
+- **只量了一张卡**（C001）。额外槽数不同的两套之间抄（来源有、目的没有那个槽）走的是
+  `extra::copy_slot` 的「服裝 N 沒有第 k 個額外飾品欄」那条，**没有实卡验过**。
+- 画面上没有看过抄过去的那两个饰品。
+
+## §Q　Studio 面板的「複製到這一槽」（2026-12-11）：那個窗根本不存在，而槽的清單早就是資料決定的
+
+**先更正 §P 裡我自己写错的一句。** §P 的「没做」写著「读卡器／Studio 的复制窗今天列的还是
+0..19 那 20 个槽」—— **那句话是错的，两处都错**：
+
+```
+$ grep -rn 'accessory_transfer' --include=*.cpp --include=*.h --include=*.inl Source/ Plugins/
+Source/OpenKoikatsu/OKGalleryProperties.cpp:236   // 只是把已经做完的 ops 通知 mod
+Source/OpenKoikatsu/OKReaderMods.cpp:534,537      // mod hook：reader.accessory_transfer
+Plugins/OKStudio/.../OKSceneActor.cpp:86          // KindOf：把它归成第 2 类，切成自己一趟
+Plugins/OKStudio/.../OKSceneActor.h:245           // 注解
+```
+
+⇒ ① **没有任何 UI 组出这两种 op**，所以不是「窗只列 20 个」，是**根本没有那个窗**；
+② Studio 面板的「槽」下拉**早就是资料决定的**
+（`for (; AccRows.Contains(AccKey(Slots, "parentKey")); ++Slots)`，C001 的 outfit 0 报回 51 个）
+⇒ MoreAccessories 的额外槽**本来就在那个下拉里**。
+
+**于是刀又比原本以为的小**：要补的不是「让窗认得额外槽」，是**把那个窗接起来**，
+而它要用的槽清单与分组机制（`AppearanceOpGroups` 的第 2 类）都已经在了。
+
+**落刀**
+- Rust：`properties` 报告多一个 `outfits`（`coordinate_ops::count`）——
+  面板要列「从第几套复制」就得知道套数，而**那个数是卡片自己的，不是常数**（§O）。
+- 面板（`SOKStudioPanel.h`）：在「槽」那一段下面加三列 ——
+  `複製到這一槽`（现在排了什么）、`從同一套的哪一槽`＋「排進來」（`accessory_transfer`）、
+  `從哪一套服裝`＋「排進來（同槽號）」（`accessory_copy`），外加「取消這一槽的複製」。
+  暫存集 `AccMoveStaged`（目的槽 → 那一筆 op），和换件一样是**暫存不直写**
+  （每写一次 `AppearanceOps` 就重建一次角色）。
+- **一槽只排一件事**：这一槽已经排了换件就不给排复制。两笔写同一个槽，谁先谁后决定结果，
+  而那个顺序今天没有定义 ⇒ 宁可不给排，并在那一列写出来（「這一槽已經排了換件」）。
+
+**守门三道**
+1. `appearance::coordinate_ops::tests::the_properties_report_names_how_many_outfits_the_card_has`：
+   报告的 `outfits` 等于卡片的 `coordinate_count`，而且 >1（一套的卡证明不了这是读来的）。
+2. `OpenKoikatsu.Studio.AppearanceMovesMerge`（纯函数）：两种 op 的**目的槽在不同栏位**
+   （`to` 与 `slots[0]`），所以合并时要两种都认得。既有的一笔 transfer 被同槽的 copy 取代、
+   既有的一笔 copy 被同槽的 transfer 取代、别槽的 copy 留着、逐栏 edits 与换件留着、
+   空暫存集不写、非阵列不碰。
+3. `OpenKoikatsu.Studio.AppearanceOutfitCountIsTheCards`（原始码守门）：
+   套数只有一个赋值处且来自报告、下拉的上限是 `AccOutfits` 不是常数、
+   `AccMoveStaged.Reset()` 与 `AccChangeStaged.Reset()` 的处数相等（少一处 ⇒ 暫存会跟着角色漂）、
+   两个「排進來」按钮都在 `!bChangeHere` 底下。
+   它守的那个失效是**写死 7**（原作的固定套数）：七套的卡上看起来完全正常。
+
+**这一刀没做什么**
+- **画面上没有走过**：没有在 Studio 里真的排一笔复制、套用、看那个饰品过去
+  （这一轮只建置 ＋ automation）。
+- **读卡器那边还是没有这个窗**，只有 Studio 的面板有。
+- **跨套复制只支援同槽号**（`accessory_copy` 的语意就是同槽对同槽）；
+  「第 3 套的槽 5 复制到这一套的槽 9」要的是另一种 op，没做。
+- 一槽同时排换件与复制仍然不行（上面写了原因），而**哪一种顺序才对，没有量过**。
+
+**建置与守门的两件小事（都在这一轮内修掉）**
+- `OKStudioStyle::Text` 不是「做一个文字控件」的那一支（它回颜色），`Label` 才是 ⇒ 第一次建置
+  `error C2660`。
+- `AppearanceOutfitCountIsTheCards` 第一版断言「`AccOutfits =` 只有一处」，而**成员的初值也算一处**
+  ⇒ 它红在 `to be 1, but it was 2`。改成「读的那一处恰好一个、总共两处（初值＋读）」——
+  这就是「断言要带对分母」的同一条，第三次遇到。
+
+## §R　这几刀的形状（2026-12-11，协调者要求写成一句）
+
+**先量「这件事缺在哪一层」，刀几乎每次都比原本以为的小。**
+
+| 这一条 | 原本以为要做 | 量出来之后真正做的 |
+|---|---|---|
+| #8a(i) 身体关节当挂点 | 让挂点解析认得 `cf_j_*` | **本来就解析得到**（604 根骨、163 根 `cf_j_*`，解析是按名字走的）⇒ 只是没端出来：清单 55→91 笔 |
+| #8b 新增服装槽 | 突破 7 套的上限 | **本来就没有上限**（`coordinate_count = arr.len()`）⇒ 只缺「新增一套」这个动作；而守门又告诉我「抄一套」不是抄那一个 blob |
+| #8c 复制 20+ 槽 | 为额外槽做一套新机制 | **blob 的 parts 阵列本来就是 20＋额外槽、解析列用同一拼法** ⇒ 只缺 XML 节点那一半与放宽上限 |
+| §Q Studio 的复制列 | 让复制窗认得额外槽 | **根本没有那个窗**，而面板的槽下拉早就是资料决定的 ⇒ 只缺把窗接起来 |
+
+**而它有一个互补的习惯，§Q 是这样来的：自己写下的「没做」也是一个待量的断言。**
+不先量就照它动手，等于去做一件已经做好的事 —— 而且会在帳本里留下一句错的现状，
+而那一栏正是别人拿去排工的地方。
+
+这个形状有一个反面，§Q 自己踩到了：**「没做」那一栏也要量过才写**
+（我把「Rust 侧拒绝 < 20」顺着推成「UI 也只有 20 个」，写进了 #8c 的「没做」栏，而那是别人会拿去排工的地方）。
+守门只守已经做的事，没有任何一道门会抓到一句写错的「没做」。
+
+### §Q.2　实机那一趟（2026-12-11 04:40–05:05）：守门全绿，而画面上那条路是断的
+
+协调者点名要走这一趟，理由是前例（`c7ca24b09` 的 UTF-16 请求档也是只有实机才看得到）。走完抓到**三件**，
+第一件正是那个形状。
+
+**① 排了复制按「套用」，什么都没发生**（这一刀自己的 bug）。
+`appearanceOps` 仍是空字串，工作卡没写，角色没重建。原因是 `ApplyStagedAccessoryEdits` 的早退：
+
+```cpp
+if (AccStaged.IsEmpty() && AccChangeStaged.IsEmpty()) return;   // ← 三个暂存集，只问了两个
+```
+
+**三道守门全绿、automation 13 Success**，因为它们考的是 merge 纯函数与原始码计数，
+**没有一道在问那一条 `return`**。补了第四道（`AppearanceOutfitCountIsTheCards` 里多两条断言：
+早退只能有一条 `.IsEmpty()) return;`，而 `AccMoveStaged.IsEmpty()` 在 apply 里要出现两次），
+**并且跑了它的反面臂**：把早退改回两个条件 ⇒ `Expected 'and the copy/transfer set is one of them'
+to be 2, but it was 1`（新断言是在「早退已修」之后才加的，不跑这一臂就不知道它坏掉时会不会响）。
+
+**它是怎么留下的**：第一版的面板改动写在一个 python 批次脚本里，那个脚本在**后面**的锚上抛了
+`AssertionError`，而写盘在最后一行 ⇒ **前面「成功」的替换一个都没落盘**。我却以为那一行已经改了，
+后来重做时就没再碰它。规矩：**一个中途抛错的批次脚本，前面成功的替换也不算数** —— 要么逐条写盘，
+要么失败后重验每一条。
+
+**② 修好之后，三条路都走通了，而工作卡开不起来**（不是这一刀的问题，但要报）。
+修好早退之后：跨套复制（第 4 套 → 这一套，同槽号）、同套转移（槽 1 → 槽 0）、换件脱下，
+**三次都真的写了工作卡**（`Saved/OKStudio/AppearanceWork/2-<md5>.png`），而**三次的 `studio_report.load`
+报的是一模一样的 3 条**：
+
+```
+the OK card has 3 unanswered question(s) … ok_extract::head_body::eyeline_shadow_mesh;
+material_named … cf_m_eyeline_00_up
+```
+
+而「脫下這一槽 ＋ 套用」在 **2026-12-08（§L.3）是成功的**（那次 `load` 是空的）。
+⇒ 三条不同的编辑路径同症、点名的是 `head_body` 的眼线材质查询、12-08 能 12-11 不能
+⇒ **这是工作卡这条路上的断口，与复制无关**，**不由这条线改**。
+
+**而这里的归属我当时写错了，更正两次，最后是这样（协调者核过，2026-12-11）**：
+
+- **第一次错**：我照时间线把它挂在 A 线凌晨三笔 `head_body.rs` 头上 —— 那三笔只是提取变数，没有新增查询。
+- **第二次错**（连协调者核 `git show` 也核不出来）：挂在 `48969a7e5` 的 `okLt cat 420 7426` 上。
+- **真正的、唯一的成因**：A 线一条**从未提交**的 0..6 槽探针（`3aaca4f5e` 已撤）。
+  它不存在于任何 commit ⇒ 照 diff 核不出来。`cat 420` 那一组读数本身也是假警报：
+  `cargo test --lib` 与 `build-release.cmd` **都不建 `ok-extract.exe`**，而 `ok_cards.lua verify`
+  跑的正是那支 exe ⇒ 那几次 verify 量到的是「探针还在」的世界（A 线 `eb045b7af` 已撤回整刀）。
+
+### §Q.4　复跑（2026-12-11 05:39–05:44，协调者叫的）：三条路径**全部开卡成功**
+
+照这一轮学到的先核产物、再记整棵树：
+- **产物**：`ok_extract.lib` 05:36:06、`OpenKoikatsu.exe` 05:38:40、两个 UE 编辑器 DLL 05:37:10，
+  全部**晚于**撤回 `eb045b7af`（05:29:04）⇒ 跑的是没有探针的二进位。
+- **整棵树**：`git status --short` 当时只有我自己的改动（`MEASUREMENT_RULES.md`、帐本、
+  `appearance.rs`／`textures.rs`／`card.rs`、未追踪的 `material_ops.rs`）＋生成的 `OKExtractBuildStamp.h`；
+  **没有别人的未提交改动在树上**。
+
+| 路径 | 工作卡 | `studio_report.load` |
+|---|---|---|
+| 跨套复制（第 2 套 → 这一套，同槽号） | `2-782761277d834a653d0ad43785f44620.png`（05:43:05） | **空** |
+| 同套转移（槽 1 → 这一槽） | `2-d90cc9224e8a09c643d26f77d0e28c01.png`（05:43:28，**和上一轮同一个雜湊**） | **空** |
+| 换件（脱下这一槽） | 05:44:14 那一张 | **空** |
+
+⇒ 这一列从「写出成功／开卡被挡」收成 **「写出成功、开卡成功」**；#8c 与 §Q 那两刀的实机验证齐了。
+（同套转移那张的雜湊和上一轮逐字相同 ⇒ 写出的内容本来就没问题，被挡的只有开卡那一步。）
+
+**而这一趟顺手量到一个新的读数，还没归属**：面板自己印的读取时间是
+**「1887 列／7 套／156.60 秒」**，上一轮同样的卡、同样的操作是 **4.70 秒** —— **33 倍**。
+可能的来源至少三个（机器刚跑完全套测试＋两个 UE 建置的冷态；`.ok_cache.sqlite` 的状态；
+我这一轮改的 `card.rs`／`textures.rs`），**没有做实验就不归属**（见
+[量测规矩](MEASUREMENT_RULES.md)「时间巧合不是证据」）。下一轮先做两跑对照再说。
+
+**③ 预设值落在被排除的选项上**（小瑕疵，这一轮没修）。
+「從同一套的哪一槽」预设显示「槽 0」而选项从「槽 1」开始（目的槽被排除）；
+「從哪一套服裝」预设显示「第 1 套」而选项从「第 2 套」开始。按下去会被挡住并报
+「來源和目的是同一個槽／套」—— 不会写错东西，但**第一次按一定无效**。
+登记在这里，下一轮修（clamp 之后要跳过被排除的那一个）。
+
+**顺带，两条先前的「没做」在这一趟有了读数**：
+- 掛點下拉里真的列出了 §N 加的身体关节（画面上看到「左食指根部」「左臀」「上腰」「下腹」「左腳趾」…），
+  报告 `parents=91`；
+- 面板那一行印的是「1887 列／**7 套**／4.70 秒／有遊戲目錄」—— §Q 加的 `outfits` 真的走到了画面上。
+
+**还有一件是我自己的回归，是 A 线替我量到的**：`b33df1a06` 把 `moves()` 的槽上限从 `< 20` 放宽之后，
+既有守门 `moves_are_checked_before_anything_is_written` 的那一行 `assert!(… to: 20 …).is_err(),
+"extra slots are refused"` 就红了（它记的是旧约定）。**我提交前只跑了自己点名的那几支**，
+A 线那轮 `708 passed; 1 failed` 才把它照出来。已改成新的事实：20 以上是合法槽号（`(1,22,20)`），
+语法上限 `20+4096` 仍挡。**规矩：改了一条约定，要跑那个模组的全部测试，不是自己点名的那几支。**
+（跑全体 `appearance::` 的第一趟还出现过一批红、第二趟全绿 —— 那是并行跑共用 `Saved/…/cache`
+的抖动，不是修好了，记在这里。）
+
+### §Q.3　来源下拉的预设值（2026-12-11）：实机登记的那一条，修了并且回去按了一次
+
+§Q.2 ③ 登记的小瑕疵：两个来源下拉的预设值落在**被排除掉的那一项**上
+（「從同一套的哪一槽」显示「槽 0」而清单从「槽 1」开始，「從哪一套服裝」显示「第 1 套」而清单从
+「第 2 套」开始）⇒ **第一次按「排進來」一定无效**（会被挡下并报「來源和目的是同一個槽／套」）。
+
+**落刀**：抽成纯函数 `SOKStudioPanel::PickableOther(Current, Count, Excluded)` ——
+`0..Count-1` 里跳过 `Excluded`；越界先夹回范围（99 → 6），**夹完正好等于被排除的那一个时才跳**；
+`Count<=1` 回 `Excluded`（那时清单是空的，那两列本来就不画）。
+
+**守门**（第 14 道）`OpenKoikatsu.Studio.AppearanceSourceDefaultIsPickable`：
+七条值的断言 ＋ 两条原始码断言（两个预设都走它、没有人再自己 `Clamp` 一次）。
+**反面臂**（把跳过那一步拿掉 ⇒ 只剩 `Clamp`）响在三条上：
+`'the default skips the destination' to be 1, but it was 0`、
+`'and skips it from the other side too' to be 0, but it was 3`、
+`'and when the clamp lands on the excluded one, it moves' to be 0, but it was 6`。
+
+**而我第一版的断言自己写错过一次**：`PickableOther(99, 7, 3)` 我写成 0，实际是 6
+（夹回 6，而 6 不是被排除的 3 ⇒ 可挑）。automation 报
+`'out of range is brought back in' to be 0, but it was 6` —— **是断言错不是程式错**，
+改断言并补一条「夹完正好等于被排除的那一个」的case。
+
+**实机按了一次**（照 §Q.2 立下的那一步）：`studio_combo` 读到
+`current="槽 1"`／`"第 2 套"`（都在清单第一项上），**第一下按「排進來」就排进去了**
+（「＊從槽 1 複製過來」、複製 1）。
+
+## §S　痛点 #2（ME 清除贴图不即时）：实作早就对了，缺的是守门 —— 而计划估错了分母
+
+**先量缺在哪一层。** 三层分别是：
+- **语义**：原作 `RemoveMaterialTexture`（KK `MaterialEditorCharaController.cs:2920`）只把 `TexID` 设 null，
+  整列只在 `TexID`／`Offset`／`Scale` 三个都空时才被 `NullCheck` 删掉；它自己印
+  `"Save and reload character or change outfits to refresh textures."` —— **原作本来就不即时**。
+- **我们这侧的实作**：`textures.rs` 的 `apply` 第 186 行就是那条 `retain`，**语义已经逐字对上**；
+  而「清除之后画面回到原图」成立的理由是 `ApplyTextureChanges`（`OKGalleryProperties.cpp:282`）
+  写完就 `OnLoad3D()` **重开那张卡**。
+- **守门**：`textures.rs` 底下三支测试**全是 `#[ignore]`（要本机卡片）**，而且唯一碰清除的那支
+  `round_trip_on_a_real_card` 测的是「只有 TexID 的列清除后整列消失」——
+  **「带偏移的列清除后要留著」那一条，一道门都没有。**
+
+⇒ 缺的那一层是**守门**，不是功能。照计划 §2 第 3 条：不做新功能。
+
+**而计划 §2 第 5 条那句「目前没有任何一张卡带 `Offset`／`Scale`」是错的，我量翻了它。**
+新增 `#[ignore]` 诊断 `diag_rows_that_carry_offset_or_scale`（`OK_TEX_CARDS=<资料夹>`）：
+
+| 卡来源 | 卡 | ME 贴图列 | 带 TexID | 带 Offset | 带 Scale |
+|---|---:|---:|---:|---:|---:|
+| `Content/CharacterCards/CrowdAPNG` | 101 | 2953 | 2879 | **42** | **67** |
+| 本机原作卡 `UserData/chara/female` | 146 | 3749 | 3649 | **59** | **88** |
+
+而且 `rows − with_tex` = 74／100 列是**没有 TexID、只有 offset／scale** 的列 ——
+正是「清除不删列」留下来的那种列的形状。⇒ **这条分支在真卡上会走到**，这道门比计划估的值钱。
+
+**落刀**：把 `apply` 里「对著列与字典做修改 ＋ `NullCheck` ＋ `PurgeUnusedTextures`」那一段抽成
+纯函数 `edit_rows(rows, dict, outfit, changes)`。抽出来的理由是守门本身：`apply` 要一张真卡，
+而卡不进版控 ⇒ 任何钉清除语义的门都只能是 `#[ignore]`，等于没有门。
+
+**守门**（不需要卡片，平常就会跑）`clearing_a_texture_keeps_the_rows_offset_and_scale` 三件：
+① 带偏移的列清除后**列还在**、`TexID` 变 null、偏移**原封不动**、没人引用的字典项被 purge；
+② 只有 `TexID` 的列清除后整列消失（`NullCheck`）；③ 同材质别的属性不受波及、它的字典项不被 purge。
+
+**反面臂**：把清除实作成 `rows.remove(i)`（删整列）⇒ `带偏移的列被整列删掉了：[]`，还原后绿。
+
+**明写没做的那一半**：
+- **画面那一半守不住**，而它现在是**计划里的一条前置条件**，不是注记
+  （`PAIN_POINTS_PLAN_20261207.md` §2 第 6 条，协调者 2026-12-11 核过）：
+  **谁把套用改成增量，就必须在同一笔里补上「送到着色器的贴图 handle 变了」的计数门。**
+  这道门钉的是**资料**。
+  今天「清除之后画面回到原图」靠的仍是**重开整张卡**；以后有人为了省开卡时间改成增量套用，
+  这道门**不会响**（它只看 `edit_rows` 的结果）。真要守住画面，要的是「送到着色器的贴图 handle 变了」
+  那个计数，不是截图比对。
+- 没有回去用真卡跑一次 `round_trip`（它要 `OK_TEX_CARD`，而那条路这几天被工作卡的既有断口挡著）。
+
+**这一轮的三条教训已经合成通则**，写在 [Docs/MEASUREMENT_RULES.md](MEASUREMENT_RULES.md)
+「2026-12-11　三條通則」：①归属（时间巧合不是证据，**而核过 diff 也不够** —— 树＝已提交 ＋
+所有人未提交的改动，只有实验或题材算数）；②**只能挂 `#[ignore]` 的门，等于没有门** ——
+要钉的语义先从「需要本机资料」那一层拆出来（这一刀的 `edit_rows` 就是）；
+③**我们自己文档里的每一句否定，在有人去数之前都只是断言**（§R 那一条现在有三个实例：
+我自己写的「没做」、计划写的「没有一张卡带 offset」、别人写的「没有行为改动」）。
+
+## §T　#3 的分母量到一半，撞到一个现在就在的 bug：同身分重复的列，我们取最后一列、原作取第一列
+
+协调者要求落刀前做两件：**碰撞规则从原作读出来**、**碰撞的分母先量**。两件都做了，而第二件翻出一个
+**与 #3 无关、现在就存在**的缺陷，先修它。
+
+### 一、碰撞规则（从反编译逐字读，不是我们挑的）
+
+KKS `plugins/KKS_Plugins/KKS_MaterialEditor/KK_Plugins.MaterialEditor/MaterialEditorCharaController.cs`：
+
+| 清单 | `Set…` | 列的身分 |
+|---|---|---|
+| `MaterialFloatPropertyList` | `:1937` | `(ObjectType, CoordinateIndex, Slot, MaterialName, Property)` |
+| `MaterialKeywordPropertyList` | `:1992` | 同上 |
+| `MaterialColorPropertyList` | `:2037` | 同上 |
+| `MaterialTexturePropertyList` | `:2126` | 同上 |
+| `MaterialShaderList` | `:2347` | **四元组**（没有 `Property`） |
+
+五支是同一个形状：按那个元组 `FirstOrDefault` ⇒ 没有就 `Add`、有就改 `Value`；三张带 `ValueOriginal`
+的还多一条：**新值等于 `ValueOriginal` 就整列 `Remove`**（「改回原值」＝没有编辑）。
+`MaterialPasteEdits`（`:1761`）只是逐项 `Set…`，**没有先清**。
+
+⇒ **碰撞（同一属性）＝覆盖，是原作行为**，有出处；
+⇒ 计划 §3 讲的「添加不是覆盖」**不是**「同一属性两列并存」，而是
+   **「目的材质上来源没提到的那些列，贴上之后还留着」**；
+⇒ 所以 #3 要做的「先清干净」是**我们自己的选择**，不是原作行为 —— 门要分开钉，注解要讲明。
+
+### 二、分母（`diag_rows_lists_and_collisions`，`OK_ME_CARDS=<资料夹>`）
+
+| 卡来源 | 卡 | 带 ME | 材质 | 列 | 每材质列数（中位／最大） |
+|---|---:|---:|---:|---:|---:|
+| CrowdAPNG | 101 | 97 | 10673 | 71577 | 4 ／ 47 |
+| 本机原作卡 | 146 | 138 | 15611 | 89215 | 4 ／ 47 |
+
+⇒ 「先清干净」会清掉的东西，分母是**每材质 4 列**（最多 47）。
+
+### 三、而「同身分重复按构造不可能」——我从源码推的，被真卡推翻了
+
+`Set…` 是 upsert ⇒ 我推论同身分重复不可能。**真卡上有**：
+
+| 清单 | CrowdAPNG 完全相同的重复 ／ 值不同的真冲突 | 原作卡 |
+|---|---:|---:|
+| `MaterialFloatPropertyList` | 192 ／ **7** | 231 ／ 7 |
+| `MaterialTexturePropertyList` | 69 ／ **24** | 88 ／ **54** |
+| `MaterialColorPropertyList` | 22 ／ **6** | 29 ／ 7 |
+| `MaterialShaderList` | 21 ／ **1** | 30 ／ 1 |
+
+（来源不是 `Set…`：合卡、第三方工具、整套服装复制都会留下重复列。）
+**源码推论也是断言** —— 这是通则三的第四个实例，而且这次断言是**我自己从原作源码推的**。
+
+### 四、于是这个 bug：读取端第一列赢，我们取最后一列
+
+原作每一支读取都是 `FirstOrDefault` ⇒ **第一列赢**。我们这侧 `card.rs` 四个折叠点
+（贴图 PNG `:980`、颜色 `:1023`、shader `:1077`、float `:1113` 与 texture transform `:1137`）
+全是 `out.insert` 到 map ⇒ **最后一列赢**。在那 38／69 笔真冲突上，**画面和原作不同**：
+
+- C072 `yifu` MainTex：原作 `TexID 18`，我们 `TexID 1`（不同的贴图）
+- C092 `衣服二`：原作 shader `KKUTS`，我们 `Shader Forge/main_opaque`
+- C083 `cf_m_face_00` ShadowExtend：原作 1，我们 0.66
+
+**落刀**：五处改成 `entry(...).or_insert(...)`。
+**守门** `me_duplicate_rows_keep_the_first_one_like_the_original`（`card.rs` 的 `mod tests`，
+**手搭 `Value`、不需要卡片**）：float／shader／color 三条，各放两列同身分不同值，要拿到第一列。
+**反面臂**：把 float 那一处改回 `insert` ⇒ `float 取了後面那一列：… left: Some(0.66) right: Some(1.0)`。
+
+**没做的那一半**：
+- **没有在画面上验**：这是资料层的门。要确认 C072／C092 的画面真的变了，得开读卡器比对，
+  而工作卡那条路现在被既有断口挡著（§Q.2）。等那边修好可以顺手看一眼。
+- **没有碰 keyword 清单**。而这里我写的那句否定又错了（通则三，第五个实例，**同一天第二次**）：
+  我写「真卡上 `MaterialKeywordPropertyList` 0 列（两批都是）」—— 两批确实是 0，
+  但 **`D:\KKS人物卡\test` 那 12 张代表卡上有 10 列**。「我量过的两批是 0」不等于「真卡上是 0」。
+- **#3 本身还没做**：这一笔只修读取端。碰撞规则与分母都已备妥，下一轮直接落刀。
+
+### §T.2　三件回覆（协调者点的，2026-12-11）
+
+**① 这个错法还有几处？先量分母，没有扩。**
+把尺放窄：只数**卡片 plugin 区段的解析函数把清单折成容器**的那一族（`card.rs`）。
+（整棵 `src` 下「迴圈里 insert」有 621 处，那把尺太宽，绝大多数不是在折原作的清单。）
+
+| | 处 | 说明 |
+|---|---:|---|
+| 卡片 plugin 折叠点合计 | **8** | `card.rs` 里 `fn …(plugin/inner/kkex: &Value, out: &mut …)` 这一族 |
+| 已是 first-wins | **5** | `…_textures_cached`／`_colors`／`_shaders`／`_floats`／`_texture_transforms` —— 本刀改的 |
+| 不适用 | **1** | `parse_material_editor_visibility`（`:646`）折进 **`HashSet`**，`insert` 幂等，没有先后之分 |
+| **仍是 last-wins，原作那侧还没查** | **2** | `parse_clothes_masks`（`:1375`）、`parse_clothes_overlays`（`:1394`） —— Overlays／Clothing Mask 外挂，**不是 ME**，要读那个外挂的源码才知道它读第几列 |
+
+⇒ **分母是 2**，而且都要先读原作源码才知道该不该改。**这一轮没有顺手改**。
+
+**② 那 33 倍交给专案自己的工具**（AGENTS.md 规定：改到开卡路径之后要跑
+`Tools\card_open_baseline.lua -Compare latest`，固定六张代表卡、丢一轮暖机、`work from scratch`
+那个数与机器忙不忙无关）。读数见下一节。
+
+**③ 受影响的卡名单（这一刀改了行为的那些卡）**
+
+| 卡组 | 带冲突的卡 | 备注 |
+|---|---:|---|
+| **代表卡 `D:\KKS人物卡\test` 的 12 张（c01–c12）** | **0** | 12 张 / 21752 列 / **重复 0、冲突 0** ⇒ **A 线与 B 线在那 12 张上的读数不受 `fb4063ac9` 影响** |
+| `Content/CharacterCards/CrowdAPNG` 101 张 | **13** | C072 C073 C074 C076 C082 C083 C086 C087 C088 C090 C091 C092 C093 |
+| 本机原作卡 146 张 | **18** | `克拉拉`(14 笔) `重绘昔涟v1.1`(8) `kks_重绘知更鸟`(6) `重绘灵砂`(6) `kks_重绘丽塔`(5) `kks_重绘停云`(5) `kks重绘卡芙卡v1.2普装`(4) `kks 尤诺`(4) `kks_重绘丽塔` …等 |
+
+**而其中一张要特别讲**：`克拉拉.png` 有 **14 笔**，而它正是**冷开基准六张代表卡之一**（`heroine_klara`，
+见 [开卡效能](CARD_OPEN_PERF_20261117.md)）⇒ **基准卡里有一张的画面在这一刀之后会不同**
+（基准量的是时间不是画面，所以时间读数仍可比；但谁拿它对画面，要知道这件事）。
+CrowdAPNG 的 C001／C006／C049 都不在名单里 ⇒ 基准另外三张不受影响。
+
+### §T.3　那 33 倍：开卡路径的标准基准是**绿的**，而那个读数仍未归属
+
+照 AGENTS.md 跑 `Tools\card_open_baseline.lua -Cards Saved/Tests/CardOpenBaseline -Compare latest`
+（六张代表卡、丢一轮暖机、5 轮）：
+
+| | 上次（`3b90f9d96`） | 这次 | |
+|---|---:|---:|---|
+| **`work from scratch`** | 473 | **449** | **−24，而这个数与机器忙不忙无关** |
+| TOTAL（中位） | 7.27 s | 6.06 s | −16.6%，**但两边负载 47% vs 3%，工具明写不可比** |
+| `heroine_klara` | 1.47 s | 1.08 s | |
+
+⇒ **开卡路径没有变慢，确定性的工作量反而少了 24 单位。**
+
+**所以那个「1887 列／156.60 秒 vs 4.70 秒」不是开卡路径的回归** —— 它是 Studio 的
+`appearance properties` 那条路（读 ME 的 1887 列 ＋ 7 套），和开卡基准量的不是同一段。
+**仍然不归属**：那一趟跑在「机器刚跑完全套 lib 测试 ＋ 两个 UE 目标」之后，而基准自己的警告说
+这台机器光是背景程式就能让总时间差好几十个百分点（同一支二进位连跑六次差 19.7%）——
+但 33 倍不是负载解释得了的量级。要定它，得在**同一分钟内**把 `properties` 跑两次对照
+（改动前後各一），而不是跨越一次建置去比。下一轮做。
+
+**基准自己也给了一条该记的**：`-Compare` 的 TOTAL 在两次负载不同的跑之间**不可比**，
+能信的是 `work from scratch`。（第一次我还把 `-Cards` 漏了，工具直接报
+「6 of the 6 baseline cards are missing」并点名六张 —— 那道检查有牙。）
+
+### §T.4　那 156.60 秒：**先写预测，再跑**
+
+同分钟两跑（同一个 Studio 行程里连按两次「按一下讀取」，同一张卡 C001）。
+**预测写在跑之前，这样那一跑能自己证伪**（协调者 2026-12-11）：
+
+| 若成因是 | 预测 |
+|---|---|
+| 我这一轮改的 `card.rs`／`textures.rs` | **两跑都慢**（都在百秒量级） |
+| 机器冷态或 `.ok_cache.sqlite` | 第一跑慢、**第二跑回到几秒** |
+
+另一条线索（协调者的猜，不当读数用）：`or_insert` 与 `insert` 成本一样 ⇒ 这一刀**不太可能**
+是 33 倍的来源；1887 列上出现 33 倍，更像某处变成对列数的**二次扫描**，或冷态 I/O。
+
+**跑的时候树上有谁的改动**（照规矩记）：A 线未提交的 `Tools/ok-extract/src/head_body.rs`
+＋我自己这几个文档／工具的改动。**我没有碰 `head_body.rs`。**
+
+**读数（2026-12-11 06:0x）：第一跑就是 4.05 秒，预测的第一个分支当场被证伪。**
+
+| | 秒 |
+|---|---:|
+| 05:39 那一趟（机器刚跑完全套 lib 测试 ＋ 两个 UE 目标） | **156.60** |
+| 今天这一趟，**同一个二进位、同一张 C001、同一个按钮** | **4.05** |
+| （上一轮 §Q 那一趟） | 4.70 |
+
+⇒ **不是我这一轮的改动**（若是，这一跑也会慢）。成因是**当时机器的状态**：那一刻刚结束
+`cargo test --release --lib` 全体 ＋ `OpenKoikatsuEditor` ＋ `OpenKoikatsu` 两个目标的建置，
+磁碟与 CPU 都还在收尾。**开卡路径那一半另有专用基准，已经绿**（§T.3，`work from scratch` −24）。
+⇒ 这一列结案：`appearance properties` 没有回归。
+
+**而这一笔的做法本身要记**：**预测写在跑之前**，两个分支互斥（都慢 ⇒ 我的刀；第二跑回到几秒 ⇒ 冷态）
+—— 结果连第二跑都不需要，第一跑就把「我的刀」那一支砍掉了。
+（第二击我点到的是换件的素材读取「1819 件／第 1 頁／0.00 秒」，不是重读 properties；
+不影响结论，但照实写。）
+
+## §U　痛点 #3（ME 复制贴上是添加不是覆盖）：落刀，而门钉的是「就地 upsert」不是「新值存在」
+
+缺在**功能**那一层（§T 一节量过：`appearance/` 里材质层级 copy/paste **0 笔**，
+活性证明是同目录的 `accessory_transfer`／`accessory_copy` 真的在 `accessory_ops.rs:18` 的 `NAMES` 里）。
+
+**落刀**：`material_ops.rs` 的 `paste(data, from, to, kinds, overwrite)` ＋ `apply(card, outfit, r)`，
+请求动作 `material_paste`（`{from:{object,coordinate,slot,material}, to:{…}, kinds:[…], overwrite:bool}`）。
+身分是材质的 4 栏位，不是列号 —— 和贴图那一支同一个理由。
+
+- **碰撞（同一属性）＝就地覆盖**：照原作五支 `Set…` 的 upsert（出处见 §T 的表）。
+- **`overwrite`**：目的材质上**来源没提到**的列要不要清掉。**原作是不清的**
+  （`MaterialPasteEdits`，`:1761`，只是逐项 `Set…`）⇒ `false` 是原作行为、
+  **`true` 是我们自己的选择**（使用者要的「覆盖」）。
+- **`kinds`**：只贴某几张清单（空 = 全部五张）。原作那个「添加」有人当功能用，所以留这个口。
+
+### 协调者点的那个陷阱，门就是照它钉的
+
+读取端现在是 **first-wins**（`fb4063ac9`，照原作 `FirstOrDefault`）。于是：
+
+| 写入端的写法 | `fb4063ac9` **之前**（last-wins） | **之後**（first-wins） |
+|---|---|---|
+| 附加一列 | 新那列赢 ⇒ **侥幸正确** | 旧那列赢 ⇒ **静默 no-op** |
+| 就地 upsert | 正确 | 正确 |
+
+而**「贴上之後存在一列带新值」那种守门在附加的写法下会绿**（那一列真的在，只是没人读）。
+⇒ 门断言的是两件：**第一笔匹配五元组的列带新值**（用和读取端同一种取法）、
+**同五元组的列数不变**。外加：来源没提到的列在 `overwrite=false` 时留著／`true` 时被清掉、
+来源自己不受影响、同材质与空来源都拒绝。
+
+**反面臂**（把 upsert 换成 `rows.push`）⇒
+`第一笔匹配的列还是旧值 ⇒ 贴上是写到没人读的地方了：left: Some("0.66") right: Some("1")`。
+**门不需要卡片**（手搭的 KKEx 区段），照通则二。
+
+**明写没做的那一半**：
+- **没有 UI**：读卡器／Studio 都还没有这个窗，只有 Rust 动作。
+- **没有真卡 round-trip**：那要 `#[ignore]` 的卡片测试（通则二说那种门等于没有门，所以没加）；
+  等有 UI 时在实机走一次（§Q.2 立的那一步）。
+- **`MaterialCopyList`（原作的「複製材質」＝新增一个材质槽）没有碰**：那是另一件事，
+  原作的「添加」在那里是设计（§T 的读）。
+- **画面那一半**：和 #2 同一条前置条件（计划 §2 第 6 条）—— 这一刀也改 ME 的列，
+  谁把套用改成增量，就要在同一笔里补 handle 计数门。
+
+### §U.2　那 2 处 last-wins 定性了：**不适用**（原作那侧是字典，不是 List）
+
+§T.2 留下「分母 2、题材已知、权威未读」。权威读到了 ——
+`D:\KoikatuSunshinezz\kks_decomp\plugins\KKS_OverlayMods\KoiClothesOverlayX\KoiClothesOverlayController.cs`：
+
+```csharp
+private Dictionary<CoordinateType, Dictionary<string, ClothesTexData>> _allOverlayTextures;   // :313
+data.data["Overlays"] = MessagePackSerializer.Serialize<Dictionary<...>>(allOverlayTextures); // :573
+```
+
+⇒ **和 ME 那五张不是同一个错法**：
+
+| | 原作那侧的容器 | 原作怎么读 | 我们怎么折 | 判定 |
+|---|---|---|---|---|
+| ME 五张清单 | **`List<T>`**（同身分可以有多列，真卡上确有 38／69 笔） | `FirstOrDefault` ⇒ **first-wins** | 曾是 `insert` ⇒ last-wins | **失配 ⇒ 已修（`fb4063ac9`）** |
+| `parse_clothes_masks:1375`／`parse_clothes_overlays:1394` | **`Dictionary`**（键唯一） | 字典查找 | `HashMap::insert` | **同一种容器、同一种语意 ⇒ 不适用** |
+
+重复键在序列化端**按构造不会产生**（C# 的字典不允许）；只有被第三方工具拼接过的卡才可能带，
+而那种情况 C# 的 MessagePack 字典 formatter 是 `dict[key] = value` ⇒ **last-wins，和我们一样**。
+（**这最后一句我没有核到权威** —— MessagePack-CSharp 的 formatter 不在本机反编译里。
+但它不影响结论：键唯一是常态，而两边都是字典语意。照「读不到权威」那一栏写，不猜。）
+**也没有去数真卡上那两个 map 有没有重复键** —— 不需要，因为两边语意相同。
+
+⇒ **那一族收口**：卡片 plugin 折叠点 8 处 = 5 已修 ＋ 1 不适用（`HashSet`，幂等）
+＋ **2 不适用（原作就是字典）**。**没有悬着的格子了。**
+
+## §V　#6 那一格量掉了：**原作的舌头根本没有骨链，246 个顶点全挂在一根上**
+
+计划 §12 挂著一格「舌头网格的顶点权重实际挂在哪几根骨」，而**它决定第 6 条做不做**。
+量掉了（`head_body.rs` 的 `#[ignore]` 诊断 `diag_which_bones_the_tongue_mesh_is_weighted_to`，
+六张卡 C001–C006，结果逐字相同）：
+
+| 部件 | 顶点 | 骨架 | **用到几根骨** | 前几根 |
+|---|---:|---|---:|---|
+| **`o_tang`（舌头）** | 246 | head（97 根） | **1** | `cf_J_MouthCavity:246v/246.0` |
+| `cf_O_tooth`（牙） | 242 | head（97 根） | 6 | `cf_J_MouthCavity:228v/115.1`、`cf_J_MouthMove:242v/92.0`、`cf_J_Mouth_L/R:115v/14.4`、`cf_J_MouthLow:85v/5.3`、`cf_J_Mouthup:33v/0.9` |
+
+**权重合计 246.0 ＝ 246 顶点 × 1.0 ⇒ 舌头是整块刚性挂在「口腔」那一根骨上**，
+没有第二根骨、没有分段。牙齿反而用了 6 根（上下排、左右各自动），所以这不是「我们没解析到」——
+**是原作的舌头本来就没有骨链**。
+
+### 这一格决定了什么
+
+痛点 #6 的标题是「头模**没有可靠的**舌头骨骼」，读完之后它的真实形状是：
+
+> **不是「原作有而我们丢了」，是原作就没有。** 做 #6 ＝ **我们自己造一套舌骨链 ＋ 重新刷权重**
+> （原作那 246 个顶点全在一根骨上，没有任何可继承的分段资料），
+> 而且**没有原作可对照** —— 守门只能验「像不像／动起来合不合理」，验不了「和原作一不一样」。
+
+⇒ 成本不是「补一根骨」，是**造新东西 ＋ 一套没有权威答案的验收**。去留交协调者。
+（对照：`cf_j_tang`／`tongue` 在整棵 `src` 里一个都没有，活性证明是同一把尺量 `cf_j_head` 有 3 个档
+—— 那个 0 现在有了解释：**我们没有，因为原作也没有。**）
+
+### 而第一版的读数是错的，错法值得记
+
+第一版我一律用 `bind_body` 当骨名表 ⇒ 印出来是
+「舌头 246 个顶点全挂在 **`cf_s_forearm02_L`（左前臂）**」「牙齿挂 **`cf_s_thigh03_L`（左大腿）**」。
+**数字全对（246v/246.0、6 根骨），错的只有名字** —— 因为 `part.bone_idx` 的索引空间
+跟著 `part.skel_kind` 走（1 身体／2 头），而嘴里那几块是 `skel_kind=2`。
+⇒ **索引表拿错时，读数照样「成立地」印出来**，而且荒谬到一眼看得出来是运气好；
+若它落在一个听起来合理的骨名上（例如挂到 `cf_J_MouthLow`），我就直接拿去定 #6 了。
+配套：诊断印出 `skel_kind` 与 `bones_in_skel`，让下一个人一眼看得出用的是哪一张表。
+
+## §W　挑下一条前的两个量测（2026-12-11）：#5 第二步与 #8a(ii)(iii)
+
+照规矩五「挑项目之前先量那一条」，两条各量一次。
+
+### #5 第二步（在画面上改碰撞）
+
+- **第一步真的做完了**：`Plugins/KKUnityBundle/.../KKColliderOverlay.cpp` 的 `KKTickColliderOverlay`
+  （`KKPreviewActor.cpp:12511` 每帧呼叫，姿势之後、只读）。
+- **第二步 0 笔**：`ColliderPick`／`PickCollider`／`ColliderDrag`／`SelectedCollider`
+  在 `Plugins/` ＋ `Source/` 里**一个都没有**（活性证明：同一把尺量 `ColliderOverlay`／`ShowColliders`
+  在 4 个档里有）。
+- **属於哪一类**：碰撞体**资料**原作有（ABMX 的 `cf_hit_*` 缩放），但**「点选拖动改它」这个互动原作没有**
+  （原作是滑块；外挂 `CollidersDebug.KK` 只画不改）。
+  ⇒ 守门能对照的不是原作，而是**我们自己已经和原作对齐的滑块路径**：
+  「拖动 ⇒ 那颗的数值 ⇒ 和直接把滑块设成那个值的结果逐位元相同」。**有内部权威，没有外部权威。**
+
+### #8a(ii)(iii)（挂到别的饰品的骨／衣服的骨）
+
+- **原作与它的外挂生态都没有**：`KK_MoreAccessoryParents` 的清单
+  （`InterfaceEntries.cs`）只有 **`cf_j_*` 32 个 ＋ `cf_s_*` 4 个身体骨**，
+  **没有任何 `ct_*`（衣服）或饰品骨**。⇒ 按判准 4 本来该结案不做 ——
+- **但使用者点名了**：痛点 #8 的标题逐字写著「饰品绑定**服装／饰品骨骼**」
+  ⇒ 命中判准 4 的例外（「除非使用者点名」）⇒ **不能用「原作没有」结案**，要按成本排。
+- **(ii) 缺在哪一层**：`placement.rs:443` 的 `attachment_transform_chain(body, head, name, …)`
+  **只认 body 与 head 两张骨架表**，而饰品的私有骨架在 `session.rs:263` 的 `private_rig()`
+  —— 它从来没有被当成挂点来源。⇒ 缺的是**能力**：要给那支函数第三个来源，
+  而且要解决**名字空间**（`a_n_*`／`cf_j_*` 是全域唯一名，饰品私有骨**不是** ——
+  两个饰品可以有同名骨，所以挂点要指名「哪一个饰品的哪根骨」）。
+- **(iii)**：`wardrobe.rs:4-5` 明写「clothes add no bone to it」（`skel_export::build` 的 rig
+  只有身体、头、头发树）⇒ 要先改骨架输出，而那会动 `SESSION_CACHE_REVISION`（影响每一张卡的开卡）。
+  **L ＋ 高风险，这一轮不碰。**
+
+### 挑哪一条
+
+> **成本那一句后来被我自己推翻了，而教训是：估成本时读到哪一层，估出来的就是那一层的成本。**
+> 这里写 (ii) 是 **M**，依据只有一层（`attachment_transform_chain` 只认 body／head 两张表）；
+> 再读一层（每帧解算的 shared solve／leader 分组／particle ids／`acc_cache`，
+> 而饰品挂饰品要在其中排**拓扑序**并侦测**环**）之后是 **M+～L**。
+> 这和「一个属性值是你量的那个材质上的值」同族：**读的深度就是估的精度。**
+> （而 (ii) 最后没做成，不是因为成本——是因为格式，见计划 §10.5 第 3 条。）
+
+**挑 #8a(ii)。** 理由三条：成本 M 比 #5 第二步的 M+ 低；使用者**点名**了；
+落点在 `placement.rs`／`session.rs`（这条线这几轮一直在的地方），
+而且**守门做得成不需要卡片的那种**（名字空间的解析是纯函数）。
+#5 第二步留著 —— 它是 UE 的重活（拾取、拖动、映射回滑块），而且要实机验证，
+更适合单独一轮或别条线。
+
+## §X　#8a(ii) 落刀前先撞到一个前提：挂点不是自由字串，是原作的一个 **enum**
+
+落刀之前照例读权威，结果读出一条**改变整条形状**的链（而且回头照出 §N 那一刀的一个代价）。
+
+### 一、原作的挂点是 `RefObjKey` 这个 enum，不是字串
+
+`ChaControl.cs:2373` 的 `ChangeAccessoryParent(slotNo, parentStr)`：
+
+```csharp
+try {
+    RefObjKey key = (RefObjKey)Enum.Parse(typeof(RefObjKey), parentStr);
+    GameObject referenceInfo = GetReferenceInfo(key);
+    if (null == referenceInfo) return false;
+    gameObject.transform.SetParent(referenceInfo.transform, false);
+    …
+} catch (ArgumentException) { return false; }      // :2410
+```
+
+⇒ **任何不在 enum 里的 `parentKey`，原作本体会抛 `ArgumentException`、`return false`
+—— 挂载失败，饰品留在它上一个父节点。** 不崩，但**东西在错的地方**。
+
+### 二、那 `cf_j_*` 身体关节（§N 已经落地的那 36 个）靠什么？靠外挂 patch 了 `Enum.Parse`
+
+`KK_MoreAccessoryParents/MoreAccParents.cs` 的 Harmony patch 清单：
+`Enum.Parse`（`:175`）、`Enum.GetValues`（`:117`）、`Enum.GetNames`（`:137`）、`Enum.GetName`（`:149`）、
+`ChaAccessoryDefine.GetReverseParent`（`:88`、`:98`）、`ChaReference.CreateReferenceInfo`（`:205`）…
+
+⇒ 它是**把 `cf_j_*` 塞进那个 enum 的行为里**做到的。
+
+**⇒ §N 那一刀有一个我当时没量、也没写明的代价**：我们写进卡片的 `cf_j_*` 挂点，
+**在没装 `KK_MoreAccessoryParents` 的原作里挂不上**（`return false`，饰品留在原处）。
+这不是 bug —— 那是那支外挂定义的扩展，卡片用了它就需要对方也装它。
+**但它是一句该写在 §N 旁边的话，而我当时只量了「我们这侧解不解析得到」。**
+（又一次「自己写下的断言」：我那时写「一张卡就能试出来」，试的是**我们**，不是**原作**。）
+
+### 三、而 #8a(ii)(iii) 连这个都没有
+
+`KK_MoreAccessoryParents` 的清单只有 `cf_j_*` 32 ＋ `cf_s_*` 4 个**身体**骨
+（§W 量过），**没有任何「挂到别的饰品／衣服的骨」的 key 格式**。
+⇒ 我们若要做 (ii)，得**自己发明一个 `parentKey` 的值**（例如 `acc:3/cf_j_hair_01`），
+而那个值：
+
+- 原作本体：`Enum.Parse` 抛 ⇒ 饰品留在原处；
+- 装了 `MoreAccessoryParents` 的原作：那支外挂的表里也没有 ⇒ 同样挂不上；
+- **只有我们读得懂。**
+
+⇒ **这是落刀的前提，不是实作细节**：要不要在卡片的 `parentKey` 里写一个只有 OK 读得懂的值？
+这条线的主线是「KK／KKS 卡正确匯入匯出」，而这一笔会让那张卡**只在 OK 里长得对**。
+
+**这一格交协调者裁**（它是前提，绕不过去）。三条路：
+1. **不做**（和 #6 同一个理由的变体：没有权威格式，写进卡片就破坏往返）；
+2. **只在 OK 卡里支援**（`okLc`／我们自己的扩展区，不碰 `parentKey`）⇒ 原作卡往返不受影响，
+   但「匯出成原作卡」时那个挂点会掉；
+3. **写进 `parentKey`**（功能完整，但那张卡在原作与现有外挂里都挂不上）。
+
+### 四、另外，实作成本我也估低了
+
+§W 我写 (ii) 是 **M**，依据是「`attachment_transform_chain` 只认 body／head 两张表」。
+再读一层：每帧的饰品解算（`session.rs:2698` 一带）有 **shared solve ／ leader 分组 ／
+particle ids ／ `acc_cache`**，而「饰品挂饰品」要在其中排**拓扑序**（父饰品先解算）
+并侦测**环**（A 挂 B、B 挂 A）。⇒ 实际是 **M+～L**，不是 M。**估低了，照实更正。**
+
+### §X.2　协调者点名的两个读数（2026-12-11，它那封和 `444acd169` 交错了）
+
+**② 原作读到不认识的挂点值会怎样 —— 已经量完，而且是「静默」那一支。**
+`ChaControl.cs:2373` 的 `Enum.Parse` 抛 `ArgumentException` ⇒ `:2410` `return false`，
+**在 `SetParent` 之前就返回** ⇒ 饰品留在它被 instantiate 时的父节点，
+而那是 `:10448` 的 `trfParent`（角色的 `objTop`）⇒ **挂在角色根上**（看起来在脚下／原点），
+**不崩、不掉、不报错**。`KK_MoreAccessoryParents` 也只 patch `Enum.Parse` 的**已知清单**
+（`cf_j_*`／`cf_s_*`），我们自己发明的复合键它同样不认 ⇒ 同样的结果。
+
+⇒ 照协调者给的裁定规则（**原作静默 ⇒ 可以存**，并在计划里写明后果）：**可以存**，
+而计划要写的那句是：**「带这种挂点的卡拿回原作，那个饰品会挂在角色根上，不是指定的骨。」**
+
+**③ (ii) 要不要 bump `SESSION_CACHE_REVISION` —— 不用，而我 §W 那句也要更正。**
+快取键（`oklib.rs:1774` 一带）除了 `SESSION_CACHE_REVISION` 还 hash 了
+**`OK_EXTRACT_SOURCE_HASH`**（build.rs 算的整支 extractor 源码雜湊），注解明写
+「the cache is shared by every checkout and build on this machine … an entry stored by other code
+is never reused, **revision bump or not**」⇒ **任何 ok-extract 源码改动都已经让旧快取失效**，
+不是 (ii) 特有的，也不需要手动 bump（照惯例仍可 bump 并写一行注解，那是这个专案的记录方式）。
+
+**而 §W 我写「(iii) 要动 `SESSION_CACHE_REVISION`（影响每张卡的开卡）」是错的指认**：
+(iii) 的真正代价不是快取键，是**骨架输出变了** ⇒ 已经匯出的 Unreal 资产与 OK 卡的骨架不一致。
+快取只会重算一次，骨架不一致是永久的。**照实更正。**
+
+⇒ **(ii) 若只是让 `attachment_transform_chain` 多查一张 session 里本来就有的表
+（`private_rig()`），输出对不用这种挂点的卡逐位元不变** ⇒ **M 成立，不踩 (iii) 那颗雷。**
+
+## §Y　#5 第二步的分母：画出来的碰撞体只有 44% 有滑桿，而其中 7 颗是「原作有、我们没有」
+
+照规矩五与协调者的裁定（下一条接 #5 第二步，先量缺在哪一层、报分母）。
+诊断 `dbone.rs` 的 `diag_how_many_drawn_colliders_have_a_slider`（C001–C003 三张逐字相同）：
+
+| | |
+|---|---:|
+| 叠加层画出来 | **39** 颗（native 24／breast 7／ordinary_bottom 7／ordinary_other 1） |
+| **有滑桿的** | **17**（44%） |
+| 没有滑桿的 | **22** |
+
+而那 22 颗分成**两类，处置完全不同**：
+
+| 类 | 颗 | 骨名 | 判定 |
+|---|---:|---|---|
+| **`cf_hit_*` 但我们滑桿没列** | **7** | `cf_hit_bust00`、`cf_hit_neck`、`cf_hit_spine02`、`cf_hit_spine03`、`cf_hit_spine03_2`、`cf_hit_waist01`、`cf_hit_waist02` | **「原作有、我们没有」** —— ABMX 是**按名字的任意骨**（`abmx.rs:35` 的 `AbmBone { name: String, … }`），所以原作改得了而我们的清单漏了 |
+| 不是 `cf_hit_*`（衣物／裙子／胸部链挂在一般骨上） | 15 | `cf_j_root`×3、`cf_s_arm02_L/R`、`cf_s_forearm02_L/R`、`cf_s_hand_L/R`、`cf_s_thigh01_L/R`×2、`cf_s_thigh02_L/R` | **原作也不是用 ABMX 滑桿改这些** ⇒ 点了也没有滑桿可改，UI 要讲清楚（或不可选） |
+
+### ⇒ 落刀顺序应该倒过来
+
+原本「第二步 ＝ 点选拖动」是 **M+、内部权威**。而这个分母翻出一个**更便宜、而且有外部权威**的第一刀：
+
+1. **先补那 7 根滑桿**（28 列）：**S 成本、判准 4 的正例**（原作有、我们没有），
+   守门可以比对「ABMX 写进去的值 ⇒ 我们套用后的骨缩放」，**对照的是原作的资料格式**；
+2. **再做点选拖动**（M+，内部权威：拖动 ⇒ 数值 ⇒ 与直接设该值逐位元相同）；
+   而且 UI 要处理那 15 颗**没有滑桿可改**的（点中了要说得出为什么）。
+
+**没做的那一半**：这一笔只量，没落刀。另外**没有量「那 7 根补上去之后画面会不会变」**
+—— 滑桿只是入口，真正改的是 ABMX 的值，而那条路本来就在；但补清单之前要确认
+`session.rs:8843` 那条 body_names 路径与滑桿路径是不是同一条（**未量**）。
+
+## §Z　#8a(ii) 的**存法**落地：`parentKey` 永远写合法降级，复合键进 `okAp`
+
+协调者 2026-12-11 的裁定（它推翻了自己上一轮的「可以存进 `parentKey`」：
+它写规则时想的是 #8a(i) 那种「退回一个**合理**位置」，而我量到的是
+**饰品带着为别的父节点写的 local transform 飘在原点附近** —— 正是它自己列的最坏那种
+「**读不懂而静默挂错**」）。
+
+新档 `Tools/ok-extract/src/acc_parent_ext.rs`（115 行 ＋ 守门）：
+
+- **`ORIGINAL_ATTACH_POINTS`**：原作 `ChaReference.cs` 的 `enum RefObjKey` 里的饰品挂点
+  **`a_n_*` 共 54 个**，逐字抄来（整个 enum 有 138 个名字，其余 84 个是别的用途）。
+  计划里写的「固定的 `a_n_*` 清单（54 个）」**这次对上了权威**。
+- **`nearest_original_parent(slot, parents, ext)`**：最近的合法祖先。
+  走不出去就回 `None`（**环**、链上的键原作也不认得、槽号越界），
+  呼叫端必须拒绝 —— **不可以猜一个值写进 `parentKey`**。
+- **`CHUNK = b"okAp"` ＋ `encode`／`decode`**：一行 `slot<TAB>target_slot<TAB>bone`。
+  刻意用最笨的格式：读它的人不必有 msgpack，而**读不到它的人本来就该看 `parentKey`**。
+
+### 守门两条，都不需要卡片
+
+1. **写进 `parentKey` 的值一定在原作的名单里** —— 名单是从 decomp 的 enum 抄的，所以是纯函数断言；
+   含链式、环、不合法的链、越界、名单自身（54 条／全 `a_n_*`／无重复）。
+2. **一个忽略 `okAp` 的读取端，读这张卡会得到那个合法父节点** ——
+   这就是「原作读到它会怎么办」那一半，**不必有原作也验得出来**；
+   另外断言 `parentKey` 里不出现复合键的语法（`:`／`/`），以及坏掉的 chunk 会**报错**而不是当成空的。
+
+**反面臂**：把降级改成回传复合键 ⇒ **两条都响**
+（①`left: "acc:0/cf_j_hair_01" right: "a_n_head"`；②「忽略扩展区的读取端会拿到非法值」）。
+
+### 两次夹具写错，根因同一个（而第二次照出一个性质）
+
+我两次把测试夹具写成「走访会沿扩展图往上」，实际是**在第一个合法键就停**。
+修掉之后反而看清两件该写下来的事：
+
+- **链走得多於一跳，只在降级值还没写回去的时候**；一旦每个槽都有合法值，降级就是一跳。
+- ⇒ **键一旦合法，环就挡不住降级**（走访不往环里走）⇒ 写出去的卡**不会因为环而缺一个合法
+  `parentKey`**。这是这个存法的性质，不是侥幸，所以也断言了。
+
+### 没做的那一半（明写）
+
+**几何完全没做**：`attachment_transform_chain`（`placement.rs:443`）还是只认 body／head 两张表，
+没有取用父饰品的世界矩阵；每帧解算（`session.rs:2698` 一带的 shared solve／leader 分组／
+particle ids／`acc_cache`）**没有排拓扑序**。本模块只侦测**格式层**的环。
+也**没有接上开卡与存卡**（没有任何地方写 `okAp`、读 `okAp`）⇒ 画面上现在**什么都不会变**。
+这一刀交付的是**存法与它的守门**，而那是协调者点名要先定的那一半
+（「存错了要改就得动已经存出去的卡」）。
+
+## §AA　那 7 根滑桿补上了 —— 而落刀前的两个量测把它的性质改了两次
+
+### ① 前置条件：`session.rs:8843` 那条路**不在产品路径上**
+
+协调者点名要先答的那一问：它是一支**诊断**（`session_open` ＋ `eprintln!("LOCAL …")`，
+由 `OK_BONES_BODY` 控制的骨骼倾印），不是滑桿路径 ⇒ 「补进其中一张清单可能到不了画面」
+这个担忧**在这一格不成立**（那张清单和滑桿毫无关系）。
+
+**但同一个担忧换个位置成立了，而且更要紧**：滑桿表 `Source/OpenKoikatsu/OKBoneControls.h`
+的第一行写着 **`// Generated by Tools/generate_bone_controls.lua from installed ABMX InterfaceData.cs.`**
+⇒ **手改那个档会被下一次重新产生覆盖**，要改的是产生器。
+
+### ② 而那 7 根**不是「我们漏抄了一行」**
+
+| 读的是哪一层 | 那 7 根在不在 |
+|---|---|
+| ABMX 的**基本**介面 `InterfaceData.cs`（KK 与 KKS 两份**完全相同**） | **不在** —— 它只给 11 根 `cf_hit_*` 标签，正好是我们表里那 11 根 |
+| ABMX 的**进阶**介面 `KKABMX_AdvancedGUI.cs:243`（`BoneSearcher.GetAllBones`） | **在** —— 它列出骨架上的**全部**骨 |
+
+⇒ 仍然是「**原作有、我们没有**」（判准 4 的正例），但权威是**进阶介面**，不是基本清单。
+而产生器里**早就有这个形状的先例**：手指那一段（`-- The maker finger control …`）也是
+InterfaceData 没有、我们按原作的另一条路补的。所以这一刀是**沿用既有形状**，不是发明。
+
+### ③ 价值分母 —— 而它翻掉了我上一轮的指认
+
+`abmx::collider_bone_value_diag`，三批共 **259 张卡**：
+
+| 批 | 卡 | 带 ABMX | **带那 7 根** | 其中非 1.0 | 活性证明：带那 11 根／非 1.0 |
+|---|---:|---:|---:|---:|---:|
+| CrowdAPNG | 101 | 93 | **0** | 0 | 39／39 |
+| 代表卡 `D:\KKS人物卡\test` | 12 | 12 | **1**（`cf_hit_waist01`、`cf_hit_waist02`） | 1 | 8／8 |
+| 本机原作卡 | 146 | 137 | **1**（`cf_hit_waist02`） | 1 | 47／47 |
+
+**那个 0 配了活性证明**（同一把尺在同一批里数出 39 张带有滑桿的那 11 根）。
+
+**而「有卡带非 1.0 的值」不等於「我们画错了」** —— 我上一轮（§Y）写
+「这是活的忠实度缺口」是**错的指认**：`pose::apply_abm` 走 `rig_name_index`，
+**按名字查整个骨架**，所以那 7 根的 ABMX 值**一直都套用得上**。
+⇒ **缺的是使用者改不到，不是画面错。** 新守门 `pose::abm_any_bone_tests` 把这一半钉住
+（合成骨架，断言一根**不在滑桿表里**的骨照样被套用；对照一根有滑桿的当活性证明）。
+
+### 落刀与守门
+
+- **产生器**加一段七根（`BodyBreast`／`BodyUpper`／`BodyLower`，Scale ＋ XYZ），
+  放在 advanced 那一段**之前**，所以它们也拿到 position／rotation ⇒ **每根 10 列**，
+  和 ABMX 自己标注的那 5 根「10 列」一致。表从 **1192 → 1262 列（＋70）**。
+  （我原本估「28 列」，是按 4 列／根 —— 既有的是 7～10 列／根，**又一次估低**。）
+- **顺手验到**：用未改的产生器重新产生一次，`git diff` 是**空的** ⇒ 这张表与本机安装的 ABMX **同步**，
+  产生器是可重现的。
+- **守门**：Rust `pose::abm_any_bone_tests`（任意骨都套用，不需要卡片）
+  ＋ UE `OpenKoikatsu.Reader.ColliderBonesHaveSliders`（那 7 根各有 Scale ＋ XYZ 四轴，
+  外加一条「这把尺找得到 ABMX 自己标注的骨」当活性证明）。
+- **反面臂**：把那 70 列从表里拿掉 ⇒ UE 守门响
+  （`Expected 'cf_hit_waist02 has axis -1' to be true`，七根各四轴全红）。
+
+### 没做的半边
+
+- **点选拖动（#5 第二步的后半）没做**，而它有一个**前置条件**要写在这里，别留给那一轮临场决定：
+  叠加层画的 39 颗里有 **15 颗不是 `cf_hit_*`**（`cf_j_root`、`cf_s_arm02_*`、`cf_s_forearm02_*`、
+  `cf_s_hand_*`、`cf_s_thigh01/02_*` —— 衣物／裙子／胸部链挂在一般骨上）。
+  **点到那 15 颗不能静默没反应**：UI 要讲得出「这颗原作也不是用滑桿改的」。
+- **没有实机点过那 7 根滑桿**（守门验的是表与套用，不是画面上拖了有没有反应）。
+
+## §Z.2　`okAp` 的键缺了一栏：套号（2026-12-11，协调者在任何生产者之前抓到）
+
+**协调者问对了，而这正是先做存法要买的那个保险。** 量：
+
+卡片的 **`"Coordinate"` 是一个阵列、每套一份**（`card.rs:2729` 一带：`info.coordinate_count = arr.len()`，
+再 `arr.get(outfit)` → `parse_coordinate_bytes` → `apply_coordinate_slot(clothes, accessory, …)`），
+而 **`accessory.parts` 就在那份位元组里** ⇒ **饰品槽按套各自一份**。
+配上 #8b／#8c 量过的数字（C001 七套里 **outfit 0 有 31 个 MoreAccessories 槽、其余各 6 个**）
+⇒ **第 3 套的 slot 2 与第 0 套的 slot 2 是不同的饰品** ⇒ **只以 `slot` 为键会跨套歧义。**
+
+**加了一栏，键变成 `(outfit, slot)`**，`okAp` 的行格式变成
+`outfit<TAB>slot<TAB>target_slot<TAB>bone`，`nearest_original_parent(outfit, slot, …)`
+**只看同一套的条目**。
+
+**而 `target_slot` 不另外带套号，这是一个写进档头的前提**：挂点限定在**同一套之内** ——
+一个饰品只在它那一套里存在，挂到别套的饰品没有意义（原作连「挂到饰品骨」都没有，
+所以这是我们的设计决定，而同套是最保守也唯一讲得通的那个）。
+⇒ `nearest_original_parent` 的 `parents` 是**那一套**的 `parentKey` 阵列。
+
+**守门两条跟着改，并加了一条新的**：第 0 套看不见第 3 套的条目、第 3 套看得见自己的；
+套号真的走过一轮编解码（`outfit: 5` 原样回来），`x<TAB>…` 这种坏套号**报错**。
+**反面臂**：把 `find` 的 `e.outfit == outfit` 拿掉 ⇒
+`第 0 套看见了第 3 套的条目 —— 键少了套号  left: Some("a_n_head") right: None`。
+
+**代价确认**：格式**还没有任何生产者**（没有地方写或读 `okAp`）⇒ 这一改是零迁移成本。
+**几何那一半在键定下来之后才开始**（协调者的要求），而现在键定了。
+
+## §AB　那道没人管的红灯灭了，而实机一走就抓到我自己的一个真缺陷
+
+### ① `DisplayFilterOnePath`：数字过期，而**行为是对的**
+
+它红在三条「以原始码文字为量」的断言上。查出来：第二个写入点是
+**`992115d8a`「整合 F 线 217 笔进 E」**带进来的，而那段注解自己写明
+「两棵树只各有一个，而它们不是同一件事 —— 一个是使用者挑的，一个是出厂预设」
+⇒ **行为是整合後正确的形状，门的数字是过期的。**
+
+照协调者的优先序**往「断言行为」挪**，而不是单纯改数字：
+
+| 原本 | 现在 |
+|---|---|
+| `bOverride_ColorGradingLUT` 恰好 1 处 | **2 处，各具名**（使用者挑的那条 ＋ Studio 的出厂预设回退）＋ **一条形状断言**：那个回退写在 `else if (!ApplyRememberedDisplayFilter(` 里面 ⇒ **记住的濾鏡短路它** |
+| LUT 路径在 `.cpp` 的 code 里 0 次 | **1 次**（Studio 回退），并说明「再多一处就是第三个地方学会了档名」 |
+| `OK_NO_LUT` 裸名字出现 1 次 | **删掉这条** —— `StripComments` 保留字串，所以那支臂自己的日志行 `"OK arm OK_NO_LUT=1"` 是第三次出现、**毫无意义**；改数**读取点**（`GetEnvironmentVariable(TEXT("OK_NO_LUT"))` 两处，每个写入点一处） |
+
+**而「让失败讯息印出数到几次、期望几次」立刻还了债**：第一版修完还红一笔，
+讯息是 **`OK_NO_LUT (in code) appears 3 time(s), expected 2`** ——
+**那个数字直接指到一个日志字串，而不是指到一条可能忘记开关的路** ⇒ 一眼看出该删的是那条断言本身。
+（旧的讯息会是「expected 1, was 2」，什么也指不出来。）
+
+**反面臂**：把 `else if (!ApplyRememberedDisplayFilter(…))` 换成裸 `else` ⇒
+`else if (!ApplyRememberedDisplayFilter( appears 0 time(s), expected 1` ＋ 另一条也响。
+`OpenKoikatsu.Reader` 从 **11 Success／1 Fail → 12 Success／0 Fail**。
+
+### ② 实机走那 7 根滑桿 —— 走到了，而且抓到我自己写的一个真缺陷
+
+读卡器（`-OKLane=e-painpoints-sliders`，C001）→ `open` 进捏人 →
+`parameters bone.cf_hit_waist02` 回 **10 个参数、`supported: true`**、限制与分类都对；
+`set` 两根（`cf_hit_waist02.scale.uniform=2.5`、`cf_hit_neck.scale.uniform=1.8`）→
+`get` **原样读回 2.5／1.8**、revision 前进。**UI 入口真的走到了。**
+
+**而画面上那个标签是错的**：「腰部碰撞範圍 2 **縮放 位移 X**」。
+原因是我把**中文硬写进产生器**：
+- 产生器的 emit 才跑 `M.translate_label(label)` ⇒ **rows 里本来该放英文** ⇒
+  我那几行**绕过了词条表**，别的语言拿不到（而读卡器是多语言的，见 `Docs/READER_I18N.md`）；
+- `advanced` 那段用 `util.split(label, " Scale")[1]` 取 base ⇒ 我的中文标签切不掉「縮放」
+  ⇒ 位移／旋转的名字变成「縮放 位移 X」。
+
+**修法**：标签改回英文（`Waist Collider Range 2` 等），词条表 `editor_bone_terms_zh_tw.json`
+补 5 条（`Breast/Neck/Torso Mid/Torso Upper/Waist Collider Range`，keys 由长到短排序所以整段命中），
+产生器那段加注解说明**为什么这里必须写英文**。重新产生：列数仍 **1262**、七根仍各 **10 列**，
+标签变成「腰部碰撞範圍 2 位移 X」。`Tools/tests/test_reader_text.lua` **11 tests OK**。
+
+**这正是「守门照不出根本没走到写出来那一步」的一个变体**：
+守门验的是「表里有这 7 根、每根四轴」与「任意骨都套用」，**两条都绿**，
+而**画面上的字是错的** —— 因为没有一条门看那个字长什么样。
+
+### 自己踩的一个：编译失败是我自己开着读卡器
+
+实机之后直接建 editor ⇒ `Result: Failed (OtherCompilationError)`，讯息是
+**`Unable to build while Live Coding is active`**。是我自己启动的那支（pid 48640）锁着。
+停掉自己的 pid 再建就过。**AGENTS.md 的「用完立刻关掉 Unreal 并 release」不只是礼貌，
+它是下一步建置的前提。**
+
+### 其余的红灯（不是我的，照实报）
+
+- 整套 `OpenKoikatsu`：**9 Success／15 Fail**，那 15 笔是 `SourceContract` ＋ `Animator*` ＋
+  `ExternalBodyDynamics`／`GpuCoatingProxy`，错在 `Expected 'Persisted character' to be not null`
+  ⇒ **需要本机匯入资产的那一族**（README 写过 UE 测试有本机资源依赖），与这一轮无关。
+- `OpenKoikatsu.Reader` ＋ `OpenKoikatsu.Studio`：**34 Success／1 Fail**，
+  那一笔是 **`OpenKoikatsu.Studio.AnimatedChildPoint`**（`OKStudioChildAnimation`，别条线的子点时间轴）
+  ⇒ **交协调者派工**，照它对 `DisplayFilterOnePath` 的处理方式。
+
+## §AC　几何的核心与守门：收口到一条已经对齐过的路上
+
+协调者给的形状，照它做（这一格**没有外部权威**，所以它必须命中判准 4 的例外）。
+
+### 性质
+
+> **「挂到饰品 X 的骨 B」算出的世界变换
+> ≡「挂到 X 自己的身体挂点 P」（既有的路）∘ X 的本地摆放 ∘ X 私有骨架里 B 的那一段链**
+
+右边第一段走 `placement::attachment_transform_chain` —— #8a(i) 那一格**已经对齐原作**，
+而它自己核对 fold ≡ `bone_world(body, head, name) * local`。⇒ **守门比的是那条路。**
+
+### 落地的三个纯函数（`acc_parent_ext.rs`）
+
+- `bone_in_private_rig(rig, bone)` —— B 相对 X 根部的变换。
+- `attach_point_on_accessory(parent_world, x_local, rig, bone)` —— 回传
+  `parent_world · x_local · rig_bone`。**`parent_world` 刻意当输入收进来**：
+  收口到已对齐的路上，就是不在这里重算那一层。骨不在骨架里 ⇒ `None`，不是回单位矩阵假装成功。
+- `solve_order(outfit, ext)` —— 槽号的拓扑序（父先算），**有环回 `None`**。
+  用**显式堆叠**而不是递回（两千层的链有守门）。
+
+### 守门与反面臂
+
+| 门 | 反面臂 | 响的是 |
+|---|---|---|
+| 世界变换 ≡ 既有那条路复合的结果 | 把复合顺序反过来 | `挂到饰品骨算出来的世界变换和既有那条路复合的结果不同: 第 3 项 1.5 vs 0.6160254` |
+| **环被拒绝**（回 `None`，不是挂死／堆叠溢出／静默吃一帧） | 拿掉「正在走」那个状态 | `环没有被拒绝` —— **响在「拒绝」那一条上，不是靠它崩掉** |
+
+还有：既有那条链 `len() >= 2`（活性证明，不是单位矩阵混过去）、
+`p_world ≡ bone_world(…)`（权威本身对不上就先报）、自己挂自己也是环、别套的条目不参与。
+
+### 一个夹具自检当场抓到我自己
+
+第一版夹具里 X 的本地摆放是**纯位移** ⇒ **三个矩阵交换得动** ⇒ 那条等式会**恒成立**，
+顺序根本没有被测到。而我**预先写了一条自检**（「把复合反过来必须不同，否则换个夹具」）
+⇒ 它当场红在
+`这个夹具的三个矩阵交换得动 —— 换个有旋转／位移的夹具，否则顺序没有被测到`。
+改成**带旋转（绕 Z 30°）与非均匀缩放**之后四条全绿，而反面臂也真的响了。
+**这就是规矩十那条的正面用法**：把「这个夹具到底测不测得到」写成断言，而不是靠眼睛看。
+
+### 没做的那一半（明写）
+
+**每帧解算的接线没做，所以 `okAp` 仍然没有生产者。** 还缺：
+`session.rs:2698` 一带把 `solve_order` 插进 shared solve／leader 分组／`acc_cache` 的键，
+`attachment_transform_chain` 多一个来源（目前它只认 body／head 两张表），
+以及开卡／存卡读写 `okAp`。⇒ **画面上仍然什么都不会变。**
+这一刀交付的是**几何的性质与它的守门**（协调者点名「这个形状答不出来就先别写每帧那一段」），
+形状答出来了，每帧那一段是下一刀。
+
+## §AD　那道门不覆盖被生成的档（补掉）＋ 两笔挂档与一次去号
+
+### ① 文字表那道门扫不到产生器 —— 补了，而**该量的不是「有没有中文」**
+
+协调者点出的洞：硬写的中文就坐在产生器里，而 `test_reader_text.lua` **11 tests OK**。
+两道既有的门都照不出来：
+- `test_reader_text.lua` 扫 `Source/OpenKoikatsu` 的 `.cpp`／`.inl` ⇒ **看不到产生器**；
+- UE 的 `OpenKoikatsu.Gallery.ChineseSettings` 检查「label 有没有中文」⇒
+  **我那个字已经是中文**，照样绿。
+
+**而协调者给的第一个选项（断言被生成的表里 label 不含非 ASCII）在这一格是错的**：
+那张表的标签**本来就是中文**，`M.translate_label` 在 emit 时翻的 —— 断言它没有非 ASCII 会把
+整张表判红。该量的是**产生器自己**：
+
+> **产生器里的程式必须是 ASCII** —— 画面上的字一律由词条表给。
+> 注解不算（它到不了标签），所以先去掉 Lua 注解再看。
+
+新门 `a_generated_table_does_not_smuggle_screen_text_past_the_term_table`
+（`Tools/tests/test_reader_text.lua`），含**活性证明**（档案真的读进来了、去掉注解后还有字串）。
+**12 tests OK**。**反面臂**：把一个中文标签塞回产生器 ⇒
+`['Tools/generate_bone_controls.lua: { "BodyLower", "腰部碰撞範圍 2", "cf_hit_waist02", "" },'] != []`
+—— **讯息直接印出那一行**。
+
+### ② `AnimatedChildPoint`：挂档，不修
+
+| | |
+|---|---|
+| 测试 | `OpenKoikatsu.Studio.AnimatedChildPoint` |
+| 档 | `Plugins/OKStudio/Source/OKStudio/Private/OKStudioChildAnimationTest.cpp` |
+| 唯一的 commit | **`13d407cb7`**（Studio 动画物件的附着变换从存档相位还原） |
+| 主人 | **`f-studio-ui`，停工待命** |
+| 处置 | **不修。** 协调者查过：**不是 `992115d8a` 那次整合带的** ⇒ 别的功能自己的测试 ⇒ `f-studio-ui` 复工时交回 |
+
+判准（已进量测规矩）：**一个没有主人的红灯，先问它是不是我们自己的改动弄红的。**
+是 ⇒ 归我们（`DisplayFilterOnePath` 就是，因果追到那次整合）；不是 ⇒ 挂上主人与 commit 存档。
+**否则这条线会变成全专案的测试清洁工。**
+
+### ③ `OpenKoikatsu` 整套 9/15 的范围（明写，免得被当成回归）
+
+**15 笔全部**错在 `Expected 'Persisted character' to be not null`
+（`SourceContract`、`Animator*` 八笔、`AnimatorParameterPropagation`、`AnimatorStateClock`、
+`AnimatorTriggerRestart`、`ExternalBodyDynamics`、`GpuCoatingProxy`）
+⇒ **需要本机匯入资产的那一族**（README 写过 UE 测试有本机资源依赖），**与这条线无关**。
+我负责的那两组是 `OpenKoikatsu.Reader` **12/0** 与 `Reader`＋`Studio` **34/1**（那 1 笔见 ②）。
+
+### ④ 规矩的号全部拿掉了（两条线撞号）
+
+A 线独立编了十～十三，和我的十／十一／十二**三个号全撞**。
+⇒ `Docs/MEASUREMENT_RULES.md` 里**我那 18 条带号的标题全部改成「形状」当名字、不带号**，
+并给这几轮的那几条补上**来源 commit**。**而去号时发现一条重复**：
+「以原始码文字为量的门…抓到一部分之后指错人」**A 线已经写过**（`b7fcf5993`），
+我又写了一条繁体的 ⇒ **把我的实例并进它那条、删掉重复的**
+（并上两件：修法优先往断言行为挪；**一次整合会让以「数量」为量的门过期，
+而它不会在整合当时就红** —— 等到下一个人跑整套才红，**那时现场已经凉了**）。
+
+## §AE　每帧那一段落刀前的三件（协调者要求先定）
+
+### ① 拓扑序**不每帧算** —— 失效点定在哪，而且已经有门守着
+
+`AccCache`（`session.rs:1386`）会多一格 `order: Option<(u64, Vec<usize>)>`，
+键就是**既有的 `acc_fingerprint`**（`:2567`）**再 hash 一个 `ext_fingerprint`**。
+那个既有指纹已经涵盖：
+
+| 它 hash 的 | 对应「集合改变」里的哪一件 |
+|---|---|
+| `parts.len()`、`p.role`、`p.source_property` | 饰品**增删**、**换套**（换套会换掉 parts） |
+| 每个 accessory 的 `parent_key` | **挂点改变** |
+| `local_placement`（逐 bit） | 摆放改变 |
+| `hidden_parts` | 藏起来／拿回来 |
+
+**而它不含 `okAp` 的条目**（那时还不存在）⇒ 新增 `acc_parent_ext::ext_fingerprint(outfit, ext)`，
+每帧解算那一刀把它一起 hash 进去。
+
+**它有自己的门**（`order_cache_tests`，不需要卡片）：增一条／删一条／改 target／改骨名
+⇒ 指纹**都要变**；**只是排列不同 ⇒ 指纹相同**（一次无关的重排不该让顺序失效 ——
+这条树的 1 对 1 场景有 **120 FPS** 的目标）。
+**反面臂两个方向**：拿掉 `sort_unstable` ⇒ `只是排列不同，指纹却变了`；
+`rows.hash` 换成 `rows.len().hash` ⇒ `改了挂到哪一个饰品，指纹没变`。
+
+### ② 那个快取是**执行期**的，不是「每张卡的快取」—— 核过了
+
+`acc_fingerprint` hash 的全部是 `self`（这个 session 当下的 parts、hidden、flags、
+每个饰品的 parent／placement／state）；`acc_cache` 住在 `OkSession` 里，
+**不写档、不按卡片 id 建索引、session 一关就没**。
+⇒ 它是「这一组饰品在这一帧的组态」的指纹，**符合 AGENTS.md「开卡不做每张卡的快取」**
+（共用资源的快取可以，针对每张卡的不行）。我要加的那一格同样只住在 session 里。
+
+### ③ 存卡那一侧要带一条门（承诺，还没做）
+
+现在 `nearest_original_parent` 的合法性由**格式层的纯函数**守着，
+**而存卡路径会不会真的调它，是另一件事** —— 这是「写出来了，但写到没人读的地方」的**镜像**：
+**门守着一个存卡路径没走的函数。**
+⇒ 存卡那一刀要带的门：**走一次真正的存卡路径，断言写出去的 `parentKey`
+在原作 enum 的那 54 个 `a_n_*` 里**（而不是只断言那个函数会回合法值）。
+
+### 这一轮没做的
+
+**每帧的接线仍然没做，`okAp` 仍然没有生产者 ⇒ 画面上什么都不会变。**
+这一轮答的是落刀前要定的三件（①②有读数与门，③是写下来的承诺）。
+
+## §AF　每帧那一段的形状又变了：既有的饰品解算是**并行**的
+
+落刀前读那一段（`session.rs:2800` 一带），读出一件**改变形状**的事：
+
+> **饰品解算是并行的**（`rayon::scope_fifo`），而且**按上一帧的耗时排序**抢吞吐
+> （注解写明：她的身体褲襪在 36 个里排第 35，起步晚 0.6 ms 就拖垮整个 solve）。
+> **而「父饰品先算完」是循序依赖** ⇒ **两者冲突**：把一个 FIFO 并行 spawn 重排，
+> 并不会得到依赖保证。
+
+⇒ 协调者的①（「拓扑序不要每帧算」）我答过了，**而更深的那一层是「顺序本身和并行冲突」**。
+设计定成：
+
+> **参与扩展挂点的那几个槽拿出来按拓扑序循序解算，其余照旧并行。**
+
+而这个设计有一个**量过的安全条件**：扩展挂点在今天的卡上是 **0 笔**（259 张卡量过
+—— 本来就没有任何卡用得到，因为这个功能还不存在）⇒ **快路径一动都不动**。
+
+### `partition_for_solve(order, indices)`（纯函数 ＋ 守门）
+
+- `order` 空（今天的常态）⇒ 循序段空、并行段**逐位元是传进来的那个顺序**；
+- 有扩展挂点 ⇒ 循序段按**拓扑序**（父在前，而且只收这一帧真的要解算的
+  —— 被藏起来或被 leader 带走的不收）、并行段**保住原顺序**（那个顺序是耗时排序的结果）；
+- 两段**不重叠、不漏**：合起来正好是这一帧要解算的集合。
+
+### 一个反面臂**没响，而且不该响** —— 照实记
+
+我先试的臂是「拿掉 `order.is_empty()` 的 early return」，**它没响**。
+查了之后确认：`order` 空时两条路**等价**（`involved` 空 ⇒ filter 不筛掉任何东西）
+⇒ **那个 early return 是优化，不是分支** ⇒ **没有东西可抓，门也不该抓。**
+
+换成真正的风险那个臂就响了：让并行段 `sort_unstable()`（丢掉耗时顺序）⇒
+`并行段被动了顺序或收了参与的槽`。
+**教训**：反面臂要对准**那一行承担的风险**，而不是「那一行」本身；
+一行若只是优化，它的臂当然沉默 —— 那不是门没牙，是**臂瞄错了**。
+
+### 还没做
+
+**session.rs 那一段的实际接线还没做**（把 `partition_for_solve` 插进那个
+`order: Vec<(usize,&mut SessionPart)>` 的建构处，循序段先跑、再 spawn 其余），
+`ext` 还没有存在 session 上，`attachment_transform_chain` 还只认 body／head 两张表，
+开卡存卡也还没读写 `okAp` ⇒ **`okAp` 仍然没有生产者，画面上什么都不会变。**
+这一轮把**和并行冲突**这件量出来，并把分割的形状钉死（含守门与一个瞄对了的臂）。
+
+## §AG　每帧那一段接上了（而「没 `okAp` 的卡逐位元不变」是**由构造**保证的）
+
+### 落地
+
+| 哪里 | 做了什么 |
+|---|---|
+| `OkSession` | 多一格 `acc_parents: Vec<AccBoneParent>`（**今天永远是空的** —— 开卡还没读 `okAp`） |
+| `AccCache` | 多一格 `order: Option<(u64, Vec<usize>)>`，键是 `acc_fingerprint` |
+| `acc_fingerprint` | 多 hash 一个 `ext_fingerprint_rows(&self.acc_parents)`（新函数，含套号那一栏、排列无关） |
+| 每帧解算 | `acc_parents` 非空时取／算拓扑序 → `partition_for_solve` → **循序段先跑**；`update` 里 `if ext_order.contains(&index) {return;}` 免得再跑一次 |
+| `placement.rs` | 新入口 `accessory_attachment_chain`，**`attachment_transform_chain` 一个字都没动** |
+
+### 协调者点名那道门：**没有 `okAp` 的卡，输出逐位元不变**
+
+**这一条主要由构造保证，门钉的是那个构造**（四件）：
+
+1. `attachment_transform_chain` **零改动**（`git diff` 里只有新注解提到它的名字），
+   挂到饰品骨走**另一个入口** ⇒ 既有呼叫端同一份码、没有新分支；
+2. 循序前置段整个包在 `if !ext_order.is_empty()`，而 `ext_order` 在 `acc_parents`
+   为空时**根本不计算**（`is_empty()` 早退）；
+3. `update` 新增的那一行在 `ext_order` 空时**恒为 false**；
+4. `partition_for_solve(&[], indices)` 的并行段**逐位元**是传进来的顺序（已有门）。
+
+新门 `untouched_fast_path_tests` 钉 1 与 3 的**形状**，而且照「以原始码文字为量的门」
+那条的要求办：**带活性证明**（两个档的长度下限 ＋ 那两个名字一定在）、
+**把支援的写法写在门旁边**（`is_empty()` / `.len()==0` 两种；`update` 那一行只认一种写法）。
+
+**反面臂两个方向，都响**：
+- 拿掉 `acc_parents.is_empty()` 早退 ⇒ `` `acc_parents` 空时的早退不见了 —— 每张卡都会走进新路``；
+- 把新路的任何一块搬进既有那支 ⇒ `新路渗进既有那支了 —— 没有 okAp 的卡就不再是同一条路`。
+
+### 还没做
+
+**开卡还没读 `okAp`、存卡还没写 `okAp`** ⇒ `acc_parents` 永远是空的
+⇒ **`okAp` 仍然没有生产者，画面上什么都不会变。**
+下一刀是存卡那一侧（带协调者③那条门：**走一次真正的存卡路径**，
+断言写出去的 `parentKey` 在那 54 个 `a_n_*` 里）。
+
+## §AH　次序那一问：选 (a)，而它是我上一刀里的**真 bug**
+
+协调者问的那一格：**循序段跑在并行段「之前」，父饰品什么时候被解算？**
+答案是 —— `d67e635db` 里**没有被解算**：父饰品若**不带** `okAp` 条目，它留在并行段，
+而循序段先跑 ⇒ **循序段读到的是还没解算的 X**。**这是真 bug，修了。**
+
+### 选 (a)：循序段放到并行段**之后**
+
+父饰品在并行段已经解完；循序段只需要在「参与的槽」之间维持拓扑序。
+(b)（`involved` 取传递闭包）也正确，**但会把父饰品从并行段抽走**，
+而父饰品可能正是耗时大的那几个 —— 那条按耗时排序的注解讲的就是这个代价。
+
+### 而那个夹具自检**立刻抓到我意外走成了 (b)**
+
+我写「父不带条目、子带」的夹具时，**先写了自检**「父**不**在循序段，否则这个夹具测的是别的东西」。
+它当场红在 `夹具退化了：父也进了循序段…（[1, 2]）` ⇒ 查出 **`solve_order` 把没有自己条目的
+祖先也收进了顺序** ⇒ 那就是 (b)，而我以为自己在做 (a)。
+⇒ 改成**只收自己有 `okAp` 条目的槽**（走访仍然经过祖先 —— 环要侦测得到、顺序要排得对，
+只是不放进结果）。**这是那条规矩连两刀的正面用法**：
+把「这个夹具测不测得到」写成断言，它就会替你抓到「你以为在做 A、其实在做 B」。
+
+### 依赖安全做成**纯函数的性质**，不是注解
+
+`schedule_is_dependency_safe(sequential, ext)`：每一条扩展挂点的 `target_slot`，
+**要么不在循序段里**（那它在并行段、已经解完），**要么在循序段里更前面**；回 `Err` 时**指名是哪个槽**。
+每帧那一段用 `debug_assert!` 把它钉在现场。
+
+**而这一格今天量不到对错**（扩展挂点 0 笔 ⇒ 任何次序都对）⇒ 所以它靠门。
+**反面臂两个方向都响**：
+- 让性质门把「父不在循序段」也当成不安全 ⇒ `父在并行段，该是安全的: "ARM"`；
+- 让 `solve_order` 回到收祖先（即 (b)）⇒ `没有自己条目的祖先被收进循序段了（那是 (b)）：[1, 2, 3]`。
+
+### 一条旧门被**有意**改红，照实更新
+
+`partition_tests` 原本断言「槽 1 在循序段」 —— 那是 (b) 的语意。
+改成 (a) 之后它必须红，而这是**有意的行为改变**：
+现在断言「没有自己条目的祖先**不在**循序段」且「并行段**含**那个父槽、顺序不变」。
+（量测规矩那条「改一个约定会让**旧**的门变红」的又一次。）
+
+### 还没做
+
+**开卡还没读 `okAp`、存卡还没写** ⇒ `acc_parents` 永远空
+⇒ **`okAp` 仍然没有生产者，画面上什么都不会变。**
+
+## §AI　同一刀的第二个真 bug：那个筛子写在 `update` 里，把循序段自己挡掉了
+
+协调者点的那一句（「那一行的**前提换了**，要**重新推一次**，不是跟着搬」）命中了。
+查证：早退 `if ext_order.contains(&index) {return;}` 在 **`update` 内部**（`session.rs:2786`），
+而 (a) 之後**循序段也呼叫 `update`**（`:2864`）
+⇒ **循序段自己那一趟被同一行挡掉 ⇒ 参与的槽整帧没人解算**（协调者列的第二个方向）。
+
+**修法**：筛子移到**两个 dispatch 处**（并行的 `order` 建构、以及非并行的 `for_each`），
+**不在 `update` 里面**。`ext_order` 空时那两个 filter 恒为 true。
+
+### 性质门加上第二半：**每个参与的槽这一帧恰好被解算一次**
+
+`schedule_solves_each_once(parallel, sequential, here)`，`Err` 时**指名槽号与次数**。
+两个方向都是真 bug 的形状：
+
+| 次数 | 它的来源 | 症状 |
+|---:|---|---|
+| **0** | 筛子写在 `update` 里（**实际发生过**） | 那些槽整帧没人解算 |
+| **2** | 并行段的筛子漏了 | 并行段先用**还没就绪的父**算一次、再被循序段覆盖 ⇒ **「有时对」** |
+
+**反面臂两个方向都响**：筛子放回 `update` ⇒
+`那个筛子又回到 update 里面了 —— 循序段自己那一趟会被它挡掉`；
+拿掉并行段的筛子 ⇒ `两个 dispatch（并行与非并行）各要一个筛子，数到 1 个`。
+
+### 而那道快路径门**原本钉的就是那个有 bug 的构造**
+
+它断言「那一行在 `update` 里、恰好一次」—— 而那正是错的位置。
+⇒ **一道门钉住的是「你当时以为对的那个构造」**；构造改了，门要**重新推**，不是跟着搬。
+现在它钉的是「两个 dispatch 各一个筛子」＋「`update` 里**没有**那一行」。
+
+### 补上协调者点名的那条夹具自检：**X 解算前後必须不同**
+
+我上一刀的自检是「父不在循序段」，**不是**「X 解算前後不同」。补了
+`solved_parent_tests`：两个 X 私有骨架（解算前／动态骨挪过的解算後），
+**夹具自带的断言是「这两个算出来的结果必须不同」** ——
+若相同（X 没有动态骨），「读到的是解算後的 X」这件事**根本没被测到**。
+排程那一半由 `schedule_is_dependency_safe` 守，这一条守「那件事真的有差别」，两条合起来才完整。
+
+### 存卡那一刀的「没做」清单（协调者点名要预先写进去）
+
+- **`acc_parents` 今天永远空 ⇒ 循序段从来没跑过。** 存卡能写 `okAp` 之後，
+  使用者编过的卡会让循序段**第一次有东西** ⇒ **那时要量一次那条每帧解算的代价**
+  （1 对 1 场景有 **120 FPS** 目标，而被抽出并行段的槽正是「按上一帧耗时排序」那段在意的）。
+  **不是现在量，但别让它变成上线後才发现的那一类。**
+- 存卡路径那条门（**走一次真正的存卡路径**，断言写出去的 `parentKey` 在那 54 个 `a_n_*` 里）。
+- 开卡读 `okAp`。
+
+## §AJ　存卡那一刀：`okAp` 有生产者了
+
+### 两侧都接上了
+
+| 侧 | 在哪 | 做什么 |
+|---|---|---|
+| **存卡** | `appearance/acc_parent.rs`，action `accessory_bone_parent` | `parentKey` ← **最近的合法祖先**；复合键 ← `okAp` |
+| **开卡** | `session.rs` `open`（`okphysics` 旁边） | 读 `okAp`、**只收这一套**的条目 → `acc_parents` |
+
+⇒ **`acc_parents` 不再永远是空的** ⇒ 每帧那条循序段**第一次会有东西跑**。
+
+### 切成两层，是为了让门走得到真正做事的那一支
+
+`apply_to_blocks`（做事：降级、环检查、写 `parentKey`、算出条目清单）
+＋ `apply`（卡片容器：`blocks_from_card`／`write_blocks`／`with_chunk`）。
+门走 `apply_to_blocks`，**不必合成一个 PNG 容器**；
+而「`apply` 真的呼叫它」「action 真的呼叫 `apply`」由第二条门钉住 ——
+**那正是协调者点名的风险**（门守着一个存卡路径没走的函数），而它是「门的三种空转」之③。
+
+### 拒绝的那几种，而且**拒绝就是什么都没写**
+
+链走不出去（环，或链上的挂点原作也不认得）、形成环、自己挂自己、空骨名 ⇒ **整笔拒绝**。
+门断言拒绝之後那一格**还是原来的值**（不是写了一半）。
+
+### 反面臂三个方向都响
+
+| 臂 | 讯息 |
+|---|---|
+| 降级被绕过（直接写复合键） | `存卡路径写了一个原作不认得的 parentKey：acc:0/cf_j_hair_01` |
+| action 不走那条路 | ``action 不再走 `acc_parent::apply` 了`` |
+| 走不出去就猜一个值 | `链走不出去却写了: [AccBoneParent { … target_slot: 2 … }]` |
+
+### 开卡那一侧：**坏掉的 chunk 不当成空的**
+
+`decode` 失败 ⇒ **开卡报错**，不静默吞掉。
+理由是「失败要回『没有』，不要回一个看起来像成功的值」的同族：
+吞掉会让饰品挂在**降级值**上，而使用者以为自己设的挂点生效了 —— **带着错走完**。
+
+### 还没做（照实写）
+
+- **那条每帧解算的代价还没量。** 现在起使用者编过的卡会让循序段第一次有东西
+  ⇒ **1 对 1 场景的 120 FPS 目标要量一次**（被抽出并行段的槽正是按耗时排序那段在意的）。
+  **没量就是没量**，这里不写任何估计。
+- **UI 还没有入口**：这一刀只有 CLI action，读卡器画面上还没有「挂到另一个饰品」这个操作
+  ⇒ 使用者今天还产不出 `okAp`，要走 `ok-extract` 的 action。
+- **几何那一端还没接到显示**：`accessory_attachment_chain` 有了、循序段会跑了，
+  但 `session.rs` 里那条「父饰品的 `parent_world` 怎么交给子饰品」还是走既有的 body/head 骨
+  ⇒ **画面上还看不到饰品挂在饰品上**。这是下一刀。
+
+## §AK　往返那一半 ＋ 实机走到哪为止（**和能走到的部分一样重要**）
+
+### 门补上第二半：往返
+
+`round_trip_tests` —— 存（`apply_to_blocks` → rows → `encode`）→ 开（`decode` ＋**只收这一套**，
+`session.rs` `open` 里那段）⇒ **同一个 target 饰品、同一根骨回得来**；
+而**忽略 `okAp` 的读取端**在**存卡路径真正写出去的那份 `Coordinate`** 上仍拿到合法 `parentKey`。
+另钉「别的套不会被收进来」与一条活性（空 rows 的往返回空，否则上面几条可能恒成立）。
+
+### 实机：**走到了**
+
+| 步 | 读数 |
+|---|---|
+| 真卡跑 action（`兔田佩克拉.png`，槽 1 挂槽 0 的 `cf_j_hair_01`） | `valid: True`，输出 34,863,201 bytes |
+| 卡里的 `okAp` | 载荷 **`0\t1\t0\tcf_j_hair_01`**（19 bytes） |
+| 槽 1 的 `parentKey` | **`a_n_headtop`** —— 父饰品那个挂点，在原作那 54 个里 |
+| **不懂 `okAp` 的旧 exe（08:09 那支）读它** | **`ok`** —— 忽略 `okAp` 的读取端开得起来，真卡上成立 |
+
+**而顺手撞到那条 scope 规矩**：`verify` 跑的是 **repo 的 exe**，而我一直建在私有
+`CARGO_TARGET_DIR` ⇒ 那一轮验的是**不含我改动**的那支。
+（它反而给了上表最后一行那个读数 —— 但那是运气，不是设计。）
+
+### 实机：**走不到的那一半，照实写**
+
+| 走不到的 | 为什么 | 是不是我的改动 |
+|---|---|---|
+| 读卡器开那张编辑过的卡 | `--appearance` 的输出是 **portable 卡**、引用 `v1` 共用资源，而这棵树的 `v1` 只有 **3459 / 68434** 个 asset ⇒ `missing builtin resource 4bf056a1…` | **不是**。对照：既有 OK 卡 `C000.png` 在同一个读卡器 `status: applied` ⇒ 读卡器本身没问题 |
+| **饰品挂在饰品上的位置对不对** | **几何那一端还没接到显示**（见 §AJ） | 不是缺陷，是还没做 |
+
+⇒ **所以「实机走过」这句话我只能说到这里**：存卡那一侧在真卡上成立、`okAp` 写进去了、
+降级值合法、旧读取端开得起来；**画面上那一段没验过，而且今天验不了**。
+
+### 一条读数上的事：`ok_cards.lua verify` 的 `1 failed` 是**我验错了交付物**
+
+`--appearance` 产出的是**编辑过的原作卡**（和 `material_paste` 一样），不是 OK 卡；
+`verify` 是给 OK 卡的 ⇒ `OKGAPS not-scanned … original card: its gaps come from the open`。
+对照一张既有 OK 卡得到 `0 failed, 0 of 7 outfits` ⇒ 差别在交付物的类别，不在卡。
+**这是「门的三种空转」之③的实机版：看的不是交付物** —— 而它这次是红的，不是绿的，
+所以我才查得出来。**绿的那种才是危险的。**
+
+## §AL　那条链上剩下的环节：同一个名字被两侧各自手写
+
+### 先量，再收
+
+| 名字 | 手写几处 | 处置 |
+|---|---:|---|
+| chunk 名 `okAp` | 字面值 **1**（＝常数定义）／用常数 **3** | **本来就是共用常数**，写侧读侧都用它 ⇒ 不用动 |
+| 栏位名 `parentKey` | 生产用途 **3**（读侧、写侧、夹具）各自手写 | **这个是真的** ⇒ 收成 `PARENT_KEY` |
+| 区段名 `"Coordinate"` | 整个 crate **57** 处 | 既有写法，收成常数会动到**别条线的档** ⇒ **不在这一刀的范围** |
+
+⇒ **先量再收**，否则会把一次整理扩成一次全 crate 的改动。
+
+### 而那道门第一次写出来是**自我满足的**，反面臂抓到
+
+`assert!(me.contains("format!(\"parts.{slot}.{PARENT_KEY}\")"))` ——
+**那段文字就在这行断言自己里面** ⇒ 在整个档上比永远成立
+⇒ **臂 1（写侧拼成 `parentkey`）沉默**。
+而照那条规矩先问「那一行承担什么风险」：写侧**确实**承担风险 ⇒ **这次是门没牙**，不是臂瞄错。
+修法：只看**第一个 `#[cfg(test)]` 之前**那一段，并断言它**比整个档短**（否则切法失效）。
+**这是同一个形状的第二次**（上一次是 `OK_NO_LUT` 数到了门自己的 log 字串）。
+
+### 三臂都有牙
+
+| 臂 | 讯息 |
+|---|---|
+| 写侧拼错 | `写侧不走那个常数了 —— 换回字面值的症状是「存了但读不回来」` |
+| 读侧改回字面值 | `这个栏位名又被手写了一次：["51: …map_get(p, \"parentKey\")…"]` |
+| 开卡那侧改回字面值 chunk 名 | ``开卡那侧不走 `acc_parent_ext::CHUNK` 了`` |
+
+## §AM　排程：实机那一趟挤进「几何接到显示」那一刀的**完成定义**
+
+协调者 2026-12-11 的更正，照收：
+
+1. **实机那一趟属于「几何接到显示」那一刀之後**，而那是整个功能**第一次有东西可看**
+   ⇒ **那一刀的「完成」定义＝画面上看得到 ＋ 实机走过一次**，不是附带。
+   （挡住它的两条已经写在 §AJ：**没有 UI 入口**、**几何还没接到显示**。）
+2. **那条每帧代价现在量得到了，但先不要量** —— 现在量到的是「分区＋拓扑序」的代价，
+   **不是那个功能真正的代价**（变换还没被用上）⇒ **量两次不如等几何接上量一次**。
+   而「还没量」的处置照旧：**没量就是没量，不写任何估计**。

@@ -4329,3 +4329,45 @@ pub fn hang_from_path(path: &Path, skel: &mut Skeleton) -> usize {
     }
     n
 }
+
+#[cfg(test)]
+mod collider_slider_diag {
+    use crate::gamefs::GamePath;
+
+    /// **痛点 #5 第二步的分母**：只读叠加层画出来的碰撞体，有几颗的骨名落在读卡器
+    /// 那几根可改的 `cf_hit_*` 上 —— **那决定「点中一颗能不能找到对应的滑桿」**。
+    ///
+    /// 滑桿那一侧（`Source/OpenKoikatsu/OKBoneControls.h`）是 **11 根 `cf_hit_*`／94 列**
+    /// （每根一条整体缩放 ＋ XYZ 三条）。
+    ///
+    /// `cargo test --release --lib collider_slider_diag -- --ignored --nocapture`
+    #[test]
+    #[ignore = "需要本机的卡片"]
+    fn diag_how_many_drawn_colliders_have_a_slider() {
+        // 读卡器可改的那几根（`OKBoneControls.h` 的 `cf_hit_*`，去重后的字首）。
+        const SLIDER_BONES: [&str; 11] = ["cf_hit_arm_", "cf_hit_berry", "cf_hit_bust02_", "cf_hit_head",
+            "cf_hit_shoulder_", "cf_hit_siri_", "cf_hit_spine01", "cf_hit_spine02_", "cf_hit_thigh01_",
+            "cf_hit_thigh02_", "cf_hit_waist_"];
+        for n in 1..=3 {
+            let card = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("../../Content/CharacterCards/CrowdAPNG/C{n:03}.png"));
+            if !card.ok_is_file() { eprintln!("COLSLIDER card={} missing", card.display()); continue }
+            let Ok(session) = crate::oklib::open_test_card(&card, 0) else {
+                eprintln!("COLSLIDER card={} open failed", card.display()); continue };
+            let report = session.body_collider_report();
+            let mut by_group = std::collections::BTreeMap::<&str, usize>::new();
+            let mut with_slider = 0usize;
+            let mut without = std::collections::BTreeMap::<String, usize>::new();
+            for row in &report.colliders {
+                *by_group.entry(row.group).or_default() += 1;
+                if SLIDER_BONES.iter().any(|b| row.bone.starts_with(b)) { with_slider += 1 }
+                else { *without.entry(row.bone.clone()).or_default() += 1 }
+            }
+            let miss: Vec<String> = without.iter().map(|(b, n)| format!("{b}×{n}")).collect();
+            println!("COLSLIDER C{n:03} status={} drawn={} with_slider={} without={} groups={by_group:?}",
+                report.status, report.colliders.len(), with_slider,
+                report.colliders.len() - with_slider);
+            println!("COLSLIDER C{n:03} no_slider=[{}]", miss.join(" "));
+        }
+    }
+}

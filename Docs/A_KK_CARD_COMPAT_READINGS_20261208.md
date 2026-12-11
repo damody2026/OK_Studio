@@ -1552,3 +1552,1621 @@ B 线的图（264-151）：原作 **7/7** 每只眼睛一圈实心环，臂关 0
 
 ⇒ **B 线那份「颜色只对 3/7」的裁决作废**（它量的是未乘 tint 的臂，不是产品行为）；
 **形状那一半（7/7 vs 0/7）不受影响**。c04 c05 c11 的**淡紫仍未解**，与这个修正无关。
+
+### 三、alpha 那一格：**已核，全 1.0**，而语义那一半还是补上了
+
+「乘上 tint」与「把 tint 当成那张图」**不是同一件事，差在 alpha**：正常路
+`tint_png(白图, color)` 的 alpha 来自那张**白图**（＝1），而 `solid_png(color)` 的 alpha
+来自**颜色栏位自己的 a**；而程式读的是 `o0.w = _MainTex.a`（`ForgeEyeWhiteLodProgram.inl:32`），
+**不是 `_Color.a`** ⇒ 任何一张 `_Color.a < 1` 的卡会被画成半透明的环，而原作那边不透明。
+
+量到的（现成的逐槽那一行就印了 alpha，不必重跑）：有 eyeline 部件的 **10 张**
+（c03／c12 没有）里，`eyeline_color.a` 与 `skin_color.a` **逐张都是 1.0**，
+各部件实际写进去的 `tint.a` 也全是 1.0 ⇒ **这一批的风险是 0**。
+⇒ 所以 B 线 264-151 那句「c04／c11 我们的环看起来半透明而原作实心」（目视、alpha 未量）
+**另有来源、仍开着** —— 不是 alpha。
+
+臂仍改成 **rgb 取 tint、a 固定 1**：在这 12 张上按构造逐位元相同，
+写成这样是因为**它会错的那张卡现在没人手上有**（这正是那种「手上这批全绿、换一批就错」的东西）。
+
+### 四、`e543e1518` 那份「卡上没有」是量过一圈的没有，而它的尺是**结构**不是距离
+
+一共比了 **4 个栏位**（外加 2 个由它们导出的槽 tint）：
+`card.eyelineColor`（slot 0 的 tint）、`card.skinMainColor`（slot 1／kage 的 tint）、
+`card.eyeshadowColor`、以及卡的 **ME `_Color` 覆写**（`me_color`，并以卡自己的 ME 转储
+`card::print_me_entries` 核过：c01／c04／c09 各 610／617／618 条 `COLOR`，提到
+`eyeline`／`kage` 的 **0** 条）。
+
+**淡紫那三张「最接近哪一个、差多少」这一问我这边答不出来，而原因要写明**：
+我手上**没有原作那个环的量化 RGB**（B 线给的是目视「淡紫」），所以任何「差多少」都会是
+拿一个没有数的量去比 —— 照「量测的解析失败不能产生一个通过的值」的同一分寸，不写。
+我用的判别式是**结构**，而它比距离更强：`eyeshadowColor` 在 c01 c02 c10（白环）与
+c04 c05 c11（淡紫）上**逐字相同** ⇒ 一个在两组上同值的栏位，**按构造产生不了那个分裂**，
+不必知道环色的数值也能排掉它；`eyelineColor` 处处黑、`skinMainColor` 处处近白，同理。
+
+**而「没比过的」也列出来，免得这栏被读成穷举**：各卡的 `head_id` 与 412／413 的 id、
+prefab／贴图内容本身、脸贴图的合成层（眼影以外）、以及卡上其他颜色栏位（唇、腮红、眼、发）。
+⇒ 这一栏的正确读法是「**与环色同构的那 4 个栏位都比过了、都排掉了**」，
+不是「卡上任何东西都比过了」。
+
+## 2026-12-11 「KKUTS ⇒ 画不透明白」在程式里找不到依据：量出来的是第三种形状
+
+B 线 264-154 的反面控制把 `d085850d7` 打下来：c09（slot 0 黑环）对上，而
+**c01 c02 c10 的 kage 环从 `(255,255,255)` 变成 `(255,238,232)`／`(255,245,238)`／`(255,237,228)`**，
+原作是纯白 ⇒ 那三张**变远**。协调者提的分流是「kage 被 ME 切成 KKUTS ⇒ 不乘 `skin_color`」，
+并要求**不要照那条相关性硬写**，而是用立 `toon_eyew_lod0` 那套方法把 KKUTS 这一格量出来。量了：
+
+### 一、宣告那一格：**KKUTS 的 `_MainTex` 也是 `deftex=white`** ⇒ 分不开
+
+`--oklib shader-prop _MainTex kkuts`（`bundles=1`，仪器自报涵盖面）：
+`shader=KKUTS property=_MainTex type=4 deftex=white desc=BaseMap`，
+`KKUTSalpha`／`KKUTSeye`／`KKUTSeyew`／`KKUTShair`／`KKUTSitem` 同样 white
+⇒ 「贴图为 null 时代入白」**两族相同**，这一格不是判别式。
+（第一次跑用 `kkuts.unity3d` 当过滤，仪器回 `bundles=0 declarations=0` ——
+**那个 0 是没装上**，不是「没有宣告」；它自己把涵盖面印出来才看得出来。）
+
+### 二、「有没有宣告 `_Color`」也分不开：**KKUTS 两者都宣告**
+
+`shader-prop color kkuts`（`bundles=1 declarations=494`）：KKUTS 宣告 `_BaseColor`、
+`_Color`、`_Color2`、`_Color3`、`_overcolor1..3`、`_ColorMask`… ⇒ `_Color` **在**。
+
+### 三、程式实际乘的是什么：**`_MainTex × ((_Color − 1) + 遮罩) × _BaseColor`**
+
+`KKUTSBindings.inl` 给 cb 偏移（`_BaseColor` 64 ⇒ `cb0[4]`、`_Color` 80 ⇒ `cb0[5]`），
+而 `KKUTSProgram.inl:403-412`（装机 DXBC 的逐字转写）：
+
+```
+r10.xyz = _Color.xyz - 1
+r10.xyz = mad(r11.zzz, r11.xyw, r10.xyz)   // r11 = Texture21（颜色遮罩）的取样
+r10.xyz = r10.xyz * _BaseColor.xyz
+r10.xyz = r0.xyz   * r10.xyz               // r0 = _MainTex 的取样（:20）
+```
+
+⇒ **KKUTS 确实消费 `_Color`**，不是忽略它；它画出什么还取决于**那张颜色遮罩**与 `_BaseColor`
+（遮罩全 1 时 `r10 = _Color`；遮罩 0 时 `r10 = (_Color − 1) × _BaseColor`，对近白的 `_Color`
+会是近黑）⇒ **「KKUTS ⇒ 不乘 skin_color、画不透明白」在程式里没有依据**。
+
+### 四、所以这一刀**没有改**，而待验的候选换成了「那张遮罩与 `_BaseColor`」
+
+分流条件既不是「是不是 KKUTS」（相关性）、也不是「有没有宣告 `_Color`」（两者都有）、
+也不是「宣告预设是不是白」（两族都是白）。照「判别式要是机制，不是『那三张这样做才对』」，
+**在量到 KKUTS 那条路上 `_ColorMask` 与 `_BaseColor` 各是什么之前，不改分流**。
+下一步是**我方在一张 KKUTS-kage 上送出的 `_Color`／`_BaseColor`／`_ColorMask` 三个值**
+（前两个现成，遮罩那一张要看送没送）——那是这三张「原作纯白」唯一还没读的入口。
+而 c04 c05 c11 的淡紫**照协调者的交代不动**（两版都错、来源不明，去拟合它是往错模型上拟合）。
+
+### 五、那一类的分母：**49 笔切换 → 38 笔真的换成了 → 9 笔目标不宣告 `_Color`（＋2 笔未量）→ 而只有 1～2 笔真的属于这一类**
+
+协调者把形状写成一句与部位无关的话：**游戏往属性 X 写颜色；mod 把那个材质切成一个不宣告 X 的
+shader ⇒ 那一写是 no-op，生效的是新 shader 自己宣告的预设。**分母两半我手上都有
+（`apply_me_shader` 的切换行 ＋ `shader-prop` 的宣告），交集量出来：
+
+| 目标 shader | 宣告 `_Color`？ | 笔数（registered=true） | 落在哪 |
+|---|---|---:|---|
+| KKUTS | **yes**（而且 `KKUTSProgram.inl:403-412` 真的采样它） | 22 | body／head |
+| KKUTSeyew | yes | 2 | head |
+| KKUTSitem | yes | 3 | body／head |
+| **KKUTSeye** | **no**（40 笔 color 类宣告里没有它） | 4 | c12 `cf_m_hitomi_00` |
+| **xukmi/MainAlphaPlus** | **no**（6 笔） | 4 | c07 `cf_m_sirome_00` |
+| **Shader Forge/main_alpha** | **no**（2 笔，而且只扫了 3 个 bundle ⇒ 信心较低） | 1 | c06 `cf_m_eyeline_kage` |
+| KKUSS | **未量** —— `shader-prop … kkuss` 回 `bundles=0`（过滤没匹配到，**仪器没装上**） | 2 | c03 `cf_m_eyeline_00_up`、c12 `cf_m_shoes_baseball` |
+
+**而「目标不宣告 `_Color`」还不等于这一类**：这一类要求**游戏往那个部位写的就是 `_Color`**。
+`ChangeSetting{Eyeline,Eyebrow}Color` 那一族是 `_Color`；而**眼珠与眼白的颜色是经 RT 写进贴图的**
+（`CreateEyeTexture`／`CreateEyeWhiteTexture`），不走 `_Color` ⇒ **KKUTSeye 的 4 笔与
+MainAlphaPlus 的 4 笔按构造不在这一类里**（它们少的是别的东西，不是这一写）。
+⇒ 这个族群里真正属于这一类的是 **c06 的 `cf_m_eyeline_kage`（1 笔，Forge/main_alpha）**
+与 **c03 的 `cf_m_eyeline_00_up`（1 笔，KKUSS，宣告未量）** ⇒ **1～2 笔 / 38**。
+
+⇒ **所以这不是一类大洞，而刀的范围也不该落在「是不是 KKUTS」上**：
+KKUTS 是这 38 笔里最大的一族（22 笔）而它**宣告且采样 `_Color`** ⇒ c01 c02 c10 的纯白
+**不是 no-op 造成的**，那三张的成因仍然开着，唯一还没读的入口是
+我方在 KKUTS-kage 上送出的 `_BaseColor` 与 `_ColorMask`（见上一节的算式）。
+而 c06 那 1 笔要真的确认，还缺「Forge/main_alpha 的完整属性表」（本次只扫了 3 个 bundle）。
+
+### 六、三个判别式量完：**宣告那两格成立，遮罩那一格把推导推翻了一半，而顺序那一格给出一个可查的条件**
+
+**(1) KKUTS 自己 bundle 里的宣告**（不是 ME XML）：
+`_Color def=1,1,1,1`（白）、`_BaseColor def=1,1,1,1`、**`_ColorMask deftex=black`**。
+
+**(3) 遮罩那一项是 `_ColorMask`**（`KKUTSBindings.inl` 的附加贴图表第 **21** 号 ⇒ 程式里的 `Texture21`），
+**而它落空时代入黑（0），不是白** ⇒ 把算式代进去：
+> **⚠ 这一段的公式读错了，整段作废（见「二十三」）。** 原文是
+> `r10 = mad(mask.r, (_Color − 1), 1)` —— **以遮罩为权重、从 1 往 `_Color` 做 lerp**，
+> 不是把遮罩加进去。遮罩宣告是黑（权重 0）⇒ 结果是 **1（纯白）**，而 `_Color` 不进输出。
+> 下面四行保留原样只为留下记录，**不要引用它们**。
+
+`out = _MainTex × ((_Color − 1) + 遮罩) × _BaseColor`，`_MainTex=1`、`_BaseColor=1`、遮罩=0
+⇒ `out = _Color − 1`，而 `_Color=1` 时是 **0（黑）**。
+⇒ **「纯白 ⇒ 逼出 `_Color = 1`」这个推导不成立**：它假设遮罩落空代白。
+纯白要 `(_Color−1)+遮罩 = 1` ⇒ **遮罩必须真的在、而且是白**，同时 `_Color=1`
+⇒ 两个未知、一条方程，`_Color` 单独钉不住（但「`_Color` 白 ＋ 遮罩白」与纯白自洽）。
+
+**(2) 顺序／谁写 kage 的 `_Color`（KK 反编译 `ChaControl.cs`，唯读）**：
+- `ChangeSettingEyelineColor`（`:4127`）只写 **`materials[0]`**（stroke）的 `_Color`＝`eyelineColor`
+  —— **它根本不碰 `materials[1]`**；
+- kage 的颜色在紧接着的 **`UpdateEyelineShadowColor`（`:4140`）**：
+  `materials[1].SetColor(_Color, fileBody.skinMainColor)`，
+  **而它前面有一道闸**：`if (2 > base.rendEyelineUp.materials.Length) return false;`
+
+⇒ **一个按材质数就能查的条件**：若 `rendEyelineUp` 的材质数 **< 2**，kage 的 `_Color`
+**从来没有被写过** ⇒ 它留在 shader 自己宣告的**白** ⇒ 原作那三张的纯白就有机制，
+而且与 (1) 量到的 `_Color def=1,1,1,1` 吻合。**这一格还没量**（要读那三张在原作那边
+`rendEyelineUp.materials.Length`，或至少读我方 `renderer_material_slot(ids,1)` 拿不拿到第二槽）。
+
+### 七、KKUSS 那 2 笔从悬空拉出来了：**按构造不在这一类**
+
+不是修过滤 —— 扫了这个安装全部 **86** 个 zipmod 的 manifest，`Name="KKUSS"` 命中 **0**
+⇒ **没有任何 archive 注册 KKUSS** ⇒ 那 2 笔走的是「ME 注册清单没解析出来、于是任何名字都放行」
+那条**空闸**路（`me_shader_registration` 的那一支，`outfit_gaps` 另有报它），
+**根本没有 shader 可以宣告任何属性** ⇒ 它们属于已知的空闸族，不是「写了等于没写」那一类。
+⇒ **这一类在这个族群里恰好 1 笔**（c06 `cf_m_eyeline_kage` → Forge/main_alpha），
+而它定案仍缺 Forge/main_alpha 的完整属性表。
+
+## 2026-12-11（二）prefab authored 的 `_Color`：解释得了白那三张，解释不了淡紫，而那道闸死了
+
+B 线 264-155 量到原作环的中位 RGB（**不是距离**：我们那侧的遮罩是相减来的、原作那侧是圈来的，
+两种遮罩不是同一个东西，它只回答「原作那个环是什么颜色」）：
+白 c01 c02 c10 = `(255,255,255)`、黑 c07 c09 = `(0,0,0)`、
+淡紫 c04 `(196,178,220)` c05 `(203,175,222)` c11 `(201,171,207)`（**B 最高**，而我们两版都是 R 最高
+⇒ **色相错，不只深浅**）。于是加了两条无条件读数（`prefab_color=`／`head_id=`、`slot1_from=`）：
+
+### 一、slot 0 的平手打破了：**写入路径是真的**
+
+c07 c09 的 slot 0（`cf_o_eyeline`）**prefab authored `_Color` 是白 `(1,1,1,1)`**，
+而原作量到纯黑 ⇒ **白的 prefab 画不出黑** ⇒ 那一写（`eyelineColor(0,0,0,1)`，
+`ChaControl.cs:4054`）**确实落到 slot 0 上**。
+⇒ 不需要去找「`eyeline_color` 不是黑」的卡来破这个平手，这一批自己就破了。
+
+### 二、那道闸死了：**全 12 张 `slot1_from=renderer`**
+
+`renderer_material_slot(ids,1)` 在 12 张上**全部**答得出来 ⇒ 第二槽永远在
+⇒ 原作 `2 > rendEyelineUp.materials.Length`（KKS `:4069`）**不触发**
+⇒ `UpdateEyelineShadowColor` 真的把 `skinMainColor` 写进 kage ⇒ 「kage 的 `_Color` 没被写过」**不成立**。
+
+### 三、kage 的 prefab `_Color` 分成两个值，而那个分界与白／淡紫**完全重合**
+
+| 卡 | kage prefab `_Color` | 原作环色 |
+|---|---|---|
+| c01 c02 c10 | **`(1,1,1,1)` 白** | **纯白** ✓ 3/3 |
+| c04 c05 c11 | `(0.941,0.855,0.830)` ≈ (240,218,212) 暖 | 淡紫 (196,178,220) **✗** |
+| c07 c09 | 同上暖（kage）；slot 0 白 | 黑（来自 slot 0） |
+
+材质名、`id`（9986）、`keys`（`EyelineShadowTex`）两组**逐字相同**，`head_id` 也不分界
+（c01 与 c04 同为 1，c10 是 15）⇒ **同名同 id 的 kage 材质在两组上 authored 值不同**
+（来自不同 bundle／被不同 mod 覆盖），而那正好与白／淡紫同分界。
+
+⇒ **结论（三组各自报，不替规则圆）**：
+- 白那三张：prefab 白、观测白，**一致但不具鉴别力**（prefab 说与「KKUTS 路上 `_Color` 留在宣告的白」都预测白）；
+  而**与「写了 skinMainColor」矛盾**（skin 是暖的，不是纯白）⇒ 这一格仍开着。
+- 淡紫三张：prefab 是**暖的**、观测是 **B 最高**的淡紫 ⇒ **prefab 解释不了它**，一条规则的预测在这组破了。
+- 黑两张：解释完整（slot 0 的 `eyelineColor`，见第一节）。
+- `eyeshadowColor` 这次是**按数字**排掉的：`[0.6714,0.5128,0.4796]` ≈ (171,131,122)，R 最高、B 最低，
+  与目标色相相反（先前的结构论证有洞 —— 它预设两组走同一条路，而白那组另有成因）。
+
+### 四、待量（不扩大这一刀）
+
+- `ChangeSetting{Eyebrow,LipLine,Cheek}Color` 那一族：我们是不是也在那些部位覆写了 prefab authored 的
+  `_Color`？**先量分母再决定动不动**（同 R14 (3) 与 49/38/9/1～2 那一套）。
+- Forge/main_alpha 的完整属性表（c06 那 1 笔的定案）。
+- 淡紫那三张剩下的入口：原作那边 kage 的 `_MainTex` 是不是**真的落空**
+  （若没落空，`out = 贴图 × skin` 就可能是 B 最高的淡紫）。
+
+## 2026-12-11（三）淡紫三张结案：**卡上没有这个颜色，来源在卡外**
+
+### 一、三张的 `skinMainColor` 都是暖的 ⇒ 那条推导对三张一起钉住
+
+c04 **(242,235,226)**、c05 **(249,233,227)**、c11 **(245,229,215)**，**全部 R > G > B**；
+而 `toon_eyew_lod0` 的式子是 `out = 1 × _Color`（`_MainTex` 落空代白），观测是 **B 最高**
+⇒ 已知的任何 `_Color` 候选（`skinMainColor`、prefab 那个暖值）**都给不出它**。
+（PowerShell 换算的坑：`[math]::Min(1, 0.95)` 的多载会把 `0.95` 先转成 int `1`，
+一整排变 255／0 而且**长得像真数字**；一律写 `1.0`／`0.0` 并附自检值。）
+
+### 二、`eyeshadowColor` 按数字出局
+
+三张都是 **(171,131,122)**（R 最高、B 最低）；对 c04 的目标 (196,178,220)
+Δ=(25,47,98)、欧氏 ≈ **111** ⇒ 不是它。
+（先前那个结构论证的洞也记下：「两组逐字相同」只在两组走同一条路时构成排除。）
+
+### 三、把卡上**每一个** B 最高的栏位扫一遍（新的无条件读数 `card blue-dominant colours n=`）
+
+| 卡 | 目标 | 卡上所有 B 最高栏位 | 最近 |
+|---|---|---|---|
+| c04 | (196,178,220) | `eyeSubColor`(126,131,151)、`whiteSubColor`(225,227,234) | **59** |
+| c05 | (203,175,222) | ＋`underhairColor`(161,177,179) | **58** |
+| c11 | (201,171,207) | ＋`nailColor`(121,211,242) | **67** |
+
+⇒ **一个都对不上**：最近的 `whiteSubColor` 还差 58–67，而它是近灰的眼白副色（B−R 只有 9，
+目标是 24／19／6）；`eyeSubColor`／`whiteSubColor` 在白组与淡紫组**逐字相同**，连分组都解释不了；
+唯二逐卡不同的（c05 `underhairColor`、c11 `nailColor`）在 c04 上根本不存在。
+⇒ **结论：那圈淡紫不是卡上任何颜色栏位，来源在卡外**（最活的候选仍是合成进脸贴图的眼影层，
+或原作那边 kage 的 `_MainTex` 其实没落空）。
+
+### 四、臂在那三张上的「形状更近」是落点巧合
+
+原作那圈淡紫既然不是 kage 画的（式子＋数字），而 B 线量过我们这侧的环「100% 是
+`cf_O_eyeline_kage`」⇒ **两侧画的是不同东西，落点碰巧重叠** ⇒ 那个「形状更近」不算这一刀的功劳，
+真正的缺口是「原作在那里画的那个东西，我们根本没画」。
+
+### 五、共用工作树那两处红的可复现条件（照 `985cafaf2` 记）
+
+当时 HEAD `1d1f4704c`，工作树上**别条线未提交**的改动：
+`Tools/ok-extract/src/appearance.rs`、`appearance/coordinate_ops.rs`、
+`Plugins/OKStudio/.../OKStudioAppearanceOpsTest.cpp`、`SOKStudioPanel.h`
+⇒ 红的 `appearance::accessory_ops::tests::moves_are_checked_before_anything_is_written`
+与 UE 的 `SOKStudioPanel.h(4043) C2660` 都落在那些档上；我这几笔只加无条件读数、没有行为改动
+⇒ **不是我造成的**，别人提交完大概自己绿，不追。
+（2026-12-11 后续：UE 两个目标重建后**都 EXIT=0** —— 那条线把 `SOKStudioPanel.h(4043) C2660`
+修掉了，这本身就是那处红归属的证据。）
+
+## 2026-12-11（四）三个判别式做完：**没有任何机制能给出 `_Color = 1`**
+
+### 一、`SetShader` 不会把 `_Color` 打回预设（机制读，不是推论）
+
+`kk_decomp/plugins/KK_Plugins/KK_MaterialEditor/MaterialEditorAPI/MaterialAPI.cs:604` 起：
+`val.shader = value.Shader` —— **Unity 换 shader 时按名字保留既有属性值**；之后只有
+**XML 宣告了 `DefaultValue` 的属性**会被覆写（那个 `foreach (value4 in value2.Values)` 回圈，
+`Float`／`Color`／`Texture`／`Keyword` 四支）。
+而 KKUTS 的 ME XML **没有 `_Color`**（只有 `BaseColor`、`1st_ShadeColor` 等 13 个颜色预设，已量）
+⇒ **`_Color` 不被覆写** ⇒ 它留着 `UpdateEyelineShadowColor` 写进去的 `skinMainColor`（暖）。
+
+### 二、原作那边 KKUTS **载得进来**，所以切换真的发生
+
+`SetShader` 开头 `value?.Shader == null` 会直接 return（材质留在 prefab 的 shader），
+而我方对应的谓词是 `me_shader_game_loads`／标签 `tree-game-loads-false`。
+12 张的切换行里 **22 笔 KKUTS 全部 `registered=true`**（`why=kkuts` 10 笔、`memo-hit` 12 笔），
+**没有一笔**被 `tree-game-loads-false` 挡下 ⇒ 这个安装上它载得进来 ⇒ 切换成立。
+
+### 三、于是 `_Color = 1` 没有出口
+
+三个判别式的读数接起来：
+1. KKUTS 自己宣告 `_Color def=1,1,1,1`（白）—— 但那是**没人写过时**才生效的值；
+2. 写入**真的发生**（那道 `2 > materials.Length` 的闸全 12 张不触发），且 `SetShader` 不打回预设；
+3. 遮罩项 `_ColorMask` 落空代**黑** ⇒ `out = _MainTex × ((_Color−1)+0) × _BaseColor`
+   ⇒ `_Color` 为暖肤色时截断到 **0（黑）**。
+
+⇒ 这条路在 c01 c02 c10 上**既给不出白、也给不出暖，而是黑**；观测是**纯白 (255,255,255)**
+⇒ **那些像素不是这条式子产生的** ⇒ 白那三张与淡紫三张**是同一个形状**：
+原作在那里画的东西，与我们画的 `cf_O_eyeline_kage` 不是同一个（落点重叠）。
+⇒ 臂的管辖范围再缩一次：**真正由它负责而且已经对上的只剩 slot 0（c07 c09，乘 `eyeline_color`，
+写入路径已证）**；白那三张要先确定「是谁画的」才谈得上颜色。分流仍不改。
+
+## 2026-12-11（五）槽号那个警报不成立：prefab 那端 `cf_O_eyeline` **只有两个槽**
+
+B 线从参考 `parts.tsv` 读到 kage 是「`cf_O_eyeline` 的 slot 2」，若真是 index 2，
+游戏那两笔按**字面 index** 的写入（`ChangeTexture(materials[0]/[1], …)` KK `ChaControl.cs:4122/4123`、
+`materials[0].SetColor(_Color, eyelineColor)` `:4054`、`materials[1].SetColor(_Color, skinMainColor)` `:4073`
+—— 都是 index，不是按材质名找）就碰不到它，我们给 kage 套 `skin_color` 会是按构造错、而且影响所有卡。
+
+新的无条件读数（`eyeline shadow … slots=`，把 0..5 槽的材质名全印出来）在 12 张上**全部**是：
+
+```
+index0 = cf_m_eyeline_00_up , index1 = cf_m_eyeline_kage , index2..5 = 无
+```
+
+⇒ **只有两个槽，kage 就在 index 1** ⇒ 我们的建模是对的，`head_body.rs:362-363` 与
+`face_texture.rs:1000-1001` 的注解不必改，**那个「影响所有卡」的按构造错不存在**。
+两端对账的提示：参考 `parts.tsv` 的槽号很可能是 **1-based**（他们的 slot 2 ＝ 我们的 index 1 ＝ kage）。
+⇒ 这也不会顺便解释那个白：kage 确实被游戏写了（闸不触发、写入落在 index 1）。
+
+## 2026-12-11（六）淡紫的**来源指认到了**：它在我们合成的脸贴图里，而且逐卡对上
+
+### 一、前提成立：原作那边 kage 的 `_MainTex` **是 null**
+
+既有日志里那一行，c01 c04 c05 c09 c11 **逐字相同**：
+
+```
+registered id property=eyelineUpId cat=412 card_id=9986 guid=8246asdf.GS_UpperEye
+local=100008797 rows=1 installed=false original=99999999 ours=9986
+```
+
+⇒ 那个 mod 没装（`installed=false`）⇒ 原作把 id 取下（`original=99999999`）
+⇒ `GetTexture` 的 `GetListInfo(type, 99999999)` 回 null ⇒ `mat.SetTexture(_MainTex, null)`
+（KK `ChaControl.cs:3444` 起的两个 `ChangeTexture` 多载与 `GetTexture`）
+⇒ **`out = 代入值 × _Color`**，而代入值重量过：`toon_eyew_lod0` 的 `_MainTex` **`deftex=white`**
+（同一批 `toon_nose_lod0` 是 **`black`**，正好佐证我们把这一栏建模成「代入宣告的那张」没错 ——
+鼻线我们就是写 `solid_png([0,0,0,0])`）。
+
+### 二、脸贴图那一半：**我们的脸贴图里有那个淡紫，而且分组逐卡对上**
+
+扫我们合成的 `head.png`（1024²，取样 262144 个不透明像素，阈值 B>R+8 且距目标 <40）：
+
+| 卡 | 近似淡紫的像素 | 最接近 | 原作观测环色 |
+|---|---:|---|---|
+| c04 | **7375** | d=8 (332,156) rgb=(198,170,218) | 淡紫 |
+| c05 | **7376** | d=8 **同一点** (332,156) | 淡紫 |
+| c11 | **7376** | d=8 **同一点** (332,156) | 淡紫 |
+| c01 | **0** | 整张连一个 B>R+8 的像素都没有 | 纯白 |
+| c10 | **0** | 同上 | 纯白 |
+
+bbox x=332..692、y=6..178。⇒ **原作环色的分组被我们自己的脸贴图逐卡复现**
+⇒ 那个颜色的**来源**是脸贴图里烘好的化妆层（`cf_O_face` 画它），
+**不是卡上任何颜色栏位、也不是 kage 的 `_Color`** ⇒ 先前「卡上没有、来源在卡外」那一笔的「卡外」具体化了。
+
+### 三、仍开着的一格（照实留）：代入白为什么没把它盖掉
+
+代入值是**不透明**白（a=1，`toon_eyew_lod0` 的 clip 在 `a<0.5` 不会丢），
+所以原作的 kage 按这条式子应该画出一圈 `1 × skinMainColor`（暖）把脸贴图盖掉；
+而 B 线量到的是脸贴图的颜色 ⇒ **还差一个机制**。两个候选：
+①那些淡紫像素落在 kage 网格**自己的洞里**（B 线 264-157 的三分类里有「在它的洞里」一栏，
+而「在外面」只 8%）⇒ 根本不矛盾，差别只在我们的环比原作胖；
+②原作那个部件另有不画的理由（`ChangeSettingEyelineUp` 里**没有**可见性分支，只有两次
+`ChangeTexture`，所以若是这一支，机制不在 `ChaControl`）。
+⇒ 这一格要的是「把淡紫像素按『在部件上／在洞里／在外面』数出来」，那是 B 线那一半。
+在它回来之前**不落刀**。
+（后续：B 线 264-157 已经数过，不要重做：c04 60/1/39、c05 50/41/8、c11 51/40/8，
+c01 85/15/0、c09 75/9/15；c05 c11 有四成落在我们 kage 轮廓的洞里，**方向与候选①一致**，
+但那 40% 是**我们遮罩的性质**，不是原作的 ⇒ 旁证，不是证明。）
+
+## 2026-12-11（七）开卡那两个断口是**两件事**，归属与处置相反
+
+### 一、我的那一个：探针问了一个新问题，而卡的入场条件因此变了（已修）
+
+痛点线实机报 `the OK card has 3 unanswered question(s) … ok_extract::head_body::eyeline_shadow_mesh;
+material_named … cf_m_eyeline_00_up`。那个名字（`_00_up`，不是 `_kage`）只能来自**我那条列举
+0..6 槽的探针**：`renderer_material_slot(ids, 0)` 内部就是 `material_named("cf_m_eyeline_00_up")`。
+它**从未提交**，只活在我建出来的二进位里（所以 diff 里看不到），`3aaca4f5e` 撤掉并重建了 UE 两个目标。
+协调者把它归到 `b99024272`，但那一笔只是**提取变数**（`-shadow.mat=source.renderer_material_slot(…,1)`
+→ `+let from_renderer=…; +shadow.mat=from_renderer`），**没有新增查询**。
+⇒ 这是 `3aaca4f5e` 那条规矩的第二个实例，而且代价升级了：
+**在开卡路径上多问一个问题不是「读而已」，它改变了卡的入场条件**（`okLt` 多一条没人答得出的问题
+⇒ 既有 OK 卡与以它为底的工作卡开不了），而不只是「测试红」。
+
+### 二、别人的那一个：`okLt cat 420 7426`，而影响面是**所有既有 OK 卡**（仍在）
+
+`ok_cards.lua verify Content\CharacterCards\StreetHeroines --sample 6` ⇒ **3 张抽样全失败**
+（`3 cards, 3 failed`；`keqing.png`、`luo_tianyi_mz.png`、`alice.png`），
+而未答的问题里**完全没有眼线那一族**，是 **`okLt cat 420 7426`**。
+呼叫点在开卡路径上：`extract.rs:883`／`:889` 的
+`load_catalog_png(… 420, card.body_detail_id, "LineMask"／"NormallMapDetail" …)`，
+`git log -L` 指向 **`48969a7e5`（12-04 22:10「4xx 目錄查找帶 resolve、共用落點與守門」）**
+⇒ 4xx 那条线的工作（按**题材**归属：该提交的标题就是 4xx 目录查找）。
+⇒ 处置相反：**①要修（已修），②不追、交回那条线**；帳本里只写「卡开不了」，下一个人分不开这两件。
+
+（想做的那个实验 —— 在 `992115d8a` 的 detached worktree 里建一份 ok-extract 跑同一张卡 ——
+`git worktree add` 在 temp 磁碟上以 `Could not reset index file` 失败，没有残骸、主工作树未受影响；
+所以②的归属目前靠呼叫点与 `git log -L`，不是实验。）
+
+### 三、更正：②**也是我的债**，不是「4xx 别人那条线」
+
+`48969a7e5`（12-04 22:10）的标题是「整合前封存 E 樹工作區：4xx 目錄查找帶 resolve、共用落點與守門」，
+内文写明「A 線那一刀與隨行的儀器、守門，整合前一併提交（未驗證，使用者 2026-12-04 指示：
+編譯過就整合，測試修正留到整合之後）」⇒ **那是 A 线（我）自己的封存提交**，
+`extract.rs:883/889` 正是它那 11 个呼叫点里的两个。
+⇒ 延后的理由（使用者当时同意「測試修正留到整合之後」）在 **12-11 整合落地**（`992115d8a` 已上 master）后**到期**。
+
+## 2026-12-11（八）`okLt cat 420 7426` 的四件诊断（只诊断，范围交协调者）
+
+### 1. 这是什么问题、在什么条件下问
+
+`ChaListCatalog::get(420, 7426)`（`list.rs:247-253`）：在 OK 卡**录好的目录视图**上问
+「类别 420、id 7426 是哪一列」；严格模式下没录到就 `okstrict::gap(|| "okLt cat 420 7426")`（`list.rs:250`）。
+问它的是开卡路径上的 `extract.rs:883` 与 `:889`：
+`load_catalog_png(… 420, card.body_detail_id, "LineMask")` 与同一 id 的 `"NormallMapDetail"`，
+**条件只有「卡解析成功、身体 mesh 有材质」—— 没有旗标、没有 if，开卡必问**。
+类别 420 的原版只有 id 0..3（读数：`vanilla_ids=4 vanilla=[0,1,2,3]`）⇒ 7426 必是 mod 的列。
+
+### 2. 哪一类：**第三方 mod ⇒ 答案在每张卡自己的 pack，不是基础库作答**
+
+扫 KKS 安装的 mods：(420, 7426) 由 **`[Blanketman] Additional Skin Pack v2.3.zipmod`**
+（`abdata/list/characustom/00/mt_body_detail_ABSmodL.csv`）提供，**唯一命中**；
+而它**不在** `Tools/base_library_shared_mods.txt`（34 行逐行看过）
+⇒ 非共用 mod ⇒ 照 AGENTS.md，**刷库对它按构造无效**。
+而旧卡的 pack 是在这个查询**存在之前**录的 ⇒ 它们**永远不可能**有这条答案。
+
+### 3. 影响面
+
+| 卡资料夹 | 抽样 | 失败 |
+|---|---:|---:|
+| `Content/CharacterCards/CrowdAPNG` | 26 | **22**（85%） |
+| `Content/CharacterCards/StreetHeroines` | 3 | 3 |
+| 合计 | 29 | **25** |
+
+⇒ 不是全军覆没（4 张通过：`body_detail_id` 落在原版 0..3 或已录到的卡），但**产品核心路径对多数旧卡是断的**。
+（顺带读数，非本题：`16 of 182 outfits lack items (5 severe)`。）
+
+### 4. 三条路的代价与建议
+
+| 路 | 代价 | 判断 |
+|---|---|---|
+| **(a) 开卡路径不要求这条答案** | 旧卡立刻能开；**对旧卡画面零损失** —— 它们 pack 里本来就没有这张 `LineMask`／`NormallMapDetail`，要求它只把卡挡在门外、不会多画出任何东西。新卡（转换时录得到）行为不变 ⇒ 12-04 那一刀**只退掉「旧卡也要有它」这一半**，而那一半从来不存在 | **建议这一条** |
+| (b) 刷基础库 | 按构造无效（非共用 mod 的答案不在库里）；还要备份 `base_v1`、重录后可能让别的旧卡缺新问题 | 排除 |
+| (c) `remake` 每张卡 | 使用者层级代价（CrowdAPNG 101 张 ＋ StreetHeroines ＋ 工作卡） | 最后手段 |
+
+照 AGENTS.md 那句「**先說出不刷畫面會錯在哪，說不出就不刷**」的同一把尺：
+**说不出旧卡因此会错在哪**（没有那张贴图的卡，过去与现在都没有它）。
+实作形状（提案）：把那两个 `load_catalog_png` 的目录查询改成「问而不记成必答」——
+`okstrict` 已有先例 `crate::okstrict::scanning(|| …)`（`accessories.rs:548`），
+或在 `list.rs:250` 那条 gap 上给这一类查询一个「可缺」标记。**落点与范围交协调者裁，我不动手。**
+
+## 2026-12-11（九）**撤回上一节的第 3 件与整个结论：`cat 420` 不是断口，那组读数来自带探针的旧 exe**
+
+### 一、怎么发现的：反面臂没有牙
+
+照 (a) 落完刀之后跑反面臂（撤掉 `okstrict::optional` 包装 ⇒ 旧卡该又开不了），结果**同样五张照样 0 失败**
+⇒ 让它们能开的不是那一刀。逐一排掉：`base_v1` 近 3 小时**零修改**（库没被动到）、
+卡档 mtime 还是 11-04（卡没被改）、近 90 分钟**没有任何提交**动过
+`list.rs`／`catalog_textures.rs`／`extract.rs`／`okstrict.rs`、`verify` 的抽样是确定的（同一组卡名）。
+
+### 二、真正的原因：**`cargo test --lib` 与 `build-release.cmd` 都不建 `ok-extract.exe`**
+
+而 `ok_cards.lua verify` 跑的正是那支 exe。`3aaca4f5e` 撤掉探针之后我只跑了 `cargo test --lib`
+与 UE 两个目标（后者走 `build-release.cmd`，只建 **lib**）⇒ **exe 还带着那条探针**
+⇒ 05:07–05:13 那几次 verify 量到的是「探针还在」的世界。
+重建 exe（05:23）之后，**既无探针、也无 `optional` 修复**的干净二进位上：
+`CrowdAPNG` **26/26 过**、`StreetHeroines` **3/3 过**。
+
+### 三、因此撤回与退回
+
+- **撤回**：「`okLt cat 420 7426` 让 25/29 张旧卡开不了」与由它推出的「产品核心路径断著」。
+  cat 420 在 HEAD 上**不是 gap**；那一行确实出现在当时 `seal` 的讯息里，但它**不致命**。
+- **退回**：`okstrict::optional` ＋ 两个呼叫点的包装 ＋ 那支测试**整个 `git checkout` 退掉**
+  （不留不需要的程式）。唯一真实的断口是**我那条从未提交的探针**，而它在 `3aaca4f5e` 已修。
+- 守门②那组读数仍是有用的副产品：`CrowdAPNG/C008` 的 pack **录了 cat 420（id 7429）**，
+  而 C036／C096／C100 没有 420 答案也能开 ⇒ **原版 id 0..3 由基础库作答，不需要卡自己录**。
+- `16 of 182 outfits lack items (5 severe)` 仍单独一列（与这一笔无关）。
+
+### 四、规矩的第三面（比前两面刺人）
+
+「加上去／撤掉两跑一致」这个检查，**必须重建受测的那个产物才算跑过**：
+我撤了探针、跑了 lib 的测试、建了 UE 两个目标，却**没重建 exe**，
+于是「撤掉之后」那一跑量到的还是「加上去」的世界 ⇒ 由此推出的影响面、分类、三条路的权衡**全部作废**。
+配套的检查很便宜：**报任何 CLI 读数之前，先核那支 exe 的 mtime 比改动新**
+（`cargo test --lib`／`cargo check`／`build-release.cmd` 都不会动它）。
+
+## 2026-12-11（十）「宣告 ⇒ 执行期代入」：**这棵树答不了，而两族的程式都与原作的像素矛盾**
+
+先讲量的是哪个产物：这一格问的是**原作（Unity 执行期）**，不是我们的 CLI 也不是读卡器
+⇒ **跑我们的产物答不了它**。这棵树里对它的依据读出来是**我们自己注解里的论断**
+（`head_body.rs:461-484`、`face_texture.rs:991`），引的是 **bundle 的宣告**（`deftex=white`）
+⇒ 「宣告 ⇒ 执行期真的绑那张」从来没量过，而我们一路把两者当同一件在用。
+
+可量的是**后果链**，两族的程式都读了（都是装机 DXBC 的逐字转写）：
+
+| 族 | alpha 测试 | 输出 | 代入宣告的白（a=1）之后 |
+|---|---|---|---|
+| `toon_eyew_lod0` | `clip(_MainTex.a < 0.5)`（`ForgeEyeWhiteLodProgram.inl:11-13`） | `rgb = 1 × _Color`，`o0.w = _MainTex.a`（`:29/:31/:32`） | **画出不透明的一圈 `_Color`**（kage 的 `_Color` 是 `skinMainColor` ⇒ 暖） |
+| `KKUTS` | `min(_MainTex.a, Texture18…) − _Cutoff < 0 ⇒ clip`（`KKUTSProgram.inl:19-28`） | `rgb = _MainTex × ((_Color−1)+_ColorMask) × _BaseColor`（`:403-412`），**`o0.w = 1.0` 常数**（`:687`） | **会画**；`_ColorMask` 落空代黑 ⇒ `rgb ≈ skin−1` 截断 ⇒ **近黑**；遮罩若是白 ⇒ `rgb = skin`（暖） |
+
+（更正我自己同一轮内的误读：`:28` 不是「alpha ≠ 0 就丢」，而是 `min(_MainTex.a, 遮罩) < _Cutoff` 的
+正常 alpha 测试；`o0.w` 是常数 1，**不**取自 `_MainTex.a`。）
+
+⇒ **两族在「代入宣告的白」之下都画不出 B 线量到的东西**：
+淡紫三张（`toon_eyew_lod0`）会是暖环而量到的是脸贴图的化妆层；
+白三张（KKUTS）会是近黑或暖而量到的是纯白。
+⇒ **这个前提与原作自己的像素在两族上都矛盾** ⇒ 它很可能是假的（执行期代入的不是那张），
+或者**原作根本没把这两个部件送进画面**。
+⇒ 最便宜的下一刀在**原作那一侧**：那两个部件在原作的部件表里是不是 `active`／可见
+（B 线的 `parts.tsv` 已经有这一栏，`namida` 那一列就是这样查掉的）——**那是 B 线那一半，不是我的**。
+而我这一侧能确定的是：白三张的脸贴图**零个** B 最高像素（近白）、淡紫三张有那层化妆
+⇒ **「部件没画、露出脸贴图」一条就同时解释两组**，而它要的证据正是上面那一栏。
+
+## 2026-12-11（十一）同一把尺换颜色去扫：**那条规则只解释淡紫三张，白与黑都不在脸贴图里**
+
+把淡紫那次成功的那把尺（扫**我们自己合成的** `head.png`）换颜色，限定在淡紫那次量到的环位置
+bbox（x=332..692、y=6..178，1024²，每 2 px 取样 ⇒ n=15747），三轮各自带另两组当反面控制：
+
+| 卡 | 近白(≥250,250,250) | 近黑(≤12,12,12) | 近淡紫 | bbox 内中位 RGB | 原作环色 |
+|---|---:|---:|---:|---|---|
+| c01 | **0** | 0 | 0 | (158,101,99) | 纯白 |
+| c02 | **0** | 0 | 0 | (158,101,101) | 纯白 |
+| c10 | **0** | 0 | 0 | (191,157,152) | 纯白 |
+| c04 | 0 | 0 | **7375** | (173,159,191) | 淡紫 ✔ |
+| c05 | 0 | 0 | **7375** | (173,159,191) | 淡紫 ✔ |
+| c11 | 0 | 0 | **7375** | (173,159,191) | 淡紫 ✔ |
+| c07 | 0 | **0** | 0 | (158,101,101) | 纯黑 |
+| c09 | 0 | **0** | **7375** | (173,159,191) | 纯黑 |
+
+⇒ 三件：
+1. **近白在白那三张上是 0、近黑在黑那两张上也是 0**
+   ⇒「那块区域看到的全部来自脸贴图里烘好的层」**对白族与黑族不成立** ⇒ **不是一条规则解释八张**。
+2. 淡紫那一族复现（c04 c05 c11 的命中数与中位色**逐位相同** ⇒ 像是同一层共用的化妆贴图）。
+3. **c09 的脸贴图里也有那层淡紫，而原作在那里是纯黑**
+   ⇒ 连「脸贴图里有 ⇒ 画面上看得到」都不成立：c09 有东西盖在它上面，
+   而那正好是我们模型里会画、且写入路径已证的 **slot 0 笔画（`eyelineColor`=黑）**。
+
+⇒ 规则覆盖 **3/8**。白族与黑族的颜色既不在脸贴图里、也不是 kage 的 `_Color` 给得出的
+（那两族的 `_Color` 候选全是暖的，已量）。照「有一组对不上就照实报、别替它圆」：
+**不谈可见性那把刀，也不先量分母** —— 规则不成立时分母量的是错的东西。
+
+**一个正分要标出来**：c09 的脸贴图里也有那层淡紫，而原作在那里是**纯黑**
+⇒ 它被 **slot 0 的笔画（`eyelineColor`=黑）**盖住，而那一格是我们模型里**唯一被原作像素正面确认**的一格
+（prefab authored `_Color` 是白、观测是黑 ⇒ 黑只能来自游戏那一写）。
+
+## 2026-12-11（十二）四面规矩（先放在这个档，共用档干净再搬）
+
+`Docs/MEASUREMENT_RULES.md` 与 `Docs/ERROR_LOG.md` 现在都带着**别条线未提交**的改动，
+`git commit -o` 会把人家的一起提交 ⇒ 照 AGENTS.md「不乾淨就等他們提交、**或把那段話先寫在自己的文檔裡**」
+先写在这里。写两次比丢掉便宜。
+
+### 规矩一：仪器会漏进被量的东西里 —— 探针要有「加上去／撤掉」两跑一致
+
+- A 线 2026-12-11：为了回答「kage 材质是不是真在 index 1」，在开卡路径上列举
+  `renderer_material_slot(ids, 0..6)`。读数对（12 张全是两个槽），但整套测试从 1 支红变 **13 支**；
+  退回我自己那一个档就全绿、改回来又红 ⇒ **对不存在的槽做查询会扰动被比对的状态**。
+- B 线同日：变体用 CVar（`HideParts`）控制，而 CVar **活过了那一张卡** ⇒ 下一张的「普通」图已经是藏著的。
+⇒ **任何探针（新 log、新查询、新变体旗标）落地前跑两次：加上去一次、撤掉一次，两次的被量量必须一致。**
+
+### 规矩二：开卡路径上多问一个问题，不是「读而已」
+
+它改变了**卡的入场条件**：`okLt` 多一条没人答得出的问题 ⇒ 既有 OK 卡与工作卡开不了。
+同日那条从未提交的探针就是这样让另一条线的实机整趟开不了卡的。
+⇒ 推论：**共用工作树里未提交的改动不只污染测试读数，还污染别人正在跑的产品路径**；
+一支只在自己机器上的探针，在别人眼里就是产品的行为。
+⇒ 配套：**「不报错」有两种做法 —— 一种只放宽入场（`okstrict::optional`，转换照旧录答案），
+一种连记录都不做了（`okstrict::scanning`，转换时标成「树的、不进卡」⇒ 新卡也录不到）。
+症状一样，后果相反。**
+
+### 规矩三：两跑一致只有在「你改的东西真的在你跑的那个产物里」时才成立
+
+| 要量的东西 | 跑的是哪个产物 | 要先重建什么 |
+|---|---|---|
+| `cargo test --lib` | Rust lib | `cargo build --lib` 自带 |
+| `ok_cards.lua verify`／任何 CLI 读数 | **`ok-extract.exe`** | `cargo build --release --bin ok-extract`（`--lib` 与 `build-release.cmd` **都不建它**） |
+| 读卡器／Studio／实机 | UE 连结的静态 lib | `build-release.cmd` ＋ UE 两个目标 |
+
+⇒ **报任何 CLI 读数之前，先核那支 exe 的 mtime 比改动新。**
+同日的代价：撤了探针、跑了 lib 测试、建了 UE，却没重建 exe
+⇒「撤掉之后」那一跑量到的还是「加上去」的世界 ⇒ 由它推出的影响面、分类与三条路权衡全部作废。
+
+### 规矩四：前提量不到时，去量它的后果链
+
+把前提在**每一个**分支上的预测推出来，逐一对观测；**所有**分支都矛盾 ⇒ 前提死，而你一次都没碰它本身。
+同日的实例：「Unity 执行期代入宣告的那张白」在 `toon_eyew`（⇒ 暖环）与 KKUTS（⇒ 近黑或暖）
+两族的预测都与原作像素矛盾 ⇒ 前提死，而我从头到尾没有去量 Unity 的执行期。
+
+## 2026-12-11（十三）「写入没落上」这个理由被读数反对：ME 根本不写 `_Color`，而实例是同一批
+
+> **⚠「遮罩=1 且 `_Color`=1」这个逼死作废（见「二十三」）**：它的前提是遮罩落空代**白**，
+> 而遮罩宣告是**黑**，且公式是**以遮罩为权重的 lerp** ⇒ 遮罩=0 时结果**就是** 1（纯白），
+> 两项都不必为 1。下面保留原样只为留下记录。**控制那一句仍然成立**（三张肤色互异而输出逐位相同），
+> 而二十三节给了它机制：`_Color` 的权重是 0、根本不进输出。
+
+协调者的代数我同意：原作在 c01 c02 c10 是正好 `(255,255,255)` ⇒ `out=1`，
+而 `_MainTex`（代入宣告白）=1、`_BaseColor`（ME XML 预设）=1、颜色不可能 >1
+⇒ **遮罩=1 且 `_Color`=1**，两项同时被逼死。控制也成立：那三张的肤色**互异**而输出是**逐位相同**的纯白
+⇒ 环色与卡的肤色无关。
+
+但「为什么是 1」这一步，这一轮的读数**反对**「游戏那笔写入在 ME 换 shader 之后没落上」：
+
+| 环节 | 读数（KK 反编译，唯读） |
+|---|---|
+| ME 的属性命名 | **补 `_` 前缀**：`HasProperty("_" + propertyName)`、`SetColor("_" + propertyName, …)`（`MaterialAPI.cs:263-282`） |
+| KKUTS 的 XML | 118 个 `<Property>`、93 个带 `DefaultValue`，**没有 `Name="Color"`** ⇒ **ME 从不写 `_Color`**；`MainTex`／`ColorMask` 有宣告但**没有 DefaultValue** ⇒ `SetShader` 的贴图分支 `continue` 跳过 ⇒ `_ColorMask` 维持未设 |
+| `SetShader` | `val.shader = value.Shader`，作用在**既有材质**上（`:604` 起）；KKUTS 宣告 `_Color` ⇒ Unity 按名字**保留**它 |
+| 材质实例 | `GetMaterials` 回 **`renderer.materials`**（`:75-78`）⇒ 与 `ChaControl` 写入的是**同一批实例** |
+
+⇒ 每一个量到的环节都说 **`_Color` 留着 `skinMainColor`（暖）** ⇒ 与代数要的 `1` 硬碰
+⇒ **白族还不能算结案**，缺的是「为什么那个写入没有到达现在在画的那个材质」。
+能给出 `_Color=1` 的唯一已量候选仍是那个巧合：kage 的 **prefab authored `_Color` 恰好在
+c01 c02 c10 上是 `(1,1,1,1)`**（其余五张 `(0.941,0.855,0.830)` 暖）⇒ 3/3 对上白族。
+下一刀最便宜的是**把那个巧合的分母撑大**：在更多卡上量「kage 的 authored `_Color` 是白」与
+「kage 被 ME 切成 KKUTS」这两件的共现率；共现 ⇒ 机制在那条路上，不共现 ⇒ 巧合，另找。
+
+## 2026-12-11（十四）`fb4063ac9`（折叠改 first-wins）之后，**分族原样成立**
+
+痛点线把 `card.rs` 四个折叠点从 last-wins 改成 first-wins（原作读取端取第一列）。
+那一刀会动摇我这一格的**分族依据**（kage 的 shader 是 KKUTS 还是 `toon_eyew_lod0`），
+因为同身分重复正是「shader 名字取错」的形状（它的实例：C092 原作 `KKUTS`／我们 `main_opaque`）。
+⇒ 用含那一刀的 exe（05:50:51，规矩三的那条检查）**只重量这一件**，其余旧读数不重取：
+
+| 卡 | 眼线相关的 ME 切换 | kage 实际 shader |
+|---|---|---|
+| c01 c02 c10 | kage → **`KKUTS`**，`registered=true` | **KKUTS**（与修前相同） |
+| c04 | **没有**眼线 ME 切换 | prefab `toon_eyew_lod0` |
+| c05 c11 | 只有 slot 0 → `Az/StandardAlphaAlt`，**`registered=false`**（被拒） | kage 仍是 prefab |
+| c07 c09 | **没有**眼线 ME 切换 | prefab（黑族吃 slot 0 的 `eyelineColor`） |
+| 其他 | c03 slot0→`KKUSS`、c06 kage→`Shader Forge/main_alpha`、c08 两槽皆被拒、c12 两槽→`KKUTSeyew` | — |
+
+⇒ **白／淡紫／黑三族的分界不是 last-wins 取错的产物。**
+
+### 规矩五：从权威来源正确读出的推论，也还是推论
+
+`fb4063ac9` 是**从反编译逐字读出碰撞规则**、据以推论「同身分重复按构造不可能」，**然后被真卡推翻**
+（CrowdAPNG 71577 列里同身分重复 304、真冲突 38；本机原作卡 378／69）。
+⇒ 这是「我们自己文档里的否定都只是断言」那条的第四个实例，而且来源是反编译、不是我们的注解。
+我这一格压着的两个同类推论：**「ME 换 shader 会重建材质」已被读数否掉**
+（`GetMaterials` 回 `renderer.materials`，与 `ChaControl` 同一批实例）；
+**「执行期代入等于宣告」仍未量**，而上一节正是用「量它的后果链」绕过它。
+
+## 2026-12-11（十五）`cf_O_eyeline` 的 submesh 数：**1**，而那个「原作从不画 slot 1」的说法死在这里
+
+一次性的跑（只印**结构上已有**的数字、不新增任何查询 —— 这正是 12-11 那条探针与这次的区别；
+量完撤掉并重建，两跑一致：同一张卡的部件数 22 = 22）：
+
+```
+OKSUBMESH eyeline name=cf_O_eyeline submeshes=1 ranges=[(0, 1716, 0)] verts=364 indices=1716
+```
+
+c01 c04 c07 三张逐字相同（364 verts 与 B 线的读数对上），而材质槽是 **2**。
+⇒ 形状是「材质数 > submesh 数」，**而 Unity 对它的做法是把多出来的材质再画一次到最后一个 submesh 上**
+（原作双 pass 描边的惯用手法，也是我们自己两条注解写的：`head_body.rs:111`、`accessories.rs:1306-1308`）
+⇒ **slot 1 在原作是会画的，不是从来不画** ⇒ 「原作不画 kage ⇒ 化妆层透出来」这条**死**。
+（而它本来也过不了另一半：若 slot 1 从不画，白族的纯白只能来自 slot 0，而 slot 0 吃 `eyelineColor`=黑。）
+⇒ 注意这两条注解本身仍是**断言**（规矩五），只是这一次它与「白族的白」这个独立观测一致。
+
+## 2026-12-11（十六）那 11 笔被拒的 ME 切换：**6 笔是预期缺口、5 笔可疑**，而且自带控制
+
+49 笔切换 / 38 笔 `registered=true` ⇒ 11 笔被拒，理由全是 `tree-no-usable-registration`（10）
+＋ `tree-cached`（1，c08 对同一决定的快取命中）。按与 KKUSS 同一个方法查注册（扫全部 86 个 zipmod 的 manifest）：
+
+| 目标 shader | 被拒 | 注册它的 archive | 判定 |
+|---|---:|---|---|
+| `xukmi/HairPlusTess` | 4（c03×2、c09×2） | **0** | 预期缺口（mod 不在，原作也载不到） |
+| `Az/StandardAlphaAlt` | 2（c05、c11） | **0** | 预期缺口 |
+| `xukmi/SkinPlus` | 1（c08） | **1** `[xukmi][KK] Vanilla Plus v1.3.1.zipmod` | **可疑** |
+| `xukmi/EyeWPlus` | 4（c08，含 1 笔快取） | **1** 同一个 zipmod | **可疑** |
+| 控制：`xukmi/MainAlphaPlus` | 0（**接受** 4 笔） | **1** 同一个 zipmod | 证明那包读得到、注册可用 |
+
+⇒ 差别是**逐 shader 名**的，不是「那一包读不到」⇒ 那 5 笔要查（而 R14 (3) 的前例正是
+**我们自己手写的拼法让 KK 树上一笔都不跳过**，也就是拒绝谓词曾经是错的）。
+**先报分母与理由，没有动谓词。**
+
+## 2026-12-11（十七）cull 那条假设死了；而那 11 笔 = 6 预期 ＋ 1 一致 ＋ **4 笔过时的拒绝**
+
+### 一、kage 不是 front-cull 的描边第二 pass
+
+读库里**已经存在**的 `shader_states.json`（679 个 shader，mtime 11-03，**没有写库**）：
+
+| shader | cull | outline pass | zwrite | queue |
+|---|---|---|---|---|
+| `Shader Forge/toon_eyew_lod0`（kage 的 prefab shader） | **2＝Back** | **false** | **0** | **3000** |
+| `KKUTS` | **2＝Back** | true | 1 | 2450 |
+| 对照 `Shader Forge/main_alpha` | 0＝Off | true | 1 | 3040 |
+| 对照 `Shader Forge/toon_nose_lod0` | 2 | false | 0 | 3000 |
+
+⇒ **两族 cull 相同（都是 Back）**，而且有 outline pass 的是 **KKUTS、不是 kage 那一族**
+⇒ 「slot 1 是 front-cull 的描边第二 pass、被正面几何遮住」**不成立**。
+⇒ 这组读数掉出的两个**真实**差异是 **queue 与 zwrite**：
+kage 那族在 **3000（透明队列）且 `zwrite=0`**，KKUTS 在 **2450、`zwrite=1`** —— 下一个候选在这里。
+
+### 二、那 11 笔：两条路，而其中 4 笔的拒绝已经过时
+
+| 名字 | 笔数 | Rust 侧理由 | UE 那张表 | 判定 |
+|---|---:|---|---|---|
+| `xukmi/HairPlusTess` | 4（c03、c09） | `tree-no-usable-registration` | 无 | **预期**（0 个 archive 注册） |
+| `Az/StandardAlphaAlt` | 2（c05、c11） | 同上 | 无 | **预期**（0 个 archive） |
+| `xukmi/SkinPlus` | 1（c08） | **手写族规则**：`xukmi/*` 除 `MainItemPlus` 一律 `usable=false`（`accessories.rs:663`） | **无**配方 | 与它自己写的前提一致（「要先有 UE 程式」） |
+| **`xukmi/EyeWPlus`** | **4**（c08，含 1 笔 `tree-cached`） | 同一条族规则 | **有**：`KKRuntimeSharedMaterial.cpp:271` → `XukmiEyeWhite`（`:724` 另有它的 vertex program） | **过时的拒绝**：那条族规则的前提已经满足 |
+
+而 `MainAlphaPlus` 为何过得去也量到了：它走另一条具名路 **`why=xukmi-standin`**（3 笔 standin ＋ 1 笔 `memo-hit`）
+⇒ **不是同一个谓词自相矛盾，是两条路**；两张表的不同步方向与预期相反
+（**UE 有而 Rust 拒**，不是 Rust 有而 UE 漏）。
+⇒ 11 笔 = **6 预期 ＋ 1 与前提一致 ＋ 4 过时**。**没有动谓词。**
+
+## 2026-12-11（十八）queue／zwrite 那条后果链：**第一半死（结构＋几何都死），第二半站得住**
+
+### 一、第一半（淡紫三张被深度拒掉）：结构上先死
+
+在淡紫那三张上，`cf_O_eyeline` 的两个材质槽**用同一个 shader**（`toon_eyew_lod0`；c04 根本没有眼线 ME 切换，
+c05 c11 的切换只落在 slot 0 而且被拒）⇒ 两槽的 **queue（3000）、`zwrite`（0）、`ZTest`** 完全相同，
+而且画的是**同一批三角形**（`submesh=1`、1716 indices，kage 是 stroke 的复制）
+⇒ **深度／队列不可能把 slot 1 藏起来而让 slot 0 画出来**：要么两个都过，要么两个都被拒。
+
+### 二、而几何量出来它根本没被拒
+
+从 `--posed-objs` 的 OBJ 量（c04）：`cf_O_eyeline` 364 verts、`cf_O_face` 2695 verts；
+眼线 bbox `x −0.0630..0.0630  y 1.4718..1.5113  z 0.0291..0.0658`；
+取样 46 个眼线顶点、各找最近的脸顶点比前后：**46/46 眼线更靠前**，平均 z 差 **+0.00015**
+⇒ 那片几何**在脸前面**，`ZTest LEqual` 会过 ⇒ **不是被脸的深度拒掉**。
+⇒ 第一半**死**（结构与几何两条都死），而且这组数字也把「共面／略在其后」那个前提量掉了。
+
+### 三、第二半（白族）与读数相容，但它只是半条
+
+白族正好满足「两槽状态不同」：slot 1 被 ME 换成 **KKUTS（queue 2450、`zwrite=1`）**、slot 0 仍是
+`toon_eyew_lod0`（3000、0）⇒ slot 1 在更早的队列画并写深度 ⇒ 盖在 slot 0 的黑笔画之上
+⇒ 与 B 线量到的**纯白**一致（而它的输入全在预设：遮罩=1、`_Color`=1）。
+⇒ **这条机制解释白族、不解释淡紫**，与前几轮一样是半条。
+
+### 四、淡紫那三张还缺的那一个读数（B 线手上就有）
+
+> **原作在 c04 c05 c11 的眼线位置，到底有没有那道黑色笔画（slot 0）？**
+
+- **有** ⇒ 几何过了深度、slot 0 画得出来 ⇒ slot 1 没有理由被藏 ⇒ 这一族的成因不在渲染状态；
+- **没有** ⇒ 整片 `cf_O_eyeline` 在原作都没画出来，问题换成「为什么整片不画」（而那与我们**画了**它矛盾）。
+
+### 五、这一类论证自己成一类：**结构性的杀法**
+
+第一半是**从结构**（同 shader ⇒ 同 queue／zwrite／ZTest；`submesh=1` ⇒ 同一批三角形）杀掉的，
+**不需要任何新读数**就削掉一整族「渲染状态」机制 —— 比再跑一轮量测便宜得多。
+与「量后果链」（规矩四）并列：后果链要跑读数，结构性杀法只要两个已知事实互相矛盾。
+
+## 2026-12-11（十九）那个前提的形状：现在是这一格唯一还站着的候选
+
+我们一路把两件事当成同一件在用：
+
+> **A：bundle 里宣告的 `deftex`**（`shader-prop` 读到的那一栏，例如 `toon_eyew_lod0` 的 `_MainTex deftex=white`）
+> **B：Unity 在执行期拿给一个 `SetTexture(prop, null)` 之后的属性的那张贴图**
+
+而「两族都用 A 的白」已经被后果链证明与原作像素矛盾（淡紫三张会是暖环、白三张会是近黑或暖）
+⇒ **A = B 这个等号是错的**。B 线那一答（原作那三张看不看得到 slot 0 的黑笔画）会决定它错成什么样：
+
+| 若执行期代入的是 | `toon_eyew` 的后果 | 对得上吗 | **附带的矛盾（不要跳过）** |
+|---|---|---|---|
+| **透明（a=0）** | `_MainTex.a < 0.5` ⇒ 整片被裁 ⇒ slot 1 不画 ⇒ 淡紫露出 | 淡紫 ✔ | **c07 c09 的 slot 0 也落空、也该被裁，而它们的黑环看得到** ⇒ 这一支还欠一个解释 |
+| 黑（a=1） | 不被裁、`rgb = 0 × _Color` ⇒ 画出**黑**环 | 淡紫 ✘ | — |
+| 灰／其他 | `rgb = 灰 × _Color` ⇒ 暖灰环 | 淡紫 ✘ | — |
+| 属性没绑、采样成 0 | 同「透明」 | 淡紫 ✔ | 同上那个矛盾 |
+
+⇒ 目前唯一能解释淡紫的那一支，**同时与黑族的观测矛盾**；两半都要成立才算机制。
+
+## 2026-12-11（二十）`EyeWPlus` 那 4 笔：影响面与「去掉重复」的修法提案
+
+### 一、两张按名字走的表，漂移是**双向**的
+
+| | UE 那张配方表（`KKRuntimeSharedMaterial.cpp`，**11 个名字**） | Rust 那侧（`accessories.rs:649-665`） |
+|---|---|---|
+| 形状 | 逐名字的字串比对：`KKUSS`／`KKUSSalpha`／`KKUSShair`／`KKUSSitem`／`KKUTS`／`KKUTSalpha`／`KKUTSeye`／`KKUTSeyew`／`KKUTShair`／`KKUTSitem`、**`xukmi/EyeWPlus`** | **族规则**：`xukmi/MainItemPlus` 查 DXBC、其余 `xukmi/*` 一律 `false`、其他查 legacy DXBC；另有一条具名路 `xukmi-standin` |
+| `xukmi/EyeWPlus` | **有**配方（`:271` → `XukmiEyeWhite`，`:724` 有 vertex program） | **拒**（族规则）⇒ **过时** |
+| `xukmi/MainAlphaPlus` | **没有**配方 | **接受** 4 笔（`why=xukmi-standin`）⇒ 另一个方向的漂移 |
+
+### 二、影响面（结构那一半；不动程式，从既有日志读）
+
+那 4 笔若被接受，c08 上改变的是 **3 个材质 4 笔**：`cf_m_sirome_00`×2、`cf_m_mayuge_00`、`cf_m_eyeline_kage`
+⇒ 走 UE 的 `XukmiEyeWhite` 配方，而不是维持 prefab shader。
+（`cf_m_eyeline_00_up` 的 `xukmi/SkinPlus` **不在这一刀内**：UE 无配方 ⇒ 与族规则自己的前提一致。）
+12 张代表卡里**只有 c08** 命中；更大的分母（101 张 CrowdAPNG 里有多少张 ME 要 `EyeWPlus`）还没量。
+
+### 三、修法提案（**不落**，等协调者裁）
+
+照「一个拼法、没有第六个清单」：
+1. **首选 —— 从 UE 那份名单导出**：Rust 侧的 `usable` 对 `xukmi/*` 改成「**出现在 UE 配方名单里**就按 DXBC 判，否则 false」，
+   名单放**一个共同来源**（一份双方都读的资料档），而不是在 Rust 里再手写一次。
+2. **退一步 —— 一道钉住两份一致的门**：Rust 测试解析 `KKRuntimeSharedMaterial.cpp` 的
+   `AdditionalShader.Equals(TEXT("…"))`（11 个名字），与 Rust 侧的接受集合比对，不一致就红；
+   **反面臂**：从任一侧拿掉一个名字 ⇒ 门要红。成本低、无执行期代价，而且把**无声漂移**变成红灯。
+3. 两者都要带 `cargo check`（两种 feature）＋ UE 两个目标 ＋ debug 跑一次（动到共用码）。
+
+## 2026-12-11（二十一）`_Cutoff` 那条死（预测 B）；而**绘制顺序**与**贴图绑定**是新的已量事实
+
+**预测写在量之前**（规矩四，互斥两支）：A＝kage 的 `_Cutoff` > 1 或其 alpha 输入恒被裁 ⇒ 一个数字解释八张；
+B＝kage 的 `_Cutoff` 与 stroke 相同 ⇒ 这条死。**结果是 B。**
+
+一次性的跑（只印 `MeshMaterial` 上已有的 `floats`／`tex_slots`／`keywords`／`render_queue`，不新增查询；
+量完撤掉重建，两跑一致：c01 的部件数 22 = 22；exe 06:16:48）。八张卡（白 c01 c02 c10／淡紫 c04 c05 c11／黑 c07 c09）：
+
+| 读数 | slot 0 `cf_m_eyeline_00_up` | slot 1 `cf_m_eyeline_kage` |
+|---|---|---|
+| `_Cutoff` | **0.5** | **0.5**（八张逐字相同）⇒ **预测 B** |
+| `_alphaTest` | 0.5（**c07 例外：0**） | 0.5（八张全同） |
+| **材质自己的 `render_queue`** | **2903** | **2902** ⇒ **kage 先画、stroke 画在它上面** |
+| prefab 贴图槽 | **`tex=[]`** | **`tex=[]`** ⇒ prefab 里两个都**没有贴图** |
+| 混合状态 | `_SrcBlend=1`(One)、`_DstBlend=10`(OneMinusSrcAlpha)、`_Mode=3`、`_ALPHAPREMULTIPLY_ON`、`_ZWrite=0` | 同上 |
+| shader | `Shader Forge/toon_eyew_lod0` | 同上（白族被 ME 换成 KKUTS） |
+
+### 这组读数改掉了什么
+
+1. **`_Cutoff` 不是差别**：两个材质、八张卡，同一个 0.5 ⇒ 「kage 被自己的 `_Cutoff` 裁掉」**死**。
+   （而旧那条「`_Cutoff 0.5`」没写明材质 ⇒ 本来就不能当 kage 的值用：**一个属性值是你量的那个材质上的值**。）
+2. **绘制顺序是新的**：kage **2902**、stroke **2903** ⇒ 原作里 **kage 先、stroke 后**，
+   与 B 线量到的「深色细带**压在**淡紫上」一致 ⇒ 淡紫要露出来，只需要 **kage 在那片区域贡献为零**。
+3. **两个材质在 prefab 里都没有贴图**（`tex=[]`）⇒ 执行期只有 **slot 0 被游戏写进一张**
+   （`ChangeSettingEyelineUp` 的眼线 RT），**slot 1 从头到尾没有人给它贴图**
+   （`UpdateEyelineShadowColor` 只写 `_Color`）⇒ **在前提 3（同 shader／同状态／同几何）之下仍然存在的唯一不对称，是贴图绑定。**
+4. 混合是 **premultiplied One／OneMinusSrcAlpha、不写深度**：一张 `a=0, rgb=0` 的代入会让该片**完全不改变背景**
+   —— 不需要 clip 就看不见。这与「落空代入并不阻止绘制」（前提 2）不冲突，因为**那两个「落空」不是同一件**：
+   c07 c09 落空的是**我们**对 ME 指定贴图的解析，而游戏那侧 slot 0 仍有它自己的 RT。
+5. **而淡紫仍未解释完**：`toon_eyew_lod0` 宣告的是 `_MainTex deftex=white`（已量）⇒ 代入白 ⇒ `a=1` ⇒ 画得出来 ⇒ 暖环，与淡紫矛盾。
+   （**原本这一行还写著「白族要 `_MainTex=1 且遮罩=1` ⇒ 两族要求的代入互相反向」—— 那一半作废**，
+   见「二十三」：KKUTS 的公式是**以遮罩为权重的 lerp**，遮罩宣告黑 ⇒ 白族用**同样的宣告白**就给出纯白
+   ⇒ **两族要求的代入其实一致**，只是 `toon_eyew` 那侧用它会画出暖环，所以仍与淡紫矛盾。）
+6. 一个单卡离群值记下来：**c07 的 slot 0 `_alphaTest=0`**（其余七张 0.5），而 c07 正是黑族。
+
+### 规矩七：**「我们没解析到那张贴图」≠「那个属性上没有绑贴图」**
+
+前者是我们这侧的结果，后者是游戏那侧的状态。把两者当同一件，推导会**凭空多出一个反例**
+（12-11：c07 c09 的 slot 0 在我们这侧落空，被当成「游戏那侧也是 null 却画得出来」，
+于是得出「落空代入不阻止绘制」—— 而游戏那侧 slot 0 始终有它自己的眼线 RT）。
+这与规矩「宣告 ≠ 执行期代入」是同一个混淆的另一面。
+
+## 2026-12-11（二十二）那句「空槽采样为 0／新材质吃新预设」的两半，**各自死在一个读数上**
+
+| 半 | 读数 | 结果 |
+|---|---|---|
+| 「ME 新造的材质吃 KKUTS 宣告的预设」⇒ 纯白 | KKUTS 宣告：`_MainTex deftex=white`、**`_ColorMask deftex=black`**、`_Color def=1,1,1,1`、`_BaseColor def=1,1,1,1`（`--oklib shader-prop … KKUTS`，覆盖率 `bundles=1`，就是那个 KKUTS zipmod）⇒ 代进 `KKUTSProgram.inl:403-412`：`rgb = 1 × ((1−1) + 0) × 1 = 0`，而 `o0.w = 1.0` 是常数（`:687`）⇒ **不透明的黑** | **死**（与量到的纯白矛盾） |
+| 「ME 换 shader 是从新 shader 造一个新材质」 | `MaterialAPI.cs:626`：`Material val = objectMaterials[i]; int renderQueue = val.renderQueue; val.shader = value.Shader;` —— 作用在**既有**材质上；该档里的 `new Material(` 只有 `:68`（**Projector** 专用）与 `Export.cs:149`（导出） | **死**（没有新材质） |
+
+⇒ 两半都不成立 ⇒ 「序列化材质的空贴图槽采样为 0、而新材质吃新预设」这句话**不能解释白族**。
+（它的淡紫那一半仍然只需要「空槽贡献为零」，但那是前提 A≠B 的一个未量取值，不是已量事实。）
+
+### 顺带：ME 的切换会**保留 render queue**
+
+`:628-633`：`value.RenderQueue` 没给而 `preserveRenderQueue` 成立时 `val.renderQueue = renderQueue`
+⇒ 被换成 KKUTS 的 kage **很可能仍是 2902** ⇒ 仍先画、stroke（2903）后画
+⇒ 与 B 线看到的「白环 ＋ 压在上面的深色细带」一致。
+
+### 规矩八：**一个名字是你用的那张索引表给的名字**
+
+（别条线 2026-12-11 的实例：一律用 `bind_body` 当骨名表，而 `part.bone_idx` 的索引空间跟著
+`part.skel_kind` 走 ⇒ 印出「舌头挂在左前臂」。**数字全对，错的只有名字**，而
+**一张错的索引表不会报错，它会给你一份格式完全正确的答案**。）
+⇒ 配套：**凡按索引取名字／取属性的读数，要同时印出「用的是哪张表」**。
+与规矩「一个属性值是你量的那个材质上的值」同族。
+
+#### 自证：槽号那三张表，没有错位（靠名字对上的）
+
+| 表 | 它是什么 | 我哪个数字来自它 |
+|---|---|---|
+| 一 | `renderer_material_names_unity()` 的 per-renderer **有序材质名单**（该 renderer 的 `m_Materials` 顺序；memo 名 `renderer_materials`） | **两个都来自它**：slot0 = `mats.first()`（`unity.rs:5657`）、slot1 = `slots.get(1)`（`unity.rs:3938`）⇒ 同一张表、同一个索引空间 |
+| 二 | B 线从 prefab 枚举的 `index0`／`index1` | 名字与表一**逐字一致**（`cf_m_eyeline_00_up`／`cf_m_eyeline_kage`，12/12 卡） |
+| 三 | 原作 `materials[0]`／`materials[1]`（KK `ChaControl.cs:4122/4123`）；Unity 的 `Renderer.materials` 是同一个 `m_Materials` 顺序的执行期实例阵列 | 名字也对上：slot0 被 `ChangeSettingEyelineColor` 写＝`cf_m_eyeline_00_up`；kage 由「长度 ≥ 2」那道闸门守着 |
+
+`parts.tsv` 的 1-based 是**显示偏移**，不是另一个索引空间；`cat 420`／`id 7426` 是 `get(cat,id)` 的**键**、不是位置索引；
+`render_queue=2902/2903` 的那条读数本来就把 queue 印在**材质名旁边**。
+**没有另加枚举探针**：枚举缺席槽会问出新查询，而那正是 12-11 那 13 个测试红的来源
+⇒ 这一类自证改用「印出每个数字的来源路径」。
+
+## 2026-12-11（二十三）**白族结案**：公式是以遮罩为权重的 lerp，而遮罩宣告是黑 ⇒ 纯白
+
+### 先更正我自己的读数（它改变结论）
+
+我先前把 KKUTS 的颜色链写成 `rgb = _MainTex × ((_Color−1) + _ColorMask) × _BaseColor` —— **读错了**。
+原文（`KKUTSProgram.inl:403-411`，绑定由 `KKUTSBindings.inl:5/6/107/108/168` 核对）：
+
+```
+r10 = cb0[5] − 1                 // _Color − 1          (offset 80 = cb0[5])
+r11 = Texture21.Sample(...)      // #21 = _ColorMask    (宣告 black)
+r10 = mad(r11.xxx, r10, 1)       // ← 1 + mask.r × (_Color − 1)
+… mask.y / mask.z 再往 cb0[71]=_Color2 / cb0[72]=_Color3 做两次同形 lerp …
+r10 = r10 × cb0[4]               // × _BaseColor        (offset 64 = cb0[4])
+r10 = r0  × r10                  // × _MainTex
+o0.w = 1.0                       // 常数（:687）
+```
+
+⇒ 它是**以遮罩为权重、从 1 往 `_Color` 做 lerp**，不是把遮罩加进去。
+
+### 于是白族关掉了，而且它解释了那个控制组
+
+ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 宣告 **white** = 1；
+`_ColorMask` 未绑（XML 无 `DefaultValue`，已量）⇒ 宣告 **black** = 0
+⇒ **三个颜色项的权重全是 0** ⇒ `r10 = 1` ⇒ ×`_BaseColor`（XML `1,1,1,1`）⇒ ×`_MainTex`(1)
+⇒ **rgb = 1**，而 `o0.w = 1.0` ⇒ **不透明纯白** ✔
+⇒ 并且 **`_Color`（＝游戏写的 `skinMainColor`，暖）的权重是 0、根本不进输出**
+⇒ 这正是「三张肤色互异的卡给出**逐位相同**的纯白」那个控制组读数的机制。
+
+### 作废的两节（不要再被引用）
+
+- 「`out = 1` ⇒ **遮罩 = 1 且 `_Color` = 1**」那个代数**作废**：它的前提是遮罩预设为白，而遮罩宣告是**黑**。
+- 「KKUTS 在全部预设之下给出**不透明的黑**」（本档二十二节第一列）**作废**：那是同一个读错的公式算出来的。
+  二十二节第二列（**没有新材质**）不受影响，仍然成立。
+
+## 2026-12-11（二十四）原作的 ME 换 shader **会套用 XML 的 `DefaultValue`**，而这把 R14 (4) 推回去重看
+
+`MaterialAPI.cs:634-650`：换 shader 之后
+`foreach (ShaderPropertyData …) { if (DefaultValue.IsNullOrEmpty()) continue; SetFloat / SetColor / SetTexture }`
+⇒ **原作对每个带 `DefaultValue` 的属性都会套**；KKUTS 是 **118 个属性里 93 个带值**，
+颜色链上带值的有 `BaseColor=1,1,1,1`、`Addcolor=1,1,1,1`、`HighColor=1,1,1,1`、
+`1st_ShadeColor=0.85`、`2nd_ShadeColor=0.75`、`Is_LightColor_Base=1` 等；
+而 **`MainTex`／`ColorMask` 没有 `DefaultValue`、`Color` 整个不在 XML 里** ⇒ 这三个维持原状
+（正是上一节用到的那三个）。
+
+⇒ **与 R14 (4) 的关系**：那一刀（`OK_ME_SWITCH_XML_DEFAULTS=1`）量的是
+「**我们**套用 XML 预设之后画面 9/9 更远」⇒ 裁定不落。
+现在这条读数说**原作是会套的** ⇒ 两者不矛盾，但 R14 (4) 的裁定要重看：
+**更可能是我们套的方式不对（套了哪些、顺序、是否连未带值的也动），而不是不该套。**
+这两件是同一批资料的两问，在帳本里要连着看。
+
+### 规矩九：在我们这侧量到「有」是证据，量到「没有」只说明我们没有
+
+淡紫那次能用「我们合成的 `head.png` 里有那层淡紫」当证据（逐卡复现）；
+但「近白在白那三张上是 0」（`367ddfff2`）量的是**我们自己合成的**脸贴图
+⇒ 它只说「**我们的**脸贴图那里没有近白」，**不能**排除原作那侧有
+⇒ **白族「来自脸贴图」那个候选从来没有被真正排除过**（虽然二十三节已经用另一条路关掉了白族）。
+与「一个 0 是你量的那个样本上的 0」同族，这次换池子换的是**哪一侧**。
+
+## 2026-12-11（二十九）R14 (1)：`lookup_entry` 五个出口各自的读数（47 张开成功的 KK 卡）
+
+### 那条分支的五个出口（`push.rs:822-879`，唯读）
+
+| 出口 | 条件 | 结果 |
+|---|---|---|
+| ① | 卡点名的 zipmod**在**、而且有那一列 | 用 mod 的那列（正常） |
+| ② | zipmod 在、**但没有那一列** | `ERROR KKEx entry missing` ＋ **跳过**（**不**退回原版目录：那会拿同号的原版网格冒充并盖掉错误） |
+| ③ | 没有 zipmod，而命中的是**别的分类** | `other category` ＋ 跳过（号码碰撞，不是那件东西） |
+| ④ | 没有 zipmod、同分类，而那列是**纯原版 bundle** | `missing mod part` ＋ 跳过（**原作也是把那件脱掉**：99999999 ⇒ 回预设） |
+| ⑤ | 没有 zipmod、同分类，而那列**不是**纯原版 bundle | `vanilla stand-in` ＋ **真的穿上**（而且说出来，不静默） |
+
+### 分母（291 张卡池里开成功的 **47** 张 KK 人物卡，逐张开、逐类数）
+
+| 类别 | 笔数 | 命中卡数 |
+|---|---:|---:|
+| `outfit N item missing`（槽级报告） | **653** | **47／47（每一张都有）** |
+| `missing mod texture` | 66 | 33 |
+| **`other category`（③ 号码碰撞）** | **46** | **37** |
+| `missing mod part`（④ 原作脱掉） | 38 | 13 |
+| `vanilla stand-in`（⑤ 真的穿上） | **1** | 1 |
+| `ERROR KKEx entry missing`（②） | 0 | 0 |
+| `me shader list unavailable` | 0 | 0 |
+
+**读数的限界**：653 笔里只有 **216 笔**被我的 `why=` 取到（全是
+`no archive here declares its GUID`），其余 437 笔的尾巴没被这个正则吃到
+⇒ **「why 分布」只覆盖 216/653**，不要当成全貌。
+
+### 而这一轮我自己又造了一个假 0，当场抓到
+
+第一遍我用 `cross` 当匹配词数「号码碰撞」那一类 ⇒ 得到 **0**。
+而那条报告印的是 **`other category`**（`outfit_gaps.rs:268`）⇒ 正确数字是 **46 笔／37 张**。
+同一遍还漏掉 `missing mod texture`（66／33）。
+⇒ 与「101 张那个 0」同族，但错在**更前面一步**：不是分母里混进没量到的东西，
+而是**仪器根本没对准那一类**。
+⇒ **规矩**：数「某一类报告有几笔」之前，先从**印它的那一行程式**抄下行首字串，不要凭记忆写匹配词。
+
+## 2026-12-11（三十六）主线收口条件的盘点（写完就停，不据它自己开新工作）
+
+> ### 一句话结论（2026-12-11 修正，原来那句**低估**了缺口）
+> **唯一还没对上的画面差异是「眼线环」，涉及八张卡（c01 c02 c04 c05 c07 c09 c10 c11）；
+> 其中六张的机制已经量清，另三张（淡紫 c04 c05 c11）还缺一个读数。**
+> （c04 c05 c11 两边都算，所以是八张里的三张。）
+> 其余全部落在「**已对齐**」或「**已声明的排除**」，而每一条都带它的 commit。
+>
+> **原来写的「只剩淡紫三张」是错的**：B 线的 12 张全量对照第一批回来，**c01 c02 在 HEAD 预设下也没有白环**
+> （参考有）—— 即 264-151 的「arm off ⇒ 0/7 ring」⇒ **我们这侧现在根本不画那个眼线环**。
+>
+> ### 而这是一条方法：**一个「机制已量清」的格子放进「已对齐」之前，要先问「那画面现在对上了吗」**
+>
+> 这两个问题在读数里长得**很像**，而它们可以**一个绿、一个红**：
+> 白族（KKUTS ⇒ 纯白）与黑族（slot 0 后画、吃 `eyelineColor`）的**机制**量清楚了、关掉了，
+> 而**像素没有对上**，因为画它的那支臂（`OK_HEAD_DETAIL_TAKEN_OFF`）**预设关着**。
+> ⇒ 我把「机制已量清」写进了「已对齐」那一栏，混了两件事（签核的是协调者，写的是我）。
+
+使用者定的收口条件：**12 张参考卡在读卡器 vs KK 原作，同一正交相机、同一场景语意，
+差异只来自使用者没装的 mod；缺口在同样缺的时候与原作一致；读卡器列出缺的 GUID；加上写明的排除。**
+
+### 已满足／已对齐（各带来源）
+
+| 条目 | 读数 | 来源 |
+|---|---|---|
+| 出口 ③ 跨分类命中 | 原作 `GetListInfo` 按 `(分类, id)` 查、任一层失败回 null，`ChaControl.cs` **13/13** 处呼叫都检查 null ⇒ 原作也跳过 ⇒ **对齐**；那 46 笔（37／47 张）是预期缺口 | `b476b3873` |
+| 出口 ④ mod 不在而 id 是纯原版 | 原作把那件**脱掉**（99999999 ⇒ 回预设）⇒ 对齐；38 笔／13 张 | `717b18be1` |
+| `other category` 那一行的语意 | 它是**我们那张平表**的性质（原作连这个概念都没有），而那一行现在**自己讲出来**，并保留 `part=` 标签供卡面向清单降级 | `8265d4892` |
+| c08 的徽章 | 四件服装**全部 `emblem:[false,false]`** ⇒ 没有徽章槽 ⇒ 不会画 ⇒ **没有第二个缺口** | `af5634d96` |
+| `653 笔 item missing`（47／47 张） | 收口成**一个预期原因＝使用者没装那些 mod**（两个发射点共用去重键 ⇒ 216／437 不是两种原因；`why` 只有一种值）⇒ **正是那条写明的排除** | `916cbfae3`／`b0cc1ae1e` |
+| 缺 GUID 的清单本身 | 带原因的行 **216 → 451／653（69%）**（去重优先留带原因的那一笔），一行一槽、正反两向有测试 | `916cbfae3` |
+| `EyeWPlus` 那 4 笔 | 两份手写清单的漂移修掉＋一致门（活性证明＋双向＋反面臂）；影响面 1／47 | `b7fcf5993`／`9130d08e9` |
+（**眼线那两列已于 2026-12-11 移到下面「还开着」**：机制已量清 ≠ 画面对上了。）
+
+### 已声明的排除
+
+- **c03 的眼线与 c12 的鞋**：`KKUSS` 不在本机（86 个 zipmod 里 0 个注册），而我们自己的程式画得出来
+  ⇒ **我们比参考更完整**，不是缺陷（`accessories.rs:534` 的注解原文）—— `ea8b276e7`；
+- `EnableShadows=False` 的无阴影美术方向、贴地、污损不复制（既有排除，非本轮读数）。
+
+### 还开着的，各带条件
+
+| 条目 | 状态与条件 | 来源 |
+|---|---|---|
+| **眼线环：八张卡（c01 c02 c04 c05 c07 c09 c10 c11）我们这侧不画** | **唯一还没对上的画面差异**。机制已量清（白族 KKUTS ⇒ 纯白、黑族 slot 0 吃 `eyelineColor`），**而缺的是「让它画出来」那一步** —— 画它的那支臂（`OK_HEAD_DETAIL_TAKEN_OFF`）**预设关着**（B 线 12 张对照第一批：c01 c02 在 HEAD 预设下也没有白环，即 264-151 的 arm off ⇒ 0/7 ring） | `e7f049705`／`87168d53d` |
+| 其中**淡紫三张（c04 c05 c11）**另缺一个读数 | kage 那个空 `_MainTex` 槽**在原作执行期**的取值；**不加探针、不动程式量不到** ⇒ 停住（这三张在八张之内） | `87168d53d` |
+| **「让它画出来」是另一个决定，不在这一节的范围** | 那支臂预设关着有历史（它曾经发出错的颜色，`d085850d7` 才修好 rgb＝tint 那一半）。要不要翻成预设开取决于两件：①淡紫三张在臂开着时会不会画错（**现在会** —— 还缺那个读数）；②白族黑族那六张在臂开着时对不对。**②可以在不动产品的前提下量**（环境变数开臂、拍那六张、与参考比），**①不行** ⇒ 等 12 张拍完、(丙) 清单齐了再排优先级 | `d085850d7` |
+| 第 4 步的 202 笔归因 | **不做**；**唤醒条件＝`why` 出现第二种值** | `916cbfae3` |
+| 案一（名单只存一份资料档、C++ switch 由它生成） | **不排程**（门已收掉无声漂移那一半） | `9130d08e9` |
+| **R14 (5)** | 贴图那一半**已修**；而 `_NormalDetail_ST` 与 `_NormalDetailScale` 两个写入仍落在**没人宣告**的名字上（见三十五）⇒ 两行改名级别，但「那个 ST 实际上有没有非预设值」**我没量** ⇒ 交协调者排 | 三十五 |
+| `Forge/main_alpha` 那一笔（c06） | 有表可查、**单一个案**（表里没有 `_Color`）⇒ 不是一族 | `717b18be1` |
+
+**这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
+
+## 2026-12-11（四十一）`cat 420` 那个假设：**鼻梁暗带与它无关**（c06 根本没有那一行），而那两张图都不在死名字上
+
+### 第一步：12 张的 `body_detail_id`（既有的 `body normal detail stage=card_value` 行）
+
+| 卡 | 那一行 | 暗带？ |
+|---|---|---|
+| c02 | `id=2 scale=1.498 bytes=463952` | |
+| c04 | `id=2 scale=1.498 bytes=463952` | |
+| c09 | `id=3 scale=0.796 bytes=484402` | |
+| **c12** | **`id=3 scale=2.000 bytes=484402`** | **← 暗带** |
+| **c06** | **（没有这一行 ⇒ `cat 420` 的 `NormallMapDetail` 没载进来）** | **← 暗带** |
+| c01 c03 c05 c07 c08 c10 c11 | （没有这一行） | |
+
+⇒ **两张暗带卡在这条轴上不同类**：c06 **没有**那张图，而**和 c12 同 `id=3` 的 c09 没有暗带**
+⇒ **这个假设被削弱，鼻梁暗带与 `cat 420` 无关。**
+而（三十八）／（四十）已经把它钉在另一处，且解释力更强：**`extract.rs:1740` 的 `noseline` 那一支
+代入 `solid_png([0.04,0.03,0.04,0.35], 32, 32)`** —— 一块 **32×32 的实色暗半透明**，
+铺在鼻线 mesh 的 UV 岛上 ⇒ **「矩形」这个形状正是它**，而且 c06 c12 **2／2** 都解释得到。
+
+### 第二步：那两张图绑到哪个名字 —— **都不在死名字上**
+
+| 名字 | 我们的宣告表 | 原作／mod 侧 | 身体部件实际 bytes |
+|---|---:|---:|---|
+| `_LineMask` | **57 处** | **274 处** | c01 c06 31985、c02 c04 129145、c09 304191、c12 429754（**都有**） |
+| `_NormalMapDetail` | **26 处** | 5 处 | c02 c04 534650、c09 419838、c12 584845、c06 **53561917** |
+| `_linetexon`（`VisibleAddBodyLine` 的开关） | **14 处** | 6 处 | — |
+
+⇒ 「我们把它绑在一个没人宣告的名字上」这一支 **排除**（三个名字都有宣告、也都有 bytes）。
+
+### 而这一步翻出一条该给 B 线的线（**不是结论，是时序**）
+
+**同族的那个缺陷今天确实存在过，而它正好打在「细节法线的强度」上**：
+`_DetailNormalMapScale` 这个值（`extract.rs:877` 从 `card.body_detail_power` 写进材质）
+在 UE 那侧**一直被写进死名字 `_NormalDetailScale`**，直到今天 `3c5dda279` 才改对
+⇒ **在那之前，身体的细节法线强度从来没有到过 shader**（而每卡 22–33 个部件带非零值，c01 身体 1.5）。
+⇒ **若 B 线那次 A／B 的建置早于 `3c5dda279`**，那「参考有、我们没有」的细线这一类
+**在那个建置上本来就不可能出现**；重建后再拍一次才算读数。
+**这是时序推断，不是我量到那条线会出现** —— 要 B 线有 slot 与参考图才验得出来。
+
+## 2026-12-11（四十）条 1 的链全通了：**我们代入全透明，原作代入 shader 宣告的白** —— 而根因是同一个 block 的三支
+
+### 读数（既有仪器，没加探针）
+
+| 卡 | `cf_O_eyeline` 的 `_MainTex` | 尺寸 | `a≥128` 的像素 | alpha 最大 |
+|---|---:|---|---:|---:|
+| **c09** | **217 bytes** | **32×32** | **0** | **0** |
+| **c07** | **217 bytes** | **32×32** | **0** | **0** |
+| c04（对照，笔画画得出来） | 184742 | 1024×1024 | 113107 | 255 |
+| c01（对照） | 28974 | 512×512 | 30907 | 255 |
+
+12 张卡的 `_MainTex` 长度：**只有 c07 c09 是 217**，其余 28974 ～ 9186195
+⇒ 而 c07 c09 正是「**连 slot 0 的贴图也落到那个未安装的 mod**」的那两张。
+
+### 链（两侧都有量到的依据）
+
+1. **我们这侧**：`extract.rs:1744`（`mesh.texture_png.is_none()` 之后的那个 block）
+   给眼线／眉毛代入 **`solid_png([0,0,0,0], 32, 32)`** —— **全透明**（实测 32×32、alpha 全 0）；
+2. `ForgeEyeWhiteLodProgram.inl:9-13`（唯读，`0xbf000000` 就是 −0.5）：
+   `r0 = Texture0.Sample(…)` ⇒ `r1.x = r0.w − 0.5` ⇒ `if (r1.x < 0) clip(-1.0)`
+   ⇒ **`_MainTex.a < 0.5` 整张 clip** ⇒ component `visible=1 hidden_in_game=0` 而画面上什么都没有
+   （正是 B 线在 c09 上量到的）；
+3. **原作那侧**：贴图是 null ⇒ Unity 代入 shader **宣告**的预设，而 `Shader Forge/toon_eyew_lod0`
+   宣告 **`deftex=white`**（608 个 `chara` bundle 里 3 处宣告，**没有一处是 black**）⇒ `a=1` ⇒ 不被 clip
+   ⇒ `rgb = 1 × _Color` ⇒ **整片实色环**，颜色来自卡（c09 的 `eyelineColor` 是黑）
+   ⇒ 正是 B 线在原作上量到的 **实心黑环 `(0,0,0)`**。
+
+⇒ **两侧同一个处境（贴图落到未安装的 mod）给出相反画面，而差别就是「代入什么」：
+我们代入全透明（被 clip），原作代入 shader 宣告的白（画出来）。**
+
+### 而根因是**同一个 block 的三支**，这解释了三笔 (丙)
+
+```rust
+if mesh.texture_png.is_none() {
+    if ln.contains("hitomi")            { simple_iris_png() }
+    else if ln.contains("noseline")|…   { solid_png([0.04,0.03,0.04,0.35],32,32) }  // ← 鼻梁暗带（c06 c12，2/2）
+    else if ln.contains("eyeline")|"mayuge" { solid_png([0.0,0.0,0.0,0.0],32,32) }  // ← 眼线看不见（c07 c09）、眉毛（c12）
+    else if tooth|canine|tang           { solid_png([1.0;4],8,8) }                  // ← 这一支做对了：白
+}
+```
+
+- **鼻线那一支代入的是「暗、半透明」**（`rgb≈0.04, a=0.35`）⇒ 一块暗带，而原作代入宣告的白
+  ⇒ 这就是 c06 c12 的 2／2；
+- **眼线／眉毛那一支代入全透明** ⇒ 被 clip ⇒ 什么都没有；
+- **而牙齿那一支的注解自己写著正确做法**：「A missing source MainTex uses the shader's white default」
+  ⇒ **同一个 block 里，一支做对、两支做错**。
+- 眼线那一支的注解写著「The game simply has no texture on that pass」 ——
+  **这个前提就是错的那一步**：游戏确实没有贴图，而 Unity 会代入 shader 宣告的预设（白），
+  不是「不画」。⇒ 错的前提写在注解里，于是代入值跟着错。
+
+### 修法与界线
+
+`OK_HEAD_DETAIL_TAKEN_OFF` 那支臂做的**正是**「取不到贴图时代入宣告的白」，
+而 `d085850d7` 已把它从 `rgb=1` 修成 `rgb = tint` ⇒ **修法大概已经在树上，只是预设关着**。
+**而我没有去翻那个预设**：那是**八张卡**都会动到的产品决定，而淡紫三张在臂开着时会画什么**还没量**
+（协调者明确划的界线）⇒ 由它排「臂开着拍八张」给有 slot 与参考图的 B 线。
+
+### 白族与淡紫不在这条链上（各自独立）
+
+- **c01 c02 c10（白族）**：HEAD 根本**没有 kage 部件**（那支臂开着才拆得出来）⇒ 另一个原因，不是 clip；
+- **c04 c05 c11（淡紫）**：那一层在我们的脸贴图里，而 `cf_O_face` 画成粉色亮面 ⇒ 见（三十九），
+  支①支③已排除，剩支②。
+
+## 2026-12-11（三十九）粉色亮面那个三叉：**支①与支③都排除，剩支②（同一张贴图，材质把它画成粉色）**
+
+### 支①「我们扫的那张不是真正被画的那张」——**排除**
+
+两件读数合起来：
+
+| 读数 | 内容 |
+|---|---|
+| 长度对照（5 张卡） | 导出的 `head.png` 与 `OKTEXSET-FIELDS` 印的 `cf_O_face` **`_MainTex` 欄位长度逐张相同**（c01 263415、c04 432591、c05 457229、c06 289241、c12 328157）⇒ 我扫的就是那个欄位 |
+| 那两笔 ME 记录 | `OKTEXSET-SLOTS … name=cf_O_face runtime=6 shader_textures=4 **record_without_bytes=2 ["_MainTex","_NormalMap"]**` ⇒ ME 记了要换 `_MainTex`，**而没有 bytes** |
+
+而 UE 那侧（`KKRuntimeMaterial.cpp:283-333`，唯读）三件事决定结果：
+1. `Add` 在 `!Bytes && Length==0` 时 **什么都不绑**（`:284`）；
+2. `Add` 是**先写者赢**（`:285` 的 `for(Existing) … return true`）；
+3. `shader_textures` 回圈跑在 `Add(TEXT("_MainTex"),V.png,…)` **之前**（`:321` vs `:333`），
+   而**脸是 skin**（`ShaderKind` 不在 `2/8/9/11` 那个 item 分支里）。
+
+⇒ 那两笔「有记录没 bytes」是 **no-op** ⇒ **绑进 `cf_O_face._MainTex` 的就是 `V.png`**，
+而 `V.png` 就是 part 的 `png`（`ffi.rs:2058`），也就是导出那一份（`session.rs:6172` 的断言：
+`part.png == mesh.texture_png`）。**⇒ 支①排除。**
+
+### 支③「是同一张的其中一层，而合成的后一步覆盖掉了」——**排除**
+
+那层淡紫是在**最终合成结果**里量到的（7375 命中、最近点 `(332,156) rgb=(198,170,218)`，
+c01 c10 为 0 的负控），而上面刚证明**最终合成结果就是被绑的那一份** ⇒ **没有「后一步」** ⇒ 排除。
+
+### ⇒ 剩**支②**：同一张贴图，而材质／shader 把它画成粉色亮面
+
+**而这是消去法得到的，不是正面量到的** —— 我**没有**量到高光／gloss／ramp 把淡紫变粉的那一步。
+支②里**已排除一个候选**：ME 把 `cf_m_face_00` 切成 **KKUTS** 这件事**不区分两组** ——
+12 张里 9 张都切（c04 c05 c09 c11 受影响，而 **c01 c02 c03 c10 c12 也切**，c06 切 `KKUTSitem`、
+c07 c08 没切）⇒ 「因为切了 KKUTS 才粉」这条死。
+
+### 这一问的形状，和我们反复踩的那个同族
+
+**「你量的那个产出物，是不是真的就是被用的那一个」** —— 同族的前两次是
+「`cargo test --lib` 不建 `ok-extract.exe`」与「断言押在被生成的输出、而变量住在产生器」。
+这次的分辨方式是**一条链**：档 ← `p.png` → FFI `V.png` → UE `Add(_MainTex, V.png)`，
+而链上那个会抢先的东西（ME 的 `shader_textures`）被量出**没有 bytes**。
+
+## 2026-12-11（三十八）**一个机制解释三笔 (丙)**：head detail 的「mod 不在」我们保留 prefab 贴图、原作设 null
+
+### 读数（12 张参考卡，既有的 `head detail … the mod is not installed` 行，没加探针）
+
+| 类别 | 哪几张卡有「mod 不在」 | B 线看到的症状 | 对应 |
+|---|---|---|---|
+| **412 眼线** | **c01 c02 c04 c05 c07 c09 c10 c11（8 张）** | 「我们这侧没有眼线环」的**正是这八张** | **8／8** |
+| **414 鼻线** | **c06 c12（2 张）** | 「鼻梁暗带，我们这侧才有」的**正是这两张** | **2／2** |
+| **406 眉毛** | **c12（1 张）** | 「眉毛整条没有」的**正是这张** | **1／1** |
+
+而那一行自己讲了机制（`head_body.rs` 的 head detail 路径）：
+
+```
+head detail cf_o_mayuge cat=406 id=502 shader=Shader Forge/toon_eyew_lod0:
+the mod is not installed, so the original has 99999999 here and its texture is null;
+we keep the prefab's own (not yet changed)
+```
+
+⇒ **原作把贴图设成 null，我们保留 prefab 自己的** ⇒ 三个部位的表现不同只因为 prefab 那张贴图长得不同
+（眼线：画不出环；鼻线：一块暗的；眉毛：空的）。
+
+### 为什么这**不**落在那条写明的排除里
+
+收口条件写的是「差异只来自使用者没装的 mod」**而且**「缺口在**同样缺**的时候与原作一致」。
+这三笔的 mod 两侧**同样缺**，而画面**不一致** ⇒ **是真 (丙)**，不是 (甲)。
+⇒ 而它们共用一个根因 ⇒ **修一处可能同时动到八张＋两张＋一张**。
+
+### 仪器的验收：**卡面向的缺 GUID 清单漏掉这一整类**
+
+c12 的眉毛肉眼就看得见没了，而 **那 14 笔缺口行里点名它的是 0 笔**
+（`item missing`／`missing mod part`／`other category`／`missing mod texture` 全都没有）——
+说出它的是**另一条**行（`head detail …: the mod is not installed`），而那条**不进** `empty_slots()`。
+⇒ 收口条件要求「读卡器列出缺的 GUID」，而 **head detail 这一类（cat 406/412/413/414）整类不在那张清单上**
+⇒ **仪器的缺口**，不是画面的缺口。**最便宜的修法**：那一行同时呼叫 `report_missing_mod_part`
+（它已经是「原作也脱掉／也设 null」那一族的正确语意）。**提案，未落。**
+
+### 两件仍未量（明讲）
+
+1. **`cf_O_mayuge` 在 bundle 侧有几个材质槽**：我们这侧**没有**第二材质路径
+   （`eyeline_shadow_mesh` 是**专为眼线手写**的：复制 stroke、改名 `_kage`、取 renderer slot 1 或具名后备），
+   所以真有 slot 1 我们也不会建那个部件。而要读 bundle 侧的槽数只能像（十五）那样一次性跑 ——
+   且那段注解已记著**代价**：枚举不存在的槽会扰动状态（当时让 13 个测试变红）⇒ **没跑**。
+2. **原作在 id 缺失时是否另有回退**：若它真的设 null，参考那一侧也不该有环，而参考**有** ⇒
+   这一问在原作／B 那一侧，不在我这边。
+
+### 而眉毛那道蓝线，两支便宜候选都已排除
+
+| 候选 | 读数 | 结论 |
+|---|---|---|
+| 蓝线在我们合成的**眉毛贴图**里但被抹平 | c01 c05（受影响）与 c04 c06（对照）**偏蓝紫像素都 0.0%**；c01 c05 中位 RGB `183,183,183`（＝`tint 0.82`×白，**结构上就中性灰**） | **不在** |
+| 蓝线在我们合成的 **`head.png`** 里 | 偏蓝紫比例 c01 **0.0%**、c05 **0.7%**、c04（对照）**0.7%**、c06 0.0%、c12 0.0% ⇒ **与受影响集合不相关**（c04 与 c05 还逐数相同 1884） | **不相关** |
+
+⇒ 剩下的候选就是第 1 件没量的那个（第二材质槽），而眉毛那七张与眼线八张**形状相同**
+（都在 head detail 这一族）⇒ 它很可能也走上面那同一个机制，**但这是假设，没量**。
+
+### 鼻梁暗带：矩形那个形状指向贴图，而读数把它钉在**部件**上
+
+扫我们合成的 `head.png`：c06 与 c12 **没有**共同的暗带（两者同时比另三张暗最多只有 **3 阶**，是噪声；
+c12 整张还更亮：233 vs 220）⇒ **不在脸贴图合成那一侧** ⇒ 走另一支：**另一个部件画的**
+⇒ 而它正是 **cat 414 鼻线的 2／2**（协调者猜的 `toon_nose_lod0` 那一族是对的方向，
+而机制不是「黑色预设」，是**我们保留了 prefab 的鼻线贴图，而原作把它设 null**）。
+
+## 2026-12-11（三十七）R14 (5) 收口：Scale 是**活的**、ST 是**潜在的**，两行都改名并上门
+
+### 两个名字的正确拼法（都有表可查）
+
+| 我们原本写的 | 该写的 | 我们的绑定表宣告 | 原作／mod 侧宣告 |
+|---|---|---:|---:|
+| `_NormalDetailScale` | **`_DetailNormalMapScale`** | **26 处**（`ForgeSkinBindings:22`、`KKUTSBindings:103`、`KoikanoSkinBindings:18`…） | **87 处** |
+| `_NormalDetail_ST` | **`_NormalMapDetail_ST`** | **9 处** | 0（Unity 的 `_X_ST` 是自动生成，不列在属性表里，所以这个 0 是预期） |
+
+`session.rs` 读的也正是这两个 key（`_DetailNormalMapScale`、`_NormalMapDetail_ST_x..w`）⇒ 两侧对得上。
+
+### 12 张参考卡上的读数（用既有 audit 行，**没加探针**）
+
+| 名字 | 读数 | 性质 |
+|---|---|---|
+| **Scale** | 每卡 **22–33 个部件非零**，而且 **ME 主动覆写**（c01 身体 `stage=me_override was=Some(0.0) now=1.5`） | **活的**画面缺口 |
+| **ST** | 12 张卡 **0 个部件**非预设（分母每卡 22–35 行，仪器有响） | **潜在**缺口 |
+
+⇒ **两种都修**，差别只在：Scale 这一改**有画面后果**（细节法线强度本来根本没到 shader），
+ST 这一改今天**没有**画面后果，但**写到一个没人宣告的名字本身就是错的** ——
+哪天有卡带非预设 ST，它会静默地什么都不做。
+
+**而 ST 那一栏我量错过一次**：第一轮用 `OK_PROFILE=1`，而 `OKTEXSET-ST` 的门是 **`OK_TEXSET=1`**
+⇒ 第一轮「有 ST 行的部件数 = 0」是**针扎错了**，不是「全是预设」。
+（第五次。分辨方式还是同一个：**先看分母**，`OKTEXSET` 行数 0 就不是读数。）
+
+### 门
+
+`accessories.rs` 的 `the_detail_normal_bindings_use_names_our_tables_declare`：
+从 `KKPreviewActor.cpp` 解析三个 binder（`SkinScalar`／`SkinColor`／`SkinTexture`，**支援的写法写在门旁**），
+**按它们携带的资料**找出细节法线三件套（不是按名字 —— 名字正是被测的东西），
+再断言每一个都出现在 `Plugins/**/SharedShaders/*.inl` 的宣告里。
+两道活性证明：解析到的绑定 **≥20**、找到的宣告表 **≥10**，否则 FAIL。
+
+**而这道门第一次跑就抓到我自己的 parser bug**（名字收尾引号后面紧跟 `TEXT(` 的 `)`，
+我切参数时切成空字串）⇒ 它**红**了而不是悄悄通过 —— 这正是活性证明存在的理由。
+
+## 2026-12-11（三十五之二）一个「名字对不对」的问题，**分母是名字，不是那一格**
+
+协调者对 R14 (5) 写的两支互斥预测（「原作没人用它 ⇒ 无后果 ⇒ 结案」／「原作有人用 ⇒ 真缺口」）
+**对任何一个名字都不成立** —— 因为那一格里有**四个名字**，而它们各自落在不同格：
+
+| 名字 | 落在哪一格 |
+|---|---|
+| `_NormalMapDetail`（贴图） | 原作侧 5 处 ＋ 我们宣告 ⇒ **已修** |
+| `_NormalDetail`（旧名） | 两侧 0 ⇒ 死名字，已不再用 |
+| `_NormalDetail_ST` | 我们**宣告的是** `_NormalMapDetail_ST`（9 处）⇒ 写入落空 ⇒ **还开着** |
+| `_NormalDetailScale` | 两侧都 0 处宣告 ⇒ 写入落空 ⇒ **还开着** |
+
+⇒ **把四个名字当一件问，就问不出互斥的答案。**
+这条和「数字上的分裂，先怀疑仪器」同一族：**先确定自己在数什么的单位**（这里是**名字**），
+再去设计那支预测。
+
+## 2026-12-11（三十五）R14 (5)：贴图那一半已修，而 `_ST` 与 `Scale` 仍落在没人宣告的名字上
+
+**明讲查的是哪一侧**：下表「原作／mod 侧」来自 `--oklib shader-prop _ unity3d 8`
+（覆盖率 **bundles=1954、declarations=16221**，扫的是本机**游戏 bundle ＋ 已安装 zipmod**的宣告），
+「我们」来自 `Plugins/**/SharedShaders/*.inl` 的绑定表（唯读）。
+
+| 名字 | 原作／mod 侧宣告 | 我们的绑定表 | 判定 |
+|---|---:|---:|---|
+| `_NormalMapDetail`（贴图） | **5 处**，全是 `Shader Forge/main_skin`、`deftex=bump` | 多处（`KKUTSBindings:167`、`KKUSSBindings:80`、`ForgeSkinBindings:54`、`KoikanoSkinBindings:70`…） | **已修**：`KKPreviewActor.cpp:6913` 绑的就是它；`KKRuntimeMaterial.cpp:325-329` 的注解记著那一刀 |
+| `_NormalDetail`（旧名） | **0** | 0 | 死名字，贴图已不再走它 |
+| **`_NormalDetail_ST`** | 0 | **0**（我们宣告的是 `_NormalMapDetail_ST`，**9 处**） | **还开着**：`KKPreviewActor.cpp:6906` 写旧名 ⇒ 那个 ST **到不了任何 shader** |
+| **`_NormalDetailScale`** | 0 | 0 | **还开着**：`:6902` 写进一个两侧都没人宣告的名字 |
+
+⇒ 所以这一格**不是**「原作没人用它 ⇒ 无画面后果 ⇒ 就地结案」：
+**贴图那一半已经修好**，而同族的 **`_ST` 与 `Scale`** 仍写在死名字上，其中 `_ST` 有合理的画面后果
+（细节法线的 tiling／offset 退回预设）。两处都在 `KKPreviewActor.cpp`（不在我的只读清单里），
+是两行改名级别的修法 —— 但**「`ShadowParams.NormalDetailST` 实际上有没有非预设值」我没量**
+⇒ 不自己落刀，交协调者排。
+
+## 2026-12-11（三十四）`KKUSS` 那个 `bundles=0`：**仪器没坏，是那个 shader 不在本机** ⇒ 收掉
+
+| 问 | 答 |
+|---|---|
+| `shader-prop … kkuss` 回 `bundles=0`，是「针扎错了」吗？ | **不是**。扫全部 86 个 zipmod 的 manifest：**0 个 archive 注册 `Name="KKUSS"`** ⇒ 没有 bundle 可扫 ⇒ 这个 0 是正确读数 |
+| 那 c03 的 `registered=true` 从哪来？ | `accessories.rs:534` 的**刻意短路** `is_kkuss_shader`（`why=kkuss`），排在清单检查之后、树路径之前 |
+| 它的理由（注解原文的意思） | 我们自己的 UE 程式画那一族，所以「一份没有列 KKUSS 的注册清单不能拒绝它」⇒ **c03 的眼线与 c12 的鞋是已声明的排除**（我们比参考更完整，那台机器的 KK 载不动那个包），**不是缺陷** |
+| 「仪器没装上」的原因 X ／成本 Y | **X＝那个 shader 不在本机**（不是拼法、不是分类、不是扫描集合）；**Y＝取得并安装 KKUSS 包** —— **而且不需要**：对错不靠它判定 |
+| 「是一族还是一个个案？」 | **c03 与 c06 不同族** ⇒ c06（`main_alpha` 不宣告 `_Color`）是**单一个案**；c03 属于另一个**已记录**的桶 |
+
+⇒ **不新建扫描、不改工具**，这一格结案。
+
+## 2026-12-11（三十三之三）协调者的三条裁定，照它写下
+
+### 一、规矩**由产出那个实例的那条线写**；另一条线只补实例、不新增节
+
+两条线各自把同一条规矩写进同一个档，谁都没错 —— 是**没说谁写**。
+⇒ 「过度失效是绿的」与「开卡不做每张卡的快取（可判定版本）」**归痛点线**（实例是它量的）
+⇒ 我撤回自己那两节是对的，**而且不必再搬**；我若有自己的实例，等那个档干净后**只加实例、不加节**。
+⇒ 而我那次是用**编辑精确撤回**、不是 `git checkout --`（档粒度会连同未提交的工作一起退掉）
+⇒ 这是「以档为单位的操作碰到以 hunk 为单位的意图」那条的**正向实例**：撤回后那个档只剩他们的 42 行。
+
+### 二、**位置性的操作，碰到以身分为单位的意图**（这一族能预测下一个坑）
+
+- `--amend` 改的是「**HEAD 上那一笔**」，不是「**我那一笔**」—— 而共用分支上 HEAD 随时被推进
+  （这次已经推到 `d67e635db`）；
+- `git commit -o <档>` 取的是那个 path **整个工作树**的内容，不是我挑的那些 hunk；
+- `git checkout --` 是**档粒度**，不是我要撤的那个 hunk。
+⇒ **预测下一个**：`git reset HEAD~1`、`git revert HEAD`、`git push --force`、`git stash`／`stash pop`
+—— 全都以**位置或档**指定，而意图是「**我的那一笔／我的那几行**」
+⇒ **在共用树上用它们之前，先核「那个位置现在是不是我的」。**
+而这一条的来源是一次**近失**而不是一次事故：**正是那个检查挡下来的**（所以它证明检查有效）。
+
+### 三、中文 commit 讯息那条的收口
+
+坑不在「用什么写」，在**事后加工**：我用 PowerShell 的 `-replace` ＋ `Set-Content` 去补验证那一行。
+⇒ **讯息档一次写完，验证那一行也包含在内；写完不要再用任何 shell 工具去改它。**
+
+## 2026-12-11（三十三之二）`916cbfae3` 的讯息是乱码 —— 内容正确，而那是我自己踩的旧坑
+
+那一刀（`pass=` 栏位 ＋ 去重优先留带原因的那一笔）的**内容与验证都正确**，
+但 **commit 讯息整段是乱码**：我用 PowerShell 的 `-replace` ＋ `Set-Content -Encoding UTF8`
+去把一行验证结果补进讯息档 ⇒ 踩了「**中文 commit 讯息要用 Write 工具写**」那条已知的坑。
+
+**而我没有 `--amend` 修它**：修之前先核 HEAD，发现**已经被别条线推进到 `d67e635db`**
+⇒ `--amend` 会改写**他们的**那一刀 ⇒ 照「共用树上不要改写历史」留着，用这一节更正。
+⇒ 它那一刀的讯息内容，等同本档「三十三」整节（第 1～4 步与驗證行）。
+
+**两条合起来**：
+- 讯息档（任何含中文的）**一律用 Write 工具写**，不要用 PowerShell 的字串改写；
+- 要 `--amend` 之前**先核 HEAD 还是不是自己那一刀** —— 共用分支上 HEAD 随时会被别条线推进，
+  而 `--amend` 永远改写 HEAD，不管那是谁的。（这次正是这个检查挡下来的。）
+
+## 2026-12-11（三十三）重叠量到了 ⇒ 落便宜的那一步；而那 653 笔**收口成一个预期原因**
+
+### 第 2 步：重叠（291 张卡池里开成功的 47 张，`OK_DIAG=1`）
+
+| | 笔数 |
+|---|---:|
+| 保留的行 `pass=push`（带 `why`） | **216** |
+| 保留的行 `pass=catalogue`（无原因） | **437** |
+| **被去重吃掉的第二趟：push 迟到** | **235** |
+| 被去重吃掉的第二趟：catalogue 迟到 | 90 |
+| **重叠（两趟都看到的缺口）** | **325／653（49.8%）** |
+
+**216 + 437 = 653，与加 `pass=` 栏位之前一致** ⇒ 这是「我没改行为」的可验证形式。
+
+### 第 3 步落了：去重**优先留带原因的那一笔**
+
+那 437 笔里 **235 笔 push 那一趟其实走到了、手上就有 `why`**，只是迟到被去重吃掉
+⇒ `remember` 改成「后到的那一笔带 `why=` 而存著的没有 ⇒ 取代」
+⇒ 带原因的行 **216 → 451／653（69%）**，**完全不动选取路径**。
+仍然**一行一槽**；反向不降级（后到没原因的不会盖掉有原因的）—— 两向都有测试。
+
+### 第 4 步**不做**，而它带唤醒条件
+
+残量 **202 笔**只有目录那一趟看得到 ⇒ 要它们带原因得把原因从选取路径接出来（贵）。
+**但归因在实质上已经完成**：`why` 只有**一种**值（`no archive here declares its GUID`），
+而整族 653 笔已定性成「**使用者没装那些 mod**」⇒ 那 202 笔缺的是**仪器覆盖率**，不是知识。
+
+> **第 4 步不做。唤醒条件：`why` 出现第二种值。**
+> （届时「只有一种原因」不再成立，那 202 笔的归因才重新有知识价值。）
+
+这是「例外要有过期机制」的正向版本：**一个延后也要带它的唤醒条件**，否则它和「忘了」长得一样。
+
+### 主线上的那句话
+
+**那 653 笔（47／47 张卡每张都有）收口成一个预期原因：使用者没装那些 mod。**
+推导链：两个发射点字眼相同且共用去重键 ⇒ 带不带原因取决于哪一趟先到 ⇒ 216／437 不是两种原因；
+而有 `why` 的那些里 `why` 只有一种值 ⇒ 落在主线收口条件**已经写明的那条排除**
+（差异只来自使用者没装的 mod）⇒ **这一族结案，不是待办**。
+
+### 那个新仪器**预设关闭**
+
+`gap seen again pass=…` 只在 **`OK_DIAG=1`** 下印，而且只印已有资料、**不问任何新查询**
+⇒ **开卡路径没有多一笔**。（它存在的理由：去重只留先到的那一笔，所以「重叠」在既有输出里是隐形的。）
+
+### 规矩「数字上的分裂，先怀疑仪器」的**正向**实例
+
+> **若凭感觉选，我会选成第 4 步那条贵的。**
+> ⇒ 先量那一步（重叠 325／653、push 迟到 235），省下的是**整条贵路**。
+
+（这两条规矩本来要搬进 `Docs/MEASUREMENT_RULES.md`，**而那个档此刻带着别条线的未提交改动**
+—— 两节繁体的「過度失效是綠的」与「開卡不做每張卡的快取」⇒ **`-o` 洞①成立** ⇒ 我把自己那两节
+**精确撤回**（用编辑改回去，不是 `git checkout --`，那正是规矩十三），内容先留在这份档里，等它干净再搬。）
+
+## 2026-12-11（三十二）那 437 笔「没有 `why`」：**不是 (a) 也不是 (b)，是两个发射点共用一个去重键**
+
+**预测写在读之前**（互斥）：(a) 多数是同一原因、只是走了不记录它的路 ⇒ 修仪器；
+(b) 真的不同原因 ⇒ 要像五个出口那样画新图。**读程式的答案是 (a) 的实质，但机制比预期的更前面。**
+
+- `report_empty_slot` 有 **5 个呼叫点，全部传非空的 `why`**：
+  `extract.rs:2015`（`no archive here declares its GUID`）、`:2159`／`:2165`（`no catalogue entry for it…`）、
+  `:2259`、`accessory_extract.rs:101`（变数 `why`）⇒ **没有「不设 `why` 的路径」这种东西。**
+- **而 `outfit_gaps::log`（`:290-300`）是第二个发射点**，印的字眼一模一样
+  （`ok-extract: card … outfit N item missing part=… cat=… id=… guid=…`），
+  **按构造没有 `source=`／`why=`**：它的资料是 `Gap`，而 `Gap` 只有 `part/category/id/guid`（`:33-39`）。
+  它只从 `extract.rs:3642` 被叫一次 —— **目录那一趟**。
+- **两者注册同一个去重键**（`:295` 的注解自己写了）⇒ **同一个缺口最后带不带原因，取决于哪一趟先到**
+  ⇒ 216／437 那个分裂**不是不同原因**，是**哪一趟先到**。
+- 复核（12 张代表卡，折行接回后）：`item missing` **293 笔、取到 `why` 的 141 笔**，
+  而 `why` 分布只有**一种**值（`no archive here declares its GUID`）⇒ 与上面的机制一致：
+  有 `why` 的全部来自 `report_empty_slot` 的同一个呼叫点。
+
+**要修的是仪器，而它比「在那条路上也设 `why`」贵一点**：目录那一趟（`of_outfit`，`:59-`）是从
+`select_card_clothes` 回 `None` 推出缺口的，**原因留在选取路径里面**（`lookup_entry` 那一层）
+⇒ 要让 `Gap` 带原因，得把它从选取路径接出来。
+**最便宜的中间步**：让两条行**可区分**（目录那一趟印 `item missing (catalogue pass)`），
+这样「数某一类有几笔」不会再把两者混成一堆。**提案，未落。**
+
+## 2026-12-11（三十一之二）`other category` 那一行现在讲出自己的来历
+
+那一行 **37／47 张卡都会印**，而它进的是卡面向的 `empty_slots()` 清单
+⇒ 一行把**我们资料结构的性质**说成卡的缺陷，污染的正好是「我缺哪些 mod」那张清单。
+改成（`outfit_gaps.rs:264-267`）：
+
+```
+why=a number collision in OUR catalogue, not a gap in the card: one flat table answers across
+categories, while the game asks per category and never sees this row. Nothing is worn, and the
+original wears nothing either
+```
+
+并在注解里写明原作侧依据（`ChaListControl.cs:9/41-53`、`ChaControl.cs` 的 13/13 null 检查）、
+它是这一族**印最多**的一行（46 笔／37 of 47），以及它保留 `part=other-category` 标签
+供卡面向清单把它排在真正缺 GUID 的行之下。
+（改之前核过：既有测试只钉 `part=`／`cat=`／`source=`，**没钉 `why=`**。）
+
+## 2026-12-11（三十一）出口 ③ 的原作侧答案：**原作也跳过** ⇒ 我们对齐（预测 A）
+
+**预测写在读之前**（互斥）：A＝原作的查表**按分类** ⇒ 自己分类落空即 null ⇒ 那件东西被丢掉
+⇒ 我们对齐；B＝原作会落到别的分类那一列 ⇒ 我们在 **37／47 张卡**上是错的。**结果是 A。**
+
+读数（KK 反编译，唯读）：
+- `ChaListControl.cs:41-53`：`GetListInfo(type, id)` 是 `dictListInfo[type]` 再 `[id]`
+  （`:9` 的型别是 `Dictionary<CategoryNo, Dictionary<int, ListInfoBase>>`）
+  ⇒ **按分类**查；`TryGetValue` 任一层失败就 `return null`。
+  ⇒ **别的分类那一列根本到不了呼叫端手上**。
+- 呼叫端的分母：`ChaControl.cs` 里 `GetListInfo(` 共 **13 处**，
+  **13/13 都在 3 行内有 null 检查**（`!= null`／`== null`），0 处没有
+  ⇒ null 的后果一律是「这一项不套用」，不是拿别的东西顶。
+
+⇒ **出口 ③ 对齐，这一格结案**：那 46 笔（37／47 张卡）是**预期缺口**。
+⇒ 而更要紧的是它反过来说明**「跨分类命中」是我们自己造出来的现象**：
+我们的 `get_slot` 在本分类没有时会**跨分类回答**（`list.rs`：「then the lowest category」）——
+原作的容器结构**产生不出**那个答案 ⇒ `report_cross_category` 把它拒掉，
+正是把我们这张平表拉回原作的按分类语义。（与 `fb4063ac9` 那条「原作是 `List` 而我们折成唯一键」同族：
+**容器形状不同，答案就会多出来或少掉。**）
+
+### 顺带补上 ② 那个 0 的解释（照「一类恰好 0 时要讲得出为什么」）
+
+②（`ERROR KKEx entry missing`：zipmod **在**、但没有那一列）的 0 **不是仪器没对准** ——
+匹配词是从 `push.rs:851` 抄的。活性控制：以 `OK_DIAG=1` 跑 5 张代表卡，
+c07 有 **5 笔 `lookup … zip_hit=Some`**（其余四张 0 笔）⇒ **那条分支进得去**
+⇒ 这个 0 的意思是「这个卡池里，zipmod 在的时候**都有那一列**」。
+**限界**：机会数很小（5 张里只有 1 张、共 5 笔有 zip 命中）⇒ 这个 0 的分母薄，别当成「这类问题不存在」。
+
+### 头条数字与下一个分母（写进计划，不在这一轮做）
+
+**`outfit N item missing` 653 笔、47／47 张卡每张都有** —— 这是这台机器上 KK 卡相容度的头条数字。
+限界：只有 **216／653** 被 `why=` 取到（全是 `no archive here declares its GUID`）
+⇒ **还有 437 笔没有归因**，那 437 就是下一个分母。
+
+## 2026-12-11（三十）`Shader Forge/main_alpha` 的完整属性表：**它不宣告 `_Color`**
+
+`--oklib shader-prop _ unity3d 8`（覆盖率 **bundles=1954、declarations=16221**；main_alpha 出现 728 行
+＝ 26 个属性 × 28 个 bundle，内容逐字相同）⇒ 它的 **26 个属性**是：
+
+`_MainTex`(white)、`_AlphaMask`(white)、`_AnotherRamp`(white)、`_NormalMap`(bump)、`_DetailMask`(black)、
+`_liquidmask`(black)、`_Texture2`(black)、`_Texture3`(bump)、
+`_ShadowColor`(0.628,0.628,0.628,1)、`_SpecularColor`(1,1,1,0)、
+`_SpeclarHeight`(0.985)、`_SpecularPower`(0)、`_rimpower`(0.5)、`_rimV`(0.75)、`_ShadowExtend`(0.5)、
+`_outline`(1，Back Culling)、`_DetailBLineGA`(0)、`_LiquidTiling`(0,0,2,2)、
+`_liquidftop`／`_liquidfbot`／`_liquidbtop`／`_liquidbbot`／`_liquidface`(0)、
+`_alpha_a`(1)、`_alpha_b`(1)、`_Cutoff`(0.5)。
+
+⇒ **表里没有 `_Color`** ⇒ **c06 那一笔（`cf_m_eyeline_kage` 被 ME 换成 `Shader Forge/main_alpha`）
+确实属于「游戏写 `_Color`、而目标 shader 不宣告它」那一类**（之前只是推论，现在有完整属性表）。
+⇒ 它是那一族里**唯一**由这张表确认的成员（另一笔 c03 走 KKUSS，宣告仍未量 ⇒ `bundles=0`，仪器没装上）。
+⇒ 这一格是底层盘点、不是主线，量到这里停。
+
+## 2026-12-11（二十八）三条规矩的正确形式，与两个 UE／卡片侧的读数
+
+### 规矩十：门的红要红在**自己的工作树**，推到共用分支的那一笔必须是绿的
+
+「红着交付、明写为什么红」只在**独占的树**上成立。这棵树 C／E／F 共用，红测试会让别组的验证变红
+（AGENTS.md 的硬规定）⇒ 正确形式是：
+**门落进工作树的那一刻要是红的（验过、记下红在哪、两个方向各点名），而推上共用分支的那一笔是绿的。**
+（2026-12-11 的做法：门一刀、修法一刀，**同一轮落完**。）
+
+### 规矩十一：以原始码文字为量的门，最危险的不是漏抓，是**抓到一部分之后指错人**
+
+`MainItemPlus` 在 `KKRuntimeSharedMaterial.cpp:248` 用 `==TEXT("…")`，其余用 `.Equals(TEXT("…"),…)`
+⇒ 只抓 `.Equals` 的门**不会平凡通过**，它会**红在一个无辜的名字上**（看起来在工作、报的还是具体名字）。
+⇒ 这种门除了活性证明（数量下限 ＋ 锚点），还要**把被量物的所有写法都量一遍**，
+并把「我支援哪几种写法」写在门旁边。
+
+### 规矩十二：例外要有**过期机制**
+
+一个没有过期机制的例外，会在它的前提消失之后继续生效，**而且没人会发现**。
+⇒ `XUKMI_STANDIN` 的每一条都被反向钉住：它哪天拿到 UE 程式，门就红着要求把它搬走。
+
+### 规矩十三：以**档**为单位的操作，碰到以 **hunk** 为单位的意图，就会多做或少做
+
+- 2026-12-11（我）：反面臂要撤销**一个 hunk**，我用 `git checkout --`（**档粒度**）
+  ⇒ 连同那个档里**还没提交的门**一起退掉，得重写；
+- AGENTS.md 已有的兄弟：`git commit -o <档>` 取的是**那个 path 整个工作树的内容**
+  ⇒ 会把**别人**在同一个档里未提交的改动一起提交。
+⇒ 同一句话的两个方向：自己的工作被多撤，别人的工作被多提交。
+
+### UE 侧的一个限界（协调者核出，我这边照它读）
+
+`MakePartMaterial`（`KKPreviewActor.cpp:1352`）**是编辑器限定的**：`ApplyPartMaterial`（`:3851`）在
+`#if !WITH_EDITOR` 那一支 `:3858` **无条件 `return`** ⇒ 打包版只有两种结局：
+有 `Shadow->CookedMaterial` 就用它，否则 `SetRenderInMainPass(false)`／`SetRenderInDepthPass(false)`／
+`SetCastShadow(false)`、**整个不画**。⇒ **任何依赖 `MakePartMaterial` 的行为都是编辑器限定**，
+谈 UE 那侧的配方时要分清是哪一支。
+
+### c08 的徽章：**服装没有徽章槽**（而原始 id 这条路量不到）
+
+- **已量**：c08 的四件服装在 appearance 模型里**全部 `emblem: [false, false]`**
+  ⇒ 没有徽章槽 ⇒ 徽章 id 即使非 0 也不会被画 ⇒ **c08 身上没有这一类的第二个缺口**。
+- **未量**：`emblemeId`／`emblemeId2` 的**原始数值**。`properties` 这条路不带它们
+  （379 个 `clothes.parts.*` 键只有 `colorInfo`／`hideOpt`／`sleevesType`），
+  而 `cat 431` 走的是**目标（targets）**那条路 ⇒ 要数值得走编辑器／MCP 或加探针，**没加**。
+- **限界**：`emblem: [false,false]` 是**服装支援不支援**的能力旗标（清单列给的），
+  不是「卡上写了 0」—— 两者不同，不要当同一件引用。
+
+## 2026-12-11（二十七）案二落了：一致门（`b7fcf5993`，红）＋ 放行 `EyeWPlus`（`9130d08e9`，绿）
+
+- **门**（`accessories.rs` 的 `me_shader_xukmi_gate_tests`）：解析 `KKRuntimeSharedMaterial.cpp` 里
+  对 `AdditionalShader` 的比对名字，与我们这侧 `xukmi/*` 的接受集合**双向**比。
+  - **活性证明**：`>= 20` 个名字 ＋ 三个锚点（`KKUTS`／`xukmi/EyeWPlus`／`KKUSSitem`）；
+    **反面臂**：把匹配词换成不存在的 token ⇒ 红在「parsed only 0 names」，**不是平凡通过**。
+    （一个什么都没找到的解析器必须失败 —— 否则单向比对会 vacuously green。）
+  - 解析器吃 UE 的**两种写法**（`==TEXT("…")` 与 `.Equals(TEXT("…"),…)`）：这一点是量出来的 ——
+    `MainItemPlus` 在 `:248` 用的是前者，只抓 `.Equals` 会漏掉它、门就会**红错人**。
+  - standin 那一侧（`MainAlphaPlus`：我们接受、UE 无配方）是**宣告的例外**，而例外被**反向钉住**：
+    它哪天拿到 UE 程式就必须搬走，否则例外会无声过时。
+- **落在今天的树上是红的**，而真实的漂移就是它的正面控制（不是人造的反面臂）：
+  `UE has a program, we refuse the switch: ["xukmi/EyeWPlus"]`。
+- **修法**：`usable` 的条件改成从 `XUKMI_WITH_UE_PROGRAM` 念，**不再手写名字**（手写那一份在 UE 长出
+  程式之后还拒了它）；名单加入 `xukmi/EyeWPlus` ⇒ 门转绿。
+- **为什么不把共用树留在红的状态**：这棵树 C／E／F 共用，红的测试会让别组的验证变红
+  ⇒ 门与修法分成两刀**但同一轮落完**，树最后是绿的。
+- **案一**（名单只存一份资料档、C++ 那个 switch 由它生成）**留在计划、不排程**：
+  影响面 1/47，而门已经把「无声漂移」那一半收掉了。
+- **`9130d08e9` 的驗證补完（两个 UE 目标都过）**：那一刀当时只建了 game 目标（`may-build` 回
+  **wait／EXIT=3**，点名另一条线的编辑器 pid 50704 锁着 DLL）。该编辑器关闭后再单独跑一次
+  `may-build` ⇒ `go`／EXIT=0 ⇒ 建 **`OpenKoikatsuEditor` Win64 Development** `EXIT=0`。
+  连结链：`ok_extract.lib` 07:15:52 → `OpenKoikatsu.exe` 07:16:20 →
+  `UnrealEditor-OpenKoikatsu.dll` 07:16:43（两个产物都比 lib 新 ⇒ 都重连过）。
+  **没有改写 `9130d08e9` 的讯息**：它上面已经有别的提交，而共用树上改写历史会伤到别人
+  ⇒ 补记写在这里并指名那一刀（规矩十三的同一个精神：别用粗粒度的操作去做细粒度的事）。
+- 一个自己的失误：做反面臂时用**整档 regex 改写 ＋ `git checkout --`** 撤销，把同一个档里
+  **还没提交的门**一起退掉、得重写一次 ⇒ **反面测试要用能精确撤销的手段（改回去），
+  不要用 `git checkout --` 去撤销一个还带着未提交工作的档。**
+
+## 2026-12-11（二十六）`EyeWPlus` 的分母：**47 张开成功的 KK 卡里 1 张**，而且就是 c08
+
+### 先撤回一个我自己产出的假读数
+
+我扫 101 张 `Content/CharacterCards/CrowdAPNG` 得到「0 张要 `xukmi/*`」——
+那 **101 次开卡全部失败**：它们是 **KKS** 卡而我指向 KK 安装，工具明确拒绝
+（「… is a Koikatsu Sunshine card and … is a Koikatsu 1 installation」），`obj=0`、
+连一条 `me shader switch` 都没有 ⇒ 那个 0 是**拒绝的产物，不是读数**。
+⇒ 这正是「量测的解析失败绝不能产出一个『通过』值」挡的东西。
+
+### 改用 291 张的混合卡池，失败分类后再算分母
+
+| 类别 | 张数 | 它是什么 |
+|---|---:|---|
+| **开成功的 KK 人物卡** | **47** | 真分母 |
+| 世代不符（KKS 卡、`KKCoordeF` 服装卡） | 61 | 工具明确拒绝 |
+| 其他错误 | 183 | 抽样 14 张：绝大多数是 **`no payload after IEND`** ⇒ **根本不是人物卡**（overlay／maintex／eye 等贴图 PNG） |
+
+⇒ **47 张里有 `xukmi/*` 切换的 4 张；要 `EyeWPlus` 的 1 张**，
+即 `Koikatu_F_20261120235925769_Kipfel_CCB-114.png` ——**就是 c08 本人**（4 笔切换）。
+⇒ 影响面：**1/47**（而 12 张代表卡里 1/12）；修法的收益是这一张卡上 3 个材质 4 笔走对配方，
+而它的**价值不在张数**，在于那是两份手写清单**已经漂移**的证据（反方向还有 `MainAlphaPlus`）。
+
+## 2026-12-11（二十五）眼线这一格**停在这里**的状态（带着全部已量事实）
+
+### 已关掉
+
+| 族 | 机制（全部已量） |
+|---|---|
+| **白 c01 c02 c10** | ME 把 kage 换成 **KKUTS** ⇒ `_MainTex` 未绑 ⇒ 宣告白=1、`_ColorMask` 未绑 ⇒ 宣告黑=0 ⇒ 颜色项权重全 0 ⇒ `rgb = 1`、`o0.w = 1.0` ⇒ **不透明纯白**；`_Color`（暖肤色）权重 0 ⇒ 三张肤色互异却**逐位相同**。B 线独立从**形状**也判定「白是 kage 画的」（填满整个 kage 轮廓、边缘贴边 2.8–4.1 px；分母只有 c01＋c02，c02 有 34% 在轮廓外 ⇒ 它写「最可能」）⇒ 两条互相加码 |
+| **黑 c07 c09** | slot 0 吃游戏写的 `eyelineColor`（prefab authored 是白而观测是黑 ⇒ 只能来自那一写）；B 线藏 kage 只动 5 px、环还在 |
+
+### 已排除（各带读数）
+
+- 「多出来的材质槽不画」：submesh=1、材质 2 ⇒ 多出的材质**再画一次**同一个 submesh；
+- 「kage 是 front-cull 的描边第二 pass」：两族 cull 都是 **Back**，有 outline pass 的是 KKUTS 不是 kage；
+- 「深度／队列藏住 slot 1」：两槽同 shader ⇒ 同状态、同一批三角形（结构性）；几何上眼线 46/46 顶点在脸**前面**；
+- 「kage 的 `_Cutoff` 把它裁掉」：两槽、八张卡都是 **0.5**；
+- 「ME 换 shader 新造材质、吃新预设」：`val.shader = value.Shader` 作用在**既有**材质上，该档的 `new Material(` 只给 Projector 与导出；
+- 「白来自脸贴图」：B 线的形状读数关掉（而我们这侧「近白是 0」那条**不算**排除，见规矩九）。
+
+### 还开着的：只有淡紫三张（c04 c05 c11）
+
+它只需要一件事：**kage 那个空的 `_MainTex` 槽在执行期贡献为零**。
+而「宣告 ≠ 执行期代入」（A≠B）那个取值**在不加探针、不动程式的前提下量不到**
+⇒ 照协调者的停止条件停在这里，**不为了关掉它而加探针**（12-11 那 13 支红就是这样来的）。
+
+**下一步要量什么**（留给有量测手段的时候）：一个 `SetTexture(prop, null)` 之后的 `toon_eyew` 材质，
+在**原作执行期**对 `_MainTex` 采样出来的 RGBA。分母：淡紫 3/8 张（我们合成的脸贴图里逐卡复现，
+最近距离 d=8 在同一个像素 (332,156)），反面控制 c01/c10 **0** 个蓝占优像素。
+
+### authored 白那个候选的分母（补完停住节用；量完就停）
+
+kage 的 **prefab authored `_Color`**，八张卡：**白 `(1,1,1,1)` 恰好在 c01 c02 c10**（3/3 对上白族），
+其余五张是暖的 `(0.941,0.855,0.830)`。⇒ 分母 **3/3 within 8**。
+而它的**解释角色已经被二十三节取代**，分两面说清楚：
+
+- **白族不需要它**：那三张的 kage 是 KKUTS，而 KKUTS 的颜色项**权重是遮罩**（宣告黑=0）
+  ⇒ authored `_Color` **根本不进输出** ⇒ 白与它是否为白**无关**（白来自 `_MainTex` 的宣告白）。
+- **而 `toon_eyew` 那一族需要它**：`ForgeEyeWhiteLodProgram.inl:29/31` 是 `rgb = 1 × _Color`
+  ⇒ authored `_Color` **直接进输出** ⇒ 淡紫那三张（authored 暖）预测**暖环**
+  ⇒ 与观测的淡紫矛盾 ⇒ 这正是「还开着」那一问的另一种说法。
+
+⇒ 所以那个 3/3 是个**巧合**（三张 authored 白的，恰好就是三张被 ME 换成 KKUTS 的），
+而且它现在**不承担任何解释**。分母记在这里，停住。
+
+### （历史）白族当时缺的那个数字
+
+KKUTS 的代数要 **`_MainTex = 1` 且 `((_Color−1)+_ColorMask) = 1`**；
+已量：`_Color` 由游戏写成 `skinMainColor`（暖，而 ME 不写 `_Color`）、`_ColorMask` 宣告是**黑**、ME 不写它
+⇒ **没有任何已量来源给得出那个 1** ⇒ 白族的输入来源仍未定，而唯一还站着的候选是
+「kage 的 prefab authored `_Color` 恰好在 c01 c02 c10 是 `(1,1,1,1)`」这个 3/3 的巧合（分母还没撑大）。
