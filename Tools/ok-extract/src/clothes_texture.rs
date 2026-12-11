@@ -1902,8 +1902,25 @@ fn ksox_config_text() -> Option<String> {
 /// machine of 16 GB RAM and 8 GB VRAM with ten characters in the street scene. So the game's rule is followed
 /// up to this, and past it we clamp and say so -- being faithful and being runnable are two different things,
 /// and saying "we clamped" is the honest half of choosing the second.
+/// **Our own ceiling on the composite canvas, which defaults to the cap downstream of us.**
+///
+/// A cap must never sit above the next cap down: the renderer halves every runtime texture above
+/// `OKRuntimeTextureMaxDimension` (1024, `KKRuntimeMaterial.h`), so a 2048 composite is computed, allocated,
+/// and then resized straight back -- CPU time and a peak allocation for pixels nothing can show. Measured on
+/// 2026-12-12: with the renderer's cap raised to 2048 the faces really arrive at 2048, and the picture is
+/// identical to the decimal place (eye and mouth `mean|dx|`, and c12's lower lip line value for value), so
+/// nothing was lost by the halving -- the cost was pure. `OK_RUNTIME_TEXTURE_MAX` is how that cap is raised
+/// (it accepts 2048 or 4096), so reading the same variable keeps the two layers in step from one knob, and a
+/// scene or launcher that raises one raises both. `OK_OVERLAY_CANVAS_CAP` still overrides, for an arm that
+/// wants to measure the composite alone.
 fn our_canvas_cap() -> u32 {
-    std::env::var("OK_OVERLAY_CANVAS_CAP").ok().and_then(|v| v.parse().ok()).unwrap_or(2048)
+    if let Some(v) = std::env::var("OK_OVERLAY_CANVAS_CAP").ok().and_then(|v| v.parse().ok()) {
+        return v;
+    }
+    match std::env::var("OK_RUNTIME_TEXTURE_MAX").ok().and_then(|v| v.parse().ok()) {
+        Some(n @ (2048 | 4096)) => n,
+        _ => 1024, // OKRuntimeTextureMaxDimension
+    }
 }
 
 /// The two numbers the canvas depends on, for callers that memoise a composite and therefore have to key on

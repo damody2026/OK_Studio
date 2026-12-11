@@ -5788,9 +5788,14 @@ impl ParsedBundle {
                     // through; the face does not, at open, so the bit was still 0 by the time the part was
                     // built from this mesh and the reader drew the old picture with both gates green
                     // (2026-12-12). Marking at the point the entry is created leaves no window to miss.
+                    // Lowercased for the match, but **logged in the part's own spelling**: a log that prints
+                    // `cf_o_face` where every other line (and the renderer, and `ok.Mat`) says `cf_O_face`
+                    // makes every grep for it miss half the lines -- which is how an hour went on
+                    // 2026-12-12. The matcher needs one case; the reader needs the name they already know.
                     let scope = format!("{} {}", m.name.to_ascii_lowercase(), mat.name.to_ascii_lowercase());
                     crate::head_body::mark_face_detail_mask_srgb_map(&scope, true, &mut m.runtime_textures);
-                    crate::material_editor::log_rt_site("unity.attach_material_texs", &scope, "_DetailMask", m.runtime_textures.get("_DetailMask").copied());
+                    let shown = format!("{} {}", m.name, mat.name);
+                    crate::material_editor::log_rt_site("unity.attach_material_texs", &shown, "_DetailMask", m.runtime_textures.get("_DetailMask").copied());
                 }
             }
             if let Some(name) = mat.slot("_LineMask") {

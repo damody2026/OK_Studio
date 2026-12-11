@@ -896,18 +896,6 @@ static bool OKStreetIsUserRelationshipSave(const FString& SavePath){
 void AOKStreetSocialScene::BeginPlay(){
  Super::BeginPlay();
  if(!GetWorld()->IsGameWorld())return;
- // **A multi-character scene caps the overlay composite canvas, and says so.**
- // A card whose KSOX overlay is finer than its base now composites on a canvas of up to twice the base,
- // following KSOX's own `Texture size limit` (`clothes_texture::overlay_canvas`, 2026-12-12). The card reader
- // wants that: the camera can sit on a face there. Here ten characters share 8 GB of VRAM and a 2048x2048
- // RGBA face is 16 MB apiece, so this scene asks for 1024 instead -- and the log line is how the street and
- // crowd lines can see who asked and why. Set before any card opens; the composite reads it per call and the
- // transform cache key carries it, so the reader's 2048 results and this scene's 1024 ones never overwrite
- // each other. An explicit value from the launcher wins, so a measuring arm can still raise it.
- if(FPlatformMisc::GetEnvironmentVariable(TEXT("OK_OVERLAY_CANVAS_CAP")).IsEmpty()){
-  FPlatformMisc::SetEnvironmentVar(TEXT("OK_OVERLAY_CANVAS_CAP"),TEXT("1024"));
-  UE_LOG(LogTemp,Display,TEXT("OK overlay canvas cap=1024 (multi-character scene)"));
- }
  // Render source comparisons in this map with its matching cooked world
  // shaders. The shared scene ticker owns diagnostic playback and capture;
  // StreetSocial gameplay remains inactive when a crowd manifest is supplied.
