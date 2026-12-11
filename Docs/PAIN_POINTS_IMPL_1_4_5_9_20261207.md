@@ -10102,3 +10102,40 @@ A 线正在改那个档，**所以引用那个档的行号时要连同当下的 
 `shape/hand.rs`／`catalog_textures.rs`／`accessories.rs`／`clothes_texture.rs` **一处性别判断都没有**
 ⇒ **两份清单在这一点上一致。**
 
+## §AR126　那一刀落了（`e6f1899d6`）；**而我自己那道门从来没跑过**
+
+### ① 那一刀与整合的数
+
+| 项 | 结果 |
+|---|---|
+| 提交 | **`e6f1899d6`**（`extract.rs`／`head_body.rs`／`mods.rs`／`tests.rs`，`-o` 四个，没有 `git add`） |
+| `cargo check`（预设／`--no-default-features`） | **两套绿**（我这侧与整合後各一次） |
+| `cargo test --release --lib`（整合後，协调者跑） | **769 passed / 0 failed**（603 ignored，139.5 s） |
+| `OpenKoikatsu` Development ／ `OpenKoikatsuEditor` | **都 `Result: Succeeded`**（整合後的混合编译） |
+| 读卡器实跑 | `C050_kks.png` ⇒ 32 个部件、`status: applied` |
+
+**而我提交时写的是「测试还在跑、没有结果；UE 两目标没建」** ⇒ **那两句现在有结果了，补在这里**（提交讯息不改，改了也没人会回头看）。
+
+### ⇒ ② **而「769 passed」答的不是「我那道门过了吗」**
+
+我在 `mods.rs` 加的那道门（`body_sex_follows_the_resolved_body_not_the_card`）**插在另一个测试函式的 body 里面**
+（我挑的 anchor 正好在那个 fn 内部）⇒ **嵌套在 fn body 里的 `#[test]` 不会被 harness 收集**
+⇒ **它不在那 769 个里面**，而编译器只给一条 `function … is never used` 的 warning。
+⇒ **所以 `e6f1899d6` 的提交讯息里「那道门（含反面臂）」那一句是错的** —— **那道门存在，但没有在跑。**
+⇒ **而这是一个读数身分的问题**：**769 这个数字是真的，而它答的不是我要问的那一个**
+（和协调者同一晚那个 base 的错同族：**证据是真的，答的不是那个问题**）。
+⇒ **而这正是我自己立的「每加一条新警报，先让那个条件发生一次、看它响」在测试上的形式** —— **这次我没对自己做。**
+
+### ③ 那个别名与这一刀不是同一层的两次（补上提交讯息里没写的那一句）
+
+`card.rs:275` 的 `me_mat_key`（A 线的 `75a1cbef0`）把 `cm_m_body` 当 `cf_m_body` 查
+⇒ **而它是 ME 的比对键本身、比对两侧都过它** ⇒ **幂等，不与这一刀冲突。**
+⇒ **而它修的是另一件事**：**KK 的 draw 材质（`cm_m_body`／`cf_m_body`，`ChaControl.cs:8837`）
+与 renderer 材质（两性都是 `cf_m_body`）是两个名字，而卡的 ME 覆写 address 的是 renderer 那个**
+⇒ **那对「真的男卡」永远成立** ⇒ **所以它在这一刀之後仍然在用，不是死分支。**
+
+### ④ 这一格的验收**永远需要两侧**
+
+**腹部那个洞是渲染出来的，CLI 看不到** ⇒ **成因侧的读数（身体 prefab／材质／uncensor asset）在我这里，
+画面在 B 线那里** ⇒ **而那就是协调者把正向与反面分给两边做的理由。**
+
