@@ -451,6 +451,33 @@ public sealed class KKCardShot : BaseUnityPlugin {
                     w.WriteLine(i + "\t" + R(p[i].x) + "\t" + R(p[i].y) + "\t" + R(p[i].z) + "\t" + uv(u0, i) + "\t" + uv(u1, i) + "\t" + uv(u2, i) + "\t" + uv(u3, i) + "\t" + cc);
                 }
             }
+            // 264-228: the original's delivered side. blendshapes-<name>.tsv = every blend shape's name and the weight the
+            // live game holds right now (the eye-open clamp, ChaControl.cs:7440, is expected to leave 92 on the eye shapes);
+            // bakedmesh-<name>.tsv = BakeMesh (blend shapes + skinning) in the renderer's space, same rows and order as
+            // mesh-<name>.tsv, with the renderer's transform in the header so it can be put into world units.
+            if (skin != null && mesh != null) {
+                using (var w = new StreamWriter(output + ".blendshapes-" + r.name + (written > 0 ? "-" + written : "") + ".tsv")) {
+                    w.WriteLine("# mesh=" + mesh.name + " blendShapeCount=" + mesh.blendShapeCount);
+                    w.WriteLine("index\tname\tweight\tframes");
+                    for (int b = 0; b < mesh.blendShapeCount; b++)
+                        w.WriteLine(b + "\t" + mesh.GetBlendShapeName(b) + "\t" + R(skin.GetBlendShapeWeight(b)) + "\t" + mesh.GetBlendShapeFrameCount(b));
+                }
+                var baked = new Mesh(); skin.BakeMesh(baked);
+                Vector3[] bp = baked.vertices;
+                Transform tr = r.transform;
+                using (var w = new StreamWriter(output + ".bakedmesh-" + r.name + (written > 0 ? "-" + written : "") + ".tsv")) {
+                    w.WriteLine("# mesh=" + mesh.name + " baked_vertices=" + bp.Length + " shared_vertices=" + mesh.vertexCount +
+                        " pos=" + R(tr.position.x) + "," + R(tr.position.y) + "," + R(tr.position.z) +
+                        " rot=" + R(tr.rotation.x) + "," + R(tr.rotation.y) + "," + R(tr.rotation.z) + "," + R(tr.rotation.w) +
+                        " lossyScale=" + R(tr.lossyScale.x) + "," + R(tr.lossyScale.y) + "," + R(tr.lossyScale.z));
+                    w.WriteLine("i\tbx\tby\tbz\twx\twy\twz");
+                    for (int i = 0; i < bp.Length; i++) {
+                        Vector3 wp = tr.position + tr.rotation * bp[i]; // ASSUMES BakeMesh already carries the lossy scale (check against bx*lossyScale before using w*)
+                        w.WriteLine(i + "\t" + R(bp[i].x) + "\t" + R(bp[i].y) + "\t" + R(bp[i].z) + "\t" + R(wp.x) + "\t" + R(wp.y) + "\t" + R(wp.z));
+                    }
+                }
+                UnityEngine.Object.Destroy(baked);
+            }
             written++;
         }
         File.WriteAllText(output + ".mesh-dump.txt", "wanted\t" + names + "\nwritten\t" + written + "\n");
@@ -1078,7 +1105,8 @@ public sealed class KKCardShot : BaseUnityPlugin {
             // pass drawn, read directly rather than inferred from a perturbation).
             string hideAb = Environment.GetEnvironmentVariable("OK_KK_HIDE_AB");
             if (!string.IsNullOrEmpty(hideAb)) {
-                var hideNames = new HashSet<string>(hideAb.Split(','));
+                // '|' separates arms (264-228: eyeball pair | lash pair); every name in any arm counts for the reads below.
+                var hideNames = new HashSet<string>(hideAb.Split(',', '|'));
                 foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true)) {
                     if (!r.enabled || !r.gameObject.activeInHierarchy) continue;
                     foreach (Material m in r.sharedMaterials) {
@@ -1168,20 +1196,29 @@ public sealed class KKCardShot : BaseUnityPlugin {
                         if (which == "baked") UnityEngine.Object.Destroy(mesh);
                     }
                 }
-                var hidden = new List<Renderer>();
-                foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true))
-                    if (r.enabled && hideNames.Contains(r.name)) { r.enabled = false; hidden.Add(r); }
-                foreach (var v in views) {
-                    if ((string)v[0] != "torso") continue;
-                    Vector3 c = (Vector3)v[1]; float size = (float)v[2];
-                    camera.orthographicSize = size;
-                    camera.transform.position = c + new Vector3(0f, 0f, 3f); camera.transform.LookAt(c);
-                    camera.Render();
-                    RenderTexture.active = rt; capture.ReadPixels(new Rect(0, 0, W, H), 0, 0); capture.Apply();
-                    File.WriteAllBytes(output + ".shot-torso.hide.png", capture.EncodeToPNG());
+                // OK_KK_MAT_AB_VIEW picks the view (default torso); each '|' arm is its own shot: .hide.png, .hide2.png, ...
+                // plus .hide0.png, the same view with nothing hidden taken in this same pass, because hide mode changes how
+                // the whole run draws lines (264-206) and an arm is only comparable with its own run.
+                string hideView = Environment.GetEnvironmentVariable("OK_KK_MAT_AB_VIEW"); if (string.IsNullOrEmpty(hideView)) hideView = "torso";
+                string[] hideArms = hideAb.Split('|');
+                for (int ai = -1; ai < hideArms.Length; ai++) {
+                    var armNames = ai < 0 ? new HashSet<string>() : new HashSet<string>(hideArms[ai].Split(','));
+                    var hidden = new List<Renderer>();
+                    foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true))
+                        if (r.enabled && armNames.Contains(r.name)) { r.enabled = false; hidden.Add(r); }
+                    string tag = ai < 0 ? "hide0" : ai == 0 ? "hide" : "hide" + (ai + 1);
+                    foreach (var v in views) {
+                        if ((string)v[0] != hideView) continue;
+                        Vector3 c = (Vector3)v[1]; float size = (float)v[2];
+                        camera.orthographicSize = size;
+                        camera.transform.position = c + new Vector3(0f, 0f, 3f); camera.transform.LookAt(c);
+                        camera.Render();
+                        RenderTexture.active = rt; capture.ReadPixels(new Rect(0, 0, W, H), 0, 0); capture.Apply();
+                        File.WriteAllBytes(output + ".shot-" + hideView + "." + tag + ".png", capture.EncodeToPNG());
+                    }
+                    foreach (var r in hidden) r.enabled = true;
+                    w.WriteLine("hide_ab\t" + tag + "\t" + (ai < 0 ? "(none)" : hideArms[ai]) + "\tview=" + hideView + "\thidden=" + hidden.Count);
                 }
-                foreach (var r in hidden) r.enabled = true;
-                w.WriteLine("hide_ab\t" + hideAb + "\thidden=" + hidden.Count);
                 // The same triplet with every light's shadows off (shot-torso.ns.base / .ns.lw0 / .ns.hide): hiding the
                 // body also removes the shadow it casts on the clothes, so "no outline vs no body" outlines the body plus
                 // its shadow (264-99). Lights and _linewidthG are put back.

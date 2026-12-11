@@ -27326,3 +27326,19 @@ release → released 0 slot(s)                          ← 因为我本来就�
 - **红**：delivered 的 G 仍 < 0.80；或环的 G ≤ 188（不动）；或 R ≥ 207（反向）。照两次开卡规矩跑两次，两次之间环中位差 >2 阶 ⇒ 报「重建覆盖」那一族。
 - 形状不在这一条（下眼睑尺 264-226 另验；这一刀不该动形状：下眼睑线以下冷色像素 980／1,002 应在 ±10% 内不变，变了要报）。
 **规矩**（协调者，264-227 补的那张表）：**一个修法的验收要带一条「它不该动到的东西」的腿**——kage `_Color` 那一刀只动颜色，所以 264-226 的下眼睑计数（980／1,002）要留在 ±10% 内；先前的「修过头」守卫都在同一格里，这一条跨到另一格，而那正是共用码最常出事的方向。
+## 264-228（2026-12-11，F 树，f-yvonne）：原作 c06 的交付端读了——**活游戏里眼睛的 blend shape 权重是 `eye_face.f00_def_cl`=33、`f00_def_op`=67**（其余 eye 形状全 0；嘴 `kuti_face.f00_def_cl`=100），**不是**我们一直假设的「两侧都 0.92」；遮挡检查：藏睫毛线对，开口中位 26／27 **不变** ⇒ 「被睫毛挡出来的开口」排除；cf_O_face 的 rest／baked 两份 dump 已出（2,695 顶点，两份同长）给痛点线做逐行比
+
+**探针改动**（`Tools/GamePoseProbe/KKCardShot.cs`、`run_kk_card_shot.lua`；`build_kk.lua` 重建）：
+- `--mesh-dump <renderer>` 对 SkinnedMeshRenderer 另写 `blendshapes-<name>.tsv`（每个 blend shape 的名字、当下 `GetBlendShapeWeight`、帧数）与 `bakedmesh-<name>.tsv`（`BakeMesh`＝blend shape＋skinning 之后，行序同 `mesh-<name>.tsv`；表头带 renderer 的 position／rotation／lossyScale；`w*` 栏**假设** BakeMesh 已含 lossy scale，没验，用之前先核）。
+- `--hide-ab` 可用 `|` 分臂、跟 `--ab-view` 选视角；每臂一张 `shot-<view>.hide.png`／`.hide2.png`…，另拍 **`.hide0.png`（同一段、什么都不藏）** ⇒ 臂只跟自己这一跑的 hide0 比（264-206：hide 模式会改整跑的描边）。
+**跑**：`run_kk_card_shot.lua --cards Saved/KKCompatCards/c06.png --tag EyeOpenSrc1211 --mesh-dump cf_O_face --hide-ab 'cf_Ohitomi_L,cf_Ohitomi_R|cf_O_eyeline,cf_O_eyeline_low' --ab-view head`；BepInEx config 3315／plugins 510，0 差异。输出 `Saved/Tests/EyeOpenSrc1211/`。
+**① 三份 dump 的用途**（协调者要写在旁边）：`Card01.mesh-cf_O_face.tsv`（rest，sharedMesh）＝**验 index 空间＋验我们的解码**（与我们解码的 rest positions 逐行比：一致 ⇒ 两边同一个 index 空间、解码自洽；不一致 ⇒ 停，不配对顶点）＋**给 baked 的行序基准**；`Card01.bakedmesh-cf_O_face.tsv`＝**原作的交付端**（index 空间验过之后才用）；`Card01.blendshapes-cf_O_face.tsv`＝当下权重。rest 与 baked 都是 2,695 顶点（`vertexCount` 一致）。
+**② 权重**（`blendshapes-cf_O_face.tsv`，91 个形状）：非零只有 `0 eye_face.f00_def_cl 33`、`1 eye_face.f00_def_op 67`、`28 kuti_face.f00_def_cl 100`。⇒ 探针那时 `ChangeEyesBlinkFlag(false); ChangeEyesOpenMax(1f)`，而活游戏交付的是 **cl 33／op 67**，不是 op 92（或 cl 8）。**没解释**：这两个权重与 `ChaControl`／FBS 的「开眼率」怎么对应（是 openRate 0.67、还是 cl／op 两形状的另一种混合）要读源码，不从这两个数反推。**它动到的东西**：264-201 那张原作图的身分（「两侧 0.92」是读源码推出来的前提，在活游戏里不成立或不是同一个量）⇒ 我们这侧交付的 eye 权重要读出来对照（下一步，读卡器 `ok.Debug` 或开卡 log 里有没有那一栏待查）。
+**③ 遮挡**（opening 尺 264-201 第二把，左眼中心 (729,680)、右 (867,680)，d=5）：
+| 臂 | 左 中位／最大／两侧 | 右 中位／最大／两侧 |
+|---|---|---|
+| 一般 `shot-head.png` | 26／43／22 | 27／43／20 |
+| hide0（同段不藏） | 26／43／22 | 27／43／20 |
+| 藏眼白对（`cf_Ohitomi_L/R`） | 15／43／6 | 24／43／6 |
+| 藏睫毛线对（`cf_O_eyeline`／`_low`） | **26**／33／22 | **27**／33／19 |
+⇒ 这一跑的 hide0 与一般拍完全相同（头部视角没被 hide 模式改到）；与 264-201 的原作 26／27 一致。**藏睫毛线：中位不变**（最大值 43→33 是睫毛旁那几列）⇒ **睫毛没有挡住开口** ⇒ 第三种可能的「睫毛遮挡」那一半排除。藏眼白：开口变小——眼白就是被量的那块，后面是脸的眼窝（皮肤色），没有更大的开口露出 ⇒ 眼白不是遮挡件（它在睑缘后面）。图：`Saved/Tests/EyeOpenSrc1211/hide_arms_lefteye.png`（hide0｜藏眼白｜藏睫毛）。注意：藏眼白后虹膜仍在 ⇒ 虹膜是另一个 renderer（`cf_Ohitomi_L02`／`_R02`），这一臂没藏它。
