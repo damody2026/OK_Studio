@@ -49,6 +49,35 @@ fn bakes_a_tinted_face(main_name: &str, main_ab: &str, has_mask: bool) -> bool {
     main_name != "0" && main_ab != "0" && has_mask
 }
 
+/// **The shader names the face composite will accept, KKS always and KK behind a switch.**
+///
+/// The material is `cf_m_face_create` in both generations, but the shader on it is `Koikano/create_skinface`
+/// in KKS and **`Shader Forge/create_head`** in KK -- and this function used to name only the KKS one, so
+/// every KK card's face fell to `compose_face_texture_legacy`: a hand-written approximation that draws none
+/// of the original's layers (cheek, lip line, two paints, mole). Measured 2026-12-12 by running the same CLI
+/// against both trees: KKS reaches `path=create_skinface`, KK is refused here.
+///
+/// Accepting the KK spelling is the right direction, but it changes the face of **every** KK card at once --
+/// the reader, conversions, and every face baseline measured so far -- and the create path also asks
+/// questions the legacy path never asks (the create material and its textures), which an existing OK card
+/// has not recorded. So it is a switch, default off, until two readings come back: the picture (does the face
+/// move towards the original) and `ok_cards.lua verify` with the switch on (do existing cards still open).
+/// `OK_FACE_CREATE_KK=1` turns it on.
+pub(crate) fn kk_create_shader_enabled() -> bool {
+    std::env::var("OK_FACE_CREATE_KK").is_ok_and(|v| v == "1")
+}
+
+/// The accepted names, in the order they are tried. Split from the switch so a test can ask the question
+/// without touching the process environment (which every other test in this binary shares).
+pub(crate) fn create_shader_names_for(kk: bool) -> &'static [&'static str] {
+    if kk { &["Koikano/create_skinface", "Shader Forge/create_head"] }
+    else { &["Koikano/create_skinface"] }
+}
+
+fn create_shader_names() -> &'static [&'static str] {
+    create_shader_names_for(kk_create_shader_enabled())
+}
+
 pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatalog,
     card: &CardInfo, skin: [f32; 4], skin_sub: [f32; 4], outfit: i32,
     guids: &HashMap<String, PathBuf>) -> Option<Vec<u8>> {
@@ -134,16 +163,16 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
             crate::ok_log!("ok-extract: FACECREATE-REJECT no material \"cf_m_face_create\" in this bundle");
             return None;
         };
-        if material.shader != "Koikano/create_skinface" {
+        if !create_shader_names().contains(&material.shader.as_str()) {
             crate::ok_log!("ok-extract: FACECREATE-REJECT material cf_m_face_create has shader {:?}, \
-                            not \"Koikano/create_skinface\"", material.shader);
+                            not one of {:?}", material.shader, create_shader_names());
             return None;
         }
         Some((bytes,bundle,material))
     };
     let (bytes,bundle,material) = crate::mods::override_bundle(&game.join("mods"),ab).map(crate::unity::SourceBytes::from).and_then(candidate)
         .or_else(||crate::gamefs::read_source(game.join("abdata").join(ab)).ok().and_then(candidate))?;
-    if material.shader != "Koikano/create_skinface" { crate::ok_log!("face-create unexpected shader {}",material.shader);return None; }
+    if !create_shader_names().contains(&material.shader.as_str()) { crate::ok_log!("face-create unexpected shader {}",material.shader);return None; }
     let paint_mask = material.slot("_paintmask").and_then(|name| {
         let (_, png) = crate::unity::named_png_from_bytes(bytes.clone(), &[name])?;
         let png = super::flip_runtime_blit_v(png);
@@ -224,9 +253,14 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
     // only trace of it was `face compose path=legacy` with no reason attached. `Koikano/create_skinface` is
     // the KKS shader name; a KK tree may not carry it at all, in which case every KK card takes the
     // approximation and no reading says so.
-    let shader=match bundle.shader_pixel_dxbc_named("Koikano/create_skinface")
+    // Every accepted name, in order, on both bundles -- the same list the material test uses. Naming the
+    // KKS spelling here alone was the second gate a KK card would have failed even once the first accepted
+    // it, which is why these two sites move together.
+    let find_shader=|b:&crate::unity::ParsedBundle| create_shader_names().iter()
+        .find_map(|name| b.shader_pixel_dxbc_named(name));
+    let shader=match find_shader(&bundle)
         .or_else(||crate::gamefs::read_source(game.join("abdata").join(ab)).ok()
-            .and_then(|b|crate::unity::parse_bundle_ref(&b).shader_pixel_dxbc_named("Koikano/create_skinface"))) {
+            .and_then(|b|find_shader(&crate::unity::parse_bundle_ref(&b)))) {
         Some(s)=>s,
         None=>{
             crate::ok_log!("ok-extract: FACECREATE-FALLBACK no \"Koikano/create_skinface\" pixel shader in \
@@ -251,6 +285,37 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
         super::composite_overlay(&png,&overlay)
     } else { Some(png) }
 }
+#[cfg(test)]
+mod kk_create_shader_tests {
+    use super::{create_shader_names_for, kk_create_shader_enabled};
+
+    /// **Off by default, and both sites ask the same list.**
+    ///
+    /// The switch exists because accepting KK's spelling changes every KK card's face at once, so the gate
+    /// has to hold two things: that nothing changes until someone asks (the default), and that the two places
+    /// which test a shader name -- the material and the pixel DXBC -- cannot drift apart again. The second
+    /// mattered: naming KKS alone in the DXBC lookup would have failed a KK card at the *second* gate even
+    /// after the first accepted it, and that failure would have looked like "the switch does not work".
+    #[test]
+    fn the_kk_spelling_is_off_by_default_and_both_sites_share_the_list() {
+        assert_eq!(create_shader_names_for(false), ["Koikano/create_skinface"],
+            "with the switch off only the KKS spelling is accepted, so no card's face changes");
+        assert_eq!(create_shader_names_for(true),
+            ["Koikano/create_skinface", "Shader Forge/create_head"],
+            "with it on, KK's own spelling is accepted too (measured on the KK tree, 2026-12-12)");
+        assert!(!kk_create_shader_enabled() || std::env::var_os("OK_FACE_CREATE_KK").is_some(),
+            "the switch may only be on when its variable is set");
+
+        let source = include_str!("face_create_source.rs");
+        // Nobody may compare a shader name against a literal here again: both tests go through the list.
+        let literals = source.matches(concat!("shader != \"Koi", "kano/create_skinface\"")).count()
+            + source.matches(concat!("dxbc_named(\"Koi", "kano/create_skinface\")")).count();
+        assert_eq!(literals, 0,
+            "a shader-name test is hard-coded to the KKS spelling again -- that is the shape that kept every \
+             KK card on the legacy approximation, and it is invisible because the reject was silent");
+    }
+}
+
 #[cfg(test)]
 mod tinted_face_tests {
     use super::bakes_a_tinted_face;
