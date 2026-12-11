@@ -44,4 +44,18 @@ function M.describe(r)
   return ("%d part(s) from %d zipmod(s): %s"):format(r.parts, #r.names, table.concat(list, "; "))
 end
 
+-- Whether `made` (a card just produced) is MORE absent than `had` (the card it would replace): nil when it is not,
+-- else a sentence naming what it would bake in. Why this exists (2026-12-11): a card made again on a machine that
+-- lacks a zipmod the card used keeps the same okId and still strict-opens -- its gaps are simply recorded as okAb --
+-- so replacing the old card with it bakes the loss into the heroine, silently. `verify` catches such a card later
+-- (ABSENT, since 2026-11-27), but by then the old card is gone. Equal counts are allowed: a card that was already
+-- absent for the same zipmods is no worse off.
+function M.worse(made, had)
+  local new, old = M.of(made), M.of(had)
+  local was = old and old.parts or 0
+  if not new or new.parts <= was then return nil end
+  return ("the card made here is missing more than the one it would replace (%d part(s) before, now %s)")
+    :format(was, M.describe(new))
+end
+
 return M

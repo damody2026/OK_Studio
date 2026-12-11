@@ -448,7 +448,17 @@ elseif cmd == "remake" and pos[1] then
         print(rows[#rows]:sub(1, 300)); io.stdout:flush()
         return
       end
-      path.write_bytes(card, voice.keep(path.read_bytes(made), card), { atomic = true })
+      -- Strict-opening is not enough to replace her: a card made on a machine that lacks a zipmod it used opens
+      -- just fine, because its gaps are recorded as okAb -- and those parts then never show on any machine
+      -- (2026-11-27: fourteen bald scene cards). So the new card must not be more absent than the old one.
+      local made_bytes = path.read_bytes(made) or ""
+      local worse = absent.worse(made_bytes, path.read_bytes(card) or "")
+      if worse then
+        rows[#rows + 1] = "FAIL\t" .. path.name(card) .. "\t" .. worse .. ", kept the old one"
+        print(rows[#rows]:sub(1, 300)); io.stdout:flush()
+        return
+      end
+      path.write_bytes(card, voice.keep(made_bytes, card), { atomic = true })
       fixed = fixed + 1
       rows[#rows + 1] = "fixed\t" .. path.name(card) .. "\tokId " .. (before or "(none)")
       print(rows[#rows]:sub(1, 300)); io.stdout:flush()
