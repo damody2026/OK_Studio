@@ -920,9 +920,15 @@ pub(crate) fn report_detail_mask(role: &str, mesh: &crate::unity::ExtractedMesh)
     let scale = show("_DetailMaskScale", 0.5);
     let spec = show("_notusetexspecular", 0.0);
     let slot = mesh.mat.as_ref().and_then(|m| m.slot("_DetailMask")).unwrap_or("<none>").to_string();
+    // The five-tuple itself, because "we wrote the sRGB bit" and "the bit is on the mesh the part is built
+    // from" are two different claims: the mark lives in `resolve_head_detail_texture`, and whether the face
+    // passes through that function at open is exactly what this field answers (2026-12-12, after the reader
+    // showed the texture arriving without an sRGB flag while both gates were green).
+    let rt = mesh.runtime_textures.get("_DetailMask")
+        .map_or("<absent>".to_owned(), |s| format!("[filter{} wrap{},{} srgb{} mip{}]", s[0], s[1], s[2], s[3], s[4]));
     let Some(png) = mesh.detail_mask_png.as_ref() else {
         crate::profile::line(format!(
-            "ok-extract: DETAILMASK role={role} part={} NO MASK BOUND (asset slot={slot}) \
+            "ok-extract: DETAILMASK role={role} part={} NO MASK BOUND (asset slot={slot}) rt={rt} \
              _DetailMaskScale={scale} _notusetexspecular={spec}", mesh.name));
         return;
     };
@@ -961,7 +967,7 @@ pub(crate) fn report_detail_mask(role: &str, mesh: &crate::unity::ExtractedMesh)
         }
     }
     crate::profile::line(format!(
-        "ok-extract: DETAILMASK role={role} part={} slot={slot} size={w}x{h} rect={rect:?} \
+        "ok-extract: DETAILMASK role={role} part={} slot={slot} rt={rt} size={w}x{h} rect={rect:?} \
          rect_mean={} rect_px={n_in} whole_mean={} _DetailMaskScale={scale} _notusetexspecular={spec}{wrote}",
         mesh.name, mean(inside, n_in.max(1) as f64), mean(all, (w as u64 * h as u64).max(1) as f64)));
 }

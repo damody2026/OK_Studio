@@ -284,14 +284,22 @@ pub(crate) fn runtime_texture_catalog_wrap_matches_native() {
 /// here" would flip those the wrong way. A texture's sRGB is decided by what that shader expects at that slot,
 /// not by whether it was composited -- each one needs its own pair of readings first.
 pub(crate) fn mark_face_detail_mask_srgb(ln: &str, mesh: &mut ExtractedMesh) {
-    if !ln.contains("face") || mesh.detail_mask_png.is_none() { return }
-    match mesh.runtime_textures.get_mut("_DetailMask") {
+    mark_face_detail_mask_srgb_map(ln, mesh.detail_mask_png.is_some(), &mut mesh.runtime_textures);
+}
+
+/// The same on the map alone, for the site in `unity::attach_material_texs` that writes the entry: there the
+/// material is already borrowed out of the mesh, so a whole-mesh `&mut` will not compile.
+pub(crate) fn mark_face_detail_mask_srgb_map(
+    ln: &str, has_mask: bool, runtime_textures: &mut std::collections::BTreeMap<String, [i32; 5]>,
+) {
+    if !ln.contains("face") || !has_mask { return }
+    match runtime_textures.get_mut("_DetailMask") {
         // Only the sRGB bit is this cut's claim; filter, wrap and mip stay whatever the source said.
         Some(settings) => settings[3] = 1,
         // No entry at all means the UE side falls back to its own defaults, and those are what made the
         // texture arrive unflagged. The other four fields here are the neutral ones (bilinear, clamp, no
         // mip policy): this cut asserts the sRGB bit, and says so rather than implying the rest was measured.
-        None => { mesh.runtime_textures.insert("_DetailMask".into(), [1, 0, 0, 1, 0]); }
+        None => { runtime_textures.insert("_DetailMask".into(), [1, 0, 0, 1, 0]); }
     }
 }
 
@@ -1447,6 +1455,27 @@ mod face_detail_srgb_tests {
     /// one literal, and `include_str!` of this very file then found *the assertion's own string* -- so the gate
     /// passed on a tree where the call site had been deleted (caught by its reverse arm, 2026-12-12). A gate
     /// that reads the file it lives in can end up testing itself; splitting the literal is what stops it.
+    /// **And the site that actually writes the entry at open, which is a different one.**
+    ///
+    /// The first version of this cut only marked inside `resolve_head_detail_texture`. The head *details* go
+    /// through that; the face does not, at open -- so the mesh the part was built from still carried srgb=0,
+    /// the reader drew the old picture, and **both of this module's other gates were green while it did**
+    /// (2026-12-12). The mark now sits where `unity::attach_material_texs` writes the entry, which is the one
+    /// place the face's mask cannot avoid.
+    ///
+    /// **A gate cannot close the rest of this.** "The bit is on the mesh" is what these tests can see; "the
+    /// bit reached the texture UE created" needs a session, a game tree and the reader, and the thing that
+    /// answers it is the `rt=[… srgb… ]` field on the `DETAILMASK` line plus `OK_MATERIAL_BINDING_AUDIT`'s
+    /// `srgb=` in the reader's log. So this class of cut is not done when the gates are green -- it is done
+    /// when someone has read one of those two lines.
+    #[test]
+    fn the_binding_site_marks_it() {
+        let needle = concat!("mark_face_detail_mask_srgb_map(&scope, true, &mut ", "m.runtime_textures)");
+        assert!(include_str!("../src/unity.rs").contains(needle),
+            "the face's detail mask is marked sRGB where its entry is written (unity::attach_material_texs); \
+             without it the open path hands UE a linear mask and only the reader's log says so");
+    }
+
     #[test]
     fn the_head_path_still_marks_it() {
         let needle = concat!("mark_face_detail_mask_srgb(&", "ln, mesh);");

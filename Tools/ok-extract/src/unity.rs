@@ -5783,6 +5783,13 @@ impl ParsedBundle {
                             i32::from(sampling.srgb), sampling.mip_count,
                         ]);
                     }
+                    // **The face's is sampled sRGB, and the mark belongs here, where the entry is written.**
+                    // It first went into `head_body::resolve_head_detail_texture`, which the head *details* go
+                    // through; the face does not, at open, so the bit was still 0 by the time the part was
+                    // built from this mesh and the reader drew the old picture with both gates green
+                    // (2026-12-12). Marking at the point the entry is created leaves no window to miss.
+                    let scope = format!("{} {}", m.name.to_ascii_lowercase(), mat.name.to_ascii_lowercase());
+                    crate::head_body::mark_face_detail_mask_srgb_map(&scope, true, &mut m.runtime_textures);
                 }
             }
             if let Some(name) = mat.slot("_LineMask") {
