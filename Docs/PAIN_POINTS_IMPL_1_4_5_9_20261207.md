@@ -10754,3 +10754,31 @@ head 的修正，`extract.rs` 的 `head_correct` 与 `body_head_scale`）
 鞋与贴布 0），**而画面「外套完整、没有洞、深色衬衫下摆鼓出」，与执行时 set 40 那一帧同形状**；
 **c08 的 400k 取样像素 0 个变化**。**而胸口它没有单独量**（`verts_on_bust` 是我这侧的数），只有目视不变。
 
+## §AR143　冷开基准找不到卡那一格：**扩充搜寻清单，不换预设**（协调者裁）
+
+### ① 为什麼是「扩充」而不是「换」（协调者给的那个冲突）
+
+**`Saved/` 是可丢弃的** —— 启动资料在 `Content`，`Saved` 里的东西要能用脚本重建
+⇒ **把一条硬规矩的预设路径指到 `Saved/Tests/CardOpenBaseline`，等於让它依赖一个随时可以被清掉的目录。**
+⇒ 所以 `Content/CharacterCards/CrowdAPNG` **仍然排第一**，後面两处只是这台机器上那六张实际待的地方。
+
+### ② 落了三件
+
+| | 内容 |
+|---|---|
+| 搜寻顺序 | `OK_TEST_CARDS` → `Content/CharacterCards/CrowdAPNG` → **`Saved/Tests/CardOpenBaseline`** → **`Saved/Reports/baseline-cards`**（F 那一份） |
+| 报错 | **多印「Looked in:」把找过的目录逐行列出**，并加一句 **「Do NOT swap in other cards: a baseline of six different cards is not comparable with the stored one.」** |
+| 注解 | 写明「扩充不换」的理由（`Saved/` 可丢弃）、「换卡＝不可比」、以及**已知限界：那六张是角色卡、永远不进版控 ⇒ 乾净 checkout 上这条硬规矩跑不起来**（那不是脚本的 bug，是「版控只放程式码与自製内容」的直接後果） |
+
+### ③ 两臂都跑过
+
+- **正面臂**：**不给 `-Cards` 就自己找到那六张**（1 轮：TOTAL 6.31 s、**`work from scratch 448`** ⇒ 与前一次的 448 一致）；
+- **反面臂**：`-Cards` 指一个空目录 ⇒ 报错**列出六张卡名 ＋ `Looked in:` 那一行 ＋ 不要换卡那一句**。
+
+### ④ 而那个 0.03% 与 B 线的秒级读数是一对（协调者③）
+
+**我这侧的直接量**：那一段 `preg-resolved` **0.6–1.3 ms**；
+**B 线的整体量**：开卡 8.0 s 对修法前 9.1／8.3 s，**噪声约 1 s**
+⇒ **两个读数对得上，而且正好解释为什麼它那边看不出差别** ——
+**噪声吞掉的东西要用更细的尺去量**，而「整体没变慢」与「那一段花了多少」是两个问题。
+

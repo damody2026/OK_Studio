@@ -39,10 +39,23 @@ local CARDS = {
   "crowd_C001.png", "crowd_C006.png", "crowd_C049.png",
   "demo_C050.png", "heroine_klara.png", "heroine_megumin.png",
 }
--- 測試卡不進版控，放哪是本機的事：OK_TEST_CARDS 指定，否則用專案裡的 CrowdAPNG。
+-- 測試卡不進版控，放哪是本機的事：OK_TEST_CARDS 指定，否則依序找下面這幾處。
+--
+-- **搜尋清單是擴充的，預設不換到 `Saved/` 底下**：`Saved/` 是可丟棄的（啟動資料在 `Content`，
+-- `Saved` 裡的東西要能用腳本重建），而把一條硬規矩的預設路徑指到那裡，等於讓它依賴一個隨時
+-- 可以被清掉的目錄。所以 `Content/CharacterCards/CrowdAPNG` 仍然排第一，後面兩處只是這台機器
+-- 上那六張實際待的地方（2026-12-12：E 的 CrowdAPNG 一張都沒有，六張在 Saved/Tests 底下）。
+--
+-- **而撞到「卡不在」時最省事的做法恰好是最錯的做法**：換六張卡跑出來的數字與存著的基準不可比
+-- （六張換四張連腳本自己都會擋，換成另外六張它擋不住）⇒ 要補的是卡的位置，不是名單。
+--
+-- **已知限界（不修，記著）**：那六張是角色卡，永遠不進版控 ⇒ 在一個乾淨的 checkout 上這條硬規矩
+-- 跑不起來。那不是這支腳本的 bug，而是「版控只放程式碼與自製內容」的直接後果。
 local DEFAULT_CARDS = {}
 if os.getenv("OK_TEST_CARDS") then DEFAULT_CARDS[#DEFAULT_CARDS + 1] = os.getenv("OK_TEST_CARDS") end
 DEFAULT_CARDS[#DEFAULT_CARDS + 1] = root .. "/Content/CharacterCards/CrowdAPNG"
+DEFAULT_CARDS[#DEFAULT_CARDS + 1] = root .. "/Saved/Tests/CardOpenBaseline"
+DEFAULT_CARDS[#DEFAULT_CARDS + 1] = root .. "/Saved/Reports/baseline-cards"
 local USAGE = [[
 Tools\lua\lua.exe Tools\card_open_baseline.lua [-Cards DIR] [-Library DIR] [-Rounds N]
   [-Out FILE] [-Compare FILE|latest] [-NoBuild]
@@ -121,8 +134,14 @@ for _, name in ipairs(CARDS) do
   if path.is_file(full) then paths[#paths + 1] = full else missing[#missing + 1] = name end
 end
 if #missing > 0 then
-  error(("%d of the %d baseline cards are missing from %s:\n  %s\nGive -Cards <folder> that holds all of them.")
-    :format(#missing, #CARDS, cards_dir, table.concat(missing, "\n  ")))
+  -- 列出「找過哪幾個目錄」，不只是「少了哪幾張卡」：下一個人要知道該把卡放哪，
+  -- 而不是去想辦法換卡（換掉就與存著的基準不可比了）。
+  local searched = {}
+  for _, dir in ipairs(o.cards and { cards_dir } or DEFAULT_CARDS) do searched[#searched + 1] = "  " .. dir end
+  error(("%d of the %d baseline cards are missing from %s:\n  %s\nLooked in:\n%s\n"
+    .. "Put the six where one of those can see them, or give -Cards <folder> that holds all of them.\n"
+    .. "Do NOT swap in other cards: a baseline of six different cards is not comparable with the stored one.")
+    :format(#missing, #CARDS, cards_dir, table.concat(missing, "\n  "), table.concat(searched, "\n")))
 end
 
 local exe = root .. "/Tools/ok-extract/target/release/ok-card-open-bench.exe"
