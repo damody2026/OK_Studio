@@ -8548,3 +8548,44 @@ verify:  ok  A_worn.png     parts=53
 **一张卡、三趟、一台机器、同一个库**；**没量「整个资料夹 × N 张卡」的累积**，
 **也没量冷快取**（`OK_NOCACHE=1` 本来就在那条路上设着）。
 
+## §AR89　**B 线第三臂那个 `off` 读数是陈旧画面 —— 而原因在我给的那条指令**（已修并实测）
+
+B 线量到「闸门关掉、`rate` 回 0.920000，而开口仍是 25／26」⇒ 协调者据此把
+「每帧那一层到得了画面」降为 UNDETERMINED。**而那个读数无效，理由是我的工具。**
+
+### ① 三问的答案（读碼）
+
+**Q2 有没有消费者：有。** `KKPreviewActor.cpp:11219`
+`OKFbsWriteTransition(Desired, Slot.EyePatterns, FaceTransitions[1], EffectiveFaceRate(1))`
+⇒ **每帧把那个 rate 写进 morph 权重** ⇒ **到得了网格。**
+
+**而「闸门关掉画面不动」的成因**：`AdvanceFaceAnimation`（`:10838`／`:10852`）
+**的变更侦测是「同一帧内，推进前的 rate 对推进後的 rate」**
+⇒ **主控台改 cvar 发生在帧与帧之间** ⇒ **那一帧前後读到的都是新值** ⇒ `Changed` 为 false
+⇒ **`ApplyMouth()` 不被呼叫** ⇒ **网格保留上一次 refresh 的权重，而 trace 与指令印的是新值。**
+⇒ **读数说一套、画面说另一套，而两边各自看起来都正常。**
+
+**Q1 每帧决定眼睑的是**：`ApplyMouth()` 写出去的那一族 morph 权重，**而它只在 `Changed` 时重写。**
+**Q3 原作那一侧**：`FBSBase.CalculateBlendShape` → `SetBlendShapeWeight`，**同样是 blend shape**
+⇒ **两侧是同一条路**，不是「两条不同的路给出同一个画面」。
+**而 `FBSW` 始终 8／92 与此不矛盾**：那是 Rust 开卡时烘进网格的那一层（`apply_default_fbs`），
+**每帧那一层在 UE 侧写 morph，Rust 看不到**（§AR67 已记，这里再钉一次）。
+
+### ② 修法与实测（UE 两目标重建）
+
+`ok.EyeCorrect.Set` **带参数时自己呼叫 `ApplyMouth()`**。
+**视线固定在 (0.218, −0.218, −0.313)、只切闸门**，同取景两张：
+
+```
+image_diff  changed_in=8203  changed_out=78   mean_in=50.3  mean_out=0.05
+            worst tile=180.5 @ (120,360)（左眼）  整图 mean=2.82
+```
+⇒ **画面真的跟着闸门动** ⇒ **「每帧那一层到得了画面」是对的，不必降级**
+⇒ **而 B 线那三臂要用新的二进位重跑**：它的 `off` 那一张拍到的是上一次 refresh 的画面。
+
+### ③ 没做的那一半（明写）
+
+- **没有量「只在变化时重算」这条路上还有哪些外部改动同样侦测不到**
+  （`ok.EyeGaze` 走 `SetEyeGaze`、那条有自己的刷新，所以视线那几张是有效的）；
+- **没有改那个侦测本身**（只让我的指令自己付刷新）——**改侦测要先知道谁会被多刷。**
+
