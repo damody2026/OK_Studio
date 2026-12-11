@@ -838,10 +838,23 @@ pub(crate) fn materials_in(ser: &unity_asset_binary::asset::SerializedFile, tex_
         if let Ok(object) = UnityObject::from_serialized_file(ser, info) {
             let n = shader_runtime_name(&object);
             if !n.is_empty() {
-                shader_id_name.insert(object.path_id(), n);
+                shader_id_name.insert(object.path_id(), n.clone());
             }
             if let Some(has_rim) = shader_declares_property(&object, "_rimV") {
                 shader_id_rim.insert(object.path_id(), has_rim);
+            }
+            // **The `[Gamma]` attribute of the shadow colour, from the shader asset we already have open.**
+            // Our own tables say `Gamma=false` for every `_shadowcolor` row, which sends the saved 0.6298 as
+            // is; with the attribute the original's shader sees 0.3545 instead. One line per shader that
+            // declares the property, so the answer is in any log that touched the bundle (2026-12-12).
+            if !n.is_empty() {
+                for name in ["_shadowcolor", "_ShadowColor"] {
+                    if let Some(flags) = super::shader_property_flags(&object, name) {
+                        crate::profile::line(format!(
+                            "ok-extract: SHADERPROP shader={n} property={name} flags={flags} \
+                             gamma={} (Unity ShaderPropertyFlags::Gamma=32)", flags & 32 != 0));
+                    }
+                }
             }
             if let Some(state) = super::shader_pass_state(&object) {
                 shader_id_state.insert(object.path_id(), state);
