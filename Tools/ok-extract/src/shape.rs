@@ -1733,6 +1733,11 @@ pub(crate) fn apply_body_shape_keys_masked(
     }
     let only = apply_dst_locals(skel, DST_BODY, &dst);
     if std::env::var("OK_NOFIX").is_err() {
+    // **Both numbers are the original's, not ours.** `ShapeBodyInfoFemale` sets the two `fixCorrectBone`
+    // local X by the same rule: `(typeBone == 0) ? -0.01563369 : correctValue[30].vctPos.x` and
+    // `(typeBone == 0) ? 0.01560147 : correctValue[31].vctPos.x` -- KKS `:1053`/`:1058`, KK `:1011`/`:1016`
+    // (same values, the ternary written the other way round). Found by grepping the decomp for the digits
+    // themselves, which is the one key that reads the same in both code bases (2026-12-12).
     let (sh_l, sh_r) = if type_bone == 0 {
         (-0.01563369f32, 0.01560147f32)
     } else {
