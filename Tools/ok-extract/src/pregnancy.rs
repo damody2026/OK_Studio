@@ -180,6 +180,11 @@ pub fn apply(session:&mut OkSession,settings:&Settings)->bool{
     changed.positions.clone_from(&changed.rest_positions);changed.normals.clone_from(&changed.rest_normals);
     // Both the native private GPU stream and inspection geometry use this source.
     if !settings.enabled||settings.get("inflationSize")==0.{part.rest_positions.clone_from(&session.editor_pregnancy.original[i].0);part.rest_normals.clone_from(&session.editor_pregnancy.original[i].1);}else{part.rest_positions.clone_from(&changed.rest_positions);part.rest_normals.clone_from(&changed.rest_normals);}
+    // **The result end, and it only runs where `apply` does** (the OK-card path and the reader; the CLI
+    // never calls `apply`). `preg-eligible` says whether a part *could* move; this says whether it did.
+    let moved=changed.rest_positions.iter().zip(&original.0).filter(|(a,b)|a!=b).count();
+    crate::ok_log!("ok-extract: preg-moved part={} role={} private_rig=true moved={moved}/{}",
+     part.name,part.role,original.0.len());
     runtime.replace_source(changed);
    }
    continue;
@@ -193,6 +198,9 @@ pub fn apply(session:&mut OkSession,settings:&Settings)->bool{
    let p=point(&skin,source[j]);let cloth=if part.role=="body"{0.}else{0.13/120.+0.13/100.*settings.get("inflationClothOffset")};
    let changed=sculpt(p,settings,cloth);if changed!=p{part.rest_positions[j]=point(&mat_inv_pub(&skin),changed);}
   }
+  let moved=part.rest_positions.iter().zip(source).filter(|(a,b)|a!=b).count();
+  crate::ok_log!("ok-extract: preg-moved part={} role={} private_rig=false moved={moved}/{}",
+   part.name,part.role,source.len());
   if part.rest_positions!=*source{
    let mut normal=vec![[0.;3];source.len()];for triangle in part.indices.chunks_exact(3){let [a,b,c]=[triangle[0] as usize,triangle[1] as usize,triangle[2] as usize];if a>=normal.len()||b>=normal.len()||c>=normal.len(){continue;}
     let u=sub(part.rest_positions[b],part.rest_positions[a]);let v=sub(part.rest_positions[c],part.rest_positions[a]);let cross=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];for k in[a,b,c]{normal[k]=add(normal[k],cross);}}

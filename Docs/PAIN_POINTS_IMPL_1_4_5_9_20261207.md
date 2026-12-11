@@ -10366,3 +10366,48 @@ if !indices.iter().zip(weights).any(|(b,w)| *w>0. && eligible[*b])     // 要被
 **条件全绿时，结果端那一行才是唯一能往下走的** ⇒ **所以两端不是二选一，是有次序的**：
 **先问前提（便宜、能一次砍掉整族），前提全绿再问结果（贵、要跑那条路）。**
 
+## §AR133　结果端：**衣服有动**（衬衫 239、外套 129）⇒ 缺口在「动了之後有没有上画面」
+
+### ① 先解决「CLI 根本不跑 `apply`」：`OK_PREG_APPLY=<size>`（只为诊断）
+
+**转 OK 卡那条路走不通**：c12 转出来的卡 **115.2% 超过大小闸门**（`limit 100%`），
+而写出的档开起来报「這張是原作卡」⇒ **不是有效的 OK 卡** ⇒ 那条路这张卡上拿不到读数。
+⇒ 改成在开卡路径尾端加一个**环境变数触发**的套用（`extract.rs`，`OK_PREG_APPLY`），
+**读卡器不受影响**（它照旧走编辑器那条把卡自己的设定推进来）。
+
+### ② 结果端那一行（`OK_PREG_APPLY=40`，c12）
+
+| part | role | 私有 rig | **moved** |
+|---|---|---|---|
+| `o_body_a` | body | 否 | **235/8302** |
+| `o_inner_a` | clothes_top | 是 | **239/3434** |
+| `o_top_jacket01_a` | clothes_top | 是 | **129/3599** |
+| `o_shorts_a` | clothes_shorts | 是 | 200/1000 |
+| `cf_shoes_o_baseball` / `o_emblem_01_a` | | 是 | **0**（鞋与贴布不该动，**对**） |
+
+⇒ **衣服有动** ⇒ **「衣服那一半没跑」整族死**（这是第三次翻案：先是「没实作」、再是「没进回圈」、
+现在是「跑了也动了」）。
+
+### ⇒ ③ 而几何差量不出来，**因为 OBJ 看不到它**
+
+**同一把尺、两种状态（`OK_PREG_APPLY=0` 对 `=40`）的 12 条 y 带，body／衬衫／外套的 Δ 全是 0.00 mm。**
+**原因在碼里**：`apply` 改的是 **`rest_positions`**（一般部件那一支只写 rest；私有 rig 那一支
+`changed.positions.clone_from(&changed.rest_positions)` 後 `replace_source`），
+**而 OBJ 写的是 `positions`** ⇒ **CLI 的 OBJ 量不到这个形变**。
+⇒ **所以「rest 变了」与「画面变了」之间还有一段，而那一段才是现在的缺口。**
+
+### ⇒ ④ 而那一段有一个具名嫌疑（在 UE 那侧，要读卡器才验得到）
+
+`replace_source`（`session.rs:224-227`）换掉 source **并清掉 `source_validation`** ⇒ **revision 会跟着重算**；
+而 `ffi.rs:1222`：**`if runtime.current_private_source_revision()!=Some(revision){…excluded.push(i)}`**，
+`ffi.rs:1306` 同样在 revision 不符时 `?` 掉整个串流
+⇒ **假设：衣服的 rest 被 `apply` 换掉之後，它的 revision 与 GPU 侧已 staged 的版面不再相符
+⇒ 那一件被排除／串流被拒 ⇒ 画面上它保持旧几何，而身体鼓了起来。**
+⇒ **这正好解释 B 线看到的形状，而它只能在读卡器里验**（有 FFI 与 GPU 串流）⇒ **交给 B 线。**
+
+### ⑤ 而这一刀的验收不能是「与原作逐点相同」
+
+**原作那个外挂的 dll 与源碼都不在这台机器上（没有出处）** ⇒ **验收只能是
+「画面不穿出 ＋ 身体不变 ＋ 胸口不变」**（而胸口现在有数字可对：衬衫 `verts_on_bust=525`、外套 736、
+贴布 130）。
+
