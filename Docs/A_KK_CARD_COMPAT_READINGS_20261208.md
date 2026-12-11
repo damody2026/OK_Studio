@@ -2565,6 +2565,45 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-12（一百五十九）眼线那一格换了形状：**ME 过的部件把颜色烤进贴图**，而那让一支臂的数字作废
+
+### 一、真正的早退不是 `has_tex`
+
+**`head_body.rs:536 if let Some(png) = me_maintex(…) { … :573 return; }`** ⇒ **卡有那个部件的 ME 主贴图时走这一支**：
+```
+:537-545  base_color = mayuge→eyebrowColor / _kage→skinMainColor / eyeline→eyelineColor
+:546-548  draw_color = ME 的 color 覆写 .or(base_color)
+:555-557  mesh.texture_png = tint_png(png, draw_color)      ← 烤进贴图
+:573      return                                             ← 在颜色写入那一支之前
+```
+⇒ **`ok.Mat show eyeline _Color` ＝ 1 在那条路上是设计如此**，**而 `has_tex=false` 只是我 stamp 的栏位**
+（印的是 `texture_png.is_some()`，而这一支**之後**才填它）。
+
+### 二、而那让 B 线那支臂的数字作废
+
+**它的臂是在 UE 里设 `_Color=0.35`，而那个部件的贴图里已经乘过 `eyelineColor`** ⇒ **同一个颜色乘了两次** ⇒
+> **「43,39,37 → 33,29,28、差从 +14 收到 +4」不是「送对了值」的证据，而是双重套用刚好压到那个区间。**
+**⇒ 所以「把 `eyelineColor` 送到 `_Color`」在 ME 过的部件上是错的修法。**
+**而我那一刀的範围是对的**（它在 `:573` 之後 ⇒ **ME 过的部件永远到不了它**）⇒ **但它也因此解释不了那组读数。**
+
+### 三、新的候选（有机制、方向对、量级不足）
+
+`tint_png`（`unity/tints.rs:461-469`）**在贴图自己的 sRGB 编码空间逐通道相乘**（`p * c` 在 0..255，没有线性化），
+**而原作在 shader 里乘 `_Color`，也就是解码成 linear 之後**。
+**纯幂次下两者相等，而 sRGB 暗部有一段直线的 toe ⇒ 恰好在眼线住的亮度上不相等，而我们偏亮**
+（手算：贴图 128、颜色 0.35 ⇒ 我们 ≈45、原作 ≈41）⇒ **方向对，量级不足（B 量到 43 对 29）**
+⇒ **候选，不是结论**；**分辨它的臂**：把 `tint_png` 改成在 linear 乘再编码回去（**会动到所有 ME 过的头部细节 ⇒ 要裁**）。
+
+### 四、而 ME 换 shader 那一问（协调者②）：**我们有读、也有套，而它挂在「注册」上**
+
+- **卡里有那一类记录**：`card.rs:1060` 读 `ShaderName`（`card.me_shader`）；
+- **我们套**：`accessories.rs:943 apply_me_shader`，**头部在 `head_body.rs:372` 呼叫**（就在那个函式里）；
+- **而 `:961 if registered`** ⇒ **只有当 `me_shader_registration(game_root, shader)` 说那支 shader 已注册时才换**
+  ⇒ **那正是 `okLt me-shader` 那个被录的查询** ⇒ **若它答「没有」，我们静静留在原版材质上。**
+- **而诊断已经存在**：`me shader ask role= material= want= supported=`（本机卡上是 `want=- supported=-`，**这张卡没有请求**）。
+⇒ **所以那一问收成一条 grep，给 B 线**：**眼线那几个材质的 `me shader ask` 行里 `want=` 与 `supported=` 是什麼。**
+**`supported=no` ⇒ 成因定案**（我们还在原版材质上 ⇒ **而那一句同时解释第三类的「值从别的材质漏过来」与「我们的脸跑 `_Flat`」**）。
+
 ## 2026-12-12（一百五十八）**洋红是合成本身**，而材质两代一样 ⇒ 认对 shader 名字不够
 
 ### 一、那个便宜的分割：CLI 自己的输出就是洋红
