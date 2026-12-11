@@ -2565,6 +2565,51 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（一百二十八）`_ShadowColor` 在皮肤那几族是**宣告而未路由** ⇒ 那个差异是摆设（而我自己的「待比项」也错了）
+
+### 一、判别点不是「有没有宣告」，是「有没有进 constant buffer」
+
+每一族的 bindings 有**两张表**：`G<族>Uniforms`（**路由**：名字 → cb 偏移）与 `G<族>Properties`（**宣告**：型别与预设）。
+**只在 Properties 里 ⇒ 没有任何 cb 槽承载它 ⇒ 编译後的程式没有寄存器读得到它 ⇒ 它不可能影响画面。**
+
+| 族 | `_ShadowColor` | `_ShadowExtend` |
+|---|---|---|
+| `KKUTSItem`（B 线量到的父材质 `M_KKUTSItem_Flat`） | **只在 Properties**（`:306`，预设 0.628 灰） | 只在 Properties |
+| `KKUTS`、`KKUTSAlpha` | **只在 Properties** | 只在 Properties |
+| `ForgeSkin`（KK 卡的脸与身体） | **只在 Properties** | 只在 Properties |
+| `KKUTSHair` | **在 Uniforms**（`:88`，偏移 1008） | — |
+
+**而「程式有读 `cb0[63]`」这个反例要讲清楚**：`KKUTSItemProgram.inl:192` 确实读了
+`r8.xy=mad(r2.ww,cb0[63].xy,cb0[63].zw)` —— **而偏移 1008 在 Item／KKUTS 的布局里是 `_RampGx_ST`**
+（Hair 才是 `_ShadowColor`）⇒ **那一行是 UV 的缩放平移，不是阴影色** ⇒ **布局是每族自己的，同一个 cb 槽在不同族装不同东西。**
+
+### 二、三问的答案
+
+**①原作那支 Item／KKUTS 程式有没有用 `_ShadowColor`？没有。** 属性在材质面板里存在（所以原作材质**带着**
+(1, 0.8963, 0.836)，B 线读到的是真的），**而编译後的 pixel 程式没有槽读它** ⇒ **那个值是惰性的** ⇒ **差异是摆设**
+⇒ **{额头、中线} 回到贴图／合成那一侧。**
+**②我们这一侧也宣告了**（`KKUTSItemBindings.inl:306`）**而同样没路由** ⇒ **MID 上没有这个参数是对的，不是漏转录。**
+**而这对上了那 40 族那一笔**：**那 40 个是「宣告」的族，而宣告 ≠ 路由** ⇒ **KKUTSItem 在 40 个里面、MID 上仍然没有，两件事不矛盾。**
+**⇒ 而这精修了我自己那一笔**：`KKRuntimeSharedMaterial.cpp:432` 那道交付闸门**只对有路由的族有意义**
+（Hair／Eye／EyeWhite／Koikano 衣服那些 x2 的族）。
+**③影响面：零。** 那个参数在 Item／KKUTS／KKUTSAlpha／ForgeSkin 上都不被读 ⇒ 不是全身性的。
+
+### 三、而我自己上一条「待比项」错了（更正）
+
+一百二十七里我请 B 线并排 `_ShadowColor` 与 `_ShadowExtend` ——
+**而这两个在 ForgeSkin 上同样只宣告、未路由** ⇒ **那两个数并排出任何差异都解释不了画面** ⇒ **那条待比项作废。**
+**规矩**：**并排一个着色参数之前，先确认它在那一族的 `Uniforms` 表里** —— 不在表里的参数，两边不同也不影响画面，
+而它会让人花一整轮去比一个摆设。
+
+### 四、另两条
+
+**`_1st/_2nd_ShadeMap`：等价，这一条关掉。** 我们的 deftex 字串就是从原作的属性宣告转录来的，
+`KKUTSItemBindings.inl:183` 的最後一栏是 `TEXT("white")` ⇒ **原作对那两个槽的宣告预设就是 white**
+⇒ 原作未绑落回 white、我们绑 `T_white(1x1)`，**等价**。
+**`Mouth_1`／`Skel_1` 是我们自己的命名**（`OKCardPreviewCapture.cpp:294` 的 `Skel_%d`，`%d` 是 `Part.SessionIndex`）
+⇒ **那个名字不带部件语意，只是 session 里第几个部件** ⇒ **不是认错部件**；
+**而要确认身分请看我们 log 行里的 `part=`**（`o_body_a`／`cf_O_face`），不要从 `Skel_1` 这种名字推。
+
 ## 2026-12-11（一百二十七）ME shadowcolor 那一刀的范围更正：**实测两处眉毛过，而 kage 是版本问题**
 
 ### 一、范围更正（协调者要求写明）

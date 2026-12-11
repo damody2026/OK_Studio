@@ -846,6 +846,16 @@ pub(crate) fn relief_stats(w: u32, h: u32, luma: &[u8], r: u32, cells: u32)
 /// that is a different finding from carrying a value equal to the default, because only the second one can be
 /// blamed on the card. Printed for the body and the face, both unconditionally: two lines per open, and they
 /// are the two parts this item is about.
+///
+/// **Read a number here only after checking that its family routes it.** Every recipe has two tables on the
+/// UE side: `G<family>Uniforms` maps a name to a constant-buffer offset, and `G<family>Properties` only
+/// declares a type and a default. A key in the second table and not the first reaches no register, so the
+/// compiled program cannot read it and its value cannot show on screen. `_ShadowColor` and `_ShadowExtend` are
+/// exactly that for `ForgeSkin`, `KKUTS`, `KKUTSAlpha` and `KKUTSItem` -- the skin families, which is to say
+/// the two parts this diagnostic prints (`KKUTSHair` does route `_ShadowColor`, at offset 1008). So the warm
+/// `(1, 0.8963, 0.836)` the card's material carries here is inert, in the original too, and a side-by-side of
+/// it costs a whole round and explains nothing. 2026-12-11: I asked the B line for exactly that comparison
+/// before checking the routing, and the answer was that the difference is decorative.
 pub(crate) fn report_skin_shade(role: &str, mesh: &crate::unity::ExtractedMesh) {
     let Some(mat) = mesh.mat.as_ref() else {
         crate::profile::line(format!(
