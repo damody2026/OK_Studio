@@ -801,12 +801,20 @@ pub(crate) fn report_texture_relief(part: &str, png: &[u8]) {
         .map(|p| (0.299 * f32::from(p.0[0]) + 0.587 * f32::from(p.0[1]) + 0.114 * f32::from(p.0[2])) as u8)
         .collect();
     assert!(!luma.is_empty(), "RELIEF decoded {w}x{h} with no texels: the instrument is broken");
-    let (deepest, c10, c20, c30, grid) = relief_stats(w, h, &luma, 5, 16);
-    crate::profile::say_once(format!(
-        "ok-extract: RELIEF part={part} texels-read={} size={w}x{h} bytes={} deepest={deepest:.1} \
-         below-10={c10} below-20={c20} below-30={c30}", luma.len(), png.len()));
-    for (row, text) in grid.into_iter().enumerate() {
-        crate::profile::say_once(format!("ok-extract: RELIEF part={part} grid y{row:02}/16 |{text}|"));
+    // **Alpha too, and this is not optional.** The game's own `cf_body_00_t` has white RGB and carries its drawn
+    // lines in **alpha**: measured on luma alone it reads `deepest=0.0`, and reporting that would have said "the
+    // original's texture has no strokes" about a texture that is nothing but strokes (2026-12-11, caught by
+    // looking at the dumped picture). A channel the content lives in is not a detail of the unit.
+    let alpha: Vec<u8> = img.pixels().map(|p| p.0[3]).collect();
+    for (chan, v) in [("luma", &luma), ("alpha", &alpha)] {
+        let (deepest, c10, c20, c30, grid) = relief_stats(w, h, v, 5, 16);
+        crate::profile::say_once(format!(
+            "ok-extract: RELIEF part={part} chan={chan} texels-read={} size={w}x{h} bytes={} deepest={deepest:.1} \
+             below-10={c10} below-20={c20} below-30={c30}", v.len(), png.len()));
+        for (row, text) in grid.into_iter().enumerate() {
+            crate::profile::say_once(format!(
+                "ok-extract: RELIEF part={part} chan={chan} grid y{row:02}/16 |{text}|"));
+        }
     }
 }
 

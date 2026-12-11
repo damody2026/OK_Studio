@@ -840,8 +840,29 @@ fn compose_body_texture_uncached(
     if !crate::okstrict::assembling() { return; }
     // ChaControl.CreateBodyTexture assigns cf_body_00_t and cf_body_00_mc
     // directly to the create material, with the card's skin colors.
-    let mut tex = pick_named_png(body_texs, &["cf_body_00_t"])
-        .map(|(_, b)| b)
+    let authored = pick_named_png(body_texs, &["cf_body_00_t"]).map(|(_, b)| b);
+    // **The other side of the texture comparison, before we touch it.** `OK_TEXSRC_DIR=<dir>` writes the game's
+    // own `cf_body_00_t` as decoded, so the drawn strokes in it can be measured in the same unit as the composite
+    // we hand UE (`OK_TEX_RELIEF`). Our composite reads deepest -7.7 while the reference *picture* reads -33.6,
+    // and neither number decides anything until this one exists (2026-12-11).
+    // The label says which of the three sources this actually is: a dump that silently held the solid-skin
+    // fallback would answer "the original's texture is flat" with our own placeholder.
+    if let Ok(dir) = crate::profile::var("OK_TEXSRC_DIR") {
+        let origin = if authored.is_some() { "cf_body_00_t" }
+            else if mesh.texture_png.is_some() { "mesh.texture_png (no cf_body_00_t here)" }
+            else { "solid skin fallback (nothing authored)" };
+        let bytes = authored.clone().or_else(|| mesh.texture_png.clone()).unwrap_or_default();
+        let path = std::path::Path::new(&dir).join(format!("src-body-{}.png", mesh.name.replace(['/', '\\'], "-")));
+        match std::fs::write(&path, &bytes) {
+            Ok(()) => crate::profile::line(format!(
+                "ok-extract: TEXSRC part={} origin={origin} bytes={} wrote={}",
+                mesh.name, bytes.len(), path.display())),
+            Err(e) => crate::profile::line(format!(
+                "ok-extract: TEXSRC part={} write-failed={} err={e} (instrument failure, not a reading)",
+                mesh.name, path.display())),
+        }
+    }
+    let mut tex = authored
         .or_else(|| mesh.texture_png.clone())
         .or_else(|| crate::unity::solid_png(skin, 256, 256));
     let Some(mut png) = tex.take() else {
