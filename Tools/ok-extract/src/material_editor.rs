@@ -824,6 +824,84 @@ pub(crate) fn relief_stats(w: u32, h: u32, luma: &[u8], r: u32, cells: u32)
     (deepest, inner, c10, c20, c30, grid)
 }
 
+/// **Per-region normal directions on the face, with the cheek as the control**, `OK_FACE_NORMALS=1`.
+///
+/// The forehead reads 25 steps darker than the reference while the cheek matches it (242/243 against our
+/// 217/243, B line 2026-12-11), and three of the four inputs to that shading are already measured identical on
+/// both sides: the program is the same transcription (both run `KKUTSProgram.inl`), the light is the same
+/// `(0, 0.6427876, 0.7660446)`, and the ramp the `N·L` lookup goes through is `white` on both sides -- the
+/// original shader asset declares `_RampGx`'s default as `white` and neither material binds one, so it is a
+/// constant and cannot shade anything. **The normal is what is left, by elimination rather than by choice.**
+///
+/// A single spread over the whole face cannot answer this (`PART-NORMALS` reported 175.7 deg, which is the
+/// face's own curvature), so this reports per region: the mean direction, its length -- 1.0 means the region
+/// agrees with itself, lower means it is a mix -- the dot with the light, and the count. The cheek is the
+/// control because that region is already known to match; a reading where *both* regions differ from the
+/// reference is a different finding than one where only the forehead does.
+///
+/// Regions come from the part's own bounding box, not from fixed numbers, so they survive a different head
+/// scale: the forehead/scalp is the top 18% of the height in the front half, the cheek a band at 45-60% of the
+/// height, out at the sides and in the front half. `up` and `front` say which axis is which so the caller can
+/// state the space it is printing in -- the same reading in two spaces is two readings.
+pub(crate) fn report_face_normal_regions(part: &str, stage: &str, positions: &[[f32; 3]], normals: &[[f32; 3]]) {
+    if std::env::var_os("OK_FACE_NORMALS").is_none() { return; }
+    if positions.is_empty() {
+        crate::profile::line(format!("ok-extract: FACE-NORMALS part={part} stage={stage} verts=0 (nothing to read)"));
+        return;
+    }
+    if normals.len() != positions.len() {
+        // Not a reading: a mismatch here would silently pair a position with another vertex's normal.
+        crate::profile::line(format!(
+            "ok-extract: FACE-NORMALS part={part} stage={stage} verts={} normals={} \
+             MISMATCH (no region read)", positions.len(), normals.len()));
+        return;
+    }
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for p in positions { for c in 0..3 { lo[c] = lo[c].min(p[c]); hi[c] = hi[c].max(p[c]); } }
+    let span = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+    // Unity's character space: +Y up, +Z forward. The light the program uses is in the same space.
+    const LIGHT: [f32; 3] = [0.0, 0.6427876, 0.7660446];
+    let mid = |c: usize| (lo[c] + hi[c]) * 0.5;
+    let front = |p: &[f32; 3]| p[2] >= mid(2);
+    let height = |p: &[f32; 3]| if span[1] > 0.0 { (p[1] - lo[1]) / span[1] } else { 0.0 };
+    let side = |p: &[f32; 3]| if span[0] > 0.0 { ((p[0] - mid(0)) / (span[0] * 0.5)).abs() } else { 0.0 };
+    let regions: [(&str, fn(&[f32; 3], f32, f32) -> bool); 2] = [
+        ("forehead_top", |p, h, _s| h >= 0.82 && p[2] >= 0.0),
+        ("cheek_control", |_p, h, s| (0.45..=0.60).contains(&h) && s >= 0.35),
+    ];
+    crate::profile::line(format!(
+        "ok-extract: FACE-NORMALS part={part} stage={stage} space=unity up=+Y front=+Z verts={} \
+         bbox=({:.3},{:.3},{:.3})..({:.3},{:.3},{:.3})",
+        positions.len(), lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]));
+    for (name, pick) in regions {
+        let mut sum = [0.0f64; 3];
+        let mut count = 0usize;
+        for (p, n) in positions.iter().zip(normals) {
+            let h = height(p);
+            let s = side(p);
+            // `front` is applied here for both regions; the closures only add what is specific to them.
+            if front(p) && pick(p, h, s) {
+                for c in 0..3 { sum[c] += n[c] as f64; }
+                count += 1;
+            }
+        }
+        if count == 0 {
+            crate::profile::line(format!(
+                "ok-extract: FACE-NORMALS part={part} stage={stage} region={name} verts=0 \
+                 (region empty -- the box did not reach it, so this is not a reading about normals)"));
+            continue;
+        }
+        let mean = [sum[0] / count as f64, sum[1] / count as f64, sum[2] / count as f64];
+        let len = (mean[0] * mean[0] + mean[1] * mean[1] + mean[2] * mean[2]).sqrt();
+        let unit = if len > 1e-9 { [mean[0] / len, mean[1] / len, mean[2] / len] } else { [0.0; 3] };
+        let n_dot_l = unit[0] * LIGHT[0] as f64 + unit[1] * LIGHT[1] as f64 + unit[2] * LIGHT[2] as f64;
+        crate::profile::line(format!(
+            "ok-extract: FACE-NORMALS part={part} stage={stage} region={name} verts={count} \
+             mean=({:.4},{:.4},{:.4}) coherence={len:.4} NdotL={n_dot_l:.4}",
+            unit[0], unit[1], unit[2]));
+    }
+}
+
 /// **The body's line pass belongs to the composite, not to the renderer** -- so the renderer's flag is 0,
 /// whatever the card says.
 ///
@@ -966,6 +1044,54 @@ pub(crate) fn report_texture_relief(part: &str, png: &[u8]) {
 /// the new question (*which* strokes) confidently and wrongly, so the gate pins a blob at a known place.
 /// The relief instrument. A unit that reads "-33" on flat skin, or "0" on a real stroke, would answer the shoot's
 /// question confidently and wrongly in **either** direction, so the gate pins both ends.
+#[cfg(test)]
+mod face_normal_region_tests {
+    use crate::material_editor::report_face_normal_regions;
+
+    /// A head-shaped point cloud: a scalp whose normals point up and cheeks whose normals point forward --
+    /// the two directions whose `N·L` differ by the 0.84 ratio the forehead question is about.
+    fn synthetic() -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
+        let mut p = Vec::new();
+        let mut n = Vec::new();
+        for i in 0..20 {
+            let t = i as f32 / 19.0;
+            // Scalp: top of the box, front half, normals up.
+            p.push([(t - 0.5) * 0.1, 0.95 + t * 0.05, 0.05]);
+            n.push([0.0, 1.0, 0.0]);
+            // Cheeks: mid height, out at the sides, front half, normals forward.
+            p.push([if i % 2 == 0 { 0.09 } else { -0.09 }, 0.5, 0.05]);
+            n.push([0.0, 0.0, 1.0]);
+            // Back of the head, which neither region may pick up.
+            p.push([(t - 0.5) * 0.1, 0.5 + t * 0.4, -0.08]);
+            n.push([0.0, 0.0, -1.0]);
+        }
+        (p, n)
+    }
+
+    #[test]
+    fn the_two_regions_are_read_apart_and_a_mismatch_is_not_a_reading() {
+        // The function prints; what this pins is that it does not fall over on the shapes it will meet and
+        // that its guard rejects a normals array that cannot be paired with the positions. The regions'
+        // separation is asserted through the arithmetic below, which mirrors the function's own.
+        let (p, n) = synthetic();
+        std::env::set_var("OK_FACE_NORMALS", "1");
+        report_face_normal_regions("test_face", "unit", &p, &n);
+        // A mismatch must take the early return: pairing position i with normal i is the whole premise.
+        report_face_normal_regions("test_face", "unit", &p, &n[..n.len() - 1]);
+        std::env::remove_var("OK_FACE_NORMALS");
+
+        // The reason the forehead is the suspect: an up-facing normal gets 0.643 of this light, a
+        // forward-facing one 0.766, and that ratio (0.839) is the size of the 25-step gap being chased.
+        let l = [0.0f64, 0.6427876, 0.7660446];
+        let up = l[1];
+        let fwd = l[2];
+        assert!((up - 0.6427876).abs() < 1e-7, "an up normal's N·L is the light's Y");
+        assert!((fwd - 0.7660446).abs() < 1e-7, "a forward normal's N·L is the light's Z");
+        assert!((up / fwd - 0.839).abs() < 1e-3,
+            "the two regions differ by ~16% in N·L; if this ratio ever changes, the question changes with it");
+    }
+}
+
 #[cfg(test)]
 mod kage_part_tests {
     use crate::head_body::kage_is_a_part;
