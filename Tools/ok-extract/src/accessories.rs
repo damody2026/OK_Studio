@@ -948,10 +948,27 @@ pub(crate) fn apply_me_shader(
     property: Option<&str>,
     mesh: &mut ExtractedMesh,
 ) {let _spot=crate::profile::spot("apply_me_shader");
-    let Some(ot) = me_object_type(role) else { return; };
-    let Some(slot) = me_slot(role, property) else { return; };
-    let Some(material) = mesh.mat.as_mut() else { return; };
+    // **Every exit of this funnel says why, unconditionally.** `me shader switch` below prints whenever a
+    // request was found (either answer), and the skin path prints its own `me shader ask` -- so the only
+    // thing that was ever silent is *not switching*, which is the half that matters: the B line's table
+    // (2026-12-12) found three slots where the original switched and we did not, or the reverse, and on the
+    // eye-line / brow / eye-white path there was not one line to grep. A switch that does not happen leaves
+    // no trace in the picture either, so this is the instrument for a silence, and silences cannot be put
+    // behind a variable -- with one off, "it did not print" and "it did not happen" are the same reading.
+    let say = |why: &str, material: &str| crate::profile::line(format!(
+        "ok-extract: me shader ask role={role} part={} material={material} want=- supported=- why={why}",
+        mesh.name));
+    let Some(ot) = me_object_type(role) else { say("no-object-type", "-"); return; };
+    let Some(slot) = me_slot(role, property) else { say("no-slot", "-"); return; };
+    let material_name = mesh.mat.as_ref().map(|m| m.name.clone());
+    let Some(material) = mesh.mat.as_mut() else { say("no-material", "-"); return; };
     let key = (ot, if ot == 4 { 0 } else { outfit }, slot, crate::card::me_mat_key(&material.name));
+    if overrides.is_none_or(|map| !map.contains_key(&key)) {
+        let name = material_name.unwrap_or_else(|| "-".to_owned());
+        crate::profile::line(format!(
+            "ok-extract: me shader ask role={role} part={} material={name} want=- supported=- \
+             why=no-request key=({ot},{},{slot})", mesh.name, if ot == 4 { 0 } else { outfit }));
+    }
     if let Some((shader, queue)) = overrides.and_then(|map| map.get(&key)) {
         // MaterialAPI.SetShader returns false when the requested shader is not
         // in LoadedShaders. Its subsequent SetRenderQueue still runs.

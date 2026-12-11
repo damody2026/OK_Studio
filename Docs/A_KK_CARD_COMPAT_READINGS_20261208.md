@@ -2565,6 +2565,135 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-12（一百六十二）`v1` 不是顶点色，是**每个族自己定义的 varying** —— 而髮族那一支一个字都没设
+
+### 一、`v1.xy` 是 UV，证据在它自己的用法
+
+`ForgeHairProgram.inl` 里 `v1.xy` 被**五次**配上 `_ST` 式的 scale/offset 常数
+（`cb0[7]`、`cb0[4]`、`cb0[8]`、`cb0[13]`、`cb0[9]`）去取样五张贴图 ⇒ **它是 UV，不是 COLOR。**
+⇒ **所以「Unity 对缺席的 COLOR 给 (1,1,1,1)」那一句在这一格不适用**（痛点线量的 `colors=0` 仍然有用：
+**它排除了顶点色这个候选**，而它量的通道这支程式从头到尾没读）。
+
+### 二、而 `v1` 在我们这一侧是**每个 recipe 自己写的**
+
+`KKRuntimeSharedMaterial.cpp` 的 varyings 函式里，`v1.zw` 由各族明写：
+```
+ForgeSkin      :758  v1.zw=float2(SecondaryUV.x,1-SecondaryUV.y)   ← UV2
+KKUTSEye       :786  同上
+ForgeGlasses   :789  同上
+KoikanoSkin    :791  同上
+KKUTSEyeWhite  :787  v1.zw=float2(1,0)                             ← 字面常数
+KKUSS／KKUSSHair :782-783  v1=float4(t.x,b.x,wn.x,wp.x)            ← 整个 v1 是 TBN 打包
+```
+**而 `ForgeHair` 没有自己的 arm** ⇒ 它落到 `:790` 的 `Packed`，**那一段只设 `v2`／`v3`／`v4`，`v1` 一个字都没动**
+⇒ **所以髮族的 `v1.zw` 是预设（0,0），而不是 UV2。**
+
+### 三、而那正好打在那个影色项的输入上
+
+```
+:96   r2.x = mad(r0.w, 0.005, v1.z)
+:100  r2.z = mad(r0.w, r1.w,  v1.w)
+```
+⇒ **`v1.z`／`v1.w` 都被那条链读** ⇒ **我们永远喂 0，而原作的髮 vertex program 喂什麼是具名未知。**
+
+### 四、而「头发有没有 UV2」我量了，答案是**有些有**
+
+`OK_TBN_FULL` 一趟（KKS 卡）：
+```
+hair_f143.SideL      verts=574  uv2=0     ← 没有
+hair_f143.SideR      verts=1009 uv2=0     ← 没有
+cf_hair_f_31_02_i_c  verts=441  uv2=441   ← 有
+```
+⇒ **有 UV2 的部件上，我们丢掉了一个原作可能在用的逐顶点输入** ⇒ **那是一个有範围的真缺口**
+（没有 UV2 的部件上两侧都拿预设，不是缺口）。
+
+### 五、而要把它变成结论，差一个读数（具名）
+
+> **原作 `Shader Forge/main_hair` 的 vertex program 往 `TEXCOORD1`（也就是 `v1.zw`）写的是什麼？**
+**若是 UV2 ⇒ 修法是一行**（照 `ForgeSkin` 的形状加 `v1.zw=float2(SecondaryUV.x,1-SecondaryUV.y)`）；
+**若是别的（打包的旗标、位移、字面常数，像 `KKUTSEyeWhite` 那样）⇒ 要照那一支写。**
+**⇒ 而在那之前不要改**：**`KKUTSEyeWhite` 写的是字面 `(1,0)`，所以「别族都填 UV2」不足以推论髮族也是。**
+
+### 六、而那同时解掉协调者那个矛盾
+
+它的两支出路（两侧预设不同／预设相同）**都建立在「`v1.z` 是顶点色」上，而那个前提是错的**
+⇒ **真正的形状是：两侧的 `v1.zw` 由各自的 vertex program 决定，而我们那一支写的是 0。**
+⇒ **所以「所有影色臂都没反应」仍然可能是缺陷，而不是预期行为** —— **但成因在 varying，不在参数，也不在顶点色。**
+
+## 2026-12-12（一百六十一）那三问答了：「注册」在两侧是两个意思，**而那是刻意的** —— c03 是具名的例外
+
+### 一、我们的判准（三层，按顺序）
+
+1. **`in-list`**（`accessories.rs:478`）：**MaterialEditor 自己的 `KK_Plugins.Resources.default.xml`**
+   （`kks_decomp\…KKS_MaterialEditor` 41 条／`kk_decomp\…KK_MaterialEditor` 23 条，两份都读、按序试）；
+2. **我们的族**（`:533 kkuss`／`:537 kkuts`／`:553 xukmi-standin`）：**「我们有一支程式画得出它」**；
+3. **tree 那条**（`:581` 起，`tree`／`tree-cached`／`tree-game-loads-false`／`tree-usable`／`tree-no-usable-registration`）：
+   **被录的 `me-shader` 答案**，而**它找不到就拒绝**。
+**而 `no-list`（`:474`）是「接受任何名字」那个出口** ⇒ **101 张 OK 卡上 0 行**（而它是 per-card 的性质：
+清单由卡自己的 pack 提供，84 张答出 KKS 的 41 条）。
+
+### 二、而原作的判准是另一个量
+
+`:956-957` 写着：**`MaterialAPI.SetShader` 在那支 shader 不在 `LoadedShaders` 里时回 false**
+⇒ **原作问的是「这台游戏实际载入了哪些 shader」，我们问的是「我们画不画得出来」** ⇒
+> **「注册」在两侧是两个意思 —— 今晚那一族的第五次，而这一次两个意思都是对的。**
+
+### 三、c03 那个例外：**碼里已经具名，而它是刻意的**
+
+`:529-532`（原文）：
+> **This branch sits after the list check and before the tree path, so a registration list that does not
+> name `KKUSS` cannot refuse it: our own program draws it, which is why c03's eyeline and c12's shoes are
+> a stated exclusion (we are more complete than the reference, whose KK could not load the package).**
+⇒ **所以 B 线那个例外 1（c03 的 kage：我们 `KKUSS`、原作 vanilla）不是缺陷，是一个写下来的刻意差异**：
+**那张卡的 ME 指名了一支 KK 那台游戏载入不了的 shader，原作因此退回 vanilla，而我们有那支程式。**
+**而预期的读数**：**c03 那一行的 `why=` 会是 `kkuss` 或 `xukmi-standin`**（不会是 `in-list`）。
+
+### 四、而一个顺手排除掉的候选（相减过了）
+
+**世代差那一条不解释 c03**：KKS 的 41 条减 KK 的 23 条 ＝ **18 条，全是 `Koikano/*` 加 `custom/silhouette`、
+`shader forge/shadowcast`、`shader forge/main_texture_studio`** ⇒ **没有一条是 `xukmi`／`KKUSS`**
+⇒ **所以「KK 卡被 KKS 的 41 条管」（`:470-472`，`Docs/GENERATION_SPLIT_PATHS.md` §4）只会误放 `Koikano/*`**
+⇒ **那是另一格的候选，不是这一格的成因。**
+
+### 五、所以 B 线那三个例外各归各位
+
+| 例外 | 判读 |
+|---|---|
+| c03 kage：我们 `KKUSS`／原作 vanilla | **刻意，碼里具名**（我们更完整）⇒ **不是缺陷** |
+| c08 kage：原作 `xukmi/SkinPlus`／我们 vanilla 族 | **真正的那一个** ⇒ 等那一行的 `want=／why=`（`no-request` ⇒ 键找不到；`tree-*` ⇒ 被录的答案拒绝） |
+| c07 眼白：原作 `xukmi/MainAlphaPlus`／我们 `ForgeAlphaMasked` | **已知的近似，不是缺陷**，而画面效果未量 ⇒ 修法取决於那一行的 `supported=` |
+
+## 2026-12-12（一百六十）脸的 sRGB 那一刀到画面了，而它一刀修掉两个可见缺陷 —— 第四个落点
+
+### 一、驗收（B 线 `6b645beed`）
+
+```
+audit：cf_O_face _DetailMask srgb=1     （此前每一个建置都是 0）
+额头：原作 241,231,231 / 落刀前 217,205,204 / 落刀後 240,229,228
+鼻下：原作 240.3 sd 7.9 / 落刀前 229.6 sd 12.1 / 落刀後 238.7 sd 9.5
+守门：c03 额头（G=0）前後逐字相同 ✓
+```
+⇒ **一个成因、两个症状**（鼻下那道「影」就是 detail mask 的鼻线被我们取得太强，不是阴影）
+⇒ **而「G=0 的地方不该动」那条守门真的没动** ⇒ **那是这一刀範围正确的证据，不只是「没壞」。**
+
+### 二、而这一格的完整叙述要连着落点一起讲
+
+> **成因在 12-11 就定案**（sRGB 的 RT 对无旗标的 Texture2D，算术预测额头与鼻下两点都中），
+> **而落点找了四次**：`resolve_head_detail_texture` → `unity::attach_material_texs` → 那个 KKUTS 早退
+> → **真正的那一处是 `extract.rs:1636-1639` 的 `remove("_DetailMask")`**（卡有 ME detailmask 时换掉 PNG、
+> 顺手丢掉取样记录，而没有人重标）。**前三次都在「脸在读卡器那棵树上不走的路」上。**
+> **而第四次的关键是一个栏位**：`keys=`（见 MEASUREMENT_RULES 的「問『這個東西在不在』的時候，印出同一個容器裡還有什麼」）。
+
+**而协调者那一半也记上**：**三次落点它都批准了，而三次都没有要一个「它在读卡器上真的变了」的读数**
+⇒ **那是「门与 log 都不等於画面」在协调者身上的样子。**
+
+### 三、残差与一个三小时前就写好的判别点
+
+**残差**：额头 B 差 3、鼻下 **sd 还高 1.6**（而 sd 那一项的意义正是「那条线还没有完全变成原作那条」）。
+**而判别点是耳朵**：先前那支等价臂（`_DetailMaskScale` = 0.2134）让额头落到 240 **而耳朵过亮**（183 对原作 172）
+⇒ 当时的结论是**一个常数换不掉一条曲线** ⇒ **所以耳朵落在 172 附近 ⇒ 这一刀真的修好了，而且事後证明那个判断；
+仍然偏亮 ⇒ 曲线在那一带还不对，这一格只能半结案。**（**写过而用上了 —— 与今晚那一族相反的一次。**）
+
 ## 2026-12-12（一百五十九）眼线那一格换了形状：**ME 过的部件把颜色烤进贴图**，而那让一支臂的数字作废
 
 ### 一、真正的早退不是 `has_tex`

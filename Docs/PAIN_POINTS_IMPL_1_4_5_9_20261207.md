@@ -11927,3 +11927,194 @@ normal detail scale stage=as_delivered role=head mesh=cf_O_face present=true val
 ⇒ **而 `ok.Mat list <filter>` 会把两个名字与 parent 一起印，所以它是找「哪个字串碰得到」的那一步。**
 **⇒ 判準：一个过滤器要讲明它比对什麼，否则 0 永远分不出「没有」与「碰不到」。**
 
+## §AR179　**`_Flat` 那个未验项结清了：0 px** —— 推论变成读数，而那句保留一次都不必加
+
+### ① 为什麼这件要先做（协调者的杠杆）
+
+**读卡器走 live 那条路 ⇒ 今晚每一个画面读数都是经过 `_Flat` parent 取的**
+⇒ **若那个 parent 在别处与本尊不同，今晚所有「我们对原作」的差里都混着它。**
+**⇒ 而我先前只能说「强度 0 ⇒ 应该没差」，那是推论。**
+
+### ② 做法：让本尊 parent 上画面一次（协调者给的第 1 条路）
+
+**`OK_NO_FLAT_FACE_PARENT=1`**（`KKRuntimeSharedMaterial.cpp` 的 `OKRuntimeFlatFaceParent` 开头，debug only）
+⇒ **用环境变数而不是 cvar，因为 parent 是在建材质时选的，那时主控台指令还没机会跑**；读一次，一个 process 一次 `getenv`。
+
+| | 脸的 parent（`ok.Mat list cf_O_face`） |
+|---|---|
+| 预设 | `M_ForgeSkin_Flat`／`M_ForgeSkin_Outline_Flat`（而 `__OK_FaceFlatten = 0.000000`，每个 slot） |
+| `OK_NO_FLAT_FACE_PARENT=1` | `M_ForgeSkin`／`M_ForgeSkin_Outline` |
+
+**同一张卡（`Alice_keiyuu`）、同一个「臉部」取景、两趟读卡器**（先本尊、後 `_Flat`）⇒ `image_diff`：
+> **changed_px = 0，mean 0.05，最差 tile 0.5**（人物区 544–1168 × 140–900）
+
+**⇒ 结论（读数，不是推论）**：**`_Flat` parent 在强度 0 下与本尊画得一模一样**
+⇒ **今晚所有读数不需要加那句保留，一次都不必。**
+
+### ③ 而一个取景上的坑（差点把 0 读成 25,264）
+
+**第一次比对报 25,264 px、最差 tile 130 在 y=72** ⇒ **那是「已載入3D」那条绿色提示**（一张有、一张没有）
+⇒ **避开它重量才是 0** ⇒ **而这正是「一个 0 要带取景」的反面**：**一个非 0 也要带取景，否则 UI 会冒充差异。**
+
+### ④ 而那支开关留着
+
+**它是一支臂，不是一个修法** ⇒ **下一次有人怀疑「我们的脸 parent 不对」时，这一问一行就能重答。**
+
+## §AR180　**髮族那一半：头发有法线、不退化** ⇒ 那个 NdotL 的法线输入排除，成因留给顶点色
+
+### ① 怎麼问的（一次 CLI dump，不需要 Unreal）
+
+**`OK_TBN_FULL=<dir> ok-extract <KKS> <out> <卡>`**（`skel_export.rs:200`）⇒ **每个部件每个顶点的
+`rest_positions`／`rest_normals`／`rest_tangents`，就是我们从 bundle 解出来、`bake_part_dirs` 重新绑定*之前*的值。**
+`Alice_keiyuu`，112 个档、56 个部件。
+
+### ② 读数
+
+**每一个部件的表头都写着 `verts=N normals=N`** ⇒ **头发没有一个缺法线通道的**
+（`cf_hair_07_00_a` 4536／4536、`A00_O_kamiFR00_0` 2814／2814、`35_mesh` 3528／3528…）。
+**而零向量 0 个**，方向也不退化（平均向量长 = 1 才表示全部同向）：
+
+| 部件 | 顶点 | 零向量 | 平均向量长 |
+|---|---:|---:|---:|
+| `o_body_a`（对照） | 8899 | 0 | 0.168 |
+| `cf_O_face`（对照） | 2695 | 0 | 0.492 |
+| `cf_hair_07_00_a` | 4536 | 0 | 0.164 |
+| `cf_hair_f_14_i_base` | 1983 | 0 | 0.491 |
+| `A00_O_kamiFR00_0` | 2814 | 0 | 0.037 |
+| `35_mesh` | 3528 | 0 | 0.014 |
+| `cf_hair_f_31_01_b` | 290 | 0 | 0.674 |
+
+⇒ **头发的法线散布与脸、身体同一个范围** ⇒ **三支判读里的第二支**：
+> **有法线而方向合理 ⇒ 那一半排除 ⇒ 那个 NdotL 权重的成因留给 `v1.z`（顶点色／AO 遮罩，A 线在读）。**
+
+### ③ 而这条结论的边界（明写）
+
+- **这是「我们从 bundle 解出来的」那一份**，**`bake_part_dirs` 重新绑定之後的值没有量**
+  ⇒ **若要把「交付给 shader 的法线」也盖住，要再量一次重绑之後的**（而 view 上还有 `reference_normals`
+  这一路，`KKSkeletalBuilder.cpp:696`／`:859` 优先用它）；
+- **而蒙皮会再用 skin 矩阵变换一次** —— 两侧都做，不是差异；
+- **一张卡**（`Alice_keiyuu`，KKS）⇒ **而髮族那一格的读数是在 c12（KK 卡）上取的** ⇒ **跨世代那一句仍然要补。**
+
+### ④ 一个顺手捡到的、不属於这一格的事实
+
+**`o_inner_a` 是 `verts=2887 normals=2887 tangents=0`** ⇒ **那个部件没有 authored tangent**
+⇒ **它不影响这一格（头发都有 tangent），但若哪一天有人追「某件内衣的高光方向不对」，这是起点。**
+
+## §AR181　**「同一个人身上两种肤色逻辑」不是我们的错配 —— 那是卡自己的材质这样写的**
+
+### ① 第一问（最便宜的那个）关闭：两侧都 vanilla 的卡上，我们两处都是同一支
+
+**c08 与 c07（KK，B 线那张 ME 表里「两者都是 vanilla `main_skin`」的那两张）**，各跑一次 CLI：
+```
+c08  SKINSHADE role=body part=o_body_a   material=cf_m_body     shader=Shader Forge/main_skin
+     SKINSHADE role=head part=cf_O_face  material=cf_m_face_00  shader=Shader Forge/main_skin
+c07  同上（两行一字不差）
+```
+⇒ **我们在那种卡上两处都是 `ForgeSkin`** ⇒ **协调者的第一支判读：这一问关闭。**
+
+### ② 而那张 KKS 卡上的「两族」是卡自己的材质，不是我们换的
+
+**`Alice_keiyuu`（KKS）**：
+```
+SKINSHADE role=body part=o_body_a  material=cf_m_body     shader=Koikano/main_skin
+SKINSHADE role=head part=cf_O_face material=cf_m_face_00  shader=Shader Forge/main_skin
+me shader ask role=body material=cf_m_body want=- supported=-        ← 卡没有要求换
+body draw mat=cf_m_body shader=Koikano/main_skin replaced=<none>     ← 我们也没有换
+```
+⇒ **那个身体材质自己带着 `Koikano/main_skin`**（多半来自身体替换那一族 mod）
+⇒ **原作读同一个资产，所以它那一侧也会跑两支** ⇒ **不是我们的错配。**
+
+### ③ 第二问：`M_KoikanoSkin` 不是一个世代名字
+
+**`KKRuntimeSharedMaterial.cpp:254/:255`**：`"Koikano/main_skin"` ⇒ `KoikanoSkin`、
+`"Shader Forge/main_skin"` ⇒ `ForgeSkin` ⇒ **两者是*两支不同的来源 shader*，不是同一支的两代**
+⇒ **`Koikano/*` 与 `KKUTS`／`KKUSS` 同类：第三方 shader 家族**，而 `Shader Forge/*` 是原版
+⇒ **所以这里没有「两代共用一个名字」那个问题**（那一条仍然成立，只是不适用於这一格）。
+
+### ④ 第三问（可证伪的画面预期）：交界在哪里，以及我为什麼预期量不到缺陷
+
+**交界是 `cf_O_face`（component `Mouth_1`／`Skel_1`／`SkinOutline_1`）与 `o_body_a`（`Mouth_0`／`Skel_0`／
+`SkinOutline_0`）在**脖子**相接的那一圈**；在读卡器「臉部」取景下大约在画面下三分之一、下巴以下。
+**⇒ 而我的预期是：量不到缺陷等级的色差** —— **理由不是「两族恰好等价」，而是*原作在同一张卡上也跑两支***
+⇒ **所以要量的不是「我们两族之间有没有缝」，而是「我们那条缝与原作那条缝一不一样」。**
+**⇒ 数值触发条件**：**在一张身体材质是 `Koikano/*` 的卡上，脖子那一圈我们与原作的 luma 差超过 ±3
+⇒ 开一格**；**而「我们自己两侧之间有缝」本身不构成缺陷。**
+
+## §AR182　**头发根本没有顶点色通道** —— 而「交付的法线」那一问也答了
+
+### ① 先把法线那个结论写准（协调者①）
+
+**`reference_normals` 不是只有某些部件有：`skel_export.rs:926` 对*每一个*部件算
+`bake_part_dirs(part, &part.rest_normals, …)`** ⇒ **头发也走那一路。**
+**而那支做的是什麼**（`:453-476`）：**取同一份 `rest_normals`，按部件的 skel 做一次 LBS 重绑再 normalize**
+（头／髮另外乘一次 `head_onto_body`）⇒
+> **交付的法线是*解出来那一份的重绑*，不是另外算出来的** ⇒ **那个排除延伸到「交付的」这一阶段**，
+> **而延伸的理由是「同一份资料换一个空间」，不是「我量过交付的那一份」。**
+**⇒ 明写未量**：**`OK_TBN_FULL` 写的是 `bake_part_dirs` *之前*的值**（dump 自己的注解就这麼说）
+⇒ **重绑之後的数值没有 dump；要它得另外加一栏。**
+⇒ **而协调者要的那条规矩**：**一个「X 没坏」的结论要说清楚 X 是哪一个阶段的 X**
+（今晚这一族已有「存值／上传值」「序列化资产／执行时」「算出来的／材质上的」，这次是「解出来的／交付的」）。
+
+### ② 而 `v1.z` 的资料面：**头发一个顶点色通道都没有**（两代都是）
+
+**顶点色本来就在 dump 里**（`.uv.tsv` 的 `cr cg cb ca`，表头 `colors=N`）⇒ **不必改碼。**
+
+| 卡 | 部件 | 顶点 | `colors=` |
+|---|---|---:|---:|
+| KKS `Alice` | `o_body_a` | 8899 | **8899**（均值 RGB 44,1,15；**B < 25.5 的占 93.5%、B == 0 占 93.2%**） |
+| KKS `Alice` | `cf_O_face` | 2695 | **0** |
+| KKS `Alice` | 全部 15 个头发部件 | 187–4536 | **全部 0** |
+| KK `c08` | `o_body_a` | 9048 | **9048**（均值 43,1,9；B == 0 占 95.3%） |
+| KK `c08` | 全部 5 个头发部件 | 1871–3890 | **全部 0** |
+
+⇒ **协调者三支判读的第一支：头发没有顶点色通道** ⇒ **`v1.z` 拿到的是预设，不是资料。**
+**⇒ 而那与症状对得上**：**若预设是白（1）⇒ `r2.x = NdotL*0.005 + 1 ≈ 1` ⇒ 那个阴影项饱和 ⇒ 深髮区完全惰性**
+（B 线量到的 `_ambientshadowG` 设 0／红、4,901 px 均值 49.0 一动不动）。
+
+### ③ 而两个边界，缺一个结论就会被读过头
+
+- **我们的 colour 解码是按「format 2（UNorm8）＋ dimension 4」找通道**（`mesh_decode.rs:194`）
+  ⇒ **若某个头发 mesh 把颜色存成 float4，我们会报 0 而其实有** ⇒ **未验**；
+  **而身体在同一支解码下有 8899／9048 个** ⇒ **机制本身是работ的。**
+- **更要紧的一个**：**若原作那边的头发也没有顶点色，Unity 一样给预设** ⇒ **两侧都惰性 ⇒ 亮度差来自别处**
+  ⇒ **所以下一个读数不是在我们这侧，是「原作的头发 `v1.z` 拿到什麼」**（GamePoseProbe 那一侧）。
+- **而 `v1` 是插值後的属性，它的 `.z` 未必是顶点色的 B** ⇒ **A 线那一半（哪一个属性映射到 `v1`）与这一份
+  资料要拼起来才是一个判读。**
+
+## §AR183　**`ok.Mat set` 不再对不存在的参数说「设好了」** —— 而那个分母也拿到了
+
+### ① 缺陷与修法
+
+**`ok.Mat set <部件> _Cutoff 0` 在一个没有 `_Cutoff` 的材质上回报「set on 24 slots」、画面 0 px**
+（B 线 `ce595503e`）⇒ **那个 0 读起来像「阈值本来就对」，而它的真正意思是「碰不到」** ⇒ **工具骗了我们一支臂。**
+**⇒ 修法照我自己立的那条**（**印出同一个容器里还有什麼**，这一次容器是材质的参数表）：
+- **设之前先 `GetScalarParameterValue`／`GetVectorParameterValue` 探一次**，没有就**不设、不计数**；
+- **那一行印出那个 slot *实际有哪些*同型参数**（最多 24 个，其余报 `(+N more)`）；
+- **总结行分开报**：`set on M …, NO SUCH PARAMETER on N -- a 0 px result from those says nothing`。
+
+### ② 让它响了一次（两边都响）
+
+| 跑的 | 结果 |
+|---|---|
+| `ok.Mat set cf_O_face _NoSuchParamXyz 0` | **`set on 0 … NO SUCH PARAMETER on 3`**，并列出那 3 个 slot 实际有的参数名 |
+| `ok.Mat set cf_O_face _ShadowExtend 0.5` | **`set on 4 …, NO SUCH PARAMETER on 2`** ⇒ **部分成功分开报，而且点名是哪两个**（两个 `SkinOutline` 的 MID 没有这个参数） |
+| `ok.Mat set cf_O_face _Cutoff 0`（修法前的那支） | 当时回「set on 3」—— **而脸的材质真的有 `_Cutoff`**，所以那一次不是假的 |
+
+**⇒ 而第一次验证失败教了我一件**：**我只建了 game 目标，而 `reader_launch` 预设跑的是 editor 建置**
+⇒ **那一趟仍然是旧碼**（对不存在的参数照样说 set on 9）⇒ **补建 editor 之後才响**
+⇒ **「一个诊断的第一次读数，先确认它在不在那个建置里」今晚第二次救场，而这次是我自己踩的。**
+
+### ③ 而协调者要的那个分母（12 张 KK 卡的身体材质）
+
+| 卡 | 身体 | 脸 |
+|---|---|---|
+| c01–c05、c09–c12（9 张） | `KKUTS` | `KKUTS` |
+| c06 | `KKUTSitem` | `KKUTSitem` |
+| c07、c08 | `Shader Forge/main_skin` | `Shader Forge/main_skin` |
+
+⇒ **12/12 脸与身体同一支** ⇒ **「同一个人身上两种肤色逻辑」在这个语料里一个实例都没有**
+⇒ **那条颈部的缝在 KK 这 12 张上无从发生** ⇒ **它只出现在那张 KKS 卡（身体 `Koikano/main_skin`、脸原版），
+而那是卡自己的材质** ⇒ **触发条件照旧留着（身体材质是第三方家族的卡上，脖子那一圈我们与原作差 ±3）。**
+**⇒ 而顺带一个基础库那一侧会用的数**：**10/12 的身体材质来自第三方家族（KKUTS／KKUTSitem）**
+⇒ **这个语料里带 mod 身体材质是常态，不是例外。**
+
