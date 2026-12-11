@@ -26738,3 +26738,12 @@ release → released 0 slot(s)                          ← 因为我本来就�
 **排除一个看起来像的**：我们眉毛的材质叫 `M_ForgeEyeWhiteLod_Fg_Flat`，MID 上有 `__OK_FaceFlatten`／`__OK_FaceFlatDir`——但 `__OK_FaceFlatten` = **0**（`ShadeBrowC12` 两个 MID 都是），所以那个「压平」没在作用，不是「整条一个值」的来源（读数，不是推论）。
 **类的写法（协调者裁定）**：眉毛受光／阴影分界、眉毛下缘蓝紫笔画、淡紫环＝**一个共同成因类别（阴影项套用到哪里、套多少），三笔各自的量**；不声称一个修法解三个。
 **又一笔「我们是忠实的」**：c04 kage `_Color` 两侧逐位元相同（264-184）——今天第四笔（rgb 常数、阴影开时的 alpha、`_shadowcolor` 换算後、这一笔）。**补（264-185 的强度与顺序，协调者裁定）**：隐藏 `cf_O_eyeline` 後的变化范围 x 728–871、y 0–26 贴上缘 ⇒ eyeline 的影响伸到 torso 取景之上，与「kage 盖到眉毛下缘」**同向、未证**（那张图看不到眉毛）。探针不为它改：法线那一笔（264-186，交 A 线印）会顺手答掉——原作眉毛法线有变化、我们均匀 ⇒ 蓝紫是眉毛自己的阴影；两侧都均匀 ⇒ 只能来自别的部件。规矩：一个已排在前面的量测可能顺手答掉後面那一问 ⇒ 先跑它，再决定要不要为後面那一问改工具。
+## 264-187（2026-12-11，F 树，f-yvonne）：法线两半——**来源侧**：c12 与 c04 的 `cf_O_mayuge` **44.3°／42 个方向**、`cf_O_eyeline`（与 `_low`）**65.0°／114 个**（与 A 线 `klara` 同值）⇒ 来源不均匀；**交付侧**：读卡器 log 里 `PART-NORMALS` **0 行**——不是「没有法线」，是**那支仪器放在读卡器不走的那个 FFI 上**（`ok_part_skin_palette`），读卡器的部件法线走 `OkMeshView`（`Session.PartAt`）⇒ 交付侧未量
+
+**建置**：merge e/master（含 `0b0b48fc4`，`Docs/MEASUREMENT_RULES.md` 冲突两边都留）⇒ HEAD `ae82ec996`。没有先单独建 Rust：`ok_extract.lib` 15:05:58 → stamp 15:05:59 → `UnrealEditor-KKUnityBundle.dll` 15:06:40 → `UnrealEditor-OpenKoikatsu.dll` 15:08:19（`[69/70] Link`）→ `OpenKoikatsu.exe` 15:11:02（`[43/44] Link`）⇒ 编辑器目标也重连了、都比 lib 新。CLI `ok-extract.exe` 15:11:47。
+**① 来源侧**（CLI，`OK_DIAG=1`，`Saved/Tests/NormSrc1211/{c12,c04}`，结束码 0；`extract.rs:1710` 那一行，头部细节 mesh 刚载入时）：两张卡相同——`HDET cf_O_mayuge partskel=4 binds=4 verts=298 normals=298 spread=44.3deg dirs=42`、`HDET cf_O_eyeline … verts=364 normals=364 spread=65.0deg dirs=114`、`cf_O_eyeline_low` 同 eyeline。
+**② 交付侧**（读卡器，`--only 4,12 --views head --launch-env 'OK_PART_NORMALS=1;OK_HEAD_DETAIL_TAKEN_OFF=1'`，slot 15:12–15:14，release，0 failed，log `Saved/Logs/CardReader/20261211-151214-0a0aa71e.log`）：`PART-NORMALS` **0 行**（连身体部件都没有）。
+- 先排除「建错了」：DLL 比 lib 新（上面那条链），而且是这一趟 merge 後重连的。
+- 再排除「开关没到」：同一个 `--launch-env` 里的 `OK_HEAD_DETAIL_TAKEN_OFF=1` 在 log 里印了 `OK arm`（工具的 arms 行列出它），两个是同一个 `;` 分隔、同一段迴圈设的。
+- **原因（读码）**：那一行在 `ffi.rs:1146-1155` 的 **`ok_part_skin_palette`** 里；读卡器 `KKPreviewActor.cpp` 不呼叫它（`git grep` 的呼叫者是 `KKRuntimeMesh.cpp`／`KKRuntimeNativeSession.h`、匯入 commandlet、`OKCrowdQuality.cpp`），读卡器取部件法线是 `Session.PartAt(...)` 的 **`OkMeshView`**（`KKPreviewActor.cpp:6163`、`:8846`；Rust 侧 `ffi.rs:2050` `normals: if p.normals.is_empty() {…}`）。`say_once` 对每段不同文字至少印一次，全 log 0 行 ⇒ 那个函式在这一趟根本没被叫到。
+⇒ 照协调者第三支：**交付侧读不到**，原因是仪器位置不在读卡器路径上；要量得把同一行搬到 `OkMeshView` 交付那里（Rust 侧，A 线）。另：那一行没印部件名，搬的时候要带上，否则多个部件的值分不开。
