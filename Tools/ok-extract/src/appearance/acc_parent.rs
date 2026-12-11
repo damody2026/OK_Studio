@@ -121,7 +121,7 @@ mod tests {
     /// 一个真卡形状的 `Coordinate` 区段：一套、`accessory.parts` 四个槽。
     /// 下面那条门走的是**生产用的 `apply_to_blocks`** —— 它读写的就是真卡的那个区段
     /// （同一份 `decode`／`encode`／`at`），只有 PNG 容器那一层由 `apply` 负责。
-    fn blocks(parents: &[&str]) -> std::collections::BTreeMap<String, Vec<u8>> {
+    pub(super) fn blocks_fixture(parents: &[&str]) -> std::collections::BTreeMap<String, Vec<u8>> {
         let parts: Vec<Value> = parents.iter().map(|k| Value::Map(vec![
             (Value::from("parentKey"), Value::from(*k)),
             (Value::from("type"), Value::from(1)),
@@ -148,7 +148,7 @@ mod tests {
     #[test]
     fn the_save_path_writes_a_parent_key_the_original_accepts() {
         // 槽 1 挂到槽 0 的发丝骨上；槽 0 自己挂在 a_n_head。
-        let mut b = blocks(&["a_n_head", "a_n_back", "", ""]);
+        let mut b = blocks_fixture(&["a_n_head", "a_n_back", "", ""]);
         let r: J = serde_json::json!({"slot":1,"target_slot":0,"bone":"cf_j_hair_01"});
         let rows = apply_to_blocks(&mut b, 0, &[], &r).expect("该写得出来");
 
@@ -173,7 +173,7 @@ mod tests {
         assert_eq!(rows2[0].bone, "cf_j_hair_02");
 
         // ④ 链走不出去 ⇒ **整笔拒绝**（槽 2 的 parentKey 是空的，不是原作的挂点）。
-        let mut b2 = blocks(&["a_n_head", "a_n_back", "", ""]);
+        let mut b2 = blocks_fixture(&["a_n_head", "a_n_back", "", ""]);
         let err = apply_to_blocks(&mut b2, 0, &[], &serde_json::json!({"slot":1,"target_slot":2,"bone":"b"}))
             .expect_err("链走不出去却写了");
         assert!(err.contains("原作认得的祖先") || err.contains("环"), "{err}");
@@ -181,13 +181,13 @@ mod tests {
         assert_eq!(parent_keys_from_blocks(&b2, 0).unwrap()[1], "a_n_back", "拒绝了却写了一半");
 
         // ⑤ 环 ⇒ 拒绝；自己挂自己、空骨名 ⇒ 拒绝。
-        let mut b3 = blocks(&["a_n_head", "a_n_back", "", ""]);
+        let mut b3 = blocks_fixture(&["a_n_head", "a_n_back", "", ""]);
         let err = apply_to_blocks(&mut b3, 0, &rows2, &serde_json::json!({"slot":0,"target_slot":1,"bone":"b"}))
             .expect_err("环却写了");
         assert!(err.contains("环") || err.contains("祖先"), "{err}");
-        assert!(apply_to_blocks(&mut blocks(&["a_n_head","a_n_back","",""]), 0, &[],
+        assert!(apply_to_blocks(&mut blocks_fixture(&["a_n_head","a_n_back","",""]), 0, &[],
             &serde_json::json!({"slot":1,"target_slot":1,"bone":"b"})).is_err(), "自己挂自己该拒绝");
-        assert!(apply_to_blocks(&mut blocks(&["a_n_head","a_n_back","",""]), 0, &[],
+        assert!(apply_to_blocks(&mut blocks_fixture(&["a_n_head","a_n_back","",""]), 0, &[],
             &serde_json::json!({"slot":1,"target_slot":0,"bone":""})).is_err(), "空骨名该拒绝");
     }
 
@@ -206,5 +206,93 @@ mod tests {
             "action 不再走 `acc_parent::apply` 了");
         // 活性：这两个档真的读进来了（不是空字串恒成立）。
         assert!(me.len() > 3000 && host.len() > 100_000, "来源档读不到：{} / {}", me.len(), host.len());
+    }
+}
+
+#[cfg(test)]
+mod round_trip_tests {
+    use super::*;
+    use super::tests::blocks_fixture;
+
+    /// **存卡那道门的第二半：往返。**
+    ///
+    /// 第一半答的是「**写出去的东西对不对**」（`parentKey` 在那 54 个里）。
+    /// 这一半答通则的另一问：「**我们读不读得回来**」——
+    /// 而格式层那条纯函数门答的是「**若有人调它**」，所以这一条走的是
+    /// **存卡那一侧真正写出去的那串 bytes** ＋ **开卡那一侧真正用的那段过滤**。
+    ///
+    /// （PNG 容器那一层由 `apply` 负责，而「`apply` 真的走 `apply_to_blocks`／真的把 rows
+    /// 交给 `with_chunk`」由 `tests::the_action_really_goes_through_the_gated_function` 钉著；
+    /// 真卡的往返由实机那一步走，因为它需要一张卡。）
+    #[test]
+    fn save_then_open_gets_the_attach_point_back() {
+        let mut b = blocks_fixture(&["a_n_head", "a_n_back", "a_n_waist_b", ""]);
+        let r: J = serde_json::json!({"slot":1,"target_slot":0,"bone":"cf_j_hair_01"});
+        let rows = apply_to_blocks(&mut b, 0, &[], &r).expect("存得出来");
+
+        // 存卡那一侧真正写进 chunk 的 bytes。
+        let payload = crate::acc_parent_ext::encode(&rows);
+        // 开卡那一侧：decode ＋ **只收这一套**（`session.rs` `open` 里那段）。
+        let want = 0usize;
+        let back: Vec<_> = crate::acc_parent_ext::decode(&payload).expect("读得回来")
+            .into_iter().filter(|e| e.outfit == want).collect();
+
+        // ① 挂点回得来：同一个 target 饰品、同一根骨。
+        assert_eq!(back.len(), 1, "回来的条目数不对：{back:?}");
+        assert_eq!((back[0].slot, back[0].target_slot, back[0].bone.as_str()), (1, 0, "cf_j_hair_01"));
+
+        // ② **忽略 `okAp` 的读取端**（原作、旧版的我们）仍然拿到那个合法 `parentKey` ——
+        //    这一条在**真正的存卡路径写出去的那份 Coordinate** 上成立，不只在纯函数上。
+        let keys = parent_keys_from_blocks(&b, 0).expect("读得回 parentKey");
+        assert!(crate::acc_parent_ext::is_original_attach_point(&keys[1]), "{}", keys[1]);
+        assert_eq!(keys[1], "a_n_head");
+
+        // ③ 别的套不会被收进来 —— 槽按套各自一份（`4fc181095` 那一刀）。
+        let mut rows3 = rows.clone();
+        rows3.push(crate::acc_parent_ext::AccBoneParent {
+            outfit: 3, slot: 1, target_slot: 2, bone: "cf_j_hair_09".into() });
+        let payload = crate::acc_parent_ext::encode(&rows3);
+        let back: Vec<_> = crate::acc_parent_ext::decode(&payload).unwrap()
+            .into_iter().filter(|e| e.outfit == want).collect();
+        assert_eq!(back.len(), 1, "第 0 套收到了第 3 套的条目：{back:?}");
+        assert_eq!(back[0].bone, "cf_j_hair_01");
+
+        // ④ 活性：这条门真的在看一个**被存过**的值 —— 空 rows 走同一条路会回空。
+        let empty = crate::acc_parent_ext::decode(&crate::acc_parent_ext::encode(&[])).unwrap();
+        assert!(empty.is_empty(), "空的往返该回空，否则上面那几条可能恒成立");
+    }
+}
+
+#[cfg(test)]
+mod real_card_diag {
+    use super::*;
+
+    /// 列出真卡每一套每个饰品槽现在的 `parentKey`，用来挑实机那一步的卡与槽。
+    /// `OK_ACC_CARDS=<dir>[;<dir>]`，输出 `ACCPARENT <卡名> outfit=<n> slot=<i> key=<key>`。
+    #[test]
+    #[ignore]
+    fn diag_parent_keys_on_real_cards() {
+        let dirs = std::env::var("OK_ACC_CARDS").unwrap_or_default();
+        for dir in dirs.split(';').filter(|d| !d.is_empty()) {
+            let Ok(rd) = std::fs::read_dir(dir) else { println!("ACCPARENT dir-missing {dir}"); continue };
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.extension().and_then(|s| s.to_str()) != Some("png") { continue }
+                let Ok(bytes) = crate::gamefs::read(p.to_string_lossy().as_ref()) else { continue };
+                let name = p.file_name().unwrap().to_string_lossy().to_string();
+                for outfit in 0..8usize {
+                    match parent_keys(&bytes, outfit) {
+                        Ok(keys) => {
+                            let used: Vec<_> = keys.iter().enumerate().filter(|(_, k)| !k.is_empty()).collect();
+                            if used.is_empty() { continue }
+                            for (i, k) in used {
+                                println!("ACCPARENT {name} outfit={outfit} slot={i} key={k}");
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+            }
+        }
     }
 }
