@@ -27461,3 +27461,18 @@ release → released 0 slot(s)                          ← 因为我本来就�
 | c12 | ForgeEyeWhiteLod_Fg、KKUTSEyeWhite_Fg、KKUTSEyeWhite | ForgeEyeWhiteLod_Fg | ForgeEyeWhiteLod_Fg、KKUTSEye_Fg | **KKUTSEyeWhite** | 淡紫（原作白，264-235） |
 ⇒ **影响面**（区分大小写那一刀，9 族）：12 张的眼睛那一组都有部件落在 9 族里（`ForgeEyeWhiteLod_Fg` 每张都有）。**眉毛**：11 张 `ForgeEyeWhiteLod`（与原作 c12 的 `toon_eyew_lod0` 同族）、**c08 `XukmiEyeWhite`**（没有原作读数，范围那一刀落下后单独验）。**kage**：`KKUTSEyeWhite` 只有 c12 ⇒ 「我们把 KKUTSeyew 那一材质的白读成淡紫」这个缺陷在这 12 张里**只有 c12 有**，而 c12 画面两侧都没有环（264-235）⇒ **样本里没有现形的卡**；修后验收只能在参数层（c12 kage MID 读到白）＋ c12 眼窗淡紫计数留在 0–3（不回归）。另：c06 的 kage 走 `ForgeAlphaTranslucent`、`_shadowcolor` 白；c01／c02／c10 走 `KKUTS`、没有这个属性——kage 的族跨卡差很多，读数一律逐卡标族。**c08 的 `XukmiEyeWhite`（kage、眉毛、眼白都是）是这一族唯一的样本，没有原作读数。**
 **规矩（协调者裁定）**：画面是裁判——但当一个参数与原作自己的资料直接矛盾、而看不出来的原因是这张卡的几何或光照恰好不触发时，那仍是缺陷：验收下到参数层，画面那条腿降级为「不回归」，并说出它会在什么条件下现形（`KKUTSeyew` 族、且那一块有 `N·L<0.5` 覆盖的卡）。反过来：「参数不同但画面一样」若说不出任何现形条件，那不是缺陷，是用法不同。
+## 264-237（2026-12-11，F 树，f-yvonne）：12 张卡原作对我们的 `_shadowcolor`（眉毛与 kage）——**我们 12 张眉毛、9 张 kage 都是同一个淡紫 (0.354,0.368,0.518)，原作是逐材质的值**：原作不是淡紫的四个（c06 眉、c08 眉、c08 kage、c12 kage），我们**全部仍是淡紫** ⇒ 一个候选成因：**我们没读逐材质的 `_shadowcolor`，用的是一个固定值**（c12 kage 那一格（264-235）是它的一个实例，不是孤例）；c06／c08 的族**忠实**；眉毛范围缺陷是**多卡的**
+
+**读**：原作一跑 12 张（`Fam12_1211`，`--mat-floats 'c:_shadowcolor,c:_ShadowColor,c:_Color'`，BepInEx 0 差异）；我们读卡器一趟 12 张（`BrowSc1211`，`ok.Mat show mayuge _shadowcolor`，slot 21:19–21:26；c06／c07 取景失败、MID 读数有效）。原作值是 gamma，(0.6298,0.6403,0.747)＝线性 (0.354,0.368,0.518)：
+| 卡 | 原作眉毛 shader／`_shadowcolor` | 我们眉毛 | 原作 kage shader／`_shadowcolor` | 我们 kage 族／值（264-236） |
+|---|---|---|---|---|
+| c01、c02、c10 | toon_eyew_lod0／淡紫 | 淡紫 ✓ | **KKUTS**／（只有大写 `_ShadowColor` 0.628） | KKUTS／（无小写） ✓族 |
+| c03、c05、c07、c09、c11 | toon_eyew_lod0／淡紫 | 淡紫 ✓ | toon_eyew_lod0／淡紫 | ForgeEyeWhiteLod／淡紫 ✓ |
+| c04 | toon_eyew_lod0／淡紫 | 淡紫 ✓ | toon_eyew_lod0／淡紫（eyeline slot0 是 **0.488 灰**，我们没读） | ForgeEyeWhiteLod／淡紫 ✓ |
+| **c06** | toon_eyew_lod0／**(0.842,0.879,0.900)** | **淡紫 ✗** | **`Shader Forge/main_alpha`**／（大写 `_ShadowColor` 0.628） | ForgeAlphaTranslucent／白 |
+| **c08** | **xukmi/EyeWPlus**／**(0.835 灰)** | **淡紫 ✗** | **xukmi/EyeWPlus**／**(0.835 灰)** | XukmiEyeWhite／**淡紫 ✗** |
+| **c12** | toon_eyew_lod0／淡紫 | 淡紫 ✓ | **KKUTSeyew**／**白** | KKUTSEyeWhite／**淡紫 ✗**（264-235） |
+⇒ **协调者 ①（c06 的 kage 是不是 fallback）**：原作 c06 的 kage 就是通用半透 `Shader Forge/main_alpha` ⇒ 我们落到 `ForgeAlphaTranslucent` **是忠实的族**，记一格。**③（c08）**：原作 c08 的眉毛、kage、眼白都是 `xukmi/EyeWPlus`（上眼线 `xukmi/SkinPlus`）⇒ 我们 `XukmiEyeWhite` **同族**，c08 现在有参考读数（就是这张表），不是「选族」问题。
+⇒ **新的、比族更硬的一件**：原作值不是那个淡紫的四处，我们**一律还是淡紫**；原作是淡紫的地方我们也是淡紫 ⇒ 读数与「我们对这一族一律给同一个值」一致、与「逐材质读值」不一致。**没读码**，成因交 A 线（与 c12 kage 的来源同一问）。四处里会上画面的：c06 眉毛（原作那一项接近白 ⇒ 原作 c06 的眉毛不该有淡紫）、c08 眉毛与 kage（原作灰）。
+**② 影响面（眉毛范围）**：同一把色相尺（`B−R≥10`、`sum>300`）在另外三张：c09 原作 69／64 对我们 359／357（≈5.4×）、c11 67／68 对 349／344（≈5.1×）、c04 0／0 对 114／112（阈值 6／14 同量级；窗只取眉毛那几行，避开下方 kage；我们 y+14／+0）⇒ **不是 c12 一张，是多卡的** ⇒ 范围那一刀落下后要验的是多张。眉毛比 c12 细，所以绝对数小。图：`Saved/Tests/FamMap1211/brows_c04_c09_c11.png`（左参考、右我们）。
+**仪器限制（记下）**：读卡器 `ok.Mat show` 的参数查找不分大小写（FName）⇒ `_ShadowColor` 与 `_shadowcolor` 在我们这一侧读出来是同一个值，**分不开**；原作那一侧（Unity `HasProperty`）分得开。
