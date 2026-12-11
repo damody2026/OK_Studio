@@ -4338,6 +4338,24 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             let out = extend_card_pack(&bytes, crate::okstrict::Additions::default())?;
             std::fs::write(args.get(2).ok_or("output required")?, out).map_err(|e| e.to_string())?;
         }
+        "part-list" => {
+            // part-list <lib> <card> [outfit]: what this card actually assembles, one line a part
+            //   (`PARTLIST <idx> <role> <name>`), from the card plus the shared library only.
+            // Why it exists (2026-12-11): `OKSTRICT ok` says every outfit opened and `parts=` says how many came
+            // out, but neither says WHICH -- and a card whose pack was stripped opens `ok` with five parts gone.
+            // Naming them decides the shape of the fix: a part the shared library should have answered is a second,
+            // worse defect; a part that lives only in the card's own pack means the stripped card was never a
+            // complete card and only the gate is at fault. Two runs and a diff name them.
+            let lib = lib.ok_or("library directory required")?;
+            let card = PathBuf::from(args.get(2).ok_or("card required")?);
+            let outfit: i32 = args.get(3).and_then(|v| v.parse().ok()).unwrap_or(0);
+            std::env::set_var("OK_NOCACHE", "1");
+            let session = crate::session::open(&lib, Some(&card), outfit)?;
+            println!("PARTLISTCARD {} outfit={outfit} parts={}", card.display(), session.parts.len());
+            for (i, p) in session.parts.iter().enumerate() {
+                println!("PARTLIST {i}\t{}\t{}", p.role, p.name);
+            }
+        }
         "pack-keys" => {
             // pack-keys <OK card>: what its okLc and okLt hold, one sorted line each (record keys with their value
             //   hashes, overlay files, archives and entries, answer keys): two conversions of a card are compared by it.
