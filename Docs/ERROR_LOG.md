@@ -26154,6 +26154,7 @@ MoreAccessories 是每套一个 `<accessorySet type="N">`。抄漏了的那一�
 
 ## 264-161（2026-12-11，F 树，f-yvonne）：12 张参考卡全量对照（读卡器 vs KK 原作，同一正交相机）——(丙) 不是空的：六笔＋两笔待判，其中三笔系统性；眼线一格拆成三条；背视两次改光都没生效、背视颜色不判
 
+**总括（先看这句）**：主线离收口还有 **10 笔 (丙)**（下方 1–8，加补里升格的 9 c08 护目镜、10 头发描边），其中 **3 笔系统性**（眉毛下缘蓝线 7 张、眼睑盖得不够 6 张有数字、色调 12 张）；**(丙) 不是空的**。先前签核的「只剩眼线一格」是错的，推翻它的是这一趟——分析上关掉的格子，关不掉从来没看过的东西。
 **输入**：HEAD `012de3144`；读卡器 exe／lib 03:27–03:28 建，比最后一笔程式提交 `8e2b73e64`（03:26）新；预设臂（`OK_HEAD_DETAIL_TAKEN_OFF`、`OK_ME_SWITCH_XML_DEFAULTS` 都关，log `arms in the reader log: <none>`）。参考 `KKShotCoord12`（graded）。我们 `Saved/Tests/Full1211_a`（四视角 ×12），对照图 `Full1211_a/cmp/`（每卡 `cNN_all.png`：参考｜我们（位移后）｜热图，红＝只有参考、蓝＝只有我们、黄＝颜色差）。slot 两段（08:45–09:03、09:04–09:16），用完关读卡器并 release。
 **框**：head 视角 c06（dy=178）、c07（dy=244）frame check 三次都失败，留 badframe；这两张**依赖框的结论一律不判**，只用 crop。其余 46 格 frame ok。
 **registration**（剪影 IoU，位移后；head 用剪影位移，与虹膜锚 dy 同向）：full／back 12 张都 0.94–0.98（c08 0.943／0.948 最低，见下）；torso 0.94–0.99，c06 0.666、c07 0.872 是位移超出搜寻范围（±93 px）的失败，不给数；head：c02 搜寻失败（0.210，改用目视 crop）、c06 c07 badframe，其余 0.93–0.99。整体位移 full dy −10…+67 px、位移后剪影同尺寸 ⇒ 已声明的贴地（12-04）。
@@ -26173,3 +26174,10 @@ MoreAccessories 是每套一个 `<accessorySet type="N">`。抄漏了的那一�
 8. c12 外套中央圆形肉色洞＋外套下摆与内裤之间露出腹部：**12-04 那笔「身体穿过内搭与外套」的旧帐**，HEAD 仍在 ⇒ 从来没关掉，不是新发现。
 待判（目视、未量）：c08 护目镜在我们这侧高约 15 px（head 视角，dy=3 frame ok，`cmp/c08_head.png`）；头发外轮廓线我们较黑较粗（c08 c12 明显）。c07 裙摆参考较蓬、我们较直（c07 head badframe，full 依赖框，不判）。
 **背视**：读卡器的光跟着相机（12-04），原作固定在前 ⇒ 我们背视被背面打光。两次改光都没生效：①`--exec 'ok.ReaderScreen set key=control.LightingYawSlider=180'`／`set LightingYaw=180` 回 `not in the registry`／`no shown control`（`Full1211_back180` 作废）；②改 ini `Preset=custom Yaw=180` 后拍（`Full1211_back180b`），三张抽查身体亮度中位与 yaw 0 那趟逐位相同（c01 659／659、c04 596／596、c09 665／665）⇒ 没生效、作废（c12 那张补拍时 ini 已被读卡器写回 default／0）。⇒ **背视只用剪影，颜色不判**。还原：读卡器停掉后读 `Saved/Config/WindowsEditor/GameUserSettings.ini` 的 `[OpenKoikatsu.ReaderLighting]`，与改之前的备份逐行相同（Preset=default、Ramp=、Yaw=0、Pitch=40、Intensity=1、Ambient=1、Shade=1、Style=koikatsu），备份已删。
+**补（同日，协调者裁定后）**：
+- **#7 胸下／下巴 A／B（只动我们这侧）**：读卡器以 `--launch-extra '-ini:Game:[OpenKoikatsu.CharacterDisplay]:EnableShadows=True'` 启动（只这一次、不写档；拍完读 `Config/DefaultGame.ini` 仍是 `EnableShadows=False`、`git status` 无变化），c01 c04 c09 c10 c12 的 full／torso（`Saved/Tests/Shade1211`，10 格 frame ok），对照 `Shade1211/shade_ab.png`（参考｜预设｜开阴影）。**设定生效**：c09 c10 出现成片的 toon 阴影色块（c01 c04 几乎不变）。**两种都产不出参考那个样子**：参考胸下的特征是一条细的深色轮廓线（c04 c09 最明显）与乳沟线，我们预设与开阴影都没有那条线；开阴影产生的色块参考也没有。⇒ 既不是「我们没开 ramp」也不像投影 ⇒ **留 (丙)**，比较像线（描边／身体线稿）那一族，与第 10 条可能同源，成因未查。顺带一个程式事实：我们的 `EnableShadows=False` 不只关投影，还把 `_ShadowColor` 设成白、`_ambientshadowG.a` 设成 1（`KKRuntimeSharedMaterial.cpp:391,415`、`KKPreviewActor.cpp:1356`），即连 toon 阴影色也关掉。
+- **升格 (丙) 9：c08 护目镜在我们这侧高约 15 px**（head 视角，frame ok dy=3，`cmp/c08_head.png`）。
+- **(丙) 10：头发外轮廓线我们较黑较粗**（c08 c12 明显），可能与 #6 色调同源，也可能属描边宽度那一族（帐上 `_OutlineAdjust`），成因未指派、不查。
+- **c12 鞋：对上了**（同一双运动鞋、鞋带一致，`cmp/c12_shoes.png`）；鞋底参考较白、我们偏灰，归 #6 色调。(甲) 已无「未看」。
+- **c07 裙摆**留 frame-dependent 不判。**背视颜色定为未判、不再为它建工具**（正面色调已由 #6 覆盖）。
+- **仪器事实**：读卡器会把灯光设定写回 `Saved/Config/WindowsEditor/GameUserSettings.ini` ⇒ 从外面改 ini 不会存活；`ok.ReaderScreen set key=control.LightingYawSlider=…`／`set LightingYaw=…` 都不受理（`not in the registry`／`no shown control`）。要改读卡器设定用 `--launch-extra -ini:…`（启动参数，不写档）或 `kk_reader_shots --control`（有回读）。
