@@ -12151,3 +12151,36 @@ body draw mat=cf_m_body shader=Koikano/main_skin replaced=<none>     ← 我们�
   按 `raw_index` 取 `Shader Forge/main_hair` 的 blob** ⇒ **同一个 parse 换 `progVertex` 就拿得到顶点程式。**
 ⇒ **所以那个读数是可达的，成本是写一支小工具（dump blob ＋ 输出签章），不是从零拆。**
 
+## §AR185　**髮族那支臂写好了（`OK_HAIR_UV2`，预设关）** —— 而我顺手量出「哪些头发有 UV2」
+
+### ① 那支臂
+
+**`ForgeHair` 在 `OKRuntimeSharedMaterialVaryings` 里没有自己的 case** ⇒ 落到 `Packed`（只设 `v2/v3/v4`）
+⇒ **`v1.zw` 是 0**；**而 `ForgeHairProgram.inl:96` 读它**（`r2.x = mad(r0.w, 0.005, v1.z)`）⇒ 那一项惰性。
+⇒ **补一个 arm**：`v1.zw=float2(SecondaryUV.x,1-SecondaryUV.y)`（与 `ForgeSkin:758` 同形），
+**`OK_HAIR_UV2` 挡着、预设关**。
+
+**而「预设关」的三个理由写在碼上**：
+1. **`KKUTSEyeWhite` 往同一个 slot 写的是字面 `float2(1,0)`** ⇒ **「别族都填 UV2」不足以推论髮族也是**；
+2. **原作 `Shader Forge/main_hair` 的 vertex program 往 `TEXCOORD1` 写什麼还没读到**；
+3. ⇒ **它证明的是「效果对了」，不是「原因对了」** ⇒ **效果对了也不落预设。**
+**而 `ForgeHairFront` 刻意不在範围里**（那一行的读数来自 `ForgeHairProgram.inl`，前髮那一支没读过同一行）。
+
+### ② 而「哪些头发有 UV2」我量出来了（协调者说那是落刀前的前提）
+
+| 卡 | 部件 | UV2 |
+|---|---|---|
+| KKS `Alice` | `cf_hair_07_00_a`／`cf_hair_b_00_00_e`／`cf_hair_f_14_i_base`／`cf_hair_f_31_01_b`／`cf_hair_f_31_02_i_c`／`cf_hair_f_31_02_c`／`cf_hair_f_30_02_i_c` | **有**（逐顶点满） |
+| KKS `Alice` | `35_mesh`／`36_mesh`／`A00_O_kamiFR00_0`／`A00_O_kamiFL00_0`／`AS01_O_kami_05F_0`／`AS01_O_kami_07F_0.001` | **0** |
+| KK `c08` | `cf_hair_idol_b_00`…`_04`（全部 5 个） | **有**（1871–3890，逐顶点满） |
+
+⇒ **规律：原作自己的头发 mesh（`cf_hair_*`）都有 UV2，而第三方 mod 加的（`*_mesh`／`*_kami*`）没有。**
+⇒ **所以 c08 可以量**（五个部件全有）⇒ **而协调者担心的「c12 没有 UV2 ⇒ 0 px 没有意义」在 c08 上不存在。**
+
+### ③ 明写没做的：**画面那一响我没做出来**
+
+**我开了两趟读卡器（关／开）想自己让它响一次，而两次启动之间的 UI 状态与取景对不齐**
+（一趟还在扫卡、一趟的镜头不同）⇒ **那个比对不成立，我没有拿它当读数。**
+⇒ **而那一步本来就该是 B 线做**：它有像素级、同取景的 harness，而那正是这支臂要回答的那个量。
+⇒ **我这一侧能保证的是**：**两个目标都建过；预设关 ⇒ 今天的画面一个位元都不变。**
+
