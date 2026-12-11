@@ -12563,3 +12563,41 @@ entry in the baked column; B line also saw 20 outline slots that have no `_Shado
 **So it can never be found in `ForgeHairProgram.inl`** -- that is the fourth time tonight a search was
 pointed at a path the thing does not take.
 
+## AR195  The outline is its own program, and our `_ColorMask` is the source texture verbatim
+
+### (1) The dark unchanged block cannot be in `ForgeHairProgram.inl` -- now read, not inferred
+
+Outlines have their own programs and their own layout, and the whole binding path forks on `Outline`:
+
+* `SharedShaders/OutlinePrograms.inl`, `KKUTSOutlinePrograms.inl`, `KKUSSOutlinePrograms.inl`
+* `OKRuntimeOutlineLayout(R)` / `OKRuntimeOutlineProgram(R)` / `...VertexProgram` / `...VertexLayout`
+* `KKRuntimeSharedMaterial.cpp:356`, `:536`, `:544` all branch `Outline ? outline... : shared...`
+
+So B line's second unchanged group (2,580 px, luma 0-32, 63% on the edges) is drawn by a different
+program with a different parameter set -- which is also why its 20 slots have no `_ShadowColor` at all.
+**Reading `ForgeHairProgram.inl` can never find it.**
+
+### (2) Where our `_ColorMask` comes from: the source texture, not something we make
+
+`accessories.rs:1601` picks the mask in three steps, and **all three are source data**:
+
+1. `me_texture(..., "colormask")` -- the card's own Material Editor texture dictionary;
+2. `m.color_mask_png` -- the material's own mask;
+3. `png_from_list_entry(game_root, entry, [name], ...)` -- decoded from the list entry / bundle.
+
+**We do not synthesise it and we do not rescale it.** On the UE side,
+`KKPreviewActor.cpp:5690` passes `Source.TextureSettings(Part,"_ColorMask",Color) && Color.mip_policy==1`,
+i.e. **mips follow the source's own policy** rather than a choice of ours.
+
+**Consequence for the open question:** if the mask's `r` really is ~0 along that silhouette ring, that 0
+**is in the source texture**, so the original reads the same 0 there -- the ring where `_Color` does not
+apply should exist on *both* sides. That pushes the difference back onto the **size** of the rim addition
+at `:139`, whose gate is `_DetailMask` (which B line reports is flagged sRGB on our side).
+**Not read: the compression settings applied to that texture** (compression can move edge values a little,
+though not to zero).
+
+### (3) Status of the earlier `27/255 ~= 0.106` line
+
+**Superseded.** That ~27 is the mean of a bright tail, not a constant floor, so there is no constant
+addition to match it; the brightness is accounted for by the gloss collapse and the rim addition.
+
