@@ -13,6 +13,7 @@ mod ops;
 mod accessory_ops;
 mod coordinate_ops;
 mod material_ops;
+mod acc_parent;
 mod textures;
 mod overlays;
 mod model_flags;
@@ -664,6 +665,14 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
  }
  // 把一个材质的 ME 编辑整组贴到另一个材质上（痛点 #3）。身分是材质的 4 栏位，不是列号。
  // 语意、以及「为什么非得是就地 upsert 而不是附加一列」写在 `material_ops.rs` 的 `paste` 上。
+ // **挂到另一个饰品的骨（`okAp`）**：`parentKey` 写最近的合法祖先、复合键进 `okAp`。
+ // 这是那个格式的**第一个生产者** —— 在这之前 `acc_parents` 永远是空的、循序段从来没跑过。
+ if text(&r,"action")?=="accessory_bone_parent"{
+  let original=crate::gamefs::read(text(&r,"card")?).map_err(|e|e.to_string())?;let outfit=r["outfit"].as_u64().unwrap_or(0) as usize;
+  let output=Path::new(text(&r,"output")?);if output.ok_exists(){return Err("外觀輸出已存在".into());}
+  let raw=acc_parent::apply(&original,outfit,&r)?;
+  return export_edited(root,&r,&raw,output);
+ }
  if text(&r,"action")?=="material_paste"{
   let original=crate::gamefs::read(text(&r,"card")?).map_err(|e|e.to_string())?;let outfit=r["outfit"].as_u64().unwrap_or(0) as usize;
   let cache=Path::new(text(&r,"cache")?);let metadata=original_metadata(root,cache,&original)?;

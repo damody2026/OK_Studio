@@ -5066,6 +5066,14 @@ pub fn open(game: &Path, card: Option<&Path>, outfit: i32) -> Result<OkSession, 
     let mut sess = open_unconfigured(game, card, outfit)?;
     if let Some(bytes) = card.and_then(|c| crate::card::card_file_bytes(c).ok()) {
         sess.physics = crate::okphysics::CardPhysics::read_card(&bytes);
+        // 挂到另一个饰品的骨（`okAp`）：只收**这一套**的条目 —— 槽按套各自一份。
+        // 坏掉的 chunk **不当成空的**：开卡就报错（那是「失败要回『没有』」的同族 ——
+        // 静默吞掉会让饰品挂在降级值上，而使用者以为自己设的那个挂点生效了）。
+        if let Some(raw) = crate::oklib::png_chunk(&bytes, crate::acc_parent_ext::CHUNK) {
+            let rows = crate::acc_parent_ext::decode(raw)?;
+            let want = outfit.max(0) as usize;
+            sess.acc_parents = rows.into_iter().filter(|e| e.outfit == want).collect();
+        }
         // An OK character card (okCh) replaces the base character's renderers with its authored parts.
         crate::okchara::apply(&mut sess, &bytes)?;
         // (HairDeck hair the card keeps, okHk, goes on where the display puts the reader's own: ok_session_apply_card_hairdeck;

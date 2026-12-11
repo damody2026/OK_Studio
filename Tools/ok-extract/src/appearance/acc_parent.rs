@@ -1,0 +1,210 @@
+//! **存卡那一侧：把「挂到另一个饰品的骨」写进卡片。**
+//!
+//! 两件一起写，而且顺序是定的：
+//!
+//! 1. **`parentKey` 写最近的合法祖先**（原作 `RefObjKey` 里的 `a_n_*`，54 个）——
+//!    走不出去就**整笔拒绝**，不猜一个值（见 `acc_parent_ext::nearest_original_parent`）；
+//! 2. **复合键（哪一套、哪个槽、挂到哪个饰品的哪根骨）进我们自己的 chunk `okAp`**。
+//!
+//! ⇒ 忽略 `okAp` 的读取端（原作、旧版的我们）读这张卡，拿到的是那个**合法降级值**
+//! —— 拿回原作，那个饰品挂在它所属饰品的身体骨上（例如头），**不会飘在脚下**。
+//!
+//! 而这一支是**真正的存卡路径**：`accessory_bone_parent` 这个 action 走的就是它，
+//! 所以守门也走它（协调者点名：格式层那条纯函数门守着的是一个**存卡路径可能根本没调的**函数）。
+
+use super::*;
+use crate::acc_parent_ext::{self, AccBoneParent};
+
+/// 读出某一套每个槽现在的 `parentKey`（降级要靠它找最近的合法祖先）。
+pub(super) fn parent_keys(original: &[u8], outfit: usize) -> Result<Vec<String>, String> {
+    parent_keys_from_blocks(&blocks_from_card(original)?, outfit)
+}
+
+pub(super) fn parent_keys_from_blocks(blocks: &std::collections::BTreeMap<String, Vec<u8>>, outfit: usize) -> Result<Vec<String>, String> {
+    let v = decode(blocks.get("Coordinate").ok_or("缺少服装资料")?)?;
+    let slot = match &v { Value::Array(a) => a.get(outfit).ok_or("服装索引超出范围")?, v => v };
+    let Value::Binary(bin) = slot else { return Err("服装资料格式不支援".into()) };
+    // clothes、accessory、makeup 三段，accessory 是第二段。
+    let mut pos = 0usize;
+    for section in ["clothes", "accessory"] {
+        let n = u32::from_le_bytes(bin.get(pos..pos + 4).ok_or("服装资料截断")?.try_into().unwrap()) as usize;
+        pos += 4;
+        let bytes = bin.get(pos..pos + n).ok_or("服装资料截断")?;
+        if section == "accessory" {
+            let data = decode(bytes)?;
+            let parts = crate::card::map_get(&data, "parts").and_then(Value::as_array)
+                .ok_or("配件资料缺少 parts")?;
+            return Ok(parts.iter()
+                .map(|p| crate::card::map_get(p, "parentKey").and_then(|v| v.as_str()).unwrap_or("").to_string())
+                .collect());
+        }
+        pos += n;
+    }
+    Err("配件资料不在服装资料里".into())
+}
+
+/// **做事的那一层**：把一笔挂点写进 `Coordinate` 区段，回传改好的区段表与完整的条目清单。
+/// `apply` 只负责卡片容器（`blocks_from_card`／`write_blocks`／`with_chunk`）⇒
+/// 守门可以走这一支，而不必合成一个 PNG 容器；而「`apply` 真的呼叫它」另有一条断言钉着
+/// （协调者点名的那个风险：**门守着一个存卡路径没走的函数**）。
+pub(super) fn apply_to_blocks(
+    blocks: &mut std::collections::BTreeMap<String, Vec<u8>>,
+    outfit: usize,
+    existing: &[AccBoneParent],
+    r: &J,
+) -> Result<Vec<AccBoneParent>, String> {
+    let slot = r["slot"].as_u64().ok_or("缺少 slot")? as usize;
+    let target = r["target_slot"].as_u64().ok_or("缺少 target_slot")? as usize;
+    let bone = r["bone"].as_str().ok_or("缺少 bone")?.to_string();
+    if bone.is_empty() { return Err("bone 不可以是空的".into()) }
+    if slot == target { return Err("饰品不能挂在自己身上".into()) }
+
+    let mut rows = existing.to_vec();
+    rows.retain(|e| !(e.outfit == outfit && e.slot == slot));   // 同一个槽只有一笔
+    rows.push(AccBoneParent { outfit, slot, target_slot: target, bone });
+
+    // 环／链走不出去 ⇒ **整笔拒绝**，不写任何东西。
+    let keys = parent_keys_from_blocks(blocks, outfit)?;
+    let downgraded = acc_parent_ext::nearest_original_parent(outfit, slot, &keys, &rows)
+        .ok_or("找不到原作认得的祖先挂点（环，或链上的挂点原作也不认得）—— 这一笔不写")?;
+    if !acc_parent_ext::is_original_attach_point(&downgraded) {
+        return Err(format!("降级算出一个原作不认得的挂点：{downgraded}"));
+    }
+    if acc_parent_ext::solve_order(outfit, &rows).is_none() {
+        return Err("这些挂点形成了环 —— 这一笔不写".into());
+    }
+
+    // `parentKey` ← 降级值。
+    let mut v = decode(blocks.get("Coordinate").ok_or("缺少服装资料")?)?;
+    {
+        let coord = match &mut v { Value::Array(a) => a.get_mut(outfit).ok_or("服装索引超出范围")?, v => v };
+        let Value::Binary(bin) = coord else { return Err("服装资料格式不支援".into()) };
+        let mut pos = 0usize;
+        let mut out: Vec<u8> = Vec::new();
+        for section in ["clothes", "accessory", "makeup"] {
+            if section == "makeup" { out.push(*bin.get(pos).ok_or("服装化妆资料截断")?); pos += 1; }
+            let n = u32::from_le_bytes(bin.get(pos..pos + 4).ok_or("服装资料截断")?.try_into().unwrap()) as usize;
+            pos += 4;
+            let bytes = bin.get(pos..pos + n).ok_or("服装资料截断")?;
+            let mut data = decode(bytes)?;
+            if section == "accessory" {
+                *at(&mut data, &format!("parts.{slot}.parentKey"))? = downgraded.clone().into();
+            }
+            let b = encode(&data)?;
+            out.extend((b.len() as u32).to_le_bytes());
+            out.extend(b);
+            pos += n;
+        }
+        out.extend(&bin[pos..]);
+        *bin = out;
+    }
+    blocks.insert("Coordinate".into(), encode(&v)?);
+    Ok(rows)
+}
+
+/// 卡片容器那一层。
+pub(super) fn apply(original: &[u8], outfit: usize, r: &J) -> Result<Vec<u8>, String> {
+    let existing = match crate::oklib::png_chunk(original, acc_parent_ext::CHUNK) {
+        Some(bytes) => acc_parent_ext::decode(bytes)?,
+        None => Vec::new(),
+    };
+    let mut blocks = blocks_from_card(original)?;
+    let rows = apply_to_blocks(&mut blocks, outfit, &existing, r)?;
+    let card = write_blocks(original, blocks)?;
+    crate::cardbake::with_chunk(&card, acc_parent_ext::CHUNK, &acc_parent_ext::encode(&rows))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 一个真卡形状的 `Coordinate` 区段：一套、`accessory.parts` 四个槽。
+    /// 下面那条门走的是**生产用的 `apply_to_blocks`** —— 它读写的就是真卡的那个区段
+    /// （同一份 `decode`／`encode`／`at`），只有 PNG 容器那一层由 `apply` 负责。
+    fn blocks(parents: &[&str]) -> std::collections::BTreeMap<String, Vec<u8>> {
+        let parts: Vec<Value> = parents.iter().map(|k| Value::Map(vec![
+            (Value::from("parentKey"), Value::from(*k)),
+            (Value::from("type"), Value::from(1)),
+        ])).collect();
+        let accessory = encode(&Value::Map(vec![(Value::from("parts"), Value::Array(parts))])).unwrap();
+        let clothes = encode(&Value::Map(vec![(Value::from("parts"), Value::Array(vec![]))])).unwrap();
+        let makeup = encode(&Value::Map(vec![])).unwrap();
+        let mut bin: Vec<u8> = Vec::new();
+        bin.extend((clothes.len() as u32).to_le_bytes()); bin.extend(&clothes);
+        bin.extend((accessory.len() as u32).to_le_bytes()); bin.extend(&accessory);
+        bin.push(1);
+        bin.extend((makeup.len() as u32).to_le_bytes()); bin.extend(&makeup);
+        let mut m = std::collections::BTreeMap::new();
+        m.insert("Coordinate".to_string(), encode(&Value::Array(vec![Value::Binary(bin)])).unwrap());
+        m
+    }
+
+    /// **协调者点名那条门：走存卡路径，断言写出去的 `parentKey` 原作收得下。**
+    ///
+    /// 理由是镜像的：合法性本来由 `nearest_original_parent` 这条纯函数守着，
+    /// **而存卡路径会不会真的调它，是另一件事** ——
+    /// 「写出来了，但写到没人读的地方」的镜像是「门守着一个存卡路径没走的函数」。
+    /// 所以这条门走 `apply_to_blocks`（做事那一层），**而「`apply` 真的呼叫它」由下一条钉住**。
+    #[test]
+    fn the_save_path_writes_a_parent_key_the_original_accepts() {
+        // 槽 1 挂到槽 0 的发丝骨上；槽 0 自己挂在 a_n_head。
+        let mut b = blocks(&["a_n_head", "a_n_back", "", ""]);
+        let r: J = serde_json::json!({"slot":1,"target_slot":0,"bone":"cf_j_hair_01"});
+        let rows = apply_to_blocks(&mut b, 0, &[], &r).expect("该写得出来");
+
+        // ① 写出去的 `parentKey` 一定在原作那 54 个 `a_n_*` 里。
+        let keys = parent_keys_from_blocks(&b, 0).expect("读得回 parentKey");
+        assert!(crate::acc_parent_ext::is_original_attach_point(&keys[1]),
+            "存卡路径写了一个原作不认得的 parentKey：{}", keys[1]);
+        assert_eq!(keys[1], "a_n_head", "降级该写父饰品的那个挂点");
+        // **活性证明**：这条门看的是一个**真的被改过**的值 —— 原本是 `a_n_back`。
+        assert_ne!(keys[1], "a_n_back", "parentKey 根本没被写");
+        assert_eq!(keys[0], "a_n_head", "没被碰到的槽该原样");
+
+        // ② 复合键回传出来，原样。
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].outfit, rows[0].slot, rows[0].target_slot, rows[0].bone.as_str()),
+            (0, 1, 0, "cf_j_hair_01"));
+
+        // ③ 同一个槽再写一次 ⇒ 覆盖，不堆两笔。
+        let r2: J = serde_json::json!({"slot":1,"target_slot":0,"bone":"cf_j_hair_02"});
+        let rows2 = apply_to_blocks(&mut b, 0, &rows, &r2).expect("覆盖该成功");
+        assert_eq!(rows2.len(), 1, "同一个槽堆了两笔：{rows2:?}");
+        assert_eq!(rows2[0].bone, "cf_j_hair_02");
+
+        // ④ 链走不出去 ⇒ **整笔拒绝**（槽 2 的 parentKey 是空的，不是原作的挂点）。
+        let mut b2 = blocks(&["a_n_head", "a_n_back", "", ""]);
+        let err = apply_to_blocks(&mut b2, 0, &[], &serde_json::json!({"slot":1,"target_slot":2,"bone":"b"}))
+            .expect_err("链走不出去却写了");
+        assert!(err.contains("原作认得的祖先") || err.contains("环"), "{err}");
+        // 而**拒绝就是什么都没写**：那一格还是原来的值。
+        assert_eq!(parent_keys_from_blocks(&b2, 0).unwrap()[1], "a_n_back", "拒绝了却写了一半");
+
+        // ⑤ 环 ⇒ 拒绝；自己挂自己、空骨名 ⇒ 拒绝。
+        let mut b3 = blocks(&["a_n_head", "a_n_back", "", ""]);
+        let err = apply_to_blocks(&mut b3, 0, &rows2, &serde_json::json!({"slot":0,"target_slot":1,"bone":"b"}))
+            .expect_err("环却写了");
+        assert!(err.contains("环") || err.contains("祖先"), "{err}");
+        assert!(apply_to_blocks(&mut blocks(&["a_n_head","a_n_back","",""]), 0, &[],
+            &serde_json::json!({"slot":1,"target_slot":1,"bone":"b"})).is_err(), "自己挂自己该拒绝");
+        assert!(apply_to_blocks(&mut blocks(&["a_n_head","a_n_back","",""]), 0, &[],
+            &serde_json::json!({"slot":1,"target_slot":0,"bone":""})).is_err(), "空骨名该拒绝");
+    }
+
+    /// **而上面那条门守的函数，存卡路径真的会走到吗** —— 这就是协调者点的那个风险本身。
+    /// 钉两段：`apply` 呼叫 `apply_to_blocks`，而 action `accessory_bone_parent` 呼叫 `apply`。
+    /// （门的三种空转之③：看的不是交付物。）
+    #[test]
+    fn the_action_really_goes_through_the_gated_function() {
+        let me = include_str!("acc_parent.rs");
+        assert!(me.contains("let rows = apply_to_blocks(&mut blocks, outfit, &existing, r)?;"),
+            "`apply` 不再走 `apply_to_blocks` 了 —— 上面那条门就守着一个没人调的函数");
+        let host = include_str!("../appearance.rs");
+        assert!(host.contains(r#"if text(&r,"action")?=="accessory_bone_parent""#),
+            "action 不见了 —— 存卡路径没有入口");
+        assert!(host.contains("let raw=acc_parent::apply(&original,outfit,&r)?;"),
+            "action 不再走 `acc_parent::apply` 了");
+        // 活性：这两个档真的读进来了（不是空字串恒成立）。
+        assert!(me.len() > 3000 && host.len() > 100_000, "来源档读不到：{} / {}", me.len(), host.len());
+    }
+}
