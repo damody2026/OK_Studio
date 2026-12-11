@@ -12389,3 +12389,57 @@ mad  o0.xyz, r0.xyzx, r1.wwww, r1.xyzx           ← o0 = 著色结果×(1-a) + 
 > **缺口成立（原作写 UV2、我们写 0），修法位置在烘焙输入；而它不是深髮区亮 9 倍的成因 ——
 > 那个成因另找，而线索是「一个没有被乘到 `_Color` 的项」。**
 
+## §AR192　**`_Color` 不是整支程式的乘数** —— 那个「贴图 × 黑 ＝ 黑」的前提不成立
+
+### ① 事实（`ForgeHairProgram.inl`，151 行，整支只出现一次 `cb0[12]`）
+
+**`cb0[12]` ＝ `_Color`**（`ForgeHairBindings.inl` offset 192），而它**只在 `:83` 出现一次**：
+```
+:83  r3.yzw = _Color.xyz - 1
+:84  r4.xz  = mad(v1.xy, _ColorMask_ST.xy, _ColorMask_ST.zw)
+:85  r5     = _ColorMask.Sample(...)
+:86  r3.yzw = mad(r5.x, r3.yzw, 1)          ⇒ lerp(1, _Color,  mask.r)
+:87-88 r3.yzw = mad(r5.y, (_Color2 - r3), r3) ⇒ lerp(…, _Color2, mask.g)
+:89-90 r3.yzw = mad(r5.z, (_Color3 - r3), r3) ⇒ lerp(…, _Color3, mask.b)
+:91  r1.xyz = r1.xyz * r3.yzw
+```
+⇒ **`_Color` 只在 `_ColorMask` 的红通道有值的地方生效** ⇒ **遮罩 ＝ 0 的地方，那个因子是 1（纯白），
+`_Color` 是不是黑完全不影响。**
+
+### ② 所以那个裁决的前提要收回（而我上一轮也替它背书了，一并自认）
+
+**协调者写的**：「原作 `_Color` ＝ 纯黑 ⇒ 贴图 × 黑 ＝ 黑 ⇒ 原作的暗不需要任何来源 ⇒ 乘数後面再乘 0 还是 0
+⇒ UV2 解释不了 57」。**而我上一轮回信说「任何乘数链路的结果都是 0」—— 两个人都错在同一句。**
+⇒ **正确的说法**：**「黑 `_Color`」只在 `_ColorMask.r` 有值的地方把头发压黑** ⇒
+**那条推论只在遮罩 ＝ 1 的像素上成立。**
+
+### ③ 而它换来一个**更强的候选**，而且与症状的方向完全相符
+
+**`ForgeHairBindings.inl:47`：`_ColorMask` 的预设贴图是 `black`。**
+⇒ **遮罩若没填到（或填成黑），三个 lerp 全部塌成 1** ⇒ **`_Color`／`_Color2`／`_Color3` 一个都不生效**
+⇒ **头发保持 `_MainTex` 的原亮度** ⇒ **正是「我们 57.2、原作 6.2」那个方向。**
+⇒ **而 B 线量到「我们的 `_Color` ≈ 0.0196（黑）却画出 57.2」与这个解释完全一致** ——
+**不是 `_Color` 没送到，是它没有被乘上去。**
+
+**⇒ 下一个读数（便宜、B 线一趟就有）**：**`ok.Mat show <髮部件> _ColorMask`** ——
+**看那张贴图是不是预设的黑**；以及**原作那一侧同一张遮罩是什麼**。
+**⇒ 而我们这一侧确实有填的路**：`KKPreviewActor.cpp:5690` `Add(View.color_mask, View.color_mask_len, …)`
+⇒ **所以问题是「这张卡这个部件有没有送上来」，不是「我们从来不送」。**
+
+### ④ 而 `o0` 的最後一步有一个**下限**，与 `_Color` 无关
+
+```
+:147  r1.xyz = max( mad(_LightColor0.xyz, 0.6, 0.4), _ambientshadowG.xyz )
+:148  o0.xyz = r0.xyz * r1.xyz
+```
+⇒ **即使光是黑的，那个乘数也有 0.4 的地板；而 `_ambientshadowG` 再给一个下限。**
+⇒ **所以「到得了 `o0` 而不经过 `_Color`」的不是某几项 —— 是整条主链**；
+**`_Color` 是一个被遮罩闸住的支线，不是总开关。**
+
+### ⑤ 而 `_ShadowColor` 那个 0.628 归谁：**不是我这一侧**
+
+**`ForgeHairBindings.inl:42` 宣告的预设是 0.628**，**而 `KKRuntimeMaterial.cpp:260` 是
+`Vec(TEXT("_ShadowColor"), V.shadow_color)`** ⇒ **UE 这一侧原样推送 Rust 送上来的值，不做替换**
+⇒ **执行时是 1 ⇒ 那个 1 是 Rust 送的** ⇒ **那一问在 A 线。**
+（**而「宣告预设 0.628」与「执行时 1」本来就不矛盾**：宣告的是 shader 的预设，送上来的会覆盖它。）
+
