@@ -12261,3 +12261,68 @@ vertex 与 pixel 的子程式**交错在同一张扁平表里**（所以既有�
 - **第三方 mod 加的头发（`*_mesh`／`*_kami*`）没有 UV2** ⇒ **两侧都拿预设** ⇒ **不是缺口**，
   **那一类若也有亮度差，成因另找。**
 
+## §AR188　**`KKRuntimeSharedMaterial.cpp` 的两层**：烘的与执行时的 —— 而「翻 v」被碼读掉了
+
+### ① 两栏表（协调者要的，预防性）
+
+| **烘焙期决定（改了要重烘资产）** | **执行时决定（改了重建就生效）** |
+|---|---|
+| `OKRuntimeSharedMaterialVaryings`（**今晚那支髮族的臂在这一栏**） | `OKRuntimeSharedMaterialRecipe`（哪个部件走哪支 recipe；杆子 `OK_FORGE_ALPHA_MASKED`） |
+| `...Program`、`...Layout`、`OKRuntimeOutline{Program,Layout,VertexProgram,VertexLayout}` | `OKRuntimeFlatFaceParent`（挑哪个资产当 parent；杆子 `OK_NO_FLAT_FACE_PARENT` —— **我们量到过画面**） |
+| `...ParentName`（资产叫什麼）、`...BlendMode`、`...Translucent`、`...TwoSided`、`...UsesVertexAmbient` | `OKPrepareRuntimeSharedMaterialBinding`（推进 MID 的参数值；杆子 `OK_SHARED_DBG`、`OK_MATERIAL_BINDING_AUDIT`、`OK_MATERIAL_KEY_FOLD`、`OK_ARM_AMBSHADOW`） |
+| 呼叫者：`Tools/GpuPoseAudit/.../PrepareRuntimeSharedMaterial.cpp` | MID 建立与 `SetScalar/Vector/TextureParameterValue`（`:530`）、`ok.Mat` 全部的动作 |
+
+**⇒ 而最容易咬人的一点**：**同一支函式可以同时在两栏** —— `...Layout`／`...Program`／`...Varyings`
+**对读卡器的部件是烘的**，**而对 `KKNativeSkin.cpp`（皮肤阴影材质）与 `OKCrowdRuntimeGpuProbe` 是执行时的**
+⇒ **所以「我改了这支函式，建了两个目标，画面没变」在读卡器上是预期，在人群探针上是缺陷。**
+
+### ② 而那根「现成的杆子」有，但只接在一个 recipe 上
+
+**`OKKKUTSDebugParent`（`:611`，`OK_KKUTS_DEBUG`，`#if WITH_EDITOR`）**：把烘好的 parent
+`DuplicateObject` 成一份**暂存**材质，往它的 Custom program 插一条叙述（磁碟上的资产不动）
+⇒ **正是协调者要的那个形状。**
+**但 `:694` 只对 `Try==KKUTS && !Outline` 套用** ⇒ **髮族拿不到。**
+**而还有第二个限制**：它把叙述插在 `return o0;` **之前**（程式尾），**而 varyings 在同一串字串的开头**
+⇒ **要用它试髮族那支臂，得多一个「插在程式之前」的模式。**
+⇒ **成本**：`:694` 的闸门加髮族 ＋ 一个 prepend 模式，**约 5–10 行＋一次建置**；**要不要加由协调者裁。**
+
+### ③ 而「翻 v」不必画面、也不必比 raw UV2 —— 同一串字串里就写着
+
+**`KKNativeSkin.cpp:52`（与 Prepare 用的是同一串）**：
+```
+const float UVFlip=1;  float4 v1=float4(UV.x, 1-UV.y, 0,0);  …  Code += Varyings;
+```
+**而取样一律是 `lerp(y, 1.0-y, UVFlip)`，UVFlip 是编译期常数 1** ⇒ **取样那一刻一定翻回去。**
+⇒ **所以这串程式里的 `v1` 是「Unity 空间的 UV」**：`v1.xy` 就是 `1-UV.y` 建出来的
+⇒ **`v1.zw` 写 `1-SecondaryUV.y` 与同一行上方的 `v1.xy` 完全一致** ⇒ **我们那支臂的形状是对的**
+⇒ **而协调者提的 `=2`（直拷）模式会与同一串里的 `v1.xy` 自相矛盾，不要做。**
+**⇒ 而这答掉了那支臂最後一个未验项，没有开过一次游戏。**
+
+### ④ 而 `v1.zw` 实际喂什麼（`cb0[13]` 不是它）
+
+- **`cb0[13]` 在 `:84` 是 `mad(v1.xy, cb0[13].xy, cb0[13].zw)`** ⇒ **那是 UV0 的 `_ST`，与 `v1.zw` 无关**；
+- **`v1.z`／`v1.w` 只出现在 `:96`／`:100`**：`r2.x=mad(NdotL, 0.005, v1.z)`、`r2.z=mad(cb0[10].y-1, r1.w, v1.w)`
+  ⇒ 再经 `cb0[18]` 的 `_ST` ⇒ **`Texture4` 取样两次（`r2.xy` 与 `r2.zw`）** ⇒ **两者相减 ×0.5 进遮色**。
+⇒ **所以 `v1.zw` 是一张贴图的基底座标，而 NdotL 只是一个 0.005 的微偏移**
+⇒ **「暗落在髮根还是髮梢」这个判准成立**（翻错 V 会把那张图上下颠倒）**，而它量的是 `Texture4` 而不是 AO 概念**。
+
+### ⑤ 而 `xukmi/MainAlphaPlus` 的像素程式（c07 等的那三问）
+
+**前向那一支是 `--index 6`（sha `9770f471…`）**，13 张贴图、6 个 constant buffer。**收尾三行是答案**：
+```
+mad r1.xy, v1.xyxx, cb0[45].xyxx, cb0[45].zwzz   ← UV0 的 _ST
+sample r1.xyzw, r1.xyxx, t12.xyzw, s12           ← 第 13 张贴图
+mul  r2.xyz, cb0[46].xyzx, cb0[47].xxxx          ← 一个颜色常数 × 一个纯量增益
+mad  r1.w,  -r1.w, cb0[46].w, l(1.000000)        ← 1 - 遮罩×强度
+mad  o0.xyz, r0.xyzx, r1.wwww, r1.xyzx           ← o0 = 著色结果×(1-a) + 染色贴图×a
+```
+1. **有一张在最後盖上去的贴图（t12）**，而**没有看到 ramp 式的「标量查成 RGB」**（13 张都是 texture2d，
+   而这一支的收尾是覆盖不是查表）；
+2. **有加法，也有增益**：**`cb0[47].x` 是一个纯量乘在颜色常数上，没有被 saturate** ⇒ **它可以 >1**
+   ⇒ **「R 比贴图的 238 还亮」在这里有入口**；
+3. **`cb0[46]` 是那个颜色常数（`.w` 当强度）** ⇒ **若它是暖色，R>G>B 就是它。**
+
+**⇒ 而明写一个没做到的**：**那些 `cb0[n]` 的*名字*我拿不到** —— 要把扁平表的索引与 parsed form 的
+`m_ConstantBuffers` 对起来（那是第三套编号，`m_BlobIndex` 与扫描序、扁平表索引都不同）
+⇒ **所以我只能说「`cb0[46]` 是一个颜色常数」，不能说它叫 `_EmissionColor`。** **要不要我补这个 join，请裁。**
+
