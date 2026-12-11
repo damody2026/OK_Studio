@@ -48,14 +48,35 @@ end
 -- else a sentence naming what it would bake in. Why this exists (2026-12-11): a card made again on a machine that
 -- lacks a zipmod the card used keeps the same okId and still strict-opens -- its gaps are simply recorded as okAb --
 -- so replacing the old card with it bakes the loss into the heroine, silently. `verify` catches such a card later
--- (ABSENT, since 2026-11-27), but by then the old card is gone. Equal counts are allowed: a card that was already
--- absent for the same zipmods is no worse off.
+-- (ABSENT, since 2026-11-27), but by then the old card is gone.
+--
+-- The measure is SET INCLUSION, not a count (2026-12-11, tightened the same day it was written): a card that lost
+-- A and gained B has the same number of gaps and is NOT as good -- it is missing something else now. So every zipmod
+-- the new card is missing must already be missing from the old one, and not for more parts.
+--
+-- Passing means "no worse", NOT "this card is fine": a card that was missing three parts and still is passes here,
+-- and `verify` will still fail it as ABSENT. This answers "may this replace that", nothing else.
+--
+-- Paths that should ask this before replacing a card (point them out here, do not try to remember them):
+--   * `ok_cards.lua remake` -- replaces a card in place once the new one strict-opens (the gap this was written for);
+--   * re-converting scene cards (Docs/ERROR_LOG.md 2026-11-27 did it by hand: same okId, no okAb, or keep the old);
+--   * `ok_cards.lua reseal`, and anything else that writes over a card the user already has;
+--   * `--oklib card`/`cards` when its output is meant to REPLACE a card rather than sit beside it.
+-- `verify` is not one of them: it judges a single card (ABSENT), with no "before" to compare against.
 function M.worse(made, had)
   local new, old = M.of(made), M.of(had)
-  local was = old and old.parts or 0
-  if not new or new.parts <= was then return nil end
-  return ("the card made here is missing more than the one it would replace (%d part(s) before, now %s)")
-    :format(was, M.describe(new))
+  if not new then return nil end
+  local was = old and old.zipmods or {}
+  local added = {}
+  for _, name in ipairs(new.names) do
+    local before = was[name] or 0
+    if new.zipmods[name] > before then
+      added[#added + 1] = ("%s (%d -> %d)"):format(name, before, new.zipmods[name])
+    end
+  end
+  if #added == 0 then return nil end
+  return ("the card made here is missing what the one it would replace was not: %s (before: %s)")
+    :format(table.concat(added, "; "), old and M.describe(old) or "nothing missing")
 end
 
 return M
