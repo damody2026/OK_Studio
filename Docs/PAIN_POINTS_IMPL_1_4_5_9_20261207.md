@@ -9205,3 +9205,67 @@ ok_cards.lua selftest ⇒ selftest: ok
 ⇒ **而新的候选是「外套自己的开口下本来该有内层（`cpo_*` 子部件），我们没画」**
 ⇒ **一个成因两个症状（开口处的皮肤 ＋ 下缘以下的裸皮）** ⇒ **那是另一条路，等 B 线确认後由协调者派。**
 
+## §AR104　c12 的 `--mask-report` 跑了（KK 根）：**`stand-in` 真的响了，而原作同一支也响** ⇒ 两个候选都关
+
+卡 `F:\OpenKoikatsu\Saved\KKCompatCards\c12.png`、根 `F:\Koikatsu\Koikatsu1\Koikatu`（KK，与开卡同一个根）。
+**除了 `.ok_cache.sqlite`，没有在 F 写任何东西。**
+
+### ① outfit 0 的三张罩（原样）
+
+```
+ok   c12.png outfit 0 OverBodyMask:  cf_inner01_body_mab  in chara/mt_mask_body_00.unity3d  (found)
+ok   c12.png outfit 0 OverBraMask:   cf_inner01_bra_mab   in chara/mt_mask_bra_00.unity3d   (found)
+ok   c12.png outfit 0 OverInnerMask: cf_jacket01_inner_mab in chara/mt_mask_inner_00.unity3d (found)
+```
+⇒ **三张都是原版 bundle、都找到了** ⇒ **没有「来自一个没有衣服的 slot 的罩」**
+⇒ **协调者那个「缺席下装的罩仍被套用」候选死**（下装两侧都空，而罩来自 inner01／jacket01）。
+
+### ② 而 `stand-in` 那一支真的响了 —— **而它正是原作 `:1045` 那一支**
+
+```
+vanilla stand-in part=stand-in cat=105 id=2 guid=[Frostation] Skin Tight Suit Pack source=vanilla:ジャケットタイプ
+vanilla stand-in part=stand-in cat=105 id=2 guid=Alvarna.YagyuJubei            source=vanilla:ジャケットタイプ
+vanilla stand-in part=stand-in cat=105 id=2 guid=com.DeathWeasel.Bras          source=vanilla:ジャケットタイプ
+```
+⇒ **三笔都是 cat 105（上衣）、id 2** ⇒ **我们穿的是原版「ジャケットタイプ」**
+⇒ **而 B 线量到「外套两侧是同一件衣服」正好与此相容：原作照 `:1045` 也穿同号那件。**
+⇒ **所以「我们穿错衣服」在这张卡上不成立** —— §AR103 的结论再得一个读数。
+
+### ③ c12 的两栏表（整份 log 计数，协调者要的那个分母）
+
+| 栏 | 数 |
+|---|---|
+| **取下了**（`part=missing-mod`，与原作 `:1040`／`:1057` 同向） | **11** |
+| **撞上了**（`part=stand-in`，原作 `:1045` 也穿） | **3**（全是 cat 105 id 2） |
+| 跨分类拒绝（`part=other-category`，我们自己的目录撞号） | 2 |
+
+⇒ **「撞上了」不是错的那一栏** —— **它与原作同向** ⇒ **这张卡上没有要修的东西。**
+
+### ④ 原作那三行的身分确认（协调者②）
+
+**那台机器自己的解包源码**：
+`F:\Koikatsu\Koikatsu1\Koikatu\kk_decomp\plugins\KK_BepisPlugins\Sideloader\Sideloader.AutoResolver\UniversalAutoResolver.cs`（1788 行），而我们注解引的那三行逐字对上：
+
+```
+:1040  item.Value.SetMethod(structure, 99999999);
+:1045  Sideloader.Logger.LogDebug(("Missing mod detected [" + resolveInfo.GUID + "] but matching ID found"));
+:1057  item.Value.SetMethod(structure, 99999999);
+```
+**而装着的 `Sideloader.dll` 是 21.1.2**（`BepInEx\plugins`）⇒ **同源，前提成立。**
+
+### ⑤ 而 `--mask-report` 印了什麼、少了什麼（照「先读它已经印了什麼」）
+
+**印**：卡／outfit／哪一个 key／贴图名／bundle／判定（`ok`／`ours`／`mod`／`none`／`in the card`）。
+**没印**：**那张罩来自哪一个 slot 或 subpart、以及那一件的 GUID** ⇒ **协调者③那一问它答不了**
+（而这次用名字推得出来：`cf_inner01_*`／`cf_jacket01_inner_mab` 都是原版 jacket01 那一套，
+与「上衣是原版 ジャケットタイプ」一致）⇒ **要严格答那一问得加一栏，而这次不必加。**
+**另外一个读数**：**outfit 4 整个没出现在报告里**（只有 0/1/2/3/5/6，`cards 1: none 5, ok 13`）
+⇒ **那一格没读，先记着。**
+
+### ⑥ 所以那两个症状（外套的洞、衬衫下半截）**两个候选都关掉了**
+
+**既不是「别件衣服的罩」**（外套两侧同一件）、**也不是「缺席那件的罪还被套上」**（罩是 jacket01／inner01 那一套）
+⇒ **剩下的方向是我们自己怎麼画那一套原版 jacket**：
+**上衣的 `_AlphaMask` 与 `clothes_alpha_state(top_state)`（`clothes_texture.rs:1616-1622`）、
+以及 inner 那个 subpart 的网格下半截** ⇒ **而那要拆部件看，是下一刀。**
+
