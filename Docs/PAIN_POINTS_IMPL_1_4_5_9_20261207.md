@@ -11011,3 +11011,74 @@ if (_sex == 0) { base.chaFile.custom.body.shapeValueBody[0] = ((base.exType != 0
 （修法是「让开卡走刷新那条」，与球的常数无关）。
 ⇒ **而这个形状比「待办」诚实，也比「已检查」诚实。**
 
+## §AR150　**失败的转换不再留下一个看起来成功的产物**（修了，两臂实跑）＋ **「说了没做」那一格有可观察的後果**
+
+### ① 协调者④-1：那一格的成因是**写档与闸门的次序**
+
+```rust
+// oklib.rs 的 "card" 支，2026-12-12 之前
+std::fs::write(&out, &bytes)?;                 // ← 先写
+…
+let size_rule = check_ok_card_size(…);         // ← 才量
+println!("OKCARD size {}", …);
+size_rule?;                                    // ← 最後才失败（exit=1）
+```
+⇒ **档案已经落在 `out`，而开它只会说「這張是原作卡」** —— **因为一张没有 `okLc` 的 APNG 与原作卡无法分辨**
+⇒ **一个失败的流程留下了一个看起来成功的东西。**
+⇒ **而同一个形状在 `"clothes-import"` 支也有**（写在 `limit 110%` 的闸门之前）**⇒ 一起修。**
+
+### ② 修法（协调者倾向的两个里取「明显不是卡的名字」）
+
+**`conversion_output_path(out, passed)`**：通过 ⇒ `out`；**不通过 ⇒ `out` ＋ `.refused-not-a-card`**
+⇒ **bytes 仍然写出来（失败的那一次还能检查），而它不可能被当成卡**；并印一行
+`OKCARD refused: the bytes went to … -- that file is NOT a card, and nothing was written to …`。
+⇒ **而写档搬到闸门之後**：两支都是先量、後写。
+
+**实跑（c12，本来就超限）**：`exit=1`、`OKCARD size OK card is 115.2% of the original card plus its zipmods (limit 100%)`、
+`OKCARD refused: … c12_ok.png.refused-not-a-card …`，**而资料夹里只有那一个档，`out` 什麼都没有。**
+**门**：`oklib::refused_conversion_tests::a_refused_conversion_does_not_write_to_the_asked_for_path`（1 passed）。
+**反面臂**：把 `if passed` 改成 `if true` ⇒ **FAILED**（`src\oklib.rs:5765`，`a refused conversion must not leave a
+file at the asked-for path`）⇒ 还原 ⇒ ok，`grep -c 'NEGATIVE ARM'` = 0。
+
+### ③ 而②那一半（讯息该不该说出真正的原因）**裁为「不做」，并写出理由**
+
+**读卡器那句「這張是原作卡」是它开档时的判断**，而**它无从知道这个档是一次失败的转换** ——
+**没有 `okLc` 的 APNG 与原作卡在位元上没有差别**（那正是①的成因）。
+⇒ **要让讯息说出真正的原因，就得在产物里留一个「我是失败品」的标记** ⇒ **而那等於发明一种新的档案格式，
+为了一个现在已经不会发生的情况**（档名已经不是卡了）⇒ **不做。**
+⇒ **状态：已检查、裁为不做，理由如上**（不是「待办」）。
+
+### ④ 明写没做的那一半
+
+**`"cards"`（批次）那一支根本没有量过大小**（`oklib.rs:4236` 只写档，没有 `check_ok_card_size`）
+⇒ **那是另一个缺陷（没有闸门），不是这一个（闸门在写档之後）** ⇒ **没有改，也没有量**；
+**要开成一格的话，第一个读数是「批次转出来的卡有几张会被单卡闸门挡下」。**
+
+## §AR151　**`head_body.rs` 的「Said, not acted on yet.」**：有可观察的後果 ⇒ 开格，而分母是 11/12
+
+### ① 那句说了什麼
+
+**id 这一格已定**：卡指名一个**没装的 mod** 时，**原作在那个 texture id 放 `99999999`，而 `GetTexture` 回 null**；
+**而我们保留 prefab 自己的贴图**（`head detail … we keep the prefab's own (not yet changed)`）。
+⇒ **而那一段注解自己已经把「null 会画成什麼」查完了**：`toon_eyew_lod0` 宣告 `deftex=white`、
+Unity 用不透明白替代、`ForgeEyeWhiteLodProgram.inl:11-13/32` 於是不裁切、`rgb = 1 * _Color`
+⇒ **原作把整片画成那个槽的 `_Color` 实心** ⇒ **而 B 线拍原作看到的正是每只眼睛周围一圈实心环。**
+
+### ② 分母（先量）
+
+**12 张 KK 相容卡，11 张的 log 里有 `99999999`**（c08 是 0），**每张 3–6 处**；落在
+`eyelineUpId`（412）、`eyelineDownId`（413）、`nipId`（423）、`cf_o_mayuge`（406）、`cf_o_noseline`（414）、
+`cf_o_eyeline_kage`（412）这些槽上。
+⇒ **而那三个消费者里有一个已经做了**：`body nip id=…: … we draw none either` ⇒ **身体乳首那一支已对齐**
+⇒ **所以那句「说了没做」只对头部那一支成立**，而注解把两者写成一件事。
+
+### ③ 答协调者的问题：**有可观察的後果**
+
+**我们在那些槽上采样 prefab 的贴图，而原作采样的是不透明白 ⇒ 画出来的形状与覆盖范围不同**
+（**不是颜色差，是「有没有那一片」的差**）⇒ **11/12 张卡受影响** ⇒ **开格。**
+⇒ **而这一格有一个必要条件写在成因里**：**触发它的是「卡指名的 mod 没装」**
+⇒ **所以对照读数必须来自同一台机器（同样缺那些 mod）** —— 装了那个 mod 的机器上两侧都用 mod 的贴图、没有差
+⇒ **这正是注解里「leaves the drawing alone until B 線 shoots it」等的那一张图**，而现在它有了分母。
+⇒ **而注解要改的地方**：**把「已做的那一半（body nip）」与「没做的那一半（head detail）」分开写**，
+否则下一个人会以为整件事都没做。
+

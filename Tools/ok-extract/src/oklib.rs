@@ -2761,6 +2761,19 @@ pub fn check_ok_card_size(original: u64, card: u64, pack: usize, zipmods: u64) -
     }
 }
 
+/// Where a conversion's bytes belong. **A conversion that fails its size rule must not leave something
+/// that looks like a finished product**: on this machine c12 came out at 115.2% of the card plus its
+/// zipmods, the run exited 1 -- and the file it had already written sat at the asked-for path, where
+/// opening it says only `this is an original card`, because an APNG without `okLc` is indistinguishable
+/// from one (2026-12-12, Docs/ERROR_LOG.md). The bytes are still written, under a name that cannot be
+/// mistaken for a card, so a refused run stays inspectable without leaving a plausible product.
+pub fn conversion_output_path(out: &Path, passed: bool) -> std::path::PathBuf {
+    if passed { return out.to_path_buf(); }
+    let mut name = out.file_name().unwrap_or_default().to_os_string();
+    name.push(".refused-not-a-card");
+    out.with_file_name(name)
+}
+
 /// An original card as an OK card: the library plus the card's zipmods, everything the library lacks
 /// recorded into the card's pack. (digest, parts, OK card bytes, pack bytes).
 /// Bytes of the zipmods the last `make_ok_card` took in although the card does not name them.
@@ -4114,7 +4127,6 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             let (digest, parts, bytes, pack_len) = remake_ok_card(&lib, game, &card)?;
             let models: Vec<String> = store.touched().iter().map(id_hex).collect();
             println!("OKCARD pack={pack_len} bytes");
-            std::fs::write(&out, &bytes).map_err(|e| e.to_string())?;
             let ratio = bytes.len() as f64 / original.len() as f64;
             println!("OKCARD {} parts={parts} digest={digest} models={} {:.1}s hits={} misses={} original={} card={} ratio={ratio:.4}",
                 card.display(), models.len(), started.elapsed().as_secs_f64(), store.hits.load(Ordering::Relaxed) - hits0,
@@ -4125,6 +4137,15 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             let absent = LAST_ABSENT_ZIPMODS.lock().unwrap().clone();
             if !absent.is_empty() { println!("OKCARD absent zipmods {}", absent.join(" | ")); }
             for row in crate::outfit_gaps::empty_slots() { println!("OKCARD missing {row}"); }
+            // The write waits for the size rule: before 2026-12-12 it ran first, so a refused
+            // conversion left a file at `out` that opens as an original card (the reading is in
+            // `conversion_output_path`).
+            let written = conversion_output_path(&out, size_rule.is_ok());
+            std::fs::write(&written, &bytes).map_err(|e| e.to_string())?;
+            if size_rule.is_err() {
+                println!("OKCARD refused: the bytes went to {} -- that file is NOT a card, and nothing was \
+                    written to {}", written.display(), out.display());
+            }
             size_rule?;
         }
         "card-outfit" => {
@@ -4599,10 +4620,18 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             let original = std::fs::read(&input).map_err(|e| e.to_string())?;
             let (clothes, thumb) = crate::okclothes::import_coordinate(&original)?;
             let bytes = clothes.to_bytes(&thumb)?;
-            std::fs::write(&out, &bytes).map_err(|e| e.to_string())?;
             let ratio = bytes.len() as f64 / original.len() as f64;
             println!("OKCLOTHES import {} -> {} bytes={} original={} ratio={ratio:.4} dropped={:?}", input.display(), out.display(), bytes.len(), original.len(), clothes.dropped);
-            if ratio > 1.10 { return Err(format!("okclothes is {:.1}% of the coordinate card (limit 110%)", ratio * 100.)); }
+            let passed = ratio <= 1.10;
+            // The write waits for the rule, for the same reason the OK card one does
+            // (`conversion_output_path`): a refused conversion must not leave a plausible product.
+            let written = conversion_output_path(&out, passed);
+            std::fs::write(&written, &bytes).map_err(|e| e.to_string())?;
+            if !passed {
+                println!("OKCLOTHES refused: the bytes went to {} -- that file is NOT an okclothes, and \
+                    nothing was written to {}", written.display(), out.display());
+                return Err(format!("okclothes is {:.1}% of the coordinate card (limit 110%)", ratio * 100.));
+            }
         }
         "clothes-export" => {
             // clothes-export <card> <outfit> <out.okclothes>
@@ -5720,5 +5749,22 @@ mod record_search {
         lines.sort();
         eprintln!("DUMP models={} lines={}", ids.len(), lines.len());
         std::fs::write(out, lines.join("\n") + "\n").unwrap();
+    }
+}
+
+#[cfg(test)]
+mod refused_conversion_tests {
+    use super::conversion_output_path;
+    use std::path::Path;
+    #[test]
+    fn a_refused_conversion_does_not_write_to_the_asked_for_path() {
+        let out = Path::new("X:/cards/c12.png");
+        assert_eq!(conversion_output_path(out, true), out.to_path_buf(),
+            "a conversion that passed its size rule writes where it was asked to");
+        let refused = conversion_output_path(out, false);
+        assert_ne!(refused, out.to_path_buf(),
+            "a refused conversion must not leave a file at the asked-for path");
+        assert!(!refused.to_string_lossy().ends_with(".png"),
+            "and its name must not look like a card, or the next person opens it as one");
     }
 }
