@@ -27433,3 +27433,12 @@ release → released 0 slot(s)                          ← 因为我本来就�
 | `cf_O_namida_*`（`cf_m_namida_00`） | `toon_glasses_lod0` | absent | **0.628,0.628,0.628** | 1,1,1 |
 ⇒ 原作这一侧：眉毛是 `toon_eyew_lod0`（ForgeEyeWhiteLod 那一族），带那个淡紫 `_shadowcolor` ⇒ 原作确实画那个项，只画在下缘细带（264-233）⇒ 协调者第三支（原作根本没有那个项）**死**。**同族与否**要我们这一侧眉毛 MID 的族名（A 线出口）才判。
 **顺手看到的（不是候选，记下）**：①原作 c12 的 kage 走 `KKUTSeyew`、`_shadowcolor` **白** ⇒ 原作 c12 的 kage 不画淡紫环；c04 的原作 kage 走 `toon_eyew_lod0`、`_shadowcolor` 淡紫（264-216）⇒ **kage 的读数跨卡不可比，c04 与 c12 分开标族**（协调者 ③）；我们 c12 的 kage 依读卡器 log 也是 `KKUTSeyew`（`me shader switch … cf_m_eyeline_kage … became=KKUTSeyew`），我们 c04 的 kage 族**没读到**（c04 的 log 没那一行）。②原作眉毛 `_Color` 0.7 灰，我们眉毛 MID `_Color` (1,1,1)（264-232）——两边的眉色可能编在不同地方（贴图／`_Color`），没比画面前不当差。③眼泪 `toon_glasses_lod0` 宣告的是**大写** `_ShadowColor`（0.628 灰）、没有小写 ⇒ 区分大小写那一刀对它是另一边。
+## 264-235（2026-12-11，F 树，f-yvonne）：c12 的 kage——**族相同、值不同、画面没有环（两侧都没有）**；眉毛**同族**（我们 `ForgeEyeWhiteLod`＝原作 `toon_eyew_lod0`）⇒ 范围那一刀照原计画；**族别出口其实已经有：`ok.Mat list`／`show` 的 `parent=M_<族>_…`**
+
+**读**（c12 head ①，`Kage12_1211`，slot 21:04–21:06，claim 单独执行）：
+- `ok.Mat list eyeline`：kage（`Mouth_6`）＝**`M_KKUTSEyeWhite_Flat`**；另有 `M_KKUTSEyeWhite_Fg_Flat`（`Mouth_7`）、`M_ForgeEyeWhiteLod_Fg_Flat`（`Mouth_15`）。原作 c12 kage＝`KKUTSeyew`（264-234）⇒ **同族**。
+- `ok.Mat show eyeline_kage _shadowcolor`：**(0.354473,0.367664,0.517860)**（淡紫）；原作 c12 kage 的材质值 **(1,1,1)** ⇒ **值不同**：我们没读到这一材质写的白。`_Color` 我们 (1,1,1)、原作 (1,0.96,0.96)。
+- **画面**：淡紫色相计数（`R>G+2` 且 `B≥R+d` 且 `sum>450`，排掉偏青的眼白；眼窗 x690–790／x815–915、y630–700，我们 y−5）：原作 2／1、**我们 3／0**（d=3；d=6、10 同量级）⇒ **两侧都没有环**。尺的活性：同一把尺在原作 c04 的眼窗数到 2,259（有环）；我们 c04 修后的环 (206,204,222) 因为 R≈G 不算进这把尺（这把尺是为「有没有淡紫环」设的，不拿来比 c04 的量）。图：`Saved/Tests/Kage12_1211/c12_eyes_ref_ours.png`。
+⇒ **值的缺陷在 MID 上是真的，但在 c12 这个视角下画面上看不到**（可能整块落在 `N·L≥0.5` 的亮端、或 kage 贴图在这张卡上没有那一段——没量）⇒ 记成「值的缺陷，c12 画面无症状」；它在别张卡（kage 走 `KKUTSeyew` 而 `N·L<0.5` 有覆盖的卡）会画出原作没有的环。**成因没读**（我们 kage 的 `_shadowcolor` 从哪来：是不是同一个宣告预设、没读 KKUTSeyew 材质自己的值）——交 A 线。
+**眉毛同族**：`Brow12_1211` 那一趟的 `ok.Mat show mayuge` 表头 `parent=M_ForgeEyeWhiteLod_Fg_Flat`（8 行），原作 c12 眉毛 `Shader Forge/toon_eyew_lod0`（264-234）⇒ **同族、同值**（`_shadowcolor` 都是那个淡紫）⇒ 眉毛只差范围（法线），范围那一刀照原计画。（「我们的族读不出来」那句（264-233）是我没看到 `parent=` 已经带族名；那 12 张卡的落点可以用 `ok.Mat list <部件>` 一趟读完。）
+**登记（协调者）**：原作眉毛 `_Color` 0.7 对我们 (1,1,1) ——范围修好之后亮端会露出来，那时与原作 178 灰再比一次，差约 30% ⇒ `_Color` 是下一个候选（「一个修法会揭开下一层」第二例）。**另记**：原作 `cf_m_namida_00`（`toon_glasses_lod0`）只宣告大写 `_ShadowColor` 0.628 ⇒ 原作资料里大小写两种拼法是两个不同的属性 ⇒ 区分大小写是资料本身要求的。
