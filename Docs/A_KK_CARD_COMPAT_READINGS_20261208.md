@@ -2565,6 +2565,51 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（五十六）身体那条线的 pass **整条都在、而且被消费** ⇒ 走第二支（内容或绑定）
+
+### 问的是什么
+
+`_LineMask` 与 `_linetexon` 在我们身体那支程式里**有没有被读**。方法与证 `_shadowcolor`
+那次相同（它**自带正控**：那一次读得到 ⇒ 方法有效）。读的是
+`SharedShaders/ForgeSkinProgram.inl`（311 行）与 `ForgeSkinBindings.inl`（109 行）。
+
+### 答：**两个都被读，而整条 pass 从头到尾都在**
+
+绑定表：`_LineMask` **贴图槽 13／sampler 5**（`:66`，`deftex=black` `:79`）、
+`_LineMask_ST` cb0 offset **256 ⇒ cb0[16]**（`:18`）、`_DetailNormalMapScale` offset **304 ⇒ cb0[19].x**（`:22`）、
+**`_linetexon` offset 308 ⇒ cb0[19].y**（`:23`，预设 1 `:93`）、`_linewidthG` offset **480 ⇒ cb0[30].x**（`:41`）。
+程式里逐行（行号是 `ForgeSkinProgram.inl`）：
+
+| 行 | 程式 | 意思 |
+|---:|---|---|
+| 196 | `r6.xy=mad(v1.xy,cb0[16].xy,cb0[16].zw)` | UV 由 **`_LineMask_ST`** 变换 |
+| **197** | `r6.xyzw=Texture13.Sample(Sampler5,…)` | **`_LineMask` 被取样**（槽 13／sampler 5 对上绑定表） |
+| 198 | `r6.xz=mad(-r6.zx,cb0[19].xx,1)` | 遮罩的 **R／B** 与 **`_DetailNormalMapScale`** 合（只写 `.xz`，**`.y` 保留**） |
+| 299 | `r0.w=(-cb0[30].x+1)` | **`_linewidthG`** ⇒ `1−linewidth` |
+| 300 | `r0.w=mad(r0.w,0.8,0.2)` | 线宽映到 0.2–1.0 |
+| 301–303 | `r0.w=exp2(log2(r0.w)*r6.y)` | **`pow(基, _LineMask 的 G 通道)`** ⇒ **逐像素的线** |
+| 304–305 | `min(r5.w,r0.w)`、`−1` | 与另一项取小 |
+| **306** | `r0.w=mad(cb0[19].y,r0.w,1)` | **`_linetexon` 是最後那个开关**（0 ⇒ `r0.w=1` ⇒ 中性） |
+| 307 | `o0.xyz=mad(r0.www,r1.xyz,r0.xyz)` | 乘进最终颜色 |
+
+⇒ **第一支（「我们根本没实作那条 pass」）死了**：遮罩被取样、它的 **G 通道**当指数、
+开关在末端被读、结果进 `o0`。⇒ **走第二支：内容或绑定** ⇒ **那个 dump 现在值得建**。
+
+### 而这条链自己点出第三个量，而它比遮罩内容更便宜
+
+线的**基**是 **`_linewidthG`**（`cb0[30].x`），而我们这侧
+`material_editor.rs:506` 的 `configured_line_width` 从 `system.xml` 读 `<lineWidth>`、
+**缺省 0.5**、clamp 0..1；原作 `ChaShader.ChangeLineWidth` 由 `GraphicData.lineWidth` 设。
+⇒ **若我们交付的 `_linewidthG` 是 1**，第 299–300 行给 `r0.w=0.2`；**若是 0**，给 `1.0`
+⇒ **`pow(1, G) ≡ 1` ⇒ 整条线被压平**，**而遮罩正确、开关也开着都救不回来**。
+⇒ **这是一个比「遮罩内容」便宜的判别式**（一个标量、一行自报就问得到，和 `_linetexon` 同形），
+而我**没有量它的交付值**（没有诊断印它）⇒ **列为下一问，不自己扩**。
+
+### 没答的（明写）
+
+遮罩的**内容**（需要那个 dump）；`_linewidthG` 的**交付值**；以及 B 线那四张
+（我们说 `false` 而参考有线）—— 协调者已排在後面，**不在这一问里**。
+
 ## 2026-12-11（五十五）修法提案（**不动码**）：那张缺的贴图**逐族属于哪一类**，与验收条件
 
 ### 一、两侧的栏位对照（原作 decomp vs 我们的表）—— **栏位我们全对**
