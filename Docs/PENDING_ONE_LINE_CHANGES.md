@@ -16,6 +16,8 @@
 |---|---|---|---|
 | `Tools/ok-game-mcp`（`image_diff`／`image_stats` 的說明文字） | 兩支的說明要**講明它們比的是 luma** ⇒ 顏色的改變它們幾乎看不見（實測：モノクロ 對 セピア 給 `changed_px: 0`、`mean 0.51`，而三通道差 58.7） | 只是說明文字，單獨落要付那個 crate 的建置；而**一個只寫在帳上的限制會被漏掉** | `Docs/MEASUREMENT_RULES.md`「比的是亮度」那條、§AR108③ |
 | `Tools/ok-game-mcp`（新工具 `image_diff_rgb`） | 一支**三通道**的差異讀數（平均 RGB 與兩圖的通道差），讓顏色相關的守門不必各自手寫 | 那是一刀，不是一行；等有第二個用例再做（目前只有濾鏡那一臂） | §AR108③ |
-| `Tools/ok-extract/src/clothes_texture.rs:1501`（`mask_report`） | 那個 `let Some(entry) = … else { continue };` 什麼都不印 ⇒ **改成印一列 `none <卡> outfit <n> <key>: no garment selected`** ⇒ 讀報告的人才分得出「那一套沒穿上衣」與「那一套沒被檢查」 | 一行診斷，單獨落要付 `cargo check` ×2 ＋ 兩個 UE 目標 | `Docs/PAIN_POINTS_IMPL_1_4_5_9_20261207.md` §AR107②、§AR109 |
+| `Tools/ok-extract/src/clothes_texture.rs:1501`（`mask_report`） | 那個 `let Some(entry) = … else { continue };` 什麼都不印 ⇒ **改成印一列 `none <卡> outfit <n> <key>: no garment selected`** ⇒ 讀報告的人才分得出「那一套沒穿上衣」與「那一套沒被檢查」 | 一行診斷，單獨落要付 `cargo check` ×2 ＋ 兩個 UE 目標 | `Docs/PAIN_POINTS_IMPL_1_4_5_9_20261207.md` §AR107②、§AR109、§AR111 |
+
+**那一筆的價值具體化**（2026-12-12，協調者）：**12 張 KK 卡裡有九張是裸上身**（`c01`–`c06`、`c09`–`c11`，兩側的 top id 都是 0）⇒ **它們的 `--mask-report` 一個罩都沒印**，**而我為此排了兩個候選、差點再開一次卡** ⇒ **那一行診斷落地之後，這九張的沉默會自己說出原因**（`no garment selected`）⇒ **它省掉的是下一個人重走一次這條路。**
 
 **加一筆的格式**：一行一筆，四欄都要填；**落地之後把那一列刪掉**，並在原來記它的那份文檔上註明哪一個提交落的。
