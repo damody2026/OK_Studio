@@ -198,6 +198,20 @@ fn drop_part_images(source: &mut ExtractedMesh) {
     source.hair_gloss_png = None;
 }
 
+/// **为什么这个网格没能成为 runtime 饰品。**
+///
+/// 「刚性」不是一个选择，是 `from_placed_source` 回 `None` 的结果 ——
+/// 而 (a) 的两条做法（走 runtime 那条／每帧重烘焙）要由**这个原因**决定，不是由偏好决定
+/// （**两条实作之间的选择由「那个分支为什么被选中」决定，而那是一个读数，不是一个偏好**）。
+/// `OK_ACCNONE=1` 打开。
+fn acc_none(mesh: &str, why: &str) {
+    if std::env::var("OK_ACCNONE").is_err() { return }
+    // **两边都要有**：UE 里只有注册的 callback 进得了 log，而 CLI 里只有 stderr 看得到。
+    // （2026-12-11 这一个教训收了两次：先是「大声报」用 `eprintln!` 在 UE 里一声都没有，
+    // 接着这支诊断用 `ffi_log` 在 CLI 里一声都没有。⇒ **诊断要在你打算读它的那个行程里有效。**）
+    crate::ffi::ffi_log(0, &format!("accNone mesh={mesh} why={why}"));
+    eprintln!("ok-extract: accNone mesh={mesh} why={why}");
+}
 impl AccessoryRuntime {
     /// Diagnostics: (deferred DynamicBone components on the source, live particles (pos, prev)) when simulated.
     #[cfg(test)]
@@ -399,18 +413,20 @@ impl AccessoryRuntime {
 
     fn from_placed_source(raw: &ExtractedMesh, part_skel: Option<&Skeleton>, parent_key: &str,
         parent_world: &crate::pose::Mat4, placement: crate::pose::Mat4, allow_rigid: bool) -> Option<Self> {
-        if !raw.uses_skin_renderer() {return None;}
+        if !raw.uses_skin_renderer() { acc_none(&raw.name, "not-a-skinned-mesh-renderer"); return None; }
         let mut source = raw.clone();
-        let mut skel = source.smr_skel.clone().or_else(|| part_skel.cloned())?;
+        let Some(mut skel) = source.smr_skel.clone().or_else(|| part_skel.cloned()) else { acc_none(&raw.name, "no-private-rig (neither smr_skel nor part_skel)"); return None };
         let dbones = source.deferred_dbones.clone().unwrap_or_default().for_skeleton(&skel);
-        if (!allow_rigid && dbones.is_empty()) || source.weights.is_empty() { return None; }
+        if (!allow_rigid && dbones.is_empty()) || source.weights.is_empty() {
+            acc_none(&raw.name, if source.weights.is_empty() { "no-skin-weights" } else { "no-dynamic-bones (and rigid not allowed)" });
+            return None; }
         if !source.bone_names.is_empty() && skel.names != source.bone_names { skel.set_bone_order(&source.bone_names); }
         let local_placement = crate::pose::mat_mul_pub(
             &crate::pose::mat_inv_pub(parent_world), &placement);
         // Warm up only after the live socket ancestry and character colliders
         // have been supplied by update_render, not under an approximate TRS.
         let mut state = crate::dbone::AttachedDynamicSet::new_unsettled(&dbones, &skel, &placement);
-        if !dbones.is_empty() && state.is_none() { return None; }
+        if !dbones.is_empty() && state.is_none() { acc_none(&raw.name, "dynamic-bone-state-failed"); return None; }
         if let Some(state) = state.as_mut() { state.classify_chains(parent_key, &source.name); }
         drop_part_images(&mut source);
         source.smr_skel = Some(skel);
