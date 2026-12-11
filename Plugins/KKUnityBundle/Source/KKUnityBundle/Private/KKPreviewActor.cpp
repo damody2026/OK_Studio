@@ -8431,10 +8431,14 @@ bool AKKPreviewActor::LoadSessionBatch(FString& OutError, int32 PartLimit, bool 
 	if (const int32 Rested = Session.ApplyAccessoryParentsAtRest(); Rested > 0)
 	{
 		UE_LOG(LogTemp, Display, TEXT("OK okAp applied at rest: %d part(s)"), Rested);
-		// **写进去了不等於画出来动了**（2026-12-11 实机：`solved: 1` 而画的还在 136.71）：
-		// 静止时没有人再蒙皮一次，几何是载入时就发布好的 ⇒ 套完要自己触发一帧。
-		// 只在真的有 okAp 的卡上多跑这一帧。
-		if (PoseMode == 0 && Session.StaticInteractionFrame(0.f)) ApplyPoseFrame(0.f);
+		// **这个值现在写进去了，而静止时还画不出来 —— 而原因已经量到了：**
+		// `ApplyPoseFrame` 只有 `PoseMode == 1/2/3/4` 的分支，**没有 `== 0`**
+		// ⇒ **静止时它一个部件的顶点都不重做**，静止几何完全是 `LoadSession` 建立时产生的。
+		// 所以「套完再触发一帧」那种做法**必然无效**（试过、量过、退回了）。
+		//
+		// ⇒ 下一刀的落点：**在建某个 part 的顶点之前就套上**
+		// （`BuildSessionPartRange` 的回圈里，父的鉴链此时已解得出来），
+		// 而不是建完再补。在那之前，**静止画在降级点、播放画在挂点，开始播放会跳 ~20 cm**。
 	}
 	return true;
 }
