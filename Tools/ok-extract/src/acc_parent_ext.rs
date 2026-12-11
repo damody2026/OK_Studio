@@ -626,8 +626,16 @@ mod untouched_fast_path_tests {
             + session.matches("self.acc_parents.len() == 0").count()
             + session.matches("self.acc_parents.len()==0").count();
         assert!(empty_guards >= 1, "`acc_parents` 空时的早退不见了 —— 每张卡都会走进新路");
-        assert_eq!(session.matches("if ext_order.contains(&index) {return;}").count(), 1,
-            "update 里那个跳过循序段的判断不见了，或写法变了（这道门只认这一种写法）");
+        // 参与的槽**不进并行段**，而这个筛子必须在**两个 dispatch 处**、
+        // **不在 `update` 里面** —— 放在 `update` 里会把循序段自己那一趟也挡掉
+        // （2026-12-11 的真 bug：那些槽整帧没人解算）。
+        // **而这道门原本钉的就是那个有 bug 的构造**（它要求那一行在 `update` 里）——
+        // 一道门钉住的是「你当时以为对的那个构造」，所以构造改了，门要跟着重新推一次。
+        let dispatch_filters = session.matches("!ext_order.contains(i)").count();
+        assert_eq!(dispatch_filters, 2,
+            "两个 dispatch（并行与非并行）各要一个筛子，数到 {dispatch_filters} 个");
+        assert_eq!(session.matches("if ext_order.contains(&index) {return;}").count(), 0,
+            "那个筛子又回到 `update` 里面了 —— 循序段自己那一趟会被它挡掉");
     }
 }
 
@@ -636,6 +644,18 @@ mod untouched_fast_path_tests {
 ///
 /// 这一格**今天量不到对错**（扩展挂点 0 笔 ⇒ 任何次序都对），所以它靠门，不靠跑一次。
 /// 回 `Err` 时**指名是哪一个槽**。
+/// **而第二半（2026-12-11 补）：每个参与的槽这一帧恰好被解算一次。**
+/// 这一半是协调者点出来的：那个早退原本写在 `update` 里面，而 (a) 之後循序段也呼叫 `update`
+/// ⇒ **循序段自己那一趟被同一行挡掉，那些槽整帧没人解算**。另一个方向同样致命：
+/// 筛子漏了 ⇒ 并行段先用**还没就绪的父**算一次、再被循序段覆盖 ⇒ 症状是「有时对」。
+pub fn schedule_solves_each_once(parallel: &[usize], sequential: &[usize], here: &[usize]) -> Result<(), String> {
+    for i in here {
+        let n = parallel.iter().filter(|x| *x == i).count() + sequential.iter().filter(|x| *x == i).count();
+        if n != 1 { return Err(format!("槽 {i} 这一帧被解算 {n} 次（并行 {parallel:?}／循序 {sequential:?}）")) }
+    }
+    Ok(())
+}
+
 pub fn schedule_is_dependency_safe(sequential: &[usize], ext: &[AccBoneParent]) -> Result<(), String> {
     let pos = |s: usize| sequential.iter().position(|x| *x == s);
     for e in ext {
@@ -696,5 +716,103 @@ mod schedule_order_tests {
         let err = schedule_is_dependency_safe(&reversed, &chain)
             .expect_err("顺序反了却说安全");
         assert!(err.contains("挂在槽"), "错误讯息没有指名是哪个槽：{err}");
+    }
+}
+
+#[cfg(test)]
+mod solved_parent_tests {
+    use super::*;
+    use crate::pose::{Mat4, Skeleton, Tf};
+
+    fn rig(bones: &[(&str, Option<i64>, [f32; 3])]) -> Skeleton {
+        let mut tfs = std::collections::HashMap::new();
+        let mut bone_ids = Vec::new();
+        for (i, (name, parent, pos)) in bones.iter().enumerate() {
+            let id = (i + 1) as i64;
+            tfs.insert(id, Tf { sibling_index: None, name: name.to_string(), parent: *parent,
+                pos: *pos, rot: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3] });
+            bone_ids.push(id);
+        }
+        let mut sk = Skeleton { names: Vec::new(), worlds: Vec::new(), rest: Vec::new(),
+            smr_count: 0, tfs: tfs.into(), bone_ids, source_mesh: 0 };
+        sk.rebuild_worlds();
+        sk
+    }
+
+    fn differs(a: &Mat4, b: &Mat4) -> bool {
+        a.iter().flatten().zip(b.iter().flatten()).any(|(x, y)| (x - y).abs() > 2e-5)
+    }
+
+    /// **「父饰品解算之後」那一半**（协调者点名的那条夹具自检，我上一刀缺的就是它）。
+    ///
+    /// 子饰品要的是 **X 解算之後**的世界变换 —— B 在 X 私有骨架里的位置**被 X 自己的动态骨动过**。
+    /// 所以这条夹具要有两个 X：**解算前**与**解算後**（动态骨把 B 挪了），
+    /// 而**夹具自带的那条断言是「这两个算出来的结果必须不同」** ——
+    /// 若相同（例如 X 没有动态骨），那「读到的是解算後的 X」这件事**根本没被测到**。
+    ///
+    /// 排程那一半由 `schedule_is_dependency_safe` 守（父在并行段、并行段先跑完）；
+    /// 这一条守的是**那件事真的有差别**，两条合起来才是「读到解算後的 X」。
+    #[test]
+    fn the_child_reads_the_parent_after_it_was_solved_and_that_really_differs() {
+        let parent_world = crate::pose::trs([0.0, 10.0, 0.0], [0.0, 0.0, 0.0, 1.0], [1.0; 3]);
+        let s30 = (std::f32::consts::PI / 6.0 / 2.0).sin();
+        let c30 = (std::f32::consts::PI / 6.0 / 2.0).cos();
+        let x_local = crate::pose::trs([0.5, 0.0, -0.25], [0.0, 0.0, s30, c30], [1.0, 0.75, 1.25]);
+
+        // 解算前：B 在 authored 的位置。解算後：X 的动态骨把 B 挪了（这就是差别的来源）。
+        let before = rig(&[("x_root", None, [0.0, 0.0, 0.0]), ("cf_j_hair_01", Some(1), [1.0, 2.0, 3.0])]);
+        let after  = rig(&[("x_root", None, [0.0, 0.0, 0.0]), ("cf_j_hair_01", Some(1), [1.4, 1.1, 3.9])]);
+
+        let got_before = attach_point_on_accessory(&parent_world, &x_local, &before, "cf_j_hair_01").unwrap();
+        let got_after  = attach_point_on_accessory(&parent_world, &x_local, &after,  "cf_j_hair_01").unwrap();
+
+        // **夹具自检**：两者必须不同，否则这条测不到「解算前／後」的差别。
+        assert!(differs(&got_before, &got_after),
+            "这个夹具里 X 解算前後算出来的一样 —— 次序根本没被测到，换一个会动的 B");
+
+        // 而那个差别正好是 B 被挪动的那一段（经过 X 的本地摆放）⇒ 读错一个就是整条链错。
+        let b_after = bone_in_private_rig(&after, "cf_j_hair_01").unwrap();
+        let expected = crate::pose::mat_mul_pub(
+            &crate::pose::mat_mul_pub(&parent_world, &x_local), &b_after);
+        for (i, (x, y)) in got_after.iter().flatten().zip(expected.iter().flatten()).enumerate() {
+            assert!((x - y).abs() < 2e-5, "第 {i} 项 {x} vs {y}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod solved_once_tests {
+    use super::*;
+
+    fn e(slot: usize, target: usize) -> AccBoneParent {
+        AccBoneParent { outfit: 0, slot, target_slot: target, bone: "b".into() }
+    }
+
+    /// **每个参与的槽这一帧恰好被解算一次** —— 协调者点出的那一半。
+    /// 两个方向都是真 bug 的形状：**0 次**（筛子把循序段自己也挡掉 ⇒ 整帧没人解算，
+    /// 2026-12-11 实际发生过）与 **2 次**（筛子漏了 ⇒ 并行段先用未就绪的父算一次、
+    /// 再被覆盖 ⇒ 症状是「有时对」）。
+    #[test]
+    fn every_involved_slot_is_solved_exactly_once() {
+        let ext = vec![e(3, 2), e(2, 1)];
+        let order = solve_order(0, &ext).unwrap();          // [2, 3]（1 没有自己的条目）
+        let here = vec![35, 3, 2, 7, 1, 0];
+        let (sequential, parallel) = partition_for_solve(&order, &here);
+        schedule_solves_each_once(&parallel, &sequential, &here).expect("正常排程该是一次");
+        schedule_is_dependency_safe(&sequential, &ext).expect("正常排程该是依赖安全的");
+
+        // **0 次**：循序段被挡掉（筛子写在 update 里面那个 bug 的形状）。
+        let err = schedule_solves_each_once(&parallel, &[], &here).expect_err("0 次却说没事");
+        assert!(err.contains("被解算 0 次"), "讯息没指出是 0 次：{err}");
+        assert!(err.contains("槽 2") || err.contains("槽 3"), "讯息没指名是哪个槽：{err}");
+
+        // **2 次**：筛子漏了，参与的槽同时在两段里。
+        let leaked: Vec<usize> = here.clone();              // 并行段没筛掉参与的
+        let err = schedule_solves_each_once(&leaked, &sequential, &here).expect_err("2 次却说没事");
+        assert!(err.contains("被解算 2 次"), "讯息没指出是 2 次：{err}");
+
+        // 没有扩展挂点时：并行段就是全部，循序段空 ⇒ 每个恰好一次。
+        let (seq0, par0) = partition_for_solve(&[], &here);
+        schedule_solves_each_once(&par0, &seq0, &here).expect("空集合时也该是一次");
     }
 }

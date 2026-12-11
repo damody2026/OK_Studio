@@ -2782,8 +2782,6 @@ impl OkSession {
         // Her skin posed for the PhysX cloth to keep out of (cloth_skin), when any of her garments is cloth.
         crate::cloth_skin::prepare(jiggle_key,&self.parts,body);
         let update=|(index,part):(usize,&mut SessionPart)| {
-            // 循序段已经解算过它们了（挂到别的饰品的骨，父先算）。`ext_order` 空时这个判断恒为 false。
-            if ext_order.contains(&index) {return;}
             if leader_of[index].is_some()||hidden(index)||!pass.wants(index) {return;}
             // Its skirt as PhysX cloth: its DynamicBones stay off (cloth_px).
             let cloth_rigid=crate::cloth_px::takes_over_dynamics(jiggle_key,index,part);
@@ -2833,7 +2831,11 @@ impl OkSession {
         if parallel&&self.parts.iter().filter(|p|p.runtime_accessory.is_some()).count()>=8 {
             // The biggest first (longest job first): her body tights, at index 35 of 36, started 0.6 ms after the others and
             // its cover push ended the whole solve (OK_ACC_PART_PROFILE, 2026-11-10). Each part is still solved on its own.
-            let order:Vec<(usize,&mut SessionPart)>=self.parts.iter_mut().enumerate().filter(|(_,p)|p.runtime_accessory.is_some()).collect();
+            // 参与扩展挂点的槽**不进并行段** —— 它们在并行段之後按拓扑序循序跑（(a)）。
+            // 筛子在这里、**不在 `update` 里面**：放在 `update` 里会把循序段自己那一趟也挡掉
+            // （2026-12-11 的真 bug：那些槽会整帧没人解算）。`ext_order` 空时这个 filter 恒为 true。
+            let order:Vec<(usize,&mut SessionPart)>=self.parts.iter_mut().enumerate()
+                .filter(|(i,p)|p.runtime_accessory.is_some()&&!ext_order.contains(i)).collect();
             // By what each took last frame (its solve and its cover push), else its size: a fully dressed heroine's top,
             // started 2.6 ms in by its size, took 1.9 ms pushing her clothes over her skin and ended the solve 5 ms in
             // (OK_ACC_PART_PROFILE, 2026-11-13). Only the order changes: each part is solved as before.
@@ -2845,7 +2847,7 @@ impl OkSession {
             // first, so her bras, second in line, still started 2.3 ms in (2026-11-13).
             let update=&update;
             native_parallel_work(||rayon::scope_fifo(|s|for item in order {s.spawn_fifo(move|_|update(item));}));
-        } else {self.parts.iter_mut().enumerate().for_each(update);}
+        } else {self.parts.iter_mut().enumerate().filter(|(i,_)|!ext_order.contains(i)).for_each(update);}
         // **循序段跑在并行段之後**（协调者 2026-12-11 的 (a)）：
         // 父饰品若**不带** `okAp` 条目，它留在并行段 ⇒ 循序段若先跑，读到的是**还没解算的它**。
         // 放在之後，父饰品已经解完；循序段只需要在「参与的槽」之间维持拓扑序。
@@ -2858,7 +2860,9 @@ impl OkSession {
             let here: Vec<usize> = self.parts.iter().enumerate()
                 .filter(|(i,p)| p.runtime_accessory.is_some() && leader_of[*i].is_none() && !hidden(*i) && pass.wants(*i))
                 .map(|(i,_)| i).collect();
-            let (sequential, _) = crate::acc_parent_ext::partition_for_solve(&ext_order, &here);
+            let (sequential, parallel_seen) = crate::acc_parent_ext::partition_for_solve(&ext_order, &here);
+            debug_assert!(crate::acc_parent_ext::schedule_solves_each_once(&parallel_seen, &sequential, &here).is_ok(),
+                "{:?}", crate::acc_parent_ext::schedule_solves_each_once(&parallel_seen, &sequential, &here));
             for index in sequential {
                 let Some(part) = self.parts.get_mut(index) else { continue };
                 update((index, part));
