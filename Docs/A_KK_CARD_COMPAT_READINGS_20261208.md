@@ -2565,6 +2565,58 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-12（一百三十一）KSOX：我们四种皮肤 overlay 全都实作 —— 而**身体那一格翻转了**（条件成立）
+
+### 一、Q2：我们读 KSOX，而且读全（所以额头不能用「我们不实作」解释）
+
+`card.ksox` 是 `(coordinate, type) → PNG`（`card.rs:199-201`：**1 BodyOver、2 FaceOver、3 BodyUnder、4 FaceUnder**），
+呼叫点：**1** `extract.rs:1023`；**2** `face_create_source.rs:183`、`face_texture.rs:624`；
+**3** `head_body.rs:988/1032`；**4** `face_create_source.rs:76`、`face_texture.rs:293`；
+**眼睛 7/8/9/10** `head_body.rs:824/844`。
+⇒ **「原作那台机器套了一个我们不实作的 overlay」不成立。**
+**而还能差的是三件**：**①合成的速率**（KSOX `OriginalX2` 让成品到基底 2×，而我们的脸画布是游戏自己的 1024）；
+**②选了哪个 coordinate 的 overlay**（`ksox_overlay_coordinate`：先 outfit、再 0、再任意一个）；**③混色的色彩空间。**
+**而 overlay 自己的影像边界是硬边** ⇒ **速率或空间差一点，差异就正好沿着那条边出现** ⇒ 那块「下缘近水平硬线」的斑符合这个形状。
+
+### 二、Q1／Q3 的仪器（B 线一趟拿齐）
+
+`OK_CARD_TEX_SIZES=1` ⇒ `KSOX coord=… type=… name=… size=WxH bytes=…` 逐条＋`KSOX summary overlays=N`；
+**`OK_KSOX_DUMP=<dir>` 把每一张 overlay 写成 `ksox_c<coord>_t<type>_<name>.png`**（写失败印 `WRITE-FAILED`，
+**因为一个不存在的档会被读成「卡里没有 overlay」**）⇒ **可以直接与 `darkmap_head.png` 叠。**
+
+### 三、本机 8 张（那个注脚要贴在几笔读数上：7/8）
+
+| 卡 | overlays | 内容（去重後） |
+|---|---:|---|
+| klara | 21 | **BodyOver 2048²**、EyeL/ROver 2048² |
+| lan | 14 | EyeL/ROver **4096²** |
+| luo_tianyi_2024／ai | 21 | FaceOver **1024²**、EyeL/ROver 512² |
+| luo_tianyi_gsf | 21 | **BodyOver 2048²**、EyeL/ROver 2048² |
+| luo_tianyi_mz | 14 | EyeL/ROver 512² |
+| luo_tianyi_sg | 21 | **BodyOver 2048²**、EyeL/ROver 2048² |
+| qiu_wuji | 0 | — |
+
+（21 ＝ 7 个 coordinate × 3 型别。）**⇒ 8 张里 7 张带 KSOX** ⇒ **那个注脚是常态，不是例外。**
+
+### 四、而我一百三十那条「身体按条件不做」**翻转**（自报）
+
+**那一轮只扫了 `me_tex`（MaterialEditor 贴图）** ⇒ 身体材质上一条都没有 ⇒ 我据此说「纯成本」。
+**而 KSOX 的 overlay 在另一张图（`card.ksox`）里，三张卡带着 2048 的 `BodyOver`** ⇒ **条件成立。**
+**而我们确实把它砍半**：`composite_overlay_rgba`（`clothes_texture.rs`）是**按基底的 `(w,h)` 逐 texel 跑**、
+对 overlay 取样 ⇒ **输出是基底的尺寸** ⇒ **2048 的 overlay 合到 1024 的基底上就是 1024。**
+⇒ **规矩**：**盘点一个「有没有更细的输入」的问题时，要扫完所有输入来源** ——
+卡里的贴图至少有两张图（`me_tex` 与 `ksox`），**只扫一张就下结论，会把成立的条件读成不成立。**
+
+### 五、所以身体那一格现在的形状（规则 ＋ 代价，仍然不动手）
+
+**原作的链**：**画布 2048（游戏常数）→ KSOX 最多到 2×（4096）**。
+**我们的链**：**没有画布（来源 1024）→ overlay 合成又塌回 1024** ⇒ **两段各短一截，而第一段修好第二段就不损失**
+（2048 基底 ＋ 2048 overlay ⇒ 不砍半）。
+**代价**：身体输出 1024→2048 ＝ **+12 MB／角色**（4→16），合成的 texel 数 ×4
+（那支注解写着 2048 的身体单执行绪约 90 ms ⇒ 1024 约 22 ms）；百人房间 ×100 是上限。
+**而这一步是严格更忠实的**：**它对齐的是游戏自己的常数**（2048），**不是 KSOX 的 `OriginalX2`**
+—— 那一层仍然是产品决定（照你①那一笔）。
+
 ## 2026-12-12（一百三十）卡自带贴图的盘点：脸的 1024 已经是忠实的那个数，而身体那一格按条件不做
 
 ### 一、仪器（`OK_CARD_TEX_SIZES=1`）

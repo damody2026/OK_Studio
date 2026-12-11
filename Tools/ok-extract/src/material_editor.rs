@@ -831,6 +831,51 @@ pub(crate) fn relief_stats(w: u32, h: u32, luma: &[u8], r: u32, cells: u32)
     (deepest, inner, c10, c20, c30, grid)
 }
 
+/// **The card's KSOX skin overlays, listed and optionally written out.**
+///
+/// KSOX (`KK_OverlayMods`, Skin Overlay Mod) stores overlay PNGs in the card's extended data, and we read all
+/// four skin types -- 1 BodyOver, 2 FaceOver, 3 BodyUnder, 4 FaceUnder -- plus the four eye types (7..10). So
+/// an overlay difference is never "we do not implement KSOX"; what can still differ is the rate the composite
+/// runs at (the plugin's `Texture size limit` lets a composite reach twice the base when the overlay is finer,
+/// while our face canvas is the game's own 1024), which coordinate's overlay is chosen, and the blend's colour
+/// space. An overlay's own image boundary is a hard edge, so a difference of rate or space shows up exactly
+/// along such an edge -- which is what a patch with a near-horizontal lower edge looks like.
+///
+/// `OK_KSOX_DUMP=<dir>` writes each overlay as `ksox_c<coord>_t<type>_<name>.png` so the image itself can be
+/// laid over a measurement, rather than argued about from its size alone.
+pub(crate) fn report_ksox_overlays(card: &crate::card::CardInfo) {
+    if std::env::var_os("OK_CARD_TEX_SIZES").is_none() && std::env::var_os("OK_KSOX_DUMP").is_none() { return }
+    let name = |t: i32| match t {
+        1 => "BodyOver", 2 => "FaceOver", 3 => "BodyUnder", 4 => "FaceUnder",
+        7 => "EyeLUnder", 8 => "EyeLOver", 9 => "EyeRUnder", 10 => "EyeROver", _ => "unknown",
+    };
+    let dims = |b: &[u8]| -> String {
+        if b.len() < 24 || &b[1..4] != b"PNG" { return "?x?".to_owned() }
+        let n = |o: usize| u32::from_be_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+        format!("{}x{}", n(16), n(20))
+    };
+    let dump = std::env::var_os("OK_KSOX_DUMP").map(std::path::PathBuf::from);
+    let mut keys: Vec<_> = card.ksox.keys().copied().collect();
+    keys.sort();
+    for (coord, kind) in &keys {
+        let png = &card.ksox[&(*coord, *kind)];
+        let mut written = String::new();
+        if let Some(dir) = &dump {
+            let path = dir.join(format!("ksox_c{coord}_t{kind}_{}.png", name(*kind)));
+            match std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&path, png)) {
+                Ok(()) => written = format!(" wrote={}", path.display()),
+                // A dump that failed has to say so: a missing file read as "the card has no overlay" would be
+                // the same mistake as a silent warning.
+                Err(e) => written = format!(" WRITE-FAILED={} ({e})", path.display()),
+            }
+        }
+        crate::profile::line(format!(
+            "ok-extract: KSOX coord={coord} type={kind} name={} size={} bytes={}{written}",
+            name(*kind), dims(png), png.len()));
+    }
+    crate::profile::line(format!("ok-extract: KSOX summary overlays={}", keys.len()));
+}
+
 /// **Every texture the card itself carries, with its own size.** The question this answers is whether a bigger
 /// composite canvas would buy anything: the original's face canvas is 1024 and its body canvas 2048
 /// (`ChaControl.cs`, constants, identical in KK and KKS), and both sample a 1024 skin base into it -- so the
