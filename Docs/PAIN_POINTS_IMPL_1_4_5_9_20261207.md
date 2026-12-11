@@ -12520,3 +12520,46 @@ so **one cause explains both the colour difference and the ordering difference**
 B line measured `cb0[46].rgb` to be the card's `skinMainColor` (within 2.5% per channel), so that layer
 is tinted with the card's own skin colour.
 
+## AR194  The two additions after `:91` -- and the rim one matches B line's picture
+
+`_Color` enters at `:91` (`r1.xyz *= r3.yzw`). Exactly **two** additions after that reach `o0`:
+
+### (a) `:136`  `r1.xyz = mad(r2.xxx, r1.wwww, r1.xyz)`   -- the gloss add
+
+* **what is added:** `r2.x` x `r1.w`.
+  * `r2.x` is the `_HairGloss` sample from `:104` (it is never overwritten after that line -- `:108`,
+    `:113`, `:116`, `:121` all write `r2.yzw` only).
+  * `r1.w` is `mad(r5.x, 0.5, 0.5)` from `:129`, and `r5` is the `_RampG` sample at `:98`, whose UV is
+    **NdotL** x `_RampG_ST`.
+* **shape:** the `_HairGloss` texture, whose UV comes from **`v1.zw`** (`:96`/`:100` -> `:102` `_HairGloss_ST`).
+* **so:** area-wide if `v1.zw` is constant (ours is 0 -> one fixed texel), a band if it is the real UV2.
+
+### (b) `:139`  `r0.xyz = saturate(mad(r1.wwww, r0.xyz, r1.xyz))`   -- **the rim add**
+
+* **what is added:** `r0.xyz` x `r1.w`.
+  * `r0.xyz` is the hue-wheel colour built at `:43-46`, multiplied at `:81` by a **fresnel**
+    (`:76-80`: `pow(1-NdotV, mad(_rimpower, 17, 1))`, then `saturate(mad(f, 5, -1.5))`, clamped to 0.5).
+  * `r1.w` is `(1 - _DetailMask.y) x _rimV x (1 - _DetailMask.z)` (`:132`, `:137`, `:138`).
+* **shape:** **a fresnel rim** -- the silhouette edge, gated per texel by `_DetailMask`.
+* **inputs:** `_rimpower` (`cb0[5]`), `_rimV` (`cb0[10].x`), `_DetailMask` (`Texture7`, channels g and b).
+
+**B line's picture matches (b):** the un-multiplied pixels are the outer silhouette on top and the sides
+plus the hairline ring at the forehead, 2,449 px / 4%, base luma 137 -- that is what a fresnel rim draws.
+**And (b) is an addition after `_Color`, so no amount of black `_Color` can remove it.**
+
+### The lead that follows from it
+
+B line also reports our hair `_DetailMask` (`Texture2D_66`) is flagged **sRGB**. `_DetailMask` is the gate
+on this rim (`1 - g`, `1 - b`). Reading a mask through sRGB raises mid values, so `1 - mask` moves, and the
+rim gets a different strength everywhere. **This is the same class as the 414 cell** -- the face
+`_DetailMask` nose line read too strong for the same reason -- so it has a precedent that was measured.
+**Not measured here: whether this mask should be linear, and how much the rim moves if it is.**
+
+### The dark unchanged block is **not in this program**
+
+The second group (2,580 px, luma 0-32, 63% on the edges) looks like the outline, and the outline is its own
+material with its own program (`OKRuntimeOutline{Program,Layout,VertexProgram,VertexLayout}`, a separate
+entry in the baked column; B line also saw 20 outline slots that have no `_ShadowColor` at all).
+**So it can never be found in `ForgeHairProgram.inl`** -- that is the fourth time tonight a search was
+pointed at a path the thing does not take.
+
