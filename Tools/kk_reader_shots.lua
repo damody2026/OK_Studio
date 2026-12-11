@@ -538,6 +538,12 @@ local function main()
                   local kept = file:gsub("%.png$", "") .. ".badframe-" .. (try + 1) .. ".png"
                   path.copy(file, kept)
                   print(("%s\t%s%s\tframe off dy=%s (probe top %d, reader top %s), kept %s"):format(tag, v.name, run.suffix, tostring(dy), ob[2], rb and tostring(rb[2]) or "none", kept))
+                  -- A steady large dy with the same head size is usually ground-snap, not a broken render: we put the
+                  -- feet on the floor and the original may float a card (c06 / c07: 8.87 / 5.92 cm, ERROR_LOG 264-272-F
+                  -- addendum 9). Say so here, so nobody takes it for a product regression (2026-12-12).
+                  if try == 0 and type(dy) == "number" and math.abs(dy) > 40 then
+                    print(("%s\t%s%s\thint: if every try shows this same dy, the card likely needs a per-card --offset (ground-snap; read the full view's dy and convert to cm, ERROR_LOG 264-272-F addendum 9)"):format(tag, v.name, run.suffix))
+                  end
                   if try == 2 then break end
                   call("reader_call", cam)
                   ok.time.sleep(2)
