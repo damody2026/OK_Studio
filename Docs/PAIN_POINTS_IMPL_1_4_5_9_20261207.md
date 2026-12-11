@@ -5538,3 +5538,50 @@ vtx_centroid: null   vtx_count: null   solved: 0
 - **(i) 那一半覆盖的是 `RigidFollowBone` 那一条**，而**这张卡的 slot 16 走哪一条还没判**；
 - **`update_render_follow`（`attachment_chain`）那一条**：仍然 0 样本（§AR23）。
 
+## §AR25　两条未量的路：**先读条件，而两个答案都不是「找卡」**
+
+照协调者「先问什么条件会选到这条路」，两条都用读码答，各十分钟。
+
+### 一、`update_render_follow`（`attachment_chain`）
+
+**条件**（`session.rs:2790` 一带）：
+> 「同一个 prefab 的多个 renderer 共用一次求解：第一个解，其余的拿它的 bone locals（`update_render_follow`）。」
+`shared_solve = dt > 0.0 && acc_shared_solve()`（`OK_ACC_SHARED_SOLVE=0` 可关），
+而 follower 必须有 `leader_of[index] = Some(leader)`。
+
+⇒ **条件 = 那个饰品槽自己有多个 renderer**（同 socket、同 placement、同模拟骨、同一 part）。
+⇒ 我手上两张卡的子都只有 **1** 个 renderer（C003 slot 1 → `[18]`、slot 3 → `[20]`）
+⇒ **所以它们当然不走 follow** —— **这不是「功能没覆盖」，是「我挑的卡不触发它」。**
+⇒ **而我已经手上就有一个触发它的槽**：**C001 的 slot 2 → `target_parts: [20, 21]`（2 个 renderer）**
+⇒ 落在协调者**第二支：条件成立而且找得到** ⇒ 值得一次「C001 slot 2 当子 ＋ 同一把尺」。
+
+### 二、刚性子饰品的「GPU 路」
+
+**条件**（`KKPreviewActor.cpp:6358`／`KKSkeletalBuilder.cpp:116`）：
+```cpp
+bool OKSkelMeshEnabled() { … GSkelEnabled = GetEnvironmentVariable("OK_SKELMESH") == "1"; return GSkelEnabled || GLiveGpu; }
+const bool bSlotAcc = OKSkelMeshEnabled() && BodySkel && !ParentBone.IsEmpty() && !bCanSkel && !bIrisWithoutEyeDraw;
+```
+⇒ **读卡器默认下（没有 `OK_SKELMESH=1`、没有 live GPU）`bSlotAcc` 为假**
+⇒ 走 `if (!bCanSkel && !bSlotAcc && !bRuntimeAccessory && skel_kind == 0)` ⇒ **设 `RigidFollowBone`**
+⇒ **那正是 (i) 覆盖的那一条。**
+
+⇒ 落在**第三支的变体**：那条未覆盖的路**不是由卡决定，是由一个开关决定** ——
+**它的名字是 `OK_SKELMESH=1`（或 live GPU 开着）** ⇒ 照协调者的话，
+**延後、带条件，而条件写成那个情形的名字**，不写「以後遇到」。
+**而它可以立刻触发**（一个环境变量），所以它比「找卡」便宜。
+
+### ⇒ 顺带更正我上一笔的一句
+
+我写「刚性那一侧**那把尺不适用**」—— **只对顶点质心那把尺成立**。
+刚性饰品的位置**就是 component 的 transform**（不是蒙皮出来的顶点）
+⇒ **它的尺是 component 位置**，而那一格是有定义的
+⇒ 正确的说法：**顶点质心对刚性没有定义，而刚性有它自己的尺。**
+
+### 现在的未量集合（两条，形状相同）
+
+| 未量的路 | 条件 | 触发代价 | 落在哪一支 |
+|---|---|---|---|
+| `update_render_follow` | 子饰品自己有多个 renderer | **一张卡**（C001 slot 2 已找到） | 第二支：值得量 |
+| 刚性的 socket／GPU 路 | **`OK_SKELMESH=1` 或 live GPU** | **一个环境变量** | 第三支变体：延後带名字，而可立刻触发 |
+
