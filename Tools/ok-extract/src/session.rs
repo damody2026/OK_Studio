@@ -9104,6 +9104,16 @@ impl OkSession {
                 "ok".into()
             } else { "not-handed-off-this-frame".into() }
         };
+        // **`solved < rows` 要大声报**（协调者 2026-12-11）：
+        // 存卡那一侧的拒绝**今天没有输入**（(a) 没有「做不到的组合」）⇒ **不为它建门**
+        // （那是「一个今天没有输入的守门，它的错找不到」的近亲）。
+        // 改成这样：**挂不上就吵** ⇒ 「设了、存了、画面上什么都没发生」永远不会是安静的。
+        if solved < self.acc_parents.len() {
+            for e in &self.acc_parents {
+                eprintln!("ok-extract: okAp NOT ATTACHED slot={} target={} bone={} why={}",
+                    e.slot, e.target_slot, e.bone, why(e));
+            }
+        }
         serde_json::json!({
             "rows": self.acc_parents.len(),
             "solved": solved,

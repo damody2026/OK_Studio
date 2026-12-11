@@ -4632,3 +4632,42 @@ abdata`），而它的产出一律经 `export_edited` ⇒ **portable 卡、引�
 
 ⇒ **这一类目前只有那一处，而它已经修好了**（切掉测试区段＋「切出来的比整个档短」那条活性）。
 **而扫描本身是便宜的**：下次加一道以文字为量的门时，同一支扫描再跑一次就行。
+
+## §AR　(a) 的接缝分析：下一刀从哪里下手
+
+协调者裁定走 **(a)**（让子饰品每帧跟随父饰品）。接缝已经找到，记下来免得下一刀重走：
+
+### 关键事实（来自 UE 侧那段注解）
+
+`KKPreviewActor.cpp:6365` —— **「Runtime accessories already contain the animated socket
+transform in their vertices.」** ⇒ **runtime 饰品的顶点里已经带着每帧的变换**，
+而刚性的靠 `Part.RigidFollowBone` 让 UE 把元件挂在**一根身体骨**上。
+
+### 而「刚性」不是一个选择，是 `from_source` 回 `None` 的结果
+
+`push.rs:232`：**每个饰品本来就都先试着当 runtime**
+（`AccessoryRuntime::from_source` / `from_assigned_accessory`），
+回 `None` 才落到刚性那条（`rig.rs:448` 的 `snap_accessory` ＋ `rigid_follow_bone`）。
+外层 `match (parent, locals)` 的 `_ => None` 也会让它变刚性。
+
+⇒ **所以 (a) 有两条可能的做法，而哪一条对取决于「为什么这个网格回了 `None`」**：
+
+1. **让带 `okAp` 的子饰品走 runtime 那条路**（若 `None` 的原因是可绕过的）——
+   最省，因为每帧那条路我**已经接好了**；
+2. **每帧重烘焙它的顶点**（若它结构上当不了 runtime）—— 贵，但 opt in、今天 0 列。
+
+### ⇒ 下一刀的第一步是一个**读数**，不是一刀
+
+在 `push.rs` 那个决定点加一条诊断（环境变数开关），印出**这个网格为什么没成为 runtime**
+（`parent` 是 None／`locals` 是 None／`from_placed_source` 回 None），
+拿 `C000.png` 的槽 2（`クロスヘアピン`）跑一次。**那个答案决定走 1 还是 2。**
+
+### 而存卡侧那道拒绝**现在不建**，它出生的条件写在这里
+
+(a) **没有「做不到的组合」** ⇒ 那道门现在没有输入。
+改成**开卡那一侧 `solved < rows` 大声报**（已落地，连 `why` 一起印）。
+⇒ **若将来有人把解算收窄（让某些组合又做不到），那道存卡侧的拒绝必须在同一笔改动里补上。**
+
+### 那条每帧代价的量：**(a) 落了才量**
+
+现在量到的是 0 列，等于没量；而且要在**真的有列**的卡上量。
