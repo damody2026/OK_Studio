@@ -792,9 +792,10 @@ pub(crate) fn report_line_mask_green(part: &str, png: &[u8]) {
 /// `_MainTex` instead -- so the open question is whether **our texture already lacks the contrast** or **our
 /// shading flattens it**, and that is only answerable with the same unit on both sides of the comparison.
 pub(crate) fn relief_stats(w: u32, h: u32, luma: &[u8], r: u32, cells: u32)
-    -> (f32, u64, u64, u64, Vec<String>) {
+    -> (f32, f32, u64, u64, u64, Vec<String>) {
     let at = |x: u32, y: u32| f32::from(luma[(y.min(h - 1) * w + x.min(w - 1)) as usize]);
     let (mut deepest, mut c10, mut c20, mut c30) = (0f32, 0u64, 0u64, 0u64);
+    let mut inner = 0f32;
     let mut best = vec![0f32; (cells * cells) as usize];
     for y in 0..h {
         for x in 0..w {
@@ -807,6 +808,12 @@ pub(crate) fn relief_stats(w: u32, h: u32, luma: &[u8], r: u32, cells: u32)
             if d <= -20.0 { c20 += 1; }
             if d <= -30.0 { c30 += 1; }
             deepest = deepest.min(d);
+            // **The interior extreme, reported next to the whole-image one.** At the edges the neighbourhood is
+            // clamped, so a texture that is perfectly flat inside still reads a deep `deepest` from its own
+            // border -- and on 2026-12-11 I read exactly that as "the strokes are baked into the alpha" for
+            // nine sections running, with the grid that showed the frame sitting unread in the same log. A
+            // neighbourhood measure has to say whether its extreme came from the boundary condition.
+            if x >= r && y >= r && x + r < w && y + r < h { inner = inner.min(d); }
             let cell = ((y * cells / h).min(cells - 1) * cells + (x * cells / w).min(cells - 1)) as usize;
             best[cell] = best[cell].min(d);
         }
@@ -814,7 +821,106 @@ pub(crate) fn relief_stats(w: u32, h: u32, luma: &[u8], r: u32, cells: u32)
     let grid = (0..cells).map(|cy| (0..cells).map(|cx| match best[(cy * cells + cx) as usize] {
         d if d <= -30.0 => '#', d if d <= -20.0 => '3', d if d <= -10.0 => '2', d if d <= -4.0 => '1', _ => '.',
     }).collect()).collect();
-    (deepest, c10, c20, c30, grid)
+    (deepest, inner, c10, c20, c30, grid)
+}
+
+/// **The body's line pass belongs to the composite, not to the renderer** -- so the renderer's flag is 0,
+/// whatever the card says.
+///
+/// KK hands `body.drawAddLine` to `matDraw`, the material `CustomTextureControl` composites the body texture
+/// with (`ChaControl.cs:4877`), and hands `mt_body_detail`'s `_LineMask` to the same `matDraw`
+/// (`:4893`). Its *renderer* material gets neither: measured on the original, `_LineMask` is null there and
+/// setting `_linetexon` to 0 moves **zero** pixels (B line, 2026-12-11) -- the line pass on that side draws
+/// nothing at all. We deliver the draw material as the renderer's material, so both the mask and the card's
+/// flag landed on the render pass and we drew strokes the original does not draw there: the collarbone V, one
+/// stroke per shoulder and a dot at the navel, 2949 texels of the mask's green channel. The A/B that proves
+/// the target: with the flag at 0 the collarbone ridge goes -23.7 -> **-11.1** against the reference's -10.6,
+/// and the midline and central torso do not move -- so 0 lands on the reference, and the remaining -11 is the
+/// texture and shading, not this pass.
+///
+/// **Returning a constant is the point**: not writing the key would leave KKUTS's *declared* default of 1
+/// (`KKUTSBindings.inl:310`) in force, which is the opposite of the intent. A later writer -- the card's own
+/// MaterialEditor entry for this material -- still wins, and should: on that side ME addresses the renderer.
+///
+/// This is the **third** instance of one cause (`cm_m_body` colour lookups and `_OutlineAdjust` falling back to
+/// its declared default are the other two): **we deliver the draw material, so everything that lives on the
+/// draw material gets used as a render parameter.** Fixing the cause would re-point three consumers at once
+/// (ME float/colour lookups, the shader-family recipe, and the reader finding MIDs by name), so each instance
+/// is deliberately fixed minimally and faithfully instead; the cause is parked with two birth conditions (a
+/// fourth instance, or a need for the renderer material's parameters as a set).
+pub(crate) fn body_render_line_pass_flag(_card_draw_add_line: bool) -> f32 { 0.0 }
+
+/// **How many texels of this texture one centimetre of body is worth**, `OK_UV_DENSITY=1`. A ridge measured on a
+/// picture and one measured on a texture are not the same reading until both windows cover the same distance *on
+/// the body*: the shoot's 11 px box is 0.78 cm at its framing, so the texture-side box has to be whatever texel
+/// count that distance is here. Reported as a distribution, not one number, because UV density varies across a
+/// body atlas -- a single median would read like a constant and quietly pick the wrong box for the chest. The
+/// audit trail the comparison needs is printed with it: one concrete edge, its two vertices, its world length and
+/// its UV length, so the conversion can be recomputed by hand. Positions are in the source's own units, so the
+/// mesh bounding box goes out too -- it is what says whether "cm" means what we think (a body is ~140 units tall
+/// in Koikatsu's centimetre-scaled rig).
+pub(crate) fn report_uv_texel_density(part: &str, positions: &[[f32; 3]], uvs: &[[f32; 2]],
+    indices: &[u32], tex_w: u32, tex_h: u32)
+{
+    if std::env::var_os("OK_UV_DENSITY").is_none() { return; }
+    if positions.len() != uvs.len() || indices.len() < 3 || tex_w == 0 || tex_h == 0 {
+        crate::profile::line(format!(
+            "ok-extract: UVDENSITY part={part} edges=0 (verts={} uvs={} idx={} tex={tex_w}x{tex_h} -- \
+             instrument failure, not a reading about the mesh)", positions.len(), uvs.len(), indices.len()));
+        return;
+    }
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for p in positions { for c in 0..3 { lo[c] = lo[c].min(p[c]); hi[c] = hi[c].max(p[c]); } }
+    let mut per_cm: Vec<f32> = Vec::new();
+    let mut sample: Option<(u32, u32, f32, f32)> = None;
+    for tri in indices.chunks_exact(3) {
+        for (a, b) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
+            let (ai, bi) = (a as usize, b as usize);
+            if ai >= positions.len() || bi >= positions.len() { continue; }
+            let world = ((positions[ai][0] - positions[bi][0]).powi(2)
+                + (positions[ai][1] - positions[bi][1]).powi(2)
+                + (positions[ai][2] - positions[bi][2]).powi(2)).sqrt();
+            let du = (uvs[ai][0] - uvs[bi][0]) * tex_w as f32;
+            let dv = (uvs[ai][1] - uvs[bi][1]) * tex_h as f32;
+            let texels = (du * du + dv * dv).sqrt();
+            if world > 1e-4 && texels > 1e-4 {
+                per_cm.push(texels / world);
+                if sample.is_none() && texels > 4.0 { sample = Some((a, b, world, texels)); }
+            }
+        }
+    }
+    if per_cm.is_empty() {
+        crate::profile::line(format!(
+            "ok-extract: UVDENSITY part={part} edges=0 usable (instrument failure, not a reading)"));
+        return;
+    }
+    per_cm.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let at = |q: f32| per_cm[((per_cm.len() - 1) as f32 * q) as usize];
+    let (q1, med, q3) = (at(0.25), at(0.5), at(0.75));
+    // **The window distance is in the mesh's own units and is printed with the answer.** The first run of this
+    // instrument multiplied by 0.78 because the shoot's box is 0.78 **cm** -- while these positions are metres
+    // (the bbox below reads 1.5 tall for a body), so it reported a 951-texel box for what is a 9-texel one. A
+    // conversion factor that is not printed next to the number it produced is the same trap as a unit that is
+    // not stated. `OK_UV_BOX_UNITS` overrides it.
+    let want: f32 = crate::profile::var("OK_UV_BOX_UNITS").ok()
+        .and_then(|v| v.parse().ok()).unwrap_or(0.0078);
+    let box_for = |d: f32| { let n = (d * want).round() as i32; if n % 2 == 0 { n + 1 } else { n.max(1) } };
+    crate::profile::line(format!(
+        "ok-extract: UVDENSITY part={part} tex={tex_w}x{tex_h} edges={} texels-per-unit q1={q1:.2} \
+         median={med:.2} q3={q3:.2} window={want} units box={} (q1 {} .. q3 {}) \
+         bbox=[{:.1},{:.1},{:.1}]..[{:.1},{:.1},{:.1}]",
+        per_cm.len(), box_for(med), box_for(q1), box_for(q3),
+        lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]));
+    if let Some((a, b, world, texels)) = sample {
+        crate::profile::line(format!(
+            "ok-extract: UVDENSITY part={part} audit-edge v{a}=({:.3},{:.3},{:.3}) uv=({:.5},{:.5}) \
+             v{b}=({:.3},{:.3},{:.3}) uv=({:.5},{:.5}) world={world:.4} texels={texels:.2} \
+             texels-per-unit={:.2}",
+            positions[a as usize][0], positions[a as usize][1], positions[a as usize][2],
+            uvs[a as usize][0], uvs[a as usize][1],
+            positions[b as usize][0], positions[b as usize][1], positions[b as usize][2],
+            uvs[b as usize][0], uvs[b as usize][1], texels / world));
+    }
 }
 
 /// `OK_TEX_RELIEF=1`: the above, on the texture we hand UE for a part. Both ways, with `texels-read=` first for the
@@ -837,11 +943,18 @@ pub(crate) fn report_texture_relief(part: &str, png: &[u8]) {
     // original's texture has no strokes" about a texture that is nothing but strokes (2026-12-11, caught by
     // looking at the dumped picture). A channel the content lives in is not a detail of the unit.
     let alpha: Vec<u8> = img.pixels().map(|p| p.0[3]).collect();
-    for (chan, v) in [("luma", &luma), ("alpha", &alpha)] {
-        let (deepest, c10, c20, c30, grid) = relief_stats(w, h, v, 5, 16);
+    // **Both brightness definitions, same window.** This instrument weighted Rec.601 while the shoot's side of
+    // the comparison used a plain `(R+G+B)/3`, and two ridges measured with different luma are not comparable
+    // numbers however well the box and the statistic line up -- the kind of mismatch that reads as a finding.
+    // Printing both costs one more pass and means neither side has to re-run when the other's definition wins.
+    let mean3: Vec<u8> = img.pixels()
+        .map(|p| ((f32::from(p.0[0]) + f32::from(p.0[1]) + f32::from(p.0[2])) / 3.0) as u8)
+        .collect();
+    for (chan, v) in [("luma601", &luma), ("mean3", &mean3), ("alpha", &alpha)] {
+        let (deepest, inner, c10, c20, c30, grid) = relief_stats(w, h, v, 5, 16);
         crate::profile::say_once(format!(
             "ok-extract: RELIEF part={part} chan={chan} texels-read={} size={w}x{h} bytes={} deepest={deepest:.1} \
-             below-10={c10} below-20={c20} below-30={c30}", v.len(), png.len()));
+             interior-deepest={inner:.1} below-10={c10} below-20={c20} below-30={c30}", v.len(), png.len()));
         for (row, text) in grid.into_iter().enumerate() {
             crate::profile::say_once(format!(
                 "ok-extract: RELIEF part={part} chan={chan} grid y{row:02}/16 |{text}|"));
@@ -854,16 +967,63 @@ pub(crate) fn report_texture_relief(part: &str, png: &[u8]) {
 /// The relief instrument. A unit that reads "-33" on flat skin, or "0" on a real stroke, would answer the shoot's
 /// question confidently and wrongly in **either** direction, so the gate pins both ends.
 #[cfg(test)]
+mod body_line_pass_tests {
+    use crate::material_editor::body_render_line_pass_flag;
+
+    #[test]
+    fn the_renderers_body_line_pass_is_off_whatever_the_card_asks() {
+        // **Both arms of the card's field**, because the whole point is that the renderer's flag does not
+        // follow it: KK gives `body.drawAddLine` to the composite's material, not to the renderer's
+        // (`ChaControl.cs:4877`). A test that only checked the `true` card would pass just as well on the old
+        // `if draw { 1 } else { 0 }`, which is what this replaces.
+        assert_eq!(body_render_line_pass_flag(true), 0.0,
+            "the card asking for the added line must not turn on the render pass: that line belongs to the \
+             composite, and drawing it here is the collarbone we draw and the original does not");
+        assert_eq!(body_render_line_pass_flag(false), 0.0);
+        // And it must be *written*, not omitted: KKUTS declares `_linetexon` default 1, so an absent key
+        // leaves the pass on. This asserts the shape of the value, which is what the caller inserts.
+        assert!(body_render_line_pass_flag(true).to_bits() == 0.0f32.to_bits(),
+            "the flag has to be a real 0 the caller can insert, not a sentinel");
+    }
+}
+
+#[cfg(test)]
 mod relief_tests {
     use crate::material_editor::relief_stats;
 
     #[test]
     fn flat_skin_has_no_relief_anywhere() {
         let (w, h) = (64u32, 64u32);
-        let (deepest, c10, c20, c30, grid) = relief_stats(w, h, &vec![230u8; (w * h) as usize], 5, 16);
+        let (deepest, inner, c10, c20, c30, grid) = relief_stats(w, h, &vec![230u8; (w * h) as usize], 5, 16);
         assert_eq!((c10, c20, c30), (0, 0, 0));
         assert!(deepest > -0.5, "flat texture read {deepest}");
+        assert!(inner > -0.5, "flat texture read {inner} inside");
         assert!(grid.iter().all(|r| r.chars().all(|c| c == '.')), "{}", grid.join("\n"));
+    }
+
+    #[test]
+    fn a_border_only_artefact_is_not_reported_as_content() {
+        // **The reading that cost nine sections.** A texture that is flat inside but has a different frame reads a
+        // deep whole-image `deepest` purely from the clamped neighbourhood at its edge: the game's own
+        // `cf_body_00_t` read -16.2 that way and I called it "the strokes are baked into the alpha" until the grid
+        // showed every marked cell sitting on row 0, row 15 or column 0/15. Both arms: the whole-image extreme
+        // still reports the frame (it is real, and hiding it would be a second kind of lie), while
+        // `interior-deepest` says the inside is flat.
+        let (w, h) = (64u32, 64u32);
+        let mut t = vec![255u8; (w * h) as usize];
+        for y in 0..h { for x in 0..w {
+            if x == 0 || y == 0 || x == w - 1 || y == h - 1 { t[(y * w + x) as usize] = 200; }
+        } }
+        let (deepest, inner, _, _, _, grid) = relief_stats(w, h, &t, 5, 16);
+        assert!(deepest < -8.0, "the frame itself must still be visible in the whole-image extreme: {deepest}");
+        assert!(inner > -0.5, "a flat interior must read flat, not {inner}");
+        // And the grid has to localise it, which is the half I failed to read.
+        for (y, row) in grid.iter().enumerate() {
+            for (x, c) in row.chars().enumerate() {
+                let on_frame = x == 0 || y == 0 || x == 15 || y == 15;
+                assert!(!(c != '.' && !on_frame), "cell ({x},{y}) {c:?} away from the frame\n{}", grid.join("\n"));
+            }
+        }
     }
 
     #[test]
@@ -874,7 +1034,7 @@ mod relief_tests {
         let (w, h) = (64u32, 64u32);
         let mut t = vec![230u8; (w * h) as usize];
         for y in 10..54 { t[(y * w + 32) as usize] = 190; }
-        let (deepest, c10, c20, c30, grid) = relief_stats(w, h, &t, 5, 16);
+        let (deepest, _inner, c10, c20, c30, grid) = relief_stats(w, h, &t, 5, 16);
         // Mid-line the window holds 11 of the line's texels (`230 - 40*11/121 = 226.4`, so `190 - 226.4 = -36.4`);
         // at the line's ends the window is clipped and holds only 6, which reads **deeper** (-38.0). Both are the
         // same stroke, so the band has to cover the clipped end too -- a range pinned to the mid-line value alone
@@ -896,7 +1056,7 @@ mod relief_tests {
         let (w, h) = (64u32, 64u32);
         let mut t = vec![230u8; (w * h) as usize];
         for y in 10..54 { t[(y * w + 32) as usize] = 228; }
-        let (deepest, c10, _, _, _) = relief_stats(w, h, &t, 5, 16);
+        let (deepest, _inner, c10, _, _, _) = relief_stats(w, h, &t, 5, 16);
         assert!(deepest > -3.0 && c10 == 0, "a 2-step line read {deepest} with {c10} below -10");
     }
 }

@@ -138,8 +138,15 @@ pub(crate) fn extract_session_from_info(
     let mut skin_sub = skin_tint;
     profile_tick("parse_card", t);
     t = Instant::now();
+    // `OK_EYES_OPEN_MAX`：**只给诊断用的覆写**（与 `OK_MOUTH_PTN`／`OK_FBS_DEFCL` 同族）。
+    // 2026-12-11：要把「rig 的贡献」与「开眼 morph 的贡献」分开，必须能把开眼设成 0；
+    // **而在测试里直接 store 这个 atomic 没有用** —— 这一行在开卡流程里会把它覆盖回去
+    // （两组读数一模一样就是这样来的，而我靠「两组都印」当场看出来）。
+    let eyes_open_max = std::env::var("OK_EYES_OPEN_MAX").ok()
+        .and_then(|v| v.parse::<f32>().ok())
+        .unwrap_or_else(|| parsed_card.as_ref().map_or(1.0, |c| c.eyes_open_max));
     EYES_OPEN_MAX_BITS.store(
-        eye_controller_open_max(parsed_card.as_ref().map_or(1.0,|c| c.eyes_open_max)).to_bits(),
+        eye_controller_open_max(eyes_open_max).to_bits(),
         std::sync::atomic::Ordering::Relaxed,
     );
     EYEBROW_OPEN_MAX_BITS.store(
@@ -763,15 +770,44 @@ pub(crate) fn extract_session_from_info(
                 // here -- `OK_TEX_RELIEF=1` says how deep they are in what we hand UE, in the shoot's own unit.
                 if let Some(tex) = mesh.texture_png.as_deref() {
                     crate::material_editor::report_texture_relief(&mesh.name, tex);
+                    if let Ok(img) = image::load_from_memory(tex) {
+                        crate::material_editor::report_uv_texel_density(
+                            &mesh.name, &mesh.positions, &mesh.uvs, &mesh.indices,
+                            img.width(), img.height());
+                    }
                 }
                 }
                 mesh.normal_map_png = mat.slot("_NormalMap")
                     .and_then(|name| bundle.texture_png_named(name))
                     .or_else(|| mesh.normal_map_png.take());
-                eprintln!("ok-extract: body draw mat={} shader={} detail={} line={} normal={} shadow_extend={:?}",
-                    mat.name, mat.shader, mesh.detail_mask_png.as_ref().map_or(0, Vec::len),
+                // **`renderer_mat=` is the name the card's MaterialEditor entries address, and it is not
+                // always the one we are about to deliver.** KK keeps two materials for the body: the *draw*
+                // material that `CustomTextureControl` composites from (`ChaControl.cs:8837`, sex-dependent:
+                // `cm_m_body` for male, `cf_m_body` for female) and the material on the `o_body_a` renderer.
+                // The line below delivers the draw material, so on a male card the delivered name is
+                // `cm_m_body` while the card's colour entries are keyed on the renderer's name -- and every
+                // body colour override then misses. On a female card the two names coincide, which is why
+                // this reads as correct on most cards. Printed next to the draw name so one line answers
+                // "are they the same material?" without a second run. `replaced=` is whatever the mesh
+                // already carried, i.e. the material this assignment **discards** -- `<none>` says the
+                // renderer's own material never reached here in the first place, which is a different
+                // defect from "it reached here and we overwrote it".
+                crate::profile::line(format!(
+                    "ok-extract: body draw mat={} shader={} replaced={} detail={} line={} normal={} \
+                     shadow_extend={:?} outline_adjust={:?} linewidth={:?}",
+                    mat.name, mat.shader,
+                    mesh.mat.as_ref().map_or("<none>".to_owned(), |m| format!("{}|{}", m.name, m.shader)),
+                    mesh.detail_mask_png.as_ref().map_or(0, Vec::len),
                     mesh.line_mask_png.as_ref().map_or(0, Vec::len),
-                    mesh.normal_map_png.as_ref().map_or(0, Vec::len), mat.float("_ShadowExtend"));
+                    // **The outline hull's width scalars, read off the material we are about to deliver.** The
+                    // hull width is `_linewidthG * _OutlineAdjust * 0.001 * smoothstep(camera distance)`
+                    // (`KKUTSOutlinePrograms.inl:647-666`), and `_OutlineAdjust`'s **declared default is 3.0**
+                    // while the original's material carries **1.5** (B line, 2026-12-11) -- so a material that
+                    // does not carry the value makes our shell twice as wide, which is the shape of the
+                    // measured 1.09/0.69 px against the reference's 0.15/0.31. `None` here is therefore a
+                    // reading, not a blank: it says the declared default is what the hull will use.
+                    mesh.normal_map_png.as_ref().map_or(0, Vec::len), mat.float("_ShadowExtend"),
+                    mat.float("_OutlineAdjust"), mat.float("_linewidthG")));
                 mesh.mat = Some(mat);
             }
         }
@@ -888,7 +924,14 @@ pub(crate) fn extract_session_from_info(
                 mat.floats.insert("_DetailNormalMapScale".into(), card.body_detail_power);
                 // VisibleAddBodyLine overwrites the draw material after it is
                 // loaded; mm_base's serialized default is always on.
-                let line_on = if card.body_draw_add_line { 1.0 } else { 0.0 };
+                // **Scope: the body, and only the body.** This sits inside `body_mesh`'s block (opened at the
+                // `if let Some(mesh) = body_mesh.as_mut()` above), so the face's own KKUTS material keeps its
+                // `_linetexon` -- and it must: the face is the one non-body part that both carries this
+                // parameter and actually draws with it (24 px on c12's head, B line 2026-12-11), so a "fix"
+                // generalised to the KKUTS *family* would delete those. ForgeHair/ForgeOpaque do not declare
+                // the parameter at all, and every non-body part already drew 0-2 px (flicker at one point,
+                // not a line) before this change.
+                let line_on = crate::material_editor::body_render_line_pass_flag(card.body_draw_add_line);
                 // **Said, because it is the discriminator for (丙)7 and nothing printed it.** The reference has a
                 // fine dark contour under the breast and in the cleavage; we have none, and `main_skin` declares
                 // exactly one line pass: `_LineMask` (`deftex=black`) gated by `_linetexon` (declared default 1).

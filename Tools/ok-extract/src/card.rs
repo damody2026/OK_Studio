@@ -256,11 +256,24 @@ pub(crate) fn me_mat_key(name: &str) -> String {
     // MaterialEditor's NameFormatted removes the suffix text, not its leading
     // separator. An instance marker before a modded material's hash therefore
     // leaves a significant space ("HairF _(<hash>)d").
-    name.to_ascii_lowercase()
+    let key = name.to_ascii_lowercase()
         .replace("(instance)", "")
         .replace(" instance", "")
         .trim()
-        .to_string()
+        .to_string();
+    // **The body's draw material and the body renderer's material are one material here.** KK keeps two:
+    // `CustomTextureControl` composites from a sex-dependent *draw* material (`ChaControl.cs:8837`:
+    // `cm_m_body` for male, `cf_m_body` for female) while the `o_body_a` renderer carries `cf_m_body` on
+    // both sexes -- and a card's MaterialEditor entries address the renderer's name. We deliver the draw
+    // material as the body's only material (`extract.rs:739`, which logs `replaced=<none>`), so on a male
+    // card every body colour and float override used to miss: c12 carries `cf_m_body` entries with
+    // `1st_shadecolor`/`2nd_shadecolor` and no `cm_m_body` entry at all, and the original applies them
+    // (B line, 2026-12-11). On a female card the two names coincide, which is why this read as correct.
+    // Normalised here because this function *is* the ME match key, so both sides of the comparison pass
+    // through it; the alternative -- reading the renderer's own material -- would change which shader
+    // family the body is delivered on, so it needs its own measurement first.
+    if key == "cm_m_body" { return "cf_m_body".to_string(); }
+    key
 }
 
 #[derive(Debug, Clone)]
@@ -3528,6 +3541,26 @@ mod tests {
         );
         assert_eq!(me_mat_key("Hair (Instance) (Instance)"), "hair");
         assert_eq!(me_mat_key("Hair Instance"), "hair");
+        // **A male card's body overrides have to be findable.** We deliver the body's *draw* material,
+        // whose name is sex-dependent (`cm_m_body`), while the card addresses the renderer's
+        // (`cf_m_body` on both sexes). Both arms are asserted: the alias, and that the female name is
+        // untouched -- an alias that also rewrote `cf_m_body` would be invisible here without the
+        // second line. The `(Instance)` form too, because that is how a live material reaches a lookup.
+        assert_eq!(me_mat_key("cm_m_body"), "cf_m_body");
+        assert_eq!(me_mat_key("cm_m_body (Instance)"), "cf_m_body");
+        assert_eq!(me_mat_key("cf_m_body"), "cf_m_body");
+        // Not every `cm_` material is that one: `cm_m_ex_body_00` is a different draw material.
+        assert_eq!(me_mat_key("cm_m_ex_body_00"), "cm_m_ex_body_00");
+        {
+            // The shape of c12: the entry is stored under the renderer's name while the lookup starts
+            // from the material we delivered, both keyed through `me_mat_key` as the pipeline does.
+            let mut me: MeFloatMap = Default::default();
+            me.insert((4, 0, 0, me_mat_key("cf_m_body"), "1st_shadecolor".into()), 0.7008929);
+            assert_eq!(
+                me.get(&(4, 0, 0, me_mat_key("cm_m_body"), "1st_shadecolor".into())),
+                Some(&0.7008929),
+                "a male card's body ME entry must be found from the delivered draw material");
+        }
         let root = crate::test_support::game_path(r"\UserData\chara\female");
         let path = root.join("KK_384914.png");
         if path.ok_is_file() {

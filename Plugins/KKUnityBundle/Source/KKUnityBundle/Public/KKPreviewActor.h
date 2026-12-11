@@ -193,6 +193,22 @@ struct FKKLoadedPart
     int32 PrivateGpuTransientRejects=0;
 };
 
+// **一根刚性跟随骨该走哪一条路**（2026-12-11 抽出来，门才断言得了它）。
+// 2026-12-11 之前：`BodySkel` 里没有、而 Rust 的私有 rig 答得出来的那根骨，
+// 走的是 `Unavailable` ⇒ 挂到别的饰品骨上的刚性子画面上停在原处。
+enum class EOKRigidFollowRoute : uint8
+{
+	Skeleton,     // 共用骨架里有这根骨 ⇒ 走 `BodySkel->GetSocketTransform`
+	Session,      // 只有 Rust 的私有 rig 答得出来 ⇒ 走 `Session.BoneWorldMatrix`
+	Unavailable,  // 两边都答不出来 ⇒ 保留那条点名骨头的警报
+};
+
+inline EOKRigidFollowRoute OKRigidFollowRoute(bool bInBodySkeleton, bool bSessionCanAnswer)
+{
+	if (bInBodySkeleton) { return EOKRigidFollowRoute::Skeleton; }
+	return bSessionCanAnswer ? EOKRigidFollowRoute::Session : EOKRigidFollowRoute::Unavailable;
+}
+
 UCLASS()
 class KKUNITYBUNDLE_API AKKPreviewActor : public AActor
 {
@@ -942,6 +958,8 @@ public:
     static bool PairedFrameGpuParts(AKKPreviewActor& Female,AKKPreviewActor& Male,TArray<int32>& FemaleParts,TArray<uint64>& FemaleRevisions,
         TArray<int32>& MaleParts,TArray<uint64>& MaleRevisions);
 	void CaptureRigidFollowerNeutral();
+	// 私有 rig（Rust 每帧作答）那条刚性跟随；回传真的套到了几个 part。
+	int32 ApplyRigidFollowersFromSession();
 	void UpdateRigidFollowers();
 	void SyncMouthPose();
 	/** The pair's display work that reads nothing of the session (ok.Anim.PairLateDisplay): her face parts' pose and the

@@ -207,6 +207,31 @@ static FMCPObject State(UOKCharacterController* G,FOKCharacterMCPState& S,bool b
         if(Seen==Nth) return i;
         ++Seen;}
        return INDEX_NONE;};
+      // **刚性子饰品没有 `part_role`／`part_nth`**（Rust 的 `parts_of_accessory_slot`
+      // 只收 runtime 的）⇒ 用序号与 role 都找不到它。**而骨名是分得开的那个键**：
+      // (i) 那一半把刚性子的 `rigid_follow_bone` 改成了那根饰品骨 ⇒ 按它找。
+      // 刚性饰品的位置**就是 component 的 transform**（不是顶点）⇒ 这里的尺是 component 位置。
+      {
+       FString OkApBone;
+       if((*E)->TryGetStringField(TEXT("bone"),OkApBone) && !OkApBone.IsEmpty())
+       {
+        TArray<TSharedPtr<FJsonValue>> Rigids;
+        for(const FKKLoadedPart& Rig:G->PreviewActor->Parts)
+        {
+         if(Rig.RigidFollowBone.IsNone()||Rig.RigidFollowBone.ToString()!=OkApBone) continue;
+         if(!IsValid(Rig.Comp)) continue;
+         const FVector RLoc=Rig.Comp->GetComponentLocation();
+         const FVector RBounds=Rig.Comp->Bounds.Origin;
+         TSharedPtr<FJsonObject> O=MakeShared<FJsonObject>();
+         O->SetStringField(TEXT("comp"),Rig.Comp->GetName());
+         O->SetStringField(TEXT("role"),Rig.Role);
+         O->SetNumberField(TEXT("loc_z"),RLoc.Z);
+         O->SetNumberField(TEXT("bounds_z"),RBounds.Z);
+         Rigids.Add(MakeShared<FJsonValueObject>(O));
+        }
+        (*E)->SetArrayField(TEXT("rigid_on_bone"),Rigids);
+       }
+      }
       FString PartRole; int32 Nth=-1;
       if(!(*E)->TryGetStringField(TEXT("part_role"),PartRole)||!(*E)->TryGetNumberField(TEXT("part_nth"),Nth)) continue;
       const int32 Index=FindByRoleNth(PartRole,Nth);

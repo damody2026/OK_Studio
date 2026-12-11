@@ -892,6 +892,13 @@ pub struct SessionPart {
     pub unlit: bool,
     pub parent_bone: Option<String>,
     pub rigid_follow_bone: Option<String>,
+    /// **换父之前**那根跟随骨（`okAp` 的 retarget 会覆盖 `rigid_follow_bone`）。
+    /// **「搬过去」要用它**：子相对旧父的 offset，就是它该相对新父保持的那个 offset。
+    pub(crate) rigid_follow_orig: Option<String>,
+    /// **搬完时的质心**（`None` ＝ 从来没搬过）。
+    /// **幂等的目标状态，不是「做过了」** —— 开卡流程会重新生成 `positions`，
+    /// 而一个 `bool` 会把重建之後真正需要的那一次挡掉（2026-12-11 量到）。
+    pub(crate) rigid_reparent_mark: Option<[f32; 3]>,
     pub(crate) runtime_accessory: Option<AccessoryRuntime>,
     pub mouth_patterns: Vec<(i32, i32)>,
     pub eye_patterns: Vec<(i32, i32)>,
@@ -1396,6 +1403,8 @@ impl SessionPart {
             unlit,
             parent_bone: mesh.parent_bone.clone(),
             rigid_follow_bone: mesh.rigid_follow_bone.clone(),
+            rigid_follow_orig: None,
+            rigid_reparent_mark: None,
             runtime_accessory: None,
             mouth_patterns: Vec::new(),
             eye_patterns: Vec::new(),
@@ -5145,6 +5154,8 @@ impl PartBlob {
             unlit: self.unlit,
             parent_bone: self.parent_bone,
             rigid_follow_bone: self.rigid_follow_bone,
+            rigid_follow_orig: None,
+            rigid_reparent_mark: None,
             runtime_accessory: self.runtime_accessory,
             mouth_patterns: self.mouth_patterns,
             eye_patterns: self.eye_patterns,
@@ -5186,14 +5197,29 @@ pub fn open(game: &Path, card: Option<&Path>, outfit: i32) -> Result<OkSession, 
             // **边界写在脸上**：这一刀**只覆盖 CPU 那条路**（`skel_kind == 0`，
             // 走 `Session.BoneWorldMatrix`）。**骨架／GPU 那条仍然指不到私有 rig**
             // （它走 `BodySkel->GetBoneIndex`，只有身体那一份）。
-            let retarget: Vec<(usize, String)> = sess.acc_parents.iter()
-                .flat_map(|e| sess.parts_of_accessory_slot(e.slot).into_iter()
-                    .map(move |i| (i, e.bone.clone())))
-                .filter(|(i, _)| sess.parts.get(*i)
-                    .is_some_and(|p| p.runtime_accessory.is_none()))  // runtime 的走每帧那条
+            // **2026-12-11 修**：原本这里用 `parts_of_accessory_slot` 去挑，
+            // **而那个查找自己先 `runtime_accessory.is_some()`**，外层再 `.is_none()`
+            // ⇒ **两个条件互斥 ⇒ 恒为空集 ⇒ (i) 从 `00ee69314` 起一次都没跑过**。
+            // 现在走 `rigid_retarget_plan`（纯函式，门断言它的大小 ≥ 1）。
+            let slots_runtime: Vec<(Option<usize>, bool)> = sess.parts.iter()
+                .map(|p| (p.source_property.as_deref()
+                    .and_then(crate::accessory_slot_from_property),
+                    p.runtime_accessory.is_some()))
                 .collect();
+            let retarget = crate::acc_parent_ext::rigid_retarget_plan(
+                &sess.acc_parents, &slots_runtime);
+            // **而那个空集要自己吵**（今天的教训：门验源码文字时，空集静静通过）。
+            if retarget.is_empty() && !sess.acc_parents.is_empty()
+                && slots_runtime.iter().any(|(slot, rt)| !*rt && slot.is_some()) {
+                crate::ffi::ffi_log(1, "okAp WARN: 有 okAp 列与刚性饰品，而 retarget 是空的");
+                eprintln!("okAp WARN: retarget empty with rigid accessories present");
+            }
             for (i, bone) in retarget {
                 let Some(part) = sess.parts.get_mut(i) else { continue };
+                // **先存旧名**（2026-12-11）：「搬过去」要拿它算子相对旧父的 offset。
+                if part.rigid_follow_orig.is_none() {
+                    part.rigid_follow_orig = part.rigid_follow_bone.clone();
+                }
                 part.rigid_follow_bone = Some(bone.clone());
                 part.rigid_follow_c = std::ffi::CString::new(bone).unwrap_or_default();
             }
@@ -9131,9 +9157,24 @@ impl OkSession {
     /// 而 `self.parts` 是**渲染器**那一侧的 —— **两个不同的索引空间**，
     /// 一个槽还可以有好几个 renderer。2026-12-11 第一版把两者当成同一个，
     /// 读数出口当场回 `why: "slot-not-an-accessory"` ⇒ 那正是它存在的理由。
+    /// **只收 runtime 饰品的 parts**（每帧由动态骨那条路更新的那些）。
+    /// **要「这一槽的所有 part，刚性的也算」用 [`Self::parts_of_accessory_slot_any`]**
+    /// —— 2026-12-11：(i) 的 retarget 用了这一支去找刚性 part，与外层的
+    /// `runtime_accessory.is_none()` 互斥 ⇒ 恒为空集 ⇒ 它从落地那天起一次都没跑过。
     pub(crate) fn parts_of_accessory_slot(&self, slot: usize) -> Vec<usize> {
         self.parts.iter().enumerate()
             .filter(|(_, p)| p.runtime_accessory.is_some())
+            .filter(|(_, p)| p.source_property.as_deref()
+                .and_then(crate::accessory_slot_from_property) == Some(slot))
+            .map(|(i, _)| i).collect()
+    }
+
+    /// **这一槽的所有 part，刚性的也算。**
+    /// 诊断与报告要用这一支：用上面那一支时，刚性槽回空，而
+    /// `part_index`／`vtx_centroid`／`part_role` 全是 `null`
+    /// ⇒ 读的人会以为「Rust 这一侧没有这个部件」，而其实有。
+    pub(crate) fn parts_of_accessory_slot_any(&self, slot: usize) -> Vec<usize> {
+        self.parts.iter().enumerate()
             .filter(|(_, p)| p.source_property.as_deref()
                 .and_then(crate::accessory_slot_from_property) == Some(slot))
             .map(|(i, _)| i).collect()
@@ -9173,9 +9214,17 @@ impl OkSession {
     /// **而「写进去了」与「画出来动了」是两件事**，所以它只报前者。
     /// 顶点质心 —— 给上面那条验收腿用。空的回 `[0,0,0]`，而 `vtx_count` 会说它是空的
     /// （**一个 `[0,0,0]` 有两个意思，所以数量一起印**）。
+    /// UE 用这个数决定「要不要重传一帧」。
+    ///
+    /// **2026-12-11：它原本只数 runtime 子 ⇒ 只有刚性子的那张卡回 0**
+    /// ⇒ UE 那个 `if (Rested > 0)` 的 refresh 分支不进
+    /// （`okAp reparent` 锚响了 3 次，而 `OK okAp applied at rest` 一行都没印 ⇒ 就是这样来的）
+    /// ⇒ **把搬过的刚性子也算进去**。
     pub(crate) fn ext_parent_part_count(&self) -> i32 {
-        self.parts.iter().filter(|p| p.runtime_accessory.as_ref()
-            .is_some_and(|r| r.ext_parent_world.is_some())).count() as i32
+        let runtime = self.parts.iter().filter(|p| p.runtime_accessory.as_ref()
+            .is_some_and(|r| r.ext_parent_world.is_some())).count();
+        let moved = self.parts.iter().filter(|p| p.rigid_reparent_mark.is_some()).count();
+        (runtime + moved) as i32
     }
 
     pub(crate) fn apply_acc_parents_at_rest(&mut self) {
@@ -9190,6 +9239,81 @@ impl OkSession {
         for (i, w) in want {
             if let Some(r) = self.parts.get_mut(i).and_then(|p| p.runtime_accessory.as_mut()) {
                 r.ext_parent_world = Some(w);
+            }
+        }
+        self.reparent_rigid_children();
+    }
+
+    /// **「搬过去」那一半**（2026-12-11）。
+    ///
+    /// runtime 子走 `placement` ＋ `ext_parent_world`，**摆放是重新算的**；
+    /// **刚性子的顶点在开卡时就烘进世界空间了，没有人搬它** ⇒ 量到：那个包原本离它的骨
+    /// `a_n_headside` 4.62 cm（三维 9.79），换父到 `_yure_hair_02d` 之後离新骨 18.55 cm,
+    /// **而一个顶点都没动** ⇒ 「跟着动」做了、「搬过去」没做。
+    ///
+    /// 这里补的就是那一半：`M = new_parent_world × old_parent_world⁻¹`，套在顶点上
+    /// ⇒ **子相对新父的 offset 等於它原本相对旧父的 offset**（对旋转与缩放都安全，
+    /// 而「高度差 −4.62」只是它的一维投影）。
+    /// **只动 `positions`，不动 `rest_positions`** —— 後者是量测的「来源端」。
+    fn reparent_rigid_children(&mut self) {
+        let rows = self.acc_parents.clone();
+        for e in &rows {
+            let Some(new_w) = self.acc_parent_bone_world(&e.bone) else { continue };
+            for i in self.parts_of_accessory_slot_any(e.slot) {
+                let (orig, mark, rigid, now) = match self.parts.get(i) {
+                    Some(p) => (p.rigid_follow_orig.clone(), p.rigid_reparent_mark,
+                        p.runtime_accessory.is_none(),
+                        crate::acc_parent_ext::centroid_of(&p.positions)),
+                    None => continue,
+                };
+                // **幂等**：在搬完的位置上就跳过，被重建回原处就再搬一次。
+                if !rigid { continue }
+                if !crate::acc_parent_ext::needs_reparent(mark, now, 0.001) { continue }
+                let Some(orig) = orig else { continue };
+                let Some(old_w) = crate::bone_world(self.body_skel.as_ref(),
+                    self.head_skel.as_ref(), &orig) else { continue };
+                let m = crate::pose::mat_mul_pub(&new_w, &crate::pose::mat_inv_pub(&old_w));
+                let c_before = self.parts.get(i)
+                    .map(|p| crate::acc_parent_ext::centroid_of(&p.positions))
+                    .unwrap_or([0.0; 3]);
+                let Some(p) = self.parts.get_mut(i) else { continue };
+                for v in p.positions.iter_mut() {
+                    *v = crate::pose::mat_vec(&m, *v);
+                }
+                p.rigid_reparent_mark = Some(crate::acc_parent_ext::centroid_of(&p.positions));
+                // **验收腿**（协调者 2026-12-11 ②）：**父局部座标系里的 offset**。
+                // `new_local == old_local` **按构造必然成立**（`M = new × old⁻¹`）
+                // ⇒ 所以把它印出来只是一道回归门；
+                // **真正要读的是两个父的世界缩放** —— 它解释那个「三维距离从 9.79 掉到 1.14」：
+                // 原作 `ChaControl.ChangeAccessoryParent` 走
+                // `SetParent(referenceInfo.transform, worldPositionStays: false)`
+                // ⇒ **保留局部变换** ⇒ 世界位置 = 新父 × 原本的局部 offset
+                // ⇒ **距离随新父的缩放改变，是原作的语义，不是 bug。**
+                let scale_of = |m: &crate::pose::Mat4| -> [f32; 3] {
+                    let col = |k: usize| (m[0][k] * m[0][k] + m[1][k] * m[1][k]
+                        + m[2][k] * m[2][k]).sqrt();
+                    [col(0), col(1), col(2)]
+                };
+                let (so, sn) = (scale_of(&old_w), scale_of(&new_w));
+                let c_after = crate::acc_parent_ext::centroid_of(&p.positions);
+                let ol = crate::pose::mat_vec(&crate::pose::mat_inv_pub(&old_w), c_before);
+                let nl_ = crate::pose::mat_vec(&crate::pose::mat_inv_pub(&new_w), c_after);
+                let line = format!(
+                    "okAp reparent part={} old={} new={} verts={} \
+                     old_scale=({:.4},{:.4},{:.4}) new_scale=({:.4},{:.4},{:.4}) \
+                     old_local_cm=({:.3},{:.3},{:.3}) new_local_cm=({:.3},{:.3},{:.3}) \
+                     local_diff_mm={:.4}",
+                    p.name, orig, e.bone, p.positions.len(),
+                    so[0], so[1], so[2], sn[0], sn[1], sn[2],
+                    ol[0] * 100.0, ol[1] * 100.0, ol[2] * 100.0,
+                    nl_[0] * 100.0, nl_[1] * 100.0, nl_[2] * 100.0,
+                    (((ol[0] - nl_[0]).powi(2) + (ol[1] - nl_[1]).powi(2)
+                        + (ol[2] - nl_[2]).powi(2)).sqrt()) * 1000.0);
+                if std::env::var("OK_OKAP_TRACE").is_ok() {
+                    // **两边都写**：UE 的 log 只收註册的 callback，而 CLI 里那个 callback 不存在。
+                    crate::ffi::ffi_log(0, &line);
+                    eprintln!("{line}");
+                }
             }
         }
     }
@@ -9224,13 +9348,29 @@ impl OkSession {
                 .filter(|(_, p)| p.source_property.as_deref()
                     .and_then(crate::accessory_slot_from_property) == Some(e.slot))
                 .map(|(i, _)| i).collect();
-            let kids = self.parts_of_accessory_slot(e.slot);
+            let kids = self.parts_of_accessory_slot_any(e.slot);
             let Some(&kid) = kids.first() else {
                 return if any.is_empty() { "slot-has-no-part".into() }
                     else { format!("slot-is-a-rigid-accessory ({} part(s), not solved per frame)", any.len()) };
             };
             let Some(child) = self.parts.get(kid) else { return "slot-missing".into() };
-            let targets = self.parts_of_accessory_slot(e.target_slot);
+            // **刚性子（不走 Rust 每帧那条）**。
+            // 旧的那一句留在这里，它是「(i) 曾经从未生效」那段历史的一部分：
+            //   `slot-is-a-rigid-accessory (N part(s), not solved per frame)`
+            // 它描述的是 **Rust 的 `parts`**（刚性的确实不走每帧那条路），
+            // **而 2026-12-11 之後 UE 侧每帧用 `Session.BoneWorldMatrix` 跟上了**
+            // （`e087b300e`：`loc_z` +4.848 对挂接点 +4.588）⇒ 那句话会让读的人
+            // 以为刚性子没有每帧更新 ⇒ 改成下面这句。
+            // **而「静止那一帧停在旧位置」那句话我写过一次，它是错的**（同日撤回）：
+            // `UpdateRigidFollowers` 在 `pose_mode 0` 确实不被呼叫，**而它不需要被呼叫** ——
+            // neutral 与顶点烘焙在**同一个姿势**拍，所以静止那一帧的 delta 本来就是 identity。
+            // 量到的（同一次执行）：**绘制 − 挂点 静止 16.905 cm、播放 17.005 cm，差 1.0 mm**
+            // ⇒ **偏差恒定 ⇒ 两格都在正确的相对位置上**（那 16.9 cm 是这个包的几何离那根骨的距离）。
+            if child.runtime_accessory.is_none() {
+                return format!("rigid-child ({} part(s); UE follows it per frame since 2026-12-11; \
+                    the offset to the bone holds to 1 mm in both the rest and the playing frame)", any.len());
+            }
+            let targets = self.parts_of_accessory_slot_any(e.target_slot);
             let Some(&ti) = targets.first() else { return "target-has-no-renderer".into() };
             let Some(target) = self.parts.get(ti) else { return "target-missing".into() };
             let Some(t) = target.runtime_accessory.as_ref() else { return "target-not-an-accessory".into() };
@@ -9262,8 +9402,8 @@ impl OkSession {
             .filter(|(_, p)| p.runtime_accessory.as_ref().is_some_and(|r| r.ext_parent_world.is_some()))
             .map(|(i, _)| i as i64).collect();
         let slot_parts: Vec<serde_json::Value> = self.acc_parents.iter().map(|e| serde_json::json!({
-            "slot": e.slot, "parts": self.parts_of_accessory_slot(e.slot),
-            "target_slot": e.target_slot, "target_parts": self.parts_of_accessory_slot(e.target_slot),
+            "slot": e.slot, "parts": self.parts_of_accessory_slot_any(e.slot),
+            "target_slot": e.target_slot, "target_parts": self.parts_of_accessory_slot_any(e.target_slot),
         })).collect();
         serde_json::json!({
             // **两边的 part 数**：UE 的 `Parts` 与 Rust 的 `parts` 是不是同一个索引空间，
@@ -9289,7 +9429,7 @@ impl OkSession {
             // **那个部件最後落在哪，要由画它的那一侧说** —— 「算出来了」与
             // 「被画出来的那个东西在那里」是两件事（2026-12-11 栽过两次）。
             // UE 用这个索引去拿 component 的世界位置，填成 `drawn_xyz`。
-            "part_index": self.parts_of_accessory_slot(e.slot).first().map(|i| *i as i64),
+            "part_index": self.parts_of_accessory_slot_any(e.slot).first().map(|i| *i as i64),
             // **那根骨在父的 rig 里自己的平移** —— 一个读数就定得了
             // 「`parent_world · x_local` 是不是多乘的」：
             // 若它本身已经接近世界高度，那个 rig 就是世界空间的，组合就错了。
@@ -9297,7 +9437,7 @@ impl OkSession {
             // 变成一个有分母的读数（协调者 2026-12-11）。
             "head_xyz": crate::bone_world(self.body_skel.as_ref(), self.head_skel.as_ref(), "cf_j_head")
                 .map(|m| serde_json::json!([m[0][3], m[1][3], m[2][3]])),
-            "bone_raw_xyz": self.parts_of_accessory_slot(e.target_slot).first()
+            "bone_raw_xyz": self.parts_of_accessory_slot_any(e.target_slot).first()
                 .and_then(|i| self.parts.get(*i))
                 .and_then(|p| p.runtime_accessory.as_ref())
                 .and_then(|t| t.solved_rig())
@@ -9305,7 +9445,7 @@ impl OkSession {
                 .map(|b| serde_json::json!([b[0][3], b[1][3], b[2][3]])),
             // **父自己画在哪** —— 用来分辨两个候选：画的那条路没吃挂点，
             // 还是**挂点本身算在错的空间**（父是头发饰品，它该在头附近）。
-            "target_part_index": self.parts_of_accessory_slot(e.target_slot).first().map(|i| *i as i64),
+            "target_part_index": self.parts_of_accessory_slot_any(e.target_slot).first().map(|i| *i as i64),
             // **第三个索引空间**：UE 的 `Parts` 与 Rust 的 `parts` 对不对齐，没人验过。
             // 用名字对一次 —— 上一刀「父掉了 23.7 cm」而那个值接近挂接点，
             // **嫌疑是我读错了是谁**。
@@ -9314,30 +9454,30 @@ impl OkSession {
             // **分得开的那条验收腿**：`part.positions` 是蒙皮後的顶点本身。
             // 包围盒原点在静止态分辨不出顶点变化（骨骼不动、它不重算），
             // 而这个质心在同一次跑里的 on／off 两个状态都印得到 ⇒ 对齐，而且分得开。
-            "vtx_centroid": self.parts_of_accessory_slot(e.slot).first()
+            "vtx_centroid": self.parts_of_accessory_slot_any(e.slot).first()
                 .and_then(|i| self.parts.get(*i)).map(|p| crate::acc_parent_ext::centroid_of(&p.positions)),
-            "vtx_count": self.parts_of_accessory_slot(e.slot).first()
+            "vtx_count": self.parts_of_accessory_slot_any(e.slot).first()
                 .and_then(|i| self.parts.get(*i)).map(|p| p.positions.len() as i64),
-            "target_vtx_centroid": self.parts_of_accessory_slot(e.target_slot).first()
+            "target_vtx_centroid": self.parts_of_accessory_slot_any(e.target_slot).first()
                 .and_then(|i| self.parts.get(*i)).map(|p| crate::acc_parent_ext::centroid_of(&p.positions)),
-            "part_nth": self.parts_of_accessory_slot(e.slot).first().map(|i|
+            "part_nth": self.parts_of_accessory_slot_any(e.slot).first().map(|i|
                 self.parts[..*i].iter().filter(|p| p.role == self.parts[*i].role).count() as i64),
-            "target_part_nth": self.parts_of_accessory_slot(e.target_slot).first().map(|i|
+            "target_part_nth": self.parts_of_accessory_slot_any(e.target_slot).first().map(|i|
                 self.parts[..*i].iter().filter(|p| p.role == self.parts[*i].role).count() as i64),
-            "target_role": self.parts_of_accessory_slot(e.target_slot).first()
+            "target_role": self.parts_of_accessory_slot_any(e.target_slot).first()
                 .and_then(|i| self.parts.get(*i)).map(|p| p.role.clone()),
-            "part_role": self.parts_of_accessory_slot(e.slot).first()
+            "part_role": self.parts_of_accessory_slot_any(e.slot).first()
                 .and_then(|i| self.parts.get(*i)).map(|p| p.role.clone()),
-            "part_name": self.parts_of_accessory_slot(e.slot).first()
+            "part_name": self.parts_of_accessory_slot_any(e.slot).first()
                 .and_then(|i| self.parts.get(*i)).map(|p| p.name.clone()),
-            "target_part_name": self.parts_of_accessory_slot(e.target_slot).first()
+            "target_part_name": self.parts_of_accessory_slot_any(e.target_slot).first()
                 .and_then(|i| self.parts.get(*i)).map(|p| p.name.clone()),
             "attach_xyz": self.acc_parent_bone_world(&e.bone).map(|m| serde_json::json!(
                 [m[0][3], m[1][3], m[2][3]])),
             // **而 on／off 要在同一次跑里读得出来**：跨两次跑的截图比不了（相位不同），
             // 而换成「挂接点 vs 降级点」两个数字，**一次跑就有差值**，且与姿势无关。
             // 降级点 = 卡片自己那个合法 `parentKey`（原作认得的那 54 个之一）解出来的位置。
-            "downgrade_xyz": self.parts_of_accessory_slot(e.slot).first()
+            "downgrade_xyz": self.parts_of_accessory_slot_any(e.slot).first()
                 .and_then(|i| self.parts.get(*i))
                 .and_then(|p| p.runtime_accessory.as_ref().map(|r| r.parent_key.clone())
                     .or_else(|| p.rigid_follow_bone.clone()))
@@ -9413,5 +9553,241 @@ mod rigid_vs_runtime_diag {
         let total = rigid + runtime;
         println!("ACCMIXSUM cards={} opened={opened} failed={failed} slots={total} rigid={rigid} runtime={runtime} dchain={dchain} runtime_with_bones={with_bones}",
             cards.len());
+    }
+}
+
+#[cfg(test)]
+mod eye_white_range_diag {
+    //! **两端都印**（2026-12-11 协调者派的样式）：眼白网格在**我们处理之前**与**交付时**
+    //! 的顶点范围。`OK_EYEW_GAME`／`OK_EYEW_CARD`。
+    //!
+    //! **诚实的边界**：这里的「来源端」是 `rest_positions`
+    //! —— 它是**我们从 bundle 解码出来的 rest 几何**，不是独立再读一次 bundle。
+    //! 所以它抓得到「解码之後的任何处理改了范围」，**抓不到解码本身的偏差**。
+
+    fn bbox(v: &[[f32; 3]]) -> Option<([f32; 3], [f32; 3])> {
+        let first = *v.first()?;
+        let mut lo = first;
+        let mut hi = first;
+        for p in v {
+            for k in 0..3 {
+                if p[k] < lo[k] { lo[k] = p[k] }
+                if p[k] > hi[k] { hi[k] = p[k] }
+            }
+        }
+        Some((lo, hi))
+    }
+
+    #[test]
+    #[ignore = "需要原作游戏与一张卡"]
+    fn eye_white_source_and_delivered_ranges() {
+        let game = std::env::var("OK_EYEW_GAME").unwrap_or_default();
+        let card = std::env::var("OK_EYEW_CARD").unwrap_or_default();
+        let s = crate::session::open(std::path::Path::new(&game),
+            Some(std::path::Path::new(&card)), 0).expect("开卡失败");
+        // **活性证明在输入那一侧**：印出看到几个眼睛部件，0 个就喊出来。
+        let eyes: Vec<&crate::session::SessionPart> = s.parts.iter()
+            .filter(|p| p.name.starts_with("cf_Ohitomi") || p.name.starts_with("cf_O_eyeline"))
+            .collect();
+        println!("EYEW parts-seen={}", eyes.len());
+        assert!(!eyes.is_empty(), "一个眼睛部件都没看到");
+        // **仪器的活性证明**：捏人一定会改身体与脸，所以这两个部件的 bbox 在
+        // `apply_shape` 前後**必须动** —— 不动就是那个呼叫无效，而不是「与捏人无关」。
+        let witness = |s: &crate::session::OkSession, tag: &str| {
+            for p in s.parts.iter().filter(|p| p.name == "cf_O_face"
+                || p.name.starts_with("o_body")) {
+                if let Some((lo, hi)) = bbox(&p.positions) {
+                    println!("EYEWW {} name={} wh=({:.3},{:.3})", tag, p.name,
+                        (hi[0] - lo[0]) * 1000.0, (hi[1] - lo[1]) * 1000.0);
+                }
+            }
+        };
+        let shot = |s: &crate::session::OkSession, tag: &str| {
+            for p in s.parts.iter().filter(|p| p.name.starts_with("cf_Ohitomi")
+                || p.name.starts_with("cf_O_eyeline")) {
+                let mm = |a: f32, b: f32| (b - a) * 1000.0;
+                if let (Some((rl, rh)), Some((dl, dh))) =
+                    (bbox(&p.rest_positions), bbox(&p.positions)) {
+                    let (rw, rh2) = (mm(rl[0], rh[0]), mm(rl[1], rh[1]));
+                    let (dw, dh2) = (mm(dl[0], dh[0]), mm(dl[1], dh[1]));
+                    println!("EYEW2 {} name={} rest_wh=({:.2},{:.2}) delivered_wh=({:.2},{:.2}) \
+                        w_ratio={:.4} h_ratio={:.4} aspect={:.4}",
+                        tag, p.name, rw, rh2, dw, dh2, dw / rw, dh2 / rh2, dw / dh2);
+                }
+            }
+        };
+        shot(&s, "eyes-open-0.92");
+        witness(&s, "card-shape");
+        // **把 rig 与 morph 分开**（2026-12-11 协调者派的分解）。
+        // `apply_default_fbs` 把 FBS 位移**直接加进 `mesh.positions`**
+        // （`face_shapes.rs:217`）⇒ **交付那一端含 0.92 的开眼 morph**
+        // ⇒ 所以上面那组比值是 **rig × morph**，不是纯 rig。
+        // 这里把开眼上限设成 0 再开一次同一张卡：
+        //   **0 那一组相对 rest 的比值 ＝ rig 的贡献**；
+         //  **0 与 0.92 之间的差 ＝ morph 的贡献**。
+        {
+            // **直接 store 这个 atomic 没有用**：`extract.rs` 在开卡流程里会覆盖它
+            // （第一次这样写，两组读数一模一样 ⇒ 实验无效，而不是「morph 没贡献」）
+            // ⇒ 走那个与 `OK_MOUTH_PTN` 同族的覆写。
+            std::env::set_var("OK_EYES_OPEN_MAX", "0");
+            let s0 = crate::session::open(std::path::Path::new(&game),
+                Some(std::path::Path::new(&card)), 0).expect("第二次开卡失败");
+            // **活性证明**：若这一组与上面完全相同，那就是这个 atomic 没流到 morph 上
+            // （而不是「morph 没有贡献」）⇒ 两组都印，让差自己说话。
+            shot(&s0, "eyes-open-0");
+            std::env::remove_var("OK_EYES_OPEN_MAX");
+        }
+        // **「全 0.5」，不叫「中性」** —— 不是每个滑杆的中点都是 0.5；
+        // 这一刀只问「换一组完全不同的捏人值，那三个比值会不会动」。
+        {
+            let mut s2 = s;
+            let nb = s2.shape_body.len();
+            let nf = s2.shape_face.len();
+            println!("EYEW2 shape-lens body={} face={}", nb, nf);
+            s2.apply_shape(&vec![0.5f32; nb], &vec![0.5f32; nf]);
+            witness(&s2, "all-half");
+            shot(&s2, "all-half");
+            return;
+        }
+        #[allow(unreachable_code)]
+        for p in eyes {
+            let mm = |a: f32, b: f32| (b - a) * 1000.0; // m → mm
+            match (bbox(&p.rest_positions), bbox(&p.positions)) {
+                (Some((rl, rh)), Some((dl, dh))) => println!(
+                    "EYEW name={} verts={} rest_mm=({:.2},{:.2},{:.2}) delivered_mm=({:.2},{:.2},{:.2})",
+                    p.name, p.positions.len(),
+                    mm(rl[0], rh[0]), mm(rl[1], rh[1]), mm(rl[2], rh[2]),
+                    mm(dl[0], dh[0]), mm(dl[1], dh[1]), mm(dl[2], dh[2])),
+                _ => println!("EYEW name={} verts={} bbox=none（rest {} / delivered {}）",
+                    p.name, p.positions.len(), p.rest_positions.len(), p.positions.len()),
+            }
+        }
+    }
+}
+
+
+#[cfg(test)]
+mod rigid_offset_selfcheck {
+    //! **自洽那一半**（2026-12-11 协调者派）：那个包的网格相对**它自己原本那根挂点骨**
+    //! 的 rest 偏移是多少？⇒ 若 ≈ 实机量到的 16.9 cm，**那我们的摆放与它自己的几何一致**
+    //! （剩下的才是「原作是不是也这样摆」，那一问很贵，延後）。
+    //! `OK_RIGID_GAME`／`OK_RIGID_CARD`／`OK_RIGID_PART`（预设 `MP40_bag`）。
+
+    #[test]
+    #[ignore = "需要原作游戏与一张带刚性饰品的卡"]
+    fn the_rigid_part_sits_where_its_own_geometry_puts_it() {
+        let game = std::env::var("OK_RIGID_GAME").unwrap_or_default();
+        let card = std::env::var("OK_RIGID_CARD").unwrap_or_default();
+        let want = std::env::var("OK_RIGID_PART").unwrap_or_else(|_| "MP40_bag".into());
+        // **OK_NO_OKAP=1：不读 okAp** ⇒ 这是那个包**原本**挂在哪里的状态。
+        // 两趟：**不读 okAp**（原本挂在哪里）与**读 okAp**（搬过去之後）。
+        // 第二趟的 `okAp reparent` 那一行带两个父的缩放与父局部 offset ——
+        // **那就是协调者钉的验收腿**。
+        if std::env::var("OK_RIGID_WITH_OKAP").is_ok() {
+            std::env::set_var("OK_OKAP_TRACE", "1");
+            let mut s2 = crate::session::open(std::path::Path::new(&game),
+                Some(std::path::Path::new(&card)), 0).expect("开卡失败（带 okAp）");
+            s2.apply_acc_parents_at_rest();
+            if let Some(p) = s2.parts.iter().find(|p| p.name == want) {
+                let c = crate::acc_parent_ext::centroid_of(&p.positions);
+                println!("RIGOFF with-okAp centroid_cm=({:.3},{:.3},{:.3}) follow={:?} moved={}",
+                    c[0] * 100.0, c[1] * 100.0, c[2] * 100.0, p.rigid_follow_bone,
+                    p.rigid_reparent_mark.is_some());
+            }
+            std::env::remove_var("OK_OKAP_TRACE");
+        }
+        std::env::set_var("OK_NO_OKAP", "1");
+        let s = crate::session::open(std::path::Path::new(&game),
+            Some(std::path::Path::new(&card)), 0).expect("开卡失败");
+        std::env::remove_var("OK_NO_OKAP");
+        let Some(p) = s.parts.iter().find(|p| p.name == want) else {
+            panic!("找不到部件 {want}（有的是：{:?}）",
+                s.parts.iter().map(|p| p.name.clone()).take(90).collect::<Vec<_>>())
+        };
+        let c = crate::acc_parent_ext::centroid_of(&p.positions);
+        println!("RIGOFF part={} verts={} centroid_cm=({:.3},{:.3},{:.3}) follow={:?}",
+            p.name, p.positions.len(), c[0] * 100.0, c[1] * 100.0, c[2] * 100.0,
+            p.rigid_follow_bone);
+        assert!(!p.positions.is_empty(), "那个部件没有顶点 ⇒ 质心的 0 是假的");
+        // 它原本那根骨，以及几个常见的降级点，一起印 —— **不猜，让读数挑**。
+        let mut names: Vec<String> = p.rigid_follow_bone.iter().cloned().collect();
+        for n in ["a_n_headside", "a_n_bust", "a_n_back", "cf_j_head"] {
+            if !names.iter().any(|x| x == n) { names.push(n.to_string()) }
+        }
+        for n in &names {
+            match crate::bone_world(s.body_skel.as_ref(), s.head_skel.as_ref(), n) {
+                Some(m) => {
+                    let b = [m[0][3] * 100.0, m[1][3] * 100.0, m[2][3] * 100.0];
+                    let d = ((c[0] * 100.0 - b[0]).powi(2) + (c[1] * 100.0 - b[1]).powi(2)
+                        + (c[2] * 100.0 - b[2]).powi(2)).sqrt();
+                    println!("RIGOFF bone={n} xyz_cm=({:.3},{:.3},{:.3}) dist_cm={:.3}",
+                        b[0], b[1], b[2], d);
+                }
+                None => println!("RIGOFF bone={n} not-in-body-or-head"),
+            }
+        }
+    }
+}
+
+
+#[cfg(test)]
+mod eye_white_rig_input {
+    //! **眼白那个纯 rig 的非等比，输入是什么**（2026-12-11 协调者派，而答法是跑多张卡）。
+    //! 比值随卡片变 ⇒ 输入是卡片的脸型参数 ⇒ **那个非等比很可能本来就对**；
+    //! 比值完全相同 ⇒ 与卡片无关 ⇒ 常数或写死的缩放 ⇒ 缺陷。
+    //!
+    //! **而这一趟带见证**（我自己立的那条）：**先印两张卡的脸型参数确实不同** ——
+    //! 否则「比值相同」分不开「与卡片无关」与「这两张卡的脸其实一样」，
+    //! **而那个警报会指向错的方向**。
+    //! `OK_EYEW_GAME`／`OK_EYEW_CARDS`（逗号分隔，至少两张）。
+
+    #[test]
+    #[ignore = "需要原作游戏与几张卡"]
+    fn the_eye_white_rig_ratio_follows_the_card() {
+        let game = std::env::var("OK_EYEW_GAME").unwrap_or_default();
+        let list = std::env::var("OK_EYEW_CARDS").unwrap_or_default();
+        let cards: Vec<&str> = list.split(',').filter(|s| !s.is_empty()).collect();
+        assert!(cards.len() >= 2, "至少要两张卡（读到 {}）", cards.len());
+        let mut first_face: Option<Vec<f32>> = None;
+        for card in &cards {
+            let s = crate::session::open(std::path::Path::new(&game),
+                Some(std::path::Path::new(card)), 0).expect("开卡失败");
+            let short = std::path::Path::new(card).file_stem()
+                .map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+            // **见证**：这张卡的脸型参数与第一张差几项、差多少。
+            let face = s.shape_face.clone();
+            let (diff_n, diff_max) = match &first_face {
+                None => (usize::MAX, f32::NAN),
+                Some(f0) => {
+                    let mut n = 0;
+                    let mut m = 0.0f32;
+                    for (a, b) in f0.iter().zip(face.iter()) {
+                        let d = (a - b).abs();
+                        if d > 1e-4 { n += 1 }
+                        if d > m { m = d }
+                    }
+                    (n, m)
+                }
+            };
+            if diff_n == usize::MAX {
+                println!("EYEIN card={short} face_len={} (这是基准卡)", face.len());
+            } else {
+                println!("EYEIN card={short} face_len={} diff_vs_first={} max_diff={:.4}",
+                    face.len(), diff_n, diff_max);
+            }
+            if first_face.is_none() { first_face = Some(face) }
+            for p in s.parts.iter().filter(|p| p.name.starts_with("cf_Ohitomi_L")) {
+                let bb = |v: &[[f32; 3]], k: usize| {
+                    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+                    for q in v { if q[k] < lo { lo = q[k] } if q[k] > hi { hi = q[k] } }
+                    (hi - lo) * 1000.0
+                };
+                if p.positions.is_empty() || p.rest_positions.is_empty() { continue }
+                let (rw, rh) = (bb(&p.rest_positions, 0), bb(&p.rest_positions, 1));
+                let (dw, dh) = (bb(&p.positions, 0), bb(&p.positions, 1));
+                println!("EYEIN   {} name={} rest=({:.2},{:.2}) delivered=({:.2},{:.2}) \
+                    w_ratio={:.4} h_ratio={:.4}", short, p.name, rw, rh, dw, dh, dw / rw, dh / rh);
+            }
+        }
     }
 }
