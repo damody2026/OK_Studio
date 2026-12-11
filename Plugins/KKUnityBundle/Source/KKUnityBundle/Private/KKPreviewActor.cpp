@@ -6899,22 +6899,27 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 			auto SkinColor=[&](const TCHAR* Key,const FLinearColor& Value){SkinPart.Values.Add(Key,FVector4f(Value.R,Value.G,Value.B,Value.A));};
 			SkinColor(TEXT("_OverColor1"),Part.OverColor);SkinColor(TEXT("_OverColor2"),ShadowParams.OverColor2);
 			SkinColor(TEXT("_SpecularColor"),FLinearColor(View.specular_color[0],View.specular_color[1],View.specular_color[2],View.specular_color[3]));
-			// `_DetailNormalMapScale`, not `_NormalDetailScale`: the second half of the same cut as the texture above.
-	// The declared name is the original's own (`_DetailNormalMapScale`, 87 declarations across this machine's game
-	// bundles and zipmods; `session.rs` reads that very key off the material), and our own tables declare it 26 times
-	// (`ForgeSkinBindings.inl:22`, `KKUTSBindings.inl:103`, `KoikanoSkinBindings.inl:18`, ...). `_NormalDetailScale`
-	// is declared **nowhere** on either side, so this value reached no shader. Measured 2026-12-11 on the 12 KK
-	// reference cards: 22-33 parts per card carry a non-zero scale, and ME actively overrides it
-	// (c01's body: `was=Some(0.0) now=1.5`) -- a live gap, not a latent one.
-	SkinScalar(TEXT("_ShadowExtend"),View.shadow_extend);SkinScalar(TEXT("_DetailNormalMapScale"),View.normal_detail_scale);
+			// **These keys are transport names, not declared uniform names, and the difference is load-bearing.**
+	// Everything `SkinScalar`/`SkinColor` writes goes into `SkinPart.Values`, which the skin recipe translates
+	// through the Keys[] -> Targets[] table in `KKRuntimeSharedMaterial.cpp:367-369`: `_NormalDetailScale` ->
+	// `_DetailNormalMapScale`, `_NormalDetail_ST` -> `_NormalMapDetail_ST`, `_LineTexOn` -> `_linetexon`, and so on.
+	// Only after that translation does `FindValue(U.Name)` (`:377/:381`) see it -- and **`FindValue` searches the
+	// translated map only, never `P.Values`** ⇒ writing the *declared* name here means the table no longer finds
+	// the key and the value never reaches any shader at all. 2026-12-11 I renamed these two to the declared names
+	// because our `*Bindings.inl` tables declare no `_NormalDetailScale`/`_NormalDetail_ST`; that reading was
+	// correct and the conclusion was wrong -- those names are *supposed* to be absent from the tables, because
+	// they live on the transport side of that table. Reverted here; `Docs/ERROR_LOG.md` 2026-12-11 has the entry,
+	// and the gate in `accessories.rs` now pins the real invariant (a written key is either declared or is a
+	// Keys[] entry of that table) instead of the one I assumed.
+	SkinScalar(TEXT("_ShadowExtend"),View.shadow_extend);SkinScalar(TEXT("_NormalDetailScale"),View.normal_detail_scale);
 			SkinScalar(TEXT("_FaceNormal"),View.face_normal);SkinScalar(TEXT("_LineTexOn"),View.line_tex_on);
 			SkinScalar(TEXT("_SpecularHeight"),View.spec_height);SkinScalar(TEXT("_SpecularPower"),View.specular_power);
 			SkinScalar(TEXT("_SpecularPowerNail"),View.specular_power_nail);SkinScalar(TEXT("_NoTexSpecular"),View.no_tex_specular);
-			// `_NormalMapDetail_ST`: the tiling/offset belongs to the texture property above, and Unity's generated name for
-	// it is the texture's own name plus `_ST` -- which is what our tables declare (9 times, `ForgeSkinBindings.inl:21`,
-	// `KKUTSBindings.inl:95`, ...) and what `session.rs` reads off the material (`_NormalMapDetail_ST_x..w`).
-	// `_NormalDetail_ST` is declared nowhere, so this value reached no shader either.
-	SkinColor(TEXT("_NormalMapDetail_ST"),ShadowParams.NormalDetailST);
+			// Transport name again (see the note above): `_NormalDetail_ST` is the Keys[] entry that
+	// `KKRuntimeSharedMaterial.cpp:367-369` translates into the declared `_NormalMapDetail_ST`. The declared name
+	// written here would be dropped by that table. (`session.rs` reads `_NormalMapDetail_ST_x..w` off the
+	// material -- that is the *other* end of the same pipe, where the declared name is the right one.)
+	SkinColor(TEXT("_NormalDetail_ST"),ShadowParams.NormalDetailST);
 			TMap<FString,TObjectPtr<UTexture2D>> SkinTextures;
 			// Source.ShaderTexture contains additional named slots; the legacy
 			// skin slots are delivered by OkMeshView. Bind both transports.

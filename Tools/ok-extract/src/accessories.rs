@@ -1909,11 +1909,38 @@ mod me_shader_xukmi_gate_tests {
         }
         assert!(tables >= 10, "found only {tables} declaration tables -- the lookup below would say \
             \"not declared\" about everything, so the scan is what is broken");
+        // **The second half of the invariant -- the half I had wrong on 2026-12-11.** A name bound here need not be
+        // a declared uniform: the skin recipe first translates `SkinPart.Values` through the Keys[] -> Targets[]
+        // table in `KKRuntimeSharedMaterial.cpp`, so a *transport* name is correct precisely when it is a Keys[]
+        // entry (`_NormalDetailScale`, `_NormalDetail_ST`, `_LineTexOn`, ...). I renamed two of them to their
+        // declared targets because the tables declared neither -- which **dropped both values**, since `FindValue`
+        // only ever searches the translated map. The gate therefore accepts either side of that pipe and fails only
+        // on a name in **neither**; that one really does reach nothing.
+        let shared = root.join("Plugins/KKRuntimePose/Source/KKRuntimePose/Private/KKRuntimeSharedMaterial.cpp");
+        let recipe = std::fs::read_to_string(&shared)
+            .unwrap_or_else(|e| panic!("the translation table is this gate's other half: {} ({e})", shared.display()));
+        // **Every** Keys[] table, not the first one: this file has two (one per property group), and taking only
+        // the first parsed 8 of the 23 transport names -- the liveness assert caught that on the first run.
+        let keys_tables: Vec<&str> = recipe.lines().filter(|l| l.contains("const TCHAR* Keys[]")).collect();
+        assert!(!keys_tables.is_empty(), "`const TCHAR* Keys[]` is gone from {}: the transport names are \
+            translated somewhere else now (or not at all), and this gate no longer knows where", shared.display());
+        let transport: Vec<&str> = keys_tables.iter().flat_map(|table| {
+            table.match_indices("TEXT(\"").map(move |(i, _)| {
+                let rest = &table[i + 6..];
+                &rest[..rest.find('"').unwrap_or(0)]
+            })
+        }).collect();
+        assert!(transport.len() >= 10,
+            "parsed only {} transport keys -- the acceptance below would be vacuous in the other direction",
+            transport.len());
         for name in &trio {
-            assert!(declared.contains(&format!("TEXT(\"{name}\")")),
-                "`{name}` is bound at KKPreviewActor.cpp but **no** declaration table declares it: the value \
-                 travels and reaches no shader (this is exactly what `_NormalDetailScale` and `_NormalDetail_ST` \
-                 did until 2026-12-11). Bind the declared name, do not add a declaration to make this green.");
+            let declared_here = declared.contains(&format!("TEXT(\"{name}\")"));
+            let transported = transport.contains(&name.as_str());
+            assert!(declared_here || transported,
+                "`{name}` is bound at KKPreviewActor.cpp but it is **neither** a declared uniform nor a Keys[] \
+                 transport name in KKRuntimeSharedMaterial.cpp: the value travels and reaches no shader. Bind the \
+                 transport name that table translates, or the declared name -- do not add a declaration to make \
+                 this green.");
         }
     }
 
