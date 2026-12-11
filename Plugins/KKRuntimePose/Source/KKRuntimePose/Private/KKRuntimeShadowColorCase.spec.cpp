@@ -107,6 +107,37 @@ bool FOKShadowColorCaseTest::RunTest(const FString&)
         TestTrue(*FString::Printf(TEXT("control: with shadows off hair self-shadow is still removed, got %.4f,%.4f,%.4f"),
             HairValue.R,HairValue.G,HairValue.B),HairValue.Equals(FLinearColor::White,.001f));
     }
+    // **And the delivery half: a value the part carries must reach the lower-case spelling too.**
+    // Making the comparisons case-sensitive fixed the whitening (asserted above) and, in the same stroke, stopped
+    // the line that hands a part's own `_ShadowColor` to these nine families -- so every brow and kage fell back
+    // to the declared lilac whatever its material said. B line measured the shape of that: 12 brows and 9 kages
+    // all reading the one value, right on the sixteen whose original is lilac and wrong on the four whose
+    // original is not (c06 brow, c08 brow and kage, c12 kage). White is the case that matters, because c12's
+    // `KKUTSeyew` material carries white and we drew lilac; and white is also what a reverse arm cannot reach by
+    // accident, since the declared default is the lilac.
+    {
+        FKKRuntimeMaterialPart Part;Part.ShaderKind=0;Part.Blend=TEXT("alphacomposite");
+        Part.SourceMetadataJson=
+            TEXT("{\"schema\":1,\"material\":{\"shader\":\"Shader Forge/toon_eyew_lod0\",\"keywords\":[]}}");
+        // Delivered in sRGB, as a card's material carries it; the shared rule converts Color-type properties.
+        Part.Values.Add(TEXT("_ShadowColor"),FVector4f(1.f,1.f,1.f,1.f));
+        FKKRuntimeMaterialScene Scene;Scene.EnableShadows=false;
+        FKKRuntimeMaterialBinding Binding;FString Error;
+        if(TestTrue(*FString::Printf(TEXT("eye-white part with a delivered shade colour binds: %s"),*Error),
+            OKPrepareRuntimeSharedMaterialBinding(Part,Scene,Binding,Error)))
+        {
+            const FLinearColor* Value=Binding.Vectors.Find(FName(TEXT("_shadowcolor")));
+            if(TestNotNull(TEXT("_shadowcolor is bound"),Value))
+            {
+                TestTrue(*FString::Printf(
+                    TEXT("the material's own value reaches the lower-case spelling, got %.4f,%.4f,%.4f"),
+                    Value->R,Value->G,Value->B),Value->Equals(FLinearColor::White,.001f));
+                // And it is not the declared default: that is the failure this whole item is about.
+                TestFalse(TEXT("it is not the layout's declared lilac"),
+                    FMath::IsNearlyEqual(Value->R,LilacR,1e-3f)&&FMath::IsNearlyEqual(Value->B,LilacB,1e-3f));
+            }
+        }
+    }
     return !HasAnyErrors();
 }
 

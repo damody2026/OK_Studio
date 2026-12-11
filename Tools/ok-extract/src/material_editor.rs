@@ -423,6 +423,13 @@ pub(crate) fn configured_ramp_png_uncached(game_root: &Path, vanilla: &ChaListCa
         });
     }
     let entry = vanilla.get(432, id)?;
+    // **The asset the id resolves to, said out loud.** `rampId` is an index into that *installation's* category
+    // 432, so the same number names a different texture in two installs -- the KK1 tree answers it from vanilla
+    // abdata while the KKS tree has `rampGUID=Augh.MinimalShadow` on the same id 1. An id is therefore not an
+    // identity: comparing two sides by `rampId` alone would call two different ramps the same ramp.
+    crate::profile::line(format!(
+        "ok-extract: RAMP source id={id} guid=<none> bundle={} tex={} root={}",
+        entry.info("MainTexAB"), entry.main_tex, game_root.display()));
     let bundle = crate::gamefs::read_source(game_root.join("abdata").join(entry.info("MainTexAB"))).ok()?;
     crate::unity::named_png_from_bytes(bundle, &[&entry.main_tex]).map(|(_, b)| b)
 }
@@ -833,28 +840,46 @@ pub(crate) fn relief_stats(w: u32, h: u32, luma: &[u8], r: u32, cells: u32)
 /// normals, measurable without a shoot: the fraction below the step is the fraction of the ring drawn with the
 /// shade colour. Reported as a split plus the extremes, because "all of it is above" and "half is above" are
 /// different findings and a mean would hide both.
-pub(crate) fn report_ndotl_split(part: &str, normals: &[[f32; 3]]) {
+/// `stage` names which end of the pipe this is: the normals are transformed between the part being built and
+/// the view being handed over (`rig_mesh`, `remap_part_to_body`), so a split read at one end is not a claim
+/// about the other -- and the ring is drawn from the delivered end.
+pub(crate) fn report_ndotl_split(part: &str, stage: &str, normals: &[[f32; 3]]) {
     if normals.is_empty() {
-        crate::profile::line(format!("ok-extract: NDOTL part={part} normals=0 (nothing to read)"));
+        crate::profile::line(format!("ok-extract: NDOTL part={part} stage={stage} normals=0 (nothing to read)"));
         return;
     }
     const LIGHT: [f32; 3] = [0.0, 0.6427876, 0.7660446];
-    let (mut below, mut min, mut max, mut sum) = (0usize, f32::MAX, f32::MIN, 0.0f64);
+    let (mut below, mut sum) = (0usize, 0.0f64);
+    let mut ds: Vec<f32> = Vec::with_capacity(normals.len());
+    let mut mean_n = [0.0f64; 3];
     for n in normals {
         let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
         // An unnormalized or zero normal is not a direction; counting it would invent a side for it.
         if !(len > 1e-6) { continue; }
-        let d = (n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2]) / len;
-        let d = d.max(0.0);
+        for k in 0..3 { mean_n[k] += (n[k] / len) as f64; }
+        let d = ((n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2]) / len).max(0.0);
         if d < 0.5 { below += 1; }
-        min = min.min(d);
-        max = max.max(d);
         sum += d as f64;
+        ds.push(d);
     }
+    if ds.is_empty() {
+        crate::profile::line(format!(
+            "ok-extract: NDOTL part={part} stage={stage} normals={} usable=0 (every normal was zero-length -- \
+             an instrument failure, not a reading about directions)", normals.len()));
+        return;
+    }
+    ds.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    // Percentiles, not just min/max: a handful of stray normals move the extremes and say nothing about the
+    // drawn extent, while p5/median/p95 describe where the bulk of the surface sits against the ramp's step.
+    let at = |q: f32| ds[(((ds.len() - 1) as f32) * q).round() as usize];
+    let k = 1.0 / ds.len() as f64;
     crate::profile::line(format!(
-        "ok-extract: NDOTL part={part} normals={} below_step={below} ({:.1}%) min={min:.3} max={max:.3} \
-         mean={:.3} step=0.5 (the ramp's own, not a chosen threshold)",
-        normals.len(), 100.0 * below as f32 / normals.len() as f32, sum / normals.len() as f64));
+        "ok-extract: NDOTL part={part} stage={stage} normals={} usable={} below_step={below} ({:.1}%) \
+         p5={:.3} median={:.3} p95={:.3} min={:.3} max={:.3} mean={:.3} \
+         mean_normal=({:.4},{:.4},{:.4}) step=0.5 (the ramp's own, not a chosen threshold)",
+        normals.len(), ds.len(), 100.0 * below as f32 / ds.len() as f32,
+        at(0.05), at(0.5), at(0.95), ds[0], ds[ds.len() - 1], sum * k,
+        mean_n[0] * k, mean_n[1] * k, mean_n[2] * k));
 }
 
 /// **The shadow ramp's grayscale profile**, always printed once (it is one line and it decides a whole family).

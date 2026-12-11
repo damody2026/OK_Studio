@@ -9693,6 +9693,22 @@ bool AKKPreviewActor::RigidFollowLocalOffsetStored(const FKKLoadedPart& Part, FV
 	return true;
 }
 
+// **同一个点、同一份骨矩阵，而这一支不经过 `FTransform`**（2026-12-11）。
+// 上面那支用 `FTransform(*Used)` 当参考系，而 **`FTransform` 装不下 shear**
+// （`exact_fits=0` 实测两次都是 0）⇒ **那把尺自己的参考系是有损的**
+// ⇒ 而有损的参考系造成的误差**随转角长、零转角时为零**，
+// 这正是 2026-12-11 量到的形状（静止 对 站立01 差 0.58 mm，而 蹦跳 回到 0.003 mm）。
+// ⇒ **所以这一支用完整矩阵的逆**：两者相比就分得开
+// 「摆放错了」与「尺的参考系有损」。
+bool AKKPreviewActor::RigidFollowLocalOffsetStoredExact(const FKKLoadedPart& Part, FVector& OutLocalCm) const
+{
+	if (!IsValid(Part.Comp) || Part.RigidFollowBone.IsNone()) { return false; }
+	const FMatrix* Used = LastRigidFollowBoneWorld.Find(Part.RigidFollowBone);
+	if (!Used) { return false; }
+	OutLocalCm = Used->Inverse().TransformPosition(Part.Comp->GetRelativeTransform().GetTranslation());
+	return true;
+}
+
 int32 AKKPreviewActor::ApplyRigidFollowersFromSession()
 {
 	TMap<FName,FTransform> Deltas;
@@ -9735,6 +9751,22 @@ int32 AKKPreviewActor::ApplyRigidFollowersFromSession()
 					*Entry.Key.ToString(), bExactFits?1:0, (ExactT-FitT).Size(), RotDeg,
 					2.0 * FMath::Sin(FMath::DegreesToRadians(RotDeg) * 0.5) * 100.0,
 					ExactS.X, ExactS.Y, ExactS.Z, FitS.X, FitS.Y, FitS.Z);
+				// **`FTransform` 到底丢了多少**（2026-12-11，协调者点的那一行）：
+				// `Residuals` ＝ `Exact * Component.Inverse()` 已经算好了 ⇒ 印它与单位矩阵的最大元素差。
+				// **位置那一腿对它是盲的**：一个线性变换把原点映到原点
+				// ⇒ 被丢掉的 shear 不移动 component 的原点（§AR66 附），只斜切它自己的姿态。
+				// **预期（协调者先写死）**：那根父骨的 scale 三轴最大／最小 ≈ 1.086
+				// ⇒ 非均匀只有约 8% ⇒ **最大元素差应在 0.0x 量级（约 0.05–0.10）**；
+				// ≈0 ⇒ 丢的不是 shear；远大於 0.1 ⇒ 不只是非均匀 scale。
+				const FMatrix& Res = Residuals.FindChecked(Entry.Key);
+				double Worst = 0.0;
+				for (int32 R = 0; R < 4; ++R)
+					for (int32 C = 0; C < 4; ++C)
+						Worst = FMath::Max(Worst,
+							FMath::Abs(Res.M[R][C] - FMatrix::Identity.M[R][C]));
+				UE_LOG(LogTemp, Display,
+					TEXT("okAp rigid-residual bone=%s worst_vs_identity=%.6f"),
+					*Entry.Key.ToString(), Worst);
 			}
 		}
 	}
@@ -10517,8 +10549,30 @@ float AKKPreviewActor::EffectiveFaceRate(int32 Control) const
         const float SyncRate=bBrowSyncBlink?0.5f*(EyeOpenLR[0]+EyeOpenLR[1]):1.f;
         return FMath::Lerp(Session.FaceRuntimeSetting(4+Index),Maximum,SyncRate);
     }
-    return FMath::Lerp(Session.FaceRuntimeSetting(4+Index),Maximum,
+    const float Rate=FMath::Lerp(Session.FaceRuntimeSetting(4+Index),Maximum,
         Control==1?BlinkEyeRate:BlinkBrowRate);
+    // **哪一层交付给画面**（2026-12-11，协调者点的那三个数）：
+    // 原作那一侧 `FaceBlendShape.cs:55,65` 把 `correctOpenMax = (1−EyeLookUpCorrect) + gaze·OpenMax`
+    // 交给 `FBSBase`（`FBSBase.cs:147-148`）⇒ 实机量到 cl 33／op 67（那颗头 EyeLookUpCorrect=0.33）；
+    // 而我们这一侧**烘进网格的那一份**是 `apply_default_fbs` 的 clamp(0,0.92) ⇒ 8／92。
+    // ⇒ 所以要知道**每帧这一条**算出什麼、闸门开不开、以及那三个资产值读到多少。
+    // 只印、不改行为；值变化超过 1e-4 才印一行（否则每帧一行会淹掉 log）。
+    if(Control==1 && FPlatformMisc::GetEnvironmentVariable(TEXT("OK_EYERATE_TRACE"))==TEXT("1"))
+    {
+        static float LastLogged=-999.f;
+        if(FMath::Abs(Rate-LastLogged)>1.e-4f)
+        {
+            LastLogged=Rate;
+            UE_LOG(LogTemp,Display,
+                TEXT("okEye rate=%.6f default_max=%.6f gate11=%.3f up8=%.4f down9=%.4f side10=%.4f")
+                TEXT(" min4=%.4f fixed6=%.4f blink_rate=%.4f gaze_h=%.4f gaze_v=%.4f"),
+                Rate, Session.FaceDefaultRate(Control), Session.FaceRuntimeSetting(11),
+                Session.FaceRuntimeSetting(8), Session.FaceRuntimeSetting(9),
+                Session.FaceRuntimeSetting(10), Session.FaceRuntimeSetting(4),
+                Session.FaceRuntimeSetting(6), BlinkEyeRate, EyeGaze[0], EyeGaze[2]);
+        }
+    }
+    return Rate;
 }
 
 // The iris tiling's axes against the mesh's coordinates: U the same way (mirrored made her eyes look apart, each out to

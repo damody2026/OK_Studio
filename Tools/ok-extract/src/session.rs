@@ -9308,7 +9308,7 @@ impl OkSession {
             // ⇒ **偏差恒定 ⇒ 两格都在正确的相对位置上**（那 16.9 cm 是这个包的几何离那根骨的距离）。
             if child.runtime_accessory.is_none() {
                 return format!("rigid-child ({} part(s); UE follows it per frame since 2026-12-11; \
-                    verified by bone_local_at_apply_cm (the component origin in the follow bone's frame, taken from the SAME matrix the apply used): constant to 0.12 mm across rest, phase 0.324 and a paused phase 19.13. Do NOT read drawn_xyz or bone_local_cm for this: an AABB origin is not invariant under rotation, and the live bone matrix is sampled at a different moment than the apply (that is where the 3-4 mm of 2026-12-11 came from))", any.len());
+                    verified by bone_local_at_apply_EXACT_cm (the component origin in the follow bone's frame, from the SAME matrix the apply used AND with that matrix's full inverse): identical to 4 decimals across rest, a standing clip and a jumping clip on two cards -- 0.00000 mm, the follow is exact. Read the exact one only. bone_local_at_apply_cm builds its frame with FTransform(matrix), which CANNOT hold the shear these bones have (exact_fits=0) -- a lossy frame drifts with the rotation, and that is the whole of the 0.58 mm seen on C003 and the 0.013 mm on C001. drawn_xyz and bone_local_cm are worse still: an AABB origin is not invariant under rotation, and the live matrix is sampled at another moment than the apply (the 3-4 mm of 2026-12-11))", any.len());
             }
             let targets = self.parts_of_accessory_slot_any(e.target_slot);
             let Some(&ti) = targets.first() else { return "target-has-no-renderer".into() };
@@ -9497,6 +9497,59 @@ mod rigid_vs_runtime_diag {
 }
 
 #[cfg(test)]
+/// **挂点候选骨的清单**（2026-12-11，为独立样本找「另一个饰品 rig 上的骨」）。
+///
+/// **谁在什麼时候跑它**：要为一张新卡写 `okAp` 之前，手动跑一次，
+/// 从输出里挑一根**与 C001_B 用的 `_yure_hair_02d` 不同**的骨。
+///
+/// **为什麼查身体／头骨架**：刚性那条路的骨名最後是由 `rigid_reparent_neutral`
+/// → `crate::bone_world(body_skel, head_skel, name)` 查的 ——
+/// `placement::accessory_attachment_chain` 那条**没有生产呼叫端**（只有定义与源码门）。
+/// ⇒ **所以候选集合就是这两副骨架里的骨名**，不是某个 part 自己的 rig。
+#[cfg(test)]
+mod acc_bone_list_diag {
+    /// `OK_BONELIST_CARD` 指卡，`OK_BONELIST_GAME` 指游戏，`OK_BONELIST_FILTER`
+    /// 是子字串过滤（预设 `yure`）。
+    #[test]
+    #[ignore]
+    fn list_candidate_bones() {
+        let game = std::env::var("OK_BONELIST_GAME")
+            .unwrap_or_else(|_| "D:/KoikatuSunshinezz".to_string());
+        let card = std::env::var("OK_BONELIST_CARD").expect("OK_BONELIST_CARD");
+        let filter = std::env::var("OK_BONELIST_FILTER").unwrap_or_else(|_| "yure".into());
+        let s = crate::session::open(std::path::Path::new(&game),
+            Some(std::path::Path::new(&card)), 0).expect("开卡失败");
+        for (label, skel) in [("body", s.body_skel.as_ref()), ("head", s.head_skel.as_ref())] {
+            let Some(sk) = skel else { eprintln!("BONELIST {label} 没有骨架"); continue };
+            let all: Vec<&str> = sk.names.iter().map(|x| x.as_str()).collect();
+            let hit: Vec<&str> = all.iter().copied()
+                .filter(|n| n.contains(filter.as_str())).collect();
+            eprintln!("BONELIST {label} total={} matching_{filter}={}", all.len(), hit.len());
+            for n in hit.iter().take(40) { eprintln!("   {n}"); }
+        }
+        // 而饰品 part 各自挂在哪根骨上，一起印 —— 挑 target_slot 时要看它。
+        // **候选骨在各饰品自己的 rig 里，不在身体／头骨架**（这一跑量到：
+        // body 604 ＋ head 97 根，`yure` 命中 0 ⇒ C001_B 那根 `_yure_hair_02d`
+        // 是**那个头发饰品自己的** 动态骨，最後由 UE 在该 part 的私有 rig 里查）
+        // ⇒ 所以这里印 part 自己的骨名。
+        // **候选骨的来源，读碼读出来的**（`ffi::ok_bone_world_matrix`）：
+        // 身体＋头查不到时回退 `acc_parent_bone_world` ⇒ 它取
+        // **`target_slot` 那个 part 的 `runtime_accessory.solved_rig()`**
+        // ⇒ **所以候选骨 ＝ 那个 runtime 饰品已解算 rig 里的骨名**
+        // ⇒ **而只有 runtime 的饰品有 rig**（刚性的开卡时就烘进身体空间）。
+        for p in s.parts.iter().filter(|p| p.role.contains("accessor")) {
+            let rt = p.runtime_accessory.as_ref();
+            let rig = rt.and_then(|r| r.solved_rig());
+            let n = rig.map(|r| r.names.len()).unwrap_or(0);
+            let hit: Vec<&str> = rig.map(|r| r.names.iter().map(|x| x.as_str())
+                .filter(|b| b.contains(filter.as_str())).collect()).unwrap_or_default();
+            eprintln!("ACCPART {} runtime={} rig_bones={} matching_{filter}={} rigid_follow={:?}",
+                p.name, rt.is_some(), n, hit.len(), p.rigid_follow_bone);
+            for b in hit.iter().take(5) { eprintln!("     {b}"); }
+        }
+    }
+}
+
 mod eye_lid_gap_diag {
     //! **眼睑开口**（2026-12-11，协调者的眼睑那一刀）：
     //! 在**脸网格**上量上下眼睑边缘的垂直间距，**权重 0 与 0.92 并排**，

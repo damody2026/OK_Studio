@@ -3354,6 +3354,25 @@ impl ParsedBundle {
                     for (i,key) in [(8,"EyeLookUpCorrect"),(9,"EyeLookDownCorrect"),(10,"EyeLookSideCorrect")] {
                         settings[i]=props.get(key).and_then(|v|v.as_f64()).map(|n|n as f32).unwrap_or(settings[i]);
                     }
+                    // **那三个名字取到了什麼**（2026-12-11，协调者点的那一份 dump）：
+                    // 实机量到 `up8` 读出 0 —— **而 0 既不是资产的值、也不是这里的预设 0.1**
+                    // ⇒ 「这个名字取到了，而取到的不是我们以为的属性」是候选之一（错位一格），
+                    // 另一个候选是「这颗头真的写 0」。**印整份属性名与值就分得开。**
+                    // 两边都要看得到 ⇒ `eprintln!`（CLI）＋ `ffi_log`（读卡器／游戏）各一份。
+                    if std::env::var("OK_FACE_PROPS").is_ok() {
+                        let mut keys: Vec<&String> = props.keys().collect();
+                        keys.sort();
+                        let line = format!("FACEPROPS head={main_data} keys={} [{}]",
+                            keys.len(),
+                            keys.iter().map(|k| {
+                                let v = props.get(*k).and_then(|v| v.as_f64())
+                                    .map(|n| format!("{n:.4}"))
+                                    .unwrap_or_else(|| "·".into());
+                                format!("{k}={v}")
+                            }).collect::<Vec<_>>().join(" "));
+                        eprintln!("{line}");
+                        crate::ffi::ffi_log(1, &line);
+                    }
                 }
             }
         });
