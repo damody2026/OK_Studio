@@ -9217,6 +9217,10 @@ impl OkSession {
             // **一个与姿势无关的输出侧读数，在 on／off 之间有差。**
             // 截图在这一格**两个方向都骗过人**（画面说成了而读数说没有；读数说成了而画面
             // 说不出来）⇒ 截图降级成 sanity check，判准换成这个位移。`null` = 算不出来。
+            // **那个部件最後落在哪，要由画它的那一侧说** —— 「算出来了」与
+            // 「被画出来的那个东西在那里」是两件事（2026-12-11 栽过两次）。
+            // UE 用这个索引去拿 component 的世界位置，填成 `drawn_xyz`。
+            "part_index": self.parts_of_accessory_slot(e.slot).first().map(|i| *i as i64),
             "attach_xyz": self.acc_parent_bone_world(&e.bone).map(|m| serde_json::json!(
                 [m[0][3], m[1][3], m[2][3]])),
             // **而 on／off 要在同一次跑里读得出来**：跨两次跑的截图比不了（相位不同），

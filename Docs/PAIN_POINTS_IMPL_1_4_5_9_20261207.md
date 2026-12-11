@@ -4863,3 +4863,43 @@ if (bPublishFrame && PoseMode == 2 && Session.ApplyAnimFrame(AnimPhase, 0.f))
   ⇒ 正确做法：**让 `build-release.cmd` 自己跑**（它会更新 stamp），然後比 mtime 确认 DLL 比 lib 新。
 - **读卡器开着会让建置失败**（`Unable to build while Live Coding is active`）
   ⇒ 量完**先关读卡器再建**，不要先建再关。
+
+## §AR8　补上「那个部件最後落在哪」那个读数 —— **而它当场推翻了「成了」**
+
+协调者不认 `solved: 1 ＋ why:"ok"` 当第一条腿（那是**交接发生了**，不是**东西在那里**）
+⇒ 补一个**由画它的那一侧说**的读数。
+
+### 做法（两步，而第一步是错的，记下来）
+
+| 读数 | 结果 | 它教了什么 |
+|---|---|---|
+| `Comp->GetComponentLocation()` | `[0, 0, −1.24]` | **component 的变换说不了话** —— runtime 饰品的位置**在顶点里**（UE 侧注解：「Runtime accessories already contain the animated socket transform in their vertices」） |
+| **`Comp->Bounds.Origin`**（画出来那团的中心） | **说话了** | **画出来的东西在哪，要问包围盒** |
+
+另外报 `drawn_role`（索引对齐的 sanity check，读到 `"accessory"`）与 `drawn_follow_bone`。
+
+### 读数（`C003.png`，槽 1 ← 槽 0 的 `_yure_hair_R01d`）
+
+单位：Rust 是公尺、Y 轴向上；UE 是公分、Z 轴向上 ⇒ 乘 100 後比 Rust 的 y 与 UE 的 Z。
+
+| 状态 | `attach_xyz` y → cm | `downgrade_xyz` y → cm | **`drawn_xyz` Z** | `why` |
+|---|---:|---:|---:|---|
+| 静止 | 2.2560 → **225.6** | 1.3100 → **131.0** | **135.0** | `not-handed-off-this-frame` |
+| 播放 | 2.2972 → **229.7** | 1.3460 → **134.6** | **138.6** | **`ok`**、`solved: 1` |
+
+⇒ **两个状态下，画出来的东西都贴着降级点，离挂接点差 ~90 cm。**
+⇒ **交接发生了，而画出来的东西没有动。**
+⇒ **第一条腿不成立**，而这正是协调者坚持要这个读数的理由：
+`solved: 1` 说的是「父的挂点算出来了、交给子了」，**不是「子被画在那里」**。
+（也解释了先前两张截图为什么看不出差别 —— **本来就没差别**。）
+
+### ⇒ 下一刀：两个候选，而它们都可量
+
+1. **画出来的那条路没有吃 `ext_parent_world`** —— 子饰品的顶点由它自己那次解算产生，
+   而我加的那两道接缝（`ext_accessory_chain`）可能不在**烘出顶点**的那条路上。
+2. **挂接点本身算在错的空间** —— 229.7 cm **高过角色的头**（头顶大约 150 cm 一带）
+   ⇒ 就算套用了也会是错的位置。
+
+⇒ 先答哪一个：**把 `attach_xyz` 与父饰品自己的 `drawn_xyz`（包围盒中心）对一下** ——
+父是头发饰品，它应该在头附近；**若父的 drawn 在 ~140 而挂点在 ~229，那就是 2.**
+（这个读数现在是免费的：`drawn_xyz` 已经按 `part_index` 报了，只要也报父那一个。）
