@@ -157,6 +157,9 @@ pub fn apply(session:&mut OkSession,settings:&Settings)->bool{
  let Some(rest)=crate::skel_export::bind_body(session) else{return false;};
  let eligible:Vec<bool>=rest.names.iter().map(|n|BELLY.contains(&n.as_str())).collect();
  let excluded:Vec<bool>=rest.names.iter().map(|n|BUST.contains(&n.as_str())).collect();
+ // The private-rig parts whose source this call replaced: their render geometry is re-solved below, so
+ // that an open shows what a refresh would have shown.
+ let mut resolved:Vec<usize>=Vec::new();
  for (i,part) in session.parts.iter_mut().enumerate(){
   // **Any part on a private rig, judged by its weights -- not by its role** (痛点 §7). Clothes worn in an
   // accessory slot ("服装饰品化叠穿") are `role=="accessory"` with a private rig, and before this they were
@@ -200,6 +203,12 @@ pub fn apply(session:&mut OkSession,settings:&Settings)->bool{
     crate::ok_log!("ok-extract: preg-moved part={} role={} private_rig=true moved={moved}/{} max_disp={max_disp:.2}mm mean_disp={:.2}mm sphere=fixed",
      part.name,part.role,original.0.len(),if moved>0 {sum_disp/moved as f32} else {0.});
     runtime.replace_source(changed);
+    // **The part's own arrays are what the open path builds the display from, and `replace_source` does not
+    // touch them.** Only `query_private_geometry` fills them (from the runtime source), and on an open
+    // nothing calls it: so the body -- whose `rest_positions` this function writes in place -- came out
+    // inflated while every garment kept the geometry it was pushed with. A runtime re-apply looked right
+    // only because the reader's refresh path queries them afterwards (B 线 2026-12-12, ERROR_LOG 264-265-F).
+    resolved.push(i);
    }
    continue;
   }
@@ -221,6 +230,25 @@ pub fn apply(session:&mut OkSession,settings:&Settings)->bool{
    for j in 0..normal.len(){if mag(normal[j])>1e-8{part.rest_normals[j]=unit(normal[j]);}}
   }
  }
+ // Same call the reader's refresh makes (`ok_query_private_skin_geometry`): with it, the open path and the
+ // refresh path produce the same garment geometry instead of two different ones.
+ // **Each part's own number, because "it was re-solved" and "its geometry changed" are not the same
+ // claim** -- and a part whose garment the belly does not reach must print 0 here, which is this line's
+ // own negative arm (the shoes and the chest emblem do).
+ let mut solved=0usize;
+ for index in resolved {
+  let before=session.parts.get(index).map(|p|p.positions.clone()).unwrap_or_default();
+  if !session.query_private_geometry(index){continue;}
+  solved+=1;
+  let Some(part)=session.parts.get(index) else{continue;};
+  let (mut moved,mut max)=(0usize,0f32);
+  for (a,b) in part.positions.iter().zip(&before) {
+   let d=mag(sub(*a,*b))*1000.;if d>1e-6 {moved+=1;}if d>max {max=d;}
+  }
+  crate::ok_log!("ok-extract: preg-resolved part={} role={} moved={moved}/{} max_disp={max:.2}mm",
+   part.name,part.role,before.len());
+ }
+ if solved>0 {crate::ok_log!("ok-extract: preg-resolved private parts re-solved={solved}");}
  session.editor_pregnancy.settings=settings.clone();session.skel_export=Some(crate::skel_export::build(session));true
 }
 

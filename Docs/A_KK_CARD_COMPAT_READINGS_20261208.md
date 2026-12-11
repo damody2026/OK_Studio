@@ -2565,6 +2565,88 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-12（一百四十五）答两件：**我们不读那个设定**，而「换两个常数」不够 —— 身体那一侧根本没有画布
+
+### 一、①我们读不读 KSOX 的 `Texture size limit`？**不读。**
+
+**我们读的 BepInEx 设定是这四份**：MaterialEditor（`clothes_texture.rs:1226/1270`、`entries.rs:721`）、
+Colliders（`dbone.rs:2814`）、Sideloader（`mods.rs:104`、`entries.rs:722`）、
+UncensorSelector（`mods.rs:1410` 的 `UNCENSOR_CONFIG`）⇒ **KSOX 的那一份不在其中。**
+**而我们读 KSOX 的只有卡内那一段 plugin data**（`breed.rs:455/551` 的 `KSOX`、`clothes_texture.rs` 的
+`ksox_overlay_png`）⇒ **那是卡的资料，不是那台机器的设定** ⇒ **`Texture size limit` 在 `.cfg` 里，我们没碰。**
+⇒ **要读它，路已经铺好**（照 `UNCENSOR_CONFIG` 那个形状一行就能加）。
+
+**而有一件必须一起做，否则会破掉「OK 卡自带一切」**：
+`gamefs.rs:226` 的 **`INSTALLATION_SETTINGS`** 是**会被录进 OK 卡的设定清单**（目前 `system.xml` ＋ uncensor 等）
+⇒ **新读的那份 cfg 要加进这张清单** ⇒ **否则在一台 KSOX ×2 的机器上转出的 OK 卡，到别处开会变成另一个解析度**
+⇒ **那就不是「卡自带」了。**
+
+### 二、②「把那两个画布常数换成从设定算出来的值」—— 脸是，身体不是
+
+| 部位 | 我们现在怎麼决定画布 | 要跟设定得做什麼 |
+|---|---|---|
+| **脸** | **`face_create_source.rs:170`：`if character_hi_poly() {1024} else {512}`** | **换成从设定算**（一行） |
+| **身体** | **没有画布常数** —— `clothes_texture.rs:1857-1858` 自己写着：合成「走 base 的 texel」，**输出就是 base 自己的尺寸** | **要先引入一个画布**（合成前把 base 缩放到算出来的尺寸）⇒ **比换常数大** |
+| 眼 | 另一处（512） | 第三处 |
+
+⇒ **所以②的答案是「脸是、身体不是」** ⇒ **而那也解释了 c12 身体为什麼刚好是 2048**：
+**不是因为我们跟了游戏的身体画布，而是因为那张卡的 base 恰好是 2048** ⇒ **一个巧合，不是一个规则。**
+（**这正是今晚第三次「数字对、机制不是那个」**。）
+
+### 三、而三条规矩进帐（两条是协调者的）
+
+> **「原作是多少」有两个答案**：**原版的碼是多少**，和**使用者那台机器实际跑出来是多少**。
+> 两边都要讲明是哪一个，**否则两个正确的读数会看起来互相矛盾**（1024 对 2048 那一次）。
+
+> **一个「我不猜」比一个「很可能」值钱** —— 後者会被下一个人当成读数引用。
+
+> **而取样那一格不关闭，只降级**：高频对照（眼线 2.04/2.02、唇 1.19/1.02、耳缘 0.58/0.62）**两侧同样平滑**
+> ⇒ 但那张 FaceOver **是软边的** ⇒ **它分辨「点取样 对 面积平均」的力道弱**
+> ⇒ **所以结论是「已知的结构差，目前量不到後果」，附触发条件：日後遇到硬边或细线的 overlay，这一问重开。**
+
+## 2026-12-12（一百四十四）落刀前的扫描：**sRGB 旗标**在我们这侧是从哪里来的，而哪些该是 RT 的
+
+### 一、我们那个旗标的位置与来源
+
+`ExtractedMesh::runtime_textures` 的五元组是 **`[filter, wrap_u, wrap_v, srgb, mip_policy]`**（`unity.rs` 的注解）
+⇒ **第 4 栏就是 sRGB。**
+**而绝大多数写入点抄的是「来源 Texture2D 自己的旗标」** —— `texture_sampling_named(name)`，例如
+`unity.rs:5777-5785` 的 `_DetailMask`、`:5835` 的 `_ColorMask`、`:5729/5742` 的那一族、`extract.rs:773`、
+`okmodel_view.rs:552`、`clothes_texture.rs:1570`、`catalog_textures.rs:1203`。
+⇒ **所以我们是「忠於那张资产」，而原作在那个位置是「忠於它自己合成出来的 RT」** ⇒ **两者不是同一件事。**
+
+### 二、而原作哪些位置其实是合成 RT（decomp 数得出来）
+
+| 原作的合成来源 | 出处 | 对应我们哪一类 |
+|---|---|---|
+| **脸的 detail** | `ChaControl.cs:4224` `ChangeTexture(customTexCtrlFace.matDraw, mt_face_detail, …)` | **脸的 `_DetailMask`（已定案的那一处）** |
+| **身体的 detail** | `ChaControl.cs:4893` `ChangeTexture(customTexCtrlBody.matDraw, mt_body_detail, …)` | **身体的 `_DetailMask`** ⇒ **同一类，而还没查** |
+| 脸的 main（paint／cheek／lipline／mole 叠上去） | `:3610/3665/3690/3715/3729/3743` ＋ `:3768 SetNewCreateTexture()` | 我们合成的脸 `_MainTex` |
+| 眼白与眼睛 | `:3792 ctCreateEyeW`、`:3870` 的 eye 阵列 | 我们烘的眼白／虹膜 |
+| 衣服（三个 create） | `:2821 new CustomTextureCreate[3]` | 我们合成的衣服贴图与遮罩 |
+
+**而那些 RT 都是 `CustomTextureCreate` 造的**：`:39 new RenderTexture(baseW,baseH,0,rtFormat)`、`:40 useMipMap=true`、
+`:186 Graphics.Blit(texMain, createTex, matCreate, 0)` ⇒ **B 线探到的 `rt_sRGB=True` 就是这一类。**
+⇒ **预测（而它是这一刀之外的第二处）**：**身体的 `_DetailMask` 很可能同样少了 sRGB** ⇒ **一个便宜的验法**：
+`DETAILMASK role=body …`（我那支仪器对 body 也印得出）＋ B 线在原作侧探一次 `rt_sRGB`。
+
+### 三、而我们硬写旗标的那几处**有理由，不要顺手改掉**
+
+`okchara.rs:969`、`portable_hair.rs:149` 把 `_MainTex` 写成 **srgb=0**，而注解写着：
+**「The native Forge pass runs in gamma space: feed the encoded albedo without an sRGB decode.」**
+而 `portable_hair.rs:163/205`、`portable_hairdeck.rs:500` 写 **srgb=1**（那是 PBR 那一支）。
+⇒ **所以「0」不是漏标，是一个有出处的政策** ⇒ **而这一刀会和那条政策擦边，必须讲清楚**：
+> **那条政策讲的是「native pass 里的 albedo」**；**而 B 线量到的两个点（0.107 ＝ srgb→linear(0.361)，两处都吻合到 1 阶）
+> 说明原作在 DetailMask 这一张上确实解码** ⇒ **政策是逐张的，不是全域的** ⇒ **不能用那条注解去否定这一刀，
+> 也不能用这一刀去否定那条注解。**
+
+### 四、所以这一刀的形状（而我建议的写法）
+
+**把脸的 `_DetailMask` 标成 sRGB（整张，R 与 B 一起解码），与原作那张 RT 一致** ——
+**而不是「只解 G」**：原作那张整张是 sRGB，**R 走高光那一项也会跟着变，那是对的，不是副作用**（协调者②）。
+**验收用耳朵那一点分辨「改对」与「调过头」**：等价臂证明一个常数（0.2134）会让耳朵过亮（183 对 172）
+⇒ **一个常数替代不了一条曲线**，而 sRGB 解码就是那条曲线。
+
 ## 交付物（A 线）：**overlay 的解析度**是一个产品决定，不是一个缺陷 —— 三栏表与三个选项
 
 **这一节是交付物，不是读数纪录**；它要回答的是「我们要不要为 overlay 加大合成画布」。
@@ -2581,6 +2663,28 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **出处**：KK `ChaControl.cs:8846/8870`、KKS `ChaControl.cs:10717/10741` ⇒ `CustomTextureCreate.cs:39` 的
 `new RenderTexture`。**那是游戏自己的常数，不是 `system.xml` 的画质项，也不是来源贴图的尺寸。**
+
+**而「参考机器」那一栏不是保真度目标** —— **它是一个 mod 设定（KSOX `Texture size limit = OriginalX2`）下的结果。**
+**下一个看到 2048 就想追的人，追的是那个玩家的设定，不是原作的行为。**（协调者 2026-12-12 批准 A 时的标题句。）
+
+### 二之二（切出来的一格）**同一个画布、不同的取样** —— 而这一格留在 A 里面
+
+**问题**：在同样 1024 的画布上，**原作是怎麼把一张 4096 的 overlay 降下来的？**
+**原作那一侧有出处**：`CustomTextureCreate.cs:39-40` ⇒ `createTex = new RenderTexture(baseW, baseH, 0, rtFormat)`、
+**`createTex.useMipMap = true`**；而画的那一刀是 **`:186 Graphics.Blit(texMain, createTex, matCreate, 0)`**
+⇒ **GPU 过的一张全屏四边形，硬体过滤，而缩小时会依 UV 导数挑 mip**（**若来源贴图有 mip chain**）。
+**我们那一侧**：`composite_overlay_rgba` 是 **CPU 在 base 的 texel 中心做一次双线性取样**
+⇒ **没有 mip、没有导数、没有 LOD** ⇒ **4:1 缩小时永远取最高一层。**
+⇒ **所以同一个 1024 画布上，两侧的取样可能不同**：**原作若取到 mip 2，那是面积平均（柔）；我们永远是点取样（花）。**
+**而那一半没有出处**：**overlay 的 `Texture2D` 有没有 mip，取决於 KSOX 建它的时候怎麼写的**
+⇒ **那是 mod 的碼，我们这棵树上没有** ⇒ **明写「没有出处」，不要猜。**
+
+**而验证它有一个陷阱（协调者点的，正是今晚那条）**：
+**B 线量到两侧的脸贴图在额头与脸颊只差 ±2** ⇒ **而那两处是平坦场**
+> **一个在平坦场上做的对照，无法回答任何关於解析度的问题。**
+⇒ **要比的是高频处**：**眼线、唇线、DetailMask G 那些硬边** ⇒ **比边缘的锐利度与有没有锯齿／摩尔纹，不是中位数。**
+**我们那张用 `OK_FACE_DUMP` 导得出**（`face_composed.png`、`detailmask_cf_O_face.png`），**原作那张 B 线有。**
+⇒ **这一格的结论决定 A 是不是真的「与原作一致」** —— **A 的前提就是那四个字。**
 
 ### 二、影响面与机制（两句话）
 
