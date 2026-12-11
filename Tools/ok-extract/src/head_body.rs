@@ -602,7 +602,19 @@ pub(crate) fn resolve_head_detail_texture(
         card.eyeshadow_color));
     let pupil_property=if ln.contains("_r") {"ChaFileFace.Pupil2"}else{"ChaFileFace.Pupil1"};
     let property = (cat==408).then_some(pupil_property);
-    // **Said, not acted on yet.** The id field itself is settled: the original puts 99999999 there and
+    // **Said, and done for one of the two consumers; the head's own slots are still not acted on.** This
+    // branch covers two of them and their state differs, so it is written per consumer: the **body nip**
+    // (`body nip id=...: ... we draw none either`) is aligned -- we draw nothing where the original draws
+    // nothing -- while the **head detail** slots below still keep the prefab's texture. Saying "not acted on"
+    // for the pair made the done half look undone, which costs the next reader a re-evaluation (2026-12-12,
+    // Docs/MEASUREMENT_RULES.md: a comment covering several consumers has a per-consumer answer).
+    //
+    // **Measured 2026-12-12**: 11 of the 12 KK compat cards hit this (3-6 slots each; c08 none), on
+    // `eyelineUpId` 412, `eyelineDownId` 413, `nipId` 423, `cf_o_mayuge` 406 and `cf_o_noseline` 414. The
+    // trigger is **a mod the card names not being installed here**, so a reference reading is only comparable
+    // from a machine missing the same mods: install it and both sides use the mod's texture, with no gap left
+    // to see.
+    // The id field itself is settled: the original puts 99999999 there and
     // `ChaControl.GetTexture` returns null for it (`face_texture::texture_id_taken_off` quotes the lines), while we
     // keep the prefab's own texture here. What a *null* sampler then draws is a different question -- Unity
     // substitutes its own default for a null texture property, which is not the same as a transparent one -- and
