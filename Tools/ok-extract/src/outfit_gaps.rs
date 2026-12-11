@@ -152,10 +152,31 @@ pub(crate) fn begin_card(digest: u64) {
     EMPTY_SLOTS.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
+/// The two passes that report the same gap under one key: the catalogue pass (`log`, from `of_outfit`, which knows
+/// only that the slot resolved to `None`) and the push pass (`report_empty_slot`, which carries a `why`). Which one
+/// owns the row is **whichever arrives first**, so 2026-12-11's "216 rows with a `why`, 437 without" was never two
+/// causes -- it was two emitters. The overlap (how many gaps BOTH passes see) decides the cheap fix: large overlap
+/// means "prefer the row that has a reason" suffices; small means the reason has to be plumbed out of the selection
+/// path. It is only measurable from the suppressed second arrival, so this says it under `OK_DIAG=1`.
+fn gap_seen_again(pass: &str, key: &str) {
+    if std::env::var_os("OK_DIAG").is_none() { return; }
+    eprintln!("ok-extract: gap seen again pass={pass} key={key}");
+}
+
 /// Keeps one row per slot; false when that slot has already been reported, by either pass.
+///
+/// **A later arrival that carries a reason replaces a stored row that has none** -- still one row per slot, still
+/// said once, but the row the player is shown (`empty_slots`) is the one that says why. Measured 2026-12-11 on the
+/// 47 KK cards that open: 653 gaps, of which the catalogue pass owned 437 because it arrived first -- and the push
+/// pass, which has the `why`, reached **235** of those later. Preferring the reason lifts the rows that say why from
+/// 216 to 451 without plumbing anything out of the selection path; the 202 that only the catalogue pass ever sees
+/// are the residue, and the measured cost basis for doing that plumbing.
 fn remember(key: String, row: String) -> bool {
     let mut seen = EMPTY_SLOTS.lock().unwrap_or_else(|e| e.into_inner());
-    if seen.iter().any(|(k, _)| *k == key) { return false; }
+    if let Some((_, stored)) = seen.iter_mut().find(|(k, _)| *k == key) {
+        if row.contains(" why=") && !stored.contains(" why=") { *stored = row; }
+        return false;
+    }
     seen.push((key, row));
     true
 }
@@ -164,8 +185,9 @@ fn remember(key: String, row: String) -> bool {
 /// `source` the archive or file the entry named (empty when it named none). The catalogue pass (`log`) registers the
 /// same keys, so a slot both passes notice is said once, not twice.
 pub(crate) fn report_empty_slot(outfit: i32, part: &str, category: i32, id: i32, guid: &str, source: &str, why: &str) {
-    let row = format!("part={part} cat={category} id={id} guid={guid} source={source} why={why}");
-    if !remember(format!("{part}|{category}|{id}|{guid}"), row.clone()) { return; }
+    let row = format!("pass=push part={part} cat={category} id={id} guid={guid} source={source} why={why}");
+    let key = format!("{part}|{category}|{id}|{guid}");
+    if !remember(key.clone(), row.clone()) { gap_seen_again("push", &key); return; }
     let line = format!("ok-extract: outfit {outfit} item missing {row}");
     eprintln!("{line}");
     crate::ffi::ffi_log(0, &line);
@@ -289,10 +311,14 @@ pub fn clear_empty_slots() { EMPTY_SLOTS.lock().unwrap_or_else(|e| e.into_inner(
 /// and to the game's log, which stderr does not reach.
 pub(crate) fn log(card: &str, outfit: i32, gaps: &[Gap]) {
     for g in gaps {
-        let row = format!("part={} cat={} id={} guid={}", g.part, g.category, g.id, g.guid);
+        // `pass=catalogue`: this pass knows the slot resolved to `None`, not why (its `Gap` has no reason field), so
+        // the field is what tells the two apart -- the text head stays `item missing`, so every existing grep and
+        // reading still matches (a prose variant would have made a second spelling of the same thing instead).
+        let row = format!("pass=catalogue part={} cat={} id={} guid={}", g.part, g.category, g.id, g.guid);
         // Registered under the same key as `report_empty_slot`: the extraction meets the same slot again and would
         // otherwise say it a second time, in a second wording.
-        if !remember(format!("{}|{}|{}|{}", g.part, g.category, g.id, g.guid), row.clone()) { continue; }
+        let key = format!("{}|{}|{}|{}", g.part, g.category, g.id, g.guid);
+        if !remember(key.clone(), row.clone()) { gap_seen_again("catalogue", &key); continue; }
         let line = format!("ok-extract: card {card} outfit {outfit} item missing {row}");
         eprintln!("{line}");
         crate::ffi::ffi_log(0, &line);
@@ -485,6 +511,31 @@ mod tests {
         let rows: Vec<String> = empty_slots().into_iter().filter(|r| r.contains("part=other-category")).collect();
         assert_eq!(rows.len(), 1, "said once per (category, id, guid): {rows:?}");
         assert!(rows[0].contains("cat=123 id=216") && rows[0].contains("source=cat105:チャイナドレス"), "{}", rows[0]);
+        clear_empty_slots();
+    }
+
+    /// The catalogue pass arrives first on half of the gaps (235 of 437 on the 47 KK cards that open) and its `Gap`
+    /// has no reason field, so the row the player saw said only *that* the slot is empty. The push pass has the
+    /// `why`: a later arrival that carries one replaces a stored row that has none, and it is still one row.
+    #[test]
+    fn a_later_arrival_with_a_reason_replaces_the_row_that_had_none() {
+        begin_card(0x9a9_0001);
+        // Catalogue pass first: no `source=`, no `why=`.
+        log("card", 0, &[gap("top", 105, 42, "com.someone.mod")]);
+        let first = empty_slots();
+        assert_eq!(first.len(), 1, "{first:?}");
+        assert!(first[0].contains("pass=catalogue") && !first[0].contains(" why="), "{}", first[0]);
+        // Push pass reaches the same slot later, with the reason.
+        report_empty_slot(0, "top", 105, 42, "com.someone.mod", "", "no archive here declares its GUID");
+        let rows = empty_slots();
+        assert_eq!(rows.len(), 1, "still one row per slot: {rows:?}");
+        assert!(rows[0].contains("why=no archive here declares its GUID"),
+            "the row the player is shown must be the one that says why: {}", rows[0]);
+        // And the other direction does not downgrade: a bare later arrival keeps the reason.
+        log("card", 0, &[gap("top", 105, 42, "com.someone.mod")]);
+        let rows = empty_slots();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(rows[0].contains(" why="), "a row with a reason is never replaced by one without: {}", rows[0]);
         clear_empty_slots();
     }
 
