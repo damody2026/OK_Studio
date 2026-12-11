@@ -2565,6 +2565,44 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-12（一百六十八）那三个数是一个 **mod 的预设值** —— 而 `ChaControl` 根本不写头发影色（更正我上一笔）
+
+### 一、读数
+
+KK decomp 全树 grep `_ShadowColor`（C#）⇒ **写它的只有两处**：
+- **`ItemComponent.cs:187`**（Studio 道具，`_info.color[6]`）；
+- **`KK_Plugins\KK_HairShadowColorControl\HairShadowColorControlPlugin.cs`**。
+**而 `ChaControl.cs` 里一笔都没有**（只有 `UpdateEyelineShadowColor`／`ChangeSettingEyeShadowColor`，那是眼线与眼影）
+⇒ **所以「原作在载入时按发色算头发影色」是错的，那是我上一笔的推测，这里更正。**
+
+### 二、而那三个数就是那支 mod 的预设
+
+```csharp
+// HairShadowColorControlPlugin.cs:188
+_DefaultColor = new Color(0.83f, 0.87f, 0.94f);
+```
+⇒ **B 线量到的原作值 0.830,0.866,0.941 与它逐位吻合。**
+**而它的写入路径只有一条**（`:104-118 SetShadowColor`，由 maker 的滑杆回呼叫起）
+⇒ `component.SetMaterialColorProperty(kind, ObjectType.Hair, material, "ShadowColor", …)`
+⇒ **它写出来的是一笔 ME 记录（`ot=Hair`）** ⇒ **那正是帳本一百五十二说的「髮的影色是 maker mod 的 ME 资料」，现在有了出处与数字。**
+
+### 三、而这里有一个矛盾，它是下一个读数
+
+**c12 的 ME 颜色记录里 `ot=3`（头发）＝ 0 笔**（一百六十七）⇒ **这张卡没有那笔 ME 记录**
+⇒ **那麼参考机上那 0.83 是从哪里来的？** 两个候选：
+1. **参考机装了那支 mod，而那个值是它在**载入时**把自己的预设推上去的**（而 `:104` 那条路只在 maker 里跑 ⇒ 要找别的呼叫点）；
+2. **参考机载到的头发材质资产自己带 0.83**，而我们载到的那一份带白 ⇒ **两边载的不是同一个资产**。
+**⇒ 而第 2 个候选可以在我们这侧便宜地测**：**把我们载到的每个头发部件的 `_ShadowColor` 印出来**
+⇒ 若全是白 ⇒ 要问参考机那一侧；若有 0.83 ⇒ 那是交付路上掉了。
+**⇒ 而这一格的分类因此变了**：**不是「原作游戏多做一步」，而是「一个 mod 的预设值」** ⇒ **要不要跟它对齐是产品决定**
+（**而那正好落在那张「具名的刻意差异」表的界线上**）。
+
+### 四、顺手一个填上去的具名未读
+
+那支 `SHADERPROP` 仪器在 **KK 树**上响了（上一轮是 0 行）：
+**`Shader Forge/main_opaque`、`main_opaque_low`、`main_emblem` 全部 `flags=0 gamma=false`**
+⇒ **`[Gamma]` 在 KK 世代那几支上同样不存在** ⇒ 而 `toon_eyew_lod0` 仍然未读（那张卡没开到它）。
+
 ## 2026-12-12（一百六十七）「谁把头发的 `_ShadowColor` 设成 1」：**没有人** —— 那是资产自己的值，而原作那 0.83 不在卡里
 
 ### 一、链是完整的，没有断点
