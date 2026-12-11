@@ -320,6 +320,19 @@ pub(crate) fn mark_face_detail_mask_srgb(ln: &str, mesh: &mut ExtractedMesh) {
 pub(crate) fn mark_face_detail_mask_srgb_map(
     ln: &str, has_mask: bool, runtime_textures: &mut std::collections::BTreeMap<String, [i32; 5]>,
 ) {
+    // **What this substring gate actually selects, measured rather than assumed.**
+    //
+    // `ln` is the mesh name and the material name lowercased and joined, so `contains("face")` declares a
+    // set nobody listed. Measured across the twelve reference cards plus a heavily modded local one
+    // (13 cards, `OK_CARD_TEX_SIZES=1`, every `RTSITE … property=_DetailMask` row collected): the only
+    // part whose joined name contains `face` **and** carries a detail mask is `cf_O_face cf_m_face_00`.
+    // The difference set is empty, so today the gate is the face.
+    //
+    // The near miss worth naming: a card's MaterialEditor records do carry names like `cf_m_face_眼影` and
+    // `cf_m_face_eyewshite_眼白4`, which would match -- but those are the **card's** records, typed by the
+    // maker in MaterialEditor, not the material names on the meshes we open, and this gate only ever sees
+    // the latter. So the eye-shadow and eye-white parts are not reachable through here (2026-12-12, after
+    // the pain-points line flagged the gate's scope as undeclared).
     if !ln.contains("face") || !has_mask { return }
     match runtime_textures.get_mut("_DetailMask") {
         // Only the sRGB bit is this cut's claim; filter, wrap and mip stay whatever the source said.
