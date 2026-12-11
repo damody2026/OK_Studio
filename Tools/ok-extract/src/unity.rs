@@ -5790,6 +5790,7 @@ impl ParsedBundle {
                     // (2026-12-12). Marking at the point the entry is created leaves no window to miss.
                     let scope = format!("{} {}", m.name.to_ascii_lowercase(), mat.name.to_ascii_lowercase());
                     crate::head_body::mark_face_detail_mask_srgb_map(&scope, true, &mut m.runtime_textures);
+                    crate::material_editor::log_rt_site("unity.attach_material_texs", &scope, "_DetailMask", m.runtime_textures.get("_DetailMask").copied());
                 }
             }
             if let Some(name) = mat.slot("_LineMask") {

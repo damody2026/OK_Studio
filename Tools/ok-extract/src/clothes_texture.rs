@@ -645,6 +645,14 @@ pub(crate) fn set_runtime_texture(map: &mut std::collections::BTreeMap<String, [
             at.file(), at.line(), v[0], v[1], v[2], v[3], v[4]));
     }
     map.insert(key.to_owned(), v);
+    // And the same write under `RTSITE`, so one variable covers the helper writes, the direct inserts and the
+    // removes together: `OK_TEXSET` only ever saw this funnel, and the face's settings turned out to be
+    // decided outside it (2026-12-12). The caller's file:line is the site name here -- `#[track_caller]` is
+    // what makes that the write site rather than this function.
+    let at = std::panic::Location::caller();
+    crate::material_editor::log_rt_site(
+        &format!("{}:{}", at.file().rsplit(['\\', '/']).next().unwrap_or(at.file()), at.line()),
+        "<map>", key, Some(v));
 }
 
 /// `OK_TEXSEEN=1` (264-91, the R22 predicate scan): what each normal converter's output **means**, keyed by the
@@ -1897,6 +1905,12 @@ fn ksox_config_text() -> Option<String> {
 fn our_canvas_cap() -> u32 {
     std::env::var("OK_OVERLAY_CANVAS_CAP").ok().and_then(|v| v.parse().ok()).unwrap_or(2048)
 }
+
+/// The two numbers the canvas depends on, for callers that memoise a composite and therefore have to key on
+/// them. Every layer that remembers a composed texture needs both: the OK card's settings list, the transform
+/// cache's key, and any in-process memo (2026-12-12 -- the third was missed until it was asked for by name).
+pub(crate) fn canvas_cap_active() -> u32 { our_canvas_cap() }
+pub(crate) fn ksox_size_limit_mult_active() -> u32 { ksox_size_limit_mult(ksox_config_text().as_deref()) }
 
 /// **The canvas the composite runs on: the game's rule first, then our ceiling.**
 ///

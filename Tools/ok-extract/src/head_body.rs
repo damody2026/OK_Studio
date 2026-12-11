@@ -96,7 +96,7 @@ pub(crate) fn apply_head_draw_material_overrides(card: &CardInfo, mesh: &mut Ext
                 "detailmask" => {
                     mesh.detail_mask_png = Some(png);
                     if native_item {mark_material_editor_texture(mesh,"_DetailMask");}
-                    else {mesh.runtime_textures.remove("_DetailMask");}
+                    else {mesh.runtime_textures.remove("_DetailMask");crate::material_editor::log_rt_site("head_draw_overrides.me-detailmask.non-native",&mesh.name,"_DetailMask",None);}
                 },
                 "linemask" => {mesh.line_mask_png = Some(png);
                     if native_item {mark_material_editor_texture(mesh,"_LineMask");}},

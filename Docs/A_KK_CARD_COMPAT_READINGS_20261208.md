@@ -2565,6 +2565,47 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-12（一百五十一）停止猜落点：**让每一个 writer 自己报名** —— 而那个仪器一半已经存在
+
+### 一、为什麼不再猜
+
+**脸的 `_DetailMask` 在 B 线四张卡上都是 `srgb=0`，而 body 与五个头发部件都是 `srgb=1`**
+⇒ 那条路整体是通的，只有脸没拿到 ⇒ **而我已经猜错两次落点**（`resolve_head_detail_texture`、
+`attach_material_texs`），**每一次的代价是别人的一整趟开卡**。
+⇒ **所以改成：每一个会写 `runtime_textures` 的地方印出自己的名字。**
+
+### 二、而一半已经存在（又一次「先找现有的那个」）
+
+**`clothes_texture::set_runtime_texture` 本来就有 `OK_TEXSET=1`**，印 `OKTEXSET-WRITE at=<档>:<行>`，
+**而它带 `#[track_caller]`，连「每个 wrapper 都要带，否则站名指到 wrapper」都写在注解里**（264-91）。
+⇒ **它的缺口是**：**它只看那个漏斗** ⇒ **直接的 `.insert` 与 `.remove` 它一行都看不到**
+⇒ **而脸的设定正是在漏斗之外被决定的。**
+
+### 三、所以 `RTSITE` 补的是那个缺口（`OK_RTSITE=1`／`=<属性清单>`，`OK_CARD_TEX_SIZES` 时自动跟 `_DetailMask`）
+
+| 站 | 在哪 | 它能做的事 |
+|---|---|---|
+| `unity.attach_material_texs` | `unity.rs` | 写入条目（我那一刀的位置） |
+| `head_draw_overrides.me-detailmask.non-native` | `head_body.rs:99` | **删掉条目**（ME 有 detailmask 而材质不是 native item） |
+| `push.non-source-program` | `push.rs` | **删掉条目** |
+| `catalog.assign_display_texture_settings` | `catalog_textures.rs` | 写 **part**（不是 mesh），没有 sampling 时**删掉** |
+| `session.appearance-extend` | `session.rs` | mesh → part 的搬运 |
+| `<档>:<行>` | `set_runtime_texture` 的每个呼叫点 | helper 那一族（`mark_material_editor_texture` 等） |
+
+**而警报让它响过一次**（自己那条规矩）：以 `OK_RTSITE=_MainTex` 开 klara ⇒
+`catalog_textures.rs:448 ×8`、`head_body.rs:893/782/1032/524/977/521`、`extract.rs:1616` ⇒ **helper 那一族报名正常。**
+**本机 `_DetailMask` 的读数**：`cf_o_face cf_m_face_00` **只由 `unity.attach_material_texs` 写，`srgb=1`，没有任何 remove**
+⇒ **我这边是对的** ⇒ **所以 B 线那四张（KKUTS 脸）的 `RTSITE` 是答案所在。**
+
+### 四、而两件收尾（协调者裁的）
+
+**①多角色场景的夹限我自己接**（`AOKStreetSocialScene::BeginPlay`，街区与百人房走同一个入口）：
+`OK_OVERLAY_CANVAS_CAP=1024` ＋ 一行 `OK overlay canvas cap=1024 (multi-character scene)` ＋ 呼叫点旁写明理由
+（8 GB VRAM、十个角色、一张 2048² RGBA 脸 16 MB）；**而启动器给了明确值就不覆盖**（量测臂还能调高）。
+> **原则：是我的改动造成那个风险，收尾就是我的 —— 把自己制造的缺口交给别条线，等於让他们在不知情下替我付代价。**
+**②而那个 memo 洞硬化了**（不留「目前无害」）：`view_memo` 的键加上 `(KSOX 倍数, 我们的夹限)`
+⇒ **因为①之後夹限是由场景在启动时设的** ⇒ 旧的前提（一 process 一政策）已经只剩一半。
+
 ## 2026-12-12（一百五十）**UE 自己有一个 1024 的上限**，而它就是「Rust 算出 2048、画面还是 1024」的全部解释
 
 ### 一、那一行碼

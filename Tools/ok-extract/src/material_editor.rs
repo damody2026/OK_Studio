@@ -910,6 +910,32 @@ pub(crate) fn report_face_composite(png: &[u8]) {
 /// (`OK_FACE_UV_RECT`, the band `report_face_uv_rect` resolved to vertices), so the original's 92 has
 /// something to be compared against. `_notusetexspecular` is listed as `declared-default` when the material
 /// never carried it: our declared default is 0 (`KKUTSBindings.inl:311`), which removes the R term entirely.
+/// **Which site wrote (or erased) a texture's runtime settings, by name.**
+///
+/// There are at least nine places that write `runtime_textures`, and two guesses at "the one the face goes
+/// through" were both wrong -- each costing the B line a full card open to disprove (2026-12-12). So instead
+/// of a third guess, every writer says its own name: open a card, grep `RTSITE`, and the last line for a
+/// property is the one that decided it. The cost is one line per write; what it buys is that the next person
+/// to change a texture flag can see in one line whether they changed the path their card actually takes.
+///
+/// `OK_RTSITE=1` (or any of the texture-diagnostic vars) turns it on; `property` filters to the ones asked
+/// for, because a whole open writes hundreds of these.
+pub(crate) fn log_rt_site(site: &str, part: &str, property: &str, settings: Option<[i32; 5]>) {
+    static WANT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let want = WANT.get_or_init(|| {
+        std::env::var("OK_RTSITE").ok()
+            .or_else(|| std::env::var_os("OK_CARD_TEX_SIZES").map(|_| "_DetailMask".to_owned()))
+    });
+    let Some(want) = want.as_deref() else { return };
+    // "1" means every property; anything else is a comma-separated list of the ones to follow.
+    if want != "1" && !want.split(',').any(|p| p.trim().eq_ignore_ascii_case(property)) { return }
+    match settings {
+        Some(s) => crate::ok_log!("ok-extract: RTSITE site={site} part={part} property={property} \
+                                   srgb={} settings=[filter{} wrap{},{} mip{}]", s[3], s[0], s[1], s[2], s[4]),
+        None => crate::ok_log!("ok-extract: RTSITE site={site} part={part} property={property} REMOVED"),
+    }
+}
+
 /// **The face's final main texture: who made it, how big it is, and what sRGB it carries.**
 ///
 /// This exists because of a whole night of "Rust is right and the picture did not move". The face's texture
