@@ -10139,3 +10139,45 @@ A 线正在改那个档，**所以引用那个档的行号时要连同当下的 
 **腹部那个洞是渲染出来的，CLI 看不到** ⇒ **成因侧的读数（身体 prefab／材质／uncensor asset）在我这里，
 画面在 B 线那里** ⇒ **而那就是协调者把正向与反面分给两边做的理由。**
 
+## §AR127　门补出牙了；**而那一刀虽然是对的，它并不是那个洞的成因**
+
+### ① 门的三段（它自己的反面臂）
+
+| 状态 | `cargo test --release --lib body_sex_follows` |
+|---|---|
+| 正向 | `test mods::body_sex_follows_the_resolved_body_not_the_card ... ok`（1 passed） |
+| **翻回去**（`body_sex_for_card` 回传 `card_sex`） | **`FAILED`** ⇒ `assertion left == right failed: a male card naming the female body is drawn with the female body's assets` |
+| 还原後 | `ok`（而 `NEGATIVE ARM` 剩 0 行、`git diff` 空） |
+
+⇒ **而它原本不红的原因是第三次「那个数字答的不是我的问题」**：**它断言的是 `default_body_source`（描述表），
+而那张表在这一刀之前就已经是对的。**
+
+### ② 那一行诊断的两个「没有」都修了，而它立刻带回一个新读数
+
+```
+修好    body base prefab p_cf_body_00 (body sex 1, card sex 0), o_body_a 2479 verts
+翻回去  body base prefab p_cm_body_00 (body sex 0, card sex 0), o_body_a 6823 verts
+两支    uncensor body guid=Default.Body.Female <- … asset=p_cf_body_00 verts=8302 (was 6823)
+```
+⇒ **两支的「was」都是 6823** ⇒ **下游真正被换掉的那一份是 6823，不是我这一行量到的 2479**
+（它取 `body_meshes` 里**第一个** `o_body_a`，而**女体支不按 prefab 过滤**）
+⇒ **这一行答得了「走了哪一支」，答不了「下游用的是哪一份」** —— 写在提交讯息里，没有让它看起来更强。
+
+### ⇒ ③ **而我那两个候选，一个按构造死、一个被读数掏空**
+
+| 候选 | 读数 | 结论 |
+|---|---|---|
+| **塑形循卡的性别** | `apply_body_shape_keys_masked`（`shape.rs:1674-1814`）里**循 sex 的分支只有两个**：`head_size`／`neck_size` ＝ 0.91 | **按构造死**：那两个只缩**头与颈**，**碰不到腹部** |
+| **`mmdd` 的 rest 模板** | `mmdd.rs:2220` 在 **`populate_session_shoe_meta`** 里，而它只被 `ffi.rs:1945` 呼叫 | **不是身体塑形**（是鞋的 meta），而且**只有读卡器那条路会走** |
+| 女体支没过滤 prefab | 两支的 `was` 都是 6823 ⇒ 最後的身体网格两支相同（uncensor 的 8302） | **削弱**：它影响骨架那一份，而画出来的网格两支一样 |
+
+### ⇒ ④ 所以这一刀的身分要重新写一次（**它是对的，但它不是那个洞**）
+
+- **它修的是真的**：**原作 c12 的身体材质是 `cf_m_body`，而我们画 `cm_m_body`**（B 线两侧实测）
+  ⇒ 改完**材质对上了、卡自己的 ME 身体覆写也终於落上**（`became=KKUTS`）⇒ **两个独立的正向见证。**
+- **而它不是那个洞的成因**：**c12 躯干在这一刀前後只差 19 / 400,000 像素**，**而那个洞一模一样**
+  ⇒ **洞的成因在两支里都一样** ⇒ **也就是它与「性别挑错」无关。**
+⇒ **而那把我自己那个叙述推翻一半**：**「男体几何穿出女装」整个解释死掉**（网格一直是女体的 8302）
+⇒ **剩下的只能是「同一个身体与同一件衣服，在我们这边与原作那边贴合得不一样」**
+⇒ **下一个读数是几何的对照（腹部那一圈我们的点在不在衣服里面），而那只有探针／读卡器那一侧量得到。**
+
