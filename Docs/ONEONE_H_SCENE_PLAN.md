@@ -501,3 +501,29 @@ game.log 每一聲都有 `H scene: her short gasp <組> in Idle: <檔> (20 to pi
 **和原作不一樣的地方**：原作每個時機是固定的錄音編號，這裡只傳出「是哪個時機」，句子由 AI 寫、TTS 唸，所以同一個時機
 每次講的不一樣；TTS 走街區既有的那條路，沒有把哪一家服務寫進規則或面板裡（要換只改街區那一層）。另外原作的 0xx／1xx
 還有一批「他問她答」的台詞，那部分走的是她回答玩家的既有路徑（`React`／`TakeLine`），不在這條待機計時上。
+
+## 給 H 場景移植的注意事項：**同一張男卡，讀卡器用卡上的值，而 H 場景用 0.6**
+
+**2026-12-12（E 線 e-painpoints，從 §AR145 的讀碼搬過來的；兩邊都不是 bug）。**
+
+原作把男卡的身長強制成 `exType == 0 ? 0.6 : 1`，**而那一行寫在 `ChaControl.Initialize` 裡、寫在 `chaFile` 上**
+（KKS `ChaControl.cs:254`：`base.chaFile.custom.body.shapeValueBody[0] = ((base.exType == 0) ? 0.6f : 1f);`
+KK 同一行在 `ChaControl.cs:239`，三元寫法相反而結果相同）⇒ **所以結果取決於卡的資料是在它之前還是之後被載入**：
+
+| 路徑 | 呼叫形式 | 誰最後寫 | 結果 |
+|---|---|---|---|
+| **H 場景**（移植的目標） | `CreateMale(0, parent, 0, chaFileControl2)`（KKS `HSceneProc.cs:1570`） | **`Initialize` 在後** | **強制 0.6 生效** |
+| 雙人拍照 | `CreateMale(0, parent, 0, chaFileControl)`（KKS `TwoShot.cs:421`、`TwoShotTest.cs:56`） | `Initialize` 在後 | 同上，**0.6** |
+| **CharaStudio**（我們的讀卡器對照的那條） | `CreateMale(0, Scene.commonSpace, -1)` 然後 `chaFile.LoadCharaFile(...)`（KKS `Studio/AddObjectMale.cs:14-15`） | **卡在後** | **卡上的值**（例如 1.1499999） |
+
+⇒ **所以做 1 對 1／H 場景時，男角的身長要用 0.6，而讀卡器裡同一張卡是卡上的值 —— 兩者都對，不是矛盾。**
+⇒ **而我們的 `shape::apply_body_shape_keys_masked` 不強制**（那是讀卡器的行為，2026-12-12 量過原作的 Studio 確認：
+全身 775 px 對我們 778 px、頭／身比 0.1574 對 0.1581）⇒ **H 場景要那個 0.6 的話，要在 H 場景那一側給，
+不要改那個共用漏斗**（改了讀卡器會跟著錯，而那正是 `160457d90` 被回退的原因）。
+⇒ **而女角不受影響**（`_sex == 0` 才有這一行）。
+
+### 判準
+
+**若日後有人拿本篇遊戲的截圖對照讀卡器、覺得我們「太高」** —— 那不是 bug，**是這張表的第三列對第一列**；
+**而 H 場景自己的畫面要對的是第一列。**
+
