@@ -8425,6 +8425,17 @@ bool AKKPreviewActor::LoadSessionBatch(FString& OutError, int32 PartLimit, bool 
 				Kept.Entries + Keep.Entries, double(Kept.Bytes + Keep.Bytes) / 1048576.0);
 	}
 	if (!MaterialOverrides.IsEmpty()) ApplyMaterialOverrides();
+	// **okAp：静止时也把挂点套上去。**这里是载入全部做完的地方（鉴链已经解得出来），
+	// 而开卡那两个出口太早、算不出来。不做的话静止画在降级点、播放画在挂点
+	// ⇒ 开始播放的瞬间会跳 ~20 cm（2026-12-11 实机：136.71 → 116.77）。
+	if (const int32 Rested = Session.ApplyAccessoryParentsAtRest(); Rested > 0)
+	{
+		UE_LOG(LogTemp, Display, TEXT("OK okAp applied at rest: %d part(s)"), Rested);
+		// **写进去了不等於画出来动了**（2026-12-11 实机：`solved: 1` 而画的还在 136.71）：
+		// 静止时没有人再蒙皮一次，几何是载入时就发布好的 ⇒ 套完要自己触发一帧。
+		// 只在真的有 okAp 的卡上多跑这一帧。
+		if (PoseMode == 0 && Session.StaticInteractionFrame(0.f)) ApplyPoseFrame(0.f);
+	}
 	return true;
 }
 

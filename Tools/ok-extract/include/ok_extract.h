@@ -624,6 +624,9 @@ int32_t ok_session_set_body_dynamic_enabled(OkSession* session, int32_t kind, in
 int32_t ok_session_dynamic_chains_json(OkSession* session, uint8_t* out, int32_t cap);
 /* Accessories hung on another accessory's bone (okAp): rows read for this outfit, how many got the parent's
  * solved attach point, and the entries. JSON. Size with a null out. */
+/* Apply the okAp attach points at rest (no animation playing). Returns the number of
+   parts that now carry an external parent, or -1 for an invalid session. */
+int32_t ok_session_apply_acc_parents_at_rest(OkSession* session);
 int32_t ok_session_acc_parents_json(OkSession* session, uint8_t* out, int32_t cap);
 /* Her skin where he lifts it cut finer, one-on-one only: once, after opening, before the mesh is built. The vertices
  * added, -1 without a session. */

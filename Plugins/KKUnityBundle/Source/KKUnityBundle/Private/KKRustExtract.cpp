@@ -2074,6 +2074,14 @@ FString FOkSession::DynamicChainsJson() const
     return UTF8_TO_TCHAR(reinterpret_cast<const char*>(Bytes.GetData()));
 }
 
+int32 FOkSession::ApplyAccessoryParentsAtRest() const
+{
+    // **静止时也套上挂点**：开卡时鉴链还没解出来，载入全部做完之後才算得出来。
+    // 不呼叫的话，静止画在降级点、播放画在挂点 ⇒ 开始播放会跳 ~20 cm。
+    if (!Handle) return -1;
+    return ok_session_apply_acc_parents_at_rest(Handle);
+}
+
 FString FOkSession::AccessoryParentsJson() const
 {
     if (!Handle) return {};

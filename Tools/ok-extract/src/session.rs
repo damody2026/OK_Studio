@@ -9162,6 +9162,13 @@ impl OkSession {
     /// **接缝**：这里呼叫的 `acc_parent_bone_world` **正是每帧那条路用的同一支几何**
     /// ⇒ 静止时的位置与「开始播放後第一帧」的位置**由构造相同**，
     /// 使用者按下播放的瞬间不会看到子饰品跳一下。（而那一条仍要量，不是只靠构造。）
+    /// 有几个 part 身上带着 `ext_parent_world` —— 给上面那支 FFI 回报用，
+    /// **而「写进去了」与「画出来动了」是两件事**，所以它只报前者。
+    pub(crate) fn ext_parent_part_count(&self) -> i32 {
+        self.parts.iter().filter(|p| p.runtime_accessory.as_ref()
+            .is_some_and(|r| r.ext_parent_world.is_some())).count() as i32
+    }
+
     pub(crate) fn apply_acc_parents_at_rest(&mut self) {
         if self.acc_parents.is_empty() { return }
         let want: Vec<(usize, crate::pose::Mat4)> = self.acc_parents.iter()
