@@ -895,9 +895,10 @@ pub struct SessionPart {
     /// **换父之前**那根跟随骨（`okAp` 的 retarget 会覆盖 `rigid_follow_bone`）。
     /// **「搬过去」要用它**：子相对旧父的 offset，就是它该相对新父保持的那个 offset。
     pub(crate) rigid_follow_orig: Option<String>,
-    /// 这个刚性子的顶点已经被搬到新父了（`apply_acc_parents_at_rest` 每次都会被呼叫，
-    /// 而这件事只能做一次）。
-    pub(crate) rigid_reparented: bool,
+    /// **搬完时的质心**（`None` ＝ 从来没搬过）。
+    /// **幂等的目标状态，不是「做过了」** —— 开卡流程会重新生成 `positions`，
+    /// 而一个 `bool` 会把重建之後真正需要的那一次挡掉（2026-12-11 量到）。
+    pub(crate) rigid_reparent_mark: Option<[f32; 3]>,
     pub(crate) runtime_accessory: Option<AccessoryRuntime>,
     pub mouth_patterns: Vec<(i32, i32)>,
     pub eye_patterns: Vec<(i32, i32)>,
@@ -1403,7 +1404,7 @@ impl SessionPart {
             parent_bone: mesh.parent_bone.clone(),
             rigid_follow_bone: mesh.rigid_follow_bone.clone(),
             rigid_follow_orig: None,
-            rigid_reparented: false,
+            rigid_reparent_mark: None,
             runtime_accessory: None,
             mouth_patterns: Vec::new(),
             eye_patterns: Vec::new(),
@@ -5154,7 +5155,7 @@ impl PartBlob {
             parent_bone: self.parent_bone,
             rigid_follow_bone: self.rigid_follow_bone,
             rigid_follow_orig: None,
-            rigid_reparented: false,
+            rigid_reparent_mark: None,
             runtime_accessory: self.runtime_accessory,
             mouth_patterns: self.mouth_patterns,
             eye_patterns: self.eye_patterns,
@@ -9222,7 +9223,7 @@ impl OkSession {
     pub(crate) fn ext_parent_part_count(&self) -> i32 {
         let runtime = self.parts.iter().filter(|p| p.runtime_accessory.as_ref()
             .is_some_and(|r| r.ext_parent_world.is_some())).count();
-        let moved = self.parts.iter().filter(|p| p.rigid_reparented).count();
+        let moved = self.parts.iter().filter(|p| p.rigid_reparent_mark.is_some()).count();
         (runtime + moved) as i32
     }
 
@@ -9259,12 +9260,15 @@ impl OkSession {
         for e in &rows {
             let Some(new_w) = self.acc_parent_bone_world(&e.bone) else { continue };
             for i in self.parts_of_accessory_slot_any(e.slot) {
-                let (orig, done, rigid) = match self.parts.get(i) {
-                    Some(p) => (p.rigid_follow_orig.clone(), p.rigid_reparented,
-                        p.runtime_accessory.is_none()),
+                let (orig, mark, rigid, now) = match self.parts.get(i) {
+                    Some(p) => (p.rigid_follow_orig.clone(), p.rigid_reparent_mark,
+                        p.runtime_accessory.is_none(),
+                        crate::acc_parent_ext::centroid_of(&p.positions)),
                     None => continue,
                 };
-                if done || !rigid { continue }
+                // **幂等**：在搬完的位置上就跳过，被重建回原处就再搬一次。
+                if !rigid { continue }
+                if !crate::acc_parent_ext::needs_reparent(mark, now, 0.001) { continue }
                 let Some(orig) = orig else { continue };
                 let Some(old_w) = crate::bone_world(self.body_skel.as_ref(),
                     self.head_skel.as_ref(), &orig) else { continue };
@@ -9276,7 +9280,7 @@ impl OkSession {
                 for v in p.positions.iter_mut() {
                     *v = crate::pose::mat_vec(&m, *v);
                 }
-                p.rigid_reparented = true;
+                p.rigid_reparent_mark = Some(crate::acc_parent_ext::centroid_of(&p.positions));
                 // **验收腿**（协调者 2026-12-11 ②）：**父局部座标系里的 offset**。
                 // `new_local == old_local` **按构造必然成立**（`M = new × old⁻¹`）
                 // ⇒ 所以把它印出来只是一道回归门；
@@ -9688,7 +9692,7 @@ mod rigid_offset_selfcheck {
                 let c = crate::acc_parent_ext::centroid_of(&p.positions);
                 println!("RIGOFF with-okAp centroid_cm=({:.3},{:.3},{:.3}) follow={:?} moved={}",
                     c[0] * 100.0, c[1] * 100.0, c[2] * 100.0, p.rigid_follow_bone,
-                    p.rigid_reparented);
+                    p.rigid_reparent_mark.is_some());
             }
             std::env::remove_var("OK_OKAP_TRACE");
         }
