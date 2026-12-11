@@ -161,9 +161,11 @@ public sealed class KKCardShot : BaseUnityPlugin {
                     var cols = new List<string> { PathOf(r.transform), i.ToString(), m.name, m.shader == null ? "null" : m.shader.name };
                     // "c:<name>" reads a colour (GetColor, r,g,b,a as the material holds it) instead of a float (264-234).
                     foreach (string p in props) {
-                        bool col = p.StartsWith("c:"); string pn = col ? p.Substring(2) : p;
+                        // "t:<name>" reads which texture is bound (name(WxH), or "null" when the slot is empty).
+                        bool col = p.StartsWith("c:"); bool tx = p.StartsWith("t:"); string pn = (col || tx) ? p.Substring(2) : p;
                         if (!m.HasProperty(pn)) { cols.Add("absent"); continue; }
-                        if (col) { Color c = m.GetColor(pn); cols.Add(R(c.r) + "," + R(c.g) + "," + R(c.b) + "," + R(c.a)); }
+                        if (tx) { Texture t = m.GetTexture(pn); cols.Add(t == null ? "null" : t.name + "(" + t.width + "x" + t.height + ")"); }
+                        else if (col) { Color c = m.GetColor(pn); cols.Add(R(c.r) + "," + R(c.g) + "," + R(c.b) + "," + R(c.a)); }
                         else cols.Add(R(m.GetFloat(pn)));
                     }
                     w.WriteLine(string.Join("\t", cols.ToArray()));
