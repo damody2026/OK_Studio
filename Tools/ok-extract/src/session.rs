@@ -5069,7 +5069,12 @@ pub fn open(game: &Path, card: Option<&Path>, outfit: i32) -> Result<OkSession, 
         // 挂到另一个饰品的骨（`okAp`）：只收**这一套**的条目 —— 槽按套各自一份。
         // 坏掉的 chunk **不当成空的**：开卡就报错（那是「失败要回『没有』」的同族 ——
         // 静默吞掉会让饰品挂在降级值上，而使用者以为自己设的那个挂点生效了）。
-        if let Some(raw) = crate::oklib::png_chunk(&bytes, crate::acc_parent_ext::CHUNK) {
+        // `OK_NO_OKAP=1`：**明确地扮演一个不懂 `okAp` 的读取端**（`OK_NOCACHE` 那一族的开关）。
+        // 通则七的另一半（「原作读到会怎么办」）要靠它验，而不是靠「手边刚好有一支旧 exe」——
+        // 2026-12-11 那行读数是两个 target dir 的巧合拿到的：**结果有效，取得方式不可重复**。
+        let ignore_okap = std::env::var("OK_NO_OKAP").is_ok_and(|v| v != "0");
+        if let Some(raw) = crate::oklib::png_chunk(&bytes, crate::acc_parent_ext::CHUNK)
+            .filter(|_| !ignore_okap) {
             let rows = crate::acc_parent_ext::decode(raw)?;
             let want = outfit.max(0) as usize;
             sess.acc_parents = rows.into_iter().filter(|e| e.outfit == want).collect();

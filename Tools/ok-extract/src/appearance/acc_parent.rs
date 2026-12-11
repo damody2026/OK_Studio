@@ -357,3 +357,47 @@ mod one_spelling_tests {
         assert_eq!(open.matches("b\"okAp\"").count(), 0, "开卡那侧出现了 chunk 名的字面值");
     }
 }
+
+#[cfg(test)]
+mod open_reads_it_diag {
+    /// 开一张真卡，印出 `open` 收进 `acc_parents` 的条目数。
+    /// `OK_OKAP_CARD=<卡>`（可加 `OK_OKAP_LIB=<基础库>`），输出 `OKAPOPEN <卡> rows=<n>`。
+    #[test]
+    #[ignore]
+    fn diag_open_populates_acc_parents() {
+        let Ok(card) = std::env::var("OK_OKAP_CARD") else { println!("OKAPOPEN no-card"); return };
+        let lib = std::env::var("OK_OKAP_LIB")
+            .unwrap_or_else(|_| "E:/OpenKoikatsu/Content/IndependentResources/base_v1".into());
+        std::env::set_var("OK_BUILTIN_RESOURCES", &lib);
+        // **照 FFI 那一支的次序**：OK 卡要先经 `root_for_card`，否则 `session::open` 会把它
+        // 当原作卡、去找 abdata（2026-12-11 这个诊断第一次就是这样错的）。
+        let p = std::path::Path::new(&card);
+        let root = crate::oklib::root_for_card(std::path::Path::new("X:/NoGame"), Some(p));
+        match crate::session::open(&root, Some(p), 0) {
+            Ok(s) => println!("OKAPOPEN {card} rows={} {:?}", s.acc_parents.len(), s.acc_parents),
+            Err(e) => println!("OKAPOPEN {card} open-failed {e}"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod ignoring_reader_tests {
+    /// **「忽略 `okAp` 的读取端」是一条明确的路，不是一次巧合。**
+    ///
+    /// 2026-12-11 那行读数（不懂 `okAp` 的旧 exe 把卡开起来了）是**两个 target dir 的巧合**
+    /// 拿到的 —— 结果有效，**取得方式不可重复**。`OK_NO_OKAP=1` 把它变成设计：
+    /// 同一支 exe、同一张卡，开关一开就是那个读取端。
+    #[test]
+    fn the_ignoring_reader_is_a_switch_not_a_coincidence() {
+        // **这里不必切掉「门自己」**：这道门在 `acc_parent.rs`，被测的文字在 `session.rs`
+        // ——不同档 ⇒ 断言的讯息不可能被自己找到。（切法只在门与被测文字同一个档时才需要；
+        // 而 `session.rs` 的第一个 `#[cfg(test)]` 出现在第 382 字处，照切会只剩开头那一段。）
+        let prod = include_str!("../session.rs");
+        assert!(prod.len() > 100_000, "来源档读不到：{}", prod.len());
+        assert!(prod.contains(r#"std::env::var("OK_NO_OKAP")"#),
+            "那个开关不见了 —— 「原作读到会怎么办」就又只能靠手边刚好有一支旧 exe");
+        // 开关一开，那段读取整个不走：`filter` 挂在 `png_chunk` 的结果上。
+        assert!(prod.contains(".filter(|_| !ignore_okap)"),
+            "开关没有真的挡住那段读取（写法变了就改这道门，并说出原本钉的是什么）");
+    }
+}

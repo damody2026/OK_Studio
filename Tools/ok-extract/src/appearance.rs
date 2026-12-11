@@ -671,6 +671,13 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
   let original=crate::gamefs::read(text(&r,"card")?).map_err(|e|e.to_string())?;let outfit=r["outfit"].as_u64().unwrap_or(0) as usize;
   let output=Path::new(text(&r,"output")?);if output.ok_exists(){return Err("外觀輸出已存在".into());}
   let raw=acc_parent::apply(&original,outfit,&r)?;
+  // `in_place`：**不重建预览、直接写卡**。OK 卡要的就是这条 —— 它自己带着资源（`okLc`），
+  // 重建会把它当原作卡、要遊戲的 abdata，产出的又是引用 `v1` 的 portable 卡。
+  // 而挂点这件事**不改任何部件**（只改 `parentKey` 与 `okAp`）⇒ 没有东西需要重建。
+  if r["in_place"].as_bool()==Some(true){
+   std::fs::write(output,&raw).map_err(|e|e.to_string())?;
+   return Ok(json!({"valid":true,"card":text(&r,"output")?,"in_place":true,"bytes":raw.len()}));
+  }
   return export_edited(root,&r,&raw,output);
  }
  if text(&r,"action")?=="material_paste"{
