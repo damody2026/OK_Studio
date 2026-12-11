@@ -965,9 +965,20 @@ pub(crate) fn apply_me_shader(
     let key = (ot, if ot == 4 { 0 } else { outfit }, slot, crate::card::me_mat_key(&material.name));
     if overrides.is_none_or(|map| !map.contains_key(&key)) {
         let name = material_name.unwrap_or_else(|| "-".to_owned());
+        // **What the card wrote, beside what we asked for.** `key=` alone says what we looked up, so a miss
+        // reads as "the card has nothing for this material" when it can equally mean "the card wrote it
+        // under another slot or coordinate". These are every record the card holds for this material, with
+        // its own slot and coordinate -- the container-contents rule applied to a map lookup. Measured over
+        // six KK cards: of 305 ME shader records, the 20 in the character family are all at slot 0, so this
+        // prints an empty list on that corpus and would have printed the gap on a card that differs.
+        let elsewhere: Vec<String> = overrides.map_or_else(Vec::new, |map| map.keys()
+            .filter(|(k_ot, _, _, k_mat)| *k_ot == ot && *k_mat == key.3)
+            .map(|(_, coord, slot, _)| format!("coord{coord}/slot{slot}"))
+            .collect());
         crate::profile::line(format!(
-            "ok-extract: me shader ask role={role} part={} material={name} want=- supported=- \
-             why=no-request key=({ot},{},{slot})", mesh.name, if ot == 4 { 0 } else { outfit }));
+            "ok-extract: me shader ask why=no-request role={role} part={} material={name} want=- \
+             supported=- key=({ot},{},{slot}) card_records_for_this_material={elsewhere:?}",
+            mesh.name, if ot == 4 { 0 } else { outfit }));
     }
     if let Some((shader, queue)) = overrides.and_then(|map| map.get(&key)) {
         // MaterialAPI.SetShader returns false when the requested shader is not
@@ -1006,9 +1017,14 @@ pub(crate) fn apply_me_shader(
         // only read in the `in-list` branch, so before the generation's list was read on a KK root
         // nothing reached it and every part had `rim=None`. It changes shading, so it needs its own
         // count and its own before/after, not a ride on this cut (2026-12-07).
-        crate::profile::line(format!("ok-extract: me shader switch role={role} material={} \
-            want={shader} registered={registered} why={} rim={has_rim:?} was={was} became={}",
-            key.3, me_shader_last_reason(), material.shader));
+        // **`why=` first, because that is the field a reader comes for and the one a cut line loses.**
+        // The label itself is complete at the source (`&'static str`), but a log read through a grep window
+        // or a column-limited viewer drops the tail, and `tree-no-usable-registration` and
+        // `tree-no-usable-...` are not the same answer. Putting the decisive field in front of the
+        // descriptive ones costs nothing and survives any truncation (B line, 2026-12-12).
+        crate::profile::line(format!("ok-extract: me shader switch why={} role={role} material={} \
+            want={shader} registered={registered} rim={has_rim:?} was={was} became={}",
+            me_shader_last_reason(), key.3, material.shader));
         if let Some(queue) = queue { material.render_queue = *queue; }
     }
 }
