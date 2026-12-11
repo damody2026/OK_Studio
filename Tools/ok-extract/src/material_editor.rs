@@ -831,6 +831,52 @@ pub(crate) fn relief_stats(w: u32, h: u32, luma: &[u8], r: u32, cells: u32)
     (deepest, inner, c10, c20, c30, grid)
 }
 
+/// **The card's MaterialEditor shade colour, applied to the part that was just emitted.**
+///
+/// `push.rs:659` has done this for clothes and accessories all along; the character's own meshes are emitted at
+/// four separate sites in `extract.rs` (body, face, head details, and the eyeline shadow clone), and none of
+/// them did -- so every ME `shadowcolor` a card set on a character material was dropped. Cards set them in
+/// quantity: of `luo_tianyi_gsf`'s 109 ME colour entries 72 are `shadowcolor`, and `luo_tianyi_sg` carries them
+/// on `cf_m_mayuge_00` and `cf_m_eyeline_kage`, which are two different emit sites. One helper so the four
+/// cannot drift apart.
+///
+/// The property is stored without a leading underscore (`ShadowColor` -> key `shadowcolor`), object type 4
+/// covers body, face and mouth alike (MaterialEditor treats them as one character object), and what separates
+/// them inside it is the material name.
+pub(crate) fn apply_me_shadow_color(
+    card: Option<&crate::card::CardInfo>,
+    outfit: i32,
+    role: &str,
+    mesh: &crate::unity::ExtractedMesh,
+    session_parts: &mut Vec<crate::session::SessionPart>,
+) {
+    let Some(card) = card else { return };
+    let Some(color) = me_shadow_color(Some(&card.me_color), outfit, role, None, mesh) else {
+        // **A miss says which key was asked for.** "the card has no override for this material" and "we asked
+        // under the wrong key" look identical in a picture and have different fixes; `luo_tianyi_sg` carries an
+        // entry for `cf_m_eyeline_kage` that the kage's own emit did not pick up, and without this line the
+        // only way to tell those apart is to guess.
+        if std::env::var_os("OK_ME_COLOR_RAW").is_some() {
+            crate::profile::line(format!(
+                "ok-extract: ME-SHADOW-MISS role={role} part={} ot={:?} slot={:?} key={:?} entries_for_key={}",
+                mesh.name, me_object_type(role), me_slot(role, None),
+                mesh.mat.as_ref().map(|m| crate::card::me_mat_key(&m.name)),
+                card.me_color.keys().filter(|k| Some(&k.3) == mesh.mat.as_ref()
+                    .map(|m| crate::card::me_mat_key(&m.name)).as_ref()).count()));
+        }
+        return;
+    };
+    let Some(part) = session_parts.last_mut() else { return };
+    let was = part.shadow_color;
+    part.shadow_color = color;
+    // **`now=` is read after the write, on purpose.** `EYEFAMILY` prints inside `emit_part`, which runs before
+    // this, so it shows the pre-override value in both arms -- a reverse arm that only dropped the write looked
+    // identical either way and proved nothing (2026-12-11). The discriminating number is this one.
+    crate::profile::line(format!(
+        "ok-extract: ME-SHADOW role={role} part={} was={was:?} me={color:?} now={:?}",
+        mesh.name, part.shadow_color));
+}
+
 /// **Where on the part the step's shade side sits**, split into the same three windows a shoot measures.
 ///
 /// The step model predicts *where* the shade colour is drawn, not how many pixels it covers -- so a count that
@@ -1189,6 +1235,41 @@ pub(crate) fn report_texture_relief(part: &str, png: &[u8]) {
 /// the new question (*which* strokes) confidently and wrongly, so the gate pins a blob at a known place.
 /// The relief instrument. A unit that reads "-33" on flat skin, or "0" on a real stroke, would answer the shoot's
 /// question confidently and wrongly in **either** direction, so the gate pins both ends.
+#[cfg(test)]
+mod me_shadow_apply_tests {
+    #[test]
+    fn the_override_lands_on_the_part_that_was_just_emitted() {
+        // The helper exists so the four character emits cannot drift apart: the clothes path has applied this
+        // since `push.rs:659`, and the head details, the face, the body and the kage are emitted at four
+        // separate call sites. A card overriding `cf_m_body`'s shade colour has to reach the body the same way
+        // one overriding `cf_m_mayuge_00` reaches the brow.
+        let mut mesh = crate::unity::ExtractedMesh::default();
+        let mut mat = crate::unity::MeshMaterial::default();
+        mat.name = "cf_m_body".into();
+        mesh.mat = Some(mat);
+        let mut card = crate::card::CardInfo::default();
+        card.me_color.insert((4, 0, 0, crate::card::me_mat_key("cf_m_body"), "shadowcolor".to_string()),
+            [0.1, 0.2, 0.3, 1.0]);
+        // Built the way `emit_part` builds it; `SessionPart` has no `Default`, and inventing one for a test
+        // would be a second construction path nobody else uses.
+        let mut parts = vec![crate::session::SessionPart::from_mesh("body", &mesh, "opaque", false)];
+        parts[0].shadow_color = [0.628, 0.628, 0.628, 1.0];
+        crate::material_editor::apply_me_shadow_color(Some(&card), 0, "body", &mesh, &mut parts);
+        assert_eq!(parts[0].shadow_color, [0.1, 0.2, 0.3, 1.0],
+            "the body's emit must take the card's override, as the clothes path does");
+        // Control: with no entry for this material the part keeps what it had -- the helper must not write a
+        // default over a value someone else computed.
+        let mut other = crate::unity::ExtractedMesh::default();
+        let mut om = crate::unity::MeshMaterial::default();
+        om.name = "cf_m_face_00".into();
+        other.mat = Some(om);
+        parts[0].shadow_color = [0.5, 0.5, 0.5, 1.0];
+        crate::material_editor::apply_me_shadow_color(Some(&card), 0, "head", &other, &mut parts);
+        assert_eq!(parts[0].shadow_color, [0.5, 0.5, 0.5, 1.0],
+            "no entry for this material means no write at all");
+    }
+}
+
 #[cfg(test)]
 mod me_head_shadow_tests {
     /// **A head material's ME `shadowcolor` must resolve for role `head`.** The card stores the property
