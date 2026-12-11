@@ -9667,6 +9667,16 @@ void AKKPreviewActor::CaptureRigidFollowerNeutral()
 
 // **私有 rig 那条跟随**（2026-12-11）：回传真的套到了几个 part。
 // **回传值就是那道门要断言的那个数** —— 0 代表这一帧一个都没跟上。
+bool AKKPreviewActor::RigidFollowLocalOffset(const FKKLoadedPart& Part, FVector& OutLocalCm) const
+{
+	if (!IsValid(Part.Comp) || Part.RigidFollowBone.IsNone()) { return false; }
+	float Matrix[16];
+	if (!Session.BoneWorldMatrix(Part.RigidFollowBone.ToString(), Matrix)) { return false; }
+	const FTransform BoneWorld = FTransform(OKSkinPaletteToUnreal(Matrix)) * SkeletonWorldTransform();
+	OutLocalCm = BoneWorld.InverseTransformPosition(Part.Comp->GetComponentLocation());
+	return true;
+}
+
 int32 AKKPreviewActor::ApplyRigidFollowersFromSession()
 {
 	TMap<FName,FTransform> Deltas;
