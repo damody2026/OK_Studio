@@ -895,8 +895,15 @@ pub(crate) fn extract_session_from_info(
                 // read it back from the reader's own log instead of trusting the card. **Not** through
                 // `announce_arm`: the shoot reports everything matching `OK arm OK_...=` as an arm that ran, and
                 // this is a card value, not a switch -- saying it that way would claim an arm is on.
+                // **`stage=as_written_here`, and that is not the delivered value.** The delivered one is read far
+                // later, at `session.rs`'s `mesh.mat.float("_linetexon")`, so any writer in between wins over this
+                // line: the card's ME floats (no whitelist) and the XML defaults of a shader switch both can.
+                // 2026-12-11: c09 self-reported 1 here while the shoot read 0 off the live MID -- so this line
+                // answers "what did we compute", never "what did the material get". `profile::late_write` says
+                // when a later writer replaced it (`LATE_WRITE_KEYS`).
                 crate::profile::say_once(format!(
-                    "ok-extract: body line pass _linetexon={line_on} (card.body_draw_add_line={})",
+                    "ok-extract: body line pass _linetexon={line_on} stage=as_written_here \
+                     (card.body_draw_add_line={})",
                     card.body_draw_add_line));
                 mat.floats.insert("_linetexon".into(), line_on);
             }

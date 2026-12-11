@@ -182,7 +182,43 @@ static FMCPObject State(UOKCharacterController* G,FOKCharacterMCPState& S,bool b
   const FString AccParents=G->PreviewActor->Session.AccessoryParentsJson();
   if(!AccParents.IsEmpty()){TSharedPtr<FJsonObject> Parsed;
    const TSharedRef<TJsonReader<>> Reader=TJsonReaderFactory<>::Create(AccParents);
-   if(FJsonSerializer::Deserialize(Reader,Parsed)&&Parsed.IsValid())R->SetObjectField(TEXT("accessory_parents"),Parsed);}}
+   if(FJsonSerializer::Deserialize(Reader,Parsed)&&Parsed.IsValid()){
+    // **那个部件最後落在哪，要由画它的那一侧说。**
+    // Rust 的 `attach_xyz` 说的是「挂点算出来是多少」，而 `solved:1` 说的是「交接发生了」——
+    // **两者都不是「被画出来的那个东西在那里」**（2026-12-11 栽过两次：`rows:1 solved:0`
+    // 「读到了没挂上」，以及截图看不出差别那次）。这里报 component 自己的世界位置。
+    // `drawn_role` 是那个索引对不对的 sanity check（对上了就该是 accessory 那一类）。
+    const TArray<TSharedPtr<FJsonValue>>* Entries=nullptr;
+    if(Parsed->TryGetArrayField(TEXT("entries"),Entries)&&Entries)
+     for(const TSharedPtr<FJsonValue>& V:*Entries){
+      const TSharedPtr<FJsonObject>* E=nullptr; if(!V.IsValid()||!V->TryGetObject(E)||!E) continue;
+      int32 Index=-1; if(!(*E)->TryGetNumberField(TEXT("part_index"),Index)||!G->PreviewActor->Parts.IsValidIndex(Index)) continue;
+      const FKKLoadedPart& Part=G->PreviewActor->Parts[Index];
+      (*E)->SetStringField(TEXT("drawn_role"),Part.Role);
+      if(!IsValid(Part.Comp)) continue;
+      // **component 的变换说不了话**：runtime 饰品的位置**在顶点里**
+      // （UE 侧那段注解讲死了：「Runtime accessories already contain the animated socket
+      // transform in their vertices」）⇒ 它的 component location 几乎永远是原点
+      // （2026-12-11 实测 `[0, 0, -1.24]`）。**画出来那团在哪，要问包围盒。**
+      const FVector Loc=Part.Comp->Bounds.Origin;
+      TArray<TSharedPtr<FJsonValue>> Xyz;
+      Xyz.Add(MakeShared<FJsonValueNumber>(Loc.X));
+      Xyz.Add(MakeShared<FJsonValueNumber>(Loc.Y));
+      Xyz.Add(MakeShared<FJsonValueNumber>(Loc.Z));
+      (*E)->SetArrayField(TEXT("drawn_xyz"),Xyz);
+      (*E)->SetStringField(TEXT("drawn_follow_bone"),Part.RigidFollowBone.IsNone()?TEXT(""):Part.RigidFollowBone.ToString());
+      // 父饰品自己画在哪：若父的 drawn 在头附近而挂点远高於它，错的是**挂点的空间**。
+      int32 TIndex=-1;
+      if((*E)->TryGetNumberField(TEXT("target_part_index"),TIndex)&&G->PreviewActor->Parts.IsValidIndex(TIndex)){
+       const FKKLoadedPart& TPart=G->PreviewActor->Parts[TIndex];
+       if(IsValid(TPart.Comp)){const FVector TLoc=TPart.Comp->Bounds.Origin;
+        TArray<TSharedPtr<FJsonValue>> TXyz;
+        TXyz.Add(MakeShared<FJsonValueNumber>(TLoc.X));
+        TXyz.Add(MakeShared<FJsonValueNumber>(TLoc.Y));
+        TXyz.Add(MakeShared<FJsonValueNumber>(TLoc.Z));
+        (*E)->SetArrayField(TEXT("target_drawn_xyz"),TXyz);}}
+     }
+    R->SetObjectField(TEXT("accessory_parents"),Parsed);}}}
  if(G->PropertyStatus)R->SetStringField(TEXT("property_status"),G->PropertyStatus->GetText().ToString());if(G->AppearanceStatus)R->SetStringField(TEXT("appearance_status"),G->AppearanceStatus->GetText().ToString());if(G->LightingFilterStatus)R->SetStringField(TEXT("filter_status"),G->LightingFilterStatus->GetText().ToString());
  // What this card carries that the property editor cannot reach yet: KKEx sections ok-extract does not know. An
  // audit reads this instead of having to diff the card by hand, and a new one shows up on the first card that has it.

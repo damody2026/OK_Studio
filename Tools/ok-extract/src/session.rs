@@ -496,6 +496,12 @@ impl AccessoryRuntime {
         let attachment_chain=if self.copy_weights_body {None}
             else if let Some(w)=&self.ext_parent_world {crate::placement::ext_accessory_chain(w,&self.local_placement)}
             else {crate::attachment_transform_chain(body,head,&self.parent_key,&self.local_placement)};
+        // 另一支的同一个问题（上一支读到 0 次）。连 `copy_weights_body` 一起印：
+        // 它为真时**整条链被跳过**，那也是一种「带着挂点却没用上」。
+        if self.ext_parent_world.is_some() && std::env::var("OK_OKAP_TRACE").is_ok() {
+            crate::ffi::ffi_log(0, &format!("okAp render-impl ext=1 copy_body={} chain={:?} dbones={}",
+                self.copy_weights_body, attachment_chain.as_ref().map(|c| c.len()), dbones.len()));
+        }
         // A state built from a placement alone (from_placed_source: hair under cf_J_FaceUp_ty, head-local hair) has no
         // attachment ancestry; once the live chain is known it could never be bound (length mismatch), every update
         // returned no geometry and the hair stayed in its local frame at the origin (card reader T-pose). Rebuild it
@@ -562,6 +568,14 @@ impl AccessoryRuntime {
         let attachment_chain=match &self.ext_parent_world {
             Some(w)=>crate::placement::ext_accessory_chain(w,&self.local_placement),
             None=>crate::attachment_transform_chain(body,head,&self.parent_key,&self.local_placement)};
+        // **二分那条「画的路吃不吃挂点」**：这里有一道长度闸（下面那行），
+        // 而我那条扩展链是 2 个 `Tf` —— **长度对不上就整支 return，挂点静默失效**。
+        // 同管线（`ffi_log` ＋ 同一个环境变数），而活性锚是「有 ext 就一定印」。
+        if self.ext_parent_world.is_some() && std::env::var("OK_OKAP_TRACE").is_ok() {
+            crate::ffi::ffi_log(0, &format!("okAp render ext=1 chain={:?} state_len={:?}",
+                attachment_chain.as_ref().map(|c| c.len()),
+                self.state.as_ref().map(|s| s.attachment_len())));
+        }
         let state=self.state.as_mut()?;
         if let Some(chain)=&attachment_chain {if state.attachment_len()!=chain.len()||!state.set_attachment_chain_for_step(chain,true){return None;}}
         else if !state.set_placement_for_step(&placement,true) {return None;}
@@ -2921,10 +2935,10 @@ impl OkSession {
                         let target = self.parts.get(*self.parts_of_accessory_slot(e.target_slot).first()?)?;
                         let t = target.runtime_accessory.as_ref()?;
                         let rig = t.solved_rig()?;
-                        let t_parent = match &t.ext_parent_world { Some(w) => *w,
-                            None => crate::bone_world(body, head, &t.parent_key)? };
-                        crate::acc_parent_ext::attach_point_on_accessory(
-                            &t_parent, &t.local_placement, rig, &e.bone)
+                        // **已解算的 rig 就是世界空间的** —— 再乘 `parent_world · x_local`
+                        // 会多算一次（2026-12-11 实机：骨自己 1.1491 m，乘完 2.2560 m）。
+                        // 两条路（静止那支与这一支）要用同一个结论，否则接缝会跳。
+                        crate::acc_parent_ext::bone_in_private_rig(rig, &e.bone)
                     });
                 let Some(part) = self.parts.get_mut(index) else { continue };
                 if let Some(r) = part.runtime_accessory.as_mut() { r.ext_parent_world = ext; }
@@ -9158,11 +9172,13 @@ impl OkSession {
         let idx = *self.parts_of_accessory_slot(e.target_slot).first()?;
         let t = self.parts.get(idx)?.runtime_accessory.as_ref()?;
         let rig = t.solved_rig()?;
-        let t_parent = match &t.ext_parent_world {
-            Some(w) => *w,
-            None => crate::bone_world(self.body_skel.as_ref(), self.head_skel.as_ref(), &t.parent_key)?,
-        };
-        crate::acc_parent_ext::attach_point_on_accessory(&t_parent, &t.local_placement, rig, bone)
+        // **已解算的 rig 本身就是世界空间的** —— 2026-12-11 实机量到：
+        // 那根骨在 rig 里自己的平移是 1.1491 m（≈114.9 cm，角色尺度），
+        // 而再乘一次 `parent_world · x_local` 得到 2.2560 ≈ 1.1491 + 1.1069 ⇒ **多乘了一次**。
+        // （`attach_point_on_accessory` 的前提是**作者给的**本地 rig；
+        // 我把 `solved_rig()` 喂进去，前提就不成立了。）
+        let _ = &t.local_placement;
+        crate::acc_parent_ext::bone_in_private_rig(rig, bone)
     }
 
     pub fn acc_parents_report(&self) -> serde_json::Value {
@@ -9217,6 +9233,26 @@ impl OkSession {
             // **一个与姿势无关的输出侧读数，在 on／off 之间有差。**
             // 截图在这一格**两个方向都骗过人**（画面说成了而读数说没有；读数说成了而画面
             // 说不出来）⇒ 截图降级成 sanity check，判准换成这个位移。`null` = 算不出来。
+            // **那个部件最後落在哪，要由画它的那一侧说** —— 「算出来了」与
+            // 「被画出来的那个东西在那里」是两件事（2026-12-11 栽过两次）。
+            // UE 用这个索引去拿 component 的世界位置，填成 `drawn_xyz`。
+            "part_index": self.parts_of_accessory_slot(e.slot).first().map(|i| *i as i64),
+            // **那根骨在父的 rig 里自己的平移** —— 一个读数就定得了
+            // 「`parent_world · x_local` 是不是多乘的」：
+            // 若它本身已经接近世界高度，那个 rig 就是世界空间的，组合就错了。
+            // **分母**：这张卡头部骨的 world —— 让「挂接点高过头」从一句观察
+            // 变成一个有分母的读数（协调者 2026-12-11）。
+            "head_xyz": crate::bone_world(self.body_skel.as_ref(), self.head_skel.as_ref(), "cf_j_head")
+                .map(|m| serde_json::json!([m[0][3], m[1][3], m[2][3]])),
+            "bone_raw_xyz": self.parts_of_accessory_slot(e.target_slot).first()
+                .and_then(|i| self.parts.get(*i))
+                .and_then(|p| p.runtime_accessory.as_ref())
+                .and_then(|t| t.solved_rig())
+                .and_then(|rig| crate::acc_parent_ext::bone_in_private_rig(rig, &e.bone))
+                .map(|b| serde_json::json!([b[0][3], b[1][3], b[2][3]])),
+            // **父自己画在哪** —— 用来分辨两个候选：画的那条路没吃挂点，
+            // 还是**挂点本身算在错的空间**（父是头发饰品，它该在头附近）。
+            "target_part_index": self.parts_of_accessory_slot(e.target_slot).first().map(|i| *i as i64),
             "attach_xyz": self.acc_parent_bone_world(&e.bone).map(|m| serde_json::json!(
                 [m[0][3], m[1][3], m[2][3]])),
             // **而 on／off 要在同一次跑里读得出来**：跨两次跑的截图比不了（相位不同），
