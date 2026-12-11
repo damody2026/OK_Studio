@@ -2565,6 +2565,53 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-12（一百三十四）肚子那个洞：Forge 衣服的 clip 链读全了 —— **而剩下的唯一出口是「那些三角面是背面」**
+
+### 一、那条 clip 的三个项（答协调者的「alpha 从哪一个槽来」）
+
+`ForgeAlphaProgram.inl:14-31`（`ForgeOpaqueProgram.inl:16-26` 同形）：
+```
+r0.x = (v6.x != 0) ? 1 : 1 - _outline
+keep = min( max(1-_alpha_a, _AlphaMask.x), max(1-_alpha_b, _AlphaMask.y) ) * _MainTex.w
+clip when min(r0.x, 10*keep) < 0.5
+```
+**寄存器由结构定案**：`struct FOKForgeTexture { Name; Index, Sampler, Dim; }`（`KKRuntimeSharedMaterial.cpp:48`）
+⇒ **第一个数字才是寄存器** ⇒ **Texture4 ＝ `_MainTex`、Texture5 ＝ `_AlphaMask`**（两族相同）。
+**而我先把第二栏读成寄存器、因此说过「clip 跑在 `_Texture2`／`_Texture3` 上」—— 那是错的，更正在此。**
+`_Texture2`／`_Texture3` 是液体图样与它的法线（实测绑的是 `liquid01_t`／`liquid01_n`），**clip 根本不读它们。**
+
+### 二、而三个项逐一对照 B 线的读数
+
+| 项 | 宣告预设／我们交付的 | B 线量到的 | 结论 |
+|---|---|---|---|
+| `_AlphaMask`.xy（被 `_alpha_a/_alpha_b` 启用） | **未绑 ⇒ 宣告 white ⇒ 过**（`ForgeAlphaBindings.inl:100`） | 那两件**没有 `_AlphaMask` 槽** | **不是它**（也解释了「没有那个槽为何仍会消失」的疑问：消失的路不在这一项） |
+| `_MainTex`.w | 合成出来的 MainTex | **0.00% 透明** | **不是它** |
+| `(v6.x != 0) ? 1 : 1 - _outline` | **我们每件衣服都交付 `_outline=1.0`**（实测 klara 八件全是 `Some(1.0)`） | — | **只剩它** |
+
+**而 `v6` 在 forward 那一支是正面旗标**：`KKForgeOpaque.cpp:142`／`KKForgeAlpha.cpp:165`
+`v6 = float4(asfloat(FaceSign>0 ? 0xffffffff : 0), 0, 0, 0)` ⇒ **正面 `v6.x≠0` ⇒ `r0.x=1` ⇒ 不剪**；
+**背面 `v6.x=0` ⇒ `r0.x = 1-_outline = 0` ⇒ 整片剪掉** —— **而那是对的行为**（原作用它在描边开启时藏背面）。
+
+### 三、所以剩下的唯一出口：**那块区域被当成背面在光栅化**
+
+⇒ **假设**：肚子那块的三角面在我们这边是**背面朝向摄影机**（绕序／法线翻转，或该区是内衬的内面）
+⇒ **而 `_outline=1` 时背面按设计被剪掉** ⇒ **布不见、皮肤透出来**
+⇒ **而「两层同一块」正好解释得通**：内衬与外套在肚子那一带都有朝内的面（塞进去的那一段）。
+**而乾净对照也对得上**：c07／c08 同一件 jacket 没有洞 ⇒ **它们那一带的朝向是对的** ⇒ **差别在 c12 的几何／形变**
+（极端体型或 ABMX 把那一带翻过去，或法线反了）。
+
+**判别很窄（给 B 线，一臂）**：**把那两个材质的 `_outline` 设成 0（或强制 `v6.x≠0`）再拍一次**
+⇒ **洞补起来 ⇒ 成因是朝向／绕序，不是 alpha**（那时该查的是那一带的三角面绕序与法线）；
+**洞还在 ⇒ 这条链也排除，回到更上游。**
+**而这一臂天然有反面**：c08 不该有任何变化（它本来就没有洞）。
+
+### 四、新仪器 `CLOTHESCLIP`（常开，每个部件一行）
+
+`part= role= shader= gate= _alpha_a= _alpha_b= _outline= _AlphaMask_slot= alphamask_tex= maintex= liquid=[…]`
+⇒ **三个 clip 项与那个交付闸门在同一行** ⇒ 两张卡的差别是一个 diff，不必再开一次卡。
+**而 `gate=` 是故意印在外面的**：那些槽只在 `source_program || is_kkuts || is_kkuss` 时交付，
+而 `source_program`（`push.rs:752`）是一张 shader 名字白名单 ⇒ **印在分支里面，就会让唯一值得量的那一支沉默。**
+
 ## 2026-12-12（一百三十三）一格：**我们不尊重 overlay 的解析度**（眼睛 ＋ 身体画布合并）
 
 ### 一、三个参考值并排（而「丢几倍」取决於忠於哪一个）

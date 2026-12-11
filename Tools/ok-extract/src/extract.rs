@@ -3256,18 +3256,46 @@ fn bake_clothes_create_memo(game_root: &Path, card: &CardInfo, outfit: i32, part
 pub(crate) fn add_draw_liquid_textures(bundle: &crate::unity::ParsedBundle, mat: &crate::unity::MeshMaterial, mesh: &mut ExtractedMesh, orient: bool) {
     for property in ["_liquidmask", "_Texture2", "_Texture3"] {
         let Some(name) = mat.slot(property) else { continue };
-        let Some(png) = bundle.texture_png_named(name) else { continue };
+        let Some(png) = bundle.texture_png_named(name) else {
+            // **`_Texture2` unbound means the garment disappears, and this was the silent path to it.**
+            // `ForgeAlphaProgram.inl:24-31` samples Texture4 -- `_Texture2` by the forward table
+            // (`ForgeAlphaBindings.inl:40`) -- takes its `.w` as the opacity (`o0.w=r0.y`), and clips the texel
+            // when `min(r0.x, 10*alpha) < 0.5`. `_Texture2`'s declared default is **black**
+            // (`ForgeAlphaBindings.inl:112`), so a slot we failed to fill leaves alpha 0 and every texel of
+            // that material is clipped: cloth gone, skin behind it visible. The clip never reads `_AlphaMask`,
+            // which is why a garment with no `_AlphaMask` slot can still vanish.
+            // The old code skipped here without a word, and the only trace was an `OK_DIAG` `eprintln!` that
+            // UE cannot hear either. A named slot we could not decode is a defect, so it says so always.
+            crate::ok_log!("ok-extract: ERROR clothes texture slot {property}={name:?} on {} (material {}) \
+                could not be decoded from its bundle; the shader's declared default applies, and for \
+                _Texture2 that default is black alpha, which clips the whole material",
+                mesh.name, mat.name);
+            continue;
+        };
         mesh.shader_extra_textures.insert(property.into(), if orient { orient_raw_mask(png) } else { png });
         if let Some(s) = bundle.texture_sampling_named(name) {
             mesh.runtime_textures.insert(property.into(), [s.filter, s.wrap_u, s.wrap_v, i32::from(s.srgb), s.mip_count]);
         }
     }
-    if std::env::var_os("OK_DIAG").is_some() {
-        eprintln!("ok-extract: draw liquid {} mat={} slots={:?}", mesh.name, mat.name,
-            ["_liquidmask", "_Texture2", "_Texture3"].map(|p| mat.slot(p).map(str::to_string)));
-        eprintln!("ok-extract: draw liquid decoded={:?}",
-            ["_liquidmask", "_Texture2", "_Texture3"].map(|p| mesh.shader_extra_textures.get(p).map_or(0, Vec::len)));
-    }
+    // Always, not behind `OK_DIAG`: `_Texture2` carries the opacity this family is clipped on, so "which of
+    // these three ended up bound" is the first thing anyone asks when a garment is missing. `bound=0` for
+    // `_Texture2` on a part that should be visible is the whole answer, and it used to take a rebuild with an
+    // env var to see it. Sizes come from the PNG's own IHDR so a 0-byte and a real image cannot be confused.
+    let dims = |p: &str| -> String {
+        match mesh.shader_extra_textures.get(p) {
+            None => "absent".to_owned(),
+            Some(b) if b.len() >= 24 && &b[1..4] == b"PNG" => {
+                let n = |o: usize| u32::from_be_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+                format!("{}x{}", n(16), n(20))
+            }
+            Some(b) => format!("{}B not-a-png", b.len()),
+        }
+    };
+    crate::ok_log!("ok-extract: CLOTHESCLIP {} mat={} slots={:?} bound=[_liquidmask {} _Texture2 {} _Texture3 {}] \
+        (the clip reads _Texture2.a; its declared default is black)",
+        mesh.name, mat.name,
+        ["_liquidmask", "_Texture2", "_Texture3"].map(|p| mat.slot(p).map(str::to_string)),
+        dims("_liquidmask"), dims("_Texture2"), dims("_Texture3"));
 }
 
 fn base_bundles_stage(game_root: &Path, parsed_card: &Option<CardInfo>, vanilla: &ChaListCatalog,

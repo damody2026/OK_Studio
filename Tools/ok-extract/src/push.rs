@@ -514,6 +514,44 @@ impl<'a, 's> PushCtx<'a, 's> {
                     mesh.shader_extra_textures.insert("_NormalMap".into(), png.clone());
                 }
             }
+            // **The three terms a Forge garment is clipped on, for the part that goes missing.**
+            // `ForgeAlphaProgram.inl:14-31` (and `ForgeOpaqueProgram.inl:16-26`, the same shape) computes
+            //   `r0.x = (v6.x != 0) ? 1 : 1 - _outline`
+            //   `keep = min(max(1-_alpha_a, _AlphaMask.x), max(1-_alpha_b, _AlphaMask.y)) * _MainTex.w`
+            //   clip when `min(r0.x, 10*keep) < 0.5`
+            // The registers come from `struct FOKForgeTexture {Name; Index, Sampler, Dim;}`
+            // (`KKRuntimeSharedMaterial.cpp:48`): the **first** number is the register, so Texture4 is
+            // `_MainTex` and Texture5 is `_AlphaMask` in both recipes. I first read the second column as the
+            // register and concluded the clip ran on `_Texture2`/`_Texture3` -- it does not, and the struct is
+            // what settles it; `_Texture2`/`_Texture3` are the liquid pattern and its normal (`liquid01_t`,
+            // `liquid01_n`, measured on a card), which the clip never reads.
+            // So the three ways a garment can vanish here are: `_AlphaMask`'s A/B channels, *enabled* by
+            // `_alpha_a`/`_alpha_b` being 1 (unbound `_AlphaMask` is declared **white** and passes);
+            // `_MainTex`'s alpha; and `_outline` where the facing flag `v6.x` is 0.
+            // The gate value is on the line on purpose: these slots are delivered only when
+            // `source_program || is_kkuts || is_kkuss`, and `source_program` (`push.rs:752`) is a whitelist of
+            // shader names -- printing inside the branch would leave the one case worth measuring silent.
+            if let Some(mat) = mesh.mat.as_ref() {
+                let dims = |p: &str| -> String {
+                    match mesh.shader_extra_textures.get(p) {
+                        None => "absent".to_owned(),
+                        Some(b) if b.len() >= 24 && &b[1..4] == b"PNG" => {
+                            let n = |o: usize| u32::from_be_bytes([b[o], b[o+1], b[o+2], b[o+3]]);
+                            format!("{}x{}", n(16), n(20))
+                        }
+                        Some(b) => format!("{}B not-a-png", b.len()),
+                    }
+                };
+                crate::ok_log!("ok-extract: CLOTHESCLIP part={} role={role} shader={} gate={} \
+                    _alpha_a={:?} _alpha_b={:?} _outline={:?} _AlphaMask_slot={:?} alphamask_tex={} \
+                    maintex={} liquid=[{} {}]",
+                    mesh.name, mat.shader, source_program || is_kkuts || is_kkuss,
+                    mat.float("_alpha_a"), mat.float("_alpha_b"), mat.float("_outline"),
+                    mat.slot("_AlphaMask").map(str::to_string),
+                    if mesh.alpha_mask_png.is_some() { "bound" } else { "absent (declared white: passes)" },
+                    if mesh.texture_png.is_some() { "bound" } else { "absent" },
+                    dims("_Texture2"), dims("_Texture3"));
+            }
             if source_program || is_kkuts || is_kkuss {
                 for name in ["_NormalMapDetail","_AnotherRamp","_EmissionMask","_ReflectionMapCap","_ReflectMapDetail","_Texture2","_Texture3","_liquidmask"].into_iter().chain(if is_kkuts || is_kkuss { crate::KKUTS_EXTRA_TEXTURE_SLOTS } else { &[] }.iter().copied()).chain(if is_kkuts || is_kkuss { ["_overtex1","_overtex2","_overtex3","_expression"].as_slice() } else { &[] }.iter().copied()) {
                     let property_name=name.trim_start_matches('_').to_ascii_lowercase();
