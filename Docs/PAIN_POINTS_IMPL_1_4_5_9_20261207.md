@@ -11650,3 +11650,31 @@ for name in take_layers_not_drawn() { … part.render_visible = false; }
 ——**我这一笔之间要跑 cargo check、全套测试与两个 UE 目标，那个窗口是分钟级的，不可能压掉**
 ⇒ **所以对「要跑完整验证才能提交」的改动，那条行数核对是唯一的防线。**
 
+## §AR171　**读卡器这一侧也有「隐藏一层，看什麼消失」了** —— 而它响的时候顺便说出一件我们不知道的事
+
+**B 线要的那支臂**（协调者转达）：**原作那一侧「隐藏一层」今晚三次有效，而我们这一侧一次都做不到**
+⇒ `ok.Mat` 多了 **`hide|unhide <filter>`**（`Source/OpenKoikatsu/OKMaterialProbe.cpp`）：
+**逐 component 设 `SetVisibility`，印「写之前是什麼」，debug-only、不进任何预设路径、不碰 session 的
+`render_visible`**（那是转卡那一侧的栏位，这一支动的是读卡器此刻在画的那个 component）。
+
+### 而它真的响了一次（规矩要求的）
+
+- **`ok.Mat hide hair`** ⇒ **45 个 component、`visible true -> false`** ⇒ **画面动了 25,673 px**
+  （最差 tile 209.6，在头顶；`image_diff` 的 clip 只看 3D 区）⇒ **`unhide` 全部回来（45 shown）。**
+- **而剩下的长发没消失** ⇒ **那不是机制失败，是过滤字串没 match 到那几个部件**（它们是配件）。
+
+### ⚠ 而它顺便说出一件对 B 线重要的事：**粒度是「那一组」，不是「那一层」**
+
+**`ok.Mat hide noseline`** ⇒ 命中的 component 叫 **`Mouth_2`**（与 `Skel_2`，後者本来就 invisible）
+⇒ **我们的头部细节是合并成组的 component** ⇒
+> **「隐藏 noseline」实际隐藏的是它所在的那一整组** ⇒ **所以这支臂在头部细节上回答的是
+> 「这一组里有没有东西在画 X」，不是「是哪一层画的」。**
+**⇒ 而这正好是现在那个悬案要的粒度的上一级** ⇒ **B 线要分辨「noseline 画的」与「脸的合成烘进去的」时，
+这支臂能排除前者（隐藏那一组之後影还在 ⇒ 不是那一组画的），但不能单独点名 noseline。**
+**⇒ 而在 KKS 卡的全身视角下隐藏那一组是 0 px**（脸太小、鼻线次像素）⇒ **用它要先把镜头拉到脸。**
+
+### 明写没做的
+
+- **没有做「逐 slot 隐藏」**（可见性在 component 上，不在 material slot 上）⇒ **要单层粒度得另外想办法**；
+- **而这一笔只有工具，没有修法**（协调者要求两者分开）。
+
