@@ -1964,7 +1964,7 @@ pub(crate) fn extract_session_from_info(
             // **The ring's shape, as the mechanism defines it.** With the configured ramp a hard step, this
             // part's drawn colour is decided per vertex by `N·L` against 0.5 -- so the split below is the
             // shape, and it is comparable with the reference's picture without choosing a threshold of our own.
-            crate::material_editor::report_ndotl_split(&kage.name, &kage.normals);
+            crate::material_editor::report_ndotl_split(&kage.name, "as_prepared", &kage.normals);
             eprintln!("ok-extract: KAGE {} slot1={}",kage.name,
                 kage.mat.as_ref().map(|m|m.name.as_str()).unwrap_or(""));
             let kstem = format!("head_{}", sanitize(&kage.name));

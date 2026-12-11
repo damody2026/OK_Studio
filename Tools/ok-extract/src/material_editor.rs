@@ -833,9 +833,12 @@ pub(crate) fn relief_stats(w: u32, h: u32, luma: &[u8], r: u32, cells: u32)
 /// normals, measurable without a shoot: the fraction below the step is the fraction of the ring drawn with the
 /// shade colour. Reported as a split plus the extremes, because "all of it is above" and "half is above" are
 /// different findings and a mean would hide both.
-pub(crate) fn report_ndotl_split(part: &str, normals: &[[f32; 3]]) {
+/// `stage` names which end of the pipe this is: the normals are transformed between the part being built and
+/// the view being handed over (`rig_mesh`, `remap_part_to_body`), so a split read at one end is not a claim
+/// about the other -- and the ring is drawn from the delivered end.
+pub(crate) fn report_ndotl_split(part: &str, stage: &str, normals: &[[f32; 3]]) {
     if normals.is_empty() {
-        crate::profile::line(format!("ok-extract: NDOTL part={part} normals=0 (nothing to read)"));
+        crate::profile::line(format!("ok-extract: NDOTL part={part} stage={stage} normals=0 (nothing to read)"));
         return;
     }
     const LIGHT: [f32; 3] = [0.0, 0.6427876, 0.7660446];
@@ -852,7 +855,7 @@ pub(crate) fn report_ndotl_split(part: &str, normals: &[[f32; 3]]) {
         sum += d as f64;
     }
     crate::profile::line(format!(
-        "ok-extract: NDOTL part={part} normals={} below_step={below} ({:.1}%) min={min:.3} max={max:.3} \
+        "ok-extract: NDOTL part={part} stage={stage} normals={} below_step={below} ({:.1}%) min={min:.3} max={max:.3} \
          mean={:.3} step=0.5 (the ramp's own, not a chosen threshold)",
         normals.len(), 100.0 * below as f32 / normals.len() as f32, sum / normals.len() as f64));
 }

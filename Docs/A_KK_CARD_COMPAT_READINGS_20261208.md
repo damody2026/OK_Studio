@@ -2565,6 +2565,45 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（一百一十八）法线那一读做成两端，而它一次服务两格 —— 而额头那一格的数据指反方向
+
+### 一、仪器（`stage=` 两端，kage 的那一支多了交付端）
+
+| 读数 | 来源端 | 交付端 |
+|---|---|---|
+| 脸的逐区法线 | `FACE-NORMALS … stage=as_emitted`（`extract.rs`，`OK_FACE_NORMALS=1`） | `stage=as_delivered`（`ffi.rs`，建 view 时） |
+| kage 的 N·L 分布 | `NDOTL … stage=as_prepared`（`extract.rs`） | **`stage=as_delivered`（`ffi.rs`，新加）** |
+
+**为什么要两端**：**法线在「零件做好」与「view 交出去」之间会被变换**（`rig_mesh`、`remap_part_to_body`）
+⇒ **一端的读数不是另一端的断言**，而**环是从交付端画的**。
+**而交付端只在 FFI 里有**（CLI 不建 view）⇒ **那一行要在读卡器的 log 里读**，B 线那一跑就有。
+
+### 二、来源端的数（klara，KK1）
+
+```
+FACE-NORMALS part=cf_O_face stage=as_emitted space=unity up=+Y front=+Z verts=2695
+             bbox=(-0.105,1.361,-0.073)..(0.105,1.570,0.085)
+  region=forehead_top  verts=71  mean=(-0.0000,0.3055,0.9522) coherence=0.8570 NdotL=0.9258
+  region=cheek_control verts=154 mean=( 0.0000,-0.1986,0.9801) coherence=0.7376 NdotL=0.6232
+NDOTL part=cf_O_eyeline_kage stage=as_prepared normals=364 below_step=205 (56.3%)
+      min=0.071 max=0.954 mean=0.547 step=0.5
+```
+
+### 三、而额头那一格：**数据指的是反方向**
+
+**额头 0.9258 对脸颊 0.6232** ⇒ **光自上前方来 ⇒ 我们这一侧的额头是「更亮」的那一区**
+⇒ **「我们的额头偏暗」不可能由这一端的法线造成**（法线说它应该更亮）。
+**而脸那一族本来也不吃阶梯**：脸是 KKUTS、查的是 `_RampGx`，**那张两侧都是白**（一百一十二节）
+⇒ **N·L 在脸上只经过 ±2% 的 tint** ⇒ **那一格的成因不在「明暗方向」这一族里。**
+⇒ **所以额头要回头看 B 线那个读数实际量到的是什么**（贴图／叠加／ambient），**而不是继续找「谁把它变暗」。**
+
+### 四、而 kage 的范围与颜色在硬阶梯下是两个独立的量（协调者的裁定，照记）
+
+**环的「范围」＝ `N·L < 0.5` 的那一组法线**（由法线决定，不由亮度决定）；
+**环的「颜色」＝ 那两块平色**（`_Color` 与 overlay(`_shadowcolor`)）。
+⇒ **所以 `_shadowcolor` 的下扫诊断有一个预先写死的预期：颜色会动、而计数不该动**
+⇒ **计数真的不动 ⇒ 范围那一格的成因是法线**（与额头同一个输入，但那一格已经由三节否证，所以这里要看交付端）。
+
 ## 2026-12-11（一百一十七）那一组是 **9 个族，不是 31 个**（而它们全是眼睛／眉毛，kage 是其中一个）
 
 ### 一、先更正一个数
