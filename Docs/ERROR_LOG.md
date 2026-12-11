@@ -26595,3 +26595,16 @@ release → released 0 slot(s)                          ← 因为我本来就�
 - 旁证（不是同一批）：12-02／12-04 其他 Studio 探针的 `Card0.json.shader-globals.tsv`（`AliceBare1202c4`、`HsinHeadTpose1204` 等 12 份）全部是 `_ambientshadowG (0.5019608, 0.5019608, 0.5019608, 1)`；哪个游戏拍的这份资料夹没写，未核。**若参考那批也是这个值，rgb 与 alpha 都和我们（0.019, 0.027, 0.039, 0.218）不同。**
 ⇒ 协调者两支的第二支方向：**不能说「两侧都是 0.218」**；凡是用 `KKShotCoord12` 判阴影深浅的读数（264-165 的预测、「阴影开了暗约 3 倍」）都要先知道参考那一侧的这个全域值。要量就是 `run_kk_card_shot.lua --uniforms _ambientshadowG`（它会印 `src=global`），那要开原作，不是这一趟。
 另：协调者要的规矩已写进 `Docs/MEASUREMENT_RULES.md`（每一支判别式附「凭什么分得开」，三个实例）。
+## 264-176（2026-12-11，F 树，f-yvonne）：参考那一侧量到了——CharaStudio 的 `_ambientshadowG = (0.5019608, 0.5019608, 0.5019608, 0.7820513)`，我们读卡器是 (0.019, 0.027, 0.039, 0.218) ⇒ **rgb 与 alpha 都不同** ⇒ 环境候选成立；而这一趟重拍与 `KKShotCoord12` 近乎逐位元相同，所以这个值就是那批参考的值
+
+**做法**：`Tools\GamePoseProbe\run_kk_card_shot.lua --game F:/Koikatsu/Koikatsu1/Koikatu --tag StudioGlobals1211 --cards c01.png c12.png --tex-info --tex-info-face --uniforms <194 个名字> --sh`（名字取自 `KKUTSBindings.inl` 与 `ForgeEyeWhiteLodBindings.inl` 的全部 uniform，去掉 `unity_*` 等引擎内建）。原作开一次（CharaStudio PID 77964，脚本自己启动、自己结束），13:45:20–13:46:40；BepInEx 设定 3315 档、plugins 510 档前後 0 差。不占 Unreal slot。输出 `Saved/Tests/StudioGlobals1211`（Card01＝c01、Card02＝c12）。
+**同条件核对**：这一趟的图对 `KKShotCoord12` 同一张卡同一视角，480 万个通道里：c01 head.graded 23 个不同（>8 阶 1 个）、torso.graded 137（全部 ≤3）、full 83（≤1）；c12 head.graded 32（≤4）、torso.graded 33（≤3）、full 26（≤1）⇒ **同一个场景语义重现了**，这一趟的全域值可以当成那批参考的值（读数，不是推论）。
+**全域值**（`src=global`，两张卡、身体与脸都一样）：
+- `_ambientshadowG` **(0.5019608, 0.5019608, 0.5019608, 0.7820513)**；
+- `_LightColor0` (1,1,1,1)；`_WorldSpaceLightPos0` (0, 0.6427876, 0.7660446, 0)；
+- `_linewidthG` 0.3025641；`_LineColorG` (0.5,0.5,0.5,0)；`_FaceNormalG`／`_FaceShadowG` 全 0；`_RampG_ST` (1,1,0,0)。
+- 对照材质值：c01 身体 `_ShadowColor` src=material (1, 0.8963, 0.836, 1)。
+**对我们**：读卡器（264-175）`_ambientshadowG` = rgb (0.019, 0.027, 0.039)、a 0.218。原作 Studio：rgb 128/255、**a = 0.782 = 1 − 0.2179487**（`system.xml` 那个数，Studio 那条路取 1 −，与 `SystemButtonCtrl.cs:1143` 一致）。⇒ 同一份档，**两条路取的是互补的 alpha**，rgb 也差约 26 倍。
+**侧证升级**：264-175 补列的 12 份 Studio 探针 rgb 也是 0.5019608，**rgb 这一半重现了**；alpha 那些是 1、这里是 0.782，差在哪（那几份的 `system.xml`／场景）没核。
+**协调者三支**：第二支——**参考侧与我们明显不同 ⇒ 环境候选成立**。成因与「该对哪一个环境」不在这笔读数里。
+**仪器限界**：`--uniforms` 只印我给的名字，不是「整张全域表」；194 个名字里实际以 `src=global` 回来的是上面这 10 个，其余是材质值。没列进名单的全域（如 `unity_*`、`_Time`）这一趟没有。SH 另在 `CardNN.sh.tsv`。
