@@ -1176,6 +1176,7 @@ pub(crate) fn extract_session_from_info(
             if mesh.line_mask_png.is_some() { "present" } else { "absent" },
             mesh.mat.as_ref().and_then(|m| m.floats.get("_linetexon"))));
         let (p, tex) = emit_part(out_dir, &mut session_parts, "body", "body", mesh, body_blend, false)?;
+        crate::material_editor::apply_me_shadow_color(parsed_card.as_ref(), outfit, "body", mesh, &mut session_parts);
         profile_tick("body draw+emit", t_mark); t_mark = Instant::now();
         check_preempted()?; // a background warm gives way to the card the user opens
         if let Some(part) = session_parts.last_mut() {
@@ -1664,6 +1665,7 @@ pub(crate) fn extract_session_from_info(
             &mesh.name, "as_emitted", &mesh.positions, &mesh.normals);
         let (p, tex) =
             emit_part(out_dir, &mut session_parts, "head", "head", &mesh, face_blend, false)?;
+        crate::material_editor::apply_me_shadow_color(parsed_card.as_ref(), outfit, "head", &mesh, &mut session_parts);
         seen_meshes.insert(mesh.name.to_ascii_lowercase());
         parts.push(ManifestPart {
             role: "head".into(),
@@ -1977,6 +1979,9 @@ pub(crate) fn extract_session_from_info(
                 &blend,
                 unlit,
             )?;
+        // The kage is its own emit site, and cf_m_eyeline_kage is a material cards do override
+        // (luo_tianyi_sg carries one).
+        crate::material_editor::apply_me_shadow_color(parsed_card.as_ref(), outfit, "head", &kage, &mut session_parts);
             parts.push(ManifestPart {
                 #[cfg(test)]
                 source_mesh: Some(mesh.name.clone()),
@@ -2003,24 +2008,8 @@ pub(crate) fn extract_session_from_info(
         // switch, where the new shader's own default is what the original keeps.)
         // The property is stored without a leading underscore (`ShadowColor` -> key `shadowcolor`), which is
         // why a lookup spelled `_ShadowColor` finds nothing; `me_shadow_color` already spells it correctly.
-        if let Some(card) = parsed_card.as_ref() {
-            if let Some(color) = crate::material_editor::me_shadow_color(
-                Some(&card.me_color), outfit, "head", None, &mesh) {
-                if let Some(part) = session_parts.last_mut() {
-                    let was = part.shadow_color;
-                    part.shadow_color = color;
-                    // **`now=` is read after the assignment, on purpose.** The `EYEFAMILY` line above is
-                    // printed inside `emit_part`, which runs *before* this override, so it shows the
-                    // pre-override value in both arms -- my first reverse arm here (drop the assignment, keep
-                    // the print) therefore produced identical output either way and proved nothing. A reading
-                    // that cannot tell the two arms apart is not an arm, so the discriminating number has to be
-                    // the one taken after the write.
-                    crate::profile::line(format!(
-                        "ok-extract: ME-SHADOW role=head part={} was={was:?} me={color:?} now={:?}",
-                        mesh.name, part.shadow_color));
-                }
-            }
-        }
+        crate::material_editor::apply_me_shadow_color(
+            parsed_card.as_ref(), outfit, "head", &mesh, &mut session_parts);
         parts.push(ManifestPart {
             role: "head".into(),
             path: p,
