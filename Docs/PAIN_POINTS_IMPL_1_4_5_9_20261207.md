@@ -9376,3 +9376,58 @@ OK mods reindex: 先在上面設好遊戲目錄：要有那個目錄的 mods 資
 **而打一个需要别条线的 HairDeck 权重**（`ckpt/*`、`data/token_stats_head.json`、
 `data/spring/chain_stats_head.json`、`third_party/weights/dinov3/model.safetensors` 等 9 个档）。
 
+## §AR107　`top_state` 那一问答了（候选死）、outfit 4 那一行定了、而 12 张的名单带出一个新的洞
+
+### ① 协调者②：**我们为 c12 outfit 0 算出来的 `top_state` 是 0 —— 与原作相同 ⇒ 那个候选死**
+
+链（三段，全是读碼）：
+1. `clothes_alpha_state(0) = [true, true]`（`clothes_texture.rs:1616-1622`，两个通道都开）；
+2. 那个 `0` 从哪里来：`clothes_states()`（`unity/clothes_states.rs:48`）⇒ 没有 scope 就是
+   `requested_clothes_states()`（`:34-45`）⇒ **预设 `[0u8; 9]`**，只有 `OK_CLOTHES_STATES` 或
+   `request_clothes_states(...)` 会改它；
+3. 而那条「卡的 StateType ／ linked-garment 规则」(`resolve_clothes_states`，`entries.rs:207-218`)
+   **从全 0 出发不会把谁抬起来**（`set_clothes_state` 的连动只在 `states[kind]==3` 或
+   `state != 0` 时才写进别的 slot）。
+⇒ **而 B 线读到原作那一侧是 `state=0`** ⇒ **两边相同** ⇒ **「我们用错穿着状态」死。**
+⇒ **所以那个洞落在「我们怎麼画那一套原版 jacket」**：上衣 `_AlphaMask` 的内容、inner subpart 的网格下半截。
+**（而这一问花的是三段读碼，不是一次拆部件 —— 协调者说它便宜得多，对。）**
+
+### ② 协调者④：**outfit 4 的沉默是「两种都有」** —— 资料是「那一套选不出衣服」，而报告该说却没说
+
+`mask_report`（`clothes_texture.rs:1495-1501`）对每个 outfit、每个 key：
+```rust
+let Some(entry) = active_clothes_mask_entry(...) else { continue };   // ← 不印任何东西
+```
+⇒ **outfit 4 三个 key 都走了那个 `continue`** ⇒ **那一套选不出上衣的项**（资料）
+⇒ **而报告「什麼都不说」，所以读报告的人分不出「那一套没衣服」与「那一套没被检查」**（报告的洞）。
+⇒ **修法是一行**（印一列 `none … (no garment selected)`）**，而它在 `Tools/ok-extract` 里**
+⇒ **按规矩要 `cargo check` ×2 ＋ 两个 UE 目标** ⇒ **为一行诊断付两次 UE 建置不值**
+⇒ **记在这里，下一次动这个档时一起落。**
+
+### ⇒ ③ 协调者③那份名单跑了（12 张全部）—— **而它带出一个比名单本身大的东西**
+
+| 卡 | 罩 ok | 罩 none | stand-in | 其中 cat105 id2 | 取下 | 报告跑到底了吗 |
+|---|---|---|---|---|---|---|
+| c01–c06、c09–c11（**9 张**） | 0 | 0 | 0 | 0 | 1 | **没有，一个罩都没印** |
+| c07 | 13 | 5 | 0 | 0 | 0 | 是（18 列） |
+| c08 | 6 | 0 | 0 | 0 | 0 | 是（6 列） |
+| **c12** | 13 | 5 | **3** | **3** | 11 | 是（18 列） |
+
+⇒ **所以「还有哪几张也穿原版 jacket01」的答案是：目前只有 c12 —— 而那个答案只对 3 张卡成立**，
+**因为另外 9 张的 `stand-in=0` 不是「没有碰撞」，是「那份报告在那些卡上什麼都没印」。**
+⇒ **这正是我自己写过的那条**（「一个『没有这个数』的输出要与『这个数是 0』长得不一样」）
+**反过来咬我一口：我差点把 9 个「没读到」当成 9 个「没有」交出去。**
+
+### ⇒ ④ 而那 9 张的沉默**本身是下一个要查的东西**（而它可能比外套那个洞大）
+
+已知：那 9 张卡**解得开**（`OK_DIAG` 下 c01 印了 KKEx 区块、material editor 749／495、
+FACESHAPE 52、头发 4 个 part，共 427 行），**而每张正好一行 `missing-mod`**
+（c01 是 `cat=110 id=2 guid=[Frostation] Skin Tight Suit Pack` ⇒ 褲襪，**不是上衣**）。
+⇒ **两个候选**：
+**(a)** 那 9 张在 `select_card_clothes` 那一步选不出上衣 ⇒ **若真的如此，那是「一张少了衣服的卡静静开出来」的同一族**（产品级）；
+**(b)** `mask_report` 自己那条路（它用 `load_characustom_dir` ＋ `find_guids` 直接组，**不是走完整开卡**）
+在那些卡上与真正的开卡不同 ⇒ **洞在诊断里，不在开卡里。**
+⇒ **而 B 线那几张的截图上看得到外套** ⇒ **(b) 的先验大得多，但没有读数** ⇒
+**分辨它的那一问很短：对 c01 印出「选中的上衣是哪一列」**（`select_card_clothes` 的第一个元素），
+**或把同一张卡走一次完整开卡、数 `clothes_top*` 部件** ⇒ **下一刀的第一步。**
+
