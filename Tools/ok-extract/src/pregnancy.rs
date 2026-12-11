@@ -37,6 +37,16 @@ fn curve(keys:&[(f32,f32)],x:f32)->f32{
 }
 fn point(m:&Mat4,p:[f32;3])->[f32;3]{std::array::from_fn(|i|m[i][0]*p[0]+m[i][1]*p[1]+m[i][2]*p[2]+m[i][3])}
 
+/// `(moved, max, sum)` in millimetres: how many of these rest positions differ, how far the furthest one
+/// went and the total, so one line separates "did not move" from "moved far too little".
+fn disp(now:&[[f32;3]],before:&[[f32;3]])->(usize,f32,f32){
+ let (mut n,mut max,mut sum)=(0usize,0f32,0f32);
+ for (a,b) in now.iter().zip(before) {
+  if a==b {continue;}
+  let d=mag(sub(*a,*b))*1000.;n+=1;sum+=d;if d>max {max=d;}
+ }
+ (n,max,sum)
+}
 pub fn sculpt(p:[f32;3],s:&Settings,cloth:f32)->[f32;3]{
  if !s.enabled||s.get("inflationSize")==0.{return p;}
  let r=0.13*(1.+s.get("inflationMultiplier"));if r<=1e-6{return p;}
@@ -182,9 +192,13 @@ pub fn apply(session:&mut OkSession,settings:&Settings)->bool{
     if !settings.enabled||settings.get("inflationSize")==0.{part.rest_positions.clone_from(&session.editor_pregnancy.original[i].0);part.rest_normals.clone_from(&session.editor_pregnancy.original[i].1);}else{part.rest_positions.clone_from(&changed.rest_positions);part.rest_normals.clone_from(&changed.rest_normals);}
     // **The result end, and it only runs where `apply` does** (the OK-card path and the reader; the CLI
     // never calls `apply`). `preg-eligible` says whether a part *could* move; this says whether it did.
-    let moved=changed.rest_positions.iter().zip(&original.0).filter(|(a,b)|a!=b).count();
-    crate::ok_log!("ok-extract: preg-moved part={} role={} private_rig=true moved={moved}/{}",
-     part.name,part.role,original.0.len());
+    // **A count alone cannot tell "it moved" from "it moved far too little".** The sphere `sculpt` works
+    // against is a fixed constant (`base=[0., 0.97+0.155*0.97, 0.]`, `r=0.13*(1+inflationMultiplier)`), the
+    // same for every part, so a garment moving an order of magnitude less than the body would mean the
+    // displacement is being damped or undone somewhere, not that the garment has its own smaller sphere.
+    let (moved,max_disp,sum_disp)=disp(&changed.rest_positions,&original.0);
+    crate::ok_log!("ok-extract: preg-moved part={} role={} private_rig=true moved={moved}/{} max_disp={max_disp:.2}mm mean_disp={:.2}mm sphere=fixed",
+     part.name,part.role,original.0.len(),if moved>0 {sum_disp/moved as f32} else {0.});
     runtime.replace_source(changed);
    }
    continue;
@@ -198,9 +212,9 @@ pub fn apply(session:&mut OkSession,settings:&Settings)->bool{
    let p=point(&skin,source[j]);let cloth=if part.role=="body"{0.}else{0.13/120.+0.13/100.*settings.get("inflationClothOffset")};
    let changed=sculpt(p,settings,cloth);if changed!=p{part.rest_positions[j]=point(&mat_inv_pub(&skin),changed);}
   }
-  let moved=part.rest_positions.iter().zip(source).filter(|(a,b)|a!=b).count();
-  crate::ok_log!("ok-extract: preg-moved part={} role={} private_rig=false moved={moved}/{}",
-   part.name,part.role,source.len());
+  let (moved,max_disp,sum_disp)=disp(&part.rest_positions,source);
+  crate::ok_log!("ok-extract: preg-moved part={} role={} private_rig=false moved={moved}/{} max_disp={max_disp:.2}mm mean_disp={:.2}mm sphere=fixed",
+   part.name,part.role,source.len(),if moved>0 {sum_disp/moved as f32} else {0.});
   if part.rest_positions!=*source{
    let mut normal=vec![[0.;3];source.len()];for triangle in part.indices.chunks_exact(3){let [a,b,c]=[triangle[0] as usize,triangle[1] as usize,triangle[2] as usize];if a>=normal.len()||b>=normal.len()||c>=normal.len(){continue;}
     let u=sub(part.rest_positions[b],part.rest_positions[a]);let v=sub(part.rest_positions[c],part.rest_positions[a]);let cross=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];for k in[a,b,c]{normal[k]=add(normal[k],cross);}}
