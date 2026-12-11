@@ -704,15 +704,28 @@ mod head_detail_substitute_tests {
         assert!(!nose.contains("clip("),
             "the nose program now clips: alpha 0 may be clipped rather than blended away, which changes what a \
              transparent substitute means for the part's visibility (and for the part count)");
-        // And the cut's own choices, so a later edit to extract.rs cannot quietly drop one of them.
-        let extract = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/extract.rs")).expect("own source");
+        // And the cut's own choices, so a later edit cannot quietly drop one of them.
+        let own = |name: &str| std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(name)).expect("own source");
+        let extract = own("extract.rs");
         for (family, needle) in [("nose", "solid_png([0.0, 0.0, 0.0, 0.0], 32, 32)"),
-                                 ("eyeline/eyebrow", "solid_png([1.0; 4], 8, 8)")] {
+                                 ("eyeline/eyebrow last resort", "solid_png([1.0; 4], 8, 8)")] {
             assert!(extract.contains(needle),
                 "the {family} substitute `{needle}` is gone from extract.rs: this gate and the shoot's \
                  acceptance numbers were written for it");
         }
+        // **The colour half, which 2307637d9 got wrong.** A white substitute written where the slot colour is not
+        // in scope produced c09's ring at (255,255,255) against a (0,0,0) reference. The drawn-line families are
+        // substituted inside `head_body.rs` instead, *before* the colour bake is skipped, and the write there must
+        // keep taking rgb from the slot colour with alpha 1 -- not plain white, and not the colour's own alpha
+        // (the program reads `o0.w = _MainTex.a`).
+        let head = own("head_body.rs");
+        assert!(head.contains("let drawn_line = (ln.contains(\"eyeline\") && !ln.ends_with(\"_kage\")) || ln.contains(\"mayuge\")"),
+            "the drawn-line families are no longer selected in head_body.rs: either the substitute moved again \
+             (and the colour bake is being skipped once more) or kage/nose have been pulled into this cut");
+        assert!(head.contains("[color[0], color[1], color[2], 1.]"),
+            "the substitute in head_body.rs no longer writes the slot colour with alpha 1: a plain-white write \
+             here is exactly the defect the shoot measured (c09 (255,255,255) vs (0,0,0))");
     }
 }
 
