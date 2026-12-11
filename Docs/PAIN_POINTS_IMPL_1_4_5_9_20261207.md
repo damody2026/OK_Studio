@@ -9607,3 +9607,39 @@ out.extend(disabled); out.extend(shadows_only);
 —— **我把两者都写在清单上，而不自己偷偷动共用程式。**
 **（而我没有去改那个档：改它就要付那两次建置，而那正是我今天立的那条规矩。）**
 
+## §AR113　协调者那个候选**按构造死掉**，而那次并排比较**按构造必定相同** —— 但同一趟读出一个新东西
+
+### ① 「stand-in 之後有些栏位仍来自 mod 那一列」—— **不可能，那一列只有一个来源**
+
+`lookup_entry`（`push.rs:856-878`）那一支的最後两行：
+
+```rust
+    crate::outfit_gaps::report_vanilla_stand_in(e.category_no, e.id, guid, &e.name);
+}
+hit            // ← hit 就是 vanilla.get_slot(category_no, slot, local_slot).cloned()
+```
+⇒ **stand-in 那一支只「报告」，回的是原版目录那一列本身，一个栏位都没有混进来**
+⇒ **「原版的网格 ＋ mod 的旗标」在这条路上做不出来** ⇒ **候选死。**
+⇒ **而真正被带过 stand-in 的只有两样**（`select_card_clothes` 回的元组）：
+**①卡上那个缺席 mod 的 GUID ②`zip_path = None`** ⇒ **所以嫌疑只能落在「以 GUID 为键的下游」**
+（§AR112 的 ME 与贴图解析），**而不是那一列。**
+
+### ⇒ ② 而那次「c12 对 c07 逐栏并排」**按构造必定相同** ⇒ 跑它不会有资讯
+
+两张卡的那一列都来自**同一份目录**（`load_characustom_dir(<游戏>/abdata/list/characustom)`）
+**的同一个 `get_slot(105, slot, local)`** ⇒ **同一个 (分类, id) 在那份目录里只有一列**
+⇒ **两张卡若都落在 cat 105 id 2，拿到的就是同一列的两份 clone** ⇒ **逐栏不可能不同。**
+⇒ **所以那一臂不是「跑了会告诉我们什麼」，而是「它的结果已经由构造决定」**
+⇒ **省掉它**（而这正是今天那条「动刀之前先搜一次」的姊妹：**比之前先问那两边是不是同一个来源**）。
+
+### ⇒ ③ 而同一趟读出一个新东西：**c12 的那三笔 stand-in 都在 outfit 0 的第一列之前，而且都问 cat 105**
+
+log 的行号（`mask293.log`）：**7／11／15 是三笔 stand-in，而 20 才是 `outfit 0 OverBodyMask`**
+⇒ **三笔都发生在第一个 outfit 的解析里**（**推得的，不是印出来的：那三行不带 outfit 号**）。
+**而三笔的 `cat` 都是 105**：`lookup_entry` 会把跨分类的命中挡掉（`report_cross_category`）
+⇒ **所以那三笔是三个「问 cat 105」的查询**，而它们的来源 GUID 是三种不同的东西
+（`[Frostation] Skin Tight Suit Pack`／`Alvarna.YagyuJubei`／**`com.DeathWeasel.Bras`**）
+⇒ **一个胸罩 mod 的 resolve 在问上衣那一槽** ⇒ **那本身就值得单独看一眼。**
+⇒ **而「谁问的」那一问需要一行诊断**（在 `report_vanilla_stand_in` 带上呼叫点与 outfit）
+⇒ **同一个档族、同样要付两次建置** ⇒ **写进待搭车清单，与 §AR112 那一行并排，一起落最省。**
+

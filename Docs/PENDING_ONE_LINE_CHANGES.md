@@ -15,6 +15,7 @@
 | 檔案／位置 | 要改什麼 | 為什麼現在不改 | 記於 |
 |---|---|---|---|
 | `Tools/ok-extract/src/card.rs:656`（ME 的 renderer 可見度） | 那裡只印**筆數**（c12 是 41） ⇒ **`OK_DIAG` 下把每一筆的鍵印出來**（`{ot} {coord} {slot} {name}`） ⇒ 才看得出 c12 有沒有針對**上衣那一槽**的 `off`（肚子那個洞目前最可能的成因） | 一行診斷，單獨落要付 `cargo check` ×2 ＋ 兩個 UE 目標；**而它擋著一刀**（有了它，反面臂是「把那幾筆關掉再開一次」） | §AR112 |
+| `Tools/ok-extract/src/outfit_gaps.rs`（`report_vanilla_stand_in`） | 那一行不說**是誰問的** ⇒ 帶上**呼叫點與 outfit** ⇒ c12 的三筆 stand-in 都問 cat 105（其中一筆來自一個**胸罩** mod），而現在看不出它們各自是哪一條路問的 | 一行診斷，**與 §AR112 那一行同一個檔族 ⇒ 一起落最省** | §AR113③ |
 | `Tools/ok-game-mcp`（`image_diff`／`image_stats` 的說明文字） | 兩支的說明要**講明它們比的是 luma** ⇒ 顏色的改變它們幾乎看不見（實測：モノクロ 對 セピア 給 `changed_px: 0`、`mean 0.51`，而三通道差 58.7） | 只是說明文字，單獨落要付那個 crate 的建置；而**一個只寫在帳上的限制會被漏掉** | `Docs/MEASUREMENT_RULES.md`「比的是亮度」那條、§AR108③ |
 | `Tools/ok-game-mcp`（新工具 `image_diff_rgb`） | 一支**三通道**的差異讀數（平均 RGB 與兩圖的通道差），讓顏色相關的守門不必各自手寫 | 那是一刀，不是一行；等有第二個用例再做（目前只有濾鏡那一臂） | §AR108③ |
 | `Tools/ok-extract/src/clothes_texture.rs:1501`（`mask_report`） | 那個 `let Some(entry) = … else { continue };` 什麼都不印 ⇒ **改成印一列 `none <卡> outfit <n> <key>: no garment selected`** ⇒ 讀報告的人才分得出「那一套沒穿上衣」與「那一套沒被檢查」 | 一行診斷，單獨落要付 `cargo check` ×2 ＋ 兩個 UE 目標 | `Docs/PAIN_POINTS_IMPL_1_4_5_9_20261207.md` §AR107②、§AR109、§AR111 |
