@@ -11854,3 +11854,37 @@ me shader switch role=head material=cf_m_eyeline_00_up want=Shader Forge/main_al
 凭什麼选 `main_alpha`」。**
 **⇒ 而注意分母**：**这是 KKS 卡的读数** ⇒ **KK 卡上要另外 grep 同样三个字串才算。**
 
+## §AR177　**脸那一格的分界答了：两侧跑的是同一支 program** —— 而 `_Flat` 不是另一支 shader
+
+### ① 我们的脸跑哪一支（协调者派的第一件，零次新跑）
+
+| 来源 | 读数 |
+|---|---|
+| 读卡器 log | `SKINSHADE role=head part=cf_O_face material=cf_m_face_00 shader=Shader Forge/main_skin` |
+| `KKRuntimeSharedMaterial.cpp:255` | `AdditionalShader=="Shader Forge/main_skin"` ⇒ recipe `ForgeSkin` |
+| `ForgeSkinBindings.inl:1` | `// Installed Shader Forge/main_skin: pass 1, blob 12, ['DIRECTIONAL']` |
+| `ForgeSkinProgram.inl:1` | `Exact installed pixel DXBC SHA256 f5e2ae8460f3…9a9d2d` |
+
+⇒ **我们跑的就是原作那支 `Shader Forge/main_skin` 的装着 DXBC** ⇒ **协调者的第二支判读：同一支**
+⇒ **所以这一格要逐项追，而不是并进「ME 换 shader」那条线索。**
+
+### ② 而 B 线报的 `M_ForgeSkin_Flat` 不是另一支 shader —— 它是「脸压平」那个顶点位移的 parent 变体
+
+**`OKRuntimeFlatFaceParent`（`KKRuntimeSharedMaterial.cpp:567`）** 用 `<parent>_Flat` 载入压平用的 parent，
+**而 `ok.FaceFlatten` 预设 0**（`:554`）；**读卡器走 live 那条路，所以强度 0 也会挂上 `_Flat` parent**
+（碼上的理由：「它的滑桿要能随时打开」）⇒
+> **看到 `_Flat` 不表示脸被压平过 —— 强度是 0。**
+**⇒ 而一个未答的**：**那个 `_Flat` parent 除了顶点位移之外是不是与本尊完全一样？**
+**我没有验**（那是 UE 材质资产，不是文字）⇒ **在它被验之前，「强度 0 ⇒ 完全没差」是推论不是读数。**
+
+### ③ 而逐项追的候选，log 已经把输入念出来了
+
+```
+SKINSHADE role=head part=cf_O_face material=cf_m_face_00 shader=Shader Forge/main_skin
+          _ShadowColor=(1.0000,0.8963,0.8360) _1st_ShadeColor=absent _2nd_ShadeColor=…
+```
+⇒ **`_ShadowColor` 有值、两个 ShadeColor 缺席** ⇒ **而鼻下那道影是「几何＋法线 → 明暗」的产物**
+⇒ **下一步要的是同一张卡上两侧的这组输入并排**（原作那一侧要 B 线读活的材质），
+**以及法线那一支**（`normal detail scale stage=as_delivered role=head mesh=cf_O_face present=true value=0.449000`
+已经在同一个 log 里 —— **那是一个我们喂进去的值，而原作喂的是多少没有量过**）。
+
