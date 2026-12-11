@@ -37,6 +37,16 @@ fn curve(keys:&[(f32,f32)],x:f32)->f32{
 }
 fn point(m:&Mat4,p:[f32;3])->[f32;3]{std::array::from_fn(|i|m[i][0]*p[0]+m[i][1]*p[1]+m[i][2]*p[2]+m[i][3])}
 
+/// `(moved, max, sum)` in millimetres: how many of these rest positions differ, how far the furthest one
+/// went and the total, so one line separates "did not move" from "moved far too little".
+fn disp(now:&[[f32;3]],before:&[[f32;3]])->(usize,f32,f32){
+ let (mut n,mut max,mut sum)=(0usize,0f32,0f32);
+ for (a,b) in now.iter().zip(before) {
+  if a==b {continue;}
+  let d=mag(sub(*a,*b))*1000.;n+=1;sum+=d;if d>max {max=d;}
+ }
+ (n,max,sum)
+}
 pub fn sculpt(p:[f32;3],s:&Settings,cloth:f32)->[f32;3]{
  if !s.enabled||s.get("inflationSize")==0.{return p;}
  let r=0.13*(1.+s.get("inflationMultiplier"));if r<=1e-6{return p;}
@@ -82,6 +92,63 @@ pub fn is_noop(session:&OkSession,settings:&Settings)->bool{
  (old.enabled==settings.enabled&&old.values.keys().chain(settings.values.keys()).all(|k|old.get(k)==settings.get(k)))
   ||(session.editor_pregnancy.original.is_empty()&&(!settings.enabled||settings.get("inflationSize")==0.))
 }
+/// **Which parts could be inflated at all, printed on the condition and not on the result.**
+///
+/// `moved=0` has many causes (the plugin is off, the size is 0, the filter dropped every vertex); a bone
+/// count of 0 has one. So this prints the *premises* of the two filters below -- how many of the part's
+/// bones are `BELLY` (`eligible`) and `BUST` (`excluded`), and how many of its vertices carry a weight on
+/// a belly bone -- for the body and the garments, on **every** open, whether or not the card asks for an
+/// inflation (`size=` says that). The body's own line is this diagnostic's liveness: a body with
+/// `belly=0` means the premise reading itself is not wired, not that the body cannot be inflated.
+///
+/// The counts are needed because `BELLY` is **three bones** (`cf_s_spine02`, `cf_s_waist01`,
+/// `cf_s_waist02`) and the body's skin is weighted on `cf_s_*`, while a garment may be weighted on the
+/// joint bones instead -- in which case no garment vertex ever passes `eligible` and the belly grows
+/// under clothes that never move (c12, `inflationSize=40`: Docs/PAIN_POINTS_IMPL_1_4_5_9_20261207.md).
+pub(crate) fn log_eligibility(session:&OkSession,size:f32){
+ let Some(rest)=crate::skel_export::bind_body(session) else{
+  crate::ok_log!("ok-extract: preg-eligible <no bind body> size={size}");return;};
+ // **Not filtered by `skel_kind`.** The first version of this line was, and the garments printed nothing
+ // at all -- which reads as "no garments on this card" and not as "the garments are a different kind".
+ // The kind is in the line instead, because that is the thing being asked about.
+ for part in session.parts.iter().filter(|p|p.role=="body"||p.role.starts_with("clothes")) {
+  let belly=rest.names.iter().filter(|n|BELLY.contains(&n.as_str())).count();
+  let bust=rest.names.iter().filter(|n|BUST.contains(&n.as_str())).count();
+  let (mut on_belly,mut on_bust)=(0usize,0usize);
+  for j in 0..part.rest_positions.len() {
+   let Some(indices)=part.bone_idx.get(j) else{continue;};let Some(weights)=part.weights.get(j) else{continue;};
+   let named=|set:&[&str]|indices.iter().zip(weights).any(|(b,w)|*w>0.
+     &&rest.names.get(*b as usize).is_some_and(|n|set.contains(&n.as_str())));
+   if named(&BELLY){on_belly+=1;}
+   if named(&BUST){on_bust+=1;}
+  }
+  // **A private-rig part is judged on its own skeleton, not on the body's** -- that is what the branch at
+  // the top of `apply` does, so the counts above (weights against the body bind skeleton) are the wrong
+  // ruler for `kind=4`. These three read that branch's own premises: whether `editor_bind_source` yields
+  // anything at all during an open, how many of the private rig's bone names are `BELLY`, and how many of
+  // its vertices carry a weight on one.
+  let (mut bind,mut priv_belly,mut priv_on_belly,mut priv_total)=("n/a",0usize,0usize,0usize);
+  if let Some(runtime)=part.runtime_accessory.as_ref() {
+   bind="no";
+   if let Some((mesh,_))=runtime.editor_bind_source(&rest) {
+    bind="yes";priv_total=mesh.rest_positions.len();
+    if let Some(private)=&mesh.smr_skel {
+     priv_belly=private.names.iter().filter(|n|BELLY.contains(&n.as_str())).count();
+     for j in 0..mesh.rest_positions.len() {
+      let Some(indices)=mesh.bone_idx.get(j) else{continue;};let Some(weights)=mesh.weights.get(j) else{continue;};
+      if indices.iter().zip(weights).any(|(b,w)|*w>0.
+        &&private.names.get(*b as usize).is_some_and(|n|BELLY.contains(&n.as_str()))){priv_on_belly+=1;}
+     }
+    }
+   }
+  }
+  crate::ok_log!("ok-extract: preg-eligible part={} role={} kind={} private_rig={} inflated={} size={size} skel_bones={} belly={belly} bust={bust} verts_on_belly={on_belly}/{} verts_on_bust={on_bust} priv_bind={bind} priv_belly={priv_belly} priv_verts_on_belly={priv_on_belly}/{priv_total}",
+   part.name,part.role,part.skel_kind,part.runtime_accessory.is_some(),
+   part.skel_kind==1&&part.runtime_accessory.is_none(),
+   rest.names.len(),part.rest_positions.len());
+ }
+}
+
 pub fn apply(session:&mut OkSession,settings:&Settings)->bool{
  let old=&session.editor_pregnancy.settings;
  if old.enabled==settings.enabled&&old.values.keys().chain(settings.values.keys()).all(|k|old.get(k)==settings.get(k)){return false;}
@@ -123,6 +190,15 @@ pub fn apply(session:&mut OkSession,settings:&Settings)->bool{
     changed.positions.clone_from(&changed.rest_positions);changed.normals.clone_from(&changed.rest_normals);
     // Both the native private GPU stream and inspection geometry use this source.
     if !settings.enabled||settings.get("inflationSize")==0.{part.rest_positions.clone_from(&session.editor_pregnancy.original[i].0);part.rest_normals.clone_from(&session.editor_pregnancy.original[i].1);}else{part.rest_positions.clone_from(&changed.rest_positions);part.rest_normals.clone_from(&changed.rest_normals);}
+    // **The result end, and it only runs where `apply` does** (the OK-card path and the reader; the CLI
+    // never calls `apply`). `preg-eligible` says whether a part *could* move; this says whether it did.
+    // **A count alone cannot tell "it moved" from "it moved far too little".** The sphere `sculpt` works
+    // against is a fixed constant (`base=[0., 0.97+0.155*0.97, 0.]`, `r=0.13*(1+inflationMultiplier)`), the
+    // same for every part, so a garment moving an order of magnitude less than the body would mean the
+    // displacement is being damped or undone somewhere, not that the garment has its own smaller sphere.
+    let (moved,max_disp,sum_disp)=disp(&changed.rest_positions,&original.0);
+    crate::ok_log!("ok-extract: preg-moved part={} role={} private_rig=true moved={moved}/{} max_disp={max_disp:.2}mm mean_disp={:.2}mm sphere=fixed",
+     part.name,part.role,original.0.len(),if moved>0 {sum_disp/moved as f32} else {0.});
     runtime.replace_source(changed);
    }
    continue;
@@ -136,6 +212,9 @@ pub fn apply(session:&mut OkSession,settings:&Settings)->bool{
    let p=point(&skin,source[j]);let cloth=if part.role=="body"{0.}else{0.13/120.+0.13/100.*settings.get("inflationClothOffset")};
    let changed=sculpt(p,settings,cloth);if changed!=p{part.rest_positions[j]=point(&mat_inv_pub(&skin),changed);}
   }
+  let (moved,max_disp,sum_disp)=disp(&part.rest_positions,source);
+  crate::ok_log!("ok-extract: preg-moved part={} role={} private_rig=false moved={moved}/{} max_disp={max_disp:.2}mm mean_disp={:.2}mm sphere=fixed",
+   part.name,part.role,source.len(),if moved>0 {sum_disp/moved as f32} else {0.});
   if part.rest_positions!=*source{
    let mut normal=vec![[0.;3];source.len()];for triangle in part.indices.chunks_exact(3){let [a,b,c]=[triangle[0] as usize,triangle[1] as usize,triangle[2] as usize];if a>=normal.len()||b>=normal.len()||c>=normal.len(){continue;}
     let u=sub(part.rest_positions[b],part.rest_positions[a]);let v=sub(part.rest_positions[c],part.rest_positions[a]);let cross=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];for k in[a,b,c]{normal[k]=add(normal[k],cross);}}

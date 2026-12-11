@@ -899,6 +899,73 @@ pub(crate) fn report_face_composite(png: &[u8]) {
 ///
 /// Prints the count as well as the box: a rectangle that catches no vertex is a different finding from one that
 /// catches a band, and a zero with no count printed would read like a box at the origin.
+/// **The face's `_DetailMask` and the two uniforms that decide how hard it bites.**
+///
+/// `KKUTSProgram.inl:321-323` is the whole of it, and it is additive on the albedo, not a shadow term:
+/// `r0.w = _notusetexspecular * mask.r - mask.g` then `albedo = saturate(albedo + r0.w * _DetailMaskScale)`.
+/// So the mask's **G darkens** and its **R is added back only while `_notusetexspecular` is non-zero** --
+/// `cb0[82].x` is `_DetailMaskScale` (offset 1312) and `cb0[82].y` is `_notusetexspecular` (1316), from
+/// `KKUTSBindings.inl:124-125`. Our program is the original's translated DXBC, so the *formula* cannot differ;
+/// what can differ is the three numbers it reads. This prints all three on our side, in the forehead rect
+/// (`OK_FACE_UV_RECT`, the band `report_face_uv_rect` resolved to vertices), so the original's 92 has
+/// something to be compared against. `_notusetexspecular` is listed as `declared-default` when the material
+/// never carried it: our declared default is 0 (`KKUTSBindings.inl:311`), which removes the R term entirely.
+pub(crate) fn report_detail_mask(role: &str, mesh: &crate::unity::ExtractedMesh) {
+    if std::env::var_os("OK_CARD_TEX_SIZES").is_none() && std::env::var_os("OK_FACE_DUMP").is_none() { return }
+    let floats = mesh.mat.as_ref().map(|m| &m.floats);
+    let show = |key: &str, fallback: f32| match floats.and_then(|f| f.get(key)) {
+        Some(v) => format!("{v}"),
+        None => format!("declared-default({fallback})"),
+    };
+    let scale = show("_DetailMaskScale", 0.5);
+    let spec = show("_notusetexspecular", 0.0);
+    let slot = mesh.mat.as_ref().and_then(|m| m.slot("_DetailMask")).unwrap_or("<none>").to_string();
+    let Some(png) = mesh.detail_mask_png.as_ref() else {
+        crate::profile::line(format!(
+            "ok-extract: DETAILMASK role={role} part={} NO MASK BOUND (asset slot={slot}) \
+             _DetailMaskScale={scale} _notusetexspecular={spec}", mesh.name));
+        return;
+    };
+    let rect = std::env::var("OK_FACE_UV_RECT").ok()
+        .and_then(|s| {
+            let v: Vec<f32> = s.split(',').filter_map(|p| p.trim().parse().ok()).collect();
+            (v.len() == 4).then(|| [v[0], v[1], v[2], v[3]])
+        })
+        .unwrap_or([0.31, 0.0, 0.68, 0.18]);
+    let Ok(img) = crate::teximg::load_from_memory(png) else {
+        crate::profile::line(format!("ok-extract: DETAILMASK role={role} part={} could not decode", mesh.name));
+        return;
+    };
+    let img = img.into_rgba8();
+    let (w, h) = (img.width(), img.height());
+    let (mut inside, mut all, mut n_in) = ([0f64; 4], [0f64; 4], 0u64);
+    for y in 0..h {
+        let v = 1.0 - (y as f32 + 0.5) / h as f32;
+        for x in 0..w {
+            let u = (x as f32 + 0.5) / w as f32;
+            let p = img.get_pixel(x, y).0;
+            for c in 0..4 { all[c] += p[c] as f64; }
+            if u >= rect[0] && u <= rect[2] && v >= rect[1] && v <= rect[3] {
+                n_in += 1;
+                for c in 0..4 { inside[c] += p[c] as f64; }
+            }
+        }
+    }
+    let mean = |a: [f64; 4], n: f64| format!("(R{:.0},G{:.0},B{:.0},a{:.0})", a[0]/n, a[1]/n, a[2]/n, a[3]/n);
+    let mut wrote = String::new();
+    if let Some(dir) = std::env::var_os("OK_FACE_DUMP").map(std::path::PathBuf::from) {
+        let path = dir.join(format!("detailmask_{}.png", mesh.name));
+        match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, png)) {
+            Ok(()) => wrote = format!(" wrote={}", path.display()),
+            Err(e) => wrote = format!(" WRITE-FAILED={} ({e})", path.display()),
+        }
+    }
+    crate::profile::line(format!(
+        "ok-extract: DETAILMASK role={role} part={} slot={slot} size={w}x{h} rect={rect:?} \
+         rect_mean={} rect_px={n_in} whole_mean={} _DetailMaskScale={scale} _notusetexspecular={spec}{wrote}",
+        mesh.name, mean(inside, n_in.max(1) as f64), mean(all, (w as u64 * h as u64).max(1) as f64)));
+}
+
 pub(crate) fn report_face_uv_rect(mesh: &crate::unity::ExtractedMesh) {
     if std::env::var_os("OK_FACE_UV_RECT").is_none() && std::env::var_os("OK_CARD_TEX_SIZES").is_none() { return }
     let rect = std::env::var("OK_FACE_UV_RECT").ok()
@@ -1491,6 +1558,36 @@ pub(crate) fn report_texture_relief(part: &str, png: &[u8]) {
 /// the new question (*which* strokes) confidently and wrongly, so the gate pins a blob at a known place.
 /// The relief instrument. A unit that reads "-33" on flat skin, or "0" on a real stroke, would answer the shoot's
 /// question confidently and wrongly in **either** direction, so the gate pins both ends.
+#[cfg(test)]
+mod me_shadow_call_site_tests {
+    /// **The rule this cut changed is "the character's own emits ask for the card's shade colour".**
+    /// `a_head_materials_me_shadow_colour_resolves` pins the lookup's key shape and
+    /// `the_override_lands_on_the_part_that_was_just_emitted` pins the helper -- but both of those were already
+    /// correct before the cut: the lookup existed and `push.rs:659` had been calling it for clothes all along.
+    /// What was wrong was that the body, the face, the head details and the kage never called it. A gate that
+    /// asserts the lookup therefore stays green on a build where all four call sites are gone, which is the
+    /// shape the coordinator counted four times in one night (2026-12-12): a gate must assert the rule that
+    /// was changed, not the upstream table that was already right.
+    ///
+    /// Behaviour here needs a game tree, so this gate is structural: the four `emit_part` sites that push a
+    /// character part must each be followed by the helper. Crude, and that is the point -- it fails the moment
+    /// someone deletes a call, which is the failure the behavioural tests cannot see.
+    #[test]
+    fn every_character_emit_asks_for_the_cards_shade_colour() {
+        let source = include_str!("extract.rs");
+        let calls = source.matches("apply_me_shadow_color(").count();
+        assert!(calls >= 4,
+            "the body, the face, the head details and the kage each have to ask for the card's ME shadow \
+             colour; found {calls} call(s) in extract.rs. If an emit site was removed on purpose, change this \
+             number and say which one in the message -- do not delete the gate, because the defect it guards \
+             (a card's override silently dropped) leaves no error behind");
+        // And the clothes path's own call must still be there: the four above were added to match it, so if it
+        // disappears the character and the clothes have drifted apart again.
+        assert!(include_str!("push.rs").contains("me_shadow_color("),
+            "push.rs is the path this cut was modelled on; it must still consult the card's shade colour");
+    }
+}
+
 #[cfg(test)]
 mod me_shadow_apply_tests {
     #[test]

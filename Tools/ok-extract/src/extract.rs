@@ -3122,7 +3122,7 @@ pub(crate) fn extract_session_from_info(
     apply_copy_body_material(&mut session_parts, &copy_body_targets);
     apply_foreground_eyes(&mut session_parts, foreground_queues.as_deref(), parsed_card.as_ref());
     assign_draw_layers(&mut session_parts);
-    Ok(crate::session::OkSession {
+    let session = crate::session::OkSession {
         pair_third:None,
         accessory_context,
         editor_pregnancy:Default::default(),
@@ -3209,7 +3209,31 @@ pub(crate) fn extract_session_from_info(
         head_shaped: None,
         head_full_rest,
         head_full_posed: head_full_skel,
-    })
+    };
+    // The premises of the Pregnancy+ filters, on every open: `moved=0` has many causes, a bone count
+    // of 0 has one (crate::pregnancy::log_eligibility). The CLI never runs `pregnancy::apply`, so
+    // without this line the only place to ask "can this garment inflate at all" was the reader.
+    crate::pregnancy::log_eligibility(&session, parsed_card.as_ref()
+        .map_or(0., |card| if card.pregnancy.enabled { card.pregnancy.get("inflationSize") } else { 0. }));
+    // **`OK_PREG_APPLY=<inflationSize>` applies Pregnancy+ here, for diagnosis only.** The CLI never calls
+    // `pregnancy::apply` (its call sites are the OK-card path and the editor), so from here there was no way
+    // to see the clothes half of that plugin at all -- and the OBJ/manifest writers run after this, so the
+    // same ruler can measure the geometry with and without it. The reader is unaffected: it pushes the
+    // card's own settings through the editor path as before.
+    if let Ok(request) = std::env::var("OK_PREG_APPLY") {
+        let mut session = session;
+        let mut settings = parsed_card.as_ref().map(|card| card.pregnancy.clone()).unwrap_or_default();
+        settings.enabled = true;
+        if let Ok(size) = request.trim().parse::<f32>() {
+            settings.values.insert("inflationSize".to_string(), size);
+        }
+        crate::ok_log!("ok-extract: preg-apply requested size={} enabled={}",
+            settings.get("inflationSize"), settings.enabled);
+        let changed = crate::pregnancy::apply(&mut session, &settings);
+        crate::ok_log!("ok-extract: preg-apply changed={changed}");
+        return Ok(session);
+    }
+    Ok(session)
 }
 
 /// The body and head an open builds from the base bundles (ChaControl.Load, LoadCharaFbxData, the head armature and

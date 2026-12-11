@@ -2565,6 +2565,221 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-12（一百四十一）我本机八张卡的脸**全部**在 ForgeSkin ⇒ KKUTS 那三个数我量不到；而 DM.B 两支都不读
+
+### 一、八张全扫过了（`SKINSHADE` 那一行）
+
+| 卡 | `cf_O_face` 的 shader |
+|---|---|
+| klara／lan／luo_tianyi_2024／ai／gsf／mz／sg／qiu_wuji | **全部 `Shader Forge/main_skin`** |
+
+⇒ **本机没有一张卡的脸走 KKUTS** ⇒ **`_notusetexspecular` 与 DM 的 R 在 c12 上是多少，我在这棵树上量不出来**
+⇒ **那三个数只能从 B 线那侧出**（它有 c12），**而我那支仪器一行就给齐**：
+`OK_CARD_TEX_SIZES=1`（可加 `OK_FACE_DUMP=<dir>`）⇒
+`DETAILMASK role=head part=cf_O_face slot= size= rect_mean=(R,G,B) whole_mean=(R,G,B) _DetailMaskScale= _notusetexspecular=`
+**而换 `OK_FACE_UV_RECT=u0,v0,u1,v1` 就能把额头／脸颊／耳朵各量一次。**
+
+### 二、而「到不到得了 UE」这一问答掉了：浮点没有白名单
+
+`session.rs:3999-4000`、`:4125` 是 `std::mem::take(&mut mat.floats)` ⇒ **整包过去，没有筛**
+⇒ **材质带了 `_notusetexspecular`，它就到得了**；**而 KKUTS 那一族也确实把它布线**（偏移 1316）
+⇒ **所以剩下的候选只有一个形状**：**c12 的脸材质根本没带这个属性 ⇒ 我们补宣告预设 0 ⇒ R 那一项整个消失。**
+**（而本机卡读到的 `_notusetexspecular=0` 是 main_skin 材质带来的 0，不能当 KKUTS 那一族的证据。）**
+
+### 三、一个新的判别点：**DM 的 B 两支都不读**
+
+本机的 DM（`cf_face_00_md`）**R＝0、G＝0、B＝102（额头）／78（整张）** ⇒ **它是一张只有 B 的图。**
+**而 KKUTS 的链只用 R 与 G**（`:322`）；**ForgeSkin 的链用 G（经 `min`）与 R（高光）** ⇒ **两支都不读 DM.B。**
+⇒ **所以 B 线那个「三通道各比一次」的臂有一个很强的判读**：
+**比中 B ⇒ 我们读了碼上没有的通道** ⇒ **那表示 UE 那张 `M_KKUTS_Flat` 的图与这支 program 不一致**
+（而那是另一个成因，比「数值不同」严重）；**比中 G ⇒ 通道对，差在那两个数；比中 R ⇒ 我们把高光那一项当压暗用了。**
+**而 ForgeSkin 那一支里那个「与 DM 无关的压暗」是 `_LineMask.B`，不是 DM.B** —— 两者都是 B 通道，**但来自不同的图** ⇒
+**那个区别要留着，否则「比中 B」会被读成两件不同的事。**
+
+### 四、而我那两次读不到，真正的原因找到了（不是窗口太短）
+
+**log 档里长行会被折行，而折点落在 token 中间** ⇒ 档里实际是 `_notusetexspecula r=0`、`rect_mea n=(…`
+⇒ **`_notusetexspecular=` 这个字串在档里根本不存在** ⇒ 我两次 regex 都没命中。
+⇒ **而我第一次的解释（「窗口 230 字太短」）是错的** —— 加大窗口後第三次仍然没命中，才看出是折行。
+> **一个失败的读取有两种原因：范围不够，与资料被改写过**；而我先猜了前者，**因为它比较容易修**。
+> **判别**：**先数一次它出现几次**（次数不受折行影响）⇒ **有次数而读不到内容 ⇒ 是改写，不是范围。**
+
+## 2026-12-12（一百四十）**脸有两支 shader，而我上一封读的是另一支** —— 而这件事本身答掉了那两个候选
+
+### 零、自报：族读错了
+
+**我们这边 `cf_O_face` 的 shader 是 `Shader Forge/main_skin`**（我自己的 `SKINSHADE` 一直印着它）
+⇒ **它走 ForgeSkin 那一族，不是 KKUTS** ⇒ **而我上一封（一百三十九）读的 `KKUTSProgram.inl:321-323` 是 KKUTS 的链。**
+**那条读数本身没错，但它适用的是「脸在 KKUTS 上」的卡** ⇒ **而「哪一支」现在是这一格的第一问。**
+
+### 一、ForgeSkin 的 `_DetailMask` 链（它取样两次，而两次用不同通道）
+
+`ForgeSkinBindings.inl`：`_DetailMask` 是 **reg 10**（宣告预设 **black**）、`_LineMask` 是 **reg 13**。
+**取样点 A（`ForgeSkinProgram.inl:200-205`）** ——
+```
+r8    = DM.sample(uv_A);   r8.xyz = 1 - r8.ywz        // r8.x = 1 − DM.G
+r4.w  = min(r6.x, r8.x)                               // r6.x = 1 − LineMask.B × _DetailNormalMapScale
+r2.w += r4.w × r3.w ;  r1.w = r1.w × r2.w             // 进「亮／暗混合」那条纯量
+```
+**而那条纯量的落点（`:229-232`）**：`r3.w = min(r1.w, r3.w)` ⇒ `r1.xyz = 1 + r3.w×r1.xyz`
+⇒ **`r1.xyz = albedo × (1 + s·X) + R³ × _SpecularColor`**
+**取样点 B（`:216-221`）** ——
+```
+r9 = DM.sample(uv_B);  t = saturate(DM.R × 1.6667);  r6.xzw = t³ × cb0[14].xyz   // cb0[14] = _SpecularColor
+```
+⇒ **①G 走 `1 − G`，而且是经 `min()` 与 `_LineMask` 合并（不是相乘 ⇒ 两个遮罩不会复利）**
+**②R 走 `R³ × 镜面色`** ⇒ **那是高光，不是压暗**
+**③而 ForgeSkin 根本没有 `_DetailMaskScale` 这个 uniform**（`ForgeSkinBindings.inl` 里只有 `_DetailMask_ST`／贴图／预设）
+⇒ **它在这一族是「宣告了也没布线」那一类**（和 `_ShadowColor` 在 skin 族同一个状况，见一百二十八）。
+
+### 二、所以协调者剩下的那两个候选，碼这样判
+
+| 候选 | 判 |
+|---|---|
+| **`_2nd_ShadeColor` 那一条** | **两支的 DM 链里都没有它**；1st／2nd shade 是 KKUTS 族的概念，ForgeSkin 的 DM 根本不碰 ⇒ **死** |
+| **「另一个通道」** | **成立，而且有两个**：**R（经 R³ 乘镜面色）**；而更重要的是 **`min()` 的另一半是 `_LineMask.B × _DetailNormalMapScale`** ⇒ **一个与 DM 无关的遮罩在同一条纯量上压暗** ⇒ **这正好解释「原作 G=0 而我们仍降 5」**（若那里 LineMask 不是 0）——**而前提是 c12 的脸在 ForgeSkin 上** |
+
+### 三、而一个推论，它比上面两条都重要
+
+**B 线的臂「`ok.Mat set cf_O_face _DetailMaskScale 0` ⇒ 250」有效** ⇒ **而 `_DetailMaskScale` 只在 KKUTS 族布线**
+⇒ **c12 的脸很可能在 KKUTS 上，不是 ForgeSkin** ⇒ **那麼一百三十九那条公式（加在 albedo 上、`k_spec·R − G`）才是 c12 的那一支**，
+**而这一节的 ForgeSkin 链是我本机卡的那一支。**
+⇒ **要 B 线给一行就能定案**：**c12 开卡时 `SKINSHADE role=head part=cf_O_face … shader=` 印的是哪一个。**
+⇒ **而两条路各自的下一步不同**：
+**KKUTS ⇒ 去读 `_notusetexspecular` 与 DM 的 R**（一百三十九那三个数，而那一族只有一个 G 项）；
+**ForgeSkin ⇒ 去读 `_LineMask` 与 `_DetailNormalMapScale`**（那里的第二个压暗来源不是 DM）。
+
+### 四、两条规矩（一条是协调者自报的，一条是我的）
+
+> **一个吻合的数值模型不是一个机制** —— 协调者两次给出误差 3% 以内的模型，两次机制都错（`t`、`t²`）。
+> **而用一个点定公式，吻合也不算证据**：要两个条件不同的点；今晚救回来的是阴影侧那只耳朵。
+
+> **而我这一条**：**读一支 shader 的公式之前，先确认那个部件真的走那一支** —— 我有一支一直在印 shader 名的仪器
+> （`SKINSHADE`），而我仍然照着族名去读了另一支的链。**「同一个属性名在不同族里的布线完全不同」这件事我自己在
+> 一百二十八写过**（`_ShadowColor` 在 `KKUTSHair` 布线、在 skin 族没有）⇒ **写过而没用上，等於没有。**
+
+## 2026-12-12（一百三十九）那条公式读出来了 —— **它是加在 albedo 上的，不是调制阴影**；而要对的是三个数
+
+### 一、公式（`KKUTSProgram.inl:321-323`，而这支是原作 DXBC 的移植）
+
+```
+r3     = Texture19.Sample(...)                       // _DetailMask，reg 19
+r0.w   = _notusetexspecular * r3.x - r3.y            // = k_spec·R − G
+r0.xyz = saturate(r0.xyz + r0.w * _DetailMaskScale)  // 直接加在 albedo 上
+```
+**而那两个 uniform 的身分查到了**：`cb0[82].x = _DetailMaskScale`（偏移 1312）、
+**`cb0[82].y = _notusetexspecular`**（1316），`KKUTSBindings.inl:124-125`。
+⇒ **三件事定下来**：
+**①G 压暗、R 加回来**，而 **R 的开关是一个 specular 旗标**（这个耦合很怪，但它就在原作的 DXBC 里）；
+**②两者都乘 `_DetailMaskScale`**；
+**③而它是 saturate 後直接进 albedo** ⇒ **协调者的假设③（「原作只调制阴影项、而额头是受光侧所以只贡献一点」）
+被碼推翻**：在原作自己的程式里这一项与 N·L 无关，它在光照之前就改掉了底色。
+⇒ **而我们这支是那支的移植，所以公式不可能两侧不同** ⇒ **差别只能在它读的那三个数。**
+
+### 二、而我们读到的那三个数（新仪器 `DETAILMASK`，一行就有）
+
+`luo_tianyi_sg`：
+```
+DETAILMASK role=head part=cf_O_face slot=cf_face_00_md size=1024x1024
+rect_mean=(R0,G0,B102,a255)  whole_mean=(R0,G16,B78,a255)
+_DetailMaskScale=declared-default(0.5)  _notusetexspecular=0
+```
+⇒ **①额头 G=0**（和「只有 c12 有」一致）**②R 整张都是 0** ⇒ **R 那一项在这张卡上本来就不作用**
+**③`_notusetexspecular=0`**（材质带着 0，不是我们补的）
+**④而 `_DetailMaskScale` 这张卡的材质根本没带** ⇒ **我们补上宣告预设 `0.5`**（`KKUTSBindings.inl:328`）。
+
+### 三、所以要 B 线在原作侧读的是这三个（而 G=92 已经有了）
+
+| 要读的 | 为什麼它能解释 −13 对 −37 |
+|---|---|
+| **`_notusetexspecular`（c12 的脸）** | **若原作是 1 而 R≈0.29** ⇒ `r0.w = 0.29 − 0.361 = −0.071` ⇒ **×0.72 ≈ −0.05** ⇒ 线性下 254→≈247；**而我们 0** ⇒ `r0.w = −0.361` ⇒ ×0.72 = −0.26 ⇒ 线性下 254→≈224 ⇒ **这正是 241 对 217 那个量级** |
+| **`_DetailMask` 的 R（额头）** | 他们给了 G=92 但没给 R；**R 是那个补偿项，没有它这题算不完** |
+| **`_DetailMaskScale` 的原作宣告预设** | **我们的是 0.5**；卡没带值时两侧就从不同的地方起算（c12 两侧都是 0.72 ⇒ 这一项在 c12 上可能无关，但在别的卡上会） |
+
+**判读**：**R≈0.29 且 `_notusetexspecular`＝1 ⇒ 成因定案，修法是把那个旗标接上去**（而不是去改阴影项）；
+**R＝0 而旗标两侧都是 0 ⇒ 公式与输入都相同，那麼差别在那张 mask 本身**（我们合成或采样它的方式）。
+
+### 四、而我自己又犯了一次「读法把证据切掉」
+
+这一行印出来了，**而我第一次读它的 regex 只开了 230 字的窗口** ⇒ **行比窗口长，`_notusetexspecular=` 落在窗外**
+⇒ **我的脚本印出「没有 DETAILMASK 那一行」** ⇒ **而那是「有话、我没听完」，不是「没有话」。**
+⇒ **这是「没有」那一族的第八面**：**讯号发了、也到了，而读它的那支工具把它截断** ⇒
+**而判别一样便宜**：**先数一次它出现了几次（`Matches('DETAILMASK').Count`），再去读内容** —— 次数与内容分开问。
+
+## 2026-12-12（一百三十八）脸那一支在 albedo 之後乘的东西：**26 张贴图的穷举**，而嫌疑落在 `_overtex`
+
+### 一、我们那支 KKUTS 脸程式实际取样的全部贴图（寄存器 ＝ `GKKUTSTextures` 的第一栏）
+
+| reg | 槽名 | 来源 | 取样次数 |
+|---:|---|---|---:|
+| 0／2 | `_1st_ShadeMap`／`_2nd_ShadeMap` | 原作材质（宣告 white） | 1／1 |
+| 1 | `_ShadingGradeMap` | 原作材质 | 1 |
+| 3／4 | `_Set_HighColorMask`／`_HighColor_Tex` | 原作材质 | 1／1 |
+| 5 | `_Set_RimLightMask` | 原作材质 | 1 |
+| 6／7／8 | `_NormalMapForMatCap`／`_MatCap_Sampler`／`_Set_MatcapMask` | 原作材质 | 1 each |
+| 9 | `_Emissive_Tex` | 原作材质 | 1 |
+| 10 | `unity_ProbeVolumeSH` | 引擎 | 1 |
+| **11／12／13** | **`_overtex1`／`_overtex2`／`_overtex3`** | **卡的 ME（`property=overtex1..3`）** | 1 each |
+| 14／15 | `_Texture2`／`_Texture3` | 原作材质（液体） | 1／1 |
+| **16** | **`_MainTex`** | 我们合成的脸贴图 | 1 |
+| 17 | `_NormalMap` | 原作材质／ME | 1 |
+| 18 | `_AlphaMask` | 原作材质 | 1 |
+| **19** | **`_DetailMask`** | 原作材质／**ME（`property=detailmask`）** | **3（唯一多於一次的）** |
+| 20 | `_NormalMapDetail` | 原作材质／ME | 1 |
+| 21 | `_ColorMask` | 原作材质／**ME（`property=colormask`）** | 1 |
+| 22／23 | `_liquidmask`／`_LineMask` | 原作材质 | 1／1 |
+| 24 | `_RampGx` | **宣告 white、两侧都不绑** | 1 |
+| 25 | `_NormalMask` | 原作材质 | 1 |
+
+⇒ **「albedo 之後乘上去的东西」是这张表减掉 `_MainTex`** ⇒ **而其中卡能改的只有四族**：
+**`_overtex1/2/3`、`_DetailMask`、`_ColorMask`、`_NormalMap(Detail)`**（其余跟着原作材质走，两侧同一个 bundle）。
+
+### 二、而嫌疑落在 `_overtex`，理由有三
+
+**①它是卡绑的**：本机 8 张里 **klara／lan／luo_tianyi_sg 都在脸材质上绑了 `overtex2`（`cf_m_face_脸`，1024²）与 `overtex3`
+（`cf_m_face_00_lian`，1024²）**，而 **luo_tianyi_2024／ai／mz／qiu_wuji 一张都没有** ⇒ **「只有某些卡有」这个性质天然成立。**
+**②它不在 `_MainTex` 里** ⇒ **正好解释 B 线那个矛盾**（两侧合成 albedo 只差 ±2，而画面差 24 阶）。
+**③一张手绘的 overlay 正是「跟着发际线、下缘一条硬线」的形状** —— 那是人画的边界，不是光照算出来的。
+
+### 三、给 B 线的清单（照协调者的判读②）
+
+**在原作侧量这四族在额头区域的值，并与我们的并排**：
+**`_overtex1`／`_overtex2`／`_overtex3`（先量这三个）、`_DetailMask`（它被取样三次）、`_ColorMask`、`_NormalMapDetail`**。
+**而我们这一侧的读数已经可以直接拿**：`OK_CARD_TEX_SIZES=1` 的 `CARDTEX me_tex ot=4 material=cf_m_face_* property=…`
+⇒ **c12 绑了哪几个、多大，一行就有**；**而 c03（没有洞的那张）同样跑一次，差集就是嫌疑。**
+**判读**：**c12 有而 c03 没有的那一项 ⇒ 成因**；**两张都有而内容不同 ⇒ 比那张图的额头区域**；
+**两张都没有 ⇒ 这四族清空，回到原作材质那一侧（那时两侧是同一个 bundle，差别只能在我们读错槽或读错方向）。**
+
+## 2026-12-12（一百三十七）我那道门也是「断言了上游那张已经对的表」—— 而现在补上了钉呼叫点的那一道
+
+### 一、自核的结论：是，那个形状在我这里也成立
+
+协调者那条：**「一道门要断言的是被改的那条规则，不是它上游那张已经对了的表」。**
+**我那一刀改的规则是**：**角色自己的四个 emit（身体／脸／头部细节／kage）要去问卡的 ME `shadowcolor`。**
+**而我两道门断言的是**：`a_head_materials_me_shadow_colour_resolves` ⇒ **查找的键形**；
+`the_override_lands_on_the_part_that_was_just_emitted` ⇒ **helper 的行为**
+⇒ **两者在这一刀之前就已经是对的**（查找早就存在，而 `push.rs:659` 一直在用它）
+⇒ **把那四个呼叫点全删掉，这两道门照样绿。**
+**（而这一点我当时在测试注解与提交讯息里写明过「呼叫点由真卡的 `ME-SHADOW` 读数见证」** ⇒
+**而那只是把限界写下来，不等於把它守住** —— **一个写在注解里的限界不会在别人删掉呼叫点时变红。）**
+
+### 二、补上的那一道（结构门，而它有反面臂）
+
+`every_character_emit_asks_for_the_cards_shade_colour`：
+`include_str!("extract.rs")` 里 `apply_me_shadow_color(` 至少四处，且 `push.rs` 仍然问 `me_shadow_color(`。
+**行为门需要一棵游戏树，所以这一道是结构的** —— **而那正是它的用处：有人删掉一个呼叫点时它当场红。**
+**反面臂**：拿掉身体那个呼叫点 ⇒ **`FAILED … found 3 call(s) in extract.rs`** ⇒ **红在数量上**；还原 ⇒ 绿。
+**而讯息里写明了「若真要移除一个 emit，改那个数字并说出是哪一个，不要删掉这道门」** ——
+因为它守的那个缺陷（卡的覆写被静静丢掉）**不留下任何错误**。
+
+### 三、而这个形状今晚的计数（协调者数的，加上我这一笔）
+
+①`769 passed` 不含那道门（它没被收集）②它嵌在另一个 fn 里，名字从未出现
+③它断言的对象不是被改的那条规则（痛点线）④那个 base 答的不是「含不含这张地图」（协调者）
+⑤**而我这道门属於③**（断言上游那张已经对的表）。
+⇒ **五次的共同形状是同一个**：**证据是真的、检查也真的跑了，而它答的不是那个问题。**
+⇒ **而便宜的判别也是同一个**：**把被改的那条规则翻回去，看那道门会不会红** —— 不红，它就不在守它。
+
 ## 2026-12-12（一百三十六）整合後的生命线核过了，而那个别名**没有**变成死分支
 
 ### 一、我那一刀在整合後还活着（协调者要的两样，都指名跑过）
@@ -2597,6 +2812,9 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 ## 2026-12-12（一百三十五）那块不透明矩形**不在**我们合成完的脸上，而那个 UV 矩形确实落在额头那一带
 
 ### 一、三栏尺寸表（那个产品决定要看的东西）
+**（2026-12-12 补，B 线的分布）**：**12 张里 8 张带脸 overlay，而我们把它们全部缩到 1024**
+⇒ **这一格不是「一张卡的现象」，是八张卡都中** ⇒ 而那把它从「值得记」推到「值得排进产品决定」。
+
 
 | 部位 | 原版（游戏常数） | 那台参考机器（常数 × KSOX `OriginalX2`） | overlay 原生 | 我们现在 |
 |---|---|---|---|---|
