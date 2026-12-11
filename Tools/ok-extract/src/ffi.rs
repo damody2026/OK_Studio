@@ -2072,7 +2072,10 @@ pub(crate) unsafe extern "C" fn part_at(s: *mut OkSession, i: i32, out: *mut OkM
                 && (n.contains("mayuge") || p.role == "body" || p.role == "head"));
         // The kage unconditionally: it is the part whose extent the ramp's step actually governs, and one line
         // is what lets a shoot's own log say whether the extent we delivered is the extent we computed.
-        if wanted { crate::material_editor::report_ndotl_split(&p.name, "as_delivered", &p.normals); }
+        if wanted {
+            crate::material_editor::report_ndotl_split(&p.name, "as_delivered", &p.normals);
+            crate::material_editor::report_ndotl_windows(&p.name, "as_delivered", &p.positions, &p.normals);
+        }
     }
     // **The delivered line-pass flag, on the boundary the reader actually crosses.** The extract prints what it
     // *wrote* (`body line pass ... stage=as_written_here`), and that answers "what did we compute", never "what

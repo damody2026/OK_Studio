@@ -51,6 +51,9 @@ pub(crate) fn emit_part(
         let n = mesh.name.to_ascii_lowercase();
         if n.contains("eyeline_kage") || n.contains("mayuge") || role == "body" || role == "head" {
             crate::material_editor::report_ndotl_split(&mesh.name, "as_emitted", &mesh.normals);
+            // The same quantity per window, so a shoot's upper/side/lower ratios have something to be set
+            // against: the model predicts *where* the shade side sits, never how many pixels it covers.
+            crate::material_editor::report_ndotl_windows(&mesh.name, "as_emitted", &mesh.positions, &mesh.normals);
         }
     }
     session_parts.push(crate::session::SessionPart::from_mesh(
