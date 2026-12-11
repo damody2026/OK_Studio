@@ -895,10 +895,6 @@ pub struct SessionPart {
     /// **换父之前**那根跟随骨（`okAp` 的 retarget 会覆盖 `rigid_follow_bone`）。
     /// **「搬过去」要用它**：子相对旧父的 offset，就是它该相对新父保持的那个 offset。
     pub(crate) rigid_follow_orig: Option<String>,
-    /// **搬完时的质心**（`None` ＝ 从来没搬过）。
-    /// **幂等的目标状态，不是「做过了」** —— 开卡流程会重新生成 `positions`，
-    /// 而一个 `bool` 会把重建之後真正需要的那一次挡掉（2026-12-11 量到）。
-    pub(crate) rigid_reparent_mark: Option<[f32; 3]>,
     pub(crate) runtime_accessory: Option<AccessoryRuntime>,
     pub mouth_patterns: Vec<(i32, i32)>,
     pub eye_patterns: Vec<(i32, i32)>,
@@ -1404,7 +1400,6 @@ impl SessionPart {
             parent_bone: mesh.parent_bone.clone(),
             rigid_follow_bone: mesh.rigid_follow_bone.clone(),
             rigid_follow_orig: None,
-            rigid_reparent_mark: None,
             runtime_accessory: None,
             mouth_patterns: Vec::new(),
             eye_patterns: Vec::new(),
@@ -5155,7 +5150,6 @@ impl PartBlob {
             parent_bone: self.parent_bone,
             rigid_follow_bone: self.rigid_follow_bone,
             rigid_follow_orig: None,
-            rigid_reparent_mark: None,
             runtime_accessory: self.runtime_accessory,
             mouth_patterns: self.mouth_patterns,
             eye_patterns: self.eye_patterns,
@@ -9223,7 +9217,7 @@ impl OkSession {
     pub(crate) fn ext_parent_part_count(&self) -> i32 {
         let runtime = self.parts.iter().filter(|p| p.runtime_accessory.as_ref()
             .is_some_and(|r| r.ext_parent_world.is_some())).count();
-        let moved = self.parts.iter().filter(|p| p.rigid_reparent_mark.is_some()).count();
+        let moved = self.parts.iter().filter(|p| p.rigid_follow_orig.is_some()).count();
         (runtime + moved) as i32
     }
 
@@ -9241,82 +9235,28 @@ impl OkSession {
                 r.ext_parent_world = Some(w);
             }
         }
-        self.reparent_rigid_children();
     }
 
-    /// **「搬过去」那一半**（2026-12-11）。
+    /// **「搬过去」那一半**（2026-12-11，**第二版：不动顶点、不用旗标**）。
     ///
-    /// runtime 子走 `placement` ＋ `ext_parent_world`，**摆放是重新算的**；
-    /// **刚性子的顶点在开卡时就烘进世界空间了，没有人搬它** ⇒ 量到：那个包原本离它的骨
-    /// `a_n_headside` 4.62 cm（三维 9.79），换父到 `_yure_hair_02d` 之後离新骨 18.55 cm,
-    /// **而一个顶点都没动** ⇒ 「跟着动」做了、「搬过去」没做。
+    /// 第一版把 `M = new_parent × old_parent⁻¹` 套在 `positions` 上，并用一个旗标防重
+    /// ⇒ **开卡流程会重新生成 `positions`，而旗标把重建之後真正需要的那一次挡掉**
+    /// （同一张卡两次执行，一次量到搬後、一次量到搬前）。
     ///
-    /// 这里补的就是那一半：`M = new_parent_world × old_parent_world⁻¹`，套在顶点上
-    /// ⇒ **子相对新父的 offset 等於它原本相对旧父的 offset**（对旋转与缩放都安全，
-    /// 而「高度差 −4.62」只是它的一维投影）。
-    /// **只动 `positions`，不动 `rest_positions`** —— 後者是量测的「来源端」。
-    fn reparent_rigid_children(&mut self) {
-        let rows = self.acc_parents.clone();
-        for e in &rows {
-            let Some(new_w) = self.acc_parent_bone_world(&e.bone) else { continue };
-            for i in self.parts_of_accessory_slot_any(e.slot) {
-                let (orig, mark, rigid, now) = match self.parts.get(i) {
-                    Some(p) => (p.rigid_follow_orig.clone(), p.rigid_reparent_mark,
-                        p.runtime_accessory.is_none(),
-                        crate::acc_parent_ext::centroid_of(&p.positions)),
-                    None => continue,
-                };
-                // **幂等**：在搬完的位置上就跳过，被重建回原处就再搬一次。
-                if !rigid { continue }
-                if !crate::acc_parent_ext::needs_reparent(mark, now, 0.001) { continue }
-                let Some(orig) = orig else { continue };
-                let Some(old_w) = crate::bone_world(self.body_skel.as_ref(),
-                    self.head_skel.as_ref(), &orig) else { continue };
-                let m = crate::pose::mat_mul_pub(&new_w, &crate::pose::mat_inv_pub(&old_w));
-                let c_before = self.parts.get(i)
-                    .map(|p| crate::acc_parent_ext::centroid_of(&p.positions))
-                    .unwrap_or([0.0; 3]);
-                let Some(p) = self.parts.get_mut(i) else { continue };
-                for v in p.positions.iter_mut() {
-                    *v = crate::pose::mat_vec(&m, *v);
-                }
-                p.rigid_reparent_mark = Some(crate::acc_parent_ext::centroid_of(&p.positions));
-                // **验收腿**（协调者 2026-12-11 ②）：**父局部座标系里的 offset**。
-                // `new_local == old_local` **按构造必然成立**（`M = new × old⁻¹`）
-                // ⇒ 所以把它印出来只是一道回归门；
-                // **真正要读的是两个父的世界缩放** —— 它解释那个「三维距离从 9.79 掉到 1.14」：
-                // 原作 `ChaControl.ChangeAccessoryParent` 走
-                // `SetParent(referenceInfo.transform, worldPositionStays: false)`
-                // ⇒ **保留局部变换** ⇒ 世界位置 = 新父 × 原本的局部 offset
-                // ⇒ **距离随新父的缩放改变，是原作的语义，不是 bug。**
-                let scale_of = |m: &crate::pose::Mat4| -> [f32; 3] {
-                    let col = |k: usize| (m[0][k] * m[0][k] + m[1][k] * m[1][k]
-                        + m[2][k] * m[2][k]).sqrt();
-                    [col(0), col(1), col(2)]
-                };
-                let (so, sn) = (scale_of(&old_w), scale_of(&new_w));
-                let c_after = crate::acc_parent_ext::centroid_of(&p.positions);
-                let ol = crate::pose::mat_vec(&crate::pose::mat_inv_pub(&old_w), c_before);
-                let nl_ = crate::pose::mat_vec(&crate::pose::mat_inv_pub(&new_w), c_after);
-                let line = format!(
-                    "okAp reparent part={} old={} new={} verts={} \
-                     old_scale=({:.4},{:.4},{:.4}) new_scale=({:.4},{:.4},{:.4}) \
-                     old_local_cm=({:.3},{:.3},{:.3}) new_local_cm=({:.3},{:.3},{:.3}) \
-                     local_diff_mm={:.4}",
-                    p.name, orig, e.bone, p.positions.len(),
-                    so[0], so[1], so[2], sn[0], sn[1], sn[2],
-                    ol[0] * 100.0, ol[1] * 100.0, ol[2] * 100.0,
-                    nl_[0] * 100.0, nl_[1] * 100.0, nl_[2] * 100.0,
-                    (((ol[0] - nl_[0]).powi(2) + (ol[1] - nl_[1]).powi(2)
-                        + (ol[2] - nl_[2]).powi(2)).sqrt()) * 1000.0);
-                if std::env::var("OK_OKAP_TRACE").is_ok() {
-                    // **两边都写**：UE 的 log 只收註册的 callback，而 CLI 里那个 callback 不存在。
-                    crate::ffi::ffi_log(0, &line);
-                    eprintln!("{line}");
-                }
-            }
-        }
+    /// 第二版照 runtime 那一侧的形状（`placement = parent × local_placement`，**每次都重算**）：
+    /// **Rust 只回答「这个刚性子的旧父在哪」**，而 UE 把它当 neutral
+    /// ⇒ `delta = neutral⁻¹ × new_bone_world` ＝ 那个 `M`，**每帧重算**
+    /// ⇒ **按构造幂等，任何重建都自动带上它。**
+    pub(crate) fn rigid_reparent_neutral(&self, follow_bone: &str) -> Option<crate::pose::Mat4> {
+        let p = self.parts.iter().find(|p| {
+            p.runtime_accessory.is_none()
+                && p.rigid_follow_bone.as_deref() == Some(follow_bone)
+                && p.rigid_follow_orig.is_some()
+        })?;
+        let orig = p.rigid_follow_orig.as_deref()?;
+        crate::bone_world(self.body_skel.as_ref(), self.head_skel.as_ref(), orig)
     }
+
 
     /// **(i) 的解析那一半**：一根**饰品**骨的世界变换。
     ///
@@ -9368,7 +9308,7 @@ impl OkSession {
             // ⇒ **偏差恒定 ⇒ 两格都在正确的相对位置上**（那 16.9 cm 是这个包的几何离那根骨的距离）。
             if child.runtime_accessory.is_none() {
                 return format!("rigid-child ({} part(s); UE follows it per frame since 2026-12-11; \
-                    the offset to the bone holds to 1 mm in both the rest and the playing frame)", any.len());
+                    drawn_xyz does NOT verify the per-frame follow: it is an AABB origin, whose distance to the bone is not invariant under rotation (2026-12-11: 2.085 rest / 2.201 / 2.434 cm across two loads; the earlier 1 mm reading was two near-identical poses))", any.len());
             }
             let targets = self.parts_of_accessory_slot_any(e.target_slot);
             let Some(&ti) = targets.first() else { return "target-has-no-renderer".into() };
@@ -9692,7 +9632,7 @@ mod rigid_offset_selfcheck {
                 let c = crate::acc_parent_ext::centroid_of(&p.positions);
                 println!("RIGOFF with-okAp centroid_cm=({:.3},{:.3},{:.3}) follow={:?} moved={}",
                     c[0] * 100.0, c[1] * 100.0, c[2] * 100.0, p.rigid_follow_bone,
-                    p.rigid_reparent_mark.is_some());
+                    p.rigid_follow_orig.is_some());
             }
             std::env::remove_var("OK_OKAP_TRACE");
         }

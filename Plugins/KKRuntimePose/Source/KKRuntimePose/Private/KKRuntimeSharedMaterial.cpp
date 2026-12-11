@@ -9,6 +9,24 @@
 #include "Engine/StreamableManager.h"
 #include "Engine/AssetManager.h"
 #include "Misc/Paths.h"
+// **A shader property name is matched case-sensitively here, and that is not pedantry.** `FString::operator==`
+// ignores case, and across the 55 transcribed families these spellings all exist side by side as *different*
+// properties: `_ShadowColor` (44 families) and `_shadowcolor` (10), `_Cutoff`/`_cutoff`, `_Matcap`/`_MatCap`,
+// `_outline`/`_Outline`/`_OUTLINE`, `_rimpower`/`_RimPower`, `_alpha`/`_Alpha`. So a rule written for one of a
+// pair silently applied to the other: the no-shadow wash below is written for skin/hair self-shadow
+// (`_ShadowColor`) and was also washing the eye-shadow families' `_shadowcolor`, whose shader default is the
+// reference's lilac (`ForgeEyeWhiteLodBindings.inl:19`), to white. This file already carries the first instance
+// of the same cause in its own comments (C024's near-black hair, where `_shadowcolor` was bound as
+// `_ShadowColor`), so the fix belongs on the comparison, not on one of its victims.
+// Checked before the switch: every literal compared here has an exactly-spelled declaration, so no match in
+// this file depended on the case-insensitive behaviour; the only comparison whose outcome changes is the
+// `_ShadowColor` pair. The map lookups (`P.Values`, `TMap<FString,...>`) hash case-insensitively too -- that is
+// a second surface, and C024's instance lives there, not here.
+// Both key types need it: the layout's names are FString, while the binding's maps are keyed by FName, and
+// FName comparison ignores case as well. An FName keeps the case it was created with (the comparison index is
+// what is case-folded), so going through its string is a faithful read of the name that was bound.
+static FORCEINLINE bool OKNameIs(const FString& Name,const TCHAR* Literal){return Name.Equals(Literal,ESearchCase::CaseSensitive);}
+static FORCEINLINE bool OKNameIs(const FName& Name,const TCHAR* Literal){return Name.ToString().Equals(Literal,ESearchCase::CaseSensitive);}
 #if !WITH_EDITOR
 #include "ShaderCodeLibrary.h"
 #else
@@ -90,7 +108,7 @@ struct FOKKoikanoEyeProperty {const TCHAR* Name;int32 Type;bool Gamma;FLinearCol
 
 
 namespace {
-bool Automatic(const FKKRuntimeShaderUniform& U){return U.Rows||U.Name==TEXT("_Time")||U.Name==TEXT("_WorldSpaceCameraPos");}
+bool Automatic(const FKKRuntimeShaderUniform& U){return U.Rows||OKNameIs(U.Name,TEXT("_Time"))||OKNameIs(U.Name,TEXT("_WorldSpaceCameraPos"));}
 // Unity Color properties are sRGB-authored even without [Gamma].
 // [Gamma] additionally marks float/vector properties; alpha is never converted.
 float Linear(float V){return V<=.04045f?V/12.92f:FMath::Pow((V+.055f)/1.055f,2.4f);}
@@ -376,19 +394,19 @@ bool OKPrepareRuntimeSharedMaterialBinding(const FKKRuntimeMaterialPart& P,const
  const bool bKKUTSOrKKUSS=Recipe==EKKRuntimeMaterialRecipe::KKUTS||Recipe==EKKRuntimeMaterialRecipe::KKUTSItem||Recipe==EKKRuntimeMaterialRecipe::KKUTSAlpha||Recipe==EKKRuntimeMaterialRecipe::KKUTSHair||Recipe==EKKRuntimeMaterialRecipe::KKUTSEye||Recipe==EKKRuntimeMaterialRecipe::KKUTSEyeWhite||Recipe==EKKRuntimeMaterialRecipe::KKUSS||Recipe==EKKRuntimeMaterialRecipe::KKUSSItem||Recipe==EKKRuntimeMaterialRecipe::KKUSSAlpha||Recipe==EKKRuntimeMaterialRecipe::KKUSSHair;
  auto FindValue=[&](const FString& Key)->const FLinearColor*{if(const auto* Exact=Values.Find(Key))return Exact;return (Key==TEXT("_Color")||(bKKUTSOrKKUSS&&Key!=TEXT("_ShadowColor")))?Values.Find(Key.ToLower()):nullptr;};
  for(const auto& U:Layout->Uniforms){
-  if(U.Rows&&U.Name==TEXT("unity_ProbeVolumeWorldToObject")){if(U.Rows!=4)return Fail(TEXT("Probe volume matrix shape unsupported"));for(int32 Row=0;Row<4;++Row){const FString Name=U.Name+FString::Printf(TEXT("_Row%d"),Row);FLinearColor V(0,0,0,0);(&V.R)[Row]=1;if(const auto* Override=Scene.Uniforms.Find(*Name))V=*Override;for(int32 C=0;C<4;++C)if(!FMath::IsFinite((&V.R)[C]))return Fail(TEXT("Probe volume matrix nonfinite"));B.Vectors.Add(*Name,V);B.Scalars.Add(*(Name+TEXT("__A")),V.A);}continue;}
+  if(U.Rows&&OKNameIs(U.Name,TEXT("unity_ProbeVolumeWorldToObject"))){if(U.Rows!=4)return Fail(TEXT("Probe volume matrix shape unsupported"));for(int32 Row=0;Row<4;++Row){const FString Name=U.Name+FString::Printf(TEXT("_Row%d"),Row);FLinearColor V(0,0,0,0);(&V.R)[Row]=1;if(const auto* Override=Scene.Uniforms.Find(*Name))V=*Override;for(int32 C=0;C<4;++C)if(!FMath::IsFinite((&V.R)[C]))return Fail(TEXT("Probe volume matrix nonfinite"));B.Vectors.Add(*Name,V);B.Scalars.Add(*(Name+TEXT("__A")),V.A);}continue;}
   if(Automatic(U))continue;FLinearColor V=U.Default;
   if(const auto* Authored=FindValue(U.Name))V=Convert(*Authored,U.Gamma);
-  else if(bKoikanoTongue&&U.Name==TEXT("_Color"))V=Convert(FLinearColor(.94f,.7551464f,.7179444f,1.f),U.Gamma); // the game's own tongue pink (user 2026-11-05), not the shader's white
+  else if(bKoikanoTongue&&OKNameIs(U.Name,TEXT("_Color")))V=Convert(FLinearColor(.94f,.7551464f,.7179444f,1.f),U.Gamma); // the game's own tongue pink (user 2026-11-05), not the shader's white
   else if(U.Name.EndsWith(TEXT("_ST"))){const TCHAR* Axes[]={TEXT("x"),TEXT("y"),TEXT("z"),TEXT("w")};for(int32 C=0;C<4;++C)if(const auto* X=FindValue(U.Name+TEXT("_")+Axes[C]))(&V.R)[C]=X->R;}
-  if(U.Name==TEXT("_LightColor0"))V=Scene.Light;
-  if(U.Name==TEXT("_WorldSpaceLightPos0"))V=FLinearColor(Scene.LightDirectionUnity.X,Scene.LightDirectionUnity.Y,Scene.LightDirectionUnity.Z,0);
+  if(OKNameIs(U.Name,TEXT("_LightColor0")))V=Scene.Light;
+  if(OKNameIs(U.Name,TEXT("_WorldSpaceLightPos0")))V=FLinearColor(Scene.LightDirectionUnity.X,Scene.LightDirectionUnity.Y,Scene.LightDirectionUnity.Z,0);
   // Portable sessions retain Studio's inverted ambient-shadow alpha. Character
   // maker restores GraphicData.shadowDepth. Koikano/main_skin turns alpha 1
   // into a white indirect, so it keeps that raw depth while cast shadows are
   // off. Other families still use alpha 1 in that mode; their self-shadow is
   // removed with _ShadowColor, and alpha 0 would darken them anyway.
-  if(U.Name==TEXT("_ambientshadowG")){V=Scene.Ambient;if(const auto* X=P.Values.Find(TEXT("_ShadowDepth")))V.A=Scene.StudioShadowGlobals?X->X:1-X->X;if(!Scene.EnableShadows&&Recipe!=EKKRuntimeMaterialRecipe::KoikanoSkin)V.A=1;
+  if(OKNameIs(U.Name,TEXT("_ambientshadowG"))){V=Scene.Ambient;if(const auto* X=P.Values.Find(TEXT("_ShadowDepth")))V.A=Scene.StudioShadowGlobals?X->X:1-X->X;if(!Scene.EnableShadows&&Recipe!=EKKRuntimeMaterialRecipe::KoikanoSkin)V.A=1;
    // Measurement arm, off unless OK_ARM_AMBSHADOW=studio; the product default does not change. It feeds CharaStudio's
    // global instead of the maker's: KK Studio/SystemButtonCtrl.cs:1143 SetGlobalColor(_ambientshadowG, ambientShadow
    // with a = 1 - ambientShadowG), rgb the 128 grey default (SceneInfo.cs:163) taken linear as Unity binds a Color, alpha
@@ -411,16 +429,16 @@ bool OKPrepareRuntimeSharedMaterialBinding(const FKKRuntimeMaterialPart& P,const
     if(bArmPoison){V.R+=0.01f;V.G+=0.01f;V.B+=0.01f;}}}
   // The card-resolved _ShadowColor (ME overrides, the 0.628 shader default)
   // is what the character renderer uses; the prefab value is only its seed.
-  if(U.Name==TEXT("_ShadowColor")&&Recipe!=EKKRuntimeMaterialRecipe::KoikanoSkin)if(const auto* X=P.Values.Find(TEXT("_ShadowColor")))if(!X->ContainsNaN())V=Convert(FLinearColor(X->X,X->Y,X->Z,X->W),U.Gamma);
-  if(!Scene.EnableShadows&&U.Name==TEXT("_ShadowColor"))V=FLinearColor::White;
+  if(OKNameIs(U.Name,TEXT("_ShadowColor"))&&Recipe!=EKKRuntimeMaterialRecipe::KoikanoSkin)if(const auto* X=P.Values.Find(TEXT("_ShadowColor")))if(!X->ContainsNaN())V=Convert(FLinearColor(X->X,X->Y,X->Z,X->W),U.Gamma);
+  if(!Scene.EnableShadows&&OKNameIs(U.Name,TEXT("_ShadowColor")))V=FLinearColor::White;
   // The card reader's item outline (KKMainItemPlus, kinds 2/8/9/11) also scales by the material's own _LineWidthS.
-  if(U.Name==TEXT("__OK_OutlineWidth")){V.R=1;if(const auto* X=P.Values.Find(TEXT("_LineWidth")))V.R=X->X;if(P.ShaderKind==2||P.ShaderKind==8||P.ShaderKind==9||P.ShaderKind==11)if(const auto* S=FindValue(TEXT("_LineWidthS")))V.R*=S->R;if(Recipe==EKKRuntimeMaterialRecipe::KKUTS||Recipe==EKKRuntimeMaterialRecipe::KKUTSItem||Recipe==EKKRuntimeMaterialRecipe::KKUTSHair)if(const auto* Adj=FindValue(TEXT("_OutlineAdjust")))V.R*=Adj->R/3.f;}
-  if(U.Name==TEXT("__OK_OutlineSkinWidth")){V.R=1;if(const auto* X=P.Values.Find(TEXT("_SkinLineWidth")))V.R=X->X;}
-  if(U.Name==TEXT("_linewidthG")){if(const auto* X=P.Values.Find(TEXT("_LineWidth")))V.R=X->X;}
-  if(U.Name==TEXT("_LineColorG")){float Depth=0;if(const auto* X=P.Values.Find(TEXT("_LineDepth")))Depth=X->X;V=FLinearColor(.5,.5,.5,1-Depth);}
-  if(U.Name==TEXT("_KanoVerShift"))if(const auto* X=P.Values.Find(TEXT("_VerticalShift")))V.R=X->X;
-  if(U.Name==TEXT("unity_OcclusionMaskSelector"))V=FLinearColor(1,0,0,0);
-  if(U.Name==TEXT("unity_AmbientSky"))V=Scene.Ambient;if(U.Name==TEXT("unity_WorldTransformParams"))V=FLinearColor(0,0,0,1);if((U.Name==TEXT("unity_SpecCube0_HDR")||U.Name==TEXT("unity_SpecCube1_HDR")))V=FLinearColor(1,1,0,1);
+  if(OKNameIs(U.Name,TEXT("__OK_OutlineWidth"))){V.R=1;if(const auto* X=P.Values.Find(TEXT("_LineWidth")))V.R=X->X;if(P.ShaderKind==2||P.ShaderKind==8||P.ShaderKind==9||P.ShaderKind==11)if(const auto* S=FindValue(TEXT("_LineWidthS")))V.R*=S->R;if(Recipe==EKKRuntimeMaterialRecipe::KKUTS||Recipe==EKKRuntimeMaterialRecipe::KKUTSItem||Recipe==EKKRuntimeMaterialRecipe::KKUTSHair)if(const auto* Adj=FindValue(TEXT("_OutlineAdjust")))V.R*=Adj->R/3.f;}
+  if(OKNameIs(U.Name,TEXT("__OK_OutlineSkinWidth"))){V.R=1;if(const auto* X=P.Values.Find(TEXT("_SkinLineWidth")))V.R=X->X;}
+  if(OKNameIs(U.Name,TEXT("_linewidthG"))){if(const auto* X=P.Values.Find(TEXT("_LineWidth")))V.R=X->X;}
+  if(OKNameIs(U.Name,TEXT("_LineColorG"))){float Depth=0;if(const auto* X=P.Values.Find(TEXT("_LineDepth")))Depth=X->X;V=FLinearColor(.5,.5,.5,1-Depth);}
+  if(OKNameIs(U.Name,TEXT("_KanoVerShift")))if(const auto* X=P.Values.Find(TEXT("_VerticalShift")))V.R=X->X;
+  if(OKNameIs(U.Name,TEXT("unity_OcclusionMaskSelector")))V=FLinearColor(1,0,0,0);
+  if(OKNameIs(U.Name,TEXT("unity_AmbientSky")))V=Scene.Ambient;if(OKNameIs(U.Name,TEXT("unity_WorldTransformParams")))V=FLinearColor(0,0,0,1);if((OKNameIs(U.Name,TEXT("unity_SpecCube0_HDR"))||OKNameIs(U.Name,TEXT("unity_SpecCube1_HDR"))))V=FLinearColor(1,1,0,1);
   if(U.Name.StartsWith(TEXT("unity_")))if(const auto* Override=Scene.Uniforms.Find(*U.Name))V=*Override;
   // Host shader globals (FKKRuntimeMaterialScene::Globals) win, converted like an authored value.
   if(const auto* Global=Scene.Globals.Find(*U.Name))V=Convert(*Global,U.Gamma);
@@ -432,8 +450,8 @@ bool OKPrepareRuntimeSharedMaterialBinding(const FKKRuntimeMaterialPart& P,const
  if(!Outline && !FPlatformMisc::GetEnvironmentVariable(TEXT("OK_MATERIAL_BINDING_AUDIT")).IsEmpty()){
   FString Audit;
   for(const auto& V:B.Vectors)
-   if(V.Key==TEXT("_ambientshadowG")||V.Key==TEXT("_ShadowColor")||V.Key==TEXT("_Color")||V.Key==TEXT("_LightColor0")
-    ||V.Key==TEXT("_GlossColor")||V.Key==TEXT("_LineColor")||V.Key==TEXT("_Color2")||V.Key==TEXT("_Color3"))
+   if(OKNameIs(V.Key,TEXT("_ambientshadowG"))||OKNameIs(V.Key,TEXT("_ShadowColor"))||OKNameIs(V.Key,TEXT("_Color"))||OKNameIs(V.Key,TEXT("_LightColor0"))
+    ||OKNameIs(V.Key,TEXT("_GlossColor"))||OKNameIs(V.Key,TEXT("_LineColor"))||OKNameIs(V.Key,TEXT("_Color2"))||OKNameIs(V.Key,TEXT("_Color3")))
     Audit+=FString::Printf(TEXT(" %s=%s"),*V.Key.ToString(),*V.Value.ToString());
   Audit+=FString::Printf(TEXT(" _KanoVerShift=%.3f"),B.Scalars.FindRef(TEXT("_KanoVerShift")));
   // KKUTS (UTS2) decides lit / shade from these and the textures it was given (2026-11-28, C039's tops all in shade).

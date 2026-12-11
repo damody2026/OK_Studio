@@ -1926,7 +1926,10 @@ pub(crate) fn extract_session_from_info(
         let stem = format!("head_{}", sanitize(&mesh.name));
         seen_meshes.insert(mesh.name.to_ascii_lowercase());
         let (blend, unlit) = blend_for_mesh("head", &mesh);
-        if let Some(kage) = kage.filter(|kage| kage.texture_png.is_some()) {
+        // **Its material, not its texture** (`kage_is_a_part`): `eyeline_shadow_mesh` clears `_MainTex` on
+        // purpose to match the original's null, and a null `_MainTex` samples opaque white on both sides, so
+        // the old `texture_png.is_some()` gate deleted the part outright instead of reproducing it.
+        if let Some(kage) = kage.filter(|kage| crate::head_body::kage_is_a_part(kage)) {
             // slot1 is its own material (eyeline_shadow_mesh keeps it), so its blend is its own too. Taking the
             // stroke's dropped the whole part on kks_Saria: Material Editor had given her stroke the KKUSS shader
             // (masked, lit), while the shadow stayed Koikano/main_eyew, and the shared runtime recipe knows that

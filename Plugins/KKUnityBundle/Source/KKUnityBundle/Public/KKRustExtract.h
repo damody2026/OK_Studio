@@ -295,6 +295,8 @@ public:
  FString AccessoryParentsJson() const;
  /// 静止时套用 okAp 的挂点；回传写进去的 part 数，-1 表示 session 无效。
  int32 ApplyAccessoryParentsAtRest() const;
+ /// 刚性子换父的 neutral：旧父的世界矩阵。false = 这根骨不是换父来的。
+ bool RigidReparentNeutral(const FString& FollowBone, float* Out16) const;
  // Her posed colliders, JSON, for the read-only overlay (ok.Reader.ShowColliders): the authored fields and the
  // capsule the solver collides against, in her Unity space, plus the four groups' counts and the flags this
  // installation resolved. Read-only -- it configures nothing and changes no collision.

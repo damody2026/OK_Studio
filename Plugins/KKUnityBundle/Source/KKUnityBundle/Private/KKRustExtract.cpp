@@ -2081,6 +2081,13 @@ int32 FOkSession::ApplyAccessoryParentsAtRest() const
     if (!Handle) return -1;
     return ok_session_apply_acc_parents_at_rest(Handle);
 }
+bool FOkSession::RigidReparentNeutral(const FString& FollowBone, float* Out16) const
+{
+    if (!Handle || !Out16) { return false; }
+    const FTCHARToUTF8 Utf8(*FollowBone);
+    return ok_session_rigid_reparent_neutral(Handle, Utf8.Get(), Out16) != 0;
+}
+
 
 FString FOkSession::AccessoryParentsJson() const
 {

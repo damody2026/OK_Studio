@@ -227,6 +227,14 @@ static FMCPObject State(UOKCharacterController* G,FOKCharacterMCPState& S,bool b
          O->SetStringField(TEXT("role"),Rig.Role);
          O->SetNumberField(TEXT("loc_z"),RLoc.Z);
          O->SetNumberField(TEXT("bounds_z"),RBounds.Z);
+         // **这才是验跟随的那把尺**（2026-12-11）：component 原点（材料点）在
+         // **跟随骨的局部座标系**里的位置。`bounds_z` 是 AABB 的中心，
+         // **它会随姿势变形 ⇒ 它对骨的距离不是不变量**（那个「1 mm」是两帧姿势接近）。
+         FVector LocalCm;
+         if(G->PreviewActor->RigidFollowLocalOffset(Rig,LocalCm)){
+          TArray<TSharedPtr<FJsonValue>> L;
+          for(double Lv:{LocalCm.X,LocalCm.Y,LocalCm.Z}) L.Add(MakeShared<FJsonValueNumber>(Lv));
+          O->SetArrayField(TEXT("bone_local_cm"),L);}
          Rigids.Add(MakeShared<FJsonValueObject>(O));
         }
         (*E)->SetArrayField(TEXT("rigid_on_bone"),Rigids);

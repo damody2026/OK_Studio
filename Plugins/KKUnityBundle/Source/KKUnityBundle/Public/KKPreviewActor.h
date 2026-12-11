@@ -960,6 +960,11 @@ public:
 	void CaptureRigidFollowerNeutral();
 	// 私有 rig（Rust 每帧作答）那条刚性跟随；回传真的套到了几个 part。
 	int32 ApplyRigidFollowersFromSession();
+	/// **刚性跟随的那把不变量尺**（2026-12-11）：这个 part 的 component 原点
+	/// （**网格上的一个材料点**，不是包围盒）在**跟随骨的局部座标系**里的位置，公分。
+	/// 包围盒中心会随姿势变形 ⇒ 它对骨的距离不是不变量（见 Docs/MEASUREMENT_RULES.md）；
+	/// **而这一个量在跟随正确时，跨帧与跨载入都应该恒定。**
+	bool RigidFollowLocalOffset(const FKKLoadedPart& Part, FVector& OutLocalCm) const;
 	void UpdateRigidFollowers();
 	void SyncMouthPose();
 	/** The pair's display work that reads nothing of the session (ok.Anim.PairLateDisplay): her face parts' pose and the

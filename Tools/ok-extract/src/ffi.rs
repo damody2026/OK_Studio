@@ -2054,6 +2054,24 @@ pub(crate) unsafe extern "C" fn part_at(s: *mut OkSession, i: i32, out: *mut OkM
             if p.normals.is_empty() { "empty (null)" } else { "sent" },
             if p.normals.len() == p.positions.len() { "matches" } else { "MISMATCH" }));
     }
+    // **The delivered line-pass flag, on the boundary the reader actually crosses.** The extract prints what it
+    // *wrote* (`body line pass ... stage=as_written_here`), and that answers "what did we compute", never "what
+    // did the material get" -- which is how a fix can look landed while every body MID still reads 1 (B line,
+    // 2026-12-11). Everything in between is accounted for by reading: `SessionPart::from_mesh` takes the
+    // material's `_linetexon` (absent -> 1), the view copies the part's field, `OKDescribeRuntimeMaterialPart`
+    // sends it as `_LineTexOn`, and the C++ binding turns that into `_linetexon` (asserted by
+    // `OpenKoikatsu.Runtime.LineTexOn.Delivery`, both arms). So this is the one number none of those can
+    // explain away: whatever reaches here is what the material is built from.
+    //
+    // Always on for body and head, like the detail-scale line: absence is the interesting case on skin, and a
+    // diagnostic that needs an environment variable is one nobody has set when the surprise arrives. An OK card
+    // replays recorded answers, so a card converted before a fix still carries the old value -- that is exactly
+    // the difference this line makes visible, because it prints per open, not per conversion.
+    if p.role == "body" || p.role == "head" {
+        crate::profile::line(format!(
+            "ok-extract: line pass delivered role={} part={} line_tex_on={:.3} stage=as_delivered",
+            p.role, p.name, p.line_tex_on));
+    }
     *out = OkMeshView {
         role: p.role_c.as_ptr(),
         name: p.name_c.as_ptr(),
@@ -3378,6 +3396,22 @@ pub unsafe extern "C" fn ok_session_apply_acc_parents_at_rest(s:*mut OkSession)-
     let Some(sess)=s.as_mut() else { return -1 };
     sess.apply_acc_parents_at_rest();
     sess.ext_parent_part_count()
+}
+/// **刚性子换父的 neutral**：回「这个跟随骨所属的刚性子，它**旧父**的世界矩阵」。
+///
+/// UE 的 `CaptureRigidFollowerNeutral` 拿它当 neutral ⇒
+/// `delta = neutral⁻¹ × new_bone_world` ＝ 「搬过去 ＋ 跟着动」，**每帧重算、按构造幂等**。
+/// 回 `0` ＝ 这根骨不是换父来的（照旧用当下的骨姿势当 neutral）。
+#[no_mangle]
+pub unsafe extern "C" fn ok_session_rigid_reparent_neutral(
+    s: *mut OkSession, name: *const std::os::raw::c_char, out: *mut f32) -> i32 {
+    let Some(sess) = sess_ref(s) else { return 0 };
+    if name.is_null() || out.is_null() { return 0 }
+    let Ok(n) = std::ffi::CStr::from_ptr(name).to_str() else { return 0 };
+    let Some(m) = sess.rigid_reparent_neutral(n) else { return 0 };
+    let dst = std::slice::from_raw_parts_mut(out, 16);
+    for r in 0..4 { for c in 0..4 { dst[r * 4 + c] = m[r][c]; } }
+    1
 }
 #[no_mangle]
 pub unsafe extern "C" fn ok_session_acc_parents_json(s:*mut OkSession,out:*mut u8,cap:i32)->i32 {

@@ -967,6 +967,30 @@ pub(crate) fn report_texture_relief(part: &str, png: &[u8]) {
 /// The relief instrument. A unit that reads "-33" on flat skin, or "0" on a real stroke, would answer the shoot's
 /// question confidently and wrongly in **either** direction, so the gate pins both ends.
 #[cfg(test)]
+mod kage_part_tests {
+    use crate::head_body::kage_is_a_part;
+    use crate::unity::ExtractedMesh;
+
+    #[test]
+    fn a_kage_with_no_texture_is_still_a_part() {
+        // **The arm that matters**: this is exactly the shape `eyeline_shadow_mesh` produces -- a material
+        // from renderer slot 1 and no `_MainTex`, because the original's is null and a null one samples
+        // opaque white. The old gate (`texture_png.is_some()`) answered false here and deleted the kage on
+        // every card.
+        let mut kage = ExtractedMesh::default();
+        kage.mat = Some(Default::default());
+        assert!(kage.texture_png.is_none());
+        assert!(kage_is_a_part(&kage),
+            "a kage whose _MainTex is absent must still be emitted: absent means white, not empty");
+        // And the real negative: no material at all means no slot 1, so there is nothing to draw and no
+        // family to resolve. A card without the slot must not gain a part.
+        let bare = ExtractedMesh::default();
+        assert!(!kage_is_a_part(&bare),
+            "with no material there is no slot 1: emitting a part would invent one");
+    }
+}
+
+#[cfg(test)]
 mod body_line_pass_tests {
     use crate::material_editor::body_render_line_pass_flag;
 

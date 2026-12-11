@@ -2565,6 +2565,168 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（一百一十二）**ramp 正式结案 —— 而是从原作 shader 自己的属性表读的**（顺带验了四个预设与一个 1.5）
+
+### 一、读法（这一笔的价值在来源，不在数字）
+
+**协调者点出的限制是对的**：先前我说「原作 null ＝ 白」用的是**我们自己绑定表抄来的预设**
+⇒ **那不能回答「那支 shader 自己宣告什么」**。
+⇒ **而读得到**：`Tools/generate_runtime_kkuts.lua` 那一族产生器就是从
+**`m_ParsedForm.m_PropInfo.m_Props`** 转录的 ⇒ 用同一条路（`ok.kit.call{"zip-member"}` ＋ `cg.shader_tree`）
+读**安装的 KKUTS zipmod**（`D:/KoikatuSunshinezz/mods/.../[Pizdatyi] KKUTS 2.5.1B.zipmod`，`abdata/chara/kkuts.unity3d`，
+shader `KKUTS`，**160 个属性**）。
+
+### 二、读到的（原作 shader 的宣告，不是我们的转录）
+
+| 属性 | type | 原作宣告的预设 | 对照我们的转录 |
+|---|---|---|---|
+| **`_RampGx`** | 4（贴图） | **`white`** | **相同** ⇒ **ramp 结案** |
+| `_Outline_Sampler` | 4 | `white` | 相同 |
+| `_BakedNormal` | 4 | `white` | 相同 |
+| `_DetailMask` | 4 | **`black`** | 相同 |
+| `_LineMask` | 4 | **`black`** | 相同 |
+| `_MainTex` | 4 | `white` | 相同（**一百零八节那一句的来源侧证据**） |
+| **`_linetexon`** | 2 | **1.0** | 相同 ⇒ **「不写 ＝ 开」是原作自己宣告的** |
+| **`_OutlineAdjust`** | 3（范围） | **3.0（0..6）** | **相同** |
+
+⇒ **ramp 那一格正式关掉**：**两侧的宣告预设都是白、而两侧的材质都没绑** ⇒ **它是恒等的常数**
+⇒ **不可能造成「随法线朝上而变灰」** ⇒ **额头那一格的输入只剩法线**（程式、ramp、光向都已量成两侧相同）。
+⇒ **而这一句要写上**：**「剩下法线」是逼出来的，不是挑出来的。**
+
+### 三、而它顺手改进了 `_OutlineAdjust` 那一笔的说法
+
+**一百零三节我说「我们落回宣告预设 3.0、原作材质是 1.5 ⇒ 我们宽 2 倍」** ——
+**现在知道 3.0 不是我们转错，而是那支 shader 自己的预设** ⇒ **所以 1.5 是原作在「材质上」写的值**
+⇒ **缺陷的形状更精确了**：**不是「预设不同」，是「原作材质写了一个值、而我们没有把它送过去」**
+（而为什么没送：**我们交付的是 draw material**，那一格的根因）。
+⇒ **而这也是一条规矩的实例**：**一个预设不能从我们的转录反推，要读那支 shader 自己的来源** ——
+**而这一次读完，我们的转录在这 8 个属性上一字不差**（**所以此前那几节的预设论述不必撤回**）。
+
+## 2026-12-11（一百一十一）三件答完：`:415` 坐实（反面臂）、`_linetexon` 的 C++ 无罪（两臂）、而开阴影有一条不改 ini 的路
+
+### 一、`:415` 的 authored vs delivered：**坐实，而且是用反面臂**
+
+| | 值 |
+|---|---|
+| **authored**（宣告预设，没有任何规则时它就是这个） | **淡紫**（线性 0.354473／0.367664／0.517860 ＝ sRGB 0.62982／0.64033／0.74700） |
+| **delivered（旧行为）** | **白 (1,1,1)** |
+| **delivered（改成区分大小写後）** | **淡紫** |
+
+**反面臂怎么做的**：把 `OKNameIs` 的 `FString` overload 临时改回 `ESearchCase::IgnoreCase`（**等价於旧的 `==`，而且一行就改到全部 27 处**）⇒ 重建 ⇒ `OpenKoikatsu.Runtime.ShadowColor.NameCase`
+**红，并印出 `keeps its lilac, got 1.0000,1.0000,1.0000`** ⇒ **白只能来自那一行** ⇒ **`:415` 就是写它的人**
+（而 B 线在实机读到的 (1,1,1,1) 与这个数字一致）。还原後重建 **EDITOR=0**（dll 19:07:27）。
+⇒ **而这同时答了「authored 有没有被印出来」**：**不必印** —— **宣告预设就是 authored，而它在层里读得到。**
+
+### 二、开阴影不必改 `ini`（给 B 线那条验收腿）
+
+`KKRuntimeDisplayProfile.cpp:13-15`：
+```cpp
+bool OKCharacterDisplayShadowsEnabled(){
+ bool Enabled=true;if(GConfig)GConfig->GetBool(TEXT("OpenKoikatsu.CharacterDisplay"),TEXT("EnableShadows"),Enabled,GGameIni);return Enabled;
+}
+```
+⇒ **它每次呼叫都重读 `GConfig`、没有 cache** ⇒ **UE 的命令列 ini 覆写就够**：
+```
+-ini:Game:[OpenKoikatsu.CharacterDisplay]:EnableShadows=True
+```
+⇒ **磁碟上的 `DefaultGame.ini` 一个字都不动，产品预设不变** ⇒ **那条腿回到 B 线手上。**
+
+### 三、`_linetexon`：**C++ 的 binding 无罪（两臂都测了）**，而链上每一步都该是 0
+
+**新守门**：`KKRuntimeLineTexOn.spec.cpp` / `OpenKoikatsu.Runtime.LineTexOn.Delivery` ——
+**直接喂一个带 `_LineTexOn=0` 的零件进 binding** ⇒ **`_linetexon` 绑成 0（Success）**；
+**对照臂送 1 ⇒ 绑成 1**（所以这支测试有分辨力，不是「预设刚好一致」）。
+**而链上每一段都读过了**：
+
+| 步 | 行 | 值 |
+|---|---|---|
+| extract 写 | `extract.rs:950` | **0**（印 `stage=as_written_here`） |
+| 零件取 | `session.rs:1318` `mesh.mat.float("_linetexon").unwrap_or(1.0)` | 该是 0（`:1160` 的 emit 在 `:744` 那个 block 内，缩排 8 ⇒ **同一个 `mesh`**） |
+| view 取 | `session.rs:5021` `line_tex_on: p.line_tex_on` | 零件的值 |
+| 送进 C++ | `KKRuntimeMaterial.cpp:257` `Scalar(TEXT("_LineTexOn"),V.line_tex_on)` | 进 `P.Values` |
+| binding | `KKRuntimeSharedMaterial.cpp:446` | **照送（上面那支测试证的）** |
+
+**而那条 skin 路径（`KKPreviewActor.cpp:6889-6924` 的 `SkinScalar(TEXT("_LineTexOn"),…)`）不是正常路径**：
+`:6886-6887` 只在 `WITH_EDITOR` **且没有 cooked 共用父材质**时跑，注解自己写着
+「**a part on a shared parent draws with that instance; no skin graph of its own**」。
+**而本机 CLI 两张卡都没有 `late float write` 那一行** ⇒ **新鲜抽取时没有人覆写我的 0。**
+
+⇒ **所以剩下的候选是「那一次开卡读的不是新鲜抽取的值」** —— **OK 卡会重放录好的答案**
+（AGENTS.md 那一条：**程式修好了、录着旧答案**）⇒ **在修之前转的卡，录的 `line_tex_on` 还是 1。**
+⇒ **而为此加了一个常设诊断**（`ffi.rs`，`OkMeshView` 建立处，身体与头一律印）：
+```
+ok-extract: line pass delivered role=body part=o_body_a line_tex_on=0.000 stage=as_delivered
+```
+⇒ **它印的是跨 ABI 的那个数字** ⇒ **它与 `as_written_here` 那一行一比，就知道是「值没算对」还是「值被重放盖掉」**
+⇒ **请 B 线在下一次开卡时一起 grep 这两行。**
+
+### 四、而 kage 的 `_Color`：**诊断已经在印了，不必新加**
+
+`head_body.rs:127-128` 每次开卡都印：
+```
+ok-extract: eyeline shadow slot1_from=renderer|named-fallback renderer=[...]
+```
+⇒ **`named-fallback` 代表我们没拿到 renderer 的 slot 1、而是按名字找了 `cf_m_eyeline_kage`**
+⇒ **那两张材质的 authored `_Color` 不同是理所当然的** ⇒ **请 B 线报那个字** ——
+**`renderer` ⇒ 来源对、差别在别处；`named-fallback` ⇒ 来源就不是同一张材质，那是成因。**
+（而协调者已排除「拿到肤色」那一支：c04 的身体／脸是 (0.957,0.732,0.617)，与我们的 (0.871,0.700,0.657) 不同。）
+
+## 2026-12-11（一百一十）那个比较改成区分大小写了 —— **而影响面不只 kage：是眼睛那一族 9 个**
+
+### 一、影响面（量出来的，不是估的）
+
+| | `_ShadowColor`（大写 C） | `_shadowcolor` |
+|---|---|---|
+| **以 uniform 宣告**（会进 binding、会被那条规则碰到） | **40 族** | **9 族** |
+| 只在 property 清单（宣告预设，不进 binding） | 44 − 40 = **4 族**（**`ForgeSkin` 是其中之一**） | 10 − 9 = 1 族 |
+
+**而那 9 族正好是眼睛那一族**：`ForgeEye`、`ForgeEyeWhite`、`ForgeEyeWhiteLod`、`KKUTSEye`、`KKUTSEyeWhite`、
+`KoikanoBrow`、`KoikanoEye`、`KoikanoEyeWhite`、`XukmiEyeWhite`
+⇒ **所以这一刀改的不只是 kage 那个环**：**每张卡的眼白、眼睛、眉毛的阴影端，在无阴影（我们的预设）下
+原本都被洗成白，现在会用各自的 `_shadowcolor`**
+⇒ **这要请 B 线连眼睛一起重拍，不能只看 kage。**
+**而没有任何一族同时以 uniform 宣告两种拼法**（量过）⇒ **不会在 `FName` 键的 binding 里塌成一格 ⇒ 这一刀是够的。**
+**而「只在 property」那 4 族（含 `ForgeSkin`）两种情况下都没被影响** —— 它们的 `_ShadowColor` 根本不进 binding。
+
+### 二、改了什么
+
+`KKRuntimeSharedMaterial.cpp`：新增 `OKNameIs`（`FString` 与 **`FName`** 两个 overload，都用
+`ESearchCase::CaseSensitive`），**把该档 27 处 `U.Name==TEXT(...)`／`V.Key==TEXT(...)` 全部换掉**。
+**两种键都要**：layout 的名字是 `FString`，而 binding 的 map 是 **`FName` 键 —— 而 `FName` 的比较同样不分大小写**。
+**改之前验过安全**：**那 22 个不同字面每一个都有「完全同拼法」的宣告**（或根本不是 layout 名）
+⇒ **没有任何一处匹配是靠大小写不敏感才成立的** ⇒ **唯一会改变结果的就是 `_ShadowColor` 那一组。**
+
+### 三、守门：一支**测行为**的自动化测试（而它抓到我两个错）
+
+`KKRuntimeShadowColorCase.spec.cpp` / `OpenKoikatsu.Runtime.ShadowColor.NameCase`：
+**在 `EnableShadows=false` 下真的跑一次 binding** —— `toon_eyew_lod0` 必须保住它的淡紫、而 `main_hair`
+的 `_ShadowColor` 必须仍然被洗成白；外加「两种拼法必须分属不同族」与「眼白那族宣告的是小写」。
+**跑的结果：`Result={Success}`**（而 spec 改动 18:49:46 → `UnrealEditor-KKRuntimePose.dll` 18:50:53 →
+测试 18:51:09 ⇒ **它跑的是新碼**）。
+**而它第一次与第二次跑都抓到我自己的错**：
+1. **我用 sRGB 的数字去断言一个线性空间的值**（层给出的是 (0.354473, 0.367664, 0.517860)，sRGB 回去才是
+   0.62982／0.64033／0.74700）⇒ **又是「同一个色彩空间」那一面**；
+2. **我拿 `ForgeSkin` 当对照** —— 而它的 `_ShadowColor` 只在 property 清单里、**从来不进 binding**
+   ⇒ 对照臂读到空值 ⇒ **改用 `ForgeHair`（而它要 `Unlit` 才解得出 recipe）。**
+
+### 四、**而我的量测工具自己踩了同一个坑三次**（要记）
+
+| 次 | 工具 | 症状 |
+|---|---|---|
+| 1 | PowerShell 的 `-ne` | `"_shadowcolor" -ne "_ShadowColor"` 是 **false** ⇒ 那一对被我自己滤掉，第一次扫出「0 个碰撞」 |
+| 2 | PowerShell 的 hashtable | **键不分大小写** ⇒ 三种拼法共用一个桶，`Keys` 里只有一种 |
+| 3 | `Group-Object` | 同样不分大小写 ⇒ `ForgeEye/_shadowcolor` 被归到 `_ShadowColor` 组 |
+
+⇒ **规矩**：**量一个「大小写造成的 bug」时，量测工具本身可能带着同一个 bug**
+⇒ **先用一个已知答案的最小例子验工具**（我若先问「`_shadowcolor` 与 `_ShadowColor` 在我的工具里相等吗」，
+三次都会当场发现）⇒ **这是「仪器的覆盖范围要自己断言」那一条的新面。**
+
+### 五、而第二个表面没动（C024 那一笔不在这一刀里）
+
+**`P.Values` 是 `TMap<FString,FVector4f>`、binding 是 `TMap<FName,...>`，两者的查找都不分大小写**
+⇒ **「卡的 `_shadowcolor` 被一个 `_ShadowColor` 的查找找到」那一半仍在**（该档 `:320-321/:338` 记的
+C024 近黑头发就是它）⇒ **我这一刀修的是「规则打到谁」，不是「查找找到谁」** ⇒ **两者是同一个成因的两个表面。**
+
 ## 2026-12-11（一百零九）(b)：**我们吃 `_shadowcolor`，而预设就是那个淡紫** —— 而无阴影那条路用大小写不敏感的比较把它洗白
 
 ### 一、混法（`ForgeEyeWhiteLodProgram.inl:20-45`，逐行）
