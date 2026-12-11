@@ -1143,6 +1143,18 @@ pub unsafe extern "C" fn ok_part_skin_palette(s:*mut OkSession,index:i32,out:*mu
     if matrices.is_null(){return if capacity==0{count}else{-1};}
     if out.is_null()||capacity<count{return -1;}
     for (i,m) in palette.iter().enumerate(){ptr::copy_nonoverlapping(m.as_ptr().cast::<f32>(),matrices.add(i*16),16);}
+    // **What crosses the ABI, not what we computed.** `OK_PART_NORMALS=1`. The family that draws eyeline, kage
+    // and mayuge shades only through `N·L` into `_RampG` (`ForgeEyeWhiteLodProgram.inl:33-42`), so a part that
+    // arrives with **null** normals (the `len()==n` guard below sends null on any mismatch) or with one
+    // direction is uniform by construction -- and the CLI's OBJ writes no `vn` at all, so the shoot cannot tell
+    // those apart from its side. Both ways (`profile::line`), because this has to be readable from the reader's
+    // own log as well as a CLI run.
+    if std::env::var_os("OK_PART_NORMALS").is_some() {
+        let (spread,dirs)=crate::material_editor::normal_spread(normals);
+        crate::profile::say_once(format!("ok-extract: PART-NORMALS verts={n} normals={} delivered={} \
+            spread={spread:.1}deg dirs={dirs}", normals.len(),
+            if normals.len()==n {"yes"} else {"null (count mismatch)"}));
+    }
     ptr::write(out,OkSkinPaletteView{
         positions:positions.as_ptr().cast(),normals:if normals.len()==n{normals.as_ptr().cast()}else{ptr::null()},
         tangents:if tangents.len()==n{tangents.as_ptr().cast()}else{ptr::null()},
