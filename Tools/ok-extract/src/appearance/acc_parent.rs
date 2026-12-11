@@ -474,3 +474,41 @@ mod index_space_tests {
             "依赖安全那条断言离开了槽号那一段 —— 拿 part 索引比它会永远 Ok（{by_slot} vs {dep}）");
     }
 }
+
+
+#[cfg(test)]
+mod cpu_path_only_tests {
+    //! **(i) 的两道门。**边界：这一刀**只覆盖 CPU 那条路**。
+
+    /// 解析那一半要真的接在那个查询上 —— **呼叫链被钉住**。
+    /// （2026-12-11：一道同形状的门自己是空的，整整一天没人知道。）
+    #[test]
+    fn the_bone_query_falls_back_to_the_private_rig() {
+        let ffi = include_str!("../ffi.rs");
+        assert!(ffi.len() > 10_000, "来源档读不到或太短：{}", ffi.len());
+        let at = ffi.find("fn ok_bone_world_matrix").expect("那支查询不见了");
+        // **窗口按位元组算，而中文注解一个字三个位元组** ⇒ 700 比它看起来短得多
+        // （2026-12-11 这道门第一次就红在这里，而红的原因不是被量的那件事）。
+        let body: String = ffi[at..].chars().take(1200).collect();
+        let body = body.as_str();
+        assert!(body.contains("acc_parent_bone_world"),
+            "那个查询不再回退到私有 rig 了 ⇒ (i) 断了，而画面上不会有任何声音");
+        assert!(body.contains("crate::bone_world("),
+            "身体＋头那条不见了 ⇒ 回退变成了取代，那会动到每一个刚性饰品");
+    }
+
+    /// **只改刚性的那些**：runtime 子饰品走的是每帧那条，
+    /// 把它们的跟随源也改掉会让两条路同时动同一个部件。
+    #[test]
+    fn only_rigid_children_get_their_follow_source_retargeted() {
+        let sess = include_str!("../session.rs");
+        assert!(sess.len() > 100_000, "来源档读不到或太短：{}", sess.len());
+        let at = sess.find("let retarget: Vec<(usize, String)>").expect("那段改跟随源的不见了");
+        let body: String = sess[at..].chars().take(1200).collect();
+        let body = body.as_str();
+        assert!(body.contains("runtime_accessory.is_none()"),
+            "那个「只改刚性」的筛子不见了 ⇒ runtime 饰品会被两条路同时动");
+        assert!(body.contains("rigid_follow_c"),
+            "只改了 Rust 那一侧的栏位、没改送给 UE 的那一份 ⇒ UE 读到的还是旧骨名");
+    }
+}

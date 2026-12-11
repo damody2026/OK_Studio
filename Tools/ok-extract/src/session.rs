@@ -5141,6 +5141,26 @@ pub fn open(game: &Path, card: Option<&Path>, outfit: i32) -> Result<OkSession, 
             let rows = crate::acc_parent_ext::decode(raw)?;
             let want = outfit.max(0) as usize;
             sess.acc_parents = rows.into_iter().filter(|e| e.outfit == want).collect();
+            // **(i)：换掉跟随源，不是换掉机制。**
+            // `RigidFollowBone` 那个跟随机制**本身已经是每帧的**（它每帧跟随一个变换），
+            // 先前「结构上做不到」讲的是**一次性烘焙 ＋ 跟随一根身体骨**这个组合。
+            // ⇒ 缺的是**解析器**：`ok_bone_world_matrix` 只查身体＋头。
+            // 这里把刚性子饰品的跟随源改成那根**饰品**骨，解析那一半在 `ffi.rs`。
+            //
+            // **边界写在脸上**：这一刀**只覆盖 CPU 那条路**（`skel_kind == 0`，
+            // 走 `Session.BoneWorldMatrix`）。**骨架／GPU 那条仍然指不到私有 rig**
+            // （它走 `BodySkel->GetBoneIndex`，只有身体那一份）。
+            let retarget: Vec<(usize, String)> = sess.acc_parents.iter()
+                .flat_map(|e| sess.parts_of_accessory_slot(e.slot).into_iter()
+                    .map(move |i| (i, e.bone.clone())))
+                .filter(|(i, _)| sess.parts.get(*i)
+                    .is_some_and(|p| p.runtime_accessory.is_none()))  // runtime 的走每帧那条
+                .collect();
+            for (i, bone) in retarget {
+                let Some(part) = sess.parts.get_mut(i) else { continue };
+                part.rigid_follow_bone = Some(bone.clone());
+                part.rigid_follow_c = std::ffi::CString::new(bone).unwrap_or_default();
+            }
         // **活性锚**：这一行印在一个**我知道一定发生**的条件上（开卡读到了 `okAp`）。
         // 没有它，下面那条每帧 trace 的沉默有**两个**原因（那段没跑／trace 没接上），
         // 而「没有警报」的两个原因正是 2026-12-11 咬了我一次的那件事。
@@ -9102,6 +9122,22 @@ impl OkSession {
     ///
     /// `rows` 是这一套收进来的条目数；`solved` 是其中**真的拿到父饰品解算後挂点**的那几个
     /// （拿不到就留 `None`、走既有那条路 ⇒ 两个数不一样时，画面上那几个没有挂上去）。
+    /// **(i) 的解析那一半**：一根**饰品**骨的世界变换。
+    ///
+    /// `okAp` 已经指名了是哪一个 part 的 rig ⇒ **不会有同名骨的歧义**。
+    /// `None` 的时候呼叫端要照旧（身体＋头那条），**不要猜**。
+    pub(crate) fn acc_parent_bone_world(&self, bone: &str) -> Option<crate::pose::Mat4> {
+        let e = self.acc_parents.iter().find(|e| e.bone == bone)?;
+        let idx = *self.parts_of_accessory_slot(e.target_slot).first()?;
+        let t = self.parts.get(idx)?.runtime_accessory.as_ref()?;
+        let rig = t.solved_rig()?;
+        let t_parent = match &t.ext_parent_world {
+            Some(w) => *w,
+            None => crate::bone_world(self.body_skel.as_ref(), self.head_skel.as_ref(), &t.parent_key)?,
+        };
+        crate::acc_parent_ext::attach_point_on_accessory(&t_parent, &t.local_placement, rig, bone)
+    }
+
     pub fn acc_parents_report(&self) -> serde_json::Value {
         let solved = self.parts.iter().filter(|p| p.runtime_accessory.as_ref()
             .is_some_and(|r| r.ext_parent_world.is_some())).count();
@@ -9150,6 +9186,21 @@ impl OkSession {
             "solved": solved,
             "entries": self.acc_parents.iter().map(|e| serde_json::json!({
                 "slot": e.slot, "target_slot": e.target_slot, "bone": e.bone, "why": why(e),
+            // **新的第一条腿**（协调者 2026-12-11 改的判准）：
+            // **一个与姿势无关的输出侧读数，在 on／off 之间有差。**
+            // 截图在这一格**两个方向都骗过人**（画面说成了而读数说没有；读数说成了而画面
+            // 说不出来）⇒ 截图降级成 sanity check，判准换成这个位移。`null` = 算不出来。
+            "attach_xyz": self.acc_parent_bone_world(&e.bone).map(|m| serde_json::json!(
+                [m[0][3], m[1][3], m[2][3]])),
+            // **而 on／off 要在同一次跑里读得出来**：跨两次跑的截图比不了（相位不同），
+            // 而换成「挂接点 vs 降级点」两个数字，**一次跑就有差值**，且与姿势无关。
+            // 降级点 = 卡片自己那个合法 `parentKey`（原作认得的那 54 个之一）解出来的位置。
+            "downgrade_xyz": self.parts_of_accessory_slot(e.slot).first()
+                .and_then(|i| self.parts.get(*i))
+                .and_then(|p| p.runtime_accessory.as_ref().map(|r| r.parent_key.clone())
+                    .or_else(|| p.rigid_follow_bone.clone()))
+                .and_then(|k| crate::bone_world(self.body_skel.as_ref(), self.head_skel.as_ref(), &k))
+                .map(|m| serde_json::json!([m[0][3], m[1][3], m[2][3]])),
             })).collect::<Vec<_>>(),
         })
     }
