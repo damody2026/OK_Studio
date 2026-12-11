@@ -3272,6 +3272,33 @@ mod tests {
         for (i, a) in info.accessory.iter().enumerate() { println!("ACC {i} {a:?}"); }
     }
 
+    /// Every MaterialEditor entry a card keeps for its eyeline materials (`cf_m_eyeline*`), as parsed: colours,
+    /// textures (size and a PNG's first pixel when it decodes), floats and shader switches, plus each map's total.
+    /// OK_CARDS=<png>;<png>... Ledger 264-152: where the original's eye-ring colour comes from.
+    #[test]
+    #[ignore]
+    fn diag_me_eyeline_entries() {
+        let Ok(cards) = std::env::var("OK_CARDS") else { return; };
+        for card in cards.split(';').filter(|s| !s.is_empty()) {
+            let info = match parse_card(Path::new(card)) { Ok(i) => i, Err(e) => { println!("{card}\terror {e}"); continue; } };
+            println!("{card}\ttotals color={} tex={} float={} shader={}", info.me_color.len(), info.me_tex.len(), info.me_float.len(), info.me_shader.len());
+            let eye = |m: &str| m.contains("eyeline");
+            let mut lines = Vec::new();
+            for (k, v) in &info.me_color { if eye(&k.3) { lines.push(format!("color ot={} coord={} slot={} {} {} = ({:.4},{:.4},{:.4},{:.4})", k.0, k.1, k.2, k.3, k.4, v[0], v[1], v[2], v[3])); } }
+            for (k, v) in &info.me_tex {
+                if eye(&k.3) {
+                    let px = image::load_from_memory(v).ok().map(|i| { let i = i.to_rgba8(); let p = i.get_pixel(i.width() / 2, i.height() / 2); format!("{}x{} centre=({},{},{},{})", i.width(), i.height(), p[0], p[1], p[2], p[3]) }).unwrap_or_else(|| "undecodable".into());
+                    lines.push(format!("tex ot={} coord={} slot={} {} {} = {} bytes {px}", k.0, k.1, k.2, k.3, k.4, v.len()));
+                }
+            }
+            for (k, v) in &info.me_float { if eye(&k.3) { lines.push(format!("float ot={} coord={} slot={} {} {} = {v}", k.0, k.1, k.2, k.3, k.4)); } }
+            for (k, v) in &info.me_shader { if eye(&k.3) { lines.push(format!("shader ot={} coord={} slot={} {} = {:?}", k.0, k.1, k.2, k.3, v)); } }
+            lines.sort();
+            if lines.is_empty() { println!("{card}\t(no eyeline entries)"); }
+            for l in lines { println!("{card}\t{l}"); }
+        }
+    }
+
     /// MaterialEditor's MaterialShaderList as written in the card, without parse_material_editor_shaders' folding
     /// (`unwrap_or("")` makes a nil ShaderName, an empty one and no key at all the same ""). OK_CARDS=<png>;<png>...
     /// One line per entry, ShaderName as `str "<name>"` / `str ""` / `nil` / `absent` / `other <type>`, and per card

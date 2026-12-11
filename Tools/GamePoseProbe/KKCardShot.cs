@@ -159,7 +159,15 @@ public sealed class KKCardShot : BaseUnityPlugin {
                     Material m = mats[i];
                     if (m == null) continue;
                     var cols = new List<string> { PathOf(r.transform), i.ToString(), m.name, m.shader == null ? "null" : m.shader.name };
-                    foreach (string p in props) cols.Add(m.HasProperty(p) ? R(m.GetFloat(p)) : "absent");
+                    // "c:<name>" reads a colour (GetColor, r,g,b,a as the material holds it) instead of a float (264-234).
+                    foreach (string p in props) {
+                        // "t:<name>" reads which texture is bound (name(WxH), or "null" when the slot is empty).
+                        bool col = p.StartsWith("c:"); bool tx = p.StartsWith("t:"); string pn = (col || tx) ? p.Substring(2) : p;
+                        if (!m.HasProperty(pn)) { cols.Add("absent"); continue; }
+                        if (tx) { Texture t = m.GetTexture(pn); cols.Add(t == null ? "null" : t.name + "(" + t.width + "x" + t.height + ")"); }
+                        else if (col) { Color c = m.GetColor(pn); cols.Add(R(c.r) + "," + R(c.g) + "," + R(c.b) + "," + R(c.a)); }
+                        else cols.Add(R(m.GetFloat(pn)));
+                    }
                     w.WriteLine(string.Join("\t", cols.ToArray()));
                     rows++;
                 }
@@ -293,11 +301,145 @@ public sealed class KKCardShot : BaseUnityPlugin {
                 }
                 File.WriteAllText(output + ".coordswap.tsv", string.Join("\n", lines.ToArray()) + "\n");
             }
+            // OK_KK_BLINK_DELAY=<seconds> (264-231): let the blink run that long before switching it off. If the live eye
+            // weight (33/67 at the default moment) is the blink ramp frozen where it was switched off, a different moment
+            // gives a different weight; blink.tsv records cf_O_face's eye cl/op right at the switch-off and after the wait.
+            string blinkDelay = Environment.GetEnvironmentVariable("OK_KK_BLINK_DELAY");
+            var blinkLines = new List<string>();
+            Func<string, string> eyeW = when => {
+                foreach (var smr in cha.GetComponentsInChildren<SkinnedMeshRenderer>(true)) {
+                    if (smr.name != "cf_O_face" || smr.sharedMesh == null) continue;
+                    var mm = smr.sharedMesh; var parts = new List<string>();
+                    for (int b = 0; b < mm.blendShapeCount; b++) { float wv = smr.GetBlendShapeWeight(b); if (wv != 0f && mm.GetBlendShapeName(b).StartsWith("eye_face.")) parts.Add(mm.GetBlendShapeName(b) + "=" + R(wv)); }
+                    return when + "\tt=" + R(Time.realtimeSinceStartup) + "\t" + string.Join(" ", parts.ToArray());
+                }
+                return when + "\tno cf_O_face";
+            };
+            if (!string.IsNullOrEmpty(blinkDelay)) {
+                cha.ChangeEyesBlinkFlag(true);
+                blinkLines.Add(eyeW("blink_on"));
+                yield return new WaitForSecondsRealtime(float.Parse(blinkDelay, System.Globalization.CultureInfo.InvariantCulture));
+                blinkLines.Add(eyeW("before_off delay=" + blinkDelay));
+            }
             cha.ChangeEyesBlinkFlag(false); cha.ChangeEyesOpenMax(1f);
+            blinkLines.Add(eyeW("at_off"));
+            // OK_KK_GAZE_LEVEL=1 (264-240): point the eye-look target straight ahead of the eyes, at eye height, so
+            // EyeLookCalc's angleVRate goes to 0 -- does correctOpenMax then come back to OpenMax? A new GameObject at
+            // n_eyebase + 1 m forward (head forward) is put into every Transform field of EyeLookController and
+            // EyeLookCalc (the camera itself is never moved). blink.tsv records which fields were set.
+            // OK_KK_EYE_PTN=<n> (264-240): ChaControl.ChangeLookEyesPtn(n) through reflection -- the game's own way to
+            // change where the eyes look (moving EyeLookController.target did not move the angles: the Studio scene puts
+            // the camera back each frame). blink.tsv says whether the call was found.
+            string eyePtn = Environment.GetEnvironmentVariable("OK_KK_EYE_PTN");
+            // OK_KK_EYE_ONLY=<suffix> (264-241): the gaze switches below apply only to the card whose output name ends
+            // with it (e.g. Card02), so one run can load the same card twice -- as is, and with the gaze moved.
+            string eyeOnly = Environment.GetEnvironmentVariable("OK_KK_EYE_ONLY");
+            bool eyeHere = string.IsNullOrEmpty(eyeOnly) || output.EndsWith(eyeOnly);
+            if (!eyeHere) eyePtn = null;
+            // OK_KK_EYE_TARGET=<targetType> (264-241): ChaControl.ChangeLookEyesTarget(targetType, far target, defaults)
+            // through reflection, the target a new GameObject 50 m straight ahead of n_eyebase at eye height, so the
+            // eyes look level and do not converge. blink.tsv records the method's signature and the target.
+            string eyeTarget = Environment.GetEnvironmentVariable("OK_KK_EYE_TARGET");
+            if (eyeHere && !string.IsNullOrEmpty(eyeTarget)) {
+                Transform eb = null;
+                foreach (var t in cha.GetComponentsInChildren<Transform>(true)) if (t.name == "n_eyebase") { eb = t; break; }
+                var far = new GameObject("OK_gaze_far_target");
+                far.transform.position = (eb != null ? eb.position : cha.transform.position) + cha.transform.forward * 50f;
+                System.Reflection.MethodInfo ct = null;
+                foreach (var m2 in cha.GetType().GetMethods()) if (m2.Name == "ChangeLookEyesTarget") { ct = m2; break; }
+                if (ct == null) blinkLines.Add("eye_target\tno ChangeLookEyesTarget");
+                else {
+                    var ps = ct.GetParameters(); var args = new object[ps.Length]; var sig = new List<string>();
+                    for (int k = 0; k < ps.Length; k++) {
+                        sig.Add(ps[k].ParameterType.Name + " " + ps[k].Name + (ps[k].IsOptional ? "=" + ps[k].DefaultValue : ""));
+                        if (k == 0) args[k] = int.Parse(eyeTarget);
+                        else if (ps[k].ParameterType == typeof(Transform)) args[k] = far.transform;
+                        else args[k] = ps[k].IsOptional ? ps[k].DefaultValue : (ps[k].ParameterType.IsValueType ? Activator.CreateInstance(ps[k].ParameterType) : null);
+                    }
+                    ct.Invoke(cha, args);
+                    blinkLines.Add("eye_target\t" + eyeTarget + "\tcalled ChangeLookEyesTarget(" + string.Join(", ", sig.ToArray()) + ")\tfar=" + R(far.transform.position.x) + "," + R(far.transform.position.y) + "," + R(far.transform.position.z));
+                }
+            }
+            if (!string.IsNullOrEmpty(eyePtn)) {
+                var mi = cha.GetType().GetMethod("ChangeLookEyesPtn", new Type[] { typeof(int) });
+                if (mi != null) { mi.Invoke(cha, new object[] { int.Parse(eyePtn) }); blinkLines.Add("eye_ptn\t" + eyePtn + "\tcalled"); }
+                else blinkLines.Add("eye_ptn\t" + eyePtn + "\tno ChangeLookEyesPtn(int)");
+            }
+            if (Environment.GetEnvironmentVariable("OK_KK_GAZE_LEVEL") == "1") {
+                Transform eyeBase = null;
+                foreach (var t in cha.GetComponentsInChildren<Transform>(true)) if (t.name == "n_eyebase") { eyeBase = t; break; }
+                var go = new GameObject("OK_gaze_level_target");
+                Transform head = eyeBase != null ? eyeBase : cha.transform;
+                // 10 m, not 1 m: a near target makes the eyes converge (angleHRate +/-0.22 at 1 m).
+                go.transform.position = head.position + cha.transform.forward * 10f;
+                var set = new List<string>();
+                var fl = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+                foreach (var comp in cha.GetComponentsInChildren<Component>(true)) {
+                    if (comp == null) continue; string tn = comp.GetType().Name;
+                    // Only the controller's target: EyeLookCalc's rootNode / trfCenter are its own reference frame
+                    // (the first try replaced them too and the angles went wrong, 264-240).
+                    if (tn != "EyeLookController") continue;
+                    for (var ty = comp.GetType(); ty != null && ty != typeof(MonoBehaviour); ty = ty.BaseType)
+                        foreach (var f in ty.GetFields(fl | System.Reflection.BindingFlags.DeclaredOnly))
+                            if (f.FieldType == typeof(Transform) && f.Name == "target") { var was = f.GetValue(comp) as Transform; f.SetValue(comp, go.transform); set.Add(tn + "." + f.Name + " was=" + (was == null ? "null" : was.name)); }
+                }
+                blinkLines.Add("gaze_level\teyebase=" + (eyeBase == null ? "none" : R(eyeBase.position.x) + "," + R(eyeBase.position.y) + "," + R(eyeBase.position.z)) + "\ttarget=" + R(go.transform.position.x) + "," + R(go.transform.position.y) + "," + R(go.transform.position.z) + "\tset=" + string.Join("; ", set.ToArray()));
+            }
             // OK_KK_NO_EXPRESSION=1: Studio adds an ExpressionBone (AddObjectFemale.cs:70 InitializeExpression); the
             // maker never does (CustomScene has no InitializeExpression), so a maker-semantics reference turns it off.
             if (Environment.GetEnvironmentVariable("OK_KK_NO_EXPRESSION") == "1") cha.enableExpression = false;
             yield return new WaitForSecondsRealtime(1f);
+            blinkLines.Add(eyeW("after_wait_1s"));
+            // OK_KK_COMP_DUMP=<substr,substr> (264-239): every component under the character whose type name contains one
+            // of them: each instance field (public or not) of a simple type, and the value of each zero-argument method
+            // named Get* that returns float -- e.g. FaceBlendShape's EyeLookUp/Down/SideCorrect and EyeLookCalc's
+            // GetAngleVRate, read in the same frame as blink.tsv's after_wait_1s line.
+            string compDump = Environment.GetEnvironmentVariable("OK_KK_COMP_DUMP");
+            if (!string.IsNullOrEmpty(compDump)) {
+                var cl = new List<string>();
+                var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+                foreach (var comp in cha.GetComponentsInChildren<Component>(true)) {
+                    if (comp == null) continue;
+                    string tn = comp.GetType().Name; bool want = false;
+                    foreach (var s in compDump.Split(',')) if (tn.Contains(s)) want = true;
+                    if (!want) continue;
+                    cl.Add("# " + tn + "\t" + PathOf(comp.transform));
+                    for (var ty = comp.GetType(); ty != null && ty != typeof(MonoBehaviour); ty = ty.BaseType)
+                        foreach (var f in ty.GetFields(flags | System.Reflection.BindingFlags.DeclaredOnly)) {
+                            var ft = f.FieldType;
+                            Func<Type, bool> simple = t => t.IsPrimitive || t.IsEnum || t == typeof(string) || t == typeof(Vector2) || t == typeof(Vector3) || t == typeof(Vector4);
+                            if (ft == typeof(float[])) { // e.g. EyeLookCalc.angleHRate (index 0 = L), 264-240
+                                var arr = f.GetValue(comp) as float[];
+                                var parts = new List<string>(); if (arr != null) foreach (var a in arr) parts.Add(R(a));
+                                cl.Add("field\t" + ty.Name + "." + f.Name + "\t" + (arr == null ? "null" : "[" + string.Join(",", parts.ToArray()) + "]"));
+                                continue;
+                            }
+                            if (!simple(ft)) {
+                                // One level into a plain game-class field (e.g. FaceBlendShape.EyesCtrl, an FBSCtrlEyes):
+                                // its simple fields as <field>.<sub> (264-239: FixedRate lives there).
+                                if (!ft.IsClass || typeof(UnityEngine.Object).IsAssignableFrom(ft) || ft.Assembly != comp.GetType().Assembly) continue;
+                                object sub; try { sub = f.GetValue(comp); } catch (Exception) { sub = null; }
+                                if (sub == null) { cl.Add("field\t" + ty.Name + "." + f.Name + "\tnull"); continue; }
+                                for (var st = sub.GetType(); st != null && st != typeof(object); st = st.BaseType)
+                                    foreach (var sf in st.GetFields(flags | System.Reflection.BindingFlags.DeclaredOnly)) {
+                                        if (!simple(sf.FieldType)) continue;
+                                        object sv; try { sv = sf.GetValue(sub); } catch (Exception) { sv = "?"; }
+                                        cl.Add("field\t" + ty.Name + "." + f.Name + "." + sf.Name + "\t" + (sv is float ? R((float)sv) : Convert.ToString(sv, System.Globalization.CultureInfo.InvariantCulture)));
+                                    }
+                                continue;
+                            }
+                            object val; try { val = f.GetValue(comp); } catch (Exception) { val = "?"; }
+                            cl.Add("field\t" + ty.Name + "." + f.Name + "\t" + (val is float ? R((float)val) : Convert.ToString(val, System.Globalization.CultureInfo.InvariantCulture)));
+                        }
+                    foreach (var mi in comp.GetType().GetMethods(flags)) {
+                        if (!mi.Name.StartsWith("Get") || mi.GetParameters().Length != 0 || mi.ReturnType != typeof(float)) continue;
+                        object val; try { val = mi.Invoke(comp, null); } catch (Exception) { val = "?"; }
+                        cl.Add("method\t" + mi.Name + "()\t" + (val is float ? R((float)val) : Convert.ToString(val)));
+                    }
+                }
+                try { File.WriteAllText(output + ".comp.tsv", string.Join("\n", cl.ToArray()) + "\n"); } catch (Exception) { }
+            }
+            try { File.WriteAllText(output + ".blink.tsv", string.Join("\n", blinkLines.ToArray()) + "\n"); } catch (Exception) { }
             // What the flags actually were when this card was read, so a reference says what it is a synthesis of.
             try {
                 File.WriteAllText(output + ".flags.tsv",
@@ -451,6 +593,33 @@ public sealed class KKCardShot : BaseUnityPlugin {
                     w.WriteLine(i + "\t" + R(p[i].x) + "\t" + R(p[i].y) + "\t" + R(p[i].z) + "\t" + uv(u0, i) + "\t" + uv(u1, i) + "\t" + uv(u2, i) + "\t" + uv(u3, i) + "\t" + cc);
                 }
             }
+            // 264-228: the original's delivered side. blendshapes-<name>.tsv = every blend shape's name and the weight the
+            // live game holds right now (the eye-open clamp, ChaControl.cs:7440, is expected to leave 92 on the eye shapes);
+            // bakedmesh-<name>.tsv = BakeMesh (blend shapes + skinning) in the renderer's space, same rows and order as
+            // mesh-<name>.tsv, with the renderer's transform in the header so it can be put into world units.
+            if (skin != null && mesh != null) {
+                using (var w = new StreamWriter(output + ".blendshapes-" + r.name + (written > 0 ? "-" + written : "") + ".tsv")) {
+                    w.WriteLine("# mesh=" + mesh.name + " blendShapeCount=" + mesh.blendShapeCount);
+                    w.WriteLine("index\tname\tweight\tframes");
+                    for (int b = 0; b < mesh.blendShapeCount; b++)
+                        w.WriteLine(b + "\t" + mesh.GetBlendShapeName(b) + "\t" + R(skin.GetBlendShapeWeight(b)) + "\t" + mesh.GetBlendShapeFrameCount(b));
+                }
+                var baked = new Mesh(); skin.BakeMesh(baked);
+                Vector3[] bp = baked.vertices;
+                Transform tr = r.transform;
+                using (var w = new StreamWriter(output + ".bakedmesh-" + r.name + (written > 0 ? "-" + written : "") + ".tsv")) {
+                    w.WriteLine("# mesh=" + mesh.name + " baked_vertices=" + bp.Length + " shared_vertices=" + mesh.vertexCount +
+                        " pos=" + R(tr.position.x) + "," + R(tr.position.y) + "," + R(tr.position.z) +
+                        " rot=" + R(tr.rotation.x) + "," + R(tr.rotation.y) + "," + R(tr.rotation.z) + "," + R(tr.rotation.w) +
+                        " lossyScale=" + R(tr.lossyScale.x) + "," + R(tr.lossyScale.y) + "," + R(tr.lossyScale.z));
+                    w.WriteLine("i\tbx\tby\tbz\twx\twy\twz");
+                    for (int i = 0; i < bp.Length; i++) {
+                        Vector3 wp = tr.position + tr.rotation * bp[i]; // ASSUMES BakeMesh already carries the lossy scale (check against bx*lossyScale before using w*)
+                        w.WriteLine(i + "\t" + R(bp[i].x) + "\t" + R(bp[i].y) + "\t" + R(bp[i].z) + "\t" + R(wp.x) + "\t" + R(wp.y) + "\t" + R(wp.z));
+                    }
+                }
+                UnityEngine.Object.Destroy(baked);
+            }
             written++;
         }
         File.WriteAllText(output + ".mesh-dump.txt", "wanted\t" + names + "\nwritten\t" + written + "\n");
@@ -570,17 +739,27 @@ public sealed class KKCardShot : BaseUnityPlugin {
     // OK_KK_TEXINFO_FACE=1: the same lines for the face renderer (ChaInfo.rendFace, KK `ChaInfo.cs:122`) in
     // <tag>.texinfo_face.tsv, the body's file unchanged. 2026-12-08: whether the reference's face `_DetailMask` is an sRGB
     // texture decides if our face ME mask flag (srgb=1) is right; the body's answer cannot stand in for the face's.
+    // OK_KK_TEX_RENDERERS=<name>,<name> (2026-12-11): the same lines for any renderer of the character found by its
+    // GameObject name (inactive ones included), in <tag>.texinfo_<name>.tsv with dumps as <tag>.<name>.tex*.png. Face
+    // and body have their own ChaInfo fields; the brow, eyeline and kage do not, and each new material question used
+    // to need a probe change.
     private static void WriteTexInfo(ChaControl cha, string output) {
-        WriteTexInfoFor(cha, output, output + ".texinfo.tsv", false);
-        if (Environment.GetEnvironmentVariable("OK_KK_TEXINFO_FACE") == "1") WriteTexInfoFor(cha, output, output + ".texinfo_face.tsv", true);
+        WriteTexInfoFor(cha, output, output + ".texinfo.tsv", "rendBody", "", () => cha.rendBody);
+        if (Environment.GetEnvironmentVariable("OK_KK_TEXINFO_FACE") == "1") WriteTexInfoFor(cha, output, output + ".texinfo_face.tsv", "rendFace", ".face", () => cha.rendFace);
+        foreach (string name in EnvList("OK_KK_TEX_RENDERERS", new string[0])) {
+            string n = name;
+            WriteTexInfoFor(cha, output, output + ".texinfo_" + n + ".tsv", n, "." + n, () => {
+                foreach (var r in cha.GetComponentsInChildren<Renderer>(true)) if (r.gameObject.name == n) return r;
+                return null;
+            });
+        }
     }
-    private static void WriteTexInfoFor(ChaControl cha, string output, string file, bool face) {
-        string label = face ? "rendFace" : "rendBody";
+    private static void WriteTexInfoFor(ChaControl cha, string output, string file, string label, string dumpTag, Func<Renderer> find) {
         using (var w = new StreamWriter(file)) {
             if (Environment.GetEnvironmentVariable("OK_KK_UNIFORMS") != null) WriteShadowState(w);
             w.WriteLine("colorSpace\t" + QualitySettings.activeColorSpace);
             Renderer body = null;
-            try { body = face ? cha.rendFace : cha.rendBody; } catch (Exception e) { w.WriteLine(label + "\tERROR " + e.GetType().Name + ": " + e.Message); }
+            try { body = find(); } catch (Exception e) { w.WriteLine(label + "\tERROR " + e.GetType().Name + ": " + e.Message); }
             if (body == null) { w.WriteLine(label + "\tnull"); }
             else {
                 var mats = body.sharedMaterials;
@@ -610,7 +789,7 @@ public sealed class KKCardShot : BaseUnityPlugin {
                         try {
                             Texture t = mat.HasProperty(p) ? mat.GetTexture(p) : null;
                             if (t == null) { w.WriteLine("dump\t" + m + "\t" + p + "\tnull"); continue; }
-                            string png = output + (face ? ".face" : "") + ".tex" + m + p + ".png";
+                            string png = output + dumpTag + ".tex" + m + p + ".png";
                             var rt = RenderTexture.GetTemporary(t.width, t.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
                             var prev = RenderTexture.active;
                             // GetTemporary hands back the RT the previous same-size dump used: clear it to magenta
@@ -1068,7 +1247,8 @@ public sealed class KKCardShot : BaseUnityPlugin {
             // pass drawn, read directly rather than inferred from a perturbation).
             string hideAb = Environment.GetEnvironmentVariable("OK_KK_HIDE_AB");
             if (!string.IsNullOrEmpty(hideAb)) {
-                var hideNames = new HashSet<string>(hideAb.Split(','));
+                // '|' separates arms (264-228: eyeball pair | lash pair); every name in any arm counts for the reads below.
+                var hideNames = new HashSet<string>(hideAb.Split(',', '|'));
                 foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true)) {
                     if (!r.enabled || !r.gameObject.activeInHierarchy) continue;
                     foreach (Material m in r.sharedMaterials) {
@@ -1158,20 +1338,29 @@ public sealed class KKCardShot : BaseUnityPlugin {
                         if (which == "baked") UnityEngine.Object.Destroy(mesh);
                     }
                 }
-                var hidden = new List<Renderer>();
-                foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true))
-                    if (r.enabled && hideNames.Contains(r.name)) { r.enabled = false; hidden.Add(r); }
-                foreach (var v in views) {
-                    if ((string)v[0] != "torso") continue;
-                    Vector3 c = (Vector3)v[1]; float size = (float)v[2];
-                    camera.orthographicSize = size;
-                    camera.transform.position = c + new Vector3(0f, 0f, 3f); camera.transform.LookAt(c);
-                    camera.Render();
-                    RenderTexture.active = rt; capture.ReadPixels(new Rect(0, 0, W, H), 0, 0); capture.Apply();
-                    File.WriteAllBytes(output + ".shot-torso.hide.png", capture.EncodeToPNG());
+                // OK_KK_MAT_AB_VIEW picks the view (default torso); each '|' arm is its own shot: .hide.png, .hide2.png, ...
+                // plus .hide0.png, the same view with nothing hidden taken in this same pass, because hide mode changes how
+                // the whole run draws lines (264-206) and an arm is only comparable with its own run.
+                string hideView = Environment.GetEnvironmentVariable("OK_KK_MAT_AB_VIEW"); if (string.IsNullOrEmpty(hideView)) hideView = "torso";
+                string[] hideArms = hideAb.Split('|');
+                for (int ai = -1; ai < hideArms.Length; ai++) {
+                    var armNames = ai < 0 ? new HashSet<string>() : new HashSet<string>(hideArms[ai].Split(','));
+                    var hidden = new List<Renderer>();
+                    foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true))
+                        if (r.enabled && armNames.Contains(r.name)) { r.enabled = false; hidden.Add(r); }
+                    string tag = ai < 0 ? "hide0" : ai == 0 ? "hide" : "hide" + (ai + 1);
+                    foreach (var v in views) {
+                        if ((string)v[0] != hideView) continue;
+                        Vector3 c = (Vector3)v[1]; float size = (float)v[2];
+                        camera.orthographicSize = size;
+                        camera.transform.position = c + new Vector3(0f, 0f, 3f); camera.transform.LookAt(c);
+                        camera.Render();
+                        RenderTexture.active = rt; capture.ReadPixels(new Rect(0, 0, W, H), 0, 0); capture.Apply();
+                        File.WriteAllBytes(output + ".shot-" + hideView + "." + tag + ".png", capture.EncodeToPNG());
+                    }
+                    foreach (var r in hidden) r.enabled = true;
+                    w.WriteLine("hide_ab\t" + tag + "\t" + (ai < 0 ? "(none)" : hideArms[ai]) + "\tview=" + hideView + "\thidden=" + hidden.Count);
                 }
-                foreach (var r in hidden) r.enabled = true;
-                w.WriteLine("hide_ab\t" + hideAb + "\thidden=" + hidden.Count);
                 // The same triplet with every light's shadows off (shot-torso.ns.base / .ns.lw0 / .ns.hide): hiding the
                 // body also removes the shadow it casts on the clothes, so "no outline vs no body" outlines the body plus
                 // its shadow (264-99). Lights and _linewidthG are put back.
@@ -1229,6 +1418,8 @@ public sealed class KKCardShot : BaseUnityPlugin {
             // (Shader.SetGlobalFloat), named shot-torso.<label>.png; the value is read back before the shot and the
             // global put back after it (ERROR_LOG 264-96: is the reference's body outline drawn at all? _linewidthG is a
             // global, the body material has no property of that name, 264-93).
+            // OK_KK_MAT_AB_VIEW=<view> (default torso): which view the global and material arms re-shoot, e.g. head for the eye ring (264-218).
+            string matAbView = Environment.GetEnvironmentVariable("OK_KK_MAT_AB_VIEW"); if (string.IsNullOrEmpty(matAbView)) matAbView = "torso";
             string globalAb = Environment.GetEnvironmentVariable("OK_KK_GLOBAL_AB");
             if (!string.IsNullOrEmpty(globalAb)) {
                 foreach (string item in globalAb.Split(';')) {
@@ -1249,17 +1440,64 @@ public sealed class KKCardShot : BaseUnityPlugin {
                     string was = vec ? V4(wasV) : R(wasF);
                     string now = vec ? V4(Shader.GetGlobalVector(global)) : R(Shader.GetGlobalFloat(global));
                     foreach (var v in views) {
-                        if ((string)v[0] != "torso") continue;
+                        if ((string)v[0] != matAbView) continue;
                         Vector3 c = (Vector3)v[1]; float size = (float)v[2];
                         camera.orthographicSize = size;
                         camera.transform.position = c + new Vector3(0f, 0f, 3f); camera.transform.LookAt(c);
                         camera.Render();
                         RenderTexture.active = rt; capture.ReadPixels(new Rect(0, 0, W, H), 0, 0); capture.Apply();
-                        File.WriteAllBytes(output + ".shot-torso." + label + ".png", capture.EncodeToPNG());
+                        File.WriteAllBytes(output + ".shot-" + matAbView + "." + label + ".png", capture.EncodeToPNG());
                     }
                     if (vec) Shader.SetGlobalVector(global, wasV); else Shader.SetGlobalFloat(global, wasF);
                     string restored = vec ? V4(Shader.GetGlobalVector(global)) : R(Shader.GetGlobalFloat(global));
                     w.WriteLine("global_ab\t" + label + "\t" + global + "\twas=" + was + "\tset=" + now + "\trestored=" + restored + "\trt_aa=" + rt.antiAliasing);
+                }
+            }
+            // OK_KK_MAT_AB=<label>:<renderer>:<material index>:<property>=<value>[;...] (2026-12-11): the global A/B's
+            // counterpart for one material's own property. The torso view again, shot-torso.<label>.png, with
+            // renderer.materials[index] (the instance, so the shared asset is untouched) given the value (Color for
+            // x,y,z,w, float otherwise), read back before the shot and restored after it. A property the material
+            // does not have is reported as no-property and not shot: a material keeps serialized properties its
+            // current shader may not read, so "set and read back" proves the write, not that the shader uses it.
+            string matAb = Environment.GetEnvironmentVariable("OK_KK_MAT_AB");
+            if (!string.IsNullOrEmpty(matAb)) {
+                foreach (string item in matAb.Split(';')) {
+                    string[] head = item.Split(new[] { ':' }, 4);
+                    int eq = head.Length == 4 ? head[3].IndexOf('=') : -1;
+                    int index;
+                    if (head.Length != 4 || eq <= 0 || !int.TryParse(head[2], out index)) { w.WriteLine("mat_ab\tFAILED unparsed " + item); continue; }
+                    string label = head[0], rname = head[1], prop = head[3].Substring(0, eq);
+                    string[] parts = head[3].Substring(eq + 1).Split(',');
+                    var vals = new float[parts.Length];
+                    bool parsed = parts.Length == 1 || parts.Length == 4;
+                    for (int j = 0; parsed && j < parts.Length; ++j)
+                        parsed = float.TryParse(parts[j], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out vals[j]);
+                    if (!parsed) { w.WriteLine("mat_ab\tFAILED unparsed " + item); continue; }
+                    Renderer target = null;
+                    foreach (var r in cha.GetComponentsInChildren<Renderer>(true)) if (r.gameObject.name == rname) { target = r; break; }
+                    if (target == null) { w.WriteLine("mat_ab\t" + label + "\t" + rname + "\tno-renderer"); continue; }
+                    var mats = target.materials;
+                    if (index < 0 || index >= mats.Length || mats[index] == null) { w.WriteLine("mat_ab\t" + label + "\t" + rname + "\tno-material " + index + "/" + mats.Length); continue; }
+                    var mat = mats[index];
+                    if (!mat.HasProperty(prop)) { w.WriteLine("mat_ab\t" + label + "\t" + rname + "[" + index + "] " + mat.name + "\t" + prop + "\tno-property shader=" + (mat.shader == null ? "" : mat.shader.name)); continue; }
+                    bool vec = parts.Length == 4;
+                    Color wasC = vec ? mat.GetColor(prop) : Color.clear;
+                    float wasF = vec ? 0f : mat.GetFloat(prop);
+                    if (vec) mat.SetColor(prop, new Color(vals[0], vals[1], vals[2], vals[3])); else mat.SetFloat(prop, vals[0]);
+                    string was = vec ? wasC.ToString("R") : R(wasF);
+                    string now = vec ? mat.GetColor(prop).ToString("R") : R(mat.GetFloat(prop));
+                    foreach (var v in views) {
+                        if ((string)v[0] != matAbView) continue;
+                        Vector3 c = (Vector3)v[1]; float size = (float)v[2];
+                        camera.orthographicSize = size;
+                        camera.transform.position = c + new Vector3(0f, 0f, 3f); camera.transform.LookAt(c);
+                        camera.Render();
+                        RenderTexture.active = rt; capture.ReadPixels(new Rect(0, 0, W, H), 0, 0); capture.Apply();
+                        File.WriteAllBytes(output + ".shot-" + matAbView + "." + label + ".png", capture.EncodeToPNG());
+                    }
+                    if (vec) mat.SetColor(prop, wasC); else mat.SetFloat(prop, wasF);
+                    string restored = vec ? mat.GetColor(prop).ToString("R") : R(mat.GetFloat(prop));
+                    w.WriteLine("mat_ab\t" + label + "\t" + rname + "[" + index + "] " + mat.name + "\t" + prop + "\tshader=" + (mat.shader == null ? "" : mat.shader.name) + "\twas=" + was + "\tset=" + now + "\trestored=" + restored);
                 }
             }
         }

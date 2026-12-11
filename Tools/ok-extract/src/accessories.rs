@@ -963,6 +963,22 @@ pub(crate) fn apply_me_shader(
             // The previous Shader declaration no longer applies after
             // MaterialAPI.SetShader, including when its answer was false.
             material.shader_has_rim = has_rim;
+            // **Measurement arm, off by default** (OK_ME_SWITCH_XML_DEFAULTS=1): the game's SetShader also writes the
+            // shader's XML defaults on every other switch (eyes, eyelines, ...), which only the body and face get here
+            // (apply_me_body_xml_defaults). Whether doing it brings the picture closer to the original is what the arm
+            // answers (ledger 264-150); it is not the fix. Before the card's ME floats, as in the game.
+            // The body and face materials are left to apply_me_body_xml_defaults, so the arm moves only the others.
+            let body_or_face = key.3.ends_with("_m_body") || key.3.starts_with("cf_m_face");
+            if !body_or_face && std::env::var("OK_ME_SWITCH_XML_DEFAULTS").is_ok_and(|v| v == "1") {
+                if let Some(defaults) = me_shader_xml_defaults(game_root, shader) {
+                    // Keys whose value actually moves (a key already at the XML value is written but changes nothing).
+                    let before = (material.floats.clone(), material.colors.clone());
+                    let written = apply_me_shader_xml_defaults(&defaults, material);
+                    let moved: Vec<String> = defaults.0.iter().filter(|(k, v)| before.0.iter().find(|(b, _)| b.eq_ignore_ascii_case(k)).map_or(true, |(_, b)| (b - *v).abs() > 1e-4)).map(|(k, v)| format!("{k}={v}")).chain(
+                        defaults.1.iter().filter(|(k, v)| before.1.iter().find(|(b, _)| b.eq_ignore_ascii_case(k)).map_or(true, |(_, b)| b.iter().zip(v.iter()).any(|(x, y)| (x - y).abs() > 1e-4))).map(|(k, _)| k.clone())).collect();
+                    crate::profile::line(format!("ok-extract: me switch xml defaults arm role={role} material={} shader={shader} written={written} moved={} [{}]", key.3, moved.len(), moved.join(" ")));
+                }
+            }
         }
         // **Every ME shader switch, with the rule that decided it.** `registered` alone cannot tell
         // "the list named this shader" from "no list resolved, so anything goes" -- and the second is
