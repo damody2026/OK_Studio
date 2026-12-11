@@ -5973,3 +5973,54 @@ OK rigid follow bone unavailable _yure_hair_02d part=accessory   ×3
 （谁写了 delivered 的 `positions`）⇒ 直接找出那个 0.72／0.69／0.79 是谁算的；
 - **或**换到会随捏人重算的那条路（读卡器里的实际顶点）⇒ 要 slot，**所以排在读码之後。**
 
+## §AR34　挂上去了 —— 刚性子饰品跟着父饰品的骨走了
+
+照协调者 2026-12-11 的裁决：**走 `Session.BoneWorldMatrix`，不往共用骨架里加骨。**
+
+### 这一刀（五样都带了）
+
+1. **capture**（`CaptureRigidFollowerNeutral`）：骨架里查不到那根骨时，
+   退到 `Session.BoneWorldMatrix` 并记进 `CpuRigidNeutralBones`；
+   **两边都答不出来才保留那条点名骨头的警报**（它今天是主腿）；
+2. **每帧**：把 CPU 那套（neutral⁻¹ × current ＋ residual）抽成
+   `ApplyRigidFollowersFromSession()`，**两条路共用**
+   —— `CpuRigidNeutralBones` 里的骨由 Rust 的私有 rig 作答，**与 `BodySkel` 在不在无关**；
+   回传**真的套到了几个 part**，锚把它与查询数一起印；
+3. **门**：决策抽成纯函式 `OKRigidFollowRoute(bInBodySkeleton, bSessionCanAnswer)`
+   ＋ UE automation `OpenKoikatsu.Accessory.RigidFollowRoute`
+   —— **断言那张决策表的行为，不是某一行源码在不在**；
+4. **锚放在这张卡真正走的那条路上**（骨架那条，`:9603` 之後），不是 CPU 那条；
+5. **次数印出来**（见下）。
+
+### 反面臂（跑过红）
+
+把 `OKRigidFollowRoute` 的关键那一格改回 `Unavailable`（即 2026-12-11 之前的行为）
+⇒ `Test Completed. Result={Fail}`；改回来 ⇒ `Result={Success}`。
+
+### 验收（刚性的尺 = component 位置，静止与播放各一行）
+
+| 量 | 静止 | **播放** | 差 |
+|---|---:|---:|---:|
+| `loc_z`（component） | −1.2345 | **+3.6138** | **+4.848 cm** |
+| `bounds_z` | 127.868 | **132.374** | +4.506 cm |
+| **同期挂接点 Y** | 1.10963 | **1.15551** | **+4.588 cm** |
+| `okAp rigid-session-neutral` | **3**（点名 `_yure_hair_02d`） | | |
+| `OK rigid follow bone unavailable`（旧退回） | **0**（修前是 3） | | |
+| `okAp rigid-session-follow` | **0 行**（静止不呼叫 `UpdateRigidFollowers`） | **`queries=1 parts=1` × 1074 帧** | |
+
+⇒ **component 位置跟着父饰品那根骨走了**：**+4.85 对挂点的 +4.59**（同方向、同量级，差 0.26 cm
+—— neutral 是载入时在静止态拍的，delta 套在 component 上还有 pivot／residual 的一点差）
+⇒ **协调者第一支：(i) 验收通过。**
+⇒ **量级正确**：每帧 **1 次查询、1 个 part**（不是 ~3000）。
+
+### **明写没做的那一半**
+
+- **静止时不跟随**：`UpdateRigidFollowers` 在静止（`pose_mode 0`）不被呼叫
+  ⇒ 静止态那一格 `okAp rigid-session-follow` **0 行**，而 `bounds_z` 仍是载入时的值。
+  **开卡後不动的那一帧，刚性子仍停在降级点**（播放／改姿势後才跟上）。
+  这是今天那条「`ApplyPoseFrame` 在 `PoseMode == 0` 没有分支」的同一个形状；
+- **一张卡一个样本**（`C001_B`，1 个刚性子）⇒ **不是「全部覆盖」**；
+- `why` 那一行仍写 `slot-is-a-rigid-accessory (… not solved per frame)`
+  —— **它描述的是 Rust 的 `parts`，那一侧确实没有它**，而 UE 侧现在跟上了
+  ⇒ **这句话现在会误导读的人，下一刀要改它。**
+

@@ -9606,13 +9606,31 @@ void AKKPreviewActor::CaptureRigidFollowerNeutral()
 		{
 			continue;
 		}
-		if (BodySkel->GetBoneIndex(Part.RigidFollowBone) != INDEX_NONE)
+		float Matrix[16];
+		const bool bSessionCanAnswer = Session.BoneWorldMatrix(Part.RigidFollowBone.ToString(), Matrix);
+		const EOKRigidFollowRoute Route = OKRigidFollowRoute(
+			BodySkel->GetBoneIndex(Part.RigidFollowBone) != INDEX_NONE, bSessionCanAnswer);
+		if (Route == EOKRigidFollowRoute::Skeleton)
 		{
 			RigidNeutralBones.Add(Part.RigidFollowBone,
 				BodySkel->GetSocketTransform(Part.RigidFollowBone, RTS_Component));
 		}
+		else if (Route == EOKRigidFollowRoute::Session)
+		{
+			// **2026-12-11 这一刀**：`BodySkel` 是**共用**骨架，里面没有逐卡不同的
+			// 饰品私有 rig 骨 ⇒ 挂到别的饰品骨上的刚性子在这里被退回、画面上停在原处
+			// （`OK rigid follow bone unavailable …` ×3 就是它）。
+			// 裁决（协调者 2026-12-11）：**走 `Session.BoneWorldMatrix`，不要往共用骨架里加骨** ——
+			// 共用骨架上挂着 GPU skin palette、按骨索引的东西与别组的目标。
+			// 资料本来就在手（Rust 每帧解好挂接链），UE 侧只缺一个矩阵查询。
+			CpuRigidNeutralBones.Add(Part.RigidFollowBone, OKSkinPaletteToUnreal(Matrix));
+			if (FPlatformMisc::GetEnvironmentVariable(TEXT("OK_OKAP_TRACE")) == TEXT("1"))
+				UE_LOG(LogTemp, Display, TEXT("okAp rigid-session-neutral follow=%s"),
+					*Part.RigidFollowBone.ToString());
+		}
 		else
 		{
+			// **查不到就保留现行退回，而这条点名骨头的警报留着** —— 它今天是主腿。
 			UE_LOG(LogTemp, Warning, TEXT("OK rigid follow bone unavailable %s part=%s"),
 				*Part.RigidFollowBone.ToString(), *Part.Role);
 		}
@@ -9629,34 +9647,48 @@ void AKKPreviewActor::CaptureRigidFollowerNeutral()
 	}
 }
 
+// **私有 rig 那条跟随**（2026-12-11）：回传真的套到了几个 part。
+// **回传值就是那道门要断言的那个数** —— 0 代表这一帧一个都没跟上。
+int32 AKKPreviewActor::ApplyRigidFollowersFromSession()
+{
+	TMap<FName,FTransform> Deltas;
+	TMap<FName,FMatrix> Residuals;
+	for (const auto& Entry : CpuRigidNeutralBones)
+	{
+		float Matrix[16];
+		if (Session.BoneWorldMatrix(Entry.Key.ToString(),Matrix))
+		{
+			const FMatrix Exact=Entry.Value.Inverse()*OKSkinPaletteToUnreal(Matrix);
+			const FTransform Transform(Exact);
+			Deltas.Add(Entry.Key,Transform);
+			const FMatrix Component=Transform.ToMatrixWithScale();
+			Residuals.Add(Entry.Key,Exact.Equals(Component,1.e-6)?FMatrix::Identity:Exact*Component.Inverse());
+		}
+	}
+	int32 Applied = 0;
+	for (FKKLoadedPart& Part : Parts)
+		if (Part.Comp && !Part.bRuntimeAccessory && !Part.bSlotAttached)
+			if (const FTransform* Delta=Deltas.Find(Part.RigidFollowBone))
+			{
+				Part.Comp->SetRelativeTransform(*Delta);
+				const FMatrix& Residual=Residuals.FindChecked(Part.RigidFollowBone);
+				if (auto* Affine=Cast<UKKAffineProceduralMeshComponent>(Part.Comp))
+					Affine->SetRenderResidual(Residual);
+				++Applied;
+			}
+	return Applied;
+}
+
 void AKKPreviewActor::UpdateRigidFollowers()
 {
+	// **两条路共用这一段**（2026-12-11）：`CpuRigidNeutralBones` 里的骨由 Rust 的
+	// 私有 rig 每帧作答，与 `BodySkel` 在不在无关 ⇒ 骨架路也要跑它。
+	const int32 SessionFollowed = ApplyRigidFollowersFromSession();
+	if (FPlatformMisc::GetEnvironmentVariable(TEXT("OK_OKAP_TRACE")) == TEXT("1"))
+		UE_LOG(LogTemp, Display, TEXT("okAp rigid-session-follow queries=%d parts=%d"),
+			CpuRigidNeutralBones.Num(), SessionFollowed);
 	if (!BodySkel)
 	{
-        TMap<FName,FTransform> Deltas;
-        TMap<FName,FMatrix> Residuals;
-        for (const auto& Entry : CpuRigidNeutralBones)
-        {
-            float Matrix[16];
-            if (Session.BoneWorldMatrix(Entry.Key.ToString(),Matrix))
-            {
-                const FMatrix Exact=Entry.Value.Inverse()*OKSkinPaletteToUnreal(Matrix);
-                const FTransform Transform(Exact);
-                Deltas.Add(Entry.Key,Transform);
-                const FMatrix Component=Transform.ToMatrixWithScale();
-                Residuals.Add(Entry.Key,Exact.Equals(Component,1.e-6)?FMatrix::Identity:Exact*Component.Inverse());
-            }
-        }
-        for (FKKLoadedPart& Part : Parts)
-            if (Part.Comp && !Part.bRuntimeAccessory && !Part.bSlotAttached)
-                if (const FTransform* Delta=Deltas.Find(Part.RigidFollowBone))
-                {
-                    Part.Comp->SetRelativeTransform(*Delta);
-                    const FMatrix& Residual=Residuals.FindChecked(Part.RigidFollowBone);
-                    if (auto* Affine=Cast<UKKAffineProceduralMeshComponent>(Part.Comp))
-                        Affine->SetRenderResidual(Residual);
-                }
-
 		return;
 	}
 	TMap<FName, FTransform> Deltas;
