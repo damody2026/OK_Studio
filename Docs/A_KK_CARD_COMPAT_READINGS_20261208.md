@@ -2565,6 +2565,51 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（一百一十五）ramp 比完了：**来源忠实、而它是一个硬阶梯** ⇒ 环的形状就是 `N·L = 0.5` 的等值线
+
+### 一、我们这一侧的 ramp（新的常设诊断，一行）
+
+```
+ok-extract: RAMP label=session bound=yes size=256x4 bytes=474 row=2 digest=6bbaba33bb1bc2f4
+  u0.0=(0,0,0) u0.1=(0,0,0) u0.2=(0,0,0) u0.3=(0,0,0) u0.4=(0,0,0)
+  u0.5=(255,255,255) u0.6=(255,255,255) … u1.0=(255,255,255)
+```
+⇒ **它是一个在 u=0.5 的硬阶梯，没有渐层。**
+
+**而来源是忠实的**（`material_editor.rs:389-427`）：**`UserData/config/system.xml` 的 `rampId`／`rampGUID`**
+⇒ category 432 ⇒ **游戏自己设定的那一张**（有 GUID 时从那个 zipmod、否则从 vanilla abdata）
+⇒ **我们读的就是游戏读的那一张** ⇒ **ramp 不是「我们绑错」**
+⇒ **而协调者担心的「没绑会落到白」不成立、但方向更糟**：**`_RampG` 在那一族没有属性条目**（它是 Unity global）
+⇒ **父材质对「没有宣告预设」的槽给的是 `FColor(0,0,0,0)`**（`PrepareRuntimeSharedMaterial.cpp:191` 的 else）
+⇒ **若真的没绑，那一族会整片钉在阴影端** —— **而 `KKRuntimeMaterial.cpp:318` 确实逐零件绑了 `V.ramp_png`** ⇒ 没发生。
+⇒ **要 B 线回报的只剩一个数**：**参考那一跑的 `rampId`／`rampGUID`**（或那张图的 digest）⇒ **同一张 ⇒ ramp 结案。**
+
+### 二、而硬阶梯让「形状」变成一个可算的量
+
+**那一族的着色是 `lerp(shade_end, lit_end, ramp(max(N·L,0)))`、而且只有这一条**
+⇒ **ramp 是阶梯 ⇒ 没有中间值** ⇒ **画出来的形状就是 `N·L = 0.5` 在那个 mesh 上的等值线**：
+**在它之上取 lit end、在它之下取 shade end，中间没有过渡。**
+
+**而那个量读出来了**（新的常设诊断）：
+```
+ok-extract: NDOTL part=cf_O_eyeline_kage normals=364 below_step=205 (56.3%)
+            min=0.071 max=0.954 mean=0.547 step=0.5 (the ramp's own, not a chosen threshold)
+```
+⇒ **环被阶梯切成两块：56.3% 走阴影端、43.7% 走受光端，界线是硬的**
+⇒ **这正好是 B 线描述的「整圈都有、而上缘更硬」** ⇒ **形状的机制讲完了，而它不需要几何差。**
+
+### 三、所以差别收敛到**两端的颜色**，而其中一端我们已经知道不同
+
+| 端 | 式子 | 原作 | 我们 |
+|---|---|---|---|
+| 受光端 | `base × _Color` | **`_Color` (0.951,0.921,0.887)** | **(0.871,0.700,0.657)** |
+| 阴影端 | `overlay(base, _shadowcolor)` | 淡紫 | **淡紫（`4b39f7e6b` 之後相同）** |
+
+⇒ **同一个 mesh、同一组法线、同一张 ramp ⇒ 两块平色的「位置」两侧一样**
+⇒ **所以看起来不同的只能是那两块的「颜色」** ⇒ **而唯一还不同的是 `_Color`**
+⇒ **那就回到 `UpdateEyelineShadowColor` 那一次 `skinMainColor` 写入**（一百一十四节三节）
+⇒ **所以协调者派给 B 线的那两个数（`prefab_color=` 与 `skinMainColor`）现在是这一格的最後一问**，不是旁证。
+
 ## 2026-12-11（一百一十四）kage 三问：**submesh 那一支死（而死因是结构性的）**、`_Color` 不是第四个实例、而形状剩一个候选
 
 ### 一、submesh：**资料说只有一个**，而 Unity 的规则让这一支不可能成立
