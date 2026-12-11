@@ -257,6 +257,44 @@ pub(crate) fn runtime_texture_catalog_wrap_matches_native() {
     assert_eq!(head_detail_original_wrap(game,&vanilla,&mods,&card,&guids,"o_tang"),None);
 }
 
+/// **The face's `_DetailMask` is sampled sRGB, because the original's is not the asset -- it is a composited
+/// sRGB RenderTexture.**
+///
+/// `ChaControl.cs:4224` routes the face's detail (`mt_face_detail`) through `customTexCtrlFace.matDraw`, and
+/// `CustomTextureCreate.cs:39-40/:186` makes the canvas (`new RenderTexture`, `useMipMap = true`) and blits
+/// into it; the B line probed that texture on the original as `type=RenderTexture rt_sRGB=True`, while ours
+/// arrived as a plain Texture2D with no sRGB flag. We copy the *source asset's* sampling
+/// (`unity.rs:5777-5785`, `texture_sampling_named`), and that asset is linear, so the very same program line
+/// -- `KKUTSProgram.inl:322-323`, `albedo = saturate(albedo + (_notusetexspecular*R - G) * _DetailMaskScale)`,
+/// which is the original's own installed DXBC (its header carries the SHA256) -- reads G as 0.361 where the
+/// original reads 0.107. Same formula, same G=92, same scale 0.72, and 250 comes out 217 here against the
+/// original's 241 (both points matched to 1 LSB, 2026-12-12).
+///
+/// **Flagged sRGB whole, R and B included**, because the original's RT is sRGB whole: R feeds the specular
+/// term through `t³ * _SpecularColor`, so that moving too is the original's behaviour, not a side effect. A
+/// constant cannot stand in for the curve -- scaling `_DetailMaskScale` to 0.2134 matched the forehead and
+/// left the ears too bright (183 against 172).
+///
+/// **Scoped to the face on purpose.** The same scan found four more places where the original composites into
+/// an sRGB RT and we hand over the asset's flag: the **body's** detail (`ChaControl.cs:4893`, `mt_body_detail`
+/// -- the cheapest next one, and it has reference shots already), the face's main texture (`:3610-3768`), the
+/// eye whites and irises (`:3792`, `:3870`) and the clothes (`:2821`, three creates). **None of them follows
+/// from this one**: `okchara.rs:969` and `portable_hair.rs:149` deliberately mark `_MainTex` srgb=0 because a
+/// native Forge pass runs in gamma space and wants the encoded albedo, so "composited in the original ⇒ sRGB
+/// here" would flip those the wrong way. A texture's sRGB is decided by what that shader expects at that slot,
+/// not by whether it was composited -- each one needs its own pair of readings first.
+pub(crate) fn mark_face_detail_mask_srgb(ln: &str, mesh: &mut ExtractedMesh) {
+    if !ln.contains("face") || mesh.detail_mask_png.is_none() { return }
+    match mesh.runtime_textures.get_mut("_DetailMask") {
+        // Only the sRGB bit is this cut's claim; filter, wrap and mip stay whatever the source said.
+        Some(settings) => settings[3] = 1,
+        // No entry at all means the UE side falls back to its own defaults, and those are what made the
+        // texture arrive unflagged. The other four fields here are the neutral ones (bilinear, clamp, no
+        // mip policy): this cut asserts the sRGB bit, and says so rather than implying the rest was measured.
+        None => { mesh.runtime_textures.insert("_DetailMask".into(), [1, 0, 0, 1, 0]); }
+    }
+}
+
 pub(crate) fn resolve_head_detail_texture(
     game_root: &Path,
     vanilla: &ChaListCatalog,
@@ -317,7 +355,8 @@ pub(crate) fn resolve_head_detail_texture(
                 }
             }
         }
-        let non_iris_extra: &[&str] = if !ln.contains("hitomi") { &["_overtex1", "_overtex2", "_overtex3", "_expression"] } else { &[] };
+        mark_face_detail_mask_srgb(&ln, mesh);
+    let non_iris_extra: &[&str] = if !ln.contains("hitomi") { &["_overtex1", "_overtex2", "_overtex3", "_expression"] } else { &[] };
         for &slot in crate::KKUTS_EXTRA_TEXTURE_SLOTS.iter().chain(non_iris_extra.iter()) {
             let key = slot.trim_start_matches('_').to_ascii_lowercase();
             let replacement = me_texture(Some(&card.me_tex), 0, "head", None, mesh, &key).map(|p| p.to_vec());
@@ -1364,5 +1403,55 @@ mod tongue_weight_diag {
             }
             if !any { println!("TONGUE {name} no mouth part matched (tang/tongue/tooth)"); }
         }
+    }
+}
+
+#[cfg(test)]
+mod face_detail_srgb_tests {
+    /// The face's detail mask stands in for the original's composited sRGB RenderTexture, so its sRGB bit is
+    /// the one thing this gate asserts; the brow arm is here because the cut is scoped to the face on purpose.
+    #[test]
+    fn the_faces_detail_mask_is_sampled_srgb_and_only_the_faces() {
+        let mut face = crate::unity::ExtractedMesh { name: "cf_O_face".into(), ..Default::default() };
+        face.detail_mask_png = Some(vec![0u8; 4]);
+        face.runtime_textures.insert("_DetailMask".into(), [1, 0, 0, 0, 3]);
+        super::mark_face_detail_mask_srgb("cf_o_face", &mut face);
+        assert_eq!(face.runtime_textures.get("_DetailMask"), Some(&[1, 0, 0, 1, 3]),
+            "the face's detail mask has to be sampled sRGB (the original's is a composited sRGB RT), and the \
+             filter/wrap/mip the source asked for have to survive untouched");
+
+        // No entry at all is how it arrived unflagged in the first place.
+        let mut bare = crate::unity::ExtractedMesh { name: "cf_O_face".into(), ..Default::default() };
+        bare.detail_mask_png = Some(vec![0u8; 4]);
+        super::mark_face_detail_mask_srgb("cf_o_face", &mut bare);
+        assert_eq!(bare.runtime_textures.get("_DetailMask").map(|s| s[3]), Some(1));
+
+        // A brow is a different material with its own mask: the original does not composite it, so leaving it
+        // alone is the point of the scope, not an oversight.
+        let mut brow = crate::unity::ExtractedMesh { name: "cf_O_mayuge".into(), ..Default::default() };
+        brow.detail_mask_png = Some(vec![0u8; 4]);
+        brow.runtime_textures.insert("_DetailMask".into(), [1, 0, 0, 0, 3]);
+        super::mark_face_detail_mask_srgb("cf_o_mayuge", &mut brow);
+        assert_eq!(brow.runtime_textures.get("_DetailMask"), Some(&[1, 0, 0, 0, 3]),
+            "only the face was measured on both sides; flipping the rest needs their own pair of readings");
+
+        // And a face with no mask must not gain an entry out of nothing.
+        let mut empty = crate::unity::ExtractedMesh { name: "cf_O_face".into(), ..Default::default() };
+        super::mark_face_detail_mask_srgb("cf_o_face", &mut empty);
+        assert!(empty.runtime_textures.get("_DetailMask").is_none());
+    }
+
+    /// And that the head path still calls it -- the unit test above stays green on a build where nobody does.
+    ///
+    /// The needle is spliced from two halves on purpose. The first version of this gate wrote the call out as
+    /// one literal, and `include_str!` of this very file then found *the assertion's own string* -- so the gate
+    /// passed on a tree where the call site had been deleted (caught by its reverse arm, 2026-12-12). A gate
+    /// that reads the file it lives in can end up testing itself; splitting the literal is what stops it.
+    #[test]
+    fn the_head_path_still_marks_it() {
+        let needle = concat!("mark_face_detail_mask_srgb(&", "ln, mesh);");
+        assert!(include_str!("head_body.rs").contains(needle),
+            "resolve_head_detail_texture has to keep marking the face's detail mask; without the call the \
+             card renders with a linear mask again and nothing errors -- the face just comes out too dark");
     }
 }
