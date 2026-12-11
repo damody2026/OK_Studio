@@ -5136,3 +5136,47 @@ if dbones.is_empty()                     { return self.skin_palette_with_policy(
   而现在它的价值已经由这一刀确立（②是「吃」的）；
 - **有动态骨的子饰品那一条路**：没验；
 - **刚性子饰品**：(i) 只覆盖 CPU 路，仍未验。
+
+## §AR15　54 ／ 53 的答案：**第二支 —— 两边数的不是同一种东西**，而少的那一个点名了
+
+协调者要的独立一笔，三支先写死，答案落在第二支。
+
+### 点名
+
+Rust 的 `head` 段共 **16** 个：
+`cf_O_face, cf_O_noseline, cf_O_mayuge, cf_O_namida_S, cf_O_namida_M, cf_O_eyeline_kage,
+cf_O_eyeline, cf_Ohitomi_L02, cf_O_canine, cf_O_namida_L, cf_Ohitomi_R02, cf_O_tooth,
+cf_Ohitomi_R, cf_Ohitomi_L, cf_O_eyeline_low, o_tang`
+
+而 UE 侧那条建 part 的路（`BuildSessionPartRange`）有一道：
+
+```cpp
+if (!View.render_visible && OKTearLevel(View.name) == 0) {
+    UE_LOG(LogTemp, Display, TEXT("OK part source inactive name=%s"), …);
+    continue;
+}
+```
+
+⇒ 读卡器 log 里**它自己点名了**：`OK part source inactive name=cf_O_canine`（犬齿）。
+
+### ⇒ 三支的裁决
+
+| 支 | 成立？ |
+|---|---|
+| UE 真的丢掉／合并了一个 part | **否** |
+| **两边的「数量」数的不是同一种东西** | **是** —— Rust 的 `parts` 含**来源上不可见**的项；UE 的 `Parts` 只含真的建出来的 |
+| 按名字对完一一对上 | 不适用（本来就不该一一对上） |
+
+⇒ **54 ／ 53 是回报假象，不是主线缺陷**；
+而 `cf_O_canine` 在原作里本来就是预设关着的（由嘴型／表情开启），**不是该看得见却不见了的东西**。
+
+### ⇒ 而这更正了那道门要钉什么
+
+协调者提议钉两件：**①两边数量相等**、②用有分辨力的栏位对上。
+**①不能钉** —— **数量本来就不该相等**，钉了它会在每一张有不可见部件的卡上红。
+⇒ 门只钉 **②**：`Source/OpenKoikatsu/OKCharacterMCP.cpp` 必须按 **`role` ＋ 它在该 role 里的第几个**
+找 component，**不可以拿外来的序号去索引 `Parts`**。
+（反面臂：把 `part_nth` 改名 ⇒ **FAILED**，讯息点名「两边序号差一个」。）
+
+**而「正是那个没人看的数量差把这件事藏了一整天」仍然成立** ——
+**只是它该变成一个「说得出差在哪、为什么」的读数，而不是一道要求相等的门。**

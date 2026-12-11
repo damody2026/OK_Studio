@@ -546,3 +546,25 @@ mod rest_seam_tests {
         assert!(n >= 2, "开卡的两条出口（OK 卡快取那条、原作卡那条）要各走一次，数到 {n} 次");
     }
 }
+
+
+#[cfg(test)]
+mod ue_part_boundary_tests {
+    //! **Rust part ↔ UE Parts 那道边界的门。**
+    //!
+    //! 而它钉的**不是「两边数量相等」** —— 2026-12-11 量到数量**本来就不该相等**：
+    //! UE 对来源上 `render_visible == false` 的部件刻意不建（那张卡少的是 `cf_O_canine`）。
+    //! ⇒ 钉的是**用有分辨力的方式对应**：`role` ＋ 它在该 role 里的第几个。
+
+    #[test]
+    fn the_ue_side_matches_by_role_and_nth_not_by_index() {
+        let cpp = include_str!("../../../../Source/OpenKoikatsu/OKCharacterMCP.cpp");
+        assert!(cpp.len() > 10_000, "来源档读不到或太短：{}", cpp.len());
+        let at = cpp.find("FindByRoleNth").expect("那个按 role＋序号找的 lambda 不见了");
+        let body: String = cpp[at..].chars().take(1500).collect();
+        assert!(body.contains("part_role") && body.contains("part_nth"),
+            "UE 侧不再按 role＋序号对应了 ⇒ 会退回用序号，而两边序号差一个（UE 不建不可见的部件）");
+        assert!(!body.contains("Parts[Index]") || body.contains("FindByRoleNth(PartRole,Nth)"),
+            "看起来又直接用外来的序号索引 Parts 了");
+    }
+}

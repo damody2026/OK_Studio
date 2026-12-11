@@ -9256,6 +9256,10 @@ impl OkSession {
             // **两边各一串 role 序列** —— 差在哪一格一看就知道，
             // 而这比去读载入器里每一个 `continue` 便宜得多（那些分支今天已经找错过一次）。
             "roles": self.parts.iter().map(|p| p.role.clone()).collect::<Vec<_>>(),
+            // **多出来的那一个是谁**：两边差的是一个 `head`（Rust 16 个、UE 15 个）
+            // ⇒ 把 head 那一段的名字点出来，而这一笔与饰品那个功能无关，是主线的。
+            "head_parts": self.parts.iter().filter(|p| p.role == "head")
+                .map(|p| p.name.clone()).collect::<Vec<_>>(),
             "ext_parts": ext_parts,
             "slot_parts": slot_parts,
             "rows": self.acc_parents.len(),
