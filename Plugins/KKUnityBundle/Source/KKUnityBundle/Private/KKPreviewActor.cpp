@@ -10585,6 +10585,24 @@ static TAutoConsoleVariable<int32> CVarOKEyeGazeSTFlipU(TEXT("ok.EyeGazeSTFlipU"
 // tiling does (2026-11-03: rows of -0.38 on V showed nothing, the tiling rolled her eyes up).
 static TAutoConsoleVariable<int32> CVarOKEyeGazeVia(TEXT("ok.EyeGazeVia"),1,TEXT("An eye's gaze on a material with gaze rows: 0 the rows, 1 the iris tiling (_MainTex_ST) instead where it has one, 2 both"));
 static TAutoConsoleVariable<int32> CVarOKEyeGazeLog(TEXT("ok.EyeGazeLog"),0,TEXT("1: log each eye's gaze rows as SetEyeGaze writes them"));
+// ok.EyeGaze: set every character's eye-look rates by hand, and read back what they became.
+// Why it exists (2026-12-11): the source's delivered eye opening is a function OF THE GAZE
+// (FaceBlendShape.cs:49-65), so comparing our opening with a reference shot at another gaze
+// compares two different inputs. With this the two sides can be given the SAME gaze.
+// It prints the readback, not what was asked: a set that does not take must not look like one that did.
+static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOkEyeGaze(TEXT("ok.EyeGaze"),
+ TEXT("ok.EyeGaze [<leftH> <rightH> <vertical>]: each rate is -1..1 as the source's GetAngleHRate/GetAngleVRate; no args reads"),
+ FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args,UWorld* World,FOutputDevice& Out){
+  if(!World)return;
+  for(TActorIterator<AKKPreviewActor> It(World);It;++It){AKKPreviewActor* A=*It;
+   if(Args.Num()>=3){
+    const float L=FCString::Atof(*Args[0]),R=FCString::Atof(*Args[1]),V=FCString::Atof(*Args[2]);
+    if(!A->SetEyeGaze(L,R,V)){Out.Logf(TEXT("%s: ok.EyeGaze REFUSED (%.4f,%.4f,%.4f)"),*A->GetName(),L,R,V);continue;}
+   }
+   Out.Logf(TEXT("%s: ok.EyeGaze now=(%.6f,%.6f,%.6f) rate=%.6f gate=%.0f up=%.4f down=%.4f side=%.4f"),
+    *A->GetName(),A->EyeGaze[0],A->EyeGaze[1],A->EyeGaze[2],A->EffectiveFaceRate(1),
+    A->Session.FaceRuntimeSetting(11),A->Session.FaceRuntimeSetting(8),A->Session.FaceRuntimeSetting(9),A->Session.FaceRuntimeSetting(10));}
+ }));
 bool AKKPreviewActor::SetEyeGaze(float LeftHorizontal,float RightHorizontal,float Vertical)
 {
     if(!FMath::IsFinite(LeftHorizontal)||!FMath::IsFinite(RightHorizontal)||!FMath::IsFinite(Vertical)) return false;
