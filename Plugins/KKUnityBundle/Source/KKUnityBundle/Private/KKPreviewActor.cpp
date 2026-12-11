@@ -9672,8 +9672,14 @@ bool AKKPreviewActor::RigidFollowLocalOffset(const FKKLoadedPart& Part, FVector&
 	if (!IsValid(Part.Comp) || Part.RigidFollowBone.IsNone()) { return false; }
 	float Matrix[16];
 	if (!Session.BoneWorldMatrix(Part.RigidFollowBone.ToString(), Matrix)) { return false; }
-	const FTransform BoneWorld = FTransform(OKSkinPaletteToUnreal(Matrix)) * SkeletonWorldTransform();
-	OutLocalCm = BoneWorld.InverseTransformPosition(Part.Comp->GetComponentLocation());
+	// **两边要在同一个空间**（2026-12-11 第二版的尺）：
+	// 骨矩阵与 `SetRelativeTransform` 的 delta 都在**那个 attach 父（`BodyMesh`）的 component space**
+	// ⇒ 直接在那里比，**不要经过 world**。
+	// 第一版用 `SkeletonWorldTransform()` 把骨带到 world，而那一支取的是
+	// **某个画骨架的 part 的 transform**（不一定是 `BodyMesh`）⇒ 两个参考系混在一起
+	// ⇒ 量到的 2.8／4.6 mm 是**尺自己的误差**，不是跟随的误差。
+	const FTransform BoneLocal(OKSkinPaletteToUnreal(Matrix));
+	OutLocalCm = BoneLocal.InverseTransformPosition(Part.Comp->GetRelativeTransform().GetTranslation());
 	return true;
 }
 
@@ -9690,7 +9696,26 @@ int32 AKKPreviewActor::ApplyRigidFollowersFromSession()
 			const FTransform Transform(Exact);
 			Deltas.Add(Entry.Key,Transform);
 			const FMatrix Component=Transform.ToMatrixWithScale();
-			Residuals.Add(Entry.Key,Exact.Equals(Component,1.e-6)?FMatrix::Identity:Exact*Component.Inverse());
+			const bool bExactFits=Exact.Equals(Component,1.e-6);
+			Residuals.Add(Entry.Key,bExactFits?FMatrix::Identity:Exact*Component.Inverse());
+			// **判别那 3-5 mm 的漂**（2026-12-11）：合成的次序是对的
+			// （UE 的 FTransform 是 row-vector，A * B = 先 A 再 B
+			// => neutral^-1 * current 就是「先脱离旧父、再套上新骨」）。
+			// 剩下两个候选，这一段同时量：
+			// (1) FTransform 装不下 Exact（旧父缩放 0.75 对新骨 0.066 => 非等比＋剪切）
+			//     => bExactFits=0，而那个残差**只补到 render**，component 的位置是近似的；
+			// (2) SetRelativeTransform 是相对它的 attach 父，而骨架那条路还乘了 BodyOffset，
+			//     这条路没有 => 父不是 actor 根时就差一个因子（下面 rigid-parent 那一行印它）。
+			if (FPlatformMisc::GetEnvironmentVariable(TEXT("OK_OKAP_TRACE")) == TEXT("1"))
+			{
+				const FVector ExactT=Exact.GetOrigin(), FitT=Component.GetOrigin();
+				const FVector ExactS=Exact.GetScaleVector(), FitS=Transform.GetScale3D();
+				UE_LOG(LogTemp, Display,
+					TEXT("okAp rigid-compose bone=%s exact_fits=%d trans_err_cm=%.4f")
+					TEXT(" exact_scale=(%.4f,%.4f,%.4f) fit_scale=(%.4f,%.4f,%.4f)"),
+					*Entry.Key.ToString(), bExactFits?1:0, (ExactT-FitT).Size(),
+					ExactS.X, ExactS.Y, ExactS.Z, FitS.X, FitS.Y, FitS.Z);
+			}
 		}
 	}
 	int32 Applied = 0;
@@ -9698,6 +9723,15 @@ int32 AKKPreviewActor::ApplyRigidFollowersFromSession()
 		if (Part.Comp && !Part.bRuntimeAccessory && !Part.bSlotAttached)
 			if (const FTransform* Delta=Deltas.Find(Part.RigidFollowBone))
 			{
+				if (FPlatformMisc::GetEnvironmentVariable(TEXT("OK_OKAP_TRACE")) == TEXT("1"))
+				{
+					const USceneComponent* AttachParent=Part.Comp->GetAttachParent();
+					UE_LOG(LogTemp, Display,
+						TEXT("okAp rigid-parent comp=%s attach_parent=%s parent_rel_loc=%s"),
+						*Part.Comp->GetName(),
+						AttachParent?*AttachParent->GetName():TEXT("<none>"),
+						AttachParent?*AttachParent->GetRelativeLocation().ToString():TEXT("-"));
+				}
 				Part.Comp->SetRelativeTransform(*Delta);
 				const FMatrix& Residual=Residuals.FindChecked(Part.RigidFollowBone);
 				if (auto* Affine=Cast<UKKAffineProceduralMeshComponent>(Part.Comp))
