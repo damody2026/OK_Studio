@@ -159,7 +159,13 @@ public sealed class KKCardShot : BaseUnityPlugin {
                     Material m = mats[i];
                     if (m == null) continue;
                     var cols = new List<string> { PathOf(r.transform), i.ToString(), m.name, m.shader == null ? "null" : m.shader.name };
-                    foreach (string p in props) cols.Add(m.HasProperty(p) ? R(m.GetFloat(p)) : "absent");
+                    // "c:<name>" reads a colour (GetColor, r,g,b,a as the material holds it) instead of a float (264-234).
+                    foreach (string p in props) {
+                        bool col = p.StartsWith("c:"); string pn = col ? p.Substring(2) : p;
+                        if (!m.HasProperty(pn)) { cols.Add("absent"); continue; }
+                        if (col) { Color c = m.GetColor(pn); cols.Add(R(c.r) + "," + R(c.g) + "," + R(c.b) + "," + R(c.a)); }
+                        else cols.Add(R(m.GetFloat(pn)));
+                    }
                     w.WriteLine(string.Join("\t", cols.ToArray()));
                     rows++;
                 }

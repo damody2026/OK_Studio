@@ -129,7 +129,7 @@ p:flag("--shadow-ab", { help = "also shoot head and torso with the character lig
   p:opt("--global-ab", { help = "label:global=value[;..]: the torso view again with that shader global set (float, or x,y,z,w for a vector), shot-torso.<label>.png (264-96)" })
   p:opt("--ab-view", { help = "with --global-ab / --mat-ab / --hide-ab: the view the arms re-shoot (full, head, torso, back; default torso), shot-<view>.<label>.png" })
   p:opt("--mat-ab", { help = "label:renderer:index:property=value[;..]: the torso view again with that material's own property set (Color for x,y,z,w, float otherwise) on renderer.materials[index], shot-torso.<label>.png; read back, then restored" })
-  p:opt("--mat-floats", { help = "comma-separated float properties: Card<i>.matfloats.tsv lists them for every material of the character (absent = the shader has no such property)" })
+  p:opt("--mat-floats", { help = "comma-separated float properties (c:<name> for a colour, 264-234): Card<i>.matfloats.tsv lists them for every material of the character (absent = the shader has no such property)" })
   p:opt("--yaw", { help = "comma-separated degrees: full-y<deg> and torso-y<deg> views with the camera turned about the vertical (the Studio light stays put)" })
   p:flag("--kks", { help = "with --maker: a KKS install's KoikatsuSunshine.exe and OpenKoikatsu.KKSCardShot.dll (build_kk.lua --kks)" })
   local a = p:parse(arg)

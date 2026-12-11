@@ -27419,3 +27419,17 @@ release → released 0 slot(s)                          ← 因为我本来就�
 ⇒ **尺自检过**：项关掉的那一臂与洗白时代都是 0 ⇒ 尺数的是「被那个项染到的像素」。灵敏度：阈值 6→14 原作 −8%、我们 −1%，排序不变。画出来：`Saved/Tests/BrowAB1211/brow_cov_mask_ref_ours.png`（红＝被计入）：原作只有眉毛下缘一条细带，我们整条眉毛；我们右窗最右边有几个发丝像素被计入（个位数，不影响量级）。
 **验收（范围那一刀之后，同一把尺、同一阶段①）**：目标 ≈ 原作 225–250／眼；**红**：任一侧 > 800（修不到一半）；**防修过头**：任一侧 < 100（项被整个关掉或范围缩过头——那是往 0 走，与锁骨那一格同一个教训）。
 **② 那 9 族落到哪个包：今天的读卡器 log 读不出来**：`me shader switch role=head material=… was=… became=…` 那一行只在部分卡、部分材质出现（c12：`cf_m_eyeline_kage` 与 `cf_m_eyeline_00_up` 由 `Shader Forge/toon_eyew_lod0` 变 `KKUTSeyew`、`cf_m_hitomi_00` 由 `toon_eye_lod0` 变 `KKUTSeye`），**眉毛（mayuge）在任何一张卡都没有这一行**，而且同一份 log 里有多张卡（暖机卡）交错、行尾被截断 ⇒ 用它判族会猜错。`ok.Mat list` 只印 UE 的 parent（`M_KKUTS`），不是那个族名。⇒ 需要一个直接读「每个 MID 走哪个族」的出口（问 A 线有没有）；没读数之前不判。
+## 264-234（2026-12-11，F 树，f-yvonne）：原作 c12 的眉毛走 **`Shader Forge/toon_eyew_lod0`**（`cf_m_mayuge_00`），**有 `_shadowcolor`＝(0.6298,0.6403,0.747,1)**（gamma；换线性≈(0.354,0.368,0.518)＝我们 MID 上的值）、`_Color`＝(0.7,0.7,0.7) ⇒ 「原作也画那个项」成立（那 239 px 的下缘细带就是它）；**我们这一侧眉毛的族还没读数**（等 A 线的出口），所以「同族／不同族」那一支**还没判**
+
+**探针**：`--mat-floats` 加 `c:<name>` 读颜色（`GetColor`，`KKCardShot.cs`；`build_kk.lua` 重建）。原作 c12 一跑 `BrowFam1211`（`--mat-floats 'c:_shadowcolor,c:_ShadowColor,c:_Color,_rimpower'`），BepInEx 0 差异，`Card01.matfloats.tsv`。注：这张卡在原作里载成 `chaM_001`（男性 GameObject 名），46 行全在它底下。
+| 原作 c12 部件（材质） | shader | `_shadowcolor` | `_ShadowColor` | `_Color` |
+|---|---|---|---|---|
+| `cf_O_mayuge`（`cf_m_mayuge_00`） | **`Shader Forge/toon_eyew_lod0`** | **0.6298,0.6403,0.747,1** | absent | 0.7,0.7,0.7 |
+| `cf_O_eyeline` slot0（`cf_m_eyeline_00_up`） | `KKUTSeyew` | 1,1,1,1 | absent | 0.35,0.35,0.35 |
+| `cf_O_eyeline` slot1（`cf_m_eyeline_kage`） | **`KKUTSeyew`** | **1,1,1,1** | absent | 1,0.96,0.96 |
+| `cf_O_eyeline_low`（`cf_m_eyeline_down`） | `toon_eyew_lod0` | 0.6298,0.6403,0.747,1 | absent | 0.35,0.35,0.35 |
+| `cf_Ohitomi_L/R`（`cf_m_sirome_00`） | `toon_eyew_lod0` | 0.903,0.942,1,1 | absent | 1,1,1 |
+| `cf_Ohitomi_L02/R02`（`cf_m_hitomi_00`） | `KKUTSeye` | 1,1,1,1 | absent | absent |
+| `cf_O_namida_*`（`cf_m_namida_00`） | `toon_glasses_lod0` | absent | **0.628,0.628,0.628** | 1,1,1 |
+⇒ 原作这一侧：眉毛是 `toon_eyew_lod0`（ForgeEyeWhiteLod 那一族），带那个淡紫 `_shadowcolor` ⇒ 原作确实画那个项，只画在下缘细带（264-233）⇒ 协调者第三支（原作根本没有那个项）**死**。**同族与否**要我们这一侧眉毛 MID 的族名（A 线出口）才判。
+**顺手看到的（不是候选，记下）**：①原作 c12 的 kage 走 `KKUTSeyew`、`_shadowcolor` **白** ⇒ 原作 c12 的 kage 不画淡紫环；c04 的原作 kage 走 `toon_eyew_lod0`、`_shadowcolor` 淡紫（264-216）⇒ **kage 的读数跨卡不可比，c04 与 c12 分开标族**（协调者 ③）；我们 c12 的 kage 依读卡器 log 也是 `KKUTSeyew`（`me shader switch … cf_m_eyeline_kage … became=KKUTSeyew`），我们 c04 的 kage 族**没读到**（c04 的 log 没那一行）。②原作眉毛 `_Color` 0.7 灰，我们眉毛 MID `_Color` (1,1,1)（264-232）——两边的眉色可能编在不同地方（贴图／`_Color`），没比画面前不当差。③眼泪 `toon_glasses_lod0` 宣告的是**大写** `_ShadowColor`（0.628 灰）、没有小写 ⇒ 区分大小写那一刀对它是另一边。
