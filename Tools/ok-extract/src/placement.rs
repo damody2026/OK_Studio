@@ -73,6 +73,12 @@ pub(crate) fn emit_part(
     // defect (half the eye parts "delivering the wrong colour"). Verified by the lookup rule: `color()` falls
     // back case-insensitively (`unity.rs:620-626`), so a material carrying only `_shadowcolor` cannot produce
     // the grey fallback, which is what the bad reading claimed.
+    if mesh.name.eq_ignore_ascii_case("cf_O_face") {
+        // Where a KSOX overlay's rectangle actually sits on this head, read from the mesh rather than from a
+        // UV-to-screen correspondence nobody has built. Outside the eye-family branch below on purpose: the
+        // face is not in that family, and putting the call inside it would have printed nothing at all.
+        crate::material_editor::report_face_uv_rect(mesh);
+    }
     if let Some(sp) = session_parts.last() {
         let n = mesh.name.to_ascii_lowercase();
         if n.contains("eyeline") || n.contains("mayuge") || n.contains("hitomi") {

@@ -218,13 +218,17 @@ pub(crate) fn compose_face_texture(
             let [a, b] = h;
             overlay.map(|o| (o.len(), a.finalize(), b.finalize()))
         });
-        crate::view_memo(format!("compose_face|{:016x}|{skin:?}|{skin_sub:?}|{overlays:?}", card.source_digest),
+        let composed = crate::view_memo(format!("compose_face|{:016x}|{skin:?}|{skin_sub:?}|{overlays:?}", card.source_digest),
             || face_create_source::compose(game_root, vanilla, mod_catalog, card, skin, skin_sub, outfit, guid_index)
                 .map(|png| { crate::ok_log!("ok-extract: face compose path=create_skinface"); png })
                 .or_else(|| {
                     crate::ok_log!("ok-extract: face compose path=legacy");
                     compose_face_texture_legacy(game_root, vanilla, mod_catalog, card, head_texs, body_texs, skin, skin_sub, outfit, guid_index)
-                }))
+                }));
+        // The composite itself, so "is that KSOX rectangle painted in our result" is a number and a file
+        // rather than an inference from the overlay's own pixels. Behind env vars; see `report_face_composite`.
+        if let Some(png) = composed.as_ref() { crate::material_editor::report_face_composite(png); }
+        composed
     }
 }
 

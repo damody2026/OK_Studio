@@ -831,6 +831,121 @@ pub(crate) fn relief_stats(w: u32, h: u32, luma: &[u8], r: u32, cells: u32)
     (deepest, inner, c10, c20, c30, grid)
 }
 
+/// **Our composed face texture, with the colour inside a UV rectangle read off it.**
+///
+/// The question is whether a KSOX `FaceOver` rectangle ends up painted in our result: the overlay the B line
+/// exported is opaque (alpha 255) and skin-coloured, and if the original really painted it the original's
+/// forehead would be that colour -- it is brighter than ours instead. A file alone does not settle that, so
+/// this prints the mean colour inside the rectangle next to the mean of the whole texture: "the rectangle is
+/// in our composite" is then a pair of numbers, not an eyeballed picture. `OK_FACE_DUMP=<dir>` also writes the
+/// composite itself (`face_composed.png`), and a failed write says so rather than leaving a missing file to be
+/// read as "there was no composite".
+pub(crate) fn report_face_composite(png: &[u8]) {
+    let dump = std::env::var_os("OK_FACE_DUMP").map(std::path::PathBuf::from);
+    if dump.is_none() && std::env::var_os("OK_FACE_UV_RECT").is_none()
+        && std::env::var_os("OK_CARD_TEX_SIZES").is_none() { return }
+    let rect = std::env::var("OK_FACE_UV_RECT").ok()
+        .and_then(|s| {
+            let v: Vec<f32> = s.split(',').filter_map(|p| p.trim().parse().ok()).collect();
+            (v.len() == 4).then(|| [v[0], v[1], v[2], v[3]])
+        })
+        .unwrap_or([0.31, 0.0, 0.68, 0.18]);
+    let Ok(img) = crate::teximg::load_from_memory(png) else {
+        crate::profile::line("ok-extract: FACECOMPOSITE could not decode our own composed face texture".into());
+        return;
+    };
+    let img = img.into_rgba8();
+    let (w, h) = (img.width(), img.height());
+    let mut inside = [0f64; 4];
+    let mut n_in = 0u64;
+    let mut all = [0f64; 4];
+    for y in 0..h {
+        // v grows downward in the PNG; the overlay's v is the UV's, so flip to compare the same band.
+        let v = 1.0 - (y as f32 + 0.5) / h as f32;
+        for x in 0..w {
+            let u = (x as f32 + 0.5) / w as f32;
+            let p = img.get_pixel(x, y).0;
+            for c in 0..4 { all[c] += p[c] as f64; }
+            if u >= rect[0] && u <= rect[2] && v >= rect[1] && v <= rect[3] {
+                n_in += 1;
+                for c in 0..4 { inside[c] += p[c] as f64; }
+            }
+        }
+    }
+    let total = (w as u64 * h as u64).max(1) as f64;
+    let mean = |a: [f64; 4], n: f64| format!("({:.0},{:.0},{:.0},a{:.0})", a[0]/n, a[1]/n, a[2]/n, a[3]/n);
+    let mut wrote = String::new();
+    if let Some(dir) = &dump {
+        let path = dir.join("face_composed.png");
+        match std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&path, png)) {
+            Ok(()) => wrote = format!(" wrote={}", path.display()),
+            Err(e) => wrote = format!(" WRITE-FAILED={} ({e})", path.display()),
+        }
+    }
+    crate::profile::line(format!(
+        "ok-extract: FACECOMPOSITE size={w}x{h} rect={rect:?} rect_mean={} rect_px={n_in} whole_mean={}{wrote}",
+        mean(inside, n_in.max(1) as f64), mean(all, total)));
+}
+
+/// **Which part of the head a UV rectangle covers**, answered with vertex positions instead of a screen-space
+/// correspondence nobody has established yet.
+///
+/// A KSOX overlay is authored in the face's UV space, while a shoot's measurement is in screen space, so "does
+/// this rectangle sit on the forehead" cannot be answered by laying one over the other. It can be answered from
+/// the mesh: take the vertices whose UV falls inside the rectangle and report where they are in the model. The
+/// head's local Z grows upward and Y is depth, so a band near the top of the head's Z range and in front is the
+/// forehead. `OK_FACE_UV_RECT=u0,v0,u1,v1` picks the rectangle (default is the one the B line read off
+/// `ksox_c0_t2_FaceOver.png`: u 0.31-0.68, v 0-0.18).
+///
+/// Prints the count as well as the box: a rectangle that catches no vertex is a different finding from one that
+/// catches a band, and a zero with no count printed would read like a box at the origin.
+pub(crate) fn report_face_uv_rect(mesh: &crate::unity::ExtractedMesh) {
+    if std::env::var_os("OK_FACE_UV_RECT").is_none() && std::env::var_os("OK_CARD_TEX_SIZES").is_none() { return }
+    let rect = std::env::var("OK_FACE_UV_RECT").ok()
+        .and_then(|s| {
+            let v: Vec<f32> = s.split(',').filter_map(|p| p.trim().parse().ok()).collect();
+            (v.len() == 4).then(|| [v[0], v[1], v[2], v[3]])
+        })
+        .unwrap_or([0.31, 0.0, 0.68, 0.18]);
+    let uvs = &mesh.uvs;
+    if uvs.is_empty() || mesh.positions.is_empty() { return }
+    let mut n = 0usize;
+    let mut lo = [f32::MAX; 3];
+    let mut hi = [f32::MIN; 3];
+    let mut all_lo = [f32::MAX; 3];
+    let mut all_hi = [f32::MIN; 3];
+    for i in 0..uvs.len().min(mesh.positions.len()) {
+        let (u, v) = (uvs[i][0], uvs[i][1]);
+        let p = mesh.positions[i];
+        for c in 0..3 { all_lo[c] = all_lo[c].min(p[c]); all_hi[c] = all_hi[c].max(p[c]); }
+        if u >= rect[0] && u <= rect[2] && v >= rect[1] && v <= rect[3] {
+            n += 1;
+            for c in 0..3 { lo[c] = lo[c].min(p[c]); hi[c] = hi[c].max(p[c]); }
+        }
+    }
+    if n == 0 {
+        crate::profile::line(format!(
+            "ok-extract: FACEUV part={} rect={rect:?} verts=0 (no vertex of this mesh uses that uv region)",
+            mesh.name));
+        return;
+    }
+    // All three axes of both boxes, and the fraction along each. The first version printed a "fraction of the
+    // head's height" computed from z -- and on a real head the mesh's y was the 1.28-1.31 m world height while
+    // z spanned 14 cm of depth, so that number named the wrong axis. Printing the fraction per axis means the
+    // reader picks the up axis from the data instead of inheriting my guess.
+    let frac = |c: usize| {
+        let span = (all_hi[c] - all_lo[c]).max(1e-6);
+        format!("{:.2}..{:.2}", (lo[c] - all_lo[c]) / span, (hi[c] - all_lo[c]) / span)
+    };
+    crate::profile::line(format!(
+        "ok-extract: FACEUV part={} rect={rect:?} verts={n} \
+         sel x[{:.3},{:.3}] y[{:.3},{:.3}] z[{:.3},{:.3}] \
+         mesh x[{:.3},{:.3}] y[{:.3},{:.3}] z[{:.3},{:.3}] frac x {} y {} z {}",
+        mesh.name, lo[0], hi[0], lo[1], hi[1], lo[2], hi[2],
+        all_lo[0], all_hi[0], all_lo[1], all_hi[1], all_lo[2], all_hi[2],
+        frac(0), frac(1), frac(2)));
+}
+
 /// **The card's KSOX skin overlays, listed and optionally written out.**
 ///
 /// KSOX (`KK_OverlayMods`, Skin Overlay Mod) stores overlay PNGs in the card's extended data, and we read all
