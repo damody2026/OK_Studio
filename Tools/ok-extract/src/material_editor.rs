@@ -1190,6 +1190,36 @@ pub(crate) fn report_texture_relief(part: &str, png: &[u8]) {
 /// The relief instrument. A unit that reads "-33" on flat skin, or "0" on a real stroke, would answer the shoot's
 /// question confidently and wrongly in **either** direction, so the gate pins both ends.
 #[cfg(test)]
+mod me_head_shadow_tests {
+    /// **A head material's ME `shadowcolor` must resolve for role `head`.** The card stores the property
+    /// without a leading underscore (`ShadowColor` -> key `shadowcolor`) under object type 4 with slot 0, and
+    /// the head details are emitted outside `push.rs`, which is why their override was dropped for so long.
+    /// This pins the lookup's key shape; the *call site* in `extract.rs` is witnessed by the real-card
+    /// `ME-SHADOW` line (`luo_tianyi_sg`'s `cf_O_mayuge`: lilac -> white), and that limit is worth saying,
+    /// because a test of the lookup alone would pass on a build that never calls it.
+    #[test]
+    fn a_head_materials_me_shadow_colour_resolves() {
+        let mut mesh = crate::unity::ExtractedMesh::default();
+        let mut mat = crate::unity::MeshMaterial::default();
+        mat.name = "cf_m_mayuge_00".into();
+        mesh.mat = Some(mat);
+        let mut map = crate::card::MeColorMap::new();
+        let key = (4, 0, 0, crate::card::me_mat_key("cf_m_mayuge_00"), "shadowcolor".to_string());
+        map.insert(key, [0.842, 0.879, 0.900, 1.0]);
+        let got = crate::material_editor::me_shadow_color(Some(&map), 0, "head", None, &mesh);
+        assert_eq!(got, Some([0.842, 0.879, 0.900, 1.0]),
+            "the head path has to find what the clothes path finds; this is the key shape the card writes");
+        // Control: an entry under object type 4 must not answer for a different object type, or one card's
+        // brow would repaint its clothes. **Not `body`**: `me_object_type` maps body, head and mouth to the
+        // same type 4 (they are one character object in MaterialEditor), so what separates them there is the
+        // material name, not the role -- this control first asserted `body` and failed for that reason, which
+        // is the instrument being wrong about the key's shape, not the lookup.
+        assert_eq!(crate::material_editor::me_shadow_color(Some(&map), 0, "clothes_top", None, &mesh), None,
+            "object type is part of the key: a head entry (type 4) must not resolve for clothes (type 1)");
+    }
+}
+
+#[cfg(test)]
 mod kage_tint_tests {
     use crate::head_body::head_detail_source_spec;
 
