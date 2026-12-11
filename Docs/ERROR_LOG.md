@@ -26717,3 +26717,12 @@ release → released 0 slot(s)                          ← 因为我本来就�
 - **眉毛**：设了阴影色，**整条眉毛**都变成 (140,128,181)——那正是参考**最下两列**的颜色（(145,129,165)），而参考主体是灰 (169,156,168)。⇒ 参考的眉毛是「上半受光、下缘落在阴影」，蓝紫那道笔画就是阴影那一半；**我们一旦开阴影项，眉毛整条都在阴影里**（也就是 264-165「开阴影眉毛整条变深」的同一件事）。⇒ 色对、**受光／阴影的分界不对**；成因在决定眉毛哪里算阴影的那一步（法线／光向／阴影遮罩），没查。再加 `__A` 0.782 只是更暗，偏离。
 - **淡紫环 c04**：eyeline（含 kage）阴影色让环从 (237,193,179) 走到 (203,155,190)、再加 `__A` 到 (178,129,165)：B 往参考 220 升、R 往 196 降，**G 却从 193 掉到 129（参考 178）** ⇒ 方向一半对，没收敛。
 - ⇒ 「眉色偏亮＋眉毛蓝紫笔画＋淡紫环」**不能并成一笔**：前两者是同一件事（眉毛的阴影分界）的两面，淡紫环另算。
+## 264-184（2026-12-11，F 树，f-yvonne）：kage 的 shader 两侧逐张相同——白族（c01 c02）两边都是 KKUTS，淡紫（c04）与黑（c09）两边都是 `toon_eyew_lod0`／ForgeEyeWhiteLod；卡的 ME 条目只有 c01 有 kage 那一笔、记在 slot 0 ⇒ `accessories.rs:1316` 的 `*s == 0` 不是白族／淡紫族的成因
+
+**① 卡的 ME（CLI，`OK_ME_SHADER_RAW=1`，`Saved/Tests/MeKage1211`，结束码 0）**：c01 有 `me shader raw ot=4 coord=0 slot=0 material=str=cf_m_eyeline_kage name=str=KKUTS`，接着 `me shader switch role=head material=cf_m_eyeline_kage want=KKUTS … was=Shader Forge/toon_eyew_lod0 became=KKUTS`；c04、c09 的 ME shader 条目（162／163 笔）里**没有任何 eyeline／kage 的条目**。⇒ 记的是 slot 0（c01），那个条件本来就会过；另两张根本没有条目可挡。（注：`:1316` 那一行管的是 `me_color`，shader 切换走 `me_shader`，CLI 已印出切换成功。）
+**② 我们实机的 kage**（`kk_reader_shots --only 1,2,4,9 --views head --launch-env OK_HEAD_DETAIL_TAKEN_OFF=1 --exec ok.Debug.DumpParts`，slot 14:36 起，release，`Saved/Tests/KageLive1211`；可见的那一个 component）：
+- c01 `cf_O_eyeline_kage` → `MID_M_KKUTS_Flat` base `M_KKUTS_Flat`；c02 同（KKUTS）；
+- c04 → `M_ForgeEyeWhiteLod_Flat`；c09 → `M_ForgeEyeWhiteLod_Flat`。
+**③ 原作 kage**（`run_kk_card_shot.lua --tag StudioKage1211 --cards c02 c04 c09 --tex-info --tex-renderers cf_O_eyeline --uniforms _Color,_shadowcolor`，原作开一次，BepInEx 0 差；c01 取自 264-182）：`cf_O_eyeline` 第 1 号材质 `cf_m_eyeline_kage`：c01 **KKUTS**、c02 **KKUTS**（`_Color` (1, 0.945, 0.920)）、c04 **`Shader Forge/toon_eyew_lod0`**（`_Color` (0.951, 0.921, 0.887)）、c09 **`toon_eyew_lod0`**（`_Color` (1, 0.937, 0.917)）。
+⇒ **四张卡两侧 shader 族一致**（白族 KKUTS、淡紫与黑族 toon_eyew）⇒ 协调者第二／三支：**那一行不是成因**，白族与淡紫族回到未答。
+**附**：c04 kage 的 `_Color` 原作 (0.951, 0.921, 0.887) 与我们 CLI 的 tint (0.95089287, 0.9213291, 0.887217) 同值；原作的淡紫环出自一个 `_MainTex` null、`_Color` 偏肤色的 `toon_eyew_lod0`——颜色只可能来自着色（`_shadowcolor` (0.630, 0.640, 0.747)），与 264-183「eyeline 阴影色让 c04 环往紫走」同向。没再往下量。
