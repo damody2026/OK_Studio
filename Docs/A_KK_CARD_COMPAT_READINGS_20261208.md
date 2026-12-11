@@ -2565,6 +2565,40 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-12（一百五十）**UE 自己有一个 1024 的上限**，而它就是「Rust 算出 2048、画面还是 1024」的全部解释
+
+### 一、那一行碼
+
+`KKRuntimeMaterial.h:4`：**`inline constexpr int32 OKRuntimeTextureMaxDimension = 1024;`**
+`KKRuntimeMaterial.cpp:152`（`OKBuildRuntimeTextureMips`）：
+```
+int32 TargetWidth=Width,TargetHeight=Height; const int32 MaxSide=OKRuntimeTextureMaxSide();
+while(TargetWidth>MaxSide||TargetHeight>MaxSide){ …对折… }
+if(TargetWidth!=Width||TargetHeight!=Height) M=Resize(M,Settings,TargetWidth,TargetHeight);
+```
+而 `OKRuntimeTextureMaxSide()`（`:44-50`）：**读 `OK_RUNTIME_TEXTURE_MAX`，而它只接受 2048 或 4096**，
+否则用那个常数 **1024**；**而它的注解自己写着那是 2026-12-04 的一支量测臂**
+（「whether shrinking 2048 sources to 1024 matters on screen」）。
+⇒ **所以每一张 runtime 贴图在 UE 这一侧都被夹到 1024** ⇒ **我们合成的 2048 回到 1024**
+⇒ **而 srgb 旗标活着（它是另一个栏位）** ⇒ **B 线那组读数（`1024x1024 sRGB`、画面只差 4／9 像素）一字不差地对上。**
+
+### 二、而这把两件事同时解决
+
+**①画布那一格的「没解释」解释完了**：**Rust 侧对（legacy 那条路会跟着长大 —— `face_texture.rs:297-306`
+把 KSOX FaceOver 先合成、`(w,h)` 才取尺寸）；UE 侧夹掉。**
+**②而那个一行的臂不必写碼**：**`OK_RUNTIME_TEXTURE_MAX=2048` 开读卡器** ⇒ 脸该变 2048、画面该变
+⇒ **若变 ⇒ 成因定案；若不变 ⇒ 还有第三道夹。**
+
+### 三、而协调者裁的「第二层」其实已经存在，而且在我下面一层
+
+**我加的 `OK_OVERLAY_CANVAS_CAP`（预设 2048）夹的是「合成的画布」**（影响合成成本与 OK 卡大小）；
+**而 UE 的 `OKRuntimeTextureMaxDimension`（1024）夹的是「GPU 贴图」**（影响 VRAM）。
+⇒ **两者都在，而现在 UE 那个更紧** ⇒ **所以多角色场景的保护「其实已经有了」**，
+而要让读卡器看到 2048，**该动的是 UE 那个常数／env，不是再加一个我的**。
+⇒ **而这正是今晚那条规矩的又一次**：
+> **在加一个夹限之前，先找现有的那个** —— 我加了一个 2048 的上限，而真正生效的是下游一个 1024 的上限，
+> **它比我的早八天，注解里还写着它自己的量测臂。**
+
 ## 2026-12-12（一百四十九）脸贴图的生产者：**两条路都在 Rust**，而画布写死在 create 那一支
 
 ### 一、生产者（协调者问的三件，读碼答）
