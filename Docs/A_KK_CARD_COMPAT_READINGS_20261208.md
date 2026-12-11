@@ -2556,6 +2556,57 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（四十九）淡紫那一族：我们这侧算出的是**无阴影的肤色**，而淡紫来自**被我们白化的那个阴影项**
+
+### 追程式与表（不做代数）
+
+`ForgeEyeWhiteLodBindings.inl` 的 offset → cb0 槽，逐行抄下来：
+
+| 输入 | offset | cb0 槽 | 宣告预设 |
+|---|---:|---|---|
+| `_Color` | 64 | **cb0[4]** | `0.5, 0.5, 0.5, 1` |
+| **`_shadowcolor`** | 80 | **cb0[5]** | **`0.6298235, 0.6403289, 0.7469999, 1`（B 最高）** |
+| **`_ambientshadowG`** | 96 | **cb0[6]** | — |
+| `_MainTex` | 贴图槽 0 | — | **`deftex=white`** |
+
+而 `ForgeEyeWhiteLodProgram.inl` 实际算的顺序（只抄它写了什么）：
+
+1. `r0 = Texture0.Sample(…)`（`_MainTex`）；`r0.w − 0.5 < 0 ⇒ clip`；
+2. `r1 = (-cb0[6].wxyz + 1)`、`r1.xyz = mad(-r1.xxx, r1.yzw, 1)`、`r1.w = mad(cb0[6].w, 0.5, 0.5)`
+   ⇒ **阴影项由 `_ambientshadowG` 建出来**；
+3. `r1.xyz = r1.xyz * cb0[5].xyz`、`r3 = (0.5 < cb0[5].xyz)`、`r1 = saturate(select(r3 ? r2 : r1))`
+   ⇒ **那个阴影项再与 `_shadowcolor` 逐通道叠（overlay 形状：大于 0.5 走另一支）**；
+4. `r2.xyz = r0.xyz * cb0[4].xyz` ⇒ **`_MainTex × _Color`**；`r1.xyz = r1.xyz * r2.xyz`；
+   `r0.xyz = mad(r0.xyz, cb0[4].xyz, -r1.xyz)` ⇒ 最後由光照／ramp 在「亮」与「暗」之间选。
+
+### 我们这侧那三个输入实际是什么
+
+| 输入 | 我们给它什么 | 依据 |
+|---|---|---|
+| `_MainTex` | **没有** —— `eyeline_shadow_mesh` 明确 `shadow.texture_png=None; runtime_textures.remove("_MainTex")` ⇒ UE 绑不到东西 ⇒ 用**宣告的 white** ⇒ `a=1` ⇒ **不被 clip** | `head_body.rs` 的 `eyeline_shadow_mesh`、绑定表 `_MainTex deftex=white` |
+| **`_shadowcolor`** | **被白化** —— `if(!Scene.EnableShadows && U.Name==TEXT("_ShadowColor")) V=FLinearColor::White;`（大小写不敏感，匹配得到 `_shadowcolor`） | `KKRuntimeSharedMaterial.cpp` |
+| **`_ambientshadowG`** | 同一个模式下 **alpha = 1** —— 那段注解自己写著「Other families still use alpha 1 in that mode; **their self-shadow is removed with `_ShadowColor`**」 | 同上 |
+
+⇒ 第 2、3 步的阴影项被**中性化**，剩下的就是第 4 步的 **`_MainTex(white) × _Color`**
+⇒ **一片平的肤色调**。
+
+### 而这个预测正是 B 线量到的
+
+**臂关＝肤色、臂开＝不透明桃色**（不是淡紫）⇒ 与「阴影项被白化後只剩 `white × _Color`」一致。
+⇒ **淡紫在原作来自那个阴影项**（偏蓝的 `_shadowcolor` 叠在肤色上），而**我们把那一项白掉了**
+⇒ **与眉毛那道蓝线同一个成因**（四十六），只是这一次被白化的结果不是「少一道线」而是「整片变肤色」。
+
+### 我**没有**做的事（界线）
+
+**我没有**把那个 overlay 算成数字去预测 `(198,170,218)`。
+我能说的只有**方向**：宣告的 `_shadowcolor` 是 **B 最高**，而参考那个环也是 **B 最高**（198,170,218）
+—— 这是**方向性证据，不是数值吻合**。要真的对上数字，需要原作侧的 `_ambientshadowG` 与光照项，
+**那两个我没量**。⇒ 所以这一节的结论只到「**成因是那个被白化的阴影项**」，不到「淡紫＝某个公式」。
+
+### 白族（c01 c02 c10）不在这一节里
+
+它们的 kage **被 ME 换成 KKUTS** ⇒ 输入集合不同（`_ColorMask` 那一族）⇒ 分开问，这一节不碰。
+
 ## 2026-12-11（四十八）**仪器没做到你以为它做到的事 —— 四种，而四种都长成「绿／没有变化」**
 
 （这一条本来要搬进 `Docs/MEASUREMENT_RULES.md`，**而那个档此刻又带着别条线的未提交改动**
