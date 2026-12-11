@@ -496,6 +496,12 @@ impl AccessoryRuntime {
         let attachment_chain=if self.copy_weights_body {None}
             else if let Some(w)=&self.ext_parent_world {crate::placement::ext_accessory_chain(w,&self.local_placement)}
             else {crate::attachment_transform_chain(body,head,&self.parent_key,&self.local_placement)};
+        // 另一支的同一个问题（上一支读到 0 次）。连 `copy_weights_body` 一起印：
+        // 它为真时**整条链被跳过**，那也是一种「带着挂点却没用上」。
+        if self.ext_parent_world.is_some() && std::env::var("OK_OKAP_TRACE").is_ok() {
+            crate::ffi::ffi_log(0, &format!("okAp render-impl ext=1 copy_body={} chain={:?} dbones={}",
+                self.copy_weights_body, attachment_chain.as_ref().map(|c| c.len()), dbones.len()));
+        }
         // A state built from a placement alone (from_placed_source: hair under cf_J_FaceUp_ty, head-local hair) has no
         // attachment ancestry; once the live chain is known it could never be bound (length mismatch), every update
         // returned no geometry and the hair stayed in its local frame at the origin (card reader T-pose). Rebuild it
@@ -562,6 +568,14 @@ impl AccessoryRuntime {
         let attachment_chain=match &self.ext_parent_world {
             Some(w)=>crate::placement::ext_accessory_chain(w,&self.local_placement),
             None=>crate::attachment_transform_chain(body,head,&self.parent_key,&self.local_placement)};
+        // **二分那条「画的路吃不吃挂点」**：这里有一道长度闸（下面那行），
+        // 而我那条扩展链是 2 个 `Tf` —— **长度对不上就整支 return，挂点静默失效**。
+        // 同管线（`ffi_log` ＋ 同一个环境变数），而活性锚是「有 ext 就一定印」。
+        if self.ext_parent_world.is_some() && std::env::var("OK_OKAP_TRACE").is_ok() {
+            crate::ffi::ffi_log(0, &format!("okAp render ext=1 chain={:?} state_len={:?}",
+                attachment_chain.as_ref().map(|c| c.len()),
+                self.state.as_ref().map(|s| s.attachment_len())));
+        }
         let state=self.state.as_mut()?;
         if let Some(chain)=&attachment_chain {if state.attachment_len()!=chain.len()||!state.set_attachment_chain_for_step(chain,true){return None;}}
         else if !state.set_placement_for_step(&placement,true) {return None;}
