@@ -5684,3 +5684,51 @@ okAp rigid name=hibarizipper  slot_acc=0 can_skel=0 skel_kind=0 parent_bone= fol
 | 刚性的 socket／GPU 路 | **不适用**（`parent_bone` 239/239 全空，与 `OK_SKELMESH` 无关） |
 | 刚性子饰品本身 | **挂不上，而它大声说了**（§AR26） |
 
+## §AR28　**(i) 从来没生效过** —— 两个互斥的条件，而它有一道反面测试
+
+协调者派的第二件：**刚性子的 (i) 验收，尺用 component 位置**。
+
+### 做法
+
+UE 侧新增 `rigid_on_bone`：**用骨名当键**去找 component
+（刚性槽的 `part_role`／`part_nth` 是 `null`，序号与 role 都找不到它；
+**而骨名是分得开的那个键** —— (i) 本该把刚性子的 `rigid_follow_bone` 改成那根饰品骨）。
+卡：`C001_B.png`（子 = 刚性 slot 16，父 = slot 3，**骨名合法** `_yure_hair_02d`）。
+
+### 读数
+
+| 量 | 读数 |
+|---|---:|
+| `rigid_on_bone`（follow bone == `_yure_hair_02d` 的部件） | **`[]`（空）** |
+| log 里 `follow=_yure…` | **0** |
+| log 里 `okAp rigid-solve` | **0** |
+| `okAp trace OPEN`（okAp 真的读到了） | **3** |
+| 其他刚性部件的 follow | 全是降级点（`a_n_bust`、`a_n_headside`） |
+
+⇒ **(i) 的 retarget 一次都没发生过。**
+
+### ⇒ 根因：两个互斥的条件
+
+```rust
+let retarget: Vec<(usize, String)> = sess.acc_parents.iter()
+    .flat_map(|e| sess.parts_of_accessory_slot(e.slot) …)   // ← 这个只回 **runtime** 的 parts
+    .filter(|(i, _)| … p.runtime_accessory.is_none())        // ← 而这个只留 **非 runtime** 的
+    .collect();
+```
+`parts_of_accessory_slot` 的第一个 filter 是 `p.runtime_accessory.is_some()`
+⇒ **两个条件互斥 ⇒ `retarget` 恒为空集** ⇒ **(i) 落在 `00ee69314`，而它从那天起一次都没跑过。**
+
+### ⇒ 而它有一道反面测试，那道门挡不住这个
+
+`only_rigid_children_get_their_follow_source_retargeted`
+**验的是源码文字**（那个 `runtime_accessory.is_none()` 的 filter 在不在）
+⇒ 拿掉它会 FAILED（我当初验过）⇒ **而它对「这个集合是空的」完全没有意见。**
+
+⇒ **这是今天最贵的一笔**：**一个有反面测试的改动，仍然从来没生效过。**
+
+### 状态（照协调者「落了而没验收要分得出来」）
+
+- **(i)**：**落在 `00ee69314`，而现在量到它从未生效** ⇒ **缺口坐实，根因已定位**
+  （修法交协调者排；而它很小：换一个不过滤 runtime 的查找）；
+- **刚性子饰品**：仍然**挂不上，而它大声说了**（`slot-is-a-rigid-accessory`）。
+
