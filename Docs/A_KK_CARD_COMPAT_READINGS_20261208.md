@@ -2565,6 +2565,49 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-12（一百四十四）落刀前的扫描：**sRGB 旗标**在我们这侧是从哪里来的，而哪些该是 RT 的
+
+### 一、我们那个旗标的位置与来源
+
+`ExtractedMesh::runtime_textures` 的五元组是 **`[filter, wrap_u, wrap_v, srgb, mip_policy]`**（`unity.rs` 的注解）
+⇒ **第 4 栏就是 sRGB。**
+**而绝大多数写入点抄的是「来源 Texture2D 自己的旗标」** —— `texture_sampling_named(name)`，例如
+`unity.rs:5777-5785` 的 `_DetailMask`、`:5835` 的 `_ColorMask`、`:5729/5742` 的那一族、`extract.rs:773`、
+`okmodel_view.rs:552`、`clothes_texture.rs:1570`、`catalog_textures.rs:1203`。
+⇒ **所以我们是「忠於那张资产」，而原作在那个位置是「忠於它自己合成出来的 RT」** ⇒ **两者不是同一件事。**
+
+### 二、而原作哪些位置其实是合成 RT（decomp 数得出来）
+
+| 原作的合成来源 | 出处 | 对应我们哪一类 |
+|---|---|---|
+| **脸的 detail** | `ChaControl.cs:4224` `ChangeTexture(customTexCtrlFace.matDraw, mt_face_detail, …)` | **脸的 `_DetailMask`（已定案的那一处）** |
+| **身体的 detail** | `ChaControl.cs:4893` `ChangeTexture(customTexCtrlBody.matDraw, mt_body_detail, …)` | **身体的 `_DetailMask`** ⇒ **同一类，而还没查** |
+| 脸的 main（paint／cheek／lipline／mole 叠上去） | `:3610/3665/3690/3715/3729/3743` ＋ `:3768 SetNewCreateTexture()` | 我们合成的脸 `_MainTex` |
+| 眼白与眼睛 | `:3792 ctCreateEyeW`、`:3870` 的 eye 阵列 | 我们烘的眼白／虹膜 |
+| 衣服（三个 create） | `:2821 new CustomTextureCreate[3]` | 我们合成的衣服贴图与遮罩 |
+
+**而那些 RT 都是 `CustomTextureCreate` 造的**：`:39 new RenderTexture(baseW,baseH,0,rtFormat)`、`:40 useMipMap=true`、
+`:186 Graphics.Blit(texMain, createTex, matCreate, 0)` ⇒ **B 线探到的 `rt_sRGB=True` 就是这一类。**
+⇒ **预测（而它是这一刀之外的第二处）**：**身体的 `_DetailMask` 很可能同样少了 sRGB** ⇒ **一个便宜的验法**：
+`DETAILMASK role=body …`（我那支仪器对 body 也印得出）＋ B 线在原作侧探一次 `rt_sRGB`。
+
+### 三、而我们硬写旗标的那几处**有理由，不要顺手改掉**
+
+`okchara.rs:969`、`portable_hair.rs:149` 把 `_MainTex` 写成 **srgb=0**，而注解写着：
+**「The native Forge pass runs in gamma space: feed the encoded albedo without an sRGB decode.」**
+而 `portable_hair.rs:163/205`、`portable_hairdeck.rs:500` 写 **srgb=1**（那是 PBR 那一支）。
+⇒ **所以「0」不是漏标，是一个有出处的政策** ⇒ **而这一刀会和那条政策擦边，必须讲清楚**：
+> **那条政策讲的是「native pass 里的 albedo」**；**而 B 线量到的两个点（0.107 ＝ srgb→linear(0.361)，两处都吻合到 1 阶）
+> 说明原作在 DetailMask 这一张上确实解码** ⇒ **政策是逐张的，不是全域的** ⇒ **不能用那条注解去否定这一刀，
+> 也不能用这一刀去否定那条注解。**
+
+### 四、所以这一刀的形状（而我建议的写法）
+
+**把脸的 `_DetailMask` 标成 sRGB（整张，R 与 B 一起解码），与原作那张 RT 一致** ——
+**而不是「只解 G」**：原作那张整张是 sRGB，**R 走高光那一项也会跟着变，那是对的，不是副作用**（协调者②）。
+**验收用耳朵那一点分辨「改对」与「调过头」**：等价臂证明一个常数（0.2134）会让耳朵过亮（183 对 172）
+⇒ **一个常数替代不了一条曲线**，而 sRGB 解码就是那条曲线。
+
 ## 交付物（A 线）：**overlay 的解析度**是一个产品决定，不是一个缺陷 —— 三栏表与三个选项
 
 **这一节是交付物，不是读数纪录**；它要回答的是「我们要不要为 overlay 加大合成画布」。
