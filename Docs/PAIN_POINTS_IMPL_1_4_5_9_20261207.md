@@ -12853,3 +12853,25 @@ rests on one fact: **both sides run the same installed DXBC**. That fact has fou
 `KKRuntimeSharedMaterial.cpp`, the `Installed` line in the bindings `.inl`, and the program `.inl`'s own
 DXBC SHA256. It is not an assumption.
 
+## AR203  The `contains("face")` check I named, run on c12 -- no over-reach, and one near-miss
+
+I raised this as a named check when I found that `mark_face_detail_mask_srgb_map` is gated by
+`ln.contains("face")` on **mesh name + material name joined**, which is not a set anyone declared.
+Ran it on c12 (KK, `ok-extract` CLI, `exit=0`, 349 log lines) and listed every name containing "face":
+
+* **mesh / material names:** `cf_O_face`, `cf_m_face_00`, `cf_m_face_create` -- **all genuinely the face.**
+  **No over-reach on this card.**
+* **the near-miss:** the log also contains `[stinger722][KK]Face Fixes v2.0.zipmod` -- a **zipmod file
+  name**. It never enters the scope string (the gate joins `m.name` and `mat.name`, not the source path),
+  so it cannot trigger the cut. Worth recording because it is exactly the shape that would:
+  **a mod whose name contains "face" is one rename away from a part name that does.**
+
+**Boundary, stated:** one card. The check is cheap enough to repeat per card if the cut ever grows, and
+the thing to watch is a *part or material* named with "face" that is not the face -- not a mod file name.
+
+**And the diagnostic gap found while doing it:** `log_rt_site("unity.attach_material_texs", ...)` printed
+**nothing** in either the reader log or the CLI run, so the site that would have listed the marked scopes
+directly could not be used. (It is presumably behind an env that was not set; not chased further, since
+the name listing answered the question.) Recording it so the next person does not assume that site is
+live.
+
