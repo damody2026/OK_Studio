@@ -824,6 +824,79 @@ pub(crate) fn relief_stats(w: u32, h: u32, luma: &[u8], r: u32, cells: u32)
     (deepest, inner, c10, c20, c30, grid)
 }
 
+/// **How many texels of this texture one centimetre of body is worth**, `OK_UV_DENSITY=1`. A ridge measured on a
+/// picture and one measured on a texture are not the same reading until both windows cover the same distance *on
+/// the body*: the shoot's 11 px box is 0.78 cm at its framing, so the texture-side box has to be whatever texel
+/// count that distance is here. Reported as a distribution, not one number, because UV density varies across a
+/// body atlas -- a single median would read like a constant and quietly pick the wrong box for the chest. The
+/// audit trail the comparison needs is printed with it: one concrete edge, its two vertices, its world length and
+/// its UV length, so the conversion can be recomputed by hand. Positions are in the source's own units, so the
+/// mesh bounding box goes out too -- it is what says whether "cm" means what we think (a body is ~140 units tall
+/// in Koikatsu's centimetre-scaled rig).
+pub(crate) fn report_uv_texel_density(part: &str, positions: &[[f32; 3]], uvs: &[[f32; 2]],
+    indices: &[u32], tex_w: u32, tex_h: u32)
+{
+    if std::env::var_os("OK_UV_DENSITY").is_none() { return; }
+    if positions.len() != uvs.len() || indices.len() < 3 || tex_w == 0 || tex_h == 0 {
+        crate::profile::line(format!(
+            "ok-extract: UVDENSITY part={part} edges=0 (verts={} uvs={} idx={} tex={tex_w}x{tex_h} -- \
+             instrument failure, not a reading about the mesh)", positions.len(), uvs.len(), indices.len()));
+        return;
+    }
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for p in positions { for c in 0..3 { lo[c] = lo[c].min(p[c]); hi[c] = hi[c].max(p[c]); } }
+    let mut per_cm: Vec<f32> = Vec::new();
+    let mut sample: Option<(u32, u32, f32, f32)> = None;
+    for tri in indices.chunks_exact(3) {
+        for (a, b) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
+            let (ai, bi) = (a as usize, b as usize);
+            if ai >= positions.len() || bi >= positions.len() { continue; }
+            let world = ((positions[ai][0] - positions[bi][0]).powi(2)
+                + (positions[ai][1] - positions[bi][1]).powi(2)
+                + (positions[ai][2] - positions[bi][2]).powi(2)).sqrt();
+            let du = (uvs[ai][0] - uvs[bi][0]) * tex_w as f32;
+            let dv = (uvs[ai][1] - uvs[bi][1]) * tex_h as f32;
+            let texels = (du * du + dv * dv).sqrt();
+            if world > 1e-4 && texels > 1e-4 {
+                per_cm.push(texels / world);
+                if sample.is_none() && texels > 4.0 { sample = Some((a, b, world, texels)); }
+            }
+        }
+    }
+    if per_cm.is_empty() {
+        crate::profile::line(format!(
+            "ok-extract: UVDENSITY part={part} edges=0 usable (instrument failure, not a reading)"));
+        return;
+    }
+    per_cm.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let at = |q: f32| per_cm[((per_cm.len() - 1) as f32 * q) as usize];
+    let (q1, med, q3) = (at(0.25), at(0.5), at(0.75));
+    // **The window distance is in the mesh's own units and is printed with the answer.** The first run of this
+    // instrument multiplied by 0.78 because the shoot's box is 0.78 **cm** -- while these positions are metres
+    // (the bbox below reads 1.5 tall for a body), so it reported a 951-texel box for what is a 9-texel one. A
+    // conversion factor that is not printed next to the number it produced is the same trap as a unit that is
+    // not stated. `OK_UV_BOX_UNITS` overrides it.
+    let want: f32 = crate::profile::var("OK_UV_BOX_UNITS").ok()
+        .and_then(|v| v.parse().ok()).unwrap_or(0.0078);
+    let box_for = |d: f32| { let n = (d * want).round() as i32; if n % 2 == 0 { n + 1 } else { n.max(1) } };
+    crate::profile::line(format!(
+        "ok-extract: UVDENSITY part={part} tex={tex_w}x{tex_h} edges={} texels-per-unit q1={q1:.2} \
+         median={med:.2} q3={q3:.2} window={want} units box={} (q1 {} .. q3 {}) \
+         bbox=[{:.1},{:.1},{:.1}]..[{:.1},{:.1},{:.1}]",
+        per_cm.len(), box_for(med), box_for(q1), box_for(q3),
+        lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]));
+    if let Some((a, b, world, texels)) = sample {
+        crate::profile::line(format!(
+            "ok-extract: UVDENSITY part={part} audit-edge v{a}=({:.3},{:.3},{:.3}) uv=({:.5},{:.5}) \
+             v{b}=({:.3},{:.3},{:.3}) uv=({:.5},{:.5}) world={world:.4} texels={texels:.2} \
+             texels-per-unit={:.2}",
+            positions[a as usize][0], positions[a as usize][1], positions[a as usize][2],
+            uvs[a as usize][0], uvs[a as usize][1],
+            positions[b as usize][0], positions[b as usize][1], positions[b as usize][2],
+            uvs[b as usize][0], uvs[b as usize][1], texels / world));
+    }
+}
+
 /// `OK_TEX_RELIEF=1`: the above, on the texture we hand UE for a part. Both ways, with `texels-read=` first for the
 /// same reason as the mask instrument: a run that decodes nothing must not read like "the texture is flat".
 pub(crate) fn report_texture_relief(part: &str, png: &[u8]) {

@@ -763,6 +763,11 @@ pub(crate) fn extract_session_from_info(
                 // here -- `OK_TEX_RELIEF=1` says how deep they are in what we hand UE, in the shoot's own unit.
                 if let Some(tex) = mesh.texture_png.as_deref() {
                     crate::material_editor::report_texture_relief(&mesh.name, tex);
+                    if let Ok(img) = image::load_from_memory(tex) {
+                        crate::material_editor::report_uv_texel_density(
+                            &mesh.name, &mesh.positions, &mesh.uvs, &mesh.indices,
+                            img.width(), img.height());
+                    }
                 }
                 }
                 mesh.normal_map_png = mat.slot("_NormalMap")
