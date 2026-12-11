@@ -4749,3 +4749,37 @@ transform in their vertices.」** ⇒ **runtime 饰品的顶点里已经带着�
 
 ⇒ **而这一格正是 CPU 那条**（`o_xpin` 是静态网格、`skel_kind == 0`）
 ⇒ **(i) 很可能就够**，而**那是一个待验的预测，不是结论**。
+
+## §AR5　「播了动画就通」是哪一个状态让它通的：**`PoseMode == 2`，而这是一笔功能边界**
+
+协调者点名的那一问 —— 播动画同时动了好几件（clip 非空、`pose_mode` 变了、那趟 pass 被呼叫），
+**若只报「播了动画就 `solved: 1`」，下一个人不知道没有动画时这个功能算不算支援。**
+
+**两支先写死，而读码＋读数指向同一支**：
+
+| 状态 | UE 侧走哪一支 | 那趟 pass | `okAp` |
+|---|---|---|---|
+| 静止（`pose_mode: 0`、`selected_clip: ""`） | `ApplyPoseFrame(0.f)` | **不跑**（trace 0 行） | **无效** |
+| 播放（`pose_mode: 2`） | `ApplyAnimFrame(AnimPhase, 0.f)` | 跑 | **`why: "ok"`、`solved: 1`** |
+
+那一行闸在 `KKPreviewActor.cpp:9944`：
+
+```cpp
+if (bPublishFrame && PoseMode == 2 && Session.ApplyAnimFrame(AnimPhase, 0.f))
+```
+
+而 Rust 那一侧，`update_dynamic_accessories_pass` 只从
+`finish_paired_dynamics*` 进得去，而那几支只挂在 anim／contact 那条路上。
+
+### ⇒ 结论：**这是一笔功能边界，不是我接线接错**
+
+**使用者开一张卡站着不动时，挂在饰品骨上的子饰品不在挂点上** ——
+它停在卡片自己那个 `parentKey`（合法降级）给的位置。
+**而这一笔要写在功能说明里，不能让它只活在这份帐本。**
+
+### 而它该不该修，是另一刀（而方向已经清楚）
+
+**挂接这件事是几何的，不是动态的**：父饰品在静止姿势下的那根骨**也有明确的位置**
+⇒ **开卡时做一次**就能让静止状态也对（和「刚性饰品一次性烘焙」同一个形状）。
+⇒ 两件事要分开排：**①静止时也套用一次**（这一刀）；
+**②每帧跟随**（已经有了）。**不要把①的缺席讲成②坏了。**
