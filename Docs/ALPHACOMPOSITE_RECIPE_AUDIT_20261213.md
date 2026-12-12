@@ -196,3 +196,84 @@ UE 的 `BLEND_AlphaComposite` 要的是**預乘**的輸入：**`dst = Emissive +
 ⇒ **⇒ 所以那個 bug 的故事是**：**發布版裡，道具屬性面板上那個「透明度」滑桿**沒有作用**，
 而時間軸上的「道具透明度」也淡不掉** —— **兩個都是使用者看得到的控制，所以它不是一個隱藏的瑕疵。**
 
+## 那個淡出的修法：**一行，而且不必重烘**（2026-12-13）
+
+**搜字：道具淡出 修法 RevealOverride 不必重烘**
+
+**① 共用 parent 已經有一個可乘的 MID 參數**
+```
+`PrepareRuntimeSharedMaterial.cpp:220-222`（烘每一個 parent 時都加）：
+   `RevealStart`    ⇐ `__OK_RuntimeRevealStart`（預設 −1）
+   `RevealDuration` ⇐ `__OK_RuntimeRevealDuration`（預設 3）
+   **`RevealOverride` ⇐ `__OK_RuntimeRevealOverride`（預設 −1）**
+而產生的 program（`:245`）：
+   `float RevealOpacity = RevealOverride>=0 ? saturate(RevealOverride) : (…時間淡入…);`
+   `clip(RevealOpacity - 0.000001);`
+而收尾（`:298`）：**`AlphaComposite` ⇒ `return o0 * RevealOpacity;`**
+        （`:299` 其餘 ⇒ `return float4(o0.rgb, o0.a*RevealOpacity);`）
+```
+⇒ **⇒ 對 `ForgeStudio`（它是 `AlphaComposite`）那一句把 **rgb 與 alpha 一起乘** ——
+**那正是**預乘式的淡出**，而對那個 blend 它是對的。**
+
+**② 所以修法是一行**
+```
+**在共用 parent 那條路上，把那個部件的 MID 的 `__OK_RuntimeRevealOverride` 設成 `Actor->ItemAlpha`**
+（`ItemAlpha < 1` 時；1 的時候留 −1 ＝ 不介入）
+⇒ 位置：`KKPreviewRuntimeMaterials.inl` 裡做出 MID 之後（`:224` 那個 `Part.Values.Add` 旁邊），
+  而**那一段 `#if WITH_EDITOR` 的繞路（`:226`）就可以拿掉** —— 兩條路從此行為一致。
+```
+**③ 而關鍵欄位：**不必重烘****
+```
+`__OK_RuntimeRevealOverride` 是**烘在每一個 parent 裡的 ScalarParameter**，而不是一張名單
+⇒ **執行時 `SetScalarParameterValue` 就能動它**
+⇒ 而它已經有別人在這樣用：`OKCrowdRuntimeScene.cpp:732`（reveal／tear）、
+  `:860`／`:864`（`OK_RUNTIME_HIDE_PART`、撕裂）、`OKStudioTransparencyTest.cpp:116`
+⇒ 而 `OKCrowdRuntimeScene.cpp:1522` 把「parent 有沒有 `__OK_RuntimeRevealStart`」當成一道守門
+  （`Common runtime material lacks reveal support`）⇒ **所以每一個 parent 都有這一組。**
+```
+⇒ **⇒ 這個修法**不必重烘**，所以它可以**獨立出貨**，不必等那個材質包的決定。**
+
+**④ 而它的一個風險要寫下來**
+```
+`__OK_RuntimeRevealOverride` 是**共用的那一個旋鈕**：人群的 reveal／tear 也用它
+⇒ **在同一個 MID 上，兩個用途會互相覆寫**
+⇒ 在 OK Studio 裡沒有人群的 reveal，所以實際上不衝突 —— **而那是一個「現在不衝突」，不是一個保證**
+⇒ **所以那一行要寫明它只在 Studio 的道具路徑上設（`Part.ItemDraw` 那個分支裡），而不是對每個部件都設。**
+```
+⇒ **而驗收（照兩欄寫）**：
+**該變的**：道具的不透明度跟著那個滑桿走（而 0 的時候 `:245` 的 `clip` 讓它整個不畫）；
+**該不變的**：不是道具的部件一個像素都不准動（它們根本不進那個分支）、而人群的 reveal 不受影響。
+
+## 那 9 個**刻意改名**的鍵（搜不到一個鍵名時先看這裡）
+
+| `Part.Values` 的鍵 | 到了 shader 裡叫 | 翻名的那一行 |
+|---|---|---|
+| `_ShadowDepth` | `_ambientshadowG` 的 **alpha** | `KKRuntimeSharedMaterial.cpp:430`（`:444` 另有 Studio 臂） |
+| `_LineDepth` | `_LineColorG` 的 **alpha**（`1−depth`） | `:491` |
+| `_LineWidth` | `__OK_OutlineWidth`／`_linewidthG` | `:488`／`:490` |
+| `_VerticalShift` | `_KanoVerShift` | `:492` |
+| `_EyeHighlight` | `_isHighLight` | `:400`（那張 Keys／Targets 對照表） |
+| `_OverColor1` | `_overcolor1` | `:400` |
+| `_SpecularHeight`／`_LineTexOn` | 同名直通 | `:406` 的名單 |
+| `_OKEyeExpressionUVPrepared` | 不是 uniform，是**契約檢查** | `:397` |
+| `__OK_MainOpaquePlus` | 不是 uniform，是**分支旗標** | `KKPreviewActor.cpp:1364`／`:5704`／`:6995` |
+
+⇒ **所以搜一個鍵名搜不到時，先看這張表：它多半是改名了，不是漏了。**
+
+## `_EyeRotations` 是一筆乾淨的死碼（具名待辦，**現在不要刪**）
+
+**搜字：EyeRotations 死碼 具名待辦**
+
+```
+寫在 `KKRuntimeMaterial.cpp:262`：`P.Values.Add(TEXT("_EyeRotations"), …)`
+**而沒有人讀它** —— 而那個「沒有」有同路徑的阳性對照（同工具、同路徑、同 include、同排除）：
+   `_EyeRotations` **0** ／ `_isHighLight` **12** ／ `_ambientshadowG` **87** ／ `_OKShaderZWrite` **1**
+   ⇒ **那個找法有效 ⇒ 那個 0 是真的 0**
+**而範圍要明寫**：那個找法是 **`Plugins`＋`Source` 的 `.cpp/.h/.inl`** ——
+   它**不含 Rust**（對照：`_OKShaderZWrite` 在 Rust 有 6 處、在 C++ 只有 1 處）
+   ⇒ 所以另外查了一次：`_EyeRotations` 在 `Tools/ok-extract/src/*.rs` 也是 **0**
+```
+⇒ **⇒ 結論**：**寫了沒人讀，而共用路徑刻意把 `_rotation` 歸零、改用備好的 UV
+（`KKRuntimeSharedMaterial.cpp:392-399`）⇒ **不是畫面缺陷，只是死重**。**
+⇒ **現在不要刪**（共用碼，而別的線可能正在改那個檔）⇒ 留成具名待辦。
+
