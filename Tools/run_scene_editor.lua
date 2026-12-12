@@ -2,7 +2,16 @@
 -- so only the studio's panel and viewer show (no card reader / gallery UI).
 --
 --   Tools\lua\lua.exe Tools\run_scene_editor.lua [SCENE | -Scene SCENE] [-WindowWidth N] [-WindowHeight N]
---     [-Engine ROOT] [-NoBuild] [-DryRun] [-- UNREAL_ARGS...]
+--     [-Engine ROOT] [-NoBuild] [-Packaged] [-DryRun] [-- UNREAL_ARGS...]
+--
+-- -Packaged: run the newest stage's **game** executable even when this checkout has an editor. Without it the
+-- choice is unchanged (the stage only runs when there is no project or no editor). It is for the one thing the
+-- editor cannot show: a game target has `WITH_EDITOR` false, so every `#if WITH_EDITOR` branch is gone and the
+-- code the players run is the code that runs here. That class of bug ("green in the editor, broken in the
+-- package") had nowhere to be reproduced before this flag: a package carries no game, so its Studio item
+-- catalogue is always empty (`street_stage.lua:176` always adds -NoGameRoot when PACKAGE.json is there), while
+-- this checkout always picked the editor. See Docs/MEASUREMENT_RULES.md
+-- 「一個臂要先問它的 venue 存在不存在」 and Docs/ALPHACOMPOSITE_RECIPE_AUDIT_20261213.md (2026-12-13).
 -- SCENE: an .okscene, an OK scene card (PNG) or a KStudio scene PNG to open (none: a new scene). Option names are
 -- case-insensitive and may also be written --window-width, ... ; -Name:value works too.
 -- STORY: a galgame story (.okstory.json, Docs/GALGAME_DIALOGUE_PLAN.md) played on the studio; the editor closes with it.
@@ -15,7 +24,7 @@ local json, path, proc = ok.json, ok.path, ok.proc
 local editor = require "ok_editor_modules"
 local street_stage = require "street_stage"
 
-local SWITCHES = { nobuild = true, dryrun = true, storyselftest = true }
+local SWITCHES = { nobuild = true, dryrun = true, storyselftest = true, packaged = true }
 local VALUES = { scene = true, story = true, windowwidth = true, windowheight = true, engine = true }
 
 local function parse(argv)
@@ -77,7 +86,14 @@ local function main()
   local project = path.join(root, "OpenKoikatsu.uproject")
   -- No engine on this machine (a package on a player's computer): there is no editor, the stage runs.
   local editor_exe = engine and path.join(engine, "Engine/Binaries/Win64/UnrealEditor.exe") or ""
-  local stage_exe = (not path.is_file(project) or not path.is_file(editor_exe)) and newest_stage(root) or nil
+  -- -Packaged asks for the stage's game executable even when the editor is right here: that is the only way to see
+  -- what a `#if WITH_EDITOR` branch hides from us (the editor can never show it). Nothing else changes: without the
+  -- flag this is the same condition as before.
+  local stage_exe = (o.packaged or not path.is_file(project) or not path.is_file(editor_exe)) and newest_stage(root) or nil
+  if o.packaged and not stage_exe then
+    error("-Packaged needs a staged game in Saved/StreetSocial/Build/*.stage (none usable was found); "
+      .. "build one with Tools/rebuild_street_social_runtime.lua", 0)
+  end
   if not stage_exe then editor.ensure(root, engine, { build = not o.nobuild and not o.dryrun }) end
 
   -- The story director (Tools/ok-story): built here when cargo is there (a no-op when up to date); the editor loads a copy

@@ -277,3 +277,55 @@ UE 的 `BLEND_AlphaComposite` 要的是**預乘**的輸入：**`dst = Emissive +
 （`KKRuntimeSharedMaterial.cpp:392-399`）⇒ **不是畫面缺陷，只是死重**。**
 ⇒ **現在不要刪**（共用碼，而別的線可能正在改那個檔）⇒ 留成具名待辦。
 
+## venue 補起來了，而那個臂跑完了：**滑桿在 game 目標裡一個像素都不動**（2026-12-13）
+
+**搜字：道具淡出 畫面驗證 Packaged 旗標**
+
+**① 補的那一個小改動（`Tools/run_scene_editor.lua`，純新增）**
+```
+`-Packaged`：**即使這個 checkout 有編輯器，也跑最新 stage 的 **game** 執行檔**
+⇒ 不帶它時**選法與之前逐字相同**（`o.packaged or` 加在原本那個條件前面）
+⇒ 帶了而沒有可用的 stage ⇒ 明確報錯，不會悄悄掉回編輯器
+```
+**而它生效與選對的兩行證據（-DryRun）**：
+```
+帶 -Packaged ⇒ Stage: Integ1212b.stage (staged_at 2026-12-12 02:15:46, commit f928330a1 +local changes)
+              "executable": "E:/OpenKoikatsu/Saved/StreetSocial/Build/Integ1212b.stage/Windows/OpenKoikatsu/Binaries/Win64/OpenKoikatsu.exe"
+不帶      ⇒ "executable": "E:/PhysX/UE5.8/Engine/Binaries/Win64/UnrealEditor.exe"
+```
+⇒ **而 venue 的第二條也過了**：那個 stage 起來以後 `studio_catalog_search` 的 item **有東西**
+（checkout 沒有 `PACKAGE.json` ⇒ 不加 `-NoGameRoot` ⇒ 道具目錄載得進來）。
+
+**② 而我在這個臂上犯了一個錯，它正好是這一類臂的陷阱**
+```
+第一次我用的是一張玻璃桌（`2/12/650`）⇒ **它的目錄條目 `alpha` 不是 true**
+⇒ `OKSceneActor.cpp:595` 會把 `ItemAlpha` **直接設成 1** ⇒ **⇒ 那時不管有沒有這個 bug，差異都一定是 0**
+⇒ **⇒ 那是一個會「確認」出正確結論、而理由完全錯的臂。**
+```
+⇒ 改用**目錄裡 `alpha: true` 的**立方體（`0/0/1`，`スフィア`那一族的基本體）重跑。
+
+**③ 而重跑的讀數（`-Packaged` 起的 game 目標，pid 84408，已停）**
+```
+**受試**：立方體 `0/0/1`，scale 3，透明度 **1 → 0.25**
+   ⇒ **changed_px 0，mean 0.0** —— **位元級相同**
+**同一個道具、同一條路徑的阳性對照**：把它 `bVisible: false`
+   ⇒ **changed_px 9,186，mean 4.81，最差 tile 253.0** ⇒ **⇒ 那條路徑**抓得到變化****
+```
+⇒ **⇒ 所以那個 0 是真的 0：**那個滑桿在 game 目標裡一個像素都不動****。
+⇒ （先前在玻璃桌上的那一組 0 與它的阳性對照 41 px／mean 1.48 保留在紀錄裡，**但它不是證據**，理由見②。）
+
+## 這一筆 bug 的定稿
+
+**搜字：道具透明度滑桿 發布版無效**
+
+| 欄位 | 內容 |
+|---|---|
+| **症狀** | **發布版（game 目標）裡，道具的「透明度」滑桿沒有作用**，時間軸上的 `itemAlpha` 也淡不掉 |
+| **範圍** | 兩個使用者看得到的控制（`SOKStudioPanel.h:3179` 的滑桿 0..1 步進 0.05 ＋ `SOKStudioWindows.cpp:2865` 的時間軸屬性）；**而能淡的道具是 `154 / 2,447`（6.3%）**（`base_v1/studio_items.json` 裡 `"alpha": true` 的筆數／`items` 總數，`OKSceneActor.cpp:595`／`SOKStudioPanel.h:3178` 都看這個旗標） |
+| **成因** | `KKPreviewRuntimeMaterials.inl:226` 的 `#if WITH_EDITOR` 讓淡出**只在編輯器那條路上實作**；game 目標走共用 parent ⇒ `Opacity` ＝ 貼圖 alpha，`_OKItemAlpha` 只用來選 recipe |
+| **修法** | 一行：把那個部件 MID 的 `__OK_RuntimeRevealOverride` 設成 `ItemAlpha`（只在 `Part.ItemDraw` 分支），並拿掉 `:226` 的繞路 ⇒ **不必重烘** |
+| **狀態** | **碼上確認 ＋ 畫面上確認（上面那一組讀數）**；**修法未施作、未建置** |
+
+⇒ **而「兩個都是使用者看得到的控制」把它從一個隱藏瑕疵變成一個會被回報的 bug**
+⇒ **而它不必重烘 ⇒ 可以獨立出貨，不必等那個材質包的決定。**
+
