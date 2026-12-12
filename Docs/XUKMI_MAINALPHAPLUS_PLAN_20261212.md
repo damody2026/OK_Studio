@@ -4380,3 +4380,40 @@ B 線那個「中間調皮膚兩側差 ≤0.7」是**在 bloom 開著的情況�
 **而兩個警告**：**①這塊是**高光**，不是中間調 ②**不開 LUT，R 就已經在 254–255****
 ```
 
+## `BlendAmount == 0` ＝ **全額套用** —— 而那推翻一個前提（2026-12-13）
+
+**搜字：BlendAmount 0 全額套用 ValidateLutDimensions null true**
+
+```
+`ValidateLutDimensions(null)` **回 true**（`:722-737`）⇒ 沒有 blend LUT 時 `flag` 仍真
+⇒ `num2 = (!num || !flag) | flag2` **為 false** ⇒ **不走 `materialProcessOnly`**
+⇒ `flag3 = BlendAmount != 0 || blending` **為 false** ⇒ 材質是 **`materialBase`** ＝ **套用 LUT 的那一支**
+⇒ 而 `:329-332`：blend 完成時把 `BlendAmount` **重設為 0**，而那時新 LUT 正是全額生效的那一張
+⇒ **⇒ **0 ＝ 完全使用 base LUT****
+```
+⇒ **⇒ 細節已寫進 `ERROR_LOG` 264-260，並更正該檔 `:1311`。**
+⇒ **⇒ 而連帶：「量測一律 `OK_NO_LUT=1`」**不能以「對齊原作」為理由****
+——若原作是分級的，關掉我們的 LUT 是**拉開**，不是對齊。**那個協定要重新論證。**
+
+## 我那個 bloom 臂改了什麼（給 B 線）（2026-12-13）
+
+**搜字：bloom 臂 方法 StudioPP bOverride_BloomIntensity**
+
+```
+**物件**：`APostProcessVolume`，由讀卡器自己 spawn（`KKPreviewActor.cpp:13867-13875`），
+       tag `OKStudioPP`／`OKStudioPostProcess`，**`bUnbound = true`、`Priority = 100`、`BlendWeight = 1`**
+**欄位**：**`Settings.bOverride_BloomIntensity = true;` 然後 `Settings.BloomIntensity = 0.f;`**（`:13909-13911`）
+       —— **override 那一位有設**（沒設的話那個賦值會被引擎忽略）
+**時機**：**場景建好、擷取之前**，在那個 volume 剛 spawn 完的同一段裡
+**怎麼確認它生效**：那一趟的 log 有 **`OK arm OK_NO_BLOOM=1: StudioPP BloomIntensity=0`**（形式①：那條路被走到）
+**擷取路徑**：讀卡器的 `screenshot` 動作 ⇒ 視口（`FScreenshotRequest`，`:14131`）
+**沒關掉的**：bloom 的其他參數（threshold 等）、其他 volume ——
+       但這個 volume 是 `bUnbound` ＋ Priority 100，所以它在那個視圖上勝出
+```
+⇒ **⇒ 而兩個方法的差別在**作用點****：
+**`BloomIntensity = 0` 是**後處理設定**（走 volume 的優先級合成）；
+`ShowFlag.Bloom 0` 是**渲染器的 show flag**（走那個 view 的旗標）** ——
+⇒ **⇒ 兩者都「關掉 bloom」，但**一個經過 volume 合成，一個不經過****
+⇒ **⇒ 而要分辨「貢獻≈0」與「旗標沒到擷取路徑」，**需要一個陽性對照****：
+**`OK_NO_BLOOM` 有一行 log，而 `ShowFlag.Bloom 0` 沒有** ⇒ **⇒ 所以用前者比較容易自證。**
+
