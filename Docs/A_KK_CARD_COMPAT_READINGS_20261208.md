@@ -2565,6 +2565,39 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-12（一百七十七）那 9 次全套红的拆解：**8 支不同的测试，而只有 1 次是抖动**
+
+### 一、时序（每一份 log 的具名失败行）
+
+```
+t15 20:52  catalog_textures::…::an_absent_archive_takes_a_vanilla_shaped_id_off_and_keeps_a_mod_shaped_one
+t20 22:32  material_editor::me_head_shadow_tests::a_head_materials_me_shadow_colour_resolves
+t45 03:38  shape::station_tests::a_label_survives_a_forwarding_layer
+t54 05:11  material_editor::kage_tint_tests::the_eye_lines_colour_reaches_the_material
+t56 05:13  （同上）＋ kage_tint_tests::the_kage_is_tinted_with_the_cards_skin_colour_and_the_stroke_is_not
+t59 05:18  （同上）
+t62 05:30  face_create_source::kk_create_shader_tests::the_kk_spelling_is_off_by_default_and_both_sites_share_the_list
+t63 05:33  outfit_gaps::tests::the_me_shader_list_being_unavailable_reaches_the_report_the_player_sees
+t80 08:49  unity::tests::bundle_path_cache_validates_file_and_parser_lifetime   ⇐ 唯一的抖动
+```
+**全套跑 82 次，红 9 次，8 支不同的测试**（眼线那一支 3 次，全在 05:11–05:18 的七分钟内）。
+
+### 二、而它们**不是**同一族，也不是被忽略的真红
+
+**每一次红都紧贴那一刻我自己在那个区域的编辑**（05:11–05:18 正是眼线／kage 那一刀的来回），
+**而每一次的下一次全套都是绿的**（t55、t57、t58、t60、t61 都不在红名单里）
+⇒ **那是守门**正在做它的事**：它抓住了一个做到一半的编辑，而我当场修掉。**
+⇒ **只有 `t80` 那一笔是抖动**（成因是全域 generation，已修）⇒ **真正的抖动率 1/82 ≈ 1.2%，不是 11%。**
+
+### 三、所以那个推论要更正，而方向是好消息
+
+> **「每十次有一次红 ⇒ 所以每一次绿都有 10% 是运气」不成立。** 做到一半时的红与抖动的红是**两件事**：
+> 前者是守门起作用（而它的频率只反映当天改了多少东西），後者才会污染一个绿。
+> **要分开它们只要一件事：看那一次红的下一次是不是绿、以及红的那一支是不是当时正在动的区域。**
+
+⇒ **所以今晚那些「781 / 0」的可信度，取决於那 1.2%，而不是 11%**；而那一笔已经修掉
+（`f1240661b`，而它的修法是把测试自己的前提写对，不是序列化）。
+
 ## 2026-12-12（一百七十六）上眼线那个 `1,1,1` 是一个**具名的契约**，而原作只有两个写入点
 
 ### 一、原作那一侧（数完全部出口，KK decomp）
