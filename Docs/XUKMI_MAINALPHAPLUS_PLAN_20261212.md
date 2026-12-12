@@ -2516,4 +2516,50 @@ public static void ChangeAmbientShaodwColor(float depth)
 ⇒ **⇒ `_ambientshadowG` 這一層排除**：**它不是 c08 那條暗帶的成因。**
 ⇒ **而剩下兩個**：`_LightColor0` 白（而原作那一側是不是白，要 B 線在原作裡量）、
 `_shadowcolor` 走卡的值（**而那是三個裡唯一「每張卡不同」的**，所以它是暗帶「只在某些卡上」的唯一候選）。
+### Koikano 那 29 筆：**不是「問不到」，是全部正確**（2026-12-12）
+
+**「問不到」是我自己的錯誤前提。** 我查過「這台機器上有沒有 Koikano 這個 **mod**」——兩個遊戲安裝
+（`D:/KoikatuSunshinezz` 17 項、`F:/Koikatsu/Koikatsu1/Koikatu` 2 項）的 `mods/` 與 `abdata/chara/`
+都沒有 `*koikano*`。**而那個答案是對的，而那個問題是錯的。**
+⇒ 我接著讀了我們**自己那幾支轉抄的來源注**，而它直接寫著它們從哪裡來：
+```
+Tools/generate_runtime_koikano_eye.lua:6
+  bundle = <遊戲>/kks_decomp/plugins/KKS_Plugins/KKS_MaterialEditor/KK_Plugins.Resources.KKS_Shaders.unity3d
+```
+⇒ **Koikano 的 shader 在 MaterialEditor 自己那包裡**（與今天讀 Forge 的 `EC_Shaders` 同一個資料夾）
+⇒ **而那包就在這台機器上** ⇒ **那 29 筆一趟就全部答完。**
+
+| recipe | 原作 | 我們今天 | |
+|---|---|---|---|
+| `KoikanoSkin` | `main_skin` 主 pass **Cull Back（單面）**（另一個 pass 1.0 ＝ Front，外框殼） | 單面（排除項） | **✓** |
+| `KoikanoGlasses0..11`（12 個） | `main_clothes_item_glasses` **FORWARD ＝ 0.0（Off ⇒ 雙面）** | 雙面 | **✓** |
+| `KoikanoClothesAlpha` | `main_clothes_alpha`，變體 `_BACKCULLSWITCH_CULLOFF` ⇒ **cull off ⇒ 雙面** | 雙面 | **✓** |
+| `KoikanoClothesAlphaCull` | 同一支，變體 `_BACKCULLSWITCH_CULLON` ⇒ **cull on ⇒ 單面** | 單面（排除項） | **✓** |
+| `KoikanoEyeWhite` | `main_eyew` **2.0（Back ⇒ 單面）** | 單面（排除項） | **✓** |
+| `KoikanoEye` | `main_eye` **2.0（Back ⇒ 單面）** | 單面（排除項） | **✓** |
+
+⇒ **29 筆全部正確** ⇒ **那張名單在 Koikano 家族上的曝險 ＝ 0。**
+
+### 而那個「我們沒有它們的 enum」也不成立 —— enum 就在同一個地方
+
+```
+Koikano/main_clothes_item_glasses   _Culloff        def=0.0  attr=**Toggle(_CULLOFF_ON)**
+Koikano/main_clothes_alpha          _BackCullSwitch def=0.0  attr=**KeywordEnum(CullON,CullOFF)**
+```
+⇒ **`_BackCullSwitch`：0 ＝ CullON（單面）、1 ＝ CullOFF（雙面）** ——
+**而我先前說「沒有 enum，我不知道 0 代表 Off 還是 Back」，那個「不知道」只持續到我去讀那包 shader。**
+⇒ **所以協調者那個設計決定（「不做通用版，因為擋住它的是語義來源」）的前提也不成立**：
+**語義來源拿得到。**
+
+### 而協調者那個預測被**否證**了（而它是今晚第三次跨家族外推失敗）
+
+協調者記過一個預測：「原作那條規律（11 個同家族數據點）⇒ 眼鏡貼在臉上 ⇒ **Koikano 的眼鏡應為單面**」。
+```
+ForgeGlasses               = **Back（單面）**
+Koikano…_glasses           = **Off（雙面）**
+⇒ **兩個家族在眼鏡上相反** ⇒ **那個預測是錯的，而我們今天的雙面是對的**
+```
+⇒ **而今晚跨家族外推的戰績是 0／3**（`main_alpha` 對 `KKUTSalpha`、眼鏡這一筆、
+以及 `main_skin`：**Forge 的皮膚雙面、Koikano 的皮膚單面**）
+⇒ **而那正是「一條規律的適用範圍就是你實際量過的那個範圍」的第三個實例，而這一次它救的是一張正確的名單。**
 
