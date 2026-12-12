@@ -3560,4 +3560,68 @@ r0.w + r0_old·(1 − r0.w)  ＝  **lerp(r0_old, 1, r0.w)**   ← 往常數 1 �
 ⇒ **這一段最該在的地方其實是碼裡 `:430` 那一行旁邊**（下一個人會在那裡動手，而不是在這份檔裡找）。
 **而那是一次共用碼的改動，要配兩個 UE 目標的建置** ⇒ **所以它留成一個具名的待辦：
 下一次為別的事建置時，把這段警告寫進 `:430` 的註解。**（2026-12-13 記）
+---
+
+### 那個「影」為什麼會**提亮**：`AlphaComposite` 配一支**不預乘**的 program（2026-12-13）
+
+**搜字：AlphaComposite 不預乘 影層提亮**
+
+**① 那幾列的輸出式子（`ForgeEyeWhiteLodProgram.inl`，kage 與眼線走的那一支）**
+```
+:11-13  clip(_MainTex.a − 0.5)                     ← 先丟掉 a<0.5 ⇒ **留下的 a ∈ [0.5, 1]**
+:14-28  用 `_shadowcolor`（cb0[6]）做陰影混色
+:29     r2 = _MainTex.rgb × _Color.rgb
+:33-42  法線 · `_WorldSpaceLightPos0` ⇒ 查 `_RampG`（Texture1）⇒ 混回 r0
+:32     **o0.w   = _MainTex.a**
+:43-45  r1 = max(_LightColor0×0.6+0.4, _ambientshadowG.rgb)  ← **和 ForgeEye 同一個 0.4 地板**
+        **o0.xyz = r0.xyz × r1**     ← **沒有乘 o0.w**
+```
+⇒ **亮的那一項是 `r1`**（白光 ⇒ ≈1，而地板讓它永遠 ≥0.4）——
+**但真正提亮的不是它，是下面那一步。**
+
+**② 那一步：我們用 `BLEND_AlphaComposite` 畫一支不預乘的 program**
+```
+`KKRuntimeSharedMaterial.cpp:878`：**7 個 recipe** 被給 `BLEND_AlphaComposite`，`ForgeEyeWhiteLod` 是其中一個
+而 UE 的 AlphaComposite 是**預乘**：**dst = Emissive + dst·(1 − Opacity)**
+而烘 parent 的那支工具：`PrepareRuntimeSharedMaterial.cpp:311`
+   `EmissiveColor = PS.rgb`、`Opacity = PS.a` ⇒ **全樹沒有任何一處預乘**
+   （同一個檔 `:255` 還從那個 blend 算出 `HGPremultiplied` ⇒ **這個概念在同一支工具裡是知道的**）
+⇒ **⇒ 每一個 a<1 的像素，我們都多加了 `src.rgb·(1 − a)`**
+⇒ **⇒ 那是一個提亮，而 clip 的地板是 a≥0.5 ⇒ 最多多加 `0.5·src.rgb`**
+⇒ **⇒ 一個叫「影」的層在我們這裡提亮，而量到的是 +8–9 luma —— 量級對得上。**
+
+**③ 而「原作到底是哪一個 blend」這一問，可以用一個**已有的讀數**答掉，不必再量**
+```
+①我們這支 program 與原作的 DXBC **位元相同**（`ForgeEyeWhiteLodProgram.inl:1` 記著它的 SHA-256）
+  ⇒ **原作的像素輸出也是這一組不預乘的 (rgb, a)**
+②所以若原作的 blend 是 `One OneMinusSrcAlpha`（預乘），**原作自己也會亮出同一圈**
+③而 B 線量到的原作在那幾列是**比我們暗** 8–9 luma
+⇒ **⇒ 原作的 blend 不可能是預乘的那一個** ⇒ **它是 `SrcAlpha OneMinusSrcAlpha`**
+⇒ **⇒ 我們這一族的 `AlphaComposite` 是**錯的**，忠實的是 `BLEND_Translucent`。**
+```
+⇒ **而庫裡查不到 blend**：`base_v1/shader_states.json`（version 4）只有 **cull／outline／zwrite／queue**，
+而 `unity.rs:2413-2420` 是按名字去 `m_State` 取 `culling` 與 `zWrite` ——
+**`rtBlend0` 就在同一個物件裡，只是從來沒被查過**（要直接讀它，是一個按名字的查詢，不是新的解析）。
+
+**④ 而那 7 個 recipe 的名單**不是亂列的**，這一掃把範圍劃出來了**
+| recipe | program 的尾巴 | 判定 |
+|---|---|---|
+| **ForgeGlasses** | `:96 o0.xyz = r0.www × r0.xyz` | **它真的預乘** ⇒ `AlphaComposite` **正確**（**所以不能順手把這一族也翻掉，會變太暗**） |
+| BetterMatcap | `:212 o0.w = 1.0` | alpha ≡ 1 ⇒ `(1−a)=0` ⇒ 兩種 blend 等價 ⇒ **無害** |
+| XukmiItem | `:460 o0.w = 1.0` | 同上 ⇒ **無害** |
+| **ForgeEyeWhiteLod** | `:32 o0.w=_MainTex.a`、`:45` 不預乘 | **缺陷（就是這一格）** |
+| KKUSSAlpha | `:245` 算出來的 alpha、`:313` 是個和 | **同一個風險，待逐族查** |
+| ForgeStudio | `:22` 算出來的 alpha、`:319` 是個和 | **同一個風險，待逐族查** |
+| Goo | `:225` 算出來的 alpha、`:221` 是個和 | **同一個風險，待逐族查** |
+⇒ **⇒ 7 支裡：1 支正確、2 支無害、1 支確定是缺陷、3 支待查。**
+
+**⑤ 驗收（照「該消失的」與「該留下的」兩欄寫）**
+```
+**該消失的**：那幾列的 +8–9 luma
+**該留下的**：①`ForgeGlasses` 一個像素都不准動（它預乘，翻了會變暗）
+            ②`BetterMatcap`／`XukmiItem` 一個像素都不准動（alpha≡1，兩種 blend 等價 ⇒ **這兩族是這次改動的免費對照組**）
+```
+⇒ **而它和那個包是同一次重烘**：blend 烘進 parent（`PrepareRuntimeSharedMaterial.cpp:205`），
+而執行時那條守門會比對它（`KKRuntimeSharedMaterial.cpp:554`）⇒ **改了名單而不重烘，每張卡都會 `parent schema/render state differs`。**
+⇒ **我沒有把它加進決策包**（那個包「不加項目」是協調者定的）⇒ **範圍交他。**
 
