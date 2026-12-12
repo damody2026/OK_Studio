@@ -499,3 +499,24 @@ if(Item->TryGetBoolField(TEXT("male_colour"),bMale)&&bMale&&Gallery
 ⇒ **而那個「前」還沒有** ⇒ B 線正在給（既有的圖、不占 slot）⇒ **等那一個數再動工。**
 ⇒ 其餘三個落點不受影響：**最暗點、sd、均值都是亮度量。**
 
+### (2) 答了：`CardSkinColor` **不轉換**
+
+`KKRustExtract.cpp:233`：
+```cpp
+bool FOkSession::CardSkinColor(const FString& Card, FLinearColor& OutColor){
+  float C[4]={}; if(Card.IsEmpty()||ok_card_skin_color(TCHAR_TO_UTF8(*Card),C)!=0) return false;
+  OutColor=FLinearColor(C[0],C[1],C[2],...);   // 逐欄位搬，沒有解碼
+```
+⇒ **卡存的 sRGB 直接進一個 `FLinearColor`。** 兩個後果：
+
+1. **給我的 key**：那個 FFI 給的是**存值** ⇒ **材質路徑必須自己解碼**
+   （與 `KKRuntimeSharedMaterial.cpp:133-136` 的 `Convert(…,Gamma)` 一致）
+   ⇒ **而既有消費者不解碼 ⇒ key 的名字要把階段寫進去**，否則第二個使用者會猜錯。
+   **這一笔的注解要寫：這個 key 存的是「卡存的 sRGB」。**
+2. **而既有消費者本身是一個具名的疑點，不是我的**：`OKHScene.cpp:1013` 把那個存值當
+   `FLinearColor` 餵給 `Spawn(..., Colors)` 去給撫摸的手上色。**若那條路把它當線性值用，那隻手偏亮**
+   —— 而 `Spawn` 拿它做什麼**我沒讀**。
+   ⇒ **交協調者開一格**，而它便宜：讀 `FKKAnimatedItem::Spawn` 怎麼用 `Colors`，一個讀數就有答案。
+   ⇒ 而它的形狀正是今晚那一族的第五個實例：**一個存值被放進一個叫「線性」的容器**，
+   **而型別名稱不是一個轉換。**
+
