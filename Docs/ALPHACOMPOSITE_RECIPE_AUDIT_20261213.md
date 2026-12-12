@@ -140,3 +140,59 @@ UE 的 `BLEND_AlphaComposite` 要的是**預乘**的輸入：**`dst = Emissive +
 ⇒ **所以那條「沒有名字的線」不是一個普遍的漏洞：樹上 16/18 都接上了，而 9 個是**刻意**改名的**
 ⇒ **而剩下那兩個，一個是 bug（淡出），一個是死重（`_EyeRotations`）。**
 
+## 那個畫面臂**跑不了**，而原因是構造上的：**program-only 的套件永遠沒有道具目錄**（2026-12-13）
+
+**搜字：打包版 Studio 道具目錄 NoGameRoot 跑不了**
+
+**① 我跑了那一趟，而它停在一個具名的牆上**
+```
+用的那一份：**`E:\OKPackage\Prog-20261211-painpoints`**
+   （stage `StudioPainPointsProg1211.stage`，`package.log` 第一行：
+    **staged_at 2026-12-12 00:08:17，commit `aa73cca0f` ＋ local changes**；
+    而那一行自己寫著 **「Program only: no original data, no cards」**）
+啟動兩次（我自己的 pid 85768、84904，exe 在那份套件裡，控制埠 47890，兩個都已停）
+⇒ `studio_catalog_search` 的 **item 一個都沒有**（effect 有十個，那些是我們自己的）
+⇒ **⇒ 所以沒有道具可以放，那個臂放不出第一步**
+```
+
+**② 而那不是設定沒設對，是**構造****
+```
+`Tools/street_stage.lua:174-176`：
+  -- A package (PACKAGE.json …) carries its own base library and no game: the cooked
+  -- Config's game root … is not used (KKGameRoot -NoGameRoot).
+  if path.is_file(path.join(root, "PACKAGE.json")) then args[#args+1] = "-NoGameRoot" end
+⇒ **一個套件（有 `PACKAGE.json`）**一律**被加上 `-NoGameRoot`** —— 我在環境裡設 `OK_GAME_ROOT` 也沒用
+  （log 的 command line 裡就是 `-NoGameRoot`）
+⇒ **而 Studio 的道具目錄來自原作的 `abdata`** ⇒ **⇒ program-only 的套件裡它永遠是空的。**
+```
+
+**③ 而這一格的venue，現在**沒有****（這是一個工具缺口，不只是這個臂的問題）**
+```
+要驗「編輯器綠、打包紅」那一類，venue 要同時滿足兩件：
+  ①**是 game 目標**（`WITH_EDITOR` 為假 ⇒ 走共用 parent 那條路）
+  ②**有道具目錄**（要一個能淡出的道具）
+而現在：
+  **套件**：①有 ②沒有（上面那條構造）
+  **checkout 的編輯器**：②有 ①沒有 ⇒ **假通過**
+  **checkout 的 stage（game 目標）**：兩個都有 —— **但沒有辦法叫它起來**：
+     `Tools/run_scene_editor.lua:80`
+       `local stage_exe = (not path.is_file(project) or not path.is_file(editor_exe)) and newest_stage(root) or nil`
+     ⇒ **在 checkout 裡 project 與 editor_exe 都存在 ⇒ 它永遠選編輯器，不會選 stage。**
+```
+⇒ **⇒ 所以結論是**：**那個臂的機制已經由碼確認（見上一節），而它的畫面驗證**目前沒有 venue****。
+⇒ **而最便宜的補法是一個小改動**：**給 `run_scene_editor.lua` 一個「強制用 stage 的 game exe」的選項**
+（例如 `-Packaged`），**那樣整個「編輯器綠、打包紅」那一類臂才有地方跑** ——
+**而那比「為了驗一個 bug 去打一次帶資料的包」便宜得多。**
+⇒ **（順帶：`Saved/StudioRelease/` 下的 `MsgArm1211` 與 `PainPoints1211` 兩個目錄**是空的**（0 個檔），
+  只有 `PainPointsProg1211` 有東西，而真正的套件在 `E:\OKPackage\Prog-20261211-painpoints`。）**
+
+**④ 而那個淡出在 UI 上是什麼形態（協調者問的，它決定這個 bug 的故事）**
+```
+**一個直接的滑桿**：`SOKStudioPanel.h:3179` `Float(TEXT("透明度"), …, 0.f, 1.f, 0.05f)` ⇐ 道具的屬性面板
+**一個時間軸屬性**：`SOKStudioWindows.cpp:2865` 「道具透明度 (itemAlpha)」、`OKSceneDocument.cpp:1870` 的標籤
+**而只有目錄裡標了 `bAlpha` 的道具才會淡**：`OKSceneActor.cpp:595`
+   `Actor->ItemAlpha = !Entry || Entry->bAlpha ? Item->Alpha : 1.f`
+```
+⇒ **⇒ 所以那個 bug 的故事是**：**發布版裡，道具屬性面板上那個「透明度」滑桿**沒有作用**，
+而時間軸上的「道具透明度」也淡不掉** —— **兩個都是使用者看得到的控制，所以它不是一個隱藏的瑕疵。**
+
