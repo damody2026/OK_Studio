@@ -121,6 +121,7 @@ local function main()
   p:flag("--no-expression", { help = "turn Studio's ExpressionBone off after the load (the maker never adds one)" })
   p:flag("--sh", { help = "also write Card<i>.sh.tsv: RenderSettings.ambientProbe and the SH interpolated at o_body_a (raw coefficients, and unity_SHA*/SHB*/SHC packed from them)" })
 p:flag("--coord-swap", { help = "after the load, change the outfit once (ChangeCoordinateTypeAndReload to 1) and write Card<i>.coordswap.tsv: the saved outfit index, sex, exType, the card's shapeValueBody[0], cf_n_height's local scale before and after" })
+p:flag("--lut-dump", { help = "also write Card<i>.lut.png: the display grade's LUT texture (AmplifyColorEffect.LutTexture) raw, with its name, size, format and the effect's settings in shots.tsv" })
 p:flag("--shadow-ab", { help = "also shoot head and torso with the character light's shadows off (Card<i>.shot-<view>.noshadow.png) and list the renderers' layers in shots.tsv" })
   p:flag("--maker", { help = "Koikatu.exe instead of CharaStudio: the title's male maker, then each (male) card loaded with the maker's own load; writes <list>.maker.log, <first>.maker_default.sh.tsv / .uncensor.tsv and per card .parts.tsv, .sh.tsv, .uncensor.tsv (no shots)" })
   p:flag("--tex-info-face", { help = "with --tex-info: the same lines for the face renderer (rendFace) in Card<i>.texinfo_face.tsv, its dumps as Card<i>.face.tex*.png" })
@@ -210,6 +211,7 @@ if a.eye_ptn then fs.setenv("OK_KK_EYE_PTN", a.eye_ptn) end
 if a.eye_target then fs.setenv("OK_KK_EYE_TARGET", a.eye_target) end
 if a.eye_only then fs.setenv("OK_KK_EYE_ONLY", a.eye_only) end
   if a.shadow_ab then fs.setenv("OK_KK_SHADOW_AB", "1") end
+if a.lut_dump then fs.setenv("OK_KK_LUT_DUMP", "1") end
 if a.coord_swap then fs.setenv("OK_KK_COORD_SWAP", "1") end
 if a.sh then fs.setenv("OK_KK_SH", "1") end
   if a.maker then fs.setenv("OK_KK_MAKER", "1") end
