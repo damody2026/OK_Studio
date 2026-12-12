@@ -383,3 +383,32 @@ program（measured 2026-12-11）」）。
 ⇒ **做完 `MainAlphaPlus` 之後要把實際值回填一次** —— 尤其「那一族的 slot 對應要讀多少」那一項，
 那是唯一真正會變的。**一個估算只有在被回填過之後，下一次才可信。**
 
+---
+
+## `skinMainColor` 的交付：UE 這一側**有**接收點，缺的是材質路徑上的消費者
+
+協調者轉述 A 線說「`skinMainColor` 卡側有、`ffi.rs` 有 FFI、而 **UE 那一側沒有接收點**」。
+**後半不準確，而那個差別決定我要寫什麼**：
+
+* **FFI 在**：`ok_card_skin_color(card, out)` —— 它的注解就寫著
+  「A card's skin colour (ChaFileBody.skinMainColor, sRGB RGBA as the card stores it)」。
+* **UE 的包裝也在**：`KKRustExtract.h:182` 宣告了它（「A card's skin colour (skinMainColor, sRGB as the
+  card stores it); false without a card」）。
+* **而已經有一個消費者**：`OKHScene.cpp:1013`，`HandCtrl.Init` 用它給撫摸的手上色。
+⇒ **所以缺的不是接收點，是材質路徑上的消費者** —— 那條路上沒有人去問那個顏色。
+
+### 而正確的形狀有現成的先例，不要從材質路徑去叫卡層的 FFI
+
+`accessories.rs` 的 `mark_main_opaque_plus` 就是這一族的樣板：**Rust 把顏色寫進那個材質自己的 values**
+（`MAIN_OPAQUE_PLUS_MARK = "__OK_MainOpaquePlus"`，並給它 `_ReflectCol`），
+**而 UE 的 uniform 填值從 `P.Values.Find(...)` 讀它**（`KKRuntimeSharedMaterial.cpp` 裡那一整段就是這樣）。
+
+⇒ **所以 `MainAlphaPlus` 要的不是「UE 去讀卡」**，而是：
+1. **Rust 側**（A 線）：在那個材質的 values 裡放 `skinMainColor`（照 `mark_main_opaque_plus` 的做法，
+   用一個具名的 key），**而 sRGB／線性那一步要講明是在哪一邊做的** ——
+   `ok_card_skin_color` 的注解說它給的是**卡存的 sRGB**，而 `cb0[46].rgb` 是 shader 收到的值；
+2. **UE 側**（我）：在那一族的 uniform 填值裡把那個 value 接到 `cb0[46].rgb` 對應的 slot。
+
+⇒ **這讓 A 線那個輸入從「送不送得出」變成「放在哪一個 key、哪一邊做色彩空間轉換」** —— 兩個都是小問題。
+⇒ **而 `t12` 仍然是未答的那一個**（那張貼圖在我們這側是什麼、拿不拿得到），而它是真正的未知。
+
