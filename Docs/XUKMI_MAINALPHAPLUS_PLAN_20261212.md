@@ -2562,4 +2562,36 @@ Koikano…_glasses           = **Off（雙面）**
 ⇒ **而今晚跨家族外推的戰績是 0／3**（`main_alpha` 對 `KKUTSalpha`、眼鏡這一筆、
 以及 `main_skin`：**Forge 的皮膚雙面、Koikano 的皮膚單面**）
 ⇒ **而那正是「一條規律的適用範圍就是你實際量過的那個範圍」的第三個實例，而這一次它救的是一張正確的名單。**
+### 兩把刀的輸入**早就在跨 FFI 了** —— 而讀卡器那條路已經在用它（2026-12-12）
+
+落 `KKUTSAlpha` 那一刀之前先找呼叫點，而找到的是**第二條路，而它是對的那一條**：
+
+```
+KKPreviewActor.cpp:3715  struct FOKShaderPassState { bool bKnown; int32 Cull = 2; bool bOutline; **bool bZWrite**; };
+             :3717-3740  OKShaderPassState(Source, i) —— 從**材質的 metadata JSON** 讀：
+                         `_OKShaderState`（shader 名的雜湊，**shader 被換掉就失效**）
+                         **`_OKShaderCull`** ／ `_OKShaderOutline` ／ **`_OKShaderZWrite`**（「主 pass 的深度寫入」）
+             :7035-7036  const bool bTwoSided = PassState.bKnown ? (PassState.Cull != 2 || …) : <kind 清單>
+             :7034 注解   「**The shader's own main pass decides when it was read.
+                           The kind list below is the fallback** for shaders without that record.」
+```
+
+⇒ **所以「讀來源、名單當 fallback」這個正確設計**這棵樹已經有了****，而它在讀卡器那條路上。
+⇒ **而共用材質（recipe）那條路沒有拿到它** —— `FKKRuntimeMaterialPart` 沒有 `Cull` 欄位，
+**但它有 `SourceMetadataJson`**（`:325` 已經在用 `FJsonSerializer` 解它）
+⇒ **所以那一刀不需要新機制、不需要改 Rust、不需要碰 bindings**：
+**在 recipe 那條路上解同一個 JSON 的 `_OKShaderCull`（帶同一個雜湊守衛），known 就用它，否則走舊名單。**
+
+⇒ **⇒ 而這也修正了協調者定的那個形狀**：
+他定「讓判斷去讀 bindings 裡 `_CullMode` 的**預設**」，**而正確的輸入不是 shader 的屬性預設，
+是**這個材質實際的 pass cull**（抽取時錄的）** ——
+**前者是「這支 shader 的預設」，後者是「這個材質最後生效的值」，而三層來源鏈的答案是後者。**
+
+### 而 B 的觸發條件也在那裡：**`_OKShaderZWrite`**
+
+我先前說「`_AlphaOptionZWrite` 在材質上 absent，而我們不讀 shader 預設 ⇒ B 的觸發條件評估不了」。
+⇒ **那句話錯了**：`_OKShaderZWrite` 就是**主 pass 的深度寫入**，而它**每個材質都錄著**、已經跨 FFI。
+⇒ **所以 B 的觸發條件（`_AlphaOptionZWrite`=1）在 UE 側拿得到** ——
+**而它是「我們有資料，而某條路沒有接」的第三個實例，而這一次連接線都不必拉。**
+⇒ （B 本身仍然延後：延後的理由是成本與因果，不是缺資料。）
 
