@@ -582,10 +582,12 @@ pub(crate) fn resolve_head_detail_texture(
                 (lo, hi)
             });
             crate::profile::line(format!(
-                "ok-extract: EYELINETINT part={} material={} tint_in={color:?} in_rgb={:?} out_rgb={:?} \
+                "ok-extract: EYELINETINT site=head_body.rs:576-me-maintex part={} material={} \
+                 tint_in={color:?} in_rgb={:?} out_rgb={:?} delivered_color={:?} \
                  (ranges are min..max over pixels with alpha >= 128; tint_png multiplies in byte space)",
                 mesh.name, mesh.mat.as_ref().map_or("-", |m| m.name.as_str()),
-                rng(png), tinted.as_deref().and_then(rng)));
+                rng(png), tinted.as_deref().and_then(rng),
+                mesh.mat.as_ref().and_then(|m| m.color("_Color"))));
         }
         mesh.texture_png = Some(tinted.unwrap_or_else(|| png.to_vec()));
         // CreateEyeTexture/CreateEyeWhiteTexture have installed their RT on
@@ -1049,7 +1051,27 @@ pub(crate) fn resolve_head_detail_texture(
                 mesh.name, card.pupil_width, card.pupil_height, card.pupil_x, card.pupil_y
             )); }
         } else {
+            // **The third `tint_png` call site in this file, and the one the eye lines actually take when
+            // the card has no MaterialEditor main texture for them.** The other two are `:576` (the ME
+            // main-texture branch, which bakes and then returns) and `:891` (labelled `detail.tint`,
+            // gated on nose/brow -- the name that looks closest is not the one this part uses). Printing
+            // the site is the only way to tell which half of the bake/neutralise contract applies to a
+            // given card: c01 and c12 need not take the same one (2026-12-12).
+            let before = mesh.texture_png.take();
             mesh.texture_png = crate::unity::tint_png(&png, tint);
+            let rng = |p: &[u8]| crate::teximg::load_from_memory(p).ok().map(|i| {
+                let rgba = i.into_rgba8();
+                let (mut lo, mut hi) = (255u8, 0u8);
+                for px in rgba.pixels() { if px[3] >= 128 { for c in 0..3 { lo = lo.min(px[c]); hi = hi.max(px[c]); } } }
+                (lo, hi)
+            });
+            crate::profile::line(format!(
+                "ok-extract: EYELINETINT site=head_body.rs:1052-else part={} material={} cat={cat} \
+                 tint_in={tint:?} in_rgb={:?} out_rgb={:?} delivered_color={:?}",
+                mesh.name, mesh.mat.as_ref().map_or("-", |m| m.name.as_str()),
+                rng(&png), mesh.texture_png.as_deref().and_then(rng),
+                mesh.mat.as_ref().and_then(|m| m.color("_Color"))));
+            drop(before);
         }
         mesh.texture_name = entry.main_tex.clone();
         if diagnostics { crate::appearance::timings::measure("detail.log",||eprintln!(
