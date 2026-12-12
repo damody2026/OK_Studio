@@ -62,12 +62,20 @@ static TAutoConsoleVariable<int32> CVarOKTextureForceAniso(
     TEXT("ok.Texture.ForceAniso"), 1,
     TEXT("1 (default): card textures whose source filter is Bilinear/Trilinear are created as TF_Default so the sampler can be anisotropic (what the original's QualitySettings ForceEnable does); 0: TF_Bilinear/TF_Trilinear, an isotropic sampler."),
     ECVF_Default);
+// Measurement switch for the eyeline's lower edge; see ok_texture_filter.h for what it answers and why it is off
+// by default. Named for what it does to every Point-source texture, not for the eyeline: it is not part-specific.
+static TAutoConsoleVariable<int32> CVarOKTexturePointAsBilinear(
+    TEXT("ok.Texture.PointAsBilinear"), 0,
+    TEXT("1: card textures whose source filter is Point are created as bilinear (or TF_Default with ok.Texture.ForceAniso) instead of TF_Nearest. Measurement switch, off by default."),
+    ECVF_Default);
 // The filter a source sampler state becomes here. `filter` is Unity's FilterMode: 0 Point, 1 Bilinear, 2 Trilinear.
 static TextureFilter OKRuntimeTextureFilter(const OkTextureSettings* Settings)
 {
     // One table, shared with KKRuntimePose (ok_texture_filter.h). Do not write a second copy here.
     return TOKTextureFilterTable<TextureFilter>::Resolve(Settings ? Settings->filter : 1,
-        CVarOKTextureForceAniso.GetValueOnAnyThread() != 0, TF_Nearest, TF_Bilinear, TF_Trilinear, TF_Default);
+        CVarOKTextureForceAniso.GetValueOnAnyThread() != 0,
+        CVarOKTexturePointAsBilinear.GetValueOnAnyThread() != 0,
+        TF_Nearest, TF_Bilinear, TF_Trilinear, TF_Default);
 }
 // `ok.Texture.LogSampler` prints what a card texture will actually be sampled with: the filter it was given,
 // the sampler filter the engine resolves that to, its LOD group and that group's anisotropy override. Written

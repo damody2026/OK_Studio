@@ -667,7 +667,11 @@ static int32 OKRuntimeTextureCVar(const TCHAR* Name,int32 Fallback=0)
 static TextureFilter OKRuntimeSourceFilter(int32 SourceFilter)
 {
     return TOKTextureFilterTable<TextureFilter>::Resolve(SourceFilter,
-        OKRuntimeTextureCVar(TEXT("ok.Texture.ForceAniso"),1)!=0,TF_Nearest,TF_Bilinear,TF_Trilinear,TF_Default);
+        OKRuntimeTextureCVar(TEXT("ok.Texture.ForceAniso"),1)!=0,
+        // `ok.Texture.PointAsBilinear` (off by default; OK_TEXTURE_POINTASBILINEAR also works, and the environment
+        // wins over the cvar above). This is the copy the card reader actually runs.
+        OKRuntimeTextureCVar(TEXT("ok.Texture.PointAsBilinear"),0)!=0,
+        TF_Nearest,TF_Bilinear,TF_Trilinear,TF_Default);
 }
 // `ok.Texture.LogSampler`: what this texture is actually sampled with. A readout, so that "the cvar did nothing" is
 // never the evidence on its own: it names the texture size, its filter, the sampler filter the engine resolves that
