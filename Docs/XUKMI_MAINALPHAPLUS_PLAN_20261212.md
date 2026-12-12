@@ -3175,4 +3175,52 @@ uniform：_Cutoff _LightColor0 _MainTex(_ST) _WorldSpaceCameraPos _WorldSpaceLig
 ⇒ **⇒ 所以 (c) 通過只表示 ③ 這個修法會改變那兩條帶，不表示它會改成**原作那個樣子****
    ⇒ **落 ③ 之後仍然要對一次原作的截圖。**
 ```
+### `r0.w` 吃哪幾個量 —— 而追它的時候找到一個**我自己那張清單漏掉的輸入**（2026-12-13）
+
+**① `r0.w` 的組成（逐行，`ForgeEyeProgram.inl:63-72`）**
+```
+:63-65  r1.xyz = **normalize(v4.xyz)**            ← v4 ＝ 法線那個插值器（`dot`＋`rsqrt`＋乘）
+:66-68  r3.yzw = **normalize(cb2[0].xyz)**        ← cb2[0] ＝ **`_WorldSpaceLightPos0`**
+                                                   （`ForgeEyeBindings.inl:17` buffer **2**、offset 0、dim 4）
+:69     r0.w = **dot(那兩個)**                     ← **N·L**
+:70     r0.w = **max(N·L, 0)**                    ← **純 clamp：沒有 half-lambert、沒有 ramp 查表**
+:71     r0.w = mad(**cb0[8].x**, r3.x, r0.w)      ← ＋ **`_exppower`** × 表情／overtex 的那個 max（r3.x）
+:72     r0.w = **saturate**(mad(r2.w, **cb0[10].x**, r0.w))  ← ＋ r2.w × **`_isHighLight`**，再 saturate
+:73     r0.xyz = mad(r0.www, r0.xyz, r2.xyz)      ← 用它在「陰影色」與「受光色」之間插值
+```
+⇒ **⇒ 一句話：`r0.w` ＝ `saturate( max(N·L, 0) ＋ _exppower×表情 ＋ _isHighLight×表情α )`，
+而 N 與 L **都在 shader 裡 normalize 過**。**
+⇒ **⇒ 給 A 線的限定**：**法線的**長度**不影響它，只有**方向**影響** ——
+**所以「我們送的法線沒有正規化」這一類可以直接排除，要比的是方向。**
+⇒ **而「純 clamped N·L、沒有 half-lambert」有一個推論**：
+**一個法線方向差，影響最大的地方是 **N·L 接近 0 的那一圈**（明暗交界）**，
+而在那附近它是**線性**的 ⇒ **一個小的法線偏轉會在一條帶上給一個成比例的差** ——
+**而那與 A 線量到的 `s` 分層形狀相容。**
+
+**② 而追 L 的時候找到一個我那張清單漏掉的輸入**
+```
+`KKRuntimeSharedMaterial.cpp:424`  `_WorldSpaceLightPos0` ⇐ **Scene.LightDirectionUnity**
+而全樹搜 `LightDirectionUnity`：**只有兩處** —— 那一行，與 struct 的宣告
+`KKRuntimeSharedMaterial.h:8`  **LightDirectionUnity = FVector3f(0, .6427876f, .7660446f)**
+⇒ **沒有任何一行設它** ⇒ **它是 `default-<值>`，不是 policy**（照今晚那條措辭）
+⇒ 而那個值 ＝ **(0, sin40°, cos40°)** ⇒ **一個固定在 40° 的方向，而且水平分量是 0**
+```
+⇒ **⇒ 它三個條件全中**：
+**①隨位置變化**（N·L 逐像素）**②在暗處咬得深**（誤差在明暗交界最大）
+**③隨卡而變**（同一個 L 配不同的法線，誤差大小各卡不同 ⇒ **正是「分層而非常數倍」**）
+⇒ **而我那張清單漏掉它，原因要寫下來**：
+**我那一輪是按「那個 uniform 是不是純量／是不是硬閘／方向對不對」篩的，
+而我**沒有查每一個宣告輸入的值是從哪裡來的**** ——
+**而 `_WorldSpaceLightPos0` 是一個宣告輸入，它的**值**卻來自一個沒有人設的 struct 預設。**
+⇒ **⇒ 所以那不是「宣告輸入以外」，是**第四類：一個宣告輸入，而它的值是一個從未被設過的預設****。
+
+**③ 下一步（兩邊各一半，而我這一半更便宜）**
+```
+**我這一半（已答）**：我們的 L ＝ **(0, 0.6427876, 0.7660446)**，來自 struct 預設，沒有人設它
+**另一半（B 線，而她已經用同樣做法讀過 `_LightColor0`）**：
+   **原作那一側 runtime 的 `_WorldSpaceLightPos0` 是多少？**
+   ⇒ **兩邊的方向差幾度，就是 N·L 誤差的上界** ⇒ 而那個數直接決定這個候選活不活
+```
+⇒ **而一個限定**：**若原作那一側也是同一個方向，這個候選就死**，
+而那時剩下的是 A 線那一半（**我們送出的法線方向 vs 原作網格自己的法線**）。
 
