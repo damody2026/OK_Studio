@@ -1248,3 +1248,45 @@ EYECASE part=cf_Ohitomi_L/R material=cf_m_sirome_00 shader=**Shader Forge/main_a
 （今晚那個 `xukmi-standin` 把眼白降級成通用 alpha，就**不在**這張清單上 ——
 因為它不是一個政策，是一個缺陷）。
 
+---
+
+## 那個對稱假設**死了**，而原作者早就處理過它（2026-12-12）
+
+協調者問：`IsEyeWhite` 看 recipe 還是看部件名？若看 recipe，那麼 c08 的 `cf_m_eyeline_00_up`
+（替身是 `toon_eyew_lod0` ⇒ recipe `ForgeEyeWhiteLod` ⇒ **在**名單裡）會不會被當成眼白排序？
+
+### 答案：那段排序的條件是 **recipe 且部件名**
+
+`OKCrowdRuntimeScene.cpp:838`：
+```cpp
+if(OKRuntimeSharedMaterialIsEyeWhite(OKRuntimeSharedMaterialRecipe(P))
+   && (P.Name.Equals(TEXT("cf_Ohitomi_L"),ESearchCase::IgnoreCase)
+    || P.Name.Equals(TEXT("cf_Ohitomi_R"),ESearchCase::IgnoreCase)))
+      Queues[I]=FMath::Min(Queues[I],Iris-1);
+```
+⇒ **只有 `cf_Ohitomi_L`／`cf_Ohitomi_R` 會被移動** ⇒ **眼線不會。**
+⇒ 而 `:833-836` 的注解寫得更直接：
+**「The eyeball's white (`cf_Ohitomi_L/R`; **the eyelines share its shader and keep their queues**)
+then draws just before the iris instead.」**
+⇒ **原作者知道眼線共用那支 shader，而刻意用部件名把它們擋在外面。**
+⇒ **所以「我們把一條眼線當成眼白在排序」**不成立**，這一支當場死。**
+⇒ **而它也把 B 線那一格（「我們畫了一條原作不顯示的下眼線」）的一個候選排除掉** ——
+**那條線不是被這段排序推上去的**（眼線的 queue 沒被動過）
+⇒ **剩下的候選仍是前景機制的 `:76-78`（半透明、不寫深度 ⇒ 遮不住自己）。**
+
+### 而它同時**確認**了降級那一格（不是推翻）
+
+c07 的那兩個部件名正是 `cf_Ohitomi_L`／`cf_Ohitomi_R`（CLI：
+`EYECASE part=cf_Ohitomi_L/R material=cf_m_sirome_00 shader=Shader Forge/main_alpha`）
+⇒ **名字對了、而 recipe（`ForgeAlphaMasked`）不在 `IsEyeWhite` 裡** ⇒ **那個 `Min(Queues[I], Iris-1)` 被跳過**
+⇒ **降級那一格的後果照舊成立。**
+⇒ **而這讓那支「反面測試」的設計更清楚**：**真正驅動重排的是「recipe ∈ IsEyeWhite **且** 部件名是眼球白」**
+⇒ **所以一支只斷言名單成員的測試，離真正的行為更遠** ⇒ **要守的是那個**合取**。**
+
+### 一句方法上的收穫
+
+兩個方向的假設（降級／升級）**用同一個讀數同時答掉了** —— 而那個讀數是**把那段排序的條件整句讀出來**，
+而不是去問「名單裡有誰」。
+⇒ **一張名單的成員資格不等於一個行為的觸發條件** ——
+那段排序的觸發條件是一個**合取**，而名單只是其中一半。
+
