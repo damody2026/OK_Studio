@@ -318,6 +318,20 @@ pub(crate) fn skin_mesh_impl(mesh:&mut ExtractedMesh,skel:&crate::pose::Skeleton
             r0[0], r1[0], r0[1], r1[1], r0[2], r1[2],
             s0[0], s1[0], s0[1], s1[1], s0[2], s1[2]
         );
+        // The rest vertices themselves, not just their box. An AABB cannot answer "how far above the iris
+        // does the eyeline reach", because the eyeline spans both eyes and its highest point may be a lash
+        // tip nowhere near the iris -- and that was the stated limit of the span-ratio reading. Printed for
+        // the matched eye parts only, so the offline pass can restrict each part to the iris's own lateral
+        // span and compare the same restricted quantity in rest space and in skin space (2026-12-12).
+        if std::env::var("OK_SKINREST").is_ok() {
+            let dump = |tag: &str, ps: &[[f32; 3]]| {
+                let mut s = String::with_capacity(ps.len() * 22);
+                for p in ps { s.push_str(&format!("{:.5},{:.5},{:.5};", p[0], p[1], p[2])); }
+                crate::profile::line(format!("ok-extract: SKINREST {} {tag} n={} {s}", mesh.name, ps.len()));
+            };
+            dump("rest", &mesh.rest_positions);
+            dump("skin", &pos);
+        }
         // The normals, which no declared-input list carries: they come from the vertices, so they vary over
         // the surface, they weigh most where the light term is small, and they differ per card because the
         // face morphs differ -- the three properties this cell's main hypothesis needs. Two numbers settle
