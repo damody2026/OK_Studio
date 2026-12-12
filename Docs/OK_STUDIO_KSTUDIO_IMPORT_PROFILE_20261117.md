@@ -116,7 +116,12 @@ ok-extract.exe D:/KoikatuSunshine --oklib scene-export ./Content/IndependentReso
   'D:/KoikatuSunshine/UserData/studio/scene/ill_ss_sample_03.png' <卡目录>
 # 2. 单卡阶段分布（stderr 才有 OK_PROFILE）
 OK_NOCACHE=1 OK_PROFILE=1 OK_TIMING=1 ok-extract.exe D:/KoikatuSunshine --oklib card \
-  ./Content/IndependentResources/base_v1 <卡目录>/char_1.kks.png <输出.png> 2> prof.err
+  ./Content/IndependentResources/base_v1 <卡目录>/char_1.kks.png <输出.png>
+# ⚠ PowerShell 的 `2> prof.err` 不要用：它把每一行折在主控台宽度（119 字）並寫成 UTF-16，
+#   於是長的診斷記錄被截斷、而 Lua 讀它會整個讀不到（2026-12-11／12 各踩一次，見 Docs/ERROR_LOG.md）。
+#   收 stderr 一律用：
+#   Start-Process -FilePath <exe> -ArgumentList ... -RedirectStandardError prof.err -NoNewWindow -Wait
+#   而讀它用 Tools/dump_scan.lua --file prof.err --tag <TAG> --expect <N>（它會拒絕被折過的檔）。
 # 3. 同行程依序 vs 子行程并行
 OK_NOCACHE=1 OK_CARDS_IN_PROCESS=1 ok-extract.exe D:/KoikatuSunshine --oklib cards <库> <清单> <输出目录>
 OK_NOCACHE=1 OK_CARDS_WORKERS=5  ok-extract.exe D:/KoikatuSunshine --oklib cards <库> <清单> <输出目录>
