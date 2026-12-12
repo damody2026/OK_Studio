@@ -1393,3 +1393,79 @@ Translucent ：部分覆蓋，邊緣沿 alpha 斜坡漸變
 **等 `t12` 答了 `_AlphaMask` 再決定** ——
 **而若當時已經拿掉，就會在它真的是主因的情況下少了那兩個落點。**
 
+---
+
+## 那條「多畫出來的下眼線」：**根因是我們自己的排序梯子反了**（2026-12-12）
+
+照使用者的規定先讀反編譯，而三問都答了。
+
+### ① 原作的機制：**render queue，不是相機、不是 stencil、不是深度**
+
+`kk_decomp/Assembly-CSharp/ChaForegroundComponent.cs`（79 行）：
+```csharp
+public List<SetRenderQueue_Custom> lstSrqcEyebrow;   // 眉のCustomRenderQueue
+public List<SetRenderQueue_Custom> lstSrqcEyes;      // 目のCustomRenderQueue
+// Initialize(): 眉 = cf_O_mayuge；眼 = cf_O_eyeline, cf_O_eyeline_low,
+//               cf_Ohitomi_L/R, cf_Ohitomi_L02/R02, cf_O_gag_eye_00/01, …
+public void SetForeground(bool eyes, bool eyebrow){ … isSetQueue = eyes / eyebrow; }
+```
+`SetRenderQueue_Custom.cs`（67 行）：**每個材質一組 `QueueData{ id, m_queues, m_queuesBackup }`**，
+而 `ChangeRendererQueue()` 就是 `materials[id].renderQueue = isSetQueue ? m_queues : m_queuesBackup`。
+⇒ **整個「眼睛與眉毛透過頭髮看得見」就是把那個材質的 `renderQueue` 換掉，沒有別的。**
+⇒ **所以第 2 問（前景部件之間為什麼還能互相遮擋）的答案是：**靠 queue 的先後 ＋ 各自的 alpha****
+—— **它們都不寫深度**（這一點與我們一樣），**而後畫的那一個覆蓋先畫的那一個。**
+⇒ **而這把協調者擔心的那個風險消掉了**：**修法不需要讓它們寫深度**
+⇒ **「透過頭髮看得見」那一半不會被動到。**
+
+### ② 而我們這一側：那張梯子是**手寫的**，而它的順序與原作相反
+
+`KKPreviewActor.cpp:6316-6336`：
+```cpp
+else if (Lower.Contains("eyeline") && Lower.Contains("low"))  Part.EyeSort = 5;   // 下眼線
+else if (Lower.Contains("eyeline"))  Part.EyeSort = Lower.EndsWith("_kage") ? 3 : 4; // kage 3 / 上眼線 4
+else if (Lower.Contains("mayuge"))   Part.EyeSort = 6;
+else if (Lower.Contains("noseline")) Part.EyeSort = 7;
+// 而 :6275 bIris ? 2 : 1（虹膜 2、眼白 1）
+// :7115  Follow->TranslucencySortPriority = 100 + Part.EyeSort;
+```
+⇒ **下眼線 105、上眼線 104** ⇒ **UE 裡優先級高的畫得晚** ⇒ **我們的下眼線畫在上眼線之上。**
+⇒ 而 B 線量到的原作是**上眼線遮住下眼線**（藏原作上眼線 ⇒ 露出 18 px）
+⇒ **順序反了，而這就是我們那 62 px 的根因。**
+⇒ **而 `:6322-6324` 的注解自己就給了原作那一側的證據**：
+**「Blitty orders the renderer's material passes by renderQueue: eyeline shadow 2902 precedes the
+upper stroke 2903.」** ⇒ 原作在同一個 renderer 內是 **kage 2902 < 上眼線 2903**，
+**而下眼線是另一個 renderer** —— 它的值我們沒有讀到（見下）。
+
+### ③ 而還有一件：**我們只對眉毛套用了原作的前景 queue**
+
+`extract.rs:4152` 那條診斷在 c07 與 c08 各只印一行：
+```
+ok-extract: foreground queue cf_O_mayuge 2900 -> 2800
+```
+⇒ **眼睛那六個部件（`cf_O_eyeline`、`cf_O_eyeline_low`、`cf_Ohitomi_*`）一個都沒有套到**
+⇒ 而 UE 那一側用的是上面那張**手寫梯子**，不是 `render_queue`
+⇒ **所以我們在眼部的層序完全是自己排的** —— 那解釋了為什麼它可以與原作相反而沒有人發現。
+⇒ **而那也是一個獨立的格子**：**為什麼只有眉毛匹配到？**（`:4152` 的篩選是 `role=="head" && name==want`，
+而眼睛那幾個部件名在我們這邊可能帶後綴，或那個 prefab 的眼睛 renderer 沒有被 `foreground_render_queues` 讀到。）
+
+### ④ 修法與預期幅度（照規矩，落刀前寫下）
+
+**修法（一行，我的檔）**：把那張梯子裡的下眼線排到上眼線**之前**。
+最小且保住已知關係（眼白 < 虹膜 < kage < 上眼線）的重編號是：
+```
+眼白 1、虹膜 2、**下眼線 3**、kage 4、上眼線 5、眉毛 6、noseline 7
+```
+（原本是眼白 1、虹膜 2、kage 3、上眼線 4、下眼線 5、眉毛 6、noseline 7。
+**而下眼線與 kage 的先後原作沒給** ⇒ 取「下眼線在最前」是因為它要被上眼線遮住，
+而 kage 是上眼線自己的陰影、原作明寫它在上眼線之前。）
+
+**預期幅度**：B 線量到**藏我們的 `eyeline_low` 會動 62 px（眼區）**，而原作什麼都不藏時是 **0 px**。
+| 結果 | 讀法 |
+|---|---|
+| 62 px → **接近 0** | 修好了 |
+| 62 → **約 44**（62−18） | 剩下的是我們上眼線自己的半透明讓它透出來（B 線明寫沒分開）⇒ **第二個效應** |
+| 幾乎不動 | 那條線不是這個順序造成的 ⇒ 回頭查（可能是 `_Cutoff`／alpha） |
+| 眼區變糟或上眼線不見了 | 立刻回退 —— 那表示那張梯子還有別的消費者 |
+
+⇒ **而這一刀要兩個 UE 目標，所以要先單獨問 `may-build`。**
+
