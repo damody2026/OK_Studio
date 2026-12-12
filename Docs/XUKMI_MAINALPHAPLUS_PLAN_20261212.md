@@ -3307,4 +3307,41 @@ uniform：_Cutoff _LightColor0 _MainTex(_ST) _WorldSpaceCameraPos _WorldSpaceLig
 ⇒ **那時 a=0 與 a=1 應該差很多**（括號從 1 變成 r0，而 r0 在 a=0 時 ＝ ambient.rgb ≈ 0.019）
 ⇒ **若那樣還是 0 px ⇒ 這個解釋也錯，而那時要懷疑那個 Custom 節點的輸入接到了別的東西**
 ```
+### `OK_EYE_SORT_REVERSE` 落了，**而它響過一次，帶對照**（2026-12-13）
+
+**改的只有那一個寫入點**（`KKPreviewActor.cpp:6275`）：
+```cpp
+static const bool bEyeSortReverse = !FPlatformMisc::GetEnvironmentVariable(TEXT("OK_EYE_SORT_REVERSE")).IsEmpty();
+Part.EyeSort = (bIris != bEyeSortReverse) ? 2 : 1;
+```
+⇒ 兩個消費點（`:7121`／`:7664` 的 `TranslucencySortPriority = 100 + EyeSort`）與那行
+`OK face layer part=… priority=…`（`:6344`）**都自動跟著它**，不必動。
+⇒ 形狀照 `OK_NO_FLAT_FACE_PARENT`：**env 而不是 cvar**（優先級在部件建好時就設了，console 來不及）、
+`static` 只讀一次。**而註解寫明它不是修法**（反過來會蓋掉瞳孔），修法是眼白 parent 旁邊那支 depth-only pass。
+
+**讓它響一次（AGENTS.md 那條），而且帶對照**
+```
+卡：D:/KoikatuSunshinezz/UserData/chara/female/Alice_keiyuu.png（虹膜 cf_Ohitomi_L02／_R02，眼白 cf_Ohitomi_L／_R）
+**帶 `OK_EYE_SORT_REVERSE=1`**（log 20261212-123908-7c7e9626）：
+   cf_Ohitomi_L  **priority=102**   cf_Ohitomi_L02 **priority=101**
+   cf_Ohitomi_R  **priority=102**   cf_Ohitomi_R02 **priority=101**
+**完全不帶那個 key**（log 20261212-124016-07f1392e，照「非空即生效 ⇒ 對照臂要不帶，不是設 "0"」）：
+   cf_Ohitomi_L  **priority=101**   cf_Ohitomi_L02 **priority=102**
+   cf_Ohitomi_R  **priority=101**   cf_Ohitomi_R02 **priority=102**
+```
+⇒ **⇒ 開關有牙：兩眼的眼白與虹膜確實互換了優先級，而不帶 key 時是原本的 101／102。**
+
+**而畫面證據**不是**我這一趟給的，明寫**
+我那兩張截圖（`Saved/CharacterMCP/images/…18f067d24aaa5a33_0.png` 與 `…18f067daacb4865f_0.png`）
+**不能用來比**：`view=face` 沒有被採納（出來的是全身），而兩張的自動取景高度不同（929 對 881、y 71 對 119）
+⇒ **逐像素比是無效的** ⇒ **那一半要 B 線的定機位裝置（d0–d10 剖面）。**
+⇒ **所以這一筆交付的是「開關 ＋ 它確實生效的證據」，不是那個反面臂的讀數。**
+
+**驗證（共用碼，兩個目標都建過）**
+```
+`may-build` 單獨跑 ⇒ **go（結束碼 0）**；`claim e-painpoints` ⇒ **slot2**
+`Build.bat OpenKoikatsu Win64 Development -MaxParallelActions=8`      ⇒ **結束碼 0**
+`Build.bat OpenKoikatsuEditor Win64 Development -MaxParallelActions=8` ⇒ **結束碼 0**
+用完立刻停掉讀卡器（pid 57228／70308，lane epp-eyesort）並 **release**
+```
 

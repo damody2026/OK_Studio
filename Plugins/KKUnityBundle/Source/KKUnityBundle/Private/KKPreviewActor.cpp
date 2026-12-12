@@ -6272,7 +6272,19 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 			// let bangs cover the eyes. Keep translucent so they sort with
 			// eyeline/mayuge in front of hair. `OK_EYE_MODE` is A/B only.
 			const bool bIris = Lower.Contains(TEXT("02"));
-			Part.EyeSort = bIris ? 2 : 1;
+			// **`OK_EYE_SORT_REVERSE=1`: swap the sclera's and iris's sort priority, for diagnosis only.**
+			// Both are in UE's translucent domain, so neither writes main depth and no per-pixel depth test
+			// between them can happen: the only arbiter is this per-draw priority (101 sclera / 102 iris,
+			// logged below as `OK face layer`), and the iris wins over the whole overlap. That is why our two
+			// bands are clean rather than speckled -- a per-draw decision is uniform by construction. The
+			// original decides it the other way (its sclera's FORWARD writes depth, `_AlphaOptionZWrite`
+			// default 1, and the iris at queue 2902 tests against it), so reversing this is the free negative
+			// arm for that explanation: the bands must vanish and the pupil must get covered. It is not a fix
+			// -- covering the pupil is wrong -- the fix is a depth-only pass beside the sclera's parent
+			// (`PrepareAlphaDepthMaterial`). An environment variable rather than a cvar because the priority
+			// is set while the parts are built, before a console command could run; read once per process.
+			static const bool bEyeSortReverse = !FPlatformMisc::GetEnvironmentVariable(TEXT("OK_EYE_SORT_REVERSE")).IsEmpty();
+			Part.EyeSort = (bIris != bEyeSortReverse) ? 2 : 1;
 			Part.bUnlit = true;
 			const FString EyeMode = FPlatformMisc::GetEnvironmentVariable(TEXT("OK_EYE_MODE"));
 			if (EyeMode == TEXT("translucent"))
