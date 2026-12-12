@@ -3135,6 +3135,16 @@ pub(crate) fn extract_session_from_info(
                     if let Some(card)=parsed_card.as_ref() {
                         part.eye_draw=source_eye_draw(game_root,&vanilla,&mod_catalog,card,raw,&guid_index);
                         if let Some(draw)=part.eye_draw.as_mut() {
+                            // **The ST the iris and both highlight overlays are baked with.** The reference
+                            // machine reports one ST shared by `_MainTex`, `_overtex1` and `_overtex2`
+                            // (1.0561, 1.1361, -0.0318, -0.0066 on c08), and no `ChaControl` line sets a
+                            // per-texture ST, so that value comes off the material. Here the same `st()`
+                            // goes into the dynamic UV for all three, and `main_tex_st` is then identity --
+                            // so this line is what says whether our ST equals theirs (2026-12-12).
+                            crate::profile::line(format!(
+                                "ok-extract: IRISST part={key} st={:?} settings10_13={:?}",
+                                runtime.st(0.,0.),
+                                [runtime.settings[10],runtime.settings[11],runtime.settings[12],runtime.settings[13]]));
                             draw.apply(runtime.st(0.,0.),&runtime.raw_uvs,&mut part.uv2,&mut part.uv3);
                             // EyeLookMaterialControll overrides MainTex ST each Update.
                             // Its transform is already on the dynamic UV stream.
