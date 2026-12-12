@@ -2768,4 +2768,48 @@ r1.xyz = (2×0.5) × cb0[13].xyz = 1.0 × (0.019, 0.027, 0.039)
 **兩件可以合成一次重烘，成本只算一次。**
 **協調者與我都傾向 B，而資產加倍是使用者的錢，所以兩個都攤開，不替他選。**
 **若使用者選 A，B 要留成一個具名待辦，觸發條件是「下一次有人加一支 cull 與 recipe 宣告不同的 shader」。**
+### 那張「以為是例外、實際是主路」的清單：**只有兩條，而其中一條早就寫在碼旁邊**（2026-12-13）
+
+```
+全樹 `if(!Scene.EnableShadows…)` 形狀的分支 —— **兩條，就這兩條**：
+  :430 尾  ambient 的 alpha ＝ 1（除 KoikanoSkin）   ← **沒有注解說明這件事**
+  :480     `_ShadowColor` ＝ 白                        ← **:473-479 已經有一大段注解，而且逐字寫著
+             「`EnableShadows=False` sits in `Config/DefaultGame.ini`, so on the shipped default every
+              family that declares `_ShadowColor` … has it replaced by white here」**
+             （而它還記著「cost an evening on 2026-12-12」）
+而 `Config/DefaultGame.ini` 裡被設成 False 的只有兩個 key：`EnableShadows`、`bImportFbxAsOK`
+```
+⇒ **所以我那個「系統面事實」有一半是**重新發現****：**`_ShadowColor` 那一半早就寫在它旁邊了。**
+⇒ **而新的那一半是 `:430` 的 ambient alpha ＝ 1** —— **那條沒有注解**，
+而它正是今天讓虹膜對 ambient 完全不反應的兩個係數之一。
+⇒ **今晚第三次「我找到的東西已經被記在碼裡」** ⇒ **而那條規矩（「說『我們缺 X』之前先搜 X」）要加一句：
+**連「我發現了一件事」之前也要搜一次那件事的詞****。
+
+### 而我差一步要報一個**不存在**的街區缺陷
+
+我本來推論：**人群／街區那條路 `Scene.EnableShadows = !HGStyle`（`OKCrowdRuntimeScene.cpp:667`）
+⇒ 非 HG 時為 true ⇒ 那條政策不開火 ⇒ 虹膜 alpha ＝ 0 ⇒ **街區的虹膜近黑****。
+⇒ **而讀那個 struct 的預設之後不成立**：
+```
+KKRuntimeSharedMaterial.h:8
+  Ambient = FLinearColor(**128.f/255.f, 128.f/255.f, 128.f/255.f, 1**)   ⇐ **alpha 預設就是 1**
+  StudioShadowGlobals = true,  EnableShadows = true
+```
+⇒ **人群那條路用的是 struct 預設（`MaterialScene()` 只設 EnableShadows）⇒ alpha 已經是 1 ⇒ 不會近黑。**
+⇒ **而 alpha ＝ 0 只出現在讀卡器那條路**（`KKRuntimeDisplayProfile.cpp:11` 把 ambient 設成
+`(0.019, 0.027, 0.039, **0**)`）**，而那條路的 `EnableShadows` 是 False ⇒ 政策把它寫回 1。**
+⇒ **所以那個地雷要兩件同時成立才會踩到：**maker lighting（alpha 0）＋ EnableShadows=true****
+⇒ **而今天沒有任何一條路是那個組合。**
+
+### 而一件真的、而且乾淨的發現：**我們自己兩條路用的 ambient 模式不同**
+
+```
+讀卡器：`OKApplyCharacterMakerLighting` ⇒ ambient rgb ＝ **0.019, 0.027, 0.039**（主遊戲／maker 模式）
+人群／街區：struct 預設 ⇒ ambient rgb ＝ **0.502**（＝128/255，**Studio 的 128 灰**）
+```
+⇒ **而 B 線在原作裡量到的 0.5020 正是 Studio 模式** ⇒
+**所以我們的人群那條路剛好對上 Studio，而讀卡器那條路剛好對上主遊戲** ——
+**兩條各自是對的，而那也說明「參考該用哪個模式」這個問題在我們這一側已經被回答過兩次，答案不同。**
+⇒ **而那不是缺陷**（兩個場景本來就是兩個模式）**，但它要寫下來**：
+**任何跨這兩條路的比較都要先說清楚它在比哪一個模式。**
 
