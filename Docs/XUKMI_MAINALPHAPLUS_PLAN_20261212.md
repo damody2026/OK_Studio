@@ -3113,4 +3113,42 @@ uniform：_Cutoff _LightColor0 _MainTex(_ST) _WorldSpaceCameraPos _WorldSpaceLig
 **而那在這棵樹開不了（KK 卡／KKS 遊戲根），所以它是 A 線的 `material_editor.rs` 那一側。**
 ⇒ **而我能補的一句**：**若三張卡的 `_shadowcolor` 依 c08 < c12 ≈ c01 排序，那條 `s` 曲線就被解釋了；
 若三張一樣，那麼 `_shadowcolor` 也排除，而那時這一格**沒有候選了****。
+### c08 那個 18 的左右不對稱：**材質路上完全對稱，而不對稱只能在「備好的 UV 串流」裡**（2026-12-13）
+
+**① 材質路上沒有任何一步按左／右分**
+```
+整個眼部路徑只認名字：`KKPreviewActor.cpp:6268` `Lower.Contains("hitomi")`
+                      `:6274` **`const bool bIris = Lower.Contains("02")`** ⇒ **只分虹膜／眼白，沒有 L／R**
+材質名：兩眼共用 `cf_m_hitomi_00`（`appearance/eye_overlay.rs:105` 寫著那是 MaterialEditor 的 canonical name）
+`_Fg`／`_Flat`：**per-parent**（每個 parent 一份），不是 per-eye
+`ForegroundStencil`：**per-character**（`KKPreviewRuntimeMaterials.inl:57` `Next%254+1`，她自己的 id）
+⇒ **⇒ 兩眼走同一個 recipe、同一個 parent、同一組參數來源** ⇒ **材質路上**對稱是構造上的****
+```
+
+**② 而那個「本來可以不對稱」的參數，是**故意**關掉的 —— 而它正好說出該去哪裡找**
+```
+`KKRuntimeSharedMaterial.cpp:392-393` 註解逐字：
+  **「Eye streams own native neutral-gaze affine transforms; do not apply their rotation/overlay ST
+    twice in the source pixel program.」**
+`:399`  **Values.Add("_rotation", (0,0,0,0))**；`_overtex1_ST`／`_overtex2_ST` ⇒ (1,1,0,0)
+```
+⇒ **`_rotation` 是那支 shader 裡唯一帶方向的參數**（`:25-27` 把 `cb0[12].x × 2π` 做 sin／cos），
+**而我們把它寫成 0，因為那個 per-eye 的仿射變換**已經烘進眼睛的 UV 串流****。
+⇒ **⇒ 所以 per-eye 的資訊在我們這裡**全部在那些備好的 UV 裡****
+（`KKRuntimeMesh.cpp:81` 的 `ok_part_eye_expression_uvs`、`V.eye_sample_uvs`／`uv2`／`uv3`，
+而 `:396` 在 `_OKEyeUVPrepared != 1` 時**拒絕**那個部件）
+⇒ **⇒ 一個左右差 18，而材質對稱 ⇒ 那個差只能在那三條 UV 串流（或它們背後的 per-eye 骨骼仿射）裡。**
+
+**③ 判讀（照協調者的兩支）**
+```
+他的判讀：「找到任何一處左右不同 ⇒ 候選；完全對稱 ⇒ 那 18 來自資料，而那是 A 線那一側」
+⇒ **走第二支：完全對稱** ⇒ **而我把那一側收窄成一個具名目標**，不是「資料」：
+   **`ok_part_eye_expression_uvs` 與 `eye_sample_uvs`／`uv2`／`uv3` 這三條串流的左右眼內容**
+⇒ **而那是 Rust 的 session／mesh 那一側（A 線），而它可以只讀不量：dump 兩眼的 UV 範圍與中心即可**
+```
+⇒ **而一個限定要寫**：**`_rotation` 寫 0 這件事本身也可能是一個缺口** ——
+**若原作的 `_rotation` 非零而我們的 UV 串流沒有把它完整烘進去，那麼兩眼都會錯**。
+**但那預測的是「兩側都偏，而左右**對稱**地偏」，而不是 c08 那個 18** ⇒
+**⇒ 所以它不是這個數的成因，而它是一個獨立的、尚未驗證的候選**（要驗就 dump 卡片的 `_rotation` 原值，
+看它是不是 0；非 0 就要確認那個旋轉在 UV 裡）。
 
