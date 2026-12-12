@@ -261,7 +261,13 @@ pub(crate) fn skin_mesh_impl(mesh:&mut ExtractedMesh,skel:&crate::pose::Skeleton
     // (2026-12-12).
     if std::env::var_os("OK_EYELINE").is_some() {
         let lower = mesh.name.to_ascii_lowercase();
-        if lower.contains("eyeline") || lower.contains("namida") {
+        // `hitomi` rides along because of a separate question with the same shape: another line
+        // measured about one screen row of sampling offset left on the iris at the correct gaze,
+        // while our `st[3]` reproduces the original's to 5.7e-5. Both numbers can only be true if the
+        // offset is not in `st[3]` -- and `apply_st` is `raw[1]*st[1] + st[3]`, so `st[3]` is an
+        // ADDITIVE offset in UV units. That makes the mesh's own UV span the thing to measure next,
+        // because "one row" is only comparable once it is expressed in those same units.
+        if lower.contains("eyeline") || lower.contains("namida") || lower.contains("hitomi") {
             let pts: &[[f32; 3]] =
                 if mesh.rest_positions.is_empty() { &mesh.positions } else { &mesh.rest_positions };
             let which = if mesh.rest_positions.is_empty() { "positions" } else { "rest_positions" };
@@ -292,13 +298,23 @@ pub(crate) fn skin_mesh_impl(mesh:&mut ExtractedMesh,skel:&crate::pose::Skeleton
                     .map(|(k, c)| format!("{k}=({:.4},{:.4},{:.4},{:.4})", c[0], c[1], c[2], c[3]))
                     .collect::<Vec<_>>().join(" "))
             });
+            // The UV box and, from it, the v span: `st[3]` is added straight onto `raw[1]*st[1]`
+            // (`eye_gaze::apply_st`), so a screen-row offset only becomes comparable to a `st[3]`
+            // residual once it is divided by this span.
+            let (mut ulo, mut uhi) = ([f32::MAX; 2], [f32::MIN; 2]);
+            for uv in &mesh.uvs { for a in 0..2 { ulo[a] = ulo[a].min(uv[a]); uhi[a] = uhi[a].max(uv[a]); } }
+            let uv_box = if mesh.uvs.is_empty() { "<no uvs>".to_owned() } else {
+                format!("u[{:.6},{:.6}] v[{:.6},{:.6}] span=({:.6},{:.6})",
+                    ulo[0], uhi[0], ulo[1], uhi[1], uhi[0] - ulo[0], uhi[1] - ulo[1])
+            };
             crate::profile::line(format!(
                 "ok-extract: EYELINE {} verts={} from={which} \
                  bbox=([{:.6},{:.6}] [{:.6},{:.6}] [{:.6},{:.6}]) lowest_y={:.6} \
+                 uv=({uv_box}) uvs={} \
                  bones=[{bones}] blend_shapes={}[{shapes}] mat=({colour})",
                 mesh.name, pts.len(),
                 lo[0], hi[0], lo[1], hi[1], lo[2], hi[2], lo[1],
-                mesh.blend_shapes.len()));
+                mesh.uvs.len(), mesh.blend_shapes.len()));
         }
     }
     let posed = skel.worlds[..n].to_vec();
