@@ -2048,4 +2048,39 @@ masked 走 base pass ⇒ **會**寫主深度；但它**沒有 alpha 混合**
 ⇒ **⇒ 所以我的建議是：在裁 A 還是 B 之前，先做這個幾何讀數。**
 ⇒ **而它也解釋了為什麼原作能做到**：原作沒有這個「把虹膜往前推」的動作
 （那是我們這一側的一個調整），**所以原作的眼白與虹膜的前後關係與我們的不一樣。**
+### 「第一半（顏色）是現成的」**不成立** —— 那個 recipe 沒有 `_Alpha`（2026-12-12）
+
+協調者裁「先落第一半：輸出 alpha 跟著來源的 `_Alpha`，而這一半是現成的，因為
+`ForgeEyeWhiteLod` 本來就是 `BLEND_AlphaComposite`」。**核過之後不成立。**
+
+```
+ForgeEyeWhiteLodBindings.inl 的全部 uniform：
+  _LightColor0  _MainTex_ST  _Color  _shadowcolor  _ambientshadowG  _RampG_ST  _WorldSpaceLightPos0
+  貼圖：_MainTex、_RampG
+⇒ **`_Alpha` 出現 0 次**
+而 ForgeEyeWhiteLodProgram.inl:32  **o0.w = r0.w** ⇒ 輸出 alpha **就是貼圖的 alpha**，沒有任何縮放
+```
+
+⇒ **`_Alpha` 是 `xukmi/MainAlphaPlus` 的屬性，而我們替身用的 `toon_eyew_lod0` 沒有這個輸入**
+⇒ **所以這一格是那三類裡的「**介面接不下**」（甲），而甲類的成本就是「要改程式」** ——
+**而那張三類表在這裡預測對了，是「`BLEND_AlphaComposite` ⇒ alpha 可控」這個直覺把它蓋掉了。**
+⇒ **「有 alpha 混合」只說它**會混合**它拿到的 alpha，不說**那個 alpha 可以被外面調**。**
+
+### 所以第一半要做的話，形狀是這樣（兩件，而第二件才是貴的）
+
+1. **一個 `__OK_` 標量**，照樹裡既有的樣板（`KKRuntimeSharedMaterial.cpp:488-489` 的
+   `__OK_OutlineWidth`／`__OK_OutlineSkinWidth`：從 `P.Values.Find(TEXT("<來源名>"))` 取值，
+   缺了就用預設）⇒ **`__OK_EyeWhiteAlpha`，缺 `_Alpha` 時 ＝ 1** ⇒ **碼側，便宜。**
+2. **而那個共用材質的 graph 要乘上它** —— 而那個 graph 是
+   **`Tools/GpuPoseAudit/.../PrepareRuntimeSharedMaterial.cpp:263` 這支準備工具烘出來的**
+   （`KKRuntimeSharedMaterial.cpp:786-790` 的注解明寫：「this function does not run while the game
+   runs … baked into the shared material assets … **an environment switch here takes effect when the
+   PREPARE TOOL runs**」）
+   ⇒ **所以第二件是「重新產生那些共用材質資產」** ⇒ **它影響每一張用到那個 recipe 的卡，而且不是一次
+   碼編輯。**
+
+⇒ **⇒ 所以「分兩刀、先落便宜的那一半」這個裁決的前提要修正**：
+**第一半不便宜，它要動共用材質資產。**
+⇒ **而那反而讓 B（遮罩虹膜）相對更便宜** —— 因為 B 不需要那支準備工具。
+⇒ **而我沒有改任何東西，這一節只是把成本講對。**
 
