@@ -269,8 +269,10 @@ static int32 OKPrepareCookedRole(AKKPreviewActor* Actor,FString& Error,double Bu
         // Only items are faded: a character's parts never enter this branch.
         // This knob is shared with the crowd's reveal / tear (OKCrowdRuntimeScene.cpp:732, :860, :864). OK Studio has
         // no crowd reveal, so the two do not meet today -- but that is a fact about today, not a guarantee.
-        // Note the two paths now agree in behaviour but are not pixel-identical: the editor's own graph quantises the
-        // fade through AlphaToMask (round(a*8)/8, KKPreviewActor.cpp:6067-6069) and this one does not.
+        // Measured 2026-12-13: the editor and a game target now draw a faded item the same to the pixel (1 -> 0.25
+        // changed 9,167 px, 1 -> 0 changed 9,186, identical on both sides) -- because a faded item no longer takes the
+        // editor's own graph at all. That graph, still used where a part has no shared family, quantises the fade
+        // through AlphaToMask (round(a*8)/8, KKPreviewActor.cpp:6067-6069); a faded item never meets it now.
         if(Part.ItemDraw&&Actor->ItemAlpha<1.f)Material->SetScalarParameterValue(TEXT("__OK_RuntimeRevealOverride"),FMath::Clamp(Actor->ItemAlpha,0.f,1.f));
         // OK_SHARED_PARAM_DUMP=1 (debugging): an item instance's colour, shadow and light parameters.
         if(Part.ItemDraw&&FPlatformMisc::GetEnvironmentVariable(TEXT("OK_SHARED_PARAM_DUMP"))==TEXT("1")){FString Line;for(const TCHAR* N:{TEXT("_Color"),TEXT("_ShadowColor"),TEXT("_LightColor0"),TEXT("_WorldSpaceLightPos0"),TEXT("_ambientshadowG"),TEXT("_LineColorG")}){FLinearColor V;if(Material->GetVectorParameterValue(FMaterialParameterInfo(N),V))Line+=FString::Printf(TEXT(" %s=(%.3f,%.3f,%.3f,%.3f)"),N,V.R,V.G,V.B,V.A);}UE_LOG(LogTemp,Display,TEXT("OK shared item params part=%s parent=%s%s"),*Part.Name,*Name,*Line);}
