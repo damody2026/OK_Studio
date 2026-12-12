@@ -10,9 +10,15 @@
 -- Docs/XUKMI_MAINALPHAPLUS_PLAN_20261212.md.
 -- **First step on resuming**: the FORWARD vertex is type 15 / blob 2 (type 17 is the fragment); a probe
 -- that filters for type 17 finds nothing on the vertex side. The varyings line is already derived in that
--- document. (That note once warned off normalize(b); it was over-cautious -- :841's XukmiItem/ForgeMDK
--- line, in use, writes v5=float4(normalize(b),0) for a vertex program that computes the same
--- cross(tangent, normal), so follow :841.)
+-- document.
+-- **RETRACTED 2026-12-12, and as loudly as it was made**: this note used to say the bitangent "is the one
+-- thing that can be wrong without failing to compile -- write cross(normalize(t),wn), NOT normalize(b)".
+-- That was over-cautious. KKRuntimeSharedMaterial.cpp:841 (XukmiItem / ForgeMDK), in use, writes
+-- v5=float4(normalize(b),0) for a vertex program that computes the same cross(tangent, normal). So follow
+-- :841. The two readings that remain open: either UE's b IS that vector (handedness carried in v4.w), or
+-- :841 has the same latent sign and nobody has measured it -- "it is in use and nobody reported it" is
+-- WEAK evidence. **What would separate them**: on a card with a pronounced normal map, compare the lit
+-- direction on both sides; a flipped bitangent mirrors the shading along the tangent.
 -- And the stop is cleaner than it first read: toon_eyew_lod0, which draws our upper eyeline today, is
 -- itself a transcription of an original shader (its Bindings.inl first line says so), and its _Color
 -- multiply is faithful to it. So the mismatch is an INTERFACE one -- the card asks for xukmi/SkinPlus,

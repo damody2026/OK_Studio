@@ -1141,3 +1141,38 @@ OKRuntimeSharedMaterialIsEyeWhite = { KoikanoEyeWhite, ForgeEyeWhite, ForgeEyeWh
 （它是 `SrcAlpha/OneMinusSrcAlpha` ⇒ `BLEND_Translucent`）、**`IsEyeWhite` 要加**、
 而三個 enum 上界與 `Names[]` 照舊，**varyings 沿用 `:841` 不必新寫。**
 
+---
+
+## `CardSkinColor` 那一格：**沒有缺陷** —— 那隻手不偏亮（2026-12-12）
+
+協調者問兩件：`Spawn` 把那個值當什麼用、若當 linear 那隻手偏亮多少。**讀完是第一問就結案了。**
+
+```
+OKHScene.cpp:1013   FOkSession::CardSkinColor(...) -> FLinearColor Skin -> Spawn(..., Colors)
+KKAnimatedItem.cpp:46   A->ItemColorOverrides = Colors;
+KKPreviewActor.h:259   /** Item colour overrides (**sRGB**, Unity _Color.._Color4 of item_draw materials),
+                           set before LoadSession; alpha < 0: keep the model colour. */
+                       TArray<FLinearColor> ItemColorOverrides;
+KKPreviewActor.cpp:6077-6079
+   ... ItemColorOverrides[ColorIndex] 覆蓋 C[...]
+   auto Linear=[](float V){return V<=0.04045f?V/12.92f:FMath::Pow((V+0.055f)/1.055f,2.4f);};
+   ShadowParams.ItemColors[ColorIndex]=FLinearColor(Linear(C[0]),Linear(C[1]),Linear(C[2]),C[3]);
+KKPreviewRuntimeMaterials.inl:214-215   同一個約定（「sRGB, the values the game writes to _Color.._Color4」）
+```
+
+⇒ **那個欄位的宣告自己就寫著 sRGB，而消費點自己做 sRGB→linear 的解碼。**
+⇒ **所以把卡存的 sRGB 交給它是對的** ⇒ **那隻撫摸的手不偏亮** ⇒ **沒有產品缺陷，那一格關掉。**
+⇒ 而協調者的備案（「若它當 sRGB 用，那麼那個欄位的名字是錯的」）**在這裡已經被處理過了**：
+`FLinearColor` 裡坐著一個 sRGB 值，**而那個欄位的注解明寫了它是 sRGB** ⇒ **這棵樹用注解承擔了型別名稱的不足。**
+
+### 唯一還值得改的是一行注解，而我**不為它單獨建兩個目標**
+
+`KKRustExtract.h:182` 的 `static bool CardSkinColor(const FString&, FLinearColor&);` **沒有說它回哪一個階段**
+（那個階段寫在 Rust 側 `ok_card_skin_color` 的注解裡，而 UE 這一側的呼叫者看不到）。
+⇒ **照今晚那條「一個顏色跨過一個邊界時要寫明它是哪一個階段」，那一行該加注解。**
+⇒ **而它是 `Plugins/` 裡的改動 ⇒ 按我自己的規矩要兩個 UE 目標**
+⇒ **一個注解不值得兩次連結** ⇒ **所以把它併進下一次真的程式改動**（例如 `IsEyeWhite` 那一格，或 `MainAlphaPlus`）
+⇒ **而為了不丟掉，它記在這裡，而那一句的內容是**：
+「回傳的是 `ChaFileBody.skinMainColor`，**卡存的 sRGB**；`ItemColorOverrides`（`KKPreviewActor.h:259`）
+收的也是 sRGB，而 `KKPreviewActor.cpp:6078` 自己解碼。」
+
