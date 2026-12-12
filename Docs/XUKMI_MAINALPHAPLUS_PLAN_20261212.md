@@ -279,3 +279,57 @@ c07 有 4 筆 `registered=true` 走具名替身 ⇒ **有車** ⇒ 協調者批�
 | 讀 manifest 區塊 / 守 `Shader != null` | — | **已經有了，不必做** |
 | 參考機的 `LoadedShaders` 量測 | — | **不必量**（判準在碼裡讀到了） |
 
+---
+
+## 一支 UE 程式要多少工，數出來的（2026-12-12）
+
+協調者要一個數來決定一次做幾支。數的是現有兩支 xukmi 族與那十個生成器的足跡，**不是做過一支的經驗**
+—— 所以它是一個足跡估算，誤差在「那支 shader 有多複雜」上。
+
+**(1) 生成器：已經有一支 xukmi 專用的。** `Tools/generate_runtime_xukmi_eyew.lua` **120 行**；
+同類的單一 shader 生成器 65–89 行（`forge_eyew` 71、`studio_alpha` 65、`forge_hair` 89）。
+兩支大的（`kkuss` 288、`kkuts` 278）是多 shader 家族，不是這裡的形狀。
+⇒ **一支新的 xukmi 程式＝照抄那 120 行、換 shader 名與那一族的 slot 對應。**
+
+**(2) 產物是生成的，不是手寫的**，而大小跟著 shader 的複雜度：
+`XukmiEyeWhiteBindings.inl` 24 行／`Program.inl` 42 行；`XukmiItemBindings.inl` 163／`Program.inl` 463。
+⇒ `MainAlphaPlus` 的 pixel program 有 299 行 asm、13 張貼圖、6 個 CB ⇒ **預期落在 `XukmiItem` 那一側
+（300–500 行），而那些行不必人寫。**
+
+**(3) 手寫的落點：8 個檔，而其中 2 個是生成的。** 以 `XukmiEyeWhite` 為樣本（20 處引用）：
+`KKRuntimeSharedMaterial.h`（enum 一項＋它的注解）、`KKRuntimeSharedMaterial.cpp`（recipe 對應一行、
+layout／varyings／blend mode／two-sided 各一項）、`AdditionalMaterialPrograms.inl`（兩行 include）、
+`KKRuntimeShadowSubmit.cpp`（陰影那一族的歸類）、**加它自己的一支 spec（`KKRuntimeXukmiEyeWhite.spec.cpp`）**。
+
+**(4) 再加一個增補的 parent**（`-MissingOnly`）與 UE 兩個目標的建置。
+
+### 於是排程的建議是**整批做**，而理由是成本的形狀
+
+**每一支自己的工很小且幾乎固定**（抄一個 120 行的生成器、四個檔裡各一兩行、一支 spec），
+**而烘焙與兩個目標的建置不管加 1 支還是 6 支都是同一份成本** ⇒ **分六次做要付六次烘焙與六次雙目標建置。**
+⇒ 建議：**`MainAlphaPlus` 與 `SkinPlus` 一批**（前者有 4 筆、後者有量過的畫面後果），
+**其餘 10 支按「有幾張卡要它」排，而沒有車的排最後**，並盡量併進同一批的烘焙。
+
+**明寫不確定的那一半**：我沒有實際做過一支，所以 (1)(3) 是從兩支既有的足跡推的；
+真正會變的是「那一族的 slot 對應」要讀多少 —— `MainAlphaPlus` 的 `cb0[46]`／`cb0[47]` 的真名還沒有，
+而那是 A 線那兩個輸入之一。
+
+## `SkinPlus` 的「前」已經拍好（B 線 `888136e80`／`f5a0037f2`）
+
+**原作用 `xukmi/SkinPlus` 畫 c08 的 `cf_m_eyeline_00_up`**，而同卡正對照是 kage／sirome／mayuge 走
+`EyeWPlus` ⇒ **原作載入了也套上了**（順手答掉 `v?.Shader != null` 那個殘留：資產真的載入並畫了）。
+
+取景 `C08EyeW_854db7dfe_1212`，0.67、head、dy +4：
+
+| | n | 均值 | sd | 分位 | 每列最暗點 |
+|---|---:|---:|---:|---|---|
+| 原作 L | 863 | 58.8 | 19.6 | 22/69/83 | **暗核 20–51 @ x644–704** |
+| 我們 L | 675 | 67.9 | 10.3 | 47/72/83 | 108–122 |
+| 原作 R | 880 | 58.6 | 20.5 | 17/69/85 | 同上 |
+| 我們 R | 657 | 68.3 | 10.0 | 47/72/83 | 108–122 |
+
+⇒ **我們約 9 淺、散度一半、面積少 24%，而且缺那個暗核。**
+⇒ **所以那 12 支不是一張均質的待辦清單**：`SkinPlus` 是其中唯一**畫面後果已經量過**的一支，
+而那個後果是「缺一個暗核」，不是「色差一點」。
+⇒ **而驗收是同一個取景、同一個方法再拍一次** —— **一支程式配一張「前」，那是最省的一次驗收。**
+
