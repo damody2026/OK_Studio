@@ -520,3 +520,52 @@ bool FOkSession::CardSkinColor(const FString& Card, FLinearColor& OutColor){
    ⇒ 而它的形狀正是今晚那一族的第五個實例：**一個存值被放進一個叫「線性」的容器**，
    **而型別名稱不是一個轉換。**
 
+---
+
+## `xukmi/SkinPlus` 探查（2026-12-12，生成器要的 pin 都在這裡）
+
+讀的是 Vanilla Plus 1.3.1 的 `vanillaplus.unity3d`（sha256 `42158af2587bc2d75d5ecc500f76f96a59e2c66f0cd48dd23738bb9882976586`，
+與 `generate_runtime_xukmi_eyew.lua` 釘的同一份）。**1 個 subshader、3 個 pass**：
+
+| pass | 名稱 | blend（src/dest） | zwrite | cull | 無關鍵字的 type-17 fragment |
+|---:|---|---|---|---|---|
+| 1 | OUTLINE | 1 / 0（One Zero） | On | **1 = Front** | blob 1 |
+| **2** | **FORWARD** | **1 / 10（One OneMinusSrcAlpha）** | **On** | **0 = Off** | **blob 6** |
+| 3 | SHADOWCASTER | 1 / 0 | On | Off | blob 12（`SHADOWS_DEPTH`）、13（`SHADOWS_CUBE`） |
+
+FORWARD 另有 `SHADOWS_SCREEN`（7）、`VERTEXLIGHT_ON`（8）、兩者（9）的變體。
+
+⇒ **生成器的 pin：`PASS = 2`、`BLOB = 6`、`STRIDE = 8`**（KK 的 Unity 5.6 ShaderProgram 條目是 8 bytes）。
+⇒ **而 blend state 與眼白那一支不同**：`XukmiEyeWhite` 釘的是 `One Zero` ＋ ZWrite Off ＋ Cull Back，
+而 `SkinPlus` 是 **One OneMinusSrcAlpha ＋ ZWrite On ＋ Cull Off** ⇒
+**所以那一族的 `BlendMode`／`Translucent`／`TwoSided` 三項（都在烘的那一欄）要按這個填**，
+不能照抄眼白那一支的 assert。
+
+### 而這一趟同時把那一格釘死了：**`SkinPlus` 沒有 `_Color` 這個屬性**
+
+它的 60 個屬性裡有 `_overcolor1/2/3`、`_ShadowColor`、`_SpecularColor`、`_EmissionColor`、
+`_OutlineColor`、`_KKPRimColor` —— **而沒有 `_Color`**。
+
+⇒ **所以原作那個材質記著的 `_Color = 0,0,0` 是一個那支 shader 從來不讀的值。**
+⇒ **而我們的替身（`toon_eyew_lod0`）確實把 `_Color` 當乘數**（`ForgeEyeWhiteLodProgram.inl`
+`:29 r2.xyz = r0.xyz * cb0[4].xyz`、`:31 r0.xyz = mad(r0.xyz, cb0[4].xyz, -r1.xyz)`；`_Color` 在
+offset 64 ⇒ `cb0[4]`）⇒ **我們那個 1,1,1 是為了補償替身的乘法。**
+⇒ **結論：那一格是「替身語義」，而兩側 `_Color` 的比較本身沒有意義** ——
+不是「一個值算錯了」，是**我們在比一個目標 shader 不讀的欄位**。
+⇒ **而那個 1,1,1 在 `SkinPlus` 接上之後要一起回到原作的值**（或乾脆不寫），
+否則我們會在一支不讀它的程式上留著一個補償值。**這是一個具名的回退項，會寫進那一笔。**
+
+### 四個落點（動工前定版，驗收照這個報）
+
+| # | 量 | 現在（我們） | 原作 | 落點 | 類別 |
+|---|---|---:|---:|---|---|
+| 1 | 每列最暗點（x644–704） | 108–122 | 20–51 | **掉到 60 以下** | 亮度 |
+| 2 | sd（L／R） | 10.3／10.0 | 19.6／20.5 | **升到 15 以上** | 亮度 |
+| 3 | 均值（L／R） | 67.9／68.3 | 58.8／58.6 | **降到 63 以下，且落點 1 同時成立** | 亮度 |
+| 4 | 覆蓋率積分寬度（**線性空間**，y596–625，x640–720／x880–960，dy +4） | **18.81／19.14** | 18.27／18.17 | **不變**（反面測試） | 幾何 |
+
+落點 3 的聯合條件理由（更正協調者一處）：**4.9 的均值差不該拿 per-pixel sd（10.3）來判** ——
+均值的不確定度是 `sd/√n ≈ 10.3/√675 ≈ 0.4`。**真正的精度下限是「同一取景重拍兩次的均值差」**，
+那是系統性的而不是取樣的 ⇒ **驗收時請 B 線順手報一次同條件重拍的均值差。**
+聯合條件仍然照用，因為它更強。
+
