@@ -2812,4 +2812,59 @@ KKRuntimeSharedMaterial.h:8
 **兩條各自是對的，而那也說明「參考該用哪個模式」這個問題在我們這一側已經被回答過兩次，答案不同。**
 ⇒ **而那不是缺陷**（兩個場景本來就是兩個模式）**，但它要寫下來**：
 **任何跨這兩條路的比較都要先說清楚它在比哪一個模式。**
+### 那個分岔點：**`MainAlphaPlus` 的 FORWARD 也是 offset 0／0**（2026-12-13）
+
+```
+xukmi/MainAlphaPlus（裝著的 v1.7.2）三個 pass 的 m_State：
+  OUTLINE       **offsetFactor=0.0  offsetUnits=0.0**   zWrite=1.0            cull=1.0
+  **FORWARD      offsetFactor=0.0  offsetUnits=0.0**   zWrite=0.0[_AlphaOptionZWrite]  cull=0.0[_CullOption]
+  SHADOWCASTER  offsetFactor=1.0  offsetUnits=1.0      zWrite=1.0            cull=0.0
+（而我把 m_State 的全部 key 也列了一次，免得又取錯欄位名：offsetFactor／offsetUnits 確實是這兩個名字）
+```
+⇒ **協調者預先寫的第二支命中**：**沒有 offset ⇒「深度」與「乾淨」並存不了**
+（A 線量到那兩個面是**交錯**的：眼白更近 79／179，最好的一桶 50／50）
+⇒ **這一格標成「機制未知」，而 B 失去依據。**
+⇒ **而那把懷疑的對象換了**：**不是「我們怎麼複現那個機制」，而是「那兩條帶到底是誰畫的」** ——
+**而那個歸因 B 線用現成影像就能核（她拍過「藏掉眼白」的那一組）。**
+
+**而同一趟順手解掉一個我自己的擔心**：那個 FORWARD 的 `zWrite` 在 pass state 裡是 **0.0，而帶著屬性名
+`[_AlphaOptionZWrite]`**（而那個屬性的預設是 **1.0**）—— 看起來像「我們會把它記成不寫深度」。
+⇒ **而抽取側處理對了**：`unity.rs:2376-2379` 的 `ShaderPassState { cull: Result<i64,String>,
+zwrite: Result<i64,String>, … }`，而它的注解逐字寫著
+**「A cull mode bound to a material property (`Cull [_Cull]`) is returned as that property name;
+the material's saved float then decides it. `zwrite` … bound the same way.」**
+⇒ **所以屬性驅動的狀態回傳的是屬性名，不是那個佔位的 0** ⇒ **我的擔心不成立。**
+⇒ **而那也修正了我對那把 cull 刀的提案的一個隱憂**：`_OKShaderCull` 不是盲抄 `val`。
+
+### 逐家族預測（**寫在 B 線那一輪讀數之前**，2026-12-13）
+
+做法：從每一族的 `Bindings.inl` 取 `_ambientshadowG` 的 byte offset ÷ 16 得到它的 `cb0[N]`，
+再印出那支 program 裡用到那個暫存器的**每一行**。判準就是今天那兩個：
+**①最後合成是不是 `max(_LightColor0×0.6+0.4, ambient)`（白光 ⇒ 恆 1 ⇒ rgb 無作用）
+②alpha 那一路是不是 `1−(1−a)(1−rgb)`（alpha=1 ⇒ 恆 1 ⇒ 無作用）**
+
+| 家族 | ambient 的槽 | 兩個壓平點都在？ | **預測** |
+|---|---|---|---|
+| `ForgeSkin` | `cb0[31]` | `:283 max(r3, cb0[31].xyz)` ＋ `:254/:256/:259` 的 alpha 路 | **不動** |
+| `ForgeEyeWhite`／`…Lod` | `cb0[6]` | `:44 max` ＋ `:14/:16/:19` | **不動** |
+| `ForgeEye`（虹膜） | `cb0[13]` | `:75 max` ＋ `:10/:12/:15` | **不動**（B 線已實測 0 px ✓） |
+| **`ForgeHair`** | `cb0[17]` | 兩個都在（`:164 max` ＋ `:124/:126/:129`）**而它另外在 `:38-49` 用它** | **可能會動** |
+
+**而頭髮那個例外要說清楚**：`ForgeHairProgram.inl:38-49` 另外用了 `cb0[17]` 的 **x／y／z 做比較**：
+```
+:38  r0.x = (cb0[17].y >= cb0[17].z)      ← ambient 的 g 與 b 相比
+:40  r2.xy = cb0[17].yz        :42  r3.xy = cb0[17].zy
+:46  r1.w = (cb0[17].x >= r0.x)           :49  r0.w = cb0[17].x
+```
+⇒ **那一路不是「被 max 壓平」的那一路** ⇒ **一個灰色的 ambient（0.502,0.502,0.502）與一個偏藍的
+（0.019,0.027,0.039）在 `:38` 那個比較上給不同的答案**（前者相等 ⇒ true，後者 `0.027>=0.039` ⇒ false）
+⇒ **所以頭髮是四族裡唯一我預測「可能會動」的。**
+⇒ **而我沒有追那幾行到輸出**（它們在程式前段）⇒ **所以那是「可能」，不是「會」** ——
+**而那正是這個預測可以被打掉的地方。**
+
+⇒ **對照規則（先寫下來）**：
+* **四族都不動 ⇒ 預測 3／4 對（頭髮那個「可能」沒發生）**，而那條判準（兩個壓平點）就成立；
+* **只有頭髮動 ⇒ 預測 4／4 對**，而 `:38-49` 那一路就是它的原因；
+* **皮膚／眼白／虹膜任一動 ⇒ 預測錯，而那是一個真發現**：那一族還有第三條我沒找到的路；
+* **頭髮不動而別族動 ⇒ 判準本身不對**，要整個重讀。
 
