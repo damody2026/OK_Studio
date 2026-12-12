@@ -7,6 +7,34 @@
 **做量測、設計實驗、寫守門、報讀數、派工、下裁決之前讀這份。** 下面每一條都是一次付過錢的教訓，
 形式一律是「某兩件事長得一模一樣，而分開它們的做法是什麼」。
 
+## 先問這一個：那個值是**什麼時候**被讀的（共用材質的參數，2026-12-12）
+
+**為一個共用材質的參數設計任何臂之前，先問「它是不是打包時烘進資產的」。**
+
+```
+KKRuntimeSharedMaterial.cpp:355  OKPrepareRuntimeSharedMaterialBinding(...)   ⇐ **打包時的函式**
+  :430  _ambientshadowG ← Scene.Ambient；而 if(!EnableShadows && Recipe!=KoikanoSkin) V.A = 1
+  :786  那個檔自己的注解：「**這支函式不在遊戲執行時跑**；它回的東西在
+        `PrepareRuntimeSharedMaterial.cpp:263` 被烘進 `/Game/IndependentResources/RuntimeMaterials/`
+        的共用材質資產，而讀卡器**實例化那些資產**」
+```
+
+- **是打包時烘的** ⇒ **執行時戳 MID（`ok.Mat set`）永遠動不了它** ⇒ **那樣量到的 0 是儀器的 0，不是行為的 0**。
+  真正的臂只有兩個：**印出烘進去的值**，或**改打包輸入 ＋ 重烘**（而重烘動到共用資產 ⇒ 使用者閘）。
+- **而這一維今天被兩條線各自獨立踩到一次**（A 線：`_ambientshadowG` 四個臂全是 0 px；
+  另一條線：`TwoSided` 那張名單在 `PrepareRuntimeSharedMaterial.cpp:205` 被烘進 cooked parent，
+  而那支工具跑的時候既沒有材質也沒有卡片）⇒ **兩次獨立踩到，表示它不是巧合，是這個子系統的中心性質。**
+
+**而「程式修好了、錄好的答案還是舊的」因此有三個層級，請一起記**：
+
+| 層級 | 舊答案存在哪裡 | 怎麼發現 |
+|---|---|---|
+| ① 基礎庫錄的查詢答案 | `sources.okidx` 等 | `OKLIB_REFRESH=<查詢>` 重錄那些來源 |
+| ② 遊戲資料夾的 prefab 結果 | `.ok_cache.sqlite` | 改 prefab 篩選時在 sql key 加版本標記 |
+| ③ **烘進共用材質資產的參數值** | `RuntimeMaterials/*/M_*.uasset` | **最隱蔽：它看起來像一個材質參數** |
+
+⇒ 三個都是「上游改了而下游還是舊的」，而第三個最容易被當成一個可以在執行時調的東西。
+
 ---
 - **每一支 smoke 測都要有反面測試**：把它依賴的某個散檔搬走、確認那一步真的 FAIL，再放回去。
   沒做過反面測試的檢查，不知道它測不測得出來（2026-11-28：少了 `effects.json`，OK Studio 照樣起得來、
