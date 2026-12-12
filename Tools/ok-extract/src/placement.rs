@@ -118,20 +118,32 @@ pub(crate) fn emit_part(
                     mesh.name, m.name, m.shader,
                     if spellings.is_empty() { " none (the shader's declared default applies)".to_string() }
                     else { spellings }));
-                // **The three values that decide whether this part is a depth mask.** `xukmi/MainAlphaPlus`
-                // drives its FORWARD pass's depth write from `_AlphaOptionZWrite`, and a fragment that the
-                // cutoff discards writes no depth at all -- so "invisible but occluding" needs `_Alpha` near 0,
-                // `_AlphaOptionZWrite` 1 AND `_AlphaOptionCutoff` 0 together. The names say the author expected
-                // a material to set them, so these are THIS card's values, not the shader's defaults, and a fix
-                // has to follow the source value rather than hard-code one (2026-12-12). `_Color` is not the
-                // property to read here: `MainAlphaPlus` does not declare one, so reading it answers "absent"
-                // and that reads like "the mechanism does not hold".
+                // **What the clip actually compares -- written out at length because this interface has now
+                // misled two people independently.** `_AlphaOptionCutoff` does NOT clip against `_Alpha`:
+                // the comparison is **min(`_MainTex`.a, the mask) against `_Cutoff`** (xukmi/MainAlphaPlus,
+                // Vanilla Plus **1.7.2**, FORWARD = pass 2, the 403-line fragment variant, `discard_nz`).
+                // So a fragment with `_Alpha` = 0 is **not** discarded: it still writes depth, with the write
+                // driven by `_AlphaOptionZWrite` (1 when the material is silent) -- and that is exactly the
+                // mechanism behind the original's eye white "drawn, invisible, and still occluding the iris".
+                // An earlier version of this comment claimed `_Alpha` 0 + ZWrite 1 + Cutoff 0 had to hold
+                // *together*; the coordinator reached the same wrong coupling from the property's NAME on the
+                // same day without having read it. Two people inferring the same wrong thing is not
+                // carelessness, it is the naming -- hence this length (2026-12-12).
+                // These are THIS card's material values, not the shader's defaults, so a fix must follow the
+                // source value rather than hard-code one. `_Color` is not the property to read: `MainAlphaPlus`
+                // does not declare one, so reading it answers "absent", which reads like "no mechanism here".
+                let zwrite = m.float("_AlphaOptionZWrite").unwrap_or(1.0);
+                let cutoff = m.float("_Cutoff");
                 crate::profile::line(format!(
                     "ok-extract: EYEDEPTH part={} material={} shader={} _Alpha={:?} _AlphaOptionZWrite={:?} \
-                     _AlphaOptionCutoff={:?} _CullOption={:?} _Cutoff={:?} _alpha_a={:?} _alpha_b={:?}",
+                     _AlphaOptionCutoff={:?} _CullOption={:?} _Cutoff={:?} _alpha_a={:?} _alpha_b={:?} \
+                     verdict=writes_depth:{} where_min(_MainTex.a,mask)>{} (zwrite_in_force={})",
                     mesh.name, m.name, m.shader,
                     m.float("_Alpha"), m.float("_AlphaOptionZWrite"), m.float("_AlphaOptionCutoff"),
-                    m.float("_CullOption"), m.float("_Cutoff"), m.float("_alpha_a"), m.float("_alpha_b")));
+                    m.float("_CullOption"), cutoff, m.float("_alpha_a"), m.float("_alpha_b"),
+                    if zwrite != 0.0 { "yes" } else { "no" },
+                    cutoff.unwrap_or(0.5),
+                    if m.float("_AlphaOptionZWrite").is_some() { "material" } else { "default-1" }));
             }
         }
     }
