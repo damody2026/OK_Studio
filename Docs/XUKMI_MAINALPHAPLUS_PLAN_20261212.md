@@ -2432,4 +2432,26 @@ KKUTS：  KKUTSalpha              ＝ **BACK（單面）**；而 KKUTS／item／
 ⇒ **⇒ 回報一個真的限制，而我不去擠它**（照協調者那一句）。
 ⇒ 而剩下的形狀：**一個只給眼部的額外 pass**（它不碰那個 stencil），
 **而那是一個新機制 ⇒ 要先有「它值不值」的判斷，而那是協調者的。**
+### 那 17 份：**我差點報 15 個假缺陷**（2026-12-12）
+
+我寫了一張表，把 `_Culloff`／`_BackCullSwitch`／`_CullOption` 的預設與我們那張名單對照，
+而它印出 **15 處「不一致」**（12 個 `KoikanoGlasses*`、`KoikanoClothesAlpha`、`KoikanoLowAlpha`、
+`XukmiItem`）。**而那 15 處全部來自我**按名字猜的語義****：
+我在腳本裡把 `0.0f` 當成「單面」—— **而 `_Culloff`（「cull off」）的 0 同樣可以是「Off ＝ 不剔除 ＝ 雙面」。**
+⇒ **那是今晚第三次「把一個開關的名字當成它的語義」，而這一次是我，而我在報出去之前看見了它。**
+
+**唯一一支語義我真的讀得到的**（Vanilla Plus 在這棵樹上）：
+```
+xukmi/MainItemPlus    _CullOption def=**0.0**  attributes=**Enum(Off,0,Front,1,Back,2)**
+xukmi/MainAlphaPlus   _CullOption def=2.0
+xukmi/MainOpaquePlus  _CullOption def=0.0
+⇒ **0 ＝ Off ⇒ 雙面** ⇒ 而我們的 `XukmiItem` 是雙面 ⇒ **✓ 正確**
+```
+⇒ **而另外 16 份（Koikano 的）在這棵樹上**量不了****：
+**那個 mod 不在這裡 ⇒ `_Culloff`／`_BackCullSwitch` 的 0／1 代表什麼，我沒有來源。**
+⇒ **所以那 17 份的結論是：**1 支正確、16 支問不到****（第五種狀態），
+**而不是「15 個不一致」。**
+
+⇒ **而那張表留著當反例**：**一個對照表的每一欄都要有來源** ——
+**我那一欄（「預設值 ⇒ 單面／雙面」）沒有來源，而它讓整張表的 15 列變成假的。**
 
