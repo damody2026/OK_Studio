@@ -9216,3 +9216,9 @@ KKUTS 的代数要 **`_MainTex = 1` 且 `((_Color−1)+_ColorMask) = 1`**；
 
 ⇒ **而这张表的用法**：**凡要据一个宣告的属性推论，先确认它在 program 里出现过**（一次 grep，今晚救下两条推论：
 `_Cutoff` 与 `_EyeRotations`）；**凡要比两张卡的同一个量，先看这张表里有没有一项已经解释了那个差。**
+
+## A 线交棒时的两个具名未驗（2026-12-12 收尾，接手时的起点）
+
+1. **共用材质那条路（ForgeEye 走的）自己的档里没有 `const float UVFlip`** ⇒ 它的前言不知道从哪来，而**那正好是我们唯一在乎的那一支**。八个 builder（`KKForgeAlpha.cpp:164`、`KKForgeItem.cpp:139`、`KKForgeOpaque.cpp:141`、`KKMainItemPlus.cpp:141`、`KKMainOpaquePlus.cpp:153`、`KKNativeSkin.cpp:52`、`KKRuntimeOutlineVertex.cpp:93`、`OKStudioSky.cpp:421`）全部写 `=1.0` ⇒ **八比八是归纳，不是那一支的观测**。紧的三分法（三支都是 grep）：①共用那条路上另有定义 ②ForgeEye 的 program 根本不引用它 ③编译失败 —— 而③不成立，因为它画得出来。
+2. **而那个 masked return 改写的条件**：**已答，不再是未驗** ⇒ `Tools\GpuPoseAudit\Source\GpuPoseAudit\PrepareRuntimeSharedMaterial.cpp:297` ＝ `if(!Translucent) Program.ReplaceInline(TEXT("return o0;"), TEXT("return float4(o0.rgb,1.0);"));` ⇒ **条件就是「非 translucent」，没有执行期闸**；而 ForgeEye 不在 `KKRuntimeSharedMaterial.cpp:784` 的 translucent 範围、`:878` 给它 `BLEND_Masked` ⇒ **opacity 恆为 1 ⇒ 什麼都不裁** ⇒ 那三个 alpha 全 0 却照样画出来的矛盾**解掉**，而 c07 的洞与 L02 的灰 125 远组是同一个机制。
+   - **而这一笔的两个教训比它本身重要**：①我前一次「全树只有 2 命中」只扫了 `Plugins`，而那个建造器在 `Tools/GpuPoseAudit` ⇒ **一个 grep 的範围就是它的母体，没报母体的 0 会变成结论**（今晚第三次）；②**`Docs/ERROR_LOG.md:25364`／`:23527`／`:24006`／`:1152` 早就各记着这件事** ⇒ 问「我方为什麼这样」之前先搜那份纪录，它是我们自己的反编译。
