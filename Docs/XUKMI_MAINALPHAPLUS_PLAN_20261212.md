@@ -88,3 +88,51 @@ UE 這一側已經有兩個：
 * **幾個部件走 vanilla `main_alpha`** —— 沒數。第 1 問的結論不靠這個數
   （它靠的是 `main_alpha` 掛著三個場共用的 depth pass 機制），但那個數若要，一趟 CLI 就有。
 * **`cb0[46]`／`cb0[47]` 的真實屬性名** —— 沒有，見第 2 問。
+
+---
+
+## 修正（2026-12-12，比上面那一節晚）：那個阻塞的機制不是「只有 `MainItemPlus` 被特別處理」
+
+上面引的 UE enum 注解（`KKRuntimeSharedMaterial.h:28-31`）說的是**症狀**。讀了 Rust 那一側之後，
+機制是一張**資料檔的閘**：
+
+`accessories.rs:325-343` 的 `me_shader_default_list` 讀 **Material Editor 自己的
+`KK_Plugins.Resources.default.xml`**（從 `kks_decomp\plugins\KKS_Plugins\KKS_MaterialEditor` 或
+`kk_decomp\plugins\KK_Plugins\KK_MaterialEditor`），而 `me_shader_registration_derive:451` 的
+`registered` 就是「這個 shader 名在不在那張清單裡」。清單讀不到時（`why=no-list`）**什麼都接受**。
+
+⇒ **所以有兩道閘，而它們是不同的失敗，修法也不同**：
+
+| 閘 | 日誌長什麼樣 | 意思 | 修法 |
+|---|---|---|---|
+| A | `registered=false` | **那張清單沒有這個名字** ⇒ 我們拒絕這次切換，留著 prefab 的 shader | 要接受它，就是決定「接受 Material Editor 自己沒登記的 shader」—— **一個設計決定，不是一行** |
+| B | `registered=true` 而 `became=` 一支 Forge 替身 | 接受了，然後被映射成站台 | 加那一族的 recipe（本筆記上半的工作） |
+
+而那一行日誌（`accessories.rs:1026`）**同時印 `registered=` 與 `became=`**，而注解明寫
+`became=` 是賦值**之後**才讀的，正是為了分開這兩者。
+
+⇒ **所以「c08 的 `want=xukmi/SkinPlus registered=false` 是不是同一個機制」這一問，光讀碼答不了，
+而那一行日誌已經答得了**：
+* c07 的 `MainAlphaPlus` 若是 `registered=true` ＋ `became=` 替身 ⇒ 閘 B ⇒ 與 c08 **不同格**；
+* 若兩張都是 `registered=false` ⇒ 閘 A ⇒ **同一格，兩個症狀**，而那一格的標題是那張 `default.xml`。
+⇒ **這是 A 線手上那條線的一個欄位讀數，不是我該斷言的。**
+
+### 而上半那個「一行的試點」要收回措辭
+
+上半寫「打開 `EyeWPlus` 的登記是**一行**」。**若 `EyeWPlus` 不在那張 `default.xml` 裡，那就不是一行**
+—— 它是閘 A，而閘 A 的「打開」是一個設計決定（接受 MaterialEditor 自己沒登記的 shader，
+而那會一併放進別的沒登記的名字）。
+⇒ **試點的前置因此有兩個數，而兩個都是 A 線的讀數**：
+1. **有哪張卡要求 `xukmi/EyeWPlus`**（協調者已派）；
+2. **而它的 `registered=` 是什麼** ⇒ `true` ⇒ 試點確實便宜；`false` ⇒ **試點要換成 `MainItemPlus` 當正對照**
+   （協調者的③分支），因為打開閘 A 不是一個試點，是一個決定。
+
+## 烘焙那個成本是**兩個**，不是一個（協調者 2026-12-12 的裁決）
+
+| 動作 | 影響面 | 誰批 |
+|---|---|---|
+| **增補**一個新 parent（`-MissingOnly`） | 不動任何既有資產；範圍是一個新名字；刪掉那個資產就回到今天（可逆） | **協調者**，在試點證明路通之後 |
+| **重烘**既有 parent | 重寫三組共用的 `/Game/IndependentResources/RuntimeMaterials/`，會影響別組 | **使用者**（原本那條線不變） |
+
+⇒ 所以本筆記第 3 問的「烘焙期」要讀成**增補**那一欄，而不是那個被擱置的全量重烘。
+
