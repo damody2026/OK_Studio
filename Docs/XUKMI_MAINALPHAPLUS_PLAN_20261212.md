@@ -2251,4 +2251,36 @@ _CullOption        = 2（Back）         ⇒ 單面 ⇒ **與我們今天的單�
 **反推**它的輸入是 Point 來源 —— **而那個解析後的值有兩個可能的輸入，我取了其中一個。**
 ⇒ 眼線那個維度正確的臂是：**`OK_TEXTURE_FORCEANISO=0`（我們的 `TF_Default` 對原作的 Bilinear＋mips）**，
 **而它要從 process start 生效**（`reader_launch` 的 `env`），**並在 log 裡讀回 `filter=` 與 `resolved=`**。
+### 那三個預設在**裝著的那一版**上也一樣，而版本本身是一個發現（2026-12-12）
+
+我讀預設用的是 F: 那棵樹的 **KK v1.3.1**，而這棵樹的遊戲目錄裝的是
+`Sideloader Modpack - KK_MaterialEditor/[xukmi][KK] Vanilla Plus **v1.7.2**.zipmod`
+⇒ **不是同一包**（bundle sha256 `42158af2…` 對 `b03fac4f…`）。核過之後：
+
+| | v1.3.1（F:，我讀預設用的） | **v1.7.2（這棵樹裝著的）** |
+|---|---|---|
+| 屬性數 | 65 | **83** |
+| `_Alpha` | 1.0 | 1.0 |
+| `_AlphaOptionZWrite` | 1.0 | **1.0** |
+| `_AlphaOptionCutoff` | 1.0 | **1.0** |
+| `_CullOption` | 2.0 | **2.0** |
+| `_Cutoff` | 0.5 | **0.5** |
+
+⇒ **那五個值一模一樣** ⇒ **機制的結論對裝著的那一版也成立。**
+⇒ **而那個 65 對 83 本身要記**：**v1.7.2 多了 18 個屬性** ——
+**所以任何以 v1.3.1 為基礎的轉抄（程式、bindings、屬性表）在裝著的那一版上可能少了 18 個輸入。**
+⇒ **那不是今天這一格的問題**（這五個值一致），**而它是一個具名的待查**：
+**我們轉抄的是哪一版，而卡片指名的是哪一版。**
+
+### 而那四個排除項：**Koikano 不在這棵樹**
+
+```
+Koikano  **這棵樹沒有**（`mods` 底下一個都沒有）⇒ KoikanoSkin／KoikanoGlasses0..11 **在這裡查不了**
+KKUSS    有：[nHaruka] KKUSS v1.10.zipmod            ⇒ KKUSSAlpha **可以查**
+KKUTS    有：[Pizdatyi] KKUTS 2.5.1B.zipmod（＋22 個用它的卡片包）⇒ KKUTSAlpha **可以查**
+xukmi    有：KKS v1.7.2 ×2、KK v1.7.2
+IBL／Goo／Matcap 也都有
+```
+⇒ **而我沒有為了找 Koikano 去改遊戲目錄那個共用設定**（照規矩）
+⇒ **Koikano 那兩筆要交給有那個 mod 的那棵樹，或者它就是查不到。**
 
