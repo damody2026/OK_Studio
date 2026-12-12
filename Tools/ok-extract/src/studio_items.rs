@@ -1476,6 +1476,85 @@ mod lut_probe {
 }
 
 #[cfg(test)]
+mod lut_layer_one {
+    //! **第①層驗收：我們從 bundle 解出的 `Lut_Amount`，與原作那一側 dump 的同一張表，逐像素比。**
+    //!
+    //! 這一格是刻意**不經畫面**的：兩側都是那張 1024x32 的 Amplify Color 表自己的數值，
+    //! 所以它不依賴任何跨圖對位 —— 而那一點要緊，因為 2026-12-12 證明了那條路上有一個
+    //! 1.0–1.3 列的系統誤差（整數輪廓頂對齊），而它靜默污染了未知數量的過去讀數。
+    //!
+    //! **而那個 `31 - g` 的列序翻轉就是這一格的反面測試**，而它是**結構性**的、不是附加的：
+    //! 同一份資料用錯的列序比必須**失敗**。上面 `lut_probe::filter_lut_mapping` 當初把兩種列序
+    //! 都印出來，正是因為沒有人知道哪一個對；這支測試把那個問題關掉，而且它的通過與失敗
+    //! 是同一趟算出來的 —— 一個只會「通過」的比對無法分辨「對」與「兩邊都壞成一樣」。
+    //!
+    //! 參考那一側的路徑走 `OK_LUT_REF`（不把別棵樹的路徑寫進版控；輸出留在本棵樹）。
+    #[test]
+    #[ignore = "OK base library + OK_LUT_REF: filter LUT layer one"]
+    fn lut_amount_matches_reference() {
+        let Ok(reference) = std::env::var("OK_LUT_REF") else {
+            panic!("set OK_LUT_REF to the reference LUT png (read-only)");
+        };
+        let lib = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../Content/IndependentResources/base_v1");
+        let name = std::env::var("OK_LUT").unwrap_or_else(|_| "Lut_Amount".into());
+        let png = crate::okmodel_view::with_library(&lib, || {
+            Ok(crate::studio_items::texture_png(&lib, "abdata/studio/filter/00.unity3d", &name))
+        })
+        .unwrap()
+        .expect("the library must carry that filter bundle's LUT");
+        let ours = crate::teximg::load_from_memory(&png).unwrap().into_rgba8();
+        let theirs = crate::teximg::load_from_memory(&std::fs::read(&reference).unwrap())
+            .unwrap()
+            .into_rgba8();
+        println!("lut ours {}x{} theirs {}x{}", ours.width(), ours.height(),
+            theirs.width(), theirs.height());
+        assert_eq!((ours.width(), ours.height()), (theirs.width(), theirs.height()),
+            "the two tables must be the same layout before any pixel is compared");
+        // Both row orders in one pass: `flip` false is row g, true is row `31 - g`
+        // (height - 1 - y, written out so the test does not assume 32 rows).
+        let mut report = Vec::new();
+        for flip in [false, true] {
+            let (mut worst, mut differing, mut at) = (0i32, 0u32, (0u32, 0u32));
+            for y in 0..ours.height() {
+                for x in 0..ours.width() {
+                    let a = ours.get_pixel(x, y).0;
+                    let b = theirs
+                        .get_pixel(x, if flip { ours.height() - 1 - y } else { y })
+                        .0;
+                    let d = (0..3)
+                        .map(|c| (a[c] as i32 - b[c] as i32).abs())
+                        .max()
+                        .unwrap();
+                    if d > 0 {
+                        differing += 1;
+                        if d > worst {
+                            worst = d;
+                            at = (x, y);
+                        }
+                    }
+                }
+            }
+            println!(
+                "row order {}: worst channel diff {worst}, differing pixels {differing} of {} (worst at {at:?})",
+                if flip { "31 - g (flipped)" } else { "g (as written)" },
+                ours.width() * ours.height());
+            report.push((flip, worst, differing));
+        }
+        let matched: Vec<_> = report.iter().filter(|(_, worst, _)| *worst == 0).collect();
+        assert_eq!(matched.len(), 1,
+            "exactly one row order must match: {report:?} -- two matches means the table is \
+             symmetric and this comparison cannot tell the orders apart, none means our decode \
+             differs from the reference by more than a row order");
+        // **The negative control, and it is the point of the assert above**: the other order has
+        // to be wrong. If both matched, a flipped decode would pass this test silently.
+        let other = report.iter().find(|(_, worst, _)| *worst != 0).unwrap();
+        println!("negative control holds: the other row order differs by {} on {} pixels",
+            other.1, other.2);
+    }
+}
+
+#[cfg(test)]
 mod lightmap_probe {
     #[test]
     #[ignore = "installed source map lighting input diagnostics"]
