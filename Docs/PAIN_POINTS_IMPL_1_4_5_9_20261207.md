@@ -13011,3 +13011,37 @@ four causes of a silent instrument **with a fix for each** (the fourth being "it
 not know its name"), measured scope beating a name listing as evidence for a gate, naming the input in a
 "cannot be a decode" argument, and an abandoned landing point leaving a guard rather than wreckage.
 
+## AR211  The rules-file consolidation is deferred, and why -- plus a duplicate of mine to merge
+
+The coordinator asked me to gather four rules into one continuous section in `MEASUREMENT_RULES.md`
+(the four facets of one theme: it did not speak / it is not on that path / nobody knows its switch /
+it reported but did not do it). **Not done, deliberately.**
+
+`git status` shows `Docs/MEASUREMENT_RULES.md` carrying **another line's uncommitted work** -- two
+sections, one on "a constraint can only be released by the side that set it" and one on "on a squashed
+history, `git log` finding nothing is not nothing". The project rule is explicit: when a file has someone
+else's uncommitted changes, **do not touch it**, because `git commit -o` takes that path's whole
+working-tree content and would commit their two sections inside my commit. A restructuring edit is the
+worst possible case for that collision, so it waits until they commit.
+
+**And while checking authorship I found a duplicate of my own** (`git blame`, both mine): line 15039
+「一支臂要先證明它在那條路上 —— 而這也適用於**還沒開始的工作**」 and line 15123
+「「一支臂要先證明它在那條路上」也適用於**還沒開始的工作**」 -- I wrote the same rule twice tonight, in
+two different commits. **To be merged in the same pass as the consolidation**, which is also the pass
+that will remove it: a file at 15,158 lines is exactly where a duplicate survives unnoticed.
+
+## AR212  B line's denominator for the hair colour: 1 of 10 cards, and `baseColor` on the other 9
+
+`9631850b3`: a CLI `HAIRCOLOR` run over ten cards (`OK_NOCACHE=1` -- with the cache warm it prints
+nothing, which is worth knowing before anyone repeats it).
+
+* **9 of 10 pick `baseColor` `[0.6904762, 0.49495864, 0.32057825, 1]`**, identical to the original
+  probe's `_Color`.
+* **c12 alone** skips `baseColor [0,0,0]` and `startColor [0,0,0]` (both sum <= 0.04) and picks
+  `endColor [0.15,0.15,0.15]`.
+
+So the scope of this defect is exactly "`baseColor` sums <= 0.04" -- **one card in ten**, and A line's arm
+already closes it (c12 9.8 against the original's 7.7). **And it finishes burying my two hypotheses**: on
+nine cards the card's colour *is* written and the asset's serialized `_Color` *is* covered, so neither
+"we keep the asset's value" nor "`set_material_color` does not write" can be what happens on c12 either.
+
