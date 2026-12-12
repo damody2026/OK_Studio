@@ -290,6 +290,13 @@ pub(crate) fn extract_session_from_info(
                         card.abm.iter().map(|b| b.name.clone()).collect();
                     let base = crate::pose::capture_baseline(sk, &names);
                     crate::pose::apply_abm(sk, &card.abm, 0, &base);
+                    // The eye chain after the HEAD's ABMX, which is the stage the other side's
+                    // probe reads: its multi-frame sampling found a second writer landing a few
+                    // frames after the bones appear. Placed here and not after the body's
+                    // `apply_abm`: that one runs on a skeleton with no eye bones at all, which a
+                    // first attempt proved by printing ABSENT 360 times rather than a wrong
+                    // number (2026-12-12).
+                    crate::shape::dump_eye_bones(sk, "post-abmx-head");
                 }
             }
             if std::env::var("OK_DIAG").is_ok() {

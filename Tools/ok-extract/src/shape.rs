@@ -1973,6 +1973,29 @@ pub fn apply_head_shape_keys(
     // ("one name, two quantities") that cost us four rounds today. The parent chain is printed with it
     // because the whole argument rests on `cf_J_hitomi_tx_L` hanging under `cf_J_Eye_rz_L` under the
     // tx bone -- a load-bearing assumption that this one line verifies for free (2026-12-12).
+    dump_eye_bones(skel, "post-head");
+    if std::env::var("OK_SHAPE_DIAGNOSTICS").ok().as_deref()==Some("1") {eprintln!(
+        "ok-extract: head bone morph keys={} dst={} parent_scale={:?}",
+        keys.len(),
+        dst.len(),
+        combined
+    );}
+}
+
+/// The eye chain's local transforms at one named stage, under `OK_EYEBONE`.
+///
+/// `stage=` is load-bearing, not a label: the head shape pass and ABMX are two
+/// separate writers of these bones, and a probe on the original game reads the
+/// bone only AFTER both. We learned that the hard way from the other side:
+/// `EyeBoneProbe.cs`'s multi-frame sampling found that something writes the eye
+/// bones and cf_J_FaceBase a SECOND time a few frames after they appear (c07's
+/// `cf_J_Eye_tx_L` gains rot.x 9.997 degrees and scale 1.25/1.1/0.85), and
+/// `extract.rs:411-413` says why: ABMX applies relative to the already-posed local
+/// TRS, after the pose pass. So a dump taken where the head shape ends compares a
+/// pre-ABMX value against a post-ABMX probe -- the same "one name, two quantities"
+/// trap, one level up. Printing both stages makes which one is being quoted a
+/// field in the output rather than something the reader has to know (2026-12-12).
+pub(crate) fn dump_eye_bones(skel: &Skeleton, stage: &str) {
     if std::env::var("OK_EYEBONE").is_ok() {
         let name_of = |id: i64| -> String {
             skel.tfs.get(&id).map(|t| t.name.clone()).unwrap_or_else(|| format!("<{id}>"))
@@ -1989,7 +2012,7 @@ pub fn apply_head_shape_keys(
         ] {
             let found = skel.tfs.iter().find(|(_, t)| t.name.eq_ignore_ascii_case(want));
             let Some((id, t)) = found else {
-                crate::profile::line(format!("ok-extract: EYEBONE {want} ABSENT"));
+                crate::profile::line(format!("ok-extract: EYEBONE stage={stage} {want} ABSENT"));
                 continue;
             };
             let mut chain = Vec::new();
@@ -2003,19 +2026,39 @@ pub fn apply_head_shape_keys(
                     None => break,
                 }
             }
+            // Euler degrees next to the quaternion: the other side's probe reads Unity's
+            // `localRotation.eulerAngles`, and comparing a quaternion against degrees by hand
+            // is exactly where a transcription error would sit unnoticed.
+            let (ex, ey, ez) = quat_to_euler_deg(t.rot);
             crate::profile::line(format!(
-                "ok-extract: EYEBONE {} id={id} pos=({:.6},{:.6},{:.6}) rot=({:.6},{:.6},{:.6},{:.6}) \
-                 scl=({:.6},{:.6},{:.6}) parents={:?}",
+                "ok-extract: EYEBONE stage={stage} {} id={id} pos=({:.7},{:.7},{:.7}) \
+                 rot=({:.6},{:.6},{:.6},{:.6}) rotEulerDeg=({:.4},{:.4},{:.4}) \
+                 scl=({:.7},{:.7},{:.7}) parents={:?}",
                 t.name, t.pos[0], t.pos[1], t.pos[2], t.rot[0], t.rot[1], t.rot[2], t.rot[3],
-                t.scale[0], t.scale[1], t.scale[2], chain));
+                ex, ey, ez, t.scale[0], t.scale[1], t.scale[2], chain));
         }
     }
-    if std::env::var("OK_SHAPE_DIAGNOSTICS").ok().as_deref()==Some("1") {eprintln!(
-        "ok-extract: head bone morph keys={} dst={} parent_scale={:?}",
-        keys.len(),
-        dst.len(),
-        combined
-    );}
+}
+
+/// Unity's `Transform.localRotation.eulerAngles` order (ZXY applied, extracted as such),
+/// in degrees in [0, 360), so a reading lines up with the probe's own numbers without a
+/// conversion step on the reader's side.
+fn quat_to_euler_deg(q: [f32; 4]) -> (f32, f32, f32) {
+    let (x, y, z, w) = (q[0] as f64, q[1] as f64, q[2] as f64, q[3] as f64);
+    // Unity: R = Ry * Rx * Rz applied to a column vector; extract X first (the singular axis).
+    let sin_x = 2.0 * (w * x - y * z);
+    let (ax, ay, az) = if sin_x.abs() > 0.999_999 {
+        // Gimbal lock: Y and Z are not separable; put it all in Y, as Unity does.
+        (sin_x.signum() * std::f64::consts::FRAC_PI_2,
+         (2.0 * (w * y + x * z)).atan2(1.0 - 2.0 * (x * x + y * y)),
+         0.0)
+    } else {
+        (sin_x.asin(),
+         (2.0 * (w * y + x * z)).atan2(1.0 - 2.0 * (x * x + y * y)),
+         (2.0 * (w * z + x * y)).atan2(1.0 - 2.0 * (x * x + z * z)))
+    };
+    let deg = |r: f64| { let d = r.to_degrees(); (if d < 0.0 { d + 360.0 } else { d }) as f32 };
+    (deg(ax), deg(ay), deg(az))
 }
 
 #[cfg(test)]
