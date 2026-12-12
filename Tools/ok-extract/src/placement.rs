@@ -379,6 +379,20 @@ pub(crate) fn skin_mesh_impl(mesh:&mut ExtractedMesh,skel:&crate::pose::Skeleton
             uvrange("uv2", &mesh.uv2);
             uvrange("uv3", &mesh.uv3);
             uvrange("uv4", &mesh.uv4);
+            // The material's own scalars and colours for the matched parts. Printed because a per-card
+            // census of one property (is `_isHighLight` on for the cards that read bright and off for
+            // the others?) was otherwise a per-card code change every time: the OBJ path's manifest
+            // carries card data but no material values, and `okmodel_view`'s float printer takes a
+            // library id, not a card. Sorted so two cards' lines diff cleanly (2026-12-12).
+            if let Some(mat) = mesh.mat.as_ref() {
+                let mut f: Vec<_> = mat.floats.iter().collect();
+                f.sort_by(|a, b| a.0.cmp(b.0));
+                let mut c: Vec<_> = mat.colors.iter().collect();
+                c.sort_by(|a, b| a.0.cmp(b.0));
+                crate::profile::line(format!(
+                    "ok-extract: SKINMAT {} shader={} floats={:?} colors={:?}",
+                    mesh.name, mat.name, f, c));
+            }
             if std::env::var("OK_SKINREST").ok().as_deref() == Some("names") {
                 crate::profile::line(format!(
                     "ok-extract: SKINBONENAMES n={} {}", skel.names.len(), skel.names.join(";")));
