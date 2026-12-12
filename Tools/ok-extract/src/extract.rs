@@ -158,6 +158,15 @@ pub(crate) fn extract_session_from_info(
         skin_sub = c.skin_sub_color;
         if std::env::var("OK_DIAG").is_ok() {
             eprintln!("ok-extract: card eyesOpenMax={}", c.eyes_open_max);
+            // **那兩層高光的位置參數**（2026-12-12）。`head_body.rs:54-55` 把它們換成
+            // `lerp(0.1, -0.1, hl_*_y)`，而那個結果就是 `eye_gaze::apply` 裡那個與視線無關的
+            // 固定 y 偏移 —— 而參考那一側量到我們的亮點固定高約 9.5 列（≈0.045 UV），
+            // 而 ±0.1 的跨距正好蓋得住它（0.045 對應 `hl_*_y ≈ 0.275`）。
+            // ⇒ 而 0.5 有兩種身分：**卡片真的寫中點**，或**那個 key 不在而這裡回退**（`:2653`）
+            //   —— 所以要分辨它，得去參考那一側讀 `hlUpY`／`hlDownY`。這一行把我們的那一半交出來。
+            eprintln!("ok-extract: card highlight up=({}, {}) down=({}, {}) \
+                [0.5 is also this parser's fallback, so 0.5 does not say the card carries it]",
+                c.hl_up_x, c.hl_up_y, c.hl_down_x, c.hl_down_y);
         }
     }
 
@@ -3196,9 +3205,32 @@ pub(crate) fn extract_session_from_info(
                                         .map(|(k,v)| format!("{k}={v}")).collect())
                                     .unwrap_or_default();
                                 st.sort();
-                                let line=format!("IRISST-FLOATS part={key} shader={} st_floats={} [{}]",
+                                // **那三個固定的逐層變換**（2026-12-12）。參考那一側量到我們的高光
+                                // 每一個 blob、每一個臂都高約 **9.5 列 ≈ 0.045 UV**，而加上視線的
+                                // y 偏移 (+0.0503) 幾乎不動 —— 而那個「固定、與視線無關」的量，
+                                // 在 `eye_gaze::apply`（`:43-49`）裡只有三個來源：
+                                //   `texcoord_st[layer]` 的 `tc[3]`、`offsets[layer][1]`，
+                                //   以及 `kind == 1` 那條 `rotate(uv, rotations[0] + rotations[layer+1] - **0.5**)`
+                                //   —— 那個 `-0.5` 是**半圈**，而半圈會把兩軸都翻過來。
+                                // ⇒ 而 `st[3]`（那個 w）在 `:48` **是被用了的**，所以「w 被丟掉」不成立；
+                                //   要找的是這三個常數裡哪一個與參考那一側不同。兩邊都要看得到。
+                                let d=&*draw;
+                                let line=format!("IRISST-FLOATS part={key} shader={} st_floats={} [{}] \
+                                    kind={} rotations={:?} main_texcoord_st={:?} \
+                                    texcoord_st={:?} offsets={:?} \
+                                    raw_uv_lens={:?} raw_uv_all_zero={:?} verts={}",
                                     part.source_material.as_ref().map(|m|m.shader.as_str()).unwrap_or("<none>"),
-                                    st.len(), st.join(" "));
+                                    st.len(), st.join(" "),
+                                    d.kind, d.rotations, d.main_texcoord_st, d.texcoord_st, d.offsets,
+                                    // **那兩層的 raw UV 是不是退化成一個點**（`head_body.rs:59-60`）：
+                                    // 它們取自這個部件的 `uv2`／`uv3`，而**長度不符就整組換成全零**
+                                    // ⇒ 那時那一層會被取樣在一個 UV 點上，而畫面上的樣子正是
+                                    // 「那個亮點**沒有畫**」—— 而任何 ST 乘在一組全零上仍然是一個點，
+                                    // 所以一個改 ST 的臂也動不了它。這兩個數是那個身分的分辨點。
+                                    [d.raw_uvs[0].len(), d.raw_uvs[1].len()],
+                                    [d.raw_uvs[0].iter().all(|uv| uv == &[0., 0.]),
+                                     d.raw_uvs[1].iter().all(|uv| uv == &[0., 0.])],
+                                    part.positions.len());
                                 eprintln!("ok-extract: {line}");
                                 crate::ffi::ffi_log(1,&line);
                             }

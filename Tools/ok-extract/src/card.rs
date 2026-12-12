@@ -1873,6 +1873,19 @@ fn apply_face(face: &Value, info: &mut CardInfo) {
     if let Some(c) = map_get(face, "hlDownColor") {
         info.hl_down_color = parse_color(c);
     }
+    // **那四個高光位置 key **在不在****（2026-12-12）。它們的預設是 0.5（`:2653`），而
+    // `head_body.rs:54-55` 把 y 換成 `lerp(0.1, -0.1, ·)` —— 所以 0.5 給出的偏移是 **0**。
+    // ⇒ 於是一張卡讀出 0.5 有**兩種身分**：**卡片真的寫中點**，或**這個 key 不在而這裡回退**，
+    //   而兩者在畫面上是同一個樣子（高光少了一個固定的 y 位移）。參考那一側量到我們的亮點
+    //   固定高約 9.5 列（≈0.045 UV），而 ±0.1 的跨距蓋得住它 ⇒ **所以要先分清那是哪一種**。
+    //   而這一行印的是 **key 在不在**，不是那個值 —— 值已經印在 `extract.rs` 那一行了。
+    if std::env::var("OK_DIAG").is_ok() {
+        eprintln!("ok-extract: card highlight keys hlUpY={} hlDownY={} hlUpX={} hlDownX={} \
+            hlUpId={} hlDownId={}",
+            map_get(face, "hlUpY").is_some(), map_get(face, "hlDownY").is_some(),
+            map_get(face, "hlUpX").is_some(), map_get(face, "hlDownX").is_some(),
+            map_get(face, "hlUpId").is_some(), map_get(face, "hlDownId").is_some());
+    }
     if let Some(v) = map_get(face, "hlUpY") {
         info.hl_up_y = as_f32(v);
     }
