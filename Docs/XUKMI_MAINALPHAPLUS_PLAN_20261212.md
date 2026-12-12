@@ -2183,4 +2183,59 @@ reader_launch  env = { "OK_TEXTURE_FORCEANISO": "0", "OK_TEXTURE_LOGSAMPLER": "1
 ```
 ⇒ **而那個讀回正是這一次白跑的解藥**：三個失敗裡有兩個是「送不到」，
 **而「送不到」與「這個候選不成立」在畫面上都是 0 px。**
+### 那三個預設值讀到了 ⇒ **機制定案**，而那條判讀的前提是錯的（2026-12-12）
+
+**來源**：`xukmi/MainAlphaPlus` 的 shader 資產屬性表（65 個），欄位是 **`m_DefValue[0]`**
+（我第一趟用 `m_DefValue` 取到 nil —— **而我沒有把 nil 讀成「沒有預設」**，先 dump 了一個屬性的全部 key）。
+
+| 屬性 | type | **預設** | attributes | 描述 |
+|---|---|---|---|---|
+| `_Alpha` | 2 | **1.0** | - | AlphaValue |
+| `_AlphaOptionZWrite` | 2 | **1.0** | `Enum(Off,0,On,1)` | ZWrite |
+| `_AlphaOptionCutoff` | 2 | **1.0** | `Enum(Off,0,On,1)` | Cutoff On |
+| `_CullOption` | 3 | **2.0** | `Enum(Off,0,Front,1,Back,2)` | Cull Option |
+| `_Cutoff` | 3 | **0.5** | - | Alpha cutoff |
+| `_AlphaMask` | 4 | 0.0 | - | Alpha Mask |
+| `_alpha_a`／`_alpha_b` | 2 | **1.0** | MaterialToggle | |
+
+**⇒ 而協調者那條判讀寫著「`_AlphaOptionCutoff` 預設 = 1（會 clip）⇒ 機制不成立」——
+它的前提是錯的，而反組譯一眼就答了。**
+
+FORWARD 的主變體（pass 2，fragment blob 7，403 行）的 discard：
+```
+r0   = sample(t0)                 ; _MainTex
+r1   = sample(t1)                 ; _AlphaMask
+r1.zw= 1 - cb0[30].yz             ; 那兩個 alpha_a／alpha_b toggle
+r1.xy= max(r1.xy, r1.zw)          ; toggle 關掉的那一路被抬成 1
+r1.x = min(r1.x, r1.y)            ; 合併遮罩兩個通道
+r1.x = min(r0.w, r1.x)            ; **與 _MainTex.a 取小**
+r1.x = r1.x - cb0[25].x           ; 減 _Cutoff
+r1.x = (r1.x < 0)
+r1.y = (cb0[6].x != 0)            ; _AlphaOptionCutoff 開著嗎
+r1.x = r1.y AND r1.x
+discard_nz r1.x                   ; （cutoff 開）且（低於門檻）才丟
+```
+⇒ **那個 clip 比的是 `min(_MainTex.a, 遮罩)` 對 `_Cutoff` —— 它**完全沒有用到 `_Alpha`****。
+⇒ **而眼白的 `_MainTex.a` ＝ 255（不透明白）** ⇒ `1.0 - 0.5 = 0.5 > 0` ⇒ **它不會被丟掉。**
+
+### ⇒ 所以機制定案（三個值合起來只有一種自洽的讀法）
+
+```
+_Alpha      = 0.0（材質覆寫，A 線實測）⇒ o0.w = r0.w * _Alpha = 0 ⇒ **畫面上 0 px**
+_AlphaOptionZWrite = 1（shader 預設）  ⇒ **深度照寫**
+_AlphaOptionCutoff = 1（shader 預設）  ⇒ 開著，**而它比的不是 _Alpha ⇒ 這個部件活下來**
+_CullOption        = 2（Back）         ⇒ 單面 ⇒ **與我們今天的單面眼白一致**
+⇒ **原作的眼白：畫了、看不見、而且寫深度** ⇒ **深度遮罩是真的**
+```
+⇒ **而我自己先前那個擔心（cutoff 會把 `_Alpha=0` 的 fragment 丟掉）也錯了** ——
+**它只在「clip 比的是最終 alpha」時成立，而這支 shader 比的是貼圖與遮罩。**
+⇒ **⇒ A 與 B 都回到桌上**，而 B 仍然便宜（不碰半透明排序、不需要那支準備工具）。
+
+### 一個要明寫的缺口
+
+`cb0[25]`（當 `_Cutoff` 用）、`cb0[6]`（當 `_AlphaOptionCutoff` 用）、`cb0[30].yz`（當兩個 toggle 用）
+是**我從結構推的**，不是從名字表讀的 —— **我那段印 cbuffer 名字的程式印了 0 行**（又一次）。
+⇒ **而 `cb0[40].z = _Alpha` 是先前**按 byte offset 從名字表讀出來的****，那一個是硬證據。
+⇒ 所以上面那個結論的強度：**`_Alpha` 的身分是讀來的；另外三個暫存器的身分是推來的**
+（而推論很緊：一個被減掉的門檻、一個閘住 discard 的整數、兩個被 `1-x` 翻過來的 toggle）。
 
