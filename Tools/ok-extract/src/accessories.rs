@@ -1955,16 +1955,22 @@ mod xukmi_stand_in_family_tests {
     /// with the generic `main_alpha` dropped it out of UE's `IsEyeWhite` set, taking the eye-white
     /// ordering fix and the eye-white shading with it.
     ///
+    /// **The assertion is the invariant, not today's choice of name.** "An eye white stands in as
+    /// `toon_eyew_lod0`" is one way to satisfy it; if `xukmi/MainAlphaPlus` ever gets a UE program of its
+    /// own, the right answer becomes that name instead, and a test pinned to `toon_eyew_lod0` would fail
+    /// the correct fix. So this pins **the stand-in does not leave the family** (2026-12-12).
+    ///
     /// Reverse-armed: delete the `is_eye_white_shader(was)` line in `xukmi_forge_stand_in` and the first
-    /// assertion goes red with `Shader Forge/main_alpha` -- the fix is not a comment, it is this line.
+    /// assertion goes red (the stand-in becomes `Shader Forge/main_alpha`, which is not an eye white).
     #[test]
     fn a_stand_in_over_an_eye_white_shader_stays_an_eye_white_shader() {
-        assert_eq!(xukmi_forge_stand_in("xukmi/MainAlphaPlus", "Shader Forge/toon_eyew_lod0"),
-            Some("Shader Forge/toon_eyew_lod0"));
-        // Every name on the list, in either spelling, must do the same.
-        for name in EYE_WHITE_SHADERS {
-            assert_eq!(xukmi_forge_stand_in("xukmi/MainAlphaPlus", &name.to_uppercase()),
-                Some("Shader Forge/toon_eyew_lod0"), "{name}");
+        // Every name on the list, in either spelling: whatever we stand in with must still be an eye white.
+        for name in EYE_WHITE_SHADERS.iter().map(|n| n.to_string())
+            .chain(EYE_WHITE_SHADERS.iter().map(|n| n.to_uppercase()))
+        {
+            let stood_in = xukmi_forge_stand_in("xukmi/MainAlphaPlus", &name)
+                .expect("an eye white must get a stand-in");
+            assert!(is_eye_white_shader(stood_in), "{name} stood in as {stood_in}, which is not an eye white");
         }
         // And a part that was NOT an eye white keeps the family stand-in it always had.
         assert_eq!(xukmi_forge_stand_in("xukmi/MainAlphaPlus", "Shader Forge/main_alpha"),
