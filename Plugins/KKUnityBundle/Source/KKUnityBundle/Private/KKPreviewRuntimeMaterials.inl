@@ -219,12 +219,11 @@ static int32 OKPrepareCookedRole(AKKPreviewActor* Actor,FString& Error,double Bu
             for(int32 Index=0;Index<4;++Index)
                 if(Actor->ItemColorOverrides.IsValidIndex(Index)&&Actor->ItemColorOverrides[Index].A>=0.f){const FLinearColor& O=Actor->ItemColorOverrides[Index];Part.Overrides.Add(ColorNames[Index],FLinearColor(O.R,O.G,O.B,O.A));}
             if(Actor->ItemShadowColorOverride.A>=0.f){const FLinearColor& O=Actor->ItemShadowColorOverride;Part.Values.Add(TEXT("_ShadowColor"),FVector4f(O.R,O.G,O.B,1.f));Part.Overrides.Add(TEXT("_ShadowColor"),FLinearColor(O.R,O.G,O.B,1.f));}
-            // A faded item blends: the blending parent (ForgeStudio rather than the depth-writing ForgeStudioOpaque); in the
-            // editor its own graph draws it.
+            // A faded item blends: the blending parent (ForgeStudio rather than the depth-writing ForgeStudioOpaque).
+            // The fade itself is applied to the instance below (__OK_RuntimeRevealOverride): until 2026-12-13 only the
+            // editor's own graph faded an item, so in a game target OK Studio's 透明度 slider moved no pixel at all
+            // (measured: 1 -> 0.25 changed 0 px, while the same branch's _Color changed 9,176).
             Part.Values.Add(TEXT("_OKItemAlpha"),FVector4f(Actor->ItemAlpha,0.f,0.f,0.f));
-#if WITH_EDITOR
-            if(Actor->ItemAlpha<1.f){++Uncovered;return 1;}
-#endif
         }
 #if WITH_EDITOR
         // MaterialEditor's xukmi/MainOpaquePlus with its own reflection colour (Rust mark_main_opaque_plus): the reader
@@ -263,6 +262,16 @@ static int32 OKPrepareCookedRole(AKKPreviewActor* Actor,FString& Error,double Bu
         if(Actor->ToonRampTex){UTexture* Existing=nullptr;if(Material->GetTextureParameterValue(FMaterialParameterInfo(TEXT("_RampG")),Existing))Material->SetTextureParameterValue(TEXT("_RampG"),Actor->ToonRampTex);}
         // HG faces light from the character's front instead of their bumpy normals.
         if(HG&&Part.Role==TEXT("head")){float Face=0;if(Material->GetScalarParameterValue(FMaterialParameterInfo(TEXT("__OK_HG_Face")),Face))Material->SetScalarParameterValue(TEXT("__OK_HG_Face"),1);}
+        // OK Studio's item fade (the 透明度 slider / the timeline's itemAlpha). Every shared parent carries this knob
+        // (PrepareRuntimeSharedMaterial.cpp:222), and for a BLEND_AlphaComposite parent its program ends in
+        // `o0 * RevealOpacity` (:298), which is exactly the premultiplied fade that blend wants; at 0 the `clip` on
+        // :245 drops the pixel, so an item faded to nothing disappears (that is the right behaviour, not a bug).
+        // Only items are faded: a character's parts never enter this branch.
+        // This knob is shared with the crowd's reveal / tear (OKCrowdRuntimeScene.cpp:732, :860, :864). OK Studio has
+        // no crowd reveal, so the two do not meet today -- but that is a fact about today, not a guarantee.
+        // Note the two paths now agree in behaviour but are not pixel-identical: the editor's own graph quantises the
+        // fade through AlphaToMask (round(a*8)/8, KKPreviewActor.cpp:6067-6069) and this one does not.
+        if(Part.ItemDraw&&Actor->ItemAlpha<1.f)Material->SetScalarParameterValue(TEXT("__OK_RuntimeRevealOverride"),FMath::Clamp(Actor->ItemAlpha,0.f,1.f));
         // OK_SHARED_PARAM_DUMP=1 (debugging): an item instance's colour, shadow and light parameters.
         if(Part.ItemDraw&&FPlatformMisc::GetEnvironmentVariable(TEXT("OK_SHARED_PARAM_DUMP"))==TEXT("1")){FString Line;for(const TCHAR* N:{TEXT("_Color"),TEXT("_ShadowColor"),TEXT("_LightColor0"),TEXT("_WorldSpaceLightPos0"),TEXT("_ambientshadowG"),TEXT("_LineColorG")}){FLinearColor V;if(Material->GetVectorParameterValue(FMaterialParameterInfo(N),V))Line+=FString::Printf(TEXT(" %s=(%.3f,%.3f,%.3f,%.3f)"),N,V.R,V.G,V.B,V.A);}UE_LOG(LogTemp,Display,TEXT("OK shared item params part=%s parent=%s%s"),*Part.Name,*Name,*Line);}
         To.Materials[Part.NativePart]=Material;
@@ -283,6 +292,8 @@ static int32 OKPrepareCookedRole(AKKPreviewActor* Actor,FString& Error,double Bu
             if(!Outline){UE_LOG(LogTemp,Warning,TEXT("Outline of part %d (%s) left out: %s"),Part.NativePart,*Part.Name,*Error);Error.Reset();}
 #endif
             if(Outline&&Actor->ToonRampTex){UTexture* Existing=nullptr;if(Outline->GetTextureParameterValue(FMaterialParameterInfo(TEXT("_RampG")),Existing))Outline->SetTextureParameterValue(TEXT("_RampG"),Actor->ToonRampTex);}
+            // The outline fades with the item it outlines; the crowd does the same for its own outlines (:1910).
+            if(Outline&&Part.ItemDraw&&Actor->ItemAlpha<1.f)Outline->SetScalarParameterValue(TEXT("__OK_RuntimeRevealOverride"),FMath::Clamp(Actor->ItemAlpha,0.f,1.f));
             To.Outlines[Part.NativePart]=Outline;
         }
         return 1;
