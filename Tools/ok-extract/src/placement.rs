@@ -331,6 +331,21 @@ pub(crate) fn skin_mesh_impl(mesh:&mut ExtractedMesh,skel:&crate::pose::Skeleton
             };
             dump("rest", &mesh.rest_positions);
             dump("skin", &pos);
+            // Which bones drive each vertex, so the offline pass can say what OUR posing does to the segment
+            // over the iris. This is a one-sided description on purpose: the rest column is the bind geometry
+            // both sides share, so it says nothing about the original's posed eyelid, and a shortfall against
+            // it is not by itself a defect (2026-12-12).
+            let mut s = String::with_capacity(mesh.bone_idx.len() * 10);
+            for (bi, w) in mesh.bone_idx.iter().zip(&mesh.weights) {
+                let mut best = (0usize, 0.0f32);
+                for k in 0..4 { if w[k] > best.1 { best = (bi[k] as usize, w[k]); } }
+                s.push_str(&format!("{}:{:.2};", best.0, best.1));
+            }
+            crate::profile::line(format!("ok-extract: SKINBONE {} dominant n={} {s}", mesh.name, mesh.bone_idx.len()));
+            if std::env::var("OK_SKINREST").ok().as_deref() == Some("names") {
+                crate::profile::line(format!(
+                    "ok-extract: SKINBONENAMES n={} {}", skel.names.len(), skel.names.join(";")));
+            }
         }
         // The normals, which no declared-input list carries: they come from the vertices, so they vary over
         // the surface, they weigh most where the light term is small, and they differ per card because the
