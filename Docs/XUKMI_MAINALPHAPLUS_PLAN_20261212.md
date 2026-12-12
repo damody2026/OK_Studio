@@ -1705,3 +1705,53 @@ are made）」）⇒ 那是 `AKKPreviewActor` 造 component 的那條路，**不
 ⇒ **而這一段本身是一個實例**：我差點報出「同一個集合寫了兩次」——
 **而兩張名單長得像，不代表它們答同一個問題**（同一句話的另一面：`:838` 那個合取的兩半也長得像那個行為本身）。
 
+---
+
+## 「一個看不見的部件怎麼擋住虹膜」：**解開了，而答案是兩個會寫深度的 pass**（2026-12-12）
+
+`xukmi/MainAlphaPlus`，1 個 subshader（LOD 600）、3 個 pass。**而它不在 `kk_decomp` 裡
+（mod 的 shader）⇒ 這一問只能從 shader 自己讀。**
+
+| pass | blend | **zWrite** | zTest | cull | stencil |
+|---|---|---|---|---|---|
+| 1 OUTLINE | One Zero | **1（無條件）** | 4 LEqual | 1 Front | 無（comp=8 Always、pass=Keep） |
+| 2 FORWARD | SrcAlpha OneMinusSrcAlpha | **由屬性 `_AlphaOptionZWrite` 驅動** | 4 LEqual | 由 `_CullOption` 驅動 | 無 |
+| 3 SHADOWCASTER | One Zero | 1 | 4 | 0 | 無 |
+
+⇒ **我早先報的「FORWARD 是 ZWrite Off」是那個序列化欄位的值，而那個欄位只是 fallback** ——
+**真正的 ZWrite 來自材質的 `_AlphaOptionZWrite`。**
+⇒ **所以那三件事不矛盾**：一個**看不見**的部件，只要它所在的材質有一個**寫深度**的 pass，
+就能擋住後畫的虹膜 —— 而這裡有**兩個**候選：
+
+1. **OUTLINE pass 無條件 `zWrite=1`**，而 `cull=Front`（畫背面當外框殼）
+   ⇒ 它的顏色可以是不可見的（`_OutlineOn`／`_LineColorG`／alpha），**而深度照寫**；
+2. **FORWARD pass 的 ZWrite 由材質的 `_AlphaOptionZWrite` 決定**
+   ⇒ 若 c07 的 `cf_m_sirome_00` 把它設成 1，**那張透明的眼白就是一個深度遮罩**。
+
+⇒ **而 stencil 整支 shader 都沒有用**（三個 pass 都是 ref=0、comp=8 Always、pass=Keep）
+⇒ **「看不見卻能擋」不是 stencil 做的，是深度。**
+
+### 而 `_Cutoff` 在**三個** pass 的 uniform 清單裡都出現
+
+`_Cutoff`、`_AlphaOptionCutoff`、`_alpha_a`、`_alpha_b`、`_AlphaMask` 在 OUTLINE／FORWARD／SHADOWCASTER
+**三個**都列著 ⇒ **B 線讀到的 `_Cutoff 0.1` 不只作用在一個 pass**；
+而 `_AlphaMask` 是 null（A 線實測）⇒ **那個 clip 的遮罩分支不觸發**
+⇒ **一個不被 clip、而且寫深度的 pass 會在它整個 quad 上寫深度**，即使顏色全透明
+⇒ **那正是量到的「0 px 可見、而藏掉它虹膜側邊就出現」。**
+
+### 我們這一側缺的是什麼（而它不是一支新 shader）
+
+我們的 `ForgeEyeWhiteLod` 在 `Translucent` 名單裡（`KKRuntimeSharedMaterial.cpp:784`）
+⇒ `BLEND_AlphaComposite` ⇒ **UE 的半透明材質不寫深度**
+⇒ **所以我們的眼白擋不住虹膜，而這是一個 recipe 的性質，不是一支缺的 shader。**
+⇒ **修法方向：讓那個部件在那個階段寫深度**（UE 側：一個 depth-only 的提交，或讓那個 recipe 寫深度）
+⇒ **而成本與移植一支 shader 差一個數量級。**
+
+### 還缺的那一樣（一個讀數，不是我的檔）
+
+**c07 的 `cf_m_sirome_00` 上 `_AlphaOptionZWrite`／`_CullOption`／`_AlphaOptionCutoff`／`_Alpha`
+各是多少。** 那在卡的材質資料裡 ⇒ **A 線或一趟 CLI dump**。
+⇒ **而三支判讀**：`_AlphaOptionZWrite=1` ⇒ **FORWARD 就是遮擋者**（最單純）；
+`=0` ⇒ **遮擋者是 OUTLINE pass**（那麼我們連那個外框殼的深度都沒有）；
+**兩個都不是 ⇒ 遮擋者不是這個材質**（那就回到 B 線那個「那個 renderer 上有幾個材質」）。
+
