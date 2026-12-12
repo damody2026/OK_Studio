@@ -971,3 +971,50 @@ ok-extract: head detail slot part=cf_ohitomi_l02 cat=408 id=10 keys=["EyeTex"]
 ⇒ **若沒有 ⇒ 回到候選 1，整件歸 `EyeTex` 的差。**
 ⇒ **而這一格到此為止是我這一半能做的全部** —— 我方的程式與閘都查過，缺口只剩一個具名的輸入。
 
+---
+
+## 前景 stencil：兩步都答了，而它**不是**一個偏離原作的政策（2026-12-12）
+
+### 第一步：那兩個 flag 設在哪些部件上
+
+`Plugins/KKUnityBundle/.../KKPreviewRuntimeMaterials.inl`：
+
+| 行 | 內容 |
+|---:|---|
+| `:25` | `CVarOkForegroundOcclusion`＝**`ok.ForegroundOcclusion`**，預設 1，**Live** |
+| `:28-31` | `OKPreviewForegroundFacePart`：**`cf_O_mayuge`、`cf_O_eyeline`、`cf_O_eyeline_low`、`cf_Ohitomi_L/R`、`cf_Ohitomi_L02/R02`…** |
+| `:56-58` | 給那些材質設 `__OK_ForegroundStencil`／`__OK_ForegroundThrough`／`__OK_ForegroundNear` |
+| `:74` | 她**每一束頭髮**（role `hair_*`、HairDeck／Tripo；外框殼排除）寫進 custom depth ＋ 同一個 stencil |
+| `:131-132` | `__OK_ForegroundOcclusion`（她去掉頭髮的深度圖）＋ `__OK_ForegroundOcclusionOn=1` |
+
+⇒ **而下眼線 `cf_O_eyeline_low` 在那張清單裡。**
+
+### 第二步：它解決的是什麼 —— 而答案是「原作自己就這樣做」
+
+`:27` 的注解：**「Koikatsu's foreground parts (ChaForegroundComponent): the eyebrows and the eyes
+(eyelines, eyeballs, gag eyes)」** ⇒ **這是把原作的 `ChaForegroundComponent` 搬過來**，
+讓眼睛與眉毛**透過她的頭髮**看得見；而那張深度圖的作用是**只透過頭髮，不透過她身體其他部位**
+（`:26-31` 的注解：讀卡器原本沒有這個 capture，所以它的眼睛「畫在任何擋在前面的東西上」）。
+⇒ **所以這一項不該放在「與原作不同的顯示政策」清單裡** —— **它是一個原作行為的移植。**
+⇒ 而 `0` 退回只用距離猜（`ok.ForegroundNear`），而**全 101 張卡量過：沒有任何 Near 值能同時滿足兩種情形**
+（`Docs/FOREGROUND_EYES_NEAR.md`）⇒ **那個 cvar 的存在理由注解裡寫著「for the negative test」。**
+
+### 但它有一個具名的候選，正好對上 B 線那條「多畫出來的線」
+
+`:76-78` 的注解：**「Her eyes, brows and eyelines are translucent and write no depth,
+so they cannot occlude themselves.」**
+⇒ **所以在我們這邊，下眼線不可能被上眼線或眼球遮住** ——
+而原作的前景部件之間有自己的繪製順序與遮擋關係。
+⇒ **那是「我們畫了一條原作不顯示的線」的一個可檢查的機制**，而它與貼圖完全無關
+（正好解釋 B 線量到的「兩側貼圖 736 對 736 全部重疊」）。
+⇒ **而反面臂不是 `ok.ForegroundOcclusion 0`**（那只關掉遮擋那一半，stencil 那一半還在）
+⇒ **要把 `cf_O_eyeline_low` 從 `OKPreviewForegroundFacePart` 的清單裡拿掉跑一次**
+（一行、我的檔、要兩個目標）⇒ **而先要一個更便宜的讀數：那條線是不是真的落在頭髮上**
+（若它不在頭髮上，前景機制根本沒有參與，這個候選就排除）⇒ **那一個讀數在 B 線那邊。**
+
+### 而我自己錯過一次，記下來
+
+我第一次 grep 這兩個 flag 時只找 `*.cpp`／`*.h`／`*.rs`，**結論是「它只出現在人群房間」** ——
+而讀卡器那一整套就在 **`.inl`** 裡。**這棵樹把大量材質與 shader 的接線放在 `.inl`**，
+所以**一個漏掉 `.inl` 的 grep 會漏掉讀卡器的材質接線**，而它的回報是一個「不存在」的結論。
+
