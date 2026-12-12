@@ -1656,6 +1656,17 @@ pub(crate) fn color_accessory_meshes(
             // A serialized null _MainTex uses the shader's white default.
             // ParsedBundle's convenience texture fallback can be another slot.
             let null_main=m.mat.as_ref().is_some_and(|mat| mat.slot("_MainTex").is_none_or(str::is_empty));
+            // **Which of the four conditions decided the hair's albedo.** The original binds a *null*
+            // `_MainTex` on `cf_m_hair_b_01_00` at runtime while we hand over a 1024 texture, and this
+            // branch already substitutes the shader's white default for exactly that case -- so the
+            // question is never "is the branch missing" but "which field kept it from firing". One line,
+            // four fields, because any one of them alone reads as the answer (2026-12-12).
+            let slot_name = m.mat.as_ref().and_then(|mat| mat.slot("_MainTex")).unwrap_or("-").to_owned();
+            crate::profile::line(format!(
+                "ok-extract: HAIRALBEDO part={} material={} null_main={null_main} main_from_me={main_from_me} \
+                 slot_name={slot_name} had_png={} (substitute fires when had_png=false or null_main && !main_from_me)",
+                m.name, m.mat.as_ref().map_or("-", |mat| mat.name.as_str()),
+                m.texture_png.as_ref().map_or(0, Vec::len)));
             if m.texture_png.is_none() || (null_main && !main_from_me) {
                 m.texture_png=crate::unity::solid_png([1.0;4],8,8);
             }
