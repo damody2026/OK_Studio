@@ -307,7 +307,9 @@ pub(crate) fn skin_mesh_impl(mesh:&mut ExtractedMesh,skel:&crate::pose::Skeleton
     // not something our placement introduced; `skin` is after our bind poses and bone worlds, so a
     // difference between the two columns is ours. Only `hitomi` matched before, which left the diagnostic
     // unable to answer the one question it exists for (2026-12-12).
-    if std::env::var("OK_SKINDIAG").is_ok() && (ln.contains("hitomi") || ln.contains("sirome")) {
+    if std::env::var("OK_SKINDIAG").is_ok()
+        && (ln.contains("hitomi") || ln.contains("sirome") || ln.contains("eyeline"))
+    {
         let (r0, r1) = crate::pose::aabb(&mesh.rest_positions);
         let (s0, s1) = crate::pose::aabb(&pos);
         eprintln!(
