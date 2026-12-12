@@ -1176,3 +1176,46 @@ KKPreviewRuntimeMaterials.inl:214-215   同一個約定（「sRGB, the values th
 「回傳的是 `ChaFileBody.skinMainColor`，**卡存的 sRGB**；`ItemColorOverrides`（`KKPreviewActor.h:259`）
 收的也是 sRGB，而 `KKPreviewActor.cpp:6078` 自己解碼。」
 
+---
+
+## 那個眼白的排序缺口：**根因不在名單上，而批准的那個修法會出事**（2026-12-12）
+
+### ① 批准的修法（把 `ForgeAlphaMasked` 加進 `IsEyeWhite`）是錯的
+
+`ForgeAlphaMasked = 2` 是**通用**的 Forge alpha-masked recipe，指派條件在
+`KKRuntimeSharedMaterial.cpp:346`（`_OKNativeAlphaOpaque == 1`）與 `:351`（`bForceMasked`）
+—— **與眼睛無關**，任何 alpha-masked 的 Forge 材質都走它（衣服、配件…）。
+⇒ **把它整支放進 `IsEyeWhite`，會讓每一個走它的部件在人群／街區的繪製順序裡被當成眼白**
+⇒ **那是一個比原缺口大得多的回歸。**
+⇒ **所以那一刀沒有做**（而這一格我一行碼都沒改，**也不需要兩個 UE 目標**）。
+
+### ② 根因讀出來了：**替身丟掉了那個部件的「族」**
+
+c07 一趟 CLI（`exit=0`、439 行）：
+```
+me shader switch why=xukmi-standin role=head material=cf_m_sirome_00 want=xukmi/MainAlphaPlus
+                 registered=true was=**Shader Forge/toon_eyew_lod0** became=**Shader Forge/main_alpha**
+EYECASE part=cf_Ohitomi_L/R material=cf_m_sirome_00 shader=**Shader Forge/main_alpha**
+```
+⇒ **替身把眼白的 shader 從 `toon_eyew_lod0`（眼白族，其 recipe `ForgeEyeWhiteLod` **在** `IsEyeWhite` 裡）
+換成了 `Shader Forge/main_alpha`（通用 alpha，其 recipe **不在** 名單裡）。**
+⇒ **所以缺口不是「名單漏了一個成員」，是「替身把一個眼白降級成一個通用 alpha」** ——
+而排序失效只是那個降級的**後果之一**（另一個後果是它丟掉了眼白 shader 自己的著色）。
+
+### ③ 而最小爆炸半徑的修法在 **A 線**那一側，一個條件
+
+**`xukmi-standin` 選替身時，若 `was=` 是一支眼白 shader，就換成 `toon_eyew_lod0` 而不是 `main_alpha`。**
+⇒ 它一次解決三件：**部件保住眼白 recipe**（排序恢復）、**著色回到眼白 shader**（而那正是它被替身換掉前的那一支）、
+**而 `IsEyeWhite` 保持它原本的意思**（只收真的眼白 recipe）。
+⇒ **而它在 `accessories.rs`（A 線的檔）** ⇒ 交協調者派。
+⇒ **而一般化的那一句**：**一個替身要保住被替代者的「族」** ——
+`toon_eyew_lod0` → `main_alpha` 丟掉的不只是一支 shader，是**「這是一個眼白」這個事實**，
+而樹裡有好幾處（排序、`IsEyeWhite`、`IsIris`）是靠那個事實工作的。
+
+### ④ 曝險：這一格的大小還沒量，而量它的方法寫在這裡
+
+要答「幾張卡的眼白落在通用 recipe 上」，看的是 **`why=xukmi-standin` 且 `was=` 是眼白 shader** 的筆數
+（c08 不算：它的 `cf_m_sirome_00` 走 `xukmi/EyeWPlus`、`registered=true`、`tree-usable`
+⇒ recipe 是 `XukmiEyeWhite`，**在名單裡，沒問題**）。
+⇒ **12 張參考卡跑一輪就有數**（每張一次 CLI，不需要 Unreal）⇒ **而那個數該進修法那一笔，不是這一笔。**
+
