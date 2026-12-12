@@ -2565,6 +2565,55 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-12（一百七十三）`xukmi/*` 的全盘点：**三个不同机制，而那个「no card reaches it yet」已经过期**
+
+### 一、12 张参考卡上每一笔 `want=xukmi/*`（既有 log，无需重跑）
+
+| 卡 | want | 笔数 | `why=` | `registered=` | 机制 |
+|---|---|---|---|---|---|
+| c07 | `xukmi/MainAlphaPlus` | 4 | **`xukmi-standin`** | **true** | **接受**，走具名替身 recipe（`XUKMI_STANDIN`） |
+| c08 | `xukmi/EyeWPlus` | 4 | **`tree-usable`／`tree-cached`** | **true** | **名字照实送上去了**（`XUKMI_WITH_UE_PROGRAM`） |
+| c08 | `xukmi/SkinPlus` | 1 | `tree-no-usable-registration` | false | **拒绝**（`xukmi/* ⇒ false` 那一条） |
+| c03、c09 | `xukmi/HairPlusTess` | 各 2 | `tree-cached` | false | 拒绝（c03／c09 的牙齿，B 线已验证原作也载不进） |
+| c01 c02 c04 c05 c06 c10 c11 c12 | — | 0 | — | — | 不问 |
+| **`xukmi/MainItemPlus`** | — | **0** | — | — | **12 张里一张都不问** |
+
+### 二、所以那个阻塞的描述过期了，而过期的是 **UE 那一侧的注解**
+
+`KKRuntimeSharedMaterial.h` 的 `XukmiEyeWhite=71` 旁写着
+「ok-extract still keeps the prefab shader for every xukmi/ switch but MainItemPlus … **so no card reaches it yet**」
+⇒ **而 `accessories.rs:646-653` 已经改成从一张清单拼那个条件**，而那一段自己的注解写着
+「the hand-written one refused `xukmi/EyeWPlus` for months after UE grew its program (**measured 2026-12-11**)」
+⇒ **`XUKMI_WITH_UE_PROGRAM = ["xukmi/MainItemPlus", "xukmi/EyeWPlus"]`** ⇒ **c08 今天就是 `tree-usable registered=true`。**
+> **所以那个「一行试点」不必做 —— 它已经在树里，而 c08 的四笔眼白现在就能拍。**
+
+### 三、而 c07 与 c08 **不是**同一格（协调者问的那一句）
+
+**三个机制，而它们的处置完全不同**：
+1. **c07 `MainAlphaPlus`**：**接受**，走 `XUKMI_STANDIN` 的具名替身 ⇒ **不是「落回 vanilla」**，而且那个清单自己带着双向的钉子（名字拿到 UE 程式就必须搬到另一张清单，否则例外会无声过期）；
+2. **c08 `EyeWPlus`**：**已经通了**（上面二）；
+3. **c08 `SkinPlus`**：**唯一真正被拒的**，而理由在 `:557-566` 的 `ME_SHADER_HELD`——**「a recipe we can draw beats a name we cannot」**，而两支 shader 我们都没有。
+⇒ **所以两格不并，而「并掉两格」那个预期要撤回。**
+⇒ **而那个正对照（`MainItemPlus`）在 12 张上一张都不问** ⇒ **若照原计画拿它当正对照，会得到一个「什麼都没发生」的结果，而那正是协调者担心的「把『路不通』与『没有车』搞混」。**
+
+## 2026-12-12（一百七十二）那个 0.04 下限那一格的处置（**唯一还缺的是一个是或否**）
+
+```
+成因：定案（c12，语料里唯一的黑髮卡；原作 SetColor(_Color, baseColor) 无条件，
+      而我们的「和 ≤ 0.04 就跳过」让我们选了 endColor 0.15）
+分母：20 张卡里只有 c12 被影响（skipped=baseColor：c01..c11 共 0 笔、8 张本机卡 0 笔、c12 4 笔）
+      ⇒ 那个下限不在保护任何卡，它只在制造这一格
+正确性：送 0 是对的（原作的行为里没有那个下限的依据）
+风险  ：只有 c12 会变，而它变成原作那样（黑髮卡的黑）
+修法  ：已在树里，预设关（OK_HAIR_BASECOLOR=1）
+验收  ：B 线已验 —— 髮区 45.2 → 9.8，原作 7.7，gloss 带在同一个位置，均值／sd／分位／剖面全部对上
+        ⇒ 9 倍变 1.3 倍
+★状态★：**等使用者授权才翻预设**（不是等更多读数）—— 「不要翻产品预设」是使用者给的约束，
+        而协调者明确答覆它没有被解除、它也不会去取得授权
+残差  ：翻了之後 1.3 倍，剩下在 rim 与那张主贴图上（而那张贴图在 c01 上已证实无可见後果）
+```
+**翻预设时该一起做的两件**：**①把那个 `> 0.04` 整个拿掉，不要留成 fallback ②留一支反向臂 `OK_HAIR_BASECOLOR=floor` 给前後对拍。**
+
 ## 2026-12-12（一百七十一）那一格的範围限定，与它在「单卡结论」那个曝险里的位置
 
 **範围**：**c12 是语料里唯一的黑髮卡** ⇒ **髮族那一格的成因（我们挑 `endColor`）在这个语料上只影响这一张。**
