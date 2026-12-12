@@ -919,3 +919,55 @@ enum 72 → 兩個巨集 → `Names[]` 尾端 `M_XukmiSkin` → 三個上界（`
 **「一支轉抄的程式也不會缺項」** ⇒ **所以轉抄程式的差，一定在輸入上**（貼圖、uniform、或 varyings）。
 ⇒ **這一條可以直接用在將來每一支轉抄的 recipe 上。**
 
+---
+
+## 虹膜：三個候選收斂到一個具名的輸入 `_expression`（2026-12-12）
+
+一趟 CLI（`OK_RTSITE=_expression,_overtex1,_overtex2,_MainTex`，c08，KK 樹，`exit=0`，348 行）
+加三次定點讀碼，把三個候選逐個處理：
+
+### 候選 3（`_overtex1/2` × `_isHighLight`）：**我們有送，排除**
+
+```
+ok-extract: catalog texture cat=410 id=1 key=EyeHiUpTex   -> cw_t_hitomi_hi_u_001  bytes=9241
+ok-extract: catalog texture cat=411 id=2 key=EyeHiDownTex -> cw_t_hitomi_hi_d_002  bytes=7778
+```
+而 `head_body.rs:25-45` 是眼睛**自己的**那條路：`kind=2`（`toon_eye_lod0`／`KKUTSeye`），
+`textures[0]`←`overtex1`／`EyeHiUpTex`、`textures[1]`←`overtex2`／`EyeHiDownTex`，
+而 `:58` 的 `_isHighLight` 預設 **1**。
+⇒ **兩張高光貼圖解析到了、閘也開著** ⇒ **候選 3 在解析這一層排除。**
+⇒ **而 `:428` 那個 `if !ln.contains("hitomi")` 的排除不是缺陷**：
+它把 `_overtex1/2/3`、`_expression` 從**通用**的額外貼圖迴圈裡拿掉，**因為眼睛走自己那條路**。
+**（這一點差點被我讀成一個缺陷 —— 一個 `if !hitomi` 看起來像在排除虹膜，而它是在避免兩條路重複。）**
+
+### 候選 2（`_expression` × `_exppower`）：**我們很可能沒送，而這是唯一剩下的我方缺口**
+
+* `:428` 把 `_expression` 從通用迴圈排除（虹膜）；
+* 而全樹唯一往 `_expression` 放東西的地方是 **`extract.rs:1739`**，而它的來源是
+  **`studio_eyes` ＋ `eye_set::expression_png(game_root, set)`** ⇒ **那是 Studio 的眼睛集合，不是人物卡。**
+⇒ **所以一張人物卡的虹膜，`_expression` 走的是宣告的預設 `black`。**
+⇒ 而程式裡它的作用是 **`:44-46 r1 = lerp(r1, _expression, r2.w × _exppower.x)`**，
+而 `_exppower` 宣告的預設是 `(1,0,1,0)` ⇒ **權重 ＝ `_expression` 自己的 alpha。**
+⇒ **黑 ＋ alpha 0 ⇒ 不動** ⇒ **若原作那一張在虹膜上緣有 alpha，原作在那裡被壓暗而我們完全沒有**
+⇒ **那正好產生「原作 22–45 而我們 114–218」這種量級的差。**
+
+### 候選 1（`_MainTex`）：仍開著，而多了一個事實
+
+```
+ok-extract: head detail slot part=cf_ohitomi_l02 cat=408 id=10 keys=["EyeTex"]
+            material=cf_m_hitomi_00 tint=[0.7447573, 0.737704, 0.79105407, 1.0] me_color=None
+```
+⇒ **我們的虹膜 `_MainTex` 是 `EyeTex` 被 `tint` 染過的**（又一個「烘進去」）
+⇒ **而 `tint_png` 在 byte 空間相乘**（`head_body.rs:571` 的注解）⇒ 那會讓暗端**更暗**，
+**所以它解釋不了「我們更亮」** ⇒ **候選 1 仍要 A 線比兩側的 `EyeTex`，但它的方向不利。**
+⇒ 另記：交付給虹膜的 `_shadowcolor` ＝ `[0.814, 0.850, 0.902]`（`EYECASE` 行），
+而它在 `:8-22`／`:59` 只是一個溫和的調變。
+
+### 所以下一個讀數是原作側的，而它很具體
+
+> **原作的 `cf_m_hitomi_00` 有沒有綁一張 `_expression`？而那張在虹膜**上緣**有沒有 alpha？**
+
+⇒ **若有 ⇒ 這一格的修法是「把卡的 expression 貼圖送進 `_expression`」，而它在 `head_body.rs`（A 線）**；
+⇒ **若沒有 ⇒ 回到候選 1，整件歸 `EyeTex` 的差。**
+⇒ **而這一格到此為止是我這一半能做的全部** —— 我方的程式與閘都查過，缺口只剩一個具名的輸入。
+
