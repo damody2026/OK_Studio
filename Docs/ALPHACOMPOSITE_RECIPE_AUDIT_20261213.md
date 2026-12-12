@@ -90,3 +90,53 @@ UE 的 `BLEND_AlphaComposite` 要的是**預乘**的輸入：**`dst = Emissive +
 ⇒ **而「`o0.w` 從 0 起跳」那個讀數仍然成立**，只是它的來源是貼圖 alpha：
 **所以一個**貼圖本身半透明**的道具，在這條路上仍然會被多加 `src.rgb·(1−a)`。**
 
+## 把那個淡出釘死：**打包版走共用 parent ⇒ 那個滑桿完全不生效**（2026-12-13）
+
+**搜字：Studio 道具淡出 打包版不生效**
+
+**① 兩條路，而只有一條實作了淡出**
+```
+**legacy／執行時那條路**（每個部件自己的材質）：**有實作**
+   `KKPreviewActor.cpp:6061`  ShadowParams.ItemAlpha = item_draw ? clamp(ItemAlpha,0,1) : 1
+   `:6067-6069`               `main_item_studio_alpha` ＋ AlphaToMask ⇒ 再乘 round(a×8)/8（對 8x MSAA 的覆蓋）
+   `:7076`                    ItemAlpha<1 ⇒ Blend 改成 translucent
+   `:2926-2936`               **Opacity ＝ 貼圖 alpha × 一個常數（＝ItemAlpha）** ⇐ 淡出真正發生的地方
+**共用 parent 那條路**：**沒有實作**
+   `KKPreviewRuntimeMaterials.inl:224` 把它塞進 `Part.Values["_OKItemAlpha"]`
+   而 `_OKItemAlpha` **不是任何 shader 的 uniform**（不在 `ForgeStudioBindings.inl` 的名單上）
+   唯一讀它的是 `KKRuntimeSharedMaterial.cpp:296`，而那裡只用它**選 recipe**
+   ⇒ **而 `Opacity` ＝ `o0.w` ＝ `2·saturate(2×貼圖 alpha) − 1`**（`ForgeStudioProgram.inl:19-22`）
+```
+**② 而哪一條路被走，由 `#if WITH_EDITOR` 決定**
+```
+`KKPreviewRuntimeMaterials.inl:226`：`#if WITH_EDITOR  if(Actor->ItemAlpha<1.f){++Uncovered;return 1;}`
+⇒ **編輯器裡**：淡出中的道具被踢出共用 parent，改走 legacy ⇒ **淡出是對的**
+⇒ **打包版裡**：那一段不存在 ⇒ 走共用 parent ⇒ **淡出完全不生效**
+```
+⇒ **⇒ 一句話**：**打包版走共用 parent ⇒ `Opacity` ＝ 貼圖 alpha ⇒ **那個滑桿完全不生效**
+（道具的不透明度不隨它改變）。**
+⇒ **而那是「不生效」，不是「亂掉」** ——
+**畫面上仍然是一個正常的道具，只是它不會淡；貼圖不透明的道具就一直不透明。**
+⇒ **（而「`o0.w` 從 0 起跳」那個讀數仍然成立，只是來源是貼圖 alpha ⇒
+  一個**貼圖本身半透明**的道具，在這條路上仍然會被多加 `src.rgb·(1−a)`。）**
+
+**③ 它是一個 bug，不是一個忠實度選擇** ⇒ 所以**不進那個材質包**：
+**判準在內部（淡出就該淡出）、不必重烘（這是現有 parent 的執行時行為）、而原作沒有這條路。**
+⇒ **而要在畫面上驗它，只有打包的 Studio 那一趟算**（編輯器裡它永遠是對的 ⇒ 假通過）
+⇒ **所以它綁在一個具名事件上：**下一次打包 Studio 時必跑****。
+
+**④ 而這一類錯以後抓得到了**：`Tools/tests/test_part_values_readers.lua`
+（每個塞進 `Part.Values` 的鍵都要有人讀；負臂種一個只寫不讀的鍵；
+`OK_PART_VALUES_NO_KNOWN=1` 讓它在今天的樹上就 FAIL 以證明它有牙）。
+
+## 順手的那張清單：`Part.Values` 的 18 個鍵，**兩個沒到畫面**
+
+| 類別 | 幾個 | 哪些 |
+|---|---:|---|
+| **就是 shader 的 uniform 名** | 7 | `_MainTex_ST`／`_ShadowColor`／`_ShadowExtend`／`_alpha`／`_overtex2_ST`／`_rotation2`（＋`_EyeHighlight` 經翻名） |
+| **刻意的「我們的名字 → shader 的名字」翻譯** | 9 | `_ShadowDepth`→`_ambientshadowG.a`（`:430`）、`_LineDepth`→`_LineColorG.a`（`:491`）、`_LineWidth`→`__OK_OutlineWidth`／`_linewidthG`（`:488`／`:490`）、`_VerticalShift`→`_KanoVerShift`（`:492`）、`_EyeHighlight`→`_isHighLight`（`:400`）、`_OverColor1`→`_overcolor1`（`:400`）、`_SpecularHeight`／`_LineTexOn`（`:406` 的直通名單）、`_OKEyeExpressionUVPrepared`（`:397` 的契約檢查）、`__OK_MainOpaquePlus`（`:1364` 的分支） |
+| **沒到畫面** | **2** | **`_OKItemAlpha`**（只選 recipe ⇒ 淡出不生效，見上）、**`_EyeRotations`**（`KKRuntimeMaterial.cpp:262` 寫它，**全樹沒有任何一處讀它** ⇒ 死重；而共用路徑刻意把 `_rotation` 歸零、改用備好的 UV，所以它不是畫面缺陷） |
+
+⇒ **所以那條「沒有名字的線」不是一個普遍的漏洞：樹上 16/18 都接上了，而 9 個是**刻意**改名的**
+⇒ **而剩下那兩個，一個是 bug（淡出），一個是死重（`_EyeRotations`）。**
+
