@@ -302,7 +302,12 @@ pub(crate) fn skin_mesh_impl(mesh:&mut ExtractedMesh,skel:&crate::pose::Skeleton
     }) else {
         return false;
     };
-    if std::env::var("OK_SKINDIAG").is_ok() && ln.contains("hitomi") {
+    // Eye white as well as iris: the pair is the point. `rest` is the source mesh's own vertices in bind
+    // space, so if the two parts' rest z already interleave, the interleaving is the ORIGINAL asset's and
+    // not something our placement introduced; `skin` is after our bind poses and bone worlds, so a
+    // difference between the two columns is ours. Only `hitomi` matched before, which left the diagnostic
+    // unable to answer the one question it exists for (2026-12-12).
+    if std::env::var("OK_SKINDIAG").is_ok() && (ln.contains("hitomi") || ln.contains("sirome")) {
         let (r0, r1) = crate::pose::aabb(&mesh.rest_positions);
         let (s0, s1) = crate::pose::aabb(&pos);
         eprintln!(
