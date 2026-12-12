@@ -3231,6 +3231,27 @@ pub(crate) fn extract_session_from_info(
                                     [d.raw_uvs[0].iter().all(|uv| uv == &[0., 0.]),
                                      d.raw_uvs[1].iter().all(|uv| uv == &[0., 0.])],
                                     part.positions.len());
+                                // **那兩層高光**綁的是什麼****（2026-12-12）。一個單位的 ST
+                                // **不代表沒有綁貼圖**，而反過來也不代表綁了一張有內容的：
+                                // 一張 1×1 的占位（PNG 約 106 bytes）在畫面上等於沒畫。
+                                // ⇒ 而參考那一側若沒有那個高光 mod，它那一層是 null ⇒ **我們若畫了，
+                                //   那兩側就不是同一個畫面，而「我們對」會被報成「我們差」**
+                                //   —— 所以這一行印的是 **bytes 與 PNG 的 IHDR 尺寸**，不是 ST。
+                                let tex=|b:&Option<Vec<u8>>|->String{match b{
+                                    None=>"none".into(),
+                                    Some(v)=>{let d=if v.len()>=24 {
+                                        format!("{}x{}",u32::from_be_bytes([v[16],v[17],v[18],v[19]]),
+                                                        u32::from_be_bytes([v[20],v[21],v[22],v[23]]))
+                                    } else {"?".into()};
+                                    format!("{}B/{d}",v.len())}}};
+                                let line2=format!("IRISTEX part={key} overtex1={} overtex2={} \
+                                    enabled={} slots=[{}]",
+                                    tex(&d.textures[0]), tex(&d.textures[1]), d.enabled,
+                                    part.source_material.as_ref().map(|m|m.tex_slots.iter()
+                                        .map(|(k,_)|k.as_str()).collect::<Vec<_>>().join(","))
+                                        .unwrap_or_default());
+                                eprintln!("ok-extract: {line2}");
+                                crate::ffi::ffi_log(1,&line2);
                                 eprintln!("ok-extract: {line}");
                                 crate::ffi::ffi_log(1,&line);
                             }
