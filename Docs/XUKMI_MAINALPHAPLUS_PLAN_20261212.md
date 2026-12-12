@@ -1914,4 +1914,32 @@ $Globals（size 800、61 個 vector）：
    「主深度緩衝裡的寫入」**，所以這一項要先讀引擎的材質設定再說。
 ⇒ **所以落刀前還缺一樣：那三個候選裡哪一個真的在主深度緩衝裡留下深度。**
 ⇒ **而那是一個我可以自己驗的讀數**（一個小場景 ＋ 一次截圖），但它不是一行碼。
+### 那趟 `Cull` 探針：**`ForgeSkin` 雙面是對的** —— 而我排第一的那個判斷錯了（2026-12-12）
+
+來源：`<KKS>/kks_decomp/plugins/KKS_Plugins/KKS_MaterialEditor/KK_Plugins.Resources.EC_Shaders.unity3d`
+（這棵樹讀 Forge shader 的既有來源，`generate_runtime_forge_eyew.lua:6` 用的就是它）。
+
+```
+Shader Forge/main_skin
+  pass 1 OUTLINE       cull=1（Front）  zWrite=1  zTest=4
+  pass 2 FORWARD       **cull=0（Off ⇒ 雙面）**  zWrite=1  zTest=4
+  pass 3 SHADOWCASTER  cull=0           zWrite=1  zTest=4
+（而 cull 旁邊沒有屬性名 ⇒ 它不是屬性驅動的）
+```
+
+⇒ **判讀二命中：`Cull Off` ⇒ 今天把 `ForgeSkin` 當成雙面是**對的**** ⇒ **那一對劃掉。**
+⇒ **而那個不對稱反過來了**：**可疑的是 `KoikanoSkin`（今天單面）**，不是 `ForgeSkin`。
+⇒ 而 `Koikano/main_skin` **不在這個 bundle 裡**（它是 Koikano 那個 mod 自己的 shader）
+⇒ **要讀它要找 Koikano 的 bundle** —— 照今晚那條「mod 的東西要讀 mod 本身」。
+
+### 而我要記下我自己錯在哪
+
+我把 `ForgeSkin` 排第一，理由是：**每個角色都用到／雙面會露出身體內面／半透明處疊一次／三角形兩倍。**
+⇒ **那四條每一條都成立，而結論是錯的** —— **因為它們全部是「雙面**不好**」的論證，
+而問題問的是「**原作是不是雙面**」。**
+⇒ **原作就是雙面的**（而那也解釋了為什麼原作的身體在開口處也會露內面 —— 那是它本來的樣子）。
+⇒ **規矩**：**一個關於渲染「應該怎樣」的合理論證，不是關於原作「是怎樣」的證據** ——
+而這一次那個論證強到讓我把它排第一，**而一趟探針把它推翻了**。
+⇒ **而那正是「內部不一致是便宜的訊號」那條規矩的邊界**：**不一致只告訴你「這兩個之中有一個可疑」，
+它不告訴你是哪一個** —— 而我當時憑合理性挑了一個，**挑錯了。**
 
