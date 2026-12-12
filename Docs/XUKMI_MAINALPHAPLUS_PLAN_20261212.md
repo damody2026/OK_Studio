@@ -2483,4 +2483,37 @@ A 線量到的那兩個面（眼白對虹膜）的深度：**交錯**
 ⇒ 而那也把今天那條規矩用了第二次：
 **「在建一個機制之前，先確認那個機制作用得上」** ——
 **而這一次更前面一步：**先確認那個機制解釋得了那個症狀****。
+### 虹膜那三個 uniform：**不必建置、不必領 slot，碼裡就答完了**（2026-12-12）
+
+A 線問「畫虹膜時**實際填進**那三個 uniform 的是什麼」。共用材質那一側逐行讀：
+
+| uniform | 填什麼 | 來源 |
+|---|---|---|
+| `_LightColor0` | **`Scene.Light`，而它的預設是 `FLinearColor::White`** | `KKRuntimeSharedMaterial.cpp:423`；預設在 `KKRuntimeSharedMaterial.h:8`，**而沒有任何一處把它設成別的** |
+| `_shadowcolor` | **卡片自己的值**（`P.Values`） | `:472` ——「`_ShadowColor`／`_shadowcolor` 取卡的值，**而只排除 `KoikanoSkin`**」；`:480` 的強制白**只對 `_ShadowColor`**，不對 `_shadowcolor` |
+| `_ambientshadowG` | **`Scene.Ambient` ＝ `(0.019, 0.027, 0.039)`**，alpha 來自 `_ShadowDepth` | `:430`；常數在 `KKRuntimeDisplayProfile.cpp:11` |
+
+⇒ **命中 A 線的判讀②**：**`_LightColor0` 是白的，而 `_shadowcolor` 是卡的值** ⇒ **幅度要重算。**
+⇒ **而那個白是從一個 struct 預設來的，不是一行政策** ——
+**A 線找到的那三處 force-white（`KKForgeAlpha.cpp:181` 等）在虹膜這一條路上沒有對應的一行，
+而結果一樣是白** ⇒ **所以「有沒有那一行」答不出「送進去的是不是白」。**
+
+### 而那個 ambient 常數我拿去對了反編譯（使用者的規定），**一字不差**
+
+`kks_decomp/Assembly-CSharp/ChaShader.cs:219`：
+```csharp
+public static void ChangeAmbientShaodwColor(float depth)
+{
+    Color value = new Color(0.019f, 0.027f, 0.039f);
+    value.a = depth;
+    Shader.SetGlobalColor(_ambientshadowG, value);
+}
+```
+⇒ **我們的 `(0.019f, 0.027f, 0.039f)` 就是原作的**，而 alpha ＝ depth 也對得上我們的 `_ShadowDepth`；
+而 `Manager/Character.cs:412` 用 `shadowDepth` 呼叫它，也對得上。
+而那行注解提的「Studio 的 128 灰是另一個模式」在 `Studio/SceneInfo.cs:166`
+（`ambientShadow = ConvertColor(128,128,128)`）**也對得上**。
+⇒ **⇒ `_ambientshadowG` 這一層排除**：**它不是 c08 那條暗帶的成因。**
+⇒ **而剩下兩個**：`_LightColor0` 白（而原作那一側是不是白，要 B 線在原作裡量）、
+`_shadowcolor` 走卡的值（**而那是三個裡唯一「每張卡不同」的**，所以它是暗帶「只在某些卡上」的唯一候選）。
 
