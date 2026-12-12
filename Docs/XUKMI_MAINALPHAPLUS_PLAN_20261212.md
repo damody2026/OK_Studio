@@ -3545,14 +3545,28 @@ r0.w + r0_old·(1 − r0.w)  ＝  **lerp(r0_old, 1, r0.w)**   ← 往常數 1 �
 **而畫面上未驗，因為驗它需要的正是本件申請的那次重烘。**
 ⇒ **⇒ 落完必須量**：那幾列的 **+8–9 消失**，
    而 **`ForgeGlasses`／`BetterMatcap`／`XukmiItem` 一個像素都不准動**
-   （後兩族的 alpha ≡ 1 ⇒ 兩種 blend 等價 ⇒ **它們是這次改動的免費對照組**：
+   （後兩族的 alpha ≡ 1 ⇒ **`a≡1` 時 `AlphaComposite` 與 `Translucent` 恆等 ⇒ 這兩族的「不動」是代數保證的**，
+    不是經驗上的 ⇒ **它們一動，該懷疑的是烘焙／守門，不是這個名單改動**：
     它們與被改的那一項走同一條烘焙、同一個守門、同一次重烘，
     所以「它們不動」排掉了「整條路壞了」這個解釋）
 ```
 ⇒ **而為了驗它去重烘任何既有的 parent 是不行的**（使用者的硬規定），**包括「只烘一個來試試」。**
 ⇒ **而那張逐項判過的清單留在這份檔裡**（`AlphaComposite 不預乘 影層提亮` 那一節）：
-**7 支裡 1 支正確（`ForgeGlasses`）、2 支無害（`BetterMatcap`／`XukmiItem`）、1 支確定是缺陷（本件）、
-3 支同一風險但未查（`KKUSSAlpha`／`ForgeStudio`／`Goo`）** ⇒ **那三支**不在這次改動內**。**
+**7 支已經逐支判完**（完整那張表在 [`Docs/ALPHACOMPOSITE_RECIPE_AUDIT_20261213.md`](ALPHACOMPOSITE_RECIPE_AUDIT_20261213.md)）：
+**1 支正確（`ForgeGlasses` 自己預乘）、2 支無害（`BetterMatcap`／`XukmiItem` 的 `a≡1` ⇒ 兩種 blend 恆等，
+而那個「不動」是**代數保證**的 ⇒ 它們是本件的免費對照組）、1 支確定是缺陷（本件）**，
+而剩下三支**都不收進本件**，理由各不相同：
+```
+`ForgeStudio`：原作那一支是 **cutout**（`zwrite 1`／`queue 2450`／`alpha_to_mask true`）
+   ⇒ 對原作忠實的那一個我們**已經有了**（同一支 shader 的 `ForgeStudioOpaque` ⇒ `BLEND_Masked`）
+   ⇒ 而 `ForgeStudio` 只在 **Studio 自己把道具淡出**時才用 ⇒ **那是我們的功能，沒有「原作」可比**
+   ⇒ **但那個提亮在這個功能上仍然存在**（淡出中的 Studio 道具會偏亮），而它是另一件事
+`Goo`：原作 **`zwrite 1`／`queue 2450`** ⇒ 會寫深度的 alpha-test
+   ⇒ **問題不是「哪一個 blend」，是「它該不該是半透明」** ⇒ 具名缺口，待一個讀數
+`KKUSSAlpha`：原作 `zwrite 0`／`queue 3000` ⇒ 真的半透明 ⇒ 問題確實是哪一個 blend
+   ⇒ **具名缺口：它的 `rtBlend0`，或一張用它的卡的畫面讀數**
+```
+⇒ **所以這個包**不是一次完整的掃描**，而缺口是具名的：上面那三行。**
 
 ## 一件**已經撤回**的提案（留著，證明查過）
 
