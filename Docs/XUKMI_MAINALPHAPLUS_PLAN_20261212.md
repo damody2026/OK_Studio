@@ -3081,4 +3081,36 @@ OKRuntimeSharedMaterialTranslucent 的名單裡有：**ForgeEye、ForgeEyeWhite�
 ⇒ **⇒ 建議 (b)，而它要重烘 ⇒ 進同一個使用者閘，與那兩項合成一次重烘。**
 ⇒ **而在那之前，(c) 可以當一個**反面臂****：**把 EyeSort 反過來，那兩條帶應該消失而瞳孔被蓋掉** ——
 **若那樣做之後那兩條帶**還在**，那麼這整段機制是錯的。**
+### 照新 brief 掃一次：**虹膜上唯一「隨位置變化的暗化項」就是 `_shadowcolor` 那一路**（2026-12-13）
+
+A 線的新 brief 是「找一個**在虹膜表面上變化**的暗化項，不要再找全域常數」。
+我把 `ForgeEye` 自己宣告的全部輸入列了一次，逐個對那個形狀：
+
+```
+貼圖（4 支，GForgeEyeForwardTextures 的順序就是 Texture0..3）：
+  Texture0 = **_MainTex**     (:36)
+  Texture1 = **_expression**  (:45)   ← 瞳孔表情（愛心／星星），走 TEXCOORD3
+  Texture2 = **_overtex2**    (:50)
+  Texture3 = **_overtex1**    (:53)
+uniform：_Cutoff _LightColor0 _MainTex(_ST) _WorldSpaceCameraPos _WorldSpaceLightPos0
+         _ambientshadowG _exppower _expression(_ST) _isHighLight _overcolor1 _overcolor2
+         _overtex1(_ST) _overtex2(_ST) _rotation **_shadowcolor**
+```
+
+**逐個排除**：
+| 候選 | 為什麼不是 | 依據 |
+|---|---|---|
+| `_expression` | **它是硬閘，不是柔性差異**：`KKRuntimeSharedMaterial.cpp:394-396` 在 `_OKEyeUVPrepared != 1` 時**拒絕**那個部件 ⇒ **若它壞了那個部件根本不會走 ForgeEye**，不會只是偏亮 | 實讀 `:394-396` |
+| `_overtex1`／`_overtex2` | 兩支的**預設貼圖是 "black"**，而 `:55` 取 `max(r3,r4)`、`:58` 往它 lerp ⇒ **黑 ⇒ 權重 0 ⇒ 什麼都不改** ⇒ 缺了它**不會讓我們偏亮** | bindings 的 `TEXT("black")`、`:50-58` |
+| `_exppower`／`_isHighLight`／`_rotation` | **純量** ⇒ 不隨位置變化（而那正是 brief 排除的那一類） | bindings |
+| `_ambientshadowG` | **已結案**：rgb 被 0.4 地板吃掉（兩側都是）；alpha 那一半在 B 線的 `a=0` 臂上 | `7ff58a2a1` |
+| **`_shadowcolor`** | **唯一同時滿足三件的**：①**隨位置變化**（它乘在那個光照／陰影權重上，而那個權重由法線與光向的 dot 算出：`:62-73` 的 `r0.w`、`cb0[8].x`、`cb0[10].x`）②**在暗處咬得深**（它本來就是陰影那一側的顏色）③**每張卡不同**（`:472` 取卡片自己的 `P.Values`，而全樹只有 `KoikanoSkin` 被排除） | `:472`、`:62-73` |
+
+⇒ **⇒ 所以新 brief 與我們三天前就標出的那個候選**收斂到同一個輸入**** ——
+**而 A 線的 `s` 分層（c08 0.29–0.39、c12 0.17–0.30、c01 0.17–0.29）正是「每張卡不同的一個係數」該有的形狀，
+而不是一個常數倍。**
+⇒ **而那一格缺的仍然是同一件事**：**c08／c12／c01 的 `_shadowcolor` 卡值** ——
+**而那在這棵樹開不了（KK 卡／KKS 遊戲根），所以它是 A 線的 `material_editor.rs` 那一側。**
+⇒ **而我能補的一句**：**若三張卡的 `_shadowcolor` 依 c08 < c12 ≈ c01 排序，那條 `s` 曲線就被解釋了；
+若三張一樣，那麼 `_shadowcolor` 也排除，而那時這一格**沒有候選了****。
 
