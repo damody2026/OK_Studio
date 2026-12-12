@@ -307,8 +307,18 @@ pub(crate) fn skin_mesh_impl(mesh:&mut ExtractedMesh,skel:&crate::pose::Skeleton
     // not something our placement introduced; `skin` is after our bind poses and bone worlds, so a
     // difference between the two columns is ours. Only `hitomi` matched before, which left the diagnostic
     // unable to answer the one question it exists for (2026-12-12).
+    // `cf_O_face` is in the gate because the thing that draws the iris's top edge turned out not to be
+    // the eyeline but the upper EYELID, which lives on the face mesh: the original's upper edge reads
+    // 829-831 across nearly every column (flat => a lid), while the curved lower edge is the iris itself.
+    // Without the face mesh here, the only parts we could measure were the two that do NOT draw that
+    // edge. Note the cost: this mesh has thousands of vertices, so the `OK_SKINREST` dump below writes
+    // one very long line for it -- that is why it sits behind a second env var and is meant for an
+    // offline pass, never for a normal run (2026-12-12).
     if std::env::var("OK_SKINDIAG").is_ok()
-        && (ln.contains("hitomi") || ln.contains("sirome") || ln.contains("eyeline"))
+        && (ln.contains("hitomi")
+            || ln.contains("sirome")
+            || ln.contains("eyeline")
+            || ln.contains("cf_o_face"))
     {
         let (r0, r1) = crate::pose::aabb(&mesh.rest_positions);
         let (s0, s1) = crate::pose::aabb(&pos);
