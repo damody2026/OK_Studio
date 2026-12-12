@@ -862,3 +862,60 @@ enum 72 → 兩個巨集 → `Names[]` 尾端 `M_XukmiSkin` → 三個上界（`
 | `OK_EYES_OPEN_MAX=0.67` | 量測用的桿子，補「我們的眼開比原作大」 | 蓄意，是補償 ⇒ 那一格修好要拿掉 |
 | 眼部材質的 `__OK_ForegroundStencil=1` / `ForegroundOcclusionOn=1` | 可能把我們那條下眼線推到臉的上面（c01 上我們畫了一條原作不顯示的線，而兩側貼圖完全相同：736 對 736 全部重疊） | **未驗**（B 線剛找到） |
 
+---
+
+## 虹膜那條暗帶：著色那一半答完了（2026-12-12）
+
+### ① 我們現在畫 `cf_m_hitomi_00` 的是 `ForgeEye`，而它是**轉抄**的
+
+`Shader Forge/toon_eye_lod0` **沒有具名對應** ——
+它走 `KKRuntimeSharedMaterial.cpp:325` 那個啟發式：
+`Blend=translucent` ＋ `Unlit` ＋ **`EyeDraw==2`** ＋ metadata 裡 `material.shader == "Shader Forge/toon_eye_lod0"`
+⇒ **`EKKRuntimeMaterialRecipe::ForgeEye`**。
+⇒ 而 `ForgeEyeProgram.inl`（79 行）是 `generate_runtime_forge_eye.lua` 從原作 DXBC 轉抄的
+⇒ **所以兩側跑的是同一支程式** ⇒ **「原作有一項而我們沒有」在這一格裡不可能**
+（那是協調者三支判讀的第一支，**排除**）。
+
+### ② 那支程式的項，逐行定位（cb 索引由 bindings 的 offset/16 得出）
+
+| 行 | 做什麼 | 項 |
+|---:|---|---|
+| 8–22 | `_ambientshadowG`（`cb0[13]`）與 `_shadowcolor`（`cb0[11]`）合成一個環境/陰影因子 | `r0` |
+| 23–33 | 用 `_rotation`（`cb0[12]`）把 `v1.xy` 繞中心旋轉，再套 `_MainTex_ST`（`cb0[3]`） | UV |
+| **34** | **`Texture0` ＝ `_MainTex`** ⇒ 虹膜底色 | **`r1`** |
+| 35–43 | 由 `v5`/`v6`/`v7`（切線框）算一個**視角相關**的偏移（×−0.06），套 `_expression_ST`（`cb0[9]`），取樣 **`Texture1` ＝ `_expression`** | `r2` |
+| 44–46 | **`r1 = lerp(r1, r2, r2.w × _exppower.x)`**（`cb0[10]`） | **`_expression` 覆蓋** |
+| 47–49 | `v2.xy` ＋ `_overtex2_ST`（`cb0[6]`）取樣 **`Texture2` ＝ `_overtex2`**，乘 `_overcolor2`（`cb0[7]`） | `r3` |
+| 50–52 | `v1.zw` ＋ `_overtex1_ST`（`cb0[4]`）取樣 **`Texture3` ＝ `_overtex1`**，乘 `_overcolor1`（`cb0[5]`） | `r4` |
+| 53 | **`r3 = max(r3, r4)`** | 兩個 over 取 max |
+| 54–56 | **`r1 = lerp(r1, r3.yzw, r3.x × _isHighLight.x)`**（`cb0[8]`） | **over 覆蓋** |
+| 57–58 | alpha ＝ 幾個 max | — |
+| 59– | 乘上 `r0` | 環境/陰影 |
+
+### ③ 所以那條暗帶只能來自三個輸入之一，**而其中兩個只在真的送了才會壓暗**
+
+```
+候選 1：_MainTex 本身（虹膜貼圖裡就有那條帶）        ⇒ **A 線那一半**
+候選 2：_expression × _exppower（視角相關的覆蓋）    ⇒ 宣告的預設是 **black**，而 r2.w=0 時 lerp 不動
+候選 3：_overtex1/2 × _isHighLight                  ⇒ 宣告的預設是 **black**，而 r3.x=0 時 lerp 不動
+```
+⇒ **關鍵的不對稱**：**候選 2 與 3 走預設（黑、alpha 0）時對畫面「沒有作用」**
+⇒ **所以「我們比原作亮 80–180」與「我們少送了其中一個」是相容的**
+（原作送一張帶暗帶的 `_expression`／`_overtex`，我們回退到黑 ⇒ 我們就少了那次壓暗）
+⇒ **而它同時與候選 1 相容** ⇒ **兩者要用一個讀數分開，而那個讀數是我的：**
+```
+下一步（我這一半）：跑一趟讀卡器，印出 cf_m_hitomi_00 實際收到的
+  _MainTex / _expression / _overtex1 / _overtex2 四張貼圖（有沒有、尺寸）
+  與 _exppower / _isHighLight / _overcolor1 / _overcolor2 四個 uniform 的值
+  ⇒ 有 OK_RTSITE 可用（material_editor.rs:923，逐屬性）
+⇒ 若 _expression 或 _overtex 是黑的預設而 _isHighLight/_exppower 非零 ⇒ **我們少送了一張貼圖**
+⇒ 若四張都送到而值相符 ⇒ **整件歸 _MainTex ⇒ 交 A 線**
+```
+
+### ④ 而這一格的判讀表因此要改寫
+
+協調者寫的三支判讀裡，第一支（「原作有一項而我們沒有」）**在轉抄的程式上不成立** ——
+**而那正是它自己今晚立的那條**：「一支轉抄的程式不必我們理解語義」的另一面是
+**「一支轉抄的程式也不會缺項」** ⇒ **所以轉抄程式的差，一定在輸入上**（貼圖、uniform、或 varyings）。
+⇒ **這一條可以直接用在將來每一支轉抄的 recipe 上。**
+
