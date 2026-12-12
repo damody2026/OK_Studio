@@ -550,7 +550,7 @@ fn me_shader_registration_derive(game_root: &Path, shader: &str) -> (bool, Optio
         crate::tree_answers::record("me-shader", question.as_bytes(), &found);
         return found;
     }
-    if shader.to_ascii_lowercase().starts_with("xukmi/") && (shader_family(shader).contains("main_item_studio") || xukmi_forge_stand_in(shader).is_some()) {
+    if shader.to_ascii_lowercase().starts_with("xukmi/") && (shader_family(shader).contains("main_item_studio") || xukmi_forge_stand_in(shader, "").is_some()) {
         me_shader_why("xukmi-standin");
         return (true, None);
     }
@@ -651,6 +651,21 @@ pub(crate) fn me_shader_registration_in_tree(game_root: &Path, shader: &str,
         let usable=if XUKMI_WITH_UE_PROGRAM.iter().any(|n|shader.eq_ignore_ascii_case(n)) {
             crate::unity::shader_bundle_has_dxbc(&bundle,shader)
         } else if shader.to_ascii_lowercase().starts_with("xukmi/") { false } else {crate::unity::shader_bundle_has_legacy_dxbc(&bundle,shader)};
+        // **What adding a name to the list would actually buy.** The `false` arm above is a blanket
+        // refusal, so for a `xukmi/*` outside the list the real question -- does this bundle carry a
+        // program we could use? -- is never asked, and a reader cannot tell "we refused it" from "there
+        // was nothing to take". The bundle here comes from the zipmod that registered the name
+        // (`zipmod_bundle_named`), which is the same source a shader dump reads, so these two values say
+        // whether a one-line list addition is enough or whether `usable` would still refuse it.
+        if shader.to_ascii_lowercase().starts_with("xukmi/") {
+            crate::profile::line(format!(
+                "ok-extract: XUKMIUSABLE shader={shader} in_list={} usable={usable} \
+                 would_dxbc={} would_legacy_dxbc={} bundle={bundle_name} zip={}",
+                XUKMI_WITH_UE_PROGRAM.iter().any(|n|shader.eq_ignore_ascii_case(n)),
+                crate::unity::shader_bundle_has_dxbc(&bundle,shader),
+                crate::unity::shader_bundle_has_legacy_dxbc(&bundle,shader),
+                zip.file_name().map_or_else(|| "-".into(), |n| n.to_string_lossy().to_string())));
+        }
         if usable {
             me_shader_why("tree-usable");
             let found = (true, crate::unity::shader_bundle_declares_property(&bundle, shader, "_rimV"));
@@ -931,8 +946,27 @@ pub(crate) fn me_shader_registered(game_root: &Path, shader: &str) -> bool {
 /// The Shader Forge clothes shader a xukmi Vanilla+ one replaces, drawn by its program: their blend state and alpha follow
 /// it (`shader_family`). Without it a Material Editor switch to xukmi/MainAlphaPlus was dropped and the garment stayed
 /// opaque (2026-11-12, extra.png's skin-tight suit: its top drew its whole texture, its lower half none).
-pub(crate) fn xukmi_forge_stand_in(shader: &str) -> Option<&'static str> {
+/// The eye-white shaders, by name. **Keep this equal to the names UE's `OKRuntimeSharedMaterialIsEyeWhite`
+/// answers true for** (`KKRuntimeSharedMaterial.cpp:782` over `KoikanoEyeWhite`, `ForgeEyeWhite`,
+/// `ForgeEyeWhiteLod`, `KKUTSEyeWhite`, `XukmiEyeWhite`; the name→recipe lines are `:307`, `:310`, `:318`).
+/// Spelled out rather than matched by substring: a count -- or a gate -- is only as good as its pattern,
+/// and "contains eyew" would also take a mod's `my_eyewear` (2026-12-12).
+pub(crate) const EYE_WHITE_SHADERS: &[&str] = &[
+    "shader forge/toon_eyew_lod0", "shader forge/toon_eyew",
+    "xukmi/eyewplus", "kkutseyew", "koikano/main_eyew",
+];
+pub(crate) fn is_eye_white_shader(shader: &str) -> bool {
+    EYE_WHITE_SHADERS.iter().any(|n| shader.eq_ignore_ascii_case(n))
+}
+pub(crate) fn xukmi_forge_stand_in(shader: &str, was: &str) -> Option<&'static str> {
     if !shader.to_ascii_lowercase().starts_with("xukmi/") { return None; }
+    // **A stand-in must not move the part out of its family.** `xukmi/MainAlphaPlus` on c07 sits on
+    // `cf_m_sirome_00`, whose prefab shader is `Shader Forge/toon_eyew_lod0`; standing in with the
+    // generic `main_alpha` took the part out of the eye-white family, which costs two things at once:
+    // UE's `IsEyeWhite` no longer recognises it (so the "eye white draws before the iris" ordering fix
+    // stops applying to it) and the eye-white program's own shading is gone. Keeping the eye-white
+    // shader it replaces preserves both, and leaves UE's list meaning what it says (2026-12-12).
+    if is_eye_white_shader(was) { return Some("Shader Forge/toon_eyew_lod0"); }
     match shader_family(shader).as_str() {
         "shader forge/main_alpha" => Some("Shader Forge/main_alpha"),
         "shader forge/main_opaque" => Some("Shader Forge/main_opaque"),
@@ -987,7 +1021,7 @@ pub(crate) fn apply_me_shader(
         let (registered, has_rim) = if shader.is_empty() { me_shader_why("empty"); (false, None) }
             else { me_shader_registration(game_root, shader) };
         if registered {
-            material.shader = xukmi_forge_stand_in(shader).map_or_else(|| shader.clone(), str::to_owned);
+            material.shader = xukmi_forge_stand_in(shader, &was).map_or_else(|| shader.clone(), str::to_owned);
             // The previous Shader declaration no longer applies after
             // MaterialAPI.SetShader, including when its answer was false.
             material.shader_has_rim = has_rim;
@@ -1656,6 +1690,21 @@ pub(crate) fn color_accessory_meshes(
             // A serialized null _MainTex uses the shader's white default.
             // ParsedBundle's convenience texture fallback can be another slot.
             let null_main=m.mat.as_ref().is_some_and(|mat| mat.slot("_MainTex").is_none_or(str::is_empty));
+            // **Which of the four conditions decided the hair's albedo.** The original binds a *null*
+            // `_MainTex` on `cf_m_hair_b_01_00` at runtime while we hand over a 1024 texture, and this
+            // branch already substitutes the shader's white default for exactly that case -- so the
+            // question is never "is the branch missing" but "which field kept it from firing". One line,
+            // four fields, because any one of them alone reads as the answer (2026-12-12).
+            // **And the entry line below is what tells "the condition was false" from "this function is
+            // not on the card's path at all".** A missing `HAIRALBEDO` alone cannot: the fifth way an
+            // instrument stays silent is that the code producing it never ran this pass. Reading the code
+            // instead gives a plausible answer derived from two unverified conditions (2026-12-12).
+            let slot_name = m.mat.as_ref().and_then(|mat| mat.slot("_MainTex")).unwrap_or("-").to_owned();
+            crate::profile::line(format!(
+                "ok-extract: HAIRALBEDO part={} material={} null_main={null_main} main_from_me={main_from_me} \
+                 slot_name={slot_name} had_png={} (substitute fires when had_png=false or null_main && !main_from_me)",
+                m.name, m.mat.as_ref().map_or("-", |mat| mat.name.as_str()),
+                m.texture_png.as_ref().map_or(0, Vec::len)));
             if m.texture_png.is_none() || (null_main && !main_from_me) {
                 m.texture_png=crate::unity::solid_png([1.0;4],8,8);
             }
@@ -1899,6 +1948,41 @@ pub(crate) const XUKMI_WITH_UE_PROGRAM: &[&str] = &["xukmi/MainItemPlus", "xukmi
 pub(crate) const XUKMI_STANDIN: &[&str] = &["xukmi/MainAlphaPlus"];
 
 #[cfg(test)]
+mod xukmi_stand_in_family_tests {
+    use super::{is_eye_white_shader, xukmi_forge_stand_in, EYE_WHITE_SHADERS};
+    /// **A stand-in must keep the part in the family its prefab shader put it in.** c07's
+    /// `cf_m_sirome_00` asks for `xukmi/MainAlphaPlus` over `Shader Forge/toon_eyew_lod0`; standing in
+    /// with the generic `main_alpha` dropped it out of UE's `IsEyeWhite` set, taking the eye-white
+    /// ordering fix and the eye-white shading with it.
+    ///
+    /// **The assertion is the invariant, not today's choice of name.** "An eye white stands in as
+    /// `toon_eyew_lod0`" is one way to satisfy it; if `xukmi/MainAlphaPlus` ever gets a UE program of its
+    /// own, the right answer becomes that name instead, and a test pinned to `toon_eyew_lod0` would fail
+    /// the correct fix. So this pins **the stand-in does not leave the family** (2026-12-12).
+    ///
+    /// Reverse-armed: delete the `is_eye_white_shader(was)` line in `xukmi_forge_stand_in` and the first
+    /// assertion goes red (the stand-in becomes `Shader Forge/main_alpha`, which is not an eye white).
+    #[test]
+    fn a_stand_in_over_an_eye_white_shader_stays_an_eye_white_shader() {
+        // Every name on the list, in either spelling: whatever we stand in with must still be an eye white.
+        for name in EYE_WHITE_SHADERS.iter().map(|n| n.to_string())
+            .chain(EYE_WHITE_SHADERS.iter().map(|n| n.to_uppercase()))
+        {
+            let stood_in = xukmi_forge_stand_in("xukmi/MainAlphaPlus", &name)
+                .expect("an eye white must get a stand-in");
+            assert!(is_eye_white_shader(stood_in), "{name} stood in as {stood_in}, which is not an eye white");
+        }
+        // And a part that was NOT an eye white keeps the family stand-in it always had.
+        assert_eq!(xukmi_forge_stand_in("xukmi/MainAlphaPlus", "Shader Forge/main_alpha"),
+            Some("Shader Forge/main_alpha"));
+        assert_eq!(xukmi_forge_stand_in("xukmi/MainOpaquePlus", "Shader Forge/main_opaque"),
+            Some("Shader Forge/main_opaque"));
+        // The list is spelled out for this reason: a substring gate would take a mod's eyewear with it.
+        assert!(!is_eye_white_shader("mymod/my_eyewear"));
+        assert!(!is_eye_white_shader("shader forge/toon_eye_lod0"));
+    }
+}
+
 mod me_shader_xukmi_gate_tests {
     /// Both forms the UE side writes the comparison in (`Shader==TEXT("x")` and
     /// `Shader.Equals(TEXT("x"),ESearchCase::IgnoreCase)`). A rewrite into a table or a loop makes this find

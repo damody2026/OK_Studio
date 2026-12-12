@@ -6315,7 +6315,13 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 		}
 		else if (Lower.Contains(TEXT("eyeline")) && Lower.Contains(TEXT("low")))
 		{
-			Part.EyeSort = 5;
+			// Before the upper stroke, so the upper eyeline covers it. Koikatsu's foreground parts are
+			// ordered by renderQueue alone (ChaForegroundComponent lists the eye parts, SetRenderQueue_Custom
+			// writes materials[id].renderQueue = isSetQueue ? m_queues : m_queuesBackup) and none of them
+			// writes depth, so what hides the lower stroke there is the upper one drawing after it. This
+			// sat at 5 (after the upper stroke's 4) and drew the lower stroke on top: the card reader showed
+			// a lower eyeline the original hides.
+			Part.EyeSort = 3;
 		}
 		else if (Lower.Contains(TEXT("eyeline")))
 		{
@@ -6324,7 +6330,7 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 			// splits the shadow into a coincident *_kage component. Equal UE
 			// priorities let its skin-coloured pixels cover the stroke depending
 			// on the render-proxy tie break. Reserve a distinct layer for each.
-			Part.EyeSort = Lower.EndsWith(TEXT("_kage")) ? 3 : 4;
+			Part.EyeSort = Lower.EndsWith(TEXT("_kage")) ? 4 : 5;
 		}
 		else if (Lower.Contains(TEXT("mayuge")))
 		{

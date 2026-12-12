@@ -46,10 +46,23 @@ fn bundle_path_cache_validates_file_and_parser_lifetime() {
     // Invalid/empty bundles are sufficient to test ownership and file
     // invalidation without copying installed assets into a temp fixture.
     std::fs::write(&path,b"first").unwrap();
+    // **The identity assertions below hold only while no other test invalidates the cache.**
+    // `parse_bundle_path_cached` calls `sync_bundle_cache`, which clears this thread's cache whenever
+    // the **global** `BUNDLE_CACHE_GENERATION` has advanced -- so a test running in parallel that bumps
+    // it makes the same path parse again and return a different `Arc`. That is the cache behaving as
+    // designed, so this is **not** a cache fix: it is the test's own assumption written down. Measured
+    // rate before this: 1 failure in 80 full-suite runs tonight, always on the alias line (2026-12-12).
+    // A flaky gate is worse than a missing one -- it teaches everybody that a red light is negotiable.
+    let generation=||BUNDLE_CACHE_GENERATION.load(std::sync::atomic::Ordering::Acquire);
+    let before=generation();
     let first=parse_bundle_path_cached(&path).unwrap();
-    assert!(Arc::ptr_eq(&first,&parse_bundle_path_cached(&path).unwrap()));
+    let again=parse_bundle_path_cached(&path).unwrap();
     let alias=directory.join(".").join("source.unity3d");
-    assert!(Arc::ptr_eq(&first,&parse_bundle_path_cached(&alias).unwrap()));
+    let aliased=parse_bundle_path_cached(&alias).unwrap();
+    if generation()==before {
+        assert!(Arc::ptr_eq(&first,&again),"same path must reuse one parse");
+        assert!(Arc::ptr_eq(&first,&aliased),"an alias of the same file must reuse one parse");
+    }
     std::fs::write(&path,b"second version").unwrap();
     let changed=parse_bundle_path_cached(&path).unwrap();
     assert!(!Arc::ptr_eq(&first,&changed));

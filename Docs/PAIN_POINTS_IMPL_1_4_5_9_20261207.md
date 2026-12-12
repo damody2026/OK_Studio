@@ -12886,9 +12886,15 @@ That standard sent three things away, and **all three were judged under our own 
 | the hair `_ShadowColor` difference | closed, B line measured 0 px | after the `_MainTex` fix |
 | the `toon_eyew_lod0` CLI pass | dropped | after the `_MainTex` fix |
 
-**The trigger, written to be executed, not interpreted:** *once the `_MainTex` fix has landed and B line
-has confirmed it, re-run the UV2 arm and the `_ShadowColor` arm once each on c12 and see whether they now
-have a picture consequence.* Until then these are **not** permanent refusals.
+**The trigger, written to be executed, not interpreted:** *once the `OK_HAIR_BASECOLOR` arm has landed
+and B line has confirmed it, re-run the UV2 arm and the `_ShadowColor` arm once each on c12 and see
+whether they now have a picture consequence.* Until then these are **not** permanent refusals.
+
+**Reworded 2026-12-12:** the trigger first named the `_MainTex` fix. That cause was retracted (B line
+measured c01: our texture leaves no visible signature), and the cut that will actually land is
+`OK_HAIR_BASECOLOR` -- the original takes `baseColor` unconditionally while our "skip when the sum is
+<= 0.04" floor sends c12 a 0.15 where the original sends 0. **A trigger that names a retracted cause
+never fires, which is the same failure as having no trigger at all.**
 
 ## AR205  The derivation now lives in the file the next person opens
 
@@ -12902,4 +12908,250 @@ hand-written comment would have been silently dropped at the next regeneration. 
 **generator** -- as two module-level constants emitted into the headers -- and also applied to the files
 as they stand, so it is both present now and durable. Checked: the generator still parses
 (`loadfile` -> `syntax ok`), and both constants are referenced at the two header sites.
+
+## AR206  Correction: the comment I committed carried a retracted conclusion -- rewritten
+
+`1ac3cb8b8` wrote into `ForgeHair*{Program,Bindings}.inl` that our extra `_MainTex` is the whole-head
+brightness difference. **B line then measured c01 (brown hair) and that half is false**: the two sides'
+hair interiors agree in mean (128.0 against 129.9), in standard deviation (18.3 against 19.6) and in row
+profile, so our texture behaves like the white default. **Rewritten in the generator and in all four
+generated files**: the first half stands (declared `white`, the original's slot empty 20/20, so its
+visible hair is gloss + rim + floors), and the second half now says what it actually is -- *a confirmed
+difference with no measured picture consequence, and do not reach for it as a cause without measuring*.
+The pinned c12 difference is named there as what it is: a `_Color` of 0.0196 against 0, one card.
+
+**That was my commit, and the error was mine to avoid**: I wrote a conclusion verified on one card into a
+shared code comment, and that card is the corpus's only black-haired one.
+
+## AR207  Correction: the "silent diagnostic" was not silent, it was gated -- and the gate's name
+
+I reported `log_rt_site` as a dark site. **Wrong.** `material_editor.rs:923-931` gates it on
+**`OK_RTSITE`** (`1` for every property, else a comma-separated list of properties; `OK_CARD_TEX_SIZES`
+implies `_DetailMask`). I had set neither.
+
+**Verified by running it:** `OK_RTSITE=_DetailMask ok-extract <KK> <out> c12.png`, `exit=0`, **25 RTSITE
+lines** across four sites (`unity.attach_material_texs` 22, `extract.me-detailmask-replaced`,
+`extract.me-detailmask-remarked`, `head_body...` 1 each).
+
+**And that run measures the face cut's scope directly, which beats my name listing:** on c12 the only part
+that comes out with `srgb=1` on `_DetailMask` is **`cf_O_face cf_m_face_00`** (mip11). `cf_O_canine` and
+`cf_O_tooth` (`cf_m_tooth`) and `o_tang` (`cf_m_tang`) all read `srgb=0`. **One part, and it is the face.**
+
+## AR208  The three landing points: all live, none abandoned, and one is pinned by a test
+
+The coordinator asked whether the three earlier attempts left dead code behind. **They did not.**
+
+* `resolve_head_detail_texture` -- alive, called from `extract.rs:1871` and `:1970`, `session.rs:4246`,
+  and six tests. `head_body.rs:1571-1594` is a test that exists precisely because the first version of the
+  cut only marked there: it asserts the call must keep marking the face's detail mask.
+* `unity::attach_material_texs` -- alive, and `unity.rs:5840` carries a comment recording that history.
+* the KKUTS early return -- no separate leftover found.
+
+**So there is nothing for A line to clean.** The cost of those four attempts was three rounds of landing,
+not dead code -- and the reason it took four is in the rule below.
+
+## AR209  Design note for `xukmi/MainAlphaPlus`: the blocker is in Rust, not in a missing program
+
+Written up in `Docs/XUKMI_MAINALPHAPLUS_PLAN_20261212.md` (read-only investigation, no implementation).
+The coordinator asked four questions; the fourth changes the order of the other three.
+
+**Q4 first.** We already have a `Xukmi*` family: `XukmiItem` from `xukmi/MainItemPlus`
+(`KKRuntimeSharedMaterial.cpp:287`) and `XukmiEyeWhite=71` from `xukmi/EyeWPlus` (`:310`).
+`MainAlphaPlus` is **not registered at all**, so it falls back to vanilla `main_alpha`.
+**But the enum's own comment states the real blocker** (`KKRuntimeSharedMaterial.h:28-31`): ok-extract
+keeps the prefab's shader name for every `xukmi/` switch except `MainItemPlus`
+(`accessories.rs me_shader_registration_derive`), "so no card reaches it yet"
+(`Docs/ERROR_LOG.md` 2026-12-08).
+
+⇒ **Two consequences.** Generating the `MainAlphaPlus` program today would be wasted: the name arriving
+at UE is still the vanilla one, so no card would select it. And **`XukmiEyeWhite` is a ready-made pilot**
+-- its UE half is complete and unreachable, so turning on that one Rust registration line tests the whole
+path (name arrives -> recipe selected -> parent found -> picture changes) **without generating anything**.
+**Recommended order: prove the path with `EyeWPlus` (one line, Rust, A line), then invest in the program.**
+
+**Q1.** Do not touch the vanilla `main_alpha` recipe: `ForgeAlphaMasked` and `ForgeAlphaTranslucent` are
+two of the most used recipes, and `main_alpha` also carries the whole depth-pass machinery across all
+three scenes (reader, crowd, street). A dedicated recipe instead -- and that needs no new mechanism,
+there are **ten existing generators** in `Tools/` following the same pattern, collected by
+`AdditionalMaterialPrograms.inl`.
+
+**Q3.** **Baking time**, by the two-column table: a new recipe's varyings, program, layout, parent name,
+blend mode, translucency and two-sidedness are all in the baked column. So it shares the rebake's cost
+structure -- **except** that `XukmiEyeWhite`'s comment records its parent was baked "with `-MissingOnly`",
+which bakes only the missing one. That makes adding a recipe far cheaper than the shelved full rebake.
+
+**Q2 and the unread half** are named in the note: `t12` has not been read on our side, and the `cb0[46]`
+/ `cb0[47]` property names still need B line's full material property table (the coordinator ruled the
+flat-table-to-`m_ConstantBuffers` join unnecessary). Also not counted: how many parts use vanilla
+`main_alpha` -- the Q1 conclusion does not rest on that number.
+
+## AR210  My "0.0196 cannot be a decode" was wrong, and the way it was wrong is the useful part
+
+I gave A line two hypotheses for c12's hair `_Color` of 0.0196, both resting on one premise:
+*0.0196 = 5/255 exactly, and the original reads 0, so ours is not a decoded value.*
+**A line had already answered it** (`425ed94b9`), and the premise is false:
+
+```
+c12's card has endColor = [0.15, 0.15, 0.15, 1]
+pick_hair_color skips a colour whose sum is <= 0.04, which skips baseColor [0,0,0,1]
+  and startColor [0,0,0,1] both -> it picks endColor
+KKRuntimeSharedMaterial.cpp:133-136 Convert(..., Gamma) -> Linear(0.15) = 0.019607
+-> matches B line's reading to six decimals
+```
+
+**It is a decode -- of a different input.** Neither of my hypotheses (the asset's serialized `_Color`
+surviving uncovered, `set_material_color` not writing) is the cause; **we picked a different field**.
+And `Linear(0.15) ~= 5/255` is a coincidence -- the very coincidence that made it look like an integer
+floor, which is also why one of the coordinator's three readings had it as "5/255 is a floor that keeps
+it off pure black". **Both of us lost a round to that coincidence, and what broke it open was the named
+field at the card end (`endColor`), not sharper arithmetic.**
+
+Rules taken from this, and from the coordinator's corrections, all in `MEASUREMENT_RULES.md`: the
+four causes of a silent instrument **with a fix for each** (the fourth being "its switch exists and we do
+not know its name"), measured scope beating a name listing as evidence for a gate, naming the input in a
+"cannot be a decode" argument, and an abandoned landing point leaving a guard rather than wreckage.
+
+## AR211  The rules-file consolidation is deferred, and why -- plus a duplicate of mine to merge
+
+The coordinator asked me to gather four rules into one continuous section in `MEASUREMENT_RULES.md`
+(the four facets of one theme: it did not speak / it is not on that path / nobody knows its switch /
+it reported but did not do it). **Not done, deliberately.**
+
+`git status` shows `Docs/MEASUREMENT_RULES.md` carrying **another line's uncommitted work** -- two
+sections, one on "a constraint can only be released by the side that set it" and one on "on a squashed
+history, `git log` finding nothing is not nothing". The project rule is explicit: when a file has someone
+else's uncommitted changes, **do not touch it**, because `git commit -o` takes that path's whole
+working-tree content and would commit their two sections inside my commit. A restructuring edit is the
+worst possible case for that collision, so it waits until they commit.
+
+**And while checking authorship I found a duplicate of my own** (`git blame`, both mine): line 15039
+「一支臂要先證明它在那條路上 —— 而這也適用於**還沒開始的工作**」 and line 15123
+「「一支臂要先證明它在那條路上」也適用於**還沒開始的工作**」 -- I wrote the same rule twice tonight, in
+two different commits. **To be merged in the same pass as the consolidation**, which is also the pass
+that will remove it: a file at 15,158 lines is exactly where a duplicate survives unnoticed.
+
+## AR212  B line's denominator for the hair colour: 1 of 10 cards, and `baseColor` on the other 9
+
+`9631850b3`: a CLI `HAIRCOLOR` run over ten cards (`OK_NOCACHE=1` -- with the cache warm it prints
+nothing, which is worth knowing before anyone repeats it).
+
+* **9 of 10 pick `baseColor` `[0.6904762, 0.49495864, 0.32057825, 1]`**, identical to the original
+  probe's `_Color`.
+* **c12 alone** skips `baseColor [0,0,0]` and `startColor [0,0,0]` (both sum <= 0.04) and picks
+  `endColor [0.15,0.15,0.15]`.
+
+So the scope of this defect is exactly "`baseColor` sums <= 0.04" -- **one card in ten**, and A line's arm
+already closes it (c12 9.8 against the original's 7.7). **And it finishes burying my two hypotheses**: on
+nine cards the card's colour *is* written and the asset's serialized `_Color` *is* covered, so neither
+"we keep the asset's value" nor "`set_material_color` does not write" can be what happens on c12 either.
+
+## AR213  Gate A closed by reading the original: we read one of its two registration sources
+
+`MaterialAPI.SetShader` gates on `LoadedShaders`, and `MaterialEditorPlugin.cs:330-360` fills that
+dictionary from **two** sources: the plugin's embedded `default.xml`, **and then every
+`Sideloader.Manifests` entry's `<MaterialEditor>` / `<KK_MaterialEditor>` element**. We read only the
+first. So the difference set needs no probe -- it is "every shader a zipmod manifest registers".
+
+Read directly from `[xukmi][KK] Vanilla Plus v1.3.1.zipmod`: its `<KK_MaterialEditor>` section registers
+**14** shaders, including `xukmi/EyeWPlus`, `xukmi/MainAlphaPlus` and `xukmi/SkinPlus` -- all three names
+we have been chasing.
+
+⇒ **c07 and c08 merge into one cell**, titled *we do not read the zipmod manifest's `<MaterialEditor>`
+section*. ⇒ **And it is a defect, not a product decision** -- reading that section implements the
+original's second registration source. My previous note's "opening gate A is a design decision" was
+wrong, and it was wrong because I assumed our list was the original's list. ⇒ And `MainItemPlus` being
+the sole exception is explained: someone special-cased the one name they needed instead of reading the
+source.
+
+⇒ **The pilot question dissolves**: once that section is read, `EyeWPlus` becomes `registered=true` by
+itself and `XukmiEyeWhite` immediately has traffic -- the pilot needs no decision first.
+
+## AR214  Correction from B line: the cache that ate `HAIRCOLOR` was the CLI's output folder
+
+I told B line a sql-key bump could narrow it. **Wrong for that case.** The line was
+`ok-extract: cache hit <outdir>, skip reparse` -- the whole parse was skipped because the output folder
+already had a `manifest.json`, which the game folder's `.ok_cache.sqlite` has nothing to do with. The
+narrow fix is a fresh output folder; `OK_NOCACHE=1` also works. **So "a path skipped by a cache" has two
+different caches behind it, and the advice differs** -- B line logged it as cause ⑤ in its own numbering
+(`09dbfc15c`); in this ledger it belongs under cause ③ (a line on a path we did not take) with the cache
+named, because which cache it is decides the fix.
+
+## AR215  Gate A moves from "needs measuring" to "needs scheduling"
+
+With the gate identified as `usable`'s "do we have a UE program", the three refused names
+(`SkinPlus` x1, `HairPlusTess` x2+2) need no reference-machine measurement at all: the answer is already
+known, and what is left is **a work estimate**, not a reading. Twelve of the Vanilla Plus manifest's 14
+names have no UE program; each is one more pass of the ten existing generators. A line is producing the
+scheduling table (name | has DXBC | how many `want=` across 12 cards | current `became=`), and the
+coordinator will order it by how many cards ask for it -- which is the "a positive control must have
+traffic" rule applied to scheduling.
+
+**And `ME_SHADER_HELD` stays in view as the model of a deliberate difference**: it states the policy
+(*a recipe we can draw beats a name we cannot*) **together with its cost** -- 28 of 101 OK cards' faces
+would leave `Shader Forge/main_skin`, and c08's four `EyeWPlus` parts came out as a generic `Material_N`.
+A deliberate difference that carries its own price is not an excuse; one that does not is.
+
+## AR216  I swallowed three of another line's sections, and the check that should have stopped me printed and was ignored
+
+`92cfe33a7` committed **61 insertions** into `MEASUREMENT_RULES.md` while my own three entries are about
+40 lines. The extra are three sections that are **not mine**:
+
+* 「兩側同一個概念，其實是兩個量：**三個形狀**」
+* 「注解裡的斷言要帶日期」
+* 「手上已經有的讀數，要把每一個欄位讀完再去讀碼」
+
+They are the other line in this tree writing up **the same three lessons the coordinator had asked me to
+record**, at the same time. So nothing is lost, but the attribution is wrong and **the file now states each
+of those three rules twice** -- their `##` version and my `###` version.
+
+**And the part that is worth more than the mistake:** my commit script *did* run
+`git status --short -- Docs/MEASUREMENT_RULES.md` first. It printed ` M`, and the script carried on to
+`git commit -o` anyway, because the check and the commit were in one script with nothing between them.
+**A check whose result nothing gates on is decoration** -- and it is worse than no check, because it
+leaves a line in the log that looks like the check passed.
+
+**Fixed in the template, not just noted:** the commit script now computes `git status --porcelain` for the
+exact paths, and `exit 1`s with the offending list before writing anything. This commit is the first to
+run through that gate.
+
+**Not rewriting history for it**: the content is correct and present, others may have pulled, and a
+rewrite of a shared branch costs more than the wrong attribution. The duplicate pairs get merged in the
+consolidation pass -- which now has a measured reason to happen rather than a tidiness one.
+
+## AR217  The consolidation pass, and the shape I chose for it
+
+`MEASUREMENT_RULES.md` is 15,000+ lines and shared by three lines of work, so I did **not** restructure
+the file. The edit is bounded to the 2026-12-12 tail (from 「一支臂…還沒開始的工作」 to EOF) and
+**verified**: the content before that line is byte-identical, 27 tail blocks became 23, and the four
+removed blocks are exactly the four intended duplicates.
+
+**The four pairs, which are the measured reason for this pass** (not tidiness): one is mine written twice
+in two commits; three are the coordinator asking both lines to record the same lesson. Two different
+causes, so two different fixes -- *one file at one time to one person* (stops simultaneous writing) and
+*a rule has one owner, others cite it* (stops duplicate writing).
+
+**What the new section adds beyond merging:** the family now opens with 「那一行說了而我們沒聽」 (the most
+frequent failure tonight, and the one the five-cause table cannot describe), the table carries ⑤a/⑤b split
+by their different fixes, and **every rule from tonight gets a second-scenario column** -- with
+「目前只有一個場景」 written in where there isn't one, because that mark is itself the warning that the rule
+is not yet proven to be a principle.
+
+**Not done, with what it waits for:** a table of contents / sectioning for the whole file stays a
+candidate, because that *is* the whole-file restructure; it waits for a moment with no one else's
+uncommitted changes **and** the user's agreement, since it affects three lines. And the coordinator asked
+for the gate rule at the file's head -- moving it there is that same restructure, so it sits at the head
+of this section instead, and I said so in the file rather than quietly not doing it.
+
+## AR218  Corrections to my own counts from A line's reading (`cf315f074`)
+
+* **15 shaders, not 14.** My grep pattern was `Name="xukmi/[A-Za-z]*"`, which cannot match
+  `xukmi/Debug/WireframeTess` -- the `/` ended the match. **A count is only as good as its pattern, and
+  mine silently excluded a whole shape of name.**
+* **The backlog is 2, not 11.** On these twelve cards only three of the fifteen are asked for at all:
+  `EyeWPlus` (4, already works), `MainAlphaPlus` (4, named stand-in), `SkinPlus` (1, deliberately held).
+  `MainItemPlus` and the other eleven: **zero**. So the estimate question becomes "one program, and how
+  much of it is shared", and the answer from AR-above is that the shared part dominates -- so the second
+  program is nearly free, which is why the two should be batched.
+* **And `MainAlphaPlus` lands on `cf_m_sirome_00` -- the eye white, not clothing.** Its first beneficiary
+  is the same region `SkinPlus` is measured on, which makes the batch tighter still.
 

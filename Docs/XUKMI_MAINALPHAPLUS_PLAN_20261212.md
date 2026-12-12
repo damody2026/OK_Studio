@@ -1,0 +1,1530 @@
+# `xukmi/MainAlphaPlus` 的最後一層覆蓋：設計筆記（2026-12-12）
+
+協調者問四件。**第 4 問先答，而它的答案改變了另外三問的順序**：問題不在「c07 走錯了站台」，
+也不只是「我們缺一支程式」，而是**我們根本沒有告訴 UE 那是一支 xukmi 的 shader**。
+
+本筆記只讀碼，沒有實作。範圍：讀卡器／人群／街區共用的 `KKRuntimeSharedMaterial` 那條路。
+
+---
+
+## 第 4 問（先答）：我們已經有一個 `Xukmi*` 族，而它到不了
+
+UE 這一側已經有兩個：
+
+| recipe | 選它的 shader 名 | 狀態 |
+|---|---|---|
+| `XukmiItem` | `xukmi/MainItemPlus`（`KKRuntimeSharedMaterial.cpp:287`） | 程式、bindings、parent 都在，**而且到得了** |
+| `XukmiEyeWhite=71` | `xukmi/EyeWPlus`（`:310`） | 程式、bindings、parent 都在，**而沒有任何卡到得了** |
+| （無） | `xukmi/MainAlphaPlus` | **沒有登記**，所以落回 vanilla `main_alpha` |
+
+而 `XukmiEyeWhite` 的 enum 注解自己寫著原因（`KKRuntimeSharedMaterial.h:28-31`）：
+
+> `ok-extract` still keeps the prefab shader for every `xukmi/` switch but `MainItemPlus`
+> (`accessories.rs me_shader_registration_derive`), so no card reaches it yet
+> (`Docs/ERROR_LOG.md` 2026-12-08).
+
+**所以阻塞的那一層在 Rust**：除了 `MainItemPlus`，每一個 `xukmi/` 的 Material Editor shader 切換，
+我們都把 **prefab 原本的（vanilla）shader 名**往上送 ⇒ UE 拿到的是 `Shader Forge/main_alpha`
+⇒ 它當然選 vanilla 的 recipe。
+
+⇒ **兩個直接的後果**：
+1. **就算今天把 `MainAlphaPlus` 的程式生成出來、recipe 加上去、parent 烘好，也不會有任何一張卡走到它**
+   —— 因為送上來的名字還是 vanilla 的。**先做 UE 那一半是白做。**
+2. **而有一個現成的試點**：`XukmiEyeWhite` 的 UE 那一半**已經完整**，只缺 Rust 那個名字。
+   ⇒ **把 `EyeWPlus` 的登記打開，是一個一行的改動，而它立刻可以驗證整條路**
+   （名字上來了嗎 → recipe 選對了嗎 → parent 找得到嗎 → 畫面變了嗎），
+   **而這一切都不必先生成任何新程式。**
+
+**⇒ 建議的順序**：**先用 `EyeWPlus` 證明那條路（一行，Rust，A 線），再投資 `MainAlphaPlus` 的程式。**
+若 `EyeWPlus` 那一行打開之後路不通，那麼 `MainAlphaPlus` 的程式生出來也不通，而我們會在**便宜**的那一步
+知道。這正是「一支臂要先證明它在那條路上」用在一個還沒開始的工作上。
+
+---
+
+## 第 1 問：那一步該落在哪裡
+
+**不要改 vanilla `main_alpha` 的 recipe。** 影響面是整批衣服：`ForgeAlphaMasked=2` 與
+`ForgeAlphaTranslucent=3` 是兩個最常用的 recipe，而 `main_alpha` 另外還掛著一整套 depth pass 機制
+（`KKRuntimeSharedMaterial.cpp:915-991`、`KKRuntimeSharedMaterial.h:38-62`、
+`OKCrowdRuntimeScene.cpp:119-900` 的人群版本、`KKPreviewActor.cpp:3880`／`:11513` 的 bias 實例）。
+動它會同時動到讀卡器、人群與街區三個場。
+
+**⇒ 加一個專屬 recipe，照現有的模式。** 那個模式已經有十個實例：`Tools/` 下
+`generate_runtime_forge_{eye,eyew,hair,nose}.lua`、`generate_runtime_kkut s.lua`、`generate_runtime_kkuss.lua`、
+`generate_runtime_koikano_{eye,eyew}.lua`、`generate_runtime_outlines.lua`、`generate_runtime_studio_alpha.lua`，
+產物進 `SharedShaders/` 並由 `AdditionalMaterialPrograms.inl` 收進來（`:68-69`、`:84-85` 就是兩個 Xukmi 的）。
+⇒ **這一格不需要新機制，只需要再走一次那個模式。**
+
+## 第 2 問：要交付什麼
+
+從原作那支 pixel program 讀到的（`--index 6`，sha `9770f471…`）：
+`o0.xyz = 著色×(1-a) + (t12.rgb × cb0[46].rgb × cb0[47].x)×a`，而 `a = t12.w × cb0[46].w`。
+
+* **顏色**：`cb0[46].rgb` 與卡的 `skinMainColor` 每通道在 2.5% 內（B 線量的）⇒ **從卡送**，
+  而那是 Rust 那一側的工作（牽到 A 線）。
+* **`t12`**：**未讀**。它在我們這一側是什麼、拿不拿得到，我沒有量過 —— 而這是這一格最需要的那個讀數。
+  具體要讀的是：**那支 program 的 `cb0[n]` 名字與 `t12` 的 slot 名**，而那要把扁平表接到
+  parsed form 的 `m_ConstantBuffers`（協調者先前裁定那個接合**不必做**，改由 B 線 dump 材質的完整屬性表）
+  ⇒ **所以這一問的下一步是 B 線那張屬性表，而不是我再讀一次 DXBC。**
+* **而 `cb0[47].x` 沒有 saturate** ⇒ 它可以大於 1 ⇒ 交付時不要自己夾。
+
+## 第 3 問：烘焙期還是執行時
+
+**烘焙期。** 照那張兩欄表（`KKRuntimeSharedMaterial.cpp` 檔頭）：一個**新 recipe** 要的
+`OKRuntimeSharedMaterial{Varyings,Program,Layout}`、`...ParentName`、`...BlendMode`、`...Translucent`、
+`...TwoSided` **全部在烘的那一欄** —— 由 `Tools/GpuPoseAudit/.../PrepareRuntimeSharedMaterial.cpp:263`
+寫進 `/Game/IndependentResources/RuntimeMaterials/`。
+⇒ **所以它與重烘那件事是同一個成本結構，要一起排**（協調者要的就是這一句）。
+⇒ 而 `XukmiEyeWhite` 的注解說它的 parent 是「baked into the current roots with `-MissingOnly`」
+⇒ **`-MissingOnly` 是現成的做法：只烘缺的那一個，不重烘整批** ⇒ **這讓第 1 問那個「加一個 recipe」
+的烘焙成本遠低於那個被擱置的全量重烘。**
+
+---
+
+## 沒做的那一半（明寫）
+
+* **`t12` 是什麼、我們有沒有** —— 沒讀，等 B 線的屬性表。
+* **`EyeWPlus` 那一行打開之後會不會真的通** —— 沒試，而那正是建議的第一步。
+* **幾個部件走 vanilla `main_alpha`** —— 沒數。第 1 問的結論不靠這個數
+  （它靠的是 `main_alpha` 掛著三個場共用的 depth pass 機制），但那個數若要，一趟 CLI 就有。
+* **`cb0[46]`／`cb0[47]` 的真實屬性名** —— 沒有，見第 2 問。
+
+---
+
+## 修正（2026-12-12，比上面那一節晚）：那個阻塞的機制不是「只有 `MainItemPlus` 被特別處理」
+
+上面引的 UE enum 注解（`KKRuntimeSharedMaterial.h:28-31`）說的是**症狀**。讀了 Rust 那一側之後，
+機制是一張**資料檔的閘**：
+
+`accessories.rs:325-343` 的 `me_shader_default_list` 讀 **Material Editor 自己的
+`KK_Plugins.Resources.default.xml`**（從 `kks_decomp\plugins\KKS_Plugins\KKS_MaterialEditor` 或
+`kk_decomp\plugins\KK_Plugins\KK_MaterialEditor`），而 `me_shader_registration_derive:451` 的
+`registered` 就是「這個 shader 名在不在那張清單裡」。清單讀不到時（`why=no-list`）**什麼都接受**。
+
+⇒ **所以有兩道閘，而它們是不同的失敗，修法也不同**：
+
+| 閘 | 日誌長什麼樣 | 意思 | 修法 |
+|---|---|---|---|
+| A | `registered=false` | **那張清單沒有這個名字** ⇒ 我們拒絕這次切換，留著 prefab 的 shader | 要接受它，就是決定「接受 Material Editor 自己沒登記的 shader」—— **一個設計決定，不是一行** |
+| B | `registered=true` 而 `became=` 一支 Forge 替身 | 接受了，然後被映射成站台 | 加那一族的 recipe（本筆記上半的工作） |
+
+而那一行日誌（`accessories.rs:1026`）**同時印 `registered=` 與 `became=`**，而注解明寫
+`became=` 是賦值**之後**才讀的，正是為了分開這兩者。
+
+⇒ **所以「c08 的 `want=xukmi/SkinPlus registered=false` 是不是同一個機制」這一問，光讀碼答不了，
+而那一行日誌已經答得了**：
+* c07 的 `MainAlphaPlus` 若是 `registered=true` ＋ `became=` 替身 ⇒ 閘 B ⇒ 與 c08 **不同格**；
+* 若兩張都是 `registered=false` ⇒ 閘 A ⇒ **同一格，兩個症狀**，而那一格的標題是那張 `default.xml`。
+⇒ **這是 A 線手上那條線的一個欄位讀數，不是我該斷言的。**
+
+### 而上半那個「一行的試點」要收回措辭
+
+上半寫「打開 `EyeWPlus` 的登記是**一行**」。**若 `EyeWPlus` 不在那張 `default.xml` 裡，那就不是一行**
+—— 它是閘 A，而閘 A 的「打開」是一個設計決定（接受 MaterialEditor 自己沒登記的 shader，
+而那會一併放進別的沒登記的名字）。
+⇒ **試點的前置因此有兩個數，而兩個都是 A 線的讀數**：
+1. **有哪張卡要求 `xukmi/EyeWPlus`**（協調者已派）；
+2. **而它的 `registered=` 是什麼** ⇒ `true` ⇒ 試點確實便宜；`false` ⇒ **試點要換成 `MainItemPlus` 當正對照**
+   （協調者的③分支），因為打開閘 A 不是一個試點，是一個決定。
+
+## 烘焙那個成本是**兩個**，不是一個（協調者 2026-12-12 的裁決）
+
+| 動作 | 影響面 | 誰批 |
+|---|---|---|
+| **增補**一個新 parent（`-MissingOnly`） | 不動任何既有資產；範圍是一個新名字；刪掉那個資產就回到今天（可逆） | **協調者**，在試點證明路通之後 |
+| **重烘**既有 parent | 重寫三組共用的 `/Game/IndependentResources/RuntimeMaterials/`，會影響別組 | **使用者**（原本那條線不變） |
+
+⇒ 所以本筆記第 3 問的「烘焙期」要讀成**增補**那一欄，而不是那個被擱置的全量重烘。
+
+---
+
+## 閘 A 不是一個設計決定，是**我們只讀了原作兩個註冊來源中的一個**（2026-12-12，讀原作碼）
+
+協調者問能不能把閘 A 從「要不要接受沒登記的 shader」變成一個量測。**比那更好：它是一個讀數，而且讀完了。**
+
+**原作的閘**（`kk_decomp/.../MaterialEditorAPI/MaterialAPI.cs:604-616`）:
+```csharp
+MaterialEditorPluginBase.LoadedShaders.TryGetValue(shaderName, out var value);
+if (value?.Shader == null) { Logger.Log(...); return false; }
+```
+⇒ 原作問的是「**這一局載入了它嗎**」。
+
+**而那張字典有兩個來源**（`KK_Plugins.MaterialEditor/MaterialEditorPlugin.cs:330-360`）：
+1. 外掛自己內嵌的 `KK_Plugins.Resources.default.xml` → `LoadXML(...)`；
+2. **然後 `foreach (Manifest value in Sideloader.Manifests)`，取 `Root.Element("MaterialEditor")`
+   （或 `"KK_MaterialEditor"`）→ 再 `LoadXML(...)`** ⇒ **每一個 zipmod 的 manifest 都能註冊 shader。**
+
+**而我們的閘 A 只讀第一個。** 所以差集不必量，它就是「被 zipmod manifest 註冊的那些名字」——
+而那正好是我們在追的那一族。直接讀那個 zipmod 的 manifest（`[xukmi][KK] Vanilla Plus v1.3.1.zipmod`）：
+
+```
+<KK_MaterialEditor> 一節，註冊 14 支：
+  xukmi/EyePlus          xukmi/EyeWPlus         xukmi/HairFrontPlus   xukmi/HairPlus
+  xukmi/MainAlphaPlus    xukmi/MainAlphaPlusTess xukmi/MainItemAlphaPlus xukmi/MainItemPlus
+  xukmi/MainOpaquePlus   xukmi/MainOpaquePlusTess xukmi/SkinPlus       xukmi/SkinPlusReflect
+  xukmi/SkinPlusTess     xukmi/SkinPlusTessReflect
+```
+
+⇒ **結論，而它把兩格併成一格**：
+* **原作在裝了這個 zipmod 的機器上，`LoadedShaders` 有這 14 支；我們的 `default.xml` 一支都沒有**
+  ⇒ 我們拒絕全部 14 支。
+* ⇒ **c07 的 `MainAlphaPlus` 與 c08 的 `SkinPlus` 是同一格的兩個症狀**，而那一格的標題是
+  **「我們沒有讀 zipmod manifest 的 `<MaterialEditor>` 區塊」**。
+* ⇒ **而這不是產品決定，是一個缺陷**：讀那個區塊就是實作原作的第二個註冊來源，不是「放寬一個閘」。
+  （我上一節寫的「打開閘 A 是一個設計決定」**錯了** —— 它之所以看起來像決定，是因為我以為我們那張清單
+  就是原作的清單。）
+* ⇒ **而 `MainItemPlus` 是唯一例外的原因也清楚了**：有人把需要的那一個名字特例化了，而不是去讀那個來源。
+
+### 於是試點那一題也不必跑了
+
+`EyeWPlus` 在那 14 支裡 ⇒ 我們的 `registered=` 對它必然是 `false` ⇒ 照協調者的分支本來要「換
+`MainItemPlus` 當正對照、而那個決定等使用者」。**但既然閘 A 是缺陷而不是決定，順序變成**：
+1. **讀 zipmod manifest 的 `<MaterialEditor>`／`<KK_MaterialEditor>` 區塊**（Rust，A 線；我們已經在
+   解析這些 manifest 拿 GUID，所以來源已經在手上）；
+2. 那之後 `EyeWPlus` 自然 `registered=true`，而 `XukmiEyeWhite` 那一族**立刻**有車走到它
+   ⇒ **那就是試點，而且不必先做任何決定**；
+3. **再**投資 `MainAlphaPlus` 的程式與 parent（`-MissingOnly` 增補）。
+
+**仍然沒做的**：那 14 支裡我們有幾支有 recipe（目前只有 `MainItemPlus` 與 `EyeWPlus` 兩支），
+所以第 1 步之後會有一批 `registered=true` 而 `became=` 替身的名字 —— **那是閘 B，而它的量就是那張清單。**
+
+---
+
+## 更正（2026-12-12，第二次）：**我們確實讀 zipmod manifest 的註冊** —— 上一節那個結論是錯的
+
+上一節寫「我們的閘 A 只讀 `default.xml`，所以差集就是被 zipmod manifest 註冊的名字」。**錯。**
+`accessories.rs:640-660` 就在解析 manifest 區段裡的 `<Shader … AssetBundle="…">`，取出 bundle 名、
+在 zipmod 裡找那個 bundle（`mods::zipmod_bundle_named`）—— 那條路存在，而它的結果就是日誌上的
+`why=tree-usable`／`tree-cached`／`tree-no-usable-registration`。
+
+**真正的閘是 `usable`，而它問的是「UE 有沒有那支程式」**：
+```rust
+let usable = if XUKMI_WITH_UE_PROGRAM.iter().any(|n| shader.eq_ignore_ascii_case(n)) {
+        crate::unity::shader_bundle_has_dxbc(&bundle, shader)        // MainItemPlus, EyeWPlus
+    } else if shader.to_ascii_lowercase().starts_with("xukmi/") { false }   // 其餘 xukmi/* 一律拒
+    else { crate::unity::shader_bundle_has_legacy_dxbc(&bundle, shader) };
+```
+而那條注解自己說明了為什麼（`:647-650`）：這個條件**刻意**從 `XUKMI_WITH_UE_PROGRAM` 拼出來，
+因為手寫的那一版「refused `xukmi/EyeWPlus` for months after UE grew its program（measured 2026-12-11）」。
+
+**而拒絕本身是有記載的政策**，不是缺陷（`:557-572` 的 `ME_SHADER_HELD`）：
+> **a recipe we can draw beats a name we cannot.** We have neither shader, so writing its name
+> reproduces nothing and loses the recipe we have.
+
+而它帶著量測：28/101 張 OK 卡的臉會為此離開 `Shader Forge/main_skin`，c08 的四個 `EyeWPlus` 部件
+曾經變成泛用的 `Material_N`。**所以那一列是「功能缺口連它的大小」，不是一個 fallback 的選擇。**
+
+⇒ **所以上一節的三個結論各要改**：
+1. **「我們只讀一個來源」撤回** —— 兩條路都在，而閘在 `usable`；
+2. **「這是缺陷不是決定」撤回** —— 它是一個**具名的刻意差**，理由與代價都寫在碼裡；
+3. **而那 14 支的清單仍然有用** —— 它是 `LoadedShaders` 那一側的全集，而我們的 `XUKMI_WITH_UE_PROGRAM`
+   是其中兩支 ⇒ **差集 12 支，而那 12 支的每一支要的是「UE 的一支程式」。**
+
+**而我這個錯的形狀值得記**：我 grep 到 `me_shader_default_list` 就下了結論，而那是那支函式的
+**第一個**出口；真正決定的是第三個。**同一支函式今晚讓我過度結論兩次。**
+
+## 併格撤回，而 c07 的標題要改（A 線 `e2006d761` 的數）
+
+| 卡 | `want=` | 筆數 | `why=` | `registered=` | 它其實是什麼 |
+|---|---|---:|---|---|---|
+| c08 | `xukmi/EyeWPlus` | 4 | `tree-usable`／`tree-cached` | **true** | **已經通了**（12-11 之後） |
+| c07 | `xukmi/MainAlphaPlus` | 4 | `xukmi-standin` | **true** | **接受了，走具名替身** |
+| c08 | `xukmi/SkinPlus` | 1 | `tree-no-usable-registration` | false | 唯一真正被拒 |
+| c03、c09 | `xukmi/HairPlusTess` | 2＋2 | 同上 | false | 同上 |
+| — | `xukmi/MainItemPlus` | **0** | — | — | **12 張裡一張都不問** |
+
+⇒ **c07 不是「落回 vanilla」，是「我們接受了它，而我們的替身不完整」**（`why=xukmi-standin`）
+⇒ 那一格的標題要那樣寫。
+⇒ **而併格撤回**：c07（接受＋替身不完整）／c08 的 `EyeWPlus`（已通）／c08 的 `SkinPlus` 與
+c03、c09 的 `HairPlusTess`（具名的刻意差）是**三個**機制。
+⇒ **而閘 A 要核的只剩三個名字**（`SkinPlus`、`HairPlusTess`，共 5 筆），不是一張清單。
+
+## `MainAlphaPlus` 的前置滿足了，而修好它畫面會**變差**
+
+c07 有 4 筆 `registered=true` 走具名替身 ⇒ **有車** ⇒ 協調者批准加那個專屬 recipe，
+烘焙面走**增補**（`-MissingOnly`，不動既有資產）。等 A 線回答兩個輸入（`t12` 在我們這側是什麼、
+拿不拿得到；`cb0[46].rgb` ＝ 卡的 `skinMainColor` 送不送得出）**再開工，不要先生成**。
+
+**而一件要寫進將來那筆提交訊息裡的事**：**補上那一層染色覆蓋之後，我們的畫面會變差**（多一層覆蓋），
+而**目標是 KK 卡的還原度，「我們比較好看」不是政策** —— 寫下來，免得將來有人把它當成退步回退掉。
+
+---
+
+## 第三次更正，而這一次是**那件工作已經做好了**（2026-12-12）
+
+協調者派 A 線「讀 zipmod manifest 的 `<MaterialEditor>`／`<KK_MaterialEditor>` 區塊」，
+並要它保留原作那個 `v?.Shader != null` 的語意邊界。**兩件在碼裡都已經有了**：
+
+* **兩個元素名都讀，而且世代切分也在**（`accessories.rs:865-885`，`me_manifest_sections`）：
+  KK 安裝讀 `["MaterialEditor", "KK_MaterialEditor", "KKS_MaterialEditor"]`，
+  KKS 安裝讀 `["MaterialEditor", "KKS_MaterialEditor"]` —— 而 `:626-628` 的注解正是原作那個行為
+  （「MaterialEditorPlugin.LoadXML reads only MaterialEditor and KKS_MaterialEditor manifest children.
+  A KK_MaterialEditor section may contain a perfectly valid D3D shader but is ignored by the KKS plugin.」）。
+* **「遊戲載不載得起來」也已經是自己的出口**（`:620-623`）：`me_shader_game_loads(...) == Some(false)`
+  ⇒ `why=tree-game-loads-false`，注解寫「A registration the game's MaterialEditor cannot load leaves
+  the prefab shader」，而它有自己的開關 `OK_ME_SHADER_LOADS`。
+  **那就是原作 `if (value?.Shader == null) return false;` 的對應物。**
+
+⇒ **所以拒絕那 12 支 `xukmi/*` 的，只剩 `usable` 裡的 `else if starts_with("xukmi/") { false }`**
+—— 也就是**「我們沒有那支 UE 程式」**，而那正是 `ME_SHADER_HELD` 寫下的政策。
+⇒ **A 線那一件是空工**（**它要讀的來源、它要守的邊界，碼裡都有**），
+**而那 12 支真正缺的是 UE 的程式 —— 那在我這一側。**
+
+### 於是這一格的工作面變得很乾淨
+
+| 要做的 | 在哪一側 | 狀態 |
+|---|---|---|
+| `MainAlphaPlus` 的 recipe ＋ parent（`-MissingOnly` 增補） | 我（UE） | 協調者已批，等 A 線回答 `t12` 與 `skinMainColor` 兩個輸入 |
+| 其餘 11 支的 UE 程式 | 我（UE） | 未排；每一支就是再走一次那十個生成器的模式 |
+| 讀 manifest 區塊 / 守 `Shader != null` | — | **已經有了，不必做** |
+| 參考機的 `LoadedShaders` 量測 | — | **不必量**（判準在碼裡讀到了） |
+
+---
+
+## 一支 UE 程式要多少工，數出來的（2026-12-12）
+
+協調者要一個數來決定一次做幾支。數的是現有兩支 xukmi 族與那十個生成器的足跡，**不是做過一支的經驗**
+—— 所以它是一個足跡估算，誤差在「那支 shader 有多複雜」上。
+
+**(1) 生成器：已經有一支 xukmi 專用的。** `Tools/generate_runtime_xukmi_eyew.lua` **120 行**；
+同類的單一 shader 生成器 65–89 行（`forge_eyew` 71、`studio_alpha` 65、`forge_hair` 89）。
+兩支大的（`kkuss` 288、`kkuts` 278）是多 shader 家族，不是這裡的形狀。
+⇒ **一支新的 xukmi 程式＝照抄那 120 行、換 shader 名與那一族的 slot 對應。**
+
+**(2) 產物是生成的，不是手寫的**，而大小跟著 shader 的複雜度：
+`XukmiEyeWhiteBindings.inl` 24 行／`Program.inl` 42 行；`XukmiItemBindings.inl` 163／`Program.inl` 463。
+⇒ `MainAlphaPlus` 的 pixel program 有 299 行 asm、13 張貼圖、6 個 CB ⇒ **預期落在 `XukmiItem` 那一側
+（300–500 行），而那些行不必人寫。**
+
+**(3) 手寫的落點：8 個檔，而其中 2 個是生成的。** 以 `XukmiEyeWhite` 為樣本（20 處引用）：
+`KKRuntimeSharedMaterial.h`（enum 一項＋它的注解）、`KKRuntimeSharedMaterial.cpp`（recipe 對應一行、
+layout／varyings／blend mode／two-sided 各一項）、`AdditionalMaterialPrograms.inl`（兩行 include）、
+`KKRuntimeShadowSubmit.cpp`（陰影那一族的歸類）、**加它自己的一支 spec（`KKRuntimeXukmiEyeWhite.spec.cpp`）**。
+
+**(4) 再加一個增補的 parent**（`-MissingOnly`）與 UE 兩個目標的建置。
+
+### 於是排程的建議是**整批做**，而理由是成本的形狀
+
+**每一支自己的工很小且幾乎固定**（抄一個 120 行的生成器、四個檔裡各一兩行、一支 spec），
+**而烘焙與兩個目標的建置不管加 1 支還是 6 支都是同一份成本** ⇒ **分六次做要付六次烘焙與六次雙目標建置。**
+⇒ 建議：**`MainAlphaPlus` 與 `SkinPlus` 一批**（前者有 4 筆、後者有量過的畫面後果），
+**其餘 10 支按「有幾張卡要它」排，而沒有車的排最後**，並盡量併進同一批的烘焙。
+
+**明寫不確定的那一半**：我沒有實際做過一支，所以 (1)(3) 是從兩支既有的足跡推的；
+真正會變的是「那一族的 slot 對應」要讀多少 —— `MainAlphaPlus` 的 `cb0[46]`／`cb0[47]` 的真名還沒有，
+而那是 A 線那兩個輸入之一。
+
+## `SkinPlus` 的「前」已經拍好（B 線 `888136e80`／`f5a0037f2`）
+
+**原作用 `xukmi/SkinPlus` 畫 c08 的 `cf_m_eyeline_00_up`**，而同卡正對照是 kage／sirome／mayuge 走
+`EyeWPlus` ⇒ **原作載入了也套上了**（順手答掉 `v?.Shader != null` 那個殘留：資產真的載入並畫了）。
+
+取景 `C08EyeW_854db7dfe_1212`，0.67、head、dy +4：
+
+| | n | 均值 | sd | 分位 | 每列最暗點 |
+|---|---:|---:|---:|---|---|
+| 原作 L | 863 | 58.8 | 19.6 | 22/69/83 | **暗核 20–51 @ x644–704** |
+| 我們 L | 675 | 67.9 | 10.3 | 47/72/83 | 108–122 |
+| 原作 R | 880 | 58.6 | 20.5 | 17/69/85 | 同上 |
+| 我們 R | 657 | 68.3 | 10.0 | 47/72/83 | 108–122 |
+
+⇒ **我們約 9 淺、散度一半、面積少 24%，而且缺那個暗核。**
+⇒ **所以那 12 支不是一張均質的待辦清單**：`SkinPlus` 是其中唯一**畫面後果已經量過**的一支，
+而那個後果是「缺一個暗核」，不是「色差一點」。
+⇒ **而驗收是同一個取景、同一個方法再拍一次** —— **一支程式配一張「前」，那是最省的一次驗收。**
+
+---
+
+## 動工之前寫下來的兩個預測（2026-12-12，協調者要求）
+
+這一批是 `MainAlphaPlus` ＋ `SkinPlus`，而**協調者只批有車的這兩支**，其餘十支等卡。
+**理由不是保守，而是今晚自己付過的那筆錢**：`XukmiEyeWhite` 的 UE 那一半早就建好了，
+而 Rust 那一側拒絕它**好幾個月沒有人發現** —— 因為沒有東西走到它
+（`accessories.rs:646-653` 自己的注解：「refused `xukmi/EyeWPlus` for months after UE grew its
+program（measured 2026-12-11）」）。
+⇒ **一支建好而沒有車的程式不是「先放著備用」，是一個沒有人會發現它壞了的元件。**
+⇒ 那十支的條件寫成可執行的一句：**「當某一支出現在任何一張我們量測的卡的 `want=` 裡時，它進下一批」**
+—— 而那句話同時說出為什麼不是現在：**它現在沒有驗收方法**（沒有車 ⇒ 建完之後綠燈與紅燈是同一個畫面）。
+
+### 預測一：c08 的 `cf_m_eyeline_00_up`（`SkinPlus`）—— 有「前」，可直接證偽
+
+取景就是 B 線那一張：**`C08EyeW_854db7dfe_1212`，0.67、head、dy +4**，同一方法再拍一次。
+
+| 量 | 現在（我們） | 原作 | **預測落點** |
+|---|---:|---:|---|
+| 每列最暗點（x644–704） | 108–122 | **20–51** | **掉到 60 以下**（出現暗核） |
+| sd（L／R） | 10.3／10.0 | 19.6／20.5 | **升到 15 以上** |
+| 均值（L／R） | 67.9／68.3 | 58.8／58.6 | **降到 63 以下** |
+| n（L） | 675 | 863 | **升到 750 以上**（面積少 24% 要收斂） |
+
+**而四項各自可證偽**：暗核沒出現 ⇒ 那一層不在這個部件的路上（先查 recipe 選到了沒有）；
+暗核出現而均值沒降 ⇒ 它畫在錯的位置；n 不動 ⇒ 遮罩或 alpha 那一側還有一個差。
+
+### 預測二：c07 的 `cf_m_sirome_00`（`MainAlphaPlus`）—— **還缺一張「前」**
+
+原作那支 program 的最後一步是 `o0.xyz = 著色×(1-a) + (t12.rgb × cb0[46].rgb × cb0[47].x)×a`，
+而 `a = t12.w × cb0[46].w`；而 `cb0[46].rgb` 與卡的 `skinMainColor` 每通道在 2.5% 內。
+⇒ **預測：眼白區會多一層跟著卡的 `skinMainColor` 的染色覆蓋，而我們現在完全沒有那一層**
+⇒ 方向是**往原作靠**，而若 `cb0[47].x > 1` 它可以比飽和更亮（那一項沒有 saturate）。
+
+**而這一個目前證偽不了，因為沒有「前」**：B 線量的是眼線，不是眼白。
+⇒ **所以動工之前要補一張**：**c07、`cf_m_sirome_00`、與預測一同一個方法（同取景族、同 0.67/head/dy）**
+⇒ 已向協調者請求。**一個預測沒有「前」就不是預測，是一句話。**
+
+### 而這一批修好之後，我們的畫面會**變差**
+
+多一層染色覆蓋、多一個暗核 ⇒ **看起來更暗、更雜。目標是 KK 卡的還原度，「我們比較好看」不是政策。**
+這一句要進那一批的提交訊息，免得將來有人把它當成退步回退掉。
+
+### 估算要回填
+
+那個「一支程式多少工」的估算（生成器 120 行、產物 300–500 行生成、手寫 8 個檔其中 2 個生成、
+一個增補 parent、兩個目標建置）**是從兩支既有的足跡推的，我沒有做過一支**。
+⇒ **做完 `MainAlphaPlus` 之後要把實際值回填一次** —— 尤其「那一族的 slot 對應要讀多少」那一項，
+那是唯一真正會變的。**一個估算只有在被回填過之後，下一次才可信。**
+
+---
+
+## `skinMainColor` 的交付：UE 這一側**有**接收點，缺的是材質路徑上的消費者
+
+協調者轉述 A 線說「`skinMainColor` 卡側有、`ffi.rs` 有 FFI、而 **UE 那一側沒有接收點**」。
+**後半不準確，而那個差別決定我要寫什麼**：
+
+* **FFI 在**：`ok_card_skin_color(card, out)` —— 它的注解就寫著
+  「A card's skin colour (ChaFileBody.skinMainColor, sRGB RGBA as the card stores it)」。
+* **UE 的包裝也在**：`KKRustExtract.h:182` 宣告了它（「A card's skin colour (skinMainColor, sRGB as the
+  card stores it); false without a card」）。
+* **而已經有一個消費者**：`OKHScene.cpp:1013`，`HandCtrl.Init` 用它給撫摸的手上色。
+⇒ **所以缺的不是接收點，是材質路徑上的消費者** —— 那條路上沒有人去問那個顏色。
+
+### 而正確的形狀有現成的先例，不要從材質路徑去叫卡層的 FFI
+
+`accessories.rs` 的 `mark_main_opaque_plus` 就是這一族的樣板：**Rust 把顏色寫進那個材質自己的 values**
+（`MAIN_OPAQUE_PLUS_MARK = "__OK_MainOpaquePlus"`，並給它 `_ReflectCol`），
+**而 UE 的 uniform 填值從 `P.Values.Find(...)` 讀它**（`KKRuntimeSharedMaterial.cpp` 裡那一整段就是這樣）。
+
+⇒ **所以 `MainAlphaPlus` 要的不是「UE 去讀卡」**，而是：
+1. **Rust 側**（A 線）：在那個材質的 values 裡放 `skinMainColor`（照 `mark_main_opaque_plus` 的做法，
+   用一個具名的 key），**而 sRGB／線性那一步要講明是在哪一邊做的** ——
+   `ok_card_skin_color` 的注解說它給的是**卡存的 sRGB**，而 `cb0[46].rgb` 是 shader 收到的值；
+2. **UE 側**（我）：在那一族的 uniform 填值裡把那個 value 接到 `cb0[46].rgb` 對應的 slot。
+
+⇒ **這讓 A 線那個輸入從「送不送得出」變成「放在哪一個 key、哪一邊做色彩空間轉換」** —— 兩個都是小問題。
+⇒ **而 `t12` 仍然是未答的那一個**（那張貼圖在我們這側是什麼、拿不拿得到），而它是真正的未知。
+
+---
+
+## 預測二改寫：那一層改的是**色相**，不是亮度（B 線 `6d84d3d3a` 的「前」）
+
+**條件**：讀卡器 `C07EyeW_854db7dfe_1212`，F 建置 `854db7dfe`、`OK_EYES_OPEN_MAX=0.67`、head、
+`--offset -5.92`、Tonemapper 0、dy 2。原作側 `C07EyeHide_1212`（sirome-hidden 臂）。
+**我們今天的眼白走 `M_ForgeAlphaMasked_Flat`（替身），在 Mouth_13／Mouth_14 兩個 slot 上。**
+
+| | n | RGB | luma 均值／sd | 最亮 |
+|---|---:|---|---|---|
+| 原作（hide diff >12、侵蝕 3） | 1,555 | **252,227,219**（R−B **33**） | 232.1 / 0.8 | 255,232,224 |
+| 我們（亮度 ≥226 且飽和 ≤12） | 13,868 | **237,234,232**（R−B **5**） | 234.2 / 1.3 | **255,251,247** |
+
+⇒ **兩側亮度幾乎相同，而差別全在色相** —— 而**我們的最亮值比原作還高**。
+⇒ **所以我原本那個落點 (b)「最亮通道要超過 `_MainTex` 那一格」是錯的方向**：原作不是更亮，**是更暖**。
+（上一節從三點取樣推的「`cb0[47].x > 1`」仍然可能為真，但它**在畫面上不表現為更亮** ——
+R 已經飽和，而那一項的效果吃在 G／B 被壓低上。）
+
+### 改寫後的三個落點（各自可證偽）
+
+| 量 | 現在（我們） | 原作 | 預測落點 | 它失敗說明什麼 |
+|---|---:|---:|---|---|
+| **R−B** | 5 | **33** | **升到 25 以上** | 不動 ⇒ 顏色沒接上（先查 recipe 選到了沒有） |
+| **luma 均值** | 234.2 | 232.1 | **留在 230–236** | 掉到 220 以下 ⇒ 我們把它當乘法做了，而它是覆蓋 |
+| **最亮** | 255,251,247 | 255,232,224 | **G／B 降到 240 以下** | R 掉下來 ⇒ 色相轉錯方向 |
+
+⇒ **而第四個落點（色相隨卡走）仍然成立且最便宜**：換一張 `skinMainColor` 不同的卡，眼白的 R−B 要跟著動。
+⇒ **驗收用色相判準（R−B、飽和），不用 n** —— B 線明寫兩側面積不可比（見下）。
+
+### 而 B 線發現一個**不是我的**差異，要獨立記一格
+
+**眼睛區的窗口對不齊**（dy 5–11、SAD 高），而**眼睛以外全部對齊在 dy 1–4**
+⇒ **我們的眼睛開口與黑色眼線外框明顯比原作大／更外** ⇒ **那是 c07 的另一個差異，與這支 shader 無關**，
+而它正是「兩側面積不可比」的原因（我們 n=13,868 對原作 1,555）。
+⇒ 交協調者開一格；**而它也說明為什麼這一批的驗收不能用面積。**
+
+---
+
+## 動工前兩個檢查（2026-12-12）
+
+### (1) `xukmi/SkinPlus` 的 DXBC **在**，那條路成立
+
+`dump_shader_stage.lua --zipmod <Vanilla Plus> --member abdata/chara/xukmi/shaders/vanillaplus.unity3d
+--shader xukmi/SkinPlus --list` ⇒ **14 支 sub-program**，其中
+`[1] fragment keywords=[] sha256=fcd52ab2…`、`[6] fragment keywords=[] sha256=034a95db…`，
+另有 `SHADOWS_SCREEN`／`VERTEXLIGHT_ON`／`SHADOWS_DEPTH`／`SHADOWS_CUBE` 的變體。
+⇒ **所以 `shader_bundle_has_dxbc` 對它會是真，而生成器抄得到它要的那一支。**
+⇒ （這是「投資一個新元件之前，先證明它建好之後有東西走到它」的另一半：**也要先證明它建得出來。**）
+
+### (2) 那個 key 的色彩空間：現有消費者把「卡存的 sRGB」收進一個 `FLinearColor`
+
+`OKHScene.cpp:1013`：
+```cpp
+TArray<FLinearColor> Colors; FLinearColor Skin; bool bMale=false;
+if(Item->TryGetBoolField(TEXT("male_colour"),bMale)&&bMale&&Gallery
+   &&FOkSession::CardSkinColor(Gallery->PartnerCardPath,Skin)) Colors.Add(Skin);
+```
+而那個 FFI 的注解寫著 **「sRGB RGBA as the card stores it」** ⇒ **一個存值被放進一個叫 `FLinearColor`
+的容器裡**。
+⇒ **這是一個問題，不是一個結論**：`FOkSession::CardSkinColor` 有沒有在裡面轉換**我沒讀**。
+⇒ **而它決定 key 的命名**：若它不轉，那同一個 FFI 會被兩種用法讀（手的顏色用存值、材質路徑要線性值）
+⇒ **那就要在 key 的名字上分開**，而不是讓第二個使用者去猜。
+⇒ **下一個讀數**（便宜、我自己做）：`FOkSession::CardSkinColor` 的實作。
+⇒ 而不論結果如何，**那一笔的注解要明寫「這個 key 存的是哪一個階段的值」** ——
+今晚那一格（`GetColor` 給存值、shader 收線性值）花了兩輪。
+
+## 落點 4 改寫（協調者 `fd86c7ae1`）：它原本會**自動通過**
+
+原本的落點 4 是「n 675 → 750 以上」，而那個 n 是 **`<90` 絕對閾值**下的面積。
+`SkinPlus` 修好之後那條筆觸會**變暗並長出暗核** ⇒ **`<90` 的面積自己就變大**，與寬度／alpha 無關
+⇒ **它會在修法根本沒動到幾何的情況下通過** ⇒ **那不是寬鬆，是假的肯定。**
+
+而同一個幾何量用三種量法：
+
+| 量法 | 原作 | 我們 | 差 |
+|---|---:|---:|---:|
+| 半深度閾值（舊） | 5.88 | 2.63 | **−55%** |
+| 覆蓋率積分（sRGB luma） | 5.04 | 3.90 | −23% |
+| 覆蓋率積分（**先線性化**） | 5.34 | 4.88 | **−9%**（約 0.5 px，在方法精度邊緣） |
+
+⇒ **量法的選擇把答案移動了 46 個百分點，比被量的東西本身還大。**
+
+**改寫後的落點 4（反面測試）**：c08 那條筆觸的**覆蓋率積分、線性空間**寬度 ⇒ **修好之後不變**
+（`SkinPlus` 改顏色與那個核，不改 alpha 的覆蓋）；**若它變了 ⇒ 那支程式動到了不該動的東西，要報協調者。**
+⇒ **而那個「前」還沒有** ⇒ B 線正在給（既有的圖、不占 slot）⇒ **等那一個數再動工。**
+⇒ 其餘三個落點不受影響：**最暗點、sd、均值都是亮度量。**
+
+### (2) 答了：`CardSkinColor` **不轉換**
+
+`KKRustExtract.cpp:233`：
+```cpp
+bool FOkSession::CardSkinColor(const FString& Card, FLinearColor& OutColor){
+  float C[4]={}; if(Card.IsEmpty()||ok_card_skin_color(TCHAR_TO_UTF8(*Card),C)!=0) return false;
+  OutColor=FLinearColor(C[0],C[1],C[2],...);   // 逐欄位搬，沒有解碼
+```
+⇒ **卡存的 sRGB 直接進一個 `FLinearColor`。** 兩個後果：
+
+1. **給我的 key**：那個 FFI 給的是**存值** ⇒ **材質路徑必須自己解碼**
+   （與 `KKRuntimeSharedMaterial.cpp:133-136` 的 `Convert(…,Gamma)` 一致）
+   ⇒ **而既有消費者不解碼 ⇒ key 的名字要把階段寫進去**，否則第二個使用者會猜錯。
+   **這一笔的注解要寫：這個 key 存的是「卡存的 sRGB」。**
+2. **而既有消費者本身是一個具名的疑點，不是我的**：`OKHScene.cpp:1013` 把那個存值當
+   `FLinearColor` 餵給 `Spawn(..., Colors)` 去給撫摸的手上色。**若那條路把它當線性值用，那隻手偏亮**
+   —— 而 `Spawn` 拿它做什麼**我沒讀**。
+   ⇒ **交協調者開一格**，而它便宜：讀 `FKKAnimatedItem::Spawn` 怎麼用 `Colors`，一個讀數就有答案。
+   ⇒ 而它的形狀正是今晚那一族的第五個實例：**一個存值被放進一個叫「線性」的容器**，
+   **而型別名稱不是一個轉換。**
+
+---
+
+## `xukmi/SkinPlus` 探查（2026-12-12，生成器要的 pin 都在這裡）
+
+讀的是 Vanilla Plus 1.3.1 的 `vanillaplus.unity3d`（sha256 `42158af2587bc2d75d5ecc500f76f96a59e2c66f0cd48dd23738bb9882976586`，
+與 `generate_runtime_xukmi_eyew.lua` 釘的同一份）。**1 個 subshader、3 個 pass**：
+
+| pass | 名稱 | blend（src/dest） | zwrite | cull | 無關鍵字的 type-17 fragment |
+|---:|---|---|---|---|---|
+| 1 | OUTLINE | 1 / 0（One Zero） | On | **1 = Front** | blob 1 |
+| **2** | **FORWARD** | **1 / 10（One OneMinusSrcAlpha）** | **On** | **0 = Off** | **blob 6** |
+| 3 | SHADOWCASTER | 1 / 0 | On | Off | blob 12（`SHADOWS_DEPTH`）、13（`SHADOWS_CUBE`） |
+
+FORWARD 另有 `SHADOWS_SCREEN`（7）、`VERTEXLIGHT_ON`（8）、兩者（9）的變體。
+
+⇒ **生成器的 pin：`PASS = 2`、`BLOB = 6`、`STRIDE = 8`**（KK 的 Unity 5.6 ShaderProgram 條目是 8 bytes）。
+⇒ **而 blend state 與眼白那一支不同**：`XukmiEyeWhite` 釘的是 `One Zero` ＋ ZWrite Off ＋ Cull Back，
+而 `SkinPlus` 是 **One OneMinusSrcAlpha ＋ ZWrite On ＋ Cull Off** ⇒
+**所以那一族的 `BlendMode`／`Translucent`／`TwoSided` 三項（都在烘的那一欄）要按這個填**，
+不能照抄眼白那一支的 assert。
+
+### 而這一趟同時把那一格釘死了：**`SkinPlus` 沒有 `_Color` 這個屬性**
+
+它的 60 個屬性裡有 `_overcolor1/2/3`、`_ShadowColor`、`_SpecularColor`、`_EmissionColor`、
+`_OutlineColor`、`_KKPRimColor` —— **而沒有 `_Color`**。
+
+⇒ **所以原作那個材質記著的 `_Color = 0,0,0` 是一個那支 shader 從來不讀的值。**
+⇒ **而我們的替身（`toon_eyew_lod0`）確實把 `_Color` 當乘數**（`ForgeEyeWhiteLodProgram.inl`
+`:29 r2.xyz = r0.xyz * cb0[4].xyz`、`:31 r0.xyz = mad(r0.xyz, cb0[4].xyz, -r1.xyz)`；`_Color` 在
+offset 64 ⇒ `cb0[4]`）⇒ **我們那個 1,1,1 是為了補償替身的乘法。**
+⇒ **結論：那一格是「替身語義」，而兩側 `_Color` 的比較本身沒有意義** ——
+不是「一個值算錯了」，是**我們在比一個目標 shader 不讀的欄位**。
+⇒ **而那個 1,1,1 在 `SkinPlus` 接上之後要一起回到原作的值**（或乾脆不寫），
+否則我們會在一支不讀它的程式上留著一個補償值。**這是一個具名的回退項，會寫進那一笔。**
+
+### 四個落點（動工前定版，驗收照這個報）
+
+| # | 量 | 現在（我們） | 原作 | 落點 | 類別 |
+|---|---|---:|---:|---|---|
+| 1 | 每列最暗點（x644–704） | 108–122 | 20–51 | **掉到 60 以下** | 亮度 |
+| 2 | sd（L／R） | 10.3／10.0 | 19.6／20.5 | **升到 15 以上** | 亮度 |
+| 3 | 均值（L／R） | 67.9／68.3 | 58.8／58.6 | **降到 63 以下，且落點 1 同時成立** | 亮度 |
+| 4 | 覆蓋率積分寬度（**線性空間**，y596–625，x640–720／x880–960，dy +4） | **18.81／19.14** | 18.27／18.17 | **不變**（反面測試） | 幾何 |
+
+落點 3 的聯合條件理由（更正協調者一處）：**4.9 的均值差不該拿 per-pixel sd（10.3）來判** ——
+均值的不確定度是 `sd/√n ≈ 10.3/√675 ≈ 0.4`。**真正的精度下限是「同一取景重拍兩次的均值差」**，
+那是系統性的而不是取樣的 ⇒ **驗收時請 B 線順手報一次同條件重拍的均值差。**
+聯合條件仍然照用，因為它更強。
+
+---
+
+## `SkinPlus`：生成器落了，而 UE 那一側的落點數出來了（2026-12-12）
+
+`Tools/generate_runtime_xukmi_skin.lua` 跑過，**每一個 pin 都守住**：bundle sha
+`42158af2…`、pass 2（FORWARD）、blob 6、DXBC sha `034a95db…`、`One OneMinusSrcAlpha`、ZWrite On、
+Cull Off。產物 **`XukmiSkinBindings.inl` 147 行、`XukmiSkinProgram.inl` 357 行**
+（落在我估的 300–500 行裡），asm 在 `Saved/ShaderDxbcVanillaPlus/KK131/SkinPlus/`。
+
+**而那兩個 `.inl` 還沒有被 include** ⇒ 這一筆不改變任何行為，也不可能弄壞別組的建置。
+
+### UE 那一側要改的七處（讀出來的，不是照抄眼白那支）
+
+| 處 | 要做什麼 | 為什麼不能漏 |
+|---|---|---|
+| `KKRuntimeSharedMaterial.h:31` | `XukmiEyeWhite=71` 之後加 `XukmiSkin=72` | — |
+| `…cpp:162`／`:171` | `OK_ADDITIONAL_LAYOUT(XukmiSkin)`／`OK_ADDITIONAL_PROGRAM(XukmiSkin)` | 少了就取不到 layout／program |
+| `…cpp:583` | `OKRuntimeSharedMaterialRecipes()` 的迴圈上界 `<=XukmiEyeWhite` → `<=XukmiSkin` | **上界**：少改則烘焙工具不會烘它 |
+| `…cpp:778` | `Names[]`（從 enum 13 起索引）尾端加 `TEXT("M_XukmiSkin")` | **按 enum 順序索引的表**：少一項就錯位 |
+| `…cpp:832` | `OKRuntimeSharedMaterialVaryings` 的上界同上，**並加它自己的 varyings 一行** | 第二個**上界** |
+| `…cpp:878` | `OKRuntimeSharedMaterialBlendMode`：`One OneMinusSrcAlpha` ⇒ 預混 alpha，要和 `…Translucent` 一致 | blend 與眼白那支不同 |
+| `KKRuntimeShadowSubmit.cpp:20` | `Known` 的上界 `<=XukmiEyeWhite` → `<=XukmiSkin` | **第三個上界**：少改則它被判 `unclassified material` 而**靜默**退回原材質 |
+
+⇒ **三處把 `XukmiEyeWhite` 當上界用**，而它們都不會編譯錯 —— 它們只會讓新 recipe 安靜地失效。
+**那正是今晚那一族（「它不在那條路上」）的一個結構性來源**，所以它們在這張表上，而不是在我的記憶裡。
+⇒ **而 `TwoSided` 不必改**（那支函式是「除了這幾個以外都雙面」，而 `SkinPlus` 是 Cull Off ⇒ 雙面，正好）。
+
+### 還沒做的，以及它在等什麼
+
+* **varyings 那一行要先讀 `SkinPlus` 的 vertex program**（它寫哪些 output）——
+  **不能照抄眼白那支的 `v3=wp, v4=wn`**。下一步就是這個讀數。
+* **Rust 那一半不在我這裡**：`XUKMI_WITH_UE_PROGRAM` 要加 `"xukmi/SkinPlus"`，而那在 `accessories.rs`（A 線）
+  ⇒ 沒有那一行，這支程式建好了也沒有車走到它（**今晚已經為這個形狀付過一次錢**）。
+* **一個增補 parent**（`-MissingOnly`）與 UE 兩個目標。
+
+### 五個落點（定版，驗收照這個）
+
+| # | 量 | 現在 | 原作 | 落點 | 類別 |
+|---|---|---:|---:|---|---|
+| 1 | 每列最暗點（x644–704） | 108–122 | 20–51 | 掉到 60 以下 | 亮度 |
+| 2 | sd（L／R） | 10.3／10.0 | 19.6／20.5 | 升到 15 以上 | 亮度 |
+| 3 | 均值（L／R） | 67.9／68.3 | 58.8／58.6 | 降到 63 以下**且落點 1 同時成立** | 亮度 |
+| 4 | 覆蓋率積分寬度（線性空間，y596–625、x640–720／x880–960、dy +4） | 18.81／19.14 | 18.27／18.17 | **不變**（反面測試） | 幾何 |
+| 5 | `_00_up` 的 `_Color` | 1,1,1 | 0,0,0 | **回到 0,0,0** | **回退** |
+
+落點 3 的聯合條件理由：**兩個獨立的量同時動，比一個量動得多更難是巧合**
+（而不是我原先寫的「4.9 在 sd 10.3 的噪聲裡」—— 那是逐像素 sd，均值的不確定度是 `sd/√n ≈ 0.4`；
+真正的下限是**同一取景重拍兩次的均值差**，驗收時請一併報）。
+
+**而這一刀的預期後果：畫面會變暗變雜。目標是 KK 卡的還原度，「我們比較好看」不是政策。**
+
+### 我們這一族現有的補償值（第一版，不完整）
+
+| 補償 | 它補的是什麼 | 修好那一格時要一起拿掉 |
+|---|---|---|
+| `_00_up` 的 `_Color = 1,1,1` | 替身 `toon_eyew_lod0` 把 `_Color` 當乘數，而原作那支（`SkinPlus`）根本沒有這個屬性 | **落點 5** |
+| `OK_EYES_OPEN_MAX=0.67` | 我們的眼開比原作大（已另開一格） | 那一格修好時 |
+
+⇒ **這張清單還不完整** —— 一個有補償的地方通常不只一個，而找出其餘的要一趟掃描（未做）。
+
+---
+
+## 落點 4 不必改寫：我們現在畫它的那一支**已經是**預混 alpha（2026-12-12）
+
+協調者要求把落點 4 從「不變」改成「變寬」，理由是**這一刀把那條筆觸從不透明覆蓋換成 alpha 混合**。
+**那個前提可以核，而核完是錯的。**
+
+我們現在畫 `cf_m_eyeline_00_up` 的替身是 **`ForgeEyeWhiteLod`**（`M_ForgeEyeWhiteLod_Fg_Flat`），
+而不是 `XukmiEyeWhite`。讀那兩支函式：
+
+```cpp
+// KKRuntimeSharedMaterial.cpp
+EBlendMode OKRuntimeSharedMaterialBlendMode(...){ if(… || R==…::ForgeEyeWhiteLod || …) return BLEND_AlphaComposite; … }
+bool OKRuntimeSharedMaterialTranslucent(...){ return … || R==…::ForgeEyeWhiteLod || … ; }
+```
+⇒ **`ForgeEyeWhiteLod` 已經是 `BLEND_AlphaComposite`**（而且在 `Translucent` 名單裡）。
+⇒ 而 `SkinPlus` 的 FORWARD 是 **`One OneMinusSrcAlpha`**，**那正是預混 alpha，正是 `BLEND_AlphaComposite`**。
+⇒ **所以這一刀不改變那條筆觸的混合行為** —— 兩側都是預混 alpha。
+⇒ **落點 4 的原形（「不變」）是對的，留著** ⇒ **而我們沒有失去那組落點裡唯一的反面測試。**
+
+### 而那個前提是怎麼來的，值得記
+
+協調者是從 **`XukmiEyeWhite` 釘的 `One Zero`** 推出「我們現在是不透明覆蓋」的 ——
+**而畫這個材質的不是 `XukmiEyeWhite`，是 `ForgeEyeWhiteLod`。**
+⇒ **那與 `_Color` 那一次是同一個形狀**：**把「我們為一個同族 recipe 釘的那支程式」當成「實際畫這個材質的那支程式」。**
+⇒ 這是「我問錯了對象」的第三個實例，而三次都在同一個材質上。
+⇒ **所以操作面要再緊一格**：**談一個材質的任何渲染狀態（blend、cull、depth）之前，先確認它現在走的是哪一個 recipe**
+—— 而那是一個查得到的事實（`OKRuntimeSharedMaterialRecipe(Part)`），不是一個可以從族名推出來的事實。
+
+### 而協調者要的那個額外反面測試仍然該加（理由不同）
+
+它要求補「一個這一刀之後不該變的區域（臉頰／前額）」。**那個仍然值得加**，
+但不是因為落點 4 失效 —— 而是因為**落點 4 只守那條筆觸自己的寬度，不守別的地方**：
+```
+新增落點 6（反面）：同一張卡上離眼線足夠遠的區域（臉頰／前額）
+                   changed_px 在同取景重拍的噪聲底之內
+                   ⇒ 它證明這一刀沒有動到它不該動的地方
+                   ⇒ 而 c08 那個取景的噪聲底未量（c01 顯示頭髮 11 px、c12 0 px）⇒ 請 B 線順手量
+```
+
+---
+
+## 落點 5 的機制找到了，而 `color²` 會**自己**長回來（2026-12-12）
+
+協調者的警告成立，而現在有行號。那個契約的兩半**不在同一個閘下**：
+
+| 半 | 位置 | 閘 |
+|---|---|---|
+| (a) `_Color` 中和成 `1,1,1` | `head_body.rs:397` | **`is_kkuts && detail_spec.is_some()`** ＋ `cpu_tints_color`（cat 406/412/413） |
+| (b) 貼圖被 `tint_png(&png, tint)` 染色 | **`head_body.rs:1052`** | `if let Some((png,…))=texture`（`:877`）的 **非虹膜 `else` 分支** ⇒ **與 `is_kkuts` 無關** |
+
+⇒ **而 `is_kkuts_shader` 比對的是一張字面清單**（`lib.rs:292-295`：`"kkuts" | "kkuts_tess" | "kkutsitem" | …`）
+⇒ **`"xukmi/SkinPlus"` 不在裡面** ⇒ **`SkinPlus` 一登錄，`is_kkuts` 就變假。**
+⇒ 於是：**(a) 自己停掉（`_Color` 不再被中和），而 (b) 照樣染** ⇒ **`0.35 × 0.35 = color²`**
+—— **不是因為有人改了一個值，是因為那兩半掛在不同的條件上。**
+
+### 所以落點 5 是一件**要做的事**，不只是一個要看的數
+
+```
+這一刀必須同時處理 (b)：那個部件離開 KKUTS 路之後，`:1052` 的染色也要跟著不做
+（或把中和留著）—— 否則 c12 會長回 color²，而那是 f6a2b268a 修過的缺陷。
+驗收在 **c12**（eyelineColor 0.35）上看：c01 是 0，乘法上的錯它驗不出來。
+```
+⇒ **而 `head_body.rs` 是 A 線的檔 ⇒ 這一半交 A 線，不是我寫。**
+⇒ 而我這一側（UE 的 recipe）落刀**在那一半之前就會讓 `is_kkuts` 變假** ⇒
+**所以兩半要同一批進，否則中間那個狀態就是 c12 的 `color²`。**
+
+### 而我在這一格上也差點誤判一次（記下來）
+
+`:891` 那個 profile 標籤叫 `detail.tint` 的染色，**閘在 `ln.contains("nose")||mayuge||eyebrow`，不含眼線**
+⇒ 我一度以為「眼線的中和沒有對應的烘」，而那會直接解釋 c08 筆觸偏亮（我們 108–122 對原作 20–51）。
+**核到 `:1052` 才發現眼線的烘在那裡**（用 `tint`，也就是卡的 `eyelineColor`）⇒ **契約是完整的，我那個假設錯了。**
+⇒ **而它值得記：一個名字看起來最像的呼叫點（`detail.tint`）不是那個部件走的那一個** ——
+同一個檔裡 `tint_png` 有三個呼叫點（`:576` ME MainTex、`:891` nose/眉、`:1052` 其餘），**而眼線走第三個。**
+
+---
+
+## 那張藏臂的「前」否掉了落點 1 與 3，**也否掉了這一刀的理由**（2026-12-12，B 線 `a82dc570d`）
+
+B 線在兩側各掛一支藏臂（`cf_O_eyeline`；我們這側藏的是上眼線 ＋ kage），結果：
+
+| 讀數 | 原作 | 我們 |
+|---|---:|---:|
+| 窗口裡 `<90` 的像素中**藏了也不變**的比例 | **51%** | **40%** |
+| 原作那個「暗核」(20–51) 藏前／藏後 | **38,31,39 → 不變** ⇒ **不是眼線**（遮罩或臉） | — |
+| **只看眼線真的畫到的像素**：L 均值／sd | 164.8／60.3 | **169.5／56.5** |
+| 同上，R | 166.8／63.3 | **170.5／57.1** |
+| 每列最暗點（只看眼線畫到的） | **120** | **118** |
+
+⇒ **落點 1（每列最暗點 108–122 → 60 以下）與落點 3（均值 → 63 以下）動不了** ——
+**那兩個數量的是眼線沒有畫的像素**（遮罩、睫毛、口罩花紋、臉）。
+⇒ **而只看眼線畫到的像素，兩側已經很近**：均值差約 4（我們**略亮**）、sd 差約 5、**最暗點 120 對 118（我們更暗）**。
+
+### 所以這一刀的理由要重講，而我不自己決定
+
+我接 `xukmi/SkinPlus` 的動機是「我們的上眼線比原作淺、暗核缺了」——
+**而那個動機建立在一個含了 60% 非眼線像素的窗口上。** 去掉那些像素之後：
+```
+原本的描述：我們 108–122 對原作 20–51（差 ~80）、均值 67.9 對 58.8、sd 10.3 對 19.6
+藏臂之後  ：我們 118   對原作 120  （差 2） 、均值 169.5 對 164.8、sd 56.5 對 60.3
+```
+⇒ **在 c08 上，眼線這一層幾乎沒有可見的差。**
+⇒ **那麼這一刀還值不值得做，是一個範圍判斷，交協調者** —— 我把兩個仍然成立的理由列出來，不替它決定：
+1. **`_Color` 的語義目前是錯的**（我們用一支把它當乘數的替身，而原作那支沒有這個屬性）
+   ⇒ **那是一個正確性問題，而它在別的卡上可能可見**（c08 的 `eyelineColor` 本身就接近黑，所以看不出來）；
+2. **註冊路徑上 `SkinPlus` 目前是 `tree-no-usable-registration`** ⇒ 那條路通了，將來同族的卡才走得到。
+⇒ **而反對的理由也要寫上**：**一支新程式要兩個 UE 目標、一個增補 parent、一支 spec，
+而它在已量的那張卡上換來約 2 的最暗點差。**
+
+### 落點重定（用藏臂的像素，而「前」就是上表）
+
+| # | 量（**只在眼線畫到的像素上**） | 前（我們／原作） | 落點 | 守什麼 |
+|---|---|---:|---|---|
+| 1′ | 每列最暗點 | 118／120 | **不劣於 120**（我們現在已達） | 畫面 |
+| 2′ | sd | 56.5／60.3 | **升到 58 以上** | 畫面 |
+| 3′ | 均值 | 169.5／164.8 | **降到 167 以下** | 畫面 |
+| 4 | 覆蓋率積分寬度（線性） | 18.81／18.27 | **不變** | 寬度 |
+| 5 | `_Color` ＋ `tint_png` 兩半 | 1,1,1 ＋ 已染 | **同時回退，在 c12 驗** | 回退 |
+| 6 | 遠處（臉頰／前額）changed_px | 未量 | **在同取景重拍的噪聲底內** | 範圍 |
+
+⇒ **而落點 1′ 現在是一個「不要變壞」的落點** ——
+那本身就說明這一刀在 c08 上**不是為了那個數**做的。
+
+---
+
+## `SkinPlus` 的 varyings 推出來了（2026-12-12，讀的是它自己的 vertex program）
+
+**FORWARD 的 vertex 是 type 15、blob 2**（不是 17 —— type 17 是 fragment；我第一支探查把篩選寫成
+type 17 ＋ 無關鍵字，所以在 vertex 清單裡找不到東西）。
+sha256 `1dbcf7cecb9c56485e6f4936538816591b27446c116a5c138e3a6474c6f094a4`，35 行。逐行對上：
+
+| 行 | 做什麼 | 結論 |
+|---:|---|---|
+| 1–4 | `r0 = objectToWorld × v0` | `r0` ＝ **世界座標** |
+| 5–8 | `o0 = viewProj × r0` | clip position |
+| 9 | `o4 = r0.xyzw` | **`o4` ＝ 世界座標（含 w）** |
+| 10 | `o1 = v3.xyzw` | **`o1` ＝ 頂點色** |
+| 11–12 | `o2.xy = v4.xy`、`o2.zw = v5.xy` | **`o2` ＝ UV0 ＋ UV1** |
+| 13–14 | `o3.xy = v6.xy`、`o3.zw = v7.xy` | **`o3` ＝ UV2 ＋ UV3** |
+| 15–21 | 法線乘 `cb0[4..6]` 再 normalize | **`o5.xyz` ＝ 世界法線** |
+| 22–29 | 切線乘 `cb0[0..2]` 再 normalize；`o6.w = v2.w` | **`o6` ＝ 世界切線 ＋ 切線符號** |
+| 30–34 | `cross(tangent, normal)` 再 normalize | **`o7.xyz` ＝ bitangent** |
+
+⇒ 而 **pixel 讀到 `v8.x` 並拿它當正負號**（`v8.x!=0 ? r2 : -r2`），
+**而 vertex 只宣告到 `o7`** ⇒ **`v8` 不是 vertex 輸出，是 `SV_IsFrontFace`（front）。**
+
+### 所以那一行 varyings 是
+
+```cpp
+if(R==EKKRuntimeMaterialRecipe::XukmiSkin)return Common+TEXT(
+ "v1=VertexColor;"
+ "v2=float4(UV.x,1-UV.y,SecondaryUV.x,1-SecondaryUV.y);"
+ "v3=float4(ThirdUV.x,1-ThirdUV.y,FourthUV.x,1-FourthUV.y);"
+ "v4=float4(wp,1);v5=float4(wn,0);"
+ "v6=float4(normalize(t),sign(dot(cross(wn,t),b)));"
+ "v7=float4(normalize(cross(normalize(t),wn)),0);"
+ "v8=float4(front,0,0,0);\n");
+```
+⇒ `v6.w` 用樹裡既有的寫法（`XukmiItem`／`ForgeMDK` 那一行就是
+`sign(dot(cross(wn,t),b))`）—— 那與原作的 `v2.w`（mesh 自己的切線 w）是同一個量。
+⇒ **而 `v7` 有一個要留意的方向問題**：原作算的是 `cross(tangent, normal)`（行 30–31 的順序是
+`r1.yzx*r0.zxy - r0.yzx*r1.zxy` ＝ `cross(r1,r0)` ＝ `cross(切線, 法線)`），
+**那是 `-cross(wn,t)`** ⇒ 所以上面寫成 `cross(normalize(t),wn)` 而**不是** `normalize(b)`：
+樹裡的 `b` 的手性由 UE 決定，而這裡要的是原作那個順序。
+**這一點是這一行唯一可能寫錯而不會編譯錯的地方，所以它在這裡被寫下來。**
+
+### 下一步（UE 側七處，已有清單）
+
+enum 72 → 兩個巨集 → `Names[]` 尾端 `M_XukmiSkin` → 三個上界（`Recipes()` 迴圈、
+`Varyings` 範圍、`ShadowSubmit:20` 的 `Known`）→ 這一行 varyings → blend（`One OneMinusSrcAlpha`
+⇒ 與 `ForgeEyeWhiteLod` 同為 `BLEND_AlphaComposite`）→ 一支 spec → `-MissingOnly` 烘 parent → 兩個目標。
+
+---
+
+## `SkinPlus` 搁置（2026-12-12，協調者裁決），而 `MainAlphaPlus` 的 pin 讀出來了
+
+### 搁置的理由，照裁決的順序
+
+```
+原本的動機：我們的上眼線比原作淺、暗核缺了（窗口讀數）
+藏臂之後  ：那個暗核**不是眼線畫的**（藏前藏後 38,31,39）
+          而只看眼線真的畫到的像素：最暗點 118（我們）對 120、均值 169.5 對 164.8、sd 56.5 對 60.3
+⇒ 動機作廢，而在 c08 這一層上我們**已經對了**
+```
+而我留下的兩個理由被逐個駁回，**而兩個都成立**：
+1. **「`_Color` 語義錯」不足以支撐** ——
+   我們的組合（已染色貼圖 × 中和成白的 `_Color`）與原作的組合（未染色貼圖 ＋ 一支不讀 `_Color` 的 shader）
+   **在那張卡上量出來差 2** ⇒ **那是「這個替身對這一族是好近似」的證據**；
+   **語義不同而合成後的結果相符，是一個可以接受的近似，不是一個待修的缺陷。**
+   而「別的卡可能看得見」是**沒有證據的假設**：12 張卡裡只有 c08 要 `SkinPlus`（1 筆）⇒ **「別的卡」是空集合。**
+2. **「將來同族的卡走得到」正是會腐爛的那個形狀** ——
+   **一支建好而沒有車的程式，沒有人會發現它壞了**（`EyeWPlus` 好幾個月那一次）。
+
+**觸發條件（可執行）**：**一張卡同時滿足 ①`want=` 帶 `xukmi/SkinPlus` ②它的 `eyelineColor` 不接近黑**
+⇒ 那時替身的乘法差得出來，而**那張卡就是驗收卡**。已落的生成器與兩個 `.inl` 留著（**沒有被 include**），
+生成器開頭已寫上搁置注解與恢復時的第一步。
+
+### `xukmi/MainAlphaPlus` 的 pin（同一套做法）
+
+| pass | 名稱 | blend | zwrite | cull | 無關鍵字 VS / PS |
+|---:|---|---|---|---|---|
+| 1 | OUTLINE | 1/0 | On | Front | t15 blob 0 / t17 blob 1 |
+| **2** | **FORWARD** | **5/10（SrcAlpha / OneMinusSrcAlpha）** | **Off** | **Off** | **t15 blob 2 / t17 blob 6** |
+| 3 | SHADOWCASTER | 1/0 | On | Off | t15 blob 10,11 / t17 blob 12,13 |
+
+**65 個屬性，而又一次沒有 `_Color`**（有 `_Alpha`、`_ReflectCol`、`_EmissionColor`、`_ShadowColor`、
+`_SpecularColor`、`_OutlineColor`、`_KKPRimColor`）。
+
+### 而它有 `SkinPlus` 沒有的那一樣：**一個真的會改變覆蓋的 blend 差**
+
+```
+原作 MainAlphaPlus FORWARD : SrcAlpha / OneMinusSrcAlpha ＋ ZWrite **Off**  ⇒ UE 的 BLEND_Translucent
+我們現在畫 cf_m_sirome_00 的替身 : M_ForgeAlphaMasked_Flat
+  而 ForgeAlphaMasked **不在** OKRuntimeSharedMaterialTranslucent 的名單裡
+  ⇒ OKRuntimeSharedMaterialBlendMode 回 **BLEND_Masked**（二值 alpha、ZWrite On）
+```
+⇒ **所以這一刀會把那個部件從「二值遮罩、寫深度」換成「半透明混合、不寫深度」** ——
+**那在原理上就會改變邊緣的部分覆蓋與遮擋順序。**
+⇒ **而那正是協調者在 `SkinPlus` 上要求、而我核掉的那個預期** —— **在這一支上它是對的。**
+⇒ **所以 `MainAlphaPlus` 的覆蓋落點要寫成「會變」並帶方向**（而不是「不變」）：
+**二值遮罩沒有部分覆蓋，所以我們現在的黑邊是硬切** ⇒ **換成半透明之後邊緣應該變軟、黑的外延變短**
+⇒ **而那與已量到的差同向**（**x880 我們的黑跑到 888、原作 832；x720 我們 873、原作 846** ⇒ 我們外延多 27～56）。
+⇒ **這一條是這兩支的對照**：**同一個「換 blend」的問題，`SkinPlus` 的答案是「不變」，`MainAlphaPlus` 的是「會變」**
+—— **而兩次都要讀那兩支名單式的狀態函式才知道，族名推不出來。**
+
+### 與原作不同的**顯示政策**清單（第一版，與補償值清單是兄弟）
+
+| 政策 | 內容 | 狀態 |
+|---|---|---|
+| `_ShadowColor`→白 | `EnableShadows=False` 時那個 uniform 被換白（`KKRuntimeSharedMaterial.cpp:480`） | 蓄意，有 spec 釘住 |
+| `OK_EYES_OPEN_MAX=0.67` | 量測用的桿子，補「我們的眼開比原作大」 | 蓄意，是補償 ⇒ 那一格修好要拿掉 |
+| 眼部材質的 `__OK_ForegroundStencil=1` / `ForegroundOcclusionOn=1` | 可能把我們那條下眼線推到臉的上面（c01 上我們畫了一條原作不顯示的線，而兩側貼圖完全相同：736 對 736 全部重疊） | **未驗**（B 線剛找到） |
+
+---
+
+## 虹膜那條暗帶：著色那一半答完了（2026-12-12）
+
+### ① 我們現在畫 `cf_m_hitomi_00` 的是 `ForgeEye`，而它是**轉抄**的
+
+`Shader Forge/toon_eye_lod0` **沒有具名對應** ——
+它走 `KKRuntimeSharedMaterial.cpp:325` 那個啟發式：
+`Blend=translucent` ＋ `Unlit` ＋ **`EyeDraw==2`** ＋ metadata 裡 `material.shader == "Shader Forge/toon_eye_lod0"`
+⇒ **`EKKRuntimeMaterialRecipe::ForgeEye`**。
+⇒ 而 `ForgeEyeProgram.inl`（79 行）是 `generate_runtime_forge_eye.lua` 從原作 DXBC 轉抄的
+⇒ **所以兩側跑的是同一支程式** ⇒ **「原作有一項而我們沒有」在這一格裡不可能**
+（那是協調者三支判讀的第一支，**排除**）。
+
+### ② 那支程式的項，逐行定位（cb 索引由 bindings 的 offset/16 得出）
+
+| 行 | 做什麼 | 項 |
+|---:|---|---|
+| 8–22 | `_ambientshadowG`（`cb0[13]`）與 `_shadowcolor`（`cb0[11]`）合成一個環境/陰影因子 | `r0` |
+| 23–33 | 用 `_rotation`（`cb0[12]`）把 `v1.xy` 繞中心旋轉，再套 `_MainTex_ST`（`cb0[3]`） | UV |
+| **34** | **`Texture0` ＝ `_MainTex`** ⇒ 虹膜底色 | **`r1`** |
+| 35–43 | 由 `v5`/`v6`/`v7`（切線框）算一個**視角相關**的偏移（×−0.06），套 `_expression_ST`（`cb0[9]`），取樣 **`Texture1` ＝ `_expression`** | `r2` |
+| 44–46 | **`r1 = lerp(r1, r2, r2.w × _exppower.x)`**（`cb0[10]`） | **`_expression` 覆蓋** |
+| 47–49 | `v2.xy` ＋ `_overtex2_ST`（`cb0[6]`）取樣 **`Texture2` ＝ `_overtex2`**，乘 `_overcolor2`（`cb0[7]`） | `r3` |
+| 50–52 | `v1.zw` ＋ `_overtex1_ST`（`cb0[4]`）取樣 **`Texture3` ＝ `_overtex1`**，乘 `_overcolor1`（`cb0[5]`） | `r4` |
+| 53 | **`r3 = max(r3, r4)`** | 兩個 over 取 max |
+| 54–56 | **`r1 = lerp(r1, r3.yzw, r3.x × _isHighLight.x)`**（`cb0[8]`） | **over 覆蓋** |
+| 57–58 | alpha ＝ 幾個 max | — |
+| 59– | 乘上 `r0` | 環境/陰影 |
+
+### ③ 所以那條暗帶只能來自三個輸入之一，**而其中兩個只在真的送了才會壓暗**
+
+```
+候選 1：_MainTex 本身（虹膜貼圖裡就有那條帶）        ⇒ **A 線那一半**
+候選 2：_expression × _exppower（視角相關的覆蓋）    ⇒ 宣告的預設是 **black**，而 r2.w=0 時 lerp 不動
+候選 3：_overtex1/2 × _isHighLight                  ⇒ 宣告的預設是 **black**，而 r3.x=0 時 lerp 不動
+```
+⇒ **關鍵的不對稱**：**候選 2 與 3 走預設（黑、alpha 0）時對畫面「沒有作用」**
+⇒ **所以「我們比原作亮 80–180」與「我們少送了其中一個」是相容的**
+（原作送一張帶暗帶的 `_expression`／`_overtex`，我們回退到黑 ⇒ 我們就少了那次壓暗）
+⇒ **而它同時與候選 1 相容** ⇒ **兩者要用一個讀數分開，而那個讀數是我的：**
+```
+下一步（我這一半）：跑一趟讀卡器，印出 cf_m_hitomi_00 實際收到的
+  _MainTex / _expression / _overtex1 / _overtex2 四張貼圖（有沒有、尺寸）
+  與 _exppower / _isHighLight / _overcolor1 / _overcolor2 四個 uniform 的值
+  ⇒ 有 OK_RTSITE 可用（material_editor.rs:923，逐屬性）
+⇒ 若 _expression 或 _overtex 是黑的預設而 _isHighLight/_exppower 非零 ⇒ **我們少送了一張貼圖**
+⇒ 若四張都送到而值相符 ⇒ **整件歸 _MainTex ⇒ 交 A 線**
+```
+
+### ④ 而這一格的判讀表因此要改寫
+
+協調者寫的三支判讀裡，第一支（「原作有一項而我們沒有」）**在轉抄的程式上不成立** ——
+**而那正是它自己今晚立的那條**：「一支轉抄的程式不必我們理解語義」的另一面是
+**「一支轉抄的程式也不會缺項」** ⇒ **所以轉抄程式的差，一定在輸入上**（貼圖、uniform、或 varyings）。
+⇒ **這一條可以直接用在將來每一支轉抄的 recipe 上。**
+
+---
+
+## 虹膜：三個候選收斂到一個具名的輸入 `_expression`（2026-12-12）
+
+一趟 CLI（`OK_RTSITE=_expression,_overtex1,_overtex2,_MainTex`，c08，KK 樹，`exit=0`，348 行）
+加三次定點讀碼，把三個候選逐個處理：
+
+### 候選 3（`_overtex1/2` × `_isHighLight`）：**我們有送，排除**
+
+```
+ok-extract: catalog texture cat=410 id=1 key=EyeHiUpTex   -> cw_t_hitomi_hi_u_001  bytes=9241
+ok-extract: catalog texture cat=411 id=2 key=EyeHiDownTex -> cw_t_hitomi_hi_d_002  bytes=7778
+```
+而 `head_body.rs:25-45` 是眼睛**自己的**那條路：`kind=2`（`toon_eye_lod0`／`KKUTSeye`），
+`textures[0]`←`overtex1`／`EyeHiUpTex`、`textures[1]`←`overtex2`／`EyeHiDownTex`，
+而 `:58` 的 `_isHighLight` 預設 **1**。
+⇒ **兩張高光貼圖解析到了、閘也開著** ⇒ **候選 3 在解析這一層排除。**
+⇒ **而 `:428` 那個 `if !ln.contains("hitomi")` 的排除不是缺陷**：
+它把 `_overtex1/2/3`、`_expression` 從**通用**的額外貼圖迴圈裡拿掉，**因為眼睛走自己那條路**。
+**（這一點差點被我讀成一個缺陷 —— 一個 `if !hitomi` 看起來像在排除虹膜，而它是在避免兩條路重複。）**
+
+### 候選 2（`_expression` × `_exppower`）：**我們很可能沒送，而這是唯一剩下的我方缺口**
+
+* `:428` 把 `_expression` 從通用迴圈排除（虹膜）；
+* 而全樹唯一往 `_expression` 放東西的地方是 **`extract.rs:1739`**，而它的來源是
+  **`studio_eyes` ＋ `eye_set::expression_png(game_root, set)`** ⇒ **那是 Studio 的眼睛集合，不是人物卡。**
+⇒ **所以一張人物卡的虹膜，`_expression` 走的是宣告的預設 `black`。**
+⇒ 而程式裡它的作用是 **`:44-46 r1 = lerp(r1, _expression, r2.w × _exppower.x)`**，
+而 `_exppower` 宣告的預設是 `(1,0,1,0)` ⇒ **權重 ＝ `_expression` 自己的 alpha。**
+⇒ **黑 ＋ alpha 0 ⇒ 不動** ⇒ **若原作那一張在虹膜上緣有 alpha，原作在那裡被壓暗而我們完全沒有**
+⇒ **那正好產生「原作 22–45 而我們 114–218」這種量級的差。**
+
+### 候選 1（`_MainTex`）：仍開著，而多了一個事實
+
+```
+ok-extract: head detail slot part=cf_ohitomi_l02 cat=408 id=10 keys=["EyeTex"]
+            material=cf_m_hitomi_00 tint=[0.7447573, 0.737704, 0.79105407, 1.0] me_color=None
+```
+⇒ **我們的虹膜 `_MainTex` 是 `EyeTex` 被 `tint` 染過的**（又一個「烘進去」）
+⇒ **而 `tint_png` 在 byte 空間相乘**（`head_body.rs:571` 的注解）⇒ 那會讓暗端**更暗**，
+**所以它解釋不了「我們更亮」** ⇒ **候選 1 仍要 A 線比兩側的 `EyeTex`，但它的方向不利。**
+⇒ 另記：交付給虹膜的 `_shadowcolor` ＝ `[0.814, 0.850, 0.902]`（`EYECASE` 行），
+而它在 `:8-22`／`:59` 只是一個溫和的調變。
+
+### 所以下一個讀數是原作側的，而它很具體
+
+> **原作的 `cf_m_hitomi_00` 有沒有綁一張 `_expression`？而那張在虹膜**上緣**有沒有 alpha？**
+
+⇒ **若有 ⇒ 這一格的修法是「把卡的 expression 貼圖送進 `_expression`」，而它在 `head_body.rs`（A 線）**；
+⇒ **若沒有 ⇒ 回到候選 1，整件歸 `EyeTex` 的差。**
+⇒ **而這一格到此為止是我這一半能做的全部** —— 我方的程式與閘都查過，缺口只剩一個具名的輸入。
+
+---
+
+## 前景 stencil：兩步都答了，而它**不是**一個偏離原作的政策（2026-12-12）
+
+### 第一步：那兩個 flag 設在哪些部件上
+
+`Plugins/KKUnityBundle/.../KKPreviewRuntimeMaterials.inl`：
+
+| 行 | 內容 |
+|---:|---|
+| `:25` | `CVarOkForegroundOcclusion`＝**`ok.ForegroundOcclusion`**，預設 1，**Live** |
+| `:28-31` | `OKPreviewForegroundFacePart`：**`cf_O_mayuge`、`cf_O_eyeline`、`cf_O_eyeline_low`、`cf_Ohitomi_L/R`、`cf_Ohitomi_L02/R02`…** |
+| `:56-58` | 給那些材質設 `__OK_ForegroundStencil`／`__OK_ForegroundThrough`／`__OK_ForegroundNear` |
+| `:74` | 她**每一束頭髮**（role `hair_*`、HairDeck／Tripo；外框殼排除）寫進 custom depth ＋ 同一個 stencil |
+| `:131-132` | `__OK_ForegroundOcclusion`（她去掉頭髮的深度圖）＋ `__OK_ForegroundOcclusionOn=1` |
+
+⇒ **而下眼線 `cf_O_eyeline_low` 在那張清單裡。**
+
+### 第二步：它解決的是什麼 —— 而答案是「原作自己就這樣做」
+
+`:27` 的注解：**「Koikatsu's foreground parts (ChaForegroundComponent): the eyebrows and the eyes
+(eyelines, eyeballs, gag eyes)」** ⇒ **這是把原作的 `ChaForegroundComponent` 搬過來**，
+讓眼睛與眉毛**透過她的頭髮**看得見；而那張深度圖的作用是**只透過頭髮，不透過她身體其他部位**
+（`:26-31` 的注解：讀卡器原本沒有這個 capture，所以它的眼睛「畫在任何擋在前面的東西上」）。
+⇒ **所以這一項不該放在「與原作不同的顯示政策」清單裡** —— **它是一個原作行為的移植。**
+⇒ 而 `0` 退回只用距離猜（`ok.ForegroundNear`），而**全 101 張卡量過：沒有任何 Near 值能同時滿足兩種情形**
+（`Docs/FOREGROUND_EYES_NEAR.md`）⇒ **那個 cvar 的存在理由注解裡寫著「for the negative test」。**
+
+### 但它有一個具名的候選，正好對上 B 線那條「多畫出來的線」
+
+`:76-78` 的注解：**「Her eyes, brows and eyelines are translucent and write no depth,
+so they cannot occlude themselves.」**
+⇒ **所以在我們這邊，下眼線不可能被上眼線或眼球遮住** ——
+而原作的前景部件之間有自己的繪製順序與遮擋關係。
+⇒ **那是「我們畫了一條原作不顯示的線」的一個可檢查的機制**，而它與貼圖完全無關
+（正好解釋 B 線量到的「兩側貼圖 736 對 736 全部重疊」）。
+⇒ **而反面臂不是 `ok.ForegroundOcclusion 0`**（那只關掉遮擋那一半，stencil 那一半還在）
+⇒ **要把 `cf_O_eyeline_low` 從 `OKPreviewForegroundFacePart` 的清單裡拿掉跑一次**
+（一行、我的檔、要兩個目標）⇒ **而先要一個更便宜的讀數：那條線是不是真的落在頭髮上**
+（若它不在頭髮上，前景機制根本沒有參與，這個候選就排除）⇒ **那一個讀數在 B 線那邊。**
+
+### 而我自己錯過一次，記下來
+
+我第一次 grep 這兩個 flag 時只找 `*.cpp`／`*.h`／`*.rs`，**結論是「它只出現在人群房間」** ——
+而讀卡器那一整套就在 **`.inl`** 裡。**這棵樹把大量材質與 shader 的接線放在 `.inl`**，
+所以**一個漏掉 `.inl` 的 grep 會漏掉讀卡器的材質接線**，而它的回報是一個「不存在」的結論。
+
+---
+
+## 那條柔邊：blend 兩側相同 ⇒ 候選死，而 `ForgeEyeWhiteLod` **不是手寫替身**（2026-12-12）
+
+### ① blend：兩側相同
+
+`KKRuntimeShadowColorCase.spec.cpp:87` 把 `Shader Forge/toon_eyew_lod0` 綁成
+**`"alphacomposite"`**（那個字串是來源 metadata 裡那個材質自己的 blend），
+而我們的 `ForgeEyeWhiteLod` 在 `OKRuntimeSharedMaterialBlendMode` 回 **`BLEND_AlphaComposite`**。
+⇒ **兩側相同** ⇒ **「blend 不同造成那條不對稱柔邊」這個候選死**
+⇒ 而 B 線已證明那張貼圖的 alpha 兩側**完全相同**（c12 29,044、c01 30,907；柔邊上 1.90 列、下 2.96 列，兩側同）
+⇒ **所以剩下的候選是 mesh 的下緣幾何**（B 線那一半）。
+
+### ② 而一個要更正的說法：`ForgeEyeWhiteLod` 是**轉抄**的，不是手寫替身
+
+`ForgeEyeWhiteLodBindings.inl` 的第一行：
+```
+// Installed Shader Forge/toon_eyew_lod0: pass 0, blob 8, ['DIRECTIONAL']
+```
+⇒ **它是從安裝的 DXBC 轉抄的**（`toon_eyew_lod0` 的 `DIRECTIONAL` 變體），
+而 `ForgeEyeWhite`（非 Lod）是同一支 shader 的 forward 變體
+（`// Generated by Tools/generate_runtime_forge_eyew.lua`）。
+⇒ **所以我們之前共用的「我們用一支**手寫替身**畫那條上眼線」這個說法不準確。**
+⇒ **準確的說法是**：**我們用的是**另一支原作 shader 的忠實轉抄**（`toon_eyew_lod0`），
+而那張卡要的是 `xukmi/SkinPlus`** ⇒ **替代的是「哪一支 shader」，不是「轉抄 vs 手寫」。**
+⇒ 而這讓 `_Color` 那一格更乾淨：**`toon_eyew_lod0` 把 `_Color` 當乘數（`:29`／`:31`）是忠實的** ——
+那支 shader 本來就這樣；**而 `SkinPlus` 沒有 `_Color`** ⇒ **兩支原作 shader 的介面不同，而我們選了另一支。**
+⇒ **所以那條「一支轉抄的程式不會缺項 ⇒ 差一定在輸入上」要補一個條件**：
+**它只在「兩側跑的是同一支 shader」時成立。換了 shader，差可以在介面上**（一個這支讀、那支不讀的 uniform）。
+
+---
+
+## `MainAlphaPlus` 的 varyings：它和樹裡已經在用的 `XukmiItem` 那一行同一個版面（2026-12-12）
+
+FORWARD 的 vertex（type 15、blob 2，sha256 `8aaa911e…`，31 行）比 `SkinPlus` 簡單得多 ——
+**只有五個輸出、一組 UV**：
+
+| 行 | 做什麼 | 結論 |
+|---:|---|---|
+| 1–4 | `r0 = objectToWorld × v0` | 世界座標 |
+| 8 | `o0` | clip position |
+| 9 | `o2 = r0.xyzw` | **世界座標（含 w）** |
+| 10 | `o1.xy = v3.xy` | **UV0**（頂點輸入只有一組 UV：`dcl_input v3.xy`） |
+| 11–17 | 法線 × `cb0[4..6]` 再 normalize | **`o3.xyz` ＝ 世界法線** |
+| 18–25 | 切線 × `cb0[0..2]` 再 normalize；`o4.w = v2.w` | **`o4` ＝ 世界切線 ＋ 切線符號** |
+| 26–30 | `normalize(cross(切線, 法線))` | **`o5.xyz` ＝ bitangent** |
+
+⇒ **而樹裡 `:841` 那一行（`XukmiItem`／`ForgeMDK`）是**：
+```cpp
+v2=float4(wp,1); v3=float4(wn,0); v4=float4(normalize(t),sign(dot(cross(wn,t),b))); v5=float4(normalize(b),0); v6=0;
+```
+⇒ **o2／o3／o4 逐項相同，而 o5 用的是同一個約定（`normalize(b)`）** ⇒
+**`MainAlphaPlus` 可以直接沿用 `:841` 那一行**（把它的 recipe 加進那個條件），
+而 `v1.xy` 由 `Common` 的 UV 提供。
+
+### 而這一趟修正了我自己在 `SkinPlus` 上寫的那個警告
+
+我在 `SkinPlus` 那一筆寫了「**bitangent 要寫 `cross(normalize(t),wn)` 而不是 `normalize(b)`**，
+因為原作算的是 `cross(切線, 法線)`」。
+⇒ **而 `XukmiItem` 這支已經在用的 recipe 用的就是 `normalize(b)`**，而它的 vertex 程式算的也是
+同樣的 `cross(切線, 法線)`。
+⇒ **所以那個警告過度了**：**要嘛 UE 的 `b` 就等於那個向量（手性由 `v4.w` 帶著），
+要嘛 `XukmiItem` 有一個同樣的潛在符號問題而沒人量過。**
+⇒ **而 `XukmiItem` 在用、而法線貼圖的符號錯會明顯看得出來** ⇒ **弱證據指向「它是對的」。**
+⇒ **所以 `SkinPlus` 恢復時也沿用 `normalize(b)`，而那條注解要改**（搁置那一筆的「恢復第一步」）。
+⇒ **教訓**：**我從 asm 讀出一個「樹裡的寫法可能不對」的疑點，而沒有先看樹裡**同一個量**既有的寫法**
+—— 既有的寫法本身是一個讀數（它在用、它沒被報過錯）。
+
+---
+
+## 三件收尾：那張四格、落點 1′ 的兩組、而 `MainAlphaPlus` 還要加**一張名單**（2026-12-12）
+
+### ① 落點 1′ 要列兩組，而主參考語料是 B
+
+B 線（`69e9b7f7e`）發現原作有**兩個 launch 級狀態**（組間 14,815 px 全在描邊），
+而**主參考語料 `KKShotCoord12` 屬於 B**：
+
+| 量（只在眼線畫到的像素） | 原作組 A | 原作組 B | 我們 | 敏感度 |
+|---|---:|---:|---:|---|
+| L 均值 | 164.8 | 165.0 | **165.0**（兩側相等） | 兩組差 ≤0.2 ⇒ **不敏感** |
+| 每列最暗點 | 120.0 | 111.5 | 118.2 | 兩組差 **約 8.5** ⇒ **敏感** |
+
+⇒ **所以落點 1′ 對組 A 是「我們更暗（有利）」、對組 B 是「我們更亮 6.7（不利）」——
+同一個我們，兩個相反的結論。**
+⇒ **而這加強那個停**：**唯一看起來有差的那個統計量（每列最暗點）正好是被儀器污染的那一個**
+（極值落在邊緣，而趟間噪聲也在邊緣）；**而不敏感的那個量（均值）說兩側相等。**
+⇒ **恢復那一刀時驗收要對組 B。**
+
+### ② 「差在哪裡」的四格（兩個軸，而我們一度混成一個）
+
+|  | **同一支 shader** | **另一支 shader** |
+|---|---|---|
+| **轉抄** | 差在**輸入**（貼圖／uniform／varyings） | 差在**介面**（這支讀、那支根本沒有）＋ 輸入 |
+| **手寫替身** | 差在**語義**（我們對那支的理解） | 差在**語義 ＋ 介面** |
+
+今晚三個格子正好落在三格：
+* **虹膜**：同一支（`toon_eye_lod0`）、轉抄 ⇒ **查輸入**（而 `_expression` 就是這樣找到的）；
+* **`cf_m_eyeline_00_up`**：**另一支**（我們 `toon_eyew_lod0`，卡要 `SkinPlus`）、轉抄 ⇒ **介面差**
+  —— 而 `_Color` 正是那個介面差（一支當乘數、一支根本沒有這個屬性）；
+* **第四格（手寫替身 ＋ 另一支）目前沒有實例。**
+
+⇒ **而這讓那個停更乾淨，不是更鬆**：我當時留的第二個理由是「`_Color` 的語義是錯的」——
+**而 `toon_eyew_lod0` 把 `_Color` 當乘數是忠實的** ⇒ **那不是一個語義缺陷，是一個介面不符**
+⇒ **那個理由比裁決時說的還弱。**（已補進生成器開頭的搁置注解。）
+
+### ③ 而 `MainAlphaPlus` 還要加一張名單，而那一張今天就缺著
+
+```
+OKRuntimeSharedMaterialIsEyeWhite = { KoikanoEyeWhite, ForgeEyeWhite, ForgeEyeWhiteLod,
+                                      KKUTSEyeWhite, XukmiEyeWhite }
+而我們現在畫 c07 的 cf_m_sirome_00 用的是 **ForgeAlphaMasked**，而它**不在那張名單裡**
+```
+⇒ **兩個後果，而第一個與 `MainAlphaPlus` 無關**：
+1. **今天在 c07 上，我們的眼白不被認成眼白** ⇒ 人群／街區那個繪製順序修正
+   （`OKCrowdRuntimeScene.cpp:837-838`：眼球白就排在虹膜之前）**對它不生效**
+   ⇒ **一個現存的排序缺口，而它不需要任何新 recipe 就能修**（把那張卡的眼白接到一支眼白 recipe，
+   或在名單裡處理）⇒ **交協調者開一格。**
+2. **接 `MainAlphaPlus` 時，它的 recipe 必須加進 `IsEyeWhite`** ——
+   否則同一個缺口會跟著新 recipe 留下來。
+⇒ **所以這一支的落點清單比 `SkinPlus` 多一項**：**`Translucent` 要加、`BLEND_AlphaComposite` 不要加**
+（它是 `SrcAlpha/OneMinusSrcAlpha` ⇒ `BLEND_Translucent`）、**`IsEyeWhite` 要加**、
+而三個 enum 上界與 `Names[]` 照舊，**varyings 沿用 `:841` 不必新寫。**
+
+---
+
+## `CardSkinColor` 那一格：**沒有缺陷** —— 那隻手不偏亮（2026-12-12）
+
+協調者問兩件：`Spawn` 把那個值當什麼用、若當 linear 那隻手偏亮多少。**讀完是第一問就結案了。**
+
+```
+OKHScene.cpp:1013   FOkSession::CardSkinColor(...) -> FLinearColor Skin -> Spawn(..., Colors)
+KKAnimatedItem.cpp:46   A->ItemColorOverrides = Colors;
+KKPreviewActor.h:259   /** Item colour overrides (**sRGB**, Unity _Color.._Color4 of item_draw materials),
+                           set before LoadSession; alpha < 0: keep the model colour. */
+                       TArray<FLinearColor> ItemColorOverrides;
+KKPreviewActor.cpp:6077-6079
+   ... ItemColorOverrides[ColorIndex] 覆蓋 C[...]
+   auto Linear=[](float V){return V<=0.04045f?V/12.92f:FMath::Pow((V+0.055f)/1.055f,2.4f);};
+   ShadowParams.ItemColors[ColorIndex]=FLinearColor(Linear(C[0]),Linear(C[1]),Linear(C[2]),C[3]);
+KKPreviewRuntimeMaterials.inl:214-215   同一個約定（「sRGB, the values the game writes to _Color.._Color4」）
+```
+
+⇒ **那個欄位的宣告自己就寫著 sRGB，而消費點自己做 sRGB→linear 的解碼。**
+⇒ **所以把卡存的 sRGB 交給它是對的** ⇒ **那隻撫摸的手不偏亮** ⇒ **沒有產品缺陷，那一格關掉。**
+⇒ 而協調者的備案（「若它當 sRGB 用，那麼那個欄位的名字是錯的」）**在這裡已經被處理過了**：
+`FLinearColor` 裡坐著一個 sRGB 值，**而那個欄位的注解明寫了它是 sRGB** ⇒ **這棵樹用注解承擔了型別名稱的不足。**
+
+### 唯一還值得改的是一行注解，而我**不為它單獨建兩個目標**
+
+`KKRustExtract.h:182` 的 `static bool CardSkinColor(const FString&, FLinearColor&);` **沒有說它回哪一個階段**
+（那個階段寫在 Rust 側 `ok_card_skin_color` 的注解裡，而 UE 這一側的呼叫者看不到）。
+⇒ **照今晚那條「一個顏色跨過一個邊界時要寫明它是哪一個階段」，那一行該加注解。**
+⇒ **而它是 `Plugins/` 裡的改動 ⇒ 按我自己的規矩要兩個 UE 目標**
+⇒ **一個注解不值得兩次連結** ⇒ **所以把它併進下一次真的程式改動**（例如 `IsEyeWhite` 那一格，或 `MainAlphaPlus`）
+⇒ **而為了不丟掉，它記在這裡，而那一句的內容是**：
+「回傳的是 `ChaFileBody.skinMainColor`，**卡存的 sRGB**；`ItemColorOverrides`（`KKPreviewActor.h:259`）
+收的也是 sRGB，而 `KKPreviewActor.cpp:6078` 自己解碼。」
+
+---
+
+## 那個眼白的排序缺口：**根因不在名單上，而批准的那個修法會出事**（2026-12-12）
+
+### ① 批准的修法（把 `ForgeAlphaMasked` 加進 `IsEyeWhite`）是錯的
+
+`ForgeAlphaMasked = 2` 是**通用**的 Forge alpha-masked recipe，指派條件在
+`KKRuntimeSharedMaterial.cpp:346`（`_OKNativeAlphaOpaque == 1`）與 `:351`（`bForceMasked`）
+—— **與眼睛無關**，任何 alpha-masked 的 Forge 材質都走它（衣服、配件…）。
+⇒ **把它整支放進 `IsEyeWhite`，會讓每一個走它的部件在人群／街區的繪製順序裡被當成眼白**
+⇒ **那是一個比原缺口大得多的回歸。**
+⇒ **所以那一刀沒有做**（而這一格我一行碼都沒改，**也不需要兩個 UE 目標**）。
+
+### ② 根因讀出來了：**替身丟掉了那個部件的「族」**
+
+c07 一趟 CLI（`exit=0`、439 行）：
+```
+me shader switch why=xukmi-standin role=head material=cf_m_sirome_00 want=xukmi/MainAlphaPlus
+                 registered=true was=**Shader Forge/toon_eyew_lod0** became=**Shader Forge/main_alpha**
+EYECASE part=cf_Ohitomi_L/R material=cf_m_sirome_00 shader=**Shader Forge/main_alpha**
+```
+⇒ **替身把眼白的 shader 從 `toon_eyew_lod0`（眼白族，其 recipe `ForgeEyeWhiteLod` **在** `IsEyeWhite` 裡）
+換成了 `Shader Forge/main_alpha`（通用 alpha，其 recipe **不在** 名單裡）。**
+⇒ **所以缺口不是「名單漏了一個成員」，是「替身把一個眼白降級成一個通用 alpha」** ——
+而排序失效只是那個降級的**後果之一**（另一個後果是它丟掉了眼白 shader 自己的著色）。
+
+### ③ 而最小爆炸半徑的修法在 **A 線**那一側，一個條件
+
+**`xukmi-standin` 選替身時，若 `was=` 是一支眼白 shader，就換成 `toon_eyew_lod0` 而不是 `main_alpha`。**
+⇒ 它一次解決三件：**部件保住眼白 recipe**（排序恢復）、**著色回到眼白 shader**（而那正是它被替身換掉前的那一支）、
+**而 `IsEyeWhite` 保持它原本的意思**（只收真的眼白 recipe）。
+⇒ **而它在 `accessories.rs`（A 線的檔）** ⇒ 交協調者派。
+⇒ **而一般化的那一句**：**一個替身要保住被替代者的「族」** ——
+`toon_eyew_lod0` → `main_alpha` 丟掉的不只是一支 shader，是**「這是一個眼白」這個事實**，
+而樹裡有好幾處（排序、`IsEyeWhite`、`IsIris`）是靠那個事實工作的。
+
+### ④ 曝險：這一格的大小還沒量，而量它的方法寫在這裡
+
+要答「幾張卡的眼白落在通用 recipe 上」，看的是 **`why=xukmi-standin` 且 `was=` 是眼白 shader** 的筆數
+（c08 不算：它的 `cf_m_sirome_00` 走 `xukmi/EyeWPlus`、`registered=true`、`tree-usable`
+⇒ recipe 是 `XukmiEyeWhite`，**在名單裡，沒問題**）。
+⇒ **12 張參考卡跑一輪就有數**（每張一次 CLI，不需要 Unreal）⇒ **而那個數該進修法那一笔，不是這一笔。**
+
+---
+
+## 「與原作不同的顯示政策」清單（定版，2026-12-12）
+
+> **先讀這一段，它是這張清單最重要的一半。**
+> 這張清單只收**我們知道的、而且是有意的**政策 ⇒ **它回答的是「我們**有意**偏離了哪些」。**
+> **「我們**無意**偏離了哪些」是另一張表 —— 而那張表就是帳本上那些格子。**
+> **兩張表不能互相代替**，而把它們混起來會讓**一張空的清單被讀成一個安全聲明**。
+> 今晚那個 `xukmi-standin` 把眼白降級成通用 alpha 就**不在**這張清單上，
+> **因為它不是一個政策，是一個缺陷。**
+
+**這一欄的功能不是記錄，是篩選**：**填得出「它解決的是什麼」的項目不屬於這張清單；
+填不出來的那一個，才是要去問的那一個。**
+
+| 政策 | 它做什麼 | **它解決的是什麼** | 判定 |
+|---|---|---|---|
+| `_ShadowColor` → 白 | `EnableShadows=False` 時那個 uniform 被換成白（`KKRuntimeSharedMaterial.cpp:480`） | **關影時的出貨外觀**（`Docs/CHARACTER_MINIMALIST_NO_SHADOW.md` 第三步：關角色陰影強度與即時陰影深度擷取，保留輪廓與高光） | **蓄意的產品決定**，有 spec 釘住；診斷 `OK_SHADOWCOLOR_RULE=1` 會列出每一個被換的部件 |
+| `OK_EYES_OPEN_MAX=0.67` | 量測時把眼開上限壓到 0.67 | **我們的眼開比原作大**（那一格另開） | **一個補償值** ⇒ **那一格修好時這根桿子要一起拿掉**（否則量測會反過來錯） |
+
+### 被這一欄篩掉的（曾在清單上，而填完這一欄就出去了）
+
+* **眼部材質的 `__OK_ForegroundStencil` / `__OK_ForegroundOcclusionOn`** ——
+  它解決的是「**原作就這樣**」：`KKPreviewRuntimeMaterials.inl:27` 寫明它是
+  **Koikatsu 的 `ChaForegroundComponent`**（眉毛與眼睛透過頭髮看得見），
+  而那張深度圖讓它**只透過頭髮、不透過她身體其他部位**。
+  ⇒ **一個原作行為的移植，不是一個偏離** ⇒ **出清單。**
+
+### 所以這張清單目前**沒有可疑項**
+
+兩項都填得出「它解決的是什麼」，而其中一項（`0.67`）已經被標成補償值、綁在另一格上。
+⇒ **而「沒有可疑項」要寫出來** —— 否則下一個人會以為這張清單只是沒寫完。
+⇒ 而「空不等於沒有偏離」那一段已經搬到這一節的最前面（它是這張清單最重要的一半）。
+
+---
+
+## 那個對稱假設**死了**，而原作者早就處理過它（2026-12-12）
+
+協調者問：`IsEyeWhite` 看 recipe 還是看部件名？若看 recipe，那麼 c08 的 `cf_m_eyeline_00_up`
+（替身是 `toon_eyew_lod0` ⇒ recipe `ForgeEyeWhiteLod` ⇒ **在**名單裡）會不會被當成眼白排序？
+
+### 答案：那段排序的條件是 **recipe 且部件名**
+
+`OKCrowdRuntimeScene.cpp:838`：
+```cpp
+if(OKRuntimeSharedMaterialIsEyeWhite(OKRuntimeSharedMaterialRecipe(P))
+   && (P.Name.Equals(TEXT("cf_Ohitomi_L"),ESearchCase::IgnoreCase)
+    || P.Name.Equals(TEXT("cf_Ohitomi_R"),ESearchCase::IgnoreCase)))
+      Queues[I]=FMath::Min(Queues[I],Iris-1);
+```
+⇒ **只有 `cf_Ohitomi_L`／`cf_Ohitomi_R` 會被移動** ⇒ **眼線不會。**
+⇒ 而 `:833-836` 的注解寫得更直接：
+**「The eyeball's white (`cf_Ohitomi_L/R`; **the eyelines share its shader and keep their queues**)
+then draws just before the iris instead.」**
+⇒ **原作者知道眼線共用那支 shader，而刻意用部件名把它們擋在外面。**
+⇒ **所以「我們把一條眼線當成眼白在排序」**不成立**，這一支當場死。**
+⇒ **而它也把 B 線那一格（「我們畫了一條原作不顯示的下眼線」）的一個候選排除掉** ——
+**那條線不是被這段排序推上去的**（眼線的 queue 沒被動過）
+⇒ **剩下的候選仍是前景機制的 `:76-78`（半透明、不寫深度 ⇒ 遮不住自己）。**
+
+### 而它同時**確認**了降級那一格（不是推翻）
+
+c07 的那兩個部件名正是 `cf_Ohitomi_L`／`cf_Ohitomi_R`（CLI：
+`EYECASE part=cf_Ohitomi_L/R material=cf_m_sirome_00 shader=Shader Forge/main_alpha`）
+⇒ **名字對了、而 recipe（`ForgeAlphaMasked`）不在 `IsEyeWhite` 裡** ⇒ **那個 `Min(Queues[I], Iris-1)` 被跳過**
+⇒ **降級那一格的後果照舊成立。**
+⇒ **而這讓那支「反面測試」的設計更清楚**：**真正驅動重排的是「recipe ∈ IsEyeWhite **且** 部件名是眼球白」**
+⇒ **所以一支只斷言名單成員的測試，離真正的行為更遠** ⇒ **要守的是那個**合取**。**
+
+### 一句方法上的收穫
+
+兩個方向的假設（降級／升級）**用同一個讀數同時答掉了** —— 而那個讀數是**把那段排序的條件整句讀出來**，
+而不是去問「名單裡有誰」。
+⇒ **一張名單的成員資格不等於一個行為的觸發條件** ——
+那段排序的觸發條件是一個**合取**，而名單只是其中一半。
+
+---
+
+## `IsEyeWhite` 那一刀：**已查明不該做**（取消，不是延後；2026-12-12）
+
+**不是一個待辦** —— `ForgeAlphaMasked` 是通用 recipe（指派條件 `KKRuntimeSharedMaterial.cpp:346` 的
+`_OKNativeAlphaOpaque==1` 與 `:351` 的 `bForceMasked`）⇒ **它永遠不該進一張「這是什麼部位」的名單**。
+那支斷言它在名單裡的反面測試**也取消**。正確的修法在 `accessories.rs`（A 線），
+而該加的守門是**「替身的 `became=` 與 `was=` 在同一族」**（守機制，不守成員）。
+
+### 而 `MainAlphaPlus` 與它不同，這一點要寫清楚
+
+`xukmi/MainAlphaPlus` 是**一支特定的 shader**，而 c07 上它要畫的就是眼白（`cf_m_sirome_00`，
+部件 `cf_Ohitomi_L/R`）⇒ **它的 recipe 可以、而且應該進 `IsEyeWhite`**。
+⇒ **判準：一個 shader 專屬的 recipe 可以進一張「這是什麼部位」的名單；一個通用的不行。**
+⇒ 而配上 `OKCrowdRuntimeScene.cpp:838` 那個合取（**且部件名是 `cf_Ohitomi_L/R`**），
+**`MainAlphaPlus` 接上之後那個重排會正確生效**（c07 的部件名本來就對）。
+
+## `MainAlphaPlus` 的覆蓋落點：**那個 27–56 px 的差，blend 換不回來**（2026-12-12）
+
+已量的差（協調者轉 B 線）：**x880 我們的黑跑到 888、原作 832；x720 我們 873、原作 846**
+⇒ **我們的黑外延多 56 px 與 27 px。**
+
+而這一刀換的是 `BLEND_Masked` → `BLEND_Translucent`：
+```
+Masked      ：二值 alpha，邊緣是硬切（一個像素要嘛畫要嘛不畫）
+Translucent ：部分覆蓋，邊緣沿 alpha 斜坡漸變
+⇒ 兩者的差**只發生在 alpha 斜坡的寬度之內** —— 而那條斜坡是**幾個像素**（B 線量過那張眼線貼圖的柔邊：
+   不透明核之外上 1.90 列、下 2.96 列）
+```
+⇒ **所以這一刀能移動的邊緣大約是 1–3 px，不是 27–56 px。**
+⇒ **那表示「黑跑到 888 對 832」量的不是邊緣柔不柔，是那塊黑**到哪裡為止**** ——
+**一個區域／幾何量，而 blend 不改變幾何。**
+
+### 所以覆蓋落點定版成這樣（帶量級，而它會證偽我自己）
+
+| 結果 | 讀法 |
+|---|---|
+| 往原作移 **1–3 px** | **預期**：blend 這一層對了，而**那 27–56 px 的主因是另一件事**（幾何／遮罩／另一個部件） |
+| **完全不動** | blend 沒有參與 ⇒ 要回頭查我這個推論哪裡錯（或那個量根本不受 blend 影響） |
+| **一口氣補上 27–56 px** | **那我上面的量級推論是錯的** ⇒ 要重讀那個量是怎麼定義的（它可能不是「黑的外延」） |
+| 變得**比原作還短** | 另一個問題（alpha 來源或 cutoff），立刻報 |
+
+⇒ **而這一段的價值在它把一個「大差」與一個「小修法」對不上這件事先說出來** ——
+**否則接上之後看到「只好了 2 px」，會被讀成「這一刀沒用」，而它其實是對的、只是不是主因。**
+⇒ **所以請在那一刀之前先讓 B 線拆開那個量**：**那 27–56 px 裡有多少是「邊緣」、多少是「黑區本身的範圍」**
+（一支藏臂或一次只比不透明核的量就夠）⇒ **那才決定這一刀在 c07 上值不值得。**
+
+### 而 65 個屬性那一件照舊不做
+
+`t12` 還在 A 線隊列（它在做虹膜那兩件）⇒ **現在列那 65 個屬性裡「哪些要接」會白做**，
+因為不知道哪些在 c07 上有值。**這是一個主動避免白做的決定，而它與「投資一個新元件之前先證明有東西走到它」同族。**
+
+---
+
+## 兩支 shader 的著色項比對：**判讀二**，而它有一個量級對得上的具名項（2026-12-12）
+
+| | `Shader Forge/toon_eyew_lod0`（我們這支） | `xukmi/MainAlphaPlus`（卡要的那支） |
+|---|---|---|
+| 指令行數 | **48** | **378** |
+| 取樣 | **2 張**（`_MainTex`、`_RampG`） | **16 次 / 14 個 slot** |
+| texture slot | `_MainTex`、`_RampG` | `_MainTex`、**`_AlphaMask`**、`_NormalMapDetail`、`_NormalMap`、`_Texture2`、`_liquidmask`、`_Texture3`、`_RampG`×2、`_AnotherRamp`、`_DetailMask`×2、`_LineMask`、`_ReflectionMapCap`、`_EmissionMask`、`unity_SpecCube0` |
+| 屬性 | 4（`_Color`、`_MainTex`、`_shadowcolor`、`_Cutoff`） | **65** |
+| alpha 怎麼來 | **`o0.w = r0.w`**（`_MainTex.a` 直接出） | **`o0.w = r0.w * cb0[40].z`**，而 `_AlphaMask` 在 t1 |
+| 尾段 | 環境/陰影地板 ＋ 乘 | `:327-334` **自發光覆蓋**（`_EmissionMask` × `cb0[46]` × `cb0[47]`）再合成 |
+
+⇒ **所以是判讀二（差明顯），而且不是「多一兩個 uniform」—— 是法線貼圖、ramp 打光、matcap 反射、
+自發光、液體遮罩、line mask，以及 `_AlphaMask`。**
+
+### 而我要更正自己上一封的結論
+
+我上一封寫：**「那 27–56 px 是幾何量，而 blend 不改幾何 ⇒ `MainAlphaPlus` 只能動 1–3 px」。**
+⇒ **關於 blend 的那一半仍然成立**（Masked→Translucent 只動 alpha 斜坡寬度之內）；
+⇒ **而關於 `MainAlphaPlus` 的那一半錯了** —— **因為它帶來的不只是一個 blend**：
+**它帶來一個 `_AlphaMask`，而我們這支（`toon_eyew_lod0`）根本沒有這個屬性。**
+⇒ **一個 alpha 遮罩改變的是「這個部件在哪些像素上畫得出來」** ——
+**那是一個面積／覆蓋量級的效果，正好對得上 27–56 px。**
+⇒ **所以 `MainAlphaPlus` 的正當性回來了，而它的主因候選從「blend」換成「`_AlphaMask`」。**
+⇒ **而這也是「介面差」那一格的第二個實例**：
+`toon_eyew_lod0` 的介面裡**沒有** `_AlphaMask` ⇒ **我們今天沒有任何辦法尊重那張遮罩**，
+**而那不是一個輸入沒送到，是一個介面接不下。**
+
+### 所以那個決定性的讀數就是 `t12`，而它的優先級變了
+
+> **c07 的 `cf_m_sirome_00` 有沒有帶一張 `_AlphaMask`？（以及那 65 個屬性裡還有哪些有值？）**
+
+* **有 ⇒ `MainAlphaPlus` 的正當性很強**，而那 27–56 px 很可能**就是它的主因**
+  ⇒ 那兩個覆蓋落點**留在**它的落點清單裡，而預期幅度是**幾十像素**（不是 1–3）；
+* **沒有 ⇒ 回到「在這張卡上差很小」**，而這一支與 `SkinPlus` 同命（搁置 ＋ 觸發條件）。
+
+⇒ **而這把 `t12` 從「接線前的一個細節」提升成「這一支做不做的那個讀數」** ——
+**所以它不該再排在 A 線隊列第二。**（協調者裁。）
+
+### 而那兩個覆蓋落點暫時**不要**從清單裡拿掉
+
+協調者上一封說「那 27–56 px 的主因不是它 ⇒ 把那兩個覆蓋落點從它的落點清單裡拿掉」。
+⇒ **那個結論建立在我上面更正掉的那一半推論上** ⇒ **所以請先不要拿掉**，
+**等 `t12` 答了 `_AlphaMask` 再決定** ——
+**而若當時已經拿掉，就會在它真的是主因的情況下少了那兩個落點。**
+
+---
+
+## 那條「多畫出來的下眼線」：**根因是我們自己的排序梯子反了**（2026-12-12）
+
+照使用者的規定先讀反編譯，而三問都答了。
+
+### ① 原作的機制：**render queue，不是相機、不是 stencil、不是深度**
+
+`kk_decomp/Assembly-CSharp/ChaForegroundComponent.cs`（79 行）：
+```csharp
+public List<SetRenderQueue_Custom> lstSrqcEyebrow;   // 眉のCustomRenderQueue
+public List<SetRenderQueue_Custom> lstSrqcEyes;      // 目のCustomRenderQueue
+// Initialize(): 眉 = cf_O_mayuge；眼 = cf_O_eyeline, cf_O_eyeline_low,
+//               cf_Ohitomi_L/R, cf_Ohitomi_L02/R02, cf_O_gag_eye_00/01, …
+public void SetForeground(bool eyes, bool eyebrow){ … isSetQueue = eyes / eyebrow; }
+```
+`SetRenderQueue_Custom.cs`（67 行）：**每個材質一組 `QueueData{ id, m_queues, m_queuesBackup }`**，
+而 `ChangeRendererQueue()` 就是 `materials[id].renderQueue = isSetQueue ? m_queues : m_queuesBackup`。
+⇒ **整個「眼睛與眉毛透過頭髮看得見」就是把那個材質的 `renderQueue` 換掉，沒有別的。**
+⇒ **所以第 2 問（前景部件之間為什麼還能互相遮擋）的答案是：**靠 queue 的先後 ＋ 各自的 alpha****
+—— **它們都不寫深度**（這一點與我們一樣），**而後畫的那一個覆蓋先畫的那一個。**
+⇒ **而這把協調者擔心的那個風險消掉了**：**修法不需要讓它們寫深度**
+⇒ **「透過頭髮看得見」那一半不會被動到。**
+
+### ② 而我們這一側：那張梯子是**手寫的**，而它的順序與原作相反
+
+`KKPreviewActor.cpp:6316-6336`：
+```cpp
+else if (Lower.Contains("eyeline") && Lower.Contains("low"))  Part.EyeSort = 5;   // 下眼線
+else if (Lower.Contains("eyeline"))  Part.EyeSort = Lower.EndsWith("_kage") ? 3 : 4; // kage 3 / 上眼線 4
+else if (Lower.Contains("mayuge"))   Part.EyeSort = 6;
+else if (Lower.Contains("noseline")) Part.EyeSort = 7;
+// 而 :6275 bIris ? 2 : 1（虹膜 2、眼白 1）
+// :7115  Follow->TranslucencySortPriority = 100 + Part.EyeSort;
+```
+⇒ **下眼線 105、上眼線 104** ⇒ **UE 裡優先級高的畫得晚** ⇒ **我們的下眼線畫在上眼線之上。**
+⇒ 而 B 線量到的原作是**上眼線遮住下眼線**（藏原作上眼線 ⇒ 露出 18 px）
+⇒ **順序反了，而這就是我們那 62 px 的根因。**
+⇒ **而 `:6322-6324` 的注解自己就給了原作那一側的證據**：
+**「Blitty orders the renderer's material passes by renderQueue: eyeline shadow 2902 precedes the
+upper stroke 2903.」** ⇒ 原作在同一個 renderer 內是 **kage 2902 < 上眼線 2903**，
+**而下眼線是另一個 renderer** —— 它的值我們沒有讀到（見下）。
+
+### ③ 而還有一件：**我們只對眉毛套用了原作的前景 queue**
+
+`extract.rs:4152` 那條診斷在 c07 與 c08 各只印一行：
+```
+ok-extract: foreground queue cf_O_mayuge 2900 -> 2800
+```
+⇒ **眼睛那六個部件（`cf_O_eyeline`、`cf_O_eyeline_low`、`cf_Ohitomi_*`）一個都沒有套到**
+⇒ 而 UE 那一側用的是上面那張**手寫梯子**，不是 `render_queue`
+⇒ **所以我們在眼部的層序完全是自己排的** —— 那解釋了為什麼它可以與原作相反而沒有人發現。
+⇒ **而那也是一個獨立的格子**：**為什麼只有眉毛匹配到？**（`:4152` 的篩選是 `role=="head" && name==want`，
+而眼睛那幾個部件名在我們這邊可能帶後綴，或那個 prefab 的眼睛 renderer 沒有被 `foreground_render_queues` 讀到。）
+
+### ④ 修法與預期幅度（照規矩，落刀前寫下）
+
+**修法（一行，我的檔）**：把那張梯子裡的下眼線排到上眼線**之前**。
+最小且保住已知關係（眼白 < 虹膜 < kage < 上眼線）的重編號是：
+```
+眼白 1、虹膜 2、**下眼線 3**、kage 4、上眼線 5、眉毛 6、noseline 7
+```
+（原本是眼白 1、虹膜 2、kage 3、上眼線 4、下眼線 5、眉毛 6、noseline 7。
+**而下眼線與 kage 的先後原作沒給** ⇒ 取「下眼線在最前」是因為它要被上眼線遮住，
+而 kage 是上眼線自己的陰影、原作明寫它在上眼線之前。）
+
+**預期幅度**：B 線量到**藏我們的 `eyeline_low` 會動 62 px（眼區）**，而原作什麼都不藏時是 **0 px**。
+| 結果 | 讀法 |
+|---|---|
+| 62 px → **接近 0** | 修好了 |
+| 62 → **約 44**（62−18） | 剩下的是我們上眼線自己的半透明讓它透出來（B 線明寫沒分開）⇒ **第二個效應** |
+| 幾乎不動 | 那條線不是這個順序造成的 ⇒ 回頭查（可能是 `_Cutoff`／alpha） |
+| 眼區變糟或上眼線不見了 | 立刻回退 —— 那表示那張梯子還有別的消費者 |
+
+⇒ **而這一刀要兩個 UE 目標，所以要先單獨問 `may-build`。**
+
+---
+
+## 照回 `SkinPlus`：**它有一個面積級機制，而我們接不下** ⇒ 判讀一（2026-12-24 更正：2026-12-12）
+
+協調者要求把對 `MainAlphaPlus` 做的那一套照回 `SkinPlus`。**三支判讀裡命中第一支。**
+
+### 逐行對照（兩支的程式都在手上，純讀取）
+
+| | 我們：`Shader Forge/toon_eyew_lod0` | 原作：`xukmi/SkinPlus` |
+|---|---|---|
+| 行數 | 48 | **357**（生成的 `.inl`） |
+| 貼圖 slot | **2**（`_MainTex`、`_RampG`） | **15**（`_AlphaMask`、`_overtex1/2/3`、`_MainTex`、`_NormalMap(+Detail)`、`_Texture2/3`、`_liquidmask`、`_DetailMask`、`_LineMask`、`_NormalMask`、`_RampG`、`_EmissionMask`） |
+| **clip 條件** | `ForgeEyeWhiteLodProgram.inl:10-13`<br>`r0 = _MainTex;  r1.x = r0.w - 0.5;  clip if r1.x < 0`<br>⇒ **只看 `_MainTex.a`** | `XukmiSkinProgram.inl:20-27`<br>`r0 = _AlphaMask(t0/Sampler1, UV×cb0[13]);`<br>`r0.zw = 1 - cb0[33].zw;`<br>`r0.xy = max(r0.xy, r0.zw);  r0.x = min(r0.x, r0.y);`<br>`r0.x -= 0.5;  clip if r0.x < 0`<br>⇒ **一張雙通道 alpha 遮罩 ＋ 兩個 uniform 閘（`_alpha_a`／`_alpha_b`）** |
+| alpha 輸出 | `o0.w = r0.w` | **`o0.w = 1.0`**（常數）⇒ **覆蓋完全由 clip 決定** |
+
+⇒ **所以 `SkinPlus` 用一張 `_AlphaMask` 在**剪像素**，而 `toon_eyew_lod0` 的介面裡**沒有** `_AlphaMask`**
+⇒ **一個我們接不下的面積級機制。**
+
+### 而它正好對上那個被我解釋掉的 9%
+
+B 線那一趟的 n：**原作 2,214 / 我們 2,418 ⇒ 我們多約 204 px（9%）。**
+當時那 9% 被「一條 2 px 的淡下緣」解釋掉了，而**面積**那一維沒有被當成一個獨立的差。
+⇒ **現在它有一個具名的機制候選：原作剪掉了一些我們留著的像素。**
+
+### 所以那個停要重裁（協調者的判讀一）
+
+⇒ **而仍然未量的是**：**c08 的 `cf_m_eyeline_00_up` 有沒有真的帶一張 `_AlphaMask`，
+以及 `_alpha_a`／`_alpha_b` 的值。** 若那張遮罩不存在或兩個閘都是 1（⇒ `1-閘 = 0` ⇒ `max` 後只剩遮罩本身…
+而遮罩若全白則 clip 不觸發），**那個機制在這張卡上就沒有作用** ⇒ **那麼停仍然成立。**
+⇒ **所以這是同一個形狀的第三次**：**機制存在 ≠ 這張卡走到它** ——
+而要答它只需要一行診斷（那張卡的 `_AlphaMask` 與那兩個 uniform）。
+⇒ **而這一次我把「未量的那一半」寫在結論旁邊，而不是等協調者問。**
+
+### 那一刀落了，而兩支臂都有了（`3224ba7d4`，2026-12-12）
+
+`may-build` 單獨跑回 `go`（exit 0），領 `slot2`，**遊戲目標 `OpenKoikatsu` Development 建置 Succeeded**。
+讀卡器跑的就是那一支（`Binaries/Win64/OpenKoikatsu.exe` 10:04:18 ＝ 這次建置；它以 `-game` 跑，
+而這棵樹沒有分離的模組 DLL ⇒ 改動在那個 exe 裡）。
+
+卡：`Content/CharacterCards/CrowdAPNG/C000.png`（OK 卡，不需要遊戲目錄；c01 是 KK 卡而這棵樹的
+遊戲目錄指著 KKS，而**我沒有去改那個共用設定** —— A 線同時在這棵樹上跑 KKS）。
+臂：`ok.Debug.HideParts`（`KKPreviewDebug.cpp:37`），同一個相機、同一張臉的 `view=face`。
+
+| 臂 | changed_px | 最差砖 | 讀法 |
+|---|---:|---:|---|
+| 藏**下**眼線 `cf_O_eyeline_low` | **0** | 0.5 | **它被上眼線完全蓋住** ⇒ 與原作一致（B 線：原作什麼都不藏時 0 px） |
+| 藏**上**眼線 `cf_O_eyeline`（正對照） | **181** | 20.5 @(288,24) | **那支臂有牙** ⇒ 上面那個 0 不是「下眼線什麼都沒畫」 |
+
+⇒ **那四支判讀命中第一支（全成）在這張卡上。**
+⇒ **而我明寫沒做的那一半**：**這不是 c01**，而那個 62 px 的「前」是 B 線在 KK 卡上量的
+⇒ **同一張卡的修前修後要 B 線跑**（他們有 KK 的遊戲目錄，而那支臂是他們的）
+⇒ 而這張卡上**沒有修前的數**（梯子在碼裡，改了就沒有舊二進位），**所以這裡成立的是「修後＝原作的行為」，
+不是「修前後差了多少」。**
+
+⇒ **而 `OpenKoikatsuEditor` 這一刻建不了，原因不在這一刀**：工作樹裡有另一條線未提交的
+`Tools/ok-extract/src/extract.rs`（`:1768` 附近），Rust 預建步驟
+`error[E0609]: no field 'mesh' on type '&mut session::SessionPart'`
+⇒ **那是別人的檔，我沒有碰** ⇒ **等它提交後補建 editor 目標。**
+

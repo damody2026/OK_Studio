@@ -1916,8 +1916,17 @@ fn apply_face(face: &Value, info: &mut CardInfo) {
                 .or_else(|| map_get(first, "mainColor"))
             {
                 let c = parse_color(col);
+                // **Same shape as the hair floor, and never heard from.** Four of these live in this
+                // file; the hair one (`> 0.04`) handed the shader 0.15 where the original hands it 0,
+                // and it stayed hidden all evening because nothing printed when it skipped. Each line
+                // below names which card would trigger it, so the trigger doubles as a search (2026-12-12).
                 if c[0] + c[1] + c[2] > 0.05 {
                     info.eye_color = c;
+                } else {
+                    crate::profile::line(format!(
+                        "ok-extract: EYECOLOR skipped=pupil.baseColor value={c:?} sum={} floor=0.05 \
+                         (a card whose pupil base colour is near black keeps the default instead)",
+                        c[0] + c[1] + c[2]));
                 }
             }
             if let Some(col) = map_get(first, "subColor") {
@@ -1974,19 +1983,36 @@ fn apply_body(body: &Value, info: &mut CardInfo) {
         info.shape_body = float_array(shape);
     }
     info.type_bone = map_get(body, "typeBone").map(as_i32).unwrap_or(info.type_bone);
+    // **The highest floor of the four, and the one with the widest reach**: it decides the whole body's
+    // and face's skin colour, not one part. Trigger: a card whose `skinMainColor` channels sum to 0.15
+    // or less -- a deliberately dark skin tone. None of the four floors has a basis in the original,
+    // which reads these fields straight; the hair one (`> 0.04`) is the member already measured
+    // (20 cards, 1 triggered, and on that one we delivered the wrong colour) (2026-12-12).
     for key in ["skinMainColor", "skinColor", "mainColor", "color"] {
         if let Some(c) = map_get(body, key) {
             let col = parse_color(c);
             if col[0] + col[1] + col[2] > 0.15 {
                 info.skin_color = col;
+                crate::profile::line(format!(
+                    "ok-extract: SKINCOLOR picked={key} value={col:?} sum={} floor=0.15",
+                    col[0] + col[1] + col[2]));
                 break;
             }
+            crate::profile::line(format!(
+                "ok-extract: SKINCOLOR skipped={key} value={col:?} sum={} floor=0.15 \
+                 (below the floor, so the next key is tried -- a deliberately dark skin tone)",
+                col[0] + col[1] + col[2]));
         }
     }
     if let Some(c) = map_get(body, "skinSubColor") {
         let col = parse_color(c);
         if col[0] + col[1] + col[2] > 0.05 {
             info.skin_sub_color = col;
+        } else {
+            crate::profile::line(format!(
+                "ok-extract: SKINSUB skipped=skinSubColor value={col:?} sum={} floor=0.05 \
+                 (a card whose skin sub colour is near black keeps the default instead)",
+                col[0] + col[1] + col[2]));
         }
     }
     if let Some(c) = map_get(body, "nailColor") {
@@ -2921,6 +2947,24 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
                             parse_material_editor_copies(kv, &mut info.me_copies);
                             parse_material_editor_floats(kv, &mut info.me_float);
                             parse_material_editor_texture_transforms(kv, &mut info.me_float);
+                            // **Which MaterialEditor texture properties this card actually carries.** The
+                            // iris question needs it: `_expression` reaches `cf_m_hitomi_00` only as an ME
+                            // row (nothing else fills it for a character card -- `extract.rs`'s only
+                            // writer is the `studio_eyes` path), and `appearance/eye_overlay.rs`'s
+                            // `applies()` returns false for every non-mask property on a `hitomi`
+                            // material, so such a row is dropped. Whether any card has one was unknown,
+                            // and a count is the cheapest way to tell a live gap from a theoretical one
+                            // (2026-12-12). Material and property, because the same property on another
+                            // material is a different question.
+                            let mut props: Vec<String> = info.me_tex.keys()
+                                .map(|(_, _, _, m, p)| format!("{}/{}", me_mat_key(m), p.to_ascii_lowercase()))
+                                .collect();
+                            props.sort();
+                            props.dedup();
+                            crate::profile::line(format!(
+                                "ok-extract: METEXPROPS count={} iris_expression={} pairs={props:?}",
+                                info.me_tex.len(),
+                                props.iter().any(|s| s.contains("hitomi") && s.ends_with("/expression"))));
                         }
                         if k.as_str()
                             .map(|s| s.to_ascii_lowercase().contains("hairaccessorycustomizer"))

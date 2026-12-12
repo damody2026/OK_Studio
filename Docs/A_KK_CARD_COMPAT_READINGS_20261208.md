@@ -2565,6 +2565,358 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-12（一百七十九）曝险扫描的结果：**121 张里 2 张触发**，而第二张是一个**我们从来没看过的**缺陷
+
+### 一、分母与触发（四处回退，`skipped=` 的笔数）
+
+```
+12 张参考卡 ＋ 8 张本机卡 ＋ 101 张 CrowdAPNG（4 ＋ 97）＝ **121 张**
+:2059  > 0.04  头发 baseColor   ⇒ **1 张**（c12，4 个部件）  已查清、已修、臂挂着
+:1919  > 0.05  瞳孔 baseColor   ⇒ **1 张**（C020，2 笔）     ⇐ **新**
+:1980  > 0.15  肤色             ⇒ **0 张**
+:1988  > 0.05  肤色第二色       ⇒ **0 张**
+```
+**C020 的实测**：`EYECOLOR skipped=pupil.baseColor value=[0.0, 0.0, 0.0, 1.0] sum=0`（两笔，左右眼各一）
+**而同一张卡的肤色是正常的**（`SKINCOLOR picked=skinMainColor value=[0.99, 0.925, 0.901] sum=2.82`）⇒ **那两个闸互相独立地被验证了一次。**
+
+### 二、而原作那一侧同样是**无条件**的
+
+```
+ChaControl.cs:3880  array2[i].SetColor(ChaShader._Color, base.fileFace.pupil[i].baseColor);
+```
+⇒ **一张黑瞳的卡，原作送 0；而我们跳过它、留着预设** ⇒ **我们画出一个不是黑的瞳孔**
+⇒ **与头发那一格**完全同形****（原作无条件、我们有一个没有依据的下限、而只有「卡里那个值刚好近黑」时才看得见）。
+
+### 三、所以这一族的状態
+
+**四处里两处有具名的复现案例**（c12 的头发、C020 的瞳孔），**两处在 121 张上 0 触发**（肤色那两处）。
+⇒ **而那个「一起带去拍板」的决定现在有两个确定的受益者，而不是一个。**
+⇒ **而 C020 是 `CrowdAPNG` 那一批（KKS 衍生）** ⇒ **範围也更宽了一格：这不是只有 KK 参考语料才会碰到的事。**
+⇒ **画面後果还没拍**（瞳孔的预设值是什麼、画出来差多少，要 B 线拍 C020 的眼部特写）。
+
+**而这一笔是那个曝险扫描第一次**自己找到**一个缺陷**，而它只花了 121 趟 CLI 与四行诊断
+⇒ **「未观察到」与「不存在」的差别，这一次用 97 张卡买了下来。**
+
+## 2026-12-12（一百七十八）虹膜那三个输入的**来源侧**：两侧都从卡的 hlUp／hlDown 来，而 `_expression` 不在一般载入路上
+
+### 一、原作那一侧（具名的行，读到的）
+
+```
+ChaControl.cs:4045  ChangeTexture(rendEye[i], mt_eye_hi_up,   fileFace.hlUpId,   MainAB, EyeHiUpTex,   ChaShader._overtex1, "")
+ChaControl.cs:4081  ChangeTexture(rendEye[i], mt_eye_hi_down, fileFace.hlDownId, MainAB, EyeHiDownTex, ChaShader._overtex2, "")
+ChaControl.cs:5500  material.SetFloat(ChaShader._isHighLight, value)        （每个 rendEye 一次）
+ChaControl.cs:5581／5590  renderer.material.SetTexture(ChaShader._expression, value2)
+```
+⇒ **`_overtex1`／`_overtex2` 是卡的上／下高光（`hlUpId`／`hlDownId`）**，**而它们的属性名是在 `ChangeTexture` 的参数里具名的**，不是猜的。
+⇒ **而 `_expression` 的写入点是 `:5581`／`:5590`（表情那一族，另有 `AhegaoPlugin` 改它的 offset）** ⇒ **不在一般的「载入一张卡」路上**
+⇒ **所以三个候选里 `_expression` 在来源侧大致排除**（**要完全排除，还要确认那趟原作截图没有触发表情路径**）。
+
+### 二、而我们这一侧：同一个来源，但走的是另一条路
+
+`appearance/eye_overlay.rs:30-37` 的注解与 `applies()` 写着：
+> **「the extra overlay slots are skipped on the iris, whose highlights come from the card's own hlUp/hlDown types instead (`appearance` 410/411)」**
+
+⇒ **所以 `!applies("cf_m_hitomi_00","overtex1")` 不是「我们不送那张贴图」** ——
+**它是「虹膜上不接受 ME 的 overlay 覆盖列，因为那两张由卡的 410／411 类型自己供给」**
+⇒ **与原作 `:4045`／`:4081` 的来源（`hlUpId`／`hlDownId`）是同一个** ⇒ **这一条不是差异。**
+⇒ **而「我们实际送到材质上的是哪四张、uniform 各是什麼」是落地侧，e-painpoints 从读卡器印**（分工：我答来源、它答落地）。
+
+### 三、所以这一格现在的形状
+
+| 候选 | 来源侧的答案 | 还缺什麼 |
+|---|---|---|
+| `_MainTex` | 两侧都是卡的 `hitomi` 贴图 | **逐张卡的实际内容比对**（只排除一个候选，不能当「贴图没问题」）|
+| `_overtex1/2` | **两侧同源**（`hlUpId`／`hlDownId`） | 我们**实际**送没送到（落地侧，e-painpoints）|
+| `_expression` | **不在一般载入路上**（`:5581`／`:5590` 是表情那一族）| 原作那趟截图有没有触发表情路径 |
+
+⇒ **而那三个 uniform（`_exppower`／`_isHighLight`／`_overcolor1/2`）**：`_isHighLight` 原作每个 rendEye 设一次（`:5500`）；
+`_overcolor1/2` 我们从卡的 `hl_up_color`／`hl_down_color` 送（`head_body.rs:53`）⇒ **与原作的 `ChangeSettingEyeHiUpColor` 同源。**
+
+## 2026-12-12（一百七十七）那 9 次全套红的拆解：**8 支不同的测试，而只有 1 次是抖动**
+
+### 一、时序（每一份 log 的具名失败行）
+
+```
+t15 20:52  catalog_textures::…::an_absent_archive_takes_a_vanilla_shaped_id_off_and_keeps_a_mod_shaped_one
+t20 22:32  material_editor::me_head_shadow_tests::a_head_materials_me_shadow_colour_resolves
+t45 03:38  shape::station_tests::a_label_survives_a_forwarding_layer
+t54 05:11  material_editor::kage_tint_tests::the_eye_lines_colour_reaches_the_material
+t56 05:13  （同上）＋ kage_tint_tests::the_kage_is_tinted_with_the_cards_skin_colour_and_the_stroke_is_not
+t59 05:18  （同上）
+t62 05:30  face_create_source::kk_create_shader_tests::the_kk_spelling_is_off_by_default_and_both_sites_share_the_list
+t63 05:33  outfit_gaps::tests::the_me_shader_list_being_unavailable_reaches_the_report_the_player_sees
+t80 08:49  unity::tests::bundle_path_cache_validates_file_and_parser_lifetime   ⇐ 唯一的抖动
+```
+**全套跑 82 次，红 9 次，8 支不同的测试**（眼线那一支 3 次，全在 05:11–05:18 的七分钟内）。
+
+### 二、而它们**不是**同一族，也不是被忽略的真红
+
+**每一次红都紧贴那一刻我自己在那个区域的编辑**（05:11–05:18 正是眼线／kage 那一刀的来回），
+**而每一次的下一次全套都是绿的**（t55、t57、t58、t60、t61 都不在红名单里）
+⇒ **那是守门**正在做它的事**：它抓住了一个做到一半的编辑，而我当场修掉。**
+⇒ **只有 `t80` 那一笔是抖动**（成因是全域 generation，已修）⇒ **真正的抖动率 1/82 ≈ 1.2%，不是 11%。**
+
+### 三、所以那个推论要更正，而方向是好消息
+
+> **「每十次有一次红 ⇒ 所以每一次绿都有 10% 是运气」不成立。** 做到一半时的红与抖动的红是**两件事**：
+> 前者是守门起作用（而它的频率只反映当天改了多少东西），後者才会污染一个绿。
+> **要分开它们只要一件事：看那一次红的下一次是不是绿、以及红的那一支是不是当时正在动的区域。**
+
+⇒ **所以今晚那些「781 / 0」的可信度，取决於那 1.2%，而不是 11%**；而那一笔已经修掉
+（`f1240661b`，而它的修法是把测试自己的前提写对，不是序列化）。
+
+## 2026-12-12（一百七十六）上眼线那个 `1,1,1` 是一个**具名的契约**，而原作只有两个写入点
+
+### 一、原作那一侧（数完全部出口，KK decomp）
+
+`rendEyelineUp` 全部 11 次出现里**只有两次写颜色**：
+```
+ChaControl.cs:4131  materials[0].SetColor(_Color, fileFace.eyelineColor)    ⇐ 笔触（c01 是 0,0,0）
+ChaControl.cs:4150  materials[1].SetColor(_Color, fileBody.skinMainColor)   ⇐ kage（亮）
+（:4122／:4123 是 ChangeTexture，两个 slot 各换一张贴图；其余是 null 检查与指派）
+而下眼线：:4135  rendEyelineDown.material.SetColor(_Color, fileFace.eyelineColor)
+```
+⇒ **所以原作的三条线各吃一个具名栏位，而贴图是未染色的。**
+
+### 二、而我们那个 `1,1,1` 的来历：**`head_body.rs:392-401`**
+
+```rust
+let cpu_tints_color = matches!(cat, 406 | 412 | 413);   // 眉毛、上眼线、下眼线
+…  if cpu_tints_color && key.eq_ignore_ascii_case("_Color") { continue; }   // 不让 ME 的 _Color 进来
+…  if cpu_tints_color { set_material_color(mesh, "_Color", [1.0; 4]); }     // 中和那个 uniform
+```
+⇒ **它既不是补偿、也不是漏写，而是一个具名契约**：**我们在 CPU 把颜色烘进贴图（`:576` 的 `tint_png`），所以把 uniform 中和成白，免得乘两次**
+⇒ **那正是今晚髮族那个 `color²` 缺陷的同一个契约**（我在 `f6a2b268a` 修的就是它的反面：烘了却没中和）。
+**而範围要讲明**：**那一段在 `is_kkuts && detail_spec.is_some()` 里** ⇒ **c01 走它（c01 的 shader 是 KKUTS）**；
+**而 `:669-676` 那条原生路写的是**卡的原值****（注解写着「the card's eyelineColor, raw」）
+⇒ **两条路对同一个 uniform 的处置相反，而那解释了 B 线看到的 `1,1,1`（上眼线、KKUTS）与 `0,0,0`（下眼线）。**
+
+### 三、所以这一格的差是**架构上的**，不是某个值算错
+
+| | 贴图 | `_Color` | shader 怎麼用 `_Color` |
+|---|---|---|---|
+| 原作 | **未染色**（65..216） | `eyelineColor`（c01 = 0） | **不是单纯乘数**（B 线证伪了那个前提） |
+| 我们（KKUTS 路） | **已染色**（c01 = 0） | 1,1,1（中和） | 替身**当乘数**用 |
+
+⇒ **两侧各自自洽，而结果不同** ⇒ **而修法不在「换一个值」，在「替身的语义」**（那支 shader 怎麼消费 `_Color` 由 e-painpoints 读）。
+⇒ **而一个正对照要记**：**kage 那一条两侧相符**（原作 `1,0.919,0.893` ＝ `skinMainColor`，我们 `1,0.825,0.773` ＝ 它的 sRGB 解码）
+⇒ **它证明我们在那一条线上读对了栏位、也做对了解码** ⇒ **所以 `:4150` 那条链是通的，问题只在上眼线那一条。**
+
+## 2026-12-12（一百七十五）那个「c09 不一致」是我的 regex，而**我自己立的那条规矩不够** —— 折行落在单字中间
+
+### 一、更正
+
+**`ask`／`switch` 的语义差是真的**（`ask` 在 `:959`／`:979`（`want=-`，还没有请求）与 `:1269`／`:1277`（`want=<目标>`）印；
+`switch` 在 `:1025` 印，带 `registered=／was=／became=`），**但它不是那个不一致的原因。**
+**原因是我的 regex**：c09 的 switch 行里 `registered=` 被 PowerShell 的折行切成 **`regi stered=false`**，
+而我把 `[\r\n]+` 接成**一个空白** ⇒ **`registered=(\w+)` 配不上** ⇒ **c09 整个掉出来。**
+
+⇒ **所以我自己写的那条规矩（任何跨两个栏位的 regex 要跑在重组过折行的文字上）**不够**：**
+> **折行会落在**单字中间**，而不只落在两个栏位之间 ⇒ 所以要用**空字串**重接（`-replace "\r?\n",""`），
+> 不是用空白。接成空白会留下 `regi stered`，而那看起来像「那一行不存在」。**
+
+**而「在查清之前用保守的那一个数」这个处置，这一次选到的是错的那一个**（我用了 0，真值是 2）
+⇒ **所以那条操作面要补**：**保守的那个数只在「两个扫描都正确、只是集合不同」时才安全；
+而先要排除的是「其中一个扫描本身坏了」—— 而那便宜得多：把两个扫描的**原始行**各印一条出来看。**
+
+### 二、而重接之後的真值（12 张，switch 行，含材质名）
+
+| 卡 | 材质 | want | registered | why |
+|---|---|---|---|---|
+| c03 | `cf_m_tooth` | `xukmi/HairPlusTess` | false | `tree-no-usable-registration`、`tree-cached` |
+| c07 | `cf_m_sirome_00` | `xukmi/MainAlphaPlus` | **true** | `xukmi-standin` ×3、`memo-hit` |
+| c08 | **`cf_m_eyeline_00_up`** | `xukmi/SkinPlus` | false | `tree-no-usable-registration` |
+| c08 | `cf_m_sirome_00`、`cf_m_mayuge_00`、`cf_m_eyeline_kage` | `xukmi/EyeWPlus` | **true** | `tree-usable` ×3、`tree-cached` |
+| c09 | `cf_m_tooth` | `xukmi/HairPlusTess` | false | `tree-no-usable-registration` ×2 |
+
+### 三、而那张表给出一条线索（材质名以前没有被读出来过）
+
+**c08 那一笔被拒的 `SkinPlus`，它的材质是 `cf_m_eyeline_00_up`** —— **正是 B 线在量的那条上眼线。**
+⇒ **所以「我们拒绝了 `SkinPlus`、保留 Forge recipe」与「上眼线的色调差」在同一个材质上**
+⇒ **那两件以前被当成两格**（一个是 shader 注册，一个是贴图／颜色）⇒ **而它们至少共用一个材质。**
+⇒ **而 c07 的 `MainAlphaPlus` 落在 `cf_m_sirome_00`（眼白），不是衣服** ⇒ **「`MainAlphaPlus` 是衣服那一族」这个假设也要丢掉。**
+**⇒ 这一节是读数，不是结论**：**同一个材质不等於同一个成因，而 B 线量的是我们两侧都画了的那条线，而 `SkinPlus` 这一笔我们根本没换 shader。**
+
+**（而这一节的三条规矩本来该进 `Docs/MEASUREMENT_RULES.md`，暂记在这里：e-painpoints 正要重排那个档，
+而一个重排整个档案的编辑碰上不乾净的工作树，事後谁的 hunk 都分不开 —— 今晚已经为这件事付过一次钱。）**
+
+## 2026-12-12（一百七十四）Vanilla Plus 的 manifest 注册 **15 支**，而那张表就是闸 B 的工作量
+
+### 一、清单（读 `F:\Koikatsu\Koikatsu1\Koikatu\mods\[xukmi][KK] Vanilla Plus v1.3.1.zipmod` 的 `manifest.xml`）
+
+| # | 名字 | 我们有 UE 程式？ | 12 张卡的 `want=` 笔数 | 目前 `became=` |
+|---|---|---|---|---|
+| 1 | `xukmi/SkinPlus` | 无 | **1**（c08） | Forge（`ME_SHADER_HELD` 刻意拒） |
+| 2 | `xukmi/SkinPlusReflect` | 无 | 0 | — |
+| 3 | `xukmi/SkinPlusTess` | 无 | 0 | — |
+| 4 | `xukmi/SkinPlusTessReflect` | 无 | 0 | — |
+| 5 | `xukmi/HairPlus` | 无 | 0 | — |
+| 6 | `xukmi/HairFrontPlus` | 无 | 0 | — |
+| 7 | `xukmi/EyePlus` | 无 | 0 | — |
+| 8 | **`xukmi/EyeWPlus`** | **有**（`XukmiEyeWhite=71`） | **4**（c08） | **`xukmi/EyeWPlus`**（已通） |
+| 9 | `xukmi/MainOpaquePlus` | 无 | 0 | — |
+| 10 | `xukmi/MainOpaquePlusTess` | 无 | 0 | — |
+| 11 | **`xukmi/MainAlphaPlus`** | 无（**具名替身** `XUKMI_STANDIN`） | **4**（c07） | Forge 替身 |
+| 12 | `xukmi/MainAlphaPlusTess` | 无 | 0 | — |
+| 13 | **`xukmi/MainItemPlus`** | **有**（`XukmiItem`） | **0** | — |
+| 14 | `xukmi/MainItemAlphaPlus` | 无 | 0 | — |
+| 15 | `xukmi/Debug/WireframeTess` | 无（除错用） | 0 | — |
+
+⇒ **15 支而不是 14 支**（第 15 支是 Debug 的）；**有车的只有三支**：`EyeWPlus`（4，已通）、`MainAlphaPlus`（4，替身）、`SkinPlus`（1，刻意拒）。
+⇒ **所以排程依据很窄**：**除了这三支，其余 12 支在这个语料上一张卡都不问。**
+
+### 二、而一个顺手的闭合：**`xukmi/HairPlusTess` 不在那份 manifest 里**
+
+c03（与我前一轮扫到的 c09）要求的是 **`xukmi/HairPlusTess`**，而那份 manifest 注册的是 `HairPlus` 与 `HairFrontPlus`，**没有 `HairPlusTess`**
+⇒ **所以它的 `registered=false` 不是我们比原作严，是那个名字真的没有被任何来源注册**
+⇒ **而那与 B 线量到「参考机的 KK 也载不进 c03／c09 的牙齿」一致** ⇒ **那一格关掉，而理由现在是双边的。**
+
+### 三、而「那个 0.04 下限」是一个**被复制过四次**的形状（协调者问的那个数）
+
+| 位置 | 闸 | 挑的是什麼 | 状态 |
+|---|---|---|---|
+| `card.rs:1919` | `> 0.05` | 瞳孔渐层（`pupils[i].grad_scale` 附近） | **未检查** |
+| `card.rs:1980` | **`> 0.15`** | 肤色（`skinMainColor → skinColor → mainColor → color`） | **未检查，而它的下限是头发那个的近四倍** |
+| `card.rs:1988` | `> 0.05` | 肤色的第二段 | **未检查** |
+| `card.rs:2059` | `> 0.04` | 头发（已查清、已修、臂挂着） | 定案 |
+
+⇒ **所以这一类问题有四个成员，而只有一个被检查过** ⇒ **而肤色那个 0.15 的分量最大：一张刻意深肤色的卡会被换掉**（**未观察到，c12 的肤色不深**）。
+
+### 四、而眼线色**没有**那个回退 ⇒ ④⑥是两个独立的 c12 特例
+
+`card.rs:1928-1933`：`eyebrowColor` 与 `eyelineColor` **都是直读 `parse_color`，没有任何下限或候补栏位**
+⇒ **所以 c12 的眼线色不会被换掉** ⇒ **协调者那两支判读里的「没有」成立** ⇒ **④（下眼线位置）与⑥（上眼线色调）不能并进髮色那一格，各自是独立的 c12 特例。**
+
+### 五、而三格仍然是三格（并格撤回的纪录）
+
+**c07（接受＋替身不完整）／c08 `EyeWPlus`（已通）／c08 `SkinPlus`（具名刻意差）** —— **三个机制。**
+**而它被併过又被拆开**，原因是一个被撤回的前提（「我们没读 zipmod manifest 的 `<MaterialEditor>` 区块」—— 那条路在 `accessories.rs:640-660` 本来就有）
+⇒ **而拆开它的是那个 `why=` 栏位的值本身**：**`tree-no-usable-registration` —— `usable` 就在名字里。**
+
+## 2026-12-12（一百七十三）`xukmi/*` 的全盘点：**三个不同机制，而那个「no card reaches it yet」已经过期**
+
+### 一、12 张参考卡上每一笔 `want=xukmi/*`（既有 log，无需重跑）
+
+| 卡 | want | 笔数 | `why=` | `registered=` | 机制 |
+|---|---|---|---|---|---|
+| c07 | `xukmi/MainAlphaPlus` | 4 | **`xukmi-standin`** | **true** | **接受**，走具名替身 recipe（`XUKMI_STANDIN`） |
+| c08 | `xukmi/EyeWPlus` | 4 | **`tree-usable`／`tree-cached`** | **true** | **名字照实送上去了**（`XUKMI_WITH_UE_PROGRAM`） |
+| c08 | `xukmi/SkinPlus` | 1 | `tree-no-usable-registration` | false | **拒绝**（`xukmi/* ⇒ false` 那一条） |
+| c03、c09 | `xukmi/HairPlusTess` | 各 2 | `tree-cached` | false | 拒绝（c03／c09 的牙齿，B 线已验证原作也载不进） |
+| c01 c02 c04 c05 c06 c10 c11 c12 | — | 0 | — | — | 不问 |
+| **`xukmi/MainItemPlus`** | — | **0** | — | — | **12 张里一张都不问** |
+
+### 二、所以那个阻塞的描述过期了，而过期的是 **UE 那一侧的注解**
+
+`KKRuntimeSharedMaterial.h` 的 `XukmiEyeWhite=71` 旁写着
+「ok-extract still keeps the prefab shader for every xukmi/ switch but MainItemPlus … **so no card reaches it yet**」
+⇒ **而 `accessories.rs:646-653` 已经改成从一张清单拼那个条件**，而那一段自己的注解写着
+「the hand-written one refused `xukmi/EyeWPlus` for months after UE grew its program (**measured 2026-12-11**)」
+⇒ **`XUKMI_WITH_UE_PROGRAM = ["xukmi/MainItemPlus", "xukmi/EyeWPlus"]`** ⇒ **c08 今天就是 `tree-usable registered=true`。**
+> **所以那个「一行试点」不必做 —— 它已经在树里，而 c08 的四笔眼白现在就能拍。**
+
+### 三、而 c07 与 c08 **不是**同一格（协调者问的那一句）
+
+**三个机制，而它们的处置完全不同**：
+1. **c07 `MainAlphaPlus`**：**接受**，走 `XUKMI_STANDIN` 的具名替身 ⇒ **不是「落回 vanilla」**，而且那个清单自己带着双向的钉子（名字拿到 UE 程式就必须搬到另一张清单，否则例外会无声过期）；
+2. **c08 `EyeWPlus`**：**已经通了**（上面二）；
+3. **c08 `SkinPlus`**：**唯一真正被拒的**，而理由在 `:557-566` 的 `ME_SHADER_HELD`——**「a recipe we can draw beats a name we cannot」**，而两支 shader 我们都没有。
+⇒ **所以两格不并，而「并掉两格」那个预期要撤回。**
+⇒ **而那个正对照（`MainItemPlus`）在 12 张上一张都不问** ⇒ **若照原计画拿它当正对照，会得到一个「什麼都没发生」的结果，而那正是协调者担心的「把『路不通』与『没有车』搞混」。**
+
+## 2026-12-12（一百七十二）那个 0.04 下限那一格的处置（**唯一还缺的是一个是或否**）
+
+```
+成因：定案（c12，语料里唯一的黑髮卡；原作 SetColor(_Color, baseColor) 无条件，
+      而我们的「和 ≤ 0.04 就跳过」让我们选了 endColor 0.15）
+分母：20 张卡里只有 c12 被影响（skipped=baseColor：c01..c11 共 0 笔、8 张本机卡 0 笔、c12 4 笔）
+      ⇒ 那个下限不在保护任何卡，它只在制造这一格
+正确性：送 0 是对的（原作的行为里没有那个下限的依据）
+风险  ：只有 c12 会变，而它变成原作那样（黑髮卡的黑）
+修法  ：已在树里，预设关（OK_HAIR_BASECOLOR=1）
+验收  ：B 线已验 —— 髮区 45.2 → 9.8，原作 7.7，gloss 带在同一个位置，均值／sd／分位／剖面全部对上
+        ⇒ 9 倍变 1.3 倍
+★状态★：**等使用者授权才翻预设**（不是等更多读数）—— 「不要翻产品预设」是使用者给的约束，
+        而协调者明确答覆它没有被解除、它也不会去取得授权
+残差  ：翻了之後 1.3 倍，剩下在 rim 与那张主贴图上（而那张贴图在 c01 上已证实无可见後果）
+```
+**翻预设时该一起做的两件**：**①把那个 `> 0.04` 整个拿掉，不要留成 fallback ②留一支反向臂 `OK_HAIR_BASECOLOR=floor` 给前後对拍。**
+
+## 2026-12-12（一百七十一）那一格的範围限定，与它在「单卡结论」那个曝险里的位置
+
+**範围**：**c12 是语料里唯一的黑髮卡** ⇒ **髮族那一格的成因（我们挑 `endColor`）在这个语料上只影响这一张。**
+**而那个限定要写得明显**，因为 B 线的盘点是：**12 个开着的格子里 11 个是单卡结论，而 7 个在 c12。**
+
+⇒ **而这一格是那 7 个里第一个被**跨卡对照**检验过的**（用 c01）⇒ **而检验的结果是一半撤回、一半定案**：
+| 在 c12 上的候选 | c01 的对照 | 结果 |
+|---|---|---|
+| 我们多喂一张 `_MainTex`（原作是 null） | 两侧均值与结构相符（luma 128.0 对 129.9、sd 18.3 对 19.6、剖面同形） | **撤回**（事实成立、无可见後果） |
+| 我们挑错颜色栏位（`endColor` 对 `baseColor`） | c01 的 `baseColor` 非黑 ⇒ 两侧同栏位 ⇒ 三位小数全中 | **定案**（只在 `baseColor` 为黑的卡上发生） |
+
+> **所以那个曝险（单卡结论）值得一格一格清，而清的方法就是这个：拿一张**条件不同**的卡去对同一个候选。
+> 一半的候选会在那里死掉，而活下来的那一半会连带把自己的範围讲清楚。**
+
+## 2026-12-12（一百七十）那个 0.04 下限的分母：**20 张里 1 张**，而那一张上它给的是错的值
+
+### 一、读数（`HAIRCOLOR skipped=baseColor` 的笔数，一趟 CLI 一张卡）
+
+```
+12 张参考卡 c01..c11 ：skipped=0，picked=baseColor ×4（每张）
+c12                  ：skipped=4，被跳过的值 [0,0,0,1] ⇒ picked=endColor ×4（0.15）
+8 张本机卡           ：skipped=0，picked=baseColor ×4（每张）
+────────────────────────────────────────────────────────────
+合计 20 张，skipped 只在 1 张上发生
+```
+⇒ **那个下限在 20 张卡里只起作用一次，而那一次它把「原作会送的 0」换成了 0.15** ⇒ **它没有在保护任何卡，它只在制造那一格。**
+
+### 二、而它的来历查不到，而那本身是答案
+
+`git log -S'> 0.04' -- Tools/ok-extract/src/card.rs` ⇒ **只有两笔**：我今天那一笔，与**压缩过的初始提交**
+（`a4f2c5fd1`，2026-10-20，讯息是整个仓库的说明）⇒ **那个下限的理由从来没有被写下来**
+⇒ **所以协调者第三支判读（「先问它为什麼被放进来」）的答案是「查不到」** ⇒ **而那正好与第一支判读相容：它是死碼。**
+
+### 三、而正确性与风险要分开（协调者的要求）
+
+**正确性**：原作 `ChaControl.cs:4396` **无条件**用 `baseColor` ⇒ **一张卡的 `baseColor` 是 0，送 0 就是对的** ⇒ **那个下限在原作行为里没有依据。**
+**风险**：**20 张里只有 c12 会变**，而它会从 0.15 变成 0（画面预测 47 → 约 16，原作 ≤6）
+⇒ **「正确而且看起来也对」** —— 因为那张卡本来就是黑髮卡，而原作的黑髮正是黑的。
+
+### 四、而我**没有**自己翻那个预设
+
+**我手上有一条「不要翻产品预设」的规矩**（本 session 的既有约束）⇒ **所以臂留在 `OK_HAIR_BASECOLOR=1`（预设关）**，
+而**翻预设要使用者或协调者带着那个授权来**。
+**而要翻的时候该一起做的两件已经写好**：**①把那个下限整个拿掉，不要留成 fallback**（留着的死分支会误导下一个人）
+**②留一支反向臂**（`OK_HAIR_BASECOLOR=floor`）给 B 线拍前後。
+
+## 2026-12-12（一百六十九）那个 0.0196 不是替代预设，是 **0.15 解码後的值** —— 而 0.15 来自我们挑错栏位
+
+### 一、整条链到小数六位
+
+```
+c12 卡里（实测 HAIRCOLOR 那一行）：baseColor [0,0,0,1]   startColor [0,0,0,1]   endColor [0.15,0.15,0.15,1]
+我们 pick_hair_color 的「和 ≤ 0.04 就跳过」 ⇒ 跳过 base 与 start ⇒ 选 endColor 0.15
+UE KKRuntimeSharedMaterial.cpp:133-136 Convert(…, Gamma) ⇒ Linear(0.15) = 0.019607
+B 线读回                                                              0.0196        ✓ 六位
+原作 ChaControl.cs:4396 material.SetColor(_Color, baseColor) ⇒ 0  ⇒ 读回 0,0,0      ✓
+```
+⇒ **所以「5/255 是一个不要全黑的地板」那支死了**：**碼里没有那个常数，它是 0.15 解码後的数。**
+⇒ **而 B 线自己算的「若我们的是解码过的值，原作该读到 ≈0.149」正是 `endColor` 的 0.15**
+⇒ **两条线从两端独立收敛到同一个数，而中间那一步（挑错栏位）是我这一侧的。**
+
+### 二、而那也解释了为什麼「颜色空间」那一问在 c01 上是死的、在 c12 上看起来活着
+
+**c01**：`baseColor` 不是黑 ⇒ **我们挑到 `baseColor`** ⇒ 两侧同一个栏位 ⇒ **只差一次解码，而那次解码两边都有**（`GetColor` 给存值、shader 收线性值）⇒ **对上。**
+**c12**：`baseColor` 是黑 ⇒ **我们挑到 `endColor`** ⇒ **两侧不是同一个栏位** ⇒ **差的不是空间，是来源。**
+⇒ **而那一组读数看起来像「颜色空间差一次解码」，因为 0.15 与 0 之间恰好有一次解码的形状** ⇒
+> **一个「差一次解码」的外观，可能是「两边读的不是同一个栏位」。要分开它们，只要把**两边各自用了哪个栏位**印出来。**
+
+### 三、所以这一格的状态
+
+**成因定案（一张卡，c12，语料里唯一的黑髮卡）**：**我们在 `baseColor` 为黑时跳到 `endColor`。**
+**修法已在树里，预设关**：`OK_HAIR_BASECOLOR=1`（`ba29fc0b5`）⇒ **strict 臂实测送 0，与原作一致。**
+**而残差照旧**：预测画面落到约 16 而原作 ≤6 ⇒ **这一刀把 9 倍变成约 2.6 倍，不是结案**；
+**而「我们多喂一张 `_MainTex`」那一支已由 B 线在 c01 上撤回**（两侧均值与结构相符 ⇒ 那张贴图没有可见签名）。
+
 ## 2026-12-12（一百六十八）那三个数是一个 **mod 的预设值** —— 而 `ChaControl` 根本不写头发影色（更正我上一笔）
 
 ### 一、读数

@@ -565,9 +565,31 @@ pub(crate) fn resolve_head_detail_texture(
             mesh.mat.as_ref().map(|m| m.name.as_str()).unwrap_or(""),
             png.len()
         )); }
-        mesh.texture_png = Some(draw_color
-            .and_then(|color| crate::unity::tint_png(png, color))
-            .unwrap_or_else(|| png.to_vec()));
+        // **The three values the `tint_png` family's readings cannot be told apart without.** The B line
+        // measured our c01 eyeline texture as a flat 0 where the reference's is 65..216, and on c12 the
+        // same path gives 25..74 -- so the question is whether the multiplier is near-zero (the card's
+        // own colour) or the multiply loses it. `tint_png` multiplies in byte space with a clamp
+        // (`unity/tints.rs:461-469`), so a 0 out of a non-zero in would be a defect; a 0 out of a 0 in
+        // is the card. Printed for every part on this path, with the material name, because the eyeline
+        // is two materials in the original (`:591`: slot 0 stroke * eyelineColor, slot 1 kage *
+        // skinMainColor) and a reading that does not say which one is not comparable (2026-12-12).
+        let tinted = draw_color.and_then(|color| crate::unity::tint_png(png, color));
+        if let Some(color) = draw_color {
+            let rng = |p: &[u8]| crate::teximg::load_from_memory(p).ok().map(|i| {
+                let rgba = i.into_rgba8();
+                let (mut lo, mut hi) = (255u8, 0u8);
+                for px in rgba.pixels() { if px[3] >= 128 { for c in 0..3 { lo = lo.min(px[c]); hi = hi.max(px[c]); } } }
+                (lo, hi)
+            });
+            crate::profile::line(format!(
+                "ok-extract: EYELINETINT site=head_body.rs:576-me-maintex part={} material={} \
+                 tint_in={color:?} in_rgb={:?} out_rgb={:?} delivered_color={:?} \
+                 (ranges are min..max over pixels with alpha >= 128; tint_png multiplies in byte space)",
+                mesh.name, mesh.mat.as_ref().map_or("-", |m| m.name.as_str()),
+                rng(png), tinted.as_deref().and_then(rng),
+                mesh.mat.as_ref().and_then(|m| m.color("_Color"))));
+        }
+        mesh.texture_png = Some(tinted.unwrap_or_else(|| png.to_vec()));
         // CreateEyeTexture/CreateEyeWhiteTexture have installed their RT on
         // these same targets before ME runs, even when the CPU bake is skipped.
         if ln.contains("hitomi") { mark_runtime_main_texture(mesh); }
@@ -587,6 +609,13 @@ pub(crate) fn resolve_head_detail_texture(
     }
     // ChaListDefine.CategoryNo values from ChaListDefine.cs.
     let Some((cat,id,keys,tint))=head_detail_source_spec(card,&ln) else {return;};
+    // **Which card colour each head detail is tinted with, at the point it is chosen.** The iris
+    // (`cat` 408) takes `mix4(card.eye_color, card.eye_sub_color, 0.65)` -- and `card.eye_color` is the
+    // field `card.rs:1919`'s `> 0.05` floor can skip, in which case the mix runs on the **default**
+    // (a blue) instead of the card's near-black. So that floor's blast radius is the whole iris tint,
+    // not one pupil field, and this line is what says so per card (2026-12-12).
+    crate::profile::line(format!(
+        "ok-extract: HEADDETAIL part={ln} cat={cat} id={id} keys={keys:?} tint={tint:?}"));
     // **Which colour we actually give which slot**, unconditional. `rendEyelineUp` carries two materials on one
     // id: slot 0 is `EyelineUpTex * eyelineColor` (the stroke) and slot 1 is `EyelineShadowTex * skinMainColor`
     // (the kage; `ChaControl.cs:4046/4073`, `Docs/ERROR_LOG.md` E-196). A reading of the *picture* cannot tell
@@ -1029,7 +1058,27 @@ pub(crate) fn resolve_head_detail_texture(
                 mesh.name, card.pupil_width, card.pupil_height, card.pupil_x, card.pupil_y
             )); }
         } else {
+            // **The third `tint_png` call site in this file, and the one the eye lines actually take when
+            // the card has no MaterialEditor main texture for them.** The other two are `:576` (the ME
+            // main-texture branch, which bakes and then returns) and `:891` (labelled `detail.tint`,
+            // gated on nose/brow -- the name that looks closest is not the one this part uses). Printing
+            // the site is the only way to tell which half of the bake/neutralise contract applies to a
+            // given card: c01 and c12 need not take the same one (2026-12-12).
+            let before = mesh.texture_png.take();
             mesh.texture_png = crate::unity::tint_png(&png, tint);
+            let rng = |p: &[u8]| crate::teximg::load_from_memory(p).ok().map(|i| {
+                let rgba = i.into_rgba8();
+                let (mut lo, mut hi) = (255u8, 0u8);
+                for px in rgba.pixels() { if px[3] >= 128 { for c in 0..3 { lo = lo.min(px[c]); hi = hi.max(px[c]); } } }
+                (lo, hi)
+            });
+            crate::profile::line(format!(
+                "ok-extract: EYELINETINT site=head_body.rs:1052-else part={} material={} cat={cat} \
+                 tint_in={tint:?} in_rgb={:?} out_rgb={:?} delivered_color={:?}",
+                mesh.name, mesh.mat.as_ref().map_or("-", |m| m.name.as_str()),
+                rng(&png), mesh.texture_png.as_deref().and_then(rng),
+                mesh.mat.as_ref().and_then(|m| m.color("_Color"))));
+            drop(before);
         }
         mesh.texture_name = entry.main_tex.clone();
         if diagnostics { crate::appearance::timings::measure("detail.log",||eprintln!(
