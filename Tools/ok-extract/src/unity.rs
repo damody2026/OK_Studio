@@ -2334,6 +2334,30 @@ pub(crate) fn shader_property_is_gamma(object: &UnityObject, wanted: &str) -> Op
     shader_property_flags(object, wanted).map(|flags| flags & 32 != 0)
 }
 
+/// **Every property a shader declares, with its type -- the list Unity 5.6.2 has no runtime API for.**
+///
+/// `Shader.GetPropertyCount` arrives in 2019.3 and `Material.GetTexturePropertyNames` in 2018.3, so on the
+/// game's own engine the only place this exists is the asset: `m_ParsedForm.m_PropInfo.m_Props`, which we
+/// already walk for `_rimV` and for `[Gamma]`. Type is Unity's `SerializedPropertyType`
+/// (0 Color, 1 Vector, 2 Float, 3 Range, 4 Texture); the raw number is printed beside the name so a value
+/// outside that set is visible rather than mapped to a guess (2026-12-12, for the B line's `--mat-floats`).
+pub(crate) fn shader_property_list(object: &UnityObject) -> Vec<(String, i64, i64)> {
+    let Some(parsed) = object.class.properties().get("m_ParsedForm").and_then(|v| v.as_object()) else { return Vec::new(); };
+    let Some(info) = parsed.get("m_PropInfo").and_then(|v| v.as_object()) else { return Vec::new(); };
+    let Some(unity_asset_core::UnityValue::Array(props)) = info.get("m_Props") else { return Vec::new(); };
+    props.iter().filter_map(|prop| {
+        let entry = prop.as_object()?;
+        let name = entry.get("m_Name").and_then(|n| n.as_str())?.to_owned();
+        Some((name, entry.get("m_Type").and_then(|t| t.as_i64()).unwrap_or(-1),
+              entry.get("m_Flags").and_then(|f| f.as_i64()).unwrap_or(-1)))
+    }).collect()
+}
+
+/// The name Unity's `SerializedPropertyType` gives a property type number.
+pub(crate) fn shader_property_type_name(kind: i64) -> &'static str {
+    match kind { 0 => "Color", 1 => "Vector", 2 => "Float", 3 => "Range", 4 => "Texture", _ => "?" }
+}
+
 fn shader_declares_property(object: &UnityObject, wanted: &str) -> Option<bool> {
     let parsed = object.class.properties().get("m_ParsedForm")?.as_object()?;
     let prop_info = parsed.get("m_PropInfo")?.as_object()?;

@@ -12563,3 +12563,343 @@ entry in the baked column; B line also saw 20 outline slots that have no `_Shado
 **So it can never be found in `ForgeHairProgram.inl`** -- that is the fourth time tonight a search was
 pointed at a path the thing does not take.
 
+## AR195  The outline is its own program, and our `_ColorMask` is the source texture verbatim
+
+### (1) The dark unchanged block cannot be in `ForgeHairProgram.inl` -- now read, not inferred
+
+Outlines have their own programs and their own layout, and the whole binding path forks on `Outline`:
+
+* `SharedShaders/OutlinePrograms.inl`, `KKUTSOutlinePrograms.inl`, `KKUSSOutlinePrograms.inl`
+* `OKRuntimeOutlineLayout(R)` / `OKRuntimeOutlineProgram(R)` / `...VertexProgram` / `...VertexLayout`
+* `KKRuntimeSharedMaterial.cpp:356`, `:536`, `:544` all branch `Outline ? outline... : shared...`
+
+So B line's second unchanged group (2,580 px, luma 0-32, 63% on the edges) is drawn by a different
+program with a different parameter set -- which is also why its 20 slots have no `_ShadowColor` at all.
+**Reading `ForgeHairProgram.inl` can never find it.**
+
+### (2) Where our `_ColorMask` comes from: the source texture, not something we make
+
+`accessories.rs:1601` picks the mask in three steps, and **all three are source data**:
+
+1. `me_texture(..., "colormask")` -- the card's own Material Editor texture dictionary;
+2. `m.color_mask_png` -- the material's own mask;
+3. `png_from_list_entry(game_root, entry, [name], ...)` -- decoded from the list entry / bundle.
+
+**We do not synthesise it and we do not rescale it.** On the UE side,
+`KKPreviewActor.cpp:5690` passes `Source.TextureSettings(Part,"_ColorMask",Color) && Color.mip_policy==1`,
+i.e. **mips follow the source's own policy** rather than a choice of ours.
+
+**Consequence for the open question:** if the mask's `r` really is ~0 along that silhouette ring, that 0
+**is in the source texture**, so the original reads the same 0 there -- the ring where `_Color` does not
+apply should exist on *both* sides. That pushes the difference back onto the **size** of the rim addition
+at `:139`, whose gate is `_DetailMask` (which B line reports is flagged sRGB on our side).
+**Not read: the compression settings applied to that texture** (compression can move edge values a little,
+though not to zero).
+
+### (3) Status of the earlier `27/255 ~= 0.106` line
+
+**Superseded.** That ~27 is the mean of a bright tail, not a constant floor, so there is no constant
+addition to match it; the brightness is accounted for by the gloss collapse and the rim addition.
+
+## AR196  Who set the sRGB bit on our hair `_DetailMask`: the source bundle, not today's cut
+
+### (1) The cut is face-only, by a name test
+
+`head_body.rs:320-332`:
+```rust
+pub(crate) fn mark_face_detail_mask_srgb_map(ln: &str, has_mask: bool, runtime_textures: ...) {
+    if !ln.contains("face") || !has_mask { return }
+    match runtime_textures.get_mut("_DetailMask") {
+        Some(settings) => settings[3] = 1,
+        None => { runtime_textures.insert("_DetailMask".into(), [1, 0, 0, 1, 0]); }
+    }
+}
+```
+and its only caller, `unity.rs:5849`, passes `scope = "<mesh name> <material name>"` lowercased.
+Hair parts are `cf_hair_idol_b_00` with `cf_m_hair_*` materials -- **no "face" anywhere** ->
+**the cut never fires on hair.** So "today's cut reached further than we thought" does **not** apply here.
+
+### (2) Our hair's sRGB bit is the source bundle's own
+
+`unity.rs:5834-5837` writes the slot from the texture's own sampling record:
+```rust
+m.runtime_textures.insert("_DetailMask".into(),
+    [sampling.filter, sampling.wrap_u, sampling.wrap_v, i32::from(sampling.srgb), sampling.mip_count]);
+```
+**So `_DetailMask` arrives flagged sRGB because the source texture says sRGB.**
+Prediction for B line's reading on the original side: **the same flag**, because it is the same texture
+record. If that is what comes back, the "we flagged it and they did not" candidate dies and the rim
+difference has to come from `_rimpower` / `_rimV` instead -- which is the `_rimV = 0` arm.
+
+### (3) A fragility worth naming (not fixed here: `head_body.rs` belongs to the A line)
+
+The gate is `ln.contains("face")` on **mesh name + material name joined**. Any part whose mesh *or*
+material name happens to contain "face" takes the cut, whatever it is. Today that set is the face; it is
+not a set anyone declared. **A named check would be: list every part whose joined name contains "face"
+on a few cards, and confirm the list is the one intended.**
+
+## AR197  The hair cell has turned four times -- the whole path, one line each
+
+1. **UV2 is a candidate**: the original's vertex program writes UV2 into `TEXCOORD1`, we write 0 (read
+   from both DXBC halves).
+2. **Split apart on a wrong premise**: "the original's `_Color` is black, so any multiplier chain ends at
+   0" -- but `_Color` enters only as `lerp(1, _Color, _ColorMask.r)`, a masked branch, not a master switch.
+3. **Merged back**: `v1.zw` turned out to be the `_HairGloss` UV, so feeding 0 collapses the angel-ring
+   band into a constant -- the gap and the symptom became one story again.
+4. **The picture evidence was withdrawn**: B line found those 5,863 px all sit on the hair/face/neck
+   inner boundary and are skin in our image -- registration residue from framing our picture with the
+   original's mask, not a shading term.
+
+**Where it stands:** `:136` really does degenerate into a constant on our side (a fact read from the code
+and from both DXBC halves), and on c12 it is **too small to see**. The rebake stays unscheduled, for the
+original reason: we cannot say what the picture gets wrong if we do not fix it.
+
+## AR198  The hair `_ShadowColor` is not lost: `EnableShadows=False` replaces it on purpose
+
+### (1) Where it becomes white
+
+`KKRuntimeSharedMaterial.cpp:473`:
+```cpp
+if(!Scene.EnableShadows && OKNameIs(U.Name, TEXT("_ShadowColor"))) V = FLinearColor::White;
+```
+`Scene.EnableShadows` comes from `KKPreviewActor.cpp:6954` <- `OKCharacterDisplayShadowsEnabled()`
+(`KKRuntimeDisplayProfile.cpp:14`), which reads `[OpenKoikatsu.CharacterDisplay] EnableShadows` from
+`Config/DefaultGame.ini` -- **and that file says `EnableShadows=False`.**
+
+### (2) So it is **not** an override bug, a default fill, or a layout that fails to hook the slot
+
+It is a deliberate product rule with four lines of comment above it and a spec test pinning its behaviour
+(`KKRuntimeShadowColorCase.spec.cpp`, `OpenKoikatsu.Runtime.ShadowColor.NameCase`): with shadows off a
+`_ShadowColor` family must go white, while the ten `_shadowcolor` families (the eye-shadow / eye-white
+group) must keep their lilac -- which is why the comparison is case-sensitive, and the test fails if
+anyone "tidies" that.
+**So this must not be "fixed".** Removing it would change the shipped no-shadow look for every family that
+declares the slot, and break a pinned behaviour, to repair something that was never broken.
+
+### (3) What was actually wrong: the rule was **silent**
+
+Rust delivered `0.830,0.866,0.941` (byte-identical to the original's), the reader read `1,1,1`, and nothing
+anywhere said why. That cost an evening. Added `OK_SHADOWCOLOR_RULE=1`, which prints what arrived and what
+replaced it, at the line that does the replacing. **No behaviour change; off by default** (one line per
+material slot would drown the log).
+
+**Made it ring once, as the rule requires** -- one reader run on `Alice_keiyuu`, **150 lines**, e.g.
+```
+part=cf_hair_07_00_a recipe=5 delivered=(0.787412,0.787412,0.827571,1) -> white (EnableShadows=0)
+part=cf_O_eyeline    recipe=3 delivered=(0.787412,0.787412,0.787412,1) -> white
+part=cf_O_namida_S   recipe=50 delivered=(0.352212,...)                -> white
+part=cf_O_tooth      recipe=4 delivered=(0.739670,0.760421,0.791298,1) -> white
+```
+and the breadth is visible in that one run: **tears, eyeline, tooth and hair, not only hair.**
+
+### (4) The criterion the coordinator asked for, with this case as its first test
+
+**picture consequence x size of the change x is it a spreading correctness defect.**
+* rebake: consequence cannot be stated, change is product-wide -> **no**;
+* this one: it is **not a defect at all** -> nothing to fix; what was missing was a way to *see* the rule,
+  and that is cheap, local and off by default -> **do that instead**.
+
+**And the lesson for the ledger:** "a value was delivered and the runtime shows another" has a fourth
+cause beside the three in *Sources of a complete but wrong reading*: **a deliberate rule replaced it.**
+Before calling it a loss, grep the slot name in the binding code -- the writer is usually one line, and it
+usually has a comment.
+
+## AR199  What `:91` multiplies is the raw `_MainTex`, so the bulk difference is in the albedo
+
+### (1) Read, not inferred
+
+Between `:15` (`r1.xyzw = Texture2.Sample(Sampler0, ...)`, i.e. `_MainTex`) and `:91`
+(`r1.xyz = r1.xyz * r3.yzw`), **only `r1.w` is ever written** -- `r1.w` at the relative lines 15, 16, 22,
+43, 44, 57 and nothing else. So **`r1.xyz` at `:91` is the raw `_MainTex` RGB.**
+
+The whole program is therefore:
+```
+o0 = _MainTex.rgb
+     x lerp-chain(1, _Color/_Color2/_Color3, _ColorMask)      (:91)
+     x the shadow / ramp shaping                              (:123-144)
+     x 1.32 on back faces                                     (:145)
+     x max(_LightColor0*0.6 + 0.4, _ambientshadowG)           (:146-148)
+   + the gloss add (:136) + the rim add (:139)
+```
+
+### (2) So B line's numbers put the bulk in the albedo or the mask, not in a term
+
+B line (`637df4cd9`): `_rimV = 0` drops the rim tail 137 -> 79 but whole hair only **47.1 -> 42.4**,
+against the original's **6.2**; and under a red `_Color` 69% of hair pixels fall to G<16, so **the bulk is
+multiplied by `_Color`**. `:136` is *after* `:91`, so by B line's own test it cannot be the bulk either.
+
+**Both sides run the same installed DXBC**, so the 0.4 floor, `_ambientshadowG`, the back-face 1.32 and
+the shadow tail are identical by construction. That leaves the two things we deliver:
+**`_MainTex` and `_ColorMask`.**
+
+### (3) And the ratio has a shape
+
+47.1 against 6.2 is about **7.6x**. A mid-dark hair texel at sRGB 0.2 is linear 0.033; **reading the same
+texel as linear when it should be sRGB is about 6x**, and larger for darker texels. That is the size and
+the direction of the difference.
+
+**So the sharpest next reading is the hair `_MainTex` on both sides: its sRGB flag and its mean.**
+B line's probe already reports that field (it reported `_ColorMask` as non-sRGB and `_DetailMask` as sRGB
+in the same breath). **Stated plainly: this is a hypothesis from an order of magnitude, not a measurement
+-- the ratio fits, and nothing has been read on either side's `_MainTex` yet.**
+
+## AR200  What `EnableShadows=False` actually gates -- and why it is not the hidden bias
+
+### (1) It gates exactly two things
+
+Every consumer, listed:
+
+| site | effect |
+|---|---|
+| `KKRuntimeSharedMaterial.cpp:480` | `_ShadowColor` -> white for families that declare that slot |
+| `KKPreviewActor.cpp:1356` | `ShadowTint = White` in the toon shadow capture |
+| `KKPreviewActor.cpp:922/:5958/:6954` | plumbing only (the flag's default and where it is passed) |
+| `OKCrowdRuntimeScene.cpp:667` | the crowd scene decides its own (`!HGStyle`), unrelated |
+
+**Nothing else.** No ambient occlusion, no ramp dark side, no shadow map is switched off by this flag.
+
+### (2) So the worry is answerable from a measurement we already have
+
+B line measured the first of those two directly: setting `_ShadowColor` to the original's three values
+changed **0 px** on c12's hair. The second only affects the toon shadow capture's tint.
+**So the configuration difference contributes about nothing to the hair brightness**, and the comparisons
+made tonight do not rest on it.
+
+### (3) Why `False` is the default: a product style, written down
+
+`Config/DefaultGame.ini` carries it next to `RampTexture=KKPreview/MinimalistRamp.png`, and
+`Docs/CHARACTER_MINIMALIST_NO_SHADOW.md` step 3 is literally
+"关闭角色阴影强度与即时阴影深度撷取，保留轮廓和材质高光".
+**It is a chosen look, not an unfinished feature.** (The ini itself carries no comment saying so -- the
+reason lives only in that doc. Worth one line in the ini.)
+
+### (4) Running a measurement with shadows on, without touching the versioned ini
+
+UE's own command line does it: **`-ini:Game:[OpenKoikatsu.CharacterDisplay]:EnableShadows=True`**.
+No new lever needed. **Unverified here**; the cheapest check is that with it on,
+`OK_SHADOWCOLOR_RULE=1` prints **nothing** (that line only fires when the rule fires).
+
+## AR201  The hair `_MainTex`: our code already handles the original's null, so the question moves
+
+B line read the original (`23e82277e`): `cf_m_hair_b_01_00` on `main_hair` has **`tex 0 _MainTex null`**,
+while ours binds `Texture2D_64`, 1024 x 1024, sRGB. The original therefore multiplies `_Color` by the
+shader's white default, which is why its hair is 6.2 while ours is 47.
+
+**And `accessories.rs:1643-1663` already does the right thing for exactly this case:**
+```rust
+if is_native_hair_shader(&shader) || ... {
+    ...
+    // A serialized null _MainTex uses the shader's white default.
+    let null_main = m.mat.as_ref().is_some_and(|mat| mat.slot("_MainTex").is_none_or(str::is_empty));
+    if m.texture_png.is_none() || (null_main && !main_from_me) {
+        m.texture_png = crate::unity::solid_png([1.0; 4], 8, 8);   // 8x8 white
+    }
+```
+with a comment that even explains why it must stay 8x8 white rather than baking the mask into it.
+
+**So the branch exists and the hair should be getting white.** That leaves two readings, and they are
+cheap:
+
+1. **does `mat.slot("_MainTex")` return a name for `cf_m_hair_b_01_00` on our side?**
+   If it does, `null_main` is false and we decode that texture -- i.e. the serialized material records a
+   texture *name* while the original binds null at runtime. That is a difference in how the slot is read,
+   not a missing branch.
+2. **is `main_from_me` true for this part?** Then the card's Material Editor supplies the albedo and the
+   branch is skipped deliberately -- and the question becomes why the original does not show it.
+
+Either way the fix is not "add a null case"; it is to find which of those two is true.
+**This sits in `accessories.rs`, which is not in either line's assigned set -- raised to the coordinator
+rather than edited.**
+
+## AR202  `_MainTex`'s declared default is `white` -- so the hair cell closes on existence, not colour space
+
+### (1) The line
+
+`ForgeHairBindings.inl` (fields: `Name, Type, Gamma, Default, ForgeHairDefaultTexture`):
+```
+{TEXT("_MainTex"),   4,false,FLinearColor(0,0,0,0), TEXT("white")},
+{TEXT("_AlphaMask"), 4,false,...,                   TEXT("white")},
+{TEXT("_AnotherRamp"),4,false,...,                  TEXT("white")},
+{TEXT("_DetailMask"),4,false,...,                   TEXT("black")},
+{TEXT("_HairGloss"), 4,false,...,                   TEXT("black")},
+{TEXT("_ColorMask"), 4,false,...,                   TEXT("black")},
+```
+
+### (2) So (a) is settled and (b) has no object on this card
+
+* **Original:** `_MainTex` is null -> samples **white** -> `r1.xyz = 1,1,1` at `:91` -> multiplied by
+  `lerp(1, _Color, _ColorMask.r)` with `_Color` ~ 0.0196 and the mask real -> **~0**.
+  **So the original's 6.2 is made of the two additions (`:136` gloss, `:139` rim) and the floors, and
+  nothing else.**
+* **Ours:** a real 1024x1024 texture in that slot -> a bright albedo -> 47.
+
+**One cause, the whole head** -- not an edge, not a band, not a term.
+And **(b), "we read its sRGB as linear", has nothing to be about here**: there is no original texture in
+that slot to have a colour space. It can only return as a question on cards or parts where the original
+*does* bind a `_MainTex`.
+
+### (3) A note worth keeping
+
+The two additions we spent the evening on are not a side issue after all: **they are what the original's
+hair is made of.** Its visible hair is gloss + rim over an albedo that is white times black. So the UV2
+gap (which degenerates the gloss into a constant) sits exactly on one of the two terms that draw the
+original's hair -- it is simply invisible under our own far brighter albedo.
+
+### (4) "Identical by construction" -- what that step rests on
+
+The argument that the floors, `_ambientshadowG`, the back-face 1.32 and the shadow tail cannot differ
+rests on one fact: **both sides run the same installed DXBC**. That fact has four aligned sources
+(the rule from earlier tonight): the running shader name in the reader log, the recipe map in
+`KKRuntimeSharedMaterial.cpp`, the `Installed` line in the bindings `.inl`, and the program `.inl`'s own
+DXBC SHA256. It is not an assumption.
+
+## AR203  The `contains("face")` check I named, run on c12 -- no over-reach, and one near-miss
+
+I raised this as a named check when I found that `mark_face_detail_mask_srgb_map` is gated by
+`ln.contains("face")` on **mesh name + material name joined**, which is not a set anyone declared.
+Ran it on c12 (KK, `ok-extract` CLI, `exit=0`, 349 log lines) and listed every name containing "face":
+
+* **mesh / material names:** `cf_O_face`, `cf_m_face_00`, `cf_m_face_create` -- **all genuinely the face.**
+  **No over-reach on this card.**
+* **the near-miss:** the log also contains `[stinger722][KK]Face Fixes v2.0.zipmod` -- a **zipmod file
+  name**. It never enters the scope string (the gate joins `m.name` and `mat.name`, not the source path),
+  so it cannot trigger the cut. Worth recording because it is exactly the shape that would:
+  **a mod whose name contains "face" is one rename away from a part name that does.**
+
+**Boundary, stated:** one card. The check is cheap enough to repeat per card if the cut ever grows, and
+the thing to watch is a *part or material* named with "face" that is not the face -- not a mod file name.
+
+**And the diagnostic gap found while doing it:** `log_rt_site("unity.attach_material_texs", ...)` printed
+**nothing** in either the reader log or the CLI run, so the site that would have listed the marked scopes
+directly could not be used. (It is presumably behind an env that was not set; not chased further, since
+the name listing answered the question.) Recording it so the next person does not assume that site is
+live.
+
+## AR204  Three verdicts marked "ask again", with an executable trigger
+
+The coordinator's standard tonight was: a cell with no statable picture consequence does not get work.
+That standard sent three things away, and **all three were judged under our own too-bright hair albedo**:
+
+| judged | verdict then | re-ask when |
+|---|---|---|
+| rebaking `RuntimeMaterials` for the UV2 arm | not scheduled, "consequence cannot be stated" | after the `_MainTex` fix |
+| the hair `_ShadowColor` difference | closed, B line measured 0 px | after the `_MainTex` fix |
+| the `toon_eyew_lod0` CLI pass | dropped | after the `_MainTex` fix |
+
+**The trigger, written to be executed, not interpreted:** *once the `_MainTex` fix has landed and B line
+has confirmed it, re-run the UV2 arm and the `_ShadowColor` arm once each on c12 and see whether they now
+have a picture consequence.* Until then these are **not** permanent refusals.
+
+## AR205  The derivation now lives in the file the next person opens
+
+Written into the head comment of `ForgeHair{,Front}Program.inl` (the chain: declared `white` -> the
+original's empty slot, 20/20 parts, `_ColorMask` as the positive control -> albedo vanishes -> its 6.2 is
+gloss + rim + floors -> ours binds a real texture -> 47) and a pointer into `ForgeHair{,Front}Bindings.inl`,
+plus the four aligned sources behind "identical by construction".
+
+**And a trap avoided: those four files are generated** (`Tools/generate_runtime_forge_hair.lua`), so a
+hand-written comment would have been silently dropped at the next regeneration. The text is in the
+**generator** -- as two module-level constants emitted into the headers -- and also applied to the files
+as they stand, so it is both present now and durable. Checked: the generator still parses
+(`loadfile` -> `syntax ok`), and both constants are referenced at the two header sites.
+
