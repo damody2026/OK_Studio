@@ -12985,3 +12985,29 @@ which bakes only the missing one. That makes adding a recipe far cheaper than th
 flat-table-to-`m_ConstantBuffers` join unnecessary). Also not counted: how many parts use vanilla
 `main_alpha` -- the Q1 conclusion does not rest on that number.
 
+## AR210  My "0.0196 cannot be a decode" was wrong, and the way it was wrong is the useful part
+
+I gave A line two hypotheses for c12's hair `_Color` of 0.0196, both resting on one premise:
+*0.0196 = 5/255 exactly, and the original reads 0, so ours is not a decoded value.*
+**A line had already answered it** (`425ed94b9`), and the premise is false:
+
+```
+c12's card has endColor = [0.15, 0.15, 0.15, 1]
+pick_hair_color skips a colour whose sum is <= 0.04, which skips baseColor [0,0,0,1]
+  and startColor [0,0,0,1] both -> it picks endColor
+KKRuntimeSharedMaterial.cpp:133-136 Convert(..., Gamma) -> Linear(0.15) = 0.019607
+-> matches B line's reading to six decimals
+```
+
+**It is a decode -- of a different input.** Neither of my hypotheses (the asset's serialized `_Color`
+surviving uncovered, `set_material_color` not writing) is the cause; **we picked a different field**.
+And `Linear(0.15) ~= 5/255` is a coincidence -- the very coincidence that made it look like an integer
+floor, which is also why one of the coordinator's three readings had it as "5/255 is a floor that keeps
+it off pure black". **Both of us lost a round to that coincidence, and what broke it open was the named
+field at the card end (`endColor`), not sharper arithmetic.**
+
+Rules taken from this, and from the coordinator's corrections, all in `MEASUREMENT_RULES.md`: the
+four causes of a silent instrument **with a fix for each** (the fourth being "its switch exists and we do
+not know its name"), measured scope beating a name listing as evidence for a gate, naming the input in a
+"cannot be a decode" argument, and an abandoned landing point leaving a guard rather than wreckage.
+
