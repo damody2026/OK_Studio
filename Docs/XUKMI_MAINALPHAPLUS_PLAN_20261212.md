@@ -2659,4 +2659,46 @@ KKRuntimeShadowSubmit.cpp:36  if(Facts.TwoSidedObserved&&Facts.TwoSided!=TwoSide
 **那是三支裡相對差距最大的一支（＋350%），而眼白正是今晚在查的那個部件。**
 ⇒ **而它與 c07／c08 那一格**目前沒有連上****（那兩張卡的眼白走的是替身 `ForgeEyeWhiteLod`，
 不是 `XukmiEyeWhite`）⇒ **只記一句，不據此下結論。**
+### 那兩個值：**判讀①命中，而 ini 裡就寫著**（2026-12-12）
+
+協調者要我印 `Scene.EnableShadows` 與實際提交的 alpha，並說「**先搜它在不在**」。搜到了，不必建置：
+
+```
+Config/DefaultGame.ini:17   **EnableShadows=False**
+（而碼裡的預設是 true：`OKCharacterDisplayShadowsEnabled()` 從 GConfig 讀它 ⇒ **ini 覆寫成 False**）
+
+KKRuntimeSharedMaterial.cpp:430 整行：
+  if(_ambientshadowG){ V = Scene.Ambient;
+      if(P.Values.Find("_ShadowDepth")) V.A = StudioShadowGlobals ? X : 1-X;
+      **if(!Scene.EnableShadows && Recipe != KoikanoSkin) V.A = 1;** }
+```
+⇒ **`EnableShadows` 是 False（版控的 ini 寫著），而那條政策因此對**每一個 recipe（除 KoikanoSkin）**都開火**
+⇒ **虹膜的 alpha ＝ 1，來源是那個政策** ⇒ **A 線那一整段分析成立，判讀①命中。**
+⇒ **而「沒有人報過近黑的虹膜」因此有解釋**：**近黑只會在 `EnableShadows=true` 時發生，而它從來不是 true。**
+
+### 而一件更要緊的：**那個值不必新接，另一條路已經在送它**
+
+```
+KKRuntimeMaterial.cpp:256   Scalar(TEXT("_ShadowDepth"), **V.shadow_depth**);
+   ⇐ **runtime（非共用材質）那條路把 session 的 shadow_depth 送給**每一個部件**
+而 KKPreviewActor.cpp:6909  **SkinPart**.Values.Add("_ShadowDepth", …)
+   ⇐ **共用材質那條路的 `P.Values` 只有皮膚部件拿到它**
+```
+⇒ **所以 A 線那個「全樹唯一一處」是對的 —— 對 `P.Values` 這張表而言** ——
+**而那個值本身在 session 裡（`V.shadow_depth`），而另一條路已經在用它。**
+⇒ **⇒ 那一刀的第一步因此很小**：**把同一個 `shadow_depth` 放進每個部件的 `P.Values`**
+（而不是去建一條新的線）⇒ **而這是今晚第七個「兩條路」，而這一次又是「其中一條已經對了」那一種。**
+
+### 而一個系統面的事實要單記
+
+**版控的 ini 把 `EnableShadows` 設成 False** ⇒ **讀卡器的每一次執行都在那個狀態下**
+⇒ **所以有兩條政策覆寫是**無條件長期生效**的**：
+```
+:430 尾  !EnableShadows ⇒ **ambient 的 alpha ＝ 1**（除 KoikanoSkin）
+:480     !EnableShadows ⇒ **`_ShadowColor` ＝ 白**
+```
+⇒ **而它們都不是「診斷開關」，它們是產品的實際行為** ——
+**而任何拿「原作在那個全域上是 0.26 或 0.78」去比的比較，比的是**我們的 1**。**
+⇒ **而那正好解釋 B 線那個「我們的 alpha=1 兩個模式都不符」** ——
+**三件對上了：主遊戲 ≈0.26、Studio 0.782、我們 1（政策，因為影子關著）。**
 
