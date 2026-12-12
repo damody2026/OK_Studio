@@ -2031,12 +2031,42 @@ pub(crate) fn parse_color(v: &Value) -> [f32; 4] {
 
 fn pick_hair_color(part: &Value) -> Option<[f32; 4]> {
     // ChaControl.ChangeSettingHairColor: _Color = baseColor.
+    //
+    // **And the original means that literally.** `ChaControl.cs:4396` is
+    // `material.SetColor(ChaShader._Color, hair.parts[parts].baseColor)` -- a plain `SetColor` of the
+    // card's stored float, with no conversion on either side (and no `[Gamma]` anywhere in the tree, so
+    // Unity does none either). `_Color2` and `_Color3` get `startColor`/`endColor` at `:4404`/`:4412`.
+    //
+    // The `> 0.04` floor below therefore departs from the line it cites: a card whose `baseColor` is black
+    // falls through to `startColor`, so we hand the shader 0.0196 where the original hands it 0. That is
+    // the pair the B line measured on c12 (original `_Color` 0,0,0; ours 0.0196), and in linear space it
+    // predicts most of our hair brightness: their decomposition puts the picture at 47.3 with c = 0.0196
+    // and ~16 with c = 0 (the original is <= 6, so the rest is another term, and `A` contains rim).
+    //
+    // **The arm, default off** (`OK_HAIR_BASECOLOR=1`): take `baseColor` as the original does, floor and
+    // all. It stays off because it changes every card's hair -- the floor was presumably put there for
+    // cards that store no usable `baseColor`, and which cards those are has not been counted (2026-12-12).
+    let strict = std::env::var("OK_HAIR_BASECOLOR").ok().as_deref() == Some("1");
     for key in ["baseColor", "startColor", "endColor", "color"] {
         if let Some(col) = map_get(part, key) {
             let c = parse_color(col);
-            if c[0] + c[1] + c[2] > 0.04 {
+            if strict && key == "baseColor" {
+                crate::profile::line(format!(
+                    "ok-extract: HAIRCOLOR picked=baseColor(strict) value={c:?} sum={} \
+                     (the original's ChaControl.cs:4396 does exactly this)", c[0] + c[1] + c[2]));
                 return Some(c);
             }
+            if c[0] + c[1] + c[2] > 0.04 {
+                crate::profile::line(format!(
+                    "ok-extract: HAIRCOLOR picked={key} value={c:?} sum={} floor=0.04 \
+                     (the original always uses baseColor for _Color; OK_HAIR_BASECOLOR=1 does that)",
+                    c[0] + c[1] + c[2]));
+                return Some(c);
+            }
+            crate::profile::line(format!(
+                "ok-extract: HAIRCOLOR skipped={key} value={c:?} sum={} floor=0.04 \
+                 (below the floor, so the next key is tried -- the original would have used this)",
+                c[0] + c[1] + c[2]));
         }
     }
     if let Some(info) = map_get(part, "colorInfo")
