@@ -1965,6 +1965,44 @@ pub fn apply_head_shape_keys(
     }
     let dst = head_update(&src, combined, head_correct, type_bone);
     apply_dst(skel, DST_HEAD, &dst);
+    // The eye chain's FINAL local transforms, read after every head write has landed. `ALLSRC` above
+    // prints the SAMPLED value (`src[19].pos.y` and friends); this prints what the bone actually ends up
+    // with, and the two are not the same number -- `head_update` also writes other rows and normalises
+    // cf_J_FaceBase against the parent's scale. A probe on the original game reads the bone, so without
+    // this line the two sides would be comparing a sampled value against a bone value: the same trap
+    // ("one name, two quantities") that cost us four rounds today. The parent chain is printed with it
+    // because the whole argument rests on `cf_J_hitomi_tx_L` hanging under `cf_J_Eye_rz_L` under the
+    // tx bone -- a load-bearing assumption that this one line verifies for free (2026-12-12).
+    if std::env::var("OK_EYEBONE").is_ok() {
+        let name_of = |id: i64| -> String {
+            skel.tfs.get(&id).map(|t| t.name.clone()).unwrap_or_else(|| format!("<{id}>"))
+        };
+        for want in [
+            "cf_J_Eye_tx_L", "cf_J_Eye_tx_R", "cf_J_Eye_rz_L", "cf_J_hitomi_tx_L", "cf_J_FaceBase",
+        ] {
+            let found = skel.tfs.iter().find(|(_, t)| t.name.eq_ignore_ascii_case(want));
+            let Some((id, t)) = found else {
+                crate::profile::line(format!("ok-extract: EYEBONE {want} ABSENT"));
+                continue;
+            };
+            let mut chain = Vec::new();
+            let mut p = t.parent;
+            for _ in 0..3 {
+                match p {
+                    Some(pid) => {
+                        chain.push(name_of(pid));
+                        p = skel.tfs.get(&pid).and_then(|pt| pt.parent);
+                    }
+                    None => break,
+                }
+            }
+            crate::profile::line(format!(
+                "ok-extract: EYEBONE {} id={id} pos=({:.6},{:.6},{:.6}) rot=({:.6},{:.6},{:.6},{:.6}) \
+                 scl=({:.6},{:.6},{:.6}) parents={:?}",
+                t.name, t.pos[0], t.pos[1], t.pos[2], t.rot[0], t.rot[1], t.rot[2], t.rot[3],
+                t.scale[0], t.scale[1], t.scale[2], chain));
+        }
+    }
     if std::env::var("OK_SHAPE_DIAGNOSTICS").ok().as_deref()==Some("1") {eprintln!(
         "ok-extract: head bone morph keys={} dst={} parent_scale={:?}",
         keys.len(),
