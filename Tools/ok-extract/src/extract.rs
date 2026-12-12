@@ -3303,6 +3303,25 @@ pub(crate) fn extract_session_from_info(
                                     (Some(r),Some(f)) if r[0]>1e-6 && r[1]>1e-6 =>
                                         format!("[{:.7}, {:.7}]",f[0]/r[0],f[1]/r[1]),
                                     _=>"<不可算>".into()};
+                                // **逐點倒出折好的取樣 UV**（2026-12-12，參考那一側要拿它去查
+                                // 那張主貼圖的 alpha，把一個區間估計換成逐頂點的讀數）。
+                                // **v 的約定**：這些是 Unity 的 UV（v 由下往上），而這一支 shader
+                                // 在取樣時自己做 `lerp(v, 1-v, UVFlip)`（`ForgeEyeProgram.inl:36`）
+                                // ⇒ 所以**由上往下數的貼圖列**是 `(1-v)*512` 或 `v*512`，取決於
+                                // 那個 `UVFlip`，而**那個值我沒有讀到** ⇒ 兩種都附上，讓對面挑。
+                                if let Ok(dir)=std::env::var("OK_IRISDUMP") {
+                                    let _=std::fs::create_dir_all(&dir);
+                                    let p=std::path::Path::new(&dir).join(format!("{key}.sample_uvs.tsv"));
+                                    let mut out=String::from("index\tu\tv\trow_if_flip\trow_if_noflip\n");
+                                    for (n,uv) in draw.sample_uvs.iter().enumerate() {
+                                        out.push_str(&format!("{n}\t{:.7}\t{:.7}\t{:.3}\t{:.3}\n",
+                                            uv[0],uv[1],(1.0-uv[1])*512.0,uv[1]*512.0));
+                                    }
+                                    match std::fs::write(&p,out.as_bytes()) {
+                                        Ok(())=>eprintln!("ok-extract: IRISUV wrote {} ({} rows)",p.display(),draw.sample_uvs.len()),
+                                        Err(e)=>eprintln!("ok-extract: IRISUV failed {}: {e}",p.display()),
+                                    }
+                                }
                                 let line=format!("IRISUV part={key} raw_span={raw:?} folded_span={folded:?} \
                                     effective_scale={ratio} st_scale=[{:.7}, {:.7}] \
                                     raw_n={} folded_n={}",
