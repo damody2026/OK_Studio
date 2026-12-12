@@ -1044,12 +1044,33 @@ pub(crate) fn apply_me_shader(
         // switch's own path so it answers for the shader the card actually asked for (2026-12-12).
         if let Some(d) = me_shader_xml_defaults(game_root, shader) {
             let say = |n: &str| d.0.iter().find(|(k, _)| k.eq_ignore_ascii_case(n)).map(|(_, v)| *v);
+            // **Every declared value against the one in force.** The original's `SetShader` writes the
+            // requested shader's XML defaults into the material; we only do that on the
+            // `OK_ME_SWITCH_XML_DEFAULTS=1` arm (off by default), so each `differs=` below is a value the
+            // original would have and we do not -- c07's `_Cutoff` is declared 0.1 while the prefab material
+            // carries 0.5, a five-fold clip threshold. This line prints the DECLARED side, which is why it
+            // reports the arm's cost while the arm is off (2026-12-12).
+            let mut cmp: Vec<String> = Vec::new();
+            for (k, v) in &d.0 {
+                match material.float(k) {
+                    Some(m) if (m - v).abs() > 1e-6 => cmp.push(format!("differs:{k}={v}/mat={m}")),
+                    Some(_) => {}
+                    None => cmp.push(format!("absent:{k}={v}")),
+                }
+            }
+            for (k, v) in &d.1 {
+                match material.colors.iter().find(|(c, _)| c.eq_ignore_ascii_case(k)).map(|(_, c)| *c) {
+                    Some(m) if (0..4).any(|i| (m[i] - v[i]).abs() > 1e-6) => cmp.push(format!("differs_color:{k}")),
+                    Some(_) => {}
+                    None => cmp.push(format!("absent_color:{k}")),
+                }
+            }
             crate::profile::line(format!(
                 "ok-extract: MESHADERDECL shader={shader} material={} declares_Alpha={:?} \
                  declares_AlphaOptionZWrite={:?} declares_AlphaOptionCutoff={:?} declares_CullOption={:?} \
-                 declared_floats={:?} declared_colors={}",
+                 declared={}+{} vs_material={:?}",
                 key.3, say("_Alpha"), say("_AlphaOptionZWrite"), say("_AlphaOptionCutoff"),
-                say("_CullOption"), d.0, d.1.len()));
+                say("_CullOption"), d.0.len(), d.1.len(), cmp));
         }
         let body_or_face = key.3.ends_with("_m_body") || key.3.starts_with("cf_m_face");
             if !body_or_face && std::env::var("OK_ME_SWITCH_XML_DEFAULTS").is_ok_and(|v| v == "1") {
