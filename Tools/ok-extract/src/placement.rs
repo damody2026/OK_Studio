@@ -316,6 +316,31 @@ pub(crate) fn skin_mesh_impl(mesh:&mut ExtractedMesh,skel:&crate::pose::Skeleton
             r0[0], r1[0], r0[1], r1[1], r0[2], r1[2],
             s0[0], s1[0], s0[1], s1[1], s0[2], s1[2]
         );
+        // The normals, which no declared-input list carries: they come from the vertices, so they vary over
+        // the surface, they weigh most where the light term is small, and they differ per card because the
+        // face morphs differ -- the three properties this cell's main hypothesis needs. Two numbers settle
+        // whether ours are the source's: the source channel's own length (a mesh ships unit normals), and
+        // the length after our bind/pose transform. Skinning with a matrix that is not the inverse transpose
+        // leaves lengths off 1 and directions wrong in a way that grows with the matrix's shear/scale --
+        // and nothing else in our diagnostics would report it (2026-12-12).
+        {
+            let len = |v: &[f32; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            let stat = |ns: &[[f32; 3]]| {
+                if ns.is_empty() { return (0usize, 0.0f32, 0.0f32, 0.0f32); }
+                let (mut lo, mut hi, mut sum) = (f32::MAX, f32::MIN, 0.0f32);
+                for v in ns { let l = len(v); lo = lo.min(l); hi = hi.max(l); sum += l; }
+                (ns.len(), sum / ns.len() as f32, lo, hi)
+            };
+            let (rc, rm, rlo, rhi) = stat(&mesh.rest_normals);
+            let (sc, sm, slo, shi) = stat(&mesh.normals);
+            // `rest_normals` is read HERE, which is before the copy at the end of this function fills it from
+            // `normals` when the lengths differ -- so an n=0 below means "not filled yet at this point", not
+            // "we ship no normals". Read the source column for what we actually shade with.
+            crate::profile::line(format!(
+                "ok-extract: SKINNORMAL {} verts={} rest_normals_before_copy=(n={rc} len mean {rm:.5} \
+                 [{rlo:.5},{rhi:.5}]) source_normals=(n={sc} len mean {sm:.5} [{slo:.5},{shi:.5}])",
+                mesh.name, mesh.rest_positions.len()));
+        }
         for i in 0..n {
             let m = crate::pose::mat_mul_pub(&posed[i], &binds[i]);
             let s = crate::pose::world_scale_pub(&m);
