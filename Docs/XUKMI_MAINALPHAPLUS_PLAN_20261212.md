@@ -3916,3 +3916,45 @@ B 線那個「中間調皮膚兩側差 ≤0.7」是**在 bloom 開著的情況�
 **框是手畫的**
 ```
 
+## 一次 grep 的三個結果（2026-12-13）
+
+**搜字：OK_NO_LUT 同一個對象 虹膜 HSV 恆等早退**
+
+**① 那個 LUT 與 `OK_NO_LUT` 是**同一個對象** ⇒ 這條線死了，而且它從來沒有活過**
+```
+`KKPreviewActor.cpp:13883`：`OK_NO_LUT=1` ⇒ **跳過下面那個 else 分支**，而那個分支正是
+   `ColorGradingLUT = Content/KKPreview/**KKSDefaultSaturationLUT16.png**`（＋ `ColorGradingIntensity = 1`）
+而 `:13882` 的註解自己寫著：**「OK_NO_LUT=1 takes both out」**（記住的 display filter 與這張預設 LUT）
+而 `:12839`：`ApplyDisplayFilterTexture` 一開頭 `OK_NO_LUT=1 ⇒ return false` ⇒ **每一條路都不寫 LUT**
+⇒ **⇒ 所以 B 線那幾趟（`關掉了什麼=` 裡有 `OK_NO_LUT`）裡，那張飽和 LUT **已經關著****
+⇒ **⇒ 它解釋不了那個 +30。**
+```
+⇒ **而第三支（旗標設了沒人讀）也排除了，而且不是靠 grep**：
+**我今天跑 bloom 臂的**兩趟** log 裡都印了 `OK arm OK_NO_LUT=1: ColorGradingLUT not applied`**
+⇒ **⇒ 那是一個活的確認，比 grep 強。**
+
+**② 而同一次 grep 撞到一個**直接在虹膜上**的 HSV —— 查了，**不是成因****
+```
+`KKPreviewActor.h:458`：**`EyeIrisHsv = FVector3f(0, 1, 1)`（恆等）**
+而只有 H 場景改它（`OKHScene.cpp:2939`／`:2986`）⇒ 讀卡器裡是恆等
+而 `KKTextureRuntime.cpp:229` 有一個**精確的恆等早退**：
+   `if(!Source || (Asked == FVector3f(0,1,1) && !Marks.Any())) return Iris;`
+⇒ **⇒ 預設下它**原樣返回那張貼圖**，一個像素都不動 ⇒ 不是候選。**
+```
+⇒ **而留一個具名的缺口（它只差一個條件）**：
+**那個早退要 `!Marks.Any()`** ⇒ **⇒ 一張**有瞳孔標記**的卡，即使 HSV 是恆等，
+也會走進 `ok_iris_recolor` 把整張虹膜重寫一次** ⇒ **⇒ 而「恆等參數下的重寫」不保證逐位元相同**
+⇒ **⇒ 搜字 `虹膜 瞳孔標記 恆等重寫 具名未答`：請在查虹膜著色鏈時，先確認 c12／c08 有沒有瞳孔標記。**
+
+**③ 而那個曝光的結論寫成一筆**陰性交付****
+```
+**「我們的擷取路徑不含任何**隨畫面內容變化**的曝光。」**
+**證據**（五個地方一起釘，都是讀到的實際值）：
+   `r.DefaultFeature.AutoExposure 0`／`r.EyeAdaptationQuality 0`／
+   `r.EyeAdaptation.PreExposureOverride 1`／`r.ExposureOffset 0`（`KKPreviewActor.cpp:13796-13799`）
+   `ApplyStudioExposure`：`AEM_Manual`／`Bias 0`／`ApplyPhysicalCameraExposure false`／**`Min = Max = 1`**，
+   套在 StudioCam 的相機組件、**世界裡每一個** `APostProcessVolume`、以及 `bUnbound`／Priority 100 的 `StudioPP`
+**擷取路徑**：ShotPreview 走 `FScreenshotRequest`（`:14131`）＝ 視口 ⇒ 吃的正是上面那一套
+```
+⇒ **⇒ 這一句是所有跨側亮度讀數的**共用前提**，而它現在有證據了。**
+
