@@ -1800,4 +1800,48 @@ FORWARD：blend SrcAlpha OneMinusSrcAlpha   ⇒ alpha≈0 時 dst 不變 ⇒ **�
 ⇒ **它是 prefab 在執行時寫進材質的 `renderQueue`**，不是 shader 自己的 `Queue` tag。
 ⇒ **而我的探針沒有讀到 tags**（我寫的那個 `dump_tags` 形狀對不上，一行都沒印）
 ⇒ **那一欄我沒有讀到，而它不必再讀了。**
+---
+
+## `TwoSided` 那張黑名單的曝險盤點（2026-12-12）
+
+那條「極性」規矩的第一次實際使用。**範圍有界**（enum 的 72 個成員 ＋ 那 22 個排除項），不是全樹掃。
+
+```
+enum 成員 72（含 None）    TwoSided 的排除項 22    ⇒ **今天被當成雙面的 recipe ＝ 49 個**
+```
+
+### 而最有力的訊號不是「逐個去問原作」，是**四對「同一個角色、分在兩邊」**
+
+| 今天**單面**（在排除項裡） | 今天**雙面**（不在） | 為什麼可疑 |
+|---|---|---|
+| `KoikanoSkin`（`Koikano/main_skin`） | **`ForgeSkin`（`Shader Forge/main_skin`）** | **兩個都是身體皮膚**，而 `Shader Forge/main_skin` 是**原作自己的**皮膚 shader ⇒ 一樣的部件、相反的面向政策 |
+| `ForgeGlasses` | **`KoikanoGlasses0..11`**（12 個） | 都是眼鏡 |
+| `KKUSSAlpha` | **`KKUTSAlpha`** | 同一個角色（alpha 衣物），兩個 shader 家族 |
+| `ForgeStudioAlpha` | **`ForgeStudioOpaque`** | 同一支 Studio shader 的兩個模式 |
+
+⇒ **而眼白那一組是對照（全部一致）**：`ForgeEyeWhite`、`ForgeEyeWhiteLod`、`KoikanoEyeWhite`、
+`KKUTSEyeWhite`、`XukmiEyeWhite` **五個都在排除項裡**（單面）
+⇒ **所以這張名單不是隨機的，它在眼白上是對的** ⇒ **那四對的不對稱更可能是漏，不是設計。**
+
+### 排第一的是 `ForgeSkin`（而理由不只是對稱性）
+
+* 它是**每個角色都會用到**的 recipe（身體皮膚）；
+* **雙面畫皮膚＝把身體內面也畫出來** ⇒ 任何開口（嘴、衣物縫隙、裁切邊）都會露出內面；
+* 而在半透明的處理裡，內外兩層會**疊一次**（顏色加深）；
+* 而它還是**三角形數量的兩倍**（效能面）。
+⇒ **而 `KoikanoSkin` 被排除這件事本身就是證據**：有人為 Koikano 的皮膚做了這個判斷，
+**而 Forge 的那一支沒有跟上** —— **那正是黑名單的失效樣子（新成員預設被包含，沒有人會去問）。**
+
+### 決定性的讀數（下一步，一趟探針）
+
+**原作 `Shader Forge/main_skin` 的 `Cull` 是什麼。**
+⇒ 做法與今天讀 `xukmi/MainAlphaPlus` 相同（`shader_program_codegen` 逐 pass 印
+blend／zWrite／zTest／**cull**／stencil／屬性名）**，而要先找到它在遊戲 `abdata` 的哪一個 bundle**。
+⇒ **判讀**：`Cull Back`（單面）⇒ **`ForgeSkin` 要加進排除項，而那是一個靜默缺陷**；
+`Cull Off` ⇒ **今天是對的，而 `KoikanoSkin` 那一邊才要重看**；
+**而 `cull` 若顯示「由屬性驅動」**（今天 `MainAlphaPlus` 的 `_CullOption` 就是）
+⇒ **答案在材質上，而那要一張卡的材質資料。**
+
+⇒ **而我還沒做那趟探針** —— 這一節報的是**曝險（49 個）與四對不對稱**，
+**不是「哪幾個是錯的」。**
 
