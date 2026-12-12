@@ -3279,6 +3279,38 @@ pub(crate) fn extract_session_from_info(
                                 crate::ffi::ffi_log(1,&line);
                             }
                             draw.apply(runtime.st(0.,0.),&runtime.raw_uvs,&mut part.uv2,&mut part.uv3);
+                            // **折進 UV 之後的**有效縮放**，量在 UV 這一層**（2026-12-12）。
+                            // 那個縮放在 `:3281` 被烘進 `sample_uvs`／`uv2`／`uv3`，所以讀卡器回讀的
+                            // `_MainTex_ST` 縮放**恆為 1**（post-fold），不可與原作比；可比的是
+                            // `runtime.st()`（pre-fold）。⇒ 而這一行走**第二條路**：直接量
+                            // `sample_uvs` 的跨距除以原始 UV 的跨距 —— 那個比值**就是**有效縮放，
+                            // 而它**不經過 ST** ⇒ 對第一條路的獨立確認。
+                            // ⇒ 而它自帶陽性對照：**c08 的比值必須算出 1.0561 × 1.1361**（那一對
+                            //   已經在 pre-fold 那一層逐位相符過）—— 若算不出來，是這個量法錯了。
+                            if std::env::var("OK_IRISST_FLOATS").is_ok() {
+                                let span=|uvs:&[[f32;2]]|->Option<[f32;2]>{
+                                    if uvs.is_empty() {return None;}
+                                    let mut lo=[f32::MAX;2];let mut hi=[f32::MIN;2];
+                                    for uv in uvs {for c in 0..2 {lo[c]=lo[c].min(uv[c]);hi[c]=hi[c].max(uv[c]);}}
+                                    Some([hi[0]-lo[0],hi[1]-lo[1]])};
+                                // **第一版拿 `part.uvs` 當分母，而陽性對照當場不過**（c08 算出
+                                // [1.0005, 1.0014] 而不是 [1.0561, 1.1361]）：`:3281` 傳給 `apply`
+                                // 的 `main` 是 **`runtime.raw_uvs`**，不是 `part.uvs` ⇒ 兩個不同的
+                                // 來源，那個比值沒有意義。⇒ 而那正是「一個量法要自帶一個已知答案」
+                                // 的用處：那個對照把一個會被當成讀數的數字當場攔下來。
+                                let raw=span(&runtime.raw_uvs);let folded=span(&draw.sample_uvs);
+                                let ratio=match (raw,folded) {
+                                    (Some(r),Some(f)) if r[0]>1e-6 && r[1]>1e-6 =>
+                                        format!("[{:.7}, {:.7}]",f[0]/r[0],f[1]/r[1]),
+                                    _=>"<不可算>".into()};
+                                let line=format!("IRISUV part={key} raw_span={raw:?} folded_span={folded:?} \
+                                    effective_scale={ratio} st_scale=[{:.7}, {:.7}] \
+                                    raw_n={} folded_n={}",
+                                    runtime.st(0.,0.)[0], runtime.st(0.,0.)[1],
+                                    part.uvs.len(), draw.sample_uvs.len());
+                                eprintln!("ok-extract: {line}");
+                                crate::ffi::ffi_log(1,&line);
+                            }
                             // EyeLookMaterialControll overrides MainTex ST each Update.
                             // Its transform is already on the dynamic UV stream.
                             part.main_tex_st=[1.,1.,0.,0.];
