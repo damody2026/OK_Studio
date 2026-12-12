@@ -118,6 +118,20 @@ pub(crate) fn emit_part(
                     mesh.name, m.name, m.shader,
                     if spellings.is_empty() { " none (the shader's declared default applies)".to_string() }
                     else { spellings }));
+                // **The three values that decide whether this part is a depth mask.** `xukmi/MainAlphaPlus`
+                // drives its FORWARD pass's depth write from `_AlphaOptionZWrite`, and a fragment that the
+                // cutoff discards writes no depth at all -- so "invisible but occluding" needs `_Alpha` near 0,
+                // `_AlphaOptionZWrite` 1 AND `_AlphaOptionCutoff` 0 together. The names say the author expected
+                // a material to set them, so these are THIS card's values, not the shader's defaults, and a fix
+                // has to follow the source value rather than hard-code one (2026-12-12). `_Color` is not the
+                // property to read here: `MainAlphaPlus` does not declare one, so reading it answers "absent"
+                // and that reads like "the mechanism does not hold".
+                crate::profile::line(format!(
+                    "ok-extract: EYEDEPTH part={} material={} shader={} _Alpha={:?} _AlphaOptionZWrite={:?} \
+                     _AlphaOptionCutoff={:?} _CullOption={:?} _Cutoff={:?} _alpha_a={:?} _alpha_b={:?}",
+                    mesh.name, m.name, m.shader,
+                    m.float("_Alpha"), m.float("_AlphaOptionZWrite"), m.float("_AlphaOptionCutoff"),
+                    m.float("_CullOption"), m.float("_Cutoff"), m.float("_alpha_a"), m.float("_alpha_b")));
             }
         }
     }

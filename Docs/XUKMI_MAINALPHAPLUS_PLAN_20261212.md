@@ -1967,4 +1967,430 @@ Shader Forge/main_opaque  OUTLINE cull=1         **FORWARD cull=0**        SHADO
 ⇒ **所以 `toon_glasses`／`main_studio`／`main_studio_alpha` 的「找不到」是**我猜的名字不對、或它們不在這個
 bundle**，不是「它們不存在」。**
 ⇒ **那是今晚第三次「一段列舉印 0 行」**，而三次我都沒有把它當成答案。
+### 「半透明 ＋ 寫深度」在 UE 裡：**三個候選兩個死，而第三個需要新機制**（2026-12-12）
+
+**不用跑實驗 —— 引擎自己的 depth-stencil state 就是答案**：
+```
+E:/PhysX/UE5.8/Engine/Source/Runtime/Renderer/Private/TranslucentRendering.cpp
+  :990   TStaticDepthStencilState<**false**, CF_Always, …>
+  :1659  TStaticDepthStencilState<**false**, CF_DepthNearOrEqual>
+（第一個模板參數 ＝ bEnableDepthWrite）
+```
+⇒ **UE 的半透明 pass **從不**寫主深度緩衝** ⇒ **候選 ③（材質自己的半透明深度選項）死。**
+
+**而候選 ②（masked blend ＋ 很低的 cutoff）有一個致命的內部矛盾**：
+```
+masked 走 base pass ⇒ **會**寫主深度；但它**沒有 alpha 混合**
+而要「看不見」有兩條路，兩條都不成立：
+  (a) 讓 opacity mask 跟著 _Alpha（=0）⇒ **整個部件被 clip 掉** ⇒ 連深度也不寫（今天立的那條）
+  (b) 讓 mask 跟著貼圖 alpha（=255，不透明白）而顏色乘 _Alpha（=0）
+      ⇒ 它保留全部像素、寫深度，**而 masked 沒有混合 ⇒ 它把顏色直接寫上去 ⇒ 畫出一片黑**
+⇒ **②在「看不見」與「寫深度」之間沒有同時成立的設定。**
+```
+
+**而候選 ①（depth-only 的提交）還活著，但它不是現成的**：
+⇒ 這棵樹的先例（`KKPreviewRuntimeMaterials.inl:56-58`／`:74`）寫的是 **custom depth**，
+**而那是另一個緩衝** ⇒ **它遮不住走主深度的幾何** ⇒ **協調者那一點是對的，而它本身就是一個結論。**
+
+### 所以這一刀的形狀變了，而有一個第三條路要先評估
+
+原作做的事，用「看得到的結果」講是：**虹膜外環側邊的那些像素**在原作裡根本沒有被畫出來**。**
+而原作用「alpha 0 ＋ 寫深度」達到它。**而我們的渲染器裡半透明不寫深度** ⇒
+**我們沒有辦法用同一個機制。**
+⇒ **所以有兩條路，而它們的性質不同**：
+
+| 路 | 做法 | 代價／風險 |
+|---|---|---|
+| **A：建一個 depth-only 的提交** | 讓眼白在主深度緩衝裡留下深度，而不畫顏色 | **新機制**；而它會擋住**所有**排在它後面的半透明物件 —— 而眼部那一區全是半透明（眼線 2903、kage、眉毛）⇒ **按我們那張梯子的順序，眼白寫深度會不會擋住眼線，必須先核** |
+| **B：直接不畫被眼白蓋住的虹膜像素** | 用眼白的覆蓋去遮罩虹膜（幾何或貼圖層面） | **不是轉抄，是等價物** ⇒ 要帶「在哪些情況下與原作不同」的落點；而它不碰半透明排序 |
+
+⇒ **而 B 其實更接近「我們自己的決定」那一類**（那三類裡最便宜的一類），
+**而 A 是「我們缺一個機制」。**
+⇒ **所以落刀前要先答的不是「怎麼寫深度」，而是「這一格要用 A 還是 B」** —— 而那是協調者的裁決。
+
+### 而那一刀是**通用的**，不是只針對 c07
+
+協調者問：這一刀是只針對 c07 那個材質，還是針對「眼白」這一類部件。
+⇒ **答：通用。** 那個性質掛在 **recipe** 上（`ForgeEyeWhiteLod`），
+而 recipe 是由 shader 名決定的 ⇒ **每一張眼白走到那個 recipe 的卡都會變**，c01 也在內。
+⇒ **所以順序真的有關係**：**B 線那個 `PointAsBilinear` 臂量的是 c01 眼線的邊緣**，
+而**眼白寫深度可能改變眼線周圍畫出來的東西** ⇒ **先讓 B 線跑完那一趟，再落這一刀。**
+⇒ 而在**產品**上兩者不撞（那個 filter 開關預設 0、不落產品）—— **撞的是量測，不是產品。**
+### A 路（讓眼白寫深度）**可能根本達不到目的** —— 而樹裡的兩樣東西說出了為什麼（2026-12-12）
+
+**① 誰會被一個寫深度的眼白擋住 —— 樹裡已經寫明了**
+`KKPreviewActor.cpp:1404-1406` 的注解逐字：
+> 「**Hitomi, brows, upper eyeline, and nose line depth-test** so front hair can occlude them.
+> **Only the face-coplanar lower eyeline passes bNoZ.**」
+
+⇒ 所以：**虹膜、眉毛、上眼線、noseline 都做深度測試**（為了讓前髮能遮住它們）；
+**只有下眼線是 `bDisableDepthTest`**。
+⇒ **而眼白今天排 101（最先畫）** ⇒ 它若寫深度，**後面每一個做深度測試的部件都要過它** ——
+**而那正是眼部的每一個部件（除了下眼線）。**
+
+**② 而更要緊的一半：那樣做**可能擋不到虹膜****
+`KKPreviewActor.cpp:6305-6313` 有一個 `OK_IRIS_FORWARD` 環境開關，它把虹膜的頂點**往前推**
+（`V.Y += Cm`，注解寫著 Unity +Z ＝ UE +Y ＝ 臉朝前）。
+⇒ **那說明我們的虹膜本來就被放在眼白**前面****（而那也是它需要這個開關的原因）。
+⇒ **而深度測試是 `DepthNearOrEqual`** ⇒ **一個在前面的虹膜會**通過**眼白寫下的深度**
+⇒ **眼白寫深度擋不住它** ⇒ **A 路在那些像素上可能是一個 no-op。**
+
+### 所以落刀前要先量的是**幾何**，不是機制
+
+> **在那兩條帶的像素上，我們的眼白與虹膜，誰離相機更近？**
+
+* **眼白更近 ⇒ A 路可行**（而那時 ① 的風險要逐一核：上眼線／眉毛／noseline 會不會也被擋掉）；
+* **虹膜更近 ⇒ A 路無效**（深度測試會放它過），**而那時只剩 B 路**（直接不畫被蓋住的虹膜像素）；
+* **兩者共面或互相穿插 ⇒ 兩條路都要帶一個「邊緣會抖」的落點。**
+
+⇒ **而這個讀數不需要新機制、也不需要建置**：那是兩個 mesh 在那些像素上的深度，
+**而樹裡已經有一個把虹膜往前推的開關** ⇒ **把它設成 0 與一個已知值各拍一次，就能看出相對位置。**
+⇒ **⇒ 所以我的建議是：在裁 A 還是 B 之前，先做這個幾何讀數。**
+⇒ **而它也解釋了為什麼原作能做到**：原作沒有這個「把虹膜往前推」的動作
+（那是我們這一側的一個調整），**所以原作的眼白與虹膜的前後關係與我們的不一樣。**
+### 「第一半（顏色）是現成的」**不成立** —— 那個 recipe 沒有 `_Alpha`（2026-12-12）
+
+協調者裁「先落第一半：輸出 alpha 跟著來源的 `_Alpha`，而這一半是現成的，因為
+`ForgeEyeWhiteLod` 本來就是 `BLEND_AlphaComposite`」。**核過之後不成立。**
+
+```
+ForgeEyeWhiteLodBindings.inl 的全部 uniform：
+  _LightColor0  _MainTex_ST  _Color  _shadowcolor  _ambientshadowG  _RampG_ST  _WorldSpaceLightPos0
+  貼圖：_MainTex、_RampG
+⇒ **`_Alpha` 出現 0 次**
+而 ForgeEyeWhiteLodProgram.inl:32  **o0.w = r0.w** ⇒ 輸出 alpha **就是貼圖的 alpha**，沒有任何縮放
+```
+
+⇒ **`_Alpha` 是 `xukmi/MainAlphaPlus` 的屬性，而我們替身用的 `toon_eyew_lod0` 沒有這個輸入**
+⇒ **所以這一格是那三類裡的「**介面接不下**」（甲），而甲類的成本就是「要改程式」** ——
+**而那張三類表在這裡預測對了，是「`BLEND_AlphaComposite` ⇒ alpha 可控」這個直覺把它蓋掉了。**
+⇒ **「有 alpha 混合」只說它**會混合**它拿到的 alpha，不說**那個 alpha 可以被外面調**。**
+
+### 所以第一半要做的話，形狀是這樣（兩件，而第二件才是貴的）
+
+1. **一個 `__OK_` 標量**，照樹裡既有的樣板（`KKRuntimeSharedMaterial.cpp:488-489` 的
+   `__OK_OutlineWidth`／`__OK_OutlineSkinWidth`：從 `P.Values.Find(TEXT("<來源名>"))` 取值，
+   缺了就用預設）⇒ **`__OK_EyeWhiteAlpha`，缺 `_Alpha` 時 ＝ 1** ⇒ **碼側，便宜。**
+2. **而那個共用材質的 graph 要乘上它** —— 而那個 graph 是
+   **`Tools/GpuPoseAudit/.../PrepareRuntimeSharedMaterial.cpp:263` 這支準備工具烘出來的**
+   （`KKRuntimeSharedMaterial.cpp:786-790` 的注解明寫：「this function does not run while the game
+   runs … baked into the shared material assets … **an environment switch here takes effect when the
+   PREPARE TOOL runs**」）
+   ⇒ **所以第二件是「重新產生那些共用材質資產」** ⇒ **它影響每一張用到那個 recipe 的卡，而且不是一次
+   碼編輯。**
+
+⇒ **⇒ 所以「分兩刀、先落便宜的那一半」這個裁決的前提要修正**：
+**第一半不便宜，它要動共用材質資產。**
+⇒ **而那反而讓 B（遮罩虹膜）相對更便宜** —— 因為 B 不需要那支準備工具。
+⇒ **而我沒有改任何東西，這一節只是把成本講對。**
+### 修好那段列舉之後：**Forge 家族 11/11 全部正確**（2026-12-12）
+
+**先修儀器**：`shader_trees` 回的是 `objs`，名字在 **`o.tree.m_ParsedForm.m_Name`** ——
+我先前讀的是 `t.m_ParsedForm`，所以印 0 行。修好後那個 bundle 裡有 **24 支 shader**，
+而我先前猜的名字錯了兩個（**`toon_glasses_lod0`** 不是 `toon_glasses`、
+**`main_item_studio_alpha`** 不是 `main_studio_alpha`）。
+
+| recipe | 我們今天 | 原作 FORWARD 的 cull | |
+|---|---|---|---|
+| `ForgeGlasses` | 單面 | **2（Back）** | ✓ |
+| `ForgeStudioAlpha` | 單面 | **2** | ✓ |
+| `ForgeEyeWhite`／`ForgeEyeWhiteLod` | 單面 | **2** | ✓ |
+| `ForgeEye` | 單面 | **2** | ✓ |
+| `ForgeNose` | 單面 | **2** | ✓ |
+| `ForgeStudio` | 雙面 | **0（Off）** | ✓ |
+| `ForgeHair` | 雙面 | **0** | ✓ |
+| `ForgeItem` | 雙面 | **0** | ✓ |
+| `ForgeSkin` | 雙面 | **0** | ✓ |
+| `ForgeAlphaMasked`／`ForgeAlphaTranslucent`（`main_alpha`） | 雙面 | **0** | ✓ |
+| `ForgeOpaque`（`main_opaque`） | 雙面 | **0** | ✓ |
+
+⇒ **11 支全對** ⇒ **`TwoSided` 那張名單在 Forge 家族上的曝險 ＝ 0。**
+⇒ **而原作的規律本身很乾淨**：**貼在臉上的那幾層（眼白、虹膜、鼻線、眼鏡）是 `Cull Back`，
+而皮膚／頭髮／物件／衣服是 `Cull Off`** ⇒ **那個規律一致，而它本身就是「這張名單是照原作寫的」的證據。**
+
+### 而那四對現在只剩非 Forge 那一邊
+
+| 對 | 結果 |
+|---|---|
+| `KoikanoSkin` 單面 對 `ForgeSkin` 雙面 | **Forge 這邊正確** ⇒ 可疑的是 `KoikanoSkin`（Koikano 是 mod，不在這個 bundle） |
+| `ForgeGlasses` 單面 對 `KoikanoGlasses0..11` 雙面 | **Forge 這邊正確** ⇒ 可疑的是 **Koikano 的眼鏡**（12 個） |
+| `ForgeStudioAlpha` 單面 對 `ForgeStudioOpaque` 雙面 | **兩邊都正確**（alpha 版是 Back、`main_item_studio` 是 Off）⇒ **這一對不是缺陷，劃掉** |
+| `KKUSSAlpha` 單面 對 `KKUTSAlpha` 雙面 | 兩支都是別的家族（KKUSS／KKUTS）⇒ **未讀** |
+
+⇒ **所以剩下的曝險全在 mod 家族**（Koikano、KKUTS、KKUSS、IBL、Xukmi、Goo、BetterMatcap）
+⇒ **而那要一個個找它們自己的 bundle**（照「mod 的東西要讀 mod 本身」）
+⇒ **而那幾個 mod 在不在這棵樹的遊戲目錄裡，我還沒查** —— **而我不會為了查它去改那個共用設定。**
+### `OK_IRIS_FORWARD` 那三問：**它預設是關的** ⇒ 我上一封那個推論不成立（2026-12-12）
+
+**① 預設值**：`KKPreviewActor.cpp:6305-6306`
+```cpp
+const FString IFwd = FPlatformMisc::GetEnvironmentVariable(TEXT("OK_IRIS_FORWARD"));
+if (!IFwd.IsEmpty()) { … V.Y += Cm; }
+```
+⇒ **沒設就什麼都不做** ⇒ **預設 ＝ 0 ＝ 不推** ⇒ **今天的虹膜**沒有**被往前推。**
+
+**⇒ 所以我上一封那個推論錯了**：我說「那個開關的存在說明我們的虹膜本來就在眼白前面」——
+**而它預設是關的，所以它對今天的幾何**一點影響都沒有****。
+⇒ **而那正是我自己前一天立的那條規矩的反例**：我寫過「樹裡已經有一個調整那個關係的開關，
+那個開關本身就是證據」⇒ **而那條要加一個條件：**它只在那個開關**開著**時是證據****
+⇒ **一個預設關掉的開關證明「有人想過要調它」，不證明「今天調了」。**
+
+**② 它為什麼存在**：`git log -L 6305,6305` 只追到 **`a4f2c5fd1`（2026-10-20，整個檔新增）**
+⇒ **沒有一筆提交訊息解釋它**，而它旁邊也**沒有注解**說它修什麼。
+⇒ 而它在一叢同類的開關裡：**`OK_EYE_MODE`、`OK_EYE_TRANSLUCENT`、`OK_EYE_FORWARD`、
+`OK_IRIS_FORWARD`，四個全部預設關**
+⇒ **所以它的形狀是「一組診斷旋鈕」，不是一個補償** —— **一個補償不會預設關著。**
+
+**③ 而「原作沒有這個動作」是**我的推論****，不是讀來的。現在它也不重要了：那個開關是關的。
+
+### ⇒ 所以協調者那條 C 路**不存在**，而那個幾何讀數仍然要做
+
+* **C（把那個推移拿掉）**：**沒有東西可以拿掉** —— 那個推移今天根本沒有在跑。
+* **而那兩條帶的像素上眼白與虹膜誰更近，仍然是未知的** ——
+  **而答案在那兩個 mesh 自己的頂點位置裡，不在任何開關裡。**
+⇒ **所以那個讀數還是要做，而它的做法變了**：不是「把開關設 0 與一個值各拍一次」
+（開關本來就是 0），**而是直接讀那兩個部件在那些像素上的深度。**
+### 那個 launch-time 入口**本來就在** —— 三件都在，不必建（2026-12-12）
+
+協調者派我建「一個開卡前（launch-time）的入口，在讀卡器那條路上，而且要印回 `filter=` 與 `resolved=`」。
+**三件樹裡都有：**
+
+**① 開關本身就可以從 process start 生效** ——
+`KKRuntimeMaterial.cpp:650-666` 的 `OKRuntimeTextureCVar` **先讀環境變數**，
+而它的注解逐字說出了為什麼：
+> 「The textures are cached by pixel identity, which does not carry the filter, so a cvar flipped after
+> the first load reaches nothing. An environment variable of the same name is read too, **so the switch
+> and the readout can be on from process start**: `OK_TEXTURE_FORCEANISO` / `OK_TEXTURE_LOGSAMPLER`.」
+⇒ **那正是協調者說的「`--exec` 太晚」那個問題，而寫這段的人已經解過了。**
+
+**② 而 `reader_launch` 可以設環境變數** —— `Tools/ok-game-mcp/src/reader.rs:103-107`：
+```rust
+if let Some(env) = a["env"].as_object() {
+    for (k, v) in env { cmd.env(k, …); }
+}
+```
+**③ 而那個讀回已經印了兩個欄位** —— `KKRuntimeMaterial.cpp:686-689` 的 `ok.Texture.LogSampler`：
+`%dx%d **filter=%d resolved=%s** group=%d groupMaxAniso=%d r.MaxAnisotropy=%d id=%s`
+（它自己的注解：「A readout, so that **"the cvar did nothing" is never the evidence on its own**」
+—— **與協調者這一封的要求同一句話。**）
+
+### ⇒ B 線那一臂（不必建任何東西）
+
+```
+reader_launch  env = { "OK_TEXTURE_FORCEANISO": "0", "OK_TEXTURE_LOGSAMPLER": "1" }
+⇒ 對照臂：env = { "OK_TEXTURE_FORCEANISO": "1", "OK_TEXTURE_LOGSAMPLER": "1" }
+⇒ 兩邊都在 log 裡讀 `filter=` 與 `resolved=`，確認那張貼圖真的換了 sampler，再比畫面
+```
+⇒ **而那個讀回正是這一次白跑的解藥**：三個失敗裡有兩個是「送不到」，
+**而「送不到」與「這個候選不成立」在畫面上都是 0 px。**
+### 那三個預設值讀到了 ⇒ **機制定案**，而那條判讀的前提是錯的（2026-12-12）
+
+**來源**：`xukmi/MainAlphaPlus` 的 shader 資產屬性表（65 個），欄位是 **`m_DefValue[0]`**
+（我第一趟用 `m_DefValue` 取到 nil —— **而我沒有把 nil 讀成「沒有預設」**，先 dump 了一個屬性的全部 key）。
+
+| 屬性 | type | **預設** | attributes | 描述 |
+|---|---|---|---|---|
+| `_Alpha` | 2 | **1.0** | - | AlphaValue |
+| `_AlphaOptionZWrite` | 2 | **1.0** | `Enum(Off,0,On,1)` | ZWrite |
+| `_AlphaOptionCutoff` | 2 | **1.0** | `Enum(Off,0,On,1)` | Cutoff On |
+| `_CullOption` | 3 | **2.0** | `Enum(Off,0,Front,1,Back,2)` | Cull Option |
+| `_Cutoff` | 3 | **0.5** | - | Alpha cutoff |
+| `_AlphaMask` | 4 | 0.0 | - | Alpha Mask |
+| `_alpha_a`／`_alpha_b` | 2 | **1.0** | MaterialToggle | |
+
+**⇒ 而協調者那條判讀寫著「`_AlphaOptionCutoff` 預設 = 1（會 clip）⇒ 機制不成立」——
+它的前提是錯的，而反組譯一眼就答了。**
+
+FORWARD 的主變體（pass 2，fragment blob 7，403 行）的 discard：
+```
+r0   = sample(t0)                 ; _MainTex
+r1   = sample(t1)                 ; _AlphaMask
+r1.zw= 1 - cb0[30].yz             ; 那兩個 alpha_a／alpha_b toggle
+r1.xy= max(r1.xy, r1.zw)          ; toggle 關掉的那一路被抬成 1
+r1.x = min(r1.x, r1.y)            ; 合併遮罩兩個通道
+r1.x = min(r0.w, r1.x)            ; **與 _MainTex.a 取小**
+r1.x = r1.x - cb0[25].x           ; 減 _Cutoff
+r1.x = (r1.x < 0)
+r1.y = (cb0[6].x != 0)            ; _AlphaOptionCutoff 開著嗎
+r1.x = r1.y AND r1.x
+discard_nz r1.x                   ; （cutoff 開）且（低於門檻）才丟
+```
+⇒ **那個 clip 比的是 `min(_MainTex.a, 遮罩)` 對 `_Cutoff` —— 它**完全沒有用到 `_Alpha`****。
+⇒ **而眼白的 `_MainTex.a` ＝ 255（不透明白）** ⇒ `1.0 - 0.5 = 0.5 > 0` ⇒ **它不會被丟掉。**
+
+### ⇒ 所以機制定案（三個值合起來只有一種自洽的讀法）
+
+```
+_Alpha      = 0.0（材質覆寫，A 線實測）⇒ o0.w = r0.w * _Alpha = 0 ⇒ **畫面上 0 px**
+_AlphaOptionZWrite = 1（shader 預設）  ⇒ **深度照寫**
+_AlphaOptionCutoff = 1（shader 預設）  ⇒ 開著，**而它比的不是 _Alpha ⇒ 這個部件活下來**
+_CullOption        = 2（Back）         ⇒ 單面 ⇒ **與我們今天的單面眼白一致**
+⇒ **原作的眼白：畫了、看不見、而且寫深度** ⇒ **深度遮罩是真的**
+```
+⇒ **而我自己先前那個擔心（cutoff 會把 `_Alpha=0` 的 fragment 丟掉）也錯了** ——
+**它只在「clip 比的是最終 alpha」時成立，而這支 shader 比的是貼圖與遮罩。**
+⇒ **⇒ A 與 B 都回到桌上**，而 B 仍然便宜（不碰半透明排序、不需要那支準備工具）。
+
+### 一個要明寫的缺口
+
+`cb0[25]`（當 `_Cutoff` 用）、`cb0[6]`（當 `_AlphaOptionCutoff` 用）、`cb0[30].yz`（當兩個 toggle 用）
+是**我從結構推的**，不是從名字表讀的 —— **我那段印 cbuffer 名字的程式印了 0 行**（又一次）。
+⇒ **而 `cb0[40].z = _Alpha` 是先前**按 byte offset 從名字表讀出來的****，那一個是硬證據。
+⇒ 所以上面那個結論的強度：**`_Alpha` 的身分是讀來的；另外三個暫存器的身分是推來的**
+（而推論很緊：一個被減掉的門檻、一個閘住 discard 的整數、兩個被 `1-x` 翻過來的 toggle）。
+### `ok.Texture.PointAsBilinear`：**它碰不到眼線**（2026-12-12，給下一個搜這個名字的人）
+
+這個開關（`ok.Texture.PointAsBilinear`／`OK_TEXTURE_POINTASBILINEAR`，預設 0，
+`ok_texture_filter.h` 的第三個參數）**只改「來源 filter 是 Point」的那些貼圖的映射**。
+而 **眼線的 `_MainTex` 不是 Point 來源** —— B 線 `1af66df33` 讀 `ok.Mat show` 的**輸入那一欄**：
+**`filter=Default`**（而 `Default` 是 `ok.Texture.ForceAniso` 作用在 Bilinear／Trilinear 來源上的結果；
+**一個真正的 Point 來源會顯示 `Nearest`**）。
+⇒ **所以它即使送到也碰不到眼線** —— **不要再拿它去量眼線的邊緣。**
+⇒ 而它**沒有壞**：對真正的 Point 來源它仍然有效，所以**留著**。
+⇒ **而我當初為什麼會弄錯**：我從 `LogSampler` 印出來的**解析後**的值（`AnisotropicPoint`）
+**反推**它的輸入是 Point 來源 —— **而那個解析後的值有兩個可能的輸入，我取了其中一個。**
+⇒ 眼線那個維度正確的臂是：**`OK_TEXTURE_FORCEANISO=0`（我們的 `TF_Default` 對原作的 Bilinear＋mips）**，
+**而它要從 process start 生效**（`reader_launch` 的 `env`），**並在 log 裡讀回 `filter=` 與 `resolved=`**。
+### 那三個預設在**裝著的那一版**上也一樣，而版本本身是一個發現（2026-12-12）
+
+我讀預設用的是 F: 那棵樹的 **KK v1.3.1**，而這棵樹的遊戲目錄裝的是
+`Sideloader Modpack - KK_MaterialEditor/[xukmi][KK] Vanilla Plus **v1.7.2**.zipmod`
+⇒ **不是同一包**（bundle sha256 `42158af2…` 對 `b03fac4f…`）。核過之後：
+
+| | v1.3.1（F:，我讀預設用的） | **v1.7.2（這棵樹裝著的）** |
+|---|---|---|
+| 屬性數 | 65 | **83** |
+| `_Alpha` | 1.0 | 1.0 |
+| `_AlphaOptionZWrite` | 1.0 | **1.0** |
+| `_AlphaOptionCutoff` | 1.0 | **1.0** |
+| `_CullOption` | 2.0 | **2.0** |
+| `_Cutoff` | 0.5 | **0.5** |
+
+⇒ **那五個值一模一樣** ⇒ **機制的結論對裝著的那一版也成立。**
+⇒ **而那個 65 對 83 本身要記**：**v1.7.2 多了 18 個屬性** ——
+**所以任何以 v1.3.1 為基礎的轉抄（程式、bindings、屬性表）在裝著的那一版上可能少了 18 個輸入。**
+⇒ **那不是今天這一格的問題**（這五個值一致），**而它是一個具名的待查**：
+**我們轉抄的是哪一版，而卡片指名的是哪一版。**
+
+### 而那四個排除項：**Koikano 不在這棵樹**
+
+```
+Koikano  **這棵樹沒有**（`mods` 底下一個都沒有）⇒ KoikanoSkin／KoikanoGlasses0..11 **在這裡查不了**
+KKUSS    有：[nHaruka] KKUSS v1.10.zipmod            ⇒ KKUSSAlpha **可以查**
+KKUTS    有：[Pizdatyi] KKUTS 2.5.1B.zipmod（＋22 個用它的卡片包）⇒ KKUTSAlpha **可以查**
+xukmi    有：KKS v1.7.2 ×2、KK v1.7.2
+IBL／Goo／Matcap 也都有
+```
+⇒ **而我沒有為了找 Koikano 去改遊戲目錄那個共用設定**（照規矩）
+⇒ **Koikano 那兩筆要交給有那個 mod 的那棵樹，或者它就是查不到。**
+### 那個盤點找到**第一個真缺陷**：`KKUTSAlpha`（2026-12-12）
+
+```
+KKUSSalpha  FORWARD=**2.0（Back ⇒ 單面）**  ⇒ 我們今天單面（在排除項裡）⇒ **✓ 正確**
+KKUTSalpha  FORWARD=**0.0，而它帶著屬性名 `_CullMode`** ⇒ **由屬性驅動（協調者預registered的第三種形狀）**
+            而 `_CullMode` 的 shader 預設 = **2.0**，attributes = `Enum(OFF,0,FRONT,1,BACK,2)`
+            ⇒ **預設是 BACK ⇒ 單面**
+⇒ 而我們：`OKRuntimeSharedMaterialTwoSided` 的排除項裡**只有 `KKUSSAlpha`，沒有 `KKUTSAlpha`**
+   （映射已核：`KKRuntimeSharedMaterial.cpp:315` —— `"KKUTSalpha"`／`"KKUTSalpha_Tess"` → `KKUTSAlpha`）
+⇒ **所以凡是沒有把 `_CullMode` 覆寫成 0 的材質，我們都在畫原作剔掉的背面。**
+```
+
+**而它同時是第三種形狀**：那支 shader 的 cull **在材質上**，
+**而 `TwoSided` 是一個 per-recipe 的 bool ⇒ 那張名單根本表達不了這件事。**
+⇒ 所以這一格有兩個東西要分開記：
+1. **一個真缺陷**：`KKUTSAlpha` 的預設是單面，而我們當雙面 —— **而 KKUTS 在這棵樹上被 23 個 zipmod 用到。**
+2. **一個結構問題**：即使把 `KKUTSAlpha` 加進排除項，**也只是把常數從「一律雙面」換成「一律單面」** ——
+   **而正確的答案是「讀那個材質的 `_CullMode`」。**
+
+**⇒ 而還沒量的那一半要明寫**：**我沒有量「有多少材質真的把 `_CullMode` 覆寫成 0」** ——
+**那個數決定這是「一律改成單面就對了」還是「非得讀材質」。**
+⇒ **而我不會在量到那個數之前改那張名單**（照我自己立的「守不變量不守成員」，
+以及今天那條「一張名單的成員資格不是一個旋鈕」）。
+
+| 那四對，收尾 | 結果 |
+|---|---|
+| `ForgeSkin` 對 `KoikanoSkin` | Forge 這邊 ✓；**Koikano 不在這棵樹 ⇒ 查不了** |
+| `ForgeGlasses` 對 `KoikanoGlasses0..11` | Forge 這邊 ✓；**Koikano 查不了** |
+| `ForgeStudioAlpha` 對 `ForgeStudioOpaque` | **兩邊都 ✓ ⇒ 劃掉** |
+| `KKUSSAlpha` 對 `KKUTSAlpha` | **`KKUSSAlpha` ✓；`KKUTSAlpha` ✗ ＝ 真缺陷 ＋ 第三種形狀** |
+### 那個版本問題：**我們自己的轉抄混著兩版**（2026-12-12）
+
+協調者要我用一行 grep 答「我們那幾支 Xukmi 的轉抄是從哪一版抄的」。那些 `.inl` 自帶來源注：
+
+| 轉抄 | 來源注逐字 | 判讀 |
+|---|---|---|
+| `XukmiEyeWhiteBindings.inl` | `Installed xukmi/EyeWPlus (Vanilla Plus **1.3.1**)` | **舊版** |
+| `XukmiSkinBindings.inl` | `Installed xukmi/SkinPlus (Vanilla Plus **1.3.1**)` | **舊版** |
+| `MainItemPlusProgram.inl` | `from installed Vanilla Plus **1.7.2**` | 裝著的那一版 |
+| `XukmiItemBindings.inl` | `Installed xukmi/MainItemPlus`（**沒有版本**） | 而它的 DXBC sha `bbae2a64…` **與 `MainItemPlusProgram.inl` 的一樣** ⇒ **同一包 ⇒ 1.7.2** |
+| `MainOpaquePlusProgram.inl` | `from installed Vanilla Plus xukmi/MainOpaquePlus`（**沒有版本**，只有 sha） | **來源注沒寫版本** |
+
+⇒ **命中協調者的判讀②與③兩支**：
+* **②真的缺口**：`XukmiEyeWhite` 與 `XukmiSkin` 抄的是 **1.3.1**，而這棵樹裝的是 **1.7.2**
+  （`MainAlphaPlus` 在兩版之間 **65 → 83 個屬性**）⇒ **那兩支可能少了新版的輸入。**
+* **③來源注沒寫版本**：`MainOpaquePlus` 與 `XukmiItem` ——
+  **而 `XukmiItem` 可以用 sha 反推（與 1.7.2 那支相同）**，`MainOpaquePlus` 只有 sha、沒有可比對的對象。
+⇒ **而最要緊的不是「有一支舊」，是**同一棵樹裡混著兩版****：
+**`XukmiSkin`（1.3.1）與 `XukmiItem`（1.7.2）會同時出現在同一個角色上。**
+
+### 而 B 的四件：**③④我們已經有了，而 ① 的資料也在**
+
+* **④讀回**：`placement.rs:122-133` **已經有一個 `EYEDEPTH` 診斷**，
+  印 `_Alpha`／`_AlphaOptionZWrite`／`_AlphaOptionCutoff`／`_CullOption`／`_Cutoff`／`_alpha_a`／`_alpha_b`
+  ⇒ **協調者那第四件已經存在**（今晚第四次）。
+  **而它旁邊的注解（`:124`）寫著作者預期 `_AlphaOptionZWrite` 1 **AND** `_AlphaOptionCutoff` 0** ——
+  **那正是我今天推翻的那個前提**（clip 比的是 `_MainTex.a`，不是 `_Alpha`）
+  ⇒ **那條注解要改，而那個檔是 A 線的 ⇒ 交給他們，我不碰。**
+* **①觸發條件的資料**：`_Cutoff` 讀得到（`accessories.rs:1089`）；
+  而 shader 資產屬性預設那一層**我們其實有機具**（`skin_source.rs:69`、`shader_states.rs:194` 都在讀
+  `m_DefValue[i]`）⇒ **所以「我們只讀第三層」不是沒有能力，是這一條路上沒有接。**
+
+### ⇒ 而 `KKUTSAlpha` 那個缺陷因此**更強**
+
+```
+KKUTSAlphaBindings.inl:178  {TEXT("_CullMode"),2,false,FLinearColor(**2.0f**,0,0,0),TEXT("")}
+⇒ **我們的轉抄裡已經記著 `_CullMode` 的預設 ＝ 2（BACK ⇒ 單面）**
+⇒ 而 `OKRuntimeSharedMaterialTwoSided` 把 `KKUTSAlpha` 當雙面
+⇒ **所以這不是「我們沒有那個資料」，是**我們有，而那張名單不看它****
+```
+⇒ **那把它從「缺一層資料」變成「一個常數蓋掉了手邊的資料」** —— **而那是第三類（我們自己的決定）最乾淨的一個實例。**
+### 那個推廣：**8/15 屬性驅動，而真正不一致的只有 2 支**（2026-12-12）
+
+協調者問「這一類有多少成員」。把 KKUTS 與 KKUSS 兩包裡全部非 Legacy 的 shader 的 cull 都 dump 了：
+
+```
+KKUTS 家族（9 支）：8 支的 FORWARD cull 帶著屬性名 **[_CullMode]**（只有 KKUTSeye／KKUTSeyew 是固定 2.0）
+KKUSS 家族（4 支）：**0 支**屬性驅動（全部固定）
+⇒ 兩包 15 支裡 **8 支屬性驅動** ⇒ **形式上是結構性的，不是孤例**
+```
+
+**而再讀那 8 支的 `_CullMode` 預設，結論收窄得很乾淨**：
+
+| shader | `_CullMode` 預設 | 我們今天 | |
+|---|---|---|---|
+| `KKUTS`／`KKUTSitem`／`KKUTShair`（＋三支 `_Tess`） | **0.0（OFF ⇒ 雙面）** | 雙面 | **✓ 正確（6 支）** |
+| **`KKUTSalpha`／`KKUTSalpha_Tess`** | **2.0（BACK ⇒ 單面）** | 雙面 | **✗ 缺陷** |
+
+⇒ **所以「形式上結構性、實際上 2 支」** ——
+而那兩支**映射到同一個 recipe**（`KKRuntimeSharedMaterial.cpp:315`：
+`"KKUTSalpha"` 與 `"KKUTSalpha_Tess"` 都 → `EKKRuntimeMaterialRecipe::KKUTSAlpha`）
+⇒ **一個名單條目就蓋住兩支。**
+⇒ **⇒ 命中協調者的判讀①那一支的形狀**：便宜的修法今天對每一個「沒覆寫」的材質都對，
+**而那個「真正的規則是讀 `_CullMode`」必須寫在它旁邊。**
+⇒ **而那個還沒量的數因此收窄了**：只要量 **`KKUTSalpha`／`KKUTSalpha_Tess`** 的材質有多少把
+`_CullMode` 覆寫成 0，**不必管另外 6 支**（它們的預設與我們一致）。
+
+### 而它否掉了一個我差點做的跨家族歸納
+
+我原本想寫「**alpha／半透明的那幾層是單面，不透明的是雙面**」——**而兩個家族在這一點上不一致**：
+```
+Forge：  main_alpha（衣服的 alpha）＝ **Cull Off（雙面）**；而貼在臉上的那幾層 ＝ Back
+KKUTS：  KKUTSalpha              ＝ **BACK（單面）**；而 KKUTS／item／hair ＝ OFF
+⇒ **同樣叫「alpha」的那一支，兩個家族給了相反的答案**
+```
+⇒ **所以那條「貼在臉上的是 Back」的規律只在 Forge 家族內成立** ——
+**它不是一條跨家族的規律，而我差一步就把它當成一條。**
+⇒ **而那正好是今天那條規矩的第二次應用**：
+**11 個同族數據點支持的規律，推到另一個家族就斷了** ⇒
+**一條規律的適用範圍，就是你實際量過的那個範圍。**
 

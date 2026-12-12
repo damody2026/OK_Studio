@@ -1037,7 +1037,69 @@ pub(crate) fn apply_me_shader(
             // (apply_me_body_xml_defaults). Whether doing it brings the picture closer to the original is what the arm
             // answers (ledger 264-150); it is not the fix. Before the card's ME floats, as in the game.
             // The body and face materials are left to apply_me_body_xml_defaults, so the arm moves only the others.
-            let body_or_face = key.3.ends_with("_m_body") || key.3.starts_with("cf_m_face");
+            // **What the requested shader DECLARES for the three values that decide depth.** The material carries
+        // `_Alpha` but not the two `_AlphaOption*`, so when a reading says "absent on the material" the shader's
+        // declared default is the value in force -- and "invisible but still occluding" needs `_Alpha` ~0,
+        // ZWrite 1 and Cutoff 0 *together* (a fragment the cutoff discards writes no depth). Printed on the
+        // switch's own path so it answers for the shader the card actually asked for (2026-12-12).
+        if let Some(d) = me_shader_xml_defaults(game_root, shader) {
+            let say = |n: &str| d.0.iter().find(|(k, _)| k.eq_ignore_ascii_case(n)).map(|(_, v)| *v);
+            // **Every declared value against the one in force.** The original's `SetShader` writes the
+            // requested shader's XML defaults into the material; we only do that on the
+            // `OK_ME_SWITCH_XML_DEFAULTS=1` arm (off by default), so each `differs=` below is a value the
+            // original would have and we do not -- c07's `_Cutoff` is declared 0.1 while the prefab material
+            // carries 0.5, a five-fold clip threshold. This line prints the DECLARED side, which is why it
+            // reports the arm's cost while the arm is off (2026-12-12).
+            let mut cmp: Vec<String> = Vec::new();
+            for (k, v) in &d.0 {
+                match material.float(k) {
+                    Some(m) if (m - v).abs() > 1e-6 => cmp.push(format!("differs:{k}={v}/mat={m}")),
+                    Some(_) => {}
+                    None => cmp.push(format!("absent:{k}={v}")),
+                }
+            }
+            for (k, v) in &d.1 {
+                match material.colors.iter().find(|(c, _)| c.eq_ignore_ascii_case(k)).map(|(_, c)| *c) {
+                    Some(m) if (0..4).any(|i| (m[i] - v[i]).abs() > 1e-6) => cmp.push(format!("differs_color:{k}")),
+                    Some(_) => {}
+                    None => cmp.push(format!("absent_color:{k}")),
+                }
+            }
+            crate::profile::line(format!(
+                "ok-extract: MESHADERDECL shader={shader} material={} declares_Alpha={:?} \
+                 declares_AlphaOptionZWrite={:?} declares_AlphaOptionCutoff={:?} declares_CullOption={:?} \
+                 declared={}+{} vs_material={:?}",
+                key.3, say("_Alpha"), say("_AlphaOptionZWrite"), say("_AlphaOptionCutoff"),
+                say("_CullOption"), d.0.len(), d.1.len(), cmp));
+            // **`_Cutoff` alone takes the declared value, and that is OUR decision, not the original's rule.**
+            // `MaterialAPI.SetShader` writes the requested shader's WHOLE XML default set into the material; we
+            // write one named property. The census that bought this (2026-12-12, 12 cards / 39 switches) says why:
+            // 35 of those 39 switches carry a declared value the material does not have, and in all but this one
+            // the declared value is a **zero** standing against a live non-zero (`_rimpower` 0 vs 0.1 x21,
+            // `_ShadowExtend` 0.5 vs 0.66 x21, `_rimV` 0 vs 0.4 x21, `_SpecularColor` x22) -- writing those would
+            // zero shading the card actually asked for. `_Cutoff` is the exception because it is a **threshold**
+            // rather than an intensity: 0.1 against the material's 0.5 is a five-fold clip threshold, and the
+            // declared one is the one the shader's own passes were written around.
+            // **The deliberate landing point**: the other 31 keep the material's live values, so we are NOT doing
+            // what the original does -- the original would zero them too. Exposure of this line, measured: 1 card,
+            // 1 material (c07's `cf_m_sirome_00` under `xukmi/MainAlphaPlus`, 4 switch records). The threshold /
+            // intensity split is our judgement; extend it only with a census, not by analogy.
+            // `OK_ME_SWITCH_CUTOFF=0` turns it off for attribution measurements.
+            if std::env::var("OK_ME_SWITCH_CUTOFF").ok().as_deref() != Some("0") {
+                if let Some((k, v)) = d.0.iter().find(|(k, _)| k.eq_ignore_ascii_case("_Cutoff")) {
+                    let was = material.float("_Cutoff");
+                    if was.map_or(true, |m| (m - v).abs() > 1e-6) {
+                        crate::profile::late_write("me_switch_cutoff", "", &material.name, k, was, *v);
+                        material.floats.retain(|n, _| !n.eq_ignore_ascii_case("_Cutoff"));
+                        material.floats.insert(k.clone(), *v);
+                        crate::profile::line(format!(
+                            "ok-extract: MESWITCHCUTOFF material={} shader={shader} was={was:?} now={v}",
+                            material.name));
+                    }
+                }
+            }
+        }
+        let body_or_face = key.3.ends_with("_m_body") || key.3.starts_with("cf_m_face");
             if !body_or_face && std::env::var("OK_ME_SWITCH_XML_DEFAULTS").is_ok_and(|v| v == "1") {
                 if let Some(defaults) = me_shader_xml_defaults(game_root, shader) {
                     // Keys whose value actually moves (a key already at the XML value is written but changes nothing).
