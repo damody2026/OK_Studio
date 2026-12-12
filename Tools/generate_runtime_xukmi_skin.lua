@@ -10,8 +10,13 @@
 -- Docs/XUKMI_MAINALPHAPLUS_PLAN_20261212.md.
 -- **First step on resuming**: the FORWARD vertex is type 15 / blob 2 (type 17 is the fragment); a probe
 -- that filters for type 17 finds nothing on the vertex side. The varyings line is already derived in that
--- document, including the one thing that can be wrong without failing to compile: the original's
--- bitangent is cross(tangent, normal), so it is cross(normalize(t),wn) and NOT normalize(b).
+-- document. (That note once warned off normalize(b); it was over-cautious -- :841's XukmiItem/ForgeMDK
+-- line, in use, writes v5=float4(normalize(b),0) for a vertex program that computes the same
+-- cross(tangent, normal), so follow :841.)
+-- And the stop is cleaner than it first read: toon_eyew_lod0, which draws our upper eyeline today, is
+-- itself a transcription of an original shader (its Bindings.inl first line says so), and its _Color
+-- multiply is faithful to it. So the mismatch is an INTERFACE one -- the card asks for xukmi/SkinPlus,
+-- which has no _Color at all -- not a stand-in misreading a uniform's meaning.
 -- Generate the xukmi/SkinPlus recipe from the KK Vanilla Plus 1.3.1 zipmod's DXBC; never card data.
 -- The reference KK installation loads exactly this version (same bundle the eye-white recipe pins), so the recipe
 -- follows 1.3.1, not the KKS 1.7.2 build.
