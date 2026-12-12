@@ -2594,4 +2594,44 @@ KKPreviewActor.cpp:3715  struct FOKShaderPassState { bool bKnown; int32 Cull = 2
 ⇒ **所以 B 的觸發條件（`_AlphaOptionZWrite`=1）在 UE 側拿得到** ——
 **而它是「我們有資料，而某條路沒有接」的第三個實例，而這一次連接線都不必拉。**
 ⇒ （B 本身仍然延後：延後的理由是成本與因果，不是缺資料。）
+### 那一刀**今天落不了**：`TwoSided` 是烘進 cooked parent 的（2026-12-12）
+
+我在動共用碼之前把每一個呼叫點讀完，而最後一個呼叫點推翻了整個計畫：
+
+```
+Tools/GpuPoseAudit/.../PrepareRuntimeSharedMaterial.cpp:205
+  Mat->BlendMode = Outline?BLEND_Masked:OKRuntimeSharedMaterialBlendMode(Recipe)
+  **Mat->TwoSided = Outline || OKRuntimeSharedMaterialTwoSided(Recipe)**
+```
+⇒ **那個函式不是一個執行時的政策，它是「這個 recipe 的 cooked parent 被烘成什麼」的宣告。**
+⇒ 而執行時還有兩處**拿它去驗那個 parent**：
+```
+OKCrowdRuntimeShadow.inl:21   if(Material->IsTwoSided()!=OKRuntimeSharedMaterialTwoSided(Recipe) …) ⇒ 報錯
+KKRuntimeShadowSubmit.cpp:36  if(Facts.TwoSidedObserved&&Facts.TwoSided!=TwoSided) ⇒ 退回原材質
+```
+⇒ **所以只改那個函式會讓那兩個守衛開始報錯**（cooked parent 還帶著舊值）
+⇒ **而要真的修好 `KKUTSAlpha`，必須改那個函式**並重跑那支準備工具 ⇒ 重新烘那些 parent 資產**。
+
+**而 per-material 覆寫這條路也關著**：UE 的材質實例雖然有 base property override，
+**而覆寫 TwoSided 要新的 shader permutation**，而這個子系統自己的契約逐字寫著
+**「Never compile at runtime」**（`KKRuntimeSharedMaterial.h:14`）。
+
+⇒ **⇒ 所以 `KKUTSAlpha` 進使用者決策包，與眼白顏色那一半同一個閘**：
+```
+項目：**KKUTSAlpha 應為單面**（原作 `_CullMode` 預設 2 ＝ BACK；我們當雙面）
+要什麼：改 `OKRuntimeSharedMaterialTwoSided` ＋ **重新烘 `/Game/IndependentResources/RuntimeMaterials/`
+        裡那個 recipe 的 parent**（要使用者同意）
+影響面：**凡是材質走 `KKUTSAlpha`／`KKUTSAlpha_Tess` 的卡**（KKUTS 在這棵樹被 23 個 zipmod 用到）
+不做的後果：我們在那些材質上畫原作剔掉的背面（而症狀是偶發的：**只在看得到背面的角度與開口處**）
+```
+⇒ **而我在改共用碼之前停住了，理由是第五個呼叫點，不是謹慎。**
+
+### 而那也解釋了那張名單為什麼是手寫的
+
+**它必須是一個「只看 recipe」的純函式** —— 因為那支準備工具在**烘資產時**要用它，
+**而那時沒有任何材質、沒有任何卡片。**
+⇒ **所以「讓它去讀那個材質的值」這個想法與它的用途本身矛盾**：
+**一個 per-material 的答案，不可能烘進一個 per-recipe 的資產。**
+⇒ **而那是今天那條「一張 per-recipe 的名單表達不了一個由屬性驅動的狀態」的**根因****：
+**不是沒人想到，是那個資產的粒度就是 recipe。**
 

@@ -16709,3 +16709,31 @@ grep 站點名 → 有嗎（①）→ 跑的是哪個二進位（②）→ 這�
 ⇒ 操作面：**查一個事實在不在，要用**那個事實的說法**去搜，不要只用那個屬性的名字** ——
 **搜 `_AlphaOptionZWrite` 一無所獲，而搜 `ZWrite` 就找到了。**
 
+### 改一個函式之前，讀完它**每一個**呼叫點 —— 最後一個可能推翻整個計畫
+
+*（來源：我要把 `OKRuntimeSharedMaterialTwoSided` 那張手寫名單換成讀材質的值，而前四個呼叫點都支持*
+*那個改法（兩個影子路徑、兩支 spec）。**而第五個是 `PrepareRuntimeSharedMaterial.cpp:205`：*
+***`Mat->TwoSided = Outline || OKRuntimeSharedMaterialTwoSided(Recipe)`*** ——*
+***那個函式是「這個 recipe 的 cooked parent 被烘成什麼」的宣告**，而執行時另有兩處拿它去驗那個 parent。*
+*2026-12-12。共用檔裡的條目不帶編號。）*
+
+⇒ 判準：**一個函式的用途由它**所有**呼叫點決定，而不是由它看起來像什麼決定** ——
+**而「烘資產時用它」這一個呼叫點，把它從一個政策變成一個**契約****。
+⇒ 操作面：**grep 呼叫點時，特別找 `Tools/` 與 commandlet 底下的那些** ——
+**它們在建置／烘焙時跑，而它們的存在表示那個值已經被寫進某個資產裡。**
+⇒ 而它的推論也值得記：**一個「只看 recipe」的純函式，常常不是因為沒人想到要看材質** ——
+**而是因為用它的那一側（烘資產）**手上沒有材質****。
+
+### 一個 per-material 的答案，不可能烘進一個 per-recipe 的資產
+
+*（來源：`KKUTSalpha` 的 cull 由材質的 `_CullMode` 決定，而我們的 `TwoSided` 是 per-recipe；*
+*而那個 per-recipe 的值被烘進 cooked parent（`PrepareRuntimeSharedMaterial.cpp:205`），*
+*而 UE 的材質實例要覆寫 TwoSided 需要新的 shader permutation，*
+*而這個子系統的契約逐字是「**Never compile at runtime**」。2026-12-12。共用檔裡的條目不帶編號。）*
+
+⇒ 判準：**粒度不匹配不是一個 bug，是一個設計邊界** ——
+**而它的修法不是「讓那張表更聰明」，是「多烘幾個 parent」或「接受那個近似」。**
+⇒ 操作面：遇到這種格子，**先算「那個屬性實際上取幾個不同的值」** ——
+**取兩個值（單面／雙面）就是多一個 parent；取連續值就是沒有辦法。**
+⇒ 而那讓這一類格子都落在同一個閘上：**重新烘資產，而那要使用者同意。**
+
