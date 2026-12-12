@@ -2565,6 +2565,44 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-12（一百七十五）那个「c09 不一致」是我的 regex，而**我自己立的那条规矩不够** —— 折行落在单字中间
+
+### 一、更正
+
+**`ask`／`switch` 的语义差是真的**（`ask` 在 `:959`／`:979`（`want=-`，还没有请求）与 `:1269`／`:1277`（`want=<目标>`）印；
+`switch` 在 `:1025` 印，带 `registered=／was=／became=`），**但它不是那个不一致的原因。**
+**原因是我的 regex**：c09 的 switch 行里 `registered=` 被 PowerShell 的折行切成 **`regi stered=false`**，
+而我把 `[\r\n]+` 接成**一个空白** ⇒ **`registered=(\w+)` 配不上** ⇒ **c09 整个掉出来。**
+
+⇒ **所以我自己写的那条规矩（任何跨两个栏位的 regex 要跑在重组过折行的文字上）**不够**：**
+> **折行会落在**单字中间**，而不只落在两个栏位之间 ⇒ 所以要用**空字串**重接（`-replace "\r?\n",""`），
+> 不是用空白。接成空白会留下 `regi stered`，而那看起来像「那一行不存在」。**
+
+**而「在查清之前用保守的那一个数」这个处置，这一次选到的是错的那一个**（我用了 0，真值是 2）
+⇒ **所以那条操作面要补**：**保守的那个数只在「两个扫描都正确、只是集合不同」时才安全；
+而先要排除的是「其中一个扫描本身坏了」—— 而那便宜得多：把两个扫描的**原始行**各印一条出来看。**
+
+### 二、而重接之後的真值（12 张，switch 行，含材质名）
+
+| 卡 | 材质 | want | registered | why |
+|---|---|---|---|---|
+| c03 | `cf_m_tooth` | `xukmi/HairPlusTess` | false | `tree-no-usable-registration`、`tree-cached` |
+| c07 | `cf_m_sirome_00` | `xukmi/MainAlphaPlus` | **true** | `xukmi-standin` ×3、`memo-hit` |
+| c08 | **`cf_m_eyeline_00_up`** | `xukmi/SkinPlus` | false | `tree-no-usable-registration` |
+| c08 | `cf_m_sirome_00`、`cf_m_mayuge_00`、`cf_m_eyeline_kage` | `xukmi/EyeWPlus` | **true** | `tree-usable` ×3、`tree-cached` |
+| c09 | `cf_m_tooth` | `xukmi/HairPlusTess` | false | `tree-no-usable-registration` ×2 |
+
+### 三、而那张表给出一条线索（材质名以前没有被读出来过）
+
+**c08 那一笔被拒的 `SkinPlus`，它的材质是 `cf_m_eyeline_00_up`** —— **正是 B 线在量的那条上眼线。**
+⇒ **所以「我们拒绝了 `SkinPlus`、保留 Forge recipe」与「上眼线的色调差」在同一个材质上**
+⇒ **那两件以前被当成两格**（一个是 shader 注册，一个是贴图／颜色）⇒ **而它们至少共用一个材质。**
+⇒ **而 c07 的 `MainAlphaPlus` 落在 `cf_m_sirome_00`（眼白），不是衣服** ⇒ **「`MainAlphaPlus` 是衣服那一族」这个假设也要丢掉。**
+**⇒ 这一节是读数，不是结论**：**同一个材质不等於同一个成因，而 B 线量的是我们两侧都画了的那条线，而 `SkinPlus` 这一笔我们根本没换 shader。**
+
+**（而这一节的三条规矩本来该进 `Docs/MEASUREMENT_RULES.md`，暂记在这里：e-painpoints 正要重排那个档，
+而一个重排整个档案的编辑碰上不乾净的工作树，事後谁的 hunk 都分不开 —— 今晚已经为这件事付过一次钱。）**
+
 ## 2026-12-12（一百七十四）Vanilla Plus 的 manifest 注册 **15 支**，而那张表就是闸 B 的工作量
 
 ### 一、清单（读 `F:\Koikatsu\Koikatsu1\Koikatu\mods\[xukmi][KK] Vanilla Plus v1.3.1.zipmod` 的 `manifest.xml`）
