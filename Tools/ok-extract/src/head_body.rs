@@ -35,8 +35,18 @@ pub(crate) fn source_eye_draw(game:&Path,vanilla:&ChaListCatalog,mods:&ChaListCa
             // A merged mod catalog may contain the same id as a vanilla row.
             // Reuse the source face resolver and load from that entry's bundle;
             // unrelated head/body texture pools cannot supply this asset.
+            // **這兩張高光是從**哪裡**解出來的**（2026-12-12）。一個「我們有 512²」的讀數
+            // 不說它來自哪個來源，而那正是 2026-12-12 那一輪咬到的軸：**輸入**。
+            // 同一個遊戲根、同一張原作卡，CLI 仍可能經由基礎庫的 `mods_index.db` 解出一個
+            // 遊戲 `mods/` 裡**不在場**的 mod 列，而讀卡器那一側沒有 ⇒ 兩邊的 512² 與 T_black
+            // 都是對的，而那不是程式缺陷。⇒ 所以把 **id ＋ 解到的那個 bundle 路徑**印在同一行：
+            // 一個 `abdata/...` 是原版，一個 `.zipmod` 是 mod，而那一眼就分得出來。
             let entry=face_detail_entry(vanilla,mods,card,guid_index,cat,id)?;
             let name=entry.info(key);
+            if std::env::var("OK_IRISST_FLOATS").is_ok() {
+                eprintln!("ok-extract: IRISHL part={} layer={i} cat={cat} id={id} tex={name:?} \
+                    main_ab={:?} main_tex={:?}", raw.name, entry.main_ab, entry.main_tex);
+            }
             if name.is_empty() || name=="0" {return None;}
             png_from_list_entry(game,&entry,&[&name],&[],&[]).as_deref().and_then(flip_png_v)
         })
