@@ -2634,4 +2634,29 @@ KKRuntimeShadowSubmit.cpp:36  if(Facts.TwoSidedObserved&&Facts.TwoSided!=TwoSide
 **一個 per-material 的答案，不可能烘進一個 per-recipe 的資產。**
 ⇒ **而那是今天那條「一張 per-recipe 的名單表達不了一個由屬性驅動的狀態」的**根因****：
 **不是沒人想到，是那個資產的粒度就是 recipe。**
+### 那個混版的兩個數：**純新增，而曝險有一個精確的定義**（2026-12-12）
+
+```
+(甲) xukmi/EyeWPlus     1.3.1 **6** 個屬性 ⇒ 1.7.2 **27** 個   **＋21**
+     xukmi/SkinPlus     1.3.1 **60**      ⇒ 1.7.2 **74**       **＋14**
+     xukmi/MainAlphaPlus 1.3.1 **65**     ⇒ 1.7.2 **83**       **＋18**
+(乙) **預設值改了 0 個；1.3.1 有而 1.7.2 沒有的 0 個** ⇒ **三支都是純新增**
+```
+新增的是哪一類：**emission（`_EmissionColor`／`_EmissionIntensity`／`_EmissionMask`／`_EmissionMaskMode`／
+`_EmissionKeepCol`）、反射與 matcap（`_Reflect*` ×8、`_UseMatCapReflection`、`_DisableShadowedMatcap`）、
+顏色遮罩（**`_Col0`～`_Col3` ＋ `_ColMask`**）、`_Saturation`、`_ShadowHSV`、`_Roughness`、
+`_DisablePointLights`、`_AdjustBackfaceNormals`、兩個 specular normal scale、`_rimReflectMode`。**
+
+⇒ **所以曝險不是「所有卡」，而是「**設了那 21／14／18 個新屬性之一**的卡」** ——
+**因為沒有任何預設改動、也沒有移除 ⇒ 一張不設新屬性的卡，兩版算出來一樣。**
+⇒ **而那個數在卡片的 ME 資料裡**（A 線那一側）：
+**請數「有多少張卡在走這三支 shader 的材質上設了那些名字」。**
+⇒ **而我不敢說「低優先」**：**`_ColMask` ＋ `_Col0..3` 是一個顏色遮罩功能，而那正是卡片常用的那一類**
+—— **協調者的判讀②（「有會改變畫面的」）與③（「全是裝飾性輸入」）在這裡**都不成立****：
+**它們會改變畫面，而只在卡片用到它們時。**
+
+⇒ **而一件要單記的**：**`EyeWPlus` 我們抄的是 6 個屬性，而裝著的那一版有 27 個** ——
+**那是三支裡相對差距最大的一支（＋350%），而眼白正是今晚在查的那個部件。**
+⇒ **而它與 c07／c08 那一格**目前沒有連上****（那兩張卡的眼白走的是替身 `ForgeEyeWhiteLod`，
+不是 `XukmiEyeWhite`）⇒ **只記一句，不據此下結論。**
 
