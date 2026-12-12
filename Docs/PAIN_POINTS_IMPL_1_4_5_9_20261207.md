@@ -13091,3 +13091,30 @@ traffic" rule applied to scheduling.
 would leave `Shader Forge/main_skin`, and c08's four `EyeWPlus` parts came out as a generic `Material_N`.
 A deliberate difference that carries its own price is not an excuse; one that does not is.
 
+## AR216  I swallowed three of another line's sections, and the check that should have stopped me printed and was ignored
+
+`92cfe33a7` committed **61 insertions** into `MEASUREMENT_RULES.md` while my own three entries are about
+40 lines. The extra are three sections that are **not mine**:
+
+* 「兩側同一個概念，其實是兩個量：**三個形狀**」
+* 「注解裡的斷言要帶日期」
+* 「手上已經有的讀數，要把每一個欄位讀完再去讀碼」
+
+They are the other line in this tree writing up **the same three lessons the coordinator had asked me to
+record**, at the same time. So nothing is lost, but the attribution is wrong and **the file now states each
+of those three rules twice** -- their `##` version and my `###` version.
+
+**And the part that is worth more than the mistake:** my commit script *did* run
+`git status --short -- Docs/MEASUREMENT_RULES.md` first. It printed ` M`, and the script carried on to
+`git commit -o` anyway, because the check and the commit were in one script with nothing between them.
+**A check whose result nothing gates on is decoration** -- and it is worse than no check, because it
+leaves a line in the log that looks like the check passed.
+
+**Fixed in the template, not just noted:** the commit script now computes `git status --porcelain` for the
+exact paths, and `exit 1`s with the offending list before writing anything. This commit is the first to
+run through that gate.
+
+**Not rewriting history for it**: the content is correct and present, others may have pulled, and a
+rewrite of a shared branch costs more than the wrong attribution. The duplicate pairs get merged in the
+consolidation pass -- which now has a measured reason to happen rather than a tidiness one.
+
