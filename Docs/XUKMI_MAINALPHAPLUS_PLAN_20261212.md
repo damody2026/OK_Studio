@@ -1528,3 +1528,443 @@ B 線那一趟的 n：**原作 2,214 / 我們 2,418 ⇒ 我們多約 204 px（9%
 `error[E0609]: no field 'mesh' on type '&mut session::SessionPart'`
 ⇒ **那是別人的檔，我沒有碰** ⇒ **等它提交後補建 editor 目標。**
 
+---
+
+## 兩支 shader 的判讀**預先寫下**（落在讀數之前，2026-12-12）
+
+決定性的讀數是**同一行診斷**：那張卡的 `_AlphaMask` 與它的兩個 uniform 閘。
+
+| 卡／材質 | 讀數 | 判讀 |
+|---|---|---|
+| c08 `cf_m_eyeline_00_up`（`xukmi/SkinPlus`） | **有**遮罩且非全白 | **停撤回**；那約 204 px（原作 2,214 / 我們 2,418）是它的候選；**而它的落點要加一個面積落點（n 要往 2,214 靠）** |
+| 同上 | **沒有**遮罩，或全白 | clip 不觸發 ⇒ **停維持**，搁置紀錄補「已核：那張卡不走那個機制」 |
+| c07 `cf_m_sirome_00`（`xukmi/MainAlphaPlus`） | **有** `_AlphaMask` | 正當性很強；**預期幅度幾十像素**，對上 x880／x720 那兩條帶 |
+| 同上 | **沒有** | 與 `SkinPlus` 同命（搁置 ＋ 觸發條件） |
+
+⇒ **而那個停現在的狀態是「它的第二個理由可能錯」，不是「它錯了」** ——
+分開這兩者的就是上面那一行診斷。
+
+## 「介面接不下」對「輸入沒送到」：那個數**現在不存在**，而那個二分法漏了一類
+
+協調者要「帳上各有幾格是『接不下』、幾格是『沒送到』」。
+
+**① 那個數現在查不出來。** `Docs/KK_CARD_COMPAT_PLAN_20261203.md` 是 **26,265 行的時序日誌**，
+一格一節散文；它維護的狀態表是**每個子問題各一張**（例如 matcap 那張十列的，`:2757`），
+**沒有一張把所有格子按「哪一類差」分類的表**
+⇒ **要那個比例就得重讀 26k 行再手動分類，而那是一件大工程、而且出錯率高。**
+⇒ **所以這本身是一個發現**：**帳本記了每一格的結論，但沒有記那個結論**屬於哪一類**
+⇒ 事後問不出比例。**（規矩見下。）
+
+**② 而我把自己這一輪碰過的六格分類時，發現那個二分法漏了一類**：
+
+| 類 | 我這一輪的格子 | 修法的成本 |
+|---|---|---|
+| **介面接不下**（它有而我們這支 shader 沒有那個屬性） | `_AlphaMask`：c08 眼線（`SkinPlus`）、c07 眼白（`MainAlphaPlus`） | **換一支程式**（接一支新 recipe） |
+| **輸入沒送到**（兩側同一個屬性，而我們沒填值） | `_expression`：虹膜（只有 `extract.rs:1739` 填它，來源是 `studio_eyes` ⇒ 人物卡的虹膜拿到宣告的黑） | **修一條路** |
+| **我們自己的決定錯了**（原作那一側沒有問題） | ①眼線的繪製順序（手寫梯子反了，已修 `3224ba7d4`）②`xukmi-standin` 把眼白降級成通用 alpha（A 線）③眼睛那六個部件沒套到原作的前景 `renderQueue` | **改一個常數／一個條件** |
+
+⇒ **三比二比一，而第三類是今晚唯一真的修成的那一格。**
+⇒ **而那一類在那個二分法裡沒有位置** —— 因為「接不下」與「沒送到」**都假設問題在原作那一側的值**，
+**而這三格原作那一側根本沒有問題。**
+⇒ **所以「接下來是在修路還是在換程式」漏掉了第三個、而且最便宜的選項：**改我們自己的決定****。
+
+---
+
+## 我今天那個 `color²` 預測**是錯的**（那支「印出呼叫點」的診斷當場推翻它，2026-12-12）
+
+我今天報過：註冊 `xukmi/SkinPlus` 會讓 `is_kkuts` 變 false ⇒ `_Color` 的中和（`head_body.rs:397`）停，
+而 `:1052`／`:1068` 那個烘（不看 `is_kkuts`）照烘 ⇒ **`0.35×0.35 = color²` 會自動發生**。
+**那個推論建立在「眼線走 `:1068` 那個呼叫點」上，而那一條是我從注解讀來的，沒有讓程式自己說。**
+
+### 讓它自己說（c08，KK 樹，一趟 CLI）
+
+```
+ok-extract: EYELINETINT site=head_body.rs:576-me-maintex part=cf_O_eyeline
+            material=cf_m_eyeline_00_up tint_in=[1.0, 1.0, 1.0, 1.0] in_rgb=Some((65, 250)) out_rgb=None
+ok-extract: EYELINETINT site=head_body.rs:576-me-maintex part=cf_O_mayuge      material=cf_m_mayuge_00
+ok-extract: EYELINETINT site=head_body.rs:576-me-maintex part=cf_O_eyeline_kage material=cf_m_eyeline_kage
+ok-extract: eyeline color written=_Color part=cf_o_eyeline_low tint=[0.976, 0.887, 0.662]
+            me_color=None prefab_was=Some([1.0, 1.0, 1.0, 1.0])
+```
+
+⇒ **上眼線走的是 `:576`（ME main-texture 那一支），不是 `:900`、也不是 `:1068`** ——
+**而它的 `tint_in` 是 `[1,1,1,1]`（恆等）⇒ 那裡根本沒有烘進任何顏色。**
+⇒ **所以在 c08 上，註冊 `SkinPlus` 不會產生 `color²`：沒有東西在烘，就沒有東西會翻倍。**
+⇒ **而下眼線走的是另一條路**：卡的 `eyelineColor` 被**寫進 `_Color`**（`prefab_was=[1,1,1,1]`）
+⇒ **同一張卡上，上下眼線用的是兩個不同的機制** —— 而那正是「一張卡的兩個部件不必走同一半」的實例。
+
+### 而兩個注解互相矛盾，而兩個都不是 c08 的情形
+
+- `:1068` 的注解說它是「**the one the eye lines actually take** when the card has no MaterialEditor
+  main texture for them」 ⇒ **c08 有 ME main texture，所以它走 `:576` 並 return** ⇒ 那句在 c08 上不成立；
+- 而 `:1068` 的注解又說 `:891`（現在 `:900`）是「gated on nose/brow」 ⇒
+  **而 `:887-890` 那個閘現在含 `ln.contains("eyeline")`** ⇒ 兩句不可能都對。
+⇒ **這是一個「註解寫對了當時、而另一半後來改了」的實例** ⇒ **要靠印出來的那一行，不是靠注解。**
+
+⇒ **已通知 A 線**（那個 `color²` 是我交給它、而且說要同批落的；現在那個理由在 c08 上消失了）。
+⇒ **而仍然未答**：**c12 上走哪一個呼叫點**（`:1068` 的注解自己說「c01 與 c12 不必走同一個」）
+⇒ 一趟同樣的 CLI 就有。
+
+### 這一趟的誠實邊界
+
+`exit=1`（6,492 行）—— 那趟 `--oklib card` 在最後失敗了（這棵樹的 Rust release 執行檔是
+10:05:33 的，而另一條線的未提交改動讓我不能重建它）。**但那些 `EYELINETINT` 行在失敗之前就印完了**
+⇒ **呼叫點那個結論成立，而「這張卡能不能轉成 OK 卡」這一趟沒有答。**
+
+## 補償值與「中和／烘」配對的全樹盤點（第一遍，2026-12-12）
+
+| 類 | 找到的 | 判讀 |
+|---|---|---|
+| **補償值**（為了補一個缺陷而存在的常數） | **只有 `OK_EYES_OPEN_MAX=0.67` 一個**自報 | 全樹搜「自己宣告是補償」的注解，其餘命中全是第三方（PhysX／MuJoCo／DreamGUI）或無關的 |
+| **顯示政策（新發現，不在那張清單上）** | **`_LightColor0` → 白，五支 shader 家族各一行**（`KKForgeAlpha`／`KKForgeItem`／`KKForgeOpaque`／`KKMainItemPlus`／`KKMainOpaquePlus`，注解都是「Camera-parented maker light. The constant on the draw is not used.」） | **刻意、而且在呼叫點有記** ⇒ **政策，不是缺陷** ⇒ **要加進那張清單**（它解決的是：我們的場景沒有 Unity 的燈光組） |
+| **已在清單上的** | `_ShadowColor` → 白（`KKRuntimeSharedMaterial.cpp:485`，同一處） | 無變化 |
+| **中和／烘配對** | c08 的上眼線：**`:576`，恆等 tint** ⇒ **沒有配對**；下眼線：**`_Color` 直接寫** ⇒ 另一個機制 | **我原本列的那三個配對，第一個在 c08 上不成立** |
+
+### 而這一遍的方法有一個明寫的盲點
+
+我搜的是**自己宣告是補償的注解**（`compensat`、`our … is larger`、`remove it when …`）
+⇒ **一個沒有這麼寫的補償值搜不到** ——
+**而那正是「一張手寫的順序表是一個沒有來源的決定」那條規矩的同一個問題**：
+**沒有來源的常數也沒有關鍵字。**
+⇒ **所以這個「只有一個」是「只有一個**自報**的」，不是「只有一個」。**
+
+---
+
+## 我那支臂走的是**讀卡器**那一條，而我的結論要收窄（2026-12-12）
+
+B 線在新建置上重跑 c01：**藏 `eyeline_low` ⇒ 眼區 62 px，修前也是 62** ⇒ 那一刀**不改變讀卡器的 c01**。
+而協調者問我那支臂走哪一條排序碼 —— 答案與判讀：
+
+### ① 它走的是讀卡器那一條（與 c01 同一套）
+
+`ok.Debug.HideParts`（`KKPreviewDebug.cpp:37`）作用在**帶 `OKPart=<renderer 名>` 標籤的 component** 上
+（`KKPreviewDebug.h:10`：「A part's components carry the tag OKPart=…（OKTagPreviewPart, called where they
+are made）」）⇒ 那是 `AKKPreviewActor` 造 component 的那條路，**不是**人群的 GPU section
+（人群沒有這些 component，它走 `OKCrowdRuntimeScene` 的 section 排序）。
+⇒ **而我那一趟是 `reader_launch` → `reader_call open` → `ui_exec` → `reader_call screenshot`，
+全程在讀卡器裡** ⇒ **同一套碼，同一張梯子。**
+⇒ **所以是協調者那兩支判讀的第二支：同一條碼，兩張卡給相反的結果。**
+
+### ② 而我的結論要收窄，而收窄的理由是我自己寫過的那條規矩
+
+我報的是「**修後 ＝ 原作的行為**」。而**我沒有 C000 的修前數**
+（那張梯子在碼裡，改了舊二進位就沒了 —— 那正是我當天立的那條規矩）。
+⇒ **所以我量到的是「C000 上，修後藏下眼線不動一個像素」** ——
+**那與原作一致，但不能歸因於那一刀。**
+⇒ **而我那支正對照（藏上眼線 181 px）證明的是「臂是活的、上眼線有畫」，
+它沒有證明「下眼線在修前是露出來的」。**
+⇒ **所以那一格的正確寫法是**：那一刀**改變了繪製順序**（B 線：c07 的 base 差 527 px），
+**而它沒有改變 c01 下眼線被遮住的程度**，**而 C000 上下眼線本來就不露**（原因未定）。
+
+### ③ 而那兩張卡的差指向「覆蓋範圍」，不是順序
+
+兩者都不寫深度 ⇒ **後畫的那一個只在它自己不透明的地方蓋住先畫的**
+⇒ **c01 上上眼線蓋不住下眼線 ⇒ 它在那一段的不透明範圍不夠**（貼圖 alpha 或 mesh）；
+⇒ **而 C000 上蓋住了** ⇒ **那是一個卡相關的覆蓋差。**
+⇒ 而原作那一側的對照：**藏原作的上眼線 ⇒ 露出 18 px，而我們 62 px**
+⇒ **原作的上眼線在那一段蓋住更多** ⇒ **覆蓋範圍的差，與順序無關。**
+⇒ **而 C000 是這個假設的第二個資料點**（同一條碼、覆蓋夠 ⇒ 0 px）。
+
+---
+
+## 按比例原則的盤點（只掃今晚碰過的那幾個檔，2026-12-12）
+
+協調者裁：不掃全樹的魔術數字（成本不成比例），只掃今晚已知有這類問題的地方。
+
+### ① 那張梯子附近：**乾淨**
+
+`KKPreviewActor.cpp:6200-6500`（梯子所在的那一段）裡除了 `EyeSort` 自己，
+**沒有別的沒來源的常數** —— 剩下兩處都是 shader kind 的比較（`shader_kind == 1 || == 10`、
+`!View.eye_draw && EyeMaterialSetting(i,-1) != 0`），兩者都是在問來源資料，不是一個我們自己定的門檻。
+⇒ **而那張梯子的曝險仍然是 1 行（`noseline`），已標「來源未知，待驗」。**
+
+### ② 而那四張名單有東西，而它是「只處理了一部分」那個簽名的**第二種形狀**
+
+`KKRuntimeSharedMaterial.cpp:782-785`，**四張名單，沒有一張旁邊寫了來源**：
+
+| 名單 | 形式 | 一支**新** recipe 的預設 | 失效的樣子 |
+|---|---|---|---|
+| `IsEyeWhite` | 白名單（5 個成員） | **被排除** | 今晚那一格：眼白掉出名單 ⇒ 重排被跳過，**沒有警報** |
+| `IsIris` | 白名單（3 個） | **被排除** | 同上 |
+| `Translucent` | 白名單（約 28 個 ＋ 一段 glasses 區間） | **被排除** ⇒ 變 `BLEND_Masked` | 二值 alpha、硬邊 |
+| **`TwoSided`** | **黑名單（22 個排除項）** | **被包含** ⇒ **新 recipe 預設雙面** | **靜默**地雙面，而那是一個渲染差 |
+
+⇒ **所以「加一支 recipe 要核哪些名單」那張清單要多一欄：**極性****
+⇒ **三張白名單漏了會「少一個性質」，而那張黑名單漏了會「多一個性質」** ——
+**而後者沒有任何一刻會讓人發現，因為沒有人會去問「它為什麼是雙面的」。**
+
+### 而我先核了一件，免得將來有人去「簡化」它
+
+**`Translucent` 與 `TwoSided` 不是同一個集合寫兩次**（我本來以為是，所以逐項比過）：
+* 在 `Translucent` 裡、而 `TwoSided` **沒有**排除的：`KKUTSAlpha`、`ForgeStudio`、`KoikanoLowAlpha`、
+  `XukmiItem`、`KoikanoClothesItem{Translucent,AlphaTranslucent}`、`KoikanoClothesAlpha`、
+  `ForgeAlphaTranslucent`、glasses 區間 ⇒ **半透明**而且**雙面**（衣服，合理）；
+* `TwoSided` 排除、而**不在** `Translucent` 裡的：**`ForgeMDK`、`IBLDepth`、`KoikanoSkin`**
+  ⇒ **不透明**而且**單面**（皮膚，合理）。
+⇒ **兩個是真的不同性質** ⇒ **不要合併**。
+⇒ **而這一段本身是一個實例**：我差點報出「同一個集合寫了兩次」——
+**而兩張名單長得像，不代表它們答同一個問題**（同一句話的另一面：`:838` 那個合取的兩半也長得像那個行為本身）。
+
+---
+
+## 「一個看不見的部件怎麼擋住虹膜」：**解開了，而答案是兩個會寫深度的 pass**（2026-12-12）
+
+`xukmi/MainAlphaPlus`，1 個 subshader（LOD 600）、3 個 pass。**而它不在 `kk_decomp` 裡
+（mod 的 shader）⇒ 這一問只能從 shader 自己讀。**
+
+| pass | blend | **zWrite** | zTest | cull | stencil |
+|---|---|---|---|---|---|
+| 1 OUTLINE | One Zero | **1（無條件）** | 4 LEqual | 1 Front | 無（comp=8 Always、pass=Keep） |
+| 2 FORWARD | SrcAlpha OneMinusSrcAlpha | **由屬性 `_AlphaOptionZWrite` 驅動** | 4 LEqual | 由 `_CullOption` 驅動 | 無 |
+| 3 SHADOWCASTER | One Zero | 1 | 4 | 0 | 無 |
+
+⇒ **我早先報的「FORWARD 是 ZWrite Off」是那個序列化欄位的值，而那個欄位只是 fallback** ——
+**真正的 ZWrite 來自材質的 `_AlphaOptionZWrite`。**
+⇒ **所以那三件事不矛盾**：一個**看不見**的部件，只要它所在的材質有一個**寫深度**的 pass，
+就能擋住後畫的虹膜 —— 而這裡有**兩個**候選：
+
+1. **OUTLINE pass 無條件 `zWrite=1`**，而 `cull=Front`（畫背面當外框殼）
+   ⇒ 它的顏色可以是不可見的（`_OutlineOn`／`_LineColorG`／alpha），**而深度照寫**；
+2. **FORWARD pass 的 ZWrite 由材質的 `_AlphaOptionZWrite` 決定**
+   ⇒ 若 c07 的 `cf_m_sirome_00` 把它設成 1，**那張透明的眼白就是一個深度遮罩**。
+
+⇒ **而 stencil 整支 shader 都沒有用**（三個 pass 都是 ref=0、comp=8 Always、pass=Keep）
+⇒ **「看不見卻能擋」不是 stencil 做的，是深度。**
+
+### 而 `_Cutoff` 在**三個** pass 的 uniform 清單裡都出現
+
+`_Cutoff`、`_AlphaOptionCutoff`、`_alpha_a`、`_alpha_b`、`_AlphaMask` 在 OUTLINE／FORWARD／SHADOWCASTER
+**三個**都列著 ⇒ **B 線讀到的 `_Cutoff 0.1` 不只作用在一個 pass**；
+而 `_AlphaMask` 是 null（A 線實測）⇒ **那個 clip 的遮罩分支不觸發**
+⇒ **一個不被 clip、而且寫深度的 pass 會在它整個 quad 上寫深度**，即使顏色全透明
+⇒ **那正是量到的「0 px 可見、而藏掉它虹膜側邊就出現」。**
+
+### 我們這一側缺的是什麼（而它不是一支新 shader）
+
+我們的 `ForgeEyeWhiteLod` 在 `Translucent` 名單裡（`KKRuntimeSharedMaterial.cpp:784`）
+⇒ `BLEND_AlphaComposite` ⇒ **UE 的半透明材質不寫深度**
+⇒ **所以我們的眼白擋不住虹膜，而這是一個 recipe 的性質，不是一支缺的 shader。**
+⇒ **修法方向：讓那個部件在那個階段寫深度**（UE 側：一個 depth-only 的提交，或讓那個 recipe 寫深度）
+⇒ **而成本與移植一支 shader 差一個數量級。**
+
+### 還缺的那一樣（一個讀數，不是我的檔）
+
+**c07 的 `cf_m_sirome_00` 上 `_AlphaOptionZWrite`／`_CullOption`／`_AlphaOptionCutoff`／`_Alpha`
+各是多少。** 那在卡的材質資料裡 ⇒ **A 線或一趟 CLI dump**。
+⇒ **而三支判讀**：`_AlphaOptionZWrite=1` ⇒ **FORWARD 就是遮擋者**（最單純）；
+`=0` ⇒ **遮擋者是 OUTLINE pass**（那麼我們連那個外框殼的深度都沒有）；
+**兩個都不是 ⇒ 遮擋者不是這個材質**（那就回到 B 線那個「那個 renderer 上有幾個材質」）。
+---
+
+## Stencil 與 `ColorMask 0`：**兩個都沒有** —— 而那個矛盾的解法不需要它們（2026-12-12）
+
+協調者把第一候選換成 Stencil／`ColorMask 0`。**而上一趟的逐 pass dump 已經覆蓋這一問**：
+
+| pass | **colMask** | **stencil** |
+|---|---|---|
+| 1 OUTLINE | **15（RGBA 全開）** | ref=0 readMask=255 writeMask=255 **comp=8（Always）** pass=0（Keep）fail=0 zFail=0 |
+| 2 FORWARD | **15** | 同上 |
+| 3 SHADOWCASTER | **15** | 同上 |
+
+⇒ **沒有任何一個 pass 是 `ColorMask 0`**（三個都是 15）；
+⇒ **整支 shader 沒有用 stencil**（`comp=Always` ＋ `pass=Keep` ＝ 讀也不比、寫也不改）；
+⇒ **而它只有 3 個 pass。**
+
+### 而那個矛盾的解法不需要它們 —— **A 線的前提裡有一個多餘的字**
+
+A 線的推理是「眼白在底下卻能遮住虹膜 ⇒ **只能靠深度**（**不透明**、先畫、寫深度）」。
+⇒ **「只能靠深度」對；而「不透明」是多餘的** ——
+**Unity 裡 blend 與 ZWrite 是兩件獨立的事：一個 alpha 混合、而且 alpha 幾乎為 0 的 fragment，
+只要 `ZWrite On`，照樣把深度寫進去。**
+⇒ 而這支 shader 正好提供了那個組合：
+```
+FORWARD：blend SrcAlpha OneMinusSrcAlpha   ⇒ alpha≈0 時 dst 不變 ⇒ **畫面上 0 px**
+        zWrite **由材質的 `_AlphaOptionZWrite` 驅動** ⇒ 設 1 時 ⇒ **深度照寫**
+        而它的輸出 alpha 是 `o0.w = r0.w * cb0[40].z`（一個 uniform 縮放 ⇒ `_Alpha` 的形狀）
+⇒ **「透明」與「能擋」在同一個 pass 裡同時成立，不需要 stencil、也不需要 ColorMask 0**
+```
+⇒ **所以三個觀測（0 px 可見／藏掉它虹膜側邊出現／FORWARD 的序列化 ZWrite 是 0）全部相容**，
+**而相容的條件就是那個材質把 `_AlphaOptionZWrite` 設成 1。**
+
+### 所以決定性的讀數仍然是同一個（而現在它是唯一的）
+
+**c07 的 `cf_m_sirome_00` 上 `_AlphaOptionZWrite` 與 `_Alpha`。**
+* `_AlphaOptionZWrite=1` 且 `_Alpha` 很小 ⇒ **機制定案**，而我們的修法是
+  **讓那個 recipe 寫深度**（UE 側；而**不是**加一個 depth-only pass，因為原作也沒有）；
+* `_AlphaOptionZWrite=0` ⇒ **這支材質擋不住任何東西** ⇒ 遮擋者是別的材質
+  （B 線那個「那個 renderer 上有幾個材質」）。
+
+### 而 ④ 那一問（queue 2901 是材質覆寫還是 shader 的 tag）**已經被 A 線的資料答掉了**
+
+`FGQUEUES` 印的是 prefab 的 `SetRenderQueue_Custom`，而 **2901 就是 `m_queuesBackup`**
+⇒ **它是 prefab 在執行時寫進材質的 `renderQueue`**，不是 shader 自己的 `Queue` tag。
+⇒ **而我的探針沒有讀到 tags**（我寫的那個 `dump_tags` 形狀對不上，一行都沒印）
+⇒ **那一欄我沒有讀到，而它不必再讀了。**
+---
+
+## `TwoSided` 那張黑名單的曝險盤點（2026-12-12）
+
+那條「極性」規矩的第一次實際使用。**範圍有界**（enum 的 72 個成員 ＋ 那 22 個排除項），不是全樹掃。
+
+```
+enum 成員 72（含 None）    TwoSided 的排除項 22    ⇒ **今天被當成雙面的 recipe ＝ 49 個**
+```
+
+### 而最有力的訊號不是「逐個去問原作」，是**四對「同一個角色、分在兩邊」**
+
+| 今天**單面**（在排除項裡） | 今天**雙面**（不在） | 為什麼可疑 |
+|---|---|---|
+| `KoikanoSkin`（`Koikano/main_skin`） | **`ForgeSkin`（`Shader Forge/main_skin`）** | **兩個都是身體皮膚**，而 `Shader Forge/main_skin` 是**原作自己的**皮膚 shader ⇒ 一樣的部件、相反的面向政策 |
+| `ForgeGlasses` | **`KoikanoGlasses0..11`**（12 個） | 都是眼鏡 |
+| `KKUSSAlpha` | **`KKUTSAlpha`** | 同一個角色（alpha 衣物），兩個 shader 家族 |
+| `ForgeStudioAlpha` | **`ForgeStudioOpaque`** | 同一支 Studio shader 的兩個模式 |
+
+⇒ **而眼白那一組是對照（全部一致）**：`ForgeEyeWhite`、`ForgeEyeWhiteLod`、`KoikanoEyeWhite`、
+`KKUTSEyeWhite`、`XukmiEyeWhite` **五個都在排除項裡**（單面）
+⇒ **所以這張名單不是隨機的，它在眼白上是對的** ⇒ **那四對的不對稱更可能是漏，不是設計。**
+
+### 排第一的是 `ForgeSkin`（而理由不只是對稱性）
+
+* 它是**每個角色都會用到**的 recipe（身體皮膚）；
+* **雙面畫皮膚＝把身體內面也畫出來** ⇒ 任何開口（嘴、衣物縫隙、裁切邊）都會露出內面；
+* 而在半透明的處理裡，內外兩層會**疊一次**（顏色加深）；
+* 而它還是**三角形數量的兩倍**（效能面）。
+⇒ **而 `KoikanoSkin` 被排除這件事本身就是證據**：有人為 Koikano 的皮膚做了這個判斷，
+**而 Forge 的那一支沒有跟上** —— **那正是黑名單的失效樣子（新成員預設被包含，沒有人會去問）。**
+
+### 決定性的讀數（下一步，一趟探針）
+
+**原作 `Shader Forge/main_skin` 的 `Cull` 是什麼。**
+⇒ 做法與今天讀 `xukmi/MainAlphaPlus` 相同（`shader_program_codegen` 逐 pass 印
+blend／zWrite／zTest／**cull**／stencil／屬性名）**，而要先找到它在遊戲 `abdata` 的哪一個 bundle**。
+⇒ **判讀**：`Cull Back`（單面）⇒ **`ForgeSkin` 要加進排除項，而那是一個靜默缺陷**；
+`Cull Off` ⇒ **今天是對的，而 `KoikanoSkin` 那一邊才要重看**；
+**而 `cull` 若顯示「由屬性驅動」**（今天 `MainAlphaPlus` 的 `_CullOption` 就是）
+⇒ **答案在材質上，而那要一張卡的材質資料。**
+
+⇒ **而我還沒做那趟探針** —— 這一節報的是**曝險（49 個）與四對不對稱**，
+**不是「哪幾個是錯的」。**
+---
+
+## `cb0[40].z` 解開了：它是 **`_Alpha`**，不是 `_Color.a`（2026-12-12）
+
+協調者問 `o0.w = r0.w * cb0[40].z` 裡那個常數是不是 `_Color.a`。**逐位元組解出來不是。**
+
+```
+要找的位元組偏移 = 40*16 + 8 = **648**
+$Globals（size 800、61 個 vector）：
+  off=640  dim=1  _AnotherRampFull
+  off=648  dim=1  **_Alpha**          <<<<<< 648 正好是它，而 dim=1 ⇒ 它就是那一個 float
+  off=656  dim=4  _LineColorG
+```
+
+⇒ **所以「看不見」那一半的名字是 `_Alpha`。**
+⇒ **而 `_Color` 根本不是這支 shader 的屬性**（我早先數過：`xukmi/MainAlphaPlus` 有 **65 個屬性、而沒有
+`_Color`**）⇒ 那個「全域 `_Color` ＝ 0,0,0,0」**走不到這支 shader 的輸出 alpha**
+⇒ **一個材質上有值、而那支 shader 不讀它，那個值就不存在** ——
+**而這正是今晚那一族（「在那裡」不等於「被用到」）的第五個實例，而這一次它救的是一個**名字****。
+
+### 所以決定性的材質值是**三個**，不是兩個
+
+| 屬性 | 它決定什麼 | 機制成立需要 |
+|---|---|---|
+| **`_Alpha`** | FORWARD 的輸出 alpha（`o0.w = r0.w * _Alpha`） | **≈0** ⇒ 畫面上 0 px |
+| **`_AlphaOptionZWrite`** | FORWARD 的 ZWrite（那個 pass 的狀態由它驅動） | **1** ⇒ 深度照寫 |
+| **`_AlphaOptionCutoff`** | 配 `_Cutoff` 的 clip 要不要做 | **0（不 clip）** ⇒ 否則 alpha 0 的 fragment 會被 **discard**，**那就連深度也不寫** |
+
+⇒ **第三個是我加的，而它是一個會讓整個機制反過來的條件**：
+**一個被 clip 掉的 fragment 不寫深度** ⇒ **所以「alpha 0 ＋ ZWrite On」只在沒有 clip 時才是一個深度遮罩。**
+⇒ 而 OUTLINE pass 那一條路不受這個影響（它 `zWrite=1` 無條件），**但它的 blend 是 `One Zero`
+⇒ 它畫出來是不透明的** ⇒ **若它真的畫了，畫面上不會是 0 px** ⇒ **所以 OUTLINE 那一支候選與
+「畫面 0 px」互斥，除非它整個被 clip 掉（而那時它也不寫深度）**
+⇒ **⇒ 剩下唯一自洽的機制就是 FORWARD：`_Alpha`≈0 ＋ `_AlphaOptionZWrite`=1 ＋ 不 clip。**
+
+### 修法的兩半（落刀前寫清楚，而協調者已原則批准）
+
+1. **讓那個部件的輸出 alpha 跟著那個來源值**（`_Alpha`＝0 時就透明 ——
+   而我們現在在那裡畫 **36,635 px 的白**）；
+2. **而讓它在那個階段寫深度**（我們現在是 `BLEND_AlphaComposite` ⇒ 不寫）。
+⇒ **兩半要一起**：只做 1 ＝ 什麼都沒有；只做 2 ＝ 一塊白板蓋住虹膜。
+⇒ **而爆炸半徑要先列**：那個改動影響的是**只有眼白**，還是整個 `Translucent` 名單
+（`KKRuntimeSharedMaterial.cpp:784`，約 28 個成員）⇒ **若只能全名單一起改，就先不要改。**
+### 那一刀的爆炸半徑（落刀前，2026-12-12）
+
+**`Translucent` 那張名單的消費者（全部）**：
+
+| 消費點 | 它決定什麼 |
+|---|---|
+| `KKRuntimeSharedMaterial.cpp:878` `BlendMode(R)` | 那個 recipe 的 `EBlendMode`（在名單裡 ⇒ 半透明；不在 ⇒ `BLEND_Masked`） |
+| `KKRuntimeShadowSubmit.cpp:25` | 一個部件算不算半透明（影響陰影提交） |
+| `KKRuntimeShadowSubmit.cpp:31` | `CastShadowAsMasked` 那一條路 |
+| `KKRuntimeShadowSubmit.spec.cpp:29`、`KKRuntimeStudioMaterial.spec.cpp:48` | 兩支守門（後者釘「all native glasses variants preserve shader alpha」） |
+
+⇒ **所以「動那張名單」會同時動 blend 與陰影提交，而且有一支守門釘著眼鏡那一族**
+⇒ **這一刀**不能**用「把眼白從名單裡拿掉」來做**（那會把它變成 `BLEND_Masked` ⇒ 二值 alpha
+⇒ 而我們要的正是「alpha 跟著 `_Alpha`」）。
+⇒ **⇒ 修法必須是**針對那個部件**的，不是針對名單的。**
+
+### 而「半透明 ＋ 寫深度」在 UE 裡用哪個機制，**我還沒確認**
+
+候選（都要先驗，而我不照猜）：
+1. **一個 depth-only 的提交**（這棵樹已有先例：前景部件的 custom depth ＋ stencil，
+   `KKPreviewRuntimeMaterials.inl:56-58`／`:74`）；
+2. **讓那個部件以 masked blend ＋ 一個很低的 cutoff 畫，而顏色乘上來源 alpha**
+   （用二值覆蓋換深度，而顏色仍然接近透明）；
+3. **UE 材質自己的半透明深度選項** —— **而我不確定 UE 5.8 的哪一個選項給得出
+   「主深度緩衝裡的寫入」**，所以這一項要先讀引擎的材質設定再說。
+⇒ **所以落刀前還缺一樣：那三個候選裡哪一個真的在主深度緩衝裡留下深度。**
+⇒ **而那是一個我可以自己驗的讀數**（一個小場景 ＋ 一次截圖），但它不是一行碼。
+### 那趟 `Cull` 探針：**`ForgeSkin` 雙面是對的** —— 而我排第一的那個判斷錯了（2026-12-12）
+
+來源：`<KKS>/kks_decomp/plugins/KKS_Plugins/KKS_MaterialEditor/KK_Plugins.Resources.EC_Shaders.unity3d`
+（這棵樹讀 Forge shader 的既有來源，`generate_runtime_forge_eyew.lua:6` 用的就是它）。
+
+```
+Shader Forge/main_skin
+  pass 1 OUTLINE       cull=1（Front）  zWrite=1  zTest=4
+  pass 2 FORWARD       **cull=0（Off ⇒ 雙面）**  zWrite=1  zTest=4
+  pass 3 SHADOWCASTER  cull=0           zWrite=1  zTest=4
+（而 cull 旁邊沒有屬性名 ⇒ 它不是屬性驅動的）
+```
+
+⇒ **判讀二命中：`Cull Off` ⇒ 今天把 `ForgeSkin` 當成雙面是**對的**** ⇒ **那一對劃掉。**
+⇒ **而那個不對稱反過來了**：**可疑的是 `KoikanoSkin`（今天單面）**，不是 `ForgeSkin`。
+⇒ 而 `Koikano/main_skin` **不在這個 bundle 裡**（它是 Koikano 那個 mod 自己的 shader）
+⇒ **要讀它要找 Koikano 的 bundle** —— 照今晚那條「mod 的東西要讀 mod 本身」。
+
+### 而我要記下我自己錯在哪
+
+我把 `ForgeSkin` 排第一，理由是：**每個角色都用到／雙面會露出身體內面／半透明處疊一次／三角形兩倍。**
+⇒ **那四條每一條都成立，而結論是錯的** —— **因為它們全部是「雙面**不好**」的論證，
+而問題問的是「**原作是不是雙面**」。**
+⇒ **原作就是雙面的**（而那也解釋了為什麼原作的身體在開口處也會露內面 —— 那是它本來的樣子）。
+⇒ **規矩**：**一個關於渲染「應該怎樣」的合理論證，不是關於原作「是怎樣」的證據** ——
+而這一次那個論證強到讓我把它排第一，**而一趟探針把它推翻了**。
+⇒ **而那正是「內部不一致是便宜的訊號」那條規矩的邊界**：**不一致只告訴你「這兩個之中有一個可疑」，
+它不告訴你是哪一個** —— 而我當時憑合理性挑了一個，**挑錯了。**
+### 而三支 Forge shader 都是 `FORWARD cull=Off` ⇒ **整個盤點的方向要反過來**（2026-12-12）
+
+同一個 bundle 再讀兩支：
+```
+Shader Forge/main_skin    OUTLINE cull=1(Front)  **FORWARD cull=0(Off)**  SHADOWCASTER cull=0
+Shader Forge/main_alpha   OUTLINE cull=1         **FORWARD cull=0**        SHADOWCASTER cull=0
+Shader Forge/main_opaque  OUTLINE cull=1         **FORWARD cull=0**        SHADOWCASTER cull=0
+```
+⇒ **Forge 家族的主 pass 本來就是雙面**，而外框殼是 `Cull Front`（畫背面）——
+**三支一致，而它們對應的 recipe（`ForgeSkin`／`ForgeAlphaMasked`／`ForgeAlphaTranslucent`／`ForgeOpaque`）
+今天全都是雙面 ⇒ 全部正確。**
+
+⇒ **所以那張黑名單的「預設雙面」本身是對的** —— 它跟 Forge 家族的實際 `Cull Off` 一致。
+⇒ **⇒ 可疑的是那 22 個**排除項****，不是那 49 個被包含的：
+**排除是有人做過的一個刻意決定，而預設只是跟著家族走。**
+⇒ 而那四對裡要查的因此是**單面那一邊**：`KoikanoSkin`、`ForgeGlasses`、`ForgeStudioAlpha`、`KKUSSAlpha`。
+⇒ **而那把工作量從 49 降到 22，而且方向正確。**
+
+### 而一件我沒做到的要明寫
+
+我本來想先把那個 bundle 裡**全部** shader 名列出來，免得猜名字 ——
+**而我那段列舉印了 0 行**（`shader_trees` 的回傳結構我取錯了欄位）
+⇒ **所以 `toon_glasses`／`main_studio`／`main_studio_alpha` 的「找不到」是**我猜的名字不對、或它們不在這個
+bundle**，不是「它們不存在」。**
+⇒ **那是今晚第三次「一段列舉印 0 行」**，而三次我都沒有把它當成答案。
+

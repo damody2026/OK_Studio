@@ -966,7 +966,14 @@ pub(crate) fn xukmi_forge_stand_in(shader: &str, was: &str) -> Option<&'static s
     // UE's `IsEyeWhite` no longer recognises it (so the "eye white draws before the iris" ordering fix
     // stops applying to it) and the eye-white program's own shading is gone. Keeping the eye-white
     // shader it replaces preserves both, and leaves UE's list meaning what it says (2026-12-12).
-    if is_eye_white_shader(was) { return Some("Shader Forge/toon_eyew_lod0"); }
+    // **Off switch, default on (= the behaviour since 2026-12-12).** `OK_EYEWHITE_STANDIN=0` restores the
+    // generic `main_alpha` stand-in, so a measurement can tell this cut apart from the ones it shipped with
+    // instead of building a cherry-pick: on c07 the two differ in shading (B measured the eye white seen
+    // through the fringe going 194,189,172 -> 217,214,205 against the original's 187,184,171), while their
+    // clip is equivalent there (that texture is a=1.0 everywhere).
+    if is_eye_white_shader(was) && std::env::var("OK_EYEWHITE_STANDIN").ok().as_deref() != Some("0") {
+        return Some("Shader Forge/toon_eyew_lod0");
+    }
     match shader_family(shader).as_str() {
         "shader forge/main_alpha" => Some("Shader Forge/main_alpha"),
         "shader forge/main_opaque" => Some("Shader Forge/main_opaque"),

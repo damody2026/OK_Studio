@@ -3135,6 +3135,16 @@ pub(crate) fn extract_session_from_info(
                     if let Some(card)=parsed_card.as_ref() {
                         part.eye_draw=source_eye_draw(game_root,&vanilla,&mod_catalog,card,raw,&guid_index);
                         if let Some(draw)=part.eye_draw.as_mut() {
+                            // **The ST the iris and both highlight overlays are baked with.** The reference
+                            // machine reports one ST shared by `_MainTex`, `_overtex1` and `_overtex2`
+                            // (1.0561, 1.1361, -0.0318, -0.0066 on c08), and no `ChaControl` line sets a
+                            // per-texture ST, so that value comes off the material. Here the same `st()`
+                            // goes into the dynamic UV for all three, and `main_tex_st` is then identity --
+                            // so this line is what says whether our ST equals theirs (2026-12-12).
+                            crate::profile::line(format!(
+                                "ok-extract: IRISST part={key} st={:?} settings={:?} settings10_13={:?}",
+                                runtime.st(0.,0.), runtime.settings,
+                                [runtime.settings[10],runtime.settings[11],runtime.settings[12],runtime.settings[13]]));
                             draw.apply(runtime.st(0.,0.),&runtime.raw_uvs,&mut part.uv2,&mut part.uv3);
                             // EyeLookMaterialControll overrides MainTex ST each Update.
                             // Its transform is already on the dynamic UV stream.
@@ -4119,6 +4129,16 @@ fn apply_foreground_eyes(parts: &mut [crate::session::SessionPart],
     queues: Option<&[(String, Vec<(i32, i32, i32)>)]>, card: Option<&crate::card::CardInfo>) {
     let Some(card) = card else { return };
     let (eyes, eyebrow) = (card.foreground_eyes == 2, card.foreground_eyebrow == 2);
+    // **Every renderer the component lists, before any gate.** `off` is `m_queuesBackup`, which is the queue the
+    // prefab gives that material when the foreground switch is off -- so this line is the head prefab's own eye
+    // layer order, which is what says whether the original draws the eye white over the iris or under it. Printed
+    // outside the `== 2` gates on purpose: with the print inside them, a card whose `foregroundEyes` is 0 or 1
+    // (the common case, and both of c07/c08) leaves no trace at all, and "the eyes got no queue" then reads the
+    // same as "the loop skipped them" (2026-12-12).
+    crate::profile::line(format!(
+        "ok-extract: FGQUEUES card_eyes={} card_eyebrow={} renderers={:?}",
+        card.foreground_eyes, card.foreground_eyebrow,
+        queues.map(|q| q.iter().map(|(n, d)| format!("{n}={d:?}")).collect::<Vec<_>>())));
     if !eyes && !eyebrow { return; }
     let Some(queues) = queues else {
         eprintln!("ok-extract: foreground eyes={eyes} eyebrow={eyebrow} requested, but no SetRenderQueue_Custom \
