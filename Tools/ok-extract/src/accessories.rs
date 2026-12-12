@@ -1037,7 +1037,21 @@ pub(crate) fn apply_me_shader(
             // (apply_me_body_xml_defaults). Whether doing it brings the picture closer to the original is what the arm
             // answers (ledger 264-150); it is not the fix. Before the card's ME floats, as in the game.
             // The body and face materials are left to apply_me_body_xml_defaults, so the arm moves only the others.
-            let body_or_face = key.3.ends_with("_m_body") || key.3.starts_with("cf_m_face");
+            // **What the requested shader DECLARES for the three values that decide depth.** The material carries
+        // `_Alpha` but not the two `_AlphaOption*`, so when a reading says "absent on the material" the shader's
+        // declared default is the value in force -- and "invisible but still occluding" needs `_Alpha` ~0,
+        // ZWrite 1 and Cutoff 0 *together* (a fragment the cutoff discards writes no depth). Printed on the
+        // switch's own path so it answers for the shader the card actually asked for (2026-12-12).
+        if let Some(d) = me_shader_xml_defaults(game_root, shader) {
+            let say = |n: &str| d.0.iter().find(|(k, _)| k.eq_ignore_ascii_case(n)).map(|(_, v)| *v);
+            crate::profile::line(format!(
+                "ok-extract: MESHADERDECL shader={shader} material={} declares_Alpha={:?} \
+                 declares_AlphaOptionZWrite={:?} declares_AlphaOptionCutoff={:?} declares_CullOption={:?} \
+                 declared_floats={:?} declared_colors={}",
+                key.3, say("_Alpha"), say("_AlphaOptionZWrite"), say("_AlphaOptionCutoff"),
+                say("_CullOption"), d.0, d.1.len()));
+        }
+        let body_or_face = key.3.ends_with("_m_body") || key.3.starts_with("cf_m_face");
             if !body_or_face && std::env::var("OK_ME_SWITCH_XML_DEFAULTS").is_ok_and(|v| v == "1") {
                 if let Some(defaults) = me_shader_xml_defaults(game_root, shader) {
                     // Keys whose value actually moves (a key already at the XML value is written but changes nothing).
