@@ -384,7 +384,27 @@ pub(crate) fn skin_mesh_impl(mesh:&mut ExtractedMesh,skel:&crate::pose::Skeleton
             // the others?) was otherwise a per-card code change every time: the OBJ path's manifest
             // carries card data but no material values, and `okmodel_view`'s float printer takes a
             // library id, not a card. Sorted so two cards' lines diff cleanly (2026-12-12).
-            if let Some(mat) = mesh.mat.as_ref() {
+            // The part's TEXTURE identity, next to its material identity. A material name does not settle which
+    // asset a part came from: c06/c07's eye white carries the same `cf_m_sirome_00` as the ten cards whose
+    // mesh has 107 vertices instead of 36, so the name looks identical while the asset is not. The SHA is
+    // what separates "these two cards share one texture" from "they only share its name", and that is the
+    // covariate check a cross-card luma claim needs before it can say which of albedo, texture and mesh
+    // it is about -- a question that cost this cell three rounds of after-the-fact collinearity (2026-12-12).
+    {
+        use sha2::Digest;
+        let sha = |b: &Option<Vec<u8>>| -> String {
+            match b {
+                Some(v) if !v.is_empty() => format!("{:x}", sha2::Sha256::digest(v))[..16].to_string(),
+                _ => "-".to_string(),
+            }
+        };
+        crate::profile::line(format!(
+            "ok-extract: SKINTEX {} name={:?} main={} bytes={} colormask={} alphamask={}",
+            mesh.name, mesh.texture_name, sha(&mesh.texture_png),
+            mesh.texture_png.as_ref().map(|v| v.len()).unwrap_or(0),
+            sha(&mesh.color_mask_png), sha(&mesh.alpha_mask_png)));
+    }
+    if let Some(mat) = mesh.mat.as_ref() {
                 let mut f: Vec<_> = mat.floats.iter().collect();
                 f.sort_by(|a, b| a.0.cmp(b.0));
                 let mut c: Vec<_> = mat.colors.iter().collect();
