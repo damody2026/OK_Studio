@@ -5212,3 +5212,45 @@ c01，`OK_NO_LUT=1`，`reader_call open path=…` → `ui_press 臉部` → `ui_
 ⇒ **⇒ 而那個「更嚴重」是一個**程度**的預測，不是一個**有無**的預測 ⇒ **它不值得一個專門的臂**
 ```
 
+## 「收」那一環：**每一個 recipe 都以 `Unlit` 為閘** —— 第三列（2026-12-13）
+
+**搜字：收那一環 Unlit 是閘 功能缺口 甲**
+
+**① 讀碼（`KKRuntimeSharedMaterial.cpp:324-339`）**
+```
+**每一條 recipe 的選擇條件都包含 `P.Unlit`**：
+   `:324` KoikanoEye　`:325` ForgeEye　`:326` KoikanoEyeWhite　`:327` ForgeNose
+   `:328` ForgeEyeWhite　`:336` ForgeStudioAlpha　`:339` **masked 那一整族的入口也要求 `!P.Unlit` 才退出**
+⇒ **⇒ **`Unlit` 不是裝飾，它是家族選擇的一部分****（`KKRuntimeShadowColorCase.spec.cpp:70` 的註解自己這麼寫）
+**而 `P.Unlit` 來自來源材質**（`KKRuntimeMaterial.cpp:237` `P.Unlit=V.unlit`，Rust 交付）
+```
+
+**② 而那合上了那條鏈**
+```
+**投**：`Section.bCastShadow = true`（無條件）⇒ **角色**投**影子進陰影圖**
+**收**：**那些 recipe 自己算光** —— `lerp(S·albedo, albedo, saturate(n·l + highlight))`，
+      **`n·l` 來自 `_WorldSpaceLightPos0` 這個 uniform**，**式子裡沒有任何陰影項**
+⇒ **⇒ **所以沒有東西去取樣那張陰影圖****⇒ **⇒ **下巴永遠不會把影子投在脖子上****
+⇒ **⇒ 那是預先寫下的**第三列**：**沒有接收路徑 ⇒ 那是一個功能缺口，而它要加東西****
+```
+
+**③ 而那把甲那一筆講完整了**
+```
+**不是**「功能沒開」（`bCastShadow` 是 true）
+**也不是**「開著而參數不對」（沒有參數可調，因為**根本沒有接收端**）
+**而是**：**我們的角色材質是**自己算光的**，而那套算法裡**沒有陰影這一項****
+⇒ **⇒ 目標值 **−34.6**（B 線：原作頸 201.9、我們 236.46）
+⇒ **⇒ 而修法是**加一項**，不是改一個值 ⇒ **那是一個比參數調校大得多的題目**
+```
+
+**④ 而我沒有讀到的那一半，寫明**
+```
+**我證實的是**：①每個 recipe 以 `Unlit` 為閘 ②那個 `Unlit` 來自來源材質
+   ③那個式子自己算光、裡面沒有陰影項（式子那一段是 B 線讀的）
+**我**沒有**讀的是**：**那些 parent material 資產（`.uasset`）的 shading model 到底是不是 `MSM_Unlit`**
+   ⇒ **⇒ C++ 裡 grep 不到 `ShadingModel`／`MSM_`，因為那在資產裡**
+⇒ **⇒ **所以「沒有接收路徑」是一個**很強的推論**，而不是一個直接讀到的事實****
+⇒ **⇒ 而要把它變成事實，下一步是**打開那幾個 parent 看它的 shading model****——
+   **而那要開編輯器 ⇒ 照那條新規矩，那不是量測，要排**
+```
+
