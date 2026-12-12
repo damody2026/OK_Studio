@@ -3732,3 +3732,52 @@ PatchRebuild-20261212021547：02:18:05 → 02:18:59   **0.9 分**
 **所以拿它當估計之前，先問它**覆蓋了哪幾步****；
 **覆蓋得比這次少 ⇒ 下界；覆蓋得比這次多 ⇒ 上界。方向不看一眼就會寫反。**
 
+## 自動曝光這條**死了**，而它換出兩個更好的嫌疑（2026-12-13）
+
+**搜字：自動曝光 釘死 bloom LUT 兩個嫌疑**
+
+**① 問的是：我們這一側的擷取路徑上，有沒有**隨場景內容變化**的曝光步驟？**
+**答：沒有。而它被釘死在**五個獨立的地方**（都是讀到的實際值，不是「應該」）**
+```
+`KKPreviewActor.cpp:13796`  `r.DefaultFeature.AutoExposure 0`
+`:13797`                     `r.EyeAdaptationQuality 0`
+`:13798`                     `r.EyeAdaptation.PreExposureOverride 1`   ⇐ 預曝光釘在 1
+`:13799`                     `r.ExposureOffset 0`
+`ApplyStudioExposure`（`:13267`）套在**三個地方**：
+   `:13729` StudioCam 的 `CameraComponent->PostProcessSettings`（BlendWeight 1）
+   `:13863` **世界裡的每一個** `APostProcessVolume`
+   `:13875` 自己生成的那個 `StudioPP`（`bUnbound`，**Priority 100**，BlendWeight 1）
+而它設的是：**`AEM_Manual`／`AutoExposureBias = 0`／`ApplyPhysicalCameraExposure = false`／
+            `MinBrightness = MaxBrightness = 1`**
+⇒ **⇒ `AEM_Manual` ＋ 不吃實體相機曝光 ＋ bias 0 ⇒ 曝光倍率恆為 1，不隨畫面內容動。**
+⇒ 而 `Config/DefaultEngine.ini` 裡 **0 行** 提到 Exposure／Tonemap／LUT／Gamma ⇒ 全部在執行時由碼設。
+⇒ 而 `r.Tonemapper*` **沒有任何人設過**（ToneCurve 是用 `ToneCurveAmount = 0` 關掉的）。
+```
+⇒ **⇒ 所以那條假說死了。而這是一個**重要的陰性**：它把那一格釘回角色本身與下面兩項。**
+
+**② 而同一次閱讀換出兩個**真的在**、而參考那一側**沒有**的步驟**
+```
+**①bloom —— 開著，而且沒有人選過它**
+   `:13904` 的註解自己寫著：**「Nobody chose the reader's bloom -- no layer overrides it, so the
+   engine default **0.675（threshold −1）** applies（read back 2026-12-08）-- and the KK reference
+   probe renders **without image effects**」**
+   ⇒ **⇒ threshold **−1** ＝ **每一個像素都進 bloom**（沒有門檻）** ⇒ **⇒ 一個隨畫面自己亮度縮放的加法抬升**
+   ⇒ **⇒ 那同時給出「均勻的抬升」與「每張卡不同」** —— 正是那一格的形狀
+   ⇒ **而它已經有現成的臂**：`OK_NO_BLOOM=1`（`:13908`，只動我們這一側的比較臂，不動產品）
+**②那個 KKS 飽和 LUT —— 預設套著，而參考那一側沒有**
+   `:13882` 一帶：UE 自己的 color-grading LUT 跑在 tonemapper 的 color stage，
+   表是從 KKS BetterColorPicker 的反濾鏡生成的 ⇒ **它影響每一張卡**
+   ⇒ **⇒ 一個固定的非線性重映射**，不隨內容變 —— **但它會改變絕對值，而且會**壓扁**對 albedo 的響應**
+   ⇒ **⇒ 那正是那個「斜率 1.14 對 0.39」要的形狀**（而曝光解釋不了「固定的壓扁」，LUT 可以）
+   ⇒ **而它也有現成的臂**：`OK_NO_LUT=1`（`:12839`／`:13883`）
+```
+
+**③ 所以下一步的兩個臂（都不改產品設定，都是我們這一側的比較臂）**
+```
+**臂 A**：`OK_NO_BLOOM=1` ⇒ 看那個 +25～+33 掉多少
+**臂 B**：`OK_NO_LUT=1`   ⇒ 看那個**斜率**回不回到 1.14 那一級
+⇒ **而兩個要分開跑**：它們一個解釋「抬升」、一個解釋「壓扁」，**而那是兩個不同的症狀**
+⇒ **而每一個都要先過三關**：量法會動／受試對象會動／那條路徑現在跑不跑
+```
+⇒ **⇒ 而這一筆**沒有量過任何東西**：上面全部是讀碼，兩個嫌疑都還只是嫌疑。**
+
