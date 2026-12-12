@@ -3244,9 +3244,26 @@ pub(crate) fn extract_session_from_info(
                                                         u32::from_be_bytes([v[20],v[21],v[22],v[23]]))
                                     } else {"?".into()};
                                     format!("{}B/{d}",v.len())}}};
+                                // **`_expression` 那一層**（2026-12-12）。`ForgeEyeProgram.inl:60`
+                                // 展開是 `o0.w = max(_MainTex.a, 高光.a × _isHighLight, 表情.a × _exppower)`
+                                //（`cb0[8]` ＝ offset 128 ＝ `_isHighLight`、`cb0[10]` ＝ 160 ＝ `_exppower`）。
+                                // ⇒ 而兩條預設路的 `"black"` 都是 **(0,0,0,0)**（`KKRuntimeOutlineVertex.cpp:26`、
+                                //   `KKPreviewActor.cpp:1250` 的 `Memzero`）⇒ **高光那一項在 T_black 下是 0**
+                                // ⇒ **⇒ 所以主貼圖透明處若仍被畫出來，**唯一剩下的來源是表情那一項** ⇒ 這一行
+                                //   把它量出來：那張貼圖在不在、多大。
+                                let expr=part.shader_textures.get("_expression")
+                                    .map(|b|{let d=if b.len()>=24 {format!("{}x{}",
+                                        u32::from_be_bytes([b[16],b[17],b[18],b[19]]),
+                                        u32::from_be_bytes([b[20],b[21],b[22],b[23]]))} else {"?".into()};
+                                        format!("{}B/{d}",b.len())})
+                                    .unwrap_or_else(||"none".into());
                                 let line2=format!("IRISTEX part={key} overtex1={} overtex2={} \
+                                    expression={expr} shader_tex_keys=[{}] \
                                     enabled={} slots=[{}]",
-                                    tex(&d.textures[0]), tex(&d.textures[1]), d.enabled,
+                                    tex(&d.textures[0]), tex(&d.textures[1]),
+                                    {let mut k:Vec<&str>=part.shader_textures.keys().map(|s|s.as_str()).collect();
+                                     k.sort();k.join(",")},
+                                    d.enabled,
                                     part.source_material.as_ref().map(|m|m.tex_slots.iter()
                                         .map(|(k,_)|k.as_str()).collect::<Vec<_>>().join(","))
                                         .unwrap_or_default());
