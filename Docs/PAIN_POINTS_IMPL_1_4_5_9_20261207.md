@@ -12875,3 +12875,31 @@ directly could not be used. (It is presumably behind an env that was not set; no
 the name listing answered the question.) Recording it so the next person does not assume that site is
 live.
 
+## AR204  Three verdicts marked "ask again", with an executable trigger
+
+The coordinator's standard tonight was: a cell with no statable picture consequence does not get work.
+That standard sent three things away, and **all three were judged under our own too-bright hair albedo**:
+
+| judged | verdict then | re-ask when |
+|---|---|---|
+| rebaking `RuntimeMaterials` for the UV2 arm | not scheduled, "consequence cannot be stated" | after the `_MainTex` fix |
+| the hair `_ShadowColor` difference | closed, B line measured 0 px | after the `_MainTex` fix |
+| the `toon_eyew_lod0` CLI pass | dropped | after the `_MainTex` fix |
+
+**The trigger, written to be executed, not interpreted:** *once the `_MainTex` fix has landed and B line
+has confirmed it, re-run the UV2 arm and the `_ShadowColor` arm once each on c12 and see whether they now
+have a picture consequence.* Until then these are **not** permanent refusals.
+
+## AR205  The derivation now lives in the file the next person opens
+
+Written into the head comment of `ForgeHair{,Front}Program.inl` (the chain: declared `white` -> the
+original's empty slot, 20/20 parts, `_ColorMask` as the positive control -> albedo vanishes -> its 6.2 is
+gloss + rim + floors -> ours binds a real texture -> 47) and a pointer into `ForgeHair{,Front}Bindings.inl`,
+plus the four aligned sources behind "identical by construction".
+
+**And a trap avoided: those four files are generated** (`Tools/generate_runtime_forge_hair.lua`), so a
+hand-written comment would have been silently dropped at the next regeneration. The text is in the
+**generator** -- as two module-level constants emitted into the headers -- and also applied to the files
+as they stand, so it is both present now and durable. Checked: the generator still parses
+(`loadfile` -> `syntax ok`), and both constants are referenced at the two header sites.
+

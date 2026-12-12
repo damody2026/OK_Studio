@@ -1,3 +1,16 @@
+// **Why the original's hair is only gloss and rim.** `_MainTex` is declared `white` in the bindings
+// `.inl` beside this file, and in the original every hair part leaves that slot empty -- 20 of 20 parts
+// across ten cards (2026-12-12; `_ColorMask` read as a real Texture2D on the same pass, so the null is a
+// real empty slot and not a probe that cannot see textures). So on the original `:91` multiplies 1,1,1 by
+// `lerp(1,_Color,_ColorMask.r)` with a near-black `_Color`: the albedo term vanishes, and what is left is
+// the `_HairGloss` addition, the rim addition and the floors. **Ours binds a real 1024^2 texture in that
+// slot**, and that is the whole-head brightness difference (47 against 6.2 on c12) -- one cause, the whole
+// head, the whole corpus. A consequence worth keeping: those two additions are not a side issue, they are
+// what draws the original's hair, so a gap in either one stays invisible until that albedo is fixed.
+// **And both sides run THIS program** -- which is what lets the floors, `_ambientshadowG`, the back-face
+// 1.32 and the shadow tail be identical by construction rather than by assumption. Four aligned sources
+// say so: the running shader name in the reader log, the recipe map in `KKRuntimeSharedMaterial.cpp`, the
+// `Installed` line in the bindings `.inl`, and the SHA256 on the next line.
 // Exact installed DXBC; SHA256 0904e100797f99dcacbd7390f762c83fd661289e15e56547f9962c8e941a08b2
 static const TCHAR* GForgeHairFrontForwardProgram=
 TEXT(R"OKSHADER(
