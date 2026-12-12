@@ -4,6 +4,14 @@
 -- hidden), and that on the pixels the eyeline does draw the two sides already agree: darkest per column
 -- 118 (ours) against 120, mean 169.5 against 164.8, sd 56.5 against 60.3. So the recipe would be a
 -- no-regression swap, not a fix, and the coordinator shelved it.
+-- **2026-12-12, the stop is under review**: the shelve above rests on "the two sides differ by 2-5 on the
+-- pixels the eyeline draws". That comparison was made on the INTERSECTION; the area dimension was explained
+-- away as a 2 px faint lower fringe (B line: original n=2,214 against our n=2,418, we draw ~204 px / 9% more).
+-- And xukmi/SkinPlus DOES carry an area-scale mechanism we cannot honour: XukmiSkinProgram.inl:20-27 clips on
+-- a two-channel _AlphaMask gated by _alpha_a/_alpha_b (and its o0.w is the constant 1, so coverage is the clip
+-- alone), while toon_eyew_lod0 clips on _MainTex.a only and has no _AlphaMask at all.
+-- **Still unmeasured**: whether c08's cf_m_eyeline_00_up supplies that mask, and what those two uniforms are.
+-- One diagnostic line answers it; the coordinator is re-ruling the stop on that.
 -- **Trigger to resume**: a card that BOTH asks for xukmi/SkinPlus (`want=` carries it) AND whose
 -- eyelineColor is not near black -- only then does the stand-in's multiply produce a measurable error,
 -- and that card is the acceptance card. Details and the six landing points:

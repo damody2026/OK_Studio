@@ -1469,3 +1469,36 @@ ok-extract: foreground queue cf_O_mayuge 2900 -> 2800
 
 ⇒ **而這一刀要兩個 UE 目標，所以要先單獨問 `may-build`。**
 
+---
+
+## 照回 `SkinPlus`：**它有一個面積級機制，而我們接不下** ⇒ 判讀一（2026-12-24 更正：2026-12-12）
+
+協調者要求把對 `MainAlphaPlus` 做的那一套照回 `SkinPlus`。**三支判讀裡命中第一支。**
+
+### 逐行對照（兩支的程式都在手上，純讀取）
+
+| | 我們：`Shader Forge/toon_eyew_lod0` | 原作：`xukmi/SkinPlus` |
+|---|---|---|
+| 行數 | 48 | **357**（生成的 `.inl`） |
+| 貼圖 slot | **2**（`_MainTex`、`_RampG`） | **15**（`_AlphaMask`、`_overtex1/2/3`、`_MainTex`、`_NormalMap(+Detail)`、`_Texture2/3`、`_liquidmask`、`_DetailMask`、`_LineMask`、`_NormalMask`、`_RampG`、`_EmissionMask`） |
+| **clip 條件** | `ForgeEyeWhiteLodProgram.inl:10-13`<br>`r0 = _MainTex;  r1.x = r0.w - 0.5;  clip if r1.x < 0`<br>⇒ **只看 `_MainTex.a`** | `XukmiSkinProgram.inl:20-27`<br>`r0 = _AlphaMask(t0/Sampler1, UV×cb0[13]);`<br>`r0.zw = 1 - cb0[33].zw;`<br>`r0.xy = max(r0.xy, r0.zw);  r0.x = min(r0.x, r0.y);`<br>`r0.x -= 0.5;  clip if r0.x < 0`<br>⇒ **一張雙通道 alpha 遮罩 ＋ 兩個 uniform 閘（`_alpha_a`／`_alpha_b`）** |
+| alpha 輸出 | `o0.w = r0.w` | **`o0.w = 1.0`**（常數）⇒ **覆蓋完全由 clip 決定** |
+
+⇒ **所以 `SkinPlus` 用一張 `_AlphaMask` 在**剪像素**，而 `toon_eyew_lod0` 的介面裡**沒有** `_AlphaMask`**
+⇒ **一個我們接不下的面積級機制。**
+
+### 而它正好對上那個被我解釋掉的 9%
+
+B 線那一趟的 n：**原作 2,214 / 我們 2,418 ⇒ 我們多約 204 px（9%）。**
+當時那 9% 被「一條 2 px 的淡下緣」解釋掉了，而**面積**那一維沒有被當成一個獨立的差。
+⇒ **現在它有一個具名的機制候選：原作剪掉了一些我們留著的像素。**
+
+### 所以那個停要重裁（協調者的判讀一）
+
+⇒ **而仍然未量的是**：**c08 的 `cf_m_eyeline_00_up` 有沒有真的帶一張 `_AlphaMask`，
+以及 `_alpha_a`／`_alpha_b` 的值。** 若那張遮罩不存在或兩個閘都是 1（⇒ `1-閘 = 0` ⇒ `max` 後只剩遮罩本身…
+而遮罩若全白則 clip 不觸發），**那個機制在這張卡上就沒有作用** ⇒ **那麼停仍然成立。**
+⇒ **所以這是同一個形狀的第三次**：**機制存在 ≠ 這張卡走到它** ——
+而要答它只需要一行診斷（那張卡的 `_AlphaMask` 與那兩個 uniform）。
+⇒ **而這一次我把「未量的那一半」寫在結論旁邊，而不是等協調者問。**
+
