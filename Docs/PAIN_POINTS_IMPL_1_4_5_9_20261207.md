@@ -13118,3 +13118,40 @@ run through that gate.
 rewrite of a shared branch costs more than the wrong attribution. The duplicate pairs get merged in the
 consolidation pass -- which now has a measured reason to happen rather than a tidiness one.
 
+## AR217  The consolidation pass, and the shape I chose for it
+
+`MEASUREMENT_RULES.md` is 15,000+ lines and shared by three lines of work, so I did **not** restructure
+the file. The edit is bounded to the 2026-12-12 tail (from 「一支臂…還沒開始的工作」 to EOF) and
+**verified**: the content before that line is byte-identical, 27 tail blocks became 23, and the four
+removed blocks are exactly the four intended duplicates.
+
+**The four pairs, which are the measured reason for this pass** (not tidiness): one is mine written twice
+in two commits; three are the coordinator asking both lines to record the same lesson. Two different
+causes, so two different fixes -- *one file at one time to one person* (stops simultaneous writing) and
+*a rule has one owner, others cite it* (stops duplicate writing).
+
+**What the new section adds beyond merging:** the family now opens with 「那一行說了而我們沒聽」 (the most
+frequent failure tonight, and the one the five-cause table cannot describe), the table carries ⑤a/⑤b split
+by their different fixes, and **every rule from tonight gets a second-scenario column** -- with
+「目前只有一個場景」 written in where there isn't one, because that mark is itself the warning that the rule
+is not yet proven to be a principle.
+
+**Not done, with what it waits for:** a table of contents / sectioning for the whole file stays a
+candidate, because that *is* the whole-file restructure; it waits for a moment with no one else's
+uncommitted changes **and** the user's agreement, since it affects three lines. And the coordinator asked
+for the gate rule at the file's head -- moving it there is that same restructure, so it sits at the head
+of this section instead, and I said so in the file rather than quietly not doing it.
+
+## AR218  Corrections to my own counts from A line's reading (`cf315f074`)
+
+* **15 shaders, not 14.** My grep pattern was `Name="xukmi/[A-Za-z]*"`, which cannot match
+  `xukmi/Debug/WireframeTess` -- the `/` ended the match. **A count is only as good as its pattern, and
+  mine silently excluded a whole shape of name.**
+* **The backlog is 2, not 11.** On these twelve cards only three of the fifteen are asked for at all:
+  `EyeWPlus` (4, already works), `MainAlphaPlus` (4, named stand-in), `SkinPlus` (1, deliberately held).
+  `MainItemPlus` and the other eleven: **zero**. So the estimate question becomes "one program, and how
+  much of it is shared", and the answer from AR-above is that the shared part dominates -- so the second
+  program is nearly free, which is why the two should be batched.
+* **And `MainAlphaPlus` lands on `cf_m_sirome_00` -- the eye white, not clothing.** Its first beneficiary
+  is the same region `SkinPlus` is measured on, which makes the batch tighter still.
+
