@@ -12903,3 +12903,44 @@ hand-written comment would have been silently dropped at the next regeneration. 
 as they stand, so it is both present now and durable. Checked: the generator still parses
 (`loadfile` -> `syntax ok`), and both constants are referenced at the two header sites.
 
+## AR206  Correction: the comment I committed carried a retracted conclusion -- rewritten
+
+`1ac3cb8b8` wrote into `ForgeHair*{Program,Bindings}.inl` that our extra `_MainTex` is the whole-head
+brightness difference. **B line then measured c01 (brown hair) and that half is false**: the two sides'
+hair interiors agree in mean (128.0 against 129.9), in standard deviation (18.3 against 19.6) and in row
+profile, so our texture behaves like the white default. **Rewritten in the generator and in all four
+generated files**: the first half stands (declared `white`, the original's slot empty 20/20, so its
+visible hair is gloss + rim + floors), and the second half now says what it actually is -- *a confirmed
+difference with no measured picture consequence, and do not reach for it as a cause without measuring*.
+The pinned c12 difference is named there as what it is: a `_Color` of 0.0196 against 0, one card.
+
+**That was my commit, and the error was mine to avoid**: I wrote a conclusion verified on one card into a
+shared code comment, and that card is the corpus's only black-haired one.
+
+## AR207  Correction: the "silent diagnostic" was not silent, it was gated -- and the gate's name
+
+I reported `log_rt_site` as a dark site. **Wrong.** `material_editor.rs:923-931` gates it on
+**`OK_RTSITE`** (`1` for every property, else a comma-separated list of properties; `OK_CARD_TEX_SIZES`
+implies `_DetailMask`). I had set neither.
+
+**Verified by running it:** `OK_RTSITE=_DetailMask ok-extract <KK> <out> c12.png`, `exit=0`, **25 RTSITE
+lines** across four sites (`unity.attach_material_texs` 22, `extract.me-detailmask-replaced`,
+`extract.me-detailmask-remarked`, `head_body...` 1 each).
+
+**And that run measures the face cut's scope directly, which beats my name listing:** on c12 the only part
+that comes out with `srgb=1` on `_DetailMask` is **`cf_O_face cf_m_face_00`** (mip11). `cf_O_canine` and
+`cf_O_tooth` (`cf_m_tooth`) and `o_tang` (`cf_m_tang`) all read `srgb=0`. **One part, and it is the face.**
+
+## AR208  The three landing points: all live, none abandoned, and one is pinned by a test
+
+The coordinator asked whether the three earlier attempts left dead code behind. **They did not.**
+
+* `resolve_head_detail_texture` -- alive, called from `extract.rs:1871` and `:1970`, `session.rs:4246`,
+  and six tests. `head_body.rs:1571-1594` is a test that exists precisely because the first version of the
+  cut only marked there: it asserts the call must keep marking the face's detail mask.
+* `unity::attach_material_texs` -- alive, and `unity.rs:5840` carries a comment recording that history.
+* the KKUTS early return -- no separate leftover found.
+
+**So there is nothing for A line to clean.** The cost of those four attempts was three rounds of landing,
+not dead code -- and the reason it took four is in the rule below.
+
