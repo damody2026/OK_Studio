@@ -569,3 +569,63 @@ offset 64 ⇒ `cb0[4]`）⇒ **我們那個 1,1,1 是為了補償替身的乘法
 那是系統性的而不是取樣的 ⇒ **驗收時請 B 線順手報一次同條件重拍的均值差。**
 聯合條件仍然照用，因為它更強。
 
+---
+
+## `SkinPlus`：生成器落了，而 UE 那一側的落點數出來了（2026-12-12）
+
+`Tools/generate_runtime_xukmi_skin.lua` 跑過，**每一個 pin 都守住**：bundle sha
+`42158af2…`、pass 2（FORWARD）、blob 6、DXBC sha `034a95db…`、`One OneMinusSrcAlpha`、ZWrite On、
+Cull Off。產物 **`XukmiSkinBindings.inl` 147 行、`XukmiSkinProgram.inl` 357 行**
+（落在我估的 300–500 行裡），asm 在 `Saved/ShaderDxbcVanillaPlus/KK131/SkinPlus/`。
+
+**而那兩個 `.inl` 還沒有被 include** ⇒ 這一筆不改變任何行為，也不可能弄壞別組的建置。
+
+### UE 那一側要改的七處（讀出來的，不是照抄眼白那支）
+
+| 處 | 要做什麼 | 為什麼不能漏 |
+|---|---|---|
+| `KKRuntimeSharedMaterial.h:31` | `XukmiEyeWhite=71` 之後加 `XukmiSkin=72` | — |
+| `…cpp:162`／`:171` | `OK_ADDITIONAL_LAYOUT(XukmiSkin)`／`OK_ADDITIONAL_PROGRAM(XukmiSkin)` | 少了就取不到 layout／program |
+| `…cpp:583` | `OKRuntimeSharedMaterialRecipes()` 的迴圈上界 `<=XukmiEyeWhite` → `<=XukmiSkin` | **上界**：少改則烘焙工具不會烘它 |
+| `…cpp:778` | `Names[]`（從 enum 13 起索引）尾端加 `TEXT("M_XukmiSkin")` | **按 enum 順序索引的表**：少一項就錯位 |
+| `…cpp:832` | `OKRuntimeSharedMaterialVaryings` 的上界同上，**並加它自己的 varyings 一行** | 第二個**上界** |
+| `…cpp:878` | `OKRuntimeSharedMaterialBlendMode`：`One OneMinusSrcAlpha` ⇒ 預混 alpha，要和 `…Translucent` 一致 | blend 與眼白那支不同 |
+| `KKRuntimeShadowSubmit.cpp:20` | `Known` 的上界 `<=XukmiEyeWhite` → `<=XukmiSkin` | **第三個上界**：少改則它被判 `unclassified material` 而**靜默**退回原材質 |
+
+⇒ **三處把 `XukmiEyeWhite` 當上界用**，而它們都不會編譯錯 —— 它們只會讓新 recipe 安靜地失效。
+**那正是今晚那一族（「它不在那條路上」）的一個結構性來源**，所以它們在這張表上，而不是在我的記憶裡。
+⇒ **而 `TwoSided` 不必改**（那支函式是「除了這幾個以外都雙面」，而 `SkinPlus` 是 Cull Off ⇒ 雙面，正好）。
+
+### 還沒做的，以及它在等什麼
+
+* **varyings 那一行要先讀 `SkinPlus` 的 vertex program**（它寫哪些 output）——
+  **不能照抄眼白那支的 `v3=wp, v4=wn`**。下一步就是這個讀數。
+* **Rust 那一半不在我這裡**：`XUKMI_WITH_UE_PROGRAM` 要加 `"xukmi/SkinPlus"`，而那在 `accessories.rs`（A 線）
+  ⇒ 沒有那一行，這支程式建好了也沒有車走到它（**今晚已經為這個形狀付過一次錢**）。
+* **一個增補 parent**（`-MissingOnly`）與 UE 兩個目標。
+
+### 五個落點（定版，驗收照這個）
+
+| # | 量 | 現在 | 原作 | 落點 | 類別 |
+|---|---|---:|---:|---|---|
+| 1 | 每列最暗點（x644–704） | 108–122 | 20–51 | 掉到 60 以下 | 亮度 |
+| 2 | sd（L／R） | 10.3／10.0 | 19.6／20.5 | 升到 15 以上 | 亮度 |
+| 3 | 均值（L／R） | 67.9／68.3 | 58.8／58.6 | 降到 63 以下**且落點 1 同時成立** | 亮度 |
+| 4 | 覆蓋率積分寬度（線性空間，y596–625、x640–720／x880–960、dy +4） | 18.81／19.14 | 18.27／18.17 | **不變**（反面測試） | 幾何 |
+| 5 | `_00_up` 的 `_Color` | 1,1,1 | 0,0,0 | **回到 0,0,0** | **回退** |
+
+落點 3 的聯合條件理由：**兩個獨立的量同時動，比一個量動得多更難是巧合**
+（而不是我原先寫的「4.9 在 sd 10.3 的噪聲裡」—— 那是逐像素 sd，均值的不確定度是 `sd/√n ≈ 0.4`；
+真正的下限是**同一取景重拍兩次的均值差**，驗收時請一併報）。
+
+**而這一刀的預期後果：畫面會變暗變雜。目標是 KK 卡的還原度，「我們比較好看」不是政策。**
+
+### 我們這一族現有的補償值（第一版，不完整）
+
+| 補償 | 它補的是什麼 | 修好那一格時要一起拿掉 |
+|---|---|---|
+| `_00_up` 的 `_Color = 1,1,1` | 替身 `toon_eyew_lod0` 把 `_Color` 當乘數，而原作那支（`SkinPlus`）根本沒有這個屬性 | **落點 5** |
+| `OK_EYES_OPEN_MAX=0.67` | 我們的眼開比原作大（已另開一格） | 那一格修好時 |
+
+⇒ **這張清單還不完整** —— 一個有補償的地方通常不只一個，而找出其餘的要一趟掃描（未做）。
+

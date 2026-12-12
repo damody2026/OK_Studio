@@ -1,0 +1,135 @@
+-- Generate the xukmi/SkinPlus recipe from the KK Vanilla Plus 1.3.1 zipmod's DXBC; never card data.
+-- The reference KK installation loads exactly this version (same bundle the eye-white recipe pins), so the recipe
+-- follows 1.3.1, not the KKS 1.7.2 build.
+--   lua.exe Tools/generate_runtime_xukmi_skin.lua --zipmod "<KK>/mods/.../[xukmi][KK] Vanilla Plus v1.3.1.zipmod" [--check]
+-- Writes Plugins/KKRuntimePose/Source/KKRuntimePose/Private/SharedShaders/XukmiSkin{Bindings,Program}.inl and the DXBC
+-- with its disassembly under Saved/ShaderDxbcVanillaPlus/KK131/SkinPlus/. --check writes nothing and fails when the
+-- committed files differ from what the installed program generates.
+--
+-- **This shader's FORWARD state is not the eye white's.** Probed 2026-12-12: 1 subshader, 3 passes --
+--   pass 1 OUTLINE       One Zero,              ZWrite On, Cull Front, type-17 fragment blob 1
+--   pass 2 FORWARD       One OneMinusSrcAlpha,  ZWrite On, Cull Off,  keyword-free blob 6
+--                        (variants: 7 SHADOWS_SCREEN, 8 VERTEXLIGHT_ON, 9 both)
+--   pass 3 SHADOWCASTER  One Zero,              ZWrite On, Cull Off,  blob 12 SHADOWS_DEPTH / 13 SHADOWS_CUBE
+-- so the recipe's BlendMode / Translucent / TwoSided must follow **this** pass, not XukmiEyeWhite's One/Zero,
+-- ZWrite-Off, Cull-Back pass. The asserts below are the pins that keep that true.
+--
+-- And a fact worth keeping next to the generator: **xukmi/SkinPlus has no `_Color` property at all**
+-- (60 properties; `_overcolor1/2/3`, `_ShadowColor`, `_SpecularColor`, `_EmissionColor`, `_OutlineColor`,
+-- `_KKPRimColor`, and no `_Color`). A material drawn by it that still records `_Color` records a value the
+-- program never reads -- which is why comparing the two sides' `_Color` on `cf_m_eyeline_00_up` measured nothing.
+local ok = require "ok"
+local cg = require "shader_program_codegen"
+local json, path = ok.json, ok.path
+
+local SHADER, RECIPE = "xukmi/SkinPlus", "XukmiSkin"
+local MEMBER = "abdata/chara/xukmi/shaders/vanillaplus.unity3d"
+local BUNDLE_SHA = "42158af2587bc2d75d5ecc500f76f96a59e2c66f0cd48dd23738bb9882976586" -- Vanilla Plus v1.3.1
+local FORWARD_SHA = "034a95dbe6072c48a9f7d10ef4672b51d568da616ee48062c8662933feb256f4" -- pass 2 FORWARD blob 6, no keyword
+local PASS, BLOB, STRIDE = 2, 6, 8 -- KK Unity 5.6 ShaderProgram entries are 8 bytes
+local DEST = ok.root .. "/Plugins/KKRuntimePose/Source/KKRuntimePose/Private/SharedShaders"
+local SAVED = ok.root .. "/Saved/ShaderDxbcVanillaPlus/KK131/SkinPlus"
+
+local function arg_value(name)
+  for i = 1, #arg do if arg[i] == name and arg[i + 1] then return arg[i + 1] end end
+end
+local function has_flag(name)
+  for i = 1, #arg do if arg[i] == name then return true end end
+end
+
+-- Returns { bindings = text, program = text, record = table } from the zipmod; asserts every pin.
+local function generate(zipmod)
+  local tmp = path.temp("_xukmi_skin")
+  local bundle = tmp .. "/vanillaplus.unity3d"
+  local result
+  local run_ok, err = pcall(function()
+    ok.kit.call({ "zip-member", zipmod, MEMBER, bundle })
+    local bundle_sha = ok.hash.sha256_file(bundle)
+    if bundle_sha ~= BUNDLE_SHA then error(SHADER .. ": vanillaplus.unity3d sha256 " .. bundle_sha .. " is not Vanilla Plus 1.3.1; review before regenerating", 0) end
+    local tree = cg.shader_tree(bundle, SHADER)
+    local parsed = tree.m_ParsedForm
+    if parsed.m_Name ~= SHADER then error("wrong source shader " .. tostring(parsed.m_Name), 0) end
+    local raw = cg.platform_raw(tree, 4)
+    local pass_ = parsed.m_SubShaders[1].m_Passes[PASS]
+    local state = pass_.m_State
+    -- The state facts this recipe depends on, and they differ from the eye white's: premultiplied-alpha
+    -- blending (One OneMinusSrcAlpha) in a depth-writing, **two-sided** pass.
+    assert(state.rtBlend0.srcBlend.val == 1 and state.rtBlend0.destBlend.val == 10, SHADER .. ": expected Blend One OneMinusSrcAlpha")
+    assert(state.zWrite.val == 1, SHADER .. ": expected ZWrite On")
+    assert(state.culling.val == 0, SHADER .. ": expected Cull Off")
+    local names = cg.names(pass_.m_NameIndices)
+    -- Select by GPU program type, never by position: the 5.6 fragment list also carries type-12 entries.
+    local program
+    for _, p in ipairs(pass_.progFragment.m_SubPrograms) do
+      if p.m_GpuProgramType == 17 and p.m_BlobIndex == BLOB then program = p break end
+    end
+    assert(program, SHADER .. ": no type-17 fragment subprogram with blob " .. BLOB)
+    assert(#cg.keyword_names(names, program.m_KeywordIndices) == 0, SHADER .. ": blob " .. BLOB .. " is not the keyword-free variant")
+    local blob = cg.dxbc_in(cg.sub_program_at(raw, BLOB, STRIDE).m_ProgramCode, "index")
+    local sha = cg.sha256(blob)
+    if sha ~= FORWARD_SHA then error(SHADER .. ": forward DXBC sha256 " .. sha .. " changed; review before regenerating", 0) end
+    path.mkdir(SAVED)
+    local file = SAVED .. "/forward_ps.dxbc"
+    path.write_bytes(file, blob)
+    local asm = cg.dumpbin(file)
+    path.write_text(path.with_suffix(file, ".asm.txt"), asm)
+    local sizes = cg.cb_sizes(asm)
+    assert(#sizes == #program.m_ConstantBuffers, SHADER .. ": constant buffer count differs from the declaration")
+    local lines = {
+      "// Generated by Tools/generate_runtime_xukmi_skin.lua; Installed " .. SHADER .. " (Vanilla Plus 1.3.1): pass " .. (PASS - 1) .. ", blob " .. BLOB .. ", []",
+      "static const int32 G" .. RECIPE .. "CBSize[]={" .. table.concat(sizes, ",") .. "};",
+      "static const FOKAdditionalUniform G" .. RECIPE .. "Uniforms[]={",
+    }
+    for cb, c in ipairs(program.m_ConstantBuffers) do
+      for _, u in ipairs(cg.concat(c.m_VectorParams, c.m_MatrixParams)) do
+        assert(u.m_Index // 16 < sizes[cb], SHADER .. ": uniform outside its constant buffer")
+        lines[#lines + 1] = cg.uniform_line(names, cb - 1, u)
+      end
+    end
+    lines[#lines + 1] = "};"
+    lines[#lines + 1] = "static const FOKAdditionalTexture G" .. RECIPE .. "Textures[]={"
+    for _, t in ipairs(program.m_TextureParams) do
+      assert(cg.uses_sampler(asm, t.m_Index, t.m_SamplerIndex), SHADER .. ": sampler mismatch t" .. t.m_Index)
+      lines[#lines + 1] = cg.texture_line(names[t.m_NameIndex], t.m_Index, t.m_SamplerIndex, t.m_Dim)
+    end
+    lines[#lines + 1] = "};"
+    lines[#lines + 1] = "static const FOKAdditionalProperty G" .. RECIPE .. "Properties[]={"
+    for _, p in ipairs(parsed.m_PropInfo.m_Props) do lines[#lines + 1] = cg.property_line(p) end
+    lines[#lines + 1] = "};"
+    local code = { "// Exact installed pixel DXBC SHA256 " .. sha, "static const TCHAR* G" .. RECIPE .. "Program=" }
+    cg.text_chunks("\n" .. cg.translate(cg.precise_lines(blob, asm)) .. "\n", code)
+    code[#code + 1] = ";"
+    result = {
+      bindings = table.concat(lines, "\n") .. "\n",
+      program = table.concat(code, "\n") .. "\n",
+      record = json.object({ { "shader", SHADER }, { "zipmod_bundle_sha256", bundle_sha }, { "pass", PASS - 1 }, { "blob", BLOB },
+        { "dxbc_sha256", sha }, { "keywords", json.array({}) }, { "blend", "One OneMinusSrcAlpha" }, { "zwrite", true }, { "cull_back", false },
+        { "asm", file:gsub("%.dxbc$", ".asm.txt") }, { "per_card_input", false } }),
+    }
+  end)
+  path.rmtree(tmp)
+  if not run_ok then error(err, 0) end
+  return result
+end
+
+local function main()
+  local zipmod = arg_value("--zipmod")
+  if not zipmod then error("pass --zipmod <[xukmi][KK] Vanilla Plus v1.3.1.zipmod>", 0) end
+  local r = generate(path.abs(zipmod))
+  local files = { [DEST .. "/" .. RECIPE .. "Bindings.inl"] = r.bindings, [DEST .. "/" .. RECIPE .. "Program.inl"] = r.program }
+  if has_flag("--check") then
+    local stale = {}
+    for file, text in pairs(files) do
+      local have = path.is_file(file) and path.read_text(file) or nil
+      if have ~= text then stale[#stale + 1] = file end
+    end
+    if #stale > 0 then table.sort(stale); error("generated recipe differs from the installed program: " .. table.concat(stale, ", "), 0) end
+    print("check ok: " .. RECIPE .. " matches " .. SHADER .. " blob " .. BLOB)
+    return
+  end
+  for file, text in pairs(files) do path.write_text(file, text) end
+  path.write_text(SAVED .. "/source.json", json.encode(r.record, { indent = 2 }))
+  print(json.encode(r.record, { indent = 2 }))
+end
+
+ok.main(main)
