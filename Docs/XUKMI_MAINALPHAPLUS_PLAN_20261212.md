@@ -629,3 +629,43 @@ Cull Off。產物 **`XukmiSkinBindings.inl` 147 行、`XukmiSkinProgram.inl` 357
 
 ⇒ **這張清單還不完整** —— 一個有補償的地方通常不只一個，而找出其餘的要一趟掃描（未做）。
 
+---
+
+## 落點 4 不必改寫：我們現在畫它的那一支**已經是**預混 alpha（2026-12-12）
+
+協調者要求把落點 4 從「不變」改成「變寬」，理由是**這一刀把那條筆觸從不透明覆蓋換成 alpha 混合**。
+**那個前提可以核，而核完是錯的。**
+
+我們現在畫 `cf_m_eyeline_00_up` 的替身是 **`ForgeEyeWhiteLod`**（`M_ForgeEyeWhiteLod_Fg_Flat`），
+而不是 `XukmiEyeWhite`。讀那兩支函式：
+
+```cpp
+// KKRuntimeSharedMaterial.cpp
+EBlendMode OKRuntimeSharedMaterialBlendMode(...){ if(… || R==…::ForgeEyeWhiteLod || …) return BLEND_AlphaComposite; … }
+bool OKRuntimeSharedMaterialTranslucent(...){ return … || R==…::ForgeEyeWhiteLod || … ; }
+```
+⇒ **`ForgeEyeWhiteLod` 已經是 `BLEND_AlphaComposite`**（而且在 `Translucent` 名單裡）。
+⇒ 而 `SkinPlus` 的 FORWARD 是 **`One OneMinusSrcAlpha`**，**那正是預混 alpha，正是 `BLEND_AlphaComposite`**。
+⇒ **所以這一刀不改變那條筆觸的混合行為** —— 兩側都是預混 alpha。
+⇒ **落點 4 的原形（「不變」）是對的，留著** ⇒ **而我們沒有失去那組落點裡唯一的反面測試。**
+
+### 而那個前提是怎麼來的，值得記
+
+協調者是從 **`XukmiEyeWhite` 釘的 `One Zero`** 推出「我們現在是不透明覆蓋」的 ——
+**而畫這個材質的不是 `XukmiEyeWhite`，是 `ForgeEyeWhiteLod`。**
+⇒ **那與 `_Color` 那一次是同一個形狀**：**把「我們為一個同族 recipe 釘的那支程式」當成「實際畫這個材質的那支程式」。**
+⇒ 這是「我問錯了對象」的第三個實例，而三次都在同一個材質上。
+⇒ **所以操作面要再緊一格**：**談一個材質的任何渲染狀態（blend、cull、depth）之前，先確認它現在走的是哪一個 recipe**
+—— 而那是一個查得到的事實（`OKRuntimeSharedMaterialRecipe(Part)`），不是一個可以從族名推出來的事實。
+
+### 而協調者要的那個額外反面測試仍然該加（理由不同）
+
+它要求補「一個這一刀之後不該變的區域（臉頰／前額）」。**那個仍然值得加**，
+但不是因為落點 4 失效 —— 而是因為**落點 4 只守那條筆觸自己的寬度，不守別的地方**：
+```
+新增落點 6（反面）：同一張卡上離眼線足夠遠的區域（臉頰／前額）
+                   changed_px 在同取景重拍的噪聲底之內
+                   ⇒ 它證明這一刀沒有動到它不該動的地方
+                   ⇒ 而 c08 那個取景的噪聲底未量（c01 顯示頭髮 11 px、c12 0 px）⇒ 請 B 線順手量
+```
+
