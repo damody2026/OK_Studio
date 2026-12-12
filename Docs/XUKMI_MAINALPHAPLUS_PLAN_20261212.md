@@ -1887,4 +1887,31 @@ $Globals（size 800、61 個 vector）：
 ⇒ **兩半要一起**：只做 1 ＝ 什麼都沒有；只做 2 ＝ 一塊白板蓋住虹膜。
 ⇒ **而爆炸半徑要先列**：那個改動影響的是**只有眼白**，還是整個 `Translucent` 名單
 （`KKRuntimeSharedMaterial.cpp:784`，約 28 個成員）⇒ **若只能全名單一起改，就先不要改。**
+### 那一刀的爆炸半徑（落刀前，2026-12-12）
+
+**`Translucent` 那張名單的消費者（全部）**：
+
+| 消費點 | 它決定什麼 |
+|---|---|
+| `KKRuntimeSharedMaterial.cpp:878` `BlendMode(R)` | 那個 recipe 的 `EBlendMode`（在名單裡 ⇒ 半透明；不在 ⇒ `BLEND_Masked`） |
+| `KKRuntimeShadowSubmit.cpp:25` | 一個部件算不算半透明（影響陰影提交） |
+| `KKRuntimeShadowSubmit.cpp:31` | `CastShadowAsMasked` 那一條路 |
+| `KKRuntimeShadowSubmit.spec.cpp:29`、`KKRuntimeStudioMaterial.spec.cpp:48` | 兩支守門（後者釘「all native glasses variants preserve shader alpha」） |
+
+⇒ **所以「動那張名單」會同時動 blend 與陰影提交，而且有一支守門釘著眼鏡那一族**
+⇒ **這一刀**不能**用「把眼白從名單裡拿掉」來做**（那會把它變成 `BLEND_Masked` ⇒ 二值 alpha
+⇒ 而我們要的正是「alpha 跟著 `_Alpha`」）。
+⇒ **⇒ 修法必須是**針對那個部件**的，不是針對名單的。**
+
+### 而「半透明 ＋ 寫深度」在 UE 裡用哪個機制，**我還沒確認**
+
+候選（都要先驗，而我不照猜）：
+1. **一個 depth-only 的提交**（這棵樹已有先例：前景部件的 custom depth ＋ stencil，
+   `KKPreviewRuntimeMaterials.inl:56-58`／`:74`）；
+2. **讓那個部件以 masked blend ＋ 一個很低的 cutoff 畫，而顏色乘上來源 alpha**
+   （用二值覆蓋換深度，而顏色仍然接近透明）；
+3. **UE 材質自己的半透明深度選項** —— **而我不確定 UE 5.8 的哪一個選項給得出
+   「主深度緩衝裡的寫入」**，所以這一項要先讀引擎的材質設定再說。
+⇒ **所以落刀前還缺一樣：那三個候選裡哪一個真的在主深度緩衝裡留下深度。**
+⇒ **而那是一個我可以自己驗的讀數**（一個小場景 ＋ 一次截圖），但它不是一行碼。
 
