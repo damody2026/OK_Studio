@@ -244,6 +244,63 @@ pub(crate) fn skin_mesh_impl(mesh:&mut ExtractedMesh,skel:&crate::pose::Skeleton
     if mesh.rest_positions.len() != mesh.positions.len() {
         mesh.rest_positions = mesh.positions.clone();
     }
+    // The eyeline parts' geometry, under `OK_EYELINE`. Why this and not a screen shot: the other line
+    // compared both eyeline `_MainTex`s against the original's pixel for pixel and found max alpha
+    // diff 0 with the A>128 band's edges identical on every column -- so the shape in the texture is
+    // NOT where the measured 1-2 row difference comes from, and what is left is the mesh, the bone it
+    // rides, or a shape key. All three are on this side and all three are in scope right here.
+    //
+    // The lowest y is called out because the symptom is one-sided: the band's upper edge lines up and
+    // only the lower edge sits low. A bbox whose top matches and whose bottom does not is that
+    // symptom in geometry; one that differs at both ends is a placement or scale difference instead,
+    // and those are different cells.
+    //
+    // It sits HERE, before the `OK_SKINDIAG` block, on purpose: that block holds the sibling
+    // `SKINNORMAL`/`SKINMAT` prints, and putting this one beside them made `OK_EYELINE=1` alone print
+    // nothing at all -- a zero that looks exactly like "this part never reaches this function"
+    // (2026-12-12).
+    if std::env::var_os("OK_EYELINE").is_some() {
+        let lower = mesh.name.to_ascii_lowercase();
+        if lower.contains("eyeline") || lower.contains("namida") {
+            let pts: &[[f32; 3]] =
+                if mesh.rest_positions.is_empty() { &mesh.positions } else { &mesh.rest_positions };
+            let which = if mesh.rest_positions.is_empty() { "positions" } else { "rest_positions" };
+            let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+            for p in pts { for a in 0..3 { lo[a] = lo[a].min(p[a]); hi[a] = hi[a].max(p[a]); } }
+            // Which bones actually carry it, by summed weight -- a part can list bones it never leans
+            // on, so the ids alone would not say which transform matters.
+            let mut acc: std::collections::BTreeMap<usize, f32> = Default::default();
+            for (w, b) in mesh.weights.iter().zip(&mesh.bone_idx) {
+                for k in 0..4 { if w[k].abs() > 1e-6 { *acc.entry(b[k] as usize).or_default() += w[k]; } }
+            }
+            let mut top: Vec<_> = acc.into_iter().collect();
+            top.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let bones = top.iter().take(3).map(|(i, w)| {
+                let name = skel.names.get(*i).map(|s| s.as_str()).unwrap_or("?");
+                match skel.tfs.values().find(|t| t.name == name) {
+                    Some(t) => format!("{name}(w {w:.3} scl {:.6},{:.6},{:.6} rot {:.6},{:.6},{:.6},{:.6})",
+                        t.scale[0], t.scale[1], t.scale[2], t.rot[0], t.rot[1], t.rot[2], t.rot[3]),
+                    None => format!("{name}(w {w:.3} <no tf>)"),
+                }
+            }).collect::<Vec<_>>().join(" | ");
+            let shapes = mesh.blend_shapes.iter()
+                .map(|(s, d)| format!("{s}:{}", d.len())).collect::<Vec<_>>().join(",");
+            let colour = mesh.mat.as_ref().map_or("<no mat>".to_owned(), |m| {
+                let mut v: Vec<_> = m.colors.iter().collect();
+                v.sort_by(|a, b| a.0.cmp(b.0));
+                format!("shader={} {}", m.shader, v.iter()
+                    .map(|(k, c)| format!("{k}=({:.4},{:.4},{:.4},{:.4})", c[0], c[1], c[2], c[3]))
+                    .collect::<Vec<_>>().join(" "))
+            });
+            crate::profile::line(format!(
+                "ok-extract: EYELINE {} verts={} from={which} \
+                 bbox=([{:.6},{:.6}] [{:.6},{:.6}] [{:.6},{:.6}]) lowest_y={:.6} \
+                 bones=[{bones}] blend_shapes={}[{shapes}] mat=({colour})",
+                mesh.name, pts.len(),
+                lo[0], hi[0], lo[1], hi[1], lo[2], hi[2], lo[1],
+                mesh.blend_shapes.len()));
+        }
+    }
     let posed = skel.worlds[..n].to_vec();
     if std::env::var("OK_BONEDIAG").is_ok() && ln.starts_with("o_body_") {
         let mut out = String::new();
