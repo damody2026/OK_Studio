@@ -4782,3 +4782,42 @@ c01 全圖 625,217 px，按「關」的 luma 分桶，報「開」的中位數�
 ⇒ **⇒ 而遮蔽那個臂已經對其中**兩項**過了**：髮的中間調（曲線 off=130 → −0.14）、
    背景與衣服（−0.01／−0.07／−0.09）。**其餘四項在臉上，要 B 線的取景。**
 
+## 那個「交付值 對 落地值」的 dump —— **它已經有一半了**（2026-12-13）
+
+**搜字：交付對落地 已有一半 ok.Mat audit**
+
+**① 先查再造，而查出來的東西改了設計**
+```
+**落地那一端**已經有：`Source/OpenKoikatsu/OKMaterialProbe.cpp` 的 **`ok.Mat show <part> [param]`**
+   ⇒ 它印出每個 MID 的 parent、vectors、scalars、textures
+**而一個單點的 set-vs-landed 守門也已經有**：`Tools/kk_reader_shots.lua:456-467, 687-700`
+   ⇒ 它拿 `ok.Mat show o_body_a` 的 `_ambientshadowG` 與 log 裡那個臂的 `set rgb=` 對，差 >1e-5 就 FAIL
+   ⇒ **而它有反面臂**：`OK_ARM_AMBSHADOW_POISON=1`（`KKRuntimeSharedMaterial.cpp:439-440`）
+      在印完 log 之後把 rgb 加 0.01 ⇒ **落地與 log 的「set」不符 ⇒ 守門必須 FAIL**
+⇒ **⇒ 所以**那個形狀已經被驗證過一次了**，而缺的不是機制，是**覆蓋面****
+```
+**⇒ 而缺的那一半講得精確一點**：
+```
+**現有的**：一個參數（`_ambientshadowG`）、一個部件（`o_body_a`）、**而且只在那個臂開著時**
+**要的**：**每一個交付的參數、每一個部件、而且在產品預設下**
+**而「交付」那一端**現在沒有被印出來****——`ok.Mat` 只看得到 MID，看不到 Rust 交了什麼
+```
+
+**② 所以設計是這樣（形狀，先不落碼）**
+```
+**`ok.Mat delivered <filter> [param]`**：印出那個部件的 `FKKRuntimeMaterialPart::Values`（交付那一端）
+**`ok.Mat audit <filter>`**：對每一個交付的 key，查它的目標名（`:406-407` 那張映射表之類），
+   讀回 MID 上的值，**不符就印一行**
+⇒ **⇒ 而它要先解一個問題：**那個 `Values` 建完 MID 之後還在不在****
+   ⇒ 不在的話要留一份（而那會吃記憶體，所以要走一個開關，不是永遠開著）
+⇒ **⇒ 而照規矩：**加了之後先讓它響一次**** —— 反面臂現成：`OK_ARM_AMBSHADOW_POISON=1`
+   ⇒ **⇒ 它會讓 `_ambientshadowG` 的落地值與交付值差 0.01 ⇒ audit 必須點名它**
+```
+
+**③ 而**我這一輪沒有做它****
+```
+它動共用碼（`Source/OpenKoikatsu/`），要 `may-build`、要 slot、要建 `OpenKoikatsu` 與 `OpenKoikatsuEditor` 兩個目標
+**而我這一輪的餘量不夠跑完那一圈並驗證它** ⇒ **⇒ 所以它**沒有做**，而不是「做了沒驗」**
+⇒ **⇒ 而那個「第一次跑出來有幾條不符」的數字**還沒有****——不要把它當成已交付
+```
+
