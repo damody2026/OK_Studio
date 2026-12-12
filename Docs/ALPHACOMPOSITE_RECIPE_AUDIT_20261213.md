@@ -4,6 +4,16 @@
 [`KKRuntimeSharedMaterial.cpp:878`](../Plugins/KKRuntimePose/Source/KKRuntimePose/Private/KKRuntimeSharedMaterial.cpp)
 （`OKRuntimeSharedMaterialBlendMode`）。
 
+## 先讀這一條：**一個「它用錯 blend」的問題，可能根本不是 blend 的問題**
+
+```
+**查 blend 之前先看那支 shader 的 `zwrite` 與 `queue`**
+⇒ `zwrite 1` ＋ 佇列 2450 的那一類，blend 是什麼幾乎不重要 —— **它根本不在混色那條路上**
+⇒ **而那把問題換成一個更大的：**它為什麼在半透明名單裡?****
+```
+⇒ 這一份裡有兩個實例：**`Goo`**（`zwrite 1`／`queue 2450` ⇒ 本來該是 `BLEND_Masked`）
+與 **`ForgeStudio`**（同樣，而且還有 `alpha_to_mask`）。
+
 ## 為什麼有這一份
 
 UE 的 `BLEND_AlphaComposite` 要的是**預乘**的輸入：**`dst = Emissive + dst·(1 − Opacity)`**。
@@ -42,3 +52,37 @@ UE 的 `BLEND_AlphaComposite` 要的是**預乘**的輸入：**`dst = Emissive +
 * **而 blend 烘進 parent**（`PrepareRuntimeSharedMaterial.cpp:205`），
   **執行時那條守門會比對它**（`KKRuntimeSharedMaterial.cpp:554`）
   ⇒ **改了名單而不重烘，每張卡都會 `parent schema/render state differs`。**
+
+## 待答清單（三個具名缺口，而它們不在任何已批准的改動內）
+
+| # | 問題 | 答它需要什麼 |
+|---|---|---|
+| 1 | **`Goo` 為什麼在 Translucent 名單裡？**（原作 `zwrite 1`／`queue 2450` ⇒ 會寫深度的 alpha-test） | 讀那個名單是怎麼建的；而這一問比 blend 大 |
+| 2 | **`KKUSSAlpha` 忠實的 blend 是哪一個？** | 它的 `rtBlend0`（一支一次性的 CLI 診斷，**不要動基礎庫錄好的查詢**），或一張用它的卡的兩側畫面讀數 |
+| 3 | **`ForgeEyeWhiteLod`：原作那一層的提亮量為什麼與我們幾乎相同？**（c01 原作 1,294 px／mean −37.0，我們 1,386／−38.4） | 一個解釋。**在那之前不要據那個碼側的不一致去改 blend** |
+
+## 而 `ForgeStudio` 那一格的真相：**那個淡出在共用 parent 這條路上根本沒有作用**
+
+**搜字：OKItemAlpha 不是 uniform 淡出沒有作用**
+
+```
+①`_OKItemAlpha` **不是一個 shader uniform** —— `ForgeStudioBindings.inl` 的名單裡沒有它
+  （整棵樹只有三處：`:294` 的註解、`:296` 用它**選 recipe**、
+   `KKPreviewRuntimeMaterials.inl:224` 把 `Actor->ItemAlpha` 塞進 `Part.Values`）
+②而 `o0.w` 來自 **`_MainTex` 的 alpha**（`ForgeStudioProgram.inl:19-22`，Texture1 ＝ `_MainTex`）
+  ⇒ **它與那個淡出值無關**
+③所以 `ItemAlpha < 1` 的**唯一**作用是：**把 parent 從會寫深度的 `ForgeStudioOpaque`（Masked）
+  換成會混色的 `ForgeStudio`（AlphaComposite）** —— 而不透明度仍然是道具自己的貼圖 alpha
+④**而編輯器裡不走這條路**：`KKPreviewRuntimeMaterials.inl:226` 的 `#if WITH_EDITOR` 把淡出中的道具
+  標成 `Uncovered` 並 `return 1` ⇒ **改走它自己的 graph**（那一行的註解自己寫著
+  「in the editor its own graph draws it」）
+```
+⇒ **⇒ 所以預期的不是「越淡越亮」，是**幾乎什麼都不會發生****：
+**一個貼圖 alpha ＝ 1 的道具，`a≡1` ⇒ `AlphaComposite` 與 `Translucent` 恆等 ⇒ 看起來不變。**
+⇒ **⇒ 而那把這一格變成一個**只在打包版才壞**的功能**（編輯器裡是對的）——
+**正是 AGENTS.md「打完包要走一輪」那一類。**
+⇒ **而要驗它不必重烘**（那是現有 parent 的執行時行為），
+**但要在**打包的 Studio**裡驗，不是在編輯器裡** —— 在編輯器裡它永遠是對的。
+⇒ **而「`o0.w` 從 0 起跳」那個讀數仍然成立**，只是它的來源是貼圖 alpha：
+**所以一個**貼圖本身半透明**的道具，在這條路上仍然會被多加 `src.rgb·(1−a)`。**
+
