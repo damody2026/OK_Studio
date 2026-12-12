@@ -136,3 +136,55 @@ UE 這一側已經有兩個：
 
 ⇒ 所以本筆記第 3 問的「烘焙期」要讀成**增補**那一欄，而不是那個被擱置的全量重烘。
 
+---
+
+## 閘 A 不是一個設計決定，是**我們只讀了原作兩個註冊來源中的一個**（2026-12-12，讀原作碼）
+
+協調者問能不能把閘 A 從「要不要接受沒登記的 shader」變成一個量測。**比那更好：它是一個讀數，而且讀完了。**
+
+**原作的閘**（`kk_decomp/.../MaterialEditorAPI/MaterialAPI.cs:604-616`）:
+```csharp
+MaterialEditorPluginBase.LoadedShaders.TryGetValue(shaderName, out var value);
+if (value?.Shader == null) { Logger.Log(...); return false; }
+```
+⇒ 原作問的是「**這一局載入了它嗎**」。
+
+**而那張字典有兩個來源**（`KK_Plugins.MaterialEditor/MaterialEditorPlugin.cs:330-360`）：
+1. 外掛自己內嵌的 `KK_Plugins.Resources.default.xml` → `LoadXML(...)`；
+2. **然後 `foreach (Manifest value in Sideloader.Manifests)`，取 `Root.Element("MaterialEditor")`
+   （或 `"KK_MaterialEditor"`）→ 再 `LoadXML(...)`** ⇒ **每一個 zipmod 的 manifest 都能註冊 shader。**
+
+**而我們的閘 A 只讀第一個。** 所以差集不必量，它就是「被 zipmod manifest 註冊的那些名字」——
+而那正好是我們在追的那一族。直接讀那個 zipmod 的 manifest（`[xukmi][KK] Vanilla Plus v1.3.1.zipmod`）：
+
+```
+<KK_MaterialEditor> 一節，註冊 14 支：
+  xukmi/EyePlus          xukmi/EyeWPlus         xukmi/HairFrontPlus   xukmi/HairPlus
+  xukmi/MainAlphaPlus    xukmi/MainAlphaPlusTess xukmi/MainItemAlphaPlus xukmi/MainItemPlus
+  xukmi/MainOpaquePlus   xukmi/MainOpaquePlusTess xukmi/SkinPlus       xukmi/SkinPlusReflect
+  xukmi/SkinPlusTess     xukmi/SkinPlusTessReflect
+```
+
+⇒ **結論，而它把兩格併成一格**：
+* **原作在裝了這個 zipmod 的機器上，`LoadedShaders` 有這 14 支；我們的 `default.xml` 一支都沒有**
+  ⇒ 我們拒絕全部 14 支。
+* ⇒ **c07 的 `MainAlphaPlus` 與 c08 的 `SkinPlus` 是同一格的兩個症狀**，而那一格的標題是
+  **「我們沒有讀 zipmod manifest 的 `<MaterialEditor>` 區塊」**。
+* ⇒ **而這不是產品決定，是一個缺陷**：讀那個區塊就是實作原作的第二個註冊來源，不是「放寬一個閘」。
+  （我上一節寫的「打開閘 A 是一個設計決定」**錯了** —— 它之所以看起來像決定，是因為我以為我們那張清單
+  就是原作的清單。）
+* ⇒ **而 `MainItemPlus` 是唯一例外的原因也清楚了**：有人把需要的那一個名字特例化了，而不是去讀那個來源。
+
+### 於是試點那一題也不必跑了
+
+`EyeWPlus` 在那 14 支裡 ⇒ 我們的 `registered=` 對它必然是 `false` ⇒ 照協調者的分支本來要「換
+`MainItemPlus` 當正對照、而那個決定等使用者」。**但既然閘 A 是缺陷而不是決定，順序變成**：
+1. **讀 zipmod manifest 的 `<MaterialEditor>`／`<KK_MaterialEditor>` 區塊**（Rust，A 線；我們已經在
+   解析這些 manifest 拿 GUID，所以來源已經在手上）；
+2. 那之後 `EyeWPlus` 自然 `registered=true`，而 `XukmiEyeWhite` 那一族**立刻**有車走到它
+   ⇒ **那就是試點，而且不必先做任何決定**；
+3. **再**投資 `MainAlphaPlus` 的程式與 parent（`-MissingOnly` 增補）。
+
+**仍然沒做的**：那 14 支裡我們有幾支有 recipe（目前只有 `MainItemPlus` 與 `EyeWPlus` 兩支），
+所以第 1 步之後會有一批 `registered=true` 而 `became=` 替身的名字 —— **那是閘 B，而它的量就是那張清單。**
+

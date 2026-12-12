@@ -13045,3 +13045,34 @@ already closes it (c12 9.8 against the original's 7.7). **And it finishes buryin
 nine cards the card's colour *is* written and the asset's serialized `_Color` *is* covered, so neither
 "we keep the asset's value" nor "`set_material_color` does not write" can be what happens on c12 either.
 
+## AR213  Gate A closed by reading the original: we read one of its two registration sources
+
+`MaterialAPI.SetShader` gates on `LoadedShaders`, and `MaterialEditorPlugin.cs:330-360` fills that
+dictionary from **two** sources: the plugin's embedded `default.xml`, **and then every
+`Sideloader.Manifests` entry's `<MaterialEditor>` / `<KK_MaterialEditor>` element**. We read only the
+first. So the difference set needs no probe -- it is "every shader a zipmod manifest registers".
+
+Read directly from `[xukmi][KK] Vanilla Plus v1.3.1.zipmod`: its `<KK_MaterialEditor>` section registers
+**14** shaders, including `xukmi/EyeWPlus`, `xukmi/MainAlphaPlus` and `xukmi/SkinPlus` -- all three names
+we have been chasing.
+
+⇒ **c07 and c08 merge into one cell**, titled *we do not read the zipmod manifest's `<MaterialEditor>`
+section*. ⇒ **And it is a defect, not a product decision** -- reading that section implements the
+original's second registration source. My previous note's "opening gate A is a design decision" was
+wrong, and it was wrong because I assumed our list was the original's list. ⇒ And `MainItemPlus` being
+the sole exception is explained: someone special-cased the one name they needed instead of reading the
+source.
+
+⇒ **The pilot question dissolves**: once that section is read, `EyeWPlus` becomes `registered=true` by
+itself and `XukmiEyeWhite` immediately has traffic -- the pilot needs no decision first.
+
+## AR214  Correction from B line: the cache that ate `HAIRCOLOR` was the CLI's output folder
+
+I told B line a sql-key bump could narrow it. **Wrong for that case.** The line was
+`ok-extract: cache hit <outdir>, skip reparse` -- the whole parse was skipped because the output folder
+already had a `manifest.json`, which the game folder's `.ok_cache.sqlite` has nothing to do with. The
+narrow fix is a fresh output folder; `OK_NOCACHE=1` also works. **So "a path skipped by a cache" has two
+different caches behind it, and the advice differs** -- B line logged it as cause ⑤ in its own numbering
+(`09dbfc15c`); in this ledger it belongs under cause ③ (a line on a path we did not take) with the cache
+named, because which cache it is decides the fix.
+
