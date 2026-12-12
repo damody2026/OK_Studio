@@ -609,6 +609,13 @@ pub(crate) fn resolve_head_detail_texture(
     }
     // ChaListDefine.CategoryNo values from ChaListDefine.cs.
     let Some((cat,id,keys,tint))=head_detail_source_spec(card,&ln) else {return;};
+    // **Which card colour each head detail is tinted with, at the point it is chosen.** The iris
+    // (`cat` 408) takes `mix4(card.eye_color, card.eye_sub_color, 0.65)` -- and `card.eye_color` is the
+    // field `card.rs:1919`'s `> 0.05` floor can skip, in which case the mix runs on the **default**
+    // (a blue) instead of the card's near-black. So that floor's blast radius is the whole iris tint,
+    // not one pupil field, and this line is what says so per card (2026-12-12).
+    crate::profile::line(format!(
+        "ok-extract: HEADDETAIL part={ln} cat={cat} id={id} keys={keys:?} tint={tint:?}"));
     // **Which colour we actually give which slot**, unconditional. `rendEyelineUp` carries two materials on one
     // id: slot 0 is `EyelineUpTex * eyelineColor` (the stroke) and slot 1 is `EyelineShadowTex * skinMainColor`
     // (the kage; `ChaControl.cs:4046/4073`, `Docs/ERROR_LOG.md` E-196). A reading of the *picture* cannot tell
