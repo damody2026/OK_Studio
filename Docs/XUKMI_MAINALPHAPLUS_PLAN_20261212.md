@@ -752,3 +752,52 @@ B 線在兩側各掛一支藏臂（`cf_O_eyeline`；我們這側藏的是上眼�
 ⇒ **而落點 1′ 現在是一個「不要變壞」的落點** ——
 那本身就說明這一刀在 c08 上**不是為了那個數**做的。
 
+---
+
+## `SkinPlus` 的 varyings 推出來了（2026-12-12，讀的是它自己的 vertex program）
+
+**FORWARD 的 vertex 是 type 15、blob 2**（不是 17 —— type 17 是 fragment；我第一支探查把篩選寫成
+type 17 ＋ 無關鍵字，所以在 vertex 清單裡找不到東西）。
+sha256 `1dbcf7cecb9c56485e6f4936538816591b27446c116a5c138e3a6474c6f094a4`，35 行。逐行對上：
+
+| 行 | 做什麼 | 結論 |
+|---:|---|---|
+| 1–4 | `r0 = objectToWorld × v0` | `r0` ＝ **世界座標** |
+| 5–8 | `o0 = viewProj × r0` | clip position |
+| 9 | `o4 = r0.xyzw` | **`o4` ＝ 世界座標（含 w）** |
+| 10 | `o1 = v3.xyzw` | **`o1` ＝ 頂點色** |
+| 11–12 | `o2.xy = v4.xy`、`o2.zw = v5.xy` | **`o2` ＝ UV0 ＋ UV1** |
+| 13–14 | `o3.xy = v6.xy`、`o3.zw = v7.xy` | **`o3` ＝ UV2 ＋ UV3** |
+| 15–21 | 法線乘 `cb0[4..6]` 再 normalize | **`o5.xyz` ＝ 世界法線** |
+| 22–29 | 切線乘 `cb0[0..2]` 再 normalize；`o6.w = v2.w` | **`o6` ＝ 世界切線 ＋ 切線符號** |
+| 30–34 | `cross(tangent, normal)` 再 normalize | **`o7.xyz` ＝ bitangent** |
+
+⇒ 而 **pixel 讀到 `v8.x` 並拿它當正負號**（`v8.x!=0 ? r2 : -r2`），
+**而 vertex 只宣告到 `o7`** ⇒ **`v8` 不是 vertex 輸出，是 `SV_IsFrontFace`（front）。**
+
+### 所以那一行 varyings 是
+
+```cpp
+if(R==EKKRuntimeMaterialRecipe::XukmiSkin)return Common+TEXT(
+ "v1=VertexColor;"
+ "v2=float4(UV.x,1-UV.y,SecondaryUV.x,1-SecondaryUV.y);"
+ "v3=float4(ThirdUV.x,1-ThirdUV.y,FourthUV.x,1-FourthUV.y);"
+ "v4=float4(wp,1);v5=float4(wn,0);"
+ "v6=float4(normalize(t),sign(dot(cross(wn,t),b)));"
+ "v7=float4(normalize(cross(normalize(t),wn)),0);"
+ "v8=float4(front,0,0,0);\n");
+```
+⇒ `v6.w` 用樹裡既有的寫法（`XukmiItem`／`ForgeMDK` 那一行就是
+`sign(dot(cross(wn,t),b))`）—— 那與原作的 `v2.w`（mesh 自己的切線 w）是同一個量。
+⇒ **而 `v7` 有一個要留意的方向問題**：原作算的是 `cross(tangent, normal)`（行 30–31 的順序是
+`r1.yzx*r0.zxy - r0.yzx*r1.zxy` ＝ `cross(r1,r0)` ＝ `cross(切線, 法線)`），
+**那是 `-cross(wn,t)`** ⇒ 所以上面寫成 `cross(normalize(t),wn)` 而**不是** `normalize(b)`：
+樹裡的 `b` 的手性由 UE 決定，而這裡要的是原作那個順序。
+**這一點是這一行唯一可能寫錯而不會編譯錯的地方，所以它在這裡被寫下來。**
+
+### 下一步（UE 側七處，已有清單）
+
+enum 72 → 兩個巨集 → `Names[]` 尾端 `M_XukmiSkin` → 三個上界（`Recipes()` 迴圈、
+`Varyings` 範圍、`ShadowSubmit:20` 的 `Known`）→ 這一行 varyings → blend（`One OneMinusSrcAlpha`
+⇒ 與 `ForgeEyeWhiteLod` 同為 `BLEND_AlphaComposite`）→ 一支 spec → `-MissingOnly` 烘 parent → 兩個目標。
+
