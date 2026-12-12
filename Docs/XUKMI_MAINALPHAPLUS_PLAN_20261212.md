@@ -2313,4 +2313,45 @@ KKUTSalpha  FORWARD=**0.0，而它帶著屬性名 `_CullMode`** ⇒ **由屬性�
 | `ForgeGlasses` 對 `KoikanoGlasses0..11` | Forge 這邊 ✓；**Koikano 查不了** |
 | `ForgeStudioAlpha` 對 `ForgeStudioOpaque` | **兩邊都 ✓ ⇒ 劃掉** |
 | `KKUSSAlpha` 對 `KKUTSAlpha` | **`KKUSSAlpha` ✓；`KKUTSAlpha` ✗ ＝ 真缺陷 ＋ 第三種形狀** |
+### 那個版本問題：**我們自己的轉抄混著兩版**（2026-12-12）
+
+協調者要我用一行 grep 答「我們那幾支 Xukmi 的轉抄是從哪一版抄的」。那些 `.inl` 自帶來源注：
+
+| 轉抄 | 來源注逐字 | 判讀 |
+|---|---|---|
+| `XukmiEyeWhiteBindings.inl` | `Installed xukmi/EyeWPlus (Vanilla Plus **1.3.1**)` | **舊版** |
+| `XukmiSkinBindings.inl` | `Installed xukmi/SkinPlus (Vanilla Plus **1.3.1**)` | **舊版** |
+| `MainItemPlusProgram.inl` | `from installed Vanilla Plus **1.7.2**` | 裝著的那一版 |
+| `XukmiItemBindings.inl` | `Installed xukmi/MainItemPlus`（**沒有版本**） | 而它的 DXBC sha `bbae2a64…` **與 `MainItemPlusProgram.inl` 的一樣** ⇒ **同一包 ⇒ 1.7.2** |
+| `MainOpaquePlusProgram.inl` | `from installed Vanilla Plus xukmi/MainOpaquePlus`（**沒有版本**，只有 sha） | **來源注沒寫版本** |
+
+⇒ **命中協調者的判讀②與③兩支**：
+* **②真的缺口**：`XukmiEyeWhite` 與 `XukmiSkin` 抄的是 **1.3.1**，而這棵樹裝的是 **1.7.2**
+  （`MainAlphaPlus` 在兩版之間 **65 → 83 個屬性**）⇒ **那兩支可能少了新版的輸入。**
+* **③來源注沒寫版本**：`MainOpaquePlus` 與 `XukmiItem` ——
+  **而 `XukmiItem` 可以用 sha 反推（與 1.7.2 那支相同）**，`MainOpaquePlus` 只有 sha、沒有可比對的對象。
+⇒ **而最要緊的不是「有一支舊」，是**同一棵樹裡混著兩版****：
+**`XukmiSkin`（1.3.1）與 `XukmiItem`（1.7.2）會同時出現在同一個角色上。**
+
+### 而 B 的四件：**③④我們已經有了，而 ① 的資料也在**
+
+* **④讀回**：`placement.rs:122-133` **已經有一個 `EYEDEPTH` 診斷**，
+  印 `_Alpha`／`_AlphaOptionZWrite`／`_AlphaOptionCutoff`／`_CullOption`／`_Cutoff`／`_alpha_a`／`_alpha_b`
+  ⇒ **協調者那第四件已經存在**（今晚第四次）。
+  **而它旁邊的注解（`:124`）寫著作者預期 `_AlphaOptionZWrite` 1 **AND** `_AlphaOptionCutoff` 0** ——
+  **那正是我今天推翻的那個前提**（clip 比的是 `_MainTex.a`，不是 `_Alpha`）
+  ⇒ **那條注解要改，而那個檔是 A 線的 ⇒ 交給他們，我不碰。**
+* **①觸發條件的資料**：`_Cutoff` 讀得到（`accessories.rs:1089`）；
+  而 shader 資產屬性預設那一層**我們其實有機具**（`skin_source.rs:69`、`shader_states.rs:194` 都在讀
+  `m_DefValue[i]`）⇒ **所以「我們只讀第三層」不是沒有能力，是這一條路上沒有接。**
+
+### ⇒ 而 `KKUTSAlpha` 那個缺陷因此**更強**
+
+```
+KKUTSAlphaBindings.inl:178  {TEXT("_CullMode"),2,false,FLinearColor(**2.0f**,0,0,0),TEXT("")}
+⇒ **我們的轉抄裡已經記著 `_CullMode` 的預設 ＝ 2（BACK ⇒ 單面）**
+⇒ 而 `OKRuntimeSharedMaterialTwoSided` 把 `KKUTSAlpha` 當雙面
+⇒ **所以這不是「我們沒有那個資料」，是**我們有，而那張名單不看它****
+```
+⇒ **那把它從「缺一層資料」變成「一個常數蓋掉了手邊的資料」** —— **而那是第三類（我們自己的決定）最乾淨的一個實例。**
 
