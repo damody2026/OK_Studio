@@ -1661,6 +1661,10 @@ pub(crate) fn color_accessory_meshes(
             // branch already substitutes the shader's white default for exactly that case -- so the
             // question is never "is the branch missing" but "which field kept it from firing". One line,
             // four fields, because any one of them alone reads as the answer (2026-12-12).
+            // **And the entry line below is what tells "the condition was false" from "this function is
+            // not on the card's path at all".** A missing `HAIRALBEDO` alone cannot: the fifth way an
+            // instrument stays silent is that the code producing it never ran this pass. Reading the code
+            // instead gives a plausible answer derived from two unverified conditions (2026-12-12).
             let slot_name = m.mat.as_ref().and_then(|mat| mat.slot("_MainTex")).unwrap_or("-").to_owned();
             crate::profile::line(format!(
                 "ok-extract: HAIRALBEDO part={} material={} null_main={null_main} main_from_me={main_from_me} \

@@ -717,6 +717,19 @@ impl<'a, 's> PushCtx<'a, 's> {
                     "ok-extract: HAIRSHADOW part={} material={} from={from} delivered={:?} asset={asset:?} \
                      me={me_shadow:?} (shader's declared default is 0.628)",
                     mesh.name, mesh.mat.as_ref().map_or("-", |m| m.name.as_str()), part.shadow_color));
+                // **And what we hand over as the hair's albedo, on the same line's path.** The reference
+                // binds a *null* `_MainTex` on `cf_m_hair_b_01_00` at runtime while we deliver a 1024
+                // texture, and the white-8x8 substitute for a null slot lives on the **accessory** path
+                // (`accessories.rs` `color_accessory_meshes`), which a `hair_b` part never enters -- so a
+                // missing `HAIRALBEDO` there says nothing about this one. `slot_name=-` would mean the
+                // serialized material authored no `_MainTex` either; a name means the asset records one
+                // and only the running game drops it (2026-12-12).
+                crate::profile::line(format!(
+                    "ok-extract: HAIRTEX part={} material={} slot_name={} texture_name={} png_bytes={}",
+                    mesh.name, mesh.mat.as_ref().map_or("-", |m| m.name.as_str()),
+                    mesh.mat.as_ref().and_then(|m| m.slot("_MainTex")).unwrap_or("-"),
+                    if mesh.texture_name.is_empty() { "-" } else { mesh.texture_name.as_str() },
+                    mesh.texture_png.as_ref().map_or(0, Vec::len)));
             }
         }
         if let Some(color) = me_material_color(me_color, outfit, role, property.as_deref(), &mesh, "linecolor") {
