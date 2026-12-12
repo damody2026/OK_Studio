@@ -1977,8 +1977,15 @@ pub fn apply_head_shape_keys(
         let name_of = |id: i64| -> String {
             skel.tfs.get(&id).map(|t| t.name.clone()).unwrap_or_else(|| format!("<{id}>"))
         };
+        // `cf_J_Eye_txdam_L`/`_R` are in this list although nothing here writes them: they sit between
+        // cf_J_Eye_tx and cf_J_Eye_tz in the parent chain and are NOT in `DST_HEAD`, so the face sliders
+        // never touch them and whatever transform they carry comes from the bind alone. That makes them
+        // the one input on this chain we cannot reach from the card, so a probe on the original finding
+        // them non-identity would be a gap with no further derivation needed -- print them to know which
+        // of those two worlds we are in (2026-12-12).
         for want in [
             "cf_J_Eye_tx_L", "cf_J_Eye_tx_R", "cf_J_Eye_rz_L", "cf_J_hitomi_tx_L", "cf_J_FaceBase",
+            "cf_J_Eye_txdam_L", "cf_J_Eye_txdam_R", "cf_J_Eye_tz",
         ] {
             let found = skel.tfs.iter().find(|(_, t)| t.name.eq_ignore_ascii_case(want));
             let Some((id, t)) = found else {
