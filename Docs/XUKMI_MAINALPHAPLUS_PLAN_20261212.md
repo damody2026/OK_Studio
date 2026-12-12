@@ -1844,4 +1844,47 @@ blend／zWrite／zTest／**cull**／stencil／屬性名）**，而要先找到�
 
 ⇒ **而我還沒做那趟探針** —— 這一節報的是**曝險（49 個）與四對不對稱**，
 **不是「哪幾個是錯的」。**
+---
+
+## `cb0[40].z` 解開了：它是 **`_Alpha`**，不是 `_Color.a`（2026-12-12）
+
+協調者問 `o0.w = r0.w * cb0[40].z` 裡那個常數是不是 `_Color.a`。**逐位元組解出來不是。**
+
+```
+要找的位元組偏移 = 40*16 + 8 = **648**
+$Globals（size 800、61 個 vector）：
+  off=640  dim=1  _AnotherRampFull
+  off=648  dim=1  **_Alpha**          <<<<<< 648 正好是它，而 dim=1 ⇒ 它就是那一個 float
+  off=656  dim=4  _LineColorG
+```
+
+⇒ **所以「看不見」那一半的名字是 `_Alpha`。**
+⇒ **而 `_Color` 根本不是這支 shader 的屬性**（我早先數過：`xukmi/MainAlphaPlus` 有 **65 個屬性、而沒有
+`_Color`**）⇒ 那個「全域 `_Color` ＝ 0,0,0,0」**走不到這支 shader 的輸出 alpha**
+⇒ **一個材質上有值、而那支 shader 不讀它，那個值就不存在** ——
+**而這正是今晚那一族（「在那裡」不等於「被用到」）的第五個實例，而這一次它救的是一個**名字****。
+
+### 所以決定性的材質值是**三個**，不是兩個
+
+| 屬性 | 它決定什麼 | 機制成立需要 |
+|---|---|---|
+| **`_Alpha`** | FORWARD 的輸出 alpha（`o0.w = r0.w * _Alpha`） | **≈0** ⇒ 畫面上 0 px |
+| **`_AlphaOptionZWrite`** | FORWARD 的 ZWrite（那個 pass 的狀態由它驅動） | **1** ⇒ 深度照寫 |
+| **`_AlphaOptionCutoff`** | 配 `_Cutoff` 的 clip 要不要做 | **0（不 clip）** ⇒ 否則 alpha 0 的 fragment 會被 **discard**，**那就連深度也不寫** |
+
+⇒ **第三個是我加的，而它是一個會讓整個機制反過來的條件**：
+**一個被 clip 掉的 fragment 不寫深度** ⇒ **所以「alpha 0 ＋ ZWrite On」只在沒有 clip 時才是一個深度遮罩。**
+⇒ 而 OUTLINE pass 那一條路不受這個影響（它 `zWrite=1` 無條件），**但它的 blend 是 `One Zero`
+⇒ 它畫出來是不透明的** ⇒ **若它真的畫了，畫面上不會是 0 px** ⇒ **所以 OUTLINE 那一支候選與
+「畫面 0 px」互斥，除非它整個被 clip 掉（而那時它也不寫深度）**
+⇒ **⇒ 剩下唯一自洽的機制就是 FORWARD：`_Alpha`≈0 ＋ `_AlphaOptionZWrite`=1 ＋ 不 clip。**
+
+### 修法的兩半（落刀前寫清楚，而協調者已原則批准）
+
+1. **讓那個部件的輸出 alpha 跟著那個來源值**（`_Alpha`＝0 時就透明 ——
+   而我們現在在那裡畫 **36,635 px 的白**）；
+2. **而讓它在那個階段寫深度**（我們現在是 `BLEND_AlphaComposite` ⇒ 不寫）。
+⇒ **兩半要一起**：只做 1 ＝ 什麼都沒有；只做 2 ＝ 一塊白板蓋住虹膜。
+⇒ **而爆炸半徑要先列**：那個改動影響的是**只有眼白**，還是整個 `Translucent` 名單
+（`KKRuntimeSharedMaterial.cpp:784`，約 28 個成員）⇒ **若只能全名單一起改，就先不要改。**
 
