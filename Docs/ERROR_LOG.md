@@ -1,3 +1,20 @@
+## 2026-12-12 我的備份靜默地只抓到一部分，而那個數字就印在螢幕上、我沒去讀它
+
+要改另一條線的 stage 設定前，我先備份它的 `Saved\Config`：
+`Copy-Item $cfg $bak -Recurse`，輸出說「**1 個檔**」。
+**而前一次呼叫才剛列出那個資料夾有 3 個檔。** 我沒拿這兩個數字對一下，就去動設定了。
+
+事後看，備份裡只有 `CrashReportClient\…\CrashReportClient.ini` ——
+**我真正要保護的 `Windows\GameUserSettings.ini` 根本不在裡面**；
+而還原那一步也當場失敗（`Copy-Item -Recurse` 把目錄套進了 `Config\Windows\Windows`）。
+
+結局沒事：我改用**只移除我自己加的那一節**（`[OKGameRoot]`），
+把讀卡器關機時自己寫的 `[ScalabilityGroups]` 等留著，`stage.json` 的 `staged_at` 未動。
+
+**而重點不是結局，是：我以為我有的那張安全網，當時並不存在。**
+⇒ 處置寫進 [MEASUREMENT_RULES.md](MEASUREMENT_RULES.md)：
+**一個備份要當場數它，而那個數字要跟剛剛列出來的對**；
+**還原時精確地只撤銷你加的那一樣東西**，因為那個程式在你跑它的時候也寫了東西。
 ## 2026-12-12 我绕过自己刚写的工具，立刻踩到它正是为了挡的那一步
 
 **做了什麼**：要回答「十二张卡哪几张皮肤饱和度高」，我去读既有的 `tx2_c*.err` dump，
