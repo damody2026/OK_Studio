@@ -2565,6 +2565,59 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-12（一百七十四）Vanilla Plus 的 manifest 注册 **15 支**，而那张表就是闸 B 的工作量
+
+### 一、清单（读 `F:\Koikatsu\Koikatsu1\Koikatu\mods\[xukmi][KK] Vanilla Plus v1.3.1.zipmod` 的 `manifest.xml`）
+
+| # | 名字 | 我们有 UE 程式？ | 12 张卡的 `want=` 笔数 | 目前 `became=` |
+|---|---|---|---|---|
+| 1 | `xukmi/SkinPlus` | 无 | **1**（c08） | Forge（`ME_SHADER_HELD` 刻意拒） |
+| 2 | `xukmi/SkinPlusReflect` | 无 | 0 | — |
+| 3 | `xukmi/SkinPlusTess` | 无 | 0 | — |
+| 4 | `xukmi/SkinPlusTessReflect` | 无 | 0 | — |
+| 5 | `xukmi/HairPlus` | 无 | 0 | — |
+| 6 | `xukmi/HairFrontPlus` | 无 | 0 | — |
+| 7 | `xukmi/EyePlus` | 无 | 0 | — |
+| 8 | **`xukmi/EyeWPlus`** | **有**（`XukmiEyeWhite=71`） | **4**（c08） | **`xukmi/EyeWPlus`**（已通） |
+| 9 | `xukmi/MainOpaquePlus` | 无 | 0 | — |
+| 10 | `xukmi/MainOpaquePlusTess` | 无 | 0 | — |
+| 11 | **`xukmi/MainAlphaPlus`** | 无（**具名替身** `XUKMI_STANDIN`） | **4**（c07） | Forge 替身 |
+| 12 | `xukmi/MainAlphaPlusTess` | 无 | 0 | — |
+| 13 | **`xukmi/MainItemPlus`** | **有**（`XukmiItem`） | **0** | — |
+| 14 | `xukmi/MainItemAlphaPlus` | 无 | 0 | — |
+| 15 | `xukmi/Debug/WireframeTess` | 无（除错用） | 0 | — |
+
+⇒ **15 支而不是 14 支**（第 15 支是 Debug 的）；**有车的只有三支**：`EyeWPlus`（4，已通）、`MainAlphaPlus`（4，替身）、`SkinPlus`（1，刻意拒）。
+⇒ **所以排程依据很窄**：**除了这三支，其余 12 支在这个语料上一张卡都不问。**
+
+### 二、而一个顺手的闭合：**`xukmi/HairPlusTess` 不在那份 manifest 里**
+
+c03（与我前一轮扫到的 c09）要求的是 **`xukmi/HairPlusTess`**，而那份 manifest 注册的是 `HairPlus` 与 `HairFrontPlus`，**没有 `HairPlusTess`**
+⇒ **所以它的 `registered=false` 不是我们比原作严，是那个名字真的没有被任何来源注册**
+⇒ **而那与 B 线量到「参考机的 KK 也载不进 c03／c09 的牙齿」一致** ⇒ **那一格关掉，而理由现在是双边的。**
+
+### 三、而「那个 0.04 下限」是一个**被复制过四次**的形状（协调者问的那个数）
+
+| 位置 | 闸 | 挑的是什麼 | 状态 |
+|---|---|---|---|
+| `card.rs:1919` | `> 0.05` | 瞳孔渐层（`pupils[i].grad_scale` 附近） | **未检查** |
+| `card.rs:1980` | **`> 0.15`** | 肤色（`skinMainColor → skinColor → mainColor → color`） | **未检查，而它的下限是头发那个的近四倍** |
+| `card.rs:1988` | `> 0.05` | 肤色的第二段 | **未检查** |
+| `card.rs:2059` | `> 0.04` | 头发（已查清、已修、臂挂着） | 定案 |
+
+⇒ **所以这一类问题有四个成员，而只有一个被检查过** ⇒ **而肤色那个 0.15 的分量最大：一张刻意深肤色的卡会被换掉**（**未观察到，c12 的肤色不深**）。
+
+### 四、而眼线色**没有**那个回退 ⇒ ④⑥是两个独立的 c12 特例
+
+`card.rs:1928-1933`：`eyebrowColor` 与 `eyelineColor` **都是直读 `parse_color`，没有任何下限或候补栏位**
+⇒ **所以 c12 的眼线色不会被换掉** ⇒ **协调者那两支判读里的「没有」成立** ⇒ **④（下眼线位置）与⑥（上眼线色调）不能并进髮色那一格，各自是独立的 c12 特例。**
+
+### 五、而三格仍然是三格（并格撤回的纪录）
+
+**c07（接受＋替身不完整）／c08 `EyeWPlus`（已通）／c08 `SkinPlus`（具名刻意差）** —— **三个机制。**
+**而它被併过又被拆开**，原因是一个被撤回的前提（「我们没读 zipmod manifest 的 `<MaterialEditor>` 区块」—— 那条路在 `accessories.rs:640-660` 本来就有）
+⇒ **而拆开它的是那个 `why=` 栏位的值本身**：**`tree-no-usable-registration` —— `usable` 就在名字里。**
+
 ## 2026-12-12（一百七十三）`xukmi/*` 的全盘点：**三个不同机制，而那个「no card reaches it yet」已经过期**
 
 ### 一、12 张参考卡上每一笔 `want=xukmi/*`（既有 log，无需重跑）
