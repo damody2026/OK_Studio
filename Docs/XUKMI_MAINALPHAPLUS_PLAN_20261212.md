@@ -1568,3 +1568,63 @@ B 線那一趟的 n：**原作 2,214 / 我們 2,418 ⇒ 我們多約 204 px（9%
 **而這三格原作那一側根本沒有問題。**
 ⇒ **所以「接下來是在修路還是在換程式」漏掉了第三個、而且最便宜的選項：**改我們自己的決定****。
 
+---
+
+## 我今天那個 `color²` 預測**是錯的**（那支「印出呼叫點」的診斷當場推翻它，2026-12-12）
+
+我今天報過：註冊 `xukmi/SkinPlus` 會讓 `is_kkuts` 變 false ⇒ `_Color` 的中和（`head_body.rs:397`）停，
+而 `:1052`／`:1068` 那個烘（不看 `is_kkuts`）照烘 ⇒ **`0.35×0.35 = color²` 會自動發生**。
+**那個推論建立在「眼線走 `:1068` 那個呼叫點」上，而那一條是我從注解讀來的，沒有讓程式自己說。**
+
+### 讓它自己說（c08，KK 樹，一趟 CLI）
+
+```
+ok-extract: EYELINETINT site=head_body.rs:576-me-maintex part=cf_O_eyeline
+            material=cf_m_eyeline_00_up tint_in=[1.0, 1.0, 1.0, 1.0] in_rgb=Some((65, 250)) out_rgb=None
+ok-extract: EYELINETINT site=head_body.rs:576-me-maintex part=cf_O_mayuge      material=cf_m_mayuge_00
+ok-extract: EYELINETINT site=head_body.rs:576-me-maintex part=cf_O_eyeline_kage material=cf_m_eyeline_kage
+ok-extract: eyeline color written=_Color part=cf_o_eyeline_low tint=[0.976, 0.887, 0.662]
+            me_color=None prefab_was=Some([1.0, 1.0, 1.0, 1.0])
+```
+
+⇒ **上眼線走的是 `:576`（ME main-texture 那一支），不是 `:900`、也不是 `:1068`** ——
+**而它的 `tint_in` 是 `[1,1,1,1]`（恆等）⇒ 那裡根本沒有烘進任何顏色。**
+⇒ **所以在 c08 上，註冊 `SkinPlus` 不會產生 `color²`：沒有東西在烘，就沒有東西會翻倍。**
+⇒ **而下眼線走的是另一條路**：卡的 `eyelineColor` 被**寫進 `_Color`**（`prefab_was=[1,1,1,1]`）
+⇒ **同一張卡上，上下眼線用的是兩個不同的機制** —— 而那正是「一張卡的兩個部件不必走同一半」的實例。
+
+### 而兩個注解互相矛盾，而兩個都不是 c08 的情形
+
+- `:1068` 的注解說它是「**the one the eye lines actually take** when the card has no MaterialEditor
+  main texture for them」 ⇒ **c08 有 ME main texture，所以它走 `:576` 並 return** ⇒ 那句在 c08 上不成立；
+- 而 `:1068` 的注解又說 `:891`（現在 `:900`）是「gated on nose/brow」 ⇒
+  **而 `:887-890` 那個閘現在含 `ln.contains("eyeline")`** ⇒ 兩句不可能都對。
+⇒ **這是一個「註解寫對了當時、而另一半後來改了」的實例** ⇒ **要靠印出來的那一行，不是靠注解。**
+
+⇒ **已通知 A 線**（那個 `color²` 是我交給它、而且說要同批落的；現在那個理由在 c08 上消失了）。
+⇒ **而仍然未答**：**c12 上走哪一個呼叫點**（`:1068` 的注解自己說「c01 與 c12 不必走同一個」）
+⇒ 一趟同樣的 CLI 就有。
+
+### 這一趟的誠實邊界
+
+`exit=1`（6,492 行）—— 那趟 `--oklib card` 在最後失敗了（這棵樹的 Rust release 執行檔是
+10:05:33 的，而另一條線的未提交改動讓我不能重建它）。**但那些 `EYELINETINT` 行在失敗之前就印完了**
+⇒ **呼叫點那個結論成立，而「這張卡能不能轉成 OK 卡」這一趟沒有答。**
+
+## 補償值與「中和／烘」配對的全樹盤點（第一遍，2026-12-12）
+
+| 類 | 找到的 | 判讀 |
+|---|---|---|
+| **補償值**（為了補一個缺陷而存在的常數） | **只有 `OK_EYES_OPEN_MAX=0.67` 一個**自報 | 全樹搜「自己宣告是補償」的注解，其餘命中全是第三方（PhysX／MuJoCo／DreamGUI）或無關的 |
+| **顯示政策（新發現，不在那張清單上）** | **`_LightColor0` → 白，五支 shader 家族各一行**（`KKForgeAlpha`／`KKForgeItem`／`KKForgeOpaque`／`KKMainItemPlus`／`KKMainOpaquePlus`，注解都是「Camera-parented maker light. The constant on the draw is not used.」） | **刻意、而且在呼叫點有記** ⇒ **政策，不是缺陷** ⇒ **要加進那張清單**（它解決的是：我們的場景沒有 Unity 的燈光組） |
+| **已在清單上的** | `_ShadowColor` → 白（`KKRuntimeSharedMaterial.cpp:485`，同一處） | 無變化 |
+| **中和／烘配對** | c08 的上眼線：**`:576`，恆等 tint** ⇒ **沒有配對**；下眼線：**`_Color` 直接寫** ⇒ 另一個機制 | **我原本列的那三個配對，第一個在 c08 上不成立** |
+
+### 而這一遍的方法有一個明寫的盲點
+
+我搜的是**自己宣告是補償的注解**（`compensat`、`our … is larger`、`remove it when …`）
+⇒ **一個沒有這麼寫的補償值搜不到** ——
+**而那正是「一張手寫的順序表是一個沒有來源的決定」那條規矩的同一個問題**：
+**沒有來源的常數也沒有關鍵字。**
+⇒ **所以這個「只有一個」是「只有一個**自報**的」，不是「只有一個」。**
+
