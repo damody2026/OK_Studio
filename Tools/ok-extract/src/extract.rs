@@ -3180,6 +3180,28 @@ pub(crate) fn extract_session_from_info(
                                 "ok-extract: IRISST part={key} st={:?} settings={:?} settings10_13={:?}",
                                 runtime.st(0.,0.), runtime.settings,
                                 [runtime.settings[10],runtime.settings[11],runtime.settings[12],runtime.settings[13]]));
+                            // **這個部件的材質自己帶了哪些 `*_ST_*`**（2026-12-12）。`_overtex1_ST`／
+                            // `_overtex2_ST` 在參考那一側是 (1.0561, 1.1361, -0.0318, -0.0066)，而我們
+                            // 回讀是單位 —— 而那**不足以說我們沒有那個值**：`ffi.rs:2603-2606` 對任何
+                            // `*_ST` 都會從 `{name}_x..w` 四個 float 組出來（預設單位），而
+                            // `unity.rs:4117-4124` 對**每一個** `m_TexEnvs` 條目都呼叫
+                            // `store_tex_env_transform`，所以 bundle 寫的 ST 本來就會進 `mat.floats`。
+                            // ⇒ 於是「我們是單位」有兩種身分：**材質真的是單位**，或**UE 那一側沒去讀它**
+                            //   （`KKPreviewActor.cpp:6844` 只在 `shader_kind == 7`／main_skin 下讀
+                            //    `_overtex*_ST`，而虹膜不是）。這一行把第一種身分量掉 —— 而它是那兩者
+                            //   唯一的分辨點，否則一個單位的回讀會被讀成「我們沒有算」。
+                            if std::env::var("OK_IRISST_FLOATS").is_ok() {
+                                let mut st: Vec<String> = part.source_material.as_ref()
+                                    .map(|m| m.floats.iter().filter(|(k,_)| k.contains("_ST_"))
+                                        .map(|(k,v)| format!("{k}={v}")).collect())
+                                    .unwrap_or_default();
+                                st.sort();
+                                let line=format!("IRISST-FLOATS part={key} shader={} st_floats={} [{}]",
+                                    part.source_material.as_ref().map(|m|m.shader.as_str()).unwrap_or("<none>"),
+                                    st.len(), st.join(" "));
+                                eprintln!("ok-extract: {line}");
+                                crate::ffi::ffi_log(1,&line);
+                            }
                             draw.apply(runtime.st(0.,0.),&runtime.raw_uvs,&mut part.uv2,&mut part.uv3);
                             // EyeLookMaterialControll overrides MainTex ST each Update.
                             // Its transform is already on the dynamic UV stream.
