@@ -801,3 +801,64 @@ enum 72 → 兩個巨集 → `Names[]` 尾端 `M_XukmiSkin` → 三個上界（`
 `Varyings` 範圍、`ShadowSubmit:20` 的 `Known`）→ 這一行 varyings → blend（`One OneMinusSrcAlpha`
 ⇒ 與 `ForgeEyeWhiteLod` 同為 `BLEND_AlphaComposite`）→ 一支 spec → `-MissingOnly` 烘 parent → 兩個目標。
 
+---
+
+## `SkinPlus` 搁置（2026-12-12，協調者裁決），而 `MainAlphaPlus` 的 pin 讀出來了
+
+### 搁置的理由，照裁決的順序
+
+```
+原本的動機：我們的上眼線比原作淺、暗核缺了（窗口讀數）
+藏臂之後  ：那個暗核**不是眼線畫的**（藏前藏後 38,31,39）
+          而只看眼線真的畫到的像素：最暗點 118（我們）對 120、均值 169.5 對 164.8、sd 56.5 對 60.3
+⇒ 動機作廢，而在 c08 這一層上我們**已經對了**
+```
+而我留下的兩個理由被逐個駁回，**而兩個都成立**：
+1. **「`_Color` 語義錯」不足以支撐** ——
+   我們的組合（已染色貼圖 × 中和成白的 `_Color`）與原作的組合（未染色貼圖 ＋ 一支不讀 `_Color` 的 shader）
+   **在那張卡上量出來差 2** ⇒ **那是「這個替身對這一族是好近似」的證據**；
+   **語義不同而合成後的結果相符，是一個可以接受的近似，不是一個待修的缺陷。**
+   而「別的卡可能看得見」是**沒有證據的假設**：12 張卡裡只有 c08 要 `SkinPlus`（1 筆）⇒ **「別的卡」是空集合。**
+2. **「將來同族的卡走得到」正是會腐爛的那個形狀** ——
+   **一支建好而沒有車的程式，沒有人會發現它壞了**（`EyeWPlus` 好幾個月那一次）。
+
+**觸發條件（可執行）**：**一張卡同時滿足 ①`want=` 帶 `xukmi/SkinPlus` ②它的 `eyelineColor` 不接近黑**
+⇒ 那時替身的乘法差得出來，而**那張卡就是驗收卡**。已落的生成器與兩個 `.inl` 留著（**沒有被 include**），
+生成器開頭已寫上搁置注解與恢復時的第一步。
+
+### `xukmi/MainAlphaPlus` 的 pin（同一套做法）
+
+| pass | 名稱 | blend | zwrite | cull | 無關鍵字 VS / PS |
+|---:|---|---|---|---|---|
+| 1 | OUTLINE | 1/0 | On | Front | t15 blob 0 / t17 blob 1 |
+| **2** | **FORWARD** | **5/10（SrcAlpha / OneMinusSrcAlpha）** | **Off** | **Off** | **t15 blob 2 / t17 blob 6** |
+| 3 | SHADOWCASTER | 1/0 | On | Off | t15 blob 10,11 / t17 blob 12,13 |
+
+**65 個屬性，而又一次沒有 `_Color`**（有 `_Alpha`、`_ReflectCol`、`_EmissionColor`、`_ShadowColor`、
+`_SpecularColor`、`_OutlineColor`、`_KKPRimColor`）。
+
+### 而它有 `SkinPlus` 沒有的那一樣：**一個真的會改變覆蓋的 blend 差**
+
+```
+原作 MainAlphaPlus FORWARD : SrcAlpha / OneMinusSrcAlpha ＋ ZWrite **Off**  ⇒ UE 的 BLEND_Translucent
+我們現在畫 cf_m_sirome_00 的替身 : M_ForgeAlphaMasked_Flat
+  而 ForgeAlphaMasked **不在** OKRuntimeSharedMaterialTranslucent 的名單裡
+  ⇒ OKRuntimeSharedMaterialBlendMode 回 **BLEND_Masked**（二值 alpha、ZWrite On）
+```
+⇒ **所以這一刀會把那個部件從「二值遮罩、寫深度」換成「半透明混合、不寫深度」** ——
+**那在原理上就會改變邊緣的部分覆蓋與遮擋順序。**
+⇒ **而那正是協調者在 `SkinPlus` 上要求、而我核掉的那個預期** —— **在這一支上它是對的。**
+⇒ **所以 `MainAlphaPlus` 的覆蓋落點要寫成「會變」並帶方向**（而不是「不變」）：
+**二值遮罩沒有部分覆蓋，所以我們現在的黑邊是硬切** ⇒ **換成半透明之後邊緣應該變軟、黑的外延變短**
+⇒ **而那與已量到的差同向**（**x880 我們的黑跑到 888、原作 832；x720 我們 873、原作 846** ⇒ 我們外延多 27～56）。
+⇒ **這一條是這兩支的對照**：**同一個「換 blend」的問題，`SkinPlus` 的答案是「不變」，`MainAlphaPlus` 的是「會變」**
+—— **而兩次都要讀那兩支名單式的狀態函式才知道，族名推不出來。**
+
+### 與原作不同的**顯示政策**清單（第一版，與補償值清單是兄弟）
+
+| 政策 | 內容 | 狀態 |
+|---|---|---|
+| `_ShadowColor`→白 | `EnableShadows=False` 時那個 uniform 被換白（`KKRuntimeSharedMaterial.cpp:480`） | 蓄意，有 spec 釘住 |
+| `OK_EYES_OPEN_MAX=0.67` | 量測用的桿子，補「我們的眼開比原作大」 | 蓄意，是補償 ⇒ 那一格修好要拿掉 |
+| 眼部材質的 `__OK_ForegroundStencil=1` / `ForegroundOcclusionOn=1` | 可能把我們那條下眼線推到臉的上面（c01 上我們畫了一條原作不顯示的線，而兩側貼圖完全相同：736 對 736 全部重疊） | **未驗**（B 線剛找到） |
+

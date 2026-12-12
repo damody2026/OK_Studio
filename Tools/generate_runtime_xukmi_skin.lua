@@ -1,3 +1,17 @@
+-- **SHELVED 2026-12-12, and nothing includes the two .inl it writes.** The cut was opened because our
+-- upper eyeline looked lighter than the original's and the dark core was missing; a hide-arm measurement
+-- (B line a82dc570d) then showed that core is not drawn by the eyeline at all (38,31,39 with the eyeline
+-- hidden), and that on the pixels the eyeline does draw the two sides already agree: darkest per column
+-- 118 (ours) against 120, mean 169.5 against 164.8, sd 56.5 against 60.3. So the recipe would be a
+-- no-regression swap, not a fix, and the coordinator shelved it.
+-- **Trigger to resume**: a card that BOTH asks for xukmi/SkinPlus (`want=` carries it) AND whose
+-- eyelineColor is not near black -- only then does the stand-in's multiply produce a measurable error,
+-- and that card is the acceptance card. Details and the six landing points:
+-- Docs/XUKMI_MAINALPHAPLUS_PLAN_20261212.md.
+-- **First step on resuming**: the FORWARD vertex is type 15 / blob 2 (type 17 is the fragment); a probe
+-- that filters for type 17 finds nothing on the vertex side. The varyings line is already derived in that
+-- document, including the one thing that can be wrong without failing to compile: the original's
+-- bitangent is cross(tangent, normal), so it is cross(normalize(t),wn) and NOT normalize(b).
 -- Generate the xukmi/SkinPlus recipe from the KK Vanilla Plus 1.3.1 zipmod's DXBC; never card data.
 -- The reference KK installation loads exactly this version (same bundle the eye-white recipe pins), so the recipe
 -- follows 1.3.1, not the KKS 1.7.2 build.
