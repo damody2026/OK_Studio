@@ -3713,6 +3713,23 @@ fn base_bundles_stage(game_root: &Path, parsed_card: &Option<CardInfo>, vanilla:
     let mut head_face_settings=parsed_head.face_runtime_settings(&head_main);
     head_face_settings[3]=if parsed_card.as_ref().map_or(true,|card|card.eyes_blink) {1.}else{0.};
     head_face_settings[11]=if head_has_eye_controller {1.}else{0.};
+    // **那三個 `EyeLook*Correct` 我們實際解析到多少**（2026-12-12）。它們是 UE 側
+    // `KKPreviewActor.cpp:10585` 的 `OKEyeCorrectOpenMax` 的三個輸入（slot 8／9／10），
+    // 而那條鏈是產品每幀跑的那一條 —— 所以這三個數不是診斷用的好奇，它們直接進畫面。
+    // 參考那一側量到的是 **Up 0 ／ Down 0.33 ／ Side 0.17**（十二張卡相同），
+    // 而 `unity.rs:3406` 的回退預設是 **0.1／0.3／0.1** ⇒ 三個都不一樣
+    // ⇒ **所以「我們讀到的是資產的值，還是回退到了那個錯預設」決定那條鏈對不對**，
+    // 而在這之前沒有人印過它。`unity.rs:3433` 的註解記著一次實機讀到 `up8 = 0`
+    // —— 而 0 正好**就是**參考那一側的 Up ⇒ 那一筆可能一直是對的而被當成了可疑。
+    // 兩邊都要看得到 ⇒ `eprintln!`（CLI）＋ `ffi_log`（讀卡器／遊戲）各一份。
+    if std::env::var("OK_EYECORRECT").is_ok() {
+        let line=format!("EYECORRECT head={head_main} up8={} down9={} side10={} \
+            open_min4={} fixed6={} gaze_gate11={} (fallbacks would be 0.1/0.3/0.1)",
+            head_face_settings[8],head_face_settings[9],head_face_settings[10],
+            head_face_settings[4],head_face_settings[6],head_face_settings[11]);
+        eprintln!("ok-extract: {line}");
+        crate::ffi::ffi_log(1,&line);
+    }
     let head_eye_materials=parsed_head.eye_material_settings(&head_main);
     eprintln!("ok-extract: head eye look materials {:?}",head_eye_materials.iter().map(|(k,v)|(k.as_str(),v[0],v[9])).collect::<Vec<_>>());
     // Emitted material passes may have a different display name but retain
