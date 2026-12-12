@@ -2565,6 +2565,41 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-12（一百七十八）虹膜那三个输入的**来源侧**：两侧都从卡的 hlUp／hlDown 来，而 `_expression` 不在一般载入路上
+
+### 一、原作那一侧（具名的行，读到的）
+
+```
+ChaControl.cs:4045  ChangeTexture(rendEye[i], mt_eye_hi_up,   fileFace.hlUpId,   MainAB, EyeHiUpTex,   ChaShader._overtex1, "")
+ChaControl.cs:4081  ChangeTexture(rendEye[i], mt_eye_hi_down, fileFace.hlDownId, MainAB, EyeHiDownTex, ChaShader._overtex2, "")
+ChaControl.cs:5500  material.SetFloat(ChaShader._isHighLight, value)        （每个 rendEye 一次）
+ChaControl.cs:5581／5590  renderer.material.SetTexture(ChaShader._expression, value2)
+```
+⇒ **`_overtex1`／`_overtex2` 是卡的上／下高光（`hlUpId`／`hlDownId`）**，**而它们的属性名是在 `ChangeTexture` 的参数里具名的**，不是猜的。
+⇒ **而 `_expression` 的写入点是 `:5581`／`:5590`（表情那一族，另有 `AhegaoPlugin` 改它的 offset）** ⇒ **不在一般的「载入一张卡」路上**
+⇒ **所以三个候选里 `_expression` 在来源侧大致排除**（**要完全排除，还要确认那趟原作截图没有触发表情路径**）。
+
+### 二、而我们这一侧：同一个来源，但走的是另一条路
+
+`appearance/eye_overlay.rs:30-37` 的注解与 `applies()` 写着：
+> **「the extra overlay slots are skipped on the iris, whose highlights come from the card's own hlUp/hlDown types instead (`appearance` 410/411)」**
+
+⇒ **所以 `!applies("cf_m_hitomi_00","overtex1")` 不是「我们不送那张贴图」** ——
+**它是「虹膜上不接受 ME 的 overlay 覆盖列，因为那两张由卡的 410／411 类型自己供给」**
+⇒ **与原作 `:4045`／`:4081` 的来源（`hlUpId`／`hlDownId`）是同一个** ⇒ **这一条不是差异。**
+⇒ **而「我们实际送到材质上的是哪四张、uniform 各是什麼」是落地侧，e-painpoints 从读卡器印**（分工：我答来源、它答落地）。
+
+### 三、所以这一格现在的形状
+
+| 候选 | 来源侧的答案 | 还缺什麼 |
+|---|---|---|
+| `_MainTex` | 两侧都是卡的 `hitomi` 贴图 | **逐张卡的实际内容比对**（只排除一个候选，不能当「贴图没问题」）|
+| `_overtex1/2` | **两侧同源**（`hlUpId`／`hlDownId`） | 我们**实际**送没送到（落地侧，e-painpoints）|
+| `_expression` | **不在一般载入路上**（`:5581`／`:5590` 是表情那一族）| 原作那趟截图有没有触发表情路径 |
+
+⇒ **而那三个 uniform（`_exppower`／`_isHighLight`／`_overcolor1/2`）**：`_isHighLight` 原作每个 rendEye 设一次（`:5500`）；
+`_overcolor1/2` 我们从卡的 `hl_up_color`／`hl_down_color` 送（`head_body.rs:53`）⇒ **与原作的 `ChangeSettingEyeHiUpColor` 同源。**
+
 ## 2026-12-12（一百七十七）那 9 次全套红的拆解：**8 支不同的测试，而只有 1 次是抖动**
 
 ### 一、时序（每一份 log 的具名失败行）
