@@ -651,6 +651,21 @@ pub(crate) fn me_shader_registration_in_tree(game_root: &Path, shader: &str,
         let usable=if XUKMI_WITH_UE_PROGRAM.iter().any(|n|shader.eq_ignore_ascii_case(n)) {
             crate::unity::shader_bundle_has_dxbc(&bundle,shader)
         } else if shader.to_ascii_lowercase().starts_with("xukmi/") { false } else {crate::unity::shader_bundle_has_legacy_dxbc(&bundle,shader)};
+        // **What adding a name to the list would actually buy.** The `false` arm above is a blanket
+        // refusal, so for a `xukmi/*` outside the list the real question -- does this bundle carry a
+        // program we could use? -- is never asked, and a reader cannot tell "we refused it" from "there
+        // was nothing to take". The bundle here comes from the zipmod that registered the name
+        // (`zipmod_bundle_named`), which is the same source a shader dump reads, so these two values say
+        // whether a one-line list addition is enough or whether `usable` would still refuse it.
+        if shader.to_ascii_lowercase().starts_with("xukmi/") {
+            crate::profile::line(format!(
+                "ok-extract: XUKMIUSABLE shader={shader} in_list={} usable={usable} \
+                 would_dxbc={} would_legacy_dxbc={} bundle={bundle_name} zip={}",
+                XUKMI_WITH_UE_PROGRAM.iter().any(|n|shader.eq_ignore_ascii_case(n)),
+                crate::unity::shader_bundle_has_dxbc(&bundle,shader),
+                crate::unity::shader_bundle_has_legacy_dxbc(&bundle,shader),
+                zip.file_name().map_or_else(|| "-".into(), |n| n.to_string_lossy().to_string())));
+        }
         if usable {
             me_shader_why("tree-usable");
             let found = (true, crate::unity::shader_bundle_declares_property(&bundle, shader, "_rimV"));
