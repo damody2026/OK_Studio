@@ -188,3 +188,63 @@ if (value?.Shader == null) { Logger.Log(...); return false; }
 **仍然沒做的**：那 14 支裡我們有幾支有 recipe（目前只有 `MainItemPlus` 與 `EyeWPlus` 兩支），
 所以第 1 步之後會有一批 `registered=true` 而 `became=` 替身的名字 —— **那是閘 B，而它的量就是那張清單。**
 
+---
+
+## 更正（2026-12-12，第二次）：**我們確實讀 zipmod manifest 的註冊** —— 上一節那個結論是錯的
+
+上一節寫「我們的閘 A 只讀 `default.xml`，所以差集就是被 zipmod manifest 註冊的名字」。**錯。**
+`accessories.rs:640-660` 就在解析 manifest 區段裡的 `<Shader … AssetBundle="…">`，取出 bundle 名、
+在 zipmod 裡找那個 bundle（`mods::zipmod_bundle_named`）—— 那條路存在，而它的結果就是日誌上的
+`why=tree-usable`／`tree-cached`／`tree-no-usable-registration`。
+
+**真正的閘是 `usable`，而它問的是「UE 有沒有那支程式」**：
+```rust
+let usable = if XUKMI_WITH_UE_PROGRAM.iter().any(|n| shader.eq_ignore_ascii_case(n)) {
+        crate::unity::shader_bundle_has_dxbc(&bundle, shader)        // MainItemPlus, EyeWPlus
+    } else if shader.to_ascii_lowercase().starts_with("xukmi/") { false }   // 其餘 xukmi/* 一律拒
+    else { crate::unity::shader_bundle_has_legacy_dxbc(&bundle, shader) };
+```
+而那條注解自己說明了為什麼（`:647-650`）：這個條件**刻意**從 `XUKMI_WITH_UE_PROGRAM` 拼出來，
+因為手寫的那一版「refused `xukmi/EyeWPlus` for months after UE grew its program（measured 2026-12-11）」。
+
+**而拒絕本身是有記載的政策**，不是缺陷（`:557-572` 的 `ME_SHADER_HELD`）：
+> **a recipe we can draw beats a name we cannot.** We have neither shader, so writing its name
+> reproduces nothing and loses the recipe we have.
+
+而它帶著量測：28/101 張 OK 卡的臉會為此離開 `Shader Forge/main_skin`，c08 的四個 `EyeWPlus` 部件
+曾經變成泛用的 `Material_N`。**所以那一列是「功能缺口連它的大小」，不是一個 fallback 的選擇。**
+
+⇒ **所以上一節的三個結論各要改**：
+1. **「我們只讀一個來源」撤回** —— 兩條路都在，而閘在 `usable`；
+2. **「這是缺陷不是決定」撤回** —— 它是一個**具名的刻意差**，理由與代價都寫在碼裡；
+3. **而那 14 支的清單仍然有用** —— 它是 `LoadedShaders` 那一側的全集，而我們的 `XUKMI_WITH_UE_PROGRAM`
+   是其中兩支 ⇒ **差集 12 支，而那 12 支的每一支要的是「UE 的一支程式」。**
+
+**而我這個錯的形狀值得記**：我 grep 到 `me_shader_default_list` 就下了結論，而那是那支函式的
+**第一個**出口；真正決定的是第三個。**同一支函式今晚讓我過度結論兩次。**
+
+## 併格撤回，而 c07 的標題要改（A 線 `e2006d761` 的數）
+
+| 卡 | `want=` | 筆數 | `why=` | `registered=` | 它其實是什麼 |
+|---|---|---:|---|---|---|
+| c08 | `xukmi/EyeWPlus` | 4 | `tree-usable`／`tree-cached` | **true** | **已經通了**（12-11 之後） |
+| c07 | `xukmi/MainAlphaPlus` | 4 | `xukmi-standin` | **true** | **接受了，走具名替身** |
+| c08 | `xukmi/SkinPlus` | 1 | `tree-no-usable-registration` | false | 唯一真正被拒 |
+| c03、c09 | `xukmi/HairPlusTess` | 2＋2 | 同上 | false | 同上 |
+| — | `xukmi/MainItemPlus` | **0** | — | — | **12 張裡一張都不問** |
+
+⇒ **c07 不是「落回 vanilla」，是「我們接受了它，而我們的替身不完整」**（`why=xukmi-standin`）
+⇒ 那一格的標題要那樣寫。
+⇒ **而併格撤回**：c07（接受＋替身不完整）／c08 的 `EyeWPlus`（已通）／c08 的 `SkinPlus` 與
+c03、c09 的 `HairPlusTess`（具名的刻意差）是**三個**機制。
+⇒ **而閘 A 要核的只剩三個名字**（`SkinPlus`、`HairPlusTess`，共 5 筆），不是一張清單。
+
+## `MainAlphaPlus` 的前置滿足了，而修好它畫面會**變差**
+
+c07 有 4 筆 `registered=true` 走具名替身 ⇒ **有車** ⇒ 協調者批准加那個專屬 recipe，
+烘焙面走**增補**（`-MissingOnly`，不動既有資產）。等 A 線回答兩個輸入（`t12` 在我們這側是什麼、
+拿不拿得到；`cb0[46].rgb` ＝ 卡的 `skinMainColor` 送不送得出）**再開工，不要先生成**。
+
+**而一件要寫進將來那筆提交訊息裡的事**：**補上那一層染色覆蓋之後，我們的畫面會變差**（多一層覆蓋），
+而**目標是 KK 卡的還原度，「我們比較好看」不是政策** —— 寫下來，免得將來有人把它當成退步回退掉。
+
