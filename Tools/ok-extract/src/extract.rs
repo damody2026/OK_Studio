@@ -3252,6 +3252,29 @@ pub(crate) fn extract_session_from_info(
                                         .unwrap_or_default());
                                 eprintln!("ok-extract: {line2}");
                                 crate::ffi::ffi_log(1,&line2);
+                                // **把這個部件的主貼圖與兩層高光寫成 PNG**（2026-12-12）。
+                                // 它是對「`bake_iris` 有沒有把高光烘進 `_MainTex`」的**經驗檢驗**：
+                                // `head_body.rs:1020-1021` 顯示高光只在 `head_uses_eye_draw` 為假時
+                                // 才交給烘焙，而三支已知的眼睛 shader 都讓它為真 ⇒ **碼說沒烘**。
+                                // ⇒ 而一個讀碼的結論值得一次獨立的檢驗：主貼圖裡有沒有高光像素，
+                                //   在貼圖空間裡看一眼就知道，而那不需要對位、不需要 shader、
+                                //   不需要畫面 —— 而那三樣今晚各坑過一次。
+                                if let Ok(dir)=std::env::var("OK_IRISDUMP") {
+                                    let _=std::fs::create_dir_all(&dir);
+                                    for (name,bytes) in [("maintex",part.png.as_ref()),
+                                                         ("overtex1",d.textures[0].as_ref()),
+                                                         ("overtex2",d.textures[1].as_ref())] {
+                                        if let Some(b)=bytes {
+                                            let p=std::path::Path::new(&dir).join(format!("{key}.{name}.png"));
+                                            match std::fs::write(&p,b) {
+                                                Ok(())=>eprintln!("ok-extract: IRISDUMP wrote {} ({} bytes)",p.display(),b.len()),
+                                                Err(e)=>eprintln!("ok-extract: IRISDUMP failed {}: {e}",p.display()),
+                                            }
+                                        } else {
+                                            eprintln!("ok-extract: IRISDUMP {key}.{name} absent");
+                                        }
+                                    }
+                                }
                                 eprintln!("ok-extract: {line}");
                                 crate::ffi::ffi_log(1,&line);
                             }
