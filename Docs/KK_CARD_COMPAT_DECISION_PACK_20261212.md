@@ -116,7 +116,7 @@ catalog texture cat=411 id=1919 key=EyeHiDownTex -> row id=1919 name=なし     
 | `_WorldSpaceLightPos0` 的 w 沒有被寫（5 處） | 72 支 program 裡只有 `KoikanoNoseProgram.inl:17` 用到 `cb2[0].w` ⇒ 從「可能遠大於虹膜」降成**一處潛伏，範圍＝ `KoikanoNose`**。它在人群／H 場景跑不跑到**未驗**。 |
 | 「寫了向量而忘了 `__A`」這個形狀的影響面 | **71 處裡的 11 處**未配對，**另有 21 處（名字是算出來的）結構上掃不到**。那 21 處需要一個執行期印出實際寫過的參數名的器具。 |
 | c08 殘差 | 每眼約 30 px（約 0.6% 遮罩），與眼別無關，接近器具噪聲 ⇒ **以精度陳述結案**。重開條件：一個能分辨 10 luma 以下差異的對位與指標。 |
-| **重烘共用材質會「造出」一個新缺陷** ⚠ | 現在的碼（`KKRuntimeSharedMaterial.cpp:878`）把 ForgeEye 分類為 `BLEND_Masked`，**而已烘好的 asset（10-23／11-22）是 `BLEND_Translucent`**。而那個 bake 工具（`PrepareRuntimeSharedMaterial.cpp:297`）對**非** translucent 的材質會把 `return o0;` 改寫成 `return float4(o0.rgb,1.0)` ⇒ **一次重烘會讓 ForgeEye 變成 Masked ＋ alpha 恆 1 ⇒ 在每一張網格超出貼圖的卡上「造出」一個新的錯誤**。⇒ **所以「既有的 parent 不得在沒有使用者同意下重新烘」這條規矩，從今晚起有一個量過的後果。** |
+| ~~**重烘共用材質會「造出」一個新缺陷**~~ | **撤回（2026-12-12 深夜，我自己核的一行）**：`KKRuntimeSharedMaterial.cpp:784` 的 translucent 清單裡**有 `EKKRuntimeMaterialRecipe::ForgeEye`** ⇒ 現在的碼與已烘好的 asset **一致**（兩邊都 Translucent）⇒ **沒有重烘的危害，`:297` 那個 alpha ← 1 的改寫對 ForgeEye 從來不適用**。<br>我是把另一條線「ForgeEye 不在 `:784` 的範圍」這句話寫進來的，**而核它只要一行，而那一行在我自己的樹裡**。⇒ **凡一個他人給的碼上事實要寫進交付物，而它只要一行就能自己核，就自己核——而那一行比任何一次更正便宜。** |
 
 ---
 
