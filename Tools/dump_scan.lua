@@ -17,6 +17,7 @@
 -- Usage:
 --   lua.exe Tools/dump_scan.lua --file <dump.err> --tag SKINREST --expect 12
 --   lua.exe Tools/dump_scan.lua --file <dump.err> --tag SKINREST --expect 2 --match cf_Ohitomi_L
+--   lua.exe Tools/dump_scan.lua --file <dump.err> --tag SKINTEX --expect 70 --allow-wrapped
 --   lua.exe Tools/dump_scan.lua --self-test        -- includes the negative case (a wrong --expect FAILS)
 --
 -- Output: one line per record, `<n>\t<the line's text after the tag>`. Field picking is left to the caller;
@@ -34,6 +35,12 @@ local function parse_args(argv)
     local k = argv[i]
     if k == "--self-test" then
       a.self_test = true
+      i = i + 1
+    elseif k == "--allow-wrapped" then
+      -- Only for a tag whose records are all SHORTER than the wrap width, so none of them was split.
+      -- A wrapped file can still be read for such a tag, and `--expect` is what proves it: if any record
+      -- of your tag had been split, the count would come out wrong and the scan would fail anyway.
+      a.allow_wrapped = true
       i = i + 1
     elseif k == "--file" or k == "--tag" or k == "--expect" or k == "--match" then
       if argv[i + 1] == nil then die("missing value for " .. k) end
@@ -76,10 +83,52 @@ local function read_text(path)
   return data, "utf-8"
 end
 
+-- Refuse a file whose records were hard-wrapped by the capturing console.
+--
+-- This is the root of the form that bit three times: PowerShell's error-stream redirection (`cmd 2> f.err`)
+-- wraps at the host width, so a 2,695-vertex `SKINREST` record arrives as ~340 physical lines of exactly
+-- 119 characters. Every ad-hoc scan then flattened the file to make a single-line regex work, and that
+-- flattening is what cut `0.25` into `|0.25`, put a space inside a number, and read 2,695 vertices as 3.
+--
+-- The fix belongs at the capture, not here: `Start-Process -RedirectStandardError <file>` writes the raw
+-- stream with no wrapping. So this does NOT rejoin the pieces -- rejoining is guesswork about where a
+-- number was split, which is the very thing that went wrong. It says what is wrong and how to re-capture.
+local function refuse_if_wrapped(text, path)
+  local widths, longest, total = {}, 0, 0
+  for line in text:gmatch("([^\n]*)\n?") do
+    local n = #(line:gsub("\r$", ""))
+    if n > 0 then
+      total = total + 1
+      widths[n] = (widths[n] or 0) + 1
+      if n > longest then longest = n end
+    end
+  end
+  if total < 20 or longest == 0 or longest >= 4096 then return end
+  -- Key on the MODAL long width, not the longest line. The first try keyed on the longest and missed a
+  -- plainly wrapped file: its wrap width was 119 but twenty stray lines ran to 133, so `widths[longest]`
+  -- was 20 out of 39,545 and the check passed a file it exists to reject. The wrap width is the one that
+  -- thousands of lines share, which is a mode, and a maximum is not a mode.
+  local wrap_w, wrap_n = 0, 0
+  for w, n in pairs(widths) do
+    if w > 60 and n > wrap_n then wrap_w, wrap_n = w, n end
+  end
+  if wrap_n >= 10 and wrap_n >= total * 0.2 then
+    local longest, at_longest = wrap_w, wrap_n
+    die(string.format(
+      "REFUSED: %s looks console-wrapped -- %d of %d lines are exactly %d characters. A record split "
+        .. "across physical lines cannot be read line by line, and rejoining it is how `0.25` became "
+        .. "`|0.25` and 2695 vertices became 3. Re-capture without the host's wrapping:\n"
+        .. "  Start-Process -FilePath <exe> -ArgumentList ... -RedirectStandardError <file> -NoNewWindow -Wait\n"
+        .. "(PowerShell's `2> file` wraps at the console width; Start-Process writes the raw stream.)",
+      path, at_longest, total, longest))
+  end
+end
+
 -- Collect the records for `tag` from `path`, one per line. `match` (optional) further filters by substring.
 -- Returns a list of the per-line remainder after the tag.
-local function scan(path, tag, match)
+local function scan(path, tag, match, allow_wrapped)
   local text, enc = read_text(path)
+  if not allow_wrapped then refuse_if_wrapped(text, path) end
   local out = {}
   local lines = 0
   -- Append a newline only when the text lacks one, or a file that already ends with `\n` yields a trailing
@@ -99,6 +148,7 @@ local function scan(path, tag, match)
   end
   return out, lines, enc
 end
+
 
 local function self_test()
   local tmp = os.tmpname()
@@ -161,7 +211,7 @@ end
 local want = tonumber(args.expect)
 if not want or want < 0 or want ~= math.floor(want) then die("--expect must be a non-negative integer") end
 
-local recs, lines = scan(args.file, args.tag, args.match)
+local recs, lines = scan(args.file, args.tag, args.match, args.allow_wrapped)
 if #recs ~= want then
   die(string.format(
     "FAIL: found %d records for tag %q%s in %d lines of %s, expected %d -- not printing them, "
