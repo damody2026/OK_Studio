@@ -2565,6 +2565,43 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-12（一百七十六）上眼线那个 `1,1,1` 是一个**具名的契约**，而原作只有两个写入点
+
+### 一、原作那一侧（数完全部出口，KK decomp）
+
+`rendEyelineUp` 全部 11 次出现里**只有两次写颜色**：
+```
+ChaControl.cs:4131  materials[0].SetColor(_Color, fileFace.eyelineColor)    ⇐ 笔触（c01 是 0,0,0）
+ChaControl.cs:4150  materials[1].SetColor(_Color, fileBody.skinMainColor)   ⇐ kage（亮）
+（:4122／:4123 是 ChangeTexture，两个 slot 各换一张贴图；其余是 null 检查与指派）
+而下眼线：:4135  rendEyelineDown.material.SetColor(_Color, fileFace.eyelineColor)
+```
+⇒ **所以原作的三条线各吃一个具名栏位，而贴图是未染色的。**
+
+### 二、而我们那个 `1,1,1` 的来历：**`head_body.rs:392-401`**
+
+```rust
+let cpu_tints_color = matches!(cat, 406 | 412 | 413);   // 眉毛、上眼线、下眼线
+…  if cpu_tints_color && key.eq_ignore_ascii_case("_Color") { continue; }   // 不让 ME 的 _Color 进来
+…  if cpu_tints_color { set_material_color(mesh, "_Color", [1.0; 4]); }     // 中和那个 uniform
+```
+⇒ **它既不是补偿、也不是漏写，而是一个具名契约**：**我们在 CPU 把颜色烘进贴图（`:576` 的 `tint_png`），所以把 uniform 中和成白，免得乘两次**
+⇒ **那正是今晚髮族那个 `color²` 缺陷的同一个契约**（我在 `f6a2b268a` 修的就是它的反面：烘了却没中和）。
+**而範围要讲明**：**那一段在 `is_kkuts && detail_spec.is_some()` 里** ⇒ **c01 走它（c01 的 shader 是 KKUTS）**；
+**而 `:669-676` 那条原生路写的是**卡的原值****（注解写着「the card's eyelineColor, raw」）
+⇒ **两条路对同一个 uniform 的处置相反，而那解释了 B 线看到的 `1,1,1`（上眼线、KKUTS）与 `0,0,0`（下眼线）。**
+
+### 三、所以这一格的差是**架构上的**，不是某个值算错
+
+| | 贴图 | `_Color` | shader 怎麼用 `_Color` |
+|---|---|---|---|
+| 原作 | **未染色**（65..216） | `eyelineColor`（c01 = 0） | **不是单纯乘数**（B 线证伪了那个前提） |
+| 我们（KKUTS 路） | **已染色**（c01 = 0） | 1,1,1（中和） | 替身**当乘数**用 |
+
+⇒ **两侧各自自洽，而结果不同** ⇒ **而修法不在「换一个值」，在「替身的语义」**（那支 shader 怎麼消费 `_Color` 由 e-painpoints 读）。
+⇒ **而一个正对照要记**：**kage 那一条两侧相符**（原作 `1,0.919,0.893` ＝ `skinMainColor`，我们 `1,0.825,0.773` ＝ 它的 sRGB 解码）
+⇒ **它证明我们在那一条线上读对了栏位、也做对了解码** ⇒ **所以 `:4150` 那条链是通的，问题只在上眼线那一条。**
+
 ## 2026-12-12（一百七十五）那个「c09 不一致」是我的 regex，而**我自己立的那条规矩不够** —— 折行落在单字中间
 
 ### 一、更正
