@@ -13076,3 +13076,18 @@ different caches behind it, and the advice differs** -- B line logged it as caus
 (`09dbfc15c`); in this ledger it belongs under cause ③ (a line on a path we did not take) with the cache
 named, because which cache it is decides the fix.
 
+## AR215  Gate A moves from "needs measuring" to "needs scheduling"
+
+With the gate identified as `usable`'s "do we have a UE program", the three refused names
+(`SkinPlus` x1, `HairPlusTess` x2+2) need no reference-machine measurement at all: the answer is already
+known, and what is left is **a work estimate**, not a reading. Twelve of the Vanilla Plus manifest's 14
+names have no UE program; each is one more pass of the ten existing generators. A line is producing the
+scheduling table (name | has DXBC | how many `want=` across 12 cards | current `became=`), and the
+coordinator will order it by how many cards ask for it -- which is the "a positive control must have
+traffic" rule applied to scheduling.
+
+**And `ME_SHADER_HELD` stays in view as the model of a deliberate difference**: it states the policy
+(*a recipe we can draw beats a name we cannot*) **together with its cost** -- 28 of 101 OK cards' faces
+would leave `Shader Forge/main_skin`, and c08's four `EyeWPlus` parts came out as a generic `Material_N`.
+A deliberate difference that carries its own price is not an excuse; one that does not is.
+
