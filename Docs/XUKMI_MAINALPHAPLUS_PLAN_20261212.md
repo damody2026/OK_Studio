@@ -1048,3 +1048,41 @@ so they cannot occlude themselves.」**
 ⇒ **所以那條「一支轉抄的程式不會缺項 ⇒ 差一定在輸入上」要補一個條件**：
 **它只在「兩側跑的是同一支 shader」時成立。換了 shader，差可以在介面上**（一個這支讀、那支不讀的 uniform）。
 
+---
+
+## `MainAlphaPlus` 的 varyings：它和樹裡已經在用的 `XukmiItem` 那一行同一個版面（2026-12-12）
+
+FORWARD 的 vertex（type 15、blob 2，sha256 `8aaa911e…`，31 行）比 `SkinPlus` 簡單得多 ——
+**只有五個輸出、一組 UV**：
+
+| 行 | 做什麼 | 結論 |
+|---:|---|---|
+| 1–4 | `r0 = objectToWorld × v0` | 世界座標 |
+| 8 | `o0` | clip position |
+| 9 | `o2 = r0.xyzw` | **世界座標（含 w）** |
+| 10 | `o1.xy = v3.xy` | **UV0**（頂點輸入只有一組 UV：`dcl_input v3.xy`） |
+| 11–17 | 法線 × `cb0[4..6]` 再 normalize | **`o3.xyz` ＝ 世界法線** |
+| 18–25 | 切線 × `cb0[0..2]` 再 normalize；`o4.w = v2.w` | **`o4` ＝ 世界切線 ＋ 切線符號** |
+| 26–30 | `normalize(cross(切線, 法線))` | **`o5.xyz` ＝ bitangent** |
+
+⇒ **而樹裡 `:841` 那一行（`XukmiItem`／`ForgeMDK`）是**：
+```cpp
+v2=float4(wp,1); v3=float4(wn,0); v4=float4(normalize(t),sign(dot(cross(wn,t),b))); v5=float4(normalize(b),0); v6=0;
+```
+⇒ **o2／o3／o4 逐項相同，而 o5 用的是同一個約定（`normalize(b)`）** ⇒
+**`MainAlphaPlus` 可以直接沿用 `:841` 那一行**（把它的 recipe 加進那個條件），
+而 `v1.xy` 由 `Common` 的 UV 提供。
+
+### 而這一趟修正了我自己在 `SkinPlus` 上寫的那個警告
+
+我在 `SkinPlus` 那一筆寫了「**bitangent 要寫 `cross(normalize(t),wn)` 而不是 `normalize(b)`**，
+因為原作算的是 `cross(切線, 法線)`」。
+⇒ **而 `XukmiItem` 這支已經在用的 recipe 用的就是 `normalize(b)`**，而它的 vertex 程式算的也是
+同樣的 `cross(切線, 法線)`。
+⇒ **所以那個警告過度了**：**要嘛 UE 的 `b` 就等於那個向量（手性由 `v4.w` 帶著），
+要嘛 `XukmiItem` 有一個同樣的潛在符號問題而沒人量過。**
+⇒ **而 `XukmiItem` 在用、而法線貼圖的符號錯會明顯看得出來** ⇒ **弱證據指向「它是對的」。**
+⇒ **所以 `SkinPlus` 恢復時也沿用 `normalize(b)`，而那條注解要改**（搁置那一筆的「恢復第一步」）。
+⇒ **教訓**：**我從 asm 讀出一個「樹裡的寫法可能不對」的疑點，而沒有先看樹裡**同一個量**既有的寫法**
+—— 既有的寫法本身是一個讀數（它在用、它沒被報過錯）。
+
