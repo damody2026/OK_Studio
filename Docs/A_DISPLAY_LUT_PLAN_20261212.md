@@ -24,6 +24,28 @@
 | 同 bundle 内还有 | 17 张 LUT | 同上 |
 | 已验证可读 | `ok-extract --bundle-textures` 能 decode 全部 17 张 | 同上 |
 
+### 2026-12-12 补：这一侧自己跑过了（纯读，不开 Unreal）
+
+```
+ok-extract.exe X:/NoGame --bundle-textures D:/KoikatuSunshinezz/abdata/studio/filter/00.unity3d
+⇒ 17 行，而每一行都是 `decodes`，px = 32768
+```
+
+⇒ **17 张全部 decode，而 `32768 = 1024 × 32 = 32³`** ⇒ **与 B 线报的版面一致，而这是我们自己的 CLI 读的**
+⇒ 那是第 4 节第①层验收的**前置**（能读）；**逐像素相同那一半仍未做**（要与 F 树那张 dump 比）。
+
+**而那 17 个名字本身是一个新的支持理由（它加强了「只转 aceNo 0」）**：
+
+```
+Lut_Amount ← 要的那一张
+Lut_Mono / MonoRed / MonoGreen / MonoBlue / MonoReverse / Sepia / Invert / Retro /
+OldPoster2 / Flat / Comic / Illust2 / Vibrance_D / Live_st / TimeNight1 / TimeSunset1
+```
+
+⇒ **⇒ 其余十六张是**风格滤镜**（单色、褪色、反相、漫画、黄昏），不是预设的色彩校正**
+⇒ **⇒ 所以「它们没有消费者」不只是一个排程判断，而是**它们的名字说出来的事****
+⇒ 而要时仍用 `manifest-add` 增量转（第 1 节）。
+
 **只转 aceNo 0 那一张**，理由三条（协调者采用，第三条是决定性的）：
 
 1. 基础库的共用判准是「原作与共用 mod」，而十七张裡只有一张是**预设会被用到的**；
