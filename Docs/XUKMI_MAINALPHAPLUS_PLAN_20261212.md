@@ -1942,4 +1942,29 @@ Shader Forge/main_skin
 而這一次那個論證強到讓我把它排第一，**而一趟探針把它推翻了**。
 ⇒ **而那正是「內部不一致是便宜的訊號」那條規矩的邊界**：**不一致只告訴你「這兩個之中有一個可疑」，
 它不告訴你是哪一個** —— 而我當時憑合理性挑了一個，**挑錯了。**
+### 而三支 Forge shader 都是 `FORWARD cull=Off` ⇒ **整個盤點的方向要反過來**（2026-12-12）
+
+同一個 bundle 再讀兩支：
+```
+Shader Forge/main_skin    OUTLINE cull=1(Front)  **FORWARD cull=0(Off)**  SHADOWCASTER cull=0
+Shader Forge/main_alpha   OUTLINE cull=1         **FORWARD cull=0**        SHADOWCASTER cull=0
+Shader Forge/main_opaque  OUTLINE cull=1         **FORWARD cull=0**        SHADOWCASTER cull=0
+```
+⇒ **Forge 家族的主 pass 本來就是雙面**，而外框殼是 `Cull Front`（畫背面）——
+**三支一致，而它們對應的 recipe（`ForgeSkin`／`ForgeAlphaMasked`／`ForgeAlphaTranslucent`／`ForgeOpaque`）
+今天全都是雙面 ⇒ 全部正確。**
+
+⇒ **所以那張黑名單的「預設雙面」本身是對的** —— 它跟 Forge 家族的實際 `Cull Off` 一致。
+⇒ **⇒ 可疑的是那 22 個**排除項****，不是那 49 個被包含的：
+**排除是有人做過的一個刻意決定，而預設只是跟著家族走。**
+⇒ 而那四對裡要查的因此是**單面那一邊**：`KoikanoSkin`、`ForgeGlasses`、`ForgeStudioAlpha`、`KKUSSAlpha`。
+⇒ **而那把工作量從 49 降到 22，而且方向正確。**
+
+### 而一件我沒做到的要明寫
+
+我本來想先把那個 bundle 裡**全部** shader 名列出來，免得猜名字 ——
+**而我那段列舉印了 0 行**（`shader_trees` 的回傳結構我取錯了欄位）
+⇒ **所以 `toon_glasses`／`main_studio`／`main_studio_alpha` 的「找不到」是**我猜的名字不對、或它們不在這個
+bundle**，不是「它們不存在」。**
+⇒ **那是今晚第三次「一段列舉印 0 行」**，而三次我都沒有把它當成答案。
 
