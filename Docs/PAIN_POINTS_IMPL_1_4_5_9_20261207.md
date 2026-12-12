@@ -12944,3 +12944,38 @@ The coordinator asked whether the three earlier attempts left dead code behind. 
 **So there is nothing for A line to clean.** The cost of those four attempts was three rounds of landing,
 not dead code -- and the reason it took four is in the rule below.
 
+## AR209  Design note for `xukmi/MainAlphaPlus`: the blocker is in Rust, not in a missing program
+
+Written up in `Docs/XUKMI_MAINALPHAPLUS_PLAN_20261212.md` (read-only investigation, no implementation).
+The coordinator asked four questions; the fourth changes the order of the other three.
+
+**Q4 first.** We already have a `Xukmi*` family: `XukmiItem` from `xukmi/MainItemPlus`
+(`KKRuntimeSharedMaterial.cpp:287`) and `XukmiEyeWhite=71` from `xukmi/EyeWPlus` (`:310`).
+`MainAlphaPlus` is **not registered at all**, so it falls back to vanilla `main_alpha`.
+**But the enum's own comment states the real blocker** (`KKRuntimeSharedMaterial.h:28-31`): ok-extract
+keeps the prefab's shader name for every `xukmi/` switch except `MainItemPlus`
+(`accessories.rs me_shader_registration_derive`), "so no card reaches it yet"
+(`Docs/ERROR_LOG.md` 2026-12-08).
+
+⇒ **Two consequences.** Generating the `MainAlphaPlus` program today would be wasted: the name arriving
+at UE is still the vanilla one, so no card would select it. And **`XukmiEyeWhite` is a ready-made pilot**
+-- its UE half is complete and unreachable, so turning on that one Rust registration line tests the whole
+path (name arrives -> recipe selected -> parent found -> picture changes) **without generating anything**.
+**Recommended order: prove the path with `EyeWPlus` (one line, Rust, A line), then invest in the program.**
+
+**Q1.** Do not touch the vanilla `main_alpha` recipe: `ForgeAlphaMasked` and `ForgeAlphaTranslucent` are
+two of the most used recipes, and `main_alpha` also carries the whole depth-pass machinery across all
+three scenes (reader, crowd, street). A dedicated recipe instead -- and that needs no new mechanism,
+there are **ten existing generators** in `Tools/` following the same pattern, collected by
+`AdditionalMaterialPrograms.inl`.
+
+**Q3.** **Baking time**, by the two-column table: a new recipe's varyings, program, layout, parent name,
+blend mode, translucency and two-sidedness are all in the baked column. So it shares the rebake's cost
+structure -- **except** that `XukmiEyeWhite`'s comment records its parent was baked "with `-MissingOnly`",
+which bakes only the missing one. That makes adding a recipe far cheaper than the shelved full rebake.
+
+**Q2 and the unread half** are named in the note: `t12` has not been read on our side, and the `cb0[46]`
+/ `cb0[47]` property names still need B line's full material property table (the coordinator ruled the
+flat-table-to-`m_ConstantBuffers` join unnecessary). Also not counted: how many parts use vanilla
+`main_alpha` -- the Q1 conclusion does not rest on that number.
+
