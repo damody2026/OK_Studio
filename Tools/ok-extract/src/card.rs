@@ -2947,6 +2947,24 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
                             parse_material_editor_copies(kv, &mut info.me_copies);
                             parse_material_editor_floats(kv, &mut info.me_float);
                             parse_material_editor_texture_transforms(kv, &mut info.me_float);
+                            // **Which MaterialEditor texture properties this card actually carries.** The
+                            // iris question needs it: `_expression` reaches `cf_m_hitomi_00` only as an ME
+                            // row (nothing else fills it for a character card -- `extract.rs`'s only
+                            // writer is the `studio_eyes` path), and `appearance/eye_overlay.rs`'s
+                            // `applies()` returns false for every non-mask property on a `hitomi`
+                            // material, so such a row is dropped. Whether any card has one was unknown,
+                            // and a count is the cheapest way to tell a live gap from a theoretical one
+                            // (2026-12-12). Material and property, because the same property on another
+                            // material is a different question.
+                            let mut props: Vec<String> = info.me_tex.keys()
+                                .map(|(_, _, _, m, p)| format!("{}/{}", me_mat_key(m), p.to_ascii_lowercase()))
+                                .collect();
+                            props.sort();
+                            props.dedup();
+                            crate::profile::line(format!(
+                                "ok-extract: METEXPROPS count={} iris_expression={} pairs={props:?}",
+                                info.me_tex.len(),
+                                props.iter().any(|s| s.contains("hitomi") && s.ends_with("/expression"))));
                         }
                         if k.as_str()
                             .map(|s| s.to_ascii_lowercase().contains("hairaccessorycustomizer"))
