@@ -448,3 +448,54 @@ R 已經飽和，而那一項的效果吃在 G／B 被壓低上。）
 而它正是「兩側面積不可比」的原因（我們 n=13,868 對原作 1,555）。
 ⇒ 交協調者開一格；**而它也說明為什麼這一批的驗收不能用面積。**
 
+---
+
+## 動工前兩個檢查（2026-12-12）
+
+### (1) `xukmi/SkinPlus` 的 DXBC **在**，那條路成立
+
+`dump_shader_stage.lua --zipmod <Vanilla Plus> --member abdata/chara/xukmi/shaders/vanillaplus.unity3d
+--shader xukmi/SkinPlus --list` ⇒ **14 支 sub-program**，其中
+`[1] fragment keywords=[] sha256=fcd52ab2…`、`[6] fragment keywords=[] sha256=034a95db…`，
+另有 `SHADOWS_SCREEN`／`VERTEXLIGHT_ON`／`SHADOWS_DEPTH`／`SHADOWS_CUBE` 的變體。
+⇒ **所以 `shader_bundle_has_dxbc` 對它會是真，而生成器抄得到它要的那一支。**
+⇒ （這是「投資一個新元件之前，先證明它建好之後有東西走到它」的另一半：**也要先證明它建得出來。**）
+
+### (2) 那個 key 的色彩空間：現有消費者把「卡存的 sRGB」收進一個 `FLinearColor`
+
+`OKHScene.cpp:1013`：
+```cpp
+TArray<FLinearColor> Colors; FLinearColor Skin; bool bMale=false;
+if(Item->TryGetBoolField(TEXT("male_colour"),bMale)&&bMale&&Gallery
+   &&FOkSession::CardSkinColor(Gallery->PartnerCardPath,Skin)) Colors.Add(Skin);
+```
+而那個 FFI 的注解寫著 **「sRGB RGBA as the card stores it」** ⇒ **一個存值被放進一個叫 `FLinearColor`
+的容器裡**。
+⇒ **這是一個問題，不是一個結論**：`FOkSession::CardSkinColor` 有沒有在裡面轉換**我沒讀**。
+⇒ **而它決定 key 的命名**：若它不轉，那同一個 FFI 會被兩種用法讀（手的顏色用存值、材質路徑要線性值）
+⇒ **那就要在 key 的名字上分開**，而不是讓第二個使用者去猜。
+⇒ **下一個讀數**（便宜、我自己做）：`FOkSession::CardSkinColor` 的實作。
+⇒ 而不論結果如何，**那一笔的注解要明寫「這個 key 存的是哪一個階段的值」** ——
+今晚那一格（`GetColor` 給存值、shader 收線性值）花了兩輪。
+
+## 落點 4 改寫（協調者 `fd86c7ae1`）：它原本會**自動通過**
+
+原本的落點 4 是「n 675 → 750 以上」，而那個 n 是 **`<90` 絕對閾值**下的面積。
+`SkinPlus` 修好之後那條筆觸會**變暗並長出暗核** ⇒ **`<90` 的面積自己就變大**，與寬度／alpha 無關
+⇒ **它會在修法根本沒動到幾何的情況下通過** ⇒ **那不是寬鬆，是假的肯定。**
+
+而同一個幾何量用三種量法：
+
+| 量法 | 原作 | 我們 | 差 |
+|---|---:|---:|---:|
+| 半深度閾值（舊） | 5.88 | 2.63 | **−55%** |
+| 覆蓋率積分（sRGB luma） | 5.04 | 3.90 | −23% |
+| 覆蓋率積分（**先線性化**） | 5.34 | 4.88 | **−9%**（約 0.5 px，在方法精度邊緣） |
+
+⇒ **量法的選擇把答案移動了 46 個百分點，比被量的東西本身還大。**
+
+**改寫後的落點 4（反面測試）**：c08 那條筆觸的**覆蓋率積分、線性空間**寬度 ⇒ **修好之後不變**
+（`SkinPlus` 改顏色與那個核，不改 alpha 的覆蓋）；**若它變了 ⇒ 那支程式動到了不該動的東西，要報協調者。**
+⇒ **而那個「前」還沒有** ⇒ B 線正在給（既有的圖、不占 slot）⇒ **等那一個數再動工。**
+⇒ 其餘三個落點不受影響：**最暗點、sd、均值都是亮度量。**
+
