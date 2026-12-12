@@ -1754,4 +1754,50 @@ are made）」）⇒ 那是 `AKKPreviewActor` 造 component 的那條路，**不
 ⇒ **而三支判讀**：`_AlphaOptionZWrite=1` ⇒ **FORWARD 就是遮擋者**（最單純）；
 `=0` ⇒ **遮擋者是 OUTLINE pass**（那麼我們連那個外框殼的深度都沒有）；
 **兩個都不是 ⇒ 遮擋者不是這個材質**（那就回到 B 線那個「那個 renderer 上有幾個材質」）。
+---
+
+## Stencil 與 `ColorMask 0`：**兩個都沒有** —— 而那個矛盾的解法不需要它們（2026-12-12）
+
+協調者把第一候選換成 Stencil／`ColorMask 0`。**而上一趟的逐 pass dump 已經覆蓋這一問**：
+
+| pass | **colMask** | **stencil** |
+|---|---|---|
+| 1 OUTLINE | **15（RGBA 全開）** | ref=0 readMask=255 writeMask=255 **comp=8（Always）** pass=0（Keep）fail=0 zFail=0 |
+| 2 FORWARD | **15** | 同上 |
+| 3 SHADOWCASTER | **15** | 同上 |
+
+⇒ **沒有任何一個 pass 是 `ColorMask 0`**（三個都是 15）；
+⇒ **整支 shader 沒有用 stencil**（`comp=Always` ＋ `pass=Keep` ＝ 讀也不比、寫也不改）；
+⇒ **而它只有 3 個 pass。**
+
+### 而那個矛盾的解法不需要它們 —— **A 線的前提裡有一個多餘的字**
+
+A 線的推理是「眼白在底下卻能遮住虹膜 ⇒ **只能靠深度**（**不透明**、先畫、寫深度）」。
+⇒ **「只能靠深度」對；而「不透明」是多餘的** ——
+**Unity 裡 blend 與 ZWrite 是兩件獨立的事：一個 alpha 混合、而且 alpha 幾乎為 0 的 fragment，
+只要 `ZWrite On`，照樣把深度寫進去。**
+⇒ 而這支 shader 正好提供了那個組合：
+```
+FORWARD：blend SrcAlpha OneMinusSrcAlpha   ⇒ alpha≈0 時 dst 不變 ⇒ **畫面上 0 px**
+        zWrite **由材質的 `_AlphaOptionZWrite` 驅動** ⇒ 設 1 時 ⇒ **深度照寫**
+        而它的輸出 alpha 是 `o0.w = r0.w * cb0[40].z`（一個 uniform 縮放 ⇒ `_Alpha` 的形狀）
+⇒ **「透明」與「能擋」在同一個 pass 裡同時成立，不需要 stencil、也不需要 ColorMask 0**
+```
+⇒ **所以三個觀測（0 px 可見／藏掉它虹膜側邊出現／FORWARD 的序列化 ZWrite 是 0）全部相容**，
+**而相容的條件就是那個材質把 `_AlphaOptionZWrite` 設成 1。**
+
+### 所以決定性的讀數仍然是同一個（而現在它是唯一的）
+
+**c07 的 `cf_m_sirome_00` 上 `_AlphaOptionZWrite` 與 `_Alpha`。**
+* `_AlphaOptionZWrite=1` 且 `_Alpha` 很小 ⇒ **機制定案**，而我們的修法是
+  **讓那個 recipe 寫深度**（UE 側；而**不是**加一個 depth-only pass，因為原作也沒有）；
+* `_AlphaOptionZWrite=0` ⇒ **這支材質擋不住任何東西** ⇒ 遮擋者是別的材質
+  （B 線那個「那個 renderer 上有幾個材質」）。
+
+### 而 ④ 那一問（queue 2901 是材質覆寫還是 shader 的 tag）**已經被 A 線的資料答掉了**
+
+`FGQUEUES` 印的是 prefab 的 `SetRenderQueue_Custom`，而 **2901 就是 `m_queuesBackup`**
+⇒ **它是 prefab 在執行時寫進材質的 `renderQueue`**，不是 shader 自己的 `Queue` tag。
+⇒ **而我的探針沒有讀到 tags**（我寫的那個 `dump_tags` 形狀對不上，一行都沒印）
+⇒ **那一欄我沒有讀到，而它不必再讀了。**
 
