@@ -248,3 +248,34 @@ c07 有 4 筆 `registered=true` 走具名替身 ⇒ **有車** ⇒ 協調者批�
 **而一件要寫進將來那筆提交訊息裡的事**：**補上那一層染色覆蓋之後，我們的畫面會變差**（多一層覆蓋），
 而**目標是 KK 卡的還原度，「我們比較好看」不是政策** —— 寫下來，免得將來有人把它當成退步回退掉。
 
+---
+
+## 第三次更正，而這一次是**那件工作已經做好了**（2026-12-12）
+
+協調者派 A 線「讀 zipmod manifest 的 `<MaterialEditor>`／`<KK_MaterialEditor>` 區塊」，
+並要它保留原作那個 `v?.Shader != null` 的語意邊界。**兩件在碼裡都已經有了**：
+
+* **兩個元素名都讀，而且世代切分也在**（`accessories.rs:865-885`，`me_manifest_sections`）：
+  KK 安裝讀 `["MaterialEditor", "KK_MaterialEditor", "KKS_MaterialEditor"]`，
+  KKS 安裝讀 `["MaterialEditor", "KKS_MaterialEditor"]` —— 而 `:626-628` 的注解正是原作那個行為
+  （「MaterialEditorPlugin.LoadXML reads only MaterialEditor and KKS_MaterialEditor manifest children.
+  A KK_MaterialEditor section may contain a perfectly valid D3D shader but is ignored by the KKS plugin.」）。
+* **「遊戲載不載得起來」也已經是自己的出口**（`:620-623`）：`me_shader_game_loads(...) == Some(false)`
+  ⇒ `why=tree-game-loads-false`，注解寫「A registration the game's MaterialEditor cannot load leaves
+  the prefab shader」，而它有自己的開關 `OK_ME_SHADER_LOADS`。
+  **那就是原作 `if (value?.Shader == null) return false;` 的對應物。**
+
+⇒ **所以拒絕那 12 支 `xukmi/*` 的，只剩 `usable` 裡的 `else if starts_with("xukmi/") { false }`**
+—— 也就是**「我們沒有那支 UE 程式」**，而那正是 `ME_SHADER_HELD` 寫下的政策。
+⇒ **A 線那一件是空工**（**它要讀的來源、它要守的邊界，碼裡都有**），
+**而那 12 支真正缺的是 UE 的程式 —— 那在我這一側。**
+
+### 於是這一格的工作面變得很乾淨
+
+| 要做的 | 在哪一側 | 狀態 |
+|---|---|---|
+| `MainAlphaPlus` 的 recipe ＋ parent（`-MissingOnly` 增補） | 我（UE） | 協調者已批，等 A 線回答 `t12` 與 `skinMainColor` 兩個輸入 |
+| 其餘 11 支的 UE 程式 | 我（UE） | 未排；每一支就是再走一次那十個生成器的模式 |
+| 讀 manifest 區塊 / 守 `Shader != null` | — | **已經有了，不必做** |
+| 參考機的 `LoadedShaders` 量測 | — | **不必量**（判準在碼裡讀到了） |
+
