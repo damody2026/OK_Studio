@@ -2238,4 +2238,17 @@ _CullOption        = 2（Back）         ⇒ 單面 ⇒ **與我們今天的單�
 ⇒ **而 `cb0[40].z = _Alpha` 是先前**按 byte offset 從名字表讀出來的****，那一個是硬證據。
 ⇒ 所以上面那個結論的強度：**`_Alpha` 的身分是讀來的；另外三個暫存器的身分是推來的**
 （而推論很緊：一個被減掉的門檻、一個閘住 discard 的整數、兩個被 `1-x` 翻過來的 toggle）。
+### `ok.Texture.PointAsBilinear`：**它碰不到眼線**（2026-12-12，給下一個搜這個名字的人）
+
+這個開關（`ok.Texture.PointAsBilinear`／`OK_TEXTURE_POINTASBILINEAR`，預設 0，
+`ok_texture_filter.h` 的第三個參數）**只改「來源 filter 是 Point」的那些貼圖的映射**。
+而 **眼線的 `_MainTex` 不是 Point 來源** —— B 線 `1af66df33` 讀 `ok.Mat show` 的**輸入那一欄**：
+**`filter=Default`**（而 `Default` 是 `ok.Texture.ForceAniso` 作用在 Bilinear／Trilinear 來源上的結果；
+**一個真正的 Point 來源會顯示 `Nearest`**）。
+⇒ **所以它即使送到也碰不到眼線** —— **不要再拿它去量眼線的邊緣。**
+⇒ 而它**沒有壞**：對真正的 Point 來源它仍然有效，所以**留著**。
+⇒ **而我當初為什麼會弄錯**：我從 `LogSampler` 印出來的**解析後**的值（`AnisotropicPoint`）
+**反推**它的輸入是 Point 來源 —— **而那個解析後的值有兩個可能的輸入，我取了其中一個。**
+⇒ 眼線那個維度正確的臂是：**`OK_TEXTURE_FORCEANISO=0`（我們的 `TF_Default` 對原作的 Bilinear＋mips）**，
+**而它要從 process start 生效**（`reader_launch` 的 `env`），**並在 log 裡讀回 `filter=` 與 `resolved=`**。
 
