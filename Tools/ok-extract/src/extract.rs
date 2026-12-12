@@ -3137,6 +3137,34 @@ pub(crate) fn extract_session_from_info(
                         runtime.settings[11]=lerp(-0.5,0.5,card.pupil_y);
                         runtime.settings[12]=lerp(1.8,-0.2,card.pupil_width);
                         runtime.settings[13]=lerp(1.8,-0.2,card.pupil_height);
+                        // The four card-driven slots next to the card values they come from, and next to
+                        // the original's own constants for the same chain, under `OK_IRISUV`.
+                        //
+                        // It earned its place by killing a candidate: another line measured our iris
+                        // landing ~0.71 gaze units high, and the KK decomp's
+                        // `EyeLookMaterialControll.cs:115-116` sets `offset = (+-0.2, -0.2)`, which looks
+                        // like a constant we are missing. It is not: `:SetEyeTexOffsetY` is
+                        // `offset.y = value`, so those two lines are an INITIAL value that
+                        // `ChaControl.ChangeSettingEyePosY` overwrites -- and that method is
+                        // `Mathf.Lerp(-0.5f, 0.5f, fileFace.pupilY)`, i.e. `:3137` below character for
+                        // character (`:3943`/`SetEyeTexOffsetX` likewise, including the `*= -1` for the
+                        // right eye). Printing the original's constants in the same line is what makes
+                        // that checkable without reading the decomp again: the waits, limits and power
+                        // here all match `:101-114` as well (2026-12-12).
+                        if std::env::var("OK_IRISUV").is_ok() {
+                            crate::profile::line(format!(
+                                "ok-extract: IRISUV {key} right={} pupil=(x {:.6}, y {:.6}, w {:.6}, h {:.6}) \
+                                 s10={:.6} s11={:.6} s12={:.6} s13={:.6} \
+                                 orig_offset=(x {:+.1}, y -0.2) waits=(in {:.1}, out {:.1}, up {:.1}, down {:.1}) \
+                                 power={:.6} limits=(in {:.1}, out {:.1}, up {:.1}, down {:.1})",
+                                settings[0]==1.,
+                                card.pupil_x, card.pupil_y, card.pupil_width, card.pupil_height,
+                                runtime.settings[10], runtime.settings[11],
+                                runtime.settings[12], runtime.settings[13],
+                                if settings[0]==1. {0.2} else {-0.2},
+                                settings[1], settings[2], settings[3], settings[4],
+                                settings[9], settings[5], settings[6], settings[7], settings[8]));
+                        }
                     }
                     runtime.apply(&mut part.uvs,0.,0.);
                     if let Some(card)=parsed_card.as_ref() {
