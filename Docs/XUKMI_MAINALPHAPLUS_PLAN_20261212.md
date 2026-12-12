@@ -2905,4 +2905,47 @@ the material's saved float then decides it. `zwrite` … bound the same way.」*
 ⇒ **所以是「每張卡都有，而幅度由那頭髮的高光強度決定」** ——
 **一頭沒有異向高光的頭髮會接近 0 px，而那不是「沒有這個偏差」，是「這張卡上它看不見」。**
 ⇒ **而那比「有些卡有有些卡沒有」好處理**：**它是一個連續的幅度，不是一個分支。**
+### 那個假設不成立，而**那一臂的功率不夠** —— 門檻算得出來（2026-12-13）
+
+**① 先答那兩個後綴（都是磁碟上分別烘出來的 parent，不是執行時造的）**
+```
+M_ForgeEye                                    ← PrepareRuntimeSharedMaterial.cpp（通用，逐個 layout）
+  └ M_ForgeEye_Fg       PrepareForegroundMaterial.cpp:8   **「second time into custom depth / stencil only
+                                                   (stencil = her id), and these <Parent>_Fg variants」**
+                        ⇒ **Fg ＝ foreground：前髮讓眼睛透出來那一套（stencil ＝ 她自己的 id）**
+  └ M_ForgeEye_Fg_Flat  PrepareFlatFaceMaterial.cpp:6     **「<Parent>_Flat variants of every shared parent
+                                                   (and of its _Outline and _Fg): **the same material
+                                                   plus a world position offset**」**
+                        ⇒ **Flat ＝ 臉壓平（`ok.FaceFlatten`）：**同一份材質，多一個頂點位移****
+磁碟上：`RuntimeMaterials/StreetDisplay23/` 112 個資產，其中 **22 個 `_Fg`**、**0 個 `_Flat`**
+（`_Flat` 由 `OKRuntimeFlatFaceParent` 在需要時 `LoadObject` 找 `<package>_Flat`，而這一組沒有 ⇒ 落回 plain）
+```
+⇒ **⇒ 協調者的假設不成立**：**`_Flat` 是「同一份材質 ＋ 一個 world position offset」** ——
+**它改的是頂點，像素圖原樣保留** ⇒ **那幾行 ambient 在它裡面。**
+⇒ **而 `_Fg` 也只是多一個 custom depth／stencil 的 pass。**
+
+**② 而真正的原因是算式的門檻，而她那一臂剛好在門檻之外**
+```
+:74-76   r1 = _LightColor0 × 0.6 + 0.4 ；  r1 = max(r1, ambient.rgb)
+⇒ ambient 要贏，需要   **_LightColor0 × 0.6 + 0.4  <  ambient**
+⇒ 即                   **_LightColor0  <  (ambient − 0.4) / 0.6**
+
+她的臂：光 **0.3** ⇒ 0.3×0.6+0.4 = **0.58**，而 ambient 0.502 ⇒ **max(0.58, 0.502) = 0.58**
+⇒ **仍然是光那一項贏** ⇒ **0 px 正是這個算式預測的結果** ⇒ **那一臂沒有否證任何東西，它只是功率不夠。**
+```
+⇒ **要讓 ambient 0.502 贏，光要壓到 `(0.502−0.4)/0.6 = **0.17** 以下**（例如 0.1 ⇒ 0.46 < 0.502 ⇒ 會動）。
+⇒ **而對讀卡器真正用的 ambient 0.019**：`(0.019−0.4)/0.6 = **−0.635**`
+⇒ **要求光是負的** ⇒ **不可能** ⇒ **⇒ 那一項在讀卡器裡，在**任何**光照值下都到不了輸出。**
+⇒ **那個常數 0.4 是一條地板**：**ambient 低於 0.4 時，它永遠贏不了那個 `max`。**
+
+**③ 所以結論要改寫（而「我們漏了原作有的一項」要收回）**
+```
+不是「`M_ForgeEye_Fg_Flat` 不讀它」 —— **它讀，而那幾行在它的像素圖裡**
+而是「**我們送進去的值（0.019）低於那個 `max` 的地板（0.4），所以它恆輸**」
+⇒ **而原作在主遊戲裡送的也是 0.019**（`ChaShader.cs:219` 逐字）⇒ **原作那一側也恆輸**
+⇒ **⇒ 這一格沒有缺陷：兩邊都讓那一項被 `max` 吃掉，而那是原作算式本來的行為。**
+```
+⇒ **而那同時解釋了為什麼 Studio 的 0.502 是另一回事**：**0.502 > 0.4** ⇒
+**在 Studio 模式下那一項**真的會參與****（光低於 0.17 時）⇒ **所以「參考用哪個模式」在這一格不是口味問題，
+是「那一項到底有沒有在跑」的問題。**
 
