@@ -1071,6 +1071,33 @@ pub(crate) fn apply_me_shader(
                  declared={}+{} vs_material={:?}",
                 key.3, say("_Alpha"), say("_AlphaOptionZWrite"), say("_AlphaOptionCutoff"),
                 say("_CullOption"), d.0.len(), d.1.len(), cmp));
+            // **`_Cutoff` alone takes the declared value, and that is OUR decision, not the original's rule.**
+            // `MaterialAPI.SetShader` writes the requested shader's WHOLE XML default set into the material; we
+            // write one named property. The census that bought this (2026-12-12, 12 cards / 39 switches) says why:
+            // 35 of those 39 switches carry a declared value the material does not have, and in all but this one
+            // the declared value is a **zero** standing against a live non-zero (`_rimpower` 0 vs 0.1 x21,
+            // `_ShadowExtend` 0.5 vs 0.66 x21, `_rimV` 0 vs 0.4 x21, `_SpecularColor` x22) -- writing those would
+            // zero shading the card actually asked for. `_Cutoff` is the exception because it is a **threshold**
+            // rather than an intensity: 0.1 against the material's 0.5 is a five-fold clip threshold, and the
+            // declared one is the one the shader's own passes were written around.
+            // **The deliberate landing point**: the other 31 keep the material's live values, so we are NOT doing
+            // what the original does -- the original would zero them too. Exposure of this line, measured: 1 card,
+            // 1 material (c07's `cf_m_sirome_00` under `xukmi/MainAlphaPlus`, 4 switch records). The threshold /
+            // intensity split is our judgement; extend it only with a census, not by analogy.
+            // `OK_ME_SWITCH_CUTOFF=0` turns it off for attribution measurements.
+            if std::env::var("OK_ME_SWITCH_CUTOFF").ok().as_deref() != Some("0") {
+                if let Some((k, v)) = d.0.iter().find(|(k, _)| k.eq_ignore_ascii_case("_Cutoff")) {
+                    let was = material.float("_Cutoff");
+                    if was.map_or(true, |m| (m - v).abs() > 1e-6) {
+                        crate::profile::late_write("me_switch_cutoff", "", &material.name, k, was, *v);
+                        material.floats.retain(|n, _| !n.eq_ignore_ascii_case("_Cutoff"));
+                        material.floats.insert(k.clone(), *v);
+                        crate::profile::line(format!(
+                            "ok-extract: MESWITCHCUTOFF material={} shader={shader} was={was:?} now={v}",
+                            material.name));
+                    }
+                }
+            }
         }
         let body_or_face = key.3.ends_with("_m_body") || key.3.starts_with("cf_m_face");
             if !body_or_face && std::env::var("OK_ME_SWITCH_XML_DEFAULTS").is_ok_and(|v| v == "1") {
