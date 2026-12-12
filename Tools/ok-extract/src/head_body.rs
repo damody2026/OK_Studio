@@ -565,9 +565,29 @@ pub(crate) fn resolve_head_detail_texture(
             mesh.mat.as_ref().map(|m| m.name.as_str()).unwrap_or(""),
             png.len()
         )); }
-        mesh.texture_png = Some(draw_color
-            .and_then(|color| crate::unity::tint_png(png, color))
-            .unwrap_or_else(|| png.to_vec()));
+        // **The three values the `tint_png` family's readings cannot be told apart without.** The B line
+        // measured our c01 eyeline texture as a flat 0 where the reference's is 65..216, and on c12 the
+        // same path gives 25..74 -- so the question is whether the multiplier is near-zero (the card's
+        // own colour) or the multiply loses it. `tint_png` multiplies in byte space with a clamp
+        // (`unity/tints.rs:461-469`), so a 0 out of a non-zero in would be a defect; a 0 out of a 0 in
+        // is the card. Printed for every part on this path, with the material name, because the eyeline
+        // is two materials in the original (`:591`: slot 0 stroke * eyelineColor, slot 1 kage *
+        // skinMainColor) and a reading that does not say which one is not comparable (2026-12-12).
+        let tinted = draw_color.and_then(|color| crate::unity::tint_png(png, color));
+        if let Some(color) = draw_color {
+            let rng = |p: &[u8]| crate::teximg::load_from_memory(p).ok().map(|i| {
+                let rgba = i.into_rgba8();
+                let (mut lo, mut hi) = (255u8, 0u8);
+                for px in rgba.pixels() { if px[3] >= 128 { for c in 0..3 { lo = lo.min(px[c]); hi = hi.max(px[c]); } } }
+                (lo, hi)
+            });
+            crate::profile::line(format!(
+                "ok-extract: EYELINETINT part={} material={} tint_in={color:?} in_rgb={:?} out_rgb={:?} \
+                 (ranges are min..max over pixels with alpha >= 128; tint_png multiplies in byte space)",
+                mesh.name, mesh.mat.as_ref().map_or("-", |m| m.name.as_str()),
+                rng(png), tinted.as_deref().and_then(rng)));
+        }
+        mesh.texture_png = Some(tinted.unwrap_or_else(|| png.to_vec()));
         // CreateEyeTexture/CreateEyeWhiteTexture have installed their RT on
         // these same targets before ME runs, even when the CPU bake is skipped.
         if ln.contains("hitomi") { mark_runtime_main_texture(mesh); }
