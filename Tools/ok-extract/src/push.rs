@@ -797,6 +797,23 @@ pub(crate) fn push_meshes<'a>(
     batch: Option<&mut PushBatch<'a>>,
 ) -> Result<(), String> {let _spot=crate::profile::spot("push_meshes");
     check_preempted()?;
+    // A census of every part's SHADER, per role, for the whole open -- the one place where every pushed
+    // mesh passes. The UE side picks its material recipe from the shader name
+    // (`OKRuntimeSharedMaterialRecipe`, 72 recipes), so "which recipes does a card actually reach" is a
+    // question only the shader names answer, and answering it by enumerating the 72 would give the
+    // possible set rather than the reached one. The eye diagnostics in `placement.rs` cover four parts;
+    // this covers all of them, which is what a per-card scope needs (2026-12-12).
+    if std::env::var("OK_SHADERS").is_ok() {
+        for m in &meshes {
+            let (mat_name, shader) = match m.mat.as_ref() {
+                Some(mat) => (mat.name.clone(), mat.shader.clone()),
+                None => (String::from("-"), String::from("-")),
+            };
+            crate::profile::line(format!(
+                "ok-extract: SHADERCENSUS role={role} part={} material={mat_name} shader={shader}",
+                m.name));
+        }
+    }
     let convert_normals = material_editor_converts_normals(game_root);
     let remove_rim = material_editor_removes_rim(game_root);
     let mut work = Vec::with_capacity(meshes.len());

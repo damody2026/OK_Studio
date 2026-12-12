@@ -409,9 +409,16 @@ pub(crate) fn skin_mesh_impl(mesh:&mut ExtractedMesh,skel:&crate::pose::Skeleton
                 f.sort_by(|a, b| a.0.cmp(b.0));
                 let mut c: Vec<_> = mat.colors.iter().collect();
                 c.sort_by(|a, b| a.0.cmp(b.0));
+                // `material=` and `shader=` are BOTH printed because they answer different questions, and
+                // this line used to print the material under the name `shader=`. The material name is what
+                // tells two assets apart under one pipeline (c12's iris is `Iris`, not `cf_m_hitomi_00`);
+                // the SHADER name is what picks the UE side's material recipe
+                // (`OKRuntimeSharedMaterialRecipe`, 72 of them), so a question about which recipes a card
+                // actually reaches can only be answered by the shader. Printing one under the other's name
+                // sends the next reader to the wrong field (2026-12-12).
                 crate::profile::line(format!(
-                    "ok-extract: SKINMAT {} shader={} floats={:?} colors={:?}",
-                    mesh.name, mat.name, f, c));
+                    "ok-extract: SKINMAT {} material={} shader={} floats={:?} colors={:?}",
+                    mesh.name, mat.name, mat.shader, f, c));
             }
             if std::env::var("OK_SKINREST").ok().as_deref() == Some("names") {
                 crate::profile::line(format!(
