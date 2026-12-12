@@ -33,6 +33,11 @@ local function main()
   end
   args[#args + 1] = "/reference:" .. win(game .. "/BepInEx/core/BepInEx.dll")
   args[#args + 1] = win(path.join(here, "KKCardShot.cs"))
+  -- EyeBoneProbe.cs is a second BepInEx plugin in the same dll, gated on
+  -- OK_KK_EYEBONE=1 so it costs nothing in a run that does not ask for it.
+  -- It is a separate file on purpose: KKCardShot.cs is large and other lines
+  -- edit it, and this probe answers one question (Docs/A_EYE_TX_PROBE_SPEC_20261212.md).
+  args[#args + 1] = win(path.join(here, "EyeBoneProbe.cs"))
   local res = ok.proc.run(args)
   if res.error then error("cannot run csc.exe: " .. tostring(res.error), 0) end
   if res.code ~= 0 then os.exit(res.code) end
