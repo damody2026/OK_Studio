@@ -2283,4 +2283,34 @@ IBL／Goo／Matcap 也都有
 ```
 ⇒ **而我沒有為了找 Koikano 去改遊戲目錄那個共用設定**（照規矩）
 ⇒ **Koikano 那兩筆要交給有那個 mod 的那棵樹，或者它就是查不到。**
+### 那個盤點找到**第一個真缺陷**：`KKUTSAlpha`（2026-12-12）
+
+```
+KKUSSalpha  FORWARD=**2.0（Back ⇒ 單面）**  ⇒ 我們今天單面（在排除項裡）⇒ **✓ 正確**
+KKUTSalpha  FORWARD=**0.0，而它帶著屬性名 `_CullMode`** ⇒ **由屬性驅動（協調者預registered的第三種形狀）**
+            而 `_CullMode` 的 shader 預設 = **2.0**，attributes = `Enum(OFF,0,FRONT,1,BACK,2)`
+            ⇒ **預設是 BACK ⇒ 單面**
+⇒ 而我們：`OKRuntimeSharedMaterialTwoSided` 的排除項裡**只有 `KKUSSAlpha`，沒有 `KKUTSAlpha`**
+   （映射已核：`KKRuntimeSharedMaterial.cpp:315` —— `"KKUTSalpha"`／`"KKUTSalpha_Tess"` → `KKUTSAlpha`）
+⇒ **所以凡是沒有把 `_CullMode` 覆寫成 0 的材質，我們都在畫原作剔掉的背面。**
+```
+
+**而它同時是第三種形狀**：那支 shader 的 cull **在材質上**，
+**而 `TwoSided` 是一個 per-recipe 的 bool ⇒ 那張名單根本表達不了這件事。**
+⇒ 所以這一格有兩個東西要分開記：
+1. **一個真缺陷**：`KKUTSAlpha` 的預設是單面，而我們當雙面 —— **而 KKUTS 在這棵樹上被 23 個 zipmod 用到。**
+2. **一個結構問題**：即使把 `KKUTSAlpha` 加進排除項，**也只是把常數從「一律雙面」換成「一律單面」** ——
+   **而正確的答案是「讀那個材質的 `_CullMode`」。**
+
+**⇒ 而還沒量的那一半要明寫**：**我沒有量「有多少材質真的把 `_CullMode` 覆寫成 0」** ——
+**那個數決定這是「一律改成單面就對了」還是「非得讀材質」。**
+⇒ **而我不會在量到那個數之前改那張名單**（照我自己立的「守不變量不守成員」，
+以及今天那條「一張名單的成員資格不是一個旋鈕」）。
+
+| 那四對，收尾 | 結果 |
+|---|---|
+| `ForgeSkin` 對 `KoikanoSkin` | Forge 這邊 ✓；**Koikano 不在這棵樹 ⇒ 查不了** |
+| `ForgeGlasses` 對 `KoikanoGlasses0..11` | Forge 這邊 ✓；**Koikano 查不了** |
+| `ForgeStudioAlpha` 對 `ForgeStudioOpaque` | **兩邊都 ✓ ⇒ 劃掉** |
+| `KKUSSAlpha` 對 `KKUTSAlpha` | **`KKUSSAlpha` ✓；`KKUTSAlpha` ✗ ＝ 真缺陷 ＋ 第三種形狀** |
 
