@@ -12886,9 +12886,15 @@ That standard sent three things away, and **all three were judged under our own 
 | the hair `_ShadowColor` difference | closed, B line measured 0 px | after the `_MainTex` fix |
 | the `toon_eyew_lod0` CLI pass | dropped | after the `_MainTex` fix |
 
-**The trigger, written to be executed, not interpreted:** *once the `_MainTex` fix has landed and B line
-has confirmed it, re-run the UV2 arm and the `_ShadowColor` arm once each on c12 and see whether they now
-have a picture consequence.* Until then these are **not** permanent refusals.
+**The trigger, written to be executed, not interpreted:** *once the `OK_HAIR_BASECOLOR` arm has landed
+and B line has confirmed it, re-run the UV2 arm and the `_ShadowColor` arm once each on c12 and see
+whether they now have a picture consequence.* Until then these are **not** permanent refusals.
+
+**Reworded 2026-12-12:** the trigger first named the `_MainTex` fix. That cause was retracted (B line
+measured c01: our texture leaves no visible signature), and the cut that will actually land is
+`OK_HAIR_BASECOLOR` -- the original takes `baseColor` unconditionally while our "skip when the sum is
+<= 0.04" floor sends c12 a 0.15 where the original sends 0. **A trigger that names a retracted cause
+never fires, which is the same failure as having no trigger at all.**
 
 ## AR205  The derivation now lives in the file the next person opens
 
