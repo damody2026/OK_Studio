@@ -2083,4 +2083,41 @@ ForgeEyeWhiteLodBindings.inl 的全部 uniform：
 **第一半不便宜，它要動共用材質資產。**
 ⇒ **而那反而讓 B（遮罩虹膜）相對更便宜** —— 因為 B 不需要那支準備工具。
 ⇒ **而我沒有改任何東西，這一節只是把成本講對。**
+### 修好那段列舉之後：**Forge 家族 11/11 全部正確**（2026-12-12）
+
+**先修儀器**：`shader_trees` 回的是 `objs`，名字在 **`o.tree.m_ParsedForm.m_Name`** ——
+我先前讀的是 `t.m_ParsedForm`，所以印 0 行。修好後那個 bundle 裡有 **24 支 shader**，
+而我先前猜的名字錯了兩個（**`toon_glasses_lod0`** 不是 `toon_glasses`、
+**`main_item_studio_alpha`** 不是 `main_studio_alpha`）。
+
+| recipe | 我們今天 | 原作 FORWARD 的 cull | |
+|---|---|---|---|
+| `ForgeGlasses` | 單面 | **2（Back）** | ✓ |
+| `ForgeStudioAlpha` | 單面 | **2** | ✓ |
+| `ForgeEyeWhite`／`ForgeEyeWhiteLod` | 單面 | **2** | ✓ |
+| `ForgeEye` | 單面 | **2** | ✓ |
+| `ForgeNose` | 單面 | **2** | ✓ |
+| `ForgeStudio` | 雙面 | **0（Off）** | ✓ |
+| `ForgeHair` | 雙面 | **0** | ✓ |
+| `ForgeItem` | 雙面 | **0** | ✓ |
+| `ForgeSkin` | 雙面 | **0** | ✓ |
+| `ForgeAlphaMasked`／`ForgeAlphaTranslucent`（`main_alpha`） | 雙面 | **0** | ✓ |
+| `ForgeOpaque`（`main_opaque`） | 雙面 | **0** | ✓ |
+
+⇒ **11 支全對** ⇒ **`TwoSided` 那張名單在 Forge 家族上的曝險 ＝ 0。**
+⇒ **而原作的規律本身很乾淨**：**貼在臉上的那幾層（眼白、虹膜、鼻線、眼鏡）是 `Cull Back`，
+而皮膚／頭髮／物件／衣服是 `Cull Off`** ⇒ **那個規律一致，而它本身就是「這張名單是照原作寫的」的證據。**
+
+### 而那四對現在只剩非 Forge 那一邊
+
+| 對 | 結果 |
+|---|---|
+| `KoikanoSkin` 單面 對 `ForgeSkin` 雙面 | **Forge 這邊正確** ⇒ 可疑的是 `KoikanoSkin`（Koikano 是 mod，不在這個 bundle） |
+| `ForgeGlasses` 單面 對 `KoikanoGlasses0..11` 雙面 | **Forge 這邊正確** ⇒ 可疑的是 **Koikano 的眼鏡**（12 個） |
+| `ForgeStudioAlpha` 單面 對 `ForgeStudioOpaque` 雙面 | **兩邊都正確**（alpha 版是 Back、`main_item_studio` 是 Off）⇒ **這一對不是缺陷，劃掉** |
+| `KKUSSAlpha` 單面 對 `KKUTSAlpha` 雙面 | 兩支都是別的家族（KKUSS／KKUTS）⇒ **未讀** |
+
+⇒ **所以剩下的曝險全在 mod 家族**（Koikano、KKUTS、KKUSS、IBL、Xukmi、Goo、BetterMatcap）
+⇒ **而那要一個個找它們自己的 bundle**（照「mod 的東西要讀 mod 本身」）
+⇒ **而那幾個 mod 在不在這棵樹的遊戲目錄裡，我還沒查** —— **而我不會為了查它去改那個共用設定。**
 
