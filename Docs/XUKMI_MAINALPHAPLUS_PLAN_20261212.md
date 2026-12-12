@@ -2701,4 +2701,71 @@ KKRuntimeMaterial.cpp:256   Scalar(TEXT("_ShadowDepth"), **V.shadow_depth**);
 **而任何拿「原作在那個全域上是 0.26 或 0.78」去比的比較，比的是**我們的 1**。**
 ⇒ **而那正好解釋 B 線那個「我們的 alpha=1 兩個模式都不符」** ——
 **三件對上了：主遊戲 ≈0.26、Studio 0.782、我們 1（政策，因為影子關著）。**
+### 那一問答完了：**graph 接了它，而我們自己兩條政策把它算成無關**（2026-12-12）
+
+**① 接線在：而且是通用接的**
+`PrepareRuntimeSharedMaterial.cpp:233-239` **逐個走 `L.Uniforms`**，
+對每個非 Automatic 的 uniform 建一個**同名**的 `UMaterialExpressionVectorParameter`，接進那個 Custom 節點：
+```cpp
+for(const auto& U:L.Uniforms){ … if(!Automatic){ … auto* V=NewObject<UMaterialExpressionVectorParameter>(Mat);
+                                                  V->ParameterName=*U.Name; … } }
+```
+而 `ForgeEyeBindings.inl:15` 有 `{TEXT("_ambientshadowG"),0,208,4,0,0}`
+⇒ **所以那個 graph 裡有一個名字就叫 `_ambientshadowG` 的參數，而它接進程式。**
+（那支工具裡 `ambientshadowG` 出現 **0 次** —— 因為它是通用的，不是手寫的。）
+
+**② 而它為什麼不反應：`ForgeEyeProgram.inl` 用它兩次，而兩次都被我們自己的政策壓平**
+```
+最後合成（:74-76）：
+  r1.xyz = mad(cb0[2].xyz, **0.6**, **0.4**)      ← _LightColor0 × 0.6 + 0.4
+  r1.xyz = **max(r1.xyz, cb0[13].xyz)**            ← max(那個, _ambientshadowG.rgb)
+  o0.xyz = saturate(r0.xyz * r1.xyz)
+⇒ **我們的 `_LightColor0` ＝ White** ⇒ r1 = 1×0.6+0.4 = **1.0** ⇒ **max(1.0, ambient) ≡ 1.0**
+⇒ **ambient 的 rgb 在這裡完全沒有作用。**
+
+第一次使用（:10-16，alpha 那一路）：
+  r0 = 1 − cb0[13].wxyz           ⇒ (1−a, 1−r, 1−g, 1−b)
+  r0.xyz = 1 − (1−a)·(1−rgb)
+⇒ **我們的 alpha ＝ 1**（`:430` 尾那條政策，因為 `EnableShadows=False`）⇒ (1−a) = 0
+⇒ **r0.xyz ≡ 1，與 ambient 的 rgb 無關。**
+```
+⇒ **⇒ 所以兩次使用都被壓平，而壓平它們的是我們自己的兩條政策**
+（**`_LightColor0`→White** 與 **ambient alpha→1**）
+⇒ **協調者的判讀②命中（接了而被蓋掉），而我可以點名蓋掉它的兩處。**
+⇒ **⇒ 而那整段「0.019 對 0.502 對 1、差 5–11 倍」的分析，對我們的畫面**完全無效**** ——
+**那個值在我們這一側數學上到不了輸出。** ⇒ **B 線那四個臂的零變化是正確的，而現在它有解釋。**
+
+**③ 而那個潛伏地雷是真的，碼裡可以算出來**
+若 `EnableShadows=true`（而虹膜的 `P.Values` 沒有 `_ShadowDepth`）⇒ alpha = `Scene.Ambient.A` = **0**
+```
+r0.w = 0×0.5+0.5 = 0.5 ⇒ 分支 (0.5 < 0.5) **為假** ⇒ 走 r1.x 那一支
+r1.xyz = (2×0.5) × cb0[13].xyz = 1.0 × (0.019, 0.027, 0.039)
+⇒ **r0.xyz ≈ 0.019–0.039** ⇒ 再乘上 r1(=1) ⇒ **虹膜近黑**
+```
+⇒ **所以 A 線那個預測成立，而它今天不發作的唯一原因是那條政策把 alpha 寫成 1。**
+⇒ **而那表示「把那條政策拿掉」這件事**必須**連著「把 `shadow_depth` 送進每個部件的 `P.Values`」一起做** ——
+**而那個值另一條路已經在送（`KKRuntimeMaterial.cpp:256`）。**
+
+---
+
+## 使用者決策包：共用材質 parent 的粒度 —— 兩件要重烘的事，以及要不要一次解決整類
+
+**狀態：等使用者，不是等我們。** （2026-12-12）
+
+| 項目 | 要什麼 | 影響面 | 不做的後果 |
+|---|---|---|---|
+| **一、眼白的輸出 alpha 跟著來源 `_Alpha`** | 加一個 `__OK_EyeWhiteAlpha`（碼側，便宜）**＋ 重烘 `ForgeEyeWhiteLod` 的 parent** | 每一張眼白走 `ForgeEyeWhiteLod` 的卡 | 我們在那裡畫一片原作不畫的白（c07 實測 **36,635 px**、約 234–239） |
+| **二、`KKUTSAlpha` 應為單面** | 翻 `OKRuntimeSharedMaterialTwoSided` 的宣告 **＋ 重烘那個 parent** | 材質走 `KKUTSAlpha`／`_Tess` 的卡（KKUTS 被 23 個 zipmod 用到） | 畫原作剔掉的背面（症狀偶發：只在看得到背面的角度與開口處） |
+
+**而第二件有兩個選項（成本差在資產數量）**：
+* **A（窄）**：只翻那一個 recipe 的宣告 ⇒ 一次重烘，可與項目一合併。
+  **落點：下一支「材質的 cull 與它 recipe 的宣告不同」的 shader 仍然會錯**（那張名單仍然是 per-recipe）。
+* **B（通用）**：**每個 recipe 烘兩個 parent（單面／雙面），執行時按材質的 `_OKShaderCull` 選。**
+  依據：`TwoSided` **只取兩個值** ⇒ 落在「多一個 parent」那一支，不是「沒有辦法」那一支。
+  **而它不違反「Never compile at runtime」：兩個 permutation 都是烘好的，執行時只是選一個。**
+  成本：**那些 parent 資產數量加倍** ＋ 一次重烘。修的是**整個類別**。
+
+**兩件可以合成一次重烘，成本只算一次。**
+**協調者與我都傾向 B，而資產加倍是使用者的錢，所以兩個都攤開，不替他選。**
+**若使用者選 A，B 要留成一個具名待辦，觸發條件是「下一次有人加一支 cull 與 recipe 宣告不同的 shader」。**
 
