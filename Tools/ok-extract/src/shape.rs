@@ -2006,6 +2006,34 @@ pub(crate) fn dump_eye_bones(skel: &Skeleton, stage: &str) {
         // the one input on this chain we cannot reach from the card, so a probe on the original finding
         // them non-identity would be a gap with no further derivation needed -- print them to know which
         // of those two worlds we are in (2026-12-12).
+        // How many bones in this whole skeleton carry a NON-UNIFORM scale, and the worst of them.
+        // The reason this is a line and not a guess: a non-uniform scale tilts normals unless the
+        // inverse transpose is used, and a scan of the whole `ok-extract` crate finds no matrix
+        // transpose at all (its 13 `transpose` hits are every one `Option::transpose`). So the
+        // question "how many bones does that affect" is the scope of that gap -- and until this
+        // line, the only sample we had was one eye bone on one card (2026-12-12).
+        {
+            let spread = |s: [f32; 3]| {
+                let (lo, hi) = s.iter().fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(*v), h.max(*v)));
+                if lo.abs() > 1e-9 { hi / lo - 1.0 } else { f32::INFINITY }
+            };
+            let mut n = 0usize;
+            let mut worst: Option<(String, [f32; 3], f32)> = None;
+            for t in skel.tfs.values() {
+                let d = spread(t.scale);
+                if d > 1e-4 {
+                    n += 1;
+                    if worst.as_ref().is_none_or(|(_, _, w)| d > *w) {
+                        worst = Some((t.name.clone(), t.scale, d));
+                    }
+                }
+            }
+            let (wn, ws, wd) = worst.unwrap_or_else(|| ("<none>".into(), [1.; 3], 0.));
+            crate::profile::line(format!(
+                "ok-extract: EYEBONE stage={stage} NONUNIFORM bones={n} of {} \
+                 worst={wn} scl=({:.7}, {:.7}, {:.7}) spread={wd:.6}",
+                skel.tfs.len(), ws[0], ws[1], ws[2]));
+        }
         for want in [
             "cf_J_Eye_tx_L", "cf_J_Eye_tx_R", "cf_J_Eye_rz_L", "cf_J_hitomi_tx_L", "cf_J_FaceBase",
             "cf_J_Eye_txdam_L", "cf_J_Eye_txdam_R", "cf_J_Eye_tz",

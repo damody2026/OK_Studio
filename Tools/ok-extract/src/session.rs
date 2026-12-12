@@ -1708,7 +1708,27 @@ impl OkSession {
             if let Some(runtime) = part.iris_runtime.as_ref() {
                 let right_eye = runtime.settings[0] == 1.0;
                 let h = if right_eye { rh } else { lh };
-                let st = look.map_or_else(|| runtime.st_rolled(h, v), |l| runtime.st_look(l[right_eye as usize], l[2]));
+                // Which of the two mappings ran, and what the other one would have given, under
+            // `OK_IRISUV`. They are not the same mapping and only one of them is the original's:
+            // `st_rolled` is `EyeLookMaterialControll.Update`'s chain (waits x power, verified
+            // against the KK decomp item for item), while `st_look` is ours -- its gain is the raw
+            // UV extent of this eye, which the original never divides by. `look` is `Some` only
+            // when the rates handed in are exactly the ones the eye-look solver itself last
+            // published (`:1697`), so an outside pin of `v` takes `st_rolled` and normal play takes
+            // `st_look`. That means a measurement that pins `v` and one that watches her look
+            // around are reading two different functions, and nothing in the output said so
+            // before this line (2026-12-12).
+            let st = look.map_or_else(|| runtime.st_rolled(h, v), |l| runtime.st_look(l[right_eye as usize], l[2]));
+            if std::env::var("OK_IRISUV").is_ok() {
+                let other = look.map_or_else(
+                    || runtime.st_look(if right_eye { rh } else { lh }, v),
+                    |_| runtime.st_rolled(h, v));
+                crate::profile::line(format!(
+                    "ok-extract: IRISUV-PATH part={} right={right_eye} h={h:.6} v={v:.6} \
+                     path={} st=({:.6}, {:.6}, {:.6}, {:.6}) other_st3={:.6} dst3={:.6}",
+                    part.name, if look.is_some() {"st_look(ours)"} else {"st_rolled(original)"},
+                    st[0], st[1], st[2], st[3], other[3], st[3]-other[3]));
+            }
                 let mut st = crate::eye_gaze::stretched(crate::eye_gaze::enlarged(st, pupil), across, down);
                 st[2] += pupil_x;
                 st[3] += pupil_y;
