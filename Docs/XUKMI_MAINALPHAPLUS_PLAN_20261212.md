@@ -2150,4 +2150,37 @@ if (!IFwd.IsEmpty()) { … V.Y += Cm; }
   **而答案在那兩個 mesh 自己的頂點位置裡，不在任何開關裡。**
 ⇒ **所以那個讀數還是要做，而它的做法變了**：不是「把開關設 0 與一個值各拍一次」
 （開關本來就是 0），**而是直接讀那兩個部件在那些像素上的深度。**
+### 那個 launch-time 入口**本來就在** —— 三件都在，不必建（2026-12-12）
+
+協調者派我建「一個開卡前（launch-time）的入口，在讀卡器那條路上，而且要印回 `filter=` 與 `resolved=`」。
+**三件樹裡都有：**
+
+**① 開關本身就可以從 process start 生效** ——
+`KKRuntimeMaterial.cpp:650-666` 的 `OKRuntimeTextureCVar` **先讀環境變數**，
+而它的注解逐字說出了為什麼：
+> 「The textures are cached by pixel identity, which does not carry the filter, so a cvar flipped after
+> the first load reaches nothing. An environment variable of the same name is read too, **so the switch
+> and the readout can be on from process start**: `OK_TEXTURE_FORCEANISO` / `OK_TEXTURE_LOGSAMPLER`.」
+⇒ **那正是協調者說的「`--exec` 太晚」那個問題，而寫這段的人已經解過了。**
+
+**② 而 `reader_launch` 可以設環境變數** —— `Tools/ok-game-mcp/src/reader.rs:103-107`：
+```rust
+if let Some(env) = a["env"].as_object() {
+    for (k, v) in env { cmd.env(k, …); }
+}
+```
+**③ 而那個讀回已經印了兩個欄位** —— `KKRuntimeMaterial.cpp:686-689` 的 `ok.Texture.LogSampler`：
+`%dx%d **filter=%d resolved=%s** group=%d groupMaxAniso=%d r.MaxAnisotropy=%d id=%s`
+（它自己的注解：「A readout, so that **"the cvar did nothing" is never the evidence on its own**」
+—— **與協調者這一封的要求同一句話。**）
+
+### ⇒ B 線那一臂（不必建任何東西）
+
+```
+reader_launch  env = { "OK_TEXTURE_FORCEANISO": "0", "OK_TEXTURE_LOGSAMPLER": "1" }
+⇒ 對照臂：env = { "OK_TEXTURE_FORCEANISO": "1", "OK_TEXTURE_LOGSAMPLER": "1" }
+⇒ 兩邊都在 log 裡讀 `filter=` 與 `resolved=`，確認那張貼圖真的換了 sampler，再比畫面
+```
+⇒ **而那個讀回正是這一次白跑的解藥**：三個失敗裡有兩個是「送不到」，
+**而「送不到」與「這個候選不成立」在畫面上都是 0 px。**
 
