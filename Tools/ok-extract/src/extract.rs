@@ -3142,8 +3142,8 @@ pub(crate) fn extract_session_from_info(
                             // goes into the dynamic UV for all three, and `main_tex_st` is then identity --
                             // so this line is what says whether our ST equals theirs (2026-12-12).
                             crate::profile::line(format!(
-                                "ok-extract: IRISST part={key} st={:?} settings10_13={:?}",
-                                runtime.st(0.,0.),
+                                "ok-extract: IRISST part={key} st={:?} settings={:?} settings10_13={:?}",
+                                runtime.st(0.,0.), runtime.settings,
                                 [runtime.settings[10],runtime.settings[11],runtime.settings[12],runtime.settings[13]]));
                             draw.apply(runtime.st(0.,0.),&runtime.raw_uvs,&mut part.uv2,&mut part.uv3);
                             // EyeLookMaterialControll overrides MainTex ST each Update.
