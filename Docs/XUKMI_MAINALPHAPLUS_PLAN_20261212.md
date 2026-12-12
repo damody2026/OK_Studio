@@ -2393,4 +2393,993 @@ KKUTS：  KKUTSalpha              ＝ **BACK（單面）**；而 KKUTS／item／
 ⇒ **而那正好是今天那條規矩的第二次應用**：
 **11 個同族數據點支持的規律，推到另一個家族就斷了** ⇒
 **一條規律的適用範圍，就是你實際量過的那個範圍。**
+### 那兩個數：**6／67 帶 `_CullMode`，而不一致的恰好 1 支**（2026-12-12）
+
+```
+(甲) 67 份 *Bindings.inl 裡帶 `_CullMode` 的：**6 份**
+     KKUTSAlpha 2.0 ｜ KKUTS 0.0 ｜ KKUTSEye 2.0 ｜ KKUTSEyeWhite 2.0 ｜ KKUTSHair 0.0 ｜ KKUTSItem 0.0
+(乙) 與我們那張 TwoSided 名單對照（排除項 22 個，逐個列出來比）：
+     KKUTSEye（2.0 單面）**在排除項裡** ✓   KKUTSEyeWhite（2.0 單面）**在排除項裡** ✓
+     KKUTS／KKUTSHair／KKUTSItem（0.0 雙面）**不在排除項裡 ⇒ 雙面** ✓
+     **KKUTSAlpha（2.0 單面）不在排除項裡 ⇒ 我們當雙面** ✗
+⇒ **不一致恰好 1 支** ⇒ **那張名單在 `_CullMode` 這一類上今天只錯一格**
+```
+
+**⇒ 而那張名單的機制問題仍然在**：它今天之所以只錯一格，是因為**那 6 支的預設剛好分成兩堆，
+而名單把兩堆分對了五次** —— **而它分對不是因為它讀了 `_CullMode`，是因為有人手寫對了。**
+⇒ **所以修法照協調者定的那個形狀（讓判斷去讀 bindings 裡的預設）是對的，而它的收益是
+「下一支新 recipe 不會再錯」，不是「今天修好五格」。**
+
+**⇒ 而這一類比 `_CullMode` 大，而我還沒量**：
+```
+同樣在那 67 份 bindings 裡：**`_Culloff` ×12**、**`_BackCullSwitch` ×4**、`_CullOption` ×1
+⇒ **所以帶某種 cull 屬性的 bindings 至少 23 份**（可能重疊）
+⇒ **而那 17 份（`_Culloff`／`_BackCullSwitch`）的預設與我們那張名單一致不一致，我沒有量**
+```
+
+### 而 B 的那個候選機制：**那個 stencil 位已經被佔著，而且會在最要緊的像素上互打**
+
+協調者提議「把眼白寫進 custom depth 的 stencil，而虹膜對它做測試」。核過之後**不建議**：
+```
+`KKPreviewRuntimeMaterials.inl:55`  ForegroundStencil = Next%254+1   ← **每個角色一個值**（執行時指派）
+`:74`                               **頭髮**的 mesh 寫進 custom depth，stencil ＝ ForegroundStencil
+`:57`                               而**臉部**的材質讀 `__OK_ForegroundStencil` ⇒ 「我的頭髮在不在前面」
+```
+⇒ **那個 buffer 的每一個像素只能存一個值** ——
+**而若眼白也寫進去（用另一個值），在「頭髮蓋住眼睛」的那些像素上兩者會互相蓋掉**
+⇒ **而那正是前景那個功能存在的理由（讓眼睛透過前髮看得見）**
+⇒ **所以兩個用途在同一批像素上競爭，而那批像素正是兩邊都最在意的那一批。**
+⇒ **⇒ 回報一個真的限制，而我不去擠它**（照協調者那一句）。
+⇒ 而剩下的形狀：**一個只給眼部的額外 pass**（它不碰那個 stencil），
+**而那是一個新機制 ⇒ 要先有「它值不值」的判斷，而那是協調者的。**
+### 那 17 份：**我差點報 15 個假缺陷**（2026-12-12）
+
+我寫了一張表，把 `_Culloff`／`_BackCullSwitch`／`_CullOption` 的預設與我們那張名單對照，
+而它印出 **15 處「不一致」**（12 個 `KoikanoGlasses*`、`KoikanoClothesAlpha`、`KoikanoLowAlpha`、
+`XukmiItem`）。**而那 15 處全部來自我**按名字猜的語義****：
+我在腳本裡把 `0.0f` 當成「單面」—— **而 `_Culloff`（「cull off」）的 0 同樣可以是「Off ＝ 不剔除 ＝ 雙面」。**
+⇒ **那是今晚第三次「把一個開關的名字當成它的語義」，而這一次是我，而我在報出去之前看見了它。**
+
+**唯一一支語義我真的讀得到的**（Vanilla Plus 在這棵樹上）：
+```
+xukmi/MainItemPlus    _CullOption def=**0.0**  attributes=**Enum(Off,0,Front,1,Back,2)**
+xukmi/MainAlphaPlus   _CullOption def=2.0
+xukmi/MainOpaquePlus  _CullOption def=0.0
+⇒ **0 ＝ Off ⇒ 雙面** ⇒ 而我們的 `XukmiItem` 是雙面 ⇒ **✓ 正確**
+```
+⇒ **而另外 16 份（Koikano 的）在這棵樹上**量不了****：
+**那個 mod 不在這裡 ⇒ `_Culloff`／`_BackCullSwitch` 的 0／1 代表什麼，我沒有來源。**
+⇒ **所以那 17 份的結論是：**1 支正確、16 支問不到****（第五種狀態），
+**而不是「15 個不一致」。**
+
+⇒ **而那張表留著當反例**：**一個對照表的每一欄都要有來源** ——
+**我那一欄（「預設值 ⇒ 單面／雙面」）沒有來源，而它讓整張表的 15 列變成假的。**
+### 落 B 之前的一個不相容：**深度那個機制預測的是斑點，而我們看到的是兩條乾淨的帶**（2026-12-12）
+
+協調者裁了 B（UE 側、我的檔），而在寫第一行之前我把那個機制的**預測**與**症狀**對了一次：
+
+```
+A 線量到的那兩個面（眼白對虹膜）的深度：**交錯**
+   眼白更近 **79／179** 個取樣，中位 delta **−0.00024**，而跨度約 **0.0134**
+⇒ 兩個面幾乎重合，而「誰更近」在取樣之間**來回翻**
+```
+
+⇒ **而原作那個機制（眼白寫深度 ⇒ 虹膜做 `DepthNearOrEqual` 測試）在這種幾何上的預測是**：
+**一塊斑駁的、隨取樣翻動的遮擋（z-fighting 的樣子）** ——
+**而 c07／c08 上看到的是**兩條乾淨的帶****。
+⇒ **兩者不相容** ⇒ **所以「那兩條帶是眼白的深度造成的」這個因果**還沒有被證實****，
+**而我差一步就要去實作一個複現它的機制。**
+
+### ⇒ 一個不花我任何成本的判別（資料在 A 線手上）
+
+> **那 79 個「眼白更近」的取樣，是**聚在那兩條帶的位置**，還是**散佈在整個眼球上**？**
+
+* **聚在那兩條帶上** ⇒ **機制確認** ⇒ B 照裁決落，而它的落點就是那兩條帶；
+* **散佈** ⇒ **那兩條帶另有成因** ⇒ **B 會遮錯地方**（它會按覆蓋去遮，而覆蓋是整個眼球）
+  ⇒ **而那正是 B 線那個驗收閘要擋的事**（眼線足跡不變），**但它擋不住「虹膜被遮錯一片」**；
+* **部分聚集** ⇒ 機制只解釋一部分，而 B 的落點要寫成「它複現的是其中哪一部分」。
+
+⇒ **而我不在這一問答出來之前寫那個機制** —— **理由不是謹慎，是那三種答案要的是三個不同的實作。**
+⇒ 而那也把今天那條規矩用了第二次：
+**「在建一個機制之前，先確認那個機制作用得上」** ——
+**而這一次更前面一步：**先確認那個機制解釋得了那個症狀****。
+### 虹膜那三個 uniform：**不必建置、不必領 slot，碼裡就答完了**（2026-12-12）
+
+A 線問「畫虹膜時**實際填進**那三個 uniform 的是什麼」。共用材質那一側逐行讀：
+
+| uniform | 填什麼 | 來源 |
+|---|---|---|
+| `_LightColor0` | **`Scene.Light`，而它的預設是 `FLinearColor::White`** | `KKRuntimeSharedMaterial.cpp:423`；預設在 `KKRuntimeSharedMaterial.h:8`，**而沒有任何一處把它設成別的** |
+| `_shadowcolor` | **卡片自己的值**（`P.Values`） | `:472` ——「`_ShadowColor`／`_shadowcolor` 取卡的值，**而只排除 `KoikanoSkin`**」；`:480` 的強制白**只對 `_ShadowColor`**，不對 `_shadowcolor` |
+| `_ambientshadowG` | **`Scene.Ambient` ＝ `(0.019, 0.027, 0.039)`**，alpha 來自 `_ShadowDepth` | `:430`；常數在 `KKRuntimeDisplayProfile.cpp:11` |
+
+⇒ **命中 A 線的判讀②**：**`_LightColor0` 是白的，而 `_shadowcolor` 是卡的值** ⇒ **幅度要重算。**
+⇒ **而那個白是從一個 struct 預設來的，不是一行政策** ——
+**A 線找到的那三處 force-white（`KKForgeAlpha.cpp:181` 等）在虹膜這一條路上沒有對應的一行，
+而結果一樣是白** ⇒ **所以「有沒有那一行」答不出「送進去的是不是白」。**
+
+### 而那個 ambient 常數我拿去對了反編譯（使用者的規定），**一字不差**
+
+`kks_decomp/Assembly-CSharp/ChaShader.cs:219`：
+```csharp
+public static void ChangeAmbientShaodwColor(float depth)
+{
+    Color value = new Color(0.019f, 0.027f, 0.039f);
+    value.a = depth;
+    Shader.SetGlobalColor(_ambientshadowG, value);
+}
+```
+⇒ **我們的 `(0.019f, 0.027f, 0.039f)` 就是原作的**，而 alpha ＝ depth 也對得上我們的 `_ShadowDepth`；
+而 `Manager/Character.cs:412` 用 `shadowDepth` 呼叫它，也對得上。
+而那行注解提的「Studio 的 128 灰是另一個模式」在 `Studio/SceneInfo.cs:166`
+（`ambientShadow = ConvertColor(128,128,128)`）**也對得上**。
+⇒ **⇒ `_ambientshadowG` 這一層排除**：**它不是 c08 那條暗帶的成因。**
+⇒ **而剩下兩個**：`_LightColor0` 白（而原作那一側是不是白，要 B 線在原作裡量）、
+`_shadowcolor` 走卡的值（**而那是三個裡唯一「每張卡不同」的**，所以它是暗帶「只在某些卡上」的唯一候選）。
+### Koikano 那 29 筆：**不是「問不到」，是全部正確**（2026-12-12）
+
+**「問不到」是我自己的錯誤前提。** 我查過「這台機器上有沒有 Koikano 這個 **mod**」——兩個遊戲安裝
+（`D:/KoikatuSunshinezz` 17 項、`F:/Koikatsu/Koikatsu1/Koikatu` 2 項）的 `mods/` 與 `abdata/chara/`
+都沒有 `*koikano*`。**而那個答案是對的，而那個問題是錯的。**
+⇒ 我接著讀了我們**自己那幾支轉抄的來源注**，而它直接寫著它們從哪裡來：
+```
+Tools/generate_runtime_koikano_eye.lua:6
+  bundle = <遊戲>/kks_decomp/plugins/KKS_Plugins/KKS_MaterialEditor/KK_Plugins.Resources.KKS_Shaders.unity3d
+```
+⇒ **Koikano 的 shader 在 MaterialEditor 自己那包裡**（與今天讀 Forge 的 `EC_Shaders` 同一個資料夾）
+⇒ **而那包就在這台機器上** ⇒ **那 29 筆一趟就全部答完。**
+
+| recipe | 原作 | 我們今天 | |
+|---|---|---|---|
+| `KoikanoSkin` | `main_skin` 主 pass **Cull Back（單面）**（另一個 pass 1.0 ＝ Front，外框殼） | 單面（排除項） | **✓** |
+| `KoikanoGlasses0..11`（12 個） | `main_clothes_item_glasses` **FORWARD ＝ 0.0（Off ⇒ 雙面）** | 雙面 | **✓** |
+| `KoikanoClothesAlpha` | `main_clothes_alpha`，變體 `_BACKCULLSWITCH_CULLOFF` ⇒ **cull off ⇒ 雙面** | 雙面 | **✓** |
+| `KoikanoClothesAlphaCull` | 同一支，變體 `_BACKCULLSWITCH_CULLON` ⇒ **cull on ⇒ 單面** | 單面（排除項） | **✓** |
+| `KoikanoEyeWhite` | `main_eyew` **2.0（Back ⇒ 單面）** | 單面（排除項） | **✓** |
+| `KoikanoEye` | `main_eye` **2.0（Back ⇒ 單面）** | 單面（排除項） | **✓** |
+
+⇒ **29 筆全部正確** ⇒ **那張名單在 Koikano 家族上的曝險 ＝ 0。**
+
+### 而那個「我們沒有它們的 enum」也不成立 —— enum 就在同一個地方
+
+```
+Koikano/main_clothes_item_glasses   _Culloff        def=0.0  attr=**Toggle(_CULLOFF_ON)**
+Koikano/main_clothes_alpha          _BackCullSwitch def=0.0  attr=**KeywordEnum(CullON,CullOFF)**
+```
+⇒ **`_BackCullSwitch`：0 ＝ CullON（單面）、1 ＝ CullOFF（雙面）** ——
+**而我先前說「沒有 enum，我不知道 0 代表 Off 還是 Back」，那個「不知道」只持續到我去讀那包 shader。**
+⇒ **所以協調者那個設計決定（「不做通用版，因為擋住它的是語義來源」）的前提也不成立**：
+**語義來源拿得到。**
+
+### 而協調者那個預測被**否證**了（而它是今晚第三次跨家族外推失敗）
+
+協調者記過一個預測：「原作那條規律（11 個同家族數據點）⇒ 眼鏡貼在臉上 ⇒ **Koikano 的眼鏡應為單面**」。
+```
+ForgeGlasses               = **Back（單面）**
+Koikano…_glasses           = **Off（雙面）**
+⇒ **兩個家族在眼鏡上相反** ⇒ **那個預測是錯的，而我們今天的雙面是對的**
+```
+⇒ **而今晚跨家族外推的戰績是 0／3**（`main_alpha` 對 `KKUTSalpha`、眼鏡這一筆、
+以及 `main_skin`：**Forge 的皮膚雙面、Koikano 的皮膚單面**）
+⇒ **而那正是「一條規律的適用範圍就是你實際量過的那個範圍」的第三個實例，而這一次它救的是一張正確的名單。**
+### 兩把刀的輸入**早就在跨 FFI 了** —— 而讀卡器那條路已經在用它（2026-12-12）
+
+落 `KKUTSAlpha` 那一刀之前先找呼叫點，而找到的是**第二條路，而它是對的那一條**：
+
+```
+KKPreviewActor.cpp:3715  struct FOKShaderPassState { bool bKnown; int32 Cull = 2; bool bOutline; **bool bZWrite**; };
+             :3717-3740  OKShaderPassState(Source, i) —— 從**材質的 metadata JSON** 讀：
+                         `_OKShaderState`（shader 名的雜湊，**shader 被換掉就失效**）
+                         **`_OKShaderCull`** ／ `_OKShaderOutline` ／ **`_OKShaderZWrite`**（「主 pass 的深度寫入」）
+             :7035-7036  const bool bTwoSided = PassState.bKnown ? (PassState.Cull != 2 || …) : <kind 清單>
+             :7034 注解   「**The shader's own main pass decides when it was read.
+                           The kind list below is the fallback** for shaders without that record.」
+```
+
+⇒ **所以「讀來源、名單當 fallback」這個正確設計**這棵樹已經有了****，而它在讀卡器那條路上。
+⇒ **而共用材質（recipe）那條路沒有拿到它** —— `FKKRuntimeMaterialPart` 沒有 `Cull` 欄位，
+**但它有 `SourceMetadataJson`**（`:325` 已經在用 `FJsonSerializer` 解它）
+⇒ **所以那一刀不需要新機制、不需要改 Rust、不需要碰 bindings**：
+**在 recipe 那條路上解同一個 JSON 的 `_OKShaderCull`（帶同一個雜湊守衛），known 就用它，否則走舊名單。**
+
+⇒ **⇒ 而這也修正了協調者定的那個形狀**：
+他定「讓判斷去讀 bindings 裡 `_CullMode` 的**預設**」，**而正確的輸入不是 shader 的屬性預設，
+是**這個材質實際的 pass cull**（抽取時錄的）** ——
+**前者是「這支 shader 的預設」，後者是「這個材質最後生效的值」，而三層來源鏈的答案是後者。**
+
+### 而 B 的觸發條件也在那裡：**`_OKShaderZWrite`**
+
+我先前說「`_AlphaOptionZWrite` 在材質上 absent，而我們不讀 shader 預設 ⇒ B 的觸發條件評估不了」。
+⇒ **那句話錯了**：`_OKShaderZWrite` 就是**主 pass 的深度寫入**，而它**每個材質都錄著**、已經跨 FFI。
+⇒ **所以 B 的觸發條件（`_AlphaOptionZWrite`=1）在 UE 側拿得到** ——
+**而它是「我們有資料，而某條路沒有接」的第三個實例，而這一次連接線都不必拉。**
+⇒ （B 本身仍然延後：延後的理由是成本與因果，不是缺資料。）
+### 那一刀**今天落不了**：`TwoSided` 是烘進 cooked parent 的（2026-12-12）
+
+我在動共用碼之前把每一個呼叫點讀完，而最後一個呼叫點推翻了整個計畫：
+
+```
+Tools/GpuPoseAudit/.../PrepareRuntimeSharedMaterial.cpp:205
+  Mat->BlendMode = Outline?BLEND_Masked:OKRuntimeSharedMaterialBlendMode(Recipe)
+  **Mat->TwoSided = Outline || OKRuntimeSharedMaterialTwoSided(Recipe)**
+```
+⇒ **那個函式不是一個執行時的政策，它是「這個 recipe 的 cooked parent 被烘成什麼」的宣告。**
+⇒ 而執行時還有兩處**拿它去驗那個 parent**：
+```
+OKCrowdRuntimeShadow.inl:21   if(Material->IsTwoSided()!=OKRuntimeSharedMaterialTwoSided(Recipe) …) ⇒ 報錯
+KKRuntimeShadowSubmit.cpp:36  if(Facts.TwoSidedObserved&&Facts.TwoSided!=TwoSided) ⇒ 退回原材質
+```
+⇒ **所以只改那個函式會讓那兩個守衛開始報錯**（cooked parent 還帶著舊值）
+⇒ **而要真的修好 `KKUTSAlpha`，必須改那個函式**並重跑那支準備工具 ⇒ 重新烘那些 parent 資產**。
+
+**而 per-material 覆寫這條路也關著**：UE 的材質實例雖然有 base property override，
+**而覆寫 TwoSided 要新的 shader permutation**，而這個子系統自己的契約逐字寫著
+**「Never compile at runtime」**（`KKRuntimeSharedMaterial.h:14`）。
+
+⇒ **⇒ 所以 `KKUTSAlpha` 進使用者決策包，與眼白顏色那一半同一個閘**：
+```
+項目：**KKUTSAlpha 應為單面**（原作 `_CullMode` 預設 2 ＝ BACK；我們當雙面）
+要什麼：改 `OKRuntimeSharedMaterialTwoSided` ＋ **重新烘 `/Game/IndependentResources/RuntimeMaterials/`
+        裡那個 recipe 的 parent**（要使用者同意）
+影響面：**凡是材質走 `KKUTSAlpha`／`KKUTSAlpha_Tess` 的卡**（KKUTS 在這棵樹被 23 個 zipmod 用到）
+不做的後果：我們在那些材質上畫原作剔掉的背面（而症狀是偶發的：**只在看得到背面的角度與開口處**）
+```
+⇒ **而我在改共用碼之前停住了，理由是第五個呼叫點，不是謹慎。**
+
+### 而那也解釋了那張名單為什麼是手寫的
+
+**它必須是一個「只看 recipe」的純函式** —— 因為那支準備工具在**烘資產時**要用它，
+**而那時沒有任何材質、沒有任何卡片。**
+⇒ **所以「讓它去讀那個材質的值」這個想法與它的用途本身矛盾**：
+**一個 per-material 的答案，不可能烘進一個 per-recipe 的資產。**
+⇒ **而那是今天那條「一張 per-recipe 的名單表達不了一個由屬性驅動的狀態」的**根因****：
+**不是沒人想到，是那個資產的粒度就是 recipe。**
+### 那個混版的兩個數：**純新增，而曝險有一個精確的定義**（2026-12-12）
+
+```
+(甲) xukmi/EyeWPlus     1.3.1 **6** 個屬性 ⇒ 1.7.2 **27** 個   **＋21**
+     xukmi/SkinPlus     1.3.1 **60**      ⇒ 1.7.2 **74**       **＋14**
+     xukmi/MainAlphaPlus 1.3.1 **65**     ⇒ 1.7.2 **83**       **＋18**
+(乙) **預設值改了 0 個；1.3.1 有而 1.7.2 沒有的 0 個** ⇒ **三支都是純新增**
+```
+新增的是哪一類：**emission（`_EmissionColor`／`_EmissionIntensity`／`_EmissionMask`／`_EmissionMaskMode`／
+`_EmissionKeepCol`）、反射與 matcap（`_Reflect*` ×8、`_UseMatCapReflection`、`_DisableShadowedMatcap`）、
+顏色遮罩（**`_Col0`～`_Col3` ＋ `_ColMask`**）、`_Saturation`、`_ShadowHSV`、`_Roughness`、
+`_DisablePointLights`、`_AdjustBackfaceNormals`、兩個 specular normal scale、`_rimReflectMode`。**
+
+⇒ **所以曝險不是「所有卡」，而是「**設了那 21／14／18 個新屬性之一**的卡」** ——
+**因為沒有任何預設改動、也沒有移除 ⇒ 一張不設新屬性的卡，兩版算出來一樣。**
+⇒ **而那個數在卡片的 ME 資料裡**（A 線那一側）：
+**請數「有多少張卡在走這三支 shader 的材質上設了那些名字」。**
+⇒ **而我不敢說「低優先」**：**`_ColMask` ＋ `_Col0..3` 是一個顏色遮罩功能，而那正是卡片常用的那一類**
+—— **協調者的判讀②（「有會改變畫面的」）與③（「全是裝飾性輸入」）在這裡**都不成立****：
+**它們會改變畫面，而只在卡片用到它們時。**
+
+⇒ **而一件要單記的**：**`EyeWPlus` 我們抄的是 6 個屬性，而裝著的那一版有 27 個** ——
+**那是三支裡相對差距最大的一支（＋350%），而眼白正是今晚在查的那個部件。**
+⇒ **而它與 c07／c08 那一格**目前沒有連上****（那兩張卡的眼白走的是替身 `ForgeEyeWhiteLod`，
+不是 `XukmiEyeWhite`）⇒ **只記一句，不據此下結論。**
+### 那兩個值：**判讀①命中，而 ini 裡就寫著**（2026-12-12）
+
+協調者要我印 `Scene.EnableShadows` 與實際提交的 alpha，並說「**先搜它在不在**」。搜到了，不必建置：
+
+```
+Config/DefaultGame.ini:17   **EnableShadows=False**
+（而碼裡的預設是 true：`OKCharacterDisplayShadowsEnabled()` 從 GConfig 讀它 ⇒ **ini 覆寫成 False**）
+
+KKRuntimeSharedMaterial.cpp:430 整行：
+  if(_ambientshadowG){ V = Scene.Ambient;
+      if(P.Values.Find("_ShadowDepth")) V.A = StudioShadowGlobals ? X : 1-X;
+      **if(!Scene.EnableShadows && Recipe != KoikanoSkin) V.A = 1;** }
+```
+⇒ **`EnableShadows` 是 False（版控的 ini 寫著），而那條政策因此對**每一個 recipe（除 KoikanoSkin）**都開火**
+⇒ **虹膜的 alpha ＝ 1，來源是那個政策** ⇒ **A 線那一整段分析成立，判讀①命中。**
+⇒ **而「沒有人報過近黑的虹膜」因此有解釋**：**近黑只會在 `EnableShadows=true` 時發生，而它從來不是 true。**
+
+### 而一件更要緊的：**那個值不必新接，另一條路已經在送它**
+
+```
+KKRuntimeMaterial.cpp:256   Scalar(TEXT("_ShadowDepth"), **V.shadow_depth**);
+   ⇐ **runtime（非共用材質）那條路把 session 的 shadow_depth 送給**每一個部件**
+而 KKPreviewActor.cpp:6909  **SkinPart**.Values.Add("_ShadowDepth", …)
+   ⇐ **共用材質那條路的 `P.Values` 只有皮膚部件拿到它**
+```
+⇒ **所以 A 線那個「全樹唯一一處」是對的 —— 對 `P.Values` 這張表而言** ——
+**而那個值本身在 session 裡（`V.shadow_depth`），而另一條路已經在用它。**
+⇒ **⇒ 那一刀的第一步因此很小**：**把同一個 `shadow_depth` 放進每個部件的 `P.Values`**
+（而不是去建一條新的線）⇒ **而這是今晚第七個「兩條路」，而這一次又是「其中一條已經對了」那一種。**
+
+### 而一個系統面的事實要單記
+
+**版控的 ini 把 `EnableShadows` 設成 False** ⇒ **讀卡器的每一次執行都在那個狀態下**
+⇒ **所以有兩條政策覆寫是**無條件長期生效**的**：
+```
+:430 尾  !EnableShadows ⇒ **ambient 的 alpha ＝ 1**（除 KoikanoSkin）
+:480     !EnableShadows ⇒ **`_ShadowColor` ＝ 白**
+```
+⇒ **而它們都不是「診斷開關」，它們是產品的實際行為** ——
+**而任何拿「原作在那個全域上是 0.26 或 0.78」去比的比較，比的是**我們的 1**。**
+⇒ **而那正好解釋 B 線那個「我們的 alpha=1 兩個模式都不符」** ——
+**三件對上了：主遊戲 ≈0.26、Studio 0.782、我們 1（政策，因為影子關著）。**
+### 那一問答完了：**graph 接了它，而我們自己兩條政策把它算成無關**（2026-12-12）
+
+**① 接線在：而且是通用接的**
+`PrepareRuntimeSharedMaterial.cpp:233-239` **逐個走 `L.Uniforms`**，
+對每個非 Automatic 的 uniform 建一個**同名**的 `UMaterialExpressionVectorParameter`，接進那個 Custom 節點：
+```cpp
+for(const auto& U:L.Uniforms){ … if(!Automatic){ … auto* V=NewObject<UMaterialExpressionVectorParameter>(Mat);
+                                                  V->ParameterName=*U.Name; … } }
+```
+而 `ForgeEyeBindings.inl:15` 有 `{TEXT("_ambientshadowG"),0,208,4,0,0}`
+⇒ **所以那個 graph 裡有一個名字就叫 `_ambientshadowG` 的參數，而它接進程式。**
+（那支工具裡 `ambientshadowG` 出現 **0 次** —— 因為它是通用的，不是手寫的。）
+
+**② 而它為什麼不反應：`ForgeEyeProgram.inl` 用它兩次，而兩次都被我們自己的政策壓平**
+```
+最後合成（:74-76）：
+  r1.xyz = mad(cb0[2].xyz, **0.6**, **0.4**)      ← _LightColor0 × 0.6 + 0.4
+  r1.xyz = **max(r1.xyz, cb0[13].xyz)**            ← max(那個, _ambientshadowG.rgb)
+  o0.xyz = saturate(r0.xyz * r1.xyz)
+⇒ **我們的 `_LightColor0` ＝ White** ⇒ r1 = 1×0.6+0.4 = **1.0** ⇒ **max(1.0, ambient) ≡ 1.0**
+⇒ **ambient 的 rgb 在這裡完全沒有作用。**
+
+第一次使用（:10-16，alpha 那一路）：
+  r0 = 1 − cb0[13].wxyz           ⇒ (1−a, 1−r, 1−g, 1−b)
+  r0.xyz = 1 − (1−a)·(1−rgb)
+⇒ **我們的 alpha ＝ 1**（`:430` 尾那條政策，因為 `EnableShadows=False`）⇒ (1−a) = 0
+⇒ **r0.xyz ≡ 1，與 ambient 的 rgb 無關。**
+```
+⇒ **⇒ 所以兩次使用都被壓平，而壓平它們的是我們自己的兩條政策**
+（**`_LightColor0`→White** 與 **ambient alpha→1**）
+⇒ **協調者的判讀②命中（接了而被蓋掉），而我可以點名蓋掉它的兩處。**
+⇒ **⇒ 而那整段「0.019 對 0.502 對 1、差 5–11 倍」的分析，對我們的畫面**完全無效**** ——
+**那個值在我們這一側數學上到不了輸出。** ⇒ **B 線那四個臂的零變化是正確的，而現在它有解釋。**
+
+**③ 而那個潛伏地雷是真的，碼裡可以算出來**
+若 `EnableShadows=true`（而虹膜的 `P.Values` 沒有 `_ShadowDepth`）⇒ alpha = `Scene.Ambient.A` = **0**
+```
+r0.w = 0×0.5+0.5 = 0.5 ⇒ 分支 (0.5 < 0.5) **為假** ⇒ 走 r1.x 那一支
+r1.xyz = (2×0.5) × cb0[13].xyz = 1.0 × (0.019, 0.027, 0.039)
+⇒ **r0.xyz ≈ 0.019–0.039** ⇒ 再乘上 r1(=1) ⇒ **虹膜近黑**
+```
+⇒ **所以 A 線那個預測成立，而它今天不發作的唯一原因是那條政策把 alpha 寫成 1。**
+⇒ **而那表示「把那條政策拿掉」這件事**必須**連著「把 `shadow_depth` 送進每個部件的 `P.Values`」一起做** ——
+**而那個值另一條路已經在送（`KKRuntimeMaterial.cpp:256`）。**
+
+---
+
+## 使用者決策包：共用材質 parent 的粒度 —— 兩件要重烘的事，以及要不要一次解決整類
+
+**狀態：等使用者，不是等我們。** （2026-12-12）
+
+| 項目 | 要什麼 | 影響面 | 不做的後果 |
+|---|---|---|---|
+| **一、眼白的輸出 alpha 跟著來源 `_Alpha`** | 加一個 `__OK_EyeWhiteAlpha`（碼側，便宜）**＋ 重烘 `ForgeEyeWhiteLod` 的 parent** | 每一張眼白走 `ForgeEyeWhiteLod` 的卡 | 我們在那裡畫一片原作不畫的白（c07 實測 **36,635 px**、約 234–239） |
+| **二、`KKUTSAlpha` 應為單面** | 翻 `OKRuntimeSharedMaterialTwoSided` 的宣告 **＋ 重烘那個 parent** | 材質走 `KKUTSAlpha`／`_Tess` 的卡（KKUTS 被 23 個 zipmod 用到） | 畫原作剔掉的背面（症狀偶發：只在看得到背面的角度與開口處） |
+
+**而第二件有兩個選項（成本差在資產數量）**：
+* **A（窄）**：只翻那一個 recipe 的宣告 ⇒ 一次重烘，可與項目一合併。
+  **落點：下一支「材質的 cull 與它 recipe 的宣告不同」的 shader 仍然會錯**（那張名單仍然是 per-recipe）。
+* **B（通用）**：**每個 recipe 烘兩個 parent（單面／雙面），執行時按材質的 `_OKShaderCull` 選。**
+  依據：`TwoSided` **只取兩個值** ⇒ 落在「多一個 parent」那一支，不是「沒有辦法」那一支。
+  **而它不違反「Never compile at runtime」：兩個 permutation 都是烘好的，執行時只是選一個。**
+  成本：**那些 parent 資產數量加倍** ＋ 一次重烘。修的是**整個類別**。
+
+**兩件可以合成一次重烘，成本只算一次。**
+**協調者與我都傾向 B，而資產加倍是使用者的錢，所以兩個都攤開，不替他選。**
+**若使用者選 A，B 要留成一個具名待辦，觸發條件是「下一次有人加一支 cull 與 recipe 宣告不同的 shader」。**
+### 那張「以為是例外、實際是主路」的清單：**只有兩條，而其中一條早就寫在碼旁邊**（2026-12-13）
+
+```
+全樹 `if(!Scene.EnableShadows…)` 形狀的分支 —— **兩條，就這兩條**：
+  :430 尾  ambient 的 alpha ＝ 1（除 KoikanoSkin）   ← **沒有注解說明這件事**
+  :480     `_ShadowColor` ＝ 白                        ← **:473-479 已經有一大段注解，而且逐字寫著
+             「`EnableShadows=False` sits in `Config/DefaultGame.ini`, so on the shipped default every
+              family that declares `_ShadowColor` … has it replaced by white here」**
+             （而它還記著「cost an evening on 2026-12-12」）
+而 `Config/DefaultGame.ini` 裡被設成 False 的只有兩個 key：`EnableShadows`、`bImportFbxAsOK`
+```
+⇒ **所以我那個「系統面事實」有一半是**重新發現****：**`_ShadowColor` 那一半早就寫在它旁邊了。**
+⇒ **而新的那一半是 `:430` 的 ambient alpha ＝ 1** —— **那條沒有注解**，
+而它正是今天讓虹膜對 ambient 完全不反應的兩個係數之一。
+⇒ **今晚第三次「我找到的東西已經被記在碼裡」** ⇒ **而那條規矩（「說『我們缺 X』之前先搜 X」）要加一句：
+**連「我發現了一件事」之前也要搜一次那件事的詞****。
+
+### 而我差一步要報一個**不存在**的街區缺陷
+
+我本來推論：**人群／街區那條路 `Scene.EnableShadows = !HGStyle`（`OKCrowdRuntimeScene.cpp:667`）
+⇒ 非 HG 時為 true ⇒ 那條政策不開火 ⇒ 虹膜 alpha ＝ 0 ⇒ **街區的虹膜近黑****。
+⇒ **而讀那個 struct 的預設之後不成立**：
+```
+KKRuntimeSharedMaterial.h:8
+  Ambient = FLinearColor(**128.f/255.f, 128.f/255.f, 128.f/255.f, 1**)   ⇐ **alpha 預設就是 1**
+  StudioShadowGlobals = true,  EnableShadows = true
+```
+⇒ **人群那條路用的是 struct 預設（`MaterialScene()` 只設 EnableShadows）⇒ alpha 已經是 1 ⇒ 不會近黑。**
+⇒ **而 alpha ＝ 0 只出現在讀卡器那條路**（`KKRuntimeDisplayProfile.cpp:11` 把 ambient 設成
+`(0.019, 0.027, 0.039, **0**)`）**，而那條路的 `EnableShadows` 是 False ⇒ 政策把它寫回 1。**
+⇒ **所以那個地雷要兩件同時成立才會踩到：**maker lighting（alpha 0）＋ EnableShadows=true****
+⇒ **而今天沒有任何一條路是那個組合。**
+
+### 而一件真的、而且乾淨的發現：**我們自己兩條路用的 ambient 模式不同**
+
+```
+讀卡器：`OKApplyCharacterMakerLighting` ⇒ ambient rgb ＝ **0.019, 0.027, 0.039**（主遊戲／maker 模式）
+人群／街區：struct 預設 ⇒ ambient rgb ＝ **0.502**（＝128/255，**Studio 的 128 灰**）
+```
+⇒ **而 B 線在原作裡量到的 0.5020 正是 Studio 模式** ⇒
+**所以我們的人群那條路剛好對上 Studio，而讀卡器那條路剛好對上主遊戲** ——
+**兩條各自是對的，而那也說明「參考該用哪個模式」這個問題在我們這一側已經被回答過兩次，答案不同。**
+⇒ **而那不是缺陷**（兩個場景本來就是兩個模式）**，但它要寫下來**：
+**任何跨這兩條路的比較都要先說清楚它在比哪一個模式。**
+### 那個分岔點：**`MainAlphaPlus` 的 FORWARD 也是 offset 0／0**（2026-12-13）
+
+```
+xukmi/MainAlphaPlus（裝著的 v1.7.2）三個 pass 的 m_State：
+  OUTLINE       **offsetFactor=0.0  offsetUnits=0.0**   zWrite=1.0            cull=1.0
+  **FORWARD      offsetFactor=0.0  offsetUnits=0.0**   zWrite=0.0[_AlphaOptionZWrite]  cull=0.0[_CullOption]
+  SHADOWCASTER  offsetFactor=1.0  offsetUnits=1.0      zWrite=1.0            cull=0.0
+（而我把 m_State 的全部 key 也列了一次，免得又取錯欄位名：offsetFactor／offsetUnits 確實是這兩個名字）
+```
+⇒ **協調者預先寫的第二支命中**：**沒有 offset ⇒「深度」與「乾淨」並存不了**
+（A 線量到那兩個面是**交錯**的：眼白更近 79／179，最好的一桶 50／50）
+⇒ **這一格標成「機制未知」，而 B 失去依據。**
+⇒ **而那把懷疑的對象換了**：**不是「我們怎麼複現那個機制」，而是「那兩條帶到底是誰畫的」** ——
+**而那個歸因 B 線用現成影像就能核（她拍過「藏掉眼白」的那一組）。**
+
+**而同一趟順手解掉一個我自己的擔心**：那個 FORWARD 的 `zWrite` 在 pass state 裡是 **0.0，而帶著屬性名
+`[_AlphaOptionZWrite]`**（而那個屬性的預設是 **1.0**）—— 看起來像「我們會把它記成不寫深度」。
+⇒ **而抽取側處理對了**：`unity.rs:2376-2379` 的 `ShaderPassState { cull: Result<i64,String>,
+zwrite: Result<i64,String>, … }`，而它的注解逐字寫著
+**「A cull mode bound to a material property (`Cull [_Cull]`) is returned as that property name;
+the material's saved float then decides it. `zwrite` … bound the same way.」**
+⇒ **所以屬性驅動的狀態回傳的是屬性名，不是那個佔位的 0** ⇒ **我的擔心不成立。**
+⇒ **而那也修正了我對那把 cull 刀的提案的一個隱憂**：`_OKShaderCull` 不是盲抄 `val`。
+
+### 逐家族預測（**寫在 B 線那一輪讀數之前**，2026-12-13）
+
+做法：從每一族的 `Bindings.inl` 取 `_ambientshadowG` 的 byte offset ÷ 16 得到它的 `cb0[N]`，
+再印出那支 program 裡用到那個暫存器的**每一行**。判準就是今天那兩個：
+**①最後合成是不是 `max(_LightColor0×0.6+0.4, ambient)`（白光 ⇒ 恆 1 ⇒ rgb 無作用）
+②alpha 那一路是不是 `1−(1−a)(1−rgb)`（alpha=1 ⇒ 恆 1 ⇒ 無作用）**
+
+| 家族 | ambient 的槽 | 兩個壓平點都在？ | **預測** |
+|---|---|---|---|
+| `ForgeSkin` | `cb0[31]` | `:283 max(r3, cb0[31].xyz)` ＋ `:254/:256/:259` 的 alpha 路 | **不動** |
+| `ForgeEyeWhite`／`…Lod` | `cb0[6]` | `:44 max` ＋ `:14/:16/:19` | **不動** |
+| `ForgeEye`（虹膜） | `cb0[13]` | `:75 max` ＋ `:10/:12/:15` | **不動**（B 線已實測 0 px ✓） |
+| **`ForgeHair`** | `cb0[17]` | 兩個都在（`:164 max` ＋ `:124/:126/:129`）**而它另外在 `:38-49` 用它** | **可能會動** |
+
+**而頭髮那個例外要說清楚**：`ForgeHairProgram.inl:38-49` 另外用了 `cb0[17]` 的 **x／y／z 做比較**：
+```
+:38  r0.x = (cb0[17].y >= cb0[17].z)      ← ambient 的 g 與 b 相比
+:40  r2.xy = cb0[17].yz        :42  r3.xy = cb0[17].zy
+:46  r1.w = (cb0[17].x >= r0.x)           :49  r0.w = cb0[17].x
+```
+⇒ **那一路不是「被 max 壓平」的那一路** ⇒ **一個灰色的 ambient（0.502,0.502,0.502）與一個偏藍的
+（0.019,0.027,0.039）在 `:38` 那個比較上給不同的答案**（前者相等 ⇒ true，後者 `0.027>=0.039` ⇒ false）
+⇒ **所以頭髮是四族裡唯一我預測「可能會動」的。**
+⇒ **而我沒有追那幾行到輸出**（它們在程式前段）⇒ **所以那是「可能」，不是「會」** ——
+**而那正是這個預測可以被打掉的地方。**
+
+⇒ **對照規則（先寫下來）**：
+* **四族都不動 ⇒ 預測 3／4 對（頭髮那個「可能」沒發生）**，而那條判準（兩個壓平點）就成立；
+* **只有頭髮動 ⇒ 預測 4／4 對**，而 `:38-49` 那一路就是它的原因；
+* **皮膚／眼白／虹膜任一動 ⇒ 預測錯，而那是一個真發現**：那一族還有第三條我沒找到的路；
+* **頭髮不動而別族動 ⇒ 判準本身不對**，要整個重讀。
+### 頭髮那一路追到輸出了：**ambient 的「色相」染頭髮的高光**（2026-12-13）
+
+`ForgeHairProgram.inl:38-62` 不是一個功能開關，它是一段 **RGB→HSV 取色相、再用 HSV(h,1,1) 重建顏色**：
+```
+:38  r0.x = (cb0[17].y >= cb0[17].z)        ← **g >= b？** 這是 HSV 裡挑 max/min 的那一步，不是一個旗標
+:40-45  在 (g,b,0,−1/3) 與 (b,g,−1,+1/3) 之間選一組     ← 色相的「扇區」
+:46-52  r >= max(g,b)？ 再選一次                        ← 第二個扇區判斷
+:53-56  min 通道、`max − min`（彩度）、`×6 + 1e-10`
+:58     r0.x = 差 / 彩度 + 扇區偏移                      ← **色相 h**
+:59-62  abs(h)+(0,−1/3,+1/3) → frac → ×(−2)+1 → abs×3−1 → saturate   ← **HSV→RGB(h,1,1)**
+:63     × 0.33 + 0.33                                   ← 壓到 **[0.33, 0.66]**
+⇒ :98  × 那個高光項（法線／視角／matcap：`dot(r2.xy,r2.xy)`、`dot(r2,r3)`…）
+⇒ :99  **min(…, 0.5)**（上限 0.5）
+⇒ :156 `saturate(r1.w × r0.xyz + r1.xyz)` ⇒ :161/:162 ⇒ **:165 `o0.xyz = r0.xyz × r1.xyz`**
+```
+⇒ **所以那一路的作用是：把 `_ambientshadowG` 的**色相**拿來染頭髮的異向高光（上限 0.5）。**
+
+**兩個值各走哪一支，而差在什麼**：
+```
+灰 ambient（0.502, 0.502, 0.502，人群／街區那條路）
+  ⇒ 彩度 = 0 ⇒ 色相 = 0/1e-10 ⇒ **h ≈ 0 ⇒ 重建成紅** ⇒ 染色 ≈ (**0.66, 0.33, 0.33**)
+偏藍 ambient（0.019, 0.027, 0.039，讀卡器／主遊戲那條路）
+  ⇒ max = b、min = r ⇒ **h ≈ 藍（約 210°）** ⇒ 染色 ≈ (**0.33, 0.50, 0.66**)
+```
+⇒ **兩支的差是「高光被染成什麼顏色」** ⇒ **而灰色是那個算式的**退化輸入****（灰的色相無定義，
+`+1e-10` 讓它變成 0 ＝ 紅）⇒ **所以人群那條路的頭髮高光帶一點紅，而讀卡器那條路帶一點藍** ——
+**而原作主遊戲用的是偏藍那個常數** ⇒ **這一格讀卡器才是對上原作的那一條。**
+⇒ **而 −4.4 luma、約 4,900 px 的形狀也對得上**：**高光那一帶的面積，而不是整片頭髮。**
+
+**而協調者問的那個「有些卡有、有些卡沒有」不成立**：
+```
+那個判別式只吃 ambient 自己（我們的常數，`KKRuntimeDisplayProfile.cpp` 那三個數）⇒ **與卡片無關**
+而同一個輸出還吃：高光項（頂點法線 v4/v5、view、`Texture0` 的 matcap／方向圖、`cb0[8]` 的 UV 變換）
+⇒ **那些是每張卡不同的，但它們改的是「這個染色在哪裡、有多強」，不是「要不要染」**
+```
+⇒ **所以是「每張卡都有，而幅度由那頭髮的高光強度決定」** ——
+**一頭沒有異向高光的頭髮會接近 0 px，而那不是「沒有這個偏差」，是「這張卡上它看不見」。**
+⇒ **而那比「有些卡有有些卡沒有」好處理**：**它是一個連續的幅度，不是一個分支。**
+### 那個假設不成立，而**那一臂的功率不夠** —— 門檻算得出來（2026-12-13）
+
+**① 先答那兩個後綴（都是磁碟上分別烘出來的 parent，不是執行時造的）**
+```
+M_ForgeEye                                    ← PrepareRuntimeSharedMaterial.cpp（通用，逐個 layout）
+  └ M_ForgeEye_Fg       PrepareForegroundMaterial.cpp:8   **「second time into custom depth / stencil only
+                                                   (stencil = her id), and these <Parent>_Fg variants」**
+                        ⇒ **Fg ＝ foreground：前髮讓眼睛透出來那一套（stencil ＝ 她自己的 id）**
+  └ M_ForgeEye_Fg_Flat  PrepareFlatFaceMaterial.cpp:6     **「<Parent>_Flat variants of every shared parent
+                                                   (and of its _Outline and _Fg): **the same material
+                                                   plus a world position offset**」**
+                        ⇒ **Flat ＝ 臉壓平（`ok.FaceFlatten`）：**同一份材質，多一個頂點位移****
+磁碟上：`RuntimeMaterials/StreetDisplay23/` 112 個資產，其中 **22 個 `_Fg`**、**0 個 `_Flat`**
+（`_Flat` 由 `OKRuntimeFlatFaceParent` 在需要時 `LoadObject` 找 `<package>_Flat`，而這一組沒有 ⇒ 落回 plain）
+```
+⇒ **⇒ 協調者的假設不成立**：**`_Flat` 是「同一份材質 ＋ 一個 world position offset」** ——
+**它改的是頂點，像素圖原樣保留** ⇒ **那幾行 ambient 在它裡面。**
+⇒ **而 `_Fg` 也只是多一個 custom depth／stencil 的 pass。**
+
+**② 而真正的原因是算式的門檻，而她那一臂剛好在門檻之外**
+```
+:74-76   r1 = _LightColor0 × 0.6 + 0.4 ；  r1 = max(r1, ambient.rgb)
+⇒ ambient 要贏，需要   **_LightColor0 × 0.6 + 0.4  <  ambient**
+⇒ 即                   **_LightColor0  <  (ambient − 0.4) / 0.6**
+
+她的臂：光 **0.3** ⇒ 0.3×0.6+0.4 = **0.58**，而 ambient 0.502 ⇒ **max(0.58, 0.502) = 0.58**
+⇒ **仍然是光那一項贏** ⇒ **0 px 正是這個算式預測的結果** ⇒ **那一臂沒有否證任何東西，它只是功率不夠。**
+```
+⇒ **要讓 ambient 0.502 贏，光要壓到 `(0.502−0.4)/0.6 = **0.17** 以下**（例如 0.1 ⇒ 0.46 < 0.502 ⇒ 會動）。
+⇒ **而對讀卡器真正用的 ambient 0.019**：`(0.019−0.4)/0.6 = **−0.635**`
+⇒ **要求光是負的** ⇒ **不可能** ⇒ **⇒ 那一項在讀卡器裡，在**任何**光照值下都到不了輸出。**
+⇒ **那個常數 0.4 是一條地板**：**ambient 低於 0.4 時，它永遠贏不了那個 `max`。**
+
+**③ 所以結論要改寫（而「我們漏了原作有的一項」要收回）**
+```
+不是「`M_ForgeEye_Fg_Flat` 不讀它」 —— **它讀，而那幾行在它的像素圖裡**
+而是「**我們送進去的值（0.019）低於那個 `max` 的地板（0.4），所以它恆輸**」
+⇒ **而原作在主遊戲裡送的也是 0.019**（`ChaShader.cs:219` 逐字）⇒ **原作那一側也恆輸**
+⇒ **⇒ 這一格沒有缺陷：兩邊都讓那一項被 `max` 吃掉，而那是原作算式本來的行為。**
+```
+⇒ **而那同時解釋了為什麼 Studio 的 0.502 是另一回事**：**0.502 > 0.4** ⇒
+**在 Studio 模式下那一項**真的會參與****（光低於 0.17 時）⇒ **所以「參考用哪個模式」在這一格不是口味問題，
+是「那一項到底有沒有在跑」的問題。**
+## 具名非缺陷：**頭髮高光偏紅（街區／人群）是忠實的，不要把它修成偏藍**
+
+**搜字：頭髮 高光 偏紅 ／ `_ambientshadowG` 色相 ／ 128 灰 ／ 忠實 非缺陷**（2026-12-13）
+
+| | |
+|---|---|
+| **現象** | 街區／人群的頭髮異向高光**偏紅**，而讀卡器**偏藍**。同一張卡、同一支 shader，兩條路不同。 |
+| **為什麼不是缺陷** | `ForgeHairProgram.inl:38-62` 取 `_ambientshadowG` 的**色相**染高光。人群走 struct 預設 ＝ **128/255 灰** ⇒ 彩度 0 ⇒ 色相無定義 ⇒ `+1e-10` 讓它變 0 ＝ **紅**。**而原作的 Studio 餵進去的就是那個 128 灰**（下面有逐字證據）⇒ **原作 Studio 的頭髮高光也偏紅** ⇒ 我們的人群**對上原作的 Studio**，讀卡器**對上原作的主遊戲**。 |
+| **什麼時候重新評估** | 若有人決定街區該對上**主遊戲**而不是 Studio ⇒ 那時整個 ambient 來源要換，而這一項跟著換。 |
+| **最重要的一句** | **不要把它「修」成偏藍。** 那會讓人群偏離原作的 Studio，而症狀是「頭髮高光的顏色不對」——**而那時沒有人會想到去查 git log。** |
+
+**而那一步不是推論，反編譯裡逐字寫著**（`kks_decomp/Assembly-CSharp/Studio/SystemButtonCtrl.cs:1168-1170`）：
+```csharp
+Color ambientShadow = Singleton<Studio>.Instance.sceneInfo.ambientShadow;   // SceneInfo.cs:166 = ConvertColor(128,128,128)
+ambientShadow.a = 1f - Singleton<Studio>.Instance.sceneInfo.ambientShadowG;
+Shader.SetGlobalColor(ChaShader._ambientshadowG, ambientShadow);
+```
+⇒ **Studio 把 `_ambientshadowG` 的 rgb 設成那個 128 灰，alpha 設成 `1 − ambientShadowG`。**
+⇒ 而主遊戲那一邊是 `ChaShader.cs:219-223` 的 `(0.019, 0.027, 0.039)`，**alpha 直接是 `depth`**。
+⇒ **⇒ 兩個模式的 alpha 慣例是相反的（`1−x` 對 `x`）** ——
+**而我們 `:430` 的 `Scene.StudioShadowGlobals ? X->X : 1-X->X` 正是這兩個慣例，寫對了。**
+
+### 而虹膜那一半：**那一路確實活到輸出**，所以她那一臂的 0 px 是證據 —— 但要先補最強的那一臂
+
+**我把 `:10-16` 那個 screen 項追到 `o0` 了**（之前只說「兩次使用」，沒有追）：
+```
+:11  r0.xyz = 1 − (1−a)(1−ambient.rgb)            ← screen 混合
+:16  r0.xyz = (a×0.5+0.5 > 0.5) ? 上面那個 : (a+1)×ambient.rgb
+:18-19  × cb0[11]（虹膜色）、×2
+:24  **saturate(依 cb0[11] > 0.5 在 r1 與 r0 之間選)** ← overlay 混合
+:61-62  r0.xyz = mad(−r1, r0, r1)
+:73  r0.xyz = mad(**r0.www**, r0.xyz, r2.xyz)      ← 乘一個權重再加另一項
+:76  **o0.xyz = saturate(r0.xyz × r1.xyz)**
+```
+⇒ **所以它不是惰性的** ⇒ **我先前說「兩次使用都被壓平」只有 rgb 那一次成立（`:75` 的 `max`）；
+alpha 那一次我沒追，而它到得了輸出** ⇒ **這一句要更正。**
+
+**但協調者「既不讀 rgb 也不讀 alpha」仍然下得太早，而兩半的理由不同**：
+```
+**rgb 那一半：她那一臂功率不夠**（光 0.3 ⇒ `max(0.58, 0.502)` ＝ 0.58 ⇒ **0 px 是算式預測的**）
+**alpha 那一半：到得了輸出，而幅度未知** ——
+   `:24` 的 overlay 與 `:73` 的 `r0.www` 權重都會把它縮小，而那兩個值我沒有量
+   她用的 a = 0.7821 ⇒ 鏈首是 1 − 0.2179×0.498 = **0.8915**（對 1.0）⇒ 約 11%，而經過兩次縮放後可能沉到噪聲底
+```
+⇒ **要下那個結論，請先跑最強的那一臂：`a = 0`**
+```
+a=0 ⇒ r0.w = 0.5 ⇒ 分支 (0.5 < 0.5) **為假** ⇒ 走另一支 `(a+1)×ambient` ＝ 1.0×0.502 = **0.502**
+而我們今天的 a=1 ⇒ 鏈首是 **1.0**
+⇒ **差一倍（0.502 對 1.0），而且它同時**跨過那個分支**** ⇒ **這是那一路能給的最大對比**
+⇒ **a=0 仍然 0 px ⇒ 那時「我們的虹膜不消費它」才站得住。**
+```
+### 虹膜 ambient 那一格：**結案，無缺陷** —— 而那個收束有一句要改（2026-12-13）
+
+**結論（照協調者的收束，而把他多補的那一刀算進去）**：
+```
+機制：`r1 = _LightColor0 × 0.6 + **0.4**` ⇒ `max(r1, ambient.rgb)`
+  ⇒ ambient 要參與需要 `_LightColor0 < (ambient − 0.4) / 0.6`
+我們這一側（讀卡器）：ambient = 0.019 ⇒ 門檻 **−0.635** ⇒ **要求光是負的 ⇒ 永遠不參與**
+原作主遊戲那一側：  ambient 也是 0.019（`ChaShader.cs:219`）⇒ **同樣恆輸**
+而原作 Studio 參考那一側（協調者轉述 B 線的讀數）：`_LightColor0` = 1,1,1,1
+  ⇒ `1.0×0.6+0.4 = **1.0** > 0.502` ⇒ **連 Studio 參考裡那一項也輸**
+```
+⇒ **⇒ 無缺陷。而「我們漏了原作有的一項」整條撤回。**
+⇒ **而那也消掉我自己先前的一個擔心**：我說「參考用哪個模式在這一格不是口味問題」——
+**在光 ＝ 1.0 下，Studio 的 0.502 也贏不了，所以那一格連模式都不影響。**
+
+**但「兩側在我們所有的截圖裡都惰性」這一句要改，它對頭髮不成立**：
+```
+那條 0.4 地板只管**那個 `max`** ⇒ 它殺掉的是 `ForgeEye`／`ForgeSkin`／`ForgeEyeWhite` 的 **rgb 那一路**
+而 **`ForgeHair` 另外有一路不經過那個 `max`**（`:38-62` 的 RGB→HSV 取色相染高光）
+⇒ **而那一路被實測到了：4,925／4,917 px、−4.4 luma、可逆**
+```
+⇒ **所以正確的收束是**：**「那一項在**走那個 `max` 的那幾支**上，兩側都不參與；
+而在 `ForgeHair` 上它參與，因為頭髮另外有一條不經過 `max` 的路。」**
+⇒ **而那正是「一條推導的適用範圍就是實際量過的那個範圍」的同一件事** ——
+**一個地板只管它自己那個 `max`，而不是那個 uniform 的全部用途。**
+
+**而兩個後綴的語義（寫進文檔，因為它只存在於寫它的人腦裡）**：
+```
+`_Fg`   ＝ **foreground**。`PrepareForegroundMaterial.cpp:8`：第二次只畫進 custom depth／stencil，
+         **stencil ＝ 她自己的 id** ⇒ 前髮讓她的眼睛透出來，而別人的前髮不會。
+`_Flat` ＝ **`ok.FaceFlatten`**。`PrepareFlatFaceMaterial.cpp:6`：**同一份材質 ＋ 一個 world position offset**，
+         每個共用 parent（以及它的 `_Outline` 與 `_Fg`）都有一份。**像素圖原樣保留。**
+```
+## 那兩條帶的機制找到了：**乾淨正是「完全沒有逐像素比較」給出來的**（2026-12-13）
+
+協調者預先寫的判讀是「那三樣（ZTest func／depth clip／ZWrite）**沒有一樣**能給乾淨」。
+**那個判讀的方向要反過來**：**乾淨不是某個比較給的，是「沒有比較」給的。**
+
+**① 我們這一側的提交狀態（實讀）**
+```
+OKRuntimeSharedMaterialTranslucent 的名單裡有：**ForgeEye、ForgeEyeWhite、ForgeEyeWhiteLod**（以及 KKUTSEye…）
+`:878`  ForgeEyeWhiteLod ⇒ **BLEND_AlphaComposite**（特例）；ForgeEye／ForgeEyeWhite ⇒ **BLEND_Translucent**
+⇒ **三支都在 UE 的半透明域** ⇒ **而半透明 pass 不寫主深度**
+   （`TranslucentRendering.cpp:990` `TStaticDepthStencilState<**false**, CF_Always…>`、`:1659` `<**false**, …>`）
+⇒ **⇒ 我們的眼白與虹膜之間，**沒有任何逐像素的深度競爭可以發生****
+而唯一的裁判是 per-draw 的排序：`KKPreviewActor.cpp:6275` **`Part.EyeSort = bIris ? 2 : 1`**
+   ⇒ `:6344` 記成 `priority = 100 + EyeSort` ⇒ **眼白 101、虹膜 102** ⇒ **虹膜整片畫在眼白之上**
+```
+⇒ **⇒ 而一個 per-draw 的決定**按定義是整片一致的**** ⇒ **所以它給的一定是乾淨的邊界，不可能是斑駁。**
+⇒ **⇒ 那兩條帶就是「虹膜在眼白應該蓋住的那兩圈上，整片贏」。**
+
+**② 而原作那一側為什麼也乾淨（而且是相反的贏家）**
+```
+原作眼白的 FORWARD：**`zWrite = 0.0[_AlphaOptionZWrite]`，而那個屬性的預設是 **1.0****（`9cff55f03` 實讀）
+⇒ **原作的眼白寫深度**；而虹膜的 queue 2902 > 眼白 2901 ⇒ **虹膜畫在後面，要對那份深度做 ZTest**
+⇒ 在那兩圈上眼白在前 ⇒ **虹膜被深度測試擋掉** ⇒ 而眼白是一層平滑的殼 ⇒ **那個測試結果在整圈上一致**
+⇒ **⇒ 原作也是乾淨的，而贏家是眼白。**
+```
+⇒ **所以兩側都乾淨，而贏家相反** ——
+**原作用「眼白寫深度 ＋ 虹膜測試」決定，我們用「排序優先級」決定，而我們的排序把虹膜放在上面。**
+
+**③ 而 A 線那個「交錯」不與這個衝突**
+```
+它量的是 rest z 的**範圍**（眼白 [0.0743,0.0905]／虹膜 [0.0710,0.0911]）與**取樣點**（眼白更近 79／179）
+⇒ **而那不是「同一個螢幕像素上誰在前」** ——
+   兩個範圍互相跨越，仍然可以在那兩圈的每一個像素上眼白都在前
+⇒ **而更重要的是：在我們的渲染裡那個深度關係**根本沒有被查詢過**（兩邊都不寫深度）**
+⇒ **⇒ 所以「交錯 ⇒ 只能斑駁」這個推論的前提（有一個逐像素的深度比較）在我們這裡不成立。**
+```
+
+**④ 修法的槓桿（而它與決策包那一項是鄰居）**
+```
+要讓眼白蓋住虹膜，需要**一個逐像素的裁判**，而選項是：
+ (a) **讓眼白寫深度**（改 blend ⇒ 要重烘那個 parent，而它會改變眼白自己的半透明外觀 ⇒ 風險最大）
+ (b) **給眼白一個 depth-only 的 pass**（`PrepareAlphaDepthMaterial.cpp` 已經有這個形狀：
+     「Added beside the root's parents, as the _Fg ones: a root without it simply has no depth pass」）
+     ⇒ **這一條是現成的機制，而它正是為這種事做的**
+ (c) 只調排序（眼白 > 虹膜）⇒ **零成本，但會讓眼白整片蓋住虹膜（連瞳孔都蓋掉）** ⇒ **不可用**
+```
+⇒ **⇒ 建議 (b)，而它要重烘 ⇒ 進同一個使用者閘，與那兩項合成一次重烘。**
+⇒ **而在那之前，(c) 可以當一個**反面臂****：**把 EyeSort 反過來，那兩條帶應該消失而瞳孔被蓋掉** ——
+**若那樣做之後那兩條帶**還在**，那麼這整段機制是錯的。**
+### 照新 brief 掃一次：**虹膜上唯一「隨位置變化的暗化項」就是 `_shadowcolor` 那一路**（2026-12-13）
+
+A 線的新 brief 是「找一個**在虹膜表面上變化**的暗化項，不要再找全域常數」。
+我把 `ForgeEye` 自己宣告的全部輸入列了一次，逐個對那個形狀：
+
+```
+貼圖（4 支，GForgeEyeForwardTextures 的順序就是 Texture0..3）：
+  Texture0 = **_MainTex**     (:36)
+  Texture1 = **_expression**  (:45)   ← 瞳孔表情（愛心／星星），走 TEXCOORD3
+  Texture2 = **_overtex2**    (:50)
+  Texture3 = **_overtex1**    (:53)
+uniform：_Cutoff _LightColor0 _MainTex(_ST) _WorldSpaceCameraPos _WorldSpaceLightPos0
+         _ambientshadowG _exppower _expression(_ST) _isHighLight _overcolor1 _overcolor2
+         _overtex1(_ST) _overtex2(_ST) _rotation **_shadowcolor**
+```
+
+**逐個排除**：
+| 候選 | 為什麼不是 | 依據 |
+|---|---|---|
+| `_expression` | **它是硬閘，不是柔性差異**：`KKRuntimeSharedMaterial.cpp:394-396` 在 `_OKEyeUVPrepared != 1` 時**拒絕**那個部件 ⇒ **若它壞了那個部件根本不會走 ForgeEye**，不會只是偏亮 | 實讀 `:394-396` |
+| `_overtex1`／`_overtex2` | 兩支的**預設貼圖是 "black"**，而 `:55` 取 `max(r3,r4)`、`:58` 往它 lerp ⇒ **黑 ⇒ 權重 0 ⇒ 什麼都不改** ⇒ 缺了它**不會讓我們偏亮** | bindings 的 `TEXT("black")`、`:50-58` |
+| `_exppower`／`_isHighLight`／`_rotation` | **純量** ⇒ 不隨位置變化（而那正是 brief 排除的那一類） | bindings |
+| `_ambientshadowG` | **已結案**：rgb 被 0.4 地板吃掉（兩側都是）；alpha 那一半在 B 線的 `a=0` 臂上 | `7ff58a2a1` |
+| **`_shadowcolor`** | **唯一同時滿足三件的**：①**隨位置變化**（它乘在那個光照／陰影權重上，而那個權重由法線與光向的 dot 算出：`:62-73` 的 `r0.w`、`cb0[8].x`、`cb0[10].x`）②**在暗處咬得深**（它本來就是陰影那一側的顏色）③**每張卡不同**（`:472` 取卡片自己的 `P.Values`，而全樹只有 `KoikanoSkin` 被排除） | `:472`、`:62-73` |
+
+⇒ **⇒ 所以新 brief 與我們三天前就標出的那個候選**收斂到同一個輸入**** ——
+**而 A 線的 `s` 分層（c08 0.29–0.39、c12 0.17–0.30、c01 0.17–0.29）正是「每張卡不同的一個係數」該有的形狀，
+而不是一個常數倍。**
+⇒ **而那一格缺的仍然是同一件事**：**c08／c12／c01 的 `_shadowcolor` 卡值** ——
+**而那在這棵樹開不了（KK 卡／KKS 遊戲根），所以它是 A 線的 `material_editor.rs` 那一側。**
+⇒ **而我能補的一句**：**若三張卡的 `_shadowcolor` 依 c08 < c12 ≈ c01 排序，那條 `s` 曲線就被解釋了；
+若三張一樣，那麼 `_shadowcolor` 也排除，而那時這一格**沒有候選了****。
+### c08 那個 18 的左右不對稱：**材質路上完全對稱，而不對稱只能在「備好的 UV 串流」裡**（2026-12-13）
+
+**① 材質路上沒有任何一步按左／右分**
+```
+整個眼部路徑只認名字：`KKPreviewActor.cpp:6268` `Lower.Contains("hitomi")`
+                      `:6274` **`const bool bIris = Lower.Contains("02")`** ⇒ **只分虹膜／眼白，沒有 L／R**
+材質名：兩眼共用 `cf_m_hitomi_00`（`appearance/eye_overlay.rs:105` 寫著那是 MaterialEditor 的 canonical name）
+`_Fg`／`_Flat`：**per-parent**（每個 parent 一份），不是 per-eye
+`ForegroundStencil`：**per-character**（`KKPreviewRuntimeMaterials.inl:57` `Next%254+1`，她自己的 id）
+⇒ **⇒ 兩眼走同一個 recipe、同一個 parent、同一組參數來源** ⇒ **材質路上**對稱是構造上的****
+```
+
+**② 而那個「本來可以不對稱」的參數，是**故意**關掉的 —— 而它正好說出該去哪裡找**
+```
+`KKRuntimeSharedMaterial.cpp:392-393` 註解逐字：
+  **「Eye streams own native neutral-gaze affine transforms; do not apply their rotation/overlay ST
+    twice in the source pixel program.」**
+`:399`  **Values.Add("_rotation", (0,0,0,0))**；`_overtex1_ST`／`_overtex2_ST` ⇒ (1,1,0,0)
+```
+⇒ **`_rotation` 是那支 shader 裡唯一帶方向的參數**（`:25-27` 把 `cb0[12].x × 2π` 做 sin／cos），
+**而我們把它寫成 0，因為那個 per-eye 的仿射變換**已經烘進眼睛的 UV 串流****。
+⇒ **⇒ 所以 per-eye 的資訊在我們這裡**全部在那些備好的 UV 裡****
+（`KKRuntimeMesh.cpp:81` 的 `ok_part_eye_expression_uvs`、`V.eye_sample_uvs`／`uv2`／`uv3`，
+而 `:396` 在 `_OKEyeUVPrepared != 1` 時**拒絕**那個部件）
+⇒ **⇒ 一個左右差 18，而材質對稱 ⇒ 那個差只能在那三條 UV 串流（或它們背後的 per-eye 骨骼仿射）裡。**
+
+**③ 判讀（照協調者的兩支）**
+```
+他的判讀：「找到任何一處左右不同 ⇒ 候選；完全對稱 ⇒ 那 18 來自資料，而那是 A 線那一側」
+⇒ **走第二支：完全對稱** ⇒ **而我把那一側收窄成一個具名目標**，不是「資料」：
+   **`ok_part_eye_expression_uvs` 與 `eye_sample_uvs`／`uv2`／`uv3` 這三條串流的左右眼內容**
+⇒ **而那是 Rust 的 session／mesh 那一側（A 線），而它可以只讀不量：dump 兩眼的 UV 範圍與中心即可**
+```
+⇒ **而一個限定要寫**：**`_rotation` 寫 0 這件事本身也可能是一個缺口** ——
+**若原作的 `_rotation` 非零而我們的 UV 串流沒有把它完整烘進去，那麼兩眼都會錯**。
+**但那預測的是「兩側都偏，而左右**對稱**地偏」，而不是 c08 那個 18** ⇒
+**⇒ 所以它不是這個數的成因，而它是一個獨立的、尚未驗證的候選**（要驗就 dump 卡片的 `_rotation` 原值，
+看它是不是 0；非 0 就要確認那個旋轉在 UV 裡）。
+## 使用者決策包（**取代上面那個兩件的版本**）：共用材質 parent 的粒度 —— 三件要重烘的事，以及要不要一次解決整類
+
+**狀態：等使用者，不是等我們。一次重烘，成本只算一次。**（2026-12-13 擴成三件）
+
+| # | 要改什麼 | 影響面 | 不做的後果 | 閘 |
+|---|---|---|---|---|
+| ① | **眼白的輸出 alpha 跟著來源 `_Alpha`**：加 `__OK_EyeWhiteAlpha` ＋ 重烘 `ForgeEyeWhiteLod` 的 parent | 眼白走 `ForgeEyeWhiteLod` 的每一張卡 | 我們在那裡畫一片原作不畫的白（c07 實測 **36,635 px**、約 234–239） | 可做 |
+| ② | **`KKUTSAlpha` 應為單面**：翻 `OKRuntimeSharedMaterialTwoSided` 的宣告 ＋ 重烘那個 parent | 材質走 `KKUTSAlpha`／`_Tess` 的卡（KKUTS 被 23 個 zipmod 用到） | 畫原作剔掉的背面（偶發：只在看得到背面的角度與開口處） | 可做 |
+| ③ | **眼白的 depth-only pass**：照 `PrepareAlphaDepthMaterial.cpp` 既有的形狀，在那個 parent 旁邊加一支 ＋ 重烘 | 眼白與虹膜重疊的那兩圈（c07／c08／c12／c01 都量到） | 虹膜整片畫在眼白之上 ⇒ **那兩條帶** | **待 (c) 反面臂通過** |
+
+**而第②件仍然有兩個選項（粒度之爭，上一版寫過，不變）**：
+**A（窄）** 只翻那一個 recipe ⇒ 下一支「材質的 cull 與 recipe 宣告不同」的 shader 仍然會錯；
+**B（通用）** 每個 recipe 烘兩個 parent（單面／雙面），執行時按 `_OKShaderCull` 選 ⇒ 修整個類別，
+**而 parent 資產數量加倍**。**兩人都傾向 B，而那是使用者的錢，所以不替他選。**
+
+**而③的那個閘要說清楚它驗什麼、不驗什麼**（這一點是我加的）：
+```
+(c) 反面臂 ＝ **把 `EyeSort` 反過來**（眼白 > 虹膜）⇒ 預期「那兩條帶消失，而瞳孔被蓋掉」
+⇒ **它驗的是**我們這一側**的機制**：「排序是唯一的裁判，而虹膜現在贏」
+⇒ **它**不驗**我對原作那一側的推斷**：「原作那兩圈上眼白一致在前」——
+   **那一句我是從「原作乾淨」反推的，沒有量**（要量就是「同一個螢幕像素上成對比 z」那個做法）
+⇒ **⇒ 所以 (c) 通過只表示 ③ 這個修法會改變那兩條帶，不表示它會改成**原作那個樣子****
+   ⇒ **落 ③ 之後仍然要對一次原作的截圖。**
+```
+### `r0.w` 吃哪幾個量 —— 而追它的時候找到一個**我自己那張清單漏掉的輸入**（2026-12-13）
+
+**① `r0.w` 的組成（逐行，`ForgeEyeProgram.inl:63-72`）**
+```
+:63-65  r1.xyz = **normalize(v4.xyz)**            ← v4 ＝ 法線那個插值器（`dot`＋`rsqrt`＋乘）
+:66-68  r3.yzw = **normalize(cb2[0].xyz)**        ← cb2[0] ＝ **`_WorldSpaceLightPos0`**
+                                                   （`ForgeEyeBindings.inl:17` buffer **2**、offset 0、dim 4）
+:69     r0.w = **dot(那兩個)**                     ← **N·L**
+:70     r0.w = **max(N·L, 0)**                    ← **純 clamp：沒有 half-lambert、沒有 ramp 查表**
+:71     r0.w = mad(**cb0[8].x**, r3.x, r0.w)      ← ＋ **`_exppower`** × 表情／overtex 的那個 max（r3.x）
+:72     r0.w = **saturate**(mad(r2.w, **cb0[10].x**, r0.w))  ← ＋ r2.w × **`_isHighLight`**，再 saturate
+:73     r0.xyz = mad(r0.www, r0.xyz, r2.xyz)      ← 用它在「陰影色」與「受光色」之間插值
+```
+⇒ **⇒ 一句話：`r0.w` ＝ `saturate( max(N·L, 0) ＋ _exppower×表情 ＋ _isHighLight×表情α )`，
+而 N 與 L **都在 shader 裡 normalize 過**。**
+⇒ **⇒ 給 A 線的限定**：**法線的**長度**不影響它，只有**方向**影響** ——
+**所以「我們送的法線沒有正規化」這一類可以直接排除，要比的是方向。**
+⇒ **而「純 clamped N·L、沒有 half-lambert」有一個推論**：
+**一個法線方向差，影響最大的地方是 **N·L 接近 0 的那一圈**（明暗交界）**，
+而在那附近它是**線性**的 ⇒ **一個小的法線偏轉會在一條帶上給一個成比例的差** ——
+**而那與 A 線量到的 `s` 分層形狀相容。**
+
+**② 而追 L 的時候找到一個我那張清單漏掉的輸入**
+```
+`KKRuntimeSharedMaterial.cpp:424`  `_WorldSpaceLightPos0` ⇐ **Scene.LightDirectionUnity**
+而全樹搜 `LightDirectionUnity`：**只有兩處** —— 那一行，與 struct 的宣告
+`KKRuntimeSharedMaterial.h:8`  **LightDirectionUnity = FVector3f(0, .6427876f, .7660446f)**
+⇒ **沒有任何一行設它** ⇒ **它是 `default-<值>`，不是 policy**（照今晚那條措辭）
+⇒ 而那個值 ＝ **(0, sin40°, cos40°)** ⇒ **一個固定在 40° 的方向，而且水平分量是 0**
+```
+⇒ **⇒ 它三個條件全中**：
+**①隨位置變化**（N·L 逐像素）**②在暗處咬得深**（誤差在明暗交界最大）
+**③隨卡而變**（同一個 L 配不同的法線，誤差大小各卡不同 ⇒ **正是「分層而非常數倍」**）
+⇒ **而我那張清單漏掉它，原因要寫下來**：
+**我那一輪是按「那個 uniform 是不是純量／是不是硬閘／方向對不對」篩的，
+而我**沒有查每一個宣告輸入的值是從哪裡來的**** ——
+**而 `_WorldSpaceLightPos0` 是一個宣告輸入，它的**值**卻來自一個沒有人設的 struct 預設。**
+⇒ **⇒ 所以那不是「宣告輸入以外」，是**第四類：一個宣告輸入，而它的值是一個從未被設過的預設****。
+
+**③ 下一步（兩邊各一半，而我這一半更便宜）**
+```
+**我這一半（已答）**：我們的 L ＝ **(0, 0.6427876, 0.7660446)**，來自 struct 預設，沒有人設它
+**另一半（B 線，而她已經用同樣做法讀過 `_LightColor0`）**：
+   **原作那一側 runtime 的 `_WorldSpaceLightPos0` 是多少？**
+   ⇒ **兩邊的方向差幾度，就是 N·L 誤差的上界** ⇒ 而那個數直接決定這個候選活不活
+```
+⇒ **而一個限定**：**若原作那一側也是同一個方向，這個候選就死**，
+而那時剩下的是 A 線那一半（**我們送出的法線方向 vs 原作網格自己的法線**）。
+### `_rotation` 升級成具名候選 —— 而我可以把它推到「**已驗的缺口**」，只剩一個數要查（2026-12-13）
+
+**協調者要我把它從「未驗候選」升級成那一格（`s` 分層）的具名候選。而我多走了一步：
+那個「我們有沒有把它烘進 UV」的問題，碼裡答得出來。**
+
+```
+①**UE 這一側**：`KKRuntimeSharedMaterial.cpp:399` **`Values.Add("_rotation", (0,0,0,0))`**
+   而 `Values` 是**輸出**那張表 ⇒ **不論卡片送什麼進 `P.Values`，交出去的 uniform 就是 0**
+②**抽取這一側**：全搜 `Tools/ok-extract/src` ⇒ **`"_rotation"` 這個屬性名**一次都沒有出現**
+   （只有 `weighted_additive_rotation`／dbone 的 `init_rotation` 之類，與眼睛無關）
+   ⇒ **⇒ 抽取側從來沒有讀過卡片的 `_rotation`，所以它**不可能**被烘進那些 UV 串流**
+③而 `:392-393` 那行註解說的是 **「native neutral-gaze affine transforms」**
+   ⇒ **那是眼睛自己的注視／鏡像仿射**（A 線量到的 L／R ST offset 與 `baked_R = 1 − baked_L` 正是它）
+   ⇒ **而那不是卡片的 `_rotation` 純量** ⇒ **註解覆蓋的是前者，不是後者**
+```
+⇒ **⇒ 所以結論可以寫得比「候選」強**：
+**若一張卡把 `cf_m_hitomi_00` 的 `_rotation` 設成非零，我們的畫面**整個忽略它**** ——
+**UE 端覆寫成 0，而抽取端從未讀過它。**
+⇒ **⇒ 協調者派給 A 線的第②步（「我們的 UV 有沒有把那個旋轉烘進去」）**不必做了**，答案是「沒有」。**
+⇒ **只剩第①步**：**c08／c12／c01 的 `_rotation` 原值** ——
+**全是 0 ⇒ 這個候選對這三張卡死（而那個缺口仍然存在，只是這三張沒踩到）；
+任一非 0 ⇒ 它就是那一格的成因之一。**
+
+**而否證形式（照協調者要的，寫進帳）**
+```
+`_rotation` 這個候選預測：**兩眼都錯，而左右**對稱**地錯**
+  （因為它是一個 per-material 的純量，而兩眼共用 `cf_m_hitomi_00`）
+⇒ **若 `_rotation` 非零而畫面左右**不對稱**，那它不是這個候選** ——
+  而 c12（左右差 1.7）與 c01（0.8）對稱，**c08 的 18 不對稱**
+⇒ **⇒ 所以即使 `_rotation` 非零，它也解釋不了 c08 那個 18** ——
+  **它只能解釋三張卡共同的那個偏亮（`s` 分層），而 c08 的左右差要另一個成因。**
+```
+
+**而一件我自己的範圍要收緊（協調者的「否定的範圍是它覆蓋的那條路」）**
+我先前寫「per-eye 的資訊在我們這裡**全部**在那些備好的 UV 裡」。
+⇒ **而 A 線的恆等式只覆蓋 `eye_sample_uvs` 那一條**（ST ＋ UV ⇒ `baked_R = 1 − baked_L` 精確）
+⇒ **而 `ok_part_eye_expression_uvs`（TEXCOORD3，`:45` 取樣 `_expression`）與 `uv2`／`uv3` 是**不同的串流****
+⇒ **所以那句話要改成**：**「per-eye 的資訊在那**三條**串流裡，而其中一條已被恆等式排除。」**
+### 那幾行**在**烘出來的資產裡 —— 而它不生效的原因是**代數抵消**（2026-12-13）
+
+**① 先答「在不在」：在，52 份資產每一份都在**
+```
+搜 `Content/IndependentResources/RuntimeMaterials/*/M_ForgeEye.uasset`（52 份）：
+  `cb0[13].wxyz`（**`:10` 那一行**）            ⇒ **每一份 1 次**
+  `cb0[13]`（整支程式用到它的次數）             ⇒ **每一份 9 次**
+  `max(r1.xyz,cb0[13].xyz)`（**`:75` 那一行**）  ⇒ **每一份 1 次**
+  `_ambientshadowG`                            ⇒ 每一份 1 次（UE 的 name table 去重，1 次是正常的）
+```
+⇒ **⇒ 「烘焙掉了」這一支徹底死了** ——
+**那支程式的全文、連同 `:10-16` 與 `:75`，都在資產裡。**
+
+**② 而它不生效的原因，從那三行算得出來**
+```
+:61  r2.xyz = r0 · r1                        （r0 ＝ 那個 ambient screen 項，r1 ＝ 它的補）
+:62  r0.xyz = mad(-r1, r0, r1) = r1·(1 − r0)
+:73  r0.xyz = mad(r0.www, r0.xyz, r2.xyz)
+     = r0.w · r1·(1−r0) + r0·r1
+     = r1 · ( **r0.w + r0·(1 − r0.w)** )
+```
+⇒ **而 `r0.w = 1` 時，那個括號 ＝ 1 —— 與 `r0` 無關** ⇒ **ambient 那一項**精確地抵消掉****。
+⇒ 而 `r0.w = saturate( max(N·L,0) ＋ _exppower×表情 ＋ _isHighLight×表情α )`，
+**而我們的光是 `(0, 0.6428, 0.766)`、虹膜朝前** ⇒ **N·L 大 ⇒ 再加上那兩個加法項 ⇒ `r0.w` 在整片虹膜上飽和到 1**
+⇒ **⇒ 所以 B 線把 alpha 從 1 改成 0（那個暫存器變化 50 倍）而畫面 0 px，是這個算式預測的結果。**
+
+**③ 所以「我們的虹膜不消費那個參數」要改寫**
+```
+**它消費了**（接線在、HLSL 在、值讀回來是對的）
+**而它的貢獻在 `r0.w` 飽和時被代數抵消** ⇒ **那一項只在**陰影側**（N·L 小）才看得見**
+⇒ **而原作用同一個光向、同一支程式** ⇒ **原作那一側也抵消** ⇒ **兩側再一次同時惰性**
+⇒ **⇒ 而這是今晚**第三個**互相獨立的「兩側都惰性」理由**：
+   ①rgb：`max` 的 0.4 地板（兩側的 ambient 都低於它）
+   ②rgb：白光讓 `max(1.0, ambient)` 恆為 1
+   ③**alpha：`r0.w` 飽和時那一項代數抵消**
+```
+⇒ **而那三個不是重複的** ——
+**它們在不同的輸入條件下各自生效，而要讓那一項真的影響畫面，三個都要同時不成立。**
+
+**④ 而一個可否證的預測（寫在量測之前）**
+```
+若這個解釋對，那麼 **在 `r0.w < 1` 的地方** ambient alpha 就該有效
+⇒ **做法：把 `_isHighLight` 與 `_exppower` 設成 0，並把光向轉到虹膜的側面／背面**（讓 N·L → 0）
+⇒ **那時 a=0 與 a=1 應該差很多**（括號從 1 變成 r0，而 r0 在 a=0 時 ＝ ambient.rgb ≈ 0.019）
+⇒ **若那樣還是 0 px ⇒ 這個解釋也錯，而那時要懷疑那個 Custom 節點的輸入接到了別的東西**
+```
+### `OK_EYE_SORT_REVERSE` 落了，**而它響過一次，帶對照**（2026-12-13）
+
+**改的只有那一個寫入點**（`KKPreviewActor.cpp:6275`）：
+```cpp
+static const bool bEyeSortReverse = !FPlatformMisc::GetEnvironmentVariable(TEXT("OK_EYE_SORT_REVERSE")).IsEmpty();
+Part.EyeSort = (bIris != bEyeSortReverse) ? 2 : 1;
+```
+⇒ 兩個消費點（`:7121`／`:7664` 的 `TranslucencySortPriority = 100 + EyeSort`）與那行
+`OK face layer part=… priority=…`（`:6344`）**都自動跟著它**，不必動。
+⇒ 形狀照 `OK_NO_FLAT_FACE_PARENT`：**env 而不是 cvar**（優先級在部件建好時就設了，console 來不及）、
+`static` 只讀一次。**而註解寫明它不是修法**（反過來會蓋掉瞳孔），修法是眼白 parent 旁邊那支 depth-only pass。
+
+**讓它響一次（AGENTS.md 那條），而且帶對照**
+```
+卡：D:/KoikatuSunshinezz/UserData/chara/female/Alice_keiyuu.png（虹膜 cf_Ohitomi_L02／_R02，眼白 cf_Ohitomi_L／_R）
+**帶 `OK_EYE_SORT_REVERSE=1`**（log 20261212-123908-7c7e9626）：
+   cf_Ohitomi_L  **priority=102**   cf_Ohitomi_L02 **priority=101**
+   cf_Ohitomi_R  **priority=102**   cf_Ohitomi_R02 **priority=101**
+**完全不帶那個 key**（log 20261212-124016-07f1392e，照「非空即生效 ⇒ 對照臂要不帶，不是設 "0"」）：
+   cf_Ohitomi_L  **priority=101**   cf_Ohitomi_L02 **priority=102**
+   cf_Ohitomi_R  **priority=101**   cf_Ohitomi_R02 **priority=102**
+```
+⇒ **⇒ 開關有牙：兩眼的眼白與虹膜確實互換了優先級，而不帶 key 時是原本的 101／102。**
+
+**而畫面證據**不是**我這一趟給的，明寫**
+我那兩張截圖（`Saved/CharacterMCP/images/…18f067d24aaa5a33_0.png` 與 `…18f067daacb4865f_0.png`）
+**不能用來比**：`view=face` 沒有被採納（出來的是全身），而兩張的自動取景高度不同（929 對 881、y 71 對 119）
+⇒ **逐像素比是無效的** ⇒ **那一半要 B 線的定機位裝置（d0–d10 剖面）。**
+⇒ **所以這一筆交付的是「開關 ＋ 它確實生效的證據」，不是那個反面臂的讀數。**
+
+**驗證（共用碼，兩個目標都建過）**
+```
+`may-build` 單獨跑 ⇒ **go（結束碼 0）**；`claim e-painpoints` ⇒ **slot2**
+`Build.bat OpenKoikatsu Win64 Development -MaxParallelActions=8`      ⇒ **結束碼 0**
+`Build.bat OpenKoikatsuEditor Win64 Development -MaxParallelActions=8` ⇒ **結束碼 0**
+用完立刻停掉讀卡器（pid 57228／70308，lane epp-eyesort）並 **release**
+```
+### 那 11 列：**順序是對的，所以它不是排序缺口**（2026-12-13）
+
+**我們這一側臉部層的完整階梯**（從我昨晚那兩趟的 log 直接讀出來，不必再跑）：
+```
+101  cf_Ohitomi_L / _R        **眼白**
+102  cf_Ohitomi_L02 / _R02    **虹膜**
+103  cf_O_eyeline_low         下眼線      （`:6336` 註解：放在上眼線**之前**，讓上眼線蓋住它）
+104  cf_O_eyeline_kage        眼線陰影    （原作 renderQueue 2902）
+105  cf_O_eyeline             **上眼線**  （原作 2903）
+106  cf_O_mayuge              眉毛
+107  cf_O_noseline            鼻線
+```
+⇒ **⇒ 在虹膜上緣那幾列上，**上眼線（105）與它的陰影（104）都畫在虹膜（102）之後****
+⇒ **所以順序是對的** ⇒ **協調者那三支判讀裡「有一個部件該蓋住而沒蓋，而它的 priority 把它畫在虹膜下面」
+那一支**不成立****。
+
+**而正確的那一支是他沒列的第四支**
+```
+這幾支**全部**在 UE 的半透明域、**全部**不寫主深度
+⇒ **「畫在後面」≠「蓋住」** —— 一個畫在上面而該處 alpha ＝ 0 的半透明部件，**什麼都不蓋**
+⇒ **⇒ 所以那 11 列的問題不是順序，是**上眼線在那幾列上有沒有不透明的像素****
+```
+⇒ **三個候選，而兩個不是我的**：
+```
+①**我們的上眼線／kage 的**覆蓋範圍**比原作小**（貼圖的 alpha 或 UV）⇒ 貼圖那一側
+②**我們的虹膜幾何伸得比原作高**（而 B 線量到它確實伸到 562 且可見）⇒ **A 線正在查的那一半**
+③眼皮開合（表情／morph）讓上眼線整條往上 ⇒ 形變那一側
+⇒ **而順序那一支排除掉了，那是我這一層唯一能錯的地方，而它沒錯。**
+```
+
+**一個零成本的判別臂（交給 B 線，她的裝置現成）**
+```
+**把上眼線（`cf_O_eyeline`）與它的 kage 藏掉，再看虹膜上緣那一列**
+⇒ **上緣往上跑 ⇒ 上眼線本來有在蓋** ⇒ 差別是「蓋得不夠多」⇒ 候選①（覆蓋範圍）
+⇒ **上緣不動（仍然 566）** ⇒ **上眼線在那幾列上根本沒有不透明像素** ⇒ **它從來沒蓋過**
+   ⇒ 候選②或③，而那時這一格整個轉 A 線
+```
+⇒ **而那一臂與她已經做過的「藏眼白／藏虹膜」是同一個做法，所以成本是一趟。**
 

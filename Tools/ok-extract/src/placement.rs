@@ -118,20 +118,32 @@ pub(crate) fn emit_part(
                     mesh.name, m.name, m.shader,
                     if spellings.is_empty() { " none (the shader's declared default applies)".to_string() }
                     else { spellings }));
-                // **The three values that decide whether this part is a depth mask.** `xukmi/MainAlphaPlus`
-                // drives its FORWARD pass's depth write from `_AlphaOptionZWrite`, and a fragment that the
-                // cutoff discards writes no depth at all -- so "invisible but occluding" needs `_Alpha` near 0,
-                // `_AlphaOptionZWrite` 1 AND `_AlphaOptionCutoff` 0 together. The names say the author expected
-                // a material to set them, so these are THIS card's values, not the shader's defaults, and a fix
-                // has to follow the source value rather than hard-code one (2026-12-12). `_Color` is not the
-                // property to read here: `MainAlphaPlus` does not declare one, so reading it answers "absent"
-                // and that reads like "the mechanism does not hold".
+                // **What the clip actually compares -- written out at length because this interface has now
+                // misled two people independently.** `_AlphaOptionCutoff` does NOT clip against `_Alpha`:
+                // the comparison is **min(`_MainTex`.a, the mask) against `_Cutoff`** (xukmi/MainAlphaPlus,
+                // Vanilla Plus **1.7.2**, FORWARD = pass 2, the 403-line fragment variant, `discard_nz`).
+                // So a fragment with `_Alpha` = 0 is **not** discarded: it still writes depth, with the write
+                // driven by `_AlphaOptionZWrite` (1 when the material is silent) -- and that is exactly the
+                // mechanism behind the original's eye white "drawn, invisible, and still occluding the iris".
+                // An earlier version of this comment claimed `_Alpha` 0 + ZWrite 1 + Cutoff 0 had to hold
+                // *together*; the coordinator reached the same wrong coupling from the property's NAME on the
+                // same day without having read it. Two people inferring the same wrong thing is not
+                // carelessness, it is the naming -- hence this length (2026-12-12).
+                // These are THIS card's material values, not the shader's defaults, so a fix must follow the
+                // source value rather than hard-code one. `_Color` is not the property to read: `MainAlphaPlus`
+                // does not declare one, so reading it answers "absent", which reads like "no mechanism here".
+                let zwrite = m.float("_AlphaOptionZWrite").unwrap_or(1.0);
+                let cutoff = m.float("_Cutoff");
                 crate::profile::line(format!(
                     "ok-extract: EYEDEPTH part={} material={} shader={} _Alpha={:?} _AlphaOptionZWrite={:?} \
-                     _AlphaOptionCutoff={:?} _CullOption={:?} _Cutoff={:?} _alpha_a={:?} _alpha_b={:?}",
+                     _AlphaOptionCutoff={:?} _CullOption={:?} _Cutoff={:?} _alpha_a={:?} _alpha_b={:?} \
+                     verdict=writes_depth:{} where_min(_MainTex.a,mask)>{} (zwrite_in_force={})",
                     mesh.name, m.name, m.shader,
                     m.float("_Alpha"), m.float("_AlphaOptionZWrite"), m.float("_AlphaOptionCutoff"),
-                    m.float("_CullOption"), m.float("_Cutoff"), m.float("_alpha_a"), m.float("_alpha_b")));
+                    m.float("_CullOption"), cutoff, m.float("_alpha_a"), m.float("_alpha_b"),
+                    if zwrite != 0.0 { "yes" } else { "no" },
+                    cutoff.unwrap_or(0.5),
+                    if m.float("_AlphaOptionZWrite").is_some() { "material" } else { "default-1" }));
             }
         }
     }
@@ -290,7 +302,14 @@ pub(crate) fn skin_mesh_impl(mesh:&mut ExtractedMesh,skel:&crate::pose::Skeleton
     }) else {
         return false;
     };
-    if std::env::var("OK_SKINDIAG").is_ok() && ln.contains("hitomi") {
+    // Eye white as well as iris: the pair is the point. `rest` is the source mesh's own vertices in bind
+    // space, so if the two parts' rest z already interleave, the interleaving is the ORIGINAL asset's and
+    // not something our placement introduced; `skin` is after our bind poses and bone worlds, so a
+    // difference between the two columns is ours. Only `hitomi` matched before, which left the diagnostic
+    // unable to answer the one question it exists for (2026-12-12).
+    if std::env::var("OK_SKINDIAG").is_ok()
+        && (ln.contains("hitomi") || ln.contains("sirome") || ln.contains("eyeline"))
+    {
         let (r0, r1) = crate::pose::aabb(&mesh.rest_positions);
         let (s0, s1) = crate::pose::aabb(&pos);
         eprintln!(
@@ -299,6 +318,31 @@ pub(crate) fn skin_mesh_impl(mesh:&mut ExtractedMesh,skel:&crate::pose::Skeleton
             r0[0], r1[0], r0[1], r1[1], r0[2], r1[2],
             s0[0], s1[0], s0[1], s1[1], s0[2], s1[2]
         );
+        // The normals, which no declared-input list carries: they come from the vertices, so they vary over
+        // the surface, they weigh most where the light term is small, and they differ per card because the
+        // face morphs differ -- the three properties this cell's main hypothesis needs. Two numbers settle
+        // whether ours are the source's: the source channel's own length (a mesh ships unit normals), and
+        // the length after our bind/pose transform. Skinning with a matrix that is not the inverse transpose
+        // leaves lengths off 1 and directions wrong in a way that grows with the matrix's shear/scale --
+        // and nothing else in our diagnostics would report it (2026-12-12).
+        {
+            let len = |v: &[f32; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            let stat = |ns: &[[f32; 3]]| {
+                if ns.is_empty() { return (0usize, 0.0f32, 0.0f32, 0.0f32); }
+                let (mut lo, mut hi, mut sum) = (f32::MAX, f32::MIN, 0.0f32);
+                for v in ns { let l = len(v); lo = lo.min(l); hi = hi.max(l); sum += l; }
+                (ns.len(), sum / ns.len() as f32, lo, hi)
+            };
+            let (rc, rm, rlo, rhi) = stat(&mesh.rest_normals);
+            let (sc, sm, slo, shi) = stat(&mesh.normals);
+            // `rest_normals` is read HERE, which is before the copy at the end of this function fills it from
+            // `normals` when the lengths differ -- so an n=0 below means "not filled yet at this point", not
+            // "we ship no normals". Read the source column for what we actually shade with.
+            crate::profile::line(format!(
+                "ok-extract: SKINNORMAL {} verts={} rest_normals_before_copy=(n={rc} len mean {rm:.5} \
+                 [{rlo:.5},{rhi:.5}]) source_normals=(n={sc} len mean {sm:.5} [{slo:.5},{shi:.5}])",
+                mesh.name, mesh.rest_positions.len()));
+        }
         for i in 0..n {
             let m = crate::pose::mat_mul_pub(&posed[i], &binds[i]);
             let s = crate::pose::world_scale_pub(&m);
