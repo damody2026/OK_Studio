@@ -2425,6 +2425,28 @@ pub(crate) fn shader_pass_state(object: &UnityObject) -> Option<ShaderPassState>
             None => Ok(1),
         };
         let name = uv_obj(state, "m_Name").and_then(|v| v.as_str()).unwrap_or("").to_ascii_uppercase();
+        // **The depth offset, which this parser does not record.** `ShaderPassState` carries cull, outline,
+        // zwrite, alpha-to-mask and queue; `offsetFactor`/`offsetUnits` are the one pass-state pair we never
+        // took, and they are exactly what lets two nearly coplanar surfaces (the eye white and the iris are
+        // interleaved: 79 of 179 iris vertices sit behind the eye white, median gap -0.00024 over a 0.0134
+        // span) occlude each other cleanly instead of patchily. Printed rather than recorded: adding a float
+        // would change every material's value set, and the question on the table is what the source says
+        // (2026-12-12). "absent" below means Unity's own state object has no such field, not 0.
+        {
+            let num = |k: &str| uv_obj(state, k)
+                .map(|o| uv_obj(o, "val").and_then(|v| v.as_f64())
+                    .map_or_else(|| uv_obj(o, "name").and_then(|v| v.as_str()).unwrap_or("?").to_string(),
+                        |v| format!("{v}")))
+                .unwrap_or_else(|| "absent".to_string());
+            // The shader's own name goes on the line: without it a reading cannot answer "does THIS shader
+            // have an offset", which is the only question the line exists for (the identity rule, 2026-12-12).
+            let shader_name = object.class.properties().get("m_Name")
+                .and_then(|v| v.as_str()).unwrap_or("?");
+            crate::profile::line(format!(
+                "ok-extract: SHADERPASSOFFSET shader={shader_name} pass={name} offsetFactor={} offsetUnits={} \
+                 (this parser records none)",
+                num("offsetFactor"), num("offsetUnits")));
+        }
         let mut light_mode = String::new();
         if let Some(tags) = uv_obj(state, "m_Tags").and_then(|t| uv_obj(t, "tags")) {
             for pair in uv_arr(tags) {
