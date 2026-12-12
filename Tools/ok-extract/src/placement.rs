@@ -352,6 +352,33 @@ pub(crate) fn skin_mesh_impl(mesh:&mut ExtractedMesh,skel:&crate::pose::Skeleton
                 s.push_str(&format!("{}:{:.2};", best.0, best.1));
             }
             crate::profile::line(format!("ok-extract: SKINBONE {} dominant n={} {s}", mesh.name, mesh.bone_idx.len()));
+            // The UV streams, so the "every quantity of ours is mirror-symmetric between the two eyes"
+            // list can be completed. `uvs` is also what the eye expression varying is built from:
+            // `EyeDraw::expression_uv` (eye_gaze.rs:26) is a pure affine function of it and of
+            // `main_texcoord_st`, so that stream is mirrored exactly when these are -- which is why the
+            // list does not need a separate reading for it. Ranges and means only: a per-vertex compare
+            // would need the two eyes' vertex orders to correspond, which nothing guarantees
+            // (2026-12-12).
+            let uvrange = |tag: &str, uv: &[[f32; 2]]| {
+                if uv.is_empty() {
+                    crate::profile::line(format!("ok-extract: SKINUV {} {tag} n=0", mesh.name));
+                    return;
+                }
+                let (mut x0, mut x1, mut y0, mut y1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+                let (mut sx, mut sy) = (0.0f64, 0.0f64);
+                for v in uv {
+                    x0 = x0.min(v[0]); x1 = x1.max(v[0]);
+                    y0 = y0.min(v[1]); y1 = y1.max(v[1]);
+                    sx += v[0] as f64; sy += v[1] as f64;
+                }
+                crate::profile::line(format!(
+                    "ok-extract: SKINUV {} {tag} n={} x[{x0:.6},{x1:.6}] y[{y0:.6},{y1:.6}] mean=({:.6},{:.6})",
+                    mesh.name, uv.len(), sx / uv.len() as f64, sy / uv.len() as f64));
+            };
+            uvrange("uvs", &mesh.uvs);
+            uvrange("uv2", &mesh.uv2);
+            uvrange("uv3", &mesh.uv3);
+            uvrange("uv4", &mesh.uv4);
             if std::env::var("OK_SKINREST").ok().as_deref() == Some("names") {
                 crate::profile::line(format!(
                     "ok-extract: SKINBONENAMES n={} {}", skel.names.len(), skel.names.join(";")));
