@@ -484,6 +484,8 @@ public sealed class KKCardShot : BaseUnityPlugin {
     }
 
     private static string R(float v) { return v.ToString("R", CultureInfo.InvariantCulture); }
+    // Texture2D.isReadable is not in KK's Unity; GetPixel throws on a texture without CPU data.
+    private static bool IsReadable(Texture2D t) { try { t.GetPixel(0, 0); return true; } catch (UnityException) { return false; } }
     private static string V(Vector3 v) { return R(v.x) + "," + R(v.y) + "," + R(v.z); }
     private static string V4(Vector4 v) { return R(v.x) + "," + R(v.y) + "," + R(v.z) + "," + R(v.w); }
 
@@ -1180,6 +1182,36 @@ public sealed class KKCardShot : BaseUnityPlugin {
             if (ladder != null) w.WriteLine("ladder\t" + ladder + "\tcullingMask=" + camera.cullingMask);
             w.WriteLine("bounds_min\t" + V(b.min)); w.WriteLine("bounds_max\t" + V(b.max)); w.WriteLine("height\t" + R(h));
             w.WriteLine("graded\t" + graded + "\t" + (grade == null ? "none" : grade.GetType().Name));
+            // OK_KK_LUT_DUMP=1: the display grade's own LUT texture (AmplifyColorBase.LutTexture, the one SetACE loaded for
+            // sceneInfo.aceNo) to <prefix>.lut.png, raw texels, plus its name/size/format and the effect's scalar settings in
+            // shots.tsv (ERROR_LOG 264-274-F add. 187: the LUT to replace ours with is this texture, not a fitted curve).
+            if (grade != null && Environment.GetEnvironmentVariable("OK_KK_LUT_DUMP") == "1") {
+                var bf = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+                foreach (string fname in new[] { "BlendAmount", "Exposure", "LinearWhitePoint", "Tonemapper", "QualityLevel", "UseDepthMask", "ApplyDithering" }) {
+                    var f = grade.GetType().GetField(fname, bf); var pr = f == null ? grade.GetType().GetProperty(fname, bf) : null;
+                    object val = f != null ? f.GetValue(grade) : pr != null ? pr.GetValue(grade, null) : "absent";
+                    w.WriteLine("lut_setting\t" + fname + "\t" + val);
+                }
+                var lf = grade.GetType().GetField("LutTexture", bf);
+                var lut = lf == null ? null : lf.GetValue(grade) as Texture;
+                var mf = grade.GetType().GetField("MaskTexture", bf); var lbf = grade.GetType().GetField("LutBlendTexture", bf);
+                w.WriteLine("lut_blend\t" + (lbf == null ? "absent" : lbf.GetValue(grade) == null ? "null" : ((Texture)lbf.GetValue(grade)).name) + "\tmask\t" + (mf == null ? "absent" : mf.GetValue(grade) == null ? "null" : ((Texture)mf.GetValue(grade)).name));
+                if (lut == null) w.WriteLine("lut\tnull (defaultLut in use)");
+                else {
+                    var t2 = lut as Texture2D;
+                    w.WriteLine("lut\t" + lut.name + "\t" + lut.width + "x" + lut.height + "\ttype=" + lut.GetType().Name + "\tformat=" + (t2 != null ? t2.format.ToString() : "n/a") +
+                        "\tfilter=" + lut.filterMode + "\twrap=" + lut.wrapMode + "\tmips=" + (t2 != null ? t2.mipmapCount.ToString() : "n/a") + "\treadable=" + (t2 != null && IsReadable(t2)));
+                    Texture2D read;
+                    if (t2 != null && IsReadable(t2)) { read = new Texture2D(t2.width, t2.height, TextureFormat.RGBA32, false, true); read.SetPixels32(t2.GetPixels32()); read.Apply(); w.WriteLine("lut_read\tGetPixels32"); }
+                    else {
+                        var lrt = RenderTexture.GetTemporary(lut.width, lut.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
+                        Graphics.Blit(lut, lrt); var prevLut = RenderTexture.active; RenderTexture.active = lrt;
+                        read = new Texture2D(lut.width, lut.height, TextureFormat.RGBA32, false, true); read.ReadPixels(new Rect(0, 0, lut.width, lut.height), 0, 0); read.Apply();
+                        RenderTexture.active = prevLut; RenderTexture.ReleaseTemporary(lrt); w.WriteLine("lut_read\tBlit to linear ARGB32 (not readable)");
+                    }
+                    File.WriteAllBytes(output + ".lut.png", read.EncodeToPNG()); UnityEngine.Object.Destroy(read);
+                }
+            }
             w.WriteLine("colorSpace\t" + QualitySettings.activeColorSpace);
             foreach (var v in views) {
                 string name = (string)v[0]; Vector3 c = (Vector3)v[1]; float size = (float)v[2], pitch = (float)v[3] * Mathf.Deg2Rad;

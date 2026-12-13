@@ -95,6 +95,7 @@ local function main()
   p:flag("--no-freeze-blink", { help = "leave the reader's automatic blink on (the reverse test of the blink freeze)" })
   p:flag("--no-warmup", { help = "do not open the first card once before shooting (the reverse test of the warm-up rule)" })
   p:opt("--check", { nargs = "+", help = "only test these PNGs with the bare-view guard and exit" })
+  p:opt("--register-check", { nargs = "+", help = "<probe png> [<reader png> <guard dy>]: the sub-pixel registration's reverse test (known shifts of the probe picture must come back within 0.1 row), then the real pair's registration; exits" })
   p:opt("--bg-hi", { default = "155", help = "the bare-view guard's upper bound per channel; the background is brighter with the display LUT off (OK_NO_LUT=1: 154,162,158), so those runs pass 170" })
   p:opt("--launch-env", { help = "NAME=VALUE[;NAME=VALUE...] set for the reader only (e.g. OK_BASE_LIBRARY=X:/none: no base library, so an original card opens from the game folder as the CLI does)" })
   p:opt("--launch-extra", { help = "';;'-separated arguments for the reader itself (reader_launch extra), e.g. -ini:Game:[OpenKoikatsu.CharacterDisplay]:EnableShadows=True" })
@@ -244,6 +245,124 @@ local function main()
     return { x0, y0, x1, y1 }
   end
 
+  -- Sub-pixel vertical registration (2026-12-12, ERROR_LOG 264-274-F addendum 238): the frame guard's dy above is the
+  -- difference of the two silhouette tops, sampled every 2nd row (so always even) on the top hair point; it was off by
+  -- 1.0-1.3 rows on c01 / c06 / c07 and that offset was read as "our eyeline sits 1-2 rows low". This finds the shift s
+  -- with ours(x, y + s) = probe(x, y) by zero-mean normalised correlation of luma, in several bands of the probe's silhouette box that
+  -- stay away from the eyes (hair top, below the eyes, chin), to 0.02 row, and reports every band:
+  -- only a small spread is a registration to trust. Reported, never used to move anything.
+  local function luma_rows(get, w, ylo, yhi)
+    local G = {}
+    for y = ylo, yhi do
+      local row = {}
+      for x = 0, w - 1 do row[x] = get(x, y) end
+      G[y] = row
+    end
+    return G
+  end
+  local function register_fn(getA, getB, w, h, bx, s0, s1)
+    local bw, bh = bx[3] - bx[1], bx[4] - bx[2]
+    local xa, xb = math.max(0, math.floor(bx[1] + 0.2 * bw)), math.min(w - 1, math.floor(bx[3] - 0.2 * bw))
+    local bands = {}
+    for _, f in ipairs({ { "hair", 0.0, 0.12 }, { "mid", 0.55, 0.70 }, { "low", 0.70, 0.88 } }) do
+      local ya = math.floor(bx[2] + f[2] * bh) + 1
+      local yb = math.min(math.floor(bx[2] + f[3] * bh), h - 2)
+      if ya + math.min(s0, 0) >= 0 and yb + math.max(s1, 0) + 1 <= h - 1 and yb - ya >= 8 then
+        bands[#bands + 1] = { f[1], ya, yb }
+      end
+    end
+    local out = {}
+    local c = math.floor((s0 + s1) / 2)
+    local R = math.max(c - s0, s1 - c)
+    for _, b in ipairs(bands) do
+      local A = luma_rows(getA, w, math.max(0, b[2] - R), math.min(h - 1, b[3] + R))
+      local B = luma_rows(getB, w, math.max(0, b[2] + c - R), math.min(h - 1, b[3] + c + R))
+      local n = (b[3] - b[2] + 1) * (xb - xa + 1)
+      local function lerp_row(T, yy)
+        local yi = math.floor(yy)
+        return T[yi], T[yi + 1] or T[yi], yy - yi
+      end
+      -- Zero-mean normalised correlation at shift s = c + r. Both sides are resampled half way (probe at y - r/2,
+      -- ours at y + c + r/2), so both carry the same interpolation blur at every r: resampling only one side blurs it
+      -- more between rows than on them and pulls the answer toward whole rows (up to 0.16 row; the reverse test below
+      -- caught it). A gain or an offset between the two pictures' brightness does not move it.
+      local function ncc(r)
+        local sa, sb, saa, sbb, sab = 0, 0, 0, 0, 0
+        for y = b[2], b[3] do
+          local a0, a1, fa = lerp_row(A, y - r / 2)
+          local b0, b1, fb = lerp_row(B, y + c + r / 2)
+          if not (a0 and b0) then return -math.huge end
+          for x = xa, xb do
+            local av = a0[x] * (1 - fa) + a1[x] * fa
+            local bv = b0[x] * (1 - fb) + b1[x] * fb
+            sa, sb, saa, sbb, sab = sa + av, sb + bv, saa + av * av, sbb + bv * bv, sab + av * bv
+          end
+        end
+        local cov = sab - sa * sb / n
+        return cov / math.sqrt((saa - sa * sa / n) * (sbb - sb * sb / n) + 1e-12)
+      end
+      local best, br = -math.huge, 0
+      for r = s0 - c, s1 - c do local v = ncc(r); if v > best then best, br = v, r end end
+      local sub = br
+      for k = -50, 50 do
+        local r = br + k * 0.02
+        if k ~= 0 and r >= s0 - c and r <= s1 - c then local v = ncc(r); if v > best then best, sub = v, r end end
+      end
+      out[#out + 1] = { name = b[1], s = c + sub }
+    end
+    return out
+  end  local function luma_getter(img)
+    return function(x, y) local r, g, b = img:get(x, y); return 0.299 * r + 0.587 * g + 0.114 * b end
+  end
+  local function register(ref, file, ob, dy0)
+    local A, B = image.load(ref, "RGB"), image.load(file, "RGB")
+    local res = register_fn(luma_getter(A), luma_getter(B), A.width, A.height, ob, dy0 - 6, dy0 + 6)
+    if #res == 0 then return nil end
+    local lo, hi, sum, parts = math.huge, -math.huge, 0, {}
+    for _, r in ipairs(res) do
+      lo, hi, sum = math.min(lo, r.s), math.max(hi, r.s), sum + r.s
+      parts[#parts + 1] = ("%s %.2f"):format(r.name, r.s)
+    end
+    return sum / #res, hi - lo, table.concat(parts, ", ")
+  end
+  if a.register_check then
+    -- --register-check <probe png> [<reader png> <guard dy>]: the registration's reverse test. A copy of the probe
+    -- picture shifted by a known fraction of a row (linear between rows) must come back within 0.1 row; then, if a
+    -- reader picture is given, print the real pair's registration next to the guard's dy.
+    local ref = a.register_check[1]
+    local A = image.load(ref, "RGB")
+    local getA, ob = luma_getter(A), box(ref)
+    -- Known sub-row shifts d, made so that both test pictures carry the same interpolation blur: the first is the
+    -- probe picture resampled at y + d/2, the second at y - d/2 (linear between rows; the two fractions mirror each
+    -- other), so the second is the first moved by exactly d. Resampling only one of them would blur it more and test
+    -- the blur, not the registration.
+    local bad = 0
+    local function resampled(off)
+      return function(x, y)
+        local t = y + off
+        local y0 = math.floor(t)
+        local f = t - y0
+        if y0 < 0 or y0 + 1 >= A.height then return 0 end
+        return getA(x, y0) * (1 - f) + getA(x, y0 + 1) * f
+      end
+    end
+    for _, d in ipairs({ 2.4, -1.7, 0.5, 2.6 }) do
+      local res = register_fn(resampled(d / 2), resampled(-d / 2), A.width, A.height, ob, -6, 6)
+      for _, r in ipairs(res) do
+        local good = math.abs(r.s - d) <= 0.1
+        if not good then bad = bad + 1 end
+        print(("register-check shift %.2f band %s found %.2f %s"):format(d, r.name, r.s, good and "ok" or "FAIL"))
+      end
+      if #res == 0 then bad = bad + 1; print(("register-check shift %.2f FAIL no band fits"):format(d)) end
+    end    if a.register_check[2] then
+      local dy0 = tonumber(a.register_check[3] or "0")
+      local rs, spread, parts = register(ref, a.register_check[2], ob, dy0)
+      print(("register pair: guard dy %d, register dy %s spread %s (%s)"):format(dy0, rs and ("%.2f"):format(rs) or "none",
+        spread and ("%.2f"):format(spread) or "-", parts or ""))
+    end
+    os.exit(bad == 0 and 0 or 1)
+  end
+
   local cards, card_path, card_tag = {}, {}, {}
   if a.card_list then
     for line in io.lines(a.card_list) do
@@ -298,8 +417,19 @@ local function main()
   local before
   local okv, err = xpcall(function()
     -- "gameroot=<folder> user=yes|no" (OKReaderScreen.cpp): a folder that was not the user's own goes back to "default".
-    local g = call("ui_exec", { command = "ok.ReaderScreen gameroot" })
-    local root, user = g:match("gameroot=(.-) user=(%a+)")
+    -- reader_launch can return while the UI channel is not listening yet: the 4th "no game answers on the UI
+    -- channel" of 2026-12-12 stopped the reader 5 s after launch with its log still in engine init (264-274-F
+    -- addendum 39). So the first question is retried for up to 60 s, each retry printed; it still fails if the
+    -- channel never answers.
+    local g, root, user
+    local t_first = ok.time.time()
+    while true do
+      g = call("ui_exec", { command = "ok.ReaderScreen gameroot" })
+      root, user = g:match("gameroot=(.-) user=(%a+)")
+      if root or ok.time.time() > t_first + 60 then break end
+      print(("UI channel not answering yet (%.0f s after launch), retrying"):format(ok.time.time() - t_first))
+      ok.time.sleep(3)
+    end
     if not root then error("cannot read the reader's game folder: " .. g, 0) end
     before = user == "yes" and root or "default"
     print("game root before: " .. root .. " user=" .. user)
@@ -533,11 +663,26 @@ local function main()
                   end
                   if rb and math.abs(dy) <= FRAME_DY then
                     print(("%s\t%s%s\tframe ok dy=%d (probe top %d, reader top %d, tries %d)"):format(tag, v.name, run.suffix, dy, ob[2], rb[2], try))
+                    -- The guard's dy is a silhouette-top difference on every 2nd row; comparisons across the two
+                    -- pictures must use this registration instead (ERROR_LOG 264-274-F addendum 238).
+                    local okr, rs, spread, parts = pcall(register, ref, file, ob, dy)
+                    if okr and rs then
+                      print(("%s\t%s%s\tregister dy=%.2f spread %.2f (%s)%s"):format(tag, v.name, run.suffix, rs, spread, parts,
+                        spread > 0.5 and "  WARN bands disagree: do not align on this" or ""))
+                    else
+                      print(("%s\t%s%s\tregister none (%s)"):format(tag, v.name, run.suffix, okr and "no band fits" or tostring(rs)))
+                    end
                     return true
                   end
                   local kept = file:gsub("%.png$", "") .. ".badframe-" .. (try + 1) .. ".png"
                   path.copy(file, kept)
                   print(("%s\t%s%s\tframe off dy=%s (probe top %d, reader top %s), kept %s"):format(tag, v.name, run.suffix, tostring(dy), ob[2], rb and tostring(rb[2]) or "none", kept))
+                  -- A steady large dy with the same head size is usually ground-snap, not a broken render: we put the
+                  -- feet on the floor and the original may float a card (c06 / c07: 8.87 / 5.92 cm, ERROR_LOG 264-272-F
+                  -- addendum 9). Say so here, so nobody takes it for a product regression (2026-12-12).
+                  if try == 0 and type(dy) == "number" and math.abs(dy) > 40 then
+                    print(("%s\t%s%s\thint: if every try shows this same dy, the card likely needs a per-card --offset (ground-snap; read the full view's dy and convert to cm, ERROR_LOG 264-272-F addendum 9)"):format(tag, v.name, run.suffix))
+                  end
                   if try == 2 then break end
                   call("reader_call", cam)
                   ok.time.sleep(2)
