@@ -203,6 +203,23 @@
 **②**`eye_controller_open_max`：`clamp(0, 0.92)` 與 `ChaControl.cs:5664` 逐字相同
 ⇒ **而我們把那個**上限**當成了**當前值**。**
 
+## 讀卡器量到的材質，不一定是打包版畫的材質（2026-12-15，協調者）
+
+> **`MakePartMaterial` 的整個 `ShaderKind` 分派是 `#if WITH_EDITOR` 的；cooked build 裡它 `return nullptr`。**
+
+`KKPreviewActor.cpp:1357` 開 `#if WITH_EDITOR`，到 `:3314` 才 `#else return nullptr;`（註解自己寫
+"Editor graph creation is not a runtime rendering path."）⇒ 分界在**第 1356 行**：
+- **兩邊都跑**：`:1354-1356` 的 `Shadow->TripoPBR`、`Shadow->NativeSkin`、關陰影時把 `ShadowTint` 打白；
+- **只有編輯器跑**：`ShaderKind` 9／8／2／11／20 的原生 parent 分派與整張材質圖。cooked 那側另走
+  `Shadow->CookedMaterial`／共用 parent（見 `MakeOutlineMaterial:3326` 的 `OKSharedParents()`）。
+
+⇒ **而讀卡器是 `UnrealEditor.exe -game`** ⇒ 它走的是**編輯器那一支** ⇒ 在讀卡器拍到的材質結果
+**不自動描述打包後的街區或遊戲**。要講打包版，就得在打包版裡量。
+
+⇒ 同一支函式裡還有一個落點條件值得記：`ShaderKind == 2` 走 `OKMakeForgeOpaqueMaterial` 的條件是
+**`NativeItem->Textures` 裡有 `_MainTex`**（`:1365`），而 `__OK_MainOpaquePlus` 那個值又排在它前面（`:1364`）
+⇒ **一個沒解析到貼圖的槽，連「畫哪個 parent」都會跟著變**，不只是貼圖變空。
+
 ## 引一支測試當證據前，先問**它在這棵樹上跑過沒有**（2026-12-12，協調者）
 
 > **一支帶條件 skip 的測試，它的斷言可能**從來沒執行過**。**
