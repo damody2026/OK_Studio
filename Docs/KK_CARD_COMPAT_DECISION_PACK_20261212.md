@@ -512,6 +512,16 @@ Unity 对未指派的贴图属性采样的是 **shader 宣告的预设**；而�
 （`OKGalleryWidget.cpp:1609` 的 `reader.cards.total`＝「共 {count} 張卡片」，無條件印 `Entries.Num()`）。
 使用者截圖上那句「共 0 張卡片」就是**後者**那個 id。
 
+**已修（`ddf9fcb7c`，2026-12-15）**：`Busy()` 第一項補上 `bCardScanInFlight`，只補這一個條件。
+兩面都在實跑的讀卡器上看到，**而且兩次的 `cards_total` 都是 0** —— 要分開的正是這兩個：
+掃描中（`ok.ReaderScreen cardfolder D:/KoikatuSunshinezz/UserData`，18,454 個 png 逐張探測）
+⇒ `cards_total: 0, busy: true, status: "busy"`；空資料夾掃完 ⇒ `cards_total: 0, busy: false, status: "applied"`。
+後者就是反面測試：補了條件之後「真的 0」仍然不是 busy。**這個狀態現實裡幾乎碰不到，要刻意製造**
+（一般資料夾 100 多張，掃描在下一次 mailbox 往返之前就結束了，試兩次都沒響）。
+**而這一條的規矩是**：同一個狀態，兩條路說法不同 ⇒ 先問「**哪一條路上的人會據此做決定**」。
+這次是外部 AI，它沒有第三個讀數可以分，所以該補的是 MCP 那一側，不是畫面那側
+（畫面那側本來就分得出，`OKReaderScreen.cpp:2770-2776`）。
+
 **答不出的**：那張截圖是哪一套 UI 畫的。這台的設定是 `[OK.Reader] UiSet=swiss`（DreamGUI），而
 `reader.cards.total` 這個 id 在 `.dui` 裡**一行都沒有**（只有 `OKGalleryWidget.cpp:1609` 用它）
 ⇒ 要嘛那張截圖不是這套 UI、要嘛那個舊標籤在 swiss 底下仍然被畫出來。**缺的是**：一張標明 UI set 的截圖，
