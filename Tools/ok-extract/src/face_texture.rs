@@ -1006,6 +1006,25 @@ pub(crate) fn note_registered_texture_ids(vanilla: &ChaListCatalog, mods: &ChaLi
     // "nothing is drawn": white gives `1 * _Color`, black gives black. Printing the id without the colour cannot
     // tell those apart, and the colour is a card field we already parse.
     let fmt4 = |c: [f32; 4]| format!("({:.4},{:.4},{:.4},{:.4})", c[0], c[1], c[2], c[3]);
+    // **`installed=` 说「没找到」，但它分不出「找了没找到」与「根本没去问」。**（2026-12-14）
+    //
+    // 同一张卡、同一个游戏根：CLI 印 `installed=true original=1899`，**读卡器印 `installed=false
+    // original=99999999`** ⇒ 读卡器误以为那个 mod 缺席 ⇒ 走「原作把贴图拿掉了」那条 ⇒ 替一张
+    // slot 颜色的 8×8 实色（eyeline 是 (0,0,0) ⇒ **不透明黑**）⇒ 画面上一整片黑。
+    //
+    // 而 `find_guids` 有**四个**出口会给出空表（`mods.rs:562/567/574/577`），其中两个是**静默**的
+    // （`tree_answers::unanswered`），只有 `tree_scan_forbidden` 那个会印 `OKMODS unanswered`。
+    // 读卡器的 log 里 **`OKMODS` 零行**（而同一支 `profile::line` 送得出 `substituted` 与这一行，
+    // 所以不是器具哑了）⇒ **走的是那两个静默出口之一** ⇒ 分辨它们要这三个数：
+    // 索引有没有在服务、它认不认得这个 GUID、以及手上这张 `guid_index` 到底有多大。
+    //
+    // **「索引空」与「问都没问」是两种缺陷，修法完全不同**，而 `installed=false` 对两者一视同仁。
+    let gi_len = guid_index.len();
+    let oklib_on = crate::oklib::active_dir().is_some();
+    let idx_rows = crate::modsindex::active().map_or(-1i64, |d| d.all_guids().len() as i64);
+    crate::profile::line(format!(
+        "ok-extract: guid lookup state guid_index_len={gi_len} oklib_active={oklib_on} \
+         mods_index_rows={idx_rows}"));
     for (property, cat, id, colors) in [
         // One id, two materials on the SAME renderer `rendEyelineUp` (`ChaControl.cs:4122/4123`), so it blanks both.
         ("eyelineUpId", 412, card.eyeline_up_id,
