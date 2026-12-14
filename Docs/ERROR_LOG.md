@@ -1,3 +1,34 @@
+## 2026-12-15 多个 `.stage` tag 不是多个可退回的版本——重建会就地换掉**所有人**共用的那一份 base 与 host
+
+整合跑完 `rebuild_street_social_runtime.lua --tag Integ1215`（完整流程，不带 `--base-dir`）之後
+盘点要清哪些旧东西，结果是：**没有「我这一趟取代掉的那一份」可清**。
+
+```
+Saved/StreetSocial/Build/ 底下五个 .stage：
+  Integ1215(12-15 00:23, edeaaa2de)  StudioItemAlpha1212(12-12, b3d43f13a)
+  Integ1212b(12-12, f928330a1)       StudioPainPointsProg1211(12-12, aa73cca0f)
+  StudioNoV11130b(11-30, 9af726fc4)
+而 Saved/Interaction/ 底下只有 **一个** FreeTalk01Host，**五个 stage 的 exe 全指向它**；
+Saved/StreetSocial/Base/ 底下只有 **一个** Windows，时间是 **我这一趟重写的那一刻**。
+```
+
+- **(一) 不带 `--base-dir` 的重建是**就地**重写共用 base 与 host。**
+  ⇒ **别人的 stage 会在没有任何人碰它们的情况下换掉底下那一层**：那四个旧 stage 现在跑的
+  已经是我这一趟建的 base 与 host，而它们的 `stage.json` 仍记着各自当时的 commit。
+  ⇒ **`stage.json` 的 commit 从此只描述「那一趟 cook 的是哪棵树」，不描述「现在跑起来是什麼」。**
+
+- **(二) 所以多个 tag 不是多个可退回的版本，只是多个名字。**
+  要真的留一条退路，必须**在当时**就用自己的 `--base-dir`。
+  AGENTS.md 那句「**換了引擎建置要用新的 `--base-dir`**（舊 stage 仍連到舊 base）」讲的正是这件事，
+  **而它的射程比「换引擎」大**：任何一次会让你想保留上一版的重建都适用。
+
+- **(三) 整合流程里「全部过了之後才清旧的 stage／base／host」那一步，在共用 base 下是空的。**
+  它假设的是「新的一份取代旧的一份」，而实际是「**新的一份取代了所有人的那一份**」
+  ⇒ 删旧 stage 救不回任何东西，只会少掉几个可以指名的名字；而 `.stage` 里有 junction
+  ⇒ **更不该递归删**。**照字面删之前，先看 host／base 是不是共用的。**
+
+- **而这一趟我一个都没删**，并把这件事连同清单回报给协调者之後才定案。
+
 ## 2026-12-14 「解析不到」被静默地变成「画一片实色」——而註解自己写的是要 report a gap
 
 使用者指名的那片黑（c07／c09 的眼眶从眉下黑到颧骨）追到底，成因**不是**眼线的程式，
