@@ -227,7 +227,11 @@ catalog texture cat=411 id=1919 key=EyeHiDownTex -> row id=1919 name=なし     
   三個臂把它釘死：把 pass 換成引擎預設灰材質 ⇒ 眼睛區 **657 px 變了**（overlay 真的在畫）；
   新加的診斷 **96 筆掛上、0 筆被丟掉**（不是被 `OKOverlayToDraw` 擋掉）；最後是引擎那兩行碼。
   ⇒ **修法形狀改了**：`_Depth` 材質要變成一個**真的 draw**（眼白多一個自己的 component 或多一個 section），
-  而**那還沒做**。下面這個候選已經被上面那三個臂否決，留著是為了不要有人再撿：`KKStreamMeshProxy.cpp:717` 說**每個部件的 component
+  而**那還沒做**。**起點（省下一次摸索）**：每個部件**本來就有兩個 component**——診斷印出的
+  `Skel_N`（`KKRuntimePoseableMeshComponent`，compute 蒙皮）與 `Mouth_N`（`KKRuntimeSkeletalMeshComponent`），
+  而 `KKPreviewActor.cpp:859 HideComputeSkel` 就是把其中一個藏起來的那段
+  （`SetRenderInMainPass(false)`／`SetRenderInDepthPass(false)`＋一個 Hidden 材質）⇒
+  **「多一個會寫深度的跟隨 component」在這棵樹裡已經有現成的形狀**，不必從零做。下面這個候選已經被上面那三個臂否決，留著是為了不要有人再撿：`KKStreamMeshProxy.cpp:717` 說**每個部件的 component
   都帶 `bUseAnimatedStreams`** ⇒ 它們**是**走 `FKKStreamSceneProxy`、而那支 proxy **會**畫 overlay，
   所以不是「proxy 不畫」。剩下的候選是 `OKOverlayToDraw` 的條件本身：它要求**部件的 material(0)
   正好是 pass 登錄時的那一個**，而眼睛的部件載入後還會被換材質（視線／眨眼會 `SetMaterial`）
