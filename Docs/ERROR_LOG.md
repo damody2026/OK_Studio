@@ -1,3 +1,47 @@
+## 2026-12-14 「解析不到」被静默地变成「画一片实色」——而註解自己写的是要 report a gap
+
+使用者指名的那片黑（c07／c09 的眼眶从眉下黑到颧骨）追到底，成因**不是**眼线的程式，
+而是两件事叠在一起，第二件至今还在。
+
+- **第一件（这次的直接成因，不是 bug）**：读卡器那一趟**没有基础库**。
+  同一张卡、同一个游戏根，两条路印出来的是：
+
+  ```
+  CLI（--oklib card base_v1）  guid_index_len=4  oklib_active=true   mods_index_rows=7273
+                               registered id property=eyelineUpId cat=412 card_id=1899
+                                 guid=moderchan.CharamakerSupportMOD installed=true  original=1899
+  读卡器                       guid_index_len=1  oklib_active=false  mods_index_rows=-1
+                               registered id property=eyelineUpId cat=412 card_id=1899
+                                 guid=moderchan.CharamakerSupportMOD installed=false original=99999999
+  ```
+
+  `oklib_active=false` ⇒ `tree_scan_forbidden` 为 false ⇒ `find_guids` 真的去扫了游戏树，
+  而那个 mod **不在**读卡器被指的那棵树里（只找到 1 个 GUID）。
+  ⇒ 原作在这种情形下会把那张贴图拿掉（`ChaControl.cs:3458/:3489` 的 `SetTexture(property, null)`），
+  所以 `head_body.rs` 的替代分支做的**正是原作做的事**，它在读卡器的输入下**没有错**。
+
+- **第二件（真正的缺陷，还在）**：那个「拿掉」被画成了**一片不透明实色**，而不是报一个缺口。
+  `lib.rs:626` 的註解写的是 `tree_answers::unanswered` 答不出来时「**reports a gap instead**」，
+  而这里**没有 gap，只有一片黑**：替代写的是 slot 颜色的 8×8 实色，eyeline 的颜色是 (0,0,0)
+  ⇒ **8×8 不透明黑**（实测绑上的 `_MainTex` ＝ 145 B / 8×8 / alpha 255 占 100% / RGB 全 0，
+  SHA256 `D3144CC6…`）⇒ `rgb = 0 × _Color`、alpha=1、什麼都不裁 ⇒ 整片黑。
+  **一个「我答不出来」被画成了一个看起来很笃定的结果**，而看画面的人无从分辨。
+
+- **我自己在这一格上错了三次，三次都是同一类**：
+  - 把 **CLI** 量到的 `11457 B / 512×512` 当成「读卡器里有一张好贴图被盖掉」的依据，
+    而**读卡器那一侧的解析结果我从未量过** ⇒ 据此写的两版修法都改不了任何东西
+    （`kept=0`、`substituted` 照旧、c09 修前後 `changed_px=0`），两版都退掉了。
+  - ⇒ **报一个读數要连「它是从哪条路拿的」一起报**；两条路的同名读數不是同一个读數。
+  - 而两版修法都是先看它响不响才决定算不算修好 —— 这一条救了我两次，没有它会交出两个假的修复。
+
+- **留下的器具**（都不动产品行为）：`ca7a49c6b` 让 `registered id` 多印三个数
+  （`guid_index_len`／`oklib_active`／`mods_index_rows`），因为 `installed=false` 一个 bool
+  分不出「找了没找到」「索引空」「问都没问」「没有索引」四种状态；`60cf21197` 让材质审计
+  一趟一个资料夹，因为旧档名不带卡名，下一趟会把上一趟盖掉（今晚就因此少掉一个读數）。
+
+- **还没做的**：这一整批 KK 卡量测都是在 `oklib_active=false` 下跑的 ⇒ 盘点出来的「N 张卡有问题」
+  里有多少是这个造成的，没有重量过。
+
 ## 2026-12-14 我照著 `may-build` 的措辭去請人「關掉編輯器」，而對方根本沒開編輯器——讀卡器**就是** `UnrealEditor.exe -game`
 
 A 線的編輯器目標連結不了（`LNK1104`），`may-build` 回 exit 3 並點名
