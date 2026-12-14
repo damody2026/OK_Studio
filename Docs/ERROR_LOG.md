@@ -35,22 +35,43 @@ Saved/StreetSocial/Build/ 底下五个 .stage：
 Saved/StreetSocial/Base/ 底下只有 **一个** Windows，时间是 **我这一趟重写的那一刻**。
 ```
 
-- **(一) 不带 `--base-dir` 的重建是**就地**重写共用 base 与 host。**
+**＊＊这一笔的上半在同一天被我自己推翻了，更正接在下面，原文留着当反面教材。＊＊**
+
+- **(一) 不带 `--base-dir` 的重建是**就地**重写共用 base 与 host。** ← **半对半错，见更正**
   ⇒ **别人的 stage 会在没有任何人碰它们的情况下换掉底下那一层**：那四个旧 stage 现在跑的
   已经是我这一趟建的 base 与 host，而它们的 `stage.json` 仍记着各自当时的 commit。
   ⇒ **`stage.json` 的 commit 从此只描述「那一趟 cook 的是哪棵树」，不描述「现在跑起来是什麼」。**
 
-- **(二) 所以多个 tag 不是多个可退回的版本，只是多个名字。**
+- **(二) 所以多个 tag 不是多个可退回的版本，只是多个名字。** ← **错，见更正**
   要真的留一条退路，必须**在当时**就用自己的 `--base-dir`。
-  AGENTS.md 那句「**換了引擎建置要用新的 `--base-dir`**（舊 stage 仍連到舊 base）」讲的正是这件事，
-  **而它的射程比「换引擎」大**：任何一次会让你想保留上一版的重建都适用。
 
-- **(三) 整合流程里「全部过了之後才清旧的 stage／base／host」那一步，在共用 base 下是空的。**
-  它假设的是「新的一份取代旧的一份」，而实际是「**新的一份取代了所有人的那一份**」
-  ⇒ 删旧 stage 救不回任何东西，只会少掉几个可以指名的名字；而 `.stage` 里有 junction
-  ⇒ **更不该递归删**。**照字面删之前，先看 host／base 是不是共用的。**
+- **(三) 整合流程里「清旧」那一步在共用 base 下是空的。** ← **前提不成立，见更正**
 
-- **而这一趟我一个都没删**，并把这件事连同清单回报给协调者之後才定案。
+### 更正（同日）：base **不是**共用的，我没读那五个 `stage.json` 就下了结论
+
+读一次就能知道的事，我用推论代替了：
+
+```
+Integ1212b.stage               base=Saved/StreetSocial/BaseInteg1212
+StudioItemAlpha1212.stage      base=Saved/StreetSocial/BaseStudioPainPointsProg1211
+StudioNoV11130b.stage          base=Saved/StreetSocial/BaseStudioNoV11130b
+StudioPainPointsProg1211.stage base=Saved/StreetSocial/BaseStudioPainPointsProg1211
+Integ1215.stage                base=Saved/StreetSocial/Base   ← 只有这一趟用预设
+host：五个确实都是同一个 Saved/Interaction/FreeTalk01Host
+```
+
+- **仍然成立**：**host 是共用的** ⇒ 换 host 会同时换掉所有 stage 的执行档那一层。
+- **不成立**：**base 不是共用的** ⇒ 用预设 `--base-dir` 只覆盖**用预设的那些**；
+  各自带 `--base-dir` 的 stage **不受影响**，而 `BaseInteg1212` 这些目录就是「历史上真的有人这样做」的证据。
+  ⇒ 所以那四个旧 stage **仍然是可退回的版本**，不是「四个名字」。
+- **因此规矩更窄也更准**：**要知道一趟重建动到谁，去读每个 `stage.json` 的 `base` 与 `host`**，
+  别从「它们在同一个资料夹下」推。读它只要一次 `Get-Content`。
+- **而这一笔是两个人一致同意的**：我推论、协调者接受并替它加了射程，没有人去读那五个档
+  ⇒ **一个没有读數的结论，被两个人一致同意，看起来就像被确认过。**
+  这和同日那笔「两个读數其实是一条腿」是同一族：**一致不构成独立确认。**
+
+- **而这一趟我一个都没删**，并把这件事连同清单回报给协调者之後才定案 —— 这一点救了它：
+  若当时照原文「反正都一样」去删，那四个真的可退回的版本就没了。
 
 ## 2026-12-14 「解析不到」被静默地变成「画一片实色」——而註解自己写的是要 report a gap
 

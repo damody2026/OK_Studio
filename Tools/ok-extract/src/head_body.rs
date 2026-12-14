@@ -808,6 +808,39 @@ pub(crate) fn resolve_head_detail_texture(
         // slot's colour. **kage and the nose stay out**: kage needs the recipe branch and the ambient alpha
         // together (readings 四十九/五十三), and the nose is already correct as "draw nothing" -- a coloured
         // opaque quad there would bring back the band the shoot just measured at 0 and +0.9.
+        // **眼线阴影那一层：槽被拿掉时整个不发。**（使用者 2026-12-15，与眼线那一刀同一条规则）
+        //
+        // **为什麼不能用「给一张全透明贴图」收它**：`eyeline_shadow_mesh:183` 早就把它的
+        // `texture_png` 清成 `None`（刻意的，原作的 `cf_m_eyeline_kage` 本来就没有 `_MainTex`），
+        // 而 **Unity 与我们的 cooked parent 都把 null `_MainTex` 取样成不透明白**
+        // （`:188-198` 的註解，`PrepareRuntimeSharedMaterial.cpp:184-192`）⇒ 画出来的是
+        // **材质自己的颜色乘一个满强度的环境阴影项**，根本不吃贴图。我先试过在
+        // `names.is_empty()` 那条补透明，量出来 **0 px、一点没动** ⇒ 那个假设是错的。
+        //
+        // **判准是形狀，不是颜色**：这一层填的是眼眶那一大片四边形 ⇒ 实色填进去就是
+        // **带直角边、盖住半张脸的色块**（使用者截图里那两块淡紫）；而眉毛填的是眉毛的网格 ⇒
+        // 实色填进去**看起来就是一条眉毛** ⇒ 眉毛留着（`:854` 那一刀的理由）。
+        //
+        // 量过才改：`OK_DEBUG_HIDE_PARTS=cf_O_eyeline_kage` 拍 c09 ⇒ **1,959 px**，掉的正是那块淡紫，
+        // **底下是一张正常的脸**（眼影、肤色都对）。而同一个部件**在健康的卡上几乎看不见**
+        // （B 线量过「藏我们的 kage 只动 5 px」，`:197-198`）。
+        //
+        // **而这个闸和文档点名过的那个不同**：`kage_is_a_part`（`:210`）的註解写着
+        // 「用 `texture_png.is_some()` 当闸曾经把**每张卡**的 kage 都删掉、眼影全没了」——
+        // 那个闸看的是**有没有贴图**（健康卡的 kage 本来就没有）；**这里看的是**这个槽有没有被拿掉****
+        // （`texture_id_taken_off`，外层已经判过）⇒ **健康卡根本走不到这一行**。
+        //
+        // `mat = None` ⇒ `kage_is_a_part` 为 false ⇒ `extract.rs:2059` 不收这个部件。
+        // `OK_HEAD_DETAIL_SOLID=1` 回到旧行为，反面测试用。
+        if ln.contains("eyeline") && ln.ends_with("_kage")
+            && !std::env::var("OK_HEAD_DETAIL_SOLID").is_ok_and(|v| v == "1") {
+            crate::profile::line(format!(
+                "ok-extract: head detail {ln} cat={cat} id={id}: **the slot is taken off, so this layer is \
+                 not emitted at all** -- a solid filling the eye-socket quad is a slab, not a shadow \
+                 (OK_HEAD_DETAIL_SOLID=1 restores the old behaviour)"));
+            mesh.mat = None;
+            return;
+        }
         let drawn_line = (ln.contains("eyeline") && !ln.ends_with("_kage")) || ln.contains("mayuge");
         if mode == "1" || mode == "notint" || drawn_line {
             // So the shoot's "which arms this run actually ran on" can see it: that report greps the reader's log
