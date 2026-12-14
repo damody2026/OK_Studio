@@ -3730,4 +3730,18 @@
   - 反面（`ok.PairFrameAtStart 1`，`Play-20261215T024341`）：box `[1237.3, 1319.3]`（82 cm），**`covers_head=0`**。截圖 `C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261215T024341\control_shots\shot.0001.png` 只到腰以下。⇒ 守門會響。
   - 反面那一臂的 log 寫「head z at framing」，但它印的其實是風格套上那一刻的頭（框是在 Start 時框的），字樣不精確，數值與判斷不受影響。
 - **繼承的 H 設定那一行**成立：`H settings inherited: … keys=63 not_default=19`，鏡子 `Mirror=1／55／74`、`Mirror2=1／325／64` 都在列。
-- **仍開著**：`OnPairStateSelected` 同一幀被叫兩次（log 裡 `at start` 印了兩次、`check 0` 也出現兩次）。generation 讓後一次接手等待，但前一次的 `FramePairedPose`（反面臂）和其他步驟的副作用有幾個，還沒數。
+- **仍開著**：`OnPairStateSelected` 同一幀被叫兩次（log 裡 `at start` 印了兩次、`check 0` 也出現兩次）。generation 讓後一次接手等待，但前一次的 `FramePairedPose`（反面臂）和其他步驟的副作用有幾個，還沒數。（同日已查並修，見下一節。）
+
+## 2026-12-15：一對一開場同一幀 commit 兩次——「沒有累加」靠的是各處自己的防線，沒防線的兩處就露出來了
+
+- **盤點**（只讀，`conq1215r29d`）：這兩次不是同一個狀態被叫兩次，而是**兩個不同狀態**。`OnPairSelected` 預設開 WLoop，H 面板一看到新姿勢在播，就自己 `Want(Idle)`，所以同一幀先 commit WLoop、再 commit Idle，每次都完整走過 `PairedPlayback->Start`。
+- **「沒有累加」不是因為寫得小心，是因為那幾處各自有自己的防線**：計時器帶 generation（`PairFrameGeneration`），物理計數成對（`AddPairPhysics`／`RemovePairPhysics`，實測她 2→1→2→1、他 3→2→3→2），呼吸聲先停再起（`StopHBreath`→`BeginHBreath`）。**沒有防線的那兩處就露出來了**：白做一次的 Start，以及被歸零的量測時刻。⇒ **下次看「重複呼叫會不會出事」，先找每一步的防線在哪，沒有防線的那幾處就是答案。**
+- **量測先修**（`click_to_play_ms` 低報）：
+  - 原本第一次 commit 就把 `PairRequestAt` 歸零。兩次 commit 之間，H 面板那條路又經過 `CancelPairPreparation()`（它也會把 `PairRequestAt` 歸零），第二次就從自己重新起算，只報 58 ms／50 ms。
+  - 改成另記 `PairClickAt`：只在他選姿勢（`OnPairSelected`）或親手選狀態時設定，Cancel 不碰它。第一次 commit 後 1 s 內的 commit 都算同一次點擊。log 印 `request -> first commit … -> this commit …, commit N of this request`。
+  - 第一版改法還是低報：Cancel 也清了我新加的欄位。r30b 的反面讀到 `commit 1 of this request, 50 ms`，才看出來。
+  - 驗收（反面 `ok.HScenePairOpening 0`，`conq1215r30c`，`Play-20261215T031939`）：`click_to_play_ms=348.583 (request -> first commit 246.858 ms -> this commit 101.725 ms, commit 2 of this request)`，兩段相加對得上。
+- **開場直接選 Idle**（`UOKHScenePanel::OpeningStateFor`，照 TickScene「新姿勢在播」那一支的邏輯：Idle；保險套口交時是 WLoop）。`OnPairSelected` 在 H 場景裡改用它；`ok.HScenePairOpening 0` 可切回舊做法，給反面測試用。
+  - 這個開關一開始寫在函式裡面、第一次呼叫才註冊，所以 launch 時 `-Exec` 設它的那一刻，變數還不存在，設定就沒生效。r30 的反面因此其實跑的是正面。後來改成檔案層級的 `TAutoConsoleVariable`。
+  - 驗收（正面，`Play-20261215T032152`）：只有一次 commit，直接是 Idle（`Pair breath: mode 1 Idle`），`H scene: state Idle`，她在動（`lib_0_11_1`），取景照舊 `covers_head=1`。截圖全身：`C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261215T032152\control_shots\shot.0001.png`。
+  - **但「省下 225 ms」那個前提不成立**：第一次 commit 的約 230 ms 是這個姿勢第一次啟動本來就要付的（含 `OKPhysXSecondary::Settle`）；第二次同一姿勢換狀態只要 43～52 ms（`bSamePoseRestart` 跳過 Settle）。真正省下的只是第二次 commit 與兩次之間約 100 ms 的空檔。單次讀數：正面 `click_to_play_ms=335.7`，反面 348.6；「點擊 → 第一次 commit」這一段，兩輪就差了 247 與 336，所以這兩個單次數字還分不出快慢，要多輪才說得出來。
