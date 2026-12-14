@@ -29190,3 +29190,17 @@ c06 原作剖面：148 154 154 154 154 137 118 106 71 **55** 60 94 154 186 210 2
 该目录 `UserData/chara/female` 下有 146 张 PNG）。**用显式路径开卡不受影响**
 （`reader_call {"action":"open","path":"…"}` 一次就开对），所以不挡量测，但卡墙是空的。
 没查为什么（要开读卡器，而那一晚机器让给别的线）。
+
+## 2026-12-14 眼眶那一整片黑：是 `cf_O_eyeline`，而它黑是因为**它的贴图解不到**
+
+**部件（藏臂，六趟各拍一张，对「深度关」的基线）**：`cf_O_eyeline` ⇒ **18,096 px**，而那片黑**整个消失**，只剩一条细睫毛线、底下是淡紫粉的眼影区（＝该有的样子）。其馀：`cf_O_eyeline_kage` 0、`cf_O_eyeline_low` 0、`cf_O_mayuge` 3、`cf_Ohitomi_L` 0。**不读碼猜，六趟定案。**
+
+**成因（有读數）**：
+- `ok-extract: HDET-ENTRY part=cf_O_eyeline prefab_shader=Some("Shader Forge/toon_eyew_lod0") **has_tex=false**`
+- `ok-extract: eyeline color written=_Color part=cf_o_eyeline **tint=[0.0, 0.0, 0.0, 1.0]**`
+⇒ **它没有 `_MainTex`** ⇒ 落到预设贴图 `white`（`KKRuntimeOutlineVertex.cpp:26`，alpha ＝ 1）⇒ 乘上 `_Color` ＝ (0,0,0,1) ⇒ **整片网格不透明黑**。睫毛的形狀本来该由那张贴图的 alpha 决定。
+⇒ 而那张贴图是 **`cat=412 id=1899`** —— **又一个解不到的 mod id**，与 2026-12-12 那笔（c01 的 1773、c07 的 1788、两张的 1919）**同一族** ⇒ **这不是新缺陷，是那个 resolver 缺陷最大的一个後果**：高光解错只是配错一张图，**眼线解不到直接把半张脸涂黑**。对照：`cf_o_eyeline_low` 是 `cat=413 **id=21**`（原版小 id）⇒ 解得到 ⇒ 藏它 0 px。
+
+**而两个方法上的教训**：
+1. **一个阳性对照要选确定看得见的东西，而「我以为它看得见」不算。** 我先拿「藏虹膜」当对照得到 0 px、判成「器具没接上」—— 错了：诊断印出 `tag=cf_Ohitomi_L comp=Skel_14 match=1`、`comp=Mouth_14 match=1` ⇒ env 到了、名字对了、两个 component 都藏了。**真相是虹膜本来就被那片黑盖住。** 真正立住器具的是 `cf_O_eyeline` 那 18,096。
+2. **一个「X 在不在这个清单里」的判断，不能建立在一个被截断的读數上。** 我据此说过「ForgeEye 不在 translucent 清单 ⇒ 它是 masked ⇒ 吃到 `return float4(o0.rgb,1.0)` 的改写」—— **撤回**：`KKRuntimeSharedMaterial.cpp:784` 的全文里 `ForgeEye` 就在清单内（很後面），我只读到前 260 个字元。
