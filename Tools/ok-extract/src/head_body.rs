@@ -821,7 +821,36 @@ pub(crate) fn resolve_head_detail_texture(
             // program reads `o0.w = _MainTex.a` (`ForgeEyeWhiteLodProgram.inl:32`), not `_Color.a`. On the twelve
             // cards every `eyeline_color.a` / `skin_color.a` is 1.0, so this is byte-for-byte the same today --
             // it is written this way because the one it differs on is a card nobody has in hand yet.
-            let written = if mode == "notint" { [1.; 4] } else { [color[0], color[1], color[2], 1.] };
+            // **解析不到贴图时这一层不画了**（使用者 2026-12-15 定的，**刻意偏离原作**）。
+            //
+            // 原作在这个条件下是把贴图拿掉（`ChaControl.cs:3458/:3489` 的 `SetTexture(property, null)`），
+            // 而它画出来是**一整片槽色**：眼线的槽色是 (0,0,0) ⇒ **半张脸从眉下黑到颧骨**。
+            // 那是原作的行为，不是 bug —— 卡指名的 mod 真的不在这棵树里（c07 那张卡要的
+            // `moderchan.CharamakerSupportMOD` 不在 KK 树的 86 个 zipmod 里）。
+            // **而使用者要的是「别那样」**：整合後三条线都不能有眼框那片黑。
+            //
+            // 最小血量的做法是**写一张全透明的小图**，不是跳过部件：
+            //   `o0.w = _MainTex.a`（`ForgeEyeWhiteLodProgram.inl:32`）⇒ alpha 0 ⇒ **这一层不显示**，
+            //   而部件、材质、renderer、骨架全部照旧 ⇒ **结构一点没动**，影响面只有这一条路。
+            //   跳过部件会动到 `push_meshes` 那一侧的结构（数量、索引、後续查找），範围大得多。
+            //
+            // **範围只有「解析不到」这一条路**：解析到真贴图的卡完全不经过这里（c01 就是），
+            // 所以它必须逐像素不变。**而缺口照报**：`OK absent mods:` 那条黄字不动
+            // —— 画面乾淨，但使用者仍然要知道缺了什麼。**画面安静不等於没事发生。**
+            //
+            // `OK_HEAD_DETAIL_SOLID=1` 回到旧行为（照旧画那片实色），那是这一条的反面测试。
+            // **而「不画」只给眼线这一族，眉毛照旧画实色。**
+            //
+            // 这一段的 `drawn_line` 同时管 `eyeline` 与 `mayuge`，第一版两个一起改成透明，
+            // 结果量出来 **c12 的眉毛整条不见了**（6,235 px）：
+            // 一条实色的眉毛**看起来就是眉毛**，那不是「眼框那片黑」那种一眼就知道坏掉的东西
+            // —— 而验收标准自己写着 **c12 要逐像素不变**，那条标准就是在说这件事。
+            // 使用者要的是**眼眶那片黑别画**，不是「把所有解析不到的头部细节都抹掉」。
+            let solid = std::env::var("OK_HEAD_DETAIL_SOLID").is_ok_and(|v| v == "1")
+                || ln.contains("mayuge");
+            let written = if mode == "notint" { [1.; 4] }
+                else if solid { [color[0], color[1], color[2], 1.] }
+                else { [0.; 4] };
             mesh.texture_png = crate::unity::solid_png(written, 8, 8);
             // Through `profile::line` (stderr **and** `ffi_log`), not a bare `eprintln!`: this is now a
             // product-path line, and the shoot reads the reader's own log, where a raw stderr write never
