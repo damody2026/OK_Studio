@@ -1887,6 +1887,39 @@ pub(crate) fn extract_session_from_info(
             resolve_head_detail_texture(game_root, &vanilla, &mod_catalog, card, &guid_index, outfit, &mut mesh,
                 &head_texs, &body_texs);
         }
+        // **量测用（2026-12-14）**：那条 `resolve_head_detail_texture` 回来之後，这个部件的
+        // `_MainTex` **到底是什麼**。今晚三次在没有这个读數的情况下推成因，三次都错 ——
+        // `has_tex=false` 是**进入那支函式之前**的状态，而到这里它可能已经是 `Some`，
+        // 所以底下那串 `is_none()` 的替代分支一次都没走（`substituted` 0 笔）。
+        // 印：有没有、几个 byte、PNG 的 IHDR 宽高。只对眼线／眉毛／鼻线那一族，一张卡几行。
+        if std::env::var_os("OK_HDET_TEX").is_some() {
+            let ln = mesh.name.to_ascii_lowercase();
+            if ln.contains("eyeline") || ln.contains("mayuge") || ln.contains("nose") {
+                let d = mesh.texture_png.as_ref().map_or("none".to_string(), |b| {
+                    let wh = if b.len() >= 24 {
+                        format!("{}x{}",
+                            u32::from_be_bytes([b[16], b[17], b[18], b[19]]),
+                            u32::from_be_bytes([b[20], b[21], b[22], b[23]]))
+                    } else { "?".into() };
+                    format!("{}B/{wh}", b.len())
+                });
+                crate::profile::line(format!(
+                    "ok-extract: HDET-TEX part={} maintex={d} shader={:?}",
+                    mesh.name, mesh.mat.as_ref().map(|m| m.shader.clone())));
+                // `OK_HDET_TEX=<目录>` 时连贴图一起倒出来：**那三张卡的 eyeline 都拿到了真的
+                // 512×512 图**，所以「黑」只可能来自那张图的内容或後面的乘法 —— 而这两者
+                // 只有把图看一眼才分得开。
+                if let Ok(dir) = std::env::var("OK_HDET_TEX") {
+                    if dir.len() > 1 {
+                        let _ = std::fs::create_dir_all(&dir);
+                        if let Some(b) = mesh.texture_png.as_ref() {
+                            let p = std::path::Path::new(&dir).join(format!("{}.maintex.png", mesh.name));
+                            let _ = std::fs::write(p, b);
+                        }
+                    }
+                }
+            }
+        }
         if mesh.texture_png.is_none() {
             let ln = mesh.name.to_ascii_lowercase();
             if ln.contains("hitomi") {
