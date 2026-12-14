@@ -2623,6 +2623,22 @@ pub(crate) fn extract_session_from_info(
                     |(e, _, _)| format!("id={} name={}", e.id, e.name),
                 )
             ));
+            // **衣服那一类的未装 mod 也要进 `missing`。** 上面 `:2239` 那个 push 只走到配件／头发／
+            // 头部那条回圈；衣服走的是 `select_card_clothes` 另一条路 ⇒ **卡点名的衣服 mod 没装时，
+            // 清单上一个字都没有**。2026-12-15 量到的样子：九张 KK 卡的 `missing` 23 条全是头发／
+            // 配件／头部，而它们的 `cat=110 id=2` 其实是 `[Frostation] Skin Tight Suit Pack` 没装
+            // （log 的 `missing mod part` 说得很清楚），**那个名字却不在 `missing` 里**。
+            // ⇒ **一个说不全的清单比没有清单更危险**：没有清单，人会自己去查；有清单，人会相信它。
+            // 只补这一件（未装的衣服 mod 进 `missing`），不动 `missing` 的其他语义。
+            if let Some(name) = crate::accessories::CLOTHES_PROP.get(kind) {
+                let prop = format!("outfit{outfit}.ChaFileClothes.{name}");
+                if let Some(r) = card.resolves.iter().find(|r| r.property == prop) {
+                    if !r.mod_id.is_empty() && guid_path(&index, &r.mod_id).is_none()
+                        && !manifest.missing.contains(&r.mod_id) {
+                        manifest.missing.push(r.mod_id.clone());
+                    }
+                }
+            }
             let Some((entry, guid, zip_path)) = picked.cloned() else {
                 continue;
             };
