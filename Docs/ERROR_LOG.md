@@ -1,3 +1,24 @@
+## 2026-12-14 我照著 `may-build` 的措辭去請人「關掉編輯器」，而對方根本沒開編輯器——讀卡器**就是** `UnrealEditor.exe -game`
+
+A 線的編輯器目標連結不了（`LNK1104`），`may-build` 回 exit 3 並點名
+「an Unreal editor of this checkout runs (pid 4464, UnrealEditor.exe, e-dreamui (slot1))」。
+我**照這句話的措辭**去請 e-dreamui 關掉它的編輯器；對方回「我沒開過編輯器進程，那是讀卡器」，
+而我差一點就把這條記成「`may-build` 誤報」。
+
+- **兩邊都只說對一半，而碼上的事實一句就解決**：
+  [`Tools/run_card_reader_development.lua:78,137`](../Tools/run_card_reader_development.lua) 起的是
+  **`UnrealEditor.exe <project> <map> -game`** ⇒ 那個 pid **真的是** `UnrealEditor.exe`，
+  **而它載的就是這棵樹的 module DLL** ⇒ **它一樣鎖、那個 `LNK1104` 是真的**。
+  `unreal_slot.lua:142` 只按 exe 名字判 `editor`，所以它把讀卡器報成 editor——
+  **措辭不精確，而結論正確**。
+- **我的錯在哪**：我拿**第二手的標籤**（工具的措辭、別人的轉述）去派一個動作，
+  而沒有去問**那支腳本到底啟動了什麼**。一個 grep 就有答案。
+- **可操作的那一句**：在這棵樹上，**「開著讀卡器」與「開著編輯器」對建置是同一件事**
+  ⇒ 要別人讓路時講**「請關掉這棵樹的 Unreal 進程」**，不要講「編輯器」；
+  而自己被擋時也不要因為「我只是開讀卡器」就以為不算。
+- 附帶更正一條措辭：`release` **要帶 agent 名字**。我給的那條裸 `release` 會放掉**當下持有者**的格子，
+  而那時持有者已經換成 A 線 —— e-dreamui 看出來了並停手沒跑，那是對的。
+
 ## 2026-12-14 我把「掛上了」當成「畫出來了」——兩個開關的對照都回 0，而我差一點把它當成修法落地
 
 c07 黑新月的修法（眼白寫深度）我做完了：`_Depth` parent 烘好、`ok.EyeWhiteDepth` 做好、
