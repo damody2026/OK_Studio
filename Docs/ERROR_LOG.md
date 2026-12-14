@@ -11,7 +11,22 @@ c07 黑新月的修法（眼白寫深度）我做完了：`_Depth` parent 烘好
   （一個部件有 overlay 就**只畫 overlay、不畫本體**）。它也回 **0 個像素** ⇒
   **那個 overlay 從來沒有被畫過**（不是「畫了但遮不到」）。一個「只畫它」的開關，
   是「它到底有沒有在畫」最便宜的判別子——比任何讀碼都快。
-- **下一格（12-14 稍後自己又讀了一行，把它縮小了）**：`KKStreamMeshProxy.cpp:717` 寫著
+- **成因找到了（12-14 當晚，三個臂）**：**一個 engine 的 overlay 材質永遠不給深度。**
+  - 臂①`OK_DEPTH_PASS_DEBUG=1`（把 pass 換成引擎預設的灰材質）⇒ 眼睛區 **657 px 變了** ⇒ overlay **有在畫**。
+  - 臂②新加的兩行診斷：`OK depth pass on … (KKRuntimePoseableMeshComponent / KKRuntimeSkeletalMeshComponent)`
+    **96 筆掛上、0 筆被丟掉** ⇒ `OKOverlayToDraw` 的 material(0) 條件**沒有**擋掉它（前一條的候選是錯的）。
+  - 臂③引擎的碼：`SkeletalMeshSceneProxy.cpp:837 GetOverlayMeshBatch` 把那個 batch 標成
+    **`bOverlayMaterial=true`＋`CastShadow=false`** ⇒ 它是「裝飾」而不是遮擋物。
+    對照專案自己的 `KKStreamMeshProxy.cpp:508`，那一支**刻意不設** `bOverlayMaterial`
+    （註解寫明「it only feeds the engine's overlay distance culling」）⇒ 那裡的 overlay 是一個**普通的 mesh batch**，
+    所以 main_alpha 的深度 pass 在**程序網格**的部件上有效，而眼睛的部件是
+    **poseable／skeletal**，走引擎自己那條 ⇒ 顏色畫得出來、深度進不去。
+  - ⇒ **修法形狀改了**：不能用 overlay，要讓那個 `_Depth` 材質變成一個**真的 draw**
+    （眼白多一個自己的 component 或多一個 section），下一輪做。
+  - **教訓**：「overlay 掛上了」「overlay 畫出來了」「overlay 寫了深度」是**三件事**，
+    而這一輪三個臂一個一個把它們分開——其中第一個（換成灰材質）是唯一能把「有沒有在畫」
+    從「有沒有效果」裡分出來的那一個。
+- **（已否決的候選，留著免得有人再撿）**：`KKStreamMeshProxy.cpp:717` 寫著
   「every part component is made with `bUseAnimatedStreams`」⇒ 這些部件**是**走 `FKKStreamSceneProxy`、
   而那支 proxy **會**畫 overlay ⇒ 「這些部件的 proxy 不畫 overlay」這個講法**太粗，不要照抄**。
   剩下的候選是 `OKOverlayToDraw` 自己那個條件：它要求**部件的 material(0) 正好是 pass 登錄時的那一個**，

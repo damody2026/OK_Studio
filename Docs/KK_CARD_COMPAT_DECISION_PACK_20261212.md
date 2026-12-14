@@ -219,7 +219,15 @@ catalog texture cat=411 id=1919 key=EyeHiDownTex -> row id=1919 name=なし     
 - 前兩行是**它為什麼還不是修法**：pass 建了、登錄了、也**真的掛上了那 12 個部件**
   （`ok.EyeWhiteDepth 0` 印 `12 part overlays switched`），但**連「只畫 overlay」都改不了一個像素**
   ⇒ **那個 overlay 根本沒有被畫** ⇒ 深度從來沒進過緩衝區。
-  下一格縮到一個候選（12-14 稍後自己又核過一行）：`KKStreamMeshProxy.cpp:717` 說**每個部件的 component
+  **而那一格當晚就答出來了**：**engine 的 overlay 材質永遠不給深度。**
+  `SkeletalMeshSceneProxy.cpp:837` 把 overlay 的 batch 標成 `bOverlayMaterial=true`＋`CastShadow=false`
+  ——那是一個「裝飾」，不是遮擋物；而專案自己的 `KKStreamMeshProxy.cpp:508` **刻意不設**那個旗標，
+  所以同一個機制在**程序網格**的部件（main_alpha 的衣服）上是一個普通的 draw、寫得了深度，
+  而眼睛的部件是 **poseable／skeletal**，走引擎那條 ⇒ 顏色畫得出來、深度進不去。
+  三個臂把它釘死：把 pass 換成引擎預設灰材質 ⇒ 眼睛區 **657 px 變了**（overlay 真的在畫）；
+  新加的診斷 **96 筆掛上、0 筆被丟掉**（不是被 `OKOverlayToDraw` 擋掉）；最後是引擎那兩行碼。
+  ⇒ **修法形狀改了**：`_Depth` 材質要變成一個**真的 draw**（眼白多一個自己的 component 或多一個 section），
+  而**那還沒做**。下面這個候選已經被上面那三個臂否決，留著是為了不要有人再撿：`KKStreamMeshProxy.cpp:717` 說**每個部件的 component
   都帶 `bUseAnimatedStreams`** ⇒ 它們**是**走 `FKKStreamSceneProxy`、而那支 proxy **會**畫 overlay，
   所以不是「proxy 不畫」。剩下的候選是 `OKOverlayToDraw` 的條件本身：它要求**部件的 material(0)
   正好是 pass 登錄時的那一個**，而眼睛的部件載入後還會被換材質（視線／眨眼會 `SetMaterial`）

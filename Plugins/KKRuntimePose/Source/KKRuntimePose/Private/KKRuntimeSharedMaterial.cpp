@@ -995,7 +995,13 @@ UMaterialInterface* OKOverlayToDraw(const UMeshComponent* Comp){
  // behind her legs). The swap recreates the proxy, so the pass returns with the material. Other overlays are drawn.
  if(!Comp)return nullptr;UMaterialInterface* Overlay=Comp->GetOverlayMaterial();
  if(!Overlay||!OKIsForgeAlphaDepthPass(Overlay))return Overlay;
- return Comp->GetNumMaterials()>0&&OKForgeAlphaDepthPassFor(Comp->GetMaterial(0))==Overlay?Overlay:nullptr;
+ const bool Keep=Comp->GetNumMaterials()>0&&OKForgeAlphaDepthPassFor(Comp->GetMaterial(0))==Overlay;
+ // A dropped pass says nothing today: a part's overlay silently stops being drawn and the only sign is that nothing
+ // changes (2026-12-14, the eye whites' pass -- every count said "attached" while the picture did not move by a pixel).
+ // One line per component, Display: a pass exists on at most a handful of parts.
+ if(!Keep)UE_LOG(LogTemp,Display,TEXT("OK depth pass dropped on %s: overlay=%s material(0)=%s (the pass was made for another material)"),
+  *Comp->GetName(),*Overlay->GetName(),Comp->GetNumMaterials()>0&&Comp->GetMaterial(0)?*Comp->GetMaterial(0)->GetName():TEXT("none"));
+ return Keep?Overlay:nullptr;
 }
 // Every live component drawing a translucent material that has a depth pass: overlay off (0) or back on (1). Same frame,
 // same pose: the switch the regression compares across (ok.ForgeAlphaDepth 1 / 0 between two shots).
@@ -1015,6 +1021,14 @@ static void OKEyeWhiteDepthLiveSwitch(IConsoleVariable*){OKDepthPassLiveSwitch(t
 void OKApplyForgeAlphaDepthPass(UMeshComponent* Comp,const UMaterialInterface* Material){
  if(!Comp)return;
  if(UMaterialInterface* Pass=OKForgeAlphaDepthPassFor(Material);Pass&&!(IsEyeWhiteDepthPass(Pass)?OKEyeWhiteDepthEnabled():OKForgeAlphaDepthEnabled()))return;
- if(UMaterialInterface* Depth=OKForgeAlphaDepthPassFor(Material)){Comp->SetOverlayMaterial(Depth);
-  UE_LOG(LogTemp,Verbose,TEXT("OK main_alpha depth pass on %s (%s) material=%s"),*Comp->GetName(),*Comp->GetClass()->GetName(),*Material->GetName());}
+ // **OK_DEPTH_PASS_DEBUG=1 (diagnosis only): the engine's default material as the pass**, so that "is this component's
+ // overlay drawn at all?" has an answer that does not depend on the pass's own graph: anything it covers turns grey.
+ // Without it, a pass that draws and a pass that is never drawn look the same -- both leave the picture untouched.
+ static const bool DebugOverlay=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_DEPTH_PASS_DEBUG"))==TEXT("1");
+ if(UMaterialInterface* Depth=DebugOverlay?UMaterial::GetDefaultMaterial(MD_Surface):OKForgeAlphaDepthPassFor(Material)){
+  if(DebugOverlay&&!OKForgeAlphaDepthPassFor(Material))return; // only the parts that would have had one
+  Comp->SetOverlayMaterial(Depth);
+  // Display, not Verbose: "it was attached" is the half that was already visible; what was missing is which component
+  // took it, so that it can be matched against OKOverlayToDraw's own line above (2026-12-14).
+  UE_LOG(LogTemp,Display,TEXT("OK depth pass on %s (%s) material=%s pass=%s"),*Comp->GetName(),*Comp->GetClass()->GetName(),*Material->GetName(),*Depth->GetName());}
 }
