@@ -29,6 +29,27 @@ local loose = {
   { "Content/IndependentResources/StreetSocialData/rules", "the rules data" },
 }
 
+-- **「這不是一個套件」與「這個套件沒有街區」是兩件事，而舊的寫法把前者讀成後者。**（2026-12-15）
+--
+-- 判準只有一條「有沒有 `StreetSocial.cmd`」⇒ 沒有就判成「Studio 套件，by design 沒有街區」⇒
+-- 跳過全部步驟、`all steps passed`。整合那一趟拿 `Saved/StreetSocial/Build/Integ1215.stage`
+-- 餵它，就拿到了這個綠燈：**零個步驟真的跑過**，而 stage 本來就不帶啟動器（啟動器在 checkout 根，
+-- 由它去挑 `staged_at` 最新的 stage）⇒ 一個 stage 永遠會被判成 Studio 套件。
+--
+-- 而規矩寫得很直白：**量測的解析失敗絕不可以產出一個 pass**（Docs/MEASUREMENT_RULES.md）。
+-- 一個在錯誤輸入上發綠燈的守門，比一個不能吃那種輸入的守門危險得多——後者會叫，前者讓人安心。
+--
+-- 所以「是 Studio 套件」現在要有**正面證據**：`package_street_social.lua` 兩種產物
+-- （`--studio` 與完整版，`:288`／`:291`）**都**帶 `OKStudio.cmd` 與 `CardReaderDevelopment.cmd`，
+-- 差別只在完整版多一個 `StreetSocial.cmd`。兩個都沒有 ⇒ 這個資料夾根本不是套件 ⇒ **FAIL**。
+-- 寫法照 `package_reader_smoke.lua:80` 既有的那一句。
+if not path.is_file(path.join(pkg, "OKStudio.cmd"))
+  and not path.is_file(path.join(pkg, "CardReaderDevelopment.cmd")) then
+  error(smoke.win(pkg) .. " is not a package folder (no OKStudio.cmd and no CardReaderDevelopment.cmd). "
+    .. "A .stage is not a package: its launcher stays in the checkout, so a stage would always be read "
+    .. "as a Studio package and pass without running a step.", 0)
+end
+
 local has_street = path.is_file(path.join(pkg, "StreetSocial.cmd"))
 io.write(("package %s\n  street driven with OK_ROOT + %s\n  %s\n\n"):format(smoke.win(pkg), mcp,
   has_street and "StreetSocial.cmd is here" or "no StreetSocial.cmd: a Studio package has no street, so the walk is skipped"))
