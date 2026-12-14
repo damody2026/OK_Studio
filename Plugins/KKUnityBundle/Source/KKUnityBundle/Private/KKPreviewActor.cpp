@@ -7126,6 +7126,25 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 				Follow->SetRenderInDepthPass(true);
 				ApplyPartMaterial(Follow, Tex, Blend, Part.bUnlit, bTwoSided, Part.EyeSort != 0, GlossTex, (bBody || bFaceDraw) ? Part.Overtex.Get() : nullptr, Part.OverColor, bOverlayNoZ, bBody, false, Output.Ramp, Part.ShadowColor, DetailTex, LineTex, NormalTex, NormalMaskTex, Part.ShadowExtend, Part.ShaderKind, &ShadowParams, &Output.ShadowMaterials, AlphaMaskTex, Part.Overtex2.Get(), bBody || bFaceDraw);
 				Part.SurfaceMat = Follow->GetMaterial(0);
+				// **眼白的深度 pass 要是一个真的 draw，不是一个 overlay**（2026-12-14）。
+				// engine 的 overlay 材质永远不给深度：`SkeletalMeshSceneProxy.cpp:837 GetOverlayMeshBatch`
+				// 把 batch 标成 `bOverlayMaterial=true` ＋ `CastShadow=false`（装饰，不是遮挡物），
+				// 而本专案自己的 `KKStreamMeshProxy.cpp:508` 刻意不设那个旗标 —— 所以同一个机制在
+				// **程序网格**的部件（main_alpha 的衣服）上是普通 draw、写得了深度，而眼睛这种
+				// poseable／skeletal 的部件颜色画得出来、深度进不去（三个臂量到 0 个像素变化，
+				// 而 `OK_EYE_SORT_REVERSE=1` 的正面对照动了 5,995 个 ⇒ 网格盖得住，欠的只是深度）。
+				// ⇒ 所以这里多挂一个**只在深度 pass 画**的孪生 component：同一张 SkeletalMesh，
+				//   `LeaderPoseComponent` 指向本体（`:8605` 那一段会跳过有 leader 的 follower，
+				//   所以它的姿势是免费的），材质换成那个 `_Depth` pass。
+				// **收窄到真正的眼白**：`OKRuntimeSharedMaterialIsEyeWhite` 那个 recipe
+				//   （`ForgeEyeWhiteLod`）也涵盖眉毛与眼线（诊断印出 `cf_O_mayuge`、
+				//   `cf_O_eyeline_kage` 也挂上了），而让它们写深度会不会伤到「透过头发看见眼睛」
+				//   没量过 ⇒ 先用 `:6274` 既有的约定：部件名含 `hitomi` 且不含 `02`。
+				// **而 `:6270-6273` 记着一个旧教训**：把眼白强制成不透明曾让瀏海盖住眼睛 ⇒
+				//   这条路写的是深度而不是改 blend，但那个风险同一族 ⇒ **量测必须盯瞳孔与虹膜本体**。
+				// **建立在嘴型那一段之後**（`:7355` 之後），不在這裡：有 morph 的部件（眼白會眨眼）在那裡
+				// 多一個 `Mouth_N`、把這個 poseable 藏起來，**真正畫的是 `Mouth_N`**，而 `Part.SurfaceMat`
+				// 也是在那裡才換成它的材質 ⇒ 在這裡取，拿到的是一個不畫的 component 與它的材質。
 				// Mod shader families on the GPU-skinned part (the procedural one below is hidden there).
 				if (!bBody && !bFaceDraw) if (const TSharedPtr<FKKModMaterial> ModMat = KKModMaterials::Resolve(ShaderName.Get(Source, i), Name)) if (UMaterialInstanceDynamic* Dynamic = KKModMaterials::MakeInstance(*ModMat, Follow, Tex, [&](const FString& P, FLinearColor& V) { return Source.MaterialValue(i, TCHAR_TO_UTF8(*P), V); })) { Follow->SetMaterial(0, Dynamic); Part.SurfaceMat = Dynamic; UE_LOG(LogTemp, Display, TEXT("OK mod material follower part=%s shader=%s material=%s"), *Part.Role, *ShaderName.Get(Source, i), *ModMat->Id); }
 				if (Part.EyeSort != 0)
@@ -7216,6 +7235,9 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 				FString ExpectedOpen;
 				const bool bMouth = OKSessionMouthPairNames(Source, i, LowName, 0, ExpectedClose, ExpectedOpen) || bHideClosed
 					|| Source.FacePatternCount(i, 1) > 0 || Source.FacePatternCount(i, 2) > 0;
+				// 哪一個 component 真的畫這個部件：沒有 morph 時是上面那個 poseable，有 morph 時是下面的 `Mouth_N`。
+				// 眼白的深度孿生要跟著**畫的那一個**，否則它的姿勢來自一個藏起來的 component。
+				USkinnedMeshComponent* DrawnComp = Follow;
 				if (bMouth || Source.MorphCount(i) > 0)
 				{
 					USkeletalMeshComponent* MouthComp = NewObject<UKKRuntimeSkeletalMeshComponent>(this, ComponentName(UKKRuntimeSkeletalMeshComponent::StaticClass(),FString::Printf(TEXT("Mouth_%d"), Published)));
@@ -7231,6 +7253,7 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 					ApplyPartMaterial(MouthComp, Tex, Blend, Part.bUnlit, bTwoSided, Part.EyeSort != 0, GlossTex, (bBody || bFaceDraw) ? Part.Overtex.Get() : nullptr, Part.OverColor, bOverlayNoZ, bBody, false, Output.Ramp, Part.ShadowColor, DetailTex, LineTex, NormalTex, NormalMaskTex, Part.ShadowExtend, Part.ShaderKind, &ShadowParams, &Output.ShadowMaterials, AlphaMaskTex, Part.Overtex2.Get(), bBody || bFaceDraw);
 					Follow->SetVisibility(false, true);
 					Part.SurfaceMat = MouthComp->GetMaterial(0);
+					DrawnComp = MouthComp;
 					Follow->SetHiddenInGame(true);
 					if (OKIsGenitalMesh(Lower))
 					{
@@ -7302,6 +7325,48 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 						UE_LOG(LogTemp, Warning, TEXT("OK mouth %s missing %d/%d pattern names"), *Name, MissingPatternNames, PatternCount);
 					}
 					Output.MouthSlots.Add(Slot);
+				}
+				// 眼白的深度孿生（見上面 `:7129` 那段：overlay 永遠不給深度，所以要一個真的 draw）。
+				// **收窄到真正的眼白**：那個 recipe（`ForgeEyeWhiteLod`）也涵蓋眉毛與眼線
+				// （診斷印出 `cf_O_mayuge`、`cf_O_eyeline_kage` 也掛上了），而讓它們寫深度會不會傷到
+				// 「透過頭髮看見眼睛」沒量過 ⇒ 先用 `:6274` 既有的約定：部件名含 `hitomi` 且不含 `02`
+				// （`cf_Ohitomi_L/R` 是眼白、`_L02/_R02` 是虹膜本體）。
+				if (OKEyeWhiteDepthEnabled() && SkMesh && Lower.Contains(TEXT("hitomi")) && !Lower.Contains(TEXT("02")))
+				{
+					if (UMaterialInterface* DepthPass = OKForgeAlphaDepthPassFor(Part.SurfaceMat))
+					{
+						UPoseableMeshComponent* DepthFollow = NewObject<UKKRuntimePoseableMeshComponent>(this,
+							ComponentName(UKKRuntimePoseableMeshComponent::StaticClass(), FString::Printf(TEXT("SkelDepth_%d"), Published)));
+						DepthFollow->ComponentTags.Add(*FString::Printf(TEXT("KKSessionPart_%d"), Published));
+						OKTagPreviewPart(DepthFollow, Name);
+						DepthFollow->SetupAttachment(RootComponent);
+						Install(DepthFollow);
+						DepthFollow->SetSkinnedAssetAndUpdate(SkMesh);
+						DepthFollow->SkinCacheUsage.Reset();
+						DepthFollow->SkinCacheUsage.Add(ESkinCacheUsage::Disabled);
+						DepthFollow->AllocateTransformData();
+						// 姿勢跟著真正畫的那一個（`:8640` 會跳過有 leader 的 follower，所以它的姿勢是免費的）。
+						// **而 morph 不透過 leader 傳**：眨眼是 morph ⇒ 閉眼時這個孿生仍停在睜眼的形狀，
+						// 這一輪的判準是靜止臉部機位，所以先這樣；真要跟著眨眼得自己帶一份 morph buffer。
+						DepthFollow->SetLeaderPoseComponent(DrawnComp);
+						DepthFollow->SetCastShadow(false);
+						DepthFollow->SetCastHiddenShadow(false);
+						DepthFollow->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+						DepthFollow->SetHiddenInGame(false);
+						DepthFollow->SetVisibility(true, true);
+						// 只進深度緩衝區，不畫顏色。
+						DepthFollow->SetRenderInMainPass(false);
+						DepthFollow->SetRenderInDepthPass(true);
+						for (int32 Slot = 0; Slot < DepthFollow->GetNumMaterials(); ++Slot) DepthFollow->SetMaterial(Slot, DepthPass);
+						Output.Followers.Add(DepthFollow);
+						UE_LOG(LogTemp, Display, TEXT("OK eye white depth draw part=%d %s leader=%s pass=%s"),
+							Published, *Name, *DrawnComp->GetName(), *DepthPass->GetName());
+					}
+					else
+					{
+						UE_LOG(LogTemp, Display, TEXT("OK eye white depth draw part=%d %s has no depth pass material (drawn=%s)"),
+							Published, *Name, Part.SurfaceMat.Get() ? *Part.SurfaceMat->GetName() : TEXT("none"));
+					}
 				}
 				UE_LOG(LogTemp, Display, TEXT("OK skelmesh gpu part=%s"), *Name);
 			}
