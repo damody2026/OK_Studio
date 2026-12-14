@@ -39,6 +39,11 @@ pub struct CardInfo {
     pub clothes_ids: Vec<i32>,
     /// ChaFileClothes.parts[i].emblemeId / emblemeId2.
     pub clothes_emblem_ids: Vec<[i32; 2]>,
+    /// 每件衣服的两个徽章栏位**在不在卡里**（`emblemeId`／`emblemeId2`）。
+    /// `clothes_emblem_ids` 把「栏位在且为 0」与「栏位根本不在」都折成 0 ⇒ 读數分不出
+    /// **「卡没指定徽章」** 与 **「这张卡的格式没有这个栏位」**。行为不靠它（两者都是不载），
+    /// 它只让那一行说得出是哪一种。
+    pub clothes_emblem_field_present: Vec<[bool; 2]>,
     /// Options 1／2 hidden, per clothes kind, as `ChaControl.DrawOption` reads them: `parts[i].hideOpt`, but the bra
     /// from `hideBraOpt` and the shorts from `hideShortsOpt`.
     pub clothes_hide_opt: Vec<[bool; 2]>,
@@ -1745,6 +1750,14 @@ fn apply_coordinate_slot(
             map_get(p, "emblemeId").map(as_i32).unwrap_or(0),
             map_get(p, "emblemeId2").map(as_i32).unwrap_or(0),
         ]).collect();
+        // **`unwrap_or(0)` 把两件事折成同一个 0**：栏位在且为 0（卡没指定徽章），
+        // 与栏位根本不在（这张卡的格式没写这个栏位）。**行为上两者相同**（都是不载），
+        // 所以这里**不改行为**，只把「栏位在不在」留下来，让 `catalog_textures.rs` 那一行
+        // 说得出是哪一种 —— 否则读數里一片 `not-asked`，而其中有多少是「问都没问到」无从得知。
+        info.clothes_emblem_field_present = parts.iter().map(|p| [
+            map_get(p, "emblemeId").is_some(),
+            map_get(p, "emblemeId2").is_some(),
+        ]).collect();
         let flags = |v: Option<&Value>| -> [bool; 2] {
             let a = v.and_then(|v| v.as_array());
             let at = |i: usize| a.and_then(|a| a.get(i)).and_then(|v| v.as_bool()).unwrap_or(false);
@@ -2609,6 +2622,7 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
         bust_weight: 0.5,
         clothes_ids: Vec::new(),
         clothes_emblem_ids: Vec::new(),
+        clothes_emblem_field_present: Vec::new(),
         clothes_hide_opt: Vec::new(),
         sleeves_type: 0,
         clothes_colors: Vec::new(),

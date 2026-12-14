@@ -25,7 +25,14 @@ pub(crate) fn apply_clothes_emblems(
     // texture arrives cannot tell the middle case from the first, so c08's "no emblem
     // texture line at all" was an inference, not a reading. Same reason as
     // `note_catalog_miss`: silence is not a reading.
-    let mut got: [&str; 2] = ["not-asked"; 2];
+    // **而 `not-asked` 自己又是两件事**：栏位在且为 0（卡没指定徽章），与栏位根本不在
+    // （`card.rs` 的 `unwrap_or(0)` 把後者也折成 0）。行为相同、成因不同 ⇒ 这里分开说，
+    // 否则一片 `not-asked` 里有多少是「这张卡压根没这个栏位」无从得知。
+    let present = card.clothes_emblem_field_present.get(clothes_kind).copied().unwrap_or([false; 2]);
+    let mut got: [&str; 2] = [
+        if present[0] { "not-asked" } else { "absent-field" },
+        if present[1] { "not-asked" } else { "absent-field" },
+    ];
     for (i, id) in ids.into_iter().enumerate() {
         if id != 0 {
             // Category 431 holds two resolves per garment kind, and `catalog_texture_rows` tells
