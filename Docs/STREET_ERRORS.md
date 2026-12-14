@@ -3715,3 +3715,19 @@
 - **清 stage 的做法（這次照做，七個目標的指紋全部不變）**：stage 底下的 junction 有一個指向本 checkout 的 `Content\IndependentResources`（基礎庫）。如果遞迴刪除跟著連結走進去，基礎庫會整個被清掉。所以：先列出所有連結，記下每個目標的指紋（遞迴的檔案數加總 bytes），用 `cmd /c rmdir`（不帶 `/s`）逐一拆掉連結，確認 stage 底下已經沒有連結、目標指紋都沒變，才刪目錄，刪完再比一次指紋。
   - 這次清掉 `conq1204spot50b`／`camw`／`visw`／`visw2`／`jz`，目錄合計 13.77 GB；其中 4 個約 2.2 GB 的 pdb 是硬連結，所以實際約釋出 4.9 GB。
   - 這個流程已寫成 `Tools\lua\lua.exe Tools\street_stage.lua remove <stage>`（`M.remove_stage`）。它不會刪最新的那個 street stage，除非加 `--allow-newest`；任何一步不符就中止，並印出原因。測試是 `Tools/tests/test_street_stage_remove.lua`，涵蓋三件事：目標留下且指紋不變；目標在中途變了就必須中止、stage 留著；以及一個對照，證明跟著 junction 刪會把目標刪掉。反面測試：把指紋比對暫時關掉，case 2 的 3 項全部 FAIL，還原後 ALL PASS。
+
+## 2026-12-15：一對一取景 R29 落地——「沒動」不等於「定了」，而一個永遠會過的守門和沒有守門一樣
+
+- **第一版（`9e64f181b`，12-04 封存，12-15 才第一次跑）在遊戲裡失敗**（stage `conq1215r29`，`Play-20261215T021817`）：
+  - 判定規則是「連續 3 次檢查頭與縮放都沒變」。結果在 142 ms 時就判定穩定：當時她處在過渡姿勢，頭在 1248、縮放 1.00。框出來的 box 是 82 cm 高，畫面只拍到她腰以下。Studio 風格的縮放 1.19 約 0.65 s 後才套上，頭跳到 1350。**過渡姿勢裡本來就有靜止段，「沒動」從來不等於「定了」。**
+  - **守門自己也錯了**：`covers_head` 拿「判定穩定那一刻的頭」去比「同一刻框出來的 box」，兩個值來自同一個讀數，所以它必然是 1，測不到錯。**一個永遠會過的守門，和沒有守門一樣，而且它還會讓人以為驗過了。** 這和今晚另外兩次是同一個病：`recipe` 對 `_MainTex`（同一個輸入的兩個投影），以及 `installed=` 的兩條路（同名不同物）。**分開它們的做法：守門的兩邊要來自不同時刻，或不同來源。**
+- **修法**（`OKGalleryWidget.cpp` 的 `OkPairSettleStep`／`OkPairFrameCheck`，`OKHScene` 的 `IsStyleOn`）：
+  - **等事件本身，不等「幾次沒動」**：在 H 場景裡，等 H 面板說「設定要的風格已經套在兩人身上」（`UOKHScenePanel::IsStyleOn`：styling 已開、兩人的 `Styled[I].Shown` 等於 `ok.HScene.HerStyle/HisStyle`），再多等一拍，讓 `MarkShapeDirty` 的形狀套上。不是 H 場景時沒有風格，等姿勢的時鐘動起來即可。5 s 逾時。
+  - 第二版還踩到一件事：在 H 場景裡，配對播放（`PairedPlayback`）0.3 s 後就不在了（場景換到第一個愛撫），所以一直等不到「播放在跑」，每次都靠 5 s 逾時才框（`conq1215r29b`）。後來加了一行「在等什麼」的 log（每變一次印一行），才看到這件事。H 場景因此只等風格；而風格本身只在姿勢播過之後才開（`TickStyle` 的 `bStyleOpen`）。
+  - **守門改成獨立的第二個讀數**：框完 1 s 後再讀一次她的頭，拿那個值比框住的 box。反面測試那一臂（at start）也在風格套上 1 s 後才讀，所以兩臂讀到的是同一種「最後的頭」。
+- **驗收**（stage `conq1215r29d`，飲料店坐下 →「進入一對一場景」，站立愛撫）：
+  - 正面（`Play-20261215T024053`）：`style_on=1 after 7 checks (406 ms)`，頭 1395、縮放 1.19（是最後定下來的值，不是過渡的 1248），box `[1237.7, 1423.4]`（186 cm），`covers_head=1`。原尺寸截圖 `C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261215T024053\control_shots\shot.0001.png` 拍到全身與頭。
+  - 反面（`ok.PairFrameAtStart 1`，`Play-20261215T024341`）：box `[1237.3, 1319.3]`（82 cm），**`covers_head=0`**。截圖 `C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261215T024341\control_shots\shot.0001.png` 只到腰以下。⇒ 守門會響。
+  - 反面那一臂的 log 寫「head z at framing」，但它印的其實是風格套上那一刻的頭（框是在 Start 時框的），字樣不精確，數值與判斷不受影響。
+- **繼承的 H 設定那一行**成立：`H settings inherited: … keys=63 not_default=19`，鏡子 `Mirror=1／55／74`、`Mirror2=1／325／64` 都在列。
+- **仍開著**：`OnPairStateSelected` 同一幀被叫兩次（log 裡 `at start` 印了兩次、`check 0` 也出現兩次）。generation 讓後一次接手等待，但前一次的 `FramePairedPose`（反面臂）和其他步驟的副作用有幾個，還沒數。
