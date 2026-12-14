@@ -9222,3 +9222,16 @@ KKUTS 的代数要 **`_MainTex = 1` 且 `((_Color−1)+_ColorMask) = 1`**；
 1. **共用材质那条路（ForgeEye 走的）自己的档里没有 `const float UVFlip`** ⇒ 它的前言不知道从哪来，而**那正好是我们唯一在乎的那一支**。八个 builder（`KKForgeAlpha.cpp:164`、`KKForgeItem.cpp:139`、`KKForgeOpaque.cpp:141`、`KKMainItemPlus.cpp:141`、`KKMainOpaquePlus.cpp:153`、`KKNativeSkin.cpp:52`、`KKRuntimeOutlineVertex.cpp:93`、`OKStudioSky.cpp:421`）全部写 `=1.0` ⇒ **八比八是归纳，不是那一支的观测**。紧的三分法（三支都是 grep）：①共用那条路上另有定义 ②ForgeEye 的 program 根本不引用它 ③编译失败 —— 而③不成立，因为它画得出来。
 2. **而那个 masked return 改写的条件**：**已答，不再是未驗** ⇒ `Tools\GpuPoseAudit\Source\GpuPoseAudit\PrepareRuntimeSharedMaterial.cpp:297` ＝ `if(!Translucent) Program.ReplaceInline(TEXT("return o0;"), TEXT("return float4(o0.rgb,1.0);"));` ⇒ **条件就是「非 translucent」，没有执行期闸**；而 ForgeEye 不在 `KKRuntimeSharedMaterial.cpp:784` 的 translucent 範围、`:878` 给它 `BLEND_Masked` ⇒ **opacity 恆为 1 ⇒ 什麼都不裁** ⇒ 那三个 alpha 全 0 却照样画出来的矛盾**解掉**，而 c07 的洞与 L02 的灰 125 远组是同一个机制。
    - **而这一笔的两个教训比它本身重要**：①我前一次「全树只有 2 命中」只扫了 `Plugins`，而那个建造器在 `Tools/GpuPoseAudit` ⇒ **一个 grep 的範围就是它的母体，没报母体的 0 会变成结论**（今晚第三次）；②**`Docs/ERROR_LOG.md:25364`／`:23527`／`:24006`／`:1152` 早就各记着这件事** ⇒ 问「我方为什麼这样」之前先搜那份纪录，它是我们自己的反编译。
+## 2026-12-14 眼白深度偏移：那个 50 mm 的阳性对照把「没接上」与「轴错」分开
+
+| 讀數 | 来源 |
+|---|---|
+| **夹击的两端不分开，而那**不是**「旋钮没接上」** | 基线（深度开、偏移 0）对 **+0.3 mm** ＝ `changed_px` **5,818**、最差格子 mean 209.9 @(744,672)；对 **−0.3 mm** ＝ **5,799**、mean 209.9 **@(744,672)** ⇒ **符号翻过来只动 19 个像素、最差格子同一个**。照「两端都没出现 ⇒ 旋钮没接上」本该回头查旋钮 —— 而真相是第三种。 |
+| **那行诊断响了，但它作用在别的量上** | `OK eye white depth offset part=13 cf_Ohitomi_R mm=-0.300 **delta=X=0.030**` ⇒ 碼跑到了、值也送进去了，**但那个轴不是朝前**。而把它救出来的是**诊断印了 `delta` 这一栏**：送进去的 mm 是意图，印出来的 delta 才是事实。 |
+| **而换成 `GetActorForwardVector()` 之後 delta **还是** `X=0.030`** | ⇒ 两者同轴 ⇒ **换了名字没换轴**，一次建置＋两趟拍摄白跑。 |
+| **50 mm 的阳性对照（离退化值最远）一趟就说出答案** | `changed_px` **5,818 → 12,054**（mean 0.72 → 1.13），而对照图 `diff_big.png` 显示那个形狀**往侧边滑**（黑楔左移、轮廓左偏）⇒ **①旋钮是活的 ②X 是左右轴 ③0.3 mm 的侧移是次像素** ⇒ **「没接上」与「接上了但轴错」长得一模一样，而分开它们只花一趟。** |
+| **换拍摄工具就要重拍基线** | 上一轮手改 ini 拍的是 1280×720，`Tools\shoot_card_face.lua` 拍的是 1600×1000 ⇒ `image_diff` 直接以 `sizes differ` 拒绝。**这次是器具挡住了我**；若两张尺寸相同而设定不同，同样的落差会变成一个看起来正常的假读數。 |
+
+**而一个结构问题（不是运气）**：三次建置被挡（pid 4464／5864／62172，都是 e-dreamui 的编辑器）⇒ **slot 机制允许两个持有者同时在场，而这棵树的 DLL 与 Live Coding 一次只容得下一个建置者** ⇒ `claim --wait` 解不了它（我领到了 slot，挡我的是另一个 slot 的持有者）。协调者已认下这是调度错并排开；工具层面另算。
+
+**下一步（未做）**：`AXIS=Y` 的 50 mm 阳性对照 —— **要先确认画面是往前后动（形狀变、不是整体滑动）**，确认了才回到 ±0.3 定符号，否则符号是猜的 → 再跑 0.1／0.3／0.6 夹击 → 过判准才跑 c08／c12。
