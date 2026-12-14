@@ -3669,6 +3669,9 @@ void UOKCharacterController::StepPairPose(int32 Delta){
     else{Index+=Delta;if(Index<1)Index=PairCombo->GetOptionCount()-1;else if(Index>=PairCombo->GetOptionCount())Index=1;}
     PairCombo->SetSelectedIndex(Index);
 }
+// Registered at load (a variable made inside the function did not exist yet when -Exec set it at launch: 2026-12-15).
+static TAutoConsoleVariable<int32> CVarOkHScenePairOpening(TEXT("ok.HScenePairOpening"),1,
+    TEXT("1: in the H scene a pose starts on the panel's opening state; 0: on WLoop, then the panel's (the old way, started twice: reverse test)."));
 void UOKCharacterController::OnPairSelected(FString Item,ESelectInfo::Type Type){
     if(Type!=ESelectInfo::Direct)NoteAction(TEXT("pair"),Item);
     if(bPairAutoStartPending){bPairAutoStartPending=false;bPairPreparing=false;}
@@ -3677,7 +3680,7 @@ void UOKCharacterController::OnPairSelected(FString Item,ESelectInfo::Type Type)
     const int32 Index=SelectedPairCatalogueIndex();if(!NativePairs.IsValidIndex(Index)){if(PairCombo->GetSelectedIndex()>0)ShowPairStatus(OKReaderT(TEXT("reader.pair.pose_no_data")),true);return;}
     if(!PartnerActor){ShowPairStatus(OKReaderT(TEXT("reader.pair.press_male_to_change_pose")),true);bSuppressPairControls=true;PairCombo->SetSelectedIndex(0);bSuppressPairControls=false;return;}
     CancelPairCatalogue();CancelPairPreparation();
-    PairRequestAt=FPlatformTime::Seconds();
+    PairRequestAt=FPlatformTime::Seconds();PairClickAt=PairRequestAt;PairFirstCommitAt=0.;PairCommitsInRequest=0;
     if(ReadyPairs.IsValidIndex(Index)&&ReadyPairs[Index].IsValid()&&ReadyPairs[Index]->Progress&&ReadyPairs[Index]->Progress->bCancelled&&!ReadyPairs[Index]->Progress->bFinished)ReadyPairs[Index].Reset();
     if(PreviewActor->Session.IsPortable()&&!(ReadyPairs.IsValidIndex(Index)&&ReadyPairs[Index].IsValid())){PreparePairSelection(Index);return;}
     if(!bPairCataloguePrepared&&!(ReadyPairs.IsValidIndex(Index)&&ReadyPairs[Index].IsValid())){
@@ -3710,6 +3713,9 @@ void UOKCharacterController::OnPairSelected(FString Item,ESelectInfo::Type Type)
     bSuppressPairControls=true;PairStateCombo->ClearOptions();PairStateCombo->AddOption(OKReaderT(TEXT("reader.pair.choose_stage")));TArray<FString> States;FemalePairStates.GetKeys(States);States.Sort();for(const auto& State:States)if(MalePairStates.Contains(State))PairStateCombo->AddOption(State);PairStateCombo->SetSelectedIndex(0);bSuppressPairControls=false;
     if(PairStateCombo->GetOptionCount()<2){ShowPairStatus(OKReaderT(TEXT("reader.pair.no_shared_stage")),true);return;}
     FString State=PairStateCombo->FindOptionIndex(TEXT("WLoop"))>0?TEXT("WLoop"):PairStateCombo->FindOptionIndex(TEXT("Idle"))>0?TEXT("Idle"):PairStateCombo->GetOptionAtIndex(1);
+    // In the H scene the panel asks for its own opening state (Idle) as soon as the pose plays: started on WLoop, the pose was
+    // started twice in one frame, the first Start (225 ms on the game thread) thrown away (2026-12-15, conq1215r29d).
+    if(bHScene&&IsValid(HPanel)&&CVarOkHScenePairOpening.GetValueOnGameThread()!=0){const FString Opening=HPanel->OpeningStateFor(Index);if(!Opening.IsEmpty())State=Opening;}
     // In the H scene the wanted state is waited for (OnPairStateSelected moves it to the front): started on the first one ready
     // (A_Drop by name) the panel had no way on from it and the pose could not be played.
     if(!bHScene&&ReadyPairs.IsValidIndex(Index)&&ReadyPairs[Index].IsValid()&&ReadyPairs[Index]->Progress&&ReadyPairs[Index]->Progress->StateOf(State)!=1){
@@ -3737,7 +3743,7 @@ namespace
         UOKCharacterController* C=Weak.Get();if(!C||Gen!=C->PairFrameGeneration)return;
         AKKPreviewActor* Her=C->PreviewActor.Get();if(!IsValid(Her))return;
         const FBox& Box=Her->LastPairFrameBox;const float Head=OkHeadZ(Her);
-        UE_LOG(LogTemp,Display,TEXT("OK pair frame check: framed %s, head z at framing %.1f, 1 s later %.1f (scale %.2f), framed box z [%.1f, %.1f] (%.0f cm tall), covers_head=%d"),
+        UE_LOG(LogTemp,Display,TEXT("OK pair frame check: framed %s, head z when the style was on %.1f, 1 s later %.1f (scale %.2f), framed box z [%.1f, %.1f] (%.0f cm tall), covers_head=%d"),
             bAtStart?TEXT("at start"):TEXT("once the style was on"),FramedHead,Head,Her->GetActorScale3D().X,Box.Min.Z,Box.Max.Z,Box.Max.Z-Box.Min.Z,
             Box.IsValid&&!FMath::IsNaN(Head)&&Head>=Box.Min.Z&&Head<=Box.Max.Z?1:0);
     }
@@ -3786,6 +3792,7 @@ void UOKCharacterController::OnPairStateSelected(FString Item,ESelectInfo::Type 
     const FString MaleKey=(ReadyPairs.IsValidIndex(Index)&&ReadyPairs[Index].IsValid())?ReadyPairs[Index]->MaleKeys.FindRef(Item):Male->Session.NativePairClip(MalePairStates[Item],int32(P->GetNumberField(TEXT("male_layer"))));
     if(FemaleKey.IsEmpty()||MaleKey.IsEmpty()){ShowPairStatus(OKReaderT(TEXT("reader.pair.no_native_layer")),true);return;}
     if(PairRequestAt==0.)PairRequestAt=FPlatformTime::Seconds();
+    if(Type!=ESelectInfo::Direct){PairClickAt=FPlatformTime::Seconds();PairFirstCommitAt=0.;PairCommitsInRequest=0;} // a state picked by hand
     if(ReadyPairs.IsValidIndex(Index)&&ReadyPairs[Index].IsValid()&&ReadyPairs[Index]->Progress){
         const TSharedPtr<FOKPairProgress,ESPMode::ThreadSafe> Progress=ReadyPairs[Index]->Progress;
         const int32 StateReady=Progress->StateOf(Item);
@@ -3855,8 +3862,18 @@ void UOKCharacterController::OnPairStateSelected(FString Item,ESelectInfo::Type 
     const double FramingDone=FPlatformTime::Seconds();
     StartPairBreath();
     UE_LOG(LogTemp,Display,TEXT("OK pair commit playback_ms=%.3f framing_ms=%.3f speech_ms=%.3f"),(PlaybackDone-CommitStart)*1000.,(FramingDone-PlaybackDone)*1000.,(FPlatformTime::Seconds()-FramingDone)*1000.);
-    LastPairSwitchMs=(FPlatformTime::Seconds()-PairRequestAt)*1000.;PairRequestAt=0.;
-    UE_LOG(LogTemp,Display,TEXT("OK animation game-thread commit seconds=%.6f click_to_play_ms=%.3f"),FPlatformTime::Seconds()-CommitStart,LastPairSwitchMs);
+    // From the request (his click) to this commit, kept until the next frame: a commit later in the same frame belongs to the
+    // same request and is measured from it, not from itself (the old PairRequestAt=0 here made the second one report 58 ms).
+    const double CommitNow=FPlatformTime::Seconds();
+    // A commit within 1 s of the click's first commit belongs to that click (the H panel's opening state right after it);
+    // a later one (the scene's own flow moving on) is a request of its own, measured from its own request.
+    if(PairClickAt>0.&&PairFirstCommitAt>0.&&CommitNow-PairFirstCommitAt>1.){PairClickAt=0.;PairFirstCommitAt=0.;PairCommitsInRequest=0;}
+    const double From=PairClickAt>0.?PairClickAt:PairRequestAt>0.?PairRequestAt:CommitStart;
+    if(++PairCommitsInRequest==1)PairFirstCommitAt=CommitNow;
+    LastPairSwitchMs=(CommitNow-From)*1000.;
+    UE_LOG(LogTemp,Display,TEXT("OK animation game-thread commit seconds=%.6f click_to_play_ms=%.3f (request -> first commit %.3f ms -> this commit %.3f ms, commit %d of this request)"),
+        CommitNow-CommitStart,LastPairSwitchMs,(PairFirstCommitAt-From)*1000.,(CommitNow-PairFirstCommitAt)*1000.,PairCommitsInRequest);
+    PairRequestAt=0.;if(PairClickAt<=0.){PairFirstCommitAt=0.;PairCommitsInRequest=0;}
 }
 
 void UOKCharacterController::OnGameAnimationParameter(const FString& Name,float Value)

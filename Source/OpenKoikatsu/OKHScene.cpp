@@ -2992,6 +2992,14 @@ bool UOKHScenePanel::IsStyleOn(FString* Why) const{
     if(Why)*Why=TEXT("on");
     return true;
 }
+// Mirrors TickScene's "a new pose is playing" branch (ActivePose changes: Want Idle, or WLoop when mouthing the condom).
+FString UOKHScenePanel::OpeningStateFor(int32 PairIndex) const{
+    if(!Gallery||!Gallery->PairStateCombo||(Mode==0&&PendingPose==INDEX_NONE))return FString();
+    const int32 Found=Poses.IndexOfByPredicate([PairIndex](const FOKHPose& Pose){return Pose.Pair==PairIndex;});
+    if(Found==INDEX_NONE||(Found==ActivePose&&PendingPose!=Found))return FString();
+    const FString State=CondomMouthFrom!=INDEX_NONE&&Found==CondomMouthPose?TEXT("WLoop"):TEXT("Idle");
+    return Gallery->PairStateCombo->FindOptionIndex(State)>0?State:FString();
+}
 void UOKHScenePanel::RestoreEyeLook(){
     auto* Girl=Gallery?Gallery->PreviewActor.Get():nullptr;if(!IsValid(Girl)||EyeLookActor!=Girl)return;
     if(PupilStretchShown!=FVector2f(1.f,1.f))Girl->SetPupilStretch(1.f,1.f);
