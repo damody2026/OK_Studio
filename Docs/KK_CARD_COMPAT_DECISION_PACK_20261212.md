@@ -456,6 +456,98 @@ Unity 对未指派的贴图属性采样的是 **shader 宣告的预设**；而�
    而两张都解不到 ⇒ **没有一张能拿来量**。缺的是直接从 `abdata` 读 `mt_eyeline_up` 第 0 行的那个资产
    （我这一轮没有不动碼就能读它的路）。**而它不挡护栏**：原作的回退是 shader 的 `white`，不是那张资产。
 
+## 四之三之五、掛著那兩件的只讀定位（2026-12-15，**不開 Unreal、不動碼**）
+
+### 甲、`cards_total=0`：**不是掃描壞了，是設定就指著一個沒有卡的遊戲**
+
+`cards_total` 不是另一個計數，它**就是** `Entries.Num()`（[`Source/OpenKoikatsu/OKCharacterMCP.cpp:171`](../Source/OpenKoikatsu/OKCharacterMCP.cpp)
+的 `R->SetNumberField(TEXT("cards_total"),G->Entries.Num())`），而 `Entries` 只在
+[`UOKCharacterController::ScanAndShow`](../Source/OpenKoikatsu/OKGalleryWidget.cpp)（`OKGalleryWidget.cpp:1383-1476`）裡被填。
+它有兩條分支，**由 `CurrentCardDirectory` 空不空決定**（`:1404` `bIndependentCards = !CardFolderSetting.IsEmpty()`）：
+
+| 分支 | 走法 | 掃什麼 |
+|---|---|---|
+| A 獨立卡資料夾（`CurrentCardDirectory` 非空） | `:1419-1453`，**worker thread**，`FindFilesRecursive(*.png)` **遞迴** | 過濾式是 `!OKIsHiddenCardPath && (PortableSourcePath 非空 \|\| OKIsOriginalCharacterCard)` |
+| B 遊戲自己的卡（`CurrentCardDirectory` **空**） | `:1455-1473`，**game thread**，`FindFiles` **不遞迴** | 固定四個相對路徑：`UserData/chara/female`、`UserData/chara/male`、`DefaultData/chara/female`、`DefaultData/chara/male`，根目錄是 `UKKGameRoot::Get()->Root` |
+
+**這台機器上它是 0，原因量得出來，而且兩個條件都成立：**
+
+1. `Saved/Config/WindowsEditor/GameUserSettings.ini` 的 `[OKGameRoot]` 裡 **`CardDirectory=`（有這個 key，值是空的）**。
+   空值**是一個選擇**，不是「沒選過」——`OKGalleryWidget.cpp:1284-1289` 寫明「An empty value is a choice too --
+   the game's own card folders -- so "never chosen" is the key being absent」，而 `:1396-1398` 的 `bChosen` 只看 key 在不在
+   ⇒ **啟動器給的 `OK_CARD_DIRECTORY_DEFAULT`（裸跑是 `Content/CharacterCards/CrowdAPNG`，`Tools/run_card_reader_development.lua:104-113`）被正確地讓位**
+   ⇒ 走分支 B。
+2. 同一段設定裡 `Root=F:/Koikatsu/Koikatsu1/Koikatu`（KK 相容那條線設的）。**那個安裝裡一張人物卡都沒有**：
+
+   | 分支 B 掃的四個資料夾 | 在不在 | `*.png` |
+   |---|---|---|
+   | `UserData/chara/female` | 在 | **0** |
+   | `UserData/chara/male` | 在 | **0** |
+   | `DefaultData/chara/female` | **不在** | — |
+   | `DefaultData/chara/male` | **不在** | — |
+
+   整個 `UserData/` 底下有 423 個 png，**沒有一個在 `chara/`**（330 個在 `Overlays/LewdCrest`、45 個在 `frame`，其餘是 cardframe／pattern 之類）。
+
+⇒ **`cards_total=0` 在這個設定下是正確答案**，讀卡器沒有數錯。要讓它非 0，是把 `Root` 指到有卡的安裝（`D:/KoikatuSunshinezz`：`UserData/chara/female` 146 張、`DefaultData/chara/female` 40 張），或在「人物卡總欄 › 選擇人物卡目錄」選一個卡片資料夾。
+
+**它什麼時候會是 0 —— 清單（上面是第 1、2 條；其餘是讀碼讀出來、未各自重現）：**
+
+| # | 條件 | 出處 | 畫面上看得出來嗎 |
+|---|---|---|---|
+| 1 | `CardDirectory=` 空值被當成「用遊戲的資料夾」，而遊戲根指著沒有卡的安裝 | `:1284-1289`／`:1396-1398`／`:1455-1473` | **只有 `InspectorText` 一行 `reader.cards.none_in_folder`** |
+| 2 | 遊戲根的 `UserData/chara/{female,male}` 不存在或沒有 `*.png` | `:1457-1462` | 同上 |
+| 3 | 分支 B **不遞迴** ⇒ 卡放在 `UserData/chara/female/<子資料夾>/` 裡的一張都不算 | `:1462` `FindFiles`（對照分支 A 的 `FindFilesRecursive`） | 看不出來 |
+| 4 | `-NoGameRoot`（套件啟動會帶）⇒ `DefaultRoot()` 回空 ⇒ 分支 B 的 `Folder` 是空字串 | [`KKGameRoot.cpp:61-70`](../Plugins/KKSideloader/Source/KKSideloader/Private/KKGameRoot.cpp) | 看不出來 |
+| 5 | **掃描還沒回來**：分支 A 是 worker，`Entries` 要等 `AsyncTask` 落回 game thread 才被換上（`:1444-1451`）⇒ 這段期間 `cards_total` **就是 0** | `:1426-1453` | **UI 看得出來，MCP 看不出來**（下一列） |
+| 6 | 另一個資料夾在讀的期間被要求 ⇒ `CardScanGeneration` 不符 ⇒ 這一趟的結果**整個丟掉**，`Entries` 停在空的 | `:1447` | 看不出來 |
+| 7 | 分支 A 的過濾式兩邊都不成立：`OKIsOriginalCharacterCard` 只在 **IEND 之後的前 64 bytes** 裡找 `KoiKatuChara`（`:1251-1258`），padding 更長的卡會被判成不是卡 | `OKGalleryWidget.cpp:1239-1263` | 看不出來 |
+| 8 | 路徑上任何一段以 `.` 開頭（`OKIsHiddenCardPath`）⇒ 整個資料夾被略過 | [`OKCharacterController.h:22-31`](../Source/OpenKoikatsu/OKCharacterController.h) | 看不出來 |
+
+**順帶一個真的缺口（第 5 列那個）：MCP 的 `busy` 不含 `bCardScanInFlight`**
+（`OKCharacterMCP.cpp:142` 的 `Busy()` 只看 `bLoadInFlight||PreparingPreview||bPropertyBusy||bAppearanceBusy||bAnimationPreparing||bPortableSaveInFlight||bApngCaptureInFlight`）
+⇒ 掃描中的 `reader_call state` 回的是 **`cards_total: 0, busy: false`**，和「這個資料夾真的沒有卡」**一模一樣**。
+**畫面上分得出來，MCP 分不出來**：DreamGUI 的計數在 `bCardScanInFlight && All==0` 時會說「正在掃描」
+（[`OKReaderScreen.cpp:2770-2776`](../Source/OpenKoikatsu/OKReaderScreen.cpp)，註解寫明「an empty wall says so rather than
+『人物卡 0 張』, which reads as 『there are none here』」），而**舊 UMG 的那個標籤沒有這個守門**
+（`OKGalleryWidget.cpp:1609` 的 `reader.cards.total`＝「共 {count} 張卡片」，無條件印 `Entries.Num()`）。
+使用者截圖上那句「共 0 張卡片」就是**後者**那個 id。
+
+**答不出的**：那張截圖是哪一套 UI 畫的。這台的設定是 `[OK.Reader] UiSet=swiss`（DreamGUI），而
+`reader.cards.total` 這個 id 在 `.dui` 裡**一行都沒有**（只有 `OKGalleryWidget.cpp:1609` 用它）
+⇒ 要嘛那張截圖不是這套 UI、要嘛那個舊標籤在 swiss 底下仍然被畫出來。**缺的是**：一張標明 UI set 的截圖，
+或在 swiss 底下看一眼 `CardCountLabel` 的可見性。
+
+### 乙、原版 `EyelineUpTex` 的 alpha：**是睫毛形狀，量到了**
+
+拿**遊戲自己出的卡**（`D:/KoikatuSunshinezz/DefaultData/chara/female/お嬢様.png`，離線 `ok-extract`，`RAYON_NUM_THREADS=4`，exit 0）
+量它導出的那三張。這張卡**一個 mod 都沒有**（`registered id property=eyelineUpId cat=412 card_id=5 guid=- local=-1
+rows=0 installed=no-row original=5 ours=5`）：
+
+| 導出的貼圖 | 尺寸 | A=0 | A=255 | 中間值 | meanA |
+|---|---|---|---|---|---|
+| `head_cf_O_eyeline.png`（`EyelineUpTex`，cat 412 **id 5**） | 512×512 | **78.0%** | 7.6% | **14.4%** | 21.4 |
+| `head_cf_O_eyeline_kage.png`（`EyelineShadowTex`） | 512×512 | 98.7% | 0.8% | 0.5% | 2.2 |
+| `head_cf_O_eyeline_low.png`（`EyelineDownTex`，cat 413 id 1） | 512×512 | 98.3% | 0.1% | 1.6% | 0.6 |
+| 對照：c07 那張（CLI 導出） | **8×8** | **0%** | **100%** | 0% | 255 |
+
+⇒ **原版那層本來就是「大半透明＋一條帶柔邊的實線」**（78% 全透、14.4% 是半透的邊、只有 7.6% 全不透）
+⇒ **「回退到原版貼圖」是畫得出睫毛的，不是畫一塊**。那 8×8 全不透明黑在這張表上是**唯一**的異類。
+
+**這一條答的是「能不能回退」，不是「id 0 長什麼樣」**：量到的是 **id 5**，不是 id 0。
+遊戲出的這張卡選的就是 5，而 `Tools/ok-extract/src/face_texture.rs:1061` 的測試也把 5 註成「plain vanilla」。
+**缺的是**：`(412,0)` 這一列的 ChaList row（它的 `EyelineUpTex` 指向哪個 asset）與那張 asset 的 alpha。
+已知的只有：那個 bundle 裡**有** `cw_t_eyeline_up_000`（262,144 px＝512×512）、`cw_t_eyeline_up_000_low`（65,536）
+與 `cw_t_eyeline_kage_000`，而且都 `decodes`
+（`ok-extract F:/Koikatsu/Koikatsu1/Koikatu --bundle-textures abdata/chara/mt_eyeline_up_00.unity3d`，exit 0）。
+**同尺寸同家族不等於同 alpha**，這一步還是推論，沒有量。
+
+### 丙、副產品：**`has_tex=false` 連一張 mod 都沒有的原版卡也是 false**
+
+同一趟的 `HDET-ENTRY part=cf_O_eyeline prefab_shader=Some("Koikano/main_eyew") has_tex=false has_spec=true`
+——這張卡 cat 412 `rows=0 installed=no-row`、id 查得到、貼圖也正常畫出來（上表 78% 全透那張就是它導出來的）。
+⇒ A 線用 12 張 mod 卡證的那件事，**從另一邊也成立**：`has_tex` 描述的是 prefab 上那一刻有沒有貼圖，
+**跟那張卡的貼圖最後拿不拿得到無關**，單獨拿它當判別子一定是錯的。這是我 12-14 那個條件被推翻的第二個獨立證據。
+
 ## 四之二、這一夜被**撤回**的（列出來，是為了不要有人把它們再撿起來）
 
 | 撤回的結論 | 推翻它的是什麼 |
