@@ -7357,6 +7357,45 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 						// 只進深度緩衝區，不畫顏色。
 						DepthFollow->SetRenderInMainPass(false);
 						DepthFollow->SetRenderInDepthPass(true);
+						// **往後的深度偏移**（2026-12-14 第二臂）。第一臂量到：孪生写的是眼白**自己**的
+						// 深度，而眼白本体是 translucent ⇒ 同一个深度上它自己的 draw 过不了测试
+						// ⇒ 巩膜被吃掉（c07 `changed_px` 3,031，方向错）。
+						// 要的是「挡住凹进去约 0.8 mm 的虹膜外缘」而不是「挡住自己」⇒ 把这个孪生
+						// 沿眼轴往後推一点：窗口是 **0 < d < 0.8 mm**，够大让巩膜自己过得了测试、
+						// 够小仍挡得住虹膜缘。
+						// **为什麼用几何偏移而不是 Pixel Depth Offset**：那个 `_Depth` 母材质是
+						//   `BLEND_Masked` ＋ `OpacityMask` 接 program alpha（`PrepareAlphaDepthMaterial.cpp:54-56`），
+						//   **没有 PDO 输入**，而 MID 改不了材质图 ⇒ 要 PDO 就得重烘母材质。
+						//   而几何偏移**正好是物理上对的模型**：那 0.8 mm 本来就是沿眼轴的凹陷。
+						// `OK_EYE_WHITE_DEPTH_OFFSET_MM`：毫米，预设 0.3；**可以是负的**，因为
+						//   「往後」是哪个轴向要由量测定，不由我猜（夹击的两端会把它说出来）。
+						{
+							const FString OffEnv = FPlatformMisc::GetEnvironmentVariable(TEXT("OK_EYE_WHITE_DEPTH_OFFSET_MM"));
+							const float OffMm = OffEnv.IsEmpty() ? 0.3f : FCString::Atof(*OffEnv);
+							if (!FMath::IsNearlyZero(OffMm))
+							{
+								// UE 的单位是公分 ⇒ 1 mm = 0.1 uu。
+								// **第一次用的是 `Follow->GetForwardVector()`，而那是错的轴**（2026-12-14 量到）：
+								// 那个 component 的旋转不是角色的朝向，印出来的 delta 是 `X=0.030` ⇒ 往**侧向**挪，
+								// 深度一点没变 ⇒ **+0.3 与 −0.3 的画面几乎逐像素相同**（5,818 对 5,799，
+								// 最差格子同一个）⇒ 照「两端都没出现就是旋钮没接上」的判读，这里换轴而不是调数字。
+								// 而换成 `GetActorForwardVector()` **也印出同一个 `X=0.030`** ⇒ 两者同轴，等於没改。
+								// ⇒ 於是改用一个**离退化值最远的阳性对照**（50 mm）来问「这个旋钮活不活」：
+								//   `changed_px` 从 5,818 跳到 **12,054**，而对照图显示那个形狀**往侧边滑**
+								//   ⇒ **X 是左右轴**，0.3 mm 的侧移是次像素 ⇒ 两端一样是这麼来的，
+								//     而**不是**「旋钮没接上」⇒ 那个 50 mm 的对照把两种成因分开了。
+								// ⇒ 角色直立（Z 向上）⇒ 朝向在 **Y**。而轴向做成 env，不写死：
+								//   `OK_EYE_WHITE_DEPTH_OFFSET_AXIS` ＝ `X`／`Y`（预设）／`Z`，
+								//   这样换轴不必重建，而「哪个轴是朝前」由量测说、不由我猜。
+								const FString AxisEnv = FPlatformMisc::GetEnvironmentVariable(TEXT("OK_EYE_WHITE_DEPTH_OFFSET_AXIS"));
+								FVector Axis(0.f, 1.f, 0.f);
+								if (AxisEnv.Equals(TEXT("X"), ESearchCase::IgnoreCase)) Axis = FVector(1.f, 0.f, 0.f);
+								else if (AxisEnv.Equals(TEXT("Z"), ESearchCase::IgnoreCase)) Axis = FVector(0.f, 0.f, 1.f);
+								const FVector Back = -Axis * (OffMm * 0.1f);
+								DepthFollow->SetWorldLocation(Follow->GetComponentLocation() + Back);
+								UE_LOG(LogTemp, Display, TEXT("OK eye white depth offset part=%d %s mm=%.3f delta=%s"), Published, *Name, OffMm, *Back.ToString());
+							}
+						}
 						for (int32 Slot = 0; Slot < DepthFollow->GetNumMaterials(); ++Slot) DepthFollow->SetMaterial(Slot, DepthPass);
 						Output.Followers.Add(DepthFollow);
 						UE_LOG(LogTemp, Display, TEXT("OK eye white depth draw part=%d %s leader=%s pass=%s"),

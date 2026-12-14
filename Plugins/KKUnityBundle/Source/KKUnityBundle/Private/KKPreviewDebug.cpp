@@ -54,7 +54,14 @@ FString PartName(const UPrimitiveComponent* Component)
 TSet<FString> HiddenNames()
 {
 	TArray<FString> Names;
-	CVarHideParts.GetValueOnGameThread().ParseIntoArray(Names, TEXT(","));
+	FString Value = CVarHideParts.GetValueOnGameThread();
+	// **量测用的 env 退路**（2026-12-14）：`ok.Debug.HideParts` 是 cvar，而
+	// `Tools\shoot_card_face.lua` 只传得了 env（它没有「附加启动参數」那个选项）⇒ 藏臂
+	// （一次藏一个部件、拍一张，看那片黑跟着谁消失）在那个流程里按不下去。
+	// ⇒ 所以这里给它一条 env 退路 **`OK_DEBUG_HIDE_PARTS`**，而**只在 cvar 是空的时候**才读
+	//   ⇒ 空 env ＝ 行为一行不变、不影响产品；cvar 一旦被设就仍然是 cvar 说了算。
+	if (Value.IsEmpty()) Value = FPlatformMisc::GetEnvironmentVariable(TEXT("OK_DEBUG_HIDE_PARTS"));
+	Value.ParseIntoArray(Names, TEXT(","));
 	TSet<FString> Out;
 	for (FString& Name : Names) Out.Add(Name.TrimStartAndEnd());
 	return Out;
@@ -751,5 +758,16 @@ void OKTagPreviewPart(UPrimitiveComponent* Component, const FString& Name)
 	// A pooled component drawing another part now: only its current part's name.
 	Component->ComponentTags.RemoveAll([](const FName& Tag) { return Tag.ToString().StartsWith(PartTagPrefix); });
 	Component->ComponentTags.Add(FName(*(FString(PartTagPrefix) + Name)));
-	Apply(Component, HiddenNames(), CVarOutline.GetValueOnGameThread() != 0);
+	const TSet<FString> Hidden = HiddenNames();
+	// **藏臂的诊断**（2026-12-14）：藏 `cf_Ohitomi_L`（虹膜本身）拍出来 `changed_px` ＝ 0
+	// ⇒ **阳性对照不过 ⇒ 那些 0 不是读數**。而成因有三种，长得一模一样：
+	//   ①那个名字对不上这里的标签 ②env 根本没传进来 ③藏到了，但那个部件由**另一个
+	//   component** 画（部件常有 poseable ＋ procedural 两份）⇒ 藏一份看不出来。
+	// ⇒ 这一行把三者分开：它印出**这个标签叫什麼**、**这一组要藏的是什麼**、**有没有命中**。
+	if (!Hidden.IsEmpty())
+	{
+		UE_LOG(LogTemp, Display, TEXT("OK hide-arm tag=%s comp=%s hidden={%s} match=%d"),
+			*Name, *Component->GetName(), *FString::Join(Hidden.Array(), TEXT(",")), Hidden.Contains(Name) ? 1 : 0);
+	}
+	Apply(Component, Hidden, CVarOutline.GetValueOnGameThread() != 0);
 }
