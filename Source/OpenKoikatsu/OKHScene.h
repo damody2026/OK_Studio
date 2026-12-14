@@ -171,6 +171,9 @@ public:
     // The Studio style the settings ask for (ok.HScene.HerStyle/HisStyle) is on both of them now, scale included (TickStyle
     // put it on, or none is asked). False until the scene has opened its styling. The one-on-one frames the pair on this.
     bool IsStyleOn(FString* Why=nullptr) const; // Why: what it is waiting for
+    // The state this panel asks for as soon as the pose of the pair list's PairIndex starts playing (TickScene: Idle, or
+    // WLoop at the condom with her mouth); empty when it asks for none. The pose starts on it, not on WLoop and then this.
+    FString OpeningStateFor(int32 PairIndex) const;
     double DevLineAt=0.; // DevLine is formatted at most 4 times a second
     bool bFastPaths=false;void FastPaths(bool bOn); // ok.HScene.FastPaths: Slate global invalidation and indexed accessory streams while the scene is up
     void Click(int32 Kind);

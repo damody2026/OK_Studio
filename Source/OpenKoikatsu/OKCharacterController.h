@@ -932,6 +932,12 @@ public:
     void RefreshMouthPatterns();
     TMap<FString,FString> InteractionMotionSources;
     double PairRequestAt=0.,LastPairSwitchMs=0.;
+    // The request's first commit and how many commits it has had: a second commit in the same frame (the H scene's own
+    // opening state) measured from 0 again once the first had cleared PairRequestAt, and reported 58 ms of a 294 ms wait.
+    double PairFirstCommitAt=0.;int32 PairCommitsInRequest=0;
+    // His pick of a pose (OnPairSelected) or of a state (by hand): what click_to_play measures from. PairRequestAt is cleared by
+    // CancelPairPreparation, which the H panel's own opening state calls in between (the second commit then measured 50 ms).
+    double PairClickAt=0.;
     TMap<FString,FString> FemalePairStates,MalePairStates;
     bool bSuppressPairControls=false;
     int32 PairPrepareGeneration=0;
