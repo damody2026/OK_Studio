@@ -2056,7 +2056,41 @@ pub(crate) fn extract_session_from_info(
         // catalogue id is `99999999` -- is tabulated in the ledger (PAIN_POINTS_IMPL_1_4_5_9_20261207.md,
         // the 414 entry). It lived here as a table and a gate for a few hours; both were taken out again
         // when hiding that layer turned out to change nothing anyone can see.
-        if let Some(kage) = kage.filter(|kage| crate::head_body::kage_is_a_part(kage)) {
+        // **眼线自己没画出来时，连它的阴影层一起不发。**（使用者 2026-12-15）
+        //
+        // **＊这是蓄意偏离原作，不是还原它。＊** 原作那条路不检查：`GetTexture` 查不到回 null、
+        // `SetTexture(property, null)` 照设（`ChaControl.cs:3372/:3408`），落到 shader 宣告的
+        // `_MainTex -> white` 乘 `_Color`（`ForgeAlphaBindings.inl:95-99`）⇒ **原作就是画一块实色**。
+        // 我们不画，只因为它在脸上糊成**一块带直角边、看不出是什麼的色块**（使用者截图里那两块淡紫），
+        // 而使用者定了「整合完不能有这种明显的实色 bug」。**下一个人不要把它当 bug「修回去」。**
+        //
+        // **条件为什麼是「眼线自己没解析到」，而不是「这个槽被判 taken off」**：
+        // 我第一版把闸放在 `head_body.rs` 的 taken-off 分支里，而**那条分支健康卡也会走到**
+        // —— c01 的眼线解析得到、kage 却照样被判 taken off ⇒ **它的 kage 被误删了**。
+        // 画面上看不出来（健康卡的 kage 近乎不可见，B 线量过「藏它只动 5 px」），
+        // 但 **`manifest.json` 的部件清单变了**：旧行为有 `cf_O_eyeline_kage`，改後没有。
+        // ⇒ **像素没变不等於没影响** —— 那一版的 c01／c08／c12「各 0 px」证明的是
+        // 「这一帧看不出来」，不是「没改到东西」。**改到「发不发部件」时，第一个要比的是清单。**
+        //
+        // 所以闸移到这里：这一层的存废跟着**眼线自己**走——眼线被判定不画（贴图被替成那张
+        // 全透明的 8×8，`head_body.rs` 的 `written[3]==0`）才不发 kage；眼线画得出来就照发。
+        // `OK_HEAD_DETAIL_SOLID=1` 回到旧行为，反面测试用。
+        let eyeline_not_drawn = !ln.ends_with("_kage")
+            && mesh.texture_png.is_some()
+            && mesh.texture_png == crate::unity::solid_png([0.; 4], 8, 8)
+            && !std::env::var("OK_HEAD_DETAIL_SOLID").is_ok_and(|v| v == "1");
+        // **只有真的收掉一个 kage 时才响。** 第一版把这行放在 `eyeline_not_drawn` 底下就印，
+        // 而那个条件对**每一个**贴图被替成全透明 8×8 的头部网格都成立 —— 包括根本没有 kage 的那些
+        // （`cf_O_eyeline_low` 这类）⇒ c01／c02 的 kage **明明发出去了**，log 却说 `not emitted`。
+        // **一个在没发生时也会响的警报，比不响更糟**：它会让下一个人去查一件没发生的事。
+        if eyeline_not_drawn && kage.is_some() {
+            crate::profile::line(format!(
+                "ok-extract: head detail {} kage: **not emitted, because its eyeline was unresolved and is \
+                 not drawn** -- a solid filling the eye-socket quad is a slab, not a shadow (deliberate \
+                 deviation; OK_HEAD_DETAIL_SOLID=1 restores the old behaviour)", mesh.name));
+        }
+        if let Some(kage) = kage.filter(|_| !eyeline_not_drawn)
+            .filter(|kage| crate::head_body::kage_is_a_part(kage)) {
             // slot1 is its own material (eyeline_shadow_mesh keeps it), so its blend is its own too. Taking the
             // stroke's dropped the whole part on kks_Saria: Material Editor had given her stroke the KKUSS shader
             // (masked, lit), while the shadow stayed Koikano/main_eyew, and the shared runtime recipe knows that
