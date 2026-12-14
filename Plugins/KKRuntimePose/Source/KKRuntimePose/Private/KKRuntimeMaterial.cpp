@@ -297,7 +297,12 @@ static bool CaptureRuntimeMaterials(OkSession* Session,TConstArrayView<FKKRuntim
    if(bAudit){
     UE_LOG(LogTemp,Display,TEXT("OK material texture part=%s property=%s srgb=%d bytes=%d"),*P.Name,*Property,S.SRGB?1:0,Length);
     FString Safe=P.Name+TEXT("__")+Property;for(TCHAR& C:Safe)if(!FChar::IsAlnum(C)&&C!=TEXT('_'))C=TEXT('_');
-    FFileHelper::SaveArrayToFile(TArrayView<const uint8>(Bytes,Length),*(FPaths::ProjectSavedDir()/TEXT("MaterialAudit")/(Safe+TEXT(".png"))));
+    // **一趟一个资料夹**（2026-12-14）：档名只有「部件＋属性」，所以**下一趟会把上一趟盖掉**
+    // —— 而两趟常常是**两张不同的卡**（量测时正是如此）⇒ 一个 c01 的档躺在那里，看起来像 c07 的。
+    // 今晚就因为这个少掉一个读數，得重跑一趟才拿回来。**器具不该让两次量测互相污染。**
+    // 用这个行程的启动时间当资料夹名：同一趟的档在一起，跨趟永不覆盖，而且时间就说明它是哪一趟。
+    static const FString AuditRun=FDateTime::Now().ToString(TEXT("%Y%m%d-%H%M%S"));
+    FFileHelper::SaveArrayToFile(TArrayView<const uint8>(Bytes,Length),*(FPaths::ProjectSavedDir()/TEXT("MaterialAudit")/AuditRun/(Safe+TEXT(".png"))));
    }
    FString Hash;{FCapturePhase HashPhase(CaptureHashNs);CaptureHashBytes.fetch_add(uint64(Length),std::memory_order_relaxed);
     Hash=FSHA1::HashBuffer(Bytes,Length).ToString();}
