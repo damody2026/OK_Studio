@@ -29223,3 +29223,36 @@ c06 原作剖面：148 154 154 154 154 137 118 106 71 **55** 60 94 154 186 210 2
 **而母体的更正**（协调者派工写的「129 张」是错的，已确认）：KK 卡 ＝ **12 张**（`KKCompatCards`）；**129 张是 KKS 的 OK 卡**（`ERROR_LOG.md:12584` 的四个卡库，`CrowdAPNG` 100 ＋ `StreetHeroines` 19 …）⇒ **两个族群不能混**，混了会把「12 张里的 2 张」说成「129 张里的 2 张」，比例差一个量级。
 
 **而我上一则那个成因已撤回**：`has_tex=false` 在 **12 张、每一笔 HDET** 都成立（40/40 … 75/75，含画得好的 c08／c12）⇒ **它是常數，不是判别子**。教训：**一个判别子要先在「好样本」上验它为真／为假，否则它只是一个相关。**
+## 2026-12-14 我用 zipmod 的**档名**断定一个 mod 没装，而它装着——一个前提错，整段推论跟着翻
+
+查 c07 眼眶那片黑时，我列了 KK 安装的 86 个 zipmod，**没有一个名字含 `eyeline`／`eyelash`**，
+于是写下「cat 412 的 1899（c07）与 9986（c09）在这里多半**真的不在**」，并据此推出
+「原作在这台机器上同样缺图 ⇒ 原作画出来也是那片黑 ⇒ 我们现在的画面是忠实，护栏是刻意偏离」。
+
+**A 线去读解析记录，两条都装着**：
+
+```
+c07  cat=412 card_id=1899 guid=moderchan.CharamakerSupportMOD  local=100061293 rows=1 installed=true
+c09  cat=412 card_id=9986 guid=8246asdf.GS_UpperEye            local=100008797 rows=1 installed=true
+```
+
+**名字里没有 eyeline，不代表它不提供 eyeline**——一个叫 CharamakerSupportMOD、一个叫 GS_UpperEye。
+⇒ 前提作废 ⇒ 「原作也会画黑」「我们是忠实」「护栏不是过渡」三句一起作废
+（协调者据它下的「落护栏」裁决也撤回了）；而真正的缺陷是**那一列在、local id 解到了，
+而 `material[0]._MainTex` 没到**——一个消费路径的缺陷，不是缺 mod 的合理后果。
+
+**错在哪**：这正是 [MEASUREMENT_RULES.md](MEASUREMENT_RULES.md) 那条「**扫一个字，不能对一个行为下结论**」。
+**档名是元资料；装没装是读得出来的事实**（`registered id property=… installed=`）。
+而我当时手上就有更便宜的路——那趟离线 CLI 本来就解析了这张卡，解析记录里就有 `installed=`，
+**我却去 `Get-ChildItem` 列档名**：**一个「我这一轮没有那个读数」的断言，要先确认它真的没有，
+而不是拿一个相邻的、更容易拿到的东西顶上。**
+
+**连带的一条**：同一份调查里我还写过「按 `has_tex=false` 单独判」，也被 A 线的 12 张全量扫描推翻
+（每一张每一笔 head detail 都是 false，含画得好的 c08／c12）⇒ **一个条件要先看它在画得对的那些卡上
+取什么值**，否则「它在坏卡上成立」证明不了任何事。两处都已在
+[KK_CARD_COMPAT_DECISION_PACK_20261212.md](KK_CARD_COMPAT_DECISION_PACK_20261212.md) 四之三之四就地划掉。
+
+**没有被推翻的**（同一份调查的其余部分，协调者收下）：原作 `ChangeTexture` 无条件
+`SetTexture(propertyID, null)`（`ChaControl.cs:3373`，`:3408` 是 id 不在清单时那一支）、
+`_MainTex` 的宣告预设是 `white`（`ForgeAlphaBindings.inl:97`，从原作产生）、
+以及「不要把 `_Color` 近黑放进护栏条件」。
