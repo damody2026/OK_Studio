@@ -168,6 +168,9 @@ public:
     void TickScene(float Delta);float DeferredDelta=0.f;int32 DeferredTicks=0; // NativeTick: put off to the pair's idle point
     bool bTickingBeside=false,bIdleTickOwed=false; // ok.HScene.TickBeside: TickScene runs beside the solve; its session parts at the idle point (TickAtIdle)
     void TickAtIdle();
+    // The Studio style the settings ask for (ok.HScene.HerStyle/HisStyle) is on both of them now, scale included (TickStyle
+    // put it on, or none is asked). False until the scene has opened its styling. The one-on-one frames the pair on this.
+    bool IsStyleOn(FString* Why=nullptr) const; // Why: what it is waiting for
     double DevLineAt=0.; // DevLine is formatted at most 4 times a second
     bool bFastPaths=false;void FastPaths(bool bOn); // ok.HScene.FastPaths: Slate global invalidation and indexed accessory streams while the scene is up
     void Click(int32 Kind);

@@ -3722,29 +3722,48 @@ static TAutoConsoleVariable<int32> CVarOkPairFrameAtStart(TEXT("ok.PairFrameAtSt
     TEXT("1: frame a pair right after its pose starts, before the pose and the Studio style's scale are on them (the old way, for the reverse test)."));
 namespace
 {
-    // What the pair looked like on the last check: their head joints (world z) and their scales.
-    struct FOkPairSettle{int32 Ticks=0,Still=0;float Head[2]={NAN,NAN};FVector Scale[2]={FVector::ZeroVector,FVector::ZeroVector};double Start=FPlatformTime::Seconds();bool bFramed=false;};
+    // A pair waiting to be framed. "Still for N checks" is not "settled" (2026-12-15, conq1215r29: the pose's in-between
+    // stood still at head 1248 for three checks, was framed, and the style's 1.19 came 0.65 s later with the head at 1350),
+    // so the wait is on the event itself: the H panel says the asked style is on both (IsStyleOn), then one more tick for
+    // the shapes it marked dirty. Outside an H scene there is no style: the pose's clock having moved is the event.
+    struct FOkPairSettle{int32 Ticks=0,OnTicks=0;double Start=FPlatformTime::Seconds();bool bFramed=false;FString Waiting;};
     float OkHeadZ(const AKKPreviewActor* A){
         if(!IsValid(A)||!A->BodySkel||A->BodySkel->GetBoneIndex(TEXT("cf_j_head"))==INDEX_NONE)return NAN;
         return float(A->BodySkel->GetBoneLocation(TEXT("cf_j_head")).Z);}
+    // The check, a second reading on its own: 1 s after the framing (or the settle, for the reverse test) her head is read
+    // again and compared with the box the camera was framed on. Comparing the box with the head read at the moment of
+    // framing could never fail: both came from the same reading (that check passed the 82 cm box that cut her head off).
+    void OkPairFrameCheck(TWeakObjectPtr<UOKCharacterController> Weak,int32 Gen,bool bAtStart,float FramedHead){
+        UOKCharacterController* C=Weak.Get();if(!C||Gen!=C->PairFrameGeneration)return;
+        AKKPreviewActor* Her=C->PreviewActor.Get();if(!IsValid(Her))return;
+        const FBox& Box=Her->LastPairFrameBox;const float Head=OkHeadZ(Her);
+        UE_LOG(LogTemp,Display,TEXT("OK pair frame check: framed %s, head z at framing %.1f, 1 s later %.1f (scale %.2f), framed box z [%.1f, %.1f] (%.0f cm tall), covers_head=%d"),
+            bAtStart?TEXT("at start"):TEXT("once the style was on"),FramedHead,Head,Her->GetActorScale3D().X,Box.Min.Z,Box.Max.Z,Box.Max.Z-Box.Min.Z,
+            Box.IsValid&&!FMath::IsNaN(Head)&&Head>=Box.Min.Z&&Head<=Box.Max.Z?1:0);
+    }
     void OkPairSettleStep(TWeakObjectPtr<UOKCharacterController> Weak,int32 Gen,TSharedRef<FOkPairSettle> S){
         UOKCharacterController* C=Weak.Get();if(!C||Gen!=C->PairFrameGeneration||!C->GetWorld())return;
         AKKPreviewActor* const Pair[2]={C->PreviewActor.Get(),C->PartnerActor.Get()};if(!IsValid(Pair[0])||!IsValid(Pair[1]))return;
-        // Settled: the pose has been shown at least once (its clock moved), and for three checks in a row neither head joint
-        // jumped (3 cm, well above a frame of idle sway, well below the start pose's 1 m jump) nor either scale changed.
-        const bool bPlayed=IsValid(C->PairedPlayback)&&C->PairedPlayback->GetElapsed()>0.f;bool bMoved=false;
-        for(int32 K=0;K<2;++K){const float H=OkHeadZ(Pair[K]);const FVector Sc=Pair[K]->GetActorScale3D();
-            if(FMath::IsNaN(S->Head[K])||FMath::IsNaN(H)||FMath::Abs(H-S->Head[K])>3.f||!Sc.Equals(S->Scale[K],.001))bMoved=true;S->Head[K]=H;S->Scale[K]=Sc;}
-        S->Still=bPlayed&&!bMoved?S->Still+1:0;++S->Ticks;
-        const bool bTimeout=FPlatformTime::Seconds()-S->Start>3.;
-        if(S->Still>=2||bTimeout){
-            UE_LOG(LogTemp,Display,TEXT("OK pair frame: settled=%d after %d checks (%.0f ms) her head %.1f scale %.2f, his head %.1f scale %.2f, pose clock %.3f s"),
-                bTimeout?0:1,S->Ticks,(FPlatformTime::Seconds()-S->Start)*1000.,S->Head[0],S->Scale[0].X,S->Head[1],S->Scale[1].X,IsValid(C->PairedPlayback)?C->PairedPlayback->GetElapsed():-1.f);
+        const bool bPlayed=IsValid(C->PairedPlayback)&&C->PairedPlayback->GetElapsed()>0.f;
+        FString StyleWhy=C->bHScene?TEXT("no H panel"):TEXT("not an H scene");
+        const bool bStyled=!C->bHScene||(IsValid(C->HPanel)&&C->HPanel->IsStyleOn(&StyleWhy));
+        // What it waits for, each time that changes (a wait that never ends says why).
+        const FString Waiting=FString::Printf(TEXT("playback %s, style %s"),!IsValid(C->PairedPlayback)?TEXT("none"):bPlayed?TEXT("running"):TEXT("not started"),*StyleWhy);
+        if(Waiting!=S->Waiting){S->Waiting=Waiting;UE_LOG(LogTemp,Display,TEXT("OK pair frame wait: check %d (%.0f ms): %s"),S->Ticks,(FPlatformTime::Seconds()-S->Start)*1000.,*Waiting);}
+        // In an H scene the style being on is the event (its styling opens only once the pose has played, TickStyle); the
+        // pair's playback is gone 0.3 s in there (the scene moves to its first caress), so it is not asked for (conq1215r29c).
+        const bool bReady=C->bHScene?bStyled:bPlayed;
+        S->OnTicks=bReady?S->OnTicks+1:0;++S->Ticks;
+        const bool bTimeout=FPlatformTime::Seconds()-S->Start>5.;
+        if(S->OnTicks>=2||bTimeout){
+            const float Head=OkHeadZ(Pair[0]);
+            UE_LOG(LogTemp,Display,TEXT("OK pair frame: style_on=%d after %d checks (%.0f ms; h scene %d) her head %.1f scale %.2f, his head %.1f scale %.2f, pose clock %.3f s"),
+                bTimeout?0:1,S->Ticks,(FPlatformTime::Seconds()-S->Start)*1000.,C->bHScene?1:0,Head,Pair[0]->GetActorScale3D().X,OkHeadZ(Pair[1]),Pair[1]->GetActorScale3D().X,
+                IsValid(C->PairedPlayback)?C->PairedPlayback->GetElapsed():-1.f);
+            const bool bAtStart=S->bFramed;
             if(!S->bFramed)Pair[0]->FramePairedPose(Pair[1]);
-            // The check: the box the camera was framed on holds her head where it is now that the pose has settled.
-            const FBox& Box=Pair[0]->LastPairFrameBox;const float Head=S->Head[0];
-            UE_LOG(LogTemp,Display,TEXT("OK pair frame check: framed %s, settled head z %.1f, framed box z [%.1f, %.1f] (%.0f cm tall), covers_head=%d"),
-                S->bFramed?TEXT("at start"):TEXT("once settled"),Head,Box.Min.Z,Box.Max.Z,Box.Max.Z-Box.Min.Z,Box.IsValid&&Head>=Box.Min.Z&&Head<=Box.Max.Z?1:0);
+            FTimerHandle Later;
+            C->GetWorld()->GetTimerManager().SetTimer(Later,FTimerDelegate::CreateLambda([Weak,Gen,bAtStart,Head](){OkPairFrameCheck(Weak,Gen,bAtStart,Head);}),1.f,false);
             return;}
         C->GetWorld()->GetTimerManager().SetTimerForNextTick([Weak,Gen,S](){OkPairSettleStep(Weak,Gen,S);});
     }
