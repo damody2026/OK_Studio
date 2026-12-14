@@ -2980,6 +2980,18 @@ void UOKHScenePanel::TickStyle(float Delta){ TRACE_CPUPROFILER_EVENT_SCOPE(OK_HT
     }
 }
 void UOKHScenePanel::RestoreStyle(){for(FHStyled& S:Styled)if(S.Shown!=0.f)ApplyStyle(S,0.f);}
+bool UOKHScenePanel::IsStyleOn(FString* Why) const{
+    if(!Gallery){if(Why)*Why=TEXT("no gallery");return false;}
+    if(!bStyleOpen){if(Why)*Why=TEXT("styling not open yet");return false;}
+    const AKKPreviewActor* const Actors[2]={Gallery->PreviewActor.Get(),Gallery->PartnerActor.Get()};
+    const float Want[2]={CVarHHerStyle.GetValueOnGameThread(),CVarHHisStyle.GetValueOnGameThread()};
+    for(int32 I=0;I<2;++I)if(!IsValid(Actors[I])||Styled[I].Actor.Get()!=Actors[I]||Styled[I].Shown!=Want[I]){
+        if(Why)*Why=FString::Printf(TEXT("%s: actor %d, styled actor %d, shown %.2f want %.2f"),I==0?TEXT("her"):TEXT("him"),IsValid(Actors[I])?1:0,
+            Styled[I].Actor.Get()==Actors[I]?1:0,Styled[I].Shown,Want[I]);
+        return false;}
+    if(Why)*Why=TEXT("on");
+    return true;
+}
 void UOKHScenePanel::RestoreEyeLook(){
     auto* Girl=Gallery?Gallery->PreviewActor.Get():nullptr;if(!IsValid(Girl)||EyeLookActor!=Girl)return;
     if(PupilStretchShown!=FVector2f(1.f,1.f))Girl->SetPupilStretch(1.f,1.f);
