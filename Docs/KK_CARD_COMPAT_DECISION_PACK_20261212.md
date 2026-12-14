@@ -127,6 +127,13 @@ catalog texture cat=411 id=1919 key=EyeHiDownTex -> row id=1919 name=なし     
   alpha ＝ 0，而我們沒有裁掉），亮組是門檻假影。
   同一個機制預測 **c08 沒有洞** ✓（而那是一個既存的事實）。
   **這一格不是閉合的**（2026-12-12 深夜更正，見下）。
+- **`Material_N` 的落點條件**（這一格原本是「推的」，2026-12-13 自己從碼上讀過）：它是
+  `KKPreviewActor.cpp:1352` 的 `MakePartMaterial` 在 `ShaderKind` 9／8／2／11／20 那幾支都不命中
+  （`Shadow->NativeItem` 等不存在）時，落到 `:1372` `NewObject<UMaterial>` 臨時建的那一個。
+- **c08 徽章 `emblemeId` 的原始數值**：**已知而刻意不追**。`properties` 那條路不帶它
+  （`clothes.parts.*` 只有 `colorInfo`／`hideOpt`／`sleevesType`），`cat 431` 走的是 targets 那條
+  ⇒ 要數值得走編輯器／MCP 或加探針。裁定：**一個非差異不值得一個新器具**；
+  **條件**：那一格若後來變成一個真的差異，這個未量就要補。
 - 三個被殺掉的候選：`flip_png_v`、`texcoord_st`／rotation／`offsets[layer]`、虹膜縮放
   （c07 兩側 pre-fold 縮放 **x 逐位相符、y 差 1.4e−6**，而第二條獨立路徑同一個答案）。
 - 一個對位偽影：舊工具用「髮頂整數列差」對位，實際整臉差 −36.7 而用了 −38 ⇒
@@ -223,6 +230,14 @@ catalog texture cat=411 id=1919 key=EyeHiDownTex -> row id=1919 name=なし     
   12 張裡有 **10 張**的高光 id 是參考安裝沒有的 mod ⇒ 那些格子兩側都畫不出高光 ⇒
   **比對有效，但盲**：它驗不出我們自己那一側的缺陷（B2 就是這樣被遮住的，
   而它被發現不是靠比對，是靠讀卡片自己的資料）。
+- **材質那幾條讀數的範圍是「編輯器路徑，而且是沒有共用 parent 的部件」**（2026-12-14 自己核的）：
+  打包版（`!WITH_EDITOR`）的 `ApplyPartMaterial`（`KKPreviewActor.cpp:3853-3858`）**根本不呼叫
+  `MakePartMaterial`** —— 部件要嘛拿 `Shadow->CookedMaterial`（`OKPrepareCookedRole` 烘好的共用 parent），
+  要嘛**整個不畫**（`SetRenderInMainPass(false)`）；而**編輯器裡**只要部件有共用 parent，`:3861` 也在呼叫之前就回去了。
+  ⇒ 凡「某個部件的材質落在 `MakePartMaterial` 的哪一支」這類話，**只描述讀卡器／編輯器預覽、且那個部件沒有共用 parent 的情形**，
+  不描述打包後的遊戲。`:1354-1356` 那三個在 `#if WITH_EDITOR` 之前的早回（TripoPBR／NativeSkin／陰影色）在打包版同樣到不了。
+  **對照（這才是這一條的用處）**：B1 那個站點 `SetEyeGaze`（`:10668-10733`，含 `:10727` 寫 `_MainTex_ST`）
+  **沒有任何 `WITH_EDITOR` 守衛** ⇒ **B1 的機制與修法是整個執行期的，不受這一條限制。**
 - B1 的修法、B2 的 pack 後果、B3 的 KK 約定、第三節每一條，都還沒有被量或沒有被落地。
 - 這一夜沒有跑：`ok_cards.lua verify`、`card_open_baseline.lua`、任何打包或整合。
 - 產品設定一行未改；每一趟讀卡器都報了 slot 釋放與遊戲根還原。
