@@ -3703,3 +3703,15 @@
   - 依 R28，這兩個數字都不當守門，也不拿來推別的。
 - **新工具（只印）**：`OK capture joints`（`AppendJointFramePoints`，`ok.CamWriters 1` 時）。它也被布料的場景查詢每 10 幀叫一次（`PublishFlexScene` 8882），所以開著時 log 會多。
 - **修法（還沒落）**：落點要在最後一個寫入者之後或包含它（R27）。量到的成因是「框的時間點早於姿勢與縮放套上」。
+
+## 2026-12-15：共用的 host 整個不見了，`stage.json` 仍指著它；清 stage 不能遞迴刪
+
+- **發現（量到）**：整合後清理 C 的臨時 stage 時，`C:\portable\OpenKoikatsu\Saved\Interaction` 整個目錄不存在，所以 host `FreeTalk01Host` 也不在。當時 6 個 stage 的 `stage.json` 寫的 `host` 全是 `C:/portable/OpenKoikatsu/Saved/Interaction/FreeTalk01Host`。
+  - 不是這次清理刪的：清掉的 5 個 stage 共 35 個 junction，沒有一個指向它；每個 stage 都先確認底下沒有連結，才刪目錄；刪硬連結（tbb dll、pdb）只會讓連結數減一。`Saved` 本身的修改時間是 2026-12-11 00:43，而這次只動了 `Saved\StreetSocial` 底下，所以它應該 12-11 就沒了。誰刪的沒查（協調者裁定不查）。
+- **讀數上的教訓**：**`stage.json` 記的是打 stage 那時的路徑，不保證那個路徑現在還有東西。** base 是各 stage 各自的（E 那邊更正過「base 是共用的」），但 **host 是真的共用**，而它可以整個不見，所有 stage 的 `stage.json` 都不會因此改變。要知道一個 stage 還能不能重打，要看 host 本身在不在，不是看 `stage.json`。
+- **影響**：
+  - 要打新 stage，得先重建 host（`Tools/prepare_interaction_runtime_host.lua`，由 `rebuild_street_social_runtime.lua` 叫），第一次會久。
+  - 既有的 `conq1202ownA.stage` 自帶一份 exe，Paks 與 Engine 的 junction 指向 `BaseConq1127`，所以**可能**還能跑。沒有實際啟動確認（協調者裁定整合期間不測）。
+- **清 stage 的做法（這次照做，七個目標的指紋全部不變）**：stage 底下的 junction 有一個指向本 checkout 的 `Content\IndependentResources`（基礎庫）。如果遞迴刪除跟著連結走進去，基礎庫會整個被清掉。所以：先列出所有連結，記下每個目標的指紋（遞迴的檔案數加總 bytes），用 `cmd /c rmdir`（不帶 `/s`）逐一拆掉連結，確認 stage 底下已經沒有連結、目標指紋都沒變，才刪目錄，刪完再比一次指紋。
+  - 這次清掉 `conq1204spot50b`／`camw`／`visw`／`visw2`／`jz`，目錄合計 13.77 GB；其中 4 個約 2.2 GB 的 pdb 是硬連結，所以實際約釋出 4.9 GB。
+  - 這個流程已寫成 `Tools\lua\lua.exe Tools\street_stage.lua remove <stage>`（`M.remove_stage`）。它不會刪最新的那個 street stage，除非加 `--allow-newest`；任何一步不符就中止，並印出原因。測試是 `Tools/tests/test_street_stage_remove.lua`，涵蓋三件事：目標留下且指紋不變；目標在中途變了就必須中止、stage 留著；以及一個對照，證明跟著 junction 刪會把目標刪掉。反面測試：把指紋比對暫時關掉，case 2 的 3 項全部 FAIL，還原後 ALL PASS。

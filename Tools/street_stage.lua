@@ -177,4 +177,116 @@ function M.packaged_launch(root, exe)
   return args, { OK_BUILTIN_RESOURCES = (path.join(root, "Content/IndependentResources/v1"):gsub("/", "\\")) }
 end
 
+-- Removing a stage. A stage holds junctions into the base (Paks, Engine/*) and into this checkout's Content
+-- (IndependentResources = the base library, KKPreview): a plain recursive delete that follows them empties the base
+-- library. This one never follows a link, and stops at the first thing it did not expect:
+--   1. lists every link (junction or symlink) under the stage without walking into any of them;
+--   2. takes a fingerprint of each link's target (files and bytes under it, links inside not followed);
+--   3. removes each link itself (cmd /c rmdir, no /s) and checks it is gone;
+--   4. checks no link is left under the stage and every target's fingerprint is the same as before;
+--   5. only then deletes the stage folder, and checks the targets once more.
+-- Hard links (the staged tbb dlls, a pdb) are plain files here: deleting one leaves the other names of the file.
+-- Returns true, or nil and why it stopped (the stage is left as it was from that step on).
+local function link_target(p)
+  local attr = lfs.symlinkattributes(p)
+  if attr and attr.mode == "link" then return attr.target or "?" end
+  return nil
+end
+
+-- Every link under dir (full path -> target), links not followed.
+function M.links_under(dir)
+  local out = {}
+  local function scan(d)
+    for _, n in ipairs(path.list(d)) do
+      local full = path.join(d, n)
+      local target = link_target(full)
+      if target then out[#out + 1] = { link = full, target = target }
+      else
+        local attr = lfs.symlinkattributes(full)
+        if attr and attr.mode == "directory" then scan(full) end
+      end
+    end
+  end
+  scan(dir)
+  return out
+end
+
+-- Files and bytes under dir, links not followed: "files=N bytes=B".
+function M.fingerprint(dir)
+  local files, bytes = 0, 0
+  local function scan(d)
+    for _, n in ipairs(path.list(d)) do
+      local full = path.join(d, n)
+      local attr = lfs.symlinkattributes(full)
+      if attr and attr.mode == "directory" then scan(full)
+      elseif attr and attr.mode == "file" then files = files + 1; bytes = bytes + (attr.size or 0) end
+    end
+  end
+  if not path.is_dir(dir) then return "missing" end
+  scan(dir)
+  return ("files=%d bytes=%d"):format(files, bytes)
+end
+
+-- opts.say (print), opts.after_unlink (tests: called between removing the links and checking the targets).
+function M.remove_stage(stage, opts)
+  opts = opts or {}
+  local say = opts.say or default_say
+  stage = path.abs(stage):gsub("[/\\]+$", "")
+  if not path.name(stage):lower():match("%.stage$") then return nil, stage .. " is not a .stage folder" end
+  if link_target(stage) then return nil, stage .. " is itself a link: remove it with cmd /c rmdir, not this" end
+  if not path.is_dir(stage) then return nil, stage .. " does not exist" end
+  local links = M.links_under(stage)
+  say(("%s: %d link(s)"):format(path.name(stage), #links))
+  local before, order = {}, {}
+  for _, l in ipairs(links) do
+    say(("  %s -> %s"):format(path.rel(l.link, stage), l.target))
+    if not before[l.target] then before[l.target] = M.fingerprint(l.target); order[#order + 1] = l.target end
+  end
+  for _, t in ipairs(order) do say(("  target %s: %s"):format(t, before[t])) end
+  for _, l in ipairs(links) do
+    local r = proc.run({ "cmd", "/c", "rmdir", (l.link:gsub("/", "\\")) }, { quiet = true })
+    if not r.ok or link_target(l.link) or path.exists(l.link) then
+      return nil, ("could not remove the link %s (cmd /c rmdir: %s)"):format(l.link, r.ok and "returned ok but it is still there" or "failed")
+    end
+  end
+  if opts.after_unlink then opts.after_unlink() end
+  local left = M.links_under(stage)
+  if #left > 0 then return nil, ("%d link(s) still under the stage after removing them, first %s"):format(#left, left[1].link) end
+  local function same(when)
+    for _, t in ipairs(order) do
+      local now = M.fingerprint(t)
+      if now ~= before[t] then return nil, ("%s: target %s changed: was %s, now %s"):format(when, t, before[t], now) end
+    end
+    return true
+  end
+  local fine, why = same("after removing the links")
+  if not fine then return nil, why .. " (the stage folder was not deleted)" end
+  path.rmtree(stage)
+  if path.exists(stage) then return nil, stage .. " is still there after deleting it" end
+  fine, why = same("after deleting the stage")
+  if not fine then return nil, why end
+  say(("Removed %s; %d target(s) unchanged"):format(path.name(stage), #order))
+  return true
+end
+
+-- Tools\lua\lua.exe Tools\street_stage.lua remove <name or path of a .stage> [--allow-newest]
+-- Refuses the newest usable street stage (the one StreetSocial.cmd runs) unless --allow-newest.
+if arg and arg[0] and arg[0]:gsub("\\", "/"):lower():match("street_stage%.lua$") and arg[1] == "remove" then
+  local name, allow_newest = nil, false
+  for i = 2, #arg do if arg[i] == "--allow-newest" then allow_newest = true else name = arg[i] end end
+  if not name then io.stderr:write("usage: street_stage.lua remove <stage> [--allow-newest]\n"); os.exit(2) end
+  local stage = path.abs(name)
+  if not path.is_dir(stage) and not link_target(stage) then
+    stage = path.join(M.dir(), name:lower():match("%.stage$") and name or (name .. ".stage"))
+  end
+  local _, newest = M.newest(nil, function() end)
+  if newest and not allow_newest and path.abs(newest):lower() == path.abs(stage):lower() then
+    io.stderr:write(("%s is the newest street stage (StreetSocial.cmd runs it); add --allow-newest to remove it anyway\n"):format(path.name(stage)))
+    os.exit(3)
+  end
+  local done, why = M.remove_stage(stage)
+  if not done then io.stderr:write("STOPPED: " .. why .. "\n"); os.exit(1) end
+  os.exit(0)
+end
+
 return M
