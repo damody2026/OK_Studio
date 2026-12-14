@@ -11,6 +11,13 @@ c07 黑新月的修法（眼白寫深度）我做完了：`_Depth` parent 烘好
   （一個部件有 overlay 就**只畫 overlay、不畫本體**）。它也回 **0 個像素** ⇒
   **那個 overlay 從來沒有被畫過**（不是「畫了但遮不到」）。一個「只畫它」的開關，
   是「它到底有沒有在畫」最便宜的判別子——比任何讀碼都快。
+- **下一格（12-14 稍後自己又讀了一行，把它縮小了）**：`KKStreamMeshProxy.cpp:717` 寫著
+  「every part component is made with `bUseAnimatedStreams`」⇒ 這些部件**是**走 `FKKStreamSceneProxy`、
+  而那支 proxy **會**畫 overlay ⇒ 「這些部件的 proxy 不畫 overlay」這個講法**太粗，不要照抄**。
+  剩下的候選是 `OKOverlayToDraw` 自己那個條件：它要求**部件的 material(0) 正好是 pass 登錄時的那一個**，
+  而眼睛的部件在載入之後還會被換材質（視線／眨眼那條路會 `SetMaterial`）⇒ 一換就不相等、overlay 被丟掉
+  （2026-12-02 H 場景那條就是同一個形狀）。**這是候選，不是結論**：證實它只要一行把 material(0)
+  與登錄鍵一起印出來的診斷。
 - **而方向是對的**：同一組裡 `OK_EYE_SORT_REVERSE=1`（眼白畫在虹膜之後）改了 **5,995 px**、
   最差格子正在眼睛上 ⇒ 眼白的網格**蓋得住**那片黑 ⇒ 「用深度遮」的前提成立，欠的只是把深度送進緩衝區。
 - **落地的形狀因此是「關著落地」**：`ok.EyeWhiteDepth` 預設 0，產品外觀與動它之前逐像素相同（量過）。

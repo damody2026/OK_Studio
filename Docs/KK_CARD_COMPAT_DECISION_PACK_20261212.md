@@ -219,10 +219,12 @@ catalog texture cat=411 id=1919 key=EyeHiDownTex -> row id=1919 name=なし     
 - 前兩行是**它為什麼還不是修法**：pass 建了、登錄了、也**真的掛上了那 12 個部件**
   （`ok.EyeWhiteDepth 0` 印 `12 part overlays switched`），但**連「只畫 overlay」都改不了一個像素**
   ⇒ **那個 overlay 根本沒有被畫** ⇒ 深度從來沒進過緩衝區。
-  下一格就是這一句：**這些部件的 scene proxy 不畫 overlay 材質**（`OKOverlayToDraw` 只在
-  `FKKStreamSceneProxy` 裡被讀，而這些頭部部件可能落在引擎自己的 procedural proxy 上）。
-  修法的形狀有兩個：讓眼白走 `FKKStreamSceneProxy`，或把深度 pass 畫成自己的一個 section／component，
-  **而兩個都還沒試**。
+  下一格縮到一個候選（12-14 稍後自己又核過一行）：`KKStreamMeshProxy.cpp:717` 說**每個部件的 component
+  都帶 `bUseAnimatedStreams`** ⇒ 它們**是**走 `FKKStreamSceneProxy`、而那支 proxy **會**畫 overlay，
+  所以不是「proxy 不畫」。剩下的候選是 `OKOverlayToDraw` 的條件本身：它要求**部件的 material(0)
+  正好是 pass 登錄時的那一個**，而眼睛的部件載入後還會被換材質（視線／眨眼會 `SetMaterial`）
+  ⇒ 一換就不相等、overlay 被丟掉。**這是候選不是結論**，證實它只要一行診斷
+  （把 material(0) 與登錄鍵一起印出來）。
 - ⇒ 所以 `ok.EyeWhiteDepth` **預設 0**：開著只多十二個不畫的 overlay，而畫面一個像素都不欠。
   **產品外觀與落地前逐像素相同（量過，不是推的）。**
 - 一路上另外兩件事，寫下來省下一輪：`_Fg` 那一支**不能**做成 masked 的深度 pass
