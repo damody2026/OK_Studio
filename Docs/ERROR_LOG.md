@@ -29180,3 +29180,13 @@ c06 原作剖面：148 154 154 154 154 137 118 106 71 **55** 60 94 154 186 210 2
 `open` 的参数名是 `path`，我送的是 `card`，于是它走了「两者皆无 ⇒ 开当前选中的那张」那一支。
 不是工具的缺陷。（这一轮用 `{"action":"open","path":"…"}` 一次就开对。）
 另记：这一轮 `reader_launch` 起来时 `cards_total=0`（卡墙没扫到），用显式 `path` 开卡不受影响；没查为什么，记着。
+
+**2026-12-14 使用者裁决：先留着。** 所以上面那 1.74 GB 不动，`OKGalleryClothing.cpp` 不改；
+记在这里是为了后面的人看帐就知道**它被看过、不是没人管**——要再动它，先问使用者。
+
+**顺带记一条还没查的**（免得轮到它的时候细节没了）：同一轮 `reader_launch` 起来之后
+`reader_call state` 回 `cards_total: 0`，**卡墙一张都没扫到**，而游戏目录设定是对的
+（`Saved/Config/WindowsEditor/GameUserSettings.ini` 的 `[OKGameRoot] Root=D:/KoikatuSunshinezz`，
+该目录 `UserData/chara/female` 下有 146 张 PNG）。**用显式路径开卡不受影响**
+（`reader_call {"action":"open","path":"…"}` 一次就开对），所以不挡量测，但卡墙是空的。
+没查为什么（要开读卡器，而那一晚机器让给别的线）。

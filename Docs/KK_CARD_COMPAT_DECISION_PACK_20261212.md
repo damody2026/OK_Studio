@@ -259,6 +259,61 @@ catalog texture cat=411 id=1919 key=EyeHiDownTex -> row id=1919 name=なし     
 
 > **方法上，這一格的價值在那個交叉格**：「隱白 ⇒ 黑出現」只證明白蓋着某個東西，**而「隱白＋虹膜 ⇒ 黑消失」才指認那個東西是誰** ⇒ **凡要證明「甲遮着乙」，不是兩個 arm，是四個：空白、隱甲、隱乙、隱甲又隱乙——而那個交叉格是唯一能把「誰在畫」與「誰在遮」分開的一格。**
 
+### 四之三之二、「原作巩膜那个开口」：**没有开口这个东西**，前提要收回（2026-12-14，只读研究，e-dreamui）
+
+协调者问的是三问：那个开口是**几何**还是**着色**；出处在哪；我方对应的是哪一层。
+**答案是「两者都不是」——「开口」这个词本身要收回**，而三问仍然都有答案。
+
+#### ①②：原作巩膜在**整个 quad** 上写深度，虹膜还看得见靠的是 `LEqual` ＋ 0.7–0.9 mm 的凹陷
+
+| 读数 | 出处 |
+|---|---|
+| `xukmi/MainAlphaPlus` 三个 pass：FORWARD 的 **zWrite 由材质的 `_AlphaOptionZWrite` 驱动**、zTest **4（LEqual）** | [`XUKMI_MAINALPHAPLUS_PLAN_20261212.md:1715-1718`](XUKMI_MAINALPHAPLUS_PLAN_20261212.md)（shader 不在 `kk_decomp` 里，是 mod shader，只能从 shader 自己读，`:1712`） |
+| `_AlphaMask` 是 null ⇒ **clip 分支不触发** ⇒ 一个不被 clip 又写深度的 pass **在它整个 quad 上写深度** | 同上 `:1736-1740` |
+| 三个 pass **都没有 stencil、都没有 `ColorMask 0`**（colMask 15、comp=Always、pass=Keep） | 同上 `:1763-1771` |
+| 虹膜的 z 随半径 0.04034 → 0.03947，眼白面平均 0.0402 ⇒ **外缘比眼白凹进去 0.7–0.9 mm，中心几乎重合** | 本文件四之三 `:192` |
+
+⇒ **把这四条摆在一起，机制就齐了，不需要任何开口**：巩膜在整片上写深度，而 `ZTest LEqual` 之下
+**虹膜中心的 z 与眼白相等 ⇒ 过得了；外缘凹进去 ⇒ 过不了**。所以原作遮掉的**只有那一圈外缘**
+（连同它取样到的那圈不透明黑环），虹膜本体照画。
+
+**而「不是几何」这一侧我这一轮有一个独立的反证**：我方与原作读的是**同一份巩膜网格**（我们从同一个
+bundle 转出），把它拿来写深度之后，c07 **虹膜右上角被吃掉一块黑楔形**（`b65299c5c`：`changed_px` 5,820，
+原尺寸裁图 `Saved/Tests/EyeWhiteDepthDraw/c07_lefteye_stack.png`）⇒ **那张网格没有洞**；
+有洞的话它写深度盖不到虹膜中央。
+
+#### ③：我方对应的层是**两处**，而缺的那一样不是一支 shader
+
+1. **recipe 的 blend**：`ForgeEyeWhiteLod` 在 `Translucent` 名单里（`KKRuntimeSharedMaterial.cpp:784`）
+   ⇒ `BLEND_AlphaComposite` ⇒ UE 的半透明材质不写深度（`XUKMI_MAINALPHAPLUS_PLAN_20261212.md:1744-1746`）。
+   这是「我们为什么一开始什么都不遮」的那一层。
+2. **`_Depth` 母材质的 `OpacityMask`**：接的是 program alpha（`PrepareAlphaDepthMaterial.cpp:54-56`），
+   而 c07 眼白那张 `_MainTex` **整张 a = 1.0**（262,144 px 实测，[`A_KK_CARD_COMPAT_READINGS_20261208.md:132`](A_KK_CARD_COMPAT_READINGS_20261208.md)）
+   ⇒ **那个 mask 等于没有，它也在整个 quad 上写深度——和原作一样。**
+
+⇒ **所以我方与原作在「遮多少」上并没有差别，差别在「深度写在哪个 z 上」。**
+这也是为什么沿轴偏移治不了它：偏移是整片平移，而症状是**形状**不对
+（A 线 50 mm 正控量到形狀往侧边滑，`594240776`，与此相容）。
+
+#### 下一格：两个可量的嫌疑（**不是候选清单，是两条有验法的**）
+
+**(a) 深度孪生没有 morph。** `UpdateFollowerComponent` 只搬骨头
+（`Engine/Private/Components/SkinnedMeshComponent.cpp:1884`），morph 权重是每个 component 自己的
+⇒ `LeaderPoseComponent` 指向 `Mouth_N` **不会**把它的 blend shape 带过去，而眼白的 morph 不少
+（`cf_Ohitomi_R` shapes=27、max_delta 0.037 m，2026-12-02 实测）。表情把眼白推移多少，孪生的深度就差多少。
+**验法**：把孪生的 morph 权重与 `Mouth_N` 同步（或两边都把所有 morph 归零）再比 on/off；
+楔形消失或换形状 ⇒ 坐实。
+
+**(b) `_Fg` 到底动不动顶点。** pass 取的是「去掉 `_Fg`、保留 `_Flat`」的那个母材质
+（`KKPreviewRuntimeMaterials.inl:291-297`），前提是「`_Fg` 只改发什么色、不动顶点」——
+**那一句写在注解里，没有量过**。**验法**：同一个部件分别用 `_Flat` 与 `_Fg_Flat` 算出顶点位置比一次。
+
+**没答出来的一问**：c07 的 `cf_m_sirome_00` 上 `_AlphaOptionZWrite` 实际是多少。
+它在材质与 manifest XML 两处都不存在（`A_KK_CARD_COMPAT_READINGS_20261208.md:145`）⇒ 生效的是
+**shader 资产自己的属性预设，而我们这一侧没有读那一层**。缺的是一趟能读出 shader 资产属性预设的 dump。
+**而这一问不挡下一格**：上面的机制在 `_AlphaOptionZWrite=1` 之下成立，而「原作确实在遮」已由
+四之三那组臂直接量到（隐眼白则黑出现、连虹膜一起隐则黑消失）。
+
 ## 四之二、這一夜被**撤回**的（列出來，是為了不要有人把它們再撿起來）
 
 | 撤回的結論 | 推翻它的是什麼 |
