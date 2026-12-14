@@ -139,7 +139,11 @@ struct FOKCharacterMCPState
 namespace OKCharacterMCP
 {
 static FString Encode(const FMCPObject& O){FString T;if(O)FJsonSerializer::Serialize(O.ToSharedRef(),TJsonWriterFactory<>::Create(&T));return T;}
-static bool Busy(UOKCharacterController* G){return G->bLoadInFlight||G->PreparingPreview||G->bPropertyBusy||G->bAppearanceBusy||G->bAnimationPreparing||G->bPortableSaveInFlight||G->bApngCaptureInFlight;}
+// `bCardScanInFlight` 要算在内：扫描中 `Entries` 还是空的，而 `cards_total` 就是 `Entries.Num()`
+// ⇒ 不算的话，扫描中的 state 回的是 `cards_total: 0, busy: false`，与「这个资料夹真的没有卡」
+// **一模一样**，外部 AI 分不出「还没数完」与「数完是 0」。画面那一侧分得出
+// （`OKReaderScreen.cpp` 的 `reader.cards.cards_scanning`），这里补上同一个条件（2026-12-15）。
+static bool Busy(UOKCharacterController* G){return G->bCardScanInFlight||G->bLoadInFlight||G->PreparingPreview||G->bPropertyBusy||G->bAppearanceBusy||G->bAnimationPreparing||G->bPortableSaveInFlight||G->bApngCaptureInFlight;}
 static FString Source(UOKCharacterController* G){if(auto* C=G->CardSources.Find(G->SelectedIndex))return C->Key;return G->Entries.IsValidIndex(G->SelectedIndex)?G->Entries[G->SelectedIndex].Path:FString();}
 static void Refresh(UOKCharacterController* G,FOKCharacterMCPState& S)
 {
