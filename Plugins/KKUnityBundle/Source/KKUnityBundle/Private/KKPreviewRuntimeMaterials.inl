@@ -281,6 +281,20 @@ static int32 OKPrepareCookedRole(AKKPreviewActor* Actor,FString& Error,double Bu
         // the component's overlay material (ApplyPartMaterial). Roots made before the depth parent have none: as before.
         if(Recipe==EKKRuntimeMaterialRecipe::ForgeAlphaTranslucent&&!Flat&&!Fore&&OKForgeAlphaWantsDepthPass(Part))
             if(UMaterialInterface* DepthParent=OKLoadForgeAlphaDepthParent(Root)){OKCreateForgeAlphaDepthPass(Material,DepthParent);UE_LOG(LogTemp,Display,TEXT("OK main_alpha depth pass part=%d %s"),Part.NativePart,*Part.Name);}
+        // The eye white in the depth-writing pass too (the original's sclera is ZWrite On), so the iris's rim -- recessed
+        // about 0.8 mm, and carrying the opaque black ring its texture has outside the iris disc -- is hidden by it
+        // instead of drawn over it (c07's black crescent). The depth parent is the family's plain <parent>_Depth even for
+        // the parent the white itself draws with, whichever variant that is: the reader puts every head part on the _Flat
+        // parent and every eye on the _Fg one (OKRuntimeFlatFaceParent asks live), and those graphs move the vertices --
+        // a depth written by the plain graph would not lie on the part the reader draws. So <that parent>_Depth, not the
+        // family's: the pass writes exactly the depth the white is drawn at.
+        // Minus the _Fg: that variant's graph reads scene depth (its own eyes-through-hair test) and an opaque-pass
+        // material cannot, so there is no _Fg_Depth to load -- and none is needed, since _Fg changes only what the white
+        // emits, never where its vertices are. _Flat does move them, so that one is kept.
+        if(OKRuntimeSharedMaterialIsEyeWhite(Recipe)&&OKEyeWhiteDepthEnabled())
+            if(UMaterialInterface* Drawn=Flat?Flat:Parent){
+                const FString DepthName=Drawn->GetName().Replace(TEXT("_Fg"),TEXT(""),ESearchCase::CaseSensitive)+TEXT("_Depth");
+                if(UMaterialInterface* DepthParent=OKLoadRuntimeDepthParent(Root,DepthName)){OKCreateEyeWhiteDepthPass(Material,DepthParent);UE_LOG(LogTemp,Display,TEXT("OK eye white depth pass part=%d %s drawn=%s pass=%s"),Part.NativePart,*Part.Name,*Drawn->GetName(),*DepthName);}}
         if(Part.Outline&&OKRuntimeOutlineLayout(Recipe)){
             const FString OutlineName=Name+TEXT("_Outline");
             auto* OutlineParent=LoadParent(true);

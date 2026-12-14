@@ -119,6 +119,31 @@ for k, r in ipairs(depth_roots) do
   local report = json.decode(path.read_text(out .. ".json"))
   say(report.made and ("made " .. report.material) or ("kept " .. report.material))
 end
+-- The eye white's depth pass, one per eye-white family a root has (kept when already there). The original's sclera is
+-- ZWrite On and its iris, recessed about 0.8 mm at the rim, fails the depth test outside the white's opening, which is
+-- what hides the opaque black ring the iris texture carries outside its disc (c07's black crescent). Ours are both
+-- translucent, so nothing writes depth: KKPreviewRuntimeMaterials.inl gives the white this pass instead
+-- (ok.EyeWhiteDepth). A root without the family's parent simply has no pass for it.
+for k, r in ipairs(depth_roots) do
+  -- Every variant of each family that the root has: the reader draws the eyes on _Fg (front hair) and the head on _Flat
+  -- (ok.FaceFlatten, asked live), the street on the plain parent -- and a pass must be the graph its part is drawn with.
+  local eye_whites = {}
+  for _, family in ipairs({ "M_ForgeEyeWhite", "M_ForgeEyeWhiteLod", "M_KoikanoEyeWhite", "M_KKUTSEyeWhite", "M_XukmiEyeWhite" }) do
+    -- Not the _Fg ones: their graph reads scene depth (the eyes-through-hair test), and an opaque-pass material cannot
+    -- ("Only transparent or postprocess materials can read from scene depth", 2026-12-14). A part drawn on _Fg takes the
+    -- same family's plain / _Flat pass instead -- _Fg changes only what is emitted, never where the vertices are.
+    for _, suffix in ipairs({ "", "_Flat" }) do table.insert(eye_whites, family .. suffix) end
+  end
+  for _, name in ipairs(eye_whites) do
+    if path.exists(path.join(root, "Content", (r .. "/" .. name):sub(7) .. ".uasset")) then
+      say("eye white depth parent " .. r .. "/" .. name)
+      local out = log .. "-eyewhitedepth" .. k .. "-" .. name
+      commandlet({ "-PrepareForgeAlphaDepthMaterial", "-MaterialRoot=" .. r, "-SourceName=" .. name }, out, "Eye white depth material generation")
+      local report = json.decode(path.read_text(out .. ".json"))
+      say(report.made and ("made " .. report.material) or ("kept " .. report.material))
+    end
+  end
+end
 -- The 1-on-1 scene draws clothes on the bias root's <Parent>_Bias (AKKPreviewActor::SetClothViewBias); a main_alpha part
 -- swapped to it needs its own depth pass, a copy of M_ForgeAlphaTranslucent_Bias: same view offset, so the same depth.
 if materials.bias_root then

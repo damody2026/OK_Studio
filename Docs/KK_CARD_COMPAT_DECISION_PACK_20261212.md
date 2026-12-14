@@ -1,5 +1,9 @@
 # KK 卡相容：要使用者決定的事（2026-12-12 夜）
 
+> **2026-12-14 更新**：使用者對 c07 那個修法說了「落下去」。它**做完了，而且是關著的**——
+> 開著的時候畫面一個像素都不動（量過），原因已經縮到一格：那個 overlay 沒有被畫。見四之三之一。
+> 這一份其餘的狀態不變。
+
 這一份是給**使用者讀的**，不是流水帳。證據與過程在
 [`Docs/KK_CARD_COMPAT_PLAN_20261203.md`](KK_CARD_COMPAT_PLAN_20261203.md) 與
 [`Docs/A_KK_CARD_COMPAT_READINGS_20261208.md`](A_KK_CARD_COMPAT_READINGS_20261208.md)（A 線 adds、B 線 add.238–290）。
@@ -188,6 +192,43 @@ catalog texture cat=411 id=1919 key=EyeHiDownTex -> row id=1919 name=なし     
 **那個「開口」不是一張遮罩，是幾何**（2026-12-13 補，量自我方自己的匯出）：我方眼白的貼圖**整張不透明**（512×512 全部 alpha 255，一個 0 都沒有）⇒ 所以沒有任何貼圖側的開口形狀可抄。而眼白與虹膜的深度是一個碗：虹膜的 z 隨半徑遞減（0.04034 → 0.04017 → **0.03947**），而眼白的平均 z ＝ **0.0402** ⇒ **虹膜的外緣比眼白的面凹進去約 0.7–0.9 mm，而中心幾乎與它重合**。
 
 ⇒ **所以修法的餘量只有 0.7–0.9 mm，而 `_Fg` 現有那個深度比較的容差是 `+0.05` cm ＝ 0.5 mm**（`PrepareForegroundMaterial.cpp:85`）⇒ **兩者只差 1.4–1.8 倍** ⇒ 走那條路要先確認那個容差在這個尺度上夠用，**而「眼白當遮擋」不能用一張貼圖遮罩代替：那個資訊只在深度裡。**
+
+### 四之三之一、這個修法**做了，而且它現在是關著的**（2026-12-14，使用者說「落下去」之後）
+
+使用者批准落地，所以我把它做完了——**而做完之後量到的事，使它不能以開著的狀態落地**。
+
+**做了什麼**（三處，都在這棵樹）：
+1. `Tools/GpuPoseAudit` 既有的 `PrepareForgeAlphaDepthMaterial` 加 `-SourceName` 已經支援任何 parent，
+   所以**不必改那支工具**：`Tools/prepare_face_materials.lua` 多跑五個眼白家族 ×（本體、`_Flat`）
+   ⇒ `M_*EyeWhite*_Depth` 十個，三個根各一份。**既有的 parent 一個都沒有重烘**（工具自己會「kept」）。
+2. `KKRuntimeSharedMaterial.{h,cpp}`：`ok.EyeWhiteDepth`（`OK_EYE_WHITE_DEPTH` 設起始值）、
+   泛用的 `OKLoadRuntimeDepthParent(Root, <parent>_Depth)`、以及**兩個開關分家**
+   （眼白的 pass 與 main_alpha 的 pass 共用同一個登錄表，但各自的 cvar 只切自己那一類，
+   否則 `ok.ForgeAlphaDepth 0` 會把眼白的也拔掉，一個開關的對照會量到另一個）。
+3. `KKPreviewRuntimeMaterials.inl`：眼白的部件掛上 `<它自己畫的那個 parent>_Depth`。
+
+**三件量到的事**（c07，讀卡器，`ok.ShotPreview` 的臉部機位，兩趟各自的行程）：
+
+| 臂 | 相對基準變了幾個像素 |
+|---|---|
+| `ok.EyeWhiteDepth` 0 → 1 | **0** |
+| 同上，再加 `OK_FORGE_ALPHA_DEPTH_ONLY=1`（**只畫 overlay、不畫本體**） | **0** |
+| `OK_EYE_SORT_REVERSE=1`（把眼白畫在虹膜之後） | **5,995**，最差格子正在眼睛上 |
+
+- 第三行是**正面證據**：我方的眼白網格**確實蓋得住**那片黑新月 ⇒ 「用深度遮」這條路的前提成立。
+- 前兩行是**它為什麼還不是修法**：pass 建了、登錄了、也**真的掛上了那 12 個部件**
+  （`ok.EyeWhiteDepth 0` 印 `12 part overlays switched`），但**連「只畫 overlay」都改不了一個像素**
+  ⇒ **那個 overlay 根本沒有被畫** ⇒ 深度從來沒進過緩衝區。
+  下一格就是這一句：**這些部件的 scene proxy 不畫 overlay 材質**（`OKOverlayToDraw` 只在
+  `FKKStreamSceneProxy` 裡被讀，而這些頭部部件可能落在引擎自己的 procedural proxy 上）。
+  修法的形狀有兩個：讓眼白走 `FKKStreamSceneProxy`，或把深度 pass 畫成自己的一個 section／component，
+  **而兩個都還沒試**。
+- ⇒ 所以 `ok.EyeWhiteDepth` **預設 0**：開著只多十二個不畫的 overlay，而畫面一個像素都不欠。
+  **產品外觀與落地前逐像素相同（量過，不是推的）。**
+- 一路上另外兩件事，寫下來省下一輪：`_Fg` 那一支**不能**做成 masked 的深度 pass
+  （它自己讀 scene depth，而 opaque pass 的材質不准讀 ⇒ 編不過），所以 pass 取的是**去掉 `_Fg`、保留 `_Flat`**
+  的那一個——`_Fg` 只改發什麼色，不動頂點；`_Flat` 會動。而讀卡器裡**每一個頭部部件都走 `_Flat`**
+  （`OKRuntimeFlatFaceParent` 對讀卡器是 live 的，即使強度 0）⇒ 第一版那個 `!Flat` 的條件讓整條分支一次都沒跑到。
 
 **還沒讀的**：原作那個眼白的開口形狀由什麼決定（它是一個 mod shader，`xukmi/MainAlphaPlus`）——不過依上面這一段，它大概也不在貼圖裡。
 

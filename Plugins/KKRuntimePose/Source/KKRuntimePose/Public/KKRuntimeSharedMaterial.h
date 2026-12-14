@@ -65,6 +65,22 @@ KKRUNTIMEPOSE_API bool OKForgeAlphaPartIsMixed(const FKKRuntimeMaterialPart&);
 KKRUNTIMEPOSE_API UMaterialInstanceDynamic* OKCreateForgeAlphaDepthPass(UMaterialInstanceDynamic* Translucent,UMaterialInterface* DepthParent);
 KKRUNTIMEPOSE_API FString OKForgeAlphaDepthParentName();
 KKRUNTIMEPOSE_API UMaterialInterface* OKLoadForgeAlphaDepthParent(const FString& Root);
+// <ParentName>_Depth beside a root's parents, whatever the family (PrepareAlphaDepthMaterial's -SourceName). Null, with
+// one warning per root and name, where the root has none: that root draws as it did before the pass existed.
+KKRUNTIMEPOSE_API UMaterialInterface* OKLoadRuntimeDepthParent(const FString& Root,const FString& ParentName);
+
+// **The eye white's depth pass** (ok.EyeWhiteDepth, OK_EYE_WHITE_DEPTH sets the starting value; live, as
+// ok.ForgeAlphaDepth is). **Off by default and not yet a fix**: at 1 the pass is made and applied, and the picture does
+// not move (the overlay never reaches the depth buffer) -- see the cvar in KKRuntimeSharedMaterial.cpp. The sclera and the iris are both translucent, so neither writes main depth and no per-pixel
+// depth test between them can happen (KKPreviewActor.cpp:6276): the iris wins the whole overlap by draw priority. The
+// original's sclera writes depth (`_AlphaOptionZWrite` 1) and its iris, recessed about 0.8 mm at the rim, fails the test
+// outside the white's opening -- which is what hides the opaque black ring the iris texture carries outside its disc
+// (c07's black crescent, Docs/KK_CARD_COMPAT_DECISION_PACK_20261212.md 四之三). A depth-only pass beside the eye white's
+// parent restores that, and it is a pass, not a blend mode: making the sclera opaque let the bangs cover the eyes.
+KKRUNTIMEPOSE_API bool OKEyeWhiteDepthEnabled();
+// The eye white's depth pass instance (the <parent>_Depth with the white's values), registered for `Translucent` and
+// marked as an eye white's, so ok.EyeWhiteDepth switches it and ok.ForgeAlphaDepth leaves it alone.
+KKRUNTIMEPOSE_API UMaterialInstanceDynamic* OKCreateEyeWhiteDepthPass(UMaterialInstanceDynamic* Translucent,UMaterialInterface* DepthParent);
 
 KKRUNTIMEPOSE_API TConstArrayView<EKKRuntimeMaterialRecipe> OKRuntimeSharedMaterialRecipes();
 KKRUNTIMEPOSE_API FString OKRuntimeSharedMaterialParentName(EKKRuntimeMaterialRecipe);

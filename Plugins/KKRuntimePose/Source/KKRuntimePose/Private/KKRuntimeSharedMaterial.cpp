@@ -937,19 +937,41 @@ UMaterialInstanceDynamic* OKCreateForgeAlphaDepthPass(UMaterialInstanceDynamic* 
  OKRegisterForgeAlphaDepthPass(Translucent,M);return M;
 }
 FString OKForgeAlphaDepthParentName(){return OKRuntimeSharedMaterialParentName(EKKRuntimeMaterialRecipe::ForgeAlphaTranslucent)+TEXT("_Depth");}
-UMaterialInterface* OKLoadForgeAlphaDepthParent(const FString& Root){
- if(Root.IsEmpty())return nullptr;const FString Name=OKForgeAlphaDepthParentName();
+UMaterialInterface* OKLoadRuntimeDepthParent(const FString& Root,const FString& ParentName){
+ if(Root.IsEmpty()||ParentName.IsEmpty())return nullptr;const FString Name=ParentName;
  UMaterialInterface* Parent=Cast<UMaterialInterface>(StaticLoadObject(UMaterialInterface::StaticClass(),nullptr,*(Root/Name+TEXT(".")+Name),nullptr,LOAD_NoWarn|LOAD_Quiet));
  // A root without it draws main_alpha as before 2026-12-02 (inner layers through outer ones). Said once per root: OK
  // Studio's StudioDisplay31 silently had none until 2026-12-02 (Tools/prepare_face_materials.lua makes it per root).
- if(!Parent){static FCriticalSection Lock;static TSet<FString> Warned;FScopeLock Scope(&Lock);bool Seen=false;Warned.Add(Root,&Seen);
-  if(!Seen)UE_LOG(LogTemp,Warning,TEXT("OK main_alpha depth pass: material root %s has no %s, its parts draw without it (Tools/prepare_face_materials.lua)"),*Root,*Name);}
+ if(!Parent){static FCriticalSection Lock;static TSet<FString> Warned;FScopeLock Scope(&Lock);bool Seen=false;Warned.Add(Root+TEXT("|")+Name,&Seen);
+  if(!Seen)UE_LOG(LogTemp,Warning,TEXT("OK depth pass: material root %s has no %s, its parts draw without it (Tools/prepare_face_materials.lua)"),*Root,*Name);}
  return Parent;
 }
+UMaterialInterface* OKLoadForgeAlphaDepthParent(const FString& Root){return OKLoadRuntimeDepthParent(Root,OKForgeAlphaDepthParentName());}
 namespace {
  // Translucent material -> its depth pass, rooted while the translucent one lives (nothing else holds the pass until a
  // component takes it); unrooted when an entry is pruned. Raw pointers: nothing to destroy after the UObject system.
  TMap<TWeakObjectPtr<const UMaterialInterface>,UMaterialInterface*>& ForgeAlphaDepthPasses(){static TMap<TWeakObjectPtr<const UMaterialInterface>,UMaterialInterface*> M;return M;}
+ // Which of those passes is an eye white's: the two kinds share one registry (so every call site that applies or draws a
+ // pass needs no second path) but their switches are separate, or ok.ForgeAlphaDepth 0 would also take the eye whites'
+ // away and an on/off comparison of one would measure the other too.
+ TSet<TWeakObjectPtr<const UMaterialInterface>>& EyeWhiteDepthPasses(){static TSet<TWeakObjectPtr<const UMaterialInterface>> S;return S;}
+ bool IsEyeWhiteDepthPass(const UMaterialInterface* Pass){return Pass&&EyeWhiteDepthPasses().Contains(Pass);}
+}
+static void OKEyeWhiteDepthLiveSwitch(IConsoleVariable*);
+// **Default 0, and that is a measurement, not caution** (2026-12-14): at 1 the pass is made, registered and set as the
+// eye parts' overlay (`ok.EyeWhiteDepth 0` moves 12 of them on c07) -- and the picture does not change by one pixel, in
+// the face shot or with OK_FORGE_ALPHA_DEPTH_ONLY=1, which draws a part's overlay INSTEAD of the part. So the overlay
+// never reaches the depth buffer: these components' proxy does not draw it. Until that is found, 1 costs a dozen
+// overlay assignments and buys nothing, so it is off and the default picture is the one measured before it existed.
+static int32 OKEyeWhiteDepthStart(){const FString V=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_EYE_WHITE_DEPTH"));return V.IsEmpty()?0:FCString::Atoi(*V);}
+static TAutoConsoleVariable<int32> CVarOKEyeWhiteDepth(TEXT("ok.EyeWhiteDepth"),OKEyeWhiteDepthStart(),
+ TEXT("1: the eye white also draws in a depth-writing masked pass, as the original's sclera does (ZWrite On), so the iris's recessed rim -- and the opaque black ring its texture carries outside the iris disc -- would be hidden by it. 0 (default): the iris wins the whole overlap by draw priority, as before 2026-12-14. At 1 the pass is made and applied but does not yet reach the depth buffer (measured 0 px), so this is a lever for that work, not a fix. Live for the parts made while it was 1. OK_EYE_WHITE_DEPTH sets the starting value."),
+ FConsoleVariableDelegate::CreateStatic(&OKEyeWhiteDepthLiveSwitch));
+bool OKEyeWhiteDepthEnabled(){return CVarOKEyeWhiteDepth.GetValueOnAnyThread()!=0;}
+UMaterialInstanceDynamic* OKCreateEyeWhiteDepthPass(UMaterialInstanceDynamic* Translucent,UMaterialInterface* DepthParent){
+ UMaterialInstanceDynamic* M=OKCreateForgeAlphaDepthPass(Translucent,DepthParent);
+ if(M)EyeWhiteDepthPasses().Add(M);
+ return M;
 }
 void OKRegisterForgeAlphaDepthPass(const UMaterialInterface* Translucent,UMaterialInterface* Depth){
  check(IsInGameThread());if(!Translucent||!Depth)return;
@@ -977,16 +999,22 @@ UMaterialInterface* OKOverlayToDraw(const UMeshComponent* Comp){
 }
 // Every live component drawing a translucent material that has a depth pass: overlay off (0) or back on (1). Same frame,
 // same pose: the switch the regression compares across (ok.ForgeAlphaDepth 1 / 0 between two shots).
-static void OKForgeAlphaDepthLiveSwitch(IConsoleVariable*){
- if(!IsInGameThread())return;const bool On=OKForgeAlphaDepthEnabled();int32 Count=0;
+// bEyeWhite: the eye whites' passes, not main_alpha's (the two switches are separate, see EyeWhiteDepthPasses).
+static void OKDepthPassLiveSwitch(bool bEyeWhite,bool On,const TCHAR* Cvar){
+ if(!IsInGameThread())return;int32 Count=0;
  for(TObjectIterator<UMeshComponent> It;It;++It){UMeshComponent* Comp=*It;if(!IsValid(Comp)||Comp->GetNumMaterials()==0)continue;
-  // Off: every depth pass goes, also one left on a part whose material was swapped since (H scene ghost / glass).
-  if(!On){if(OKIsForgeAlphaDepthPass(Comp->GetOverlayMaterial())){Comp->SetOverlayMaterial(nullptr);++Count;}continue;}
+  // Off: every depth pass of this kind goes, also one left on a part whose material was swapped since (H scene ghost / glass).
+  if(!On){UMaterialInterface* Overlay=Comp->GetOverlayMaterial();
+   if(OKIsForgeAlphaDepthPass(Overlay)&&IsEyeWhiteDepthPass(Overlay)==bEyeWhite){Comp->SetOverlayMaterial(nullptr);++Count;}continue;}
   UMaterialInterface* Depth=OKForgeAlphaDepthPassFor(Comp->GetMaterial(0));
-  if(Depth&&Comp->GetOverlayMaterial()!=Depth){Comp->SetOverlayMaterial(Depth);++Count;}}
- UE_LOG(LogTemp,Display,TEXT("ok.ForgeAlphaDepth %d: %d part overlays switched"),On?1:0,Count);
+  if(Depth&&IsEyeWhiteDepthPass(Depth)==bEyeWhite&&Comp->GetOverlayMaterial()!=Depth){Comp->SetOverlayMaterial(Depth);++Count;}}
+ UE_LOG(LogTemp,Display,TEXT("%s %d: %d part overlays switched"),Cvar,On?1:0,Count);
 }
+static void OKForgeAlphaDepthLiveSwitch(IConsoleVariable*){OKDepthPassLiveSwitch(false,OKForgeAlphaDepthEnabled(),TEXT("ok.ForgeAlphaDepth"));}
+static void OKEyeWhiteDepthLiveSwitch(IConsoleVariable*){OKDepthPassLiveSwitch(true,OKEyeWhiteDepthEnabled(),TEXT("ok.EyeWhiteDepth"));}
 void OKApplyForgeAlphaDepthPass(UMeshComponent* Comp,const UMaterialInterface* Material){
- if(!Comp||!OKForgeAlphaDepthEnabled())return;if(UMaterialInterface* Depth=OKForgeAlphaDepthPassFor(Material)){Comp->SetOverlayMaterial(Depth);
+ if(!Comp)return;
+ if(UMaterialInterface* Pass=OKForgeAlphaDepthPassFor(Material);Pass&&!(IsEyeWhiteDepthPass(Pass)?OKEyeWhiteDepthEnabled():OKForgeAlphaDepthEnabled()))return;
+ if(UMaterialInterface* Depth=OKForgeAlphaDepthPassFor(Material)){Comp->SetOverlayMaterial(Depth);
   UE_LOG(LogTemp,Verbose,TEXT("OK main_alpha depth pass on %s (%s) material=%s"),*Comp->GetName(),*Comp->GetClass()->GetName(),*Material->GetName());}
 }
