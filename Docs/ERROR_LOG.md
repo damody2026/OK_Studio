@@ -29132,3 +29132,51 @@ c06 原作剖面：148 154 154 154 154 137 118 106 71 **55** 60 94 154 186 210 2
 证据：`Saved/Tests/EyeWhiteDepthDraw/`（六趟的三视图、`c07_outfit0_crop.png`、`c07_eyes_stack.png`、
 `c07_lefteye_stack.png`）。另记：当晚同一时段另一条线也在跑 c07 的读卡器，日志要按它开的卡与
 `OK eye white depth draw` 笔数认，不能按时间顺序认（我的四趟是 213535／213719／214055／214229）。
+
+## 2026-12-14 读卡器里那「第二个 preview actor」：是服装暖机，不是孤儿，也没有被画——但它吃掉约 870 MB／个
+
+12-02 记下的开口（读卡器里同时存在 `KKPreviewActor_3` 与 `_4`，后者不画却载了一整套不同服装的部件）
+这一轮查完了。**只查没改。**
+
+### 一、成因（一行）
+
+`UOKCharacterController::TickClothingPreviews`（[`Source/OpenKoikatsu/OKGalleryClothing.cpp:161`](Source/OpenKoikatsu/OKGalleryClothing.cpp)）
+对三种脱衣转移（`for(int32 Action:{100,101,103})`，`:184`）各算一个 `clothes=<9 个状态>` 的 key，
+**每个 key `SpawnActor<AKKPreviewActor>` 一个隐藏的完整角色**——自己的 Rust session（`Actor->Session=MoveTemp(Job->Session)`）、
+自己的贴图与材质（`BeginSessionLoad`），建的当下就 `SetActorHiddenInGame(true)` ＋ `SetActorTickEnabled(false)`，
+放进快取时再 `SuspendDisplayTicks(true)`（`:63`）。活快取封在 3 个（`:67`），换卡时 `ResetClothingPreviews` 退休上一组（`:46-54`）。
+
+⇒ **它不是载入失败的备援，也不是没被换掉的 `StalePreview`，而是换装的预热。** 12-02 看到 `_4` 穿的是
+`Top_4`／`o_shorts_b` 而 `_3` 穿 `TOP.002`／`Acc`／`o_shorts_a`——那正是同一套服装的**脱衣状态**，不是另一套服装。
+
+### 二、吃掉多少（同一张卡、同一个建置、两趟各自的行程）
+
+对照旋钮是现成的：`OK_NO_CLOTHING_WARM=1`（`OKGalleryClothing.cpp:118`）。
+
+| | actors | 部件 component | live（非隐藏） | working set | private |
+|---|---:|---:|---:|---:|---:|
+| 暖机开（预设） | **3** | **126** | 1 | **7,399 MB** | **8,680 MB** |
+| `OK_NO_CLOTHING_WARM=1` | **1** | **48** | 1 | **5,656 MB** | **6,946 MB** |
+| 差 | +2 | **+78** | 0 | **+1,743 MB** | **+1,734 MB** |
+
+⇒ **两个隐藏 actor ≈ +1.74 GB，约 870 MB／个**（这张卡：`19重绘爱莉希雅女仆v1.1`，`D:/KoikatuSunshinezz`）。
+读数来源：`ok.Debug.DumpParts` 的 `parts listed=… actors=… live=…`、`ok.Debug.SessionVerts` 的
+`live_actors=…`、以及进程的 working set／private（`Get-Process`）。**进程记忆体是个含杂讯的数**
+（两趟之间还有别的差异），但 actor 数与 component 数是精确的，而两趟同卡同操作。
+
+### 三、它会不会被画到：**不会**
+
+- `ok.Debug.SessionVerts` 只走**非隐藏**的 actor（`KKPreviewDebug.cpp:118` 的 `It->IsHidden()`），
+  两趟都回 `live_actors=1 session_parts=33 skel_components=16`——**一模一样**；
+  `ok.Debug.DumpParts` 自己也印 `live=1`（暖机开时 `actors=3 live=1`）。
+- 隐藏在 **actor 层**（`SetActorHiddenInGame(true)`）⇒ 元件的 scene proxy 根本不会建立，不进任何 pass。
+  所以「白吃资源」是对的说法，不是「画了两份」。
+- 旁证：12-02 在读卡器里藏掉 `_4` 独有的 `Top_4,o_shorts_b`，画面**一个像素都没变**（档案大小 248560 对基准 248604）；
+  藏掉 `_3` 的 `TOP.002,Acc,o_shorts_a` 则整件裙子消失。
+
+### 四、顺手更正我自己 12-02 的一条记录
+
+那天写「`reader_call open` 给的路径和实际开起来的不是同一张卡」——**那是我自己的参数错**：
+`open` 的参数名是 `path`，我送的是 `card`，于是它走了「两者皆无 ⇒ 开当前选中的那张」那一支。
+不是工具的缺陷。（这一轮用 `{"action":"open","path":"…"}` 一次就开对。）
+另记：这一轮 `reader_launch` 起来时 `cards_total=0`（卡墙没扫到），用显式 `path` 开卡不受影响；没查为什么，记着。
