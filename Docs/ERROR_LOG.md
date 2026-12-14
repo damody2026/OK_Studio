@@ -39,8 +39,43 @@
   分不出「找了没找到」「索引空」「问都没问」「没有索引」四种状态；`60cf21197` 让材质审计
   一趟一个资料夹，因为旧档名不带卡名，下一趟会把上一趟盖掉（今晚就因此少掉一个读數）。
 
-- **还没做的**：这一整批 KK 卡量测都是在 `oklib_active=false` 下跑的 ⇒ 盘点出来的「N 张卡有问题」
-  里有多少是这个造成的，没有重量过。
+- **而「为什麼那一趟没有库」查到底了：不是没装、不是没传，是被模式否掉。**
+  库在磁碟上（`oklib.json`、`mods_index.db` 3.91 MB、`sources.okidx` 1030 MB 都在），
+  而三趟 CLI 对同一张卡、同一个游戏根：
+
+  ```
+  ok-extract <游戏根> <out> <卡>                      ⇒ oklib_active=false  installed=false
+  OK_BASE_LIBRARY=<base_v1> ＋ 同一行命令              ⇒ oklib_active=false  installed=false  ← 逐字相同
+  ok-extract <游戏根> --oklib card <base_v1> <卡>      ⇒ oklib_active=true   rows=7273  installed=true
+  ```
+
+  ⇒ **设了 `OK_BASE_LIBRARY` 也没用**：只有 `--oklib`（OK 卡模式）才挂基础库。
+  而 `KKRuntimePoseModule.cpp:35 OKDefaultBaseLibrary()` 做的正是「设 `OK_BASE_LIBRARY`」，
+  它的註解自己写着「OK cards (okLb) take their shared resources from…」——**它本来就只为 OK 卡写的**。
+  ⇒ 这与 `README.md`「倉庫內容與匯入角色」那张表矛盾：表上写**指定遊戲路徑 ⇒ 基礎庫 ＋ 遊戲 mods/**，
+  实际是**只有游戏 mods/**。影响所有用游戏目录开原作卡的人，不只这 12 张卡、不只眼线。
+
+- **一行看起来像「库载入了」的 log，实际与开卡那一侧无关**——今晚三个人都差点被它骗过。
+  读卡器 log 里的 `OK reader mod index: 7273 GUID from …/base_v1 in 36 ms` 是
+  `OKGalleryWidget.cpp:1324` 的 **`FKKModIndex`**，UI 自己的索引，给列 mod／诊断用的；
+  **不是** Rust 的 `oklib` 挂载。两套东西同名不同物，而那个 7273 还和 CLI 的 `mods_index_rows=7273`
+  是同一个数，所以它看起来更像「库在开卡那一侧也在」。
+  ⇒ **同一个名字在两条路上是两个东西**，而这件事今晚在这一格里出现了三次
+  （`_MainTex` 的两条路、`installed=` 的两条路、这个索引的两条路）。
+
+- **结案的那一趟：带基础库，那片黑消失。**
+  读卡器没办法被叫去「对游戏根挂库」（那正是缺陷本身），所以改走一条已存在的路：
+  把 c07／c01 用 `--oklib card` 转成 OK 卡再在读卡器里开（OK 卡走 library 模式）。
+  ⇒ `oklib_active=true`、`mods_index_rows=7273`、**`substituted=0`**（替代分支一次都没跑）、
+  **画面乾淨**：没有从眉下包到颧骨的黑块，眼睛是正常的眼睑与睫毛。
+  ⇒ **眼线那一段从头到尾没有 bug**，要修的是上面那两件。
+
+- **今晚的读數按「依不依赖完整输入」分成两堆，待重量的不删只标**：
+  **待重量**：「12 张里只有 c07／c09 黑」「c01 乾淨」「2/12 带 mod head-detail id」
+  「c07 绑 145 B／c01 绑 28974 B」「`installed=false original=99999999`」，
+  以及所有用 `shoot_card_face.lua` ＋ 游戏根拍的像素读數。
+  **仍然成立**：`ForgeEye` 的 alpha 链、眼白深度孪生那一组（overlay 0 px／孪生 3031 px／50 mm 控制 0 px）、
+  `cf_O_eyeline_kage` 不走 `extract.rs:1890`、审计档名互相覆盖、那 145 B 的 SHA256。
 
 ## 2026-12-14 我照著 `may-build` 的措辭去請人「關掉編輯器」，而對方根本沒開編輯器——讀卡器**就是** `UnrealEditor.exe -game`
 
