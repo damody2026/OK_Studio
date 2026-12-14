@@ -70,6 +70,30 @@
   **画面乾淨**：没有从眉下包到颧骨的黑块，眼睛是正常的眼睑与睫毛。
   ⇒ **眼线那一段从头到尾没有 bug**，要修的是上面那两件。
 
+- **而「基础库当後援」只能在同一个游戏的库／树之间做——跨游戏不是补输入，是换内容。**
+  `F:\Koikatsu\Koikatsu1\Koikatu\mods` 只有 **86 个 zipmod**，含 `moderchan`／`Charamaker` 的两个
+  都不是 `CharamakerSupportMOD` ⇒ **树扫描回「只找到 1 个 GUID」是对的**，解析没有坏。
+  而这台机器上的基础库是从 **KKS** 树建的 ⇒ 拿它当这张 **KK** 卡的後援，等於**用另一个游戏的 mod
+  画这张卡**，而使用者看不出来——和这一笔的病同根。
+  ⇒ **後援同游戏限定**；这 12 张 KK 卡仍然会黑，**而那个黑是诚实的**：卡指名的 mod 真的不在这里。
+
+- **而「缺资源时要报缺口」这件事——它已经在了，我差点去重做一遍。**
+  读卡器对 c07 自己报过，连名字都对：
+
+  ```
+  OK absent mods: 3 for …/c07.png: com.Blanketman.AdditionalSkinMod,
+    moderchan.CharamakerSupportMOD, yamadamod.hairBArrange
+  ```
+
+  （`OKGalleryWidget.cpp:2892` 的 `FOkSession::AbsentCardMods`，画面上也列出来。）
+  我最初只看了最近 8 份 log、一行都没有，差一点记成「机制坏了」——
+  **而 1086 份 log 里有 555 份有这一行**，沉默只是因为 `shoot_card_face.lua` 那条拍摄路不跑这个检查。
+  ⇒ **沉默要有正面对照，而正面对照要在够大的母体上找**：8 份里的 0 和 1086 份里的 555
+  是同一个事实的两种读法，而前者会让人去重做一个已经存在的机制。
+
+- **一笔挂着**：`ok-extract --oklib card` 把 c09 转成 OK 卡 **EXIT=1 失败**（c07／c01 成功）。
+  不是这一题的阻碍，但它是一个真的失败，还没查。
+
 - **今晚的读數按「依不依赖完整输入」分成两堆，待重量的不删只标**：
   **待重量**：「12 张里只有 c07／c09 黑」「c01 乾淨」「2/12 带 mod head-detail id」
   「c07 绑 145 B／c01 绑 28974 B」「`installed=false original=99999999`」，
