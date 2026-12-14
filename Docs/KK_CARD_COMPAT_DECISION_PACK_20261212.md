@@ -314,6 +314,54 @@ bundle 转出），把它拿来写深度之后，c07 **虹膜右上角被吃掉�
 **而这一问不挡下一格**：上面的机制在 `_AlphaOptionZWrite=1` 之下成立，而「原作确实在遮」已由
 四之三那组臂直接量到（隐眼白则黑出现、连虹膜一起隐则黑消失）。
 
+### 四之三之三、眼眶那一大片黑：**是上眼线那张 8×8 不透明黑贴图，和深度无关**（2026-12-14，只读，e-dreamui）
+
+使用者点名「眼框的黑色 mask 要修正」之后查的。**结论：那片黑不是排序、不是深度、不是巩膜，
+是上眼线部件的 `_MainTex` 解析成了一张 8×8、整张不透明的黑贴图，而我们的 program 把它涂满整片眼睑。**
+
+#### 读数（两张卡各一趟离线 CLI，`ok-extract F:/Koikatsu/Koikatsu1/Koikatu <out> c07|c09.png`）
+
+| 部件 | 我方解析到的 `_MainTex` | alpha |
+|---|---|---|
+| **`cf_O_eyeline`（上眼线）** | **8×8**，c07 与 c09 **逐字节相同**（SHA256 `D3144CC6…`，而且是 c07 整个输出里唯一一个 145 B 的 png） | **A=255 100%，RGB 全 0** |
+| `cf_O_eyeline_kage`（眼线阴影） | **没有贴图**（manifest 里这个部件没有 `texture` 键） | — |
+| `cf_O_eyeline_low`（下眼线） | c07 **16×16**／c09 **512×512** | c07 **A=0 100%**；c09 **A=0 97.1%**、mid 2.8% |
+| `cf_O_mayuge`（眉毛） | 512×512 | **A=0 98.3%**、A=255 0.9% |
+| `cf_Ohitomi_L`（眼白） | 512×512 | **A=255 100%**（独立复核四之三那个 262,144 px 的读数） |
+| `cf_Ohitomi_L02`（虹膜） | 512×512 | A=0 86.0%、A=255 13.8% |
+
+⇒ **这一族的形状本来就在贴图的 alpha 里**——眉毛 98.3% 透明、c09 的下眼线 97.1% 透明就是**自带的对照**；
+**而上眼线这张是 8×8、整张不透明、整张黑。**
+
+我方 `ForgeEyeWhiteLod`（`toon_eyew_lod0`）的输出 alpha ＝ `_MainTex.a`、`_Color` 只读 `.rgb`
+（[`A_KK_CARD_COMPAT_READINGS_20261208.md:130`](A_KK_CARD_COMPAT_READINGS_20261208.md)），
+而上眼线那个槽吃的 tint 是 `card.eyelineColor`，c07 上是 **`[0,0,0,1]` 黑**（同上 `:1624`；
+**出现这个部件的正是 c07 与 c09 两张**）⇒ **整片上眼睑的 sheet 被涂成不透明黑。**
+
+#### 原作那一侧凭什么是淡的（出处）
+
+`kks_decomp/Assembly-CSharp/ChaControl.cs:4040-4046`——**一个 renderer 上两个材质**：
+`materials[0]` ← `EyelineUpTex`（眼线笔画）、`materials[1]` ← `EyelineShadowTex`（眼睑阴影），
+**两个都绑到 `ChaShader._MainTex`**，资产名带 `addStr = "_{headId}"` 后缀（`:4041-4043`）；
+`_Color` ＝ `fileFace.eyelineColor`（`:4054`），而那个颜色在捏人 UI 上**不带 alpha**
+（`ChaCustom/CvsEye01.cs:280` 的 `_useAlpha: false`）。
+
+⇒ **原作那一层的「淡」是 `_MainTex` 的 alpha 决定的，不是 `_Color`、也不是 clip**；`_Color` 只上色。
+⇒ 所以这件事的性质是**贴图解析**，不是着色链，也不是 recipe。
+
+#### 给 A 线藏臂的预测（直接可证伪）
+
+* 藏掉 **`cf_O_eyeline`** ⇒ **整片黑消失**（c07 与 c09 都该如此）；
+* 藏掉 `cf_O_eyeline_kage`（没贴图）与 c07 的 `cf_O_eyeline_low`（整张 A=0）⇒ **画面不动**。
+* **若藏掉 `cf_O_eyeline` 之后黑还在，这个成因就是错的**，回到巩膜那一侧。
+
+#### 答不出的那一问（明写缺什么）
+
+那张 8×8 到底是**真的资产**，还是**查不到时的退化值**。两张卡逐字节相同、又是 c07 输出里唯一的 145 B png
+⇒ **像**同一个退化值，**而我没有证据**。缺的是一次比对：上眼线那一行
+（c07 cat 412 id 1899、c09 id 9986，`A_KK_CARD_COMPAT_READINGS_20261208.md:1572-1573`）的
+`EyelineUpTex` 资产名（含 `_{headId}` 后缀）**对上**我方实际去查的那个名字——一行解析日志就够，这一轮没有。
+
 ## 四之二、這一夜被**撤回**的（列出來，是為了不要有人把它們再撿起來）
 
 | 撤回的結論 | 推翻它的是什麼 |
