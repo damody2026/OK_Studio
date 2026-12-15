@@ -522,6 +522,21 @@ GC（量測中自然觸發的那次＋量測剛結束那次；最差單幀是那
 - 第一次量（`route_j2`）同一幀是 303 ms，這次 0 是 208.7 ms；同版本兩趟之間的差就有這麼大，所以只看同一 stage 交錯跑的這兩趟。
 - 修後這一幀在 `route_k1` 排第 5（前 4 名都在進場）；最長一幀從這項換成進場的 198.8 ms。
 
+### 修第 3 項：證據截圖改在背景壓 PNG（`ok.Interaction.AsyncShot`，`065d8bc4a`；2026-12-15 量）
+
+改法見 `065d8bc4a`：就緒時的 `high-interaction.png` 仍由引擎在下一次繪製時讀回像素，但改綁 `OnScreenshotCaptured`，把 PNG 壓縮與寫檔丟到 thread pool（先寫 `.tmp` 再搬過去）；`ok.Interaction.AsyncShot 0` 是改之前的做法（引擎在遊戲執行緒上壓 PNG）。
+
+量法：stage `EFps1215a`（`74f7b5cf6`，`--skip-cook --skip-base --skip-patch`，`-PatchDir NH1115.patch`），視窗 1920×1080，獨占（`claim --need-gb 60`，`may-build` 回 go，量的時候整機只有這一個 Unreal、沒有編譯行程），**沒有 trace**，`t.HitchFrameTimeThreshold 15` + `stat dumphitches`。同一個執行檔、同一個遊戲行程裡開關一對一九次：先一次暖機（1，不計），再 0 1 1 0 0 1 1 0。每次開之前 `game_exec ok.Interaction.AsyncShot` 讀回，九次都是設定的值、`LastSetBy: Console`。讀數是 game.log 裡「Shared interaction ready」那行之後 0.3 秒內最長的一幀（dumphitches 的 `Thread Hitch` 行）。
+
+| AsyncShot | 第 1 次 | 第 2 次 | 第 3 次 | 第 4 次 | 位置 |
+|---|---:|---:|---:|---:|---|
+| 0（改前） | 187.7 ms | 183.6 ms | 182.6 ms | 179.1 ms | 都在就緒後 +0.22 s |
+| 1（改後） | 49.3 ms | 18.8 ms | 19.6 ms | 57.5 ms | 49.3／57.5 在 +0.09–0.10 s，另兩次沒有突出的幀 |
+
+- 0 的四次都重現了卡頓（179–188 ms，中位 183 ms），量具有接上；1 的四次都沒有。1 那兩次的 49／57 ms 落在就緒後第一、二幀，不是 0 卡頓的那個位置（+0.22 s），暖機那次（1）也是 +0.23 s 的 47.9 ms，沒有 180 ms 級的幀。那一幀約少 125–165 ms。
+- 這段時間其他幀都在 17–21 ms（就緒後幾秒「正在載入」提示還在、兩人剛開始播放），所以 1 的 18.8／19.6 就是一般幀。這不是穩態 FPS 的讀數。
+- 檔案：九張 `high-interaction.png` 都寫出來了（`Saved/StreetSocial/Play-20261215T212833/HighInteraction/<id>/`），全部 1920×1080、2.43–2.86 MB，System.Drawing 都能解碼，沒有殘留 `.tmp`。2.86 MB 的兩張正是 1 的 18.8／19.6 ms 那兩趟：她在另一個房間、背景不同（打開看過一張 2.86 MB、一張 2.43 MB 的，內容正常）。所以 1 那 49／57 ms 有沒有是跟著地點走、還是殘留的讀回成本，這九次分不出來；0 的四次全在 2.43 MB 那個地點。
+
 ## 2026-11-19 讀卡器行程的 RDG 串行對 1 對 1 的代價（e-fork-2）
 
 讀卡器為了迴避 GPU PageFault，整個行程以 `r.RDG.ParallelExecute=0` 啟動（`Docs/CARD_READER_DREAMGUI.md`），從讀卡器進的 1 對 1 也是串行。量了同一張卡、同一個動作、0 與 2 各兩趟（stage `EFork1119u`，1600×1000，獨佔）：
