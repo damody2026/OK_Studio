@@ -3892,6 +3892,7 @@ static constexpr float PenisRadiusCm=1.8f;
 // How far his root may be moved off her skin past where the pad puts it (AlignHim: RootDodge).
 static constexpr float RootDodgeMaxCm=20.f;
 static TAutoConsoleVariable<float> CVarHWrapTest(TEXT("ok.HScene.WrapTest"),0.f,TEXT("Test: every wrapped skin moved this many metres up her mesh instead (0 off)"));
+static TAutoConsoleVariable<float> CVarHWrapLog(TEXT("ok.HScene.WrapLog"),0.f,TEXT("Diagnosis: every switch on the way from his glans to her wrapped skin written to the log this often in seconds (0 off), the step that stopped it included"));
 static TAutoConsoleVariable<float> CVarHBackClipLead(TEXT("ok.HScene.BackClipLead"),8.f,TEXT("His penis folded under her back this many frames of his glans' way out further in (the morph is drawn after his pose is read)"));
 static TAutoConsoleVariable<int32> CVarHClothCover(TEXT("ok.HScene.ClothCover"),1,TEXT("1: her clothes are pushed out over her breasts and her belly lifted over his penis (belly_bulge::cover_deltas); 0 off"));
 static TAutoConsoleVariable<int32> CVarHClothCoverSplit(TEXT("ok.HScene.ClothCoverSplit"),0,TEXT("1: only her garments that reach her pushing skin (cover) or her jiggling thighs are skinned on the CPU (the rest stay on the GPU route, drawn the same); 0: all of them once one reaches (layered garments drawn by both routes fought for depth, 2026-11-11)"));
@@ -4524,7 +4525,15 @@ void UOKHScenePanel::ReadBulge(AKKPreviewActor* Girl,const FVector& Tip,const FV
      // her entrance alone.
      if(WrapMode==2||bWrapLineShown){const bool bLine=WrapMode==2;const bool bIn=!E.IsZero()&&TipInside>=6.f;
       Girl->SetWrapLine(bLine,E,Tip,bIn?Radius+.5f:0.f,OKWrapMaterialRoot());bWrapLineShown=bLine;}
-     WrapMs=float((FPlatformTime::Seconds()-WrapT0)*1000.);}
+     WrapMs=float((FPlatformTime::Seconds()-WrapT0)*1000.);
+     // Why her belly wrapped nothing, read rather than guessed (ok.HScene.WrapLog): every switch on the way from his glans
+     // to her moved skin, which is also what decides whether her clothes have a follow and a lift to work out at all
+     // (belly_bulge::cover_deltas takes these moves as its `delta`; with none, `follows_any` is false and the cloth
+     // cover's follow / lift stages never run -- 2026-12-16, measuring whether the GPU route agrees with the CPU one).
+     if(const float Every=CVarHWrapLog.GetValueOnGameThread();Every>0.f){const double Now=FPlatformTime::Seconds();
+      if(Now>=WrapLogAt){WrapLogAt=Now+double(Every);
+       UE_LOG(LogTemp,Display,TEXT("H wrap: mode %d async %d in %d (tip_inside %.2f cm, entrance %d) have %d verts %d cloth_parts %d cloth_verts %d glans %d bulge_part %d cover %d"),
+        WrapMode,bAsync?1:0,(!E.IsZero()&&TipInside>=6.f)?1:0,TipInside,E.IsZero()?0:1,bHave?1:0,D.Num(),ClothParts.Num(),ClothIdx.Num(),bGlans?1:0,BulgePart,CVarHClothCover.GetValueOnGameThread());}}}
     // His penis out through her back not drawn (user, 2026-11-02: "背部要直接把超出的部分不顯示"; her belly bones lift only
     // her belly): where the line from her entrance to his glans leaves her through skin facing away from her belly
     // (belly_bulge::back_exit), what of him is past it folds back along him to just under her skin there (clip_deltas),
@@ -4731,9 +4740,20 @@ void UOKHScenePanel::ReadPairSessions(){
     if(bHandsReading&&IsValid(Girl)&&IsValid(Him)&&AlignedHim==Him&&AlignedHer==Girl)ReadHands(Girl,Him);
     if(IsValid(Him)&&(PenisSetLength!=PenisLength||PenisSetScale!=PenisScale)&&Him->Session.SetPenisSize(PenisLength,PenisScale)){PenisSetLength=PenisLength;PenisSetScale=PenisScale;
         UE_LOG(LogTemp,Display,TEXT("H scene: his penis length x%.2f size x%.2f"),PenisLength,PenisScale);}
-    if(!IsValid(Girl)||!IsValid(Him)||AlignedHim!=Him||!HBone(Him,TEXT("J_dan100_00"),P0)||!Him->Session.PenisTip(Glans))return;
+    // The wrap's log above says nothing when this returns here, so say which step it was: a missing line is otherwise read
+    // as "the cvar is off" (2026-12-16).
+    if(!IsValid(Girl)||!IsValid(Him)||AlignedHim!=Him||!HBone(Him,TEXT("J_dan100_00"),P0)||!Him->Session.PenisTip(Glans)){
+     if(const float Every=CVarHWrapLog.GetValueOnGameThread();Every>0.f){const double Now=FPlatformTime::Seconds();
+      if(Now>=WrapLogAt){WrapLogAt=Now+double(Every);FVector Root;
+       UE_LOG(LogTemp,Display,TEXT("H wrap: not read -- her %d him %d aligned %d his root bone %d his glans %d"),
+        IsValid(Girl)?1:0,IsValid(Him)?1:0,(IsValid(Him)&&AlignedHim==Him)?1:0,(IsValid(Him)&&HBone(Him,TEXT("J_dan100_00"),Root))?1:0,
+        (IsValid(Him)&&Him->Session.PenisTip(Glans))?1:0);}}
+     return;}
     GlansFromRoot=Him->GetActorTransform().TransformPosition(AKKPreviewActor::UnityToActorLocal(Glans))+HimApplied-P0;bGlans=true;
     if(BulgedHer==Girl&&BulgePart!=INDEX_NONE)ReadBulge(Girl,P0+GlansFromRoot,&P0);
+    else if(const float Every=CVarHWrapLog.GetValueOnGameThread();Every>0.f){const double Now=FPlatformTime::Seconds();
+     if(Now>=WrapLogAt){WrapLogAt=Now+double(Every);
+      UE_LOG(LogTemp,Display,TEXT("H wrap: not read -- her bulge %d bulge_part %d"),BulgedHer==Girl?1:0,BulgePart);}}
     // In her, his penis runs along the way into her (her entrance to her lower spine, J_Ana for the back): the clips point
     // it where the original pins its tip at her entrance (Lookat_dan: cm_J_dan101 looks at k_f_kokan_00, dan109 stuck
     // there), so at the depth he goes here (a fifth to nine tenths of him, user R20) it came out of her belly or went into

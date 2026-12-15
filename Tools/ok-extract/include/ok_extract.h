@@ -223,6 +223,19 @@ int32_t ok_cloth_gpu_job(OkSession* s,int32_t part);
 int32_t ok_cloth_gpu_field(OkSession* s,uint32_t* out,uint32_t max);
 int32_t ok_cloth_gpu_garment(OkSession* s,int32_t part,uint32_t* out,uint32_t max);
 int32_t ok_cloth_gpu_moves(OkSession* s,int32_t part,uint32_t* out_idx,float* out_d,uint32_t max);
+/* ok.ClothGpuVerify (diagnosis, default off): with ok_cloth_gpu_set(2) a garment stays the GPU's and the CPU route's moves
+   are worked out as well, read here, so the two can be compared vertex by vertex in the one frame. */
+void ok_cloth_gpu_verify(int32_t on);
+int32_t ok_cloth_gpu_verify_moves(OkSession* s,int32_t part,uint32_t* out_idx,float* out_d,uint32_t max);
+/* And the positions those moves are measured from (the garment skinned as the CPU route draws it, before the push and the
+   jiggle): the GPU pushes from its own skinned positions, so the moves are comparable only where the baselines agree. */
+int32_t ok_cloth_gpu_verify_base(OkSession* s,int32_t part,float* out,uint32_t max);
+/* And how often the flip rounds halved each vertex's push: halving is the only `* 0.5` either route does, so a move 2^k
+   times the other's means the two counted k different flipped triangles. */
+int32_t ok_cloth_gpu_verify_halvings(OkSession* s,int32_t part,uint32_t* out,uint32_t max);
+/* And the stage the push works from: how far the cloth's follow and the lift moved each vertex (3 floats each). The two
+   routes' skinned positions agree to 0.3 um, so a push that differs must see a different `position + follow + lift`. */
+int32_t ok_cloth_gpu_verify_lift(OkSession* s,int32_t part,float* out_follow,float* out_lift,uint32_t max);
 /* As ok_belly_wrap_deltas, her skin moved by her belly bones, pushed by his penis as BetterPenetration's colliders push
    its belly DynamicBone (belly_bulge::bone_deltas). Same input and output. */
 int32_t ok_belly_bone_deltas(OkSession* s,const float* at,float radius,uint32_t* out_idx,float* out_d,uint32_t max);

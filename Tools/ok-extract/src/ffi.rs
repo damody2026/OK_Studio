@@ -248,7 +248,14 @@ pub unsafe extern "C" fn ok_penis_tip(s:*mut OkSession,out:*mut f32)->i32 {
     // The end of his penis mesh now (belly_bulge::penis_tip), his skeleton space, metres.
     let Some(s)=sess_ref(s) else{return -1;};
     if out.is_null() {return -1;}
-    let Some(p)=crate::belly_bulge::penis_tip(s) else{return 1;};
+    let Some(p)=crate::belly_bulge::penis_tip(s) else{
+        // Said once a reason, not once a frame: the caller asks every frame, and a silent `None` is what let the belly
+        // wrap stay switched off unnoticed.
+        static SAID:std::sync::Mutex<Option<&'static str>>=std::sync::Mutex::new(None);
+        let why=crate::belly_bulge::penis_tip_missing(s);
+        if let Ok(mut said)=SAID.lock(){if said.as_deref()!=Some(why){*said=Some(why);
+            ffi_log(1,&format!("ok_penis_tip: no glans read -- {why}"));}}
+        return 1;};
     std::ptr::copy_nonoverlapping(p.as_ptr(),out,3);0
 }
 #[no_mangle]
@@ -466,6 +473,57 @@ pub unsafe extern "C" fn ok_cloth_gpu_moves(s:*mut OkSession,part:i32,out_idx:*m
     let moves=crate::cloth_gpu::moves(&*s as *const OkSession as usize,part as usize);
     for (k,(j,d)) in moves.iter().enumerate().take(max as usize){*out_idx.add(k)=*j;for a in 0..3{*out_d.add(k*3+a)=d[a];}}
     moves.len() as i32
+}
+#[no_mangle]
+pub extern "C" fn ok_cloth_gpu_verify(on:i32) {
+    // ok.ClothGpuVerify (diagnosis, default off): with ok.ClothGpu 2 the garment stays the GPU's, and the CPU route's moves
+    // are worked out as well and kept apart (ok_cloth_gpu_verify_moves), so the gate compares the two in the one frame.
+    // It costs what the CPU route costs: the frame rate falls back to ok.ClothGpu 0's while it is on.
+    crate::cloth_gpu::set_verify(on!=0);
+}
+#[no_mangle]
+pub unsafe extern "C" fn ok_cloth_gpu_verify_moves(s:*mut OkSession,part:i32,out_idx:*mut u32,out_d:*mut f32,max:u32)->i32 {
+    // What the CPU route worked out this pose for a garment the GPU has (ok_cloth_gpu_verify): the same (vertex, move)
+    // as ok_cloth_gpu_moves, in the same space. Up to max; returns how many there are, 0 it moved nothing, -1 bad input
+    // **or nothing worked out this pose** (the flag was turned on after the solve): the gate must then compare nothing,
+    // not read it as "it moved nothing".
+    let Some(s)=sess_ref(s) else{return -1;};
+    if part<0||(max>0&&(out_idx.is_null()||out_d.is_null())) {return -1;}
+    let Some(moves)=crate::cloth_gpu::verify_moves(&*s as *const OkSession as usize,part as usize) else{return -1;};
+    for (k,(j,d)) in moves.iter().enumerate().take(max as usize){*out_idx.add(k)=*j;for a in 0..3{*out_d.add(k*3+a)=d[a];}}
+    moves.len() as i32
+}
+#[no_mangle]
+pub unsafe extern "C" fn ok_cloth_gpu_verify_base(s:*mut OkSession,part:i32,out:*mut f32,max:u32)->i32 {
+    // The positions this pose's verify moves were measured from (ok_cloth_gpu_verify): the garment skinned as the CPU
+    // route draws it, before the push and the jiggle, 3 floats a vertex in the same space as the moves. Up to max
+    // vertices; returns how many there are, -1 bad input or nothing worked out this pose.
+    let Some(s)=sess_ref(s) else{return -1;};
+    if part<0||(max>0&&out.is_null()) {return -1;}
+    let Some(p)=crate::cloth_gpu::verify_base(&*s as *const OkSession as usize,part as usize) else{return -1;};
+    for (k,v) in p.iter().enumerate().take(max as usize){for a in 0..3{*out.add(k*3+a)=v[a];}}
+    p.len() as i32
+}
+#[no_mangle]
+pub unsafe extern "C" fn ok_cloth_gpu_verify_halvings(s:*mut OkSession,part:i32,out:*mut u32,max:u32)->i32 {
+    // How often the CPU route halved each vertex's push in the flip rounds (ok.ClothGpuVerify): a move 2^k times the GPU's
+    // means the two counted k different flipped triangles. Up to max; returns how many, -1 bad input or none this pose.
+    let Some(s)=sess_ref(s) else{return -1;};
+    if part<0||(max>0&&out.is_null()) {return -1;}
+    let Some(c)=crate::cloth_gpu::verify_halve(&*s as *const OkSession as usize,part as usize) else{return -1;};
+    for (k,v) in c.iter().enumerate().take(max as usize){*out.add(k)=*v;}
+    c.len() as i32
+}
+#[no_mangle]
+pub unsafe extern "C" fn ok_cloth_gpu_verify_lift(s:*mut OkSession,part:i32,out_follow:*mut f32,out_lift:*mut f32,max:u32)->i32 {
+    // The stage the push works from (ok_cloth_gpu_verify): how far the cloth's follow and the lift moved each vertex,
+    // 3 floats each, in the same space. Up to max vertices; returns how many, -1 bad input or nothing this pose.
+    let Some(s)=sess_ref(s) else{return -1;};
+    if part<0||(max>0&&(out_follow.is_null()||out_lift.is_null())) {return -1;}
+    let Some((f,l))=crate::cloth_gpu::verify_lift(&*s as *const OkSession as usize,part as usize) else{return -1;};
+    for (k,v) in f.iter().enumerate().take(max as usize){for a in 0..3{*out_follow.add(k*3+a)=v[a];}}
+    for (k,v) in l.iter().enumerate().take(max as usize){for a in 0..3{*out_lift.add(k*3+a)=v[a];}}
+    f.len().min(l.len()) as i32
 }
 #[no_mangle]
 pub unsafe extern "C" fn ok_back_exit(s:*mut OkSession,at:*const f32,out:*mut f32)->i32 {

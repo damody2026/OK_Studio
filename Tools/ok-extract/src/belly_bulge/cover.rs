@@ -372,6 +372,10 @@ impl CoverField {
         let (follow, hugs) = self.follows(positions, nbr.as_ptr() as usize).unzip();
         let at: std::borrow::Cow<[[f32; 3]]> = match &follow { Some(f) => positions.iter().zip(f).map(|(p, v)| [p[0] + v[0], p[1] + v[1], p[2] + v[2]]).collect::<Vec<_>>().into(), None => positions.into() };
         let lifted = { let _trace = crate::native_profile::Scope::new(49); self.lift.as_ref().and_then(|l| l.moves(keep, &at, nbr, indices, hugs.as_deref())) };
+        // ok.ClothGpuVerify wants these two apart, before they are added together: the push works from
+        // `position + follow + lift`, so this stage decides what it sees (does nothing unless the gate asked).
+        if let Some(f) = follow.as_deref() { crate::cloth_gpu::lift_note(0, f); }
+        if let Some(l) = lifted.as_deref() { crate::cloth_gpu::lift_note(1, l); }
         let lifted = match (follow, lifted) { (Some(mut f), Some(l)) => { for (t, v) in f.iter_mut().zip(l) { for a in 0..3 { t[a] += v[a]; } } Some(f) }, (f, l) => f.or(l) };
         let Some(mut total) = lifted else { return self.pushes_from(keep, positions, nbr, indices, warm); };
         let moved: Vec<[f32; 3]> = positions.iter().zip(&total).map(|(p, v)| [p[0] + v[0], p[1] + v[1], p[2] + v[2]]).collect();
@@ -465,7 +469,9 @@ impl CoverField {
             }
             if halve.is_empty() { break; }
             for &k in &last { changed[k] = false; }
-            for &k in &halve { changed[k] = true;push[k] = push[k].map(|v| v * 0.5); }
+            // ok.ClothGpuVerify counts the halvings per vertex here: a move 2^k times the GPU's means k more or fewer of
+            // these (nothing else in either route multiplies by 0.5). Does nothing unless the gate asked for them.
+            for &k in &halve { changed[k] = true;push[k] = push[k].map(|v| v * 0.5);crate::cloth_gpu::halve_note(k); }
             last = halve;
         }
         Some(push)

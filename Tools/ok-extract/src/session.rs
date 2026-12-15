@@ -1675,15 +1675,32 @@ fn cloth_gpu_moves(key:usize,index:usize,part:&SessionPart,body:Option<&Skeleton
     assigned:Option<&AssignedWorldFrame>,cover:Option<&crate::belly_bulge::CoverField>) {
     // ok.ClothGpu 2: the GPU works it out (ClothCover.usf) once the maps it needs are found; until then, as below (which
     // finds them).
+    let mut verify=false;
     if crate::cloth_gpu::on_gpu() {
-        if let Some(revision)=crate::cloth_gpu::gpu_ready(key,index,part,cover.is_some_and(|c|c.follows_any())) {crate::cloth_gpu::put_gpu(key,index,revision);return;}
+        if let Some(revision)=crate::cloth_gpu::gpu_ready(key,index,part,cover.is_some_and(|c|c.follows_any())) {
+            crate::cloth_gpu::put_gpu(key,index,revision);
+            // ok.ClothGpuVerify: the garment stays the GPU's (the job above is what Unreal draws), and the CPU route is
+            // worked out as well below, kept apart (put_verify), so the gate compares the two **in the one frame**: two
+            // runs cannot be aligned, her clock and her hair keep moving (H_SCENE_120FPS_PLAN 2026-11-14 A/B).
+            if !crate::cloth_gpu::verifying() {return;}
+            verify=true;
+        }
     }
+    // Not `put` when verifying: it takes the garment off the GPU route (put_cpu), which is the behaviour being measured.
+    let keep=|moves|if verify{crate::cloth_gpu::put_verify(key,index,moves)}else{crate::cloth_gpu::put(key,index,moves)};
     let Some(runtime)=part.runtime_accessory.as_ref() else{return;};
-    let Some((positions,normals,_))=runtime.render_solved(body,head,policy,assigned) else{crate::cloth_gpu::put(key,index,Vec::new());return;};
+    let Some((positions,normals,_))=runtime.render_solved(body,head,policy,assigned) else{keep(Vec::new());return;};
+    // The gate needs the positions the moves are measured from as well: the GPU pushes from its own skinned positions.
+    if verify {crate::cloth_gpu::put_verify_base(key,index,positions.clone());}
     let mut moved=positions.clone();
+    if verify {crate::cloth_gpu::halve_begin(positions.len());crate::cloth_gpu::lift_begin(positions.len());}
     if let Some(cover)=cover{cover.cover(index,part,&mut moved);}
+    // The flip rounds' halvings per vertex, and the follow / lift the push worked from, for the gate to put beside the
+    // GPU's own (comparing only the two ends cannot say which stage the difference comes from).
+    if let Some(counts)=crate::cloth_gpu::halve_take(){crate::cloth_gpu::put_verify_halve(key,index,counts);}
+    if let Some(both)=crate::cloth_gpu::lift_take(){crate::cloth_gpu::put_verify_lift(key,index,both);}
     crate::thigh_jiggle::follow_own(key,index,part,&mut moved,&normals);
-    crate::cloth_gpu::put(key,index,crate::cloth_gpu::diff(&positions,&moved));
+    keep(crate::cloth_gpu::diff(&positions,&moved));
 }
 impl Drop for OkSession {
     fn drop(&mut self) { crate::px::release_group(self as *const Self as u64); crate::cloth_gpu::forget(self as *const Self as usize); crate::cloth_px::forget(self as *const Self as usize); }

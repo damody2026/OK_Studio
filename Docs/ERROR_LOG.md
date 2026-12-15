@@ -1,3 +1,65 @@
+## 2026-12-16 分离启动把 stdout 丢了，于是差点把别人的 Play 资料夹读成自己的量测
+
+要用 `OK_VISIBLE_SON=1` 起一支自己的游戏来量，第一次用 `Start-Process` 分离启动、**没有收输出**。
+那支很快就不见了（控制埠一直没起来），而同一分钟内 `Saved/StreetSocial/` 多了一个新的 Play 资料夹，
+里面还有 `OKControl /exec`、`/hscene` 的请求 —— 差一点就当成自己的来读。
+
+- **反证它不是我的**：那个 log 里写着 `visibleSonAlways=false`。我的行程设了 `OK_VISIBLE_SON=1`，
+  那一栏必定是 true（它是全域读环境变量的，连女角那几行也会印 true）。**用「我设的那个值在不在」来认行程，
+  比用时间戳或资料夹名可靠** —— 同一分钟内别的 session 也会起游戏。
+- **两个修正**：① 启动一律收着 stdout（`Tee-Object` 到档案），分离启动看不到失败原因；
+  ② 量测用自己的沙盒与埠（`-Sandbox EVerify -PortBase 48200`，控制埠 48210，以 `OK_CONTROL_PORT`
+  叫 `ok-game-mcp.exe call`），**不要抢预设埠** —— 同一个 checkout 里别的 session 正在用它。
+
+## 2026-12-16 一对一场景里他没有阴茎网格，于是她肚子包住他那一整家子静静地没在跑
+
+量衣服 GPU 守门的 `follow`／`lift` 两段时，三趟都量到「两边差 0」，而那两段其实**一次都没跑过**。
+往上追：`PenisTip()` 回 false ⇒ `OKHScene.cpp:4745` 当场 return ⇒ `ReadBulge` 一次都没被呼叫 ⇒
+wrap、`PenisClipDeltas`、`BellyBulgePast` 全部没跑。再往下，Rust 这边：
+
+```
+ok_penis_tip: no glans read -- no penis mesh part
+ok-extract: uncensor Penis displayed=false sex=0 card=- genderbender=Some(true) visibleSonAlways=false candidates=1
+```
+
+`candidates=1`（来源有）但 `visibleSonAlways=false` ⇒ `o_dankon` 被筛掉。而那个值来自环境变量
+`OK_VISIBLE_SON`（`card.rs:2490`），**全专案没有任何 UE 程式设定它**，尽管 `card.rs:2488` 的注解写着
+「which is what the H scene and the one-on-one need」。
+
+- **这一型**：`penis_tip()` 回 `None` **一声都没有**，而呼叫端把「读不到」直接当成「没有龟头」继续跑下去。
+  于是一整家子功能关着，画面不报错、log 不报错、量测工具也只看到一堆 0。
+  **「没有警报」又一次被读成「没发生」**（AGENTS.md 那条的又一个实例）。
+- **修的是警报不是行为**：`ok_penis_tip` 现在回空时按原因说一次（`no body skeleton` /
+  `no penis mesh part` / `no cm_J_dan100_00 bone` / `no skinned vertex`），走 `ffi_log`（`eprintln!` 在游戏里哑的）；
+  UE 侧加 `ok.HScene.WrapLog <秒>`（预设 0），在**两个提早 return 处也印**，否则「一行都没有」会被读成「cvar 没开」。
+- **顺带一个分不清就会错的细节**：UE 查的是 `J_dan100_00`，Rust 查的是 **`cm_J_dan100_00`**，不是同一个名字 ——
+  「根骨读到了」与「Rust 读得到龟头」本来就是两件事。
+- **还没做的**：街区该不该自己设 `OK_VISIBLE_SON`（行为改动，不归量测这条线决定）。
+
+## 2026-12-16 街区启动器等满 420 秒，而「global shader 编不过」第 0 帧就写进 log 了
+
+衣服 GPU 守门加第二块诊断缓冲（`LiftOut`），`game_launch` 等到超时才回：
+`the control channel did not come up in 420s`。而那一趟的 `game.log` 里，**第 0 帧**就有：
+
+```
+[2026.12.15-17.53.42:859][  0]LogShaderCompilers: Warning: 1 Shader compiler errors compiling global shaders for platform PCD3D_SM6:
+E:\OpenKoikatsu\Plugins\KKCrowdGpuPacking\Shaders\ClothCover.usf(0): Shader FOKClothCoverCS, Permutation 0, VF None:
+	Shader is using too many UAVs: 17 (only 16 supported)
+```
+
+- **碼的错**（已修）：一支 compute shader 最多 16 个 UAV，`ClothCover.usf` 的产品路径本来就用掉 15 个，
+  加上 `Diag` 正好 16，我再加一个就爆。诊断量折回 `Diag`（每顶点 10 个 word、`asuint` 存浮点）就回到 16。
+  **诊断量不该占产品路径的绑定槽。**
+- **工具的坑**（没改，先记）：启动器只看「控制通道有没有起来」，**不看 log 里已经出现的致命错**，
+  所以一个第 0 帧就注定失败的启动，要等满 420 秒才说话；而那 7 分钟里它看起来和「还在编 shader」
+  一模一样。**「还在等」和「已经死了」在读数里分不开** ——
+  这是 2026-12-16 这一型的第六张脸（前五：`.stage` 喂 smoke 报 all passed、smoke 的 stops 在游戏还活着时
+  报 ok、反面开关没生效却当成反面跑过、状态名取错、哨兵值混进真值栏；量具那三条见
+  [MEASUREMENT_RULES](MEASUREMENT_RULES.md) `4ba6df1c9`）。
+- **要修的话**（共用路径，动之前要先讲清楚影响面）：`run_street_social_development.lua` 等待期间顺便读
+  `game.log`，看到 `Shader is using too many UAVs`／`Shader compiler errors`／`Failed to compile` 就立刻失败
+  并把那几行印出来，不要等满逾时。注意它同时是街区、读卡器与 Studio 的启动路径。
+
 ## 2026-12-15 删「没在用的暂存档」之前没查有没有 junction 指着它 —— 删掉的是 C 树活着的 Intermediate
 
 整合那一轮用户要求「清掉没在用的暂存档」。我扫 C／D／E／F 四个槽的顶层目录，看到

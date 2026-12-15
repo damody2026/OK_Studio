@@ -390,6 +390,165 @@ CPU 蒙皮加晃動跟隨約 1.8 ms。每幀大約是解算時間再加 3 ms 顯
 
 上面證明「模式 2 與模式 0 一致」用的是截圖：0→2→0 三張，A（0 對 2）與 B（0 對 0′，只有動畫自己在動）比差值像素數，A < B 就算一致。它**能排除**的是看得出來的錯：衣服穿模、推開沒推、整件飄走、翻面、某一步整個沒跑。它**排除不了**的是「差一點點但一致地差」：位移差在幾個像素以內、或落在被遮住的地方、或和動畫本身的變化同量級時，A < B 照樣成立。所以它不是逐頂點等價的證據，只是「畫面上沒看到差」。逐頂點的 CPU 對 GPU 對照（讀回 GPU 位移，和 `ok.ClothGpu 0` 時 Rust 算的逐頂點比，印最大差與超標數，並做反面測試）到 2026-12-15 還沒有。
 
+#### 逐頂點的 CPU 對 GPU 守門（`ok.ClothGpuVerify`，2026-12-16 做，還沒定案）
+
+上一段說「逐頂點對照還沒有」，這一段是它。**碼還沒提交**（成因未清），讀數與裁決先記在這裡。
+
+**接點與做法**：`OKResidentGpuDeform.cpp:43/44` 是一個 `if / else if`，模式 2 走 `OKAddClothCoverPasses`、
+模式 1 走 `CreateStructuredBuffer(S.Displacement)`，**同一個變數、同一種版面（每個 source 頂點一個 `float4`）、
+同一個消費者**（`RuntimeDeform.usf` 的 `P += Displacements[].xyz`），所以比這個緩衝，不比畫出來的頂點（那頭
+還混了打包、量化與法線）。`ok.ClothGpuVerify`（獨立旗標，預設 0；**不塞成 `ok.ClothGpu 3`**，模式號是產品開關）
+開著時：Rust 照樣把這件衣服交給 GPU（產品路徑不變），**同一次 solve 裡也把 CPU 那份算完**，收在另一張表
+（`cloth_gpu.rs` 的 `VERIFY_*`，不碰 `MOVES`，因為 `put` 會連帶 `put_cpu` 把衣服從 GPU 路線拿下來 ——
+那就是把要量的東西改掉了）。**同一幀兩份，不是跑兩趟**：配對時鐘與頭髮物理一直在動，兩趟對不齊（上面
+2026-11-14 那次「騎乘位 A > B」其實是鏡頭還沒轉到位，就是這個教訓）。比對是**稠密**的（稀疏的
+`(index, delta)` 散射成每頂點一格），否則看不見「CPU 沒動、GPU 動了」那一類。
+
+**量到的（蘭 girl 9、正常位 1046、outfit 0、背景「街道」、1280×720、`-Editor` 路線、佔 slot1；`garments`／
+`vertices` 是跨幀累計，不是一幀的量）**：
+
+| 狀態 | 幀 | moved（累計） | base_max | base 超標 | drawn_max | >1e-5 | >1e-3 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 剛按下體位（含轉場） | 114 | 8.05 M | **1.8688 m** | 7.09 M | 1.8688 m | 7.10 M | 7.09 M |
+| 穩定 Idle | 860 | 5.39 M | **0.000000305 m** | **0** | 0.001674 m | 86 | 1 |
+| 抽插 WLoop | 449 | 28.52 M | 0.000000317 m | **0** | 0.010494 m | 10,985 | 797 |
+| 抽插 WLoop（第二窗） | 299 | 9.54 M | 0.000000305 m | **0** | 0.011162 m | 265 | 77 |
+
+1. **`ok.ClothGpu 1` 一直靠的那個假設第一次被量過**：它把 **Rust 算的位移加到 GPU 蒙皮出來的位置上**，
+   也就是暗含「GPU 蒙皮 ＝ Rust 蒙皮」。量到的是 **0.31 µm、超過 10 µm 的頂點 0 個** ⇒ **成立**。
+   （這也是為什麼位移可以逐頂點比：底座相同，差的才是位移本身。）
+2. **轉場不能讀**：剛換體位那一窗 `base` 差 **1.87 m**（她整個人換位置的距離），期望值與 GPU 的 palette
+   隔著一次換姿勢。⇒ **`base` 一超標，那一窗的 move／drawn 讀數就不能用**，裁決判 **INVALID 不判 FAIL**
+   （那是量具的問題，不是產品的）。`base` 這一段就是守門自己的自檢。
+3. **剩下的差分兩個機制**，兩個都發生在正常遊玩的狀態裡：
+
+   **其一（已坐實）：共用一個硬門檻上的雙穩判定。** 翻面檢查
+   （`ClothCover.usf:323` ↔ `cover.rs:464`，同一個 `0.2`、同一個 `<=`）只要落在不同側，那個頂點的 push 就
+   差**正好一次減半**；而減半是兩條路線裡唯一的 `* 0.5`，0.5 在二進位浮點上精確 ⇒ **差 2 的 k 次冪 ⇔
+   兩邊數到的翻面三角形數差 k**。診斷印兩邊的減半次數，`ratio == 2^(差)` 吻合到五、六位
+   （2.000000／0.500001／0.124995／0.062501／0.031246／15.999890／32.000164），而門檻餘量貼在零
+   （448 筆小於 5e-10、約 150 筆落在 1e-9～1e-8）。**同一個頂點（`part=51` 的 8609／8611）在相鄰幾幀之間
+   來回換邊**（784 幀 `gpu=0,cpu=5`、830 幀 `gpu=5,cpu=0`）⇒ 不是「GPU 算錯」，是兩條路線各自每幀落在
+   不同側。被它影響的頂點要麼被推 1.18 mm、要麼幾乎不推（0.037 mm），中間沒有過渡。
+
+   **其二（未解，2026-12-16 立案）：和翻面無關的那一類。** 254 筆，跨**第 36～991 幀、9 件衣服**
+   （38/39/40/41/49/51/53/54/60），`halvings` 兩邊都 0（246/254），`flip_edge` 停在初始值 ——
+   意思是**那個頂點周圍沒有任何三角形成為翻面候選**（`FlipSetK` 要「三個角不全為零」且「有面積」才置旗），
+   所以「沒進過翻面檢查」對 GPU 為 0 的那 118 筆是**結果不是原因**。分三支：GPU 為 0 的 118、CPU 為 0 的 81、
+   **兩邊都推但比值任意的 55**（0.4065、0.1199、1.2015、1.1469 …… 不是 2 的冪）。
+   `cell_fraction` 最小 0.0019（≈50 µm，是位置噪聲 0.31 µm 的 150 倍）⇒ **`floor(C/REACH_M)` 的格子
+   binning 全量否證**；`flat_triangles` 全為 0 ⇒ **接縫上的退化三角形不參與**。
+   線索：那 55 筆裡出現**成對的頂點**（`part=41` 的 1086/1087、1088/1089）**讀數逐位相同** ——
+   同一個幾何位置的重複頂點（UV 接縫裂開那種），**不被任何三角形引用** ⇒ 既無候選也無減半 ⇒
+   它的推開只能從環狀擴散來，而環狀擴散吃的是鄰居表與 `Lifted`。
+   而 `Moved(J)=Pos[J]+Lifted(J)`（`usf:277`）裡，**`Pos` 量過了（0.31 µm），`Lifted`（follow＋rise）一次
+   都沒量過** —— 它是目前唯一沒被核對、卻直接決定推開輸入的中間量。下一刀從它開始。
+
+**門檻（2026-12-16 裁決）**：
+- **凍**：`ok.ClothGpuVerifySoft` = 1e-5 m（噪聲底 3.1e-7，約 30 倍餘裕）、`ok.ClothGpuVerifyHard` = 1e-3 m。
+  兩個數寫在這裡，**不要只留在 cvar 的預設值裡**：預設值會被後來的人改，這裡的理由不會。
+- **凍**：`base` 超標 ⇒ INVALID；`garments == 0` ⇒ **NO-DATA 不判 PASS**（旗標沒生效、模式不是 2、
+  沒有衣服上 GPU 都落在這裡）；沒有基準 ⇒ NO-BASELINE（位移單獨說不出畫出來的布對不對）。
+- **不凍**：`drawn`。定「容許 0.01% 超硬帶」等於替還沒查清的發散發免死金牌，定「必須 0」等於把沒查的缺口
+  寫成標準。而且**在現行演算法下 `drawn_over_hard == 0` 不可能恆成立**：不是精度不夠，是一個硬門檻上的
+  雙穩判定，同一頂點下一幀還會換邊。要讓它恆為 0 得給那個判定遲滯、或改成連續權重 ——
+  **那是產品行為的改動，不歸這條守門線決定**。所以 `drawn` 目前是「報數字＋列頂點」，不設 PASS/FAIL。
+- **smoke 解析不到報表那一行就直接 FAIL**，不准因為沒讀到數字而放行。
+
+**`follow` 與 `lift` 這兩段到現在一個有效樣本都沒有（2026-12-16，未解決）**：
+
+三趟（正常位 idle／抽插、種付壓制抽插、她高潮後）量下來，這兩段的最大差都是 **0**，而同一行的
+`with_follow`／`with_lift`（這一窗有幾件衣服的那兩段是開著的）也都是 **0**。
+**「兩邊一致」和「兩邊都沒跑」在讀數裡長得一樣**，所以那個 0 不能當成驗過
+（規矩那一節：[MEASUREMENT_RULES](MEASUREMENT_RULES.md)「一個永遠為零的量會一直點頭」）。
+守門為此多報 `samples=`（兩邊至少一邊非零的筆數）與 `not_exercised=`，樣本數 0 的段印 `NOT-EXERCISED`。
+
+**開關那條鏈（讀出來的，不是猜的）**：
+`follows_any` 要 `delta.is_some()`（`cover.rs:211`）→ `delta` 來自 `body_moves`（`:192`）→ H 場景傳進來的是
+她肚子的 wrap 位移（`KKPreviewActor.h:379`；讀卡器那條路是 **no belly moves**，而且 `bUsePrivateGpuPlayback`
+註解寫著「opt in only while the interaction scene owns playback」⇒ **整條衣服 GPU 路徑只在 1 對 1 場景跑**，
+讀卡器裡量不到）→ wrap 要 `!E.IsZero() && TipInside >= 6 cm`（`OKHScene.cpp:4512`／`:4518`，`TipInside` 是他的
+龜頭沿自己的軸越過她入口的公分數，`:4856`）→ 而整個 wrap 區塊只在
+`BulgedHer==Girl && BulgePart!=INDEX_NONE` 時才被呼叫（`:4736`）。
+
+**量到的**：插入靜止時 `tip_inside = 6.36`（**過了 6 的門檻**），`BulgePart = 0`
+（log：`H scene: belly bulge morphs on part 0, opening kokan.open`），`ok.HScene.Wrap` 與 `WrapAsync` 都讀回 1，
+**可是 `wrap_verts = 0`、`wrap_ms = 0`、`wrap_solve_ms = 0`** —— 那個區塊連時間都沒計到。
+⇒ **門檻不是攔住它的那一關**，斷點在更上游，而剩下的候選（`PenisTip()` 讀不讀得到龜頭 ⇒ `bGlans`）
+從面板的 view 看不出來。
+
+**走錯過的兩條，記下來省得重走**：
+- **換體位**（種付壓制、她高潮）：`with_follow` 照樣 0。姿勢不是開關，別再試。
+- **`ok.HScene.WrapTest`**（「every wrapped skin moved this many metres up her mesh instead」）**不能拿來製造正面樣本**：
+  它是在已經產生的那組 `D` 上改寫（`:4519`），`D` 空的時候什麼也造不出來。**反面測試的鉤子不是正面樣本的來源。**
+- 懷孕（`/hscene {"preg":{"belly":…}}`）也不通：`ApplyPregnancy` 走 `ApplyEditorMods` **重建她的身體幾何**，
+  不會變成 `body_moves`。
+- `2023` 是 `PenisPanelToggle`（陰莖設定**面板**收合），不是把他的部件藏起來（`OKHScene.h:247`）——
+  原本以為「隱藏」會讓 `PenisTip()` 讀不到，這條假設作廢。
+
+**打開之後的第一組讀數（2026-12-16，`OK_VISIBLE_SON=1` 的量測行程，沙盒 EVerify、控制埠 48210、洛天依、正常位）**：
+
+| 窗 | `with_follow` | `drawn` / `base` / `move` 最大 | **`follow`** | **`lift`** | 裁決 |
+|---|---:|---:|---:|---:|---|
+| 插入靜止 | 3591（`not_exercised=none`） | **2.75e-7** / 2.75e-7 / 1.21e-7，超硬帶 **0** | 樣本 441,797，**最大 4.95e-2** | 樣本 3,584，最大 1.70e-3 | PASS |
+| 抽插 WLoop | 2817 | **2.76e-7** / 2.76e-7 / 1.85e-7，超硬帶 **0** | 樣本 286,109，**最大 5.65e-2** | 樣本 869，最大 4.42e-2 | PASS |
+
+**那兩段終於有樣本了**（`not_exercised=none`，這是這條線第一次）。但**中間兩段差到 5 公分、頭尾卻對到 0.2 µm，
+這組讀數自相矛盾**：`Moved(J)=Pos[J]+Lifted(J)`，follow 真差 5 公分的話畫出來的布不可能只差 0.2 µm。
+⇒ **所以不把它當成發散報出去**，先當**量具自己的問題**查：兩邊很可能根本不是同一個量
+（最可能是**差一幀** —— `WrapAsync=1` 下 cover 在工作執行緒上算、下一幀才取，而 `drawn`／`base` 兩端同屬一個 job，
+中間這兩段的 CPU 擷取未必和 GPU 那一幀的 `Follow[J]`／`Rise[J]` 對齊）。**成因未清之前，這兩欄不作數。**
+順帶：這一輪的 `drawn` 乾淨到 2.8e-7（之前蘭那幾窗是 1e-2、有超硬帶），**人與服裝不同**，兩者不能互相推論。
+
+**斷點讀出來了（2026-12-16）：他沒有陰莖網格，所以整個 wrap 從來沒跑過。**
+
+`ok.HScene.WrapLog 2` 每一幀、每一個狀態（口交 pose、正常位 Idle、**插入後 InsertIdle**）印的都是同一行：
+
+```
+H wrap: not read -- her 1 him 1 aligned 1 his root bone 1 his glans 0
+```
+
+`Him->Session.PenisTip()` 回 false ⇒ `:4745` 當場 return ⇒ **`ReadBulge` 一次都沒被呼叫**（所以 `wrap_ms` 與
+`wrap_solve_ms` 恰好是 0 —— 那一行賦值在兩條分支之外，async 也會跑到，兩個都是 0 就代表整段沒執行；
+`bulge_at=""`、`belly_out=-1` 是同一件事的旁證，它們在 `ReadBulge` 末尾才寫）。
+⇒ 連帶把「顶点表没建」那條假設**從構造上**排除：`BellyWrapPrepare()` 在 wrap 區塊內，那一整段沒被走到。
+
+再往下一層，Rust 這邊的 `ok_penis_tip` 現在會說出原因（新增，按原因只說一次，走 `ffi_log`）：
+
+```
+LogOkExtract: Warning: ok_penis_tip: no glans read -- no penis mesh part
+```
+
+而開卡時的那行把三個輸入都印了：
+
+```
+ok-extract: uncensor Penis displayed=false sex=0 card=- genderbender=Some(true) visibleSonAlways=false candidates=1
+```
+
+`candidates=1`（**來源有**）、`card=-`（他的卡沒寫 `DisplayPenis`）、`visibleSonAlways=false`
+⇒ `genital_shown` 判 false ⇒ `o_dankon` 被 `retain` 掉 ⇒ session 裡沒有陰莖部件。
+
+**而那個 `visibleSonAlways` 是由 `OK_VISIBLE_SON` 決定的（`card.rs:2490`），全專案沒有任何 UE 程式設定它**
+（grep 只有 Rust 讀的那兩行與文檔），儘管 `card.rs:2488` 的注解寫著
+「`OK_VISIBLE_SON=1` turns it on, **which is what the H scene and the one-on-one need**」。
+⇒ 街區這個行程裡沒人設它 ⇒ **1 對 1 場景裡他沒有陰莖網格，於是 wrap、`PenisClipDeltas`、`BellyBulgePast`
+這一家子全都靜靜地沒在跑，而且一聲警告都沒有**（這條警報就是為此補的）。這已經超出這條守門線的範圍，
+是否該由街區自己設這個環境變數，交協調者分派。
+
+量這條線用：`$env:OK_VISIBLE_SON=1` 之後自己跑 `Tools\run_street_social_development.lua -Control -Editor`
+（子行程繼承環境變數；`game_launch` 不帶環境變數），**不改產品預設、不提交任何開關**。
+
+⇒ 讀那條鏈自己的開關的工具（已做）：`ok.HScene.WrapLog <秒>`（預設 0）每隔幾秒印
+`mode / async / in / tip_inside / entrance / have / verts / cloth_parts / cloth_verts / glans / bulge_part / cover`，
+而且**在兩個提早 return 的地方也印**（`:4734` 的「her／him／aligned／his root bone／his glans」與 `:4736` 的
+`bulge_part`）—— 否則「一行都沒有」會被讀成「cvar 沒開」。
+
+**順手記的兩件**：
+- **用 cvar 在不在，證明跑的是哪一支二進位**：`ok.ClothGpuVerify` 第一次讀回是 `Constructor: 0` ——
+  舊的執行檔根本沒有這個 cvar，所以「讀得到」本身就證明那是剛建的那支。
+- 這一輪踩到的三個量具錯誤（印九位小數讓「小於最小可印單位」變成「恆等於零」、哨兵值與真讀數混在同一欄、
+  只讀 worst N 或前幾幀就說「全部」「只在」）寫進 [MEASUREMENT_RULES](MEASUREMENT_RULES.md)（`4ba6df1c9`）。
+
 #### 2026-12-15 重量（整合後，Integ1215E）：只有 idle 是乾淨的
 
 條件：stage `Integ1215E`（`ad09dae99`），沙盒 E120，1920×1080，獨佔（`claim --need-gb 60`，整機只有這一個 Unreal、沒有編譯），無 trace。蘭（girl 9），正常位 1046，背景「街道」。同一個遊戲行程裡 `ok.ClothGpu` 2 0 2 0 交替，每次設完都 `game_exec ok.ClothGpu` 讀回（全部是設定值、`LastSetBy: Console`），等 5 秒，再 8 次 `/fps`（GAverageFPS）取平均。

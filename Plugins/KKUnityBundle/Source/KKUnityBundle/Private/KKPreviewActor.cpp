@@ -185,6 +185,16 @@ static TAutoConsoleVariable<int32> CVarOkPrivateGpuStreams(TEXT("ok.Animation.Pr
 static TAutoConsoleVariable<int32> CVarOkClothGpu(TEXT("ok.ClothGpu"),2,TEXT("2 (default): her garments' cloth push and thigh jiggle worked out on the GPU (ClothCover.usf); 1: only the moves added on the GPU; 0: drawn from CPU vertices"));
 static int32 OKClothGpuMode(){const int32 Mode=FMath::Clamp(CVarOkClothGpu.GetValueOnGameThread(),0,2);static int32 Sent=-1;if(Sent!=Mode){Sent=Mode;FOkSession::SetClothGpu(Mode);}return Mode;}
 static bool OKClothGpuOn(){return OKClothGpuMode()>=1;}
+// ok.ClothGpuVerify (diagnosis, default off): with ok.ClothGpu 2 the garment stays the GPU's **and** the solve works the
+// CPU route's moves out as well, so OKClothCoverGpu can compare the two vertex by vertex in the one frame (two runs cannot
+// be aligned: her clock, her hair and the insertion keep moving). It costs what the CPU route costs: the frame rate falls
+// back to ok.ClothGpu 0's while it is on, and what is drawn does not change (the GPU's moves are still what is added).
+static TAutoConsoleVariable<int32> CVarOkClothGpuVerify(TEXT("ok.ClothGpuVerify"),0,TEXT("Diagnosis: ok.ClothGpu 2 also works the CPU route's cloth moves out and compares them vertex by vertex (ok.ClothGpuVerifyStats). 0 (default) off; costs ok.ClothGpu 0's frame rate"));
+static bool OKClothGpuVerifying(){
+ const bool bOn=OKClothGpuMode()>=2&&CVarOkClothGpuVerify.GetValueOnGameThread()!=0;
+ static int32 Sent=-1;if(Sent!=int32(bOn)){Sent=int32(bOn);FOkSession::SetClothGpuVerify(bOn);}
+ return bOn;
+}
 // Skirts and sleeves as PhysX cloth (ok_extract cloth_px + OKPhysXSecondary PxDeformableSurface on the GPU, user 2026-11-20).
 // The cloth region, its pins and max distances come from the garment's skirt/arm bone weights; the skirt's DynamicBones stay
 // off while it is cloth. 0 gives the DynamicBones back. See Docs/CLOTH_PHYSX_SKIRT_SLEEVE.md.
@@ -8932,7 +8942,30 @@ bool AKKPreviewActor::UpdatePrivateGpuDisplay(FKKLoadedPart& Part,bool AllowPrep
    if(ClothFieldFrame!=GFrameCounter){ClothFieldFrame=GFrameCounter;TArray<uint32> Field;ClothField.Reset();if(Session.ClothGpuField(Field))ClothField=MakeShared<const TArray<uint32>,ESPMode::ThreadSafe>(MoveTemp(Field));}
    ClothJob.Field=ClothField;ClothJob.Garment=State.ClothGarment;
    if(!OKMakeClothCoverJob(ClothJob)||ClothJob.VertexCount!=uint32(State.Source.Vertices.Num()))ClothJob=FOKClothCoverJob();
-   else if(Box.IsValid)Box=Box.ExpandBy(15.);
+   else{
+    if(Box.IsValid)Box=Box.ExpandBy(15.);
+    // ok.ClothGpuVerify: what the CPU route worked out for this same garment this same frame, carried with the job for the
+    // gate to compare against (it is not drawn: the GPU's moves still are).
+    if(OKClothGpuVerifying()){
+     TArray<FVector4f> Expected;float Unused=0.f;
+     if(Session.ClothGpuMoves(Part.SessionIndex,State.Source.Vertices.Num(),Expected,Unused,true)&&Expected.Num()==State.Source.Vertices.Num()){
+      ClothJob.Verify=MakeShared<const TArray<FVector4f>,ESPMode::ThreadSafe>(MoveTemp(Expected));ClothJob.Label=Part.SessionIndex;
+      // And the positions those moves are measured from: the GPU pushes from its own skinned positions, so the gate can
+      // only read the moves against each other where the two baselines agree (2026-12-16).
+      TArray<FVector3f> Base;
+      if(Session.ClothGpuVerifyBase(Part.SessionIndex,State.Source.Vertices.Num(),Base))
+       ClothJob.VerifyBase=MakeShared<const TArray<FVector3f>,ESPMode::ThreadSafe>(MoveTemp(Base));
+      // And the flip rounds' halvings, so the gate can say why a move differs where it does.
+      TArray<uint32> Halvings;
+      if(Session.ClothGpuVerifyHalvings(Part.SessionIndex,State.Source.Vertices.Num(),Halvings))
+       ClothJob.VerifyHalvings=MakeShared<const TArray<uint32>,ESPMode::ThreadSafe>(MoveTemp(Halvings));
+      // And the stage the push works from (follow, lift): the two ends agreeing says nothing about the middle.
+      TArray<FVector3f> Follow,Lift;
+      if(Session.ClothGpuVerifyLift(Part.SessionIndex,State.Source.Vertices.Num(),Follow,Lift)){
+       ClothJob.VerifyFollow=MakeShared<const TArray<FVector3f>,ESPMode::ThreadSafe>(MoveTemp(Follow));
+       ClothJob.VerifyLift=MakeShared<const TArray<FVector3f>,ESPMode::ThreadSafe>(MoveTemp(Lift));}}
+    }
+   }
   }
   float Longest=0.f;
   if(!ClothJob.IsValid()&&Session.ClothGpuMoves(Part.SessionIndex,State.Source.Vertices.Num(),Pose.Displacement,Longest)&&Longest>0.f&&Box.IsValid)Box=Box.ExpandBy(double(Longest)*100.+.1);}

@@ -19,7 +19,76 @@ static WANTED: Mutex<Option<HashMap<usize, [Vec<usize>; 2]>>> = Mutex::new(None)
 /// Per (session, part): this pose's moves.
 static MOVES: Mutex<Option<HashMap<(usize, usize), Vec<(u32, [f32; 3])>>>> = Mutex::new(None);
 
+/// ok.ClothGpuVerify: the CPU route's moves worked out as well for a garment the GPU has taken, kept apart from `MOVES`
+/// (which is what Unreal draws), so the gate can compare the two **in the one frame**. Diagnosis only, default off: it
+/// costs what the CPU route costs, so the frame rate falls back to ok.ClothGpu 0's.
+static VERIFY: AtomicBool = AtomicBool::new(false);
+/// Per (session, part): this pose's moves as the CPU route works them out, while the GPU does the same garment.
+static VERIFY_MOVES: Mutex<Option<HashMap<(usize, usize), Vec<(u32, [f32; 3])>>>> = Mutex::new(None);
+/// Per (session, part): and the positions those moves are **measured from** (render_solved, before the push and the
+/// jiggle). The GPU pushes from its own skinned positions (ClothCover.usf `Moved`), so the two sets of moves are only
+/// comparable where the two baselines agree: the gate has to see both (2026-12-16; a push lands the cloth on her skin,
+/// so a different baseline gives a different move and the **same** drawn position).
+static VERIFY_BASE: Mutex<Option<HashMap<(usize, usize), Vec<[f32; 3]>>>> = Mutex::new(None);
+
 pub fn set_on(on: bool) { ON.store(on, Ordering::Relaxed); }
+pub fn set_verify(on: bool) { VERIFY.store(on, Ordering::Relaxed); }
+pub fn verifying() -> bool { VERIFY.load(Ordering::Relaxed) }
+pub fn put_verify(session: usize, part: usize, moves: Vec<(u32, [f32; 3])>) {
+    VERIFY_MOVES.lock().unwrap().get_or_insert_with(HashMap::new).insert((session, part), moves);
+}
+/// What the CPU route worked out this pose for a garment the GPU has. None: nothing was worked out (not verifying, or the
+/// flag was turned on after this pose's solve) -- which is **not** the same as "it moved nothing" (Some, empty), and the
+/// gate must not read the one as the other: every vertex the GPU moved would count as a difference.
+pub fn verify_moves(session: usize, part: usize) -> Option<Vec<(u32, [f32; 3])>> {
+    VERIFY_MOVES.lock().unwrap().as_ref().and_then(|m| m.get(&(session, part)).cloned())
+}
+// ---- ok.ClothGpuVerify: how often each vertex's push was halved (cover.rs pushes_from's flip rounds)
+// Halving is the only `* 0.5` either route does, and 0.5 is exact in binary floating point, so a GPU move that is the CPU's
+// times 2^k means the two counted k different flipped triangles round that vertex (2026-12-16). The gate prints both counts
+// to see whether that is really what happens. Per worker thread: the garment's `cover` runs on one.
+thread_local! { static HALVE: std::cell::RefCell<Option<Vec<u32>>> = const { std::cell::RefCell::new(None) }; }
+pub fn halve_begin(n: usize) { HALVE.with(|h| *h.borrow_mut() = Some(vec![0; n])); }
+pub fn halve_note(j: usize) {
+    HALVE.with(|h| { if let Ok(mut b) = h.try_borrow_mut() { if let Some(v) = b.as_mut() { if let Some(c) = v.get_mut(j) { *c += 1; } } } });
+}
+pub fn halve_take() -> Option<Vec<u32>> { HALVE.with(|h| h.borrow_mut().take()) }
+// ---- ok.ClothGpuVerify: the stage between the skinned positions and the push (cover.rs `pushes`: the cloth that hugs her
+// skin follows it, what hangs loose is lifted over it). The push works from `position + follow + lift`, so two routes whose
+// skinned positions agree to 0.3 µm can still push differently if this stage differs -- and nobody had compared it
+// (2026-12-16: comparing only the two ends cannot say which stage broke).
+thread_local! { static LIFT: std::cell::RefCell<Option<(Vec<[f32; 3]>, Vec<[f32; 3]>)>> = const { std::cell::RefCell::new(None) }; }
+pub fn lift_begin(n: usize) { LIFT.with(|l| *l.borrow_mut() = Some((vec![[0.; 3]; n], vec![[0.; 3]; n]))); }
+pub fn lift_note(which: usize, v: &[[f32; 3]]) {
+    LIFT.with(|l| { if let Ok(mut b) = l.try_borrow_mut() { if let Some(t) = b.as_mut() {
+        let dst = if which == 0 { &mut t.0 } else { &mut t.1 };
+        for (d, s) in dst.iter_mut().zip(v) { *d = *s; }
+    } } });
+}
+pub fn lift_take() -> Option<(Vec<[f32; 3]>, Vec<[f32; 3]>)> { LIFT.with(|l| l.borrow_mut().take()) }
+/// Per (session, part): (what the cloth's follow moved it by, what the lift moved it by), for the gate.
+static VERIFY_LIFT: Mutex<Option<HashMap<(usize, usize), (Vec<[f32; 3]>, Vec<[f32; 3]>)>>> = Mutex::new(None);
+pub fn put_verify_lift(session: usize, part: usize, both: (Vec<[f32; 3]>, Vec<[f32; 3]>)) {
+    VERIFY_LIFT.lock().unwrap().get_or_insert_with(HashMap::new).insert((session, part), both);
+}
+pub fn verify_lift(session: usize, part: usize) -> Option<(Vec<[f32; 3]>, Vec<[f32; 3]>)> {
+    VERIFY_LIFT.lock().unwrap().as_ref().and_then(|m| m.get(&(session, part)).cloned())
+}
+/// Per (session, part): that count per vertex, for the gate.
+static VERIFY_HALVE: Mutex<Option<HashMap<(usize, usize), Vec<u32>>>> = Mutex::new(None);
+pub fn put_verify_halve(session: usize, part: usize, counts: Vec<u32>) {
+    VERIFY_HALVE.lock().unwrap().get_or_insert_with(HashMap::new).insert((session, part), counts);
+}
+pub fn verify_halve(session: usize, part: usize) -> Option<Vec<u32>> {
+    VERIFY_HALVE.lock().unwrap().as_ref().and_then(|m| m.get(&(session, part)).cloned())
+}
+pub fn put_verify_base(session: usize, part: usize, positions: Vec<[f32; 3]>) {
+    VERIFY_BASE.lock().unwrap().get_or_insert_with(HashMap::new).insert((session, part), positions);
+}
+/// The positions this pose's verify moves were measured from (None: nothing was worked out, as above).
+pub fn verify_base(session: usize, part: usize) -> Option<Vec<[f32; 3]>> {
+    VERIFY_BASE.lock().unwrap().as_ref().and_then(|m| m.get(&(session, part)).cloned())
+}
 pub fn set_mode(mode: i32) { ON.store(mode >= 1, Ordering::Relaxed);GPU.store(mode >= 2, Ordering::Relaxed); }
 pub fn on_gpu() -> bool { on() && GPU.load(Ordering::Relaxed) }
 pub fn on() -> bool { ON.load(Ordering::Relaxed) }
@@ -47,6 +116,10 @@ pub fn forget(session: usize) {
     if let Some(j) = JOBS.lock().unwrap().as_mut() { j.retain(|(s, _), _| *s != session); }
     if let Some(w) = WANTED.lock().unwrap().as_mut() { w.remove(&session); }
     if let Some(m) = MOVES.lock().unwrap().as_mut() { m.retain(|(s, _), _| *s != session); }
+    if let Some(m) = VERIFY_MOVES.lock().unwrap().as_mut() { m.retain(|(s, _), _| *s != session); }
+    if let Some(m) = VERIFY_BASE.lock().unwrap().as_mut() { m.retain(|(s, _), _| *s != session); }
+    if let Some(m) = VERIFY_HALVE.lock().unwrap().as_mut() { m.retain(|(s, _), _| *s != session); }
+    if let Some(m) = VERIFY_LIFT.lock().unwrap().as_mut() { m.retain(|(s, _), _| *s != session); }
 }
 /// The moves from `before` to `after` (every vertex that moved at all: the GPU adds exactly these).
 pub fn diff(before: &[[f32; 3]], after: &[[f32; 3]]) -> Vec<(u32, [f32; 3])> {

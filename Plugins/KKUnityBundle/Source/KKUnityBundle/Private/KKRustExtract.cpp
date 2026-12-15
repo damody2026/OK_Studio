@@ -453,13 +453,39 @@ bool FOkSession::ClothGpuGarment(int32 Part,TArray<uint32>& Out) const {
 	if(!Handle||Part<0){Out.Reset();return false;}
 	int32 SizeHint=1<<16; // once a garment change: no need to remember
 	return OKClothWords(Out,[this,Part](uint32* P,uint32 Max){return ok_cloth_gpu_garment(Handle,Part,P,Max);},SizeHint); }
-bool FOkSession::ClothGpuMoves(int32 Part,int32 SourceCount,TArray<FVector4f>& OutPerSource,float& OutLongest) const {
+void FOkSession::SetClothGpuVerify(bool bOn){ok_cloth_gpu_verify(bOn?1:0);}
+bool FOkSession::ClothGpuVerifyBase(int32 Part,int32 SourceCount,TArray<FVector3f>& Out) const {
+	Out.Reset();if(!Handle||Part<0||SourceCount<=0)return false;
+	Out.SetNumUninitialized(SourceCount);
+	const int32 N=ok_cloth_gpu_verify_base(Handle,Part,&Out[0].X,uint32(SourceCount));
+	if(N!=SourceCount){Out.Reset();return false;} // -1 nothing worked out this pose, or another garment's vertex count
+	return true; }
+bool FOkSession::ClothGpuVerifyLift(int32 Part,int32 SourceCount,TArray<FVector3f>& OutFollow,TArray<FVector3f>& OutLift) const {
+	OutFollow.Reset();OutLift.Reset();if(!Handle||Part<0||SourceCount<=0)return false;
+	OutFollow.SetNumUninitialized(SourceCount);OutLift.SetNumUninitialized(SourceCount);
+	const int32 N=ok_cloth_gpu_verify_lift(Handle,Part,&OutFollow[0].X,&OutLift[0].X,uint32(SourceCount));
+	if(N!=SourceCount){OutFollow.Reset();OutLift.Reset();return false;}
+	return true; }
+bool FOkSession::ClothGpuVerifyHalvings(int32 Part,int32 SourceCount,TArray<uint32>& Out) const {
+	Out.Reset();if(!Handle||Part<0||SourceCount<=0)return false;
+	Out.SetNumUninitialized(SourceCount);
+	const int32 N=ok_cloth_gpu_verify_halvings(Handle,Part,Out.GetData(),uint32(SourceCount));
+	if(N!=SourceCount){Out.Reset();return false;}
+	return true; }
+bool FOkSession::ClothGpuMoves(int32 Part,int32 SourceCount,TArray<FVector4f>& OutPerSource,float& OutLongest,bool bVerify) const {
 	OutPerSource.Reset();OutLongest=0.f;if(!Handle||Part<0||SourceCount<=0)return false;
+	// ok.ClothGpuVerify: the same moves, worked out by the CPU route for a garment the GPU has (ok_cloth_gpu_verify_moves).
+	const auto Read=[this,Part,bVerify](uint32* I,float* P,uint32 Max){
+		return bVerify?ok_cloth_gpu_verify_moves(Handle,Part,I,P,Max):ok_cloth_gpu_moves(Handle,Part,I,P,Max);};
 	TArray<uint32> Idx;TArray<float> D;Idx.SetNumUninitialized(8192);D.SetNumUninitialized(8192*3);
-	int32 N=ok_cloth_gpu_moves(Handle,Part,Idx.GetData(),D.GetData(),uint32(Idx.Num()));
-	if(N>Idx.Num()){Idx.SetNumUninitialized(N);D.SetNumUninitialized(N*3);N=ok_cloth_gpu_moves(Handle,Part,Idx.GetData(),D.GetData(),uint32(Idx.Num()));}
-	if(N<0)return false;N=FMath::Min(N,Idx.Num());if(N==0)return true;
-	OutPerSource.SetNumZeroed(SourceCount);
+	int32 N=Read(Idx.GetData(),D.GetData(),uint32(Idx.Num()));
+	if(N>Idx.Num()){Idx.SetNumUninitialized(N);D.SetNumUninitialized(N*3);N=Read(Idx.GetData(),D.GetData(),uint32(Idx.Num()));}
+	// -1 verifying: nothing was worked out this pose, which is not "it moved nothing" (the gate must compare nothing).
+	if(N<0)return false;N=FMath::Min(N,Idx.Num());
+	// Dense either way when verifying: a vertex the CPU route did not move must be exactly 0 on the GPU too, and only a
+	// dense expectation sees "the CPU did not move it, the GPU did".
+	if(N==0&&!bVerify)return true;
+	OutPerSource.SetNumZeroed(SourceCount);if(N==0)return true;
 	for(int32 I=0;I<N;++I){if(Idx[I]>=uint32(SourceCount))continue;const FVector3f V(D[I*3],D[I*3+1],D[I*3+2]);
 		OutPerSource[Idx[I]]=FVector4f(V,0.f);OutLongest=FMath::Max(OutLongest,V.Size());}
 	return true; }

@@ -382,7 +382,18 @@ public:
 	int32 ClothGpuJob(int32 Part) const; // -1 not this route, 0 moves (ClothGpuMoves), >0 on the GPU (garment revision)
 	bool ClothGpuField(TArray<uint32>& Out) const; // this pose's skin field for ClothCover.usf
 	bool ClothGpuGarment(int32 Part,TArray<uint32>& Out) const; // a garment's still data for ClothCover.usf
-	bool ClothGpuMoves(int32 Part,int32 SourceCount,TArray<FVector4f>& OutPerSource,float& OutLongest) const;
+	bool ClothGpuMoves(int32 Part,int32 SourceCount,TArray<FVector4f>& OutPerSource,float& OutLongest,bool bVerify=false) const;
+	// ok.ClothGpuVerify (diagnosis, default off): with ok.ClothGpu 2 the garment stays the GPU's and the CPU route's moves
+	// are worked out as well, so the gate compares the two in the one frame (ClothGpuMoves with bVerify reads them).
+	static void SetClothGpuVerify(bool bOn);
+	// And the positions those moves are measured from (ok_cloth_gpu_verify_base), one per source vertex: the GPU pushes
+	// from its own skinned positions, so the moves agree only where the baselines do.
+	bool ClothGpuVerifyBase(int32 Part,int32 SourceCount,TArray<FVector3f>& Out) const;
+	// And how often the flip rounds halved each vertex's push (ok_cloth_gpu_verify_halvings): halving is the only `* 0.5`
+	// either route does, so a move 2^k times the other's means the two counted k different flipped triangles.
+	bool ClothGpuVerifyHalvings(int32 Part,int32 SourceCount,TArray<uint32>& Out) const;
+	// And the stage the push works from (ok_cloth_gpu_verify_lift): the cloth's follow and the lift, per source vertex.
+	bool ClothGpuVerifyLift(int32 Part,int32 SourceCount,TArray<FVector3f>& OutFollow,TArray<FVector3f>& OutLift) const;
 	// His penis past her skin folded under it (ok_penis_clip_deltas, his skeleton space): At where he comes out, Normal
 	// her skin's outward normal there, Axis the way he points, InsetM how much further under her skin; his penis vertex
 	// indices and moves in the mesh's own space.
