@@ -65,6 +65,22 @@
   （`OpenKoikatsu.exe`、`UnrealEditor.exe`、`UnrealEditor-Cmd.exe`），还要连同启动时记下的 pid 一起查；
   停完有任何一支还活着，就不 release。
 
+## 2026-12-16 UE 两个目标都 exit 0，而 shader 根本编不过 —— 同一天第二次等满 420 秒
+
+给守门加反面测试的注入钩子（`ok.ClothGpuVerifyInject`）时，`SHADER_PARAMETER(float,Inject)` 加了，
+**`ClothCover.usf` 里忘了宣告 `float Inject;`**。游戏与编辑器两个目标**都 exit 0**，启动却等满 420 秒才回
+`the control channel did not come up`；而 `game.log` 第 0 帧就写着：
+
+```
+error: use of undeclared identifier 'Inject'
+```
+
+- **教训（同一天第二次踩，前一次是 UAV 用超过 16 个）**：**UE 目标建置成功，不代表 shader 编得过** ——
+  usf 是执行期编的，建置那两个 exit 0 对它一句话也没说。改过 `.usf` 之后，**第一次启动要去看第 0 帧的
+  `LogShaderCompilers`**，不要等启动器超时；而启动器那个 420 秒的洞（log 里早就写了、它还在等）仍然没修，
+  那是共用路径，照协调者的指示先记不改。
+- 顺带：`SHADER_PARAMETER` 加在 C++ 那边不会自动出现在 usf 里，这支 usf 的参数是手写宣告的。
+
 ## 2026-12-16 分离启动把 stdout 丢了，于是差点把别人的 Play 资料夹读成自己的量测
 
 要用 `OK_VISIBLE_SON=1` 起一支自己的游戏来量，第一次用 `Start-Process` 分离启动、**没有收输出**。

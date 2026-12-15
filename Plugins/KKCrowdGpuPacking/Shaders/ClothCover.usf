@@ -21,6 +21,7 @@ uint VertexCount;
 uint TriangleCount;
 uint Round; // ring / flip round (0..5)
 uint Step;  // which step MainCS runs (OKClothCoverGpu.cpp EStep)
+float Inject; // ok.ClothGpuVerifyInject: this many metres added to the finished move's x (0 = off), the gate's reverse test
 
 RWStructuredBuffer<float4> Pos;      // skinned, native
 RWStructuredBuffer<float4> Follow;   // follows' move (xyz), mapped (w)
@@ -363,9 +364,15 @@ void FlipApplyK(uint3 Id){
 void ResultK(uint3 Id){
  uint J=Id.x;if(J>=VertexCount)return;
  float3 D=Lifted(J);if(Flags[2]!=0)D+=Push[J].xyz;
- // (The two halves of that lift were taken where each stage ends -- FollowK and RiseHeldK -- not here.)
+ // (The two halves of that lift were taken where each stage ends -- FollowK and RiseRingK's last round -- not here.)
  if(FW(1)!=0&&GW(8)!=0){uint M=GW(9)+J*8;
   if(GF(M+4)>0.){float3 V=0;for(uint K=0;K<4;++K){float W=GF(M+4+K);if(W>0.){uint S=GW(M+K);if(S<FW(1))V+=float3(FF(FW(2)+S*4),FF(FW(2)+S*4+1),FF(FW(2)+S*4+2))*W;}}D+=V;}}
+ // ok.ClothGpuVerifyInject: a known error on purpose, on the finished move, so the gate can be seen to catch one -- and
+ // to catch one of the size it claims to. **Metres, added**, not a ratio: the bands are in metres, so a ratio of 1e-5 on
+ // a move of about a millimetre is an error of 1e-8 m -- five hundred times under the soft band, and the gate rightly
+ // said PASS while an "injected" run was on (measured 2026-12-16). A reverse test has to be put in at the scale the
+ // threshold is written in. Nothing at all when it is 0, which is the default.
+ if(Inject!=0.)D.x+=Inject;
  Moves[J]=float4(D,0);
 }
 

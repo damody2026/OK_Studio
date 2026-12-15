@@ -27,6 +27,9 @@ class FOKClothCoverCS:public FGlobalShader {
   SHADER_PARAMETER(uint32,TriangleCount)
   SHADER_PARAMETER(uint32,Round)
   SHADER_PARAMETER(uint32,Step)
+  // ok.ClothGpuVerifyInject: the GPU's finished move multiplied by 1+this, to put a known error in on purpose and see
+  // whether the gate catches it at the band it claims. 0 (default) nothing.
+  SHADER_PARAMETER(float,Inject)
   SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>,Pos)
   SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>,Follow)
   SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float>,Rise)
@@ -88,6 +91,14 @@ static FRDGBufferRef OKClothBlob(FRDGBuilder& G,const TSharedPtr<const TArray<ui
 // Held by the arrays themselves (not their addresses): a freed field's address may come back as the next frame's.
 // Diagnosis only (the moves come out wrong): steps left out, a bit each (1<<EOKClothStep), to find what costs the GPU.
 static TAutoConsoleVariable<int32> CVarOkClothGpuSkip(TEXT("ok.ClothGpuSkip"),0,TEXT("Diagnosis: ok.ClothGpu 2 steps not run, bit per step (Skin 0 .. Result 13; e.g. 16 leaves out the lift's sequential clear). 0 (default) all"),ECVF_RenderThreadSafe);
+// The gate's own reverse test: a known error put into the GPU's finished move on purpose. Without it a PASS only says
+// "the two numbers are close", never "this would have shouted had they not been" -- and a check nobody has seen fail is
+// a check nobody knows the reach of (MEASUREMENT_RULES). It is printed in the report line, so a run with an injection
+// can never be read as a clean one.
+// **Metres added, not a ratio**: the bands are absolute, so a ratio cannot be aimed at them (a 1e-5 ratio on a move of
+// about a millimetre is 1e-8 m, five hundred times under the soft band -- the gate said PASS with the injection on,
+// which was the test's fault, not the gate's).
+static TAutoConsoleVariable<float> CVarOkClothGpuVerifyInject(TEXT("ok.ClothGpuVerifyInject"),0.f,TEXT("Reverse test for ok.ClothGpuVerify: this many metres added to the GPU's finished cloth move (e.g. 0.0011 to clear the hard band, 0.00002 the soft one). 0 (default) off"),ECVF_RenderThreadSafe);
 static TAutoConsoleVariable<int32> CVarOkClothGpuOnePass(TEXT("ok.ClothGpuOnePass"),1,TEXT("ok.ClothGpu 2: 1 (default) a garment's steps in one RDG pass with UAV barriers between them; 0 one RDG pass a step (the same work)"),ECVF_RenderThreadSafe);
 struct FOKClothResult {TSharedPtr<const TArray<uint32>,ESPMode::ThreadSafe> Field,Garment;TRefCountPtr<FRDGPooledBuffer> Moves;};
 static TArray<FOKClothResult> GOKClothResults;
@@ -298,14 +309,14 @@ static void OKClothVerifyReport(bool bReset){
  // garments / vertices are **added up over the frames since the last reset**, not one frame's.
  // Every stage on its own, in the order the solve does them (skin -> follow -> lift -> push -> flip): comparing only the
  // two ends says that they differ, never which stage they part at.
- UE_LOG(LogTemp,Display,TEXT("ok.ClothGpuVerify: garments=%llu vertices=%llu moved=%llu (all added up over frames) no_baseline=%llu no_lift=%llu with_follow=%llu with_lift=%llu follow_absent=%llu lift_absent=%llu one_sided=%llu stale=%llu gpu_only=%llu cpu_only=%llu | drawn samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu at_part=%d at_vertex=%u | base samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu | follow samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu | lift samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu | move samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu | not_exercised=%s cover=%d follow_flag=%d lift_flag=%d skip=%d soft=%.3e hard=%.3e verdict=%s"),
+ UE_LOG(LogTemp,Display,TEXT("ok.ClothGpuVerify: garments=%llu vertices=%llu moved=%llu (all added up over frames) no_baseline=%llu no_lift=%llu with_follow=%llu with_lift=%llu follow_absent=%llu lift_absent=%llu one_sided=%llu stale=%llu gpu_only=%llu cpu_only=%llu | drawn samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu at_part=%d at_vertex=%u | base samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu | follow samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu | lift samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu | move samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu | not_exercised=%s cover=%d follow_flag=%d lift_flag=%d skip=%d inject=%.3e soft=%.3e hard=%.3e verdict=%s"),
   S.Garments,S.Vertices,S.Moved,S.NoBase,S.NoLift,S.WithFollow,S.WithLift,S.FollowAbsent,S.LiftAbsent,S.OneSided,S.Stale,S.GpuOnly,S.CpuOnly,
   S.Drawn.Samples,S.Drawn.Worst,S.Drawn.OverSoft,S.Drawn.OverHard,S.Drawn.WorstAt.Label,S.Drawn.WorstAt.Vertex,
   S.Base.Samples,S.Base.Worst,S.Base.OverSoft,S.Base.OverHard,
   S.Follow.Samples,S.Follow.Worst,S.Follow.OverSoft,S.Follow.OverHard,
   S.Lift.Samples,S.Lift.Worst,S.Lift.OverSoft,S.Lift.OverHard,
   S.Move.Samples,S.Move.Worst,S.Move.OverSoft,S.Move.OverHard,*Idle,
-  int32(S.Drawn.WorstAt.Flags&1),int32((S.Drawn.WorstAt.Flags>>1)&1),int32((S.Drawn.WorstAt.Flags>>2)&1),S.Drawn.WorstAt.Skip,Soft,Hard,Verdict);
+  int32(S.Drawn.WorstAt.Flags&1),int32((S.Drawn.WorstAt.Flags>>1)&1),int32((S.Drawn.WorstAt.Flags>>2)&1),S.Drawn.WorstAt.Skip,CVarOkClothGpuVerifyInject.GetValueOnAnyThread(),Soft,Hard,Verdict);
  // The worst vertices one line each: `clear` runs in triangle order and `flip` multiplies by 0.5 per flipped triangle, so
  // a hair's difference can flip a discrete decision and one vertex can differ a lot and still be right. That has to be
  // read, not averaged away.
@@ -355,6 +366,7 @@ FRDGBufferRef OKAddClothCoverPasses(FRDGBuilder& G,FRDGBufferRef Source,FRDGBuff
  Base.Hits=G.CreateUAV(F4(TEXT("ClothCover.Hits"),HitCapacity));Base.HitCapacity=HitCapacity;
  auto* Diag=U1(TEXT("ClothCover.Diag"),N*OK_CLOTH_DIAG_WORDS);Base.Diag=G.CreateUAV(Diag);
  const int32 Skip=CVarOkClothGpuSkip.GetValueOnRenderThread();
+ Base.Inject=CVarOkClothGpuVerifyInject.GetValueOnRenderThread();
  struct FStep {uint32 Step,Groups,Round;};TArray<FStep> Steps;
  auto Pass=[&](EOKClothStep Step,uint32 Count,uint32 Round=0){
   if(Skip&(1<<uint32(Step)))return;
