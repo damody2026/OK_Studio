@@ -1081,6 +1081,46 @@ session 會當掉。唯一的例外已經做了：附件的 CPU stream 先拷一
 
 **結論**：這一塊不拆。照規矩「省不到 0.6 就說量不出來」，**SkinDisplay 能挪的上限 0.42 ms 量不出來**；安全網與細分 scope 留著，下一塊用得上。
 
+#### 2026-12-16：ReadBulge、脸、大腿能不能挪（读码＋现成 trace，没占机器）
+
+> **读数污染注记**：`fe035be4a` 那趟（`E120SD1216`）与下面引用的同一个 trace，建置时 e-cardload 在 `Tools/ok-extract/src/outfit_gaps.rs`、
+> `catalog_textures.rs` 的**未提交改动**可能已在树里、被一起编进二进位。提交内容只含我自己的档；但**读数是在混了别人未提交码的二进位上量的**。
+> 以后量测前先 `git status --short`，有别人的未提交改动就注在读数旁边。
+
+**数字**（`E120SD1216`，编辑器建置，game thread，每帧）：`OK_HReadBulge` 0.65（`OK_HBackClip` 0.26、几乎全是 `KK_NativeBackExit`；
+`OK_HSkinCheck` 0.24；`OK_HWrap` 0.12）；`KK_PairFace` 0.18×2 人＝0.35；`KK_PairThighJiggle` 0.20。stage 那趟（`E120GT1216`）的 ReadBulge 是 1.05、BackClip 0.66——
+**同一段在两趟差到 0.4 ms**，跟他是否从她背后穿出有关（`BackExit` 只在他深入时跑，每次约 0.31 ms）。
+
+**1. ReadBulge 要挪，Rust 端要什么快照、多大**
+- 它读 session 的四个入口：`SkinCheck`（`belly_bulge::skin_check` → `skin_now`）、`BackExit`（`clip.rs::back_exit` → `posed_body_cached`）、
+  `PenisClipDeltas`（`clip_deltas`）、`BellyWrapTake/Start`。前三个都是「**静止资料（rest 顶点、权重、骨索引、三角形）＋这一帧的 palette**」
+  现场蒙皮。
+- 会随帧变的只有 **palette**（`skel_export::palettes` 的 worlds＋binds，每根骨两个 4×4）：她身体一份、他阴茎一份，几百根骨，**约 40～80 KB**，
+  拷贝是微秒级，而且这些函数本来每次都在算它——**「派出前拷」的成本约等于零，前提是静止资料不用每帧拷**。
+- **难处在 Rust 的借用**：worker 拿着 `&mut OkSession` 时，game thread 不能读同一个 session 里的 `rest_positions`——就算那些栏位解算不写，
+  在 Rust 里也是资料竞争。所以要把她身体／他阴茎的静止资料**共用（`Arc`）或第一次用时拷一份留着**；每帧拷静止资料（她身体约数万顶点，MB 级）
+  会吃掉一大半，那就跟 SkinDisplay 一样不该拆。
+- **读者**：ReadBulge 算出的 `SkinWorst`／`SkinNormal`／`bBellySide` 只在**下一个 tick** 的 `AlignHim`（`OKHScene.cpp:4920～4930`）被读；
+  同一帧派出前的瞄准（4772～4812）读的是上一个 tick `AlignHim` 设的值。**挪到派出后、同一帧内做完，时序不变**。morph 上传本来就 `RunLate`。
+  这一点比 SkinDisplay 好——它没有 `HBone` 那种派出前的读者（它自己用 `HBone`，那读的是元件骨骼，worker 不写）。
+
+**2. 脸 0.35、大腿 0.20 的读者**
+- 输出没有派出前的读者：脸的结果是视线与 morph 权重（元件上），大腿的 morph 上传已经 `LateDisplay` 了。
+- **但它们自己读 session**：脸是 `Session.StepEyeLook`（Rust 里一步视线）与 `ApplyMouth` 里的 `Session.SkinPalette`、`MorphAt`、`RawMorph`、
+  `MorphCount`、`FaceDefaultRate`；大腿是 `Session.ThighJiggle`、`ThighJiggleCloth`。挪了安全网会响。
+- 所以这两块**不是「不必碰 Rust」的干净候选**：跟 ReadBulge 一样要 Rust 端快照。
+
+**3. BackClip 有没有「同一件事做好几遍」（只看）**
+- `back_exit` 每帧把**她整个身体**蒙皮一次（`posed_body`，rayon），再对每个三角形做射线；以 palette 杂凑快取，所以同一帧第二次呼叫（lead）不重算。
+- 但同一个姿势 N，她的身体在**好几处各蒙皮一次**：worker 上的解算（`CoverField::prepare`，她的衣服贴皮肤）、game thread 的 `back_exit`（全身）、
+  `skin_now`（入口附近）、`BulgePast`（隆起顶点，每四帧）、`ThighJiggle`；`palettes()` 也在每个函数里各算一次。
+  **像 `frames` 那样的重复味道是有的**，但这次是**不同的顶点子集、不同的表示**，是否位元相同没有验证——要用 `a64e88d7f` 那种自检先比过才能说。
+- `clip_deltas`（他阴茎折回）每个顶点做一次 4×4 反矩阵；这一趟它几乎是 0（他没从背后穿出）。
+
+**结论**：派出前约 1.2～1.6 ms 可挪的工作（ReadBulge 0.65～1.05、脸 0.35、大腿 0.20）**全部都要 Rust 端快照**，没有不碰 Rust 的块。
+共同的那一份就是「姿势 N 的 palette＋共用的静止资料」——**一份快照可以同时喂 ReadBulge、大腿、脸的 `SkinPalette`**，所以若要做，
+应该是**一次做一份快照、三块一起挪**，合计才过得了 0.6 ms 的散布；分开拆每块都在 0.2～0.6 之间，会得到一堆「量不出来」。
+
 ## 2026-11-18 水槍（體外射精後）獨佔量測
 
 改動：`d3b94305d`（大腿晃動 morph 留在 CPU、可上色元件名單每秒重建）、`bbe276ac8`（搬運前的複製移到 worker）、`5dfb34bcb`（插入時面板讀數每 4 幀算一次）。之前在吵機器上量的數字（同時有別的 Unreal 在編譯、壓包）只拿來看方向，不拿來算省多少。
