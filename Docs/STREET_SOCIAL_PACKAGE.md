@@ -50,6 +50,16 @@
 
 還沒實際複製出一份完整的包，也還沒在另一台機器上試玩過。
 
+## 2026-12-15：一份只留本機的私有包用了 `--allow Content/UniversityCity`（來源仍未確認）
+
+E 樹整合驗收（stage `Integ1215E`）要一個真的街區套件來跑三支 package smoke，打了
+`--private --cards Content/CharacterCards/StreetHeroines --allow Content/UniversityCity`，輸出 `E:\OKIntegPkg\Integ1215E`（54 GB，只在這台機器，不提交、不發佈）。
+
+- 不加 `--allow` 時停在第 1 項：`124060 assets under Content/UniversityCity are not tracked in git`。
+- 放行的理由只到「這是自己的包」：大學城是街區現在跑的地圖（遊戲命令列 `/Game/UniversityCity/Maps/UniversityCityWP`），不收它套件就沒有街區；資產沒進 git 是因為量大（12 萬個）。
+- **上面那一條「需要確認來源後再決定」這次沒有做**：沒有逐一確認 `Content/UniversityCity` 裡沒有第三方素材。這是「公開倉庫與公開發佈不能有版權物」那條規矩的直接風險面。**要打公開發佈包之前必須先查這個資料夾的來源**，不能拿這次的 `--allow` 當先例。
+- 同一份包的原作資料檢查另報「18 assets converted from the original game data are in the paks (allowed)」，那是 `--private` 放行的，與 `--allow` 無關。
+
 ## 在開發機上試跑包（2026-11-14）
 
 - 一律加 `-Sandbox <名稱> -NoCloud`，不呼叫雲端。
