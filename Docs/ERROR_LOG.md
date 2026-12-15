@@ -43,6 +43,11 @@
 - **顺带做错的一件**：用 `-Editor` 跑街区时，我的 `stop_own.lua` 只按 `OpenKoikatsu.exe` 找行程，编辑器是
   `UnrealEditor.exe`，于是脚本印「none of ours」而那支游戏（72 GB）一直在跑，我还照着它先 release 了 slot。
   **停完要按自己记下的 pid 查它真的没了，再 release**；不要信「停止脚本说停了」。
+  **顺序是规矩：先停自己的行程、确认真的没了，最后才 release。** release 之后下一个人就进来建置或量测，
+  一支还活着的 72 GB 编辑器会污染他的读数与建置，而他**不会知道**。而 `-Editor` 是三种模式共有的路线
+  （街区 `-Editor`、读卡器、OK Studio 都是 `UnrealEditor.exe`），找自己行程时三个名字都要找
+  （`OpenKoikatsu.exe`、`UnrealEditor.exe`、`UnrealEditor-Cmd.exe`），还要连同启动时记下的 pid 一起查；
+  停完有任何一支还活着，就不 release。
 
 ## 2026-12-16 分离启动把 stdout 丢了，于是差点把别人的 Play 资料夹读成自己的量测
 
