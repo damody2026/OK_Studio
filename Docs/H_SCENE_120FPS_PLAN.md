@@ -637,6 +637,20 @@ ok-extract: uncensor Penis displayed=false sex=0 card=- genderbender=Some(true) 
 3. **取數**：同一行程裡開關交替（2 0 2 0）；每次設完 `game_exec <cvar>` 讀回，要是設定值且 `LastSetBy: Console`；等 5 秒；`/fps` 取 6～8 筆，**每筆前後各讀一次 `hscene` 狀態**，不是要的狀態就丟掉並記下丟了幾筆。
 4. 這三輪用的腳本 `cloth_scene2.lua` 只在 e-120fps 的 scratchpad（會被清掉，不進版控）；上面 1～3 就是它做的全部，照著用 `ok-game-mcp call hscene／game_exec／game_call /fps` 重寫即可。
 
+#### 拿今天的 `OKAnim.Profile` 對 11-14 時能比什麼（2026-12-16）
+
+- **11-14 的分項全是模式 0 量的**（EGal1114c：`cover.push_at` 3.1、`flip` 1.6、`rings` 1.2、`lift_clear` 1.0、
+  `follows` 1.0、`lift_rise` 0.7、`cover.garments` 9.2、配對推進 9.1 ms）。模式 2 那幾組（EGalCloth8～10）
+  **只記了總數**：FPS、game／render／GPU，以及配對推進 4.0～4.2 ms，**沒有任何分項**。
+- 所以：**模式 2 的分項不能拿去對 11-14**，沒有基準，只能和同一趟的模式 0 互比。要逐項對 11-14，只能錄
+  **模式 0** 對 EGal1114c（那是 CPU 衣服路徑的回歸，不直接回答「模式 2 為什麼慢一成」）。
+- 模式 2 能直接對上 11-14 的只有 `OKAnim.Profile` 行尾的 **`pair advance`**（11-14：4.0～4.2 ms）。
+  先只讀這一個：約 4 ms ⇒ 多出來的約 1 ms game thread 不在配對推進裡，Insights 看推進以外的；
+  約 5 ms ⇒ 再拆 `pair.*`／`finish.*`／`acc.*`。
+- 量的條件照上面「一對一 FPS 的量法」記，**模式 2 與模式 0 各一組**（`OKAnim.Profile reset` 之後取樣的幀數也記）。
+- 對照表骨架（11-13 單執行緒、11-14 模式 0 分項、11-14 模式 2 總數，各列出處行號）在協調者的共享筆記
+  `e120fps-okanim-profile-1114-skeleton.md`；讀數出來後填回這一節。
+
 ## 2026-11-18 水槍（體外射精後）獨佔量測
 
 改動：`d3b94305d`（大腿晃動 morph 留在 CPU、可上色元件名單每秒重建）、`bbe276ac8`（搬運前的複製移到 worker）、`5dfb34bcb`（插入時面板讀數每 4 幀算一次）。之前在吵機器上量的數字（同時有別的 Unreal 在編譯、壓包）只拿來看方向，不拿來算省多少。
