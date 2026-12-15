@@ -419,6 +419,11 @@ struct Sim {
     nbr: Vec<u32>,
     /// The targets the host's running job was given (its result is for these).
     launch_target: Vec<[f32; 3]>,
+    /// `frames` of `last_target` and of `launch_target`, kept from the step that set them (OK_CLOTH_PX_FRAMES_CACHE):
+    /// each was that step's `frames(targets)`, so worked out again they come out the same to the bit (4799 of 4799
+    /// compared, OK_CLOTH_PX_DEDUP_CHECK, 2026-12-16). Empty: not kept, worked out.
+    last_frames: Vec<[[f32; 3]; 3]>,
+    launch_frames: Vec<[[f32; 3]; 3]>,
     /// Per particle and body capsule: how close to the capsule's axis it may come (particle * caps + capsule). From the
     /// pose the cloth was built in: min(the capsule grown by OK_CLOTH_PX_CAPSULE, its distance then - margin), a
     /// backstop. A per-frame limit by the skinned target let a stepping thigh through the skirt (the target skirt does
@@ -828,7 +833,7 @@ fn build(d: &Detect, indices: &[u32], targets: &[[f32; 3]], skel: &crate::pose::
         return None;
     }
     Some(Sim { key: NEXT_KEY.fetch_add(1, Ordering::Relaxed), created: false, particle_of, rep, pinned, max_dist, tris,
-        offsets: vec![[0.; 3]; np], launch_target: pos.clone(), last_target: pos, free, last_step: None, nbr, cap_fit: Vec::new(), cap_n: 0, gpu_rad: Vec::new(),
+        offsets: vec![[0.; 3]; np], launch_target: pos.clone(), last_target: pos, last_frames: Vec::new(), launch_frames: Vec::new(), free, last_step: None, nbr, cap_fit: Vec::new(), cap_n: 0, gpu_rad: Vec::new(),
         skirt: kind_of.iter().map(|k| *k == KIND_SKIRT || *k == KIND_CHAIN).collect(), anchor, anchor_len,
         sleeve: kind_of.iter().map(|k| *k == KIND_SLEEVE_L || *k == KIND_SLEEVE_R).collect(), straight, built: std::time::Instant::now(), made_still: false,
         links: adj.iter().map(|l| { let mut v: Vec<u32> = l.iter().map(|x| x.0).collect(); v.sort_unstable(); v.dedup(); v }).collect(), last_ok: -1, last_jump: 0., jit_hist: Vec::new(), jit: [0.; 5], cap_forced: Vec::new(), goal: Vec::new(), shown_raw: Vec::new(), shown_vel: Vec::new(), since_result: 0., interval: 0., pending: 0., lead, rest_r: Vec::new(), rest_at: Vec::new(), layer_keys: Vec::new(), layer_pairs: Vec::new(), push_prev: Vec::new(), layer_seen: Vec::new(), push_acc: [0.; 4], shown: Vec::new(), scene_loose: Vec::new() })
@@ -978,6 +983,7 @@ fn orient(tris: &mut [[u32; 3]]) {
 }
 /// Each particle's local frame (tangent to its neighbour, bitangent, normal) at these positions.
 fn frames(pos: &[[f32; 3]], tris: &[[u32; 3]], nbr: &[u32]) -> Vec<[[f32; 3]; 3]> {
+    let _trace = crate::native_profile::Scope::new(92);
     let normals = particle_normals(pos, tris);
     (0..pos.len()).map(|p| {
         let n = normals[p];
@@ -1019,8 +1025,25 @@ fn dedup_check() -> bool { static E: std::sync::OnceLock<bool> = std::sync::Once
 struct Dedup { steps: u64, last_n: u64, last_max: f32, last_over: u64, launch_n: u64, launch_max: f32, launch_over: u64,
     launch_same_target: u64, in_n: u64, in_max: f32, in_over: u64, out_max: f32, out_over: u64, skin_n: u64, skin_max: f32, skin_over: u64, particles: u64 }
 static DEDUP: Mutex<Option<Dedup>> = Mutex::new(None);
-static DEDUP_PREV: Mutex<Option<HashMap<u64, Vec<[[f32; 3]; 3]>>>> = Mutex::new(None);
 const DEDUP_EPS: f32 = 1e-6;
+/// OK_CLOTH_PX_FRAMES_CACHE=0: the last and launch poses' frames worked out every step again, as before 2026-12-16.
+fn frames_cache() -> bool { static E: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *E.get_or_init(|| env_f("OK_CLOTH_PX_FRAMES_CACHE", 1.) > 0.5) }
+/// The frames of the last pose (`last`) or of the launch pose: the kept ones when there are, else worked out. With the
+/// check on, the kept ones are compared with the frames worked out again (they must be the same to the bit).
+fn kept_frames(sim: &mut Sim, last: bool) -> Vec<[[f32; 3]; 3]> {
+    let np = sim.rep.len();
+    let kept = std::mem::take(if last { &mut sim.last_frames } else { &mut sim.launch_frames });
+    let used = kept.len() == np && frames_cache();
+    if dedup_check() {
+        let fresh = frames(if last { &sim.last_target } else { &sim.launch_target }, &sim.tris, &sim.nbr);
+        if used {
+            let (m, o) = dedup_frames(&kept, &fresh);
+            dedup_with(|s| if last { s.last_n += 1; s.last_max = s.last_max.max(m); s.last_over += o; } else { s.launch_n += 1; s.launch_max = s.launch_max.max(m); s.launch_over += o; });
+        }
+        if !used { return fresh; }
+    }
+    if used { kept } else { frames(if last { &sim.last_target } else { &sim.launch_target }, &sim.tris, &sim.nbr) }
+}
 fn dedup_frames(a: &[[[f32; 3]; 3]], b: &[[[f32; 3]; 3]]) -> (f32, u64) {
     if a.len() != b.len() { return (f32::INFINITY, a.len().max(b.len()) as u64); }
     let mut m = 0f32; let mut over = 0u64;
@@ -1042,8 +1065,8 @@ fn dedup_report(np: usize) {
     let s = g.get_or_insert_with(Dedup::default);
     s.steps += 1; s.particles += np as u64;
     if s.steps % 300 != 0 { return; }
-    log(1, &format!("OK cloth px dedup: {} steps, {:.0} particles a step | last-pose frames vs the frame before's: {} compared, \
-        max {:.2e}, {} particles over {DEDUP_EPS:e} | launch-pose frames vs last-pose frames: {} compared ({} with the same pose), \
+    log(1, &format!("OK cloth px dedup: {} steps, {:.0} particles a step | kept last-pose frames vs worked out again: {} compared, \
+        max {:.2e}, {} particles over {DEDUP_EPS:e} | kept launch-pose frames vs worked out again: {} compared ({} launched on the last pose), \
         max {:.2e}, {} over | shown constrain vs step constrain: {} compared, input max {:.2e} m ({} over), output max {:.2e} m ({} over) \
         | constrain's 2nd skin push vs its 1st, input moved: {} compared, max {:.2e} m, {} particles over",
         s.steps, s.particles as f64 / s.steps as f64, s.last_n, s.last_max, s.last_over, s.launch_n, s.launch_same_target,
@@ -1202,13 +1225,7 @@ pub(crate) fn apply(session: usize, index: usize, part: &crate::session::Session
     if dt > 0. || sim.last_step.is_none() { sim.last_step = Some(now); }
     // The newest result and what is shown, as moves off the pose: turned from the last pose's local frames to this one's.
     let now_frames = frames(&targets, &sim.tris, &sim.nbr);
-    let last_frames = frames(&sim.last_target, &sim.tris, &sim.nbr);
-    if dedup_check() && dt > 0. {
-        let mut prev = DEDUP_PREV.lock().unwrap();
-        let map = prev.get_or_insert_with(HashMap::new);
-        if let Some(was) = map.get(&sim.key) { let (m, o) = dedup_frames(&last_frames, was); dedup_with(|s| { s.last_n += 1; s.last_max = s.last_max.max(m); s.last_over += o; }); }
-        map.insert(sim.key, now_frames.clone());
-    }
+    let last_frames = kept_frames(sim, true);
     let reset = jump > 0.35;
     if sim.goal.len() != np || reset {
         sim.goal = vec![[0f32; 3]; np]; sim.shown_raw = vec![[0f32; 3]; np]; sim.shown_vel = vec![[0f32; 3]; np]; sim.interval = 0.; sim.since_result = 0.;
@@ -1276,12 +1293,13 @@ pub(crate) fn apply(session: usize, index: usize, part: &crate::session::Session
     let mut out = vec![[0f32; 3]; np];
     let mut fresh = false;
     let check = dedup_check() && dt > 0.;
+    let mut launch_frames: Option<Vec<[[f32; 3]; 3]>> = None;
     let (mut step_in, mut step_out): (Option<Vec<[f32; 3]>>, Option<Vec<[f32; 3]>>) = (None, None);
     if dt > 0. {
         sim.pending += dt;
         let mut code = if reset { 0 } else { unsafe { step(sim.key, np as u32, targets.as_ptr().cast(), std::ptr::null(), std::ptr::null(), 0, 0., out.as_mut_ptr().cast()) } };
         if code == 2 {
-            let launch_frames = frames(&sim.launch_target, &sim.tris, &sim.nbr);
+            let launch_frames = launch_frames.get_or_insert_with(|| kept_frames(sim, false));
             for p in 0..np { sim.goal[p] = carry(sub(out[p], sim.launch_target[p]), &launch_frames[p], &now_frames[p]); }
             fresh = true;
         }
@@ -1301,12 +1319,8 @@ pub(crate) fn apply(session: usize, index: usize, part: &crate::session::Session
             above_floor(sim, skel, &mut fixed);
             out_of_scene(&scene, sim, &targets, &mut fixed);
             let back = 1. - (-(if t.free { t.free_pull } else { t.pull }) * sim.pending).exp();
-            let launch_frames = frames(&sim.launch_target, &sim.tris, &sim.nbr);
-            if check {
-                let (m, o) = dedup_frames(&launch_frames, &last_frames);
-                let same = sim.launch_target == sim.last_target;
-                dedup_with(|s| { s.launch_n += 1; s.launch_max = s.launch_max.max(m); s.launch_over += o; if same { s.launch_same_target += 1; } });
-            }
+            let launch_frames = launch_frames.get_or_insert_with(|| kept_frames(sim, false));
+            if check && sim.launch_target == sim.last_target { dedup_with(|s| s.launch_same_target += 1); }
             let delta: Vec<[f32; 3]> = (0..np).map(|p| {
                 if sim.pinned[p] { return [0.; 3]; }
                 let c = sub(sub(fixed[p], targets[p]), sim.goal[p]);
@@ -1320,6 +1334,7 @@ pub(crate) fn apply(session: usize, index: usize, part: &crate::session::Session
             // 1: done at once (OKPhysXCloth.Async 0, or a reset onto the targets).
             if ok == 1 { for p in 0..np { sim.goal[p] = sub(out[p], targets[p]); } fresh = true; code = 1; }
             sim.launch_target = targets.clone();
+            if frames_cache() { sim.launch_frames = now_frames.clone(); }
             sim.pending = 0.;
         }
         sim.last_ok = code; sim.last_jump = jump;
@@ -1354,6 +1369,7 @@ pub(crate) fn apply(session: usize, index: usize, part: &crate::session::Session
     }
     let mut sim_pos: Vec<[f32; 3]> = (0..np).map(|p| add(targets[p], sim.shown_raw[p])).collect();
     sim.last_target = targets.clone();
+    if frames_cache() { sim.last_frames = now_frames; }
     if debug_due(sim.key) {
         let j = sim.jit;
         let s = j[2].max(1.);
