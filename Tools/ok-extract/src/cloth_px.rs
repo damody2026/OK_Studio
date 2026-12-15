@@ -1009,6 +1009,47 @@ fn turn(v: [f32; 3], a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 #[derive(Clone, Copy)]
 pub(crate) struct Stats { pub cloths: u32, pub particles: u32, pub free: u32, pub steps: u64, pub step_us: u64, pub max_offset_mm: f32, pub clamped: u64, pub pushed: u64 }
 static STATS: Mutex<Stats> = Mutex::new(Stats { cloths: 0, particles: 0, free: 0, steps: 0, step_us: 0, max_offset_mm: 0., clamped: 0, pushed: 0 });
+// OK_CLOTH_PX_DEDUP_CHECK=1 (one-off, 2026-12-16): are the passes apply repeats each frame the same work? Compared element by
+// element and logged every 300 steps (game.log "OK cloth px dedup"): the last pose's frames against the frames worked
+// out for that pose the frame before; the launch pose's frames against the last pose's; what the GPU step's constrain and
+// the shown constrain start from and end with; and how far the particles move between constrain's two skin pushes.
+// Off: nothing of this runs.
+fn dedup_check() -> bool { static E: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *E.get_or_init(|| env_f("OK_CLOTH_PX_DEDUP_CHECK", 0.) > 0.5) }
+#[derive(Default)]
+struct Dedup { steps: u64, last_n: u64, last_max: f32, last_over: u64, launch_n: u64, launch_max: f32, launch_over: u64,
+    launch_same_target: u64, in_n: u64, in_max: f32, in_over: u64, out_max: f32, out_over: u64, skin_n: u64, skin_max: f32, skin_over: u64, particles: u64 }
+static DEDUP: Mutex<Option<Dedup>> = Mutex::new(None);
+static DEDUP_PREV: Mutex<Option<HashMap<u64, Vec<[[f32; 3]; 3]>>>> = Mutex::new(None);
+const DEDUP_EPS: f32 = 1e-6;
+fn dedup_frames(a: &[[[f32; 3]; 3]], b: &[[[f32; 3]; 3]]) -> (f32, u64) {
+    if a.len() != b.len() { return (f32::INFINITY, a.len().max(b.len()) as u64); }
+    let mut m = 0f32; let mut over = 0u64;
+    for (x, y) in a.iter().zip(b) {
+        let d = (0..3).flat_map(|i| (0..3).map(move |k| (x[i][k] - y[i][k]).abs())).fold(0f32, f32::max);
+        m = m.max(d); if d > DEDUP_EPS { over += 1; }
+    }
+    (m, over)
+}
+fn dedup_points(a: &[[f32; 3]], b: &[[f32; 3]]) -> (f32, u64) {
+    if a.len() != b.len() { return (f32::INFINITY, a.len().max(b.len()) as u64); }
+    let mut m = 0f32; let mut over = 0u64;
+    for (x, y) in a.iter().zip(b) { let d = len(sub(*x, *y)); m = m.max(d); if d > DEDUP_EPS { over += 1; } }
+    (m, over)
+}
+fn dedup_with(f: impl FnOnce(&mut Dedup)) { let mut g = DEDUP.lock().unwrap(); f(g.get_or_insert_with(Dedup::default)); }
+fn dedup_report(np: usize) {
+    let mut g = DEDUP.lock().unwrap();
+    let s = g.get_or_insert_with(Dedup::default);
+    s.steps += 1; s.particles += np as u64;
+    if s.steps % 300 != 0 { return; }
+    log(1, &format!("OK cloth px dedup: {} steps, {:.0} particles a step | last-pose frames vs the frame before's: {} compared, \
+        max {:.2e}, {} particles over {DEDUP_EPS:e} | launch-pose frames vs last-pose frames: {} compared ({} with the same pose), \
+        max {:.2e}, {} over | shown constrain vs step constrain: {} compared, input max {:.2e} m ({} over), output max {:.2e} m ({} over) \
+        | constrain's 2nd skin push vs its 1st, input moved: {} compared, max {:.2e} m, {} particles over",
+        s.steps, s.particles as f64 / s.steps as f64, s.last_n, s.last_max, s.last_over, s.launch_n, s.launch_same_target,
+        s.launch_max, s.launch_over, s.in_n, s.in_max, s.in_over, s.out_max, s.out_over, s.skin_n, s.skin_max, s.skin_over));
+}
+
 pub(crate) fn take_stats() -> Stats {
     let mut s = STATS.lock().unwrap();
     let out = Stats { ..*s };
@@ -1162,6 +1203,12 @@ pub(crate) fn apply(session: usize, index: usize, part: &crate::session::Session
     // The newest result and what is shown, as moves off the pose: turned from the last pose's local frames to this one's.
     let now_frames = frames(&targets, &sim.tris, &sim.nbr);
     let last_frames = frames(&sim.last_target, &sim.tris, &sim.nbr);
+    if dedup_check() && dt > 0. {
+        let mut prev = DEDUP_PREV.lock().unwrap();
+        let map = prev.get_or_insert_with(HashMap::new);
+        if let Some(was) = map.get(&sim.key) { let (m, o) = dedup_frames(&last_frames, was); dedup_with(|s| { s.last_n += 1; s.last_max = s.last_max.max(m); s.last_over += o; }); }
+        map.insert(sim.key, now_frames.clone());
+    }
     let reset = jump > 0.35;
     if sim.goal.len() != np || reset {
         sim.goal = vec![[0f32; 3]; np]; sim.shown_raw = vec![[0f32; 3]; np]; sim.shown_vel = vec![[0f32; 3]; np]; sim.interval = 0.; sim.since_result = 0.;
@@ -1228,6 +1275,8 @@ pub(crate) fn apply(session: usize, index: usize, part: &crate::session::Session
     let t0 = std::time::Instant::now();
     let mut out = vec![[0f32; 3]; np];
     let mut fresh = false;
+    let check = dedup_check() && dt > 0.;
+    let (mut step_in, mut step_out): (Option<Vec<[f32; 3]>>, Option<Vec<[f32; 3]>>) = (None, None);
     if dt > 0. {
         sim.pending += dt;
         let mut code = if reset { 0 } else { unsafe { step(sim.key, np as u32, targets.as_ptr().cast(), std::ptr::null(), std::ptr::null(), 0, 0., out.as_mut_ptr().cast()) } };
@@ -1241,7 +1290,9 @@ pub(crate) fn apply(session: usize, index: usize, part: &crate::session::Session
             // time this job covers (OK_CLOTH_PX_PULL per second: a pleat the walk flipped stayed flipped, 2026-11-20);
             // turned back onto the pose that result was made on.
             let mut fixed: Vec<[f32; 3]> = (0..np).map(|p| add(targets[p], sim.goal[p])).collect();
+            if check { step_in = Some(fixed.clone()); }
             constrain(sim, &d, &targets, normals, &caps, &live, if t.skin_host { skin_arg } else { None }, &mut fixed);
+            if check { step_out = Some(fixed.clone()); }
             // The garments' order handed back too (OK_CLOTH_PX_LAYER_FEED, default on): kept only in what is shown, the
             // solver's coat stayed inside Megumin's skirt and was pushed out again every frame, dented over its pleats with
             // the coat's dark inside showing in patches while she swung a sword (2.5% of her coat's back, 1.0% fed back;
@@ -1251,6 +1302,11 @@ pub(crate) fn apply(session: usize, index: usize, part: &crate::session::Session
             out_of_scene(&scene, sim, &targets, &mut fixed);
             let back = 1. - (-(if t.free { t.free_pull } else { t.pull }) * sim.pending).exp();
             let launch_frames = frames(&sim.launch_target, &sim.tris, &sim.nbr);
+            if check {
+                let (m, o) = dedup_frames(&launch_frames, &last_frames);
+                let same = sim.launch_target == sim.last_target;
+                dedup_with(|s| { s.launch_n += 1; s.launch_max = s.launch_max.max(m); s.launch_over += o; if same { s.launch_same_target += 1; } });
+            }
             let delta: Vec<[f32; 3]> = (0..np).map(|p| {
                 if sim.pinned[p] { return [0.; 3]; }
                 let c = sub(sub(fixed[p], targets[p]), sim.goal[p]);
@@ -1334,7 +1390,10 @@ pub(crate) fn apply(session: usize, index: usize, part: &crate::session::Session
         log(1, &format!("OK cloth px debug: cloth {} free {} raw mean dy {:.1} mm, mean out {:.1} mm, {far} flung (pin centre y {:.3}, host {} jump {:.0} mm)", sim.key, n, dy / n * 1000., dr / n * 1000., c[1], sim.last_ok, sim.last_jump * 1000.));
     }
     drop(blend_trace); let shown_trace = crate::native_profile::Scope::new(84);
+    if let Some(a) = step_in.as_ref() { let (m, o) = dedup_points(&sim_pos, a); dedup_with(|s| { s.in_n += 1; s.in_max = s.in_max.max(m); s.in_over += o; }); }
     let (clamped, pushed) = constrain(sim, &d, &targets, normals, &caps, &live, skin_arg, &mut sim_pos);
+    if let Some(a) = step_out.as_ref() { let (m, o) = dedup_points(&sim_pos, a); dedup_with(|s| { s.out_max = s.out_max.max(m); s.out_over += o; }); }
+    if check { dedup_report(np); }
     let t_layers = std::time::Instant::now();
     // How much the layers move each particle, and how much that changes frame to frame (debug only).
     let before_layers = if debug_on() { sim_pos.clone() } else { Vec::new() };
@@ -1706,6 +1765,7 @@ fn constrain(sim: &Sim, d: &Detect, targets: &[[f32; 3]], normals: &[[f32; 3]], 
         }).sum::<u64>()
     };
     pushed += out_of_skin(pos);
+    let skin_before = if dedup_check() && skin.is_some() { Some(pos.to_vec()) } else { None };
     // The moves averaged with the neighbours' (pinned ones moving by nothing), every cloth: each particle clamped on its
     // own, the drape's edge jagged and tore (Raiden's kimono), and what the GPU cloth adds on top of the garment's own
     // shape crumpled like tissue (her maid skirt's hem, 2026-11-21). Smoothing the moves keeps the garment's shape and
@@ -1742,6 +1802,7 @@ fn constrain(sim: &Sim, d: &Detect, targets: &[[f32; 3]], normals: &[[f32; 3]], 
     }
     drop(caps_trace);
     // And after it (the smoothing pulls a pushed particle back in a little).
+    if let Some(a) = skin_before.as_ref() { let (m, o) = dedup_points(pos, a); dedup_with(|s| { s.skin_n += 1; s.skin_max = s.skin_max.max(m); s.skin_over += o; }); }
     pushed += out_of_skin(pos);
     // Last, held where the pose lies in her body (`hold`).
     let _hold_trace = crate::native_profile::Scope::new(90);
