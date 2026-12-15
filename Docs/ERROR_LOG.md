@@ -1,3 +1,19 @@
+## 2026-12-16 打 stage 只看了 `git log`：别人提交完马上又改同一批档，stage 编进了未提交、而且编不过的半成品
+
+要打一个含 `144a35989` 的新 stage（`E120Wrap1216`）量 pair advance。协调者要我等 e-cardload 的提交落地，
+理由是「stage 要对应得到一个提交」。我看到 `4f8ec3473` 出现在 `git log` 就开始打 —— 而 e-cardload 在
+提交后 04:12–04:13 又改了 `ClothCover.usf`、`OKClothCoverGpu.cpp`（新增 `ok.ClothGpuVerifyInject`），
+我的建置 04:13 之后才开始编，执行档多半编进了它那份 cpp。
+
+- **那批半成品本身编不过**：C++ 有 `SHADER_PARAMETER(float,Inject)`，usf 第 371 行用了 `Inject` 却没有宣告 ⇒
+  global shader 编译 Fatal（`ClothCover.usf:371: use of undeclared identifier 'Inject'`）。我是在 stage 的
+  patch（材质 cook）那一步才撞到，**游戏目标的建置是 exit 0** —— global shader 在 cook 或编辑器启动时才编，
+  **「建置 exit 0」在 shader 这件事上不是证据**。
+- **规矩：打 stage（或任何要让别人用的建置）之前，先确认 `git status` 只剩生成档，不要只看 `git log`。**
+  提交不是一个安全窗口：共用工作树上，别人提交完可以立刻再改同一批档。C／F 在共用树上打套件也一样。
+- **作废的 stage 怎么处理**：不删（`.stage` 里有 junction），把它自己的 `staged_at` 改得比现行的早，
+  别人开街区时拿不到它；重打用新 tag（`E120Wrap1216b`）。
+
 ## 2026-12-16 把原作 Studio 的特例抄成了所有开卡的规则：他在 1 对 1 里没有阴茎，读卡器那个「显示」勾选从 12-04 起什么都不显示
 
 承上一条（一对一里他没有阴茎网格）。那一条修的是警报；这一条修的是行为本身。
