@@ -812,6 +812,38 @@ trace 只開 `cpu,frame`，約 8 秒（`Saved/Profiling/E120GT1216.utrace`，不
   或在 Rust 那兩段加 trace scope。
 - 只回答「時間花在哪」；**不回答「為什麼比 11-14 慢一成」**（11-14 沒有可比的分項）。
 
+#### 2026-12-16：那 4 ms 的等待藏不藏得掉（同一支 trace，加匯出工作執行緒）
+
+同一支 `E120GT1216.utrace`，匯出 147～154 s 的全部執行緒（`-threads=* -timers=*`）。這一幀走的是 native 配對路徑
+（`KK_PairNativeAsync`，每幀一次；沒有 OK group）。
+
+**時間軸（684 幀平均）**：
+
+| 事件（game thread 上） | 幀內時刻 |
+|---|---:|
+| 幀開始（`FEngineLoop::Tick`） | 0 |
+| 顯示上一幀的解算結果、做推進（`KK_PairAdvance` 內 `KK_PairRoleDisplay` 1.72、`OK_HReadPairSessions` 1.16） | 0.4～3.4 |
+| **派出這一幀的解算**（`KK_PairNativeAsync` → `UE::Tasks::Launch`） | **3.36** |
+| H 面板 `OK_HTickLook` 開始 `Sync`（`KK_SessionSharedWait`） | 3.36 + 1.87 |
+| 等完（p10／p50／p90 ＝ 3.54／4.03／4.56 ms） | 3.36 + 5.90 |
+
+- 派出的任務**立刻**被一條前景工作執行緒接手（例：147.00624 派出、同一刻開始，147.01185 結束，game thread 的等待在
+  147.011853 放行），從派出到結束 5.9 ms ＝ `OKAnim.Profile` 的 `pair.solve`（5.93）。任務底下**沒有子事件**：
+  Rust 的分段（rayon 執行緒與 `KK_Native*` scope）這一趟沒進 trace，組成只能看 `OKAnim.Profile`：
+  `pair.sample_contacts` 2.26（取樣＋接觸）、`pair.dynamics` 3.50（兩人的動力學並行）；`finish.accessories`
+  （`session.rs:3671`，在 `finish_paired_dynamics_filtered` 裡）兩人合計每幀 4.76，即每人約 2.4 ms，佔動力學那 3.5 ms 的大半。
+  每次推進的數字＝同一窗口的累計 ÷ 約 800 次推進（這一段的 Profile 是舊印法，推進次數是推定的，只看量級）。
+
+**結論：解算在同一幀稍早才派出 ⇒ 這段等待幾乎藏不掉。** 把 `Sync` 往後挪也沒用：這一幀的解算結果本來就是要給
+**下一幀開頭**顯示的，關鍵路徑是「派出前的 3.4 ms（含顯示上一幀結果）＋解算 5.9 ms」≈ 9.3 ms，和整幀一樣長。
+`TickLook` 不等，下一幀開頭的 `ShowFrame` 也要等同一個結果，等待只是換個位置。要省，只有三條路：
+縮短解算本身（動力學裡的配件約佔一半）、縮短派出之前的 game thread 工作（顯示上一幀那 ~3 ms，含 wrap 的
+`OK_HReadBulge` 1.03）、或讓解算多錯開一幀（管線多一級，畫面多一幀延遲）。哪一條要做，另外決定。
+
+- **wrap 那一家子在 game thread 上第一次量到**：`KK_PairAdvance` 3.27 ms 裡，`OK_HReadPairSessions` 1.16
+  （其中 `OK_HReadBulge` 1.03）、`KK_PairRoleDisplay` 1.72（其中 `KK_PreviewSkinDisplay` 1.14）。之前的讀數都是 wrap off，沒有這幾項。
+  而且它們正好在派出解算**之前**，也就是在上面那條關鍵路徑上。
+
 ## 2026-11-18 水槍（體外射精後）獨佔量測
 
 改動：`d3b94305d`（大腿晃動 morph 留在 CPU、可上色元件名單每秒重建）、`bbe276ac8`（搬運前的複製移到 worker）、`5dfb34bcb`（插入時面板讀數每 4 幀算一次）。之前在吵機器上量的數字（同時有別的 Unreal 在編譯、壓包）只拿來看方向，不拿來算省多少。
