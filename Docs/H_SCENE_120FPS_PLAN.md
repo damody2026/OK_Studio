@@ -233,6 +233,7 @@ native trace（EGalPerfCity4，-OKNativeTrace -statnamedevents，抽插）：
 - City10（5b8a7a96f）：配件／衣服的平行派工照上一幀耗時由大到小排。效果在雜訊內。
 - City11（1b3b99986）：包覆的翻面修正只重驗變動的三角形，跟隨表改成密集陣列並平行。結果不變，FPS 也在雜訊內。
 - 單執行緒剖析（OK_NATIVE_WORKERS=1、RAYON_NUM_THREADS=1、OKAnim.Profile），每幀工作：
+  （**2026-12-16 警語**：這些分項是 `OKAnim.Profile` 在配對播放、沒有幀數時印的**累計值**，「每幀／ms」是手算換的，分母沒記、推定是每次配對推進 ⇒ **只能比量級**，見下文「拿今天的 `OKAnim.Profile` 對 11-14 時能比什麼」。配對推進／配對解算本身是指令自帶樣本數的平均，不受影響。）
   - 包覆 9.8 ms：格子推開 3.3、翻面 1.8、外圈 1.3、抬起 clear 1.3、抬起 rise 0.9、跟隨 0.6
   - 衣服蒙皮約 3.9 ms
   - 8 執行緒時配件 pass 牆鐘約 6 ms，平行效率只有約 40%。
@@ -275,6 +276,7 @@ native trace（EGalPerfCity4，-OKNativeTrace -statnamedevents，抽插）：
 | 兩個都關 | 146 | 4.0 ms |
 
 `OKAnim.Profile`：推開本身在解算執行緒上佔約 3.3 ms，`cover.garments` 各執行緒合計 9.2 ms/幀。
+（**2026-12-16 警語**：這些分項是 `OKAnim.Profile` 在配對播放、沒有幀數時印的**累計值**，「每幀／ms」是手算換的，分母沒記、推定是每次配對推進 ⇒ **只能比量級**，見下文「拿今天的 `OKAnim.Profile` 對 11-14 時能比什麼」。配對推進／配對解算本身是指令自帶樣本數的平均，不受影響。）
 - push_at 3.1 ms
 - flip 1.6 ms
 - rings 1.2 ms
@@ -733,7 +735,7 @@ ok-extract: uncensor Penis displayed=false sex=0 card=- genderbender=Some(true) 
 #### 拿今天的 `OKAnim.Profile` 對 11-14 時能比什麼（2026-12-16）
 
 - **11-14 的分項全是模式 0 量的**（EGal1114c：`cover.push_at` 3.1、`flip` 1.6、`rings` 1.2、`lift_clear` 1.0、
-  `follows` 1.0、`lift_rise` 0.7、`cover.garments` 9.2、配對推進 9.1 ms）。模式 2 那幾組（EGalCloth8～10）
+  `follows` 1.0、`lift_rise` 0.7、`cover.garments` 9.2、配對推進 9.1 ms）。（分項是累計值手算換的，只能比量級，見本節最後一條。）模式 2 那幾組（EGalCloth8～10）
   **只記了總數**：FPS、game／render／GPU，以及配對推進 4.0～4.2 ms，**沒有任何分項**。
 - 所以：**模式 2 的分項不能拿去對 11-14**，沒有基準，只能和同一趟的模式 0 互比。要逐項對 11-14，只能錄
   **模式 0** 對 EGal1114c（那是 CPU 衣服路徑的回歸，不直接回答「模式 2 為什麼慢一成」）。
@@ -772,8 +774,8 @@ ok-extract: uncensor Penis displayed=false sex=0 card=- genderbender=Some(true) 
   所以那一行裡的分項（`cover.*`、`acc.*`、`clothes.*`…）**不是每幀，是 reset 以來的總和**（例如模式 0 的
   `cover.garments=584` 是約 7 秒的總和）。只有行尾的 `pair advance` 是正確的平均（它自己帶樣本數）。
   要用分項，得自己除以那段時間的幀數，或改指令。
-  指令的改法（沒有幀數時印「total/calls=average」並明說是 reset 以來的累計，不再印「1 frames, ms per frame」）
-  另一筆提交，建過兩個 UE 目標才落地；在那之前這一行照舊是累計。
+  **指令已改**（2026-12-16）：沒有幀數時印「no frame count (apply_total 0): ms since reset as total/calls=average per call」，
+  每項是「總毫秒/呼叫次數=每次平均」，行尾照舊是 `pair advance`。
 - **11-14 那組分項的單位**：印法從第一個提交起沒變，配對播放從來不累計 `apply_total` ⇒ 11-14 那一行印出來的
   也是**累計值**，文件上的「ms/幀」是手算換過的，**分母沒記**（原始 log 已不在）。旁證它換成的是「每次配對推進」：
   11-14 關推開讓配對推進 9.1→5.8 ms（少 3.3），對上 push_at 3.1；今天模式 0 的累計除以配對推進的樣本數 55，
