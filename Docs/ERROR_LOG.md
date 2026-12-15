@@ -1,3 +1,27 @@
+## 2026-12-15 删「没在用的暂存档」之前没查有没有 junction 指着它 —— 删掉的是 C 树活着的 Intermediate
+
+整合那一轮用户要求「清掉没在用的暂存档」。我扫 C／D／E／F 四个槽的顶层目录，看到
+`D:\OpenKoikatsuWorking` 底下**只有一个 `Intermediate`、26.7 GiB**，就判成旧树残留的建置中间档删了
+（同批还删了 `D:\OpenKoikatsuCrowd`、`F:\tmpx`、`F:\OKCleanYvonne`，那三个确实没人指）。
+
+**那个目录是 C 树的 `Intermediate` 本体**：`C:\portable\OpenKoikatsu\Intermediate` 是 junction →
+`D:\OpenKoikatsuWorking\Intermediate`（2026-10-05 为省 C 槽空间搬过去，见本档 E292）。删掉之后 C 树
+`cook` 一启动就 `exit 3`，连 `cook.log` 都没写；用 `-stdout` 重跑才读到真正的死因：
+`LaunchEngineLoop.cpp:2574 Failed to create Intermediate/ShaderAutogen/ directory ... Make sure Intermediate exists.`
+—— **一个「目录不存在」的 fatal，表现成「cook 没留下任何日志」**，查的人要自己把 cook 那行捞出来重跑才看得到。
+
+- **错在哪**：判断一个目录「没在用」时，我只看了它**里面有什么**，没看**有谁指着它**。
+  junction 的指向在**来源**那一端，被指的目录自己长得和任何废目录一模一样。
+- **规矩**：删任何目录之前，先对所有工作树跑一次 `Get-ChildItem <树> -Force -Directory |
+  Where-Object { $_.Attributes -match 'ReparsePoint' }`，再 `Get-Item -Force` 读出每一个的 `Target`，
+  确认要删的那个不在任何 Target 里。「它里面只有建置产物」不是可以删的理由。
+- **修法**：重建 `D:\OpenKoikatsuWorking\Intermediate` 空目录让 junction 复活（而不是删掉 junction 让
+  `Intermediate` 变回 C 槽实体目录，那会把约 24 GB 压回 C 槽，和 E292 当初搬走的理由相反），
+  并实测写入确实落在 D 槽。中间档是产物、可重建，所以丢的是一趟全量重编的时间，不是资料。
+- **当时三棵树的 junction 盘点**（扫过，留档）：只有 C 树有两个 ——
+  `Intermediate → D:\OpenKoikatsuWorking\Intermediate`、`StreetSocialCity → E:\OpenKoikatsuWorkspace\StreetSocialCity`；
+  E、F 两棵树顶层没有 junction。
+
 ## 2026-12-15 那十二张卡的眼睛看起来灰，而三组读數说那不是 bug——卡自己的眼色就是灰蓝的
 
 使用者截图里「眼睛一片灰、没有纹理」。先排掉一条错路，再用三组读數关掉它。
