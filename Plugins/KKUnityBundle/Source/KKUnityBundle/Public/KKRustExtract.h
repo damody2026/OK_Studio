@@ -149,6 +149,10 @@ public:
  static bool Prewarm(const FString& GameRoot);
  /** Marks the calling thread's opens as background work that yields to foreground opens (fails while one runs). */
  static void SetThreadBackground(bool bBackground);
+ /** The son gate for the calling thread's opens: true = a Studio add (a man added in Studio has no son), false =
+  *  anywhere else (default: the card's DisplayPenis; kk_decomp UncensorSelector.cs:468). Only that one gate. Use
+  *  FSonGateStudioScope around the open, on the thread that calls it: it clears on every way out. */
+ static void SetSonGateStudio(bool bStudio);
  /** What language the native side's on-screen sentences come back in ("zh-TW", "zh-CN", "en"); false when it does
   *  not know that one and fell back to zh-TW. The reader sets this at start and on every language change. */
  static bool SetLanguage(const FString& Language);
@@ -513,6 +517,19 @@ private:
  int8 ExternalAnimation = -1;
  /** Sends bPhysXSecondary and ExternalAnimation to a newly adopted native session. */
  void ApplyPhysXSecondary() const;
+};
+
+/** The son gate's Studio case for the opens made while this is alive, on the thread that made it. The destructor
+ *  clears it on every way out (early return, a failed open): the opens run on pooled threads, and one left in the
+ *  Studio case would take a later card's son away only now and then. A no-op when bStudio is false. */
+struct FSonGateStudioScope
+{
+	explicit FSonGateStudioScope(bool bInStudio) : bStudio(bInStudio) { if (bStudio) FOkSession::SetSonGateStudio(true); }
+	~FSonGateStudioScope() { if (bStudio) FOkSession::SetSonGateStudio(false); }
+	FSonGateStudioScope(const FSonGateStudioScope&) = delete;
+	FSonGateStudioScope& operator=(const FSonGateStudioScope&) = delete;
+private:
+	bool bStudio;
 };
 
 struct SkinnedItem;

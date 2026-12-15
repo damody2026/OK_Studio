@@ -2123,16 +2123,18 @@ fn genital_display_follows_the_card_then_the_sex_never_the_configured_default() 
 /// **The decision that actually runs**: both gates, in the order `extract.rs` applies them -- the plugin's
 /// `DisplayPenis`/`DisplayBalls` and the game's `fileStatus.visibleSonAlways`. The two conjuncts have a gate
 /// each (`genital_display_follows_the_card_then_the_sex_never_the_configured_default`,
-/// `card::the_son_is_drawn_only_when_something_asks_for_it`), **and neither of them covers the conjunction**:
-/// drop `&& son_is_drawn` and both stay green while the answer changes.
+/// `card::the_son_gate_is_open_outside_studio_and_closed_for_a_studio_add`), **and neither of them covers the
+/// conjunction**: drop `&& son_is_drawn` and both stay green while the answer changes.
+/// `studio`: this open is a Studio add (`card::son_gate_is_studio`); `visible_son`: the `OK_VISIBLE_SON` test override.
 pub(crate) fn genital_shown(
     game_root: &Path,
     kind: UncensorGenitalKind,
     sex: i32,
     card: Option<bool>,
     visible_son: Option<&str>,
+    studio: bool,
 ) -> bool {
-    genital_shown_with(uncensor_config_text(game_root).as_deref(), kind, sex, card, visible_son)
+    genital_shown_with(uncensor_config_text(game_root).as_deref(), kind, sex, card, visible_son, studio)
 }
 
 fn genital_shown_with(
@@ -2141,8 +2143,9 @@ fn genital_shown_with(
     sex: i32,
     card: Option<bool>,
     visible_son: Option<&str>,
+    studio: bool,
 ) -> bool {
-    genital_displayed_with(config, kind, sex, card) && crate::card::son_is_drawn_with(visible_son)
+    genital_displayed_with(config, kind, sex, card) && crate::card::son_is_drawn_with(visible_son, studio)
 }
 
 #[test]
@@ -2160,26 +2163,34 @@ fn the_genital_shown_decision_needs_both_gates() {
     // caught the assertion, not the code. The key's own two answers stay pinned by
     // `genital_display_follows_the_card_then_the_sex_never_the_configured_default`; this gate is about the
     // conjunction, and it uses the value the measured installation has (12/12 cards, `Balls displayed=false`).
-    for kind in [Penis, Balls] {
-        assert!(!genital_shown_with(Some(on), kind, 1, None, Some("1")), "female {kind:?}");
+    // Both cases of the second gate: the first gate must refuse a silent female card in Studio and outside it.
+    for studio in [false, true] {
+        for kind in [Penis, Balls] {
+            assert!(!genital_shown_with(Some(on), kind, 1, None, Some("1"), studio), "female {kind:?} {studio}");
+            assert!(!genital_shown_with(Some(on), kind, 1, None, None, studio), "female unforced {kind:?} {studio}");
+        }
     }
     // And the balls key really can outvote the card's silence, so the leg above is not passing for free.
     let balls_on = "[Config]\nGenderbender Allowed = true\nDefault Female Balls Display = true\n";
-    assert!(genital_shown_with(Some(balls_on), Balls, 1, None, Some("1")));
-    assert!(!genital_shown_with(Some(balls_on), Penis, 1, None, Some("1")));
-    // Reverse test, first conjunct: a male card with something asking for the son really is shown both.
-    // Without this, "never shown" would pass the assertion above.
+    assert!(genital_shown_with(Some(balls_on), Balls, 1, None, Some("1"), false));
+    assert!(!genital_shown_with(Some(balls_on), Penis, 1, None, Some("1"), false));
+    // Outside Studio a male card is shown both with **nothing** asking -- the maker, normal play, the H scene and
+    // the one-on-one (`UncensorSelector.cs:468` writes `DisplayPenis` there). This is the leg the 12-04 cut had wrong:
+    // it answered false here, and the one-on-one's man had no son (2026-12-16).
     for kind in [Penis, Balls] {
-        assert!(genital_shown_with(Some(on), kind, 0, None, Some("1")), "male {kind:?}");
+        assert!(genital_shown_with(Some(on), kind, 0, None, None, false), "male, not Studio {kind:?}");
     }
-    // Reverse test, second conjunct: a male card with **nothing** asking is not shown -- this is the leg that
-    // fails if `&& son_is_drawn` is dropped from the conjunction, which is the whole reason this gate exists.
+    // Reverse test, second conjunct: a Studio add with nothing overriding is not shown -- the leg that fails if
+    // `&& son_is_drawn` is dropped from the conjunction, which is the whole reason this gate exists.
     for kind in [Penis, Balls] {
-        assert!(!genital_shown_with(Some(on), kind, 0, None, None), "male unasked {kind:?}");
+        assert!(!genital_shown_with(Some(on), kind, 0, None, None, true), "male, Studio add {kind:?}");
     }
-    // And the card's own value still cannot outvote the second gate (c12: `DisplayPenis = true`, no son drawn).
-    assert!(!genital_shown_with(Some(on), Penis, 0, Some(true), None));
-    assert!(genital_shown_with(Some(on), Penis, 0, Some(true), Some("1")));
+    // And in Studio the card's own value still cannot outvote the second gate (c12: `DisplayPenis = true`, no son
+    // drawn); the test override can.
+    assert!(!genital_shown_with(Some(on), Penis, 0, Some(true), None, true));
+    assert!(genital_shown_with(Some(on), Penis, 0, Some(true), Some("1"), true));
+    // The override also closes it outside Studio, so a test can ask for the Studio picture anywhere.
+    assert!(!genital_shown_with(Some(on), Penis, 0, None, Some("0"), false));
 }
 
 fn genital_config_key(kind: UncensorGenitalKind, sex: i32) -> &'static str {

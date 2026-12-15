@@ -136,6 +136,7 @@ bool FOkSession::Prewarm(const FString& GameRoot){
  return bOk;
 }
 void FOkSession::SetThreadBackground(bool bBackground){if(InitBindings())ok_set_thread_background(bBackground?1:0);}
+void FOkSession::SetSonGateStudio(bool bStudio){if(InitBindings())ok_open_son_gate_studio(bStudio?1:0);}
 // The language the few sentences the Rust side puts on screen come back in. It is ours to set -- that library is
 // linked into us and has no way to know what the reader is showing (Tools/ok-extract/src/tr.rs). False: not one of
 // the languages it has a table for, so it fell back to zh-TW.

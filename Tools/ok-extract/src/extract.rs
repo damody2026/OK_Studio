@@ -724,6 +724,9 @@ pub(crate) fn extract_session_from_info(
         // Read once, so the decision and the `visibleSonAlways=` column below are the **same value**, not two
         // reads of the same input (a log field that re-reads what it reports is the shape that bites).
         let visible_son = std::env::var("OK_VISIBLE_SON").ok();
+        // Studio add or not: the caller's per-thread answer (`card::SonGateStudio`), read on this thread, which is
+        // the thread that called the open. Read once for the same reason as above.
+        let son_gate_studio = crate::card::son_gate_is_studio();
         // Whether each part shows is the card's and the configuration's answer, not something the presence of a
         // configured default decides (`mods::genital_displayed_with`, from the plugin's own `OnReload`).
         for (kind, is_kind, shown) in [
@@ -743,12 +746,12 @@ pub(crate) fn extract_session_from_info(
             // Both gates in one call, so the conjunction itself has a gate
             // (`mods::the_genital_shown_decision_needs_both_gates`).
             let displayed = crate::mods::genital_shown(
-                &game_root, kind, card.sex, shown, visible_son.as_deref());
+                &game_root, kind, card.sex, shown, visible_son.as_deref(), son_gate_studio);
             crate::profile::line(format!("ok-extract: uncensor {kind:?} displayed={displayed} sex={} card={} \
-                genderbender={:?} visibleSonAlways={} candidates={}", card.sex,
+                genderbender={:?} visibleSonAlways={} studioAdd={son_gate_studio} candidates={}", card.sex,
                 shown.map_or("-".to_owned(), |v| v.to_string()),
                 crate::mods::uncensor_config_flag_of(&game_root, "Genderbender Allowed"),
-                crate::card::son_is_drawn_with(visible_son.as_deref()),
+                crate::card::son_is_drawn_with(visible_son.as_deref(), son_gate_studio),
                 genital_sources.iter().filter(|m| is_kind(&m.name)).count()));
             if !displayed {
                 genital_sources.retain(|mesh| !is_kind(&mesh.name));

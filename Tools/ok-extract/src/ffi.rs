@@ -1697,6 +1697,13 @@ pub extern "C" fn ok_release_source_caches() {
 #[no_mangle]
 pub extern "C" fn ok_set_thread_background(on:i32) { crate::set_thread_background(on!=0); }
 
+/// 1: this thread's opens are a **Studio add** for the son gate (`fileStatus.visibleSonAlways`), 0: not (default).
+/// Only that one gate: a man added in Studio has no son, everywhere else he has the card's `DisplayPenis`
+/// (kk_decomp `UncensorSelector.cs:468`, `card::son_is_drawn` quotes the chain). Set it on the thread that calls
+/// the open, right around that call, and clear it on every way out: pooled threads keep it otherwise.
+#[no_mangle]
+pub extern "C" fn ok_open_son_gate_studio(on:i32) { crate::card::set_son_gate_studio(on!=0); }
+
 /// What language this library's on-screen sentences should be in ("zh-TW", "zh-CN", "en"). The caller owns this:
 /// the card reader calls it when it starts and again whenever the player changes 設定 › 介面語言. Nothing in here
 /// looks at the environment or the system locale -- it is linked into someone else's program and cannot know what

@@ -1,3 +1,49 @@
+## 2026-12-16 把原作 Studio 的特例抄成了所有开卡的规则：他在 1 对 1 里没有阴茎，读卡器那个「显示」勾选从 12-04 起什么都不显示
+
+承上一条（一对一里他没有阴茎网格）。那一条修的是警报；这一条修的是行为本身。
+
+- **症状**：1 对 1 与 H 场景里他从来没有那块网格（`displayed=false … visibleSonAlways=false`），
+  读卡器开男卡勾「显示」也什么都没出现 —— 网格在 Rust 这边就被 `retain` 删掉了，UE 的
+  `GenitalPrimitives` 是空的，勾选只是切一个空清单。
+- **成因**：`93ce04d77`（12-04）加的第二道闸 `fileStatus.visibleSonAlways` 一律答 false，只有设了
+  `OK_VISIBLE_SON` 才开，而全专案没有任何地方设它。那一刀把读卡器拿去对照 CharaStudio
+  （注解原话「the only original we can compare a card reader against」），而 **Studio 加卡正是唯一不画的情况**：
+  `AddObjectMale.cs:133` 把它设成 `OICharInfo.visibleSon`，那是没有初始值的栏位（`OICharInfo.cs:89`）。
+  **拿唯一能对照的东西当标准，就会把它的特例一起抄进来。**
+- **原作的整条链**（kk_decomp，2026-12-16 重新开档读）：`ChaFileStatus.cs:148` 预设 true；
+  `ChaControl.cs:243` 初始化只把女角设 false；UncensorSelector 在 Studio 外写
+  `visibleSonAlways = DisplayPenis`（`UncensorSelector.cs:468`，`DisplayPenis` 预设 `sex == 0`，`:233`）；
+  `ChaControl.cs:1246` 的 `SetActiveControl` 要求全部旗标成立，所以画面上还要他脱了下装 ——
+  这正是我们 H 场景 `SetGenitalVisible(bMaleBottomOff)` 那一套。
+- **修法**：第二道闸的值由「这次开卡是不是 Studio 加卡」决定。执行绪范围的 `ok_open_son_gate_studio`
+  （Rust `card::SonGateStudio`，Drop 还原原值；UE `FSonGateStudioScope`，解构清除），
+  **只有 OK Studio 的两处开卡**（`OKSceneActor.cpp` 的工作执行绪与同步那处）设它；不呼叫 = 非 Studio =
+  `DisplayPenis`，所以 C／F 什么都不用改就拿到原作的答案。`OK_VISIBLE_SON` 降级为测试覆写。
+  session 快取的 key 加上这道闸（`SESSION_CACHE_REVISION` 64）。
+- **第二个成因（同一型，快取那一侧）**：session 快取（`OK_LIBRARY_CACHE`）与烘焙开卡（`okBk`）的 key 原本不含这道闸 ⇒
+  Studio 加卡与读卡器开同一张卡**共用一个条目**，先开的那一边决定后开的那一边拿到什么，完全静默。
+  **新增一个会改变开卡结果的输入时，先问它在不在快取 key 里**，否则第一次开的结果会冒充之后所有的开卡
+  （C／F 也吃这个快取）。升 `SESSION_CACHE_REVISION` 只让旧条目失效，**不保证新 key 真把两种情境分开**，
+  那由 `oklib::the_open_cache_key_tells_a_studio_add_from_any_other_open` 钉住（反面：把闸从 key 拿掉，它红）。
+- **两个陷阱**：旗标设在**真正呼叫 Open 的那条执行绪**上（设在游戏执行绪而 Open 在工作执行绪，
+  会「看起来设了、实际没生效」）；工作执行绪是池子里的，**只在成功路径清**的话，早退一次，
+  同一条执行绪上后来的非 Studio 开卡就继承 Studio 情境，偶发、最难查 —— 所以两边都用 RAII。
+- **守门**：`card::the_son_gate_is_open_outside_studio_and_closed_for_a_studio_add`、
+  `card::the_studio_case_is_cleared_when_its_guard_goes_even_on_a_panic`、
+  `mods::the_genital_shown_decision_needs_both_gates`（新增「男卡、非 Studio、没人要求 ⇒ 显示」那一腿）；
+  UE `OpenKoikatsu.Studio.AppearanceOpsReachesEveryOpen` 断言每个 Studio 开卡处都有那个 scope。
+  反面测试真的跑到红：拿掉 Studio 那一腿 ⇒ 两条闸测试 FAIL；守卫的 Drop 不还原 ⇒ 守卫测试 FAIL。
+- **已知简化**：Studio 情境一律当 false，对「加卡」是对的；但 `UncensorSelector.cs:468` 在 Studio 里是**沿用原值**，
+  载入一个存了 `visibleSon = true` 的场景时原作是 true、我们是 false。OK Studio 的场景档哪天存了这个值，
+  就要分「加卡」与「载入场景」。
+- **画面验证**（E 树，编辑器建置，不设 `OK_VISIBLE_SON`）：1 对 1 正常位插入、半透明显示插入部分，看得到他那一段，
+  log `uncensor Penis displayed=true … studioAdd=false`、`H wrap: in 1 (tip_inside 9.79 cm) … verts 1330 … glans 1`
+  （`Saved/StreetSocial/Play-20261216T033114/`）；读卡器开男卡（Male01）脱衣，预设不显示、勾 `PenisCheck` 显示；
+  OK Studio 加同一张卡并脱光，`studioAdd=true displayed=false`，正面看不到（换装重开那一次也是 `studioAdd=true`）。
+- **顺带做错的一件**：用 `-Editor` 跑街区时，我的 `stop_own.lua` 只按 `OpenKoikatsu.exe` 找行程，编辑器是
+  `UnrealEditor.exe`，于是脚本印「none of ours」而那支游戏（72 GB）一直在跑，我还照着它先 release 了 slot。
+  **停完要按自己记下的 pid 查它真的没了，再 release**；不要信「停止脚本说停了」。
+
 ## 2026-12-16 分离启动把 stdout 丢了，于是差点把别人的 Play 资料夹读成自己的量测
 
 要用 `OK_VISIBLE_SON=1` 起一支自己的游戏来量，第一次用 `Start-Process` 分离启动、**没有收输出**。

@@ -544,6 +544,11 @@ int32_t ok_common_animation_pairs(const char* root,char* out,int32_t cap);
 int32_t ok_prewarm(const char* root);
 /* 1: this thread's opens are background work that yields to foreground opens (fails at a stage boundary while one runs). */
 void ok_set_thread_background(int32_t on);
+/* The son gate (fileStatus.visibleSonAlways) for this thread's opens: 1 = a Studio add (the man has no son:
+   Studio/AddObjectMale.cs:133 with OICharInfo.visibleSon uninitialised), 0 = everywhere else (the default: the card's
+   DisplayPenis, KK_UncensorSelector UncensorSelector.cs:468 "InsideStudio ? kept : DisplayPenis"). Only this gate.
+   Set it on the thread that calls the open, around that call, and clear it on every way out (pooled threads). */
+void ok_open_son_gate_studio(int32_t on);
 /* The language this library's on-screen sentences come back in ("zh-TW", "zh-CN", "en"). The caller sets it; this
    library never guesses. 1 = known, 0 = fell back to zh-TW. */
 int32_t ok_set_language(const char* lang);

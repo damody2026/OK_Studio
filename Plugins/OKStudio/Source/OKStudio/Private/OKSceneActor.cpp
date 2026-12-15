@@ -960,6 +960,9 @@ void AOKSceneActor::StartCharacterOpen(const FOKSceneObject& Object)
 		const double OpenStart = FPlatformTime::Seconds();
 		const FString Card = CardToOpen(Id, Character, P->Error);
 		if (Card.IsEmpty()) { P->bOpened = false; P->OpenSeconds = FPlatformTime::Seconds() - OpenStart; P->bDone = true; return; }
+		// A Studio add: his son gate is closed (Studio/AddObjectMale.cs:133). Set on this worker, the thread that opens,
+		// and cleared by the scope on every way out: the worker is pooled (FSonGateStudioScope).
+		FSonGateStudioScope SonGate(true);
 		P->bOpened = P->Session.Open(FString(), Card, Outfit, P->Error, States.GetData(), Status);
 		// The material bytes as well, as the one-to-one scene does: on the game thread this was the 1 to 6 s frame left.
 		FString MaterialError;
@@ -1061,7 +1064,13 @@ bool AOKSceneActor::Build(const FOKSceneObject& Object, FShown& Out, FString& Ou
 			const double OpenStart = FPlatformTime::Seconds();
 			const FString Card = CardToOpen(Object.Id, Object.Character, OutError);
 			if (Card.IsEmpty()) return false;
-			if (!Session.Open(FString(), Card, Object.Character.Outfit, OutError, States.GetData(), StatusJson(Object.Character))) return false;
+			bool bOpenedHere;
+			{
+				// A Studio add, on the thread that opens (here the game thread); the scope clears it at the brace.
+				FSonGateStudioScope SonGate(true);
+				bOpenedHere = Session.Open(FString(), Card, Object.Character.Outfit, OutError, States.GetData(), StatusJson(Object.Character));
+			}
+			if (!bOpenedHere) return false;
 			UE_LOG(LogTemp, Display, TEXT("OK studio: %s session opened in %.2f s"), *Object.Name, FPlatformTime::Seconds() - OpenStart);
 			ApplyHairDeck(Session, Object.Character, Object.Name);
 			Actor = SpawnPreview(World, MoveTemp(Session), OutError, {}, {}, nullptr, false,

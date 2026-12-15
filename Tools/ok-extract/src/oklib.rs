@@ -1689,7 +1689,9 @@ pub fn session_cache_location() -> Option<PathBuf> {
 /// the KKUTS/KKUSS condition that writes the record (clothes_texture::body_detail_normal_for_srgb_slot). The bundle's
 /// raw bytes sat in that sRGB slot too: c09 shader-seen y −0.553, D1 −27.9 (ledger 264-90). Changes KKUTS/KKUSS bodies
 /// with a catalogue detail normal; a non-KKUTS body's ME detail goes back to its unencoded (never sampled) form.
-const SESSION_CACHE_REVISION: u32 = 63;
+/// 64: outside Studio a male card keeps his son (`card::son_is_drawn`: the second gate is `DisplayPenis` there, not
+/// false); a Studio add is its own entry (the key hashes the gate). Changes male cards opened outside Studio (2026-12-16).
+const SESSION_CACHE_REVISION: u32 = 64;
 /// What the library contributes to an open, by content (not file times): the same library in another clone, after a
 /// git checkout or a copy gives the same identity, so its cached opens stay valid there. Memoized per process.
 fn library_identity(lib: &Path) -> String {
@@ -1775,6 +1777,9 @@ pub fn session_cache_key(lib: &Path, card: &Path, outfit: i32) -> Option<String>
     // The extractor's own source (build.rs): the cache is shared by every checkout and build on this machine (C and E,
     // the reader, the street, packaged stages), so an entry stored by other code is never reused, revision bump or not.
     h.update(env!("OK_EXTRACT_SOURCE_HASH").as_bytes());
+    // The son gate (a Studio add has none, `card::son_is_drawn`) changes what the open holds; the default (drawn)
+    // hashes as nothing.
+    if !crate::card::son_is_drawn() { h.update(b"son-gate-closed"); }
     // An OK Studio character state is another entry; without one the key stays as before.
     if let Some(status) = crate::studio_status::cache_key_bytes() { h.update(b"studio-status"); h.update(&status); }
     // The mods enabled in this process and their versions (okmods.rs); with none the key stays as before.
@@ -5846,4 +5851,22 @@ mod refused_conversion_tests {
         assert!(unevaluated.message().contains("3 zipmod"),
             "and it must say how many are missing, or nobody can act on it");
     }
+}
+
+/// The son gate is an input of the open, so it has to be in the open cache's key: without it a Studio add and a
+/// reader open of the same card share one entry, and whichever opened first decides what the other gets, silently
+/// (2026-12-16). Bumping SESSION_CACHE_REVISION only retires old entries; this is what keeps the two apart.
+#[test]
+fn the_open_cache_key_tells_a_studio_add_from_any_other_open() {
+    let dir = std::env::temp_dir().join(format!("ok-son-gate-key-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let card = dir.join("card.png");
+    std::fs::write(&card, b"not a real card, only bytes to hash").unwrap();
+    let plain = session_cache_key(&dir, &card, 0).expect("a key");
+    assert_eq!(session_cache_key(&dir, &card, 0).as_deref(), Some(plain.as_str()), "the key is not stable");
+    let studio = { let _g = crate::card::SonGateStudio::begin(true); session_cache_key(&dir, &card, 0).expect("a key") };
+    assert_ne!(plain, studio, "a Studio add and a reader open share one cache entry");
+    // And the guard put it back: the next plain open finds the plain entry.
+    assert_eq!(session_cache_key(&dir, &card, 0).as_deref(), Some(plain.as_str()));
+    let _ = std::fs::remove_dir_all(&dir);
 }
