@@ -141,6 +141,10 @@ struct FOKClothVerifyStats {
  // Garments whose follow / lift the CPU route never worked out (so there is nothing to compare, and comparing anyway
  // would read as "agrees to zero"), and garments whose two sides were worked out against different fields.
  uint64 FollowAbsent=0,LiftAbsent=0,Stale=0;
+ // The injection the window's frames were actually run with (per frame, not the cvar's value at report time: a window the
+ // cvar changed inside of holds frames of both, and printing either number alone makes a mixed window look pure --
+ // measured 2026-12-16, a window with 0.002 frames in it printed inject=2e-05). Lo!=Hi ⇒ mixed ⇒ the window is INVALID.
+ float InjectLo=FLT_MAX,InjectHi=-FLT_MAX;
  // And garments where one route ran a stage and the other did not: not a difference in what they work out, but worth
  // its own column -- the two disagreeing about whether a stage happens at all is a finding of its own.
  uint64 OneSided=0;
@@ -152,7 +156,7 @@ struct FOKClothVerifyPending {
  TSharedPtr<const TArray<FVector4f>,ESPMode::ThreadSafe> Expected;
  TSharedPtr<const TArray<FVector3f>,ESPMode::ThreadSafe> ExpectedBase,ExpectedFollow,ExpectedLift;
  TSharedPtr<const TArray<uint32>,ESPMode::ThreadSafe> ExpectedHalvings;
- uint32 Count=0;int32 Label=-1;uint32 Flags=0;int32 Skip=0;
+ uint32 Count=0;int32 Label=-1;uint32 Flags=0;int32 Skip=0;float Inject=0.f;
  // Which of the two middle stages the CPU route ran (bit 0 follow, bit 1 lift), and the field serials of the two sides.
  uint32 Ran=0,CpuSerial=0,GpuSerial=0;
 };
@@ -198,6 +202,7 @@ static void OKClothVerifyPoll(){
    FOKClothVerifyWorst Drawn,Base,Move,Follow,Lift;
    for(FOKClothVerifyWorst* W:{&Drawn,&Base,&Move,&Follow,&Lift}){W->Label=P.Label;W->Flags=P.Flags;W->Skip=P.Skip;}
    ++GOKClothVerify.Garments;GOKClothVerify.Vertices+=P.Count;
+ GOKClothVerify.InjectLo=FMath::Min(GOKClothVerify.InjectLo,P.Inject);GOKClothVerify.InjectHi=FMath::Max(GOKClothVerify.InjectHi,P.Inject);
    if(!GpuBase)++GOKClothVerify.NoBase;
    if(!bHave)++GOKClothVerify.NoLift;
    if(bHave&&!bSameField)++GOKClothVerify.Stale;
@@ -293,11 +298,18 @@ static void OKClothVerifyReport(bool bReset){
  // moves alone cannot say whether the drawn cloth agrees. A window whose **baselines** differ is the gate's own problem,
  // not the product's: its move / drawn numbers are printed but take no part (her pose moved between the two -- pressing a
  // pose does it, and so does her orgasm: 1.999 m and 0.1516 m in two such windows, both of which this once said FAIL).
+ // A window the injection changed inside of is as unreadable as one her pose moved inside of: some of its frames carry a
+ // known error of one size and some another, so neither its numbers nor a verdict mean anything. Say so instead.
+ const bool bMixedInject=S.Garments>0&&S.InjectLo!=S.InjectHi;
  const TCHAR* Verdict=S.Garments==0?TEXT("NO-DATA"):
   (S.NoBase==S.Garments?TEXT("NO-BASELINE"):
-   (S.Base.OverSoft>0?TEXT("INVALID"):
+   (bMixedInject||S.Base.OverSoft>0?TEXT("INVALID"):
     (S.Drawn.Samples==0?TEXT("NOT-EXERCISED"):
      (S.Drawn.OverHard==0&&(S.Moved==0||double(S.Drawn.OverSoft)<=double(S.Moved)*.001)?TEXT("PASS"):TEXT("FAIL")))));
+ // What the window's frames were actually run with, never the cvar's value now: a mixed window says so in the reading
+ // itself, so no later reader can take one of its two injections for the whole of it.
+ const FString InjectSaid=S.Garments==0?FString(TEXT("0.000e+00")):
+  (bMixedInject?FString::Printf(TEXT("MIXED(%.3e..%.3e)"),S.InjectLo,S.InjectHi):FString::Printf(TEXT("%.3e"),S.InjectLo));
  // Which stages this window never put to the test: a band with no samples cannot pass or fail, and saying so is the point.
  FString Idle;
  {
@@ -309,14 +321,14 @@ static void OKClothVerifyReport(bool bReset){
  // garments / vertices are **added up over the frames since the last reset**, not one frame's.
  // Every stage on its own, in the order the solve does them (skin -> follow -> lift -> push -> flip): comparing only the
  // two ends says that they differ, never which stage they part at.
- UE_LOG(LogTemp,Display,TEXT("ok.ClothGpuVerify: garments=%llu vertices=%llu moved=%llu (all added up over frames) no_baseline=%llu no_lift=%llu with_follow=%llu with_lift=%llu follow_absent=%llu lift_absent=%llu one_sided=%llu stale=%llu gpu_only=%llu cpu_only=%llu | drawn samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu at_part=%d at_vertex=%u | base samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu | follow samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu | lift samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu | move samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu | not_exercised=%s cover=%d follow_flag=%d lift_flag=%d skip=%d inject=%.3e soft=%.3e hard=%.3e verdict=%s"),
+ UE_LOG(LogTemp,Display,TEXT("ok.ClothGpuVerify: garments=%llu vertices=%llu moved=%llu (all added up over frames) no_baseline=%llu no_lift=%llu with_follow=%llu with_lift=%llu follow_absent=%llu lift_absent=%llu one_sided=%llu stale=%llu gpu_only=%llu cpu_only=%llu | drawn samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu at_part=%d at_vertex=%u | base samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu | follow samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu | lift samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu | move samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu | not_exercised=%s cover=%d follow_flag=%d lift_flag=%d skip=%d inject=%s soft=%.3e hard=%.3e verdict=%s"),
   S.Garments,S.Vertices,S.Moved,S.NoBase,S.NoLift,S.WithFollow,S.WithLift,S.FollowAbsent,S.LiftAbsent,S.OneSided,S.Stale,S.GpuOnly,S.CpuOnly,
   S.Drawn.Samples,S.Drawn.Worst,S.Drawn.OverSoft,S.Drawn.OverHard,S.Drawn.WorstAt.Label,S.Drawn.WorstAt.Vertex,
   S.Base.Samples,S.Base.Worst,S.Base.OverSoft,S.Base.OverHard,
   S.Follow.Samples,S.Follow.Worst,S.Follow.OverSoft,S.Follow.OverHard,
   S.Lift.Samples,S.Lift.Worst,S.Lift.OverSoft,S.Lift.OverHard,
   S.Move.Samples,S.Move.Worst,S.Move.OverSoft,S.Move.OverHard,*Idle,
-  int32(S.Drawn.WorstAt.Flags&1),int32((S.Drawn.WorstAt.Flags>>1)&1),int32((S.Drawn.WorstAt.Flags>>2)&1),S.Drawn.WorstAt.Skip,CVarOkClothGpuVerifyInject.GetValueOnAnyThread(),Soft,Hard,Verdict);
+  int32(S.Drawn.WorstAt.Flags&1),int32((S.Drawn.WorstAt.Flags>>1)&1),int32((S.Drawn.WorstAt.Flags>>2)&1),S.Drawn.WorstAt.Skip,*InjectSaid,Soft,Hard,Verdict);
  // The worst vertices one line each: `clear` runs in triangle order and `flip` multiplies by 0.5 per flipped triangle, so
  // a hair's difference can flip a discrete decision and one vertex can differ a lot and still be right. That has to be
  // read, not averaged away.
@@ -407,7 +419,7 @@ FRDGBufferRef OKAddClothCoverPasses(FRDGBuilder& G,FRDGBufferRef Source,FRDGBuff
  if(Job.Verify.IsValid()&&uint32(Job.Verify->Num())>=N){
   FOKClothVerifyPending P;
   P.Readback=MakeShared<FRHIGPUBufferReadback,ESPMode::ThreadSafe>(TEXT("ClothCover.Verify"));
-  P.Expected=Job.Verify;P.Count=N;P.Label=Job.Label;P.Skip=Skip;
+  P.Expected=Job.Verify;P.Count=N;P.Label=Job.Label;P.Skip=Skip;P.Inject=Base.Inject;
   P.Flags=uint32(Job.bCover)|(uint32(Job.bFollow)<<1)|(uint32(Job.bLift)<<2);
   // The two middle stages are only comparable when the CPU route ran them against the same field this job carries
   // (header word [3]); both serials travel with the readback so the gate can say so instead of reporting a difference.

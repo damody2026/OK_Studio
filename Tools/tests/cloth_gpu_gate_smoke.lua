@@ -64,10 +64,18 @@ local function count(key) local v = field(key, "%d+"); return v and tonumber(v) 
 local verdict = field("verdict", "%a[%a%-]*")
 local garments = count("garments")
 local skip = count("skip")
-local inject = number("inject")
+-- `inject=MIXED(lo..hi)` means the injection changed inside the window, so part of its frames carry one known error and
+-- part another. That is not a number and must not be read as one (nor as 0): the window is unreadable, full stop.
+local mixed = line:match("inject=MIXED%(([^%)]+)%)")
+local inject = nil
+if mixed then
+  step("the window's injection is one value", false, "inject=MIXED(" .. mixed .. ") -- the cvar changed inside this window; take a fresh window")
+else
+  inject = number("inject")
+end
 local over_hard = line:match("drawn samples=%d+ max_m=[%-%d%.e%+]+ over_soft=%d+ over_hard=(%d+)")
 if over_hard == nil then step("read drawn over_hard", false, "the drawn band's shape changed") else over_hard = tonumber(over_hard) end
-if verdict == nil or garments == nil or skip == nil or inject == nil or over_hard == nil then
+if mixed or verdict == nil or garments == nil or skip == nil or inject == nil or over_hard == nil then
   print("FAIL the report line could not be read in full -- refusing to call that a pass")
   os.exit(1)
 end
