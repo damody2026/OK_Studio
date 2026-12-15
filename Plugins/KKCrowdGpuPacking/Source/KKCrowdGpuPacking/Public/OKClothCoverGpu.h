@@ -21,6 +21,10 @@ struct FOKClothCoverJob {
  TSharedPtr<const TArray<uint32>,ESPMode::ThreadSafe> VerifyHalvings;
  // And the stage the push works from (Rust ok_cloth_gpu_verify_lift): the cloth's follow and the lift, per source vertex.
  TSharedPtr<const TArray<FVector3f>,ESPMode::ThreadSafe> VerifyFollow,VerifyLift;
+ // Which of those two the CPU route ran at all (bit 0 follow, bit 1 lift): a stage that never ran leaves zeroes, which
+ // reads exactly like "it ran and moved nothing". And the field serial it ran against, to put beside the field this job
+ // carries (header word [3]): with it, "the two are a frame apart" is a reading, not a guess.
+ uint32 VerifyRan=0,VerifySerial=0;
  int32 Label=-1;
  bool IsValid() const {return Field.IsValid()&&Garment.IsValid()&&VertexCount>0;}
 };

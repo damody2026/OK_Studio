@@ -461,11 +461,11 @@ bool FOkSession::ClothGpuVerifyBase(int32 Part,int32 SourceCount,TArray<FVector3
 	const int32 N=ok_cloth_gpu_verify_base(Handle,Part,&Out[0].X,uint32(SourceCount));
 	if(N!=SourceCount){Out.Reset();return false;} // -1 nothing worked out this pose, or another garment's vertex count
 	return true; }
-bool FOkSession::ClothGpuVerifyLift(int32 Part,int32 SourceCount,TArray<FVector3f>& OutFollow,TArray<FVector3f>& OutLift) const {
-	OutFollow.Reset();OutLift.Reset();if(!Handle||Part<0||SourceCount<=0)return false;
+bool FOkSession::ClothGpuVerifyLift(int32 Part,int32 SourceCount,TArray<FVector3f>& OutFollow,TArray<FVector3f>& OutLift,uint32& OutRan,uint32& OutSerial) const {
+	OutFollow.Reset();OutLift.Reset();OutRan=0;OutSerial=0;if(!Handle||Part<0||SourceCount<=0)return false;
 	OutFollow.SetNumUninitialized(SourceCount);OutLift.SetNumUninitialized(SourceCount);
-	const int32 N=ok_cloth_gpu_verify_lift(Handle,Part,&OutFollow[0].X,&OutLift[0].X,uint32(SourceCount));
-	if(N!=SourceCount){OutFollow.Reset();OutLift.Reset();return false;}
+	const int32 N=ok_cloth_gpu_verify_lift(Handle,Part,&OutFollow[0].X,&OutLift[0].X,uint32(SourceCount),&OutRan,&OutSerial);
+	if(N!=SourceCount){OutFollow.Reset();OutLift.Reset();OutRan=0;return false;}
 	return true; }
 bool FOkSession::ClothGpuVerifyHalvings(int32 Part,int32 SourceCount,TArray<uint32>& Out) const {
 	Out.Reset();if(!Handle||Part<0||SourceCount<=0)return false;

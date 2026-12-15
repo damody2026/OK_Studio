@@ -97,6 +97,10 @@ void FollowK(uint3 Id){
  for(uint K=0;K<4;++K){float W=GF(M+4+K);if(W<=0.)break;uint I=GW(M+K);uint A=CA(13)+I*4;if(I<CH(12)&&FW(A+3)!=0)V+=F3(A)*W*Hug;}
  Follow[J]=float4(V,1);
  if(dot(V,V)>0.)InterlockedOr(Flags[0],1u);
+ // ok.ClothGpuVerify: this stage's own answer, taken here and not at the end. `Follow` is only read later, but `Rise` is
+ // added to in place by the push rounds, so reading either of them in ResultK gave "what the stage left behind", not
+ // "what the stage worked out" -- 4.4 cm of difference that was the gate's, not the cloth's (2026-12-16).
+ Diag[J*DIAG+4]=asuint(V.x);Diag[J*DIAG+5]=asuint(V.y);Diag[J*DIAG+6]=asuint(V.z);
 }
 // Where the cloth is for the lift: posed plus its follow (when any cloth followed).
 float3 At(uint J){float3 P=Pos[J].xyz;if(Flags[0]!=0)P+=Follow[J].xyz;return P;}
@@ -264,7 +268,8 @@ void ClearLongK(){
   }
  }
 }
-void RiseHeldK(uint3 Id){uint J=Id.x;if(J>=VertexCount)return;if(Held(J))Rise[J]=0.;uint T=Rise[J]>0.?1u:0u;Taken[J]=T;if(T!=0)InterlockedOr(Flags[1],1u);}
+void RiseHeldK(uint3 Id){uint J=Id.x;if(J>=VertexCount)return;if(Held(J))Rise[J]=0.;uint T=Rise[J]>0.?1u:0u;Taken[J]=T;if(T!=0)InterlockedOr(Flags[1],1u);
+ }
 // A ring round the cloth already taken (both rings: grown by one each round, cover.rs).
 void GrowK(uint3 Id){
  uint J=Id.x;if(J>=VertexCount)return;uint In=Taken[J];
@@ -283,6 +288,12 @@ void RiseRingK(uint3 Id){
  float V=RiseIn(J);uint S0=NbrStart(J),S1=NbrEnd(J);
  if(In&&S0!=S1){float Sum=0.;for(uint E=S0;E<S1;++E)Sum+=RiseIn(Nbr(E));float Avg=Sum*0.8/float(S1-S0);if(Avg>V&&!Held(J))V=Avg;}
  if((Round&1)==0)RiseWas[J]=V;else Rise[J]=V;
+ // ok.ClothGpuVerify: **the lift stage ends with the last of these rounds**, not at RiseHeld -- the CPU route's
+ // `Lift::moves` likewise returns `way * rise` only after its own six rounds of ring averaging. Taking it at RiseHeld
+ // read the stage one layer too early and showed 4.8 cm of "difference" that was the gate's (2026-12-16, the same
+ // mistake as reading it in ResultK, one layer deeper).
+ if(Round==5){const float3 L=HasCover()?Way()*V:float3(0,0,0);
+  Diag[J*DIAG+7]=asuint(L.x);Diag[J*DIAG+8]=asuint(L.y);Diag[J*DIAG+9]=asuint(L.z);}
 }
 // The cloth as it is when her breasts push it: posed, plus the follow and the lift (when either moved any).
 float3 Lifted(uint J){float3 T=0;if(Flags[0]!=0)T+=Follow[J].xyz;if(Flags[1]!=0)T+=Way()*Rise[J];return T;}
@@ -352,11 +363,7 @@ void FlipApplyK(uint3 Id){
 void ResultK(uint3 Id){
  uint J=Id.x;if(J>=VertexCount)return;
  float3 D=Lifted(J);if(Flags[2]!=0)D+=Push[J].xyz;
- // The two halves of that lift, as the push saw them (the gate compares this stage on its own).
- const float3 FollowWas=Flags[0]!=0?Follow[J].xyz:float3(0,0,0);
- const float3 LiftWas=(Flags[1]!=0&&HasCover())?Way()*Rise[J]:float3(0,0,0);
- Diag[J*DIAG+4]=asuint(FollowWas.x);Diag[J*DIAG+5]=asuint(FollowWas.y);Diag[J*DIAG+6]=asuint(FollowWas.z);
- Diag[J*DIAG+7]=asuint(LiftWas.x);Diag[J*DIAG+8]=asuint(LiftWas.y);Diag[J*DIAG+9]=asuint(LiftWas.z);
+ // (The two halves of that lift were taken where each stage ends -- FollowK and RiseHeldK -- not here.)
  if(FW(1)!=0&&GW(8)!=0){uint M=GW(9)+J*8;
   if(GF(M+4)>0.){float3 V=0;for(uint K=0;K<4;++K){float W=GF(M+4+K);if(W>0.){uint S=GW(M+K);if(S<FW(1))V+=float3(FF(FW(2)+S*4),FF(FW(2)+S*4+1),FF(FW(2)+S*4+2))*W;}}D+=V;}}
  Moves[J]=float4(D,0);

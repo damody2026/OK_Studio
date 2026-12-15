@@ -8960,10 +8960,13 @@ bool AKKPreviewActor::UpdatePrivateGpuDisplay(FKKLoadedPart& Part,bool AllowPrep
       if(Session.ClothGpuVerifyHalvings(Part.SessionIndex,State.Source.Vertices.Num(),Halvings))
        ClothJob.VerifyHalvings=MakeShared<const TArray<uint32>,ESPMode::ThreadSafe>(MoveTemp(Halvings));
       // And the stage the push works from (follow, lift): the two ends agreeing says nothing about the middle.
-      TArray<FVector3f> Follow,Lift;
-      if(Session.ClothGpuVerifyLift(Part.SessionIndex,State.Source.Vertices.Num(),Follow,Lift)){
+      TArray<FVector3f> Follow,Lift;uint32 Ran=0,Serial=0;
+      if(Session.ClothGpuVerifyLift(Part.SessionIndex,State.Source.Vertices.Num(),Follow,Lift,Ran,Serial)){
        ClothJob.VerifyFollow=MakeShared<const TArray<FVector3f>,ESPMode::ThreadSafe>(MoveTemp(Follow));
-       ClothJob.VerifyLift=MakeShared<const TArray<FVector3f>,ESPMode::ThreadSafe>(MoveTemp(Lift));}}
+       ClothJob.VerifyLift=MakeShared<const TArray<FVector3f>,ESPMode::ThreadSafe>(MoveTemp(Lift));
+       // Which of the two stages the CPU route ran at all, and the field it ran against: without these a stage that
+       // never ran reads as "agrees to zero", and a frame's offset reads as the cloth differing.
+       ClothJob.VerifyRan=Ran;ClothJob.VerifySerial=Serial;}}
     }
    }
   }

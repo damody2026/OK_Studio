@@ -1698,7 +1698,8 @@ fn cloth_gpu_moves(key:usize,index:usize,part:&SessionPart,body:Option<&Skeleton
     // The flip rounds' halvings per vertex, and the follow / lift the push worked from, for the gate to put beside the
     // GPU's own (comparing only the two ends cannot say which stage the difference comes from).
     if let Some(counts)=crate::cloth_gpu::halve_take(){crate::cloth_gpu::put_verify_halve(key,index,counts);}
-    if let Some(both)=crate::cloth_gpu::lift_take(){crate::cloth_gpu::put_verify_lift(key,index,both);}
+    // With the field's serial, so "the two are a frame apart" is a reading and not a guess.
+    if let Some(mut both)=crate::cloth_gpu::lift_take(){both.serial=crate::cloth_gpu::field_serial(key);crate::cloth_gpu::put_verify_lift(key,index,both);}
     crate::thigh_jiggle::follow_own(key,index,part,&mut moved,&normals);
     keep(crate::cloth_gpu::diff(&positions,&moved));
 }

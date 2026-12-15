@@ -515,14 +515,20 @@ pub unsafe extern "C" fn ok_cloth_gpu_verify_halvings(s:*mut OkSession,part:i32,
     c.len() as i32
 }
 #[no_mangle]
-pub unsafe extern "C" fn ok_cloth_gpu_verify_lift(s:*mut OkSession,part:i32,out_follow:*mut f32,out_lift:*mut f32,max:u32)->i32 {
+pub unsafe extern "C" fn ok_cloth_gpu_verify_lift(s:*mut OkSession,part:i32,out_follow:*mut f32,out_lift:*mut f32,max:u32,out_ran:*mut u32,out_serial:*mut u32)->i32 {
     // The stage the push works from (ok_cloth_gpu_verify): how far the cloth's follow and the lift moved each vertex,
     // 3 floats each, in the same space. Up to max vertices; returns how many, -1 bad input or nothing this pose.
+    // `out_ran`: bit 0 the follow ran this pose, bit 1 the lift did. **A stage that never ran leaves zeroes, which reads
+    // exactly like "it ran and moved nothing"**, so the caller is told which, and compares only the ones that ran.
+    // `out_serial`: the field this was worked out against (cloth_gpu::field_serial), to put beside the field the GPU
+    // read -- so "a frame apart" is read off the two numbers instead of guessed from odd readings.
     let Some(s)=sess_ref(s) else{return -1;};
     if part<0||(max>0&&(out_follow.is_null()||out_lift.is_null())) {return -1;}
-    let Some((f,l))=crate::cloth_gpu::verify_lift(&*s as *const OkSession as usize,part as usize) else{return -1;};
+    let Some((f,l,has_f,has_l,serial))=crate::cloth_gpu::verify_lift(&*s as *const OkSession as usize,part as usize) else{return -1;};
     for (k,v) in f.iter().enumerate().take(max as usize){for a in 0..3{*out_follow.add(k*3+a)=v[a];}}
     for (k,v) in l.iter().enumerate().take(max as usize){for a in 0..3{*out_lift.add(k*3+a)=v[a];}}
+    if !out_ran.is_null(){*out_ran=has_f as u32|((has_l as u32)<<1);}
+    if !out_serial.is_null(){*out_serial=serial;}
     f.len().min(l.len()) as i32
 }
 #[no_mangle]

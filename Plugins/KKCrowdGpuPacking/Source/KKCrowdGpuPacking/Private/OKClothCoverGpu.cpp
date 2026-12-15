@@ -127,6 +127,12 @@ struct FOKClothVerifyStats {
  // How many of those garments had the follow / the lift switched on at all. A state where these are 0 cannot say anything
  // about those two stages, however many frames it runs (2026-12-16: 160 garments, every one with both off).
  uint64 WithFollow=0,WithLift=0;
+ // Garments whose follow / lift the CPU route never worked out (so there is nothing to compare, and comparing anyway
+ // would read as "agrees to zero"), and garments whose two sides were worked out against different fields.
+ uint64 FollowAbsent=0,LiftAbsent=0,Stale=0;
+ // And garments where one route ran a stage and the other did not: not a difference in what they work out, but worth
+ // its own column -- the two disagreeing about whether a stage happens at all is a finding of its own.
+ uint64 OneSided=0;
  FOKClothVerifyBand Drawn,Base,Move,Follow,Lift;int32 Loud=0;
 };
 static FOKClothVerifyStats GOKClothVerify; // render thread
@@ -136,6 +142,8 @@ struct FOKClothVerifyPending {
  TSharedPtr<const TArray<FVector3f>,ESPMode::ThreadSafe> ExpectedBase,ExpectedFollow,ExpectedLift;
  TSharedPtr<const TArray<uint32>,ESPMode::ThreadSafe> ExpectedHalvings;
  uint32 Count=0;int32 Label=-1;uint32 Flags=0;int32 Skip=0;
+ // Which of the two middle stages the CPU route ran (bit 0 follow, bit 1 lift), and the field serials of the two sides.
+ uint32 Ran=0,CpuSerial=0,GpuSerial=0;
 };
 static TArray<FOKClothVerifyPending> GOKClothVerifyPending;
 
@@ -164,14 +172,27 @@ static void OKClothVerifyPoll(){
   const FVector4f* GpuBase=bBase?static_cast<const FVector4f*>(P.BaseReadback->Lock(Bytes)):nullptr;
   const uint32* Diag=bDiag?static_cast<const uint32*>(P.DiagReadback->Lock(P.Count*OK_CLOTH_DIAG_WORDS*sizeof(uint32))):nullptr;
   // The lift stage rides in Diag, and only means anything when the CPU route's own two halves came with the job.
-  const bool bLift=Diag!=nullptr&&P.ExpectedFollow.IsValid()&&P.ExpectedLift.IsValid()
+  // A stage the CPU route never ran has nothing to compare: P.Ran says which ran, and a stage that did not is counted
+  // as absent rather than compared against zeroes (which would read as perfect agreement).
+  const bool bSameField=P.CpuSerial!=0&&P.CpuSerial==P.GpuSerial;
+  const bool bHave=Diag!=nullptr&&P.ExpectedFollow.IsValid()&&P.ExpectedLift.IsValid()
    &&uint32(P.ExpectedFollow->Num())>=P.Count&&uint32(P.ExpectedLift->Num())>=P.Count;
+  // Both sides must have run the stage: the job's own flags say whether the GPU ran it (bFollow / bLift), P.Ran whether
+  // the CPU route did. One side skipping it is not a difference in what they work out, and must not read as one.
+  const bool bFollow=bHave&&bSameField&&(P.Ran&1)!=0&&(P.Flags&2)!=0;
+  const bool bLiftRan=bHave&&bSameField&&(P.Ran&2)!=0&&(P.Flags&4)!=0;
+  const bool bLift=bFollow||bLiftRan;
+  const bool bOneSided=bHave&&bSameField&&((((P.Ran&1)!=0)!=((P.Flags&2)!=0))||(((P.Ran&2)!=0)!=((P.Flags&4)!=0)));
   if(Gpu){
    FOKClothVerifyWorst Drawn,Base,Move,Follow,Lift;
    for(FOKClothVerifyWorst* W:{&Drawn,&Base,&Move,&Follow,&Lift}){W->Label=P.Label;W->Flags=P.Flags;W->Skip=P.Skip;}
    ++GOKClothVerify.Garments;GOKClothVerify.Vertices+=P.Count;
    if(!GpuBase)++GOKClothVerify.NoBase;
-   if(!bLift)++GOKClothVerify.NoLift;
+   if(!bHave)++GOKClothVerify.NoLift;
+   if(bHave&&!bSameField)++GOKClothVerify.Stale;
+   if(bHave&&bSameField&&(P.Ran&1)==0)++GOKClothVerify.FollowAbsent;
+   if(bHave&&bSameField&&(P.Ran&2)==0)++GOKClothVerify.LiftAbsent;
+   if(bOneSided)++GOKClothVerify.OneSided;
    if(P.Flags&2)++GOKClothVerify.WithFollow;
    if(P.Flags&4)++GOKClothVerify.WithLift;
    for(uint32 V=0;V<P.Count;++V){
@@ -198,9 +219,11 @@ static void OKClothVerifyPoll(){
     // apart (ok.HScene.WrapAsync 1 works the cover out on its own thread and takes it the next frame, while `drawn` and
     // `base` both come from one job). **Until that is settled they take no part in the verdict and their numbers are not
     // to be quoted**; `drawn` and `base` are the two that can be read.
-    if(bLift){
+    if(bFollow){
      FOKClothVerifyWorst WF=W;WF.Gpu=OKClothDiagVector(Diag,V,4);WF.Cpu=(*P.ExpectedFollow)[V];WF.Delta=(WF.Gpu-WF.Cpu).Size();
      GOKClothVerify.Follow.See(WF,Soft,Hard);if(WF.Delta>Follow.Delta)Follow=WF;
+    }
+    if(bLiftRan){
      FOKClothVerifyWorst WL=W;WL.Gpu=OKClothDiagVector(Diag,V,7);WL.Cpu=(*P.ExpectedLift)[V];WL.Delta=(WL.Gpu-WL.Cpu).Size();
      GOKClothVerify.Lift.See(WL,Soft,Hard);if(WL.Delta>Lift.Delta)Lift=WL;
     }
@@ -275,8 +298,8 @@ static void OKClothVerifyReport(bool bReset){
  // garments / vertices are **added up over the frames since the last reset**, not one frame's.
  // Every stage on its own, in the order the solve does them (skin -> follow -> lift -> push -> flip): comparing only the
  // two ends says that they differ, never which stage they part at.
- UE_LOG(LogTemp,Display,TEXT("ok.ClothGpuVerify: garments=%llu vertices=%llu moved=%llu (all added up over frames) no_baseline=%llu no_lift=%llu with_follow=%llu with_lift=%llu gpu_only=%llu cpu_only=%llu | drawn samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu at_part=%d at_vertex=%u | base samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu | follow samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu | lift samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu | move samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu | not_exercised=%s cover=%d follow_flag=%d lift_flag=%d skip=%d soft=%.3e hard=%.3e verdict=%s"),
-  S.Garments,S.Vertices,S.Moved,S.NoBase,S.NoLift,S.WithFollow,S.WithLift,S.GpuOnly,S.CpuOnly,
+ UE_LOG(LogTemp,Display,TEXT("ok.ClothGpuVerify: garments=%llu vertices=%llu moved=%llu (all added up over frames) no_baseline=%llu no_lift=%llu with_follow=%llu with_lift=%llu follow_absent=%llu lift_absent=%llu one_sided=%llu stale=%llu gpu_only=%llu cpu_only=%llu | drawn samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu at_part=%d at_vertex=%u | base samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu | follow samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu | lift samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu | move samples=%llu max_m=%.3e over_soft=%llu over_hard=%llu | not_exercised=%s cover=%d follow_flag=%d lift_flag=%d skip=%d soft=%.3e hard=%.3e verdict=%s"),
+  S.Garments,S.Vertices,S.Moved,S.NoBase,S.NoLift,S.WithFollow,S.WithLift,S.FollowAbsent,S.LiftAbsent,S.OneSided,S.Stale,S.GpuOnly,S.CpuOnly,
   S.Drawn.Samples,S.Drawn.Worst,S.Drawn.OverSoft,S.Drawn.OverHard,S.Drawn.WorstAt.Label,S.Drawn.WorstAt.Vertex,
   S.Base.Samples,S.Base.Worst,S.Base.OverSoft,S.Base.OverHard,
   S.Follow.Samples,S.Follow.Worst,S.Follow.OverSoft,S.Follow.OverHard,
@@ -374,6 +397,10 @@ FRDGBufferRef OKAddClothCoverPasses(FRDGBuilder& G,FRDGBufferRef Source,FRDGBuff
   P.Readback=MakeShared<FRHIGPUBufferReadback,ESPMode::ThreadSafe>(TEXT("ClothCover.Verify"));
   P.Expected=Job.Verify;P.Count=N;P.Label=Job.Label;P.Skip=Skip;
   P.Flags=uint32(Job.bCover)|(uint32(Job.bFollow)<<1)|(uint32(Job.bLift)<<2);
+  // The two middle stages are only comparable when the CPU route ran them against the same field this job carries
+  // (header word [3]); both serials travel with the readback so the gate can say so instead of reporting a difference.
+  P.Ran=Job.VerifyRan;P.CpuSerial=Job.VerifySerial;
+  P.GpuSerial=(Job.Field.IsValid()&&Job.Field->Num()>3)?(*Job.Field)[3]:0u;
   AddEnqueueCopyPass(G,P.Readback.Get(),Moves,N*sizeof(FVector4f));
   // And the skinned positions the GPU pushes from (Pos, written only by the Skin step), against the CPU route's own.
   if(Job.VerifyBase.IsValid()&&uint32(Job.VerifyBase->Num())>=N){

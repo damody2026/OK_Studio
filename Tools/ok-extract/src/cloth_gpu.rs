@@ -57,22 +57,32 @@ pub fn halve_take() -> Option<Vec<u32>> { HALVE.with(|h| h.borrow_mut().take()) 
 // skin follows it, what hangs loose is lifted over it). The push works from `position + follow + lift`, so two routes whose
 // skinned positions agree to 0.3 µm can still push differently if this stage differs -- and nobody had compared it
 // (2026-12-16: comparing only the two ends cannot say which stage broke).
-thread_local! { static LIFT: std::cell::RefCell<Option<(Vec<[f32; 3]>, Vec<[f32; 3]>)>> = const { std::cell::RefCell::new(None) }; }
-pub fn lift_begin(n: usize) { LIFT.with(|l| *l.borrow_mut() = Some((vec![[0.; 3]; n], vec![[0.; 3]; n]))); }
+/// `(follow, lift, which of the two this garment worked out at all)`: a stage the CPU route never ran leaves zeroes
+/// behind, which reads exactly like "it ran and moved nothing" -- and a garment with no follow (`follows()` gave None)
+/// would otherwise be compared against whatever was there, so say which ran (2026-12-16).
+pub struct LiftNote { pub follow: Vec<[f32; 3]>, pub lift: Vec<[f32; 3]>, pub has_follow: bool, pub has_lift: bool, pub serial: u32 }
+thread_local! { static LIFT: std::cell::RefCell<Option<LiftNote>> = const { std::cell::RefCell::new(None) }; }
+pub fn lift_begin(n: usize) {
+    LIFT.with(|l| *l.borrow_mut() = Some(LiftNote { follow: vec![[0.; 3]; n], lift: vec![[0.; 3]; n], has_follow: false, has_lift: false, serial: 0 }));
+}
+/// `which`: 0 the cloth's follow, 1 the lift. Called only when that stage worked something out; not calling it is the
+/// other answer, and the gate is told which.
 pub fn lift_note(which: usize, v: &[[f32; 3]]) {
     LIFT.with(|l| { if let Ok(mut b) = l.try_borrow_mut() { if let Some(t) = b.as_mut() {
-        let dst = if which == 0 { &mut t.0 } else { &mut t.1 };
+        let dst = if which == 0 { &mut t.follow } else { &mut t.lift };
         for (d, s) in dst.iter_mut().zip(v) { *d = *s; }
+        if which == 0 { t.has_follow = true } else { t.has_lift = true }
     } } });
 }
-pub fn lift_take() -> Option<(Vec<[f32; 3]>, Vec<[f32; 3]>)> { LIFT.with(|l| l.borrow_mut().take()) }
-/// Per (session, part): (what the cloth's follow moved it by, what the lift moved it by), for the gate.
-static VERIFY_LIFT: Mutex<Option<HashMap<(usize, usize), (Vec<[f32; 3]>, Vec<[f32; 3]>)>>> = Mutex::new(None);
-pub fn put_verify_lift(session: usize, part: usize, both: (Vec<[f32; 3]>, Vec<[f32; 3]>)) {
+pub fn lift_take() -> Option<LiftNote> { LIFT.with(|l| l.borrow_mut().take()) }
+/// Per (session, part): what the cloth's follow and the lift moved it by, and which of them ran, for the gate.
+static VERIFY_LIFT: Mutex<Option<HashMap<(usize, usize), LiftNote>>> = Mutex::new(None);
+pub fn put_verify_lift(session: usize, part: usize, both: LiftNote) {
     VERIFY_LIFT.lock().unwrap().get_or_insert_with(HashMap::new).insert((session, part), both);
 }
-pub fn verify_lift(session: usize, part: usize) -> Option<(Vec<[f32; 3]>, Vec<[f32; 3]>)> {
-    VERIFY_LIFT.lock().unwrap().as_ref().and_then(|m| m.get(&(session, part)).cloned())
+pub fn verify_lift(session: usize, part: usize) -> Option<(Vec<[f32; 3]>, Vec<[f32; 3]>, bool, bool, u32)> {
+    VERIFY_LIFT.lock().unwrap().as_ref().and_then(|m| m.get(&(session, part)))
+        .map(|n| (n.follow.clone(), n.lift.clone(), n.has_follow, n.has_lift, n.serial))
 }
 /// Per (session, part): that count per vertex, for the gate.
 static VERIFY_HALVE: Mutex<Option<HashMap<(usize, usize), Vec<u32>>>> = Mutex::new(None);
@@ -136,9 +146,20 @@ static FIELD: Mutex<Option<HashMap<usize, std::sync::Arc<Vec<u32>>>>> = Mutex::n
 /// Per (session, part): done on the GPU this frame (its data's revision: 1 + which maps it has).
 static JOBS: Mutex<Option<HashMap<(usize, usize), u32>>> = Mutex::new(None);
 
+/// The serial of the field each garment's verify capture was taken against (header word [3]). The GPU reads a field
+/// blob and the CPU route works the same frame out again: if the two are ever a frame apart, that has to be **read**
+/// off the two serials, not inferred from the readings looking odd (2026-12-16).
+static FIELD_SERIAL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// The serial of the field this session built last, for the verify capture to carry.
+static FIELD_NOW: Mutex<Option<HashMap<usize, u32>>> = Mutex::new(None);
+pub fn field_serial(session: usize) -> u32 { FIELD_NOW.lock().unwrap().as_ref().and_then(|m| m.get(&session).copied()).unwrap_or(0) }
+
 pub fn build_field(session: usize, cover: Option<&crate::belly_bulge::CoverField>) {
     let mut out = vec![0u32; 16];
     for (i, c) in crate::belly_bulge::GPU_CONSTS.iter().enumerate() { out[4 + i] = c.to_bits(); }
+    let serial = FIELD_SERIAL.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+    out[3] = serial;
+    FIELD_NOW.lock().unwrap().get_or_insert_with(HashMap::new).insert(session, serial);
     match cover { Some(c) => { out[0] = out.len() as u32;c.gpu_field(&mut out); } None => out[0] = u32::MAX }
     if let Some(m) = crate::thigh_jiggle::gpu_moves(session) {
         out[1] = m.len() as u32;out[2] = out.len() as u32;

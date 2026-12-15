@@ -397,7 +397,9 @@ public:
 	// either route does, so a move 2^k times the other's means the two counted k different flipped triangles.
 	bool ClothGpuVerifyHalvings(int32 Part,int32 SourceCount,TArray<uint32>& Out) const;
 	// And the stage the push works from (ok_cloth_gpu_verify_lift): the cloth's follow and the lift, per source vertex.
-	bool ClothGpuVerifyLift(int32 Part,int32 SourceCount,TArray<FVector3f>& OutFollow,TArray<FVector3f>& OutLift) const;
+	// OutRan: bit 0 the follow ran this pose, bit 1 the lift did (a stage that never ran leaves zeroes, which reads just
+	// like "it ran and moved nothing"). OutSerial: the field it was worked out against, to put beside the GPU's.
+	bool ClothGpuVerifyLift(int32 Part,int32 SourceCount,TArray<FVector3f>& OutFollow,TArray<FVector3f>& OutLift,uint32& OutRan,uint32& OutSerial) const;
 	// His penis past her skin folded under it (ok_penis_clip_deltas, his skeleton space): At where he comes out, Normal
 	// her skin's outward normal there, Axis the way he points, InsetM how much further under her skin; his penis vertex
 	// indices and moves in the mesh's own space.

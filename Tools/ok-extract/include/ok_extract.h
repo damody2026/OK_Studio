@@ -235,7 +235,10 @@ int32_t ok_cloth_gpu_verify_base(OkSession* s,int32_t part,float* out,uint32_t m
 int32_t ok_cloth_gpu_verify_halvings(OkSession* s,int32_t part,uint32_t* out,uint32_t max);
 /* And the stage the push works from: how far the cloth's follow and the lift moved each vertex (3 floats each). The two
    routes' skinned positions agree to 0.3 um, so a push that differs must see a different `position + follow + lift`. */
-int32_t ok_cloth_gpu_verify_lift(OkSession* s,int32_t part,float* out_follow,float* out_lift,uint32_t max);
+/* out_ran: bit 0 the follow ran this pose, bit 1 the lift did -- a stage that never ran leaves zeroes, which reads
+   exactly like "it ran and moved nothing". out_serial: the field this was worked out against, to put beside the one the
+   GPU read, so "a frame apart" is read and not guessed. Either may be NULL. */
+int32_t ok_cloth_gpu_verify_lift(OkSession* s,int32_t part,float* out_follow,float* out_lift,uint32_t max,uint32_t* out_ran,uint32_t* out_serial);
 /* As ok_belly_wrap_deltas, her skin moved by her belly bones, pushed by his penis as BetterPenetration's colliders push
    its belly DynamicBone (belly_bulge::bone_deltas). Same input and output. */
 int32_t ok_belly_bone_deltas(OkSession* s,const float* at,float radius,uint32_t* out_idx,float* out_d,uint32_t max);
