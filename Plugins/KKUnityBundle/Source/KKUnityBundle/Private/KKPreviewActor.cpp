@@ -8681,7 +8681,7 @@ void AKKPreviewActor::RefreshSkinnedDisplay()
  // Procedural CPU display consumes skinned vertices and native rigid socket
  // matrices. Build a UE bone array only when a skeletal component uses it.
  TArray<FTransform> Pose;
- if(BodySkel || !SkelFollowers.IsEmpty()) OKBuildSkelPose(Session,Pose);
+ if(BodySkel || !SkelFollowers.IsEmpty()){TRACE_CPUPROFILER_EVENT_SCOPE(KK_SkelPoseBuild);OKBuildSkelPose(Session,Pose);}
  FKKRuntimeAffinePoseScope SharedPoseScope(Pose);
  if(auto* Leader=Cast<UKKRuntimePoseableMeshComponent>(BodySkel))for(UPoseableMeshComponent* F:SkelFollowers)if(auto* Follower=Cast<UKKRuntimePoseableMeshComponent>(F))Follower->TryUseExactLeader(bShareIdenticalPose&&CVarOkExactLeader.GetValueOnGameThread()!=0?Leader:nullptr);
  // The face parts follow the body too: their expressions are their own morph targets, which
@@ -8706,6 +8706,7 @@ void AKKPreviewActor::RefreshSkinnedDisplay()
  }
  const double PoseBuilt=FPlatformTime::Seconds();
 	QUICK_SCOPE_CYCLE_COUNTER(STAT_KK_ApplySkelPoses);
+	{TRACE_CPUPROFILER_EVENT_SCOPE(KK_SkelPoseApply);
 	{QUICK_SCOPE_CYCLE_COUNTER(STAT_KK_ApplyBodyPose);
 	if (BodySkel && BodySkel->GetSkinnedAsset())
 	{
@@ -8719,7 +8720,7 @@ void AKKPreviewActor::RefreshSkinnedDisplay()
 			if(!F->LeaderPoseComponent.IsValid())OKApplySkelPose(F, Pose);
             else if(auto* Follower=Cast<UKKRuntimePoseableMeshComponent>(F))Follower->VerifyExactLeader(Pose);
 		}
-	}}
+	}}}
 	// Her face parts take the body's bones (read from BodySkel, not the session): with the pair's late display, after the
 	// next solve is launched (FinishLateDisplay).
 	{QUICK_SCOPE_CYCLE_COUNTER(STAT_KK_SyncMouthPose);if(GKKDeferLateDisplay)bLateMouthPending=true;else SyncMouthPose();}
@@ -9452,10 +9453,11 @@ void AKKPreviewActor::PreparePrivateGpuDisplayPoses(){
  TArray<FKKPrivateGpuPose> Poses;FString Error;
  // A changing source rejects the entire read. Each display then takes its
  // existing revision-checked serial/fallback route without advancing physics.
- if(OKReadPrivateGpuPoses(Session,Indices,Sources,Poses,Error))for(int32 I=0;I<States.Num();++I){
+ bool bRead;{TRACE_CPUPROFILER_EVENT_SCOPE(KK_GpuPoseRead);bRead=OKReadPrivateGpuPoses(Session,Indices,Sources,Poses,Error);}
+ if(bRead){TRACE_CPUPROFILER_EVENT_SCOPE(KK_GpuPoseBounds);for(int32 I=0;I<States.Num();++I){
   States[I]->PreparedPose=MoveTemp(Poses[I]);States[I]->PreparedPoseFrame=GFrameCounter;
   FString BoxError;States[I]->bPreparedBox=OKEvaluatePrivateGpuBounds(States[I]->Bounds,States[I]->PreparedPose,States[I]->PreparedBox,BoxError);
- }
+ }}
 }
 // The CPU accessory streams of one frame, between their two halves (ok.Anim.PairSplitDisplay): what the session gave is
 // read on the game thread while no solve runs (PrepareRuntimeAccessories, every pointer moved to a copy of ours), then

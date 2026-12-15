@@ -1048,6 +1048,39 @@ session 會當掉。唯一的例外已經做了：附件的 CPU stream 先拷一
 **上限**：(甲)＋(乙) 做完，派出可以在幀首 0.45 ms ＋ 瞄準那一小段之後，關鍵路徑約 0.5 ＋ 5.9 ≈ 6.4 ms，game thread 上那 2.9 ms 的顯示與讀取和
 解算並行——和協調者估的一樣，約省 2.9 ms。但 (甲) 是 session 結構的改動，不是一刀。
 
+#### 2026-12-16：「派出前拷、派出後做」的第一塊 SkinDisplay——安全網先立好；這一塊能挪的上限 0.4 ms，而且最大那段有讀者擋著
+
+協調者的裁決：不做 session 雙緩衝，改成一塊一塊把工作挪到派出之後（照 `FinishDeferredStreams` 的路子）；第一塊是 `ShowFrame`
+的 `KK_PreviewSkinDisplay`。
+
+**安全網（先讓它響）**：`FOkNoSessionReadScope`（`KKRustExtract.h`）。派出之後那段（`FinishDeferredStreams`，有解算在跑時）
+立這個範圍；範圍裡任何 session 讀取（每次都經過 `FOkSessionHandle::Sync`）在 log 報 Error
+`OK session read during the pair's solve: … (waited for it / the solve happened to be done; caught N)`，前 20 次與每第 1000 次。
+反面測試：`ok.Anim.PairDeferredProbe 1` 在那段裡故意讀她的 session 一次。實機（編輯器建置）：探針關著的整趟 **0 行**
+（現在已經挪過去的工作都不讀 session），一開探針同一幀就響（`caught 1`、`2`，第 3 次是 `waited for it`），20 行後轉成每千次一行。
+
+**這一塊的細分**（編輯器建置 `E120SD1216`，每個角色每幀；一幀兩個角色）：
+
+| `KK_PreviewSkinDisplay` 0.58 | ms | 讀 session？ |
+|---|---:|---|
+| `KK_GpuPoseRead`（GPU 路徑的 palette 從 session 讀出） | 0.19 | **是——它本身就是拷貝** |
+| `KK_SkelPoseApply`（把拷好的骨架姿勢套到元件） | 0.15 | 否（讀 `Pose` 拷貝） |
+| `KK_GpuPoseBounds`（用拷好的 palette 算包圍盒） | 0.06 | 否 |
+| `KK_SkelPoseBuild`（骨架姿勢從 session 拷出） | 0.06 | **是——拷貝** |
+| `KK_PrivateGpuDisplay`（送 GPU 顯示） | 0.05 | 讀幾個小值（`MorphCount`、版本） |
+| 其餘（native skin、shared bounds…） | 0.07 | |
+
+拷貝已經存在（`GpuPoseRead`、`SkelPoseBuild` 就是把 session 拷成我們自己的陣列），所以「派出前拷」不用多花。能挪的是
+`SkelPoseApply` 與 `GpuPoseBounds`，一幀合計約 **0.42 ms**（兩人）——**低於 0.6 ms 的散布，就算挪成也量不出來**。
+
+**而且最大那段 `SkelPoseApply` 有讀者擋著**：套好的姿勢在派出前就被讀——
+- H 面板的 `HBone`（`OKHScene.cpp:3917`，讀 `BodySkel->GetBoneLocation`）：入口、髖、胸、大腿……，也就是**他的瞄準**（`AimPenis`）、
+  肚皮隆起、背後折回的輸入。挪到派出後，它們讀到的是上一幀的姿勢——就是協調者否掉的「用 N−1 瞄 N+1」。
+- 同一個函式接著的 `UpdateRigidFollowers`（`KKPreviewActor.cpp:9987`，`GetSocketTransform`）。
+要挪它，得先把這些讀者改成讀 `Pose` 拷貝（等價、但每一個讀者都要改），那是另一刀。
+
+**結論**：這一塊不拆。照規矩「省不到 0.6 就說量不出來」，**SkinDisplay 能挪的上限 0.42 ms 量不出來**；安全網與細分 scope 留著，下一塊用得上。
+
 ## 2026-11-18 水槍（體外射精後）獨佔量測
 
 改動：`d3b94305d`（大腿晃動 morph 留在 CPU、可上色元件名單每秒重建）、`bbe276ac8`（搬運前的複製移到 worker）、`5dfb34bcb`（插入時面板讀數每 4 幀算一次）。之前在吵機器上量的數字（同時有別的 Unreal 在編譯、壓包）只拿來看方向，不拿來算省多少。

@@ -1036,8 +1036,22 @@ namespace { std::atomic<int32> GBackgroundCloses{0}; thread_local const FOkSessi
 namespace { thread_local int32 GSharedSolve = 0; }
 FOkSharedSolveScope::FOkSharedSolveScope() { ++GSharedSolve; }
 FOkSharedSolveScope::~FOkSharedSolveScope() { --GSharedSolve; }
+namespace { thread_local const TCHAR* GNoSessionRead = nullptr; std::atomic<int32> GNoSessionReadsCaught{0}; }
+FOkNoSessionReadScope::FOkNoSessionReadScope(const TCHAR* What) : Was(GNoSessionRead) { GNoSessionRead = What; }
+FOkNoSessionReadScope::~FOkNoSessionReadScope() { GNoSessionRead = Was; }
+int32 FOkNoSessionReadScope::Caught() { return GNoSessionReadsCaught.load(); }
 void FOkSessionHandle::Sync() const
 {
+	// Display work moved past the launch of the pair's next solve reads only its own copies: a session read there either
+	// waits for the whole solve (the gain gone without a word) or, without the shared handle, reads what the solve is
+	// writing. Said loudly, the first 20 and then every 1000th (FOkNoSessionReadScope).
+	if (GNoSessionRead && !GSharedSolve && Shared.IsValid())
+	{
+		const int32 Caught = ++GNoSessionReadsCaught;
+		if (Caught <= 20 || Caught % 1000 == 0)
+			UE_LOG(LogTemp, Error, TEXT("OK session read during the pair's solve: %s read a session its next solve is writing (%s; caught %d)"),
+				GNoSessionRead, Shared.IsCompleted() ? TEXT("the solve happened to be done") : TEXT("waited for it"), Caught);
+	}
 	if (!GSharedSolve && Shared.IsValid() && !Shared.IsCompleted())
 	{
 		TRACE_CPUPROFILER_EVENT_SCOPE(KK_SessionSharedWait);

@@ -146,9 +146,16 @@ uint64 GKKPairFramesShown=0;
 extern int32 GKKStreamParallelMinVertices; // KKStreamMeshProxy.cpp
 extern bool GKKDeferRuntimeStreams; // KKPreviewActor.cpp
 extern bool GKKDeferLateDisplay; // KKPreviewActor.cpp
+// ok.Anim.PairDeferredProbe 1: one read of her session inside the deferred display, to see the read alarm
+// (FOkNoSessionReadScope) go off; nothing else changes.
+static TAutoConsoleVariable<int32> CVarPairDeferredProbe(TEXT("ok.Anim.PairDeferredProbe"),0,
+	TEXT("1: read her session once inside the pair's deferred display each frame (it must log 'OK session read during the pair's solve'): a test of that alarm."));
 void AKKPairedPlayback::FinishDeferredStreams()
 {
  TRACE_CPUPROFILER_EVENT_SCOPE(KK_PairDeferredStreams);
+ // Beside the next solve (when one is on its way): from copies only.
+ TOptional<FOkNoSessionReadScope> NoReads;if(bSolvePending)NoReads.Emplace(TEXT("the pair's deferred display"));
+ if(bSolvePending&&CVarPairDeferredProbe.GetValueOnGameThread()!=0&&IsValid(FemaleActor))(void)FemaleActor->Session.AnimDuration();
  AKKPreviewActor::GLateDisplayWindow=false; // anything later runs at once
  TGuardValue<int32> ParallelStreams(GKKStreamParallelMinVertices,4096);
  FKKGpuStreamBatchScope GpuFrame;

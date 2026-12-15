@@ -70,6 +70,19 @@ struct KKUNITYBUNDLE_API FOkSharedSolveScope
 	~FOkSharedSolveScope();
 };
 
+/** Around display work moved past the launch of the pair's next solve (it runs beside the solve, from copies): any read
+ *  of a session that has a shared solve on its way, on this thread, logs an error naming `What` instead of waiting
+ *  without a word (FOkSessionHandle::Sync). The safety net for moving work past the launch (2026-12-16). */
+struct KKUNITYBUNDLE_API FOkNoSessionReadScope
+{
+	explicit FOkNoSessionReadScope(const TCHAR* What);
+	~FOkNoSessionReadScope();
+	/** Reads caught since start (for tests and the probe). */
+	static int32 Caught();
+private:
+	const TCHAR* Was;
+};
+
 class KKUNITYBUNDLE_API FOkSession
 {
 public:
