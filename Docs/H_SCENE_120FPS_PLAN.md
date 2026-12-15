@@ -726,6 +726,32 @@ ok-extract: uncensor Penis displayed=false sex=0 card=- genderbender=Some(true) 
   還差約一成」是拿少了 wrap 的今天比有 wrap 的 11-14，**真正的差距只會更大**。下一趟用含 `144a35989` 的新 stage，
   模式 2 與模式 0 各一組重量（衣服 GPU 路徑省下的量在 wrap 真的跑之後未必同一個量級），再讀 `pair advance` 對 4.0～4.2。
 
+#### 2026-12-16：wrap on 第一趟，`pair advance` 約 3 ms（比 11-14 的 4.0～4.2 少）
+
+條件：stage `E120Wrap1216b`（程式碼＝`2f881c578`，含 `144a35989`；打的時候 `git status` 只剩生成檔），沙盒 E120，
+1920×1080，獨佔（`claim --need-gb 60`），蘭（girl 9）、正常位（1046）、鎖住她／他、插入後按加快進 `WLoop`，
+**H 面板背景：灰色**，鏡頭 `orbit [0,12,200]`。同一行程 `ok.ClothGpu 2 0 2 0`，每次設完讀回（`LastSetBy: Console`）、
+等 5 秒、`OKAnim.Profile reset`、6 次 `/fps`（前後各讀一次狀態，0 筆丟棄），再讀 `OKAnim.Profile`。
+**wrap 真的在跑**：`ok.HScene.WrapLog 5` 五行裡插入的三行 `in 1 … verts 1290／1314／1271 … glans 1`，另外兩行
+是抽出的那一刻（`in 0`、`tip_inside` 3.8／4.8 cm、`verts 0`），不是 wrap off。
+
+| `ok.ClothGpu` | loop FPS | game | render | GPU | `pair advance`（平均／最大，樣本數） |
+|---|---|---|---|---|---|
+| 2 | 94.1 | 10.2 | 4.7 | 4.2 | 3.09／9.73 ms，77 |
+| 0 | 68.3 | 14.0 | 4.7 | 1.3 | 4.49／7.39 ms，55 |
+| 2 | 95.0 | 10.6 | 4.7 | 3.7 | 3.05／9.93 ms，72 |
+| 0 | 67.7 | 14.7 | 4.5 | 1.2 | 4.65／8.22 ms，58 |
+
+- **這一趟只回答一件事**：模式 2 的 `pair advance` 約 **3.1 ms**，不是 4 也不是 5，比 11-14 模式 2 的 4.0～4.2 還少。
+  ⇒ 和 11-14 比多出來的 game thread **不在配對推進裡**；下一步（Insights）要看推進以外的部分。
+- 同一個灰底、同一個鏡頭，wrap off 的 12-16 是模式 2 116～117／模式 0 82（上面那節）；這一趟 wrap on 是 94～95／68。
+  兩趟是不同的 stage（`Integ1215E` 對 `E120Wrap1216b`），**這個差不能全算在 wrap 頭上**，只是記下來。
+- **讀 `OKAnim.Profile` 的一個陷阱**：配對播放時 `apply_total` 的幀數是 0，指令印的「N frames」退成 1，
+  所以那一行裡的分項（`cover.*`、`acc.*`、`clothes.*`…）**不是每幀，是 reset 以來的總和**（例如模式 0 的
+  `cover.garments=584` 是約 7 秒的總和）。只有行尾的 `pair advance` 是正確的平均（它自己帶樣本數）。
+  要用分項，得自己除以那段時間的幀數，或改指令。
+- 腳本 `pair_adv.lua`（e-120fps 的 scratchpad，不進版控）；原始輸出與每次的分項整行在同一個 scratchpad 的 `pairadv_r1.txt`。
+
 ## 2026-11-18 水槍（體外射精後）獨佔量測
 
 改動：`d3b94305d`（大腿晃動 morph 留在 CPU、可上色元件名單每秒重建）、`bbe276ac8`（搬運前的複製移到 worker）、`5dfb34bcb`（插入時面板讀數每 4 幀算一次）。之前在吵機器上量的數字（同時有別的 Unreal 在編譯、壓包）只拿來看方向，不拿來算省多少。
