@@ -750,6 +750,13 @@ ok-extract: uncensor Penis displayed=false sex=0 card=- genderbender=Some(true) 
   所以那一行裡的分項（`cover.*`、`acc.*`、`clothes.*`…）**不是每幀，是 reset 以來的總和**（例如模式 0 的
   `cover.garments=584` 是約 7 秒的總和）。只有行尾的 `pair advance` 是正確的平均（它自己帶樣本數）。
   要用分項，得自己除以那段時間的幀數，或改指令。
+  指令的改法（沒有幀數時印「total/calls=average」並明說是 reset 以來的累計，不再印「1 frames, ms per frame」）
+  另一筆提交，建過兩個 UE 目標才落地；在那之前這一行照舊是累計。
+- **11-14 那組分項的單位**：印法從第一個提交起沒變，配對播放從來不累計 `apply_total` ⇒ 11-14 那一行印出來的
+  也是**累計值**，文件上的「ms/幀」是手算換過的，**分母沒記**（原始 log 已不在）。旁證它換成的是「每次配對推進」：
+  11-14 關推開讓配對推進 9.1→5.8 ms（少 3.3），對上 push_at 3.1；今天模式 0 的累計除以配對推進的樣本數 55，
+  得 push_at 4.2、flip 1.9、rings 1.3、lift_clear 1.1、follows 0.7、lift_rise 0.9、garments 10.6，和 11-14 同一量級。
+  所以 11-14 的分項**大致是每次推進的毫秒**，但分母是推定的，只能看量級，不能逐項比到 0.1 ms。
 - 腳本 `pair_adv.lua`（e-120fps 的 scratchpad，不進版控）；原始輸出與每次的分項整行在同一個 scratchpad 的 `pairadv_r1.txt`。
 
 ## 2026-11-18 水槍（體外射精後）獨佔量測
