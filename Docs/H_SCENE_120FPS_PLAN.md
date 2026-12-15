@@ -844,6 +844,29 @@ trace 只開 `cpu,frame`，約 8 秒（`Saved/Profiling/E120GT1216.utrace`，不
   （其中 `OK_HReadBulge` 1.03）、`KK_PairRoleDisplay` 1.72（其中 `KK_PreviewSkinDisplay` 1.14）。之前的讀數都是 wrap off，沒有這幾項。
   而且它們正好在派出解算**之前**，也就是在上面那條關鍵路徑上。
 
+#### 2026-12-16：把那 5.9 ms 的解算拆開（重錄，`-GameArgs -OKNativeTrace`）
+
+上一趟解算任務底下沒有子事件，是因為**沒開 `-OKNativeTrace`**（`KKRustExtract.cpp:72`，原生 scope 要這個參數才註冊；
+用法早寫在 `Docs/GALGAME_STREET.md:194`）。量具本身是完整的，沒改碼。同條件重錄一趟（`E120Wrap1216b`、灰底、
+`orbit [0,12,200]`、`ok.ClothGpu 2` 讀回、前後 `WLoop`），`E120GTN1216.utrace`，820 次解算。
+
+**每次解算的頂層**（ms，820 次平均）：`KK_NativeValidate` 0.18、`KK_NativeSampleWait`（兩人取樣）1.31、
+`KK_NativeContacts` 0.69、`KK_NativeDynamicsWait`（兩人動力學並行）**3.36**。
+
+**動力學那 3.36 ms，每人分開**（她＝那條有衣服物理的執行緒；他的 `ClothesPhysics` 是空的 1 µs）：
+
+| | 身體 | 衣服 | 配件（`AccessoryDispatch`） | 匯出 | 鏈結束 |
+|---|---:|---:|---:|---:|---:|
+| 她 | 0.30 | 1.03 | 1.59 | 0.07 | 3.06 |
+| 他 | 0.23 | — | **2.96** | 0.05 | **3.26** |
+
+- **最後結束的是他那條**（820 次裡 486 次，59%）；她那條 334 次。所以關鍵路徑上的是**他的配件分發**。
+- **他那 2.96 ms 大半沒有名字**：抽一次看（3.60 ms 那一次），底下有計時的子事件（`KK_NativeSkinLBS`、`SkinCorrection`、
+  `AccessorySetup／Step`、`AccFrames`、`AccessorySync`）合計約 0.9 ms，其餘是**五段沒有 scope 的空檔**（約 0.57、0.34、
+  0.65、0.57、0.46 ms）。這段時間是在等別的執行緒、還是在跑沒插 scope 的碼，這一趟分不出來。
+- 所以「配件佔一半」這句現在只能說到：**動力學 3.36 裡，他的配件分發 2.96 是最長的一段，但它的 ~2 ms 還沒有歸屬**。
+  下一步是在 `update_dynamic_accessories_pass`（他那條）的空檔補 scope（量具，不是優化），再錄一趟。
+
 ## 2026-11-18 水槍（體外射精後）獨佔量測
 
 改動：`d3b94305d`（大腿晃動 morph 留在 CPU、可上色元件名單每秒重建）、`bbe276ac8`（搬運前的複製移到 worker）、`5dfb34bcb`（插入時面板讀數每 4 幀算一次）。之前在吵機器上量的數字（同時有別的 Unreal 在編譯、壓包）只拿來看方向，不拿來算省多少。
