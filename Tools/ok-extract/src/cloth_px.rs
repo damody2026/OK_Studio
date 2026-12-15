@@ -1025,6 +1025,11 @@ pub(crate) fn take_stats() -> Stats {
 pub(crate) fn apply(session: usize, index: usize, part: &crate::session::SessionPart, skel: Option<&crate::pose::Skeleton>,
     positions: &mut [[f32; 3]], normals: &mut [[f32; 3]], dt: f32) {
     if !active() { return; }
+    // Native trace (-OKNativeTrace) covers this end to end (79..85, KKRustExtract.cpp NativeTraceNames): setup, carry
+    // (the pose's frames and the offsets turned onto them), live (capsule room, skin depth), step (collect, correct, launch
+    // the GPU job), blend, shown (the clamps and pushes on what is shown), write; constrain's own parts 86..90, keep_layers
+    // 91. His shirt's apply was 1.7 ms of the pair frame's critical path (2026-12-16, Docs/H_SCENE_120FPS_PLAN.md).
+    let setup_trace = crate::native_profile::Scope::new(79);
     let Some(skel) = skel else { return };
     let Some(runtime) = part.runtime_accessory.as_ref() else { return };
     let Some((create, step, _)) = host() else { return };
@@ -1105,6 +1110,7 @@ pub(crate) fn apply(session: usize, index: usize, part: &crate::session::Session
             part.role, d.skirt, d.sleeves, sim.free, sim.tris.len()));
     }
     // A jump of the pose (new animation, teleport): start again on the targets.
+    drop(setup_trace); let carry_trace = crate::native_profile::Scope::new(80);
     let jump = targets.iter().zip(&sim.last_target).map(|(a, b)| len(sub(*a, *b))).fold(0f32, f32::max);
     let caps = capsules(skel);
     if sim.cap_n != caps.len() || sim.cap_fit.len() != np * caps.len() {
@@ -1130,6 +1136,12 @@ pub(crate) fn apply(session: usize, index: usize, part: &crate::session::Session
         // her pelvis left them at nothing there.
         sim.gpu_rad = caps.iter().enumerate().map(|(ci, c)| if t.free { c.radius } else { (0..np).filter(|&p| !sim.pinned[p])
             .map(|p| sim.cap_fit[p * sim.cap_n + ci]).fold(c.radius, f32::min) }).collect();
+        // Its size, for what each part of apply costs per particle (once, when its capsules are counted).
+        log(1, &format!("OK cloth px size: part {index} ({}) particles={np} pinned={} triangles={} vertices={} capsules={} \
+            smooth_passes={} links={} live_push={} skin={} flex={}", part.role, sim.pinned.iter().filter(|p| **p).count(),
+            sim.tris.len(), positions.len(), caps.len(),
+            if d.follow || t.smooth_all { if flex() { flex_smooth() } else { t.smooth } } else { 0 },
+            sim.links.iter().map(|l| l.len()).sum::<usize>(), t.live_push, t.skin, flex()));
     }
     // A skirt gets none on the GPU: the thighs swinging into it there kicked Chika's pleated skirt 3-4 cm up for good
     // (OKPhysXCloth.Collide 0: -0.2 cm; shrunk capsules or no friction did not help, 2026-11-21). Rust still pushes
@@ -1163,6 +1175,7 @@ pub(crate) fn apply(session: usize, index: usize, part: &crate::session::Session
     // capsule grown plus OK_CLOTH_PX_KEEP_OUT. The room a particle had when the cloth was made was wrong once the walk
     // moved it: too little let Raiden's gauze sleeves fall into her hips (outfit 2), too much pushed cloth out past its
     // pose every frame (outfits 3, 5, 2026-11-21).
+    drop(carry_trace); let live_trace = crate::native_profile::Scope::new(81);
     let t = tune();
     // The furniture round her (ok_cloth_px_scene): where her pose lies inside it the cloth is loose of that pose.
     let scene = scene_of(session);
@@ -1211,6 +1224,7 @@ pub(crate) fn apply(session: usize, index: usize, part: &crate::session::Session
     // the next job with them. Corrections sent with the launch that collected a result were for the result before: in
     // async mode the host steered every vertex back to the previous result and the skirt shook between the two
     // (Raiden's maid skirt, 19 mm a frame at 60 fps, 2026-11-21).
+    drop(live_trace); let step_trace = crate::native_profile::Scope::new(82);
     let t0 = std::time::Instant::now();
     let mut out = vec![[0f32; 3]; np];
     let mut fresh = false;
@@ -1257,6 +1271,7 @@ pub(crate) fn apply(session: usize, index: usize, part: &crate::session::Session
     }
     // Between two results the cloth shown eases toward the newest one (OK_CLOTH_PX_BLEND): the GPU job takes 20 ms with
     // the renderer on the same GPU, a result came every 6 frames at 200 fps and the frames between held the last one.
+    drop(step_trace); let blend_trace = crate::native_profile::Scope::new(83);
     sim.since_result += dt;
     if fresh {
         sim.interval = if sim.interval > 0. { sim.interval * 0.7 + sim.since_result * 0.3 } else { sim.since_result };
@@ -1318,6 +1333,7 @@ pub(crate) fn apply(session: usize, index: usize, part: &crate::session::Session
         let n = n.max(1) as f64;
         log(1, &format!("OK cloth px debug: cloth {} free {} raw mean dy {:.1} mm, mean out {:.1} mm, {far} flung (pin centre y {:.3}, host {} jump {:.0} mm)", sim.key, n, dy / n * 1000., dr / n * 1000., c[1], sim.last_ok, sim.last_jump * 1000.));
     }
+    drop(blend_trace); let shown_trace = crate::native_profile::Scope::new(84);
     let (clamped, pushed) = constrain(sim, &d, &targets, normals, &caps, &live, skin_arg, &mut sim_pos);
     let t_layers = std::time::Instant::now();
     // How much the layers move each particle, and how much that changes frame to frame (debug only).
@@ -1373,6 +1389,7 @@ pub(crate) fn apply(session: usize, index: usize, part: &crate::session::Session
         sim.jit[3] += 1.;
         if fresh { sim.jit[4] += 1.; }
     }
+    drop(shown_trace); let _write_trace = crate::native_profile::Scope::new(85);
     // Normals turned with the cloth, then the region written.
     let nt = particle_normals(&targets, &sim.tris);
     let ns = particle_normals(&sim_pos, &sim.tris);
@@ -1538,6 +1555,7 @@ fn layer_feed() -> bool { static E: std::sync::OnceLock<bool> = std::sync::OnceL
 /// made); a grid of the others each frame took 1.5-3.5 ms for her coat. Uses the others as shown last frame, read only
 /// when not locked (no garment waits on another; a locked one as last read).
 fn keep_layers(session: usize, index: usize, sim: &mut Sim, skel: &crate::pose::Skeleton, pos: &mut [[f32; 3]]) -> usize {
+    let _trace = crate::native_profile::Scope::new(91);
     if env_f("OK_CLOTH_PX_LAYER_ORDER", 1.) < 0.5 { return 0; }
     let Some(h) = bone_pos(skel, "cf_j_hips") else { return 0 };
     let radial = |p: [f32; 3]| (p[0] - h[0]).hypot(p[2] - h[2]);
@@ -1635,6 +1653,7 @@ fn constrain(sim: &Sim, d: &Detect, targets: &[[f32; 3]], normals: &[[f32; 3]], 
     let np = pos.len();
     let (mut clamped, mut pushed) = (0u64, 0u64);
     let t = tune();
+    let clamp_trace = crate::native_profile::Scope::new(86);
     if flex() && flex_pure() {
         for p in 0..np {
             if sim.pinned[p] || !pos[p].iter().all(|x| x.is_finite()) { pos[p] = targets[p]; continue; }
@@ -1672,7 +1691,9 @@ fn constrain(sim: &Sim, d: &Detect, targets: &[[f32; 3]], normals: &[[f32; 3]], 
     // Out of her real skin (cloth_skin) before the smoothing too, so the smoothing spreads the push over the cloth round
     // it instead of leaving one particle poking out: `need`, how far out of it each particle must stay (the margin, or as
     // deep as its pose already is).
+    drop(clamp_trace);
     let out_of_skin = |pos: &mut [[f32; 3]]| -> u64 {
+        let _trace = crate::native_profile::Scope::new(87);
         let Some((field, need, hold)) = skin else { return 0 };
         pos.par_iter_mut().enumerate().map(|(p, at)| {
             if sim.pinned[p] { return 0; }
@@ -1691,6 +1712,7 @@ fn constrain(sim: &Sim, d: &Detect, targets: &[[f32; 3]], normals: &[[f32; 3]], 
     // its slow swing and drops the crumples (OK_CLOTH_PX_SMOOTH passes; OK_CLOTH_PX_SMOOTH_ALL=0: follow cloths only).
     let passes = if flex() { flex_smooth() } else { t.smooth };
     if (d.follow || t.smooth_all) && passes > 0 {
+        let _trace = crate::native_profile::Scope::new(88);
         let mut off: Vec<[f32; 3]> = (0..np).map(|p| sub(pos[p], targets[p])).collect();
         for _ in 0..passes {
             let next: Vec<[f32; 3]> = (0..np).map(|p| {
@@ -1703,6 +1725,7 @@ fn constrain(sim: &Sim, d: &Detect, targets: &[[f32; 3]], normals: &[[f32; 3]], 
         for p in 0..np { if !sim.pinned[p] { pos[p] = add(targets[p], off[p]); } }
     }
     // Two passes for capsules that overlap (hip and thigh). FleX meets her capsules and her body mesh itself.
+    let caps_trace = crate::native_profile::Scope::new(89);
     for p in 0..if flex() { 0 } else { np } {
         if sim.pinned[p] { continue; }
         for (ci, c) in caps.iter().enumerate().chain(caps.iter().enumerate()) {
@@ -1717,9 +1740,11 @@ fn constrain(sim: &Sim, d: &Detect, targets: &[[f32; 3]], normals: &[[f32; 3]], 
             if dl < r && dl > 1e-6 { pos[p] = add(axis, scale(v, r / dl)); pushed += 1; }
         }
     }
+    drop(caps_trace);
     // And after it (the smoothing pulls a pushed particle back in a little).
     pushed += out_of_skin(pos);
     // Last, held where the pose lies in her body (`hold`).
+    let _hold_trace = crate::native_profile::Scope::new(90);
     if let Some((_, _, hold)) = skin {
         for p in 0..np {
             let h = hold.get(p).copied().unwrap_or(1.);

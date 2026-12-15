@@ -50,7 +50,11 @@ const ANSICHAR* const NativeTraceNames[]={"KK_NativeValidate","KK_NativeSampleWa
     "KK_NativeAccPrepare","KK_NativeAccCoverSetup","KK_NativeAccItem","KK_NativeAccJoinWait","KK_NativeAccSerial",
     "KK_NativeAccSequential","KK_NativeAccFollow","KK_NativeAccFollowWait","KK_NativeAccFollowItem",
     // 74..78: inside one accessory item.
-    "KK_NativeAccRender","KK_NativeAccCover","KK_NativeAccJiggleFollow","KK_NativeAccClothPx","KK_NativeAccClothGpuMoves"};
+    "KK_NativeAccRender","KK_NativeAccCover","KK_NativeAccJiggleFollow","KK_NativeAccClothPx","KK_NativeAccClothGpuMoves",
+    // 79..91: cloth_px::apply end to end, constrain's parts and keep_layers (2026-12-16).
+    "KK_NativeClothPxSetup","KK_NativeClothPxCarry","KK_NativeClothPxLive","KK_NativeClothPxStep","KK_NativeClothPxBlend",
+    "KK_NativeClothPxShown","KK_NativeClothPxWrite","KK_NativeClothPxClamp","KK_NativeClothPxSkin","KK_NativeClothPxSmooth",
+    "KK_NativeClothPxCapsules","KK_NativeClothPxHold","KK_NativeClothPxLayers"};
 std::atomic<uint32> NativeTraceSpecs[UE_ARRAY_COUNT(NativeTraceNames)];
 // Each event's spec is sent the first time it runs with the CPU channel on, as UE's own scopes do: sent at startup (the
 // channel still off until Trace.File / -Trace) it was dropped, and Insights then had no name for any native event.

@@ -30,7 +30,7 @@ impl Drop for Scope{
 
 /// The events UE names (KKRustExtract.cpp `NativeTraceNames`): an id at or past it is dropped there without a word, so
 /// a new scope that is not added to that table reads in Insights exactly like code that never ran (2026-12-16).
-pub(crate) const NAMED_EVENTS:u32=79;
+pub(crate) const NAMED_EVENTS:u32=92;
 
 #[test]
 fn every_native_scope_id_has_a_name_on_the_unreal_side(){
