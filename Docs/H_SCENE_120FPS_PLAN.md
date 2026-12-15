@@ -867,6 +867,39 @@ trace 只開 `cpu,frame`，約 8 秒（`Saved/Profiling/E120GT1216.utrace`，不
 - 所以「配件佔一半」這句現在只能說到：**動力學 3.36 裡，他的配件分發 2.96 是最長的一段，但它的 ~2 ms 還沒有歸屬**。
   下一步是在 `update_dynamic_accessories_pass`（他那條）的空檔補 scope（量具，不是優化），再錄一趟。
 
+#### 2026-12-16：他那條配件鏈補滿 scope 之後——關鍵路徑上是他上衣的 PhysX 布料在 Rust 端的處理，1.7 ms
+
+> **錄 trace 前先確認 `KK_Native*` 有出現**：沒出現就是 `-GameArgs -OKNativeTrace` 沒開，**不是那段沒跑**——
+> 診斷旗標沒開和那段碼沒跑，在讀數裡長得一樣（12-16 第一趟就是這樣，解算任務底下一個子事件都沒有）。
+
+量具（`Tools/ok-extract/src/session.rs` 的 `update_dynamic_accessories_pass`，`KKRustExtract.cpp` 名字表 65～78）：
+整條 pass 連續覆蓋——`AccPrepare`、`AccCoverSetup`、`AccSerial`（件數 < 8 的循序分支）、`AccJoinWait`
+（`rayon::scope_fifo` 裡的呼叫端：它的 exclusive 就是等池子，自己偷來跑的件數記成底下的 `AccItem`）、`AccSequential`、
+`AccFollow`／`AccFollowWait`／`AccFollowItem`；一件配件裡再分 `AccRender`、`AccCover`、`AccJiggleFollow`、
+`AccClothPx`、`AccClothGpuMoves`。名字表與 Rust 的 id 由 `native_profile::every_native_scope_id_has_a_name_on_the_unreal_side`
+釘住（反面：拿掉一個名字它紅）。新名字都在 trace 裡出現過（`Sequential`、`FollowWait` 這趟沒走到那兩條路）。
+
+兩趟（編輯器建置 `-Editor -GameArgs -OKNativeTrace`，同條件：蘭正常位 `WLoop`、灰底、`ok.ClothGpu 2`；
+**編輯器 `-game` 的絕對時間和 stage 不可比，這兩趟只拿來歸因**），約 1720 次解算：
+
+| 他那條（動力學裡最後結束的，1708／1719 次） | ms／解算 |
+|---|---:|
+| 配件分發 `AccessoryDispatch` | 3.05 |
+| └ `AccSerial`（他的配件在自己執行緒上一件接一件算） | 2.42 |
+| 　└ 最重的一件 | **1.84** |
+| 　　├ `AccClothPx`（`cloth_px::apply`） | **1.69** |
+| 　　└ `AccRender` | 0.15 |
+| 　└ 第二、三件 | 0.36、0.15 |
+| └ `AccCoverSetup` | 0.47 |
+| └ `AccPrepare` | 0.15 |
+| 沒被任何 scope 蓋到 | 0.002 |
+
+- **他不是在等，是在算**：他的配件件數不到 8，走循序分支，沒有 join。她那條的 `AccJoinWait` 0.39 裡 0.36 是她自己偷來跑的件，真正閒等約 0.03。
+- 最重那件是**他的上衣**：`OK_ACC_PART_PROFILE` 同一趟裡他的 `top_shirtsm_a` render 146 µs，對上 `AccRender` 0.15。
+  `AccClothPx` 底下只有兩個 `OKFlexCloth_Step`（合計約 0.01 ms），所以那 1.69 ms 是 Rust 端 `cloth_px::apply` 自己的工作
+  （跟隨姿勢的 frames、粒子推出膠囊等），**不是在等 PhysX**。
+- 這一趟只回報歸因。之後談省法要先講清楚：省的是**他那條**（關鍵路徑），她那條 2.5 ms 再省，只要他的 3.4 ms 還在，整幀不會變快。
+
 ## 2026-11-18 水槍（體外射精後）獨佔量測
 
 改動：`d3b94305d`（大腿晃動 morph 留在 CPU、可上色元件名單每秒重建）、`bbe276ac8`（搬運前的複製移到 worker）、`5dfb34bcb`（插入時面板讀數每 4 幀算一次）。之前在吵機器上量的數字（同時有別的 Unreal 在編譯、壓包）只拿來看方向，不拿來算省多少。

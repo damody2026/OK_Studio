@@ -44,7 +44,13 @@ const ANSICHAR* const NativeTraceNames[]={"KK_NativeValidate","KK_NativeSampleWa
     "KK_NativeMotionPlan","KK_NativeMotionLeaves","KK_NativeMotionBlend","KK_NativeLeafSnapshot","KK_NativeLeafChannels","KK_NativeChannelLookup","KK_NativeChannelSample",
     "KK_NativeAccFrames","KK_NativeAccRadii","KK_NativeAccLeaders","KK_NativeCoverField","KK_NativeCoverPush","KK_NativeCoverLift","KK_NativeCoverPushFrom",
     "KK_NativeSkinNow","KK_NativeSkinGrid","KK_NativeSkinQueries","KK_NativeKeepCover","KK_NativeBulgePast","KK_NativeBackExit",
-    "KK_NativeLiftRise","KK_NativeLiftClear","KK_NativeLiftRings","KK_NativePushAt","KK_NativePushRings","KK_NativePushFlip","KK_NativeClothesStep","KK_NativePxBatch"};
+    "KK_NativeLiftRise","KK_NativeLiftClear","KK_NativeLiftRings","KK_NativePushAt","KK_NativePushRings","KK_NativePushFlip","KK_NativeClothesStep","KK_NativePxBatch",
+    // 65..73: the accessory pass covered end to end (session.rs update_dynamic_accessories_pass); the two *Wait are the
+    // calling thread inside rayon's join, so their exclusive time is waiting for the pool (2026-12-16).
+    "KK_NativeAccPrepare","KK_NativeAccCoverSetup","KK_NativeAccItem","KK_NativeAccJoinWait","KK_NativeAccSerial",
+    "KK_NativeAccSequential","KK_NativeAccFollow","KK_NativeAccFollowWait","KK_NativeAccFollowItem",
+    // 74..78: inside one accessory item.
+    "KK_NativeAccRender","KK_NativeAccCover","KK_NativeAccJiggleFollow","KK_NativeAccClothPx","KK_NativeAccClothGpuMoves"};
 std::atomic<uint32> NativeTraceSpecs[UE_ARRAY_COUNT(NativeTraceNames)];
 // Each event's spec is sent the first time it runs with the CPU channel on, as UE's own scopes do: sent at startup (the
 // channel still off until Trace.File / -Trace) it was dropped, and Insights then had no name for any native event.

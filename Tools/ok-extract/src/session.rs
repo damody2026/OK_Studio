@@ -2777,6 +2777,13 @@ impl OkSession {
     /// One pass over her accessories: all of them, the ones `early_accessories` chose (while her clothes chains run), or
     /// the rest after them.
     fn update_dynamic_accessories_pass(&mut self,dt:f32,palette_only:bool,parallel:bool,observer:Option<crate::ffi::PrivateSkinObserver>,excluded:&[usize],pass:AccPass,lent:Option<(&Skeleton,&crate::dbone::BodyColliderSet)>) {
+        // Native trace (-OKNativeTrace) covers this pass end to end, so a gap in it is provably *between* scopes and the
+        // waits are named on their own (65..73, KKRustExtract.cpp NativeTraceNames): AccPrepare, AccCoverSetup, AccItem
+        // (one accessory's solve), AccJoinWait (this thread in rayon::scope_fifo: its exclusive time is waiting for the
+        // pool, the items it ran itself are AccItem under it), AccSerial, AccSequential, AccFollow, AccFollowWait,
+        // AccFollowItem; inside an item (74..78): AccRender (its physics and skinning), AccCover, AccJiggleFollow, AccClothPx,
+        // AccClothGpuMoves. A pair frame's critical path ran 2 ms here with no name (2026-12-16, Docs/H_SCENE_120FPS_PLAN.md).
+        let prepare_trace=crate::native_profile::Scope::new(65);
         let t_prepare=std::time::Instant::now();
         let policy=AccessoryFramePolicy::read();
         let studio = crate::anim::clip_expression_bone_mode(&self.game_root, &self.anim_clip, self.anim_scene_mode);
@@ -2888,6 +2895,8 @@ impl OkSession {
         };
         let physics=&self.physics;
         crate::okanim::prof::add(18,t_prepare);
+        drop(prepare_trace);
+        let cover_setup_trace=crate::native_profile::Scope::new(66);
         let t_parts=std::time::Instant::now();
         let skinned=std::sync::atomic::AtomicU64::new(0);
         // Her clothes kept over her skin while the H scene has it on (belly_bulge::CoverField).
@@ -2898,8 +2907,10 @@ impl OkSession {
         if crate::cloth_gpu::on_gpu()&&!pass.early(){crate::cloth_gpu::build_field(jiggle_key,cover.as_ref());}
         // Her skin posed for the PhysX cloth to keep out of (cloth_skin), when any of her garments is cloth.
         crate::cloth_skin::prepare(jiggle_key,&self.parts,body);
+        drop(cover_setup_trace);
         let update=|(index,part):(usize,&mut SessionPart)| {
             if leader_of[index].is_some()||hidden(index)||!pass.wants(index) {return;}
+            let _item_trace=crate::native_profile::Scope::new(67);
             // Its skirt as PhysX cloth: its DynamicBones stay off (cloth_px).
             let cloth_rigid=crate::cloth_px::takes_over_dynamics(jiggle_key,index,part);
             let Some(runtime) = &mut part.runtime_accessory else { return; };
@@ -2915,20 +2926,20 @@ impl OkSession {
             let frame=if runtime.coordinated {&clothes_frame}else{&body_frame};
             let assigned=if runtime.coordinated{assigned_clothes.as_ref()}else{assigned_body.as_ref()};
             let t_part=std::time::Instant::now();
-            let rendered=runtime.update_render_impl(source,head,colliders,flags,dt,!palette_only&&excluded.binary_search(&index).is_err(),frame.as_ref(),policy.with_cloth_rigid(cloth_rigid),assigned);
+            let rendered={let _trace=crate::native_profile::Scope::new(74);runtime.update_render_impl(source,head,colliders,flags,dt,!palette_only&&excluded.binary_search(&index).is_err(),frame.as_ref(),policy.with_cloth_rigid(cloth_rigid),assigned)};
             let render_us=t_part.elapsed().as_micros() as u64;let start_us=t_part.duration_since(t_parts).as_micros() as u64;let mut cover_us=0u64;
             if let Some((mut positions, mut normals,tangents)) = rendered {
                 skinned.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
-                if let Some(cover)=cover {let t_cover=std::time::Instant::now();cover.cover(index,part,&mut positions);cover_us=t_cover.elapsed().as_micros() as u64;}
-                crate::thigh_jiggle::follow_own(jiggle_key,index,part,&mut positions,&normals);
-                crate::cloth_px::apply(jiggle_key,index,part,source,&mut positions,&mut normals,dt);
+                if let Some(cover)=cover {let _trace=crate::native_profile::Scope::new(75);let t_cover=std::time::Instant::now();cover.cover(index,part,&mut positions);cover_us=t_cover.elapsed().as_micros() as u64;}
+                {let _trace=crate::native_profile::Scope::new(76);crate::thigh_jiggle::follow_own(jiggle_key,index,part,&mut positions,&normals);}
+                {let _trace=crate::native_profile::Scope::new(77);crate::cloth_px::apply(jiggle_key,index,part,source,&mut positions,&mut normals,dt);}
                 part.positions = positions;
                 part.normals = normals;
                 part.rest_tangents=tangents;
                 if let Some(observer)=observer{observer.emit(index,part);}
             }
             if (palette_only||excluded.binary_search(&index).is_ok())&&crate::cloth_gpu::wants(jiggle_key,index){
-                let t_cover=std::time::Instant::now();cloth_gpu_moves(jiggle_key,index,part,source,head,policy,assigned,cover.as_ref());cover_us+=t_cover.elapsed().as_micros() as u64;}
+                let _trace=crate::native_profile::Scope::new(78);let t_cover=std::time::Instant::now();cloth_gpu_moves(jiggle_key,index,part,source,head,policy,assigned,cover.as_ref());cover_us+=t_cover.elapsed().as_micros() as u64;}
             // What it took, for the order of the next frame's parts (longest first).
             if let Ok(mut costs)=ACC_COST.lock(){if costs.len()>4096{costs.clear();}costs.insert((group,index),render_us+cover_us);}
             // OK_ACC_PART_PROFILE=<frames>: every that many frames of a part, when it started after the parts began, its solve
@@ -2963,8 +2974,9 @@ impl OkSession {
             // Started in that order (FIFO): a parallel iterator splits the list in halves and the workers took the back half
             // first, so her bras, second in line, still started 2.3 ms in (2026-11-13).
             let update=&update;
+            let _wait_trace=crate::native_profile::Scope::new(68);
             native_parallel_work(||rayon::scope_fifo(|s|for item in order {s.spawn_fifo(move|_|update(item));}));
-        } else {self.parts.iter_mut().enumerate().filter(|(i,_)|!ext_order.contains(i)).for_each(update);}
+        } else {let _serial_trace=crate::native_profile::Scope::new(69);self.parts.iter_mut().enumerate().filter(|(i,_)|!ext_order.contains(i)).for_each(update);}
         // **循序段跑在并行段之後**（协调者 2026-12-11 的 (a)）：
         // 父饰品若**不带** `okAp` 条目，它留在并行段 ⇒ 循序段若先跑，读到的是**还没解算的它**。
         // 放在之後，父饰品已经解完；循序段只需要在「参与的槽」之间维持拓扑序。
@@ -2974,6 +2986,7 @@ impl OkSession {
             crate::ffi::ffi_log(0, &format!("okAp trace rows={} ext_order={ext_order:?}", self.acc_parents.len()));
         }
         if !ext_order.is_empty() {
+            let _sequential_trace=crate::native_profile::Scope::new(70);
             // 这一帧要解算的那些（和下面同一个筛法）。
             let here: Vec<usize> = self.parts.iter().enumerate()
                 .filter(|(i,p)| p.runtime_accessory.is_some() && leader_of[*i].is_none() && !hidden(*i) && pass.wants(*i))
@@ -3013,6 +3026,7 @@ impl OkSession {
         // The early pass leaves the followers and the cover field to the pass after her clothes.
         if pass.early() {self.cover_ready=Some(cover_field);if let Some(k)=keep {self.acc_cache.leaders=Some((k,leaders_owned,particle_ids));}crate::okanim::prof::add(19,t_parts);return;}
         if leader_of.iter().any(Option::is_some) {
+            let _follow_trace=crate::native_profile::Scope::new(71);
             // The leaders' solved locals, then the followers; one that cannot follow solves on its own.
             let mut solved:HashMap<usize,Vec<([f32;3],[f32;4])>>=HashMap::new();
             for leader in leader_of.iter().flatten() {
@@ -3023,6 +3037,7 @@ impl OkSession {
             let follow=|(index,part):(usize,&mut SessionPart)| {
                 let Some(leader)=leader_of[index] else {return;};
                 if hidden(index) {return;}
+                let _item_trace=crate::native_profile::Scope::new(73);
                 let Some(runtime)=&mut part.runtime_accessory else {return;};
                 let source=if runtime.coordinated {clothes_body}else{body};
                 let assigned=if runtime.coordinated{assigned_clothes.as_ref()}else{assigned_body.as_ref()};
@@ -3052,6 +3067,7 @@ impl OkSession {
             };
             if parallel&&leader_of.iter().filter(|l|l.is_some()).count()>=8 {
                 use rayon::prelude::*;
+                let _wait_trace=crate::native_profile::Scope::new(72);
                 native_parallel_work(||self.parts.par_iter_mut().enumerate().for_each(follow));
             } else {self.parts.iter_mut().enumerate().for_each(follow);}
         }
