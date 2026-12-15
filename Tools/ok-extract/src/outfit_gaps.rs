@@ -143,6 +143,28 @@ static EMPTY_SLOTS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 /// Which card the rows belong to (`CardInfo::source_digest`); another card clears them.
 static EMPTY_SLOTS_CARD: Mutex<u64> = Mutex::new(0);
 
+/// **Every test that touches the two statics above takes this first, and holds it to the end.**
+///
+/// They are process-wide and the harness runs tests in parallel, so without it one test's `begin_card` (a new digest
+/// clears) or `clear_empty_slots` empties the list another test is in the middle of asserting on. Measured 2026-12-16
+/// by concentrating the five tests that share them (8 threads, 25 runs): `a_later_arrival…` red 13, the ME shader gate
+/// 12, `an_id_that_only_another_category…` 2, `catalog_textures`'s `an_absent_archive…` 2 -- while the whole suite ran
+/// 3/3 green, because among 785 tests those five rarely land together. **A flake nobody can reproduce is a flake
+/// nobody has to fix**, so the reproducer is the five-test filter, not the suite.
+///
+/// Clearing immediately before the call you assert on (what `catalog_textures` did in 2026-12-05 for its own flake)
+/// stops your own rows going missing and **still wipes everybody else's**; it is why that file is one of the clearers
+/// above. The store is deliberately **not** thread-local: the open's pushes happen on rayon's workers, and rows that
+/// stayed on those threads would be invisible to the reader -- changing the product to suit the tests.
+///
+/// Poisoning is swallowed as everywhere else here: a failing test panics holding the guard, and the tests after it
+/// must still run, or one real failure turns into a string of fake ones.
+#[cfg(test)]
+pub(crate) fn test_gate() -> std::sync::MutexGuard<'static, ()> {
+    static GATE: Mutex<()> = Mutex::new(());
+    GATE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Starts (or continues) collecting for one card. Every outfit and garment state of the same card adds to one list;
 /// a different card starts over.
 pub(crate) fn begin_card(digest: u64) {
@@ -414,6 +436,7 @@ mod tests {
     /// reported (once, of the asked category only); a plain id without a GUID is not. Reverse: `OK_SILENT_STAND_IN=1`.
     #[test]
     fn vanilla_stand_in_for_an_uninstalled_guid_is_reported() {
+        let _gate = test_gate();
         let mut vanilla = ChaListCatalog::default();
         for (cat, name) in [(106, "pleated skirt A"), (122, "seal")] {
             vanilla.by_id.insert((cat, 5), crate::list::ListEntry { category_no: cat, id: 5, name: name.into(), ..Default::default() });
@@ -443,6 +466,7 @@ mod tests {
     /// `missing=` field and the reader's log read, so the reader side can observe it.
     #[test]
     fn the_me_shader_list_being_unavailable_reaches_the_report_the_player_sees() {
+        let _gate = test_gate();
         begin_card(0x5eed_5ade);
         clear_empty_slots();
         let rows = || -> Vec<String> { empty_slots().into_iter().filter(|r| r.contains("part=me-shader-list")).collect() };
@@ -495,6 +519,7 @@ mod tests {
     /// Nothing of another category is ever worn, and the refusal says what it refused and what it found.
     #[test]
     fn an_id_that_only_another_category_has_is_a_collision_not_the_item() {
+        let _gate = test_gate();
         let mut vanilla = ChaListCatalog::default();
         let row = |cat, id, name: &str| crate::list::ListEntry { category_no: cat, id, name: name.into(), ..Default::default() };
         vanilla.by_id.insert((105, 216), row(105, 216, "チャイナドレス"));
@@ -519,6 +544,7 @@ mod tests {
     /// `why`: a later arrival that carries one replaces a stored row that has none, and it is still one row.
     #[test]
     fn a_later_arrival_with_a_reason_replaces_the_row_that_had_none() {
+        let _gate = test_gate();
         begin_card(0x9a9_0001);
         // Catalogue pass first: no `source=`, no `why=`.
         log("card", 0, &[gap("top", 105, 42, "com.someone.mod")]);

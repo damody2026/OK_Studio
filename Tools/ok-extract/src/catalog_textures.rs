@@ -1408,6 +1408,9 @@ mod catalogue_resolve_tests {
     /// absent GUID, differing **only** in `MainAB`.
     #[test]
     fn an_absent_archive_takes_a_vanilla_shaped_id_off_and_keeps_a_mod_shaped_one() {
+        // This test clears the process-wide empty-slot list (below), so it takes that list's test gate: without it, it
+        // wipes the rows `outfit_gaps`' tests are asserting on, and theirs wipe its own (2026-12-16).
+        let _gate = crate::outfit_gaps::test_gate();
         let rows_for = |main_ab: &str| {
             let mut vanilla = ChaListCatalog::default();
             vanilla.by_id.insert((420, 3), ListEntry { category_no: 420, id: 3,
