@@ -1461,6 +1461,13 @@ pub(crate) struct AccCache {
     order: Option<(u64, Vec<usize>)>,
 }
 
+/// How many dynamic accessories a character needs before its accessory pass is solved on the pool (8, as before).
+/// OK_ACC_PARALLEL_MIN: in the H scene his 7 went one after another, 2.4 ms on the pair frame's critical path, his shirt
+/// 1.84 of it (2026-12-16, Docs/H_SCENE_120FPS_PLAN.md); measured with this before any default changes.
+fn acc_parallel_min() -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| std::env::var("OK_ACC_PARALLEL_MIN").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(8))
+}
 fn acc_cache_on() -> bool { std::env::var("OK_ACC_CACHE").ok().as_deref() != Some("0") }
 
 pub struct OkSession {
@@ -2956,7 +2963,7 @@ impl OkSession {
                 }
             }
         };
-        if parallel&&self.parts.iter().filter(|p|p.runtime_accessory.is_some()).count()>=8 {
+        if parallel&&self.parts.iter().filter(|p|p.runtime_accessory.is_some()).count()>=acc_parallel_min() {
             // The biggest first (longest job first): her body tights, at index 35 of 36, started 0.6 ms after the others and
             // its cover push ended the whole solve (OK_ACC_PART_PROFILE, 2026-11-10). Each part is still solved on its own.
             // 参与扩展挂点的槽**不进并行段** —— 它们在并行段之後按拓扑序循序跑（(a)）。
