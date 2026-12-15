@@ -551,6 +551,8 @@ ok-extract: uncensor Penis displayed=false sex=0 card=- genderbender=Some(true) 
 
 #### 2026-12-15 重量（整合後，Integ1215E）：只有 idle 是乾淨的
 
+> **wrap off（2026-12-16 補註）**：這一節的讀數是在 1 對 1 裡**他沒有陰莖網格**的條件下量的（`144a35989` 之前，`displayed=false`），插入時 wrap 那一家子（包覆、`PenisClipDeltas`、肚子頂起）**一次都沒跑**。12-15／12-16 這幾節彼此可比（兩臂都沒 wrap），**但都不能對 11-14**（那時 wrap 有跑）；模式 2 對模式 0 的差也要在 wrap 真的跑起來之後重量。
+
 條件：stage `Integ1215E`（`ad09dae99`），沙盒 E120，1920×1080，獨佔（`claim --need-gb 60`，整機只有這一個 Unreal、沒有編譯），無 trace。蘭（girl 9），正常位 1046，背景「街道」。同一個遊戲行程裡 `ok.ClothGpu` 2 0 2 0 交替，每次設完都 `game_exec ok.ClothGpu` 讀回（全部是設定值、`LastSetBy: Console`），等 5 秒，再 8 次 `/fps`（GAverageFPS）取平均。
 
 | 段 | ClothGpu | FPS | game | render | GPU ms |
@@ -567,6 +569,8 @@ ok-extract: uncensor Penis displayed=false sex=0 card=- genderbender=Some(true) 
 
 #### 2026-12-15 補量 loop（同條件，狀態鎖在 WLoop）
 
+> **wrap off（2026-12-16 補註）**：這一節的讀數是在 1 對 1 裡**他沒有陰莖網格**的條件下量的（`144a35989` 之前，`displayed=false`），插入時 wrap 那一家子（包覆、`PenisClipDeltas`、肚子頂起）**一次都沒跑**。12-15／12-16 這幾節彼此可比（兩臂都沒 wrap），**但都不能對 11-14**（那時 wrap 有跑）；模式 2 對模式 0 的差也要在 wrap 真的跑起來之後重量。
+
 腳本 `cloth_loop.lua`（scratchpad）的做法，下一個人照做就不會再撞：
 - **保險套那一問**：第一次按「插入」（2009）可能停在「保險套……用完了。怎麼辦？」（hint「沒戴套插入」，狀態仍是 Idle）；再按一次「插入」就不戴套插入。腳本按到狀態變成 `Insert*` 為止（最多 3 次），這次是第 2 次進 `InsertIdle`。
 - **狀態留在 loop**：插入前按「鎖住她」（2017）與「鎖住他」（2018），再按加快（2001）進 `WLoop`。**每一筆取樣前後都讀回狀態**，前後都不是要的狀態就丟掉，不算進平均。這次 8 組 × 8 筆＝64 筆全在 `WLoop`，丟掉 0 筆。
@@ -581,6 +585,8 @@ ok-extract: uncensor Penis displayed=false sex=0 card=- genderbender=Some(true) 
 - **loop 目前 97～99 FPS，沒有到 120**；11-14 的 EGalCloth10/11/12 是 121～130。模式 2 仍比 0 多約 26 FPS、game thread 少約 4 ms。上限在 game thread（約 10 ms）。
 
 #### 未解：整條線的基準一個月掉了約兩成（2026-12-15 立案，還沒追）
+
+> **wrap off（2026-12-16 補註）**：這一節的讀數是在 1 對 1 裡**他沒有陰莖網格**的條件下量的（`144a35989` 之前，`displayed=false`），插入時 wrap 那一家子（包覆、`PenisClipDeltas`、肚子頂起）**一次都沒跑**。12-15／12-16 這幾節彼此可比（兩臂都沒 wrap），**但都不能對 11-14**（那時 wrap 有跑）；模式 2 對模式 0 的差也要在 wrap 真的跑起來之後重量。
 
 事實：同樣是蘭、正常位、`ok.ClothGpu` 2 對 0，兩種模式一起掉，比例相近：
 
@@ -605,6 +611,8 @@ ok-extract: uncensor Penis displayed=false sex=0 card=- genderbender=Some(true) 
 在 1 被排除之前，不要把這兩成算到任何一個程式改動頭上。
 
 #### 2026-12-16：場景能解釋大部分，loop 模式 2 還差約一成
+
+> **wrap off（2026-12-16 補註）**：這一節的讀數是在 1 對 1 裡**他沒有陰莖網格**的條件下量的（`144a35989` 之前，`displayed=false`），插入時 wrap 那一家子（包覆、`PenisClipDeltas`、肚子頂起）**一次都沒跑**。12-15／12-16 這幾節彼此可比（兩臂都沒 wrap），**但都不能對 11-14**（那時 wrap 有跑）；模式 2 對模式 0 的差也要在 wrap 真的跑起來之後重量。
 
 同一個 `Integ1215E`、同一個執行檔、同一個遊戲行程，只換 H 面板背景（2022：街道 → 灰色）與鏡頭（`hscene` 的 `orbit [0,12,200]`，正面全身）。紀律同上（開關讀回 8/8、每筆前後讀回狀態、不對就丟；這三輪丟 0 筆）。
 
@@ -650,6 +658,10 @@ ok-extract: uncensor Penis displayed=false sex=0 card=- genderbender=Some(true) 
 - 量的條件照上面「一對一 FPS 的量法」記，**模式 2 與模式 0 各一組**（`OKAnim.Profile reset` 之後取樣的幀數也記）。
 - 對照表骨架（11-13 單執行緒、11-14 模式 0 分項、11-14 模式 2 總數，各列出處行號）在協調者的共享筆記
   `e120fps-okanim-profile-1114-skeleton.md`；讀數出來後填回這一節。
+- **wrap off**：12-15／12-16 的全部讀數（idle 111／78、loop 97～99、灰底 loop 116～117、模式 2 對 0 的差）都是
+  他沒有陰莖網格、wrap 一次都沒跑的條件下量的；11-14 的建置早於 12-04，那時 wrap 有跑。所以「灰底 loop 模式 2
+  還差約一成」是拿少了 wrap 的今天比有 wrap 的 11-14，**真正的差距只會更大**。下一趟用含 `144a35989` 的新 stage，
+  模式 2 與模式 0 各一組重量（衣服 GPU 路徑省下的量在 wrap 真的跑之後未必同一個量級），再讀 `pair advance` 對 4.0～4.2。
 
 ## 2026-11-18 水槍（體外射精後）獨佔量測
 
