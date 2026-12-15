@@ -1001,6 +1001,53 @@ trace 只開 `cpu,frame`，約 8 秒（`Saved/Profiling/E120GT1216.utrace`，不
 - 這兩刀合起來，關鍵路徑上量得到的是約 0.1 ＋ 0.2 ms，離 120 FPS 要的約 1 ms 還遠。他那條現在被**上衣那一件 1.84 ms** 卡住
   （並行也繞不過），再往下就是上衣 `cloth_px` 本身（皮膚推出、平滑），那是改手感，要前後畫面對照。
 
+#### 2026-12-16：解算能不能提早派出（讀碼＋現成 trace `E120GT1216`，沒重錄）
+
+**一幀裡派出前做了什麼**（`KKPairedPlayback.cpp` `Advance`，797 幀平均，派出在幀首後 3.38 ms）：
+
+| 順序 | 做什麼 | ms | 讀／寫 session |
+|---|---|---:|---|
+| 幀首 → `KK_PairAdvance` | 別的 tick | 0.45 | — |
+| `SyncAsync`（93 行）→ `ShowFrame` | **顯示上一次解算的結果**：`KK_PairRoleDisplay` 1.72（`KK_PreviewSkinDisplay` 1.14，其中 `KK_PreviewStreams` 0.65；臉 0.31；大腿 jiggle 0.19） | 1.72 | **讀**兩人 session 的姿勢、palette、stream |
+| `OnSessionsIdle`（96 行）→ H 面板 `ReadPairSessions`（`OKHScene.cpp:4727`） | `OK_HReadPairSessions` 1.18，其中 `OK_HReadBulge` 1.05（`OK_HBackClip` 0.66、`OK_HSkinCheck` 0.23、`OK_HWrap` 0.11） | 1.18 | **讀**骨骼、`SkinCheck`、`BackExit`、`PenisTip`；**寫**下一次解算的輸入（見下） |
+| 103～130 行 | 頭部視線目標、形狀、`PairedFrameGpuParts`、`PublishPhysicsFrame` | 小 | 寫輸入 |
+| 134 行 | **派出** `KK_PairNativeAsync` | | |
+
+**1. 派出吃的輸入，逐項**（134～136 行的 lambda 與它之前寫進 session 的）：
+
+| 輸入 | 從哪來 | 依賴這一幀的解算結果？ |
+|---|---|---|
+| `T`＝`Next`、`D`＝`PhysicsDelta` | 時鐘（101～109 行） | 否 |
+| `StateName`、`FemaleIK`、`MaleIK` | 播放狀態；H 面板 `TickScene`（`ReadPairSessions` 開頭補跑被延後的 tick，4729 行）可能換狀態 | 否（遊戲邏輯），但它在 `OnSessionsIdle` 裡 |
+| `FemaleParts`／`Revisions`（GPU 部件與版本） | `PairedFrameGpuParts`（128 行），顯示端狀態 | 否 |
+| 頭部視線目標 | `UpdateHeadLookTarget`（103 行），相機位置 | 否 |
+| 形狀（`ApplyShapeLive`，105 行） | 使用者拉滑桿 | 否 |
+| 物理碰撞體 | `PublishPhysicsFrame`（130 行） | 否（她的身體代理在 Rust 端每次解算自己發佈） |
+| IK 目標 | `SendPendingIk(false)`（`OKHScene.cpp:4737`），面板上次以來設的 | 否（UI），但寫 session，要在 session 閒著時 |
+| `motion` 動畫參數 | `ApplyMotion`（4738 → 1072 行） | 否（UI） |
+| 陰莖長度／粗細 | `SetPenisSize`（4741 行） | 否（UI） |
+| **他陰莖的瞄準（FK）** | `AimPenis`（**4812 行**）、`SetFk({},{})`（4774 行）：從**這一次解算後她的骨骼**（入口、髖、胸、乳、大腿、膝、肚臍，4776～4792 行）算方向 | **是**：解算 N 的結果 → 解算 N＋1 的輸入 |
+| 他整個人的位置修正 | `ReadBulge` 算出 `SkinWorst`／`SkinNormal`（4500 行）→ `AlignHim` 下一個 tick 的 `RootDodge` | 是，但走的是 actor 位置，不進這一次派出 |
+
+**2. 派出前那 3.4 ms 裡哪些是「顯示上一幀」**：幾乎全部都是。`ShowFrame` 1.72 是顯示解算 N；`ReadBulge` 1.05 裡 `OK_HWrap`（肚皮包覆）與
+`OK_HBackClip`（背後折回）都是在**讀**解算 N 的姿勢與皮膚、算出 morph，上傳已經用 `RunLate` 延到派出之後了。**邏輯上它們都只要解算 N，
+不擋解算 N＋1**。
+
+**3. 那為什麼現在排在派出前**：不是資料依賴，是**同一份 session**。解算 N＋1 在 worker 上**原地寫**兩人的 session（`ApplyPairedFrameGpu`，
+136 行），而上面那些顯示與讀取都**直接讀 session**（`RefreshSkinnedDisplay`、`BoneWorldMatrix`、`SkinCheck`、`BackExit`、`PenisTip`、
+`BellyWrapStart`）。85～86 行的註解就是這條：「worker 寫的時候這裡的東西都不能讀 session」；`OKHScene.cpp:4732` 也寫了以前讀到正在被寫的
+session 會當掉。唯一的例外已經做了：附件的 CPU stream 先拷一份、派出後才做（`FinishDeferredStreams`，90～92 行）。
+
+**所以要提早派出，擋著的有兩個，指名：**
+- **(甲) session 只有一份**：顯示與 H 面板讀取都要改成讀**解算 N 的快照**（姿勢／palette／stream、骨骼世界矩陣、姿勢後的皮膚給 `SkinCheck`／`BackExit`／
+  wrap），worker 才能同時寫 N＋1。這是 Rust 端 session 的雙緩衝，不是換順序就好；`FinishDeferredStreams` 是這條路已經走過的一小段。
+- **(乙) 他陰莖的瞄準是真依賴**（`OKHScene.cpp:4812` `AimPenis`，讀的是 4776～4792 行解算 N 後她的骨骼）：提早派出，就是用 N－1 的骨骼瞄 N＋1，
+  慢一幀。它本身很便宜（幾個 `HBone` 加一次 `AimPenis`），可以**只把它留在派出前**，但它讀骨骼也要在 (甲) 之後才能和 worker 並行。
+- 其他輸入（時鐘、狀態、IK、motion、尺寸、視線、形狀、GPU 部件）都不依賴解算 N，現在排在顯示之後只是程式碼順序。
+
+**上限**：(甲)＋(乙) 做完，派出可以在幀首 0.45 ms ＋ 瞄準那一小段之後，關鍵路徑約 0.5 ＋ 5.9 ≈ 6.4 ms，game thread 上那 2.9 ms 的顯示與讀取和
+解算並行——和協調者估的一樣，約省 2.9 ms。但 (甲) 是 session 結構的改動，不是一刀。
+
 ## 2026-11-18 水槍（體外射精後）獨佔量測
 
 改動：`d3b94305d`（大腿晃動 morph 留在 CPU、可上色元件名單每秒重建）、`bbe276ac8`（搬運前的複製移到 worker）、`5dfb34bcb`（插入時面板讀數每 4 幀算一次）。之前在吵機器上量的數字（同時有別的 Unreal 在編譯、壓包）只拿來看方向，不拿來算省多少。
