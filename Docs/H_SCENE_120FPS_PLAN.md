@@ -783,6 +783,35 @@ ok-extract: uncensor Penis displayed=false sex=0 card=- genderbender=Some(true) 
   所以 11-14 的分項**大致是每次推進的毫秒**，但分母是推定的，只能看量級，不能逐項比到 0.1 ms。
 - 腳本 `pair_adv.lua`（e-120fps 的 scratchpad，不進版控）；原始輸出與每次的分項整行在同一個 scratchpad 的 `pairadv_r1.txt`。
 
+#### 2026-12-16：灰底 loop 模式 2 的 game thread 花在哪（Insights 歸因，一趟，不出 FPS 結論）
+
+條件：stage `E120Wrap1216b`（程式碼＝`2f881c578`），沙盒 E120，1920×1080，獨佔，蘭正常位、鎖住、插入後 `WLoop`
+（前後讀回都是 `WLoop`），背景灰色，`orbit [0,12,200]`，`ok.ClothGpu 2`（讀回 `LastSetBy: Console`）。
+trace 只開 `cpu,frame`，約 8 秒（`Saved/Profiling/E120GT1216.utrace`，不進版控）；匯出 GameThread 全部 timer
+（`TimingInsights.ExportTimingEvents … -threads=GameThread -timers=*`），以 `Tools/summarize_crowd_cpu_events.lua`
+算 exclusive，窗口 147.0～154.0 s、686 幀。**trace 本身會改變時間，這趟只拿來歸因。**
+
+每幀（ms，÷686）：
+
+| 項目 | inclusive | 說明 |
+|---|---:|---|
+| `FEngineLoop::Tick` | 10.20 | 整幀 |
+| └ `OK_HScenePanelTick` → `OK_HSceneTick` → `OK_HTickEyeDull` → `OK_HTickLook` | 4.04 | H 面板每幀的視線更新 |
+| 　└ `KK_SessionSharedWait`（`FTaskBase::WaitImpl`） | **4.03** | **game thread 等配對的共享解算做完**（`FOkSessionHandle::Sync`，`KKRustExtract.cpp:1031`） |
+| `KKPairedPlayback` → `KK_PairAdvance` | 3.27 | 配對推進（≈ `pair advance` 2.8～3.1） |
+| 　├ `KK_PairRoleDisplay`（兩人） | 1.72 | 其中 `KK_PreviewSkinDisplay` 1.14 |
+| 　└ `OK_HReadPairSessions` | 1.16 | 其中 `OK_HReadBulge` 1.03（wrap 這一家子） |
+| `OK_HBackClip` | 0.64（exclusive） | |
+| `KK_PrivateGpuPaletteBatch` | 0.48（exclusive） | |
+| 其餘（Slate、`OK_HSkinCheck` 0.23、`OK_HAlignHim` 0.28、`KK_ThighJiggle` 0.19…） | 約 2 | |
+
+- **大頭是一段等待，不是 game thread 自己在算**：H 面板的 `TickLook` 讀 session 時呼叫 `Sync()`，等配對那一幀在工作執行緒上的
+  共享解算（`OKAnim.Profile` 的 `pair.solve` 每次 5.9 ms）做完，平均每幀 4.0 ms。
+- **`finish.accessories`、`acc.parts` 不在 game thread 上**：這兩個是 Rust 分項，沒有 UE scope，跑在解算裡（工作執行緒）。
+  它們是那 4.0 ms 等待**所等的東西的一部分**，但這趟只匯出 GameThread，**不能說它們佔了那 4 ms 的多少**。要回答，得匯出工作執行緒，
+  或在 Rust 那兩段加 trace scope。
+- 只回答「時間花在哪」；**不回答「為什麼比 11-14 慢一成」**（11-14 沒有可比的分項）。
+
 ## 2026-11-18 水槍（體外射精後）獨佔量測
 
 改動：`d3b94305d`（大腿晃動 morph 留在 CPU、可上色元件名單每秒重建）、`bbe276ac8`（搬運前的複製移到 worker）、`5dfb34bcb`（插入時面板讀數每 4 幀算一次）。之前在吵機器上量的數字（同時有別的 Unreal 在編譯、壓包）只拿來看方向，不拿來算省多少。
