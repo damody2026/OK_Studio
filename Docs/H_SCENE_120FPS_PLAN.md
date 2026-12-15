@@ -486,6 +486,37 @@ CPU 蒙皮加晃動跟隨約 1.8 ms。每幀大約是解算時間再加 3 ms 顯
 - `2023` 是 `PenisPanelToggle`（陰莖設定**面板**收合），不是把他的部件藏起來（`OKHScene.h:247`）——
   原本以為「隱藏」會讓 `PenisTip()` 讀不到，這條假設作廢。
 
+#### 守門自己的反面測試（2026-12-16；**沒做過反面測試的檢查，不知道它測不測得出來**）
+
+守門報 PASS 只說明「兩邊算出來的數接近」，不說明「不接近時它會喊」。兩條臂：
+
+**粗臂（已驗，成功，而且指對了段）**：`ok.ClothGpuSkip 16`（升降那一段的 sequential clear）⇒
+
+```
+skip=16 ... drawn over_hard=7258 | lift over_hard=7020 | follow max_m=7.509e-09 | verdict=FAIL
+```
+
+不只 `verdict=FAIL`：**`lift` 那一欄點名了被破壞的正是升降那一段**，而 `follow` 仍是 7.5e-09。
+⇒ **五段分開報不是擺設，它會定位，不是只有紅/綠。**
+
+**細臂（第一版沒紅，是測試的錯）**：`ok.ClothGpuVerifyInject`。第一版注入的是**比例**（成品位移 ×1.00001），
+而門檻是**公尺**（soft 1e-5、hard 1e-3）—— 1 公釐 × 1e-5 ＝ 1e-8 公尺，**比軟帶小五百倍**，那一趟印 PASS
+是**正確答案**。改成**加絕對公尺**，而且加在 `D.x` 上：守門比的是向量差的長度，往單一軸加 `Inject`
+就讓那個差**正好等於 `|Inject|`**，刻度對得上也不隨姿勢浮動。
+跑法是**兩個點**，只看它會不會響是不夠的：
+
+| 注入 | 預期 |
+|---|---|
+| `ok.ClothGpuVerifyInject 0.002`（跨過硬帶） | `verdict=FAIL`、`drawn over_hard > 0` |
+| `ok.ClothGpuVerifyInject 0.00002`（貼著軟帶） | `drawn over_soft > 0` 而 `over_hard = 0` |
+
+兩趟都要 `inject=` 印在讀數裡（和 `skip=` 一樣）：**一個注入過的跑絕不能被讀成乾淨的跑**。
+跑完還原成 0 並讀回確認。
+
+**守門的 smoke**：`Tools\lua\lua.exe Tools\tests\cloth_gpu_gate_smoke.lua <game.log> [--expect pass|fail] [--injected] [--skipped]`
+—— **解析不到報表那一行就 FAIL**，不准因為讀不到數字而放行。它自己的反面測試跑過四條（沒有那一行、
+`verdict=` 改名、`drawn` 欄改名、乾淨的跑卻宣稱注入過），全部如預期紅。
+
 #### 五段各自的狀態（2026-12-16 收尾，蘭、正常位、產品預設，`displayed=true` 已是預設所以不帶環境變數）
 
 | 段 | 靜止（插入） | 抽插 WLoop | 結論 |
