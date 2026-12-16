@@ -298,6 +298,18 @@ local function more_accessories_xml(ex)
   return nil
 end
 
+-- `OKSLOTS_XML=1`：把那段 XML 的形狀印出來。**加這個是因為工具給的擴充格數是手數的兩倍**
+-- （2026-12-17：一張卡手數 `accessorySet type="0"` 是 23 格，工具給 46 格），而光看結果看不出
+-- 是 XML 本身有兩份、還是 `in_set` 黏住了。
+local function xml_shape(xml)
+  if type(xml) ~= "string" then return "（沒有 XML）" end
+  return ("len=%d  <accessorySet=%d  </accessorySet>=%d  自閉合=%d  <accessory=%d"):format(#xml,
+    select(2, xml:gsub("<accessorySet", "")),
+    select(2, xml:gsub("</accessorySet>", "")),
+    select(2, xml:gsub("<accessorySet[^>]-/>", "")),
+    select(2, xml:gsub("<accessory%s", "")))
+end
+
 local function extra_parts(xml, outfit)
   local out = {}
   if type(xml) ~= "string" then return out end
@@ -366,15 +378,21 @@ local function report(file)
   end
   for idx, coord in ipairs(list) do
     local parts = accessory_parts(coord)
-    -- 擴充格接在原版 20 格後面（card.rs:1273）
-    for _, e in ipairs(extra_parts(macc_xml, idx - 1)) do parts[#parts + 1] = e end
+    -- 擴充格接在原版 20 格後面（card.rs:1273）。**但有些卡的 `accessory.parts` 陣列自己就超過 20 格**
+    -- —— 新版 MoreAccessories 會把擴充格直接存進 Coordinate 塊，XML 裡又有同一份。無條件疊上去
+    -- 就把同一批格算兩次：一張卡手數 `accessorySet type="0"` 是 23 格，工具給 46 格（2026-12-17）。
+    -- 所以只補陣列裡還沒有的那些格號。
+    local have = #parts
+    for _, e in ipairs(extra_parts(macc_xml, idx - 1)) do
+      if e.slot >= have then parts[#parts + 1] = e end
+    end
     outfits[#outfits + 1] = { index = idx - 1, parts = parts, filled = count_nonempty(parts),
       vanilla_filled = count_nonempty(accessory_parts(coord)) }
   end
   return {
     file = file, marker = card.marker, bytes = card.bytes,
     blocks = card.order, outfits = outfits, hair = hair_slots(card.raws and card.raws.Custom),
-    uar = uar, more_accessories_present = macc ~= nil, by_prop = by_prop, hair_mods = hair_mods(uar),
+    uar = uar, more_accessories_present = macc ~= nil, macc_xml = macc_xml, by_prop = by_prop, hair_mods = hair_mods(uar),
   }
 end
 
@@ -462,6 +480,7 @@ for _, card in ipairs(cards) do
     if not tsv_out then
       print(("%s\n  marker=%s  outfits=%d  MoreAccessories block=%s  sideloader GUID entries=%d")
         :format(card, r.marker, #r.outfits, tostring(r.more_accessories_present), #r.uar))
+      if os.getenv("OKSLOTS_XML") then print("    XML: " .. xml_shape(r.macc_xml)) end
       local HAIRSLOT = { [0] = "後髮", [1] = "前髮", [2] = "側髮", [3] = "追加" }
       for _, h in ipairs(r.hair) do
         local m = r.hair_mods[h.slot]
