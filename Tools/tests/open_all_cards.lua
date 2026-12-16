@@ -663,7 +663,12 @@ local function classify_bald(cfg)
       end
     end
     local acc = text:match("visible accessories: ([^\n]*)") or ""
-    local absent = text:match("OKPARTS[^\n]-absent=([^\t\n]*)") or r.absent
+    -- **空字串在 Lua 裡是真值。** `absent = text:match(...) or r.absent` 看起來像「拿不到就用走查那份」，
+    -- 其實 `match` 成功配到一個空的 `absent=` 時就回空字串，把走查那份真的清單整個蓋掉 ——
+    -- 16 張 b 類的 GUID 就這樣全變成「開卡沒說缺」，而那幾張在走查的 TSV 裡明明寫著
+    -- `Elysia_hair`、`YamatoHair`、`Evaan.Naruto.Mod`（2026-12-17）。要的是「非空的那一個」。
+    local absent = text:match("OKPARTS[^\n]-absent=([^\t\n]*)")
+    if not absent or absent == "" then absent = r.absent or "" end
     local hair_guids = {}
     for guid in (absent .. ";"):gmatch("([^;]+);") do
       if guid:lower():find("hair") or guid:lower():find("head") then hair_guids[#hair_guids + 1] = guid end
