@@ -373,6 +373,42 @@ impl NarrowMods {
         }
     }
 }
+/// **The gate under the listing.** An open's view is applied where directories are listed (`read_dir`), which is
+/// enough for anything that finds archives by walking -- but not for a caller that already holds a path. One of those
+/// is how a card ended up opening 14,926 archives (2026-12-17). So the view is asked again at the one door every
+/// archive goes through: an archive under some `mods/` that the view does not show is **refused**, and the open goes
+/// on as if the file were not there -- which is exactly what the player's installation looks like when they do not
+/// have that mod.
+///
+/// Refused once per distinct path per process, with the ok_extract frames that asked for it, through
+/// `profile::line` (the reader's game process keeps no stderr, so an `eprintln!` here would be silent in the one
+/// place this matters -- the same lesson as `tree_trace`).
+///
+/// Only archives under a `mods/` folder are gated: the library's own `abdata` bundles, a card's pack and the
+/// conversion commands' reads are not what this is about. With no view active (a conversion, the offline tools)
+/// nothing is refused.
+fn narrow_allows_archive(path: &Path) -> bool {
+    let Some(view) = narrow_mods() else { return true };
+    let norm = normalize(path);
+    let lower = norm.to_ascii_lowercase();
+    let Some((_, rest)) = lower.split_once("/mods/") else { return true };
+    let name = rest.rsplit('/').next().unwrap_or(rest);
+    if !(name.ends_with(".zipmod") || name.ends_with(".zip")) { return true; }
+    if view.visible(&format!("mods/{rest}"), false) { return true; }
+    static SAID: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
+    let first = SAID.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(norm.clone());
+    if first {
+        let bt = std::backtrace::Backtrace::force_capture().to_string();
+        let who: Vec<&str> = bt.lines().map(str::trim)
+            .filter(|l| l.contains("ok_extract::") && !l.contains("gamefs::open_zip") && !l.contains("narrow_allows_archive"))
+            .take(4).collect();
+        crate::profile::line(format!("ok-extract: refused to open {norm}: this card's open does not name it, it is \
+            not beside the card and it is not a shared mod -- opening with it missing, as a machine without that mod \
+            would. Asked for by:\n  {}", who.join("\n  ")));
+    }
+    false
+}
+
 static NARROW: RwLock<Option<Arc<NarrowMods>>> = RwLock::new(None);
 /// Sets (or clears) the original card's narrow mods view; a new view for every memo keyed by the fallback.
 pub fn set_narrow_mods(view: Option<NarrowMods>) {
@@ -1016,9 +1052,15 @@ static WATCH: RwLock<Option<String>> = RwLock::new(None);
 static WATCHED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 /// Count every access through this module under `root` (None stops). Acceptance of OK cards: a card reopened from
 /// OK data must not touch the original game installation.
-pub fn watch_root(root: Option<&Path>) { *WATCH.write().unwrap() = root.map(normalize); WATCHED.store(0, std::sync::atomic::Ordering::Relaxed); }
+pub fn watch_root(root: Option<&Path>) { *WATCH.write().unwrap() = root.map(normalize); WATCHED.store(0, std::sync::atomic::Ordering::Relaxed); WATCHED_OPENS.store(0, std::sync::atomic::Ordering::Relaxed); }
 /// Accesses under the watched root since `watch_root`.
 pub fn watched_accesses() -> usize { WATCHED.load(std::sync::atomic::Ordering::Relaxed) }
+static WATCHED_OPENS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Files under the watched root this process really **opened** since `watch_root`, as opposed to asked about.
+/// `watched_accesses` counts the asking, which happens at the top of `open_zip` -- before the narrow view's gate
+/// refuses it -- so a test that asserts "this archive was never read" has to count here instead, or a refusal looks
+/// exactly like a read (2026-12-17).
+pub fn watched_real_opens() -> usize { WATCHED_OPENS.load(std::sync::atomic::Ordering::Relaxed) }
 /// OK_TREE_STAT_EAGER=1: every question about a file's size, time or presence goes to the file system again, as it did
 /// before 2026-11-25 -- the directory walk re-stats each entry, the tree signature re-stats each archive, the
 /// whole-tree model check asks `model_file` per entry, and one open's source signature is worked out per thread.
@@ -1058,6 +1100,12 @@ fn file_log_sink() -> Option<&'static Option<PathBuf>> {
 /// Repeats are kept: how many times an archive is opened is part of what one asks this for. Lines are prefixed
 /// `OKFILE` with what did it (`read`, `zip`, `map`, `entry`) so a log can be filtered.
 pub fn note_real_open(what: &str, path: &Path) {
+    // Before the OK_FILE_LOG early return: the counter is what the narrow-view tests assert on, and it must not
+    // depend on a diagnostic switch being set.
+    if let Some(root) = WATCH.read().unwrap().as_deref() {
+        let n = normalize(path);
+        if n == root || n.starts_with(&format!("{root}/")) { WATCHED_OPENS.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+    }
     let Some(sink) = file_log_sink() else { return };
     let root = {
         let fallback = FALLBACK.read().unwrap();
@@ -1490,6 +1538,7 @@ pub fn open_zip<P: AsRef<Path>>(path: P) -> Option<Zip> {let _spot=crate::profil
     note_access(path.as_ref());
     crate::mods::tree_trace_zip(path.as_ref());
     let path = path.as_ref();
+    if !narrow_allows_archive(path) { return None; }
     let open_real = |path: &Path, rec: Option<(Sink, String)>| -> Option<Zip> {
         note_real_open("zip", path);
         let file = std::fs::File::open(path).ok()?;

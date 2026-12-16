@@ -1,3 +1,74 @@
+## 2026-12-17 「全是同一组预设长发」不是缺 mod：索引被按**库**挑，而不是按**那棵树**
+
+20 张 KK1 卡在三种游戏目录下，背发全是同一组 `cf_hair_idol_b_01..04`（KK1 的 0 号预设长发）。
+log 写着 `item missing pass=catalogue part=hair cat=101 id=990 guid=enimaroah.TwilekHead`，看起来就是
+「卡点名的头发 mod 不在那台安装里」—— **差一点就这样回报**。去 `base_v1/mods_index.db` 的位元组里找那个字串：
+`enimaroah.twilekheadv1.0` **PRESENT**。使用者有那个 mod。不是缺件，是 bug。
+
+**成因**：`modsindex::for_tree` 是按「问的那棵树」挑索引的，而**开卡过程中大半的查询问的是 `<库>/mods`**
+（档案闸门挂着的是库），不是安装的 `mods`。没有任何索引是从 `base_kk1/mods` 建的 ⇒ 退回现用库
+`base_kk1` 的索引 ⇒ 它不认识 Sunshine 的 mod ⇒ `OKMODS unanswered guid:` ⇒ 部件当缺件 ⇒ 退预设头发。
+修法：`for_tree` 认出问的是**库自己的 mods**（旁边有 `oklib.json`）时，改问这次开卡实际挂着的那个安装
+（`gamefs::fallback_installation()`）。修後八张卡的头发各不相同（克拉拉：`skip dummy hair id=990
+Twilek Head`，接着 `hair_a_0` / `hair_b_1` / `hair_spa` 以饰品画出来 —— 那个 mod 本来就是这个形状）。
+
+**同一轮量测顺手抓到整棵树又被走了一次**：`OK_FILE_LOG` 数「真的开了几个 archive」，修前 **7,357 个不同的
+archive**（`root=-` 的 7,352 个全不相干），修後 **5 个**。`OK_TREE_TRACE=1` 指名
+`modsindex::classify → mods::uncensor_guid_known → uncensor_sources_in_tree` —— 为了判断「这个查不到的 id
+是不是 UncensorSelector 部件」而走整棵树开 manifest，成因同上（uncensor 表也是按现用库取的）。
+
+**教训（两条，都是这一天第三次踩到同一类）**：
+1. **「索引里没有」与「那台机器上没有」是两件事**，而程式印的是前者、读的人想的是后者。查到「缺 mod」时，
+   先去索引的位元组里找一次那个字串再回报 —— 这次就是这一步把错的结论挡下来的。
+2. **一条规矩补一处是补不完的**：窄视野的闸只管 `open_zip`，而这条从 `collect_zipmods` 列完直接开档，
+   `OK_FILE_LOG` 的 `root=-` 就是它的指纹。总闸要放在实际开档那一层，而且「没有视野」必须是**拒绝**，不是放行。
+
+## 2026-12-17 一张卡开了 169 秒：点名的身体不在视野里，于是把视野整个关掉去翻 7,364 个 zipmod
+
+使用者把 `弹丸论破 - 索尼娅 内瓦曼2.png` 拖进读卡器，**169.5 秒**才出现角色；同一个游戏的「雾切响子」
+只要 3 秒。部件没少（`parts=59`、`OK absent mods: 0`），画面也对 —— **慢的不是算图，是开档**。
+
+**成因**：那张卡写的身体是 `bp.profundis`，安装里的是 `BP.profundis`。`oklib.rs` 的
+`with_zipmods_view` 看到「点名的 UncensorSelector 部件不在视野里」，就
+`set_narrow_mods(None)` —— **把 narrow view 整个关掉**。视野一关，`gamefs::read_dir` 不再过滤
+（`gamefs.rs:1438`），于是 `read_strip_all_guids` 之类**逐个打开整棵树的 zipmod**。
+
+**量到的（计数，不是秒数 —— 热档案会骗人）**，同一张卡、同一支 build、`hair-check` 那条路：
+
+| | `SPOT open_zip` | `read_strip_all_guids` | 墙钟（档案已热） |
+|---|---:|---:|---:|
+| 旧路（`OK_WHOLE_MODS_TREE=1` 重现） | **14,926** | 3,153.9 ms | 9.3 s |
+| 修好後 | **500** | 67.6 ms | 4.0 s |
+
+使用者那次是冷的，所以是 169.5 秒而 CPU 只有约 6 秒 —— **整段都在等 `CreateFileW`**（Defender 实时
+扫描开着）。**我的 CLI 看不到它**：`--oklib card` 走转卡（`narrow=false`，本来就该看整棵树），
+而且档案已热。**「我这边跑很快」不是证据，条件不同而已。**
+
+**修法**：不再退回整棵树。点名的部件不在视野时，问 `mods_index.db` 的 uncensor 表「哪个已装
+archive 宣告这个 GUID」（新函式 `mods::uncensor_archives_for_guid`，**一个 archive 都不开**），
+有就把那**一个**加进视野；没有就保持视野、照原作用预设身体，两边各记一行
+（`eprintln!` 给 CLI、`ffi::ffi_log` 给 UE）。
+
+**不要把比较改成不分大小写**：原作的 `BodyDictionary` 是分大小写的 `Dictionary`
+（`kks_decomp .../UncensorSelector.cs:1457`），找不到就用预设身体 —— **游戏画出来的身体本来就是
+预设的那个**，改成宽松比对会改变使用者看到的东西。
+
+**输出没变**：同一张卡新路对旧路 `parts=59 models=122 digest=760340569915bcb5c9aabe1f8984e3fa`，逐位相同。
+
+**守门（因为「这次修好」挡不住下次又从别的门进来）**：
+- `oklib::narrow_view_tests::with_zipmods_view_never_gives_up_the_narrow_view` 扫原始码，数
+  `set_narrow_mods(None)` 在那个函式里必须**正好一次**（`NarrowGuard` 的 Drop）。
+  **编译器看不见一个「不存在」**，所以只能扫。反面测试做过：把退路加回去 → FAILED。
+- 同一天封掉的第二个同形门：**库没有 `shared_mods.txt` 时 `narrow` 直接变 false**（又是整棵树）。
+  改成照样开视野、只看卡片点名的与旁边的，并记一行说明「共用 mod 看不见、会缺件」与重建指令。
+  **缺件是部件的代价，不是几分钟的代价。**
+- `gamefs::open_zip` 加了一道闸：视野开着时，`mods/` 底下**视野不显示的 archive 直接拒开**，
+  记一行（含是谁问的），当作那个档不存在继续开卡 —— 那正是「别人的电脑没装那个 mod」的样子。
+  列举那一关挡不住**手上已经有路径**的呼叫者，这一道才挡得住。
+
+**规矩**：开卡在任何情况下都不扫整棵 `mods`（使用者 2026-12-17）。想让新装的 mod 被认得，
+只有设定页的「重建索引」那一条路，开卡时绝不自动触发。
+
 ## 2026-12-16 `absent-mods` 自己的注解写着「答不出来要说 undeterminable」，而它在那个方向回的是 0
 
 要验的问题是使用者问的那一个：**「别人的电脑上只有这个包，原作卡读不读得出来」**。于是拿

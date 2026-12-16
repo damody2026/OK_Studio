@@ -427,6 +427,75 @@ pub fn active() -> Option<Arc<Db>> {
     open(&crate::oklib::active_dir()?)
 }
 
+/// Is this `mods/` a base library's own (`<lib>/mods`, the shared mods), rather than an installation's? Told by the
+/// `oklib.json` beside it, which only a library has.
+fn is_library_mods(mods_dir: &Path) -> bool {
+    mods_dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("mods"))
+        && mods_dir.parent().is_some_and(|p| p.join("oklib.json").is_file())
+}
+
+/// The libraries whose index may be asked: the active one first, then the ones beside it that have a database.
+/// Only folders that already hold a `mods_index.db` are listed, so this opens nothing else.
+fn libraries_to_ask() -> Vec<PathBuf> {
+    let Some(here) = crate::oklib::active_dir() else { return Vec::new() };
+    let mut out = vec![here.clone()];
+    if let Some(parent) = here.parent() {
+        if let Ok(entries) = std::fs::read_dir(parent) {
+            let mut siblings: Vec<PathBuf> = entries.flatten().map(|e| e.path())
+                .filter(|p| *p != here && p.join(DB_FILE).is_file()).collect();
+            siblings.sort();
+            out.extend(siblings);
+        }
+    }
+    out
+}
+
+/// **The database to ask about THIS installation's archives** -- the one built from it, whichever library holds it.
+///
+/// An index belongs to the installation it was built from, not to the library beside it. A Koikatsu 1 card opens
+/// from `base_kk1`, while the player's mods (and the index built from them) belong to `base_v1`: asking only the
+/// active library would find none of his mods and the card would come out nearly unclothed (2026-12-17). So the
+/// right database is chosen by `meta.mods_dir`, and only when none matches does the active one answer -- which is
+/// the case the file-name path in `mods::find_guids` is for.
+pub fn for_tree(mods_dir: &Path) -> Option<Arc<Db>> {
+    static SEEN: OnceLock<RwLock<Vec<(PathBuf, PathBuf, Option<Arc<Db>>)>>> = OnceLock::new();
+    let here = crate::oklib::active_dir()?;
+    let dir = mods_dir.to_path_buf();
+    let slot = SEEN.get_or_init(|| RwLock::new(Vec::new()));
+    if let Some((_, _, hit)) = slot.read().unwrap_or_else(|e| e.into_inner()).iter()
+        .find(|(a, d, _)| *a == here && *d == dir) { return hit.clone(); }
+    // **Which tree is really being asked about.** Much of the open asks about `<library>/mods`, because the library is
+    // what the file gateway has mounted -- but the player's mods, and the index built from them, belong to the
+    // installation the open is using. Keyed on the library's own folder, no index was built from it, so the answer
+    // fell back to the active library's: base_kk1's index, which knows nothing of the Sunshine installation, and
+    // 拾光's hair mod came back "unanswered" though the player has it (2026-12-17). An installation mounted as a
+    // fallback is the tree those questions mean.
+    let dir = match crate::gamefs::fallback_installation() {
+        Some(install) if is_library_mods(&dir) => install.join("mods"),
+        _ => dir,
+    };
+    let key = tree_key(&dir);
+    let mut answer: Option<Arc<Db>> = None;
+    for lib in libraries_to_ask() {
+        let Some(db) = open(&lib) else { continue };
+        let built_from_this = !db.built_from.is_empty() && db.built_from == key;
+        if built_from_this {
+            if lib != here {
+                crate::profile::line(format!("OKMODS the index of {} is the one built from {} -- asking it about this \
+                    card's mods (the library in use is {})", lib.display(), mods_dir.display(), here.display()));
+            }
+            answer = Some(db);
+            break;
+        }
+        if answer.is_none() { answer = Some(db); }
+    }
+    let mut slot = slot.write().unwrap_or_else(|e| e.into_inner());
+    slot.retain(|(a, d, _)| !(*a == here && *d == dir));
+    if slot.len() >= 8 { slot.remove(0); }
+    slot.push((here, dir, answer.clone()));
+    answer
+}
+
 /// The archives `mods_dir` serves right now, relative and lower case: for an original card its narrow view, for a
 /// plain installation all of them. Only names are listed (no archive is opened), and the listing is the one
 /// `mods::collect_zipmods` already memoizes per fallback generation.
@@ -447,9 +516,11 @@ fn view(mods_dir: &Path) -> Arc<std::collections::HashSet<String>> {
     set
 }
 
-/// Whether the database was built from exactly this folder: one string compare, no file system.
+/// Whether the database that answers about this folder was built from exactly it: one string compare, no file system.
+/// Asks `for_tree`, not `active`, so a card opened from another game's library still counts the player's own index
+/// as covering his installation (2026-12-17).
 fn built_from(mods_dir: &Path) -> bool {
-    active().is_some_and(|db| !db.built_from.is_empty() && db.built_from == tree_key(mods_dir))
+    for_tree(mods_dir).is_some_and(|db| !db.built_from.is_empty() && db.built_from == tree_key(mods_dir))
 }
 
 /// Which of the database's archives are there to choose from. `None` means all of them, and that is the normal case:
@@ -465,7 +536,9 @@ fn visible(mods_dir: &Path) -> Option<Arc<std::collections::HashSet<String>>> {
 /// archive over an unbacked one, then the higher declared version; walk order breaks a tie). None when the database
 /// names none the view has: the caller reports a gap, it never walks the tree.
 pub fn guid_archive(mods_dir: &Path, guid: &str) -> Option<PathBuf> {
-    let db = active()?;
+    // The index built from *this* installation, which need not be the active library's (a KK1 card opens base_kk1
+    // while the player's mods are indexed in base_v1).
+    let db = for_tree(mods_dir)?;
     debug_assert!(serves(mods_dir) || !available());
     let candidates = db.guid_rows(&guid.to_ascii_lowercase());
     let view = visible(mods_dir);
@@ -503,7 +576,7 @@ fn migrated_archive(mods_dir: &Path, db: &Db, guid: &str, view: Option<&std::col
 /// Which archive replaces `bundle` (a lower-case `abdata/...unity3d` path): the first of this view's archives in
 /// walk order, as `build_override_index`'s `or_insert` chose.
 pub fn override_archive(mods_dir: &Path, bundle: &str) -> Option<PathBuf> {
-    let db = active()?;
+    let db = for_tree(mods_dir)?;
     let candidates = db.override_rows(&bundle.to_ascii_lowercase());
     let view = visible(mods_dir);
     candidates.into_iter().find(|rel| view.as_ref().is_none_or(|v| v.contains(&rel.to_ascii_lowercase())))
@@ -542,19 +615,58 @@ pub fn uncensor_manifests(mods_dir: &Path) -> Option<Arc<UncensorIndex>> {
     if std::env::var_os("OK_NO_UNCENSOR_INDEX").is_some_and(|v| !v.is_empty()) { return None; }
     let lib = crate::oklib::active_dir()?;
     if !serves(mods_dir) { return None; }
+    // **The table of the index built from THIS tree**, which need not be the active library's. Keyed on the active
+    // library it read base_kk1's (there is none), returned None, and the caller then opened every archive of the
+    // installation to read its manifests: 7,357 of them on one Koikatsu 1 card -- the 169-second walk by another
+    // door, through `classify` -> `uncensor_guid_known` (2026-12-17).
+    let key = mods_dir.to_path_buf();
     let slot = SEEN.get_or_init(|| RwLock::new(Vec::new()));
-    if let Some((_, hit)) = slot.read().unwrap_or_else(|e| e.into_inner()).iter().find(|(p, _)| *p == lib) {
+    if let Some((_, hit)) = slot.read().unwrap_or_else(|e| e.into_inner()).iter().find(|(p, _)| *p == key) {
         return hit.clone();
     }
-    let table = active().and_then(|db| db.uncensor_table()).map(Arc::new);
+    let table = for_tree(mods_dir).and_then(|db| db.uncensor_table()).map(Arc::new);
     if table.is_none() {
         crate::profile::line(format!("OKMODS {} has no uncensor table: rerun `ok-extract <game> --oklib mods-index {}` \
             so an open need not read every archive's manifest", lib.display(), lib.display()));
     }
     let mut slot = slot.write().unwrap_or_else(|e| e.into_inner());
-    slot.retain(|(p, _)| *p != lib);
-    slot.push((lib, table.clone()));
+    slot.retain(|(p, _)| *p != key);
+    slot.push((key, table.clone()));
     table
+}
+
+/// The archive **file names** (lower case) the index records for each of these GUIDs -- for a tree the index was
+/// **not** built from.
+///
+/// On another machine the same mod normally sits under a different folder, so the recorded relative path is worth
+/// nothing there; the file name usually still is. The caller lists that tree's names (a listing opens nothing) and
+/// opens only the archives whose name matches, then checks that the manifest really declares the GUID -- a name is a
+/// hint, never the answer.
+///
+/// Without this, finding a card's mods on a foreign tree meant opening every archive in it to read its manifest: the
+/// fake installation in `oklib::narrow_view_tests` had its 300 unrelated archives opened 600 times (2026-12-17).
+/// A GUID the index does not know yields nothing, and that is the end of it: a missing mod is a missing part, not a
+/// reason to go looking through everything.
+pub fn indexed_names_for(mods_dir: &Path, wanted: &std::collections::HashSet<String>) -> HashMap<String, Vec<String>> {
+    let Some(db) = for_tree(mods_dir) else { return HashMap::new() };
+    let mut out: HashMap<String, Vec<String>> = HashMap::new();
+    for guid in wanted {
+        let key = guid.to_ascii_lowercase();
+        let mut names: Vec<String> = db.guid_rows(&key).into_iter()
+            .filter_map(|(rel, _)| rel.rsplit('/').next().map(|n| n.to_ascii_lowercase())).collect();
+        if names.is_empty() {
+            // The same rule as `migrated_archive`: StripAll wins and leaves the id unplaced; MigrateAll hands it to
+            // the archive that declares the migration.
+            let rows = db.migration_rows(&key);
+            if !rows.iter().any(|(kind, _)| kind.eq_ignore_ascii_case("StripAll")) {
+                names = rows.into_iter().filter(|(kind, _)| kind.eq_ignore_ascii_case("MigrateAll"))
+                    .filter_map(|(_, rel)| rel.rsplit('/').next().map(|n| n.to_ascii_lowercase())).collect();
+            }
+        }
+        names.dedup();
+        if !names.is_empty() { out.insert(key, names); }
+    }
+    out
 }
 
 /// Every GUID the active library's installation declares, for the one caller that wants them all.
@@ -563,6 +675,10 @@ pub fn all_guids() -> Vec<String> {
 }
 
 /// Whether the active library carries the database at all, so a caller can tell "not named" (a gap) from "no index".
+/// Is there a usable index for **this installation**, in whichever library holds it? `available` asks only about the
+/// active library, which is the wrong question once a card opens from another game's library (2026-12-17).
+pub fn usable_for_tree(mods_dir: &Path) -> bool { for_tree(mods_dir).is_some_and(|db| db.rows > 0) }
+
 pub fn available() -> bool {
     active().is_some_and(|db| db.rows > 0)
 }
@@ -580,7 +696,7 @@ pub fn available() -> bool {
 /// the fallback, for a tree at some other path (a moved installation, the tests' temporary trees), memoized as before.
 pub fn serves(mods_dir: &Path) -> bool {
     static SERVES: OnceLock<RwLock<Vec<(PathBuf, u64, bool)>>> = OnceLock::new();
-    let Some(db) = active() else { return false };
+    let Some(db) = for_tree(mods_dir) else { return false };
     if db.rows == 0 { return false; }
     if built_from(mods_dir) { return true; }
     let slot = SERVES.get_or_init(|| RwLock::new(Vec::new()));
@@ -681,8 +797,20 @@ pub fn tree_scan_forbidden(mods_dir: &Path) -> bool {
 /// nothing, which was taken for "only the first card reports" (B 線 2026-12-04). Reset per card by the open, and
 /// when the cap is reached, say so with the number suppressed instead of going quiet.
 /// Returns how many of the previous card's refusals the cap swallowed (0 when none), for the test.
+/// Every mod id this card's open could not place, **including the ones asked for after the resolve list** -- the
+/// per-item questions (a Material Editor shader's mod, an item's own archive) that come later in the open. The
+/// reader's 「缺少 N 個 mod」 has to be all of them or it is not an answer to what the user is looking at
+/// (2026-12-17); `card_absent_mods` takes the union and then drops what is not a mod to go looking for (a StripAll-ed
+/// legacy id, an UncensorSelector part) through `classify`.
+static UNANSWERED: Mutex<Option<std::collections::BTreeSet<String>>> = Mutex::new(None);
+/// The ids of the open that has just run, in order. Emptied when the next card starts.
+pub fn unanswered_guids() -> Vec<String> {
+    UNANSWERED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|s| s.iter().cloned().collect()).unwrap_or_default()
+}
+
 pub fn begin_card_refusals() -> u64 {
     use std::sync::atomic::Ordering;
+    UNANSWERED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).clear();
     let said = SAID.swap(0, Ordering::Relaxed);
     let suppressed = said.saturating_sub(REFUSE_CAP);
     if suppressed > 0 {
@@ -696,6 +824,10 @@ static SAID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0)
 
 pub fn refuse(what: &str, detail: &str) {
     use std::sync::atomic::Ordering;
+    // A single id's question ("guid") names the id in `detail`; the bulk one ("guids") does not, and is not an id.
+    if what == "guid" {
+        UNANSWERED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(detail.to_owned());
+    }
     let n = SAID.fetch_add(1, Ordering::Relaxed);
     if n < REFUSE_CAP {
         crate::profile::line(format!("OKMODS unanswered {what}: {detail} (library index; the tree is never walked on an open)"));

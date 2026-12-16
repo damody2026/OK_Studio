@@ -995,10 +995,21 @@ pub(crate) fn extract_session(
     if !game_root.join("abdata").ok_is_dir() {
         return Err(no_abdata(game_root));
     }
-    // A card of the other game must not be extracted out of this installation, the same refusal the session path
-    // makes (`oklib::refuse_card_of_another_game`). This path is the reader's fallback when a session open fails,
-    // so without it the session's refusal came back as 「已載入3D」 with the wrong character drawn.
-    if let Some(card) = card_path { crate::oklib::refuse_card_of_another_game(game_root, card)?; }
+    // A card of the other game: **said, not refused** (the user, 2026-12-17). This used to return the refusal, and
+    // this function is not only the reader's static fallback -- `session::open` builds every original card through
+    // it ("An original card on the installation is built every time", session.rs) -- so the refusal also stopped the
+    // open that now routes a Koikatsu 1 card to its own base library, and the fallback the user is left with when
+    // there is no such library. What it guarded against (a card drawn out of the other game's id lists coming back
+    // as 「已載入3D」) is guarded where it belongs: the open reads vanilla data from the card's own library, and the
+    // reader does not run a card of the other game through the static extraction at all (OKGalleryWidget.cpp).
+    if let Some(card) = card_path {
+        if let Err(why) = crate::oklib::refuse_card_of_another_game(game_root, card) {
+            // Both sides on purpose: UE's log takes only the registered callback, the CLI registers none.
+            let line = format!("ok-extract: {why}");
+            eprintln!("{line}");
+            crate::ffi::ffi_log(0, &line);
+        }
+    }
     // Reject an invalid or missing card before touching an existing export.
     // Otherwise a mistyped path silently becomes the default character and
     // may also erase the previous card's OBJ/PNG files.

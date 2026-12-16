@@ -599,6 +599,16 @@ fn find_guids_inner(mods_dir: &Path, wanted: Option<&std::collections::HashSet<S
         crate::modsindex::refuse("guids", &format!("{} wanted, library has no index", names.len()));
         return HashMap::new();
     }
+    // A tree the library's index was **not** built from -- a player's installation, or a test's fake one. The old
+    // code fell through to the scan below, which opens every archive of that tree to read its manifest: on this
+    // machine the index serves the tree so it never showed, and on anybody else's it is the whole-tree walk the user
+    // forbade. The index still knows which file NAME carries which GUID, and names can be matched against a listing
+    // without opening anything.
+    if crate::oklib::card_open_in_progress() && !crate::modsindex::serves(mods_dir) && crate::modsindex::available() {
+        let found = find_guids_by_indexed_names(mods_dir, w, &names);
+        record_guids(&found, &question);
+        return found;
+    }
     let mut found = crate::okstrict::scanning(|| find_guids_wanted(mods_dir, w, &names));
     // A legacy id no archive declares: the archive that MigrateAll-s it serves it, as the library's index does.
     let unplaced: Vec<&String> = names.iter().copied().filter(|g| !found.contains_key(g.as_str())).collect();
@@ -618,6 +628,52 @@ fn record_guids(found: &HashMap<String, PathBuf>, question: &str) {
     if !crate::tree_answers::recording() { return; }
     let rows: Option<Vec<(String, String)>> = found.iter().map(|(g, p)| crate::tree_answers::relative(p).map(|z| (g.clone(), z))).collect();
     if let Some(mut rows) = rows { rows.sort(); crate::tree_answers::record("guids", question.as_bytes(), &rows); }
+}
+
+/// The GUIDs of a card on a tree the index does not serve: the index gives the file names, one listing of the tree
+/// gives where those names are, and **only those archives are opened** -- each one checked against its own manifest,
+/// because a file name is a hint and the person may have renamed or replaced it.
+///
+/// What is not found is not found: it is a missing mod, the card opens without that part, and nothing else is read.
+fn find_guids_by_indexed_names(mods_dir: &Path, w: &std::collections::HashSet<String>, names: &[&String])
+    -> HashMap<String, PathBuf> {
+    let by_guid = crate::modsindex::indexed_names_for(mods_dir, w);
+    if by_guid.is_empty() {
+        crate::profile::line(format!("ok-extract: the library's index knows none of this card's {} mod id(s) and \
+            {} is not the tree it was built from: those parts will be missing (rebuild the index on this \
+            installation to change that)", names.len(), mods_dir.display()));
+        return HashMap::new();
+    }
+    // One listing. `collect_zipmods` lists names through the gateway; it opens no archive.
+    let mut by_name: HashMap<String, Vec<PathBuf>> = HashMap::new();
+    for p in collect_zipmods(mods_dir).unwrap_or_default() {
+        if let Some(n) = p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()) {
+            by_name.entry(n).or_default().push(p);
+        }
+    }
+    let mut out = HashMap::new();
+    let mut missing: Vec<&str> = Vec::new();
+    for guid in names {
+        let Some(candidates) = by_guid.get(&guid.to_ascii_lowercase()) else { missing.push(guid); continue };
+        let mut placed = false;
+        for name in candidates {
+            for path in by_name.get(name).into_iter().flatten() {
+                // The name matched; the manifest has to agree before it counts.
+                if guids_and_versions_from_zipmod(path).iter().any(|(g, _)| g.eq_ignore_ascii_case(guid)) {
+                    out.insert((*guid).clone(), path.clone());
+                    placed = true;
+                    break;
+                }
+            }
+            if placed { break; }
+        }
+        if !placed { missing.push(guid); }
+    }
+    if !missing.is_empty() {
+        crate::profile::line(format!("ok-extract: {} of this card's mod(s) are not in {}, by name: {} -- those \
+            parts will be missing", missing.len(), mods_dir.display(), missing.join(" ")));
+    }
+    out
 }
 
 fn find_guids_wanted(mods_dir: &Path, w: &std::collections::HashSet<String>, names: &[&String]) -> HashMap<String, PathBuf> {
@@ -1599,6 +1655,38 @@ pub(crate) fn uncensor_guid_known(game_root: &Path, guid: &str) -> bool {
     sources.0.iter().any(|s| s.guid == guid) || sources.1.iter().any(|s| s.guid == guid)
 }
 
+/// Which archives of this installation declare an UncensorSelector part with this GUID, **from the library's index
+/// alone** -- not one archive of the tree is opened.
+///
+/// This exists so that a body the narrow view does not hold can be fetched by adding that one archive, instead of
+/// giving up the view and reading every zipmod of the tree one at a time (`oklib::with_zipmods_view`). That walk cost
+/// the user 169.5 seconds on one card and about 6 seconds of CPU -- it was all waiting on 7,364 `CreateFileW`
+/// (2026-12-17, Docs/ERROR_LOG.md).
+///
+/// **The comparison is case-sensitive**, as the original's `BodyDictionary` is a case-sensitive `Dictionary`
+/// (`kks_decomp .../UncensorSelector.cs:1457`): a card naming `bp.profundis` does not get `BP.profundis`, it gets the
+/// default body -- and the body the game draws for that card is the default one, so matching loosely here would
+/// change what the player sees.
+///
+/// Empty means either "nothing declares it" or "the index cannot say" (no library, an index that does not serve this
+/// tree, or one built before the uncensor table). The caller treats both the same: keep the narrow view and let the
+/// default body stand. Reading the tree to tell them apart is the thing this replaces.
+pub(crate) fn uncensor_archives_for_guid(game_root: &Path, guid: &str) -> Vec<PathBuf> {
+    let mods_dir = game_root.join("mods");
+    let Some(map) = crate::modsindex::uncensor_manifests(&mods_dir) else { return Vec::new() };
+    let mut out: Vec<PathBuf> = Vec::new();
+    for (rel, xmls) in &map.parts {
+        let path = mods_dir.join(rel);
+        let declares = xmls.iter().any(|xml| {
+            uncensor_body_descriptors(xml, &path).iter().any(|s| s.guid == guid)
+                || uncensor_genital_descriptors(xml, &path).iter().any(|s| s.guid == guid)
+        });
+        if declares { out.push(path); }
+    }
+    out.sort();
+    out
+}
+
 fn select_uncensor_body<'a>(sources:&'a [UncensorBodySource],explicit:Option<&str>,default:Option<&str>)->Option<&'a UncensorBodySource> {
     // UncensorSelectorController.BodyData: a valid saved GUID precedes the
     // configured display name; a missing/uninstalled GUID takes the default.
@@ -1666,6 +1754,20 @@ fn uncensor_sources_in_tree(game_root: &Path) -> (UncensorSources, Arc<Vec<(Path
         if memo.len() >= 8 { memo.remove(0); }
         memo.push((key, out.clone(), manifests.clone()));
         return (out, manifests);
+    }
+    // **No index to answer with, and a card is being opened: nothing is read.** This fallback opens every archive of
+    // the installation to look for UncensorSelector manifests -- 7,357 of them on one Koikatsu 1 card, which is the
+    // 169-second walk the whole of 2026-12-17 went into removing. An open may never do it (the user: 「不管怎樣都不能
+    // 掃整棵mods才對」); without the table the answer is simply "this installation declares no part we know of", which
+    // costs the uncensor body and says so. The offline tools that build the library still walk, on purpose.
+    if crate::oklib::card_open_in_progress() {
+        let line = format!("ok-extract: {} has no UncensorSelector table for {}, so this open cannot tell which \
+            archive declares a body: the card keeps the default body. Rebuild it with: ok-extract <game> --oklib \
+            mods-index <library>", crate::oklib::active_dir().unwrap_or_default().display(), mods_dir.display());
+        crate::profile::line(line.clone());
+        crate::ffi::ffi_log(0, &line);
+        let empty: UncensorSources = Arc::new((Vec::new(), Vec::new()));
+        return (empty, Arc::new(Vec::new()));
     }
     let paths = uncensor_zipmod_paths(game_root);
     // Each archive's UncensorSelector manifests, read at once; an archive the active library records cannot change,

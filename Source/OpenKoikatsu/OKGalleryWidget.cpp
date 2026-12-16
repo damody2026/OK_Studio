@@ -2371,21 +2371,14 @@ void UOKCharacterController::StartLoad3D(bool bAppearanceGeometryOnly)
 				{auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("path"),Gone); ScreenNote(9,10.f,FColor::Orange,OKReaderMsg(TEXT("reader.load.no_mods_folder"),Args));}
 			UE_LOG(LogTemp,Warning,TEXT("OK load3d: the game folder in the settings has no mods/: %s"),*Gone);
 		}
-		// A card of the other game does not open from this installation at all: said and not opened, the way a failed
-		// open ends (ok=0, the reason on screen, the card marked unopenable), instead of a character built from the
-		// wrong game's items under 「已載入3D」.
-		const FString CardPath=Entries.IsValidIndex(SelectedIndex)?Entries[SelectedIndex].Path:FString();
-		const FString OtherGame=OKCardOfAnotherGame(EffectiveGameRoot,CardPath);
-		if(!OtherGame.IsEmpty())
-		{
-			UE_LOG(LogTemp,Display,TEXT("OK load3d result ok=0 %s"),*OtherGame);
-			if(InspectorText)InspectorText->SetText(FText::FromString(OtherGame));
-			UnopenableCards.Add(CardPath,OtherGame);
-			ScreenNote(1,12.f,FColor::Red,OtherGame);
-			RestorePairAfterReload();
-			bEnterInteractionAfterLoad=false;
-			return;
-		}
+		// **A card of the other game is no longer stopped here.** It used to be: the open could only read that game's
+		// vanilla data out of that game's installation, so a Koikatsu 1 card on a machine with only Sunshine was told
+		// 「到 設定 › 遊戲目錄 指到 Koikatsu 1 的安裝」 -- an installation the player does not have, which is a card
+		// that never opens (the user, 2026-12-17: 「不需要kk1就要可以讀取才對」). Now the open picks the library of the
+		// card's own game (`oklib::library_for_card_game`, base_kk1 beside base_v1), so the id lists it reads are its
+		// own and there is nothing left to refuse. The mods it names are still looked for in whatever installation is
+		// set, by the index built from that installation. The static-extraction guard further down stays: that one
+		// only speaks when the open has *already* failed, and it keeps a failure from coming back as 「已載入3D」.
 	}
 	PendingPreviewResourceSignature=Entries.IsValidIndex(SelectedIndex)?PortableGallerySignature(Entries[SelectedIndex].Path):FString();
 	if(PendingPreviewResourceSignature.IsEmpty()&&Entries.IsValidIndex(SelectedIndex)){
@@ -2684,13 +2677,16 @@ void UOKCharacterController::FinishPreparedPreview(AKKPreviewActor* Actor,bool b
  const bool GeometryOnly=AppearanceGeometryLoadGeneration==LoadGeneration&&IsValid(StalePreview)&&IsValid(StalePreview->StudioCam);
  PreviewActor=Actor;
 
-	// The static extraction is the old CLI route and goes around the open's checks: a card of the other game failed the
-	// open and came back from here as 「已載入3D」 with the wrong character (2026-12-04). That failure stays a failure.
+	// The static extraction is the old CLI route and goes around the open's checks: it reads the installation's own
+	// vanilla data, so a card of the other game came back from here as 「已載入3D」 with the wrong character
+	// (2026-12-04). It is still not run for such a card -- but what the user is told is **the open's own reason**,
+	// not this route's. The old text sent them to 設定 › 遊戲目錄 to point at a Koikatsu 1 installation, which since
+	// 2026-12-17 is neither needed (the open uses the card's own base library) nor usually possible (they do not have
+	// that game). If the open failed, it failed for its own reason, and that reason is what stays on screen.
 	const FString OtherGame=!bOk&&Root&&!bIndependentCards?OKCardOfAnotherGame(Root->Root,CardPath):FString();
 	if(!OtherGame.IsEmpty())
 	{
-		UE_LOG(LogTemp,Warning,TEXT("OK load3d: no static fallback for %s: %s"),*CardPath,*OtherGame);
-		LocalErr=OtherGame;
+		UE_LOG(LogTemp,Warning,TEXT("OK load3d: no static fallback for %s (a card of the other game); the open's own reason stands: %s"),*CardPath,*LocalErr);
 	}
 	else if (!bOk && Root && !bIndependentCards)
 	{
