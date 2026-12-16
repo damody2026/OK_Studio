@@ -13357,3 +13357,72 @@ anything said about the overwrite: run2.stderr=nil
   它拿 `E:/OpenKoikatsu` 当「另一棵 checkout」喂进去，而在 E 树那就是**同一棵** ⇒ 工具正确地回 `wait`（3）。
   整机此刻 0 个 UnrealEditor，与我这一刀无关（我只加了一个函式与一个预设关着的选项）。
   **没有改它**（别条线的档）⇒ 交协调者派。
+
+## §AR196　臂 E 重做：**扰动跨过那个顺序之后它真的红了**（`2033 < 1772`），而还原有位元证据 —— 另外那道「两个数要对得起来」的闸门**当场挡下了第一趟**
+
+协调者派的第 4 件（这条线今晚最后一件）。照 §322 (R4) 写的做法：**drop 移到 write 之後、只跑 automation、
+`cp` ＋ 位元比对还原、套用与还原各印改了几处**。四个要求逐条办了，而**第 ③ 条在第一趟就派上用场**。
+
+### ① 这条臂不需要建置（而上一版那趟臂建置是纯成本）
+
+三道扫描是**执行时读原始码**的（`OKReadSource` 读 `OKSceneActor.cpp`，`OKStudioAppearanceOpsTest.cpp:128`）
+⇒ 改了 `.cpp` **不必重编**就会被下一趟 automation 读到。这一刀全程零建置。
+
+### ② 正面（先跑，取自 `fb3133752` 那一趟建置的二进位）
+
+| 范围 | 结果 |
+|---|---|
+| `OpenKoikatsu.Studio.AppearanceOps`（臂的对照） | **success=5 fail=0** |
+| `OpenKoikatsu.Studio.AppearanceOps` ＋ `OpenKoikatsu.Reader`（§322 ② 要的那一趟重跑） | **success=17 fail=0** |
+
+⇒ §322 ② 那一格（「那 15 条绿与最後那趟绿的建置不是同一次」）**补上了**：这 17 条取自 `fb3133752`
+建好的那两个目标，而这一刀之後**没有再建置**（只动文档与 scratchpad 的脚本）。
+
+### ③ 臂：套用 → 只跑 automation → 还原
+
+```
+[arm] backup 216675 bytes -> …/armE/OKSceneActor.cpp.bak
+[arm] applied: removed=1 inserted=1
+[arm] exit=0
+[arm] success=4 fail=1  (log 328412 bytes)
+[arm] Test Completed. Result={Fail} Name={AppearanceOpsReachesEveryOpen}
+[arm] Expected 'dropped before the request is written (2033 < 1772)' to be true.
+       [OKStudioAppearanceOpsTest.cpp(154)]
+[arm] restored: 216675 bytes, identical to backup: true
+[arm] restored: the drop is back above the stem line (1 place)
+```
+
+**扰动**：把 `CardToOpen` 里的 `DropAppearanceWork(ObjectId);`（原本在 `Stem` 之前、`:318`）
+搬到 `const bool bApplied = FOkSession::AppearanceRequest(…);` 那一行**之前** —— 也就是
+`SaveStringToFile`（`:345`）**之後** ⇒ `Drop(2033) > Write(1772)`，**跨过了那个顺序**。
+⇒ **5 条里恰好翻了 1 条**（正面 5/0 → 臂 4/1），其余四条不动 ⇒ 这条臂**只咬它该咬的那一个**。
+⇒ 而讯息里那个 `<` 是**断言自己的主张**（`Drop < Write`），两个数说它为假 —— 照帐上那条，不要把它转述成真实的关系。
+
+### ④ 四个要求逐条
+
+1. **还原要有证据**：读回磁碟上的 bytes 与备份**整份比对**（`now == original`），印 `identical to backup: true`；
+   不相同就 `LOUD FAILURE` ＋ `exit 3` 並把备份路径印出来 —— **不是静静跳过**。
+2. **两个数要对得起来**：套用印 `removed=1 inserted=1`，还原後再数一次那一行回来几处（`1 place`）并与 `removed` 比，
+   对不上就 `LOUD FAILURE` ＋ `exit 4`。
+3. **中途挂掉树上会留下什么**：`OKSceneActor.cpp` 会是 ` M`（`Stem` 上面少一行 `DropAppearanceWork(ObjectId);`、
+   `AppearanceRequest` 上面多一行），备份在 `…/armE/OKSceneActor.cpp.bak`，**认法是 `git status --short -- 那个档`**，
+   复原就是把 `.bak` 盖回去。这段话写在脚本开头的注解里，不只写在帐上。
+4. **共用碼没有被动到**（套用与还原之後 `git status` 只剩别人的 `OKExtractBuildStamp.h`）⇒ 不跑那四项。
+
+### ⑤ **而第 ③ 条那道闸门当场挡下了第一趟** —— 这是这一刀最值钱的一行
+
+第一趟 `applied: removed=0 inserted=1` ⇒ **两个数对不起来 ⇒ 它停了，一个 byte 都没写**（`exit 2`、树乾净）。
+原因：`OKSceneActor.cpp` 在磁碟上是 **CRLF**，而我要搬的那一行我写成 `;\n` 结尾 ⇒ 0 命中；
+而**插入那一边照样命中 1** —— 如果只看「它改了」或只数插入那一边，**我会跑出一条
+「drop 出现两次」的臂**（一次留在原位、一次插在後面），而 `Resolve.Find` 回的是**第一个**位置
+⇒ `Drop < Write` **照样成立** ⇒ **那条臂会绿，而我会把它读成「断言没牙」**。
+⇒ **一条「搬移」的臂，两边的数（拿掉几处、放回几处）必须各自印出来并相等** —— 只有一边的数等於没有数。
+
+### ⑥ 没做的那一半（明写）
+
+- 臂的脚本在 scratchpad（`armE/arm_e.lua`），**不在版控**：这一刀留下的是**做法与两个锚点字串**
+  （要搬的那一行、`const bool bApplied = FOkSession::AppearanceRequest(FString(), RequestPath, ReportPath, Error);`），
+  重做照这两个锚点即可；**脚本本身会随暂存目录清掉**。
+- 只跑了 `Studio.AppearanceOps` 与 `Reader` 两组，**不是整棵 automation**。
+- 臂证明的是**那个顺序被断言守着**，**不证明**「顺序错了会在画面上怎样」——
+  那是另一件事（工作卡会在写完之後被清掉，而那一列没有量）。
