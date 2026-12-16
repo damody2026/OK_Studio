@@ -40,7 +40,7 @@ local street_stage = require "street_stage"
 local SWITCHES = { validateonly = true, selftest = true, strict = true, control = true, mainsave = true, editor = true, nogpurig = true, gpurig = true, city = true, citysource = true, nocloud = true, lowmemory = true, nolowmemory = true, watch = true, inherithsettings = true }
 local VALUES = { selectionfile = true, malecard = true, retargetfile = true, renderscale = true, executable = true,
   controlport = true, clock = true, window = true, sandbox = true, portbase = true, rulesdll = true, exec = true, trace = true, gpucachedir = true,
-  gameargs = true, gpurigverify = true, heroine = true, patchdir = true, maxheroines = true, stage = true }
+  gameargs = true, gpurigverify = true, heroine = true, patchdir = true, maxheroines = true, stage = true, locale = true }
 
 local function parse(argv)
   local o, i = {}, 1
@@ -196,6 +196,7 @@ local function main()
     o.sandbox = "Control"
     o.portbase = o.portbase or tostring(instance.ports(ok.root).base)
   end
+  if o.locale and not o.sandbox then error("-Locale needs -Sandbox (it sets the run's own player.json, never the player's)", 0) end
   local root = ok.root
   local build, launch
   if o.strict then
@@ -412,10 +413,36 @@ Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11
   if o.sandbox then
     if not o.sandbox:match("^[%w_%-]+$") then error("-Sandbox takes a name of letters, digits, - and _", 0) end
     sandbox = path.join(root, "Saved/StreetSocial/Sandbox", o.sandbox)
+    -- Made now (nothing of an earlier run in it): a controlled run (a test) starts a new game there instead of a copy of
+    -- the player's (2026-12-16: every new test sandbox began in the player's 11-16 game, five lovers, Traditional
+    -- Chinese). The player's settings still come along (keys, voice); its language does not (-Locale or the game's own).
+    -- A sandbox that already has a game goes on with it: a named sandbox is kept to be played on.
+    local fresh = not path.exists(path.join(sandbox, "player.json")) and not path.exists(path.join(sandbox, "relationships.json"))
     path.mkdir(sandbox, true)
+    local copy_game = not (fresh and o.control)
     for _, name in ipairs({ "relationships.json", "player.json", "phone.json", "free-talk-log.json", "free-talk-memory.json" }) do
       local main_file, own = path.join(root, "Saved/StreetSocial", name), path.join(sandbox, name)
-      if not path.exists(own) and path.is_file(main_file) then path.copy(main_file, own) end
+      if (copy_game or name == "player.json") and not path.exists(own) and path.is_file(main_file) then path.copy(main_file, own) end
+    end
+    local own_player = path.join(sandbox, "player.json")
+    if o.locale or (fresh and o.control) then
+      if o.locale and not ({ ["zh-CN"] = true, ["zh-TW"] = true, en = true })[o.locale] then error("-Locale takes zh-CN, zh-TW or en", 0) end
+      local old = path.is_file(own_player) and json.decode(path.read_text(own_player)) or json.object()
+      -- Without -Locale the key is left out: the game's own default (OKStreetSocialScene.cpp), not a second copy of it here.
+      local p = json.object()
+      for _, k in ipairs(json.keys(old)) do if k ~= "locale" then p[k] = old[k] end end
+      if o.locale then p.locale = o.locale end
+      path.write_text(own_player, json.encode(p, { ensure_ascii = false, indent = 2 }))
+    end
+    -- Where this sandbox's game came from, written when it is made (the game prints it: "Street game: ...").
+    local origin_file = path.join(sandbox, "sandbox.json")
+    if not path.exists(origin_file) then
+      local origin = fresh and (copy_game and "the player's game (a copy of the main save)" or "a new game")
+        or "the player's game when it was made (made before 2026-12-16, which copied the main save into every sandbox)"
+      -- "created" only when it is made now; an older sandbox gets the time this note was written ("noted"), which is not
+      -- when its game began.
+      path.write_text(origin_file, json.encode(json.object({ { "name", o.sandbox }, { fresh and "created" or "noted", os.date("%Y-%m-%d %H:%M:%S") },
+        { "origin", origin }, { "control", o.control and true or false } }), { ensure_ascii = false, indent = 2 }))
     end
     local m = json.decode(path.read_text(manifest))
     m.save_path = (path.join(sandbox, "relationships.json"):gsub("/", "\\"))

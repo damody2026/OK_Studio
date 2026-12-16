@@ -3775,3 +3775,22 @@
 - **反面第一次沒有紅**：在同一個遊戲裡關掉一對一、`ok.PairFrameWaitHandover 0`、再開一次，結果 `covers_head=1`。第二次開的時候是熱的：風格 144 ms 到、接手 184 ms 到，落在「風格到了再等兩幀」裡面，兩種寫法取到同一幀。**這個錯只在冷的第一次開場出現**，反面要用新啟動的第一次開，否則量不出來。
 - **守門**：測試局（`-Control`）從 12-16 起從程式預設開始（`4707f77c7`），所以這條檢查之後在預設風格下跑，不受跑它的人當時設定影響；那一行也會印出風格值。
 - **沒涵蓋**：只驗了一位女主、一個開場姿勢（站立愛撫）與兩種風格；其他開場姿勢（例如手交的跪姿）沒逐一驗。
+
+
+## 2026-12-16：新的測試沙盒從玩家的那一局開始（B 第一刀）
+
+- **12-02 那一列描述要更正**：不是「沿用另一沙盒」，是沿用**玩家主存檔**。主存檔 `Saved/StreetSocial/relationships.json`（最後寫入 11-16 21:59）有 5 個 `"relation": "lover"`、`calendar.day=37`（2010/10/8），`player.json` 是 `locale=zh-TW`，和 12-02 conq2 第一次啟動看到的逐項對得上。
+- **成因**：`Tools/run_street_social_development.lua` 只要有 `-Sandbox`，第一次就從主存檔複製 `relationships.json`、`player.json`、`phone.json`、`free-talk-log.json`、`free-talk-memory.json`（迴圈 `4da1b6a57` 10-23、清單 `cf8281502` 11-08）。測試局（`-Control`）和使用者自開沙盒走同一條。另外那份清單比遊戲自己定義的「一局」（`OKStreetSocialSaves.inl` 的 `OKStreetSaveFiles/Dirs`）少了 songs、roster、heroine-settings 與 accounts/history/mind/Photos，複製出來的是「有關係、沒記憶」的世界（第二刀處理）。
+- **第一刀的修法**：
+  - `-Control` 新建的沙盒（裡面還沒有 `player.json`、`relationships.json`）只複製 `player.json`（金鑰、語音設定要用），不複製那四個遊戲檔，從新的一局開始；`player.json` 裡的 `locale` 拿掉，走遊戲自己的預設，或由 `-Locale <zh-CN|zh-TW|en>` 指定。`-Locale` 不帶 `-Sandbox` 直接報錯，不碰玩家的 `player.json`。
+  - 已經有局的具名沙盒照舊續玩（不動它的存檔）。
+  - 沙盒第一次啟動寫 `sandbox.json`（`created`、`origin`、`control`）；之前做的沙盒補寫 `noted` 與「made before 2026-12-16, which copied the main save」。補寫第一版也寫成 `created`，那一行讀起來是「made before 12-16 … (made 12-16 12:17)」互相矛盾，改成 `noted`。
+  - 遊戲讀完存檔後印 `Street game: sandbox X, game from <origin> (made …); now day N, lovers K; locale L (player.json … | the game's default …)`（`OKStreetSocialMind.inl`）。沒有 `sandbox.json` 的沙盒寫 `unknown`，不會被說成玩家自己的局。
+- **驗收**（stage `conq1216b1`）：
+  - ① `-Control` 新沙盒 `b1new1` ＋ `-Locale zh-CN`（`Play-20261216T121630`）：`game from a new game … now day 0, lovers 0; locale zh-CN`；畫面 2010/9/1、¥1,000、十位都是陌生人、簡體介面。
+  - ④ `-Control` 新沙盒 `b1new2` 不帶 `-Locale`（`Play-20261216T121711`）：`a new game … day 0, lovers 0; locale zh-TW (the game's default: player.json has none)`，繁體介面。
+  - ③ 既有沙盒 `r30cp`（`Play-20261216T121749`）：`day 37, lovers 5`，`game_state` 裡雷電將軍 `lover favor=145`、胡桃 `lover`；跑完後檔案仍是 5 個 lover。
+  - ⑥ 使用者自開沙盒 `b1user`（不帶 `-Control`，直接跑啟動器，`Play-20261216T121858`）：照舊複製五個檔，`relationships.json` 與主存檔 SHA-256 相同（`0D563305…`），`locale zh-TW` 跟著玩家，`day 37, lovers 5`。
+  - ② 反面（啟動器換回 HEAD 版、`git diff` 為空，新沙盒 `b1rev`，`Play-20261216T121941`）：`game from unknown (no sandbox.json …); now day 37, lovers 5; locale zh-TW`，畫面 2010/10/8、¥1,783、繁體。換回修法版後 `git diff --numstat` 29/2，`-Locale` 與 `noted` 都在。
+  - 兩個 UE 目標 Development 都 `Result: Succeeded`。
+- **教訓**：「一局是什麼」有兩份定義（啟動器的複製清單、遊戲的 `OKStreetSaveFiles/Dirs`），不一致處沒有人會報錯；這一刀只處理測試局不複製，清單只能有一份是第二刀的事。

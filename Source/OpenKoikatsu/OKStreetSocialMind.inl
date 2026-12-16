@@ -57,7 +57,19 @@ void AOKStreetSocialScene::StartCalendarAndMind(){
    FString Locale;if(Player->TryGetStringField(TEXT("locale"),Locale)&&(Locale==TEXT("zh-TW")||Locale==TEXT("zh-CN")||Locale==TEXT("en")))S.Lang=Locale;
    // Before any character loads: their materials follow it (SetRenderStyle).
    FString Style;if(Player->TryGetStringField(TEXT("render_style"),Style))ApplyRenderStyleSetting(Style);
-   Player->TryGetBoolField(TEXT("lit"),S.Lit);}}
+   Player->TryGetBoolField(TEXT("lit"),S.Lit);}
+  // Where this game came from (2026-12-16: every new test sandbox had begun in the player's game, and no reading said
+  // so): the sandbox's own sandbox.json (Tools/run_street_social_development.lua), the game as loaded, and the language.
+  if(!S.SelfTest){FString Origin=TEXT("the player's own game (no sandbox)"),Name=TEXT("-"),Created;FString SBody;TSharedPtr<FJsonObject> SB;
+   const FString SaveDir=FPaths::GetPath(S.Manifest.SavePath);
+   if(SaveDir.Contains(TEXT("/Sandbox/"))||SaveDir.Contains(TEXT("\\Sandbox\\"))){Name=FPaths::GetCleanFilename(SaveDir);Origin=TEXT("unknown (no sandbox.json: made by a launcher that did not write one)");}
+   if(FFileHelper::LoadFileToString(SBody,*(FPaths::GetPath(S.Manifest.SavePath)/TEXT("sandbox.json")))&&FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(SBody),SB)&&SB.IsValid()){
+    SB->TryGetStringField(TEXT("origin"),Origin);SB->TryGetStringField(TEXT("name"),Name);SB->TryGetStringField(TEXT("created"),Created);}
+   int32 Lovers=0;for(const auto& R:S.Store.Relations)Lovers+=R.Stage==TEXT("lover")?1:0;
+   FString Locale;const bool bOwnLocale=Player.IsValid()&&Player->TryGetStringField(TEXT("locale"),Locale);
+   UE_LOG(LogTemp,Display,TEXT("Street game: sandbox %s, game from %s%s; now day %d, lovers %d; locale %s (%s)"),*Name,*Origin,
+    Created.IsEmpty()?TEXT(""):*FString::Printf(TEXT(" (made %s)"),*Created),S.Store.CalendarDay,Lovers,*S.Lang,
+    bOwnLocale?*FString::Printf(TEXT("player.json %s"),*FPaths::GetPath(S.Manifest.SavePath)):TEXT("the game's default: player.json has none"));}}
  LoadUiTexts();
  // Development: OK_STREET_START_DAY=YYYY-MM-DD and OK_STREET_START_CLOCK=HH:MM start the save on that day and time
  // (e.g. a class day on campus). They move the save's calendar, so use them on a test save.
