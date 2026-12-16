@@ -23,6 +23,15 @@ using namespace OKStudioStyle;
 namespace
 {
 	FString LayoutFile() { return FOKStudioSettings::Directory() / TEXT("ui_layout.json"); }
+	// Windows that show what happened to one scene or one hover (U283): the load report, the resource check and a pinned
+	// help text. At the next start that scene and that text are gone, so the window came back empty over the start panel.
+	// Like the dialog and the colour window they never reopen by themselves and are saved closed. The tool windows
+	// (timeline, MMD, VNGE, cards, pose library...) are the person's workspace and still come back where they were left.
+	bool ReopensByItself(const FString& Id)
+	{
+		static const TSet<FString> Transient = { TEXT("dialog"), TEXT("color"), TEXT("report"), TEXT("resources"), TEXT("help") };
+		return !Transient.Contains(Id);
+	}
 
 	/** The shaders the Material Editor can switch a material to (Tools/ok-extract okmodel_view::shader_supported). */
 	const TCHAR* const GOKSwitchableShaders[] = {
@@ -351,8 +360,8 @@ void SOKStudioPanel::LoadLayout()
 			const bool bOldSpot = (FString(*P.Key) == TEXT("timeline") && Saved.Equals(FVector2D(460.f, 319.f), 1.0)) || (FString(*P.Key) == TEXT("export") && Saved.Equals(FVector2D(984.f, 319.f), 1.0));
 			F->Pos = bOldSpot || Saved.Equals(SavedDefault, 1.0) ? F->Default : Saved;
 			bool bOpen = false;
-			// The dialog and the colour window belong to what asked for them: they never reopen by themselves.
-			if (W->TryGetBoolField(TEXT("open"), bOpen) && bOpen && FString(*P.Key) != TEXT("dialog") && FString(*P.Key) != TEXT("color")) RegisterActiveTimer(0.f, FWidgetActiveTimerDelegate::CreateLambda([this, Id = FString(*P.Key)](double, float) { OpenFloat(Id); return EActiveTimerReturnType::Stop; }));
+			// The dialog, the colour window and the windows about one scene never reopen by themselves (ReopensByItself).
+			if (W->TryGetBoolField(TEXT("open"), bOpen) && bOpen && ReopensByItself(FString(*P.Key))) RegisterActiveTimer(0.f, FWidgetActiveTimerDelegate::CreateLambda([this, Id = FString(*P.Key)](double, float) { OpenFloat(Id); return EActiveTimerReturnType::Stop; }));
 		}
 	const TSharedPtr<FJsonObject>* Detail = nullptr;
 	if (J->TryGetObjectField(TEXT("detail"), Detail))
@@ -376,7 +385,7 @@ void SOKStudioPanel::SaveLayout() const
 		W->SetNumberField(TEXT("y"), P.Value.Pos.Y);
 		W->SetNumberField(TEXT("dx"), P.Value.Default.X);
 		W->SetNumberField(TEXT("dy"), P.Value.Default.Y);
-		W->SetBoolField(TEXT("open"), P.Value.bOpen);
+		W->SetBoolField(TEXT("open"), P.Value.bOpen && ReopensByItself(P.Key));
 		Windows->SetObjectField(P.Key, W);
 	}
 	J->SetObjectField(TEXT("windows"), Windows);
