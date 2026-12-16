@@ -1178,27 +1178,13 @@ void UOKGalleryWidget::NativeConstruct()
 			OKPreloadRuntimeSharedMaterialParents(MaterialRoot,MaterialLibrary);
 		}
 	}
+	// A card given on the command line (CardReaderDevelopment.cmd CARD.png sets OK_AUTO_3D / OK_AUTO_CARD) opens in 3D
+	// once the wall knows its cards: FinishScan. A folder of OK cards is read on a worker, so right here the wall is still
+	// empty and the open used to find nothing and never come back to it (2026-12-16: the reader stayed on the card wall).
 	if (FPlatformMisc::GetEnvironmentVariable(TEXT("OK_AUTO_3D")) == TEXT("1"))
 	{
-		FString Want = FPlatformMisc::GetEnvironmentVariable(TEXT("OK_AUTO_CARD"));
-		if (Want.IsEmpty())
-		{
-			Want = TEXT("KK_091207");
-		}
-		int32 Idx = 0;
-		for (int32 i = 0; i < Entries.Num(); ++i)
-		{
-			if (Entries[i].FileName.Contains(Want) || Entries[i].Path.Contains(Want))
-			{
-				Idx = i;
-				break;
-			}
-		}
-		if (Entries.IsValidIndex(Idx))
-		{
-			SelectIndex(Idx);
-			OnLoad3D();
-		}
+		bAutoOpenPending = true;
+		if (!bCardScanInFlight) OpenAutoCard();	// the game's own folders are read in place: already known
 	}
 	// Which interface the reader shows is the UI set's (OKReaderUi.h, Docs/READER_UI_SETS.md): a DreamGUI screen of its
 	// own widget tree, or, for the "legacy" set, none at all, which leaves these UMG controls drawn as they always were
@@ -1476,6 +1462,23 @@ void UOKCharacterController::ScanAndShow()
 }
 
 // The wall, once the cards are known: from the scan above, or from the worker that read a folder of OK cards.
+// The card the reader was started with (OK_AUTO_CARD, a file name or part of a path), opened once in 3D. A name that is
+// not on the wall opens the first card, as before; the log line says which one opened and why.
+void UOKCharacterController::OpenAutoCard()
+{
+	if (!bAutoOpenPending || Entries.Num() == 0) return;
+	bAutoOpenPending = false;
+	FString Want = FPlatformMisc::GetEnvironmentVariable(TEXT("OK_AUTO_CARD"));
+	if (Want.IsEmpty()) Want = TEXT("KK_091207");
+	int32 Idx = INDEX_NONE;
+	for (int32 i = 0; i < Entries.Num(); ++i)
+		if (Entries[i].FileName.Contains(Want) || Entries[i].Path.Contains(Want)) { Idx = i; break; }
+	UE_LOG(LogTemp, Display, TEXT("OK auto-open: asked %s, opening %s (wall index %d of %d)%s"), *Want, *Entries[Idx == INDEX_NONE ? 0 : Idx].FileName,
+		Idx == INDEX_NONE ? 0 : Idx, Entries.Num(), Idx == INDEX_NONE ? TEXT(", not on the wall: the first card") : TEXT(""));
+	SelectIndex(Idx == INDEX_NONE ? 0 : Idx);
+	OnLoad3D();
+}
+
 void UOKCharacterController::FinishScan(const FString& Folder)
 {
 	// The installed mods' GUID index is built on a worker: read on the game thread, the manifests of a real mods/
@@ -1489,6 +1492,7 @@ void UOKCharacterController::FinishScan(const FString& Folder)
 		const double SelectBegan=FPlatformTime::Seconds();
 		SelectIndex(0);
 		UE_LOG(LogTemp,Verbose,TEXT("Card wall first card selected (game thread): %.2fs"),FPlatformTime::Seconds()-SelectBegan);
+		OpenAutoCard();
 	}
 	else if (InspectorText)
 	{

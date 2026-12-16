@@ -29976,3 +29976,24 @@ c09 26029 B / 512×512      c01 28974 B / 512×512
 - **錯**：R29 那批取景修正沒提交，被使用者中斷建置後，下一輪 git status --short 是空的，我就回報「那些改動不在樹上，要重寫」。協調者記下來，排成整合後的第一件。
 - **實際**：12-04 整合前，一筆 `9e64f181b`「整合前封存 C 樹工作區」已經把它們提交了。`FramePairWhenSettled`、`ok.PairFrameAtStart`、`LastPairFrameBox`、`H settings inherited` 都在 HEAD 裡，而且已經編過兩個目標。
 - **教訓**：工作樹乾淨只代表沒有未提交的改動，不代表改動不見了。說「不見了」之前，先對一個自己寫的識別名稱跑 `git grep`（或 `git log -S`），確認 HEAD 裡真的沒有。
+
+## 2026-12-16：卡片牆改成背景讀之後，「帶卡啟動直接進 3D」就沒了（F 組）
+
+- 現象：`CardReaderDevelopment.cmd <卡.png>` 停在卡片牆、選的是第一張卡，沒有進 3D（2026-12-15 整合驗收看到；12-16 用 `encore.png`（牆上第 2 張）重現，選到的是 `alice.png`，log 只有 `Card wall scan (worker)`、沒有 `OK load3d`）。
+- 原因：`e976b8d91` 把 OK 卡資料夾的掃描搬到背景執行緒（為了進度條），`ScanAndShow` 發出讀取就回來。`NativeConstruct` 緊接著看 `OK_AUTO_3D`、在空的 `Entries` 裡找卡，什麼都沒做，之後也沒有人再看這件事；背景讀完的 `FinishScan` 只 `SelectIndex(0)`。不是載入失敗被吞掉，也不是進了 3D 又退回：載入根本沒觸發。
+- 教訓：一段「讀完之後要做的事」寫在讀取的呼叫之後，讀取改成非同步時它就變成「讀之前」做。把讀取搬到背景時，要找出所有在原呼叫之後、用到結果的程式碼，搬進完成的回呼（這裡是 `FinishScan`）。
+- 修正：`NativeConstruct` 只記下要求（`bAutoOpenPending`），`FinishScan` 選完第一張後呼叫 `OpenAutoCard()` 開那張卡；遊戲自己的資料夾是同步讀的，記下時若沒有讀取在途就當場開。log 多一行 `OK auto-open: asked …, opening … (wall index i of n)`。
+- 驗證：修後 `encore.png` 自己進 3D（`OK load3d result ok=1`，`selected_index 1`，編輯頁）；拿掉修法重建，同一個指令又停在牆上、選 alice、沒有 `OK load3d`；放回修法再跑一次又進 3D；不帶卡啟動（`-StreetHeroines`）停在牆上、沒有自動開。截圖在 `Saved/Reports/reader-auto3d/`（`before.png`、`after.png`、`negative.png`）。
+
+## 2026-12-16：讀卡器每次啟動複製一份 `ok_rules_<pid>.dll`，從來不清（F 組）
+
+- 現象：清 F 槽時，`Saved/CardReader/rules/` 有 1400 份 `ok_rules_<pid>.dll`，共 19.04 GB，大約一個月長出來的。
+- 原因：`Source/OpenKoikatsu/OKReaderText.cpp:52` 每次啟動把 `Tools/ok-rules/target/release/ok_rules.dll` 複製成 `ok_rules_<自己的 pid>.dll`。這樣做是為了不鎖住建置輸出，但結束時不刪，也沒有人回收舊的。
+- 這次只清了檔案：刪掉 pid 已經不在跑、或已被別的程式重用的 1400 份，沒有改程式。程式不改，它會照樣再長。
+- 教訓：為了避開檔案鎖而「每個行程複製一份」的地方，要同時寫好回收（啟動時刪掉 pid 已不在的舊份，或結束時刪自己那份）。否則這種東西會一直堆在 `Saved/`，直到有人量磁碟才發現。
+
+## 2026-12-15：把隱藏啟動器的輸出接進 `| grep`，等待迴圈就掛住（F 組）
+
+- 現象：整合驗收時，讀卡器的啟動器在背景跑，輸出接進 `| grep`。等待迴圈一直不結束，只能手動停掉。
+- 原因：啟動器把遊戲交給子行程以後，管線的另一端還開著，`grep` 等不到 EOF。等的其實是管線結束，不是遊戲就緒。
+- 教訓：和「`may-build` 不要接管線」同一型：接了管線，你在等的東西就變了。啟動器要等就緒，用 MCP 的 state 或 log 裡的那一行，不要接管線去等它的輸出。

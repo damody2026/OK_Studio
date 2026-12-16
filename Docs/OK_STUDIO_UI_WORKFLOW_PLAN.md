@@ -1596,6 +1596,20 @@ U49～U52 做完後再看 `Saved/StudioUIRef/hs2/` 的 07、12、13、14、15、
 - 控制通道 `mouse` 多了 `"alt": true`（測 Maya／Max 用）。
 - 驗證（2026-11-16，`Saved/Tests/StudioU276/` 的控制通道輸出）：四種模式各拖八種按鍵組合，相機變化都和上表一致（例如 Maya 的中鍵與左鍵單按都不動、Alt+右鍵距離 400→318；Max 的中鍵平移、Ctrl+Alt+中鍵 400→466）；Blender 下 G／R／S 切成移動／旋轉／縮放。真人滑鼠沒有測。
 
+### U283　讀取報告、資源檢查、說明不跨次開啟（2026-12-16，F 組）
+
+- 問題：浮動窗的開關狀態寫在 `Saved/OKStudio/ui_layout.json` 的 `windows.<id>.open`（`SaveLayout`，改動後約 2 秒寫一次、結束時再寫），下次開 Studio 時 `LoadLayout` 照著重開。「讀取報告」（`report`）也在其中：上次開過，這次一開新場景就是一個空的讀取報告，蓋住「從這裡開始」面板。C、F 兩棵樹整合驗收都撞到（C 看到的是 `mmd`，同一個機制）。
+- 邊界：只有**內容屬於某一次場景或某一次懸停**的窗不跨次重開 —— `report`（那次讀取的問題）、`resources`（那個場景的資源檢查）、`help`（釘住的說明文字，不存檔），加上原本就排除的 `dialog`、`color`。它們存檔時一律寫 `open: false`，讀到舊檔的 `true` 也不重開。**工具窗照舊跨次恢復**：時間軸、MMD 導演、VNGE、角色卡、姿勢庫、特效、地圖等是使用者自己排的工作區。同一次執行裡沒有變化（版面只在開啟時讀一次）；讀完場景有問題時讀取報告照舊自己跳出（`ShowLoadReport`）。`mmd` 屬於工具窗，這次沒有改：它重開時是有內容的，只是位置會蓋到開場面板。
+- 程式：`SOKStudioWindows.cpp` 的 `ReopensByItself(Id)`，`LoadLayout` 與 `SaveLayout` 都看它。
+- 驗證（2026-12-16，`Saved/Reports/studio-transient/`，截圖在 `Saved/OKStudio/mcp_ui/transient-*.png`）：
+  - 修前先看到錯一次：把 `report` 設成關，第一次開 Studio 用 `scene.report` 打開、正常結束，檔案變成 `"report": {"open": true}`（10:23:19 自動存、10:23:29 結束時存）；第二次開，`studio_state` 的 `ui.windows` 是 `["report"]`，畫面上空的讀取報告蓋住開場面板（`transient-run2-before-fix.png`）。
+  - 修後：同一個 `open: true` 的檔，開起來 `windows` 是 `[]`（`transient-run3-after-fix.png`）。再把 `report` 與 `mmd` 都打開、結束，檔案寫成 `report` false、`mmd` true；下次開 `windows` 是 `["mmd"]`。
+  - 反面：把修法拿掉（回到 HEAD 的檔）重建，打開 `report`、結束，檔案是 `true`，下次開 `windows` 又是 `["report"]`（`transient-neg2-fix-removed.png`）。放回修法重建，同一個檔開起來是 `[]`，結束後 key 寫成 `false`（`transient-run5-final.png`）。
+  - 截圖比對：讀取報告標題列的區域（470..910, 62..80）平均亮度，修前與拿掉修法都是 73.2，修後兩次都是 0；開場面板按鈕列（582..1018, 370..392）修後 105.5、被蓋時 102。
+  - Editor 與 Game 兩個目標都建置成功（8 執行緒）。只改了 OKStudio 的 C++，沒有動 Rust。
+
+- 待談（獨立一列，等使用者在場）：**工具窗的預設位置會蓋住開場面板**。`mmd`（MMD 導演）跨次恢復時有內容，屬於工具窗，照舊恢復；它的問題是擺放，不是「不該恢復」，不用 U283 的做法去修（協調者裁決，2026-12-16）。
+
 ### U279　Blender 模式的 G／R／S 跟著滑鼠走（2026-11-18，F 組）
 
 - 操作模式選 Blender（`view.scheme 1`）時，游標在 3D 視窗上（不是蓋在上面的面板）按 G／R／S，選取的物件立刻跟著滑鼠移動／旋轉／縮放，不用按住按鍵：
