@@ -856,7 +856,12 @@ local function classify_bald(cfg)
   end
   -- 臉上本來就有的那幾種網格。頭來自 mod 的卡，**頭的網格裡出現這幾種以外的東西**，
   -- 就是「頭髮做在頭模型裡」的證據（協調者 2026-12-17 給的判法，koyo summer 那一型）。
-  local FACE_MESHES = { "face", "eye", "mayu", "brow", "tang", "tongue", "tooth", "teeth", "sita", "ha_", "eyelash", "namida" }
+  local FACE_MESHES = { "face", "eye", "mayu", "brow", "tang", "tongue", "tooth", "teeth", "sita", "ha_", "eyelash", "namida",
+  -- **2026-12-17：漏了這兩個，而漏掉的代價是一個 798 的假數字。** `cf_Ohitomi_*` 是瞳孔（hitomi ＝瞳）、
+  -- `cf_O_noseline` 是鼻線，兩個都是原版臉件。沒列進來，於是「頭網格裡有臉以外的東西」對幾乎每一張
+  -- 用頭 mod 的卡都成立，d 類報了 798 —— 協調者要我抽 10 張驗規則，10 張的「非臉網格」全是這兩種，
+  -- **一張真的頭髮網格都沒有**。
+  "hitomi", "nose", "kage", "sirome", "shirome", "canine", "ha2", "matsuge" }
   local function non_face(meshes)
     local out = {}
     for name in (meshes .. ","):gmatch("([^,]+),") do
@@ -880,12 +885,15 @@ local function classify_bald(cfg)
     -- **`acc_hair` 才是「頭髮是飾品」的正解**（ok-extract 自己數的，含 `source_renderer_names`）；
     -- 我先前用 prefab 名字含 hair 去猜，漏掉所有命名不含 hair 的（上一輪 c 類裡有 23 張就是那樣）。
     local class, have = "c", ""
+    -- **`b` 要排在 `d` 前面。** `hair_asked=1`（卡要過頭髮、沒拿到）是量到的事實，而「頭髮做在頭 mod
+    -- 裡」是推論 —— 原本 `d` 排前面，於是那 28 張裡同時有頭 mod 的 20 張全被 d 吃掉，b 只剩 8，
+    -- 看起來像「只有 8 張缺頭髮 mod」（2026-12-17 協調者問「其餘 20 張是什麼」才翻出來）。
     if (tonumber(r.acc_hair) or 0) > 0 then
       class = "a"
-    elseif (r.head_guid or "") ~= "" and #extra > 0 then
-      class = "d" -- 頭髮做在頭 mod 的模型裡：頭的網格裡有臉／眼／眉／舌／牙以外的東西
     elseif r.asked == "1" or #hair_guids > 0 then
       class = "b"
+    elseif (r.head_guid or "") ~= "" and #extra > 0 then
+      class = "d" -- 頭髮做在頭 mod 的模型裡：頭的網格裡有臉／眼／眉／舌／牙以外的東西
       local parts = {}
       for _, g in ipairs(hair_guids) do parts[#parts + 1] = ("%s=%s"):format(g, index_has(r.kind, g)) end
       have = table.concat(parts, ";")
