@@ -1262,6 +1262,11 @@ EGalCloth12（预设 2，不下指令）loop 129.9；同日 EGalCloth10 配对�
 
 截图：`Saved/StreetSocial/Play-20261216T082534/control_shots/shot.0001.png`（街区，玩家条件）、`shot.0002.png`（灰底）。
 
+**这套读数是在什么 H 设定下量的（2026-12-16 补，只读 log，没重量）**：今晚 E120 沙盒的 38 个行程（含本节 `E120GZ1216` 四趟、灰底那趟、trace `E120GT1216`／`E120GZT_*`／`E120W_*` 那几趟）
+`game.log` 那一行都是同一份 `H settings inherited: file=…/Sandbox/E120/HSettings.ini … keys=63 not_default=13`（启动器带 `-Sandbox` 时从玩家的 `%LOCALAPPDATA%/OpenKoikatsu/HSettings.ini` 复制一份后冻结，`Tools/run_street_social_development.lua` 648～655 行）；
+**`Mirror=0`、`Mirror2=0`（两面镜子都关）**，但 **`Puddles=1`（预设 0：4 滩水、90 cm，进场时打开 SSR，地板每 2 秒拍一张 256² 的照片）**，另有 `EyesCamera=0`（预设 1，她的眼睛不追镜头）、`HerRate`／`HisRate 1.4`（预设 1）、阿嘿颜／舌头／瞳孔数项、两面镜子的距离 120（镜子关着，无影响）。
+⇒ 本节与上下几节的 render／GPU 数字是在**比产品预设多了水坑＋SSR** 的条件下量的（方向上只会让 GPU 更重，「GPU 离帧长还远」的结论不变，但数字偏高）；视线那几节是在 `EyesCamera=0` 下量的，产品预设 `EyesCamera=1` 的眼睛追镜头那条路今晚没量过。
+
 - **玩家真的会看到的条件，没有到 120**：约 116 FPS，差约 0.3～0.35 ms。**灰底比街区快约 0.65 ms**（同一行程）。
 - **规矩：同一条件在不同游戏行程之间会差约 0.3 ms**（灰底这一趟 125，上一趟校准 120）。**跨行程比较，差要大于 0.3 ms 才算有差；要比小于这个数的东西，只能在同一行程里交替。**
 - A 那一栏同时读到的 `GAverageFPS`（街区 110.3、112.4、113.9）比同一窗的配对帧数低 2～4：它是往前平均，窗首还带着前一个动作；**以帧数为准**。
