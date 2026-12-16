@@ -393,6 +393,18 @@ local function main()
         "Content/IndependentResources/MotionCatalogue/MotionCatalogue.json", -- 選擇動畫; without it the list is empty, with a Warning in the log
         "Content/IndependentResources/BodyInteractions/catalog-v1.json",   -- touch reactions (this one does fail loudly: 缺少共享身體互動資料)
         "Content/IndependentResources/BodyInteractions/hit-reaction-v1.json" }) do need(rel) end
+    -- **The Koikatsu 1 library.** A Koikatsu 1 card opens from base_kk1, and the user is not required to own
+    -- Koikatsu 1 (2026-12-17): without these the package's reader shows a Koikatsu 1 card as a Sunshine default
+    -- body with most parts missing. Checked only when this machine has it: a tree that has never built it may
+    -- still ship a Sunshine-only package, and the line below says so instead of failing.
+    if path.is_dir(path.join(root, "Content/IndependentResources/base_kk1")) then
+      for _, rel in ipairs({ "Content/IndependentResources/base_kk1/oklib.json",
+        "Content/IndependentResources/base_kk1/sources.okidx",
+        "Content/IndependentResources/base_kk1/models" }) do need(rel) end
+    else
+      say("note: this tree has no Content/IndependentResources/base_kk1, so the package carries no Koikatsu 1 "
+        .. "library and Koikatsu 1 cards open with what the Sunshine library can answer")
+    end
   else
     -- Not one resource file: they would overwrite the installation's own (Docs/PROGRAM_ONLY_UPDATE_PLAN.md).
     local resource = {}
@@ -401,7 +413,8 @@ local function main()
     for _, rel in ipairs(manifest.files or {}) do
       if resource[rel] or rel:sub(1, 23) == "Content/CharacterCards/" or rel:sub(1, 13) == "HairDeckData/" or rel == "Content/IndependentResources/RESOURCES.json" then found[#found + 1] = rel end
     end
-    for _, dir in ipairs({ "Content/CharacterCards", "HairDeckData", "Content/IndependentResources/base_v1" }) do
+    for _, dir in ipairs({ "Content/CharacterCards", "HairDeckData", "Content/IndependentResources/base_v1",
+      "Content/IndependentResources/base_kk1" }) do
       if path.exists(path.join(out, dir)) then found[#found + 1] = dir .. "/" end
     end
     if #found > 0 then problems[#problems + 1] = ("%d resource path(s) in a program-only package, e.g. %s"):format(#found, found[1]) end
