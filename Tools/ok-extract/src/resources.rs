@@ -165,7 +165,9 @@ pub fn check(lib: &Path, game: Option<&Path>, want: (u32, u32), selftest: bool) 
         }
         None => match &install {
             Install::Shipped { kind, .. } => problems.push(Problem {
-                id: "no_resources_json", level: Level::Block,
+                // Only the version record is missing: it says nothing about whether the library can draw a character,
+            // so it does not stop an open either (2026-12-17).
+            id: "no_resources_json", level: Level::Warn,
                 what: format!("這份安裝（{kind} 包）少了資源版本記錄 {STAMP_FILE}，無法確認資源包版本。包可能被破壞，或是裝錯了資料夾。"),
                 fix: "請重新解壓完整包到安裝資料夾。".into(),
                 fixable_locally: false, command: None,
@@ -197,30 +199,35 @@ pub fn check(lib: &Path, game: Option<&Path>, want: (u32, u32), selftest: bool) 
         }),
     }
 
+    // **A missing or unusable mod index is a warning, not a refusal** (the user, 2026-12-17): without it the
+    // third-party parts a card names cannot be placed, so those parts are missing -- and a missing part is a missing
+    // part, while a card that will not open at all is the thing he asked never to happen. The message still says
+    // what it costs and still carries the rebuild command; only the door stays open. A library whose *format* this
+    // program cannot read stays a Block above: that one would draw wrongly, not sparsely.
     let health = crate::modsindex::health_of(lib);
     let rebuild = rebuild_index_command(lib, game);
     match &health {
         crate::modsindex::IndexHealth::Ok { .. } => {}
         crate::modsindex::IndexHealth::Missing => problems.push(Problem {
-            id: "mods_index_missing", level: Level::Block,
+            id: "mods_index_missing", level: Level::Warn,
             what: "資源包沒有 mod 索引。卡片指名的第三方 mod 會查不到，那些部件不會穿上。".into(),
             fix: "本機有遊戲的話，用下面這行建索引；沒有遊戲就下載新的完整包。".into(),
             fixable_locally: true, command: Some(rebuild.clone()),
         }),
         crate::modsindex::IndexHealth::Unreadable { detail } => problems.push(Problem {
-            id: "mods_index_missing", level: Level::Block,
+            id: "mods_index_missing", level: Level::Warn,
             what: format!("資源包的 mod 索引讀不開（{detail}），檔案可能不完整。卡片指名的第三方 mod 會查不到，那些部件不會穿上。"),
             fix: "本機有遊戲的話，用下面這行重建索引；沒有遊戲就下載新的完整包。".into(),
             fixable_locally: true, command: Some(rebuild.clone()),
         }),
         crate::modsindex::IndexHealth::Schema { found, want } => problems.push(Problem {
-            id: "mods_index_schema", level: Level::Block,
+            id: "mods_index_schema", level: Level::Warn,
             what: format!("mod 索引是舊格式（schema {found}），這版程式要 {want}。卡片指名的第三方 mod 會查不到，那些部件不會穿上。"),
             fix: "本機有遊戲的話，用下面這行重建索引；沒有遊戲就下載新的完整包。".into(),
             fixable_locally: true, command: Some(rebuild.clone()),
         }),
         crate::modsindex::IndexHealth::Empty => problems.push(Problem {
-            id: "mods_index_empty", level: Level::Block,
+            id: "mods_index_empty", level: Level::Warn,
             what: "資源包的 mod 索引是空的（一個 GUID 都沒有），這不是「這台真的沒裝 mod」，是索引壞了。卡片指名的第三方 mod 會查不到。".into(),
             fix: "本機有遊戲的話，用下面這行重建索引；沒有遊戲就下載新的完整包。".into(),
             fixable_locally: true, command: Some(rebuild.clone()),
@@ -242,17 +249,26 @@ pub fn check(lib: &Path, game: Option<&Path>, want: (u32, u32), selftest: bool) 
         }
     }
 
-    // The files without which the library answers *wrongly* -- existence only, never content (§2.1).
-    for (id, path, what) in [
+    // The library's two lists. Which level each gets follows the one rule the user gave for all of this: a card
+    // always opens, what is missing is missing, and only something that would be drawn **wrongly** may stop an open
+    // (2026-12-17).
+    //   shared_mods.txt  -- without it the narrow view cannot tell shared mods from the rest, so the open is slower
+    //                       and shared parts (uncensor bodies, global fixes, ramps) are not seen. Slow and sparse,
+    //                       not wrong: a warning. The open itself says which parts that costs (oklib's narrow view).
+    //   models/.gitignore -- without it the library answers about third-party models it must not answer about, which
+    //                       is the one thing worse than a gap: a part that looks right and is not. Still a Block.
+    for (id, path, what, level) in [
         ("shared_mods_missing", lib.join("shared_mods.txt"),
-         "基礎庫少了共用 mod 清單 shared_mods.txt，開 OK 卡會整個慢下來（窄視圖失效）。"),
+         "基礎庫少了共用 mod 清單 shared_mods.txt，開卡會慢下來（窄視圖失效），共用 mod 的部件也看不到。卡照開，缺的部件會列出來。",
+         Level::Warn),
         ("models_ignore_missing", lib.join("models").join(".gitignore"),
-         "基礎庫少了非共用模型清單 models/.gitignore，庫會替第三方 mod 的模型給出錯的答案，比缺件更難查。"),
+         "基礎庫少了非共用模型清單 models/.gitignore。這個庫不會替任何模型作答，部件改從卡片自己的資源包、遊戲目錄或卡片旁的 zipmod 來；都沒有的就缺著。卡照開，不會拿別的 mod 的模型頂上。",
+         Level::Warn),
     ] {
         if path.is_file() { continue; }
         let id = IDS.iter().find(|i| **i == id).copied().unwrap_or("sources_missing");
         problems.push(Problem {
-            id, level: Level::Block, what: what.into(),
+            id, level, what: what.into(),
             fix: "請重新解壓完整包的資源部分；本機有遊戲的話也可以重建基礎庫的清單。".into(),
             fixable_locally: false, command: None,
         });
@@ -522,7 +538,10 @@ mod tests {
     }
 
     #[test]
-    fn a_shipped_install_without_a_stamp_is_blocked() {
+    /// A shipped install with no version record is **reported, not blocked** (the user, 2026-12-17): the record says
+    /// nothing about whether the library can draw a character, and a card that will not open at all is the thing he
+    /// asked never to happen. The notice, and the id, stay exactly as they were -- this test now pins the level.
+    fn a_shipped_install_without_a_stamp_is_reported_but_opens() {
         let root = std::env::temp_dir().join(format!("ok-resources-ship-{}", std::process::id()));
         let lib = root.join("Content").join("IndependentResources").join("base_v1");
         let _ = std::fs::create_dir_all(&lib);
@@ -530,7 +549,8 @@ mod tests {
         let problems = check(&lib, None, (RESOURCES_MIN, RESOURCES_MAX), false);
         let stamp: Vec<_> = problems.iter().filter(|p| p.id == "no_resources_json").collect();
         assert_eq!(stamp.len(), 1);
-        assert_eq!(stamp[0].level, Level::Block);
+        assert_eq!(stamp[0].level, Level::Warn, "it is said, and the card still opens");
+        assert!(problems.iter().all(|p| p.level != Level::Block || p.id != "no_resources_json"));
         assert!(matches!(install_kind(&lib), Install::Shipped { .. }));
         let _ = std::fs::remove_dir_all(&root);
     }

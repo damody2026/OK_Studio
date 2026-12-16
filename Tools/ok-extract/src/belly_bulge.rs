@@ -416,6 +416,17 @@ fn rotation_of(m: &Mat4) -> [f32; 4] {
 /// The end of his penis now: the vertex of his penis mesh farthest from its root (his skeleton space, Unity metres).
 /// Not J_dan109: the dan bones draw in as he goes in (17.8 cm at her entrance, 5 to 9 in a loop) while his penis is drawn
 /// whole (19.6 cm), so that bone is mid-shaft then.
+/// Which of `penis_tip`'s three needs is missing, for the log: it answering `None` says nothing about why, and the H
+/// scene reads that as "no glans" and then never wraps her belly round him at all -- with no warning anywhere
+/// (2026-12-16: `his glans 0` in every state, so her clothes' follow and lift stages never ran either).
+pub fn penis_tip_missing(session: &OkSession) -> &'static str {
+    if session.body_skel.is_none() { return "no body skeleton"; }
+    if !session.parts.iter().any(|p| crate::head_body::is_penis_mesh(&p.name)) { return "no penis mesh part"; }
+    let skel = session.body_skel.as_ref().expect("checked just above");
+    if skel.world_tf("cm_J_dan100_00").is_none() { return "no cm_J_dan100_00 bone"; }
+    "no skinned vertex"
+}
+
 pub fn penis_tip(session: &OkSession) -> Option<[f32; 3]> {
     let skel = session.body_skel.as_ref()?;
     let part = session.parts.iter().find(|p| crate::head_body::is_penis_mesh(&p.name))?;

@@ -74,10 +74,27 @@ E:\OpenKoikatsu\Tools\lua\lua.exe E:\OpenKoikatsu\Tools\tests\package_street_smo
 - **街區那支：驗到哪裡為止（2026-11-28）**。驗過的是前半段——「這個套件有沒有街區」（Studio 套件沒有
   `StreetSocial.cmd`，略過並說明）、三個散檔在不在（兩個方向都試過：缺 `topics.json` 會 FAIL，補回去就過），
   以及「有 `StreetSocial.cmd` 卻沒有任何 `.stage` 帶 `StreetSocial.umap`」會立刻 FAIL 並列出看過的 stage。
-  **沒驗過的是起來之後那幾步**（走路、交談、存讀檔、截圖）：E 這個 checkout 裡**沒有街區可跑**——
-  四個 stage 都是 Studio stage（pak 裡只有 `Entry.umap` 與 `Template_Default.umap`），
-  也沒有任何街區套件；要有一個就得重新 cook 整座城（整合時才跑的完整流程），為了測一支測試不值得。
-  打出街區套件的人請拿它跑一次，並補上那一段的反面測試（搬走 `RuntimeV2/topics.json`，確認真的 FAIL）。
+  當時沒驗過起來之後那幾步：E 的 checkout 裡沒有街區套件可跑。
+- **街區那支：起來之後那半段第一次真跑（2026-12-15，`c25a3d45e`）**。套件是 E 樹整合驗收打的本機私有包
+  `E:\OKIntegPkg\Integ1215E`（stage `Integ1215E`，`--private --cards`，只在這台機器）。
+  - 第一次跑三步全錯，錯的都是測試自己：`game_state` 回文字它找 JSON 的 `"name"`；`game_goto` 收 `girl`
+    它給 `target`；`game_talk` 的 `text` 必填它沒給。**而「stops」是假綠**：`game_stop` 答
+    「Error: no game started by this session runs」，它只找帶引號的 `"error"`，遊戲還活著就報了 ok。
+  - 修完正向兩趟全過；四個反面臂各改壞一處都真的 FAIL：女角（`game_state` 只列 0 個）、走路（`girl=99`）、
+    交談（`text=""`）、停止（不送 `game_stop`、遊戲留著 ⇒ 「still running 40 s」，並照樣把它停掉）。
+    直接清空女角清單測不到那一步：啟動器先拒起（「Street needs one to ten female」）。
+  - **這次過了不等於這條路以後都穩**。走路追人會 flake：她照自己的行程走，有一趟追了 180 秒她已在
+    271.5 m 外的另一棟樓，下一次才追到——現在是兩次、每次 240 秒；還是會再踩到，踩到時先看她當時在哪。
+  - **還沒驗的**：交談只走過「沒有 AI 金鑰」那條路（回的是話題選單），AI 回話沒試；存讀檔只看兩次呼叫
+    沒報錯，沒比對讀回來的狀態；截圖只看回了一個路徑，沒看內容；這兩步沒有反面臂。
+- **已知限制：從 CLI 停不掉套件裡起的遊戲，除非點名埠**（2026-12-15，協調者裁決先不改 Rust）。
+  CLI 每次呼叫都是新行程，`game_launch`／`game_select` 的選擇留不到下一次呼叫（每個回答都帶
+  「no game was picked」）；`game_stop` 的 `may_stop` 只認「已選」或「這個行程起的」，**不看
+  `OK_GAME_PID`**（`Tools/ok-game-mcp/src/control.rs:35`）。測試側的走法：每次呼叫帶 `OK_GAME_PID=<它起的 pid>`；
+  停的時候從 `game_instances` 查這個 pid 的 `port_street`，帶 `OK_CONTROL_PORT` 呼叫 `game_stop`
+  （`game.rs` 的 `stop()` 認這條路，仍只停這個 root 底下的遊戲），**再按 pid 確認行程不在了**，
+  不信 `game_stop` 的回話。不改 Rust 的理由：`ok-game-mcp` 三組共用，而「按環境變數給的 pid 就停」會鬆掉
+  「只停自己啟動的 PID」那道防線。真有第二個呼叫方需要時再回來改。
 - **每一支都要有反面測試**，否則不知道它測不測得出來。做法：把它依賴的某個散檔搬走，重跑，確認那一步
   真的 FAIL，再放回去。量過的例子：讀卡器要把 stage 與套件根目錄**兩份**頁面定義都搬走才會退回 builtin
   （只搬一份，啟動器用 `-ReaderPages=` 指到另一份，照樣是好的）；Studio 搬走 `effects.json` 之後

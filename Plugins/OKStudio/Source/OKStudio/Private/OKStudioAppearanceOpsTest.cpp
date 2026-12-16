@@ -135,6 +135,9 @@ bool FOKAppearanceOpsReachesEveryOpenTest::RunTest(const FString&)
 	TestEqual(TEXT("a character's card is opened in two places"), Opens, 2);
 	// One definition plus one call at each open: three. Fewer means an open that does not go through it.
 	TestEqual(TEXT("and every one of them goes through the work card"), Through, 1 + Opens);
+	// And every one is a Studio add for the son gate (a man added in Studio has no son, AddObjectMale.cs:133): an open
+	// without the scope would give him the reader's answer, his son, and nothing else would notice (2026-12-16).
+	TestEqual(TEXT("and every one of them closes the son gate"), OKCount(Code, TEXT("FSonGateStudioScope SonGate(true);")), Opens);
 	// The empty case is the path that must not change: her own card, nothing read, nothing written.
 	TestTrue(TEXT("empty edits return her own card"), Code.Contains(TEXT("if (C.AppearanceOps.IsEmpty()) return Card;")));
 	// The work card's upper bound, asserted as the two things that make it a constant rather than as a file count

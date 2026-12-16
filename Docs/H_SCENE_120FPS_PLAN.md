@@ -233,6 +233,7 @@ native trace（EGalPerfCity4，-OKNativeTrace -statnamedevents，抽插）：
 - City10（5b8a7a96f）：配件／衣服的平行派工照上一幀耗時由大到小排。效果在雜訊內。
 - City11（1b3b99986）：包覆的翻面修正只重驗變動的三角形，跟隨表改成密集陣列並平行。結果不變，FPS 也在雜訊內。
 - 單執行緒剖析（OK_NATIVE_WORKERS=1、RAYON_NUM_THREADS=1、OKAnim.Profile），每幀工作：
+  （**2026-12-16 警語**：這些分項是 `OKAnim.Profile` 在配對播放、沒有幀數時印的**累計值**，「每幀／ms」是手算換的，分母沒記、推定是每次配對推進 ⇒ **只能比量級**，見下文「拿今天的 `OKAnim.Profile` 對 11-14 時能比什麼」。配對推進／配對解算本身是指令自帶樣本數的平均，不受影響。）
   - 包覆 9.8 ms：格子推開 3.3、翻面 1.8、外圈 1.3、抬起 clear 1.3、抬起 rise 0.9、跟隨 0.6
   - 衣服蒙皮約 3.9 ms
   - 8 執行緒時配件 pass 牆鐘約 6 ms，平行效率只有約 40%。
@@ -275,6 +276,7 @@ native trace（EGalPerfCity4，-OKNativeTrace -statnamedevents，抽插）：
 | 兩個都關 | 146 | 4.0 ms |
 
 `OKAnim.Profile`：推開本身在解算執行緒上佔約 3.3 ms，`cover.garments` 各執行緒合計 9.2 ms/幀。
+（**2026-12-16 警語**：這些分項是 `OKAnim.Profile` 在配對播放、沒有幀數時印的**累計值**，「每幀／ms」是手算換的，分母沒記、推定是每次配對推進 ⇒ **只能比量級**，見下文「拿今天的 `OKAnim.Profile` 對 11-14 時能比什麼」。配對推進／配對解算本身是指令自帶樣本數的平均，不受影響。）
 - push_at 3.1 ms
 - flip 1.6 ms
 - rings 1.2 ms
@@ -385,6 +387,968 @@ CPU 蒙皮加晃動跟隨約 1.8 ms。每幀大約是解算時間再加 3 ms 顯
 - 診斷 cvar：`ok.ClothGpuSkip`（每個步驟一個位元，只用來找成本，結果會錯）。
 - 打包注意：global shader 改了，要自己的 runtime patch（`rebuild_street_social_patch.lua --output`），並以 `-PatchDir` 啟動；共用 patch 的 `RuntimeGlobalShaderPatch-*_P.pak` 會蓋過新 base 的 shader（見 `Docs/ERROR_LOG.md`）。
 - 預設改 2 後的建置（EGalCloth12，不下任何指令）：idle 137.3、loop 129.9、fast 128.7、after 128.0；雷電將軍正常位、騎乘位各兩個角度 A 都小於 B。
+
+#### 上面那套截圖對照的射程（2026-12-15 補）
+
+上面證明「模式 2 與模式 0 一致」用的是截圖：0→2→0 三張，A（0 對 2）與 B（0 對 0′，只有動畫自己在動）比差值像素數，A < B 就算一致。它**能排除**的是看得出來的錯：衣服穿模、推開沒推、整件飄走、翻面、某一步整個沒跑。它**排除不了**的是「差一點點但一致地差」：位移差在幾個像素以內、或落在被遮住的地方、或和動畫本身的變化同量級時，A < B 照樣成立。所以它不是逐頂點等價的證據，只是「畫面上沒看到差」。逐頂點的 CPU 對 GPU 對照（讀回 GPU 位移，和 `ok.ClothGpu 0` 時 Rust 算的逐頂點比，印最大差與超標數，並做反面測試）到 2026-12-15 還沒有。
+
+#### 逐頂點的 CPU 對 GPU 守門（`ok.ClothGpuVerify`，2026-12-16 做，還沒定案）
+
+上一段說「逐頂點對照還沒有」，這一段是它。**碼還沒提交**（成因未清），讀數與裁決先記在這裡。
+
+**接點與做法**：`OKResidentGpuDeform.cpp:43/44` 是一個 `if / else if`，模式 2 走 `OKAddClothCoverPasses`、
+模式 1 走 `CreateStructuredBuffer(S.Displacement)`，**同一個變數、同一種版面（每個 source 頂點一個 `float4`）、
+同一個消費者**（`RuntimeDeform.usf` 的 `P += Displacements[].xyz`），所以比這個緩衝，不比畫出來的頂點（那頭
+還混了打包、量化與法線）。`ok.ClothGpuVerify`（獨立旗標，預設 0；**不塞成 `ok.ClothGpu 3`**，模式號是產品開關）
+開著時：Rust 照樣把這件衣服交給 GPU（產品路徑不變），**同一次 solve 裡也把 CPU 那份算完**，收在另一張表
+（`cloth_gpu.rs` 的 `VERIFY_*`，不碰 `MOVES`，因為 `put` 會連帶 `put_cpu` 把衣服從 GPU 路線拿下來 ——
+那就是把要量的東西改掉了）。**同一幀兩份，不是跑兩趟**：配對時鐘與頭髮物理一直在動，兩趟對不齊（上面
+2026-11-14 那次「騎乘位 A > B」其實是鏡頭還沒轉到位，就是這個教訓）。比對是**稠密**的（稀疏的
+`(index, delta)` 散射成每頂點一格），否則看不見「CPU 沒動、GPU 動了」那一類。
+
+**量到的（蘭 girl 9、正常位 1046、outfit 0、背景「街道」、1280×720、`-Editor` 路線、佔 slot1；`garments`／
+`vertices` 是跨幀累計，不是一幀的量）**：
+
+| 狀態 | 幀 | moved（累計） | base_max | base 超標 | drawn_max | >1e-5 | >1e-3 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 剛按下體位（含轉場） | 114 | 8.05 M | **1.8688 m** | 7.09 M | 1.8688 m | 7.10 M | 7.09 M |
+| 穩定 Idle | 860 | 5.39 M | **0.000000305 m** | **0** | 0.001674 m | 86 | 1 |
+| 抽插 WLoop | 449 | 28.52 M | 0.000000317 m | **0** | 0.010494 m | 10,985 | 797 |
+| 抽插 WLoop（第二窗） | 299 | 9.54 M | 0.000000305 m | **0** | 0.011162 m | 265 | 77 |
+
+1. **`ok.ClothGpu 1` 一直靠的那個假設第一次被量過**：它把 **Rust 算的位移加到 GPU 蒙皮出來的位置上**，
+   也就是暗含「GPU 蒙皮 ＝ Rust 蒙皮」。量到的是 **0.31 µm、超過 10 µm 的頂點 0 個** ⇒ **成立**。
+   （這也是為什麼位移可以逐頂點比：底座相同，差的才是位移本身。）
+2. **轉場不能讀**：剛換體位那一窗 `base` 差 **1.87 m**（她整個人換位置的距離），期望值與 GPU 的 palette
+   隔著一次換姿勢。⇒ **`base` 一超標，那一窗的 move／drawn 讀數就不能用**，裁決判 **INVALID 不判 FAIL**
+   （那是量具的問題，不是產品的）。`base` 這一段就是守門自己的自檢。
+3. **剩下的差分兩個機制**，兩個都發生在正常遊玩的狀態裡：
+
+   **其一（已坐實）：共用一個硬門檻上的雙穩判定。** 翻面檢查
+   （`ClothCover.usf:323` ↔ `cover.rs:464`，同一個 `0.2`、同一個 `<=`）只要落在不同側，那個頂點的 push 就
+   差**正好一次減半**；而減半是兩條路線裡唯一的 `* 0.5`，0.5 在二進位浮點上精確 ⇒ **差 2 的 k 次冪 ⇔
+   兩邊數到的翻面三角形數差 k**。診斷印兩邊的減半次數，`ratio == 2^(差)` 吻合到五、六位
+   （2.000000／0.500001／0.124995／0.062501／0.031246／15.999890／32.000164），而門檻餘量貼在零
+   （448 筆小於 5e-10、約 150 筆落在 1e-9～1e-8）。**同一個頂點（`part=51` 的 8609／8611）在相鄰幾幀之間
+   來回換邊**（784 幀 `gpu=0,cpu=5`、830 幀 `gpu=5,cpu=0`）⇒ 不是「GPU 算錯」，是兩條路線各自每幀落在
+   不同側。被它影響的頂點要麼被推 1.18 mm、要麼幾乎不推（0.037 mm），中間沒有過渡。
+
+   **其二（未解，2026-12-16 立案）：和翻面無關的那一類。** 254 筆，跨**第 36～991 幀、9 件衣服**
+   （38/39/40/41/49/51/53/54/60），`halvings` 兩邊都 0（246/254），`flip_edge` 停在初始值 ——
+   意思是**那個頂點周圍沒有任何三角形成為翻面候選**（`FlipSetK` 要「三個角不全為零」且「有面積」才置旗），
+   所以「沒進過翻面檢查」對 GPU 為 0 的那 118 筆是**結果不是原因**。分三支：GPU 為 0 的 118、CPU 為 0 的 81、
+   **兩邊都推但比值任意的 55**（0.4065、0.1199、1.2015、1.1469 …… 不是 2 的冪）。
+   `cell_fraction` 最小 0.0019（≈50 µm，是位置噪聲 0.31 µm 的 150 倍）⇒ **`floor(C/REACH_M)` 的格子
+   binning 全量否證**；`flat_triangles` 全為 0 ⇒ **接縫上的退化三角形不參與**。
+   線索：那 55 筆裡出現**成對的頂點**（`part=41` 的 1086/1087、1088/1089）**讀數逐位相同** ——
+   同一個幾何位置的重複頂點（UV 接縫裂開那種），**不被任何三角形引用** ⇒ 既無候選也無減半 ⇒
+   它的推開只能從環狀擴散來，而環狀擴散吃的是鄰居表與 `Lifted`。
+   而 `Moved(J)=Pos[J]+Lifted(J)`（`usf:277`）裡，**`Pos` 量過了（0.31 µm），`Lifted`（follow＋rise）一次
+   都沒量過** —— 它是目前唯一沒被核對、卻直接決定推開輸入的中間量。下一刀從它開始。
+
+**門檻（2026-12-16 裁決）**：
+- **凍**：`ok.ClothGpuVerifySoft` = 1e-5 m（噪聲底 3.1e-7，約 30 倍餘裕）、`ok.ClothGpuVerifyHard` = 1e-3 m。
+  兩個數寫在這裡，**不要只留在 cvar 的預設值裡**：預設值會被後來的人改，這裡的理由不會。
+- **凍**：`base` 超標 ⇒ INVALID；`garments == 0` ⇒ **NO-DATA 不判 PASS**（旗標沒生效、模式不是 2、
+  沒有衣服上 GPU 都落在這裡）；沒有基準 ⇒ NO-BASELINE（位移單獨說不出畫出來的布對不對）。
+- **不凍**：`drawn`。定「容許 0.01% 超硬帶」等於替還沒查清的發散發免死金牌，定「必須 0」等於把沒查的缺口
+  寫成標準。而且**在現行演算法下 `drawn_over_hard == 0` 不可能恆成立**：不是精度不夠，是一個硬門檻上的
+  雙穩判定，同一頂點下一幀還會換邊。要讓它恆為 0 得給那個判定遲滯、或改成連續權重 ——
+  **那是產品行為的改動，不歸這條守門線決定**。所以 `drawn` 目前是「報數字＋列頂點」，不設 PASS/FAIL。
+- **smoke 解析不到報表那一行就直接 FAIL**，不准因為沒讀到數字而放行。
+
+**`follow` 與 `lift` 這兩段到現在一個有效樣本都沒有（2026-12-16，未解決）**：
+
+三趟（正常位 idle／抽插、種付壓制抽插、她高潮後）量下來，這兩段的最大差都是 **0**，而同一行的
+`with_follow`／`with_lift`（這一窗有幾件衣服的那兩段是開著的）也都是 **0**。
+**「兩邊一致」和「兩邊都沒跑」在讀數裡長得一樣**，所以那個 0 不能當成驗過
+（規矩那一節：[MEASUREMENT_RULES](MEASUREMENT_RULES.md)「一個永遠為零的量會一直點頭」）。
+守門為此多報 `samples=`（兩邊至少一邊非零的筆數）與 `not_exercised=`，樣本數 0 的段印 `NOT-EXERCISED`。
+
+**開關那條鏈（讀出來的，不是猜的）**：
+`follows_any` 要 `delta.is_some()`（`cover.rs:211`）→ `delta` 來自 `body_moves`（`:192`）→ H 場景傳進來的是
+她肚子的 wrap 位移（`KKPreviewActor.h:379`；讀卡器那條路是 **no belly moves**，而且 `bUsePrivateGpuPlayback`
+註解寫著「opt in only while the interaction scene owns playback」⇒ **整條衣服 GPU 路徑只在 1 對 1 場景跑**，
+讀卡器裡量不到）→ wrap 要 `!E.IsZero() && TipInside >= 6 cm`（`OKHScene.cpp:4512`／`:4518`，`TipInside` 是他的
+龜頭沿自己的軸越過她入口的公分數，`:4856`）→ 而整個 wrap 區塊只在
+`BulgedHer==Girl && BulgePart!=INDEX_NONE` 時才被呼叫（`:4736`）。
+
+**量到的**：插入靜止時 `tip_inside = 6.36`（**過了 6 的門檻**），`BulgePart = 0`
+（log：`H scene: belly bulge morphs on part 0, opening kokan.open`），`ok.HScene.Wrap` 與 `WrapAsync` 都讀回 1，
+**可是 `wrap_verts = 0`、`wrap_ms = 0`、`wrap_solve_ms = 0`** —— 那個區塊連時間都沒計到。
+⇒ **門檻不是攔住它的那一關**，斷點在更上游，而剩下的候選（`PenisTip()` 讀不讀得到龜頭 ⇒ `bGlans`）
+從面板的 view 看不出來。
+
+**走錯過的兩條，記下來省得重走**：
+- **換體位**（種付壓制、她高潮）：`with_follow` 照樣 0。姿勢不是開關，別再試。
+- **`ok.HScene.WrapTest`**（「every wrapped skin moved this many metres up her mesh instead」）**不能拿來製造正面樣本**：
+  它是在已經產生的那組 `D` 上改寫（`:4519`），`D` 空的時候什麼也造不出來。**反面測試的鉤子不是正面樣本的來源。**
+- 懷孕（`/hscene {"preg":{"belly":…}}`）也不通：`ApplyPregnancy` 走 `ApplyEditorMods` **重建她的身體幾何**，
+  不會變成 `body_moves`。
+- `2023` 是 `PenisPanelToggle`（陰莖設定**面板**收合），不是把他的部件藏起來（`OKHScene.h:247`）——
+  原本以為「隱藏」會讓 `PenisTip()` 讀不到，這條假設作廢。
+
+#### 守門自己的反面測試（2026-12-16；**沒做過反面測試的檢查，不知道它測不測得出來**）
+
+守門報 PASS 只說明「兩邊算出來的數接近」，不說明「不接近時它會喊」。兩條臂：
+
+**粗臂（已驗，成功，而且指對了段）**：`ok.ClothGpuSkip 16`（升降那一段的 sequential clear）⇒
+
+```
+skip=16 ... drawn over_hard=7258 | lift over_hard=7020 | follow max_m=7.509e-09 | verdict=FAIL
+```
+
+不只 `verdict=FAIL`：**`lift` 那一欄點名了被破壞的正是升降那一段**，而 `follow` 仍是 7.5e-09。
+⇒ **五段分開報不是擺設，它會定位，不是只有紅/綠。**
+
+**細臂（已驗，兩個刻度都響）**：`ok.ClothGpuVerifyInject`，蘭、正常位、插入靜止，和**同一配置的乾淨窗口**比：
+
+| | `drawn max_m` | 超軟 | 超硬 | verdict |
+|---|---:|---:|---:|---|
+| 乾淨基線 | 9.515e-04 | 229～257 | 0 | PASS |
+| `0.002`（跨硬帶） | 7.390e-03 | 全部 93,711,220 | **全部 93,711,220** | **FAIL** |
+| `0.00002`（貼軟帶） | 9.034e-03 | 全部 99,348,092 | 5 | **FAIL** |
+
+⇒ 軟帶那個刻度會響（超軟從兩百多跳到全部），硬帶那個刻度也會響（超硬從 0 跳到全部）。
+附帶反應也對：`gpu_only` 從 0 跳到 8,124 萬（注入讓 CPU 說「沒動」的頂點在 GPU 側動了）。
+
+**判準要和同一配置的乾淨讀數比，不是和絕對的「應該是 0」比**：原本給軟帶臂定的是「超硬＝0」，
+而那在蘭這組**不可能成立** —— 她身上本來就有雙穩折半的發散（那 5 個點差 9e-3，是注入的四百倍），
+絕對門檻分不出兩者。寫進 `MEASUREMENT_RULES` 的第三條就是這件事。
+
+**第一版的細臂沒紅，而那是測試的錯不是守門的錯**：第一版注入的是**比例**（成品位移 ×1.00001），
+而門檻是**公尺**（soft 1e-5、hard 1e-3）—— 1 公釐 × 1e-5 ＝ 1e-8 公尺，**比軟帶小五百倍**，那一趟印 PASS
+是**正確答案**。改成**加絕對公尺**，而且加在 `D.x` 上：守門比的是向量差的長度，往單一軸加 `Inject`
+就讓那個差**正好等於 `|Inject|`**，刻度對得上也不隨姿勢浮動。
+跑法是**兩個點**，只看它會不會響是不夠的：
+
+| 注入 | 預期 |
+|---|---|
+| `ok.ClothGpuVerifyInject 0.002`（跨過硬帶） | `verdict=FAIL`、`drawn over_hard > 0` |
+| `ok.ClothGpuVerifyInject 0.00002`（貼著軟帶） | `drawn over_soft > 0` 而 `over_hard = 0` |
+
+兩趟都要 `inject=` 印在讀數裡（和 `skip=` 一樣）：**一個注入過的跑絕不能被讀成乾淨的跑**。
+跑完還原成 0 並讀回確認。
+
+**而 `inject=` 自己也差點騙人（第六個量具缺陷，2026-12-16）**：它原本是在**報表當下讀 cvar**，
+於是跨越設定變更的那個窗口**裡面有 0.002 的幀、卻印著 `inject=2.000e-05`** —— 和「她的姿勢在窗口
+中間動了」是同一型的不可讀窗口。改成**逐幀記錄**：混合時印 `inject=MIXED(lo..hi)` 並直接判 `INVALID`，
+smoke 也拒絕把 `MIXED` 讀成數字。實機驗過三個窗口：過渡 ⇒ `INVALID`、乾淨 ⇒ `inject=0.000e+00` 且
+`PASS`（`drawn max_m` 9.515e-04，與逐幀記錄前一模一樣）、**故意在窗口中間改設定 ⇒
+`inject=MIXED(0.000e+00..2.000e-03)` 且 `INVALID`**。
+
+**守門的 smoke**：`Tools\lua\lua.exe Tools\tests\cloth_gpu_gate_smoke.lua <game.log> [--expect pass|fail] [--injected] [--skipped]`
+—— **解析不到報表那一行就 FAIL**，不准因為讀不到數字而放行。它自己的反面測試跑過四條（沒有那一行、
+`verdict=` 改名、`drawn` 欄改名、乾淨的跑卻宣稱注入過），全部如預期紅。
+
+#### 五段各自的狀態（2026-12-16 收尾，蘭、正常位、產品預設，`displayed=true` 已是預設所以不帶環境變數）
+
+| 段 | 靜止（插入） | 抽插 WLoop | 結論 |
+|---|---:|---:|---|
+| `base`（兩路線各自蒙皮的位置） | 3.375e-07 | 3.061e-07 | **可用**，這是守門的自檢；噪聲底約 3e-7 |
+| `follow`（布跟著皮膚走） | **5.665e-09**，超標 0 | **2.981e-08**，超標 0 | **一致，定案** |
+| `lift`（抬升） | **1.416e-07**，超標 0 | **1.274e-05**，超軟帶 4、超硬帶 0 | **一致** |
+| `move` / `drawn`（畫出來的布） | 9.515e-04，超硬帶 **0**（PASS） | 8.413e-03，超硬帶 66（FAIL） | 差異**全部**落在這一段 |
+
+⇒ **兩段中間的 stage 都對得上，發散只在最後的 push／flip。** 成因是已坐實的**雙穩折半判定**
+（`dot(was,now) <= 0.2*|was|*|now|` 這個硬門檻，同一頂點下一幀還會換邊，比值是精確的 2^k），
+**不是回歸，也不是 GPU 算錯**；要讓它恆為 0 得給那個判定遲滯或改成連續權重，那是產品行為的改動。
+
+**洛天依那組（2.8e-7、超硬帶 0）與蘭這組（1e-3～8e-3、有超硬帶）並列，人與服裝都不同，兩者不能互推**：
+一窗乾淨只證明「在那個狀態下等價」。
+
+**而 `follow` 的 5 公分與 `lift` 的 4.8 公分都是量具讀錯位置，不是產品的差**（同一個錯犯了兩次，
+見 [MEASUREMENT_RULES](MEASUREMENT_RULES.md)「診斷量要在那一段結束的當下取」）：
+前者原本在最後的 `ResultK` 讀 `Follow[J]`，後者改到 `RiseHeldK` 之後仍然早了一層 ——
+升降那一段是 `Rise → ClearCandidates → ClearHits → Clear → RiseHeld → RiseRing ×6`，
+**`RiseHeld` 後面還有六輪平滑**，而 CPU 的 `Lift::moves` 正是做完自己那六輪才回傳 `way * rise`。
+搬到 `Round==5` 的當下之後，兩段分別掉到 5.7e-09 與 1.4e-07（**七個數量級**）。
+
+**四欄診斷欄位是守門能說話的原因**（缺一欄就會把下面這些讀成「一致」或「發散」）：
+
+| 欄 | 擋掉的誤讀 | 蘭這組的實測 |
+|---|---|---:|
+| `samples=` ／ `NOT-EXERCISED` | 「兩邊都沒跑」冒充「兩邊一致」 | 五段都有樣本 |
+| `follow_absent=` ／ `lift_absent=` | CPU 沒算那一段，卻比到零陣列 | 12,720 ／ 14,808 |
+| `one_sided=` | 一邊跑了那一段、另一邊沒跑，被讀成差異 | 12,679～14,808 |
+| `stale=` | **差一幀**（`WrapAsync=1` 下 cover 下一幀才取）被讀成布不一樣 | 827～859（約 5%） |
+
+**打開之後的第一組讀數（2026-12-16，`OK_VISIBLE_SON=1` 的量測行程，沙盒 EVerify、控制埠 48210、洛天依、正常位）**：
+
+| 窗 | `with_follow` | `drawn` / `base` / `move` 最大 | **`follow`** | **`lift`** | 裁決 |
+|---|---:|---:|---:|---:|---|
+| 插入靜止 | 3591（`not_exercised=none`） | **2.75e-7** / 2.75e-7 / 1.21e-7，超硬帶 **0** | 樣本 441,797，**最大 4.95e-2** | 樣本 3,584，最大 1.70e-3 | PASS |
+| 抽插 WLoop | 2817 | **2.76e-7** / 2.76e-7 / 1.85e-7，超硬帶 **0** | 樣本 286,109，**最大 5.65e-2** | 樣本 869，最大 4.42e-2 | PASS |
+
+**那兩段終於有樣本了**（`not_exercised=none`，這是這條線第一次）。但**中間兩段差到 5 公分、頭尾卻對到 0.2 µm，
+這組讀數自相矛盾**：`Moved(J)=Pos[J]+Lifted(J)`，follow 真差 5 公分的話畫出來的布不可能只差 0.2 µm。
+⇒ **所以不把它當成發散報出去**，先當**量具自己的問題**查：兩邊很可能根本不是同一個量
+（最可能是**差一幀** —— `WrapAsync=1` 下 cover 在工作執行緒上算、下一幀才取，而 `drawn`／`base` 兩端同屬一個 job，
+中間這兩段的 CPU 擷取未必和 GPU 那一幀的 `Follow[J]`／`Rise[J]` 對齊）。**成因未清之前，這兩欄不作數。**
+順帶：這一輪的 `drawn` 乾淨到 2.8e-7（之前蘭那幾窗是 1e-2、有超硬帶），**人與服裝不同**，兩者不能互相推論。
+
+**斷點讀出來了（2026-12-16）：他沒有陰莖網格，所以整個 wrap 從來沒跑過。**
+
+`ok.HScene.WrapLog 2` 每一幀、每一個狀態（口交 pose、正常位 Idle、**插入後 InsertIdle**）印的都是同一行：
+
+```
+H wrap: not read -- her 1 him 1 aligned 1 his root bone 1 his glans 0
+```
+
+`Him->Session.PenisTip()` 回 false ⇒ `:4745` 當場 return ⇒ **`ReadBulge` 一次都沒被呼叫**（所以 `wrap_ms` 與
+`wrap_solve_ms` 恰好是 0 —— 那一行賦值在兩條分支之外，async 也會跑到，兩個都是 0 就代表整段沒執行；
+`bulge_at=""`、`belly_out=-1` 是同一件事的旁證，它們在 `ReadBulge` 末尾才寫）。
+⇒ 連帶把「顶点表没建」那條假設**從構造上**排除：`BellyWrapPrepare()` 在 wrap 區塊內，那一整段沒被走到。
+
+再往下一層，Rust 這邊的 `ok_penis_tip` 現在會說出原因（新增，按原因只說一次，走 `ffi_log`）：
+
+```
+LogOkExtract: Warning: ok_penis_tip: no glans read -- no penis mesh part
+```
+
+而開卡時的那行把三個輸入都印了：
+
+```
+ok-extract: uncensor Penis displayed=false sex=0 card=- genderbender=Some(true) visibleSonAlways=false candidates=1
+```
+
+`candidates=1`（**來源有**）、`card=-`（他的卡沒寫 `DisplayPenis`）、`visibleSonAlways=false`
+⇒ `genital_shown` 判 false ⇒ `o_dankon` 被 `retain` 掉 ⇒ session 裡沒有陰莖部件。
+
+**而那個 `visibleSonAlways` 是由 `OK_VISIBLE_SON` 決定的（`card.rs:2490`），全專案沒有任何 UE 程式設定它**
+（grep 只有 Rust 讀的那兩行與文檔），儘管 `card.rs:2488` 的注解寫著
+「`OK_VISIBLE_SON=1` turns it on, **which is what the H scene and the one-on-one need**」。
+⇒ 街區這個行程裡沒人設它 ⇒ **1 對 1 場景裡他沒有陰莖網格，於是 wrap、`PenisClipDeltas`、`BellyBulgePast`
+這一家子全都靜靜地沒在跑，而且一聲警告都沒有**（這條警報就是為此補的）。這已經超出這條守門線的範圍，
+是否該由街區自己設這個環境變數，交協調者分派。
+
+量這條線用：`$env:OK_VISIBLE_SON=1` 之後自己跑 `Tools\run_street_social_development.lua -Control -Editor`
+（子行程繼承環境變數；`game_launch` 不帶環境變數），**不改產品預設、不提交任何開關**。
+
+⇒ 讀那條鏈自己的開關的工具（已做）：`ok.HScene.WrapLog <秒>`（預設 0）每隔幾秒印
+`mode / async / in / tip_inside / entrance / have / verts / cloth_parts / cloth_verts / glans / bulge_part / cover`，
+而且**在兩個提早 return 的地方也印**（`:4734` 的「her／him／aligned／his root bone／his glans」與 `:4736` 的
+`bulge_part`）—— 否則「一行都沒有」會被讀成「cvar 沒開」。
+
+**順手記的兩件**：
+- **用 cvar 在不在，證明跑的是哪一支二進位**：`ok.ClothGpuVerify` 第一次讀回是 `Constructor: 0` ——
+  舊的執行檔根本沒有這個 cvar，所以「讀得到」本身就證明那是剛建的那支。
+- 這一輪踩到的三個量具錯誤（印九位小數讓「小於最小可印單位」變成「恆等於零」、哨兵值與真讀數混在同一欄、
+  只讀 worst N 或前幾幀就說「全部」「只在」）寫進 [MEASUREMENT_RULES](MEASUREMENT_RULES.md)（`4ba6df1c9`）。
+
+#### 2026-12-15 重量（整合後，Integ1215E）：只有 idle 是乾淨的
+
+> **wrap off（2026-12-16 補註）**：這一節的讀數是在 1 對 1 裡**他沒有陰莖網格**的條件下量的（`144a35989` 之前，`displayed=false`），插入時 wrap 那一家子（包覆、`PenisClipDeltas`、肚子頂起）**一次都沒跑**。12-15／12-16 這幾節彼此可比（兩臂都沒 wrap），**但都不能對 11-14**（那時 wrap 有跑）；模式 2 對模式 0 的差也要在 wrap 真的跑起來之後重量。
+
+條件：stage `Integ1215E`（`ad09dae99`），沙盒 E120，1920×1080，獨佔（`claim --need-gb 60`，整機只有這一個 Unreal、沒有編譯），無 trace。蘭（girl 9），正常位 1046，背景「街道」。同一個遊戲行程裡 `ok.ClothGpu` 2 0 2 0 交替，每次設完都 `game_exec ok.ClothGpu` 讀回（全部是設定值、`LastSetBy: Console`），等 5 秒，再 8 次 `/fps`（GAverageFPS）取平均。
+
+| 段 | ClothGpu | FPS | game | render | GPU ms |
+|---|---|---:|---:|---:|---:|
+| idle | 2 | 111.8 / 110.6 | 8.8 / 9.1 | 5.0 / 5.4 | 3.8 / 3.8 |
+| idle | 0 | 77.9 / 79.3 | 13.4 / 12.5 | 5.6 / 5.0 | 2.1 / 2.0 |
+| 射後（`WS_IN_A`） | 2 | 116.1 / 121.9 | 9.1 / 7.7 | 5.4 / 5.3 | 3.4 / 3.5 |
+| 射後（`WS_IN_A`） | 0 | 86.5 / 86.2 | 11.1 / 11.3 | 5.5 / 5.6 | 1.9 / 1.9 |
+
+- **loop 這次沒量到**：第一次按「插入」被「保險套用完了，怎麼辦？」擋下，狀態一直是 Idle，所以腳本記成 loop／fast 的兩段其實都還是 idle（數字與 idle 同級，不列）。第二次按才進 `InsertIdle`；按加快進 `WLoop` 之後狀態自己往前走，量的時候已經是射後的 `WS_IN_A`。要量 loop 得先處理保險套那一問、並讓狀態停在 loop（鎖住或放慢）。
+- idle 的模式 2 是 111 FPS，11-14 是 137～141；但**模式 0 也一起掉了**（78～79，11-14 是 92～93），兩邊都少了約 15～20%。所以這不能直接讀成「衣服 GPU 路徑退化」：背景（這次是街道）、整合進來的其他改動都可能。模式 2 對 0 的差（+32～33 FPS，game thread 約少 4 ms）和 11-14 同一個量級。
+- 射後段模式 2 只有 116～122，沒有穩過 120；game thread 7.7～9.1 ms 是上限所在。
+- 截圖確認：`Saved/StreetSocial/Play-20261215T234131/control_shots/shot.0001.png`（正常位、她穿著衣服，但下身因體位露出）。「全穿」與 11-14 是否同一套衣服沒有逐件核對。
+
+#### 2026-12-15 補量 loop（同條件，狀態鎖在 WLoop）
+
+> **wrap off（2026-12-16 補註）**：這一節的讀數是在 1 對 1 裡**他沒有陰莖網格**的條件下量的（`144a35989` 之前，`displayed=false`），插入時 wrap 那一家子（包覆、`PenisClipDeltas`、肚子頂起）**一次都沒跑**。12-15／12-16 這幾節彼此可比（兩臂都沒 wrap），**但都不能對 11-14**（那時 wrap 有跑）；模式 2 對模式 0 的差也要在 wrap 真的跑起來之後重量。
+
+腳本 `cloth_loop.lua`（scratchpad）的做法，下一個人照做就不會再撞：
+- **保險套那一問**：第一次按「插入」（2009）可能停在「保險套……用完了。怎麼辦？」（hint「沒戴套插入」，狀態仍是 Idle）；再按一次「插入」就不戴套插入。腳本按到狀態變成 `Insert*` 為止（最多 3 次），這次是第 2 次進 `InsertIdle`。
+- **狀態留在 loop**：插入前按「鎖住她」（2017）與「鎖住他」（2018），再按加快（2001）進 `WLoop`。**每一筆取樣前後都讀回狀態**，前後都不是要的狀態就丟掉，不算進平均。這次 8 組 × 8 筆＝64 筆全在 `WLoop`，丟掉 0 筆。
+- 第二次按加快沒有進 `SLoop`（狀態仍是 `WLoop`），所以下表沒有 fast 段，後四筆是 loop 的重複。
+
+| 段 | ClothGpu | FPS | game | render | GPU ms |
+|---|---|---:|---:|---:|---:|
+| loop（WLoop） | 2 | 99.2 / 98.4 / 96.7 / 96.7 | 9.7 / 10.1 / 9.9 / 10.8 | 5.9 / 5.5 / 5.7 / 6.0 | 3.7 / 3.7 / 3.6 / 3.8 |
+| loop（WLoop） | 0 | 72.0 / 73.1 / 71.8 / 72.4 | 14.3 / 13.6 / 13.9 / 13.4 | 6.2 / 5.7 / 5.7 / 5.4 | 2.1 / 2.0 / 2.0 / 2.3 |
+
+- 開關每次讀回都是設定值、`LastSetBy: Console`（8/8）。
+- **loop 目前 97～99 FPS，沒有到 120**；11-14 的 EGalCloth10/11/12 是 121～130。模式 2 仍比 0 多約 26 FPS、game thread 少約 4 ms。上限在 game thread（約 10 ms）。
+
+#### 未解：整條線的基準一個月掉了約兩成（2026-12-15 立案，還沒追）
+
+> **wrap off（2026-12-16 補註）**：這一節的讀數是在 1 對 1 裡**他沒有陰莖網格**的條件下量的（`144a35989` 之前，`displayed=false`），插入時 wrap 那一家子（包覆、`PenisClipDeltas`、肚子頂起）**一次都沒跑**。12-15／12-16 這幾節彼此可比（兩臂都沒 wrap），**但都不能對 11-14**（那時 wrap 有跑）；模式 2 對模式 0 的差也要在 wrap 真的跑起來之後重量。
+
+事實：同樣是蘭、正常位、`ok.ClothGpu` 2 對 0，兩種模式一起掉，比例相近：
+
+| | 11-14（EGalCloth10～12） | 12-15（Integ1215E） |
+|---|---|---|
+| idle，模式 2 | 137～143 | 111 |
+| idle，模式 0 | 89～93 | 78～79 |
+| loop，模式 2 | 120～130 | 97～99 |
+| loop，模式 0 | 78～83 | 72～73 |
+
+兩輪已知的差別與還不知道的：
+- 這一輪：沙盒 E120 存檔、街區地點進一對一、H 面板「背景：街道」、腳本預設鏡頭（從遠處斜看，見截圖）、1920×1080、`/fps` 的 GAverageFPS 8 次平均、建置 `Integ1215E`（整合三棵樹之後）。
+- 11-14 那一輪：文件只寫了蘭、正常位、安靜機器 ABAB、stage 名；**背景、鏡頭距離、解析度、取數方法、她當時的衣服件數都沒記**。這本身就是要補的教訓：讀數要連條件一起記。
+
+可能的原因（各自怎麼分）：
+1. **場景與鏡頭**（背景街道 vs 室內、鏡頭遠近）：會同時影響 0 和 2，和「兩邊一起掉」相符。分法：同一個 Integ1215E 換背景（2022）與鏡頭重量，看能不能回到 11-14 的量級。最便宜，先做這個。
+2. **一個月內合進來的一對一功能**（愛撫道具、舌頭、水槍、體液、H 面板讀數等）在每幀多吃了 game thread：game thread 從 11-14 推算的約 7～8 ms 變成 10 ms。分法：Insights 錄 loop 段，看 game thread 每幀的 scope 分項，和 11-14 留下的 `OKAnim.Profile`／trace（若還在）比對；或在兩個提交之間二分。
+3. **整合帶進來的 C／F 樹改動**（共用的 `Plugins/`、`Tools/ok-extract`）：同上，二分能分出來。
+4. **量法不同**（`/fps` 的 GAverageFPS vs 當時的讀法、取樣時間長短）：會讓絕對值不可比，但 0 對 2 的差仍可比。分法：找出 11-14 的量測腳本或在同一份 stage 上用兩種讀法各量一次。
+5. **機器狀態**（驅動、背景程式）：這次是獨佔，但 MuMu 之類常駐程式沒有記。分法：量之前記下整機 CPU 佔用。
+
+在 1 被排除之前，不要把這兩成算到任何一個程式改動頭上。
+
+#### 2026-12-16：場景能解釋大部分，loop 模式 2 還差約一成
+
+> **wrap off（2026-12-16 補註）**：這一節的讀數是在 1 對 1 裡**他沒有陰莖網格**的條件下量的（`144a35989` 之前，`displayed=false`），插入時 wrap 那一家子（包覆、`PenisClipDeltas`、肚子頂起）**一次都沒跑**。12-15／12-16 這幾節彼此可比（兩臂都沒 wrap），**但都不能對 11-14**（那時 wrap 有跑）；模式 2 對模式 0 的差也要在 wrap 真的跑起來之後重量。
+
+同一個 `Integ1215E`、同一個執行檔、同一個遊戲行程，只換 H 面板背景（2022：街道 → 灰色）與鏡頭（`hscene` 的 `orbit [0,12,200]`，正面全身）。紀律同上（開關讀回 8/8、每筆前後讀回狀態、不對就丟；這三輪丟 0 筆）。
+
+| 段 | 條件 | 模式 2 FPS | 模式 0 FPS | 模式 2 game ms |
+|---|---|---:|---:|---:|
+| idle | A 街道、開場鏡頭 | 108.5 / 111.8 | 77.2 / 80.9 | 8.3～9.0 |
+| idle | B 街道、正面全身 | 111.5 / 113.1 | 78.8 / 84.3 | 8.6～8.7 |
+| idle | C 灰色、正面全身 | 130.6 / 129.7 | 87.6 / 88.8 | 7.7～7.8 |
+| loop（WLoop） | A 街道 | 102.1 / 105.2 | 74.5 / 76.9 | 9.3～9.6 |
+| loop（WLoop） | C 灰色 | 117.1 / 115.8 | 82.3 / 81.8 | 8.4～8.6 |
+
+- **鏡頭**（A→B）幾乎沒有影響。**背景是主因**：灰色比街道 idle 多 19 FPS（模式 2）、10 FPS（模式 0），loop 多 13／6 FPS；render 少約 1 ms、GPU 少約 1 ms，game thread 也少約 1 ms（街道背景有東西在 tick）。
+- 和 11-14 比（推定當時是灰色或同類簡單背景，文件沒記）：
+  - idle：模式 2 130 對 137～143、模式 0 88 對 89～93 —— 大致回來了，模式 2 還差約 5%。
+  - loop：模式 0 82 對 78～83 —— 完全回來了；**模式 2 116～117 對 120～130 —— 還差約一成，沒有過 120**。
+- 結論：那兩成大部分是「背景街道 vs 簡單背景」的條件差，11-14 的讀數只在簡單背景下成立。剩下的是 **loop 模式 2 約 10 FPS（game thread 約 1 ms）**，背景解釋不了，要從其餘四個原因找（下一個最便宜的：Insights 錄灰色背景 loop 的 game thread，看哪些 scope 比 11-14 多）。
+- 另一條：街道背景是實際遊玩的樣子，**實玩時模式 2 loop 只有約 100～105**。
+- 中途踩到一次：`hscene {"speed":1}` 不會讓插入後的她動起來，狀態停在 `InsertIdle`；要按加快（2001）才進 `WLoop`。那一趟的「loop」其實是 `InsertIdle`，讀數作廢沒列。狀態過濾擋不住這種錯，因為要的狀態本身就取錯了 ⇒ 開量前先確認要的狀態名是 `*Loop`，不是就停。
+
+#### 一對一 FPS 的量法（照抄用，2026-12-16 定稿）
+
+每一次量都要連同這些一起記下來，少一項讀數就不能和別次比：
+1. **條件**：stage 名與提交、沙盒、解析度（`r.SetRes 1920x1080w`）、女角（girl 編號）、體位（按鈕編號）、**H 面板背景（2022 的標籤）**、鏡頭（`orbit [yaw,pitch,dist]` 或「開場鏡頭」）、機器狀態（`claim --need-gb 60` 獨佔、有沒有別的 Unreal／編譯、有沒有 trace）。
+2. **進到要量的狀態**：
+   - 進一對一（`hscene {"open":girl}`，失敗重試）→ 體位分頁 20 → 體位按鈕。
+   - 先按「鎖住她」2017、「鎖住他」2018（按下後標籤變成「解鎖她／解鎖他」才算鎖上）。
+   - 插入 2009：可能先停在「保險套……用完了。怎麼辦？」（狀態仍是 Idle），**再按一次 2009** 就不戴套插入；按到狀態是 `Insert*` 為止（最多 3 次）。
+   - 加快 2001 進 `WLoop`。**`speed` 參數不會讓她動起來**。
+   - 讀回狀態，要的是 `*Loop` 才開始量，不是就停。
+3. **取數**：同一行程裡開關交替（2 0 2 0）；每次設完 `game_exec <cvar>` 讀回，要是設定值且 `LastSetBy: Console`；等 5 秒；`/fps` 取 6～8 筆，**每筆前後各讀一次 `hscene` 狀態**，不是要的狀態就丟掉並記下丟了幾筆。
+4. 這三輪用的腳本 `cloth_scene2.lua` 只在 e-120fps 的 scratchpad（會被清掉，不進版控）；上面 1～3 就是它做的全部，照著用 `ok-game-mcp call hscene／game_exec／game_call /fps` 重寫即可。
+
+#### 拿今天的 `OKAnim.Profile` 對 11-14 時能比什麼（2026-12-16）
+
+- **11-14 的分項全是模式 0 量的**（EGal1114c：`cover.push_at` 3.1、`flip` 1.6、`rings` 1.2、`lift_clear` 1.0、
+  `follows` 1.0、`lift_rise` 0.7、`cover.garments` 9.2、配對推進 9.1 ms）。（分項是累計值手算換的，只能比量級，見本節最後一條。）模式 2 那幾組（EGalCloth8～10）
+  **只記了總數**：FPS、game／render／GPU，以及配對推進 4.0～4.2 ms，**沒有任何分項**。
+- 所以：**模式 2 的分項不能拿去對 11-14**，沒有基準，只能和同一趟的模式 0 互比。要逐項對 11-14，只能錄
+  **模式 0** 對 EGal1114c（那是 CPU 衣服路徑的回歸，不直接回答「模式 2 為什麼慢一成」）。
+- 模式 2 能直接對上 11-14 的只有 `OKAnim.Profile` 行尾的 **`pair advance`**（11-14：4.0～4.2 ms）。
+  先只讀這一個：約 4 ms ⇒ 多出來的約 1 ms game thread 不在配對推進裡，Insights 看推進以外的；
+  約 5 ms ⇒ 再拆 `pair.*`／`finish.*`／`acc.*`。
+- 量的條件照上面「一對一 FPS 的量法」記，**模式 2 與模式 0 各一組**（`OKAnim.Profile reset` 之後取樣的幀數也記）。
+- 對照表骨架（11-13 單執行緒、11-14 模式 0 分項、11-14 模式 2 總數，各列出處行號）在協調者的共享筆記
+  `e120fps-okanim-profile-1114-skeleton.md`；讀數出來後填回這一節。
+- **wrap off**：12-15／12-16 的全部讀數（idle 111／78、loop 97～99、灰底 loop 116～117、模式 2 對 0 的差）都是
+  他沒有陰莖網格、wrap 一次都沒跑的條件下量的；11-14 的建置早於 12-04，那時 wrap 有跑。所以「灰底 loop 模式 2
+  還差約一成」是拿少了 wrap 的今天比有 wrap 的 11-14，**真正的差距只會更大**。下一趟用含 `144a35989` 的新 stage，
+  模式 2 與模式 0 各一組重量（衣服 GPU 路徑省下的量在 wrap 真的跑之後未必同一個量級），再讀 `pair advance` 對 4.0～4.2。
+
+#### 2026-12-16：wrap on 第一趟，`pair advance` 約 3 ms（比 11-14 的 4.0～4.2 少）
+
+條件：stage `E120Wrap1216b`（程式碼＝`2f881c578`，含 `144a35989`；打的時候 `git status` 只剩生成檔），沙盒 E120，
+1920×1080，獨佔（`claim --need-gb 60`），蘭（girl 9）、正常位（1046）、鎖住她／他、插入後按加快進 `WLoop`，
+**H 面板背景：灰色**，鏡頭 `orbit [0,12,200]`。同一行程 `ok.ClothGpu 2 0 2 0`，每次設完讀回（`LastSetBy: Console`）、
+等 5 秒、`OKAnim.Profile reset`、6 次 `/fps`（前後各讀一次狀態，0 筆丟棄），再讀 `OKAnim.Profile`。
+**wrap 真的在跑**：`ok.HScene.WrapLog 5` 五行裡插入的三行 `in 1 … verts 1290／1314／1271 … glans 1`，另外兩行
+是抽出的那一刻（`in 0`、`tip_inside` 3.8／4.8 cm、`verts 0`），不是 wrap off。
+
+| `ok.ClothGpu` | loop FPS | game | render | GPU | `pair advance`（平均／最大，樣本數） |
+|---|---|---|---|---|---|
+| 2 | 94.1 | 10.2 | 4.7 | 4.2 | 3.09／9.73 ms，77 |
+| 0 | 68.3 | 14.0 | 4.7 | 1.3 | 4.49／7.39 ms，55 |
+| 2 | 95.0 | 10.6 | 4.7 | 3.7 | 3.05／9.93 ms，72 |
+| 0 | 67.7 | 14.7 | 4.5 | 1.2 | 4.65／8.22 ms，58 |
+
+- **這一趟只回答一件事**：模式 2 的 `pair advance` 約 **3.1 ms**，不是 4 也不是 5，比 11-14 模式 2 的 4.0～4.2 還少。
+  ⇒ 和 11-14 比多出來的 game thread **不在配對推進裡**；下一步（Insights）要看推進以外的部分。
+- 同一個灰底、同一個鏡頭，wrap off 的 12-16 是模式 2 116～117／模式 0 82（上面那節）；這一趟 wrap on 是 94～95／68。
+  兩趟是不同的 stage（`Integ1215E` 對 `E120Wrap1216b`），**這個差不能全算在 wrap 頭上**，只是記下來。
+- **讀 `OKAnim.Profile` 的一個陷阱**：配對播放時 `apply_total` 的幀數是 0，指令印的「N frames」退成 1，
+  所以那一行裡的分項（`cover.*`、`acc.*`、`clothes.*`…）**不是每幀，是 reset 以來的總和**（例如模式 0 的
+  `cover.garments=584` 是約 7 秒的總和）。只有行尾的 `pair advance` 是正確的平均（它自己帶樣本數）。
+  要用分項，得自己除以那段時間的幀數，或改指令。
+  **指令已改**（2026-12-16）：沒有幀數時印「no frame count (apply_total 0): ms since reset as total/calls=average per call」，
+  每項是「總毫秒/呼叫次數=每次平均」，行尾照舊是 `pair advance`。
+- **11-14 那組分項的單位**：印法從第一個提交起沒變，配對播放從來不累計 `apply_total` ⇒ 11-14 那一行印出來的
+  也是**累計值**，文件上的「ms/幀」是手算換過的，**分母沒記**（原始 log 已不在）。旁證它換成的是「每次配對推進」：
+  11-14 關推開讓配對推進 9.1→5.8 ms（少 3.3），對上 push_at 3.1；今天模式 0 的累計除以配對推進的樣本數 55，
+  得 push_at 4.2、flip 1.9、rings 1.3、lift_clear 1.1、follows 0.7、lift_rise 0.9、garments 10.6，和 11-14 同一量級。
+  所以 11-14 的分項**大致是每次推進的毫秒**，但分母是推定的，只能看量級，不能逐項比到 0.1 ms。
+- 腳本 `pair_adv.lua`（e-120fps 的 scratchpad，不進版控）；原始輸出與每次的分項整行在同一個 scratchpad 的 `pairadv_r1.txt`。
+
+#### 2026-12-16：灰底 loop 模式 2 的 game thread 花在哪（Insights 歸因，一趟，不出 FPS 結論）
+
+條件：stage `E120Wrap1216b`（程式碼＝`2f881c578`），沙盒 E120，1920×1080，獨佔，蘭正常位、鎖住、插入後 `WLoop`
+（前後讀回都是 `WLoop`），背景灰色，`orbit [0,12,200]`，`ok.ClothGpu 2`（讀回 `LastSetBy: Console`）。
+trace 只開 `cpu,frame`，約 8 秒（`Saved/Profiling/E120GT1216.utrace`，不進版控）；匯出 GameThread 全部 timer
+（`TimingInsights.ExportTimingEvents … -threads=GameThread -timers=*`），以 `Tools/summarize_crowd_cpu_events.lua`
+算 exclusive，窗口 147.0～154.0 s、686 幀。**trace 本身會改變時間，這趟只拿來歸因。**
+
+每幀（ms，÷686）：
+
+| 項目 | inclusive | 說明 |
+|---|---:|---|
+| `FEngineLoop::Tick` | 10.20 | 整幀 |
+| └ `OK_HScenePanelTick` → `OK_HSceneTick` → `OK_HTickEyeDull` → `OK_HTickLook` | 4.04 | H 面板每幀的視線更新 |
+| 　└ `KK_SessionSharedWait`（`FTaskBase::WaitImpl`） | **4.03** | **game thread 等配對的共享解算做完**（`FOkSessionHandle::Sync`，`KKRustExtract.cpp:1031`） |
+| `KKPairedPlayback` → `KK_PairAdvance` | 3.27 | 配對推進（≈ `pair advance` 2.8～3.1） |
+| 　├ `KK_PairRoleDisplay`（兩人） | 1.72 | 其中 `KK_PreviewSkinDisplay` 1.14 |
+| 　└ `OK_HReadPairSessions` | 1.16 | 其中 `OK_HReadBulge` 1.03（wrap 這一家子） |
+| `OK_HBackClip` | 0.64（exclusive） | |
+| `KK_PrivateGpuPaletteBatch` | 0.48（exclusive） | |
+| 其餘（Slate、`OK_HSkinCheck` 0.23、`OK_HAlignHim` 0.28、`KK_ThighJiggle` 0.19…） | 約 2 | |
+
+- **大頭是一段等待，不是 game thread 自己在算**：H 面板的 `TickLook` 讀 session 時呼叫 `Sync()`，等配對那一幀在工作執行緒上的
+  共享解算（`OKAnim.Profile` 的 `pair.solve` 每次 5.9 ms）做完，平均每幀 4.0 ms。
+- **`finish.accessories`、`acc.parts` 不在 game thread 上**：這兩個是 Rust 分項，沒有 UE scope，跑在解算裡（工作執行緒）。
+  它們是那 4.0 ms 等待**所等的東西的一部分**，但這趟只匯出 GameThread，**不能說它們佔了那 4 ms 的多少**。要回答，得匯出工作執行緒，
+  或在 Rust 那兩段加 trace scope。
+- 只回答「時間花在哪」；**不回答「為什麼比 11-14 慢一成」**（11-14 沒有可比的分項）。
+
+#### 2026-12-16：那 4 ms 的等待藏不藏得掉（同一支 trace，加匯出工作執行緒）
+
+同一支 `E120GT1216.utrace`，匯出 147～154 s 的全部執行緒（`-threads=* -timers=*`）。這一幀走的是 native 配對路徑
+（`KK_PairNativeAsync`，每幀一次；沒有 OK group）。
+
+**時間軸（684 幀平均）**：
+
+| 事件（game thread 上） | 幀內時刻 |
+|---|---:|
+| 幀開始（`FEngineLoop::Tick`） | 0 |
+| 顯示上一幀的解算結果、做推進（`KK_PairAdvance` 內 `KK_PairRoleDisplay` 1.72、`OK_HReadPairSessions` 1.16） | 0.4～3.4 |
+| **派出這一幀的解算**（`KK_PairNativeAsync` → `UE::Tasks::Launch`） | **3.36** |
+| H 面板 `OK_HTickLook` 開始 `Sync`（`KK_SessionSharedWait`） | 3.36 + 1.87 |
+| 等完（p10／p50／p90 ＝ 3.54／4.03／4.56 ms） | 3.36 + 5.90 |
+
+- 派出的任務**立刻**被一條前景工作執行緒接手（例：147.00624 派出、同一刻開始，147.01185 結束，game thread 的等待在
+  147.011853 放行），從派出到結束 5.9 ms ＝ `OKAnim.Profile` 的 `pair.solve`（5.93）。任務底下**沒有子事件**：
+  Rust 的分段（rayon 執行緒與 `KK_Native*` scope）這一趟沒進 trace，組成只能看 `OKAnim.Profile`：
+  `pair.sample_contacts` 2.26（取樣＋接觸）、`pair.dynamics` 3.50（兩人的動力學並行）；`finish.accessories`
+  （`session.rs:3671`，在 `finish_paired_dynamics_filtered` 裡）兩人合計每幀 4.76，即每人約 2.4 ms，佔動力學那 3.5 ms 的大半。
+  每次推進的數字＝同一窗口的累計 ÷ 約 800 次推進（這一段的 Profile 是舊印法，推進次數是推定的，只看量級）。
+
+**結論：解算在同一幀稍早才派出 ⇒ 這段等待幾乎藏不掉。** 把 `Sync` 往後挪也沒用：這一幀的解算結果本來就是要給
+**下一幀開頭**顯示的，關鍵路徑是「派出前的 3.4 ms（含顯示上一幀結果）＋解算 5.9 ms」≈ 9.3 ms，和整幀一樣長。
+`TickLook` 不等，下一幀開頭的 `ShowFrame` 也要等同一個結果，等待只是換個位置。要省，只有三條路：
+縮短解算本身（動力學裡的配件約佔一半）、縮短派出之前的 game thread 工作（顯示上一幀那 ~3 ms，含 wrap 的
+`OK_HReadBulge` 1.03）、或讓解算多錯開一幀（管線多一級，畫面多一幀延遲）。哪一條要做，另外決定。
+
+- **wrap 那一家子在 game thread 上第一次量到**：`KK_PairAdvance` 3.27 ms 裡，`OK_HReadPairSessions` 1.16
+  （其中 `OK_HReadBulge` 1.03）、`KK_PairRoleDisplay` 1.72（其中 `KK_PreviewSkinDisplay` 1.14）。之前的讀數都是 wrap off，沒有這幾項。
+  而且它們正好在派出解算**之前**，也就是在上面那條關鍵路徑上。
+
+#### 2026-12-16：把那 5.9 ms 的解算拆開（重錄，`-GameArgs -OKNativeTrace`）
+
+上一趟解算任務底下沒有子事件，是因為**沒開 `-OKNativeTrace`**（`KKRustExtract.cpp:72`，原生 scope 要這個參數才註冊；
+用法早寫在 `Docs/GALGAME_STREET.md:194`）。量具本身是完整的，沒改碼。同條件重錄一趟（`E120Wrap1216b`、灰底、
+`orbit [0,12,200]`、`ok.ClothGpu 2` 讀回、前後 `WLoop`），`E120GTN1216.utrace`，820 次解算。
+
+**每次解算的頂層**（ms，820 次平均）：`KK_NativeValidate` 0.18、`KK_NativeSampleWait`（兩人取樣）1.31、
+`KK_NativeContacts` 0.69、`KK_NativeDynamicsWait`（兩人動力學並行）**3.36**。
+
+**動力學那 3.36 ms，每人分開**（她＝那條有衣服物理的執行緒；他的 `ClothesPhysics` 是空的 1 µs）：
+
+| | 身體 | 衣服 | 配件（`AccessoryDispatch`） | 匯出 | 鏈結束 |
+|---|---:|---:|---:|---:|---:|
+| 她 | 0.30 | 1.03 | 1.59 | 0.07 | 3.06 |
+| 他 | 0.23 | — | **2.96** | 0.05 | **3.26** |
+
+- **最後結束的是他那條**（820 次裡 486 次，59%）；她那條 334 次。所以關鍵路徑上的是**他的配件分發**。
+- **他那 2.96 ms 大半沒有名字**：抽一次看（3.60 ms 那一次），底下有計時的子事件（`KK_NativeSkinLBS`、`SkinCorrection`、
+  `AccessorySetup／Step`、`AccFrames`、`AccessorySync`）合計約 0.9 ms，其餘是**五段沒有 scope 的空檔**（約 0.57、0.34、
+  0.65、0.57、0.46 ms）。這段時間是在等別的執行緒、還是在跑沒插 scope 的碼，這一趟分不出來。
+- 所以「配件佔一半」這句現在只能說到：**動力學 3.36 裡，他的配件分發 2.96 是最長的一段，但它的 ~2 ms 還沒有歸屬**。
+  下一步是在 `update_dynamic_accessories_pass`（他那條）的空檔補 scope（量具，不是優化），再錄一趟。
+
+#### 2026-12-16：他那條配件鏈補滿 scope 之後——關鍵路徑上是他上衣的 PhysX 布料在 Rust 端的處理，1.7 ms
+
+> **錄 trace 前先確認 `KK_Native*` 有出現**：沒出現就是 `-GameArgs -OKNativeTrace` 沒開，**不是那段沒跑**——
+> 診斷旗標沒開和那段碼沒跑，在讀數裡長得一樣（12-16 第一趟就是這樣，解算任務底下一個子事件都沒有）。
+
+量具（`Tools/ok-extract/src/session.rs` 的 `update_dynamic_accessories_pass`，`KKRustExtract.cpp` 名字表 65～78）：
+整條 pass 連續覆蓋——`AccPrepare`、`AccCoverSetup`、`AccSerial`（件數 < 8 的循序分支）、`AccJoinWait`
+（`rayon::scope_fifo` 裡的呼叫端：它的 exclusive 就是等池子，自己偷來跑的件數記成底下的 `AccItem`）、`AccSequential`、
+`AccFollow`／`AccFollowWait`／`AccFollowItem`；一件配件裡再分 `AccRender`、`AccCover`、`AccJiggleFollow`、
+`AccClothPx`、`AccClothGpuMoves`。名字表與 Rust 的 id 由 `native_profile::every_native_scope_id_has_a_name_on_the_unreal_side`
+釘住（反面：拿掉一個名字它紅）。新名字都在 trace 裡出現過（`Sequential`、`FollowWait` 這趟沒走到那兩條路）。
+
+兩趟（編輯器建置 `-Editor -GameArgs -OKNativeTrace`，同條件：蘭正常位 `WLoop`、灰底、`ok.ClothGpu 2`；
+**編輯器 `-game` 的絕對時間和 stage 不可比，這兩趟只拿來歸因**），約 1720 次解算：
+
+| 他那條（動力學裡最後結束的，1708／1719 次） | ms／解算 |
+|---|---:|
+| 配件分發 `AccessoryDispatch` | 3.05 |
+| └ `AccSerial`（他的配件在自己執行緒上一件接一件算） | 2.42 |
+| 　└ 最重的一件 | **1.84** |
+| 　　├ `AccClothPx`（`cloth_px::apply`） | **1.69** |
+| 　　└ `AccRender` | 0.15 |
+| 　└ 第二、三件 | 0.36、0.15 |
+| └ `AccCoverSetup` | 0.47 |
+| └ `AccPrepare` | 0.15 |
+| 沒被任何 scope 蓋到 | 0.002 |
+
+- **他不是在等，是在算**：他的配件件數不到 8，走循序分支，沒有 join。她那條的 `AccJoinWait` 0.39 裡 0.36 是她自己偷來跑的件，真正閒等約 0.03。
+- 最重那件是**他的上衣**：`OK_ACC_PART_PROFILE` 同一趟裡他的 `top_shirtsm_a` render 146 µs，對上 `AccRender` 0.15。
+  `AccClothPx` 底下只有兩個 `OKFlexCloth_Step`（合計約 0.01 ms），所以那 1.69 ms 是 Rust 端 `cloth_px::apply` 自己的工作
+  （跟隨姿勢的 frames、粒子推出膠囊等），**不是在等 PhysX**。
+- 這一趟只回報歸因。之後談省法要先講清楚：省的是**他那條**（關鍵路徑），她那條 2.5 ms 再省，只要他的 3.4 ms 還在，整幀不會變快。
+
+#### 2026-12-16：`cloth_px::apply` 那 1.7 ms 拆開——一半是「推出她的皮膚」與「平滑」，在兩次約束裡各做一遍
+
+量具（最後一輪，之後不再加）：`cloth_px::apply` 從頭到尾七段（79～85：`ClothPxSetup`、`Carry`、`Live`、`Step`、`Blend`、
+`Shown`、`Write`），約束 `constrain` 裡五段（86～90：`Clamp`、`Skin`、`Smooth`、`Capsules`、`Hold`），`keep_layers` 一段（91）；
+布料建立時記一行規模（`OK cloth px size: …`，game.log）。編輯器建置 `-Editor -GameArgs -OKNativeTrace`，同條件
+（蘭正常位 `WLoop`、灰底、`ok.ClothGpu 2`），`E120GTC1216.utrace`，1710 次解算。**編輯器 `-game` 的絕對時間和 stage
+不可比，這裡只拿比例歸因。**
+
+**規模**（他的上衣，part 22，這場唯一一件 PhysX 布料）：粒子 1080（固定 461、自由 619）、三角形 2088、頂點 3535、
+身體膠囊 21、平滑 8 輪、鄰接 6340 條、`live_push`／`skin` 開、`flex=true`（FleX：Rust 端的膠囊推出整段跳過）。
+
+| `AccClothPx` 1.66 ms（每次解算） | ms | 其中 |
+|---|---:|---|
+| `Step`（收 GPU 結果、修正、送下一個 job） | 0.58 | `constrain`：推出皮膚 0.27（2 次）、平滑 0.11、夾限 0.01；`keep_layers` 0.005；其餘 0.19（`frames`、delta、FFI） |
+| `Live`（每粒子的皮膚深度 need/hold ＋ 每粒子×每膠囊的空間） | 0.42 | 1080 次皮膚深度查詢（並行）＋ 1080×21＝22,680 次線段最近點（循序），這一趟沒再分 |
+| `Shown`（顯示結果的夾限與推出） | 0.40 | `constrain`：推出皮膚 0.24（2 次）、平滑 0.08、夾限 0.01；地板／場景／offset 約 0.07 |
+| `Carry`（兩次 `frames` ＋ 三個量搬到新姿勢的局部座標） | 0.21 | 1080 粒子 × 2 次 frames ＋ 3 次 carry |
+| `Setup`／`Write`／`Blend` | 0.04 | |
+| 沒被蓋到 | 0.01 | |
+
+**每輪成本**：
+- 推出皮膚（`out_of_skin`）：每次解算 4 次（兩次 `constrain` 各前後一次），每次 1080 粒子各查一次皮膚深度：
+  合計 0.51 ms，**每次約 0.13 ms，每粒子約 0.12 µs**；加上 `Live` 那 1080 次，一幀約 5400 次深度查詢。
+- 平滑：每次解算 2 次 × 8 輪 × 6340 條鄰接 ≈ 10 萬次加法，合計 0.19 ms，**每輪約 12 µs、每條鄰接約 1.9 ns**（每輪還配一個新 Vec）。
+- `Capsules` 0：FleX 開著時 Rust 不推膠囊。`Hold` 約 0。
+- 注意：`Skin`／`Live` 是 rayon 並行，等的時候他的執行緒會**偷她的配件來跑**（這一趟平均 0.06 ms 的 `AccItem` 巢狀在裡面），所以那兩段的數字含一點她的工作。
+
+**哪種省法對路**：佔大頭的是「同一件事做了好幾遍」——皮膚深度一幀查約 5 遍、平滑在兩次 `constrain` 各跑 8 輪、
+`frames` 一幀算 3 次（`Carry` 兩次、`Step` 一次）。這是**常數倍**的問題，不是演算法的階數問題；規模（1080 粒子）本身不大。
+
+**他為什麼走循序分支（讀碼＋算術，不是量的）**：並行的門檻是「有 `runtime_accessory` 的部件 ≥ 8」
+（`session.rs` `update_dynamic_accessories_pass`）。他有成本的配件 7 件（每次 1.84、0.36、0.15、0.08、0.04、0.02、0.01 ms），
+不到門檻 ⇒ 循序，`AccSerial` 2.41 ms。（`AccItem` 一次解算 23 個：scope 開在 `runtime_accessory` 檢查之前，
+沒有配件的部件也留一個空事件。）
+
+**估算**（不是量到的）：
+- 只把他的配件改成並行：下界約 `max(單件) + 開銷 ≈ 1.84 + ε`，相對 2.41 **約省 0.57 ms**。ε 不一定小：她那條同時在用同一個池子。
+- 只把上衣 `cloth_px` 省一半（1.66 → 0.83）：循序總和 2.41 → 1.58，**約省 0.83 ms**。
+- 兩者一起：並行下界變成 `max(1.84 − 0.83, 0.36) ≈ 1.01 + ε`，**約省 1.4 ms**，所以兩條要一起做才有意義。
+- **上限**：他那條現在 3.37 ms、她那條 2.50 ms（同一趟）。他的省超過約 0.9 ms 之後，**最後結束的換成她**，整幀省下的時間就被她的 2.50 ms 擋住。
+  所以「一起做省 1.4」在整幀上**最多兌現約 0.9 ms**，除非她那條也一起縮短。
+
+#### 2026-12-16：去重前的自檢——只有 `frames` 是真的重複；皮膚推出與平滑的輸入每次都不同
+
+協調者的順序：先證明「重複的那幾遍結果相同」，再去掉。自檢 `OK_CLOTH_PX_DEDUP_CHECK=1`（`cloth_px.rs`，預設關，
+關著時一行都不跑），每 300 步在 game.log 印一行 `OK cloth px dedup`，逐元素比（門檻 1e-6）。編輯器建置同條件跑一趟，
+4800 步，每步 1080 粒子：
+
+| 疑似重複 | 比了幾次 | 最大差 | 超標 | 結論 |
+|---|---:|---:|---:|---|
+| `frames(last_target)` vs 上一步算過的 `frames(targets)` | 4799 | **0** | 0 | **完全相同**：上一步的 `now_frames` 留著就好 |
+| `frames(launch_target)` vs `last_frames` | 3492（同一個姿勢 2485 次） | 1.28 | 1,087,560 | 超標的正好是 1007 次「姿勢不同」×1080 粒子；姿勢相同時全部是 0。而 `launch_target` 就是送出那一步的 `targets` ⇒ 送出時把當步的 `now_frames` 留著，**每次都能共用、位元相同** |
+| 顯示那次 `constrain` vs 計算步那次 `constrain` 的輸入 | 3492 | 4.8 cm | 幾乎每個粒子 | **不是重複**：一個從 GPU 結果（`goal`）出發，一個從平滑過的顯示值（`shown_raw`）出發 |
+| 同上，輸出 | 3492 | 1.1 cm | 幾乎每個粒子 | 不是重複 |
+| `constrain` 裡第二次推出皮膚 vs 第一次的輸入 | 8293 | 1.3 cm | 大多數粒子 | **不是重複**：兩次之間有平滑與膠囊推出 |
+
+所以：
+- **能去掉的只有 `frames`**：每步 3 次（`Carry` 兩次、`Step` 一次）→ 1 次，結果位元相同，不改數學。
+  只省 `frames` 本身那部分（`Carry` 0.21 裡的一半左右，加上 `Step` 裡的一次），**估計約 0.1～0.15 ms**，兩人裡只有他有 PhysX 布料，所以**只縮他那條**。
+- **皮膚深度 5 次、平滑 2×8 輪都不是重複**：每一次的輸入位置都不同（差到公分級）。合併就是改數學、改手感，不在「去重」範圍內，要另選省法。
+
+#### 2026-12-16：兩刀各量一次——`frames` 去重（已上）與配件並行門檻（量了，沒省到，預設不改）
+
+**1. `frames` 去重**（`6a78c88ae`，`OK_CLOTH_PX_FRAMES_CACHE=0` 可關）：上一姿勢與送出姿勢的 `frames` 改用那一步留下的
+`now_frames`。
+- 生效證明（scope 次數，編輯器建置 `-OKNativeTrace`）：`KK_NativeClothPxFrames` 每步 **2.99 次 → 1.00 次**，每次約 54 µs，每步省約 0.11 ms。
+- 等價證明（`OK_CLOTH_PX_DEDUP_CHECK=1`）：留著的與重算的逐元素比，上一姿勢 4800 次、送出姿勢 3351 次，**最大差都是 0**。
+- stage（`E120FC1216`，無 trace，開／關交替兩對，每格 6 個讀數的平均）：
+
+| 模式 2 | pair advance（ms） | FPS |
+|---|---|---|
+| 開 | 3.12、3.22、2.93、2.82（平均 3.02） | 96.2、94.8、95.9、100.4 |
+| 關 | 3.29、2.88、3.13、3.23（平均 3.13） | 94.6、98.7、96.4、94.8 |
+
+  平均差 0.11 ms，和預期一致；但同一設定各趟之間就差到 0.47 ms，**FPS 上分不出來**（模式 0 甚至是「關」那邊快），
+  生效與否以次數為準。
+
+**2. 配件並行門檻**（`842959127` 只加開關 `OK_ACC_PARALLEL_MIN`，預設仍 8；量的是 `=2`，他的 7 件走並行）：
+- 生效證明：他那條 `AccSerial` 0 次，`AccJoinWait` 出現（1709 次解算裡 5127 次）。
+- trace（編輯器建置，只看比例）：
+
+| | 門檻 8（`FCon`） | 門檻 2（`PMon`） |
+|---|---:|---:|
+| 他那條鏈 | 3.37 | **3.05** |
+| 她那條鏈 | 2.50 | **2.67**（同一個池子被他分走） |
+| `DynamicsWait`（兩人並行的總長） | 3.30 | **3.09** |
+| 他最後結束 | 1702／1710 | 1343／1709 |
+
+  他的配件分發 2.58 ms 裡 `AccJoinWait` 1.91：自己偷來跑的件只有 0.66，**其餘約 1.25 ms 是在等他的上衣**（單件 1.84 ms，
+  並行的下界就是它）。所以關鍵路徑只短了 **0.2 ms**，不是估的 0.57——他那條變成被上衣一件卡住，她那條又因為搶池子長了 0.17。
+- stage（`E120PM1216`，開／關交替兩對）：
+
+| 模式 2 | pair advance（ms） | FPS |
+|---|---|---|
+| 門檻 2 | 2.95、2.87、2.87、3.19（平均 2.97） | 96.4、98.3、98.3、96.6 |
+| 門檻 8 | 3.50、2.99、3.00、2.90（平均 3.10） | 91.8、96.7、96.5、100.0 |
+
+  差 0.13 ms，在各趟的散布（0.6 ms）裡。**預設不改**（照協調者「實測沒省到就照實回報並還原」）：開關留著，預設 8。
+- 這兩刀合起來，關鍵路徑上量得到的是約 0.1 ＋ 0.2 ms，離 120 FPS 要的約 1 ms 還遠。他那條現在被**上衣那一件 1.84 ms** 卡住
+  （並行也繞不過），再往下就是上衣 `cloth_px` 本身（皮膚推出、平滑），那是改手感，要前後畫面對照。
+
+#### 2026-12-16：解算能不能提早派出（讀碼＋現成 trace `E120GT1216`，沒重錄）
+
+**一幀裡派出前做了什麼**（`KKPairedPlayback.cpp` `Advance`，797 幀平均，派出在幀首後 3.38 ms）：
+
+| 順序 | 做什麼 | ms | 讀／寫 session |
+|---|---|---:|---|
+| 幀首 → `KK_PairAdvance` | 別的 tick | 0.45 | — |
+| `SyncAsync`（93 行）→ `ShowFrame` | **顯示上一次解算的結果**：`KK_PairRoleDisplay` 1.72（`KK_PreviewSkinDisplay` 1.14，其中 `KK_PreviewStreams` 0.65；臉 0.31；大腿 jiggle 0.19） | 1.72 | **讀**兩人 session 的姿勢、palette、stream |
+| `OnSessionsIdle`（96 行）→ H 面板 `ReadPairSessions`（`OKHScene.cpp:4727`） | `OK_HReadPairSessions` 1.18，其中 `OK_HReadBulge` 1.05（`OK_HBackClip` 0.66、`OK_HSkinCheck` 0.23、`OK_HWrap` 0.11） | 1.18 | **讀**骨骼、`SkinCheck`、`BackExit`、`PenisTip`；**寫**下一次解算的輸入（見下） |
+| 103～130 行 | 頭部視線目標、形狀、`PairedFrameGpuParts`、`PublishPhysicsFrame` | 小 | 寫輸入 |
+| 134 行 | **派出** `KK_PairNativeAsync` | | |
+
+**1. 派出吃的輸入，逐項**（134～136 行的 lambda 與它之前寫進 session 的）：
+
+| 輸入 | 從哪來 | 依賴這一幀的解算結果？ |
+|---|---|---|
+| `T`＝`Next`、`D`＝`PhysicsDelta` | 時鐘（101～109 行） | 否 |
+| `StateName`、`FemaleIK`、`MaleIK` | 播放狀態；H 面板 `TickScene`（`ReadPairSessions` 開頭補跑被延後的 tick，4729 行）可能換狀態 | 否（遊戲邏輯），但它在 `OnSessionsIdle` 裡 |
+| `FemaleParts`／`Revisions`（GPU 部件與版本） | `PairedFrameGpuParts`（128 行），顯示端狀態 | 否 |
+| 頭部視線目標 | `UpdateHeadLookTarget`（103 行），相機位置 | 否 |
+| 形狀（`ApplyShapeLive`，105 行） | 使用者拉滑桿 | 否 |
+| 物理碰撞體 | `PublishPhysicsFrame`（130 行） | 否（她的身體代理在 Rust 端每次解算自己發佈） |
+| IK 目標 | `SendPendingIk(false)`（`OKHScene.cpp:4737`），面板上次以來設的 | 否（UI），但寫 session，要在 session 閒著時 |
+| `motion` 動畫參數 | `ApplyMotion`（4738 → 1072 行） | 否（UI） |
+| 陰莖長度／粗細 | `SetPenisSize`（4741 行） | 否（UI） |
+| **他陰莖的瞄準（FK）** | `AimPenis`（**4812 行**）、`SetFk({},{})`（4774 行）：從**這一次解算後她的骨骼**（入口、髖、胸、乳、大腿、膝、肚臍，4776～4792 行）算方向 | **是**：解算 N 的結果 → 解算 N＋1 的輸入 |
+| 他整個人的位置修正 | `ReadBulge` 算出 `SkinWorst`／`SkinNormal`（4500 行）→ `AlignHim` 下一個 tick 的 `RootDodge` | 是，但走的是 actor 位置，不進這一次派出 |
+
+**2. 派出前那 3.4 ms 裡哪些是「顯示上一幀」**：幾乎全部都是。`ShowFrame` 1.72 是顯示解算 N；`ReadBulge` 1.05 裡 `OK_HWrap`（肚皮包覆）與
+`OK_HBackClip`（背後折回）都是在**讀**解算 N 的姿勢與皮膚、算出 morph，上傳已經用 `RunLate` 延到派出之後了。**邏輯上它們都只要解算 N，
+不擋解算 N＋1**。
+
+**3. 那為什麼現在排在派出前**：不是資料依賴，是**同一份 session**。解算 N＋1 在 worker 上**原地寫**兩人的 session（`ApplyPairedFrameGpu`，
+136 行），而上面那些顯示與讀取都**直接讀 session**（`RefreshSkinnedDisplay`、`BoneWorldMatrix`、`SkinCheck`、`BackExit`、`PenisTip`、
+`BellyWrapStart`）。85～86 行的註解就是這條：「worker 寫的時候這裡的東西都不能讀 session」；`OKHScene.cpp:4732` 也寫了以前讀到正在被寫的
+session 會當掉。唯一的例外已經做了：附件的 CPU stream 先拷一份、派出後才做（`FinishDeferredStreams`，90～92 行）。
+
+**所以要提早派出，擋著的有兩個，指名：**
+- **(甲) session 只有一份**：顯示與 H 面板讀取都要改成讀**解算 N 的快照**（姿勢／palette／stream、骨骼世界矩陣、姿勢後的皮膚給 `SkinCheck`／`BackExit`／
+  wrap），worker 才能同時寫 N＋1。這是 Rust 端 session 的雙緩衝，不是換順序就好；`FinishDeferredStreams` 是這條路已經走過的一小段。
+- **(乙) 他陰莖的瞄準是真依賴**（`OKHScene.cpp:4812` `AimPenis`，讀的是 4776～4792 行解算 N 後她的骨骼）：提早派出，就是用 N－1 的骨骼瞄 N＋1，
+  慢一幀。它本身很便宜（幾個 `HBone` 加一次 `AimPenis`），可以**只把它留在派出前**，但它讀骨骼也要在 (甲) 之後才能和 worker 並行。
+- 其他輸入（時鐘、狀態、IK、motion、尺寸、視線、形狀、GPU 部件）都不依賴解算 N，現在排在顯示之後只是程式碼順序。
+
+**上限**：(甲)＋(乙) 做完，派出可以在幀首 0.45 ms ＋ 瞄準那一小段之後，關鍵路徑約 0.5 ＋ 5.9 ≈ 6.4 ms，game thread 上那 2.9 ms 的顯示與讀取和
+解算並行——和協調者估的一樣，約省 2.9 ms。但 (甲) 是 session 結構的改動，不是一刀。
+
+#### 2026-12-16：「派出前拷、派出後做」的第一塊 SkinDisplay——安全網先立好；這一塊能挪的上限 0.4 ms，而且最大那段有讀者擋著
+
+協調者的裁決：不做 session 雙緩衝，改成一塊一塊把工作挪到派出之後（照 `FinishDeferredStreams` 的路子）；第一塊是 `ShowFrame`
+的 `KK_PreviewSkinDisplay`。
+
+**安全網（先讓它響）**：`FOkNoSessionReadScope`（`KKRustExtract.h`）。派出之後那段（`FinishDeferredStreams`，有解算在跑時）
+立這個範圍；範圍裡任何 session 讀取（每次都經過 `FOkSessionHandle::Sync`）在 log 報 Error
+`OK session read during the pair's solve: … (waited for it / the solve happened to be done; caught N)`，前 20 次與每第 1000 次。
+反面測試：`ok.Anim.PairDeferredProbe 1` 在那段裡故意讀她的 session 一次。實機（編輯器建置）：探針關著的整趟 **0 行**
+（現在已經挪過去的工作都不讀 session），一開探針同一幀就響（`caught 1`、`2`，第 3 次是 `waited for it`），20 行後轉成每千次一行。
+
+**這一塊的細分**（編輯器建置 `E120SD1216`，每個角色每幀；一幀兩個角色）：
+
+| `KK_PreviewSkinDisplay` 0.58 | ms | 讀 session？ |
+|---|---:|---|
+| `KK_GpuPoseRead`（GPU 路徑的 palette 從 session 讀出） | 0.19 | **是——它本身就是拷貝** |
+| `KK_SkelPoseApply`（把拷好的骨架姿勢套到元件） | 0.15 | 否（讀 `Pose` 拷貝） |
+| `KK_GpuPoseBounds`（用拷好的 palette 算包圍盒） | 0.06 | 否 |
+| `KK_SkelPoseBuild`（骨架姿勢從 session 拷出） | 0.06 | **是——拷貝** |
+| `KK_PrivateGpuDisplay`（送 GPU 顯示） | 0.05 | 讀幾個小值（`MorphCount`、版本） |
+| 其餘（native skin、shared bounds…） | 0.07 | |
+
+拷貝已經存在（`GpuPoseRead`、`SkelPoseBuild` 就是把 session 拷成我們自己的陣列），所以「派出前拷」不用多花。能挪的是
+`SkelPoseApply` 與 `GpuPoseBounds`，一幀合計約 **0.42 ms**（兩人）——**低於 0.6 ms 的散布，就算挪成也量不出來**。
+
+**而且最大那段 `SkelPoseApply` 有讀者擋著**：套好的姿勢在派出前就被讀——
+- H 面板的 `HBone`（`OKHScene.cpp:3917`，讀 `BodySkel->GetBoneLocation`）：入口、髖、胸、大腿……，也就是**他的瞄準**（`AimPenis`）、
+  肚皮隆起、背後折回的輸入。挪到派出後，它們讀到的是上一幀的姿勢——就是協調者否掉的「用 N−1 瞄 N+1」。
+- 同一個函式接著的 `UpdateRigidFollowers`（`KKPreviewActor.cpp:9987`，`GetSocketTransform`）。
+要挪它，得先把這些讀者改成讀 `Pose` 拷貝（等價、但每一個讀者都要改），那是另一刀。
+
+**結論**：這一塊不拆。照規矩「省不到 0.6 就說量不出來」，**SkinDisplay 能挪的上限 0.42 ms 量不出來**；安全網與細分 scope 留著，下一塊用得上。
+
+#### 2026-12-16：ReadBulge、脸、大腿能不能挪（读码＋现成 trace，没占机器）
+
+> **读数污染注记**：`fe035be4a` 那趟（`E120SD1216`）与下面引用的同一个 trace，建置时 e-cardload 在 `Tools/ok-extract/src/outfit_gaps.rs`、
+> `catalog_textures.rs` 的**未提交改动**可能已在树里、被一起编进二进位。提交内容只含我自己的档；但**读数是在混了别人未提交码的二进位上量的**。
+> 以后量测前先 `git status --short`，有别人的未提交改动就注在读数旁边。
+
+**数字**（`E120SD1216`，编辑器建置，game thread，每帧）：`OK_HReadBulge` 0.65（`OK_HBackClip` 0.26、几乎全是 `KK_NativeBackExit`；
+`OK_HSkinCheck` 0.24；`OK_HWrap` 0.12）；`KK_PairFace` 0.18×2 人＝0.35；`KK_PairThighJiggle` 0.20。stage 那趟（`E120GT1216`）的 ReadBulge 是 1.05、BackClip 0.66——
+**同一段在两趟差到 0.4 ms**，跟他是否从她背后穿出有关（`BackExit` 只在他深入时跑，每次约 0.31 ms）。
+
+**1. ReadBulge 要挪，Rust 端要什么快照、多大**
+- 它读 session 的四个入口：`SkinCheck`（`belly_bulge::skin_check` → `skin_now`）、`BackExit`（`clip.rs::back_exit` → `posed_body_cached`）、
+  `PenisClipDeltas`（`clip_deltas`）、`BellyWrapTake/Start`。前三个都是「**静止资料（rest 顶点、权重、骨索引、三角形）＋这一帧的 palette**」
+  现场蒙皮。
+- 会随帧变的只有 **palette**（`skel_export::palettes` 的 worlds＋binds，每根骨两个 4×4）：她身体一份、他阴茎一份，几百根骨，**约 40～80 KB**，
+  拷贝是微秒级，而且这些函数本来每次都在算它——**「派出前拷」的成本约等于零，前提是静止资料不用每帧拷**。
+- **难处在 Rust 的借用**：worker 拿着 `&mut OkSession` 时，game thread 不能读同一个 session 里的 `rest_positions`——就算那些栏位解算不写，
+  在 Rust 里也是资料竞争。所以要把她身体／他阴茎的静止资料**共用（`Arc`）或第一次用时拷一份留着**；每帧拷静止资料（她身体约数万顶点，MB 级）
+  会吃掉一大半，那就跟 SkinDisplay 一样不该拆。
+- **读者**：ReadBulge 算出的 `SkinWorst`／`SkinNormal`／`bBellySide` 只在**下一个 tick** 的 `AlignHim`（`OKHScene.cpp:4920～4930`）被读；
+  同一帧派出前的瞄准（4772～4812）读的是上一个 tick `AlignHim` 设的值。**挪到派出后、同一帧内做完，时序不变**。morph 上传本来就 `RunLate`。
+  这一点比 SkinDisplay 好——它没有 `HBone` 那种派出前的读者（它自己用 `HBone`，那读的是元件骨骼，worker 不写）。
+
+**2. 脸 0.35、大腿 0.20 的读者**
+- 输出没有派出前的读者：脸的结果是视线与 morph 权重（元件上），大腿的 morph 上传已经 `LateDisplay` 了。
+- **但它们自己读 session**：脸是 `Session.StepEyeLook`（Rust 里一步视线）与 `ApplyMouth` 里的 `Session.SkinPalette`、`MorphAt`、`RawMorph`、
+  `MorphCount`、`FaceDefaultRate`；大腿是 `Session.ThighJiggle`、`ThighJiggleCloth`。挪了安全网会响。
+- 所以这两块**不是「不必碰 Rust」的干净候选**：跟 ReadBulge 一样要 Rust 端快照。
+
+**3. BackClip 有没有「同一件事做好几遍」（只看）**
+- `back_exit` 每帧把**她整个身体**蒙皮一次（`posed_body`，rayon），再对每个三角形做射线；以 palette 杂凑快取，所以同一帧第二次呼叫（lead）不重算。
+- 但同一个姿势 N，她的身体在**好几处各蒙皮一次**：worker 上的解算（`CoverField::prepare`，她的衣服贴皮肤）、game thread 的 `back_exit`（全身）、
+  `skin_now`（入口附近）、`BulgePast`（隆起顶点，每四帧）、`ThighJiggle`；`palettes()` 也在每个函数里各算一次。
+  **像 `frames` 那样的重复味道是有的**，但这次是**不同的顶点子集、不同的表示**，是否位元相同没有验证——要用 `a64e88d7f` 那种自检先比过才能说。
+- `clip_deltas`（他阴茎折回）每个顶点做一次 4×4 反矩阵；这一趟它几乎是 0（他没从背后穿出）。
+
+**结论**：派出前约 1.2～1.6 ms 可挪的工作（ReadBulge 0.65～1.05、脸 0.35、大腿 0.20）**全部都要 Rust 端快照**，没有不碰 Rust 的块。
+共同的那一份就是「姿势 N 的 palette＋共用的静止资料」——**一份快照可以同时喂 ReadBulge、大腿、脸的 `SkinPalette`**，所以若要做，
+应该是**一次做一份快照、三块一起挪**，合计才过得了 0.6 ms 的散布；分开拆每块都在 0.2～0.6 之间，会得到一堆「量不出来」。
+
+#### 2026-12-16：那两成的大头找到了——11-27 加的 H 面板视线（`TickLook`）让 game thread 每帧在中途等完整个解算
+
+**锚点与条件**：11-14 的最好读数是 `f631f731e`（11-14 11:30，`ok.ClothGpu` 预设改 2）那一轮：EGalCloth11 loop 126.8～128.2、
+EGalCloth12（预设 2，不下指令）loop 129.9；同日 EGalCloth10 配对推进 4.0～4.1 ms。文件只记了蘭全穿正常位、安静机器 ABAB；
+**背景、镜头、解析度、取数法都没记**（12-16 已查过：背景是两成里的大头之一，见上「场景能解释大部分」）。
+**旧版二进位已经不在**（`Saved/StreetSocial/Build` 只剩 12-15 之后的 stage，`Saved/Profiling` 只有 12-16 的 trace），
+而重建 11-14 的码要另开 worktree、全量编 UE 与 Rust，且旧码读不了今天的基础库与 OK 卡（11-24 之后的 `modsindex` schema 2、
+12 月的严格卡），**同一场景就开不起来**——所以没有走「HEAD 对旧版各量一次」，改用下面的办法。
+
+**看出来的结构差**：今天的 game thread 一帧（`E120GT1216`，795 帧）：
+
+| 段 | ms |
+|---|---:|
+| 帧首 → 派出解算 | 3.38 |
+| 派出后的其他工作 | 1.86 |
+| **`OK_HTickLook` 里 `KK_SessionSharedWait`（等解算做完）** | **4.02** |
+| 等完之后到帧尾 | 0.94 |
+| 合计 | 10.23 |
+
+`TickLook`（`OKHScene.cpp:3079`）是 **2026-11-27 `50775a5f0`「1 对 1 视线照原作」加的**，11-14 的 `OKHScene.cpp` 里没有这个函数。
+它每帧呼叫 `Girl->SetEyeLookTarget`／`SetHeadLookTarget`（写 session），而 session 有解算在跑就等（`FOkSessionHandle::Sync`）——
+于是 game thread 在帧中间**等完整个解算**，解算变成串在帧里：帧长 ≈ 派出时刻＋解算 5.9＋尾巴 0.94。没有这个等待时（11-14 的结构），
+解算的结果在下一帧 `Advance` 开头才等，帧长 ≈ 派出前的工作 2.93＋解算 5.9 ≈ **8.8 ms**。
+
+**验证（用现成开关，没改码）**：`ok.HScene.Gaze`（`CVarHGaze`，0 是「as before」＝视线表不接管、不写 session）。stage `E120PM1216`
+（程式码 `842959127`，打 stage 与量测时 `git status` 都只剩生成档），沙盒 E120，1920×1080，独占，无 trace，蘭（9）正常位、锁住、
+`WLoop`，灰色背景，`orbit [0,12,200]`，`ok.ClothGpu 2`；同一行程 Gaze 1 0 1 0 1 0，每次读回（`LastSetBy: Console`）、等 5 秒、
+6 次 `/fps`（前后读状态，0 笔丢弃）：
+
+| `ok.HScene.Gaze` | FPS | game ms | pair advance ms |
+|---|---|---|---|
+| 1（今天的预设） | 99.1、96.0、93.9（平均 96.3） | 9.4、10.9、10.1 | 2.80、3.00、3.14 |
+| 0（11-14 的行为） | 112.6、113.7、116.1（平均 114.1） | 7.6、9.4、8.3 | 5.23、5.31、5.14 |
+
+- **差 18 FPS，帧长约 10.4 → 8.8 ms（−1.6 ms）**，远大于 0.6 ms 的散布，而且正好落在上面推的 8.8 ms。
+- Gaze 0 时 pair advance 变成 5.2 ms：等待没有消失，是**挪回了 `Advance` 开头**（`SyncAsync` 的 `PendingSolve.Wait`），那里的等待和帧里的其他工作是重叠的。
+- **所以「一个月掉两成」里，约 1.6 ms（96 → 114 FPS）是 11-27 加的视线每帧写 session、把解算串进帧里**；其余（114 对 11-14 的 126～130，约 0.8～1 ms）
+  是派出前的工作或解算本身变胖，**没有旧版二进位就分不出是哪一段**（wrap 那一家子是候选，派出前 ReadBulge 0.65～1.05）。（2026-12-16 校准后补：其中一部分可能根本是量法差异，见「校准量具」与「新基线」两节，不要当成程式退步再查。）
+- 只回答「哪一段变长了」，没有修。修法的方向（不在这一刀）：视线目标照 `UpdateHeadLookTarget` 那样在派出前设（`KKPairedPlayback.cpp:103` 那一排），不要在帧中间写 session。
+
+#### 2026-12-16：视线不再在帧中间等解算——Gaze 1 追上 Gaze 0（95.6 → 109.2 FPS）
+
+**改法**（`KKPreviewActor.cpp`、`KKPreviewActor.h`、`KKRustExtract.h`、`KKPairedPlayback.cpp`）：
+- `SetEyeLookTarget` 等的不是写入，是它读 `Session.EyeLookPatternCount()`（一个常数）。改成：没有配对解算在跑时照旧问、并记下；解算在跑时用记下的值，**不碰 session**。
+- `SetHeadLookTarget` 真的写 session（`SetHeadLook`）。改成：配对解算在跑时（`FOkSession::IsSharedSolveRunning`，不等待地问）**先记下**（同一个 actor 座标换算，值不变），
+  在下一次派出前那一排（`UpdateHeadLookTarget` → `FlushHeadLookTarget`，`KKPairedPlayback.cpp:103`）写进去；配对停止时也交出去。
+  **时序不变**：以前的写入要等这一帧派出的解算做完才写得进去，只赶得上下一次派出；现在一样是下一次派出前写。
+- `FollowHeadLookCamera` 之后叫的会盖掉先记下的那个（后来的赢，和以前循序写入一样）。
+- **读卡器、OK Studio、人群不受影响**：它们没有配对的共用解算（`IsSharedSolveRunning` 永远 false），走原本立刻写入那条路；
+  OK Studio 直接呼叫 `Session.SetHeadLook`（`OKSceneActor.cpp:2759`），没经过这两个函数。
+- **预设没动**：`ok.HScene.Gaze` 仍是 1，视线照原作的功能留着。
+
+**验证**（共用码规矩）：`cargo check` 两种通过；`cargo test --release --lib` 785 通过／0 失败／604 忽略（与对照相同）；UE `OpenKoikatsu` Development 与 `OpenKoikatsuEditor` 都建过、连结成功。Rust 没动。
+
+**量**（stage 改前 `E120PM1216`＝`842959127`，改后 `E120GZ1216`＝本笔；两次量测时 `git status` 只有生成档与本笔自己的档；沙盒 E120、1920×1080、独占、
+蘭（9）正常位锁住、`WLoop`、灰底、`orbit [0,12,200]`、`ok.ClothGpu 2`；同一行程 Gaze 1 0 交替 4 对、第一对当暖机丢掉、每格 6 次 `/fps` 0 笔丢弃）：
+
+| | Gaze 1 FPS | Gaze 0 FPS | Gaze 1 pair advance |
+|---|---|---|---|
+| 改前 | 97.7、97.0、92.1（平均 95.6） | 114.7、114.6、109.9（平均 113.1） | 3.0～3.4 ms |
+| 改后 | 106.7、111.4、109.6（平均 109.2） | 108.8、108.5、111.3（平均 109.5） | 5.5～5.9 ms |
+
+> **pair advance 从 3.0 变成 5.5～5.9 不是退步**：等待没有消失，是从帧中间的 `TickLook` 挪回了 `Advance` 开头（`SyncAsync` 等解算 N），算进了 pair advance；那里的等待和帧里其他工作重叠，帧反而短了 1.3 ms。比 pair advance 时要看 Gaze 设定与这一笔前后。
+
+- **改后 Gaze 1 和 Gaze 0 已经没有差别**（109.2 对 109.5）：视线不再拖慢一帧。Gaze 1 从 95.6 到 109.2（+13.6 FPS，约 −1.3 ms）。
+- 改后的 109 比改前那一行程 Gaze 0 的 113 低约 0.3 ms：两个不同的游戏行程，在 0.6 ms 的散布里，**没有追到「114」这个数**，照实记。
+- trace（各 6 秒，Gaze 1）：`KK_SessionSharedWait` **改前每帧 1 次、3.82 ms；改后 0 次**；等待挪回 `Advance` 开头的 `KK_PairOKWait`（改后 2.79 ms／帧，和帧里其他工作重叠）。帧长平均 9.77 → 8.39 ms（中位 9.40 → 8.16）。
+- 安全网：两趟探针都关着，`OK session read during the pair's solve` **0 行**；`Head look target … refused` 0 行。
+
+**画面**（`Play-20261216T080423`＝改前、`Play-20261216T080830`＝改后，`control_shots/shot.0001～0009.png`；状态与 H 面板的视线读数两趟相同）：
+- 插入后静止（`InsertIdle`，视线表：眼与头看他的胯下）：前／侧／近三个角度 `image_diff` 只有 426～622 个像素不同（约 200 万里），集中在她眼睛附近（随机眨眼与眼动），身体与头的方向相同。
+- `WLoop`（眼看他的脸、头看镜头）：动画相位不同，不能逐像素比；看图两边都是头转向镜头、眼睛看过来。
+- **这一趟没有拍到「视线该转开」的情形**：经过的三个状态，规则给的目标都是他的胯下、他的脸、镜头，没有 `direction`。要验那一种，得找规则给 `direction` 的状态再拍一次。
+  - **查过资料，这个缺口是真的、不是理论上的**（`h_look.json`：362 个样式里 248 个的眼或头目标是 4～11 的方向盘；143 张表 2569 行里 132 行会走到它们；头也会转向方向盘，不只眼睛）。正常位（`neck_khs_f_00`）一行都没有，所以这趟拍不到。插入类会给的：**背面騎乗位（02:44）`SLoop`、背面側位（02:45）`IN_A`／`OUT_A`／`Pull`／`Drop`，床／正座／膝立て背面座位（02:48～50）每个 18 行、フェンス後背位（02:21）`Idle` 无语音时**；爱抚（`neck_kha_f_*` 的 `A_`／`M_`／`S_Idle`）与手コキ 52 也有。
+  - **下次刚好走到上面任一状态时顺手拍一张**，不专程开一趟：延后写入对所有目标种类是同一条路（`SetHeadLookTarget` 只看 `IsSharedSolveRunning`，不看目标是什么），方向盘的目标点在 `TickLook` 里用 `HBone` 算，那段没有改。
+
+#### 2026-12-16：改完之后是谁在决定帧长——还是 game thread，但它等的是解算（关键路径＝派出前的工作＋解算）
+
+协调者看到的矛盾：trace 帧长 8.39 ms（≈119 FPS），`/fps` 却是 109.2（≈9.17 ms）。**两种读数分开看**：
+
+- **不开 trace（`/fps` 的四个数，改后 Gaze 1 那三格）**：帧 9.17、game 9.07（9.2／8.7／9.3）、render 5.2（5.4／5.4／4.7）、GPU 3.9（4.0／3.8／3.9）。**game 贴着帧，render 和 GPU 各差 4～5 ms** ⇒ 是 game thread 在决定帧长，不是 render／GPU。（`/fps` 没有 RHI 那一格。）
+- **开 trace（`E120GZT_after`，729 帧）**：帧与帧首尾相接（两次 `FEngineLoop::Tick` 之间 0.001 ms），**game thread 里没有任何等 render thread 的计时**；render thread 每帧有 3.94 ms 在 `WaitForTasks`（闲着），RHI 的 `RHI_Translate` 3.09 ms。和上面同一个结论。
+
+**但 game thread 自己的工作只有 5.6 ms，另外 2.79 ms 是在 `Advance` 开头等解算**。一帧（trace，改后）：
+
+| 段 | ms |
+|---|---:|
+| 帧首 → `Advance` | 0.41 |
+| `KK_PairOKWait`（等上一次派出的解算） | 2.79 |
+| 等完 → 派出下一次解算 | 2.49 |
+| 派出之后到帧尾 | 2.70 |
+| 合计 | 8.39 |
+
+解算在 worker 上：派出在 5.70，下一帧 3.20 做完 ⇒ **解算 5.90 ms**。所以稳定下来，**帧长＝解算 5.90＋「等完到派出」那段 game thread 工作 2.49**；派出之后（2.70）与 `Advance` 之前（0.41）的工作都藏在解算底下（合计 3.11，比解算短 2.79，正是那段等待）。
+
+对下一刀的意思：
+- **缩派出之后的 game thread 工作：一毫秒都换不到 FPS**（还有 2.79 ms 余裕）。
+- **缩派出之前那 2.49 ms，或缩解算本身（5.90 ms，含 cloth_px、配件动态）：1 比 1 换到帧长**。把 ReadBulge／脸／大腿从派出前挪到派出后，在搬过去的量不超过 2.79 ms 之前也是 1 比 1。
+- render thread 约 4～5 ms、GPU 3.9 ms，离 8.3 ms（120 FPS）都还远。
+
+**trace 帧长 8.39 对 `/fps` 9.17 的 0.8 ms 差，没有查明**。已知的差别：`/fps` 取的是引擎的 `GAverageFPS`，量测时脚本每一格前后都向控制通道读 H 面板状态（读的回复在 game thread 上组），trace 那 6 秒没有任何请求；改前也一样差（trace 102.4 FPS 对 `/fps` 95.6）。这是假说，没量过；要分，得在同一个行程里「只 `/fps`、不读状态」对「照旧读状态」交替一次。
+
+#### 2026-12-16：校准量具——`/fps` 旧读法把自己压低约 8 FPS；视线修好后实际已在 120
+
+**量法**：stage `E120GZ1216`（`a0ce4e838` 的码；量测时 `git status` 只有生成档），同条件（蘭、正常位锁住、`WLoop`、灰底、`orbit [0,12,200]`、`ok.ClothGpu 2`、`ok.HScene.Gaze 1`）。
+同一个行程 A B Q 交替四轮、第一轮当暖机丢掉：
+- **A**：只读 `/fps`，1 秒一次、6 次，中间不送任何别的请求；首尾两次的 `pair_frames`／`seconds` 另算「配对姿势每秒画几帧」。
+- **B**：旧读法（`fps6`），每一格前后各读一次 H 面板状态。
+- **Q**：读一次 `/fps`，6 秒完全不送请求，再读一次；只用 `pair_frames` 差÷秒数差（游戏自己数的，不是平均）。
+
+| 读法 | 三轮 | 平均 |
+|---|---|---|
+| A：只读 `/fps` | 120.6、115.4、122.0 FPS（同一窗的 pair 帧率 120.6、119.1、120.6） | **119.3**（pair 120.1） |
+| B：旧读法 | 113.8、111.0、108.9 FPS | **111.2** |
+| Q：安静窗口的 pair 帧率 | 121.5、118.9、120.8 | **120.4** |
+
+- **成立**：旧读法每格前后的状态请求（回覆在 game thread 上组）被算进了 `GAverageFPS`，压低约 8 FPS（约 0.6 ms）。
+  A、Q 与 trace 的帧间隔（8.39 ms ≈ 119.2 FPS）三者一致，所以 **trace 8.39 对 `/fps` 9.17 那 0.8 ms，主要就是这个**，不是 trace 改变了读数。
+- **视线修好之后（`a0ce4e838`），这个场景实际已经在 120 FPS 左右**（pair 帧率 120.1～120.4），不是 109。
+- **今晚之前所有用 `pair_adv.lua` 系（`fps6`）量的 FPS 都偏低约 0.6 ms**：同一趟里的差值大致还成立（两边都压低），绝对值不成立。
+  包括「视线 96.3 → 114.1」「改前 95.6、改后 109.2」：差值不变，绝对值各加约 8。
+- Q 那一栏顺便读的「窗尾 `/fps`」（111.3、102.8、122.7）很乱：`GAverageFPS` 刚读完上一个 B 不久，平均里还有 B 的请求，**不能当读数**；只用帧数差。
+- **对「一个月掉两成」的含意（只记，不追）**：11-14 的 126～130 是哪种读法没记。若当时也是每格前后读状态，那今天的同读法该拿 111 去比；
+  若当时只读 `/fps`，就拿 119 去比。**剩下那约 1 ms 有一部分可能是量法，不是程式**——仍是待答项。
+  **注意（2026-12-16 协调者）：别把这 1 ms 当成程式退步再查一轮**——11-14 的读法没记，而 B 法本身就压低约 0.6 ms；灰底在不同行程之间也会差约 0.3 ms（新基线一节：同条件 120 对 125）。
+- 以后的量测脚本：取数窗里只读 `/fps`（或只用 `pair_frames` 差），状态在窗前窗后确认。规矩写进 `Docs/MEASUREMENT_RULES.md`。
+
+#### 2026-12-16：新基线（冻结）——视线开着，街区背景＋玩家看到的镜头约 116 FPS，灰底实验条件约 125
+
+**条件**：stage `E120GZ1216`＝码 `a0ce4e838`（量测时 `git status` 只有生成档），沙盒 E120，1920×1080，独占（slot1、街区暂停旗标），
+蘭（girl 9）全穿、正常位（1046）锁住、插入后 `WLoop`，`ok.ClothGpu 2`，**`ok.HScene.Gaze 1`（预设，视线照原作）**。
+**读法只用 A／Q**（见上「校准量具」）：A＝只读 `/fps`、1 秒一次、窗内不送别的请求，取同一窗的配对帧数÷秒数；Q＝6 秒完全不送请求的配对帧数÷秒数。
+同一个行程先量玩家条件、再切灰底，各丢第一轮暖机。
+
+| 条件 | A：配对帧数÷秒 | Q：配对帧数÷秒 | 帧长 |
+|---|---|---|---|
+| **街区背景（`背景：街道`，进 H 时的预设）＋预设镜头（没下 orbit）** | 115.3、114.7、115.3（平均 115.1） | 115.5、117.0、115.8（平均 116.1） | **约 8.65 ms** |
+| 灰底＋`orbit [0,12,200]`（今晚的实验条件） | 124.8、125.0（平均 124.9） | 126.1、124.1（平均 125.1） | 约 8.0 ms |
+
+截图：`Saved/StreetSocial/Play-20261216T082534/control_shots/shot.0001.png`（街区，玩家条件）、`shot.0002.png`（灰底）。
+
+**这套读数是在什么 H 设定下量的（2026-12-16 补，只读 log，没重量）**：今晚 E120 沙盒的 38 个行程（含本节 `E120GZ1216` 四趟、灰底那趟、trace `E120GT1216`／`E120GZT_*`／`E120W_*` 那几趟）
+`game.log` 那一行都是同一份 `H settings inherited: file=…/Sandbox/E120/HSettings.ini … keys=63 not_default=13`（启动器带 `-Sandbox` 时从玩家的 `%LOCALAPPDATA%/OpenKoikatsu/HSettings.ini` 复制一份后冻结，`Tools/run_street_social_development.lua` 648～655 行）；
+**`Mirror=0`、`Mirror2=0`（两面镜子都关）**，但 **`Puddles=1`（预设 0：4 滩水、90 cm，进场时打开 SSR，地板每 2 秒拍一张 256² 的照片）**，另有 `EyesCamera=0`（预设 1，她的眼睛不追镜头）、`HerRate`／`HisRate 1.4`（预设 1）、阿嘿颜／舌头／瞳孔数项、两面镜子的距离 120（镜子关着，无影响）。
+⇒ 本节与上下几节的 render／GPU 数字是在**比产品预设多了水坑＋SSR** 的条件下量的（方向上只会让 GPU 更重，「GPU 离帧长还远」的结论不变，但数字偏高）；视线那几节是在 `EyesCamera=0` 下量的，产品预设 `EyesCamera=1` 的眼睛追镜头那条路今晚没量过（下面产品预设那一组补上）。
+**38 个行程读的是同一份副本、同一组 13 项** ⇒ 今晚整批读数是**同一个条件**，彼此之间仍然可比（今晚所有差值成立），不是「今晚的数字全废」。
+
+**基线分两组**：
+
+**组一、实验条件（上表，今晚那批）**：沙盒 E120（玩家设定副本，水坑开、眼睛不追镜头、`HerRate`／`HisRate 1.4`），街区约 116、灰底约 125。今晚所有前后对照都在这一组里比。
+
+**组二、产品预设（2026-12-16 11:49，一趟；以后要比的是这一组）**：stage `E120GZ1216`（码 `a0ce4e838`，`git status` 只有生成档），**新沙盒 E120D，启动前放一份空的 `HSettings.ini`**；
+log 确认 `H settings inherited: file=…/Sandbox/E120D/HSettings.ini … keys=0 not_default=0: (none: every setting at its default)`，`H scene: her eyes on the camera on`，没有 `puddles down` 那行；
+cvar 读回 `Puddles 0`、`EyesCamera 1`、`Mirror 0`、`Mirror2 0`（都是 `LastSetBy: Constructor`）。街区背景（`背景：街道`）＋预设镜头，`ok.ClothGpu 2`，独占（slot1、暂停旗标）。
+同一行程 `ok.HScene.Gaze` 1／0 交替（每次设定后读回），每格 A 一次＋Q 一次，第一轮（1、0 各一格）丢作暖机，配对帧数÷秒：
+
+| Gaze | A | Q | 平均 |
+|---|---|---|---|
+| **1（预设）** | 96.5、101.9、94.7 | 93.4、91.6、94.1 | **约 95** |
+| 0 | 91.8、94.7、94.2 | 93.7、92.4、96.4 | 约 94 |
+
+截图：`Saved/StreetSocial/Play-20261216T114907/control_shots/shot.0001.png`（Gaze 1）、`shot.0002.png`（结束）；脚本 scratchpad `prod_fps.lua`。
+
+- **产品预设下 Gaze 1 约 95 FPS，和 Gaze 0 没有差**（同一行程交替，两边的散布 91～102 完全重叠；Gaze 1 的平均还略高）⇒ 视线那笔修正（`a0ce4e838`）在 `EyesCamera=1` 那条路上也成立，视线不再让帧变短一截。
+- **这一组的绝对值（约 95）不能拿来和组一的 116 比**：E120D 是**全新存档**，不只设定不同 —— 截图里男主角名字（金城武 vs 阿明）、两人在街区的位置（石板地 vs 草地）、她的头饰都不一样，世界里画的东西与模拟的状态都换了。
+  这约 2 ms 是设定（眼睛追镜头等）还是存档／地点造成的，**这一趟分不出来**；要分，得开一个只差设定的沙盒（复制 E120 的存档、换空的 `HSettings.ini`），再交替量。是否要量由协调者决定。
+- 这一趟的读数比组一散（91～102，组一 115～117）；log 里每帧的 `line pass delivered … cf_Ohitomi` 与 `LogOKPhysX … frame rows` 洪水两组都有（组一那趟反而更多），不是这一组独有的差别。
+
+- **玩家真的会看到的条件，没有到 120**：约 116 FPS，差约 0.3～0.35 ms。**灰底比街区快约 0.65 ms**（同一行程）。
+- **规矩：同一条件在不同游戏行程之间会差约 0.3 ms**（灰底这一趟 125，上一趟校准 120）。**跨行程比较，差要大于 0.3 ms 才算有差；要比小于这个数的东西，只能在同一行程里交替。**
+- A 那一栏同时读到的 `GAverageFPS`（街区 110.3、112.4、113.9）比同一窗的配对帧数低 2～4：它是往前平均，窗首还带着前一个动作；**以帧数为准**。
+- **以后 H 场景的读数一律用 A 或 Q 法，报配对帧数÷秒数；B 法（`fps6`，每格前后读状态）的历史读数偏低约 0.6 ms，不要和新数混用。**
+- **待决项（协调者 2026-12-16 裁决，不在无人值守时开）**：Rust 快照那一刀——`skin_check`／`back_exit`／`clip_deltas`／`belly_bulge::past`／`thigh_jiggle`，
+  加脸的 `StepEyeLook`（写入）与 `ApplyMouth` 的读取，加 C++ 端；把派出前的 ReadBulge 0.70、脸 0.31、大腿 0.19 挪到派出后，上限约 8.3 → 7.2 ms（灰底 trace）。
+  **要开的时候是使用者在场，或有「某场景不到 120」的具体数字**：街区条件就是一个，差约 0.35 ms。开之前先量街区条件下那 0.65 ms 落在哪一条执行绪、
+  是不是在派出前（是 render／GPU 的话，这一刀补不到）。
+
+#### 2026-12-16：街区比灰底慢的那约 0.55 ms 在哪——不在 render／GPU 当瓶颈，在关键路径上（解算＋派出前），经由 worker 抢核心
+
+**量法**：stage `E120GZ1216`（码 `a0ce4e838`；量测时 `git status` 只有生成档），同一个行程依序：街区＋预设镜头 → 灰底＋orbit → 街区＋orbit → 灰底＋orbit；
+每个条件先两次 Q（6 秒不送请求，配对帧数÷秒数）、再录 6 秒 trace（`cpu,frame`）、再一次 Q。**FPS 只看不带 trace 的 Q，trace 只拿来归因。**
+
+| 条件（同一行程） | Q（不带 trace） | 同一刻 `/fps` 的 game／render／GPU ms |
+|---|---|---|
+| 街区＋预设镜头 | 115.4、116.1（平均 115.8，约 8.64 ms） | 8.3～9.2／5.1～5.9／4.3～5.6 |
+| 灰底＋orbit | 123.3、123.6（123.5） | 8.0～8.2／4.4～4.6／2.7～3.5 |
+| 街区＋orbit | 113.8、113.6（113.7） | 8.4～10.6／5.5～5.8／5.5～6.7 |
+| 灰底＋orbit（第二次） | 122.5、123.8（123.2） | 8.0～8.3／4.5～4.7／2.9～3.1 |
+
+- **差的是背景，不是镜头**：街区两种镜头都在 114～116，灰底两次都在 123；同一行程里街区比灰底慢约 0.55 ms（8.64 对 8.11）。
+- **GPU 多了约 2 ms（3 → 5～6.7），render thread 多约 1 ms，但都还在帧长以下**：没有一个是瓶颈。
+
+**trace（归因；trace 把差缩到约 0.3 ms，所以只看分配，不看总量）**：
+
+| 段（ms／帧） | 街区预设 | 灰底 | 街区 orbit | 灰底二 |
+|---|---:|---:|---:|---:|
+| 帧（首到首） | 8.84 | 8.70 | 8.72 | 8.23 |
+| 帧首 → `Advance` 等待 | 0.47 | 0.43 | 0.44 | 0.44 |
+| 等解算（`KK_PairOKWait`） | 2.59 | 2.63 | 2.53 | 2.57 |
+| **等完 → 派出（派出前 game thread）** | **2.65** | 2.61 | **2.63** | 2.40 |
+| 派出 → 帧尾 | 3.14 | 3.02 | 3.13 | 2.82 |
+| **解算（派出 → 下一帧等完）** | **6.20** | 6.08 | **6.10** | 5.83 |
+| render thread 忙（扣掉等待） | 4.58 | 4.37 | 4.61 | 4.12 |
+| RHI thread 忙 | 4.13 | 3.61 | 4.19 | 3.44 |
+
+- 四段里**帧长都正好＝解算＋派出前**（6.20＋2.65＝8.84；6.08＋2.61＝8.70；5.83＋2.40＝8.23）：关键路径在两种背景下都一样，没有换成 render／GPU。
+- 街区多出来的落在**解算（约 +0.1～0.35）和派出前（约 +0.0～0.25）**，两者都在关键路径上；render／RHI 虽然也变忙，离帧长还远。
+- **为什么解算会因为背景变慢**：worker 执行绪（32 条，9950X3D 32 逻辑核）上，街区每帧多了约 **11 ms** 的工作（前景任务 44.9 对 34.0 ms／帧）：
+  `RHI_Translate` +3.0、`DrawVisibleMeshCommandsAnyThreadTask` +1.4、`FRDGScatterUploadBuilder` +0.8、`MeshDrawCommandPassSetupTask` +0.7、
+  阴影的 `GatherDynamicMeshElements`／`FGatherShadowPrimitivesTask` 各 +0.5、`SceneVisibility_FrustumCull` +0.5……全是街区场景的绘制工作。
+  同一批 worker 上的 `OKFlexCloth_Solve` 也从 15.8 变 16.4 ms／帧（**它本身每帧就占 worker 约 16 ms**）。解算与派出前的工作和这些绘制任务抢同一批核心，所以变慢。
+- **对待决那一刀的含意**：街区那 0.35 ms 的缺口**在关键路径上**，所以把派出前的 ReadBulge／脸／大腿（合计约 1.2 ms）挪到派出后，**补得到**（只要挪 0.35 ms 以上）。
+  另一条路是减少和解算抢核心的 worker 工作（例如 `OKFlexCloth_Solve` 每帧 16 ms 的 worker 时间），**这一趟只记，不评估**。只归因，没改码。
+
+#### 2026-12-16 收尾（给使用者看的）：1 对 1 帧率今晚做了什么、现在多少、还差什么
+
+- **只有一笔功能改动**：`a0ce4e838`，H 场景的视线（11-27 加的「视线照原作」）不再让每一帧在中间停下来等完配对的姿势计算。视线功能照旧开着、行为不变。其余提交都是量具与文档。
+- **数字（玩家实际看到的条件：街区背景、进 H 时的预设镜头、视线开着，蘭正常位）：约 116 FPS**（一帧约 8.6 ms）。
+  改之前同条件**没有直接量过**；按同一行程里量到的改动幅度（一帧省约 1.3 ms）推回去约 **101 FPS**。
+  **文档里出现的「95.6 → 109.2」是同一笔改动、用旧读法在灰底实验条件下量的数**：旧读法本身把读数压低约 8 FPS，灰底又比街区快，所以那组数字比玩家看到的高、也比真实值低，不是另一笔改动。
+- **离 120 还差约 0.35 ms**，差在每一帧的关键路径上：配对的姿势计算（约 6 ms）加上计算送出前 game thread 要做完的工作（约 2.6 ms）。
+  街区背景的绘制工作在同一批 CPU 核心上和姿势计算抢时间，所以街区比灰底慢约 0.55 ms；画面（render／GPU）本身不是瓶颈。
+- **待决两项，都要使用者在场才开**：
+  1. 把隆起、背后折回、脸、大腿那几块读取挪到计算送出之后（要动 Rust 端与画面上看得到的 morph；挪 0.35 ms 以上就能补到 120，上限约 7.2 ms／帧）。
+  2. 减少和姿势计算抢核心的 worker 工作（最大的一块是布料求解 `OKFlexCloth_Solve`，每帧占 worker 约 16 ms；牵涉调度与布料架构）。
+- **11-14 曾量到 126～130**，今天对不上的那约 1 ms **可能有一部分只是量法不同**（当时怎么读的没记），不要当成程式退步再查。
+- **以后怎么量**：读数只用「只读 `/fps`」或「一段时间不送请求、用遊戲自己数的帧数÷秒数」（A／Q 法），不要在取数时去读游戏状态；
+  要比的两种设定放在**同一个游戏行程里交替**量；不同行程之间同一条件本来就会差约 0.3 ms，跨行程的差小于这个数不算数。
 
 ## 2026-11-18 水槍（體外射精後）獨佔量測
 
@@ -521,6 +1485,21 @@ GC（量測中自然觸發的那次＋量測剛結束那次；最差單幀是那
 - 手的位置兩趟一樣：同一根骨頭 `k_f_mune03L_02`、同一個座標、同一個狀態（`Te_mune_sawari_R`→`Te_mune_D_momu_R`），見兩趟 game.log 的 `Animated item p_handR` 行。這次沒有截圖。
 - 第一次量（`route_j2`）同一幀是 303 ms，這次 0 是 208.7 ms；同版本兩趟之間的差就有這麼大，所以只看同一 stage 交錯跑的這兩趟。
 - 修後這一幀在 `route_k1` 排第 5（前 4 名都在進場）；最長一幀從這項換成進場的 198.8 ms。
+
+### 修第 3 項：證據截圖改在背景壓 PNG（`ok.Interaction.AsyncShot`，`065d8bc4a`；2026-12-15 量）
+
+改法見 `065d8bc4a`：就緒時的 `high-interaction.png` 仍由引擎在下一次繪製時讀回像素，但改綁 `OnScreenshotCaptured`，把 PNG 壓縮與寫檔丟到 thread pool（先寫 `.tmp` 再搬過去）；`ok.Interaction.AsyncShot 0` 是改之前的做法（引擎在遊戲執行緒上壓 PNG）。
+
+量法：stage `EFps1215a`（`74f7b5cf6`，`--skip-cook --skip-base --skip-patch`，`-PatchDir NH1115.patch`），視窗 1920×1080，獨占（`claim --need-gb 60`，`may-build` 回 go，量的時候整機只有這一個 Unreal、沒有編譯行程），**沒有 trace**，`t.HitchFrameTimeThreshold 15` + `stat dumphitches`。同一個執行檔、同一個遊戲行程裡開關一對一九次：先一次暖機（1，不計），再 0 1 1 0 0 1 1 0。每次開之前 `game_exec ok.Interaction.AsyncShot` 讀回，九次都是設定的值、`LastSetBy: Console`。讀數是 game.log 裡「Shared interaction ready」那行之後 0.3 秒內最長的一幀（dumphitches 的 `Thread Hitch` 行）。
+
+| AsyncShot | 第 1 次 | 第 2 次 | 第 3 次 | 第 4 次 | 位置 |
+|---|---:|---:|---:|---:|---|
+| 0（改前） | 187.7 ms | 183.6 ms | 182.6 ms | 179.1 ms | 都在就緒後 +0.22 s |
+| 1（改後） | 49.3 ms | 18.8 ms | 19.6 ms | 57.5 ms | 49.3／57.5 在 +0.09–0.10 s，另兩次沒有突出的幀 |
+
+- 0 的四次都重現了卡頓（179–188 ms，中位 183 ms），量具有接上；1 的四次都沒有。1 那兩次的 49／57 ms 落在就緒後第一、二幀，不是 0 卡頓的那個位置（+0.22 s），暖機那次（1）也是 +0.23 s 的 47.9 ms，沒有 180 ms 級的幀。那一幀約少 125–165 ms。
+- 這段時間其他幀都在 17–21 ms（就緒後幾秒「正在載入」提示還在、兩人剛開始播放），所以 1 的 18.8／19.6 就是一般幀。這不是穩態 FPS 的讀數。
+- 檔案：九張 `high-interaction.png` 都寫出來了（`Saved/StreetSocial/Play-20261215T212833/HighInteraction/<id>/`），全部 1920×1080、2.43–2.86 MB，System.Drawing 都能解碼，沒有殘留 `.tmp`。2.86 MB 的兩張正是 1 的 18.8／19.6 ms 那兩趟：她在另一個房間、背景不同（打開看過一張 2.86 MB、一張 2.43 MB 的，內容正常）。所以 1 那 49／57 ms 有沒有是跟著地點走、還是殘留的讀回成本，這九次分不出來；0 的四次全在 2.43 MB 那個地點。
 
 ## 2026-11-19 讀卡器行程的 RDG 串行對 1 對 1 的代價（e-fork-2）
 

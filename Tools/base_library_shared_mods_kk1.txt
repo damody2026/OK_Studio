@@ -1,0 +1,29 @@
+# KK1（Koikatsu 1）基礎庫 base_kk1 的共用 mod 清單，只放路徑（和 Sunshine 那份
+# Tools/base_library_shared_mods.txt 同一個格式、同一個用途，只是這邊的安裝把 mod 擺在別的資料夾）：
+#   ok-extract <KK1 安裝> --oklib shared-ignore <base_kk1> Tools/base_library_shared_mods_kk1.txt
+# 它產生 base_kk1/shared_mods.txt（庫可以替卡作答的 archive）與 base_kk1/models/.gitignore
+# （哪些錄好的答案可以給別張卡重用；沿用舊檔名，兩個都不進版控）。
+#
+# KK1 這份安裝的 mods/ 只有兩個資料夾：KK_-ExtraMaps（地圖）與 KK_-ExclusivesAndUncensors。
+# **整個 KK_-ExtraMaps 不列**，而且它一個角色模型都不該進庫：`oklib_convert::inventory` 判一個
+# zipmod 是不是角色 mod 的條件之一是「包裡有任何 .csv」，而那些地圖包都有，於是整包被收、連地圖
+# 本身的 bundle 都轉 —— 2026-12-17 第一次轉完多出 842 個模型／6.59 GB，全部來自那個資料夾。
+#
+# KK_-ExclusivesAndUncensors 也不是整個共用：底下的 KK Uncensors 是 UncensorSelector 的身體與
+# 性器（共用），KK Exclusives 則兩種都有 —— Material Editor 的 shader 包與覆蓋原版路徑的修正
+# 是共用的，而換頭、換臉、換身體那一類是第三方角色 mod，**不進庫**，由使用者的遊戲或卡片旁提供
+# （2026-12-17 量到：那一類 39 個模型約 45 MiB）。所以下面是逐項列，不是一行整個資料夾。
+#
+# 2026-12-17 這份安裝的實況：94 個 zipmod，mods_index.db 記到 archives=86 guids=86 overrides=985。
+
+# UncensorSelector 的 KK 身體與性器（整個資料夾）
+mods/kk_-exclusivesanduncensors/kk uncensors/
+
+# 覆蓋原版 abdata 路徑的修正（Sideloader 會蓋掉原版的那一種，和 Sunshine 那份的 stinger722 一行同理）
+mods/kk_-exclusivesanduncensors/kk exclusives/[stinger722][kk]unc outline v1.1.zipmod|abdata/chara/mm_base.unity3d
+mods/kk_-exclusivesanduncensors/kk exclusives/[stinger722][kk]face fixes v2.0.zipmod|abdata/chara/bo_head_00.unity3d
+
+# Material Editor 用得到的 shader 包（ME 資料以名稱指定，整包共用）
+mods/kk_-exclusivesanduncensors/kk exclusives/[nharuka] kkuts v2.3.zipmod
+mods/kk_-exclusivesanduncensors/kk exclusives/[xukmi][kk] vanilla plus v1.3.1.zipmod
+mods/kk_-exclusivesanduncensors/kk exclusives/[xukmi][kk] fx shaders v1.0.zipmod

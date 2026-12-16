@@ -145,6 +145,45 @@ Tools\lua\lua.exe Tools\package_studio_release.lua --tag <Name> --out <新資料
 - 第一次產生的 zip 已改名為 `Studio-20261124-program-f.DO-NOT-USE-needs-schema2-resources.zip`，不能疊在 release-e 上。
 - 這也證明協調者的第 2 點：只靠人工 +1 的版本號一定會漏，要比機器讀得到的子版本。e-cardload 的 `resources_check` 做好後，這項臨時檢查改成呼叫它。
 
+## 7b. 開卡那一項報的是兩件事（2026-12-16）
+
+`Prog1216`（commit `29140b228`，`--resources-from E:\OKIntegPkg\Integ1215E`）自檢只紅一項：
+`luo_tianyi_2024.png` 嚴格開卡失敗，缺 `okLt override abdata/chara/cpo_sailor_b_00.unity3d`。
+訊息是「this program does not open 1 of 10 OK card(s)」——**而那是錯的答案，紅的那一種**：
+
+- 同一張卡用 **Integ1215E 自己的 `ok-extract`**（`ad09dae99`）開，一樣失敗；
+- 同一張卡配 **本機完整基礎庫**開，一樣失敗；該包另外 18 張全過（18/19）。
+
+⇒ 不是「新程式配舊資源」的不相容，是**那張卡自己缺 `okLt` 答案**，每一版程式都開不起來。
+這道閘本來要回答的是前者，卻把「取樣裡剛好有一張壞卡」報成「程式包不能用」——會讓人直接丟掉
+一個通過了全部程式檢查的包。
+
+**修法**：開卡失敗時，自動**再用參照完整包自己的 `ok-extract` 開一次同一張卡**。
+
+| 新程式 | 參照包的程式 | 判成 |
+|---|---|---|
+| 失敗 | 失敗 | 參照包那張卡自己的缺口：列出卡名與缺口，**不算程式失敗**，但那一項寫成 `NOT GREEN 9/10` 並記進 `selfcheck.txt` 的 `notes`，不會變成一句乾淨的 `ok` |
+| 失敗 | 開得起來 | **維持失敗** —— 這才是這道閘要擋的 |
+| 全部都是「參照包的卡缺口」 | — | **失敗**：那樣一張也沒開成，等於這版程式根本沒被驗過 |
+
+參照包沒有自己的 `ok-extract` 時也維持失敗，並說明「分不出是誰的錯」。
+
+**三支反面測試都真的紅過一次**（`--check-only` 對 `E:\OKPackage\Prog-20261216` 實跑）：
+
+| 臂 | 怎麼擾動 | 結果 |
+|---|---|---|
+| A 把「再開一次」拿掉 | `ref_opened = true` | 紅：又把那張卡報成 `this program does not open 1 of 10` |
+| B 只有新程式失敗 | 新程式那一邊開一個不存在的卡路徑 | 紅：`9 failed`（參照包開得起來的那 9 張），閘沒被拆 |
+| C 一張也沒開成 | 兩邊都當成失敗 | 紅：`all 10 card(s) ... never checked against those resources` |
+
+附帶抓到第四個會騙人的量具：缺口那段字原本用 `needs[^:]*:` 取，會停在那句建議裡 `X:/NoGame` 的冒號，
+把半句建議當成缺口印出來。改成取 `completes it): ` 之後才是 `okLt override abdata/chara/cpo_sailor_b_00.unity3d`。
+
+**那張卡本身還沒修**：本機 `Content/CharacterCards/{StreetHeroines,RefCards20261109}/luo_tianyi_2024.png`
+與包裡那張 **SHA-256 完全相同**（`84BECEC0…A010A`），所以本機修得了。`okLt` 的缺口 `seal` 補不了，
+要 `ok_cards.lua remake <卡> --game <遊戲>`（`okId`、語音、暱稱、捏人參數原樣保留），等機器空了再做。
+已出貨的 `Integ1215E` 裡那張不去動。
+
 ## 8. 待辦
 
 - **`ok_resources_check` 進樹後要接的地方**（e-cardload 負責寫這個檢查，介面已對好）：

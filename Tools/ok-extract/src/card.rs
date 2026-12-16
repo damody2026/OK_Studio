@@ -658,7 +658,11 @@ fn parse_material_editor(
     out.extend(disabled);
     out.extend(shadows_only);
     if !out.is_empty() && card_diagnostics_enabled() {
-        eprintln!("ok-extract: material editor renderer off {}", out.len());
+        // **Which ones**, not just how many: a count cannot be acted on. 拾光's two white puff sleeves are missing
+        // from her upper arms and this line said `off 7` without naming one of the seven (2026-12-17).
+        let mut names: Vec<String> = out.iter().map(|(ot, coord, slot, name)| format!("{ot}/{coord}/{slot} {name}")).collect();
+        names.sort();
+        eprintln!("ok-extract: material editor renderer off {}: {}", out.len(), names.join(", "));
     }
 }
 fn parse_material_editor_visibility(plugin:&Value,out:&mut std::collections::HashSet<(i32,i32,i32,String)>,requested:&str) {
@@ -2480,29 +2484,89 @@ pub fn worn_shoes_type(card: &CardInfo) -> u8 {
 ///   `fileStatus.visibleSonAlways = (StudioAPI.InsideStudio ? visibleSonAlways : DisplayPenis)`
 ///   (kk_decomp `KK_Plugins/KK_UncensorSelector/KK_Plugins/UncensorSelector.cs:468`).
 ///
-/// So a card freshly added in CharaStudio -- the only original we can compare a card reader against, the same
-/// reference the Status decision uses -- draws **no son, whatever `DisplayPenis` the card carries**: card 12 says
-/// `DisplayPenis = true` and the original still draws none (B 線 2026-12-04). Its mesh is still loaded and attached,
-/// exactly as the plugin loads it; this is only the active gate.
+/// So a card freshly added in CharaStudio draws **no son, whatever `DisplayPenis` the card carries**: card 12 says
+/// `DisplayPenis = true` and the original Studio still draws none (B 線 2026-12-04). Its mesh is still loaded and
+/// attached, exactly as the plugin loads it; this is only the active gate.
 ///
-/// `OK_VISIBLE_SON=1` turns it on, which is what the H scene and the one-on-one need (`visibleSon` is set there:
-/// `HSceneProc.cs:2518`), and is the positive control for this gate.
-pub fn son_is_drawn() -> bool { son_is_drawn_with(std::env::var("OK_VISIBLE_SON").ok().as_deref()) }
+/// **Outside Studio it is the other way round** (2026-12-16, read again from kk_decomp): the game's own
+/// `ChaControl.cs:243` sets it false only for a female (`_sex == 1`), and UncensorSelector then writes
+/// `visibleSonAlways = DisplayPenis` (`UncensorSelector.cs:468`, `DisplayPenis` defaulting to `sex == 0` at `:233`).
+/// The S_Son object is active when this **and** his clothes are off (`ChaControl.cs:1246`, `YS_Assist.SetActiveControl`
+/// requires every flag) -- the H scene's "his bottoms off shows it" (`OKHScene.cpp`, `SetGenitalVisible`).
+/// So outside Studio the second gate repeats the first (`DisplayPenis`, `mods::genital_displayed_with`): it is
+/// `true` here and the conjunction is the first gate alone.
+///
+/// Until 2026-12-16 this answered "false unless `OK_VISIBLE_SON` is set" everywhere: the 12-04 cut compared the card
+/// reader with CharaStudio ("the only original we can compare a card reader against") and so copied Studio's special
+/// case onto every open. Nobody set the variable, so the one-on-one's man had no son at all and the reader's
+/// "show it" checkbox showed nothing (Docs/ERROR_LOG.md 2026-12-16).
+///
+/// Which case an open is in is the **caller's** to say, per thread (`SonGateStudio`, FFI `ok_open_son_gate_studio`):
+/// OK Studio adding a card is the Studio case; the card reader, the street, the one-on-one and the H scene are not
+/// (they are the maker and normal play). Not saying anything is the non-Studio answer, so a caller that never heard
+/// of this flag gets the original's behaviour. `OK_VISIBLE_SON` is only a test override now: set and not `0`/`no`/
+/// `false`/`off` forces it on, one of those forces it off.
+///
+/// **Known simplification**: the Studio case here is always `false`, which is right for a card **added** in Studio
+/// (`AddObjectMale.cs:133` assigns `_info.visibleSon`, and `OICharInfo.cs:89` gives it no initializer). The plugin's
+/// line is `InsideStudio ? <the existing value> : DisplayPenis` (`UncensorSelector.cs:468`), so a Studio **scene
+/// loaded** with `visibleSon = true` saved in it keeps true in the original and gets false here. If OK Studio's scene
+/// files ever carry that value, the Studio case has to split into "add a card" and "load a scene".
+pub fn son_is_drawn() -> bool {
+    son_is_drawn_with(std::env::var("OK_VISIBLE_SON").ok().as_deref(), son_gate_is_studio())
+}
 
-/// The decision itself, so both answers are pinned without touching the environment.
+/// The decision itself, so every answer is pinned without touching the environment or the thread.
 /// `pub(crate)` because the decision that actually runs is the **conjunction** of this and
 /// `mods::genital_displayed_with` (`mods::genital_shown`), and a gate on either half alone stays green
 /// when the conjunction loses a conjunct.
-pub(crate) fn son_is_drawn_with(requested: Option<&str>) -> bool {
-    requested.and_then(|v| v.trim().parse::<i32>().ok()).is_some_and(|v| v != 0)
+pub(crate) fn son_is_drawn_with(override_env: Option<&str>, studio: bool) -> bool {
+    match override_env.map(str::trim).filter(|v| !v.is_empty()) {
+        Some(v) => !matches!(v.to_ascii_lowercase().as_str(), "0" | "no" | "false" | "off"),
+        // Studio: the value an added card gets, `OICharInfo.visibleSon` with no initializer. Elsewhere: `DisplayPenis`,
+        // which the first gate already is.
+        None => !studio,
+    }
+}
+
+thread_local! { static SON_GATE_STUDIO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+/// This thread's next opens are a Studio add (`true`) or not (`false`, the default). Thread-scoped because an open
+/// runs on the thread that called it; the caller sets it right around that call **on that thread**.
+pub(crate) fn set_son_gate_studio(on: bool) { SON_GATE_STUDIO.with(|f| f.set(on)); }
+pub(crate) fn son_gate_is_studio() -> bool { SON_GATE_STUDIO.with(|f| f.get()) }
+/// Sets the Studio case for this thread while alive and puts the previous value back on drop -- an early return or
+/// a panic cannot leave a pooled thread in the Studio case, where a later non-Studio open would inherit it and lose
+/// his son only now and then (the hardest kind to find).
+pub(crate) struct SonGateStudio(bool);
+impl SonGateStudio {
+    pub(crate) fn begin(on: bool) -> Self { let before = son_gate_is_studio(); set_son_gate_studio(on); Self(before) }
+}
+impl Drop for SonGateStudio { fn drop(&mut self) { set_son_gate_studio(self.0); } }
+
+#[test]
+fn the_son_gate_is_open_outside_studio_and_closed_for_a_studio_add() {
+    // Nothing set, not Studio: open (the maker, normal play, the H scene). This is the leg the 12-04 cut had wrong.
+    for quiet in [None, Some(""), Some("  ")] { assert!(son_is_drawn_with(quiet, false), "{quiet:?}"); }
+    // A Studio add with nothing overriding: closed (`OICharInfo.visibleSon`, no initializer).
+    for quiet in [None, Some("")] { assert!(!son_is_drawn_with(quiet, true), "{quiet:?}"); }
+    // The test override wins both ways, in both cases.
+    for studio in [false, true] {
+        for on in ["1", "2", " 1 ", "yes"] { assert!(son_is_drawn_with(Some(on), studio), "{on} {studio}"); }
+        for off in ["0", "no", "false", "OFF"] { assert!(!son_is_drawn_with(Some(off), studio), "{off} {studio}"); }
+    }
 }
 
 #[test]
-fn the_son_is_drawn_only_when_something_asks_for_it() {
-    // Nothing asked: the Studio value, false. That is a card opened on its own.
-    for quiet in [None, Some(""), Some("0"), Some("no")] { assert!(!son_is_drawn_with(quiet), "{quiet:?}"); }
-    // Asked: on. The H scene and the one-on-one set this; it is also the positive control for the gate.
-    for asked in ["1", "2", " 1 "] { assert!(son_is_drawn_with(Some(asked)), "{asked}"); }
+fn the_studio_case_is_cleared_when_its_guard_goes_even_on_a_panic() {
+    assert!(!son_gate_is_studio());
+    { let _g = SonGateStudio::begin(true); assert!(son_gate_is_studio()); }
+    assert!(!son_gate_is_studio(), "dropped guard leaves the thread in the Studio case");
+    let r = std::panic::catch_unwind(|| { let _g = SonGateStudio::begin(true); panic!("an open failed"); });
+    assert!(r.is_err());
+    assert!(!son_gate_is_studio(), "a panic left the thread in the Studio case");
+    // Nested: the inner guard puts the outer value back, not false.
+    { let _o = SonGateStudio::begin(true); { let _i = SonGateStudio::begin(false); assert!(!son_gate_is_studio()); } assert!(son_gate_is_studio()); }
+    assert!(!son_gate_is_studio());
 }
 
 #[test]

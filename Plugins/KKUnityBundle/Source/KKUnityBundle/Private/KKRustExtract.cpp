@@ -44,7 +44,19 @@ const ANSICHAR* const NativeTraceNames[]={"KK_NativeValidate","KK_NativeSampleWa
     "KK_NativeMotionPlan","KK_NativeMotionLeaves","KK_NativeMotionBlend","KK_NativeLeafSnapshot","KK_NativeLeafChannels","KK_NativeChannelLookup","KK_NativeChannelSample",
     "KK_NativeAccFrames","KK_NativeAccRadii","KK_NativeAccLeaders","KK_NativeCoverField","KK_NativeCoverPush","KK_NativeCoverLift","KK_NativeCoverPushFrom",
     "KK_NativeSkinNow","KK_NativeSkinGrid","KK_NativeSkinQueries","KK_NativeKeepCover","KK_NativeBulgePast","KK_NativeBackExit",
-    "KK_NativeLiftRise","KK_NativeLiftClear","KK_NativeLiftRings","KK_NativePushAt","KK_NativePushRings","KK_NativePushFlip","KK_NativeClothesStep","KK_NativePxBatch"};
+    "KK_NativeLiftRise","KK_NativeLiftClear","KK_NativeLiftRings","KK_NativePushAt","KK_NativePushRings","KK_NativePushFlip","KK_NativeClothesStep","KK_NativePxBatch",
+    // 65..73: the accessory pass covered end to end (session.rs update_dynamic_accessories_pass); the two *Wait are the
+    // calling thread inside rayon's join, so their exclusive time is waiting for the pool (2026-12-16).
+    "KK_NativeAccPrepare","KK_NativeAccCoverSetup","KK_NativeAccItem","KK_NativeAccJoinWait","KK_NativeAccSerial",
+    "KK_NativeAccSequential","KK_NativeAccFollow","KK_NativeAccFollowWait","KK_NativeAccFollowItem",
+    // 74..78: inside one accessory item.
+    "KK_NativeAccRender","KK_NativeAccCover","KK_NativeAccJiggleFollow","KK_NativeAccClothPx","KK_NativeAccClothGpuMoves",
+    // 79..91: cloth_px::apply end to end, constrain's parts and keep_layers (2026-12-16).
+    "KK_NativeClothPxSetup","KK_NativeClothPxCarry","KK_NativeClothPxLive","KK_NativeClothPxStep","KK_NativeClothPxBlend",
+    "KK_NativeClothPxShown","KK_NativeClothPxWrite","KK_NativeClothPxClamp","KK_NativeClothPxSkin","KK_NativeClothPxSmooth",
+    "KK_NativeClothPxCapsules","KK_NativeClothPxHold","KK_NativeClothPxLayers",
+    // 92: cloth_px frames() (counted: 1 a step with OK_CLOTH_PX_FRAMES_CACHE on, 3 or 4 with it off).
+    "KK_NativeClothPxFrames"};
 std::atomic<uint32> NativeTraceSpecs[UE_ARRAY_COUNT(NativeTraceNames)];
 // Each event's spec is sent the first time it runs with the CPU channel on, as UE's own scopes do: sent at startup (the
 // channel still off until Trace.File / -Trace) it was dropped, and Insights then had no name for any native event.
@@ -136,6 +148,7 @@ bool FOkSession::Prewarm(const FString& GameRoot){
  return bOk;
 }
 void FOkSession::SetThreadBackground(bool bBackground){if(InitBindings())ok_set_thread_background(bBackground?1:0);}
+void FOkSession::SetSonGateStudio(bool bStudio){if(InitBindings())ok_open_son_gate_studio(bStudio?1:0);}
 // The language the few sentences the Rust side puts on screen come back in. It is ours to set -- that library is
 // linked into us and has no way to know what the reader is showing (Tools/ok-extract/src/tr.rs). False: not one of
 // the languages it has a table for, so it fell back to zh-TW.
@@ -453,13 +466,39 @@ bool FOkSession::ClothGpuGarment(int32 Part,TArray<uint32>& Out) const {
 	if(!Handle||Part<0){Out.Reset();return false;}
 	int32 SizeHint=1<<16; // once a garment change: no need to remember
 	return OKClothWords(Out,[this,Part](uint32* P,uint32 Max){return ok_cloth_gpu_garment(Handle,Part,P,Max);},SizeHint); }
-bool FOkSession::ClothGpuMoves(int32 Part,int32 SourceCount,TArray<FVector4f>& OutPerSource,float& OutLongest) const {
+void FOkSession::SetClothGpuVerify(bool bOn){ok_cloth_gpu_verify(bOn?1:0);}
+bool FOkSession::ClothGpuVerifyBase(int32 Part,int32 SourceCount,TArray<FVector3f>& Out) const {
+	Out.Reset();if(!Handle||Part<0||SourceCount<=0)return false;
+	Out.SetNumUninitialized(SourceCount);
+	const int32 N=ok_cloth_gpu_verify_base(Handle,Part,&Out[0].X,uint32(SourceCount));
+	if(N!=SourceCount){Out.Reset();return false;} // -1 nothing worked out this pose, or another garment's vertex count
+	return true; }
+bool FOkSession::ClothGpuVerifyLift(int32 Part,int32 SourceCount,TArray<FVector3f>& OutFollow,TArray<FVector3f>& OutLift,uint32& OutRan,uint32& OutSerial) const {
+	OutFollow.Reset();OutLift.Reset();OutRan=0;OutSerial=0;if(!Handle||Part<0||SourceCount<=0)return false;
+	OutFollow.SetNumUninitialized(SourceCount);OutLift.SetNumUninitialized(SourceCount);
+	const int32 N=ok_cloth_gpu_verify_lift(Handle,Part,&OutFollow[0].X,&OutLift[0].X,uint32(SourceCount),&OutRan,&OutSerial);
+	if(N!=SourceCount){OutFollow.Reset();OutLift.Reset();OutRan=0;return false;}
+	return true; }
+bool FOkSession::ClothGpuVerifyHalvings(int32 Part,int32 SourceCount,TArray<uint32>& Out) const {
+	Out.Reset();if(!Handle||Part<0||SourceCount<=0)return false;
+	Out.SetNumUninitialized(SourceCount);
+	const int32 N=ok_cloth_gpu_verify_halvings(Handle,Part,Out.GetData(),uint32(SourceCount));
+	if(N!=SourceCount){Out.Reset();return false;}
+	return true; }
+bool FOkSession::ClothGpuMoves(int32 Part,int32 SourceCount,TArray<FVector4f>& OutPerSource,float& OutLongest,bool bVerify) const {
 	OutPerSource.Reset();OutLongest=0.f;if(!Handle||Part<0||SourceCount<=0)return false;
+	// ok.ClothGpuVerify: the same moves, worked out by the CPU route for a garment the GPU has (ok_cloth_gpu_verify_moves).
+	const auto Read=[this,Part,bVerify](uint32* I,float* P,uint32 Max){
+		return bVerify?ok_cloth_gpu_verify_moves(Handle,Part,I,P,Max):ok_cloth_gpu_moves(Handle,Part,I,P,Max);};
 	TArray<uint32> Idx;TArray<float> D;Idx.SetNumUninitialized(8192);D.SetNumUninitialized(8192*3);
-	int32 N=ok_cloth_gpu_moves(Handle,Part,Idx.GetData(),D.GetData(),uint32(Idx.Num()));
-	if(N>Idx.Num()){Idx.SetNumUninitialized(N);D.SetNumUninitialized(N*3);N=ok_cloth_gpu_moves(Handle,Part,Idx.GetData(),D.GetData(),uint32(Idx.Num()));}
-	if(N<0)return false;N=FMath::Min(N,Idx.Num());if(N==0)return true;
-	OutPerSource.SetNumZeroed(SourceCount);
+	int32 N=Read(Idx.GetData(),D.GetData(),uint32(Idx.Num()));
+	if(N>Idx.Num()){Idx.SetNumUninitialized(N);D.SetNumUninitialized(N*3);N=Read(Idx.GetData(),D.GetData(),uint32(Idx.Num()));}
+	// -1 verifying: nothing was worked out this pose, which is not "it moved nothing" (the gate must compare nothing).
+	if(N<0)return false;N=FMath::Min(N,Idx.Num());
+	// Dense either way when verifying: a vertex the CPU route did not move must be exactly 0 on the GPU too, and only a
+	// dense expectation sees "the CPU did not move it, the GPU did".
+	if(N==0&&!bVerify)return true;
+	OutPerSource.SetNumZeroed(SourceCount);if(N==0)return true;
 	for(int32 I=0;I<N;++I){if(Idx[I]>=uint32(SourceCount))continue;const FVector3f V(D[I*3],D[I*3+1],D[I*3+2]);
 		OutPerSource[Idx[I]]=FVector4f(V,0.f);OutLongest=FMath::Max(OutLongest,V.Size());}
 	return true; }
@@ -997,8 +1036,22 @@ namespace { std::atomic<int32> GBackgroundCloses{0}; thread_local const FOkSessi
 namespace { thread_local int32 GSharedSolve = 0; }
 FOkSharedSolveScope::FOkSharedSolveScope() { ++GSharedSolve; }
 FOkSharedSolveScope::~FOkSharedSolveScope() { --GSharedSolve; }
+namespace { thread_local const TCHAR* GNoSessionRead = nullptr; std::atomic<int32> GNoSessionReadsCaught{0}; }
+FOkNoSessionReadScope::FOkNoSessionReadScope(const TCHAR* What) : Was(GNoSessionRead) { GNoSessionRead = What; }
+FOkNoSessionReadScope::~FOkNoSessionReadScope() { GNoSessionRead = Was; }
+int32 FOkNoSessionReadScope::Caught() { return GNoSessionReadsCaught.load(); }
 void FOkSessionHandle::Sync() const
 {
+	// Display work moved past the launch of the pair's next solve reads only its own copies: a session read there either
+	// waits for the whole solve (the gain gone without a word) or, without the shared handle, reads what the solve is
+	// writing. Said loudly, the first 20 and then every 1000th (FOkNoSessionReadScope).
+	if (GNoSessionRead && !GSharedSolve && Shared.IsValid())
+	{
+		const int32 Caught = ++GNoSessionReadsCaught;
+		if (Caught <= 20 || Caught % 1000 == 0)
+			UE_LOG(LogTemp, Error, TEXT("OK session read during the pair's solve: %s read a session its next solve is writing (%s; caught %d)"),
+				GNoSessionRead, Shared.IsCompleted() ? TEXT("the solve happened to be done") : TEXT("waited for it"), Caught);
+	}
 	if (!GSharedSolve && Shared.IsValid() && !Shared.IsCompleted())
 	{
 		TRACE_CPUPROFILER_EVENT_SCOPE(KK_SessionSharedWait);
@@ -1906,6 +1959,37 @@ bool FOkSession::AbsentCardMods(const FString& Card,TArray<FString>& Absent,FStr
  const FString Text=UTF8_TO_TCHAR(Buffer.GetData());Absent.Reset();
  if(Result!=0){Error=Text;return false;}
  Text.ParseIntoArrayLines(Absent);return true;
+}
+bool FOkSession::AbsentCardModsIn(const FString& Game,const FString& Card,TArray<FString>& Absent,FString& Error){
+ // **The installation this card's open used**, which is not always the one in the settings: a card inside another
+ // game opens from that one, and asking the configured tree instead listed 55 of 索尼娅's mods as missing while her
+ // 58 parts were on screen, drawn from the 60 zipmods that same open had read (2026-12-17). Empty: falls back to
+ // OK_GAME_ROOT, as the old entry point did.
+ OKPrepareCardEnvironment();TArray<char> Buffer;Buffer.SetNumZeroed(16384);
+ const FTCHARToUTF8 GameUtf8(*Game);
+ const int32 Result=ok_card_absent_mods_in(Game.IsEmpty()?nullptr:GameUtf8.Get(),
+  TCHAR_TO_UTF8(*FPaths::ConvertRelativePathToFull(Card)),Buffer.GetData(),Buffer.Num());
+ const FString Text=UTF8_TO_TCHAR(Buffer.GetData());Absent.Reset();
+ if(Result!=0){Error=Text;return false;}
+ Text.ParseIntoArrayLines(Absent);return true;
+}
+bool FOkSession::DiscoverInstallation(const FString& Card,const FString& Current,FString& Game,FString& How,FString& Error){
+ OKPrepareCardEnvironment();char Buffer[2048]{};
+ const FString Configured=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_BASE_LIBRARY"));
+ const FString Lib=Configured.IsEmpty()
+  ?FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir()/TEXT("IndependentResources/base_v1")):Configured;
+ const FTCHARToUTF8 CardUtf8(*(Card.IsEmpty()?FString():FPaths::ConvertRelativePathToFull(Card)));
+ const FTCHARToUTF8 LibUtf8(*Lib);
+ // What the settings hold now: a real installation gets left alone, anything else is searched past and replaced, so a
+ // folder that was wrong once does not stay wrong (the settings once held this checkout, 2026-12-17).
+ const FTCHARToUTF8 CurrentUtf8(*Current);
+ const int32 Result=ok_discover_installation(Card.IsEmpty()?nullptr:CardUtf8.Get(),LibUtf8.Get(),
+  Current.IsEmpty()?nullptr:CurrentUtf8.Get(),Buffer,UE_ARRAY_COUNT(Buffer));
+ const FString Text=UTF8_TO_TCHAR(Buffer);
+ if(Result!=0){Error=Text;Game.Empty();How.Empty();return false;}
+ FString Rest;if(!Text.Split(TEXT("\n"),&Game,&Rest)){Game=Text;Rest.Empty();}
+ How=Rest.TrimStartAndEnd();Game=Game.TrimStartAndEnd();
+ return !Game.IsEmpty();
 }
 bool FOkSession::CardModSection(const FString& Card,const FString& ModId,bool& bFound,int32& Version,TArray<uint8>& Data,FString& Error){
  const FTCHARToUTF8 CardUtf8(*FPaths::ConvertRelativePathToFull(Card));const FTCHARToUTF8 IdUtf8(*ModId);

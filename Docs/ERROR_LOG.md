@@ -1,3 +1,455 @@
+## 2026-12-17 未解：拾光 上臂的蓬袖不知道從哪裡來（已排除六個方向）
+
+卡片自己的預覽圖上，她的上臂有兩團白色蓬袖；讀卡器開第 0 套畫不出來。**沒查出來**，記在這裡免得下次從頭查一遍。
+
+已經排除的（每一項都有 `OK_DIAG=1` 的輸出為憑，log 留在 `Saved/Tests/kk1-accept-20261217/shiguang-diag.log`）：
+
+- **胸罩槽（cat 107）沒問題**：第 0 套的 `ClothesBra` 解析到 `jq_lty_szn` slot 3111「领子」，`zip_hit` 找得到
+  （`chara/jq/jq_lty_szn/领子/领子.unity3d`），那個 prefab 出了兩個 renderer 並且都畫了
+  （`cf_top_kniht_d_low` 材質「领子」、`item1_0` 材質「领子_蝴蝶结」）。
+- **`kks.co_bra_00` 不相干**：它在 **outfit3** 的胸罩槽，而且是 `MigrateAll by kks.backport.clothes.zipmod` 的舊 id。
+- **唯一真的缺的 mod 不是袖子**：`WhateverTheFuckHolder` cat 125 id 0，`source=vanilla:リュックサック`，
+  id 是原版項目所以落回原版背包；索引點查 `OKGUID none`。
+- **Material Editor 關掉的 7 個全是臉部件**：`cf_o_canine`、`cf_o_eyeline`、`cf_o_eyeline_low`、`cf_o_noseline`、
+  `cf_o_tooth`、`cf_ohitomi_l`、`cf_ohitomi_r`（作者自己關的，她的 mod 頭自己畫）。
+- **沒有掉件**：每個 prefab 的 `prefab_locals … out=` 都對得上，35 個 `prefab_local <名字>` 全部列過一遍，
+  卡片名下的網格一個都沒少（`mesh_go=` 是整個檔案的網格數，不是這個 prefab 的，別把 `mesh_go=5 out=2` 讀成掉了 3 個）。
+- **不是別套服裝**：`--oklib outfits-check` 第 0／1 套都是 42 件，其餘 34／27／34／34／34，**沒有一套比第 0 套多**。
+
+剩下的可能（**沒有證據，不要當結論**）：那兩團本來就在已經畫出來的 `shoutao1_0`（「手套」prefab 的單一網格）裡，
+只是位置或權重不對。要定案只能把同一張卡在原作裡開起來，看那個網格在遊戲裡長什麼樣——那一步還沒做。
+
+## 2026-12-17 包里的執行檔不能從 checkout 複製：staging 產的 364 MB 與 Development 的 426 MB 不是同一種
+
+完整包 `Full-20261217` 要換上帶著新修正的讀卡器，為了省掉重打包，把 checkout 的
+`Binaries\Win64\OpenKoikatsu.exe`（426,691,584 bytes，`Build.bat OpenKoikatsu Win64 Development` 建的）
+直接複製到包的 stage 底下，蓋掉原本那支 **364,345,856 bytes**（UAT staging 產的）。包裡的讀卡器**開不起來**，
+在控制頻道上來之前就退出：
+
+```
+Assertion failed: IsValid() [File:...\Runtime\Core\Public\Templates\SharedPointer.h] [Line: 1133]
+LogExit: Executing StaticShutdownAfterError
+```
+
+同樣是 `OpenKoikatsu Win64 Development`，但 staging（`BuildCookRun`）產出的那支與 `Build.bat` 產出的不是同一種
+（旗標、global shader 與 cook 的搭配都綁在 staging 那一輪），放進 cooked＋pak 的環境就直接 assert。**光看檔案大小
+差 62 MB 也看不出對錯**，而打包腳本的自檢只看檔案在不在，這種換法在清單上永遠是綠的。
+
+- **包裡的執行檔只能由 staging 產生**：要換程式就重跑 stage 與組裝（新 tag），不要手動複製 exe。
+  `ok-extract.exe` 與 `mods_index.db` 這類不被 UE 連結的檔案可以直接換，出問題的只有遊戲執行檔。
+- 換之前先備份被蓋掉的那支（這次留了 `.bak-20261217`），**換完立刻跑 `Tools/tests/package_reader_smoke.lua`**：
+  它抓得到（`the reader (pid N) exited before its channels came up`），檔案清單式的自檢抓不到。
+- 還原後重跑同一支 smoke 確認包回到可用，再去重打包；不要把一個只在清單上成立的「換好了」交出去。
+
+## 2026-12-17 「全是同一组预设长发」不是缺 mod：索引被按**库**挑，而不是按**那棵树**
+
+20 张 KK1 卡在三种游戏目录下，背发全是同一组 `cf_hair_idol_b_01..04`（KK1 的 0 号预设长发）。
+log 写着 `item missing pass=catalogue part=hair cat=101 id=990 guid=enimaroah.TwilekHead`，看起来就是
+「卡点名的头发 mod 不在那台安装里」—— **差一点就这样回报**。去 `base_v1/mods_index.db` 的位元组里找那个字串：
+`enimaroah.twilekheadv1.0` **PRESENT**。使用者有那个 mod。不是缺件，是 bug。
+
+**成因**：`modsindex::for_tree` 是按「问的那棵树」挑索引的，而**开卡过程中大半的查询问的是 `<库>/mods`**
+（档案闸门挂着的是库），不是安装的 `mods`。没有任何索引是从 `base_kk1/mods` 建的 ⇒ 退回现用库
+`base_kk1` 的索引 ⇒ 它不认识 Sunshine 的 mod ⇒ `OKMODS unanswered guid:` ⇒ 部件当缺件 ⇒ 退预设头发。
+修法：`for_tree` 认出问的是**库自己的 mods**（旁边有 `oklib.json`）时，改问这次开卡实际挂着的那个安装
+（`gamefs::fallback_installation()`）。修後八张卡的头发各不相同（克拉拉：`skip dummy hair id=990
+Twilek Head`，接着 `hair_a_0` / `hair_b_1` / `hair_spa` 以饰品画出来 —— 那个 mod 本来就是这个形状）。
+
+**同一轮量测顺手抓到整棵树又被走了一次**：`OK_FILE_LOG` 数「真的开了几个 archive」，修前 **7,357 个不同的
+archive**（`root=-` 的 7,352 个全不相干），修後 **5 个**。`OK_TREE_TRACE=1` 指名
+`modsindex::classify → mods::uncensor_guid_known → uncensor_sources_in_tree` —— 为了判断「这个查不到的 id
+是不是 UncensorSelector 部件」而走整棵树开 manifest，成因同上（uncensor 表也是按现用库取的）。
+
+**教训（两条，都是这一天第三次踩到同一类）**：
+1. **「索引里没有」与「那台机器上没有」是两件事**，而程式印的是前者、读的人想的是后者。查到「缺 mod」时，
+   先去索引的位元组里找一次那个字串再回报 —— 这次就是这一步把错的结论挡下来的。
+2. **一条规矩补一处是补不完的**：窄视野的闸只管 `open_zip`，而这条从 `collect_zipmods` 列完直接开档，
+   `OK_FILE_LOG` 的 `root=-` 就是它的指纹。总闸要放在实际开档那一层，而且「没有视野」必须是**拒绝**，不是放行。
+
+## 2026-12-17 一张卡开了 169 秒：点名的身体不在视野里，于是把视野整个关掉去翻 7,364 个 zipmod
+
+使用者把 `弹丸论破 - 索尼娅 内瓦曼2.png` 拖进读卡器，**169.5 秒**才出现角色；同一个游戏的「雾切响子」
+只要 3 秒。部件没少（`parts=59`、`OK absent mods: 0`），画面也对 —— **慢的不是算图，是开档**。
+
+**成因**：那张卡写的身体是 `bp.profundis`，安装里的是 `BP.profundis`。`oklib.rs` 的
+`with_zipmods_view` 看到「点名的 UncensorSelector 部件不在视野里」，就
+`set_narrow_mods(None)` —— **把 narrow view 整个关掉**。视野一关，`gamefs::read_dir` 不再过滤
+（`gamefs.rs:1438`），于是 `read_strip_all_guids` 之类**逐个打开整棵树的 zipmod**。
+
+**量到的（计数，不是秒数 —— 热档案会骗人）**，同一张卡、同一支 build、`hair-check` 那条路：
+
+| | `SPOT open_zip` | `read_strip_all_guids` | 墙钟（档案已热） |
+|---|---:|---:|---:|
+| 旧路（`OK_WHOLE_MODS_TREE=1` 重现） | **14,926** | 3,153.9 ms | 9.3 s |
+| 修好後 | **500** | 67.6 ms | 4.0 s |
+
+使用者那次是冷的，所以是 169.5 秒而 CPU 只有约 6 秒 —— **整段都在等 `CreateFileW`**（Defender 实时
+扫描开着）。**我的 CLI 看不到它**：`--oklib card` 走转卡（`narrow=false`，本来就该看整棵树），
+而且档案已热。**「我这边跑很快」不是证据，条件不同而已。**
+
+**修法**：不再退回整棵树。点名的部件不在视野时，问 `mods_index.db` 的 uncensor 表「哪个已装
+archive 宣告这个 GUID」（新函式 `mods::uncensor_archives_for_guid`，**一个 archive 都不开**），
+有就把那**一个**加进视野；没有就保持视野、照原作用预设身体，两边各记一行
+（`eprintln!` 给 CLI、`ffi::ffi_log` 给 UE）。
+
+**不要把比较改成不分大小写**：原作的 `BodyDictionary` 是分大小写的 `Dictionary`
+（`kks_decomp .../UncensorSelector.cs:1457`），找不到就用预设身体 —— **游戏画出来的身体本来就是
+预设的那个**，改成宽松比对会改变使用者看到的东西。
+
+**输出没变**：同一张卡新路对旧路 `parts=59 models=122 digest=760340569915bcb5c9aabe1f8984e3fa`，逐位相同。
+
+**守门（因为「这次修好」挡不住下次又从别的门进来）**：
+- `oklib::narrow_view_tests::with_zipmods_view_never_gives_up_the_narrow_view` 扫原始码，数
+  `set_narrow_mods(None)` 在那个函式里必须**正好一次**（`NarrowGuard` 的 Drop）。
+  **编译器看不见一个「不存在」**，所以只能扫。反面测试做过：把退路加回去 → FAILED。
+- 同一天封掉的第二个同形门：**库没有 `shared_mods.txt` 时 `narrow` 直接变 false**（又是整棵树）。
+  改成照样开视野、只看卡片点名的与旁边的，并记一行说明「共用 mod 看不见、会缺件」与重建指令。
+  **缺件是部件的代价，不是几分钟的代价。**
+- `gamefs::open_zip` 加了一道闸：视野开着时，`mods/` 底下**视野不显示的 archive 直接拒开**，
+  记一行（含是谁问的），当作那个档不存在继续开卡 —— 那正是「别人的电脑没装那个 mod」的样子。
+  列举那一关挡不住**手上已经有路径**的呼叫者，这一道才挡得住。
+
+**规矩**：开卡在任何情况下都不扫整棵 `mods`（使用者 2026-12-17）。想让新装的 mod 被认得，
+只有设定页的「重建索引」那一条路，开卡时绝不自动触发。
+
+## 2026-12-16 `absent-mods` 自己的注解写着「答不出来要说 undeterminable」，而它在那个方向回的是 0
+
+要验的问题是使用者问的那一个：**「别人的电脑上只有这个包，原作卡读不读得出来」**。于是拿
+`ok-extract <游戏> --oklib absent-mods <卡>` 跑了 `D:\KoikatuSunshinezz\UserData\chara\female`
+整棵 9,583 张，游戏目录给 `X:/NoGame`（＝只有包）。它回了一张看起来很像结论的表：
+
+```
+DONE pass=1  cards=9583  answered=9583  nothing-absent=8720  absent>0=788  failed=75
+```
+
+**「8720 张没问题」—— 而那是假的。** 同一支程式、同一张卡（`弹丸论破 - 索尼娅 内瓦曼2.png`）、
+同一个条件，完整开卡（`--oklib card`）印的是
+`13 zipmod(s) this card names are missing here`，`absent-mods` 印的却是 `count=0`。
+
+**成因（`oklib.rs` 的 `card_absent_mods`）两层**：
+
+1. 它答的本来就是**另一个问题** —— 读卡器画面上那句「已載入3D，但缺少 N 個 mod」的清单。
+   这件事**它的注解自己写着**：「The open's own `item missing` lines are a different question ...
+   the reader listed 1 mod for card 01 while the open reported 13（B 线 2026-12-04）」。
+2. `X:/NoGame` 根本不是一个安装，于是 `installation_for` 走了「不用任何安装」那条路 ——
+   **而它把这件事印在 stderr 上**：
+
+   ```
+   ok-extract: absent mods: X:/NoGame has no mods/ and OK_GAME_ROOT names no installation,
+                            so no installation is used
+   OKABSENT ok  ...索尼娅 内瓦曼2.png  count=0
+   ```
+
+   **它先说「没有安装可用」，下一行就回答 0。** 没有安装，`modsindex::classify(game, guid)`
+   自然分类不出 `Missing`，整串被筛光。
+
+   （第一版这条我写成「classify 分类不出所以筛光」就收尾了 —— 那是**推论**，不是读数。
+   实际跑一次才看到上面那两行；成因没变，但**它自己宣告了「没有安装」这件事**才是重点，
+   见下。而我的扫描把 stderr 併进 log 却只解析 `OKABSENT` 行，所以这个宣告当场是看不见的：
+   **把量具的话收进来却不读，等于没收**。）
+
+   **两趟（`X:/NoGame` 与真游戏）9,583 张里只有 1 张答案不同** —— 正是今天把 `jq_lty_ai`
+   装进游戏的那张洛天依（4 → 3）。**换掉游戏目录几乎不改变它的答案**，这本身就足以说明
+   它量的不是「有没有游戏」那件事。
+
+**最该记的是第二层与它自己注解的落差**：同一个函式里另一条路（库的索引不可用）写得很清楚 ——
+
+> An index that is not usable makes this question **undeterminable**, not "everything is missing".
+> Answering it anyway is what told the user on 2026-11-24 that Illya lacked 42 mods they all had.
+
+**它知道「答不出来」和「没有缺」是两回事，还为此做了 `OKMODS_UNDETERMINABLE` 这个前缀**；
+但在「游戏目录根本不是一个安装」这个方向，它没有走那条路，**静静地回 0**。
+2026-11-24 那次的教训是「答不出来时不要乱答」，这次栽的是**同一个教训的另一半**：
+**答不出来时也不要答『没事』** —— 而「没事」比「全缺」更危险，因为没有人会去追一个绿的读数。
+
+**规矩（接 `Docs/MEASUREMENT_RULES.md`）**：一把尺要用在**它本来不是为那个条件写的**地方之前，
+先拿一个**已知答案**的样本问它一次。这里的已知答案是现成的：那张卡的完整开卡刚跑过，答案是 13。
+**先问那一张，才去问九千张** —— 顺序反过来，就会先拿到一张漂亮的表，再也不会去验它。
+
+**没有做的事**：`absent-mods` 在 `X:/NoGame` 下应该回 `OKMODS_UNDETERMINABLE` 而不是 0 ——
+**这是产品侧的缺口，这一笔没有修**（当时的任务是诊断，不是改程式）。要修的话改在
+`card_absent_mods`：游戏目录不是一个安装（没有 `mods/`、也没有 `abdata/`）时，
+走既有的 `OKMODS_UNDETERMINABLE` 那条路。
+
+**代价**：那一趟 12 分钟的扫描与它产生的整张表全部作废，不转述、不进任何结论。
+「只有包时原作卡缺什么」改用完整开卡量（一张 8–25 秒，9,583 张要 21–66 小时），因此改成抽样。
+
+## 2026-12-16 remake 在缺 mod 的机器上换来一张掉件的卡，而 `absent.worse` 与 `verify` 都看不到
+
+`luo_tianyi_2024.png` 缺 `okLt override abdata/chara/cpo_sailor_b_00.unity3d`，照 AGENTS.md 用
+`ok_cards.lua remake --game D:/KoikatuSunshinezz` 重做。结果**身分那一半完全正确**：`okId`
+`4914ae38…` 不变、`okVo` 226,228 bytes 逐位元相同、暱称「天依」不变，严格开卡从失败变成过，
+`remake: 1 of 1 card(s) made again and opening`、exit 0。
+
+**而那张卡掉了五套衣服。** 同一个量测（`--oklib outfit-gaps`）跑新旧两张：
+
+| | 旧卡 | 新卡 |
+|---|---|---|
+| outfit 0～4 | **乾净**（7 套都扫过，只有 outfit 5 有缺） | **6／4／4／4／4 件缺**，全部 `guid=jq_lty_ai` |
+| outfit 5 | severe 6 件（`jq_td_my_sn`、`jq_bmq_sn`、`jq_lty_pangci01`） | 一模一样（本来就缺） |
+| 目录层合计 | 6 件 | **31 件** |
+
+原因：`D:\KoikatuSunshinezz\mods` 裡**没有** `jq_lty_ai`（那个 zipmod 躺在 `E:\OKPackage\jq_lty_ai_test.zipmod`，
+manifest 的 guid 正是它）。在缺那个 mod 的机器上重做，换来一张「开得起来、但五套衣服从此不会显示」的卡 ——
+2026-11-27 那十四张秃头场景卡的同一型。两张卡都已回滚（SHA 核回 `84BECEC0…`），没有交付掉件的卡。
+
+**真正的错不在那张卡，在两道该拦住它的闸都说没事：**
+
+- `remake` 裡的 `absent.worse`：**两张卡都没有 `okAb` chunk** ⇒ `absent.of` 回 nil ⇒ 它回 nil＝「不更差」。
+- `ok_cards.lua verify`：对掉件的新卡回 **`2 cards, 0 failed`、exit 0**。gap 行印出来了，但不失败。
+
+**两道闸问的都是 `okAb`，而 `okAb` 只是部件消失的其中一层**：它记的是「转换的机器连那个 zipmod 都打不开」。
+目录层少一行的那种缺，根本到不了 `okAb` —— 所以一张掉了五套衣服的卡可以**完全没有 `okAb` chunk**。
+**判准问错了东西，绿就不代表好。**
+
+修法（`14ca0ffdf`）：新增 `Tools/ok_card_gaps.lua`（目录层的缺件集合与 `worse`，每一句讯息都说出
+「catalogue layer (outfit-gaps)」用的是哪一层的证据），接进两处：
+
+1. `remake` 在覆盖前，用**同一个量测**跑新旧两张（旧卡那时还在磁碟上，是唯一能同时量到两边的时刻）：
+   新卡多缺任何一件就是**失败**，印出多了哪几件与 guid，**不覆盖**，并说出新卡留在哪。
+   另外，新卡扫到的 outfit 数比旧卡少也是失败 —— **没被看过的那几套不能叫乾净**。
+2. `verify` 的目录层缺件不再是 exit 0：全部开得起来、但有缺 ⇒ **exit 2**，并列出那些部件会来自哪些
+   zipmod（像 ABSENT 那样给一个可以去全机搜寻的名字）。不是 exit 1 —— 那和「卡打不开」不是同一件事，
+   而且很多卡带着这种缺好几週了（百人卡 73/707）。`--allow-gaps 1` 要回那个 0。
+3. 量测不存在时的语义写明：`worse` 拿到 nil 不再当成「没更差」，而是**「这一边根本没量到，那不是乾净」**。
+
+反面测试（都真的红过并读过讯息）：
+
+| 臂 | 结果 |
+|---|---|
+| 掉件那张新卡进 `verify` | **exit 2**，指名 `jq_bmq_sn, jq_lty_ai, jq_lty_pangci01, jq_td_my_sn` |
+| 四张乾净卡（alice／encore／hu_tao／keqing） | `0 of 28 outfits lack items`、**exit 0** —— 不误杀 |
+| 同一台机器再 remake 一次 | **FAIL**，指名 `outfit 0 bottom:3106 (jq_lty_ai)` 等，**旧卡 SHA 不变** |
+| `worse(bad,old)` / `worse(old,old)` / `worse(nil,old)` / `worse(old,bad)` | 红／绿／红／绿，四支全对 |
+
+**那个 zipmod 没有装进游戏**：动使用者的 mods 树要连带重建索引与两个 UE 目标，无人值守的凌晨做这件事
+风险和收益不对称。那张卡的状态已经查清楚、写在 `E:\OKPackage\Prog-20261216\SELFCHECK-RESULT.txt` 裡，
+等使用者在场再决定。
+
+## 2026-12-16 手型那一列没有错可修：那条指控 12-02 当天就收回了，而收回的理由只是一句读码读出来的话
+
+派来的工单是「`Tools/ok-extract/src/shape/hand.rs` 的手指拉长」。按规矩「先亲眼看到它错一次再动手」，
+先去找那次目击，结果找到的是**同一天的收回**。
+
+### 一、帐上这条已经结过两次，而且是两条独立的腿
+
+| 哪一笔 | 说了什么 |
+|---|---|
+| 2026-12-02（本档 12047 那条） | 逐一藏件证到「长刺属于身体 `o_body_a` 的手」⇒ 指向手型 |
+| 2026-12-02（12111 那条，同日收回） | 俯视一看**五根手指分明、比例正常**；那条扁平尖片是**正面看 T-pose 手臂的透视**。另外把 `bone.cf_j_hand_L/R.scale.uniform` 设回 1.0，**画面没有任何变化** |
+| 2026-12-08 B 线（`KK_CARD_COMPAT_PLAN_20261203.md:9652`） | 量手腕对手腕与指尖对指尖：**手掌与手指长度都对得上**，和 hand.rs「应该不是同一件」 |
+
+两条腿互相独立：一条是画面（换机位），一条是数值（跨幅量测）。
+
+### 二、收回的理由本身是最弱的一环
+
+12111 写的是「手型本身只改旋转（`shape/hand.rs` 从头到尾只写 `tf.rot`），不可能把手指拉长」。
+这句今天仍然成立（`apply` 与每帧那条 `apply_cached_locals`，两处都只写 `tf.rot`），**但它是读码读出来的**：
+有人在那两行旁边多写一行 `scale`，这句就不成立了，而画面上那种差别**要换一个机位才看得见**——
+12-02 栽的正是这一下。所以这一轮做的不是修手型，是**把那次失败写成一支守门**。
+
+### 三、`hand_shapes_only_rotate_so_a_finger_cannot_get_longer`（`shape/hand.rs`）
+
+对全部 24 个手型 × 两只手 = 48 个案例，两条路（`apply`、`apply_cached_locals`）各跑一次：
+30 根手指骨头的 **local `pos`／`scale` 必须逐位不变**，两条路的 `rot` 必须一致，
+而每一节「父→子」的世界距离不准变。三组手掌缩放，量到的最坏变化：
+
+| 手掌缩放 | 48 个案例里最坏的指节长度变化 |
+|---|---|
+| 等比 1.0 | **0.0005%** |
+| 这张卡的 ABM 值 1.13／1.017／1.017（**非等比**） | **9.6550%**，而且是**变短** |
+| 等比放大 1.13 | **0.0004%** |
+
+第三组是第二组的对照：同样放大、只是改成等比，就回到 0 ⇒ **那几个百分点是非等比父层带来的，
+不是手型写了什么**。第二组同时答掉 12-02 真正怀疑的那件事：非等比父层＋子层旋转确实会动到世界空间的
+指节长度，但量级是个位数百分比、方向是**变短**——**做不出一条扁平尖片**，而且和 B 线量到的
+「指尖跨幅短 4.0～4.4%」同向。
+
+**反面测试真的红过**（在 `apply` 里临时多写一行 `tf.scale = [tf.scale[0]*1.2, ..]`）：
+
+```
+assertion `left == right` failed: 等比手掌: hand shape scaled cf_j_index01_L
+  left: [1.2, 1.0, 1.0]
+ right: [1.0, 1.0, 1.0]
+```
+
+讯息指名了是哪一根骨头、哪一个通道、两边各是多少；拿掉那一行後恢复绿。
+
+### 四、这一轮学到的
+
+- **「码里只写了 X」是结论的支撑点时，那句话要有守门守着**，否则它随时会在别人加一行後默默失效，
+  而它守的那个缺陷**只有换机位才看得见**。
+- **一个共用函式有两条路（整副重建／每帧那条）就要两条都守**：只守一条，另一条加错了照样过。
+- 排进来的工单也可能指着一个已经结案的格子：**动手前先去帐上找那次目击**，这次省掉的是一整轮改码。
+## 2026-12-16 打 stage 只看了 `git log`：别人提交完马上又改同一批档，stage 编进了未提交、而且编不过的半成品
+
+要打一个含 `144a35989` 的新 stage（`E120Wrap1216`）量 pair advance。协调者要我等 e-cardload 的提交落地，
+理由是「stage 要对应得到一个提交」。我看到 `4f8ec3473` 出现在 `git log` 就开始打 —— 而 e-cardload 在
+提交后 04:12–04:13 又改了 `ClothCover.usf`、`OKClothCoverGpu.cpp`（新增 `ok.ClothGpuVerifyInject`），
+我的建置 04:13 之后才开始编，执行档多半编进了它那份 cpp。
+
+- **那批半成品本身编不过**：C++ 有 `SHADER_PARAMETER(float,Inject)`，usf 第 371 行用了 `Inject` 却没有宣告 ⇒
+  global shader 编译 Fatal（`ClothCover.usf:371: use of undeclared identifier 'Inject'`）。我是在 stage 的
+  patch（材质 cook）那一步才撞到，**游戏目标的建置是 exit 0** —— global shader 在 cook 或编辑器启动时才编，
+  **「建置 exit 0」在 shader 这件事上不是证据**。
+- **规矩：打 stage（或任何要让别人用的建置）之前，先确认 `git status` 只剩生成档，不要只看 `git log`。**
+  提交不是一个安全窗口：共用工作树上，别人提交完可以立刻再改同一批档。C／F 在共用树上打套件也一样。
+- **作废的 stage 怎么处理**：不删（`.stage` 里有 junction），把它自己的 `staged_at` 改得比现行的早，
+  别人开街区时拿不到它；重打用新 tag（`E120Wrap1216b`）。
+
+## 2026-12-16 把原作 Studio 的特例抄成了所有开卡的规则：他在 1 对 1 里没有阴茎，读卡器那个「显示」勾选从 12-04 起什么都不显示
+
+承上一条（一对一里他没有阴茎网格）。那一条修的是警报；这一条修的是行为本身。
+
+- **症状**：1 对 1 与 H 场景里他从来没有那块网格（`displayed=false … visibleSonAlways=false`），
+  读卡器开男卡勾「显示」也什么都没出现 —— 网格在 Rust 这边就被 `retain` 删掉了，UE 的
+  `GenitalPrimitives` 是空的，勾选只是切一个空清单。
+- **成因**：`93ce04d77`（12-04）加的第二道闸 `fileStatus.visibleSonAlways` 一律答 false，只有设了
+  `OK_VISIBLE_SON` 才开，而全专案没有任何地方设它。那一刀把读卡器拿去对照 CharaStudio
+  （注解原话「the only original we can compare a card reader against」），而 **Studio 加卡正是唯一不画的情况**：
+  `AddObjectMale.cs:133` 把它设成 `OICharInfo.visibleSon`，那是没有初始值的栏位（`OICharInfo.cs:89`）。
+  **拿唯一能对照的东西当标准，就会把它的特例一起抄进来。**
+- **原作的整条链**（kk_decomp，2026-12-16 重新开档读）：`ChaFileStatus.cs:148` 预设 true；
+  `ChaControl.cs:243` 初始化只把女角设 false；UncensorSelector 在 Studio 外写
+  `visibleSonAlways = DisplayPenis`（`UncensorSelector.cs:468`，`DisplayPenis` 预设 `sex == 0`，`:233`）；
+  `ChaControl.cs:1246` 的 `SetActiveControl` 要求全部旗标成立，所以画面上还要他脱了下装 ——
+  这正是我们 H 场景 `SetGenitalVisible(bMaleBottomOff)` 那一套。
+- **修法**：第二道闸的值由「这次开卡是不是 Studio 加卡」决定。执行绪范围的 `ok_open_son_gate_studio`
+  （Rust `card::SonGateStudio`，Drop 还原原值；UE `FSonGateStudioScope`，解构清除），
+  **只有 OK Studio 的两处开卡**（`OKSceneActor.cpp` 的工作执行绪与同步那处）设它；不呼叫 = 非 Studio =
+  `DisplayPenis`，所以 C／F 什么都不用改就拿到原作的答案。`OK_VISIBLE_SON` 降级为测试覆写。
+  session 快取的 key 加上这道闸（`SESSION_CACHE_REVISION` 64）。
+- **第二个成因（同一型，快取那一侧）**：session 快取（`OK_LIBRARY_CACHE`）与烘焙开卡（`okBk`）的 key 原本不含这道闸 ⇒
+  Studio 加卡与读卡器开同一张卡**共用一个条目**，先开的那一边决定后开的那一边拿到什么，完全静默。
+  **新增一个会改变开卡结果的输入时，先问它在不在快取 key 里**，否则第一次开的结果会冒充之后所有的开卡
+  （C／F 也吃这个快取）。升 `SESSION_CACHE_REVISION` 只让旧条目失效，**不保证新 key 真把两种情境分开**，
+  那由 `oklib::the_open_cache_key_tells_a_studio_add_from_any_other_open` 钉住（反面：把闸从 key 拿掉，它红）。
+- **两个陷阱**：旗标设在**真正呼叫 Open 的那条执行绪**上（设在游戏执行绪而 Open 在工作执行绪，
+  会「看起来设了、实际没生效」）；工作执行绪是池子里的，**只在成功路径清**的话，早退一次，
+  同一条执行绪上后来的非 Studio 开卡就继承 Studio 情境，偶发、最难查 —— 所以两边都用 RAII。
+- **守门**：`card::the_son_gate_is_open_outside_studio_and_closed_for_a_studio_add`、
+  `card::the_studio_case_is_cleared_when_its_guard_goes_even_on_a_panic`、
+  `mods::the_genital_shown_decision_needs_both_gates`（新增「男卡、非 Studio、没人要求 ⇒ 显示」那一腿）；
+  UE `OpenKoikatsu.Studio.AppearanceOpsReachesEveryOpen` 断言每个 Studio 开卡处都有那个 scope。
+  反面测试真的跑到红：拿掉 Studio 那一腿 ⇒ 两条闸测试 FAIL；守卫的 Drop 不还原 ⇒ 守卫测试 FAIL。
+- **已知简化**：Studio 情境一律当 false，对「加卡」是对的；但 `UncensorSelector.cs:468` 在 Studio 里是**沿用原值**，
+  载入一个存了 `visibleSon = true` 的场景时原作是 true、我们是 false。OK Studio 的场景档哪天存了这个值，
+  就要分「加卡」与「载入场景」。
+- **画面验证**（E 树，编辑器建置，不设 `OK_VISIBLE_SON`）：1 对 1 正常位插入、半透明显示插入部分，看得到他那一段，
+  log `uncensor Penis displayed=true … studioAdd=false`、`H wrap: in 1 (tip_inside 9.79 cm) … verts 1330 … glans 1`
+  （`Saved/StreetSocial/Play-20261216T033114/`）；读卡器开男卡（Male01）脱衣，预设不显示、勾 `PenisCheck` 显示；
+  OK Studio 加同一张卡并脱光，`studioAdd=true displayed=false`，正面看不到（换装重开那一次也是 `studioAdd=true`）。
+- **顺带做错的一件**：用 `-Editor` 跑街区时，我的 `stop_own.lua` 只按 `OpenKoikatsu.exe` 找行程，编辑器是
+  `UnrealEditor.exe`，于是脚本印「none of ours」而那支游戏（72 GB）一直在跑，我还照着它先 release 了 slot。
+  **停完要按自己记下的 pid 查它真的没了，再 release**；不要信「停止脚本说停了」。
+  **顺序是规矩：先停自己的行程、确认真的没了，最后才 release。** release 之后下一个人就进来建置或量测，
+  一支还活着的 72 GB 编辑器会污染他的读数与建置，而他**不会知道**。而 `-Editor` 是三种模式共有的路线
+  （街区 `-Editor`、读卡器、OK Studio 都是 `UnrealEditor.exe`），找自己行程时三个名字都要找
+  （`OpenKoikatsu.exe`、`UnrealEditor.exe`、`UnrealEditor-Cmd.exe`），还要连同启动时记下的 pid 一起查；
+  停完有任何一支还活着，就不 release。
+
+## 2026-12-16 UE 两个目标都 exit 0，而 shader 根本编不过 —— 同一天第二次等满 420 秒
+
+给守门加反面测试的注入钩子（`ok.ClothGpuVerifyInject`）时，`SHADER_PARAMETER(float,Inject)` 加了，
+**`ClothCover.usf` 里忘了宣告 `float Inject;`**。游戏与编辑器两个目标**都 exit 0**，启动却等满 420 秒才回
+`the control channel did not come up`；而 `game.log` 第 0 帧就写着：
+
+```
+error: use of undeclared identifier 'Inject'
+```
+
+- **教训（同一天第二次踩，前一次是 UAV 用超过 16 个）**：**UE 目标建置成功，不代表 shader 编得过** ——
+  usf 是执行期编的，建置那两个 exit 0 对它一句话也没说。改过 `.usf` 之后，**第一次启动要去看第 0 帧的
+  `LogShaderCompilers`**，不要等启动器超时；而启动器那个 420 秒的洞（log 里早就写了、它还在等）仍然没修，
+  那是共用路径，照协调者的指示先记不改。
+- 顺带：`SHADER_PARAMETER` 加在 C++ 那边不会自动出现在 usf 里，这支 usf 的参数是手写宣告的。
+
+## 2026-12-16 分离启动把 stdout 丢了，于是差点把别人的 Play 资料夹读成自己的量测
+
+要用 `OK_VISIBLE_SON=1` 起一支自己的游戏来量，第一次用 `Start-Process` 分离启动、**没有收输出**。
+那支很快就不见了（控制埠一直没起来），而同一分钟内 `Saved/StreetSocial/` 多了一个新的 Play 资料夹，
+里面还有 `OKControl /exec`、`/hscene` 的请求 —— 差一点就当成自己的来读。
+
+- **反证它不是我的**：那个 log 里写着 `visibleSonAlways=false`。我的行程设了 `OK_VISIBLE_SON=1`，
+  那一栏必定是 true（它是全域读环境变量的，连女角那几行也会印 true）。**用「我设的那个值在不在」来认行程，
+  比用时间戳或资料夹名可靠** —— 同一分钟内别的 session 也会起游戏。
+- **两个修正**：① 启动一律收着 stdout（`Tee-Object` 到档案），分离启动看不到失败原因；
+  ② 量测用自己的沙盒与埠（`-Sandbox EVerify -PortBase 48200`，控制埠 48210，以 `OK_CONTROL_PORT`
+  叫 `ok-game-mcp.exe call`），**不要抢预设埠** —— 同一个 checkout 里别的 session 正在用它。
+
+## 2026-12-16 一对一场景里他没有阴茎网格，于是她肚子包住他那一整家子静静地没在跑
+
+量衣服 GPU 守门的 `follow`／`lift` 两段时，三趟都量到「两边差 0」，而那两段其实**一次都没跑过**。
+往上追：`PenisTip()` 回 false ⇒ `OKHScene.cpp:4745` 当场 return ⇒ `ReadBulge` 一次都没被呼叫 ⇒
+wrap、`PenisClipDeltas`、`BellyBulgePast` 全部没跑。再往下，Rust 这边：
+
+```
+ok_penis_tip: no glans read -- no penis mesh part
+ok-extract: uncensor Penis displayed=false sex=0 card=- genderbender=Some(true) visibleSonAlways=false candidates=1
+```
+
+`candidates=1`（来源有）但 `visibleSonAlways=false` ⇒ `o_dankon` 被筛掉。而那个值来自环境变量
+`OK_VISIBLE_SON`（`card.rs:2490`），**全专案没有任何 UE 程式设定它**，尽管 `card.rs:2488` 的注解写着
+「which is what the H scene and the one-on-one need」。
+
+- **这一型**：`penis_tip()` 回 `None` **一声都没有**，而呼叫端把「读不到」直接当成「没有龟头」继续跑下去。
+  于是一整家子功能关着，画面不报错、log 不报错、量测工具也只看到一堆 0。
+  **「没有警报」又一次被读成「没发生」**（AGENTS.md 那条的又一个实例）。
+- **修的是警报不是行为**：`ok_penis_tip` 现在回空时按原因说一次（`no body skeleton` /
+  `no penis mesh part` / `no cm_J_dan100_00 bone` / `no skinned vertex`），走 `ffi_log`（`eprintln!` 在游戏里哑的）；
+  UE 侧加 `ok.HScene.WrapLog <秒>`（预设 0），在**两个提早 return 处也印**，否则「一行都没有」会被读成「cvar 没开」。
+- **顺带一个分不清就会错的细节**：UE 查的是 `J_dan100_00`，Rust 查的是 **`cm_J_dan100_00`**，不是同一个名字 ——
+  「根骨读到了」与「Rust 读得到龟头」本来就是两件事。
+- **还没做的**：街区该不该自己设 `OK_VISIBLE_SON`（行为改动，不归量测这条线决定）。
+
+## 2026-12-16 街区启动器等满 420 秒，而「global shader 编不过」第 0 帧就写进 log 了
+
+衣服 GPU 守门加第二块诊断缓冲（`LiftOut`），`game_launch` 等到超时才回：
+`the control channel did not come up in 420s`。而那一趟的 `game.log` 里，**第 0 帧**就有：
+
+```
+[2026.12.15-17.53.42:859][  0]LogShaderCompilers: Warning: 1 Shader compiler errors compiling global shaders for platform PCD3D_SM6:
+E:\OpenKoikatsu\Plugins\KKCrowdGpuPacking\Shaders\ClothCover.usf(0): Shader FOKClothCoverCS, Permutation 0, VF None:
+	Shader is using too many UAVs: 17 (only 16 supported)
+```
+
+- **碼的错**（已修）：一支 compute shader 最多 16 个 UAV，`ClothCover.usf` 的产品路径本来就用掉 15 个，
+  加上 `Diag` 正好 16，我再加一个就爆。诊断量折回 `Diag`（每顶点 10 个 word、`asuint` 存浮点）就回到 16。
+  **诊断量不该占产品路径的绑定槽。**
+- **工具的坑**（没改，先记）：启动器只看「控制通道有没有起来」，**不看 log 里已经出现的致命错**，
+  所以一个第 0 帧就注定失败的启动，要等满 420 秒才说话；而那 7 分钟里它看起来和「还在编 shader」
+  一模一样。**「还在等」和「已经死了」在读数里分不开** ——
+  这是 2026-12-16 这一型的第六张脸（前五：`.stage` 喂 smoke 报 all passed、smoke 的 stops 在游戏还活着时
+  报 ok、反面开关没生效却当成反面跑过、状态名取错、哨兵值混进真值栏；量具那三条见
+  [MEASUREMENT_RULES](MEASUREMENT_RULES.md) `4ba6df1c9`）。
+- **要修的话**（共用路径，动之前要先讲清楚影响面）：`run_street_social_development.lua` 等待期间顺便读
+  `game.log`，看到 `Shader is using too many UAVs`／`Shader compiler errors`／`Failed to compile` 就立刻失败
+  并把那几行印出来，不要等满逾时。注意它同时是街区、读卡器与 Studio 的启动路径。
+
+## 2026-12-15 删「没在用的暂存档」之前没查有没有 junction 指着它 —— 删掉的是 C 树活着的 Intermediate
+
+整合那一轮用户要求「清掉没在用的暂存档」。我扫 C／D／E／F 四个槽的顶层目录，看到
+`D:\OpenKoikatsuWorking` 底下**只有一个 `Intermediate`、26.7 GiB**，就判成旧树残留的建置中间档删了
+（同批还删了 `D:\OpenKoikatsuCrowd`、`F:\tmpx`、`F:\OKCleanYvonne`，那三个确实没人指）。
+
+**那个目录是 C 树的 `Intermediate` 本体**：`C:\portable\OpenKoikatsu\Intermediate` 是 junction →
+`D:\OpenKoikatsuWorking\Intermediate`（2026-10-05 为省 C 槽空间搬过去，见本档 E292）。删掉之后 C 树
+`cook` 一启动就 `exit 3`，连 `cook.log` 都没写；用 `-stdout` 重跑才读到真正的死因：
+`LaunchEngineLoop.cpp:2574 Failed to create Intermediate/ShaderAutogen/ directory ... Make sure Intermediate exists.`
+—— **一个「目录不存在」的 fatal，表现成「cook 没留下任何日志」**，查的人要自己把 cook 那行捞出来重跑才看得到。
+
+- **错在哪**：判断一个目录「没在用」时，我只看了它**里面有什么**，没看**有谁指着它**。
+  junction 的指向在**来源**那一端，被指的目录自己长得和任何废目录一模一样。
+- **规矩**：删任何目录之前，先对所有工作树跑一次 `Get-ChildItem <树> -Force -Directory |
+  Where-Object { $_.Attributes -match 'ReparsePoint' }`，再 `Get-Item -Force` 读出每一个的 `Target`，
+  确认要删的那个不在任何 Target 里。「它里面只有建置产物」不是可以删的理由。
+- **修法**：重建 `D:\OpenKoikatsuWorking\Intermediate` 空目录让 junction 复活（而不是删掉 junction 让
+  `Intermediate` 变回 C 槽实体目录，那会把约 24 GB 压回 C 槽，和 E292 当初搬走的理由相反），
+  并实测写入确实落在 D 槽。中间档是产物、可重建，所以丢的是一趟全量重编的时间，不是资料。
+- **当时三棵树的 junction 盘点**（扫过，留档）：只有 C 树有两个 ——
+  `Intermediate → D:\OpenKoikatsuWorking\Intermediate`、`StreetSocialCity → E:\OpenKoikatsuWorkspace\StreetSocialCity`；
+  E、F 两棵树顶层没有 junction。
+
 ## 2026-12-15 那十二张卡的眼睛看起来灰，而三组读數说那不是 bug——卡自己的眼色就是灰蓝的
 
 使用者截图里「眼睛一片灰、没有纹理」。先排掉一条错路，再用三组读數关掉它。

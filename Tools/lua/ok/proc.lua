@@ -48,7 +48,8 @@ end
 --       through), merge (stderr into stdout), check (error on nonzero), cwd,
 --       input (string fed to stdin), env {NAME=value|false}, text (default true:
 --       CRLF->LF in captured output), stdout_file / stderr_file, append, quiet,
---       timeout (seconds), hide (no console window)
+--       timeout (seconds), hide (no console window), no_clobber (error instead of
+--       overwriting an existing stdout_file/stderr_file when not appending)
 -- A string `args` runs through cmd.exe (shell semantics).
 function M.run(args, opts)
   opts = opts or {}
@@ -59,6 +60,19 @@ function M.run(args, opts)
     tmp_out = path.temp(".out"); o.stdout = tmp_out
     if opts.merge then o.stderr = "stdout" elseif opts.capture then tmp_err = path.temp(".err"); o.stderr = tmp_err end
   else
+    -- no_clobber: refuse to start when the log is already there and we are not appending. Two builds in one script
+    -- writing one file leave only the last one, both exit 0 and nothing is said -- and "which build was this green
+    -- taken from?" then has no answer at all (Docs/MEASUREMENT_RULES.md, 「一個會被覆寫的 log 檔…」). Say it before
+    -- the run, not after: afterwards the earlier build's `action(s)` line is already gone. path.fresh() picks the
+    -- next free name when the caller would rather number them than stop.
+    if opts.no_clobber and not opts.append then
+      for _, f in ipairs({ opts.stdout_file, opts.stderr_file }) do
+        if f and path.exists(f) then
+          error(("refusing to overwrite %s (%d bytes): it is already there and this run does not append. "):format(
+            path.norm(f), path.size(f) or 0) .. "Give each run its own name (ok.path.fresh) or pass append=true.", 2)
+        end
+      end
+    end
     if opts.stdout_file then o.stdout = path.norm(opts.stdout_file) end
     if opts.stderr_file then o.stderr = path.norm(opts.stderr_file) elseif opts.merge then o.stderr = "stdout" end
     if opts.quiet then o.stdout = o.stdout or "NUL"; o.stderr = o.stderr or "NUL" end

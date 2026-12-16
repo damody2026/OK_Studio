@@ -78,7 +78,7 @@ pub fn converting() -> bool { active().is_some_and(|s| s.converting) }
 /// A conversion's opens after the first outfit only read (OK_CONVERT_READ_ONLY=1, an experiment; do not use for cards
 /// that ship): the pure work that turns what was read into the character (texture decoding to PNG, colour and GPU
 /// bakes, composites) is skipped. Unsafe as it stands: a query first computed in such an open (an accessory only a
-/// later outfit or garment state uses) records what the skipped step left, e.g. a 1×1 placeholder texture inside a
+/// later outfit or garment state uses) records what the skipped step left, e.g. a 1?1 placeholder texture inside a
 /// card-own `meshes_for_maindata` (raiden_shogun pf_acs_tassel), and no strict open notices. A conversion holds a
 /// process lock (one at a time), so this is global.
 static READ_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -196,7 +196,9 @@ pub fn shared_mods_visible(key: &str, dir: bool) -> bool {
     } else { s.zip_named(key) })
 }
 /// Under a strict open: the library may serve this model: it holds it, and not as one only third-party mods use.
-pub fn library_model(id: &Id) -> bool { shared().is_some_and(|s| !s.excluded.contains(id) && s.shared_present(id)) }
+pub fn library_model(id: &Id) -> bool {
+    shared().is_some_and(|s| s.excluded.as_ref().is_some_and(|e| !e.contains(id)) && s.shared_present(id))
+}
 
 /// Under a strict open: may the library's **recorded answer** to `query` be reused for this card, given that the
 /// library may serve the model at all (`library_model`)?
@@ -206,7 +208,7 @@ pub fn library_model(id: &Id) -> bool { shared().is_some_and(|s| !s.excluded.con
 /// was computed. The library's records were filled by whatever conversion ran there; the card's pack recorded the
 /// answers to **this** card's questions. So an answer of the first kind may be shared, one of the second kind may not,
 /// and a library answer of the second kind fails quietly, because the library does answer -- just a different question
-/// (2026-11-24: C049 outfits 1 and 6 lost o_thihisocks_thigh_R with no gap, Docs/CARD_OPEN_PERF_20261117.md 第九節).
+/// (2026-11-24: C049 outfits 1 and 6 lost o_thihisocks_thigh_R with no gap, Docs/CARD_OPEN_PERF_20261117.md 蝚砌?蝭).
 ///
 /// `OK_OWN_ANSWERS` names the queries whose answers must come from the card's own pack: a comma-separated list of
 /// method names, or `*` for every query. It is how the list below was found (flip the shared rule, force all, then
@@ -224,9 +226,11 @@ pub fn library_answer(query: &str) -> bool {
 /// old file name: the library is not in version control), both written by `--oklib shared-ignore`.
 /// (`named`: `lines` without a whole-tree `mods/` line. That line says the library may serve every archive; it does
 /// not say every zipmod belongs in an original card's narrow mods view, which is what `shared_mods_visible` answers --
-/// taking it literally there would put all ~7300 zipmods back in the view and undo 第八節 (8.9 s -> 1.9 s), bugs
+/// taking it literally there would put all ~7300 zipmods back in the view and undo 蝚砍蝭 (8.9 s -> 1.9 s), bugs
 /// included.)
-struct Shared { lines: Vec<String>, named: Vec<String>, excluded: HashSet<Id>, lib: PathBuf, present: Mutex<HashMap<Id, bool>> }
+/// `excluded`: the models the library may not answer for. `None` means *all of them* -- the list is not there to be
+/// read, so nothing of the library is treated as shared (see `Shared::load`).
+struct Shared { lines: Vec<String>, named: Vec<String>, excluded: Option<HashSet<Id>>, lib: PathBuf, present: Mutex<HashMap<Id, bool>> }
 
 impl Shared {
     fn load(lib: &Path) -> Result<Shared, String> {
@@ -235,9 +239,29 @@ impl Shared {
         let lines: Vec<String> = std::fs::read_to_string(&list).map_err(|e| format!("{}: {e}", list.display()))?.lines()
             .map(|l| l.trim().replace('\\', "/").to_ascii_lowercase()).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
         let named: Vec<String> = lines.iter().filter(|l| l.as_str() != "mods/").cloned().collect();
+        // **No non-shared list: every model of the library counts as non-shared.** The list names the models only
+        // third-party mods use, which the library may not answer for; without it there is no way here to tell those
+        // from the vanilla ones (the source labels live in `sources.okidx`, and reading it means standing the file
+        // gateway up again, which an open cannot do mid-flight). So the whole library stops answering for models and
+        // the parts come from the card's own pack, the installation or the zipmods beside the card -- missing where
+        // none of those has them, never another mod's model put in their place. This is a half-built library (a
+        // `shared-ignore` that has not been run yet), and it used to stop the open dead: the user's rule is that the
+        // card opens and what is missing is missing (2026-12-17).
         let ignore = lib.join("models").join(".gitignore");
-        let excluded = std::fs::read_to_string(&ignore).map_err(|e| format!("{}: {e}", ignore.display()))?.lines()
-            .filter_map(|l| l.trim().rsplit('/').next()?.strip_suffix(".okmodel").and_then(crate::oklib::id_from_hex_pub)).collect();
+        let excluded = match std::fs::read_to_string(&ignore) {
+            Ok(text) => Some(text.lines()
+                .filter_map(|l| l.trim().rsplit('/').next()?.strip_suffix(".okmodel").and_then(crate::oklib::id_from_hex_pub))
+                .collect::<HashSet<Id>>()),
+            Err(e) => {
+                let line = format!("ok-extract: {} cannot be read ({e}), so this library answers for no model at all: \
+                    parts it would have served come from the card, the installation or the zipmods beside the card, \
+                    and are missing where none of those has them. Rebuild the list with: ok-extract <game> --oklib \
+                    shared-ignore {}", ignore.display(), lib.display());
+                eprintln!("{line}");
+                crate::ffi::ffi_log(0, &line);
+                None
+            }
+        };
         Ok(Shared { lines, named, excluded, lib: lib.to_owned(), present: Mutex::default() })
     }
     /// The library has model `id` (a model only a card's own zipmod has is not shared, whatever the ignore list).
@@ -296,7 +320,7 @@ mod tests {
         let lines: Vec<String> = vec!["mods/sideloader modpack - kks_uncensorselector/".into(), "mods/sideloader modpack/[dak]cgramp.zipmod".into(),
             "mods/sideloader modpack/tansen/[tansen] eyes skin v2.0.zipmod|abdata/chara/mt_eye_00.unity3d".into()];
         // No whole-tree `mods/` line here, so the named lines are all of them (see `Shared::named`).
-        Shared { named: lines.clone(), lines, excluded: HashSet::new(), lib: PathBuf::new(), present: Mutex::default() }
+        Shared { named: lines.clone(), lines, excluded: Some(HashSet::new()), lib: PathBuf::new(), present: Mutex::default() }
     }
     #[test]
     fn shared_mods_rule() {

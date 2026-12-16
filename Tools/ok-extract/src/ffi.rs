@@ -118,6 +118,30 @@ pub unsafe extern "C" fn ok_card_absent_mods_in(game:*const c_char,card:*const c
     match result{Ok(absent)=>{write_err(msg,cap,&absent.join("\n"));0},Err(e)=>{write_err(msg,cap,&e);-1}}
 }
 
+/// **Where the player's game is, when the settings do not say** (`oklib::discover_installation`). `card` may be null:
+/// then only the library's own `meta.mods_dir` is asked. Writes `<game path>\n<which step found it>` into `msg` and
+/// returns 0; -1 when nothing could be found (and `msg` says why there is nothing to say). Nothing here searches a
+/// disk. The caller decides what to do with it -- the reader writes it into 設定 › 遊戲目錄 and says on screen which
+/// step it came from (2026-12-17: a package's first open had no game and called five installed mods missing).
+#[no_mangle]
+pub unsafe extern "C" fn ok_discover_installation(card:*const c_char,lib:*const c_char,current:*const c_char,msg:*mut c_char,cap:i32)->i32 {
+    let result=std::panic::catch_unwind(||{
+        let lib=cstr_opt(lib).filter(|l|!l.is_empty()).ok_or("base library path required")?;
+        let card=cstr_opt(card).filter(|c|!c.is_empty());
+        // `current` is what the settings hold now: a real installation ends this with "nothing to find", anything else
+        // (gone, moved, or never an installation) is searched past and replaced.
+        let current=cstr_opt(current).filter(|c|!c.is_empty());
+        crate::oklib::discover_installation(card.as_deref().map(std::path::Path::new),std::path::Path::new(&lib),
+            current.as_deref().map(std::path::Path::new))
+            .ok_or_else(||"no installation found: the card is not inside one and the mod index names none that is \
+                on this machine".to_string())
+    }).unwrap_or_else(|_|Err("discover_installation: panic".into()));
+    match result{
+        Ok((game,how))=>{write_err(msg,cap,&format!("{}\n{how}",game.display()));0}
+        Err(e)=>{write_err(msg,cap,&e);-1}
+    }
+}
+
 /// One mod's section of a card's `okMx` (Tools/ok-extract/src/okmods.rs; the mod host's card data, e.g. `pair-counter`
 /// written when a one-on-one ends): its data bytes into `data` (up to `cap`) and its version into `version`. Returns the
 /// data length (more than `cap`: nothing copied, call again with that much room), -2 when the card has no section for
@@ -248,7 +272,14 @@ pub unsafe extern "C" fn ok_penis_tip(s:*mut OkSession,out:*mut f32)->i32 {
     // The end of his penis mesh now (belly_bulge::penis_tip), his skeleton space, metres.
     let Some(s)=sess_ref(s) else{return -1;};
     if out.is_null() {return -1;}
-    let Some(p)=crate::belly_bulge::penis_tip(s) else{return 1;};
+    let Some(p)=crate::belly_bulge::penis_tip(s) else{
+        // Said once a reason, not once a frame: the caller asks every frame, and a silent `None` is what let the belly
+        // wrap stay switched off unnoticed.
+        static SAID:std::sync::Mutex<Option<&'static str>>=std::sync::Mutex::new(None);
+        let why=crate::belly_bulge::penis_tip_missing(s);
+        if let Ok(mut said)=SAID.lock(){if said.as_deref()!=Some(why){*said=Some(why);
+            ffi_log(1,&format!("ok_penis_tip: no glans read -- {why}"));}}
+        return 1;};
     std::ptr::copy_nonoverlapping(p.as_ptr(),out,3);0
 }
 #[no_mangle]
@@ -466,6 +497,63 @@ pub unsafe extern "C" fn ok_cloth_gpu_moves(s:*mut OkSession,part:i32,out_idx:*m
     let moves=crate::cloth_gpu::moves(&*s as *const OkSession as usize,part as usize);
     for (k,(j,d)) in moves.iter().enumerate().take(max as usize){*out_idx.add(k)=*j;for a in 0..3{*out_d.add(k*3+a)=d[a];}}
     moves.len() as i32
+}
+#[no_mangle]
+pub extern "C" fn ok_cloth_gpu_verify(on:i32) {
+    // ok.ClothGpuVerify (diagnosis, default off): with ok.ClothGpu 2 the garment stays the GPU's, and the CPU route's moves
+    // are worked out as well and kept apart (ok_cloth_gpu_verify_moves), so the gate compares the two in the one frame.
+    // It costs what the CPU route costs: the frame rate falls back to ok.ClothGpu 0's while it is on.
+    crate::cloth_gpu::set_verify(on!=0);
+}
+#[no_mangle]
+pub unsafe extern "C" fn ok_cloth_gpu_verify_moves(s:*mut OkSession,part:i32,out_idx:*mut u32,out_d:*mut f32,max:u32)->i32 {
+    // What the CPU route worked out this pose for a garment the GPU has (ok_cloth_gpu_verify): the same (vertex, move)
+    // as ok_cloth_gpu_moves, in the same space. Up to max; returns how many there are, 0 it moved nothing, -1 bad input
+    // **or nothing worked out this pose** (the flag was turned on after the solve): the gate must then compare nothing,
+    // not read it as "it moved nothing".
+    let Some(s)=sess_ref(s) else{return -1;};
+    if part<0||(max>0&&(out_idx.is_null()||out_d.is_null())) {return -1;}
+    let Some(moves)=crate::cloth_gpu::verify_moves(&*s as *const OkSession as usize,part as usize) else{return -1;};
+    for (k,(j,d)) in moves.iter().enumerate().take(max as usize){*out_idx.add(k)=*j;for a in 0..3{*out_d.add(k*3+a)=d[a];}}
+    moves.len() as i32
+}
+#[no_mangle]
+pub unsafe extern "C" fn ok_cloth_gpu_verify_base(s:*mut OkSession,part:i32,out:*mut f32,max:u32)->i32 {
+    // The positions this pose's verify moves were measured from (ok_cloth_gpu_verify): the garment skinned as the CPU
+    // route draws it, before the push and the jiggle, 3 floats a vertex in the same space as the moves. Up to max
+    // vertices; returns how many there are, -1 bad input or nothing worked out this pose.
+    let Some(s)=sess_ref(s) else{return -1;};
+    if part<0||(max>0&&out.is_null()) {return -1;}
+    let Some(p)=crate::cloth_gpu::verify_base(&*s as *const OkSession as usize,part as usize) else{return -1;};
+    for (k,v) in p.iter().enumerate().take(max as usize){for a in 0..3{*out.add(k*3+a)=v[a];}}
+    p.len() as i32
+}
+#[no_mangle]
+pub unsafe extern "C" fn ok_cloth_gpu_verify_halvings(s:*mut OkSession,part:i32,out:*mut u32,max:u32)->i32 {
+    // How often the CPU route halved each vertex's push in the flip rounds (ok.ClothGpuVerify): a move 2^k times the GPU's
+    // means the two counted k different flipped triangles. Up to max; returns how many, -1 bad input or none this pose.
+    let Some(s)=sess_ref(s) else{return -1;};
+    if part<0||(max>0&&out.is_null()) {return -1;}
+    let Some(c)=crate::cloth_gpu::verify_halve(&*s as *const OkSession as usize,part as usize) else{return -1;};
+    for (k,v) in c.iter().enumerate().take(max as usize){*out.add(k)=*v;}
+    c.len() as i32
+}
+#[no_mangle]
+pub unsafe extern "C" fn ok_cloth_gpu_verify_lift(s:*mut OkSession,part:i32,out_follow:*mut f32,out_lift:*mut f32,max:u32,out_ran:*mut u32,out_serial:*mut u32)->i32 {
+    // The stage the push works from (ok_cloth_gpu_verify): how far the cloth's follow and the lift moved each vertex,
+    // 3 floats each, in the same space. Up to max vertices; returns how many, -1 bad input or nothing this pose.
+    // `out_ran`: bit 0 the follow ran this pose, bit 1 the lift did. **A stage that never ran leaves zeroes, which reads
+    // exactly like "it ran and moved nothing"**, so the caller is told which, and compares only the ones that ran.
+    // `out_serial`: the field this was worked out against (cloth_gpu::field_serial), to put beside the field the GPU
+    // read -- so "a frame apart" is read off the two numbers instead of guessed from odd readings.
+    let Some(s)=sess_ref(s) else{return -1;};
+    if part<0||(max>0&&(out_follow.is_null()||out_lift.is_null())) {return -1;}
+    let Some((f,l,has_f,has_l,serial))=crate::cloth_gpu::verify_lift(&*s as *const OkSession as usize,part as usize) else{return -1;};
+    for (k,v) in f.iter().enumerate().take(max as usize){for a in 0..3{*out_follow.add(k*3+a)=v[a];}}
+    for (k,v) in l.iter().enumerate().take(max as usize){for a in 0..3{*out_lift.add(k*3+a)=v[a];}}
+    if !out_ran.is_null(){*out_ran=has_f as u32|((has_l as u32)<<1);}
+    if !out_serial.is_null(){*out_serial=serial;}
+    f.len().min(l.len()) as i32
 }
 #[no_mangle]
 pub unsafe extern "C" fn ok_back_exit(s:*mut OkSession,at:*const f32,out:*mut f32)->i32 {
@@ -1638,6 +1726,13 @@ pub extern "C" fn ok_release_source_caches() {
 /// error while one runs); 0: foreground (default).
 #[no_mangle]
 pub extern "C" fn ok_set_thread_background(on:i32) { crate::set_thread_background(on!=0); }
+
+/// 1: this thread's opens are a **Studio add** for the son gate (`fileStatus.visibleSonAlways`), 0: not (default).
+/// Only that one gate: a man added in Studio has no son, everywhere else he has the card's `DisplayPenis`
+/// (kk_decomp `UncensorSelector.cs:468`, `card::son_is_drawn` quotes the chain). Set it on the thread that calls
+/// the open, right around that call, and clear it on every way out: pooled threads keep it otherwise.
+#[no_mangle]
+pub extern "C" fn ok_open_son_gate_studio(on:i32) { crate::card::set_son_gate_studio(on!=0); }
 
 /// What language this library's on-screen sentences should be in ("zh-TW", "zh-CN", "en"). The caller owns this:
 /// the card reader calls it when it starts and again whenever the player changes 設定 › 介面語言. Nothing in here

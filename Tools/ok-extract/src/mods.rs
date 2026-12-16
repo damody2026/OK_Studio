@@ -599,6 +599,16 @@ fn find_guids_inner(mods_dir: &Path, wanted: Option<&std::collections::HashSet<S
         crate::modsindex::refuse("guids", &format!("{} wanted, library has no index", names.len()));
         return HashMap::new();
     }
+    // A tree the library's index was **not** built from -- a player's installation, or a test's fake one. The old
+    // code fell through to the scan below, which opens every archive of that tree to read its manifest: on this
+    // machine the index serves the tree so it never showed, and on anybody else's it is the whole-tree walk the user
+    // forbade. The index still knows which file NAME carries which GUID, and names can be matched against a listing
+    // without opening anything.
+    if crate::oklib::card_open_in_progress() && !crate::modsindex::serves(mods_dir) && crate::modsindex::available() {
+        let found = find_guids_by_indexed_names(mods_dir, w, &names);
+        record_guids(&found, &question);
+        return found;
+    }
     let mut found = crate::okstrict::scanning(|| find_guids_wanted(mods_dir, w, &names));
     // A legacy id no archive declares: the archive that MigrateAll-s it serves it, as the library's index does.
     let unplaced: Vec<&String> = names.iter().copied().filter(|g| !found.contains_key(g.as_str())).collect();
@@ -618,6 +628,52 @@ fn record_guids(found: &HashMap<String, PathBuf>, question: &str) {
     if !crate::tree_answers::recording() { return; }
     let rows: Option<Vec<(String, String)>> = found.iter().map(|(g, p)| crate::tree_answers::relative(p).map(|z| (g.clone(), z))).collect();
     if let Some(mut rows) = rows { rows.sort(); crate::tree_answers::record("guids", question.as_bytes(), &rows); }
+}
+
+/// The GUIDs of a card on a tree the index does not serve: the index gives the file names, one listing of the tree
+/// gives where those names are, and **only those archives are opened** -- each one checked against its own manifest,
+/// because a file name is a hint and the person may have renamed or replaced it.
+///
+/// What is not found is not found: it is a missing mod, the card opens without that part, and nothing else is read.
+fn find_guids_by_indexed_names(mods_dir: &Path, w: &std::collections::HashSet<String>, names: &[&String])
+    -> HashMap<String, PathBuf> {
+    let by_guid = crate::modsindex::indexed_names_for(mods_dir, w);
+    if by_guid.is_empty() {
+        crate::profile::line(format!("ok-extract: the library's index knows none of this card's {} mod id(s) and \
+            {} is not the tree it was built from: those parts will be missing (rebuild the index on this \
+            installation to change that)", names.len(), mods_dir.display()));
+        return HashMap::new();
+    }
+    // One listing. `collect_zipmods` lists names through the gateway; it opens no archive.
+    let mut by_name: HashMap<String, Vec<PathBuf>> = HashMap::new();
+    for p in collect_zipmods(mods_dir).unwrap_or_default() {
+        if let Some(n) = p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()) {
+            by_name.entry(n).or_default().push(p);
+        }
+    }
+    let mut out = HashMap::new();
+    let mut missing: Vec<&str> = Vec::new();
+    for guid in names {
+        let Some(candidates) = by_guid.get(&guid.to_ascii_lowercase()) else { missing.push(guid); continue };
+        let mut placed = false;
+        for name in candidates {
+            for path in by_name.get(name).into_iter().flatten() {
+                // The name matched; the manifest has to agree before it counts.
+                if guids_and_versions_from_zipmod(path).iter().any(|(g, _)| g.eq_ignore_ascii_case(guid)) {
+                    out.insert((*guid).clone(), path.clone());
+                    placed = true;
+                    break;
+                }
+            }
+            if placed { break; }
+        }
+        if !placed { missing.push(guid); }
+    }
+    if !missing.is_empty() {
+        crate::profile::line(format!("ok-extract: {} of this card's mod(s) are not in {}, by name: {} -- those \
+            parts will be missing", missing.len(), mods_dir.display(), missing.join(" ")));
+    }
+    out
 }
 
 fn find_guids_wanted(mods_dir: &Path, w: &std::collections::HashSet<String>, names: &[&String]) -> HashMap<String, PathBuf> {
@@ -1599,6 +1655,38 @@ pub(crate) fn uncensor_guid_known(game_root: &Path, guid: &str) -> bool {
     sources.0.iter().any(|s| s.guid == guid) || sources.1.iter().any(|s| s.guid == guid)
 }
 
+/// Which archives of this installation declare an UncensorSelector part with this GUID, **from the library's index
+/// alone** -- not one archive of the tree is opened.
+///
+/// This exists so that a body the narrow view does not hold can be fetched by adding that one archive, instead of
+/// giving up the view and reading every zipmod of the tree one at a time (`oklib::with_zipmods_view`). That walk cost
+/// the user 169.5 seconds on one card and about 6 seconds of CPU -- it was all waiting on 7,364 `CreateFileW`
+/// (2026-12-17, Docs/ERROR_LOG.md).
+///
+/// **The comparison is case-sensitive**, as the original's `BodyDictionary` is a case-sensitive `Dictionary`
+/// (`kks_decomp .../UncensorSelector.cs:1457`): a card naming `bp.profundis` does not get `BP.profundis`, it gets the
+/// default body -- and the body the game draws for that card is the default one, so matching loosely here would
+/// change what the player sees.
+///
+/// Empty means either "nothing declares it" or "the index cannot say" (no library, an index that does not serve this
+/// tree, or one built before the uncensor table). The caller treats both the same: keep the narrow view and let the
+/// default body stand. Reading the tree to tell them apart is the thing this replaces.
+pub(crate) fn uncensor_archives_for_guid(game_root: &Path, guid: &str) -> Vec<PathBuf> {
+    let mods_dir = game_root.join("mods");
+    let Some(map) = crate::modsindex::uncensor_manifests(&mods_dir) else { return Vec::new() };
+    let mut out: Vec<PathBuf> = Vec::new();
+    for (rel, xmls) in &map.parts {
+        let path = mods_dir.join(rel);
+        let declares = xmls.iter().any(|xml| {
+            uncensor_body_descriptors(xml, &path).iter().any(|s| s.guid == guid)
+                || uncensor_genital_descriptors(xml, &path).iter().any(|s| s.guid == guid)
+        });
+        if declares { out.push(path); }
+    }
+    out.sort();
+    out
+}
+
 fn select_uncensor_body<'a>(sources:&'a [UncensorBodySource],explicit:Option<&str>,default:Option<&str>)->Option<&'a UncensorBodySource> {
     // UncensorSelectorController.BodyData: a valid saved GUID precedes the
     // configured display name; a missing/uninstalled GUID takes the default.
@@ -1666,6 +1754,19 @@ fn uncensor_sources_in_tree(game_root: &Path) -> (UncensorSources, Arc<Vec<(Path
         if memo.len() >= 8 { memo.remove(0); }
         memo.push((key, out.clone(), manifests.clone()));
         return (out, manifests);
+    }
+    // **No index to answer with, and a card is being opened: nothing is read.** This fallback opens every archive of
+    // the installation to look for UncensorSelector manifests -- 7,357 of them on one Koikatsu 1 card, which is the
+    // 169-second walk the whole of 2026-12-17 went into removing. An open may never do it (the user: 「不管怎樣都不能
+    // 掃整棵mods才對」); without the table the answer is simply "this installation declares no part we know of", which
+    // costs the uncensor body and says so. The offline tools that build the library still walk, on purpose.
+    if crate::oklib::card_open_in_progress() {
+        let line = format!("ok-extract: {} has no UncensorSelector table for {}, so this open cannot tell which \
+            archive declares a body: the card keeps the default body. Rebuild it with: ok-extract <game> --oklib \
+            mods-index <library>", crate::oklib::active_dir().unwrap_or_default().display(), mods_dir.display());
+        crate::profile::line(line);
+        let empty: UncensorSources = Arc::new((Vec::new(), Vec::new()));
+        return (empty, Arc::new(Vec::new()));
     }
     let paths = uncensor_zipmod_paths(game_root);
     // Each archive's UncensorSelector manifests, read at once; an archive the active library records cannot change,
@@ -2123,16 +2224,18 @@ fn genital_display_follows_the_card_then_the_sex_never_the_configured_default() 
 /// **The decision that actually runs**: both gates, in the order `extract.rs` applies them -- the plugin's
 /// `DisplayPenis`/`DisplayBalls` and the game's `fileStatus.visibleSonAlways`. The two conjuncts have a gate
 /// each (`genital_display_follows_the_card_then_the_sex_never_the_configured_default`,
-/// `card::the_son_is_drawn_only_when_something_asks_for_it`), **and neither of them covers the conjunction**:
-/// drop `&& son_is_drawn` and both stay green while the answer changes.
+/// `card::the_son_gate_is_open_outside_studio_and_closed_for_a_studio_add`), **and neither of them covers the
+/// conjunction**: drop `&& son_is_drawn` and both stay green while the answer changes.
+/// `studio`: this open is a Studio add (`card::son_gate_is_studio`); `visible_son`: the `OK_VISIBLE_SON` test override.
 pub(crate) fn genital_shown(
     game_root: &Path,
     kind: UncensorGenitalKind,
     sex: i32,
     card: Option<bool>,
     visible_son: Option<&str>,
+    studio: bool,
 ) -> bool {
-    genital_shown_with(uncensor_config_text(game_root).as_deref(), kind, sex, card, visible_son)
+    genital_shown_with(uncensor_config_text(game_root).as_deref(), kind, sex, card, visible_son, studio)
 }
 
 fn genital_shown_with(
@@ -2141,8 +2244,9 @@ fn genital_shown_with(
     sex: i32,
     card: Option<bool>,
     visible_son: Option<&str>,
+    studio: bool,
 ) -> bool {
-    genital_displayed_with(config, kind, sex, card) && crate::card::son_is_drawn_with(visible_son)
+    genital_displayed_with(config, kind, sex, card) && crate::card::son_is_drawn_with(visible_son, studio)
 }
 
 #[test]
@@ -2160,26 +2264,34 @@ fn the_genital_shown_decision_needs_both_gates() {
     // caught the assertion, not the code. The key's own two answers stay pinned by
     // `genital_display_follows_the_card_then_the_sex_never_the_configured_default`; this gate is about the
     // conjunction, and it uses the value the measured installation has (12/12 cards, `Balls displayed=false`).
-    for kind in [Penis, Balls] {
-        assert!(!genital_shown_with(Some(on), kind, 1, None, Some("1")), "female {kind:?}");
+    // Both cases of the second gate: the first gate must refuse a silent female card in Studio and outside it.
+    for studio in [false, true] {
+        for kind in [Penis, Balls] {
+            assert!(!genital_shown_with(Some(on), kind, 1, None, Some("1"), studio), "female {kind:?} {studio}");
+            assert!(!genital_shown_with(Some(on), kind, 1, None, None, studio), "female unforced {kind:?} {studio}");
+        }
     }
     // And the balls key really can outvote the card's silence, so the leg above is not passing for free.
     let balls_on = "[Config]\nGenderbender Allowed = true\nDefault Female Balls Display = true\n";
-    assert!(genital_shown_with(Some(balls_on), Balls, 1, None, Some("1")));
-    assert!(!genital_shown_with(Some(balls_on), Penis, 1, None, Some("1")));
-    // Reverse test, first conjunct: a male card with something asking for the son really is shown both.
-    // Without this, "never shown" would pass the assertion above.
+    assert!(genital_shown_with(Some(balls_on), Balls, 1, None, Some("1"), false));
+    assert!(!genital_shown_with(Some(balls_on), Penis, 1, None, Some("1"), false));
+    // Outside Studio a male card is shown both with **nothing** asking -- the maker, normal play, the H scene and
+    // the one-on-one (`UncensorSelector.cs:468` writes `DisplayPenis` there). This is the leg the 12-04 cut had wrong:
+    // it answered false here, and the one-on-one's man had no son (2026-12-16).
     for kind in [Penis, Balls] {
-        assert!(genital_shown_with(Some(on), kind, 0, None, Some("1")), "male {kind:?}");
+        assert!(genital_shown_with(Some(on), kind, 0, None, None, false), "male, not Studio {kind:?}");
     }
-    // Reverse test, second conjunct: a male card with **nothing** asking is not shown -- this is the leg that
-    // fails if `&& son_is_drawn` is dropped from the conjunction, which is the whole reason this gate exists.
+    // Reverse test, second conjunct: a Studio add with nothing overriding is not shown -- the leg that fails if
+    // `&& son_is_drawn` is dropped from the conjunction, which is the whole reason this gate exists.
     for kind in [Penis, Balls] {
-        assert!(!genital_shown_with(Some(on), kind, 0, None, None), "male unasked {kind:?}");
+        assert!(!genital_shown_with(Some(on), kind, 0, None, None, true), "male, Studio add {kind:?}");
     }
-    // And the card's own value still cannot outvote the second gate (c12: `DisplayPenis = true`, no son drawn).
-    assert!(!genital_shown_with(Some(on), Penis, 0, Some(true), None));
-    assert!(genital_shown_with(Some(on), Penis, 0, Some(true), Some("1")));
+    // And in Studio the card's own value still cannot outvote the second gate (c12: `DisplayPenis = true`, no son
+    // drawn); the test override can.
+    assert!(!genital_shown_with(Some(on), Penis, 0, Some(true), None, true));
+    assert!(genital_shown_with(Some(on), Penis, 0, Some(true), Some("1"), true));
+    // The override also closes it outside Studio, so a test can ask for the Studio picture anywhere.
+    assert!(!genital_shown_with(Some(on), Penis, 0, None, Some("0"), false));
 }
 
 fn genital_config_key(kind: UncensorGenitalKind, sex: i32) -> &'static str {

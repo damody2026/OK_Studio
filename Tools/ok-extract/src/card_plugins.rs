@@ -1046,6 +1046,7 @@ pub fn apply_acc_state_sync_visibility(
                 .any(|rn| trigger.render_hide.contains(rn))
             {
                 part.render_visible = false;
+                crate::oklib::note_hidden("acc_state_sync", &part.name);
             }
         }
     }

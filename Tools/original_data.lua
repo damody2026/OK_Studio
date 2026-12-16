@@ -26,6 +26,7 @@ local path, proc, json, kit = ok.path, ok.proc, ok.json, ok.kit
 local ROOT = ok.root
 local MANIFEST = ROOT .. "/Tools/original_data_manifest.json"
 local LIB = "Content/IndependentResources/base_v1"
+local KK1 = "Content/IndependentResources/base_kk1"
 local RA = "Content/IndependentResources/RuntimeAnimations"
 local SSD = "Content/IndependentResources/StreetSocialData"
 
@@ -49,6 +50,11 @@ local GROUPS = {
   { name = "base-paired", need = "game", step = "paired", paths = { LIB .. "/paired/" } },
   { name = "h-poses", need = "game", step = "paired", paths = { SSD .. "/h_poses.json", SSD .. "/h_look.json" } },
   { name = "base-other", need = "zip", step = "archive", paths = { LIB .. "/" } },
+  -- **The Koikatsu 1 library.** A Koikatsu 1 card opens from its own base library, not from Sunshine's, and the user
+  -- is not required to own Koikatsu 1 (2026-12-17): so a full package has to carry it, which means the manifest has
+  -- to list it. "optional" because this machine may not have built it yet -- then the group is simply absent and a
+  -- Koikatsu 1 card opens with what the Sunshine library can answer, saying what is missing.
+  { name = "base-kk1", need = "optional", step = "archive", paths = { KK1 .. "/" } },
   { name = "runtime-clips", need = "game", step = "runtime-clips", paths = { RA .. "/" } },
   { name = "preview", need = "game", step = "preview", paths = { "Content/KKPreview/" } },
   { name = "street-voices", need = "no", step = "archive", paths = { SSD .. "/ja_ogg/", SSD .. "/zh_ogg/", SSD .. "/audio_manifest.json", "Content/IndependentResources/RuntimeVoices/" } },

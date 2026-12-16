@@ -795,6 +795,9 @@ fn vendor_hook(label: &'static str) { note_unmemoized(label); }
 pub fn check_models(dir: &Path) -> Result<(usize, usize, Vec<String>), String> {
     let (mut models, mut checked, mut failures) = (0, 0, Vec::new());
     for shard in std::fs::read_dir(dir.join("models")).map_err(|e| e.to_string())?.flatten() {
+        // models/ holds the shard folders **and** .gitignore, the non-shared list: reading that as a folder made
+        // the whole pass fail on any library that has one, base_v1 included (found by e-painpoints, 2026-12-17).
+        if !shard.path().is_dir() { continue; }
         for file in std::fs::read_dir(shard.path()).map_err(|e| e.to_string())?.flatten() {
             let path = file.path();
             let model = load_model(&path, false);
@@ -824,6 +827,9 @@ pub fn repack(dir: &Path, threads: usize, fix: impl Fn(&str, &[u8]) -> Option<Re
     use rayon::prelude::*;
     let mut paths = Vec::new();
     for shard in std::fs::read_dir(dir.join("models")).map_err(|e| e.to_string())?.flatten() {
+        // models/ holds the shard folders **and** .gitignore, the non-shared list: reading that as a folder made
+        // the whole pass fail on any library that has one, base_v1 included (found by e-painpoints, 2026-12-17).
+        if !shard.path().is_dir() { continue; }
         for file in std::fs::read_dir(shard.path()).map_err(|e| e.to_string())?.flatten() {
             if file.path().extension().is_some_and(|e| e == "okmodel") { paths.push(file.path()); }
         }
@@ -1689,7 +1695,9 @@ pub fn session_cache_location() -> Option<PathBuf> {
 /// the KKUTS/KKUSS condition that writes the record (clothes_texture::body_detail_normal_for_srgb_slot). The bundle's
 /// raw bytes sat in that sRGB slot too: c09 shader-seen y −0.553, D1 −27.9 (ledger 264-90). Changes KKUTS/KKUSS bodies
 /// with a catalogue detail normal; a non-KKUTS body's ME detail goes back to its unencoded (never sampled) form.
-const SESSION_CACHE_REVISION: u32 = 63;
+/// 64: outside Studio a male card keeps his son (`card::son_is_drawn`: the second gate is `DisplayPenis` there, not
+/// false); a Studio add is its own entry (the key hashes the gate). Changes male cards opened outside Studio (2026-12-16).
+const SESSION_CACHE_REVISION: u32 = 64;
 /// What the library contributes to an open, by content (not file times): the same library in another clone, after a
 /// git checkout or a copy gives the same identity, so its cached opens stay valid there. Memoized per process.
 fn library_identity(lib: &Path) -> String {
@@ -1775,6 +1783,9 @@ pub fn session_cache_key(lib: &Path, card: &Path, outfit: i32) -> Option<String>
     // The extractor's own source (build.rs): the cache is shared by every checkout and build on this machine (C and E,
     // the reader, the street, packaged stages), so an entry stored by other code is never reused, revision bump or not.
     h.update(env!("OK_EXTRACT_SOURCE_HASH").as_bytes());
+    // The son gate (a Studio add has none, `card::son_is_drawn`) changes what the open holds; the default (drawn)
+    // hashes as nothing.
+    if !crate::card::son_is_drawn() { h.update(b"son-gate-closed"); }
     // An OK Studio character state is another entry; without one the key stays as before.
     if let Some(status) = crate::studio_status::cache_key_bytes() { h.update(b"studio-status"); h.update(&status); }
     // The mods enabled in this process and their versions (okmods.rs); with none the key stays as before.
@@ -2318,6 +2329,25 @@ pub fn note_library_game(lib: &Path, game: &Path) -> Result<(), String> {
 /// treating an unmarked one as foreign to Sunshine cards would send every ordinary open to the installation.
 /// So an unmarked library answers Sunshine cards (status quo) and not Koikatsu 1 cards (the mismatch B 線
 /// photographed). Re-running `convert` stamps the field and makes it exact in both directions.
+/// The base library for a card's own game, when this machine has one: `OK_BASE_LIBRARY_KK` / `OK_BASE_LIBRARY_KKS`
+/// if set and right, else a folder beside the library in use whose `oklib.json` names that game (the Koikatsu 1 one
+/// is built as `base_kk1`). Listing one directory, no file read beyond those markers.
+///
+/// This is what lets a KK1 card open on a machine with no KK1 installation: its vanilla data is in a library here,
+/// so there is nothing to refuse (2026-12-17; before that the open stopped and told the player to point 遊戲目錄 at
+/// a Koikatsu 1 installation they may not have).
+fn library_for_card_game(lib: &Path, want: &str) -> Option<PathBuf> {
+    let env = if want == "kk" { "OK_BASE_LIBRARY_KK" } else { "OK_BASE_LIBRARY_KKS" };
+    if let Some(named) = std::env::var_os(env).map(PathBuf::from) {
+        if library_game(&named).as_deref() == Some(want) { return Some(named); }
+    }
+    if library_game(lib).as_deref() == Some(want) { return Some(lib.to_owned()); }
+    let mut siblings: Vec<PathBuf> = std::fs::read_dir(lib.parent()?).ok()?.flatten().map(|e| e.path())
+        .filter(|p| p.is_dir() && p != lib).collect();
+    siblings.sort();
+    siblings.into_iter().find(|p| library_game(p).as_deref() == Some(want))
+}
+
 fn card_is_foreign_to_library(bytes: &[u8], lib: &Path) -> bool {
     let card = if crate::card::card_is_kk(bytes) { "kk" } else { "kks" };
     match library_game(lib) {
@@ -2435,23 +2465,36 @@ pub fn open_original_card(game: &Path, card: &Path, outfit: i32) -> Option<Resul
     // left four hair slots bald, and reported not one missing mod (B 線 2026-12-04,
     // Docs/KK_CARD_COMPAT_PLAN_20261203.md 一之二). Its own installation is the only place its vanilla data is.
     if card_is_foreign_to_library(&bytes, &lib) {
-        let (card_game, other) = if crate::card::card_is_kk(&bytes) { ("Koikatsu 1", "Sunshine") } else { ("Sunshine", "Koikatsu 1") };
+        let kk = crate::card::card_is_kk(&bytes);
+        let (card_game, other) = if kk { ("Koikatsu 1", "Sunshine") } else { ("Sunshine", "Koikatsu 1") };
         let held = library_game(&lib).map_or_else(|| format!("does not say which game it holds (so not {card_game}'s)"),
             |g| format!("holds {}'s", if g == "kk" { "Koikatsu 1" } else { "Sunshine" }));
-        // No silent third way out: without that game's own installation this card is **undeterminable**, and
-        // answering it from the other game's data is what produced the wrong clothes in the first place.
-        // Not merely "an installation": **that game's** installation. Both games have an `abdata`, so a game
-        // directory still set to the other one would read the same wrong id lists the library would.
-        if !game.join("abdata").is_dir() || crate::is_kk_installation(game) != crate::card::card_is_kk(&bytes) {
-            return Some(Err(format!("{} is a {card_game} card, but the OK base library at {} {held}, and no {card_game} \
-                installation is set (遊戲目錄 / OK_GAME_ROOT points at {}). The two games' id lists are different lists, so \
-                opening it from {other} data would draw the wrong parts. Point 設定 › 遊戲目錄 at the {card_game} installation.",
-                card.display(), lib.display(), shown_path(game))));
+        // **A card of the other game is opened from that game's own library**, beside the one in use -- the same
+        // road as any other card (`open_with_zipmods`: the narrow view, the card's zipmods, the installation's mods
+        // by name). Its vanilla ids then come from its own game's lists, which is the whole point: the two games'
+        // id lists are different lists, and reading one from the other is what drew スパッツ on a card the game shows
+        // nude and left four hair slots bald, with not one missing mod reported (B 線 2026-12-04).
+        if let Some(own) = library_for_card_game(&lib, if kk { "kk" } else { "kks" }) {
+            LAST_OPEN.lock().unwrap().clone_from(&format!("{card_game} card from the {card_game} base library at {} \
+                (the library in use, {}, {held})", own.display(), lib.display()));
+            eprintln!("ok-extract: {}: {}", card.display(), LAST_OPEN.lock().unwrap());
+            return Some(open_with_zipmods(&own, game, card, outfit));
         }
-        LAST_OPEN.lock().unwrap().clone_from(&format!("{card_game} card from the installation at {} (not the OK base \
-            library at {}, which {held}: the two games' ids are different lists)", game.display(), lib.display()));
-        eprintln!("ok-extract: {}: {}", card.display(), LAST_OPEN.lock().unwrap());
-        return Some(without_library(&lib, || crate::session::open(game, Some(card), outfit)));
+        // No library for that game on this machine. The card is **still opened** -- the user's rule is that a card
+        // always shows a character and what is missing is simply missing (2026-12-17) -- but nothing of the other
+        // game's vanilla numbering may stand in for it, because a wrong part looks right and a missing one does not.
+        // Said plainly, on both sides, naming what will not be there.
+        let line = format!("ok-extract: {} is a {card_game} card and this machine has no {card_game} base library \
+            (base_kk1 beside {}; the one in use {held}). It opens anyway: body, head, face and skeleton are drawn, \
+            and the hair falls back to the default hair rather than nothing -- but its {card_game} vanilla clothes, \
+            hair and accessories are NOT drawn from {other} data of the same number, they are listed as missing. \
+            Mods it names are still looked for in the installation and beside the card.",
+            card.display(), lib.display());
+        eprintln!("{line}");
+        crate::ffi::ffi_log(0, &line);
+        LAST_OPEN.lock().unwrap().clone_from(&format!("{card_game} card without a {card_game} base library: \
+            vanilla parts missing, not substituted"));
+        return Some(open_with_zipmods(&lib, game, card, outfit));
     }
     Some(open_with_zipmods(&lib, game, card, outfit))
 }
@@ -2487,17 +2530,30 @@ pub fn card_absent_mods(game: &Path, card: &Path) -> Result<Vec<String>, String>
     let bytes = std::fs::read(card).map_err(|e| format!("{}: {e}", card.display()))?;
     if is_library_card(card) || crate::portable::png_snapshot(&bytes).ok().is_some_and(|s| s.1.is_some()) { return Ok(Vec::new()); }
     let info = crate::card::parse_card(card)?;
-    let wanted: std::collections::HashSet<String> = info.resolves.iter().map(|r| r.mod_id.clone()).filter(|g| !g.is_empty()).collect();
+    let mut wanted: std::collections::HashSet<String> = info.resolves.iter().map(|r| r.mod_id.clone()).filter(|g| !g.is_empty()).collect();
+    // **Plus every id the open itself could not place.** The resolve list is not all a card asks for: a Material
+    // Editor shader's mod, an item's own archive and other per-item questions come later in the open, and they were
+    // not in this answer at all -- 拾光 asked for `Augh.MinimalShadow` and `jq_lty_szn` after its resolve list and
+    // the reader's 「缺少 N 個 mod」 said nothing about them (2026-12-17). `modsindex` keeps the ids of the open that
+    // just ran (cleared when the next card starts), so the union is what the user is looking at. What is not a mod to
+    // go and find (a StripAll-ed legacy id, an UncensorSelector part) still drops out below, through `classify`.
+    wanted.extend(crate::modsindex::unanswered_guids());
+    let wanted = wanted;
     if wanted.is_empty() { return Ok(Vec::new()); }
     let game = &installation_for("absent mods", game);
     // A card from the other game does not open from the library (`open_original_card`), so neither can this
     // question be answered from it: the library's recorded mods are the other game's. Ask the installation that
     // opens it, which is the only tree that answers for this card.
+    // A card of the other game is opened from that game's own library (`open_original_card`), so this question is
+    // answered the same way: that library, and the index of whatever installation is set -- which is where the
+    // player's mods are, whichever game they belong to. Only with no library for the card's game is the old route
+    // left, and even then it no longer refuses for want of a `mods/`: a card with no installation simply has no mod
+    // to find, which is an empty list and not "undeterminable" (2026-12-17).
+    let lib = if card_is_foreign_to_library(&bytes, &lib) {
+        library_for_card_game(&lib, if crate::card::card_is_kk(&bytes) { "kk" } else { "kks" }).unwrap_or(lib)
+    } else { lib };
     if card_is_foreign_to_library(&bytes, &lib) {
-        if !game.join("mods").is_dir() {
-            return Err(format!("OKMODS_UNDETERMINABLE: 無法判定缺哪些 mod：{} 是另一個遊戲的卡，基礎庫答不了它，\
-                而 {} 沒有 mods/。先把遊戲目錄指到這張卡自己的安裝。", card.display(), shown_path(game)));
-        }
+        if !game.join("mods").is_dir() { return Ok(Vec::new()); }
         let mut absent = without_library(&lib, || {
             let found = crate::mods::find_guids(&game.join("mods"), Some(&wanted));
             let vanilla = crate::list::load_characustom_dir_shared(&game.join("abdata/list/characustom"));
@@ -2513,8 +2569,11 @@ pub fn card_absent_mods(game: &Path, card: &Path) -> Result<Vec<String>, String>
     // anyway is what told the user on 2026-11-24 that Illya lacked 42 mods they all had (a schema 1 index under a
     // build needing schema 2 reads as zero GUIDs). The caller shows the resource-pack notice instead; the prefix is
     // how it tells this apart from a real failure.
+    // Which index has to be usable is the one that will answer: the one built from the installation that is set,
+    // which need not be this library's (a Koikatsu 1 card opens base_kk1 while the player's mods are indexed in
+    // base_v1 -- asking base_kk1's health there called a perfectly answerable question undeterminable).
     let health = crate::modsindex::health_of(&lib);
-    if !health.is_ok() {
+    if !health.is_ok() && !crate::modsindex::usable_for_tree(&game.join("mods")) {
         return Err(format!("OKMODS_UNDETERMINABLE: 無法判定缺哪些 mod，基礎庫的 mod 索引不可用（{health:?}）。\
             先照資源包版本的提示修好索引，這份清單才有意義。"));
     }
@@ -2594,6 +2653,52 @@ mod matching_id_tests {
     }
 }
 
+/// **Is a card being opened right now?** The rule "an open never scans the whole mods tree" (the user, 2026-12-17)
+/// is about opens, not about the offline tools that *build* the library -- `mods-index`, `shared-ignore` and
+/// `convert` walk the tree on purpose, and a test that builds a temporary tree and asks where a legacy id went is
+/// doing the same thing. Scoping by this flag keeps the one from taking the other's answer away: without it,
+/// `mods::migration_tests::tree_scan_places_a_migrate_all_legacy_guid` lost its answer to the open's rule, because
+/// some earlier test had left a library active (2026-12-17).
+static OPENING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub fn card_open_in_progress() -> bool { OPENING.load(Ordering::Relaxed) > 0 }
+
+/// Whether the open that just finished put the card's own uncensor body on her, recorded **while** it happened.
+/// Asking afterwards does not work: the question "is this body id installed?" is answered against the library when
+/// the redirect to the installation is no longer in force, and the answer then depends on which card ran before
+/// (2026-12-17).
+static BODY_REPLACED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn begin_card_body() { BODY_REPLACED.store(false, Ordering::Relaxed); HIDDEN_BY.lock().unwrap_or_else(|e| e.into_inner()).clear(); }
+
+/// **Who turned a part off.** A part that loaded and is not drawn used to leave no trace at all: three thousand
+/// lines of `OK_DIAG` on the first failing card of the whole-collection walk held no `render_visible`, no "hidden",
+/// nothing -- and the card looked like a failed open (2026-12-17). Every place that clears `render_visible` says so
+/// here: the first part of each reason gets a line, and the count goes out on the card's `OKPARTS` as `hidden_by=`.
+static HIDDEN_BY: std::sync::Mutex<std::collections::BTreeMap<String, (usize, String)>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+pub fn note_hidden(reason: &str, part: &str) {
+    let mut by = HIDDEN_BY.lock().unwrap_or_else(|e| e.into_inner());
+    let entry = by.entry(reason.to_owned()).or_insert_with(|| (0, part.to_owned()));
+    entry.0 += 1;
+    if entry.0 == 1 {
+        crate::profile::line(format!("OKHIDDEN {reason}: `{part}` loaded and is not drawn"));
+    }
+}
+/// `reason:count`, in reason order; empty when every part that loaded is drawn.
+pub fn hidden_by() -> String {
+    HIDDEN_BY.lock().unwrap_or_else(|e| e.into_inner()).iter()
+        .map(|(reason, (n, _))| format!("{reason}:{n}")).collect::<Vec<_>>().join(",")
+}
+pub fn note_card_body_replaced() { BODY_REPLACED.store(true, Ordering::Relaxed); }
+pub fn card_body_replaced() -> bool { BODY_REPLACED.load(Ordering::Relaxed) }
+struct OpeningGuard;
+impl OpeningGuard {
+    fn new() -> OpeningGuard { OPENING.fetch_add(1, Ordering::Relaxed); OpeningGuard }
+}
+impl Drop for OpeningGuard { fn drop(&mut self) { OPENING.fetch_sub(1, Ordering::Relaxed); } }
+/// For the gate's own tests: stand in a card open without opening a card.
+#[cfg(test)]
+pub(crate) fn test_card_open_guard() -> impl Drop { OpeningGuard::new() }
+
 /// Runs `f` with the library active and the card's zipmods as fallback (card directory, the game's mods/).
 /// Fallback directories are process-wide: one original card at a time.
 pub fn with_zipmods<R>(lib: &Path, game: &Path, card: &Path, f: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
@@ -2619,12 +2724,26 @@ fn with_zipmods_and<R>(lib: &Path, game: &Path, card: &Path, extra: &[PathBuf], 
 /// `with_zipmods_and`; `narrow`: the open sees only the archives the card needs under mods/ (gamefs::NarrowMods).
 fn with_zipmods_view<R>(lib: &Path, game: &Path, card: &Path, extra: &[PathBuf], narrow: bool, f: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
     let _one = ORIGINAL_OPEN.lock().unwrap_or_else(|e| e.into_inner());
+    let _opening = OpeningGuard::new();
     ensure_library(lib)?;
     let (game, settings) = zipmod_source(game);
     let game = game.as_path();
     let mut roots = Vec::new();
     let dir = CARD_DIR.with(|c| c.borrow().clone()).or_else(|| card.parent().map(Path::to_path_buf));
-    let narrow = narrow && std::env::var_os("OK_WHOLE_MODS_TREE").is_none() && crate::okstrict::shared_list_available();
+    // A library with no shared-mods list used to turn the view off, and an open then read the whole tree -- the same
+    // 14,926-archive walk by another door (2026-12-17). An open must never do that, so the view stays: the card sees
+    // what it names and what lies beside it, and the shared mods are simply not visible, which costs parts, not
+    // minutes. It is said once, with the way out, because "a few parts are missing" is otherwise unattributable.
+    // `OK_WHOLE_MODS_TREE=1` is the command line's diagnostic switch and nothing else sets it.
+    let narrow = narrow && std::env::var_os("OK_WHOLE_MODS_TREE").is_none();
+    if narrow && !crate::okstrict::shared_list_available() {
+        let line = format!("ok-extract: {} has no shared-mods list (shared_mods.txt + models/.gitignore), so this \
+            open sees only what the card names and what is beside it -- shared mods (uncensor bodies, global fixes, \
+            shadow ramps) are invisible and their parts will be missing. Rebuild it with: ok-extract <game> --oklib \
+            shared-ignore {}", lib.display(), lib.display());
+        eprintln!("{line}");
+        crate::ffi::ffi_log(0, &line);
+    }
     // The archives the narrow view shows: the card's directory's, and the installation's that declare its GUIDs.
     let mut needed: Vec<PathBuf> = Vec::new();
     if let Some(dir) = &dir {
@@ -2671,27 +2790,64 @@ fn with_zipmods_view<R>(lib: &Path, game: &Path, card: &Path, extra: &[PathBuf],
                 }
             }
         }
-        let view = crate::gamefs::NarrowMods::new(game, &needed, &keys);
-        let count = view.len();
+        // The UncensorSelector body and genitals the card names must be in the view (shared uncensor packs, or an
+        // archive declaring the GUID). One that is not used to give up the view and open the whole tree -- which
+        // means reading all ~7,300 zipmods one at a time: the user's card took 169.5 s there, of which ~6 s was CPU
+        // (2026-12-17, Docs/ERROR_LOG.md). The index already knows which archive declares which part, so the one
+        // archive that has it joins the view instead, and the tree is never walked.
+        //
+        // A GUID nothing declares is **not** an error and not a reason to widen: the original's `BodyDictionary` is a
+        // case-sensitive `Dictionary`, so a name it does not hold simply takes the default body
+        // (`kks_decomp .../UncensorSelector.cs:1457`). The card opens, with the stock body -- which is what the game
+        // shows for it too. `OK_WHOLE_MODS_TREE=1` (checked where `narrow` is decided) still opens with the whole
+        // tree, for measuring against this.
+        // **The view goes up first, and the question is asked inside it.** `uncensor_guid_known` reaches
+        // `uncensor_sources_in_tree`, which lists `mods/` and opens every archive the index does not know; with no
+        // view up that listing is the whole tree, which is the walk this whole change exists to remove. On this
+        // machine nearly every archive is in the index, so asking first cost only a dozen opens and measured as
+        // nothing -- on a player's machine, whose mods our index was never built from, it is the walk again
+        // (caught in review, 2026-12-17). Between entering this function and the line below, no zipmod is opened.
+        let mut view = crate::gamefs::NarrowMods::new(game, &needed, &keys);
+        let mut count = view.len();
         crate::gamefs::set_narrow_mods(Some(view));
         set_view_pack_ids();
-        // The UncensorSelector body and genitals the card names must be in the view (shared uncensor packs, or an
-        // archive declaring the GUID). One that is not -- a body only some other installed archive describes -- needs
-        // the whole tree's UncensorSelector manifests, as before: this card opens with the whole tree.
-        let absent = card_uncensor_guids(card).into_iter().filter(|g| !crate::mods::uncensor_guid_known(lib, g)).collect::<Vec<_>>();
-        if absent.is_empty() {
-            eprintln!("ok-extract: original card sees {count} archive(s) of mods/ besides the shared mods ({:.0} ms)", t.elapsed().as_secs_f64() * 1000.0);
-        } else {
-            eprintln!("ok-extract: original card names UncensorSelector {absent:?}, not among its archives or the shared mods: \
-                it opens with the whole mods tree");
-            crate::gamefs::set_narrow_mods(None);
+        let mut unknown: Vec<String> = Vec::new();
+        let mut added = false;
+        for guid in card_uncensor_guids(card).into_iter().filter(|g| !crate::mods::uncensor_guid_known(lib, g)) {
+            // Index only: `uncensor_archives_for_guid` opens nothing, so this stays true outside the view too.
+            let found = crate::mods::uncensor_archives_for_guid(game, &guid);
+            if found.is_empty() { unknown.push(guid); continue; }
+            for path in found { if !needed.contains(&path) { needed.push(path); added = true; } }
+        }
+        if added {
+            view = crate::gamefs::NarrowMods::new(game, &needed, &keys);
+            count = view.len();
+            crate::gamefs::set_narrow_mods(Some(view));
             set_view_pack_ids();
+        }
+        eprintln!("ok-extract: original card sees {count} archive(s) of mods/ besides the shared mods ({:.0} ms)", t.elapsed().as_secs_f64() * 1000.0);
+        for guid in &unknown {
+            // Both sides, on purpose: UE's log takes only the registered callback (eprintln! is silent there), and
+            // the CLI registers none (ffi_log is silent here). AGENTS.md: a diagnosis both sides need is written twice.
+            let line = format!("ok-extract: nothing installed declares the UncensorSelector part {guid:?}, so this card \
+                opens with the default body -- the original does the same (its BodyDictionary is case-sensitive)");
+            eprintln!("{line}");
+            crate::ffi::ffi_log(0, &line);
         }
     }
     struct NarrowGuard;
     impl Drop for NarrowGuard { fn drop(&mut self) { crate::gamefs::set_narrow_mods(None); } }
     let _narrow = NarrowGuard;
     let result = f();
+    // **The gate's own reading, one fixed line per open.** `outside` has to be 0: it counts the archives this card's
+    // open asked for that it does not name, that are not beside it and are not shared mods -- the walk, in whatever
+    // shape it comes back next. `Tools/tests/open_all_cards.lua` reads this per card, and one card above 0 in 9,500
+    // is a failure (2026-12-17).
+    let (opened, outside) = crate::gamefs::archives_opened();
+    let line = format!("OKOPEN archives read={opened} outside={outside}");
+    // profile::line writes both sides itself (stderr and the registered callback): a second ffi_log here
+    // printed the line twice in the game's log.
+    crate::profile::line(line);
     drop(_narrow);
     drop(_guard);
     crate::gamefs::set_fallback(Vec::new());
@@ -2723,10 +2879,138 @@ fn card_uncensor_guids(card: &Path) -> Vec<String> {
 }
 
 /// The game's zipmods an original card names by GUID (sideloader resolve list, uncensor choices).
+/// **Where the player's game is, when nobody has said.** A package carries no game directory, so a card opened from
+/// one has no `mods/` to draw from: 拾光 came out with 26 parts and the original's default brown hair, and seven mods
+/// were called missing although five of them were installed on that very machine (2026-12-17). Nothing here searches
+/// a disk; each step asks a place that already knows:
+///
+/// 1. **The card's own folder.** A card under `<game>/UserData/chara/...` names its game by where it sits.
+/// 2. **The index's `meta.mods_dir`.** The library was built from an installation; if that folder is still there,
+///    that is the game. (On the machine that built the package this is the builder's path -- it only answers when
+///    the same path exists here, which is the case the user hits when they open the package on that machine.)
+///
+/// The registry is **not** a third step: Illusion's `HKCU\Software\illusion\<game>` holds the Unity player's screen
+/// settings and nothing else -- no install path (checked on this machine, 2026-12-17). Returns the game directory
+/// and which step found it, for the line the reader shows.
+///
+/// `current` is the folder the settings name now. A folder that is a real installation is left alone and `None` comes
+/// back: there is nothing to find. A folder that is **not** one -- gone, moved, or wrong in the first place (the
+/// settings once held `E:/OpenKoikatsu`, this checkout, because an earlier rule here accepted `UserData` + `mods`) --
+/// counts as nothing set, so the search runs and the answer replaces it. The caller writes what comes back, so a bad
+/// setting is not permanent. **A folder the user named themselves is replaced too when it is not an installation**;
+/// pointing the reader at a bare `mods/` tree, which the CLI accepts, is therefore not kept here.
+pub fn discover_installation(card: Option<&Path>, lib: &Path, current: Option<&Path>)
+    -> Option<(PathBuf, &'static str)> {
+    // **`abdata` is what makes a folder an installation**, and `UserData` beside it (the same test as
+    // `FKKLocalMods::Build`). `UserData` + `mods` without `abdata` is not enough: this very checkout has both, so a card
+    // kept in `ref/png/` was answered with `E:/OpenKoikatsu`, that went into the settings, and every card opened after it
+    // looked for its zipmods in a tree that has none -- 拾光 came out with the same 26 parts the fix was meant to cure
+    // (2026-12-17).
+    let is_game = |dir: &Path| dir.join("abdata").is_dir() && dir.join("UserData").is_dir();
+    if let Some(set) = current {
+        if !set.as_os_str().is_empty() && is_game(set) { return None; }
+    }
+    if let Some(card) = card {
+        for dir in card.ancestors().skip(1) {
+            if is_game(dir) { return Some((dir.to_path_buf(), "the card's own folder")); }
+        }
+    }
+    let built_from = crate::modsindex::open(lib)?.built_from().to_owned();
+    if built_from.is_empty() { return None; }
+    let mods = PathBuf::from(&built_from);
+    let game = mods.parent()?;
+    if mods.is_dir() && is_game(game) {
+        return Some((game.to_path_buf(), "the folder the mod index was built from"));
+    }
+    None
+}
+
+/// **`OK_DIAG=1`: the head's own mesh names, when her head comes from a third-party mod** (2026-12-17). A mod head
+/// may carry the hair in the head model itself, and then `hair=0 acc_hair=0` is the right reading of a character who
+/// is not bald -- the only way to tell is to look at what the head is made of. Empty when the card's head is the
+/// original's (no resolve row for the head property), which is most cards: this is a diagnosis, not a column.
+fn head_mesh_line(card: &Path, s: &crate::session::OkSession) -> Option<String> {
+    if std::env::var_os("OK_DIAG").is_none_or(|v| v.is_empty()) { return None; }
+    let info = crate::card::parse_card(card).ok()?;
+    let head = info.resolves.iter().find(|r| r.property == "headId" || (r.category_no == 100 && r.property.contains("head")))?;
+    let meshes: Vec<&str> = s.parts.iter().filter(|p| p.render_visible && p.role == "head").map(|p| p.name.as_str()).collect();
+    Some(format!("OKHEADMESH\t{}\tguid={}\tslot={}\tmeshes={}", card.display(), head.mod_id, head.slot, meshes.join(",")))
+}
+
+/// **One line per open for the whole-collection walk** (the coordinator, 2026-12-17): what this open actually drew.
+///
+/// `hair` is `hair-check`'s own count and `acc_hair` the visible accessories whose name says they are hair -- a card
+/// that wears its hair as an accessory reads `hair=0` while the reader draws hair, and the walk must tell that from a
+/// bald card. `absent` is what the user is shown (every id this open could not place, less the ids that are not mods
+/// to go and find: a StripAll-ed legacy id, an UncensorSelector part); `body_default=1` means she named a body nobody
+/// has, which the original draws with the default body too. `s` is `None` when the card did not open at all, and only
+/// then are the counts zero.
+fn parts_reading(game: &Path, card: &Path, outfit: Option<i32>, s: Option<&crate::session::OkSession>, hair: usize,
+    seconds: f64) -> String {
+    let outfit = outfit.map(|n| format!("\toutfit={n}")).unwrap_or_default();
+    let Some(s) = s else {
+        return format!("OKPARTS\t{}{outfit}\thead=0\tbody=0\thead_loaded=0\tbody_loaded=0\thair=0\tacc_hair=0\tparts=0\t\
+            seconds={seconds:.2}\tabsent=\tbody_default=0", card.display());
+    };
+    let visible = |role: &str| u8::from(s.parts.iter().any(|p| p.render_visible && p.role == role));
+    // **`head=0` has two very different meanings**, and a walk that cannot tell them apart calls both a failed open:
+    // the original head/body is not there at all, or it is there and hidden -- which is what a card does when a mod
+    // draws its own head or body and turns the original's off. `head_loaded`/`body_loaded` count the parts of that
+    // role whatever their visibility, so `head=0 head_loaded=3` reads "hidden, on purpose" and `head=0 head_loaded=0`
+    // reads
+    // "this open produced no head" (2026-12-17, the walk's first failing card: parts=40, 12 hair parts, nothing
+    // missing, head=0 body=0).
+    let all = |role: &str| s.parts.iter().filter(|p| p.role == role).count();
+    // Her hair worn as accessories. **Not by the word "hair" alone**: `Ltsuki_Maki`'s hair accessory is called
+    // `ch0006_co0008_head`, so a name test read her as bald while the reader drew her hair (2026-12-17). The
+    // HairDeck's own rule -- an accessory that is not one of the accessories that are not hair -- is the one the
+    // reader goes by, so use it, and keep the name test for what it still catches.
+    let by_name = |p: &&crate::session::SessionPart| std::iter::once(&p.name).chain(p.source_renderer_names.iter())
+        .any(|n| n.to_ascii_lowercase().contains("hair"));
+    let deck: std::collections::HashSet<usize> = crate::portable::hairdeck::visible_hair_parts(s).into_iter().collect();
+    let acc_hair = s.parts.iter().enumerate()
+        .filter(|(i, p)| p.render_visible && p.role == "accessory" && (deck.contains(i) || by_name(&p)))
+        .count();
+    let body_default = u8::from(!card_uncensor_guids(card).is_empty() && !card_body_replaced());
+    let mut absent: Vec<String> = crate::modsindex::unanswered_guids().into_iter()
+        .filter(|g| matches!(crate::modsindex::classify(game, g), crate::modsindex::Unplaced::Missing))
+        .collect();
+    absent.sort();
+    absent.dedup();
+    format!("OKPARTS\t{}{outfit}\thead={}\tbody={}\thead_loaded={}\tbody_loaded={}\thair={hair}\tacc_hair={acc_hair}\t\
+        parts={}\tseconds={seconds:.2}\tabsent={}\tbody_default={body_default}\thidden_by={}",
+        card.display(), visible("head"), visible("body"), all("head"), all("body"),
+        s.parts.iter().filter(|p| p.render_visible).count(), absent.join(";"), hidden_by())
+}
+
 pub fn card_zipmods(game: &Path, card: &Path) -> Vec<PathBuf> {
     let wanted = card_wanted_guids(card);
     if wanted.is_empty() { return Vec::new(); }
-    let mut zips: Vec<PathBuf> = crate::mods::find_guids(&game.join("mods"), Some(&wanted)).into_values().collect();
+    let found = crate::mods::find_guids(&game.join("mods"), Some(&wanted));
+    // **The reading, printed by the program.** Scraped off the other log lines it came out wrong: only the ids with
+    // no answer are mentioned there, so a card that names 40 and places 37 reads as "names 3, misses 3" (the KK1
+    // table of 2026-12-17 said every card named 0-3). The counts are the card's own resolve list plus the
+    // UncensorSelector ids, deduplicated, and they are said on both sides (UE's log takes only the callback; the
+    // CLI registers none).
+    // An UncensorSelector id is not a zipmod GUID and is never placed by `find_guids`: it is answered by the shared
+    // uncensor packs or by `uncensor_archives_for_guid`. Counted as missing it made this very line lie on its first
+    // run -- `SAC.gash2` was listed as "not in this installation" in the same log that says
+    // `uncensor body guid=SAC.gash2 <- chara/oo_base_sacgash2.unity3d` (2026-12-17). They are said apart.
+    let uncensor = card_uncensor_guids(card);
+    let mut missing: Vec<&str> = wanted.iter()
+        .filter(|g| !found.contains_key(g.as_str()) && !uncensor.iter().any(|u| u == *g)).map(String::as_str).collect();
+    let mut parts: Vec<&str> = wanted.iter()
+        .filter(|g| !found.contains_key(g.as_str()) && uncensor.iter().any(|u| u == *g)).map(String::as_str).collect();
+    missing.sort_unstable();
+    parts.sort_unstable();
+    let line = format!("OKCARD mods named={} placed={} missing={}{}{}", wanted.len(), found.len(), missing.len(),
+        if missing.is_empty() { String::new() } else { format!(" -- not in this installation: {}", missing.join(" ")) },
+        if parts.is_empty() { String::new() } else {
+            format!("; UncensorSelector id(s) answered elsewhere, not by this lookup: {}", parts.join(" ")) });
+    // profile::line writes both sides itself (stderr and the registered callback): a second ffi_log here
+    // printed the line twice in the game's log.
+    crate::profile::line(line);
+    let mut zips: Vec<PathBuf> = found.into_values().collect();
     zips.sort();
     zips.dedup();
     zips
@@ -4063,6 +4347,13 @@ fn write_mods_index(game: &Path, lib: &Path) -> Result<(), String> {
 pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
     let command = args.first().map(String::as_str).unwrap_or("");
     let lib = args.get(1).map(PathBuf::from);
+    // **The offline work that is allowed to read the whole installation**, said by name rather than guessed. These
+    // commands exist to walk it: the index is built from every archive's manifest, the shared lists from every
+    // model's sources, and a conversion reads what a card uses whether or not the card names it. Everything else --
+    // every open -- is held to the card's own archives by `gamefs::may_really_open` (2026-12-17).
+    let _offline = matches!(command, "convert" | "card" | "cards" | "mods-index" | "shared-ignore" | "split-local"
+        | "record" | "replay" | "seal" | "remake" | "repack")
+        .then(crate::gamefs::OfflineWork::begin);
     match command {
         "record" | "replay" => {
             let lib = lib.ok_or("library directory required")?;
@@ -4761,6 +5052,7 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                 let mut parts = Vec::new();
                 let mut bad = Vec::new();
                 for outfit in 0..count {
+                    let t0 = std::time::Instant::now();
                     // An OK card opens from the library alone; an original card from the game and its zipmods (as hair-check).
                     let opened = (|| -> Result<crate::session::OkSession, String> {
                         match open_original_card(game, &card, outfit as i32) {
@@ -4774,9 +5066,17 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                         Ok(s) => {
                             let visible = s.parts.iter().filter(|p| p.render_visible).count();
                             parts.push(visible);
+                            // One reading per outfit, so a walk can tell "outfit 0 is empty, her clothes are in
+                            // another one" from "no outfit of hers has hair" (2026-12-17).
+                            println!("{}", parts_reading(game, &card, Some(outfit as i32), Some(&s),
+                                crate::portable::hairdeck::visible_hair_parts(&s).len(), t0.elapsed().as_secs_f64()));
                             if visible == 0 { bad.push(format!("outfit {outfit}: opened with no visible part")); }
                         }
-                        Err(e) => { parts.push(0); bad.push(format!("outfit {outfit}: {e}")); }
+                        Err(e) => {
+                            parts.push(0);
+                            println!("{}", parts_reading(game, &card, Some(outfit as i32), None, 0, t0.elapsed().as_secs_f64()));
+                            bad.push(format!("outfit {outfit}: {e}"));
+                        }
                     }
                 }
                 if bad.is_empty() {
@@ -4900,6 +5200,18 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             let mut failed = 0;
             for name in &args[1..] {
                 let card = PathBuf::from(name);
+                // **One line per card for the全量 walk** (the coordinator, 2026-12-17). `part-list` cannot stand in
+                // for it: that command opens with the library as the game root, so the player's `mods/` is not
+                // mounted and what it counts is not what the reader draws. This is the same open the reader does.
+                let mut parts_line = String::new();
+                let t0 = std::time::Instant::now();
+                // The reading, from this very open. `acc_hair` counts the visible accessories whose own name says
+                // they are hair: a card that wears its hair as an accessory reads `hair=0` (that is `hair-check`'s
+                // verdict, and it stays strict) while the reader draws hair, and the walk has to tell the two apart.
+                let reading = |s: &crate::session::OkSession, hair: usize, line: &mut String| {
+                    *line = parts_reading(game, &card, None, Some(s), hair, t0.elapsed().as_secs_f64());
+                    if let Some(head) = head_mesh_line(&card, s) { println!("{head}"); }
+                };
                 let result = (|| -> Result<String, String> {
                     let bytes = std::fs::read(&card).map_err(|e| e.to_string())?;
                     // An OK card opens from the library alone; an original card from the game and its zipmods.
@@ -4914,6 +5226,11 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                     // her bald).
                     let hair: Vec<&crate::session::SessionPart> = crate::portable::hairdeck::visible_hair_parts(&s)
                         .into_iter().map(|i| &s.parts[i]).collect();
+                    // **The reading goes out before the verdict.** A card whose hair is worn as an accessory fails
+                    // `hair-check` (that verdict is the packaging and breeding gate, and it is not relaxed here), but
+                    // she did open, with a head, a body and her parts: printing zeros for her reads as "nothing
+                    // opened" and makes about one card in ten of the walk look like a failed open (2026-12-17).
+                    reading(&s, hair.len(), &mut parts_line);
                     if hair.is_empty() {
                         let seen: Vec<String> = s.parts.iter().filter(|p| p.render_visible && p.role == "accessory")
                             .map(|p| format!("{} (kind {})", p.name, p.shader_kind)).collect();
@@ -4943,6 +5260,13 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                     }
                     Ok(text + &extra)
                 })();
+                // A card that did not open is still a row: a walk that reads only the cards that worked cannot
+                // tell "nothing failed" from "the failures left no line".
+                if parts_line.is_empty() {
+                    parts_line = format!("OKPARTS\t{}\thead=0\tbody=0\thair=0\tparts=0\tseconds={:.2}\tabsent=\tbody_default=0",
+                        card.display(), t0.elapsed().as_secs_f64());
+                }
+                println!("{parts_line}");
                 match result {
                     Ok(text) => println!("OKHAIRCHECK ok\t{}\t{text}", card.display()),
                     Err(e) => { failed += 1; println!("OKHAIRCHECK fail\t{}\t{e}", card.display()); }
@@ -5031,8 +5355,22 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                 Err(e) => { println!("OKSEALSTEP error {step}: {e}"); return Err(e); }
             }
         }
-        "zipmods" => {
-            // zipmods <dir>...: what each chosen game directory offers (the settings page's question, ok_zipmod_count).
+        "guid" => {
+            // guid <GUID>...: which archive the index answers with, **through the open's own lookup**, so a question
+            // about a mod can be settled without opening a card and without searching the database's bytes (a byte
+            // search cannot tell `Elysia_hair` from `Elysia_Hair`, which is the whole point since 2026-12-17). The
+            // exact spelling wins; a stand-in of another case says so in its own line.
+            // The library has to be open for the index to answer (`active_dir`), as every other subcommand does.
+            let lib = lib.ok_or("library directory required: ok-extract <game> --oklib guid <library> <GUID>...")?;
+            ensure_library(&lib)?;
+            for guid in &args[2..] {
+                match crate::modsindex::guid_archive(&game.join("mods"), guid) {
+                    Some(path) => println!("OKGUID ok\t{guid}\t{}", path.display()),
+                    None => println!("OKGUID none\t{guid}\tno archive of this installation declares it"),
+                }
+            }
+        }
+        "zipmods" => {            // zipmods <dir>...: what each chosen game directory offers (the settings page's question, ok_zipmod_count).
             for dir in args[1..].iter().map(PathBuf::from) {
                 match crate::mods::zipmod_count(&dir) {
                     Ok(n) => println!("OKZIPMODS ok\t{}\t{n}", dir.display()),
@@ -5846,4 +6184,270 @@ mod refused_conversion_tests {
         assert!(unevaluated.message().contains("3 zipmod"),
             "and it must say how many are missing, or nobody can act on it");
     }
+}
+
+#[cfg(test)]
+mod discover_installation_tests {
+    use std::fs;
+
+    /// **A folder is an installation only when it has bdata.** This checkout has UserData/ and mods/ and no
+    /// bdata, and the first rule (`abdata` OR (`UserData` AND `mods`)) answered a card kept in `ref/png/`
+    /// with the checkout itself. The reader writes what it is told into the settings, so every card opened after that
+    /// one looked for its zipmods in a tree with none: 拾光 came out of the fresh package with the same 26 parts and
+    /// the default hair that the fix was written to cure (2026-12-17). Making `is_game` accept
+    /// `UserData` + `mods` again turns this test red.
+    #[test]
+    fn a_tree_with_userdata_and_mods_but_no_abdata_is_not_an_installation() {
+        let tmp = std::env::temp_dir().join(format!("ok-discover-{}", std::process::id()));
+        let checkout = tmp.join("checkout");
+        let game = tmp.join("game");
+        for d in [checkout.join("UserData"), checkout.join("mods"), checkout.join("ref/png"),
+                  game.join("abdata"), game.join("UserData"), game.join("mods")] {
+            fs::create_dir_all(&d).expect("the test tree");
+        }
+        let card_in_checkout = checkout.join("ref/png/card.png");
+        let card_in_game = game.join("UserData/chara/female/card.png");
+        fs::create_dir_all(card_in_game.parent().unwrap()).expect("the card folder");
+        for f in [&card_in_checkout, &card_in_game] { fs::write(f, b"not a real png").expect("the card"); }
+
+        // The library is given as a path that holds no index, so only the card's own ancestors can answer: an
+        // installation is found or nothing is.
+        let no_lib = tmp.join("no-library");
+        assert_eq!(super::discover_installation(Some(&card_in_checkout), &no_lib, None), None,
+            "a checkout with UserData/ and mods/ but no abdata/ must not pass as a game");
+        let found = super::discover_installation(Some(&card_in_game), &no_lib, None);
+        assert_eq!(found.as_ref().map(|(p, how)| (p.as_path(), *how)), Some((game.as_path(), "the card's own folder")),
+            "a card inside a real installation is answered with it");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// **A folder the settings already hold is searched past when it is not an installation.** Writing the answer into
+    /// the settings is what makes a wrong one permanent, so the wrong one has to be recognised on the next open: the
+    /// settings held `E:/OpenKoikatsu` for every card after 拾光 (2026-12-17). The same path also covers the game
+    /// being moved -- the old folder stops being an installation, so the search runs again. A folder that **is** one
+    /// is left alone, or every open would hunt for a game it already has.
+    #[test]
+    fn a_configured_folder_that_is_not_an_installation_is_searched_past() {
+        let tmp = std::env::temp_dir().join(format!("ok-discover-set-{}", std::process::id()));
+        let not_a_game = tmp.join("checkout");
+        let game = tmp.join("game");
+        for d in [not_a_game.join("UserData"), not_a_game.join("mods"), game.join("abdata"), game.join("UserData")] {
+            fs::create_dir_all(&d).expect("the test tree");
+        }
+        let card = game.join("UserData/chara/female/card.png");
+        fs::create_dir_all(card.parent().unwrap()).expect("the card folder");
+        fs::write(&card, b"not a real png").expect("the card");
+        let no_lib = tmp.join("no-library");
+
+        // Set to the checkout: not an installation, so the search runs and the card's own game replaces it.
+        let found = super::discover_installation(Some(&card), &no_lib, Some(&not_a_game));
+        assert_eq!(found.as_ref().map(|(p, _)| p.as_path()), Some(game.as_path()),
+            "a configured folder with no abdata/ must be searched past");
+        // Set to the game itself: there is nothing to find, and the open must not be told to change anything.
+        assert_eq!(super::discover_installation(Some(&card), &no_lib, Some(&game)), None,
+            "a configured folder that is an installation is left alone");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}
+
+#[cfg(test)]
+mod narrow_view_tests {
+    /// **An original card never widens its view to the whole mods tree.**
+    ///
+    /// A card naming an UncensorSelector body nothing installed declares used to make `with_zipmods_view` call
+    /// `set_narrow_mods(None)`, and everything downstream then read every zipmod of the installation one at a time:
+    /// `SPOT open_zip` 14,926 instead of 500, and 169.5 seconds on the user's machine for a single card, of which
+    /// about 6 were CPU -- the rest was waiting on file opens (2026-12-17, Docs/ERROR_LOG.md). The body the card
+    /// got out of that walk was the default one anyway, because the original's `BodyDictionary` is a case-sensitive
+    /// `Dictionary` and `bp.profundis` is not `BP.profundis`.
+    ///
+    /// What replaced it is a lookup, not a walk: the archive that declares the part joins the view, and a part
+    /// nothing declares leaves the default body standing. The property that has to hold is **the absence of the
+    /// retreat**, and the compiler cannot see an absence -- so it is scanned for, the way
+    /// `modsindex::the_cli_route_and_the_in_process_route_share_one_body` scans. Comments are stripped first, or
+    /// this very paragraph (which names the call) would be read as the thing it forbids. Denominators first: a scan
+    /// that found nothing must not pass as green.
+    ///
+    /// Putting `crate::gamefs::set_narrow_mods(None)` back inside `with_zipmods_view` makes this test fail.
+    #[test]
+    fn with_zipmods_view_never_gives_up_the_narrow_view() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/oklib.rs");
+        let text = std::fs::read_to_string(&path).expect("oklib.rs");
+        let code: String = text.lines().map(|l| match l.find("//") { Some(i) => &l[..i], None => l })
+            .collect::<Vec<_>>().join("\n");
+        assert!(code.len() > 100_000, "the scan read the file: {} bytes of code", code.len());
+        let body = code.split("fn with_zipmods_view").nth(1).expect("with_zipmods_view is still there");
+        let body = &body[..body.find("\nfn set_view_pack_ids").unwrap_or(body.len())];
+        assert!(body.contains("NarrowMods::new"), "the scan found the body that builds the view: {} bytes", body.len());
+        assert!(body.contains("uncensor_archives_for_guid"),
+            "a part the view lacks is fetched by asking the index which archive declares it");
+        // `set_narrow_mods(None)` legitimately appears **once**, in NarrowGuard's Drop, which is what puts the view
+        // away when the open ends. Any second one is the retreat. Counting beats a plain `contains`, which would
+        // have to be green with the guard there and so could never be red at all.
+        let lines: Vec<&str> = body.lines().filter(|l| l.contains("set_narrow_mods(None)")).collect();
+        assert_eq!(lines.len(), 1, "exactly one set_narrow_mods(None) belongs here -- NarrowGuard's Drop, which \
+             puts the view away when the open ends. More than one means the whole-tree retreat is back, and one \
+             card then opens every archive of the installation (14,926 opens, 169.5 s): {lines:?}");
+        assert!(lines[0].contains("impl Drop for NarrowGuard"),
+            "the one that is left must be the guard's, not a retreat written in the guard's place: {:?}", lines[0]);
+    }
+
+    /// **What the source scan above cannot see: whether an open really leaves the other archives alone.**
+    ///
+    /// The scan only knows the retreat is gone. It stayed green while the uncensor question was asked *before* the
+    /// view went up -- and that question lists `mods/` and opens every archive the index does not know, which on a
+    /// player's machine (whose mods our index was never built from) is the whole-tree walk again (caught in review,
+    /// 2026-12-17). Only an open can show that.
+    ///
+    /// A fake installation: an empty `abdata`, the game's exe, and `mods/decoys/` with 300 small archives that carry
+    /// a valid manifest and a GUID nothing has ever heard of -- what a stranger's mods folder looks like to our
+    /// index. The card is a real original card naming an UncensorSelector body nothing declares (`bp.profundis`),
+    /// which is exactly the card that took 169.5 seconds. `mods/elsewhere/` holds one archive the card really names,
+    /// **under a folder name this machine's index does not know**, to show that finding it costs a listing and not a
+    /// read of everything else.
+    ///
+    /// Asserted: the 300 decoys are **opened zero times** (`watched_real_opens`, which counts opens and not the
+    /// asking -- `watched_accesses` would count a refusal too), and the card still opens with parts.
+    ///
+    /// Reverse test: move the uncensor question back above `set_narrow_mods`, or take the `open_zip` gate out, and
+    /// the count stops being zero.
+    ///
+    /// Ignored: it needs this machine's base library and one real card.
+    ///   cargo test --release --lib -- --ignored --nocapture an_open_never_reads_archives_the_card_did_not_name
+    #[test]
+    #[ignore = "reads the local base library and one original card"]
+    fn an_open_never_reads_archives_the_card_did_not_name() {
+        use std::io::Write;
+        let lib = std::env::var("OK_BASE_LIBRARY").map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| crate::repo_root().join("Content/IndependentResources/base_v1"));
+        assert!(lib.join("mods_index.db").is_file(), "needs a built library at {}", lib.display());
+        let card = std::env::var("OK_ORIGINAL_CARD").map(std::path::PathBuf::from).unwrap_or_else(|_|
+            std::path::PathBuf::from("D:/KoikatuSunshinezz/UserData/chara/female/弹丸论破 - 索尼娅 内瓦曼2.png"));
+        assert!(card.is_file(), "needs the original card at {}", card.display());
+        std::env::set_var("OK_NOCACHE", "1");
+
+        let root = std::env::temp_dir().join(format!("ok-narrow-open-{}", std::process::id()));
+        let decoys = root.join("mods/decoys");
+        std::fs::create_dir_all(&decoys).unwrap();
+        std::fs::create_dir_all(root.join("abdata")).unwrap();
+        std::fs::write(root.join("KoikatsuSunshine.exe"), b"").unwrap();
+        for i in 0..300 {
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(decoys.join(format!("decoy{i:03}.zipmod"))).unwrap());
+            zip.start_file("manifest.xml", zip::write::SimpleFileOptions::default()).unwrap();
+            write!(zip, "<?xml version=\"1.0\" encoding=\"utf-8\"?><manifest schema-ver=\"1\">\
+                <guid>ok.test.decoy.{i:03}</guid><name>decoy {i}</name><version>1.0</version><game>Koikatsu Sunshine</game></manifest>").unwrap();
+            zip.finish().unwrap();
+        }
+        let before = std::fs::read_dir(&decoys).unwrap().count();
+        assert_eq!(before, 300, "the decoys were written, so a zero below is not an empty folder");
+        let bare;
+
+        crate::gamefs::watch_root(Some(&decoys));
+        let opened = super::open_with_zipmods(&lib, &root, &card, 0);
+        let reads = crate::gamefs::watched_real_opens();
+        crate::gamefs::watch_root(None);
+        std::fs::remove_dir_all(&root).ok();
+
+        let session = opened.unwrap_or_else(|e| panic!("the card must still open on an installation that has none \
+            of its mods -- missing parts are missing parts, not a refusal: {e}"));
+        assert!(!session.parts.is_empty(), "and it must have parts to draw");
+        assert_eq!(reads, 0, "an open read {reads} of the 300 archives the card never named. The view must be up \
+            before anything asks about mods, and open_zip must refuse what the view does not show.");
+        bare = session.parts.len();
+
+        // **Somebody else's machine keeps the same mod in another folder.** The index records where it is on THIS
+        // machine, which is no help there -- but the file name is, so one of the card's real mods is put under a
+        // folder name the index has never seen. It has to be found and worn (more parts than without it), and the
+        // 300 strangers have to stay at zero: a name is matched against a listing, not hunted for by opening things.
+        let mods_dir = std::path::PathBuf::from(std::env::var("OK_GAME_MODS")
+            .unwrap_or_else(|_| "D:/KoikatuSunshinezz/mods".to_owned()));
+        let wanted = "[Creamstar] Mordhau Outfits v6.1.zipmod";
+        let Some(real) = crate::mods::all_zipmods(&mods_dir).into_iter()
+            .find(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(wanted))) else {
+                eprintln!("skipping the moved-mod half: {wanted} is not under {} (OK_GAME_MODS)", mods_dir.display());
+                std::fs::remove_dir_all(&root).ok();
+                return;
+            };
+        std::fs::create_dir_all(root.join("mods/somewhere_else_entirely")).unwrap();
+        std::fs::copy(&real, root.join("mods/somewhere_else_entirely").join(wanted)).unwrap();
+
+        crate::gamefs::watch_root(Some(&decoys));
+        let opened = super::open_with_zipmods(&lib, &root, &card, 0);
+        let reads = crate::gamefs::watched_real_opens();
+        crate::gamefs::watch_root(None);
+        std::fs::remove_dir_all(&root).ok();
+        let session = opened.expect("the card opens with the moved mod too");
+        assert_eq!(reads, 0, "finding a mod by name read {reads} of the 300 unrelated archives: the listing must \
+            decide which to open, not a hunt through the tree");
+        assert!(session.parts.len() > bare, "the mod moved to another folder was not found: {} parts with it, {bare} \
+            without. The index gives its file name; the tree's listing gives where that name is.", session.parts.len());
+    }
+
+    /// **The second card of a process is read like the first.** The reader is one process that keeps changing cards,
+    /// so anything a card leaves behind -- a memoized "there is none", a view, a mounted installation -- is served to
+    /// the next one, and a test that opens a single card cannot see it. On 2026-12-17 the same card came out with 42
+    /// parts and then 25 with the default hair, and a card whose uncensor body is installed came out with the default
+    /// body after a card of the other game had been opened.
+    ///
+    /// Reverse test: put `crate::modsindex::uncensor_manifests`'s None back into its memo, or take `effective_tree`
+    /// out of `guid_archive`, and the second and third readings below stop matching the first.
+    #[test]
+    #[ignore = "needs the installation and its base libraries"]
+    fn a_card_opens_the_same_way_whatever_was_opened_before_it() {
+        let Some(active) = super::configured_library() else { eprintln!("no base library configured"); return; };
+        let (Some(kk1), Some(kks)) = (super::library_for_card_game(&active, "kk"), super::library_for_card_game(&active, "kks"))
+            else { eprintln!("both base libraries are needed"); return; };
+        let game = std::path::PathBuf::from(std::env::var("OK_GAME_ROOT").unwrap_or_else(|_| "D:/KoikatuSunshinezz".into()));
+        let a = std::path::PathBuf::from("E:/OpenKoikatsu/ref/png/拾光.png");
+        let b = game.join("UserData/chara/female/弹丸论破 - 索尼娅 内瓦曼2.png");
+        if !a.is_file() || !b.is_file() { eprintln!("the two cards are not on this machine"); return; }
+        // Each reading: how many parts were drawn, and whether her own uncensor body went on. Through
+        // `open_original_card`, the entry the reader and the CLI use -- it is the one that picks the card's library
+        // and mounts the installation, and those are what the previous card leaves behind. Opening with
+        // `open_with_zipmods` directly does not reproduce it: a test of the inner call stayed green through both
+        // halves of this bug.
+        let _ = (&kk1, &kks);
+        let read = |card: &std::path::Path| {
+            let mut s = super::open_original_card(&game, card, 0).expect("an original card").expect("the card opens");
+            // The same steps the walk takes after the open (`--oklib hair-check`), because they are part of what one
+            // card leaves to the next.
+            let bytes = std::fs::read(card).unwrap();
+            crate::portable::hairdeck::apply_card(&mut s, card, &bytes).ok();
+            let hair = crate::portable::hairdeck::visible_hair_parts(&s).len();
+            let reading = (s.parts.len(), hair, super::card_body_replaced());
+            eprintln!("read {}: parts={} hair={} body_replaced={}", card.display(), reading.0, reading.1, reading.2);
+            reading
+        };
+        let first_a = read(&a);
+        let first_b = read(&b);
+        // A, B, A, B, A in one process -- the order that broke it.
+        for round in 0..2 {
+            assert_eq!(read(&a), first_a, "round {round}: the Koikatsu 1 card was read differently after the \
+                Sunshine card -- something the other open left behind is being served to it");
+            assert_eq!(read(&b), first_b, "round {round}: the Sunshine card was read differently after the \
+                Koikatsu 1 card");
+        }
+        // And three times in a row with nothing in between.
+        assert_eq!(read(&a), first_a, "the same card read a third time in a row came out differently");
+    }
+}
+
+/// The son gate is an input of the open, so it has to be in the open cache's key: without it a Studio add and a
+/// reader open of the same card share one entry, and whichever opened first decides what the other gets, silently
+/// (2026-12-16). Bumping SESSION_CACHE_REVISION only retires old entries; this is what keeps the two apart.
+#[test]
+fn the_open_cache_key_tells_a_studio_add_from_any_other_open() {
+    let dir = std::env::temp_dir().join(format!("ok-son-gate-key-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let card = dir.join("card.png");
+    std::fs::write(&card, b"not a real card, only bytes to hash").unwrap();
+    let plain = session_cache_key(&dir, &card, 0).expect("a key");
+    assert_eq!(session_cache_key(&dir, &card, 0).as_deref(), Some(plain.as_str()), "the key is not stable");
+    let studio = { let _g = crate::card::SonGateStudio::begin(true); session_cache_key(&dir, &card, 0).expect("a key") };
+    assert_ne!(plain, studio, "a Studio add and a reader open share one cache entry");
+    // And the guard put it back: the next plain open finds the plain entry.
+    assert_eq!(session_cache_key(&dir, &card, 0).as_deref(), Some(plain.as_str()));
+    let _ = std::fs::remove_dir_all(&dir);
 }

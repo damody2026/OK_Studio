@@ -21,6 +21,7 @@ uint VertexCount;
 uint TriangleCount;
 uint Round; // ring / flip round (0..5)
 uint Step;  // which step MainCS runs (OKClothCoverGpu.cpp EStep)
+float Inject; // ok.ClothGpuVerifyInject: this many metres added to the finished move's x (0 = off), the gate's reverse test
 
 RWStructuredBuffer<float4> Pos;      // skinned, native
 RWStructuredBuffer<float4> Follow;   // follows' move (xyz), mapped (w)
@@ -38,6 +39,16 @@ RWStructuredBuffer<uint> TriStart;   // clear: where they start in Hits
 RWStructuredBuffer<float4> Hits;     // clear: corner weights (xyz), the height to reach (w)
 uint HitCapacity;
 RWStructuredBuffer<float4> Moves;    // the result: per source vertex
+// ok.ClothGpuVerify only (the gate asks whether the two routes' differences come from discrete decisions taken on positions
+// that agree only to float noise): per vertex, 10 words -- [0] how often its push was halved over all the flip rounds,
+// [1] the smallest |dot(Was,Now) - 0.2*|Was|*|Now|| of a triangle round it (asuint of a non-negative float, so
+// InterlockedMin orders it exactly), [2] how far its push_at place sits from a cell edge, as a fraction of REACH_M (the
+// same encoding), [3] how many triangles with no area touch it, [4..6] the cloth's follow and [7..9] the lift, as the push
+// saw them (asuint; the push sees `Pos + follow + lift`, so two routes whose Pos agree can still push differently if this
+// stage differs). All of it rides in this one buffer because a compute shader gets 16 UAVs and the garment's own work
+// already takes 15. Never read unless the gate asked for it.
+RWStructuredBuffer<uint> Diag;
+#define DIAG 10u
 
 // ---- words
 uint FW(uint I){return Field.Load(I*4);}
@@ -67,6 +78,8 @@ void SkinK(uint3 Id){
  if(HasPostSkinCorrection!=0)P=PostTransform(P,1);
  Pos[Id.x]=float4(P,0);
  Follow[Id.x]=0;Rise[Id.x]=0;Push[Id.x]=0;Moves[Id.x]=0;Taken[Id.x]=0;Taken[VertexCount+Id.x]=0;Counts[Id.x]=0;Changed[Id.x]=0;
+ Diag[Id.x*DIAG]=0;Diag[Id.x*DIAG+1]=0x7F7FFFFFu;Diag[Id.x*DIAG+2]=0x7F7FFFFFu;Diag[Id.x*DIAG+3]=0; // the two smallest start at FLT_MAX
+ [unroll]for(uint D=4;D<DIAG;++D)Diag[Id.x*DIAG+D]=0;
  if(Id.x<8)Flags[Id.x]=0;
 }
 
@@ -85,6 +98,10 @@ void FollowK(uint3 Id){
  for(uint K=0;K<4;++K){float W=GF(M+4+K);if(W<=0.)break;uint I=GW(M+K);uint A=CA(13)+I*4;if(I<CH(12)&&FW(A+3)!=0)V+=F3(A)*W*Hug;}
  Follow[J]=float4(V,1);
  if(dot(V,V)>0.)InterlockedOr(Flags[0],1u);
+ // ok.ClothGpuVerify: this stage's own answer, taken here and not at the end. `Follow` is only read later, but `Rise` is
+ // added to in place by the push rounds, so reading either of them in ResultK gave "what the stage left behind", not
+ // "what the stage worked out" -- 4.4 cm of difference that was the gate's, not the cloth's (2026-12-16).
+ Diag[J*DIAG+4]=asuint(V.x);Diag[J*DIAG+5]=asuint(V.y);Diag[J*DIAG+6]=asuint(V.z);
 }
 // Where the cloth is for the lift: posed plus its follow (when any cloth followed).
 float3 At(uint J){float3 P=Pos[J].xyz;if(Flags[0]!=0)P+=Follow[J].xyz;return P;}
@@ -252,7 +269,8 @@ void ClearLongK(){
   }
  }
 }
-void RiseHeldK(uint3 Id){uint J=Id.x;if(J>=VertexCount)return;if(Held(J))Rise[J]=0.;uint T=Rise[J]>0.?1u:0u;Taken[J]=T;if(T!=0)InterlockedOr(Flags[1],1u);}
+void RiseHeldK(uint3 Id){uint J=Id.x;if(J>=VertexCount)return;if(Held(J))Rise[J]=0.;uint T=Rise[J]>0.?1u:0u;Taken[J]=T;if(T!=0)InterlockedOr(Flags[1],1u);
+ }
 // A ring round the cloth already taken (both rings: grown by one each round, cover.rs).
 void GrowK(uint3 Id){
  uint J=Id.x;if(J>=VertexCount)return;uint In=Taken[J];
@@ -271,6 +289,12 @@ void RiseRingK(uint3 Id){
  float V=RiseIn(J);uint S0=NbrStart(J),S1=NbrEnd(J);
  if(In&&S0!=S1){float Sum=0.;for(uint E=S0;E<S1;++E)Sum+=RiseIn(Nbr(E));float Avg=Sum*0.8/float(S1-S0);if(Avg>V&&!Held(J))V=Avg;}
  if((Round&1)==0)RiseWas[J]=V;else Rise[J]=V;
+ // ok.ClothGpuVerify: **the lift stage ends with the last of these rounds**, not at RiseHeld -- the CPU route's
+ // `Lift::moves` likewise returns `way * rise` only after its own six rounds of ring averaging. Taking it at RiseHeld
+ // read the stage one layer too early and showed 4.8 cm of "difference" that was the gate's (2026-12-16, the same
+ // mistake as reading it in ResultK, one layer deeper).
+ if(Round==5){const float3 L=HasCover()?Way()*V:float3(0,0,0);
+  Diag[J*DIAG+7]=asuint(L.x);Diag[J*DIAG+8]=asuint(L.y);Diag[J*DIAG+9]=asuint(L.z);}
 }
 // The cloth as it is when her breasts push it: posed, plus the follow and the lift (when either moved any).
 float3 Lifted(uint J){float3 T=0;if(Flags[0]!=0)T+=Follow[J].xyz;if(Flags[1]!=0)T+=Way()*Rise[J];return T;}
@@ -297,6 +321,9 @@ float3 PushAt(float Keep_,float3 C){
 }
 void PushAtK(uint3 Id){
  uint J=Id.x;if(J>=VertexCount)return;float3 V=HasCover()?PushAt(Keep(),Moved(J)):float3(0,0,0);Push[J]=float4(V,0);
+ // And how near that place sits to a cell edge: `floor(C/REACH_M)` is the other discrete decision, and either side of it
+ // lists a different set of her skin (one of them may list none at all, which is a push of exactly zero).
+ if(HasCover()){float3 Q=Moved(J)/REACH_M();float3 D=abs(Q-floor(Q));D=min(D,1.-D);Diag[J*DIAG+2]=asuint(min(D.x,min(D.y,D.z)));}
  uint T=dot(V,V)>0.?1u:0u;Taken[J]=T;if(T!=0)InterlockedOr(Flags[2],1u);
 }
 void PushRingK(uint3 Id){
@@ -312,7 +339,10 @@ bool Zero(uint K){float3 V=Push[K].xyz;return dot(V,V)==0.;}
 void FlipSetK(uint3 Id){
  uint T=Id.x;if(T>=TriangleCount)return;uint B=GW(5)+T*3;uint A=GW(B),Bk=GW(B+1),C=GW(B+2);TriFlag[T]=0;
  if(A>=VertexCount||Bk>=VertexCount||C>=VertexCount)return;if(Zero(A)&&Zero(Bk)&&Zero(C))return;
- float3 W=Cross3(Moved(Bk)-Moved(A),Moved(C)-Moved(A));if(!(dot(W,W)>1.e-16))return;TriFlag[T]=1;
+ float3 W=Cross3(Moved(Bk)-Moved(A),Moved(C)-Moved(A));
+ if(!(dot(W,W)>1.e-16)){ // no area (a seam's sliver): cover.rs says those halve their corners every round
+  InterlockedAdd(Diag[A*DIAG+3],1u);InterlockedAdd(Diag[Bk*DIAG+3],1u);InterlockedAdd(Diag[C*DIAG+3],1u);return;}
+ TriFlag[T]=1;
 }
 void FlipCheckK(uint3 Id){
  uint T=Id.x;if(T>=TriangleCount||TriFlag[T]==0)return;uint B=GW(5)+T*3;uint A=GW(B),Bk=GW(B+1),C=GW(B+2);
@@ -320,18 +350,29 @@ void FlipCheckK(uint3 Id){
  if(Zero(A)&&Zero(Bk)&&Zero(C))return;
  float3 PA=Moved(A),PB=Moved(Bk),PC=Moved(C);float3 Was=Cross3(PB-PA,PC-PA);float WasLen=sqrt(dot(Was,Was));
  float3 MA=PA+Push[A].xyz,MB=PB+Push[Bk].xyz,MC=PC+Push[C].xyz;float3 Now=Cross3(MB-MA,MC-MA);
+ // How near this triangle sits to the knife edge of that test: the gate asks whether the routes differ because one of them
+ // fell on the other side of it. Written whether or not it turned over -- what matters is how close the call was.
+ const uint Edge=asuint(abs(dot(Was,Now)-0.2*WasLen*sqrt(dot(Now,Now))));
+ InterlockedMin(Diag[A*DIAG+1],Edge);InterlockedMin(Diag[Bk*DIAG+1],Edge);InterlockedMin(Diag[C*DIAG+1],Edge);
  if(dot(Was,Now)<=0.2*WasLen*sqrt(dot(Now,Now))){InterlockedAdd(Counts[A],1u);InterlockedAdd(Counts[Bk],1u);InterlockedAdd(Counts[C],1u);}
 }
 void FlipApplyK(uint3 Id){
  uint J=Id.x;if(J>=VertexCount)return;uint N=Counts[J];Counts[J]=0;Changed[J]=N!=0?1u:0u;
- if(N!=0){float3 V=Push[J].xyz;for(uint I=0;I<N;++I)V=float3(V.x*0.5,V.y*0.5,V.z*0.5);Push[J]=float4(V,0);}
+ if(N!=0){float3 V=Push[J].xyz;for(uint I=0;I<N;++I)V=float3(V.x*0.5,V.y*0.5,V.z*0.5);Push[J]=float4(V,0);Diag[J*DIAG]+=N;}
 }
 // ---- the result, and the jiggle's share (thigh_jiggle.rs follow_own: four of her skin round the islands, weighed).
 void ResultK(uint3 Id){
  uint J=Id.x;if(J>=VertexCount)return;
  float3 D=Lifted(J);if(Flags[2]!=0)D+=Push[J].xyz;
+ // (The two halves of that lift were taken where each stage ends -- FollowK and RiseRingK's last round -- not here.)
  if(FW(1)!=0&&GW(8)!=0){uint M=GW(9)+J*8;
   if(GF(M+4)>0.){float3 V=0;for(uint K=0;K<4;++K){float W=GF(M+4+K);if(W>0.){uint S=GW(M+K);if(S<FW(1))V+=float3(FF(FW(2)+S*4),FF(FW(2)+S*4+1),FF(FW(2)+S*4+2))*W;}}D+=V;}}
+ // ok.ClothGpuVerifyInject: a known error on purpose, on the finished move, so the gate can be seen to catch one -- and
+ // to catch one of the size it claims to. **Metres, added**, not a ratio: the bands are in metres, so a ratio of 1e-5 on
+ // a move of about a millimetre is an error of 1e-8 m -- five hundred times under the soft band, and the gate rightly
+ // said PASS while an "injected" run was on (measured 2026-12-16). A reverse test has to be put in at the scale the
+ // threshold is written in. Nothing at all when it is 0, which is the default.
+ if(Inject!=0.)D.x+=Inject;
  Moves[J]=float4(D,0);
 }
 

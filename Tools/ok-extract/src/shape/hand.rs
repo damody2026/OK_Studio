@@ -224,4 +224,84 @@ mod tests {
         assert_eq!(hand.enabled, [false, true]);
         eprintln!("KKS hand shape patterns={} targets={}", hand.count(), hand.rows.len());
     }
+
+    /// 2026-12-02 的「手指擺姿勢後被拉長」當天就收回了（`Docs/ERROR_LOG.md`：俯視一看五根手指正常，
+    /// 那條扁平尖片是正面看 T-pose 手臂的透視）。收回的理由是**碼只寫 `tf.rot`**，而那是一句讀碼讀出來的話：
+    /// 有人再加一行寫 `pos`／`scale` 就不成立了，而畫面上那種差別**要換一個機位才看得見**。
+    /// 所以把那次失敗寫成一個測試：手型只能轉，**指節長度不歸它管**。
+    /// 第二組同時答掉那天真正被懷疑的東西：那張卡的 ABM 手掌縮放是非等比（1.13／1.017／1.017），
+    /// 父層非等比＋子層旋轉會讓世界空間的指節長度真的變動 —— 量出來是百分之幾，做不出一條尖片。
+    fn finger_skeleton(hand_scale: [f32; 3]) -> (crate::pose::Skeleton, Vec<(i64, i64)>) {
+        use crate::pose::{Skeleton, Tf};
+        let tf = |name: &str, parent: Option<i64>, pos: [f32; 3], scale: [f32; 3]| Tf {
+            name: name.into(), parent, sibling_index: None, pos, rot: [0.0, 0.0, 0.0, 1.0], scale };
+        let mut tfs: HashMap<i64, Tf> = HashMap::new();
+        tfs.insert(1, tf("cf_j_hand_L", None, [0.1, 1.2, 0.0], hand_scale));
+        tfs.insert(2, tf("cf_j_hand_R", None, [-0.1, 1.2, 0.0], hand_scale));
+        let mut segments = Vec::new();
+        for (index, name) in TARGETS.iter().enumerate() {
+            let id = 10 + index as i64;
+            let joint = index % 3; // 01 掛在手掌上，02／03 接在前一節後面
+            let parent = if joint == 0 { if index < 15 { 1 } else { 2 } } else { id - 1 };
+            tfs.insert(id, tf(name, Some(parent), [0.03 - 0.008 * joint as f32, 0.004, -0.002], [1.0, 1.0, 1.0]));
+            segments.push((parent, id));
+        }
+        let bone_ids: Vec<i64> = tfs.keys().copied().collect();
+        (Skeleton { names: vec![], worlds: vec![], rest: vec![], smr_count: 0,
+            tfs: tfs.into(), bone_ids, source_mesh: 0 }, segments)
+    }
+
+    #[test]
+    fn hand_shapes_only_rotate_so_a_finger_cannot_get_longer() {
+        let mut hand = HandShapes::load(&crate::test_support::active_library());
+        assert!(hand.count() > 20);
+        let length = |skel: &crate::pose::Skeleton, a: i64, b: i64| {
+            let (wa, wb) = (crate::pose::world_of_id(a, &skel.tfs), crate::pose::world_of_id(b, &skel.tfs));
+            ((0..3).map(|r| (wa[r][3] - wb[r][3]).powi(2)).sum::<f32>()).sqrt()
+        };
+        // 第三組是第二組的對照：同樣放大 1.13，但**等比**。回到 0 ⇒ 那幾個百分點是非等比帶來的，
+        // 不是手型寫了什麼（2026-12-16 量到：非等比 9.07%，而且是**變短**；等比放大 0.0005%）。
+        for (label, hand_scale, allow) in [
+            ("等比手掌", [1.0f32, 1.0, 1.0], 2e-4f32),
+            ("這張卡的 ABM 手掌縮放 1.13/1.017/1.017（非等比）", [1.13, 1.017, 1.017], 0.15),
+            ("等比放大 1.13", [1.13, 1.13, 1.13], 2e-4),
+        ] {
+            let (base, segments) = finger_skeleton(hand_scale);
+            let rest: Vec<f32> = segments.iter().map(|(a, b)| length(&base, *a, *b)).collect();
+            assert!(rest.iter().all(|v| *v > 1e-4), "the fixture's finger joints must be apart to begin with");
+            let (mut worst, mut cases) = (0.0f32, 0);
+            for side in 0..2 {
+                for pattern in 0..hand.count() {
+                    let mut skel = base.clone();
+                    assert!(hand.set(0, false, 0, 0, 0.0));
+                    assert!(hand.set(1, false, 0, 0, 0.0));
+                    assert!(hand.set(side, true, pattern, (pattern + 1) % hand.count(), 0.37));
+                    hand.apply(&mut skel);
+                    cases += 1;
+                    // 兩條路：`apply`（整副重建）與 `apply_cached_locals`（每幀那條）。兩條都要只寫旋轉，
+                    // 而且要寫出同一個結果 —— 只守一條，另一條加了寫 scale 的一行照樣過得去。
+                    let mut cached = base.clone();
+                    assert!(hand.apply_cached_locals(&mut cached, &mut crate::session::BoneIdCache::default()));
+                    for (index, name) in TARGETS.iter().enumerate() {
+                        let id = 10 + index as i64;
+                        let (before, after) = (base.tfs.get(&id).unwrap(), skel.tfs.get(&id).unwrap());
+                        assert_eq!(after.pos, before.pos, "{label}: hand shape moved {name}");
+                        assert_eq!(after.scale, before.scale, "{label}: hand shape scaled {name}");
+                        let live = cached.tfs.get(&id).unwrap();
+                        assert_eq!(live.pos, before.pos, "{label}: cached hand shape moved {name}");
+                        assert_eq!(live.scale, before.scale, "{label}: cached hand shape scaled {name}");
+                        assert_eq!(live.rot, after.rot, "{label}: the two hand shape paths disagree on {name}");
+                    }
+                    for (index, (a, b)) in segments.iter().enumerate() {
+                        let now = length(&skel, *a, *b);
+                        let drift = ((now - rest[index]) / rest[index]).abs();
+                        assert!(drift < allow, "{label}: {} changed by {:.3}% (side {side} pattern {pattern}): {:.6} -> {:.6}",
+                            TARGETS[index], drift * 100.0, rest[index], now);
+                        worst = worst.max(drift);
+                    }
+                }
+            }
+            eprintln!("hand shapes: {label}, {cases} cases, worst finger segment length change {:.4}%", worst * 100.0);
+        }
+    }
 }

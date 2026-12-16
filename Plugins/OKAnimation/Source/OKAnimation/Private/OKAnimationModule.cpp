@@ -822,13 +822,23 @@ namespace
 			}
 			TSharedPtr<FJsonObject> J;
 			if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(FOkAnimBridge::Profile(false)), J) || !J) { Out.Logf(TEXT("no profile")); return; }
+			// Per frame only when there is a frame count: `apply_total` counts the OK group's applies (only
+			// Tools/ok-extract/src/okanim/solve.rs adds it, `prof::add(11, ...)`), and the pair's playback (the one-on-one,
+			// the H scene) and the reader never make one -- so not dividing by frames here is on purpose, not an omission. Without it this printed "1 frames, ms per
+			// frame" over sums since the reset, and a 7-second sum read as one frame's cost (2026-12-16). Then each phase
+			// is its own total, its call count and the average call: nothing is divided by a count it does not have.
 			const TArray<TSharedPtr<FJsonValue>>* Total = nullptr;
-			const double Frames = J->TryGetArrayField(TEXT("apply_total"), Total) && Total->Num() == 2 ? FMath::Max(1., (*Total)[1]->AsNumber()) : 1.;
-			FString Line = FString::Printf(TEXT("%d frames, ms per frame:"), int32(Frames));
+			const double Frames = J->TryGetArrayField(TEXT("apply_total"), Total) && Total->Num() == 2 ? (*Total)[1]->AsNumber() : 0.;
+			FString Line = Frames >= 1.
+				? FString::Printf(TEXT("%d frames, ms per frame:"), int32(Frames))
+				: FString(TEXT("no frame count (apply_total 0): ms since reset as total/calls=average per call:"));
 			for (const auto& P : J->Values)
 			{
 				const TArray<TSharedPtr<FJsonValue>>& V = P.Value->AsArray();
-				if (V.Num() == 2) Line += FString::Printf(TEXT(" %s=%.3f"), *P.Key, V[0]->AsNumber() / 1000. / Frames);
+				if (V.Num() != 2) continue;
+				const double Ms = V[0]->AsNumber() / 1000., Calls = V[1]->AsNumber();
+				if (Frames >= 1.) Line += FString::Printf(TEXT(" %s=%.3f"), *P.Key, Ms / Frames);
+				else if (Calls > 0.) Line += FString::Printf(TEXT(" %s=%.3f/%d=%.3f"), *P.Key, Ms, int32(Calls), Ms / Calls);
 			}
 			if (Pair && Pair->AdvanceSamples) Line += FString::Printf(TEXT(" | pair advance %.3f ms (max %.3f) over %llu"), Pair->AdvanceTotalMs / Pair->AdvanceSamples, Pair->AdvanceMaximumMs, Pair->AdvanceSamples);
 			Out.Logf(TEXT("%s"), *Line);

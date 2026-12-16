@@ -55,6 +55,12 @@ int32_t ok_breed_file(int32_t op,const char* a,const char* b,uint64_t seed,const
    the configured one -- two trees, one screen. */
 int32_t ok_card_absent_mods(const char* card, char* msg, int32_t cap);
 int32_t ok_card_absent_mods_in(const char* game, const char* card, char* msg, int32_t cap);
+/* Where the player's game is when the settings do not say: the card's own folder, else the folder the library's mod
+   index was built from. `card` may be null. `current` is the folder the settings hold now (may be null): a real
+   installation (abdata + UserData) answers -1 "nothing to find", anything else -- gone, moved, or never an
+   installation -- is searched past, so a wrong setting is not permanent. Writes "<game path>\n<which step found it>"
+   and returns 0; -1 with the reason in `msg` when there is nothing to answer. Searches no disk. */
+int32_t ok_discover_installation(const char* card, const char* lib, const char* current, char* msg, int32_t cap);
 /* One mod's section of a card's okMx: get returns the data length (> cap: nothing copied), -2 none, -1 error; set
    (remove != 0 removes) returns 0 or -1. The card file is rewritten in place, its identity kept. */
 int32_t ok_card_mod_section_get(const char* card, const char* mod_id, uint32_t* version, uint8_t* data, int32_t cap, char* error, int32_t error_cap);
@@ -223,6 +229,22 @@ int32_t ok_cloth_gpu_job(OkSession* s,int32_t part);
 int32_t ok_cloth_gpu_field(OkSession* s,uint32_t* out,uint32_t max);
 int32_t ok_cloth_gpu_garment(OkSession* s,int32_t part,uint32_t* out,uint32_t max);
 int32_t ok_cloth_gpu_moves(OkSession* s,int32_t part,uint32_t* out_idx,float* out_d,uint32_t max);
+/* ok.ClothGpuVerify (diagnosis, default off): with ok_cloth_gpu_set(2) a garment stays the GPU's and the CPU route's moves
+   are worked out as well, read here, so the two can be compared vertex by vertex in the one frame. */
+void ok_cloth_gpu_verify(int32_t on);
+int32_t ok_cloth_gpu_verify_moves(OkSession* s,int32_t part,uint32_t* out_idx,float* out_d,uint32_t max);
+/* And the positions those moves are measured from (the garment skinned as the CPU route draws it, before the push and the
+   jiggle): the GPU pushes from its own skinned positions, so the moves are comparable only where the baselines agree. */
+int32_t ok_cloth_gpu_verify_base(OkSession* s,int32_t part,float* out,uint32_t max);
+/* And how often the flip rounds halved each vertex's push: halving is the only `* 0.5` either route does, so a move 2^k
+   times the other's means the two counted k different flipped triangles. */
+int32_t ok_cloth_gpu_verify_halvings(OkSession* s,int32_t part,uint32_t* out,uint32_t max);
+/* And the stage the push works from: how far the cloth's follow and the lift moved each vertex (3 floats each). The two
+   routes' skinned positions agree to 0.3 um, so a push that differs must see a different `position + follow + lift`. */
+/* out_ran: bit 0 the follow ran this pose, bit 1 the lift did -- a stage that never ran leaves zeroes, which reads
+   exactly like "it ran and moved nothing". out_serial: the field this was worked out against, to put beside the one the
+   GPU read, so "a frame apart" is read and not guessed. Either may be NULL. */
+int32_t ok_cloth_gpu_verify_lift(OkSession* s,int32_t part,float* out_follow,float* out_lift,uint32_t max,uint32_t* out_ran,uint32_t* out_serial);
 /* As ok_belly_wrap_deltas, her skin moved by her belly bones, pushed by his penis as BetterPenetration's colliders push
    its belly DynamicBone (belly_bulge::bone_deltas). Same input and output. */
 int32_t ok_belly_bone_deltas(OkSession* s,const float* at,float radius,uint32_t* out_idx,float* out_d,uint32_t max);
@@ -531,6 +553,11 @@ int32_t ok_common_animation_pairs(const char* root,char* out,int32_t cap);
 int32_t ok_prewarm(const char* root);
 /* 1: this thread's opens are background work that yields to foreground opens (fails at a stage boundary while one runs). */
 void ok_set_thread_background(int32_t on);
+/* The son gate (fileStatus.visibleSonAlways) for this thread's opens: 1 = a Studio add (the man has no son:
+   Studio/AddObjectMale.cs:133 with OICharInfo.visibleSon uninitialised), 0 = everywhere else (the default: the card's
+   DisplayPenis, KK_UncensorSelector UncensorSelector.cs:468 "InsideStudio ? kept : DisplayPenis"). Only this gate.
+   Set it on the thread that calls the open, around that call, and clear it on every way out (pooled threads). */
+void ok_open_son_gate_studio(int32_t on);
 /* The language this library's on-screen sentences come back in ("zh-TW", "zh-CN", "en"). The caller sets it; this
    library never guesses. 1 = known, 0 = fell back to zh-TW. */
 int32_t ok_set_language(const char* lang);

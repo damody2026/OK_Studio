@@ -13155,3 +13155,274 @@ of this section instead, and I said so in the file rather than quietly not doing
 * **And `MainAlphaPlus` lands on `cf_m_sirome_00` -- the eye white, not clothing.** Its first beneficiary
   is the same region `SkinPlus` is measured on, which makes the batch tighter still.
 
+
+## §AR193　「换件资料没丢」收尾：三个 scope 一笔都没掉、穿完三张都打得开，而 E2 的判别式在这台机器上翻成「pack 的性质」
+
+协调者派的第 1 件（正确性）。它的要求是**先复现、先讲清楚「没丢」是什么意思，没亲眼看到错一次就不要开始修**
+⇒ 这一刀全程 CLI、不占 slot、不开游戏、不改任何产品设定，而**结论是：没有错可修**。HEAD `83feb2e4c`，无未提交改动。
+
+### ① 正面：复现 §AR79，并把它没量的两半补上
+
+`clothes-export C010.png outfit 0 -> outfit.okclothes` = **64,826,195 bytes**，与 §AR79 **逐字相同** ⇒ 可复现。
+再用同一份 `.okclothes` 穿到 C006（442,076 bytes、record 9）的 0 号服装，**三个 scope 各一趟**：
+
+| scope | 卡片 bytes | record | file | entry | answer | lost | gained | wear 秒 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 穿之前（C006） | 442,076 | 9 | 1 | 20 | 37 | — | — | — |
+| `keep-hair`（预设） | 64,770,703 | 766 | 44 | 205 | 50 | **0** | 1041 | 3.7 |
+| `--clothes-only` | 64,507,207 | 766 | 44 | 205 | 50 | **0** | 1041 | 3.7 |
+| `--all` | 65,461,086 | 766 | 44 | 205 | 50 | **0** | 1041 | 3.8 |
+
+`lost`／`gained` 是 `pack-keys` 两份输出的集合差（照 §AR98 那把尺：集合包含，不是基数）。
+三趟都印 `dropped=[] sealed: added files=0 zips=0 zip entries=0 model records=0 (0 bytes)`
+⇒ **封卡没从库里补任何东西**，那 757 笔 record 全部来自服装卡自己的 pack。
+**§AR79 的 `keep-hair` 一列逐值对上**（9→766、1→44、20→205、37→50），卡片大小差 11 bytes（64,770,692 → 64,770,703，重新序列化的差，未读）。
+⇒ **三个 scope 的 pack 内容完全相同**（1110 行逐类相同、三份 digest 不同只因角色 blocks 不同）
+—— **scope 决定套用哪些 block，不决定 pack 收哪些资料**，这一句以前是推的，现在量到了。
+
+### ② §AR79 明写「这一刀只答 record 数，不答可开性」—— 那一半补上了
+
+`ok_cards.lua verify`（4 张：三张穿完的 ＋ **控制组 C006 原卡**，同一份 base_v1）：
+
+```
+ok ctrl_C006.png         parts=55
+ok worn_keephair.png     parts=53
+ok worn_clothesonly.png  parts=55
+ok worn_all.png          parts=64
+verify: 4 cards, 0 failed, 0 of 28 outfits lack items (0 severe)
+```
+
+⇒ **穿完那三张都打得开**，而控制组同一趟也绿 ⇒ 这个绿不是「verify 对谁都绿」。
+（`parts` 53／55／64 的差是三个 scope 本来就该有的差：保留头发的那张少两件、`--all` 多九件。）
+
+### ③ E2 的判别式：在装了 mod 的机器上再看一次 —— **列得出来**
+
+§H.5c 把「换件只列原版」逼到只剩一个来源（**有游戏目录、而卡片引用的那些 mod 没装**），
+并指名判别式：**在装了那些 mod 的机器上再看一次**。这台机器就是：`D:\KoikatuSunshinezz` 存在、
+`mods/` 底下 **7,351 个 `.zipmod`**、`abdata/list/characustom` 在。同一支 `ok-appearance`（为这一刀重建，
+12-11 之后 `appearance.rs`／`list.rs` 有改动）、同一份请求（`action=catalog`、`card=C010`、`outfit=0`），
+**只换 root** 三臂：
+
+| root | 结果 |
+|---|---|
+| `D:/KoikatuSunshinezz`（装了 7,351 个 zipmod） | **items 39,133**：原版（guid 空）**1,714** ＋ zipmod **37,419**，**5,981 个相异 guid** |
+| 一个存在的空目录 | **`items: []`**（report 170,943 bytes、targets 满的、`valid:true`） |
+| `X:/NoGame`（不存在） | 错误 `(os error 3)`、`valid:false` |
+
+最多的几个：`moderchan.CharamakerSupportMOD` 1223、`WW_Eyes` 698、`WW_Emblems` 629、`com3d2.hair` 534。
+而 `current`（这张卡当下穿的）直接带着 mod 的 guid（`yamadamod.accprim`、`com.DeathWeasel.AccessoryHairBack`、`cm3d201`…）。
+
+⇒ **判别式翻的是「pack 的性质」那一支**：装了那些 mod 就列得出来 ⇒ **「换件只列原版」不是面板的缺陷，这一列关掉。**
+⇒ 而两个控制臂同时证明这个 39,133 **是跟着 root 走的**（换成空目录就掉到 0、换成不存在就报错），不是从别处来的。
+
+### ④ 没做的那一半（明写）
+
+- **量的是产生者，不是消费者**：`ok-appearance` 与读卡器走**同一支** `appearance::request`
+  （UE 那侧 `ffi.rs:202 ok_appearance_request` → `:207` 同一个呼叫）⇒ 面板被回答的那份清单就是这 39,133 笔；
+  **而 UMG 那一侧实际画了几笔、怎么分类分页，没有读**，也没有开读卡器目视过面板。
+- 只用了**一张服装卡、一张角色卡、一个 outfit**（C010 outfit 0 → C006 outfit 0）；没有跨多张抽样。
+- `verify` 答的是「打得开、每套有件」，**不答画面对不对**（没有截图比对，这一刀也不宣称等价）。
+
+### ⑤ 仍然开着的那一格，不是这一列
+
+§H.5c 的 **E2(a)**：**没有游戏目录时是静默的空清单** —— 今天这三臂又量到一次：
+空目录那趟 `valid:true`、`items: []`、**没有任何一句话说出那个 0**（targets 还是满的，面板看起来一切正常、就是选不到东西）。
+那一格的守门早就写好了（「`items` 的数目要是一个说出来的数，不是静默的 0」），**而它还没落**。
+⇒ 它是另一列（E2(a)），不在「换件资料没丢」这一列里；**这一刀不顺手改它**，照「一次一件」交回去排。
+
+## §AR194　那个静默的空清单：**我找的那两个case早就不静默了，真正静默的是第三个** —— 而它绕过了读卡器的四格检查
+
+协调者派的第 2 件（把 §AR193 ⑤ 那一格落掉）。要求第一条是「**先让它静默一次给自己看**」。
+**照办之后，前提换了一半**：空的／不存在的 root **在读卡器上根本不静默**，而静默的是我原本没看到的那一个。
+
+### ① 先给自己看：读卡器那两个 case 已经有话说了（读码，`OKGalleryAppearance.cpp:292-319`）
+
+`GameRootProblem()` 已经分四格作答（**没设定／设定了但不存在／没有 abdata/／没有 mods/**），
+而 `RefreshAppearanceCatalog` 在它非空时**不发请求**，直接：红字 `ScreenNote(7,20.f)`＋状态列
+＋`UE_LOG(Warning)`＋把「設定 › 遊戲目錄」那颗钮显示出来。
+⇒ **2026-11-19 那条规矩（指到不存在的资料夹要在画面与 log 讲明）在读卡器这条路上已经落了**，
+我在 §AR193 ⑤ 写「静默」时**只看了 CLI 的那一侧**，没读这段 —— 那句话对 CLI 成立、对读卡器不成立。
+
+### ② 而真正静默的是第三个：**两个资料夹都在，而目录一笔都答不出来**
+
+`GameRootProblem` 问的是**资料夹在不在**，不是**它答不答得出东西** ⇒ 一个 `abdata/` 与 `mods/` 都在、
+里面却空的 root（半套安装、或刚好同名的错资料夹）**整个走过那四格**，请求成功、`valid:true`、`items: []`，
+**每一页挑选器画空白，而没有任何一句话说出那个 0**。
+
+量到（2026-12-16，shell root：`abdata/list/characustom/` 与 `mods/` 都建好、都空的）：
+
+| root | `valid` | items | 有没有一句话说出这个数 |
+|---|---|---:|---|
+| `D:/KoikatuSunshinezz`（7,351 个 zipmod） | true | 39,133 | 改前：**没有**（那 39,133 是我自己解报告数出来的） |
+| **shell root（abdata/ ＋ mods/ 都在、都空）** | **true** | **0** | 改前：**没有**（22 行 stderr，只有 `sql mods entries=0`，那是 mod 资料库不是目录） |
+| 存在的空目录（连 abdata/ 都没有） | true | 0 | 改前：没有（CLI）；**读卡器有**（四格的 no_abdata） |
+| `X:/NoGame` | false | — | 有（`os error 3`，本来就响） |
+
+### ③ 落的两半
+
+**Rust（`appearance.rs`，`catalog_line` ＋ `announce_catalog`）**：目录建好的那一刻说一次，
+**两边都写** —— `ffi::ffi_log` 进 UE 的 log、`eprintln!` 进 CLI（AGENTS 那条：两边都要读的诊断就两边都写）。
+有东西可挑时 `items=39133 original=1714 zipmod=37419 guids=5981`（level 0）；
+一笔都没有时 `items=0 -- nothing to pick: abdata/list/characustom entries=0, mods zipmods=0`（level 1，**并且说出它读了什么**，
+那一对正是「这不是游戏资料夹」与「游戏在、mod 没装」的判别式）。
+**快取命中时只有 0 才再说一次**（有东西可挑的每张卡都说一次是噪音；而画空白的每一次都该有话）。
+⇒ 那一行印出来的 39,133／1,714／37,419／5,981 **与我 §AR193 自己解报告数出来的四个数逐值相同**（互相对账）。
+
+**UE（`OKGalleryAppearance.cpp`，catalog 回来之后）**：`AppearanceItems` 空而 `GameRootProblem()` 也空时
+—— 也就是第三个 case —— 红字 `ScreenNote`＋状态列＋`UE_LOG(Warning)`，文字走文字表新 id
+`reader.appearance.catalog_empty`（三个语言都加，带 `{path}`）。`Problem` 非空时沿用既有那一句，不重复造。
+
+### ④ 反面臂（四条，每一条都跑过、都读了它的讯息）
+
+| 臂 | 结果 |
+|---|---|
+| Rust 测试：把 `items.is_empty()` 那支关掉（`if false&&`） | **红**：`the zero says what it read: ... items=0 original=0 zipmod=0 guids=0` |
+| Rust 测试：`guids` 改成数全部 items（不只 mod 的） | **红**：`only the mods are counted by guid`，left 2 right 1 |
+| 文字表：把 `en` 那一列拿掉 | **红两支**：`the_three_tables_hold_the_same_ids`、`every_id_the_reader_asks_for_is_in_all_three`（后者直接点名 `OKGalleryAppearance.cpp 問的`） |
+| **正常 root 不准被吵到** | `D:/KoikatuSunshinezz` 一趟**只有 1 行** `appearance catalog`、level 0、没有 `nothing to pick`；UE 那一支按构造不进（items 非空） |
+
+放回去之后四支都绿；文字表测试 `Ran 12 tests OK`、三个表的 id 数一致。
+
+### ⑤ 没做的那一半（明写）
+
+- **没有目视过画面上那一句。** 要让第三个 case 在读卡器上出现，得把读卡器的**游戏目录设成那个 shell root**
+  —— 而那是**产品设定**（`GameUserSettings.ini` 的 `[OKGameRoot] Root=`），
+  `-NoGameRoot` 只能把它清空（落到第一格），**命令列没有指定路径的开关**，`-ini:` 那条也赢不过使用者那把键。
+  ⇒ 照「量测不得改变产品设定」**我没有碰它**，这一句的画面证据**是读码推出来的，不是看到的**（`Problem` 空 ⇒ 不走那段 early return ⇒ 回到 catalog 完成那一支）。
+  要补的话：改设定 ＋ 跑完必还原（做成脚本的 `trap`，不是收尾项），交协调者排。
+- **只有读卡器那一侧加了画面那句**；OK Studio 的面板（`SOKStudioPanel.h:3549`）与街区的诊所走同一支请求、
+  **没有等价的四格检查，也没有这一句** —— 它们现在只拿得到 log 那一半。
+- CLI 这一侧现在说的是 `stderr`；**没有验证它在读卡器的 log 档里长什么样**（`ffi_log` 那一半按构造会进，没有开起来看）。
+
+## §AR195　log 档名那一条：**规矩早就写好了，缺的是工具** —— 而原本犯错的那支脚本已经不在了
+
+协调者派的第 3 件（整洁）。它要两件不能省：**①讲清楚档名错在哪、谁会被坑；②改完要有一条反面确认**。
+
+### ① 错在哪、谁被坑 —— 而这次是量的，不是回忆的
+
+**犯错的那支脚本是 scratchpad 里的临时脚本（`v3_b<N>` 那一族），已经随暂存目录清掉了**
+⇒ 没有「那一行」可以改。所以这一刀改的是**让下一支脚本犯不了同一个错的东西**，并且**把机制当场量一次**：
+
+```
+run1 code=0  run2 code=0
+after build 1: "BUILD-1 54 action(s) Link OpenKoikatsu.exe\n"
+after build 2: "BUILD-2 3 action(s)\n"
+BUILD-1 still in the log: false
+anything said about the overwrite: run2.stderr=nil
+```
+
+（`ok.proc.run` 两趟、同一个 `stdout_file`、没有 `append`。）
+
+**谁被坑、怎么被坑**：不是「找不到」也不是「排序乱」，是**覆盖**，而且是**事后才发现的覆盖**：
+- **两趟都 exit 0、两趟都没有一句话** ⇒ 跑的时候看起来完全正常；
+- 被盖掉的是**前面那一趟**的 `action(s)`／`Link` 那两行 ⇒ 于是「**这个绿取自哪一次建置**」
+  （验证行要求的那一句）**按构造答不出来**，而手上只剩「它 exit 0，因为脚本没停」这个**推论**；
+- 更坑的是**读的人**：log 里躺着一行 `3 action(s)`，看起来就是「跑 automation 的那次建置」，
+  而它其实是**还原之後**那一趟 —— **一个看起来有答案的错答案，比没有答案更贵。**
+
+**顺带量到一件我原本没想到的**：`ok.proc.run` 对**不认识的选项是静默忽略**的
+—— 改之前传 `no_clobber=true` 不会报错、也不会保护，`pcall` 回 true、档案照样被覆写
+⇒ **一支「以为自己要了保护」的脚本，拿到的是零保护**。这也是为什么这道守门要**有名字、而且有测试**。
+
+### ② 落的两半（`Tools/lua/ok/`，两支都是加的，不改既有行为）
+
+- **`ok.path.fresh(p[,limit])`**：`build.log` → `build-2.log` → `build-3.log`（编号在 stem、副档名留着）；
+  没被用过的名字**原样回来**。给「同一支脚本里要跑好几趟」的那种 log。
+- **`ok.proc.run` 的 `no_clobber`**：`stdout_file`／`stderr_file` 已经在、而且**没有** `append` 时，
+  **在跑之前就报错**（讯息带档名与它现在有几个 bytes，并说出两条出路：`ok.path.fresh` 或 `append=true`）。
+  **事前报，不是事後** —— 事後前一趟那一行已经没了。预设关着：既有脚本一个都不受影响。
+
+守门：`Tools/tests/test_run_log_names.lua`（3 条，`Ran 3 tests OK`）。
+
+### ③ 反面臂三条（每条都跑过、都读了讯息）
+
+| 臂 | 结果 |
+|---|---|
+| 让 `fresh()` 原样回传参数（`if true or …`） | **红**：`第二個名字不是第一個: '…/build.log' == '…/build.log'` |
+| 拿掉 `proc.run` 里那段 `no_clobber` 检查（`if false and …`） | **红**：`既有的 log 不會被靜靜覆寫，而且訊息要指名是哪個檔` —— 那一趟回 0、档里只剩第二行，**正是这支测试存在的理由** |
+| 让 `no_clobber` 连 `append=true` 也挡 | **红**：`ERROR: appending is still allowed`，讯息逐字 `refusing to overwrite …appended.log (9 bytes)` |
+
+三条放回去之后全绿。
+
+### ④ 没做的那一半（明写）
+
+- **没有把既有脚本改成用它**。扫过一遍：`rebuild_street_social_runtime.lua` 每一步本来就各自一个档名
+  （`prepare.log`／`build.log`／`cook.log`／`stage-base.log`／`stage.log`／`patch.log`），
+  `build_street_city_environment.lua` 的档名带 plugin 与 target ⇒ **今天没有看到第二支犯同一个错的版控脚本**；
+  而**同一个 tag 重跑会盖掉上一趟整个 `Rebuild-<tag>/`** 那一列**还在**（那是别条线的脚本，没碰）。
+- **`no_clobber` 只挡 `stdout_file`／`stderr_file` 这条路**；`capture`／`stdout_only`（写到暂存档再读回来）不经过它，
+  而 `path.write_text` 直接覆写也不经过它 —— 那两条没有守门。
+- **一个独立的发现，不是我的格**：`Tools/tests/test_unreal_slot.lua` 的
+  `an_editor_of_another_checkout_does_not_block` **在 E 树按构造过不了**（`3 != 0`）：
+  它拿 `E:/OpenKoikatsu` 当「另一棵 checkout」喂进去，而在 E 树那就是**同一棵** ⇒ 工具正确地回 `wait`（3）。
+  整机此刻 0 个 UnrealEditor，与我这一刀无关（我只加了一个函式与一个预设关着的选项）。
+  **没有改它**（别条线的档）⇒ 交协调者派。
+
+## §AR196　臂 E 重做：**扰动跨过那个顺序之后它真的红了**（`2033 < 1772`），而还原有位元证据 —— 另外那道「两个数要对得起来」的闸门**当场挡下了第一趟**
+
+协调者派的第 4 件（这条线今晚最后一件）。照 §322 (R4) 写的做法：**drop 移到 write 之後、只跑 automation、
+`cp` ＋ 位元比对还原、套用与还原各印改了几处**。四个要求逐条办了，而**第 ③ 条在第一趟就派上用场**。
+
+### ① 这条臂不需要建置（而上一版那趟臂建置是纯成本）
+
+三道扫描是**执行时读原始码**的（`OKReadSource` 读 `OKSceneActor.cpp`，`OKStudioAppearanceOpsTest.cpp:128`）
+⇒ 改了 `.cpp` **不必重编**就会被下一趟 automation 读到。这一刀全程零建置。
+
+### ② 正面（先跑，取自 `fb3133752` 那一趟建置的二进位）
+
+| 范围 | 结果 |
+|---|---|
+| `OpenKoikatsu.Studio.AppearanceOps`（臂的对照） | **success=5 fail=0** |
+| `OpenKoikatsu.Studio.AppearanceOps` ＋ `OpenKoikatsu.Reader`（§322 ② 要的那一趟重跑） | **success=17 fail=0** |
+
+⇒ §322 ② 那一格（「那 15 条绿与最後那趟绿的建置不是同一次」）**补上了**：这 17 条取自 `fb3133752`
+建好的那两个目标，而这一刀之後**没有再建置**（只动文档与 scratchpad 的脚本）。
+
+### ③ 臂：套用 → 只跑 automation → 还原
+
+```
+[arm] backup 216675 bytes -> …/armE/OKSceneActor.cpp.bak
+[arm] applied: removed=1 inserted=1
+[arm] exit=0
+[arm] success=4 fail=1  (log 328412 bytes)
+[arm] Test Completed. Result={Fail} Name={AppearanceOpsReachesEveryOpen}
+[arm] Expected 'dropped before the request is written (2033 < 1772)' to be true.
+       [OKStudioAppearanceOpsTest.cpp(154)]
+[arm] restored: 216675 bytes, identical to backup: true
+[arm] restored: the drop is back above the stem line (1 place)
+```
+
+**扰动**：把 `CardToOpen` 里的 `DropAppearanceWork(ObjectId);`（原本在 `Stem` 之前、`:318`）
+搬到 `const bool bApplied = FOkSession::AppearanceRequest(…);` 那一行**之前** —— 也就是
+`SaveStringToFile`（`:345`）**之後** ⇒ `Drop(2033) > Write(1772)`，**跨过了那个顺序**。
+⇒ **5 条里恰好翻了 1 条**（正面 5/0 → 臂 4/1），其余四条不动 ⇒ 这条臂**只咬它该咬的那一个**。
+⇒ 而讯息里那个 `<` 是**断言自己的主张**（`Drop < Write`），两个数说它为假 —— 照帐上那条，不要把它转述成真实的关系。
+
+### ④ 四个要求逐条
+
+1. **还原要有证据**：读回磁碟上的 bytes 与备份**整份比对**（`now == original`），印 `identical to backup: true`；
+   不相同就 `LOUD FAILURE` ＋ `exit 3` 並把备份路径印出来 —— **不是静静跳过**。
+2. **两个数要对得起来**：套用印 `removed=1 inserted=1`，还原後再数一次那一行回来几处（`1 place`）并与 `removed` 比，
+   对不上就 `LOUD FAILURE` ＋ `exit 4`。
+3. **中途挂掉树上会留下什么**：`OKSceneActor.cpp` 会是 ` M`（`Stem` 上面少一行 `DropAppearanceWork(ObjectId);`、
+   `AppearanceRequest` 上面多一行），备份在 `…/armE/OKSceneActor.cpp.bak`，**认法是 `git status --short -- 那个档`**，
+   复原就是把 `.bak` 盖回去。这段话写在脚本开头的注解里，不只写在帐上。
+4. **共用碼没有被动到**（套用与还原之後 `git status` 只剩别人的 `OKExtractBuildStamp.h`）⇒ 不跑那四项。
+
+### ⑤ **而第 ③ 条那道闸门当场挡下了第一趟** —— 这是这一刀最值钱的一行
+
+第一趟 `applied: removed=0 inserted=1` ⇒ **两个数对不起来 ⇒ 它停了，一个 byte 都没写**（`exit 2`、树乾净）。
+原因：`OKSceneActor.cpp` 在磁碟上是 **CRLF**，而我要搬的那一行我写成 `;\n` 结尾 ⇒ 0 命中；
+而**插入那一边照样命中 1** —— 如果只看「它改了」或只数插入那一边，**我会跑出一条
+「drop 出现两次」的臂**（一次留在原位、一次插在後面），而 `Resolve.Find` 回的是**第一个**位置
+⇒ `Drop < Write` **照样成立** ⇒ **那条臂会绿，而我会把它读成「断言没牙」**。
+⇒ **一条「搬移」的臂，两边的数（拿掉几处、放回几处）必须各自印出来并相等** —— 只有一边的数等於没有数。
+
+### ⑥ 没做的那一半（明写）
+
+- 臂的脚本在 scratchpad（`armE/arm_e.lua`），**不在版控**：这一刀留下的是**做法与两个锚点字串**
+  （要搬的那一行、`const bool bApplied = FOkSession::AppearanceRequest(FString(), RequestPath, ReportPath, Error);`），
+  重做照这两个锚点即可；**脚本本身会随暂存目录清掉**。
+- 只跑了 `Studio.AppearanceOps` 与 `Reader` 两组，**不是整棵 automation**。
+- 臂证明的是**那个顺序被断言守着**，**不证明**「顺序错了会在画面上怎样」——
+  那是另一件事（工作卡会在写完之後被清掉，而那一列没有量）。

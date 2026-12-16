@@ -339,6 +339,23 @@ void UOKCharacterController::RefreshAppearanceCatalog(bool bSelectNewestSlot){
    G->RefreshAccessorySlots();
   }
   G->FillAppearanceTargets(Chosen);
+  // **A catalogue that answered with nothing, while the four-case check above saw no problem.** `GameRootProblem`
+  // only asks whether `abdata/` and `mods/` are there, so a half-installed game (both folders present, neither
+  // answering) walks straight past it: the request comes back `valid:true` with `items: []`, every picker page
+  // draws blank and, before this, nothing anywhere said the zero. ok-extract says it in the log on its side
+  // (`appearance.rs` catalog_line, both to Unreal's log and to stderr); this is the half the user can see.
+  if(G->AppearanceItems.IsEmpty())
+  {
+   const FString Problem=G->GameRootProblem();
+   auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("path"),G->AppearanceRoot);
+   const FString Say=Problem.IsEmpty()
+    ?OKReaderMsg(TEXT("reader.appearance.catalog_empty"),Args)
+    :Problem+OKReaderT(TEXT("reader.appearance.go_set_root"));
+   UE_LOG(LogTemp,Warning,TEXT("OK appearance catalogue answered with 0 items: root=%s problem=%s"),
+    *G->AppearanceRoot,Problem.IsEmpty()?TEXT("(none -- abdata/ and mods/ are both there)"):*Problem);
+   G->ScreenNote(7,20.f,FColor::Red,Say);
+   if(G->AppearanceStatus)G->AppearanceStatus->SetText(FText::FromString(Say));
+  }
  });
 }
 void UOKCharacterController::OnCloseAppearance(){if(MaterializeAppearance([](UOKCharacterController* G){G->OnCloseAppearance();}))return;if(AppearancePanel)AppearancePanel->SetVisibility(ESlateVisibility::Collapsed);if(MotionPanel)MotionPanel->SetVisibility(bModelLayout?ESlateVisibility::Visible:ESlateVisibility::Collapsed);WarmClothingPreviews();}

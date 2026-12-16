@@ -70,11 +70,26 @@ struct KKUNITYBUNDLE_API FOkSharedSolveScope
 	~FOkSharedSolveScope();
 };
 
+/** Around display work moved past the launch of the pair's next solve (it runs beside the solve, from copies): any read
+ *  of a session that has a shared solve on its way, on this thread, logs an error naming `What` instead of waiting
+ *  without a word (FOkSessionHandle::Sync). The safety net for moving work past the launch (2026-12-16). */
+struct KKUNITYBUNDLE_API FOkNoSessionReadScope
+{
+	explicit FOkNoSessionReadScope(const TCHAR* What);
+	~FOkNoSessionReadScope();
+	/** Reads caught since start (for tests and the probe). */
+	static int32 Caught();
+private:
+	const TCHAR* Was;
+};
+
 class KKUNITYBUNDLE_API FOkSession
 {
 public:
 	/** Task has this session in a solve with others: from here every use of the session waits for it. */
 	void SetSharedSolve(const UE::Tasks::FTask& Task) { Handle.Shared = Task; }
+	/** A solve with others is writing this session now (asked without waiting for it): a use now waits for the whole solve. */
+	bool IsSharedSolveRunning() const { return Handle.Shared.IsValid() && !Handle.Shared.IsCompleted(); }
 	/** Solve the game-animation frame at Time on a worker; the game thread keeps drawing meanwhile. The next use of
 	 *  this session waits for it; FinishAsyncAnimFrame takes its result (false: none pending, or the frame failed). */
 	void LaunchAsyncAnimFrame(float Time, float DeltaSeconds);
@@ -128,6 +143,15 @@ public:
  /** The mods an original card names that opening it would not find (base library, zipmods beside the card, the KKS
   *  installation). Empty for OK cards. Reads manifests: call off the game thread. */
  static bool AbsentCardMods(const FString& Card,TArray<FString>& Absent,FString& Error);
+ /** AbsentCardMods against the installation the open used (StartLoad3D's effective game root; empty: OK_GAME_ROOT).
+  *  Use this one: the card's own game and the folder in the settings are not always the same tree, and the answer is
+  *  about whichever was opened. Reads manifests: call off the game thread. */
+ static bool AbsentCardModsIn(const FString& Game,const FString& Card,TArray<FString>& Absent,FString& Error);
+ /** Where the player's game is when the game-directory setting does not say: the card's own folder, else the folder
+  *  this library's mod index was built from. Searches no disk. How is the step that answered, for the screen.
+  *  Current is the folder the settings hold now: a real installation (abdata + UserData) answers false with
+  *  "nothing to find", anything else -- gone, moved, or never an installation -- is searched past and replaced. */
+ static bool DiscoverInstallation(const FString& Card,const FString& Current,FString& Game,FString& How,FString& Error);
  /** One mod's section of a card's okMx (the mod host's card data): bFound false when the card has none for the mod.
   *  Set (or bRemove) rewrites the card file in place, every other section and the card's identity kept. */
  static bool CardModSection(const FString& Card,const FString& ModId,bool& bFound,int32& Version,TArray<uint8>& Data,FString& Error);
@@ -149,6 +173,10 @@ public:
  static bool Prewarm(const FString& GameRoot);
  /** Marks the calling thread's opens as background work that yields to foreground opens (fails while one runs). */
  static void SetThreadBackground(bool bBackground);
+ /** The son gate for the calling thread's opens: true = a Studio add (a man added in Studio has no son), false =
+  *  anywhere else (default: the card's DisplayPenis; kk_decomp UncensorSelector.cs:468). Only that one gate. Use
+  *  FSonGateStudioScope around the open, on the thread that calls it: it clears on every way out. */
+ static void SetSonGateStudio(bool bStudio);
  /** What language the native side's on-screen sentences come back in ("zh-TW", "zh-CN", "en"); false when it does
   *  not know that one and fell back to zh-TW. The reader sets this at start and on every language change. */
  static bool SetLanguage(const FString& Language);
@@ -382,7 +410,20 @@ public:
 	int32 ClothGpuJob(int32 Part) const; // -1 not this route, 0 moves (ClothGpuMoves), >0 on the GPU (garment revision)
 	bool ClothGpuField(TArray<uint32>& Out) const; // this pose's skin field for ClothCover.usf
 	bool ClothGpuGarment(int32 Part,TArray<uint32>& Out) const; // a garment's still data for ClothCover.usf
-	bool ClothGpuMoves(int32 Part,int32 SourceCount,TArray<FVector4f>& OutPerSource,float& OutLongest) const;
+	bool ClothGpuMoves(int32 Part,int32 SourceCount,TArray<FVector4f>& OutPerSource,float& OutLongest,bool bVerify=false) const;
+	// ok.ClothGpuVerify (diagnosis, default off): with ok.ClothGpu 2 the garment stays the GPU's and the CPU route's moves
+	// are worked out as well, so the gate compares the two in the one frame (ClothGpuMoves with bVerify reads them).
+	static void SetClothGpuVerify(bool bOn);
+	// And the positions those moves are measured from (ok_cloth_gpu_verify_base), one per source vertex: the GPU pushes
+	// from its own skinned positions, so the moves agree only where the baselines do.
+	bool ClothGpuVerifyBase(int32 Part,int32 SourceCount,TArray<FVector3f>& Out) const;
+	// And how often the flip rounds halved each vertex's push (ok_cloth_gpu_verify_halvings): halving is the only `* 0.5`
+	// either route does, so a move 2^k times the other's means the two counted k different flipped triangles.
+	bool ClothGpuVerifyHalvings(int32 Part,int32 SourceCount,TArray<uint32>& Out) const;
+	// And the stage the push works from (ok_cloth_gpu_verify_lift): the cloth's follow and the lift, per source vertex.
+	// OutRan: bit 0 the follow ran this pose, bit 1 the lift did (a stage that never ran leaves zeroes, which reads just
+	// like "it ran and moved nothing"). OutSerial: the field it was worked out against, to put beside the GPU's.
+	bool ClothGpuVerifyLift(int32 Part,int32 SourceCount,TArray<FVector3f>& OutFollow,TArray<FVector3f>& OutLift,uint32& OutRan,uint32& OutSerial) const;
 	// His penis past her skin folded under it (ok_penis_clip_deltas, his skeleton space): At where he comes out, Normal
 	// her skin's outward normal there, Axis the way he points, InsetM how much further under her skin; his penis vertex
 	// indices and moves in the mesh's own space.
@@ -502,6 +543,19 @@ private:
  int8 ExternalAnimation = -1;
  /** Sends bPhysXSecondary and ExternalAnimation to a newly adopted native session. */
  void ApplyPhysXSecondary() const;
+};
+
+/** The son gate's Studio case for the opens made while this is alive, on the thread that made it. The destructor
+ *  clears it on every way out (early return, a failed open): the opens run on pooled threads, and one left in the
+ *  Studio case would take a later card's son away only now and then. A no-op when bStudio is false. */
+struct FSonGateStudioScope
+{
+	explicit FSonGateStudioScope(bool bInStudio) : bStudio(bInStudio) { if (bStudio) FOkSession::SetSonGateStudio(true); }
+	~FSonGateStudioScope() { if (bStudio) FOkSession::SetSonGateStudio(false); }
+	FSonGateStudioScope(const FSonGateStudioScope&) = delete;
+	FSonGateStudioScope& operator=(const FSonGateStudioScope&) = delete;
+private:
+	bool bStudio;
 };
 
 struct SkinnedItem;
