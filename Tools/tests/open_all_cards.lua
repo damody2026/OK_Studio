@@ -157,7 +157,12 @@ local MARKERS = {
 -- 那張 10.6 MB 的檔裡有**兩個** `KoiKatuChara` 加一個 `KStudio`，而一張正常的人物卡只有一個。
 -- 所以看到 `【KStudio】`（或超過一個角色標記）就當場景卡，不要當人物卡去開 —— 那不是開卡失敗，
 -- 是這支拿錯了檔。
-local function card_kind(file)
+-- `deep=false`（清點用）只讀前 1 MiB，**不做場景卡那一問**；`deep=true` 才做，而且只在工人真的要開
+-- 那一張之前做。**第一版兩件事都做錯了，而且錯得很貴**（2026-12-17 協調者量到走查停了 12 分鐘）：
+--   ① 標記在前 1 MiB 找到之後**還是去讀剩下的**，等於每一張卡都整檔讀 —— 一趟 82 GB。
+--   ② 它在續跑鍵**之前**被呼叫，所以每次續跑都把全部 9,591 張重讀一遍，每個工人各一遍。
+-- 現在：清點走淺的；工人先看續跑鍵，跳過已做過的（一個位元組都不讀），要開的那張才走深的。
+local function card_kind(file, deep)
   local f = io.open(file, "rb")
   if not f then return "unreadable", nil end
   local head = f:read(1024 * 1024) or ""
@@ -168,8 +173,10 @@ local function card_kind(file)
     all = head .. (f:read("a") or "")
     marker = all:match(pattern)
   end
-  if marker then
-    -- 只有在可能是場景卡時才把整個檔讀進來（人物卡絕大多數在這裡就結束了）。
+  if marker and deep then
+    -- 場景卡的 `【KStudio】` 寫在結尾，角色是一張一張嵌在中間，所以要看整個檔。
+    -- 這是一次整讀，但只發生在「這張卡接下來真的要開」的時候 —— 開卡本身也要讀它，
+    -- 而開一張要 3～5 秒、讀 10 MB 約 0.05 秒，所以這一讀是開卡成本的百分之一二，不是另一趟 82 GB。
     if all == head then all = head .. (f:read("a") or "") end
     local charas = select(2, all:gsub("\227\128\144KoiKatuChara", ""))
     if all:find("\227\128\144KStudio\227\128\145", 1, true) or charas > 1 then
@@ -317,8 +324,8 @@ end
 local BALD = { "no visible hair part", "but no part of it is visible" }
 
 -- open_card(cfg, card, game) -> tsv line
-local function open_card(cfg, card, game)
-  local kind = card_kind(card)
+local function open_card(cfg, card, game, kind)
+  kind = kind or card_kind(card, true)
   local lib = lib_for(kind)
   if not lib then
     return row_of({ path = card, kind = kind, result = "skipped", seconds = "0.0", has_hair = "0", item_missing = "0", hair_asked = "0", refused = "0" })
@@ -466,15 +473,22 @@ end
 -- 續跑的鍵是**路徑＋遊戲目錄**，不是路徑：KK1 的卡同一張要跑兩個目錄、各一列，只看路徑會漏掉第二列。
 -- 而且每個工人讀的是**所有**分片的檔，不只自己那一份：`--jobs` 一改，分片 `(i-1) % shards` 就換人，
 -- 只看自己那份會把別人做過的再做一次，兩列都留在總表裡（2026-12-17 從 4 個行程改成 8 個時會踩到）。
+-- 回傳兩張表：`seen`（路徑＋遊戲目錄 -> 做過了）與 `kinds`（路徑 -> 那時判出來的 kind）。
+-- **`kinds` 是為了讓已做過的卡一個位元組都不用讀**：要知道「這張做完了沒有」得先知道它要跑幾列，
+-- 而那取決於 kind —— kind 本來就寫在表裡，不必再去讀檔判一次（協調者 2026-12-17：「已做過的列
+-- 先跳過、完全不讀檔」）。
 local function done_paths(cfg)
-  local seen = {}
+  local seen, kinds = {}, {}
   for _, f in ipairs(path.glob(cfg.out, "cards_*.tsv")) do
     for line in io.lines((path.norm(f):gsub("/", "\\"))) do
-      local p, _, g = line:match("^([^\t]+)\t([^\t]*)\t([^\t]*)")
-      if p and p ~= "path" then seen[p .. "\t" .. (g or "")] = true end
+      local p, k, g = line:match("^([^\t]+)\t([^\t]*)\t([^\t]*)")
+      if p and p ~= "path" then
+        seen[p .. "\t" .. (g or "")] = true
+        if k and k ~= "" then kinds[p] = k end
+      end
     end
   end
-  return seen
+  return seen, kinds
 end
 
 -- 機器上有沒有人在建置。**不砍行程**，只讓後半的工人在領下一張卡之前先等 —— 建置時整機
@@ -511,7 +525,7 @@ end
 local function worker(cfg, index, shards)
   local cards = collect(cfg.card_dirs)
   local tsv = cfg.out .. "/cards_" .. index .. ".tsv"
-  local seen = done_paths(cfg)
+  local seen, kinds = done_paths(cfg)
   if not path.is_file(tsv) then path.write_text(tsv, HEADER .. "\n") end
   local n, opened, waited = 0, 0, 0
   -- 分片按**卡**切（總管與工人算出來的 i 要一致），一張卡展開成 1～2 列（KK1 的卡兩個遊戲目錄）。
@@ -519,6 +533,24 @@ local function worker(cfg, index, shards)
     if (i - 1) % shards == index then
       n = n + 1
       if cfg.limit and opened >= cfg.limit then break end
+      -- **先用淺判定（前 1 MiB）算出這張要跑哪幾列，再看續跑鍵；做完的就在這裡跳掉。**
+      -- 原本是先做深判定（整檔讀）再看續跑鍵，於是每次續跑都把全部 9,591 張重讀一遍、每個工人
+      -- 各一遍（協調者 2026-12-17 量到走查因此停了 12 分鐘）。深判定留到真的要開那一張之前。
+      -- 表裡已經有這張卡的列：用那時記下的 kind 算出它該有幾列，全在就跳過 —— **不讀檔**。
+      local known = kinds[card]
+      if known then
+        local gs = games_for(known)
+        if #gs == 0 then gs = { "" } end
+        local all_there = true
+        for _, g in ipairs(gs) do if not seen[card .. "\t" .. g] then all_there = false end end
+        if all_there then goto next_card end
+      end
+      local shallow = known or card_kind(card, false)
+      local games = games_for(shallow)
+      if #games == 0 then games = { "" } end -- 服裝卡與認不出來的：一列 skipped
+      local todo = {}
+      for _, g in ipairs(games) do if not seen[card .. "\t" .. g] then todo[#todo + 1] = g end end
+      if #todo == 0 then goto next_card end
       -- 建置中就讓後半的工人停在這裡（不砍行程，只是不領下一張卡）。
       while index >= cfg.busy_jobs and build_running() do
         if waited == 0 then io.write(("OPENALL worker %d: a build is running, holding\n"):format(index)); io.flush() end
@@ -529,11 +561,15 @@ local function worker(cfg, index, shards)
         io.write(("OPENALL worker %d: back to work after %d s held\n"):format(index, waited * BUILD_POLL)); io.flush()
         waited = 0
       end
-      local games = games_for(card_kind(card))
-      if #games == 0 then games = { "" } end -- 服裝卡與認不出來的：一列 skipped
-      for _, game in ipairs(games) do
-        if not seen[card .. "\t" .. game] then
-          local row = open_card(cfg, card, game)
+      -- 到這裡才做深判定（整檔讀，為了揪出場景卡）—— 這張接下來本來就要被開卡讀一次。
+      local kind = card_kind(card, true)
+      if kind ~= shallow then
+        -- 只會是「淺判定說是人物卡、深判定看出它是場景卡」。那就不開，照 skipped 記一列。
+        todo = { "" }
+      end
+      for _, game in ipairs(todo) do
+        do
+          local row = open_card(cfg, card, game, kind)
           path.append_text(tsv, row .. "\n")
           -- 失敗與被擋下來的 archive **第一列就要看得到**，不等滿 1,000 列（協調者 2026-12-17）。
           local result = field(row, "result")
@@ -557,6 +593,7 @@ local function worker(cfg, index, shards)
           end
         end
       end
+      ::next_card::
     end
   end
   io.write(("OPENALL worker %d done: %d opened\n"):format(index, opened)); io.flush()
