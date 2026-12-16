@@ -13293,3 +13293,67 @@ verify: 4 cards, 0 failed, 0 of 28 outfits lack items (0 severe)
 - **只有读卡器那一侧加了画面那句**；OK Studio 的面板（`SOKStudioPanel.h:3549`）与街区的诊所走同一支请求、
   **没有等价的四格检查，也没有这一句** —— 它们现在只拿得到 log 那一半。
 - CLI 这一侧现在说的是 `stderr`；**没有验证它在读卡器的 log 档里长什么样**（`ffi_log` 那一半按构造会进，没有开起来看）。
+
+## §AR195　log 档名那一条：**规矩早就写好了，缺的是工具** —— 而原本犯错的那支脚本已经不在了
+
+协调者派的第 3 件（整洁）。它要两件不能省：**①讲清楚档名错在哪、谁会被坑；②改完要有一条反面确认**。
+
+### ① 错在哪、谁被坑 —— 而这次是量的，不是回忆的
+
+**犯错的那支脚本是 scratchpad 里的临时脚本（`v3_b<N>` 那一族），已经随暂存目录清掉了**
+⇒ 没有「那一行」可以改。所以这一刀改的是**让下一支脚本犯不了同一个错的东西**，并且**把机制当场量一次**：
+
+```
+run1 code=0  run2 code=0
+after build 1: "BUILD-1 54 action(s) Link OpenKoikatsu.exe\n"
+after build 2: "BUILD-2 3 action(s)\n"
+BUILD-1 still in the log: false
+anything said about the overwrite: run2.stderr=nil
+```
+
+（`ok.proc.run` 两趟、同一个 `stdout_file`、没有 `append`。）
+
+**谁被坑、怎么被坑**：不是「找不到」也不是「排序乱」，是**覆盖**，而且是**事后才发现的覆盖**：
+- **两趟都 exit 0、两趟都没有一句话** ⇒ 跑的时候看起来完全正常；
+- 被盖掉的是**前面那一趟**的 `action(s)`／`Link` 那两行 ⇒ 于是「**这个绿取自哪一次建置**」
+  （验证行要求的那一句）**按构造答不出来**，而手上只剩「它 exit 0，因为脚本没停」这个**推论**；
+- 更坑的是**读的人**：log 里躺着一行 `3 action(s)`，看起来就是「跑 automation 的那次建置」，
+  而它其实是**还原之後**那一趟 —— **一个看起来有答案的错答案，比没有答案更贵。**
+
+**顺带量到一件我原本没想到的**：`ok.proc.run` 对**不认识的选项是静默忽略**的
+—— 改之前传 `no_clobber=true` 不会报错、也不会保护，`pcall` 回 true、档案照样被覆写
+⇒ **一支「以为自己要了保护」的脚本，拿到的是零保护**。这也是为什么这道守门要**有名字、而且有测试**。
+
+### ② 落的两半（`Tools/lua/ok/`，两支都是加的，不改既有行为）
+
+- **`ok.path.fresh(p[,limit])`**：`build.log` → `build-2.log` → `build-3.log`（编号在 stem、副档名留着）；
+  没被用过的名字**原样回来**。给「同一支脚本里要跑好几趟」的那种 log。
+- **`ok.proc.run` 的 `no_clobber`**：`stdout_file`／`stderr_file` 已经在、而且**没有** `append` 时，
+  **在跑之前就报错**（讯息带档名与它现在有几个 bytes，并说出两条出路：`ok.path.fresh` 或 `append=true`）。
+  **事前报，不是事後** —— 事後前一趟那一行已经没了。预设关着：既有脚本一个都不受影响。
+
+守门：`Tools/tests/test_run_log_names.lua`（3 条，`Ran 3 tests OK`）。
+
+### ③ 反面臂三条（每条都跑过、都读了讯息）
+
+| 臂 | 结果 |
+|---|---|
+| 让 `fresh()` 原样回传参数（`if true or …`） | **红**：`第二個名字不是第一個: '…/build.log' == '…/build.log'` |
+| 拿掉 `proc.run` 里那段 `no_clobber` 检查（`if false and …`） | **红**：`既有的 log 不會被靜靜覆寫，而且訊息要指名是哪個檔` —— 那一趟回 0、档里只剩第二行，**正是这支测试存在的理由** |
+| 让 `no_clobber` 连 `append=true` 也挡 | **红**：`ERROR: appending is still allowed`，讯息逐字 `refusing to overwrite …appended.log (9 bytes)` |
+
+三条放回去之后全绿。
+
+### ④ 没做的那一半（明写）
+
+- **没有把既有脚本改成用它**。扫过一遍：`rebuild_street_social_runtime.lua` 每一步本来就各自一个档名
+  （`prepare.log`／`build.log`／`cook.log`／`stage-base.log`／`stage.log`／`patch.log`），
+  `build_street_city_environment.lua` 的档名带 plugin 与 target ⇒ **今天没有看到第二支犯同一个错的版控脚本**；
+  而**同一个 tag 重跑会盖掉上一趟整个 `Rebuild-<tag>/`** 那一列**还在**（那是别条线的脚本，没碰）。
+- **`no_clobber` 只挡 `stdout_file`／`stderr_file` 这条路**；`capture`／`stdout_only`（写到暂存档再读回来）不经过它，
+  而 `path.write_text` 直接覆写也不经过它 —— 那两条没有守门。
+- **一个独立的发现，不是我的格**：`Tools/tests/test_unreal_slot.lua` 的
+  `an_editor_of_another_checkout_does_not_block` **在 E 树按构造过不了**（`3 != 0`）：
+  它拿 `E:/OpenKoikatsu` 当「另一棵 checkout」喂进去，而在 E 树那就是**同一棵** ⇒ 工具正确地回 `wait`（3）。
+  整机此刻 0 个 UnrealEditor，与我这一刀无关（我只加了一个函式与一个预设关着的选项）。
+  **没有改它**（别条线的档）⇒ 交协调者派。

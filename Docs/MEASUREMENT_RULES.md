@@ -20336,3 +20336,22 @@ FLT_MAX（那個頂點根本沒進過那個判斷），其餘約 150 筆落在 1
 量到 `valid:true`／`items: []`／22 行 stderr 裡唯一相關的是 `sql mods entries=0`，那是 mod 資料庫不是目錄。
 修法落在 `appearance.rs` 的 `catalog_line`／`announce_catalog`（兩邊都寫）與讀卡器的
 `reader.appearance.catalog_empty`；四條反面臂見 `Docs/PAIN_POINTS_IMPL_1_4_5_9_20261207.md` §AR194。）
+
+<!-- RULE:log-name-tooling-20261216 -->
+### 那條「每一次建置一個檔名」現在有工具了 —— 而一支腳本**以為自己要了保護**時，拿到的可能是零保護
+
+上面那條（**一個會被覆寫的 log 檔，讓「這個綠取自哪一次建置」按構造不可答**）的做法，現在不必每支腳本自己寫：
+- **`ok.path.fresh(p)`** —— `build.log` → `build-2.log` → `build-3.log`（編號在 stem、副檔名留著）。
+- **`ok.proc.run` 的 `no_clobber`** —— `stdout_file`／`stderr_file` 已經在、而且沒有 `append` 時，
+  **在跑之前**就報錯（帶檔名與它現在幾個 bytes）。**事前報**：事後前一趟那一行已經沒了。
+- 守門：`Tools/tests/test_run_log_names.lua`（三條反面臂都紅過）。
+
+而量這一刀時掉出來的那件事更值得記：**`ok.proc.run` 對不認識的選項是靜默忽略的** ——
+改之前傳 `no_clobber=true` **不報錯、也不保護**，`pcall` 回 true、檔案照樣被覆寫
+⇒ **一支「以為自己要了保護」的腳本，拿到的是零保護，而它長得和被保護著一模一樣。**
+⇒ 所以：**一個選項名字存不存在，要用一條會紅的臂證明**（傳一個拼錯的選項名，守門必須紅）；
+而這也是為什麼這道門要有名字、有測試，不能只在註解裡寫「記得不要覆寫」。
+（2026-12-16，e-painpoints：`ok.proc.run` 兩趟同一個 `stdout_file`，
+`BUILD-1 54 action(s) Link OpenKoikatsu.exe` 整行不在檔裡、兩趟都 exit 0、`run2.stderr=nil`；
+而被蓋掉的那一行底下躺著 `3 action(s)`，**看起來就是跑 automation 的那一趟** ——
+一個看起來有答案的錯答案，比沒有答案更貴。）

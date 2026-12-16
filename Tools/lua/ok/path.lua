@@ -64,6 +64,22 @@ function M.is_dir(p) local s = fs.stat(norm(p)); return s ~= nil and s.is_dir en
 function M.size(p) local s = fs.stat(norm(p)); return s and s.size end
 function M.mtime(p) local s = fs.stat(norm(p)); return s and s.mtime end
 
+-- A path that is not taken yet: `build.log` -> `build-2.log` -> `build-3.log`.
+-- For the log of a run that happens more than once in one script: writing every build to one file leaves only the
+-- last one, and "which build was this green taken from?" then has no answer (Docs/MEASUREMENT_RULES.md,
+-- 「一個會被覆寫的 log 檔，讓『這個綠取自哪一次建置』按構造不可答」). Pair it with proc.run's `no_clobber` when
+-- the name is fixed and must not be reused.
+function M.fresh(p, limit)
+  p = norm(p)
+  if not M.exists(p) then return p end
+  local stem, suffix = M.stem(p), M.suffix(p)
+  for n = 2, limit or 999 do
+    local candidate = M.with_name(p, ("%s-%d%s"):format(stem, n, suffix))
+    if not M.exists(candidate) then return candidate end
+  end
+  error(("no free name beside %s (tried -2 .. -%d)"):format(p, limit or 999), 2)
+end
+
 function M.mkdir(p, parents)
   p = norm(p)
   if M.is_dir(p) then return true end
