@@ -642,10 +642,11 @@ local function summarise(cfg, shards)
   -- 這些清單每一張都列出來（協調者要前 10 張路徑，全部寫進檔案）：
   local lists = { fail = {}, slow = {}, hang = {}, outside = {}, refused = {}, no_head = {}, no_body = {},
     no_hair_asked = {}, no_hair_silent = {} }
-  for i = 0, shards - 1 do
-    local tsv = cfg.out .. "/cards_" .. i .. ".tsv"
-    if path.is_file(tsv) then
-      for line in io.lines((tsv:gsub("/", "\\"))) do
+  -- **讀全部 `cards_*.tsv`，不是 `cards_0..jobs-1`。** 原本照 `shards` 數，於是用 `--jobs 1` 收尾時
+  -- 只讀了 cards_0 那一個檔 —— 9,603 列只報 1,272 列，而且**看起來完全正常**（2026-12-17）。
+  for _, tsv in ipairs(path.glob(cfg.out, "cards_*.tsv")) do
+    do
+      for line in io.lines((path.norm(tsv):gsub("/", "\\"))) do
         local r = cols(line)
         if r.path and r.path ~= "path" then
           rows = rows + 1
@@ -655,11 +656,14 @@ local function summarise(cfg, shards)
           if r.seconds > slowest[1] then slowest = { r.seconds, r.path } end
           if lists[r.result] then lists[r.result][#lists[r.result] + 1] = r end
           if r.kind == "kk" or r.kind == "kks" then
-            if r.outside ~= "" and (tonumber(r.outside) or 0) > 0 then lists.outside[#lists.outside + 1] = r end
+            -- **欄名**：`r.head`／`r.body`／`r.hair`／`r.outside` 在改成照欄名取之後就不存在了，
+            -- 於是這四張清單一直是 `nil == "0"` = false，**靜靜地全部 0** —— 而我們明明知道約一成的卡
+            -- `has_hair=0`。這就是「空白與 0 是兩件事」的同一個坑，只是這次坑的是我自己（2026-12-17）。
+            if r.archives_outside ~= "" and (tonumber(r.archives_outside) or 0) > 0 then lists.outside[#lists.outside + 1] = r end
             if (tonumber(r.refused) or 0) > 0 then lists.refused[#lists.refused + 1] = r end
-            if r.head == "0" then lists.no_head[#lists.no_head + 1] = r end
-            if r.body == "0" then lists.no_body[#lists.no_body + 1] = r end
-            if r.hair == "0" then
+            if r.has_head == "0" then lists.no_head[#lists.no_head + 1] = r end
+            if r.has_body == "0" then lists.no_body[#lists.no_body + 1] = r end
+            if r.has_hair == "0" then
               -- 頭髮 0 分兩種：卡**要過**頭髮卻沒拿到（缺 mod，待查），和卡根本沒要（和「本來就光頭」
               -- 一致）。**後者不等於證明她本來就光頭**：這支不印卡自己寫的頭髮編號，
               -- 所以這裡只能說「開卡沒有抱怨缺頭髮」，不能說「卡上寫的就是沒有頭髮」。
@@ -698,7 +702,9 @@ local function summarise(cfg, shards)
   for _, which in ipairs({ "fail", "hang" }) do
     for _, r in ipairs(lists[which]) do
       -- 路徑、數字與 GUID 拿掉，剩下的才是「同一種壞法」。
-      local key = r.err:gsub("%a:[/\\][%S]+", "<path>"):gsub("%d+", "N")
+      -- 欄名是 `error`（改成照欄名取的時候 `err` 就不存在了，而這一段只有在真的有失敗時才跑
+      -- —— 所以它在整批跑完、要分組印失敗的那一刻才炸，前面每一次 selftest 都是綠的。2026-12-17）
+      local key = (r.error or ""):gsub("%a:[/\\][%S]+", "<path>"):gsub("%d+", "N")
       groups[key] = groups[key] or {}
       groups[key][#groups[key] + 1] = r
     end
