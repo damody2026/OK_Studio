@@ -8,7 +8,12 @@
 --   --out <資料夾>        預設 <root>/Saved/OpenAllCards
 --   --exe <ok-extract>    預設 <root>/Tools/ok-extract/target/release/ok-extract.exe，
 --                         沒有就退回出貨包裡那支（E:/OKPackage/Full-20261216/...）
---   --jobs N              行程數，預設 4
+--   --recheck-slow        不開新卡，把已經跑出來的 `slow` 那些用 --recheck-threads 條執行緒各重開
+--                         一次，寫 `recheck_slow.tsv`（單線程的秒數會偏高，重開還超過才算真的慢）
+--   --jobs N              行程數，預設 8
+--   --busy-jobs N         偵測到機器上在建置（cargo／rustc／cl／link／UBT／cook）時只讓前 N 個
+--                         行程繼續領卡，其餘停在原地等，預設 4。**不砍行程**，整機總數仍 <= 8。
+--   --recheck-threads N   --recheck-slow 重開時用幾條執行緒，預設 8
 --   --threads N           每個行程的 RAYON_NUM_THREADS，預設 1（4x1 = 4；UE 同時在編譯時整機不能超過 8）
 --   --limit N             每個行程最多開幾張（試腳本用：--jobs 4 --limit 25 就是 100 張）
 --   --slow N / --hang N   幾秒算慢、幾秒算卡死（預設 30 / 120）
@@ -291,10 +296,12 @@ local function collect(dirs)
 end
 
 -- 續跑的鍵是**路徑＋遊戲目錄**，不是路徑：KK1 的卡同一張要跑兩個目錄、各一列，只看路徑會漏掉第二列。
-local function done_paths(tsv)
+-- 而且每個工人讀的是**所有**分片的檔，不只自己那一份：`--jobs` 一改，分片 `(i-1) % shards` 就換人，
+-- 只看自己那份會把別人做過的再做一次，兩列都留在總表裡（2026-12-17 從 4 個行程改成 8 個時會踩到）。
+local function done_paths(cfg)
   local seen = {}
-  if path.is_file(tsv) then
-    for line in io.lines((tsv:gsub("/", "\\"))) do
+  for _, f in ipairs(path.glob(cfg.out, "cards_*.tsv")) do
+    for line in io.lines((path.norm(f):gsub("/", "\\"))) do
       local p, _, g = line:match("^([^\t]+)\t([^\t]*)\t([^\t]*)")
       if p and p ~= "path" then seen[p .. "\t" .. (g or "")] = true end
     end
@@ -302,24 +309,70 @@ local function done_paths(tsv)
   return seen
 end
 
+-- 機器上有沒有人在建置。**不砍行程**，只讓後半的工人在領下一張卡之前先等 —— 建置時整機
+-- 等於 4 個行程，沒人建置就回到 8（協調者 2026-12-17：沒有人在編譯時開到 8 個行程 x 1 線程）。
+-- 每 BUILD_POLL 秒才真的問一次，否則每張卡都去列一次整機程式。
+local BUILD_NAMES = { "cargo.exe", "rustc.exe", "cl.exe", "link.exe", "lld-link.exe",
+  "UnrealBuildTool.exe", "UnrealEditor-Cmd.exe", "AutomationTool.exe", "MSBuild.exe" }
+local BUILD_POLL = 20
+local build_cache = { at = -1e9, busy = false }
+
+local function build_running()
+  if now() - build_cache.at < BUILD_POLL then return build_cache.busy end
+  local r = proc.run({ "tasklist.exe", "/NH", "/FO", "CSV" }, { capture = true, hide = true, timeout = 30 })
+  local text = (r.stdout or ""):lower()
+  local busy = false
+  for _, name in ipairs(BUILD_NAMES) do if text:find('"' .. name:lower() .. '"', 1, true) then busy = true; break end end
+  build_cache = { at = now(), busy = busy }
+  return busy
+end
+
 -- ---------------------------------------------------------------- 工人
+
+-- 一行 TSV 的第 n 欄（1 起算）。
+local function field(row, n)
+  local i = 1
+  for v in (row .. "\t"):gmatch("([^\t]*)\t") do
+    if i == n then return v end
+    i = i + 1
+  end
+  return nil
+end
 
 local function worker(cfg, index, shards)
   local cards = collect(cfg.card_dirs)
   local tsv = cfg.out .. "/cards_" .. index .. ".tsv"
-  local seen = done_paths(tsv)
+  local seen = done_paths(cfg)
   if not path.is_file(tsv) then path.write_text(tsv, HEADER .. "\n") end
-  local n, opened = 0, 0
+  local n, opened, waited = 0, 0, 0
   -- 分片按**卡**切（總管與工人算出來的 i 要一致），一張卡展開成 1～2 列（KK1 的卡兩個遊戲目錄）。
   for i, card in ipairs(cards) do
     if (i - 1) % shards == index then
       n = n + 1
       if cfg.limit and opened >= cfg.limit then break end
+      -- 建置中就讓後半的工人停在這裡（不砍行程，只是不領下一張卡）。
+      while index >= cfg.busy_jobs and build_running() do
+        if waited == 0 then io.write(("OPENALL worker %d: a build is running, holding\n"):format(index)); io.flush() end
+        waited = waited + 1
+        okfs.sleep(BUILD_POLL)
+      end
+      if waited > 0 then
+        io.write(("OPENALL worker %d: back to work after %d s held\n"):format(index, waited * BUILD_POLL)); io.flush()
+        waited = 0
+      end
       local games = games_for(card_kind(card))
       if #games == 0 then games = { "" } end -- 服裝卡與認不出來的：一列 skipped
       for _, game in ipairs(games) do
         if not seen[card .. "\t" .. game] then
-          path.append_text(tsv, open_card(cfg, card, game) .. "\n")
+          local row = open_card(cfg, card, game)
+          path.append_text(tsv, row .. "\n")
+          -- 失敗與被擋下來的 archive **第一列就要看得到**，不等滿 1,000 列（協調者 2026-12-17）。
+          local result = field(row, 4)
+          local refused = tonumber(field(row, 13)) or 0
+          if result == "fail" or result == "hang" or refused > 0 then
+            path.append_text(cfg.out .. "/alerts.tsv", row .. "\n")
+            io.write("OPENALL ALERT " .. row .. "\n"); io.flush()
+          end
           opened = opened + 1
           if opened % 500 == 0 then
             io.write(("OPENALL worker %d: %d rows (%d cards of this shard seen)\n"):format(index, opened, n)); io.flush()
@@ -329,6 +382,34 @@ local function worker(cfg, index, shards)
     end
   end
   io.write(("OPENALL worker %d done: %d opened\n"):format(index, opened)); io.flush()
+end
+
+-- ---------------------------------------------------------------- 慢卡重開
+--
+-- 單線程跑出來的「超過 30 秒」會偏高，所以超過的先收著，最後**單獨**用 8 條執行緒各重開一次；
+-- 重開還是超過才算真的慢（協調者 2026-12-17）。結果寫 `recheck_slow.tsv`，不動原本那幾份。
+local function recheck_slow(cfg, shards)
+  local rows = {}
+  for _, f in ipairs(path.glob(cfg.out, "cards_*.tsv")) do
+    for line in io.lines((path.norm(f):gsub("/", "\\"))) do
+      local p, _, g, result = line:match("^([^\t]+)\t([^\t]*)\t([^\t]*)\t([^\t]*)")
+      if p and p ~= "path" and result == "slow" then rows[#rows + 1] = { card = p, game = g } end
+    end
+  end
+  io.write(("OPENALL recheck slow=%d with %d threads\n"):format(#rows, cfg.recheck_threads)); io.flush()
+  local out = { HEADER }
+  local still = 0
+  local eight = { exe = cfg.exe, threads = cfg.recheck_threads, slow = cfg.slow, hang = cfg.hang, out = cfg.out }
+  for i, r in ipairs(rows) do
+    local row = open_card(eight, r.card, r.game)
+    out[#out + 1] = row
+    local result = field(row, 4)
+    if result == "slow" or result == "hang" then still = still + 1 end
+    if i % 25 == 0 then io.write(("OPENALL recheck %d/%d still slow=%d\n"):format(i, #rows, still)); io.flush() end
+  end
+  path.write_text(cfg.out .. "/recheck_slow.tsv", table.concat(out, "\n") .. "\n")
+  io.write(("OPENALL recheck done: %d of %d are still slower than %ds on %d threads\n")
+    :format(still, #rows, cfg.slow, cfg.recheck_threads))
 end
 
 -- ---------------------------------------------------------------- 總表
@@ -526,8 +607,9 @@ end
 -- ---------------------------------------------------------------- 入口
 
 local function main(argv)
-  local cfg = { card_dirs = {}, out = ROOT .. "/Saved/OpenAllCards", jobs = 4, threads = 1, slow = 30, hang = 120 }
-  local exe, worker_index, worker_shards, want_selftest
+  local cfg = { card_dirs = {}, out = ROOT .. "/Saved/OpenAllCards", jobs = 8, threads = 1,
+    busy_jobs = 4, recheck_threads = 8, slow = 30, hang = 120 }
+  local exe, worker_index, worker_shards, want_selftest, want_recheck
   local i = 1
   while i <= #argv do
     local a = argv[i]
@@ -535,11 +617,14 @@ local function main(argv)
     elseif a == "--out" then i = i + 1; cfg.out = argv[i]
     elseif a == "--exe" then i = i + 1; exe = argv[i]
     elseif a == "--jobs" then i = i + 1; cfg.jobs = tonumber(argv[i])
+    elseif a == "--busy-jobs" then i = i + 1; cfg.busy_jobs = tonumber(argv[i])
     elseif a == "--threads" then i = i + 1; cfg.threads = tonumber(argv[i])
+    elseif a == "--recheck-threads" then i = i + 1; cfg.recheck_threads = tonumber(argv[i])
     elseif a == "--limit" then i = i + 1; cfg.limit = tonumber(argv[i])
     elseif a == "--slow" then i = i + 1; cfg.slow = tonumber(argv[i])
     elseif a == "--hang" then i = i + 1; cfg.hang = tonumber(argv[i])
     elseif a == "--selftest" then want_selftest = true
+    elseif a == "--recheck-slow" then want_recheck = true
     elseif a == "--worker" then worker_index = tonumber(argv[i + 1]); worker_shards = tonumber(argv[i + 2]); i = i + 2
     else error("unknown option " .. tostring(a)) end
     i = i + 1
@@ -553,12 +638,14 @@ local function main(argv)
   io.write(("OPENALL exe=%s\n"):format(cfg.exe))
 
   if want_selftest then return selftest(cfg) end
+  if want_recheck then return recheck_slow(cfg, cfg.jobs) end
   if worker_index then return worker(cfg, worker_index, worker_shards) end
 
   -- 總管：分片、各自起一個行程、等它們做完、印總表。
   local cards = collect(cfg.card_dirs)
-  io.write(("OPENALL cards=%d jobs=%d threads=%d (%d total) slow=%ds hang=%ds out=%s\n")
-    :format(#cards, cfg.jobs, cfg.threads, cfg.jobs * cfg.threads, cfg.slow, cfg.hang, cfg.out))
+  io.write(("OPENALL cards=%d jobs=%d (%d while a build runs) threads=%d slow=%ds hang=%ds out=%s\n")
+    :format(#cards, cfg.jobs, cfg.busy_jobs, cfg.threads, cfg.slow, cfg.hang, cfg.out))
+  io.write(("OPENALL a build is running now: %s\n"):format(tostring(build_running())))
   local kinds = {}
   for _, c in ipairs(cards) do local k = card_kind(c); kinds[k] = (kinds[k] or 0) + 1 end
   local names = {}
@@ -570,7 +657,7 @@ local function main(argv)
   for w = 0, cfg.jobs - 1 do
     local args = { ok.lua_exe, ROOT .. "/Tools/tests/open_all_cards.lua", "--out", cfg.out, "--exe", cfg.exe,
       "--threads", tostring(cfg.threads), "--slow", tostring(cfg.slow), "--hang", tostring(cfg.hang),
-      "--worker", tostring(w), tostring(cfg.jobs) }
+      "--busy-jobs", tostring(cfg.busy_jobs), "--worker", tostring(w), tostring(cfg.jobs) }
     for _, d in ipairs(cfg.card_dirs) do args[#args + 1] = "--cards"; args[#args + 1] = d end
     if cfg.limit then args[#args + 1] = "--limit"; args[#args + 1] = tostring(cfg.limit) end
     logs[w] = cfg.out .. "/worker_" .. w .. ".log"
