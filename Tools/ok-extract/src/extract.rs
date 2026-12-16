@@ -73,6 +73,7 @@ pub(crate) fn extract_session_from_info(
     crate::modsindex::begin_card_refusals();
     // Per card too: which archives this open really read, for the one line it prints at the end.
     crate::gamefs::begin_card_archives();
+    crate::oklib::begin_card_body();
     let rig_key = |what: &str, mesh: &ExtractedMesh| card_digest.map(|d| format!("{d:016x}|{outfit}|{what}|{}|{}", mesh.name, mesh.path_id));
     if game_root.join("require_complete_mods").ok_is_file() {
         if let Some(card)=parsed_card.as_ref() {
@@ -699,6 +700,7 @@ pub(crate) fn extract_session_from_info(
                 );
                 body_mesh = Some(m);
                 replaced_body = true;
+                crate::oklib::note_card_body_replaced();
                 replacement_genitals = meshes.iter()
                     .filter(|item| is_genital_display_mesh(&item.name))
                     .cloned()

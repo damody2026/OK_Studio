@@ -2661,6 +2661,15 @@ mod matching_id_tests {
 /// some earlier test had left a library active (2026-12-17).
 static OPENING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 pub fn card_open_in_progress() -> bool { OPENING.load(Ordering::Relaxed) > 0 }
+
+/// Whether the open that just finished put the card's own uncensor body on her, recorded **while** it happened.
+/// Asking afterwards does not work: the question "is this body id installed?" is answered against the library when
+/// the redirect to the installation is no longer in force, and the answer then depends on which card ran before
+/// (2026-12-17).
+static BODY_REPLACED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn begin_card_body() { BODY_REPLACED.store(false, Ordering::Relaxed); }
+pub fn note_card_body_replaced() { BODY_REPLACED.store(true, Ordering::Relaxed); }
+pub fn card_body_replaced() -> bool { BODY_REPLACED.load(Ordering::Relaxed) }
 struct OpeningGuard;
 impl OpeningGuard {
     fn new() -> OpeningGuard { OPENING.fetch_add(1, Ordering::Relaxed); OpeningGuard }
@@ -5058,6 +5067,11 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             let mut failed = 0;
             for name in &args[1..] {
                 let card = PathBuf::from(name);
+                // **One line per card for the全量 walk** (the coordinator, 2026-12-17). `part-list` cannot stand in
+                // for it: that command opens with the library as the game root, so the player's `mods/` is not
+                // mounted and what it counts is not what the reader draws. This is the same open the reader does.
+                let mut parts_line = String::new();
+                let t0 = std::time::Instant::now();
                 let result = (|| -> Result<String, String> {
                     let bytes = std::fs::read(&card).map_err(|e| e.to_string())?;
                     // An OK card opens from the library alone; an original card from the game and its zipmods.
@@ -5083,6 +5097,32 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                     }
                     let text = hair.iter().map(|p| format!("{} ({}, kind {}, {}{}, {} tris)", p.name, p.role, p.shader_kind, p.blend, if p.unlit { ", unlit" } else { "" }, p.indices.len() / 3))
                         .collect::<Vec<_>>().join("; ");
+                    // The reading, from this very open. `absent` is the list the user is shown
+                    // (`card_absent_mods`: the resolve list plus every id the open could not place, with the ids
+                    // that are not mods to go and find -- a StripAll-ed legacy id, an UncensorSelector part --
+                    // dropped by `classify`). A body the card named and nobody has is not a missing mod: the
+                    // original draws the default body for it too, and `body_default=1` says so instead.
+                    let visible = |role: &str| u8::from(s.parts.iter().any(|p| p.render_visible && p.role == role));
+                    let lib = configured_library();
+                    // Asked of the installation, not of `<library>/mods`: this runs after the open has returned, when
+                    // the redirect that makes a library question mean the installation is no longer in force, and the
+                    // answer for the library then depended on which card had run before (拾光 read body_default=0 on
+                    // its own and 1 after another card, 2026-12-17).
+                    let body_default = u8::from(!card_uncensor_guids(&card).is_empty() && !card_body_replaced());
+                    // From **this** open's own refusals, not a second one. Calling `card_absent_mods` here opened the
+                    // card again inside the same process, and the next card of the run then came out with the
+                    // default hair instead of its mod's (the second open leaves the view and the memos pointing at
+                    // another card). The ids this open could not place are already recorded, and `classify` drops
+                    // the ones that are not mods to go and find.
+                    let mut absent: Vec<String> = crate::modsindex::unanswered_guids().into_iter()
+                        .filter(|g| matches!(crate::modsindex::classify(game, g), crate::modsindex::Unplaced::Missing))
+                        .collect();
+                    absent.sort();
+                    absent.dedup();
+                    let absent = absent.join(";");
+                    parts_line = format!("OKPARTS\t{}\thead={}\tbody={}\thair={}\tparts={}\tseconds={:.2}\tabsent={absent}\tbody_default={body_default}",
+                        card.display(), visible("head"), visible("body"), hair.len(),
+                        s.parts.iter().filter(|p| p.render_visible).count(), t0.elapsed().as_secs_f64());
                     // How the hair sits on this head, so "the hair is the wrong size" can be read off a card instead of
                     // a screenshot: the fit the hair was placed with, and the hair's extent against the head's.
                     let span = |ps: &[[f32; 3]]| ps.iter().fold(([f32::MAX; 3], [f32::MIN; 3]), |(mut a, mut b), p| {
@@ -5101,6 +5141,13 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                     }
                     Ok(text + &extra)
                 })();
+                // A card that did not open is still a row: a walk that reads only the cards that worked cannot
+                // tell "nothing failed" from "the failures left no line".
+                if parts_line.is_empty() {
+                    parts_line = format!("OKPARTS\t{}\thead=0\tbody=0\thair=0\tparts=0\tseconds={:.2}\tabsent=\tbody_default=0",
+                        card.display(), t0.elapsed().as_secs_f64());
+                }
+                println!("{parts_line}");
                 match result {
                     Ok(text) => println!("OKHAIRCHECK ok\t{}\t{text}", card.display()),
                     Err(e) => { failed += 1; println!("OKHAIRCHECK fail\t{}\t{e}", card.display()); }
@@ -6137,6 +6184,54 @@ mod narrow_view_tests {
             decide which to open, not a hunt through the tree");
         assert!(session.parts.len() > bare, "the mod moved to another folder was not found: {} parts with it, {bare} \
             without. The index gives its file name; the tree's listing gives where that name is.", session.parts.len());
+    }
+
+    /// **The second card of a process is read like the first.** The reader is one process that keeps changing cards,
+    /// so anything a card leaves behind -- a memoized "there is none", a view, a mounted installation -- is served to
+    /// the next one, and a test that opens a single card cannot see it. On 2026-12-17 the same card came out with 42
+    /// parts and then 25 with the default hair, and a card whose uncensor body is installed came out with the default
+    /// body after a card of the other game had been opened.
+    ///
+    /// Reverse test: put `crate::modsindex::uncensor_manifests`'s None back into its memo, or take `effective_tree`
+    /// out of `guid_archive`, and the second and third readings below stop matching the first.
+    #[test]
+    #[ignore = "needs the installation and its base libraries"]
+    fn a_card_opens_the_same_way_whatever_was_opened_before_it() {
+        let Some(active) = super::configured_library() else { eprintln!("no base library configured"); return; };
+        let (Some(kk1), Some(kks)) = (super::library_for_card_game(&active, "kk"), super::library_for_card_game(&active, "kks"))
+            else { eprintln!("both base libraries are needed"); return; };
+        let game = std::path::PathBuf::from(std::env::var("OK_GAME_ROOT").unwrap_or_else(|_| "D:/KoikatuSunshinezz".into()));
+        let a = std::path::PathBuf::from("E:/OpenKoikatsu/ref/png/拾光.png");
+        let b = game.join("UserData/chara/female/弹丸论破 - 索尼娅 内瓦曼2.png");
+        if !a.is_file() || !b.is_file() { eprintln!("the two cards are not on this machine"); return; }
+        // Each reading: how many parts were drawn, and whether her own uncensor body went on. Through
+        // `open_original_card`, the entry the reader and the CLI use -- it is the one that picks the card's library
+        // and mounts the installation, and those are what the previous card leaves behind. Opening with
+        // `open_with_zipmods` directly does not reproduce it: a test of the inner call stayed green through both
+        // halves of this bug.
+        let _ = (&kk1, &kks);
+        let read = |card: &std::path::Path| {
+            let mut s = super::open_original_card(&game, card, 0).expect("an original card").expect("the card opens");
+            // The same steps the walk takes after the open (`--oklib hair-check`), because they are part of what one
+            // card leaves to the next.
+            let bytes = std::fs::read(card).unwrap();
+            crate::portable::hairdeck::apply_card(&mut s, card, &bytes).ok();
+            let hair = crate::portable::hairdeck::visible_hair_parts(&s).len();
+            let reading = (s.parts.len(), hair, super::card_body_replaced());
+            eprintln!("read {}: parts={} hair={} body_replaced={}", card.display(), reading.0, reading.1, reading.2);
+            reading
+        };
+        let first_a = read(&a);
+        let first_b = read(&b);
+        // A, B, A, B, A in one process -- the order that broke it.
+        for round in 0..2 {
+            assert_eq!(read(&a), first_a, "round {round}: the Koikatsu 1 card was read differently after the \
+                Sunshine card -- something the other open left behind is being served to it");
+            assert_eq!(read(&b), first_b, "round {round}: the Sunshine card was read differently after the \
+                Koikatsu 1 card");
+        }
+        // And three times in a row with nothing in between.
+        assert_eq!(read(&a), first_a, "the same card read a third time in a row came out differently");
     }
 }
 

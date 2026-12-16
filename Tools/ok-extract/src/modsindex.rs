@@ -434,6 +434,19 @@ fn is_library_mods(mods_dir: &Path) -> bool {
         && mods_dir.parent().is_some_and(|p| p.join("oklib.json").is_file())
 }
 
+/// **Which `mods/` a question is really about.** Much of an open asks about `<library>/mods`, because the library is
+/// what the file gateway has mounted, while the player's mods -- and the index built from them, and the archives the
+/// card's view holds -- belong to the installation. Both the database and the visible set have to be chosen for the
+/// same tree: redirecting only the database left `guid_archive` filtering the installation's archives against the
+/// library's own listing, so a mod placed on the first open of a process came back unplaced on the next one and the
+/// card lost its mod parts (拾光: 42 parts, then 25 with the default hair, 2026-12-17).
+pub(crate) fn effective_tree(mods_dir: &Path) -> PathBuf {
+    match crate::gamefs::fallback_installation() {
+        Some(install) if is_library_mods(mods_dir) => install.join("mods"),
+        _ => mods_dir.to_path_buf(),
+    }
+}
+
 /// The libraries whose index may be asked: the active one first, then the ones beside it that have a database.
 /// Only folders that already hold a `mods_index.db` are listed, so this opens nothing else.
 fn libraries_to_ask() -> Vec<PathBuf> {
@@ -470,10 +483,7 @@ pub fn for_tree(mods_dir: &Path) -> Option<Arc<Db>> {
     // fell back to the active library's: base_kk1's index, which knows nothing of the Sunshine installation, and
     // 拾光's hair mod came back "unanswered" though the player has it (2026-12-17). An installation mounted as a
     // fallback is the tree those questions mean.
-    let dir = match crate::gamefs::fallback_installation() {
-        Some(install) if is_library_mods(&dir) => install.join("mods"),
-        _ => dir,
-    };
+    let dir = effective_tree(&dir);
     let key = tree_key(&dir);
     let mut answer: Option<Arc<Db>> = None;
     for lib in libraries_to_ask() {
@@ -537,7 +547,9 @@ fn visible(mods_dir: &Path) -> Option<Arc<std::collections::HashSet<String>>> {
 /// names none the view has: the caller reports a gap, it never walks the tree.
 pub fn guid_archive(mods_dir: &Path, guid: &str) -> Option<PathBuf> {
     // The index built from *this* installation, which need not be the active library's (a KK1 card opens base_kk1
-    // while the player's mods are indexed in base_v1).
+    // while the player's mods are indexed in base_v1) -- and the **same** tree for the visible set below, or the
+    // installation's archives get filtered against the library's own listing (see `effective_tree`).
+    let mods_dir = &effective_tree(mods_dir);
     let db = for_tree(mods_dir)?;
     debug_assert!(serves(mods_dir) || !available());
     let candidates = db.guid_rows(&guid.to_ascii_lowercase());
@@ -576,6 +588,7 @@ fn migrated_archive(mods_dir: &Path, db: &Db, guid: &str, view: Option<&std::col
 /// Which archive replaces `bundle` (a lower-case `abdata/...unity3d` path): the first of this view's archives in
 /// walk order, as `build_override_index`'s `or_insert` chose.
 pub fn override_archive(mods_dir: &Path, bundle: &str) -> Option<PathBuf> {
+    let mods_dir = &effective_tree(mods_dir);
     let db = for_tree(mods_dir)?;
     let candidates = db.override_rows(&bundle.to_ascii_lowercase());
     let view = visible(mods_dir);
@@ -614,24 +627,33 @@ pub fn uncensor_manifests(mods_dir: &Path) -> Option<Arc<UncensorIndex>> {
     // first run of 2026-11-25 -- 21/21 and 42/42 "identical" while neither side used the index).
     if std::env::var_os("OK_NO_UNCENSOR_INDEX").is_some_and(|v| !v.is_empty()) { return None; }
     let lib = crate::oklib::active_dir()?;
-    if !serves(mods_dir) { return None; }
     // **The table of the index built from THIS tree**, which need not be the active library's. Keyed on the active
     // library it read base_kk1's (there is none), returned None, and the caller then opened every archive of the
     // installation to read its manifests: 7,357 of them on one Koikatsu 1 card -- the 169-second walk by another
     // door, through `classify` -> `uncensor_guid_known` (2026-12-17).
-    let key = mods_dir.to_path_buf();
+    // Keyed by the tree the answer is really about (`effective_tree`), not by the path asked with: keyed by the
+    // latter, `<lib>/mods` kept whichever installation happened to be mounted when it was first asked, and the same
+    // card read as "its body is installed" or "default body" depending on which card ran before it (2026-12-17).
+    let key = effective_tree(mods_dir);
+    if !serves(&key) { return None; }
     let slot = SEEN.get_or_init(|| RwLock::new(Vec::new()));
     if let Some((_, hit)) = slot.read().unwrap_or_else(|e| e.into_inner()).iter().find(|(p, _)| *p == key) {
         return hit.clone();
     }
-    let table = for_tree(mods_dir).and_then(|db| db.uncensor_table()).map(Arc::new);
+    let table = for_tree(&key).and_then(|db| db.uncensor_table()).map(Arc::new);
     if table.is_none() {
         crate::profile::line(format!("OKMODS {} has no uncensor table: rerun `ok-extract <game> --oklib mods-index {}` \
             so an open need not read every archive's manifest", lib.display(), lib.display()));
     }
-    let mut slot = slot.write().unwrap_or_else(|e| e.into_inner());
-    slot.retain(|(p, _)| *p != key);
-    slot.push((key, table.clone()));
+    // **A "there is none" is not remembered.** It costs one index lookup to ask again, and remembering it made one
+    // question asked at the wrong moment -- before the installation was mounted, say -- the answer every later card
+    // got: a card whose body is installed came out with the default body because the card before it had filled this
+    // slot with None (2026-12-17).
+    if table.is_some() {
+        let mut slot = slot.write().unwrap_or_else(|e| e.into_inner());
+        slot.retain(|(p, _)| *p != key);
+        slot.push((key, table.clone()));
+    }
     table
 }
 
@@ -866,7 +888,11 @@ pub enum Unplaced {
 /// library's own `uncensor_v1` pack (25 archives, memoized), never by walking the tree.
 pub fn classify(game_root: &Path, guid: &str) -> Unplaced {
     let key = guid.to_ascii_lowercase();
-    if let Some(db) = active() {
+    // The index of the installation being used, not of the library in use: a Koikatsu 1 card opens from base_kk1,
+    // whose index knows nothing of the player's Sunshine mods, so `kks.co_bra_00` -- a legacy id StripAll-ed by a
+    // Sunshine mod, not a mod to go and find -- was classified Missing and shown on the reader's screen as a mod the
+    // user should install (2026-12-17, the same root as the hair that came out as the default long hair).
+    if let Some(db) = for_tree(&game_root.join("mods")).or_else(active) {
         if let Some((kind, by)) = db.migration(&key) { return Unplaced::Migrated { kind, by }; }
     }
     if crate::mods::uncensor_guid_known(game_root, guid) { return Unplaced::UncensorPart; }
