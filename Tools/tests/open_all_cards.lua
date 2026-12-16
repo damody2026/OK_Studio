@@ -109,9 +109,37 @@ local LIB_KK = ROOT .. "/Content/IndependentResources/base_kk1"
 -- 各一列**（2026-12-17 協調者的判定）。
 local GAME_KKS = "D:/KoikatuSunshinezz"
 local GAME_NONE = "X:/NoGame"
-local HEADER = "path\tkind\tgame\tresult\tseconds\topen_seconds\tparts\thas_head\thas_body\thas_hair\thair_parts" ..
-  "\tabsent_mods\titem_missing\tarchives_read\tarchives_outside\thair_asked\trefused\tbody_default\terror"
+-- **欄位一律照名字取，不照位置。** ok-extract 的 `OKPARTS` 2026-12-17 一天內改過兩次欄位順序
+-- （先是加了 `head_all`／`body_all`／`acc_hair`，順序也跟著換），而這支裡「第 13 欄」散在六個地方，
+-- 加一欄就要同步改六處、漏一處就靜靜錯一整批。所以欄名是唯一的來源：`COLUMNS` 定義順序，
+-- `IDX` 給名字查位置，`cols()`／`row_of()`／`field()` 全部走它。
+local COLUMNS = {
+  "path", "kind", "game", "result", "seconds", "open_seconds",
+  "parts", "has_head", "has_body", "head_all", "body_all", "has_hair", "hair_parts", "acc_hair",
+  "absent_mods", "item_missing", "archives_read", "archives_outside",
+  "hair_asked", "refused", "body_default", "hidden_by", "error",
+}
+local HEADER = table.concat(COLUMNS, "\t")
+local IDX = {}
+for i, name in ipairs(COLUMNS) do IDX[name] = i end
 
+-- 一行 TSV -> 具名欄位（名字就是 `COLUMNS` 的名字，加一欄不必改這裡）。
+local function cols(line)
+  local c = {}
+  for v in (line .. "\t"):gmatch("([^\t]*)\t") do c[#c + 1] = v end
+  local r = { raw = line }
+  for i, name in ipairs(COLUMNS) do r[name] = c[i] or "" end
+  r.seconds = tonumber(r.seconds) or 0
+  return r
+end
+
+-- 一列重新組回 TSV（照 `COLUMNS` 的順序），給各張清單用。
+local function row_of(r)
+  if r.raw then return r.raw end
+  local out = {}
+  for i, name in ipairs(COLUMNS) do out[i] = tostring(r[name] or "") end
+  return table.concat(out, "\t")
+end
 -- ---------------------------------------------------------------- 卡的種類
 
 local MARKERS = {
@@ -172,22 +200,43 @@ local function parse_archives(err)
   return tonumber(read), tonumber(outside)
 end
 
--- `hair-check` 同一次開卡印的那一行（2026-12-17 e-cardload 加的，協調者指定的格式）：
---   OKPARTS<TAB><卡路徑><TAB>head=<TAB>body=<TAB>hair=<TAB>parts=<TAB>seconds=<TAB>absent=<TAB>body_default=
--- `absent` 是**使用者該看到的那份完整清單**（含開卡途中逐件查不到的），已經濾掉 StripAll 的舊編號與
--- UncensorSelector 的部件（後者改以 body_default=1 表示）—— 所以它比這支自己去撈 stderr 的
--- `item missing` 行準，兩個都留著，對不上時才知道是哪一邊在說話。開卡失敗也會印一行，head/body/parts 是 0。
--- `nil` 代表**這行沒印**（exe 太舊），和「印了、是 0」是兩件事。
+-- `hair-check` 同一次開卡印的那一行（2026-12-17 e-cardload 加的）：
+--   OKPARTS<TAB><卡><TAB>head=<TAB>body=<TAB>head_all=<TAB>body_all=<TAB>hair=<TAB>acc_hair=<TAB>parts=
+--     <TAB>seconds=<TAB>absent=<TAB>body_default=
+-- **`head=`／`body=` 是「有沒有一個可見的」，`head_all=`／`body_all=` 是「有幾個，不管可不可見」。**
+-- 這兩件事差很多：`head=0 head_all=3` 是**有頭、被卡片藏起來了**（`KK_InvisibleBody`、Material Editor
+-- 的 `Enabled=0`），正常；`head=0 head_all=0` 才是這次開卡真的沒產生頭。第一版只有 `head=`，我把它當
+-- 「沒有頭」判了 Lloyd 一次失敗，而那張是作者故意只露衣服與飾品的人偶（2026-12-17）。
+-- `absent` 是**使用者該看到的那份完整清單**；這支自己撈 stderr 的 `item missing` 行數兩個都留著，
+-- 對不上時才知道是哪一邊在說話。`nil` 代表**這行沒印**（exe 太舊），和「印了、是 0」是兩件事。
+-- 欄名一律連著前面的分隔字元一起比對：`hair=` 不能去比到 `acc_hair=`，`body=` 不能比到 `body_default=`。
 local function parse_okparts(text)
   local line = text:match("OKPARTS\t[^\n]*")
   if not line then return nil end
-  local function num(key) return tonumber(line:match(key .. "=(%-?%d+)")) end
+  local function num(key) return tonumber(line:match("[\t ]" .. key .. "=(%-?%d+)")) end
   return {
-    head = num("head"), body = num("body"), hair = num("hair"), parts = num("parts"),
-    seconds = tonumber(line:match("seconds=([%d%.]+)")),
-    absent = (line:match("absent=([^\t\n]*)") or ""):gsub("%s+$", ""),
+    head = num("head"), body = num("body"), head_all = num("head_all"), body_all = num("body_all"),
+    hair = num("hair"), acc_hair = num("acc_hair"), parts = num("parts"),
+    seconds = tonumber(line:match("[\t ]seconds=([%d%.]+)")),
+    absent = (line:match("[\t ]absent=([^\t\n]*)") or ""):gsub("%s+$", ""),
     body_default = num("body_default"),
   }
+end
+
+-- 卡片自己把身體與頭關掉：`KK_InvisibleBody` 的 `Visible` = msgpack false（`0xc2`）。程式早就支援
+-- （`card.rs:731 invisible_body`，套用在 `extract.rs:3458`：關掉身體與頭骨底下的 renderer，只畫衣服
+-- 與飾品），所以那種卡的 `head=0 body=0` **就是原作的結果**。這裡直接在卡的位元組裡找，不重開卡
+-- （協調者 2026-12-17；等 ok-extract 自己印 `hidden_by=` 就改讀那個）。
+local function hidden_by_card(card)
+  local bytes = path.read_bytes(card)
+  if not bytes then return "" end
+  local at = bytes:find("KK_InvisibleBody", 1, true)
+  if not at then return "" end
+  -- 那個欄位後面不遠處的 `Visible` + 0xc2（false）。只在這一小段裡找，免得撞到別的 plugin 的欄位。
+  local window = bytes:sub(at, at + 512)
+  local v = window:find("Visible", 1, true)
+  if v and window:sub(v + 7, v + 7) == "\194" then return "KK_InvisibleBody" end
+  return ""
 end
 
 local function one_line(s)
@@ -223,7 +272,7 @@ local function open_card(cfg, card, game)
   local kind = card_kind(card)
   local lib = lib_for(kind)
   if not lib then
-    return table.concat({ card, kind, "", "skipped", "0.0", "", "", "", "", "", "", "", "0", "", "", "0", "0", "", "" }, "\t")
+    return row_of({ path = card, kind = kind, result = "skipped", seconds = "0.0", has_hair = "0", item_missing = "0", hair_asked = "0", refused = "0" })
   end
   local env = { OK_BASE_LIBRARY = lib, RAYON_NUM_THREADS = tostring(cfg.threads) }
   -- **只開一次，而且是 `hair-check`。** 原本還多跑一次 `part-list` 去拿頭／身體的 role，那是錯的：
@@ -251,15 +300,14 @@ local function open_card(cfg, card, game)
   if verdict == "ok" then hair_parts = tostring(select(2, said:gsub(";", ";")) + 1) end
   -- OKPARTS 在哪個流由 ok-extract 決定，兩個都看一遍（一張卡一個行程，所以併起來不會混到別張）。
   local kp = parse_okparts((r.stdout or "") .. "\n" .. err_text)
-  -- **`OKHAIRCHECK` 不是 ok 時，OKPARTS 的 head／body／parts 是 0，而那不是「真的沒有頭」** ——
-  -- 開卡失敗時那行照樣印、數字一律寫 0（e-cardload 2026-12-17 的規格），而「光頭」在 hair-check
-  -- 眼裡也算 fail。拿它去判 head=0 就會把每一張光頭的卡報成「沒有頭」（這支自己的反面測試第一次
-  -- 就這樣紅了）。所以不是 ok 的那些，這幾欄**留白**：這支量不到，就不要寫一個 0 出去。
-  local counted = kp ~= nil and verdict == "ok"
+  -- 這支 exe 的 OKPARTS 在 hair 判決失敗時也印真數（只有開卡本身失敗才全 0），所以數字照收；
+  -- `head_all`／`body_all` 才是「有沒有產生」，`head`／`body` 是「有沒有一個可見的」。
   if kp then
-    if counted and kp.hair then hair_parts = tostring(kp.hair) end
+    if kp.hair then hair_parts = tostring(kp.hair) end
     if kp.absent and kp.absent ~= "" then absent = kp.absent end -- 使用者該看到的那份為準
   end
+  -- 卡片自己把頭與身體藏起來（`KK_InvisibleBody`）是正常的，不是失敗 —— 只有那時 `head=0` 才有解釋。
+  local hidden = (kp and (kp.head == 0 or kp.body == 0)) and hidden_by_card(card) or ""
   local result, why
   if r.code == nil or r.code < 0 then
     result, why = "hang", "timeout" -- 逾時被砍掉；下一張照開
@@ -268,10 +316,9 @@ local function open_card(cfg, card, game)
   elseif kp == nil then
     -- 同樣的理由：這行沒印就是這支 exe 還沒有 OKPARTS，那幾欄會整批空白，而空白太容易被讀成 0。
     result, why = "fail", "no OKPARTS line (this ok-extract predates the part counts)"
-  elseif counted and (kp.head or 0) == 0 then
-    result, why = "fail", "no head part (OKPARTS head=0)"
-  elseif counted and (kp.body or 0) == 0 then
-    result, why = "fail", "no body part (OKPARTS body=0)"
+  elseif (kp.head_all or 0) == 0 and (kp.body_all or 0) == 0 and (kp.parts or 0) == 0 then
+    -- **這才是「開出來什麼都沒有」。** 只看 `head=0` 會把作者故意藏起來的人偶卡誤報（Lloyd）。
+    result, why = "fail", "nothing assembled (OKPARTS head_all=0 body_all=0 parts=0)"
   elseif archives == nil then
     -- 這行沒印 = 這支 exe 還沒有總閘的計數器。整批的 archives 欄位就都是空的，
     -- 而「一欄空白」很容易被讀成「量過、是 0」。所以它算失敗，不是註記。
@@ -298,12 +345,17 @@ local function open_card(cfg, card, game)
       ("== %s  game=%s\n%s\n"):format(card, game, table.concat(refused, "\n")))
   end
   local function n(v) return v and tostring(v) or "" end
-  return table.concat({ card, kind, game, result, string.format("%.1f", seconds),
-    kp and string.format("%.1f", kp.seconds or 0) or "", n(counted and kp.parts),
-    n(counted and kp.head), n(counted and kp.body), tostring(has_hair), hair_parts,
-    absent, tostring(missing),
-    n(archives), n(outside), tostring(hair_asked), tostring(refused_count),
-    n(kp and kp.body_default), err }, "\t")
+  return row_of({
+    path = card, kind = kind, game = game, result = result, seconds = string.format("%.1f", seconds),
+    open_seconds = kp and string.format("%.1f", kp.seconds or 0) or "",
+    parts = n(kp and kp.parts), has_head = n(kp and kp.head), has_body = n(kp and kp.body),
+    head_all = n(kp and kp.head_all), body_all = n(kp and kp.body_all),
+    has_hair = tostring(has_hair), hair_parts = hair_parts, acc_hair = n(kp and kp.acc_hair),
+    absent_mods = absent, item_missing = tostring(missing),
+    archives_read = n(archives), archives_outside = n(outside),
+    hair_asked = tostring(hair_asked), refused = tostring(refused_count),
+    body_default = n(kp and kp.body_default), hidden_by = hidden, error = err,
+  })
 end
 
 -- ---------------------------------------------------------------- 收卡
@@ -380,11 +432,12 @@ end
 
 -- ---------------------------------------------------------------- 工人
 
--- 一行 TSV 的第 n 欄（1 起算）。
-local function field(row, n)
+-- 一行 TSV 的某一欄，**照欄名**（`COLUMNS` 的名字）。
+local function field(row, name)
+  local want = IDX[name] or error("no such column: " .. tostring(name))
   local i = 1
   for v in (row .. "\t"):gmatch("([^\t]*)\t") do
-    if i == n then return v end
+    if i == want then return v end
     i = i + 1
   end
   return nil
@@ -418,8 +471,8 @@ local function worker(cfg, index, shards)
           local row = open_card(cfg, card, game)
           path.append_text(tsv, row .. "\n")
           -- 失敗與被擋下來的 archive **第一列就要看得到**，不等滿 1,000 列（協調者 2026-12-17）。
-          local result = field(row, 4)
-          local refused = tonumber(field(row, 17)) or 0
+          local result = field(row, "result")
+          local refused = tonumber(field(row, "refused")) or 0
           if result == "fail" or result == "hang" or refused > 0 then
             path.append_text(cfg.out .. "/alerts.tsv", row .. "\n")
             io.write("OPENALL ALERT " .. row .. "\n"); io.flush()
@@ -449,9 +502,9 @@ local function recheck_slow(cfg, shards, which)
     for line in io.lines((path.norm(f):gsub("/", "\\"))) do
       local c = {}
       for v in (line .. "\t"):gmatch("([^\t]*)\t") do c[#c + 1] = v end
-      local take = (which == "slow" and c[4] == "slow")
-        or (which == "bald" and c[10] == "0" and (c[2] == "kk" or c[2] == "kks"))
-      if c[1] and c[1] ~= "path" and take then rows[#rows + 1] = { card = c[1], game = c[3] } end
+      local take = (which == "slow" and c[IDX.result] == "slow")
+        or (which == "bald" and c[IDX.has_hair] == "0" and (c[IDX.kind] == "kk" or c[IDX.kind] == "kks"))
+      if c[1] and c[1] ~= "path" and take then rows[#rows + 1] = { card = c[1], game = c[IDX.game] } end
     end
   end
   io.write(("OPENALL recheck %s=%d with %d threads\n"):format(which, #rows, cfg.recheck_threads)); io.flush()
@@ -461,7 +514,7 @@ local function recheck_slow(cfg, shards, which)
   for i, r in ipairs(rows) do
     local row = open_card(eight, r.card, r.game)
     out[#out + 1] = row
-    local result = field(row, 4)
+    local result = field(row, "result")
     if result == "slow" or result == "hang" then still = still + 1 end
     if i % 25 == 0 then io.write(("OPENALL recheck %d/%d still slow=%d\n"):format(i, #rows, still)); io.flush() end
   end
@@ -472,22 +525,6 @@ end
 
 -- ---------------------------------------------------------------- 總表
 
--- 一行 TSV -> 具名欄位（欄序就是 HEADER）。
-local function cols(line)
-  local c = {}
-  for v in (line .. "\t"):gmatch("([^\t]*)\t") do c[#c + 1] = v end
-  return { path = c[1], kind = c[2], game = c[3], result = c[4], seconds = tonumber(c[5]) or 0,
-    open_seconds = c[6], parts = c[7], head = c[8], body = c[9], hair = c[10], hair_parts = c[11],
-    absent = c[12], missing = c[13], archives = c[14], outside = c[15], hair_asked = c[16],
-    refused = c[17], body_default = c[18], err = c[19] or "" }
-end
-
--- 一列重新組回 TSV（欄序就是 HEADER），給各張清單用。
-local function row_of(r)
-  return table.concat({ r.path, r.kind, r.game, r.result, r.seconds, r.open_seconds, r.parts, r.head, r.body,
-    r.hair, r.hair_parts, r.absent, r.missing, r.archives, r.outside, r.hair_asked, r.refused,
-    r.body_default, r.err }, "\t")
-end
 
 local function summarise(cfg, shards)
   local counts, seconds, slowest, rows = {}, 0, { 0, "" }, 0
@@ -593,8 +630,9 @@ local function classify_bald(cfg)
     for line in io.lines((path.norm(f):gsub("/", "\\"))) do
       local c = {}
       for v in (line .. "\t"):gmatch("([^\t]*)\t") do c[#c + 1] = v end
-      if c[1] and c[1] ~= "path" and c[10] == "0" and (c[2] == "kk" or c[2] == "kks") then
-        rows[#rows + 1] = { card = c[1], kind = c[2], game = c[3], asked = c[16], absent = c[12] or "" }
+      if c[1] and c[1] ~= "path" and c[IDX.has_hair] == "0" and (c[IDX.kind] == "kk" or c[IDX.kind] == "kks") then
+        rows[#rows + 1] = { card = c[1], kind = c[IDX.kind], game = c[IDX.game], asked = c[IDX.hair_asked],
+          absent = c[IDX.absent_mods] or "", acc_hair = c[IDX.acc_hair] or "" }
       end
     end
   end
@@ -683,26 +721,25 @@ local function selftest(cfg)
   path.write_bytes(clothes, (bytes:gsub("\227\128\144KoiKatuChara\227\128\145", "\227\128\144KoiKatuClothes\227\128\145", 1)))
 
   local failures = {}
-  local function expect(what, line, field, want)
-    local cols = {}
-    for c in (line .. "\t"):gmatch("([^\t]*)\t") do cols[#cols + 1] = c end
-    local got = cols[field]
-    local names = { "path", "kind", "game", "result", "seconds", "open_seconds", "parts", "has_head", "has_body", "has_hair", "hair_parts" }
-    io.write(("  %-34s %s=%s\n"):format(what, names[field] or ("col" .. field), tostring(got)))
+  -- `name` 是欄名（`COLUMNS` 的名字），不是第幾欄：欄位順序一改就該照樣能跑。
+  local function expect(what, line, name, want)
+    local r = cols(line)
+    local got = r[name]
+    io.write(("  %-34s %s=%s\n"):format(what, name, tostring(got)))
     if got ~= want then
       -- 把 ok-extract 自己那句話也帶上，否則「expected ok, got fail」看不出是哪一道閘擋的
       -- （最常見的一種：exe 太舊、沒印 `OKOPEN archives`，那時每一張真的開卡都會是 fail）。
       failures[#failures + 1] = ("%s: expected %s, got %s%s"):format(what, want, tostring(got),
-        (cols[19] and cols[19] ~= "") and (" -- " .. cols[19]) or "")
+        (r.error ~= "" and (" -- " .. r.error) or ""))
     end
   end
 
   io.write("OPENALL selftest\n")
   local G = GAME_KKS -- 臂都跑使用者這台機器上真的有的那個遊戲目錄
-  expect("a 1 KiB stub has no marker", open_card(cfg, truncated, ""), 2, "unknown")
-  expect("  and is not counted as opened", open_card(cfg, truncated, ""), 4, "skipped")
-  expect("cut just after the marker fails", open_card(cfg, cut_after_marker, G), 4, "fail")
-  expect("a clothes card is skipped", open_card(cfg, clothes, ""), 2, "clothes")
+  expect("a 1 KiB stub has no marker", open_card(cfg, truncated, ""), "kind", "unknown")
+  expect("  and is not counted as opened", open_card(cfg, truncated, ""), "result", "skipped")
+  expect("cut just after the marker fails", open_card(cfg, cut_after_marker, G), "result", "fail")
+  expect("a clothes card is skipped", open_card(cfg, clothes, ""), "kind", "clothes")
 
   -- ② 把庫裡這張卡用到的頭髮模型移開。**這條臂一定要跑 `X:/NoGame`**：在使用者那個 Sunshine
   -- 根目錄底下跑，把 base_kk1 的 `bo_hair_b_00` 搬走她照樣有頭髮（2026-12-17 實測 has_hair 還是 1）
@@ -711,7 +748,7 @@ local function selftest(cfg)
   local kind = card_kind(good)
   local lib = lib_for(kind)
   local before = open_card(cfg, good, GAME_NONE)
-  expect("the good card opens (no install)", before, 4, "ok")
+  expect("the good card opens (no install)", before, "result", "ok")
   local hair_model
   local tsvp = lib .. "/converted.tsv"
   if path.is_file(tsvp) then
@@ -733,13 +770,13 @@ local function selftest(cfg)
     -- 開卡不要求頭髮，模型沒了她就是少一塊照樣開 —— 那正是這個專案要的降級
     -- （「開卡一定要把角色畫出來，缺的 mod 部件就缺著，不是開卡失敗」）。所以會動的是
     -- **has_hair**，不是 result。
-    expect("with its hair model moved away", armed, 4, "ok")
-    expect("  her hair is gone (has_hair)", armed, 10, "0")
-    expect("  and it was there before", before, 10, "1")
+    expect("with its hair model moved away", armed, "result", "ok")
+    expect("  her hair is gone (has_hair)", armed, "has_hair", "0")
+    expect("  and it was there before", before, "has_hair", "1")
     local back = path.size(hair_model)
     io.write(("  %-34s restored=%s bytes=%s (was %s)\n"):format("the model is put back", tostring(path.is_file(hair_model)), tostring(back), tostring(size)))
     if back ~= size then failures[#failures + 1] = "the hair model was not restored byte for byte" end
-    expect("and it opens again afterwards", open_card(cfg, good, GAME_NONE), 4, "ok")
+    expect("and it opens again afterwards", open_card(cfg, good, GAME_NONE), "result", "ok")
   else
     failures[#failures + 1] = "could not find the hair model to move away (arm 2 never ran, so it proves nothing)"
   end
