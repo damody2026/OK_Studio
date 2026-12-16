@@ -935,7 +935,10 @@ pub fn apply(sess: &mut crate::session::OkSession, card_bytes: &[u8]) -> Result<
     for p in sess.parts.iter_mut() {
         // A native card keeps the base body and head (face, eyes, brows, mouth, tongue) and drops its hair,
         // accessories and clothes; otherwise every base renderer goes.
-        if !(card.native && (p.role == "body" || p.role == "head")) { p.render_visible = false; }
+        if !(card.native && (p.role == "body" || p.role == "head")) {
+            p.render_visible = false;
+            crate::oklib::note_hidden("okchara_base_renderer", &p.name);
+        }
     }
     if card.native {
         let top_on = worn(0);

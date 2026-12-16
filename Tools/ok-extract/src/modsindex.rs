@@ -155,8 +155,15 @@ pub fn build(mods_dir: &Path) -> Index {
         for (old, kind) in migrations {
             index.migrations.push((old.to_ascii_lowercase(), kind, rel.clone()));
         }
+        // **The guid is stored as the mod wrote it.** The column still compares `COLLATE NOCASE`, so an older
+        // program reading this index finds the same rows it always did -- but the case is now there to be read, and
+        // the open can prefer the archive whose guid matches exactly. The original is case-sensitive here
+        // (`UniversalAutoResolver` compares `x.GUID == guid`), and two mods that differ only in case are two mods:
+        // `Elysia_hair` (limico, category 121) and `Elysia_Hair` (Solityl, category 122) are different hair, and
+        // lower-casing both made the open pick whichever came first -- the card then had no hair at all and nothing
+        // said so (2026-12-17).
         for (guid, version) in guids {
-            index.guids.entry(guid.to_ascii_lowercase()).or_default().push((rel.clone(), version));
+            index.guids.entry(guid).or_default().push((rel.clone(), version));
         }
         for name in overrides {
             index.overrides.entry(name).or_default().push(rel.clone());
@@ -312,13 +319,22 @@ impl Db {
 
     // A database built before manifests were XML-unescaped stores `a&amp;b` for the GUID cards name `a&b`
     // (`mods::xml_unescape`): the stored form is asked too, so such a database keeps answering without a rebuild.
+    /// (archive path, version). `guid_rows_cased` adds the guid as the index stored it, for picking the exact one.
     fn guid_rows(&self, guid: &str) -> Vec<(String, String)> {
+        self.guid_rows_cased(guid).into_iter().map(|(_, path, version)| (path, version)).collect()
+    }
+
+    /// (stored guid, archive path, version) -- the column compares `COLLATE NOCASE`, so this returns the rows of
+    /// every case, and the caller decides which case it wanted.
+    fn guid_rows_cased(&self, guid: &str) -> Vec<(String, String, String)> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let Ok(mut st) = conn.prepare_cached(
-            "SELECT a.path, g.version FROM guid g JOIN archive a ON a.id = g.archive WHERE g.guid IN (?1, ?2) ORDER BY a.id")
+            "SELECT g.guid, a.path, g.version FROM guid g JOIN archive a ON a.id = g.archive \
+             WHERE g.guid IN (?1, ?2) ORDER BY a.id")
         else { return Vec::new() };
         let stored = crate::mods::xml_escaped_form(guid).unwrap_or_else(|| guid.to_string());
-        st.query_map([guid, stored.as_str()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        st.query_map([guid, stored.as_str()],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))
             .map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
     }
 
@@ -552,19 +568,45 @@ pub fn guid_archive(mods_dir: &Path, guid: &str) -> Option<PathBuf> {
     let mods_dir = &effective_tree(mods_dir);
     let db = for_tree(mods_dir)?;
     debug_assert!(serves(mods_dir) || !available());
-    let candidates = db.guid_rows(&guid.to_ascii_lowercase());
     let view = visible(mods_dir);
+    guid_archive_with(mods_dir, &db, guid, view.as_deref())
+}
+
+/// The choice itself, with the index handle given: `guid_archive` finds the handle, this picks the archive.
+fn guid_archive_with(mods_dir: &Path, db: &Db, guid: &str, view: Option<&std::collections::HashSet<String>>)
+    -> Option<PathBuf> {
+    // **Exactly this guid first.** The original compares case-sensitively (`UniversalAutoResolver`:
+    // `x.GUID == guid`), and two mods whose ids differ only in case are two different mods. The column compares
+    // `COLLATE NOCASE`, so the query returns both, and the exact one wins; only when nothing matches exactly do the
+    // others stand in, with a line saying so, because a part drawn from the wrong mod still beats no part at all.
+    // (An index built before 2026-12-17 holds every guid lower-cased, so an id with any upper case takes the
+    // fallback every time: rebuild it with `ok-extract <game> --oklib mods-index <library>`.)
+    let rows = db.guid_rows_cased(&guid.to_ascii_lowercase());
+    let exact: Vec<(String, String)> = rows.iter().filter(|(stored, _, _)| stored == guid)
+        .map(|(_, path, version)| (path.clone(), version.clone())).collect();
+    let candidates: Vec<(String, String)> = if exact.is_empty() {
+        let others: Vec<String> = rows.iter().map(|(stored, _, _)| stored.clone()).collect();
+        if !others.is_empty() && others.iter().any(|s| s != guid) {
+            crate::profile::line(format!("OKMODS guid case: the card asks for `{guid}` and no archive declares it \
+                with that spelling; using {} instead. Two ids that differ only in case are two different mods, so \
+                this may be the wrong one. If the index is older than 2026-12-17 it stored every id in lower case: \
+                rebuild it with `ok-extract <game> --oklib mods-index <library>`.", others.join(", ")));
+        }
+        rows.into_iter().map(|(_, path, version)| (path, version)).collect()
+    } else {
+        exact
+    };
     // A card written before an installed mod took the id over asks for the id the card has. Sideloader migrates it:
     // `MigrateAll` moves it to the archive that declares the migration (so that archive serves the part), while
     // `StripAll` deletes it by design and must stay unplaced. Nothing else is consulted -- the tree is never walked
     // on an open -- and the migration only answers an id no archive declares itself (2026-11-27: 128 of the index's
     // 219 migration rows are MigrateAll, and 89 catalogue rows this machine seemed to lack are such ids).
     if candidates.is_empty() {
-        return migrated_archive(mods_dir, &db, guid, view.as_deref());
+        return migrated_archive(mods_dir, db, guid, view);
     }
     let mut best: Option<(crate::mods::GuidRank, String)> = None;
     for (rel, version) in candidates {
-        if view.as_ref().is_some_and(|v| !v.contains(&rel.to_ascii_lowercase())) { continue; }
+        if view.is_some_and(|v| !v.contains(&rel.to_ascii_lowercase())) { continue; }
         let path = mods_dir.join(&rel);
         let unbacked = crate::gamefs::library_zips_unbacked(std::slice::from_ref(&path)).first().copied().unwrap_or(false);
         let rank = crate::mods::guid_rank_with(unbacked, &version);
@@ -1089,6 +1131,45 @@ mod migration_resolution_tests {
         let narrow: std::collections::HashSet<String> = ["other.zipmod".to_string()].into_iter().collect();
         assert_eq!(migrated_archive(&mods, &db, "old.moved", Some(&narrow)), None,
             "an archive this view does not serve cannot answer");
+        drop(db);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// **Two ids that differ only in case are two different mods.** The original compares them case-sensitively
+    /// (`UniversalAutoResolver`: `x.GUID == guid`), and this tree really has such a pair: `Elysia_hair` (limico,
+    /// category 121, the hair the card wants) and `Elysia_Hair` (Solityl, category 122). The index lower-cased both,
+    /// so the open took whichever came first and the card came out with no hair at all -- and nothing said so, since
+    /// an id that resolves to *some* archive is not missing (2026-12-17).
+    ///
+    /// Reverse test: store the guids lower-cased again (`index.guids.entry(guid.to_ascii_lowercase())` in `read`),
+    /// or drop the `exact` branch of `guid_archive`, and the two lookups below return the same archive.
+    #[test]
+    fn two_guids_that_differ_only_in_case_each_get_their_own_archive() {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("ok-modsindex-case-{stamp}"));
+        let (lib, mods) = (root.join("lib"), root.join("mods"));
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::create_dir_all(&mods).unwrap();
+        let mut guids: std::collections::HashMap<String, Vec<(String, String)>> = Default::default();
+        guids.insert("Elysia_hair".into(), vec![("limico.zipmod".into(), "1.0".into())]);
+        guids.insert("Elysia_Hair".into(), vec![("solityl.zipmod".into(), "1.0".into())]);
+        let index = Index {
+            archives: vec!["limico.zipmod".to_string(), "solityl.zipmod".to_string()],
+            guids,
+            ..Default::default()
+        };
+        write(&lib, &mods, &index).expect("index written");
+        let db = open(&lib).expect("index opened");
+        assert_eq!(guid_archive_with(&mods, &db, "Elysia_hair", None), Some(mods.join("limico.zipmod")),
+            "the card's own id must reach the archive that declares exactly that id");
+        assert_eq!(guid_archive_with(&mods, &db, "Elysia_Hair", None), Some(mods.join("solityl.zipmod")),
+            "and the other spelling is the other mod, not the same one");
+        // An id nobody declares with that spelling still gets an answer, because a part from the wrong mod beats no
+        // part at all -- it just says so in the log.
+        assert!(guid_archive_with(&mods, &db, "ELYSIA_HAIR", None).is_some(),
+            "with no exact match the other spellings stand in");
+        // Both rows are still reachable without the case, so an older program reading this index sees what it saw.
+        assert_eq!(db.guid_rows("elysia_hair").len(), 2, "the column still compares COLLATE NOCASE");
         drop(db);
         std::fs::remove_dir_all(&root).ok();
     }

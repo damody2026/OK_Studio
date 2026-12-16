@@ -476,6 +476,7 @@ pub fn apply(s: &mut OkSession, cards_json: &[u8], chains_json: Option<&[u8]>, o
         let Some(sp) = p.source_property.as_ref() else { continue };
         if !slots.iter().any(|k| sp == k || sp.strip_prefix(k.as_str()).is_some_and(|r| r.starts_with('.'))) { continue; }
         p.render_visible = false;
+        crate::oklib::note_hidden("hairdeck_replaced", &p.name);
         hidden.push(p.name.clone());
     }
     report["hidden_hair_accessories"] = serde_json::json!(hidden);

@@ -2667,7 +2667,27 @@ pub fn card_open_in_progress() -> bool { OPENING.load(Ordering::Relaxed) > 0 }
 /// the redirect to the installation is no longer in force, and the answer then depends on which card ran before
 /// (2026-12-17).
 static BODY_REPLACED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-pub fn begin_card_body() { BODY_REPLACED.store(false, Ordering::Relaxed); }
+pub fn begin_card_body() { BODY_REPLACED.store(false, Ordering::Relaxed); HIDDEN_BY.lock().unwrap_or_else(|e| e.into_inner()).clear(); }
+
+/// **Who turned a part off.** A part that loaded and is not drawn used to leave no trace at all: three thousand
+/// lines of `OK_DIAG` on the first failing card of the whole-collection walk held no `render_visible`, no "hidden",
+/// nothing -- and the card looked like a failed open (2026-12-17). Every place that clears `render_visible` says so
+/// here: the first part of each reason gets a line, and the count goes out on the card's `OKPARTS` as `hidden_by=`.
+static HIDDEN_BY: std::sync::Mutex<std::collections::BTreeMap<String, (usize, String)>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+pub fn note_hidden(reason: &str, part: &str) {
+    let mut by = HIDDEN_BY.lock().unwrap_or_else(|e| e.into_inner());
+    let entry = by.entry(reason.to_owned()).or_insert_with(|| (0, part.to_owned()));
+    entry.0 += 1;
+    if entry.0 == 1 {
+        crate::profile::line(format!("OKHIDDEN {reason}: `{part}` loaded and is not drawn"));
+    }
+}
+/// `reason:count`, in reason order; empty when every part that loaded is drawn.
+pub fn hidden_by() -> String {
+    HIDDEN_BY.lock().unwrap_or_else(|e| e.into_inner()).iter()
+        .map(|(reason, (n, _))| format!("{reason}:{n}")).collect::<Vec<_>>().join(",")
+}
 pub fn note_card_body_replaced() { BODY_REPLACED.store(true, Ordering::Relaxed); }
 pub fn card_body_replaced() -> bool { BODY_REPLACED.load(Ordering::Relaxed) }
 struct OpeningGuard;
@@ -2859,6 +2879,64 @@ fn card_uncensor_guids(card: &Path) -> Vec<String> {
 }
 
 /// The game's zipmods an original card names by GUID (sideloader resolve list, uncensor choices).
+/// **`OK_DIAG=1`: the head's own mesh names, when her head comes from a third-party mod** (2026-12-17). A mod head
+/// may carry the hair in the head model itself, and then `hair=0 acc_hair=0` is the right reading of a character who
+/// is not bald -- the only way to tell is to look at what the head is made of. Empty when the card's head is the
+/// original's (no resolve row for the head property), which is most cards: this is a diagnosis, not a column.
+fn head_mesh_line(card: &Path, s: &crate::session::OkSession) -> Option<String> {
+    if std::env::var_os("OK_DIAG").is_none_or(|v| v.is_empty()) { return None; }
+    let info = crate::card::parse_card(card).ok()?;
+    let head = info.resolves.iter().find(|r| r.property == "headId" || (r.category_no == 100 && r.property.contains("head")))?;
+    let meshes: Vec<&str> = s.parts.iter().filter(|p| p.render_visible && p.role == "head").map(|p| p.name.as_str()).collect();
+    Some(format!("OKHEADMESH\t{}\tguid={}\tslot={}\tmeshes={}", card.display(), head.mod_id, head.slot, meshes.join(",")))
+}
+
+/// **One line per open for the whole-collection walk** (the coordinator, 2026-12-17): what this open actually drew.
+///
+/// `hair` is `hair-check`'s own count and `acc_hair` the visible accessories whose name says they are hair -- a card
+/// that wears its hair as an accessory reads `hair=0` while the reader draws hair, and the walk must tell that from a
+/// bald card. `absent` is what the user is shown (every id this open could not place, less the ids that are not mods
+/// to go and find: a StripAll-ed legacy id, an UncensorSelector part); `body_default=1` means she named a body nobody
+/// has, which the original draws with the default body too. `s` is `None` when the card did not open at all, and only
+/// then are the counts zero.
+fn parts_reading(game: &Path, card: &Path, outfit: Option<i32>, s: Option<&crate::session::OkSession>, hair: usize,
+    seconds: f64) -> String {
+    let outfit = outfit.map(|n| format!("\toutfit={n}")).unwrap_or_default();
+    let Some(s) = s else {
+        return format!("OKPARTS\t{}{outfit}\thead=0\tbody=0\thead_loaded=0\tbody_loaded=0\thair=0\tacc_hair=0\tparts=0\t\
+            seconds={seconds:.2}\tabsent=\tbody_default=0", card.display());
+    };
+    let visible = |role: &str| u8::from(s.parts.iter().any(|p| p.render_visible && p.role == role));
+    // **`head=0` has two very different meanings**, and a walk that cannot tell them apart calls both a failed open:
+    // the original head/body is not there at all, or it is there and hidden -- which is what a card does when a mod
+    // draws its own head or body and turns the original's off. `head_loaded`/`body_loaded` count the parts of that
+    // role whatever their visibility, so `head=0 head_loaded=3` reads "hidden, on purpose" and `head=0 head_loaded=0`
+    // reads
+    // "this open produced no head" (2026-12-17, the walk's first failing card: parts=40, 12 hair parts, nothing
+    // missing, head=0 body=0).
+    let all = |role: &str| s.parts.iter().filter(|p| p.role == role).count();
+    // Her hair worn as accessories. **Not by the word "hair" alone**: `Ltsuki_Maki`'s hair accessory is called
+    // `ch0006_co0008_head`, so a name test read her as bald while the reader drew her hair (2026-12-17). The
+    // HairDeck's own rule -- an accessory that is not one of the accessories that are not hair -- is the one the
+    // reader goes by, so use it, and keep the name test for what it still catches.
+    let by_name = |p: &&crate::session::SessionPart| std::iter::once(&p.name).chain(p.source_renderer_names.iter())
+        .any(|n| n.to_ascii_lowercase().contains("hair"));
+    let deck: std::collections::HashSet<usize> = crate::portable::hairdeck::visible_hair_parts(s).into_iter().collect();
+    let acc_hair = s.parts.iter().enumerate()
+        .filter(|(i, p)| p.render_visible && p.role == "accessory" && (deck.contains(i) || by_name(&p)))
+        .count();
+    let body_default = u8::from(!card_uncensor_guids(card).is_empty() && !card_body_replaced());
+    let mut absent: Vec<String> = crate::modsindex::unanswered_guids().into_iter()
+        .filter(|g| matches!(crate::modsindex::classify(game, g), crate::modsindex::Unplaced::Missing))
+        .collect();
+    absent.sort();
+    absent.dedup();
+    format!("OKPARTS\t{}{outfit}\thead={}\tbody={}\thead_loaded={}\tbody_loaded={}\thair={hair}\tacc_hair={acc_hair}\t\
+        parts={}\tseconds={seconds:.2}\tabsent={}\tbody_default={body_default}\thidden_by={}",
+        card.display(), visible("head"), visible("body"), all("head"), all("body"),
+        s.parts.iter().filter(|p| p.render_visible).count(), absent.join(";"), hidden_by())
+}
+
 pub fn card_zipmods(game: &Path, card: &Path) -> Vec<PathBuf> {
     let wanted = card_wanted_guids(card);
     if wanted.is_empty() { return Vec::new(); }
@@ -4928,6 +5006,7 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                 let mut parts = Vec::new();
                 let mut bad = Vec::new();
                 for outfit in 0..count {
+                    let t0 = std::time::Instant::now();
                     // An OK card opens from the library alone; an original card from the game and its zipmods (as hair-check).
                     let opened = (|| -> Result<crate::session::OkSession, String> {
                         match open_original_card(game, &card, outfit as i32) {
@@ -4941,9 +5020,17 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                         Ok(s) => {
                             let visible = s.parts.iter().filter(|p| p.render_visible).count();
                             parts.push(visible);
+                            // One reading per outfit, so a walk can tell "outfit 0 is empty, her clothes are in
+                            // another one" from "no outfit of hers has hair" (2026-12-17).
+                            println!("{}", parts_reading(game, &card, Some(outfit as i32), Some(&s),
+                                crate::portable::hairdeck::visible_hair_parts(&s).len(), t0.elapsed().as_secs_f64()));
                             if visible == 0 { bad.push(format!("outfit {outfit}: opened with no visible part")); }
                         }
-                        Err(e) => { parts.push(0); bad.push(format!("outfit {outfit}: {e}")); }
+                        Err(e) => {
+                            parts.push(0);
+                            println!("{}", parts_reading(game, &card, Some(outfit as i32), None, 0, t0.elapsed().as_secs_f64()));
+                            bad.push(format!("outfit {outfit}: {e}"));
+                        }
                     }
                 }
                 if bad.is_empty() {
@@ -5072,6 +5159,13 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                 // mounted and what it counts is not what the reader draws. This is the same open the reader does.
                 let mut parts_line = String::new();
                 let t0 = std::time::Instant::now();
+                // The reading, from this very open. `acc_hair` counts the visible accessories whose own name says
+                // they are hair: a card that wears its hair as an accessory reads `hair=0` (that is `hair-check`'s
+                // verdict, and it stays strict) while the reader draws hair, and the walk has to tell the two apart.
+                let reading = |s: &crate::session::OkSession, hair: usize, line: &mut String| {
+                    *line = parts_reading(game, &card, None, Some(s), hair, t0.elapsed().as_secs_f64());
+                    if let Some(head) = head_mesh_line(&card, s) { println!("{head}"); }
+                };
                 let result = (|| -> Result<String, String> {
                     let bytes = std::fs::read(&card).map_err(|e| e.to_string())?;
                     // An OK card opens from the library alone; an original card from the game and its zipmods.
@@ -5086,6 +5180,11 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                     // her bald).
                     let hair: Vec<&crate::session::SessionPart> = crate::portable::hairdeck::visible_hair_parts(&s)
                         .into_iter().map(|i| &s.parts[i]).collect();
+                    // **The reading goes out before the verdict.** A card whose hair is worn as an accessory fails
+                    // `hair-check` (that verdict is the packaging and breeding gate, and it is not relaxed here), but
+                    // she did open, with a head, a body and her parts: printing zeros for her reads as "nothing
+                    // opened" and makes about one card in ten of the walk look like a failed open (2026-12-17).
+                    reading(&s, hair.len(), &mut parts_line);
                     if hair.is_empty() {
                         let seen: Vec<String> = s.parts.iter().filter(|p| p.render_visible && p.role == "accessory")
                             .map(|p| format!("{} (kind {})", p.name, p.shader_kind)).collect();
@@ -5097,32 +5196,6 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                     }
                     let text = hair.iter().map(|p| format!("{} ({}, kind {}, {}{}, {} tris)", p.name, p.role, p.shader_kind, p.blend, if p.unlit { ", unlit" } else { "" }, p.indices.len() / 3))
                         .collect::<Vec<_>>().join("; ");
-                    // The reading, from this very open. `absent` is the list the user is shown
-                    // (`card_absent_mods`: the resolve list plus every id the open could not place, with the ids
-                    // that are not mods to go and find -- a StripAll-ed legacy id, an UncensorSelector part --
-                    // dropped by `classify`). A body the card named and nobody has is not a missing mod: the
-                    // original draws the default body for it too, and `body_default=1` says so instead.
-                    let visible = |role: &str| u8::from(s.parts.iter().any(|p| p.render_visible && p.role == role));
-                    let lib = configured_library();
-                    // Asked of the installation, not of `<library>/mods`: this runs after the open has returned, when
-                    // the redirect that makes a library question mean the installation is no longer in force, and the
-                    // answer for the library then depended on which card had run before (拾光 read body_default=0 on
-                    // its own and 1 after another card, 2026-12-17).
-                    let body_default = u8::from(!card_uncensor_guids(&card).is_empty() && !card_body_replaced());
-                    // From **this** open's own refusals, not a second one. Calling `card_absent_mods` here opened the
-                    // card again inside the same process, and the next card of the run then came out with the
-                    // default hair instead of its mod's (the second open leaves the view and the memos pointing at
-                    // another card). The ids this open could not place are already recorded, and `classify` drops
-                    // the ones that are not mods to go and find.
-                    let mut absent: Vec<String> = crate::modsindex::unanswered_guids().into_iter()
-                        .filter(|g| matches!(crate::modsindex::classify(game, g), crate::modsindex::Unplaced::Missing))
-                        .collect();
-                    absent.sort();
-                    absent.dedup();
-                    let absent = absent.join(";");
-                    parts_line = format!("OKPARTS\t{}\thead={}\tbody={}\thair={}\tparts={}\tseconds={:.2}\tabsent={absent}\tbody_default={body_default}",
-                        card.display(), visible("head"), visible("body"), hair.len(),
-                        s.parts.iter().filter(|p| p.render_visible).count(), t0.elapsed().as_secs_f64());
                     // How the hair sits on this head, so "the hair is the wrong size" can be read off a card instead of
                     // a screenshot: the fit the hair was placed with, and the hair's extent against the head's.
                     let span = |ps: &[[f32; 3]]| ps.iter().fold(([f32::MAX; 3], [f32::MIN; 3]), |(mut a, mut b), p| {
@@ -5236,8 +5309,22 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                 Err(e) => { println!("OKSEALSTEP error {step}: {e}"); return Err(e); }
             }
         }
-        "zipmods" => {
-            // zipmods <dir>...: what each chosen game directory offers (the settings page's question, ok_zipmod_count).
+        "guid" => {
+            // guid <GUID>...: which archive the index answers with, **through the open's own lookup**, so a question
+            // about a mod can be settled without opening a card and without searching the database's bytes (a byte
+            // search cannot tell `Elysia_hair` from `Elysia_Hair`, which is the whole point since 2026-12-17). The
+            // exact spelling wins; a stand-in of another case says so in its own line.
+            // The library has to be open for the index to answer (`active_dir`), as every other subcommand does.
+            let lib = lib.ok_or("library directory required: ok-extract <game> --oklib guid <library> <GUID>...")?;
+            ensure_library(&lib)?;
+            for guid in &args[2..] {
+                match crate::modsindex::guid_archive(&game.join("mods"), guid) {
+                    Some(path) => println!("OKGUID ok\t{guid}\t{}", path.display()),
+                    None => println!("OKGUID none\t{guid}\tno archive of this installation declares it"),
+                }
+            }
+        }
+        "zipmods" => {            // zipmods <dir>...: what each chosen game directory offers (the settings page's question, ok_zipmod_count).
             for dir in args[1..].iter().map(PathBuf::from) {
                 match crate::mods::zipmod_count(&dir) {
                     Ok(n) => println!("OKZIPMODS ok\t{}\t{n}", dir.display()),

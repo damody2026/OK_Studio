@@ -3197,7 +3197,7 @@ pub(crate) fn extract_session_from_info(
                 if let Some(set) = crate::studio_status::current().and_then(|o| o.eyes_ptn).and_then(|p| crate::eye_set::eye_set(game_root, p)) {
                     for name in source.renderer_names.iter().map(String::as_str).chain(std::iter::once(source.name.as_str())) {
                         match crate::eye_set::part_shown(&set, name) {
-                            Some(false) => { part.render_visible = false; break; }
+                            Some(false) => { part.render_visible = false; crate::oklib::note_hidden("studio_eye_set", &part.name); break; }
                             Some(true) => { part.render_visible = true; break; }
                             None => {}
                         }
@@ -3460,6 +3460,7 @@ pub(crate) fn extract_session_from_info(
     if parsed_card.as_ref().is_some_and(|card| card.invisible_body) {
         for part in session_parts.iter_mut().filter(|p| !p.role.starts_with("clothes") && !p.role.starts_with("acc")) {
             part.render_visible = false;
+            crate::oklib::note_hidden("invisible_body", &part.name);
         }
     }
     apply_copy_body_material(&mut session_parts, &copy_body_targets);
