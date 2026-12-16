@@ -1265,7 +1265,29 @@ EGalCloth12（预设 2，不下指令）loop 129.9；同日 EGalCloth10 配对�
 **这套读数是在什么 H 设定下量的（2026-12-16 补，只读 log，没重量）**：今晚 E120 沙盒的 38 个行程（含本节 `E120GZ1216` 四趟、灰底那趟、trace `E120GT1216`／`E120GZT_*`／`E120W_*` 那几趟）
 `game.log` 那一行都是同一份 `H settings inherited: file=…/Sandbox/E120/HSettings.ini … keys=63 not_default=13`（启动器带 `-Sandbox` 时从玩家的 `%LOCALAPPDATA%/OpenKoikatsu/HSettings.ini` 复制一份后冻结，`Tools/run_street_social_development.lua` 648～655 行）；
 **`Mirror=0`、`Mirror2=0`（两面镜子都关）**，但 **`Puddles=1`（预设 0：4 滩水、90 cm，进场时打开 SSR，地板每 2 秒拍一张 256² 的照片）**，另有 `EyesCamera=0`（预设 1，她的眼睛不追镜头）、`HerRate`／`HisRate 1.4`（预设 1）、阿嘿颜／舌头／瞳孔数项、两面镜子的距离 120（镜子关着，无影响）。
-⇒ 本节与上下几节的 render／GPU 数字是在**比产品预设多了水坑＋SSR** 的条件下量的（方向上只会让 GPU 更重，「GPU 离帧长还远」的结论不变，但数字偏高）；视线那几节是在 `EyesCamera=0` 下量的，产品预设 `EyesCamera=1` 的眼睛追镜头那条路今晚没量过。
+⇒ 本节与上下几节的 render／GPU 数字是在**比产品预设多了水坑＋SSR** 的条件下量的（方向上只会让 GPU 更重，「GPU 离帧长还远」的结论不变，但数字偏高）；视线那几节是在 `EyesCamera=0` 下量的，产品预设 `EyesCamera=1` 的眼睛追镜头那条路今晚没量过（下面产品预设那一组补上）。
+**38 个行程读的是同一份副本、同一组 13 项** ⇒ 今晚整批读数是**同一个条件**，彼此之间仍然可比（今晚所有差值成立），不是「今晚的数字全废」。
+
+**基线分两组**：
+
+**组一、实验条件（上表，今晚那批）**：沙盒 E120（玩家设定副本，水坑开、眼睛不追镜头、`HerRate`／`HisRate 1.4`），街区约 116、灰底约 125。今晚所有前后对照都在这一组里比。
+
+**组二、产品预设（2026-12-16 11:49，一趟；以后要比的是这一组）**：stage `E120GZ1216`（码 `a0ce4e838`，`git status` 只有生成档），**新沙盒 E120D，启动前放一份空的 `HSettings.ini`**；
+log 确认 `H settings inherited: file=…/Sandbox/E120D/HSettings.ini … keys=0 not_default=0: (none: every setting at its default)`，`H scene: her eyes on the camera on`，没有 `puddles down` 那行；
+cvar 读回 `Puddles 0`、`EyesCamera 1`、`Mirror 0`、`Mirror2 0`（都是 `LastSetBy: Constructor`）。街区背景（`背景：街道`）＋预设镜头，`ok.ClothGpu 2`，独占（slot1、暂停旗标）。
+同一行程 `ok.HScene.Gaze` 1／0 交替（每次设定后读回），每格 A 一次＋Q 一次，第一轮（1、0 各一格）丢作暖机，配对帧数÷秒：
+
+| Gaze | A | Q | 平均 |
+|---|---|---|---|
+| **1（预设）** | 96.5、101.9、94.7 | 93.4、91.6、94.1 | **约 95** |
+| 0 | 91.8、94.7、94.2 | 93.7、92.4、96.4 | 约 94 |
+
+截图：`Saved/StreetSocial/Play-20261216T114907/control_shots/shot.0001.png`（Gaze 1）、`shot.0002.png`（结束）；脚本 scratchpad `prod_fps.lua`。
+
+- **产品预设下 Gaze 1 约 95 FPS，和 Gaze 0 没有差**（同一行程交替，两边的散布 91～102 完全重叠；Gaze 1 的平均还略高）⇒ 视线那笔修正（`a0ce4e838`）在 `EyesCamera=1` 那条路上也成立，视线不再让帧变短一截。
+- **这一组的绝对值（约 95）不能拿来和组一的 116 比**：E120D 是**全新存档**，不只设定不同 —— 截图里男主角名字（金城武 vs 阿明）、两人在街区的位置（石板地 vs 草地）、她的头饰都不一样，世界里画的东西与模拟的状态都换了。
+  这约 2 ms 是设定（眼睛追镜头等）还是存档／地点造成的，**这一趟分不出来**；要分，得开一个只差设定的沙盒（复制 E120 的存档、换空的 `HSettings.ini`），再交替量。是否要量由协调者决定。
+- 这一趟的读数比组一散（91～102，组一 115～117）；log 里每帧的 `line pass delivered … cf_Ohitomi` 与 `LogOKPhysX … frame rows` 洪水两组都有（组一那趟反而更多），不是这一组独有的差别。
 
 - **玩家真的会看到的条件，没有到 120**：约 116 FPS，差约 0.3～0.35 ms。**灰底比街区快约 0.65 ms**（同一行程）。
 - **规矩：同一条件在不同游戏行程之间会差约 0.3 ms**（灰底这一趟 125，上一趟校准 120）。**跨行程比较，差要大于 0.3 ms 才算有差；要比小于这个数的东西，只能在同一行程里交替。**
