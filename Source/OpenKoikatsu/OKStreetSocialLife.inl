@@ -487,8 +487,11 @@ void AOKStreetSocialScene::ActivityAftermath(const FString& ActivityId,int32 Gir
  // Used here only when something was paid (the vending machine): not for her drink at the next shop. A free activity
  // (reading at the library) leaves "my treat at the drink shop afterwards" for the drink shop.
  if(Price>0&&!PayAgreed(Girl).IsEmpty()&&S.PayAgreedShop.IsEmpty())S.PayAgreedShop=PlaceId;
+ const FString SettledId=S.Manifest.Characters.IsValidIndex(Girl)?OKStreetStableId(S.Manifest.Characters[Girl]):FString();
+ const float FavorBefore=SettledId.IsEmpty()?0.f:OKStreetViewRelation(S.Store,SettledId,S.Manifest.TalkBudget).Favor;
  auto Candidate=S.Store;OKRulesTakeExt(Candidate,*Answer);ApplyRulesEffects(Candidate,*Answer);
  if(CommitStore(MoveTemp(Candidate)))FlushRulesEffects();
+ const float FavorAfter=SettledId.IsEmpty()?0.f:OKStreetViewRelation(S.Store,SettledId,S.Manifest.TalkBudget).Favor;
  if(Answer->GetBoolField(TEXT("treat_kept"))){S.HerTreatPromise.Remove(Girl);S.HerTreatKept.Add(Girl,OKStreetMindNow(S));}
  // The activity was just billed: what is still in the basket for this meal (her chat orders) would be paid a second time.
  if(Price>0&&!S.Cart.IsEmpty()){UE_LOG(LogTemp,Display,TEXT("Street activity aftermath: %d unpaid basket lines dropped, the activity bill covers them"),S.Cart.Num());S.Cart.Reset();}
@@ -499,7 +502,14 @@ void AOKStreetSocialScene::ActivityAftermath(const FString& ActivityId,int32 Gir
    else if(Y->AsString()==TEXT("study"))StudiedTogether(Girl,int32(OKStreetMindNow(S)-StartMinute));} // the minutes they actually sat over it
  TMap<FString,float> Feed;for(const auto& E:Answer->GetObjectField(TEXT("feed"))->Values)Feed.Add(FString(*E.Key),float(E.Value->AsNumber()));
  FeedHer(Girl,Feed);
- S.FreeTalkNotice=Answer->GetStringField(TEXT("notice"));RefreshUI();
+ S.FreeTalkNotice=Answer->GetStringField(TEXT("notice"));
+ // What it did to her favor, as every topic's line says it ("好感 103 → 108（+5）"): the settlement was the biggest gain
+ // of a visit and showed nowhere, fourteen times out of fourteen in conquest R1 (R1-18).
+ {const int32 FavorWas=FMath::RoundToInt(FavorBefore),FavorNow=FMath::RoundToInt(FavorAfter);
+  if(!SettledId.IsEmpty()&&FavorNow!=FavorWas){const FString Favor=OKMsg(TEXT("ui.scene.favor_change"),{{TEXT("before"),FavorWas},{TEXT("after"),FavorNow},{TEXT("delta"),FavorNow-FavorWas}});
+   S.FreeTalkNotice=S.FreeTalkNotice.IsEmpty()?Favor:S.FreeTalkNotice+OKT(TEXT("ui.accounts_app.ideographic_space"))+Favor;
+   UE_LOG(LogTemp,Display,TEXT("Street activity aftermath: shown favor %d -> %d"),FavorWas,FavorNow);}}
+ RefreshUI();
  const bool TimeCut=S.ActCutShort||S.ActTimeCut;
  S.ActCutShort=false;S.ActTimeCut=false;
  // What it used up (the fish food), now that it is over (activities.rs at_end).
