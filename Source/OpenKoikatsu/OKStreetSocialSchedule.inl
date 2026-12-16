@@ -461,10 +461,10 @@ void AOKStreetSocialScene::TickSchedules(){
   const int32 Previous=S.PlanBlock.FindRef(I,INDEX_NONE);
   // Nothing recorded yet: the day (or the game) just started, she is put where her block is. A gap in her plan
   // (INDEX_NONE recorded: no block then) is not a start; from it she walks on like from any block.
-  const bool Fresh=!S.PlanBlock.Contains(I);
+  bool Fresh=!S.PlanBlock.Contains(I);
   // She was with him when the game was saved: back where she was, not where her plan puts her (R3-238). Walking or out
   // with him she follows him again; otherwise she waits there for him a while (the rules: places.rs resume_with_him).
-  if(Fresh&&!S.ResumeWithHim.IsEmpty())if(const FOKStreetStore::FWithHim* W=S.ResumeWithHim.Find(Id)){
+  if(Fresh&&!S.ResumeWithHim.IsEmpty())if(const FOKStreetStore::FWithHim* W=S.ResumeWithHim.Find(Id);W&&W->Mode!=TEXT("near")){
    auto Ask=OKRulesRequest(TEXT("resume_with_him"));Ask->SetStringField(TEXT("mode"),W->Mode);Ask->SetBoolField(TEXT("fixed"),OKStreetFixedBlock(Block));
    Ask->SetStringField(TEXT("kind"),Block?Block->Kind:FString());Ask->SetNumberField(TEXT("minute"),Minute);
    const TSharedPtr<FJsonObject> Out=OKRulesEval(S,Ask);
@@ -481,6 +481,14 @@ void AOKStreetSocialScene::TickSchedules(){
    UE_LOG(LogTemp,Display,TEXT("Street load: actor %d was with him (%s), her %s block takes her"),I,*W->Mode,Block?*Block->Kind:TEXT("-"));
    S.ResumeWithHim.Remove(Id);}
   if((Fresh||Index!=Previous)&&Changes>0&&FPlatformTime::Seconds()>ChangeBudget){S.ScheduleTickAt=0;continue;} // her change waits for the next frame
+  // In his sight when the game was saved, not with him (R2-02, SaveCalendar "near"): back where she stood, and from
+  // there her block takes her like a block change he sees (she walks to it), not put at its place. With no block now
+  // she roams from her plan's start as before. After the frame budget: put back and then deferred, the next frame saw
+  // her fresh again and put her at her block's place.
+  if(Fresh)if(const FOKStreetStore::FWithHim* W=S.ResumeWithHim.Find(Id);W&&W->Mode==TEXT("near")){
+   if(Block){S.Agents[I-1].Position=W->Spot;S.Rotations[I]=FRotator(0,W->Yaw,0);S.PendingMoves.Remove(I);S.Commutes.Remove(I);Fresh=false;
+    UE_LOG(LogTemp,Display,TEXT("Street load: actor %d was in his sight, put back at %s; her %s block from there"),I,*W->Spot.ToCompactString(),*Block->Kind);}
+   S.ResumeWithHim.Remove(Id);}
   // Walked home by him (Outing.inl): in for the rest of that block. A class, shift or the night still takes her, and so
   // does a meeting with him that starts after she got home; the one she came home from does not (R6-102).
   if(const FIntPoint* Home=S.HomeAfterWalk.Find(I)){

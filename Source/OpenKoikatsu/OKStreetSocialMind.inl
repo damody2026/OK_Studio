@@ -160,7 +160,13 @@ void AOKStreetSocialScene::SaveCalendar(){
    // Not the one on the phone (R3-258): a message thread open to her at 111 m put her beside him at the library after a load.
    const bool Remote=S.RemoteMode!=0&&S.RemotePeer==I;
    const bool Stay=S.Pair.Partner==I||S.Target==I||(FreeTalkPartner()==I&&!Remote)||S.PrivateGirl==I||(S.Facility!=INDEX_NONE&&S.FacilityCharacter==I);
-   if(!Follow&&!Stay)continue;
+   // In his sight but not with him (R2-02): "near", where she stood. Not saved, the load put her where her plan's block
+   // is: 克拉拉 talked with him at the ramen shop (1.8 m away) and was 213 m off in the park after a load, and he walked
+   // after her for two and a half game hours (R2-01). Out of his sight she is put where her plan is, as before.
+   if(!Follow&&!Stay){const FVector Her=S.Agents[I-1].Position;
+    if(!S.FacilityEntered&&FVector::Dist2D(Her,His)<4000.f&&FMath::Abs(Her.Z-His.Z)<150.f){FOKStreetStore::FWithHim W;W.Id=OKStreetStableId(S.Manifest.Characters[I]);W.Mode=TEXT("near");
+     W.Spot=Her;W.Yaw=S.Rotations.IsValidIndex(I)?S.Rotations[I].Yaw:0.f;Candidate.WithHim.Add(MoveTemp(W));}
+    continue;}
    // One of the group (not the one who walks with him): "party", she joins the group again after a load. As "follow" the
    // first of them by slot walked with him and took the talk, while the one he was talking to (惠惠 with 贞德·Alter at
    // the restaurant) only waited beside him.

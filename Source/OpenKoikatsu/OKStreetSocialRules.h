@@ -375,7 +375,7 @@ struct FOKStreetStore {
  // 10:50 in a class from nine, loaded, and only the 70 minutes after the load counted, so he missed it (R6-265).
  FString ClassState;
  // Who was with him then (walking, out, sitting or talking with him): put back there on load, not sent off by her plan (R3-238).
- struct FWithHim { FString Id, Mode; FVector Spot = FVector::ZeroVector; float Yaw = 0.f; }; // Mode: follow | stay
+ struct FWithHim { FString Id, Mode; FVector Spot = FVector::ZeroVector; float Yaw = 0.f; }; // Mode: follow | stay | party | near (in his sight only, R2-02)
  TArray<FWithHim> WithHim;
  // What was on their table then (paid; a dish still being made counts as served on load), and the place (R3-254).
  struct FTableDish { FString ItemId, Name, Her; bool ForHer = false; float Percent = 100.f; }; // Her: her stable id, "" for his
