@@ -117,7 +117,7 @@ local COLUMNS = {
   "path", "kind", "game", "result", "seconds", "open_seconds",
   "parts", "has_head", "has_body", "head_all", "body_all", "has_hair", "hair_parts", "acc_hair",
   "absent_mods", "item_missing", "archives_read", "archives_outside",
-  "hair_asked", "refused", "body_default", "hidden_by", "error",
+  "hair_asked", "refused", "body_default", "hidden_by", "head_mod_guid", "head_meshes", "error",
 }
 local HEADER = table.concat(COLUMNS, "\t")
 local IDX = {}
@@ -302,7 +302,10 @@ local function open_card(cfg, card, game)
   if not lib then
     return row_of({ path = card, kind = kind, result = "skipped", seconds = "0.0", has_hair = "0", item_missing = "0", hair_asked = "0", refused = "0" })
   end
-  local env = { OK_BASE_LIBRARY = lib, RAYON_NUM_THREADS = tostring(cfg.threads) }
+  -- **`OK_DIAG=1` 整批開著**：分類（頭髮是不是做在頭 mod 的模型裡）要的 `OKHEADMESH` 只有它會印，
+  -- 開著就能直接從走查的欄位算，不必事後把光頭那幾百張再開一遍（協調者 2026-12-17 要的）。
+  -- 量過代價：四張卡 plain 10.20s / diag 10.79s = **+5.8%**，比第二趟便宜太多。
+  local env = { OK_BASE_LIBRARY = lib, RAYON_NUM_THREADS = tostring(cfg.threads), OK_DIAG = "1" }
   -- **只開一次，而且是 `hair-check`。** 原本還多跑一次 `part-list` 去拿頭／身體的 role，那是錯的：
   -- part-list 是 `session::open(&lib, ...)`，遊戲根目錄給的是**庫自己**，使用者的 mods 一個都沒掛上
   -- —— Sunshine 的卡幾乎每張都量成 has_hair=0，而同一張的 hair-check 是 ok、有頭髮。那幾欄量的是
@@ -369,6 +372,11 @@ local function open_card(cfg, card, game)
     -- 有 263 列是這一類、`absent` 還是空的，而當時這一欄是空的，只好事後再開一次才問得到）。
     err = one_line(said)
   end
+  -- 頭來自第三方 mod 時才印的那一行（`oklib.rs:2866 head_mesh_line`，只在 `OK_DIAG` 下）：
+  --   OKHEADMESH<TAB><卡><TAB>guid=<mod><TAB>slot=<槽><TAB>meshes=<逗號分隔，只收可見且 role=head 的>
+  local all_text = (r.stdout or "") .. "\n" .. err_text
+  local head_guid = all_text:match("OKHEADMESH\t[^\t]*\tguid=([^\t\n]*)") or ""
+  local head_meshes = all_text:match("OKHEADMESH\t[^\t]*\tguid=[^\t\n]*\tslot=[^\t\n]*\tmeshes=([^\t\n]*)") or ""
   if #refused > 0 then
     -- 原樣存檔（含卡名與遊戲目錄），TSV 只記幾行，報告時把檔案整段交回去。
     path.append_text(cfg.out .. "/refused.txt",
@@ -384,7 +392,8 @@ local function open_card(cfg, card, game)
     absent_mods = absent, item_missing = tostring(missing),
     archives_read = n(archives), archives_outside = n(outside),
     hair_asked = tostring(hair_asked), refused = tostring(refused_count),
-    body_default = n(kp and kp.body_default), hidden_by = hidden, error = err,
+    body_default = n(kp and kp.body_default), hidden_by = hidden,
+    head_mod_guid = head_guid, head_meshes = head_meshes, error = err,
   })
 end
 
@@ -734,19 +743,31 @@ end
 -- 索引那一問這裡做的是**在 `mods_index.db` 裡找這個 GUID 的位元組**，不是 SQL 查詢（Lua 這邊沒有
 -- sqlite）。SQLite 的字串是不壓縮的，所以「找得到」很可靠，「找不到」也很可靠；只是它無法分辨
 -- 同名字串出現在別的欄位，所以這一欄叫 `index_bytes_have`，不叫「索引有這個 mod」。
+-- **不再重開任何一張卡。** 走查本身帶著 `OK_DIAG=1` 跑，所以 `acc_hair`、`head_mod_guid`、
+-- `head_meshes`、`absent_mods`、`hair_asked` 全在欄位裡，分類就是讀表（協調者 2026-12-17：
+-- 「分類等他放寬 `acc_hair` 後直接從全量結果的欄位算，不要再另外重開一遍」）。
+-- 以前那一版每張卡再開一次，339 張要 25 分鐘，而且用的是另一支 exe 的讀數 —— 兩邊會對不上。
 local function classify_bald(cfg)
   local rows = {}
   for _, f in ipairs(path.glob(cfg.out, "cards_*.tsv")) do
-    for line in io.lines((path.norm(f):gsub("/", "\\"))) do
-      local c = {}
-      for v in (line .. "\t"):gmatch("([^\t]*)\t") do c[#c + 1] = v end
-      if c[1] and c[1] ~= "path" and c[IDX.has_hair] == "0" and (c[IDX.kind] == "kk" or c[IDX.kind] == "kks") then
-        rows[#rows + 1] = { card = c[1], kind = c[IDX.kind], game = c[IDX.game], asked = c[IDX.hair_asked],
-          absent = c[IDX.absent_mods] or "", acc_hair = c[IDX.acc_hair] or "" }
+    local first = io.open((path.norm(f):gsub("/", "\\")), "rb")
+    local header = ((first and first:read("l") or ""):gsub("\r$", ""))
+    if first then first:close() end
+    if header ~= HEADER then
+      io.write(("OPENALL classify REFUSED %s: its header is not this version's (re-run the sweep)\n"):format(f))
+    else
+      for line in io.lines((path.norm(f):gsub("/", "\\"))) do
+        local r = cols(line)
+        if r.path ~= "" and r.path ~= "path" and r.has_hair == "0" and (r.kind == "kk" or r.kind == "kks") then
+          rows[#rows + 1] = { card = r.path, kind = r.kind, game = r.game, asked = r.hair_asked,
+            absent = r.absent_mods or "", acc_hair = r.acc_hair or "",
+            head_guid = r.head_mod_guid or "", head_meshes = r.head_meshes or "",
+            acc = r.error or "" }
+        end
       end
     end
   end
-  io.write(("OPENALL classify bald rows=%d\n"):format(#rows)); io.flush()
+  io.write(("OPENALL classify bald rows=%d (from the columns, no card is re-opened)\n"):format(#rows)); io.flush()
   local index_text = {}
   local function index_has(kind, guid)
     if guid == "" then return "" end
@@ -771,43 +792,22 @@ local function classify_bald(cfg)
     end
     return out
   end
-  local out = { "class\tpath\tkind\tgame\thair_entries\tvisible_accessories\tabsent_mods\tindex_bytes_have" ..
+  local out = { "class\tpath\tkind\tgame\tvisible_accessories\tabsent_mods\tindex_bytes_have" ..
     "\tacc_hair\thead_guid\thead_meshes\thead_non_face" }
   local counts = { a = 0, b = 0, c = 0, d = 0 }
-  for i, r in ipairs(rows) do
-    local res = proc.run({ cfg.exe, r.game, "--oklib", "hair-check", r.card },
-      { capture = true, hide = true, timeout = cfg.hang,
-        env = { OK_BASE_LIBRARY = r.kind == "kk" and LIB_KK or LIB_KKS,
-                RAYON_NUM_THREADS = tostring(cfg.threads), OK_PROFILE = "1", OK_DIAG = "1" } })
-    local text = (res.stdout or "") .. "\n" .. (res.stderr or "")
-    local hair_entries = {}
-    for bundle, prefab, n in text:gmatch("PROFILE meshes_for_entry (%S+) (%S+) n=(%d+)") do
-      if (bundle .. " " .. prefab):lower():find("hair") and tonumber(n) > 0 then
-        hair_entries[#hair_entries + 1] = ("%s %s n=%s"):format(bundle, prefab, n)
-      end
-    end
-    local acc = text:match("visible accessories: ([^\n]*)") or ""
-    -- **空字串在 Lua 裡是真值。** `absent = text:match(...) or r.absent` 看起來像「拿不到就用走查那份」，
-    -- 其實 `match` 成功配到一個空的 `absent=` 時就回空字串，把走查那份真的清單整個蓋掉 ——
-    -- 16 張 b 類的 GUID 就這樣全變成「開卡沒說缺」，而那幾張在走查的 TSV 裡明明寫著
-    -- `Elysia_hair`、`YamatoHair`、`Evaan.Naruto.Mod`（2026-12-17）。要的是「非空的那一個」。
-    local absent = text:match("OKPARTS[^\n]-absent=([^\t\n]*)")
-    if not absent or absent == "" then absent = r.absent or "" end
+  for _, r in ipairs(rows) do
     local hair_guids = {}
-    for guid in (absent .. ";"):gmatch("([^;]+);") do
+    for guid in ((r.absent or "") .. ";"):gmatch("([^;]+);") do
+      guid = guid:gsub("^%s+", ""):gsub("%s+$", "")
       if guid:lower():find("hair") or guid:lower():find("head") then hair_guids[#hair_guids + 1] = guid end
     end
-    -- 頭來自第三方 mod 時 ok-extract 多印的那一行（`OK_DIAG=1`，`oklib.rs:2866 head_mesh_line`）：
-    --   OKHEADMESH<TAB><卡><TAB>guid=<mod><TAB>slot=<槽><TAB>meshes=<逗號分隔，只收可見且 role=head 的>
-    local head_guid = text:match("OKHEADMESH\t[^\t]*\tguid=([^\t\n]*)") or ""
-    local head_meshes = text:match("OKHEADMESH\t[^\t]*\tguid=[^\t\n]*\tslot=[^\t\n]*\tmeshes=([^\t\n]*)") or ""
-    local extra = non_face(head_meshes)
+    local extra = non_face(r.head_meshes or "")
     -- **`acc_hair` 才是「頭髮是飾品」的正解**（ok-extract 自己數的，含 `source_renderer_names`）；
-    -- 我先前用 prefab 名字含 hair 去猜，漏掉所有命名不含 hair 的（c 類裡有 23 張就是那樣）。
+    -- 我先前用 prefab 名字含 hair 去猜，漏掉所有命名不含 hair 的（上一輪 c 類裡有 23 張就是那樣）。
     local class, have = "c", ""
-    if (tonumber(r.acc_hair) or 0) > 0 or #hair_entries > 0 then
+    if (tonumber(r.acc_hair) or 0) > 0 then
       class = "a"
-    elseif head_guid ~= "" and #extra > 0 then
+    elseif (r.head_guid or "") ~= "" and #extra > 0 then
       class = "d" -- 頭髮做在頭 mod 的模型裡：頭的網格裡有臉／眼／眉／舌／牙以外的東西
     elseif r.asked == "1" or #hair_guids > 0 then
       class = "b"
@@ -817,11 +817,8 @@ local function classify_bald(cfg)
     end
     counts[class] = counts[class] + 1
     out[#out + 1] = table.concat({ class, r.card, r.kind, r.game,
-      table.concat(hair_entries, " | "), acc, absent, have,
-      r.acc_hair or "", head_guid, head_meshes, table.concat(extra, ",") }, "\t")
-    if i % 25 == 0 or i == #rows then
-      io.write(("OPENALL classify %d/%d  a=%d b=%d c=%d d=%d\n"):format(i, #rows, counts.a, counts.b, counts.c, counts.d)); io.flush()
-    end
+      r.acc, r.absent, have,
+      r.acc_hair or "", r.head_guid or "", r.head_meshes or "", table.concat(extra, ",") }, "\t")
   end
   path.write_text(cfg.out .. "/bald_classes.tsv", table.concat(out, "\n") .. "\n")
   io.write(("OPENALL classify done: a(hair is an accessory)=%d b(missing hair mod)=%d d(hair is in the head mod)=%d c(to look at)=%d -> bald_classes.tsv\n")
