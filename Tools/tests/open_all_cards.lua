@@ -758,13 +758,27 @@ local function classify_bald(cfg)
     if not index_text[lib] then return "no-index" end
     return index_text[lib]:find(guid, 1, true) and "yes" or "no"
   end
-  local out = { "class\tpath\tkind\tgame\thair_entries\tvisible_accessories\tabsent_mods\tindex_bytes_have" }
-  local counts = { a = 0, b = 0, c = 0 }
+  -- 臉上本來就有的那幾種網格。頭來自 mod 的卡，**頭的網格裡出現這幾種以外的東西**，
+  -- 就是「頭髮做在頭模型裡」的證據（協調者 2026-12-17 給的判法，koyo summer 那一型）。
+  local FACE_MESHES = { "face", "eye", "mayu", "brow", "tang", "tongue", "tooth", "teeth", "sita", "ha_", "eyelash", "namida" }
+  local function non_face(meshes)
+    local out = {}
+    for name in (meshes .. ","):gmatch("([^,]+),") do
+      name = name:gsub("^%s+", ""):gsub("%s+$", "")
+      local face = false
+      for _, f in ipairs(FACE_MESHES) do if name:lower():find(f, 1, true) then face = true end end
+      if name ~= "" and not face then out[#out + 1] = name end
+    end
+    return out
+  end
+  local out = { "class\tpath\tkind\tgame\thair_entries\tvisible_accessories\tabsent_mods\tindex_bytes_have" ..
+    "\tacc_hair\thead_guid\thead_meshes\thead_non_face" }
+  local counts = { a = 0, b = 0, c = 0, d = 0 }
   for i, r in ipairs(rows) do
     local res = proc.run({ cfg.exe, r.game, "--oklib", "hair-check", r.card },
       { capture = true, hide = true, timeout = cfg.hang,
         env = { OK_BASE_LIBRARY = r.kind == "kk" and LIB_KK or LIB_KKS,
-                RAYON_NUM_THREADS = tostring(cfg.threads), OK_PROFILE = "1" } })
+                RAYON_NUM_THREADS = tostring(cfg.threads), OK_PROFILE = "1", OK_DIAG = "1" } })
     local text = (res.stdout or "") .. "\n" .. (res.stderr or "")
     local hair_entries = {}
     for bundle, prefab, n in text:gmatch("PROFILE meshes_for_entry (%S+) (%S+) n=(%d+)") do
@@ -783,9 +797,18 @@ local function classify_bald(cfg)
     for guid in (absent .. ";"):gmatch("([^;]+);") do
       if guid:lower():find("hair") or guid:lower():find("head") then hair_guids[#hair_guids + 1] = guid end
     end
+    -- 頭來自第三方 mod 時 ok-extract 多印的那一行（`OK_DIAG=1`，`oklib.rs:2866 head_mesh_line`）：
+    --   OKHEADMESH<TAB><卡><TAB>guid=<mod><TAB>slot=<槽><TAB>meshes=<逗號分隔，只收可見且 role=head 的>
+    local head_guid = text:match("OKHEADMESH\t[^\t]*\tguid=([^\t\n]*)") or ""
+    local head_meshes = text:match("OKHEADMESH\t[^\t]*\tguid=[^\t\n]*\tslot=[^\t\n]*\tmeshes=([^\t\n]*)") or ""
+    local extra = non_face(head_meshes)
+    -- **`acc_hair` 才是「頭髮是飾品」的正解**（ok-extract 自己數的，含 `source_renderer_names`）；
+    -- 我先前用 prefab 名字含 hair 去猜，漏掉所有命名不含 hair 的（c 類裡有 23 張就是那樣）。
     local class, have = "c", ""
-    if #hair_entries > 0 then
+    if (tonumber(r.acc_hair) or 0) > 0 or #hair_entries > 0 then
       class = "a"
+    elseif head_guid ~= "" and #extra > 0 then
+      class = "d" -- 頭髮做在頭 mod 的模型裡：頭的網格裡有臉／眼／眉／舌／牙以外的東西
     elseif r.asked == "1" or #hair_guids > 0 then
       class = "b"
       local parts = {}
@@ -794,14 +817,15 @@ local function classify_bald(cfg)
     end
     counts[class] = counts[class] + 1
     out[#out + 1] = table.concat({ class, r.card, r.kind, r.game,
-      table.concat(hair_entries, " | "), acc, absent, have }, "\t")
+      table.concat(hair_entries, " | "), acc, absent, have,
+      r.acc_hair or "", head_guid, head_meshes, table.concat(extra, ",") }, "\t")
     if i % 25 == 0 or i == #rows then
-      io.write(("OPENALL classify %d/%d  a=%d b=%d c=%d\n"):format(i, #rows, counts.a, counts.b, counts.c)); io.flush()
+      io.write(("OPENALL classify %d/%d  a=%d b=%d c=%d d=%d\n"):format(i, #rows, counts.a, counts.b, counts.c, counts.d)); io.flush()
     end
   end
   path.write_text(cfg.out .. "/bald_classes.tsv", table.concat(out, "\n") .. "\n")
-  io.write(("OPENALL classify done: a(hair is an accessory)=%d b(missing hair mod)=%d c(to look at)=%d -> bald_classes.tsv\n")
-    :format(counts.a, counts.b, counts.c))
+  io.write(("OPENALL classify done: a(hair is an accessory)=%d b(missing hair mod)=%d d(hair is in the head mod)=%d c(to look at)=%d -> bald_classes.tsv\n")
+    :format(counts.a, counts.b, counts.d, counts.c))
   for _, line in ipairs(out) do
     if line:match("^c\t") then io.write("OPENALL CLASS-C " .. line .. "\n") end
   end
