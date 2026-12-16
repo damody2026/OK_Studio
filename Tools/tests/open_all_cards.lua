@@ -214,8 +214,15 @@ local function parse_okparts(text)
   local line = text:match("OKPARTS\t[^\n]*")
   if not line then return nil end
   local function num(key) return tonumber(line:match("[\t ]" .. key .. "=(%-?%d+)")) end
+  -- 「有沒有載入」那一欄**會改名**：e-cardload 先給的是 `head_all`／`body_all`，協調者要的名字是
+  -- `head_loaded`／`body_loaded`，下一支 exe 就會換（2026-12-17 他自己先講的）。只認一個名字的話，
+  -- 換 exe 的那一刻這兩欄會**靜靜變成空的** —— 而判失敗那條規則正是看它們。所以兩個名字都認，
+  -- 而且**一個都沒有就大聲失敗**（`schema` 標記，由 open_card 判成 fail），不要安靜地少一欄。
+  local head_all = num("head_all") or num("head_loaded")
+  local body_all = num("body_all") or num("body_loaded")
   return {
-    head = num("head"), body = num("body"), head_all = num("head_all"), body_all = num("body_all"),
+    schema = (head_all ~= nil or body_all ~= nil) and "ok" or "no head_all/head_loaded",
+    head = num("head"), body = num("body"), head_all = head_all, body_all = body_all,
     hair = num("hair"), acc_hair = num("acc_hair"), parts = num("parts"),
     seconds = tonumber(line:match("[\t ]seconds=([%d%.]+)")),
     absent = (line:match("[\t ]absent=([^\t\n]*)") or ""):gsub("%s+$", ""),
@@ -316,6 +323,9 @@ local function open_card(cfg, card, game)
   elseif kp == nil then
     -- 同樣的理由：這行沒印就是這支 exe 還沒有 OKPARTS，那幾欄會整批空白，而空白太容易被讀成 0。
     result, why = "fail", "no OKPARTS line (this ok-extract predates the part counts)"
+  elseif kp.schema ~= "ok" then
+    -- 欄位改名了而這支還沒跟上。空白的那兩欄會讓下面那條規則形同虛設，所以寧可整批紅。
+    result, why = "fail", ("OKPARTS: %s (the field was renamed; teach parse_okparts the new name)"):format(kp.schema)
   elseif (kp.head_all or 0) == 0 and (kp.body_all or 0) == 0 and (kp.parts or 0) == 0 then
     -- **這才是「開出來什麼都沒有」。** 只看 `head=0` 會把作者故意藏起來的人偶卡誤報（Lloyd）。
     result, why = "fail", "nothing assembled (OKPARTS head_all=0 body_all=0 parts=0)"
@@ -784,6 +794,26 @@ local function selftest(cfg)
     expect("and it opens again afterwards", open_card(cfg, good, GAME_NONE), "result", "ok")
   else
     failures[#failures + 1] = "could not find the hair model to move away (arm 2 never ran, so it proves nothing)"
+  end
+
+  -- ③ 欄位改名：`parse_okparts` 是純函式，直接餵三種 `OKPARTS` 行。第三種（兩個名字都沒有）
+  -- **一定要紅** —— 不然換 exe 的那一刻，判失敗靠的那兩欄會靜靜變成空的，而這支會說一切正常。
+  do
+    local base = "OKPARTS\tx.png\thead=1\tbody=1\t%s\thair=4\tacc_hair=4\tparts=42\tseconds=1.00\tabsent=\tbody_default=0"
+    local cases = {
+      { "head_all=17\tbody_all=1", 17, "ok", "the name it ships with today" },
+      { "head_loaded=17\tbody_loaded=1", 17, "ok", "the name it is being renamed to" },
+      { "parts_loaded=17", nil, nil, "neither name -> must go red" },
+    }
+    for _, c in ipairs(cases) do
+      local kp = parse_okparts(base:format(c[1]))
+      local got_all, got_schema = kp and kp.head_all, kp and kp.schema
+      local red = (got_all == c[2]) and ((c[3] == nil and got_schema ~= "ok") or (c[3] ~= nil and got_schema == "ok"))
+      io.write(("  %-34s head_all=%s schema=%s\n"):format("  " .. c[4], tostring(got_all), tostring(got_schema)))
+      if not red then
+        failures[#failures + 1] = ("OKPARTS field name case %q: head_all=%s schema=%s"):format(c[4], tostring(got_all), tostring(got_schema))
+      end
+    end
   end
 
   if #failures > 0 then
