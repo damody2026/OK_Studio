@@ -151,15 +151,31 @@ local MARKERS = {
 
 -- 讀卡頭找 `【...】`。先看前 1 MiB（實測連 128 MB 的卡標記也在那之內），找不到才整個讀，
 -- 所以認不出來一定是真的沒有，不是因為只看了開頭。
+--
+-- **場景卡也帶 `【KoiKatuChara】`**，因為它把每個角色整張嵌在裡面（2026-12-17 走查第一個告警就是
+-- 一張放在 `UserData/chara/female/.../场景卡/` 的 Studio 場景卡，開卡 `parse card …: eof i32`）。
+-- 那張 10.6 MB 的檔裡有**兩個** `KoiKatuChara` 加一個 `KStudio`，而一張正常的人物卡只有一個。
+-- 所以看到 `【KStudio】`（或超過一個角色標記）就當場景卡，不要當人物卡去開 —— 那不是開卡失敗，
+-- 是這支拿錯了檔。
 local function card_kind(file)
   local f = io.open(file, "rb")
   if not f then return "unreadable", nil end
   local head = f:read(1024 * 1024) or ""
   local pattern = "(\227\128\144KoiKatu[^\227]-\227\128\145)" -- 【KoiKatu...】 的 UTF-8 位元組
   local marker = head:match(pattern)
+  local all = head
   if not marker then
-    local rest = f:read("a") or ""
-    marker = (head .. rest):match(pattern)
+    all = head .. (f:read("a") or "")
+    marker = all:match(pattern)
+  end
+  if marker then
+    -- 只有在可能是場景卡時才把整個檔讀進來（人物卡絕大多數在這裡就結束了）。
+    if all == head then all = head .. (f:read("a") or "") end
+    local charas = select(2, all:gsub("\227\128\144KoiKatuChara", ""))
+    if all:find("\227\128\144KStudio\227\128\145", 1, true) or charas > 1 then
+      f:close()
+      return "scene", marker
+    end
   end
   f:close()
   if not marker then return "unknown", nil end
@@ -892,6 +908,13 @@ local function selftest(cfg)
   expect("  and is not counted as opened", open_card(cfg, truncated, ""), "result", "skipped")
   expect("cut just after the marker fails", open_card(cfg, cut_after_marker, G), "result", "fail")
   expect("a clothes card is skipped", open_card(cfg, clothes, ""), "kind", "clothes")
+
+  -- ①之四 場景卡：人物卡的位元組後面接一個 `【KStudio】`。真的場景卡把每個角色整張嵌在裡面，
+  -- 所以它同時帶著角色標記 —— 這一臂要證明「有 KStudio 就不當人物卡去開」，不然它會算成開卡失敗。
+  local scene = dir .. "/scene.png"
+  path.write_bytes(scene, bytes .. "\227\128\144KStudio\227\128\145")
+  expect("a scene card is not a character card", open_card(cfg, scene, ""), "kind", "scene")
+  expect("  and is not opened at all", open_card(cfg, scene, ""), "result", "skipped")
 
   -- ② 把庫裡這張卡用到的頭髮模型移開。**這條臂一定要跑 `X:/NoGame`**：在使用者那個 Sunshine
   -- 根目錄底下跑，把 base_kk1 的 `bo_hair_b_00` 搬走她照樣有頭髮（2026-12-17 實測 has_hair 還是 1）
