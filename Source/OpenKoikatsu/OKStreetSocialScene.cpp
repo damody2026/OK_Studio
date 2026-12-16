@@ -690,6 +690,7 @@ FString VoicePickDescription,VoicePickNotice,TtsVoiceInstruct;int32 VoicePickTar
  mutable TMap<FString,int64> LocalAmounts; // Local(): region|kind|base -> amount, cleared when the region changes
  FString BluffOnArrival;double BluffDealBy=0; // ...and the time to wait for the others to sit down // the outing that takes them in to play cards: the game is dealt when it arrives (ArriveOuting)
  FVector SpotSavedMale=OKStreetMaleSpawn();double SpotSavedAt=0; // his position in the save, and when it was written (SaveCalendar)
+ bool UnstickAfterLoad=false;double UnstickSince=0; // a loaded spot is checked once the ground there is in (UnstickMale)
  float Yaw=90,Pitch=-12,Distance=350,PeakMouth=0;TArray<TWeakObjectPtr<UPrimitiveComponent>> CameraHidden; // CameraHidden: whoever the follow camera is pressed into, left out of the view
  bool MouseUI=false,ViewportFocused=false,MouseToggleRequested=false,MouseModeChecked=false;
  FString SaveMenu,SaveNotice,SaveNoticeId,SaveNoticeSlot,NewGameRegion;bool SaveConfirmNew=false,SaveMenuPausedClock=false,SaveRestarting=false,StartMenuDecided=false,SaveApplied=false,AutoAfterApply=false;double NextAutoSave=0; // OKStreetSocialSaves.inl
@@ -3818,7 +3819,10 @@ void AOKStreetSocialScene::FinishPhoto(bool bKeepTalking){
  for(auto& Prop:S.MealDishProps)DestroyLater(Prop.Get());S.MealDishProps.Reset();S.MealDishDraw=nullptr;S.MealDishShown.Reset();S.MealHouseSince=0;
  const auto& Restore=Before;FString Error;ResumeBehavior(0,Error);ResumeBehavior(Restore.Partner,Error);
  S.PairRestoredFrame=GFrameCounter;S.PairRestoredActor=Restore.Partner;
- {auto& Agent=S.Agents[Restore.Partner-1];Agent.Held=false;Agent.Mode=EOKStreetMove::Walking;Agent.Stuck=0;}S.Yaw=Restore.SavedYaw;S.Pitch=Restore.SavedPitch;S.Distance=Restore.SavedDistance;S.MouseUI=Restore.SavedMouseUI;ApplyMouseMode(S.ViewportFocused);
+ {auto& Agent=S.Agents[Restore.Partner-1];Agent.Held=false;Agent.Mode=EOKStreetMove::Walking;Agent.Stuck=0;}
+ // Standing up: out of the table or counter the spot put him in, onto the floor beside it (R1-P0-1).
+ if(S.Rotations.IsValidIndex(0))UnstickMale(S.Male,S.Rotations[0].Yaw,TEXT("standing up"));
+ S.Yaw=Restore.SavedYaw;S.Pitch=Restore.SavedPitch;S.Distance=Restore.SavedDistance;S.MouseUI=Restore.SavedMouseUI;ApplyMouseMode(S.ViewportFocused);
  P=FOKStreetPairSession();S.Message=Before.PhoneUse?OKT(TEXT("ui.scene.phone_activity_ended")):Before.Watermelon?OKT(TEXT("ui.scene.watermelon_ended")):Before.Meal?OKT(TEXT("ui.scene.meal_ended")):Before.Splash?OKT(TEXT("ui.scene.splash_ended")):Before.Drink?OKT(TEXT("ui.scene.drink_ended")):Before.Bath?OKT(TEXT("ui.scene.hotspring_ended")):Before.Read?OKT(TEXT("ui.scene.reading_ended")):Before.Seated?OKT(TEXT("ui.scene.sit_chat_ended")):OKT(TEXT("ui.scene.photo_ended"));RefreshUI();ResumeTalkQuiet(Restore.Partner);
  // The meal (or drink, or sitting together) is over, the conversation is not: it goes on where it was, without a new greeting.
  if(bKeepTalking&&WasTalking&&Before.Conversation()){S.QuietTalk=true;if(BeginTalk(Before.Partner)){S.FreeTalkOpen=true;FreeTalkLiveSet(true);UE_LOG(LogTemp,Display,TEXT("Street pair: activity over, the talk with actor %d goes on"),Before.Partner);}S.QuietTalk=false;}

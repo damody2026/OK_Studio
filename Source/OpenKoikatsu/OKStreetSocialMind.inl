@@ -34,6 +34,7 @@ void AOKStreetSocialScene::StartCalendarAndMind(){
  // A save written in the inspection room (z 20000, no street there) starts him at the spawn instead.
  if(S.Store.HasPlayerSpot&&!S.SelfTest){S.Male=S.Store.PlayerSpot.Z>=10000.f?OKStreetMaleSpawn():S.Store.PlayerSpot;if(S.Rotations.IsValidIndex(0))S.Rotations[0]=FRotator(0,S.Store.PlayerYaw,0);S.Yaw=S.Store.ViewYaw;S.SpotSavedMale=S.Male;
   UE_LOG(LogTemp,Display,TEXT("Street start: where he was saved, %s yaw %.0f"),*S.Male.ToCompactString(),S.Store.PlayerYaw);
+  S.UnstickAfterLoad=true;S.UnstickSince=FPlatformTime::Seconds(); // a save written while he stood in a table (R1-P0-1)
   for(const auto& W:S.Store.WithHim)S.ResumeWithHim.Add(W.Id,W); // put back by TickSchedules once her plan is there
   // Their table as it was (a dish still being made is on it now): eaten on when he talks with her there (TickMeal).
   if(!S.Store.Table.IsEmpty()&&!S.Store.TablePlace.IsEmpty()){S.MealPlace=S.Store.TablePlace;
@@ -139,7 +140,10 @@ void AOKStreetSocialScene::SaveCalendar(){
  auto Candidate=S.Store;
  // Where he stands: outside the room of a facility he is in (it puts him in a set), back on the street while the inspection
  // room holds him, not while riding an elevator.
- if(ElevatorWithMale()==INDEX_NONE&&S.LiftRide.Elevator==INDEX_NONE){Candidate.HasPlayerSpot=true;Candidate.PlayerSpot=S.FacilityEntered?S.FacilitySavedMale:S.InspectSlot!=INDEX_NONE?S.InspectMaleBack:S.Male;Candidate.PlayerYaw=S.FacilityEntered?S.FacilitySavedMaleRotation.Yaw:S.Rotations[0].Yaw;Candidate.ViewYaw=S.FacilityEntered?S.FacilitySavedYaw:S.Yaw;S.SpotSavedMale=Candidate.PlayerSpot;S.SpotSavedAt=FPlatformTime::Seconds();}
+ if(ElevatorWithMale()==INDEX_NONE&&S.LiftRide.Elevator==INDEX_NONE){Candidate.HasPlayerSpot=true;Candidate.PlayerSpot=S.FacilityEntered?S.FacilitySavedMale:S.InspectSlot!=INDEX_NONE?S.InspectMaleBack:S.Male;Candidate.PlayerYaw=S.FacilityEntered?S.FacilitySavedMaleRotation.Yaw:S.Rotations[0].Yaw;Candidate.ViewYaw=S.FacilityEntered?S.FacilitySavedYaw:S.Yaw;
+  // Not a spot inside a table (R1-P0-1): auto saved him in it and a restart was stuck at once.
+  if(!S.FacilityEntered&&S.InspectSlot==INDEX_NONE)UnstickMale(Candidate.PlayerSpot,Candidate.PlayerYaw,TEXT("saved"));
+  S.SpotSavedMale=Candidate.PlayerSpot;S.SpotSavedAt=FPlatformTime::Seconds();}
  Candidate.CalendarMinute=FMath::Clamp(FMath::FloorToInt32(OKStreetClockHours(S.ClockStartHours,FPlatformTime::Seconds()-S.ClockStartWall)*60.0),0,24*60-1);
  // The class he is sitting in, as far as it went (R6-265): a load in the middle of it goes on counting from there.
  {auto Class=MakeShared<FJsonObject>();
@@ -189,6 +193,11 @@ void AOKStreetSocialScene::SaveCalendar(){
 
 void AOKStreetSocialScene::TickCalendarAndMind(){
  auto& S=*State;
+ // The loaded spot, once the ground under it is in (the city streams in after the load); 30 s at most.
+ if(S.UnstickAfterLoad&&S.Rotations.IsValidIndex(0)){float G=0;
+  if(OKStreetGroundZ(GetWorld(),S.Male,G,this)){S.UnstickAfterLoad=false;const FVector Was=S.Male;UnstickMale(S.Male,S.Rotations[0].Yaw,TEXT("loaded"));
+   if(S.Male!=Was){S.NavPath.Reset();S.ManualReplan=true;}}
+  else if(FPlatformTime::Seconds()-S.UnstickSince>30.0)S.UnstickAfterLoad=false;}
  const double Hours=OKStreetClockHours(S.ClockStartHours,FPlatformTime::Seconds()-S.ClockStartWall);
  if(S.CalendarLastHours>=0&&!S.ClockPaused&&OKStreetDayStartsPassed(S.CalendarLastHours,Hours)>0){
   // 04:00: a new game day, the same as sleeping through it (talks reset, topic stock refreshes).

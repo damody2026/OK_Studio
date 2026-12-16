@@ -873,6 +873,9 @@ FString AOKStreetSocialScene::CardTableOuting(const FString& Said){
 // A city spot is often the thing itself (the drink shop's counter, the snack bar's table, the bookshop's shelf, a vending
 // machine): stood exactly there he was inside it, and the camera between their heads with him, the view one white counter
 // (activity audit 11-09). A seat, a bench, a bed or a pool is meant to be sat or lain in: those keep the spot.
+// Anchor is the spot the place actually gave (OKStreetPlaceAnchor's pick), not the activity's list of names: the
+// convenience store's meal names "dining|table|seat|aisle", it has no dining, so it is the table; the list holds "seat",
+// so nobody was settled, he stood in the middle of the 2F table and after the meal no grid cell let him out (R1-P0-1).
 bool AOKStreetSocialScene::ActivitySettles(const TCHAR* Anchor) const{
  if(!OKStreetCityMode()||!Anchor)return false;const FString Name=Anchor;
  for(const TCHAR* In:{TEXT("seat"),TEXT("bench"),TEXT("sofa"),TEXT("booth"),TEXT("bed"),TEXT("bleacher"),TEXT("chair"),TEXT("pool"),TEXT("swim"),TEXT("bath"),TEXT("lounge"),TEXT("boat")})if(Name.Contains(In))return false;
@@ -890,6 +893,14 @@ void AOKStreetSocialScene::SettleOnFloor(FVector& At,float Yaw,const TCHAR* Why)
  for(float R=25.f;R<=400.f;R+=25.f){for(int32 K=0;K<24;++K){const FVector Dir(FMath::Cos(2*PI*K/24.f),FMath::Sin(2*PI*K/24.f),0);FVector C=At+Dir*R;if(!Clear(C))continue;
    const float Score=R+((Dir|Facing)>.3f?60.f:0.f);if(Score<BestScore){BestScore=Score;Best=C;}}if(BestScore<R+25.f)break;}
  if(BestScore<TNumericLimits<float>::Max()){UE_LOG(LogTemp,Display,TEXT("Street activity: %s spot inside something, %s -> %s"),Why,*At.ToCompactString(),*Best.ToCompactString());At=Best;}
+}
+// His own spot inside something (a table, a counter): no grid cell to walk out from, W/A/S/D did nothing and every route
+// failed, "no way on this floor" (R1-P0-1, the convenience store's 2F table). Put on the nearest open floor when he stands
+// up from an activity, when a save is loaded and when his spot is written into a save, so the save (auto too) never keeps
+// him in it. -StreetNoUnstick leaves him where he is (only to show the old behaviour on a stuck save).
+void AOKStreetSocialScene::UnstickMale(FVector& At,float Yaw,const TCHAR* Why) const{
+ if(!OKStreetCityMode()||FParse::Param(FCommandLine::Get(),TEXT("StreetNoUnstick")))return;
+ SettleOnFloor(At,Yaw,Why);
 }
 
 // The way to an outing's place from where he is (not upstairs in another building: BeginOuting takes him down first):
@@ -998,10 +1009,10 @@ bool AOKStreetSocialScene::StartOutingActivity(int32 Girl,const FString& Activit
   if(!Spot||!A->FemaleClip){Error=OKT(TEXT("ui.outing.cannot_do_here"));return false;}
   StopAmbientActivity();EndTalk();if(S.Companion==Girl)FinishCompanion();
   const FRotator Facing(0,Spot->Yaw+A->Turn,0);FString Ignore;
-  S.Male=Spot->Position;S.Rotations[0]=Facing;if(ActivitySettles(A->Anchor))SettleOnFloor(S.Male,Facing.Yaw,A->Id);
+  S.Male=Spot->Position;S.Rotations[0]=Facing;if(ActivitySettles(*Spot->Name))SettleOnFloor(S.Male,Facing.Yaw,A->Id);
   // In the city she stands a little behind his side: what he faces (a vending machine 1.2 m wide, a shelf) is in front, and
   // level with him she was inside it; a prop without collision is not seen by the settle.
-  auto& Agent=S.Agents[Girl-1];Agent.Position=S.Male+Facing.RotateVector(FVector(OKStreetCityMode()?-60.f:0.f,110,0));if(ActivitySettles(A->Anchor))SettleOnFloor(Agent.Position,Facing.Yaw,A->Id);Agent.Held=true;S.Rotations[Girl]=Facing;
+  auto& Agent=S.Agents[Girl-1];Agent.Position=S.Male+Facing.RotateVector(FVector(OKStreetCityMode()?-60.f:0.f,110,0));if(ActivitySettles(*Spot->Name))SettleOnFloor(Agent.Position,Facing.Yaw,A->Id);Agent.Held=true;S.Rotations[Girl]=Facing;
   if(!OKPrewarmCrowdRuntimeAction(this,Girl,A->FemaleClip,Ignore)){Error=OKT(TEXT("ui.outing.action_not_ready_label"))+Ignore;Agent.Held=false;return false;}
   // He does the same thing beside her unless the activity names his own action.
   const TCHAR* MaleClip=A->MaleClip?A->MaleClip:A->FemaleClip;
@@ -1048,7 +1059,7 @@ bool AOKStreetSocialScene::StartOutingActivity(int32 Girl,const FString& Activit
    // exactly there he was inside it, and the camera between their heads with him, the view one white counter (activity
    // audit 11-09). Each of the two goes to the nearest open floor round where they were put, on the near side of what
    // they face first. A seat, a bench, a bed or a pool is meant to be sat or lain in: those keep the spot.
-   if(ActivitySettles(A->Anchor)){SettleOnFloor(S.Male,Spot->Yaw,A->Id);FVector& Her=S.Agents[Girl-1].Position;Her=S.Male+FRotator(0,Spot->Yaw,0).RotateVector(FVector(0,110,0));SettleOnFloor(Her,Spot->Yaw,A->Id);}
+   if(ActivitySettles(*Spot->Name)){SettleOnFloor(S.Male,Spot->Yaw,A->Id);FVector& Her=S.Agents[Girl-1].Position;Her=S.Male+FRotator(0,Spot->Yaw,0).RotateVector(FVector(0,110,0));SettleOnFloor(Her,Spot->Yaw,A->Id);}
   }
  }
  // Which activity this is, also when it starts where they already stand (no walk, no ArriveOuting): without it reading
