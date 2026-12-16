@@ -118,6 +118,30 @@ pub unsafe extern "C" fn ok_card_absent_mods_in(game:*const c_char,card:*const c
     match result{Ok(absent)=>{write_err(msg,cap,&absent.join("\n"));0},Err(e)=>{write_err(msg,cap,&e);-1}}
 }
 
+/// **Where the player's game is, when the settings do not say** (`oklib::discover_installation`). `card` may be null:
+/// then only the library's own `meta.mods_dir` is asked. Writes `<game path>\n<which step found it>` into `msg` and
+/// returns 0; -1 when nothing could be found (and `msg` says why there is nothing to say). Nothing here searches a
+/// disk. The caller decides what to do with it -- the reader writes it into 設定 › 遊戲目錄 and says on screen which
+/// step it came from (2026-12-17: a package's first open had no game and called five installed mods missing).
+#[no_mangle]
+pub unsafe extern "C" fn ok_discover_installation(card:*const c_char,lib:*const c_char,current:*const c_char,msg:*mut c_char,cap:i32)->i32 {
+    let result=std::panic::catch_unwind(||{
+        let lib=cstr_opt(lib).filter(|l|!l.is_empty()).ok_or("base library path required")?;
+        let card=cstr_opt(card).filter(|c|!c.is_empty());
+        // `current` is what the settings hold now: a real installation ends this with "nothing to find", anything else
+        // (gone, moved, or never an installation) is searched past and replaced.
+        let current=cstr_opt(current).filter(|c|!c.is_empty());
+        crate::oklib::discover_installation(card.as_deref().map(std::path::Path::new),std::path::Path::new(&lib),
+            current.as_deref().map(std::path::Path::new))
+            .ok_or_else(||"no installation found: the card is not inside one and the mod index names none that is \
+                on this machine".to_string())
+    }).unwrap_or_else(|_|Err("discover_installation: panic".into()));
+    match result{
+        Ok((game,how))=>{write_err(msg,cap,&format!("{}\n{how}",game.display()));0}
+        Err(e)=>{write_err(msg,cap,&e);-1}
+    }
+}
+
 /// One mod's section of a card's `okMx` (Tools/ok-extract/src/okmods.rs; the mod host's card data, e.g. `pair-counter`
 /// written when a one-on-one ends): its data bytes into `data` (up to `cap`) and its version into `version`. Returns the
 /// data length (more than `cap`: nothing copied, call again with that much room), -2 when the card has no section for

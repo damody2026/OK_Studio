@@ -658,7 +658,11 @@ fn parse_material_editor(
     out.extend(disabled);
     out.extend(shadows_only);
     if !out.is_empty() && card_diagnostics_enabled() {
-        eprintln!("ok-extract: material editor renderer off {}", out.len());
+        // **Which ones**, not just how many: a count cannot be acted on. 拾光's two white puff sleeves are missing
+        // from her upper arms and this line said `off 7` without naming one of the seven (2026-12-17).
+        let mut names: Vec<String> = out.iter().map(|(ot, coord, slot, name)| format!("{ot}/{coord}/{slot} {name}")).collect();
+        names.sort();
+        eprintln!("ok-extract: material editor renderer off {}: {}", out.len(), names.join(", "));
     }
 }
 fn parse_material_editor_visibility(plugin:&Value,out:&mut std::collections::HashSet<(i32,i32,i32,String)>,requested:&str) {

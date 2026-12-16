@@ -2879,6 +2879,52 @@ fn card_uncensor_guids(card: &Path) -> Vec<String> {
 }
 
 /// The game's zipmods an original card names by GUID (sideloader resolve list, uncensor choices).
+/// **Where the player's game is, when nobody has said.** A package carries no game directory, so a card opened from
+/// one has no `mods/` to draw from: 拾光 came out with 26 parts and the original's default brown hair, and seven mods
+/// were called missing although five of them were installed on that very machine (2026-12-17). Nothing here searches
+/// a disk; each step asks a place that already knows:
+///
+/// 1. **The card's own folder.** A card under `<game>/UserData/chara/...` names its game by where it sits.
+/// 2. **The index's `meta.mods_dir`.** The library was built from an installation; if that folder is still there,
+///    that is the game. (On the machine that built the package this is the builder's path -- it only answers when
+///    the same path exists here, which is the case the user hits when they open the package on that machine.)
+///
+/// The registry is **not** a third step: Illusion's `HKCU\Software\illusion\<game>` holds the Unity player's screen
+/// settings and nothing else -- no install path (checked on this machine, 2026-12-17). Returns the game directory
+/// and which step found it, for the line the reader shows.
+///
+/// `current` is the folder the settings name now. A folder that is a real installation is left alone and `None` comes
+/// back: there is nothing to find. A folder that is **not** one -- gone, moved, or wrong in the first place (the
+/// settings once held `E:/OpenKoikatsu`, this checkout, because an earlier rule here accepted `UserData` + `mods`) --
+/// counts as nothing set, so the search runs and the answer replaces it. The caller writes what comes back, so a bad
+/// setting is not permanent. **A folder the user named themselves is replaced too when it is not an installation**;
+/// pointing the reader at a bare `mods/` tree, which the CLI accepts, is therefore not kept here.
+pub fn discover_installation(card: Option<&Path>, lib: &Path, current: Option<&Path>)
+    -> Option<(PathBuf, &'static str)> {
+    // **`abdata` is what makes a folder an installation**, and `UserData` beside it (the same test as
+    // `FKKLocalMods::Build`). `UserData` + `mods` without `abdata` is not enough: this very checkout has both, so a card
+    // kept in `ref/png/` was answered with `E:/OpenKoikatsu`, that went into the settings, and every card opened after it
+    // looked for its zipmods in a tree that has none -- 拾光 came out with the same 26 parts the fix was meant to cure
+    // (2026-12-17).
+    let is_game = |dir: &Path| dir.join("abdata").is_dir() && dir.join("UserData").is_dir();
+    if let Some(set) = current {
+        if !set.as_os_str().is_empty() && is_game(set) { return None; }
+    }
+    if let Some(card) = card {
+        for dir in card.ancestors().skip(1) {
+            if is_game(dir) { return Some((dir.to_path_buf(), "the card's own folder")); }
+        }
+    }
+    let built_from = crate::modsindex::open(lib)?.built_from().to_owned();
+    if built_from.is_empty() { return None; }
+    let mods = PathBuf::from(&built_from);
+    let game = mods.parent()?;
+    if mods.is_dir() && is_game(game) {
+        return Some((game.to_path_buf(), "the folder the mod index was built from"));
+    }
+    None
+}
+
 /// **`OK_DIAG=1`: the head's own mesh names, when her head comes from a third-party mod** (2026-12-17). A mod head
 /// may carry the hair in the head model itself, and then `hair=0 acc_hair=0` is the right reading of a character who
 /// is not bald -- the only way to tell is to look at what the head is made of. Empty when the card's head is the
@@ -6137,6 +6183,72 @@ mod refused_conversion_tests {
             "and it must not count as a failure: that blames the card for this machine's mod folder");
         assert!(unevaluated.message().contains("3 zipmod"),
             "and it must say how many are missing, or nobody can act on it");
+    }
+}
+
+#[cfg(test)]
+mod discover_installation_tests {
+    use std::fs;
+
+    /// **A folder is an installation only when it has bdata.** This checkout has UserData/ and mods/ and no
+    /// bdata, and the first rule (`abdata` OR (`UserData` AND `mods`)) answered a card kept in `ref/png/`
+    /// with the checkout itself. The reader writes what it is told into the settings, so every card opened after that
+    /// one looked for its zipmods in a tree with none: 拾光 came out of the fresh package with the same 26 parts and
+    /// the default hair that the fix was written to cure (2026-12-17). Making `is_game` accept
+    /// `UserData` + `mods` again turns this test red.
+    #[test]
+    fn a_tree_with_userdata_and_mods_but_no_abdata_is_not_an_installation() {
+        let tmp = std::env::temp_dir().join(format!("ok-discover-{}", std::process::id()));
+        let checkout = tmp.join("checkout");
+        let game = tmp.join("game");
+        for d in [checkout.join("UserData"), checkout.join("mods"), checkout.join("ref/png"),
+                  game.join("abdata"), game.join("UserData"), game.join("mods")] {
+            fs::create_dir_all(&d).expect("the test tree");
+        }
+        let card_in_checkout = checkout.join("ref/png/card.png");
+        let card_in_game = game.join("UserData/chara/female/card.png");
+        fs::create_dir_all(card_in_game.parent().unwrap()).expect("the card folder");
+        for f in [&card_in_checkout, &card_in_game] { fs::write(f, b"not a real png").expect("the card"); }
+
+        // The library is given as a path that holds no index, so only the card's own ancestors can answer: an
+        // installation is found or nothing is.
+        let no_lib = tmp.join("no-library");
+        assert_eq!(super::discover_installation(Some(&card_in_checkout), &no_lib, None), None,
+            "a checkout with UserData/ and mods/ but no abdata/ must not pass as a game");
+        let found = super::discover_installation(Some(&card_in_game), &no_lib, None);
+        assert_eq!(found.as_ref().map(|(p, how)| (p.as_path(), *how)), Some((game.as_path(), "the card's own folder")),
+            "a card inside a real installation is answered with it");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// **A folder the settings already hold is searched past when it is not an installation.** Writing the answer into
+    /// the settings is what makes a wrong one permanent, so the wrong one has to be recognised on the next open: the
+    /// settings held `E:/OpenKoikatsu` for every card after 拾光 (2026-12-17). The same path also covers the game
+    /// being moved -- the old folder stops being an installation, so the search runs again. A folder that **is** one
+    /// is left alone, or every open would hunt for a game it already has.
+    #[test]
+    fn a_configured_folder_that_is_not_an_installation_is_searched_past() {
+        let tmp = std::env::temp_dir().join(format!("ok-discover-set-{}", std::process::id()));
+        let not_a_game = tmp.join("checkout");
+        let game = tmp.join("game");
+        for d in [not_a_game.join("UserData"), not_a_game.join("mods"), game.join("abdata"), game.join("UserData")] {
+            fs::create_dir_all(&d).expect("the test tree");
+        }
+        let card = game.join("UserData/chara/female/card.png");
+        fs::create_dir_all(card.parent().unwrap()).expect("the card folder");
+        fs::write(&card, b"not a real png").expect("the card");
+        let no_lib = tmp.join("no-library");
+
+        // Set to the checkout: not an installation, so the search runs and the card's own game replaces it.
+        let found = super::discover_installation(Some(&card), &no_lib, Some(&not_a_game));
+        assert_eq!(found.as_ref().map(|(p, _)| p.as_path()), Some(game.as_path()),
+            "a configured folder with no abdata/ must be searched past");
+        // Set to the game itself: there is nothing to find, and the open must not be told to change anything.
+        assert_eq!(super::discover_installation(Some(&card), &no_lib, Some(&game)), None,
+            "a configured folder that is an installation is left alone");
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }
 

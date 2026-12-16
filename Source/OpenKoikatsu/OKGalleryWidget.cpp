@@ -2371,6 +2371,37 @@ void UOKCharacterController::StartLoad3D(bool bAppearanceGeometryOnly)
 				{auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("path"),Gone); ScreenNote(9,10.f,FColor::Orange,OKReaderMsg(TEXT("reader.load.no_mods_folder"),Args));}
 			UE_LOG(LogTemp,Warning,TEXT("OK load3d: the game folder in the settings has no mods/: %s"),*Gone);
 		}
+		// **Nobody has said where the game is, or what is set is not an installation.** The first is every first open
+		// of a fresh package: 拾光 came out with 26 parts and the original's default brown hair while seven mods were
+		// called missing -- five of them installed on that very machine. The second is how a wrong answer used to
+		// stick: the settings held `E:/OpenKoikatsu`, this checkout, and every card after it looked for its zipmods in
+		// a tree that has none (both 2026-12-17). So a folder that is not an installation (`abdata` + `UserData`) is
+		// treated as nothing set and searched past -- `ok_discover_installation` decides that, and answers "nothing to
+		// find" for a real one. It searches no disk; it asks the card's own folder, then the index's `meta.mods_dir`.
+		// Also covers the game being moved, which leaves the old path behind in the settings.
+		{
+			// `CardPath` is decided further down; in this branch it is the selected entry's own path.
+			const FString CardHere=Entries.IsValidIndex(SelectedIndex)?Entries[SelectedIndex].Path:FString();
+			const FString Before=EffectiveGameRoot;
+			FString Found,How,Why;
+			if(FOkSession::DiscoverInstallation(CardHere,EffectiveGameRoot,Found,How,Why))
+			{
+				EffectiveGameRoot=Found;
+				UKKGameRoot::SetUserRoot(Found);
+				if(ReaderScreen)ReaderScreen->RefreshGameRootPage();
+				UE_LOG(LogTemp,Display,TEXT("OK load3d: the game folder was %s; using %s (%s)"),
+					Before.IsEmpty()?TEXT("not set"):*FString::Printf(TEXT("%s, which is not an installation"),*Before),*Found,*How);
+				auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("path"),Found);Args->SetStringField(TEXT("how"),How);
+				ScreenNote(9,8.f,FColor::Yellow,OKReaderMsg(TEXT("reader.load.game_root_found"),Args));
+			}
+			// Nothing was found. With a real installation set that is the normal answer ("nothing to find") and must
+			// stay silent; it is only worth saying when the reader is left with no game at all.
+			else if(EffectiveGameRoot.IsEmpty())
+			{
+				UE_LOG(LogTemp,Warning,TEXT("OK load3d: no game folder is set and none could be found (%s); the card opens from the base library alone"),*Why);
+				ScreenNote(9,10.f,FColor::Orange,OKReaderT(TEXT("reader.load.game_root_unset")));
+			}
+		}
 		// **A card of the other game is no longer stopped here.** It used to be: the open could only read that game's
 		// vanilla data out of that game's installation, so a Koikatsu 1 card on a machine with only Sunshine was told
 		// 「到 設定 › 遊戲目錄 指到 Koikatsu 1 的安裝」 -- an installation the player does not have, which is a card
@@ -2523,10 +2554,15 @@ void UOKCharacterController::StartLoad3D(bool bAppearanceGeometryOnly)
 		const double CatalogueStart=FPlatformTime::Seconds();
 		if(Job->bOk)Job->PairJson=Job->Session.NativeAnimationPairs();
 		if(FPlatformMisc::GetEnvironmentVariable(TEXT("OK_LOAD_PROFILE"))==TEXT("1"))UE_LOG(LogTemp,Display,TEXT("OKGUI_WORKER pair_catalogue_ms=%.3f"),(FPlatformTime::Seconds()-CatalogueStart)*1000.);
-		AsyncTask(ENamedThreads::GameThread, [Weak, Gen, Job]()
+		AsyncTask(ENamedThreads::GameThread, [Weak, Gen, Job, GameRoot]()
 		{
 			if (UOKCharacterController* Widget = Weak.Get())
 			{
+				// Which installation this open actually read, for the questions asked after it (the absent-mods
+				// check). It is not always the folder in the settings: a card inside another game opens from that
+				// one, and asking the configured tree instead called 55 of 索尼娅's mods missing while her 58 parts
+				// were on screen, out of the 60 zipmods that same open had read (2026-12-17).
+				Widget->OpenedGameRoot = GameRoot;
 				Widget->FinishLoad3D(Gen, MoveTemp(Job->Session), Job->bOk, Job->Err,Job->Mods,Job->Physics,Job->PairJson);
 			}
 		});
@@ -2861,7 +2897,7 @@ void UOKCharacterController::FinishPreparedPreview(AKKPreviewActor* Actor,bool b
 	// bLoadInFlight is still true, so the sprayer stays off and left-drag orbits.
 	SetModelLayout(bModelLayout);
 	RestorePairAfterReload();
-	if(bOk)CheckAbsentMods(CardPath,LoadGeneration);
+	if(bOk)CheckAbsentMods(CardPath,LoadGeneration,OpenedGameRoot);
     if(bOk)WarmClothingPreviews();
 	// The mods hear of the card (character_load, or outfit_change for another outfit of the same card).
 	if(bOk)OKReaderMods::Loaded(this,CardPath,OutfitIndex);
@@ -2877,15 +2913,15 @@ void UOKCharacterController::FinishPreparedPreview(AKKPreviewActor* Actor,bool b
 static TAutoConsoleVariable<int32> CVarOKReaderMissingModsShown(TEXT("ok.Reader.MissingModsShown"),25,
 	TEXT("How many absent mods the on-screen note after a load lists; past that it says how many more are in the log."));
 
-void UOKCharacterController::CheckAbsentMods(const FString& Card,int32 Generation)
+void UOKCharacterController::CheckAbsentMods(const FString& Card,int32 Generation,const FString& Game)
 {
 	if(Card.IsEmpty())return;
 	TWeakObjectPtr<UOKCharacterController> Weak(this);
 	const int64 Busy=OKBusy::Begin(OKReaderT(TEXT("reader.load.busy_check_mods")));
-	UE::Tasks::Launch(TEXT("OKAbsentMods"),[Weak,Card,Generation,Busy]()
+	UE::Tasks::Launch(TEXT("OKAbsentMods"),[Weak,Card,Generation,Busy,Game]()
 	{
 		TArray<FString> Absent;FString Error;
-		const bool bRead=FOkSession::AbsentCardMods(Card,Absent,Error);
+		const bool bRead=FOkSession::AbsentCardModsIn(Game,Card,Absent,Error);
 		OKBusy::End(Busy);
 		AsyncTask(ENamedThreads::GameThread,[Weak,Card,Generation,bRead,Absent=MoveTemp(Absent),Error]()
 		{

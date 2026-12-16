@@ -308,6 +308,9 @@ impl Db {
         Some(Db { conn: Mutex::new(conn), rows, built_from })
     }
 
+    /// The `mods/` folder this index was built from (`meta.mods_dir`), as it was named on the machine that built it.
+    pub fn built_from(&self) -> &str { &self.built_from }
+
     /// When this database was built, as `write` recorded it (`meta.built_at_unix`), or 0 when it does not say.
     /// Shown by the reader beside its rebuild button: a rebuild is a thing the user does, and the one thing they
     /// need to decide whether to do it is when it last happened.

@@ -1960,6 +1960,37 @@ bool FOkSession::AbsentCardMods(const FString& Card,TArray<FString>& Absent,FStr
  if(Result!=0){Error=Text;return false;}
  Text.ParseIntoArrayLines(Absent);return true;
 }
+bool FOkSession::AbsentCardModsIn(const FString& Game,const FString& Card,TArray<FString>& Absent,FString& Error){
+ // **The installation this card's open used**, which is not always the one in the settings: a card inside another
+ // game opens from that one, and asking the configured tree instead listed 55 of 索尼娅's mods as missing while her
+ // 58 parts were on screen, drawn from the 60 zipmods that same open had read (2026-12-17). Empty: falls back to
+ // OK_GAME_ROOT, as the old entry point did.
+ OKPrepareCardEnvironment();TArray<char> Buffer;Buffer.SetNumZeroed(16384);
+ const FTCHARToUTF8 GameUtf8(*Game);
+ const int32 Result=ok_card_absent_mods_in(Game.IsEmpty()?nullptr:GameUtf8.Get(),
+  TCHAR_TO_UTF8(*FPaths::ConvertRelativePathToFull(Card)),Buffer.GetData(),Buffer.Num());
+ const FString Text=UTF8_TO_TCHAR(Buffer.GetData());Absent.Reset();
+ if(Result!=0){Error=Text;return false;}
+ Text.ParseIntoArrayLines(Absent);return true;
+}
+bool FOkSession::DiscoverInstallation(const FString& Card,const FString& Current,FString& Game,FString& How,FString& Error){
+ OKPrepareCardEnvironment();char Buffer[2048]{};
+ const FString Configured=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_BASE_LIBRARY"));
+ const FString Lib=Configured.IsEmpty()
+  ?FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir()/TEXT("IndependentResources/base_v1")):Configured;
+ const FTCHARToUTF8 CardUtf8(*(Card.IsEmpty()?FString():FPaths::ConvertRelativePathToFull(Card)));
+ const FTCHARToUTF8 LibUtf8(*Lib);
+ // What the settings hold now: a real installation gets left alone, anything else is searched past and replaced, so a
+ // folder that was wrong once does not stay wrong (the settings once held this checkout, 2026-12-17).
+ const FTCHARToUTF8 CurrentUtf8(*Current);
+ const int32 Result=ok_discover_installation(Card.IsEmpty()?nullptr:CardUtf8.Get(),LibUtf8.Get(),
+  Current.IsEmpty()?nullptr:CurrentUtf8.Get(),Buffer,UE_ARRAY_COUNT(Buffer));
+ const FString Text=UTF8_TO_TCHAR(Buffer);
+ if(Result!=0){Error=Text;Game.Empty();How.Empty();return false;}
+ FString Rest;if(!Text.Split(TEXT("\n"),&Game,&Rest)){Game=Text;Rest.Empty();}
+ How=Rest.TrimStartAndEnd();Game=Game.TrimStartAndEnd();
+ return !Game.IsEmpty();
+}
 bool FOkSession::CardModSection(const FString& Card,const FString& ModId,bool& bFound,int32& Version,TArray<uint8>& Data,FString& Error){
  const FTCHARToUTF8 CardUtf8(*FPaths::ConvertRelativePathToFull(Card));const FTCHARToUTF8 IdUtf8(*ModId);
  char Buffer[1024]{};uint32_t V=0;bFound=false;Data.SetNumUninitialized(4096);

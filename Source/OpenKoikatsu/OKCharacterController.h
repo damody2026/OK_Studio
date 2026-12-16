@@ -1017,6 +1017,10 @@ public:
   *  beside it. Saved/AppearanceEditor itself when the card has none. */
  static FString AppearanceWorkFolder(const FString& CardPath);
 	FString PreviewCardPath;
+	// The installation the last open actually read (StartLoad3D's effective game root, empty for portable cards):
+	// what the questions asked after an open must use, not the folder in the settings -- the two differ whenever a
+	// card opens from its own game (2026-12-17).
+	FString OpenedGameRoot;
 	/**
 	 * Which list entry the character ON SCREEN came from, INDEX_NONE when none is loaded. Selecting a card moves
 	 * SelectedIndex at once, while the character stays until it is loaded, so "the selected card" and "the card being
@@ -1169,7 +1173,7 @@ public:
 	// with the same key, as AddOnScreenDebugMessage does.
 	void ScreenNote(int32 Key, float Seconds, const FColor& Color, const FString& Text);
 	/** After a load: the mods the card names that its open found nowhere, on screen (worker; OKBusy while it runs). */
-	void CheckAbsentMods(const FString& Card,int32 Generation);
+	void CheckAbsentMods(const FString& Card,int32 Generation,const FString& Game);
 	// Cards in the list that could not be read or opened: the list marks them instead of leaving them out.
 	TMap<FString, FString> UnopenableCards;
 	double FpsShownAt = 0.;

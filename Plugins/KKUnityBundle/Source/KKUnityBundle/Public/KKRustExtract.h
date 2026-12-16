@@ -143,6 +143,15 @@ public:
  /** The mods an original card names that opening it would not find (base library, zipmods beside the card, the KKS
   *  installation). Empty for OK cards. Reads manifests: call off the game thread. */
  static bool AbsentCardMods(const FString& Card,TArray<FString>& Absent,FString& Error);
+ /** AbsentCardMods against the installation the open used (StartLoad3D's effective game root; empty: OK_GAME_ROOT).
+  *  Use this one: the card's own game and the folder in the settings are not always the same tree, and the answer is
+  *  about whichever was opened. Reads manifests: call off the game thread. */
+ static bool AbsentCardModsIn(const FString& Game,const FString& Card,TArray<FString>& Absent,FString& Error);
+ /** Where the player's game is when the game-directory setting does not say: the card's own folder, else the folder
+  *  this library's mod index was built from. Searches no disk. How is the step that answered, for the screen.
+  *  Current is the folder the settings hold now: a real installation (abdata + UserData) answers false with
+  *  "nothing to find", anything else -- gone, moved, or never an installation -- is searched past and replaced. */
+ static bool DiscoverInstallation(const FString& Card,const FString& Current,FString& Game,FString& How,FString& Error);
  /** One mod's section of a card's okMx (the mod host's card data): bFound false when the card has none for the mod.
   *  Set (or bRemove) rewrites the card file in place, every other section and the card's identity kept. */
  static bool CardModSection(const FString& Card,const FString& ModId,bool& bFound,int32& Version,TArray<uint8>& Data,FString& Error);

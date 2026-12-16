@@ -55,6 +55,12 @@ int32_t ok_breed_file(int32_t op,const char* a,const char* b,uint64_t seed,const
    the configured one -- two trees, one screen. */
 int32_t ok_card_absent_mods(const char* card, char* msg, int32_t cap);
 int32_t ok_card_absent_mods_in(const char* game, const char* card, char* msg, int32_t cap);
+/* Where the player's game is when the settings do not say: the card's own folder, else the folder the library's mod
+   index was built from. `card` may be null. `current` is the folder the settings hold now (may be null): a real
+   installation (abdata + UserData) answers -1 "nothing to find", anything else -- gone, moved, or never an
+   installation -- is searched past, so a wrong setting is not permanent. Writes "<game path>\n<which step found it>"
+   and returns 0; -1 with the reason in `msg` when there is nothing to answer. Searches no disk. */
+int32_t ok_discover_installation(const char* card, const char* lib, const char* current, char* msg, int32_t cap);
 /* One mod's section of a card's okMx: get returns the data length (> cap: nothing copied), -2 none, -1 error; set
    (remove != 0 removes) returns 0 or -1. The card file is rewritten in place, its identity kept. */
 int32_t ok_card_mod_section_get(const char* card, const char* mod_id, uint32_t* version, uint8_t* data, int32_t cap, char* error, int32_t error_cap);

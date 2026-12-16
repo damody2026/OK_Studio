@@ -1,3 +1,25 @@
+## 2026-12-17 包里的執行檔不能從 checkout 複製：staging 產的 364 MB 與 Development 的 426 MB 不是同一種
+
+完整包 `Full-20261217` 要換上帶著新修正的讀卡器，為了省掉重打包，把 checkout 的
+`Binaries\Win64\OpenKoikatsu.exe`（426,691,584 bytes，`Build.bat OpenKoikatsu Win64 Development` 建的）
+直接複製到包的 stage 底下，蓋掉原本那支 **364,345,856 bytes**（UAT staging 產的）。包裡的讀卡器**開不起來**，
+在控制頻道上來之前就退出：
+
+```
+Assertion failed: IsValid() [File:...\Runtime\Core\Public\Templates\SharedPointer.h] [Line: 1133]
+LogExit: Executing StaticShutdownAfterError
+```
+
+同樣是 `OpenKoikatsu Win64 Development`，但 staging（`BuildCookRun`）產出的那支與 `Build.bat` 產出的不是同一種
+（旗標、global shader 與 cook 的搭配都綁在 staging 那一輪），放進 cooked＋pak 的環境就直接 assert。**光看檔案大小
+差 62 MB 也看不出對錯**，而打包腳本的自檢只看檔案在不在，這種換法在清單上永遠是綠的。
+
+- **包裡的執行檔只能由 staging 產生**：要換程式就重跑 stage 與組裝（新 tag），不要手動複製 exe。
+  `ok-extract.exe` 與 `mods_index.db` 這類不被 UE 連結的檔案可以直接換，出問題的只有遊戲執行檔。
+- 換之前先備份被蓋掉的那支（這次留了 `.bak-20261217`），**換完立刻跑 `Tools/tests/package_reader_smoke.lua`**：
+  它抓得到（`the reader (pid N) exited before its channels came up`），檔案清單式的自檢抓不到。
+- 還原後重跑同一支 smoke 確認包回到可用，再去重打包；不要把一個只在清單上成立的「換好了」交出去。
+
 ## 2026-12-17 「全是同一组预设长发」不是缺 mod：索引被按**库**挑，而不是按**那棵树**
 
 20 张 KK1 卡在三种游戏目录下，背发全是同一组 `cf_hair_idol_b_01..04`（KK1 的 0 号预设长发）。
