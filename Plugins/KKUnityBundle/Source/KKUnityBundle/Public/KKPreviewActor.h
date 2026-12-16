@@ -489,6 +489,11 @@ public:
 	int32 PairPhysicsUsers=0;
 	bool bGalleryPhysics=false;
 	void UpdateHeadLookTarget();
+	/** A head target given while a pair's solve was writing the session (SetHeadLookTarget), handed to it now. */
+	void FlushHeadLookTarget();
+	bool bHeadLookPending=false,bHeadLookPendingEnabled=false;FVector HeadLookPendingUnity=FVector::ZeroVector;
+	/** Session.EyeLookPatternCount() as last asked while no pair solve ran (it never changes for a session). */
+	int32 EyeLookPatternsKnown=-1;
 	bool bHeadLookFollowCamera=false;
     bool bHeadLookPoseDirty=false;
     bool bBodyReactionPoseDirty=false;

@@ -10950,7 +10950,10 @@ bool AKKPreviewActor::SetEyeDull(float PupilScale,bool bHideHighlight)
 }
 bool AKKPreviewActor::SetEyeLookTarget(FVector Target,int32 Pattern,bool Enabled)
 {
-    if(Target.ContainsNaN() || Pattern<0 || Pattern>=Session.EyeLookPatternCount()) return false;
+    // The count never changes for a session: asked while no pair solve runs, kept for while one does (asking then waited
+    // for the whole solve in the middle of the frame, the H scene's gaze every frame; 2026-12-16).
+    if(EyeLookPatternsKnown<0||!Session.IsSharedSolveRunning())EyeLookPatternsKnown=Session.EyeLookPatternCount();
+    if(Target.ContainsNaN() || Pattern<0 || Pattern>=EyeLookPatternsKnown) return false;
     EyeLookWorldTarget=Target;EyeLookPattern=Pattern;bEyeLookTracking=Enabled;bEyeLookFollowCamera=false;
     return true;
 }
@@ -10980,6 +10983,7 @@ bool AKKPreviewActor::FollowHeadLookCamera(bool Enabled)
 {
     if(Enabled&&!StudioCam)return false;
     const FVector Local=Enabled?GetActorTransform().InverseTransformPosition(StudioCam->GetActorLocation()):FVector::ZeroVector;
+    bHeadLookPending=false; // given after it: this one wins
     if(!Session.SetHeadLook(FVector(-Local.X/100.f,Local.Z/100.f,Local.Y/100.f),Enabled))return false;
     bHeadLookFollowCamera=Enabled;bHeadLookPoseDirty=true;return true;
 }
@@ -10987,12 +10991,26 @@ bool AKKPreviewActor::SetHeadLookTarget(FVector World,bool Enabled)
 {
     if(World.ContainsNaN())return false;
     const FVector Local=Enabled?GetActorTransform().InverseTransformPosition(World):FVector::ZeroVector;
-    if(!Session.SetHeadLook(FVector(-Local.X/100.f,Local.Z/100.f,Local.Y/100.f),Enabled))return false;
+    const FVector Unity(-Local.X/100.f,Local.Z/100.f,Local.Y/100.f);
+    // While a pair's solve writes the session, the target is kept and handed over before the next solve is launched
+    // (UpdateHeadLookTarget, in the pair's Advance): the solve running now could not take it anyway, and giving it here
+    // made the H scene's gaze (TickLook, every frame) wait for the whole solve in the middle of the frame, 1.6 ms a frame
+    // (ok.HScene.Gaze 1 vs 0: 96 vs 114 FPS, 2026-12-16, Docs/H_SCENE_120FPS_PLAN.md).
+    if(Session.IsSharedSolveRunning()){bHeadLookPending=true;bHeadLookPendingEnabled=Enabled;HeadLookPendingUnity=Unity;}
+    else{bHeadLookPending=false;if(!Session.SetHeadLook(Unity,Enabled))return false;}
     if(Enabled)bHeadLookFollowCamera=false;
     bHeadLookPoseDirty=true;return true;
 }
+void AKKPreviewActor::FlushHeadLookTarget()
+{
+    if(!bHeadLookPending)return;
+    bHeadLookPending=false;
+    if(!Session.SetHeadLook(HeadLookPendingUnity,bHeadLookPendingEnabled))
+        UE_LOG(LogTemp,Warning,TEXT("Head look target given during the pair's solve was refused by the session (%s)"),*GetName());
+}
 void AKKPreviewActor::UpdateHeadLookTarget()
 {
+    FlushHeadLookTarget();
     if(!bHeadLookFollowCamera||!StudioCam)return;
     const FVector Local=GetActorTransform().InverseTransformPosition(StudioCam->GetActorLocation());
     Session.SetHeadLook(FVector(-Local.X/100.f,Local.Z/100.f,Local.Y/100.f),true);

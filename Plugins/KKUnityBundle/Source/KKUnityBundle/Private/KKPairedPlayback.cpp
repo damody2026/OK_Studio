@@ -215,6 +215,8 @@ void AKKPairedPlayback::Tick(float DeltaSeconds) {
 }
 void AKKPairedPlayback::Stop() {
 	SyncAsync();
+	// A head target given during the last solve is handed over now: no Advance comes to do it.
+	for(AKKPreviewActor* Actor:{FemaleActor.Get(),MaleActor.Get()})if(IsValid(Actor))Actor->FlushHeadLookTarget();
 	SetThird(nullptr,FString(),false);
 	if(bPairPhysics){if(IsValid(FemaleActor))FemaleActor->RemovePairPhysics();if(IsValid(MaleActor))MaleActor->RemovePairPhysics();bPairPhysics=false;}
 	if(bActive) {if(IsValid(FemaleActor)){FemaleActor->SetCoordinatedPlayback(false);FemaleActor->CloseVaginaOpening();FemaleActor->ClearThighJiggle();FemaleActor->SetActorTickEnabled(OldFemaleTick);}if(IsValid(MaleActor)){MaleActor->SetCoordinatedPlayback(false);MaleActor->SetActorTickEnabled(OldMaleTick);}}

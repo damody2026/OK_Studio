@@ -88,6 +88,8 @@ class KKUNITYBUNDLE_API FOkSession
 public:
 	/** Task has this session in a solve with others: from here every use of the session waits for it. */
 	void SetSharedSolve(const UE::Tasks::FTask& Task) { Handle.Shared = Task; }
+	/** A solve with others is writing this session now (asked without waiting for it): a use now waits for the whole solve. */
+	bool IsSharedSolveRunning() const { return Handle.Shared.IsValid() && !Handle.Shared.IsCompleted(); }
 	/** Solve the game-animation frame at Time on a worker; the game thread keeps drawing meanwhile. The next use of
 	 *  this session waits for it; FinishAsyncAnimFrame takes its result (false: none pending, or the frame failed). */
 	void LaunchAsyncAnimFrame(float Time, float DeltaSeconds);

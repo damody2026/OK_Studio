@@ -1161,6 +1161,38 @@ EGalCloth12（预设 2，不下指令）loop 129.9；同日 EGalCloth10 配对�
   是派出前的工作或解算本身变胖，**没有旧版二进位就分不出是哪一段**（wrap 那一家子是候选，派出前 ReadBulge 0.65～1.05）。
 - 只回答「哪一段变长了」，没有修。修法的方向（不在这一刀）：视线目标照 `UpdateHeadLookTarget` 那样在派出前设（`KKPairedPlayback.cpp:103` 那一排），不要在帧中间写 session。
 
+#### 2026-12-16：视线不再在帧中间等解算——Gaze 1 追上 Gaze 0（95.6 → 109.2 FPS）
+
+**改法**（`KKPreviewActor.cpp`、`KKPreviewActor.h`、`KKRustExtract.h`、`KKPairedPlayback.cpp`）：
+- `SetEyeLookTarget` 等的不是写入，是它读 `Session.EyeLookPatternCount()`（一个常数）。改成：没有配对解算在跑时照旧问、并记下；解算在跑时用记下的值，**不碰 session**。
+- `SetHeadLookTarget` 真的写 session（`SetHeadLook`）。改成：配对解算在跑时（`FOkSession::IsSharedSolveRunning`，不等待地问）**先记下**（同一个 actor 座标换算，值不变），
+  在下一次派出前那一排（`UpdateHeadLookTarget` → `FlushHeadLookTarget`，`KKPairedPlayback.cpp:103`）写进去；配对停止时也交出去。
+  **时序不变**：以前的写入要等这一帧派出的解算做完才写得进去，只赶得上下一次派出；现在一样是下一次派出前写。
+- `FollowHeadLookCamera` 之后叫的会盖掉先记下的那个（后来的赢，和以前循序写入一样）。
+- **读卡器、OK Studio、人群不受影响**：它们没有配对的共用解算（`IsSharedSolveRunning` 永远 false），走原本立刻写入那条路；
+  OK Studio 直接呼叫 `Session.SetHeadLook`（`OKSceneActor.cpp:2759`），没经过这两个函数。
+- **预设没动**：`ok.HScene.Gaze` 仍是 1，视线照原作的功能留着。
+
+**验证**（共用码规矩）：`cargo check` 两种通过；`cargo test --release --lib` 785 通过／0 失败／604 忽略（与对照相同）；UE `OpenKoikatsu` Development 与 `OpenKoikatsuEditor` 都建过、连结成功。Rust 没动。
+
+**量**（stage 改前 `E120PM1216`＝`842959127`，改后 `E120GZ1216`＝本笔；两次量测时 `git status` 只有生成档与本笔自己的档；沙盒 E120、1920×1080、独占、
+蘭（9）正常位锁住、`WLoop`、灰底、`orbit [0,12,200]`、`ok.ClothGpu 2`；同一行程 Gaze 1 0 交替 4 对、第一对当暖机丢掉、每格 6 次 `/fps` 0 笔丢弃）：
+
+| | Gaze 1 FPS | Gaze 0 FPS | Gaze 1 pair advance |
+|---|---|---|---|
+| 改前 | 97.7、97.0、92.1（平均 95.6） | 114.7、114.6、109.9（平均 113.1） | 3.0～3.4 ms |
+| 改后 | 106.7、111.4、109.6（平均 109.2） | 108.8、108.5、111.3（平均 109.5） | 5.5～5.9 ms |
+
+- **改后 Gaze 1 和 Gaze 0 已经没有差别**（109.2 对 109.5）：视线不再拖慢一帧。Gaze 1 从 95.6 到 109.2（+13.6 FPS，约 −1.3 ms）。
+- 改后的 109 比改前那一行程 Gaze 0 的 113 低约 0.3 ms：两个不同的游戏行程，在 0.6 ms 的散布里，**没有追到「114」这个数**，照实记。
+- trace（各 6 秒，Gaze 1）：`KK_SessionSharedWait` **改前每帧 1 次、3.82 ms；改后 0 次**；等待挪回 `Advance` 开头的 `KK_PairOKWait`（改后 2.79 ms／帧，和帧里其他工作重叠）。帧长平均 9.77 → 8.39 ms（中位 9.40 → 8.16）。
+- 安全网：两趟探针都关着，`OK session read during the pair's solve` **0 行**；`Head look target … refused` 0 行。
+
+**画面**（`Play-20261216T080423`＝改前、`Play-20261216T080830`＝改后，`control_shots/shot.0001～0009.png`；状态与 H 面板的视线读数两趟相同）：
+- 插入后静止（`InsertIdle`，视线表：眼与头看他的胯下）：前／侧／近三个角度 `image_diff` 只有 426～622 个像素不同（约 200 万里），集中在她眼睛附近（随机眨眼与眼动），身体与头的方向相同。
+- `WLoop`（眼看他的脸、头看镜头）：动画相位不同，不能逐像素比；看图两边都是头转向镜头、眼睛看过来。
+- **这一趟没有拍到「视线该转开」的情形**：经过的三个状态，规则给的目标都是他的胯下、他的脸、镜头，没有 `direction`。要验那一种，得找规则给 `direction` 的状态再拍一次。
+
 ## 2026-11-18 水槍（體外射精後）獨佔量測
 
 改動：`d3b94305d`（大腿晃動 morph 留在 CPU、可上色元件名單每秒重建）、`bbe276ac8`（搬運前的複製移到 worker）、`5dfb34bcb`（插入時面板讀數每 4 幀算一次）。之前在吵機器上量的數字（同時有別的 Unreal 在編譯、壓包）只拿來看方向，不拿來算省多少。
