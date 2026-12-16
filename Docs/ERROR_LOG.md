@@ -26,7 +26,7 @@ manifest 的 guid 正是它）。在缺那个 mod 的机器上重做，换来一
 目录层少一行的那种缺，根本到不了 `okAb` —— 所以一张掉了五套衣服的卡可以**完全没有 `okAb` chunk**。
 **判准问错了东西，绿就不代表好。**
 
-修法（`3a0…` 这一刀）：新增 `Tools/ok_card_gaps.lua`（目录层的缺件集合与 `worse`，每一句讯息都说出
+修法（`14ca0ffdf`）：新增 `Tools/ok_card_gaps.lua`（目录层的缺件集合与 `worse`，每一句讯息都说出
 「catalogue layer (outfit-gaps)」用的是哪一层的证据），接进两处：
 
 1. `remake` 在覆盖前，用**同一个量测**跑新旧两张（旧卡那时还在磁碟上，是唯一能同时量到两边的时刻）：
