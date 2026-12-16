@@ -284,6 +284,11 @@ local function open_card(cfg, card, game)
   local err = ""
   if result == "fail" or result == "hang" then
     err = one_line((why ~= "" and why .. "; " or "") .. (said ~= "" and said or (r.error or "")))
+  elseif bald then
+    -- 開起來了但沒有可畫的頭髮：**那句話也要留下來**。它帶著 `visible accessories: ...`，而那是
+    -- 分辨「真的光頭」與「頭髮被當成飾品所以沒算到」的唯一線索（2026-12-17：全量跑到 2,255 列時
+    -- 有 263 列是這一類、`absent` 還是空的，而當時這一欄是空的，只好事後再開一次才問得到）。
+    err = one_line(said)
   end
   if #refused > 0 then
     -- 原樣存檔（含卡名與遊戲目錄），TSV 只記幾行，報告時把檔案整段交回去。
@@ -432,15 +437,22 @@ end
 --
 -- 單線程跑出來的「超過 30 秒」會偏高，所以超過的先收著，最後**單獨**用 8 條執行緒各重開一次；
 -- 重開還是超過才算真的慢（協調者 2026-12-17）。結果寫 `recheck_slow.tsv`，不動原本那幾份。
-local function recheck_slow(cfg, shards)
+-- which = "slow"：單線程偏高的那些，用 recheck_threads 條執行緒各重開一次。
+-- which = "bald"：`has_hair=0` 的那些重開一次，為的是把 hair-check 那句話（`visible accessories: ...`）
+--   補進 `error` 欄 —— 這一輪開跑時那一欄對 bald 的列是空的。
+local function recheck_slow(cfg, shards, which)
+  which = which or "slow"
   local rows = {}
   for _, f in ipairs(path.glob(cfg.out, "cards_*.tsv")) do
     for line in io.lines((path.norm(f):gsub("/", "\\"))) do
-      local p, _, g, result = line:match("^([^\t]+)\t([^\t]*)\t([^\t]*)\t([^\t]*)")
-      if p and p ~= "path" and result == "slow" then rows[#rows + 1] = { card = p, game = g } end
+      local c = {}
+      for v in (line .. "\t"):gmatch("([^\t]*)\t") do c[#c + 1] = v end
+      local take = (which == "slow" and c[4] == "slow")
+        or (which == "bald" and c[10] == "0" and (c[2] == "kk" or c[2] == "kks"))
+      if c[1] and c[1] ~= "path" and take then rows[#rows + 1] = { card = c[1], game = c[3] } end
     end
   end
-  io.write(("OPENALL recheck slow=%d with %d threads\n"):format(#rows, cfg.recheck_threads)); io.flush()
+  io.write(("OPENALL recheck %s=%d with %d threads\n"):format(which, #rows, cfg.recheck_threads)); io.flush()
   local out = { HEADER }
   local still = 0
   local eight = { exe = cfg.exe, threads = cfg.recheck_threads, slow = cfg.slow, hang = cfg.hang, out = cfg.out }
@@ -451,9 +463,9 @@ local function recheck_slow(cfg, shards)
     if result == "slow" or result == "hang" then still = still + 1 end
     if i % 25 == 0 then io.write(("OPENALL recheck %d/%d still slow=%d\n"):format(i, #rows, still)); io.flush() end
   end
-  path.write_text(cfg.out .. "/recheck_slow.tsv", table.concat(out, "\n") .. "\n")
-  io.write(("OPENALL recheck done: %d of %d are still slower than %ds on %d threads\n")
-    :format(still, #rows, cfg.slow, cfg.recheck_threads))
+  path.write_text(cfg.out .. "/recheck_" .. which .. ".tsv", table.concat(out, "\n") .. "\n")
+  io.write(("OPENALL recheck %s done: %d of %d still slow on %d threads (see recheck_%s.tsv)\n")
+    :format(which, still, #rows, cfg.recheck_threads, which))
 end
 
 -- ---------------------------------------------------------------- 總表
@@ -677,7 +689,8 @@ local function main(argv)
     elseif a == "--slow" then i = i + 1; cfg.slow = tonumber(argv[i])
     elseif a == "--hang" then i = i + 1; cfg.hang = tonumber(argv[i])
     elseif a == "--selftest" then want_selftest = true
-    elseif a == "--recheck-slow" then want_recheck = true
+    elseif a == "--recheck-slow" then want_recheck = "slow"
+    elseif a == "--recheck-bald" then want_recheck = "bald"
     elseif a == "--worker" then worker_index = tonumber(argv[i + 1]); worker_shards = tonumber(argv[i + 2]); i = i + 2
     else error("unknown option " .. tostring(a)) end
     i = i + 1
@@ -691,7 +704,7 @@ local function main(argv)
   io.write(("OPENALL exe=%s\n"):format(cfg.exe))
 
   if want_selftest then return selftest(cfg) end
-  if want_recheck then return recheck_slow(cfg, cfg.jobs) end
+  if want_recheck then return recheck_slow(cfg, cfg.jobs, want_recheck) end
   if worker_index then return worker(cfg, worker_index, worker_shards) end
 
   -- 總管：分片、各自起一個行程、等它們做完、印總表。
