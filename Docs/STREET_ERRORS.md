@@ -3794,3 +3794,24 @@
   - ② 反面（啟動器換回 HEAD 版、`git diff` 為空，新沙盒 `b1rev`，`Play-20261216T121941`）：`game from unknown (no sandbox.json …); now day 37, lovers 5; locale zh-TW`，畫面 2010/10/8、¥1,783、繁體。換回修法版後 `git diff --numstat` 29/2，`-Locale` 與 `noted` 都在。
   - 兩個 UE 目標 Development 都 `Result: Succeeded`。
 - **教訓**：「一局是什麼」有兩份定義（啟動器的複製清單、遊戲的 `OKStreetSaveFiles/Dirs`），不一致處沒有人會報錯；這一刀只處理測試局不複製，清單只能有一份是第二刀的事。
+
+
+## 2026-12-16：使用者自開的沙盒拿到「有關係、沒記憶」的一局（B 第二刀）
+
+- **成因**：「一局是什麼」有兩份定義。遊戲的 `OKStreetSaveFiles`／`OKStreetSaveDirs`（`OKStreetSocialSaves.inl`）是 8 個檔、4 個資料夾；啟動器自己抄了一份只有 5 個檔、沒有資料夾的清單（`cf8281502`，11-08），不一致處沒有人會報錯。新沙盒於是有主存檔的關係與好感，卻沒有 `mind/`、`history/`、`accounts/`、`Photos/`，她們不記得他。
+- **修法**：
+  - 啟動器的清單搬進 `Tools/street_sandbox_game.lua`（`FILES`、`DIRS`、`SETTINGS`，以及略過規則 `LEFT_OUT`／`keeps()`，和遊戲的 `OKStreetSaveKeeps` 同義），啟動器 `require` 它。遊戲那份仍是唯一權威，沒有動。
+  - 守門 `Tools/tests/test_sandbox_game_list.lua`：讀 `.inl`，取出兩份清單與 `OKStreetSaveKeeps` 的條件，和啟動器那份逐項比；讀不到、找不到、或遇到不認得的寫法都算紅，訊息說出哪一項在哪一邊。
+  - 使用者自開、新建的沙盒（不帶 `-Control`）用 `sandbox_game.copy` 複製完整的一局；`-Control` 新沙盒照舊不複製（B 第一刀）。
+  - **行為改變**：完整複製只在新建沙盒時做。之前啟動器每次都會把沙盒缺的檔從玩家的局補進去，現在不補：已有局的沙盒什麼都不拿。刪掉沙盒的 `relationships.json` 想重來，以前會拿到玩家的局，現在會是新局；要從玩家的局重來，刪掉整個沙盒資料夾。這段也寫進啟動器開頭的說明。
+  - `sandbox.json` 每次啟動寫 `this_run`（`main-copy`／`new game`／`existing`），遊戲那一行印成 `Street game: sandbox X [existing], …`。
+- **驗收**：
+  - 守門：真實檔案 ALL PASS（8/8 檔、4/4 資料夾、2/2 條件）。反面 11 臂都紅、都指名差在哪：啟動器少 `songs.json`、多 `Diary`、條件 `.before-` 改成 `.before`（真改後還原，hash 相同）；`.inl` 多 `wardrobe.json`、多資料夾 `Letters`、多條件 `.bak`、`trace` 改成 `tracer`、出現不認得的 `Name.Equals`、函式改名、檔案讀不到、檔案裡沒有清單（都用副本經 `--inl` 傳入，不碰共用原始碼）。
+  - 離線：同一個 `copy` 把主存檔複製到暫存資料夾，87 個檔逐檔 SHA-256 相同，略過 8 個（`mind/trace*.jsonl`、`*.before-undo-dayjump`，和遊戲自己存檔時一樣）。
+  - 遊戲內（stage `conq1216b2`）：
+    - ① 使用者自開新沙盒 `b2user`（不帶 `-Control`，`Play-20261216T123553`）：`[main-copy] … day 37, lovers 5`；啟動器「copied in (87 files)」；遊戲經 mind 查詢（`/roster` `edit` tab `memory`）讀到雷電將軍 1797 條記憶，最後一條 10/8。
+    - ③ `-Control` 新沙盒 `b2ctl`（`Play-20261216T123704`）：`[new game] … day 0, lovers 0; locale zh-CN`，雷電將軍 0 條記憶。
+    - 既有沙盒 `r30cp`（`Play-20261216T123807`）：`[existing] … day 37, lovers 5`。
+    - ② 反面（啟動器換回 HEAD，`git diff` 為空，新沙盒 `b2rev`，`Play-20261216T123853`）：只有 5 個遊戲檔、沒有 `mind/`；`lovers 5`，但雷電將軍只有 2 條記憶，都是當天早上的。換回修法版後 `git diff --numstat` 29/6，守門 ALL PASS。
+  - 兩個 UE 目標 Development 都 `Result: Succeeded`。
+- **已知限制**：守門比的是條件的集合，不是任意 C++ 邏輯；寫法換成別的形狀（`||`、多層括號）會落到「不認得」直接紅，不會被當成相同。

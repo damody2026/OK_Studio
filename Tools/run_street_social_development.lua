@@ -21,10 +21,15 @@
 --       by the arrow keys, wheel nearer/farther, PageUp/PageDown another heroine, End back to the street)
 -- -Control without -Sandbox runs as -Sandbox Control on this checkout's own ports; -MainSave keeps it on the main save.
 -- -Sandbox runs a second game beside one already playing from this checkout without touching it: its own ports
--- (-PortBase, default 48060: TTS N, ASR N+1, control N+10), its own save, voice settings and free-talk logs in
--- Saved/StreetSocial/Sandbox/NAME/ (copied from the main save the first time), voice servers started for it only (the
--- other game's are not stopped), and its own copies of the rules / mind DLLs (no cargo build of Tools/ok-rules, which
--- the other game hot-reloads). Identity migration of the shared saves is skipped.
+-- (-PortBase, default 48060: TTS N, ASR N+1, control N+10), its own game and settings in Saved/StreetSocial/Sandbox/NAME/,
+-- voice servers started for it only (the other game's are not stopped), and its own copies of the rules / mind DLLs (no
+-- cargo build of Tools/ok-rules, which the other game hot-reloads). Identity migration of the shared saves is skipped.
+-- A sandbox made now gets: from -Sandbox alone, the whole of the player's game (Tools/street_sandbox_game.lua: every file
+-- and folder of one game as the game defines it) and the player's settings; with -Control (a test), the player's settings
+-- only and a new game, in the game's own language unless -Locale zh-CN|zh-TW|en. A sandbox that already has a game goes
+-- on with it and nothing of the player's game is copied in, even a file it lacks (before 2026-12-16 missing files were
+-- filled up from the player's game): to start one again, delete its folder. The game prints which of the three
+-- (main-copy / new game / existing) in its "Street game:" log line.
 -- Option names are case-insensitive and may also be written --control, --control-port, ... (StreetSocial.cmd passes
 -- its arguments here unchanged).
 --
@@ -36,6 +41,7 @@ local fs = require "okfs"
 local instance = require "ok_instance"
 local player_settings = require "street_player_settings"
 local street_stage = require "street_stage"
+local sandbox_game = require "street_sandbox_game"
 
 local SWITCHES = { validateonly = true, selftest = true, strict = true, control = true, mainsave = true, editor = true, nogpurig = true, gpurig = true, city = true, citysource = true, nocloud = true, lowmemory = true, nolowmemory = true, watch = true, inherithsettings = true }
 local VALUES = { selectionfile = true, malecard = true, retargetfile = true, renderscale = true, executable = true,
@@ -420,9 +426,18 @@ Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11
     local fresh = not path.exists(path.join(sandbox, "player.json")) and not path.exists(path.join(sandbox, "relationships.json"))
     path.mkdir(sandbox, true)
     local copy_game = not (fresh and o.control)
-    for _, name in ipairs({ "relationships.json", "player.json", "phone.json", "free-talk-log.json", "free-talk-memory.json" }) do
+    -- The player's settings come along into every sandbox (only when it has none yet).
+    for _, name in ipairs(sandbox_game.SETTINGS) do
       local main_file, own = path.join(root, "Saved/StreetSocial", name), path.join(sandbox, name)
-      if (copy_game or name == "player.json") and not path.exists(own) and path.is_file(main_file) then path.copy(main_file, own) end
+      if not path.exists(own) and path.is_file(main_file) then path.copy(main_file, own) end
+    end
+    -- A sandbox the player opens gets the whole of the player's game, as the game itself defines one game
+    -- (Tools/street_sandbox_game.lua, kept the same as OKStreetSocialSaves.inl by Tools/tests/test_sandbox_game_list.lua):
+    -- before 2026-12-16 five of its files came and none of its folders (her lovers without their memories). Only into a
+    -- sandbox made now: a sandbox that already has a game keeps it, nothing of the player's is mixed in.
+    if copy_game and fresh then
+      local copied = sandbox_game.copy(path.join(root, "Saved/StreetSocial"), sandbox)
+      say(("Sandbox %s: the player's game copied in (%d files)"):format(o.sandbox, #copied))
     end
     local own_player = path.join(sandbox, "player.json")
     if o.locale or (fresh and o.control) then
@@ -443,6 +458,14 @@ Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11
       -- when its game began.
       path.write_text(origin_file, json.encode(json.object({ { "name", o.sandbox }, { fresh and "created" or "noted", os.date("%Y-%m-%d %H:%M:%S") },
         { "origin", origin }, { "control", o.control and true or false } }), { ensure_ascii = false, indent = 2 }))
+    end
+    -- What this launch did with the game, every launch (the game prints it): main-copy (made now from the player's game),
+    -- new game (made now, empty), existing (its own game, nothing copied in: since 2026-12-16 a sandbox missing one of the
+    -- game's files is not filled up from the player's game any more; delete the sandbox folder to start it again).
+    do
+      local s = json.decode(path.read_text(origin_file))
+      s.this_run = fresh and (copy_game and "main-copy" or "new game") or "existing"
+      path.write_text(origin_file, json.encode(s, { ensure_ascii = false, indent = 2 }))
     end
     local m = json.decode(path.read_text(manifest))
     m.save_path = (path.join(sandbox, "relationships.json"):gsub("/", "\\"))

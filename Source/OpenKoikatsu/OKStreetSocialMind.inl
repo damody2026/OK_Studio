@@ -64,7 +64,9 @@ void AOKStreetSocialScene::StartCalendarAndMind(){
    const FString SaveDir=FPaths::GetPath(S.Manifest.SavePath);
    if(SaveDir.Contains(TEXT("/Sandbox/"))||SaveDir.Contains(TEXT("\\Sandbox\\"))){Name=FPaths::GetCleanFilename(SaveDir);Origin=TEXT("unknown (no sandbox.json: made by a launcher that did not write one)");}
    if(FFileHelper::LoadFileToString(SBody,*(FPaths::GetPath(S.Manifest.SavePath)/TEXT("sandbox.json")))&&FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(SBody),SB)&&SB.IsValid()){
-    SB->TryGetStringField(TEXT("origin"),Origin);SB->TryGetStringField(TEXT("name"),Name);SB->TryGetStringField(TEXT("created"),Created);}
+    SB->TryGetStringField(TEXT("origin"),Origin);SB->TryGetStringField(TEXT("name"),Name);SB->TryGetStringField(TEXT("created"),Created);
+    // This launch: main-copy, new game or existing (the launcher writes it every launch).
+    FString ThisRun;if(SB->TryGetStringField(TEXT("this_run"),ThisRun))Name+=FString::Printf(TEXT(" [%s]"),*ThisRun);}
    int32 Lovers=0;for(const auto& R:S.Store.Relations)Lovers+=R.Stage==TEXT("lover")?1:0;
    FString Locale;const bool bOwnLocale=Player.IsValid()&&Player->TryGetStringField(TEXT("locale"),Locale);
    UE_LOG(LogTemp,Display,TEXT("Street game: sandbox %s, game from %s%s; now day %d, lovers %d; locale %s (%s)"),*Name,*Origin,
