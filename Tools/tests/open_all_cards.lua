@@ -8,6 +8,8 @@
 --   --out <資料夾>        預設 <root>/Saved/OpenAllCards
 --   --exe <ok-extract>    預設 <root>/Tools/ok-extract/target/release/ok-extract.exe，
 --                         沒有就退回出貨包裡那支（E:/OKPackage/Full-20261216/...）
+--   --classify-bald      不開新卡，把已經跑出來的 `has_hair=0` 那些用 OK_PROFILE=1 各重開一次，
+--                         分成 a 頭髮是飾品／b 缺頭髮 mod／c 待看，寫 `bald_classes.tsv`
 --   --recheck-slow        不開新卡，把已經跑出來的 `slow` 那些用 --recheck-threads 條執行緒各重開
 --                         一次，寫 `recheck_slow.tsv`（單線程的秒數會偏高，重開還超過才算真的慢）
 --   --jobs N              行程數，預設 8
@@ -571,6 +573,87 @@ local function summarise(cfg, shards)
   return counts, rows, lists
 end
 
+-- ---------------------------------------------------------------- 光頭分三類
+--
+-- `has_hair=0` 不是一個問題，是三個（協調者 2026-12-17 看了 24 張預覽圖、實開 3 張之後的分法）：
+--   a 頭髮是飾品：頭髮**真的載入了**，只是作者把它做成飾品又用非頭髮的 shader，而 `hair-check`
+--     只認 shader 種類，所以判成光頭。**這是檢查的問題，不是開卡的問題。** 證據是
+--     `OK_PROFILE=1` 的 `PROFILE meshes_for_entry <bundle> <prefab> n=<幾個>` 行裡有名字含 hair
+--     而且 n > 0 的（實測 `chara/Bronia_mod.unity3d Bronia_hair n=3`，同一張卡 hair-check 說她光頭）。
+--   b 缺頭髮 mod：卡要過頭髮沒拿到。列出那些 GUID，並**回頭問索引有沒有** ——
+--     索引裡有、開卡卻說缺，那是 bug。
+--   c 其他：這才是要追的。
+--
+-- 索引那一問這裡做的是**在 `mods_index.db` 裡找這個 GUID 的位元組**，不是 SQL 查詢（Lua 這邊沒有
+-- sqlite）。SQLite 的字串是不壓縮的，所以「找得到」很可靠，「找不到」也很可靠；只是它無法分辨
+-- 同名字串出現在別的欄位，所以這一欄叫 `index_bytes_have`，不叫「索引有這個 mod」。
+local function classify_bald(cfg)
+  local rows = {}
+  for _, f in ipairs(path.glob(cfg.out, "cards_*.tsv")) do
+    for line in io.lines((path.norm(f):gsub("/", "\\"))) do
+      local c = {}
+      for v in (line .. "\t"):gmatch("([^\t]*)\t") do c[#c + 1] = v end
+      if c[1] and c[1] ~= "path" and c[10] == "0" and (c[2] == "kk" or c[2] == "kks") then
+        rows[#rows + 1] = { card = c[1], kind = c[2], game = c[3], asked = c[16], absent = c[12] or "" }
+      end
+    end
+  end
+  io.write(("OPENALL classify bald rows=%d\n"):format(#rows)); io.flush()
+  local index_text = {}
+  local function index_has(kind, guid)
+    if guid == "" then return "" end
+    local lib = kind == "kk" and LIB_KK or LIB_KKS
+    if index_text[lib] == nil then
+      local db = lib .. "/mods_index.db"
+      index_text[lib] = path.is_file(db) and path.read_bytes(db) or false
+    end
+    if not index_text[lib] then return "no-index" end
+    return index_text[lib]:find(guid, 1, true) and "yes" or "no"
+  end
+  local out = { "class\tpath\tkind\tgame\thair_entries\tvisible_accessories\tabsent_mods\tindex_bytes_have" }
+  local counts = { a = 0, b = 0, c = 0 }
+  for i, r in ipairs(rows) do
+    local res = proc.run({ cfg.exe, r.game, "--oklib", "hair-check", r.card },
+      { capture = true, hide = true, timeout = cfg.hang,
+        env = { OK_BASE_LIBRARY = r.kind == "kk" and LIB_KK or LIB_KKS,
+                RAYON_NUM_THREADS = tostring(cfg.threads), OK_PROFILE = "1" } })
+    local text = (res.stdout or "") .. "\n" .. (res.stderr or "")
+    local hair_entries = {}
+    for bundle, prefab, n in text:gmatch("PROFILE meshes_for_entry (%S+) (%S+) n=(%d+)") do
+      if (bundle .. " " .. prefab):lower():find("hair") and tonumber(n) > 0 then
+        hair_entries[#hair_entries + 1] = ("%s %s n=%s"):format(bundle, prefab, n)
+      end
+    end
+    local acc = text:match("visible accessories: ([^\n]*)") or ""
+    local absent = text:match("OKPARTS[^\n]-absent=([^\t\n]*)") or r.absent
+    local hair_guids = {}
+    for guid in (absent .. ";"):gmatch("([^;]+);") do
+      if guid:lower():find("hair") or guid:lower():find("head") then hair_guids[#hair_guids + 1] = guid end
+    end
+    local class, have = "c", ""
+    if #hair_entries > 0 then
+      class = "a"
+    elseif r.asked == "1" or #hair_guids > 0 then
+      class = "b"
+      local parts = {}
+      for _, g in ipairs(hair_guids) do parts[#parts + 1] = ("%s=%s"):format(g, index_has(r.kind, g)) end
+      have = table.concat(parts, ";")
+    end
+    counts[class] = counts[class] + 1
+    out[#out + 1] = table.concat({ class, r.card, r.kind, r.game,
+      table.concat(hair_entries, " | "), acc, absent, have }, "\t")
+    if i % 25 == 0 or i == #rows then
+      io.write(("OPENALL classify %d/%d  a=%d b=%d c=%d\n"):format(i, #rows, counts.a, counts.b, counts.c)); io.flush()
+    end
+  end
+  path.write_text(cfg.out .. "/bald_classes.tsv", table.concat(out, "\n") .. "\n")
+  io.write(("OPENALL classify done: a(hair is an accessory)=%d b(missing hair mod)=%d c(to look at)=%d -> bald_classes.tsv\n")
+    :format(counts.a, counts.b, counts.c))
+  for _, line in ipairs(out) do
+    if line:match("^c\t") then io.write("OPENALL CLASS-C " .. line .. "\n") end
+  end
+end
+
 -- ---------------------------------------------------------------- 反面測試
 
 local function selftest(cfg)
@@ -674,7 +757,7 @@ end
 local function main(argv)
   local cfg = { card_dirs = {}, out = ROOT .. "/Saved/OpenAllCards", jobs = 8, threads = 1,
     busy_jobs = 4, recheck_threads = 8, slow = 30, hang = 120 }
-  local exe, worker_index, worker_shards, want_selftest, want_recheck
+  local exe, worker_index, worker_shards, want_selftest, want_recheck, want_classify
   local i = 1
   while i <= #argv do
     local a = argv[i]
@@ -691,6 +774,7 @@ local function main(argv)
     elseif a == "--selftest" then want_selftest = true
     elseif a == "--recheck-slow" then want_recheck = "slow"
     elseif a == "--recheck-bald" then want_recheck = "bald"
+    elseif a == "--classify-bald" then want_classify = true
     elseif a == "--worker" then worker_index = tonumber(argv[i + 1]); worker_shards = tonumber(argv[i + 2]); i = i + 2
     else error("unknown option " .. tostring(a)) end
     i = i + 1
@@ -704,6 +788,7 @@ local function main(argv)
   io.write(("OPENALL exe=%s\n"):format(cfg.exe))
 
   if want_selftest then return selftest(cfg) end
+  if want_classify then return classify_bald(cfg) end
   if want_recheck then return recheck_slow(cfg, cfg.jobs, want_recheck) end
   if worker_index then return worker(cfg, worker_index, worker_shards) end
 
