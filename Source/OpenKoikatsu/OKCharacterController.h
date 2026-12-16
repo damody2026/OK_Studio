@@ -398,6 +398,9 @@ public:
 	 *  cards is read on a worker thread, because every card is opened to see what it is. CardScanGeneration drops a
 	 *  read that lands after another folder was asked for; bCardScanInFlight is true while one is on the way. */
 	void FinishScan(const FString& Folder);
+	/** The card the reader was started with (OK_AUTO_CARD), opened in 3D once the wall knows its cards. */
+	void OpenAutoCard();
+	bool bAutoOpenPending = false;
 	int32 CardScanGeneration = 0;
 	bool bCardScanInFlight = false;
 	void RefreshCardList();

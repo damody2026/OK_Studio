@@ -29524,3 +29524,11 @@ c09 26029 B / 512×512      c01 28974 B / 512×512
 - **錯**：R29 那批取景修正沒提交，被使用者中斷建置後，下一輪 git status --short 是空的，我就回報「那些改動不在樹上，要重寫」。協調者記下來，排成整合後的第一件。
 - **實際**：12-04 整合前，一筆 `9e64f181b`「整合前封存 C 樹工作區」已經把它們提交了。`FramePairWhenSettled`、`ok.PairFrameAtStart`、`LastPairFrameBox`、`H settings inherited` 都在 HEAD 裡，而且已經編過兩個目標。
 - **教訓**：工作樹乾淨只代表沒有未提交的改動，不代表改動不見了。說「不見了」之前，先對一個自己寫的識別名稱跑 `git grep`（或 `git log -S`），確認 HEAD 裡真的沒有。
+
+## 2026-12-16：卡片牆改成背景讀之後，「帶卡啟動直接進 3D」就沒了（F 組）
+
+- 現象：`CardReaderDevelopment.cmd <卡.png>` 停在卡片牆、選的是第一張卡，沒有進 3D（2026-12-15 整合驗收看到；12-16 用 `encore.png`（牆上第 2 張）重現，選到的是 `alice.png`，log 只有 `Card wall scan (worker)`、沒有 `OK load3d`）。
+- 原因：`e976b8d91` 把 OK 卡資料夾的掃描搬到背景執行緒（為了進度條），`ScanAndShow` 發出讀取就回來。`NativeConstruct` 緊接著看 `OK_AUTO_3D`、在空的 `Entries` 裡找卡，什麼都沒做，之後也沒有人再看這件事；背景讀完的 `FinishScan` 只 `SelectIndex(0)`。不是載入失敗被吞掉，也不是進了 3D 又退回：載入根本沒觸發。
+- 教訓：一段「讀完之後要做的事」寫在讀取的呼叫之後，讀取改成非同步時它就變成「讀之前」做。把讀取搬到背景時，要找出所有在原呼叫之後、用到結果的程式碼，搬進完成的回呼（這裡是 `FinishScan`）。
+- 修正：`NativeConstruct` 只記下要求（`bAutoOpenPending`），`FinishScan` 選完第一張後呼叫 `OpenAutoCard()` 開那張卡；遊戲自己的資料夾是同步讀的，記下時若沒有讀取在途就當場開。log 多一行 `OK auto-open: asked …, opening … (wall index i of n)`。
+- 驗證：修後 `encore.png` 自己進 3D（`OK load3d result ok=1`，`selected_index 1`，編輯頁）；拿掉修法重建，同一個指令又停在牆上、選 alice、沒有 `OK load3d`；放回修法再跑一次又進 3D；不帶卡啟動（`-StreetHeroines`）停在牆上、沒有自動開。截圖在 `Saved/Reports/reader-auto3d/`（`before.png`、`after.png`、`negative.png`）。
