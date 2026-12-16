@@ -339,6 +339,9 @@ local function main()
   -- 8. self-check
   say("8/8 self-check")
   local problems = {}
+  -- Findings that are real but not this package's to fix: they do not fail the run, and they are not allowed to
+  -- disappear into a plain "ok" either (selfcheck.txt and the passing line both carry them).
+  local notes = {}
   local function need(rel, what)
     if rel == nil then return end
     if not path.exists(path.join(out, rel)) then problems[#problems + 1] = (what or "missing") .. ": " .. rel end
@@ -504,17 +507,56 @@ local function main()
     if not lib or not path.is_dir(lib) then problems[#problems + 1] = "no full package to check against (--resources-from)"
     else
       local cards_dir = path.join(resources_from, "Content/CharacterCards")
-      local tried, failed = 0, {}
+      -- A card that fails is two different findings and the gate used to report them as the same red (2026-12-16):
+      -- either THIS program cannot open resources an older one could -- what this gate exists to catch -- or the
+      -- reference package carries a card with a gap of its own, which every program version fails alike. So when one
+      -- fails, open the same card again with the reference package's OWN ok-extract (the program that shipped with
+      -- those resources). Both fail => the card's gap, named and not counted against the program. Only this program
+      -- fails => the gate's red stands. Without this arm, Prog-20261216 was judged "the program does not open
+      -- Integ1215E's resources" because of luo_tianyi_2024.png, which no program opens (it lacks an okLt override).
+      local exe_ref = path.join(resources_from, "Tools/ok-extract/target/release/ok-extract.exe")
+      local function strict_open(which_exe, card, log)
+        proc.run({ win(which_exe), "X:/NoGame", "--oklib", "strict-check", win(lib), win(card) },
+          { stdout_file = log, merge = true, env = { OK_NOCACHE = "1", OK_LIBRARY_CACHE = false }, timeout = 300 })
+        local text = path.is_file(log) and path.read_text(log) or ""
+        return text:find("OKSTRICT ok") ~= nil, text
+      end
+      local tried, failed, theirs = 0, {}, {}
       for _, card in ipairs(path.is_dir(cards_dir) and path.rglob(cards_dir, "*.png") or {}) do
         if tried >= 10 then break end
         tried = tried + 1
         local log = path.join(logs, ("selfcheck-resources-%02d.log"):format(tried))
-        proc.run({ win(exe), "X:/NoGame", "--oklib", "strict-check", win(lib), win(card) },
-          { stdout_file = log, merge = true, env = { OK_NOCACHE = "1", OK_LIBRARY_CACHE = false }, timeout = 300 })
-        local text = path.is_file(log) and path.read_text(log) or ""
-        if not text:find("OKSTRICT ok") then failed[#failed + 1] = path.name(card) .. " (" .. win(log) .. ")" end
+        local opened, text = strict_open(exe, card, log)
+        if not opened then
+          -- What the card is missing, from the strict-check's own words, so the report names it and not just the card.
+          -- The gap itself, after the sentence that ends "... completes it): ". Not "needs[^:]*:", which stops at the
+          -- colon in the X:/NoGame inside that sentence and reports half the advice as the gap (caught 2026-12-16).
+          local gap = text:match("completes it%):%s*([^|\r\n]+)")
+          if not path.is_file(exe_ref) then
+            failed[#failed + 1] = path.name(card) .. " (" .. win(log) .. "; the reference package has no ok-extract of"
+              .. " its own, so whose fault it is could not be told apart)"
+          else
+            local ref_log = path.join(logs, ("selfcheck-resources-%02d-reference.log"):format(tried))
+            local ref_opened = strict_open(exe_ref, card, ref_log)
+            if ref_opened then
+              failed[#failed + 1] = path.name(card) .. " (" .. win(log) .. "; the reference package's own ok-extract"
+                .. " opens it: " .. win(ref_log) .. ")"
+            else
+              theirs[#theirs + 1] = path.name(card) .. (gap and (": " .. (gap:gsub("%s+$", ""))) or "")
+                .. " (" .. win(ref_log) .. ")"
+            end
+          end
+        end
       end
-      say(("  against %s: %d OK card(s) strict-opened, %d failed"):format(win(resources_from), tried, #failed))
+      say(("  against %s: %d OK card(s) strict-opened, %d failed, %d are the reference package's own card gaps")
+        :format(win(resources_from), tried, #failed, #theirs))
+      for _, t in ipairs(theirs) do
+        -- Not green, and not the program's: said in one line so nobody reads the run's pass as "all ten opened".
+        say(("  NOT GREEN %d/%d: %s is the reference package's card, and its own ok-extract fails on it alike"):format(
+          tried - #theirs, tried, t))
+        notes[#notes + 1] = ("a card of the reference package has a gap of its own (every program version fails it"
+          .. " alike, so it is not this program's): %s"):format(t)
+      end
       -- OK cards never ask the mods index, original cards do: an index this program cannot read answers no GUID, and an
       -- original card opens with every mod "missing" (overlay test 2026-11-24: release-e's schema 1 under a schema 2
       -- program, Illya 42 mods "absent"). Until ok-extract's own resources check is in, the schema this source tree
@@ -533,6 +575,13 @@ local function main()
         end
       end
       if tried == 0 then problems[#problems + 1] = "no OK card in " .. win(cards_dir) .. " to check the program against" end
+      -- Every card being the reference package's own gap is not a pass: nothing then opened, so the program was never
+      -- actually checked against those resources. Without this, a thoroughly broken reference package reads as green.
+      if tried > 0 and #theirs == tried then
+        problems[#problems + 1] = ("all %d card(s) of %s have gaps of their own, so no card opened and this program was"
+          .. " never checked against those resources: point --resources-from at a full package whose cards open")
+          :format(tried, path.name(resources_from))
+      end
       if #failed > 0 then
         problems[#problems + 1] = ("this program does not open %d of %d OK card(s) with %s's resources (a full package must go out first): %s")
           :format(#failed, tried, path.name(resources_from), table.concat(failed, "; "))
@@ -683,11 +732,15 @@ local function main()
     path.write_text(path.join(logs, "selfcheck.txt"), table.concat(problems, "\n") .. "\n")
     fail("self-check failed:\n  - " .. table.concat(problems, "\n  - "))
   end
-  path.write_text(path.join(logs, "selfcheck.txt"), "ok\n")
+  path.write_text(path.join(logs, "selfcheck.txt"),
+    #notes == 0 and "ok\n" or ("ok, with findings that are not this package's:\n  - " .. table.concat(notes, "\n  - ") .. "\n"))
+  for _, n in ipairs(notes) do say("  not this package's, but not green either: " .. n) end
   -- The self-check only looks at files. Whether the reader in this package actually starts, opens a card and keeps
   -- the UI set it was told to keep is a different question, and the kind that is green in the checkout and broken
   -- in a package (Docs/READER_UI_SETS.md). One command walks it:
-  say("self-check passed. Now walk the package once (each prints ok/FAIL per step):")
+  say(#notes == 0 and "self-check passed. Now walk the package once (each prints ok/FAIL per step):"
+    or ("self-check passed on everything this package answers for, with %d finding(s) above that are somebody else's."
+      .. " Now walk the package once (each prints ok/FAIL per step):"):format(#notes))
   for _, t in ipairs({ "package_reader_smoke.lua", "package_studio_smoke.lua", "package_street_smoke.lua" }) do
     -- The reader walk names the card it measures (its part floor is that card's, Tools/tests/package_reader_smoke.lua).
     local card = t == "package_reader_smoke.lua" and " --card TestCards-20261118/crowd_C001.png" or ""
