@@ -2725,8 +2725,11 @@ void AOKStreetSocialScene::RelationshipEvent(const FString& Event,bool bHerYes){
  UE_LOG(LogTemp,Display,TEXT("Street relationship preview: event=%s actor=%d chance=%d roll=%d refusal=%d reason=%s policy=%s shy=%s"),*Event,S.Target,Preview.ChancePercent,Preview.Roll,Preview.Refusal,*Preview.Reason,*Preview.Policy,*S.RelationshipShy);
  // Too shy to say yes to his face: it is settled now, she runs off, and her yes comes by phone a minute later.
  if(Event==TEXT("confession")&&S.RelationshipShy==TEXT("runs_away")){
-  const int32 Girl=S.Target;S.RelationshipVoiceRequired=false;ApplyRelationship();
-  FreeTalkLeave(OKMsg(TEXT("ui.scene.confession_ran_away"),{{TEXT("name"),*S.Manifest.Characters[Girl].Name}}));
+  const int32 Girl=S.Target;S.RelationshipVoiceRequired=false;S.Message.Reset();ApplyRelationship();
+  // What ApplyRelationship said ("○○ said yes, you are lovers now" and what lovers can do) under her running off: her
+  // goodbye wrote over it and 克拉拉 and 贞德 became lovers without a word on screen (R1-11; the other yes shows it).
+  const FString Settled=S.Message;const FString RanAway=OKMsg(TEXT("ui.scene.confession_ran_away"),{{TEXT("name"),*S.Manifest.Characters[Girl].Name}});
+  FreeTalkLeave(Settled.IsEmpty()?RanAway:RanAway+TEXT("\n")+Settled);
   QueueHerText(Girl,OKT(TEXT("ui.scene.confession_ran_away_why")),TEXT("confession"),60.0);return;
  }
  // He already confessed in his own words and she said yes in hers (the judge): the scripted confession would make him
