@@ -37,7 +37,7 @@ local instance = require "ok_instance"
 local player_settings = require "street_player_settings"
 local street_stage = require "street_stage"
 
-local SWITCHES = { validateonly = true, selftest = true, strict = true, control = true, mainsave = true, editor = true, nogpurig = true, gpurig = true, city = true, citysource = true, nocloud = true, lowmemory = true, nolowmemory = true, watch = true }
+local SWITCHES = { validateonly = true, selftest = true, strict = true, control = true, mainsave = true, editor = true, nogpurig = true, gpurig = true, city = true, citysource = true, nocloud = true, lowmemory = true, nolowmemory = true, watch = true, inherithsettings = true }
 local VALUES = { selectionfile = true, malecard = true, retargetfile = true, renderscale = true, executable = true,
   controlport = true, clock = true, window = true, sandbox = true, portbase = true, rulesdll = true, exec = true, trace = true, gpucachedir = true,
   gameargs = true, gpurigverify = true, heroine = true, patchdir = true, maxheroines = true, stage = true }
@@ -646,11 +646,21 @@ Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11
   if o.control then game[#game + 1] = "-StreetSocialControl" end
   if o.control or sandbox then game[#game + 1] = "-StreetSocialControlPort=" .. control_port end
   -- A sandbox or a controlled run never writes the player's H settings: it starts from a copy and keeps its own.
+  -- A controlled run is a test (2026-12-16): it starts from the program's defaults every time, not from the player's file
+  -- (whose mirrors, gauge rates and styles every reading would carry) and not from a copy an older run left in the sandbox;
+  -- -InheritHSettings makes it start from the player's file like a sandbox the player opens. The game's "H settings"
+  -- log line says which of the two it read (OKHScene.cpp HSettingsLoad).
   local settings_dir = sandbox or (o.control and path.join(root, "Saved/StreetSocial/ControlSettings"))
   if settings_dir then
+    local defaults = o.control and not o.inherithsettings
+    if defaults then settings_dir = path.join(settings_dir, "ControlDefaults") end
     path.mkdir(settings_dir, true)
     local shared, own = path.join(os.getenv("LOCALAPPDATA") or "", "OpenKoikatsu/HSettings.ini"), path.join(settings_dir, "HSettings.ini")
-    if not path.exists(own) and path.is_file(shared) then path.copy(shared, own) end
+    if defaults then
+      -- Only the file this launcher keeps for its own test runs, never the player's or a sandbox's own copy.
+      if path.exists(own) then os.remove(own) end
+      game[#game + 1] = "-OKHSettingsDefaults"
+    elseif not path.exists(own) and path.is_file(shared) then path.copy(shared, own) end
     game[#game + 1] = "-OKSettingsDir=" .. street_stage.ue_path(build.executable, settings_dir)
   end
   if o.inspect then game[#game + 1] = "-StreetSocialInspect=" .. o.inspect end

@@ -3746,3 +3746,18 @@
   - 驗收（正面，`Play-20261215T032152`）：只有一次 commit，直接是 Idle（`Pair breath: mode 1 Idle`），`H scene: state Idle`，她在動（`lib_0_11_1`），取景照舊 `covers_head=1`。截圖全身：`C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261215T032152\control_shots\shot.0001.png`。
   - **但「省下 225 ms」那個前提不成立**：第一次 commit 的約 230 ms 是這個姿勢第一次啟動本來就要付的（含 `OKPhysXSecondary::Settle`）；第二次同一姿勢換狀態只要 43～52 ms（`bSamePoseRestart` 跳過 Settle）。真正省下的只是第二次 commit 與兩次之間約 100 ms 的空檔。單次讀數：正面 `click_to_play_ms=335.7`，反面 348.6；「點擊 → 第一次 commit」這一段，兩輪就差了 247 與 336，所以這兩個單次數字還分不出快慢，要多輪才說得出來。這一刀的成果是那個數不再說謊（246.858 + 101.725 = 348.583），不是變快。
 - **被測物是哪一版（兩節的讀數都適用）**：`conq1215r29d`、`conq1215r30c` 都是用**合併前的 C 樹**打的，驗的是「C 樹 + 這兩刀」，**不含 E 同一夜的 Rust 修正**（開卡的頭部細節槽、缺口清單）。那批 Rust 在 `1f8103363` 才併進來，合併後的樹由協調者在 E 建過兩個目標，但沒有重跑這兩面。「兩邊不相交」（這邊改的是取景與量測起點，那邊改的是開卡的貼圖與清單）是**判斷，不是量出來的**。之後街區若出現取景或開場狀態的怪事，第一個要回頭查的就是這裡。
+
+## 2026-12-16：測試局繼承玩家的 H 設定，而說它繼承了什麼的那一行少算了三項
+
+- **那一行自己說錯**：`H settings inherited: … keys=63 not_default=19`，實際是 22。`HSettingsLoad`（`OKHScene.cpp`）只拿 `HSettings[]` 比預設，三個光照鍵（`LightFrom`、`LightTint`、`LightRamp`）在另一張表 `HLightVars`，被標成「no default」不計數，可是程式有預設（0、0、空）。這一行是我（c-conquest）攻略 R2 時加的，進的是 `9e64f181b`（12-04）。
+- **測試局和玩家自開的沙盒走同一條路**：`Tools/run_street_social_development.lua` 只要帶 `-Sandbox` 或 `-Control`，第一次啟動就把 `%LOCALAPPDATA%\OpenKoikatsu\HSettings.ini` 複製進沙盒，之後一直用那份不再更新的副本。玩家檔（12-02 02:56 寫入）有 22 項非預設，其中會改玩法的：`HerRate`／`HisRate` 0.2（量表漲速 1/5）、`AhegaoClimaxes` 2、`AhegaoSpeed` 0.28；改身體幾何的：`HerStyle` -0.4、`HisStyle` 0.2、`EyeFrame` -1；改行為的：`EyesCamera` 0；兩面鏡子開著；光照是右邊、黃昏、`kk_2`。所有 `-Control` 測試局的讀數都帶著它們，而看起來像程式預設。
+- **修法**：
+  - `-Control`（ok-game-mcp 的 `game_launch` 一律帶，使用者自己玩不會帶）預設**不繼承**：設定目錄改成 `<沙盒>/ControlDefaults`，每次啟動刪掉裡面那份自己的檔、從程式預設開始，也不讀沙盒裡舊的副本；啟動參數 `-InheritHSettings` 才照舊從玩家檔繼承。使用者自開的沙盒（`-Sandbox` 不帶 `-Control`）與正常啟動不變。
+  - 那一行改成 `H settings: source=<defaults|inherited …> file=… keys=… not_default=…`，光照鍵也比預設；不繼承時寫明「launch with -InheritHSettings to start from them」，以免下一個人以為鏡子壞了。
+- **驗收**（stage `conq1216hs`，舊沙盒 `r30cp`，裡面已放著 22 項的副本）：
+  - 正面（`Play-20261216T105937`）：`source=defaults (a test run: -Control does not inherit …) file=…/r30cp/ControlDefaults/HSettings.ini keys=0 not_default=0`；讀回 `ok.HScene.Mirror = "0" LastSetBy: Constructor`、`HerRate = "1"`、`HerStyle = "0"`。面板光影「角色卡原本／鏡頭／白光」、眼睛追鏡頭開。
+  - 反面（把啟動器換回 HEAD 版，`Play-20261216T110157`）：`source=inherited from the player's file (this sandbox's own copy …) keys=63 not_default=22`，`ok.HScene.Mirror = "1" LastSetBy: Console`。面板光影「深而平滑的陰影／右邊／黃昏」、眼睛追鏡頭關。**印出的 22 和手數的 22 對得上**（19 + 三個光照）。
+  - 邊界（`-InheritHSettings`，`Play-20261216T110345`）：`source=inherited …`，`not_default=22`，和舊行為相同。
+  - 三趟前後，沙盒副本與玩家檔的 SHA-256 都沒變（`66CC21FD…`）。
+- **這一刀抓出的第一個錯答案：R29 的取景在預設風格下不成立**。同一個正面那趟（`HerStyle` 0，縮放 1.00）：`OK pair frame: style_on=1 after 12 checks (422 ms) her head 1266.5 scale 1.00`，1 秒後頭在 1357.0，框 `[1204.8, 1290.6]`（86 cm），**`covers_head=0`**，截圖 `C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261216T105937\control_shots\shot.0001.png` 只拍到腰以下。繼承那趟（縮放 1.10）是 196 cm、`covers_head=1`（`Play-20261216T110157\control_shots\shot.0001.png` 全身）。也就是說 12-15 的 R29 驗收（186 cm、縮放 1.19）只在非預設風格下成立：風格一開，縮放 1.00 時「風格套上」那一刻她的頭還在過渡位置（1266 → 1357）。這一列另開，由協調者排。
+- **教訓**：量測環境的設定要由量測自己決定，不能從玩家那裡複製；說「繼承了什麼」的那一行要和手數對帳，第一次就該發現它少算。

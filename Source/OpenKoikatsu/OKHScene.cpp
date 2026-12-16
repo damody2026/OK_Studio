@@ -336,15 +336,28 @@ static void HSettingsLoad(){
     TArray<FString> Lines;FFileHelper::LoadFileToStringArray(Lines,*HSettingsFile());
     // 攻略 R2: what this one-on-one inherits. Every key of the file, each marked against the program's default, so a run's
     // readings can be told from a default run's (a sandbox starts from a copy of the player's file: Tools/run_street_social_development.lua).
-    {FString Keys;int32 NonDefault=0;
+    // The light rows sit in their own table (HLightVars) and are compared too (2026-12-16: the line said not_default=19 for a
+    // file with 22, the three lights marked "no default" and never counted). Their defaults are the cvars' (OKHScene.cpp,
+    // CVarHLightFrom / LightTint / LightRamp).
+    {static const TCHAR* const LightDefaults[][2]={{TEXT("LightFrom"),TEXT("0")},{TEXT("LightTint"),TEXT("0")},{TEXT("LightRamp"),TEXT("")}};
+     FString Keys;int32 NonDefault=0;
      for(const FString& Line:Lines){FString Name,Value;if(!Line.Split(TEXT("="),&Name,&Value))continue;FString Mark=TEXT("no default");
          if(Name==TEXT("SkinLit")||Name==TEXT("TongueLength"))Mark=TEXT("not carried over");
-         else for(const FHSetting& S:HSettings)if(S.Var&&Name==S.Var){const bool bSame=FMath::IsNearlyEqual(FCString::Atof(*Value),S.Default,1e-4f);
-             Mark=bSame?TEXT("default"):FString::Printf(TEXT("NOT default %g"),S.Default);NonDefault+=bSame?0:1;break;}
+         else{bool bFound=false;
+             for(const FHSetting& S:HSettings)if(S.Var&&Name==S.Var){const bool bSame=FMath::IsNearlyEqual(FCString::Atof(*Value),S.Default,1e-4f);
+                 Mark=bSame?TEXT("default"):FString::Printf(TEXT("NOT default %g"),S.Default);NonDefault+=bSame?0:1;bFound=true;break;}
+             if(!bFound)for(const auto& L:LightDefaults)if(Name==L[0]){const bool bSame=Value.TrimStartAndEnd()==L[1];
+                 Mark=bSame?TEXT("default"):FString::Printf(TEXT("NOT default \"%s\""),L[1]);NonDefault+=bSame?0:1;break;}}
          Keys+=FString::Printf(TEXT(" %s=%s(%s)"),*Name,*Value,*Mark);}
+     // Where this run's settings came from. A controlled run (-Control, a test) starts from the program's defaults and saves
+     // only into its own file (Tools/run_street_social_development.lua); the player's game and a sandbox the player opens
+     // inherit the player's file.
      FString Own;const bool bOwn=FParse::Value(FCommandLine::Get(),TEXT("-OKSettingsDir="),Own);
-     UE_LOG(LogTemp,Display,TEXT("H settings inherited: file=%s (%s) keys=%d not_default=%d:%s"),*HSettingsFile(),
-         bOwn?TEXT("this run's own copy, started from the player's file"):TEXT("the player's file"),Lines.Num(),NonDefault,Keys.IsEmpty()?TEXT(" (none: every setting at its default)"):*Keys);}
+     const bool bDefaults=FParse::Param(FCommandLine::Get(),TEXT("OKHSettingsDefaults"));
+     const TCHAR* Source=bDefaults?TEXT("defaults (a test run: -Control does not inherit the player's H settings; launch with -InheritHSettings to start from them)")
+         :bOwn?TEXT("inherited from the player's file (this sandbox's own copy, made from it the first time)"):TEXT("inherited: the player's file");
+     UE_LOG(LogTemp,Display,TEXT("H settings: source=%s file=%s keys=%d not_default=%d:%s"),Source,*HSettingsFile(),
+         Lines.Num(),NonDefault,Keys.IsEmpty()?TEXT(" (none: every setting at its default)"):*Keys);}
     for(const FString& Line:Lines){FString Name,Value;if(Line.Split(TEXT("="),&Name,&Value)){if(Name==TEXT("SkinLit"))continue; /* every one-on-one starts toon (user, 2026-11-12): not carried over */
         if(Name==TEXT("TongueLength"))continue; /* her tongue as her card has it, 1, in every one-on-one (user, 2026-11-14) */for(const FHSetting& S:HSettings)if(S.Var&&Name==S.Var)HSettingSet(S.Var,FCString::Atof(*Value));
         for(const TCHAR* Light:HLightVars)if(Name==Light)if(auto* Var=HSettingVar(Light))Var->Set(*Value,ECVF_SetByConsole);}}
