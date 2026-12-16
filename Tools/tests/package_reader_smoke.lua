@@ -45,7 +45,13 @@ local PINNED_CARD = "TestCards-20261118/crowd_C001.png"
 -- smaller one exactly: 82 (it once was 80, for a "varies by 1 across runs" that was this state change). 83 FAILs.
 -- --min-parts N overrides the table for local debugging only: the step says so, and an integration run that passes
 -- with it has NOT passed -- a number picked on the spot to make the step go green is the guard switched off.
-local PART_FLOORS = { ["crowd_c001.png"] = 82 }
+-- alice: a package whose cards folder is StreetHeroines has no crowd_C001, and the walk's card is whichever the reader
+-- selects -- the folder's first by name, because reader_launch's card does NOT reach the default screen (OK_AUTO_CARD /
+-- OK_AUTO_3D are read only by the legacy UMG gallery, OKGalleryWidget.cpp:1181, the only two places in the tree). The
+-- pinned card's folder in the packages it was calibrated on held that one card, so "first by name" was it. alice is
+-- that card for a StreetHeroines package. Measured once on Full-20261216 (2026-12-16): 83 parts on the first open,
+-- 82 after the walk turns a top to its next state -- the same state change as crowd_C001 -- so the floor is 82.
+local PART_FLOORS = { ["crowd_c001.png"] = 82, ["alice.png"] = 82 }
 local min_parts = nil
 if args.min_parts ~= "" then
   min_parts = tonumber(args.min_parts)
