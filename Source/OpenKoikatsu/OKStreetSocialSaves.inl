@@ -50,7 +50,7 @@ void AOKStreetSocialScene::ApplyPendingSave(){
  FString Body;TSharedPtr<FJsonObject> P;if(!FFileHelper::LoadFileToString(Body,*Pending))return;IFileManager::Get().Delete(*Pending);
  if(!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Body),P)||!P.IsValid())return;
  const FString Action=P->GetStringField(TEXT("action")),Slot=P->GetStringField(TEXT("slot"));
- State->SaveApplied=true;P->TryGetBoolField(TEXT("control_mic_ignored"),S.ControlMicIgnored);{double Look=INDEX_NONE;if(P->TryGetNumberField(TEXT("look_girl"),Look))S.LookGirl=int32(Look);}
+ State->SaveApplied=true;P->TryGetBoolField(TEXT("control_mic_ignored"),S.ControlMicIgnored);P->TryGetBoolField(TEXT("auto_after"),S.AutoAfterApply);{double Look=INDEX_NONE;if(P->TryGetNumberField(TEXT("look_girl"),Look))S.LookGirl=int32(Look);}
  if(Action==TEXT("new")){OKStreetDeleteGame(Live);P->TryGetStringField(TEXT("region"),S.NewGameRegion);S.SaveNoticeId=TEXT("ui.saves.new_started");UE_LOG(LogTemp,Display,TEXT("Street saves: new game (%s)"),*S.NewGameRegion);}
  else if(Action==TEXT("load")&&IFileManager::Get().FileExists(*(SaveSlotDir(Slot)/TEXT("relationships.json")))){
   const bool Ok=OKStreetCopyGame(SaveSlotDir(Slot),Live);S.SaveNoticeId=Ok?TEXT("ui.saves.loaded"):TEXT("ui.saves.load_failed");S.SaveNoticeSlot=Slot;
@@ -58,7 +58,7 @@ void AOKStreetSocialScene::ApplyPendingSave(){
 }
 
 FString AOKStreetSocialScene::SaveSlotName(const FString& Slot) const{
- return Slot==TEXT("auto")?OKT(TEXT("ui.saves.auto_slot")):OKMsg(TEXT("ui.saves.slot_n"),{{TEXT("n"),Slot}});
+ return Slot==TEXT("auto")?OKT(TEXT("ui.saves.auto_slot")):Slot==TEXT("previous")?OKT(TEXT("ui.saves.previous_slot")):OKMsg(TEXT("ui.saves.slot_n"),{{TEXT("n"),Slot}});
 }
 
 // The copy of a game into a slot (its files, then slot.json, then moved into place): plain file work on paths and text,
@@ -96,6 +96,7 @@ bool AOKStreetSocialScene::SaveToSlot(const FString& Slot,bool Background){
  const FString Dir=SaveSlotDir(Slot),From=FPaths::GetPath(S.Manifest.SavePath);
  auto M=MakeShared<FJsonObject>();
  M->SetStringField(TEXT("saved_at"),FDateTime::Now().ToString(TEXT("%Y-%m-%d %H:%M")));
+ if(Slot==TEXT("previous"))M->SetStringField(TEXT("kind"),TEXT("previous")); // what RestartWithSave may write over
  M->SetNumberField(TEXT("day"),S.Store.CalendarDay);M->SetNumberField(TEXT("minute"),S.Store.CalendarMinute);
  M->SetStringField(TEXT("region"),S.Store.Region);M->SetNumberField(TEXT("cash"),double(S.Store.PlayerCash));M->SetNumberField(TEXT("bank"),double(S.Store.PlayerBank));
  TArray<TSharedPtr<FJsonValue>> Lovers;
@@ -134,12 +135,36 @@ FString AOKStreetSocialScene::SaveSlotSummary(const FString& Slot) const{
   {TEXT("lovers"),Lovers.Num()?FString::Join(Lovers,TEXT("、")):OKT(TEXT("ui.saves.no_lovers"))},{TEXT("saved_at"),M->GetStringField(TEXT("saved_at"))}});
 }
 
-// Load a slot or start anew: the game now is kept in "auto" first (unless "auto" is what is loaded), then the map
-// starts again and takes the files (ApplyPendingSave).
+// Load a slot or start anew: the game now is kept first, then the map starts again and takes the files (ApplyPendingSave).
+// Since 2026-12-16 the game now goes to "previous" (the last game, a slot of its own), and "auto" is written with the
+// game that starts, so "auto" is always the game being played (it is also the periodic save and what the map's restarts
+// for a look, the roster or the HG style carry over, which load "auto" itself and keep nothing here). "previous" is
+// written only over a "previous" this code wrote (its slot.json says kind "previous"): a folder of that name with
+// anything else in it is never replaced, and the game then goes to "auto" as before, with a line saying why. Two new games
+// in a row leave the second one's game in "previous" (one slot, by design). ok.StreetPreviousSlot 0: the old way.
+static TAutoConsoleVariable<int32> CVarOkStreetPreviousSlot(TEXT("ok.StreetPreviousSlot"),1,
+ TEXT("1: a new game or a load keeps the game before it in the slot \"previous\" and \"auto\" becomes the new game; 0: the game before goes to \"auto\" (before 2026-12-16, for the reverse test)."));
+static FString OKStreetPreviousBlocked(const FString& Dir){
+ if(!IFileManager::Get().DirectoryExists(*Dir))return FString();
+ FString Body;TSharedPtr<FJsonObject> M;FString Kind;
+ if(!FFileHelper::LoadFileToString(Body,*(Dir/TEXT("slot.json"))))return TEXT("a folder \"previous\" without slot.json is there");
+ if(!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Body),M)||!M.IsValid())return TEXT("the slot.json in \"previous\" does not read");
+ if(!M->TryGetStringField(TEXT("kind"),Kind)||Kind!=TEXT("previous"))return FString::Printf(TEXT("the slot \"previous\" there was not written as the last game (kind \"%s\")"),*Kind);
+ return FString();
+}
 void AOKStreetSocialScene::RestartWithSave(const FString& Action,const FString& Slot){
  auto& S=*State;if(S.SelfTest||S.Manifest.SavePath.IsEmpty())return;
- if(Slot!=TEXT("auto"))SaveToSlot(TEXT("auto"));
+ if(Slot!=TEXT("auto")){
+  // Loading "previous" itself: the game now goes to "auto" (written to "previous" it would be what is loaded).
+  FString Why;bool bPrevious=CVarOkStreetPreviousSlot.GetValueOnGameThread()!=0&&Slot!=TEXT("previous");
+  if(bPrevious){Why=OKStreetPreviousBlocked(SaveSlotDir(TEXT("previous")));if(!Why.IsEmpty())bPrevious=false;}
+  UE_LOG(LogTemp,Display,TEXT("Street saves: before %s %s the game now goes to %s%s"),*Action,Slot.IsEmpty()?TEXT("(new game)"):*Slot,bPrevious?TEXT("\"previous\""):TEXT("\"auto\""),
+   bPrevious?TEXT(""):*FString::Printf(TEXT(" (%s)"),CVarOkStreetPreviousSlot.GetValueOnGameThread()==0?TEXT("ok.StreetPreviousSlot 0"):Slot==TEXT("previous")?TEXT("\"previous\" is what is loaded"):*Why));
+  SaveToSlot(bPrevious?TEXT("previous"):TEXT("auto"));
+  // "auto" then becomes the game that starts, once it has started (TickSaves).
+  if(bPrevious)S.AutoAfterApply=true;}
  auto P=MakeShared<FJsonObject>();P->SetStringField(TEXT("action"),Action);P->SetStringField(TEXT("slot"),Slot);
+ if(S.AutoAfterApply)P->SetBoolField(TEXT("auto_after"),true);
  P->SetStringField(TEXT("region"),HomeRegion(S.Lang));
  // The control channel's "the room microphone is not him" is the tester's setting, not the game's: it survives the map
  // starting again for a load or a new game.
@@ -191,6 +216,10 @@ void AOKStreetSocialScene::TickSaves(){
  if(!S.SaveNoticeId.IsEmpty()&&S.Rules){S.SaveNotice=OKMsg(*S.SaveNoticeId,{{TEXT("slot"),SaveSlotName(S.SaveNoticeSlot)}});S.SaveNoticeId.Reset();S.Message=S.SaveNotice;RefreshUI();}
  if(!S.NewGameRegion.IsEmpty()&&S.Rules){const FString Region=S.NewGameRegion;S.NewGameRegion.Reset();ChangeRegion(Region);SaveCalendar();}
  const double Now=FPlatformTime::Seconds();
+ // The game a new game or a load just started becomes "auto" (the one before it is in "previous", RestartWithSave), by
+ // the autosave 10 s after the start: copied on the first frame after it the copy failed (conq1216b3, a file of the
+ // game being started still open), 33 s later it went through.
+ if(S.AutoAfterApply&&S.Rules&&S.Started){S.AutoAfterApply=false;S.NextAutoSave=Now+10;UE_LOG(LogTemp,Display,TEXT("Street saves: \"auto\" becomes the game that started, by the autosave in 10 s"));}
  if(S.NextAutoSave<=0)S.NextAutoSave=Now+OKStreetAutoSaveSeconds;
  else if(Now>=S.NextAutoSave&&S.SaveMenu.IsEmpty())SaveToSlot(TEXT("auto"),true); // the copy on a worker
 }
@@ -218,12 +247,12 @@ TSharedRef<SWidget> AOKStreetSocialScene::BuildSaveMenu(){
   [SNew(STextBlock).Text(FText::FromString(OKMsg(TEXT("ui.settings.language"),{{TEXT("name"),T(*(TEXT("ui.settings.lang_")+S.Lang))}})))]];
  List->AddSlot().AutoHeight().Padding(4)[Top];
  List->AddSlot().AutoHeight().Padding(8,10,8,2)[SNew(STextBlock).Text(FText::FromString(OKT(TEXT("ui.saves.slots_label")))).ColorAndOpacity(FLinearColor::White)];
- TArray<FString> Slots={TEXT("auto")};for(int32 I=1;I<=OKStreetSaveSlotCount;++I)Slots.Add(FString::FromInt(I));
+ TArray<FString> Slots={TEXT("auto"),TEXT("previous")};for(int32 I=1;I<=OKStreetSaveSlotCount;++I)Slots.Add(FString::FromInt(I));
  for(const FString& Slot:Slots){
   const FString Summary=SaveSlotSummary(Slot);auto Row=SNew(SHorizontalBox);
-  Row->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(4)[SNew(SBox).WidthOverride(110)[SNew(STextBlock).Text(FText::FromString(SaveSlotName(Slot))).ColorAndOpacity(FLinearColor::White)]];
+  Row->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(4)[SNew(SBox).WidthOverride(190)[SNew(STextBlock).Text(FText::FromString(SaveSlotName(Slot))).AutoWrapText(true).ColorAndOpacity(FLinearColor::White)]];
   Row->AddSlot().FillWidth(1).VAlign(VAlign_Center).Padding(4)[SNew(STextBlock).Text(FText::FromString(Summary.IsEmpty()?OKT(TEXT("ui.saves.empty")):Summary)).ColorAndOpacity(FLinearColor(.85f,.88f,.92f)).AutoWrapText(true)];
-  if(!Start&&Slot!=TEXT("auto"))Row->AddSlot().AutoWidth().Padding(4)[Button(OKT(TEXT("ui.saves.save_here")),[Weak,Slot](){if(Weak.IsValid())Weak->SaveToSlot(Slot);})];
+  if(!Start&&Slot!=TEXT("auto")&&Slot!=TEXT("previous"))Row->AddSlot().AutoWidth().Padding(4)[Button(OKT(TEXT("ui.saves.save_here")),[Weak,Slot](){if(Weak.IsValid())Weak->SaveToSlot(Slot);})];
   Row->AddSlot().AutoWidth().Padding(4)[Button(OKT(TEXT("ui.saves.load")),[Weak,Slot](){if(Weak.IsValid())Weak->RestartWithSave(TEXT("load"),Slot);},!Summary.IsEmpty())];
   List->AddSlot().AutoHeight().Padding(2)[Row];
  }

@@ -3815,3 +3815,27 @@
     - ② 反面（啟動器換回 HEAD，`git diff` 為空，新沙盒 `b2rev`，`Play-20261216T123853`）：只有 5 個遊戲檔、沒有 `mind/`；`lovers 5`，但雷電將軍只有 2 條記憶，都是當天早上的。換回修法版後 `git diff --numstat` 29/6，守門 ALL PASS。
   - 兩個 UE 目標 Development 都 `Result: Succeeded`。
 - **已知限制**：守門比的是條件的集合，不是任意 C++ 邏輯；寫法換成別的形狀（`||`、多層括號）會落到「不認得」直接紅，不會被當成相同。
+
+
+## 2026-12-16：開新局之後「自動存檔」還是舊局（B 第三刀，「上一局」欄位）
+
+- **成因**：`RestartWithSave`（`OKStreetSocialSaves.inl`，`a4f2c5fd1`，10-20）在開新局、以及讀取別的欄位之前，都先把目前這一局存進 `auto` 當復原點；而 `auto` 同時是每 10 分鐘與離開時的自動存檔、也是換畫面風格／改名單／換裝重載時把這一局帶過去的載體。結果開新局之後「自動存檔」顯示的是舊局，讀了會回到舊局，10 分鐘後又被新局無聲蓋掉。
+- **修法**：
+  - 只把「復原點」這個用途搬出去：開新局或讀別的欄位之前，這一局存進新欄位 `previous`（「上一局」），新的一局開始後 10 秒由自動存檔寫進 `auto` ⇒ `auto` 永遠是目前這一局。載體那三處（讀 `auto` 自己）與定期、離開時的存檔都照舊寫 `auto`。
+  - **不覆寫別人的東西**：`previous` 只覆寫這段程式自己寫的那一份（`slot.json` 的 `kind` 是 `previous`）。資料夾 `previous` 已經在、但不是這樣寫的（沒有 `slot.json`、讀不了、或 `kind` 不同），就不寫它，退回舊行為寫 `auto`，並印出原因：`before new (new game) the game now goes to "auto" (the slot "previous" there was not written as the last game (kind ""))`。
+  - 讀取 `previous` 本身時，這一局存進 `auto`（存進 `previous` 的話讀到的就是剛存的那一局）。
+  - 欄位列表：`auto` 顯示「自動存檔（目前這一局）」、新增「上一局」一列帶摘要（日期、金錢、戀人、存檔時間），上一局沒有「存到這裡」；開新局的確認句改成「目前這一局會先存到『上一局』」。三種語言的文字表都改了（`ui.saves.auto_slot`、`previous_slot`、`new_confirm`）。名稱欄原本 110 px 把「自動存檔（目前這一局）」切成「自動存檔（目前這」，改成 190 px 並可換行。
+  - 控制通道 `/saves` 的 `slots` 多列 `previous`。
+  - 反面開關 `ok.StreetPreviousSlot 0`：回到舊行為。
+- **設計選擇（不是 bug）**：「上一局」只有一份。連續兩次開新局，第二次會把第一次留下的上一局蓋掉（兩份都是這段程式寫的）；要留更早的局，存進編號欄位。
+- **一個先踩到的錯**：第一版在新局開始的第一幀就寫 `auto`，背景複製失敗（`copying the game into …/auto.writing failed`，剛開始的那一局有檔案還開著）；33 秒後手動存同一欄位成功。改成新局開始後 10 秒走一般的自動存檔。
+- **驗收**（stage `conq1216b4`／`b5`）：
+  - ① 開新局（`b4t`，開新局前 ¥14,332）：`previous` 的 `slot.json` 是 `kind previous`、¥14,332；`auto` 是新局 ¥1,000，在開始後 10 秒寫入（`"auto" becomes the game that started, by the autosave in 10 s` → `saved slot auto in the background`）。
+  - ② 讀欄位 1（讀之前 ¥3,222，欄位 1 是 ¥6,555）：`previous` ¥3,222，`auto` ¥6,555。
+  - ③ 換成 HG 畫面風格：`saved slot auto` → `restarting the map for load auto` → `loaded slot auto (ok)`；`previous` 的 SHA-256 與修改時間（13:01:40）都沒變。改名單那一次沒選任何人，地圖沒有重載，所以沒驗到；它和換裝重載走的是同一對 `SaveToSlot("auto")`＋`RestartWithSave("load","auto")`。
+  - ④ 離開遊戲：`auto` 從 08:49／13:02 變成 13:04、`minute` 496→529，`previous` 不變；10 分鐘自動存檔（`b4blk`）：13:15:36 `saved slot auto in the background`，`previous` 不變。
+  - ⑤ 既有的 `previous`（`b4blk`，手做一個資料夾，`my-notes.txt`＋沒有 `kind` 的 `slot.json`）：開新局後兩個檔的雜湊不變，這一局進了 `auto`（¥4,333），log 說出原因。
+  - ⑥ 舊的 `auto`（`conq2` 的副本 `b3old`，12-02 18:48 由舊執行檔寫的）：新執行檔讀取成功（`loaded slot auto (ok)`，¥2,630，雷電將軍戀人 191），讀 `auto` 本身沒有寫 `previous`。
+  - ⑦ 反面（`b4rev`，`-Exec ok.StreetPreviousSlot 0`，開場前讀回 `= "0" LastSetBy: Console`）：開新局後 `auto` 是舊局 ¥9,888、沒有 `previous`，log：`the game now goes to "auto" (ok.StreetPreviousSlot 0)`。
+  - 截圖（欄位列表，名稱完整）：`C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261216T132652\control_shots\shot.0001.png`；改寬之前被切掉的那張：`Play-20261216T131601\control_shots\shot.0001.png`。
+  - 兩個 UE 目標 Development 都 `Result: Succeeded`。
