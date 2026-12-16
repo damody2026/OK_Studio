@@ -3726,6 +3726,10 @@ void UOKCharacterController::OnPairSelected(FString Item,ESelectInfo::Type Type)
 }
 static TAutoConsoleVariable<int32> CVarOkPairFrameAtStart(TEXT("ok.PairFrameAtStart"),0,
     TEXT("1: frame a pair right after its pose starts, before the pose and the Studio style's scale are on them (the old way, for the reverse test)."));
+static TAutoConsoleVariable<int32> CVarOkPairFrameWaitHandover(TEXT("ok.PairFrameWaitHandover"),1,
+    TEXT("1: in an H scene, frame the pair only once the scene has taken her pose over from the pair's playback (0: on the style alone, the 12-15 way, for the reverse test)."));
+static TAutoConsoleVariable<int32> CVarOkPairFrameTrace(TEXT("ok.PairFrameTrace"),0,
+    TEXT("1: log her head, root and scale every tick for 3 s after a pair starts (OK pair head trace)."));
 namespace
 {
     // A pair waiting to be framed. "Still for N checks" is not "settled" (2026-12-15, conq1215r29: the pose's in-between
@@ -3743,9 +3747,24 @@ namespace
         UOKCharacterController* C=Weak.Get();if(!C||Gen!=C->PairFrameGeneration)return;
         AKKPreviewActor* Her=C->PreviewActor.Get();if(!IsValid(Her))return;
         const FBox& Box=Her->LastPairFrameBox;const float Head=OkHeadZ(Her);
-        UE_LOG(LogTemp,Display,TEXT("OK pair frame check: framed %s, head z when the style was on %.1f, 1 s later %.1f (scale %.2f), framed box z [%.1f, %.1f] (%.0f cm tall), covers_head=%d"),
-            bAtStart?TEXT("at start"):TEXT("once the style was on"),FramedHead,Head,Her->GetActorScale3D().X,Box.Min.Z,Box.Max.Z,Box.Max.Z-Box.Min.Z,
-            Box.IsValid&&!FMath::IsNaN(Head)&&Head>=Box.Min.Z&&Head<=Box.Max.Z?1:0);
+        // The styles asked for are printed with it: 12-15 passed only at her style -0.4 (an inherited setting) and failed at
+        // the default, so a reading says which one it was taken at.
+        static IConsoleVariable* const HerStyleVar=IConsoleManager::Get().FindConsoleVariable(TEXT("ok.HScene.HerStyle"));
+        static IConsoleVariable* const HisStyleVar=IConsoleManager::Get().FindConsoleVariable(TEXT("ok.HScene.HisStyle"));
+        UE_LOG(LogTemp,Display,TEXT("OK pair frame check: framed %s, head z when the style was on %.1f, 1 s later %.1f (scale %.2f, style her %.2f his %.2f), framed box z [%.1f, %.1f] (%.0f cm tall), covers_head=%d"),
+            bAtStart?TEXT("at start"):TEXT("once the style was on"),FramedHead,Head,Her->GetActorScale3D().X,HerStyleVar?HerStyleVar->GetFloat():NAN,HisStyleVar?HisStyleVar->GetFloat():NAN,
+            Box.Min.Z,Box.Max.Z,Box.Max.Z-Box.Min.Z,Box.IsValid&&!FMath::IsNaN(Head)&&Head>=Box.Min.Z&&Head<=Box.Max.Z?1:0);
+    }
+    // ok.PairFrameTrace 1: her head, root and scale every tick for 3 s after the pair starts, to see when the pose really
+    // stands (2026-12-16: at the default style the style is "on" at once and the head was still rising).
+    void OkPairHeadTrace(TWeakObjectPtr<UOKCharacterController> Weak,int32 Gen,double Start,int32 N){
+        UOKCharacterController* C=Weak.Get();if(!C||Gen!=C->PairFrameGeneration||!C->GetWorld())return;
+        AKKPreviewActor* Her=C->PreviewActor.Get();if(!IsValid(Her))return;
+        FString Why;const bool bStyled=C->bHScene&&IsValid(C->HPanel)&&C->HPanel->IsStyleOn(&Why);
+        UE_LOG(LogTemp,Display,TEXT("OK pair head trace: %d %.0f ms head %.1f root %.1f scale %.2f playback %s %.3f style %d"),N,(FPlatformTime::Seconds()-Start)*1000.,
+            OkHeadZ(Her),Her->GetActorLocation().Z,Her->GetActorScale3D().X,IsValid(C->PairedPlayback)?TEXT("yes"):TEXT("none"),
+            IsValid(C->PairedPlayback)?C->PairedPlayback->GetElapsed():-1.f,bStyled?1:0);
+        if(FPlatformTime::Seconds()-Start<3.)C->GetWorld()->GetTimerManager().SetTimerForNextTick([Weak,Gen,Start,N](){OkPairHeadTrace(Weak,Gen,Start,N+1);});
     }
     void OkPairSettleStep(TWeakObjectPtr<UOKCharacterController> Weak,int32 Gen,TSharedRef<FOkPairSettle> S){
         UOKCharacterController* C=Weak.Get();if(!C||Gen!=C->PairFrameGeneration||!C->GetWorld())return;
@@ -3756,9 +3775,14 @@ namespace
         // What it waits for, each time that changes (a wait that never ends says why).
         const FString Waiting=FString::Printf(TEXT("playback %s, style %s"),!IsValid(C->PairedPlayback)?TEXT("none"):bPlayed?TEXT("running"):TEXT("not started"),*StyleWhy);
         if(Waiting!=S->Waiting){S->Waiting=Waiting;UE_LOG(LogTemp,Display,TEXT("OK pair frame wait: check %d (%.0f ms): %s"),S->Ticks,(FPlatformTime::Seconds()-S->Start)*1000.,*Waiting);}
-        // In an H scene the style being on is the event (its styling opens only once the pose has played, TickStyle); the
-        // pair's playback is gone 0.3 s in there (the scene moves to its first caress), so it is not asked for (conq1215r29c).
-        const bool bReady=C->bHScene?bStyled:bPlayed;
+        // In an H scene the style being on is one event (its styling opens only once the pose has played, TickStyle); the
+        // other is the scene taking her pose over: while the pair's playback runs there her bones read one frozen value
+        // (head 1266.4 for 370 ms, conq1216r29t, ok.PairFrameTrace), and her real pose arrives the tick the playback is gone
+        // (0.47 s in, head 1357.0 and still). At her card's style (scale 1.00) the style is on at 0.32 s, before that, and the
+        // box cut her at the waist (86 cm, 2026-12-16); at -0.4 the styling happened to end after it, which is why 12-15
+        // passed. So both are waited for.
+        const bool bHandedOver=!IsValid(C->PairedPlayback)||CVarOkPairFrameWaitHandover.GetValueOnGameThread()==0;
+        const bool bReady=C->bHScene?(bStyled&&bHandedOver):bPlayed;
         S->OnTicks=bReady?S->OnTicks+1:0;++S->Ticks;
         const bool bTimeout=FPlatformTime::Seconds()-S->Start>5.;
         if(S->OnTicks>=2||bTimeout){
@@ -3780,6 +3804,7 @@ void UOKCharacterController::FramePairWhenSettled(){
     TSharedRef<FOkPairSettle> S=MakeShared<FOkPairSettle>();
     // Reverse test: frame at once as before, and still wait for the pose to settle to run the same check on that box.
     if(CVarOkPairFrameAtStart.GetValueOnGameThread()!=0){UE_LOG(LogTemp,Display,TEXT("OK pair frame: at start (ok.PairFrameAtStart 1)"));PreviewActor->FramePairedPose(PartnerActor);S->bFramed=true;}
+    if(CVarOkPairFrameTrace.GetValueOnGameThread()!=0)OkPairHeadTrace(TWeakObjectPtr<UOKCharacterController>(this),Gen,S->Start,0);
     OkPairSettleStep(TWeakObjectPtr<UOKCharacterController>(this),Gen,S);
 }
 void UOKCharacterController::OnPairStateSelected(FString Item,ESelectInfo::Type Type){
