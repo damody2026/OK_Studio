@@ -1,3 +1,55 @@
+## 2026-12-16 remake 在缺 mod 的机器上换来一张掉件的卡，而 `absent.worse` 与 `verify` 都看不到
+
+`luo_tianyi_2024.png` 缺 `okLt override abdata/chara/cpo_sailor_b_00.unity3d`，照 AGENTS.md 用
+`ok_cards.lua remake --game D:/KoikatuSunshinezz` 重做。结果**身分那一半完全正确**：`okId`
+`4914ae38…` 不变、`okVo` 226,228 bytes 逐位元相同、暱称「天依」不变，严格开卡从失败变成过，
+`remake: 1 of 1 card(s) made again and opening`、exit 0。
+
+**而那张卡掉了五套衣服。** 同一个量测（`--oklib outfit-gaps`）跑新旧两张：
+
+| | 旧卡 | 新卡 |
+|---|---|---|
+| outfit 0～4 | **乾净**（7 套都扫过，只有 outfit 5 有缺） | **6／4／4／4／4 件缺**，全部 `guid=jq_lty_ai` |
+| outfit 5 | severe 6 件（`jq_td_my_sn`、`jq_bmq_sn`、`jq_lty_pangci01`） | 一模一样（本来就缺） |
+| 目录层合计 | 6 件 | **31 件** |
+
+原因：`D:\KoikatuSunshinezz\mods` 裡**没有** `jq_lty_ai`（那个 zipmod 躺在 `E:\OKPackage\jq_lty_ai_test.zipmod`，
+manifest 的 guid 正是它）。在缺那个 mod 的机器上重做，换来一张「开得起来、但五套衣服从此不会显示」的卡 ——
+2026-11-27 那十四张秃头场景卡的同一型。两张卡都已回滚（SHA 核回 `84BECEC0…`），没有交付掉件的卡。
+
+**真正的错不在那张卡，在两道该拦住它的闸都说没事：**
+
+- `remake` 裡的 `absent.worse`：**两张卡都没有 `okAb` chunk** ⇒ `absent.of` 回 nil ⇒ 它回 nil＝「不更差」。
+- `ok_cards.lua verify`：对掉件的新卡回 **`2 cards, 0 failed`、exit 0**。gap 行印出来了，但不失败。
+
+**两道闸问的都是 `okAb`，而 `okAb` 只是部件消失的其中一层**：它记的是「转换的机器连那个 zipmod 都打不开」。
+目录层少一行的那种缺，根本到不了 `okAb` —— 所以一张掉了五套衣服的卡可以**完全没有 `okAb` chunk**。
+**判准问错了东西，绿就不代表好。**
+
+修法（`3a0…` 这一刀）：新增 `Tools/ok_card_gaps.lua`（目录层的缺件集合与 `worse`，每一句讯息都说出
+「catalogue layer (outfit-gaps)」用的是哪一层的证据），接进两处：
+
+1. `remake` 在覆盖前，用**同一个量测**跑新旧两张（旧卡那时还在磁碟上，是唯一能同时量到两边的时刻）：
+   新卡多缺任何一件就是**失败**，印出多了哪几件与 guid，**不覆盖**，并说出新卡留在哪。
+   另外，新卡扫到的 outfit 数比旧卡少也是失败 —— **没被看过的那几套不能叫乾净**。
+2. `verify` 的目录层缺件不再是 exit 0：全部开得起来、但有缺 ⇒ **exit 2**，并列出那些部件会来自哪些
+   zipmod（像 ABSENT 那样给一个可以去全机搜寻的名字）。不是 exit 1 —— 那和「卡打不开」不是同一件事，
+   而且很多卡带着这种缺好几週了（百人卡 73/707）。`--allow-gaps 1` 要回那个 0。
+3. 量测不存在时的语义写明：`worse` 拿到 nil 不再当成「没更差」，而是**「这一边根本没量到，那不是乾净」**。
+
+反面测试（都真的红过并读过讯息）：
+
+| 臂 | 结果 |
+|---|---|
+| 掉件那张新卡进 `verify` | **exit 2**，指名 `jq_bmq_sn, jq_lty_ai, jq_lty_pangci01, jq_td_my_sn` |
+| 四张乾净卡（alice／encore／hu_tao／keqing） | `0 of 28 outfits lack items`、**exit 0** —— 不误杀 |
+| 同一台机器再 remake 一次 | **FAIL**，指名 `outfit 0 bottom:3106 (jq_lty_ai)` 等，**旧卡 SHA 不变** |
+| `worse(bad,old)` / `worse(old,old)` / `worse(nil,old)` / `worse(old,bad)` | 红／绿／红／绿，四支全对 |
+
+**那个 zipmod 没有装进游戏**：动使用者的 mods 树要连带重建索引与两个 UE 目标，无人值守的凌晨做这件事
+风险和收益不对称。那张卡的状态已经查清楚、写在 `E:\OKPackage\Prog-20261216\SELFCHECK-RESULT.txt` 裡，
+等使用者在场再决定。
+
 ## 2026-12-16 手型那一列没有错可修：那条指控 12-02 当天就收回了，而收回的理由只是一句读码读出来的话
 
 派来的工单是「`Tools/ok-extract/src/shape/hand.rs` 的手指拉长」。按规矩「先亲眼看到它错一次再动手」，

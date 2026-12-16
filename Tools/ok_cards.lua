@@ -5,6 +5,10 @@
 --     ok-extract --oklib cards: worker processes each set up the library once, then convert their share (one pass per
 --     card, okstrict.rs). Zipmods come from DIR only (default D:/KoikatuSunshine/mods), never from a game.
 --   Tools\lua\lua.exe Tools\ok_cards.lua verify <card dir|list> [--jobs N] [--report FILE] [--sample N]
+--     [--allow-absent 1] [--allow-gaps 1]
+--     Exit codes: 0 nothing missing at either layer; 1 a card does not open, or an instrument is absent;
+--     2 every card opens but an outfit names items nothing provides (catalogue layer -- NOT the same layer as
+--     `okAb`, and since 2026-12-16 no longer an exit 0; --allow-gaps 1 takes the 0 back).
 --     [--stderr-log FILE] [--stderr-lines N] [--stderr-grep TEXT | --stderr-regex PATTERN]
 --     [--stderr-prefix TEXT[,TEXT...]]
 --     Keeps the `ok-extract:` lines the children print, per card and per phase, in --stderr-log (default
@@ -61,6 +65,8 @@ local path, proc = ok.path, ok.proc
 local voice = require "ok_card_voice"
 local absent = require "ok_card_absent"
 local identity = require "ok_card_identity"
+-- The catalogue layer `okAb` does not cover: what an outfit names and nothing provides (see ok_card_gaps.lua).
+local gaps = require "ok_card_gaps"
 
 local root = path.parent(path.parent(path.abs(arg[0])))
 local lib = path.join(root, "Content/IndependentResources/base_v1")
@@ -291,8 +297,14 @@ elseif cmd == "verify" and pos[1] then
   -- 2026-12-08 that number was nowhere -- not truncated, not zero, absent, because a card whose every outfit is
   -- fine prints one `ok` line and no count. Measured on the hundred crowd cards: 73 of **707**, i.e. 10.3%.
   local lacking, severe, scanned = 0, 0, 0
+  local gap_guids = {}
   each(cards, jobs, function(card) return { opts.exe, "X:/NoGame", "--oklib", "outfit-gaps", lib, card } end, function(card, text, errtext)
     keep(card, "outfit-gaps", errtext)
+    -- The zipmod each missing item would have come from, so this reads like ABSENT does: a name to search the
+    -- machine for. The OKGAPS rows carry `part:id` only; the guid is in the child's own diagnostics (2026-12-16).
+    for guid in (errtext or ""):gmatch("item missing pass=catalogue part=%S+ cat=%S+ id=%S+ guid=(%S+)") do
+      if not gap_guids[guid] then gap_guids[guid] = true; gap_guids[#gap_guids + 1] = guid end
+    end
     for kind, line in text:gmatch("OKGAPS (%a+)\t([^\r\n]*)") do
       if kind == "outfits" then
         scanned = scanned + (tonumber(line:match("\t(%d+)%s*$")) or 0)
@@ -360,6 +372,21 @@ elseif cmd == "verify" and pos[1] then
     failed = failed + 1
   end
   print(("verify: %d cards, %d failed, %s (%d severe)"):format(#cards, failed, denom, severe))
+  -- Until 2026-12-16 those lacking outfits were printed and then exited 0: a card that had quietly lost five
+  -- outfits' worth of clothes read `2 cards, 0 failed` and exit 0, because the only thing allowed to fail here was
+  -- `okAb` -- and that card carries no `okAb` chunk (luo_tianyi_2024.png, Docs/ERROR_LOG.md). A green has to mean
+  -- "nothing is missing at either layer", so catalogue-layer gaps now leave their own exit code. Not 1: these are
+  -- not the same finding as a card that does not open, and many a card has carried such a gap for weeks (73 of 707
+  -- crowd-card outfits). Exit 2 = "it opens, and something it names is not there". --allow-gaps 1 to take the 0.
+  if failed == 0 and lacking > 0 and opts["allow-gaps"] ~= "1" then
+    table.sort(gap_guids)
+    print(("verify: NOT a clean green -- %d outfit(s) name items nothing provides (catalogue layer, outfit-gaps;"
+      .. " this is a different layer from `okAb`, and a card with gaps here need carry no okAb chunk at all)."
+      .. " The zipmod(s) those items would have come from: %s -- search the whole machine for those names before"
+      .. " calling them missing. Exit 2, not 0. Pass --allow-gaps 1 if these gaps are known and accepted."):format(
+      lacking, #gap_guids > 0 and table.concat(gap_guids, ", ") or "(no guid in the children's diagnostics)"))
+    os.exit(2)
+  end
   os.exit(failed == 0 and 0 or 1)
 elseif cmd == "reseal" and pos[1] then
   -- The repair for a card older than the code: the questions an open asks are not fixed for all time (a new
@@ -455,6 +482,23 @@ elseif cmd == "remake" and pos[1] then
       local worse = absent.worse(made_bytes, path.read_bytes(card) or "")
       if worse then
         rows[#rows + 1] = "FAIL\t" .. path.name(card) .. "\t" .. worse .. ", kept the old one"
+        print(rows[#rows]:sub(1, 300)); io.stdout:flush()
+        return
+      end
+      -- `okAb` is not the only layer a part goes missing in, and this gate used to ask no other (2026-12-16).
+      -- luo_tianyi_2024.png, remade on a machine without `jq_lty_ai`: strict-opened, NEITHER card carries an `okAb`
+      -- chunk -- so `absent.worse` had nothing to compare and returned "not worse" -- and outfits 0-4 had lost six
+      -- items apiece. A card may not replace another while missing catalogue-layer items the other had, so the same
+      -- `outfit-gaps` measurement runs on both. The old card is still on disk here, which is the only moment both
+      -- can be measured; after the write there is no "before" left.
+      local function gaps_of(c)
+        local r = proc.run({ opts.exe, "X:/NoGame", "--oklib", "outfit-gaps", lib, c }, { stdout_only = true, merge = true })
+        return gaps.of(r.stdout, r.stdout)
+      end
+      local lost = gaps.worse(gaps_of(made), gaps_of(card))
+      if lost then
+        rows[#rows + 1] = "FAIL\t" .. path.name(card) .. "\t" .. lost .. ", kept the old one (the card made here is at "
+          .. made .. " if you want to look at it)"
         print(rows[#rows]:sub(1, 300)); io.stdout:flush()
         return
       end
