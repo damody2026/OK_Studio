@@ -250,6 +250,27 @@ local function one_line(s)
   return (tostring(s or ""):gsub("[\t\r\n]", " "):gsub("%s+", " "):gsub("^%s*(.-)%s*$", "%1"))
 end
 
+-- 頭／身體那三段判決（協調者 2026-12-17 收緊的版本）。回傳失敗的理由，或 nil = 沒問題。
+--   * `head_all==0` 或 `body_all==0`  -> 這次開卡**沒產生**頭或身體
+--   * 產生了卻一個可見的都沒有（`head_all>0` 而 `head==0`），而且沒人認帳（`hidden_by` 是空的）
+--   * `hidden_by` 有值 -> 作者自己關掉的，正常（`KK_InvisibleBody`、Material Editor 的 `Enabled=0`）
+-- **我原本寫成「三個都是 0 才算失敗」，那放過了「有身體、沒有頭」**（協調者指出來的）。
+-- 抽成純函式是為了測得起來：`open_card` 裡測不到這三段，只能真的去找那樣的卡。
+local function judge_parts(kp, hidden)
+  if not kp then return nil end
+  for _, part in ipairs({ { "head", kp.head, kp.head_all }, { "body", kp.body, kp.body_all } }) do
+    local name, visible, loaded = part[1], part[2], part[3]
+    if (loaded or 0) == 0 then
+      return ("no %s at all (OKPARTS %s_all=0; nothing was assembled for it)"):format(name, name)
+    end
+    if (visible or 0) == 0 and (hidden == nil or hidden == "") then
+      return ("%s loaded (%s_all=%d) but not one of them is visible, and nothing in the card says it hid them")
+        :format(name, name, loaded)
+    end
+  end
+  return nil
+end
+
 -- 總閘擋掉一個 archive 時多印的那一行（帶 `asked for by:` 與堆疊前四層）。看到就要原樣交回去，
 -- 由寫總閘的人判「閘太緊」還是「真的還有路徑在走樹」—— **不要為了跑完把閘放鬆**。
 local function parse_refused(err)
@@ -326,9 +347,8 @@ local function open_card(cfg, card, game)
   elseif kp.schema ~= "ok" then
     -- 欄位改名了而這支還沒跟上。空白的那兩欄會讓下面那條規則形同虛設，所以寧可整批紅。
     result, why = "fail", ("OKPARTS: %s (the field was renamed; teach parse_okparts the new name)"):format(kp.schema)
-  elseif (kp.head_all or 0) == 0 and (kp.body_all or 0) == 0 and (kp.parts or 0) == 0 then
-    -- **這才是「開出來什麼都沒有」。** 只看 `head=0` 會把作者故意藏起來的人偶卡誤報（Lloyd）。
-    result, why = "fail", "nothing assembled (OKPARTS head_all=0 body_all=0 parts=0)"
+  elseif judge_parts(kp, hidden) then
+    result, why = "fail", judge_parts(kp, hidden)
   elseif archives == nil then
     -- 這行沒印 = 這支 exe 還沒有總閘的計數器。整批的 archives 欄位就都是空的，
     -- 而「一欄空白」很容易被讀成「量過、是 0」。所以它算失敗，不是註記。
@@ -629,6 +649,77 @@ local function summarise(cfg, shards)
   return counts, rows, lists
 end
 
+-- ---------------------------------------------------------------- 重判（不重開卡）
+--
+-- 判決的規則改了，但已經跑過的列不必重開 —— 那幾欄都還在（協調者 2026-12-17：「已跑的列用現有欄位
+-- 重判，不用重開」）。寫 `cards_<i>.tsv.rejudged`，並把改判的列列出來；原檔不動，要換再自己換。
+-- **欄位不夠的那一輪不能重判**：舊的 4,183 列沒有 `head_all`／`body_all`／`hidden_by`，拿它充數就是
+-- 讓四千張卡繞過這條規則。那種情況直接喊出來，不要安靜地當通過。
+local function rejudge(cfg)
+  local files = path.glob(cfg.out, "cards_*.tsv")
+  local changed, total, blind = {}, 0, 0
+  for _, f in ipairs(files) do
+    -- **先核對表頭。** 欄名對不上就不要重判：`cols()` 會照現在的 `COLUMNS` 把位置對上名字，
+    -- 而舊那一輪第 10 欄放的是 `has_hair`（0／1）—— 拿它當 `head_all` 去判，每一列都會「有頭」，
+    -- 而那正好是**靜靜通過**，比報錯還糟。
+    local first = io.open((path.norm(f):gsub("/", "\\")), "rb")
+    -- `rb` 讀到的行尾還留著 `\r`（寫出去時 `\n` 在 Windows 變成 `\r\n`），不剪掉就每個檔都對不上。
+    local header = ((first and first:read("l") or ""):gsub("\r$", ""))
+    if first then first:close() end
+    if header ~= HEADER then
+      io.write(("OPENALL rejudge REFUSED %s: its header is not this version's\n"):format(f))
+      io.write(("  file  : %s\n  wanted: %s\n"):format(header:sub(1, 160), HEADER:sub(1, 160)))
+      io.write("  re-open those cards instead; re-judging them against the wrong columns would pass them silently.\n")
+      goto next_file
+    end
+    do
+    local out = {}
+    for line in io.lines((path.norm(f):gsub("/", "\\"))) do
+      if line:match("^path\t") then out[#out + 1] = line
+      else
+        local r = cols(line)
+        total = total + 1
+        if r.result == "skipped" then
+          -- 服裝卡與認不出來的檔本來就沒開過卡，沒有那幾欄是正常的，不算「不能重判」。
+          out[#out + 1] = line
+        elseif r.head_all == "" and r.body_all == "" then
+          blind = blind + 1
+          out[#out + 1] = line
+        else
+          local kp = { head = tonumber(r.has_head), body = tonumber(r.has_body),
+            head_all = tonumber(r.head_all), body_all = tonumber(r.body_all),
+            parts = tonumber(r.parts) }
+          local why = r.result ~= "skipped" and judge_parts(kp, r.hidden_by) or nil
+          local want = why and "fail" or r.result
+          -- 只動「本來 ok／slow 現在該 fail」與「本來因這條 fail 現在該放過」，不碰 hang／skipped。
+          if r.result == "ok" or r.result == "slow" or r.result == "fail" then
+            if why and r.result ~= "fail" then
+              r.result, r.error, r.raw = "fail", one_line(why .. "; " .. (r.error or "")), nil
+              changed[#changed + 1] = row_of(r)
+            elseif not why and r.result == "fail" and (r.error or ""):find("OKPARTS", 1, true) then
+              r.result, r.raw = "ok", nil
+              changed[#changed + 1] = row_of(r)
+            end
+          end
+          out[#out + 1] = row_of(r)
+        end
+      end
+    end
+    path.write_text(f .. ".rejudged", table.concat(out, "\n") .. "\n")
+    end
+    ::next_file::
+  end
+  if blind > 0 then
+    io.write(("OPENALL rejudge: %d of %d rows have no head_all/body_all -- **this run cannot be re-judged**,\n")
+      :format(blind, total))
+    io.write("  those cards would bypass the head/body rule entirely. Re-open them instead of counting them as passed.\n")
+  end
+  path.write_text(cfg.out .. "/rejudged_changes.tsv", HEADER .. "\n" .. table.concat(changed, "\n") .. "\n")
+  io.write(("OPENALL rejudge done: %d rows, %d verdicts changed (see cards_*.tsv.rejudged, rejudged_changes.tsv)\n")
+    :format(total, #changed))
+  for i = 1, math.min(#changed, 20) do io.write("OPENALL REJUDGED " .. changed[i] .. "\n") end
+end
+
 -- ---------------------------------------------------------------- 光頭分三類
 --
 -- `has_hair=0` 不是一個問題，是三個（協調者 2026-12-17 看了 24 張預覽圖、實開 3 張之後的分法）：
@@ -805,6 +896,27 @@ local function selftest(cfg)
     failures[#failures + 1] = "could not find the hair model to move away (arm 2 never ran, so it proves nothing)"
   end
 
+  -- ③之前 頭／身體那三段判決：`judge_parts` 是純函式，直接餵六種情況。
+  -- 其中「有身體、沒有頭」那一種，就是舊規則（三個都 0 才算失敗）放過去的那一種。
+  do
+    local cases = {
+      { "a normal card passes",          { head = 1, body = 1, head_all = 16, body_all = 1, parts = 40 }, "",      false },
+      { "no head at all fails",          { head = 0, body = 1, head_all = 0,  body_all = 1, parts = 40 }, "",      true },
+      { "  even with a body and parts",  { head = 0, body = 1, head_all = 0,  body_all = 1, parts = 99 }, "",      true },
+      { "no body at all fails",          { head = 1, body = 0, head_all = 16, body_all = 0, parts = 40 }, "",      true },
+      { "loaded but invisible fails",    { head = 0, body = 0, head_all = 16, body_all = 1, parts = 40 }, "",      true },
+      { "  unless the card hid them",    { head = 0, body = 0, head_all = 16, body_all = 1, parts = 40 }, "KK_InvisibleBody", false },
+    }
+    for _, c in ipairs(cases) do
+      local why = judge_parts(c[2], c[3])
+      io.write(("  %-34s %s\n"):format("  " .. c[1], why and ("fail: " .. why:sub(1, 60)) or "ok"))
+      if (why ~= nil) ~= c[4] then
+        failures[#failures + 1] = ("judge_parts %q: expected %s, got %s"):format(c[1],
+          c[4] and "fail" or "ok", why and ("fail (" .. why .. ")") or "ok")
+      end
+    end
+  end
+
   -- ③ 欄位改名：`parse_okparts` 是純函式，直接餵三種 `OKPARTS` 行。第三種（兩個名字都沒有）
   -- **一定要紅** —— 不然換 exe 的那一刻，判失敗靠的那兩欄會靜靜變成空的，而這支會說一切正常。
   do
@@ -838,7 +950,7 @@ end
 local function main(argv)
   local cfg = { card_dirs = {}, out = ROOT .. "/Saved/OpenAllCards", jobs = 8, threads = 1,
     busy_jobs = 4, recheck_threads = 8, slow = 30, hang = 120 }
-  local exe, worker_index, worker_shards, want_selftest, want_recheck, want_classify
+  local exe, worker_index, worker_shards, want_selftest, want_recheck, want_classify, want_rejudge
   local i = 1
   while i <= #argv do
     local a = argv[i]
@@ -856,6 +968,7 @@ local function main(argv)
     elseif a == "--recheck-slow" then want_recheck = "slow"
     elseif a == "--recheck-bald" then want_recheck = "bald"
     elseif a == "--classify-bald" then want_classify = true
+    elseif a == "--rejudge" then want_rejudge = true
     elseif a == "--worker" then worker_index = tonumber(argv[i + 1]); worker_shards = tonumber(argv[i + 2]); i = i + 2
     else error("unknown option " .. tostring(a)) end
     i = i + 1
@@ -869,6 +982,7 @@ local function main(argv)
   io.write(("OPENALL exe=%s\n"):format(cfg.exe))
 
   if want_selftest then return selftest(cfg) end
+  if want_rejudge then return rejudge(cfg) end
   if want_classify then return classify_bald(cfg) end
   if want_recheck then return recheck_slow(cfg, cfg.jobs, want_recheck) end
   if worker_index then return worker(cfg, worker_index, worker_shards) end
