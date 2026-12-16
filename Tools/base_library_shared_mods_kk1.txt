@@ -1,0 +1,16 @@
+# KK1（Koikatsu 1）基礎庫 base_kk1 的共用 mod 清單，只放路徑（和 Sunshine 那份
+# Tools/base_library_shared_mods.txt 同一個格式、同一個用途，只是這邊的安裝把 mod 擺在別的資料夾）：
+#   ok-extract <KK1 安裝> --oklib shared-ignore <base_kk1> Tools/base_library_shared_mods_kk1.txt
+# 它產生 base_kk1/shared_mods.txt（庫可以替卡作答的 archive）與 base_kk1/models/.gitignore
+# （哪些錄好的答案可以給別張卡重用；沿用舊檔名，兩個都不進版控）。
+#
+# 為什麼和 Sunshine 那份的行不一樣：KK1 的安裝沒有 Sideloader Modpack 的角色 mod，
+# 它的 mods/ 只有兩個資料夾 —— KK_-ExtraMaps（地圖，一個角色模型都不會進庫）與
+# KK_-ExclusivesAndUncensors（UncensorSelector 的 KK 身體與性器、臉部修正、
+# Material Editor 用得到的 xukmi／nHaruka shader 包）。角色相關的那一批**整批都是共用的那一類**，
+# 所以這裡只有一行；地圖那個資料夾不列，因為它本來就產不出角色模型。
+#
+# 2026-12-17 這份安裝的實況：94 個 zipmod，mods_index.db 記到 archives=86 guids=86 overrides=985。
+
+# UncensorSelector 的 KK 身體／性器、臉部與輪廓修正、Material Editor 的 shader 包
+mods/kk_-exclusivesanduncensors/

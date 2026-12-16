@@ -149,6 +149,9 @@ deepseek.json
 # Tools/original_data_manifest.json lists every file; restore with
 #   Tools\lua\lua.exe Tools\original_data.lua restore --game <install> [--archive <zip>] [--h-voices <zip>]
 /Content/IndependentResources/base_v1/
+# The KK1 (Koikatsu 1) library, so a card marked 【KoiKatuChara】 opens with no KK1 installed. Converted from a
+# KK1 install the same way; its oklib.json says `"game": "kk"`, which is what an open checks the card against.
+/Content/IndependentResources/base_kk1/
 # The street clips are converted; their lists (clip names, files, hashes: the street's own data) are versioned,
 # except library.manifest.json, which the conversion writes.
 /Content/IndependentResources/RuntimeAnimations/*
