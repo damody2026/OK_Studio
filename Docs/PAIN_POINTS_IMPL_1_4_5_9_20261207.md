@@ -13155,3 +13155,77 @@ of this section instead, and I said so in the file rather than quietly not doing
 * **And `MainAlphaPlus` lands on `cf_m_sirome_00` -- the eye white, not clothing.** Its first beneficiary
   is the same region `SkinPlus` is measured on, which makes the batch tighter still.
 
+
+## §AR193　「换件资料没丢」收尾：三个 scope 一笔都没掉、穿完三张都打得开，而 E2 的判别式在这台机器上翻成「pack 的性质」
+
+协调者派的第 1 件（正确性）。它的要求是**先复现、先讲清楚「没丢」是什么意思，没亲眼看到错一次就不要开始修**
+⇒ 这一刀全程 CLI、不占 slot、不开游戏、不改任何产品设定，而**结论是：没有错可修**。HEAD `83feb2e4c`，无未提交改动。
+
+### ① 正面：复现 §AR79，并把它没量的两半补上
+
+`clothes-export C010.png outfit 0 -> outfit.okclothes` = **64,826,195 bytes**，与 §AR79 **逐字相同** ⇒ 可复现。
+再用同一份 `.okclothes` 穿到 C006（442,076 bytes、record 9）的 0 号服装，**三个 scope 各一趟**：
+
+| scope | 卡片 bytes | record | file | entry | answer | lost | gained | wear 秒 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 穿之前（C006） | 442,076 | 9 | 1 | 20 | 37 | — | — | — |
+| `keep-hair`（预设） | 64,770,703 | 766 | 44 | 205 | 50 | **0** | 1041 | 3.7 |
+| `--clothes-only` | 64,507,207 | 766 | 44 | 205 | 50 | **0** | 1041 | 3.7 |
+| `--all` | 65,461,086 | 766 | 44 | 205 | 50 | **0** | 1041 | 3.8 |
+
+`lost`／`gained` 是 `pack-keys` 两份输出的集合差（照 §AR98 那把尺：集合包含，不是基数）。
+三趟都印 `dropped=[] sealed: added files=0 zips=0 zip entries=0 model records=0 (0 bytes)`
+⇒ **封卡没从库里补任何东西**，那 757 笔 record 全部来自服装卡自己的 pack。
+**§AR79 的 `keep-hair` 一列逐值对上**（9→766、1→44、20→205、37→50），卡片大小差 11 bytes（64,770,692 → 64,770,703，重新序列化的差，未读）。
+⇒ **三个 scope 的 pack 内容完全相同**（1110 行逐类相同、三份 digest 不同只因角色 blocks 不同）
+—— **scope 决定套用哪些 block，不决定 pack 收哪些资料**，这一句以前是推的，现在量到了。
+
+### ② §AR79 明写「这一刀只答 record 数，不答可开性」—— 那一半补上了
+
+`ok_cards.lua verify`（4 张：三张穿完的 ＋ **控制组 C006 原卡**，同一份 base_v1）：
+
+```
+ok ctrl_C006.png         parts=55
+ok worn_keephair.png     parts=53
+ok worn_clothesonly.png  parts=55
+ok worn_all.png          parts=64
+verify: 4 cards, 0 failed, 0 of 28 outfits lack items (0 severe)
+```
+
+⇒ **穿完那三张都打得开**，而控制组同一趟也绿 ⇒ 这个绿不是「verify 对谁都绿」。
+（`parts` 53／55／64 的差是三个 scope 本来就该有的差：保留头发的那张少两件、`--all` 多九件。）
+
+### ③ E2 的判别式：在装了 mod 的机器上再看一次 —— **列得出来**
+
+§H.5c 把「换件只列原版」逼到只剩一个来源（**有游戏目录、而卡片引用的那些 mod 没装**），
+并指名判别式：**在装了那些 mod 的机器上再看一次**。这台机器就是：`D:\KoikatuSunshinezz` 存在、
+`mods/` 底下 **7,351 个 `.zipmod`**、`abdata/list/characustom` 在。同一支 `ok-appearance`（为这一刀重建，
+12-11 之后 `appearance.rs`／`list.rs` 有改动）、同一份请求（`action=catalog`、`card=C010`、`outfit=0`），
+**只换 root** 三臂：
+
+| root | 结果 |
+|---|---|
+| `D:/KoikatuSunshinezz`（装了 7,351 个 zipmod） | **items 39,133**：原版（guid 空）**1,714** ＋ zipmod **37,419**，**5,981 个相异 guid** |
+| 一个存在的空目录 | **`items: []`**（report 170,943 bytes、targets 满的、`valid:true`） |
+| `X:/NoGame`（不存在） | 错误 `(os error 3)`、`valid:false` |
+
+最多的几个：`moderchan.CharamakerSupportMOD` 1223、`WW_Eyes` 698、`WW_Emblems` 629、`com3d2.hair` 534。
+而 `current`（这张卡当下穿的）直接带着 mod 的 guid（`yamadamod.accprim`、`com.DeathWeasel.AccessoryHairBack`、`cm3d201`…）。
+
+⇒ **判别式翻的是「pack 的性质」那一支**：装了那些 mod 就列得出来 ⇒ **「换件只列原版」不是面板的缺陷，这一列关掉。**
+⇒ 而两个控制臂同时证明这个 39,133 **是跟着 root 走的**（换成空目录就掉到 0、换成不存在就报错），不是从别处来的。
+
+### ④ 没做的那一半（明写）
+
+- **量的是产生者，不是消费者**：`ok-appearance` 与读卡器走**同一支** `appearance::request`
+  （UE 那侧 `ffi.rs:202 ok_appearance_request` → `:207` 同一个呼叫）⇒ 面板被回答的那份清单就是这 39,133 笔；
+  **而 UMG 那一侧实际画了几笔、怎么分类分页，没有读**，也没有开读卡器目视过面板。
+- 只用了**一张服装卡、一张角色卡、一个 outfit**（C010 outfit 0 → C006 outfit 0）；没有跨多张抽样。
+- `verify` 答的是「打得开、每套有件」，**不答画面对不对**（没有截图比对，这一刀也不宣称等价）。
+
+### ⑤ 仍然开着的那一格，不是这一列
+
+§H.5c 的 **E2(a)**：**没有游戏目录时是静默的空清单** —— 今天这三臂又量到一次：
+空目录那趟 `valid:true`、`items: []`、**没有任何一句话说出那个 0**（targets 还是满的，面板看起来一切正常、就是选不到东西）。
+那一格的守门早就写好了（「`items` 的数目要是一个说出来的数，不是静默的 0」），**而它还没落**。
+⇒ 它是另一列（E2(a)），不在「换件资料没丢」这一列里；**这一刀不顺手改它**，照「一次一件」交回去排。
