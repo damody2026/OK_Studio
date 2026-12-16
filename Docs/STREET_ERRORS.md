@@ -3839,3 +3839,25 @@
   - ⑦ 反面（`b4rev`，`-Exec ok.StreetPreviousSlot 0`，開場前讀回 `= "0" LastSetBy: Console`）：開新局後 `auto` 是舊局 ¥9,888、沒有 `previous`，log：`the game now goes to "auto" (ok.StreetPreviousSlot 0)`。
   - 截圖（欄位列表，名稱完整）：`C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261216T132652\control_shots\shot.0001.png`；改寬之前被切掉的那張：`Play-20261216T131601\control_shots\shot.0001.png`。
   - 兩個 UE 目標 Development 都 `Result: Succeeded`。
+
+
+## 2026-12-16：12-04 那七局的畫面結論，在預設條件下重驗（只分真假，不修）
+
+- 條件：stage `conq1216r29u`，沙盒 `r30cp`（`-Control`，H 設定從程式預設開始：`H settings: source=defaults … keys=0`），`ok.HScene.Mirror = "0" LastSetBy: Constructor`、`ok.HScene.Props = "0"`，風格 her 0.00 his 0.00；`ok.CamWriters 1`、`ok.VisWriters 1`。雷電將軍，飲料店原地，`Play-20261216T133459`。不帶修法的預設風格讀數取自 R29 反面那一局 `Play-20261216T113253`（`ok.PairFrameWaitHandover 0`）。
+- **牆擋鏡頭**：成立。
+  - 讀碼結論（鏡頭不對城市幾何打線、`HideWallsInTheWay` 只看 H 道具而 `Props` 預設 0）與風格無關，`Props` 讀回 0。
+  - 「整片牆」這次仍沒重現。但鏡頭落在飲料店的青色玻璃門框外，門框橫在前景（`shot.0002`～`0004`），和「鏡頭不避開城市物件」一致。
+  - 「只拍到她身體一段」在預設風格、不帶修法時仍成立（86 cm、`covers_head=0`）。帶 R29 修法時是 179 cm、`covers_head=1`，看得到全身。
+- **鬼影／全藏**：成立。
+  - 預設 `MaleView`=1，log `he is drawn see-through (2 parts)`，立位下畫面上看不到他（`shot.0002`）。
+  - 按 2016 一次變「隱藏」（`shot.0003`），再按一次變「顯示」，他整個畫出來（`shot.0004`）。
+  - 愛撫時他不在畫面（`shot.0001`）。
+  - 玩家的 `HSettings.ini` 沒有 `MaleView` 這一項，這條本來就不受繼承影響。
+- **鏡頭寫入者順序**：成立，三項順序相同：原地分支 `OKInteractionMode.cpp:599` → `FrameCamera`（`OKHScene.cpp:3966`，行號因後來的改動移位）→ `FramePairedPose`（`KKPreviewActor.cpp:13760`），沒有 `untagged`。
+  - 不同的是 `FramePairedPose` 現在在 R29 修法的等待之後才跑，進場只寫一次。12-04「同一幀被叫兩次（336→326）」在現行程式裡沒有了：不帶修法的預設風格那一局也只有一次。消失的原因是 R29 改了呼叫點，不是條件，那條紀錄保留為舊程式的讀數。
+  - 本局 stage 沒放 pdb，可見性寫入者的站與堆疊印成 `untagged`、位址 0x0。所以「是誰把他的 `BodySkel` 關掉」這次只量到時間點（第 3475 幀 visible=0，換立位後第 4219 幀 visible=1），沒量到呼叫者。
+- **關節 z**：主結論成立，附帶的縮放那一點推翻。
+  - 成立的部分：90 cm 的框是那一刻真的姿勢（配對播放期間的凍結值）。預設風格不帶修法時，頭 1266.4、框 `[1204.8, 1290.5]` 86 cm，12-04 是頭 1266.3、框 90 cm。
+  - 推翻的部分：12-04 表裡「之後縮放 1.00 → 1.10」是 `HerStyle` -0.4 下得到的。預設風格下縮放一直是 1.00（`scale=V(X=1.00…)`，從進場到 3 秒）。
+- **附帶（不在四類裡）**：12-04「一對一場景多出一個角色＝H 鏡子」在預設條件下不出現。log 沒有 `mirror N up`，`mirror.on/up=false`。那一列只在玩家打開鏡子時成立。
+- 截圖完整路徑：`C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261216T133459\control_shots\shot.0001.png`（愛撫）～`shot.0004.png`（他：顯示）。
