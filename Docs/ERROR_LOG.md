@@ -1,3 +1,24 @@
+## 2026-12-17 未解：拾光 上臂的蓬袖不知道從哪裡來（已排除六個方向）
+
+卡片自己的預覽圖上，她的上臂有兩團白色蓬袖；讀卡器開第 0 套畫不出來。**沒查出來**，記在這裡免得下次從頭查一遍。
+
+已經排除的（每一項都有 `OK_DIAG=1` 的輸出為憑，log 留在 `Saved/Tests/kk1-accept-20261217/shiguang-diag.log`）：
+
+- **胸罩槽（cat 107）沒問題**：第 0 套的 `ClothesBra` 解析到 `jq_lty_szn` slot 3111「领子」，`zip_hit` 找得到
+  （`chara/jq/jq_lty_szn/领子/领子.unity3d`），那個 prefab 出了兩個 renderer 並且都畫了
+  （`cf_top_kniht_d_low` 材質「领子」、`item1_0` 材質「领子_蝴蝶结」）。
+- **`kks.co_bra_00` 不相干**：它在 **outfit3** 的胸罩槽，而且是 `MigrateAll by kks.backport.clothes.zipmod` 的舊 id。
+- **唯一真的缺的 mod 不是袖子**：`WhateverTheFuckHolder` cat 125 id 0，`source=vanilla:リュックサック`，
+  id 是原版項目所以落回原版背包；索引點查 `OKGUID none`。
+- **Material Editor 關掉的 7 個全是臉部件**：`cf_o_canine`、`cf_o_eyeline`、`cf_o_eyeline_low`、`cf_o_noseline`、
+  `cf_o_tooth`、`cf_ohitomi_l`、`cf_ohitomi_r`（作者自己關的，她的 mod 頭自己畫）。
+- **沒有掉件**：每個 prefab 的 `prefab_locals … out=` 都對得上，35 個 `prefab_local <名字>` 全部列過一遍，
+  卡片名下的網格一個都沒少（`mesh_go=` 是整個檔案的網格數，不是這個 prefab 的，別把 `mesh_go=5 out=2` 讀成掉了 3 個）。
+- **不是別套服裝**：`--oklib outfits-check` 第 0／1 套都是 42 件，其餘 34／27／34／34／34，**沒有一套比第 0 套多**。
+
+剩下的可能（**沒有證據，不要當結論**）：那兩團本來就在已經畫出來的 `shoutao1_0`（「手套」prefab 的單一網格）裡，
+只是位置或權重不對。要定案只能把同一張卡在原作裡開起來，看那個網格在遊戲裡長什麼樣——那一步還沒做。
+
 ## 2026-12-17 包里的執行檔不能從 checkout 複製：staging 產的 364 MB 與 Development 的 426 MB 不是同一種
 
 完整包 `Full-20261217` 要換上帶著新修正的讀卡器，為了省掉重打包，把 checkout 的
