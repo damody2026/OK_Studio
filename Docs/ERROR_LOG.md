@@ -1,3 +1,47 @@
+## 2026-12-16 `absent-mods` 自己的注解写着「答不出来要说 undeterminable」，而它在那个方向回的是 0
+
+要验的问题是使用者问的那一个：**「别人的电脑上只有这个包，原作卡读不读得出来」**。于是拿
+`ok-extract <游戏> --oklib absent-mods <卡>` 跑了 `D:\KoikatuSunshinezz\UserData\chara\female`
+整棵 9,583 张，游戏目录给 `X:/NoGame`（＝只有包）。它回了一张看起来很像结论的表：
+
+```
+DONE pass=1  cards=9583  answered=9583  nothing-absent=8720  absent>0=788  failed=75
+```
+
+**「8720 张没问题」—— 而那是假的。** 同一支程式、同一张卡（`弹丸论破 - 索尼娅 内瓦曼2.png`）、
+同一个条件，完整开卡（`--oklib card`）印的是
+`13 zipmod(s) this card names are missing here`，`absent-mods` 印的却是 `count=0`。
+
+**成因（`oklib.rs` 的 `card_absent_mods`）两层**：
+
+1. 它答的本来就是**另一个问题** —— 读卡器画面上那句「已載入3D，但缺少 N 個 mod」的清单。
+   这件事**它的注解自己写着**：「The open's own `item missing` lines are a different question ...
+   the reader listed 1 mod for card 01 while the open reported 13（B 线 2026-12-04）」。
+2. 它最后一道筛子是 `modsindex::classify(game, guid)`，**`game` 给 `X:/NoGame` 时分类不出
+   `Missing`，整串被筛光** ⇒ 回 0。
+
+**最该记的是第二层与它自己注解的落差**：同一个函式里另一条路（库的索引不可用）写得很清楚 ——
+
+> An index that is not usable makes this question **undeterminable**, not "everything is missing".
+> Answering it anyway is what told the user on 2026-11-24 that Illya lacked 42 mods they all had.
+
+**它知道「答不出来」和「没有缺」是两回事，还为此做了 `OKMODS_UNDETERMINABLE` 这个前缀**；
+但在「游戏目录根本不是一个安装」这个方向，它没有走那条路，**静静地回 0**。
+2026-11-24 那次的教训是「答不出来时不要乱答」，这次栽的是**同一个教训的另一半**：
+**答不出来时也不要答『没事』** —— 而「没事」比「全缺」更危险，因为没有人会去追一个绿的读数。
+
+**规矩（接 `Docs/MEASUREMENT_RULES.md`）**：一把尺要用在**它本来不是为那个条件写的**地方之前，
+先拿一个**已知答案**的样本问它一次。这里的已知答案是现成的：那张卡的完整开卡刚跑过，答案是 13。
+**先问那一张，才去问九千张** —— 顺序反过来，就会先拿到一张漂亮的表，再也不会去验它。
+
+**没有做的事**：`absent-mods` 在 `X:/NoGame` 下应该回 `OKMODS_UNDETERMINABLE` 而不是 0 ——
+**这是产品侧的缺口，这一笔没有修**（当时的任务是诊断，不是改程式）。要修的话改在
+`card_absent_mods`：游戏目录不是一个安装（没有 `mods/`、也没有 `abdata/`）时，
+走既有的 `OKMODS_UNDETERMINABLE` 那条路。
+
+**代价**：那一趟 12 分钟的扫描与它产生的整张表全部作废，不转述、不进任何结论。
+「只有包时原作卡缺什么」改用完整开卡量（一张 8–25 秒，9,583 张要 21–66 小时），因此改成抽样。
+
 ## 2026-12-16 remake 在缺 mod 的机器上换来一张掉件的卡，而 `absent.worse` 与 `verify` 都看不到
 
 `luo_tianyi_2024.png` 缺 `okLt override abdata/chara/cpo_sailor_b_00.unity3d`，照 AGENTS.md 用
