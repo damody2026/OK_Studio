@@ -483,6 +483,15 @@ local function worker(cfg, index, shards)
           -- 失敗與被擋下來的 archive **第一列就要看得到**，不等滿 1,000 列（協調者 2026-12-17）。
           local result = field(row, "result")
           local refused = tonumber(field(row, "refused")) or 0
+          -- **欄數不對的列要自己喊出來。** 2026-12-17 全量跑到 496 列時出現 1 列只有 22 欄
+          -- （少了 `hidden_by`），而拿同一型的卡重跑是 23 欄 —— 查不出成因。與其再挖一次，
+          -- 不如讓它下次帶著資料出現：欄數和 `COLUMNS` 對不上就當告警，不要混進統計裡。
+          local width = 0
+          for _ in (row .. "\t"):gmatch("([^\t]*)\t") do width = width + 1 end
+          if width ~= #COLUMNS then
+            path.append_text(cfg.out .. "/width.tsv", ("%d\t%s\n"):format(width, row))
+            io.write(("OPENALL ALERT row has %d fields, not %d: %s\n"):format(width, #COLUMNS, row)); io.flush()
+          end
           if result == "fail" or result == "hang" or refused > 0 then
             path.append_text(cfg.out .. "/alerts.tsv", row .. "\n")
             io.write("OPENALL ALERT " .. row .. "\n"); io.flush()
