@@ -9,14 +9,19 @@
 --   --exe <ok-extract>    預設 <root>/Tools/ok-extract/target/release/ok-extract.exe，
 --                         沒有就退回出貨包裡那支（E:/OKPackage/Full-20261216/...）
 --   --jobs N              行程數，預設 4
---   --threads N           每個行程的 RAYON_NUM_THREADS，預設 2（4x2 = 8，專案的執行緒上限）
+--   --threads N           每個行程的 RAYON_NUM_THREADS，預設 1（4x1 = 4；UE 同時在編譯時整機不能超過 8）
 --   --limit N             每個行程最多開幾張（試腳本用：--jobs 4 --limit 25 就是 100 張）
 --   --slow N / --hang N   幾秒算慢、幾秒算卡死（預設 30 / 120）
 --   --worker i n          內部用：這是第 i 個（0 起算）、共 n 個分片的工人
 --
--- **這支不是轉卡**。它跑 `ok-extract <遊戲> --oklib part-list <庫> <卡> 0`，那條路進的是
--- `oklib::open_original_card`（`hair-check` 與讀卡器走的同一條），所以它測的是「這張卡開不開得起來」，
--- 不是「這張卡轉不轉得成 OK 卡」。
+-- **這支不是轉卡**，測的是「這張卡開不開得起來」。每張卡開**兩次**，因為沒有一個子命令兩件事都給：
+--   1. `--oklib hair-check <卡>`  <- **開卡那一步**，走 `oklib::open_original_card`，讀卡器開原作卡
+--      的同一條；秒數、`OKOPEN archives` 與失敗原文都取自這一步。
+--   2. `--oklib part-list <庫> <卡> 0` <- 只為了部件的 role（有沒有頭／身體／頭髮）與部件數。
+-- **`part-list` 不是讀卡器那條路**：它直接呼叫 `session::open`，不經過 `oklib::with_zipmods`，
+-- 所以既看不到卡旁邊的 zipmod 視圖，也不會印總閘的 `OKOPEN archives`。2026-12-17 先寫成只跑
+-- part-list，換上有計數器的 exe 之後每一張都判 fail（「沒印那行」），才發現這件事 —— 這支腳本
+-- 原本的註解也跟著寫錯了，一併改掉。
 --
 -- 卡分三類，**先讀 PNG 裡的標記再決定用哪個庫**，不是看副檔名也不是看檔名：
 --   【KoiKatuChara】    Koikatsu 1 的卡 -> base_kk1 ＋ 遊戲目錄給 X:/NoGame
@@ -29,18 +34,27 @@
 --  `【KoiKatuCharaSun】` 的前綴，但兩個都含 "KoiKatuChara"，所以這裡比對的是整個 `【...】`。）
 --
 -- 每張一行 TSV（`cards.tsv`，欄位順序固定，tab 分隔）：
---   path  kind  result  seconds  parts  has_head  has_body  has_hair  absent_mods  item_missing  error
+--   path  kind  result  seconds  parts  has_head  has_body  has_hair  absent_mods  item_missing
+--   archives_read  archives_outside  hair_asked  error
 --     result   ok / fail / slow / hang / skipped
 --     parts    這張卡 outfit 0 實際組出幾個部件（PARTLISTCARD 的 parts=）
 --     has_*    部件清單裡有沒有 role=head / body / hair*（三個都是 0 或 1）
 --     absent_mods  開卡時 `item missing pass=catalogue ... guid=` 點到的 mod，去重後分號隔開
 --     item_missing 上面那種行的總數（同一個 mod 缺好幾個部件時會多於去重後的個數）
+--     archives_read     這次開卡真的開了幾個**不同的** archive（`OKOPEN archives read=`）
+--     archives_outside  其中不相干的幾個（`outside=`）。**不是 0 就算失敗**，
+--                       而**這行根本沒印**也算失敗（那支 exe 還沒有總閘的計數器）——
+--                       空白與 0 是兩件事，不要把空白讀成「量過、是 0」。
+--     hair_asked        這張卡有沒有要過頭髮卻沒拿到（開卡的 `item missing ... part=hair`）
 --     error    失敗時 ok-extract 自己那句話，tab 與換行換成空白
 --
--- **「實際打開幾個 zipmod」這一欄沒有**：現在的 CLI 沒有任何一行報這個數字。與其填一個猜的，
--- 這裡填的是缺的那一側（`absent_mods`／`item_missing`），而且就叫那個名字。要真的數開了幾個
--- zipmod，得請改 ok-extract 的人加一個計數器（Docs/MEASUREMENT_RULES.md：報不出來的讀數要說
--- undeterminable，不要給 0）。
+-- 判定不是只看 `result`：
+--   * `has_head` 或 `has_body` 是 0 -> **失敗**（角色沒出來）。
+--   * `has_hair` 是 0 -> **不是失敗，但要列出來**。這支自己的反面測試證過：把庫裡的頭髮模型移開，
+--     `part-list` 照樣 ok，變的是 has_hair 與部件數（26 -> 21）。所以光看 result 會放過光頭。
+--     總表把它分成 `no_hair_asked`（卡要過頭髮沒拿到，缺 mod，待查）與 `no_hair_silent`
+--     （開卡沒抱怨缺頭髮，和「本來就光頭」一致）。**後者不等於證明她本來就光頭**：
+--     `part-list` 不印卡自己寫的頭髮編號，所以只能說「開卡沒有抱怨」，不能說「卡上寫的就是沒有」。
 --
 -- 可中斷續跑：每個工人只寫自己那片的 `cards_<i>.tsv`，開工前先把裡面已經有的路徑讀進來跳過，
 -- 所以砍掉重跑不會重做已經做完的。每 500 張印一行累計。
@@ -66,7 +80,8 @@ local LIB_KKS = ROOT .. "/Content/IndependentResources/base_v1"
 local LIB_KK = ROOT .. "/Content/IndependentResources/base_kk1"
 local GAME_KKS = "D:/KoikatuSunshinezz"
 local GAME_KK = "X:/NoGame" -- 重點：KK1 的卡不給 KK1 安裝
-local HEADER = "path\tkind\tresult\tseconds\tparts\thas_head\thas_body\thas_hair\tabsent_mods\titem_missing\terror"
+local HEADER = "path\tkind\tresult\tseconds\tparts\thas_head\thas_body\thas_hair\tabsent_mods\titem_missing" ..
+  "\tarchives_read\tarchives_outside\thair_asked\terror"
 
 -- ---------------------------------------------------------------- 卡的種類
 
@@ -123,6 +138,15 @@ local function parse_absent(err)
   return table.concat(order, ";"), total
 end
 
+-- 開卡結束時 ok-extract 印的 `OKOPEN archives read=<開了幾個不同的> outside=<不相干的>`
+-- （`oklib.rs` 走 `profile::line`，**stderr 與 ffi_log 兩邊都寫**，所以 CLI 這邊讀得到）。
+-- `nil` 代表**這行根本沒印** —— 那是 exe 太舊，不是 0；兩者判然不同，所以這裡不給預設值。
+local function parse_archives(err)
+  local read, outside = err:match("OKOPEN archives read=(%d+) outside=(%d+)")
+  if not read then return nil, nil end
+  return tonumber(read), tonumber(outside)
+end
+
 local function one_line(s)
   return (tostring(s or ""):gsub("[\t\r\n]", " "):gsub("%s+", " "):gsub("^%s*(.-)%s*$", "%1"))
 end
@@ -132,46 +156,101 @@ local function open_card(cfg, card)
   local kind = card_kind(card)
   local lib, game = target_for(kind)
   if not lib then
-    return table.concat({ card, kind, "skipped", "0.0", "0", "0", "0", "0", "", "0", "" }, "\t")
+    return table.concat({ card, kind, "skipped", "0.0", "0", "0", "0", "0", "", "0", "", "", "0", "" }, "\t")
   end
+  local env = { OK_BASE_LIBRARY = lib, RAYON_NUM_THREADS = tostring(cfg.threads) }
+  -- 開卡那一步用 `hair-check`，**不是 `part-list`**：part-list 直接呼叫 `session::open`，
+  -- 不經過 `oklib::with_zipmods`，所以它既不是讀卡器開原作卡的那條路，也印不出總閘的
+  -- `OKOPEN archives` 那行（2026-12-17 踩到：換上有計數器的 exe，每一張還是 fail）。
+  -- hair-check 走 `open_original_card`，是讀卡器的那條。秒數記的是**這一步**。
   local started = now()
-  local r = proc.run({ cfg.exe, game, "--oklib", "part-list", lib, card, "0" },
-    { capture = true, timeout = cfg.hang, hide = true, env = { OK_BASE_LIBRARY = lib, RAYON_NUM_THREADS = tostring(cfg.threads) } })
+  local r = proc.run({ cfg.exe, game, "--oklib", "hair-check", card },
+    { capture = true, timeout = cfg.hang, hide = true, env = env })
   local seconds = now() - started
-  local parts, has = parse_open(r.stdout or "")
-  local absent, missing = parse_absent(r.stderr or "")
-  local result
-  if r.code == nil or r.code < 0 then
-    result = "hang" -- 逾時被砍掉；下一張照開
-  elseif not r.ok or parts == 0 then
-    result = "fail"
+  -- 部件的 role（頭／身體）只有 part-list 會逐行印出來，所以多開一次。它不是讀卡器那條路，
+  -- 但問的是同一個 session 組出什麼，而且判「開不開得起來」用的是上面那一步。
+  local p = proc.run({ cfg.exe, game, "--oklib", "part-list", lib, card, "0" },
+    { capture = true, timeout = cfg.hang, hide = true, env = env })
+  local parts, has = parse_open(p.stdout or "")
+  local both_err = (r.stderr or "") .. "\n" .. (p.stderr or "")
+  local absent, missing = parse_absent(both_err)
+  local archives, outside = parse_archives(r.stderr or "")
+  -- 這張卡有沒有**要過**頭髮卻沒拿到：開卡自己印的 `item missing ... part=hair`。
+  local hair_asked = both_err:match("item missing[^\n]-part=hair") and 1 or 0
+  -- hair-check 自己的判決：`OKHAIRCHECK ok|fail`。fail 不一定是開不起來（也可能是光頭），
+  -- 所以下面是 parts 說了算，這行只拿來當錯誤原文。
+  local hair_verdict = (r.stdout or ""):match("OKHAIRCHECK (%a+)")
+  local result, why
+  if r.code == nil or r.code < 0 or p.code == nil or p.code < 0 then
+    result, why = "hang", "timeout" -- 逾時被砍掉；下一張照開
+  elseif parts == 0 then
+    result, why = "fail", "opened with no part at all"
+  elseif archives == nil then
+    -- 這行沒印 = 這支 exe 還沒有總閘的計數器。整批的 archives 欄位就都是空的，
+    -- 而「一欄空白」很容易被讀成「量過、是 0」。所以它算失敗，不是註記。
+    result, why = "fail", "no OKOPEN archives line (this ok-extract predates the counter)"
+  elseif outside > 0 then
+    result, why = "fail", ("OKOPEN archives outside=%d (should be 0)"):format(outside)
+  elseif has.head == 0 then
+    result, why = "fail", "no head part"
+  elseif has.body == 0 then
+    result, why = "fail", "no body part"
   elseif seconds >= cfg.slow then
-    result = "slow"
+    result, why = "slow", ""
   else
-    result = "ok"
+    result, why = "ok", ""
   end
   local err = ""
   if result == "fail" or result == "hang" then
-    err = one_line((r.stderr or ""):match("[^\n]*[Ee]rror[^\n]*") or (r.stderr or ""):match("[^\n]+%s*$") or r.error or "")
+    -- ok-extract 自己那句話：hair-check 的判決行（它把原因寫在第三欄）優先，其次任何帶 error 的行。
+    local said = (r.stdout or ""):match("OKHAIRCHECK fail\t[^\t]*\t([^\n]+)")
+      or both_err:match("[^\n]*OKLIB ERROR[^\n]*") or both_err:match("[^\n]*[Ee]rror[^\n]*")
+      or (r.error or p.error)
+    err = one_line((why ~= "" and why .. "; " or "") .. (said or ""))
+    if hair_verdict == "fail" and not err:find("OKHAIRCHECK") then err = err .. " [hair-check fail]" end
   end
   return table.concat({ card, kind, result, string.format("%.1f", seconds), tostring(parts),
-    tostring(has.head), tostring(has.body), tostring(has.hair), absent, tostring(missing), err }, "\t")
+    tostring(has.head), tostring(has.body), tostring(has.hair), absent, tostring(missing),
+    archives and tostring(archives) or "", outside and tostring(outside) or "", tostring(hair_asked), err }, "\t")
 end
 
 -- ---------------------------------------------------------------- 收卡
 
+-- 順序是**慢的與會壞的先出來**，不是字母序：先 ref/png（KK1 那幾張，整件事的重點），
+-- 再檔案最大的 BIG_FIRST 張（大卡最慢、最容易踩到東西），其餘照路徑排。
+-- 總管與每個工人都呼叫這支，所以順序必須只由檔案集合決定 —— 分片是 `(i-1) % shards`，
+-- 兩邊算出來的 i 要是同一個。
+local BIG_FIRST = 200
+
 local function collect(dirs)
-  local out = {}
+  local first, rest, seen = {}, {}, {}
   for _, dir in ipairs(dirs) do
     if path.is_dir(dir) then
+      local is_ref = path.norm(dir):match("/ref/png$") ~= nil
       for _, p in ipairs(path.rglob(dir, "*.png")) do
         -- 遊戲資料夾裡的暫存檔（`.okremake-<pid>-<時間>.png` 之類）不是使用者的卡：它們隨時會多會少，
         -- 算進來這支就不可重跑了（2026-12-17 試跑時最慢的那張就是其中一個）。
-        if not path.name(p):match("^%.") then out[#out + 1] = path.norm(p) end
+        local norm = path.norm(p)
+        if not path.name(p):match("^%.") and not seen[norm] then
+          seen[norm] = true
+          local bucket = is_ref and first or rest
+          bucket[#bucket + 1] = norm
+        end
       end
     end
   end
-  table.sort(out)
+  table.sort(first)
+  table.sort(rest)
+  local size = {}
+  for _, p in ipairs(rest) do size[p] = path.size(p) or 0 end
+  local by_size = {}
+  for i, p in ipairs(rest) do by_size[i] = p end
+  -- 同大小時照路徑排，所以這個順序是定的，不靠 sort 的穩定性。
+  table.sort(by_size, function(a, b) if size[a] ~= size[b] then return size[a] > size[b] end return a < b end)
+  local out, taken = {}, {}
+  for _, p in ipairs(first) do out[#out + 1] = p end
+  for i = 1, math.min(BIG_FIRST, #by_size) do out[#out + 1] = by_size[i]; taken[by_size[i]] = true end
+  for _, p in ipairs(rest) do if not taken[p] then out[#out + 1] = p end end
   return out
 end
 
@@ -212,21 +291,44 @@ end
 
 -- ---------------------------------------------------------------- 總表
 
+-- 一行 TSV -> 具名欄位（欄序就是 HEADER）。
+local function cols(line)
+  local c = {}
+  for v in (line .. "\t"):gmatch("([^\t]*)\t") do c[#c + 1] = v end
+  return { path = c[1], kind = c[2], result = c[3], seconds = tonumber(c[4]) or 0, parts = tonumber(c[5]) or 0,
+    head = c[6], body = c[7], hair = c[8], absent = c[9], missing = c[10],
+    archives = c[11], outside = c[12], hair_asked = c[13], err = c[14] or "" }
+end
+
 local function summarise(cfg, shards)
-  local counts, seconds, slowest = {}, 0, { 0, "" }
-  local rows = 0
+  local counts, seconds, slowest, rows = {}, 0, { 0, "" }, 0
+  -- 這些清單每一張都列出來（協調者要前 10 張路徑，全部寫進檔案）：
+  local lists = { fail = {}, slow = {}, hang = {}, outside = {}, no_head = {}, no_body = {},
+    no_hair_asked = {}, no_hair_silent = {} }
   for i = 0, shards - 1 do
     local tsv = cfg.out .. "/cards_" .. i .. ".tsv"
     if path.is_file(tsv) then
       for line in io.lines((tsv:gsub("/", "\\"))) do
-        local p, kind, result, secs = line:match("^([^\t]+)\t([^\t]*)\t([^\t]*)\t([^\t]*)")
-        if p and p ~= "path" then
+        local r = cols(line)
+        if r.path and r.path ~= "path" then
           rows = rows + 1
-          counts[result] = (counts[result] or 0) + 1
-          counts["kind:" .. kind] = (counts["kind:" .. kind] or 0) + 1
-          local s = tonumber(secs) or 0
-          seconds = seconds + s
-          if s > slowest[1] then slowest = { s, p } end
+          counts[r.result] = (counts[r.result] or 0) + 1
+          counts["kind:" .. (r.kind or "?")] = (counts["kind:" .. (r.kind or "?")] or 0) + 1
+          seconds = seconds + r.seconds
+          if r.seconds > slowest[1] then slowest = { r.seconds, r.path } end
+          if lists[r.result] then lists[r.result][#lists[r.result] + 1] = r end
+          if r.kind == "kk" or r.kind == "kks" then
+            if r.outside ~= "" and (tonumber(r.outside) or 0) > 0 then lists.outside[#lists.outside + 1] = r end
+            if r.head == "0" then lists.no_head[#lists.no_head + 1] = r end
+            if r.body == "0" then lists.no_body[#lists.no_body + 1] = r end
+            if r.hair == "0" then
+              -- 頭髮 0 分兩種：卡**要過**頭髮卻沒拿到（缺 mod，待查），和卡根本沒要（和「本來就光頭」
+              -- 一致）。**後者不等於證明她本來就光頭**：`part-list` 不印卡自己寫的頭髮編號，
+              -- 所以這裡只能說「開卡沒有抱怨缺頭髮」，不能說「卡上寫的就是沒有頭髮」。
+              local bucket = r.hair_asked == "1" and lists.no_hair_asked or lists.no_hair_silent
+              bucket[#bucket + 1] = r
+            end
+          end
         end
       end
     end
@@ -239,7 +341,46 @@ local function summarise(cfg, shards)
   if rows > 0 then
     io.write(("OPENALL mean seconds=%.2f over %d rows; slowest %.1fs %s\n"):format(seconds / rows, rows, slowest[1], slowest[2]))
   end
-  return counts, rows
+  local order = { "fail", "hang", "slow", "outside", "no_head", "no_body", "no_hair_asked", "no_hair_silent" }
+  for _, name in ipairs(order) do
+    local l = lists[name]
+    io.write(("OPENALL list %-15s %d\n"):format(name, #l))
+    for i = 1, math.min(10, #l) do
+      io.write(("OPENALL     %s\t%s\t%s\n"):format(l[i].path, l[i].seconds, l[i].err ~= "" and l[i].err or "-"))
+    end
+    if #l > 0 then
+      local out = { HEADER }
+      for _, r in ipairs(l) do out[#out + 1] = table.concat({ r.path, r.kind, r.result, r.seconds, r.parts, r.head,
+        r.body, r.hair, r.absent, r.missing, r.archives, r.outside, r.hair_asked, r.err }, "\t") end
+      path.write_text(cfg.out .. "/list_" .. name .. ".tsv", table.concat(out, "\n") .. "\n")
+    end
+  end
+  -- 失敗按錯誤原文分組，每組附兩張**最小**的樣本卡（交給改程式的人用）。
+  local groups = {}
+  for _, which in ipairs({ "fail", "hang" }) do
+    for _, r in ipairs(lists[which]) do
+      -- 路徑、數字與 GUID 拿掉，剩下的才是「同一種壞法」。
+      local key = r.err:gsub("%a:[/\\][%S]+", "<path>"):gsub("%d+", "N")
+      groups[key] = groups[key] or {}
+      groups[key][#groups[key] + 1] = r
+    end
+  end
+  local gkeys = {}
+  for k in pairs(groups) do gkeys[#gkeys + 1] = k end
+  table.sort(gkeys, function(a, b) return #groups[a] > #groups[b] end)
+  local report = {}
+  for _, k in ipairs(gkeys) do
+    local g = groups[k]
+    table.sort(g, function(a, b) return (path.size(a.path) or 0) < (path.size(b.path) or 0) end)
+    io.write(("OPENALL group %d\t%s\n"):format(#g, k))
+    report[#report + 1] = ("## %d 張\t%s"):format(#g, k)
+    for i = 1, math.min(2, #g) do
+      io.write(("OPENALL     sample %s (%s bytes)\n"):format(g[i].path, tostring(path.size(g[i].path))))
+      report[#report + 1] = ("  sample %s (%s bytes)"):format(g[i].path, tostring(path.size(g[i].path)))
+    end
+  end
+  if #report > 0 then path.write_text(cfg.out .. "/failure_groups.txt", table.concat(report, "\n") .. "\n") end
+  return counts, rows, lists
 end
 
 -- ---------------------------------------------------------------- 反面測試
@@ -276,7 +417,12 @@ local function selftest(cfg)
     for c in (line .. "\t"):gmatch("([^\t]*)\t") do cols[#cols + 1] = c end
     local got = cols[field]
     io.write(("  %-34s %s=%s\n"):format(what, field == 3 and "result" or ("col" .. field), tostring(got)))
-    if got ~= want then failures[#failures + 1] = ("%s: expected %s, got %s"):format(what, want, tostring(got)) end
+    if got ~= want then
+      -- 把 ok-extract 自己那句話也帶上，否則「expected ok, got fail」看不出是哪一道閘擋的
+      -- （最常見的一種：exe 太舊、沒印 `OKOPEN archives`，那時每一張真的開卡都會是 fail）。
+      failures[#failures + 1] = ("%s: expected %s, got %s%s"):format(what, want, tostring(got),
+        (cols[14] and cols[14] ~= "") and (" -- " .. cols[14]) or "")
+    end
   end
 
   io.write("OPENALL selftest\n")
@@ -339,7 +485,7 @@ end
 -- ---------------------------------------------------------------- 入口
 
 local function main(argv)
-  local cfg = { card_dirs = {}, out = ROOT .. "/Saved/OpenAllCards", jobs = 4, threads = 2, slow = 30, hang = 120 }
+  local cfg = { card_dirs = {}, out = ROOT .. "/Saved/OpenAllCards", jobs = 4, threads = 1, slow = 30, hang = 120 }
   local exe, worker_index, worker_shards, want_selftest
   local i = 1
   while i <= #argv do
