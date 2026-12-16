@@ -13229,3 +13229,67 @@ verify: 4 cards, 0 failed, 0 of 28 outfits lack items (0 severe)
 空目录那趟 `valid:true`、`items: []`、**没有任何一句话说出那个 0**（targets 还是满的，面板看起来一切正常、就是选不到东西）。
 那一格的守门早就写好了（「`items` 的数目要是一个说出来的数，不是静默的 0」），**而它还没落**。
 ⇒ 它是另一列（E2(a)），不在「换件资料没丢」这一列里；**这一刀不顺手改它**，照「一次一件」交回去排。
+
+## §AR194　那个静默的空清单：**我找的那两个case早就不静默了，真正静默的是第三个** —— 而它绕过了读卡器的四格检查
+
+协调者派的第 2 件（把 §AR193 ⑤ 那一格落掉）。要求第一条是「**先让它静默一次给自己看**」。
+**照办之后，前提换了一半**：空的／不存在的 root **在读卡器上根本不静默**，而静默的是我原本没看到的那一个。
+
+### ① 先给自己看：读卡器那两个 case 已经有话说了（读码，`OKGalleryAppearance.cpp:292-319`）
+
+`GameRootProblem()` 已经分四格作答（**没设定／设定了但不存在／没有 abdata/／没有 mods/**），
+而 `RefreshAppearanceCatalog` 在它非空时**不发请求**，直接：红字 `ScreenNote(7,20.f)`＋状态列
+＋`UE_LOG(Warning)`＋把「設定 › 遊戲目錄」那颗钮显示出来。
+⇒ **2026-11-19 那条规矩（指到不存在的资料夹要在画面与 log 讲明）在读卡器这条路上已经落了**，
+我在 §AR193 ⑤ 写「静默」时**只看了 CLI 的那一侧**，没读这段 —— 那句话对 CLI 成立、对读卡器不成立。
+
+### ② 而真正静默的是第三个：**两个资料夹都在，而目录一笔都答不出来**
+
+`GameRootProblem` 问的是**资料夹在不在**，不是**它答不答得出东西** ⇒ 一个 `abdata/` 与 `mods/` 都在、
+里面却空的 root（半套安装、或刚好同名的错资料夹）**整个走过那四格**，请求成功、`valid:true`、`items: []`，
+**每一页挑选器画空白，而没有任何一句话说出那个 0**。
+
+量到（2026-12-16，shell root：`abdata/list/characustom/` 与 `mods/` 都建好、都空的）：
+
+| root | `valid` | items | 有没有一句话说出这个数 |
+|---|---|---:|---|
+| `D:/KoikatuSunshinezz`（7,351 个 zipmod） | true | 39,133 | 改前：**没有**（那 39,133 是我自己解报告数出来的） |
+| **shell root（abdata/ ＋ mods/ 都在、都空）** | **true** | **0** | 改前：**没有**（22 行 stderr，只有 `sql mods entries=0`，那是 mod 资料库不是目录） |
+| 存在的空目录（连 abdata/ 都没有） | true | 0 | 改前：没有（CLI）；**读卡器有**（四格的 no_abdata） |
+| `X:/NoGame` | false | — | 有（`os error 3`，本来就响） |
+
+### ③ 落的两半
+
+**Rust（`appearance.rs`，`catalog_line` ＋ `announce_catalog`）**：目录建好的那一刻说一次，
+**两边都写** —— `ffi::ffi_log` 进 UE 的 log、`eprintln!` 进 CLI（AGENTS 那条：两边都要读的诊断就两边都写）。
+有东西可挑时 `items=39133 original=1714 zipmod=37419 guids=5981`（level 0）；
+一笔都没有时 `items=0 -- nothing to pick: abdata/list/characustom entries=0, mods zipmods=0`（level 1，**并且说出它读了什么**，
+那一对正是「这不是游戏资料夹」与「游戏在、mod 没装」的判别式）。
+**快取命中时只有 0 才再说一次**（有东西可挑的每张卡都说一次是噪音；而画空白的每一次都该有话）。
+⇒ 那一行印出来的 39,133／1,714／37,419／5,981 **与我 §AR193 自己解报告数出来的四个数逐值相同**（互相对账）。
+
+**UE（`OKGalleryAppearance.cpp`，catalog 回来之后）**：`AppearanceItems` 空而 `GameRootProblem()` 也空时
+—— 也就是第三个 case —— 红字 `ScreenNote`＋状态列＋`UE_LOG(Warning)`，文字走文字表新 id
+`reader.appearance.catalog_empty`（三个语言都加，带 `{path}`）。`Problem` 非空时沿用既有那一句，不重复造。
+
+### ④ 反面臂（四条，每一条都跑过、都读了它的讯息）
+
+| 臂 | 结果 |
+|---|---|
+| Rust 测试：把 `items.is_empty()` 那支关掉（`if false&&`） | **红**：`the zero says what it read: ... items=0 original=0 zipmod=0 guids=0` |
+| Rust 测试：`guids` 改成数全部 items（不只 mod 的） | **红**：`only the mods are counted by guid`，left 2 right 1 |
+| 文字表：把 `en` 那一列拿掉 | **红两支**：`the_three_tables_hold_the_same_ids`、`every_id_the_reader_asks_for_is_in_all_three`（后者直接点名 `OKGalleryAppearance.cpp 問的`） |
+| **正常 root 不准被吵到** | `D:/KoikatuSunshinezz` 一趟**只有 1 行** `appearance catalog`、level 0、没有 `nothing to pick`；UE 那一支按构造不进（items 非空） |
+
+放回去之后四支都绿；文字表测试 `Ran 12 tests OK`、三个表的 id 数一致。
+
+### ⑤ 没做的那一半（明写）
+
+- **没有目视过画面上那一句。** 要让第三个 case 在读卡器上出现，得把读卡器的**游戏目录设成那个 shell root**
+  —— 而那是**产品设定**（`GameUserSettings.ini` 的 `[OKGameRoot] Root=`），
+  `-NoGameRoot` 只能把它清空（落到第一格），**命令列没有指定路径的开关**，`-ini:` 那条也赢不过使用者那把键。
+  ⇒ 照「量测不得改变产品设定」**我没有碰它**，这一句的画面证据**是读码推出来的，不是看到的**（`Problem` 空 ⇒ 不走那段 early return ⇒ 回到 catalog 完成那一支）。
+  要补的话：改设定 ＋ 跑完必还原（做成脚本的 `trap`，不是收尾项），交协调者排。
+- **只有读卡器那一侧加了画面那句**；OK Studio 的面板（`SOKStudioPanel.h:3549`）与街区的诊所走同一支请求、
+  **没有等价的四格检查，也没有这一句** —— 它们现在只拿得到 log 那一半。
+- CLI 这一侧现在说的是 `stderr`；**没有验证它在读卡器的 log 档里长什么样**（`ffi_log` 那一半按构造会进，没有开起来看）。

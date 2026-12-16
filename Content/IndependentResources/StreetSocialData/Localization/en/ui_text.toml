@@ -2948,6 +2948,7 @@ none_in_folder = "No character card in this folder: {path}"
 kind_other = "Card"
 
 [reader.appearance]
+catalog_empty = "Both abdata/ and mods/ are under the game folder, yet the catalogue answered with no items at all (0): {path}\nThat usually means a half-installed game or the wrong folder; check it under Settings > Game folder."
 open_picker = "Pick by picture"
 add_accessory_slot = "Add an accessory slot"
 accessory_slot_extra = "Extra accessory slot {n}"

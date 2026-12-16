@@ -178,15 +178,41 @@ fn catalog_disk(root:&Path,cache:&Path,sig:&str)->Result<Vec<Item>,String>{
  fs::write(path,serde_json::to_vec(&items).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;Ok(active_catalog(root,items))
 }
 struct CachedCatalog {root:PathBuf,watch:catalog_watch::Watch,items:std::sync::Arc<Vec<Item>>}
+/// The one line that says how many items the panel is answered with. **A zero here used to be silent**: the request
+/// came back `valid:true` with `items: []`, every picker page drew blank and nothing anywhere said the number -- and
+/// the reader's own four-case check (`GameRootProblem`, `OKGalleryAppearance.cpp:292`) cannot see this one, because
+/// it only asks whether `abdata/` and `mods/` are there, not whether they answered with anything. So the zero case
+/// also names the two things it read, which is what tells a root apart from a half-installed one.
+fn catalog_line(root:&Path,items:&[Item])->String{
+ let modded=items.iter().filter(|i|!i.guid.is_empty()).count();
+ if items.is_empty(){
+  let lists=crate::gamefs::read_dir(&root.join("abdata/list/characustom")).map(|rd|rd.flatten().count()).unwrap_or(0);
+  let zips=crate::mods::all_zipmods(&root.join("mods")).len();
+  format!("ok-extract: appearance catalog root={} items=0 -- nothing to pick: abdata/list/characustom entries={lists}, mods zipmods={zips}",root.display())
+ } else {
+  let guids=items.iter().filter(|i|!i.guid.is_empty()).map(|i|i.guid.to_ascii_lowercase()).collect::<std::collections::HashSet<_>>().len();
+  format!("ok-extract: appearance catalog root={} items={} original={} zipmod={} guids={}",root.display(),items.len(),items.len()-modded,modded,guids)
+ }
+}
+/// Both halves, because they are read by different people: `ffi_log` never reaches the CLI (no callback is
+/// registered there) and `eprintln!` never reaches Unreal's log (it collects the callback, not raw stderr)
+/// -- AGENTS.md, 「兩邊都要讀的診斷就兩邊都寫」.
+fn announce_catalog(root:&Path,items:&[Item]){
+ let line=catalog_line(root,items);
+ crate::ffi::ffi_log(if items.is_empty(){1}else{0},&line);
+ eprintln!("{line}");
+}
 fn catalog(root:&Path,cache:&Path)->Result<std::sync::Arc<Vec<Item>>,String>{
  static CURRENT:std::sync::OnceLock<std::sync::Mutex<Option<CachedCatalog>>>=std::sync::OnceLock::new();
  let mut current=CURRENT.get_or_init(||std::sync::Mutex::new(None)).lock().map_err(|_|"外觀目錄快取鎖定失敗")?;
  let canonical=root.canonicalize().map_err(|e|e.to_string())?;
- if let Some(entry)=current.as_mut(){if entry.root==canonical&&!entry.watch.changed(){let items=entry.items.clone();drop(current);crate::mods::prepare_strip_all_migrations(root);return Ok(items);}}
+ // A cache hit says nothing when there is something to pick (one line per rebuild is enough, and the panel asks
+ // once per card); an empty catalogue says it every time, because every one of those is a page drawn blank.
+ if let Some(entry)=current.as_mut(){if entry.root==canonical&&!entry.watch.changed(){let items=entry.items.clone();drop(current);crate::mods::prepare_strip_all_migrations(root);if items.is_empty(){announce_catalog(root,&items);}return Ok(items);}}
  let mut watch=catalog_watch::Watch::new(&canonical);
  for _ in 0..3 {
   let sig=signature(root);let items=std::sync::Arc::new(catalog_disk(root,cache,&sig)?);
-  if !watch.available()||!watch.changed(){*current=Some(CachedCatalog{root:canonical,watch,items:items.clone()});drop(current);crate::mods::prepare_strip_all_migrations(root);return Ok(items);}
+  if !watch.available()||!watch.changed(){announce_catalog(root,&items);*current=Some(CachedCatalog{root:canonical,watch,items:items.clone()});drop(current);crate::mods::prepare_strip_all_migrations(root);return Ok(items);}
  }
  Err("素材目錄持續變更，請等檔案更新完成後再試".into())
 }
@@ -1637,5 +1663,41 @@ mod report_path_tests {
         std::fs::write(&plain, b"{\"valid\":true}").unwrap();
         assert!(super::refuse_report_path(&plain).is_none(), "an existing JSON report is overwritten as before");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// **The number of items is a number that gets said.** Before this, a root whose `abdata/` and `mods/` are both
+/// there but answer with nothing came back `valid:true` with `items: []`, and not one line anywhere carried that
+/// zero: the reader drew every picker page blank, the CLI printed only `sql mods entries=0`, and the reader's own
+/// four-case check cannot see this case at all (it asks whether the two folders exist, not whether they answered).
+/// Measured on 2026-12-16 with a shell root (`abdata/list/characustom/` and `mods/` both present and empty):
+/// report 170,943 bytes, `items: []`, 22 stderr lines and none of them about the catalogue.
+///
+/// Arms (each run and its message read): drop the `items.is_empty()` branch so the healthy wording is used for an
+/// empty catalogue -> `the zero says what it read`, left has no `nothing to pick`; count `guids` over all items
+/// instead of the modded ones -> `only the mods are counted by guid`, left 2 right 1.
+#[cfg(test)]
+mod catalog_line_tests {
+    use super::*;
+    fn row(id: i32, guid: &str) -> Item {
+        Item { key: format!("k{id}"), guid: guid.into(), source: String::new(),
+            entry: crate::list::ListEntry { category_no: 122, id, name: format!("n{id}"), ..Default::default() } }
+    }
+    #[test]
+    fn the_item_count_is_a_number_that_gets_said() {
+        let root = std::path::Path::new("X:/NoGame");
+        // Something to pick: the breakdown is what tells "the game is there" from "the mods are not".
+        let line = catalog_line(root, &[row(1, ""), row(2, "a.mod"), row(3, "A.MOD"), row(4, "b.mod")]);
+        assert!(line.contains("items=4"), "{line}");
+        assert!(line.contains("original=1"), "{line}");
+        assert!(line.contains("zipmod=3"), "{line}");
+        assert!(line.contains("guids=2"), "only the mods are counted by guid, and case is one guid: {line}");
+        // Nothing to pick: the zero itself, plus the two things it read -- that pair is what separates a root that
+        // is not a game folder from a game folder whose mods are simply not installed.
+        let zero = catalog_line(root, &[]);
+        assert!(zero.contains("items=0"), "{zero}");
+        assert!(zero.contains("nothing to pick"), "the zero says what it read: {zero}");
+        assert!(zero.contains("characustom entries=0") && zero.contains("zipmods=0"), "{zero}");
+        assert!(zero.contains("X:/NoGame") || zero.contains("X:\\NoGame"), "the root is named: {zero}");
     }
 }

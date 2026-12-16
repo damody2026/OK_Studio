@@ -2948,6 +2948,7 @@ none_in_folder = "此目录没有角色卡：{path}"
 kind_other = "卡片"
 
 [reader.appearance]
+catalog_empty = "游戏资料夹底下 abdata/ 与 mods/ 都在，而素材目录一个部件都答不出来（0 笔）：{path}\n多半是半套安装或指错资料夹；到「设定 › 游戏目录」确认。"
 open_picker = "图片式外观选择"
 add_accessory_slot = "新增饰品栏位"
 accessory_slot_extra = "额外配件栏 {n}"

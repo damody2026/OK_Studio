@@ -2949,6 +2949,7 @@ none_in_folder = "此目錄沒有角色卡：{path}"
 kind_other = "卡片"
 
 [reader.appearance]
+catalog_empty = "遊戲資料夾底下 abdata/ 與 mods/ 都在，而素材目錄一個部件都答不出來（0 筆）：{path}\n多半是半套安裝或指錯資料夾；到「設定 › 遊戲目錄」確認。"
 open_picker = "圖片式外觀選擇"
 add_accessory_slot = "新增飾品欄位"
 accessory_slot_extra = "額外配件欄 {n}"
