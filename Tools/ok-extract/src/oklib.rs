@@ -2666,6 +2666,9 @@ impl OpeningGuard {
     fn new() -> OpeningGuard { OPENING.fetch_add(1, Ordering::Relaxed); OpeningGuard }
 }
 impl Drop for OpeningGuard { fn drop(&mut self) { OPENING.fetch_sub(1, Ordering::Relaxed); } }
+/// For the gate's own tests: stand in a card open without opening a card.
+#[cfg(test)]
+pub(crate) fn test_card_open_guard() -> impl Drop { OpeningGuard::new() }
 
 /// Runs `f` with the library active and the card's zipmods as fallback (card directory, the game's mods/).
 /// Fallback directories are process-wide: one original card at a time.
@@ -2807,6 +2810,15 @@ fn with_zipmods_view<R>(lib: &Path, game: &Path, card: &Path, extra: &[PathBuf],
     impl Drop for NarrowGuard { fn drop(&mut self) { crate::gamefs::set_narrow_mods(None); } }
     let _narrow = NarrowGuard;
     let result = f();
+    // **The gate's own reading, one fixed line per open.** `outside` has to be 0: it counts the archives this card's
+    // open asked for that it does not name, that are not beside it and are not shared mods -- the walk, in whatever
+    // shape it comes back next. `Tools/tests/open_all_cards.lua` reads this per card, and one card above 0 in 9,500
+    // is a failure (2026-12-17).
+    let (opened, outside) = crate::gamefs::archives_opened();
+    let line = format!("OKOPEN archives read={opened} outside={outside}");
+    // profile::line writes both sides itself (stderr and the registered callback): a second ffi_log here
+    // printed the line twice in the game's log.
+    crate::profile::line(line);
     drop(_narrow);
     drop(_guard);
     crate::gamefs::set_fallback(Vec::new());
@@ -2862,8 +2874,9 @@ pub fn card_zipmods(game: &Path, card: &Path) -> Vec<PathBuf> {
         if missing.is_empty() { String::new() } else { format!(" -- not in this installation: {}", missing.join(" ")) },
         if parts.is_empty() { String::new() } else {
             format!("; UncensorSelector id(s) answered elsewhere, not by this lookup: {}", parts.join(" ")) });
-    crate::profile::line(line.clone());
-    crate::ffi::ffi_log(0, &line);
+    // profile::line writes both sides itself (stderr and the registered callback): a second ffi_log here
+    // printed the line twice in the game's log.
+    crate::profile::line(line);
     let mut zips: Vec<PathBuf> = found.into_values().collect();
     zips.sort();
     zips.dedup();
@@ -4201,6 +4214,13 @@ fn write_mods_index(game: &Path, lib: &Path) -> Result<(), String> {
 pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
     let command = args.first().map(String::as_str).unwrap_or("");
     let lib = args.get(1).map(PathBuf::from);
+    // **The offline work that is allowed to read the whole installation**, said by name rather than guessed. These
+    // commands exist to walk it: the index is built from every archive's manifest, the shared lists from every
+    // model's sources, and a conversion reads what a card uses whether or not the card names it. Everything else --
+    // every open -- is held to the card's own archives by `gamefs::may_really_open` (2026-12-17).
+    let _offline = matches!(command, "convert" | "card" | "cards" | "mods-index" | "shared-ignore" | "split-local"
+        | "record" | "replay" | "seal" | "remake" | "repack")
+        .then(crate::gamefs::OfflineWork::begin);
     match command {
         "record" | "replay" => {
             let lib = lib.ok_or("library directory required")?;

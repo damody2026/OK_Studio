@@ -1102,6 +1102,9 @@ fn file_log_sink() -> Option<&'static Option<PathBuf>> {
 pub fn note_real_open(what: &str, path: &Path) {
     // Before the OK_FILE_LOG early return: the counter is what the narrow-view tests assert on, and it must not
     // depend on a diagnostic switch being set.
+    if what == "zip" {
+        OPENED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).0.insert(normalize(path));
+    }
     if let Some(root) = WATCH.read().unwrap().as_deref() {
         let n = normalize(path);
         if n == root || n.starts_with(&format!("{root}/")) { WATCHED_OPENS.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
@@ -1534,12 +1537,82 @@ fn library_alias(st: &State, key: &str, own: Option<&ZipIndex>) -> Option<ZipInd
     index.zips.iter().find(|(k, z)| k.rsplit('/').next() == Some(name) && own.is_none_or(|o| o.names == z.names)).map(|(_, z)| z.clone())
 }
 
+/// **Offline work that is allowed to read the whole tree**: building the mods index, writing the shared lists,
+/// converting a library or a card. Marked explicitly, by the command that does it, because the alternative -- "there
+/// is no narrow view, so this must be a tool" -- is a guess, and guessing is how the walk kept coming back
+/// (2026-12-17). Nested and panic-safe: the count, not a flag.
+static OFFLINE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub fn offline_work() -> bool { OFFLINE.load(std::sync::atomic::Ordering::Relaxed) > 0 }
+pub struct OfflineWork;
+impl OfflineWork {
+    pub fn begin() -> OfflineWork { OFFLINE.fetch_add(1, std::sync::atomic::Ordering::Relaxed); OfflineWork }
+}
+impl Drop for OfflineWork { fn drop(&mut self) { OFFLINE.fetch_sub(1, std::sync::atomic::Ordering::Relaxed); } }
+
+/// Archives this card's open really read, and the ones it was refused. Reset when the next card starts.
+static OPENED: Mutex<Option<(std::collections::BTreeSet<String>, std::collections::BTreeSet<String>)>> = Mutex::new(None);
+/// `(archives really opened, archives refused)` of the open that has just run.
+pub fn archives_opened() -> (usize, usize) {
+    let slot = OPENED.lock().unwrap_or_else(|e| e.into_inner());
+    slot.as_ref().map(|(o, r)| (o.len(), r.len())).unwrap_or((0, 0))
+}
+pub fn begin_card_archives() {
+    let mut slot = OPENED.lock().unwrap_or_else(|e| e.into_inner());
+    let (o, r) = slot.get_or_insert_with(Default::default);
+    o.clear();
+    r.clear();
+}
+
+/// **May this archive really be opened right now?**
+///
+/// While a card is being opened, only three kinds may: the ones the narrow view shows (what the card names), the
+/// ones beside the card, and the library's own `mods/` (the shared mods). Everything else is treated as not being
+/// there -- the card opens with that part missing, which is the user's rule, instead of the open reading its way
+/// through an installation's whole `mods/` (「不管怎樣都不能掃整棵mods才對」, 2026-12-17).
+///
+/// **No view is a refusal, not a pass.** `narrow_allows_archive`, one layer up, lets an unviewed open through, and
+/// that is how the walk came back a third time the same night: `collect_zipmods` lists the tree itself and the reads
+/// never touch the view's listing gate at all (`OK_FILE_LOG`'s `root=-` lines). Offline work says so with
+/// `OfflineWork::begin`.
+fn may_really_open(path: &Path) -> bool {
+    if offline_work() || !crate::oklib::card_open_in_progress() { return true; }
+    let norm = normalize(path);
+    let lower = norm.to_ascii_lowercase();
+    let name = lower.rsplit('/').next().unwrap_or(&lower);
+    if !(name.ends_with(".zipmod") || name.ends_with(".zip")) { return true; }
+    let Some((_, rest)) = lower.split_once("/mods/") else { return true };
+    // The card's own: what it names (the view), what lies beside it, the single archives mounted for it.
+    if narrow_mods().is_some_and(|v| v.visible(&format!("mods/{rest}"), false)) { return true; }
+    let fallback = FALLBACK.read().unwrap_or_else(|e| e.into_inner());
+    if fallback.iter().any(|f| (f.loose_mods && !f.root.as_os_str().is_empty()
+            && lower.starts_with(&normalize(&f.root).to_ascii_lowercase()))
+        || f.files.iter().any(|p| normalize(p).eq_ignore_ascii_case(&norm))) { return true; }
+    drop(fallback);
+    // The shared mods: the library's own mods folder, which every card may read.
+    if let Some(lib) = crate::oklib::active_dir() {
+        if lower.starts_with(&format!("{}/mods/", normalize(&lib).to_ascii_lowercase())) { return true; }
+    }
+    let mut slot = OPENED.lock().unwrap_or_else(|e| e.into_inner());
+    let first = slot.get_or_insert_with(Default::default).1.insert(norm.clone());
+    drop(slot);
+    if first {
+        let bt = std::backtrace::Backtrace::force_capture().to_string();
+        let who: Vec<&str> = bt.lines().map(str::trim)
+            .filter(|l| l.contains("ok_extract::") && !l.contains("gamefs::") && !l.contains("may_really_open"))
+            .take(4).collect();
+        crate::profile::line(format!("ok-extract: not read, this card's open does not name it: {norm}\n  asked for by:\n  {}",
+            who.join("\n  ")));
+    }
+    false
+}
+
 pub fn open_zip<P: AsRef<Path>>(path: P) -> Option<Zip> {let _spot=crate::profile::spot("open_zip");
     note_access(path.as_ref());
     crate::mods::tree_trace_zip(path.as_ref());
     let path = path.as_ref();
     if !narrow_allows_archive(path) { return None; }
     let open_real = |path: &Path, rec: Option<(Sink, String)>| -> Option<Zip> {
+        if !may_really_open(path) { return None; }
         note_real_open("zip", path);
         let file = std::fs::File::open(path).ok()?;
         let mut zip = zip::ZipArchive::new(std::io::BufReader::new(file)).ok()?;
@@ -2112,6 +2185,55 @@ pub fn merge_index(other: &Path) -> Result<(), String> {
     }
     st.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(())
+}
+
+#[cfg(test)]
+mod open_gate_tests {
+    use std::io::Write;
+
+    /// A small, valid zipmod to try to open, under `<root>/mods/`.
+    fn decoy(root: &std::path::Path, name: &str) -> std::path::PathBuf {
+        let dir = root.join("mods");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        zip.start_file("manifest.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        write!(zip, "<?xml version=\"1.0\"?><manifest schema-ver=\"1\"><guid>ok.test.gate</guid></manifest>").unwrap();
+        zip.finish().unwrap();
+        path
+    }
+
+    /// **With no narrow view at all, an open still may not read an archive it does not name** -- and neither may a
+    /// worker thread of that open.
+    ///
+    /// `narrow_allows_archive`, one layer up, passes everything when the view is None, and that is how the whole-tree
+    /// walk came back a third time in one night: `collect_zipmods` lists the installation itself, so those reads never
+    /// meet the view's listing gate (`OK_FILE_LOG`'s `root=-` lines; 7,357 archives on one Koikatsu 1 card,
+    /// 2026-12-17). The gate therefore sits at the one place that really opens a zipmod, and "no view" is a refusal.
+    ///
+    /// Reverse test: take `may_really_open` out of `open_real`, or let it return true when there is no view, and both
+    /// halves of this go green again -- the archive opens.
+    #[test]
+    fn an_open_with_no_view_may_not_read_an_unnamed_archive() {
+        let root = std::env::temp_dir().join(format!("ok-gate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let path = decoy(&root, "stranger.zipmod");
+        // Outside an open it is an ordinary file and opens.
+        super::set_narrow_mods(None);
+        assert!(super::open_zip(&path).is_some(), "with no card being opened, nothing is held back");
+
+        let _open = crate::oklib::test_card_open_guard();
+        assert!(super::open_zip(&path).is_none(),
+            "a card's open must not read an archive it does not name, view or no view");
+        let from_thread = { let p = path.clone(); std::thread::spawn(move || super::open_zip(&p).is_none()).join().unwrap() };
+        assert!(from_thread, "the same holds in a worker thread: the flag is the process's, not the thread's");
+
+        // And the counter saw the refusal, which is what the per-card line reports.
+        let (_, outside) = super::archives_opened();
+        assert!(outside > 0, "a refused archive is counted, or OKOPEN outside= would read 0 while reads were refused");
+        drop(_open);
+        std::fs::remove_dir_all(&root).ok();
+    }
 }
 
 #[cfg(test)]

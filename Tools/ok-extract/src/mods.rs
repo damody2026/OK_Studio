@@ -1764,8 +1764,7 @@ fn uncensor_sources_in_tree(game_root: &Path) -> (UncensorSources, Arc<Vec<(Path
         let line = format!("ok-extract: {} has no UncensorSelector table for {}, so this open cannot tell which \
             archive declares a body: the card keeps the default body. Rebuild it with: ok-extract <game> --oklib \
             mods-index <library>", crate::oklib::active_dir().unwrap_or_default().display(), mods_dir.display());
-        crate::profile::line(line.clone());
-        crate::ffi::ffi_log(0, &line);
+        crate::profile::line(line);
         let empty: UncensorSources = Arc::new((Vec::new(), Vec::new()));
         return (empty, Arc::new(Vec::new()));
     }
