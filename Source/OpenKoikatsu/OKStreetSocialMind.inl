@@ -371,6 +371,9 @@ void AOKStreetSocialScene::MindSummarize(int32 Character){
  TSharedRef<FJsonObject> Job=MakeShared<FJsonObject>();
  Job->SetStringField(TEXT("kind"),TEXT("summarize"));Job->SetStringField(TEXT("heroine"),OKStreetStableId(S.Manifest.Characters[Character]));
  Job->SetNumberField(TEXT("day"),double(Now/1440));Job->SetNumberField(TEXT("minute"),double(Now%1440));
+ // Where the meeting ended: a "we did it together" memory needs the game to have seen it happen here (R1-20, ok-mind
+ // memory::happened_here); without the place any meal of the last hours anywhere backed the drink shop's dango.
+ Job->SetStringField(TEXT("place"),PlaceHere(S.Male));
  FString Error;if(!S.Mind->Submit(OKStreetMindJson(Job),Error))UE_LOG(LogTemp,Warning,TEXT("StreetSocial mind summary request failed: %s"),*Error);
 }
 

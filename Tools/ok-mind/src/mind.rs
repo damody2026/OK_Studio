@@ -898,25 +898,41 @@ fn run_summarize(s: &Shared, agent: &ureq::Agent, job: &Job) -> Value {
     };
     let parsed: Value = serde_json::from_str(&reply.content).unwrap_or(Value::Null);
     let now = memory::game_minutes(p["day"].as_i64().unwrap_or(0), p["minute"].as_i64().unwrap_or(0));
+    let place = p["place"].as_str().unwrap_or("").to_string();
+    // What the game recorded about her, to hold a "we did it together" memory against (R1-20).
+    let existing = s.memories.all(&heroine).unwrap_or_default();
     let mut ids = Vec::new();
+    let mut talked_only = Vec::new();
     for m in parsed["memories"].as_array().map(|a| a.iter().take(5).collect::<Vec<_>>()).unwrap_or_default() {
-        let summary = m["summary"].as_str().unwrap_or("").trim().chars().take(120).collect::<String>();
+        let mut summary = m["summary"].as_str().unwrap_or("").trim().chars().take(120).collect::<String>();
         if summary.is_empty() {
             continue;
         }
-        let kind = m["kind"].as_str().unwrap_or("conversation").to_string();
+        let mut kind = m["kind"].as_str().unwrap_or("conversation").to_string();
+        let mut importance = m["importance"].as_f64().map(|v| v as f32).unwrap_or_else(|| memory::base_importance(&kind));
+        let mut confidence = 1.0;
+        // Done together only when the game saw something happen in this meeting: otherwise it was talked about. Kept, as that, and its
+        // words say so, for the summary is all the next prompt reads of it.
+        if memory::DONE_TOGETHER_KINDS.contains(&kind.as_str()) && !memory::happened_in_meeting(&existing, now) {
+            s.trace.write(&json!({"t": now_ms(), "id": job.id, "step": "memory_not_happened", "heroine": heroine, "kind": kind, "place": place, "summary": summary}));
+            talked_only.push(json!({"kind": kind, "summary": summary}));
+            summary = crate::text::t(job_lang(job), "mind.talked_not_done", &[("summary", summary)]);
+            kind = "talked_about".into();
+            importance = importance.min(0.3);
+            confidence = 0.4;
+        }
         let record = MemoryRecord {
             t: now,
             kind_type: "conversation".into(),
-            importance: m["importance"].as_f64().map(|v| v as f32).unwrap_or_else(|| memory::base_importance(&kind)),
+            importance,
             kind,
             summary,
             entities: vec!["player".into()],
-            place: p["place"].as_str().unwrap_or("").to_string(),
+            place: place.clone(),
             emotional_tag: m["emotional_tag"].as_str().unwrap_or("").to_string(),
             quoteable: m["quoteable"].as_bool().unwrap_or(false),
             source: "player".into(),
-            confidence: 1.0,
+            confidence,
             author: "llm".into(),
             ..Default::default()
         };
@@ -927,7 +943,7 @@ fn run_summarize(s: &Shared, agent: &ureq::Agent, job: &Job) -> Value {
     }
     ctx.summarized_upto = ctx.history.len();
     let _ = s.contexts.save(ctx);
-    json!({"ok": true, "heroine": heroine, "memories": ids, "usage": reply.usage})
+    json!({"ok": true, "heroine": heroine, "memories": ids, "talked_only": talked_only, "usage": reply.usage})
 }
 
 const PROFILE_SYSTEM: &str = "你是一款成人向戀愛模擬遊戲的角色設定師。所有角色都是 18 歲以上的成年人。你只輸出 JSON。";

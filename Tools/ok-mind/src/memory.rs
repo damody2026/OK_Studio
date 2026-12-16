@@ -54,6 +54,32 @@ pub fn base_importance(kind: &str) -> f32 {
     }
 }
 
+/// Kinds the model's summary may use to say something was done together, not only said (R1-20): written as such only
+/// when the game recorded it happening.
+pub const DONE_TOGETHER_KINDS: &[&str] = &["date"];
+/// The game's own records (author "template") of something happening: a dish eaten, a drink bought, an activity.
+const HAPPENED_KINDS: &[&str] = &[
+    "meal", "treat", "activity", "photo", "outing", "date", "party", "study", "shared_shift", "errand", "song", "game", "sleep_together",
+    "intimacy", "private", "company",
+];
+/// How far back (game minutes) a summary looks at most: a meeting is not longer than this.
+const HAPPENED_WINDOW: i64 = 180;
+
+/// Where the meeting a summary covers began: her previous summary (the model's conversation memories), or three game
+/// hours back, whichever is later.
+pub fn meeting_start(records: &[MemoryRecord], now: i64) -> i64 {
+    let previous = records.iter().filter(|r| r.author == "llm" && r.kind_type == "conversation" && r.t < now).map(|r| r.t).max();
+    previous.unwrap_or(i64::MIN).max(now - HAPPENED_WINDOW)
+}
+
+/// Whether the game recorded something happening with her in this meeting, anywhere it went (R1-20: "we bought the
+/// three-colour dango and ate them at the drink shop", confidence 1.0, with nothing bought and nothing on the table; she
+/// quoted it as fact for days, and a correction only added a second, opposite memory). Any place of the meeting counts:
+/// held to the place the summary was written at, the cafe and the song of the same afternoon became "did not happen".
+pub fn happened_in_meeting(records: &[MemoryRecord], now: i64) -> bool {
+    let since = meeting_start(records, now);
+    records.iter().any(|r| r.author == "template" && r.t > since && r.t <= now && HAPPENED_KINDS.contains(&r.kind.as_str()))
+}
 pub fn game_minutes(day: i64, minute: i64) -> i64 {
     day * MINUTES_PER_DAY + minute.clamp(0, MINUTES_PER_DAY - 1)
 }

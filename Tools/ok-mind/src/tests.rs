@@ -549,3 +549,26 @@ fn edited_memories_keep_known_records_add_new_and_drop_the_rest() {
     assert_eq!(all[1].t, 500);
     assert_eq!(all[1].author, "player");
 }
+// R1-20: a "we did it together" memory needs the game to have seen something happen in this meeting.
+#[test]
+fn date_memory_needs_something_that_happened_in_the_meeting() {
+    use crate::memory::{happened_in_meeting, meeting_start, MemoryRecord};
+    let now = 13973;
+    let template = |kind: &str, place: &str, t: i64| MemoryRecord { author: "template".into(), kind: kind.into(), place: place.into(), t, ..Default::default() };
+    let summary = |t: i64| MemoryRecord { author: "llm".into(), kind_type: "conversation".into(), kind: "conversation".into(), t, ..Default::default() };
+    // The drink shop where nothing was bought: only meeting her there.
+    assert!(!happened_in_meeting(&[template("encounter", "drinkshop", now - 20)], now));
+    // A drink bought, or an activity, anywhere this meeting went backs it (the cafe before they walked to the park).
+    assert!(happened_in_meeting(&[template("treat", "drinkshop", now - 30)], now));
+    assert!(happened_in_meeting(&[template("activity", "cafe", now - 90)], now));
+    // Not before the meeting: a meal from four hours ago, or one before her previous summary of the last meeting.
+    assert!(!happened_in_meeting(&[template("meal", "cafe", now - 240)], now));
+    let earlier = vec![template("meal", "drinkshop", now - 60), summary(now - 45)];
+    assert_eq!(meeting_start(&earlier, now), now - 45);
+    assert!(!happened_in_meeting(&earlier, now));
+    // The model's own words never back it, whatever their kind.
+    let said = MemoryRecord { author: "llm".into(), kind: "date".into(), place: "drinkshop".into(), t: now - 10, ..Default::default() };
+    assert!(!happened_in_meeting(&[said], now));
+    let marked = crate::text::t("zh-CN", "mind.talked_not_done", &[("summary", "一起买了三色团子".into())]);
+    assert!(marked.contains("只是聊到") && marked.ends_with("一起买了三色团子"), "{marked}");
+}
