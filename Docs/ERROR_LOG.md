@@ -17,8 +17,26 @@ DONE pass=1  cards=9583  answered=9583  nothing-absent=8720  absent>0=788  faile
 1. 它答的本来就是**另一个问题** —— 读卡器画面上那句「已載入3D，但缺少 N 個 mod」的清单。
    这件事**它的注解自己写着**：「The open's own `item missing` lines are a different question ...
    the reader listed 1 mod for card 01 while the open reported 13（B 线 2026-12-04）」。
-2. 它最后一道筛子是 `modsindex::classify(game, guid)`，**`game` 给 `X:/NoGame` 时分类不出
-   `Missing`，整串被筛光** ⇒ 回 0。
+2. `X:/NoGame` 根本不是一个安装，于是 `installation_for` 走了「不用任何安装」那条路 ——
+   **而它把这件事印在 stderr 上**：
+
+   ```
+   ok-extract: absent mods: X:/NoGame has no mods/ and OK_GAME_ROOT names no installation,
+                            so no installation is used
+   OKABSENT ok  ...索尼娅 内瓦曼2.png  count=0
+   ```
+
+   **它先说「没有安装可用」，下一行就回答 0。** 没有安装，`modsindex::classify(game, guid)`
+   自然分类不出 `Missing`，整串被筛光。
+
+   （第一版这条我写成「classify 分类不出所以筛光」就收尾了 —— 那是**推论**，不是读数。
+   实际跑一次才看到上面那两行；成因没变，但**它自己宣告了「没有安装」这件事**才是重点，
+   见下。而我的扫描把 stderr 併进 log 却只解析 `OKABSENT` 行，所以这个宣告当场是看不见的：
+   **把量具的话收进来却不读，等于没收**。）
+
+   **两趟（`X:/NoGame` 与真游戏）9,583 张里只有 1 张答案不同** —— 正是今天把 `jq_lty_ai`
+   装进游戏的那张洛天依（4 → 3）。**换掉游戏目录几乎不改变它的答案**，这本身就足以说明
+   它量的不是「有没有游戏」那件事。
 
 **最该记的是第二层与它自己注解的落差**：同一个函式里另一条路（库的索引不可用）写得很清楚 ——
 
