@@ -227,6 +227,11 @@ local function parse_okparts(text)
     seconds = tonumber(line:match("[\t ]seconds=([%d%.]+)")),
     absent = (line:match("[\t ]absent=([^\t\n]*)") or ""):gsub("%s+$", ""),
     body_default = num("body_default"),
+    -- `hidden_by=<來源>:<數量>`（例如 Lloyd 是 `invisible_body:19`）。來源有 `invisible_body`、
+    -- `studio_eye_set`、`acc_state_sync`、`okchara_base_renderer`、`hairdeck_replaced`
+    -- （e-cardload 2026-12-17）。**這取代我那個在卡的位元組裡找 `KK_InvisibleBody` 的過渡做法** ——
+    -- 那個只認得出五種來源裡的一種。那支 exe 還沒有這欄時才退回去用它。
+    hidden_by = line:match("[\t ]hidden_by=([^\t\n]*)"),
   }
 end
 
@@ -337,8 +342,13 @@ local function open_card(cfg, card, game)
     if kp.hair then hair_parts = tostring(kp.hair) end
     if kp.absent and kp.absent ~= "" then absent = kp.absent end -- 使用者該看到的那份為準
   end
-  -- 卡片自己把頭與身體藏起來（`KK_InvisibleBody`）是正常的，不是失敗 —— 只有那時 `head=0` 才有解釋。
-  local hidden = (kp and (kp.head == 0 or kp.body == 0)) and hidden_by_card(card) or ""
+  -- 誰把頭／身體藏起來：**以 ok-extract 自己印的 `hidden_by=` 為準**（五種來源都認得）。
+  -- 那支 exe 沒印這欄時才退回我那個位元組搜尋，而它只認得出 `KK_InvisibleBody` 一種 ——
+  -- 所以兩者不是等價的，退回去的時候要知道自己看得比較少。
+  local hidden = kp and kp.hidden_by or nil
+  if hidden == nil then
+    hidden = (kp and (kp.head == 0 or kp.body == 0)) and hidden_by_card(card) or ""
+  end
   local result, why
   if r.code == nil or r.code < 0 then
     result, why = "hang", "timeout" -- 逾時被砍掉；下一張照開
@@ -738,7 +748,13 @@ end
 --     而且 n > 0 的（實測 `chara/Bronia_mod.unity3d Bronia_hair n=3`，同一張卡 hair-check 說她光頭）。
 --   b 缺頭髮 mod：卡要過頭髮沒拿到。列出那些 GUID，並**回頭問索引有沒有** ——
 --     索引裡有、開卡卻說缺，那是 bug。
---   c 其他：這才是要追的。
+--   c 其他：要人看一眼的。
+--
+-- **`hair=0` 加 `acc_hair=0` 不等於光頭**（e-cardload 2026-12-17 量出來的）：`Ltsuki_Maki` 的頭髮
+-- 飾品是 shader kind 4 的 `ch0006_co0008_head`，HairDeck 的規則與名字規則**都不認**，可是讀卡器
+-- 確實把她的頭髮畫出來了 —— 那張的 `hair-check fail` 是假警報。所以這四類裡的 c **不是「她光頭」**，
+-- 是「這支答不出來，要人看一眼」；而 a 類用 `acc_hair>0` 當判準會漏掉這一種，漏掉的會落進 c。
+-- 別把 c 的張數當成「畫不出頭髮的卡有幾張」報出去。
 --
 -- 索引那一問這裡做的是**在 `mods_index.db` 裡找這個 GUID 的位元組**，不是 SQL 查詢（Lua 這邊沒有
 -- sqlite）。SQLite 的字串是不壓縮的，所以「找得到」很可靠，「找不到」也很可靠；只是它無法分辨
@@ -821,7 +837,7 @@ local function classify_bald(cfg)
       r.acc_hair or "", r.head_guid or "", r.head_meshes or "", table.concat(extra, ",") }, "\t")
   end
   path.write_text(cfg.out .. "/bald_classes.tsv", table.concat(out, "\n") .. "\n")
-  io.write(("OPENALL classify done: a(hair is an accessory)=%d b(missing hair mod)=%d d(hair is in the head mod)=%d c(to look at)=%d -> bald_classes.tsv\n")
+  io.write(("OPENALL classify done: a(hair is an accessory)=%d b(missing hair mod)=%d d(hair is in the head mod)=%d c(nobody can say -- a human must look, NOT 'bald')=%d -> bald_classes.tsv\n")
     :format(counts.a, counts.b, counts.d, counts.c))
   for _, line in ipairs(out) do
     if line:match("^c\t") then io.write("OPENALL CLASS-C " .. line .. "\n") end
