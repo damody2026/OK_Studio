@@ -1168,7 +1168,7 @@ pub fn reachable(c: &Catalog, r: &Value) -> Result<Value, String> {
         match best {
             Some((m, p)) if Some(m) < need => {
                 b.place = p.to_string();
-                return Ok(json!({"block": b, "changed": true, "minutes": m}));
+                return Ok(json!({"block": b, "changed": true, "minutes": m, "need": need.unwrap_or(-1), "left": left}));
             }
             _ => return Ok(keep(&b, need)),
         }
@@ -1182,7 +1182,7 @@ pub fn reachable(c: &Catalog, r: &Value) -> Result<Value, String> {
     b.place = here.to_string();
     b.kind = "leisure".into();
     b.activity.clear();
-    Ok(json!({"block": b, "changed": true, "minutes": 0}))
+    Ok(json!({"block": b, "changed": true, "minutes": 0, "need": need.unwrap_or(-1), "left": left}))
 }
 
 /// Her day with today's meetings with him as they stand now (one made, moved or called off after the day was planned:

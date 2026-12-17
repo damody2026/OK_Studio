@@ -636,6 +636,22 @@ him = "you"
 caption = "{place}, {date} {time}, {people} {topic}"
 fact_hers = "Photos you took lately: {topics}"
 fact_together = "There are {count} photos of you two together"
+fact_none = "There are no photos you took yourself on your phone"
+
+[later]
+when_after_work = "after work"
+when_tomorrow = "tomorrow"
+when_after_done = "once it is done"
+when_unspecified = "no time said"
+by_phone = "by phone"
+in_person = "in person"
+fact_item = "#{id} {about} ({when}, {channel})"
+fact_open = "What you told him you would do and have not yet: {items}"
+fact_too_late = "What you told him you would do, \"{about}\" (you said: {words}), is three days old and not done"
+memory_sent_photo = "Sent him {about}, as I said I would"
+memory_sent_text = "Messaged him about {about}, as I said I would"
+memory_kept = "Did it with him, as I said I would: {about}"
+memory_too_late = "Did not do {about} as I told him; told him so"
 
 [reading]
 he_read = "Read {book} for a while ({progress}%)"

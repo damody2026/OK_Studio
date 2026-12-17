@@ -287,7 +287,7 @@ void AOKStreetSocialScene::MakeRoomAround(int32 Partner){
 // the best friends' shared morning, pickup appointments and texts come back.
 void AOKStreetSocialScene::PlanAll(){
  PregnancyDay(); // her pregnancy today goes into her plan (the birth, heavy)
- auto& S=*State;S.PlanDay=S.Store.CalendarDay;S.PlanBlock.Reset();S.PlanEaten.Reset();S.MorningPair={INDEX_NONE,INDEX_NONE};S.LifePairRoute.Reset();
+ auto& S=*State;S.PlanDay=S.Store.CalendarDay;S.PlanBlock.Reset();S.PlanEaten.Reset();S.MorningPair={INDEX_NONE,INDEX_NONE};S.LifePairRoute.Reset();S.PlanWas.Reset();
  // His most frequented place (for jealous heroines who "happen" to be there).
  FString Haunt;int32 Most=0;for(const auto& P:S.PlayerPlaceMinutes)if(P.Value>Most){Most=P.Value;Haunt=P.Key;}
  auto Request=OKRulesRequest(TEXT("plan_all"));
@@ -359,7 +359,7 @@ void AOKStreetSocialScene::TickSchedules(){
     const TSharedPtr<FJsonObject> Fixed=OKRulesEval(S,Reach);const TSharedPtr<FJsonObject>* Changed=nullptr;
     if(Fixed.IsValid()&&Fixed->TryGetObjectField(TEXT("actors"),Changed)){for(const auto& P:(*Changed)->Values){const int32 I=CharacterOf(FString(*P.Key));if(I<=0)continue;TArray<FOKStreetPlanBlock> Blocks;for(const auto& V:P.Value->AsArray())if(V->AsObject())Blocks.Add(OKRulesReadBlock(*V->AsObject()));Kept.Add(I,MoveTemp(Blocks));}
      ApplyRulesEffects(S.Store,*Fixed);}}
-   if(Kept.Num()==S.Manifest.Characters.Num()-1){S.Plans=MoveTemp(Kept);S.PlanDay=S.Store.CalendarDay;S.PlanBlock.Reset();S.PlanEaten.Reset();S.MorningPair={INDEX_NONE,INDEX_NONE};S.LifePairRoute.Reset();
+   if(Kept.Num()==S.Manifest.Characters.Num()-1){S.Plans=MoveTemp(Kept);S.PlanDay=S.Store.CalendarDay;S.PlanBlock.Reset();S.PlanEaten.Reset();S.MorningPair={INDEX_NONE,INDEX_NONE};S.LifePairRoute.Reset();S.PlanWas.Reset();
     UE_LOG(LogTemp,Display,TEXT("Street plan: day %d as saved (%d heroines), not planned again"),S.PlanDay,S.Plans.Num());}}}
  if(S.PlanDay!=S.Store.CalendarDay){
   const bool Ready=MindProfilesReady();
@@ -483,11 +483,13 @@ void AOKStreetSocialScene::TickSchedules(){
   if((Fresh||Index!=Previous)&&Changes>0&&FPlatformTime::Seconds()>ChangeBudget){S.ScheduleTickAt=0;continue;} // her change waits for the next frame
   // In his sight when the game was saved, not with him (R2-02, SaveCalendar "near"): back where she stood, and from
   // there her block takes her like a block change he sees (she walks to it), not put at its place. With no block now
-  // she roams from her plan's start as before. After the frame budget: put back and then deferred, the next frame saw
-  // her fresh again and put her at her block's place.
+  // (a gap in her plan: the cafe closed at 22:00) she is put back too and roams from there -- out of the place's door
+  // first, walked, since he is by her. Put back only with a block, Lan roamed off from where the load had put her and
+  // was 233 m away (R2-02 live check, 2026-12-17). After the frame budget: put back and then deferred, the next frame
+  // saw her fresh again and put her at her block's place.
   if(Fresh)if(const FOKStreetStore::FWithHim* W=S.ResumeWithHim.Find(Id);W&&W->Mode==TEXT("near")){
-   if(Block){S.Agents[I-1].Position=W->Spot;S.Rotations[I]=FRotator(0,W->Yaw,0);S.PendingMoves.Remove(I);S.Commutes.Remove(I);Fresh=false;
-    UE_LOG(LogTemp,Display,TEXT("Street load: actor %d was in his sight, put back at %s; her %s block from there"),I,*W->Spot.ToCompactString(),*Block->Kind);}
+   S.Agents[I-1].Position=W->Spot;S.Rotations[I]=FRotator(0,W->Yaw,0);S.PendingMoves.Remove(I);S.Commutes.Remove(I);if(Block)Fresh=false;
+   UE_LOG(LogTemp,Display,TEXT("Street load: actor %d was in his sight, put back at %s; %s from there"),I,*W->Spot.ToCompactString(),Block?*FString::Printf(TEXT("her %s block"),*Block->Kind):TEXT("no block now, she roams"));
    S.ResumeWithHim.Remove(Id);}
   // Walked home by him (Outing.inl): in for the rest of that block. A class, shift or the night still takes her, and so
   // does a meeting with him that starts after she got home; the one she came home from does not (R6-102).
@@ -508,16 +510,32 @@ void AOKStreetSocialScene::TickSchedules(){
    if(Block&&Index>=0&&Block->Start>Minute)UE_LOG(LogTemp,Display,TEXT("Street plan: actor %d sets out %d min early for her %02d:%02d %s at %s"),I,Block->Start-Minute,Block->Start/60,Block->Start%60,*Block->Kind,*Block->Place);
    S.PlanBlock.Add(I,Index);S.PlanBlockSince.Add(I,Minute);S.PlanEaten.Remove(I);
    auto& A=S.Agents[I-1];
+   // Seen by him: within 40 m of him, or the one his auto-approach is going to (R2-01). Placed out of his sight while he
+   // walked after her, 洛天依 was put in the dorm and then in the restaurant, and the approach turned after each spot: 97
+   // game minutes, 239 m short (R2 segment 9). The girl he is after walks to her next block, late or not; once he stops
+   // approaching her the 40 m rule is back.
+   const bool Sought=S.NavGirl==I&&!S.NavPointActive;
+   const bool Seen=FVector::Dist2D(A.Position,S.Male)<4000||Sought;
    // Nowhere in particular (the street): let go to roam. Inside a place she first goes out of its door (she stayed in the
    // closed library and the restaurant for hours, roaming inside them).
    if(!Block||Block->Place.IsEmpty()){
     const FOKStreetPlace* In=OKStreetFindPlace(PlaceHere(A.Position));
     if(In&&!In->Rooms.IsEmpty()&&S.ScheduleHeld.Contains(I)){
-     if(FVector::Dist2D(A.Position,S.Male)<4000){QueueHeroineWalk(I,A.Position,In->Door,true,false,FVector::ZeroVector,In->Door,0,In->Id);continue;} // routed a slice a frame
+     if(Seen){QueueHeroineWalk(I,A.Position,In->Door,true,false,FVector::ZeroVector,In->Door,0,In->Id);continue;} // routed a slice a frame
      A.Position=In->Door;S.PendingMoves.Remove(I);}
     if(S.ScheduleHeld.Contains(I)){A.Held=false;S.ScheduleHeld.Remove(I);S.Commutes.Remove(I);}S.PendingMoves.Remove(I);continue;}
    FString Why;FOKStreetPlanBlock Alt;
    QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_BlockPlace);
+   // The block the day changed is a fact of hers, not just a plan overwritten: 克拉拉 said at noon she would draw in the
+   // park, could not get there in time, stayed at the cafeteria, and asked where she had drawn said the park (R2-04,
+   // observation 16). Need: the walk in minutes (-1: the place was closed).
+   auto PlanChanged=[&](const FOKStreetPlanBlock& Was,const FOKStreetPlanBlock& To,int32 Need){
+    if(Was.Place.IsEmpty()||Was.Place==To.Place)return;
+    const FOKStreetPlace* From=OKStreetFindPlace(Was.Place);const FOKStreetPlace* Into=OKStreetFindPlace(To.Place);
+    const FString FromName=From?FString(From->Name):Was.Place;
+    MindRemember(I,TEXT("plan_changed"),OKMsg(TEXT("ui.memory.plan_changed"),{{TEXT("start"),FString::Printf(TEXT("%02d:%02d"),Was.Start/60%24,Was.Start%60)},{TEXT("from"),FromName},
+     {TEXT("why"),Need<0?TEXT("closed"):TEXT("far")},{TEXT("minutes"),FMath::Max(Need,0)},{TEXT("to"),Into?FString(Into->Name):To.Place}}),To.Place,0.4f);
+    S.PlanWas.FindOrAdd(I).Add(Was.Start,FromName);};
    if(PlaceClosedNow(Block->Place,Why)&&Block->Kind!=TEXT("sleep")&&Block->Kind!=TEXT("rest")){ // closed: the nearest open place like it, else home (plan.rs plan_alternative)
     auto Request=OKRulesRequest(TEXT("plan_alternative"));Request->SetObjectField(TEXT("block"),OKRulesBlockJson(*Block));Request->SetObjectField(TEXT("doors"),OKRulesDoors());
     Request->SetArrayField(TEXT("from"),{MakeShared<FJsonValueNumber>(A.Position.X),MakeShared<FJsonValueNumber>(A.Position.Y)});
@@ -525,10 +543,11 @@ void AOKStreetSocialScene::TickSchedules(){
     Request->SetStringField(TEXT("home"),OKStreetProfileString(S.MindProfiles.FindRef(Id),nullptr,TEXT("home_place_id")));
     TSharedPtr<FJsonObject> Answer;{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_PlanAlternative);Answer=OKRulesEval(S,Request);}if(!Answer)continue;Alt=OKRulesReadBlock(*Answer->GetObjectField(TEXT("block")));
     UE_LOG(LogTemp,Display,TEXT("Street plan: actor %d finds %s closed, goes to %s (%s) instead"),I,*Block->Place,*Alt.Place,*Alt.Kind);
+    PlanChanged(*Block,Alt,-1);
     if(auto* Plan=S.Plans.Find(I);Plan&&Plan->IsValidIndex(Index)){(*Plan)[Index]=Alt;Block=&(*Plan)[Index];}else Block=&Alt;}
    // Walked (seen by him): too far to get there before the block ends, a meal at the nearest place she eats at and
    // anything else where she is (plan.rs plan_reachable). Out of his sight she is simply there.
-   else if(!Fresh&&FVector::Dist2D(A.Position,S.Male)<4000&&!OKStreetFixedBlock(Block)){
+   else if(!Fresh&&Seen&&!OKStreetFixedBlock(Block)){
     auto Request=OKRulesRequest(TEXT("plan_reachable"));Request->SetObjectField(TEXT("block"),OKRulesBlockJson(*Block));Request->SetObjectField(TEXT("doors"),OKRulesDoors());
     Request->SetArrayField(TEXT("from"),{MakeShared<FJsonValueNumber>(A.Position.X),MakeShared<FJsonValueNumber>(A.Position.Y)});
     {const FDateTime T=StreetNow();Request->SetNumberField(TEXT("hours"),T.GetHour()+T.GetMinute()/60.0);Request->SetNumberField(TEXT("weekday"),int32(T.GetDayOfWeek()));}
@@ -537,6 +556,7 @@ void AOKStreetSocialScene::TickSchedules(){
     if(const TSharedPtr<FJsonObject> Answer=OKRulesEval(S,Request);Answer&&Answer->GetBoolField(TEXT("changed"))){
      Alt=OKRulesReadBlock(*Answer->GetObjectField(TEXT("block")));
      UE_LOG(LogTemp,Display,TEXT("Street plan: actor %d cannot reach %s before %02d:%02d, %s at %s instead (%d min away)"),I,*Block->Place,Block->End/60%24,Block->End%60,*Alt.Kind,*Alt.Place,int32(Answer->GetNumberField(TEXT("minutes"))));
+     PlanChanged(*Block,Alt,Answer->HasField(TEXT("need"))?int32(Answer->GetNumberField(TEXT("need"))):0);
      if(auto* Plan=S.Plans.Find(I);Plan&&Plan->IsValidIndex(Index)){(*Plan)[Index]=Alt;Block=&(*Plan)[Index];}else Block=&Alt;}}
    // Her own day, block by block, is hers to remember (with its time); meal, work, errand and social write their own.
    if(Block->Kind!=TEXT("meal")&&Block->Kind!=TEXT("work")&&Block->Kind!=TEXT("errand")&&Block->Kind!=TEXT("social")){
@@ -544,13 +564,13 @@ void AOKStreetSocialScene::TickSchedules(){
     MindRemember(I,TEXT("life"),OKMsg(TEXT("ui.memory.life_block"),{{TEXT("kind"),Block->Kind},{TEXT("place"),P?FString(P->Name):Block->Place},{TEXT("activity"),Block->Activity},
      {TEXT("has_activity"),Block->Activity.IsEmpty()||Block->Kind!=TEXT("class")?TEXT("no"):TEXT("yes")},{TEXT("start"),FString::Printf(TEXT("%02d:%02d"),Block->Start/60%24,Block->Start%60)},{TEXT("end"),FString::Printf(TEXT("%02d:%02d"),Block->End/60%24,Block->End%60)}}),Block->Place,0.1f);}
    float Yaw=0;const FVector Spot=SpotFor(I,Block->Place,Block->Kind==TEXT("class")&&!Block->Activity.IsEmpty()?Block->Activity:Block->Kind,Yaw);
-   UE_LOG(LogTemp,Display,TEXT("Street plan: actor %d %02d:%02d %s at %s (%s, %.0f from him)"),I,Minute/60,Minute%60,*Block->Kind,*Block->Place,!Fresh&&FVector::Dist2D(A.Position,S.Male)<4000?TEXT("walks"):TEXT("placed"),FVector::Dist2D(A.Position,S.Male));
+   UE_LOG(LogTemp,Display,TEXT("Street plan: actor %d %02d:%02d %s at %s (%s, %.0f from him)"),I,Minute/60,Minute%60,*Block->Kind,*Block->Place,!Fresh&&Seen?(Sought&&FVector::Dist2D(A.Position,S.Male)>=4000?TEXT("walks, he is after her"):TEXT("walks")):TEXT("placed"),FVector::Dist2D(A.Position,S.Male));
    A.Held=true;S.ScheduleHeld.Add(I);
    // Seen by him: she walks there. Out of sight: she is simply there (plan §6.3).
    // An upper floor: she walks to the building's door, then goes up (no walking through floors).
    const auto* Dest=OKStreetFindPlace(Block->Place);const bool Upstairs=OKStreetUpstairs(Spot)&&Dest;
    // The day's first block (the game just started) puts her there directly too: no crowd leaving at once.
-   if(!Fresh&&FVector::Dist2D(A.Position,S.Male)<4000){QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_BlockQueueWalk);QueueHeroineWalk(I,A.Position,Upstairs?Dest->Door:Spot,false,Upstairs,Spot,Spot,Yaw,Block->Place);continue;} // routed a slice a frame
+   if(!Fresh&&Seen){QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_BlockQueueWalk);QueueHeroineWalk(I,A.Position,Upstairs?Dest->Door:Spot,false,Upstairs,Spot,Spot,Yaw,Block->Place);continue;} // routed a slice a frame
    S.PendingMoves.Remove(I);
    A.Position=Spot;S.Rotations[I]=FRotator(0,Yaw,0);S.Commutes.Remove(I);
    if(Block->Kind==TEXT("class")||Block->Kind==TEXT("study"))UE_LOG(LogTemp,Display,TEXT("Street %s: actor %d at %s %s z=%.0f"),*Block->Kind,I,*Block->Place,*Block->Activity,Spot.Z);

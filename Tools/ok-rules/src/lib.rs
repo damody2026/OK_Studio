@@ -39,6 +39,7 @@ pub mod invite;
 pub mod mind;
 pub mod needs;
 pub mod photos;
+pub mod later;
 pub mod places;
 pub mod reading;
 pub mod plan;
@@ -227,6 +228,7 @@ impl Rules {
                     .or_else(|| activities::eval(tuning.activities_in(locale::lang(&request)), &tuning.activities, tuning.catalog_in(locale::region(&request), locale::lang(&request)), &kind, &request))
                     .or_else(|| motions::eval(&tuning.motions, &kind, &request))
                     .or_else(|| photos::eval(&kind, &request))
+                    .or_else(|| later::eval(&kind, &request))
                     .or_else(|| bookmarks::eval(&kind, &request))
                     .or_else(|| work::eval(&kind, &request))
                     .or_else(|| series::eval(&kind, &request))

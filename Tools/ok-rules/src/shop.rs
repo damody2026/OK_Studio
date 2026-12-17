@@ -946,6 +946,26 @@ fn entry_fee(c: &Catalog, r: &Value) -> Result<Value, String> {
     Ok(json!({"ok": true, "fee": his_fee + her_fee, "his_pay": his_pay, "her_pay": her_pay, "notice": notice, "effects": fx.into_value(), "ext": ext}))
 }
 
+// The activity that was going on when the game was saved (R2-03). The save only records it (saving does not change the
+// game being played: an autosave or saving twice would end it early or pay it twice); the load decides once:
+// - "resume": their table is there with her dishes, at that place: the meal goes on and counts from when it began;
+//   `wait_minutes` for him to sit down with her again, then it is settled after all;
+// - "settle": it ended where the save was, as if cut short there (activity_end, the same entry and notice);
+// - "drop": nothing to settle (no girl, a start after the save, or a save older than half a day).
+// Pure: the same record answers the same each time it is loaded, so each load settles it exactly once.
+fn activity_on_load(r: &Value) -> Value {
+    let run = r.get("running").cloned().unwrap_or(Value::Null);
+    let (her, start, now) = (s(&run, "her"), n(&run, "start") as i64, n(r, "now") as i64);
+    if s(&run, "id").is_empty() || her.is_empty() || start < 0 || start > now || now - start > 720 {
+        return json!({"action": if run.is_null() { "none" } else { "drop" }});
+    }
+    let table_here = s(r, "table_her") == her && !s(&run, "place").is_empty() && s(r, "table_place") == s(&run, "place");
+    if table_here {
+        return json!({"action": "resume", "start": start, "wait_minutes": 15});
+    }
+    json!({"action": "settle", "start": start, "elapsed": now - start})
+}
+
 pub fn eval(c: &Catalog, kind: &str, r: &Value) -> Option<Result<Value, String>> {
     Some(match kind {
         "entry_fee" => entry_fee(c, r),
@@ -963,6 +983,7 @@ pub fn eval(c: &Catalog, kind: &str, r: &Value) -> Option<Result<Value, String>>
         "give_money_settle" => give_money_settle(r),
         "return_money_settle" => return_money_settle(r),
         "activity_end" => activity_end(c, r),
+        "activity_on_load" => Ok(activity_on_load(r)),
         // How long it takes (game minutes): a solo activity (praying, watching the fish) ends on its own after this.
         "activity_minutes" => Ok(json!({"minutes": r.get("table_minutes").and_then(Value::as_i64).map(|m| m as i32).unwrap_or_else(|| activity_minutes(s(r, "id"), s(r, "kind"), n(r, "code") as i32))})),
         "errand" => errand(c, r),
@@ -985,6 +1006,33 @@ mod tests {
 
     use super::*;
 
+    // R2-03: an activity going on at the save is settled by the load, once per load; saving changes nothing.
+    #[test]
+    fn a_running_activity_is_settled_once_by_each_load() {
+        let rec = json!({"id": "park_sky", "kind": "solo", "her": "lan", "place": "park", "start": 1200});
+        let load = json!({"running": rec, "now": 1213});
+        // Loading the same save twice: each load answers one settlement for the 13 minutes, the same both times.
+        let (a, b) = (activity_on_load(&load), activity_on_load(&load));
+        assert_eq!(a["action"], "settle");
+        assert_eq!(a["elapsed"], 13);
+        assert_eq!(a, b, "the second load of the same save settles it the same once, not twice or never");
+        // Saved and played on without loading: the rule is never asked, the normal end settles it; with no record a
+        // load has nothing to settle.
+        assert_eq!(activity_on_load(&json!({"now": 1300}))["action"], "none");
+        // Their table there with her dishes: the meal goes on from when it began.
+        let meal = json!({"running": {"id": "meal", "kind": "pair", "her": "lan", "place": "fastfood", "start": 1100}, "now": 1130,
+            "table_her": "lan", "table_place": "fastfood"});
+        assert_eq!(activity_on_load(&meal)["action"], "resume");
+        assert_eq!(activity_on_load(&meal)["start"], 1100);
+        // A table somewhere else, or someone else's: settled.
+        let other = json!({"running": {"id": "meal", "kind": "pair", "her": "lan", "place": "fastfood", "start": 1100}, "now": 1130,
+            "table_her": "lan", "table_place": "cafe"});
+        assert_eq!(activity_on_load(&other)["action"], "settle");
+        // Nothing sensible to settle.
+        assert_eq!(activity_on_load(&json!({"running": {"id": "x", "her": "lan", "start": 1300}, "now": 1200}))["action"], "drop");
+        assert_eq!(activity_on_load(&json!({"running": {"id": "x", "her": "lan", "start": 100}, "now": 1200}))["action"], "drop");
+        assert_eq!(activity_on_load(&json!({"running": {"id": "x", "her": "", "start": 1190}, "now": 1200}))["action"], "drop");
+    }
     #[test]
     fn two_desserts_fit_but_a_third_meal_does_not() {
         let cake = json!({"fill": 15, "category": "dessert"});

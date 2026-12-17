@@ -36,6 +36,9 @@ void AOKStreetSocialScene::StartCalendarAndMind(){
   UE_LOG(LogTemp,Display,TEXT("Street start: where he was saved, %s yaw %.0f"),*S.Male.ToCompactString(),S.Store.PlayerYaw);
   S.UnstickAfterLoad=true;S.UnstickSince=FPlatformTime::Seconds(); // a save written while he stood in a table (R1-P0-1)
   for(const auto& W:S.Store.WithHim)S.ResumeWithHim.Add(W.Id,W); // put back by TickSchedules once her plan is there
+  // The activity going on at the save (R2-03): settled once by TickActivityWatch, or its meal goes on at the table.
+  if(!S.Store.RunningAct.Id.IsEmpty()){S.PendingAct=S.Store.RunningAct;S.PendingActAt=SceneTime();S.PendingActResumeUntil=-1;
+   UE_LOG(LogTemp,Display,TEXT("Street load: %s with %s was going on at the save (from minute %lld)"),*S.PendingAct.Id,*S.PendingAct.Her,S.PendingAct.Start);}
   // Their table as it was (a dish still being made is on it now): eaten on when he talks with her there (TickMeal).
   if(!S.Store.Table.IsEmpty()&&!S.Store.TablePlace.IsEmpty()){S.MealPlace=S.Store.TablePlace;
    for(const auto& T:S.Store.Table){FOKStreetDish D;D.ItemId=T.ItemId;D.Name=T.Name;D.ForHer=T.ForHer;D.Percent=T.Percent;D.Served=true;D.Her=T.Her.IsEmpty()?INDEX_NONE:CharacterOf(T.Her);S.Table.Add(D);}
@@ -151,6 +154,13 @@ void AOKStreetSocialScene::SaveCalendar(){
   auto Mins=MakeShared<FJsonObject>();for(const auto& P:S.ClassMinutes)Mins->SetNumberField(FString::FromInt(P.Key),P.Value);Class->SetObjectField(TEXT("class_minutes"),Mins);
   Class->SetStringField(TEXT("class_closed"),S.ClassClosed);
   Candidate.ClassState.Reset();if(!S.SeenInClass.IsEmpty()||!S.ClassMinutes.IsEmpty()||!S.ClassClosed.IsEmpty()){auto W=TJsonWriterFactory<TCHAR,TCondensedJsonPrintPolicy<TCHAR>>::Create(&Candidate.ClassState);FJsonSerializer::Serialize(Class,W);}}
+ // The activity going on (R2-03): recorded, not settled, and the game goes on as it was (an autosave or saving twice
+ // must not end it early or pay it twice); the load settles it once. Not settled yet from the last load: kept.
+ Candidate.RunningAct=S.PendingAct;
+ if(S.PendingAct.Id.IsEmpty()&&S.ActGirl!=INDEX_NONE&&!S.ActLover&&!S.ActId.IsEmpty()&&S.Manifest.Characters.IsValidIndex(S.ActGirl)&&S.ActGirl>0){auto& R=Candidate.RunningAct;
+  const FOKStreetActivity* A=OKStreetFindActivity(S.ActId);R.Id=S.ActId;R.Her=OKStreetStableId(S.Manifest.Characters[S.ActGirl]);R.Start=S.ActStart;
+  R.Kind=!A?TEXT("pair"):A->Kind==EOKStreetActivityKind::Photo?TEXT("photo"):A->Kind==EOKStreetActivityKind::Solo?TEXT("solo"):A->Kind==EOKStreetActivityKind::Facility?TEXT("facility"):TEXT("pair");
+  R.Place=A&&A->Place&&*A->Place?FString(A->Place):PlaceHere(S.Male);}
  // Who is with him (R3-238): walking or out with him follows him again after a load; sitting, talking or in a set with
  // him waits beside him. Not put back yet from the last load: kept as it was saved.
  if(S.ResumeWithHim.IsEmpty()&&Candidate.HasPlayerSpot){Candidate.WithHim.Reset();const FVector His=Candidate.PlayerSpot;
@@ -907,7 +917,7 @@ FString AOKStreetSocialScene::ThingsFacts(int32 Character) const{
  FString Loan;{auto Ask=OKRulesHeroineRequest(S,TEXT("errand_facts"),Id);OKRulesPutExt(S,Ask);Ask->SetStringField(TEXT("girl"),Id);if(const TSharedPtr<FJsonObject> L=OKRulesEval(S,Ask))Loan=L->GetStringField(TEXT("text"));}
  // Festivals today and coming soon (events.rs): hers to bring up or ask him to, or not.
  FString Events;{auto Ask=OKRulesRequest(TEXT("events_facts"));Ask->SetNumberField(TEXT("day"),S.Store.CalendarDay);if(const TSharedPtr<FJsonObject> E=OKRulesEval(S,Ask))Events=E->GetStringField(TEXT("text"));}
- for(const FString& More:{PhotoFacts(Character),ReadingFacts(Character),Loan,Events})if(!More.IsEmpty())Text+=(Text.IsEmpty()?FString():FString(OKT(TEXT("ui.economy.semicolon_mark"))))+More; // one fact from the next: "；"
+ for(const FString& More:{PhotoFacts(Character),ReadingFacts(Character),LaterFacts(Character),Loan,Events})if(!More.IsEmpty())Text+=(Text.IsEmpty()?FString():FString(OKT(TEXT("ui.economy.semicolon_mark"))))+More; // one fact from the next: "；"
  return Text;
 }
 

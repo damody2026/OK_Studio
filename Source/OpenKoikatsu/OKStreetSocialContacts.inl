@@ -1,5 +1,6 @@
 // Included after scene state/UI definitions. All reservations belong to this scene.
 #include "OKStreetSocialPrivateEnv.h"
+bool OKStreetFixedBlock(const FOKStreetPlanBlock* B); // OKStreetSocialLife.inl
 bool AOKStreetSocialScene::ContactReady(int32 Character) const {
  if(!State||!State->Agents.IsValidIndex(Character-1)||!State->Manifest.Characters.IsValidIndex(Character))return false;
  if(State->OnaniGirl==Character)return false; // touching herself on the street: nobody calls her or brings her over (OKStreetSocialOnani.inl)
@@ -505,8 +506,18 @@ float AOKStreetSocialScene::StepNavigation(float Dt){
  if((FVector::Dist2D(S.Male,Goal)<=(S.NavPointActive?80.f:40.f)||(!S.NavPointActive&&FVector::Dist2D(S.Male,Her)<=(RouteDone?OKStreetTalkRangeCm-20.f:180.f)&&PlaceHere(S.Male)==PlaceHere(Her)))&&FMath::Abs(S.Male.Z-Goal.Z)<150.f&&(S.NavPointActive||InSight())){
   // Walked up to her: if she was on her way somewhere she notices him, stops and turns to him for a moment, so he can
   // speak to her instead of chasing her down the street.
-  if(!S.NavPointActive&&S.Agents.IsValidIndex(S.NavGirl-1)){const int32 G=S.NavGirl;S.CommutePausedUntil.Add(G,SceneTime()+10.0);
-   if(S.Commutes.Contains(G))S.Rotations[G]=FRotator(0,(S.Male-S.Agents[G-1].Position).Rotation().Yaw,0);}
+  // Walking about (no block holding her) she is held the way a call holds her (CalledHeld): 雷电 strolled 6 m on into the
+  // photo studio between "arrived, 1.4 m" and his E, and E found nobody (R2 segment 11). Not when she has somewhere to be
+  // (a class, a shift, a promise: her block is fixed) or walks with a friend (MorningPair): then she goes on.
+  if(!S.NavPointActive&&S.Agents.IsValidIndex(S.NavGirl-1)){const int32 G=S.NavGirl;auto& A=S.Agents[G-1];
+   const auto* Plan=S.Plans.Find(G);const int32 Bi=S.PlanBlock.FindRef(G,INDEX_NONE);
+   const bool Busy=Plan&&Plan->IsValidIndex(Bi)&&OKStreetFixedBlock(&(*Plan)[Bi]);
+   const bool WithFriend=S.MorningPair.Key==G||S.MorningPair.Value==G;
+   const bool Walking=S.Commutes.Contains(G)||S.PendingMoves.Contains(G)||!A.Held;
+   if(Walking&&!Busy&&!WithFriend){S.CommutePausedUntil.Add(G,SceneTime()+5.0);S.Rotations[G]=FRotator(0,(S.Male-A.Position).Rotation().Yaw,0);
+    const bool Roaming=!A.Held&&!S.ScheduleHeld.Contains(G);if(Roaming){A.Held=true;S.CalledHeld.Add(G,SceneTime()+5.0);}
+    UE_LOG(LogTemp,Display,TEXT("Street navigation: arrived by actor %d, she stops for him 5 s (%s)"),G,Roaming?TEXT("was strolling"):TEXT("on her way"));}
+   else if(Walking)UE_LOG(LogTemp,Display,TEXT("Street navigation: arrived by actor %d, she walks on (%s)"),G,Busy?TEXT("her block is fixed"):TEXT("with a friend"));}
   // And he looks at her: E picks the girl in view, and beside Megumin in the dorm lounge it was Yuuka in front of him.
   if(!S.NavPointActive&&S.Agents.IsValidIndex(S.NavGirl-1)){const int32 G=S.NavGirl;S.Yaw=(S.Agents[G-1].Position-S.Male).Rotation().Yaw;S.Candidate=G;S.CandidateExplicit=true;}
   StopNavigation(S.NavPointActive?OKT(TEXT("ui.contacts.arrived_label"))+(S.NavPointName.IsEmpty()?FString(OKT(TEXT("ui.contacts.destination_label"))):S.NavPointName)+OKT(TEXT("ui.contacts.full_stop")):OKT(TEXT("ui.contacts.arrived_short"))+OKStreetScriptedName(S.Manifest.Characters[S.NavGirl].Name)+OKT(TEXT("ui.contacts.beside_her_talk_hint")));return 0;}
