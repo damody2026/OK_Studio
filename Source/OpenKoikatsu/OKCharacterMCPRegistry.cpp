@@ -5,6 +5,8 @@
 #include "OKBoneControls.h"
 #include "OKPropertyInput.h"
 #include "OKReaderMods.h"
+#include "OKReaderCharaInfo.h"
+#include "OKReaderAccessoryOps.h"
 #include "KKPreviewActor.h"
 #include "ok_extract.h"
 #include "Blueprint/WidgetTree.h"
@@ -164,6 +166,10 @@ FRows Parameters(UOKCharacterController* G)
  }
  // The mods' reader controls (mod.<id>.<key>) and their apply-on-load switches (reader.mod_apply.<id>).
  for(auto& R:OKReaderMods::Rows(G))Rows.Add(R);
+ // The card's own character parameters (chara.*): name, nickname, personality, blood type, birthday, club, voice pitch.
+ for(auto& R:OKReaderCharaInfo::Rows(G))Rows.Add(R);
+ // The accessory move window's three step sizes (reader.acc_step.*): the reader's own preference, not card data.
+ for(auto& R:OKReaderAccessoryOps::Rows(G))Rows.Add(R);
  // A value outside its slider range (an ABMX card, or one set past the slider through the API) is shown as it is and
  // marked, the way the maker shows it with slider unlocker; it is never clamped. Recomputed here because a pending
  // property value replaces the one the row came with.
@@ -241,6 +247,9 @@ bool SetParameters(UOKCharacterController* G,const FRows& Edits,FString& Error)
   else if(OKReaderMods::IsModKey(Key)){FString ModError;if(!OKReaderMods::Set(G,Key,V,ModError))UE_LOG(LogTemp,Warning,TEXT("%s: %s"),*Key,*ModError);}
   else if(OKReaderMods::IsApplyKey(Key))OKReaderMods::SetApplyOnLoad(Key.Mid(17),V->AsBool());
   else if(OKReaderMods::IsAccessorySlotKey(Key))OKReaderMods::SetAccessorySlot(G,int32(V->AsNumber()));
+  // chara.*: straight into the card the save writes. A refusal here is reported like a mod control's.
+  else if(OKReaderCharaInfo::IsKey(Key)){FString CharaError;if(!OKReaderCharaInfo::Set(G,Key,V,CharaError))UE_LOG(LogTemp,Warning,TEXT("%s: %s"),*Key,*CharaError);}
+  else if(OKReaderAccessoryOps::IsStepKey(Key)){FString StepError;if(!OKReaderAccessoryOps::SetStep(Key,V,StepError))UE_LOG(LogTemp,Warning,TEXT("%s: %s"),*Key,*StepError);}
   else if(!Key.StartsWith(TEXT("bone."))&&!Key.StartsWith(TEXT("pregnancy.")))G->SetEditorProperty(Key,V);
  }
  for(auto E:Normalized)OKReaderMods::PropertyChanged(G,E->AsObject()->GetStringField(TEXT("key")));	// reader.property_change

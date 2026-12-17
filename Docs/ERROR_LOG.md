@@ -30315,3 +30315,76 @@ refused to open d:/…/def/[def] kaguya eye set.zipmod: this card's open does no
 規矩兩條：
 - **一個步驟自己填進去的 GUID，和管制檔案的視野要在同一個地方決定。** 現在只有 `mods::compatibility_resolves` 決定「相容解析會用到哪些檔」，`card_zipmods` 與解析步驟都讀它，不各算一次。
 - **守門要跑在產品跑的地方。** CLI 以遊戲為根、又有共用 mod 作答時，正好是這個錯的盲區；這一類檢查要走讀卡器的入口，或至少要有一個「視野拒絕了解析選中的檔」的警報——那個組合必然是我們的錯，不是卡片的。
+
+## 2026-12-18 F 組：人物編輯器補齊這一輪的三個坑
+
+1. **建置輸出接 `tail` 等於把錯誤丟掉**。`Build.bat ... | tail -25` 的管線要等指令結束才吐
+   東西，而失敗那一行在更前面——拿到的是「Result: Failed」加二十幾行警告，真正的
+   `error C1083` 連一個字都沒有，等於多跑一輪才看到它。建置一律 `> <log> 2>&1` 整份留下來，
+   要看結果再去 grep `^Result:`。
+
+2. **文字表檢查把「登錄鍵」當成文字 id**。新的參數列原本取名 `reader.acc_step.pos`，
+   `test_reader_text.lua` 立刻報「三個語言都沒有這個 id」——它掃程式裡 `reader.` 開頭的字串，
+   分不出那是要翻譯的 id 還是參數的鍵。鍵改成不帶 `reader.` 前綴（`acc_step.pos`）就對了，
+   而且和其他登錄鍵（`shape.face.0`、`accessory.parts.N.*`）的命名一致。
+   **順帶一條**：那支檢查看不懂拼出來的 id（`FString(TEXT("reader.acc.step_"))+KindName(Kind)`），
+   所以 id 要整條寫死（`Docs/READER_I18N.md` 的規矩，這次又踩了一次）。
+
+3. **一個還沒水落石出的讀數：OK 卡的 `voiceRate` 在編輯器裡是 0**。
+   卡片位元組是 `0xca 3f34068c`（0.7032）、Lua 直接讀那個區塊也是 0.7032、KKS 卡同一條程式
+   讀出來是 0.9672，偏偏那張 OK 卡在編輯器裡顯示 0。**它在這一輪之前沒有後果**（沒有人寫
+   `voiceRate` 回卡），這一輪開始寫了才要緊：沒去動它就存卡，會把 0 寫上去。
+   已經排除：msgpack 的 0xca／0xcb 解碼、`AsFloat` 的回退（缺鍵會是 0.5 不是 0）、
+   `UnpackMsgpackSelectedMap`（只有 KKEx 用）、`SyncSpeechVoiceToCard`（只讀不寫）。
+   下一步是用 `OpenKoikatsu.Card.ParameterFields` 這條自動化測試（`OK_CARD_PARAMETER_TEST=<卡>`）
+   直接問 `UKKCardReader::LoadFromFile` 讀出什麼：那一句話會把「卡片端」和「編輯器端」分開。
+   **在那之前，不要因為「存出來的卡 voiceRate 對」就當成沒事**——那張卡是我手動改過
+   `voiceRate` 的，改過的值當然對。
+
+4. **文字表裡一個沒跳脫的雙引號，把整個介面變回 id**。英文表寫了
+   `source_note = ""Mirror" is a copy …"`，TOML 在第一個內層引號就斷行，`ok_rules` 開表失敗，
+   於是**畫面上每一條字都變成文字 id**（`reader.chara.lastname` 這種）。更糟的是**這件事看起來
+   像另一個 bug**：我先以為是登錄列的 label 沒接上文字表，差點去改對的程式。
+   - `Tools/tests/test_reader_text.lua` 那時是綠的：它用自己的方式讀表，不是 `ok_rules` 的 TOML
+     parser，所以**表壞到讀卡器開不起來，它也不會紅**。
+   - 真正告訴我的是讀卡器自己：`ok.ReaderScreen state` 的 `notice=` 直接把 parse error 的行號印出來。
+     改完文字表之後，**要嘛重開讀卡器、要嘛確認 notice 是空的**，不要只看 Lua 測試。
+
+5. **修那個引號時，一條正規表示式改掉了 138 行別人的字串**。我用
+   `^key = "(.*)"$` 找「值裡面有引號」的行，把引號換成「」——但**合法的 TOML 本來就用 `\"`**，
+   於是三個語言裡 2903 處跳脫引號全被改成角括號（街區對話、AI prompt、訂單格式說明…）。
+   還原得回來只是運氣好：我的取代留下了前面的反斜線，所以 `\「`／`\」` → `\"` 就是精確的反向。
+   **教訓**：對整個資料檔跑取代之前，先問「我要動的是幾行」；數量對不上就停。這次該做的是
+   只改我自己剛加的那兩行，而不是掃全檔。改完用真正的 parser（`tomllib`）驗一次，
+   再看 `git diff --stat`——它當時會說 216 行而不是 216+2903 行。
+
+   **而且它會害別人的測試變紅**：`ok-extract` 的 `tr` 讀的就是同一批 `ui_text.toml`，
+   表壞掉的那段時間跑 `cargo test --lib`，`tr::tests::every_language_carries_the_same_extract_ids`
+   與兩條 `label_id_tests` 一起紅，訊息是「en 沒有任何 `reader.extract.*` id」——看起來像翻譯漏了，
+   其實是整張表沒開起來。表修好之後那四條就自己綠了。所以：**文字表紅了，先確認表本身解得開**，
+   不要先去補 id。
+
+6. **「只寫使用者改過的欄位」不是潔癖，是存卡唯一安全的寫法**。人物資訊可編輯之後，writer
+   會把記憶體裡的 `voiceRate`／血型／生日／社團寫回卡片。結果：**開一張 OK 卡、什麼都不動、直接另存，
+   `voiceRate` 就從 0.7032 被寫成 0**（量到的：存出來的卡和原卡只差這一條）。
+   - 追下去三件事各自都是對的：`UKKCardReader::LoadFromFile` 讀那張卡是 0.7032（自動化測試印出來的）；
+     `SaveWithEdits` → 再讀一次也還是 0.7032；`ok-extract` 重寫那張卡也沒動它。**錯的是讀卡器
+     記憶體裡那份 `Selected`**，它在開卡之後某處變成 0，writer 只是忠實地把 0 寫出去。
+   - 所以修的不是那個 0 的來源（還沒找到），而是**讓它到不了卡片**：`FKKCharacterFile::EditedParameters`
+     記下這次編輯真的動過哪幾個欄位（`OKReaderCharaInfo::Set` 標記，`CopyPendingHeadEdits` 跟著搬），
+     writer **只寫有標記的**，沒標記的照原本區塊原樣寫回。記憶體裡的值再怎麼壞都碰不到卡。
+   - 測試兩面都要：沒標記的壞值**不能**上卡，標記過的值**要**上卡（`OpenKoikatsu.Card.ParameterFields`）。
+   - **根因後來找到了，是我自己新加的那個 spin box**：`UOKPageItemSpin` 建出來時值是 0，而 UMG 的
+     spin box **在建的過程中就會回報一次值變了**——那一聲在程式眼裡和「使用者把它拉到 0」一模一樣，
+     於是 `OKReaderCharaInfo::Set` 把 0 寫進 `Selected.VoiceRate`、還標記成「使用者改過」。
+     接著畫面顯示 0、存卡寫 0、外觀操作重建卡片時這個 0 又被錄進工作卡，**下次開那張工作卡就連
+     卡片本身都是 0 了**（這就是為什麼追到後來連「卡片裡的位元組」都變成 0，看起來像 reader 壞了）。
+   - 怎麼看出來的：**把判斷印出來**。在 writer 裡印一行「這個欄位記憶體是多少／區塊裡是多少／這次
+     編輯標記了哪些」，跑一次就看到 `mask=0x30`——Club 和 VoiceRate 被標記過，而我什麼都沒碰。
+     在那之前我靠推理排除了 msgpack、writer、reader、ok-extract 四個地方，每一個都花了一輪建置，
+     **而那一行 log 一次就答完了**。下次：先印，再想。
+   - 另一個坑：**讀卡器跑的是 editor 的模組 DLL**（log 裡 `UnrealEditor-KKCard.dll`），我前兩次把
+     診斷加進 game 目標、建了 game、看不到任何一行，白白兩輪。要改讀卡器行為就建 `OpenKoikatsuEditor`。
+   - 修法：spin box 在 Refresh 把該顯示的值放進去之前，**它說什麼都不算**（`bReady`）。
+     寫卡那邊的兩道保險留著：只寫標記過的欄位；整個 Parameter 區塊沒人編輯就連重打包都不做。
+     三個都驗過：沒動就另存 → 整張卡**一個位元組都沒變**；改兩項 → 就那兩項變。

@@ -42,8 +42,49 @@ pub(super) fn copy_slot(kkex:&mut Value,src_outfit:usize,src_slot:usize,dst_outf
  *xml(kkex).ok_or("無法寫回額外飾品資料")?=s.into();
  Ok(())
 }
+/// Exchange two extra slots' `<accessory>` nodes (for `accessory_ops`'s swap). Not two `copy_slot` calls: the first
+/// one would overwrite the node the second still has to read, so this takes both texts first and then writes the
+/// **later range first**, which leaves the earlier range's offsets still valid.
+pub(super) fn swap_slots(kkex:&mut Value,outfit_a:usize,slot_a:usize,outfit_b:usize,slot_b:usize)->Result<(),String>{
+ let value=xml(kkex).ok_or("缺少額外飾品資料")?;
+ let s=value.as_str().ok_or("額外飾品 XML 格式錯誤")?;
+ let doc=roxmltree::Document::parse(s).map_err(|e|e.to_string())?;
+ let node=|outfit:usize,slot:usize,doc:&roxmltree::Document|->Result<std::ops::Range<usize>,String>{
+  let index=slot.checked_sub(20).ok_or("額外飾品欄位錯誤")?;
+  doc.descendants().find(|n|n.has_tag_name("accessorySet")&&n.attribute("type").and_then(|v|v.parse::<usize>().ok())==Some(outfit))
+   .ok_or_else(||format!("服裝 {outfit} 沒有額外飾品資料"))?
+   .children().filter(|n|n.has_tag_name("accessory")).nth(index)
+   .map(|n|n.range()).ok_or_else(||format!("服裝 {outfit} 沒有第 {} 個額外飾品欄",index+1))
+ };
+ let (a,b)=(node(outfit_a,slot_a,&doc)?,node(outfit_b,slot_b,&doc)?);
+ if a==b {return Err("來源和目的是同一個額外飾品欄".into())}
+ if a.end>b.start&&b.end>a.start {return Err("兩個額外飾品欄的節點重疊".into())}
+ let (text_a,text_b)=(s[a.clone()].to_string(),s[b.clone()].to_string());
+ let mut s=s.to_string();
+ let (first,first_text,second,second_text)=if a.start<b.start {(b,text_a,a,text_b)} else {(a,text_b,b,text_a)};
+ s.replace_range(first,&first_text);
+ s.replace_range(second,&second_text);
+ *xml(kkex).ok_or("無法寫回額外飾品資料")?=s.into();
+ Ok(())
+}
 #[cfg(test)]
 pub(super) fn xml_for_diag(kkex:&mut Value)->Option<String>{xml(kkex).and_then(|v|v.as_str().map(str::to_string))}
+/// Take one outfit's `<accessorySet>` out (for `coordinate_ops::copy`, which then clones the source's onto that
+/// number). Text, not a DOM rewrite, for the same reason the rest of this file is: attributes this build does not
+/// know must not be dropped on the way through. Returns how many `<accessory>` nodes went with it; an outfit with no
+/// set of its own is not an error.
+pub(super) fn remove_set(kkex:&mut Value,outfit:usize)->Result<usize,String>{
+ let Some(value)=xml(kkex) else{return Ok(0)};
+ let Some(s)=value.as_str() else{return Ok(0)};
+ let doc=roxmltree::Document::parse(s).map_err(|e|e.to_string())?;
+ let Some(node)=doc.descendants().find(|n|n.has_tag_name("accessorySet")&&n.attribute("type").and_then(|v|v.parse::<usize>().ok())==Some(outfit)) else{return Ok(0)};
+ let count=node.children().filter(|n|n.has_tag_name("accessory")).count();
+ let range=node.range();
+ let mut s=s.to_string();
+ s.replace_range(range,"");
+ *xml(kkex).ok_or("無法寫回額外飾品資料")?=s.into();
+ Ok(count)
+}
 pub(super) fn clone_set(kkex:&mut Value,src:usize,dst:usize)->Result<usize,String>{
  let Some(value)=xml(kkex) else{return Ok(0)};
  let Some(s)=value.as_str() else{return Ok(0)};

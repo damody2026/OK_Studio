@@ -72,4 +72,9 @@ void SplitLenPrefixedMaps(const TArray<uint8>& Raw, TArray<FKKMsgValue>& OutPart
 bool PackLenPrefixedMaps(const TArray<FKKMsgValue>& Parts, TArray<uint8>& Out, FString& OutError);
 bool PackMsgpack(const FKKMsgValue& Value, TArray<uint8>& Out, FString& OutError);
 void MsgSetString(FKKMsgValue& MapValue, const TCHAR* Key, const FString& StringValue);
+// The same for a whole number and for a float (ChaFileParameter's bloodType, birthMonth, birthDay, clubActivities are
+// bytes; voiceRate is a float). Like MsgSetString, the key keeps its place when it is already there and is appended
+// when it is not, so the rest of the block -- including fields we do not parse -- is written back untouched.
+void MsgSetInt(FKKMsgValue& MapValue, const TCHAR* Key, int64 IntValue);
+void MsgSetFloat(FKKMsgValue& MapValue, const TCHAR* Key, double FloatValue);
 void MsgSetFloatArray(FKKMsgValue& MapValue, const TCHAR* Key, const TArray<float>& Values);

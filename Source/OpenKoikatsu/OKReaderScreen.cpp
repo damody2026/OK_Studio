@@ -82,6 +82,7 @@ bool OKReaderPicturesShown();	// ok.ReaderPictures (below)
 #include "OKReaderMods.h"
 #include "OKReaderText.h"
 #include "OKReaderPageItems.h"
+#include "OKReaderAccessoryOps.h"
 #include "Dom/JsonValue.h"
 #include "Tasks/Task.h"
 #include "Engine/Texture2D.h"
@@ -1368,6 +1369,23 @@ void UOKReaderScreen::BuildBaseCategories()
 						else if(Value==TEXT("okclothes_grid"))Out.Build=[this](UDreamWidget* Page){BuildCardGrid(Page,true);};
 						else if(Value==TEXT("breed"))Out.Build=[this](UDreamWidget* Page){BuildBreedPage(Page);};
 						else if(Value==TEXT("hairdeck"))Out.Build=[this](UDreamWidget* Page){BuildHairDeckPage(Page);};
+						else if(Value==TEXT("accessory_move"))
+						{
+							// Rebuilt when the slot, the last message or one of the three step sizes changes -- the page
+							// shows which step is on, so it has to follow it.
+							Out.Signature=[G](){return FString::Printf(TEXT("%d|%s|%g|%g|%g"),G->AccessorySlot,*G->AccessoryOpStatus,OKReaderAccessoryOps::Step(0),OKReaderAccessoryOps::Step(1),OKReaderAccessoryOps::Step(2));};
+							Out.Build=[this](UDreamWidget* Page){BuildAccessoryMovePage(Page);};
+						}
+						else if(Value==TEXT("outfit_copy"))
+						{
+							Out.Signature=[G](){return FString::Printf(TEXT("%d|%d|%s"),G->OutfitIndex,G->Selected.Outfits.Num(),*G->AccessoryOpStatus);};
+							Out.Build=[this](UDreamWidget* Page){BuildOutfitCopyPage(Page);};
+						}
+						else if(Value==TEXT("card_face"))
+						{
+							Out.Signature=[G](){return FString::Printf(TEXT("%d|%s|%d"),G->bCardFaceBusy?1:0,*G->CardFaceStatus,G->Selected.Header.PreviewPng.Num());};
+							Out.Build=[this](UDreamWidget* Page){BuildCardFacePage(Page);};
+						}
 						else Bad(TEXT("不認得的 builder ")+Value);
 					}
 					const TArray<TSharedPtr<FJsonValue>>* Buttons=nullptr;

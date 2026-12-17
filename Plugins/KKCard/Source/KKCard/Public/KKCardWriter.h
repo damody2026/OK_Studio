@@ -45,6 +45,10 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "KKCard")
 	static bool SaveWithEdits(FKKCharacterFile& File, const FString& Path, FString& OutError);
+
+	// One outfit as a coordinate card the original game reads (KKCardWriter.cpp says what the bytes are).
+	UFUNCTION(BlueprintCallable, Category = "KKCard")
+	static bool SaveCoordinateCard(const FKKCharacterFile& File, int32 Outfit, const FString& CoordinateName, const FString& Path, FString& OutError);
 };
 
 UCLASS()

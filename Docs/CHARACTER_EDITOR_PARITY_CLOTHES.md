@@ -381,3 +381,45 @@
 - **写入行为**（这批，会改卡上的栏位）：`apply` 换上衣时 `sleevesType=0`；换上 `HideHair==1` 的配件时 `parentKey=""`；（待实作）换上衣时 `subPartsId` 写回定好的值。出处都是 `UpdateSelectClothes`／`UpdateSelectAccessoryKind`，只在 id 真的换了时才发生。
 - **写入行为**（这批，会改卡上的栏位）：`apply` 换上衣时 `sleevesType=0`；换上 `HideHair==1` 的配件时 `parentKey=""`；换上衣时 `subPartsId` 写回定好的值（`ChangeClothesTopParts` 的定法）。出处都是 `UpdateSelectClothes`／`UpdateSelectAccessoryKind`，只在 id 真的换了时才发生。
 - **重设用的值**（不改卡，等 UI 按钮用）：衣服 `default_colors`、配件 `default_colors`、父骨 `reverse`。
+
+## 11. 读卡器界面补齐（2026-12-18，F 树）
+
+§3.1 与 §10.3 里「UI 缺」的那几列，除了下面写明没做的，都做了。界面在**两套 UI 都有**
+（`pages.json` 与 `pages.swiss.json` 各加子页），值一律走登录表（`OKCharacterMCPRegistry`），
+所以 `reader_call parameters/get/set` 与 `ok.ReaderScreen set` 读得到也改得到——不是另接一条线。
+
+| 原作项目 | 现在在哪 | 怎么做的 |
+|---|---|---|
+| 位置／旋转／缩放的加减钮、三档步长 | 配件 › 饰品位移（`accessory_move` builder） | 步长表照 `CustomAcsMoveWindow`：位置 0.1／1／10、旋转 1／5／10、缩放 0.01／0.1／1。值走既有属性列，四舍五入与旋转 wrap 由属性列自己的 metadata 做 |
+| 单项／整组重设、位移复制／贴上 | 同上 | 重设回 0／0／1（`btnAllReset`）；剪贴簿是一组修正的三个向量（`vecAcsClipBord`），跨槽保留 |
+| 父骨初始化、左右反转 | 同上 | 初始化＝`parentKey=""`（素材预设）；反转是 `ChaAccessoryDefine.GetReverseParent` 的 18 对对照表（`a_n_hair_pin ↔ a_n_hair_pin_R` 不是 `_L`／`_R` 规则） |
+| 槽位复制／互换／清空、套间配件复制 | 配件 › 饰品位移（按钮）＋饰品栏来源（两个数字列） | 复制＝`accessory_transfer`；**互换是新的 `accessory_swap`**（不是两次复制，见 `accessory_ops.rs`）；清空＝`accessory_change` 不带 id；套间＝`accessory_copy`。镜像＝复制后按「左右反转」 |
+| 套间复制衣服（可选含配件） | 衣服 › 套装复制（`outfit_copy` builder） | 新动作 `coordinate_copy`：目的地的服装编号不变，MaterialEditor 的列先删后复制，只复制衣服时不碰配件那类 |
+| 新增一套服装 | 同上 | 接既有的 `coordinate_add`（移除一套原作读不回来，没做，理由在 `coordinate_ops.rs`） |
+| 卡面重拍 | 角色资讯 › 卡面重拍（`card_face` builder） | 既有的四视图撷取取 face close-up／front，缩成 252×352（原作卡片图尺寸）写进 `Header.PreviewPng` |
+| 写出原作服装卡 | 衣服 › 套装复制（按钮） | `UKKCardWriter::SaveCoordinateCard`，`ChaFileCoordinate.SaveFile` 的版面；那段 bytes 和我们 `Coordinate` 区块每套的 blob 逐位元相同，所以是包起来而不是重建 |
+| 角色资讯（姓名、昵称、性格、血型、生日、社团、声音音高） | 角色资讯 › 角色参数 | 新档 `OKReaderCharaInfo`；卡片没带的栏位读成 -1、writer 就不写 |
+
+**还是没做的**：
+
+- **配件的颜色初始化**（`btnInitColor`）：资料端没有输出配件的模型预设色（§10.3 列为 B，
+  `model.accessories.n` 要补 `default_colors`）。把颜色改回白色**不是**原作的答案，所以按钮
+  按下去直接说明为什么做不到，不拿白色冒充。
+- **兴趣、问答、H 设定**：这一轮的指示里明确不做。
+- **3D 拖曳控制器**：§10.4 刻意不做那一条不变。
+
+### 存卡只写「改过的那几项」（2026-12-18）
+
+角色资讯这几项（性格、血型、生日、社团、声音音高）**不是一律写回卡片**：`FKKCharacterFile::EditedParameters`
+记着这次编辑真的动过哪几项（`OKReaderCharaInfo::Set` 标记，外观操作重建卡片时 `CopyPendingHeadEdits` 跟着搬），
+`SaveWithEdits` 只写有标记的，其余照原本 `Parameter` 区块原样写回。
+
+这不是洁癖：开一张 OK 卡、什么都不动、直接另存，`voiceRate` 曾经从 0.7032 被写成 0（读卡器记忆体里那份
+`Selected` 是 0，卡片本身和 reader／writer／ok-extract 都是对的）。写法改成「只写改过的」之后，记忆体里的值
+再怎么坏都到不了卡片。两面都有测试：没标记的坏值不能上卡，标记过的值要上卡
+（`OpenKoikatsu.Card.ParameterFields`，指一张真卡时用 `OK_CARD_PARAMETER_TEST=<卡>`）。
+
+根因是新加的 spin box：UMG 的 spin box **在建出来的过程中就会回报一次「值变了」**，那时它还是 0，
+于是读卡器把 0 当成使用者的设定写进 `Selected`。现在它在 Refresh 把该显示的值放进去之前说什么都不算
+（`UOKPageItemSpin::bReady`）。三道保险一起验过：没动就另存 → 整张卡一个位元组都没变；改两项 → 就那两项变。
+见 [ERROR_LOG](ERROR_LOG.md) 2026-12-18。

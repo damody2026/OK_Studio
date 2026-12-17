@@ -121,6 +121,81 @@ namespace
 	}
 }
 
+// One outfit written as a coordinate card the original game can read (`ChaFileCoordinate.SaveFile`):
+//
+//     <png>  int32 100  "【KoiKatuClothes】"  <version>  <coordinate name>  int32 len  <len bytes>
+//
+// and those `len` bytes are `ChaFileCoordinate.SaveBytes()`, which is
+// `[len][clothes][len][accessory][bool enableMakeup][len][makeup]` -- byte for byte what our `Coordinate` block
+// already holds per outfit (`appearance/properties.rs` reads it in exactly that order). So this does not rebuild the
+// outfit: it takes the blob the card carries and wraps it, which is why a mod field nothing here understands comes
+// along intact.
+//
+// The version is `ChaFileDefine.ChaFileCoordinateVersion` as the game declares it ("0.0.0"); the product number 100
+// is the constant the game writes, not a guess.
+bool UKKCardWriter::SaveCoordinateCard(const FKKCharacterFile& File, int32 Outfit, const FString& CoordinateName, const FString& Path, FString& OutError)
+{
+	const TArray<uint8>* Block = File.RawBlocks.Find(TEXT("Coordinate"));
+	if (!Block)
+	{
+		OutError = TEXT("the card has no Coordinate block");
+		return false;
+	}
+	FKKMsgValue Coordinate;
+	if (!UnpackMsgpack(Block->GetData(), Block->Num(), Coordinate, OutError))
+	{
+		return false;
+	}
+	// A card with one outfit may store the blob directly instead of an array of them (the shape the reader falls back
+	// to), and then outfit 0 is that blob.
+	const FKKMsgValue* Slot = nullptr;
+	if (Coordinate.Kind == EKKMsgKind::Array)
+	{
+		if (!Coordinate.Array.IsValidIndex(Outfit) || !Coordinate.Array[Outfit].IsValid())
+		{
+			OutError = FString::Printf(TEXT("the card has no outfit %d"), Outfit);
+			return false;
+		}
+		Slot = Coordinate.Array[Outfit].Get();
+	}
+	else if (Outfit == 0)
+	{
+		Slot = &Coordinate;
+	}
+	if (!Slot || Slot->Kind != EKKMsgKind::Bin || Slot->Bin.Num() == 0)
+	{
+		OutError = FString::Printf(TEXT("outfit %d is not stored as a block of bytes"), Outfit);
+		return false;
+	}
+
+	TArray<uint8> Out;
+	if (File.Header.PreviewPng.Num() > 0)
+	{
+		Out.Append(File.Header.PreviewPng);
+	}
+	else if (File.OriginalBytes.Num() > 0 && File.Header.PngEndOffset > 0)
+	{
+		Out.Append(File.OriginalBytes.GetData(), File.Header.PngEndOffset);
+	}
+	else
+	{
+		OutError = TEXT("no preview png to write");
+		return false;
+	}
+	WriteInt32LE(Out, 100);
+	Write7BitString(Out, TEXT("【KoiKatuClothes】"));
+	Write7BitString(Out, TEXT("0.0.0"));
+	Write7BitString(Out, CoordinateName.IsEmpty() ? FPaths::GetBaseFilename(Path) : CoordinateName);
+	WriteInt32LE(Out, Slot->Bin.Num());
+	Out.Append(Slot->Bin);
+	if (!FFileHelper::SaveArrayToFile(Out, *Path))
+	{
+		OutError = FString::Printf(TEXT("could not write %s"), *Path);
+		return false;
+	}
+	return true;
+}
+
 bool UKKCardWriter::SaveUnchanged(const FKKCharacterFile& File, const FString& Path, FString& OutError)
 {
 	if (File.OriginalBytes.Num() == 0)
@@ -193,9 +268,36 @@ bool UKKCardWriter::SaveWithEdits(FKKCharacterFile& SourceFile, const FString& P
 		Parameter.Kind = EKKMsgKind::Map;
 	}
 
+	// What the block already says. If this save changes none of it, the block is written back as it came, without
+	// being re-packed at all: a card nobody edited the parameters of must come out of here byte for byte, and an
+	// in-memory value that went wrong then cannot reach it even by accident (2026-12-18, Docs/ERROR_LOG.md).
+	auto Same=[&Parameter](const TCHAR* Key, const FString& Value){const FKKMsgValue* V=Parameter.Find(Key);return V && V->s == Value;};
+	const bool bNamesUnchanged = Same(TEXT("lastname"), File.LastName) && Same(TEXT("firstname"), File.FirstName) && Same(TEXT("nickname"), File.Nickname);
+
 	MsgSetString(Parameter, TEXT("lastname"), File.LastName);
 	MsgSetString(Parameter, TEXT("firstname"), File.FirstName);
 	MsgSetString(Parameter, TEXT("nickname"), File.Nickname);
+	// The rest of the maker's character parameters. A field the card did not carry stays absent (the reader leaves
+	// it at -1): opening and saving a card never adds a parameter the game did not write, and every other field of
+	// the block -- the ones nothing here parses, answers, interest, attribute -- is written back from the block that
+	// was read, untouched.
+	// personality is the one field the reader does not read as -1 when it is absent (it has always been read as a
+	// plain int, and code elsewhere compares it to KKPersonalityYandere), so presence is asked of the block itself:
+	// a card that never carried a personality does not gain one from being opened and saved here either.
+	// ...and only the ones this edit actually asked for. An in-memory value that went wrong -- stale, zeroed by a
+	// path that rebuilt the card, never filled in -- then cannot reach the card: an untouched field is written back
+	// byte for byte from the block that was read. (2026-12-18: an untouched save wrote voiceRate 0 over a card that
+	// carried 0.7032, because the reader's copy held 0. See Docs/ERROR_LOG.md.)
+	auto Edited=[&File](EKKParameterEdit Bit){return (File.EditedParameters & int32(Bit)) != 0;};
+
+	if (Edited(EKKParameterEdit::Personality) && Parameter.Find(TEXT("personality")) && File.Personality >= 0) MsgSetInt(Parameter, TEXT("personality"), File.Personality);
+	if (Edited(EKKParameterEdit::BloodType) && File.BloodType >= 0) MsgSetInt(Parameter, TEXT("bloodType"), File.BloodType);
+	if (Edited(EKKParameterEdit::BirthMonth) && File.BirthMonth >= 0) MsgSetInt(Parameter, TEXT("birthMonth"), File.BirthMonth);
+	if (Edited(EKKParameterEdit::BirthDay) && File.BirthDay >= 0) MsgSetInt(Parameter, TEXT("birthDay"), File.BirthDay);
+	if (Edited(EKKParameterEdit::Club) && File.Club >= 0) MsgSetInt(Parameter, TEXT("clubActivities"), File.Club);
+	// Same for voiceRate: present in every card the game writes, so the guard costs nothing, and a card that
+	// somehow lacks it keeps lacking it. It is written only when the person moved it.
+	if (Edited(EKKParameterEdit::VoiceRate) && Parameter.Find(TEXT("voiceRate"))) MsgSetFloat(Parameter, TEXT("voiceRate"), File.VoiceRate);
 
     if (bBodyChanged || bFaceChanged)
     {
@@ -257,12 +359,19 @@ bool UKKCardWriter::SaveWithEdits(FKKCharacterFile& SourceFile, const FString& P
         File.RawBlocks.Add(TEXT("Custom"), MoveTemp(PackedCustom));
     }
 
-	TArray<uint8> PackedParam;
-	if (!PackMsgpack(Parameter, PackedParam, OutError))
+	if (RawParam && bNamesUnchanged && File.EditedParameters == 0)
 	{
-		return false;
+		// Nothing in the Parameter block was edited: leave the bytes that were read exactly where they were.
 	}
-	File.RawBlocks.Add(TEXT("Parameter"), PackedParam);
+	else
+	{
+		TArray<uint8> PackedParam;
+		if (!PackMsgpack(Parameter, PackedParam, OutError))
+		{
+			return false;
+		}
+		File.RawBlocks.Add(TEXT("Parameter"), MoveTemp(PackedParam));
+	}
 	if (!File.Blocks.ContainsByPredicate([](const FKKBlockInfo& B) { return B.Name == TEXT("Parameter"); }))
 	{
 		FKKBlockInfo Info;

@@ -115,6 +115,13 @@ namespace
 		const FKKMsgValue* Rate=Root.Find(TEXT("voiceRate"));
 		const float VoiceRate=Rate?Rate->AsFloat(.5f):.5f;
 		Out.VoiceRate=FMath::IsFinite(VoiceRate)?FMath::Clamp(VoiceRate,0.f,1.f):.5f;
+		// -1 when the block has no such field: the writer then writes nothing for it, so a card that never carried
+		// (say) clubActivities does not gain one from being opened and saved here.
+		auto Byte=[&Root](const TCHAR* Key,int32 Fallback){const FKKMsgValue* V=Root.Find(Key);return V?V->AsInt(Fallback):-1;};
+		Out.BloodType = Byte(TEXT("bloodType"), 0);
+		Out.BirthMonth = Byte(TEXT("birthMonth"), 1);
+		Out.BirthDay = Byte(TEXT("birthDay"), 1);
+		Out.Club = Byte(TEXT("clubActivities"), 0);
 	}
 
 	void ParseCoordinate(const FKKMsgValue& Root, TArray<FKKCoordinateSlot>& Out)

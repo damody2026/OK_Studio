@@ -662,6 +662,35 @@ void MsgSetString(FKKMsgValue& MapValue, const TCHAR* Key, const FString& String
 	Slot->s = StringValue;
 }
 
+static TSharedPtr<FKKMsgValue>& MsgSlot(FKKMsgValue& MapValue, const TCHAR* Key)
+{
+	if (MapValue.Kind != EKKMsgKind::Map)
+	{
+		MapValue.Kind = EKKMsgKind::Map;
+	}
+	TSharedPtr<FKKMsgValue>& Slot = MapValue.Map.FindOrAdd(Key);
+	if (!Slot.IsValid())
+	{
+		Slot = MakeShared<FKKMsgValue>();
+		MapValue.MapKeys.Add(Key);
+	}
+	return Slot;
+}
+
+void MsgSetInt(FKKMsgValue& MapValue, const TCHAR* Key, int64 IntValue)
+{
+	TSharedPtr<FKKMsgValue>& Slot = MsgSlot(MapValue, Key);
+	Slot->Kind = EKKMsgKind::Int;
+	Slot->i = IntValue;
+}
+
+void MsgSetFloat(FKKMsgValue& MapValue, const TCHAR* Key, double FloatValue)
+{
+	TSharedPtr<FKKMsgValue>& Slot = MsgSlot(MapValue, Key);
+	Slot->Kind = EKKMsgKind::Float;
+	Slot->f = FloatValue;
+}
+
 bool UnpackMapish(const uint8* Data, int32 Size, FKKMsgValue& Out, FString& OutError)
 {
 	if (Size <= 0 || !Data)

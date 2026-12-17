@@ -17,6 +17,19 @@ enum class EKKCardKind : uint8
 	Scene UMETA(DisplayName = "Scene")
 };
 
+// Which maker parameters an edit touched (FKKCharacterFile::EditedParameters). A bit set means "the person asked
+// for this value"; everything else is written back from the card's own block.
+enum class EKKParameterEdit : int32
+{
+	None = 0,
+	Personality = 1 << 0,
+	BloodType = 1 << 1,
+	BirthMonth = 1 << 2,
+	BirthDay = 1 << 3,
+	Club = 1 << 4,
+	VoiceRate = 1 << 5,
+};
+
 USTRUCT(BlueprintType)
 struct KKCARD_API FKKCardHeader
 {
@@ -267,6 +280,26 @@ struct KKCARD_API FKKCharacterFile
 	int32 Personality = 0;
 	UPROPERTY(BlueprintReadOnly, Category = "KKCard")
 	float VoiceRate = 0.5f;
+
+	// The rest of the maker's character parameters (ChaFileParameter: bloodType, birthMonth, birthDay,
+	// clubActivities). The game stores them as bytes; -1 here means the card's Parameter block did not carry the
+	// field, and the writer then leaves it out instead of inventing a value.
+	UPROPERTY(BlueprintReadOnly, Category = "KKCard")
+	int32 BloodType = 0;
+	UPROPERTY(BlueprintReadOnly, Category = "KKCard")
+	int32 BirthMonth = 1;
+	UPROPERTY(BlueprintReadOnly, Category = "KKCard")
+	int32 BirthDay = 1;
+	UPROPERTY(BlueprintReadOnly, Category = "KKCard")
+	int32 Club = 0;
+
+	// Which of those parameters the person actually changed in this editing session (EKKParameterEdit bits).
+	// The writer writes a field only when its bit is set, so a value that went wrong in memory can never land on
+	// the card: an untouched field is written back exactly as the block carried it. 2026-12-18 is why this exists
+	// -- opening one OK card left VoiceRate at 0 in the reader while the card carried 0.7032, and an untouched
+	// save then wrote the 0 over it (Docs/ERROR_LOG.md).
+	UPROPERTY(BlueprintReadOnly, Category = "KKCard")
+	int32 EditedParameters = 0;
 
 	UPROPERTY(BlueprintReadOnly, Category = "KKCard")
 	TArray<FKKResolveInfo> Resolves;
