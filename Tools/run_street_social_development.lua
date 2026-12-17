@@ -665,6 +665,8 @@ Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11
   do local stage = build.executable:match("([^/\\]+%.stage)[/\\]") if stage then game[#game + 1] = "-OKStage=" .. stage end end
   game[#game + 1] = "-abslog=" .. street_stage.ue_path(build.executable, path.join(output, "game.log"))
   game[#game + 1] = "-RuntimeGpuCacheMiB=4096"
+  -- The card reader's GPU page-fault fix (Config/DefaultEngine.ini turns it on) is not tested in the street yet: off here.
+  game[#game + 1] = "-ini:Engine:[ConsoleVariables]:D3D12.OK.SwapBlocksBeforePoolRelease=0"
   -- The GPU rig's shaders are verified at startup only when asked for (OKGpuRig.cpp): with gpu_rig on, the patch has them.
   if read_json(manifest).gpu_rig then game[#game + 1] = "-OKGpuRig" end
   -- -GpuCacheDir <dir>: another runtime GPU pose cache (default %LOCALAPPDATA%, shared by every checkout).

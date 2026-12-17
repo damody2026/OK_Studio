@@ -348,7 +348,9 @@ DIRTY_AT_PREFLIGHT = {}
   -- 7. package
   say("7/8 package -> ", win(out))
   local pargs = { "--studio", "--private", "--mods", win(packages),
-    "--readme", "Docs/OK_STUDIO_MOD_PACKAGE.md", "--stage", win(stage), "--out", win(out) }
+    "--readme", "Docs/OK_STUDIO_MOD_PACKAGE.md", "--stage", win(stage), "--out", win(out),
+    -- the same stage folder name every version, so an update replaces files in place (Docs/PACKAGE_UPDATE.md)
+    "--stage-as", "Studio.stage" }
   local function extra(src, dest) pargs[#pargs + 1] = "--extra"; pargs[#pargs + 1] = win(src) .. "=" .. dest end
   if a.program_only then
     -- No original data, cards or weights (package_street_social.lua --program-only stops on any); the licenses are the
@@ -379,8 +381,9 @@ DIRTY_AT_PREFLIGHT = {}
     if rel == nil then return end
     if not path.exists(path.join(out, rel)) then problems[#problems + 1] = (what or "missing") .. ": " .. rel end
   end
-  local stage_rel = "Saved/StreetSocial/Build/" .. stage_tag .. ".stage"
   local manifest = json.decode(path.read_text(path.join(out, "PACKAGE.json")))
+  -- the stage's name in the package (Studio.stage since 2026-12-18; older packages carry their tag)
+  local stage_rel = "Saved/StreetSocial/Build/" .. (manifest.stage or (stage_tag .. ".stage"))
   -- A program-only package (made now, or zipped now with --zip-only): no resources in it, checked against a full one.
   local program = a.program_only or manifest.kind == "program"
   for _, rel in ipairs({ "OKStudio.cmd", "CardReaderDevelopment.cmd", "WriteMcpConfig.cmd", "PACKAGE.json", "OK_STUDIO_MOD_PACKAGE.md",
