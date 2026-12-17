@@ -4875,7 +4875,43 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                 // was left out, so a head with no materials came out as a black face (2026-12-17). Printing it here
                 // is what turns "the face is black" into "these N parts carry no material".
                 let shader = p.source_material.as_ref().map(|m| m.shader.as_str()).unwrap_or("-");
-                println!("PARTLIST {i}\t{}\t{}\t{shader}\trend={}\tmat={}\tprop={}\tcname={}", p.role, p.name, p.source_renderer_names.join(","), p.source_material.as_ref().map(|m| m.name.as_str()).unwrap_or("-"), p.source_property.as_deref().unwrap_or("-"), p.name_c.to_string_lossy());
+                // **Does this half say it should be drawn?** With every garment state kept, a part of a state she
+                // is not in travels with us and the host asks us whether to show it (`ok_session_clothes_parts_shown`
+                // -> `state_nodes_shown`). Printing the same answer here says which side a wrongly drawn part is on:
+                // `shown=0` and still visible is the host's bug, `shown=1` is ours (2026-12-17). `why=` is
+                // `ok_part_no_material_reason`, so "no material" and "not to be drawn" are never read as one thing.
+                let shown = crate::unity::clothes_states::state_nodes_shown(&p.runtime_textures, &[0; 9]) as u8;
+                let why = crate::unity::clothes_states::source_material_kind(&p.runtime_textures);
+                // Where the part is, in metres, so a shape seen in a photograph can be matched to a part without
+                // guessing from its name: `y=0.12..0.87 |x|<0.12` is a cloth hanging to the ankles, and that is a
+                // different part from the one whose name happens to contain the word for the garment (2026-12-17,
+                // a black board between a character's legs). Skinned positions when they exist, else the rest pose.
+                let pts: &[[f32; 3]] = if p.positions.is_empty() { &p.rest_positions } else { &p.positions };
+                let span = |axis: usize| {
+                    let lo = pts.iter().map(|v| v[axis]).fold(f32::INFINITY, f32::min);
+                    let hi = pts.iter().map(|v| v[axis]).fold(f32::NEG_INFINITY, f32::max);
+                    if pts.is_empty() { "-".to_string() } else { format!("{lo:.3}..{hi:.3}") }
+                };
+                let bbox = format!("x={} y={} z={}", span(0), span(1), span(2));
+                // `OK_DIAG`: what decides this part's colour -- its texture slots, its `_Color`-family values and
+                // the average colour of the picture we actually carry for it. "The part is black" and "the part has
+                // no colour data" are different findings, and only the second one is ours to fix (2026-12-17).
+                if std::env::var_os("OK_DIAG").is_some() {
+                    let avg = |png: Option<&Vec<u8>>| match png.and_then(|b| crate::texture_bake::png_mean(b)) {
+                        Some(m) => format!("rgba={:.3},{:.3},{:.3},{:.3}", m[0], m[1], m[2], m[3]),
+                        None => png.map_or("no-png".into(), |b| format!("unreadable({} bytes)", b.len())),
+                    };
+                    let mat = p.source_material.as_ref();
+                    let colors = mat.map(|m| {
+                        let mut v: Vec<String> = m.colors.iter().map(|(k, c)|
+                            format!("{k}={:.2},{:.2},{:.2},{:.2}", c[0], c[1], c[2], c[3])).collect();
+                        v.sort(); v.join(" ")
+                    }).unwrap_or_default();
+                    println!("PARTCOLOR {i}\t{}\tslots={:?}\tmain={}\tcolors={colors}", p.name,
+                        mat.map(|m| m.tex_slots.iter().map(|(k, v)| format!("{k}:{v}")).collect::<Vec<_>>()).unwrap_or_default(),
+                        avg(p.png.as_ref()));
+                }
+                println!("PARTLIST {i}\t{}\t{}\t{shader}\trend={}\tmat={}\tprop={}\tcname={}\tshown={shown}\twhy={why}\t{bbox}", p.role, p.name, p.source_renderer_names.join(","), p.source_material.as_ref().map(|m| m.name.as_str()).unwrap_or("-"), p.source_property.as_deref().unwrap_or("-"), p.name_c.to_string_lossy());
             }
             }
         }
@@ -5876,6 +5912,11 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                     if !under.contains(name) {
                         println!("OKHEADMESH not-in-prefab\t{name}");
                     }
+                }
+                // Every renderer's own switch and its ancestors', which is a different question from "did we keep
+                // the mesh": the prefab can ship a renderer switched off.
+                for line in parsed.renderer_activity_lines() {
+                    println!("OKHEADMESH activity\t{line}");
                 }
                 let uniq = |v: &[crate::unity::ExtractedMesh]| v.iter().map(|m| m.name.to_ascii_lowercase()).collect::<std::collections::BTreeSet<_>>().len();
                 println!("OKHEADMESH\tdrawn={}\tdrawn_names={}\tin_prefab={}\tprefab_names={}\tbundle_names={}",

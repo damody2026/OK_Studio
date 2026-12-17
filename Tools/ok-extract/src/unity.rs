@@ -4683,6 +4683,69 @@ impl ParsedBundle {
         }
     }
 
+    /// Tool-only: every renderer in this bundle with its own `m_Enabled`, and each ancestor GameObject's
+    /// `m_IsActive`, one line per renderer. **Asked because "we drew it" and "the prefab has it switched on" are
+    /// different claims** and nothing printed the second one: a renderer kept by the include-disabled walk can be
+    /// one the prefab ships switched off, and that is not the same as one hidden by a garment state
+    /// (2026-12-17, `cf_bot_succubus_n_base`/`_n_metal`).
+    pub(crate) fn renderer_activity_lines(&self) -> Vec<String> {
+        self.with_serialized(|sers| {
+            let mut out = Vec::new();
+            for ser in sers {
+                let uv = |v: &unity_asset_core::UnityValue| references::PPtr::local(v);
+                // `m_IsActive`/`m_Enabled` are Bool in some serializations and an integer in others; reading only
+                // one of the two makes every row print `?`, which reads as "the field is not there" (2026-12-17).
+                let flag = |v: &unity_asset_core::UnityValue| match v {
+                    unity_asset_core::UnityValue::Bool(b) => Some(*b),
+                    other => other.as_i64().map(|v| v != 0),
+                };
+                let (mut go_name, mut go_active) = (HashMap::new(), HashMap::new());
+                let (mut tf_go, mut tf_father) = (HashMap::new(), HashMap::new());
+                let mut renderers: Vec<(String, i64, Option<bool>, Option<i64>)> = Vec::new();
+                for info in &ser.objects {
+                    if !matches!(info.type_id, 1 | 4 | 23 | 33 | 137) { continue; }
+                    let Ok(obj) = ser.scene_object(info) else { continue };
+                    let props = obj.class.properties();
+                    match info.type_id {
+                        1 => {
+                            go_name.insert(info.path_id, obj.name().unwrap_or_default());
+                            go_active.insert(info.path_id, props.get("m_IsActive").and_then(&flag));
+                        }
+                        4 => {
+                            if let Some(g) = props.get("m_GameObject").and_then(uv) { tf_go.insert(info.path_id, g); }
+                            if let Some(f) = props.get("m_Father").and_then(uv) { tf_father.insert(info.path_id, f); }
+                        }
+                        _ => {
+                            let mesh = props.get("m_Mesh").and_then(uv);
+                            let enabled = props.get("m_Enabled").and_then(&flag);
+                            if let Some(go) = props.get("m_GameObject").and_then(uv) {
+                                renderers.push((format!("type{}", info.type_id), go, enabled, mesh));
+                            }
+                        }
+                    }
+                }
+                let go_tf: HashMap<i64, i64> = tf_go.iter().map(|(tf, go)| (*go, *tf)).collect();
+                for (kind, go, enabled, mesh) in renderers {
+                    let (mut cur, mut guard, mut chain) = (go, 0, Vec::new());
+                    while guard < 64 {
+                        guard += 1;
+                        let Some(name) = go_name.get(&cur) else { break };
+                        chain.push(format!("{name}[active={}]", match go_active.get(&cur).copied().flatten() {
+                            Some(true) => "1", Some(false) => "0", None => "?" }));
+                        let Some(tf) = go_tf.get(&cur) else { break };
+                        let Some(father) = tf_father.get(tf) else { break };
+                        let Some(pgo) = tf_go.get(father) else { break };
+                        cur = *pgo;
+                    }
+                    out.push(format!("{kind} enabled={} mesh={} chain={}",
+                        match enabled { Some(true) => "1".into(), Some(false) => "0".into(), None => "?".to_string() },
+                        mesh.map(|m| m.to_string()).unwrap_or_else(|| "-".into()), chain.join(" < ")));
+                }
+            }
+            out
+        })
+    }
+
     /// GameObject ancestry (renderer GameObject up to the root) of each mesh.
     pub(crate) fn clothes_state_chains(&self) -> Vec<(i64, Vec<String>)> {
         if let Some(c) = self.state_chains.borrow().as_ref() { return (**c).clone(); }
