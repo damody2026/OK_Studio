@@ -27,6 +27,7 @@
 | B3 | B | 衣服／外觀選擇格子 | 3,546 個款式的格子名稱幾乎都是「類型 N · 模組」，沒有物品名；套用後狀態列卻寫得出真名（「透過全身タイツ VerA」）。在幾千個 mod 款式裡只能看縮圖猜 | 截圖 `Saved/OKControl/shots/49800-0004.png` | 待查（名稱資料有，格子沒用） |
 | B4→C13 | C（02:20 降級） | 配件／飾品（空欄放新配件） | 卡 A 第 11 欄（空）選「カラー帽子」：存進卡的掛點 `accessory.parts.10.parentKey` 是空字串。原作掛上後會把該款預設掛點寫回卡（`kks_decomp/Assembly-CSharp/ChaControl.cs:2407`），但原作載入時遇到空掛點也會自己補成預設（`ChaControl.cs:7027-7031`），所以不影響顯示。**顏色是白色和原作一致**：原作編輯器預設「沿用掛點、沿用顏色」（`CustomBase.cs:31-33`），空欄顏色本來就是白（`ChaFileAccessory.cs:45-48`），只有關掉沿用才上預設色（`CvsAccessory.cs:404-406`）。剩下的差別只有掛點沒寫回、我們的掛點欄看不到 | 截圖 `Saved/OKControl/shots/51356-0007.png`；卡 `Saved/CharacterMCP/cards/A_acc1_B1A4FA2E426D7B343F47EDB8E844E1DA.png` | 已交 e-outfit-progress |
 | B5 | B | 角色資訊（Editor1218A） | stage `Editor1218A` 一開讀卡器就有紅字「頁面定義檔有 1 個問題：角色資訊›角色：own_buttons 每項要有 label 與 action，這頁不建」，角色資訊整頁空白，新的「還原到載入時的狀態」按不到。stage 的 `Config/ReaderEditor/pages.json` 那顆寫 `"label_id": "reader.props.revert"`，解析器只認 `label` | 截圖 `Saved/OKControl/shots/71000-0002.png` | 已報補齊人物編輯器那條線 |
+| B6 | B | 配件第 21 欄以後（額外配件欄）的顏色 | 「飾品顏色與位置」頁搜 `21` 列出「額外飾品（36 項）」：位置、旋轉、縮放都有，改縱軸位置 → 套用，蝴蝶結移到頭頂、存檔重開還在；**但沒有任何顏色項**（搜「額外 顏色」「額外飾品 色」都是 0 項），所以第 21 欄以後的配件畫面上改不了顏色。很多卡用超過 20 欄 | 截圖 `Saved/OKControl/shots/5448-0003.png`、`0004.png`、`0007.png`；卡 `Saved/CharacterMCP/cards/A_extra21b_B71D62C6452DE3381181AFAF854E6442.png` | 待派 e-outfit-progress |
 
 ## 走查表
 
@@ -72,7 +73,8 @@
 | C11 | 頭髮頁 | 從配件頁切到頭髮頁，載入那幾秒左邊還留著「配件欄 11／頭飾」和配件縮圖，提示又說「正在建立外觀目錄…第一次約需數分鐘」（目錄早就建好，7 秒就好） | `51356-0016.png` |
 | C12 | HairDeck | 沒選參考圖就按生成，訊息是「找不到參考圖：C:/…/Binaries/Win64/」，應該說「請先選參考圖」 | `51356-0019.png` |
 | C14 | 設定／光影 | 「陰影風格」上方多一個搜尋框，提示文字是「搜尋動作（名稱或編號，空格隔開多個詞）」，跟這頁無關 | `71000-0016.png` |
-| C15 | 配件 21 欄以後 | 新增的額外配件欄不在參數表（`reader_call parameters`），MCP／外部 AI 讀不到也改不到 | — |
+| C15 | 配件 21 欄以後 | 新增的額外配件欄不在參數表（`reader_call parameters`），MCP／外部 AI 讀不到也改不到；畫面上位置改得到、顏色改不到（顏色升 B6） | — |
+| C16 | 設定／遊戲目錄 | 遊戲目錄存在每個 stage 自己的 `Saved/Config/Windows/GameUserSettings.ini`（`[OKGameRoot]`）。`Editor1218A` 第一次開時頁面顯示全小寫 `d:/koikatusunshinezz`（像是自動偵測），但沒寫進設定檔；下一次開就變「未設定」、開卡紅字「沒有設定遊戲資料夾」。手動打一次按 Enter 才存下來。換新版（新 stage）也會丟掉這項設定 | `5448-0001.png`、`5448-0002.png` |
 | C6 | log | 讀卡器每秒寫 4 行「OK display filter set lut=…」，3 小時的 log 4 MB 大半是它，蓋住別的訊息 | 同上 log |
 | C5 | 存成 KKS 卡 | 檔案寫在 stage 自己的 `Windows/OpenKoikatsu/Saved/EditedCards/`（打包版裡就是套件資料夾深處），檔名是雜湊；訊息只說「身材、臉部與骨骼調整已寫入」，實際顏色與配件也有寫（重開 0 項不同），訊息少講 | 截圖 `54140-0002.png` |
 
