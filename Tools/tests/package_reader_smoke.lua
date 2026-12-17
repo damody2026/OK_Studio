@@ -270,12 +270,21 @@ if pid then
     -- package can show it, and only its log says it (package_smoke.no_part_left_out).
     step("draws every part (none left out)", function()
       if not opened then return true, "skipped: no card is open" end
-      local logs = smoke.logs_since({ path.join(pkg, "Saved/Logs") }, walk_started)
+      -- Wait for the rebuilds to stop before reading: the parts are built more than once and the early passes are
+      -- short, so a log read the instant this step begins shows whichever pass is in flight (2026-12-17 called a
+      -- package a regression over one of those, and the package it was compared against had the same pass in it).
+      local logs, settled, settle_said = smoke.wait_for_builds_to_settle(function()
+        return smoke.logs_since({ path.join(pkg, "Saved/Logs") }, walk_started)
+      end, 5, 90)
+      if not settled then
+        return false, "cannot judge the part count: " .. settle_said .. " -- the card never settled, so whatever the log says now is a pass caught in flight"
+      end
       local floor = min_parts or PART_FLOORS[(card:match("[^/\\]+$") or ""):lower()]
       if not floor then
         return false, "no part floor for " .. win(card) .. ": measure one run of this card and write its number into PART_FLOORS (Tools/tests/package_reader_smoke.lua)"
       end
       local passed, said = smoke.no_part_left_out(logs, true, args.material_root ~= "" and args.material_root or nil, floor)
+      said = said .. " (" .. settle_said .. ")"
       if min_parts then said = said .. " -- floor from --min-parts: local debugging only, not an integration pass" end
       return passed, said
     end)

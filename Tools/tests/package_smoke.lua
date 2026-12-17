@@ -103,13 +103,53 @@ end
 -- `min_parts` (> 0): the smallest build must have at least that many parts. "0 left out" only says that every part
 -- that WAS built found its parent; a build that made three parts (a card missing most of its pieces, e.g. with the
 -- resource gate off) passes it just the same (2026-12-08).
+-- Counts the "High model cooked shared materials" lines in `files` right now.
+local function count_builds(files)
+  local n, last = 0, nil
+  for _, file in ipairs(files) do
+    local f = io.open(file, "rb"); local text = f and f:read("a") or ""; if f then f:close() end
+    for p in text:gmatch("High model cooked shared materials root=%S+ style=%S+ parts=(%d+)") do n, last = n + 1, tonumber(p) end
+  end
+  return n, last
+end
+
+-- **A card open builds its parts more than once**, and the early passes are short: the parts are still arriving.
+-- Reading the log the moment the walk's step returns therefore catches whichever pass happened to be newest, which
+-- is usually an unfinished one. 2026-12-17: a package was called a regression over "the smallest of 4 builds made
+-- only 77 parts, floor 82" -- and the package it was compared against, the one that passed, logged 83, 82, 82, 77
+-- for the same card. Both settle at 82; the 77 is a pass caught mid-flight, and "the smallest" and "the newest"
+-- each call it a failure. So wait until no new build line has appeared for `quiet_s` (give up after `timeout_s` and
+-- say so), and judge what is there then.
+-- `list_files` is called again on each look, because the walk may still be writing new logs.
+-- Returns files, settled (false when it gave up waiting), detail.
+function M.wait_for_builds_to_settle(list_files, quiet_s, timeout_s)
+  local time = require "ok.time"
+  quiet_s, timeout_s = quiet_s or 5, timeout_s or 90
+  local began, files = os.clock(), list_files()
+  local seen = count_builds(files)
+  local quiet_since = os.clock()
+  while os.clock() - began < timeout_s do
+    time.sleep(1)
+    files = list_files()
+    local now = count_builds(files)
+    if now ~= seen then seen, quiet_since = now, os.clock()
+    elseif os.clock() - quiet_since >= quiet_s then
+      return files, true, ("%d build(s), no new one for %.0fs"):format(seen, quiet_s)
+    end
+  end
+  return files, false, ("still rebuilding after %.0fs (%d build(s) so far)"):format(timeout_s, seen)
+end
+
 function M.no_part_left_out(files, required, expected_root, min_parts)
   local builds, parts, own, left, roots, smallest = 0, 0, 0, {}, {}, nil
+  local sizes, settled_parts = {}, nil
   for _, file in ipairs(files) do
     local f = io.open(file, "rb"); local text = f and f:read("a") or ""; if f then f:close() end
     for root, p, o in text:gmatch("High model cooked shared materials root=(%S+) style=%S+ parts=(%d+) own_graph=(%d+)") do
       builds, parts, own = builds + 1, parts + tonumber(p), own + tonumber(o)
       smallest = math.min(smallest or math.huge, tonumber(p))
+      sizes[#sizes + 1] = tonumber(p)
+      settled_parts = tonumber(p) -- the last pass logged: the one the card settled on, once the rebuilds have stopped
       roots[root] = true
     end
     for line in text:gmatch("[^\r\n]+") do
@@ -138,11 +178,14 @@ function M.no_part_left_out(files, required, expected_root, min_parts)
     end
     return true, ("skipped: this walk built no part (%d log(s) read), the guard was not exercised"):format(#files)
   end
-  if min_parts and min_parts > 0 and smallest < min_parts then
-    return false, ("0 left out, but the smallest of %d build(s) made only %d part(s), under the floor %d: a card missing its pieces passes 'none left out' too"):format(builds, smallest, min_parts)
+  -- The floor is asked of the pass the card settled on, not of every pass: see wait_for_builds_to_settle for why
+  -- the earlier, shorter passes are not failures. Every size is printed either way, so a human reading a green
+  -- result still sees them.
+  if min_parts and min_parts > 0 and (settled_parts or 0) < min_parts then
+    return false, ("0 left out, but the build this card settled on made only %d part(s), under the floor %d (all passes: %s): a card missing its pieces passes 'none left out' just the same"):format(settled_parts or 0, min_parts, table.concat(sizes, ","))
   end
-  return true, ("0 left out across %d build(s), %d parts (smallest build %d, floor %s), own_graph %d, root %s"):format(builds, parts, smallest,
-    (min_parts and min_parts > 0) and tostring(min_parts) or "none", own, table.concat(names, ","))
+  return true, ("0 left out across %d build(s), %d parts (settled on %d, all passes %s, floor %s), own_graph %d, root %s"):format(builds, parts,
+    settled_parts or 0, table.concat(sizes, ","), (min_parts and min_parts > 0) and tostring(min_parts) or "none", own, table.concat(names, ","))
 end
 
 function M.finish()
