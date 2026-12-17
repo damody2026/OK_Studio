@@ -812,6 +812,18 @@ fn record_guids(found: &HashMap<String, PathBuf>, question: &str) {
         use std::sync::atomic::{AtomicU64, Ordering};
         static SAID: AtomicU64 = AtomicU64::new(0);
         let nth = SAID.fetch_add(1, Ordering::Relaxed);
+        // The cap keeps 90 identical lines out of one conversion's log; the running total keeps the fourth and every
+        // one after it from being invisible, which is the same mistake in the other direction.
+        if nth == 3 {
+            let line = format!("ok-extract: OKGUIDREC (further drops are counted, not listed; {} so far)", nth + 1);
+            eprintln!("{line}");
+            crate::ffi::ffi_log(1, &line);
+        }
+        if nth > 3 && (nth + 1) % 100 == 0 {
+            let line = format!("ok-extract: OKGUIDREC {} answers dropped so far in this process", nth + 1);
+            eprintln!("{line}");
+            crate::ffi::ffi_log(1, &line);
+        }
         if nth < 3 {
             let outside: Vec<String> = found.iter().filter(|(_, p)| crate::tree_answers::relative(p).is_none())
                 .map(|(g, p)| format!("{g}={}", p.display())).collect();

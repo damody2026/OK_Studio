@@ -313,8 +313,8 @@ static OPEN_GAPS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Says what this open could not answer, and remembers it for `take_open_gaps`. The open goes on.
 pub fn report_open_gaps(card: &Path, gaps: &[String]) {
-    let line = format!("ok-extract: {} opened without {} answer(s) its open asked for -- those parts are missing, \
-        the rest of her is drawn ({}): {}", card.display(), gaps.len(),
+    let line = format!("ok-extract: {} opened without {} answer(s) its open asked for [{}] -- those parts are \
+        missing, the rest of her is drawn ({}): {}", card.display(), gaps.len(), gap_kinds(gaps),
         "ok-extract X:/NoGame --oklib seal <base library> <card> completes it",
         gaps.iter().take(12).map(String::as_str).collect::<Vec<_>>().join("; "));
     eprintln!("{line}");
@@ -324,6 +324,26 @@ pub fn report_open_gaps(card: &Path, gaps: &[String]) {
 
 /// The gaps of the last OK-card open, cleared by the read.
 pub fn take_open_gaps() -> Vec<String> { std::mem::take(&mut *OPEN_GAPS.lock().unwrap_or_else(|e| e.into_inner())) }
+
+/// How many gaps of each kind, most first (`GAMEFS zip-entry x3, okLt override x1`). A count by kind is what says
+/// which recording hole to close first: the list of twenty gaps does not, and twenty cards' lists even less so.
+pub fn gap_kinds(gaps: &[String]) -> String {
+    let mut by_kind: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for g in gaps {
+        // The kind is the leading words that are not an argument: `GAMEFS read_dir`, `okLt guids`, `UNMEMOIZED
+        // ParsedBundle::with_serialized`, `model`, `dbone_sets`. Two words where the first is a channel name, else one.
+        let mut it = g.split_whitespace();
+        let kind = match (it.next(), it.next()) {
+            (Some(a @ ("GAMEFS" | "okLt" | "UNMEMOIZED")), Some(b)) => format!("{a} {b}"),
+            (Some(a), _) => a.to_owned(),
+            (None, _) => continue,
+        };
+        *by_kind.entry(kind).or_default() += 1;
+    }
+    let mut rows: Vec<(String, usize)> = by_kind.into_iter().collect();
+    rows.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    rows.iter().map(|(k, n)| format!("{k} x{n}")).collect::<Vec<_>>().join(", ")
+}
 
 /// The error of a strict open that had gaps.
 pub fn failure(card: &Path, gaps: &[String]) -> String {

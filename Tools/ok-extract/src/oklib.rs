@@ -5341,7 +5341,12 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                 // of the tools that is here to find them.
                 let gaps = crate::okstrict::take_open_gaps();
                 match result {
-                    _ if !gaps.is_empty() => { failed += 1; println!("OKHAIRCHECK fail\t{}\t{}", card.display(), crate::okstrict::failure(&card, &gaps)); }
+                    _ if !gaps.is_empty() => {
+                        failed += 1;
+                        // The kinds, not just the list: which recording hole to close first is a count by kind.
+                        println!("OKGAPKINDS\t{}\t{}\t{}", card.display(), gaps.len(), crate::okstrict::gap_kinds(&gaps));
+                        println!("OKHAIRCHECK fail\t{}\t{}", card.display(), crate::okstrict::failure(&card, &gaps));
+                    }
                     Ok(text) => println!("OKHAIRCHECK ok\t{}\t{text}", card.display()),
                     Err(e) => { failed += 1; println!("OKHAIRCHECK fail\t{}\t{e}", card.display()); }
                 }

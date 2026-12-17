@@ -8,9 +8,22 @@
 | 通道 | 在哪里 | 看得到什么 | 看不到什么 |
 |---|---|---|---|
 | 转卡的 `absent=` | `oklib.rs` `make_ok_card`（`LAST_ABSENT_ZIPMODS`、`okAb`） | 本机没有那个 zipmod、因此转进卡时就缺的部件 | 本机**有** zipmod、但开卡自己把部件跳掉的情况 |
-| 严格开卡的缺口 | `okstrict.rs` | 卡内 `okLc`／`okLt` 答不出来的问题（开卡直接失败） | 「开得起来，只是少了一件」 |
+| 严格开卡的缺口 | `okstrict.rs` | 卡内 `okLc`／`okLt` 答不出来的问题 | 「开得起来，只是少了一件」 |
+| **开卡降级的缺口（2026-12-17 新增）** | `okstrict::report_open_gaps`（`session.rs` 呼叫），两边 log 都写 | 上面那一栏原本看不到的那件事：**开得起来、只是少了一件**。缺的问题逐条点名，另有 `OKGAPKINDS <卡> <N> <种类 xN, …>` 按种类计数 | **还没进读卡器画面**（只在 log 与 `--oklib hair-check`／`strict-check` 的输出）|
 | `--oklib outfit-gaps` | `outfit_gaps.rs` | 服装栏位指名了东西、而目录里查不到那一笔 | 目录查得到、但开卡阶段才跳掉的部件；以及 `id == 0` 的头发（直接 `continue`） |
 | 读卡器的 sweep | `Tools/reader_package_sweep.lua` 的 `missing=` 栏 | 上面 `outfit-gaps` 那一类 | 同上 |
+
+### 2026-12-17：严格开卡那一栏为什么不再写「开卡直接失败」
+
+开 OK 卡遇到没录到的答案**不再让整张卡失败**（`df476feba`）：使用者的硬规定是开卡一定要把角色画出来、
+缺的 mod 部件就缺着。原本那个「直接失败」让**一个**没录到的问题就把整张卡拿掉 —— 当天一个转卡的漏录
+就让每一张新转的卡消失，而 `Content/CharacterCards/CrowdAPNG` 里**现成的三张**（C008、C014、C083）
+也一直是这样：`parts=0`，画面上什么都没有，只因为各缺**一个** `GAMEFS read_dir`（`OKGAPKINDS` 量的）。
+降级之后她们是 41／105／35 件。
+
+守门没有拿掉，是搬了一层：`--oklib strict-check`（**`ok_cards.lua verify` 用的就是它**）与 `hair-check`
+每次开卡后取一次缺口，有就算错，所以 `verify` 的结束码语义不变。**「卡能不能开」和「卡完不完整」
+从此是两件事**，而这份文件讲的就是第二件。
 
 ## 量到的事实：所谓「光头」的三种，其中只有一种是真的少东西
 
