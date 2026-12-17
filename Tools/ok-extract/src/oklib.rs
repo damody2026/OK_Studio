@@ -2978,9 +2978,12 @@ fn parts_reading(game: &Path, card: &Path, outfit: Option<i32>, s: Option<&crate
     absent.sort();
     absent.dedup();
     format!("OKPARTS\t{}{outfit}\thead={}\tbody={}\thead_loaded={}\tbody_loaded={}\thair={hair}\tacc_hair={acc_hair}\t\
-        parts={}\tseconds={seconds:.2}\tabsent={}\tbody_default={body_default}\thidden_by={}",
+        parts={}\tseconds={seconds:.2}\tabsent={}\tbody_default={body_default}\thidden_by={}\ttoo_small={}",
         card.display(), visible("head"), visible("body"), all("head"), all("body"),
-        s.parts.iter().filter(|p| p.render_visible).count(), absent.join(";"), hidden_by())
+        s.parts.iter().filter(|p| p.render_visible).count(), absent.join(";"), hidden_by(),
+        // The parts a count cannot see: drawn in every reading, under a tenth of a millimetre across, culled at
+        // every distance. Anything above 0 is a card to look at by eye (placement.rs, the coordinator 2026-12-17).
+        crate::placement::tiny_visible_parts(&s.parts))
 }
 
 pub fn card_zipmods(game: &Path, card: &Path) -> Vec<PathBuf> {
@@ -5540,6 +5543,29 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             for m in &models { for (q, n) in &m.3 { *queries.entry(q.clone()).or_default() += n; } }
             println!("OKLIB MODELS count={} bytes={} records={}", models.len(), bytes, models.iter().map(|m| m.1).sum::<usize>());
             for (q, n) in queries { println!("  {q:32} {n}"); }
+        }
+        "vanilla-entry" => {
+            // vanilla-entry <lib> <cat>:<id>…: what the ORIGINAL game's own list says about those slots, through the
+            // loader an open uses (`load_characustom_dir_shared`). Asked because `ChaControl.cs:10526` falls back to
+            // the category's `defaultId` when an id is not in the list, and whether that changes anything depends on
+            // what the default row IS: `p_dummy` means the game wears nothing either (2026-12-17).
+            let lib = lib.ok_or("library directory required")?;
+            ensure_library(&lib)?;
+            let root = crate::oklib::root_for_card(game, None);
+            let catalog = crate::list::load_characustom_dir_shared(&root.join("abdata/list/characustom"));
+            for spec in &args[2..] {
+                let Some((c, i)) = spec.split_once(':') else {
+                    println!("OKVANILLA bad-spec\t{spec}\t(want cat:id)"); continue;
+                };
+                let (Ok(cat), Ok(id)) = (c.trim().parse::<i32>(), i.trim().parse::<i32>()) else {
+                    println!("OKVANILLA bad-spec\t{spec}\t(want cat:id)"); continue;
+                };
+                match catalog.get(cat, id) {
+                    Some(e) => println!("OKVANILLA ok\t{cat}\t{id}\tname={}\tMainAB={}\tMainData={}\tparent={}",
+                        e.name, e.main_ab, e.main_data, e.parent),
+                    None => println!("OKVANILLA none\t{cat}\t{id}\tthe original list has no such id"),
+                }
+            }
         }
         "migrations" => {
             // migrations <mods dir> [--dump]: every `<migrationInfo><info …>` in every zipmod under that folder,

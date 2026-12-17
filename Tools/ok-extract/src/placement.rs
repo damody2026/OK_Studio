@@ -998,6 +998,22 @@ mod microscopic_skinned_prefab_tests {
         );
     }
 
+    /// The walk's new column: a part too small to see is counted, one of a normal size is not, and an invisible
+    /// one is not (it is not what the user is missing).
+    #[test]
+    fn the_tiny_part_column_counts_only_visible_parts_nobody_can_see() {
+        let tri = |span: f32| vec![[0., 0., 0.], [span, 0., 0.], [0., span, 0.]];
+        // HK416's hair before the fix: visible, counted everywhere, and culled at every distance.
+        assert!(too_small_to_see(true, &tri(0.000023)));
+        // A part of a normal size, and the same tiny part when the card does not show it at all.
+        assert!(!too_small_to_see(true, &tri(0.3)));
+        assert!(!too_small_to_see(false, &tri(0.000023)));
+        // A part with no geometry is a different complaint; this column is for parts that have some.
+        assert!(!too_small_to_see(true, &[]));
+        // And the column must not fire on the size the scale fix already rescues, or the two mask each other.
+        assert!(!too_small_to_see(true, &tri(TOO_SMALL_TO_WEAR)));
+    }
+
     /// The other side of the same rule: the usual skinned part, whose bind poses already carry the
     /// prefab transform, must not have it applied a second time. Here the mesh arrives at a normal
     /// size, so the transform (whatever it says) is left alone.
@@ -1060,6 +1076,39 @@ mod live_skin_geometry_tests {
 /// above the 1e-7..1e-5 a microscopically authored mesh lands at.
 const TOO_SMALL_TO_WEAR: f32 = 0.0005;
 const TOO_BIG_TO_WEAR: f32 = 100.;
+
+/// **The parts a whole-collection walk cannot otherwise see** (the coordinator, 2026-12-17): visible parts whose
+/// final world box is under a tenth of a millimetre across. Such a part is counted, listed and reported as drawn,
+/// and the renderer culls it at every distance, so every count a walk takes says the card is fine while the user
+/// sees a bald head (`[Yeeted] HK416`, `UMP9`, `Sharon` in `Full-20261217c`). Nothing worn is this small, so any
+/// count above zero is a card to look at by eye.
+///
+/// `0.0001` is in the units the session's positions are in, where a character stands about 1.6 tall: a tenth of a
+/// millimetre. That is five times under `TOO_SMALL_TO_WEAR`, the size at which `snap_under_parent` will step in,
+/// so a part this rule reports is one that no scale fix claimed -- the two do not mask each other.
+pub fn tiny_visible_parts(parts: &[crate::session::SessionPart]) -> usize {
+    parts.iter().filter(|p| too_small_to_see(p.render_visible, &p.positions)).count()
+}
+
+/// The rule itself, apart from the session type so it can be tested: a part the user is meant to see, that has
+/// geometry, and whose box is under a tenth of a millimetre.
+pub(crate) fn too_small_to_see(visible: bool, positions: &[[f32; 3]]) -> bool {
+    visible && !positions.is_empty() && part_span(positions) < TOO_SMALL_TO_SEE
+}
+
+const TOO_SMALL_TO_SEE: f32 = 0.0001;
+
+/// The largest side of a point set's axis-aligned box.
+fn part_span(positions: &[[f32; 3]]) -> f32 {
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for v in positions {
+        for i in 0..3 {
+            lo[i] = lo[i].min(v[i]);
+            hi[i] = hi[i].max(v[i]);
+        }
+    }
+    (0..3).map(|i| hi[i] - lo[i]).fold(0., f32::max)
+}
 
 /// A skinned renderer is normally the other way round from a rigid one: its bind poses already carry the
 /// mesh GameObject's prefab transform, and applying it again would multiply it in twice -- which is why
