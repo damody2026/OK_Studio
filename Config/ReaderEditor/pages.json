@@ -5,7 +5,8 @@
     {
       "name": "臉", "name_id": "reader.page.face",
       "subs": [
-        { "name": "臉型", "name_id": "reader.sub.face_shape", "sources": [{ "shape": "face", "group": 0 }], "bone_category": "game_params" },
+        { "name": "臉型", "name_id": "reader.sub.face_shape", "sources": [{ "shape": "face", "group": 0 }], "bone_category": "game_params",
+          "pickers": { "targets": [], "properties": ["face.detail"] } },
         { "name": "下巴", "name_id": "reader.sub.chin", "sources": [{ "shape": "face", "group": 1 }], "bone_category": "game_params" },
         { "name": "臉頰", "name_id": "reader.sub.cheeks", "sources": [{ "shape": "face", "group": 2 }], "bone_category": "game_params",
           "pickers": { "targets": ["cheek", "mole"], "properties": ["cheek", "mole"] } },
@@ -13,32 +14,34 @@
           "pickers": { "targets": ["eyebrow"], "properties": ["eyebrow"] } },
         { "name": "眼睛", "name_id": "reader.sub.eyes", "sources": [{ "shape": "face", "group": 4 }], "bone_category": "game_params",
           "pickers": { "targets": ["pupil", "gradation", "eye_white", "eye_hi_", "eyeline_", "eyeshadow"],
-                       "properties": ["pupil", "grad", "white", "hlUp", "hlDown", "eyeline", "eyeshadow"] } },
+                       "properties": ["pupil", "grad", "white", "hlUp", "hlDown", "eyeline", "eyeshadow", "foregroundEyes"] } },
         { "name": "瞳孔覆蓋貼圖", "name_id": "reader.sub.pupil_overlay", "builder": "eye_overlays", "bone_category": "game_params" },
         { "name": "眼部縮放2", "name_id": "reader.sub.eye_scale2", "sources": [{ "widget": "bone_axes" }, { "rows": "bones" }], "shown_only": true,
           "bone_category": "FaceEyes2", "signature": "bone_category", "needs": "bones" },
         { "name": "鼻子", "name_id": "reader.sub.nose", "sources": [{ "shape": "face", "group": 5 }], "bone_category": "game_params",
           "pickers": { "targets": ["nose"], "properties": [] } },
         { "name": "嘴巴", "name_id": "reader.sub.mouth", "sources": [{ "shape": "face", "group": 6 }], "bone_category": "game_params",
-          "pickers": { "targets": ["lip"], "properties": ["lip"] } },
+          "pickers": { "targets": ["lip"], "properties": ["lip", "doubleTooth"] } },
         { "name": "耳朵", "name_id": "reader.sub.ears", "sources": [{ "shape": "face", "group": 7 }], "bone_category": "game_params" },
         { "name": "頭型與膚質", "name_id": "reader.sub.head_and_skin", "bone_category": "game_params",
-          "pickers": { "targets": ["head", "face_detail", "facepaint"], "properties": ["detail", "paint", "skin"] } }
+          "pickers": { "targets": ["head", "face_detail", "facepaint"], "properties": ["face.baseMakeup.paint", "makeup.paint"] } }
       ]
     },
     {
       "name": "頭髮", "name_id": "reader.page.hair",
       "subs": [
         { "name": "髮型", "name_id": "reader.sub.hair_style", "pickers": { "targets": ["hair0", "hair1", "hair2", "hair3", "hair_gloss"], "properties": [] } },
-        { "name": "髮色與設定", "name_id": "reader.sub.hair_colour_settings", "pickers": { "targets": [], "properties": ["hair", "髮"] } },
+        { "name": "髮色與設定", "name_id": "reader.sub.hair_colour_settings", "pickers": { "targets": [], "properties": ["hair.", "髮"] } },
         { "name": "HairDeck 生成", "name_id": "reader.sub.hairdeck", "builder": "hairdeck" }
       ]
     },
     {
       "name": "身子", "name_id": "reader.page.body",
       "subs": [
-        { "name": "全身", "name_id": "reader.sub.whole_body", "sources": [{ "shape": "body", "group": 0 }], "bone_category": "game_params" },
-        { "name": "胸部", "name_id": "reader.sub.bust", "sources": [{ "shape": "body", "group": 1 }, { "rows": "bust" }], "bone_category": "game_params" },
+        { "name": "全身", "name_id": "reader.sub.whole_body", "sources": [{ "shape": "body", "group": 0 }], "bone_category": "game_params",
+          "pickers": { "targets": [], "properties": ["body.detail", "body.skinGloss", "body.skinMain", "body.skinSub", "drawAddLine"] } },
+        { "name": "胸部", "name_id": "reader.sub.bust", "sources": [{ "shape": "body", "group": 1 }, { "rows": "bust" }], "bone_category": "game_params",
+          "pickers": { "targets": ["nipple"], "properties": ["bust", "areola", "nip"] } },
         { "name": "軀幹", "name_id": "reader.sub.torso", "sources": [{ "shape": "body", "group": 2 }], "bone_category": "game_params" },
         { "name": "腰臀", "name_id": "reader.sub.hips", "sources": [{ "shape": "body", "group": 3 }], "bone_category": "game_params" },
         { "name": "手臂", "name_id": "reader.sub.arms", "sources": [{ "shape": "body", "group": 4 }], "bone_category": "game_params" },
@@ -47,8 +50,10 @@
           "shown_only": true, "signature": "bone_category", "enter": "first_bone_category" },
         { "name": "懷孕", "name_id": "reader.sub.pregnancy", "sources": [{ "widget": "pregnancy_box" }], "bone_category": "belly" },
         { "name": "皮膚", "name_id": "reader.sub.skin",
-          "pickers": { "targets": ["body_detail", "sunburn", "nipple", "underhair", "bodypaint"],
-                       "properties": ["body.", "sunburn", "nip", "underhair"] } }
+          "pickers": { "targets": ["body_detail", "sunburn", "underhair"], "properties": ["sunburn", "underhair"] } },
+        { "name": "指甲", "name_id": "reader.sub.nails", "pickers": { "targets": [], "properties": ["nail"] } },
+        { "name": "身體彩繪", "name_id": "reader.sub.body_paint",
+          "pickers": { "targets": ["bodypaint"], "properties": ["body.paint"] } }
       ]
     },
     {
@@ -96,7 +101,8 @@
         { "name": "介面風格", "name_id": "reader.page.ui_set", "builder": "ui_set" },
         { "name": "光影", "name_id": "reader.page.lighting", "sources": [{ "drawer": "Lighting" }] },
         { "name": "角色風格", "name_id": "reader.page.character_style", "sources": [{ "widget": "style_box" }], "bone_category": "style" },
-        { "name": "物理", "name_id": "reader.page.physics", "sources": [{ "rows": "physics" }] },
+        { "name": "物理", "name_id": "reader.page.physics", "sources": [{ "rows": "physics" }],
+          "pickers": { "targets": [], "properties": ["physics."] } },
         { "name": "介面", "name_id": "reader.page.interface", "items": [{ "widget": "font_size_row" }, { "kind": "choice", "key": "reader.lang", "label_id": "reader.settings.language" }, { "kind": "note", "label_id": "reader.settings.language_scope" }] }
       ]
     }

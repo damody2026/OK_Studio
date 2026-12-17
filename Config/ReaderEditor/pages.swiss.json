@@ -29,7 +29,8 @@
             ],
             "properties": [
               "cheek",
-              "mole"
+              "mole",
+              "face.detail"
             ]
           }
         },
@@ -76,7 +77,8 @@
               "hlUp",
               "hlDown",
               "eyeline",
-              "eyeshadow"
+              "eyeshadow",
+              "foregroundEyes"
             ]
           }
         },
@@ -108,7 +110,8 @@
               "lip"
             ],
             "properties": [
-              "lip"
+              "lip",
+              "doubleTooth"
             ]
           }
         },
@@ -137,9 +140,8 @@
               "facepaint"
             ],
             "properties": [
-              "detail",
-              "paint",
-              "skin"
+              "face.baseMakeup.paint",
+              "makeup.paint"
             ]
           }
         }
@@ -166,7 +168,7 @@
           "pickers": {
             "targets": [],
             "properties": [
-              "hair",
+              "hair.",
               "髮"
             ]
           }
@@ -196,7 +198,17 @@
               "group": 3
             }
           ],
-          "bone_category": "game_params"
+          "bone_category": "game_params",
+          "pickers": {
+            "targets": [],
+            "properties": [
+              "body.detail",
+              "body.skinGloss",
+              "body.skinMain",
+              "body.skinSub",
+              "drawAddLine"
+            ]
+          }
         },
         {
           "name": "胸部", "name_id": "reader.sub.bust",
@@ -209,7 +221,17 @@
               "rows": "bust"
             }
           ],
-          "bone_category": "game_params"
+          "bone_category": "game_params",
+          "pickers": {
+            "targets": [
+              "nipple"
+            ],
+            "properties": [
+              "bust",
+              "areola",
+              "nip"
+            ]
+          }
         },
         {
           "name": "手臂與腿部", "name_id": "reader.sub.arms_and_legs",
@@ -257,15 +279,31 @@
             "targets": [
               "body_detail",
               "sunburn",
-              "nipple",
-              "underhair",
+              "underhair"
+            ],
+            "properties": [
+              "sunburn",
+              "underhair"
+            ]
+          }
+        },
+        {
+          "name": "指甲", "name_id": "reader.sub.nails",
+          "pickers": {
+            "targets": [],
+            "properties": [
+              "nail"
+            ]
+          }
+        },
+        {
+          "name": "身體彩繪", "name_id": "reader.sub.body_paint",
+          "pickers": {
+            "targets": [
               "bodypaint"
             ],
             "properties": [
-              "body.",
-              "sunburn",
-              "nip",
-              "underhair"
+              "body.paint"
             ]
           }
         }
@@ -448,7 +486,13 @@
             {
               "rows": "physics"
             }
-          ]
+          ],
+          "pickers": {
+            "targets": [],
+            "properties": [
+              "physics."
+            ]
+          }
         },
         {
           "name": "遊戲目錄", "name_id": "reader.page.game_root",
