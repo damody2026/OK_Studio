@@ -129,8 +129,15 @@ local function alive(pid)
 end
 
 local launched_pid, port
+-- `OK_LOG_PNG_SIZE=1` makes the reader print every texture's incoming size beside the top mip it built
+-- (`KKRuntimeMaterial.cpp`'s `bLogPngSize`). **That is how the crash class gets identified at all**: a mip chain
+-- only takes the general area box where a side stops halving evenly, so the textures that reach it are the ones
+-- whose dimensions are not powers of two -- and those dimensions live inside Unity bundles, where nothing outside
+-- the extractor can read them cheaply. A sweep that opens cards anyway can record them for free, so the next run
+-- can be aimed instead of random.
 local function launch()
-  local c, t = call('reader_launch', { root = root, lane = args.lane, timeout_s = 1800 })
+  local c, t = call('reader_launch', { root = root, lane = args.lane, timeout_s = 1800,
+    env = { OK_LOG_PNG_SIZE = '1' } })
   launched_pid = tonumber(t:match('"pid"%s*:%s*(%d+)') or '')
   if c ~= 0 then
     -- A lane already in use names the pid that holds it, and that pid is mine from an earlier run of this script.
