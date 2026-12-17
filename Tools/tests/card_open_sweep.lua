@@ -1,0 +1,222 @@
+-- **Opens card after card in ONE reader and keeps going when it dies.**
+--
+-- Why it exists: on 2026-12-17 the packaged reader took the whole program down on one original card
+-- (`遐蝶C1 By_Makise`), and nothing we had would have found it -- the Rust-side sweeps open cards in the CLI, which
+-- never runs the UE texture and material path that crashed, and the smoke tests open a handful of pinned cards.
+-- A crash is also the one failure a per-card script cannot report: the process that would write the result is the
+-- process that died. So this walks the list in one reader, writes each card's line **before** opening the next one,
+-- and when the reader is gone it says so against the card that was open, relaunches, and carries on.
+--
+--   Tools\lua\lua.exe Tools\tests\card_open_sweep.lua --dir <卡片資料夾> [--random 500] [--out <tsv>]
+--                                                     [--lane sweep] [--resume] [--minutes 20] [--seed 1]
+--
+-- Reads `--dir` recursively for *.png. `--random N` takes N of them (with `--seed`, the same N again).
+-- `--resume` skips every card the output already has a line for, so a run stopped by the 20-minute slot rule
+-- (or by anything else) continues where it left off.
+--
+-- One line per card, tab separated: card, outcome (ok / open-failed / CRASHED / no-answer), parts, components,
+-- zero_extent, seconds, and whatever the reader said. **A card that crashed the reader is the point of the run**;
+-- the last line of the output names it.
+--
+-- Slot discipline (Docs/MEASUREMENT_RULES.md, the user's 20-minute rule): it claims a slot, and every `--minutes`
+-- it releases and re-claims, so anyone queued gets the machine. The reader keeps running across that, since
+-- stopping it would lose the one thing a long walk is for -- state that only builds up after many opens.
+
+local ok = require('ok')
+local json, path, proc, time = ok.json, ok.path, ok.proc, require('ok.time')
+local lfs = require('lfs')
+
+local args = { dir = nil, random = nil, out = nil, lane = 'sweep', resume = false, minutes = 20, seed = 1 }
+do
+  local i = 1
+  while arg[i] do
+    local k = arg[i]:match('^%-%-(.+)$')
+    if k == 'resume' then args.resume = true
+    elseif k then i = i + 1; args[k] = arg[i]
+    else error(('unexpected argument %q'):format(arg[i])) end
+    i = i + 1
+  end
+  args.random = args.random and tonumber(args.random) or nil
+  args.minutes = tonumber(args.minutes) or 20
+  args.seed = tonumber(args.seed) or 1
+  assert(args.dir, 'say which folder to read with --dir')
+end
+
+local root = ok.root:gsub('\\', '/')
+local mcp = root .. '/Tools/ok-game-mcp/target/release/ok-game-mcp.exe'
+local slot_tool = 'C:/portable/OpenKoikatsu/Tools/lua/lua.exe'
+local slot_script = 'C:/portable/OpenKoikatsu/Tools/unreal_slot.lua'
+local out_path = args.out or (root .. '/Saved/Tests/card-open-sweep.tsv')
+
+-- `lfs.dir`, never `io.popen("dir")`: a popen listing comes back blank from some shells and then a whole folder is
+-- silently skipped, which reads as "every card passed" (the rule in CLAUDE.md memory, learned the hard way).
+local function cards_under(dir)
+  local found = {}
+  local function walk(d)
+    local it, dir_obj = lfs.dir(d)
+    for name in it, dir_obj do
+      if name ~= '.' and name ~= '..' then
+        local full = d .. '/' .. name
+        local mode = lfs.attributes(full, 'mode')
+        if mode == 'directory' then walk(full)
+        elseif mode == 'file' and name:lower():match('%.png$') then found[#found + 1] = full end
+      end
+    end
+  end
+  walk((dir:gsub('\\', '/'):gsub('/$', '')))
+  table.sort(found)
+  return found
+end
+
+local function call(tool, payload, port)
+  local env = { OK_ROOT = root }
+  if port then env.OK_CONTROL_PORT = tostring(port) end
+  -- `json.encode({})` writes `[]`, which the tool refuses ("the arguments must be a JSON object, got []").
+  local body = next(payload) == nil and '{}' or json.encode(payload)
+  local r = proc.run({ mcp, 'call', tool, body }, { capture = true, merge = true, timeout = 1800, env = env })
+  return r.code, r.stdout or ''
+end
+
+-- **Only ever the instance I started, in THIS checkout.** `game_instances` returns no `exe`; identity is the
+-- `mailbox` path plus the pid the launch reported. Skipping this on 2026-12-17 sent a dozen requests into another
+-- line's running game -- and ok-game-mcp falls back to a default port when it finds no instance under OK_ROOT, so
+-- "something answered" never means "mine answered".
+local function mine(want_pid)
+  local _, text = call('game_instances', {})
+  for obj in text:gmatch('%b{}') do
+    local mailbox = (obj:match('"mailbox"%s*:%s*"([^"]+)"') or ''):gsub('\\', '/'):lower()
+    local pid = obj:match('"pid"%s*:%s*(%d+)')
+    local port = obj:match('"port_ui"%s*:%s*"?(%d+)') or obj:match('"port"%s*:%s*"?(%d+)')
+    if port and pid and mailbox:find(root:lower(), 1, true) and (not want_pid or pid == tostring(want_pid)) then
+      return tonumber(port), tonumber(pid)
+    end
+  end
+  return nil, nil, text:sub(1, 200):gsub('%s+', ' ')
+end
+
+-- Whether the reader is still there. **`tasklist /FI "PID eq N"` does not work from here**: the quotes the filter
+-- needs do not survive the argument list, the filter matches nothing, and every card then reads as CRASHED -- which
+-- is how this was caught (reverse test, 2026-12-17: a live pid came back false). Listing in CSV needs no quotes,
+-- and the pid is its own field, so `"N"` cannot match another column.
+local function alive(pid)
+  if not pid then return false end
+  local r = proc.run({ 'cmd', '/c', 'tasklist /NH /FO CSV' }, { capture = true, merge = true, timeout = 120 })
+  local text = r.stdout or ''
+  if text == '' then error('tasklist said nothing: cannot tell whether the reader is alive, so not calling it either way') end
+  return text:find('"' .. tostring(pid) .. '"', 1, true) ~= nil
+end
+
+local launched_pid, port
+local function launch()
+  local c, t = call('reader_launch', { root = root, lane = args.lane, timeout_s = 1800 })
+  launched_pid = tonumber(t:match('"pid"%s*:%s*(%d+)') or '')
+  if c ~= 0 then
+    -- A lane already in use names the pid that holds it, and that pid is mine from an earlier run of this script.
+    launched_pid = tonumber(t:match('pid%s*%[?(%d+)') or '') or launched_pid
+  end
+  for _ = 1, 90 do
+    port = select(1, mine(launched_pid))
+    if port then return true end
+    time.sleep(2)
+  end
+  return false, t:sub(1, 200):gsub('%s+', ' ')
+end
+
+local function slot(verb, note)
+  local cmd = { slot_tool, slot_script, verb, 'e-cardload' }
+  if note then cmd[#cmd + 1] = note end
+  local r = proc.run(cmd, { capture = true, merge = true, timeout = 1800 })
+  return r.code, ((r.stdout or ''):gsub('%s+$', ''))
+end
+
+-- ------------------------------------------------------------------ the walk
+
+local all = cards_under(args.dir)
+assert(#all > 0, ('no *.png under %s -- refusing to report a clean sweep over nothing'):format(args.dir))
+if args.random then
+  math.randomseed(args.seed)
+  for i = #all, 2, -1 do local j = math.random(i); all[i], all[j] = all[j], all[i] end
+  local take = {}
+  for i = 1, math.min(args.random, #all) do take[i] = all[i] end
+  all = take
+end
+
+local done = {}
+if args.resume then
+  local f = io.open(out_path, 'rb')
+  if f then
+    for line in f:read('a'):gmatch('[^\r\n]+') do
+      local card = line:match('^([^\t]+)\t')
+      if card and card ~= 'card' then done[card] = true end
+    end
+    f:close()
+  end
+end
+
+path.mkdir((out_path:match('^(.*)/[^/]+$')))
+local out = assert(io.open(out_path, args.resume and 'ab' or 'wb'))
+if not args.resume then out:write('card\toutcome\tparts\tcomponents\tzero_extent\tseconds\tsaid\n'); out:flush() end
+
+local code, said = slot('claim', 'card open sweep')
+io.write(('  slot claim -> %d  %s\n'):format(code, said))
+if code ~= 0 then out:close(); io.write('  did not get a slot; nothing opened\n'); os.exit(2) end
+
+local function release() slot('release') end
+local held_since = os.clock()
+local crashes, opened, skipped = {}, 0, 0
+
+local okrun, err = pcall(function()
+  assert(launch())
+  io.write(('  reader pid %s on port %s\n'):format(tostring(launched_pid), tostring(port)))
+  for index, card in ipairs(all) do
+    if done[card] then skipped = skipped + 1 goto continue end
+
+    -- Yield the machine every `--minutes`, then take it back (the reader stays up across the gap).
+    if (os.clock() - held_since) / 60 >= args.minutes then
+      release()
+      io.write(('  yielded the slot after %.0f min at card %d\n'):format((os.clock() - held_since) / 60, index))
+      local c2, s2 = slot('claim', 'card open sweep (continuing)')
+      io.write(('  slot re-claim -> %d  %s\n'):format(c2, s2))
+      if c2 ~= 0 then error(('lost the slot at card %d of %d: %s'):format(index, #all, s2)) end
+      held_since = os.clock()
+    end
+
+    local began = os.clock()
+    local oc, ot = call('reader_call', { action = 'open', path = card, timeout_s = 900 }, port)
+    local outcome, parts, comps, zero = 'ok', '', '', ''
+    if not alive(launched_pid) then
+      outcome = 'CRASHED'
+      crashes[#crashes + 1] = card
+    elseif oc ~= 0 then
+      outcome = 'open-failed'
+    else
+      local _, st = call('reader_call', { action = 'state' }, port)
+      parts = st:match('"parts"%s*:%s*(%d+)') or ''
+      comps = st:match('"components"%s*:%s*(%d+)') or ''
+      zero = st:match('"zero_extent"%s*:%s*(%d+)') or ''
+      if parts == '' then outcome = 'no-answer' end
+    end
+    opened = opened + 1
+    -- Written before the next open: if that one kills the reader, this line is already on disk.
+    out:write(('%s\t%s\t%s\t%s\t%s\t%.1f\t%s\n'):format(card, outcome, parts, comps, zero,
+      os.clock() - began, ot:sub(1, 160):gsub('%s+', ' ')))
+    out:flush()
+    io.write(('  %d/%d %s -> %s %s\n'):format(index, #all, card:match('[^/]+$'), outcome, parts))
+
+    if outcome == 'CRASHED' then
+      io.write(('  *** the reader died on %s; relaunching and carrying on\n'):format(card))
+      if not launch() then error(('could not relaunch after %s'):format(card)) end
+    end
+    ::continue::
+  end
+end)
+
+release()
+if launched_pid and alive(launched_pid) then call('reader_stop', { lane = args.lane }) end
+out:close()
+
+io.write(('\n  opened %d card(s), skipped %d already done, %d crash(es)\n'):format(opened, skipped, #crashes))
+for _, c in ipairs(crashes) do io.write(('  CRASHED: %s\n'):format(c)) end
+io.write(('  %s\n'):format(out_path:gsub('/', '\\')))
+if not okrun then io.write(('  stopped early: %s\n'):format(tostring(err))); os.exit(1) end
+os.exit(#crashes > 0 and 1 or 0)
