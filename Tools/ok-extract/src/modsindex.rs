@@ -401,10 +401,19 @@ impl Db {
     }
 
     /// `(migrationType, archive)` if some installed archive migrates this legacy id away.
+    ///
+    /// **Only the kinds that mean the id is gone by design** (`gone_by_design`). The caller reports such an id as
+    /// "migrated" instead of telling the user to install the mod, and a bare `Migrate` does not earn that: it moves
+    /// one id of one category to one new id, and only when its target is installed -- when it does apply, the card's
+    /// resolve already carries the NEW guid and never reaches this question, and when it does not, the id really is
+    /// missing. The table held no `Migrate` rows at all until 2026-12-17, so an unfiltered `LIMIT 1` used to mean
+    /// the same thing; with those 652 rows now in it, it would have hidden real gaps for every one of them.
     fn migration(&self, guid: &str) -> Option<(String, String)> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut st = conn.prepare_cached(
-            "SELECT m.kind, a.path FROM migration m JOIN archive a ON a.id = m.archive WHERE m.guid_old IN (?1, ?2) ORDER BY a.id LIMIT 1").ok()?;
+            "SELECT m.kind, a.path FROM migration m JOIN archive a ON a.id = m.archive
+             WHERE m.guid_old IN (?1, ?2) AND m.kind IN ('StripAll', 'MigrateAll') COLLATE NOCASE
+             ORDER BY a.id LIMIT 1").ok()?;
         let stored = crate::mods::xml_escaped_form(guid).unwrap_or_else(|| guid.to_string());
         st.query_row([guid, stored.as_str()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).ok()
     }
@@ -611,6 +620,23 @@ pub fn guid_archive(mods_dir: &Path, guid: &str) -> Option<PathBuf> {
     debug_assert!(serves(mods_dir) || !available());
     let view = visible(mods_dir);
     guid_archive_with(mods_dir, &db, guid, view.as_deref())
+}
+
+/// How many rows a table of the library's index holds; `None` when the table does not exist (an index written
+/// before a table was added simply has none, which is a different answer from zero rows). Opens the file directly
+/// rather than going through the serving checks: this is a question about the file, not about an open.
+pub fn table_rows(lib: &Path, table: &str) -> Option<i64> {
+    if !table.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') { return None; }
+    let conn = rusqlite::Connection::open_with_flags(lib.join(DB_FILE),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)).ok()
+}
+
+/// One `meta` value of the library's index, by key.
+pub fn meta_value(lib: &Path, key: &str) -> Option<String> {
+    let conn = rusqlite::Connection::open_with_flags(lib.join(DB_FILE),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    conn.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0)).ok()
 }
 
 /// What this installation's `<migrationInfo>` says about `guid`, as a **point query** (no zipmod is opened and the

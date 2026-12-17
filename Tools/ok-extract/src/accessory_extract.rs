@@ -100,11 +100,16 @@ pub(crate) fn emit<'a>(game:&'a Path,card:&'a CardInfo,outfit:i32,source:&Source
         // and it sent three sessions looking inside zipmods that were perfectly fine (2026-12-17: the prefab's
         // renderer and vertex data were both there; a guard of ours dropped the mesh for being small). What we
         // can say is what happened on our side: we read it and got nothing out of it.
-        let why=if source_name.is_empty() {"the entry names no archive"}
-            else if !source.zip.as_deref().is_some_and(|p|p.is_file()) {"its archive is not on this machine"}
-            else {"we read its archive and could not build a mesh from it"};
+        // When the decode itself said why -- a compressed mesh whose packed fields we could not unpack -- repeat
+        // *that*, with the numbers. "could not build a mesh" names no cause, and a cause is the whole point of this
+        // line (2026-12-17).
+        let decoded_why = crate::unity::last_mesh_refusal();
+        let why=if source_name.is_empty() {"the entry names no archive".to_string()}
+            else if !source.zip.as_deref().is_some_and(|p|p.is_file()) {"its archive is not on this machine".to_string()}
+            else if let Some(reason)=decoded_why {reason}
+            else {"we read its archive and could not build a mesh from it".to_string()};
         crate::outfit_gaps::report_empty_slot(outfit,role,source.category,source.id,
-            source.guid.as_deref().unwrap_or(""),&source_name,why);
+            source.guid.as_deref().unwrap_or(""),&source_name,&why);
     }
     if std::env::var_os("OK_DBONE_DIAG").is_some() {
         eprintln!("ok-extract: DBONE slot {} missing_entry={} ab={} main={} zip={:?} meshes={:?}",source.property,source.missing_entry,source.entry.main_ab,source.entry.main_data,source.zip,

@@ -5624,6 +5624,28 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             }
             if dump { for r in &rows { println!("OKMIGROW\t{r}"); } }
         }
+        "index-stats" => {
+            // index-stats <library>: how many rows each table of `mods_index.db` holds, so a rebuild can be checked
+            // against the tree it was built from instead of being taken on trust. `migration_detail` is listed
+            // separately because an index written before 2026-12-17 does not have that table at all (no schema
+            // bump), and "0 rows" and "no such table" are different answers.
+            let lib = PathBuf::from(args.get(1).ok_or("library directory required")?);
+            if !lib.is_dir() { return Err(format!("{} is not a directory", lib.display())); }
+            for (table, label) in [("archive", "archives"), ("guid", "guid rows"), ("override", "override rows"),
+                ("migration", "migration rows"), ("migration_detail", "migration_detail rows"),
+                ("uncensor", "uncensor rows")] {
+                match crate::modsindex::table_rows(&lib, table) {
+                    Some(n) => println!("OKIDXSTAT\t{label}\t{n}"),
+                    None => println!("OKIDXSTAT\t{label}\tno such table"),
+                }
+            }
+            for key in ["schema", "mods_dir", "tool"] {
+                match crate::modsindex::meta_value(&lib, key) {
+                    Some(v) => println!("OKIDXMETA\t{key}\t{v}"),
+                    None => println!("OKIDXMETA\t{key}\t-"),
+                }
+            }
+        }
         "asset-check" => {
             // asset-check <zipmod> <MainAB> <MainData>: is that bundle inside the archive, is that prefab inside the
             // bundle, and how many meshes come out of it. **This is the layer the reader kept getting wrong**: an item

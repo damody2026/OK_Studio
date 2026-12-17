@@ -788,9 +788,32 @@ pub(crate) fn parse_tex_unity2019(data: &[u8]) -> Option<unity_asset_decode::tex
 /// Unity meshes that store skin data in the newer `m_Skin` (BoneWeight1 array)
 /// field instead of vertex channels. Returns (weights, bone indices) in the
 /// SMR's own bone order.
+/// The skinning rebuilt from the last compressed mesh, keyed by its object, so `decode_skin_object` can answer for
+/// a mesh whose `m_Skin` is empty by design. Thread-local like the other per-decode state here.
+thread_local! {
+    static COMPRESSED_SKIN: std::cell::RefCell<Option<(i64, crate::unity::packed_bits::CompressedSkin)>> =
+        const { std::cell::RefCell::new(None) };
+    /// Why the last mesh this thread decoded came out empty, in the decoder's own words, so the gap report can say
+    /// a cause instead of "could not build a mesh from it". Taken (not read) so one failure is reported once.
+    static MESH_REFUSAL: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The decoder's own reason for the last empty mesh on this thread, consumed by the caller that reports the gap.
+pub(crate) fn last_mesh_refusal() -> Option<String> { MESH_REFUSAL.with(|c| c.borrow_mut().take()) }
+
 pub(crate) fn decode_skin_object(
     object: &UnityObject,
 ) -> Option<(Vec<[f32; 4]>, Vec<[u16; 4]>)> {
+    // **A compressed mesh has no `m_Skin`**: its weights are packed in `m_CompressedMesh`, and `rebuild` above
+    // unpacked them while the mesh was being decoded. Answer from that rather than reporting an unskinned mesh.
+    if let Some(skin) = COMPRESSED_SKIN.with(|c| c.borrow().as_ref()
+        .filter(|(id, _)| *id == object.path_id()).map(|(_, s)| s.clone())) {
+        if !skin.weights.is_empty() {
+            let bones = skin.bones.iter()
+                .map(|b| std::array::from_fn(|i| b[i].clamp(0, u16::MAX as i32) as u16)).collect();
+            return Some((skin.weights.clone(), bones));
+        }
+    }
     let skin_opt = object.class.properties().get("m_Skin");
     if std::env::var("OK_MAYUDIAG").is_ok() {
         let nm = object.name().unwrap_or_default();
@@ -858,6 +881,38 @@ pub(crate) fn decoded_from_object(
     // has a Float16 normal of dimension 0x34): read whole, the stride came out 116 bytes instead of 32 and every vertex
     // after the first was garbage (U143).
     if !CHANNEL_DIM_UNMASKED.with(|f| f.get()) { for c in &mut mesh.vertex_data.channels { c.dimension &= 0x0F; } }
+    // **A compressed mesh keeps its geometry in `m_CompressedMesh`, not in the vertex stream.** Rebuild the stream
+    // from the packed fields so that everything below -- positions, normals, tangents, UV1-4, colours, submeshes,
+    // blend shapes, skinning -- runs on the ordinary path with no second branch (2026-12-17; before this, such a
+    // mesh read as 0 vertices and the part went missing with its archive blamed, e.g. `1nsane.CrocoTail`).
+    // Forget any earlier mesh's rebuilt skin first: `decode_skin_object` matches on path_id, and a path_id is only
+    // unique within its own bundle, so a stale entry could answer for a different mesh entirely.
+    COMPRESSED_SKIN.with(|c| c.replace(None));
+    if mesh.vertex_data.vertex_count == 0 || mesh.vertex_data.data_size.is_empty() {
+        if let Some(packed) = crate::unity::packed_bits::read_compressed(object) {
+            let (ac, ae) = (mesh.local_aabb.center(), mesh.local_aabb.extent());
+            let stored_aabb = Some(([ac[0], ac[1], ac[2]], [ae[0], ae[1], ae[2]]));
+            match crate::unity::packed_bits::rebuild(&mut mesh, &packed, stored_aabb) {
+                Ok(skin) => {
+                    COMPRESSED_SKIN.with(|c| c.replace(Some((object.path_id(), skin))));
+                    crate::ffi::ffi_log(0, &format!(
+                        "ok-extract: rebuilt compressed mesh name={} vertices={} triangles={} uv_info={}",
+                        mesh.name, mesh.vertex_data.vertex_count, mesh.index_buffer.len() / 2, packed.uv_info));
+                    eprintln!("ok-extract: rebuilt compressed mesh name={} vertices={} triangles={} uv_info={}",
+                        mesh.name, mesh.vertex_data.vertex_count, mesh.index_buffer.len() / 2, packed.uv_info);
+                }
+                Err(why) => {
+                    // Say the real reason, both into the game's log and the CLI's: "0 meshes" alone has sent this
+                    // hunt down the archive's throat twice.
+                    let msg = format!("ok-extract: compressed mesh name={} could not be rebuilt: {why}", mesh.name);
+                    crate::ffi::ffi_log(1, &msg);
+                    eprintln!("{msg}");
+                    MESH_REFUSAL.with(|c| c.replace(Some(format!(
+                        "its mesh `{}` is compressed and we could not unpack it ({why})", mesh.name))));
+                }
+            }
+        }
+    }
     let authored_tangents = decode_tangents(&mesh);
     let compressed_tangents = object.class.properties().get("m_CompressedMesh")
         .and_then(|v| match v { unity_asset_core::UnityValue::Object(fields) => fields.get("m_Tangents"), _ => None })
@@ -965,7 +1020,27 @@ pub(crate) fn decoded_from_object(
     // primitives are four-vertex planes). The old eight-vertex threshold
     // silently dropped these prefabs even when their renderer was enabled.
     if pos.len() < 3 || idx.len() < 3 {
-        eprintln!("ok-extract: mesh omitted name={} vertices={} indices={} source_vertices={} data={} warnings={:?}",mesh.name,pos.len(),idx.len(),mesh.vertex_data.vertex_count,mesh.vertex_data.data_size.len(),object.typetree_warnings());
+        // **Where the positions would be if they are not in the vertex stream.** `vertices=0 data=0` says the
+        // stream is empty, which is true both of a mesh that really has nothing and of a COMPRESSED one, whose
+        // positions live in `m_CompressedMesh.m_Vertices` -- and those two want opposite fixes. Printing the
+        // compressed counts here is what told the two apart for `1nsane.CrocoTail` (2026-12-17).
+        let packed = |root: &str, key: &str| object.class.properties().get(root)
+            .and_then(|v| match v { unity_asset_core::UnityValue::Object(f) => f.get(key), _ => None })
+            .and_then(|v| match v { unity_asset_core::UnityValue::Object(f) => f.get("m_NumItems"), _ => Some(v) })
+            .and_then(|v| v.as_i64()).unwrap_or(-1);
+        let compression = object.class.properties().get("m_MeshCompression").and_then(|v| v.as_i64()).unwrap_or(-1);
+        eprintln!("ok-extract: mesh omitted name={} vertices={} indices={} source_vertices={} data={} compression={} compressed_vertices={} compressed_triangles={} compressed_uv={} warnings={:?}",
+            mesh.name, pos.len(), idx.len(), mesh.vertex_data.vertex_count, mesh.vertex_data.data_size.len(),
+            compression, packed("m_CompressedMesh", "m_Vertices"), packed("m_CompressedMesh", "m_Triangles"),
+            packed("m_CompressedMesh", "m_UV"), object.typetree_warnings());
+        // A mesh that is compressed and still empty here means the rebuild above did not happen or did not help;
+        // say which field is missing rather than leaving the gap report to guess.
+        if compression != 0 {
+            MESH_REFUSAL.with(|c| c.replace(Some(format!(
+                "its mesh `{}` is compressed (compression={compression}) and holds no vertices we can read \
+                 (packed vertices={}, triangles={})",
+                mesh.name, packed("m_CompressedMesh", "m_Vertices"), packed("m_CompressedMesh", "m_Triangles")))));
+        }
         return None;
     }
     // **A mesh is empty when it has no EXTENT, not when it sits near the origin.** This guard used to ask

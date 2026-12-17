@@ -6093,6 +6093,9 @@ pub use clothes_states::*;
 mod mesh_decode;
 pub use mesh_decode::*;
 
+/// Unity's bit-packed arrays, which a compressed mesh keeps its geometry in (`m_CompressedMesh`).
+mod packed_bits;
+
 mod textures;
 pub use textures::*;
 
