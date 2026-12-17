@@ -722,6 +722,24 @@ pub fn list_slot_archive_in(lib: &Path, mods_dir: &Path, category: i32, slot: i3
     rows.into_iter().next().map(|(guid, rel)| (guid, mods_dir.join(rel)))
 }
 
+/// Every `(category, slot)` the index holds, with the GUIDs declaring it, in one read. For counting a whole
+/// collection: `list_slot_archive_in` opens the database per question, which is fine for one card and is not fine
+/// for 9,587 of them times forty slots each. Tool use -- an open still asks its own point queries.
+pub fn list_slot_map(lib: &Path) -> std::collections::HashMap<(i32, i32), Vec<String>> {
+    let mut out: std::collections::HashMap<(i32, i32), Vec<String>> = std::collections::HashMap::new();
+    let Ok(conn) = rusqlite::Connection::open_with_flags(lib.join(DB_FILE),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else { return out };
+    let Ok(mut st) = conn.prepare("SELECT category, slot, guid FROM list_slot") else { return out };
+    let Ok(rows) = st.query_map([], |r| Ok((r.get::<_, i32>(0)?, r.get::<_, i32>(1)?, r.get::<_, String>(2)?)))
+        else { return out };
+    for (category, slot, guid) in rows.flatten() {
+        let guids = out.entry((category, slot)).or_default();
+        if !guids.iter().any(|g| g.eq_ignore_ascii_case(&guid)) { guids.push(guid); }
+    }
+    for guids in out.values_mut() { guids.sort_by(|a, b| guid_order(a, b)); }
+    out
+}
+
 /// The load-order comparison, for a tool that wants to compare it with another one.
 pub fn guid_order_pub(a: &str, b: &str) -> std::cmp::Ordering { guid_order(a, b) }
 

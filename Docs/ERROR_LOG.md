@@ -30236,3 +30236,40 @@ prefab 名** → 拿它去問原版 bundle，掉進按名字的模糊網格搜�
 推測（**沒有驗證**，不要當結論用）：那兩條都在暫存目錄裡建 mods 樹再掃它，整套跑時十幾條測試
 同時在建暫存樹，檔案系統的可見性或掃描的時間點可能不是測試假設的那樣。真要修就要先讓它穩定
 地紅——在那之前，任何「加個 sleep」或「改成重試」都是把一個看得見的偶發變成看不見的偶發。
+
+## 2026-12-17 守門的判別式本身會給假綠：「兩個 `cf_O_face`」數不到兩顆頭
+
+`b9ae6fdcf` 之後要證明「沒有兩顆頭疊在一起」，我寫的判別式是**數部件裡有幾個叫 `cf_O_face`**，
+在 126 張代表卡上得到「新版 0、基準 0」。**基準那邊的 0 是假的**：那 44 張確實同時穿著兩顆頭。
+
+為什麼數不到：mod 那顆頭的臉**不叫** `cf_O_face`，它叫 `face_020`／`face_005`（網格自己的名字），
+`cf_O_face` 是原作那顆頭的。把兩邊的頭部件名整個列出來才看得見：
+
+    基準 26 件 = 原作那一整組（cf_O_face, cf_O_eyeline, cf_O_eyeline_low, cf_O_eyeline_kage,
+                 cf_O_canine, cf_O_tooth, cf_Ohitomi_L/R, cf_Ohitomi_L02/R02, cf_O_mayuge,
+                 cf_O_noseline, cf_O_namida_L/M/S）
+               ＋ mod 那一組（face_020 ×3, eye_l_02, eye_r_02, mayuge_placeholder, namida_l/m/s, tang）
+    新    11 件 = 只有 mod 那顆，改用原作的詞彙
+
+**教訓**：守門要數的是「原作那一整組名字還在不在」，不是某一個名字出現幾次。一個只看單一名字的
+判別式，在「兩邊用不同詞彙講同一件事」的情況下必定沉默——而這個專案裡「同一件事兩個名字」已經
+出現過三次（`name`／`name_c`、prefab 空間與蒙皮後的 bbox、這一次）。**反面測試救不了它**：把修正
+拿掉，它照樣回 0。
+
+## 2026-12-17 又一次：PowerShell 的 `Set-Content -Encoding UTF8` 的 BOM
+
+同一天第三次。這次是把 `part-list` 的輸出寫成檔再用 Lua 比對，**BOM 讓第一行配不上
+`^PARTLISTCARD`**，126 張裡第一張成了「沒有資料」。這次沒變成假綠，只因為腳本把「任一邊沒有資料」
+印成 `MISSING` 而不是當成相同——**那條規則是上一次假綠之後加的，這次就是它接住的**。
+
+另外兩個同源的坑，同一天各踩一次：
+
+- `ok-appearance` 的請求 JSON 用 `Set-Content -Encoding UTF8` 寫 ⇒ serde 回
+  `expected value at line 1 column 1`。
+- 用 `Get-Content -Raw` ＋ `Set-Content` 改 `unity.rs` 的一行 ⇒ **整個檔案的中日文註解全毀**
+  （PowerShell 5.1 沒有 BOM 時以 ANSI 解碼），還加了 BOM。提交前看 diff 才發現：41 行「刪除」
+  大多是別人的中文註解。`git checkout --` 還原、改用 Edit 重做。
+
+**規矩**：共用樹裡**不要用 PowerShell 改原始碼**（用 Edit，或 Lua 以二進位讀寫）；要用 PowerShell
+寫給程式讀的檔時用 `[System.IO.File]::WriteAllBytes` ＋ `UTF8.GetBytes`（它不寫 BOM）。而讀自己
+剛寫的檔的腳本，**開頭先剝掉 BOM**：這個坑已經出現在頭部普查、這次的對照、請求 JSON 三個地方。

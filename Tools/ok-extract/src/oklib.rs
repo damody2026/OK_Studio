@@ -5810,6 +5810,62 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             println!("OKBARE total\tcards={cards}\twith bare ids={with_bare}\tany answered={answerable}\t\
                 slots={slots}\tslots answered={answered}");
         }
+        "bare-ids-all" => {
+            // bare-ids-all <library> <card|@list>…: `bare-ids` over EVERY category a card names by id (hair,
+            //   clothes, sub parts, accessories, body, face), not only the face textures the resolve step answers
+            //   today. Per slot: whether a vanilla row holds that id, whether the card carries a GUID for it, and
+            //   how many installed mods declare that category and id -- none, exactly one, or several. The point of
+            //   the count is that "we could answer it" and "we could answer it without guessing" are different
+            //   claims: a slot several mods declare cannot be filled by id alone (2026-12-17, before extending the
+            //   bare-id fallback beyond the six face categories).
+            let lib = lib.ok_or("library directory required")?;
+            let vanilla = crate::list::load_characustom_dir_shared(&game.join("abdata/list/characustom"));
+            let slots = crate::modsindex::list_slot_map(&lib);
+            let mut wanted: Vec<String> = Vec::new();
+            for arg in &args[2..] {
+                match arg.strip_prefix('@') {
+                    Some(list) => wanted.extend(std::fs::read_to_string(list).map_err(|e| format!("{list}: {e}"))?
+                        .lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned)),
+                    None => wanted.push(arg.clone()),
+                }
+            }
+            // group -> [slots, bare, unique, several, none, cards with a bare slot, bare in the mod id range,
+            //           bare in the vanilla id range]. **The last two are not the same finding.** An id below
+            //           100000 that no vanilla row holds is a gap in the lists we loaded, not a mod id a card
+            //           names without its GUID; counting them together would overstate what a bare-id fallback
+            //           could fix (2026-12-17: the first run of this counted a sub-parts id of 7 as a bare id).
+            let mut per_group: std::collections::BTreeMap<&'static str, [i64; 8]> = Default::default();
+            let (mut cards, mut unreadable) = (0i64, 0i64);
+            for path in &wanted {
+                let path = PathBuf::from(path);
+                let Ok(card) = crate::card::parse_card_outfit(&path, 0) else { unreadable += 1; continue };
+                cards += 1;
+                let mut groups_hit: std::collections::BTreeSet<&'static str> = Default::default();
+                for (group, category, id, property) in card.id_slots_all() {
+                    let row = per_group.entry(group).or_insert([0; 8]);
+                    row[0] += 1;
+                    if vanilla.get(category, id).is_some() { continue; }
+                    if card.resolves.iter().any(|r| r.category_no == category && r.names_card_id(id)) { continue; }
+                    row[1] += 1;
+                    if id >= 100_000 { row[6] += 1; } else { row[7] += 1; }
+                    groups_hit.insert(group);
+                    let declarers = slots.get(&(category, id)).map(Vec::as_slice).unwrap_or(&[]);
+                    match declarers.len() {
+                        0 => row[4] += 1,
+                        1 => row[2] += 1,
+                        _ => row[3] += 1,
+                    }
+                    println!("OKBAREALL slot\t{group}\t{category}\t{id}\t{}\t{}\t{property}\t{}",
+                        declarers.len(), declarers.join(","), path.display());
+                }
+                for group in groups_hit { per_group.entry(group).or_insert([0; 8])[5] += 1; }
+            }
+            for (group, row) in &per_group {
+                println!("OKBAREALL group\t{group}\tslots={}\tbare={}\tmod_id={}\tvanilla_id={}\tunique={}\t\
+                    several={}\tnone={}\tcards={}", row[0], row[1], row[6], row[7], row[2], row[3], row[4], row[5]);
+            }
+            println!("OKBAREALL total\tcards={cards}\tunreadable={unreadable}");
+        }
         "list-slot-stats" => {
             // list-slot-stats <library>: how much the load-order comparison actually decides. `CompatibilityResolve`
             // takes the FIRST declaring mod in load order (`Sideloader.cs:648` orders by manifest GUID), so the

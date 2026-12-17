@@ -38,6 +38,63 @@ impl CardInfo {
     /// category and id (`catalog_textures`, `face_texture`), so the property is what the logs and the recorded
     /// answers say, not what the match turns on. Clothes, sub parts and accessories are matched by property instead
     /// and are not in here yet -- they need the exact `outfit<N>.` prefix, which this card alone does not say.
+    /// **Every** slot this card names by id, with the category it belongs to and a group name for counting:
+    /// hair, clothes, sub parts, accessories, body and the face details. `bare_texture_slots` is the subset the
+    /// resolve step can already answer; this one is for measuring what extending it would cover, so it names the
+    /// slots whether or not anything answers them (the caller filters). Tool use only -- an open must keep using
+    /// `bare_texture_slots`, which is the set whose later lookups really do match on category and id.
+    ///
+    /// Clothes and accessories are per outfit: this reports the outfit the card was parsed for.
+    pub fn id_slots_all(&self) -> Vec<(&'static str, i32, i32, String)> {
+        let mut out: Vec<(&'static str, i32, i32, String)> = Vec::new();
+        let mut add = |group, category, id, property: String| out.push((group, category, id, property));
+        add("head", 100, self.head_id, "headId".into());
+        for (i, id) in self.hair_ids.iter().enumerate() {
+            add("hair", 101 + i as i32, *id, format!("ChaFileHair.{}",
+                ["HairBack", "HairFront", "HairSide", "HairOption"][i.min(3)]));
+        }
+        add("hair", 433, self.hair_gloss_id, "ChaFileHair.glossId".into());
+        // Clothes: top, bottom, bra, shorts, gloves, pantyhose, socks, shoes (inner and outer share 112).
+        for (i, id) in self.clothes_ids.iter().enumerate().take(9) {
+            add("clothes", [105, 106, 107, 108, 109, 110, 111, 112, 112][i], *id, format!("clothes.parts.{i}.id"));
+        }
+        for (i, id) in self.sub_parts_id.iter().enumerate().take(6) {
+            add("sub parts", [200, 201, 202, 210, 211, 212][i], *id, format!("subPartsId.{i}"));
+        }
+        for (i, part) in self.accessory.iter().enumerate() {
+            if part.type_id >= 121 && part.type_id <= 130 {
+                add("accessory", part.type_id, part.id, format!("accessory{i}.ChaFileAccessory.PartsInfo.id"));
+            }
+        }
+        for (group, category, id, property) in [
+            ("body", 420, self.body_detail_id, "ChaFileBody.detailId"),
+            ("body", 423, self.nip_id, "ChaFileBody.nipId"),
+            ("body", 424, self.underhair_id, "ChaFileBody.underhairId"),
+            ("face", 400, self.detail_id, "ChaFileFace.detailId"),
+            ("face", 401, self.eyeshadow_id, "ChaFileMakeup.eyeshadowId"),
+            ("face", 402, self.cheek_id, "ChaFileMakeup.cheekId"),
+            ("face", 403, self.lip_id, "ChaFileMakeup.lipId"),
+            ("face", 404, self.lip_line_id, "ChaFileFace.lipLineId"),
+            ("face", 406, self.eyebrow_id, "ChaFileFace.eyebrowId"),
+            ("face", 407, self.white_id, "ChaFileFace.whiteId"),
+            ("face", 410, self.hl_up_id, "ChaFileFace.hlUpId"),
+            ("face", 411, self.hl_down_id, "ChaFileFace.hlDownId"),
+            ("face", 412, self.eyeline_up_id, "ChaFileFace.eyelineUpId"),
+            ("face", 413, self.eyeline_down_id, "ChaFileFace.eyelineDownId"),
+            ("face", 414, self.nose_id, "ChaFileFace.noseId"),
+            ("face", 415, self.mole_id, "ChaFileFace.moleId"),
+        ] { add(group, category, id, property.into()); }
+        for (i, id) in self.pupil_ids.iter().enumerate() {
+            add("face", 408, *id, format!("ChaFileFace.Pupil{}", i + 1));
+        }
+        for (i, id) in self.paint_ids.iter().enumerate() {
+            add("face", 405, *id, format!("ChaFileMakeup.PaintID{}", i + 1));
+        }
+        // 0 is both a real id and what an unset field reads as (see `bare_texture_slots`).
+        out.retain(|(_, _, id, _)| *id > 0);
+        out
+    }
+
     pub fn bare_texture_slots(&self) -> Vec<(i32, i32, String)> {
         let mut out = vec![
             (406, self.eyebrow_id, "eyebrowId"),
