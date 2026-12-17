@@ -83,6 +83,13 @@ local bench = path.join(path.parent(opts.exe), "ok-card-open-bench.exe")
 
 local function cards_of(input)
   if path.is_dir(input) then return path.glob(input, "*.png") end
+  -- **A single card is not a list.** Handed `.../C050.png`, the loop below read the PNG's own bytes as card paths
+  -- and the run then reported three FAILs with mojibake names and real-looking `OKSTRICT error` text -- a wrong
+  -- usage that produces a plausible failure report rather than an error (2026-12-18). One card goes in a list file.
+  if input:lower():match("%.png$") then
+    error(("%s is one card, and this takes a folder or a list file. For a single card, write its path into a " ..
+      "file and pass that: Tools\\lua\\lua.exe Tools\\ok_cards.lua verify <list.txt>"):format(input), 0)
+  end
   local out = {}
   for line in io.lines(input) do if line:match("%S") then out[#out + 1] = line end end
   return out
