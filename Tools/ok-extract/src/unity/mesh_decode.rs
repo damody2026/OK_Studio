@@ -210,6 +210,49 @@ pub(crate) fn decode_vertex_colors(mesh: &unity_asset_decode::mesh::Mesh) -> Vec
     }).collect()
 }
 
+/// The largest side of a mesh's bounding box, counting only finite coordinates. **Zero means the mesh has no
+/// extent at all** -- every vertex is the same point, or none of them is a finite number. That, and not any
+/// fixed distance from the origin, is what "this mesh is empty" means: a mesh authored at 1e-5 scale and
+/// enlarged by its prefab's Transform draws exactly like one authored at 1.0 (2026-12-17; the old guard asked
+/// `|x|+|y|+|z| > 0.0001` and so dropped those whole, which is why a set of hair accessories never appeared
+/// although the mod's own list and bundle were right there).
+pub(crate) fn position_extent(pos: &[[f32; 3]]) -> f32 {
+    let mut lo = [f32::INFINITY; 3];
+    let mut hi = [f32::NEG_INFINITY; 3];
+    for p in pos {
+        for a in 0..3 {
+            if p[a].is_finite() { lo[a] = lo[a].min(p[a]); hi[a] = hi[a].max(p[a]); }
+        }
+    }
+    (0..3).map(|a| if hi[a] > lo[a] { hi[a] - lo[a] } else { 0.0 }).fold(0.0f32, f32::max)
+}
+
+#[test]
+fn tiny_meshes_are_not_empty_and_real_rubbish_still_is() {
+    // ① The case that was broken: a cube 2e-5 across. Every vertex is nearer the origin than the old guard's
+    // 0.0001, so the old rule called the whole mesh empty; the new rule sees an extent and keeps it.
+    let tiny: Vec<[f32; 3]> = [
+        [-1e-5, -1e-5, -1e-5], [1e-5, -1e-5, -1e-5], [1e-5, 1e-5, -1e-5], [-1e-5, 1e-5, -1e-5],
+        [-1e-5, -1e-5, 1e-5], [1e-5, -1e-5, 1e-5], [1e-5, 1e-5, 1e-5], [-1e-5, 1e-5, 1e-5],
+    ].to_vec();
+    assert!(position_extent(&tiny) > 0.0, "a mesh authored at a tiny scale has an extent");
+    let old_rule_keeps = |p: &[[f32; 3]]| p.iter().any(|v| v[0].abs() + v[1].abs() + v[2].abs() > 0.0001);
+    assert!(!old_rule_keeps(&tiny), "and the rule this replaced really did drop it (the negative control)");
+
+    // ② The real vertex 0 of the accessory this was measured on, scaled up as its prefab does: still an extent.
+    let measured = vec![[-8.8e-06, 7.9e-06, 5.05e-05], [1.2e-05, -3.0e-06, 2.0e-05], [0.0, 0.0, 0.0]];
+    assert!(position_extent(&measured) > 0.0);
+
+    // ③ **Rubbish must still be rejected** -- that is what the guard was for, and it stays.
+    assert_eq!(position_extent(&[]), 0.0, "no vertices");
+    assert_eq!(position_extent(&[[1.0, 2.0, 3.0]; 8]), 0.0, "every vertex the same point");
+    assert_eq!(position_extent(&[[0.0; 3]; 8]), 0.0, "all zero");
+    assert_eq!(position_extent(&[[f32::NAN; 3]; 8]), 0.0, "all NaN");
+    assert_eq!(position_extent(&[[f32::INFINITY, f32::NEG_INFINITY, f32::NAN]; 4]), 0.0, "all inf/NaN");
+    // A finite pair among NaNs is a real extent: the mesh is partly broken, not absent.
+    assert!(position_extent(&[[f32::NAN; 3], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]]) > 0.0);
+}
+
 pub(crate) fn channel_layout(mesh: &unity_asset_decode::mesh::Mesh) -> (Vec<usize>, Vec<usize>) {
     let n = mesh.vertex_data.vertex_count as usize;
     let data = &mesh.vertex_data.data_size;
@@ -546,7 +589,9 @@ pub fn mesh_to_obj(name: &str, pos: &[[f32; 3]], uv: &[[f32; 2]], idx: &[u32]) -
     for t in uv {
         s.push_str(&format!("vt {} {}\n", t[0], t[1]));
     }
-    let has_uv = uv.len() == pos.len() && uv.iter().any(|t| t[0].abs() + t[1].abs() > 0.0001);
+    // Same shape as the extent guard above: "does this channel exist" must not be answered by how BIG the
+    // numbers are. A UV set packed into a tiny corner of the atlas is still a UV set (2026-12-17).
+    let has_uv = uv.len() == pos.len() && uv.iter().any(|t| t[0] != 0.0 || t[1] != 0.0);
     for tri in idx.chunks_exact(3) {
         if tri[0] == tri[1] || tri[1] == tri[2] || tri[0] == tri[2] {
             continue;
@@ -923,8 +968,51 @@ pub(crate) fn decoded_from_object(
         eprintln!("ok-extract: mesh omitted name={} vertices={} indices={} source_vertices={} data={} warnings={:?}",mesh.name,pos.len(),idx.len(),mesh.vertex_data.vertex_count,mesh.vertex_data.data_size.len(),object.typetree_warnings());
         return None;
     }
-    if !pos.iter().any(|p| p[0].abs() + p[1].abs() + p[2].abs() > 0.0001) {
-        eprintln!("ok-extract: mesh omitted all-zero positions name={} vertices={} data={} warnings={:?}",mesh.name,pos.len(),mesh.vertex_data.data_size.len(),object.typetree_warnings());
+    // **A mesh is empty when it has no EXTENT, not when it sits near the origin.** This guard used to ask
+    // whether any vertex was further than 0.0001 from the origin, which is a question about scale, not about
+    // whether the mesh exists: a mesh authored at a tiny scale and enlarged by its prefab's Transform (Unity
+    // draws it the same either way) was dropped whole. Measured 2026-12-17 on a hair accessory whose vertex 0
+    // is (-8.8e-06, 7.9e-06, 5.05e-05) with 218276 nonzero bytes of perfectly good vertex data: the reader
+    // showed those characters bald while the mod's own list and bundle were right there, and the log blamed
+    // the archive (`zip bundle parsed but 0 meshes`). Degenerate is now "every vertex is the same point",
+    // which is scale-free and needs no threshold at all. NaN/inf still count as no extent.
+    let extent = position_extent(&pos);
+    if extent <= 0.0 {
+        // **Say whether the positions are somewhere else.** Unity packs a compressed mesh's positions into
+        // `m_CompressedMesh.m_Vertices` (a PackedBitVector) and leaves `m_VertexData` empty of them, so a
+        // decoder that only reads the vertex stream gets zeros -- and this guard then drops a mesh that is
+        // perfectly good. Without these numbers "all-zero positions" does not say whose fault it is
+        // (2026-12-17: `mesh_4_72.nr`, 3553 vertices, 255816 bytes of data, no typetree warnings).
+        let number = |root: &str, key: &str| object.class.properties().get(root)
+            .and_then(|v| match v { unity_asset_core::UnityValue::Object(f) => f.get(key), _ => None })
+            .and_then(|v| match v { unity_asset_core::UnityValue::Object(f) => f.get("m_NumItems"), _ => v.as_i64().map(|_| v).map(|v| v) })
+            .and_then(|v| v.as_i64()).unwrap_or(-1);
+        let compression = object.class.properties().get("m_MeshCompression")
+            .and_then(|v| v.as_i64()).unwrap_or(-1);
+        eprintln!("ok-extract: mesh omitted, no extent at all (every vertex the same point) name={} vertices={} data={} compression={} compressed_vertices={} compressed_uv={} warnings={:?}",
+            mesh.name, pos.len(), mesh.vertex_data.data_size.len(), compression,
+            number("m_CompressedMesh", "m_Vertices"), number("m_CompressedMesh", "m_UV"),
+            object.typetree_warnings());
+        // The channel table decides where and how positions are read. Unity's vertex FORMAT enumeration is not
+        // the same in every version, so one table read with another version's meaning gives zeros from perfectly
+        // good bytes -- print what we actually got, per channel.
+        if let Some(unity_asset_core::UnityValue::Object(vd)) = object.class.properties().get("m_VertexData") {
+            if let Some(unity_asset_core::UnityValue::Array(chans)) = vd.get("m_Channels") {
+                for (i, c) in chans.iter().enumerate().take(10) {
+                    eprintln!("ok-extract:   channel {i} {c:?}");
+                }
+            }
+            if let Some(v) = vd.get("m_Streams") { eprintln!("ok-extract:   streams {v:?}"); }
+            if let Some(v) = vd.get("m_VertexCount") { eprintln!("ok-extract:   vertex count {v:?}"); }
+        }
+        // A buffer of the right LENGTH full of zeros and a buffer that was never filled look the same from
+        // "all-zero positions". Count the bytes.
+        {
+            let d = &mesh.vertex_data.data_size;
+            let nonzero = d.iter().filter(|b| **b != 0).count();
+            eprintln!("ok-extract:   vertex data {} bytes, {} of them nonzero, first 24 = {:02x?}",
+                d.len(), nonzero, &d[..d.len().min(24)]);
+        }
         return None;
     }
     let uv = decode_uvs(&mesh);

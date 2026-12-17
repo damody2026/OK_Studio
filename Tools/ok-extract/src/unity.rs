@@ -4473,13 +4473,57 @@ impl ParsedBundle {
         }
         // The prefab's meshes do not depend on the card; the worn clothes
         // state does. Record the former, apply the latter here.
-        if self.library_model() && self.prefab_directory().proves_no_meshes(main_data) { return (Vec::new(), None); }
+        // **Which gate answered "no meshes" has to be visible.** `zip bundle parsed but 0 meshes` says the
+        // bundle was parsed, so it reads as "we looked inside and there was nothing" -- but this gate returns
+        // before anything inside the bundle is consulted, and a third-party prefab is not in the base library's
+        // prefab directory at all. Nobody could tell those two apart from the log (2026-12-17, the 19 cards whose
+        // hair accessory is in the mod's own list yet never drawn).
+        if self.library_model() && self.prefab_directory().proves_no_meshes(main_data) {
+            crate::ffi::ffi_log(1, &format!(
+                "ok-extract: prefab directory says this prefab has no meshes, bundle not consulted main_data={main_data}"));
+            if std::env::var_os("OK_DIAG").is_some() {
+                eprintln!("ok-extract: prefab directory says this prefab has no meshes, bundle not consulted main_data={main_data}");
+            }
+            return (Vec::new(), None);
+        }
         // Exact spelling: some prefab lookups are case-sensitive (a different
         // spelling can fall through to the fuzzy mesh-name search).
-        let (mut picked, chains) = crate::oklib::memo_packed(self.lib.as_ref(), "meshes_for_maindata", &(main_data, include_disabled),
+        let (mut picked, mut chains) = crate::oklib::memo_packed(self.lib.as_ref(), "meshes_for_maindata", &(main_data, include_disabled),
             || crate::oklib::timed("#meshes unfiltered", || self.meshes_for_maindata_unfiltered(main_data, include_disabled)),
             |(m, c)| { let mut m = m.clone(); self.strip_mesh_textures(&mut m); (m, c.clone()) },
             |(m, _)| self.restore_mesh_textures(m));
+        // **An empty recorded answer is not an answer.** The library can hold `meshes_for_maindata = []` for a
+        // prefab (a third-party mod converted into the library once, when its bundle did not resolve), and the
+        // replay then returns "no meshes" without ever reading the bundle we are holding in our hands. The card
+        // reader showed those characters bald while the mod's own list and bundle were right there, and the log
+        // said `zip bundle parsed but 0 meshes`, which reads as "we looked inside" (2026-12-17; measured as
+        // `memo replay meshes_for_maindata args=kea bytes=68` against 246923 bytes for a working one).
+        // `OKLIB_REFRESH` cannot rescue an open: it is honoured only while RECORDING (`oklib::memo_packed`).
+        // So: when the answer is empty and we DO have a live bundle, ask the bundle. No author is special-cased
+        // -- the rule is "a live source outranks an empty record", and it costs work only in the broken case.
+        if picked.is_empty() {
+            if std::env::var_os("OK_DIAG").is_some() {
+                eprintln!("ok-extract: empty answer for prefab {main_data}; files={} (a live bundle is only ours to ask when this is not 0)",
+                    self.files.len());
+            }
+        }
+        if picked.is_empty() && !self.files.is_empty() {
+            let (live, live_chains) = self.meshes_for_maindata_unfiltered(main_data, include_disabled);
+            if std::env::var_os("OK_DIAG").is_some() {
+                eprintln!("ok-extract: asked the bundle itself for prefab {main_data}: {} meshes", live.len());
+            }
+            if !live.is_empty() {
+                crate::ffi::ffi_log(1, &format!(
+                    "ok-extract: the library recorded no meshes for prefab {main_data}, but its bundle has {} -- using the bundle",
+                    live.len()));
+                if std::env::var_os("OK_DIAG").is_some() {
+                    eprintln!("ok-extract: the library recorded no meshes for prefab {main_data}, but its bundle has {} -- using the bundle",
+                        live.len());
+                }
+                picked = live;
+                chains = live_chains;
+            }
+        }
         self.clothes_state_filter(&mut picked, &chains, clothes_category);
         self.prefer_normal_renderer_material(&mut picked);
         if let Some(e) = self.model_edits() { self.apply_mesh_edits(&e, main_data, &mut picked); }
@@ -4502,7 +4546,20 @@ impl ParsedBundle {
             .filter_map(|id| self.meshes.borrow().get(id).cloned())
             .collect();
         if picked.is_empty() {
+            // **The prefab named renderers and we still have nothing: say so, with the ids.** Until 2026-12-17
+            // this path was silent, so a prefab whose Mesh objects fail to decode (they live in a dependency
+            // bundle or `.resS` that is not here) looked exactly like a prefab with no renderers at all --
+            // and the caller then printed `zip bundle parsed but 0 meshes`, which blames the archive.
+            if !ids.is_empty() && std::env::var_os("OK_DIAG").is_some() {
+                let decoded = self.meshes.borrow().len();
+                eprintln!("ok-extract: prefab {main_data} names {} renderer mesh(es) and none of them decoded (decoded cache={decoded}); ids={:?}",
+                    ids.len(), ids.iter().take(8).collect::<Vec<_>>());
+            }
             picked = self.decode_meshes_named(main_data);
+            if picked.is_empty() && !ids.is_empty() {
+                crate::ffi::ffi_log(1, &format!(
+                    "ok-extract: prefab {main_data} names {} renderer mesh(es) but none could be decoded", ids.len()));
+            }
         }
         for m in picked.iter_mut() {
             if let Some(rs) = mesh_renderers.get(&m.path_id) {
@@ -4850,6 +4907,22 @@ impl ParsedBundle {
                     let stream = mesh_stream_bytes(&object, &self.files);
                     if let Some(mesh) = decoded_from_object(&object, &ver, stream.as_deref(), &ser.unity_version) {
                         self.meshes.borrow_mut().insert(info.path_id, mesh);
+                    } else if std::env::var_os("OK_DIAG").is_some() {
+                        // **A mesh that will not decode has to say so.** Three ways to end up with nothing were
+                        // silent here: the object not being in the file at all, `scene_object` erroring, and the
+                        // decoder returning None. The caller then printed `zip bundle parsed but 0 meshes`,
+                        // which blames the archive for a decode we never managed (2026-12-17).
+                        eprintln!("ok-extract: mesh {} did not decode (unity {}, stream bytes {})",
+                            info.path_id, ser.unity_version,
+                            stream.as_deref().map(|s| s.len() as i64).unwrap_or(-1));
+                    }
+                }
+                if std::env::var_os("OK_DIAG").is_some() {
+                    let have: Vec<i64> = need.iter().copied()
+                        .filter(|id| !ser.objects.iter().any(|o| o.path_id == *id && o.type_id == MESH_CLASS_ID)).collect();
+                    if !have.is_empty() {
+                        eprintln!("ok-extract: {} needed mesh id(s) are not Mesh objects of this file (external={}): {:?}",
+                            have.len(), external.len(), have.iter().take(6).collect::<Vec<_>>());
                     }
                 }
                 let missing: Vec<i64> = ids

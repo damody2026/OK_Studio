@@ -95,9 +95,14 @@ pub(crate) fn emit<'a>(game:&'a Path,card:&'a CardInfo,outfit:i32,source:&Source
         // A real file on disk, not `gamefs::metadata`: under a base library the recorded index answers for archives
         // the machine does not have (`base_v1\mods\...` need not exist), and saying "holds no mesh" about an archive
         // nobody has sends the reader looking in the wrong place.
+        // **Do not blame the archive for a mesh we could not build.** The archive is on this machine and its own
+        // list names the id, so "holds no mesh for it" is a claim about the file that we have not established --
+        // and it sent three sessions looking inside zipmods that were perfectly fine (2026-12-17: the prefab's
+        // renderer and vertex data were both there; a guard of ours dropped the mesh for being small). What we
+        // can say is what happened on our side: we read it and got nothing out of it.
         let why=if source_name.is_empty() {"the entry names no archive"}
             else if !source.zip.as_deref().is_some_and(|p|p.is_file()) {"its archive is not on this machine"}
-            else {"its archive holds no mesh for it"};
+            else {"we read its archive and could not build a mesh from it"};
         crate::outfit_gaps::report_empty_slot(outfit,role,source.category,source.id,
             source.guid.as_deref().unwrap_or(""),&source_name,why);
     }

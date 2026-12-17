@@ -1495,7 +1495,10 @@ pub(crate) fn body_proxy_capsules(skel: &Skeleton) -> Vec<crate::px::OkPxCapsule
     let seg = |out: &mut Vec<crate::px::OkPxCapsule>, a: Option<[f32; 3]>, b: Option<[f32; 3]>, ratio: f32| {
         if let (Some(a), Some(b)) = (a, b) {
             let len = vlen(vsub(b, a));
-            if len > 1e-4 { out.push(crate::px::OkPxCapsule { a, b, radius: len * ratio }); }
+            // "Is this a segment at all" must not be answered by how BIG it is: a character (or a part) authored
+            // at a tiny scale has bones shorter than any fixed epsilon and would silently get no colliders.
+            // Zero length and NaN are the only real degenerate cases (2026-12-17, with the mesh extent guard).
+            if len.is_finite() && len > 0.0 { out.push(crate::px::OkPxCapsule { a, b, radius: len * ratio }); }
         }
     };
     for side in ["L", "R"] {

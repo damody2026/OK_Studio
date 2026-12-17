@@ -3903,6 +3903,11 @@ where A: serde::Serialize + ?Sized, R: serde::Serialize + serde::de::Deserialize
             crate::unity::with_texture_plans(|| bincode::deserialize::<R>(&raw)) };
         if let Ok(mut value) = read {
             if store.mode == Mode::Replay { store.hits.fetch_add(1, Ordering::Relaxed); }
+            // Note for whoever debugs a replayed answer next: `OKLIB_REFRESH` is honoured only while
+            // RECORDING (see how `stored` is computed above), so setting it on an OPEN silently does nothing.
+            // An open that replays an old EMPTY answer is reported where it matters instead -- see
+            // `meshes_for_maindata_with_clothes_kind`, which asks the live bundle when the record is empty
+            // (2026-12-17). A line here for every memo hit was far too noisy to keep.
             let _ = from_pack;
             if !CONVERTING.load(Ordering::Relaxed) {
                 let _seg = crate::unity::segment("memo/unpack");
@@ -5522,6 +5527,64 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             for m in &models { for (q, n) in &m.3 { *queries.entry(q.clone()).or_default() += n; } }
             println!("OKLIB MODELS count={} bytes={} records={}", models.len(), bytes, models.iter().map(|m| m.1).sum::<usize>());
             for (q, n) in queries { println!("  {q:32} {n}"); }
+        }
+        "mod-list" => {
+            // mod-list <zipmod> [needle]: the list files inside a zipmod, and the rows of the csv ones (only rows
+            // containing <needle> when given). **"The id is / is not in the mod's own list" has to be read, not
+            // inferred**: an open that cannot draw an item says so in several different ways, and none of them
+            // proves what the archive declares (協調者 2026-12-17: 看 csv 不看推論).
+            let zip = PathBuf::from(args.get(1).ok_or("zipmod path required")?);
+            if !zip.is_file() { return Err(format!("{} is not a file", zip.display())); }
+            let needle = args.get(2).cloned().unwrap_or_default();
+            let files = crate::mods::zipmod_list_files(&zip);
+            println!("OKMODLIST {} list file(s) in {}", files.len(), zip.display());
+            for (name, bytes) in &files {
+                if name.to_ascii_lowercase().ends_with(".csv") {
+                    let text = String::from_utf8_lossy(bytes);
+                    let rows: Vec<&str> = text.lines()
+                        .filter(|l| needle.is_empty() || l.contains(&needle)).collect();
+                    println!("  {name}  ({} bytes, {} row(s){})", bytes.len(), rows.len(),
+                        if needle.is_empty() { String::new() } else { format!(" matching {needle}") });
+                    for row in rows.iter().take(40) { println!("      {}", row.trim_end()); }
+                } else {
+                    println!("  {name}  ({} bytes, a list bundle -- not a csv)", bytes.len());
+                }
+            }
+        }
+        "empty-answers" => {
+            // empty-answers <lib> <query> [max bytes]: every model holding a record of <query> whose payload is at
+            // most <max bytes> (default 256), with the argument it answers. **A recorded EMPTY answer is the thing
+            // that cannot be told apart from a real one by reading the log**: the open replays it and never looks
+            // at the live source, and `OKLIB_REFRESH` does not help, because it is honoured only while recording.
+            // Written for 2026-12-17, where the library held `meshes_for_maindata(kea) = 68 bytes` for a hair
+            // accessory of a third-party mod while the mod's own bundle had the mesh all along.
+            let lib = lib.ok_or("library directory required")?;
+            let query = args.get(2).cloned().ok_or("query required (e.g. meshes_for_maindata)")?;
+            let limit: u32 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(256);
+            let mut hits = 0usize;
+            let mut models = 0usize;
+            let shards = std::fs::read_dir(lib.join("models")).map_err(|e| e.to_string())?;
+            for shard in shards.flatten() {
+                let Ok(files) = std::fs::read_dir(shard.path()) else { continue };
+                for file in files.flatten() {
+                    let path = file.path();
+                    let Some(id) = path.file_stem().and_then(|s| s.to_str()).and_then(id_from_hex) else { continue };
+                    models += 1;
+                    let model = load_model(&path, false);
+                    for ((q, arg), loc) in &model.entries {
+                        if *q != query { continue; }
+                        let size: u32 = match loc {
+                            Loc::Packed(_, n) => *n,
+                            Loc::Chunks(parts) => parts.iter().map(|(_, n)| *n).sum(),
+                        };
+                        if size <= limit {
+                            hits += 1;
+                            println!("OKLIB EMPTY {} {} bytes={size} args={}", hex(&id), q, describe_args(arg));
+                        }
+                    }
+                }
+            }
+            println!("OKLIB EMPTY done: {hits} record(s) of {query} at most {limit} bytes, over {models} model(s)");
         }
         "shared-ignore" | "split-local" => {
             // shared-ignore <lib> [shared mods list]: writes <lib>/models/.gitignore, the list of the library's models
