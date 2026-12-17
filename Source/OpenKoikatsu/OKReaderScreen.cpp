@@ -941,8 +941,10 @@ void UOKReaderScreen::Mirror(UWidget* Source,UDreamWidget* Into,bool bInRow)
 		C->Source=Source;C->Companion=Search;
 		if(Search&&Search->Input)
 		{
-			Search->Input->SetPlaceholder(FText::FromString(OKReaderT(TEXT("reader.anim.search_motions"))));
-			OwnPlaceholders.Add(TPair<FString,TWeakObjectPtr<UOKDreamControl>>(TEXT("reader.anim.search_motions"),Search));
+			// 這個搜尋框掛在**每一個** OKMotionComboBox 上，不只動作清單（光影頁的陰影風格也是一個），
+			// 所以字不能寫「搜尋動作」—— 走查 C14 在光影頁看到的就是那一句，跟那頁無關。
+			Search->Input->SetPlaceholder(FText::FromString(OKReaderT(TEXT("reader.ui.search_list"))));
+			OwnPlaceholders.Add(TPair<FString,TWeakObjectPtr<UOKDreamControl>>(TEXT("reader.ui.search_list"),Search));
 			// Not kept across a rebuild of its panel: measured 2026-11-18 (ui_type while playing motions, switching outfit,
 			// drawers, tabs and cards) and no panel holding it was mirrored again; SyncAll logs it if one ever is.
 			Search->Input->GetOnTextChangedEvent().AddWeakLambda(C,[C](const FString& Text){C->Filter=Text.TrimStartAndEnd();C->Sync();});

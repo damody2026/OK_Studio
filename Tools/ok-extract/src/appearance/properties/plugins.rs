@@ -155,6 +155,14 @@ fn visit_with(v:&Value,path:&str,labels:&str,ids:&[J],color:bool,outfit:usize,ou
   _=>{}
  }
 }
+/// 不是缺口、也不該列進「尚未支援」的區段。報告那一行的意思是「有人該去看一下這個外掛的資料」，
+/// 所以**我們自己寫的**與**由別條路管的**不算：
+/// - `OpenKoikatsu.AppearanceSource`：讀卡器自己寫進卡的來源記錄，列出來等於程式在說自己不支援自己
+///   （2026-12-18 走查 C2，卡 A 一開就看到）。
+/// - `com.bepis.sideloader.universalautoresolver`：sideloader 的 GUID 對照表，由 mod 解析那條路讀，
+///   不是使用者會去編的參數；存過一次之後它也被列進去，看的人以為存檔弄壞了卡。
+const NOT_A_GAP:&[&str]=&["OpenKoikatsu.AppearanceSource","com.bepis.sideloader.universalautoresolver"];
+
 /// Properties of the KKEx sections we know, plus the keys of the sections we do **not** know: those are reported,
 /// never walked. A card carrying an unlisted section used to lose it silently (that is how `KSOX` went unnoticed),
 /// so the caller shows the key and whoever sees it can add the row to `PLUGIN_SECTIONS`.
@@ -162,6 +170,7 @@ pub(super)fn catalog(blocks:&BTreeMap<String,Vec<u8>>,outfit:usize,out:&mut Vec<
  let mut unknown=Vec::new();
  if let Some(b)=blocks.get("KKEx"){let v=decode(b)?;if let Some(m)=v.as_map(){for(k,v)in m.iter(){
   let Some(name)=k.as_str() else{continue};
+  if NOT_A_GAP.contains(&name){continue}
   let Some(s)=section(name) else{unknown.push(name.to_string());continue};
   // The group name is `title_id`, not part of `label`: one translated prefix for the whole group beats a
   // Chinese literal glued onto every row (which no translation pass would ever find).

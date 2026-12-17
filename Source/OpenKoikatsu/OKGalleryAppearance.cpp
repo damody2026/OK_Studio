@@ -1,4 +1,4 @@
-﻿#include "OKGalleryWidget.h"
+#include "OKGalleryWidget.h"
 #include "OKBusyProgress.h"
 #include "OKReaderText.h"
 #include "KKTextureLifetimeLog.h"
@@ -318,6 +318,9 @@ void UOKCharacterController::RefreshAppearanceCatalog(bool bSelectNewestSlot){
   return;
  }
  if(AppearanceRootButton)AppearanceRootButton->SetVisibility(ESlateVisibility::Collapsed);
+ // 上一頁的格子與縮圖先清掉：不清的話切到頭髮頁的那幾秒，左邊還掛著「配件欄 11／頭飾」和配件的縮圖，
+ // 看的人以為新頁沒反應（2026-12-18 走查 C11）。清的是畫面，不是資料（失敗時原本的清單還在）。
+ if(AppearanceGrid)AppearanceGrid->ClearChildren();AppearanceButtons.Reset();AppearanceTextures.Reset();
  bAppearanceBusy=true;AppearanceCatalogStarted=FPlatformTime::Seconds();AppearanceCatalogShownSecond=-1;TickAppearanceCatalogStatus();auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),TEXT("catalog"));R->SetStringField(TEXT("card"),Entries[SelectedIndex].Path);R->SetNumberField(TEXT("outfit"),OutfitIndex);
  const int32 Selection=SelectedIndex,Outfit=OutfitIndex,Generation=LoadGeneration;
  RunAppearanceRequest(R,[Selection,Outfit,Generation,bSelectNewestSlot](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Error){G->bAppearanceBusy=false;G->AppearanceCatalogStarted=0;if(Selection!=G->SelectedIndex||Outfit!=G->OutfitIndex||Generation!=G->LoadGeneration)return;if(!Data){G->AppearanceStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.catalog_failed"))+Error));return;}
@@ -376,7 +379,11 @@ void UOKCharacterController::RebuildAppearancePage(){
  AppearancePage=FMath::Clamp(AppearancePage,0,FMath::Max(0,(AppearanceFiltered.Num()-1)/32));++AppearancePageGeneration;AppearanceGrid->ClearChildren();AppearanceButtons.Reset();AppearanceTextures.Reset();
  for(int32 At=AppearancePage*32;At<FMath::Min((AppearancePage+1)*32,AppearanceFiltered.Num());++At){auto Item=AppearanceItems[AppearanceFiltered[At]];auto E=Item->GetObjectField(TEXT("entry"));auto* B=WidgetTree->ConstructWidget<UOKAppearanceButton>();B->Owner=this;B->ItemKey=Item->GetStringField(TEXT("key"));B->OnClicked.AddDynamic(B,&UOKAppearanceButton::SelectItem);B->SetToolTipText(FText::FromString(E->GetStringField(TEXT("name"))+TEXT("\n")+Item->GetStringField(TEXT("source"))));
   B->bChosen=AppearanceSelectedKeys.FindRef(AppearanceTargetKey)==B->ItemKey;if(B->bChosen)B->SetBackgroundColor(FLinearColor(.95,.45,.25));auto* Box=WidgetTree->ConstructWidget<USizeBox>();Box->SetWidthOverride(124);auto* Col=WidgetTree->ConstructWidget<UVerticalBox>();Box->SetContent(Col);B->SetContent(Box);
-  B->Thumbnail=WidgetTree->ConstructWidget<UImage>();B->Thumbnail->SetDesiredSizeOverride(FVector2D(104,104));auto* ThumbBox=WidgetTree->ConstructWidget<USizeBox>();ThumbBox->SetWidthOverride(104);ThumbBox->SetHeightOverride(104);ThumbBox->SetContent(B->Thumbnail);Col->AddChild(ThumbBox);B->ThumbnailStatus=WidgetTree->ConstructWidget<UTextBlock>();B->ThumbnailStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.thumb_loading"))));B->ThumbnailStatus->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",12));Col->AddChild(B->ThumbnailStatus);auto* Text=WidgetTree->ConstructWidget<UTextBlock>();{auto A=MakeShared<FJsonObject>();A->SetNumberField(TEXT("id"),E->GetIntegerField(TEXT("id")));A->SetStringField(TEXT("source"),OKReaderT(Item->GetStringField(TEXT("source")).IsEmpty()?TEXT("reader.appearance.stock"):TEXT("reader.appearance.mod")));Text->SetText(FText::FromString(OKReaderMsg(TEXT("reader.appearance.tile_caption"),A)));}Text->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",14));Text->SetAutoWrapText(true);Col->AddChild(Text);B->Caption=Text;AppearanceGrid->AddChild(B);AppearanceButtons.Add(B);
+  B->Thumbnail=WidgetTree->ConstructWidget<UImage>();B->Thumbnail->SetDesiredSizeOverride(FVector2D(104,104));auto* ThumbBox=WidgetTree->ConstructWidget<USizeBox>();ThumbBox->SetWidthOverride(104);ThumbBox->SetHeightOverride(104);ThumbBox->SetContent(B->Thumbnail);Col->AddChild(ThumbBox);B->ThumbnailStatus=WidgetTree->ConstructWidget<UTextBlock>();B->ThumbnailStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.thumb_loading"))));B->ThumbnailStatus->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",12));Col->AddChild(B->ThumbnailStatus);auto* Text=WidgetTree->ConstructWidget<UTextBlock>();{auto A=MakeShared<FJsonObject>();A->SetNumberField(TEXT("id"),E->GetIntegerField(TEXT("id")));A->SetStringField(TEXT("source"),OKReaderT(Item->GetStringField(TEXT("source")).IsEmpty()?TEXT("reader.appearance.stock"):TEXT("reader.appearance.mod")));
+  // 目錄有名字就用名字：3,546 個格子幾乎都寫「類型 N · 模組」，而套用之後狀態列寫得出真名 —— 同一份資料，
+  // 只是這裡一直沒讀（提示字串早就讀了 `entry.name`）。沒有名字的才退回編號（2026-12-18 走查 B3）。
+  const FString Named=E->GetStringField(TEXT("name"));A->SetStringField(TEXT("name"),Named);
+  Text->SetText(FText::FromString(OKReaderMsg(Named.IsEmpty()?TEXT("reader.appearance.tile_caption"):TEXT("reader.appearance.tile_caption_named"),A)));}Text->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",14));Text->SetAutoWrapText(true);Col->AddChild(Text);B->Caption=Text;AppearanceGrid->AddChild(B);AppearanceButtons.Add(B);
  }
  {auto A=MakeShared<FJsonObject>();A->SetNumberField(TEXT("page"),AppearancePage+1);A->SetNumberField(TEXT("pages"),FMath::Max(1,(AppearanceFiltered.Num()+31)/32));AppearancePageText->SetText(FText::FromString(OKReaderMsg(TEXT("reader.appearance.page_of"),A)));}
  {auto A=MakeShared<FJsonObject>();A->SetNumberField(TEXT("count"),AppearanceFiltered.Num());AppearanceStatus->SetText(FText::FromString(OKReaderMsg(TEXT("reader.appearance.item_count"),A)+CurrentAppearanceNote()));}

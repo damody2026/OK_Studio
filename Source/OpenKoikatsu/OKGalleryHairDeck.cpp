@@ -44,7 +44,10 @@ void UOKCharacterController::GenerateHairDeckHair(const FString& ImageIn)
 	HairDeckImage=Image;
 	if(bHairDeckBusy){HairDeckStatus=OKReaderT(TEXT("reader.hair.still_running"));return;}
 	if(!PreviewActor){HairDeckStatus=OKReaderT(TEXT("reader.hair.open_a_card"));return;}
-	if(ImageIn.TrimStartAndEnd().IsEmpty()||!FPaths::FileExists(Image)){HairDeckStatus=OKReaderT(TEXT("reader.hair.no_reference"))+Image;return;}
+	// 沒填與填錯是兩件事：沒填的時候把「現在的資料夾」當成找不到的檔案路徑貼出來，看的人以為程式壞了
+ // （2026-12-18 走查 C12：訊息是「找不到參考圖：C:/…/Binaries/Win64/」）。沒填就說請先選一張。
+ if(ImageIn.TrimStartAndEnd().IsEmpty()){HairDeckStatus=OKReaderT(TEXT("reader.hair.pick_reference"));return;}
+ if(!FPaths::FileExists(Image)){HairDeckStatus=OKReaderT(TEXT("reader.hair.no_reference"))+Image;return;}
 	const FString Exe=OKHairDeckExe();
 	if(Exe.IsEmpty()){TArray<FString> Tried;OKFindTool(TEXT("ok-hairdeck"),&Tried);HairDeckStatus=OKReaderT(TEXT("reader.hair.no_exe"))+FString::Join(Tried,TEXT("\n"));return;}
 	const FString Out=FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/TEXT("HairDeck")/FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S")));

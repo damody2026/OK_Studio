@@ -1,3 +1,16 @@
+## 2026-12-18 PowerShell 的 `cd` 不會改 .NET 的工作目錄：`[IO.File]::WriteAllText` 用相對路徑寫到了**另一棵樹**
+
+`cd C:\portable\OpenKoikatsu` 之後 `[IO.File]::ReadAllText('Source/OpenKoikatsu/OKReaderScreen.cpp')` 讀到的是
+**`E:\OpenKoikatsu`** 底下那個檔 —— PowerShell 的 `Set-Location` 只改 PowerShell 自己的位置，**.NET 的
+`Environment.CurrentDirectory` 還停在行程啟動時的目錄**（這個 session 是 E）。於是那次 `WriteAllText` 把
+C 樹要的改動寫進了 E 樹，而且因為 `Select-String` 讀的是 C 樹那個檔，看起來像「替換沒有生效」，我還重跑了一次。
+
+兩個後果都踩到了：**別組的工作樹被我改了一行**（`git status` 在 E 看得到，已 `git checkout --` 還原），而
+**我自己的改動一直沒有生效**。規矩：在這種多棵樹的機器上，`[IO.File]`、`Get-Content -LiteralPath`、
+`cargo --manifest-path` 這些**一律給絕對路徑**；要用相對路徑就用 PowerShell 自己的 cmdlet（`Get-Content`、
+`Set-Content`），不要用 .NET 的靜態方法。改完之後**讀回來確認**（`Contains(...)` 印出 true／false），
+不要只看 `Select-String` 的輸出——它讀的可能是另一個檔。
+
 ## 2026-12-18 讀卡器編輯器：七頁從 11-19 起只存在於內建備援；而「左眼複製到右眼」從寫下來那天起每張卡都失敗
 
 **① 七頁在 pages.json 裡沒有。** 讀卡器的頁面改走 `Config/ReaderEditor/pages.json` 之後（`a1377c52b`，
