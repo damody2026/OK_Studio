@@ -1482,6 +1482,13 @@ pub fn read_dir<P: AsRef<Path>>(path: P) -> io::Result<std::vec::IntoIter<io::Re
                 if added {
                     mark_fallback_used();
                     if let Some(o) = recording_overlay() { o.index.lock().unwrap().dirs.insert(key.clone(), list.clone()); }
+                } else if crate::okstrict::converting() && is_mods_key(&key) {
+                    // A listing the library's own records answered, with nothing added from the tree: it used to be
+                    // left out of the card's pack, and the guard above then refuses the library's copy to the card's
+                    // own open -- so the card fails with `GAMEFS read_dir mods/<shared mod>` and draws nothing, while
+                    // the conversion reports it as made (2026-12-17, every freshly converted card that uses a shared
+                    // mod folder: `mods/betterpenetration`). What a conversion read, the card it writes must carry.
+                    if let Some(o) = recording_overlay() { o.index.lock().unwrap().dirs.insert(key.clone(), list.clone()); }
                 }
                 // An original card's open: only the archives it needs (NarrowMods).
                 // No enumerated metadata: this listing is the library's record, merged and filtered, so it does not

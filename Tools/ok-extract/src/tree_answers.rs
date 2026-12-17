@@ -28,10 +28,28 @@ static RECORDING: AtomicBool = AtomicBool::new(false);
 /// (mods folder of the recorded open, answers).
 static RECORD: Mutex<Option<(String, Table)>> = Mutex::new(None);
 
-/// Starts logging the answers opens of `game_root` take from its mods tree.
+/// The other mods folders this recording's archives may lie under: a conversion records against the library
+/// (`begin(lib)`), while the archives it reads come from the installation it converts from, and since the library
+/// gained `mods_index.db` (2026-11-24) they are named by their **real path in that installation** (a point query, not
+/// the library's mount). Those paths are under neither of the prefixes a single string can hold, so `relative` refused
+/// every one of them and `record_guids` dropped the whole `guids` answer -- silently, with the card reported as
+/// converted. Every OK card made from a card that names mods then opened with
+/// `okLt guids (N, never asked: <all of them>)` and drew nothing (2026-12-17, `Tania_R[OH]ss`; 90 of 90 recordings
+/// dropped). `with_zipmods_view` adds the tree it actually reads here.
+static ALSO: Mutex<Option<String>> = Mutex::new(None);
+
+/// Starts logging the answers opens of `game_root` take from its mods tree. It does **not** touch `ALSO`: the open's
+/// own tree is registered by `with_zipmods_view`, which runs before this (clearing it here wiped the registration).
 pub fn begin(game_root: &Path) {
     *RECORD.lock().unwrap_or_else(|e| e.into_inner()) = Some((mods_prefix(&game_root.join("mods")), Table::new()));
     RECORDING.store(true, Ordering::Relaxed);
+}
+
+/// The mods folder the open about to run really reads (see `ALSO`); each open replaces it. Independent of recording,
+/// because it is known before recording starts. Never replaces the prefix answers are expressed relative to: a path
+/// under either root records the same way, so an OK card made before this reads exactly as it did.
+pub fn use_tree(mods_dir: &Path) {
+    *ALSO.lock().unwrap_or_else(|e| e.into_inner()) = Some(mods_prefix(mods_dir));
 }
 
 /// Stops logging; the `okLt` payload (zstd of the answers).
@@ -234,8 +252,22 @@ fn mods_prefix(mods_dir: &Path) -> String { mods_dir.to_string_lossy().into_owne
 pub fn relative(path: &Path) -> Option<String> {
     let record = RECORD.lock().unwrap_or_else(|e| e.into_inner());
     let (prefix, _) = record.as_ref()?;
+    let mut roots = vec![prefix.clone()];
+    roots.extend(ALSO.lock().unwrap_or_else(|e| e.into_inner()).clone());
+    roots.into_iter().find_map(|prefix| under(path, &prefix))
+}
+
+/// `path` relative to one mods folder, the way gamefs keys compare (case and separators do not matter: a tree walk and
+/// a listing spell one archive differently, and `mods_index.db` hands back `<root>\mods\` joined with a `/` path).
+fn under(path: &Path, prefix: &str) -> Option<String> {
     let text = path.to_string_lossy();
-    if let Some(rest) = text.strip_prefix(prefix.as_str()) { return Some(rest.to_owned()); }
+    // The rest has to begin at a separator, or a sibling folder whose name merely starts the same way counts as being
+    // inside: `<root>/modsomething/x.zipmod` stripped against `<root>/mods` left `omething/x.zipmod`, which would be
+    // recorded as an archive of the mods folder and rebased onto some other file entirely (found by the test below,
+    // 2026-12-17; the normalised branch below already guarded this).
+    if let Some(rest) = text.strip_prefix(prefix).filter(|r| r.starts_with('/') || r.starts_with('\\')) {
+        return Some(rest.to_owned());
+    }
     let (path, prefix) = (crate::gamefs::normalize(path), crate::gamefs::normalize(Path::new(prefix)));
     path.strip_prefix(prefix.as_str()).filter(|rest| rest.starts_with('/')).map(str::to_owned)
 }
@@ -305,6 +337,43 @@ mod tests {
         assert_eq!(crate::oklib::png_chunk(&b, CHUNK), Some(&b"two"[..]));
         assert_eq!(crate::oklib::card_identity(&b).unwrap(), id);
         assert_eq!(b.windows(4).filter(|w| *w == CHUNK).count(), 1);
+    }
+}
+
+#[cfg(test)]
+mod under_tests {
+    use super::*;
+
+    /// The shape of the 2026-12-17 silence: `mods_index.db` answers a GUID with `<root>\mods` joined with the `/` path
+    /// it stores, so one archive is spelled `D:/Game\mods\Sideloader Modpack/Augh/x.zipmod`. Against the library's
+    /// prefix it is nowhere, and `record_guids` drops **the whole answer** when one path cannot be expressed -- so
+    /// every OK card made from a card that names mods carried no `guids` row and opened as
+    /// `okLt guids (N, never asked: <all of them>)`.
+    ///
+    /// This pins the pure half: a path under a root is relative to it however either is spelled, and a path under no
+    /// root is None (which must stay None -- an answer relative to nothing cannot be rebased at open time). The wiring
+    /// half (the open registering its own tree with `use_tree`) is global state, which tests may not take, so it is
+    /// pinned by the loud `OKGUIDREC nothing recorded` line in `mods::record_guids` instead: a conversion that drops
+    /// an answer says so, with the paths, instead of writing a card that cannot open.
+    #[test]
+    fn an_archive_is_relative_to_its_root_however_either_is_spelled() {
+        let mixed = Path::new(r"D:/KoikatuSunshinezz\mods\Sideloader Modpack/Augh/[Augh] Shadows.zipmod");
+        // The root as `game.join("mods")` spells it on Windows: forward slashes from the command line, a backslash
+        // from `join`. The exact-text strip answers this one.
+        assert_eq!(under(mixed, r"D:/KoikatuSunshinezz\mods"),
+            Some(r"\Sideloader Modpack/Augh/[Augh] Shadows.zipmod".to_owned()));
+        // The same root spelled the other way: only the normalised comparison can see it, and `gamefs::normalize`
+        // lowercases (gamefs keys compare that way), so this branch answers in its own case.
+        assert_eq!(under(mixed, "D:/KoikatuSunshinezz/mods"),
+            Some("/sideloader modpack/augh/[augh] shadows.zipmod".to_owned()));
+        assert_eq!(under(mixed, r"D:\KoikatuSunshinezz\mods"),
+            Some("/sideloader modpack/augh/[augh] shadows.zipmod".to_owned()));
+        // The library's own mods folder, which is what a conversion records against: this archive is not under it,
+        // and that is exactly the case that used to take the whole answer down with it.
+        assert_eq!(under(mixed, r"E:\OpenKoikatsu\Content\IndependentResources\base_v1\mods"), None);
+        // A sibling directory whose name merely starts the same way is not a root of it.
+        assert_eq!(under(mixed, "D:/KoikatuSunshinezz/mods_old"), None);
+        assert_eq!(under(Path::new("D:/KoikatuSunshinezz/modsomething/x.zipmod"), "D:/KoikatuSunshinezz/mods"), None);
     }
 }
 

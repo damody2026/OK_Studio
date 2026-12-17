@@ -2728,6 +2728,10 @@ fn with_zipmods_view<R>(lib: &Path, game: &Path, card: &Path, extra: &[PathBuf],
     ensure_library(lib)?;
     let (game, settings) = zipmod_source(game);
     let game = game.as_path();
+    // The tree this open really reads: a conversion records its answers against the library (`tree_answers::begin`),
+    // but the archives come from here, so the recorder has to know this root too or it cannot express a single one of
+    // them and drops the answer (tree_answers::ALSO says what that cost).
+    crate::tree_answers::use_tree(&game.join("mods"));
     let mut roots = Vec::new();
     let dir = CARD_DIR.with(|c| c.borrow().clone()).or_else(|| card.parent().map(Path::to_path_buf));
     // A library with no shared-mods list used to turn the view off, and an open then read the whole tree -- the same

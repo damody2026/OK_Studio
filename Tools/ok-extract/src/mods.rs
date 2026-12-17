@@ -796,9 +796,32 @@ fn find_guids_inner(mods_dir: &Path, wanted: Option<&std::collections::HashSet<S
 /// The answer to one `guids` question written into the card being recorded (nothing when not recording, or when an
 /// archive lies outside the mods folder and cannot be named relative to it).
 fn record_guids(found: &HashMap<String, PathBuf>, question: &str) {
+    if std::env::var_os("OK_DIAG").is_some() {
+        eprintln!("ok-extract: OKGUIDREC call recording={} found={} question={}",
+            crate::tree_answers::recording(), found.len(), &question[..question.len().min(120)]);
+    }
     if !crate::tree_answers::recording() { return; }
     let rows: Option<Vec<(String, String)>> = found.iter().map(|(g, p)| crate::tree_answers::relative(p).map(|z| (g.clone(), z))).collect();
     if let Some(mut rows) = rows { rows.sort(); crate::tree_answers::record("guids", question.as_bytes(), &rows); }
+    else {
+        // The alarm that was missing. One archive whose path the recorder cannot express takes the **whole** answer
+        // down, and the conversion still reports the card as made: what comes out opens with
+        // `okLt guids (N, never asked: <all of them>)` and draws nothing of what the card names. Said in both logs,
+        // because the CLI never sees `ffi_log` and the reader never sees `eprintln!`; capped, because before the fix
+        // it was 90 lines for one card.
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SAID: AtomicU64 = AtomicU64::new(0);
+        let nth = SAID.fetch_add(1, Ordering::Relaxed);
+        if nth < 3 {
+            let outside: Vec<String> = found.iter().filter(|(_, p)| crate::tree_answers::relative(p).is_none())
+                .map(|(g, p)| format!("{g}={}", p.display())).collect();
+            let line = format!("ok-extract: OKGUIDREC nothing recorded for {} guid(s) -- the card being made will not \
+                open: {} archive(s) under no mods folder this recording knows: {}",
+                found.len(), outside.len(), outside.join(" "));
+            eprintln!("{line}");
+            crate::ffi::ffi_log(1, &line);
+        }
+    }
 }
 
 /// The GUIDs of a card on a tree the index does not serve: the index gives the file names, one listing of the tree
