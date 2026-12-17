@@ -63,10 +63,16 @@ bool FOKTextureBudgetFits::RunTest(const FString&)
     TestTrue(TEXT("it comes back inside the budget"),D.PixelBytes<=Budget);
     TestEqual(TEXT("PixelBytes agrees with the textures it kept"),int64(D.PixelBytes),int64(TotalOf(D)));
     // The whole point: nothing is dropped. A texture with no pixels is the black character this change exists to stop.
+    // The second assertion is guarded by the first rather than written straight after it: a failed `TestTrue` does
+    // **not** stop a UE automation test, so an unguarded `Mips[0]` on an empty array takes the whole run down with
+    // "Array index out of bounds" -- and a run that crashes reports no results at all, not a failure. The reverse
+    // test on 2026-12-17 did exactly that, which is how this was found.
     for(int32 I=0;I<D.Textures.Num();++I)
     {
-        TestTrue(*FString::Printf(TEXT("texture %d still has pixels"),I),D.Textures[I].Mips.Num()>=1);
-        TestTrue(*FString::Printf(TEXT("texture %d's top mip is not empty"),I),D.Textures[I].Mips[0].BGRA.Num()>0);
+        const bool bHasLevel=D.Textures[I].Mips.Num()>=1;
+        TestTrue(*FString::Printf(TEXT("texture %d still has pixels"),I),bHasLevel);
+        if(bHasLevel)
+            TestTrue(*FString::Printf(TEXT("texture %d's top mip is not empty"),I),D.Textures[I].Mips[0].BGRA.Num()>0);
     }
     // The face is read by the eye; the normal and the mask are not. Whatever had to go, it went from them first.
     TestTrue(TEXT("the normal gave up more levels than the face"),
@@ -150,8 +156,11 @@ bool FOKTextureBudgetImpossible::RunTest(const FString&)
 
     OKFitRuntimeTexturesToPixelBudget(D,16);
 
-    TestTrue(TEXT("the texture still has a level"),D.Textures[0].Mips.Num()>=1);
-    TestTrue(TEXT("that level still has pixels"),D.Textures[0].Mips[0].BGRA.Num()>0);
+    const bool bHasLevel=D.Textures[0].Mips.Num()>=1;
+    TestTrue(TEXT("the texture still has a level"),bHasLevel);
+    // Guarded for the same reason as above: a failed TestTrue carries on, and `Mips[0]` on an empty array crashes
+    // the run instead of failing it.
+    if(bHasLevel)TestTrue(TEXT("that level still has pixels"),D.Textures[0].Mips[0].BGRA.Num()>0);
     TestEqual(TEXT("PixelBytes still agrees with what is there"),int64(D.PixelBytes),int64(TotalOf(D)));
     return true;
 }

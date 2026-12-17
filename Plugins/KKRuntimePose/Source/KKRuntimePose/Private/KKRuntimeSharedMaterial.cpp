@@ -469,9 +469,21 @@ bool OKPrepareRuntimeSharedMaterialBinding(const FKKRuntimeMaterialPart& P,const
  // material was authored with. 尼托克丽丝's `clothes_bot` was dropped by it on 2026-12-17 -- the cloth in front of
  // her hips was simply absent, which is a worse answer than drawing it in the family's default colours.
  // A property that is present but broken is still a failure; that is the checks below, and they say which.
+ // **One broken value costs that value, not the garment.** Each of the checks below used to `return Fail(...)`, so
+ // a single NaN in one of a card's hundreds of properties deleted the whole part from the character. What a value
+ // falls back to is never picked here: skipping it leaves the parent material's own authored default in place, and
+ // those were written per property (white for a picture, a flat normal for a normal, whatever each mask wants).
+ // Every skip is counted and the count is said out loud at the end -- a defect that disappears from the picture must
+ // not also disappear from the record.
+ int32 Defaults=0;TArray<FString> DefaultedNames;
+ auto UseDefault=[&](const FString& Name,const TCHAR* Why)
+ {
+  ++Defaults;
+  if(DefaultedNames.Num()<8)DefaultedNames.Add(FString::Printf(TEXT("%s (%s)"),*Name,Why));
+ };
  if(Root->TryGetObjectField(TEXT("material"),Mat)){
-  if((*Mat)->TryGetObjectField(TEXT("floats"),Floats))for(const auto& F:(*Floats)->Values){double X;if(!F.Value->TryGetNumber(X)||!FMath::IsFinite(X))return Fail(TEXT("Shared material scalar nonfinite"));Values.Add(FString(F.Key),FLinearColor(X,0,0,0));}
-  if((*Mat)->TryGetObjectField(TEXT("colors"),Colors))for(const auto& F:(*Colors)->Values){const TArray<TSharedPtr<FJsonValue>>* A=nullptr;if(!F.Value->TryGetArray(A)||A->Num()!=4)return Fail(TEXT("Shared material color invalid"));FLinearColor V;for(int32 C=0;C<4;++C){double X;if(!(*A)[C]->TryGetNumber(X)||!FMath::IsFinite(X))return Fail(TEXT("Shared material color nonfinite"));(&V.R)[C]=X;}Values.Add(FString(F.Key),V);}
+  if((*Mat)->TryGetObjectField(TEXT("floats"),Floats))for(const auto& F:(*Floats)->Values){double X;if(!F.Value->TryGetNumber(X)||!FMath::IsFinite(X)){UseDefault(FString(F.Key),TEXT("scalar not a finite number"));continue;}Values.Add(FString(F.Key),FLinearColor(X,0,0,0));}
+  if((*Mat)->TryGetObjectField(TEXT("colors"),Colors))for(const auto& F:(*Colors)->Values){const TArray<TSharedPtr<FJsonValue>>* A=nullptr;if(!F.Value->TryGetArray(A)||A->Num()!=4){UseDefault(FString(F.Key),TEXT("colour is not four numbers"));continue;}FLinearColor V;bool bOk=true;for(int32 C=0;C<4;++C){double X;if(!(*A)[C]->TryGetNumber(X)||!FMath::IsFinite(X)){bOk=false;break;}(&V.R)[C]=X;}if(!bOk){UseDefault(FString(F.Key),TEXT("colour has a non-finite channel"));continue;}Values.Add(FString(F.Key),V);}
   // Measures this hop, not its shadow downstream: FJsonObject's `Values` compares keys case-insensitively
   // (`JsonObject.cpp:68-70`/`:159-161`, and `SparseSet.h.inl:496-512` replaces the whole element, so the
   // later key *and* value win), and the case-sensitive map above is filled by iterating that already-folded
@@ -496,24 +508,24 @@ bool OKPrepareRuntimeSharedMaterialBinding(const FKKRuntimeMaterialPart& P,const
  // the program's own factor is 1 here: a 0.6 hair-shadow overlay otherwise drew at 0.36.
  if(Recipe==EKKRuntimeMaterialRecipe::ForgeStudioAlpha)Values.Add(TEXT("_alpha"),FLinearColor(1,0,0,0));
  // Host overrides (FKKRuntimeMaterialPart::Overrides: OK Studio item colours) replace the source material's values.
- for(const auto& O:P.Overrides){if(!FMath::IsFinite(O.Value.R)||!FMath::IsFinite(O.Value.G)||!FMath::IsFinite(O.Value.B)||!FMath::IsFinite(O.Value.A))return Fail(TEXT("Shared material override nonfinite"));Values.Add(O.Key,O.Value);}
+ for(const auto& O:P.Overrides){if(!FMath::IsFinite(O.Value.R)||!FMath::IsFinite(O.Value.G)||!FMath::IsFinite(O.Value.B)||!FMath::IsFinite(O.Value.A)){UseDefault(O.Key,TEXT("override has a non-finite channel"));continue;}Values.Add(O.Key,O.Value);}
  // Eye streams own native neutral-gaze affine transforms; do not apply
  // their rotation/overlay ST twice in the source pixel program.
  const auto* EyeUVPrepared=P.Values.Find(TEXT("_OKEyeUVPrepared"));const bool bUsesEyeDraw=P.EyeDraw!=0||EyeUVPrepared!=nullptr;
  if(Recipe==EKKRuntimeMaterialRecipe::ForgeEye||Recipe==EKKRuntimeMaterialRecipe::KoikanoEye||(Recipe==EKKRuntimeMaterialRecipe::KKUTSEye&&bUsesEyeDraw)){
   const auto* Prepared=P.Values.Find(TEXT("_OKEyeUVPrepared"));if(!Prepared||Prepared->X!=1)return Fail(TEXT("Runtime iris sampling UV contract missing"));
   if(Recipe!=EKKRuntimeMaterialRecipe::KKUTSEye){const auto* Expression=P.Values.Find(TEXT("_OKEyeExpressionUVPrepared"));if(!Expression||Expression->X!=1)return Fail(TEXT("Runtime expression UV contract missing"));}
-  if(Recipe==EKKRuntimeMaterialRecipe::KoikanoEye){const auto* Color=P.Values.Find(TEXT("_EyeColor"));if(!Color||Color->ContainsNaN())return Fail(TEXT("Koikano resolved iris color missing/nonfinite"));Values.Add(TEXT("_Color"),FLinearColor(Color->X,Color->Y,Color->Z,Color->W));Values.Add(TEXT("_rotation1"),FLinearColor(.5,0,0,0));Values.Add(TEXT("_rotation2"),FLinearColor(.5,0,0,0));}
+  if(Recipe==EKKRuntimeMaterialRecipe::KoikanoEye){const auto* Color=P.Values.Find(TEXT("_EyeColor"));if(!Color||Color->ContainsNaN())UseDefault(TEXT("_EyeColor"),TEXT("iris colour missing or non-finite"));else Values.Add(TEXT("_Color"),FLinearColor(Color->X,Color->Y,Color->Z,Color->W));Values.Add(TEXT("_rotation1"),FLinearColor(.5,0,0,0));Values.Add(TEXT("_rotation2"),FLinearColor(.5,0,0,0));}
   Values.Add(TEXT("_rotation"),FLinearColor(0,0,0,0));Values.Add(TEXT("_overtex1_ST"),FLinearColor(1,1,0,0));Values.Add(TEXT("_overtex2_ST"),FLinearColor(1,1,0,0));
   const TCHAR* Keys[]={TEXT("_MainTex_ST"),TEXT("_EyeLayerColor0"),TEXT("_EyeLayerColor1"),TEXT("_EyeHighlight")};const TCHAR* Targets[]={TEXT("_MainTex_ST"),TEXT("_overcolor1"),TEXT("_overcolor2"),TEXT("_isHighLight")};
-  for(int32 I=0;I<4;++I){const auto* V=P.Values.Find(Keys[I]);if(!V||V->ContainsNaN())return Fail(TEXT("Runtime resolved iris values missing/nonfinite"));Values.Add(Targets[I],FLinearColor(V->X,V->Y,V->Z,V->W));}
+  for(int32 I=0;I<4;++I){const auto* V=P.Values.Find(Keys[I]);if(!V||V->ContainsNaN()){UseDefault(Keys[I],TEXT("iris value missing or non-finite"));continue;}Values.Add(Targets[I],FLinearColor(V->X,V->Y,V->Z,V->W));}
  }
  // Skin's legacy transport contains card-resolved properties; source metadata
  // is the prefab before character customization. Resolve before color conversion.
  if(Recipe==EKKRuntimeMaterialRecipe::KoikanoSkin||Recipe==EKKRuntimeMaterialRecipe::ForgeSkin||((Recipe==EKKRuntimeMaterialRecipe::KKUTS||Recipe==EKKRuntimeMaterialRecipe::KKUTSAlpha||Recipe==EKKRuntimeMaterialRecipe::KKUSS||Recipe==EKKRuntimeMaterialRecipe::KKUSSAlpha)&&(P.Role==TEXT("body")||P.Role==TEXT("head")))){
   const TCHAR* Keys[]={TEXT("_OverColor1"),TEXT("_OverColor2"),TEXT("_SpecularColor"),TEXT("_ShadowExtend"),TEXT("_NormalDetailScale"),TEXT("_FaceNormal"),TEXT("_FaceShadow"),TEXT("_LineTexOn"),TEXT("_SpecularHeight"),TEXT("_SpecularPower"),TEXT("_SpecularPowerNail"),TEXT("_NoTexSpecular"),TEXT("_NipSize"),TEXT("_NipSpecular"),TEXT("_NormalDetail_ST")};
   const TCHAR* Targets[]={TEXT("_overcolor1"),TEXT("_overcolor2"),TEXT("_SpecularColor"),TEXT("_ShadowExtend"),TEXT("_DetailNormalMapScale"),TEXT("_FaceNormalG"),TEXT("_FaceShadowG"),TEXT("_linetexon"),TEXT("_SpeclarHeight"),TEXT("_SpecularPower"),TEXT("_SpecularPowerNail"),TEXT("_notusetexspecular"),TEXT("_nipsize"),TEXT("_nip_specular"),TEXT("_NormalMapDetail_ST")};
-  for(int32 I=0;I<UE_ARRAY_COUNT(Keys);++I)if(const auto* V=P.Values.Find(Keys[I])){if(V->ContainsNaN())return Fail(TEXT("Resolved skin property nonfinite"));Values.Add(Targets[I],FLinearColor(V->X,V->Y,V->Z,V->W));}
+  for(int32 I=0;I<UE_ARRAY_COUNT(Keys);++I)if(const auto* V=P.Values.Find(Keys[I])){if(V->ContainsNaN()){UseDefault(Keys[I],TEXT("skin property non-finite"));continue;}Values.Add(Targets[I],FLinearColor(V->X,V->Y,V->Z,V->W));}
  }
  FKKRuntimeMaterialBinding B;B.Scalars.Add(TEXT("__OK_RuntimeMaterialSchema"),1);B.Scalars.Add(TEXT("__OK_RuntimeMaterialFamily"),float(Recipe)+(Outline?128:0));if(Outline)B.Scalars.Add(TEXT("__OK_OutlineApprox"),OKRuntimeOutlineApprox());
  // Cards lower-case MaterialEditor's property names, and writing one takes the real property's place (`_color` for
@@ -642,6 +654,12 @@ bool OKPrepareRuntimeSharedMaterialBinding(const FKKRuntimeMaterialPart& P,const
    if(Items[I].Split(TEXT("="),&K,&V)){const float X=FCString::Atof(*V);if(float* S=B.Scalars.Find(*K))*S=X;else if(FLinearColor* C=B.Vectors.Find(*K))*C=FLinearColor(X,X,X,X);}
    else B.Textures.Remove(*Items[I]);
    UE_LOG(LogTemp,Display,TEXT("OK shared dbg part=%s %s"),*P.Name,*Items[I]);}}
+ // One line per part that had to fall back, so a card that quietly drifts towards defaults is visible in a sweep of
+ // 500 rather than only in whoever happens to look at that character. Silence here means nothing was defaulted.
+ if(Defaults>0)
+  UE_LOG(LogTemp,Warning,TEXT("Shared material: part %s (%s) used the material's own default in %d place(s): %s%s"),
+   *P.Name,*P.Role,Defaults,*FString::Join(DefaultedNames,TEXT(", ")),
+   Defaults>DefaultedNames.Num()?TEXT(", ..."):TEXT(""));
  Out=MoveTemp(B);Error.Reset();return true;
 }
 UMaterialInstanceDynamic* OKCreateRuntimeSharedMaterial(const FKKRuntimeMaterialPart& P,TConstArrayView<UTexture2D*> Textures,UMaterialInterface* Parent,const FKKRuntimeMaterialScene& Scene,FString& Error,bool Outline){
