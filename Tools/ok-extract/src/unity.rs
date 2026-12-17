@@ -6152,6 +6152,20 @@ pub fn pick_maindata<'a>(meshes: &'a [ExtractedMesh], main_data: &str) -> Option
         })
 }
 
+/// Picks by the **mesh asset's** name -- and the original picks by the **GameObject's**.
+///
+/// `ChaReference.cs:231-241` finds a head's parts with `findAssist.GetObjectFromName("cf_O_face")` and friends,
+/// i.e. by the GameObject the renderer sits on; the mesh under it may be called anything.
+/// `[NewBie]Asagi_Igawa_Head` is such a head -- GameObject `cf_O_face`, mesh `face_020` (measured with
+/// `--oklib prefab-dir … cf_O_face face_020`: `cf_O_face gameobject=true mesh=false`) -- so the head path's
+/// adoption test says that bundle has no face and the vanilla head is worn instead: the card gets a face that is
+/// not hers (2026-12-17).
+///
+/// **Matching `renderer_names` here is not the fix**, and it was tried: a mod head may draw one mesh asset from
+/// several renderers (this one draws `face_020` from four), so every head slot that asks -- face, brows, eyes --
+/// is handed the same mesh and emits it again, and the vanilla face keeps being emitted beside them. Doing it as
+/// the original does means picking the (mesh, renderer) pair, taking that renderer's own material, and honouring
+/// `m_Enabled`/`activeSelf`; that is its own change, with the head path's name-keyed slots behind it.
 pub fn pick_named<'a>(meshes: &'a [ExtractedMesh], want: &str) -> Option<&'a ExtractedMesh> {
     let mut best: Option<&ExtractedMesh> = None;
     for m in meshes {
@@ -6167,6 +6181,7 @@ pub fn pick_named<'a>(meshes: &'a [ExtractedMesh], want: &str) -> Option<&'a Ext
 
     best
 }
+
 
 /// The face: the `cf_O_face` renderer (the largest, as pick_named), its first submesh. ChaControl puts the face texture
 /// on that renderer's `material` (materials[0]); a head mod can draw its eyes, lashes, mouth and neck as further

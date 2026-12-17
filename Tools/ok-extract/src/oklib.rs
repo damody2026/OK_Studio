@@ -5664,6 +5664,42 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                 }
             }
         }
+        "head-of" => {
+            // head-of <library> <card|@list>…: which head each card wears -- the vanilla one, or a mod's, and then
+            // which archive, bundle and prefab. The head path adopts a mod head only when the prefab holds a
+            // **mesh** called `cf_O_face`, while the original looks for a **GameObject** of that name
+            // (`ChaReference.cs:231-241`), so a head mod that renames its mesh is worn by the game and not by us.
+            // This counts how many heads and how many cards that is, before anything is changed for them.
+            // Tool only: it loads the whole mods catalogue, which an open may never do.
+            let lib = lib.ok_or("library directory required")?;
+            let _ = &lib;
+            let vanilla = crate::list::load_characustom_dir_shared(&game.join("abdata/list/characustom"));
+            let mods = crate::list::load_mods_catalog(&game.join("mods"));
+            let mut wanted: Vec<String> = Vec::new();
+            for arg in &args[2..] {
+                match arg.strip_prefix('@') {
+                    Some(list) => wanted.extend(std::fs::read_to_string(list).map_err(|e| format!("{list}: {e}"))?
+                        .lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned)),
+                    None => wanted.push(arg.clone()),
+                }
+            }
+            let (mut cards, mut vanilla_heads, mut mod_heads, mut unknown) = (0, 0, 0, 0);
+            for path in &wanted {
+                let Ok(card) = crate::card::parse_card_outfit(std::path::Path::new(path), 0) else { continue };
+                cards += 1;
+                let id = card.head_id;
+                if vanilla.get(100, id).is_some() { vanilla_heads += 1; continue; }
+                match mods.get(100, id) {
+                    Some(e) => {
+                        mod_heads += 1;
+                        println!("OKHEAD mod\t{id}\t{}\t{}\t{}\t{}", e.name, e.main_ab, e.main_data,
+                            e.extra.get("__zip").map(String::as_str).unwrap_or("-"));
+                    }
+                    None => { unknown += 1; println!("OKHEAD absent\t{id}\t{path}"); }
+                }
+            }
+            println!("OKHEAD total\tcards={cards}\tvanilla={vanilla_heads}\tmod={mod_heads}\tnot installed={unknown}");
+        }
         "bare-ids" => {
             // bare-ids <library> <card>…: for each card, the face slots it stores as a bare id -- no GUID beside it
             // and no row in the vanilla lists -- and whether any installed mod declares that category and id, which
@@ -5753,6 +5789,35 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             // `Haruno Chika` and `小柴郡`). **An empty directory and a directory that lists other things are two
             // different answers**, and nothing printed them apart. Tool only: it parses the archive, which an open
             // with a library does not do.
+            // `@<file>`: one `zip<TAB>bundle<TAB>main_data` a line, because a path with CJK folders does not
+            // survive a Windows command line built by another process (`io.popen` hands cmd mojibake and it
+            // answers "The system cannot find the path specified" -- 124 of 124 heads failed that way,
+            // 2026-12-17). Every row prints its own `OKPREFABDIR row` line first so the answers can be matched up.
+            if let Some(list) = args.get(1).and_then(|a| a.strip_prefix('@')) {
+                let text = std::fs::read_to_string(list).map_err(|e| format!("{list}: {e}"))?;
+                let names: Vec<&String> = args[2..].iter().collect();
+                for row in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+                    let mut it = row.split('\t');
+                    let (Some(zip), Some(ab), Some(main)) = (it.next(), it.next(), it.next()) else {
+                        println!("OKPREFABDIR badrow\t{row}"); continue;
+                    };
+                    println!("OKPREFABDIR row\t{zip}\t{ab}\t{main}");
+                    let Some(parsed) = crate::unity::parse_bundle_zip_cached(std::path::Path::new(zip), ab) else {
+                        println!("OKPREFABDIR no-bundle\t{zip}\t{ab}"); continue;
+                    };
+                    let dir = parsed.prefab_directory();
+                    println!("OKPREFABDIR\troots={}\tobjects={}\tmeshes={}", dir.roots.len(),
+                        dir.objects.iter().map(std::collections::BTreeSet::len).sum::<usize>(), dir.meshes.len());
+                    println!("OKPREFABDIR\tproves_no_meshes({main})\t{}", dir.proves_no_meshes(main));
+                    for name in &names {
+                        let key = name.to_ascii_lowercase();
+                        println!("OKPREFABDIR\tname\t{name}\tgameobject={}\tmesh={}",
+                            dir.contains(name) || dir.objects.iter().any(|o| o.contains(&key)),
+                            dir.meshes.contains(&key));
+                    }
+                }
+                return Ok(());
+            }
             let zip = PathBuf::from(args.get(1).ok_or("zipmod required")?);
             let ab = args.get(2).ok_or("bundle path required (e.g. chara/x.unity3d)")?;
             let Some(parsed) = crate::unity::parse_bundle_zip_cached(&zip, ab) else {
@@ -5772,6 +5837,17 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             println!("OKPREFABDIR\tmeshes\t{}", meshes.join(","));
             if let Some(main) = args.get(3) {
                 println!("OKPREFABDIR\tproves_no_meshes({main})\t{}", dir.proves_no_meshes(main));
+            }
+            // **GameObject or mesh?** The original finds a head's face, eyes and eyebrows by **GameObject** name
+            // (`ChaReference.cs:231-241`, `findAssist.GetObjectFromName`), while our head path decides whether to
+            // adopt a head mod by a **mesh** name (`pick_named(&ms, "cf_O_face")`). A mod head whose GameObject is
+            // `cf_O_face` and whose mesh is something else is a different bug from one that renames both, and
+            // nothing printed the two apart (2026-12-17, `[NewBie]Asagi_Igawa_Head`).
+            for name in args.iter().skip(4) {
+                let key = name.to_ascii_lowercase();
+                println!("OKPREFABDIR\tname\t{name}\tgameobject={}\tmesh={}",
+                    dir.contains(name) || dir.objects.iter().any(|o| o.contains(&key)),
+                    dir.meshes.contains(&key));
             }
         }
         "migrations" => {
