@@ -19,6 +19,46 @@ assert(path.is_file(path.join(pkg, 'PACKAGE.json')), 'no PACKAGE.json: ' .. pkg 
 
 local removed, kept = 0, 0
 
+-- **清乾净与毁证是同一个动作。** 2026-12-17：套件在扫卡途中 GPU 当机（fragment shader 的 MMU fault），
+-- 而那次当机**一个 crash dump 都没写出来** —— 唯一的证据就是那支 log。清包会把它一起清掉，而当时的崩溃
+-- 判准正好是「数 dump」，所以就算证据还在也不会有人去看。所以：**先把当机证据搬走，再清其余；搬不成功
+-- 就停下不清**（宁可留着脏的套件，也不要把唯一一份证据删掉）。
+local CRASH_MARKS = { 'GPU crash detected', 'Fatal error', 'DEVICE_HUNG', 'DEVICE_REMOVED', 'MMU Fault' }
+local function looks_like_crash(file)
+  local f = io.open(file, 'rb'); if not f then return false end
+  while true do
+    local chunk = f:read(1024 * 1024); if not chunk then break end
+    for _, mark in ipairs(CRASH_MARKS) do
+      if chunk:find(mark, 1, true) then f:close(); return mark end
+    end
+  end
+  f:close(); return false
+end
+local saved_evidence = 0
+local function keep_evidence(dir, into)
+  if not path.is_dir(dir) then return end
+  for _, name in ipairs(path.list(dir)) do
+    local full = path.join(dir, name)
+    if path.is_dir(full) then keep_evidence(full, into)
+    else
+      local why = name:lower():match('%.nv%-gpudmp$') and 'gpu dump'
+        or (name:lower():match('%.log$') and looks_like_crash(full))
+      if why then
+        path.mkdir(into)
+        local src = io.open(full, 'rb'); local data = src and src:read('a'); if src then src:close() end
+        local dst = data and io.open(path.join(into, name), 'wb')
+        if not dst then
+          error(('could not move the crash evidence %s to %s -- refusing to wipe, because this file is the only record of that crash (no dump is written for a GPU hang)')
+            :format(full, into))
+        end
+        dst:write(data); dst:close()
+        saved_evidence = saved_evidence + 1
+        print(('  kept crash evidence (%s)  %s'):format(why, name))
+      end
+    end
+  end
+end
+
 local function wipe(dir, what)
   if not path.is_dir(dir) then return end
   for _, name in ipairs(path.list(dir)) do
@@ -29,6 +69,17 @@ local function wipe(dir, what)
         if os.remove(full) then removed = removed + 1 else kept = kept + 1; print(('  COULD NOT REMOVE  %s'):format(full)) end
       end
     end
+  end
+end
+
+-- 0. 先搬证据。**这一步失败就整支停下**（上面 keep_evidence 会 error），不会走到任何一次删除。
+local evidence_dir = path.join(pkg, 'Saved/CrashEvidence')
+if not dry then
+  keep_evidence(path.join(pkg, 'Saved/Logs'), evidence_dir)
+  for _, stage in ipairs(path.is_dir(path.join(pkg, 'Saved/StreetSocial/Build'))
+      and path.list(path.join(pkg, 'Saved/StreetSocial/Build')) or {}) do
+    keep_evidence(path.join(pkg, 'Saved/StreetSocial/Build', stage, 'Windows/OpenKoikatsu/Saved/Logs'), evidence_dir)
+    keep_evidence(path.join(pkg, 'Saved/StreetSocial/Build', stage, 'Windows/OpenKoikatsu/Saved/Crashes'), evidence_dir)
   end
 end
 
@@ -51,8 +102,8 @@ for _, name in ipairs(stages) do
   end
 end
 
-print(('  %s: removed %d file(s), %d could not be removed, %d settings file(s) still present')
-  :format(dry and 'dry run' or 'reset', removed, kept, settings_seen))
+print(('  %s: removed %d file(s), %d could not be removed, %d settings file(s) still present, %d crash file(s) kept in Saved/CrashEvidence')
+  :format(dry and 'dry run' or 'reset', removed, kept, settings_seen, saved_evidence))
 if kept > 0 then os.exit(1) end
 if settings_seen > 0 and not dry then
   print('  the settings file is still there after the wipe: something re-created it (a game still running?)')
