@@ -36,7 +36,7 @@ FString MoveKey(int32 Slot, int32 Group, int32 Kind, int32 Axis)
 
 FString ParentKeyOf(int32 Slot) { return FString::Printf(TEXT("accessory.parts.%d.parentKey"), Slot); }
 
-TMap<FString, FObject> RegistryRows(UOKCharacterController* G)
+TMap<FString, FObject> AccessoryRegistryRows(UOKCharacterController* G)
 {
 	TMap<FString, FObject> Out;
 	for (const TSharedPtr<FJsonValue>& V : OKCharacterMCPRegistry::Parameters(G))
@@ -253,7 +253,7 @@ bool OKReaderAccessoryOps::RunSlot(UOKCharacterController* G, const FString& Act
 	{
 		// Taking a slot off is `accessory_change` with no id (ok-extract writes type = 120, the original's "none").
 		// The category still has to be named, and the one that is right is the slot's own: the card's `type`.
-		const TMap<FString, FObject> All = RegistryRows(G);
+		const TMap<FString, FObject> All = AccessoryRegistryRows(G);
 		const FString TypeKey = FString::Printf(TEXT("accessory.parts.%d.type"), Slot);
 		const FObject* Row = All.Find(TypeKey);
 		if (!Row) { Error = OKReaderMsg(TEXT("reader.acc.no_type_row"), OKReaderArgs(TEXT("key"), TypeKey)); return false; }
@@ -320,7 +320,7 @@ bool OKReaderAccessoryOps::Run(UOKCharacterController* G, const FString& Action,
 	if (!G) { Error = TEXT("no reader"); return false; }
 	const int32 Slot = G->AccessorySlot;
 	if (Slot < 0) { Error = TEXT("no accessory slot chosen"); return false; }
-	const TMap<FString, FObject> All = RegistryRows(G);
+	const TMap<FString, FObject> All = AccessoryRegistryRows(G);
 	auto Have = [&All](const FString& Key) { return All.Contains(Key); };
 
 	if (IsSlotAction(Action)) return RunSlot(G, Action, Error);
