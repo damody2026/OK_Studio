@@ -70,7 +70,8 @@ bool AOKStreetSocialScene::HerPhoto(int32 Girl,const FString& Topic,const FStrin
   if(bDrawing&&S.Draw.Girl==Girl){At=S.Draw.At;Names=S.Draw.Names;Kinds=S.Draw.Kinds;}else OKStreetSubjectsInView(this,S,Girl,At,Names,Kinds);
   if(bDrawing){P.Aims=At;P.AimNames=Names;P.AimKinds=Kinds;} // in the order she was told (her own words reorder it as she says them: HistoryAdd)
   else if(!Topic.IsEmpty())for(int32 I=0;I<Names.Num();++I)if(Topic.Contains(Names[I])){P.Aims.Add(At[I]);P.AimNames.Add(Names[I]);P.AimKinds.Add(Kinds.IsValidIndex(I)?Kinds[I]:FString());}
-  if(P.Aims.Num())UE_LOG(LogTemp,Display,TEXT("Street photo: actor=%d %s of %s"),Girl,bDrawing?TEXT("draws"):TEXT("photographs"),*FString::Join(P.AimNames,TEXT(", then ")));}
+  if(P.Aims.Num()){UE_LOG(LogTemp,Display,TEXT("Street photo: actor=%d %s of %s"),Girl,bDrawing?TEXT("draws"):TEXT("photographs"),*FString::Join(P.AimNames,TEXT(", then ")));}
+  else UE_LOG(LogTemp,Display,TEXT("Street photo: actor=%d \"%s\" names none of what she sees (%s); her view"),Girl,*Topic,*FString::Join(Names,TEXT(", ")));}
  S.HerPhotos.Add(P); // taken next frame from her view (TickPhotos)
  if(!bDrawing&&LaterId<=0){S.FreeTalkNotice=OKMsg(TEXT("ui.photos.she_takes_photo"),{{TEXT("name"),S.Manifest.Characters[Girl].Name}});RefreshUI();}
  return true;
@@ -137,7 +138,11 @@ static void OKStreetSubjectsInView(AOKStreetSocialScene* Scene,const FOKStreetSc
   const float Dist=FVector::Dist2D(A.Position,Feet);if(Dist>7000.f||FMath::Abs(A.Position.Z-Feet.Z)>300.f)continue;
   const FString Name=OKStreetSubjectName(A.Name);if(Name.IsEmpty())continue;
   const FVector Mid=A.Position+FVector(0,0,100);FHitResult Hit;
-  if(World->LineTraceSingleByChannel(Hit,Eye,Mid,ECC_Visibility,Q)&&Hit.Distance<FVector::Dist(Eye,Mid)-250.f)continue; // behind a wall or a tree
+  // Behind a wall or a tree; the thing's own rim is not in front of it (the fountain's basin, in the park's one merged
+  // model, stopped the ray 19 m off and her photo of "the fountain" fell back to her view of nothing).
+  if(World->LineTraceSingleByChannel(Hit,Eye,Mid,ECC_Visibility,Q)&&Hit.Distance<FVector::Dist(Eye,Mid)-250.f){
+   const FBox Own=OKStreetSubjectBox(World,A.Position,OKStreetSubjectKind(A.Name),nullptr);
+   if(!(Own.IsValid?Own.ExpandBy(100.f).IsInside(Hit.ImpactPoint):FVector::Dist2D(Hit.ImpactPoint,A.Position)<600.f))continue;}
   if(const FSeen* Have=Seen.FindByPredicate([&Name](const FSeen& X){return X.Name==Name;});Have&&Have->Dist<=Dist)continue;
   Seen.RemoveAll([&Name](const FSeen& X){return X.Name==Name;});Seen.Add({Dist,A.Position,Name,OKStreetSubjectKind(A.Name)});}
  Seen.Sort([](const FSeen& L,const FSeen& R){return L.Dist<R.Dist;});

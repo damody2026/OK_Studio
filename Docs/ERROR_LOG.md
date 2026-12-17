@@ -1,3 +1,37 @@
+## 2026-12-18 PowerShell 的 `cd` 不會改 .NET 的工作目錄：`[IO.File]::WriteAllText` 用相對路徑寫到了**另一棵樹**
+
+`cd C:\portable\OpenKoikatsu` 之後 `[IO.File]::ReadAllText('Source/OpenKoikatsu/OKReaderScreen.cpp')` 讀到的是
+**`E:\OpenKoikatsu`** 底下那個檔 —— PowerShell 的 `Set-Location` 只改 PowerShell 自己的位置，**.NET 的
+`Environment.CurrentDirectory` 還停在行程啟動時的目錄**（這個 session 是 E）。於是那次 `WriteAllText` 把
+C 樹要的改動寫進了 E 樹，而且因為 `Select-String` 讀的是 C 樹那個檔，看起來像「替換沒有生效」，我還重跑了一次。
+
+兩個後果都踩到了：**別組的工作樹被我改了一行**（`git status` 在 E 看得到，已 `git checkout --` 還原），而
+**我自己的改動一直沒有生效**。規矩：在這種多棵樹的機器上，`[IO.File]`、`Get-Content -LiteralPath`、
+`cargo --manifest-path` 這些**一律給絕對路徑**；要用相對路徑就用 PowerShell 自己的 cmdlet（`Get-Content`、
+`Set-Content`），不要用 .NET 的靜態方法。改完之後**讀回來確認**（`Contains(...)` 印出 true／false），
+不要只看 `Select-String` 的輸出——它讀的可能是另一個檔。
+
+## 2026-12-18 讀卡器編輯器：七頁從 11-19 起只存在於內建備援；而「左眼複製到右眼」從寫下來那天起每張卡都失敗
+
+**① 七頁在 pages.json 裡沒有。** 讀卡器的頁面改走 `Config/ReaderEditor/pages.json` 之後（`a1377c52b`，
+2026-11-19），`OKReaderScreen.cpp` 手寫的 `BuildCategories` 變成「沒有頁面檔時的備援」——那筆提交自己就寫著
+「pages.json 要同樣切」。**沒人切。** 於是**瞳**（左右眼互相複製）、**後髮／前髮／側髮／附加髮**（四個顏色
+設定開關與五顆寫入按鈕）、**頭髮共通**、**材質貼圖** 這七頁，在正常啟動（有頁面檔）的讀卡器裡**一頁都沒有**，
+只有把頁面檔移走才看得到。做法：三個 builder（`pupil_copy`、`hair_slot_settings`、`textures`）搬進
+`OKReaderPageBuilders.cpp` 給兩條路共用，兩份頁面檔（classic 與 swiss）各自補上那幾頁，並加一支守門
+`Tools/tests/test_reader_builtin_pages_described.lua`：**內建路徑建得出來、頁面檔沒描述的頁就紅**。
+
+**② 而那幾顆按鈕裡，`eye_copy` 從來沒有成功過。** 恢復之後實機按下去（`ok.ReaderScreen press`），
+畫面說「套用外觀」，值一個都沒變；`reader_call ops` 直接回 `Operation failed`。原因：原作的 `PupilInfo.Copy`
+連圖樣 `id` 與漸層遮罩 `gradMaskId` 一起複製，而 `appearance/ops.rs` 是向**可編輯屬性清單**要這七個欄位的，
+那份清單（`catalog_properties`→`walk()`）**只吐浮點與布林**，整數一個都沒有 ⇒ 每張卡都停在
+「卡片沒有瞳孔欄位」。修法：整數改從卡片自己讀（`list_paths`），寫回走 `patch_paths`（那條路保留欄位型別），
+`expand` 因此回兩份清單。守門 `eye_copy_carries_the_integer_fields_the_editable_list_never_shows`
+連「整數不在清單裡」這個前提一起釘住；把讀取換回舊寫法，它就以同一句「卡片沒有瞳孔欄位」紅掉。
+
+**教訓：一顆按鈕「按得下去、狀態列有反應」不等於它做了事。** 這兩件都是 11 月寫完就沒再被按過的東西，
+而①讓②整整一個月沒有人碰得到。恢復舊功能之後，每一顆按鈕都要實機按一次，並讀回它應該改掉的那個值。
+
 ## 2026-12-17 打包版遇到沒有共用材質的部件就整件丟掉，一張臉少了十三件；而測試失敗時 UE 仍回 exit 0
 
 **① 丟件。** `KKPreviewRuntimeMaterials.inl` 在 `#if WITH_EDITOR` 裡讓沒有 recipe 的部件走「自己的圖」，

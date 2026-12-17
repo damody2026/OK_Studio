@@ -474,6 +474,15 @@ private:
 	// Re-shooting the card picture (OKReaderCardFace.cpp).
 	void BuildCardFacePage(UDreamWidget* Page);
 	TWeakObjectPtr<UOKDreamControl> HairDeckLabel;
+	// 原作編輯器那幾頁自己的按鈕與開關（OKReaderPageBuilders.cpp）。手寫的 BuildCategories 與
+	// Config/ReaderEditor/pages.json 的 `builder` 兩條路都呼叫同一份，所以兩條路上的那一頁長得一樣：
+	// 2026-11-19 `a1377c52b` 只加在手寫那條，於是預設走 pages.json 的畫面整頁都沒有（2026-12-18）。
+	void BuildPupilCopyButtons(UDreamWidget* Page);		// 瞳：左右眼互相複製（eye_copy）
+	void BuildHairSlotSettings(UDreamWidget* Page);		// 四個髮槽頁共通：四個開關與五顆按鈕
+	void BuildTexturesPage(UDreamWidget* Page);			// 材質貼圖：指派／清除／偏移與縮放
+	// 這三頁要的進頁動作與重建判準，兩條路共用（builder 只給 Build，這兩個要另外掛）。
+	void TexturesEnter();
+	FString TexturesSignature() const;
 	// 材質貼圖那页输入框里的路径，页面重建时留着（非同步读回来会重建一次）。
 	FString TexturePath;
 	void Layout();

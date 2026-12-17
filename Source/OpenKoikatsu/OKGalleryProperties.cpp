@@ -93,6 +93,22 @@ void UOKCharacterController::SetEditorProperty(const FString& Key,TSharedPtr<FJs
  {const TSharedPtr<FJsonValue>* Was=PendingProperties.Find(Key);if(!Equal(Was?*Was:BaseValue,Value))OKReaderMods::PropertyChanged(this,Key);}
  const bool Same=Equal(BaseValue,Value);if(Same)PendingProperties.Remove(Key);else PendingProperties.Add(Key,Value);RefreshPropertyColor();PropertyStatus->SetText(FText::FromString(OKReaderMsg(TEXT("reader.props.changed"),OKReaderArgs(TEXT("count"),PendingProperties.Num()))));}
 void UOKCharacterController::OnResetProperties(){if(bPropertyBusy)return;PendingProperties.Reset();RebuildPropertyControls();}
+FString UOKCharacterController::RevertToLoaded(){
+ if(bPropertyBusy||bAppearanceBusy||bLoadInFlight||bAnimationPreparing)return OKReaderT(TEXT("reader.props.busy_retry"));
+ if(!Entries.IsValidIndex(SelectedIndex))return OKReaderT(TEXT("reader.props.no_card"));
+ const double Now=FPlatformTime::Seconds();
+ // 第一次按只武裝：這一步會丟掉尚未存檔的修改，而按鈕按錯是很容易的事。
+ if(RevertArmedAt<=0||Now-RevertArmedAt>8.){RevertArmedAt=Now;return OKReaderT(TEXT("reader.props.revert_confirm"));}
+ RevertArmedAt=0;
+ PendingProperties.Reset();EditorProperties.Reset();PropertySource.Empty();PropertyOutfit=INDEX_NONE;
+ // SelectIndex 讀的是 CardSources 記著的原始路徑，並把 Entries 的路徑與 bIndependentCards 一起還原；
+ // 套用過的那些工作卡就此不再被指到（它們留在工作資料夾裡，和平常一樣）。
+ PreviewResourceSignature.Empty();
+ SelectIndex(SelectedIndex);
+ OnLoad3D();
+ return FString();
+}
+
 void UOKCharacterController::ResetEditorProperty(const FString& Key){if(bPropertyBusy)return;PendingProperties.Remove(Key);RebuildPropertyControls();}
 void UOKCharacterController::OnPropertyColorTarget(FString Option,ESelectInfo::Type SelectionType){PropertyColorKey=PropertyColorLabels.FindRef(Option);RefreshPropertyColor();}
 void UOKCharacterController::RefreshPropertyColor(){
@@ -137,6 +153,9 @@ void UOKCharacterController::OnApplyProperties(){
  auto CardJob=MakeShared<FOKAppearanceCardJob,ESPMode::ThreadSafe>(Selected);
  TArray<TSharedPtr<FJsonValue>> Edits;for(auto& E:PendingProperties){auto V=MakeShared<FJsonObject>();V->SetStringField(TEXT("key"),E.Key);V->SetField(TEXT("value"),E.Value);Edits.Add(MakeShared<FJsonValueObject>(V));}
  auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),TEXT("properties_apply"));R->SetStringField(TEXT("card"),Input);R->SetStringField(TEXT("output"),Output);R->SetStringField(TEXT("resources"),OKPortableSplitResources());R->SetNumberField(TEXT("outfit"),OutfitIndex);R->SetArrayField(TEXT("edits"),Edits);
+ // 原作卡的預覽只寫出改好的卡（見 OKGalleryAppearance.cpp 的同一條註解：退回 portable::shared 等於每套服裝各開一次整張卡）。
+ const bool bRawPreview=!bIndependentCards;
+ if(bRawPreview)R->SetBoolField(TEXT("raw_card"),true);
  // A staged hair main colour carries the original's whole action with it (every slot, the gradient, the outline and
  // the gloss, as the four settings say). The staged rows go along and win over the action's own fields, so the colour
  // the person is looking at is the colour that lands; the rest of what the original writes comes from the action.
@@ -144,11 +163,11 @@ void UOKCharacterController::OnApplyProperties(){
  const TArray<TSharedPtr<FJsonValue>> HairOps=HairColourOpsForStagedEdits();
  if(!HairOps.IsEmpty())R->SetArrayField(TEXT("ops"),HairOps);
  bPropertyBusy=true;bAppearanceBusy=true;PropertyPanel->SetIsEnabled(false);if(ShapePanel)ShapePanel->SetIsEnabled(false);PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.making"))));const int32 Selection=SelectedIndex,Generation=LoadGeneration,Outfit=OutfitIndex;const bool bActionApplied=!HairOps.IsEmpty();
- RunAppearanceRequest(R,[Selection,Generation,Outfit,Output,CardJob,bActionApplied](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){G->bPropertyBusy=false;G->bAppearanceBusy=false;G->PropertyPanel->SetIsEnabled(true);if(G->ShapePanel)G->ShapePanel->SetIsEnabled(true);if(Selection!=G->SelectedIndex||Generation!=G->LoadGeneration||Outfit!=G->OutfitIndex)return;
+ RunAppearanceRequest(R,[Selection,Generation,Outfit,Output,CardJob,bActionApplied,bRawPreview](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){G->bPropertyBusy=false;G->bAppearanceBusy=false;G->PropertyPanel->SetIsEnabled(true);if(G->ShapePanel)G->ShapePanel->SetIsEnabled(true);if(Selection!=G->SelectedIndex||Generation!=G->LoadGeneration||Outfit!=G->OutfitIndex)return;
   if(!Data){G->PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.make_failed"))+Failure));return;}
   if(bActionApplied)G->EditorProperties.Reset();	// the action wrote fields no staged row asked for: read them back rather than show stale ones
   else for(auto P:G->EditorProperties)if(auto* V=G->PendingProperties.Find(P->GetStringField(TEXT("key"))))P->SetField(TEXT("value"),*V);
-  G->PendingProperties.Reset();G->Selected=MoveTemp(CardJob->Card);G->SetWorkingCardPath(Output);G->PropertySource=Output;G->bIndependentCards=true;G->PreviewResourceSignature.Empty();G->OnLoad3D();G->PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.applied"))));
+  G->PendingProperties.Reset();G->Selected=MoveTemp(CardJob->Card);G->SetWorkingCardPath(Output);G->PropertySource=Output;if(!bRawPreview)G->bIndependentCards=true;G->PreviewResourceSignature.Empty();G->OnLoad3D();G->PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.applied"))));
  },CardJob);
 }
 namespace { constexpr const TCHAR* HairColourSection=TEXT("OpenKoikatsu.HairEditor"); }

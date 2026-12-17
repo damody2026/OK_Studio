@@ -49,13 +49,22 @@ fn hsv_to_rgb(h: f64, s: f64, v: f64) -> [f64; 3] {
 
 /// Every editable property's current value, by key. The expansion reads the card through the same catalogue the UI
 /// does, so an op can only touch fields the editor already admits to owning.
-struct Now(BTreeMap<String, f64>);
+struct Now(BTreeMap<String, f64>, BTreeMap<String, String>);
 
 impl Now {
     fn read(original: &[u8], outfit: usize) -> Result<Self, String> {
         let rows = properties::catalog_properties(original, outfit)?;
-        Ok(Now(rows.iter().filter_map(|p| Some((p["key"].as_str()?.to_string(), p["value"].as_f64()?))).collect()))
+        // 第二份是**卡片本身的欄位**（`list_paths`，每個純量一行）。可編輯清單只吐浮點與布林
+        // （`walk()` 的規矩），所以整數欄位 —— 瞳孔的圖樣 `id` 與漸層遮罩 `gradMaskId` —— 在第一份裡
+        // **一個都沒有**：`eye_copy` 當初照原作把七個欄位都要過來，於是**每張卡都失敗**
+        // （2026-12-18 實機按下去才發現，見 Docs/ERROR_LOG.md）。整數照原樣從卡片讀，寫回時走
+        // `patch_paths`（那條路保留欄位型別，整數還是整數）。
+        Ok(Now(rows.iter().filter_map(|p| Some((p["key"].as_str()?.to_string(), p["value"].as_f64()?))).collect(),
+            properties::list_paths(original, outfit)?.into_iter().collect()))
     }
+
+    /// 卡片上那個整數欄位（不在可編輯清單裡的那種）。不是整數就當作沒有，不四捨五入。
+    fn int(&self, key: &str) -> Option<i64> { self.1.get(key)?.parse::<i64>().ok() }
 
     fn has(&self, key: &str) -> bool { self.0.contains_key(key) }
 
@@ -77,22 +86,27 @@ impl Now {
 /// field: the editor stages a colour row while the person drags it, and the action is what that staged value means
 /// (drag the main colour, then apply: the colour is the edit, the gradient and outline come from the operation), so
 /// the value the person is looking at must not be overwritten by the expansion of their own drag.
-pub(super) fn expand_with_edits(original: &[u8], outfit: usize, ops: &[J], edits: &[J]) -> Result<Vec<J>, String> {
-    let mut out: BTreeMap<String, J> = expand(original, outfit, ops)?.into_iter()
+/// 回傳兩份：可編輯清單上的那些欄位（照 `patch_properties` 的允許清單寫），以及**整數欄位**
+/// （不在那份清單裡，照 `patch_paths` 按路徑寫，型別保持整數）。
+pub(super) fn expand_with_edits(original: &[u8], outfit: usize, ops: &[J], edits: &[J])
+    -> Result<(Vec<J>, Vec<(String, J)>), String> {
+    let (rows, paths) = expand(original, outfit, ops)?;
+    let mut out: BTreeMap<String, J> = rows.into_iter()
         .filter_map(|e| Some((e["key"].as_str()?.to_string(), e["value"].clone()))).collect();
     for edit in edits {
         let key = edit["key"].as_str().ok_or("修改清單缺少欄位名稱")?;
         out.insert(key.to_string(), edit["value"].clone());
     }
-    Ok(out.into_iter().map(|(key, value)| json!({"key": key, "value": value})).collect())
+    Ok((out.into_iter().map(|(key, value)| json!({"key": key, "value": value})).collect(), paths))
 }
 
 /// `{"op": …}` → the edits it writes. The caller patches them in one go; a later op in the same list overwrites an
 /// earlier one's field, in list order, exactly as clicking twice would.
-pub(super) fn expand(original: &[u8], outfit: usize, ops: &[J]) -> Result<Vec<J>, String> {
+pub(super) fn expand(original: &[u8], outfit: usize, ops: &[J]) -> Result<(Vec<J>, Vec<(String, J)>), String> {
     if ops.is_empty() || ops.len() > 64 { return Err("動作清單數量錯誤".into()) }
     let now = Now::read(original, outfit)?;
     let mut out: BTreeMap<String, f64> = BTreeMap::new();
+    let mut paths: Vec<(String, J)> = Vec::new();
     for op in ops {
         let name = op["op"].as_str().ok_or("缺少動作名稱")?;
         match name {
@@ -128,16 +142,23 @@ pub(super) fn expand(original: &[u8], outfit: usize, ops: &[J]) -> Result<Vec<J>
                     let c = now.colour(&format!("face.pupil.{from}.{field}")).ok_or("卡片沒有瞳孔顏色欄位")?;
                     set_colour(&now, &format!("face.pupil.{to}.{field}"), c, &mut out);
                 }
-                for field in ["id", "gradMaskId", "gradBlend", "gradOffsetY", "gradScale"] {
+                for field in ["gradBlend", "gradOffsetY", "gradScale"] {
                     let key = format!("face.pupil.{from}.{field}");
                     let v = *now.0.get(&key).ok_or("卡片沒有瞳孔欄位")?;
                     out.insert(format!("face.pupil.{to}.{field}"), v);
+                }
+                // 圖樣與漸層遮罩是整數，可編輯清單裡沒有它們（見 `Now::read`）。原作的 `PupilInfo.Copy`
+                // 連它們一起複製，所以這裡照樣複製，只是走按路徑寫的那條路。
+                for field in ["id", "gradMaskId"] {
+                    let key = format!("face.pupil.{from}.{field}");
+                    let v = now.int(&key).ok_or("卡片沒有瞳孔欄位")?;
+                    paths.push((format!("face.pupil.{to}.{field}"), json!(v)));
                 }
             }
             _ => return Err(format!("不支援的動作：{name}")),
         }
     }
-    Ok(out.into_iter().map(|(key, value)| json!({"key": key, "value": value})).collect())
+    Ok((out.into_iter().map(|(key, value)| json!({"key": key, "value": value})).collect(), paths))
 }
 
 /// The colour picker on a hair page, with the four settings of the original. Each flag defaults to **true**, as in a
@@ -220,7 +241,7 @@ mod merge_tests {
         let card = std::path::Path::new("../../Content/CharacterCards/StreetHeroines/alice.png");
         if !card.exists() { return }
         let bytes = std::fs::read(card).unwrap();
-        let rows = expand_with_edits(&bytes, 0,
+        let (rows, _paths) = expand_with_edits(&bytes, 0,
             &[json!({"op": "hair_base_color", "rgba": [0.2, 0.6, 0.9]})],
             &[json!({"key": "hair.parts.0.baseColor.0", "value": 0.9})]).unwrap();
         let at = |key: &str| rows.iter().find(|r| r["key"] == key).map(|r| r["value"].as_f64().unwrap());
@@ -230,5 +251,38 @@ mod merge_tests {
         assert_eq!(at("hair.parts.0.baseColor.2"), Some(0.9));
         assert_eq!(at("hair.parts.0.startColor.2").map(|v| (v * 1000.).round()), Some(600.));
         assert!(rows.len() >= 60, "one write, every field the action touches: {}", rows.len());
+    }
+
+    /// 原作的 `PupilInfo.Copy` 連圖樣與漸層遮罩一起複製，而那兩個是**整數**，可編輯清單
+    /// （`catalog_properties`，只吐浮點與布林）裡一個都沒有 ⇒ 舊的 `eye_copy` 向那份清單要它們，
+    /// **每張卡都回「卡片沒有瞳孔欄位」**（2026-12-18 在讀卡器裡按下去才發現）。這個測試盯著兩件事：
+    /// 前提（整數不在清單裡）還成立，以及整數確實從卡片本身讀出來、走按路徑寫的那條路。
+    #[test]
+    fn eye_copy_carries_the_integer_fields_the_editable_list_never_shows() {
+        let card = std::path::Path::new("../../Content/CharacterCards/StreetHeroines/alice.png");
+        if !card.exists() { return }
+        let bytes = std::fs::read(card).unwrap();
+        let listed = properties::catalog_properties(&bytes, 0).unwrap();
+        assert!(!listed.iter().any(|p| p["key"] == "face.pupil.0.id"),
+            "可編輯清單竟然有整數欄位了：這個測試的前提與 eye_copy 的寫法都要重想");
+        // 讓兩眼的圖樣不同，才看得出有沒有真的複製過去。
+        let two = properties::patch_paths(&bytes, 0, &[("face.pupil.1.id".into(), json!(7))]).unwrap();
+        let on_card: BTreeMap<String, String> = properties::list_paths(&two, 0).unwrap().into_iter().collect();
+        let id0: i64 = on_card["face.pupil.0.id"].parse().unwrap();
+        assert_eq!(on_card["face.pupil.1.id"], "7", "前置的改寫沒生效，後面的比對就沒有意義");
+        assert_ne!(id0, 7, "這張卡左眼本來就是 7，換一個值再測");
+
+        let (rows, paths) = expand(&two, 0, &[json!({"op": "eye_copy", "from": 0})]).unwrap();
+        let path_at = |key: &str| paths.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_i64().unwrap());
+        assert_eq!(path_at("face.pupil.1.id"), Some(id0), "圖樣沒有跟著複製");
+        assert!(path_at("face.pupil.1.gradMaskId").is_some(), "漸層遮罩沒有跟著複製");
+        // 顏色與三個漸層數值照舊走可編輯清單那條路，而且寫的是**右眼**。
+        assert!(rows.iter().any(|r| r["key"] == "face.pupil.1.baseColor.0"));
+        assert!(rows.iter().any(|r| r["key"] == "face.pupil.1.gradScale"));
+        assert!(!rows.iter().any(|r| r["key"] == "face.pupil.0.baseColor.0"), "來源那一眼不該被改");
+        // 寫回去真的成立（整數欄位在 patch_paths 那條路上還是整數）。
+        let after = properties::patch_paths(&two, 0, &paths).unwrap();
+        let back: BTreeMap<String, String> = properties::list_paths(&after, 0).unwrap().into_iter().collect();
+        assert_eq!(back["face.pupil.1.id"], id0.to_string());
     }
 }

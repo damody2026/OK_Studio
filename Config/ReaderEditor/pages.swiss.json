@@ -29,7 +29,8 @@
             ],
             "properties": [
               "cheek",
-              "mole"
+              "mole",
+              "face.detail"
             ]
           }
         },
@@ -53,6 +54,7 @@
         },
         {
           "name": "眼睛", "name_id": "reader.sub.eyes",
+          "builder": "pupil_copy",
           "sources": [
             {
               "shape": "face",
@@ -76,7 +78,8 @@
               "hlUp",
               "hlDown",
               "eyeline",
-              "eyeshadow"
+              "eyeshadow",
+              "foregroundEyes"
             ]
           }
         },
@@ -108,7 +111,8 @@
               "lip"
             ],
             "properties": [
-              "lip"
+              "lip",
+              "doubleTooth"
             ]
           }
         },
@@ -137,9 +141,8 @@
               "facepaint"
             ],
             "properties": [
-              "detail",
-              "paint",
-              "skin"
+              "face.baseMakeup.paint",
+              "makeup.paint"
             ]
           }
         }
@@ -163,10 +166,11 @@
         },
         {
           "name": "髮色", "name_id": "reader.sub.hair_colour",
+          "builder": "hair_slot_settings",
           "pickers": {
             "targets": [],
             "properties": [
-              "hair",
+              "hair.",
               "髮"
             ]
           }
@@ -196,7 +200,17 @@
               "group": 3
             }
           ],
-          "bone_category": "game_params"
+          "bone_category": "game_params",
+          "pickers": {
+            "targets": [],
+            "properties": [
+              "body.detail",
+              "body.skinGloss",
+              "body.skinMain",
+              "body.skinSub",
+              "drawAddLine"
+            ]
+          }
         },
         {
           "name": "胸部", "name_id": "reader.sub.bust",
@@ -209,7 +223,17 @@
               "rows": "bust"
             }
           ],
-          "bone_category": "game_params"
+          "bone_category": "game_params",
+          "pickers": {
+            "targets": [
+              "nipple"
+            ],
+            "properties": [
+              "bust",
+              "areola",
+              "nip"
+            ]
+          }
         },
         {
           "name": "手臂與腿部", "name_id": "reader.sub.arms_and_legs",
@@ -257,15 +281,31 @@
             "targets": [
               "body_detail",
               "sunburn",
-              "nipple",
-              "underhair",
+              "underhair"
+            ],
+            "properties": [
+              "sunburn",
+              "underhair"
+            ]
+          }
+        },
+        {
+          "name": "指甲", "name_id": "reader.sub.nails",
+          "pickers": {
+            "targets": [],
+            "properties": [
+              "nail"
+            ]
+          }
+        },
+        {
+          "name": "身體彩繪", "name_id": "reader.sub.body_paint",
+          "pickers": {
+            "targets": [
               "bodypaint"
             ],
             "properties": [
-              "body.",
-              "sunburn",
-              "nip",
-              "underhair"
+              "body.paint"
             ]
           }
         }
@@ -367,6 +407,10 @@
           ]
         },
         {
+          "name": "材質貼圖", "name_id": "reader.sub.textures",
+          "builder": "textures"
+        },
+        {
           "name": "屬性", "name_id": "reader.sub.properties",
           "sources": [
             {
@@ -387,7 +431,13 @@
               "widget": "inspect_col"
             }
           ],
-          "enter": "show_inspect_col"
+          "enter": "show_inspect_col",
+          "own_buttons": [
+            {
+              "label_id": "reader.props.revert",
+              "action": "revert_to_loaded"
+            }
+          ]
         },
         {
           "name": "角色參數", "name_id": "reader.sub.character_params",
@@ -534,7 +584,13 @@
             {
               "rows": "physics"
             }
-          ]
+          ],
+          "pickers": {
+            "targets": [],
+            "properties": [
+              "physics."
+            ]
+          }
         },
         {
           "name": "遊戲目錄", "name_id": "reader.page.game_root",

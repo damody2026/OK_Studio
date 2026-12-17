@@ -784,11 +784,25 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
     // Both together is the editor's normal case, not a mistake: the person drags the main hair colour (a staged
     // `edits` row, which is what they see) and applying it runs the action that colour implies. The staged row wins.
     let edits=r["edits"].as_array().map(Vec::as_slice).unwrap_or(&[]);
-    properties::patch_properties(&original,outfit,&ops::expand_with_edits(&original,outfit,list,edits)?)?}
+    // 兩種寫法：可編輯清單上的欄位走 `patch_properties`（有允許清單與範圍檢查），整數欄位
+    // （瞳孔圖樣與漸層遮罩 id，可編輯清單裡沒有）走 `patch_paths`，型別保持整數。先寫整數再寫其餘，
+    // 兩者不重疊，所以順序只影響「寫在同一張卡的哪一步」，不影響結果。
+    let (rows,paths)=ops::expand_with_edits(&original,outfit,list,edits)?;
+    let base=if paths.is_empty(){original.clone()}else{properties::patch_paths(&original,outfit,&paths)?};
+    properties::patch_properties(&base,outfit,&rows)?}
    else{properties::patch_properties(&original,outfit,r["edits"].as_array().ok_or("缺少修改清單")?)?};
   return export_edited(root,&r,&raw,output);
  }
+ // 外觀目錄是「一個 process 付一次」的共用快取，但**到底有沒有付第二次**，以前看不出來：
+ // 它只在真的重掃時印一行。換款式要 9～23 秒（2026-12-18 走查 B2），所以這裡與下面每一段都計時，
+ // 不然就只能猜。`ffi_log` 是給遊戲看的，CLI 另外走 stderr（AGENTS.md：兩邊都要讀的診斷就兩邊都寫）。
+ let catalog_started=std::time::Instant::now();
  let cache=Path::new(text(&r,"cache")?);let items=catalog(root,cache)?;
+ let catalog_ms=catalog_started.elapsed().as_secs_f64()*1000.;
+ if catalog_ms>50. {
+  let line=format!("ok-extract: appearance catalog ready in {catalog_ms:.0} ms ({} items)",items.len());
+  crate::ffi::ffi_log(0,&line);eprintln!("{line}");
+ }
  match text(&r,"action")? {
   "catalog"=>{let t=if let Some(card)=r["card"].as_str(){let original=crate::gamefs::read(card).map_err(|e|e.to_string())?;let mut blocks=blocks_from_card(&original)?;if let Some(metadata)=original_metadata(root,cache,&original)?{blocks.insert("KKEx".into(),metadata);}extra::targets_for(&blocks,r["outfit"].as_u64().unwrap_or(0) as usize)?}else{targets()};
    let current=if let Some(card)=r["card"].as_str(){let original=crate::gamefs::read(card).map_err(|e|e.to_string())?;current_selection(&original,r["outfit"].as_u64().unwrap_or(0) as usize,&t,&items)?}else{J::Object(serde_json::Map::new())};
@@ -819,12 +833,22 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
    Ok(json!({"valid":true,"target":t.key,"item":key,"saved_field_and_source_verified":true}))
   },
   "apply"=>{let target=text(&r,"target")?;
-   let original=crate::gamefs::read(text(&r,"card")?).map_err(|e|e.to_string())?;let metadata=original_metadata(root,cache,&original)?;let mut blocks=blocks_from_card(&original)?;if let Some(b)=&metadata{blocks.insert("KKEx".into(),b.clone());}let t=extra::targets_for(&blocks,r["outfit"].as_u64().unwrap_or(0) as usize)?.into_iter().find(|t|t.key==target).ok_or("找不到外觀種類")?;
+   let step=std::time::Instant::now();
+   let original=crate::gamefs::read(text(&r,"card")?).map_err(|e|e.to_string())?;let read_ms=step.elapsed().as_secs_f64()*1000.;
+   let step=std::time::Instant::now();let metadata=original_metadata(root,cache,&original)?;let metadata_ms=step.elapsed().as_secs_f64()*1000.;
+   let step=std::time::Instant::now();let mut blocks=blocks_from_card(&original)?;if let Some(b)=&metadata{blocks.insert("KKEx".into(),b.clone());}let t=extra::targets_for(&blocks,r["outfit"].as_u64().unwrap_or(0) as usize)?.into_iter().find(|t|t.key==target).ok_or("找不到外觀種類")?;
    let key=text(&r,"item")?;let item=if key.is_empty(){None}else{Some(items.iter().find(|i|i.key==key&&i.entry.category_no==t.category).ok_or("找不到此外觀素材")?)};
    if item.is_some_and(|i|!i.source.is_empty()&&i.guid.is_empty()){return Err("此模組沒有可辨識的識別碼，無法安全套用素材".into());}
    let output=Path::new(text(&r,"output")?);if output.ok_exists(){return Err("外觀輸出已存在".into());}
+   let targets_ms=step.elapsed().as_secs_f64()*1000.;
+   let step=std::time::Instant::now();
    let raw=apply_item(&original,&t,item,r["outfit"].as_u64().unwrap_or(0) as usize,metadata,&items)?;
+   let patch_ms=step.elapsed().as_secs_f64()*1000.;
+   let step=std::time::Instant::now();
    export_edited(root,&r,&raw,output)?;
+   let line=format!("ok-extract: appearance apply {target} read={read_ms:.0} kkex={metadata_ms:.0} targets={targets_ms:.0} patch={patch_ms:.0} export={:.0} ms (card {} MiB)",
+    step.elapsed().as_secs_f64()*1000.,original.len()/1048576);
+   crate::ffi::ffi_log(0,&line);eprintln!("{line}");
    Ok(json!({"valid":true,"output":output,"target":target,"item":key}))},
   _=>Err("不支援的圖片選擇請求".into())
  }

@@ -763,6 +763,10 @@ private:
  bool PlanOutingRoute(const FOKStreetPlace* Place,const FVector* Spot,TArray<FVector>& Route,FString& Error); // OKStreetSocialOuting.inl: the way to it from here (and S.LiftRide up)
  bool TakeTransit(const FString& Mode,bool HerIdea);
  float StepOuting(float Dt);
+ bool PlanOutingStairsDown(const struct FOKStreetPlace* Place,const FVector* Spot,TArray<FVector>& Route); // OKStreetSocialOuting.inl: a stair shop's stairs on an outing
+ bool PlanOutingStairsUp(const FVector& From,const FVector& Spot,TArray<FVector>& Route);
+ float StepOutingStairs();
+ TArray<FVector> GridRouteOut(const FVector& From,const FVector& To) const; // the grid, else the way back turned round (from a seat)
  void ArriveOuting();
  bool StartOutingActivity(int32 Girl,const FString& ActivityId,FString& Error);
  void StartActivityFromPanel(int32 Girl,const FString& ActivityId,bool bAgreed=false);
