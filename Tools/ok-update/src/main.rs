@@ -336,6 +336,51 @@ fn cmd_make(args: &HashMap<String, String>) -> Result<(), String> {
     Ok(())
 }
 
+/// Free bytes on the volume holding p (GetDiskFreeSpaceExW); None when it cannot be asked.
+fn free_bytes(p: &Path) -> Option<u64> {
+    // test hook: pretend the disk has this many bytes free (the disk-full refusal has to be seen once)
+    if let Some(v) = std::env::var("OK_UPDATE_TEST_FREE_BYTES").ok().and_then(|v| v.parse().ok()) {
+        return Some(v);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetDiskFreeSpaceExW(dir: *const u16, avail: *mut u64, total: *mut u64, free: *mut u64) -> i32;
+        }
+        let wide: Vec<u16> = p.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let (mut avail, mut total, mut free) = (0u64, 0u64, 0u64);
+        let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut avail, &mut total, &mut free) };
+        if ok != 0 { Some(avail) } else { None }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = p;
+        None
+    }
+}
+
+/// Where the install really is when the update was unzipped one level off: the folder above (unzipped into a subfolder
+/// of the install) or the one folder below that holds PACKAGE.json (the install sits one level deeper).
+fn find_install_nearby(root: &Path) -> Option<PathBuf> {
+    if let Some(up) = root.parent() {
+        if up.join("PACKAGE.json").is_file() && up.join("OKStudio.cmd").is_file() {
+            return Some(up.to_path_buf());
+        }
+    }
+    let mut found = Vec::new();
+    if let Ok(rd) = fs::read_dir(root) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() && !is_reparse(&p) && p.join("PACKAGE.json").is_file() && p.join("OKStudio.cmd").is_file() {
+                found.push(p);
+            }
+        }
+    }
+    if found.len() == 1 { found.pop() } else { None }
+}
+
 fn locked(p: &Path) -> bool {
     p.is_file() && fs::OpenOptions::new().write(true).open(p).is_err()
 }
@@ -408,7 +453,16 @@ fn cmd_apply(args: &HashMap<String, String>) -> Result<i32, String> {
 
     // 1. which version is here
     let pj = root.join("PACKAGE.json");
-    let cur = sha_file(&pj).map_err(|_| format!("这里没有 PACKAGE.json：请把更新包解压到 OK Studio 的资料夹（有 OKStudio.cmd 的那一层）。{}", root.display()))?;
+    if !pj.is_file() {
+        println!("\n这里不是 OK Studio 的资料夹（没有 PACKAGE.json 和 OKStudio.cmd）：{}", root.display());
+        match find_install_nearby(&root) {
+            Some(real) => println!("OK Studio 在：{}\n请把 _update 资料夹和 UPDATE.cmd 移到那里（和 OKStudio.cmd 放在同一层），再执行一次 UPDATE.cmd。", real.display()),
+            None => println!("请把更新包解压到 OK Studio 的资料夹（有 OKStudio.cmd 的那一层），再执行 UPDATE.cmd。"),
+        }
+        println!("什么都没有改。");
+        return Ok(4);
+    }
+    let cur = sha_file(&pj).map_err(|e| format!("{}: {e}", pj.display()))?;
     let finished = cur == up.new_package_json_sha256;
     if !finished && cur != up.old_package_json_sha256 {
         println!("\n这个资料夹不是 {} 版，这个更新包不能用在它上面。什么都没有改。", up.from_package);
@@ -456,6 +510,18 @@ fn cmd_apply(args: &HashMap<String, String>) -> Result<i32, String> {
             }
             println!("什么都没有改。请下载完整包 Full-{}.zip。", up.to_package);
             return Ok(2);
+        }
+    }
+
+    // 4. room for the new files (written next to the old ones before those go), plus a margin
+    if !finished {
+        let need: u64 = up.ship.iter().map(|s| s.size).sum::<u64>() + up.copy.iter().map(|c| c.size).sum::<u64>() + (1u64 << 30);
+        if let Some(free) = free_bytes(&root) {
+            if free < need {
+                println!("\n磁碟空间不够：这次更新要 {:.1} GB（含 1 GB 余量），{} 所在的磁碟只剩 {:.1} GB。", need as f64 / 1e9, root.display(), free as f64 / 1e9);
+                println!("请先腾出空间再执行一次 UPDATE.cmd。什么都没有改。");
+                return Ok(5);
+            }
         }
     }
 
