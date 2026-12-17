@@ -30273,3 +30273,23 @@ prefab 名** → 拿它去問原版 bundle，掉進按名字的模糊網格搜�
 **規矩**：共用樹裡**不要用 PowerShell 改原始碼**（用 Edit，或 Lua 以二進位讀寫）；要用 PowerShell
 寫給程式讀的檔時用 `[System.IO.File]::WriteAllBytes` ＋ `UTF8.GetBytes`（它不寫 BOM）。而讀自己
 剛寫的檔的腳本，**開頭先剝掉 BOM**：這個坑已經出現在頭部普查、這次的對照、請求 JSON 三個地方。
+
+## 2026-12-17 相容解析填了 GUID，卡片的視野卻擋掉那個檔 —— 而驗收跑在唯一不會重現它的設定裡
+
+`2a977240c`（16:14）讓卡片「只寫編號、沒寫 GUID」的槽問索引補回 GUID（`mods::apply_compatibility_resolve`），**但沒有同時把那個檔放進卡片的 zipmod 視野**。視野在開卡之前就定住了（`oklib::card_zipmods`，問的是卡片自己點名的 GUID），所以補回來的那個 mod 對它而言是「這張卡沒點名的檔」：
+
+```
+refused to open d:/…/def/[def] kaguya eye set.zipmod: this card's open does not name it
+    … Asked for by: mods::zipmod_files ← list::catalog_from_zipmod ← list::zipmod_catalog ← list::card_mods_catalog
+（之後）registered id property=eyelineUpId cat=412 card_id=9992 guid=8246asdf.Kaguya_eye installed=true
+```
+
+於是目錄是空的、貼圖解析不到，而**缺貼圖的替身是 8x8 不透明預設**：四宮輝夜的眼線成了一塊染黑的板子、虹膜退成預設的藍。兩個症狀一個原因，而且畫面上看起來完全不像「少了一個檔」。
+
+**補一個檔比不補還糟，這點要記住**：衣服那條路拿到 resolve 就改用它的 GUID（`accessories.rs` `select_card_clothes`），`guid_path` 在視野裡找不到檔就回 None，而按編號的退路**只在 GUID 為空時才跑**（`.or_else` 的 `guid.is_empty()`）。所以補一個視野擋得掉的 GUID，等於把原本靠編號找得到的部件整件丟掉，而且丟得靜悄悄。量過：20 張有裸編號的卡，12 張件數變少（`RWBY - RubyRose` 41 → 36）。
+
+**驗收為什麼沒抓到（這才是要學的那一半）**：那一輪比的是 CLI、**以遊戲為根**、而且手上的基礎庫自己的 `mods/` 就有同一個 zipmod（共用 mod）。那個設定下 `effective_tree` 把問題映到庫的樹，答案是**庫裡那一份**，從來不是安裝裡的那一份 —— 於是視野永遠不會拒絕它，「七張貼圖一模一樣」是在**唯一不會重現這個錯的設定**裡量出來的。讀卡器拿到的是安裝裡那一份，才會被拒。
+
+規矩兩條：
+- **一個步驟自己填進去的 GUID，和管制檔案的視野要在同一個地方決定。** 現在只有 `mods::compatibility_resolves` 決定「相容解析會用到哪些檔」，`card_zipmods` 與解析步驟都讀它，不各算一次。
+- **守門要跑在產品跑的地方。** CLI 以遊戲為根、又有共用 mod 作答時，正好是這個錯的盲區；這一類檢查要走讀卡器的入口，或至少要有一個「視野拒絕了解析選中的檔」的警報——那個組合必然是我們的錯，不是卡片的。

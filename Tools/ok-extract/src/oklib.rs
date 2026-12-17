@@ -3068,6 +3068,24 @@ pub fn card_zipmods(game: &Path, card: &Path) -> Vec<PathBuf> {
             if let Some(p) = crate::modsindex::guid_archive(&mods, &target) { zips.push(p); }
         }
     }
+    // **Where a bare id will be resolved to, fetched the same way.** `CompatibilityResolve` picks an installed mod
+    // by category and id *inside* the open (`mods::apply_compatibility_resolve`), so that archive was likewise "not
+    // named by this card". Without it the step makes things **worse** than no resolve at all: the clothes lookup
+    // takes the resolve's GUID, `guid_path` finds no archive in the view, and its id fallback only runs when the
+    // GUID is empty -- so the part is dropped instead of falling back. Measured 2026-12-17 on 20 cards with such an
+    // id: 12 came out with FEWER parts (`RWBY - RubyRose` 41 -> 36) until this block existed.
+    // `OK_COMPAT_VIEW=0` leaves the view as it was, which is how that before/after is measured.
+    if crate::profile::var("OK_COMPAT_VIEW").as_deref() != Ok("0") && crate::okstrict::active().is_none() {
+        // **The same answer the resolve step will use**, not a second copy of its conditions: one function decides
+        // (`mods::compatibility_resolves`) and both read it, so the archive the step names is the archive the view
+        // holds. Every outfit, because one view serves them all (a conversion opens each) and the clothes and
+        // accessory ids differ per outfit.
+        let outfits = crate::card::parse_card_outfit(card, 0).map(|c| c.coordinate_count.max(1)).unwrap_or(1);
+        for outfit in 0..outfits as i32 {
+            let Ok(info) = crate::card::parse_card_outfit(card, outfit) else { continue };
+            for (_, archive) in crate::mods::compatibility_resolves(game, &info) { zips.push(archive); }
+        }
+    }
     zips.sort();
     zips.dedup();
     zips
@@ -5819,23 +5837,49 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             //   claims: a slot several mods declare cannot be filled by id alone (2026-12-17, before extending the
             //   bare-id fallback beyond the six face categories).
             let lib = lib.ok_or("library directory required")?;
-            let vanilla = crate::list::load_characustom_dir_shared(&game.join("abdata/list/characustom"));
+            // `--kk1 <library>`: that library's own vanilla lists, so an id **KKS does not have and Koikatsu 1
+            // does** can be told apart from a bare mod id. Those are not bare at all -- the KK1 library answers
+            // them -- and letting a same-numbered KKS mod take them would dress a KK1 card in another item. The
+            // library has no `abdata/list/characustom` directory of its own: its answers are recorded, so the
+            // catalogue is read with the library ACTIVE and the per-card loop then runs with it out of the way.
+            let kk1 = args.iter().position(|a| a == "--kk1").and_then(|i| args.get(i + 1)).map(PathBuf::from);
+            let kk1_vanilla = match &kk1 {
+                Some(kk1_lib) => {
+                    let activated = ensure_library(kk1_lib)?;
+                    let catalog = crate::list::load_characustom_dir(&kk1_lib.join("abdata/list/characustom"));
+                    // **An empty catalogue must not read as "nothing matched".** If the library answers no list at
+                    // all, every id looks like a bare mod id and the KK1 column is silently 0 -- the same shape of
+                    // false green as a comparison where both sides parsed nothing (2026-12-17, twice already).
+                    println!("OKBAREALL kk1-library\tactivated={activated}\trows={}", catalog.by_id.len());
+                    if catalog.by_id.is_empty() {
+                        return Err(format!("{} answered no vanilla list: its recorded answers do not cover \
+                            abdata/list/characustom, so \"no KK1 item among the bare ids\" cannot be concluded",
+                            kk1_lib.display()));
+                    }
+                    Some(catalog)
+                }
+                None => None,
+            };
             let slots = crate::modsindex::list_slot_map(&lib);
             let mut wanted: Vec<String> = Vec::new();
             for arg in &args[2..] {
+                if arg == "--kk1" { continue; }
+                if kk1.as_ref().is_some_and(|k| k.as_os_str() == std::ffi::OsStr::new(arg)) { continue; }
                 match arg.strip_prefix('@') {
                     Some(list) => wanted.extend(std::fs::read_to_string(list).map_err(|e| format!("{list}: {e}"))?
                         .lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned)),
                     None => wanted.push(arg.clone()),
                 }
             }
+            let run = || -> Result<(), String> {
+            let vanilla = crate::list::load_characustom_dir_shared(&game.join("abdata/list/characustom"));
             // group -> [slots, bare, unique, several, none, cards with a bare slot, bare in the mod id range,
             //           bare in the vanilla id range]. **The last two are not the same finding.** An id below
             //           100000 that no vanilla row holds is a gap in the lists we loaded, not a mod id a card
             //           names without its GUID; counting them together would overstate what a bare-id fallback
             //           could fix (2026-12-17: the first run of this counted a sub-parts id of 7 as a bare id).
             let mut per_group: std::collections::BTreeMap<&'static str, [i64; 8]> = Default::default();
-            let (mut cards, mut unreadable) = (0i64, 0i64);
+            let (mut cards, mut unreadable, mut kk1_answered) = (0i64, 0i64, 0i64);
             for path in &wanted {
                 let path = PathBuf::from(path);
                 let Ok(card) = crate::card::parse_card_outfit(&path, 0) else { unreadable += 1; continue };
@@ -5846,6 +5890,13 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                     row[0] += 1;
                     if vanilla.get(category, id).is_some() { continue; }
                     if card.resolves.iter().any(|r| r.category_no == category && r.names_card_id(id)) { continue; }
+                    // Koikatsu 1's own vanilla row answers it: not a bare mod id, and not ours to redirect.
+                    if kk1_vanilla.as_ref().is_some_and(|k| k.get(category, id).is_some()) {
+                        println!("OKBAREALL kk1\t{group}\t{category}\t{id}\t{property}\t{}", path.display());
+                        per_group.entry(group).or_insert([0; 8])[3] += 0; // counted below, not as a bare slot
+                        kk1_answered += 1;
+                        continue;
+                    }
                     row[1] += 1;
                     if id >= 100_000 { row[6] += 1; } else { row[7] += 1; }
                     groups_hit.insert(group);
@@ -5864,7 +5915,20 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                 println!("OKBAREALL group\t{group}\tslots={}\tbare={}\tmod_id={}\tvanilla_id={}\tunique={}\t\
                     several={}\tnone={}\tcards={}", row[0], row[1], row[6], row[7], row[2], row[3], row[4], row[5]);
             }
-            println!("OKBAREALL total\tcards={cards}\tunreadable={unreadable}");
+            // **How many rows the vanilla catalogue even has per category.** A slot counted as "bare" because no
+            // vanilla row holds its id says nothing until this is known: a category with 0 rows means the lists we
+            // loaded do not cover it, and then every id of that category looks bare (2026-12-17, the sub-parts
+            // categories came out as 3,974 "bare" vanilla-range ids, which is most of every card's sub parts).
+            for category in [100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 121, 122, 123, 124,
+                125, 126, 127, 128, 129, 130, 200, 201, 202, 210, 211, 212, 400, 401, 402, 403, 404, 405, 406, 407,
+                408, 410, 411, 412, 413, 414, 415, 420, 423, 424, 433] {
+                let rows = vanilla.by_id.keys().filter(|(c, _)| *c == category).count();
+                println!("OKBAREALL vanilla\t{category}\trows={rows}");
+            }
+            println!("OKBAREALL total\tcards={cards}\tunreadable={unreadable}\tkk1_answered={kk1_answered}");
+            Ok(())
+            };
+            match &kk1 { Some(kk1_lib) => without_library(kk1_lib, run)?, None => run()? }
         }
         "list-slot-stats" => {
             // list-slot-stats <library>: how much the load-order comparison actually decides. `CompatibilityResolve`

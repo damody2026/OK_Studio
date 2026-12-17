@@ -9638,3 +9638,62 @@ fn a_renderer_with_no_material_says_which_of_the_three_it_is() {
     assert!(!crate::unity::clothes_states::state_nodes_shown(&mesh.runtime_textures, &[0; 9]),
         "`n_bot_b` is the taken-off state (ChaReference.cs:330): hidden while she is dressed");
 }
+
+/// Every group a card names an id in is in the one list the resolve step reads, **with the property a card
+/// stores**. The clothes, sub-part and accessory lookups compare that string exactly (`accessories.rs`
+/// `find(|r| r.property == prop)`), so a resolve written without the `outfit<N>.` prefix is not an error
+/// anywhere -- it simply never matches, and the part stays missing while the log says it was resolved.
+///
+/// This also pins the list down to ONE: until 2026-12-17 the resolve step read six face categories while the
+/// census read everything, and five of those six spelled their property without the `ChaFileFace.` prefix the
+/// other one used. The original builds it once, `CategoryProperty.ToString()`.
+///
+/// Reverse test: drop the `outfit{outfit}.` from the clothes line of `id_slots_all` and this goes red with
+/// `left: "ChaFileClothes.ClothesBot" right: "outfit3.ChaFileClothes.ClothesBot"`.
+#[test]
+fn every_group_of_ids_is_in_one_list_with_the_property_a_card_stores() {
+    let mut card = crate::card::CardInfo::default();
+    card.outfit_index = 3;
+    card.head_id = 7;
+    card.hair_ids = [11, 12, 13, 14];
+    card.clothes_ids = vec![101, 102, 0, 0, 0, 0, 0, 0, 0];
+    card.sub_parts_id = vec![21, 0, 0, 0, 0, 0];
+    card.nip_id = 31;
+    card.eyebrow_id = 41;
+    card.pupil_ids = [51, 52];
+    card.accessory = vec![crate::card::AccPart { type_id: 123, id: 61, ..Default::default() }];
+
+    let found: std::collections::HashMap<(i32, i32), String> = card.id_slots_all().into_iter()
+        .map(|(_, category, id, property)| ((category, id), property)).collect();
+    let want = [
+        ((100, 7), "headId"),
+        ((101, 11), "ChaFileHair.HairBack"),
+        ((105, 101), "outfit3.ChaFileClothes.ClothesTop"),
+        ((106, 102), "outfit3.ChaFileClothes.ClothesBot"),
+        ((200, 21), "outfit3.ChaFileClothes.ClothesSailorSubA"),
+        ((123, 61), "outfit3.accessory0.ChaFileAccessory.PartsInfo.id"),
+        ((423, 31), "ChaFileBody.nipId"),
+        ((406, 41), "ChaFileFace.eyebrowId"),
+        ((408, 51), "ChaFileFace.Pupil1"),
+    ];
+    for ((category, id), property) in want {
+        assert_eq!(found.get(&(category, id)).map(String::as_str), Some(property),
+            "category {category} id {id}: the slot is missing from the list, or its property is not the one a \
+             card stores");
+    }
+    // The resolve step reads the same list through one filter, and the filter is deliberate: the face and head
+    // categories are resolved, hair/clothes/sub parts/accessories are counted but not yet resolved (see
+    // `bare_texture_slots` -- resolving them moves parts off the character and whether that is right needs the
+    // `override` table, not a part count). Pinning both halves here so neither drifts by accident.
+    let bare: std::collections::HashSet<(i32, i32)> =
+        card.bare_texture_slots().into_iter().map(|(c, id, _)| (c, id)).collect();
+    for (category, id) in [(100, 7), (406, 41), (408, 51)] {
+        assert!(bare.contains(&(category, id)), "category {category} id {id} is counted but never resolved");
+    }
+    for (category, id) in [(101, 11), (105, 101), (200, 21), (123, 61)] {
+        assert!(!bare.contains(&(category, id)),
+            "category {category} is not resolved yet; widening that is a measurement, not an edit");
+    }
+    // An unset field reads as 0 and is not a slot.
+    assert!(!bare.iter().any(|(_, id)| *id == 0), "0 is an unset field, not an id to resolve");
+}

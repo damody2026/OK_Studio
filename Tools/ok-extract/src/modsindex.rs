@@ -786,6 +786,49 @@ pub fn list_slot_archive(mods_dir: &Path, category: i32, slot: i32) -> Option<(S
         .map(|(guid, rel)| (guid, mods_dir.join(rel)))
 }
 
+/// `list_slot_archive` **without the view's filter**, for the step that decides what the view will hold.
+///
+/// The filtered one makes "which mod answers this id" depend on "which archives this card's view holds", while the
+/// view is built from what this step answers: a circle. Which way it breaks depends only on whether the view
+/// happens to be up on the calling thread -- with it up and the archive not in it the candidate is filtered away
+/// and the id goes unanswered (`index=None`, measured with a library as root), and with it down the candidate wins
+/// and the file is refused a moment later (四宮輝夜 in the packaged reader, `20261217-231700`: `refused to open
+/// [DEF] Kaguya eye set.zipmod` at line 897, then `registered id … guid=8246asdf.Kaguya_eye installed=true` at 927,
+/// one process, one open). Both faces of one bug.
+///
+/// So this asks the index alone: the first row in load order, and nothing else decides. The view is then built from
+/// the answer (`oklib::card_zipmods`), and the answer is the same whenever it is asked.
+///
+/// **It does not check that the file is there either.** An `is_file()` guard was tried and taken straight back out:
+/// a library's `mods/` is served through `gamefs` from its recorded sources, so the path is not a file on this
+/// machine at all and every lookup answered `None` -- `RWBY - RubyRose` went back to 41 parts not because anything
+/// was fixed but because nothing resolved (2026-12-17). Whether the archive can be read is the view's business,
+/// and a view that refuses one of these says so loudly (`gamefs::narrow_allows_archive`).
+pub fn list_slot_archive_unfiltered(mods_dir: &Path, category: i32, slot: i32) -> Option<(String, PathBuf)> {
+    let mods_dir = &effective_tree(mods_dir);
+    let db = for_tree(mods_dir)?;
+    let mut rows = db.list_slot_rows(category, slot);
+    rows.sort_by(|a, b| guid_order(&a.0, &b.0).then_with(|| a.1.cmp(&b.1)));
+    rows.into_iter().next().map(|(guid, rel)| (guid, mods_dir.join(rel)))
+}
+
+/// Every GUID the index says declares this slot, in load order, whether or not the view holds its archive.
+/// `list_slot_archive` answers "which archive would be used"; this answers "who else claims this id", which is what
+/// tells a bare id that **a mod the card itself names** already declares it -- and then nothing should be
+/// redirected, because the card's own mod is the one the player saw (2026-12-17: redirecting `RWBY - RubyRose`'s
+/// back hair, id 101/3045, at the index's load-order winner cost her all five `hair_b` meshes).
+pub fn list_slot_guids(mods_dir: &Path, category: i32, slot: i32) -> Vec<String> {
+    let mods_dir = &effective_tree(mods_dir);
+    let Some(db) = for_tree(mods_dir) else { return Vec::new() };
+    let mut rows = db.list_slot_rows(category, slot);
+    rows.sort_by(|a, b| guid_order(&a.0, &b.0).then_with(|| a.1.cmp(&b.1)));
+    let mut out: Vec<String> = Vec::new();
+    for (guid, _) in rows {
+        if !out.iter().any(|g| g.eq_ignore_ascii_case(&guid)) { out.push(guid); }
+    }
+    out
+}
+
 /// The order Sideloader loads mods in: its `orderby x.Key` over the manifest GUID. LINQ orders strings with
 /// `Comparer<string>.Default`, which is **culture-aware**, not ordinal -- and the difference is not academic here:
 /// ordinal puts every upper-case GUID (`BP…`, `NGNL…`, `SAC…`) ahead of every lower-case one (`com.…`), while the

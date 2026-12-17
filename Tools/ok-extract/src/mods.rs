@@ -203,13 +203,23 @@ pub(crate) fn apply_strip_all_migrations(game:&Path,card:&mut crate::card::CardI
 /// missing, the textures resolve to nothing, and the renderer's stand-in for a missing texture is `T_black` at
 /// alpha 1 -- so her eyes came out as two solid black blocks, not as "an eyeline is missing" (2026-12-17).
 ///
-/// Three conditions, all from the original:
-///   ① an id the loaded lists already hold is left alone (`Lists.InternalDataList[cat].ContainsKey(num)`), so a
-///      vanilla id is never redirected at a mod that happens to declare the same number;
+/// Three conditions, all read off the installed `KKS_Sideloader.dll` (decompiled 2026-12-17, not from memory):
+///   ① an id the loaded lists already hold is left alone (`CompatibilityResolve`'s first line,
+///      `if (Lists.InternalDataList[kv.Key.Category].ContainsKey(id)) return;`), so a vanilla id is never
+///      redirected at a mod that happens to declare the same number. **`InternalDataList` is the game's own live
+///      `dictListInfo`** (`Lists.cs` `LoadAllLists` takes the field itself) and mod lists are loaded into that same
+///      dictionary -- but keyed by the row's id **after** resolution (`LoadListInternal`: `dictData[val.Id]`, and
+///      `val.Id` was rewritten to `newSlot`). So a card's bare id is only ever held here by a VANILLA row, which is
+///      why asking the vanilla catalogue alone is right for a low id as well, not only for a high one;
 ///   ② only an item with **no** ext record (or one whose GUID a `StripAll` emptied) comes here -- an item that
 ///      names a GUID which is not installed is a missing part to the original, never a search by id;
 ///   ③ the answer is the first of `_resolveInfoLookupSlot[slot]`, i.e. load order, i.e. manifest-GUID order
 ///      (`modsindex::list_slot_archive` does that part).
+/// **No category is excluded and no id range is special** -- clothes and accessories go through it as much as the
+/// face does. The original's lookup also compares `x.Property == property`, against the mod's own unprefixed
+/// `CategoryProperty.ToString()` (`outfit<N>.` exists only in what a CARD stores, added at save time), so the
+/// prefix is no reason for a category to stay out; `card::id_slots_all` notes where that comparison is narrower
+/// than our own.
 /// The resolve this writes is the same shape the card would have carried, so every later lookup -- meshes through
 /// `lookup_entry`, textures through `catalog_texture_rows` -- finds the archive without knowing where it came from.
 pub(crate) fn apply_compatibility_resolve(game:&Path,card:&mut crate::card::CardInfo) {
@@ -221,28 +231,71 @@ pub(crate) fn apply_compatibility_resolve(game:&Path,card:&mut crate::card::Card
     // query reaches it -- `modsindex::effective_tree` maps the one to the other. A `mods.is_dir()` guard on the raw
     // path is therefore wrong, and it silently turned this whole step off for the card it was written for
     // (2026-12-17). The vanilla lists come from `root_for_card`, which does the same mapping for `abdata`.
+    for (resolve,archive) in compatibility_resolves(game,card) {
+        eprintln!("ok-extract: native CompatibilityResolve cat={} id={} -> {} property={} archive={}",
+            resolve.category_no,resolve.slot,resolve.mod_id,resolve.property,archive.display());
+        card.resolves.push(resolve);
+    }
+}
+
+/// **The one place that decides what a `CompatibilityResolve` will use.** The resolve step pushes these and the
+/// card's zipmod view (`oklib::card_zipmods`) holds their archives; computing it in two places is how the step came
+/// to name a GUID whose archive the view then refused, which drops a part instead of falling back (2026-12-17).
+/// Archives a compatibility resolve has named, so `gamefs::narrow_allows_archive` can say out loud when the view
+/// refuses one of them: **that combination is always our bug**, never the card's -- we filled the GUID in and then
+/// locked its file out, and what the player sees is a part drawn with no material or missing altogether.
+static COMPAT_ARCHIVES:std::sync::Mutex<Option<std::collections::HashSet<String>>>=std::sync::Mutex::new(None);
+pub(crate) fn note_compatibility_archive(path:&Path) {
+    let key=crate::gamefs::normalize(path).to_ascii_lowercase();
+    COMPAT_ARCHIVES.lock().unwrap_or_else(|e|e.into_inner()).get_or_insert_with(Default::default).insert(key);
+}
+pub(crate) fn is_compatibility_archive(normalized_lower:&str)->bool {
+    COMPAT_ARCHIVES.lock().unwrap_or_else(|e|e.into_inner()).as_ref()
+        .is_some_and(|set|set.contains(normalized_lower))
+}
+
+pub(crate) fn compatibility_resolves(game:&Path,card:&crate::card::CardInfo)
+    -> Vec<(crate::card::ResolveInfo,std::path::PathBuf)> {
     let mods=game.join("mods");
     let root=crate::oklib::root_for_card(game,None);
     let vanilla=crate::list::load_characustom_dir_shared(&root.join("abdata/list/characustom"));
+    // Every GUID this card names anywhere, for condition ③ below.
+    let own:std::collections::HashSet<String>=
+        card.resolves.iter().map(|r|r.mod_id.trim().to_ascii_lowercase()).filter(|g|!g.is_empty()).collect();
+    let mut out=Vec::new();
     for (category,id,property) in card.bare_texture_slots() {
         // ①: the original's own lists answer it, so nothing is resolved.
         if vanilla.get(category,id).is_some() {continue;}
         // ②: an item that already has a resolve of any kind is not a bare id.
         if card.resolves.iter().any(|r|r.category_no==category&&r.names_card_id(id)) {continue;}
-        let found=crate::modsindex::list_slot_archive(&mods,category,id);
+        // **No third condition.** One was tried and removed the same evening: "a mod the card itself names also
+        // declares this id, so leave the slot alone". It was written for `RWBY - RubyRose`, whose five `hair_b`
+        // meshes disappear when her bare 101/3045 is resolved -- and the diagnostic then said
+        // `declarers=["TeaDrinkingIntensifies.PyraAccessories"] named-by-card=false`: her card names no declarer at
+        // all, so the rule was answering a question that was not the one being asked. Whether those five meshes
+        // SHOULD be there is not a thing a part count can settle: this very file records the mirror case, where a
+        // slot that resolved to nothing fell back to the game's default id and **drew** five `cf_hair_idol_b_*`
+        // back-hair meshes that did not belong (`ResolveInfo::slot_before_migration`, 拾光). That one needs the
+        // picture, and guessing at it in code is how a wrong default becomes permanent.
+        let declarers=crate::modsindex::list_slot_guids(&mods,category,id);
+        // **Asked without the view's filter, on purpose** (`list_slot_archive_unfiltered`). The filtered query makes
+        // the answer depend on whether this card's view is already up on this thread, and the view is built from
+        // this answer -- so the same card resolved differently in the reader (winner chosen, file then refused) and
+        // in a library-rooted open (`index=None`, nothing resolved). One answer, asked before the view exists and
+        // again inside the open, has to be the same answer.
+        let found=crate::modsindex::list_slot_archive_unfiltered(&mods,category,id);
         if std::env::var("OK_DIAG").is_ok() {
-            eprintln!("ok-extract: CompatibilityResolve ask cat={category} id={id} vanilla={} resolve={} index={:?}",
-                vanilla.get(category,id).is_some(),
-                card.resolves.iter().any(|r|r.category_no==category&&r.names_card_id(id)),
-                found.as_ref().map(|(g,p)|(g,p.display().to_string())));
+            let named_by_card=declarers.iter().any(|g|own.contains(&g.to_ascii_lowercase()));
+            eprintln!("ok-extract: CompatibilityResolve ask cat={category} id={id} declarers={declarers:?} \
+                named-by-card={named_by_card} index={:?}",found.as_ref().map(|(g,p)|(g,p.display().to_string())));
         }
         let Some((guid,archive))=found else {continue};
-        eprintln!("ok-extract: native CompatibilityResolve cat={category} id={id} -> {guid} property={property} \
-            archive={}",archive.display());
-        card.resolves.push(crate::card::ResolveInfo{
+        note_compatibility_archive(&archive);
+        out.push((crate::card::ResolveInfo{
             mod_id:guid,slot:id,local_slot:id,property,category_no:category,name:String::new(),
-            migrated_from:None,slot_before_migration:None});
+            migrated_from:None,slot_before_migration:None},archive));
     }
+    out
 }
 
 /// `Migrate` and `MigrateAll`, after `StripAll` and in the original's order (`UniversalAutoResolver.cs`
