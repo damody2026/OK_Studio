@@ -134,7 +134,18 @@ void AKKPreviewActor::UpdateForegroundCapture(){
 }
 // OKPrepareCookedRole's progress across load batches: the textures and the part instances (a character's ~160 MIDs took
 // ~40 ms, and with its textures up to ~200 ms, in one frame) are made a few milliseconds at a time.
-struct FOKCookedRoleBuild {FString Root;bool HG=false;FKKRuntimeMaterialScene Scene;TArray<UTexture2D*> Textures;int32 NextTexture=0,NextPart=0,Uncovered=0;};
+// `Substituted`: parts a cooked build drew with a fallback family because no recipe knew their shader. Counted
+// separately from `Uncovered` so "the face is approximate" and "the part is not there" stay apart -- before
+// 2026-12-17 both looked the same from outside, which is how a card lost thirteen head parts unnoticed.
+struct FOKCookedRoleBuild {FString Root;bool HG=false;FKKRuntimeMaterialScene Scene;TArray<UTexture2D*> Textures;int32 NextTexture=0,NextPart=0,Uncovered=0,Substituted=0;};
+// What a part's own material calls its shader, for a diagnostic line. Empty when the part carries no shader name at
+// all, which is the usual case for the parts that need a fallback.
+static FString OKPreviewPartShaderName(const FKKRuntimeMaterialPart& P){
+ TSharedPtr<FJsonObject> Root;const TSharedPtr<FJsonObject>* Mat=nullptr;FString Shader;
+ if(FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(P.SourceMetadataJson),Root)&&Root&&Root->TryGetObjectField(TEXT("material"),Mat))
+  (*Mat)->TryGetStringField(TEXT("shader"),Shader);
+ return Shader;
+}
 // 1: the actor's shared-parent instances are ready; 0: continue in a later batch (Budget seconds were spent; 0 = no
 // limit); -1: failed (Error).
 // Whose parts the instances are for: hers as she loads, or a donor's staged for a change of clothes (wardrobe.rs).
@@ -207,7 +218,7 @@ static int32 OKPrepareCookedRole(AKKPreviewActor* Actor,FString& Error,double Bu
     }
     TRACE_CPUPROFILER_EVENT_SCOPE(KK_CookedRoleParts);
     auto BuildPart=[&](const FKKRuntimeMaterialPart& SourcePart)->int32{
-        auto& Textures=Role.Textures;auto& Scene=Role.Scene;const FString& Root=Role.Root;const bool HG=Role.HG;int32& Uncovered=Role.Uncovered;
+        auto& Textures=Role.Textures;auto& Scene=Role.Scene;const FString& Root=Role.Root;const bool HG=Role.HG;int32& Uncovered=Role.Uncovered;int32& Substituted=Role.Substituted;
         OkMeshView View{};if(!To.Source.PartAt(SourcePart.NativePart,View)||(!View.render_visible&&OKTearLevel(View.name)==0)||View.n_verts<=0)return 1; // the tears are built hidden and shown live (ApplyTears): they need theirs
         // Her hair parts by session index, whatever draws them (HairDeck hair takes its own graph): UpdateForegroundHair.
         if(!To.bWardrobe&&OKPreviewHairPart(SourcePart))Actor->ForegroundHairParts.Add(SourcePart.NativePart);
@@ -231,7 +242,8 @@ static int32 OKPrepareCookedRole(AKKPreviewActor* Actor,FString& Error,double Bu
         // cooked game keeps the Forge main_opaque parent it always had.
         if(View.shader_kind==2){FLinearColor Plus;if(To.Source.MaterialValue(SourcePart.NativePart,"__OK_MainOpaquePlus",Plus)&&Plus.R!=0.f){++Uncovered;return 1;}}
 #endif
-        const auto Recipe=OKRuntimeSharedMaterialRecipe(Part);const FString Name=OKRuntimeSharedMaterialParentName(Recipe);
+        // Not const: a cooked build replaces both below with a fallback family rather than drop the part.
+        auto Recipe=OKRuntimeSharedMaterialRecipe(Part);FString Name=OKRuntimeSharedMaterialParentName(Recipe);
         // OK_LOAD_PROFILE: the part's instances, and of that the shared parents loaded for it.
         FOkCardProfileScope Instance(GOkCardLoadProfile.bActive?&GOkCardLoadProfile.RoleInstanceSeconds:nullptr);
         auto LoadParent=[&](bool Outline){FOkCardProfileScope Load(GOkCardLoadProfile.bActive?&GOkCardLoadProfile.RoleParentSeconds:nullptr);return OKLoadRuntimeSharedMaterialParent(Root,Recipe,Outline);};
@@ -240,6 +252,23 @@ static int32 OKPrepareCookedRole(AKKPreviewActor* Actor,FString& Error,double Bu
         if(!Parent&&Name.IsEmpty()){
 #if WITH_EDITOR
             ++Uncovered;return 1; // no shared family: ApplyPartMaterial builds this part's own graph
+#else
+            // A cooked build has no own-graph path, so "no family" used to mean the part was left out -- a head lost
+            // thirteen parts that way on 2026-12-17 and the face came out black with the eyes and mouth cut out of it.
+            // Draw it with the nearest original family instead (OKRuntimeSharedMaterialFallbackRecipe); only a line
+            // with no picture of its own still goes undrawn, because drawing it is a rectangle of flat colour over
+            // her face. The line says which part, what its shader called itself (often nothing) and what it got, so
+            // a wrong-looking face can be traced back to the substitute rather than guessed at.
+            const auto Substitute=OKRuntimeSharedMaterialFallbackRecipe(Part);
+            const FString SubstituteName=OKRuntimeSharedMaterialParentName(Substitute);
+            if(Substitute!=EKKRuntimeMaterialRecipe::None&&!SubstituteName.IsEmpty()){
+                Recipe=Substitute;Name=SubstituteName;Parent=LoadParent(false);
+                if(Parent){
+                    ++Substituted;
+                    UE_LOG(LogTemp,Warning,TEXT("Part %d (%s, role %s) has no shared material family (shader \"%s\"): drawn with %s instead"),
+                        Part.NativePart,*Part.Name,*Part.Role,*OKPreviewPartShaderName(Part),*Name);
+                }
+            }
 #endif
         }
         // OK_SHARED_DUMP=<part name part>: every value the shared parent gets for that part (diagnostic).
@@ -327,7 +356,7 @@ static int32 OKPrepareCookedRole(AKKPreviewActor* Actor,FString& Error,double Bu
         if(Actor->ToonShadowTargets.IsValidIndex(Actor->ToonShadowReadIndex))Actor->BindToonShadowTarget(Actor->ToonShadowReadIndex);
         Actor->UpdateToonShadowProjection();
     }
-    UE_LOG(LogTemp,Display,TEXT("High model cooked shared materials root=%s style=%s parts=%d own_graph=%d"),*Role.Root,Role.HG?TEXT("hg"):TEXT("koikatsu"),To.Materials.Num(),Role.Uncovered);
+    UE_LOG(LogTemp,Display,TEXT("High model cooked shared materials root=%s style=%s parts=%d own_graph=%d substituted=%d"),*Role.Root,Role.HG?TEXT("hg"):TEXT("koikatsu"),To.Materials.Num(),Role.Uncovered,Role.Substituted);
     // A Studio item's instances are made and its textures uploaded: the decoded texture data is not needed again, and
     // a scene holds thousands of items (it stayed per actor: 28 -> 39 GB on a 1,900-item scene).
     if(Actor->bStudioItemShading)To.Source.RuntimeMaterials.Reset();

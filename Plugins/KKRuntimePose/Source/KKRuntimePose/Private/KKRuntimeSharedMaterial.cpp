@@ -268,6 +268,72 @@ static FString ShaderFamily(const FString& Shader){
  FString Snake=TEXT("Shader Forge/");for(int32 I=0;I<Name.Len();++I){if(I>0&&FChar::IsUpper(Name[I]))Snake+=TEXT('_');Snake+=FChar::ToLower(Name[I]);}
  return Snake;
 }
+// The family to fall back to when no recipe knows this part's shader, so a packaged build draws it instead of leaving
+// it out. Keyed on the part's role and its original name, because the parts this happens to usually have **no shader
+// name at all**: of the thirteen a 2026-12-17 card lost, eleven came through as an empty shader with kind 0, and only
+// `eye_l_02`/`eye_r_02` named one (`Shader Forge/toon_eye_lod0`).
+//
+// Koikano (Sunshine) or Shader Forge (KK1): a part with no shader name carries no evidence of either, and one card
+// holds parts of both families, so "this character's family" is not a thing one can read off the card. The constant
+// below is therefore **a default chosen without evidence, not a measurement** -- it is one place to change, and every
+// fallback logs the part and the family it got so the choice stays reviewable. The criterion to replace it with is the
+// *named siblings in the same prefab* (that card's `eye_l_02` names a Forge shader, so its head is probably Forge
+// throughout), which needs the prefab's parts together; the recipe is decided one part at a time, so that is a later
+// change, not this one.
+static constexpr bool GOKFallbackUsesKoikano=true;
+// Does the part carry a picture of its own? A line over the skin with none draws as a flat rectangle across her face.
+// The count of `Textures` does not answer it: a part can carry a ramp or a mask and still have no `_MainTex`.
+// A 1x1 stand-in is the same thing as none -- on 2026-12-17 a card's eye sockets came out as solid black blocks
+// because a missing eye texture resolved to an opaque 1x1 `T_black` -- but the size is not visible from here
+// (`FKKRuntimeMaterialTexture` holds a property name and an index into the build's textures, nothing else), so that
+// half is checked where the textures are, in `KKPreviewRuntimeMaterials.inl`.
+static bool OKPartHasPicture(const FKKRuntimeMaterialPart& P){
+ for(const auto& T:P.Textures)
+  if(T.Property.Equals(TEXT("_MainTex"),ESearchCase::IgnoreCase))return T.Texture!=INDEX_NONE;
+ return false;
+}
+EKKRuntimeMaterialRecipe OKRuntimeSharedMaterialFallbackRecipe(const FKKRuntimeMaterialPart& P){
+ const FString Name=P.Name.ToLower();const FString Role=P.Role.ToLower();
+ const bool K=GOKFallbackUsesKoikano;
+ auto Has=[&Name](const TCHAR* S){return Name.Contains(S);};
+ const bool Translucent=P.Blend.Equals(TEXT("translucent"),ESearchCase::IgnoreCase);
+ // **The head table is copied from what a working card actually resolves to, not reasoned out.** Reasoning gave four
+ // wrong answers out of nine: the eyeline is not the brow family (it is the eye white's shader, as the original uses
+ // `Koikano/main_eyew` for `cf_m_eyeline_00_up`), `cf_Ohitomi_L/R` is the white and only `..._L02/R02` is the iris,
+ // the tears are the glasses family, and the teeth and tongue are clothes-item families -- nothing like skin.
+ // Measured 2026-12-17 by opening a card with OK_SHARED_DUMP and reading the parent each part was given.
+ if(Role==TEXT("head")){
+  const bool Line=Has(TEXT("eyeline"))||Has(TEXT("matuge"))||Has(TEXT("mayuge"))||Has(TEXT("noseline"));
+  if(Line&&!OKPartHasPicture(P))return EKKRuntimeMaterialRecipe::None; // the one part still better left undrawn
+  if(Has(TEXT("face")))return K?EKKRuntimeMaterialRecipe::KoikanoSkin:EKKRuntimeMaterialRecipe::ForgeSkin;
+  if(Has(TEXT("mayuge")))return EKKRuntimeMaterialRecipe::KoikanoBrow;
+  if(Has(TEXT("noseline")))return K?EKKRuntimeMaterialRecipe::KoikanoNose:EKKRuntimeMaterialRecipe::ForgeNose;
+  if(Has(TEXT("namida")))return EKKRuntimeMaterialRecipe::KoikanoGlasses0;
+  if(Has(TEXT("tooth"))||Has(TEXT("canine")))return EKKRuntimeMaterialRecipe::KoikanoClothesItemTranslucent;
+  if(Has(TEXT("tang")))return EKKRuntimeMaterialRecipe::KoikanoClothesItem;
+  // `..._02` is the iris laid over the eye; the bare `hitomi` underneath takes the eye white's family. `eye_l_02` /
+  // `eye_r_02` are the same `_02` layer under KK1's naming -- read across from the table, not measured, because the
+  // card measured was a Sunshine one and had no such part.
+  // `02`, not `_02`: the Sunshine parts are `cf_Ohitomi_L02` / `_R02`, where the digits follow the side letter.
+  // KK1's are `eye_l_02`. The first spelling of this test expected `_02` and the test caught it.
+  if(Name.EndsWith(TEXT("02"))&&(Has(TEXT("hitomi"))||Name.StartsWith(TEXT("eye_"))))
+   return K?EKKRuntimeMaterialRecipe::KoikanoEye:EKKRuntimeMaterialRecipe::ForgeEye;
+  if(Has(TEXT("hitomi"))||Has(TEXT("eyew"))||Has(TEXT("sirome"))||Has(TEXT("shirome"))||Has(TEXT("eyeline"))||Has(TEXT("matuge")))
+   return K?EKKRuntimeMaterialRecipe::KoikanoEyeWhite:EKKRuntimeMaterialRecipe::ForgeEyeWhite;
+  // Anything else on the head, including a part some mod invented: her skin rather than a hole in her face.
+  return K?EKKRuntimeMaterialRecipe::KoikanoSkin:EKKRuntimeMaterialRecipe::ForgeSkin;
+ }
+ if(Role==TEXT("body"))return K?EKKRuntimeMaterialRecipe::KoikanoSkin:EKKRuntimeMaterialRecipe::ForgeSkin;
+ // Clothes, hair and accessories reach here when they carry no shader name at all, so the recipe's own fallback for
+ // them (which needs one to read) never fires: a succubus skirt went missing that way the same day. A garment drawn
+ // in the wrong family is still a garment; a missing one is a naked character.
+ if(Role.StartsWith(TEXT("clothes")))
+  return Translucent?(K?EKKRuntimeMaterialRecipe::KoikanoClothesAlpha:EKKRuntimeMaterialRecipe::ForgeAlphaTranslucent)
+                    :(K?EKKRuntimeMaterialRecipe::KoikanoClothesOpaque:EKKRuntimeMaterialRecipe::ForgeOpaque);
+ if(Role==TEXT("hair"))return EKKRuntimeMaterialRecipe::ForgeHair;
+ if(Role==TEXT("accessory"))return EKKRuntimeMaterialRecipe::ForgeItem;
+ return EKKRuntimeMaterialRecipe::None;
+}
 EKKRuntimeMaterialRecipe OKRuntimeSharedMaterialRecipe(const FKKRuntimeMaterialPart& P){
  TSharedPtr<FJsonObject> AdditionalRoot;const TSharedPtr<FJsonObject>* AdditionalMat=nullptr;FString AdditionalShader;
  if(FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(P.SourceMetadataJson),AdditionalRoot)&&AdditionalRoot&&AdditionalRoot->TryGetObjectField(TEXT("material"),AdditionalMat)&&(*AdditionalMat)->TryGetStringField(TEXT("shader"),AdditionalShader)){
@@ -327,8 +393,12 @@ EKKRuntimeMaterialRecipe OKRuntimeSharedMaterialRecipe(const FKKRuntimeMaterialP
   if(P.Blend.Equals(TEXT("translucent"),ESearchCase::IgnoreCase)&&P.Unlit&&P.EyeDraw==0&&FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(P.SourceMetadataJson),Root)&&Root&&Root->TryGetObjectField(TEXT("material"),Mat)&&(*Mat)->TryGetStringField(TEXT("shader"),Shader)&&Shader.Equals(TEXT("Shader Forge/toon_nose_lod0"),ESearchCase::IgnoreCase))return EKKRuntimeMaterialRecipe::ForgeNose;
   if(P.Blend.Equals(TEXT("translucent"),ESearchCase::IgnoreCase)&&P.Unlit&&P.EyeDraw==0&&FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(P.SourceMetadataJson),Root)&&Root&&Root->TryGetObjectField(TEXT("material"),Mat)&&(*Mat)->TryGetStringField(TEXT("shader"),Shader)&&Shader.Equals(TEXT("Shader Forge/toon_eyew_lod0"),ESearchCase::IgnoreCase))return EKKRuntimeMaterialRecipe::ForgeEyeWhite;
   // An accessory or a garment in a mod shader no recipe knows (DA/Chara/TextureScroll on Luo Tianyi cards, 2026-11-12):
-  // drawn as a plain studio item (_MainTex x _Color) rather than losing the whole character over it. Body and head
-  // parts still fail: drawn wrong they would be the character's own skin.
+  // drawn as a plain studio item (_MainTex x _Color) rather than losing the whole character over it.
+  // Head and body parts return None here and are caught instead by `OKRuntimeSharedMaterialFallbackRecipe`, which
+  // gives them their own family (skin, eye, eye white, nose, brow). Until 2026-12-17 they simply failed, with the
+  // reason "drawn wrong they would be the character's own skin" -- true of the plain studio item, but what the
+  // failure actually bought was worse: a cooked build has no own-graph path, so the part was dropped and the face
+  // came out black with holes where the eyes and mouth should be. Approximating her skin beats deleting her face.
   if((P.Role==TEXT("accessory")||P.Role.StartsWith(TEXT("clothes")))&&FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(P.SourceMetadataJson),Root)&&Root&&Root->TryGetObjectField(TEXT("material"),Mat)&&(*Mat)->TryGetStringField(TEXT("shader"),Shader)&&!Shader.IsEmpty())return EKKRuntimeMaterialRecipe::ForgeStudioOpaque;
   return EKKRuntimeMaterialRecipe::None;
  }

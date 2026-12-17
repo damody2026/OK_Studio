@@ -42,12 +42,13 @@ local function main()
   setenv("OK_SKELMESH", "1")
   local arguments = { project_file, "-unattended", "-nosound", "-NoSplash", "-nop4" }
   local function add(list) for _, v in ipairs(list) do arguments[#arguments + 1] = v end end
-  local executable, stem, console_log
+  -- `tests` 在外层：跑完要用它的支数判「有没有少跑」，而少跑和跑过是两回事。
+  local executable, stem, console_log, tests
   local m = mode:lower()
   if m == "tests" then
     executable = engine_bin .. "/UnrealEditor-Cmd.exe"
     stem = "FaceControlsUnrealAutomation282Finalv4"
-    local tests = { "OpenKoikatsu.AnimationCatalog.HandShapes", "OpenKoikatsu.AnimationCatalog.ImportedData",
+    tests = { "OpenKoikatsu.AnimationCatalog.HandShapes", "OpenKoikatsu.AnimationCatalog.ImportedData",
       "OpenKoikatsu.AnimationCatalog.Playback", "OpenKoikatsu.FaceBlendShape.NativeWeights",
       "OpenKoikatsu.FaceBlendShape.SharedDeformation", "OpenKoikatsu.FaceBlendShape.NativeFaceControls" }
     add({ "-NullRHI", '-ExecCmds="Automation RunTests ' .. table.concat(tests, "+") .. '"',
@@ -95,6 +96,30 @@ local function main()
   print(("%s PID %d"):format(mode, owned:pid()))
   local code = owned:wait()
   print(("%s exit %d"):format(mode, code))
+  -- **UE 的 automation 测试失败时，这个结束码还是 0。** 2026-12-17 实测：一支 `Result={Fail}` 的 run
+  -- 回 exit 0，所以 `os.exit(code)` 等於这支永远不会说测试坏了 —— 一个不会失败的守门，不知道它在守什麼。
+  -- 判准改成读 log 里的结果：`Result={Fail}` 必须是 0，`Result={Success}` 必须等於要跑的支数，
+  -- **而且支数不能是 0**（名字打错、测试没编进去时，log 里一支都不会有，那也不是通过）。
+  if mode == "tests" then
+    local log = project .. "\\Saved\\Logs\\" .. stem .. ".log"
+    local fh = io.open(log, "rb")
+    if not fh then
+      print(("tests: 读不到 %s，无法判断测试结果 ← 当成失败"):format(log))
+      os.exit(1)
+    end
+    local body = fh:read("a"); fh:close()
+    local pass, fail = 0, 0
+    for r in body:gmatch("Test Completed%. Result={(%w+)}") do
+      if r == "Success" then pass = pass + 1 elseif r ~= "Skipped" then fail = fail + 1 end
+    end
+    local want = #tests
+    print(("tests: %d Success, %d not-Success, 要跑 %d 支"):format(pass, fail, want))
+    if fail > 0 then print("tests: 有测试失败"); os.exit(1) end
+    if pass < want then
+      print(("tests: 只跑到 %d 支、要跑 %d 支 ← 少跑的那几支没有通过，是根本没跑"):format(pass, want))
+      os.exit(1)
+    end
+  end
   os.exit(code)
 end
 

@@ -1,3 +1,27 @@
+## 2026-12-17 打包版遇到沒有共用材質的部件就整件丟掉，一張臉少了十三件；而測試失敗時 UE 仍回 exit 0
+
+**① 丟件。** `KKPreviewRuntimeMaterials.inl` 在 `#if WITH_EDITOR` 裡讓沒有 recipe 的部件走「自己的圖」，
+**而編譯掉那段之後，打包版就只剩下「left out」這條路**。Haruno Chika 的頭因此少了十三件（臉、兩邊虹膜、
+上下眼線、眉、鼻線、牙、舌），畫面是一張黑臉、眼睛和嘴的位置被挖空；使用者看到的不是「這張卡畫不準」，
+是「這張卡壞了」。**日誌只印 `own_graph=N`，而「近似」與「不在」在那個數字裡長得一樣**，所以沒人發現。
+修法：`OKRuntimeSharedMaterialFallbackRecipe` 按部件角色退到最接近的原版家族，只接在打包版那條路上
+（編輯器版的自有圖更準，不動它），並把 `Substituted` 與 `Uncovered` 分開計數。
+
+**② 退路的對照表用想的會錯四條。** 原本我按「看起來像什麼」判：眼線像眉、牙和舌是臉的一部分所以像皮膚。
+開一張正常卡用 `OK_SHARED_DUMP` 印出每件**實際**拿到的 parent 之後：眼線是 `M_KoikanoEyeWhite`、
+裸的 `cf_Ohitomi_L/R` 也是眼白（只有 `_02` 是虹膜）、眼淚是 `M_KoikanoGlasses0`、牙與舌是
+`M_KoikanoClothesItem(Translucent)`。**九條錯四條，而四條都會讓臉畫錯。** 表已逐條釘進
+`KKRuntimeMaterialFallback.spec.cpp`。
+
+**③ 而守門抓到了我的 `_02`。** `cf_Ohitomi_L02` 小寫結尾是 `l02` 不是 `_02`（數字接在左右那個字母後面），
+`EndsWith("_02")` 不成立，虹膜被退成眼白。KK1 的 `eye_l_02` 才是 `_02` —— 照著一邊的拼法寫了另一邊的判斷。
+
+**④ UE automation 測試失敗，命令照樣 `exit 0`。** 那一趟 `Result={Fail}` 的 run 回 0；沒被當成通過，
+靠的是「exit 0 但一行測試輸出都沒有」這個形狀可疑所以去翻了 log。判準改成讀 log 的
+`Result={Success}` 支數等於預期、`Result={Fail}` 為 0、**且支數不是 0**，寫進
+[Docs/MEASUREMENT_RULES.md](MEASUREMENT_RULES.md)；`Tools/GamePoseProbe/run_face_controls.lua`
+（跑六支測試卻 `os.exit(code)`）已修。
+
 ## 2026-12-17 迁移改了 GUID，兩件事跟著壞：視圖不讓那個 archive 開，而「卡片點名了哪些 GUID」是 OK 卡錄著的問題
 
 照原作套用 `<migrationInfo>` 的 `Migrate`／`MigrateAll`（`fb6de431e`）之後，重建索引讓 `migration` 從 219 條變 871 條，接著踩到兩個相連的坑。

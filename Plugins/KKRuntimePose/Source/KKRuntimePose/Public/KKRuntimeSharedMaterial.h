@@ -30,6 +30,12 @@ enum class EKKRuntimeMaterialRecipe:uint8 {None=0,ForgeOpaque=1,ForgeAlphaMasked
  // (accessories.rs me_shader_registration_derive), so no card reaches it yet (Docs/ERROR_LOG.md 2026-12-08).
  XukmiEyeWhite=71};
 KKRUNTIMEPOSE_API EKKRuntimeMaterialRecipe OKRuntimeSharedMaterialRecipe(const FKKRuntimeMaterialPart&);
+// The family to draw a part with when `OKRuntimeSharedMaterialRecipe` knows none, so that a packaged build never drops
+// it. **A cooked build has no own-graph path**: before 2026-12-17 a part with no recipe was simply left out
+// (KKPreviewRuntimeMaterials.inl), which on a head meant a face missing thirteen of its parts -- black, with the eyes
+// and mouth cut out of it. The user's rule is that a character always shows: missing accessories are acceptable,
+// a missing face is not. Returns None when the part is better left undrawn than drawn wrong (see the .cpp).
+KKRUNTIMEPOSE_API EKKRuntimeMaterialRecipe OKRuntimeSharedMaterialFallbackRecipe(const FKKRuntimeMaterialPart&);
 KKRUNTIMEPOSE_API const FKKRuntimeShaderLayout* OKRuntimeSharedMaterialLayout(EKKRuntimeMaterialRecipe);
 KKRUNTIMEPOSE_API FString OKRuntimeSharedMaterialProgram(EKKRuntimeMaterialRecipe);
 KKRUNTIMEPOSE_API bool OKPrepareRuntimeSharedMaterialBinding(const FKKRuntimeMaterialPart&,const FKKRuntimeMaterialScene&,FKKRuntimeMaterialBinding&,FString& Error,bool Outline=false);
