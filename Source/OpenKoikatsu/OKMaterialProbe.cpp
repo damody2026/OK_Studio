@@ -5,7 +5,8 @@
 // male's black hair). The way out is to measure the thing on screen: which parent, which textures, which values --
 // and then change one of them in the running game and look, instead of rebuilding once per guess.
 //
-//   ok.Mat list [filter]                 the mesh components whose name contains `filter`, with their material slots
+//   ok.Mat list [filter]                 the mesh components whose name contains `filter`, with their material slots,
+//                                        and what each hands the renderer: verts, tris, bounds extent, visible
 //   ok.Mat show <filter> [param-filter]  every parameter of those materials: parent, vectors, scalars, textures
 //   ok.Mat set <filter> <param> <v...>   1 value sets a scalar, 3 or 4 set a vector; prints what it changed
 //   ok.Mat hide|unhide <filter>          stops drawing those components, so "which layer draws this" is one
@@ -25,6 +26,10 @@
 #include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "ProceduralMeshComponent.h"
+#include "Rendering/SkeletalMeshRenderData.h"
 #include "UObject/UObjectIterator.h"
 
 namespace
@@ -59,6 +64,40 @@ void ForEachMaterial(UWorld* World, const FString& Filter,
 		for (int32 Slot = 0; Slot < Component->GetNumMaterials(); ++Slot)
 			if (UMaterialInterface* Material = Component->GetMaterial(Slot)) Fn(*Component, Slot, *Material);
 	}
+}
+
+// The geometry a component hands the renderer: vertices, triangles, the local bounds' extent, and whether it is
+// visible at all. `?` where the component kind is one this does not read (it covers the two the reader builds,
+// skeletal and procedural); a part drawn through another kind still prints its visibility and bounds.
+FString GeometrySummary(const UMeshComponent& C)
+{
+	int32 Verts = -1, Tris = -1;
+	if (const USkeletalMeshComponent* Skel = Cast<USkeletalMeshComponent>(&C))
+	{
+		if (const USkeletalMesh* Mesh = Skel->GetSkeletalMeshAsset())
+			if (const FSkeletalMeshRenderData* Data = Mesh->GetResourceForRendering())
+				if (Data->LODRenderData.Num() > 0)
+				{
+					const FSkeletalMeshLODRenderData& LOD = Data->LODRenderData[0];
+					Verts = LOD.GetNumVertices();
+					Tris = int32(LOD.GetTotalFaces());
+				}
+	}
+	// `GetProcMeshSection` is non-const (UE 5.8), so this reads through a non-const pointer and changes nothing.
+	else if (UProceduralMeshComponent* Proc = Cast<UProceduralMeshComponent>(const_cast<UMeshComponent*>(&C)))
+	{
+		Verts = 0; Tris = 0;
+		for (int32 Section = 0; Section < Proc->GetNumSections(); ++Section)
+			if (const FProcMeshSection* S = Proc->GetProcMeshSection(Section))
+			{
+				Verts += S->ProcVertexBuffer.Num();
+				Tris += S->ProcIndexBuffer.Num() / 3;
+			}
+	}
+	const FBoxSphereBounds Bounds = C.Bounds;
+	return FString::Printf(TEXT(" verts=%s tris=%s extent=(%.2f %.2f %.2f) visible=%d"),
+		Verts < 0 ? TEXT("?") : *FString::FromInt(Verts), Tris < 0 ? TEXT("?") : *FString::FromInt(Tris),
+		Bounds.BoxExtent.X, Bounds.BoxExtent.Y, Bounds.BoxExtent.Z, C.IsVisible() ? 1 : 0);
 }
 
 // The sampler state a Custom node's `<param>Sampler` gets for this texture: a TextureObjectParameter compiles with
@@ -141,8 +180,13 @@ FAutoConsoleCommandWithWorldArgsAndOutputDevice GMatCommand(TEXT("ok.Mat"),
 		ForEachMaterial(World, Filter, [&Out, &Count](UMeshComponent& C, int32 Slot, UMaterialInterface& M)
 		{
 			++Count;
-			Out.Logf(TEXT("%s[%d] %s parent=%s"), *C.GetName(), Slot, *M.GetName(),
-				M.GetBaseMaterial() ? *M.GetBaseMaterial()->GetName() : TEXT("none"));
+			// What the component actually hands the renderer, next to the material. A part can have a material
+			// whose every parameter matches a part that draws and still write no pixel, because its mesh carries
+			// no triangles or its bounds are a point: HK416's hair came in as seven parts, four drew, and the
+			// three silent ones had byte-identical material parameters to a drawing one (2026-12-17). Without
+			// these two numbers the next person re-runs that whole elimination.
+			Out.Logf(TEXT("%s[%d] %s parent=%s%s"), *C.GetName(), Slot, *M.GetName(),
+				M.GetBaseMaterial() ? *M.GetBaseMaterial()->GetName() : TEXT("none"), *GeometrySummary(C));
 		});
 		Out.Logf(TEXT("ok %d material slot(s)"), Count);
 		return;

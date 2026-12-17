@@ -951,6 +951,81 @@ pub(crate) fn apply_parent_geometry(mesh: &mut ExtractedMesh, m: &crate::pose::M
 }
 
 #[cfg(test)]
+mod microscopic_skinned_prefab_tests {
+    use super::*;
+
+    /// A mod that authors a skinned mesh at 1e-5 and puts the scale-up on the mesh GameObject
+    /// ([yeeted] HK416's `SMD/head`): the bind poses carry nothing, so without the prefab transform the
+    /// part stays microscopic, its bounds round to a point and the renderer culls it at every distance.
+    fn microscopic_head(scale: f32) -> ExtractedMesh {
+        let mut prefab = crate::pose::ident();
+        for i in 0..3 {
+            prefab[i][i] = scale;
+        }
+        ExtractedMesh {
+            name: "SMD/head".into(),
+            // 1e-5 across, the size the mod authors it at.
+            positions: vec![[0., 0., 0.], [1.2e-5, 0., 0.], [0., 9e-6, 0.], [0., 0., 1.4e-5]],
+            normals: vec![[0., 1., 0.]; 4],
+            indices: vec![0, 1, 2],
+            uvs: vec![[0., 0.]; 4],
+            // Skinned, and its bind poses do not carry the prefab transform.
+            renderer_skinned: Some(true),
+            prefab_local: Some(prefab),
+            ..Default::default()
+        }
+    }
+
+    fn span(mesh: &ExtractedMesh) -> f32 {
+        let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for v in &mesh.positions {
+            for i in 0..3 {
+                lo[i] = lo[i].min(v[i]);
+                hi[i] = hi[i].max(v[i]);
+            }
+        }
+        (0..3).map(|i| hi[i] - lo[i]).fold(0., f32::max)
+    }
+
+    #[test]
+    fn a_skinned_part_too_small_to_wear_gets_its_prefab_transform() {
+        let mut mesh = microscopic_head(21392.);
+        snap_under_parent(&mut mesh, &crate::pose::ident(), None, None);
+        let across = span(&mesh);
+        assert!(
+            (TOO_SMALL_TO_WEAR..=TOO_BIG_TO_WEAR).contains(&across),
+            "the part should come out a size a character can wear, got {across}"
+        );
+    }
+
+    /// The other side of the same rule: the usual skinned part, whose bind poses already carry the
+    /// prefab transform, must not have it applied a second time. Here the mesh arrives at a normal
+    /// size, so the transform (whatever it says) is left alone.
+    #[test]
+    fn a_skinned_part_of_a_normal_size_is_left_alone() {
+        let mut mesh = microscopic_head(21392.);
+        mesh.positions = vec![[0., 0., 0.], [0.12, 0., 0.], [0., 0.09, 0.], [0., 0., 0.14]];
+        let before = span(&mesh);
+        snap_under_parent(&mut mesh, &crate::pose::ident(), None, None);
+        let after = span(&mesh);
+        assert!(
+            (after - before).abs() < 1e-6,
+            "a part already the right size must not be scaled again: {before} -> {after}"
+        );
+    }
+
+    /// And a part that the transform would not rescue is left alone too, so the rule cannot turn a
+    /// genuinely empty or broken part into a giant one.
+    #[test]
+    fn a_transform_that_would_not_bring_it_into_range_is_not_applied() {
+        let mut mesh = microscopic_head(1e9);
+        snap_under_parent(&mut mesh, &crate::pose::ident(), None, None);
+        let across = span(&mesh);
+        assert!(across < TOO_SMALL_TO_WEAR, "nothing should have been applied, got {across}");
+    }
+}
+
+#[cfg(test)]
 mod live_skin_geometry_tests {
     #[test]
     fn live_geometry_matches_export_without_generating_obj() {
@@ -976,6 +1051,55 @@ mod live_skin_geometry_tests {
         assert_eq!(live.positions,exported.positions);assert_eq!(live.normals,exported.normals);
         assert!(live.obj.is_empty());
     }
+}
+
+/// Nothing a character wears is this small across, and nothing is this big: the window a part has to be
+/// outside of before `snap_under_parent` will add a skinned renderer's prefab transform. In the units the
+/// positions reach this function in, a KKS character is on the order of 1 and her smallest accessory
+/// (an ear stud) is around 0.005, so 0.0005 is two orders below the smallest real part and seven orders
+/// above the 1e-7..1e-5 a microscopically authored mesh lands at.
+const TOO_SMALL_TO_WEAR: f32 = 0.0005;
+const TOO_BIG_TO_WEAR: f32 = 100.;
+
+/// A skinned renderer is normally the other way round from a rigid one: its bind poses already carry the
+/// mesh GameObject's prefab transform, and applying it again would multiply it in twice -- which is why
+/// both placement paths skip it for a skinned mesh. Some mods author the mesh microscopically and put the
+/// scale-up on the GameObject instead ([yeeted] HK416's `SMD/head`: 1e-5 across, `prefab_local
+/// scl=[21392, …]`), and then the bind poses carry nothing. The part comes out 1e-5 across, its bounds
+/// round to a point, and the renderer culls it at every distance: the card opened with her hair present in
+/// every count we take and nothing of it on screen (2026-12-17, ERROR_LOG). Measured, not assumed, and
+/// only in the one direction that can be checked: the transform goes on when the part is smaller than
+/// anything a character can wear **and** it brings the part back to a size one can.
+pub(crate) fn prefab_for_microscopic_skinned(
+    mesh: &ExtractedMesh,
+    m: &crate::pose::Mat4,
+) -> Option<crate::pose::Mat4> {
+    if !mesh.uses_skin_renderer() || mesh.positions.is_empty() {
+        return None;
+    }
+    let p = mesh.prefab_local.as_ref()?;
+    let span = |mat: &crate::pose::Mat4| -> f32 {
+        let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for v in &mesh.positions {
+            let w = crate::pose::mat_vec(mat, *v);
+            for i in 0..3 {
+                lo[i] = lo[i].min(w[i]);
+                hi[i] = hi[i].max(w[i]);
+            }
+        }
+        (0..3).map(|i| hi[i] - lo[i]).fold(0., f32::max)
+    };
+    let without = span(m);
+    let with = span(&crate::pose::mat_mul_pub(m, p));
+    if without > 0. && without < TOO_SMALL_TO_WEAR && (TOO_SMALL_TO_WEAR..=TOO_BIG_TO_WEAR).contains(&with) {
+        eprintln!(
+            "ok-extract: skinned part {} is {without:.6} across, which nothing worn can be; its \
+             GameObject's prefab transform (its bind poses carry none) brings it to {with:.3}",
+            mesh.name
+        );
+        return Some(crate::pose::mat_mul_pub(m, p));
+    }
+    None
 }
 
 /// `SetParent(parent, worldPositionStays: false)` then optional accessory
@@ -1009,6 +1133,8 @@ pub(crate) fn snap_under_parent(
         if let Some(p) = mesh.prefab_local.as_ref() {
             m = crate::pose::mat_mul_pub(&m, p);
         }
+    } else if let Some(fixed) = prefab_for_microscopic_skinned(mesh, &m) {
+        m = fixed;
     }
     if std::env::var("OK_SNAPDIAG").is_ok() && !mesh.positions.is_empty() {
         eprintln!(
@@ -1107,6 +1233,12 @@ pub(crate) fn accessory_placement_matrix(
     // The skinned vertex is already in the head bone's world space. Applying
     // the renderer's transform scale here shrinks it a second time. BakeMesh
     // followed by TransformPoint is a diagnostic export, not the GPU skin path.
+    // Unless the part is microscopic and only this transform can explain it: an
+    // accessory with a card move comes through here, not `snap_under_parent`,
+    // so the rule has to be on both paths (HK416's hair is placed here).
+    if let Some(fixed) = prefab_for_microscopic_skinned(mesh, &m) {
+        m = fixed;
+    }
     m
 }
 
