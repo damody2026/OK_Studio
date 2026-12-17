@@ -2722,9 +2722,30 @@ pub unsafe extern "C" fn ok_part_material_metadata(s:*mut OkSession,index:i32,ou
     let value=serde_json::json!({"schema":1,"material":p.source_material,
         "colors_n":colors_n,"floats_n":floats_n,
         "shader_textures":p.shader_textures.keys().collect::<Vec<_>>(),"runtime_textures":p.runtime_textures,
+        "no_material_reason":crate::unity::clothes_states::source_material_kind(&p.runtime_textures),
         "source_property":p.source_property});
     let Ok(bytes)=serde_json::to_vec(&value) else{return -1;};
     copy_resource(&bytes,out,cap)
+}
+
+/// Why this part has no material -- **ask before drawing it**, not after.
+///
+/// `0` nothing said: it has a material, or this answer was recorded by a build older than 2026-12-17.
+/// `1` the renderer lists no material. `2` it lists one and that entry is a null reference (`0:0`).
+/// `3` it lists a real reference we could not resolve (its dependency bundle is not installed here).
+///
+/// 1 and 2 are the asset's author saying "draw this with no material", and the original game does exactly that,
+/// so a substitute material there **invents a part**: `cf_bot_succubus_n_base`, a piece of a hidden garment state,
+/// arrived as a black board across her thighs and was taken for a missing cloth for most of a day (2026-12-17).
+/// 3 is our own gap -- the original draws that renderer, so a substitute is what keeps the part visible. All three
+/// reach UE as `material: null`, and no log line can be consulted from inside the decision that draws it.
+///
+/// `-1` for an index this session does not have.
+#[no_mangle]
+pub unsafe extern "C" fn ok_part_no_material_reason(s:*mut OkSession,index:i32)->i32 {
+    if index<0 {return -1;}
+    let Some(p)=sess_ref(s).and_then(|s|s.parts.get(index as usize)) else{return -1;};
+    crate::unity::clothes_states::source_material_kind(&p.runtime_textures) as i32
 }
 
 /// Borrowed PNG remains valid until the session is closed/reloaded.

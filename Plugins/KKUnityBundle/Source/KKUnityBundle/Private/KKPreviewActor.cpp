@@ -5954,6 +5954,38 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 				View.name ? UTF8_TO_TCHAR(View.name) : TEXT(""));
 			continue;
 		}
+		// 来源的 renderer 根本没有材质可用时，这个部件不建。
+		//
+		// 为什麼放在这里，而不是放在共用材质那一段：那一段是 `#if WITH_EDITOR` 的 `#else`，**只有 cooked build 走**。
+		// 把闸放在那里，等於让「编辑器有自己的 graph、cooked 没有」这个**建置设定上的差别**去决定产品行为 ——
+		// 读卡器用编辑器执行档跑（`CardReaderDevelopment.cmd`）时这个件照样会被画出来，两条路给出两种画面。
+		// 这里是两条路共用的那一个入口（上面的 `render_visible` 也在这里被遵守），`continue` 之後它不会变成任何元件。
+		//
+		// **`0` 要维持今天的行为**：基础库在 2026-12-17 之前录好的来源没有这个分类，一律回 `0`（见
+		// `FOkSession::PartNoMaterialReason` 的注解）。把 `0` 也挡掉会让一批旧纪录的件突然消失，而那种错
+		// **不会报错，只会少画东西** —— 看起来和「修好了」没有分别。
+		//
+		// 这条挡的是材质那一面，**只有这一面**。一个部件若因为**穿着状态**不该出现，那是另一个机制
+		//（`SetClothingPartsHidden`／`ClothesPartsShown`），而**有材质的同伴件这条闸挡不住**。两件事要分开修。
+		//
+		// 这里**不写**它修好了哪一张卡上看得见的哪一块。2026-12-17 我们一度把尼托克丽丝画面上那块黑板
+		// 归给 `cf_bot_succubus_n_base`，依据是 log 里那行「没有共用材质家族」的警告 ——
+		// **而那行来自另一次开卡**（读卡器在背景预备别的穿着状态），不是画面上那一次。
+		// 一行 log 和一个画面同在一份档案里，不代表它们属於同一件事；要定「画面上那块是谁」，
+		// 得逐件藏起来看它跟着谁消失，不是在 log 里找一行读起来吻合的。
+		// 後来照这个做法查出来了：那块黑是裙子 `cf_bot_succubus_d_base`（藏掉它整片消失），
+		// 而卡片里作者存的主色就是 0,0,0 —— **画得没错，是作者设的颜色**。
+		// `cf_bot_succubus_n_base` 连可见清单都没进过，它从头到尾都不是那块黑。
+		{
+			const int32 NoMaterial = Source.PartNoMaterialReason(i);
+			if (OKPartLeftUndrawnForNoMaterial(NoMaterial))
+			{
+				UE_LOG(LogTemp, Display, TEXT("OK part not drawn name=%s: the source renderer has no material (%s)"),
+					View.name ? UTF8_TO_TCHAR(View.name) : TEXT(""),
+					NoMaterial == 1 ? TEXT("it listed none") : TEXT("it listed a null reference"));
+				continue;
+			}
+		}
 		ShadowParams.TripoPBR = nullptr; // Clear per-part state before clothing.
 		ShadowParams.AmbientDepth = View.shadow_depth;
 		// Optional scene input for comparisons with a saved Studio scene.

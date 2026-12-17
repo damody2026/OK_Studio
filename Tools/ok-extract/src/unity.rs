@@ -2130,7 +2130,21 @@ pub struct ParsedBundle {
 type ExternalFile = (unity_asset_binary::asset::SerializedFile, Vec<(String, Vec<u8>)>);
 /// Mesh path id -> materials, renderer path id -> materials, and for textures materials take from another serialized
 /// file (a dependency bundle's material, or a `m_Texture` with `m_FileID` != 0) their lower-case name -> that file.
-type MaterialMaps = (HashMap<i64, Vec<MeshMaterial>>, HashMap<i64, Vec<MeshMaterial>>, HashMap<String, String>);
+type MaterialMaps = (HashMap<i64, Vec<MeshMaterial>>, HashMap<i64, Vec<MeshMaterial>>, HashMap<String, String>,
+    // Renderer path id -> why it ended with no material (`material_slot_kind`). Only renderers that got none.
+    HashMap<i64, u8>);
+
+/// Why a renderer's `m_Materials` yielded nothing: 1 it lists none, 2 every entry is a null PPtr (`0:0`), 3 it lists
+/// a real reference we could not resolve (its dependency bundle is not installed here).
+///
+/// 1 and 2 are the asset's author saying "no material", and the original game draws such a renderer with none too,
+/// so a substitute material there invents a part. 3 is our gap, not the author's: the original does draw it, so a
+/// substitute is what keeps it visible. Downstream cannot tell the three apart -- all arrive as `material: null`.
+pub(crate) fn material_slot_kind(materials: Option<&unity_asset_core::UnityValue>) -> u8 {
+    let Some(arr) = materials.and_then(|m| m.as_array()) else { return 1 };
+    if arr.is_empty() { return 1; }
+    if arr.iter().any(|v| references::PPtr::read(v).is_some()) { 3 } else { 2 }
+}
 
 /// Texture directory of a source (OK model data): what name lookups resolve to.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -4669,6 +4683,69 @@ impl ParsedBundle {
         }
     }
 
+    /// Tool-only: every renderer in this bundle with its own `m_Enabled`, and each ancestor GameObject's
+    /// `m_IsActive`, one line per renderer. **Asked because "we drew it" and "the prefab has it switched on" are
+    /// different claims** and nothing printed the second one: a renderer kept by the include-disabled walk can be
+    /// one the prefab ships switched off, and that is not the same as one hidden by a garment state
+    /// (2026-12-17, `cf_bot_succubus_n_base`/`_n_metal`).
+    pub(crate) fn renderer_activity_lines(&self) -> Vec<String> {
+        self.with_serialized(|sers| {
+            let mut out = Vec::new();
+            for ser in sers {
+                let uv = |v: &unity_asset_core::UnityValue| references::PPtr::local(v);
+                // `m_IsActive`/`m_Enabled` are Bool in some serializations and an integer in others; reading only
+                // one of the two makes every row print `?`, which reads as "the field is not there" (2026-12-17).
+                let flag = |v: &unity_asset_core::UnityValue| match v {
+                    unity_asset_core::UnityValue::Bool(b) => Some(*b),
+                    other => other.as_i64().map(|v| v != 0),
+                };
+                let (mut go_name, mut go_active) = (HashMap::new(), HashMap::new());
+                let (mut tf_go, mut tf_father) = (HashMap::new(), HashMap::new());
+                let mut renderers: Vec<(String, i64, Option<bool>, Option<i64>)> = Vec::new();
+                for info in &ser.objects {
+                    if !matches!(info.type_id, 1 | 4 | 23 | 33 | 137) { continue; }
+                    let Ok(obj) = ser.scene_object(info) else { continue };
+                    let props = obj.class.properties();
+                    match info.type_id {
+                        1 => {
+                            go_name.insert(info.path_id, obj.name().unwrap_or_default());
+                            go_active.insert(info.path_id, props.get("m_IsActive").and_then(&flag));
+                        }
+                        4 => {
+                            if let Some(g) = props.get("m_GameObject").and_then(uv) { tf_go.insert(info.path_id, g); }
+                            if let Some(f) = props.get("m_Father").and_then(uv) { tf_father.insert(info.path_id, f); }
+                        }
+                        _ => {
+                            let mesh = props.get("m_Mesh").and_then(uv);
+                            let enabled = props.get("m_Enabled").and_then(&flag);
+                            if let Some(go) = props.get("m_GameObject").and_then(uv) {
+                                renderers.push((format!("type{}", info.type_id), go, enabled, mesh));
+                            }
+                        }
+                    }
+                }
+                let go_tf: HashMap<i64, i64> = tf_go.iter().map(|(tf, go)| (*go, *tf)).collect();
+                for (kind, go, enabled, mesh) in renderers {
+                    let (mut cur, mut guard, mut chain) = (go, 0, Vec::new());
+                    while guard < 64 {
+                        guard += 1;
+                        let Some(name) = go_name.get(&cur) else { break };
+                        chain.push(format!("{name}[active={}]", match go_active.get(&cur).copied().flatten() {
+                            Some(true) => "1", Some(false) => "0", None => "?" }));
+                        let Some(tf) = go_tf.get(&cur) else { break };
+                        let Some(father) = tf_father.get(tf) else { break };
+                        let Some(pgo) = tf_go.get(father) else { break };
+                        cur = *pgo;
+                    }
+                    out.push(format!("{kind} enabled={} mesh={} chain={}",
+                        match enabled { Some(true) => "1".into(), Some(false) => "0".into(), None => "?".to_string() },
+                        mesh.map(|m| m.to_string()).unwrap_or_else(|| "-".into()), chain.join(" < ")));
+                }
+            }
+            out
+        })
+    }
+
     /// GameObject ancestry (renderer GameObject up to the root) of each mesh.
     pub(crate) fn clothes_state_chains(&self) -> Vec<(i64, Vec<String>)> {
         if let Some(c) = self.state_chains.borrow().as_ref() { return (**c).clone(); }
@@ -5709,6 +5786,7 @@ impl ParsedBundle {
             let mut mat_info: HashMap<i64, MeshMaterial> = HashMap::new();
             let mut mesh_mat: HashMap<i64, Vec<MeshMaterial>> = HashMap::new();
             let mut renderer_mat: HashMap<i64, Vec<MeshMaterial>> = HashMap::new();
+            let mut no_material: HashMap<i64, u8> = HashMap::new();
             // Materials of dependency bundles, per external path (parsed once), and where each one came from.
             let mut external: HashMap<String, HashMap<i64, MeshMaterial>> = HashMap::new();
             // Texture name -> the external file it is decoded from.
@@ -5738,14 +5816,40 @@ impl ParsedBundle {
                     let Some(mesh_id) = props.get("m_Mesh").and_then(pptr_path_id) else {
                         continue;
                     };
+                    let listed = props.get("m_Materials").and_then(|m| m.as_array()).map(|a| a.len()).unwrap_or(0);
                     let mats: Vec<MeshMaterial> = props
                         .get("m_Materials")
                         .and_then(|m| m.as_array())
                         .map(|a| a.iter().filter_map(&mut material).collect())
                         .unwrap_or_default();
-                    if !mats.is_empty() {
+                    let empty = mats.is_empty();
+                    if !empty {
                         renderer_mat.insert(object.path_id(), mats.clone());
                         mesh_mat.entry(mesh_id).or_insert(mats);
+                    } else {
+                        // **Why, not just that.** Classified here, where the asset's own array is in hand; every
+                        // consumer looks the answer up instead of deciding again (2026-12-17, after `name`/`name_c`).
+                        no_material.insert(object.path_id(), material_slot_kind(props.get("m_Materials")));
+                    }
+                    if empty && std::env::var_os("OK_DIAG").is_some() {
+                        // **Which of the three it is.** A renderer that ends up with no material can have an empty
+                        // `m_Materials`, or entries this installation cannot resolve (a dependency CAB it does not
+                        // have), and the part looks identical downstream: `"material": null`. Print how many the
+                        // asset lists and where each entry points, so "it has no material" can be told apart from
+                        // "we could not read its material" without guessing (2026-12-17,
+                        // `cf_bot_succubus_n_base` of `FATE - 尼托克丽丝.png` reached UE with `shader ""`).
+                        let refs: Vec<String> = props.get("m_Materials").and_then(|m| m.as_array())
+                            .map(|a| a.iter().map(|v| match references::PPtr::read(v) {
+                                Some(p) if p.file == 0 => format!("own:{}", p.path),
+                                Some(p) => format!("{}:{}", ser.externals.get(p.file as usize - 1)
+                                    .map(|e| e.path.as_str()).unwrap_or("?"), p.path),
+                                // Not "a file we do not have" but "not a PPtr at all as we read it": print what
+                                // the value actually is, since every other answer here is a guess without it.
+                                None => format!("unreadable:{:.120?}", v),
+                            }).collect())
+                            .unwrap_or_default();
+                        eprintln!("ok-extract: renderer with no material path_id={} mesh={mesh_id} listed={listed} \
+                            refs={refs:?}", object.path_id());
                     }
                 }
                 // MeshRenderer (23) has materials; MeshFilter (33) has m_Mesh.
@@ -5776,7 +5880,13 @@ impl ParsedBundle {
                         .and_then(|m| m.as_array())
                         .map(|a| a.iter().filter_map(&mut material).collect::<Vec<_>>())
                     {
+                        if mats.is_empty() {
+                            no_material.insert(object.path_id(), material_slot_kind(props.get("m_Materials")));
+                        }
                         go_mat.insert(go, (object.path_id(), mats));
+                    } else {
+                        // A MeshRenderer with no `m_Materials` at all: the author listed none.
+                        no_material.insert(object.path_id(), 1);
                     }
                 }
                 let mut go_ids: Vec<i64> = go_mesh.keys().copied().collect();
@@ -5795,7 +5905,7 @@ impl ParsedBundle {
                     }
                 }
             }
-            (mesh_mat, renderer_mat, texture_source)
+            (mesh_mat, renderer_mat, texture_source, no_material)
         }));
             self.dependency_texture_source.borrow_mut().extend(m.2.iter().map(|(k, v)| (k.clone(), v.clone())));
             *self.material_maps.borrow_mut() = Some(m.clone()); m } };
@@ -5831,6 +5941,12 @@ impl ParsedBundle {
                     eprintln!("ok-extract: mesh with no material name={} renderers={:?} path_id={} \
                         renderer_maps={} mesh_maps={}", m.name, m.renderer_ids, m.path_id,
                         renderer_mats.len(), mesh_mats.len());
+                }
+                // And carry **why** with the part (`ok_part_no_material_reason`): UE decides whether to substitute
+                // a material before it draws, and a log line cannot be read from inside that decision.
+                let mut m = m;
+                if let Some(kind) = m.renderer_ids.iter().find_map(|id| maps.3.get(id)).copied() {
+                    clothes_states::mark_source_material(&mut m, kind);
                 }
                 expanded.push(m);
                 continue;
@@ -6113,7 +6229,7 @@ impl ParsedBundle {
 mod mesh_channels;
 pub(crate) use mesh_channels::*;
 
-mod clothes_states;
+pub(crate) mod clothes_states;
 pub use clothes_states::*;
 
 mod mesh_decode;

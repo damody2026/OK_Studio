@@ -1290,6 +1290,13 @@ FString FOkSession::MaterialMetadataJson(int32 Index) const
     return UTF8_TO_TCHAR(reinterpret_cast<const char*>(Bytes.GetData()));
 }
 
+int32 FOkSession::PartNoMaterialReason(int32 Index) const
+{
+    // 没有 session 时回 `0`＝「没人说」，而不是某一个分类：这条退路不该代替任何一方作答。
+    if (!Handle) return 0;
+    return ok_part_no_material_reason(Handle, Index);
+}
+
 FString FOkSession::MaterialShaderName(int32 Index) const
 {
     FKKSessionQueryStats& QueryStats = OKSessionQueryStats();

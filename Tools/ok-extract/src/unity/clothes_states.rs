@@ -117,6 +117,29 @@ pub(crate) fn mark_state_nodes(mesh: &mut ExtractedMesh, chain: &[String], cloth
         }
     }
 }
+/// Why a part reached us with no material, in the same carrier as the state nodes (`#state:`): one key, no change
+/// to `ExtractedMesh`'s field order, so the library's recorded answers stay readable.
+///
+/// **UE has to tell these apart before it draws, not afterwards.** All three arrive as `"material": null`, and the
+/// substitute-material fallback is right for one of them and wrong for the others: a renderer whose `m_Materials`
+/// is empty or holds a null PPtr is one the original draws with no material either, so drawing it invents a part
+/// (2026-12-17: `cf_bot_succubus_n_base`, a hidden other-state piece, came out as a black board across her thighs);
+/// a material we could not resolve because its dependency CAB is not installed is one the original *does* draw, so
+/// the substitute is what keeps it visible. A log line cannot be read from inside that decision -- the kind has to
+/// travel with the part (`ok_part_source_material`), or UE ends up classifying it a second time and the two
+/// classifications drift, the way `name` and `name_c` did.
+const SOURCE_MATERIAL_KEY: &str = "#material:";
+/// 1 empty `m_Materials`, 2 a null PPtr in it, 3 a reference we could not resolve. Never called for a part whose
+/// material we did resolve: 0 means "nothing said", which is also what an answer recorded before this change says.
+pub(crate) fn mark_source_material(mesh: &mut ExtractedMesh, kind: u8) {
+    mesh.runtime_textures.insert(format!("{SOURCE_MATERIAL_KEY}{kind}"), [kind as i32; 5]);
+}
+/// The kind [`mark_source_material`] recorded, or 0 when none was (it has a material, or the answer predates this).
+pub(crate) fn source_material_kind(runtime_textures: &std::collections::BTreeMap<String, [i32; 5]>) -> u8 {
+    runtime_textures.keys().filter_map(|key| key.strip_prefix(SOURCE_MATERIAL_KEY))
+        .filter_map(|kind| kind.parse::<u8>().ok()).max().unwrap_or(0)
+}
+
 /// Whether every state node over a renderer is active in these states, as activeInHierarchy.
 pub(crate) fn state_nodes_shown(runtime_textures: &std::collections::BTreeMap<String, [i32; 5]>, states: &[u8; 9]) -> bool {
     runtime_textures.keys().filter_map(|key| key.strip_prefix(STATE_NODE_KEY)).all(|node| {
