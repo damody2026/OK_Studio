@@ -176,9 +176,17 @@ bool MipMatchesItsOwnSize(const FKKRuntimeTextureMip& M)
 	return M.Width>0&&M.Height>0&&int64(M.Width)*int64(M.Height)*4==int64(M.BGRA.Num());
 }
 
+/// How many levels of the chain being built on THIS thread took the general area box. The crash of 2026-12-17 was
+/// in that box, so this is the only honest way to say which textures are of that class: the condition is "a side is
+/// neither the target nor twice it", and no rule about powers of two captures it (1000 -> 500 halves evenly;
+/// 375 -> 187 does not). A texture is built on one thread, so a thread-local count is exact without a lock.
+/// Read beside `OK_LOG_PNG_SIZE`'s line; `OKBuildRuntimeTextureMips` clears it when a chain starts.
+thread_local int32 GGeneralBoxLevels=0;
+
 FKKRuntimeTextureMip Resize(const FKKRuntimeTextureMip& A,const FKKRuntimeTextureSettings& S,int32 Width,int32 Height){
  const int32 KX=A.Width==Width?1:(A.Width==Width*2?2:0),KY=A.Height==Height?1:(A.Height==Height*2?2:0);
  if(KX&&KY&&!SlowMips())return ResizeAligned(A,Width,Height,KX,KY,S.SRGB&&!S.EncodedMips);
+ ++GGeneralBoxLevels;
  return ResizeGeneral(A,S,Width,Height);
 }
 }
@@ -188,6 +196,7 @@ void OKResetSlowRuntimeMipsOverride(){SlowMipsOverride.store(-1,std::memory_orde
 
 bool OKBuildRuntimeTextureMips(TArray<uint8> BGRA,int32 Width,int32 Height,const FKKRuntimeTextureSettings& Settings,TArray<FKKRuntimeTextureMip>& Out,FString& Error){
  if(Width<=0||Height<=0||int64(Width)*Height*4!=BGRA.Num()||uint64(BGRA.Num())>OKRuntimeTextureDecodeLimit){Error=TEXT("Invalid runtime texture source pixels");return false;}
+ GGeneralBoxLevels=0;
  FKKRuntimeTextureMip M;M.Width=Width;M.Height=Height;M.BGRA=MoveTemp(BGRA);
  int32 TargetWidth=Width,TargetHeight=Height;const int32 MaxSide=OKRuntimeTextureMaxSide();while(TargetWidth>MaxSide||TargetHeight>MaxSide){TargetWidth=FMath::Max(1,TargetWidth/2);TargetHeight=FMath::Max(1,TargetHeight/2);}
  // Every level is checked, not only the one that came in: the crash read past a level the chain itself had made,
@@ -268,8 +277,11 @@ bool PrepareSharedRuntimeTexture(const FString& Key,const FString& Hash,const ui
   const bool bPng=Length>=24&&Bytes[0]==0x89&&Bytes[1]=='P'&&Bytes[2]=='N'&&Bytes[3]=='G';
   const int32 IW=bPng?int32((Bytes[16]<<24)|(Bytes[17]<<16)|(Bytes[18]<<8)|Bytes[19]):-1,IH=bPng?int32((Bytes[20]<<24)|(Bytes[21]<<16)|(Bytes[22]<<8)|Bytes[23]):-1;
   uint64 H=14695981039346656037ull;for(const uint8 C:T.Mips[0].BGRA){H^=C;H*=1099511628211ull;}
-  UE_LOG(LogTemp,Display,TEXT("OK runtime texture size: in=%s decoded=%dx%d top=%dx%d srgb=%d encoded_mips=%d bytes=%d top_fnv=%016llx %s"),
+  // general_box_levels: how many levels took the area box -- the class the 2026-12-17 crash was in. Said outright
+  // instead of left to be guessed from the dimensions (see GGeneralBoxLevels).
+  UE_LOG(LogTemp,Display,TEXT("OK runtime texture size: in=%s decoded=%dx%d top=%dx%d srgb=%d encoded_mips=%d bytes=%d top_fnv=%016llx general_box_levels=%d %s"),
    bPng?*FString::Printf(TEXT("%dx%d"),IW,IH):TEXT("raw"),Width,Height,T.Mips[0].Width,T.Mips[0].Height,Settings.SRGB?1:0,Settings.EncodedMips?1:0,Length,H,
+   GGeneralBoxLevels,
    (T.Mips[0].Width!=Width||T.Mips[0].Height!=Height)?TEXT("RESIZED"):TEXT("same"));
  }
  T.PixelIdentity=RuntimeTextureIdentity(T);
