@@ -29,33 +29,111 @@ pub struct ResolveInfo {
 }
 
 impl CardInfo {
-    /// The face-texture slots this card names as bare ids, as `(category, id, the original's property name)`. These
-    /// are the ones `CompatibilityResolve` has to answer by id alone (`mods::apply_compatibility_resolve`): the card
-    /// stores a number with no GUID beside it, and if no list holds that number the whole row is missing.
+    /// **Every** slot this card names by id, as `(group, category, id, the property a card stores)`: head, hair,
+    /// clothes, sub parts, accessories, body and the face details. These are what `CompatibilityResolve` has to
+    /// answer by id alone (`mods::apply_compatibility_resolve`) when the card stores a number with no GUID beside
+    /// it -- and if no list holds that number, the whole row is missing, not just a texture.
     ///
-    /// The categories are `StructReference.cs`'s own (`ChaFileFaceProperties`), and the property strings are what
-    /// `CategoryProperty::ToString()` produces there. For these categories the later lookups match a resolve by
-    /// category and id (`catalog_textures`, `face_texture`), so the property is what the logs and the recorded
-    /// answers say, not what the match turns on. Clothes, sub parts and accessories are matched by property instead
-    /// and are not in here yet -- they need the exact `outfit<N>.` prefix, which this card alone does not say.
-    pub fn bare_texture_slots(&self) -> Vec<(i32, i32, String)> {
-        let mut out = vec![
-            (406, self.eyebrow_id, "eyebrowId"),
-            (407, self.white_id, "whiteId"),
-            (412, self.eyeline_up_id, "eyelineUpId"),
-            (413, self.eyeline_down_id, "eyelineDownId"),
-            (414, self.nose_id, "noseId"),
-        ];
-        // Both pupils, each its own property (`(408, "Pupil1"/"Pupil2", "ChaFileFace")`).
-        for (i, id) in self.pupil_ids.iter().enumerate() {
-            out.push((408, *id, if i == 0 { "ChaFileFace.Pupil1" } else { "ChaFileFace.Pupil2" }));
+    /// The categories are `StructReference.cs`'s own and the unprefixed property strings are what
+    /// `CategoryProperty::ToString()` produces there. Two cautions, both measured:
+    ///   * Face and body lookups match a resolve by **category and id** (`catalog_textures`, `face_texture`), so
+    ///     their property is only what the logs say. Clothes, sub parts and accessories are matched by **property**
+    ///     (`accessories.rs` `find(|r| r.property == prop)`), so theirs must be the stored `outfit<N>.` form
+    ///     exactly -- a resolve with the panel's path instead is not an error anywhere, it just never matches.
+    ///   * Our index point query asks by category and id, while the original also compares the property. The two
+    ///     agree wherever a category has one property, which is everywhere except **112**, carrying both
+    ///     `ClothesShoesInner` and `ClothesShoesOuter`: there a mod declaring the other shoe can answer.
+    ///
+    /// It names the slots whether or not anything answers them (the caller filters), so it serves the census too.
+    /// Clothes and accessories are per outfit: this reports the outfit the card was parsed for.
+    pub fn id_slots_all(&self) -> Vec<(&'static str, i32, i32, String)> {
+        let mut out: Vec<(&'static str, i32, i32, String)> = Vec::new();
+        let mut add = |group, category, id, property: String| out.push((group, category, id, property));
+        add("head", 100, self.head_id, "headId".into());
+        for (i, id) in self.hair_ids.iter().enumerate() {
+            add("hair", 101 + i as i32, *id, format!("ChaFileHair.{}",
+                ["HairBack", "HairFront", "HairSide", "HairOption"][i.min(3)]));
         }
-        out.into_iter()
-            // 0 is a real id in these lists, but it is also what an unset field reads as; the id a mod declares is
-            // never 0 in practice and the vanilla check below answers 0 anyway.
-            .filter(|(_, id, _)| *id > 0)
-            .map(|(c, id, p)| (c, id, p.to_owned()))
-            .collect()
+        add("hair", 433, self.hair_gloss_id, "ChaFileHair.glossId".into());
+        // Clothes: top, bottom, bra, shorts, gloves, pantyhose, socks, shoes (inner and outer share 112).
+        // **The property is the one a card STORES** (`outfit<N>.ChaFileClothes.<slot>`, `push.rs` outfit_prefix):
+        // the later lookups compare it exactly (`accessories.rs` `find(|r| r.property == prop)`), so a resolve
+        // written with the panel's path or without the prefix is not an error anywhere -- it simply never matches.
+        let outfit = self.outfit_index.max(0);
+        for (i, id) in self.clothes_ids.iter().enumerate().take(9) {
+            let name = ["ClothesTop", "ClothesBot", "ClothesBra", "ClothesShorts", "ClothesGloves", "ClothesPants",
+                "ClothesSocks", "ClothesShoesInner", "ClothesShoesOuter"][i];
+            add("clothes", [105, 106, 107, 108, 109, 110, 111, 112, 112][i], *id,
+                format!("outfit{outfit}.ChaFileClothes.{name}"));
+        }
+        for (i, id) in self.sub_parts_id.iter().enumerate().take(6) {
+            let name = ["ClothesSailorSubA", "ClothesSailorSubB", "ClothesSailorSubC",
+                "ClothesJacketSubA", "ClothesJacketSubB", "ClothesJacketSubC"][i];
+            add("sub parts", [200, 201, 202, 210, 211, 212][i], *id,
+                format!("outfit{outfit}.ChaFileClothes.{name}"));
+        }
+        for (i, part) in self.accessory.iter().enumerate() {
+            if part.type_id >= 121 && part.type_id <= 130 {
+                add("accessory", part.type_id, part.id,
+                    format!("outfit{outfit}.accessory{i}.ChaFileAccessory.PartsInfo.id"));
+            }
+        }
+        for (group, category, id, property) in [
+            ("body", 420, self.body_detail_id, "ChaFileBody.detailId"),
+            ("body", 423, self.nip_id, "ChaFileBody.nipId"),
+            ("body", 424, self.underhair_id, "ChaFileBody.underhairId"),
+            ("face", 400, self.detail_id, "ChaFileFace.detailId"),
+            ("face", 401, self.eyeshadow_id, "ChaFileMakeup.eyeshadowId"),
+            ("face", 402, self.cheek_id, "ChaFileMakeup.cheekId"),
+            ("face", 403, self.lip_id, "ChaFileMakeup.lipId"),
+            ("face", 404, self.lip_line_id, "ChaFileFace.lipLineId"),
+            ("face", 406, self.eyebrow_id, "ChaFileFace.eyebrowId"),
+            ("face", 407, self.white_id, "ChaFileFace.whiteId"),
+            ("face", 410, self.hl_up_id, "ChaFileFace.hlUpId"),
+            ("face", 411, self.hl_down_id, "ChaFileFace.hlDownId"),
+            ("face", 412, self.eyeline_up_id, "ChaFileFace.eyelineUpId"),
+            ("face", 413, self.eyeline_down_id, "ChaFileFace.eyelineDownId"),
+            ("face", 414, self.nose_id, "ChaFileFace.noseId"),
+            ("face", 415, self.mole_id, "ChaFileFace.moleId"),
+        ] { add(group, category, id, property.into()); }
+        for (i, id) in self.pupil_ids.iter().enumerate() {
+            add("face", 408, *id, format!("ChaFileFace.Pupil{}", i + 1));
+        }
+        for (i, id) in self.paint_ids.iter().enumerate() {
+            add("face", 405, *id, format!("ChaFileMakeup.PaintID{}", i + 1));
+        }
+        // 0 is both a real id and what an unset field reads as (see `bare_texture_slots`).
+        out.retain(|(_, _, id, _)| *id > 0);
+        out
+    }
+
+    /// Every slot a `CompatibilityResolve` may answer, which is **all of them**: the decompiled
+    /// `UniversalAutoResolver.CompatibilityResolve` (KKS_Sideloader.dll, 2026-12-17) starts with
+    /// `if (Lists.InternalDataList[cat].ContainsKey(id)) return;` and makes no distinction between a low id and a
+    /// mod's resolved high id, nor between one category and another.
+    ///
+    /// This was six face categories until 2026-12-17, and the five of them carried their property **without** the
+    /// `ChaFileFace.` prefix while the two pupils carried it -- two spellings of one thing. The original builds the
+    /// string once, `CategoryProperty.ToString()` (`Prefix + "." + Property`), and that is the spelling here. One
+    /// list, so a category cannot be in the census and missing from the resolve step again.
+    pub fn bare_texture_slots(&self) -> Vec<(i32, i32, String)> {
+        // **The categories the resolve step is allowed to answer, and only those.** One list is built
+        // (`id_slots_all`, every group), and this filter is the only difference, so a category can never be in the
+        // census and silently missing here again -- but widening it is a measurement, not an edit.
+        //
+        // Why hair, clothes, sub parts and accessories are not in it yet (2026-12-17): resolving them moves real
+        // parts off the character -- 11 of 11 measured cards lost back hair (`WeissSchnee` 45 parts -> 43,
+        // `KK_018389` 58 -> 54) -- and whether that is right depends on something no part count can see: if no
+        // installed archive provides the row's bundle, the original draws nothing either
+        // (`ChaControl.LoadCharaFbxDataNoAsync`: a row that exists but whose `LoadAsset` fails ends in `actObj(null)`)
+        // and losing the part is a FIX; if some archive does provide it, we are dropping a part the player had.
+        // The `asset-check` run that said "no archive provides it" was asked wrong -- it takes a zipmod, it was
+        // given the library directory, so it answered `no-archive` for everything, the vanilla body bundle
+        // included. The question is `modsindex`'s `override` table, and until it is asked properly these stay out.
+        const RESOLVED: [i32; 10] = [100, 400, 404, 405, 406, 407, 408, 412, 413, 414];
+        self.id_slots_all().into_iter()
+            .filter(|(_, category, _, _)| RESOLVED.contains(category) || (410..=411).contains(category))
+            .map(|(_, category, id, property)| (category, id, property)).collect()
     }
 }
 
@@ -274,6 +352,10 @@ pub struct CardInfo {
     pub clothes_overlays: std::collections::HashMap<(i32, String), (Vec<u8>, bool)>,
     /// Number of outfit coordinate slots in the card (`Coordinate` array).
     pub coordinate_count: usize,
+    /// Which outfit this copy was parsed for. The clothes, sub-part and accessory blocks here are that outfit's,
+    /// and a resolve for one of them is stored under an `outfit<N>.` property, so the number has to travel with
+    /// the parsed card (`id_slots_all`); `coordinate_count` says how many there are, not which one this is.
+    pub outfit_index: i32,
     /// Material Editor `RendererProperties.Enabled == 0`.
     /// `(object_type, coordinate, slot, renderer name lowercased)`.
     /// ObjectType: 1 clothing, 2 accessory, 3 hair, 4 character.
@@ -2901,6 +2983,7 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
         clothes_masks: std::collections::HashMap::new(),
         clothes_overlays: std::collections::HashMap::new(),
         coordinate_count: 0,
+        outfit_index: outfit.max(0),
         me_renderer_off: std::collections::HashSet::new(),
         me_renderer_on: std::collections::HashSet::new(),
         me_tex: MeTexMap::new(),

@@ -30240,3 +30240,78 @@ prefab 名** → 拿它去問原版 bundle，掉進按名字的模糊網格搜�
 **修法**（`D3D12.OK.SwapBlocksBeforePoolRelease`，Config/DefaultEngine.ini 開，街區的命令列關）：pool heap 或 committed 貼圖要釋放前，世代 +1、每個 context 下次配表時換新區塊；等兩幀，把所有舊世代區塊（閒置的、等回收的）整塊寫 null（每幀至多 2 塊），才真的釋放。守門：真的放掉那刻數「整個 online heap 裡仍指到它的槽」，修後必須 0；swap=0 的反面測試 24 次交回裡 7 次 >0。結果：基線 90 次開卡 4 當 → 修後 GC=10 加量具 90 次 0 當、上線設定 110 次 0 當。
 
 **已知缺口**：committed **buffer** 不延後釋放（數量多且小）。量具印出「committed 釋放時仍被指到」與種類（BUFFER／texture）；整晚只看到 1 次、5 槽、6.25 MB（＝1280×1280×4，看大小像貼圖，當時沒印種類，之後的量具會印）。
+## 2026-12-17 整套測試裡有兩條會偶發變紅，單獨跑永遠綠（還沒修）
+
+`cargo test --release --lib` 跑**整套**時，`mods::migration_tests` 的
+`duplicate_guid_prefers_highest_manifest_version` 與 `tree_scan_places_a_migrate_all_legacy_guid`
+出現過一次紅，兩條都斷在 `left: None`（應該是暫存 mods 樹裡那個剛放進去的 zipmod 路徑）。
+
+- **單獨跑那一組**：`--lib mods::migration_tests` → 10 條全過。
+- **整套重跑**：811 過 0 失敗；之後再跑一次（多一條新測試）812 過 0 失敗。
+- 動到的檔不是 `mods.rs`（那一輪改的是 `session.rs`／`oklib.rs`／`tests.rs`），`mods.rs` 最後
+  被動是別條線的提交。
+
+所以它是**偶發**，不是那一輪改壞的。寫在這裡的理由只有一個：**下一個看到這兩條紅的人，不要
+以為是自己剛才那一筆弄的**，也不要因為「重跑就綠了」而當成沒發生過——它仍然是一條會在 CI 上
+隨機擋住別人的測試。
+
+推測（**沒有驗證**，不要當結論用）：那兩條都在暫存目錄裡建 mods 樹再掃它，整套跑時十幾條測試
+同時在建暫存樹，檔案系統的可見性或掃描的時間點可能不是測試假設的那樣。真要修就要先讓它穩定
+地紅——在那之前，任何「加個 sleep」或「改成重試」都是把一個看得見的偶發變成看不見的偶發。
+
+## 2026-12-17 守門的判別式本身會給假綠：「兩個 `cf_O_face`」數不到兩顆頭
+
+`b9ae6fdcf` 之後要證明「沒有兩顆頭疊在一起」，我寫的判別式是**數部件裡有幾個叫 `cf_O_face`**，
+在 126 張代表卡上得到「新版 0、基準 0」。**基準那邊的 0 是假的**：那 44 張確實同時穿著兩顆頭。
+
+為什麼數不到：mod 那顆頭的臉**不叫** `cf_O_face`，它叫 `face_020`／`face_005`（網格自己的名字），
+`cf_O_face` 是原作那顆頭的。把兩邊的頭部件名整個列出來才看得見：
+
+    基準 26 件 = 原作那一整組（cf_O_face, cf_O_eyeline, cf_O_eyeline_low, cf_O_eyeline_kage,
+                 cf_O_canine, cf_O_tooth, cf_Ohitomi_L/R, cf_Ohitomi_L02/R02, cf_O_mayuge,
+                 cf_O_noseline, cf_O_namida_L/M/S）
+               ＋ mod 那一組（face_020 ×3, eye_l_02, eye_r_02, mayuge_placeholder, namida_l/m/s, tang）
+    新    11 件 = 只有 mod 那顆，改用原作的詞彙
+
+**教訓**：守門要數的是「原作那一整組名字還在不在」，不是某一個名字出現幾次。一個只看單一名字的
+判別式，在「兩邊用不同詞彙講同一件事」的情況下必定沉默——而這個專案裡「同一件事兩個名字」已經
+出現過三次（`name`／`name_c`、prefab 空間與蒙皮後的 bbox、這一次）。**反面測試救不了它**：把修正
+拿掉，它照樣回 0。
+
+## 2026-12-17 又一次：PowerShell 的 `Set-Content -Encoding UTF8` 的 BOM
+
+同一天第三次。這次是把 `part-list` 的輸出寫成檔再用 Lua 比對，**BOM 讓第一行配不上
+`^PARTLISTCARD`**，126 張裡第一張成了「沒有資料」。這次沒變成假綠，只因為腳本把「任一邊沒有資料」
+印成 `MISSING` 而不是當成相同——**那條規則是上一次假綠之後加的，這次就是它接住的**。
+
+另外兩個同源的坑，同一天各踩一次：
+
+- `ok-appearance` 的請求 JSON 用 `Set-Content -Encoding UTF8` 寫 ⇒ serde 回
+  `expected value at line 1 column 1`。
+- 用 `Get-Content -Raw` ＋ `Set-Content` 改 `unity.rs` 的一行 ⇒ **整個檔案的中日文註解全毀**
+  （PowerShell 5.1 沒有 BOM 時以 ANSI 解碼），還加了 BOM。提交前看 diff 才發現：41 行「刪除」
+  大多是別人的中文註解。`git checkout --` 還原、改用 Edit 重做。
+
+**規矩**：共用樹裡**不要用 PowerShell 改原始碼**（用 Edit，或 Lua 以二進位讀寫）；要用 PowerShell
+寫給程式讀的檔時用 `[System.IO.File]::WriteAllBytes` ＋ `UTF8.GetBytes`（它不寫 BOM）。而讀自己
+剛寫的檔的腳本，**開頭先剝掉 BOM**：這個坑已經出現在頭部普查、這次的對照、請求 JSON 三個地方。
+
+## 2026-12-17 相容解析填了 GUID，卡片的視野卻擋掉那個檔 —— 而驗收跑在唯一不會重現它的設定裡
+
+`2a977240c`（16:14）讓卡片「只寫編號、沒寫 GUID」的槽問索引補回 GUID（`mods::apply_compatibility_resolve`），**但沒有同時把那個檔放進卡片的 zipmod 視野**。視野在開卡之前就定住了（`oklib::card_zipmods`，問的是卡片自己點名的 GUID），所以補回來的那個 mod 對它而言是「這張卡沒點名的檔」：
+
+```
+refused to open d:/…/def/[def] kaguya eye set.zipmod: this card's open does not name it
+    … Asked for by: mods::zipmod_files ← list::catalog_from_zipmod ← list::zipmod_catalog ← list::card_mods_catalog
+（之後）registered id property=eyelineUpId cat=412 card_id=9992 guid=8246asdf.Kaguya_eye installed=true
+```
+
+於是目錄是空的、貼圖解析不到，而**缺貼圖的替身是 8x8 不透明預設**：四宮輝夜的眼線成了一塊染黑的板子、虹膜退成預設的藍。兩個症狀一個原因，而且畫面上看起來完全不像「少了一個檔」。
+
+**補一個檔比不補還糟，這點要記住**：衣服那條路拿到 resolve 就改用它的 GUID（`accessories.rs` `select_card_clothes`），`guid_path` 在視野裡找不到檔就回 None，而按編號的退路**只在 GUID 為空時才跑**（`.or_else` 的 `guid.is_empty()`）。所以補一個視野擋得掉的 GUID，等於把原本靠編號找得到的部件整件丟掉，而且丟得靜悄悄。量過：20 張有裸編號的卡，12 張件數變少（`RWBY - RubyRose` 41 → 36）。
+
+**驗收為什麼沒抓到（這才是要學的那一半）**：那一輪比的是 CLI、**以遊戲為根**、而且手上的基礎庫自己的 `mods/` 就有同一個 zipmod（共用 mod）。那個設定下 `effective_tree` 把問題映到庫的樹，答案是**庫裡那一份**，從來不是安裝裡的那一份 —— 於是視野永遠不會拒絕它，「七張貼圖一模一樣」是在**唯一不會重現這個錯的設定**裡量出來的。讀卡器拿到的是安裝裡那一份，才會被拒。
+
+規矩兩條：
+- **一個步驟自己填進去的 GUID，和管制檔案的視野要在同一個地方決定。** 現在只有 `mods::compatibility_resolves` 決定「相容解析會用到哪些檔」，`card_zipmods` 與解析步驟都讀它，不各算一次。
+- **守門要跑在產品跑的地方。** CLI 以遊戲為根、又有共用 mod 作答時，正好是這個錯的盲區；這一類檢查要走讀卡器的入口，或至少要有一個「視野拒絕了解析選中的檔」的警報——那個組合必然是我們的錯，不是卡片的。

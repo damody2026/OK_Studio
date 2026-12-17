@@ -402,6 +402,16 @@ fn narrow_allows_archive(path: &Path) -> bool {
         let who: Vec<&str> = bt.lines().map(str::trim)
             .filter(|l| l.contains("ok_extract::") && !l.contains("gamefs::open_zip") && !l.contains("narrow_allows_archive"))
             .take(4).collect();
+        // **The combination that is always our own bug**: a compatibility resolve filled this card's GUID in for a
+        // bare id and then the same open locked that mod's file out, so the row is missing, the textures resolve to
+        // nothing, and the part is drawn with the 8x8 opaque stand-in (四宮輝夜's eyeline as a black board,
+        // 2026-12-17) or dropped entirely. Said loudly because no card can cause it.
+        if crate::mods::is_compatibility_archive(&lower) {
+            crate::profile::line(format!("ok-extract: OUR BUG -- the compatibility resolve named {norm} for one of \
+                this card's bare ids and this open then refused to read it. The part will be drawn with no material \
+                or be missing. The view (oklib::card_zipmods) and the resolve step must name the same files \
+                (mods::compatibility_resolves)."));
+        }
         crate::profile::line(format!("ok-extract: refused to open {norm}: this card's open does not name it, it is \
             not beside the card and it is not a shared mod -- opening with it missing, as a machine without that mod \
             would. Asked for by:\n  {}", who.join("\n  ")));

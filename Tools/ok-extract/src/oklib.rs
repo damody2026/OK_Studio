@@ -3068,6 +3068,24 @@ pub fn card_zipmods(game: &Path, card: &Path) -> Vec<PathBuf> {
             if let Some(p) = crate::modsindex::guid_archive(&mods, &target) { zips.push(p); }
         }
     }
+    // **Where a bare id will be resolved to, fetched the same way.** `CompatibilityResolve` picks an installed mod
+    // by category and id *inside* the open (`mods::apply_compatibility_resolve`), so that archive was likewise "not
+    // named by this card". Without it the step makes things **worse** than no resolve at all: the clothes lookup
+    // takes the resolve's GUID, `guid_path` finds no archive in the view, and its id fallback only runs when the
+    // GUID is empty -- so the part is dropped instead of falling back. Measured 2026-12-17 on 20 cards with such an
+    // id: 12 came out with FEWER parts (`RWBY - RubyRose` 41 -> 36) until this block existed.
+    // `OK_COMPAT_VIEW=0` leaves the view as it was, which is how that before/after is measured.
+    if crate::profile::var("OK_COMPAT_VIEW").as_deref() != Ok("0") && crate::okstrict::active().is_none() {
+        // **The same answer the resolve step will use**, not a second copy of its conditions: one function decides
+        // (`mods::compatibility_resolves`) and both read it, so the archive the step names is the archive the view
+        // holds. Every outfit, because one view serves them all (a conversion opens each) and the clothes and
+        // accessory ids differ per outfit.
+        let outfits = crate::card::parse_card_outfit(card, 0).map(|c| c.coordinate_count.max(1)).unwrap_or(1);
+        for outfit in 0..outfits as i32 {
+            let Ok(info) = crate::card::parse_card_outfit(card, outfit) else { continue };
+            for (_, archive) in crate::mods::compatibility_resolves(game, &info) { zips.push(archive); }
+        }
+    }
     zips.sort();
     zips.dedup();
     zips
@@ -4846,7 +4864,19 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             };
             for card in &cards {
             let card = card.clone();
-            let session = match crate::session::open(&lib, Some(&card), outfit) {
+            // `OK_READER_LIB=<library>`: open it the way the reader opens an original card -- the library **and**
+            // the installation's zipmods (`open_with_zipmods`), which is neither of the two arms a single root
+            // gives. The arms disagree on this card: with the game alone the bottom is the zipmod's
+            // `cf_bot_succubus_d_*`, with the library alone the slot is empty, and the reader draws a third thing
+            // (`cf_bot_succubus_n_base`, a mesh that is in the bundle but not in the prefab the card names). A
+            // configuration nobody can reproduce from the command line is a configuration nobody can argue about
+            // (2026-12-17).
+            let session = match std::env::var_os("OK_READER_LIB") {
+                Some(reader_lib) => crate::oklib::open_with_zipmods(
+                    std::path::Path::new(&reader_lib), &lib, &card, outfit),
+                None => crate::session::open(&lib, Some(&card), outfit),
+            };
+            let session = match session {
                 Ok(s) => s,
                 Err(e) => { println!("PARTLISTCARD {} outfit={outfit} error={e}", card.display()); continue; }
             };
@@ -4863,7 +4893,43 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                 // was left out, so a head with no materials came out as a black face (2026-12-17). Printing it here
                 // is what turns "the face is black" into "these N parts carry no material".
                 let shader = p.source_material.as_ref().map(|m| m.shader.as_str()).unwrap_or("-");
-                println!("PARTLIST {i}\t{}\t{}\t{shader}\trend={}\tmat={}\tprop={}", p.role, p.name, p.source_renderer_names.join(","), p.source_material.as_ref().map(|m| m.name.as_str()).unwrap_or("-"), p.source_property.as_deref().unwrap_or("-"));
+                // **Does this half say it should be drawn?** With every garment state kept, a part of a state she
+                // is not in travels with us and the host asks us whether to show it (`ok_session_clothes_parts_shown`
+                // -> `state_nodes_shown`). Printing the same answer here says which side a wrongly drawn part is on:
+                // `shown=0` and still visible is the host's bug, `shown=1` is ours (2026-12-17). `why=` is
+                // `ok_part_no_material_reason`, so "no material" and "not to be drawn" are never read as one thing.
+                let shown = crate::unity::clothes_states::state_nodes_shown(&p.runtime_textures, &[0; 9]) as u8;
+                let why = crate::unity::clothes_states::source_material_kind(&p.runtime_textures);
+                // Where the part is, in metres, so a shape seen in a photograph can be matched to a part without
+                // guessing from its name: `y=0.12..0.87 |x|<0.12` is a cloth hanging to the ankles, and that is a
+                // different part from the one whose name happens to contain the word for the garment (2026-12-17,
+                // a black board between a character's legs). Skinned positions when they exist, else the rest pose.
+                let pts: &[[f32; 3]] = if p.positions.is_empty() { &p.rest_positions } else { &p.positions };
+                let span = |axis: usize| {
+                    let lo = pts.iter().map(|v| v[axis]).fold(f32::INFINITY, f32::min);
+                    let hi = pts.iter().map(|v| v[axis]).fold(f32::NEG_INFINITY, f32::max);
+                    if pts.is_empty() { "-".to_string() } else { format!("{lo:.3}..{hi:.3}") }
+                };
+                let bbox = format!("x={} y={} z={}", span(0), span(1), span(2));
+                // `OK_DIAG`: what decides this part's colour -- its texture slots, its `_Color`-family values and
+                // the average colour of the picture we actually carry for it. "The part is black" and "the part has
+                // no colour data" are different findings, and only the second one is ours to fix (2026-12-17).
+                if std::env::var_os("OK_DIAG").is_some() {
+                    let avg = |png: Option<&Vec<u8>>| match png.and_then(|b| crate::texture_bake::png_mean(b)) {
+                        Some(m) => format!("rgba={:.3},{:.3},{:.3},{:.3}", m[0], m[1], m[2], m[3]),
+                        None => png.map_or("no-png".into(), |b| format!("unreadable({} bytes)", b.len())),
+                    };
+                    let mat = p.source_material.as_ref();
+                    let colors = mat.map(|m| {
+                        let mut v: Vec<String> = m.colors.iter().map(|(k, c)|
+                            format!("{k}={:.2},{:.2},{:.2},{:.2}", c[0], c[1], c[2], c[3])).collect();
+                        v.sort(); v.join(" ")
+                    }).unwrap_or_default();
+                    println!("PARTCOLOR {i}\t{}\tslots={:?}\tmain={}\tcolors={colors}", p.name,
+                        mat.map(|m| m.tex_slots.iter().map(|(k, v)| format!("{k}:{v}")).collect::<Vec<_>>()).unwrap_or_default(),
+                        avg(p.png.as_ref()));
+                }
+                println!("PARTLIST {i}\t{}\t{}\t{shader}\trend={}\tmat={}\tprop={}\tcname={}\tshown={shown}\twhy={why}\t{bbox}", p.role, p.name, p.source_renderer_names.join(","), p.source_material.as_ref().map(|m| m.name.as_str()).unwrap_or("-"), p.source_property.as_deref().unwrap_or("-"), p.name_c.to_string_lossy());
             }
             }
         }
@@ -5762,6 +5828,108 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             println!("OKBARE total\tcards={cards}\twith bare ids={with_bare}\tany answered={answerable}\t\
                 slots={slots}\tslots answered={answered}");
         }
+        "bare-ids-all" => {
+            // bare-ids-all <library> <card|@list>…: `bare-ids` over EVERY category a card names by id (hair,
+            //   clothes, sub parts, accessories, body, face), not only the face textures the resolve step answers
+            //   today. Per slot: whether a vanilla row holds that id, whether the card carries a GUID for it, and
+            //   how many installed mods declare that category and id -- none, exactly one, or several. The point of
+            //   the count is that "we could answer it" and "we could answer it without guessing" are different
+            //   claims: a slot several mods declare cannot be filled by id alone (2026-12-17, before extending the
+            //   bare-id fallback beyond the six face categories).
+            let lib = lib.ok_or("library directory required")?;
+            // `--kk1 <library>`: that library's own vanilla lists, so an id **KKS does not have and Koikatsu 1
+            // does** can be told apart from a bare mod id. Those are not bare at all -- the KK1 library answers
+            // them -- and letting a same-numbered KKS mod take them would dress a KK1 card in another item. The
+            // library has no `abdata/list/characustom` directory of its own: its answers are recorded, so the
+            // catalogue is read with the library ACTIVE and the per-card loop then runs with it out of the way.
+            let kk1 = args.iter().position(|a| a == "--kk1").and_then(|i| args.get(i + 1)).map(PathBuf::from);
+            let kk1_vanilla = match &kk1 {
+                Some(kk1_lib) => {
+                    let activated = ensure_library(kk1_lib)?;
+                    let catalog = crate::list::load_characustom_dir(&kk1_lib.join("abdata/list/characustom"));
+                    // **An empty catalogue must not read as "nothing matched".** If the library answers no list at
+                    // all, every id looks like a bare mod id and the KK1 column is silently 0 -- the same shape of
+                    // false green as a comparison where both sides parsed nothing (2026-12-17, twice already).
+                    println!("OKBAREALL kk1-library\tactivated={activated}\trows={}", catalog.by_id.len());
+                    if catalog.by_id.is_empty() {
+                        return Err(format!("{} answered no vanilla list: its recorded answers do not cover \
+                            abdata/list/characustom, so \"no KK1 item among the bare ids\" cannot be concluded",
+                            kk1_lib.display()));
+                    }
+                    Some(catalog)
+                }
+                None => None,
+            };
+            let slots = crate::modsindex::list_slot_map(&lib);
+            let mut wanted: Vec<String> = Vec::new();
+            for arg in &args[2..] {
+                if arg == "--kk1" { continue; }
+                if kk1.as_ref().is_some_and(|k| k.as_os_str() == std::ffi::OsStr::new(arg)) { continue; }
+                match arg.strip_prefix('@') {
+                    Some(list) => wanted.extend(std::fs::read_to_string(list).map_err(|e| format!("{list}: {e}"))?
+                        .lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned)),
+                    None => wanted.push(arg.clone()),
+                }
+            }
+            let run = || -> Result<(), String> {
+            let vanilla = crate::list::load_characustom_dir_shared(&game.join("abdata/list/characustom"));
+            // group -> [slots, bare, unique, several, none, cards with a bare slot, bare in the mod id range,
+            //           bare in the vanilla id range]. **The last two are not the same finding.** An id below
+            //           100000 that no vanilla row holds is a gap in the lists we loaded, not a mod id a card
+            //           names without its GUID; counting them together would overstate what a bare-id fallback
+            //           could fix (2026-12-17: the first run of this counted a sub-parts id of 7 as a bare id).
+            let mut per_group: std::collections::BTreeMap<&'static str, [i64; 8]> = Default::default();
+            let (mut cards, mut unreadable, mut kk1_answered) = (0i64, 0i64, 0i64);
+            for path in &wanted {
+                let path = PathBuf::from(path);
+                let Ok(card) = crate::card::parse_card_outfit(&path, 0) else { unreadable += 1; continue };
+                cards += 1;
+                let mut groups_hit: std::collections::BTreeSet<&'static str> = Default::default();
+                for (group, category, id, property) in card.id_slots_all() {
+                    let row = per_group.entry(group).or_insert([0; 8]);
+                    row[0] += 1;
+                    if vanilla.get(category, id).is_some() { continue; }
+                    if card.resolves.iter().any(|r| r.category_no == category && r.names_card_id(id)) { continue; }
+                    // Koikatsu 1's own vanilla row answers it: not a bare mod id, and not ours to redirect.
+                    if kk1_vanilla.as_ref().is_some_and(|k| k.get(category, id).is_some()) {
+                        println!("OKBAREALL kk1\t{group}\t{category}\t{id}\t{property}\t{}", path.display());
+                        per_group.entry(group).or_insert([0; 8])[3] += 0; // counted below, not as a bare slot
+                        kk1_answered += 1;
+                        continue;
+                    }
+                    row[1] += 1;
+                    if id >= 100_000 { row[6] += 1; } else { row[7] += 1; }
+                    groups_hit.insert(group);
+                    let declarers = slots.get(&(category, id)).map(Vec::as_slice).unwrap_or(&[]);
+                    match declarers.len() {
+                        0 => row[4] += 1,
+                        1 => row[2] += 1,
+                        _ => row[3] += 1,
+                    }
+                    println!("OKBAREALL slot\t{group}\t{category}\t{id}\t{}\t{}\t{property}\t{}",
+                        declarers.len(), declarers.join(","), path.display());
+                }
+                for group in groups_hit { per_group.entry(group).or_insert([0; 8])[5] += 1; }
+            }
+            for (group, row) in &per_group {
+                println!("OKBAREALL group\t{group}\tslots={}\tbare={}\tmod_id={}\tvanilla_id={}\tunique={}\t\
+                    several={}\tnone={}\tcards={}", row[0], row[1], row[6], row[7], row[2], row[3], row[4], row[5]);
+            }
+            // **How many rows the vanilla catalogue even has per category.** A slot counted as "bare" because no
+            // vanilla row holds its id says nothing until this is known: a category with 0 rows means the lists we
+            // loaded do not cover it, and then every id of that category looks bare (2026-12-17, the sub-parts
+            // categories came out as 3,974 "bare" vanilla-range ids, which is most of every card's sub parts).
+            for category in [100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 121, 122, 123, 124,
+                125, 126, 127, 128, 129, 130, 200, 201, 202, 210, 211, 212, 400, 401, 402, 403, 404, 405, 406, 407,
+                408, 410, 411, 412, 413, 414, 415, 420, 423, 424, 433] {
+                let rows = vanilla.by_id.keys().filter(|(c, _)| *c == category).count();
+                println!("OKBAREALL vanilla\t{category}\trows={rows}");
+            }
+            println!("OKBAREALL total\tcards={cards}\tunreadable={unreadable}\tkk1_answered={kk1_answered}");
+            Ok(())
+            };
+            match &kk1 { Some(kk1_lib) => without_library(kk1_lib, run)?, None => run()? }
+        }
         "list-slot-stats" => {
             // list-slot-stats <library>: how much the load-order comparison actually decides. `CompatibilityResolve`
             // takes the FIRST declaring mod in load order (`Sideloader.cs:648` orders by manifest GUID), so the
@@ -5865,10 +6033,25 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                         println!("OKHEADMESH not-in-prefab\t{name}");
                     }
                 }
+                // Every renderer's own switch and its ancestors', which is a different question from "did we keep
+                // the mesh": the prefab can ship a renderer switched off.
+                for line in parsed.renderer_activity_lines() {
+                    println!("OKHEADMESH activity\t{line}");
+                }
                 let uniq = |v: &[crate::unity::ExtractedMesh]| v.iter().map(|m| m.name.to_ascii_lowercase()).collect::<std::collections::BTreeSet<_>>().len();
                 println!("OKHEADMESH\tdrawn={}\tdrawn_names={}\tin_prefab={}\tprefab_names={}\tbundle_names={}",
                     meshes.len(), uniq(&meshes), all.len(), uniq(&all), dir.meshes.len());
                 for m in &meshes {
+                    // Where the mesh sits, in the prefab's own space: two meshes of one garment can only be told
+                    // apart by name otherwise, and a name is what we are trying not to argue from (2026-12-17).
+                    let bounds = |axis: usize| {
+                        let vals: Vec<f32> = m.positions.iter().map(|p| p[axis]).collect();
+                        let lo = vals.iter().copied().fold(f32::INFINITY, f32::min);
+                        let hi = vals.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                        format!("{lo:.3}..{hi:.3}")
+                    };
+                    println!("OKHEADMESH bounds\t{}\tsub={}\tx={}\ty={}\tz={}", m.name, m.submesh_index,
+                        bounds(0), bounds(1), bounds(2));
                     println!("OKHEADMESH\t{}\tsub={}\tpath_id={}\trenderers={}\tmaterial={}\tshader={}\tverts={}",
                         m.name, m.submesh_index, m.path_id, m.renderer_names.join(","),
                         m.mat.as_ref().map(|x| x.name.as_str()).unwrap_or("-"),

@@ -291,6 +291,13 @@ int32_t ok_part_outline_enabled(OkSession* s, int32_t part);
 /* Keyword returns 1 enabled, 0 disabled, -1 absent/invalid material. */
 /* Complete source metadata JSON; query null/0 then copy, -1 invalid/capacity. */
 int32_t ok_part_material_metadata(OkSession* s,int32_t part,uint8_t* out,int32_t cap);
+/* Why this part has no material -- ask BEFORE drawing it. 0 nothing said (it has one, or this answer was recorded
+   by a build older than 2026-12-17); 1 the renderer lists none; 2 it lists a null reference (0:0); 3 it lists one
+   we could not resolve (its dependency bundle is not installed here). 1 and 2 are the asset's author saying "draw
+   it with no material", which the original game does, so substituting one there invents a part; 3 is our own gap,
+   where a substitute is what keeps a part the original DOES draw visible. All three arrive as material: null, and
+   no log line can be consulted from inside the decision that draws it. -1 for an index the session lacks. */
+int32_t ok_part_no_material_reason(OkSession* s,int32_t part);
 // Original expression varying: count query with null out; capacity is vertices.
 int32_t ok_part_eye_expression_uvs(OkSession* s,int32_t part,float* out,int32_t capacity);
 int32_t ok_part_material_keyword(OkSession* s, int32_t part, const char* keyword);

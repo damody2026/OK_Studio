@@ -9549,3 +9549,151 @@ fn a_head_prefab_the_bundle_does_not_hold_falls_back_to_the_vanilla_one() {
     assert!(around.contains("head_main != \"p_cf_head_00\""),
         "the fallback no longer excludes the vanilla prefab name, so it fires on cards that have no head mod");
 }
+
+/// **A part has two name fields and UE reads the other one.** `SessionPart.name` is what this program's own
+/// steps and `--oklib part-list` use; `name_c` is the CString `OkMeshView.name` hands to UE, and so it is the
+/// name the reader's log, its material families and every name-keyed step on that side see.
+///
+/// Normalising a head mod's part names (`unity::head_part_name`) touched only `name`, so the CLI called this
+/// head's iris `cf_Ohitomi_L02` while the packaged reader called it `eye_l_02` -- it matched nothing there, got
+/// no iris contract, and the eye was drawn as an eye white (2026-12-17, the reader's own log on
+/// `Koikatu_F_20230402223052486_Haruno Chika.png`). Two fields that must say the same thing drifted apart
+/// without a single failure anywhere, because nothing compared them.
+#[test]
+fn a_head_parts_two_name_fields_say_the_same_thing() {
+    let mut mesh = crate::unity::ExtractedMesh {
+        name: "face_020".into(),
+        renderer_names: vec!["cf_O_face".into()],
+        ..Default::default()
+    };
+    mesh.positions = vec![[0.0; 3]];
+    let part = crate::session::SessionPart::from_mesh("head", &mesh, "opaque", false);
+    assert_eq!(part.name, "cf_O_face",
+        "a head renderer the original finds by GameObject name is named by that name");
+    assert_eq!(part.name_c.to_string_lossy(), part.name,
+        "the name UE reads (`OkMeshView.name` <- `name_c`) has to be the name the part got; when these two \
+         differ, every name-keyed step on the UE side looks for a part that does not exist there");
+
+    // A part whose mesh already carries the original's name keeps it, and both fields still agree.
+    let mut plain = crate::unity::ExtractedMesh { name: "cf_O_mayuge".into(), ..Default::default() };
+    plain.positions = vec![[0.0; 3]];
+    let plain = crate::session::SessionPart::from_mesh("head", &plain, "opaque", false);
+    assert_eq!((plain.name.as_str(), plain.name_c.to_string_lossy().as_ref()), ("cf_O_mayuge", "cf_O_mayuge"));
+
+    // And a part that is not a head is not renamed at all, by either field.
+    let mut cloth = crate::unity::ExtractedMesh {
+        name: "cf_o_top_teacher_d_00".into(),
+        renderer_names: vec!["cf_O_face".into()],
+        ..Default::default()
+    };
+    cloth.positions = vec![[0.0; 3]];
+    let cloth = crate::session::SessionPart::from_mesh("clothes_top", &cloth, "opaque", false);
+    assert_eq!((cloth.name.as_str(), cloth.name_c.to_string_lossy().as_ref()),
+        ("cf_o_top_teacher_d_00", "cf_o_top_teacher_d_00"),
+        "the head's vocabulary is the head's: a garment keeps its own mesh name in both fields");
+}
+
+/// Three ways a renderer arrives with no material, told apart **before** anything draws it.
+///
+/// UE substitutes a material for a part that has none, which is right for exactly one of these: a reference we
+/// could not resolve (kind 3) belongs to a renderer the original game does draw. A renderer whose slot is empty
+/// (1) or holds a null reference (2) is one the original draws with no material either, so substituting there
+/// adds a part that should not exist -- `cf_bot_succubus_n_base`, a piece of a hidden garment state, came out
+/// as a black board across a character's thighs and was read as a *missing* cloth for most of 2026-12-17.
+///
+/// Reverse test: let `material_slot_kind` answer 3 for a null PPtr and this goes red on `left: 3 right: 2`.
+#[test]
+fn a_renderer_with_no_material_says_which_of_the_three_it_is() {
+    use unity_asset_core::UnityValue as V;
+    let pptr = |file: i64, path: i64| {
+        let mut value = V::Object(Default::default());
+        if let V::Object(fields) = &mut value {
+            fields.insert("m_FileID".to_string(), V::Integer(file));
+            fields.insert("m_PathID".to_string(), V::Integer(path));
+        }
+        value
+    };
+    // No `m_Materials` at all, and an empty one: the author listed none.
+    assert_eq!(crate::unity::material_slot_kind(None), 1);
+    assert_eq!(crate::unity::material_slot_kind(Some(&V::Array(vec![]))), 1);
+    // One slot holding Unity's `None (Material)`.
+    assert_eq!(crate::unity::material_slot_kind(Some(&V::Array(vec![pptr(0, 0)]))), 2);
+    // A real reference -- this file's, or a dependency bundle's -- that did not resolve here.
+    assert_eq!(crate::unity::material_slot_kind(Some(&V::Array(vec![pptr(0, -8461287391191572013)]))), 3);
+    assert_eq!(crate::unity::material_slot_kind(Some(&V::Array(vec![pptr(1, 77)]))), 3);
+    // Mixed: one null and one real reference is still "we could not read one", not "the author wanted none".
+    assert_eq!(crate::unity::material_slot_kind(Some(&V::Array(vec![pptr(0, 0), pptr(1, 77)]))), 3);
+
+    // And the kind travels with the part, in the carrier the state nodes already use, so `ExtractedMesh`'s
+    // field order (bincode, positional) is untouched and the library's recorded answers stay readable.
+    let mut mesh = crate::unity::ExtractedMesh { name: "cf_bot_succubus_n_base".into(), ..Default::default() };
+    assert_eq!(crate::unity::clothes_states::source_material_kind(&mesh.runtime_textures), 0,
+        "nothing said yet: a part with a material, or an answer recorded before 2026-12-17");
+    crate::unity::clothes_states::mark_source_material(&mut mesh, 2);
+    assert_eq!(crate::unity::clothes_states::source_material_kind(&mesh.runtime_textures), 2);
+    // The state nodes share that map and must not be mistaken for it, in either direction.
+    crate::unity::clothes_states::mark_state_nodes(&mut mesh, &["n_bot_b".to_string()], Some(1));
+    assert_eq!(crate::unity::clothes_states::source_material_kind(&mesh.runtime_textures), 2,
+        "a state node is not a material reason");
+    assert!(!crate::unity::clothes_states::state_nodes_shown(&mesh.runtime_textures, &[0; 9]),
+        "`n_bot_b` is the taken-off state (ChaReference.cs:330): hidden while she is dressed");
+}
+
+/// Every group a card names an id in is in the one list the resolve step reads, **with the property a card
+/// stores**. The clothes, sub-part and accessory lookups compare that string exactly (`accessories.rs`
+/// `find(|r| r.property == prop)`), so a resolve written without the `outfit<N>.` prefix is not an error
+/// anywhere -- it simply never matches, and the part stays missing while the log says it was resolved.
+///
+/// This also pins the list down to ONE: until 2026-12-17 the resolve step read six face categories while the
+/// census read everything, and five of those six spelled their property without the `ChaFileFace.` prefix the
+/// other one used. The original builds it once, `CategoryProperty.ToString()`.
+///
+/// Reverse test: drop the `outfit{outfit}.` from the clothes line of `id_slots_all` and this goes red with
+/// `left: "ChaFileClothes.ClothesBot" right: "outfit3.ChaFileClothes.ClothesBot"`.
+#[test]
+fn every_group_of_ids_is_in_one_list_with_the_property_a_card_stores() {
+    let mut card = crate::card::CardInfo::default();
+    card.outfit_index = 3;
+    card.head_id = 7;
+    card.hair_ids = [11, 12, 13, 14];
+    card.clothes_ids = vec![101, 102, 0, 0, 0, 0, 0, 0, 0];
+    card.sub_parts_id = vec![21, 0, 0, 0, 0, 0];
+    card.nip_id = 31;
+    card.eyebrow_id = 41;
+    card.pupil_ids = [51, 52];
+    card.accessory = vec![crate::card::AccPart { type_id: 123, id: 61, ..Default::default() }];
+
+    let found: std::collections::HashMap<(i32, i32), String> = card.id_slots_all().into_iter()
+        .map(|(_, category, id, property)| ((category, id), property)).collect();
+    let want = [
+        ((100, 7), "headId"),
+        ((101, 11), "ChaFileHair.HairBack"),
+        ((105, 101), "outfit3.ChaFileClothes.ClothesTop"),
+        ((106, 102), "outfit3.ChaFileClothes.ClothesBot"),
+        ((200, 21), "outfit3.ChaFileClothes.ClothesSailorSubA"),
+        ((123, 61), "outfit3.accessory0.ChaFileAccessory.PartsInfo.id"),
+        ((423, 31), "ChaFileBody.nipId"),
+        ((406, 41), "ChaFileFace.eyebrowId"),
+        ((408, 51), "ChaFileFace.Pupil1"),
+    ];
+    for ((category, id), property) in want {
+        assert_eq!(found.get(&(category, id)).map(String::as_str), Some(property),
+            "category {category} id {id}: the slot is missing from the list, or its property is not the one a \
+             card stores");
+    }
+    // The resolve step reads the same list through one filter, and the filter is deliberate: the face and head
+    // categories are resolved, hair/clothes/sub parts/accessories are counted but not yet resolved (see
+    // `bare_texture_slots` -- resolving them moves parts off the character and whether that is right needs the
+    // `override` table, not a part count). Pinning both halves here so neither drifts by accident.
+    let bare: std::collections::HashSet<(i32, i32)> =
+        card.bare_texture_slots().into_iter().map(|(c, id, _)| (c, id)).collect();
+    for (category, id) in [(100, 7), (406, 41), (408, 51)] {
+        assert!(bare.contains(&(category, id)), "category {category} id {id} is counted but never resolved");
+    }
+    for (category, id) in [(101, 11), (105, 101), (200, 21), (123, 61)] {
+        assert!(!bare.contains(&(category, id)),
+            "category {category} is not resolved yet; widening that is a measurement, not an edit");
+    }
+    // An unset field reads as 0 and is not a slot.
+    assert!(!bare.iter().any(|(_, id)| *id == 0), "0 is an unset field, not an id to resolve");
+}
