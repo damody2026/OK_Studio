@@ -1385,8 +1385,13 @@ void UOKReaderScreen::BuildBaseCategories()
 						TArray<TPair<FString,TFunction<void()>>> Made;
 						for(const TSharedPtr<FJsonValue>& B:*Buttons)
 						{
-							const TSharedPtr<FJsonObject>* BO=nullptr;FString Label,Action;
-							if(!B->TryGetObject(BO)||!(*BO)->TryGetStringField(TEXT("label"),Label)||!(*BO)->TryGetStringField(TEXT("action"),Action)){Bad(TEXT("own_buttons 每項要有 label 與 action"));continue;}
+							const TSharedPtr<FJsonObject>* BO=nullptr;FString Label,LabelId,Action;
+							// `label_id` 與 button 項目一樣是正路（Docs/READER_I18N.md：畫面上的字從文字表來），
+							// 只收 `label` 的話新按鈕要嘛寫死一種語言、要嘛整頁不建（2026-12-18 踩到：角色資訊那頁
+							// 因為只寫了 `label_id` 而整頁沒建，而畫面只在「頁面定義檔有 1 個問題」裡提了一句）。
+							if(!B->TryGetObject(BO)||!(*BO)->TryGetStringField(TEXT("action"),Action)){Bad(TEXT("own_buttons 每項要有 action"));continue;}
+							if((*BO)->TryGetStringField(TEXT("label_id"),LabelId)&&!LabelId.IsEmpty())Label=OKReaderT(LabelId);
+							else if(!(*BO)->TryGetStringField(TEXT("label"),Label)||Label.IsEmpty()){Bad(TEXT("own_buttons 每項要有 label 或 label_id"));continue;}
 							// The reader's action table (OKReaderPageItems::RunAction), the one button items use.
 							if(OKReaderPageItems::IsKnownAction(Action))Made.Emplace(Label,[Weak,Action](){FString Error;if(!OKReaderPageItems::RunAction(Weak.Get(),Action,Error))UE_LOG(LogTemp,Warning,TEXT("ok.ReaderScreen: %s"),*Error);});
 							else Bad(TEXT("不認得的 action ")+Action);

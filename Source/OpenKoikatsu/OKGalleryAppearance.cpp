@@ -545,12 +545,19 @@ void UOKCharacterController::ApplyAppearanceItem(const FString& Key){
  const FString Folder=AppearanceWorkFolder(Entries[SelectedIndex].Path),Id=FGuid::NewGuid().ToString(EGuidFormats::Digits),Input=Folder/(Id+TEXT(".input.png")),Output=Folder/(Id+TEXT(".png"));IFileManager::Get().MakeDirectory(*Folder,true);
  auto CardJob=MakeShared<FOKAppearanceCardJob,ESPMode::ThreadSafe>(Selected);
  bAppearanceBusy=true;if(ShapePanel)ShapePanel->SetIsEnabled(false);AppearancePanel->SetVisibility(ESlateVisibility::Visible);AppearanceTarget->SetIsEnabled(false);AppearanceSearch->SetIsEnabled(false);AppearanceStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.applying_assets"))));auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),bAddSlot?TEXT("accessory_slot_add"):TEXT("apply"));R->SetStringField(TEXT("card"),Input);R->SetStringField(TEXT("output"),Output);R->SetStringField(TEXT("resources"),OKPortableSplitResources());R->SetStringField(TEXT("target"),AppearanceTargetKey);R->SetStringField(TEXT("item"),Key);R->SetNumberField(TEXT("outfit"),OutfitIndex);
+ // 原作卡（沒有可攜快照）的預覽：**只把改好的卡寫出來**，照原作卡那條路開一次就好。
+ // 不這樣做的話 `export_edited` 會退回 `portable::shared`，那是「每一套服裝各開一次整張卡」——
+ // 走查 B2 量到換一件上衣要 25～28 秒，log 裡 `OKCARD mods named=39` 連出現七次（2026-12-18）。
+ // OK 卡與已經是可攜的卡本來就有自己的快路（`export_edited` 開頭那兩個分支），不動它們。
+ const bool bRawPreview=!bIndependentCards;
+ if(bRawPreview)R->SetBoolField(TEXT("raw_card"),true);
  const int32 Selection=SelectedIndex,Generation=LoadGeneration,Outfit=OutfitIndex;const FString Target=AppearanceTargetKey;
- RunAppearanceRequest(R,[Selection,Generation,Outfit,Target,Key,Output,CardJob](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){G->bAppearanceBusy=false;if(G->ShapePanel)G->ShapePanel->SetIsEnabled(true);G->AppearanceTarget->SetIsEnabled(true);G->AppearanceSearch->SetIsEnabled(true);if(Selection!=G->SelectedIndex||Generation!=G->LoadGeneration||Outfit!=G->OutfitIndex)return;if(!Data){G->AppearanceStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.apply_failed"))+Failure));return;}
+ RunAppearanceRequest(R,[Selection,Generation,Outfit,Target,Key,Output,CardJob,bRawPreview](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){G->bAppearanceBusy=false;if(G->ShapePanel)G->ShapePanel->SetIsEnabled(true);G->AppearanceTarget->SetIsEnabled(true);G->AppearanceSearch->SetIsEnabled(true);if(Selection!=G->SelectedIndex||Generation!=G->LoadGeneration||Outfit!=G->OutfitIndex)return;if(!Data){G->AppearanceStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.apply_failed"))+Failure));return;}
   G->AppearanceLastTiming=MakeShared<FJsonObject>();
   G->AppearanceLastTiming->SetNumberField(TEXT("input_save_ms"),CardJob->SaveMs);G->AppearanceLastTiming->SetNumberField(TEXT("native_request_ms"),CardJob->RequestMs);
   G->AppearanceLastTiming->SetNumberField(TEXT("output_read_ms"),CardJob->ReadMs);G->AppearanceLastTiming->SetNumberField(TEXT("preview_session_prepare_ms"),CardJob->PreviewPrepareMs);
-  G->Selected=MoveTemp(CardJob->Card);G->SetWorkingCardPath(Output);G->bIndependentCards=true;if(Key!=TEXT("__add_accessory_slot"))G->AppearanceSelectedKeys.Add(Target,Key);
+  // 可攜卡才改旗標：raw_card 寫出來的是**一張原作卡**，要照原作卡那條路開（旗標設成可攜就找不到快照）。
+  G->Selected=MoveTemp(CardJob->Card);G->SetWorkingCardPath(Output);if(!bRawPreview)G->bIndependentCards=true;if(Key!=TEXT("__add_accessory_slot"))G->AppearanceSelectedKeys.Add(Target,Key);
   // reader.accessory_change: the slot from the target ("accessory<slot>_<category>"); a new slot has none yet.
   if(Key==TEXT("__add_accessory_slot"))OKReaderMods::AccessoryChanged(G,-1,FString(),true);
   else if(Target.StartsWith(TEXT("accessory"))){int32 Slot=0,At=9;while(At<Target.Len()&&FChar::IsDigit(Target[At]))Slot=Slot*10+(Target[At++]-'0');if(At>9)OKReaderMods::AccessoryChanged(G,Slot,Key);}if(Key==TEXT("__add_accessory_slot")){G->RefreshAppearanceCatalog(true);}else{
@@ -560,6 +567,10 @@ void UOKCharacterController::ApplyAppearanceItem(const FString& Key){
    if(Incremental){G->PreviewCardPath=Output;UE_LOG(LogTemp,Display,TEXT("Appearance preview committed without model reload target=%s"),*Target);}
    else{if(CardJob->AppearanceSession)UE_LOG(LogTemp,Display,TEXT("Appearance incremental commit fallback: %s"),*UpdateError);G->StartLoad3D(Target.StartsWith(TEXT("accessory"))||Target.StartsWith(TEXT("clothes")));}
    G->AppearanceLastTiming->SetBoolField(TEXT("incremental_preview"),Incremental);G->AppearanceLastTiming->SetNumberField(TEXT("preview_commit_ms"),(FPlatformTime::Seconds()-CommitStart)*1000.);
+   // 換一個款式要幾秒，一直只有「總共幾秒」這一個數字（2026-12-18 走查 B2）。這些分段本來就量著，
+   // 只是沒人看得到：印出來，才知道下一刀該切哪裡。`load3d` 自己的秒數在它那兩行之間。
+   UE_LOG(LogTemp,Display,TEXT("OK appearance apply timings target=%s queue=%.0f input_save=%.0f native=%.0f output_read=%.0f preview_prepare=%.0f commit=%.0f ms incremental=%d"),
+    *Target,CardJob->QueueMs,CardJob->SaveMs,CardJob->RequestMs,CardJob->ReadMs,CardJob->PreviewPrepareMs,(FPlatformTime::Seconds()-CommitStart)*1000.,Incremental?1:0);
    G->RebuildAppearancePage();
   }
  },CardJob);

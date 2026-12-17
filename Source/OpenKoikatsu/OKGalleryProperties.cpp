@@ -153,6 +153,9 @@ void UOKCharacterController::OnApplyProperties(){
  auto CardJob=MakeShared<FOKAppearanceCardJob,ESPMode::ThreadSafe>(Selected);
  TArray<TSharedPtr<FJsonValue>> Edits;for(auto& E:PendingProperties){auto V=MakeShared<FJsonObject>();V->SetStringField(TEXT("key"),E.Key);V->SetField(TEXT("value"),E.Value);Edits.Add(MakeShared<FJsonValueObject>(V));}
  auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),TEXT("properties_apply"));R->SetStringField(TEXT("card"),Input);R->SetStringField(TEXT("output"),Output);R->SetStringField(TEXT("resources"),OKPortableSplitResources());R->SetNumberField(TEXT("outfit"),OutfitIndex);R->SetArrayField(TEXT("edits"),Edits);
+ // 原作卡的預覽只寫出改好的卡（見 OKGalleryAppearance.cpp 的同一條註解：退回 portable::shared 等於每套服裝各開一次整張卡）。
+ const bool bRawPreview=!bIndependentCards;
+ if(bRawPreview)R->SetBoolField(TEXT("raw_card"),true);
  // A staged hair main colour carries the original's whole action with it (every slot, the gradient, the outline and
  // the gloss, as the four settings say). The staged rows go along and win over the action's own fields, so the colour
  // the person is looking at is the colour that lands; the rest of what the original writes comes from the action.
@@ -160,11 +163,11 @@ void UOKCharacterController::OnApplyProperties(){
  const TArray<TSharedPtr<FJsonValue>> HairOps=HairColourOpsForStagedEdits();
  if(!HairOps.IsEmpty())R->SetArrayField(TEXT("ops"),HairOps);
  bPropertyBusy=true;bAppearanceBusy=true;PropertyPanel->SetIsEnabled(false);if(ShapePanel)ShapePanel->SetIsEnabled(false);PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.making"))));const int32 Selection=SelectedIndex,Generation=LoadGeneration,Outfit=OutfitIndex;const bool bActionApplied=!HairOps.IsEmpty();
- RunAppearanceRequest(R,[Selection,Generation,Outfit,Output,CardJob,bActionApplied](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){G->bPropertyBusy=false;G->bAppearanceBusy=false;G->PropertyPanel->SetIsEnabled(true);if(G->ShapePanel)G->ShapePanel->SetIsEnabled(true);if(Selection!=G->SelectedIndex||Generation!=G->LoadGeneration||Outfit!=G->OutfitIndex)return;
+ RunAppearanceRequest(R,[Selection,Generation,Outfit,Output,CardJob,bActionApplied,bRawPreview](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){G->bPropertyBusy=false;G->bAppearanceBusy=false;G->PropertyPanel->SetIsEnabled(true);if(G->ShapePanel)G->ShapePanel->SetIsEnabled(true);if(Selection!=G->SelectedIndex||Generation!=G->LoadGeneration||Outfit!=G->OutfitIndex)return;
   if(!Data){G->PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.make_failed"))+Failure));return;}
   if(bActionApplied)G->EditorProperties.Reset();	// the action wrote fields no staged row asked for: read them back rather than show stale ones
   else for(auto P:G->EditorProperties)if(auto* V=G->PendingProperties.Find(P->GetStringField(TEXT("key"))))P->SetField(TEXT("value"),*V);
-  G->PendingProperties.Reset();G->Selected=MoveTemp(CardJob->Card);G->SetWorkingCardPath(Output);G->PropertySource=Output;G->bIndependentCards=true;G->PreviewResourceSignature.Empty();G->OnLoad3D();G->PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.applied"))));
+  G->PendingProperties.Reset();G->Selected=MoveTemp(CardJob->Card);G->SetWorkingCardPath(Output);G->PropertySource=Output;if(!bRawPreview)G->bIndependentCards=true;G->PreviewResourceSignature.Empty();G->OnLoad3D();G->PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.applied"))));
  },CardJob);
 }
 namespace { constexpr const TCHAR* HairColourSection=TEXT("OpenKoikatsu.HairEditor"); }
