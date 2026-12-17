@@ -9549,3 +9549,46 @@ fn a_head_prefab_the_bundle_does_not_hold_falls_back_to_the_vanilla_one() {
     assert!(around.contains("head_main != \"p_cf_head_00\""),
         "the fallback no longer excludes the vanilla prefab name, so it fires on cards that have no head mod");
 }
+
+/// **A part has two name fields and UE reads the other one.** `SessionPart.name` is what this program's own
+/// steps and `--oklib part-list` use; `name_c` is the CString `OkMeshView.name` hands to UE, and so it is the
+/// name the reader's log, its material families and every name-keyed step on that side see.
+///
+/// Normalising a head mod's part names (`unity::head_part_name`) touched only `name`, so the CLI called this
+/// head's iris `cf_Ohitomi_L02` while the packaged reader called it `eye_l_02` -- it matched nothing there, got
+/// no iris contract, and the eye was drawn as an eye white (2026-12-17, the reader's own log on
+/// `Koikatu_F_20230402223052486_Haruno Chika.png`). Two fields that must say the same thing drifted apart
+/// without a single failure anywhere, because nothing compared them.
+#[test]
+fn a_head_parts_two_name_fields_say_the_same_thing() {
+    let mut mesh = crate::unity::ExtractedMesh {
+        name: "face_020".into(),
+        renderer_names: vec!["cf_O_face".into()],
+        ..Default::default()
+    };
+    mesh.positions = vec![[0.0; 3]];
+    let part = crate::session::SessionPart::from_mesh("head", &mesh, "opaque", false);
+    assert_eq!(part.name, "cf_O_face",
+        "a head renderer the original finds by GameObject name is named by that name");
+    assert_eq!(part.name_c.to_string_lossy(), part.name,
+        "the name UE reads (`OkMeshView.name` <- `name_c`) has to be the name the part got; when these two \
+         differ, every name-keyed step on the UE side looks for a part that does not exist there");
+
+    // A part whose mesh already carries the original's name keeps it, and both fields still agree.
+    let mut plain = crate::unity::ExtractedMesh { name: "cf_O_mayuge".into(), ..Default::default() };
+    plain.positions = vec![[0.0; 3]];
+    let plain = crate::session::SessionPart::from_mesh("head", &plain, "opaque", false);
+    assert_eq!((plain.name.as_str(), plain.name_c.to_string_lossy().as_ref()), ("cf_O_mayuge", "cf_O_mayuge"));
+
+    // And a part that is not a head is not renamed at all, by either field.
+    let mut cloth = crate::unity::ExtractedMesh {
+        name: "cf_o_top_teacher_d_00".into(),
+        renderer_names: vec!["cf_O_face".into()],
+        ..Default::default()
+    };
+    cloth.positions = vec![[0.0; 3]];
+    let cloth = crate::session::SessionPart::from_mesh("clothes_top", &cloth, "opaque", false);
+    assert_eq!((cloth.name.as_str(), cloth.name_c.to_string_lossy().as_ref()),
+        ("cf_o_top_teacher_d_00", "cf_o_top_teacher_d_00"),
+        "the head's vocabulary is the head's: a garment keeps its own mesh name in both fields");
+}

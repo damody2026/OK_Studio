@@ -1410,7 +1410,12 @@ impl SessionPart {
             iris_runtime: None,
             skel_kind: mesh.skel_kind,
             role_c: std::ffi::CString::new(role).unwrap_or_default(),
-            name_c: std::ffi::CString::new(mesh.name.as_str()).unwrap_or_default(),
+            // **The same name the part got**, not the mesh asset's. These are two fields of one part and UE reads
+            // this one (`OkMeshView.name`): normalising only `name` left the CLI calling a head mod's iris
+            // `cf_Ohitomi_L02` while the reader called it `eye_l_02`, so every name-keyed step on that side -- the
+            // iris contract included -- missed it, and the packaged build drew the eye as an eye white
+            // (2026-12-17, the reader's own log on `Koikatu_F_20230402223052486_Haruno Chika.png`).
+            name_c: std::ffi::CString::new(crate::unity::head_part_name(role, mesh).as_str()).unwrap_or_default(),
             blend_c: std::ffi::CString::new(blend).unwrap_or_default(),
             parent_c: std::ffi::CString::new(mesh.parent_bone.as_deref().unwrap_or(""))
                 .unwrap_or_default(),

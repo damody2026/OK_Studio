@@ -4863,7 +4863,7 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                 // was left out, so a head with no materials came out as a black face (2026-12-17). Printing it here
                 // is what turns "the face is black" into "these N parts carry no material".
                 let shader = p.source_material.as_ref().map(|m| m.shader.as_str()).unwrap_or("-");
-                println!("PARTLIST {i}\t{}\t{}\t{shader}\trend={}\tmat={}\tprop={}", p.role, p.name, p.source_renderer_names.join(","), p.source_material.as_ref().map(|m| m.name.as_str()).unwrap_or("-"), p.source_property.as_deref().unwrap_or("-"));
+                println!("PARTLIST {i}\t{}\t{}\t{shader}\trend={}\tmat={}\tprop={}\tcname={}", p.role, p.name, p.source_renderer_names.join(","), p.source_material.as_ref().map(|m| m.name.as_str()).unwrap_or("-"), p.source_property.as_deref().unwrap_or("-"), p.name_c.to_string_lossy());
             }
             }
         }
