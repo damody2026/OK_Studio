@@ -510,12 +510,18 @@ void AOKStreetSocialScene::TickSchedules(){
    if(Block&&Index>=0&&Block->Start>Minute)UE_LOG(LogTemp,Display,TEXT("Street plan: actor %d sets out %d min early for her %02d:%02d %s at %s"),I,Block->Start-Minute,Block->Start/60,Block->Start%60,*Block->Kind,*Block->Place);
    S.PlanBlock.Add(I,Index);S.PlanBlockSince.Add(I,Minute);S.PlanEaten.Remove(I);
    auto& A=S.Agents[I-1];
+   // Seen by him: within 40 m of him, or the one his auto-approach is going to (R2-01). Placed out of his sight while he
+   // walked after her, 洛天依 was put in the dorm and then in the restaurant, and the approach turned after each spot: 97
+   // game minutes, 239 m short (R2 segment 9). The girl he is after walks to her next block, late or not; once he stops
+   // approaching her the 40 m rule is back.
+   const bool Sought=S.NavGirl==I&&!S.NavPointActive;
+   const bool Seen=FVector::Dist2D(A.Position,S.Male)<4000||Sought;
    // Nowhere in particular (the street): let go to roam. Inside a place she first goes out of its door (she stayed in the
    // closed library and the restaurant for hours, roaming inside them).
    if(!Block||Block->Place.IsEmpty()){
     const FOKStreetPlace* In=OKStreetFindPlace(PlaceHere(A.Position));
     if(In&&!In->Rooms.IsEmpty()&&S.ScheduleHeld.Contains(I)){
-     if(FVector::Dist2D(A.Position,S.Male)<4000){QueueHeroineWalk(I,A.Position,In->Door,true,false,FVector::ZeroVector,In->Door,0,In->Id);continue;} // routed a slice a frame
+     if(Seen){QueueHeroineWalk(I,A.Position,In->Door,true,false,FVector::ZeroVector,In->Door,0,In->Id);continue;} // routed a slice a frame
      A.Position=In->Door;S.PendingMoves.Remove(I);}
     if(S.ScheduleHeld.Contains(I)){A.Held=false;S.ScheduleHeld.Remove(I);S.Commutes.Remove(I);}S.PendingMoves.Remove(I);continue;}
    FString Why;FOKStreetPlanBlock Alt;
@@ -530,7 +536,7 @@ void AOKStreetSocialScene::TickSchedules(){
     if(auto* Plan=S.Plans.Find(I);Plan&&Plan->IsValidIndex(Index)){(*Plan)[Index]=Alt;Block=&(*Plan)[Index];}else Block=&Alt;}
    // Walked (seen by him): too far to get there before the block ends, a meal at the nearest place she eats at and
    // anything else where she is (plan.rs plan_reachable). Out of his sight she is simply there.
-   else if(!Fresh&&FVector::Dist2D(A.Position,S.Male)<4000&&!OKStreetFixedBlock(Block)){
+   else if(!Fresh&&Seen&&!OKStreetFixedBlock(Block)){
     auto Request=OKRulesRequest(TEXT("plan_reachable"));Request->SetObjectField(TEXT("block"),OKRulesBlockJson(*Block));Request->SetObjectField(TEXT("doors"),OKRulesDoors());
     Request->SetArrayField(TEXT("from"),{MakeShared<FJsonValueNumber>(A.Position.X),MakeShared<FJsonValueNumber>(A.Position.Y)});
     {const FDateTime T=StreetNow();Request->SetNumberField(TEXT("hours"),T.GetHour()+T.GetMinute()/60.0);Request->SetNumberField(TEXT("weekday"),int32(T.GetDayOfWeek()));}
@@ -546,13 +552,13 @@ void AOKStreetSocialScene::TickSchedules(){
     MindRemember(I,TEXT("life"),OKMsg(TEXT("ui.memory.life_block"),{{TEXT("kind"),Block->Kind},{TEXT("place"),P?FString(P->Name):Block->Place},{TEXT("activity"),Block->Activity},
      {TEXT("has_activity"),Block->Activity.IsEmpty()||Block->Kind!=TEXT("class")?TEXT("no"):TEXT("yes")},{TEXT("start"),FString::Printf(TEXT("%02d:%02d"),Block->Start/60%24,Block->Start%60)},{TEXT("end"),FString::Printf(TEXT("%02d:%02d"),Block->End/60%24,Block->End%60)}}),Block->Place,0.1f);}
    float Yaw=0;const FVector Spot=SpotFor(I,Block->Place,Block->Kind==TEXT("class")&&!Block->Activity.IsEmpty()?Block->Activity:Block->Kind,Yaw);
-   UE_LOG(LogTemp,Display,TEXT("Street plan: actor %d %02d:%02d %s at %s (%s, %.0f from him)"),I,Minute/60,Minute%60,*Block->Kind,*Block->Place,!Fresh&&FVector::Dist2D(A.Position,S.Male)<4000?TEXT("walks"):TEXT("placed"),FVector::Dist2D(A.Position,S.Male));
+   UE_LOG(LogTemp,Display,TEXT("Street plan: actor %d %02d:%02d %s at %s (%s, %.0f from him)"),I,Minute/60,Minute%60,*Block->Kind,*Block->Place,!Fresh&&Seen?(Sought&&FVector::Dist2D(A.Position,S.Male)>=4000?TEXT("walks, he is after her"):TEXT("walks")):TEXT("placed"),FVector::Dist2D(A.Position,S.Male));
    A.Held=true;S.ScheduleHeld.Add(I);
    // Seen by him: she walks there. Out of sight: she is simply there (plan §6.3).
    // An upper floor: she walks to the building's door, then goes up (no walking through floors).
    const auto* Dest=OKStreetFindPlace(Block->Place);const bool Upstairs=OKStreetUpstairs(Spot)&&Dest;
    // The day's first block (the game just started) puts her there directly too: no crowd leaving at once.
-   if(!Fresh&&FVector::Dist2D(A.Position,S.Male)<4000){QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_BlockQueueWalk);QueueHeroineWalk(I,A.Position,Upstairs?Dest->Door:Spot,false,Upstairs,Spot,Spot,Yaw,Block->Place);continue;} // routed a slice a frame
+   if(!Fresh&&Seen){QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_BlockQueueWalk);QueueHeroineWalk(I,A.Position,Upstairs?Dest->Door:Spot,false,Upstairs,Spot,Spot,Yaw,Block->Place);continue;} // routed a slice a frame
    S.PendingMoves.Remove(I);
    A.Position=Spot;S.Rotations[I]=FRotator(0,Yaw,0);S.Commutes.Remove(I);
    if(Block->Kind==TEXT("class")||Block->Kind==TEXT("study"))UE_LOG(LogTemp,Display,TEXT("Street %s: actor %d at %s %s z=%.0f"),*Block->Kind,I,*Block->Place,*Block->Activity,Spot.Z);

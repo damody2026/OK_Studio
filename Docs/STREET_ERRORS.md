@@ -3882,3 +3882,18 @@
   - 正面：stage `Integ1217C2` 讀同一個欄位 9，出現 `actor 9 was in his sight, put back at V(X=47215.43, Y=21836.57, Z=1580.00); no block now, she roams from there`，座標和存檔時一模一樣。接著是 `takes the stairs`、`leaves cafe for the street`：她自己走下樓、走出店門。
   - 反面：同一個欄位 9 在第一版 `Integ1217C` 上讀，她被搬到 233 m 外（見上）。
   - 「有區塊、從原處走過去」那一支：R2 段 8 讀欄位 8（存檔時克拉拉在旁邊 1.8 m，當下是 rest 區塊），log「actor 8 was in his sight, put back at V(X=58326.23, Y=40306.63, Z=1198.00); her rest block from there」接著「actor 8 10:29 rest at girls_dorm (walks, 214 from him)」——放回原處後**走**回宿舍，不是被放過去（Play-20261217T082547）。兩支都實機過了。
+
+## 2026-12-17：自動接近的對象在視線外換區塊就被瞬移，玩家一路改追（攻略 R2-01）
+
+- **現象**：用自動接近（goto／聯絡人「走過去」）找一個正在移動的女主，常常追很久、甚至追不到。R2 共 5 個樣本：段 3 追克拉拉 2.5 遊戲小時，段 4 追 Lan 1.5 小時仍差 410 m，段 9 追洛天依 97 分鐘、結束時還差 239 m。另一個同族現象（段 11）：goto 回報「到了 1.4 m」，按 E 時雷電已經走進 6 m 外的照相館，E 找不到人。
+- **根因**：TickSchedules 換區塊時用「離他 40 m 內才走過去，否則直接放到新地點」決定她怎麼去下一個地方（plan §6.3：看不到的人就直接在那裡）。玩家正在追她時，她多半在 40 m 外，於是每換一次區塊就瞬移一次，導航跟著換目標。段 9 的 log：13:14「rest at girls_dorm (placed, 27346 from him)」、14:14「leisure at restaurant (placed, 4266 from him)」。抵達時現有的「她停一下、轉向他」（CommutePausedUntil）只對通勤中的人有效，自由漫步的人照走。
+- **修法**（協調者裁決）：
+  - TickSchedules：Seen = 離他 40 m 內 || 她是自動接近的對象（S.NavGirl==I 且不是走向地點），原本用 40 m 判斷走或放的四處都改用 Seen。她是被追的人時，換區塊一律走過去，遲到也不瞬移；自動接近一結束就回到 40 m 規則。log 多「walks, he is after her」。
+  - StepNavigation 抵達時：她在走動、沒有急事（區塊不是 class／work／promise／sleep）、沒和朋友同行（MorningPair），就停 5 秒並轉向他。通勤中的人用原本的暫停（從 10 秒改 5 秒）；自由漫步的人照「被叫住」的做法（Held＋CalledHeld，到期放開）。有急事或和朋友同行時她繼續走，log 寫原因。
+  - 她走進玩家上不去的地方（女生宿舍樓上）時停止並說明：現有的 Elevator.inl 那段已經這麼做（段 7 實測過），沒改。
+  - 手動走路找人時的 40 m 門檻：這次不動，只記樣本。
+- **驗證**（r2c1216 欄位 10 = 9/2 12:35，追洛天依之前）：
+  - 反面：stage Integ1217C2（修前）讀欄位 10，goto girl 6，log「13:14 rest at girls_dorm (placed, 6159 from him)」：追的途中她被直接放進宿舍，追了 79 遊戲分鐘才在宿舍交誼廳追到。
+  - 正面：stage Integ1217C3（修後）同一個欄位、同樣操作，log「13:14 leisure at cafeteria (walks, he is after her, 8914 from him)」：她離他 89 m、在視線外，用走的；42 遊戲分鐘就追到。
+  - 抵達停留：同一局追三月七（通勤中），log「arrived by actor 3, she stops for him 5 s (on her way)」，緊接著按 E 對話打開。**自由漫步那一支還沒遇到樣本**，續打時補。
+  - 建置：game（隨 stage）＋editor 兩個目標都 Succeeded。
