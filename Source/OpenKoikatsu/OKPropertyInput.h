@@ -5,6 +5,7 @@
 #include "OKComboBox.h"
 #include "Components/Button.h"
 #include "Components/CheckBox.h"
+#include "Components/Slider.h"
 #include "OKPropertyInput.generated.h"
 class UOKCharacterController;
 UCLASS()
@@ -68,6 +69,25 @@ public:
  int32 Generation=0;
  TArray<FString> Values;
  UFUNCTION() void Selected(FString Option,ESelectInfo::Type SelectionType);
+};
+/** 色塊本身是一顆按鈕：按下去那一列底下長出色盤（色相／彩度／明度三條）。 */
+UCLASS()
+class OPENKOIKATSU_API UOKPropertySwatch : public UButton {
+ GENERATED_BODY()
+public:
+ UPROPERTY() TObjectPtr<UOKCharacterController> Owner;
+ FString Prefix;
+ UFUNCTION() void Toggle();
+};
+/** 色盤的一條：0=色相 1=彩度 2=明度。拖的時候只改色塊與 #碼，停下來才寫進待套用的修改。 */
+UCLASS()
+class OPENKOIKATSU_API UOKPropertyColorSlider : public USlider {
+ GENERATED_BODY()
+public:
+ UPROPERTY() TObjectPtr<UOKCharacterController> Owner;
+ FString Prefix;
+ int32 Channel=0;
+ UFUNCTION() void Changed(float NewValue);
 };
 UCLASS()
 class OPENKOIKATSU_API UOKPropertyToggle : public UCheckBox {

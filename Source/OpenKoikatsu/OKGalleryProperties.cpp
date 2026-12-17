@@ -33,6 +33,8 @@ void UOKPropertyReset::Reset(){
  if(!ColourPrefix.IsEmpty()){Owner->ResetEditorColour(ColourPrefix);return;}
  Owner->ResetEditorProperty(Key);
 }
+void UOKPropertySwatch::Toggle(){if(Owner)Owner->ToggleColourPicker(Prefix);}
+void UOKPropertyColorSlider::Changed(float NewValue){if(Owner)Owner->ColourPickerDragged(Prefix);}
 // 一列顏色：`#RRGGBB` 或 `#RRGGBBAA`，寫回那一組的四個通道（和上方那個取色器同一條路，`OnPropertyColorHex`）。
 void UOKPropertyColorHex::Committed(const FText& V,ETextCommit::Type Type){
  if(!Owner||Generation!=Owner->PropertyGeneration||Type==ETextCommit::OnCleared)return;
@@ -195,21 +197,51 @@ FColor UOKCharacterController::EditorColour(const FString& Prefix) const{
  return FColor(Channels[0],Channels[1],Channels[2],Channels[3]);
 }
 
+void UOKCharacterController::ToggleColourPicker(const FString& Prefix){
+ if(bPropertyBusy)return;
+ TickColourPicker();	// 關掉之前先把還沒寫回的那一下寫回去
+ PropertyColorOpen=PropertyColorOpen==Prefix?FString():Prefix;
+ RebuildPropertyControls();
+}
+
+/// 拖動中只動畫面：色塊與 #碼。待套用的修改由 TickColourPicker 在停下來之後寫，
+/// 因為每一下都寫會對每個 mod 廣播一次 property_change，而拖一次有上百下。
+void UOKCharacterController::ColourPickerDragged(const FString& Prefix){
+ if(Prefix!=PropertyColorOpen||OpenColourSliders.Num()!=3)return;
+ float H=0,S=0,V=0;
+ for(auto Slider:OpenColourSliders)if(Slider){if(Slider->Channel==0)H=Slider->GetValue();else if(Slider->Channel==1)S=Slider->GetValue();else V=Slider->GetValue();}
+ const FLinearColor Linear=FLinearColor(H*360.f,S,V).HSVToLinearRGB();
+ const FColor Now=EditorColour(Prefix);
+ const FColor Shown=FLinearColor(Linear.R,Linear.G,Linear.B,Now.A/255.f).ToFColor(true);
+ if(OpenColourSwatch)OpenColourSwatch->SetBrushTintColor(FSlateColor(FLinearColor::FromSRGBColor(Shown)));
+ if(OpenColourHex)OpenColourHex->SetText(FText::FromString(TEXT("#")+Shown.ToHex()));
+ ColourDragAt=FPlatformTime::Seconds();
+}
+
+/// 停了 0.2 秒才把那一組的四個通道寫進待套用的修改（放開滑鼠這件事從 DreamGUI 這邊看不到：
+/// 它只把值丟進 UMG 的 OnValueChanged，沒有 capture end，2026-12-18）。
+void UOKCharacterController::TickColourPicker(){
+ if(ColourDragAt<=0||FPlatformTime::Seconds()-ColourDragAt<.2)return;
+ ColourDragAt=0;
+ if(PropertyColorOpen.IsEmpty()||!OpenColourHex)return;
+ SetEditorColourHex(PropertyColorOpen,OpenColourHex->GetText().ToString(),false);
+}
+
 void UOKCharacterController::ResetEditorColour(const FString& Prefix){
  if(bPropertyBusy)return;
  for(int32 I=0;I<4;++I)PendingProperties.Remove(FString::Printf(TEXT("%s.%d"),*Prefix,I));
  RebuildPropertyControls();
 }
 
-void UOKCharacterController::SetEditorColourHex(const FString& Prefix,const FString& Text){
+void UOKCharacterController::SetEditorColourHex(const FString& Prefix,const FString& Text,bool bRebuild){
  if(bPropertyBusy)return;
  FString Hex=Text.TrimStartAndEnd();Hex.RemoveFromStart(TEXT("#"));
- if(Hex.Len()!=6&&Hex.Len()!=8){PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.hex_len"))));RebuildPropertyControls();return;}
- for(TCHAR C:Hex)if(!FChar::IsHexDigit(C)){PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.hex_chars"))));RebuildPropertyControls();return;}
+ if(Hex.Len()!=6&&Hex.Len()!=8){PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.hex_len"))));if(bRebuild)RebuildPropertyControls();return;}
+ for(TCHAR C:Hex)if(!FChar::IsHexDigit(C)){PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.hex_chars"))));if(bRebuild)RebuildPropertyControls();return;}
  const FColor C=FColor::FromHex(Hex);const uint8 Values[4]={C.R,C.G,C.B,C.A};
  // 六碼不動透明度：卡片上大部分顏色的 A 是 1，打六碼的人沒有在說「把它變透明」。
  for(int32 I=0;I<(Hex.Len()==8?4:3);++I)SetEditorProperty(FString::Printf(TEXT("%s.%d"),*Prefix,I),MakeShared<FJsonValueNumber>(Values[I]/255.));
- RebuildPropertyControls();
+ if(bRebuild)RebuildPropertyControls();
 }
 void UOKCharacterController::OnPropertyColorTarget(FString Option,ESelectInfo::Type SelectionType){PropertyColorKey=PropertyColorLabels.FindRef(Option);RefreshPropertyColor();}
 void UOKCharacterController::RefreshPropertyColor(){
@@ -271,18 +303,44 @@ void UOKCharacterController::RebuildPropertyControls(){
    auto* Col=WidgetTree->ConstructWidget<UHorizontalBox>();Width->SetWidthOverride(190);Width->SetContent(Col);
    auto* Swatch=WidgetTree->ConstructWidget<UImage>();Swatch->SetDesiredSizeOverride(FVector2D(22,22));
    Swatch->SetBrushTintColor(FSlateColor(FLinearColor::FromSRGBColor(Now)));
-   if(auto* SwatchSlot=Col->AddChildToHorizontalBox(Swatch)){SwatchSlot->SetPadding(FMargin(0,0,6,0));SwatchSlot->SetVerticalAlignment(VAlign_Center);}
+   // 色塊是一顆按鈕：按下去那一列底下長出色盤（色相／彩度／明度）。再按一次收起來。
+   auto* SwatchButton=WidgetTree->ConstructWidget<UOKPropertySwatch>();SwatchButton->Owner=this;SwatchButton->Prefix=ColourPrefix;
+   SwatchButton->SetToolTipText(FText::FromString(OKReaderT(TEXT("reader.props.swatch_tip"))));
+   SwatchButton->OnClicked.AddDynamic(SwatchButton,&UOKPropertySwatch::Toggle);
+   SwatchButton->AddChild(Swatch);
+   if(auto* SwatchSlot=Col->AddChildToHorizontalBox(SwatchButton)){SwatchSlot->SetPadding(FMargin(0,0,6,0));SwatchSlot->SetVerticalAlignment(VAlign_Center);}
+   if(ColourPrefix==PropertyColorOpen){OpenColourSwatch=Swatch;OpenColourSliders.Reset();}
    auto* Hex=WidgetTree->ConstructWidget<UOKPropertyColorHex>();Hex->Owner=this;Hex->Prefix=ColourPrefix;Hex->Generation=PropertyGeneration;
    Hex->SetText(FText::FromString(TEXT("#")+Now.ToHex()));
    Hex->SetToolTipText(FText::FromString(OKReaderT(TEXT("reader.props.hex_hint"))));
    Hex->OnTextCommitted.AddDynamic(Hex,&UOKPropertyColorHex::Committed);
    if(auto* HexSlot=Col->AddChildToHorizontalBox(Hex))HexSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+   if(ColourPrefix==PropertyColorOpen)OpenColourHex=Hex;
   }
   else if(Kind==TEXT("bool")){auto* Toggle=WidgetTree->ConstructWidget<UOKPropertyToggle>();Toggle->Owner=this;Toggle->Key=Key;Toggle->Generation=PropertyGeneration;Toggle->SetIsChecked(V->AsBool());Toggle->OnCheckStateChanged.AddDynamic(Toggle,&UOKPropertyToggle::Changed);Width->SetContent(Toggle);}
   else if(Kind==TEXT("choice")){auto* Choice=WidgetTree->ConstructWidget<UOKPropertyChoice>();Choice->Owner=this;Choice->Key=Key;Choice->Generation=PropertyGeneration;const TArray<TSharedPtr<FJsonValue>>* Options=nullptr;if(P->TryGetArrayField(TEXT("options"),Options))for(auto O:*Options){const auto Option=O->AsObject();const FString Value=Option->GetStringField(TEXT("value")),L=PropertyLabel(Option);Choice->Values.Add(Value);Choice->AddOption(L);if(Value==V->AsString())Choice->SetSelectedOption(L);}Choice->OnSelectionChanged.AddDynamic(Choice,&UOKPropertyChoice::Selected);Width->SetWidthOverride(220);Width->SetContent(Choice);}
   else if(Kind==TEXT("parent")){auto* Col=WidgetTree->ConstructWidget<UVerticalBox>();Width->SetContent(Col);auto* Input=WidgetTree->ConstructWidget<UOKPropertyParent>();Input->Owner=this;Input->Key=Key;Input->Generation=PropertyGeneration;Input->SetText(FText::FromString(V->AsString()));Input->SetToolTipText(FText::FromString(OKReaderT(TEXT("reader.props.rig_hint"))));Input->OnTextCommitted.AddDynamic(Input,&UOKPropertyParent::Committed);Col->AddChild(Input);auto* Choice=WidgetTree->ConstructWidget<UOKPropertyParentChoice>();Choice->Input=Input;for(auto ParentOption:EditorPropertyParents){const FString K=ParentOption->GetStringField(TEXT("key")),L=PropertyLabel(ParentOption);Choice->Keys.Add(K);Choice->AddOption(L);if(K==V->AsString())Choice->SetSelectedOption(L);}Choice->OnSelectionChanged.AddDynamic(Choice,&UOKPropertyParentChoice::Selected);Col->AddChild(Choice);}
   else{auto* Input=WidgetTree->ConstructWidget<UOKPropertyInput>();Input->Owner=this;Input->Key=Key;Input->Generation=PropertyGeneration;Input->bBoolean=Kind==TEXT("bool");Input->SetMinValue(Kind==TEXT("color")||Input->bBoolean?0.f:-1000000.f);Input->SetMaxValue(Kind==TEXT("color")||Input->bBoolean?1.f:1000000.f);Input->SetDelta(Input->bBoolean?1.f:.01f);Input->SetValue(Input->bBoolean?(V->AsBool()?1.f:0.f):V->AsNumber());Input->OnValueChanged.AddDynamic(Input,&UOKPropertyInput::Changed);Width->SetContent(Input);}
   auto* Reset=WidgetTree->ConstructWidget<UOKPropertyReset>();Reset->Owner=this;Reset->Key=Key;Reset->ColourPrefix=ColourPrefix;auto* ResetText=WidgetTree->ConstructWidget<UTextBlock>();ResetText->SetText(FText::FromString(OKReaderT(TEXT("reader.props.undo"))));Reset->SetContent(ResetText);Reset->SetToolTipText(FText::FromString(OKReaderT(TEXT("reader.props.undo_tip"))));Reset->OnClicked.AddDynamic(Reset,&UOKPropertyReset::Reset);Row->AddChild(Reset);PropertyRows->AddChild(Row);
+  // 開著色盤的那一列：底下三條滑桿（色相／彩度／明度）。拖的時候只改色塊與 #碼。
+  if(!ColourPrefix.IsEmpty()&&ColourPrefix==PropertyColorOpen)
+  {
+   const FLinearColor Hsv=FLinearColor(EditorColour(ColourPrefix)).LinearRGBToHSV();
+   const float Start[3]={Hsv.R/360.f,Hsv.G,Hsv.B};
+   static const TCHAR* Ids[3]={TEXT("reader.props.hue"),TEXT("reader.props.saturation"),TEXT("reader.props.value")};
+   for(int32 Channel=0;Channel<3;++Channel)
+   {
+    auto* PickRow=WidgetTree->ConstructWidget<UHorizontalBox>();
+    auto* Name=WidgetTree->ConstructWidget<UTextBlock>();Name->SetText(FText::FromString(OKReaderT(Ids[Channel])));Name->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",13));
+    if(auto* NameSlot=PickRow->AddChildToHorizontalBox(Name))NameSlot->SetPadding(FMargin(18,0,8,0));
+    auto* Slider=WidgetTree->ConstructWidget<UOKPropertyColorSlider>();Slider->Owner=this;Slider->Prefix=ColourPrefix;Slider->Channel=Channel;
+    Slider->SetMinValue(0.f);Slider->SetMaxValue(1.f);Slider->SetValue(FMath::Clamp(Start[Channel],0.f,1.f));
+    Slider->OnValueChanged.AddDynamic(Slider,&UOKPropertyColorSlider::Changed);
+    if(auto* SliderSlot=PickRow->AddChildToHorizontalBox(Slider))SliderSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+    OpenColourSliders.Add(Slider);
+    PropertyRows->AddChild(PickRow);
+   }
+  }
  }
  PropertyPageText->SetText(FText::FromString(OKReaderMsg(TEXT("reader.props.page_of"),OKReaderArgs(TEXT("page"),PropertyPage+1,TEXT("total"),FMath::Max(1,(PropertyMatches+63)/64)))));
  PropertyStatus->SetText(FText::FromString(OKReaderMsg(TEXT("reader.props.matched"),OKReaderArgs(TEXT("count"),Count,TEXT("total"),EditorProperties.Num()))));

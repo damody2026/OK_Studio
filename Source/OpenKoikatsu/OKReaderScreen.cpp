@@ -961,6 +961,9 @@ void UOKReaderScreen::Mirror(UWidget* Source,UDreamWidget* Into,bool bInRow)
 		// Copied once, so it keeps the language it was mirrored in: the pair is remembered and copied again
 		// when the language changes (RefreshChromeLabels).
 		if(auto* E=Cast<UEditableTextBox>(Source))if(C&&C->Input&&!E->GetHintText().IsEmpty()){C->Input->SetPlaceholder(E->GetHintText());MirroredHints.Add(TPair<TWeakObjectPtr<UEditableTextBox>,TWeakObjectPtr<UOKDreamControl>>(E,C));}
+		// 點進一個「值」的框就選起整個值：色碼、數值、路徑都是整個換掉，不是在舊字後面接著打
+		// （2026-12-18 走查 C10：要改色碼得先自己全選刪掉）。
+		if(C&&C->Input)C->Input->SetSelectAllWhenActivateInput(true);
 		return;}
 	if(Source->IsA<UTextBlock>())
 	{
