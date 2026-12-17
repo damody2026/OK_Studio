@@ -636,6 +636,22 @@ him = "你"
 caption = "{place}，{date} {time}，{people}{topic}"
 fact_hers = "你最近拍的照片：{topics}"
 fact_together = "你和他的合照有 {count} 張"
+fact_none = "你手機裡還沒有自己拍的照片"
+
+[later]
+when_after_work = "下班後"
+when_tomorrow = "明天"
+when_after_done = "做完之後"
+when_unspecified = "沒說什麼時候"
+by_phone = "用手機"
+in_person = "當面"
+fact_item = "#{id} {about}（{when}，{channel}）"
+fact_open = "你答應過他、還沒做的事：{items}"
+fact_too_late = "你答應過他的「{about}」（你說過：{words}）已經過了三天，沒做到"
+memory_sent_photo = "照答應的，把{about}傳給了他"
+memory_sent_text = "照答應的，傳訊息跟他說了{about}"
+memory_kept = "照答應的，當面跟他做到了：{about}"
+memory_too_late = "答應他的{about}沒做到，跟他提了"
 
 [reading]
 he_read = "讀了一會兒{book}（{progress}%）"

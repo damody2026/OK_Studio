@@ -135,6 +135,9 @@ fn facts(r: &Value) -> Value {
     let mut parts = Vec::new();
     if !hers.is_empty() {
         parts.push(crate::tr::m("photos.fact_hers", &[("topics", crate::tr::a(&hers.join(crate::tr::t("items.separator"))))]));
+    } else if !photos.iter().any(|p| s(p, "taker") == girl) {
+        // None at all (R2-04): she said "I picked three" with none on her phone, and "sent" nothing. Said, so she knows.
+        parts.push(crate::tr::t("photos.fact_none").to_string());
     }
     if together > 0 {
         parts.push(crate::tr::m("photos.fact_together", &[("count", crate::tr::a(&together.to_string()))]));

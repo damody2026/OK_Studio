@@ -182,6 +182,7 @@ void AOKStreetSocialScene::SongBegin(const FString& Intro,const FString& Context
  auto& S=*State;auto& G=S.Song;
  G.Phase=EOKSongPhase::Intro;G.PhaseAt=SceneTime();G.Notice.Reset();SongChoreograph();SongStage(G.IntroClip,G.CueClip.IsValidIndex(0)?G.CueClip[0]:FString(),TEXT("intro"));
  S.FreeTalkCaptionHer=Intro;SongSay(Intro);OKSongCaption(S,Intro);SongRecord(Intro,Context);
+ LaterDone(0,TEXT("kept"),G.Girl,TEXT("sing")); // what she said she would sing for him (R2-04)
 }
 
 // Room to sing at a spot: some direction around it where the camera can stand back far enough to take her in whole

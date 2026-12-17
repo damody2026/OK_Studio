@@ -302,7 +302,10 @@ void AOKStreetSocialScene::QueueHerText(int32 Girl,const FString& Why,const FStr
 void AOKStreetSocialScene::ComposeHerText(int32 Girl,const FString& Why,const FString& Kind,int32 Tries){
  auto& S=*State;const FString Id=OKStreetStableId(S.Manifest.Characters[Girl]);
  // Right here with him: she comes over and says it instead of texting.
+ // What she said she would do later (R2-04): done once the message is written; beside him it is back in her facts.
+ const int32 LaterId=Kind.StartsWith(TEXT("later:"))?FCString::Atoi(*Kind.Mid(6)):0;
  if(S.Target==Girl||S.Companion==Girl||(S.Agents.IsValidIndex(Girl-1)&&FVector::Dist2D(S.Agents[Girl-1].Position,S.Male)<1000.f)){
+  if(LaterId>0){LaterReset(LaterId);UE_LOG(LogTemp,Display,TEXT("Street phone: actor %d is close by; later #%d stays for face to face"),Girl,LaterId);return;}
   S.InitiativeReason.Add(Girl,Why);if(S.ApproachNext.IsValidIndex(Girl))S.ApproachNext[Girl]=FPlatformTime::Seconds();
   UE_LOG(LogTemp,Display,TEXT("Street phone: actor %d is close by; says it instead of texting (%s)"),Girl,*Kind);return;
  }
@@ -328,6 +331,7 @@ void AOKStreetSocialScene::ComposeHerText(int32 Girl,const FString& Why,const FS
    HistoryAdd(Girl,TEXT("message"),TEXT("her"),Line,S.Agents.IsValidIndex(Girl-1)?PlaceHere(S.Agents[Girl-1].Position):FString());
    S.FreeTalkNotice=OKMsg(TEXT("ui.bank.heroine_reply_line"),{{TEXT("heroine_name"),*OKStreetScriptedName(S.Manifest.Characters[Girl].Name)},{TEXT("reply"),*OKPhoneShown(Line)}});
    UE_LOG(LogTemp,Display,TEXT("Street phone: actor %d writes (%s, built-in line, no model): %s"),Girl,*Kind,*Line);RefreshUI();return;}
+  if(LaterId>0)LaterReset(LaterId);
   UE_LOG(LogTemp,Warning,TEXT("Street phone: cannot write for actor %d: %s"),Girl,*Error);return;}
  S.PhoneInFlight=true;
  TWeakPtr<FOKStreetSceneState> WeakState=State;TWeakObjectPtr<AOKStreetSocialScene> Weak(this);
@@ -339,6 +343,7 @@ void AOKStreetSocialScene::ComposeHerText(int32 Girl,const FString& Why,const FS
   if(!Ok||!OKStreetFreeTalkParseContent(Content,Reply,Failure,Retry)||Reply.Reply.IsEmpty()){
    // Her message is not lost: tried again later, a few times with a growing wait.
    if(Tries<3){FOKStreetSceneState::FPendingText T;T.Girl=Girl;T.Why=Why;T.Kind=Kind;T.Tries=Tries+1;T.Due=Weak->SceneTime()+5.0*(1<<Tries);L->PendingTexts.Add(T);Weak->PhoneSave();}
+   else if(Kind.StartsWith(TEXT("later:")))Weak->LaterReset(FCString::Atoi(*Kind.Mid(6)));
    UE_LOG(LogTemp,Warning,TEXT("Street phone: message from actor %d failed (%s)%s"),Girl,*Failure,Tries<3?*FString::Printf(TEXT(", trying again (%d)"),Tries+1):TEXT(""));return;}
   auto& Memory=L->FreeTalkMemory.FindOrAdd(Id);Memory.Add({TEXT("user"),Nudge});Memory.Add({TEXT("assistant"),OKStreetFreeTalkMemoryReply(Reply)});
   OKStreetFreeTalkTrimMemory(Memory);Weak->FreeTalkSaveMemory();
@@ -348,6 +353,7 @@ void AOKStreetSocialScene::ComposeHerText(int32 Girl,const FString& Why,const FS
   if(L->App==TEXT("phone")&&L->PhoneThread==Girl)Weak->PhoneMarkSeen(Girl);
   // Her own message telling him where she is: she stays there for him a while (TickSchedule, R3-230).
   if(Kind==TEXT("initiative"))L->WaitsForHim.Add(Girl,OKStreetMindNow(*L)+40);
+  if(Kind.StartsWith(TEXT("later:")))Weak->LaterDone(FCString::Atoi(*Kind.Mid(6)),Kind.EndsWith(TEXT(":told"))?TEXT("told"):TEXT("sent")); // written: done (R2-04)
   UE_LOG(LogTemp,Display,TEXT("Street phone: actor %d writes (%s): %s"),Girl,*Kind,*Reply.Reply);
   Weak->RefreshUI();
  });

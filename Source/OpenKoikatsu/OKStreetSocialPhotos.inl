@@ -41,9 +41,10 @@ static bool OKStreetSketchify(const FString& Path){
 }
 
 // A picture was saved: filed (photo_taken), and sent to her phone thread when SendTo is a girl (she took it for him).
-void AOKStreetSocialScene::PhotoFiled(const FString& File,const FString& Taker,const TArray<FString>& People,const FString& Topic,int32 SendTo,const FString& Album){
+// Place: where it was taken; her photo far from him is filed where she is (R2-04: sent after work from her shop).
+void AOKStreetSocialScene::PhotoFiled(const FString& File,const FString& Taker,const TArray<FString>& People,const FString& Topic,int32 SendTo,const FString& Album,const FString& Place){
  auto& S=*State;auto Request=OKRulesRequest(TEXT("photo_taken"));OKRulesPutExt(S,Request);
- const int64 Now=OKStreetMindNow(S);Request->SetNumberField(TEXT("minute"),double(Now%1440));Request->SetStringField(TEXT("file"),File);Request->SetStringField(TEXT("place"),PlaceHere(S.Male));
+ const int64 Now=OKStreetMindNow(S);Request->SetNumberField(TEXT("minute"),double(Now%1440));Request->SetStringField(TEXT("file"),File);Request->SetStringField(TEXT("place"),Place.IsEmpty()?PlaceHere(S.Male):Place);
  Request->SetStringField(TEXT("taker"),Taker);Request->SetStringField(TEXT("topic"),Topic);Request->SetStringField(TEXT("album"),Album);
  TArray<TSharedPtr<FJsonValue>> In;for(const FString& P:People)In.Add(MakeShared<FJsonValueString>(P));Request->SetArrayField(TEXT("people"),In);
  const TSharedPtr<FJsonObject> Out=OKRulesEval(S,Request);if(!Out.IsValid())return;
@@ -53,13 +54,15 @@ void AOKStreetSocialScene::PhotoFiled(const FString& File,const FString& Taker,c
 }
 
 // She takes a photo (the AI said so): the view as it is, without the game's panels; filed once it is on disk.
-void AOKStreetSocialScene::HerPhoto(int32 Girl,const FString& Topic,const FString& Subject,bool bSend,bool bDrawing){
- auto& S=*State;if(!S.Manifest.Characters.IsValidIndex(Girl)||FScreenshotRequest::IsScreenshotRequested())return;
+// LaterId: what she said she would send (R2-04), taken where she is, away from him: no "she takes a photo" line here.
+bool AOKStreetSocialScene::HerPhoto(int32 Girl,const FString& Topic,const FString& Subject,bool bSend,bool bDrawing,int32 LaterId){
+ auto& S=*State;if(!S.Manifest.Characters.IsValidIndex(Girl)||!S.Agents.IsValidIndex(Girl-1)||FScreenshotRequest::IsScreenshotRequested())return false;
  const FString Directory=(S.Manifest.SavePath.IsEmpty()?FPaths::ProjectSavedDir()/TEXT("StreetSocial"):FPaths::GetPath(S.Manifest.SavePath))/TEXT("Photos");IFileManager::Get().MakeDirectory(*Directory,true);
- FOKStreetSceneState::FHerPhoto P;P.Girl=Girl;P.Topic=Topic;P.Subject=Subject;P.Send=bSend;P.Drawing=bDrawing;P.At=SceneTime();
+ FOKStreetSceneState::FHerPhoto P;P.Girl=Girl;P.Topic=Topic;P.Subject=Subject;P.Send=bSend;P.Drawing=bDrawing;P.At=SceneTime();P.LaterId=LaterId;
  P.Path=Directory/(TEXT("Her-")+FDateTime::UtcNow().ToString(TEXT("%Y%m%d-%H%M%S"))+TEXT("-")+FGuid::NewGuid().ToString(EGuidFormats::Digits)+TEXT(".png"));
  S.HerPhotos.Add(P); // taken next frame from her view (TickPhotos)
- if(!bDrawing){S.FreeTalkNotice=OKMsg(TEXT("ui.photos.she_takes_photo"),{{TEXT("name"),S.Manifest.Characters[Girl].Name}});RefreshUI();}
+ if(!bDrawing&&LaterId<=0){S.FreeTalkNotice=OKMsg(TEXT("ui.photos.she_takes_photo"),{{TEXT("name"),S.Manifest.Characters[Girl].Name}});RefreshUI();}
+ return true;
 }
 
 // Where the phone is held: at her eyes looking at him (subject him), at arm's length facing both (both), along her
@@ -119,32 +122,35 @@ void AOKStreetSocialScene::TickPhotos(){
    // His, on a photo walk: of her at the stop.
    if(P.ByHim){PhotoFiled(P.Path,TEXT("him"),{HerId},P.Topic,INDEX_NONE,P.Album);continue;}
    TArray<FString> People;if(P.Subject!=TEXT("scene"))People.Add(TEXT("him"));if(P.Subject==TEXT("both"))People.Add(HerId);
-   PhotoFiled(P.Path,HerId,People,P.Topic,P.Send?P.Girl:INDEX_NONE);}
-  else if(Now-P.At>5){S.HerPhotos.RemoveAt(K);UE_LOG(LogTemp,Warning,TEXT("Street photo: her picture was not saved (%s)"),*P.Path);}
+   PhotoFiled(P.Path,HerId,People,P.Topic,P.Send?P.Girl:INDEX_NONE,FString(),PlaceHere(S.Agents[P.Girl-1].Position));
+   // What she said she would send: it went (photo_send), a line from her with it, and closed (R2-04).
+   if(P.LaterId>0){const TSharedPtr<FJsonObject> Item=LaterDone(P.LaterId,TEXT("sent"));LaterSentNote(P.Girl,P.LaterId,Item);}}
+  else if(Now-P.At>5){S.HerPhotos.RemoveAt(K);UE_LOG(LogTemp,Warning,TEXT("Street photo: her picture was not saved (%s)"),*P.Path);if(P.LaterId>0)LaterDone(P.LaterId,TEXT("photo_failed"));}
  }
 }
 
 // One sends a photo to the other (photo_send): it goes into her phone thread as a picture with its caption. From her:
 // he sees it. From him: she reads its caption as his message and answers it.
-void AOKStreetSocialScene::SendPhoto(const FString& From,int32 Girl,const TSharedPtr<FJsonValue>& Which){
- auto& S=*State;if(!S.Manifest.Characters.IsValidIndex(Girl)||Girl<=0)return;
+bool AOKStreetSocialScene::SendPhoto(const FString& From,int32 Girl,const TSharedPtr<FJsonValue>& Which){
+ auto& S=*State;if(!S.Manifest.Characters.IsValidIndex(Girl)||Girl<=0)return false;
  const FString HerId=OKStreetStableId(S.Manifest.Characters[Girl]);const bool FromHim=From==TEXT("him");
  auto Request=OKRulesRequest(TEXT("photo_send"));OKRulesPutExt(S,Request);OKStreetPhotoNames(S,Request);
  Request->SetField(TEXT("which"),Which.IsValid()?Which:MakeShared<FJsonValueString>(TEXT("latest")));Request->SetStringField(TEXT("from"),From);Request->SetStringField(TEXT("to"),FromHim?HerId:FString(TEXT("him")));
  const TSharedPtr<FJsonObject> Out=OKRulesEval(S,Request);
- if(!Out.IsValid()||!Out->GetBoolField(TEXT("ok"))){UE_LOG(LogTemp,Display,TEXT("Street photo: %s has no photo to send"),*From);return;}
- auto Candidate=S.Store;OKRulesTakeExt(Candidate,*Out);if(!CommitStore(MoveTemp(Candidate)))return;
+ if(!Out.IsValid()||!Out->GetBoolField(TEXT("ok"))){UE_LOG(LogTemp,Display,TEXT("Street photo: %s has no photo to send"),*From);return false;}
+ auto Candidate=S.Store;OKRulesTakeExt(Candidate,*Out);if(!CommitStore(MoveTemp(Candidate)))return false;
  const FString Caption=Out->GetStringField(TEXT("caption"));
  HistoryAdd(Girl,TEXT("photo"),FromHim?TEXT("him"):TEXT("her"),FString::Printf(TEXT("%d|%s|%s"),int32(Out->GetNumberField(TEXT("id"))),*Out->GetStringField(TEXT("file")),*Caption),FromHim?FString():PlaceHere(S.Agents.IsValidIndex(Girl-1)?S.Agents[Girl-1].Position:S.Male));
  UE_LOG(LogTemp,Display,TEXT("Street photo: %s sends #%d to %s: %s"),*From,int32(Out->GetNumberField(TEXT("id"))),FromHim?*HerId:TEXT("him"),*Caption);
  if(FromHim){S.PhoneThread=Girl;S.PhoneDraft=OKMsg(TEXT("ui.photos.sent_photo_text"),{{TEXT("caption"),Caption}});PhoneSend();}
  else{S.FreeTalkNotice=OKMsg(TEXT("ui.photos.she_sent_photo"),{{TEXT("name"),S.Manifest.Characters[Girl].Name},{TEXT("caption"),Caption}});RefreshUI();}
+ return true;
 }
 
 // For her words and the judge: the photos she took lately and how many of the two of them there are.
 FString AOKStreetSocialScene::PhotoFacts(int32 Character) const{
  const auto& S=*State;if(!S.Manifest.Characters.IsValidIndex(Character)||Character<=0)return FString();
- auto Request=OKRulesRequest(TEXT("photos_facts"));OKRulesPutExt(S,Request);Request->SetStringField(TEXT("girl"),OKStreetStableId(S.Manifest.Characters[Character]));
+ auto Request=OKRulesRequest(TEXT("photos_facts"));OKRulesPutExt(S,Request);Request->SetStringField(TEXT("girl"),OKStreetStableId(S.Manifest.Characters[Character])); // none on her phone is said too (R2-04)
  const TSharedPtr<FJsonObject> Out=OKRulesEval(S,Request);return Out.IsValid()?Out->GetStringField(TEXT("text")):FString();
 }
 

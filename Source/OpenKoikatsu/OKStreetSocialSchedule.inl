@@ -287,7 +287,7 @@ void AOKStreetSocialScene::MakeRoomAround(int32 Partner){
 // the best friends' shared morning, pickup appointments and texts come back.
 void AOKStreetSocialScene::PlanAll(){
  PregnancyDay(); // her pregnancy today goes into her plan (the birth, heavy)
- auto& S=*State;S.PlanDay=S.Store.CalendarDay;S.PlanBlock.Reset();S.PlanEaten.Reset();S.MorningPair={INDEX_NONE,INDEX_NONE};S.LifePairRoute.Reset();
+ auto& S=*State;S.PlanDay=S.Store.CalendarDay;S.PlanBlock.Reset();S.PlanEaten.Reset();S.MorningPair={INDEX_NONE,INDEX_NONE};S.LifePairRoute.Reset();S.PlanWas.Reset();
  // His most frequented place (for jealous heroines who "happen" to be there).
  FString Haunt;int32 Most=0;for(const auto& P:S.PlayerPlaceMinutes)if(P.Value>Most){Most=P.Value;Haunt=P.Key;}
  auto Request=OKRulesRequest(TEXT("plan_all"));
@@ -359,7 +359,7 @@ void AOKStreetSocialScene::TickSchedules(){
     const TSharedPtr<FJsonObject> Fixed=OKRulesEval(S,Reach);const TSharedPtr<FJsonObject>* Changed=nullptr;
     if(Fixed.IsValid()&&Fixed->TryGetObjectField(TEXT("actors"),Changed)){for(const auto& P:(*Changed)->Values){const int32 I=CharacterOf(FString(*P.Key));if(I<=0)continue;TArray<FOKStreetPlanBlock> Blocks;for(const auto& V:P.Value->AsArray())if(V->AsObject())Blocks.Add(OKRulesReadBlock(*V->AsObject()));Kept.Add(I,MoveTemp(Blocks));}
      ApplyRulesEffects(S.Store,*Fixed);}}
-   if(Kept.Num()==S.Manifest.Characters.Num()-1){S.Plans=MoveTemp(Kept);S.PlanDay=S.Store.CalendarDay;S.PlanBlock.Reset();S.PlanEaten.Reset();S.MorningPair={INDEX_NONE,INDEX_NONE};S.LifePairRoute.Reset();
+   if(Kept.Num()==S.Manifest.Characters.Num()-1){S.Plans=MoveTemp(Kept);S.PlanDay=S.Store.CalendarDay;S.PlanBlock.Reset();S.PlanEaten.Reset();S.MorningPair={INDEX_NONE,INDEX_NONE};S.LifePairRoute.Reset();S.PlanWas.Reset();
     UE_LOG(LogTemp,Display,TEXT("Street plan: day %d as saved (%d heroines), not planned again"),S.PlanDay,S.Plans.Num());}}}
  if(S.PlanDay!=S.Store.CalendarDay){
   const bool Ready=MindProfilesReady();
@@ -526,6 +526,16 @@ void AOKStreetSocialScene::TickSchedules(){
     if(S.ScheduleHeld.Contains(I)){A.Held=false;S.ScheduleHeld.Remove(I);S.Commutes.Remove(I);}S.PendingMoves.Remove(I);continue;}
    FString Why;FOKStreetPlanBlock Alt;
    QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_BlockPlace);
+   // The block the day changed is a fact of hers, not just a plan overwritten: 克拉拉 said at noon she would draw in the
+   // park, could not get there in time, stayed at the cafeteria, and asked where she had drawn said the park (R2-04,
+   // observation 16). Need: the walk in minutes (-1: the place was closed).
+   auto PlanChanged=[&](const FOKStreetPlanBlock& Was,const FOKStreetPlanBlock& To,int32 Need){
+    if(Was.Place.IsEmpty()||Was.Place==To.Place)return;
+    const FOKStreetPlace* From=OKStreetFindPlace(Was.Place);const FOKStreetPlace* Into=OKStreetFindPlace(To.Place);
+    const FString FromName=From?FString(From->Name):Was.Place;
+    MindRemember(I,TEXT("plan_changed"),OKMsg(TEXT("ui.memory.plan_changed"),{{TEXT("start"),FString::Printf(TEXT("%02d:%02d"),Was.Start/60%24,Was.Start%60)},{TEXT("from"),FromName},
+     {TEXT("why"),Need<0?TEXT("closed"):TEXT("far")},{TEXT("minutes"),FMath::Max(Need,0)},{TEXT("to"),Into?FString(Into->Name):To.Place}}),To.Place,0.4f);
+    S.PlanWas.FindOrAdd(I).Add(Was.Start,FromName);};
    if(PlaceClosedNow(Block->Place,Why)&&Block->Kind!=TEXT("sleep")&&Block->Kind!=TEXT("rest")){ // closed: the nearest open place like it, else home (plan.rs plan_alternative)
     auto Request=OKRulesRequest(TEXT("plan_alternative"));Request->SetObjectField(TEXT("block"),OKRulesBlockJson(*Block));Request->SetObjectField(TEXT("doors"),OKRulesDoors());
     Request->SetArrayField(TEXT("from"),{MakeShared<FJsonValueNumber>(A.Position.X),MakeShared<FJsonValueNumber>(A.Position.Y)});
@@ -533,6 +543,7 @@ void AOKStreetSocialScene::TickSchedules(){
     Request->SetStringField(TEXT("home"),OKStreetProfileString(S.MindProfiles.FindRef(Id),nullptr,TEXT("home_place_id")));
     TSharedPtr<FJsonObject> Answer;{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_PlanAlternative);Answer=OKRulesEval(S,Request);}if(!Answer)continue;Alt=OKRulesReadBlock(*Answer->GetObjectField(TEXT("block")));
     UE_LOG(LogTemp,Display,TEXT("Street plan: actor %d finds %s closed, goes to %s (%s) instead"),I,*Block->Place,*Alt.Place,*Alt.Kind);
+    PlanChanged(*Block,Alt,-1);
     if(auto* Plan=S.Plans.Find(I);Plan&&Plan->IsValidIndex(Index)){(*Plan)[Index]=Alt;Block=&(*Plan)[Index];}else Block=&Alt;}
    // Walked (seen by him): too far to get there before the block ends, a meal at the nearest place she eats at and
    // anything else where she is (plan.rs plan_reachable). Out of his sight she is simply there.
@@ -545,6 +556,7 @@ void AOKStreetSocialScene::TickSchedules(){
     if(const TSharedPtr<FJsonObject> Answer=OKRulesEval(S,Request);Answer&&Answer->GetBoolField(TEXT("changed"))){
      Alt=OKRulesReadBlock(*Answer->GetObjectField(TEXT("block")));
      UE_LOG(LogTemp,Display,TEXT("Street plan: actor %d cannot reach %s before %02d:%02d, %s at %s instead (%d min away)"),I,*Block->Place,Block->End/60%24,Block->End%60,*Alt.Kind,*Alt.Place,int32(Answer->GetNumberField(TEXT("minutes"))));
+     PlanChanged(*Block,Alt,Answer->HasField(TEXT("need"))?int32(Answer->GetNumberField(TEXT("need"))):0);
      if(auto* Plan=S.Plans.Find(I);Plan&&Plan->IsValidIndex(Index)){(*Plan)[Index]=Alt;Block=&(*Plan)[Index];}else Block=&Alt;}}
    // Her own day, block by block, is hers to remember (with its time); meal, work, errand and social write their own.
    if(Block->Kind!=TEXT("meal")&&Block->Kind!=TEXT("work")&&Block->Kind!=TEXT("errand")&&Block->Kind!=TEXT("social")){

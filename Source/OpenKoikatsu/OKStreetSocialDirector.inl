@@ -73,10 +73,14 @@ FString AOKStreetSocialScene::TodayText(int32 Character) const{
   // Back-to-back blocks of the same thing at the same place are one: the staggered walk to class (12:49 "class" at T1,
   // then the 13:30 class) made Jeanne say her class began at 12:45 (R6-157). Two classes in a row there start with the
   // later one, the class itself; a meal or a stay just runs on.
-  TArray<FOKStreetPlanBlock> Shown;
+  // A block the day changed says where she had meant to go (Schedule.inl PlanChanged, R2-04): asked where she had drawn,
+  // 克拉拉 named the park she never got to.
+  const TMap<int32,FString>* Was=S.PlanWas.Find(Character);
+  auto WasNote=[Was](const FOKStreetPlanBlock& B){const FString* P=Was?Was->Find(B.Start):nullptr;return P?OKMsg(TEXT("ui.director.plan_was_note"),{{TEXT("place"),*P}}):FString();};
+  TArray<FOKStreetPlanBlock> Shown;TArray<FString> ShownWas;
   for(const auto& B:*Plan)if(B.End>Minute&&B.Kind!=TEXT("sleep")){
-   if(Shown.Num()&&Shown.Last().Kind==B.Kind&&Shown.Last().Place==B.Place&&Shown.Last().End>=B.Start-1){if(B.Kind==TEXT("class")||B.Kind==TEXT("work"))Shown.Last()=B;else Shown.Last().End=B.End;}
-   else Shown.Add(B);}
+   if(Shown.Num()&&Shown.Last().Kind==B.Kind&&Shown.Last().Place==B.Place&&Shown.Last().End>=B.Start-1){if(B.Kind==TEXT("class")||B.Kind==TEXT("work"))Shown.Last()=B;else Shown.Last().End=B.End;if(ShownWas.Last().IsEmpty())ShownWas.Last()=WasNote(B);}
+   else{Shown.Add(B);ShownWas.Add(WasNote(B));}}
   // Where she stands, face to face with him (not on the phone): a block of hers that has begun somewhere else is one she
   // has not gone to, not one she is doing. Kept by him at the café past 18:00, 胡桃's prompt read "now until 19:00 eating
   // at the cafeteria" next to "standing at the café chatting", and she said "I still have to go eat at the cafeteria at
@@ -85,10 +89,17 @@ FString AOKStreetSocialScene::TodayText(int32 Character) const{
   const FString HerPlace=FaceToFace?PlaceHere(S.Agents[Character-1].Position):FString();
   // Four of the day's blocks, and past them still what she is bound to (a class, a shift, a promise): Jeanne's 17:00
   // shift at the bookstore was the fifth and she said she had no work tonight (R6-160).
-  for(const auto& B:Shown)if(Next.Num()<4||(Next.Num()<8&&(B.Kind==TEXT("class")||B.Kind==TEXT("work")||B.Kind==TEXT("promise")))){const FOKStreetPlace* P=OKStreetFindPlace(B.Place);
+  int32 Walks=0;
+  for(int32 K=0;K<Shown.Num();++K){const auto& B=Shown[K];if(!(Next.Num()<4||(Next.Num()<8&&(B.Kind==TEXT("class")||B.Kind==TEXT("work")||B.Kind==TEXT("promise")))))continue;const FOKStreetPlace* P=OKStreetFindPlace(B.Place);
    // On the hour or the quarter as people say it ("快十点"), not the staggered 09:44 she once repeated word for word.
    const int32 Said=(B.Start+7)/15*15;
-   const FString Block=OKMsg(TEXT("ui.director.plan_block"),{{TEXT("doing"),OKPhoneDoingWord(B.Kind)},{TEXT("place"),P?FString(P->Name):B.Place}});
+   FString Block=OKMsg(TEXT("ui.director.plan_block"),{{TEXT("doing"),OKPhoneDoingWord(B.Kind)},{TEXT("place"),P?FString(P->Name):B.Place}})+ShownWas[K];
+   // How far it is from where she stands, for the next two places she has to get to, before she says she will go: at
+   // noon 克拉拉 said she would draw in the park that afternoon, a 72-minute walk for an hour there, and never got there
+   // (R2-04). The day plans' walk (plan.rs plan_reachable: 1.3 times the straight line at the walking pace).
+   if(FaceToFace&&P&&B.Place!=HerPlace&&Walks<2&&B.Kind!=TEXT("class")&&B.Kind!=TEXT("work")&&B.Kind!=TEXT("promise")){++Walks;
+    const int32 Minutes=FMath::Max(1,FMath::CeilToInt(FVector::Dist2D(S.Agents[Character-1].Position,P->Door)/100.f*1.3f/OKStreetOutingWalkMPerMin));
+    Block+=OKMsg(TEXT("ui.director.plan_walk_note"),{{TEXT("minutes"),Minutes},{TEXT("late"),Minutes>B.End-Minute?TEXT("yes"):TEXT("no")}});}
    // The block she is in already is now, not at its start: at 10:30 刻晴 said she would go to the library "at 10:15" (R4-2).
    if(B.Start<=Minute&&FaceToFace&&!B.Place.IsEmpty()&&B.Place!=HerPlace)Next.Add(OKMsg(TEXT("ui.director.plan_due"),{{TEXT("start"),FString::Printf(TEXT("%02d:%02d"),Said/60%24,Said%60)},{TEXT("block"),Block}}));
    else if(B.Start<=Minute){const int32 Until=(B.End+7)/15*15;Next.Add(OKMsg(TEXT("ui.director.plan_now"),{{TEXT("end"),FString::Printf(TEXT("%02d:%02d"),Until/60%24,Until%60)},{TEXT("block"),Block}}));}
@@ -96,16 +107,16 @@ FString AOKStreetSocialScene::TodayText(int32 Character) const{
   if(Next.Num())Parts.Add(OKMsg(TEXT("ui.director.your_plan_line"),{{TEXT("plan"),FString::Join(Next,OKT(TEXT("ui.bank.list_separator")))}}));
   // And what her day already held: 安可, back from an afternoon at the library, said she had not been there yet, and
   // Jeanne said she had no class that morning after one (R6-163). The last four, merged the same way.
-  TArray<FOKStreetPlanBlock> Done;
+  TArray<FOKStreetPlanBlock> Done;TArray<FString> DoneWas;
   for(const auto& B:*Plan)if(B.End<=Minute&&B.Kind!=TEXT("sleep")){
-   if(Done.Num()&&Done.Last().Kind==B.Kind&&Done.Last().Place==B.Place&&Done.Last().End>=B.Start-1){if(B.Kind==TEXT("class")||B.Kind==TEXT("work"))Done.Last().Start=FMath::Max(Done.Last().Start,B.Start);Done.Last().End=B.End;}
-   else Done.Add(B);}
+   if(Done.Num()&&Done.Last().Kind==B.Kind&&Done.Last().Place==B.Place&&Done.Last().End>=B.Start-1){if(B.Kind==TEXT("class")||B.Kind==TEXT("work"))Done.Last().Start=FMath::Max(Done.Last().Start,B.Start);Done.Last().End=B.End;if(DoneWas.Last().IsEmpty())DoneWas.Last()=WasNote(B);}
+   else{Done.Add(B);DoneWas.Add(WasNote(B));}}
   // Before those four, still what she was bound to (a class, a shift, a promise): 爱丽丝 worked the drink shop 10:00-15:10
   // and, four leisure blocks later, told him at dinner she had no work today (R6-172).
   TArray<int32> Keep;for(int32 K=0;K<Done.Num();++K){const FString& Kind=Done[K].Kind;if(K>=Done.Num()-4||Kind==TEXT("class")||Kind==TEXT("work")||Kind==TEXT("promise"))Keep.Add(K);}
   while(Keep.Num()>8)Keep.RemoveAt(0);
   TArray<FString> Earlier;for(const int32 K:Keep){const auto& B=Done[K];const FOKStreetPlace* P=OKStreetFindPlace(B.Place);const int32 Said=(B.Start+7)/15*15;
-   Earlier.Add(FString::Printf(TEXT("%02d:%02d %s"),Said/60%24,Said%60,*OKMsg(TEXT("ui.director.plan_block"),{{TEXT("doing"),OKPhoneDoingWord(B.Kind)},{TEXT("place"),P?FString(P->Name):B.Place}})));}
+   Earlier.Add(FString::Printf(TEXT("%02d:%02d %s%s"),Said/60%24,Said%60,*OKMsg(TEXT("ui.director.plan_block"),{{TEXT("doing"),OKPhoneDoingWord(B.Kind)},{TEXT("place"),P?FString(P->Name):B.Place}}),*DoneWas[K]));}
   if(Earlier.Num())Parts.Add(OKMsg(TEXT("ui.director.your_day_so_far_line"),{{TEXT("done"),FString::Join(Earlier,OKT(TEXT("ui.bank.list_separator")))}}));}
  if(BirthdayOf(Character,Day))Parts.Add(OKT(TEXT("ui.director.today_is_birthday")));else if(BirthdayOf(Character,Day+1))Parts.Add(OKT(TEXT("ui.director.tomorrow_birthday_hint")));
  // What the mods recorded for her (street.talk_facts): facts only, what she makes of them is hers.

@@ -356,7 +356,7 @@ struct FOKStreetSceneState {
  TMap<FString,FString> MindRecent;int64 NeedsTickMinute=-1,BondTickMinute=-1;
  // OKStreetSocialLife.inl
  int32 LifeWishDay=-1;TArray<FOKLifePose> LifePoses;double LifeCheckAt=0,LifeFaceAt=0,LifeWishAt=0;TMap<int32,double> LifeCooldown;TMap<int32,FVector> LifeRestore;
- TMap<int32,FString> LifeUrgent,InitiativeReason;TMap<int32,int64> InitiativeSince;TMap<int32,int64> ArriveLater,ArriveWaiting,MeetJoinSince;TMap<int32,TArray<FString>> ActivitiesDone;int64 ActivitiesDoneDay=-1,SeriesHour=-1;TPair<int32,int32> MorningPair{INDEX_NONE,INDEX_NONE};TMap<int32,int32> LifePairRoute;TMap<int32,TSharedPtr<FOKStreetPlanBlock>> LifeNow;double SkipAskedAt=-100;bool SleepNap=false,SleepWake=false;
+ TMap<int32,FString> LifeUrgent,InitiativeReason;TMap<int32,int64> InitiativeSince;TMap<int32,int64> ArriveLater,ArriveWaiting,MeetJoinSince;TMap<int32,TArray<FString>> ActivitiesDone;int64 ActivitiesDoneDay=-1,SeriesHour=-1;TPair<int32,int32> MorningPair{INDEX_NONE,INDEX_NONE};TMap<int32,int32> LifePairRoute;TMap<int32,TMap<int32,FString>> PlanWas; /* her blocks the day changed: start -> where she had meant to go (Schedule.inl, R2-04) */TMap<int32,TSharedPtr<FOKStreetPlanBlock>> LifeNow;double SkipAskedAt=-100;bool SleepNap=false,SleepWake=false;
  // OKStreetSocialPhoneInbox.inl: her history, the phone (messages, calls), and what is apart.
  TMap<FString,TArray<FOKStreetHistoryEntry>> History;TSet<FString> HistoryLoaded;TMap<FString,int64> PhoneSeen;bool PhoneSeenLoaded=false;
  // The history and free-talk files read and parsed off the game thread right after the save loads (the first UI
@@ -555,7 +555,7 @@ int64 BankruptCheckHour=-1,BankruptLogTick=-1;double BankruptShowAt=0;TArray<FSt
  // shows ("actor|kind|place|start" -> clip); the clips she sits for and the ones that bring a table.
  FString PhotoPoseKey,NextPhotoPose;TMap<FString,FString> LifeClipChoice;TSet<FString> MotionSeated,MotionTable;bool MotionTableRead=false;
  // A photo she is taking (judge she_photo): saved by the screenshot, then filed (and sent, when she said so).
- struct FHerPhoto{int32 Girl=INDEX_NONE;FString Path,Topic,Subject,Album;double At=0;bool Send=false,Drawing=false,ByHim=false,Requested=false;};
+ struct FHerPhoto{int32 Girl=INDEX_NONE;FString Path,Topic,Subject,Album;double At=0;bool Send=false,Drawing=false,ByHim=false,Requested=false;int32 LaterId=0;};bool LaterLoaded=false;int64 LaterNext=0; // LaterId: what she said she would send (R2-04)
  // The camera where the one taking a photo holds the phone, for the frame it is taken in (her view, not the game's).
  double PhotoViewUntil=0;FVector PhotoViewLoc=FVector::ZeroVector;FRotator PhotoViewRot=FRotator::ZeroRotator;
  // An activity's effect (activities.toml effect "explosion"): when it goes off, where, and what is shown of it.
@@ -2195,7 +2195,23 @@ void AOKStreetSocialScene::JudgeFreeTalk(int32 Character,const FString& Id,const
     const TSharedPtr<FJsonValue> SendField=Verdict->TryGetField(TEXT("she_sends_photo"));const bool Sends=SendField.IsValid()&&!SendField->IsNull()&&!(SendField->Type==EJson::String&&SendField->AsString().IsEmpty())&&!(SendField->Type==EJson::Boolean&&!SendField->AsBool());
     if(Verdict->TryGetObjectField(TEXT("she_photo"),Shot)&&Shot->IsValid()){FString Topic,Subject;(*Shot)->TryGetStringField(TEXT("topic"),Topic);(*Shot)->TryGetStringField(TEXT("subject"),Subject);SendToo=Sends;
      UE_LOG(LogTemp,Display,TEXT("Street judge: actor=%d takes a photo (%s, %s)%s"),Character,*Topic,*Subject,SendToo?TEXT(", sends it"):TEXT(""));Weak->HerPhoto(Character,Topic,Subject,SendToo);}
-    else if(Sends){UE_LOG(LogTemp,Display,TEXT("Street judge: actor=%d sends him a photo"),Character);Weak->SendPhoto(OKStreetStableId(L->Manifest.Characters[Character]),Character,SendField);}}
+    else if(Sends){UE_LOG(LogTemp,Display,TEXT("Street judge: actor=%d sends him a photo"),Character);
+     // She said it went and there is none on her phone (R2-04: 雷电 "I'll send them now", nothing came): she takes one
+     // where she is and it goes; failing that she has not taken it yet, and it is something she will send later. Never
+     // "sent" with nothing sent.
+     if(!Weak->SendPhoto(OKStreetStableId(L->Manifest.Characters[Character]),Character,SendField)){
+      const FString Topic=SendField->Type==EJson::String&&SendField->AsString()!=TEXT("latest")?SendField->AsString():FString();
+      if(Weak->HerPhoto(Character,Topic,TEXT("scene"),true)){UE_LOG(LogTemp,Display,TEXT("Street judge: actor=%d had no photo; takes one now and sends it"),Character);}
+      else{auto Item=MakeShared<FJsonObject>();Item->SetStringField(TEXT("what"),TEXT("photo"));Item->SetStringField(TEXT("about"),Topic.IsEmpty()?FString(OKT(TEXT("ui.photos.photo_word"))):Topic);
+       Item->SetStringField(TEXT("when"),TEXT("unspecified"));Item->SetStringField(TEXT("channel"),TEXT("phone"));Item->SetStringField(TEXT("words"),Her.Left(40));Weak->LaterAdd(Character,Item);
+       L->TellHer.Add(OKMsg(TEXT("ui.scene.game_fact_note"),{{TEXT("fact"),OKT(TEXT("ui.photos.not_sent_no_photo"))}}));
+       UE_LOG(LogTemp,Display,TEXT("Street judge: actor=%d had no photo and cannot take one now; it is a later one"),Character);}}}}
+   // What she said she would do later, and what of it she did here (R2-04, ok-rules later.rs).
+   {const TArray<TSharedPtr<FJsonValue>>* Later=nullptr;
+    if(Verdict->TryGetArrayField(TEXT("later"),Later))for(const auto& V:*Later)if(V.IsValid()&&V->Type==EJson::Object)Weak->LaterAdd(Character,V->AsObject());
+    const TArray<TSharedPtr<FJsonValue>>* Kept=nullptr;
+    if(Verdict->TryGetArrayField(TEXT("later_kept"),Kept))for(const auto& V:*Kept)if(V.IsValid()&&V->Type==EJson::Number&&V->AsNumber()>0)Weak->LaterDone(int32(V->AsNumber()),TEXT("kept"));
+    if(!InCall&&(L->RemoteMode==0||L->RemotePeer!=Character))Weak->LaterTalkedWith(Character);}
    // She gives him her number (contacts.rs): from now on in his phone.
    {bool Gives=false;Verdict->TryGetBoolField(TEXT("gives_number"),Gives);if(Gives)Weak->HerNumberGiven(Character);
     bool Takes=false;Verdict->TryGetBoolField(TEXT("takes_his_number"),Takes);if(Takes)Weak->HerNumberGiven(Character,TEXT("his"));}
@@ -3748,6 +3764,7 @@ static void OKStreetLogSubjectSeen(const TCHAR* Shot,int32 Subject,int32 Seen){
 #include "OKStreetSocialFinanceApps.inl"
 #include "OKStreetSocialGalgame.inl"
 #include "OKStreetSocialPhotos.inl" // after the finance apps (their panel widgets), before the phone (its pictures)
+#include "OKStreetSocialLater.inl" // what she said she would do later: after the photos (R2-04)
 #include "OKStreetSocialBookmarks.inl" // after the photos (their picture brush), before the phone (its bookmarks page)
 #include "OKStreetSocialPhoneInbox.inl"
 #include "OKStreetSocialCompanyWorld.inl"

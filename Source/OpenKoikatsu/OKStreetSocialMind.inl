@@ -917,7 +917,7 @@ FString AOKStreetSocialScene::ThingsFacts(int32 Character) const{
  FString Loan;{auto Ask=OKRulesHeroineRequest(S,TEXT("errand_facts"),Id);OKRulesPutExt(S,Ask);Ask->SetStringField(TEXT("girl"),Id);if(const TSharedPtr<FJsonObject> L=OKRulesEval(S,Ask))Loan=L->GetStringField(TEXT("text"));}
  // Festivals today and coming soon (events.rs): hers to bring up or ask him to, or not.
  FString Events;{auto Ask=OKRulesRequest(TEXT("events_facts"));Ask->SetNumberField(TEXT("day"),S.Store.CalendarDay);if(const TSharedPtr<FJsonObject> E=OKRulesEval(S,Ask))Events=E->GetStringField(TEXT("text"));}
- for(const FString& More:{PhotoFacts(Character),ReadingFacts(Character),Loan,Events})if(!More.IsEmpty())Text+=(Text.IsEmpty()?FString():FString(OKT(TEXT("ui.economy.semicolon_mark"))))+More; // one fact from the next: "；"
+ for(const FString& More:{PhotoFacts(Character),ReadingFacts(Character),LaterFacts(Character),Loan,Events})if(!More.IsEmpty())Text+=(Text.IsEmpty()?FString():FString(OKT(TEXT("ui.economy.semicolon_mark"))))+More; // one fact from the next: "；"
  return Text;
 }
 
