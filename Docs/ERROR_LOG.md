@@ -30224,3 +30224,19 @@ prefab 名** → 拿它去問原版 bundle，掉進按名字的模糊網格搜�
 2. **GPU 當機後讀卡器不退出，驅動等了 608 秒才判定**。log 早已寫出 `PageFault at VA`，但驅動只看行程在不在、開卡逾時設 600 秒。改成：開卡逾時 90 秒，每次開卡後與停留後讀 log，出現 `GPU crash detected` 或 `PageFault at VA` 就算當機，按自己啟動時記下的 PID 結束它。**當機的判定看 log，不看行程是否還在**。
 3. **補 null 的第一版改了 tier 1 硬體的行為**。`BuildSRVTable` 多傳 ShaderCount 後，tier 1（本來就寫滿整段真實 view）也會把超出的格子改成 null；另外 `CleanSlots` 把寫成 null 的格子也標成乾淨，下一支用同一 root signature、SRV 較多的 shader 會不重建表而讀到 null（協調者審 diff 時抓到）。改成：只在開關打開時傳 ShaderCount，且只清 `min(SlotsNeeded, ShaderCount)` 格。**加一個「多寫一點」的修法，要逐一確認每個下游（dirty 遮罩、residency、transition、其他 tier）看到的是什麼**。
 4. **守門「清之前一直是 0」不代表守門有在做事**。換區塊修法開著時，舊區塊在 pending 那兩幀就被回收清空，清之前、清之後都是 0——分不出「守門有效」與「守門量不到」。補了一段 swap=0 的反面測試（同一支 stage）：24 次交回裡 7 次清之前 >0（2～98 槽），守門當場報 FAIL。**守門要先在沒修的情況下拍到一次 >0，才算數**（Docs/MEASUREMENT_RULES.md 的反面測試）。
+
+## 2026-12-17 F 組：讀卡器殘留的 GPU PageFault（E6753E1E… fragment_02 @ 0x45f90）——根因、量法、被推翻的猜測
+
+**根因（量到的部分）**：當機時 GPU 讀到的描述子，躺在一個全域 online view 區塊裡；那塊被某個 context 在幾幀內寫完表後就**閒置了 628～7276 幀**，沒交回也沒清空（引擎只在區塊交回、回收時清，`D3D12.ClearRecycledOnlineDescriptors`）。這段期間它指的貼圖被釋放、貼圖所在的 64 MB pool heap 也交回了；之後某次繪製讀到它 ⇒ device removed。四次基線當機都是這個模式。至於「繪製為什麼會讀到不是自己的表的格子」沒量到，最可能是硬體會預取表附近的描述子（推測）。
+
+**量法**：引擎加影子表（`D3D12.OK.DescriptorShadow`，預設關；需 `D3D12.TrackAllAllocations=1`）記下每個 online 槽指到哪段 GPU 位址、哪張表、哪幀、哪個區塊與 context；當機時 `LogPageFaultData` 先印出「哪些槽指到 fault 位址」與前後 32 槽、前後 256 槽內起始的表。正面對照：開完第一張卡就對一張活著的貼圖查一次，必須有 HIT 才信後面的「0」。釋放時間靠追蹤的 FrameID，與影子表用同一個 frame fence。
+
+**被推翻的猜測**：
+- 「讀到表裡宣告了、沒寫的那段」（root signature 宣告 64 格、只寫 2～10 格）：第 3 次當機的 HIT 在表的 index 0，是寫過的格子 ⇒ 補 null（宣告範圍全寫）不是解，沒有進版。
+- 「context 跨幀沿用舊的 table handle」：新 command list 一定 `SRVCache.DirtyAll()`、`LastSetViewHeap=nullptr`，表全部重建。
+- 「不要交回空 pool heap 就好」：峰值量到 texture allocator 1 GB，會多佔約 1 GB 顯存，不採用。
+- 「量具開著時那 1～3.5 ms 是修法的成本」：關掉量具後同一修法每幀最長 62 µs，那是影子表自己逐槽刪 map 的成本。
+
+**修法**（`D3D12.OK.SwapBlocksBeforePoolRelease`，Config/DefaultEngine.ini 開，街區的命令列關）：pool heap 或 committed 貼圖要釋放前，世代 +1、每個 context 下次配表時換新區塊；等兩幀，把所有舊世代區塊（閒置的、等回收的）整塊寫 null（每幀至多 2 塊），才真的釋放。守門：真的放掉那刻數「整個 online heap 裡仍指到它的槽」，修後必須 0；swap=0 的反面測試 24 次交回裡 7 次 >0。結果：基線 90 次開卡 4 當 → 修後 GC=10 加量具 90 次 0 當、上線設定 110 次 0 當。
+
+**已知缺口**：committed **buffer** 不延後釋放（數量多且小）。量具印出「committed 釋放時仍被指到」與種類（BUFFER／texture）；整晚只看到 1 次、5 槽、6.25 MB（＝1280×1280×4，看大小像貼圖，當時沒印種類，之後的量具會印）。
