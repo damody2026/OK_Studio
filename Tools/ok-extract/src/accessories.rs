@@ -1673,6 +1673,22 @@ pub(crate) fn color_accessory_meshes(
                 cols[2] = info.accessory_color;
             }
         }
+        // **Where a hair accessory's colour actually comes from** (2026-12-17): the card writes one colour, the
+        // plugin can replace it with the hair's, and the picture is the last writer's. The reading before this was
+        // taken off the screen with a mean over a whole region, which averages a highlight into a shadow and says
+        // "same colour family" about a wine red next to a pink.
+        if std::env::var("OK_ACCCOLOR").is_ok() {
+            eprintln!(
+                "ok-extract: ACCCOLS {} cat={} role={role} in_custom_hair={in_custom_hair} in_rend_acc={in_rend_acc} \
+                 hac={:?} hair0(color={:?} start={:?} end={:?}) card={card_cols:?} final={cols:?}",
+                m.name,
+                entry.category_no,
+                hac.map(|h| (h.color_match, h.hair_gloss, h.accessory_color, h.outline_color, h.gloss_color)),
+                hair0.color,
+                hair0.start_color,
+                hair0.end_color,
+            );
+        }
         // 3. Material Editor colours override the shader colours.
         for (i, key) in color_key.iter().enumerate() {
             if let Some(c) = me_shader_color(card, outfit, property, &m, key) {
