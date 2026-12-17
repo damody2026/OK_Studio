@@ -319,16 +319,21 @@ fn cmd_make(args: &HashMap<String, String>) -> Result<(), String> {
     fs::write(out.join("UPDATE.cmd"), cmd).map_err(|e| e.to_string())?;
     let readme = format!(
         "\u{feff}OK Studio 更新包：{from} -> {to}\r\n\r\n\
-只能用在 {from} 版的资料夹上（不是的话它会说明并且什么都不改，请改下载完整包 Full-{to}.zip）。\r\n\r\n\
-1. 关掉读卡器、OK Studio。\r\n\
-2. 把这个 zip 解压到 OK Studio 的资料夹（有 OKStudio.cmd 的那一层），覆盖时选「全部」。\r\n\
-   解压只会放进 _update 资料夹和 UPDATE.cmd，不会直接盖掉任何档。\r\n\
-3. 双击 UPDATE.cmd，等它印出结果。\r\n\r\n\
-你的收藏、设定、人物卡、存档与自己放进去的档都不会被改或删：\r\n\
-- 只有旧版清单里有、而且内容还是旧版原样的档才会被换掉或删掉；\r\n\
-- 你改过的档留着，新版内容放在旁边的 <档名>.new；\r\n\
-- 中途中断（关机、关视窗）没关系，再执行一次 UPDATE.cmd 会接着做完。\r\n",
-        from = old.package, to = new.package
+這個更新包只能用在 {from} 版的資料夾上。不是的話，它會說明原因而且什麼都不改，請改下載完整包 {full}.zip。\r\n\r\n\
+【怎麼用】\r\n\
+1. 先關掉讀卡器與 OK Studio。\r\n\
+2. 把這個 zip 解壓到 OK Studio 的資料夾，也就是有 OKStudio.cmd 的那一層；問要不要覆蓋時選「全部」。\r\n\
+   解壓只會放進 _update 資料夾、UPDATE.cmd 與這份說明，不會直接蓋掉任何檔。\r\n\
+3. 雙擊 UPDATE.cmd，等它印出「已經是 {to} 版」。一般約 20 秒到 1 分鐘（硬碟較慢時會久一點）。\r\n\
+4. 之後照常用 OKStudio.cmd 啟動。\r\n\r\n\
+【你自己的檔會怎樣】\r\n\
+- 收藏、設定、編輯過的人物卡、存檔、截圖、場景與自己放進去的卡，都不會被改或刪。\r\n\
+- 只有舊版清單裡有、而且內容還是舊版原樣的檔，才會被換掉或刪掉。\r\n\
+- 你改過的程式檔會留著，新版內容放在旁邊的 <檔名>.new。\r\n\
+- 舊版程式資料夾（Saved\\StreetSocial\\Build 裡的舊 .stage）裡你的設定與存檔，會搬到新版的同一個位置，逐檔核對後才拆掉舊資料夾。\r\n\
+- 中途中斷（關機、關視窗）沒關係，再執行一次 UPDATE.cmd 會接著做完。\r\n\
+- 磁碟空間不夠、或讀卡器還開著時，它會說明並且什麼都不改。\r\n",
+        from = old.package, to = new.package, full = full_zip(&new.package)
     );
     fs::write(out.join("README-UPDATE.txt"), readme).map_err(|e| e.to_string())?;
     println!(
@@ -522,7 +527,7 @@ fn migrate_stage(root: &Path, up: &Update, moved: &mut usize, stayed: &mut Vec<S
     if stayed.is_empty() {
         // only empty folders and the junctions are left: links removed as links, never entered
         if !prune(&od, true) {
-            println!("  旧的 {o} 资料夹没能完全拆掉（可能有程式正开着里面的档）：{}", od.display());
+            println!("  舊的 {o} 資料夾沒能完全拆掉（可能有程式正開著裡面的檔）：{}", od.display());
         }
     } else {
         // keep the folder, but its empty subfolders and links can go
@@ -537,24 +542,24 @@ fn cmd_apply(args: &HashMap<String, String>) -> Result<i32, String> {
     let up: Update = read_json(&upd_dir.join("UPDATE.json"))?;
     let newm: Manifest = read_json(&upd_dir.join("MANIFEST-new.json"))?;
     println!("OK Studio 更新：{} -> {}", up.from_package, up.to_package);
-    println!("资料夹：{}", root.display());
+    println!("資料夾：{}", root.display());
 
     // 1. which version is here
     let pj = root.join("PACKAGE.json");
     if !pj.is_file() {
-        println!("\n这里不是 OK Studio 的资料夹（没有 PACKAGE.json 和 OKStudio.cmd）：{}", root.display());
+        println!("\n這裡不是 OK Studio 的資料夾（沒有 PACKAGE.json 和 OKStudio.cmd）：{}", root.display());
         match find_install_nearby(&root) {
-            Some(real) => println!("OK Studio 在：{}\n请把 _update 资料夹和 UPDATE.cmd 移到那里（和 OKStudio.cmd 放在同一层），再执行一次 UPDATE.cmd。", real.display()),
-            None => println!("请把更新包解压到 OK Studio 的资料夹（有 OKStudio.cmd 的那一层），再执行 UPDATE.cmd。"),
+            Some(real) => println!("OK Studio 在：{}\n請把 _update 資料夾和 UPDATE.cmd 移到那裡（和 OKStudio.cmd 放在同一層），再執行一次 UPDATE.cmd。", real.display()),
+            None => println!("請把更新包解壓到 OK Studio 的資料夾（有 OKStudio.cmd 的那一層），再執行 UPDATE.cmd。"),
         }
-        println!("什么都没有改。");
+        println!("什麼都沒有改。");
         return Ok(4);
     }
     let cur = sha_file(&pj).map_err(|e| format!("{}: {e}", pj.display()))?;
     let finished = cur == up.new_package_json_sha256;
     if !finished && cur != up.old_package_json_sha256 {
-        println!("\n这个资料夹不是 {} 版，这个更新包不能用在它上面。什么都没有改。", up.from_package);
-        println!("请下载完整包 Full-{}.zip。", up.to_package);
+        println!("\n這個資料夾不是 {} 版，這個更新包不能用在它上面。什麼都沒有改。", up.from_package);
+        println!("請下載完整包 {}.zip。", full_zip(&up.to_package));
         return Ok(2);
     }
 
@@ -570,11 +575,11 @@ fn cmd_apply(args: &HashMap<String, String>) -> Result<i32, String> {
     for c in &up.copy { check(&c.to) }
     for d in &up.delete { check(&d.path) }
     if !busy.is_empty() {
-        println!("\n读卡器／OK Studio（或它们的工具）还开着，下面的档正在使用中：");
+        println!("\n讀卡器／OK Studio（或它們的工具）還開著，下面的檔正在使用中：");
         for b in busy.iter().take(5) {
             println!("  {b}");
         }
-        println!("请先关掉它们，再执行一次 UPDATE.cmd。什么都没有改。");
+        println!("請先關掉它們，再執行一次 UPDATE.cmd。什麼都沒有改。");
         return Ok(3);
     }
 
@@ -592,11 +597,11 @@ fn cmd_apply(args: &HashMap<String, String>) -> Result<i32, String> {
             }
         }
         if !missing.is_empty() {
-            println!("\n原本的安装少了或改过这些档，更新包需要它们：");
+            println!("\n原本的安裝少了或改過這些檔，更新包需要它們：");
             for m in missing.iter().take(10) {
                 println!("  {m}");
             }
-            println!("什么都没有改。请下载完整包 Full-{}.zip。", up.to_package);
+            println!("什麼都沒有改。請下載完整包 {}.zip。", full_zip(&up.to_package));
             return Ok(2);
         }
     }
@@ -606,8 +611,8 @@ fn cmd_apply(args: &HashMap<String, String>) -> Result<i32, String> {
         let need: u64 = up.ship.iter().map(|s| s.size).sum::<u64>() + up.copy.iter().map(|c| c.size).sum::<u64>() + (1u64 << 30);
         if let Some(free) = free_bytes(&root) {
             if free < need {
-                println!("\n磁碟空间不够：这次更新要 {:.1} GB（含 1 GB 余量），{} 所在的磁碟只剩 {:.1} GB。", need as f64 / 1e9, root.display(), free as f64 / 1e9);
-                println!("请先腾出空间再执行一次 UPDATE.cmd。什么都没有改。");
+                println!("\n磁碟空間不夠：這次更新要 {:.1} GB（含 1 GB 餘量），{} 所在的磁碟只剩 {:.1} GB。", need as f64 / 1e9, root.display(), free as f64 / 1e9);
+                println!("請先騰出空間再執行一次 UPDATE.cmd。什麼都沒有改。");
                 return Ok(5);
             }
         }
@@ -623,7 +628,7 @@ fn cmd_apply(args: &HashMap<String, String>) -> Result<i32, String> {
                 wrote += 1;
             }
             if (i + 1) % 500 == 0 {
-                println!("  复制 {}/{}", i + 1, up.copy.len());
+                println!("  複製 {}/{}", i + 1, up.copy.len());
             }
         }
         // 5. new and changed files; PACKAGE.json last, so a half-applied update still reads as the old version
@@ -633,7 +638,7 @@ fn cmd_apply(args: &HashMap<String, String>) -> Result<i32, String> {
                 wrote += 1;
             }
             if (i + 1) % 500 == 0 {
-                println!("  写入 {}/{}", i + 1, up.ship.len());
+                println!("  寫入 {}/{}", i + 1, up.ship.len());
             }
         }
         // 7. files the new version no longer has: only while they still hold the old content
@@ -671,7 +676,7 @@ fn cmd_apply(args: &HashMap<String, String>) -> Result<i32, String> {
     }
 
     // 8. every file of the new version, checked
-    println!("  逐档核对 {} 个档…", newm.files.len());
+    println!("  逐檔核對 {} 個檔…", newm.files.len());
     let rels: Vec<String> = newm.files.iter().map(|e| e.path.clone()).collect();
     let next = AtomicUsize::new(0);
     let bad: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -699,36 +704,41 @@ fn cmd_apply(args: &HashMap<String, String>) -> Result<i32, String> {
     }
     let bad: Vec<String> = bad.into_inner().unwrap().into_iter().filter(|b| !kept.contains(b)).collect();
     write_json(&root.join("MANIFEST.json"), &newm)?;
-    println!("\n结果：写入 {wrote} 个、删除 {deleted} 个旧档。");
+    println!("\n結果：寫入 {wrote} 個、刪除 {deleted} 個舊檔。");
     if !kept.is_empty() {
-        println!("你改过的 {} 个档保留原样，新版内容放在旁边的 .new：", kept.len());
+        println!("你改過的 {} 個檔保留原樣，新版內容放在旁邊的 .new：", kept.len());
         for k in kept.iter().take(10) {
             println!("  {k}");
         }
     }
     if moved > 0 {
-        println!("你在旧 stage 里的 {moved} 个档（设定、存的卡、存档、截图、场景等）已搬到新 stage 的同一个位置，逐档核对过。");
+        println!("你在舊 stage 裡的 {moved} 個檔（設定、存的卡、存檔、截圖、場景等）已搬到新 stage 的同一個位置，逐檔核對過。");
     }
     if !stayed.is_empty() {
-        println!("旧 stage 里有 {} 个档没搬（新 stage 同一个位置已有不同内容，或搬不动），旧资料夹留着没删：", stayed.len());
+        println!("舊 stage 裡有 {} 個檔沒搬（新 stage 同一個位置已有不同內容，或搬不動），舊資料夾留著沒刪：", stayed.len());
         for k in stayed.iter().take(10) {
             println!("  {k}");
         }
     }
     if !kept_old.is_empty() {
-        println!("{} 个旧档被改过或在连结里，没有删：", kept_old.len());
+        println!("{} 個舊檔被改過或在連結裡，沒有刪：", kept_old.len());
         for k in kept_old.iter().take(10) {
             println!("  {k}");
         }
     }
     if !bad.is_empty() {
-        println!("\n有 {} 个档和 {} 版对不上（例如 {}）。请再执行一次 UPDATE.cmd；还是不行就下载完整包。", bad.len(), up.to_package, bad[0]);
+        println!("\n有 {} 個檔和 {} 版對不上（例如 {}）。請再執行一次 UPDATE.cmd；還是不行就下載完整包。", bad.len(), up.to_package, bad[0]);
         return Ok(1);
     }
-    println!("已经是 {} 版。可以关掉这个视窗，照常用 OKStudio.cmd 启动。", up.to_package);
+    println!("已經是 {} 版。可以關掉這個視窗，照常用 OKStudio.cmd 啟動。", up.to_package);
     // the update's own files are no longer needed
     let _ = fs::remove_dir_all(upd_dir.join("files"));
     Ok(0)
+}
+
+/// The full package's zip name: tags are "Full-<date>" already ("Full-Full-20261218r.zip" was printed, 2026-12-18).
+fn full_zip(tag: &str) -> String {
+    if tag.starts_with("Full-") { tag.to_string() } else { format!("Full-{tag}") }
 }
 
 fn main() -> ExitCode {
@@ -760,7 +770,7 @@ fn main() -> ExitCode {
         Ok(c) => ExitCode::from(c as u8),
         Err(e) => {
             eprintln!("ok-update: {e}");
-            println!("\n出错了：{e}\n可以再执行一次 UPDATE.cmd（会从中断的地方继续）。");
+            println!("\n出錯了：{e}\n可以再執行一次 UPDATE.cmd（會從中斷的地方繼續）。");
             ExitCode::from(1)
         }
     }

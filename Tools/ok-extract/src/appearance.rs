@@ -733,7 +733,7 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
   let raw=overlays::apply(&original,outfit,r["changes"].as_array().ok_or("缺少修改清单")?)?;
   return export_edited(root,&r,&raw,output);
  }
- if matches!(text(&r,"action")?,"properties"|"properties_apply"|"accessory_slot_add"|"coordinate_add"){
+ if matches!(text(&r,"action")?,"properties"|"properties_apply"|"accessory_slot_add"|"coordinate_add"|"coordinate_copy"){
   let original=crate::gamefs::read(text(&r,"card")?).map_err(|e|e.to_string())?;let outfit=r["outfit"].as_u64().unwrap_or(0) as usize;
   let cache=Path::new(text(&r,"cache")?);let metadata=original_metadata(root,cache,&original)?;let mut blocks=blocks_from_card(&original)?;if let Some(metadata)=metadata{blocks.insert("KKEx".into(),metadata);}
   if text(&r,"action")?=="accessory_slot_add"{extra::append(&mut blocks,outfit)?;}
@@ -761,6 +761,9 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
    // the snapshot-reuse list above on purpose: the new outfit needs its own entries in the portable pack, so this
    // takes the ordinary conversion rather than reusing the old card's snapshot.
    else if text(&r,"action")?=="coordinate_add"{coordinate_ops::append(&original,r["from"].as_u64().map(|n|n as usize))?}
+   // Copying one outfit's clothes onto another that already exists (the original's 服裝複製 window). The
+   // destination keeps its number, so nothing keyed by outfit number moves.
+   else if text(&r,"action")?=="coordinate_copy"{coordinate_ops::copy(&original,r["from"].as_u64().ok_or("缺少來源服裝")? as usize,outfit,r["accessories"].as_bool().unwrap_or(false))?}
    // Picking another accessory for a slot (appearance/accessory_ops.rs `CHANGE`): the op carries the five things
    // `patch` needs, so this runs above the `catalog(root,cache)?` below and asks for no game folder. Alone in the
    // list, like the copy/transfer windows, because each one rewrites a whole slot.

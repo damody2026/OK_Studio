@@ -2,6 +2,8 @@
 //!
 //! - `{"op":"accessory_transfer","from":a,"to":b}`: slot `a` of the shown outfit copied onto slot `b` of the same outfit
 //!   (the "轉移" window; the original keeps the source slot too).
+//! - `{"op":"accessory_swap","a":x,"b":y}`: the two slots of the shown outfit exchanged (the change window's 互換,
+//!   which the original does by copying twice through its own buffer).
 //! - `{"op":"accessory_copy","from_outfit":o,"slots":[..]}`: those slots of outfit `o` copied onto the same slots of the
 //!   shown outfit (the "複製" window between outfits).
 //!
@@ -21,7 +23,7 @@
 use super::*;
 use serde_json::Value as J;
 
-pub(super) const NAMES: &[&str] = &["accessory_transfer", "accessory_copy"];
+pub(super) const NAMES: &[&str] = &["accessory_transfer", "accessory_copy", "accessory_swap"];
 
 /// (source outfit, source slot, destination slot) for every op, the destination outfit being `outfit`.
 fn moves(outfit: usize, ops: &[J]) -> Result<Vec<(usize, usize, usize)>, String> {
@@ -36,6 +38,16 @@ fn moves(outfit: usize, ops: &[J]) -> Result<Vec<(usize, usize, usize)>, String>
                 let (from, to) = (slot(&op["from"], "from")?, slot(&op["to"], "to")?);
                 if from == to { return Err("來源和目的是同一個飾品欄".into()); }
                 out.push((outfit, from, to));
+            }
+            // `{"op":"accessory_swap","a":x,"b":y}`: the two slots exchanged. Expressed as the two moves x->y and
+            // y->x, which is correct here because `apply` reads every source before it writes any destination; the
+            // plugin's XML half is the one place that has to know it is a swap (see `apply`).
+            "accessory_swap" => {
+                let (a, b) = (slot(&op["a"], "a")?, slot(&op["b"], "b")?);
+                if a == b { return Err("來源和目的是同一個飾品欄".into()); }
+                if (a >= 20) != (b >= 20) { return Err(format!("飾品欄 {a} 和 {b} 一個是卡片本身的欄、一個是額外飾品欄，不能互換")); }
+                out.push((outfit, a, b));
+                out.push((outfit, b, a));
             }
             "accessory_copy" => {
                 let from_outfit = op["from_outfit"].as_u64().map(|n| n as usize).ok_or("缺少 from_outfit")?;
@@ -61,10 +73,10 @@ fn parts_of(blocks: &BTreeMap<String, Vec<u8>>, outfit: usize) -> Result<Vec<Val
     parts.ok_or_else(|| "這套服裝沒有飾品資料".into())
 }
 
-fn resolve_property(outfit: usize, slot: usize) -> String { format!("outfit{outfit}.accessory{slot}.ChaFileAccessory.PartsInfo.id") }
+pub(super) fn resolve_property(outfit: usize, slot: usize) -> String { format!("outfit{outfit}.accessory{slot}.ChaFileAccessory.PartsInfo.id") }
 
 /// The resolver rows' list in a KKEx map (either key spelling), created when absent.
-fn resolver_rows(kkex: &mut Value) -> Result<&mut Vec<Value>, String> {
+pub(super) fn resolver_rows(kkex: &mut Value) -> Result<&mut Vec<Value>, String> {
     const NEW: &str = "com.bepis.sideloader.universalautoresolver";
     const OLD: &str = "EC.Core.Sideloader.UniversalAutoResolver";
     let has = |v: &Value, k: &str| v.as_map().is_some_and(|m| m.iter().any(|(x, _)| x.as_str() == Some(k)));
@@ -79,7 +91,7 @@ fn resolver_rows(kkex: &mut Value) -> Result<&mut Vec<Value>, String> {
     match at(data, "info")? { Value::Array(list) => Ok(list), _ => Err("解析器清單格式不支援".into()) }
 }
 
-fn row_property(row: &Value) -> Option<String> {
+pub(super) fn row_property(row: &Value) -> Option<String> {
     let mut v = match row { Value::Binary(b) => decode(b).ok()?, v => v.clone() };
     at(&mut v, "Property").ok()?.as_str().map(str::to_owned)
 }
@@ -114,8 +126,16 @@ pub(super) fn apply(original: &[u8], outfit: usize, ops: &[J]) -> Result<Vec<u8>
         // building one record out of the other -- the XML node out of a `PartsInfo` map, attribute by attribute -- and
         // a mapping that silently drops a field is exactly how "it copied" and "it copied wrong" become
         // indistinguishable. Refusing says so out loud; it is its own knife.
+        // A swap arrives here as the pair (s->to) and (to->s). Two `copy_slot` calls would be wrong -- the first
+        // overwrites the node the second still has to read -- so the pair is recognised and swapped once.
+        let mut swapped_pairs: Vec<(usize, usize)> = Vec::new();
         for &(o, s, to) in &moves {
+            let is_swap = o == outfit && moves.iter().any(|&(p, x, y)| p == outfit && x == to && y == s);
             match (s >= 20, to >= 20) {
+                (true, true) if is_swap => {
+                    let pair = (s.min(to), s.max(to));
+                    if !swapped_pairs.contains(&pair) { super::extra::swap_slots(&mut kkex, outfit, s, outfit, to)?; swapped_pairs.push(pair); }
+                }
                 (true, true) => super::extra::copy_slot(&mut kkex, o, s, outfit, to)?,
                 (false, false) => {}
                 _ => return Err(format!("飾品欄 {s} 和 {to} 一個是卡片本身的欄、一個是額外飾品欄，不能互相複製")),
@@ -208,6 +228,55 @@ mod extra_slot_diag {
         assert_eq!(b0.len(), b1.len(), "the destination outfit's parts array changed length");
         for slot in 0..20 { assert!(b0[slot] == b1[slot], "base slot {slot} of the destination changed"); }
         assert!(b0[20] != b1[20] || b0[21] != b1[21], "neither extra part changed in the blob, so only the XML moved");
+    }
+
+    /// **A swap exchanges both halves of both slots.** Written because the obvious implementation -- two copies --
+    /// is wrong in the plugin's XML: the first one overwrites the node the second still has to read, and the result
+    /// is both slots holding what the source held. This asserts the thing that implementation would get wrong.
+    ///
+    /// Slots 20 and 21 of C001's outfit 0 again (one original item, one mod item with a resolve row), so the swap is
+    /// exercised on the XML half and the row half at once.
+    #[test]
+    fn swapping_two_extra_slots_exchanges_their_nodes_and_rows() {
+        let Some(bytes) = c001() else { return };
+        let blocks = blocks_from_card(&bytes).unwrap();
+        let before = super::super::extra::worn(&blocks, 0).unwrap();
+        let worn = |slot: usize, list: &[(usize, String, String)]| list.iter().find(|(s, _, _)| *s == slot).cloned();
+        let (was20, was21) = (worn(20, &before), worn(21, &before));
+        assert!(was20.is_some() && was21.is_some(), "C001 outfit 0 no longer wears extra slots 20 and 21: {before:?}");
+        let (node20, node21) = (xml_node(&bytes, 0, 20), xml_node(&bytes, 0, 21));
+        assert!(node20 != node21, "the two slots hold the same node, so a swap would be invisible");
+        let after_bytes = apply(&bytes, 0, &[serde_json::json!({"op":"accessory_swap","a":20,"b":21})]).unwrap();
+        let after_blocks = blocks_from_card(&after_bytes).unwrap();
+        let after = super::super::extra::worn(&after_blocks, 0).unwrap();
+        eprintln!("ACCSWAP before={before:?} after={after:?}");
+        // The nodes crossed over -- not both equal to one of them, which is what two copies would leave.
+        assert_eq!(xml_node(&after_bytes, 0, 20), node21, "slot 20 did not get slot 21's node");
+        assert_eq!(xml_node(&after_bytes, 0, 21), node20, "slot 21 did not get slot 20's node");
+        assert_eq!(worn(20, &after).map(|w| (w.1, w.2)), was21.clone().map(|w| (w.1, w.2)), "slot 20 is not wearing what 21 wore");
+        assert_eq!(worn(21, &after).map(|w| (w.1, w.2)), was20.clone().map(|w| (w.1, w.2)), "slot 21 is not wearing what 20 wore");
+        // Every other extra slot stayed where it was.
+        for (slot, a, b) in &before {
+            if *slot == 20 || *slot == 21 { continue; }
+            assert_eq!(worn(*slot, &after).map(|w| (w.1, w.2)), Some((a.clone(), b.clone())), "extra slot {slot} moved");
+        }
+        // The resolve row that named slot 21 now names slot 20 (the mod item went there) and no row was invented.
+        let props = resolver_props(&after_bytes);
+        assert!(props.iter().any(|p| p == "outfit0.accessory20.ChaFileAccessory.PartsInfo.id"), "the mod item's resolve row did not follow it");
+        // The card's own 20 slots are untouched.
+        let (b0, b1) = (parts_of(&blocks, 0).unwrap(), parts_of(&after_blocks, 0).unwrap());
+        for slot in 0..20 { assert!(b0[slot] == b1[slot], "base slot {slot} changed"); }
+    }
+
+    /// A swap between a base slot and an extra slot is refused, like the copy between them.
+    #[test]
+    fn swapping_a_base_slot_with_an_extra_slot_is_refused() {
+        let Some(bytes) = c001() else { return };
+        let refused = match apply(&bytes, 0, &[serde_json::json!({"op":"accessory_swap","a":3,"b":21})]) {
+            Err(e) => e,
+            Ok(_) => panic!("swapping slot 3 with extra slot 21 was allowed"),
+        };
+        assert!(refused.contains("3") && refused.contains("21"), "the refusal does not name both slots: {refused}");
     }
 
     /// Copying between the card's own slots and MoreAccessories' is refused, and says which two slots.

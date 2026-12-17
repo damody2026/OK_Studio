@@ -283,6 +283,10 @@
           ]
         },
         {
+          "name": "套裝複製", "name_id": "reader.sub.outfit_copy",
+          "builder": "outfit_copy"
+        },
+        {
           "name": "服裝", "name_id": "reader.sub.outfit",
           "sources": [
             {
@@ -339,6 +343,30 @@
           }
         },
         {
+          "name": "飾品位移", "name_id": "reader.sub.accessory_move",
+          "builder": "accessory_move",
+          "enter": "accessory_slot_scope"
+        },
+        {
+          "name": "飾品欄來源", "name_id": "reader.sub.accessory_source",
+          "items": [
+            {
+              "kind": "spin",
+              "key": "acc_source.slot",
+              "label_id": "reader.acc.source_slot"
+            },
+            {
+              "kind": "spin",
+              "key": "acc_source.outfit",
+              "label_id": "reader.acc.source_outfit"
+            },
+            {
+              "kind": "note",
+              "label_id": "reader.acc.source_note"
+            }
+          ]
+        },
+        {
           "name": "屬性", "name_id": "reader.sub.properties",
           "sources": [
             {
@@ -360,6 +388,64 @@
             }
           ],
           "enter": "show_inspect_col"
+        },
+        {
+          "name": "角色參數", "name_id": "reader.sub.character_params",
+          "items": [
+            {
+              "kind": "text",
+              "key": "chara.lastname",
+              "label_id": "reader.chara.lastname"
+            },
+            {
+              "kind": "text",
+              "key": "chara.firstname",
+              "label_id": "reader.chara.firstname"
+            },
+            {
+              "kind": "text",
+              "key": "chara.nickname",
+              "label_id": "reader.chara.nickname"
+            },
+            {
+              "kind": "choice",
+              "key": "chara.personality",
+              "label_id": "reader.chara.personality"
+            },
+            {
+              "kind": "choice",
+              "key": "chara.bloodType",
+              "label_id": "reader.chara.blood_type"
+            },
+            {
+              "kind": "choice",
+              "key": "chara.birthMonth",
+              "label_id": "reader.chara.birth_month"
+            },
+            {
+              "kind": "choice",
+              "key": "chara.birthDay",
+              "label_id": "reader.chara.birth_day"
+            },
+            {
+              "kind": "spin",
+              "key": "chara.club",
+              "label_id": "reader.chara.club"
+            },
+            {
+              "kind": "spin",
+              "key": "chara.voiceRate",
+              "label_id": "reader.chara.voice_rate"
+            },
+            {
+              "kind": "note",
+              "label_id": "reader.chara.save_note"
+            }
+          ]
+        },
+        {
+          "name": "卡面重拍", "name_id": "reader.sub.card_face",
+          "builder": "card_face"
         }
       ]
     },

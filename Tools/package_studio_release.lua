@@ -51,7 +51,19 @@ local function run(name, args, opts)
   opts = opts or {}
   local log = path.join(logs, name .. ".log")
   local r = proc.run(args, { stdout_file = log, merge = true, cwd = opts.cwd or root, env = opts.env })
-  if not r.ok then fail(("%s failed (exit %s): %s"):format(name, tostring(r.code), win(log))) end
+  if not r.ok then
+    -- The first errors and the files they name, in the failure itself: a tools build that stops on somebody's half-
+    -- written file (2026-12-18, a call into vendor code that was not exported yet) should say which file at once,
+    -- not leave it to be dug out of thousands of lines of build output.
+    local said, text = {}, path.is_file(log) and path.read_text(log) or ""
+    for line in text:gmatch("[^\r\n]+") do
+      if line:match("^error") or line:match("^%s*%-%->") or line:match(": error ") or line:match("error C%d+") or line:match("error LNK%d+") then
+        said[#said + 1] = "      " .. line:sub(1, 240)
+        if #said >= 12 then break end
+      end
+    end
+    fail(("%s failed (exit %s): %s%s"):format(name, tostring(r.code), win(log), #said > 0 and ("\n" .. table.concat(said, "\n")) or ""))
+  end
   return log
 end
 
@@ -366,8 +378,8 @@ DIRTY_AT_PREFLIGHT = {}
   extra(path.join(root, "Tools/package_licenses/THIRD_PARTY.md"), "Licenses/THIRD_PARTY.md")
   extra(path.join(root, "Docs/VIDEO_WEIGHTS.md"), "Docs/VIDEO_WEIGHTS.md")
   -- No .pdb goes in, the tools' or the game's (user 2026-11-23); the self-check below makes sure.
-  -- A program-only zip is made after the self-check passed (it includes the check against the resources), below.
-  if a.zip and not a.program_only then pargs[#pargs + 1] = "--zip"; pargs[#pargs + 1] = win(out .. ".zip") end
+  -- Every zip is made after the self-check passed, below: a self-check that fails leaves no zip behind (2026-12-18:
+  -- the rehearsal's 29.9 GB zip was there at 02:26 and its self-check failed at 02:33 -- a zip that looks delivered).
   run_lua("package", "Tools/package_street_social.lua", pargs)
   end -- not --zip-only
 
@@ -828,7 +840,7 @@ DIRTY_AT_PREFLIGHT = {}
     end
     say(("  %s %s %s%s"):format(win(path.join(root, "Tools/lua/lua.exe")), win(path.join(root, "Tools/tests", t)), win(out), card))
   end
-  if not a.check_only and (a.zip_only or (a.program_only and a.zip)) then
+  if not a.check_only and (a.zip_only or a.zip) then
     -- What packaging put in the folder: the files PACKAGE.json lists, PACKAGE.json itself and the stage's stage.json
     -- (written after the list). A zip made with --zip at packaging time holds exactly these (checked on
     -- Studio-20261124-release-d: 17609 listed + 2 = the zip's 17611); anything a test run added since stays out.

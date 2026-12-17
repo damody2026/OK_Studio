@@ -204,6 +204,39 @@ T:case("no_id_is_written_twice", function(t)
   t:eq(twice, {})
 end)
 
+-- 值裡一個沒跳脫的雙引號，TOML 在那裡就斷行，整張表開不起來，畫面上每一條字變回 id
+-- （2026-12-18：英文表的 reader.acc.source_note 寫了 `""Mirror" is a copy …`，讀卡器的 notice
+-- 直接印出 parse error 的行號，而這支測試當時是綠的——它自己的讀法比 TOML 寬）。
+-- 這裡照 TOML 的 basic string 規矩檢一次：引號要嘛跳脫，要嘛就是字串的結尾。
+local function unescaped_quote(value)
+  local i = 1
+  while i <= #value do
+    local c = value:sub(i, i)
+    if c == "\\" then i = i + 2
+    elseif c == '"' then return true
+    else i = i + 1 end
+  end
+  return false
+end
+
+T:case("no_value_has_an_unescaped_quote", function(t)
+  local bad = {}
+  for _, lang in ipairs(LANGS) do
+    local text = assert(read(TABLE_DIR:format(lang)))
+    local n = 0
+    for line in text:gmatch("[^\r\n]+") do
+      n = n + 1
+      local key, value = line:match('^%s*([%w_]+)%s*=%s*"(.*)"%s*$')
+      if key and unescaped_quote(value) then bad[#bad + 1] = ("%s:%d %s"):format(lang, n, key) end
+    end
+  end
+  table.sort(bad)
+  t:eq(bad, {})
+  -- 反面測試：這支檢查真的抓得到那種行（沒做過反面測試的檢查，不知道它測不測得出來）。
+  t:truthy(unescaped_quote([["Mirror" is a copy]]))
+  t:truthy(not unescaped_quote([[\"Mirror\" is a copy]]))
+end)
+
 T:case("the_zh_tw_table_is_not_simplified", function(t)
   -- A row pasted from the zh-CN table reads as Simplified on a Traditional screen and nobody notices until a
   -- player does (2026-11-30: reader.load.loaded was 「已加载3D」, no_game_folder was 「找不到游戏目录」).

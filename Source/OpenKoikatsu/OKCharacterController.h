@@ -179,6 +179,8 @@ public:
  // ok-extract (`appearance/ops.rs`), so the UI, the MCP and the CLI cannot drift apart on what a button means.
  // Returns the reason it did not start, or an empty string. Docs/CHARACTER_EDITOR_PARITY_HAIR_EYES.md §7.
  FString ApplyPropertyOps(const TArray<TSharedPtr<FJsonValue>>& Ops);
+ // One card-rewriting request (OKGalleryProperties.cpp): the op list, or an action with its own fields.
+ FString ApplyCardAction(const FString& Action,const TArray<TSharedPtr<FJsonValue>>& Ops,const TMap<FString,TSharedPtr<FJsonValue>>& Fields);
  // 材質貼圖（MaterialEditor）。和 EditorProperties 分开：一张 PNG 不是属性值，ok-extract 那边也是另外两个动作
  // （`textures`／`textures_apply`，Docs/READER_UI_APPEARANCE_API.md §11）。每一列带着自己的 5 个身分栏位
  // （object／coordinate／slot／material／property），界面不记列号 —— 清单的顺序是每张卡自己的事。
@@ -481,6 +483,11 @@ public:
  // HairDeck page shows HairDeckStatus. HairDeckImage is the picture last used (the page's field).
  void GenerateHairDeckHair(const FString& Image);
  FString HairDeckImage, HairDeckStatus;
+ // Why the accessory move window's last button did nothing ("" when it worked); shown on that page.
+ FString AccessoryOpStatus;
+ // Re-shooting the card picture (OKReaderCardFace.cpp): what the last shot did, and whether one is in flight.
+ FString CardFaceStatus;
+ bool bCardFaceBusy=false;
  bool bHairDeckBusy = false;
  bool HasPreviewCharacter() const { return PreviewActor!=nullptr; }
  void StartCardDrop();

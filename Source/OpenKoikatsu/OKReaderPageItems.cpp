@@ -14,6 +14,7 @@
 #include "OKCharacterMCPRegistry.h"
 #include "Async/Async.h"
 #include "OKReaderMods.h"
+#include "OKReaderAccessoryOps.h"
 #include "OKReaderScreen.h"
 #include "OKReaderText.h"
 #include "Styling/CoreStyle.h"
@@ -85,7 +86,8 @@ bool OKReaderPageItems::IsItemKind(const FString& Kind)
 {
 	// "note": a line of text and nothing to operate -- what a page has to say for itself. It takes label_id like the
 	// rest, so it is one of the strings that follows the language setting.
-	return Kind==TEXT("bool")||Kind==TEXT("toggle")||Kind==TEXT("choice")||Kind==TEXT("dropdown")||Kind==TEXT("color")||Kind==TEXT("text")||Kind==TEXT("button")||Kind==TEXT("note");
+	// "spin": a number the page builds itself from the row's range metadata, for a key no existing control shows.
+	return Kind==TEXT("bool")||Kind==TEXT("toggle")||Kind==TEXT("choice")||Kind==TEXT("dropdown")||Kind==TEXT("color")||Kind==TEXT("text")||Kind==TEXT("spin")||Kind==TEXT("button")||Kind==TEXT("note");
 }
 
 bool OKReaderPageItems::IsKnownAction(const FString& Action)
@@ -93,7 +95,8 @@ bool OKReaderPageItems::IsKnownAction(const FString& Action)
 	static const TSet<FString> Known={TEXT("add_accessory_slot"),TEXT("apply_properties"),TEXT("reset_properties"),TEXT("tpose"),TEXT("walk"),
 		TEXT("pause"),TEXT("replay"),TEXT("blink"),TEXT("reset_left_hand"),TEXT("reset_right_hand"),TEXT("speak")};
 	// mod.<id>.<command>: a mod's button (its reader_ui page), run through the mod host.
-	return Known.Contains(Action)||Action.StartsWith(TEXT("mod."));
+	// acc.*: the accessory move window's own buttons (OKReaderAccessoryOps).
+	return Known.Contains(Action)||Action.StartsWith(TEXT("mod."))||OKReaderAccessoryOps::IsAction(Action);
 }
 
 bool OKReaderPageItems::RunAction(UOKCharacterController* G,const FString& Action,FString& Error)
@@ -111,6 +114,7 @@ bool OKReaderPageItems::RunAction(UOKCharacterController* G,const FString& Actio
 	else if(Action==TEXT("reset_right_hand"))G->OnResetRightHand();
 	else if(Action==TEXT("speak"))G->OnSpeak();
 	else if(Action.StartsWith(TEXT("mod.")))return OKReaderMods::RunCommand(G,Action,Error);
+	else if(OKReaderAccessoryOps::IsAction(Action))return OKReaderAccessoryOps::Run(G,Action,Error);
 	else{Error=TEXT("unknown action ")+Action;return false;}
 	return true;
 }
@@ -179,6 +183,7 @@ UWidget* OKReaderPageItems::Build(UOKCharacterController* G,UVerticalBox*& Box,c
 		UWidget* Control=nullptr;
 		if(I.Kind==TEXT("bool")){auto* C=Make<UOKPageItemToggle>(G,I.Key);C->Owner=G;C->Key=I.Key;C->OnCheckStateChanged.AddDynamic(C,&UOKPageItemToggle::Changed);Control=C;}
 		else if(I.Kind==TEXT("choice")){auto* C=Make<UOKPageItemChoice>(G,I.Key);C->Owner=G;C->Key=I.Key;C->OnSelectionChanged.AddDynamic(C,&UOKPageItemChoice::Selected);Control=C;}
+		else if(I.Kind==TEXT("spin")){auto* C=Make<UOKPageItemSpin>(G,I.Key);C->Owner=G;C->Key=I.Key;C->OnValueCommitted.AddDynamic(C,&UOKPageItemSpin::Committed);C->OnValueChanged.AddDynamic(C,&UOKPageItemSpin::Moved);Control=C;}
 		else{auto* C=Make<UOKPageItemText>(G,I.Key);C->Owner=G;C->Key=I.Key;C->bColor=I.Kind==TEXT("color");
 			if(C->bColor)C->SetHintText(FText::FromString(TEXT("#RRGGBBAA")));C->OnTextCommitted.AddDynamic(C,&UOKPageItemText::Committed);Control=C;}
 		Width->SetContent(Control);
@@ -252,6 +257,20 @@ void OKReaderPageItems::Refresh(UOKCharacterController* G,float DeltaSeconds)
 			C->bQuiet=false;
 		}
 		else if(auto* T=Cast<UOKPageItemText>(W)){FString Now;if(Value.IsValid()&&Value->TryGetString(Now)&&!T->HasKeyboardFocus()&&T->GetText().ToString()!=Now)T->SetText(FText::FromString(Now));}
+		else if(auto* S=Cast<UOKPageItemSpin>(W))
+		{
+			// The range is the row's own (min／max／decimals, as the registry hands them over), so a key whose data
+			// says 0..1 in hundredths and one that says 0..255 whole both get the control their data describes.
+			double Lo=0,Hi=1,Decimals=2,Now=0;
+			(*Row)->TryGetNumberField(TEXT("min"),Lo);(*Row)->TryGetNumberField(TEXT("max"),Hi);(*Row)->TryGetNumberField(TEXT("decimals"),Decimals);
+			S->SetMinValue(Lo);S->SetMaxValue(Hi);S->SetMinSliderValue(Lo);S->SetMaxSliderValue(Hi);
+			S->SetMinFractionalDigits(0);S->SetMaxFractionalDigits(FMath::Clamp(int32(Decimals),0,6));
+			S->SetDelta(Decimals<=0?1.:FMath::Pow(10.,-Decimals));
+			if(Value.IsValid()&&Value->TryGetNumber(Now)&&!S->HasKeyboardFocus()&&!FMath::IsNearlyEqual(S->GetValue(),float(Now),1e-6f))
+			{S->bQuiet=true;S->SetValue(Now);S->bQuiet=false;}
+			// From here on it holds the row's own value, so what it reports is the person's doing.
+			S->bReady=true;
+		}
 	}
 }
 
@@ -275,6 +294,20 @@ void OKReaderPageItems::Reset()
 void UOKPageItemToggle::Changed(bool bNewChecked)
 {
 	if(UOKCharacterController* G=Owner.Get())Write(G,{Edit(Key,MakeShared<FJsonValueBoolean>(bNewChecked))});
+}
+
+// Dragging writes as it moves (the character follows the hand, like every other slider in the reader); typing a number
+// writes when it is committed. Refresh's own SetValue is quiet so it never writes back what it just read.
+void UOKPageItemSpin::Moved(float NewValue)
+{
+	if(bQuiet||!bReady)return;
+	if(UOKCharacterController* G=Owner.Get())Write(G,{Edit(Key,MakeShared<FJsonValueNumber>(NewValue))});
+}
+
+void UOKPageItemSpin::Committed(float NewValue,ETextCommit::Type CommitType)
+{
+	if(bQuiet||!bReady||CommitType==ETextCommit::Default)return;
+	if(UOKCharacterController* G=Owner.Get())Write(G,{Edit(Key,MakeShared<FJsonValueNumber>(NewValue))});
 }
 
 // Everything the reader has to write again when the language changes, in one place: the settings page's own

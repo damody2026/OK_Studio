@@ -55,6 +55,7 @@
       "name": "衣服", "name_id": "reader.page.clothes",
       "subs": [
         { "name": "穿著狀態", "name_id": "reader.sub.clothes_state", "sources": [{ "drawer": "Clothes" }] },
+        { "name": "套裝複製", "name_id": "reader.sub.outfit_copy", "builder": "outfit_copy" },
         { "name": "服裝", "name_id": "reader.sub.outfit", "sources": [{ "widget": "outfit_row" }, { "widget": "outfit_nav" }] },
         { "name": "外觀選擇", "name_id": "reader.sub.appearance_pick", "pickers": { "targets": ["clothes", "pattern", "emblem", "sub"], "properties": [] } },
         { "name": "顏色與設定", "name_id": "reader.sub.colour_settings", "pickers": { "targets": [], "properties": ["clothes"] } }
@@ -66,13 +67,17 @@
         { "name": "飾品", "name_id": "reader.sub.accessory", "sources": [{ "widget": "appearance_panel" }], "enter": "accessory_slot_scope",
           "own_buttons": [{ "label": "新增飾品欄位", "action": "add_accessory_slot" }] },
         { "name": "飾品顏色與位置", "name_id": "reader.sub.accessory_colour_pos", "pickers": { "targets": [], "properties": ["accessory", "飾品"] } },
+        { "name": "飾品位移", "name_id": "reader.sub.accessory_move", "builder": "accessory_move", "enter": "accessory_slot_scope" },
+        { "name": "飾品欄來源", "name_id": "reader.sub.accessory_source", "items": [{ "kind": "spin", "key": "acc_source.slot", "label_id": "reader.acc.source_slot" }, { "kind": "spin", "key": "acc_source.outfit", "label_id": "reader.acc.source_outfit" }, { "kind": "note", "label_id": "reader.acc.source_note" }] },
         { "name": "全部屬性", "name_id": "reader.sub.all_properties", "sources": [{ "widget": "property_panel" }], "enter": "all_properties" }
       ]
     },
     {
       "name": "角色資訊", "name_id": "reader.page.character",
       "subs": [
-        { "name": "角色", "name_id": "reader.sub.character", "sources": [{ "widget": "inspect_col" }], "enter": "show_inspect_col" }
+        { "name": "角色", "name_id": "reader.sub.character", "sources": [{ "widget": "inspect_col" }], "enter": "show_inspect_col" },
+        { "name": "角色參數", "name_id": "reader.sub.character_params", "items": [{ "kind": "text", "key": "chara.lastname", "label_id": "reader.chara.lastname" }, { "kind": "text", "key": "chara.firstname", "label_id": "reader.chara.firstname" }, { "kind": "text", "key": "chara.nickname", "label_id": "reader.chara.nickname" }, { "kind": "choice", "key": "chara.personality", "label_id": "reader.chara.personality" }, { "kind": "choice", "key": "chara.bloodType", "label_id": "reader.chara.blood_type" }, { "kind": "choice", "key": "chara.birthMonth", "label_id": "reader.chara.birth_month" }, { "kind": "choice", "key": "chara.birthDay", "label_id": "reader.chara.birth_day" }, { "kind": "spin", "key": "chara.club", "label_id": "reader.chara.club" }, { "kind": "spin", "key": "chara.voiceRate", "label_id": "reader.chara.voice_rate" }, { "kind": "note", "label_id": "reader.chara.save_note" }] },
+        { "name": "卡面重拍", "name_id": "reader.sub.card_face", "builder": "card_face" }
       ]
     },
     {

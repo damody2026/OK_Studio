@@ -467,6 +467,12 @@ private:
 	// 頭髮 › HairDeck 生成: a reference picture to generate hair from, a HairDeck hair file, keeping it in the card
 	// (HairDeckLabel says what the last step did, kept current by SyncAll).
 	void BuildHairDeckPage(UDreamWidget* Page);
+	// The accessory move window (OKReaderAccessoryPage.cpp).
+	void BuildAccessoryMovePage(UDreamWidget* Page);
+	// The outfit copy window (OKReaderAccessoryPage.cpp).
+	void BuildOutfitCopyPage(UDreamWidget* Page);
+	// Re-shooting the card picture (OKReaderCardFace.cpp).
+	void BuildCardFacePage(UDreamWidget* Page);
 	TWeakObjectPtr<UOKDreamControl> HairDeckLabel;
 	// 材質貼圖那页输入框里的路径，页面重建时留着（非同步读回来会重建一次）。
 	FString TexturePath;

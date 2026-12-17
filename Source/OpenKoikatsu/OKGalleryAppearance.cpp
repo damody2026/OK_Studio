@@ -89,6 +89,11 @@ int32 TargetCategory(const TSharedPtr<FJsonObject>& Target){
 void CopyPendingHeadEdits(const FKKCharacterFile& Source,FKKCharacterFile& Destination){
  Destination.LastName=Source.LastName;Destination.FirstName=Source.FirstName;Destination.Nickname=Source.Nickname;
  Destination.Sex=Source.Sex;Destination.Personality=Source.Personality;Destination.VoiceRate=Source.VoiceRate;
+ // The rest of the maker's character parameters, for the same reason as the names: these are edits the person has
+ // made and not saved yet, and an appearance operation rebuilds the card under them.
+ Destination.BloodType=Source.BloodType;Destination.BirthMonth=Source.BirthMonth;Destination.BirthDay=Source.BirthDay;Destination.Club=Source.Club;
+ // Which of them the person changed travels with the values: the rebuilt card must still know what to write.
+ Destination.EditedParameters=Source.EditedParameters;
  Destination.Face.ShapeValueFace=Source.Face.ShapeValueFace;Destination.Body=Source.Body;
 }
 UButton* Button(UWidgetTree* Tree,UHorizontalBox* Row,const FString& Label){auto* B=Tree->ConstructWidget<UButton>();auto* T=Tree->ConstructWidget<UTextBlock>();T->SetText(FText::FromString(Label));T->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",16));B->SetContent(T);Row->AddChildToHorizontalBox(B)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));return B;}
@@ -144,7 +149,10 @@ void UOKCharacterController::RunAppearanceRequest(TSharedRef<FJsonObject> Reques
  // ones (the catalog) finish inside the half second the bar waits before showing, so nothing flashes.
  // ok-extract reports no steps inside this action, so the bar sweeps and the step name says what it is doing.
  const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(bCatalog?TEXT("reader.appearance.busy_catalog"):TEXT("reader.appearance.busy_apply")));
- Busy->Report(-1.f,OKReaderT(bCatalog?TEXT("reader.appearance.busy_catalog_step"):TEXT("reader.appearance.busy_apply_step")));
+ // The catalogue's store (ok-extract appearance/catalog_cache.rs) is made once per installation: the first time it
+ // reads every zipmod (about a minute), every later start only lists them. Said, so the first wait is not a mystery.
+ const bool bFirstCatalog=bCatalog&&!FPaths::FileExists(Folder/TEXT("cache")/TEXT("catalog-v2.json"));
+ Busy->Report(-1.f,OKReaderT(bFirstCatalog?TEXT("reader.appearance.busy_catalog_first_step"):bCatalog?TEXT("reader.appearance.busy_catalog_step"):TEXT("reader.appearance.busy_apply_step")));
  double RequestOutfit=0;Request->TryGetNumberField(TEXT("outfit"),RequestOutfit);TArray<uint8> RequestClothes;RequestClothes.Append(ClothesStates,9);
  const double Queued=FPlatformTime::Seconds();
  Async(EAsyncExecution::ThreadPool,[Weak,Input,Output,Root,CardInput,CardOutput,RequestTarget,RequestOutfit,RequestClothes,CardJob,Queued,bCatalog,ContextSelection,ContextGeneration,Busy,Complete=MoveTemp(Complete)]() mutable {

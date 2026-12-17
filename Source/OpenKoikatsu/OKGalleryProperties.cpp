@@ -217,15 +217,19 @@ TArray<TSharedPtr<FJsonValue>> UOKCharacterController::HairColourOpsForStagedEdi
 // this week, and the two differ in what they know afterwards. An `edits` apply knows every new value (it sent them,
 // so it patches the rows in place); an `ops` apply does not -- the expansion happens in Rust and can touch fields no
 // row asked for -- so it drops the rows and lets the panel read them back from the card it just wrote.
-FString UOKCharacterController::ApplyPropertyOps(const TArray<TSharedPtr<FJsonValue>>& Ops){
- if(Ops.IsEmpty())return TEXT("No operation given");
+// One card-rewriting action, the way the composite actions go: a request to ok-extract, one write, the rows re-read
+// after. `Action` is `properties_apply` for an op list; the outfit windows send their own actions (`coordinate_copy`,
+// `coordinate_add`), which carry fields instead of ops. Everything else about the round trip -- the work card, the
+// busy flags, the status line, the re-read -- is the same, so it is one function rather than three copies.
+FString UOKCharacterController::ApplyCardAction(const FString& Action,const TArray<TSharedPtr<FJsonValue>>& Ops,const TMap<FString,TSharedPtr<FJsonValue>>& Fields){
+ if(Ops.IsEmpty()&&Fields.IsEmpty())return TEXT("No operation given");
  if(bPropertyBusy||bAppearanceBusy||bLoadInFlight||bAnimationPreparing)return TEXT("Busy; retry when the current work finishes");
  if(!Entries.IsValidIndex(SelectedIndex))return TEXT("No character loaded");
  if(!PendingProperties.IsEmpty())return TEXT("Apply or discard the staged property edits first");
  if(PropertySource!=Entries[SelectedIndex].Path||PropertyOutfit!=OutfitIndex)return TEXT("Character or outfit changed; reopen the detailed editor");
  const FString Folder=AppearanceWorkFolder(Entries[SelectedIndex].Path),Id=FGuid::NewGuid().ToString(EGuidFormats::Digits),Input=Folder/(Id+TEXT(".input.png")),Output=Folder/(Id+TEXT(".png"));
  auto CardJob=MakeShared<FOKAppearanceCardJob,ESPMode::ThreadSafe>(Selected);
- auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),TEXT("properties_apply"));R->SetStringField(TEXT("card"),Input);R->SetStringField(TEXT("output"),Output);R->SetStringField(TEXT("resources"),OKPortableSplitResources());R->SetNumberField(TEXT("outfit"),OutfitIndex);R->SetArrayField(TEXT("ops"),Ops);
+ auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),Action);R->SetStringField(TEXT("card"),Input);R->SetStringField(TEXT("output"),Output);R->SetStringField(TEXT("resources"),OKPortableSplitResources());R->SetNumberField(TEXT("outfit"),OutfitIndex);if(!Ops.IsEmpty())R->SetArrayField(TEXT("ops"),Ops);for(const auto& F:Fields)R->SetField(F.Key,F.Value);
  bPropertyBusy=true;bAppearanceBusy=true;if(PropertyPanel)PropertyPanel->SetIsEnabled(false);if(ShapePanel)ShapePanel->SetIsEnabled(false);
  if(PropertyStatus)PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.act_making"))));
  const int32 Selection=SelectedIndex,Generation=LoadGeneration,Outfit=OutfitIndex;
@@ -239,6 +243,10 @@ FString UOKCharacterController::ApplyPropertyOps(const TArray<TSharedPtr<FJsonVa
   if(G->PropertyStatus)G->PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.act_applied"))));
  },CardJob);
  return FString();
+}
+
+FString UOKCharacterController::ApplyPropertyOps(const TArray<TSharedPtr<FJsonValue>>& Ops){
+ return ApplyCardAction(TEXT("properties_apply"),Ops,{});
 }
 bool UOKCharacterController::PropertyInScope(const TSharedPtr<FJsonObject>& P) const{
  if(PropertyScope.IsEmpty())return true;

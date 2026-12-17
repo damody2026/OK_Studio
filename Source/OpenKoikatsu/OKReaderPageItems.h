@@ -5,6 +5,7 @@
 #include "Components/CheckBox.h"
 #include "Components/ComboBoxString.h"
 #include "Components/EditableTextBox.h"
+#include "Components/SpinBox.h"
 #include "OKReaderPageItems.generated.h"
 
 class UOKCharacterController;
@@ -77,6 +78,25 @@ public:
 	FString Key;
 	bool bColor=false;
 	UFUNCTION() void Committed(const FText& Typed,ETextCommit::Type CommitType);
+};
+
+// A number item the page builds itself (kind "spin"), for a registry key that no existing control shows: the range,
+// step and decimals come from the row's own metadata. "number" stays what it was -- the mirror of the control that
+// already carries that key -- so adding this kind changes no page that exists.
+UCLASS()
+class OPENKOIKATSU_API UOKPageItemSpin : public USpinBox
+{
+	GENERATED_BODY()
+public:
+	TWeakObjectPtr<UOKCharacterController> Owner;
+	FString Key;
+	bool bQuiet=false;
+	// A spin box reports a value change while it is being built, before Refresh has given it the row's value: that
+	// report said "the person set this to 0" and overwrote the card (2026-12-18, voiceRate; Docs/ERROR_LOG.md).
+	// Nothing it says counts until it has been shown the value it is supposed to hold.
+	bool bReady=false;
+	UFUNCTION() void Committed(float NewValue,ETextCommit::Type CommitType);
+	UFUNCTION() void Moved(float NewValue);
 };
 
 UCLASS()

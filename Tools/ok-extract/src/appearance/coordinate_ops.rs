@@ -37,7 +37,9 @@ pub(super) fn count(original:&[u8])->Result<usize,String>{
 ///
 /// **Found by the gate, not by reading**: the first version of this knife copied the blob only, and the gate that
 /// compares the new outfit against the one it came from is what printed those numbers.
-fn copy_sidecars(blocks:&mut BTreeMap<String,Vec<u8>>,src:usize,dst:usize)->Result<(usize,usize),String>{
+// `types` says which MaterialEditor object types to clone (1 clothes, 2 accessory) and `extra_slots` whether
+// MoreAccessories' set comes too: a copy of the clothes alone must not drag the accessories' rows with it.
+fn copy_sidecars(blocks:&mut BTreeMap<String,Vec<u8>>,src:usize,dst:usize,types:&[i64],extra_slots:bool)->Result<(usize,usize),String>{
  let Some(raw)=blocks.get("KKEx").cloned() else{return Ok((0,0))};
  let mut kkex=decode(&raw)?;
  // MaterialEditor: walk **every** packed list in its section rather than a list of names, and clone the rows that
@@ -54,7 +56,7 @@ fn copy_sidecars(blocks:&mut BTreeMap<String,Vec<u8>>,src:usize,dst:usize)->Resu
    for row in &list {
     let int=|k:&str|row.as_map().and_then(|m|m.iter().find(|(key,_)|key.as_str()==Some(k)).and_then(|(_,v)|v.as_i64()));
     let (Some(object),Some(coordinate))=(int("ObjectType"),int("CoordinateIndex")) else{continue};
-    if !matches!(object,1|2)||coordinate!=src as i64 {continue}
+    if !types.contains(&object)||coordinate!=src as i64 {continue}
     let Value::Map(m)=row else{continue};
     let mut copy:Vec<(Value,Value)>=m.clone();
     if let Some((_,v))=copy.iter_mut().find(|(k,_)|k.as_str()==Some("CoordinateIndex")){*v=Value::Integer((dst as i64).into());}
@@ -71,9 +73,96 @@ fn copy_sidecars(blocks:&mut BTreeMap<String,Vec<u8>>,src:usize,dst:usize)->Resu
  }
  // MoreAccessories: a new `<accessorySet type="dst">` holding the source set's accessory nodes verbatim. Text, not a
  // DOM rewrite, for the same reason `extra.rs` does it this way: unknown attributes of other plugins must survive.
- let extra=super::extra::clone_set(&mut kkex,src,dst)?;
+ let extra=if extra_slots {super::extra::clone_set(&mut kkex,src,dst)?} else {0};
+ // The sideloader's resolve rows, which say which zipmod item an id is. Without them a copied outfit's mod accessory
+ // opens as whatever another mod numbers the same -- measured on C001/C000: a new outfit copied from one wearing
+ // `Elysia_Hair` showed the id with no GUID beside it until these came along. `accessory_ops::apply` carries them for
+ // a slot copy; an outfit copy needs the same thing for every slot of the outfit.
+ if extra_slots {
+  let rows=super::accessory_ops::resolver_rows(&mut kkex)?;
+  let old:Vec<(Option<String>,Value)>=rows.iter().map(|r|(super::accessory_ops::row_property(r),r.clone())).collect();
+  for slot in 0..20+4096 {
+   let (from,to)=(super::accessory_ops::resolve_property(src,slot),super::accessory_ops::resolve_property(dst,slot));
+   let row=old.iter().find(|(p,_)|p.as_deref()==Some(from.as_str())).map(|(_,r)|r.clone());
+   if row.is_none()&&!old.iter().any(|(p,_)|p.as_deref()==Some(to.as_str())) {continue}
+   // The destination's own row goes first: two rows for one slot and the plugin reads the first.
+   rows.retain(|r|super::accessory_ops::row_property(r).as_deref()!=Some(to.as_str()));
+   if let Some(row)=row {
+    let mut v=match &row {Value::Binary(b)=>decode(b)?,v=>v.clone()};
+    super::set(&mut v,"Property",to.as_str().into())?;
+    rows.push(match row {Value::Binary(_)=>Value::Binary(encode(&v)?),_=>v});
+   }
+  }
+ }
  blocks.insert("KKEx".into(),encode(&kkex)?);
  Ok((rows,extra))
+}
+
+/// **Copying one outfit's clothes onto another outfit that already exists** (the original's 服裝複製 window). The
+/// destination keeps its number, so nothing that is keyed by outfit number moves: only the contents change.
+///
+/// What is copied, and why in this shape:
+/// - the `clothes` section of the destination's blob, always -- that is what "the clothes" means;
+/// - with `accessories`, the `accessory` section too, **and** MoreAccessories' `<accessorySet>` for that outfit,
+///   because an extra slot lives in both places and the two have to agree (`extra.rs`, `accessory_ops.rs`);
+/// - MaterialEditor's rows for what was copied (`ObjectType` 1 clothes, 2 accessory): the destination's own rows for
+///   those types are **removed first** and then the source's are cloned with the destination's `CoordinateIndex`.
+///   Appending without removing is what `copy_sidecars` may do for a brand new outfit, where there is nothing to
+///   remove; here it would leave two rows for one material and the plugin reads the first.
+///
+/// `makeup` is not touched: it is the outfit's own section in the blob but it is not clothes, and the original's
+/// window does not move it either.
+pub(super) fn copy(original:&[u8],src:usize,dst:usize,accessories:bool)->Result<Vec<u8>,String>{
+ if src==dst {return Err("來源和目的是同一套服裝".into());}
+ let count=count(original)?;
+ if src>=count||dst>=count {return Err(format!("服裝索引超出範圍（這張卡有 {count} 套）"));}
+ let mut blocks=blocks_from_card(original)?;
+ // Read the source's sections first: `sections` walks one outfit at a time, and the write below is on the other.
+ let mut taken:BTreeMap<String,Value>=BTreeMap::new();
+ {
+  let mut reading=blocks.clone();
+  super::properties::sections(&mut reading,src,|name,v|{
+   if name=="clothes"||(accessories&&name=="accessory"){taken.insert(name.to_string(),v.clone());}
+   Ok(())
+  })?;
+ }
+ if !taken.contains_key("clothes"){return Err("來源服裝沒有衣服資料".into());}
+ super::properties::sections(&mut blocks,dst,|name,v|{
+  if let Some(from)=taken.get(name){*v=from.clone();}
+  Ok(())
+ })?;
+ // The sidecars: drop the destination's rows for the copied object types, then clone the source's.
+ let types:&[i64]=if accessories {&[1,2]} else {&[1]};
+ let mut removed=0usize;
+ if let Some(raw)=blocks.get("KKEx").cloned() {
+  let mut kkex=decode(&raw)?;
+  if let Ok(data)=super::textures::section_data(&mut kkex){
+   let names:Vec<String>=data.as_map().into_iter().flatten().filter_map(|(k,_)|k.as_str().map(str::to_string)).collect();
+   for name in names {
+    let list=super::textures::packed(data,&name);
+    if list.is_empty(){continue}
+    let before=list.len();
+    let kept:Vec<Value>=list.into_iter().filter(|row|{
+     let int=|k:&str|row.as_map().and_then(|m|m.iter().find(|(key,_)|key.as_str()==Some(k)).and_then(|(_,v)|v.as_i64()));
+     let (Some(object),Some(coordinate))=(int("ObjectType"),int("CoordinateIndex")) else{return true};
+     !(types.contains(&object)&&coordinate==dst as i64)
+    }).collect();
+    if kept.len()==before {continue}
+    removed+=before-kept.len();
+    let mut packed_bytes=Vec::new();
+    rmpv::encode::write_value(&mut packed_bytes,&Value::Array(kept)).map_err(|e|e.to_string())?;
+    let Value::Map(m)=data else{return Err("MaterialEditor 資料格式錯誤".into())};
+    if let Some((_,slot))=m.iter_mut().find(|(k,_)|k.as_str()==Some(name.as_str())){*slot=Value::Binary(packed_bytes);}
+   }
+  }
+  // MoreAccessories: the destination's set goes away before the source's is cloned onto that number, because
+  // `clone_set` refuses to merge two sets (the plugin reads the first and the second would be silently dead).
+  if accessories {super::extra::remove_set(&mut kkex,dst)?;}
+  blocks.insert("KKEx".into(),encode(&kkex)?);
+ }
+ let (rows,extra)=copy_sidecars(&mut blocks,src,dst,types,accessories)?;
+ if std::env::var("OK_DIAG").is_ok(){eprintln!("ok-extract: coordinate_copy {src}->{dst} accessories={accessories} me_removed={removed} me_rows={rows} extra_slots={extra}");}
+ write_blocks(original,blocks)
 }
 
 /// Append one outfit, copied from `from` (default: the last one). Returns the new card bytes.
@@ -93,7 +182,7 @@ pub(super) fn append(original:&[u8],from:Option<usize>)->Result<Vec<u8>,String>{
  if !matches!(source,Value::Binary(_)){return Err("服裝資料格式錯誤".into());}
  slots.push(source);
  blocks.insert("Coordinate".into(),encode(&v)?);
- let (rows,extra)=copy_sidecars(&mut blocks,index,slots_len)?;
+ let (rows,extra)=copy_sidecars(&mut blocks,index,slots_len,&[1,2],true)?;
  if std::env::var("OK_DIAG").is_ok(){eprintln!("ok-extract: coordinate_add from={index} to={slots_len} me_rows={rows} extra_slots={extra}");}
  write_blocks(original,blocks)
 }
