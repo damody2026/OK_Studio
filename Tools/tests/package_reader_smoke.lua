@@ -93,6 +93,48 @@ local raw_call = smoke.caller(pkg, mcp)
 -- installation it is laid over). Those steps are then skipped and said to be skipped, rather than failed.
 local has_library = path.is_file(path.join(pkg, "Content/IndependentResources/base_v1/oklib.json"))
 
+-- **This walk changes the reader's settings on purpose** -- it switches the UI set, the language and the screen
+-- filter to prove each one survives a restart -- and those land in the stage's own ini files. 2026-12-17 it left
+-- `Filter=studio:16` (グリーンアクセント) behind: every photo taken from that package afterwards came out grey, and
+-- a package handed over in that state opens grey for the person who gets it. So the whole file is saved here and
+-- written back at the end, byte for byte (and deleted again if it did not exist). Saving the file rather than each
+-- setting covers whatever the walk touches, including settings added later that nobody remembers to restore.
+local SETTINGS = {}
+do
+  local builds = path.join(pkg, "Saved/StreetSocial/Build")
+  for _, name in ipairs(path.is_dir(builds) and path.list(builds) or {}) do
+    if name:sub(-6) == ".stage" then
+      local cfg = path.join(builds, name, "Windows/OpenKoikatsu/Saved/Config/Windows")
+      for _, ini in ipairs({ "GameUserSettings.ini", "OKReaderUi.ini" }) do
+        local full = path.join(cfg, ini)
+        local f = io.open(full, "rb")
+        SETTINGS[#SETTINGS + 1] = { path = full, before = f and f:read("a") or nil }
+        if f then f:close() end
+      end
+    end
+  end
+end
+local function restore_settings()
+  for _, s in ipairs(SETTINGS) do
+    if s.before then
+      local f = io.open(s.path, "wb"); if f then f:write(s.before); f:close() end
+    else
+      os.remove(s.path)
+    end
+  end
+end
+local function settings_left_as_found()
+  local wrong = {}
+  for _, s in ipairs(SETTINGS) do
+    local f = io.open(s.path, "rb"); local now = f and f:read("a") or nil; if f then f:close() end
+    if now ~= s.before then
+      wrong[#wrong + 1] = ("%s (%s)"):format(path.name(s.path),
+        s.before == nil and "did not exist before this walk" or (now == nil and "deleted" or "changed"))
+    end
+  end
+  return wrong
+end
+
 local pid = nil
 
 -- The card the walk uses, chosen before the reader starts: reader_launch opens it and loads it in 3D, and every
@@ -564,4 +606,18 @@ if pid then
 end
 
 stop()
+
+-- The reader writes its settings as it goes and again on the way out, so this runs after it has stopped.
+-- Reverse-tested 2026-12-17: with this line removed the step below goes FAIL and names both ini files.
+restore_settings()
+step("leaves the reader's settings as it found them", function()
+  if #SETTINGS == 0 then return true, "skipped: no stage settings to keep (nothing was there to change)" end
+  local wrong = settings_left_as_found()
+  if #wrong > 0 then
+    return false, "this walk changed settings the package keeps and they are still changed: "
+      .. table.concat(wrong, ", ") .. " -- a package handed over like this opens in whatever state the test left"
+  end
+  return true, ("%d settings file(s) back to what they were"):format(#SETTINGS)
+end)
+
 smoke.finish()

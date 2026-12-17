@@ -38,11 +38,32 @@ do
   end
   args.random = args.random and tonumber(args.random) or nil
   args.minutes = tonumber(args.minutes) or 20
+  args.shots_every = tonumber(args.shots_every) or 1
   args.seed = tonumber(args.seed) or 1
   assert(args.dir, 'say which folder to read with --dir')
 end
 
-local root = ok.root:gsub('\\', '/')
+-- `--root <folder>` 走打好的套件（预设是这棵 checkout）。交付前要验的是套件里的读卡器，不是开发树的。
+local root = (args.root or ok.root):gsub('\\', '/')
+local shots_every = args.shots_every
+if args.shots then args.shots = args.shots:gsub('\\', '/'); path.mkdir(args.shots) end
+-- 画面滤镜必须是原作預設：smoke 会把它换成グリーンアクセント来验那个功能，设定写进 stage 的
+-- `GameUserSettings.ini`；没还原就跑，件数照样对、画面却不是使用者会看到的那个（2026-12-17 的 12 张就是这样）。
+do
+  local builds = path.join(root, 'Saved/StreetSocial/Build')
+  local bad = {}
+  for _, name in ipairs(path.is_dir(builds) and path.list(builds) or {}) do
+    if name:sub(-6) == '.stage' then
+      local f = io.open(path.join(builds, name, 'Windows/OpenKoikatsu/Saved/Config/Windows/GameUserSettings.ini'), 'rb')
+      if f then
+        local filter = (f:read('a') or ''):match('Filter%s*=%s*([^\r\n]*)'); f:close()
+        if filter and filter ~= '' and filter ~= 'default' then bad[#bad + 1] = ('%s has Filter=%s'):format(name, filter) end
+      end
+    end
+  end
+  assert(#bad == 0, 'not on 原作預設: ' .. table.concat(bad, ', ')
+    .. ' -- run Tools/tests/package_reset_state.lua first')
+end
 local mcp = root .. '/Tools/ok-game-mcp/target/release/ok-game-mcp.exe'
 local slot_tool = 'C:/portable/OpenKoikatsu/Tools/lua/lua.exe'
 local slot_script = 'C:/portable/OpenKoikatsu/Tools/unreal_slot.lua'
@@ -221,10 +242,34 @@ local okrun, err = pcall(function()
       outcome = 'open-failed'
     else
       local _, st = call('reader_call', { action = 'state' }, port)
-      parts = st:match('"parts"%s*:%s*(%d+)') or ''
-      comps = st:match('"components"%s*:%s*(%d+)') or ''
-      zero = st:match('"zero_extent"%s*:%s*(%d+)') or ''
+      -- **栏位名是从 state 本身看来的，不是猜的**（2026-12-17 猜 `"parts"`，整轮拿回 `parts=?` 而每一行
+      -- 看起来都成功）：件数在 `accessory_parents.drawn_parts_num`；`components` 与 `zero_extent` 这两个
+      -- 栏位 state 里**根本没有** —— `too_small=` 是 OK 卡走查（oklib.rs 的 OKPARTS）的栏位，读卡器不印。
+      -- 留空字串而不是补 0：没量到就是没量到。
+      parts = st:match('"drawn_parts_num"%s*:%s*(%d+)') or ''
+      comps = ''
+      zero = ''
       if parts == '' then outcome = 'no-answer' end
+      -- `--shots <dir>`：每张卡存一张头部照。**件数这一类数字看不出「换成了错的东西」** —— 2026-12-17
+      -- 拾光同一套在两包之间从蝴蝶结发箍变成橘色帽子，件数只从 44 变 49，画面才看得出来。两轮跑同一批
+      -- 卡（同 seed）就能逐张比。`--shots-every N` 可以每 N 张存一张。
+      if args.shots and (opened % shots_every == 0) then
+        local pc = select(1, call('ui_press', { label = '正面' }, port))
+        local vc = select(1, call('ui_press', { label = '臉部' }, port))
+        if pc == 0 and vc == 0 then
+          local sc, stext = call('ui_screenshot', {}, port)
+          local shot = sc == 0 and (stext:match('([%a]:[^"\r\n]-%.png)') or stext:match('(%S+%.png)')) or nil
+          if shot then
+            local src = io.open(shot, 'rb')
+            if src then
+              local data = src:read('a'); src:close()
+              local safe = card:match('[^/]+$'):gsub('%.png$', ''):gsub('[^%w%-%_%.]', '_'):sub(1, 60)
+              local dst = io.open(('%s/%04d_%s.png'):format(args.shots, index, safe), 'wb')
+              if dst then dst:write(data); dst:close() end
+            end
+          end
+        end
+      end
     end
     opened = opened + 1
     -- Written before the next open: if that one kills the reader, this line is already on disk.
