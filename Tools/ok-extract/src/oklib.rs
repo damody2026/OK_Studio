@@ -3822,6 +3822,11 @@ fn open_outfits_reporting(lib: &Path, card: &[u8], what: &str, digest: bool) -> 
             crate::session::open(lib, Some(&temp.0), outfit).map(|_| ())
         };
         if let Err(e) = worn { errors.push(format!("outfit {outfit}: {e}")); }
+        // The open itself no longer fails on an unanswered question -- it draws her without those parts
+        // (okstrict::report_open_gaps) -- but **this gate still has to**: `ok_cards.lua verify` is this command, and a
+        // gap is a conversion bug. Taken after every open, because each open replaces what it reports.
+        let gaps = crate::okstrict::take_open_gaps();
+        if !gaps.is_empty() { errors.push(format!("outfit {outfit}: {}", crate::okstrict::failure(&temp.0, &gaps))); }
         opened += 1.0;
         tick(opened);
         for states in CLOTHES_STATE_VARIANTS {
@@ -3833,6 +3838,8 @@ fn open_outfits_reporting(lib: &Path, card: &[u8], what: &str, digest: bool) -> 
             let variant = crate::session::open(lib, Some(&temp.0), outfit).map(|_| ())
                 .or_else(|e| if e == crate::STATE_VARIANT_READ { Ok(()) } else { Err(e) });
             if let Err(e) = variant { errors.push(format!("outfit {outfit} clothes {states:?}: {e}")); }
+            let gaps = crate::okstrict::take_open_gaps();
+            if !gaps.is_empty() { errors.push(format!("outfit {outfit} clothes {states:?}: {}", crate::okstrict::failure(&temp.0, &gaps))); }
             drop(_variant);
             opened += 1.0;
             tick(opened);
@@ -5329,7 +5336,12 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                         card.display(), t0.elapsed().as_secs_f64());
                 }
                 println!("{parts_line}");
+                // The open itself no longer fails on an unanswered question (the card draws her without those parts,
+                // okstrict::report_open_gaps). **This check still has to**: a gap is a conversion bug, and this is one
+                // of the tools that is here to find them.
+                let gaps = crate::okstrict::take_open_gaps();
                 match result {
+                    _ if !gaps.is_empty() => { failed += 1; println!("OKHAIRCHECK fail\t{}\t{}", card.display(), crate::okstrict::failure(&card, &gaps)); }
                     Ok(text) => println!("OKHAIRCHECK ok\t{}\t{text}", card.display()),
                     Err(e) => { failed += 1; println!("OKHAIRCHECK fail\t{}\t{e}", card.display()); }
                 }

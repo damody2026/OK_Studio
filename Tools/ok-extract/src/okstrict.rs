@@ -303,6 +303,28 @@ fn shared() -> Option<Arc<Shared>> {
     }
 }
 
+/// The gaps of the OK-card open that just ran, for the tools that must still treat them as failures
+/// (`--oklib verify`, `hair-check`, `ok_cards.lua verify`). **The open itself no longer fails on them**: the user's
+/// rule is that an OK card always draws her and a mod part it cannot answer for is simply missing, never a card that
+/// does not exist (AGENTS.md; proven necessary on 2026-12-17, when one unrecorded question made every freshly
+/// converted card vanish). Degrading silently would be worse than failing, so `report_open_gaps` says it in both logs
+/// -- and the gate the failure used to be lives on in those tools, which is where a conversion bug belongs.
+static OPEN_GAPS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Says what this open could not answer, and remembers it for `take_open_gaps`. The open goes on.
+pub fn report_open_gaps(card: &Path, gaps: &[String]) {
+    let line = format!("ok-extract: {} opened without {} answer(s) its open asked for -- those parts are missing, \
+        the rest of her is drawn ({}): {}", card.display(), gaps.len(),
+        "ok-extract X:/NoGame --oklib seal <base library> <card> completes it",
+        gaps.iter().take(12).map(String::as_str).collect::<Vec<_>>().join("; "));
+    eprintln!("{line}");
+    crate::ffi::ffi_log(1, &line);
+    *OPEN_GAPS.lock().unwrap_or_else(|e| e.into_inner()) = gaps.to_vec();
+}
+
+/// The gaps of the last OK-card open, cleared by the read.
+pub fn take_open_gaps() -> Vec<String> { std::mem::take(&mut *OPEN_GAPS.lock().unwrap_or_else(|e| e.into_inner())) }
+
 /// The error of a strict open that had gaps.
 pub fn failure(card: &Path, gaps: &[String]) -> String {
     let shown: Vec<&str> = gaps.iter().take(12).map(String::as_str).collect();

@@ -5344,7 +5344,13 @@ fn open_unconfigured(game: &Path, card: Option<&Path>, outfit: i32) -> Result<Ok
                 .and_then(|b| crate::memosnap::seed(&b, kinds))
         };
         let made = crate::extract_session(game, card, outfit, None);
-        // An OK card's strict open (okstrict.rs) that needed what neither the card nor the shared resources hold fails.
+        // An OK card's strict open (okstrict.rs) that needed what neither the card nor the shared resources hold used
+        // to **fail the whole open**. It no longer does: the user's rule is that opening a card always draws her and a
+        // mod part nothing can answer for is simply missing (AGENTS.md). One unrecorded question used to take the
+        // whole character away -- on 2026-12-17 a conversion bug did exactly that to every freshly converted card, and
+        // to three of the cards shipped in CrowdAPNG. The gaps are said in both logs and kept for the tools that must
+        // still treat them as failures (`--oklib verify`, `hair-check`), because a gap is a conversion bug; what it is
+        // not is a reason to show the user nothing.
         if let (Some(strict), Some(c)) = (_pack.as_ref().and_then(crate::oklib::PackMount::strict), card) {
             let mut gaps = strict.gaps();
             // The parts the card was converted without (okAb: their zipmods were not on the converting machine) are
@@ -5353,7 +5359,7 @@ fn open_unconfigured(game: &Path, card: Option<&Path>, outfit: i32) -> Result<Ok
                 let absent = crate::card::card_file_bytes(c).map(|b| crate::oklib::absent_parts(&b)).unwrap_or_default();
                 gaps.retain(|g| !absent.contains(g));
             }
-            if !gaps.is_empty() { return Err(crate::okstrict::failure(c, &gaps)); }
+            if !gaps.is_empty() { crate::okstrict::report_open_gaps(c, &gaps); }
         }
         let mut sess = made?;
         sess.game_root = std::path::PathBuf::new();
