@@ -35,6 +35,9 @@ public:
 	static void ClearUserRoot();
 	static void ClearUserLocalLibrary();
 	static bool HasUserRoot();
+	// The user's folder, else DefaultGame.ini's (none under -NoGameRoot): what Get() puts in Root, without touching
+	// the class defaults -- safe from any thread.
+	static FString UserOrDefaultRoot();
 	static bool HasUserLocalLibrary();
 	// What Root and LocalLibrary are without the user's choice.
 	static FString DefaultRoot();

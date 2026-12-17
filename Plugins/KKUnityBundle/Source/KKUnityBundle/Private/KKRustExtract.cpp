@@ -1,4 +1,5 @@
 #include "KKRustExtract.h"
+#include "KKGameRoot.h"
 #include "KKPreviewLoadProfile.h"
 #include "Misc/ScopeExit.h"
 #include "Misc/ConfigCacheIni.h"
@@ -715,12 +716,9 @@ static void OKPrepareCardEnvironment()
 	const FString Current = FPlatformMisc::GetEnvironmentVariable(TEXT("OK_GAME_ROOT"));
 	if (Current.IsEmpty() || Current == Published)
 	{
-		FString GameRoot;
-		if (GConfig && !(GConfig->GetString(TEXT("OKGameRoot"), TEXT("Root"), GameRoot, GGameUserSettingsIni) && !GameRoot.IsEmpty())
-			&& !FParse::Param(FCommandLine::Get(), TEXT("NoGameRoot")))
-		{
-			GConfig->GetString(TEXT("/Script/KKSideloader.KKGameRoot"), TEXT("Root"), GameRoot, GGameIni);
-		}
+		// The user's folder (its own file since 2026-12-18: GameUserSettings.ini is emptied on every packaged start),
+		// else DefaultGame.ini's; -NoGameRoot leaves the latter out. KKGameRoot owns where it is kept.
+		const FString GameRoot = UKKGameRoot::UserOrDefaultRoot();
 		const FString Want = !GameRoot.IsEmpty() && FPaths::DirectoryExists(GameRoot / TEXT("mods")) ? GameRoot : FString();
 		if (Want != Current)
 		{
