@@ -483,11 +483,13 @@ void AOKStreetSocialScene::TickSchedules(){
   if((Fresh||Index!=Previous)&&Changes>0&&FPlatformTime::Seconds()>ChangeBudget){S.ScheduleTickAt=0;continue;} // her change waits for the next frame
   // In his sight when the game was saved, not with him (R2-02, SaveCalendar "near"): back where she stood, and from
   // there her block takes her like a block change he sees (she walks to it), not put at its place. With no block now
-  // she roams from her plan's start as before. After the frame budget: put back and then deferred, the next frame saw
-  // her fresh again and put her at her block's place.
+  // (a gap in her plan: the cafe closed at 22:00) she is put back too and roams from there -- out of the place's door
+  // first, walked, since he is by her. Put back only with a block, Lan roamed off from where the load had put her and
+  // was 233 m away (R2-02 live check, 2026-12-17). After the frame budget: put back and then deferred, the next frame
+  // saw her fresh again and put her at her block's place.
   if(Fresh)if(const FOKStreetStore::FWithHim* W=S.ResumeWithHim.Find(Id);W&&W->Mode==TEXT("near")){
-   if(Block){S.Agents[I-1].Position=W->Spot;S.Rotations[I]=FRotator(0,W->Yaw,0);S.PendingMoves.Remove(I);S.Commutes.Remove(I);Fresh=false;
-    UE_LOG(LogTemp,Display,TEXT("Street load: actor %d was in his sight, put back at %s; her %s block from there"),I,*W->Spot.ToCompactString(),*Block->Kind);}
+   S.Agents[I-1].Position=W->Spot;S.Rotations[I]=FRotator(0,W->Yaw,0);S.PendingMoves.Remove(I);S.Commutes.Remove(I);if(Block)Fresh=false;
+   UE_LOG(LogTemp,Display,TEXT("Street load: actor %d was in his sight, put back at %s; %s from there"),I,*W->Spot.ToCompactString(),Block?*FString::Printf(TEXT("her %s block"),*Block->Kind):TEXT("no block now, she roams"));
    S.ResumeWithHim.Remove(Id);}
   // Walked home by him (Outing.inl): in for the rest of that block. A class, shift or the night still takes her, and so
   // does a meeting with him that starts after she got home; the one she came home from does not (R6-102).
