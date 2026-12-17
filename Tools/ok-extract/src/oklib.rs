@@ -5658,6 +5658,36 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                 }
             }
         }
+        "prefab-dir" => {
+            // prefab-dir <zipmod|-> <ab> [main_data]: what the **prefab directory** of that bundle holds, and what
+            // `proves_no_meshes` concludes from it. That answer is a gate on an open: a replaying library model whose
+            // directory "proves" a prefab has no meshes never opens the bundle at all
+            // (`unity.rs` `meshes_for_maindata_with_clothes_kind`), so a directory that saw nothing costs the whole
+            // part -- for a head, the face texture with it, and a face with no texture is drawn black (2026-12-17,
+            // `Haruno Chika` and `小柴郡`). **An empty directory and a directory that lists other things are two
+            // different answers**, and nothing printed them apart. Tool only: it parses the archive, which an open
+            // with a library does not do.
+            let zip = PathBuf::from(args.get(1).ok_or("zipmod required")?);
+            let ab = args.get(2).ok_or("bundle path required (e.g. chara/x.unity3d)")?;
+            let Some(parsed) = crate::unity::parse_bundle_zip_cached(&zip, ab) else {
+                println!("OKPREFABDIR no-bundle\t{}\t{ab}", zip.display());
+                return Ok(());
+            };
+            let dir = parsed.prefab_directory();
+            println!("OKPREFABDIR\troots={}\tobjects={}\tmeshes={}", dir.roots.len(),
+                dir.objects.iter().map(std::collections::BTreeSet::len).sum::<usize>(), dir.meshes.len());
+            for (i, o) in dir.objects.iter().enumerate().take(4) {
+                let mut names: Vec<&str> = o.iter().take(8).map(String::as_str).collect();
+                if o.len() > names.len() { names.push("…"); }
+                println!("OKPREFABDIR\tfile{i}\t{}", names.join(","));
+            }
+            let mut meshes: Vec<&str> = dir.meshes.iter().take(10).map(String::as_str).collect();
+            if dir.meshes.len() > meshes.len() { meshes.push("…"); }
+            println!("OKPREFABDIR\tmeshes\t{}", meshes.join(","));
+            if let Some(main) = args.get(3) {
+                println!("OKPREFABDIR\tproves_no_meshes({main})\t{}", dir.proves_no_meshes(main));
+            }
+        }
         "migrations" => {
             // migrations <mods dir> [--dump]: every `<migrationInfo><info …>` in every zipmod under that folder,
             // counted by `migrationType`. **We only apply StripAll** (`mods.rs` `strip_all_manifest_for_game`), while
