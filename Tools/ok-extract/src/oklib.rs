@@ -5361,12 +5361,25 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             }
         }
         "guid" => {
-            // guid <GUID>...: which archive the index answers with, **through the open's own lookup**, so a question
+            // guid <library> <GUID>...: which archive the index answers with, **through the open's own lookup**, so a question
             // about a mod can be settled without opening a card and without searching the database's bytes (a byte
             // search cannot tell `Elysia_hair` from `Elysia_Hair`, which is the whole point since 2026-12-17). The
             // exact spelling wins; a stand-in of another case says so in its own line.
             // The library has to be open for the index to answer (`active_dir`), as every other subcommand does.
             let lib = lib.ok_or("library directory required: ok-extract <game> --oklib guid <library> <GUID>...")?;
+            // **A GUID in the library's place answers `none` for everything.** `lib` is args[1] and the GUIDs are
+            // args[2..], so `--oklib guid A B C` silently eats A, and with no library open the index answers nothing
+            // at all: every remaining GUID comes back "no archive of this installation declares it". That reads
+            // exactly like "the mod is not installed" and it is how this line kept concluding mods were missing when
+            // they were sitting in `mods/` (2026-12-17: acchairF, Evaan.Naruto.Mod, Falcon_Acc and
+            // com.nep.neptuniastuffreworks all answered `none`, then all answered `ok` once the library was passed).
+            if !lib.is_dir() {
+                return Err(format!(
+                    "the library directory must come first: ok-extract <game> --oklib guid <library> <GUID>...\n\
+                     got `{}`, which is not a directory -- if that is a GUID, every answer below would have been a\n\
+                     false `none`, because the index cannot answer with no library open",
+                    lib.display()));
+            }
             ensure_library(&lib)?;
             for guid in &args[2..] {
                 match crate::modsindex::guid_archive(&game.join("mods"), guid) {
@@ -5528,6 +5541,87 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             println!("OKLIB MODELS count={} bytes={} records={}", models.len(), bytes, models.iter().map(|m| m.1).sum::<usize>());
             for (q, n) in queries { println!("  {q:32} {n}"); }
         }
+        "migrations" => {
+            // migrations <mods dir> [--dump]: every `<migrationInfo><info …>` in every zipmod under that folder,
+            // counted by `migrationType`. **We only apply StripAll** (`mods.rs` `strip_all_manifest_for_game`), while
+            // Sideloader has three types (`MigrationType`: Migrate, MigrateAll, StripAll) and applies all of them, so
+            // an id a mod migrates reads here as "not installed" or "not in the list" while the game resolves it
+            // (2026-12-17, asked because 802+219 items came back as absent). --dump prints each entry.
+            let dir = PathBuf::from(args.get(1).ok_or("mods directory required")?);
+            if !dir.is_dir() { return Err(format!("{} is not a directory", dir.display())); }
+            let dump = args.iter().any(|a| a == "--dump");
+            let mut zips: Vec<PathBuf> = Vec::new();
+            let mut stack = vec![dir.clone()];
+            while let Some(d) = stack.pop() {
+                let Ok(entries) = std::fs::read_dir(&d) else { continue };
+                for e in entries.flatten() {
+                    let p = e.path();
+                    if p.is_dir() { stack.push(p); }
+                    else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("zipmod")) { zips.push(p); }
+                }
+            }
+            zips.sort();
+            println!("OKMIG archives={}", zips.len());
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            let with_any = AtomicUsize::new(0);
+            let rows: Vec<String> = {
+                use rayon::prelude::*;
+                zips.par_iter().flat_map_iter(|zip| {
+                    let mut out: Vec<String> = Vec::new();
+                    let Some(bytes) = crate::mods::zipmod_file_suffix(zip, "manifest.xml") else { return out.into_iter() };
+                    let text = String::from_utf8_lossy(&bytes).to_string();
+                    let Ok(doc) = roxmltree::Document::parse(&text) else { return out.into_iter() };
+                    let mut any = false;
+                    for info in doc.root_element().children()
+                        .filter(|n| n.has_tag_name("migrationInfo")).flat_map(|n| n.children())
+                        .filter(|n| n.has_tag_name("info"))
+                    {
+                        any = true;
+                        out.push(format!("{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                            info.attribute("migrationType").unwrap_or("Migrate"),
+                            info.attribute("category").unwrap_or(""),
+                            info.attribute("guidOld").unwrap_or("").trim(),
+                            info.attribute("guidNew").unwrap_or("").trim(),
+                            info.attribute("idOld").unwrap_or(""),
+                            info.attribute("idNew").unwrap_or(""),
+                            zip.display()));
+                    }
+                    if any { with_any.fetch_add(1, Ordering::Relaxed); }
+                    out.into_iter()
+                }).collect()
+            };
+            let mut by_type: BTreeMap<&str, usize> = BTreeMap::new();
+            for r in &rows { by_type.entry(r.split('\t').next().unwrap_or("?")).and_modify(|n| *n += 1).or_insert(1); }
+            println!("OKMIG archives_with_migrationinfo={} entries={}", with_any.load(Ordering::Relaxed), rows.len());
+            for (t, n) in &by_type {
+                println!("OKMIG type\t{t}\t{n}\t{}", if *t == "StripAll" { "applied by ok-extract" } else { "NOT applied by ok-extract" });
+            }
+            if dump { for r in &rows { println!("OKMIGROW\t{r}"); } }
+        }
+        "asset-check" => {
+            // asset-check <zipmod> <MainAB> <MainData>: is that bundle inside the archive, is that prefab inside the
+            // bundle, and how many meshes come out of it. **This is the layer the reader kept getting wrong**: an item
+            // the card names, whose mod is installed and whose list has the id, was reported as "its archive holds no
+            // mesh for it" without anyone ever asking the archive (2026-12-17). Four answers, each a different fix:
+            //   no-archive / no-bundle / no-prefab / meshes=N  (N=0 with the prefab present is OUR bug, not the mod's)
+            let zip = PathBuf::from(args.get(1).ok_or("zipmod path required")?);
+            let main_ab = args.get(2).ok_or("MainAB required (e.g. chara/yeeted/kea.unity3d)")?;
+            let main_data = args.get(3).ok_or("MainData required (the prefab name)")?;
+            if !zip.is_file() {
+                println!("OKASSET no-archive\t{}\t{main_ab}\t{main_data}", zip.display());
+            } else if let Some(bundle) = crate::unity::parse_bundle_zip_cached(&zip, main_ab) {
+                if !bundle.contains_prefab_unity(main_data) {
+                    println!("OKASSET no-prefab\t{}\t{main_ab}\t{main_data}", zip.display());
+                } else {
+                    let (meshes, _) = bundle.meshes_for_maindata(main_data);
+                    let names: Vec<&str> = meshes.iter().map(|m| m.name.as_str()).take(12).collect();
+                    println!("OKASSET meshes={}\t{}\t{main_ab}\t{main_data}\t{}",
+                        meshes.len(), zip.display(), names.join(","));
+                }
+            } else {
+                println!("OKASSET no-bundle\t{}\t{main_ab}\t{main_data}", zip.display());
+            }
+        }
         "mod-list" => {
             // mod-list <zipmod> [needle]: the list files inside a zipmod, and the rows of the csv ones (only rows
             // containing <needle> when given). **"The id is / is not in the mod's own list" has to be read, not
@@ -5545,7 +5639,10 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                         .filter(|l| needle.is_empty() || l.contains(&needle)).collect();
                     println!("  {name}  ({} bytes, {} row(s){})", bytes.len(), rows.len(),
                         if needle.is_empty() { String::new() } else { format!(" matching {needle}") });
-                    for row in rows.iter().take(40) { println!("      {}", row.trim_end()); }
+                    // No small cap: a 40-row cap silently hides the row you are looking for in any modpack list,
+                    // and "not printed" then reads as "not in the list" -- the exact mistake this is here to stop.
+                    for row in rows.iter().take(5000) { println!("      {}", row.trim_end()); }
+                    if rows.len() > 5000 { println!("      … {} more row(s) not printed", rows.len() - 5000); }
                 } else {
                     println!("  {name}  ({} bytes, a list bundle -- not a csv)", bytes.len());
                 }

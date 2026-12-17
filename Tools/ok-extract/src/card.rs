@@ -569,7 +569,12 @@ fn parse_resolve_blob(bytes: &[u8], out: &mut Vec<ResolveInfo>) {
     let Some(val) = val else {
         return;
     };
-    let mod_id = map_get(&val, "ModID").map(as_str).unwrap_or_default();
+    // **Trim the GUID the card wrote.** Cards carry stray whitespace around the ModID (`"Morimiya "`,
+    // `"[YueFengyu]柊筱娅 "`), and every lookup downstream is an EXACT match, so the index answers
+    // "no archive of this installation declares it" about a zipmod sitting in `mods/` -- the item then goes
+    // missing with the reader saying the mod is not installed (2026-12-17, measured on two mods over three
+    // cards). Only the ends: a GUID may legitimately contain spaces inside it.
+    let mod_id = map_get(&val, "ModID").map(as_str).unwrap_or_default().trim().to_string();
     if mod_id.is_empty() {
         return;
     }
@@ -2542,6 +2547,39 @@ impl SonGateStudio {
     pub(crate) fn begin(on: bool) -> Self { let before = son_gate_is_studio(); set_son_gate_studio(on); Self(before) }
 }
 impl Drop for SonGateStudio { fn drop(&mut self) { set_son_gate_studio(self.0); } }
+
+#[test]
+fn a_cards_guid_is_trimmed_at_the_ends_only_like_sideloader() {
+    // Cards carry stray whitespace around ModID and every lookup downstream is an exact match, so an installed
+    // mod read as "not in this installation" and the item went missing (2026-12-17: `"Morimiya "`,
+    // `"[YueFengyu]柊筱娅 "`). Sideloader trims on both sides -- `ResolveInfo.cs` `_guid = value?.Trim()`,
+    // `UniversalAutoResolver.cs` `guid = guid?.Trim()` before every `x.GUID == guid`.
+    let blob = |mod_id: &str| {
+        let val = rmpv::Value::Map(vec![
+            (rmpv::Value::from("ModID"), rmpv::Value::from(mod_id)),
+            (rmpv::Value::from("Slot"), rmpv::Value::from(901)),
+            (rmpv::Value::from("CategoryNo"), rmpv::Value::from(105)),
+            (rmpv::Value::from("Property"), rmpv::Value::from("outfit0.ChaFileClothes.ClothesTop")),
+        ]);
+        let mut bytes = Vec::new();
+        rmpv::encode::write_value(&mut bytes, &val).unwrap();
+        let mut out = Vec::new();
+        parse_resolve_blob(&bytes, &mut out);
+        out
+    };
+    for raw in ["Morimiya ", " Morimiya", "  Morimiya\t", "Morimiya"] {
+        let got = blob(raw);
+        assert_eq!(got.len(), 1, "{raw:?}");
+        assert_eq!(got[0].mod_id, "Morimiya", "{raw:?}");
+    }
+    // **Only the ends.** A GUID may contain spaces inside it, and collapsing those would point the lookup at
+    // nothing: the negative control for the trim.
+    assert_eq!(blob("giuls.sunshine accessories")[0].mod_id, "giuls.sunshine accessories");
+    assert_eq!(blob("  giuls.sunshine accessories  ")[0].mod_id, "giuls.sunshine accessories");
+    // Whitespace only is no GUID at all, and an empty ModID is dropped as before.
+    assert!(blob("   ").is_empty());
+    assert!(blob("").is_empty());
+}
 
 #[test]
 fn the_son_gate_is_open_outside_studio_and_closed_for_a_studio_add() {

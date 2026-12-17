@@ -3390,7 +3390,7 @@ impl ParsedBundle {
     fn accessory_color_use_unity(&self, prefab_name: &str) -> Option<AccessoryColorUse> {
         self.with_serialized(|files| accessory_color_use_in(files, prefab_name))
     }
-    fn contains_prefab_unity(&self, name: &str) -> bool {
+    pub(crate) fn contains_prefab_unity(&self, name: &str) -> bool {
         self.with_serialized(|files| files.iter().any(|file| {
             let roots = prefab_asset_roots(file);
             if !roots.is_empty() { return roots.contains_key(&name.to_ascii_lowercase()); }
