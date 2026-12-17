@@ -21,6 +21,7 @@ pub(crate) mod live_head;
 pub(crate) mod timings;
 mod live_head_ffi;
 pub(crate) mod catalog_watch;
+mod catalog_cache;
 #[cfg(test)]
 mod single_slot_tests;
 #[derive(Clone,Serialize,Deserialize)]
@@ -152,10 +153,6 @@ fn current_selection(original:&[u8],outfit:usize,targets:&[Target],items:&[Item]
  Ok(J::Object(out))
 }
 fn hash(data:&[u8])->String{format!("{:x}",Sha256::digest(data))}
-fn signature(root:&Path)->String{
- fn walk(p:&Path,out:&mut Vec<String>){if let Ok(rd)=crate::gamefs::read_dir(p){for e in rd.flatten(){let p=e.path();if p.ok_is_dir(){walk(&p,out)}else if let Ok(m)=e.metadata(){if p.extension().is_some_and(|e|e=="zipmod"||e=="unity3d"){out.push(format!("{}:{}:{:?}",p.display(),m.len(),m.modified().ok()));}}}}}
- let mut paths=Vec::new();walk(&root.join("abdata"),&mut paths);walk(&root.join("mods"),&mut paths);paths.sort();hash(paths.join("\n").as_bytes())
-}
 fn retain_active_sources(items:&mut Vec<Item>,index:&std::collections::HashMap<String,PathBuf>){
  let normal=|p:&str|p.replace('\\',"/").to_ascii_lowercase();
  items.retain(|item|item.guid.is_empty()||index.get(&item.guid).or_else(||index.iter().find(|(g,_)|g.eq_ignore_ascii_case(&item.guid)).map(|(_,p)|p)).is_some_and(|path|normal(&item.source)==normal(&path.to_string_lossy())));
@@ -163,19 +160,6 @@ fn retain_active_sources(items:&mut Vec<Item>,index:&std::collections::HashMap<S
 fn active_catalog(root:&Path,mut items:Vec<Item>)->Vec<Item>{
  let wanted=items.iter().filter(|i|!i.guid.is_empty()).map(|i|i.guid.clone()).collect();
  let index=crate::mods::find_guids(&root.join("mods"),Some(&wanted));retain_active_sources(&mut items,&index);items
-}
-fn catalog_disk(root:&Path,cache:&Path,sig:&str)->Result<Vec<Item>,String>{
- fs::create_dir_all(cache).map_err(|e|e.to_string())?;
- let path=cache.join(format!("catalog-v1-{sig}.json"));
- if let Ok(b)=crate::gamefs::read(&path){if let Ok(v)=serde_json::from_slice(&b){return Ok(active_catalog(root,v));}}
- let mut items=Vec::new();let allowed=targets().iter().map(|t|t.category).collect::<std::collections::HashSet<_>>();
- let mut add=|cat:crate::list::ChaListCatalog,guid:String,source:String|{for entry in cat.by_id.into_values(){if !allowed.contains(&entry.category_no){continue;}
-  let key=hash(format!("{sig}|{source}|{}|{}",entry.category_no,entry.id).as_bytes());items.push(Item{key,guid:guid.clone(),source:source.clone(),entry});}};
- add(crate::list::load_characustom_dir(&root.join("abdata/list/characustom")),String::new(),String::new());
- let mut zips=crate::mods::all_zipmods(&root.join("mods"));zips.sort();
- for zip in zips {let guid=crate::mods::guids_from_zipmod(&zip).into_iter().next().unwrap_or_default();add(crate::list::catalog_from_zipmod(&zip),guid,zip.to_string_lossy().into_owned());}
- items.sort_by(|a,b|(a.entry.category_no,&a.source,a.entry.id).cmp(&(b.entry.category_no,&b.source,b.entry.id)));
- fs::write(path,serde_json::to_vec(&items).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;Ok(active_catalog(root,items))
 }
 struct CachedCatalog {root:PathBuf,watch:catalog_watch::Watch,items:std::sync::Arc<Vec<Item>>}
 /// The one line that says how many items the panel is answered with. **A zero here used to be silent**: the request
@@ -208,11 +192,18 @@ fn catalog(root:&Path,cache:&Path)->Result<std::sync::Arc<Vec<Item>>,String>{
  let canonical=root.canonicalize().map_err(|e|e.to_string())?;
  // A cache hit says nothing when there is something to pick (one line per rebuild is enough, and the panel asks
  // once per card); an empty catalogue says it every time, because every one of those is a page drawn blank.
- if let Some(entry)=current.as_mut(){if entry.root==canonical&&!entry.watch.changed(){let items=entry.items.clone();drop(current);crate::mods::prepare_strip_all_migrations(root);if items.is_empty(){announce_catalog(root,&items);}return Ok(items);}}
+ if let Some(entry)=current.as_mut(){if entry.root==canonical&&!entry.watch.changed(){let items=entry.items.clone();drop(current);catalog_cache::prepare_migrations_later(root);if items.is_empty(){announce_catalog(root,&items);}return Ok(items);}}
  let mut watch=catalog_watch::Watch::new(&canonical);
  for _ in 0..3 {
-  let sig=signature(root);let items=std::sync::Arc::new(catalog_disk(root,cache,&sig)?);
-  if !watch.available()||!watch.changed(){announce_catalog(root,&items);*current=Some(CachedCatalog{root:canonical,watch,items:items.clone()});drop(current);crate::mods::prepare_strip_all_migrations(root);return Ok(items);}
+  // One installation-level store, per zipmod (appearance/catalog_cache.rs): only new and changed archives are read.
+  let allowed=targets().iter().map(|t|t.category).collect::<std::collections::HashSet<_>>();
+  let (built,timing)=catalog_cache::build(root,cache,&allowed)?;
+  let t=std::time::Instant::now();let items=active_catalog(root,built);let active_ms=t.elapsed().as_millis();
+  let items=std::sync::Arc::new(items);
+  let line=format!("ok-extract: appearance catalog timing list={}ms store_load={}ms read={}ms (archives read={} reused={} dropped={} waited_for_opens={}ms) store_write={}ms active={}ms store={}",
+   timing.list_ms,timing.load_ms,timing.read_ms,timing.read,timing.reused,timing.dropped,timing.waited_ms,timing.write_ms,active_ms,timing.store);
+  crate::ffi::ffi_log(0,&line);eprintln!("{line}");
+  if !watch.available()||!watch.changed(){announce_catalog(root,&items);*current=Some(CachedCatalog{root:canonical,watch,items:items.clone()});drop(current);catalog_cache::prepare_migrations_later(root);return Ok(items);}
  }
  Err("素材目錄持續變更，請等檔案更新完成後再試".into())
 }

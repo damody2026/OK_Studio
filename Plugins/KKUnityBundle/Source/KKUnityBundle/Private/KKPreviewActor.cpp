@@ -13065,6 +13065,16 @@ FString AKKPreviewActor::DisplayFilterLutProblem(const FString& Path, int32& Out
 	return FString();
 }
 
+// The filter is set again several times a second while the reader runs (walkthrough 2026-12-18 C6: four lines a
+// second); the line says something only when what it reports changed.
+static void SayDisplayFilter(const FString& Line)
+{
+	static FString LastSaid;
+	if (Line == LastSaid) return;
+	LastSaid = Line;
+	UE_LOG(LogTemp, Display, TEXT("%s"), *Line);
+}
+
 int32 AKKPreviewActor::SetDisplayFilter(const FString& LutPath, float Intensity)
 {
 	DisplayFilterLutPath = LutPath;
@@ -13085,8 +13095,8 @@ int32 AKKPreviewActor::SetDisplayFilter(const FString& LutPath, float Intensity)
 		}
 	// Two numbers, because "wrote 0 of 3" and "there was nothing to write to" are different answers and a
 	// single count cannot tell them apart.
-	UE_LOG(LogTemp, Display, TEXT("OK display filter set lut=%s strength=%.3f wrote=%d of %d post processes"),
-		LutPath.IsEmpty() ? TEXT("(none)") : *LutPath, Intensity, Wrote, Visited);
+	SayDisplayFilter(FString::Printf(TEXT("OK display filter set lut=%s strength=%.3f wrote=%d of %d post processes"),
+		LutPath.IsEmpty() ? TEXT("(none)") : *LutPath, Intensity, Wrote, Visited));
 	return Wrote;
 }
 
@@ -13108,8 +13118,8 @@ int32 AKKPreviewActor::SetDisplayFilterTexture(UTexture* Lut, const FString& Lab
 			++Visited;
 			if (ApplyDisplayFilterTexture((*It)->Settings, Lut, Label, Intensity)) ++Wrote;
 		}
-	UE_LOG(LogTemp, Display, TEXT("OK display filter set lut=%s strength=%.3f wrote=%d of %d post processes"),
-		Label.IsEmpty() ? TEXT("(none)") : *Label, Intensity, Wrote, Visited);
+	SayDisplayFilter(FString::Printf(TEXT("OK display filter set lut=%s strength=%.3f wrote=%d of %d post processes"),
+		Label.IsEmpty() ? TEXT("(none)") : *Label, Intensity, Wrote, Visited));
 	return Wrote;
 }
 
