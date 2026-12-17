@@ -336,6 +336,72 @@ bool OKDescribeRuntimeMaterialPart(OkSession* Session,int32 NativePart,FKKRuntim
  TSharedPtr<FJsonObject> Metadata;return DescribePart(Session,V,NativePart,Out,Metadata,Error);
 }
 
+static uint64 OKPreparedPixelBytes(const FKKRuntimePreparedTexture& T)
+{
+    uint64 Bytes=0;for(const auto& L:T.Mips)Bytes+=L.BGRA.GetAllocatedSize();return Bytes;
+}
+
+// **A character whose textures do not fit is drawn with smaller textures, never with none.**
+//
+// This used to `return Fail(...)`, which made `PrepareRuntimeMaterials` return false for the *whole* character -- and
+// every one of its six callers only logs that and carries on, so the result was a figure with no prepared textures at
+// all: 沙漠之鹰 came out black to the edge light. One card over the budget cost her entire appearance.
+//
+// Dropping the top mip of the largest texture halves its footprint and costs resolution, which is the kind of loss a
+// player can live with. The order is deliberate: normals and masks first, anything else next, and the face's or
+// body's own picture last, because that is the one the eye reads.
+//
+// Two things this must not break: `StorePreparedTexture` has already cached the full-size texture by then, so a later
+// load with more headroom still gets it; and `PixelIdentity` is the GPU texture cache's key, so it is recomputed --
+// otherwise a half-size texture would be served under the full-size one's key to every later character.
+void OKFitRuntimeTexturesToPixelBudget(FKKRuntimeMaterialData& D,uint64 Budget)
+{
+    if(D.PixelBytes<=Budget)return;
+    const uint64 Before=D.PixelBytes;
+    // 0 = a normal or a mask, 1 = anything else, 2 = the skin's own picture. A texture several parts share keeps the
+    // highest guard any of them asks for.
+    TArray<int32> Guard;Guard.Init(1,D.Textures.Num());
+    for(const auto& P:D.Parts)
+    {
+        const FString Role=P.Role.ToLower();
+        const bool bSkin=Role.Contains(TEXT("head"))||Role.Contains(TEXT("body"))||Role.Contains(TEXT("face"));
+        for(const auto& Tex:P.Textures)
+        {
+            if(!D.Textures.IsValidIndex(Tex.Texture))continue;
+            const FString Prop=Tex.Property.ToLower();
+            int32 Want=1;
+            if(Prop.Contains(TEXT("normal"))||Prop.Contains(TEXT("mask"))||Prop.Contains(TEXT("bump")))Want=0;
+            else if(bSkin&&Prop.Contains(TEXT("maintex")))Want=2;
+            Guard[Tex.Texture]=FMath::Max(Guard[Tex.Texture],Want);
+        }
+    }
+    TSet<int32> Touched;int32 Levels=0;
+    for(int32 Tier=0;Tier<=2&&D.PixelBytes>Budget;++Tier)
+    {
+        for(;;)
+        {
+            int32 Pick=INDEX_NONE;uint64 PickBytes=0;
+            for(int32 I=0;I<D.Textures.Num();++I)
+            {
+                if(Guard[I]!=Tier||D.Textures[I].Mips.Num()<=1)continue;
+                const uint64 Bytes=OKPreparedPixelBytes(D.Textures[I]);
+                if(Bytes>PickBytes){Pick=I;PickBytes=Bytes;}
+            }
+            if(Pick==INDEX_NONE||D.PixelBytes<=Budget)break;
+            auto& T=D.Textures[Pick];
+            const uint64 Was=OKPreparedPixelBytes(T);
+            T.Mips.RemoveAt(0);
+            T.PixelIdentity=RuntimeTextureIdentity(T);
+            D.PixelBytes=D.PixelBytes-Was+OKPreparedPixelBytes(T);
+            Touched.Add(Pick);++Levels;
+        }
+    }
+    UE_LOG(LogTemp,Warning,
+        TEXT("Runtime prepared textures did not fit: %llu MiB over a %llu MiB budget across %d textures; dropped %d level(s) from %d of them, now %llu MiB%s"),
+        Before/(1024ull*1024),Budget/(1024ull*1024),D.Textures.Num(),Levels,Touched.Num(),D.PixelBytes/(1024ull*1024),
+        D.PixelBytes>Budget?TEXT(" -- still over, nothing left to drop"):TEXT(""));
+}
+
 static bool CaptureRuntimeMaterials(OkSession* Session,TConstArrayView<FKKRuntimePalettePart> Parts,FKKRuntimeMaterialData& Out,FString& Error,bool bParallel){
  const double Start=FPlatformTime::Seconds();FKKRuntimeMaterialData D;D.WorkerThread=!IsInGameThread();
  const uint64 HashNs0=CaptureHashNs.load(),DecodeNs0=CaptureDecodeNs.load(),MipNs0=CaptureMipNs.load(),HashBytes0=CaptureHashBytes.load(),Texels0=CaptureTexels.load();
@@ -345,8 +411,14 @@ static bool CaptureRuntimeMaterials(OkSession* Session,TConstArrayView<FKKRuntim
  static const bool ParallelDefault=[]{TArray<FString> Options;FString Value=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_FIRSTLOAD"));Value.ParseIntoArray(Options,TEXT(","));for(FString& O:Options)O.TrimStartAndEndInline();return Options.Contains(TEXT("C5"))||Options.Contains(TEXT("all"));}();
  const bool Parallel=bParallel||ParallelDefault;
  struct FPendingTexture{int32 Index;FString Key,Hash;FKKRuntimeTextureSettings Settings;};TArray<FPendingTexture> Pending;
- TArray<TArray<uint8>> Sources;const auto& Bind=OKRuntimeNativeBindings();
+ TArray<TArray<uint8>> Sources;
+ // Index-aligned with Sources and D.Textures. A texture past the source-bytes budget keeps no copy of its bytes, so
+ // its Sources entry is empty while its length still has to be known: that length, the SHA-1 and the settings are
+ // what recognise it again.
+ TArray<int32> SourceLengths;
+ const auto& Bind=OKRuntimeNativeBindings();
  auto Fail=[&](const FString& Why){Error=Why;return false;};
+ bool bSourceBudgetSaid=false;
  for(const auto& Part:Parts){OkMeshView V{};if(Bind.part_at(Session,Part.NativePart,&V)!=0)return Fail(TEXT("Runtime material part unavailable"));
   FKKRuntimeMaterialPart P;TSharedPtr<FJsonObject> Metadata;if(!DescribePart(Session,V,Part.NativePart,P,Metadata,Error))return false;
   auto Add=[&](const FString& Property,const uint8* Bytes,int32 Length,bool Linear=false,bool Clamp=false){
@@ -375,15 +447,48 @@ static bool CaptureRuntimeMaterials(OkSession* Session,TConstArrayView<FKKRuntim
    FString Hash;{FCapturePhase HashPhase(CaptureHashNs);CaptureHashBytes.fetch_add(uint64(Length),std::memory_order_relaxed);
     Hash=FSHA1::HashBuffer(Bytes,Length).ToString();}
    int32 Index=INDEX_NONE;
-   for(int32 I=0;I<D.Textures.Num();++I)if(D.Textures[I].SourceHash==Hash&&D.Textures[I].Settings==S&&Sources[I].Num()==Length&&!FMemory::Memcmp(Sources[I].GetData(),Bytes,Length)){Index=I;break;}
-   if(Index==INDEX_NONE){const uint64 EncodedSize=uint64(DefaultCalculateSlackReserve(Length,1,true))*1;if(D.EncodedBytes+EncodedSize>EncodedBudget)return Fail(TEXT("Runtime encoded textures exceed budget"));
-    const FString PreparedKey=PreparedTextureKey(Hash,S);FKKRuntimePreparedTexture T;uint64 Pixels=0;
-    if(Parallel){T.SourceHash=Hash;T.Settings=S;Pending.Add({D.Textures.Num(),PreparedKey,Hash,S});}
-    else{
-     if(!PrepareSharedRuntimeTexture(PreparedKey,Hash,Bytes,Length,S,T,Error))return false;
-     for(const auto& L:T.Mips)Pixels+=L.BGRA.GetAllocatedSize();if(D.PixelBytes+Pixels>PixelBudget)return Fail(TEXT("Runtime prepared texture pixels exceed budget"));
+   // Two textures are the same one when the SHA-1 of their bytes, their length and their settings all match. The
+   // byte-for-byte comparison is kept wherever the copy is still around, but a texture past the source-bytes budget
+   // has no copy -- and failing to recognise it would prepare it again *and count its pixels twice*, pushing the
+   // pixel budget further over on exactly the card that was already too big.
+   for(int32 I=0;I<D.Textures.Num();++I){
+    if(D.Textures[I].SourceHash!=Hash||!(D.Textures[I].Settings==S)||SourceLengths[I]!=Length)continue;
+    if(Sources[I].Num()==Length&&FMemory::Memcmp(Sources[I].GetData(),Bytes,Length)!=0)continue;
+    Index=I;break;}
+   if(Index==INDEX_NONE){const uint64 EncodedSize=uint64(DefaultCalculateSlackReserve(Length,1,true))*1;
+    // **Over the source-bytes budget: prepare this one here and keep no copy, instead of abandoning the character.**
+    // This used to `return Fail(...)`, and Tohru's card is the one in 496 that tripped it -- for her the whole figure
+    // lost its textures over an accounting limit. These bytes are held only so the parallel pass below can read them
+    // (`Sources[Job.Index]`), so the one thing that cannot be done is drop them and still queue the work: preparing
+    // it on the spot is what keeps the peak where the budget wants it. The cost is this texture's decode on the
+    // calling thread, and that a later texture with identical bytes no longer dedups against it (the comparison at
+    // `:444` needs the copy), so at worst it is prepared twice.
+    const bool bKeepSource=D.EncodedBytes+EncodedSize<=EncodedBudget;
+    if(!bKeepSource&&!bSourceBudgetSaid)
+    {
+     bSourceBudgetSaid=true;
+     UE_LOG(LogTemp,Warning,TEXT("Runtime texture source bytes reached the %llu MiB budget at %d textures: the rest are prepared one at a time and not kept"),
+      EncodedBudget/(1024ull*1024),D.Textures.Num());
     }
-    Index=D.Textures.Num();D.Textures.Add(MoveTemp(T));TArray<uint8> Encoded;Encoded.Reserve(Length);Encoded.Append(Bytes,Length);D.EncodedBytes+=Encoded.GetAllocatedSize();Sources.Add(MoveTemp(Encoded));D.PixelBytes+=Pixels;
+    const FString PreparedKey=PreparedTextureKey(Hash,S);FKKRuntimePreparedTexture T;uint64 Pixels=0;
+    if(Parallel&&bKeepSource){T.SourceHash=Hash;T.Settings=S;Pending.Add({D.Textures.Num(),PreparedKey,Hash,S});}
+    else{
+     // A texture that will not decode costs that texture, not the character (the same reason as the parallel pass).
+     if(!PrepareSharedRuntimeTexture(PreparedKey,Hash,Bytes,Length,S,T,Error))
+     {
+      UE_LOG(LogTemp,Warning,TEXT("Runtime texture not prepared (%s %s): %s -- no texture, the material's own default for that property is used"),
+       *P.Name,*Property,*Error);
+      Error.Reset();T.SourceHash=Hash;T.Settings=S;T.Mips.Reset();
+      T.SourceWidth=T.SourceHeight=0;T.PixelIdentity.Reset();
+     }
+     // No budget check here: the parts are still being read, so there is nothing to choose between yet. Both paths
+     // are fitted together once every texture is in, below.
+     for(const auto& L:T.Mips)Pixels+=L.BGRA.GetAllocatedSize();
+    }
+    Index=D.Textures.Num();D.Textures.Add(MoveTemp(T));
+    TArray<uint8> Encoded;
+    if(bKeepSource){Encoded.Reserve(Length);Encoded.Append(Bytes,Length);D.EncodedBytes+=Encoded.GetAllocatedSize();}
+    Sources.Add(MoveTemp(Encoded));SourceLengths.Add(Length);D.PixelBytes+=Pixels;
    }P.Textures.Add({Property,Index});return true;
   };
   // The toon ramp is the character's (Koikatsu gives all of her materials one ramp, and the editor's own path always bound
@@ -416,10 +521,29 @@ static bool CaptureRuntimeMaterials(OkSession* Session,TConstArrayView<FKKRuntim
   const int32 Lanes=FMath::Min(Pending.Num(),FMath::Clamp(FTaskGraphInterface::Get().GetNumWorkerThreads()/4,2,8));
   ParallelFor(Lanes,[&](int32){for(int32 J=Next++;J<Pending.Num();J=Next++){const auto& Job=Pending[J];const auto& Source=Sources[Job.Index];FKKRuntimePreparedTexture T;
    if(PrepareSharedRuntimeTexture(Job.Key,Job.Hash,Source.GetData(),Source.Num(),Job.Settings,T,Errors[J]))D.Textures[Job.Index]=MoveTemp(T);else if(Errors[J].IsEmpty())Errors[J]=TEXT("Runtime texture preparation failed");}},EParallelForFlags::Unbalanced|EParallelForFlags::BackgroundPriority);
-  for(const FString& E:Errors)if(!E.IsEmpty())return Fail(E);
+  // **One texture that will not decode costs that texture, not the character.** This used to `return Fail(E)`, which
+  // left the whole figure with no prepared textures at all -- and the callers only log that.
+  //
+  // It is left with no mips rather than filled with a stand-in of our choosing, because the right stand-in is not
+  // ours to pick: a mask handed a white image makes the whole garment glow or vanish, and a normal map handed white
+  // is not a flat normal. The parent material was authored with the correct default for every one of its texture
+  // parameters, so the binding simply does not bind this one and that default stands (`OKCreateRuntimeSharedMaterial`).
+  for(int32 J=0;J<Errors.Num();++J)
+  {
+   if(Errors[J].IsEmpty())continue;
+   const auto& Job=Pending[J];
+   FKKRuntimePreparedTexture& T=D.Textures[Job.Index];
+   T.SourceHash=Job.Hash;T.Settings=Job.Settings;T.Mips.Reset();T.SourceWidth=T.SourceHeight=0;T.PixelIdentity.Reset();
+   FString Where;
+   for(const auto& P:D.Parts)for(const auto& Tex:P.Textures)if(Tex.Texture==Job.Index){Where=FString::Printf(TEXT("%s %s"),*P.Name,*Tex.Property);break;}
+   UE_LOG(LogTemp,Warning,TEXT("Runtime texture not prepared (%s): %s -- no texture, the material's own default for that property is used"),
+    Where.IsEmpty()?TEXT("not referenced by any part"):*Where,*Errors[J]);
+  }
   for(const auto& Job:Pending){for(const auto& L:D.Textures[Job.Index].Mips)D.PixelBytes+=L.BGRA.GetAllocatedSize();}
-  if(D.PixelBytes>PixelBudget)return Fail(TEXT("Runtime prepared texture pixels exceed budget"));
  }
+ // Both paths meet here, with every part read and every texture prepared: the only point where there is enough to
+ // choose what to shrink and what to protect.
+ OKFitRuntimeTexturesToPixelBudget(D,PixelBudget);
  D.PrepareMs=(FPlatformTime::Seconds()-Start)*1000;
  if(FPlatformMisc::GetEnvironmentVariable(TEXT("OK_LOAD_PROFILE"))==TEXT("1"))
   UE_LOG(LogTemp,Display,TEXT("OK runtime material phases textures=%d parallel=%d hash_ms=%.1f (%.1f MiB) decode_ms=%.1f (%.1f Mtexel) mips_ms=%.1f (summed over lanes, capture_ms=%.1f)"),

@@ -29,6 +29,10 @@ struct FKKRuntimeMaterialData {
 };
 struct OkSession;
 struct FKKRuntimePalettePart;
+// Shrinks the largest prepared textures (dropping top mips) until they fit the budget, instead of the capture
+// failing and leaving the character with no textures at all. Normals and masks go first, the skin's own picture
+// last. Public so a test can hand it a set that does not fit and check what comes back.
+KKRUNTIMEPOSE_API void OKFitRuntimeTexturesToPixelBudget(FKKRuntimeMaterialData&,uint64 Budget);
 KKRUNTIMEPOSE_API bool OKCaptureRuntimeMaterials(OkSession*,TConstArrayView<FKKRuntimePalettePart>,FKKRuntimeMaterialData&,FString& Error);
 // The same, every distinct texture decoded and mipped in parallel (what OK_FIRSTLOAD=C5 makes the default): for a load
 // the player waits on, off the game thread (the one-on-one scene's high model).
