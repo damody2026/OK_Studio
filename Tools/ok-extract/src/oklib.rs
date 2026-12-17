@@ -4846,7 +4846,19 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             };
             for card in &cards {
             let card = card.clone();
-            let session = match crate::session::open(&lib, Some(&card), outfit) {
+            // `OK_READER_LIB=<library>`: open it the way the reader opens an original card -- the library **and**
+            // the installation's zipmods (`open_with_zipmods`), which is neither of the two arms a single root
+            // gives. The arms disagree on this card: with the game alone the bottom is the zipmod's
+            // `cf_bot_succubus_d_*`, with the library alone the slot is empty, and the reader draws a third thing
+            // (`cf_bot_succubus_n_base`, a mesh that is in the bundle but not in the prefab the card names). A
+            // configuration nobody can reproduce from the command line is a configuration nobody can argue about
+            // (2026-12-17).
+            let session = match std::env::var_os("OK_READER_LIB") {
+                Some(reader_lib) => crate::oklib::open_with_zipmods(
+                    std::path::Path::new(&reader_lib), &lib, &card, outfit),
+                None => crate::session::open(&lib, Some(&card), outfit),
+            };
+            let session = match session {
                 Ok(s) => s,
                 Err(e) => { println!("PARTLISTCARD {} outfit={outfit} error={e}", card.display()); continue; }
             };
@@ -5869,6 +5881,16 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                 println!("OKHEADMESH\tdrawn={}\tdrawn_names={}\tin_prefab={}\tprefab_names={}\tbundle_names={}",
                     meshes.len(), uniq(&meshes), all.len(), uniq(&all), dir.meshes.len());
                 for m in &meshes {
+                    // Where the mesh sits, in the prefab's own space: two meshes of one garment can only be told
+                    // apart by name otherwise, and a name is what we are trying not to argue from (2026-12-17).
+                    let bounds = |axis: usize| {
+                        let vals: Vec<f32> = m.positions.iter().map(|p| p[axis]).collect();
+                        let lo = vals.iter().copied().fold(f32::INFINITY, f32::min);
+                        let hi = vals.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                        format!("{lo:.3}..{hi:.3}")
+                    };
+                    println!("OKHEADMESH bounds\t{}\tsub={}\tx={}\ty={}\tz={}", m.name, m.submesh_index,
+                        bounds(0), bounds(1), bounds(2));
                     println!("OKHEADMESH\t{}\tsub={}\tpath_id={}\trenderers={}\tmaterial={}\tshader={}\tverts={}",
                         m.name, m.submesh_index, m.path_id, m.renderer_names.join(","),
                         m.mat.as_ref().map(|x| x.name.as_str()).unwrap_or("-"),

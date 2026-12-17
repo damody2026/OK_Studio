@@ -5738,6 +5738,7 @@ impl ParsedBundle {
                     let Some(mesh_id) = props.get("m_Mesh").and_then(pptr_path_id) else {
                         continue;
                     };
+                    let listed = props.get("m_Materials").and_then(|m| m.as_array()).map(|a| a.len()).unwrap_or(0);
                     let mats: Vec<MeshMaterial> = props
                         .get("m_Materials")
                         .and_then(|m| m.as_array())
@@ -5746,6 +5747,25 @@ impl ParsedBundle {
                     if !mats.is_empty() {
                         renderer_mat.insert(object.path_id(), mats.clone());
                         mesh_mat.entry(mesh_id).or_insert(mats);
+                    } else if std::env::var_os("OK_DIAG").is_some() {
+                        // **Which of the three it is.** A renderer that ends up with no material can have an empty
+                        // `m_Materials`, or entries this installation cannot resolve (a dependency CAB it does not
+                        // have), and the part looks identical downstream: `"material": null`. Print how many the
+                        // asset lists and where each entry points, so "it has no material" can be told apart from
+                        // "we could not read its material" without guessing (2026-12-17,
+                        // `cf_bot_succubus_n_base` of `FATE - 尼托克丽丝.png` reached UE with `shader ""`).
+                        let refs: Vec<String> = props.get("m_Materials").and_then(|m| m.as_array())
+                            .map(|a| a.iter().map(|v| match references::PPtr::read(v) {
+                                Some(p) if p.file == 0 => format!("own:{}", p.path),
+                                Some(p) => format!("{}:{}", ser.externals.get(p.file as usize - 1)
+                                    .map(|e| e.path.as_str()).unwrap_or("?"), p.path),
+                                // Not "a file we do not have" but "not a PPtr at all as we read it": print what
+                                // the value actually is, since every other answer here is a guess without it.
+                                None => format!("unreadable:{:.120?}", v),
+                            }).collect())
+                            .unwrap_or_default();
+                        eprintln!("ok-extract: renderer with no material path_id={} mesh={mesh_id} listed={listed} \
+                            refs={refs:?}", object.path_id());
                     }
                 }
                 // MeshRenderer (23) has materials; MeshFilter (33) has m_Mesh.
