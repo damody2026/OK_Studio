@@ -454,6 +454,26 @@ if pid then
     return true, path.name(newest)
   end)
 
+  -- 6b. The reader's GPU page-fault fix is on (D3D12.OK.SwapBlocksBeforePoolRelease, an engine patch, turned on by
+  --     Config/DefaultEngine.ini, which in a package sits inside the pak). The engine says the value in effect once,
+  --     at its first descriptor-table build; absent means an engine without the patch, =0 means the ini line did not
+  --     reach it. Either way the package ships the 2026-12 crash (Docs/ERROR_LOG.md, 讀卡器殘留 GPU PageFault).
+  step("runs with the GPU page-fault fix on", function()
+    local dir = path.join(pkg, "Saved/Logs/CardReader")
+    local newest, when = nil, 0
+    for _, n in ipairs(path.is_dir(dir) and path.list(dir) or {}) do
+      local full = path.join(dir, n)
+      local at = path.mtime and path.mtime(full) or 0
+      if n:match("%.log$") and at >= when then newest, when = full, at end
+    end
+    if not newest then return false, "no reader log under " .. win(dir), "" end
+    local f = io.open(newest, "rb"); local text = f and f:read("a") or ""; if f then f:close() end
+    local v = text:match("SwapBlocksBeforePoolRelease=(%d) %(in effect")
+    if v == "1" then return true, path.name(newest) end
+    if v then return false, "SwapBlocksBeforePoolRelease=" .. v .. " in " .. path.name(newest) .. ": the DefaultEngine.ini line did not reach the engine", "" end
+    return false, "no 'SwapBlocksBeforePoolRelease=... (in effect' line in " .. path.name(newest) .. ": an engine without the patch", ""
+  end)
+
   -- 7. An ORIGINAL card (no okLc) in a package. A package has no game and no Content/IndependentResources/v1
   --    (the 4.8 GB split pack), and is not meant to: OK cards open from their own okLc plus base_v1, original
   --    cards do not open at all. So the refusal lands at the OPEN, long before any material or property apply,
