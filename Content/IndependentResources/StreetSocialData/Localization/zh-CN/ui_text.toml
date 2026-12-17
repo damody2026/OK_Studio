@@ -2219,6 +2219,7 @@ she_takes_photo = "{name}拿起手机拍了一张"
 she_sent_photo = "{name}传来一张照片：{caption}"
 not_sent_no_photo = "你手机里还没有能传的照片，刚才没传出去；之后拍了再传给他"
 photo_word = "照片"
+view_of = "{place}的样子"
 
 [ui.reading]
 read_hour_button = "读{book}一小时"

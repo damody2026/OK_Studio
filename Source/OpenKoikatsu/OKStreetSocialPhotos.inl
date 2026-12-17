@@ -42,15 +42,16 @@ static bool OKStreetSketchify(const FString& Path){
 
 // A picture was saved: filed (photo_taken), and sent to her phone thread when SendTo is a girl (she took it for him).
 // Place: where it was taken; her photo far from him is filed where she is (R2-04: sent after work from her shop).
-void AOKStreetSocialScene::PhotoFiled(const FString& File,const FString& Taker,const TArray<FString>& People,const FString& Topic,int32 SendTo,const FString& Album,const FString& Place){
+int32 AOKStreetSocialScene::PhotoFiled(const FString& File,const FString& Taker,const TArray<FString>& People,const FString& Topic,int32 SendTo,const FString& Album,const FString& Place){
  auto& S=*State;auto Request=OKRulesRequest(TEXT("photo_taken"));OKRulesPutExt(S,Request);
  const int64 Now=OKStreetMindNow(S);Request->SetNumberField(TEXT("minute"),double(Now%1440));Request->SetStringField(TEXT("file"),File);Request->SetStringField(TEXT("place"),Place.IsEmpty()?PlaceHere(S.Male):Place);
  Request->SetStringField(TEXT("taker"),Taker);Request->SetStringField(TEXT("topic"),Topic);Request->SetStringField(TEXT("album"),Album);
  TArray<TSharedPtr<FJsonValue>> In;for(const FString& P:People)In.Add(MakeShared<FJsonValueString>(P));Request->SetArrayField(TEXT("people"),In);
- const TSharedPtr<FJsonObject> Out=OKRulesEval(S,Request);if(!Out.IsValid())return;
- auto Candidate=S.Store;OKRulesTakeExt(Candidate,*Out);if(!CommitStore(MoveTemp(Candidate)))return;
+ const TSharedPtr<FJsonObject> Out=OKRulesEval(S,Request);if(!Out.IsValid())return 0;
+ auto Candidate=S.Store;OKRulesTakeExt(Candidate,*Out);if(!CommitStore(MoveTemp(Candidate)))return 0;
  UE_LOG(LogTemp,Display,TEXT("Street photo: filed #%d by %s (%s) %s"),int32(Out->GetNumberField(TEXT("id"))),*Taker,*Topic,*File);
  if(SendTo!=INDEX_NONE)SendPhoto(Taker,SendTo,MakeShared<FJsonValueNumber>(Out->GetNumberField(TEXT("id"))));
+ return int32(Out->GetNumberField(TEXT("id")));
 }
 
 // She takes a photo (the AI said so): the view as it is, without the game's panels; filed once it is on disk.
@@ -69,7 +70,10 @@ bool AOKStreetSocialScene::HerPhoto(int32 Girl,const FString& Topic,const FStrin
 // gaze a little upward (the view: the sky, the moon, the street); on a photo walk or a drawing, from him to her or her view.
 static void OKStreetPhotoView(AOKStreetSocialScene* Scene,const FOKStreetSceneState& S,const FOKStreetSceneState::FHerPhoto& P,FVector& Loc,FRotator& Rot){
  FVector Her=S.Agents[P.Girl-1].Position+FVector(0,0,150),Him=S.Male+FVector(0,0,155);
- OKGetCrowdRuntimeBonePosition(Scene,P.Girl,TEXT("cf_j_head"),Her);{FVector H;if(OKGetCrowdRuntimeBonePosition(Scene,0,TEXT("cm_j_head"),H)||OKGetCrowdRuntimeBonePosition(Scene,0,TEXT("cf_j_head"),H))Him=H;}
+ // Her head bone, when it is where she is: far from him her pose is not kept up and the bone was 350 m off (the lens
+ // went into another building, R2-04 A).
+ {FVector H;if(OKGetCrowdRuntimeBonePosition(Scene,P.Girl,TEXT("cf_j_head"),H)&&FVector::Dist2D(H,S.Agents[P.Girl-1].Position)<300.f)Her=H;}
+ {FVector H;if(OKGetCrowdRuntimeBonePosition(Scene,0,TEXT("cm_j_head"),H)||OKGetCrowdRuntimeBonePosition(Scene,0,TEXT("cf_j_head"),H))Him=H;}
  FVector Gaze=FRotator(0,S.Rotations[P.Girl].Yaw+90.f,0).Vector(); // her forward is facing yaw + 90
  // The view (the moon, what she drew) is not him: when she is turned to him (they were talking), it is the other way.
  if(P.Subject==TEXT("scene")&&FVector::DotProduct(Gaze,(Him-Her).GetSafeNormal2D())>.5f)Gaze=(Her-Him).GetSafeNormal2D();
@@ -79,6 +83,12 @@ static void OKStreetPhotoView(AOKStreetSocialScene* Scene,const FOKStreetSceneSt
  if(P.ByHim){Portrait(Him,Her);return;}
  if(P.Subject==TEXT("him")){Portrait(Her,Him);return;}
  if(P.Subject==TEXT("both")){const FVector Mid=(Her+Him)*.5f;Loc=Mid+Gaze*90.f+FVector(0,0,15);Rot=(Mid-Loc).Rotation();return;}
+ // Of a place (her shop, R2-04 A): across the room she is in, toward its far corner, a little down (it was the street
+ // out of the café door).
+ if(!P.Place.IsEmpty())if(const FOKStreetPlace* Pl=OKStreetFindPlace(P.Place)){const FVector Feet=S.Agents[P.Girl-1].Position;const FBox* In=nullptr;
+  for(const FBox& B:Pl->Rooms)if(B.ExpandBy(50.f).IsInside(Feet)){In=&B;break;}
+  if(In){FVector Far=Feet;float Best=-1.f;for(int32 C=0;C<4;++C){const FVector Corner(C&1?In->Max.X:In->Min.X,C&2?In->Max.Y:In->Min.Y,Feet.Z);const float D=FVector::Dist2D(Corner,Feet);if(D>Best){Best=D;Far=Corner;}}
+   const FVector Dir=(Far-Feet).GetSafeNormal2D();Loc=Her-Dir*20.f;Rot=FRotator(-8.f,Dir.Rotation().Yaw,0);return;}}
  Loc=Her+Gaze*30.f;Rot=FRotator(P.Drawing?-5.f:15.f,Gaze.Rotation().Yaw,0);
 }
 
@@ -102,12 +112,16 @@ static void OKStreetHoldShotsWhileMinimized(UWorld* World,ELevelTick,float){
 void AOKStreetSocialScene::TickPhotos(){
  {static bool Bound=false;if(!Bound){FWorldDelegates::OnWorldPostActorTick.AddStatic(&OKStreetHoldShotsWhileMinimized);Bound=true;}}
  auto& S=*State;const double Now=SceneTime();
- // Point the camera for the next photo, take it the frame after (the camera moves in this frame's tick).
- for(auto& P:S.HerPhotos)if(!P.Requested&&S.Agents.IsValidIndex(P.Girl-1)&&!FScreenshotRequest::IsScreenshotRequested()){
-  if(S.PhotoViewUntil<Now){OKStreetPhotoView(this,S,P,S.PhotoViewLoc,S.PhotoViewRot);S.PhotoViewUntil=Now+.6;break;}
-  if(Now-(S.PhotoViewUntil-.6)>.1){FScreenshotRequest::RequestScreenshot(P.Path,false,false);P.Requested=true;P.At=Now;}
-  break;}
- for(int32 K=S.HerPhotos.Num()-1;K>=0;--K){const auto P=S.HerPhotos[K];if(!P.Requested)continue;
+ // Taken by a lens of its own where the phone is held (OKStreetSocialPhotoShot.inl): his view stays his.
+ TickPhotoShot();
+ for(int32 K=S.HerPhotos.Num()-1;K>=0;--K){const auto P=S.HerPhotos[K];if(!P.Requested||P.Path==S.ShotPhoto)continue;
+  // Not taken (the city there not loaded in time, nothing in it): what she said she would send waits (for him to be
+  // near); one she said she was sending now is one she will send later; never "sent" with nothing (R2-04).
+  if(P.Failed){S.HerPhotos.RemoveAt(K);
+   if(P.LaterId>0)LaterDone(P.LaterId,TEXT("capture_failed"));
+   else if(P.Send&&S.Manifest.Characters.IsValidIndex(P.Girl)){auto Item=MakeShared<FJsonObject>();Item->SetStringField(TEXT("what"),TEXT("photo"));Item->SetStringField(TEXT("about"),P.Topic.IsEmpty()?FString(OKT(TEXT("ui.photos.photo_word"))):P.Topic);
+    Item->SetStringField(TEXT("when"),TEXT("unspecified"));Item->SetStringField(TEXT("channel"),TEXT("phone"));Item->SetStringField(TEXT("words"),P.Topic.IsEmpty()?FString(OKT(TEXT("ui.photos.photo_word"))):P.Topic);LaterAdd(P.Girl,Item);}
+   continue;}
   if(IFileManager::Get().FileSize(*P.Path)>1000&&Now-P.At>.5){S.HerPhotos.RemoveAt(K);
    const FString HerId=OKStreetStableId(S.Manifest.Characters[P.Girl]);
    // Her drawing (sketching ended): the view she drew, hers to keep or give (photos.rs drawing_made).
@@ -122,10 +136,12 @@ void AOKStreetSocialScene::TickPhotos(){
    // His, on a photo walk: of her at the stop.
    if(P.ByHim){PhotoFiled(P.Path,TEXT("him"),{HerId},P.Topic,INDEX_NONE,P.Album);continue;}
    TArray<FString> People;if(P.Subject!=TEXT("scene"))People.Add(TEXT("him"));if(P.Subject==TEXT("both"))People.Add(HerId);
-   PhotoFiled(P.Path,HerId,People,P.Topic,P.Send?P.Girl:INDEX_NONE,FString(),PlaceHere(S.Agents[P.Girl-1].Position));
-   // What she said she would send: it went (photo_send), a line from her with it, and closed (R2-04).
-   if(P.LaterId>0){const TSharedPtr<FJsonObject> Item=LaterDone(P.LaterId,TEXT("sent"));LaterSentNote(P.Girl,P.LaterId,Item);}}
-  else if(Now-P.At>5){S.HerPhotos.RemoveAt(K);UE_LOG(LogTemp,Warning,TEXT("Street photo: her picture was not saved (%s)"),*P.Path);if(P.LaterId>0)LaterDone(P.LaterId,TEXT("photo_failed"));}
+   const int32 Filed=PhotoFiled(P.Path,HerId,People,P.Topic,P.Send?P.Girl:INDEX_NONE,FString(),PlaceHere(S.Agents[P.Girl-1].Position));
+   // What she said she would send: it went (photo_send), a line from her with it, and closed (R2-04); taken ahead of
+   // time (her shop before she leaves it): kept for when it is due.
+   if(P.LaterId>0&&!P.Send)LaterDone(P.LaterId,Filed>0?TEXT("shot"):TEXT("capture_failed"),INDEX_NONE,FString(),Filed);
+   else if(P.LaterId>0){const TSharedPtr<FJsonObject> Item=LaterDone(P.LaterId,TEXT("sent"));LaterSentNote(P.Girl,P.LaterId,Item);}}
+  else if(Now-P.At>5){S.HerPhotos.RemoveAt(K);UE_LOG(LogTemp,Warning,TEXT("Street photo: her picture was not saved (%s)"),*P.Path);if(P.LaterId>0)LaterDone(P.LaterId,TEXT("capture_failed"));}
  }
 }
 

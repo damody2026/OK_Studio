@@ -2219,6 +2219,7 @@ she_takes_photo = "{name} takes a photo with her phone"
 she_sent_photo = "{name} sent a photo: {caption}"
 not_sent_no_photo = "There is no photo on your phone you could send, so nothing went; send him one once you have taken it"
 photo_word = "a photo"
+view_of = "the view at {place}"
 
 [ui.reading]
 read_hour_button = "Read {book} for an hour"

@@ -2220,6 +2220,7 @@ she_takes_photo = "{name}拿起手機拍了一張"
 she_sent_photo = "{name}傳來一張照片：{caption}"
 not_sent_no_photo = "你手機裡還沒有能傳的照片，剛才沒傳出去；之後拍了再傳給他"
 photo_word = "照片"
+view_of = "{place}的樣子"
 
 [ui.reading]
 read_hour_button = "讀{book}一小時"
