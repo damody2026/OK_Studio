@@ -3895,5 +3895,5 @@
 - **驗證**（r2c1216 欄位 10 = 9/2 12:35，追洛天依之前）：
   - 反面：stage Integ1217C2（修前）讀欄位 10，goto girl 6，log「13:14 rest at girls_dorm (placed, 6159 from him)」：追的途中她被直接放進宿舍，追了 79 遊戲分鐘才在宿舍交誼廳追到。
   - 正面：stage Integ1217C3（修後）同一個欄位、同樣操作，log「13:14 leisure at cafeteria (walks, he is after her, 8914 from him)」：她離他 89 m、在視線外，用走的；42 遊戲分鐘就追到。
-  - 抵達停留：同一局追三月七（通勤中），log「arrived by actor 3, she stops for him 5 s (on her way)」，緊接著按 E 對話打開。**自由漫步那一支還沒遇到樣本**，續打時補。
+  - 抵達停留：同一局追三月七（通勤中），log「arrived by actor 3, she stops for him 5 s (on her way)」，緊接著按 E 對話打開。自由漫步那一支：R2 段 12（Play-20261217T091951）追在公園漫步的洛天依，log「arrived by actor 6, she stops for him 5 s (was strolling)」，按 E 對話打開；同段追通勤的貞德「arrived by actor 7, she stops for him 5 s (on her way)」。兩支都實機過。
   - 建置：game（隨 stage）＋editor 兩個目標都 Succeeded。
