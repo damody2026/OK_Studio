@@ -487,10 +487,17 @@ fn migrate_stage(root: &Path, up: &Update, moved: &mut usize, stayed: &mut Vec<S
             if sha_file(&dst).ok().as_deref() == Some(sha.as_str()) {
                 fs::remove_file(&src).map_err(|e| format!("{}: {e}", src.display()))?;
                 *moved += 1;
+                continue;
+            }
+            // the user's settings and saves win (the same rule as a changed settings file): the factory copy goes
+            // next to it as <name>.new and the user's moves in
+            let side = PathBuf::from(format!("{}.new", dst.display()));
+            if rel.starts_with("Windows/OpenKoikatsu/Saved/") && !side.exists() && fs::rename(&dst, &side).is_ok() {
+                // fall through to the move below
             } else {
                 stayed.push(format!("{o}/{rel}"));
+                continue;
             }
-            continue;
         }
         if let Some(d) = dst.parent() {
             fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
