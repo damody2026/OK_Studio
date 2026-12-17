@@ -98,6 +98,28 @@ end
 -- needs do not survive the argument list, the filter matches nothing, and every card then reads as CRASHED -- which
 -- is how this was caught (reverse test, 2026-12-17: a live pid came back false). Listing in CSV needs no quotes,
 -- and the pid is its own field, so `"N"` cannot match another column.
+-- **Before anything is measured, the process says which binary it is.** Not the arguments we passed, not the
+-- command line: 2026-12-17 measured the wrong program twice in one day -- once by sending a dozen requests into
+-- another line's running game, once by swapping an exe into a stage and never noticing the launcher still ran the
+-- old one (the command line carried the `-Stage` it had ignored). A reading taken from the wrong binary is worse
+-- than no reading, so a run whose exe is not under the root being tested is aborted, not counted.
+local function executable_of(pid)
+  local ps = ([[(Get-CimInstance Win32_Process -Filter "ProcessId = %d").ExecutablePath]]):format(pid)
+  local r = proc.run({ 'powershell', '-NoProfile', '-NonInteractive', '-Command', ps },
+    { capture = true, merge = true, timeout = 180 })
+  return ((r.stdout or ''):gsub('%s+$', ''):gsub('\\', '/'))
+end
+
+local function assert_under_root(pid, expected_root)
+  local exe = executable_of(pid)
+  if exe == '' then error(('cannot read the executable of pid %d: not measuring a process I cannot identify'):format(pid)) end
+  if not exe:lower():find(expected_root:lower(), 1, true) then
+    error(('pid %d runs %s, which is not under %s: that is a different program, so this run is not counted')
+      :format(pid, exe, expected_root))
+  end
+  return exe
+end
+
 local function alive(pid)
   if not pid then return false end
   local r = proc.run({ 'cmd', '/c', 'tasklist /NH /FO CSV' }, { capture = true, merge = true, timeout = 120 })
@@ -168,6 +190,7 @@ local crashes, opened, skipped = {}, 0, 0
 local okrun, err = pcall(function()
   assert(launch())
   io.write(('  reader pid %s on port %s\n'):format(tostring(launched_pid), tostring(port)))
+  io.write(('  it runs %s\n'):format(assert_under_root(launched_pid, root)))
   for index, card in ipairs(all) do
     if done[card] then skipped = skipped + 1 goto continue end
 
@@ -206,6 +229,7 @@ local okrun, err = pcall(function()
     if outcome == 'CRASHED' then
       io.write(('  *** the reader died on %s; relaunching and carrying on\n'):format(card))
       if not launch() then error(('could not relaunch after %s'):format(card)) end
+      assert_under_root(launched_pid, root)   -- the replacement has to be the same program too
     end
     ::continue::
   end

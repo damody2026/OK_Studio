@@ -50,5 +50,25 @@ case('a live pid reads as alive', true, my_pid ~= nil and alive(my_pid), 'lua.ex
 if sleeper then sleeper:close() end
 local _ = own
 
+-- 3 -------------------------------------------------------------------------
+-- The identity check: a process says which binary it is, and a binary outside the root under test is refused.
+-- Without this the sweep happily measures another line's game (2026-12-17, twice in one day).
+local function executable_of(pid)
+  local ps = ([[(Get-CimInstance Win32_Process -Filter "ProcessId = %d").ExecutablePath]]):format(pid)
+  local r = proc.run({ 'powershell', '-NoProfile', '-NonInteractive', '-Command', ps },
+    { capture = true, merge = true, timeout = 180 })
+  return ((r.stdout or ''):gsub('%s+$', ''):gsub('\\', '/'))
+end
+do
+  local t = proc.run({ 'cmd', '/c', 'tasklist /NH /FO CSV' }, { capture = true, merge = true, timeout = 120 })
+  local lua_pid = (t.stdout or ''):match('"lua%.exe","(%d+)"')
+  local exe = lua_pid and executable_of(tonumber(lua_pid)) or ''
+  case('a process names its own executable', true, exe ~= '', exe)
+  -- lua.exe here lives under this checkout, so the checkout root is accepted and a made-up root is refused.
+  local root = ok.root:gsub('\\', '/'):lower()
+  case('its exe is accepted under the right root', true, exe:lower():find(root, 1, true) ~= nil, root)
+  case('and refused under another root', false, exe:lower():find('x:/nowhere/at/all', 1, true) ~= nil, '')
+end
+
 if failures > 0 then io.write(('\n%d case(s) failed\n'):format(failures)); os.exit(1) end
 io.write('\nall cases passed\n')
