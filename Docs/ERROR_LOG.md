@@ -30048,3 +30048,12 @@ c09 26029 B / 512×512      c01 28974 B / 512×512
   3. 先加的護欄是「每一級 mip 驗 `BGRA.Num() == W*H*4`」。**它擋不住這個崩潰**：375×187×4 正好就是 280500，輸入完全合法。護欄留著擋別種壞資料，但它不是這一條的修復。
 - **測試的洞**：既有的 `MipsMatchTheReferenceResize` 比的是「快速折半路徑 vs 強制走一般 box」，而 **375×187 這種奇數尺寸兩邊都走 `ResizeGeneral`** —— 改壞那個 box，兩邊一起變，逐位元比還是綠的（用 mutation 實測過：把整數上取整改成下取整，它仍然 Success）。**它從來就擋不住 `ResizeGeneral` 自己的回歸**。補了 `KKRuntimeMipRange.spec.cpp`：直接掃 1..2048 邊長 × 四種長寬比 × 整條 mip 鏈的取樣範圍，斷言 `End <= Source`、不漏 texel、蓋滿來源；它的反面測試是紅的（弄壞整數上取整 → Fail，還原 → Success）。
 - **教訓**：`/fp:fast` 下，**浮點算出來的值不可以當成陣列索引或迴圈界線**，即使在嚴格 IEEE 下那個式子是精確的。界線用整數算，浮點只留給權重。另外，**`exit code 0` 不是測試結果**：自動化測試的結論在 `Saved/Logs/OpenKoikatsu.log` 的 `Test Completed. Result={...}`，導出的那份 log 裡只有 UBT 的 SDK 驗證。
+
+## 2026-12-17：一天之內量到別支程式兩次 —— 我信了「我傳了什麼」，沒問「它是什麼」
+
+- **第一次**：把十二組請求（開卡、兩次運鏡、兩次截圖、一次 `ui_exec`）發進**另一條線正在跑的街區**。`game_instances` 回的物件裡**沒有 `exe` 欄位**，我拿名字比對；而 ok-game-mcp 在 `OK_ROOT` 底下找不到實例時會**退到預設埠**，於是「有東西回應」被我讀成「我的讀卡器回應了」（我的那個其實已經崩了）。查自己的紀錄：`reader_call open`／`camera` 全回 `no_reader`（沒有作用），`ui_screenshot` 真的拍走了對方 36 張畫格（已刪），`ui_exec ok.Mat list` 真的跑了但只讀不寫，`game_*` 一個都沒呼叫過。
+- **第二次**：為了驗崩潰修正，把新建的 exe 換進一個新 tag 的 stage，開五次卡、**五次都崩**，數字還和舊 exe 的 30 秒一樣（31～35 秒）。差一點就回報「修了還是崩、根因判斷錯了」。拆穿它的是**崩潰轉儲落在哪個資料夾**：六份全在舊 stage 底下，我那個 stage 一份都沒有。原因是 `reader_launch` 的 `extra` 是「**給遊戲的參數，放在 `--` 之後**」（工具說明寫著），而 `-Stage` 是啟動器的參數 —— 它被丟給 Unreal 忽略掉，啟動器照樣挑 `newest`，**而命令列上還留著那個被忽略的 `-Stage`**，看起來像生效了。
+- **共同點**：兩次我都相信「我傳了什麼」。參數可以被忽略、命令列可以帶著一個沒有作用的旗標、「有回應」可以來自別人的行程。
+- **改法**：量之前**由行程自己回答它是哪支 exe** —— 用 pid 查 `ExecutablePath`，不在受測的 root 底下就中止、不算一次；查不到也中止（不替一個認不出來的行程作答）。放進 `Tools/tests/card_open_sweep.lua` 與拍照腳本（開第一張卡之前，以及讀卡器崩潰重啟之後各一次），反面測試在 `Tools/tests/test_card_open_sweep.lua`（行程報得出自己的 exe、對的 root 收、假的 root 拒）。
+- **附帶一條**：那支臨時 stage 用完要拆，`.stage` 裡有 junction ⇒ 先對每個連結各自 `cmd /c rmdir`、確認沒有殘留，才刪整個資料夾；事後再確認被連結的目標還在（`Content/CharacterCards`、`IndependentResources`、`KKPreview`）。遞迴刪會把目標一起帶走。
+- **還有一條**：換 exe 進 stage 這條路**本身行不通**。主專案的 exe（426,881,536 bytes）比 host 建的那支（364,515,328）大 62 MB，模組／外掛集合不同：它啟動時要 `/Paper2D`、`/AudioWidgets` 的資產，host 烘焙的 pak 裡沒有，於是死在 `SharedPointer.h:1133` 的 `IsValid()`，**根本沒走到開卡**。打包版的驗證只能用真的打包做。
