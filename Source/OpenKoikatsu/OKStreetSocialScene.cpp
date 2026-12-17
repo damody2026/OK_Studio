@@ -308,6 +308,7 @@ struct FOKStreetSceneState {
  TSet<int32> NowMeetingIds; // "I'm coming over now" meetings, booked for when he can be there: met face to face, kept (R6-256)
  TMap<int32,FIntPoint> HomeAfterWalk; // walked home by him: X = the minute she arrived, Y = until when she stays in (R6-102)
  // Who was with him in the save, by stable id, until each is put back (R3-238); the one who walks with him again, and until when it is tried.
+ FOKStreetStore::FRunningAct PendingAct;double PendingActAt=0;int64 PendingActResumeUntil=-1; // the activity going on at the save, settled once by this load (R2-03, Life.inl TickActivityWatch)
  TMap<FString,FOKStreetStore::FWithHim> ResumeWithHim;int32 ResumeFollow=INDEX_NONE;double ResumeFollowUntil=0;TArray<int32> ResumeParty;
  int32 HisShareGirl=INDEX_NONE;int64 HisShareAmount=0,HisShareMinute=-1; // his own part of the last bill with her (a treat she says next covers it)
  int32 FreeTalkTurns=0; // turns sent to the model (each sees the table as it is then)

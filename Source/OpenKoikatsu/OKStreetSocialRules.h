@@ -380,6 +380,9 @@ struct FOKStreetStore {
  // What was on their table then (paid; a dish still being made counts as served on load), and the place (R3-254).
  struct FTableDish { FString ItemId, Name, Her; bool ForHer = false; float Percent = 100.f; }; // Her: her stable id, "" for his
  TArray<FTableDish> Table; FString TablePlace;
+ // The activity going on then (R2-03): only recorded; the load settles it once, or its meal goes on at the table. Start:
+ // the game minute it began. An empty Id: none.
+ struct FRunningAct { FString Id, Kind, Her, Place; int64 Start = -1; }; FRunningAct RunningAct;
  // What was in the basket, not paid yet, the shop and the girl it was with: the bill comes again on load (R3-257).
  struct FCartItem { FString ItemId, Size, Sweetness, Ice, Girl; bool ForHer = false, HerOwn = false; }; // Girl: another girl's (party), stable id
  TArray<FCartItem> Cart; FString CartPlace, CartHer;
@@ -1412,6 +1415,7 @@ inline FString OKStreetWriteSave(const FOKStreetStore& Store) {
  {auto Calendar=MakeShared<FJsonObject>();Calendar->SetNumberField(TEXT("day"),Store.CalendarDay);Calendar->SetNumberField(TEXT("minute"),Store.CalendarMinute);
   if(Store.HasPlayerSpot){auto Spot=MakeShared<FJsonObject>();Spot->SetNumberField(TEXT("x"),Store.PlayerSpot.X);Spot->SetNumberField(TEXT("y"),Store.PlayerSpot.Y);Spot->SetNumberField(TEXT("z"),Store.PlayerSpot.Z);Spot->SetNumberField(TEXT("yaw"),Store.PlayerYaw);Spot->SetNumberField(TEXT("view"),Store.ViewYaw);Calendar->SetObjectField(TEXT("player"),Spot);}
   if(!Store.WithHim.IsEmpty()){TArray<TSharedPtr<FJsonValue>> With;for(const auto& W:Store.WithHim){auto O=MakeShared<FJsonObject>();O->SetStringField(TEXT("id"),W.Id);O->SetStringField(TEXT("mode"),W.Mode);O->SetNumberField(TEXT("x"),W.Spot.X);O->SetNumberField(TEXT("y"),W.Spot.Y);O->SetNumberField(TEXT("z"),W.Spot.Z);O->SetNumberField(TEXT("yaw"),W.Yaw);With.Add(MakeShared<FJsonValueObject>(O));}Calendar->SetArrayField(TEXT("with_him"),With);}
+  if(!Store.RunningAct.Id.IsEmpty()&&Store.RunningAct.Start>=0){auto O=MakeShared<FJsonObject>();O->SetStringField(TEXT("id"),Store.RunningAct.Id);O->SetStringField(TEXT("kind"),Store.RunningAct.Kind);O->SetStringField(TEXT("her"),Store.RunningAct.Her);O->SetStringField(TEXT("place"),Store.RunningAct.Place);O->SetNumberField(TEXT("start"),double(Store.RunningAct.Start));Calendar->SetObjectField(TEXT("running_activity"),O);}
   if(!Store.Table.IsEmpty()){TArray<TSharedPtr<FJsonValue>> TableRows;for(const auto& D:Store.Table){auto O=MakeShared<FJsonObject>();O->SetStringField(TEXT("item"),D.ItemId);O->SetStringField(TEXT("name"),D.Name);O->SetStringField(TEXT("her"),D.Her);O->SetBoolField(TEXT("for_her"),D.ForHer);O->SetNumberField(TEXT("percent"),D.Percent);TableRows.Add(MakeShared<FJsonValueObject>(O));}
    Calendar->SetArrayField(TEXT("table"),TableRows);Calendar->SetStringField(TEXT("table_place"),Store.TablePlace);}
   if(!Store.Cart.IsEmpty()){TArray<TSharedPtr<FJsonValue>> CartRows;for(const auto& L:Store.Cart){auto O=MakeShared<FJsonObject>();O->SetStringField(TEXT("item"),L.ItemId);O->SetStringField(TEXT("size"),L.Size);O->SetStringField(TEXT("sweetness"),L.Sweetness);O->SetStringField(TEXT("ice"),L.Ice);O->SetStringField(TEXT("girl"),L.Girl);O->SetBoolField(TEXT("for_her"),L.ForHer);O->SetBoolField(TEXT("her_own"),L.HerOwn);CartRows.Add(MakeShared<FJsonValueObject>(O));}
@@ -1588,6 +1592,10 @@ inline EOKStreetLoad OKStreetParseSave(const FString& Json, FOKStreetStore& Stor
    O->TryGetStringField(TEXT("mode"), W.Mode); O->TryGetNumberField(TEXT("yaw"), WYaw);
    W.Spot = FVector(WX, WY, WZ); W.Yaw = FMath::IsFinite(WYaw) ? float(WYaw) : 0.f; Store.WithHim.Add(MoveTemp(W));
   }
+  { const TSharedPtr<FJsonObject>* Run = nullptr; double Start = -1;
+   if ((*Calendar)->TryGetObjectField(TEXT("running_activity"), Run) && Run->IsValid() && (*Run)->TryGetStringField(TEXT("id"), Store.RunningAct.Id) && (*Run)->TryGetNumberField(TEXT("start"), Start) && FMath::IsFinite(Start) && Start >= 0) {
+    (*Run)->TryGetStringField(TEXT("kind"), Store.RunningAct.Kind); (*Run)->TryGetStringField(TEXT("her"), Store.RunningAct.Her); (*Run)->TryGetStringField(TEXT("place"), Store.RunningAct.Place); Store.RunningAct.Start = int64(Start); }
+   else Store.RunningAct = FOKStreetStore::FRunningAct(); }
   const TArray<TSharedPtr<FJsonValue>>* TableRows = nullptr;
   if ((*Calendar)->TryGetArrayField(TEXT("table"), TableRows)) for (const auto& V : *TableRows) {
    const TSharedPtr<FJsonObject> O = V.IsValid() ? V->AsObject() : nullptr; FOKStreetStore::FTableDish D; double P = 100;

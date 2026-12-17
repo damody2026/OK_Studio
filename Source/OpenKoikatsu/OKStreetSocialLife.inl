@@ -562,6 +562,32 @@ void AOKStreetSocialScene::TickActivityWatch(){
   const int32 Was=S.ActGirl;S.ActGirl=INDEX_NONE;
   if(!S.ActLover)ActivityAftermath(S.ActId,Was,S.ActStart);
  }
+ // The activity that went on when the game was saved (R2-03): looking at the sky with Lan by the fountain was saved and
+ // after the load it was gone, nothing settled. The rules (shop.rs activity_on_load) say once what this load does: it
+ // ended where the save was (settled now as cut short there, the same entry and notice as any end), or their meal goes
+ // on at its table and counts from when it began. Once settled the record is gone: saving again does not settle it twice.
+ if(!S.PendingAct.Id.IsEmpty()&&SceneTime()-S.PendingActAt>3.0){
+  const int32 G=CharacterOf(S.PendingAct.Her);const int64 Now=OKStreetMindNow(S);
+  auto Settle=[&](const TCHAR* Why){const FOKStreetStore::FRunningAct Run=S.PendingAct;S.PendingAct=FOKStreetStore::FRunningAct();S.PendingActResumeUntil=-1;
+   UE_LOG(LogTemp,Display,TEXT("Street load: %s with actor %d settled once, %lld minutes (%s)"),*Run.Id,G,Now-Run.Start,Why);
+   const bool Cut=S.ActCutShort,Timed=S.ActTimeCut;S.ActCutShort=true;ActivityAftermath(Run.Id,G,Run.Start);S.ActCutShort=Cut;S.ActTimeCut=Timed;
+   if(!S.FreeTalkNotice.IsEmpty()){S.Message=S.FreeTalkNotice;RefreshUI();}};
+  if(G==INDEX_NONE||G<=0||!S.Agents.IsValidIndex(G-1)){UE_LOG(LogTemp,Display,TEXT("Street load: %s with %s dropped, she is not here"),*S.PendingAct.Id,*S.PendingAct.Her);S.PendingAct=FOKStreetStore::FRunningAct();}
+  else if(S.PendingActResumeUntil<0){
+   if(S.ActGirl==INDEX_NONE){auto Ask=OKRulesRequest(TEXT("activity_on_load"));
+    auto Run=MakeShared<FJsonObject>();Run->SetStringField(TEXT("id"),S.PendingAct.Id);Run->SetStringField(TEXT("kind"),S.PendingAct.Kind);Run->SetStringField(TEXT("her"),S.PendingAct.Her);
+    Run->SetStringField(TEXT("place"),S.PendingAct.Place);Run->SetNumberField(TEXT("start"),double(S.PendingAct.Start));Ask->SetObjectField(TEXT("running"),Run);Ask->SetNumberField(TEXT("now"),double(Now));
+    if(S.Table.ContainsByPredicate([G](const FOKStreetDish& D){return D.Her==G;})){Ask->SetStringField(TEXT("table_her"),S.PendingAct.Her);Ask->SetStringField(TEXT("table_place"),S.MealPlace);}
+    const TSharedPtr<FJsonObject> Answer=OKRulesEval(S,Ask);const FString Action=Answer?Answer->GetStringField(TEXT("action")):FString(TEXT("settle"));
+    if(Action==TEXT("resume")){S.PendingActResumeUntil=Now+int64(Answer->GetNumberField(TEXT("wait_minutes")));
+     UE_LOG(LogTemp,Display,TEXT("Street load: %s with actor %d goes on at the table (till minute %lld to sit down again)"),*S.PendingAct.Id,G,S.PendingActResumeUntil);}
+    else if(Action==TEXT("settle"))Settle(TEXT("it ended at the save"));
+    else{UE_LOG(LogTemp,Display,TEXT("Street load: %s with actor %d dropped (%s)"),*S.PendingAct.Id,G,*Action);S.PendingAct=FOKStreetStore::FRunningAct();}}}
+  // Their meal went on: it counts from when it began, and settles as one meal when it ends.
+  else if(S.ActGirl==G&&!S.ActLover){UE_LOG(LogTemp,Display,TEXT("Street load: %s with actor %d went on, counted from minute %lld"),*S.PendingAct.Id,G,S.PendingAct.Start);
+   S.ActId=S.PendingAct.Id;S.ActStart=S.PendingAct.Start;S.PendingAct=FOKStreetStore::FRunningAct();S.PendingActResumeUntil=-1;}
+  else if(S.ActGirl==INDEX_NONE&&Now>=S.PendingActResumeUntil)Settle(TEXT("they did not sit down to it again"));
+ }
 }
 
 // 4-3 Her errand buys something there; a meeting of two friends brings them closer and each remembers the other.
