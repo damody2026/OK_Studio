@@ -15,8 +15,13 @@ bool FOKRuntimeMipsMatchTheReferenceResize::RunTest(const FString&)
     uint32 Seed = 0x9e3779b9u;
     auto Next = [&Seed](uint32 N) { Seed ^= Seed << 13; Seed ^= Seed >> 17; Seed ^= Seed << 5; return Seed % N; };
     int32 Compared = 0;
+    // 375x187 is the size the packaged card reader died on (2026-12-17), at index 280500 into 280500 bytes
+    // (375*187*4). The range is counted in integers now; these sizes run that whole chain through both paths.
+    // What this test cannot see is in KKRuntimeMipRange.spec.cpp: for an odd size both runs take the general box,
+    // so a defect inside the box changes both and the comparison stays green (checked by mutation, 2026-12-17).
     for (const FIntPoint Size : { FIntPoint(64, 64), FIntPoint(128, 32), FIntPoint(37, 11), FIntPoint(1, 9),
-                                  FIntPoint(16, 1), FIntPoint(5, 5), FIntPoint(2, 2), FIntPoint(1, 1) })
+                                  FIntPoint(16, 1), FIntPoint(5, 5), FIntPoint(2, 2), FIntPoint(1, 1),
+                                  FIntPoint(375, 187), FIntPoint(187, 93), FIntPoint(93, 46) })
     {
         for (const bool SRGB : { true, false })
         {

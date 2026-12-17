@@ -41,6 +41,15 @@ KKRUNTIMEPOSE_API bool OKDescribeRuntimeMaterialPart(OkSession*,int32 NativePart
 // needing editable pixels must create a private texture rather than mutate these.
 KKRUNTIMEPOSE_API UTexture2D* OKCreateRuntimePreparedTexture(const FKKRuntimePreparedTexture&,FString& Error);
 
+/// **Which source texels one output texel of a resize covers**, counted in integers: `[Begin, End)` along one axis,
+/// for output `Index` of `TargetSide`, over a source of `SourceSide`. `End` can never exceed `SourceSide` -- which is
+/// the whole point of it being here. The same range used to be read off `CeilToInt((Index+1)*SourceSide/TargetSide)`,
+/// exact in strict IEEE and one too many if a `/fp:fast` build lands a bit above the integer, and that one extra
+/// texel is a read a whole row past the source: the packaged card reader's crash of 2026-12-17
+/// (`Array index out of bounds: 280500 into an array of size 280500`, a 375x187 mip). Exposed so a test can walk
+/// every size a mip chain reaches, in the same build as the resize itself.
+KKRUNTIMEPOSE_API void OKRuntimeMipSampleRange(int32 Index,int32 SourceSide,int32 TargetSide,int32& Begin,int32& End);
+
 /** The character textures kept for a switch back; they hold a refcount, so GC cannot take them. */
 struct FKKRuntimeTextureKeepStats {int32 Entries=0,StaleEntries=0;int64 Bytes=0,StaleBytes=0;};
 KKRUNTIMEPOSE_API FKKRuntimeTextureKeepStats OKRuntimeTextureKeepStats();

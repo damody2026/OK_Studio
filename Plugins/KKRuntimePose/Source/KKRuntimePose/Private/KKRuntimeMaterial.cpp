@@ -121,6 +121,16 @@ FKKRuntimeTextureMip ResizeAligned(const FKKRuntimeTextureMip& A,int32 Width,int
  }
  return B;
 }
+}
+void OKRuntimeMipSampleRange(int32 Index,int32 SourceSide,int32 TargetSide,int32& Begin,int32& End)
+{
+	// `(a+b-1)/b` is the ceiling in integers. With `Index < TargetSide`, `(Index+1)*SourceSide <= TargetSide*SourceSide`,
+	// so `End <= SourceSide` holds whatever the compiler does to the doubles the weights are still taken from.
+	Begin=int32(int64(Index)*int64(SourceSide)/int64(TargetSide));
+	End=int32((int64(Index+1)*int64(SourceSide)+int64(TargetSide)-1)/int64(TargetSide));
+	if(End<=Begin)End=Begin+1; // a 1xN step down from a single texel still samples that one texel
+}
+namespace {
 FKKRuntimeTextureMip ResizeGeneral(const FKKRuntimeTextureMip& A,const FKKRuntimeTextureSettings& S,int32 Width,int32 Height){
  const TArray<double>& SRGBToLinear=SRGBToLinearTable();
  FKKRuntimeTextureMip B;B.Width=Width;B.Height=Height;B.BGRA.SetNumUninitialized(B.Width*B.Height*4);
@@ -128,7 +138,22 @@ FKKRuntimeTextureMip ResizeGeneral(const FKKRuntimeTextureMip& A,const FKKRuntim
   // Area box filter covers all texels, including odd dimensions and 1xN.
   const double X0=double(X)*A.Width/B.Width,X1=double(X+1)*A.Width/B.Width,Y0=double(Y)*A.Height/B.Height,Y1=double(Y+1)*A.Height/B.Height;
   double Sum[4]={};const double Area=(X1-X0)*(Y1-Y0);
-  for(int32 SY=FMath::FloorToInt(Y0);SY<FMath::CeilToInt(Y1);++SY)for(int32 SX=FMath::FloorToInt(X0);SX<FMath::CeilToInt(X1);++SX){
+  // **Which texels the box covers is counted in integers, not read off these doubles.** `(X+1)*A.Width/B.Width`
+  // is exactly `A.Width` for the last column in strict IEEE, so `CeilToInt` gave `A.Width` and the loop stopped in
+  // time -- but this module is built `/fp:fast`, and the shipped build does not divide: disassembling the staged
+  // 1217d binary shows one `divsd` per axis computing `1/B.Width` outside the loop and then `mulsd` for X0 and X1
+  // (same for Y). `1/187` and `1/93` are not exact, so that product can land a bit above the integer, `CeilToInt`
+  // says `A.Width+1`, and the last column of the last row reads at `((A.Height-1)*A.Width+A.Width)*4`, which is
+  // `A.Width*A.Height*4` -- exactly the array's length. That is the crash of 2026-12-17 (`Array index out of
+  // bounds: 280500 into an array of size 280500`, 375*187*4 = 280500, Background Worker, packaged reader, opening
+  // `遐蝶C1 By_Makise`). The integer ceiling `(a+b-1)/b` cannot exceed the source side whatever the compiler does
+  // with the doubles. The weights below still come from X0/X1/Y0/Y1, so the bytes written are the ones this
+  // resize has always written (`OKRuntimeMipsMatchTheReferenceResize` pins that, and
+  // `MipSampleRangeStaysInsideTheSource` pins the range itself).
+  int32 SY0=0,SY1=0,SX0=0,SX1=0;
+  OKRuntimeMipSampleRange(Y,A.Height,B.Height,SY0,SY1);
+  OKRuntimeMipSampleRange(X,A.Width,B.Width,SX0,SX1);
+  for(int32 SY=SY0;SY<SY1;++SY)for(int32 SX=SX0;SX<SX1;++SX){
    const double Weight=(FMath::Min(X1,double(SX+1))-FMath::Max(X0,double(SX)))*(FMath::Min(Y1,double(SY+1))-FMath::Max(Y0,double(SY)));
    for(int32 C=0;C<4;++C){const uint8 V=A.BGRA[(SY*A.Width+SX)*4+C];Sum[C]+=Weight*(C<3&&S.SRGB&&!S.EncodedMips?SRGBToLinear[V]:double(V)/255.);}
   }
@@ -136,6 +161,21 @@ FKKRuntimeTextureMip ResizeGeneral(const FKKRuntimeTextureMip& A,const FKKRuntim
   WriteResizedPixel(&B.BGRA[(Y*B.Width+X)*4],Mean,S.SRGB&&!S.EncodedMips);
  }return B;
 }
+/// **A mip whose bytes do not match its own size cannot be sampled**, and reading it is how the card reader died
+/// on 2026-12-17: `Array index out of bounds: 280500 into an array of size 280500` on a Background Worker, in this
+/// file, opening `遐蝶C1 By_Makise` in the packaged reader -- the index was exactly the length, so the read was one
+/// whole texel past a 375x187 source (70,125 texels). The sampling arithmetic itself was cleared: the same
+/// `CeilToInt((X+1)*A.Width/B.Width)` walked over every size a mip chain reaches (sides 1..4096, five aspect
+/// ratios, the clamp step and every halving, 194,635 steps) without once leaving the source, in Lua and again in
+/// MSVC with this build's own `/fp:fast /O2`. So the input is what is wrong, and a reader that takes the whole
+/// program down over one texture is the worse half of that: the user's rule is that a missing piece is missing and
+/// the character still comes out.
+bool MipMatchesItsOwnSize(const FKKRuntimeTextureMip& M)
+
+{
+	return M.Width>0&&M.Height>0&&int64(M.Width)*int64(M.Height)*4==int64(M.BGRA.Num());
+}
+
 FKKRuntimeTextureMip Resize(const FKKRuntimeTextureMip& A,const FKKRuntimeTextureSettings& S,int32 Width,int32 Height){
  const int32 KX=A.Width==Width?1:(A.Width==Width*2?2:0),KY=A.Height==Height?1:(A.Height==Height*2?2:0);
  if(KX&&KY&&!SlowMips())return ResizeAligned(A,Width,Height,KX,KY,S.SRGB&&!S.EncodedMips);
@@ -150,8 +190,24 @@ bool OKBuildRuntimeTextureMips(TArray<uint8> BGRA,int32 Width,int32 Height,const
  if(Width<=0||Height<=0||int64(Width)*Height*4!=BGRA.Num()||uint64(BGRA.Num())>OKRuntimeTextureDecodeLimit){Error=TEXT("Invalid runtime texture source pixels");return false;}
  FKKRuntimeTextureMip M;M.Width=Width;M.Height=Height;M.BGRA=MoveTemp(BGRA);
  int32 TargetWidth=Width,TargetHeight=Height;const int32 MaxSide=OKRuntimeTextureMaxSide();while(TargetWidth>MaxSide||TargetHeight>MaxSide){TargetWidth=FMath::Max(1,TargetWidth/2);TargetHeight=FMath::Max(1,TargetHeight/2);}
- if(TargetWidth!=Width||TargetHeight!=Height)M=Resize(M,Settings,TargetWidth,TargetHeight);
- TArray<FKKRuntimeTextureMip> Mips;Mips.Add(MoveTemp(M));while(Mips.Last().Width>1||Mips.Last().Height>1)Mips.Add(Resize(Mips.Last(),Settings,FMath::Max(1,Mips.Last().Width/2),FMath::Max(1,Mips.Last().Height/2)));
+ // Every level is checked, not only the one that came in: the crash read past a level the chain itself had made,
+ // so a chain that drifts is caught where it drifts and says which step, instead of taking the reader down.
+ auto Step=[&Settings,&Error](const FKKRuntimeTextureMip& From,int32 W,int32 H,FKKRuntimeTextureMip& Out)->bool{
+  if(!MipMatchesItsOwnSize(From)){
+   Error=FString::Printf(TEXT("Runtime mip %dx%d carries %d byte(s), not the %lld its size needs; not sampling it (step to %dx%d)"),
+    From.Width,From.Height,From.BGRA.Num(),int64(From.Width)*int64(From.Height)*4,W,H);
+   UE_LOG(LogTemp,Warning,TEXT("OK runtime texture: %s"),*Error);
+   return false;}
+  Out=Resize(From,Settings,W,H);
+  return true;};
+ if(TargetWidth!=Width||TargetHeight!=Height){FKKRuntimeTextureMip R;if(!Step(M,TargetWidth,TargetHeight,R))return false;M=MoveTemp(R);}
+ TArray<FKKRuntimeTextureMip> Mips;Mips.Add(MoveTemp(M));
+ while(Mips.Last().Width>1||Mips.Last().Height>1){
+  FKKRuntimeTextureMip R;
+  if(!Step(Mips.Last(),FMath::Max(1,Mips.Last().Width/2),FMath::Max(1,Mips.Last().Height/2),R))return false;
+  Mips.Add(MoveTemp(R));}
+ // The loop above is the old one-liner with the check in front of each step; the steps and their sizes are the same:
+ //   while(Mips.Last().Width>1||Mips.Last().Height>1)Mips.Add(Resize(Mips.Last(),Settings,FMath::Max(1,Mips.Last().Width/2),FMath::Max(1,Mips.Last().Height/2)));
  Out=MoveTemp(Mips);Error.Reset();return true;
 }
 

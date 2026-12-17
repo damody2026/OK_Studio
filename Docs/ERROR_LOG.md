@@ -30036,3 +30036,15 @@ c09 26029 B / 512×512      c01 28974 B / 512×512
 - **錯**：R29 那批取景修正沒提交，被使用者中斷建置後，下一輪 git status --short 是空的，我就回報「那些改動不在樹上，要重寫」。協調者記下來，排成整合後的第一件。
 - **實際**：12-04 整合前，一筆 `9e64f181b`「整合前封存 C 樹工作區」已經把它們提交了。`FramePairWhenSettled`、`ok.PairFrameAtStart`、`LastPairFrameBox`、`H settings inherited` 都在 HEAD 裡，而且已經編過兩個目標。
 - **教訓**：工作樹乾淨只代表沒有未提交的改動，不代表改動不見了。說「不見了」之前，先對一個自己寫的識別名稱跑 `git grep`（或 `git log -S`），確認 HEAD 裡真的沒有。
+
+## 2026-12-17：`/fp:fast` 把除法換成乘倒數，取樣範圍多走一格就讀到陣列外（讀卡器當掉）
+
+- **現象**：打包的讀卡器開原作卡 `遐蝶C1 By_Makise` 約一分鐘後整個關掉，`Array index out of bounds: 280500 into an array of size 280500`，`Runnable thread Background Worker #23 crashed`。舊包（1217c）與新包（1217d）都當，**不是那三筆新提交造成的**；**編輯器開同一張卡沒事**（33 件，`open=0`）。
+- **根因**：`KKRuntimeMaterial.cpp` 的 `ResizeGeneral`，每個輸出 texel 要取樣哪些來源 texel 是從 double 讀出來的：`SX < CeilToInt(double(X+1)*A.Width/B.Width)`。嚴格 IEEE 下最後一欄正好是 `A.Width`，迴圈停得住；但這個模組是 `/fp:fast`（`/Ox /Ob2 /Oi /Ot`）編的，**出貨的二進位根本沒在做除法**：反組譯 staged 1217d 的那段，每個軸只有一個 `divsd` 在迴圈外算 `1/B.Width`，之後 X0、X1 全是 `mulsd` 乘倒數（Y 軸同樣）。`1/187`、`1/93` 不是精確值，乘出來可能落在整數之上一個 ulp，`CeilToInt` 就多給 1，最後一列最後一欄讀在 `((A.Height-1)*A.Width+A.Width)*4` ＝ `A.Width*A.Height*4` —— **正好等於陣列長度**。375×187×4 ＝ 280500，和崩潰訊息的兩個數字一個不差。
+- **修法**：取樣範圍改成整數算（`OKRuntimeMipSampleRange`：起點 `Index*Source/Target`，終點整數上取整 `((Index+1)*Source+Target-1)/Target`），`End` 不可能超過 `Source`，編譯器怎麼處理那些 double 都一樣。權重照舊用 `X0/X1/Y0/Y1` 的 double，輸出位元組不變。
+- **走錯的路，三條都記著**：
+  1. 第一次反組譯用 checkout 的 pdb 配 staged 的 exe，解出 `Eigen::bicgstab`、`LZ4HC_compress` 這種和貼圖毫不相干的名字。**staged exe 348 MB、checkout 407 MB，不是同一個二進位，RVA 對不上**；要用 `Saved/StreetSocial/BaseStudioFull1217d/.../OpenKoikatsu.pdb`。
+  2. 我用同一套 MSVC、同樣 `/O2 /fp:fast` 編一支小程式跑同一個掃描，4096 邊長、含 375×187→187×93，**0 個 overshoot**，就回報「這個假設證不出來」。錯在把**獨立重現失敗當成反證** —— 周圍程式不同，編譯器在那裡留著 `divsd` 沒提倒數。要證「不是它」，得看出貨的那支二進位，不是另編一支。
+  3. 先加的護欄是「每一級 mip 驗 `BGRA.Num() == W*H*4`」。**它擋不住這個崩潰**：375×187×4 正好就是 280500，輸入完全合法。護欄留著擋別種壞資料，但它不是這一條的修復。
+- **測試的洞**：既有的 `MipsMatchTheReferenceResize` 比的是「快速折半路徑 vs 強制走一般 box」，而 **375×187 這種奇數尺寸兩邊都走 `ResizeGeneral`** —— 改壞那個 box，兩邊一起變，逐位元比還是綠的（用 mutation 實測過：把整數上取整改成下取整，它仍然 Success）。**它從來就擋不住 `ResizeGeneral` 自己的回歸**。補了 `KKRuntimeMipRange.spec.cpp`：直接掃 1..2048 邊長 × 四種長寬比 × 整條 mip 鏈的取樣範圍，斷言 `End <= Source`、不漏 texel、蓋滿來源；它的反面測試是紅的（弄壞整數上取整 → Fail，還原 → Success）。
+- **教訓**：`/fp:fast` 下，**浮點算出來的值不可以當成陣列索引或迴圈界線**，即使在嚴格 IEEE 下那個式子是精確的。界線用整數算，浮點只留給權重。另外，**`exit code 0` 不是測試結果**：自動化測試的結論在 `Saved/Logs/OpenKoikatsu.log` 的 `Test Completed. Result={...}`，導出的那份 log 裡只有 UBT 的 SDK 驗證。
