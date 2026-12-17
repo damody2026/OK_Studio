@@ -77,6 +77,16 @@ pub struct CardInfo {
     pub firstname: String,
     pub nickname: String,
     pub head_id: i32,
+    /// Set by the head stage when the head this card names could not be drawn (its bundle is not in the archive
+    /// that declares it, or its prefab is not in that bundle), so the vanilla head is worn instead.
+    ///
+    /// **One value decides both halves.** The face texture, the skin source and the makeup composite all read the
+    /// head's list row for `MainTex`/`ColorMaskTex`, and that row belongs to the head mod: taken while the vanilla
+    /// head is being drawn, it paints a texture built for other UVs onto the vanilla face -- what the packaged
+    /// build drew on `Koikatu_F_20230402223052486_Haruno Chika.png`, a face of costume fragments (2026-12-17).
+    /// The original reaches the same pairing from the other side: a head it cannot load falls back to `defaultId`
+    /// and then row 0, and `CreateFaceTexture` reads that row (`ChaControl.cs:6721`, `:8576-8591`, `:3582-3588`).
+    pub head_mod_not_drawn: bool,
     pub hair_ids: [i32; 4],
     /// ChaFileHair.glossId selects category mt_hairgloss (433).
     pub hair_gloss_id: i32,
@@ -2762,6 +2772,7 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
     let shoes_type_default = shoes_type_default(&marker);
     let card_is_koikatsu_1 = marker.trim() == "【KoiKatuChara】";
     let mut info = CardInfo {
+        head_mod_not_drawn: false,
         source_digest,
         marker,
         lastname: String::new(),

@@ -4834,10 +4834,22 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             // worse defect; a part that lives only in the card's own pack means the stripped card was never a
             // complete card and only the gate is at fault. Two runs and a diff name them.
             let lib = lib.ok_or("library directory required")?;
-            let card = PathBuf::from(args.get(2).ok_or("card required")?);
             let outfit: i32 = args.get(3).and_then(|v| v.parse().ok()).unwrap_or(0);
             std::env::set_var("OK_NOCACHE", "1");
-            let session = crate::session::open(&lib, Some(&card), outfit)?;
+            // `@<file>`: one card path a line. A card path with CJK folders does not survive a Windows command
+            // line another process builds (the exe is handed mojibake), and a before/after over a hundred cards
+            // is one process instead of a hundred (2026-12-17).
+            let cards: Vec<PathBuf> = match args.get(2).and_then(|a| a.strip_prefix('@')) {
+                Some(list) => std::fs::read_to_string(list).map_err(|e| format!("{list}: {e}"))?
+                    .lines().map(str::trim).filter(|l| !l.is_empty()).map(PathBuf::from).collect(),
+                None => vec![PathBuf::from(args.get(2).ok_or("card required")?)],
+            };
+            for card in &cards {
+            let card = card.clone();
+            let session = match crate::session::open(&lib, Some(&card), outfit) {
+                Ok(s) => s,
+                Err(e) => { println!("PARTLISTCARD {} outfit={outfit} error={e}", card.display()); continue; }
+            };
             // `recorded` is what the card's own `okLb` says a strict open of outfit 0 assembled, `?` when the card
             // was written before that number was recorded. Printing both makes the preservation gate observable:
             // `parts` below `recorded` is exactly what a save of this card now refuses to write.
@@ -4851,7 +4863,8 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                 // was left out, so a head with no materials came out as a black face (2026-12-17). Printing it here
                 // is what turns "the face is black" into "these N parts carry no material".
                 let shader = p.source_material.as_ref().map(|m| m.shader.as_str()).unwrap_or("-");
-                println!("PARTLIST {i}\t{}\t{}\t{shader}", p.role, p.name);
+                println!("PARTLIST {i}\t{}\t{}\t{shader}\trend={}\tmat={}\tprop={}", p.role, p.name, p.source_renderer_names.join(","), p.source_material.as_ref().map(|m| m.name.as_str()).unwrap_or("-"), p.source_property.as_deref().unwrap_or("-"));
+            }
             }
         }
         "pack-keys" => {
@@ -5692,7 +5705,7 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                 match mods.get(100, id) {
                     Some(e) => {
                         mod_heads += 1;
-                        println!("OKHEAD mod\t{id}\t{}\t{}\t{}\t{}", e.name, e.main_ab, e.main_data,
+                        println!("OKHEAD mod\t{id}\t{}\t{}\t{}\t{}\t{path}", e.name, e.main_ab, e.main_data,
                             e.extra.get("__zip").map(String::as_str).unwrap_or("-"));
                     }
                     None => { unknown += 1; println!("OKHEAD absent\t{id}\t{path}"); }
@@ -5815,6 +5828,52 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                             dir.contains(name) || dir.objects.iter().any(|o| o.contains(&key)),
                             dir.meshes.contains(&key));
                     }
+                }
+                return Ok(());
+            }
+            // `meshes` as a name queries each mesh the head path would take: its mesh asset's name, the GameObject
+            // names of the renderers drawing it, its material and its submesh. Normalising a head mod's part names
+            // to the original's vocabulary turns on whether a mesh drawn by several renderers arrives as one entry
+            // carrying several names or as one entry a renderer, and nothing printed that (2026-12-17).
+            if args.get(4).is_some_and(|n| n == "meshes") {
+                let zip = PathBuf::from(args.get(1).ok_or("zipmod required")?);
+                let ab = args.get(2).ok_or("bundle path required")?;
+                let main = args.get(3).ok_or("main_data required")?;
+                let parsed = crate::unity::parse_bundle_zip_cached(&zip, ab).ok_or("bundle not readable")?;
+                let (meshes, _) = parsed.meshes_for_maindata(main);
+                // And which renderers the head path leaves behind: a head mod can carry the card's hair and parts
+                // of its outfit inside the head prefab (`[NewBie]Asagi_Igawa_Head`: `backhair`, `dogears`,
+                // `asagi_mesh.033`), so "taken" and "in the prefab" being different numbers is the whole question.
+                let (all, _) = parsed.meshes_for_maindata_including_disabled(main);
+                let taken: std::collections::BTreeSet<(i64, usize)> =
+                    meshes.iter().map(|m| (m.path_id, m.submesh_index)).collect();
+                for m in &all {
+                    if !taken.contains(&(m.path_id, m.submesh_index)) {
+                        println!("OKHEADMESH left-out\t{}\tsub={}\trenderers={}\tmaterial={}\tverts={}",
+                            m.name, m.submesh_index, m.renderer_names.join(","),
+                            m.mat.as_ref().map(|x| x.name.as_str()).unwrap_or("-"), m.positions.len());
+                    }
+                }
+                // And the bundle's whole mesh set beside the prefab's, so "the prefab has 18 meshes and we took
+                // 14" can be answered name by name instead of by subtraction: a mesh of the bundle that no
+                // GameObject under this prefab draws is not a part we dropped.
+                let dir = parsed.prefab_directory();
+                let under: std::collections::BTreeSet<String> =
+                    all.iter().map(|m| m.name.to_ascii_lowercase()).collect();
+                for name in &dir.meshes {
+                    if !under.contains(name) {
+                        println!("OKHEADMESH not-in-prefab\t{name}");
+                    }
+                }
+                let uniq = |v: &[crate::unity::ExtractedMesh]| v.iter().map(|m| m.name.to_ascii_lowercase()).collect::<std::collections::BTreeSet<_>>().len();
+                println!("OKHEADMESH\tdrawn={}\tdrawn_names={}\tin_prefab={}\tprefab_names={}\tbundle_names={}",
+                    meshes.len(), uniq(&meshes), all.len(), uniq(&all), dir.meshes.len());
+                for m in &meshes {
+                    println!("OKHEADMESH\t{}\tsub={}\tpath_id={}\trenderers={}\tmaterial={}\tshader={}\tverts={}",
+                        m.name, m.submesh_index, m.path_id, m.renderer_names.join(","),
+                        m.mat.as_ref().map(|x| x.name.as_str()).unwrap_or("-"),
+                        m.mat.as_ref().map(|x| x.shader.as_str()).unwrap_or("-"),
+                        m.positions.len());
                 }
                 return Ok(());
             }

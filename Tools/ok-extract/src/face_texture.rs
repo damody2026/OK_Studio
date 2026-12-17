@@ -11,6 +11,11 @@ pub(crate) fn resolve_face_entry(
     guid_index: &std::collections::HashMap<String, PathBuf>,
     zip_lists: &mut std::collections::HashMap<String, std::sync::Arc<ChaListCatalog>>,
 ) -> Option<ListEntry> {
+    // The row of the head actually being drawn: when the card's head mod could not be worn, its row would paint a
+    // texture made for that head's UVs onto the vanilla one (`CardInfo::head_mod_not_drawn`).
+    if card.head_mod_not_drawn {
+        return vanilla.get(100, card.head_id).or_else(|| vanilla.get(100, 0)).cloned();
+    }
     if let Some(r) = card.resolves.iter().find(|r| {
         r.category_no == 100 && r.property.to_ascii_lowercase().contains("headid")
     }) {

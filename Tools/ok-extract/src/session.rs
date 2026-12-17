@@ -1184,7 +1184,7 @@ impl SessionPart {
                 textures
             },
             role: role.to_string(),
-            name: mesh.name.clone(),
+            name: crate::unity::head_part_name(role, mesh),
             render_visible: true,
             eye_draw: None,
             item_draw: (role == "head" && crate::head_uses_item_draw(mesh)

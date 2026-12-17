@@ -6152,6 +6152,53 @@ pub fn pick_maindata<'a>(meshes: &'a [ExtractedMesh], main_data: &str) -> Option
         })
 }
 
+/// The head renderers the original looks for **by GameObject name** (`ChaReference.cs:231-241`,
+/// `findAssist.GetObjectFromName`), which is also the vocabulary the rest of this program keys on.
+pub const HEAD_RENDERER_NAMES: [&str; 18] = [
+    "cf_O_face", "cf_O_eyeline", "cf_O_eyeline_low", "cf_O_eyeline_kage", "cf_O_mayuge", "cf_O_noseline",
+    "cf_Ohitomi_L02", "cf_Ohitomi_R02", "cf_Ohitomi_L", "cf_Ohitomi_R", "o_tang", "cf_O_canine", "cf_O_tooth",
+    "cf_O_namida_L", "cf_O_namida_M", "cf_O_namida_S", "cf_O_gag_eye_00", "cf_O_gag_eye_01",
+];
+
+/// Whether a head prefab holds one of those renderers, by GameObject name first and the mesh's own name after.
+///
+/// `ChaControl.cs:5693` instantiates the head prefab the list row names and checks nothing inside it, so a head
+/// mod that keeps the expected GameObject names but ships its own mesh assets is a head the game wears and we did
+/// not: `[NewBie]Asagi_Igawa_Head` has a GameObject `cf_O_face` whose mesh is `face_020`, and asking for a *mesh*
+/// of that name said the bundle had no face. 44 of the collection's 124 mod heads are built that way, worn by 50
+/// cards, every one of them showing the vanilla head instead of its own (2026-12-17).
+pub fn has_renderer_named(meshes: &[ExtractedMesh], want: &str) -> bool {
+    meshes.iter().any(|m| m.name.eq_ignore_ascii_case(want)
+        || m.renderer_names.iter().any(|n| n.eq_ignore_ascii_case(want)))
+}
+
+/// What to call a head part: the GameObject's name when the mesh asset's name is not already one of the
+/// original's, since that GameObject name is what every name-keyed step downstream (face texture, brows, eye
+/// white, mouth, Material Editor's renderer rows) is looking for.
+///
+/// **The mesh keeps its own name**: it is the key for blend shapes and for fetching the mesh again, and the two
+/// are different identities. Only the part is renamed, and `source_renderer_names` still carries the GameObject
+/// names either way. One renderer draws one mesh entry here (measured on that head: 14 entries, every one with a
+/// single renderer name, the three `face_020` rows being submeshes of one `cf_O_face`), so this cannot hand the
+/// same mesh to two different head slots.
+pub fn head_part_name(role: &str, mesh: &ExtractedMesh) -> String {
+    if role != "head" || HEAD_RENDERER_NAMES.iter().any(|s| s.eq_ignore_ascii_case(&mesh.name))
+        // The head path names the face renderer's further submeshes itself (`cf_O_face_sub1`): they are drawn
+        // with their own materials and must stay apart, so do not hand them all the face's name back.
+        || mesh.name.to_ascii_lowercase().starts_with("cf_o_face_sub")
+    {
+        return mesh.name.clone();
+    }
+    for n in &mesh.renderer_names {
+        if let Some(std) = HEAD_RENDERER_NAMES.iter().find(|s| s.eq_ignore_ascii_case(n)) {
+            crate::ok_log!("ok-extract: head part {} -> {std} (the original finds it by GameObject name)",
+                mesh.name);
+            return (*std).to_string();
+        }
+    }
+    mesh.name.clone()
+}
+
 /// Picks by the **mesh asset's** name -- and the original picks by the **GameObject's**.
 ///
 /// `ChaReference.cs:231-241` finds a head's parts with `findAssist.GetObjectFromName("cf_O_face")` and friends,
@@ -6167,19 +6214,27 @@ pub fn pick_maindata<'a>(meshes: &'a [ExtractedMesh], main_data: &str) -> Option
 /// the original does means picking the (mesh, renderer) pair, taking that renderer's own material, and honouring
 /// `m_Enabled`/`activeSelf`; that is its own change, with the head path's name-keyed slots behind it.
 pub fn pick_named<'a>(meshes: &'a [ExtractedMesh], want: &str) -> Option<&'a ExtractedMesh> {
-    let mut best: Option<&ExtractedMesh> = None;
-    for m in meshes {
-        // `obj` is intentionally omitted from prefab cache blobs.  Selecting
-        // by its string length made every cached prefab look empty and sent
-        // modded faces through the vanilla fallback on the second load.
-        if m.name.eq_ignore_ascii_case(want)
-            && best.map(|b| (m.indices.len(), m.positions.len()) > (b.indices.len(), b.positions.len())).unwrap_or(true)
-        {
-            best = Some(m);
+    // Mesh names first, GameObject names only when no mesh carries that name: where a mesh of the asked-for name
+    // exists this returns exactly what it always did, so every head that names the renderer and the mesh alike --
+    // the vanilla one and 74 of the collection's 124 mod heads -- picks what it picked before. Without the second
+    // pass a head mod that renames only its meshes loses its face here too: `pick_face` falls through to the
+    // vanilla bundle and the card is drawn with a vanilla face over the mod head's own (2026-12-17).
+    for by_gameobject in [false, true] {
+        let mut best: Option<&ExtractedMesh> = None;
+        for m in meshes {
+            // `obj` is intentionally omitted from prefab cache blobs.  Selecting
+            // by its string length made every cached prefab look empty and sent
+            // modded faces through the vanilla fallback on the second load.
+            let hit = if by_gameobject { m.renderer_names.iter().any(|n| n.eq_ignore_ascii_case(want)) }
+                else { m.name.eq_ignore_ascii_case(want) };
+            if hit && best.map(|b| (m.indices.len(), m.positions.len()) > (b.indices.len(), b.positions.len())).unwrap_or(true)
+            {
+                best = Some(m);
+            }
         }
+        if best.is_some() { return best; }
     }
-
-    best
+    None
 }
 
 
@@ -6188,7 +6243,12 @@ pub fn pick_named<'a>(meshes: &'a [ExtractedMesh], want: &str) -> Option<&'a Ext
 /// submeshes of the same renderer (jq_lty_lv4_head: eight), which keep their own materials.
 pub fn pick_face(meshes: &[ExtractedMesh]) -> Option<&ExtractedMesh> {
     let best = pick_named(meshes, "cf_O_face")?;
-    meshes.iter().find(|m| m.path_id == best.path_id && m.submesh_index == 0 && m.name.eq_ignore_ascii_case("cf_O_face")).or(Some(best))
+    // By the renderer's GameObject name as well, or a head mod that names its mesh otherwise hands over whichever
+    // submesh happens to be the largest -- `face_020` submesh 1 was drawn as the face and submesh 0, the one
+    // carrying the head's own material, was never drawn at all (2026-12-17).
+    meshes.iter().find(|m| m.path_id == best.path_id && m.submesh_index == 0
+        && (m.name.eq_ignore_ascii_case("cf_O_face")
+            || m.renderer_names.iter().any(|n| n.eq_ignore_ascii_case("cf_O_face")))).or(Some(best))
 }
 
 /// Bake a shader's uniform alpha factor into the exported albedo's alpha.

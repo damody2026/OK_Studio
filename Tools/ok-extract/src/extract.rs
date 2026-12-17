@@ -191,13 +191,25 @@ pub(crate) fn extract_session_from_info(
     // view's first open.
     let base_key = parsed_card.as_ref().map_or_else(String::new, |card|
         format!("{}|{}|{}|{:?}", card.sex, card.head_id, card.eyes_blink, card.resolves));
-    let BaseStage { body_bundle, skin_material_bundle, vanilla_head_bundle, body_meshes, mut body_skel,
+    let BaseStage { head_from_list_adopted, body_bundle, skin_material_bundle, vanilla_head_bundle, body_meshes, mut body_skel,
         mut body_texs, pv_config, eye_look_config, parsed_head, head_texs, head_main, head_shape_keys,
         mut head_skel, head_meshes, head_mouth_patterns, head_eye_patterns, head_eyebrow_patterns,
         head_face_settings, foreground_queues, head_eye_materials, mut head_fbs_sources, mut body_rest, body_dynamics, body_colliders,
         mut clothes_dynamics, head_rest, } =
         crate::view_memo(format!("base_bundles_stage|{}|{}|{base_key}", game_root.display(), mods_dir.display()),
             || base_bundles_stage(game_root, &parsed_card, &vanilla, &guid_index, &mods_dir))?;
+    // **The head the card names is not always the head drawn**, and the face texture must follow the geometry:
+    // every consumer of the head's list row (the face composite, the skin source, the makeup) reads this one
+    // value rather than deciding for itself (CardInfo::head_mod_not_drawn).
+    if !head_from_list_adopted {
+        if let Some(card) = parsed_card.as_mut() {
+            if card.resolves.iter().any(|r| r.category_no == 100) {
+                crate::ok_log!("ok-extract: the head mod this card names is not drawn; its face textures come \
+                    from the vanilla head's row too");
+                card.head_mod_not_drawn = true;
+            }
+        }
+    }
     profile_tick("load_base_bundles", t);
     check_preempted()?;
     t = Instant::now();
@@ -1756,7 +1768,10 @@ pub(crate) fn extract_session_from_info(
         // and arbitrarily named mod meshes. Visibility must not remove their
         // controller channels from the session.
         // The face renderer's further submeshes (pick_face): drawn with their own materials, like any head detail.
-        let face_submesh = key == "cf_o_face" && mesh.submesh_index > 0;
+        // By the renderer's GameObject name, since a head mod may call the mesh anything (`face_020`): without
+        // that, the face's further submeshes are all named `cf_O_face` and only the first survives `seen_head`.
+        let face_submesh = crate::unity::head_part_name("head", &mesh).eq_ignore_ascii_case("cf_O_face")
+            && mesh.submesh_index > 0;
         let fbs_target = face_submesh
             || head_mouth_patterns.contains_key(&key)
             || head_eye_patterns.contains_key(&key)
@@ -2223,6 +2238,20 @@ pub(crate) fn extract_session_from_info(
         for resolve in &card.resolves {
             check_preempted()?; // a background warm gives way to the card the user opens
             if !is_mesh_category(resolve.category_no) {
+                continue;
+            }
+            // **The head is not a part this loop draws.** It has its own path above -- the one that resolves the
+            // face texture, the shape keys and the blend-shape channels -- and pushing the head mod's prefab here
+            // as well puts a second head inside the first. It read as "the mod head is drawn" for as long as the
+            // head path was keeping the vanilla head for these cards: `Koikatu_F_20230402223052486_Haruno
+            // Chika.png` came out with 26 head parts, a vanilla face and a mod face over it, which is the picture
+            // the packaged build drew (2026-12-17). A card whose head mod cannot be adopted wears the vanilla
+            // head, as the original does when the mod is absent -- not both.
+            //
+            // **Only when that path did wear it**: a head prefab this loop would push and the head path could not
+            // adopt is the card's only head, and skipping it unconditionally would leave the card with the
+            // vanilla head and nothing of its own.
+            if resolve.category_no == 100 && head_from_list_adopted {
                 continue;
             }
             let p = resolve.property.to_ascii_lowercase();
@@ -3597,6 +3626,8 @@ pub(crate) fn extract_session_from_info(
 /// face controllers): they depend on the card's sex, head and resolves only, not on the outfit or garment states.
 #[derive(Clone)]
 struct BaseStage {
+    /// Whether the head the card names was actually adopted (its prefab was found in its own bundle).
+    head_from_list_adopted: bool,
     body_bundle: PathBuf,
     skin_material_bundle: Option<std::sync::Arc<crate::unity::ParsedBundle>>,
     vanilla_head_bundle: PathBuf,
@@ -3853,7 +3884,7 @@ fn base_bundles_stage(game_root: &Path, parsed_card: &Option<CardInfo>, vanilla:
         let ships = face_texs.iter().filter(|n| dir.names.contains_key(**n)).count();
         if forced.is_some() || (ships == face_texs.len() && dir.complete) {
             let (ms, _) = parsed.meshes_for_maindata(&head_main);
-            if pick_named(&ms, "cf_O_face").is_some() {
+            if crate::unity::has_renderer_named(&ms, "cf_O_face") {
                 let mut texs = parsed.textures_keep_base();
                 let have: std::collections::HashSet<String> =
                     texs.iter().map(|(n, _)| n.to_ascii_lowercase()).collect();
@@ -3888,6 +3919,7 @@ fn base_bundles_stage(game_root: &Path, parsed_card: &Option<CardInfo>, vanilla:
     // Shape curves live in the same bundle as the head prefab (`ShapeAnime` =
     // `cf_anmShapeHead_00`). A sideloader head's curves are the mod's face
     // algorithm; vanilla keys are only the fallback when that asset is absent.
+    let mut head_from_list_adopted = false;
     let mut mod_shape_keys = None;
     // `head_bundle` is the installation's own file, so `file_key` stamps it; the override's bytes are keyed by the
     // archive that holds them, the same way the list head below keys a zipmod's.
@@ -3912,11 +3944,20 @@ fn base_bundles_stage(game_root: &Path, parsed_card: &Option<CardInfo>, vanilla:
                 }
                 let parsed = crate::unity::parse_bundle_cached(bytes.clone());
                 let (ms, _) = parsed.meshes_for_maindata(&head_main);
-                if pick_named(&ms, "cf_O_face").is_some() {
+                // **The prefab being there is the whole test.** `ChaControl.cs:5693` instantiates the head the
+                // list row names and looks inside it for nothing; `ChaReference.cs:231-241` then finds the face,
+                // the brows and the eyes by GameObject name and `.SafeProc`s past whatever is missing, so a head
+                // that has no `cf_O_face` at all is still worn -- it just gets none of the card's face textures.
+                // Requiring a face here left such a head unadopted while the resolve loop pushed its prefab
+                // anyway: the card wore two heads at once (2026-12-17).
+                if !ms.is_empty() {
                     eprintln!(
-                        "ok-extract: head from list ab={ab} main={head_main} meshes={}",
-                        ms.len()
+                        "ok-extract: head from list ab={ab} main={head_main} meshes={}{}",
+                        ms.len(),
+                        if crate::unity::has_renderer_named(&ms, "cf_O_face") { "" }
+                        else { " (no cf_O_face: the card's face textures are not applied to it)" }
                     );
+                    head_from_list_adopted = true;
                     let mut texs = parsed.textures_keep_base();
                     let have: std::collections::HashSet<String> =
                         texs.iter().map(|(n, _)| n.to_ascii_lowercase()).collect();
@@ -3933,7 +3974,7 @@ fn base_bundles_stage(game_root: &Path, parsed_card: &Option<CardInfo>, vanilla:
                         None => format!("ab:{ab}|v{}", crate::sqlcache::CACHE_VER),
                     };
                 } else {
-                    eprintln!("ok-extract: list head ab={ab} has no cf_O_face, keeping vanilla");
+                    eprintln!("ok-extract: list head ab={ab} main={head_main} has no renderers at all, keeping vanilla");
                 }
             }
         }
@@ -4093,7 +4134,7 @@ fn base_bundles_stage(game_root: &Path, parsed_card: &Option<CardInfo>, vanilla:
     let clothes_dynamics = crate::dbone::DBoneSet::default();
     eprintln!("ok-extract: body Ver02 components={}", body_dynamics.len());
     let head_rest = head_skel.clone();
-    Ok(BaseStage { body_bundle, skin_material_bundle, vanilla_head_bundle: head_bundle, body_meshes, body_skel, body_texs,
+    Ok(BaseStage { head_from_list_adopted, body_bundle, skin_material_bundle, vanilla_head_bundle: head_bundle, body_meshes, body_skel, body_texs,
         pv_config, eye_look_config, parsed_head, head_texs, head_main, head_shape_keys, head_skel,
         head_meshes, head_mouth_patterns, head_eye_patterns, head_eyebrow_patterns, head_face_settings,
         foreground_queues, head_eye_materials, head_fbs_sources, body_rest, body_dynamics, body_colliders, clothes_dynamics, head_rest, })
