@@ -857,18 +857,19 @@ private:
  void RunReadingProbe(double Now);
  void CapturePhoto();
  // OKStreetSocialPhotos.inl (photos.rs): a picture filed, one she takes, one sent on the phone, the album.
- void PhotoFiled(const FString& File,const FString& Taker,const TArray<FString>& People,const FString& Topic,int32 SendTo,const FString& Album=FString(),const FString& Place=FString()); // Place: where it was taken ("": where he is)
+ int32 PhotoFiled(const FString& File,const FString& Taker,const TArray<FString>& People,const FString& Topic,int32 SendTo,const FString& Album=FString(),const FString& Place=FString()); // Place: where it was taken ("": where he is); its id (0: not filed)
  void PhotoWalkStop(int32 Girl); // a stop on a photo walk: he takes one of her there
  bool HerPhoto(int32 Girl,const FString& Topic,const FString& Subject,bool bSend,bool bDrawing=false,int32 LaterId=0); // false: not taken now (another shot pending)
  bool SendPhoto(const FString& From,int32 Girl,const TSharedPtr<FJsonValue>& Which); // false: no such photo of the sender's
  // What she said she would do later (OKStreetSocialLater.inl, ok-rules later.rs; R2-04).
  void LaterAdd(int32 Girl,const TSharedPtr<FJsonObject>& Item);
- TSharedPtr<FJsonObject> LaterDone(int32 Id,const FString& Outcome,int32 Girl=INDEX_NONE,const FString& What=FString()); // the item closed (null: none)
+ TSharedPtr<FJsonObject> LaterDone(int32 Id,const FString& Outcome,int32 Girl=INDEX_NONE,const FString& What=FString(),int32 PhotoId=0); // the item closed (null: none); PhotoId: the one taken ahead (shot)
  void LaterReset(int32 OnlyId);
  FString LaterFacts(int32 Character,TArray<int32>* Expired=nullptr) const;
  void LaterTalkedWith(int32 Character);
  void LaterSentNote(int32 Girl,int32 Id,const TSharedPtr<FJsonObject>& Item);
  void TickLater();
+ void TickPhotoShot(); // a photo by a lens of its own, the city there loaded for it (R2-04 A)
  void TickPhotos();
  TSharedRef<SWidget> BuildPhotoAlbum(int32 Girl);
  FString PhotoFacts(int32 Character) const;

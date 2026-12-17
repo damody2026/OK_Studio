@@ -11,6 +11,8 @@ use serde_json::{json, Value};
 
 const PER_GIRL: usize = 5;
 const LIFE_MINUTES: i64 = 3 * 1440;
+/// A photo of her shift's place is taken this many minutes before the shift ends (she is still there).
+const SHOOT_BEFORE: i64 = 20;
 const WHATS: [&str; 5] = ["photo", "tell", "show", "sing", "other"];
 
 fn s<'a>(r: &'a Value, k: &str) -> &'a str {
@@ -88,7 +90,9 @@ fn add(r: &Value) -> Value {
     let id = items.iter().map(|x| n(x, "id")).max().unwrap_or(0).max(n(r.get("ext").unwrap_or(&Value::Null), "later_next")) + 1;
     items.push(json!({
         "id": id, "her": girl, "what": what, "about": s(&item, "about"), "when": s(&item, "when"), "channel": channel,
-        "words": words, "made": now, "due": due, "expires": now + LIFE_MINUTES, "state": "open", "photo_failed": false
+        "words": words, "made": now, "due": due, "expires": now + LIFE_MINUTES, "state": "open", "photo_failed": false,
+        // Where it is to be taken (a photo of her shop "after work": her shift's place), shot there before she leaves.
+        "place": if what == "photo" { s(r, "place") } else { "" }
     }));
     let mut ext = with_list(r, items);
     ext["later_next"] = json!(id);
@@ -107,7 +111,7 @@ fn drawn_since(r: &Value, girl: &str, made: i64) -> Option<i64> {
 /// where she is (not beside him: there she shows it), else (her camera failed) a message about it; anything else a
 /// message; a drawing she said she would show goes itself (send, photo_id). Each one handed out is busy until it is sent (later_done) or handed back (later_reset). Past its three
 /// days an open one is expired: told once in her facts, then closed. Answer: ext, changed, actions [{id, girl, action
-/// (photo|send|text), photo_id, what, about, words}].
+/// (shoot|photo|send|text), photo_id, what, about, words, place}].
 fn due(r: &Value) -> Value {
     let mut items = list(r);
     let now = n(r, "now");
@@ -135,6 +139,18 @@ fn due(r: &Value) -> Value {
             changed = true;
             continue;
         }
+        let shot = n(it, "shot_id");
+        // A photo of the place she works, sent "after work": taken there in her shift's last minutes, kept until it is
+        // due (雷电 promised "the shop" and was in the park when it was due, R2-04).
+        if s(it, "what") == "photo" && shot <= 0 && !s(it, "place").is_empty() && n(it, "due") > now && now >= n(it, "due") - SHOOT_BEFORE
+            && g.get("at").and_then(Value::as_str) == Some(s(it, "place"))
+        {
+            it["state"] = json!("busy");
+            actions.push(json!({"id": n(it, "id"), "girl": girl, "action": "shoot", "photo_id": 0, "what": s(it, "what"),
+                "about": s(it, "about"), "words": s(it, "words"), "place": s(it, "place")}));
+            changed = true;
+            continue;
+        }
         let ready = match n(it, "due") {
             -1 => s(it, "what") == "show" && drawn_since(r, &girl, n(it, "made")).is_some(),
             d => now >= d,
@@ -147,16 +163,18 @@ fn due(r: &Value) -> Value {
         }
         // Far from him the street around her is not loaded: the picture was empty ground and a white sky (R2-04). Until
         // it is taken away from his view, only where the city around her is loaded (in_range), else it waits.
+        // Taken by its own camera where she is, with the city there loaded for it; when that failed (not loaded in time,
+        // the picture not of anything) it waits for him to be where the city around her is loaded already.
         let drawing_ready = s(it, "what") == "show" && drawn_since(r, &girl, n(it, "made")).is_some();
-        if photo && !drawing_ready && !on("in_range") {
+        if photo && !drawing_ready && shot <= 0 && !on("in_range") && it.get("far_failed").and_then(Value::as_bool).unwrap_or(false) {
             continue;
         }
         it["state"] = json!("busy");
-        // Her drawing to show: that drawing goes, not a new photo.
-        let drawing = if s(it, "what") == "show" { drawn_since(r, &girl, n(it, "made")) } else { None };
+        // Her drawing to show, or the photo she took earlier: that one goes, not a new photo.
+        let drawing = if s(it, "what") == "show" { drawn_since(r, &girl, n(it, "made")) } else if shot > 0 { Some(shot) } else { None };
         let action = match (photo, drawing) { (true, Some(_)) => "send", (true, None) => "photo", _ => "text" };
         actions.push(json!({"id": n(it, "id"), "girl": girl, "action": action, "photo_id": drawing.unwrap_or(0),
-            "what": s(it, "what"), "about": s(it, "about"), "words": s(it, "words")}));
+            "what": s(it, "what"), "about": s(it, "about"), "words": s(it, "words"), "place": s(it, "place")}));
     }
     changed |= !actions.is_empty();
     json!({"ext": with_list(r, items), "actions": actions, "changed": changed})
@@ -178,6 +196,18 @@ fn done(r: &Value) -> Value {
     let Some(k) = found else {
         return json!({"ext": with_list(r, items), "item": Value::Null, "memory": ""});
     };
+    // Taken ahead and kept (shot: photo_id), or her camera could not take it where she is (capture_failed: it waits for
+    // him to be near): open again, nothing for her memory yet.
+    if outcome == "shot" || outcome == "capture_failed" {
+        if outcome == "shot" {
+            items[k]["shot_id"] = json!(n(r, "photo_id"));
+        } else {
+            items[k]["far_failed"] = json!(true);
+        }
+        items[k]["state"] = json!("open");
+        let item = items[k].clone();
+        return json!({"ext": with_list(r, items), "item": item, "memory": ""});
+    }
     if outcome == "photo_failed" {
         items[k]["photo_failed"] = json!(true);
         items[k]["state"] = json!("open");
@@ -380,10 +410,37 @@ mod tests {
     fn far_photo_waits_then_says_not_taken() {
         let a = add(&json!({"ext": {}, "girl": "raiden", "now": 600, "work_end": 900, "item": photo_item(0)}));
         let far = json!({"raiden": {"free": true, "near_him": false, "in_range": false, "has_number": true}});
-        assert!(due(&json!({"ext": a["ext"], "now": 905, "girls": far}))["actions"].as_array().unwrap().is_empty());
-        let late = due(&json!({"ext": a["ext"], "now": 600 + LIFE_MINUTES, "girls": far}));
+        // Far from him it is tried with its own camera; that failing, it waits for him to be near.
+        let tried = due(&json!({"ext": a["ext"], "now": 905, "girls": far}));
+        assert_eq!(tried["actions"][0]["action"], "photo");
+        let failed = done(&json!({"ext": tried["ext"], "id": 1, "outcome": "capture_failed"}));
+        assert!(due(&json!({"ext": failed["ext"], "now": 915, "girls": far}))["actions"].as_array().unwrap().is_empty());
+        let late = due(&json!({"ext": failed["ext"], "now": 600 + LIFE_MINUTES, "girls": far}));
         assert_eq!(late["actions"][0]["action"], "text");
         assert_eq!(late["actions"][0]["not_taken"], true);
         assert!(due(&json!({"ext": late["ext"], "now": 610 + LIFE_MINUTES, "girls": far}))["actions"].as_array().unwrap().is_empty(), "once");
+    }
+
+    // A photo of her shift's place: taken there in the shift's last minutes, kept, and that one sent when it is due
+    // (wherever she is then); a capture that failed far from him waits for him to be near.
+    #[test]
+    fn place_photo_taken_before_she_leaves_then_sent() {
+        let a = add(&json!({"ext": {}, "girl": "raiden", "now": 600, "work_end": 900, "place": "restaurant", "item": photo_item(0)}));
+        let at = |p: &str, near: bool| json!({"raiden": {"free": true, "near_him": false, "in_range": near, "has_number": true, "at": p}});
+        assert!(due(&json!({"ext": a["ext"], "now": 870, "girls": at("restaurant", false)}))["actions"].as_array().unwrap().is_empty(), "too early");
+        let shoot = due(&json!({"ext": a["ext"], "now": 885, "girls": at("restaurant", false)}));
+        assert_eq!(shoot["actions"][0]["action"], "shoot");
+        let kept = done(&json!({"ext": shoot["ext"], "id": 1, "outcome": "shot", "photo_id": 7}));
+        assert_eq!(kept["memory"], "");
+        let send = due(&json!({"ext": kept["ext"], "now": 905, "girls": at("park", false)}));
+        assert_eq!(send["actions"][0]["action"], "send");
+        assert_eq!(send["actions"][0]["photo_id"], 7);
+        // Not at her shift's place in time: taken where she is when due; it failing far from him, it waits.
+        let b = add(&json!({"ext": {}, "girl": "raiden", "now": 600, "work_end": 900, "place": "restaurant", "item": photo_item(0)}));
+        let late = due(&json!({"ext": b["ext"], "now": 905, "girls": at("park", false)}));
+        assert_eq!(late["actions"][0]["action"], "photo");
+        let failed = done(&json!({"ext": late["ext"], "id": 1, "outcome": "capture_failed"}));
+        assert!(due(&json!({"ext": failed["ext"], "now": 915, "girls": at("park", false)}))["actions"].as_array().unwrap().is_empty());
+        assert_eq!(due(&json!({"ext": failed["ext"], "now": 925, "girls": at("park", true)}))["actions"][0]["action"], "photo");
     }
 }

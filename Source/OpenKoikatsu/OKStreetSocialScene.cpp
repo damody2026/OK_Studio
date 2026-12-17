@@ -72,6 +72,11 @@ extern "C" __declspec(dllimport) void __stdcall DisableProcessWindowsGhosting(vo
 #include "Components/SceneCaptureComponent2D.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/TextureRenderTargetCube.h"
+#include "Components/WorldPartitionStreamingSourceComponent.h"
+#include "WorldPartition/WorldPartitionSubsystem.h"
+#include "ImageUtils.h"
+#include "RHIStats.h"
+#include "DynamicRHI.h"
 #include "Components/SceneCaptureComponentCube.h"
 #include "OKStoryCapture.h"
 #include "HttpModule.h"
@@ -555,9 +560,16 @@ int64 BankruptCheckHour=-1,BankruptLogTick=-1;double BankruptShowAt=0;TArray<FSt
  // shows ("actor|kind|place|start" -> clip); the clips she sits for and the ones that bring a table.
  FString PhotoPoseKey,NextPhotoPose;TMap<FString,FString> LifeClipChoice;TSet<FString> MotionSeated,MotionTable;bool MotionTableRead=false;
  // A photo she is taking (judge she_photo): saved by the screenshot, then filed (and sent, when she said so).
- struct FHerPhoto{int32 Girl=INDEX_NONE;FString Path,Topic,Subject,Album;double At=0;bool Send=false,Drawing=false,ByHim=false,Requested=false;int32 LaterId=0;};bool LaterLoaded=false;int64 LaterNext=0; // LaterId: what she said she would send (R2-04)
+ // Aims: the things there it is of (a drawing's, a photo of a named thing: 观察-18), tried in turn until one frames well.
+ struct FHerPhoto{int32 Girl=INDEX_NONE;FString Path,Topic,Subject,Album,Place;double At=0;bool Send=false,Drawing=false,ByHim=false,Requested=false,Failed=false;int32 LaterId=0;
+  TArray<FVector> Aims;TArray<FString> AimNames,AimKinds;int32 AimIndex=0,Step=0;}; /* Step: how far the lens moved aside from what stood in front */bool LaterLoaded=false;int64 LaterNext=0; // LaterId: what she said she would send (R2-04)
+ // What she draws, chosen from the things really there when a drawing activity starts (观察-18), said to her each turn.
+ struct FDrawSubject{int32 Girl=INDEX_NONE;int64 Since=0;TArray<FVector> At;TArray<FString> Names,Kinds;};FDrawSubject Draw;
  // The camera where the one taking a photo holds the phone, for the frame it is taken in (her view, not the game's).
  double PhotoViewUntil=0;FVector PhotoViewLoc=FVector::ZeroVector;FRotator PhotoViewRot=FRotator::ZeroRotator;
+ // The photo being taken by its own lens (OKStreetSocialPhotoShot.inl): its rig, where, since when, what it cost.
+ TWeakObjectPtr<AActor> ShotRig;FString ShotPhoto;bool ShotAway=false;double ShotStarted=0,ShotLoaded=0,ShotFrameMax=0,ShotUnloadUntil=0;FVector ShotLoc=FVector::ZeroVector,ShotLastMale=FVector::ZeroVector;FRotator ShotRot=FRotator::ZeroRotator;
+ int64 ShotMemBase=0,ShotMemPeak=0,ShotTexBase=0,ShotTexPeak=0;
  // An activity's effect (activities.toml effect "explosion"): when it goes off, where, and what is shown of it.
  // Walking out in the rain (weather.rs walk_style): the umbrella shown over him (and her, when they share it).
  TArray<FOKLifePose> PartySeats;TMap<int32,double> PartySeatRetry;TMap<int32,FString> PartySeatNow; // the others with them sitting down too (TickPartySeats)
@@ -3735,6 +3747,9 @@ static void OKStreetLogSubjectSeen(const TCHAR* Shot,int32 Subject,int32 Seen){
  static TMap<FString,int32> Last;const int32 Now=Subject*10+Seen;if(const int32* Was=Last.Find(Shot);Was&&*Was==Now)return;Last.Add(Shot,Now);
  UE_LOG(LogTemp,Display,TEXT("Street camera: %s shot sees %d/3 of character %d past the people in front"),Shot,Seen,Subject);
 }
+// What she can draw or photograph from where she is (OKStreetSocialPhotos.inl, 观察-18): read when a drawing starts.
+static FVector OKStreetHerEye(AOKStreetSocialScene* Scene,const FOKStreetSceneState& S,int32 Girl);
+static void OKStreetSubjectsInView(AOKStreetSocialScene* Scene,const FOKStreetSceneState& S,int32 Girl,TArray<FVector>& At,TArray<FString>& Names,TArray<FString>& Kinds);
 #include "OKStreetSocialBooks.inl"
 #include "OKStreetSocialOuting.inl"
 #include "OKStreetSocialTransit.inl"
@@ -3764,6 +3779,7 @@ static void OKStreetLogSubjectSeen(const TCHAR* Shot,int32 Subject,int32 Seen){
 #include "OKStreetSocialFinanceApps.inl"
 #include "OKStreetSocialGalgame.inl"
 #include "OKStreetSocialPhotos.inl" // after the finance apps (their panel widgets), before the phone (its pictures)
+#include "OKStreetSocialPhotoShot.inl" // photos by a lens of their own, the city there loaded for it (R2-04 A)
 #include "OKStreetSocialLater.inl" // what she said she would do later: after the photos (R2-04)
 #include "OKStreetSocialBookmarks.inl" // after the photos (their picture brush), before the phone (its bookmarks page)
 #include "OKStreetSocialPhoneInbox.inl"

@@ -63,6 +63,11 @@ void AOKStreetSocialScene::HistoryAdd(int32 Character,const FString& Kind,const 
  if(!State||Character<=0||!State->Manifest.Characters.IsValidIndex(Character)||Text.IsEmpty())return;auto& S=*State;
  const FString Id=OKStreetStableId(S.Manifest.Characters[Character]);
  FOKStreetHistoryEntry E;E.Serial=FDateTime::UtcNow().GetTicks();E.Minute=OKStreetMindNow(S);E.Kind=Kind;E.Who=Who;E.Text=Text;
+ // Her own words name another thing there she sees for her drawing ("那好吧，画喷水池"): that is what she draws from now
+ // on, and what she is told next turn (观察-18). Naming the one she draws too keeps it ("这张是绘马，水花也画了一点").
+ if(Who==TEXT("her")&&S.Draw.Girl==Character&&S.Draw.Names.Num()>1&&!Text.Contains(S.Draw.Names[0]))
+  for(int32 I=1;I<S.Draw.Names.Num();++I)if(Text.Contains(S.Draw.Names[I])){S.Draw.At.Swap(0,I);S.Draw.Names.Swap(0,I);if(S.Draw.Kinds.IsValidIndex(I))S.Draw.Kinds.Swap(0,I);
+   UE_LOG(LogTemp,Display,TEXT("Street drawing: actor=%d says she draws %s; it is that now"),Character,*S.Draw.Names[0]);break;}
  if(OKStreetHistoryIsPhone(Kind))MindRemember(Character,Kind,OKMsg(TEXT("ui.memory.phone_entry"),{{TEXT("kind"),Kind},{TEXT("who"),Who},{TEXT("text"),Text}}),Place,Kind==TEXT("message")?0.2f:0.15f);
  // A place id (from the rules) becomes its name; none given: where he is, or where she is when they are apart.
  FString Where=Place;

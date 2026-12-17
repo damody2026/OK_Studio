@@ -358,6 +358,7 @@ void OKRulesReadTables(FOKStreetSceneState& S){
    // Absent is a null pointer, as the code reading them expects (no clip: the pose's own).
    A.Anchor=Text->Anchor.IsEmpty()?nullptr:*Text->Anchor;A.FemaleClip=Text->FemaleClip.IsEmpty()?nullptr:*Text->FemaleClip;A.MaleClip=Text->MaleClip.IsEmpty()?nullptr:*Text->MaleClip;A.Effect=Text->Effect.IsEmpty()?nullptr:*Text->Effect;{double Turn=0;if(O->TryGetNumberField(TEXT("turn"),Turn))A.Turn=float(Turn);}
    {const TArray<TSharedPtr<FJsonValue>>* Needs=nullptr;if(O->TryGetArrayField(TEXT("needs"),Needs))for(const auto& N:*Needs)OKStreetActivitySupplies().Add(N->AsString());}
+   {const TArray<TSharedPtr<FJsonValue>>* Yields=nullptr;if(O->TryGetArrayField(TEXT("yields"),Yields))for(const auto& Y:*Yields)A.Draws|=Y->AsString()==TEXT("drawing");}
    All.Add(A);OKStreetActivityTexts().Add(MoveTemp(Text));}
   UE_LOG(LogTemp,Display,TEXT("Street activities: %d from the rules"),All.Num());}
  // Campus tables for the displays (academics.rs).
