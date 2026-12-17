@@ -51,7 +51,19 @@ local function run(name, args, opts)
   opts = opts or {}
   local log = path.join(logs, name .. ".log")
   local r = proc.run(args, { stdout_file = log, merge = true, cwd = opts.cwd or root, env = opts.env })
-  if not r.ok then fail(("%s failed (exit %s): %s"):format(name, tostring(r.code), win(log))) end
+  if not r.ok then
+    -- The first errors and the files they name, in the failure itself: a tools build that stops on somebody's half-
+    -- written file (2026-12-18, a call into vendor code that was not exported yet) should say which file at once,
+    -- not leave it to be dug out of thousands of lines of build output.
+    local said, text = {}, path.is_file(log) and path.read_text(log) or ""
+    for line in text:gmatch("[^\r\n]+") do
+      if line:match("^error") or line:match("^%s*%-%->") or line:match(": error ") or line:match("error C%d+") or line:match("error LNK%d+") then
+        said[#said + 1] = "      " .. line:sub(1, 240)
+        if #said >= 12 then break end
+      end
+    end
+    fail(("%s failed (exit %s): %s%s"):format(name, tostring(r.code), win(log), #said > 0 and ("\n" .. table.concat(said, "\n")) or ""))
+  end
   return log
 end
 
