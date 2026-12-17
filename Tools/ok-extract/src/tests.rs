@@ -126,7 +126,7 @@ fn stage334_pattern_resolve_provenance() {
 }
 
 #[test]fn pattern_resolve_requires_coordinate_part_and_channel() {
-    let r=crate::card::ResolveInfo{mod_id:"mod".into(),slot:313,local_slot:100000001,property:"outfit2.ChaFileClothes.ClothesTopPattern3".into(),category_no:430,name:String::new()};
+    let r=crate::card::ResolveInfo{mod_id:"mod".into(),slot:313,local_slot:100000001,property:"outfit2.ChaFileClothes.ClothesTopPattern3".into(),category_no:430,name:String::new(),migrated_from:None};
     assert!(pattern_resolve_matches(&r,2,0,3,313));assert!(pattern_resolve_matches(&r,2,0,3,100000001));
     for (outfit,part,channel,id) in [(0,0,3,313),(2,1,3,313),(2,0,0,313),(2,0,3,32)] {assert!(!pattern_resolve_matches(&r,outfit,part,channel,id));}
 }

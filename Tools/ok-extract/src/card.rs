@@ -11,6 +11,13 @@ pub struct ResolveInfo {
     pub property: String,
     pub category_no: i32,
     pub name: String,
+    /// The GUID **the card itself wrote**, when `<migrationInfo>` moved this slot to another mod
+    /// (`mods::apply_guid_migrations`). The data is read under the new `mod_id`, but anything that asks the library a
+    /// question about "the GUIDs this card names" must ask with this one: that set is recorded inside an OK card, and
+    /// asking it with one GUID changed is a question no existing card has an answer for -- every OK card naming a
+    /// migrated mod then fails to open with `okLt guids (…, never asked: …)` (2026-12-17, `klara.png` and
+    /// `enimaroah.TwilekHead -> yamadamod.nohairB`; the same trap as the uncensor GUIDs on 2026-11-19).
+    pub migrated_from: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -585,6 +592,7 @@ fn parse_resolve_blob(bytes: &[u8], out: &mut Vec<ResolveInfo>) {
         property: map_get(&val, "Property").map(as_str).unwrap_or_default(),
         category_no: map_get(&val, "CategoryNo").map(as_i32).unwrap_or(0),
         name: map_get(&val, "Name").map(as_str).unwrap_or_default(),
+        migrated_from: None,
     });
 }
 

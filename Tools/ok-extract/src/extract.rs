@@ -4209,9 +4209,25 @@ fn lists_stage(game_root: &Path, parsed_card: &Option<CardInfo>, outfit: i32, ou
             if c.resolves.is_empty() {
                 Default::default()
             } else {
-                let wanted: std::collections::HashSet<String> =
-                    c.resolves.iter().map(|r| r.mod_id.clone()).collect();
-                crate::mods::find_guids(&mods_dir, Some(&wanted))
+                // **Ask with the GUIDs the card itself wrote.** This set is a question an OK card records
+                // (`okstrict`/`tree_answers`); a GUID that `<migrationInfo>` moved must still be asked under its old
+                // name, or the question no longer matches the recorded one and the card fails to open with
+                // `okLt guids (…, never asked: …)` -- which is what the migration did to `klara.png` on 2026-12-17
+                // (`enimaroah.TwilekHead -> yamadamod.nohairB`), the same trap as the uncensor GUIDs on 2026-11-19.
+                let wanted: std::collections::HashSet<String> = c.resolves.iter()
+                    .map(|r| r.migrated_from.clone().unwrap_or_else(|| r.mod_id.clone())).collect();
+                let mut found = crate::mods::find_guids(&mods_dir, Some(&wanted));
+                // The archives the migrations point at, by point query, so they are reachable without changing the
+                // question above. **Never while opening an OK card**: its pack already holds the data recorded under
+                // the new GUID, and asking anything else of the tree there is itself a gap
+                // (`UNMEMOIZED ParsedBundle::with_...`, which is what this loop first produced).
+                for r in c.resolves.iter().filter(|r| r.migrated_from.is_some() && crate::okstrict::active().is_none()) {
+                    if found.contains_key(&r.mod_id) { continue; }
+                    if let Some(p) = crate::modsindex::guid_archive(&mods_dir, &r.mod_id) {
+                        found.insert(r.mod_id.clone(), p);
+                    }
+                }
+                found
             }
         })
         .unwrap_or_default();

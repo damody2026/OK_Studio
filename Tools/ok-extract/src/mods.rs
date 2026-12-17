@@ -203,12 +203,14 @@ pub(crate) fn apply_guid_migrations(game:&Path,card:&mut crate::card::CardInfo) 
             Some((m,true))=>{
                 eprintln!("ok-extract: native Migrate {}:{} -> {}:{} property={}",
                     m.guid_old,m.id_old,m.guid_new,m.id_new,r.property);
-                r.mod_id=m.guid_new.clone();
+                // Keep what the card wrote: questions about "the GUIDs this card names" must still be asked with
+                // it, or every OK card naming a migrated mod stops opening (see `ResolveInfo::migrated_from`).
+                r.migrated_from=Some(std::mem::replace(&mut r.mod_id,m.guid_new.clone()));
                 r.slot=m.id_new;
             }
             Some((m,false))=>{
                 eprintln!("ok-extract: native MigrateAll guid {} -> {} property={}",m.guid_old,m.guid_new,r.property);
-                r.mod_id=m.guid_new.clone();
+                r.migrated_from=Some(std::mem::replace(&mut r.mod_id,m.guid_new.clone()));
             }
             None=>{}
         }

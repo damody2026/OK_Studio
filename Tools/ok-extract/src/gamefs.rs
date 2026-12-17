@@ -2234,6 +2234,42 @@ mod open_gate_tests {
         drop(_open);
         std::fs::remove_dir_all(&root).ok();
     }
+
+    /// **A migration's target archive opens only when the view holds it.** `<migrationInfo>` rewrites a GUID inside
+    /// the open, long after the view is fixed, so the archive holding the new id is one "this card does not name":
+    /// the gate refused it, the catalogue the migration then asked was empty (`cat_has=[]`), and the slot was
+    /// reported missing although the mod was installed and the id was in its list (2026-12-17,
+    /// `nashi.SkirtWithPetticoat_djeeta:5199471 -> nashi.SkirtWithPetticoat:792`). `oklib::with_migration_targets`
+    /// is what puts it in; this is the gate it has to satisfy.
+    ///
+    /// Reverse: drop `target` from the second `NarrowMods::new` and the last assertion fails -- which is exactly
+    /// the state the card open was in before the fix.
+    /// **The view object's own decision, with no process-wide state touched.** Going through `set_narrow_mods` and
+    /// `open_zip` would be closer to the real path, but the view is global and the test binary runs its tests in
+    /// parallel: a view left standing for the length of one test refuses every archive every *other* test opens
+    /// (three unrelated tests went red on the first try, 2026-12-17). `narrow_allows_archive` asks exactly
+    /// `view.visible("mods/<name>", false)`, so that is what is asked here.
+    #[test]
+    fn a_migration_target_is_visible_only_when_the_view_holds_it() {
+        let game = std::path::Path::new("X:/Game");
+        let named = std::path::PathBuf::from("X:/Game/mods/Pack/[Who] Named By The Card.zipmod");
+        let target = std::path::PathBuf::from("X:/Game/mods/Pack/[Who] The Migrations Target.zipmod");
+        let key = |p: &std::path::Path| format!("mods/{}", p.file_name().unwrap().to_string_lossy().to_ascii_lowercase());
+
+        // The view as it was: only what the card names.
+        let narrow = super::NarrowMods::new(game, std::slice::from_ref(&named), &[]);
+        assert!(narrow.visible(&key(&named), false), "the archive the card names is visible");
+        assert!(!narrow.visible(&key(&target), false),
+            "an archive outside the view is refused -- this is what blocked the migration's target: the migration \
+             fired, the catalogue it then asked was empty, and the slot was reported missing");
+
+        // The view with the migration's target in it, which is what `oklib::with_migration_targets` brings about.
+        let wider = super::NarrowMods::new(game, &[named.clone(), target.clone()], &[]);
+        assert!(wider.visible(&key(&target), false), "with the target in the view it is visible");
+        assert!(wider.visible(&key(&named), false), "and the named one still is");
+        // Nothing else came along for the ride.
+        assert!(!wider.visible("mods/pack/[who] a stranger.zipmod", false), "the view holds only those two");
+    }
 }
 
 #[cfg(test)]

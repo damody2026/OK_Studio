@@ -1222,7 +1222,7 @@ mod catalogue_resolve_tests {
     fn resolve(cat: i32, slot: i32, local: i32, guid: &str, property: &str) -> crate::card::ResolveInfo {
         crate::card::ResolveInfo {
             mod_id: guid.into(), slot, local_slot: local, property: property.into(),
-            category_no: cat, name: String::new(),
+            category_no: cat, name: String::new(), migrated_from: None,
         }
     }
 

@@ -293,7 +293,15 @@ impl ChaListCatalog {
 
     pub fn get_slot(&self, category_no: i32, slot: i32, local_slot: i32) -> Option<&ListEntry> {
         if let Some(tree) = &self.tree {
-            if let Some(answer) = tree.slot.get(&(category_no, slot, local_slot)) { return answer.as_ref(); }
+            if let Some(answer) = tree.slot.get(&(category_no, slot, local_slot)) {
+                // **Which branch answered.** A recorded `None` and a catalogue that genuinely lacks the row look
+                // identical from outside, and telling them apart by reasoning cost an hour (2026-12-17).
+                if crate::profile::var("OK_DIAG").is_ok() {
+                    eprintln!("ok-extract: cat-slot recorded answer {category_no} {slot} {local_slot} -> {}",
+                        answer.as_ref().map(|e| e.name.as_str()).unwrap_or("<recorded as absent>"));
+                }
+                return answer.as_ref();
+            }
             if tree.strict { crate::okstrict::gap(|| format!("okLt cat-slot {category_no} {slot} {local_slot}")); return None; }
             let found = tree.full().get_slot(category_no, slot, local_slot);
             tree.log("cat-slot", &(category_no, slot, local_slot), found);

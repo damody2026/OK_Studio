@@ -2633,7 +2633,7 @@ mod matching_id_tests {
         vanilla.by_id.insert((106, 7), row(106, 7, "chara/co_bot_00.unity3d"));       // a plain vanilla row
         let card = |rows: &[(i32, i32)], guid: &str| crate::card::CardInfo {
             resolves: rows.iter().map(|(cat, slot)| crate::card::ResolveInfo { mod_id: guid.to_owned(),
-                slot: *slot, local_slot: *slot, property: String::new(), category_no: *cat, name: "x".into() }).collect(),
+                slot: *slot, local_slot: *slot, property: String::new(), category_no: *cat, name: "x".into(), migrated_from: None }).collect(),
             ..Default::default() };
 
         // 1. the id is there and the row is not a plain vanilla one -> "Missing mod detected but matching ID found"
@@ -2986,9 +2986,45 @@ fn parts_reading(game: &Path, card: &Path, outfit: Option<i32>, s: Option<&crate
         crate::placement::tiny_visible_parts(&s.parts))
 }
 
+/// Where this installation's `<migrationInfo>` will send the GUIDs a card names -- **only the targets**, never the
+/// card's own GUIDs, because the set a card names is itself a question an OK card records and adding to it breaks
+/// every such card (see `card_zipmods`). Pure, so the rule can be pinned without an installation -- above all the
+/// **negative** half: a card that names nothing migrated adds nothing at all.
+fn migration_targets(
+    wanted: &std::collections::HashSet<String>,
+    entries_for: impl Fn(&str) -> Vec<crate::mods::MigrationEntry>,
+) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    for guid in wanted.iter() {
+        for m in entries_for(guid) {
+            let target = m.guid_new.trim();
+            // An empty `guidNew` migrates nothing (there is no manifest with an empty GUID), so it must not widen
+            // the view either -- 78 of this installation's entries are of that shape.
+            if !target.is_empty() && !wanted.contains(target) { out.insert(target.to_owned()); }
+        }
+    }
+    out
+}
+
 pub fn card_zipmods(game: &Path, card: &Path) -> Vec<PathBuf> {
     let wanted = card_wanted_guids(card);
     if wanted.is_empty() { return Vec::new(); }
+    // **Where a migration will send a slot has to be in the view too.** `<migrationInfo>` rewrites a legacy GUID to
+    // a new one *inside* the open (`mods::apply_guid_migrations`), long after this view is fixed, so the archive
+    // that holds the new id was "not named by this card" and the gate refused to open it: the migration fired, the
+    // catalogue it then asked was empty, and the slot came out missing anyway (2026-12-17, `Djeeta`'s skirt --
+    // `native Migrate nashi.SkirtWithPetticoat_djeeta:5199471 -> nashi.SkirtWithPetticoat:792` followed by
+    // `refused to open [nashi]Skirt v4.1.zipmod`). Point queries against the index, never a walk; the reported
+    // `named=`/`missing=` counts stay the card's own list, because these GUIDs are ours, not the card's.
+    //
+    // `OK_MIGRATE_VIEW=0` leaves the view as it was, which is how the before/after is measured and how the test
+    // below shows the gate really is what blocks the archive.
+    // **The question put to `find_guids` stays the card's own GUIDs, exactly.** That set *is* a question an OK card
+    // records (`okstrict`/`tree_answers`), so asking it with one more GUID is a question no existing card has an
+    // answer for, and every OK card that names a mod stops opening with `okLt guids ...` -- the same trap as the
+    // uncensor GUIDs on 2026-11-19, which I walked straight back into (caught by
+    // `appearance::properties` opening `StreetHeroines/klara.png`, 2026-12-17). The migration targets are therefore
+    // fetched **beside** it, by a point query against the index, which records nothing.
     let found = crate::mods::find_guids(&game.join("mods"), Some(&wanted));
     // **The reading, printed by the program.** Scraped off the other log lines it came out wrong: only the ids with
     // no answer are mentioned there, so a card that names 40 and places 37 reads as "names 3, misses 3" (the KK1
@@ -3014,6 +3050,20 @@ pub fn card_zipmods(game: &Path, card: &Path) -> Vec<PathBuf> {
     // printed the line twice in the game's log.
     crate::profile::line(line);
     let mut zips: Vec<PathBuf> = found.into_values().collect();
+    // **Where a migration will send a slot, fetched beside the question above.** `<migrationInfo>` rewrites a GUID
+    // *inside* the open (`mods::apply_guid_migrations`), long after this view is fixed, so the archive holding the
+    // new id was "not named by this card" and the gate refused it: the migration fired, the catalogue it then asked
+    // was empty, and the slot came out missing anyway (2026-12-17, `Djeeta`'s skirt -- `native Migrate
+    // nashi.SkirtWithPetticoat_djeeta:5199471 -> nashi.SkirtWithPetticoat:792` followed by `refused to open
+    // [nashi]Skirt v4.1.zipmod`). Point queries against the index, which record nothing and leave the question above
+    // untouched; `named=`/`missing=` above stay the card's own list, because these GUIDs are ours, not the card's.
+    // `OK_MIGRATE_VIEW=0` leaves the view as it was, which is how the before/after was measured.
+    if crate::profile::var("OK_MIGRATE_VIEW").as_deref() != Ok("0") && crate::okstrict::active().is_none() {
+        let mods = game.join("mods");
+        for target in migration_targets(&wanted, |g| crate::modsindex::migration_entries(&mods, g)) {
+            if let Some(p) = crate::modsindex::guid_archive(&mods, &target) { zips.push(p); }
+        }
+    }
     zips.sort();
     zips.dedup();
     zips
@@ -5620,9 +5670,43 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             for r in &rows { by_type.entry(r.split('\t').next().unwrap_or("?")).and_modify(|n| *n += 1).or_insert(1); }
             println!("OKMIG archives_with_migrationinfo={} entries={}", with_any.load(Ordering::Relaxed), rows.len());
             for (t, n) in &by_type {
-                println!("OKMIG type\t{t}\t{n}\t{}", if *t == "StripAll" { "applied by ok-extract" } else { "NOT applied by ok-extract" });
+                // All three kinds are applied since 2026-12-17 (`mods::apply_guid_migrations`); `Migrate` and
+            // `MigrateAll` only when the new GUID is installed, as the original requires.
+            println!("OKMIG type\t{t}\t{n}\t{}", match *t {
+                "StripAll" => "applied: the resolve is dropped",
+                "Migrate" => "applied when its guidNew is installed: GUID and id both move",
+                "MigrateAll" => "applied when its guidNew is installed: the GUID moves",
+                _ => "unknown kind -- not applied",
+            });
             }
             if dump { for r in &rows { println!("OKMIGROW\t{r}"); } }
+        }
+        "zip-entry" => {
+            // zip-entry <zipmod> <cat>:<id>…: ask **the very path an open asks** (`list::zipmod_catalog` plus
+            // `get_slot`) what that archive says about those slots. `--oklib mod-list` reads the csv text, which is
+            // a different question: a row can be in the file and still not come back here (2026-12-17, a `Migrate`
+            // that landed on id 792 of `[nashi]Skirt v4.1`, whose csv holds that row).
+            let zip = PathBuf::from(args.get(1).ok_or("zipmod required")?);
+            if !zip.is_file() { return Err(format!("{} is not a file", zip.display())); }
+            let cat = crate::list::zipmod_catalog(&zip);
+            println!("OKZIPENTRY archive\t{}\tentries={}", zip.display(), cat.entries().count());
+            for spec in args.iter().skip(2) {
+                let Some((c, i)) = spec.split_once(':') else {
+                    println!("OKZIPENTRY bad-spec\t{spec}\t(want cat:id)"); continue };
+                let (Ok(c), Ok(i)) = (c.trim().parse::<i32>(), i.trim().parse::<i32>()) else {
+                    println!("OKZIPENTRY bad-spec\t{spec}\t(want cat:id)"); continue };
+                match cat.get_slot(c, i, 0) {
+                    Some(e) => println!("OKZIPENTRY ok\t{c}\t{i}\tname={}\tMainAB={}\tMainData={}",
+                        e.name, e.main_ab, e.main_data),
+                    None => println!("OKZIPENTRY none\t{c}\t{i}\tthis archive's catalogue has no such slot"),
+                }
+            }
+            // Everything the catalogue does hold, so "none" above can be read against it.
+            let mut rows: Vec<String> = cat.entries()
+                .map(|e| format!("{}\t{}\t{}", e.category_no, e.id, e.name)).collect();
+            rows.sort();
+            for r in rows.iter().take(40) { println!("OKZIPROW\t{r}"); }
+            if rows.len() > 40 { println!("OKZIPROW\t… {} more", rows.len() - 40); }
         }
         "index-stats" => {
             // index-stats <library>: how many rows each table of `mods_index.db` holds, so a rebuild can be checked
@@ -6458,6 +6542,49 @@ mod discover_installation_tests {
 
         let _ = fs::remove_dir_all(&tmp);
     }
+}
+
+#[cfg(test)]
+mod migration_view_tests {
+    use crate::mods::MigrationEntry as M;
+    use std::collections::HashSet;
+
+    fn set(items: &[&str]) -> HashSet<String> { items.iter().map(|s| s.to_string()).collect() }
+
+    /// **The view must hold the archive a migration will send a slot to, and nothing else -- and the question the
+    /// card asks must not change.**
+    ///
+    /// The migration rewrites the GUID inside the open, long after the view is fixed, so without this the gate
+    /// refuses the target's archive: the migration fires, the catalogue it then asks is empty, and the slot is
+    /// reported missing anyway (2026-12-17, `nashi.SkirtWithPetticoat_djeeta:5199471 -> …:792` followed by
+    /// `refused to open [nashi]Skirt v4.1.zipmod`). The targets come back **on their own**, because the set of GUIDs
+    /// a card names is a question an OK card records: the first try put them in that set and every OK card naming a
+    /// mod stopped opening with `okLt guids (…, never asked: …)`, exactly as the uncensor GUIDs did on 2026-11-19.
+    #[test]
+    fn the_targets_come_back_on_their_own_and_only_the_targets() {
+        let entry = |new: &str| M { kind: "Migrate".into(), guid_old: "old.one".into(), guid_new: new.into(),
+            category: 106, id_old: 5199471, id_new: 792 };
+        let wanted = set(&["old.one", "other.mod"]);
+        let targets = |f: &dyn Fn(&str) -> Vec<M>| -> Vec<String> {
+            super::migration_targets(&wanted, f).into_iter().collect()
+        };
+        // ① Only the target comes back -- never the card's own GUIDs, which must keep their question intact.
+        assert_eq!(targets(&|g: &str| if g == "old.one" { vec![entry("new.one")] } else { Vec::new() }),
+            vec!["new.one".to_string()]);
+        // ② **The negative the whole change hangs on**: nothing migrated, nothing added at all.
+        assert!(targets(&|_: &str| Vec::new()).is_empty(), "no migration entries: nothing is added");
+        // ③ An empty `guidNew` is not a target (78 of this installation's entries are of that shape).
+        assert!(targets(&|_: &str| vec![entry("")]).is_empty());
+        assert!(targets(&|_: &str| vec![entry("   ")]).is_empty(), "nor whitespace");
+        // ④ Several entries for one GUID bring all their targets, once each, in a fixed order.
+        assert_eq!(targets(&|_: &str| vec![entry("b.mod"), entry("a.mod"), entry("a.mod")]),
+            vec!["a.mod".to_string(), "b.mod".to_string()]);
+        // ⑤ A target the card already names is not added again: its archive is already in the view.
+        assert!(super::migration_targets(&set(&["old.one", "new.one"]), |_| vec![entry("new.one")]).is_empty());
+    }
+
+    // The gate half of this -- that an archive outside the view is refused and one inside it opens -- lives in
+    // `gamefs::open_gate_tests::a_migration_target_is_visible_only_when_the_view_holds_it`, where the gate is visible.
 }
 
 #[cfg(test)]

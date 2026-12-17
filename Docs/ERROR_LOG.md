@@ -1,3 +1,22 @@
+## 2026-12-17 迁移改了 GUID，兩件事跟著壞：視圖不讓那個 archive 開，而「卡片點名了哪些 GUID」是 OK 卡錄著的問題
+
+照原作套用 `<migrationInfo>` 的 `Migrate`／`MigrateAll`（`fb6de431e`）之後，重建索引讓 `migration` 從 219 條變 871 條，接著踩到兩個相連的坑。
+
+**① 迁移成功，部件照樣缺。** `native Migrate nashi.SkirtWithPetticoat_djeeta:5199471 -> nashi.SkirtWithPetticoat:792` 之後是 `ERROR KKEx entry missing cat=106 slot=792`。查錯花掉的時間幾乎全在「分不出是哪一關」：清單裡有那一列（`mod-list` 看得到）、基礎庫錄的答案不是舊的（`OKLIB_REFRESH=cat-slot` 沒變）、`get_slot` 沒問題（新加的 `--oklib zip-entry` 直接問那條路，答得出來）。真因在一行被我漏讀的 log：
+
+```
+refused to open …/[nashi]skirt v4.1.zipmod: this card's open does not name it,
+it is not beside the card and it is not a shared mod
+```
+
+**窄視圖（`NarrowMods`）在開卡之前就建好，而迁移發生在開卡裡面** ⇒ 目標 archive 永遠「不是這張卡點名的」，閘門拒絕開它，迁移去問的清單是空的（`cat_has=[]`）。**在那之前我已經下過一次錯結論**：「目標 id 不存在、原作也畫不出來」—— 那是在讀到這行之前就講的，而且剛好能自圓其說。
+
+**② 修①的第一版讓每一張點名 mod 的 OK 卡都開不了。** 我把迁移目標加進 `card_zipmods`／`lists_stage` 問 `find_guids` 的那個集合 —— **那個集合本身就是 OK 卡錄在卡內的一個問題**，集合多一個 GUID 就是一個「沒有人答過的問題」：`the OK card has 2 unanswered question(s) … okLt guids (5, never asked: yamadamod.nohairB)`（`StreetHeroines/klara.png`，它點名 `enimaroah.TwilekHead`，這個安裝把它 `Migrate` 到 `yamadamod.nohairB`）。**這和 2026-11-19 uncensor GUID 那次是同一個坑**，當時的結論就寫在 `extract.rs` 那段註解裡，我在它正上方改了程式卻沒讀它。
+
+正確的作法是**不要動那個問題**：`ResolveInfo` 記一個 `migrated_from`（卡片自己寫的 GUID），問「這張卡點名了哪些 GUID」時用它，實際讀資料時用新的；迁移目標的 archive 由 `modsindex::guid_archive` 點查詢補進視圖，不進那個問題。另外**開 OK 卡時整段跳過**：它的 pack 已經錄好新 GUID 下的資料，在那裡多問一句本身就是缺口（第一版在嚴格模式下換來 `UNMEMOIZED ParsedBundle::with_...`）。
+
+兩件事的共同教訓：**改開卡路徑上任何「集合」之前，先確認它是不是會被錄進 OK 卡的問題**；以及 log 裡已經印出答案時不要先講結論 —— 那一行 `refused to open` 從第一次重現就在輸出裡。
+
 ## 2026-12-17 已知差別：沒有 `add01` 的 KKS 安裝，缺件的胸罩／內褲原作會穿預設那件
 
 原作查不到那個 id 時**不是什麼都不畫**：`ChaControl.cs:10526-10538` 會退回該類別的 `defaultId`，而每個服裝類別傳的 defaultId 都是非負（105／106／109／110／111 傳 `0`，107／108 傳 `ChaFileDefine.DefClothesF{Bra,Shorts}ID`，112 的 `defID` 在 inner／outer 兩個分支都是 `0`）。

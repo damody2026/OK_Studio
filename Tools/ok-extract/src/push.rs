@@ -924,9 +924,18 @@ pub(crate) fn lookup_entry(
             .or_insert_with(|| crate::list::zipmod_catalog(zp));
         let hit = cat.get_slot(category_no, slot, local_slot).cloned();
         if std::env::var("OK_DIAG").is_ok() {
+            // What the catalogue we just asked actually holds for that category, so "no hit" can be read against
+            // it: an empty list means the archive's lists were not read at all, a list without this id means the
+            // id is not in this version of the mod, and a list WITH it means the lookup, not the file, is wrong.
+            let mut have: Vec<i32> = cat.entries().filter(|e| e.category_no == category_no).map(|e| e.id).collect();
+            have.sort_unstable();
             eprintln!(
-                "ok-extract: lookup guid={guid} cat={category_no} slot={slot} local={local_slot} zip_hit={:?} zip={}",
-                hit.as_ref().map(|e| (&e.name, &e.main_data, &e.main_ab)), zp.display()
+                "ok-extract: lookup guid={guid} cat={category_no} slot={slot} local={local_slot} zip_hit={:?} \
+                 cat_has={:?}{} zip={}",
+                hit.as_ref().map(|e| (&e.name, &e.main_data, &e.main_ab)),
+                have.iter().take(16).collect::<Vec<_>>(),
+                if have.len() > 16 { format!(" (+{} more)", have.len() - 16) } else { String::new() },
+                zp.display()
             );
         }
         if let Some(e) = hit {

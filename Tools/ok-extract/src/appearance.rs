@@ -1345,7 +1345,7 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
  fn eye_gradient_lookup_does_not_use_the_other_eyes_mod(){
   let path=c001();let path=path.as_path();if !path.ok_exists(){return;}
   let mut card=crate::card::parse_card_bytes_mode(&crate::gamefs::read(path).unwrap(),0,false).unwrap();
-  card.resolves=vec![crate::card::ResolveInfo{mod_id:"other.eye.mod".into(),slot:999,local_slot:1,property:"ChaFileFace.PupilGradient2".into(),category_no:409,name:"right only".into()}];
+  card.resolves=vec![crate::card::ResolveInfo{mod_id:"other.eye.mod".into(),slot:999,local_slot:1,property:"ChaFileFace.PupilGradient2".into(),category_no:409,name:"right only".into(),migrated_from:None}];
   let mut vanilla=crate::list::ChaListCatalog::default();vanilla.insert_all(vec![crate::list::ListEntry{category_no:409,id:1,name:"vanilla left".into(),..Default::default()}]);
   let resolved=crate::face_detail_entry_for_property(&vanilla,&Default::default(),&card,&Default::default(),409,1,Some("ChaFileFace.PupilGradient1")).unwrap();
   assert_eq!(resolved.name,"vanilla left");
