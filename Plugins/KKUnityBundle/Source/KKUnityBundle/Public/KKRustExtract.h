@@ -44,6 +44,19 @@ bool KKUNITYBUNDLE_API OKExtractCard(
 	FString& OutError,
 	int32 OutfitIndex = 0);
 
+/** 来源的 renderer 没有材质时，这个部件该不该不画 —— `FOkSession::PartNoMaterialReason` 的答案进来，
+ *  一个 yes／no 出去。抽成函式只为了一件事：**守门测得到它**。写在回圈里的那三个分支没有人测得了，
+ *  而这里要挡的正是一种「错了也不会报错」的改法（少画东西，画面不会抱怨）。
+ *
+ *  `1`（renderer 没列材质）与 `2`（列了、是 null 参照）是**资产作者的意思**：原作画它也是空的 ⇒ 不画。
+ *  `3`（列了真参照、我们解不到）是**我们读不到**，不是作者的意思 ⇒ 照旧给替代材质，否则一批 mod 件会消失。
+ *  `0`（什麼都没说）**不是「它有材质」**：基础库在 2026-12-17 之前录好的来源没有这个分类，一律回 `0`
+ *  ⇒ 维持今天的行为。把 `0` 併进「不画」会让一批旧纪录的件突然消失。 */
+inline bool OKPartLeftUndrawnForNoMaterial(int32 NoMaterialReason)
+{
+	return NoMaterialReason == 1 || NoMaterialReason == 2;
+}
+
 /** The native session of an FOkSession. A character may solve its next game-animation frame on a worker
  *  (FOkSession::LaunchAsyncAnimFrame) while the game thread draws the current one; every other use of the handle
  *  (passing it to the native library, testing it) first waits for that solve, except on the solving thread itself. */
@@ -287,6 +300,14 @@ public:
 
 	int32 PartCount() const;
 	bool PartAt(int32 Index, OkMeshView& Out) const;
+	// 一个部件为什麼没有材质，由算得出这件事的那一个地方作答（`ok_part_no_material_reason`，2026-12-17）：
+	//   0 什麼都没说   1 renderer 没列材质   2 列了、而那是 null 参照(0:0)   3 列了真参照、我们解不到   -1 无此部件
+	// **`0` 是「没人说」，不是「它有材质」**：基础库在那个日期之前录好的来源没有这个分类，一律回 `0`。
+	// 所以呼叫端看到 `0` 要**维持今天的行为**，不可以把它併进 `1`／`2` 那一类 ——
+	// 併进去会让一批旧纪录的件**突然消失**，而那看起来会像「修好了」（少画东西，画面不会报错）。
+	// 这个分类不走 `OkRustBindings` 那张函式指标表，是直接连结的独立匯出（`ok_part_material_metadata` 的先例），
+	// 所以它是纯加法：C／E／F 三组不必同时重编。
+	int32 PartNoMaterialReason(int32 Index) const;
  int32 SkinPalette(int32 Index,OkSkinPaletteView& Out,TArray<float>& Matrices) const;
  // Private GPU input uses skin then placement/normal correction separately.
  int32 PrivateSkinStages(int32 Index,OkSkinPaletteView& Out,TArray<float>& Matrices,TArray<float>& PostCorrection) const;

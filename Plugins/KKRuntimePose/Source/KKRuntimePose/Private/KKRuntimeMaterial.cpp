@@ -421,9 +421,45 @@ static bool CaptureRuntimeMaterials(OkSession* Session,TConstArrayView<FKKRuntim
  bool bSourceBudgetSaid=false;
  for(const auto& Part:Parts){OkMeshView V{};if(Bind.part_at(Session,Part.NativePart,&V)!=0)return Fail(TEXT("Runtime material part unavailable"));
   FKKRuntimeMaterialPart P;TSharedPtr<FJsonObject> Metadata;if(!DescribePart(Session,V,Part.NativePart,P,Metadata,Error))return false;
+  // 第一个写入者赢，而**第二个被吃掉时一声都没有**：`Add` 直接 `return true`，和「绑好了」长得一模一样。
+  // 这不是理论上的顾虑 —— `shader_textures` 那一圈跑在 `_MainTex` 的 `Add` **之前**（见下方的绑定顺序），
+  // 所以一个部件自己的 png **可能根本没绑上去**，而 log 里没有任何一行说过这件事。
+  // ⇒ 两份 bytes 不同时印一行。**相同就不印**：同一张图被送两次是常态，不是问题。
+  // 「有没有 alpha」直接读 PNG 的 IHDR colour type（6=RGBA、4=灰阶+alpha），不解码。
+  // 为什麼要印 alpha：一张没有 alpha 的图绑进 `_MainTex`，会让 `min(_MainTex.a,mask)>_Cutoff` 这类裁切
+  // **处处通过**，整片网格被材质的颜色画满。
+  //
+  // 这条诊断本来是为辉夜眼周那块黑加的，而**那一题不是这个原因**：2026-12-17 查到是
+  // `[DEF] Kaguya Eye Set.zipmod` 被「这张卡的 open 没点名它」挡掉（log 里的 `refused to open`），
+  // 眼线因此没有贴图、虹膜退成预设蓝。假设被推翻了，诊断留下来是因为它**自己量到了东西**：
+  // 第一次跑就在三件眼泪的 `_MainTex` 上响了。别再把这行 log 读成「辉夜那块黑的解释」。
+  TMap<FString,TPair<uint64,int32>> AddedSource;
+  // 留下那张的 PNG colour type。**第一版只印了被丢那张有没有 alpha，这是个假读数的温床**：
+  // 「丢掉的有 alpha」单独看像坏事，但留下的那张也可能有 —— 两边都要印，才判断得出这是不是问题。
+  TMap<FString,int32> AddedColourType;
+  auto SourceFnv=[](const uint8* B,int32 N){uint64 H=14695981039346656037ull;for(int32 I=0;I<N;++I){H^=B[I];H*=1099511628211ull;}return H;};
+  auto PngFacts=[](const uint8* B,int32 N,int32& W,int32& H,int32& ColourType){
+   W=H=ColourType=-1;
+   if(N<26||B[0]!=0x89||B[1]!='P'||B[2]!='N'||B[3]!='G')return false;
+   W=int32((B[16]<<24)|(B[17]<<16)|(B[18]<<8)|B[19]);H=int32((B[20]<<24)|(B[21]<<16)|(B[22]<<8)|B[23]);ColourType=B[25];
+   return true;};
   auto Add=[&](const FString& Property,const uint8* Bytes,int32 Length,bool Linear=false,bool Clamp=false){
    if(!Bytes&&Length==0)return true;if(!Bytes||Length<=0)return Fail(TEXT("Runtime texture stream invalid"));
-   for(const auto& Existing:P.Textures)if(Existing.Property==Property)return true;
+   for(const auto& Existing:P.Textures)if(Existing.Property==Property){
+    const uint64 Incoming=SourceFnv(Bytes,Length);
+    const TPair<uint64,int32>* Kept=AddedSource.Find(Property);
+    if(Kept&&(Kept->Key!=Incoming||Kept->Value!=Length)){
+     int32 IW=-1,IH=-1,ICT=-1;const bool bPngIn=PngFacts(Bytes,Length,IW,IH,ICT);
+     auto AlphaWord=[](int32 CT){return (CT==6||CT==4)?TEXT("alpha"):(CT<0?TEXT("not-png"):TEXT("NO-ALPHA"));};
+     const int32* KeptCT=AddedColourType.Find(Property);
+     UE_LOG(LogTemp,Warning,
+      TEXT("OK texture binding: part=%s property=%s kept the first writer (fnv=%016llx bytes=%d %s), dropped the second (fnv=%016llx bytes=%d %dx%d %s) -- the two differ"),
+      *P.Name,*Property,Kept->Key,Kept->Value,AlphaWord(KeptCT?*KeptCT:-1),
+      Incoming,Length,bPngIn?IW:-1,bPngIn?IH:-1,AlphaWord(ICT));
+    }
+    return true;}
+   AddedSource.Add(Property,TPair<uint64,int32>(SourceFnv(Bytes,Length),Length));
+   {int32 KW=-1,KH=-1,KCT=-1;PngFacts(Bytes,Length,KW,KH,KCT);AddedColourType.Add(Property,KCT);}
    FKKRuntimeTextureSettings S;S.SRGB=!Linear;S.WrapU=S.WrapV=Clamp?1:0;OkTextureSettings Raw{};
    // Static source wrap settings live on the material; runtime replacements
    // additionally provide per-axis wrapping, sRGB, filter and mip provenance.
