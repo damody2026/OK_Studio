@@ -26,8 +26,8 @@
 | B2 | B | 衣服／外觀選擇（點一個款式套用） | 卡 B（mod 多）點一下要等約 **25～28 秒**：17:31:47 點選 → 整張卡重新抽取（ok-extract 從讀卡、mod 解析、身體、材質整輪重做）→ 17:32:12 新角色載入。期間信箱回 busy。原作是即時換。只換一件衣服卻重建整隻 | log `Saved/Logs/CardReader/20261218-012447-6494e0c8.log` 17:31:47～17:32:12 | 待協調者決定（動 ok-extract／預覽路徑） |
 | B3 | B | 衣服／外觀選擇格子 | 3,546 個款式的格子名稱幾乎都是「類型 N · 模組」，沒有物品名；套用後狀態列卻寫得出真名（「透過全身タイツ VerA」）。在幾千個 mod 款式裡只能看縮圖猜 | 截圖 `Saved/OKControl/shots/49800-0004.png` | 待查（名稱資料有，格子沒用） |
 | B4→C13 | C（02:20 降級） | 配件／飾品（空欄放新配件） | 卡 A 第 11 欄（空）選「カラー帽子」：存進卡的掛點 `accessory.parts.10.parentKey` 是空字串。原作掛上後會把該款預設掛點寫回卡（`kks_decomp/Assembly-CSharp/ChaControl.cs:2407`），但原作載入時遇到空掛點也會自己補成預設（`ChaControl.cs:7027-7031`），所以不影響顯示。**顏色是白色和原作一致**：原作編輯器預設「沿用掛點、沿用顏色」（`CustomBase.cs:31-33`），空欄顏色本來就是白（`ChaFileAccessory.cs:45-48`），只有關掉沿用才上預設色（`CvsAccessory.cs:404-406`）。剩下的差別只有掛點沒寫回、我們的掛點欄看不到 | 截圖 `Saved/OKControl/shots/51356-0007.png`；卡 `Saved/CharacterMCP/cards/A_acc1_B1A4FA2E426D7B343F47EDB8E844E1DA.png` | 已交 e-outfit-progress |
-| B5 | B | 角色資訊（Editor1218A） | stage `Editor1218A` 一開讀卡器就有紅字「頁面定義檔有 1 個問題：角色資訊›角色：own_buttons 每項要有 label 與 action，這頁不建」，角色資訊整頁空白，新的「還原到載入時的狀態」按不到。stage 的 `Config/ReaderEditor/pages.json` 那顆寫 `"label_id": "reader.props.revert"`，解析器只認 `label` | 截圖 `Saved/OKControl/shots/71000-0002.png` | 已報補齊人物編輯器那條線 |
-| B6 | B | 配件第 21 欄以後（額外配件欄）的顏色 | 「飾品顏色與位置」頁搜 `21` 列出「額外飾品（36 項）」：位置、旋轉、縮放都有，改縱軸位置 → 套用，蝴蝶結移到頭頂、存檔重開還在；**但沒有任何顏色項**（搜「額外 顏色」「額外飾品 色」都是 0 項），所以第 21 欄以後的配件畫面上改不了顏色。很多卡用超過 20 欄 | 截圖 `Saved/OKControl/shots/5448-0003.png`、`0004.png`、`0007.png`；卡 `Saved/CharacterMCP/cards/A_extra21b_B71D62C6452DE3381181AFAF854E6442.png` | 待派 e-outfit-progress |
+| B5 | B → 已修（Editor1218B） | 角色資訊（Editor1218A） | stage `Editor1218A` 一開讀卡器就有紅字「頁面定義檔有 1 個問題：角色資訊›角色：own_buttons 每項要有 label 與 action，這頁不建」，角色資訊整頁空白，新的「還原到載入時的狀態」按不到。stage 的 `Config/ReaderEditor/pages.json` 那顆寫 `"label_id": "reader.props.revert"`，解析器只認 `label` | 截圖 `Saved/OKControl/shots/71000-0002.png` | **Editor1218B 已修**：角色資訊頁建得出來（`34704-0001.png`）；「還原到載入時的狀態」第一次按只提示「再按一次…尚未存檔的修改會全部丟掉」，再按一次約 15 秒後重讀，身高 1.0 → 回到載入值 0.3548，畫面也回去（`34704-0002.png`、`0003.png`） |
+| B6 | B | 配件第 21 欄以後（額外配件欄）的顏色 | 「飾品顏色與位置」頁搜 `21` 列出「額外飾品（36 項）」：位置、旋轉、縮放都有，改縱軸位置 → 套用，蝴蝶結移到頭頂、存檔重開還在；**但沒有任何顏色項**（搜「額外 顏色」「額外飾品 色」都是 0 項），所以第 21 欄以後的配件畫面上改不了顏色。很多卡用超過 20 欄 | 截圖 `Saved/OKControl/shots/5448-0003.png`、`0004.png`、`0007.png`；卡 `Saved/CharacterMCP/cards/A_extra21b_B71D62C6452DE3381181AFAF854E6442.png` | 已交 e-outfit-progress |
 
 ## 走查表
 
@@ -61,6 +61,14 @@
 | 進入 1 對 1／離開（卡 B，Editor1218A） | 「進入1對1互動場景」→「離開（回到讀卡）」 | 帶進剛改的藍上衣；回來同一隻、修改都在 | — | — | 沒當；H 場景內不操作 | `72936-0003.png`、`0004.png` | C17 |
 | 臉／臉型～眉毛（卡 A） | `shape.face.0`～`19` 共 20 項 | 會變（除了正面看不出的前後向：`face.1` 3,211 px ≈ 雜訊） | 寫回原值後回到雜訊底（約 3,500 px） | 待測 | 待測 | `Saved/EditorWalk1218/A_shape_face.jsonl` | 寫回時數值量化到 0.01（0.0748→0.07），見 C 清單 |
 
+## 隨機開卡 100 張（12-18 02:34～04:00，stage `StudioFull-20261218r`）
+
+- 卡：`D:\KoikatuSunshinezz\UserData\chara\female` 依檔名排序後用 `System.Random(20261218)` 洗牌取前 92 張，加上 `E:\OpenKoikatsu\ref\png` 全部 8 張（不足 20 張）；複製成 `E:\OpenKoikatsu\Saved\Integration-20261217\sweep100\cards\001.png`～`100.png`，清單 `list.json`。
+- 同一個讀卡器連續開、不重啟（每 slot 一個讀卡器，共四趟）。`OK_LOAD_PROFILE=1`；每張記 `open_ms`／`texture_prepare_ms`／`pair_catalogue_ms`、load3d→result、前一張是誰（`rows2.jsonl`；1～26 第一輪沒有 profile，在 `rows.jsonl`）。
+- 結果：**100 張沒有當機、都出角色、`OUR BUG` 0 行**。load3d→result 比 `open_ms` 多 5 秒以上的 0 張（最多 3.3 秒）；開卡最慢 095 19.6 秒、091 15.4 秒、078 15.0 秒，都是 Rust 開卡本身。第一輪 015 的 29.7 秒之後沒重現（4.3 秒）。
+- 照片：每張拍 o0、o6，`coordinateType` 不是 0／6 的加拍那套；對照表 `sweep100\sheets\outfits_*.png`（左卡面）。`coordinateType` 認不出卡面那套（001 是 0，卡面卻是 o6），多數卡的卡面在 o0／o6 以外，待協調者點名補拍。
+- 094（缺 3 個 mod）：開完後服裝下拉停用 90 秒以上（兩次 `clothing warm begin` 之後沒結束），這段時間換不了服裝；log `E:\OpenKoikatsu\Saved\Logs\CardReader\20261218-034104-3c2af0fa.log`。已報協調者。
+- 量測方法的教訓：最早切一套服裝量到 22～60 秒，全是腳本（每次呼叫另起程序、又拉整份 widget 清單）；讀卡器自己 1.1～11.7 秒。改成常駐腳本直接讀寫信箱、等 log 的 `OK load3d result` 之後才準。
 ## C 清單（小毛病）
 
 | # | 頁／控制 | 現象 | 證據 |
