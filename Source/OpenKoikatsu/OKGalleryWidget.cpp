@@ -2549,9 +2549,19 @@ void UOKCharacterController::StartLoad3D(bool bAppearanceGeometryOnly)
 		if(Job->bOk&&!Job->Session.IsPortable()){
 			// The session still belongs exclusively to this worker. Warm initial
 			// menu catalogs before publishing it; FinishLoad3D must not parse them.
+			// 这三步在「Rust 开卡完成」之後、交给游戏执行绪之前 —— 使用者已经在等，而画面还没出来。
+			// 2026-12-18：sweep 里有一张卡在这一段停了 26.9 秒，同一轮的前一张只花 1.2 秒；
+			// 原本整段没有任何计时，log 上看起来就是「什麼都没发生」。要分得出是哪一步，三步各计各的。
+			const double ClipStart=FPlatformTime::Seconds();
 			Job->Session.ClipSources();Job->Session.ClipNames();
+			const double ClipListDone=FPlatformTime::Seconds();
 			if(!MenuSource.IsEmpty())Job->Session.ClipNamesForSource(MenuSource);
+			const double ClipSourceDone=FPlatformTime::Seconds();
 			if(!MenuClip.IsEmpty())FOkSession::PrepareAnimationClip(GameRoot,MenuClip);
+			if(FPlatformMisc::GetEnvironmentVariable(TEXT("OK_LOAD_PROFILE"))==TEXT("1"))
+				UE_LOG(LogTemp,Display,TEXT("OKGUI_WORKER clip_list_ms=%.1f clip_source_ms=%.1f(%s) prepare_clip_ms=%.1f(%s)"),
+					(ClipListDone-ClipStart)*1000.,(ClipSourceDone-ClipListDone)*1000.,*MenuSource,
+					(FPlatformTime::Seconds()-ClipSourceDone)*1000.,*MenuClip);
 		}
 		// Reading the pair metadata can reopen native bundles. Keep that work on
 		// the session's owning worker too; only build combo widgets on the game thread.
