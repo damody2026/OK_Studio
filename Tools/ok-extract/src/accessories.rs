@@ -116,6 +116,19 @@ pub(crate) fn accessory_bundle_shared(game_root:&Path,zip:Option<&Path>,entry:&L
 pub(crate) fn accessory_bundle_source_uncached(game_root:&Path,zip:Option<&Path>,entry:&ListEntry)->Option<(crate::unity::SourceBytes,Option<PathBuf>)> {
     let contains = |bytes: &crate::unity::SourceBytes| entry.main_data.is_empty()
         || crate::unity::parse_bundle_ref(bytes).contains_prefab(&entry.main_data);
+    // **Which of the three sources answered, and when none did, how far each got.** A `None` here is not "this part
+    // has no bundle": it sends the caller on to whatever it falls back to -- for a head, the vanilla head bundle,
+    // which is then asked for the mod's prefab and (rightly) says it has none, so the head and its face texture are
+    // both gone and the face is drawn black (2026-12-17, `Haruno Chika`, `小柴郡`). The three outcomes it separates
+    // are "the archive was not readable", "it was read but does not hold that prefab" and "nothing was tried".
+    if std::env::var_os("OK_DEBUG_BUNDLE_SOURCE").is_some() {
+        let found=zip.and_then(|z|crate::mods::zipmod_one_unity3d_source(z,&entry.main_ab));
+        eprintln!("ok-extract: BUNDLESRC? cat={} id={} ab={} main_data={} zip={} zip_bytes={} contains={}",
+            entry.category_no,entry.id,entry.main_ab,entry.main_data,
+            zip.map(|z|z.to_string_lossy().into_owned()).unwrap_or_else(||"-".into()),
+            found.as_ref().map(|(_,b)|b.len() as i64).unwrap_or(-1),
+            found.as_ref().map(|(_,b)|contains(b)).map(|v|v.to_string()).unwrap_or_else(||"-".into()));
+    }
     zip.and_then(|z|crate::mods::zipmod_one_unity3d_source(z,&entry.main_ab)
             .map(|(_,b)|b).filter(&contains)
             .inspect(|b|crate::mods::debug_bundle_source("mesh/entry-zip",&entry.main_ab,entry,Some(&z.to_string_lossy()),b))

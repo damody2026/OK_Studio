@@ -30151,3 +30151,34 @@ c09 26029 B / 512×512      c01 28974 B / 512×512
 反面測試另外抓到一件事：`guid_order` 的第一版測試（`SAC.ucspack` 對 `com.deathweasel.x`）在把
 `CompareStringEx` 關掉之後**照樣綠**，因為退路 `to_lowercase()` 也折疊大小寫——它守住的只是名字宣稱的一半。
 補了 `a-b` 對 `a.b`（invariant 說 Greater，連「小寫再 ordinal」都說 Less）之後，關掉就會紅。
+
+## 2026-12-17 臉是全黑的：十二件頭部到 UE 時一個材質都沒有
+
+`Koikatu_F_20230402223052486_Haruno Chika.png` 在讀卡器裡整張臉是黑的。查下去是**部件沒有材質**，不是貼圖缺：
+UE 的 `OKPreviewPartShaderName` 讀 `ok_part_material_metadata` 給的 `material.shader`，而 Rust 給的
+`"material": p.source_material` 是 **null**；沒有 shader 名就配不到共用材質家族，打包版（`KKPreviewRuntimeMaterials.inl`）
+以前遇到這種部件是**整件不畫**，於是臉上只剩一塊黑。
+
+鏈條：卡片點名頭 mod `Asagi_Igawa_Head` → 採用條件是 `pick_named(&ms,"cf_O_face")`，而那個包裡的臉叫
+`face_020`，所以印 `has no cf_O_face, keeping vanilla`、留著原版頭的 bundle → **但 `head_main` 還是 mod 的
+prefab 名** → 拿它去問原版 bundle，掉進按名字的模糊網格搜尋 → 取得到網格、沒有 renderer →
+`attach_material_texs` 原樣留下，**一個材質都沒有**。
+
+三個教訓：
+
+1. **「沒有材質」和「材質沒有貼圖」在日誌上長得一樣**，而畫面上一個是黑塊、一個是少一層。`part-list` 現在多印
+   一欄 shader（沒有材質就是 `-`），那正是 UE 用來選家族的值。
+2. **一個 prefab 名只屬於它被讀出來的那個 bundle**。換了 bundle 還拿原來的名字去問，模糊搜尋會給你「看起來對」
+   的網格——數量對、名字對、就是沒有 renderer。安全網是：正在用的 bundle 裡沒有這個 prefab 就退回原版的
+   `p_cf_head_00`。
+3. **我自己的因果鏈錯過一次**：先看到一堆 `external mesh file archive:/CAB-…: no game root` 就寫成「那個包的網格
+   在 dependency CAB、這台機器開不了」，並據此報告。實際上那個包的網格取得出來（`asset-check` 報 14 個），那些
+   CAB 的行來自別的 bundle。**兩個現象同時出現不等於其中一個是另一個的原因**，而我在量到「包裡有 18 個網格」
+   之後還是寫了那句話——協調者是拿我自己的讀數把它駁回的。
+
+兩個當時改了、但量不出效果而**沒有提交**的東西，記在這裡免得下次再想一遍：給頭的 bundle 補
+`configure_game_references`（其他部件路徑都有，只有頭沒有；補了之後那六張卡的讀數一格都沒動），以及「外部檔案
+因為沒有 root 而失敗時不要快取」（會讓冷開對同一個 CAB 重複重試，是效能風險）。
+
+採用條件本身（不照原作、用 `cf_O_face` 這個名字決定要不要採用頭 mod）是另一筆，照 `ChaControl.cs:5693` 與
+`ChaReference.cs:231-241` 改：prefab 找得到就整個實例化，名字只決定**哪一件套卡片的貼圖與顏色**。

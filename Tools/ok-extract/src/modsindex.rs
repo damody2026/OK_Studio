@@ -683,6 +683,48 @@ pub fn table_rows(lib: &Path, table: &str) -> Option<i64> {
     conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)).ok()
 }
 
+/// Every `(category, slot)` of the index that more than one GUID declares, with those GUIDs. The groups where the
+/// winner is decided by the comparison rather than by there being only one candidate -- i.e. the only groups where
+/// `guid_order` can be wrong. Tool only (it reads the whole table); an open asks `list_slot_archive` for one slot.
+pub fn list_slot_contested(lib: &Path) -> Vec<(i32, i32, Vec<String>)> {
+    let Ok(conn) = rusqlite::Connection::open_with_flags(lib.join(DB_FILE),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else { return Vec::new() };
+    let Ok(mut st) = conn.prepare("SELECT category, slot, guid FROM list_slot ORDER BY category, slot") else {
+        return Vec::new();
+    };
+    let Ok(rows) = st.query_map([], |r| Ok((r.get::<_, i32>(0)?, r.get::<_, i32>(1)?, r.get::<_, String>(2)?)))
+        else { return Vec::new() };
+    let mut out: Vec<(i32, i32, Vec<String>)> = Vec::new();
+    for row in rows.flatten() {
+        match out.last_mut() {
+            Some((c, s, guids)) if *c == row.0 && *s == row.1 => {
+                if !guids.iter().any(|g| g.eq_ignore_ascii_case(&row.2)) { guids.push(row.2); }
+            }
+            _ => out.push((row.0, row.1, vec![row.2])),
+        }
+    }
+    out.retain(|(_, _, guids)| guids.len() > 1);
+    out
+}
+
+/// `list_slot_archive` for a tool: the library's database is opened by path, so no library has to be activated and
+/// no view filters the answer. The winner is chosen the same way an open chooses it (load order), and the archive is
+/// named under `mods_dir`, whether or not the file is there.
+pub fn list_slot_archive_in(lib: &Path, mods_dir: &Path, category: i32, slot: i32) -> Option<(String, PathBuf)> {
+    let conn = rusqlite::Connection::open_with_flags(lib.join(DB_FILE),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    let mut st = conn.prepare("SELECT l.guid, a.path FROM list_slot l JOIN archive a ON a.id = l.archive \
+        WHERE l.category = ?1 AND l.slot = ?2").ok()?;
+    let rows = st.query_map(rusqlite::params![category, slot],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).ok()?;
+    let mut rows: Vec<(String, String)> = rows.flatten().collect();
+    rows.sort_by(|a, b| guid_order(&a.0, &b.0).then_with(|| a.1.cmp(&b.1)));
+    rows.into_iter().next().map(|(guid, rel)| (guid, mods_dir.join(rel)))
+}
+
+/// The load-order comparison, for a tool that wants to compare it with another one.
+pub fn guid_order_pub(a: &str, b: &str) -> std::cmp::Ordering { guid_order(a, b) }
+
 /// One `meta` value of the library's index, by key.
 pub fn meta_value(lib: &Path, key: &str) -> Option<String> {
     let conn = rusqlite::Connection::open_with_flags(lib.join(DB_FILE),

@@ -3808,7 +3808,7 @@ fn base_bundles_stage(game_root: &Path, parsed_card: &Option<CardInfo>, vanilla:
             eprintln!("ok-extract: head KKEx resolve has no list entry for headId={}; default head", card.head_id);
         }
     }
-    let head_main = face_entry
+    let mut head_main = face_entry
         .as_ref()
         .map(|e| e.info("MainData"))
         .filter(|s| !s.is_empty() && s != "0")
@@ -3937,6 +3937,19 @@ fn base_bundles_stage(game_root: &Path, parsed_card: &Option<CardInfo>, vanilla:
                 }
             }
         }
+    }
+    // **A prefab name belongs to the bundle it was read from.** When the list head's own bundle is not adopted (its
+    // meshes are unreadable here, or it ships no `cf_O_face`), the vanilla head bundle stays -- but `head_main` was
+    // still the mod's prefab name, and asking the vanilla bundle for a prefab it does not have falls through to the
+    // fuzzy mesh-name search, which matches meshes by name and so returns them **with no renderer and therefore no
+    // material at all**. Those parts reach UE as `"material": null`: no shader name, no shared family, and a cooked
+    // build drew nothing -- twelve head parts of `Koikatu_F_20230402223052486_Haruno Chika.png` (`Asagi_Igawa_Head`,
+    // whose meshes live in dependency CABs this installation does not have) and a black face, 2026-12-17.
+    // Falling back to the vanilla prefab name is what the game does when a head mod is absent.
+    if !crate::unity::parse_bundle_ref(&head_prefab_src).contains_prefab(&head_main) && head_main != "p_cf_head_00" {
+        eprintln!("ok-extract: head prefab {head_main} is not in the bundle being used; \
+            the vanilla p_cf_head_00 is drawn instead");
+        head_main = "p_cf_head_00".to_string();
     }
     // `ChaForegroundComponent` flips these on the head prefab's eye/eyebrow renderers; the queue numbers are
     // serialized in the prefab, so they are read here once per head rather than guessed.

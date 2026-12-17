@@ -4845,7 +4845,13 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                 .map_or_else(|| "?".to_owned(), |n| n.to_string());
             println!("PARTLISTCARD {} outfit={outfit} parts={} recorded={recorded}", card.display(), session.parts.len());
             for (i, p) in session.parts.iter().enumerate() {
-                println!("PARTLIST {i}\t{}\t{}", p.role, p.name);
+                // **What the part's own material calls its shader, and `-` when it has no material at all.** That is
+                // the value UE reads out of `ok_part_material_metadata` to choose a shared material family, and a
+                // part with no material arrives there as `shader "?"`: in a cooked build that used to mean the part
+                // was left out, so a head with no materials came out as a black face (2026-12-17). Printing it here
+                // is what turns "the face is black" into "these N parts carry no material".
+                let shader = p.source_material.as_ref().map(|m| m.shader.as_str()).unwrap_or("-");
+                println!("PARTLIST {i}\t{}\t{}\t{shader}", p.role, p.name);
             }
         }
         "pack-keys" => {
@@ -5656,6 +5662,86 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                         e.name, e.main_ab, e.main_data, e.extra.get("__zip").map(String::as_str).unwrap_or("-")),
                     None => println!("OKDECLARES none\t{cat}\t{id}\tno installed zipmod declares this slot"),
                 }
+            }
+        }
+        "bare-ids" => {
+            // bare-ids <library> <card>…: for each card, the face slots it stores as a bare id -- no GUID beside it
+            // and no row in the vanilla lists -- and whether any installed mod declares that category and id, which
+            // is exactly what `CompatibilityResolve`'s second step can answer (`mods::apply_compatibility_resolve`).
+            // Parses the card and asks the index; it does not open the character, so a whole collection can be
+            // counted in the time one open takes.
+            let lib = lib.ok_or("library directory required")?;
+            // The installation's own lists and its own mods, read directly: this counts what a card stores against
+            // what the machine has, and it is not an open, so it neither activates the library's replay nor goes
+            // through a card's view. `lib` is here because the index lives beside it.
+            let _ = &lib;
+            let vanilla = crate::list::load_characustom_dir_shared(&game.join("abdata/list/characustom"));
+            let mods = game.join("mods");
+            let (mut cards, mut with_bare, mut answerable, mut slots, mut answered) = (0, 0, 0, 0, 0);
+            // `@<file>` is a list of cards, one per line: a whole collection's paths do not fit on a Windows command
+            // line (9,587 of them with CJK folder names ran into "The command line is too long" in batches of 120).
+            let mut wanted: Vec<String> = Vec::new();
+            for arg in &args[2..] {
+                match arg.strip_prefix('@') {
+                    Some(list) => wanted.extend(std::fs::read_to_string(list)
+                        .map_err(|e| format!("{list}: {e}"))?
+                        .lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned)),
+                    None => wanted.push(arg.clone()),
+                }
+            }
+            for path in &wanted {
+                let path = PathBuf::from(path);
+                let Ok(card) = crate::card::parse_card_outfit(&path, 0) else {
+                    println!("OKBARE unreadable\t{}", path.display());
+                    continue;
+                };
+                cards += 1;
+                let (mut bare, mut ok) = (0, 0);
+                for (category, id, _) in card.bare_texture_slots() {
+                    if vanilla.get(category, id).is_some() { continue; }
+                    if card.resolves.iter().any(|r| r.category_no == category && r.names_card_id(id)) { continue; }
+                    bare += 1;
+                    let hit = crate::modsindex::list_slot_archive_in(&lib, &mods, category, id);
+                    if hit.is_some() { ok += 1; }
+                    println!("OKBARE slot\t{}\t{category}\t{id}\t{}", path.display(),
+                        hit.map(|(g, _)| g).unwrap_or_else(|| "-".into()));
+                }
+                slots += bare; answered += ok;
+                if bare > 0 { with_bare += 1; }
+                if ok > 0 { answerable += 1; }
+            }
+            println!("OKBARE total\tcards={cards}\twith bare ids={with_bare}\tany answered={answerable}\t\
+                slots={slots}\tslots answered={answered}");
+        }
+        "list-slot-stats" => {
+            // list-slot-stats <library>: how much the load-order comparison actually decides. `CompatibilityResolve`
+            // takes the FIRST declaring mod in load order (`Sideloader.cs:648` orders by manifest GUID), so the
+            // comparison only matters where several installed mods declare the same category and id -- and it only
+            // matters in a way anyone can see where ordinal order and the invariant collation disagree about the
+            // winner. Both numbers, rather than a claim that the comparison "is right".
+            let lib = lib.ok_or("library directory required")?;
+            let groups = crate::modsindex::list_slot_contested(&lib);
+            let mut differ = Vec::new();
+            for (cat, slot, guids) in &groups {
+                let pick = |cmp: &dyn Fn(&str, &str) -> std::cmp::Ordering| {
+                    let mut best = guids[0].clone();
+                    for g in &guids[1..] { if cmp(g, &best) == std::cmp::Ordering::Less { best = g.clone(); } }
+                    best
+                };
+                let ours = pick(&|a: &str, b: &str| crate::modsindex::guid_order_pub(a, b));
+                let ordinal = pick(&|a: &str, b: &str| a.cmp(b));
+                if ours != ordinal { differ.push((*cat, *slot, ours, ordinal)); }
+            }
+            // `CompatibilityResolve` only ever asks about a character category, so the character-only pair is the
+            // one that bounds what a card can feel; the whole-table pair is there so the two are not confused
+            // (studio and other lists share the table and dominate it).
+            let chara = |c: i32| (100..=440).contains(&c);
+            println!("OKSLOTSTAT\tcontested groups\t{}\tchara 100-440\t{}",
+                groups.len(), groups.iter().filter(|(c, _, _)| chara(*c)).count());
+            println!("OKSLOTSTAT\tordinal would pick another\t{}\tchara 100-440\t{}",
+                differ.len(), differ.iter().filter(|(c, _, _, _)| chara(*c)).count());
+            for (cat, slot, ours, ordinal) in differ.iter().take(20) {
+                println!("OKSLOTSTAT\tdiffers\t{cat}\t{slot}\tcollation={ours}\tordinal={ordinal}");
             }
         }
         "prefab-dir" => {

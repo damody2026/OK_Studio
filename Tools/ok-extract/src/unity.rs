@@ -5822,6 +5822,16 @@ impl ParsedBundle {
             let mats = m.renderer_ids.iter().find_map(|id| renderer_mats.get(id))
                 .or_else(|| mesh_mats.get(&m.path_id));
             let Some(mats) = mats else {
+                // **A mesh kept with no material at all**, which is not the same as "its material has no textures":
+                // UE is handed `"material": null`, has no shader name to match a shared family with, and a cooked
+                // build then draws the part with a substitute (before 2026-12-17 it left the part out, which is how
+                // a head lost twelve parts and the face came out black). Say which mesh, and whether the bundle
+                // even had a map to look in, so the next person does not have to infer it from the picture.
+                if std::env::var_os("OK_DIAG").is_some() {
+                    eprintln!("ok-extract: mesh with no material name={} renderers={:?} path_id={} \
+                        renderer_maps={} mesh_maps={}", m.name, m.renderer_ids, m.path_id,
+                        renderer_mats.len(), mesh_mats.len());
+                }
                 expanded.push(m);
                 continue;
             };

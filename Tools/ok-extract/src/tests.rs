@@ -9522,3 +9522,30 @@ fn recording_a_pack_fetches_both_directories_and_neither_recurses() {
         "{guarded} of the two directory fetches test `!directory_query`: both must, and a third directory added \
          later must join them rather than run unguarded");
 }
+
+/// **A prefab name belongs to the bundle it is asked of.** When a head mod's own bundle is not adopted (unreadable
+/// meshes, or no `cf_O_face`), the vanilla head bundle stays -- and asking it for the mod's prefab name falls
+/// through to the fuzzy mesh-name search, which returns meshes with no renderer and therefore **no material at
+/// all**. Those parts reach UE as `"material": null`, with no shader name to match a shared material family, and a
+/// cooked build draws nothing for them: twelve head parts of `Koikatu_F_20230402223052486_Haruno Chika.png` and a
+/// black face (2026-12-17, measured 29 parts / 12 without a material before, 32 / 0 after).
+///
+/// Source-scan, like `recording_a_pack_fetches_both_directories_and_neither_recurses`: the behaviour needs a mod
+/// head whose meshes live in dependency CABs, which no fixture here has. What it pins is that the fallback is
+/// still in `extract.rs` and still reverts to the **vanilla** prefab name.
+#[test]
+fn a_head_prefab_the_bundle_does_not_hold_falls_back_to_the_vanilla_one() {
+    let src = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/extract.rs"))
+        .expect("read extract.rs");
+    let at = src.find("is not in the bundle being used")
+        .expect("the head path no longer says that the prefab is not in the bundle it is asking");
+    let around = &src[at.saturating_sub(900)..(at + 400).min(src.len())];
+    assert!(around.contains("contains_prefab(&head_main)"),
+        "the fallback no longer asks the bundle whether it holds the prefab");
+    assert!(around.contains("head_main = \"p_cf_head_00\".to_string()"),
+        "the fallback no longer reverts to the vanilla head prefab");
+    // The guard that keeps it from firing on the vanilla name itself (it would be a no-op, and the message would be
+    // printed for every card with no head mod at all).
+    assert!(around.contains("head_main != \"p_cf_head_00\""),
+        "the fallback no longer excludes the vanilla prefab name, so it fires on cards that have no head mod");
+}
