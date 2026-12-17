@@ -3900,18 +3900,18 @@
 
 ## 2026-12-17：存檔時進行中的活動，讀檔後整段消失、沒有結算（攻略 R2-03）
 
-- **現象**：R1 段 42→43 克拉拉的飯局剛開始時存檔；R2 段 14→15 和 Lan 在公園「一起看天空」（park_sky）時存檔（20:33）。讀檔後活動不見，她只是坐著，上一局 log 從開始到存檔都沒有任何 ftermath 行，這段活動的好感結算（R1-18 那筆入帳）也一起沒了。
-- **根因**：進行中的活動只存在執行期（ActGirl／ActId／ActStart），存檔不記；讀檔後的新場景沒有它，TickActivityWatch 等不到它結束，ActivityAftermath 從來沒跑。
+- **現象**：R1 段 42→43 克拉拉的飯局剛開始時存檔；R2 段 14→15 和 Lan 在公園「一起看天空」（park_sky）時存檔（20:33）。讀檔後活動不見，她只是坐著，上一局 log 從開始到存檔都沒有任何 `aftermath` 行，這段活動的好感結算（R1-18 那筆入帳）也一起沒了。
+- **根因**：進行中的活動只存在執行期（`ActGirl`／`ActId`／`ActStart`），存檔不記；讀檔後的新場景沒有它，`TickActivityWatch` 等不到它結束，`ActivityAftermath` 從來沒跑。
 - **修法**（協調者裁決：A 的變體，結算放在讀檔那一刻）：
-  - 存檔只**記錄**（calendar.running_activity：id、kind、她、地點、開始分鐘），現場繼續、不結算——自動存檔、連存幾次都不會提前結束活動或重複入帳。上次讀檔的紀錄還沒結算時照原樣保留。
-  - 讀檔後由 ok-rules ctivity_on_load（shop.rs，純函式）決定一次：桌上有她的菜、在同一個地點 ⇒ esume（飯局接著吃，從原本開始的分鐘算；15 分鐘內沒坐回去就照樣結算）；否則 settle（照「進行到存檔那一刻提前結束」走 ActivityAftermath，同一條入帳、記憶與畫面通知）；沒有她、開始時間在存檔之後或超過半天 ⇒ drop。結算後清掉紀錄，再存檔就沒有第二次。
+  - 存檔只**記錄**（`calendar.running_activity`：id、kind、她、地點、開始分鐘），現場繼續、不結算——自動存檔、連存幾次都不會提前結束活動或重複入帳。上次讀檔的紀錄還沒結算時照原樣保留。
+  - 讀檔後由 ok-rules `activity_on_load`（`shop.rs`，純函式）決定一次：桌上有她的菜、在同一個地點 ⇒ `resume`（飯局接著吃，從原本開始的分鐘算；15 分鐘內沒坐回去就照樣結算）；否則 `settle`（照「進行到存檔那一刻提前結束」走 `ActivityAftermath`，同一條入帳、記憶與畫面通知）；沒有她、開始時間在存檔之後或超過半天 ⇒ `drop`。結算後清掉紀錄，再存檔就沒有第二次。
   - 兩人留在原位：沿用 R3-238／R2-02 的 WithHim。
-- **驗證**（stage Integ1217C4；r2c1216 欄位 6 = 9/3 10:33 和貞德就地坐下聊天中存檔）：
-  - ok-rules 測試 _running_activity_is_settled_once_by_each_load：同一個檔讀兩次各結算一次且結果相同；沒有紀錄 ⇒ 
-one；同桌同地 ⇒ esume；別處的桌 ⇒ settle；開始在未來／超過半天／沒有她 ⇒ drop。
+- **驗證**（stage `Integ1217C4`；r2c1216 欄位 6 = 9/3 10:33 和貞德就地坐下聊天中存檔）：
+  - ok-rules 測試 `a_running_activity_is_settled_once_by_each_load`：同一個檔讀兩次各結算一次且結果相同；沒有紀錄 ⇒ `none`；同桌同地 ⇒ `resume`；別處的桌 ⇒ `settle`；開始在未來／超過半天／沒有她 ⇒ `drop`。
   - 存檔後照常玩完：存檔時她還坐著（存檔沒結束活動），按 Esc 起身，log 只有一筆「aftermath: actor=7 seated minutes=15」。
-  - 讀欄位 6：log「Street load: seated with actor 7 settled once, 11 minutes (it ended at the save)」，畫面「就地坐下聊天結束了（約 11 分鐘）好感 30 → 33（+3）」；接著存到欄位 5，檔裡沒有 unning_activity。
+  - 讀欄位 6：log「Street load: seated with actor 7 settled once, 11 minutes (it ended at the save)」，畫面「就地坐下聊天結束了（約 11 分鐘）好感 30 → 33（+3）」；接著存到欄位 5，檔裡沒有 `running_activity`。
   - 再讀一次欄位 6：又是一筆、同樣 30 → 33，不是兩筆也不是零筆。
-  - 反面：修前的 Integ1217C3 讀同一個欄位 6，沒有任何 aftermath，好感停在 30。
-  - **飯局 esume 那一支只有規則測試，實機還沒遇到樣本**，續打時補。
+  - 反面：修前的 `Integ1217C3` 讀同一個欄位 6，沒有任何 aftermath，好感停在 30。
+  - **飯局 `resume` 那一支只有規則測試，實機還沒遇到樣本**，續打時補。
   - 建置：ok-rules release、game（隨 stage）＋editor 都過。
+  - 附記：這一節第一次提交（64f166d77）用 PowerShell 雙引號 here-string 寫入，反引號被當成跳脫字元（`` `a``→BEL、`` `r``→CR），檔內出現孤立 CR，git 因此沒做 CRLF→LF，整檔變成 CRLF；本次重寫這一節並恢復成 LF。之後寫進文件的文字一律用單引號 here-string。
