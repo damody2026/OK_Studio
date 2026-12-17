@@ -63,6 +63,12 @@ pub(crate) fn extract_session_from_info(
     }
     if let Some(card)=parsed_card.as_mut() { card.abm=crate::abmx::for_outfit(&card.abm,outfit.max(0) as usize); }
     if let Some(card)=parsed_card.as_mut(){crate::mods::apply_strip_all_migrations(game_root,card);}
+    // Its own line, and **not** inside `apply_strip_all_migrations`: that one returns early both when the migration
+    // config is off and when the card carries no resolve at all, and a card with no resolve at all is exactly the
+    // card this step is for. `辉夜大小姐想让我告白 - 四宫辉夜.png` has none -- every item of hers is a bare id -- so
+    // called from in there it never ran for the one card it was written for (2026-12-17). The original's
+    // `CompatibilityResolve` is likewise independent of `Sideloader.MigrationEnabled`.
+    if let Some(card)=parsed_card.as_mut(){crate::mods::apply_compatibility_resolve(game_root,card);}
     // What the card says (CardInfo::source_digest): with the outfit and a mesh, the key of its rig (rig_memo).
     let card_digest = parsed_card.as_ref().map(|card| card.source_digest);
     // Missing slots are collected per card (a conversion opens every outfit and garment state and wants them all

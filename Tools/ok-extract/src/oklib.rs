@@ -5758,7 +5758,7 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             if !lib.is_dir() { return Err(format!("{} is not a directory", lib.display())); }
             for (table, label) in [("archive", "archives"), ("guid", "guid rows"), ("override", "override rows"),
                 ("migration", "migration rows"), ("migration_detail", "migration_detail rows"),
-                ("uncensor", "uncensor rows")] {
+                ("uncensor", "uncensor rows"), ("list_slot", "list_slot rows")] {
                 match crate::modsindex::table_rows(&lib, table) {
                     Some(n) => println!("OKIDXSTAT\t{label}\t{n}"),
                     None => println!("OKIDXSTAT\t{label}\tno such table"),

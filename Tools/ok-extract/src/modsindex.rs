@@ -130,6 +130,14 @@ pub struct Index {
     /// of them for these ~25 answers, twice per original card (the installation's tree and the library's recorded
     /// one), ~1.4 s of CPU and 7300 cold directory touches on a card that needs none of it (2026-11-25).
     pub uncensor: Vec<(String, Vec<String>)>,
+    /// `(archive, its manifest GUID, category, the id the mod's own list declares)` for every list row of every
+    /// archive. This is what `CompatibilityResolve`'s second step asks (`UniversalAutoResolver.cs:1231`): an item the
+    /// card stores with **no** GUID is looked up as "any installed mod declaring that category and that original id".
+    /// A card can name an id of a mod it never recorded a GUID for -- the Kaguya eye set is three such ids
+    /// (`408:7977`, `408:7978`, `412:9992`), and with no answer the whole catalogue row is missing, which is why her
+    /// eyes came out as black blocks (2026-12-17). The open may not scan the tree for this, so it is answered by a
+    /// point query on this table. Its own table, no schema bump (as `migration_detail`).
+    pub list_slots: Vec<(String, String, i32, i32)>,
 }
 
 /// Why every candidate and not the winner: an original card's open does not see the whole installation. It sees its
@@ -145,19 +153,36 @@ pub fn build(mods_dir: &Path) -> Index {
     // `or_insert`, the GUID map by replacing only on a strictly higher rank), so sorting here handed a bundle
     // shipped by two archives to a different one and six original-card outfits came out different.
     let zips = crate::mods::all_zipmods(mods_dir);
-    type Row = (String, Vec<(String, String)>, Vec<String>, Vec<crate::mods::MigrationEntry>, Vec<String>);
+    type Row = (String, Vec<(String, String)>, Vec<String>, Vec<crate::mods::MigrationEntry>, Vec<String>,
+        Vec<(i32, i32)>);
     let rows: Vec<Row> = zips
         .par_iter()
         .map(|zip| {
             let rel = relative(mods_dir, zip);
             // One read of the manifests, both shapes out of it: the legacy `(guidOld, kind)` rows the old table
             // keeps, and the full entries the new one does.
+            // The archive's own list rows come with it: `(category, the id the list declares)`, which is what
+            // `CompatibilityResolve`'s second step matches (`Index::list_slots`).
+            let slots: Vec<(i32, i32)> = {
+                let cat = crate::list::catalog_from_zipmod(zip);
+                let mut v: Vec<(i32, i32)> = cat.entries().map(|e| (e.category_no, e.id)).collect();
+                v.sort_unstable();
+                v.dedup();
+                v
+            };
             (rel, crate::mods::guids_and_versions_from_zipmod(zip), crate::mods::zipmod_override_keys(zip),
-                crate::mods::migration_entries_from_zipmod(zip), crate::mods::uncensor_manifest_xmls(zip))
+                crate::mods::migration_entries_from_zipmod(zip), crate::mods::uncensor_manifest_xmls(zip), slots)
         })
         .collect();
     let mut index = Index::default();
-    for (rel, guids, overrides, migrations, uncensor) in rows {
+    for (rel, guids, overrides, migrations, uncensor, slots) in rows {
+        // The archive's manifest GUID as it wrote it; the load order Sideloader resolves in is this string's order
+        // (`Sideloader.cs:648` iterates `groupedZipmodsToLoad` `orderby x.Key`, the GUID), so the winner among several
+        // archives declaring the same category and id is decided by it -- not by the walk order.
+        let own_guid = guids.first().map(|(g, _)| g.clone()).unwrap_or_default();
+        for (category, slot) in slots {
+            index.list_slots.push((rel.clone(), own_guid.clone(), category, slot));
+        }
         if !uncensor.is_empty() { index.uncensor.push((rel.clone(), uncensor)); }
         for entry in migrations {
             index.migrations.push((entry.guid_old.to_ascii_lowercase(), entry.kind.clone(), rel.clone()));
@@ -265,6 +290,19 @@ pub fn write(lib: &Path, mods_dir: &Path, index: &Index) -> Result<(usize, usize
                 detail.execute(rusqlite::params![m.guid_old, m.kind, m.guid_new, m.category, m.id_old, m.id_new, id])
                     .map_err(err)?;
             }
+            // Also its own table (no schema bump): an index written before 2026-12-17 has none, and the open then
+            // behaves as it did -- `CompatibilityResolve`'s second step simply never fires.
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS list_slot(category INTEGER NOT NULL, slot INTEGER NOT NULL,
+                     guid TEXT NOT NULL COLLATE NOCASE, archive INTEGER NOT NULL);
+                 CREATE INDEX IF NOT EXISTS list_slot_lookup ON list_slot(category, slot);").map_err(err)?;
+            let mut slot = tx.prepare("INSERT INTO list_slot(category, slot, guid, archive) VALUES(?1, ?2, ?3, ?4)")
+                .map_err(err)?;
+            for (rel, guid, category, id) in &index.list_slots {
+                let Some(archive) = ids.get(rel.as_str()) else { continue };
+                slot.execute(rusqlite::params![category, id, guid, archive]).map_err(err)?;
+            }
+            drop(slot);
             let mut uncensor = tx.prepare("INSERT INTO uncensor(archive, xml) VALUES(?1, ?2)").map_err(err)?;
             for (rel, xmls) in &index.uncensor {
                 let Some(id) = ids.get(rel.as_str()) else { continue };
@@ -398,6 +436,19 @@ impl Db {
             kind: r.get(0)?, guid_old: r.get(1)?, guid_new: r.get(2)?,
             category: r.get(3)?, id_old: r.get(4)?, id_new: r.get(5)?,
         })).map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
+    }
+
+    /// Every installed archive whose own list declares `category`:`slot`, as `(guid, archive)`. **An index written
+    /// before 2026-12-17 has no such table and this returns nothing**, which is the behaviour that shipped before:
+    /// `CompatibilityResolve`'s second step then never fires, rather than reading an empty answer as "nobody has it".
+    fn list_slot_rows(&self, category: i32, slot: i32) -> Vec<(String, String)> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(mut st) = conn.prepare_cached(
+            "SELECT s.guid, a.path FROM list_slot s JOIN archive a ON a.id = s.archive
+             WHERE s.category = ?1 AND s.slot = ?2 ORDER BY a.id")
+        else { return Vec::new() };
+        st.query_map([category, slot], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
     }
 
     /// `(migrationType, archive)` if some installed archive migrates this legacy id away.
@@ -645,6 +696,74 @@ pub fn migration_entries(mods_dir: &Path, guid: &str) -> Vec<crate::mods::Migrat
     let mods_dir = &effective_tree(mods_dir);
     let Some(db) = for_tree(mods_dir) else { return Vec::new() };
     db.migration_details(&guid.to_ascii_lowercase())
+}
+
+/// Which installed archive answers `category`:`slot` for an item the card stores with **no** GUID
+/// (`CompatibilityResolve`'s second step, `UniversalAutoResolver.cs:1231`), as a **point query** -- no zipmod is
+/// opened and the tree is never walked, which is the rule for an open. Returns `(guid, archive)`.
+///
+/// Several archives can declare the same category and id, and the original takes the **first** of
+/// `_resolveInfoLookupSlot[slot]`, which is filled in load order -- and load order is
+/// `groupedZipmodsToLoad orderby x.Key`, the manifest GUID (`Sideloader.cs:648`), not the order of the tree walk.
+/// So the candidates are ordered by that GUID here, with `guid_order` doing the comparison the way the original's
+/// `orderby` does. Only an archive this view serves can be the answer; the rest are skipped exactly as
+/// `guid_archive` skips them.
+pub fn list_slot_archive(mods_dir: &Path, category: i32, slot: i32) -> Option<(String, PathBuf)> {
+    let mods_dir = &effective_tree(mods_dir);
+    let db = for_tree(mods_dir)?;
+    let view = visible(mods_dir);
+    let mut rows = db.list_slot_rows(category, slot);
+    if std::env::var("OK_DIAG").is_ok() {
+        eprintln!("ok-extract: list_slot cat={category} slot={slot} rows={} tree={}",
+            rows.len(), mods_dir.display());
+    }
+    rows.sort_by(|a, b| guid_order(&a.0, &b.0).then_with(|| a.1.cmp(&b.1)));
+    // The view's members are archive paths **relative to `mods/`, lower-cased** -- the same spelling
+    // `guid_archive_with` tests. (A `mods/<rel>` key is what `gamefs`'s listing uses; testing the view with one of
+    // those matched nothing and turned this step off entirely, 2026-12-17.)
+    rows.into_iter()
+        .find(|(_, rel)| view.as_ref().is_none_or(|v| v.contains(&rel.to_ascii_lowercase())))
+        .map(|(guid, rel)| (guid, mods_dir.join(rel)))
+}
+
+/// The order Sideloader loads mods in: its `orderby x.Key` over the manifest GUID. LINQ orders strings with
+/// `Comparer<string>.Default`, which is **culture-aware**, not ordinal -- and the difference is not academic here:
+/// ordinal puts every upper-case GUID (`BP…`, `NGNL…`, `SAC…`) ahead of every lower-case one (`com.…`), while the
+/// culture comparison folds case and weights `.` and `_` differently. On Windows the system's own
+/// `CompareStringEx` with the invariant locale is the same family of comparison, so it is asked directly rather
+/// than approximated. It is still not a promise of equality: the original runs on Unity's Mono, whose collation
+/// tables are its own. Off Windows (no such API) the fallback is case-insensitive-then-ordinal, which keeps the
+/// case folding -- the part of the difference that actually moves winners.
+fn guid_order(a: &str, b: &str) -> std::cmp::Ordering {
+    #[cfg(windows)]
+    {
+        if let Some(o) = compare_string_ex(a, b) { return o; }
+    }
+    a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b))
+}
+
+#[cfg(windows)]
+fn compare_string_ex(a: &str, b: &str) -> Option<std::cmp::Ordering> {
+    // kernel32's CompareStringEx, declared here rather than pulling in a windows crate for one call.
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CompareStringEx(locale: *const u16, flags: u32, s1: *const u16, n1: i32, s2: *const u16, n2: i32,
+            version: *const core::ffi::c_void, reserved: *const core::ffi::c_void, param: isize) -> i32;
+    }
+    let wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+    let (wa, wb) = (wide(a), wide(b));
+    // LOCALE_NAME_INVARIANT is the empty string; flags 0 = the plain comparison LINQ's default comparer makes.
+    let locale: [u16; 1] = [0];
+    let r = unsafe {
+        CompareStringEx(locale.as_ptr(), 0, wa.as_ptr(), wa.len() as i32, wb.as_ptr(), wb.len() as i32,
+            std::ptr::null(), std::ptr::null(), 0)
+    };
+    match r {
+        1 => Some(std::cmp::Ordering::Less),
+        2 => Some(std::cmp::Ordering::Equal),
+        3 => Some(std::cmp::Ordering::Greater),
+        _ => None, // 0 = the call failed; the caller falls back rather than inventing an order
+    }
 }
 
 /// The choice itself, with the index handle given: `guid_archive` finds the handle, this picks the archive.
@@ -1247,5 +1366,39 @@ mod migration_resolution_tests {
         assert_eq!(db.guid_rows("elysia_hair").len(), 2, "the column still compares COLLATE NOCASE");
         drop(db);
         std::fs::remove_dir_all(&root).ok();
+    }
+}
+
+#[cfg(test)]
+mod load_order_tests {
+    /// **The load order Sideloader resolves in is not ordinal.** Its `orderby x.Key` over the manifest GUID
+    /// (`Sideloader.cs:648`) uses `Comparer<string>.Default`, which folds case; ordinal instead puts every upper-case
+    /// GUID ahead of every lower-case one. `SAC.ucspack` against `com.deathweasel.x` is the discriminating pair:
+    /// ordinal says `S`(0x53) < `c`(0x63), so SAC loads first, while the culture comparison compares `sac` with
+    /// `com` and puts SAC **after**. Several archives really do declare the same category and id (this installation
+    /// has such groups), and which one wins is which one the player sees, so the comparison is asked of the system
+    /// (`CompareStringEx`, invariant locale) rather than approximated.
+    ///
+    /// This is not a claim of equality with the original: it runs on Unity's Mono, whose collation tables are its
+    /// own. It is a claim that the case folding -- the part that actually moves winners -- is there.
+    #[test]
+    fn mod_load_order_folds_case_rather_than_comparing_bytes() {
+        use std::cmp::Ordering;
+        let ordinal = "SAC.ucspack".cmp("com.deathweasel.x");
+        assert_eq!(ordinal, Ordering::Less, "the pair is only discriminating if ordinal puts SAC first");
+        assert_eq!(super::guid_order("SAC.ucspack", "com.deathweasel.x"), Ordering::Greater,
+            "`guid_order` compared bytes: with case folding `sac` comes after `com`, and an archive that should \
+             have lost the slot wins it");
+        // **And the system comparison itself, not just any case folding.** `a-b` against `a.b` separates the two:
+        // byte order (even lower-cased first) puts `-`(0x2D) before `.`(0x2E), while the invariant collation weights
+        // the hyphen as a dash and puts `a-b` **after**. Without this arm the test passed with `CompareStringEx`
+        // switched off, because the fallback folds case too -- it guarded half of what its name claims (2026-12-17).
+        #[cfg(windows)]
+        assert_eq!(super::guid_order("a-b", "a.b"), Ordering::Greater,
+            "the invariant collation is not being asked: `-` and `.` are being compared as bytes");
+        // Equal strings stay equal, and the order is a total order both ways round.
+        assert_eq!(super::guid_order("com.a", "com.a"), Ordering::Equal);
+        assert_eq!(super::guid_order("com.a", "com.b"), Ordering::Less);
+        assert_eq!(super::guid_order("com.b", "com.a"), Ordering::Greater);
     }
 }

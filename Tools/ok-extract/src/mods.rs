@@ -193,6 +193,58 @@ pub(crate) fn apply_strip_all_migrations(game:&Path,card:&mut crate::card::CardI
     apply_guid_migrations(game,card);
 }
 
+/// `CompatibilityResolve`'s second step (`UniversalAutoResolver.cs:1231`), for the items a card stores with **no**
+/// GUID at all: the original asks `TryGetResolutionInfo(id, property, category)`, which is "any installed mod
+/// declaring that category and that original id", and wears what it finds.
+///
+/// Such an item is not rare and it is not harmless. `辉夜大小姐想让我告白 - 四宫辉夜.png` stores `408:7977` and
+/// `408:7978` (her irises) and `412:9992` (her upper eyeline) as bare ids, and `[DEF] Kaguya Eye Set.zipmod`
+/// (`8246asdf.Kaguya_eye`) is installed and declares exactly those three. With no answer the whole catalogue row is
+/// missing, the textures resolve to nothing, and the renderer's stand-in for a missing texture is `T_black` at
+/// alpha 1 -- so her eyes came out as two solid black blocks, not as "an eyeline is missing" (2026-12-17).
+///
+/// Three conditions, all from the original:
+///   ① an id the loaded lists already hold is left alone (`Lists.InternalDataList[cat].ContainsKey(num)`), so a
+///      vanilla id is never redirected at a mod that happens to declare the same number;
+///   ② only an item with **no** ext record (or one whose GUID a `StripAll` emptied) comes here -- an item that
+///      names a GUID which is not installed is a missing part to the original, never a search by id;
+///   ③ the answer is the first of `_resolveInfoLookupSlot[slot]`, i.e. load order, i.e. manifest-GUID order
+///      (`modsindex::list_slot_archive` does that part).
+/// The resolve this writes is the same shape the card would have carried, so every later lookup -- meshes through
+/// `lookup_entry`, textures through `catalog_texture_rows` -- finds the archive without knowing where it came from.
+pub(crate) fn apply_compatibility_resolve(game:&Path,card:&mut crate::card::CardInfo) {
+    // An OK card's open answers from its own pack; asking the tree there is itself a gap. While CONVERTING a card
+    // the tree is the game's, and the answer is recorded with everything else.
+    if crate::okstrict::active().is_some() && !crate::okstrict::converting() {return;}
+    // **`game` here can be the library**, not the installation: `extract_session_from_info` is given the library as
+    // its root when a card is opened against one, and the mods tree is reached from it the way every other point
+    // query reaches it -- `modsindex::effective_tree` maps the one to the other. A `mods.is_dir()` guard on the raw
+    // path is therefore wrong, and it silently turned this whole step off for the card it was written for
+    // (2026-12-17). The vanilla lists come from `root_for_card`, which does the same mapping for `abdata`.
+    let mods=game.join("mods");
+    let root=crate::oklib::root_for_card(game,None);
+    let vanilla=crate::list::load_characustom_dir_shared(&root.join("abdata/list/characustom"));
+    for (category,id,property) in card.bare_texture_slots() {
+        // ①: the original's own lists answer it, so nothing is resolved.
+        if vanilla.get(category,id).is_some() {continue;}
+        // ②: an item that already has a resolve of any kind is not a bare id.
+        if card.resolves.iter().any(|r|r.category_no==category&&r.names_card_id(id)) {continue;}
+        let found=crate::modsindex::list_slot_archive(&mods,category,id);
+        if std::env::var("OK_DIAG").is_ok() {
+            eprintln!("ok-extract: CompatibilityResolve ask cat={category} id={id} vanilla={} resolve={} index={:?}",
+                vanilla.get(category,id).is_some(),
+                card.resolves.iter().any(|r|r.category_no==category&&r.names_card_id(id)),
+                found.as_ref().map(|(g,p)|(g,p.display().to_string())));
+        }
+        let Some((guid,archive))=found else {continue};
+        eprintln!("ok-extract: native CompatibilityResolve cat={category} id={id} -> {guid} property={property} \
+            archive={}",archive.display());
+        card.resolves.push(crate::card::ResolveInfo{
+            mod_id:guid,slot:id,local_slot:id,property,category_no:category,name:String::new(),
+            migrated_from:None,slot_before_migration:None});
+    }
+}
+
 /// `Migrate` and `MigrateAll`, after `StripAll` and in the original's order (`UniversalAutoResolver.cs`
 /// `ResolveStructure`'s migration block):
 ///   ① any `StripAll` for this GUID wins and the resolve is gone (done by the caller above);

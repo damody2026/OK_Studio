@@ -28,6 +28,37 @@ pub struct ResolveInfo {
     pub slot_before_migration: Option<i32>,
 }
 
+impl CardInfo {
+    /// The face-texture slots this card names as bare ids, as `(category, id, the original's property name)`. These
+    /// are the ones `CompatibilityResolve` has to answer by id alone (`mods::apply_compatibility_resolve`): the card
+    /// stores a number with no GUID beside it, and if no list holds that number the whole row is missing.
+    ///
+    /// The categories are `StructReference.cs`'s own (`ChaFileFaceProperties`), and the property strings are what
+    /// `CategoryProperty::ToString()` produces there. For these categories the later lookups match a resolve by
+    /// category and id (`catalog_textures`, `face_texture`), so the property is what the logs and the recorded
+    /// answers say, not what the match turns on. Clothes, sub parts and accessories are matched by property instead
+    /// and are not in here yet -- they need the exact `outfit<N>.` prefix, which this card alone does not say.
+    pub fn bare_texture_slots(&self) -> Vec<(i32, i32, String)> {
+        let mut out = vec![
+            (406, self.eyebrow_id, "eyebrowId"),
+            (407, self.white_id, "whiteId"),
+            (412, self.eyeline_up_id, "eyelineUpId"),
+            (413, self.eyeline_down_id, "eyelineDownId"),
+            (414, self.nose_id, "noseId"),
+        ];
+        // Both pupils, each its own property (`(408, "Pupil1"/"Pupil2", "ChaFileFace")`).
+        for (i, id) in self.pupil_ids.iter().enumerate() {
+            out.push((408, *id, if i == 0 { "ChaFileFace.Pupil1" } else { "ChaFileFace.Pupil2" }));
+        }
+        out.into_iter()
+            // 0 is a real id in these lists, but it is also what an unset field reads as; the id a mod declares is
+            // never 0 in practice and the vanilla check below answers 0 anyway.
+            .filter(|(_, id, _)| *id > 0)
+            .map(|(c, id, p)| (c, id, p.to_owned()))
+            .collect()
+    }
+}
+
 impl ResolveInfo {
     /// Whether this resolve is the one for the id a card's own block stores -- its slot, its local slot, or the slot
     /// it had before a migration moved it (see `slot_before_migration`).

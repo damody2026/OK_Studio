@@ -30099,3 +30099,31 @@ c09 26029 B / 512×512      c01 28974 B / 512×512
 - **教訓**：往一個「第一次查詢時順便做某事」的鉤子裡加第二件事之前，先問那第二件事會不會也走這個鉤子。這裡兩件事都走 `memo`，而 `memo` 正是鉤子本身。
 - **量到的**：10 張有缺口的卡，9 張缺口歸零（剩一張是 `GAMEFS zip-entry`／`okLt override` 另一種），**件數短少合計 28 → 4 件**。缺口歸零不等於件回來了（大可以只是不再問那個問題），所以件數是另外量的。
 - **測試**：`tests::recording_a_pack_fetches_both_directories_and_neither_recurses`，兩個反面都做過（拿掉 prefab 那條錄製 → 紅在「no longer fetches」；守衛收窄成只認貼圖目錄 → 紅在「which does not name "prefab_directory"」）。
+
+## 2026-12-17 眼睛是兩塊純黑，不是少了一條眼線：卡片只寫編號時沒人作答
+
+辉夜（`辉夜大小姐想让我告白 - 四宫辉夜.png`）的眼睛在讀卡器裡是兩塊純黑。她的卡把虹膜
+`408:7977`／`408:7978` 與上眼線 `412:9992` 存成**裸編號**——整張卡一條 resolve 都沒有——而宣告這三個的
+`[DEF] Kaguya Eye Set.zipmod`（`8246asdf.Kaguya_eye`）就裝在機器上。我們沒有照原作的
+`CompatibilityResolve`（`UniversalAutoResolver.cs:1231`）按「類別＋原編號」去問哪個裝著的 mod 宣告了它，於是
+目錄列整列不在，貼圖解析到空，而渲染端對「沒有貼圖」的替身是 alpha 1 的 `T_black`。**「缺一個部件」在畫面上
+是少一樣東西，「缺一張貼圖」在畫面上是一塊黑**，而後者看起來像壞掉，不像缺東西。
+
+修正是 `mods::apply_compatibility_resolve` ＋ 索引的 `list_slot(category, slot, guid, archive)` 點查詢
+（開卡不掃 mods 樹）。過程中踩到三個洞，每一個都讓這一步**整個不執行而且一聲不響**：
+
+1. **掛錯階段**：一開始把它接在 `apply_strip_all_migrations` 裡（遷移的下一步，語義上對）。那支在
+   `card.resolves.is_empty()` 就提早回傳——而**一條 resolve 都沒有的卡正是這一步要救的卡**。它在為之寫的那
+   張卡上從來沒跑過。原作的 `CompatibilityResolve` 也不受 `MigrationEnabled` 管，所以現在是開卡入口自己一行。
+2. **拿 `game.join("mods").is_dir()` 當守衛**：`extract_session_from_info` 拿到的 root **可能是基礎庫**而不是
+   遊戲安裝（對著庫開卡時就是），mods 樹是由 `modsindex::effective_tree` 換算到的。對原始路徑做
+   `is_dir()` 於是永遠 false，整步被守衛關掉。遷移那段之所以沒事，是因為它從頭就只透過 `modsindex` 問。
+3. **視圖的鍵寫錯拼法**：`guid_archive_with` 測的是**相對於 `mods/` 的小寫相對路徑**，我寫成 `mods/<rel>`
+   （那是 `gamefs` 列表用的鍵）。於是每一列都被當成「這個視圖沒有」，查詢回 None，而表裡其實有列。
+
+共通的教訓：**一個「找不到就跳過」的步驟，失效時和「沒有東西要找」長得一模一樣**。三次都是加一行印出
+「進來了沒、問了什麼、拿到什麼」才分出來的，而那一行本來就該在第一版裡。
+
+反面測試另外抓到一件事：`guid_order` 的第一版測試（`SAC.ucspack` 對 `com.deathweasel.x`）在把
+`CompareStringEx` 關掉之後**照樣綠**，因為退路 `to_lowercase()` 也折疊大小寫——它守住的只是名字宣稱的一半。
+補了 `a-b` 對 `a.b`（invariant 說 Greater，連「小寫再 ordinal」都說 Less）之後，關掉就會紅。
