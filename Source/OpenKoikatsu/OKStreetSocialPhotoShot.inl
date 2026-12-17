@@ -25,6 +25,24 @@ static bool OKStreetShotHasSubject(AOKStreetSocialScene* Scene,const FOKStreetSc
    if(A&&!A->GetClass()->GetName().Contains(TEXT("Landscape"))){Why=FString::Printf(TEXT("%s %.0f m ahead"),*A->GetName(),Hit.Distance/100.f);return true;}}}
  Why=TEXT("nothing built within 60 m ahead and she is not in it");return false;}
 
+// A picture of a thing there (观察-18) frames it: inside the lens with nothing between, and the ground under the lens no
+// more than three tenths of the picture (a 16 x 9 grid of rays through the frame; level ground near the thing's foot).
+static bool OKStreetShotFramesAim(AOKStreetSocialScene* Scene,const FOKStreetSceneState::FHerPhoto& P,const FVector& Loc,const FRotator& Rot,FString& Why){
+ if(!P.Aims.IsValidIndex(P.AimIndex))return true;
+ UWorld* World=Scene->GetWorld();FCollisionQueryParams Q(SCENE_QUERY_STAT(OKStreetShotAim),false,Scene);
+ const FVector Foot=P.Aims[P.AimIndex],Target=Foot+FVector(0,0,100);const FString& Name=P.AimNames[P.AimIndex];
+ const float HalfH=35.f,HalfV=FMath::RadiansToDegrees(FMath::Atan(FMath::Tan(FMath::DegreesToRadians(HalfH))*float(OKStreetShotH)/float(OKStreetShotW)));
+ const FVector To=Target-Loc,Local=Rot.UnrotateVector(To);
+ if(Local.X<=0.f||FMath::Abs(FMath::RadiansToDegrees(FMath::Atan2(Local.Y,Local.X)))>HalfH*.85f||FMath::Abs(FMath::RadiansToDegrees(FMath::Atan2(Local.Z,Local.X)))>HalfV*.85f){Why=Name+TEXT(" is not in the frame");return false;}
+ {FHitResult Hit;if(World->LineTraceSingleByChannel(Hit,Loc,Target,ECC_Visibility,Q)&&Hit.Distance<To.Size()-250.f){Why=FString::Printf(TEXT("%s is hidden by %s"),*Name,Hit.GetActor()?*Hit.GetActor()->GetName():TEXT("something"));return false;}}
+ int32 Ground=0,All=0;
+ for(int32 Y=0;Y<9;++Y)for(int32 X=0;X<16;++X){const float Yaw=(-1.f+(X+.5f)/8.f)*HalfH,Pitch=(1.f-(Y+.5f)/4.5f)*HalfV;++All;
+  FHitResult Hit;const FVector Dir=Rot.RotateVector(FRotator(Pitch,Yaw,0).Vector());
+  if(World->LineTraceSingleByChannel(Hit,Loc,Loc+Dir*8000.f,ECC_Visibility,Q)&&Hit.ImpactNormal.Z>.85f&&Hit.ImpactPoint.Z<Foot.Z+80.f)++Ground;}
+ const float Share=All?float(Ground)/All:0.f;
+ if(Share>.3f){Why=FString::Printf(TEXT("%s, but %.0f%% of it is ground"),*Name,Share*100.f);return false;}
+ Why=FString::Printf(TEXT("%s in the frame, %.0f%% ground"),*Name,Share*100.f);return true;}
+
 // Mostly flat white (an unloaded street under the sky) is not a picture of anything.
 static bool OKStreetShotNotBlank(const TArray<FColor>& Px,float& White){
  int32 N=0;for(const FColor& C:Px){const int32 Hi=FMath::Max3(C.R,C.G,C.B),Lo=FMath::Min3(C.R,C.G,C.B);if(Lo>225&&Hi-Lo<14)++N;}
@@ -91,7 +109,12 @@ void AOKStreetSocialScene::TickPhotoShot(){
    for(UPrimitiveComponent* H:Hide)C->HiddenComponents.Add(H);}
   C->RegisterComponent();return;}
  if(Now-S.ShotLoaded<.6)return;
- FString Why;if(!OKStreetShotHasSubject(this,S,*P,S.ShotLoc,S.ShotRot,Why)){End(false,Why);return;}
+ FString Why;
+ if(!OKStreetShotHasSubject(this,S,*P,S.ShotLoc,S.ShotRot,Why)||!OKStreetShotFramesAim(this,*P,S.ShotLoc,S.ShotRot,Why)){
+  // Of a thing there that did not frame: the next one she sees; only when none does is it not taken (观察-18).
+  if(P->AimIndex+1<P->Aims.Num()){UE_LOG(LogTemp,Display,TEXT("Street photo shot: %s; trying %s"),*Why,*P->AimNames[P->AimIndex+1]);
+   ++P->AimIndex;P->Requested=false;if(S.ShotAway)S.ShotUnloadUntil=Now+20.0;Rig->Destroy();S.ShotRig.Reset();S.ShotPhoto.Reset();return;}
+  End(false,Why);return;}
  TArray<FColor> Px;const double T0=FPlatformTime::Seconds();
  FTextureRenderTargetResource* Res=GOKStreetShotTarget->GameThread_GetRenderTargetResource();
  if(!Res||!Res->ReadPixels(Px)||Px.Num()!=OKStreetShotW*OKStreetShotH){End(false,TEXT("the picture could not be read"));return;}

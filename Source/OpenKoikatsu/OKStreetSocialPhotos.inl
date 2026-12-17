@@ -61,18 +61,63 @@ bool AOKStreetSocialScene::HerPhoto(int32 Girl,const FString& Topic,const FStrin
  const FString Directory=(S.Manifest.SavePath.IsEmpty()?FPaths::ProjectSavedDir()/TEXT("StreetSocial"):FPaths::GetPath(S.Manifest.SavePath))/TEXT("Photos");IFileManager::Get().MakeDirectory(*Directory,true);
  FOKStreetSceneState::FHerPhoto P;P.Girl=Girl;P.Topic=Topic;P.Subject=Subject;P.Send=bSend;P.Drawing=bDrawing;P.At=SceneTime();P.LaterId=LaterId;
  P.Path=Directory/(TEXT("Her-")+FDateTime::UtcNow().ToString(TEXT("%Y%m%d-%H%M%S"))+TEXT("-")+FGuid::NewGuid().ToString(EGuidFormats::Digits)+TEXT(".png"));
+ // What it is of (观察-18), one way for a drawing and a photo of a named thing: the things really there she sees.
+ // A drawing: the one chosen when she began (and told to her), unless her own words since named another one there;
+ // a photo: the things there its topic names ("the fountain"). None: her view as before.
+ if(Subject==TEXT("scene")&&!P.ByHim){
+  TArray<FVector> At;TArray<FString> Names;
+  if(bDrawing&&S.Draw.Girl==Girl){At=S.Draw.At;Names=S.Draw.Names;}else OKStreetSubjectsInView(this,S,Girl,At,Names);
+  if(bDrawing){P.Aims=At;P.AimNames=Names;} // in the order she was told (her own words reorder it as she says them: HistoryAdd)
+  else if(!Topic.IsEmpty())for(int32 I=0;I<Names.Num();++I)if(Topic.Contains(Names[I])){P.Aims.Add(At[I]);P.AimNames.Add(Names[I]);}
+  if(P.Aims.Num())UE_LOG(LogTemp,Display,TEXT("Street photo: actor=%d %s of %s"),Girl,bDrawing?TEXT("draws"):TEXT("photographs"),*FString::Join(P.AimNames,TEXT(", then ")));}
  S.HerPhotos.Add(P); // taken next frame from her view (TickPhotos)
  if(!bDrawing&&LaterId<=0){S.FreeTalkNotice=OKMsg(TEXT("ui.photos.she_takes_photo"),{{TEXT("name"),S.Manifest.Characters[Girl].Name}});RefreshUI();}
  return true;
 }
 
+// Her eyes: her head bone when it is where she is (far from him her pose is not kept up and the bone was 350 m off, the
+// lens went into another building, R2-04 A), else standing height over her feet.
+static FVector OKStreetHerEye(AOKStreetSocialScene* Scene,const FOKStreetSceneState& S,int32 Girl){
+ FVector Her=S.Agents[Girl-1].Position+FVector(0,0,150);
+ {FVector H;if(OKGetCrowdRuntimeBonePosition(Scene,Girl,TEXT("cf_j_head"),H)&&FVector::Dist2D(H,S.Agents[Girl-1].Position)<300.f)Her=H;}
+ return Her;}
+
+// The name of a thing one draws or photographs (ui.photos.subject_<kind>: the fountain, the pond); a spot that is only
+// somewhere to sit or stand (seat, stair, tandem) has none.
+static FString OKStreetSubjectName(const FString& Anchor){
+ FString Base=Anchor;while(Base.Len()&&(FChar::IsDigit(Base[Base.Len()-1])||Base[Base.Len()-1]==TEXT('_')))Base=Base.LeftChop(1);
+ const FString Key=TEXT("ui.photos.subject_")+Base;const FString Name=OKT(*Key);return Name==Key?FString():Name;}
+
+// The things really there that she sees from her eyes (观察-18): the places' anchors with a subject name, within 70 m on
+// her floor, nothing built between; nearest first, one of each name, at most four. Her drawing of "the fountain" was the
+// paving in front of the bench: what is drawn is chosen from these, and she is told which.
+static void OKStreetSubjectsInView(AOKStreetSocialScene* Scene,const FOKStreetSceneState& S,int32 Girl,TArray<FVector>& At,TArray<FString>& Names){
+ At.Reset();Names.Reset();if(!Scene||!S.Agents.IsValidIndex(Girl-1))return;UWorld* World=Scene->GetWorld();if(!World)return;
+ const FVector Feet=S.Agents[Girl-1].Position,Eye=OKStreetHerEye(Scene,S,Girl);
+ struct FSeen{float Dist;FVector At;FString Name;};TArray<FSeen> Seen;
+ FCollisionQueryParams Q(SCENE_QUERY_STAT(OKStreetSubjects),false,Scene);
+ // The place she is in (its rooms hold her): the park's fountain, not the shrine's ema boards next door. Out on the
+ // street, any place's within reach.
+ TArray<const FOKStreetPlace*> In;for(const auto& Place:OKStreetPlaces())for(const FBox& B:Place.Rooms)if(B.ExpandBy(300.f).IsInside(Feet)){In.Add(&Place);break;}
+ for(const auto& Place:OKStreetPlaces())if(In.IsEmpty()||In.Contains(&Place))for(const auto& A:Place.Anchors){
+  const float Dist=FVector::Dist2D(A.Position,Feet);if(Dist>7000.f||FMath::Abs(A.Position.Z-Feet.Z)>300.f)continue;
+  const FString Name=OKStreetSubjectName(A.Name);if(Name.IsEmpty())continue;
+  const FVector Mid=A.Position+FVector(0,0,100);FHitResult Hit;
+  if(World->LineTraceSingleByChannel(Hit,Eye,Mid,ECC_Visibility,Q)&&Hit.Distance<FVector::Dist(Eye,Mid)-250.f)continue; // behind a wall or a tree
+  if(const FSeen* Have=Seen.FindByPredicate([&Name](const FSeen& X){return X.Name==Name;});Have&&Have->Dist<=Dist)continue;
+  Seen.RemoveAll([&Name](const FSeen& X){return X.Name==Name;});Seen.Add({Dist,A.Position,Name});}
+ Seen.Sort([](const FSeen& L,const FSeen& R){return L.Dist<R.Dist;});
+ for(int32 I=0;I<Seen.Num()&&I<4;++I){At.Add(Seen[I].At);Names.Add(Seen[I].Name);}}
+
 // Where the phone is held: at her eyes looking at him (subject him), at arm's length facing both (both), along her
 // gaze a little upward (the view: the sky, the moon, the street); on a photo walk or a drawing, from him to her or her view.
 static void OKStreetPhotoView(AOKStreetSocialScene* Scene,const FOKStreetSceneState& S,const FOKStreetSceneState::FHerPhoto& P,FVector& Loc,FRotator& Rot){
- FVector Her=S.Agents[P.Girl-1].Position+FVector(0,0,150),Him=S.Male+FVector(0,0,155);
- // Her head bone, when it is where she is: far from him her pose is not kept up and the bone was 350 m off (the lens
- // went into another building, R2-04 A).
- {FVector H;if(OKGetCrowdRuntimeBonePosition(Scene,P.Girl,TEXT("cf_j_head"),H)&&FVector::Dist2D(H,S.Agents[P.Girl-1].Position)<300.f)Her=H;}
+ FVector Her=OKStreetHerEye(Scene,S,P.Girl),Him=S.Male+FVector(0,0,155);
+ // Of a thing there (what she draws, a photo of a named thing, 观察-18): at her eye height, toward it, from at most 11 m
+ // so it fills a third to half of the 70-degree frame, aimed a little above it so the ground is under a third.
+ if(P.Aims.IsValidIndex(P.AimIndex)){const FVector Target=P.Aims[P.AimIndex]+FVector(0,0,100);
+  const FVector Dir=(Target-Her).GetSafeNormal2D();const float Back=FMath::Min(FVector::Dist2D(Her,Target),1100.f);
+  Loc=FVector(Target.X,Target.Y,Her.Z)-Dir*Back;Rot=(Target+FVector(0,0,.12f*Back)-Loc).Rotation();Rot.Roll=0;return;}
  {FVector H;if(OKGetCrowdRuntimeBonePosition(Scene,0,TEXT("cm_j_head"),H)||OKGetCrowdRuntimeBonePosition(Scene,0,TEXT("cf_j_head"),H))Him=H;}
  FVector Gaze=FRotator(0,S.Rotations[P.Girl].Yaw+90.f,0).Vector(); // her forward is facing yaw + 90
  // The view (the moon, what she drew) is not him: when she is turned to him (they were talking), it is the other way.
@@ -89,7 +134,8 @@ static void OKStreetPhotoView(AOKStreetSocialScene* Scene,const FOKStreetSceneSt
   for(const FBox& B:Pl->Rooms)if(B.ExpandBy(50.f).IsInside(Feet)){In=&B;break;}
   if(In){FVector Far=Feet;float Best=-1.f;for(int32 C=0;C<4;++C){const FVector Corner(C&1?In->Max.X:In->Min.X,C&2?In->Max.Y:In->Min.Y,Feet.Z);const float D=FVector::Dist2D(Corner,Feet);if(D>Best){Best=D;Far=Corner;}}
    const FVector Dir=(Far-Feet).GetSafeNormal2D();Loc=Her-Dir*20.f;Rot=FRotator(-8.f,Dir.Rotation().Yaw,0);return;}}
- Loc=Her+Gaze*30.f;Rot=FRotator(P.Drawing?-5.f:15.f,Gaze.Rotation().Yaw,0);
+ // Nothing named there: the view at her eyes, level for a drawing (it looked down from a seat and half of it was paving).
+ Loc=Her+Gaze*30.f;Rot=FRotator(P.Drawing?2.f:15.f,Gaze.Rotation().Yaw,0);
 }
 
 // A screenshot while the window is minimized: the back buffer is 8x8 then and the engine's copy of a 3840x1978 viewport
@@ -118,6 +164,9 @@ void AOKStreetSocialScene::TickPhotos(){
   // Not taken (the city there not loaded in time, nothing in it): what she said she would send waits (for him to be
   // near); one she said she was sending now is one she will send later; never "sent" with nothing (R2-04).
   if(P.Failed){S.HerPhotos.RemoveAt(K);
+   // A drawing that framed nothing she could have drawn: said as it is, she did not get one done (观察-18).
+   if(P.Drawing&&S.Manifest.Characters.IsValidIndex(P.Girl)){S.FreeTalkNotice=OKMsg(TEXT("ui.photos.drawing_not_made"),{{TEXT("name"),S.Manifest.Characters[P.Girl].Name}});
+    S.TellHer.Add(OKMsg(TEXT("ui.scene.game_fact_note"),{{TEXT("fact"),S.FreeTalkNotice}}));RefreshUI();UE_LOG(LogTemp,Display,TEXT("Street photo: actor=%d drew nothing that could be shown"),P.Girl);}
    if(P.LaterId>0)LaterDone(P.LaterId,TEXT("capture_failed"));
    else if(P.Send&&S.Manifest.Characters.IsValidIndex(P.Girl)){auto Item=MakeShared<FJsonObject>();Item->SetStringField(TEXT("what"),TEXT("photo"));Item->SetStringField(TEXT("about"),P.Topic.IsEmpty()?FString(OKT(TEXT("ui.photos.photo_word"))):P.Topic);
     Item->SetStringField(TEXT("when"),TEXT("unspecified"));Item->SetStringField(TEXT("channel"),TEXT("phone"));Item->SetStringField(TEXT("words"),P.Topic.IsEmpty()?FString(OKT(TEXT("ui.photos.photo_word"))):P.Topic);LaterAdd(P.Girl,Item);}
@@ -127,7 +176,7 @@ void AOKStreetSocialScene::TickPhotos(){
    // Her drawing (sketching ended): the view she drew, hers to keep or give (photos.rs drawing_made).
    if(P.Drawing){if(!OKStreetSketchify(P.Path))UE_LOG(LogTemp,Warning,TEXT("Street photo: could not make %s a sketch"),*P.Path);const FString Place=PlaceHere(S.Male);const auto* Where=OKStreetFindPlace(Place);
     auto Request=OKRulesRequest(TEXT("drawing_made"));OKRulesPutExt(S,Request);Request->SetStringField(TEXT("girl"),HerId);Request->SetStringField(TEXT("girl_name"),S.Manifest.Characters[P.Girl].Name);
-    Request->SetNumberField(TEXT("minute"),double(OKStreetMindNow(S)%1440));Request->SetStringField(TEXT("place"),Place);Request->SetStringField(TEXT("place_name"),Where?FString(Where->Name):FString());Request->SetStringField(TEXT("file"),P.Path);
+    Request->SetNumberField(TEXT("minute"),double(OKStreetMindNow(S)%1440));Request->SetStringField(TEXT("place"),Place);Request->SetStringField(TEXT("place_name"),P.Aims.IsValidIndex(P.AimIndex)?OKMsg(TEXT("ui.photos.place_and_subject"),{{TEXT("place"),Where?FString(Where->Name):FString()},{TEXT("subject"),P.AimNames[P.AimIndex]}}):Where?FString(Where->Name):FString());Request->SetStringField(TEXT("file"),P.Path); // "中央公园的喷水池"
     if(const TSharedPtr<FJsonObject> Out=OKRulesEval(S,Request)){auto Candidate=S.Store;OKRulesTakeExt(Candidate,*Out);
      if(CommitStore(MoveTemp(Candidate))){S.FreeTalkNotice=OKMsg(TEXT("ui.photos.she_finished_drawing"),{{TEXT("name"),S.Manifest.Characters[P.Girl].Name}});S.TellHer.Add(OKMsg(TEXT("ui.scene.game_fact_note"),{{TEXT("fact"),S.FreeTalkNotice}}));RefreshUI();}
      UE_LOG(LogTemp,Display,TEXT("Street photo: actor=%d drew %s (%s)"),P.Girl,*Out->GetStringField(TEXT("item")),*P.Path);}

@@ -1124,6 +1124,12 @@ FString AOKStreetSocialScene::FreeTalkActivity() const{
  }
  if(S.Pair.Partner!=INDEX_NONE){
   const auto& P=S.Pair;
+  // Her drawing: what she draws, chosen from the things there (观察-18); "the fountain" was said and the paving drawn.
+  if(S.Draw.Girl==P.Partner){
+   if(S.Draw.Names.IsEmpty())return OKT(TEXT("ui.photos.drawing_view_now"));
+   TArray<FString> Others=S.Draw.Names;Others.RemoveAt(0);
+   return Others.IsEmpty()?OKMsg(TEXT("ui.photos.drawing_subject_now"),{{TEXT("subject"),S.Draw.Names[0]}})
+    :OKMsg(TEXT("ui.photos.drawing_subject_others_now"),{{TEXT("subject"),S.Draw.Names[0]},{TEXT("others"),FString::Join(Others,OKT(TEXT("ui.photos.list_sep")))}});}
   return P.Bath?OKT(TEXT("ui.outing.onsen_together_now")):P.Meal?OKT(TEXT("ui.outing.eating_together_now")):P.Drink?OKT(TEXT("ui.outing.drinking_together_now")):P.Seated?OKT(TEXT("ui.outing.sitting_chatting_now")):P.PhoneUse?OKT(TEXT("ui.outing.phone_together_now")):P.Splash?OKT(TEXT("ui.outing.splash_game_now")):P.Watermelon?OKT(TEXT("ui.outing.playing_watermelon_now")):OKT(TEXT("ui.outing.group_photo_now"));
  }
  if(S.Facility!=INDEX_NONE)return S.Facility==0?OKT(TEXT("ui.outing.dining_private_room_now")):S.Facility==1?OKT(TEXT("ui.outing.resting_room_now")):OKT(TEXT("ui.outing.oil_treatment_room_now"));

@@ -497,7 +497,7 @@ void AOKStreetSocialScene::ActivityAftermath(const FString& ActivityId,int32 Gir
  if(Price>0&&!S.Cart.IsEmpty()){UE_LOG(LogTemp,Display,TEXT("Street activity aftermath: %d unpaid basket lines dropped, the activity bill covers them"),S.Cart.Num());S.Cart.Reset();}
  // What the activity leaves (activities.toml yields): reading together moves both books on.
  {const TArray<TSharedPtr<FJsonValue>>* Yields=nullptr;if(Answer->TryGetArrayField(TEXT("yields"),Yields))for(const auto& Y:*Yields)if(Y->AsString()==TEXT("book_progress"))ReadBooks(Girl,FMath::Max(Want,int32(OKStreetMindNow(S)-StartMinute)),FString());
-   else if(Y->AsString()==TEXT("drawing"))HerPhoto(Girl,FString(),TEXT("scene"),false,true); // what she drew: the view in front of her
+   else if(Y->AsString()==TEXT("drawing"))HerPhoto(Girl,FString(),TEXT("scene"),false,true); // what she drew: the thing chosen when she began (观察-18)
    else if(Y->AsString()==TEXT("work_progress"))HelpedHerWork(Girl,PlaceId,FMath::Max(Want,int32(OKStreetMindNow(S)-StartMinute)));
    else if(Y->AsString()==TEXT("study"))StudiedTogether(Girl,int32(OKStreetMindNow(S)-StartMinute));} // the minutes they actually sat over it
  TMap<FString,float> Feed;for(const auto& E:Answer->GetObjectField(TEXT("feed"))->Values)Feed.Add(FString(*E.Key),float(E.Value->AsNumber()));
@@ -512,6 +512,7 @@ void AOKStreetSocialScene::ActivityAftermath(const FString& ActivityId,int32 Gir
  RefreshUI();
  const bool TimeCut=S.ActCutShort||S.ActTimeCut;
  S.ActCutShort=false;S.ActTimeCut=false;
+ if(S.Draw.Girl==Girl)S.Draw=FOKStreetSceneState::FDrawSubject(); // the drawing is over (its picture took the subject)
  // What it used up (the fish food), now that it is over (activities.rs at_end).
  {FString Ignore;ActivityCheck(Girl,ActivityId,Ignore,true,true);}
  // Done with her today (activities.rs once_per_day).
@@ -557,6 +558,11 @@ void AOKStreetSocialScene::TickActivityWatch(){
   else if(S.Pair.Partner!=INDEX_NONE)S.ActId=S.Pair.Seated?TEXT("sit_talk"):S.Pair.PhoneUse?TEXT("phone_together"):S.Pair.Meal?TEXT("meal"):S.Pair.Drink?TEXT("drink"):TEXT("photo");
   else S.ActId=S.SoloGirl!=INDEX_NONE&&!S.SoloId.IsEmpty()?S.SoloId:FString(TEXT("solo")); // the solo activity she is doing (watching the fish)
   S.LastActivity.Reset();S.LastActivityGirl=INDEX_NONE;
+  // A drawing (activities.toml yields "drawing"): what she draws is chosen now from the things there she sees, and she
+  // is told it each turn; the picture at the end is of it (观察-18).
+  S.Draw=FOKStreetSceneState::FDrawSubject();
+  if(const FOKStreetActivity* Act=OKStreetFindActivity(S.ActId);Act&&Act->Draws){S.Draw.Girl=Girl;S.Draw.Since=OKStreetMindNow(S);OKStreetSubjectsInView(this,S,Girl,S.Draw.At,S.Draw.Names);
+   UE_LOG(LogTemp,Display,TEXT("Street drawing: actor=%d at %s draws %s"),Girl,*S.ActId,S.Draw.Names.Num()?*FString::Join(S.Draw.Names,TEXT(", else ")):TEXT("the view in front of her (nothing named there)"));}
  }
  else if(Girl==INDEX_NONE&&S.ActGirl!=INDEX_NONE){
   const int32 Was=S.ActGirl;S.ActGirl=INDEX_NONE;
