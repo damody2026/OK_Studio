@@ -69,6 +69,49 @@ fn strip_all_manifest_for_game(xml:&str,kk:bool)->Vec<String> {
 /// tree, so that an open can tell a legacy id the installation migrates away (`kks.co_bra_00` is `StripAll`-ed by
 /// `[KKS]KK_Backport_Compatibilty.zipmod`) from a mod that is really missing. Not the game filter of
 /// `strip_all_manifest_for_game`: this is for saying what an unresolved id *is*, so both games' entries are listed.
+/// One `<migrationInfo><info …>` with every field Sideloader reads. The index used to keep only
+/// `(guidOld, migrationType)`, which is all `StripAll` needs; `Migrate` also needs the category and both ids, and
+/// `MigrateAll` needs the new GUID, so an id a mod migrates read as "this mod is not installed" while the game
+/// resolved it (2026-12-17: 871 entries over 75 archives, 780 of them of a kind we ignored).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MigrationEntry {
+    pub kind: String,
+    pub guid_old: String,
+    /// Empty is allowed: Manifest.cs only requires it for `Migrate`, and Sideloader then does nothing at all,
+    /// because its `Sideloader.GetManifest("")` is null (`UniversalAutoResolver.cs`). Do not read empty as "strip".
+    pub guid_new: String,
+    /// `-1` when the attribute is absent (only `Migrate` is required to carry them).
+    pub category: i32,
+    pub id_old: i32,
+    pub id_new: i32,
+}
+
+pub(crate) fn migration_entries_from_zipmod(path:&Path)->Vec<MigrationEntry> {
+    let mut out=Vec::new();
+    for xml in zipmod_manifests(path).iter() {
+        let Ok(doc)=roxmltree::Document::parse(xml) else{continue};
+        let root=doc.root_element();
+        if root.tag_name().name()!="manifest" {continue;}
+        for info in root.children().filter(|n|n.has_tag_name("migrationInfo")).flat_map(|n|n.children())
+            .filter(|n|n.has_tag_name("info")) {
+            let Some(old)=info.attribute("guidOld") else{continue};
+            let old=old.trim();
+            if old.is_empty() {continue;}
+            let num=|name:&str| info.attribute(name).and_then(|v|v.trim().parse::<i32>().ok()).unwrap_or(-1);
+            out.push(MigrationEntry{
+                // Sideloader's default when the attribute is missing (`Manifest.cs`).
+                kind:info.attribute("migrationType").map(|k|k.trim().to_owned()).unwrap_or_else(||"Migrate".to_owned()),
+                guid_old:old.to_owned(),
+                guid_new:info.attribute("guidNew").map(|g|g.trim().to_owned()).unwrap_or_default(),
+                category:num("category"),
+                id_old:num("idOld"),
+                id_new:num("idNew"),
+            });
+        }
+    }
+    out
+}
+
 pub(crate) fn migrations_from_zipmod(path:&Path)->Vec<(String,String)> {
     let mut out=Vec::new();
     for xml in zipmod_manifests(path).iter() {
@@ -132,6 +175,61 @@ pub(crate) fn apply_strip_all_migrations(game:&Path,card:&mut crate::card::CardI
         if !keep {eprintln!("ok-extract: native StripAll guid={} property={} slot={}",r.mod_id,r.property,r.slot);}
         keep
     });
+    apply_guid_migrations(game,card);
+}
+
+/// `Migrate` and `MigrateAll`, after `StripAll` and in the original's order (`UniversalAutoResolver.cs`
+/// `ResolveStructure`'s migration block):
+///   ① any `StripAll` for this GUID wins and the resolve is gone (done by the caller above);
+///   ② a `Migrate` whose `category` and `idOld` match this slot rewrites **both** GUID and id, and returns;
+///   ③ otherwise the first `MigrateAll` rewrites the GUID alone.
+/// Both ② and ③ only fire when the NEW GUID is itself installed -- Sideloader guards each with
+/// `if (Sideloader.GetManifest(item.GUIDNew) != null)`, so an empty `guidNew` (legal for everything but `Migrate`,
+/// and common: `kks.backport.clothes` has 78 of them) migrates nothing at all. Measured 2026-12-17: of 871 entries
+/// in this installation, 780 are of these two kinds, and 2 of them actually move an id a card in the sweep asks for.
+pub(crate) fn apply_guid_migrations(game:&Path,card:&mut crate::card::CardInfo) {
+    if !strip_all_enabled(game) {return;}
+    if card.resolves.is_empty() {return;}
+    let mods=game.join("mods");
+    for r in card.resolves.iter_mut() {
+        let guid=r.mod_id.trim().to_owned();
+        if guid.is_empty() {continue;}
+        let entries=crate::modsindex::migration_entries(&mods,&guid);
+        if entries.is_empty() {continue;}
+        // A `StripAll` anywhere for this GUID means the caller already dropped it; nothing to migrate.
+        if entries.iter().any(|m|m.kind.eq_ignore_ascii_case("StripAll")) {continue;}
+        let installed=|g:&str| !g.is_empty() && crate::modsindex::guid_archive(&mods,g).is_some();
+        match choose_migration(&entries,r.slot,r.category_no,installed) {
+            Some((m,true))=>{
+                eprintln!("ok-extract: native Migrate {}:{} -> {}:{} property={}",
+                    m.guid_old,m.id_old,m.guid_new,m.id_new,r.property);
+                r.mod_id=m.guid_new.clone();
+                r.slot=m.id_new;
+            }
+            Some((m,false))=>{
+                eprintln!("ok-extract: native MigrateAll guid {} -> {} property={}",m.guid_old,m.guid_new,r.property);
+                r.mod_id=m.guid_new.clone();
+            }
+            None=>{}
+        }
+    }
+}
+
+/// Which entry applies to one slot, and whether it moves the id too (`true` for `Migrate`). Split out so the rule
+/// can be tested without an installation: the index lookup around it is plain SQL, the decision is the part that has
+/// to match `UniversalAutoResolver.cs`.
+pub(crate) fn choose_migration<'a>(entries:&'a [MigrationEntry],slot:i32,category:i32,installed:impl Fn(&str)->bool)
+    -> Option<(&'a MigrationEntry,bool)> {
+    if entries.iter().any(|m|m.kind.eq_ignore_ascii_case("StripAll")) {return None;}
+    // **The empty-`guidNew` rule belongs here, not in the caller's `installed`.** Sideloader asks
+    // `GetManifest(GUIDNew)`, and there is no manifest with an empty GUID, so such an entry moves nothing -- a test
+    // that passed "everything is installed" migrated to the empty GUID until this check sat next to the rule.
+    let usable=|m:&&MigrationEntry| !m.guid_new.trim().is_empty() && installed(m.guid_new.trim());
+    if let Some(m)=entries.iter().find(|m|m.kind.eq_ignore_ascii_case("Migrate")
+        && m.id_old==slot && (m.category<0||m.category==category) && usable(m)) {
+        return Some((m,true));
+    }
+    entries.iter().find(|m|m.kind.eq_ignore_ascii_case("MigrateAll")&&usable(m)).map(|m|(m,false))
 }
 
 pub(crate) fn strip_all_guids(mods:&Path)->Arc<HashSet<String>> {
@@ -292,6 +390,77 @@ mod migration_tests {
         assert_eq!(off,None,"switched off, the legacy id is unplaced again");
         let _=std::fs::remove_dir_all(&root);
     }
+    /// `Migrate`／`MigrateAll` exactly as `UniversalAutoResolver.cs` applies them, with the cases that must NOT move
+    /// anything -- those are the point: 780 of this installation's 871 entries are of these two kinds, and only 2
+    /// actually move an id a card asks for, because of the `GetManifest(GUIDNew) != null` guard and empty `guidNew`.
+    #[test]fn migrate_and_migrate_all_follow_the_originals_conditions() {
+        use crate::mods::MigrationEntry as M;
+        let e=|kind:&str,new:&str,cat:i32,old:i32,id_new:i32| M{
+            kind:kind.into(),guid_old:"old.guid".into(),guid_new:new.into(),category:cat,id_old:old,id_new:id_new};
+        let have=|g:&str| g=="new.guid";                    // only this one is installed
+        let none=|_:&str| false;                            // nothing installed
+        // ① Migrate: category and idOld both match, target installed -> GUID *and* id move.
+        let rows=vec![e("Migrate","new.guid",106,5199471,792)];
+        let (m,moves_id)=super::choose_migration(&rows,5199471,106,have).expect("a matching Migrate applies");
+        assert!(moves_id); assert_eq!((m.guid_new.as_str(),m.id_new),("new.guid",792));
+        // ② …but not for another slot, and not for another category.
+        assert!(super::choose_migration(&rows,999,106,have).is_none(),"a different id must not be migrated");
+        assert!(super::choose_migration(&rows,5199471,105,have).is_none(),"a different category must not be migrated");
+        // ③ **The negative the coordinator asked for: the new GUID is not installed -> nothing changes.**
+        assert!(super::choose_migration(&rows,5199471,106,none).is_none(),"GetManifest(GUIDNew)==null: no migration");
+        // ④ MigrateAll moves the GUID alone, and only when the target is installed.
+        let all=vec![e("MigrateAll","new.guid",-1,-1,-1)];
+        let (m,moves_id)=super::choose_migration(&all,1,122,have).expect("MigrateAll applies to any id");
+        assert!(!moves_id); assert_eq!(m.guid_new,"new.guid");
+        assert!(super::choose_migration(&all,1,122,none).is_none(),"target not installed: no migration");
+        // ⑤ An empty guidNew is legal for MigrateAll and migrates NOTHING (kks.backport.clothes has 78 such rows).
+        let empty=vec![e("MigrateAll","",-1,-1,-1)];
+        assert!(super::choose_migration(&empty,1,122,have).is_none(),"empty guidNew is not a migration");
+        assert!(super::choose_migration(&empty,1,122,|_|true).is_none(),"and not even when everything is installed");
+        // ⑥ StripAll anywhere for the GUID wins over both.
+        let mixed=vec![e("MigrateAll","new.guid",-1,-1,-1),e("StripAll","",-1,-1,-1)];
+        assert!(super::choose_migration(&mixed,1,122,have).is_none(),"StripAll wins");
+        // ⑦ Migrate is preferred over MigrateAll when both match.
+        let both=vec![e("MigrateAll","new.guid",-1,-1,-1),e("Migrate","new.guid",106,5,7)];
+        let (m,moves_id)=super::choose_migration(&both,5,106,have).unwrap();
+        assert!(moves_id,"the id-moving entry wins"); assert_eq!(m.id_new,7);
+    }
+
+    /// The manifest fields themselves, including the shapes this installation really ships.
+    #[test]fn migration_entries_read_every_field_the_original_reads() {
+        use std::io::Write;
+        let unique=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root=std::env::temp_dir().join(format!("ok-migentry-{unique}"));std::fs::create_dir_all(&root).unwrap();
+        let zip_path=root.join("m.zipmod");
+        {
+            let mut zip=zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+            zip.start_file("manifest.xml",zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)).unwrap();
+            write!(zip,"{}","<manifest schema-ver='1'><guid>a.b</guid><game>Koikatsu Sunshine</game><migrationInfo>\
+                <info migrationType='Migrate' category='106' guidOld=' old.one ' guidNew=' new.one ' idOld='5199471' idNew='792'/>\
+                <info migrationType='MigrateAll' guidOld='kks.co_top_30'/>\
+                <info guidOld='defaulted.kind' guidNew='x' category='105' idOld='1' idNew='2'/>\
+                <info migrationType='StripAll' guidOld='gone'/></migrationInfo></manifest>").unwrap();
+            zip.finish().unwrap();
+        }
+        let got=super::migration_entries_from_zipmod(&zip_path);
+        assert_eq!(got.len(),4,"{got:?}");
+        assert_eq!((got[0].kind.as_str(),got[0].guid_old.as_str(),got[0].guid_new.as_str()),("Migrate","old.one","new.one"),
+            "ends trimmed like Sideloader's MigrationInfo.cs");
+        assert_eq!((got[0].category,got[0].id_old,got[0].id_new),(106,5199471,792));
+        // The shape that fills most of this installation: no guidNew, no ids.
+        assert_eq!((got[1].kind.as_str(),got[1].guid_new.as_str(),got[1].id_old),("MigrateAll","",-1));
+        // No migrationType at all means `Migrate` (Manifest.cs's default), not "ignore it".
+        assert_eq!(got[2].kind,"Migrate");
+        assert_eq!(got[3].kind,"StripAll");
+        // The legacy two-tuple the old table keeps drops an entry with **no** `migrationType` (it requires the
+        // attribute), where the original defaults it to `Migrate`. Harmless for what that table is for -- a
+        // defaulted kind is never `StripAll` -- but worth pinning so the difference is not read as a bug later.
+        let legacy=super::migrations_from_zipmod(&zip_path);
+        assert_eq!(legacy.len(),3,"the legacy parser needs the attribute: {legacy:?}");
+        assert_eq!(legacy[2],("gone".to_string(),"StripAll".to_string()));
+        let _=std::fs::remove_dir_all(&root);
+    }
+
     #[test]fn strip_all_inventory_cache_invalidates_on_changes_and_root() {
         use std::io::Write;
         let unique=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();

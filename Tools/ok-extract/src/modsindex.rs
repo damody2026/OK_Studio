@@ -120,6 +120,11 @@ pub struct Index {
     /// real gaps in `OKMODS unanswered`), and placing a `MigrateAll`-ed id on the archive that took it over, which is
     /// how a card written with the pre-migration id still finds its part (`migrated_archive`).
     pub migrations: Vec<(String, String, String)>,
+    /// The same entries with every field Sideloader reads (`guidNew`, category, both ids), with the archive that
+    /// declares them. Kept **in its own table, with no schema bump** (as `uncensor` was in 2026-11-25): a database
+    /// built before this simply has no such table, and the open then behaves exactly as it did -- a bump would make
+    /// every existing library read as 0 GUIDs until all three trees rebuilt (the 2026-11-24 incident).
+    pub migration_details: Vec<(String, crate::mods::MigrationEntry)>,
     /// `(archive, its UncensorSelector manifests)` for the few archives that declare a body, penis or balls, in walk
     /// order. The third map an open used to build by reading every archive: `mods::uncensor_sources` opened all ~7300
     /// of them for these ~25 answers, twice per original card (the installation's tree and the library's recorded
@@ -140,20 +145,23 @@ pub fn build(mods_dir: &Path) -> Index {
     // `or_insert`, the GUID map by replacing only on a strictly higher rank), so sorting here handed a bundle
     // shipped by two archives to a different one and six original-card outfits came out different.
     let zips = crate::mods::all_zipmods(mods_dir);
-    type Row = (String, Vec<(String, String)>, Vec<String>, Vec<(String, String)>, Vec<String>);
+    type Row = (String, Vec<(String, String)>, Vec<String>, Vec<crate::mods::MigrationEntry>, Vec<String>);
     let rows: Vec<Row> = zips
         .par_iter()
         .map(|zip| {
             let rel = relative(mods_dir, zip);
+            // One read of the manifests, both shapes out of it: the legacy `(guidOld, kind)` rows the old table
+            // keeps, and the full entries the new one does.
             (rel, crate::mods::guids_and_versions_from_zipmod(zip), crate::mods::zipmod_override_keys(zip),
-                crate::mods::migrations_from_zipmod(zip), crate::mods::uncensor_manifest_xmls(zip))
+                crate::mods::migration_entries_from_zipmod(zip), crate::mods::uncensor_manifest_xmls(zip))
         })
         .collect();
     let mut index = Index::default();
     for (rel, guids, overrides, migrations, uncensor) in rows {
         if !uncensor.is_empty() { index.uncensor.push((rel.clone(), uncensor)); }
-        for (old, kind) in migrations {
-            index.migrations.push((old.to_ascii_lowercase(), kind, rel.clone()));
+        for entry in migrations {
+            index.migrations.push((entry.guid_old.to_ascii_lowercase(), entry.kind.clone(), rel.clone()));
+            index.migration_details.push((rel.clone(), entry));
         }
         // **The guid is stored as the mod wrote it.** The column still compares `COLLATE NOCASE`, so an older
         // program reading this index finds the same rows it always did -- but the case is now there to be read, and
@@ -242,6 +250,20 @@ pub fn write(lib: &Path, mods_dir: &Path, index: &Index) -> Result<(usize, usize
             for (old, kind, rel) in &index.migrations {
                 let Some(id) = ids.get(rel.as_str()) else { continue };
                 migration.execute(rusqlite::params![old, kind, id]).map_err(err)?;
+            }
+            // Its own table, created here rather than in the schema above, so a database written by an older
+            // program is still read by this one (no schema bump: see `Index::migration_details`).
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS migration_detail(guid_old TEXT NOT NULL COLLATE NOCASE, kind TEXT NOT NULL,
+                     guid_new TEXT NOT NULL COLLATE NOCASE, category INTEGER NOT NULL, id_old INTEGER NOT NULL,
+                     id_new INTEGER NOT NULL, archive INTEGER NOT NULL);
+                 CREATE INDEX IF NOT EXISTS migration_detail_lookup ON migration_detail(guid_old);").map_err(err)?;
+            let mut detail = tx.prepare("INSERT INTO migration_detail(guid_old, kind, guid_new, category, id_old, id_new, archive)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)").map_err(err)?;
+            for (rel, m) in &index.migration_details {
+                let Some(id) = ids.get(rel.as_str()) else { continue };
+                detail.execute(rusqlite::params![m.guid_old, m.kind, m.guid_new, m.category, m.id_old, m.id_new, id])
+                    .map_err(err)?;
             }
             let mut uncensor = tx.prepare("INSERT INTO uncensor(archive, xml) VALUES(?1, ?2)").map_err(err)?;
             for (rel, xmls) in &index.uncensor {
@@ -360,6 +382,22 @@ impl Db {
         let stored = crate::mods::xml_escaped_form(guid).unwrap_or_else(|| guid.to_string());
         st.query_map([guid, stored.as_str()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
             .map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
+    }
+
+    /// Every `<migrationInfo>` entry about `guid`, with all its fields. **An index written before 2026-12-17 has no
+    /// such table and this returns nothing**, which is exactly the behaviour that shipped before: the caller then
+    /// applies no Migrate/MigrateAll, rather than reading an empty answer as "there are none".
+    fn migration_details(&self, guid: &str) -> Vec<crate::mods::MigrationEntry> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(mut st) = conn.prepare_cached(
+            "SELECT m.kind, m.guid_old, m.guid_new, m.category, m.id_old, m.id_new
+             FROM migration_detail m JOIN archive a ON a.id = m.archive WHERE m.guid_old IN (?1, ?2) ORDER BY a.id")
+        else { return Vec::new() };
+        let stored = crate::mods::xml_escaped_form(guid).unwrap_or_else(|| guid.to_string());
+        st.query_map([guid, stored.as_str()], |r| Ok(crate::mods::MigrationEntry {
+            kind: r.get(0)?, guid_old: r.get(1)?, guid_new: r.get(2)?,
+            category: r.get(3)?, id_old: r.get(4)?, id_new: r.get(5)?,
+        })).map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
     }
 
     /// `(migrationType, archive)` if some installed archive migrates this legacy id away.
@@ -573,6 +611,14 @@ pub fn guid_archive(mods_dir: &Path, guid: &str) -> Option<PathBuf> {
     debug_assert!(serves(mods_dir) || !available());
     let view = visible(mods_dir);
     guid_archive_with(mods_dir, &db, guid, view.as_deref())
+}
+
+/// What this installation's `<migrationInfo>` says about `guid`, as a **point query** (no zipmod is opened and the
+/// tree is never walked, which is the rule for an open). Empty when the index predates the table or says nothing.
+pub fn migration_entries(mods_dir: &Path, guid: &str) -> Vec<crate::mods::MigrationEntry> {
+    let mods_dir = &effective_tree(mods_dir);
+    let Some(db) = for_tree(mods_dir) else { return Vec::new() };
+    db.migration_details(&guid.to_ascii_lowercase())
 }
 
 /// The choice itself, with the index handle given: `guid_archive` finds the handle, this picks the archive.
