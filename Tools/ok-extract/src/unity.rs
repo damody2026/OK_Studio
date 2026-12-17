@@ -911,13 +911,131 @@ pub(crate) struct ClothesGraph {
     pub(crate) tf_go: HashMap<i64, i64>,
     pub(crate) tf_children: HashMap<i64, Vec<i64>>,
     pub(crate) tf_father: HashMap<i64, i64>,
+    /// 子树走法建的图里，这件 prefab 底下的 MonoBehaviour（型别 114）有哪些。
+    ///
+    /// `None` = 整档扫描建的图 ⇒ 呼叫端照旧自己走全档的 114。**这个区别必须留在型别里**：
+    /// 若让 `None` 和「子树里一个 114 都没有」长得一样，呼叫端会把「我不知道」读成
+    /// 「确定没有」，而那两者的正确行为相反（前者要全档找，後者要跳过）。
+    pub(crate) mono: Option<Vec<i64>>,
 }
 
 thread_local! {
     static CLOTHES_GRAPHS: RefCell<(u64, HashMap<(u64, String), Arc<ClothesGraph>>)> = RefCell::new((0, HashMap::new()));
 }
 
-fn clothes_graph(bundle_key: u64, node: &str, ser: &unity_asset_binary::asset::SerializedFile) -> Arc<ClothesGraph> {
+/// 这一件 prefab 底下的 MonoBehaviour（型别 114）。
+///
+/// 图若是子树走法建的，只回子树里的那些；若是整档扫描建的（`mono` 是 `None`），**回全档的**。
+/// 查询本体原本一律走全档的 114、之後才用 `prefab.contains(&go)` 筛 —— 那一轮和建图是**两笔**
+/// 成本，只改建图的话这一轮照样会读几万个。
+fn mono_infos<'a>(
+    ser: &'a unity_asset_binary::asset::SerializedFile,
+    graph: &ClothesGraph,
+) -> Vec<&'a unity_asset_binary::asset::ObjectInfo> {
+    match &graph.mono {
+        Some(ids) => {
+            let set: std::collections::HashSet<i64> = ids.iter().copied().collect();
+            ser.objects.iter().filter(|o| o.type_id == 114 && set.contains(&o.path_id)).collect()
+        }
+        None => ser.objects_of_type(114),
+    }
+}
+
+/// 只建「这一件 prefab 子树」的图，而不是整个序列化档的图。
+///
+/// 为什麼：`gf_clothes.unity3d` 是一颗装了很多件衣服的共用 bundle，量到**为了问一件衣服读了
+/// 92,889 个物件**（`in-scene_object=793.7ms`，每个约 8.5 µs —— 每个不慢，是读太多个）。
+/// 原作 `AssetBundle.LoadAsset(名字)` 走的是 `m_Container`，直接给出那件的根 GameObject；
+/// 从根沿 `m_Children` 走下去只会碰到几十到几百个（量到 92,889 → 1,135）。
+///
+/// 回 `None` = **这个档答不出根**（没有 142、名字不在表里、同名多个、PPtr 指的不是 GameObject），
+/// 呼叫端退回整档扫描。**答不出来一定要回 None，不能回一张空图** —— 空图会让查询安静地答「这件
+/// 衣服没有任何部件」，而那和「我找不到根」在画面上差很远。
+///
+/// 验收（2026-12-18，Docs/CARD_OPEN_PERF_20261117.md）：150 张真卡、824 次查询输出逐项相同、
+/// 退回 0 次；30 张卡另比**图的节点集合**（旧路从同一批根往下走 vs 新路）95 次全等，
+/// 涵盖 66 件不同衣服。两道守门都做过反面测试（把子节点砍光 ⇒ 都变红）。
+fn scan_clothes_subtree(
+    ser: &unity_asset_binary::asset::SerializedFile,
+    prefab_name: &str,
+) -> Option<ClothesGraph> {
+    let _s = crate::profile::spot("clothes bundle: subtree scan");
+    use unity_asset_core::UnityValue;
+
+    // 型别只看 metadata，不反序列化任何物件 ⇒ 便宜。
+    let type_of: HashMap<i64, i32> = ser.objects.iter().map(|o| (o.path_id, o.type_id)).collect();
+
+    let roots_by_name = prefab_asset_roots(ser);
+    let want = prefab_name.to_ascii_lowercase();
+    let want_trim = prefab_name.trim_start_matches("p_").to_ascii_lowercase();
+    // 三种写法都试：容器里的名字可能带或不带 `p_` 前缀。
+    let roots = roots_by_name.get(&want)
+        .or_else(|| roots_by_name.get(&want_trim))
+        .or_else(|| roots_by_name.get(&format!("p_{want_trim}")))?;
+    if roots.is_empty() { return None; }
+
+    let mut scripts: HashMap<i64, String> = HashMap::new();
+    for info in ser.objects_of_type(115) {
+        if let Ok(obj) = ser.scene_object(info) {
+            let props = obj.class.properties();
+            let class = props.get("m_ClassName").or_else(|| props.get("m_Name")).and_then(|v| v.as_str()).unwrap_or("");
+            scripts.insert(info.path_id, class.to_string());
+        }
+    }
+
+    let mut go_names: HashMap<i64, String> = HashMap::new();
+    let mut tf_go: HashMap<i64, i64> = HashMap::new();
+    let mut tf_children: HashMap<i64, Vec<i64>> = HashMap::new();
+    let mut tf_father: HashMap<i64, i64> = HashMap::new();
+    let mut mono: Vec<i64> = Vec::new();
+    let info_of = |id: i64| ser.objects.iter().find(|o| o.path_id == id);
+
+    // 从根的 GameObject 出发，走它的 Transform 的 `m_Children`。
+    let mut stack: Vec<i64> = roots.clone();
+    let mut seen: std::collections::HashSet<i64> = std::collections::HashSet::new();
+    while let Some(go) = stack.pop() {
+        if !seen.insert(go) { continue; }
+        let Some(gi) = info_of(go).filter(|o| o.type_id == 1) else { continue };
+        let Ok(gobj) = ser.scene_object(gi) else { continue };
+        if let Some(n) = gobj.name() { go_names.insert(go, n); }
+        let comps = gobj.class.properties().get("m_Component").map(uv_arr).unwrap_or_default();
+        for c in comps.iter() {
+            // m_Component 的每一笔是 { component: PPtr }（旧版是裸 PPtr）。
+            let id = uv_obj(c, "component").and_then(uv_pptr).or_else(|| uv_pptr(c));
+            let Some(id) = id.filter(|i| *i != 0) else { continue };
+            match type_of.get(&id).copied() {
+                Some(4) => {
+                    tf_go.insert(id, go);
+                    let Some(ti) = info_of(id) else { continue };
+                    let Ok(tobj) = ser.scene_object(ti) else { continue };
+                    let tp = tobj.class.properties();
+                    if let Some(f) = tp.get("m_Father").and_then(pptr_path_id) { tf_father.insert(id, f); }
+                    if let Some(UnityValue::Array(ch)) = tp.get("m_Children") {
+                        let kids: Vec<i64> = ch.iter().filter_map(pptr_path_id).collect();
+                        for kid in kids.iter() {
+                            // 子节点是 Transform ⇒ 它的 GameObject 要进下一轮。
+                            if let Some(ki) = info_of(*kid) {
+                                if let Ok(kobj) = ser.scene_object(ki) {
+                                    if let Some(kgo) = kobj.class.properties().get("m_GameObject").and_then(pptr_path_id) {
+                                        tf_go.insert(*kid, kgo);
+                                        stack.push(kgo);
+                                    }
+                                }
+                            }
+                        }
+                        tf_children.insert(id, kids);
+                    }
+                }
+                Some(114) => mono.push(id),
+                _ => {}
+            }
+        }
+    }
+
+    Some(ClothesGraph { scripts, go_names, tf_go, tf_children, tf_father, mono: Some(mono) })
+}
+
+fn clothes_graph(bundle_key: u64, node: &str, prefab_name: &str, ser: &unity_asset_binary::asset::SerializedFile) -> Arc<ClothesGraph> {
     // OK_NO_CLOTHES_GRAPH_SHARE=1: scan again for every query, as before the sharing (the A/B switch, and the way to
     // tell this apart from a change in what the queries read).
     static SHARE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -926,13 +1044,21 @@ fn clothes_graph(bundle_key: u64, node: &str, ser: &unity_asset_binary::asset::S
     }
     sync_bundle_cache();
     let generation = BUNDLE_CACHE_GENERATION.load(std::sync::atomic::Ordering::Acquire);
-    let key = (bundle_key, node.to_owned());
+    // **键里要有 prefab 名字**：子树图只对那一件有效，共用给别件会少掉它的部件。
+    let key = (bundle_key, format!("{node}\u{0}{prefab_name}"));
     if let Some(hit) = CLOTHES_GRAPHS.with(|c| {
         let mut c = c.borrow_mut();
         if c.0 != generation { c.0 = generation; c.1.clear(); }
         c.1.get(&key).cloned()
     }) { return hit; }
-    let graph = Arc::new(scan_clothes_graph(ser));
+    // 先试子树；`OK_NO_CLOTHES_SUBTREE=1` 切回整档扫描（同一支执行档比前後）。
+    // **退回了几次要数**：若多数件都退回，这一笔就没有收益，而时间上看不出来。
+    let tried = std::env::var_os("OK_NO_CLOTHES_SUBTREE").is_none();
+    let subtree = if tried { scan_clothes_subtree(ser, prefab_name) } else { None };
+    if tried && subtree.is_none() && std::env::var_os("OK_PROFILE").is_some() {
+        crate::profile::line(format!("ok-extract: PROFILE clothes subtree fallback {node} {prefab_name}"));
+    }
+    let graph = Arc::new(match subtree { Some(g) => g, None => scan_clothes_graph(ser) });
     // What this holds, so nobody has to guess: ids and names only (the bundle itself is not kept alive).
     if std::env::var_os("OK_PROFILE").is_some() {
         let bytes: usize = graph.scripts.iter().map(|(_, v)| 8 + v.len()).sum::<usize>()
@@ -979,7 +1105,7 @@ fn scan_clothes_graph(ser: &unity_asset_binary::asset::SerializedFile) -> Clothe
             }
         }
     }
-    ClothesGraph { scripts, go_names, tf_go, tf_children, tf_father }
+    ClothesGraph { scripts, go_names, tf_go, tf_children, tf_father, mono: None }
 }
 
 pub fn clothes_renderer_map<B: BundleInput + ?Sized>(bytes: &B, prefab_name: &str) -> Option<ClothesRendererMap> {
@@ -995,7 +1121,7 @@ fn clothes_renderer_map_unity<B: BundleInput + ?Sized>(bytes: &B, prefab_name: &
         let Ok(ser) = parse_shared_serialized(BundleFileBytes { bundle: bundle.clone(), file }) else {
             continue;
         };
-        let graph = clothes_graph(content_key(bytes.bundle_bytes()), &node.name, &ser);
+        let graph = clothes_graph(content_key(bytes.bundle_bytes()), &node.name, prefab_name, &ser);
         let (scripts, go_names, tf_go, tf_children) =
             (&graph.scripts, &graph.go_names, &graph.tf_go, &graph.tf_children);
         let mut go_tf: HashMap<i64, i64> = HashMap::new();
@@ -1025,7 +1151,7 @@ fn clothes_renderer_map_unity<B: BundleInput + ?Sized>(bytes: &B, prefab_name: &
                 }
             }
         }
-        for info in ser.objects_of_type(114) {
+        for info in mono_infos(&ser, &graph) {
             let Ok(obj) = ser.scene_object(&info) else {
                 continue;
             };
@@ -1119,7 +1245,7 @@ fn clothes_option_groups_unity<B: BundleInput + ?Sized>(bytes: &B, prefab_name: 
     for node in &bundle.nodes {
         let file = unity_asset_binary::bundle::BundleFileInfo::new(node.name.clone(), node.offset, node.size);
         let Ok(ser) = parse_shared_serialized(BundleFileBytes { bundle: bundle.clone(), file }) else { continue };
-        let graph = clothes_graph(content_key(bytes.bundle_bytes()), &node.name, &ser);
+        let graph = clothes_graph(content_key(bytes.bundle_bytes()), &node.name, prefab_name, &ser);
         let (scripts, go_names, tf_go, tf_children) =
             (&graph.scripts, &graph.go_names, &graph.tf_go, &graph.tf_children);
         let go_tf: HashMap<i64, i64> = tf_go.iter().map(|(tf, go)| (*go, *tf)).collect();
@@ -1144,7 +1270,7 @@ fn clothes_option_groups_unity<B: BundleInput + ?Sized>(bytes: &B, prefab_name: 
                 if let Some(go) = obj.class.properties().get("m_GameObject").and_then(pptr_path_id) { renderer_go.push((info.path_id, go)); }
             }
         }
-        for info in ser.objects_of_type(114) {
+        for info in mono_infos(&ser, &graph) {
             let Ok(obj) = ser.scene_object(&info) else { continue };
             let props = obj.class.properties();
             let class = props.get("m_Script").and_then(pptr_path_id).and_then(|id| scripts.get(&id)).cloned().unwrap_or_default();
@@ -1196,7 +1322,7 @@ fn copy_body_material_targets_unity<B: BundleInput + ?Sized>(bytes: &B, prefab_n
     for node in &bundle.nodes {
         let file = unity_asset_binary::bundle::BundleFileInfo::new(node.name.clone(), node.offset, node.size);
         let Ok(ser) = parse_shared_serialized(BundleFileBytes { bundle: bundle.clone(), file }) else { continue };
-        let graph = clothes_graph(content_key(bytes.bundle_bytes()), &node.name, &ser);
+        let graph = clothes_graph(content_key(bytes.bundle_bytes()), &node.name, prefab_name, &ser);
         let (scripts, go_names, tf_go, tf_father) = (&graph.scripts, &graph.go_names, &graph.tf_go, &graph.tf_father);
         let mut parent_go: HashMap<i64, i64> = HashMap::new();
         for (tf, go) in tf_go {
@@ -1211,7 +1337,7 @@ fn copy_body_material_targets_unity<B: BundleInput + ?Sized>(bytes: &B, prefab_n
             }
             false
         };
-        for info in ser.objects_of_type(114) {
+        for info in mono_infos(&ser, &graph) {
             let Ok(obj) = ser.scene_object(&info) else { continue };
             let props = obj.class.properties();
             let class = props.get("m_Script").and_then(pptr_path_id).and_then(|id| scripts.get(&id)).cloned().unwrap_or_default();
@@ -1258,7 +1384,7 @@ fn foreground_render_queues_unity<B: BundleInput + ?Sized>(bytes: &B, prefab_nam
     for node in &bundle.nodes {
         let file = unity_asset_binary::bundle::BundleFileInfo::new(node.name.clone(), node.offset, node.size);
         let Ok(ser) = parse_shared_serialized(BundleFileBytes { bundle: bundle.clone(), file }) else { continue };
-        let graph = clothes_graph(content_key(bytes.bundle_bytes()), &node.name, &ser);
+        let graph = clothes_graph(content_key(bytes.bundle_bytes()), &node.name, prefab_name, &ser);
         let (scripts, go_names, tf_go, tf_father) = (&graph.scripts, &graph.go_names, &graph.tf_go, &graph.tf_father);
         let mut parent_go: HashMap<i64, i64> = HashMap::new();
         for (tf, go) in tf_go {
@@ -1273,7 +1399,7 @@ fn foreground_render_queues_unity<B: BundleInput + ?Sized>(bytes: &B, prefab_nam
             }
             false
         };
-        for info in ser.objects_of_type(114) {
+        for info in mono_infos(&ser, &graph) {
             let Ok(obj) = ser.scene_object(&info) else { continue };
             let props = obj.class.properties();
             let class = props.get("m_Script").and_then(pptr_path_id).and_then(|id| scripts.get(&id)).cloned().unwrap_or_default();

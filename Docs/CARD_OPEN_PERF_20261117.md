@@ -55,6 +55,8 @@ OK 卡不读 mods 树，所以改动 1 对它几乎无效，它的收益来自�
 
 | 项目 | 量到的事实 | 处置 |
 |---|---|---|
+| **`scan_prefab_graph` 的子树走法**（2026-12-18，衣服那笔做完後的「下一个候选」，看起来更值得做：注解自己写着 reading every object decompressed、读的型别还多了 renderer 与 mesh filter） | **它根本不贵。** 小柴郡（最重的那张）上被呼叫 8 次，`read=` 61／725／725／405／263／448／62／405，`whole=` 0.4～4.5 ms，**合计约 15 ms**。对照衣服那条路的 92,889 个物件／589 ms —— **差三个数量级，而且是反方向**。原因：它读的是**每件部件自己那个小序列化档**，而 `clothes_option_groups` 会走**整颗 bundle 的每一个序列化档**（`for node in &bundle.nodes`），所以才会碰到那个 92k 的大档。**「整档扫描」这四个字在两处的意思不一样。** | **不做**（计数加在 `graph-copy2` 副本里量完就撤）。**别再从码上推一次「它看起来更贵」** —— 读的型别多、注解吓人，都不代表物件多。 |
+| **衣服小查询的三笔并行化**（2026-12-18，预取执行绪顺手算小查询／`clothes_option_groups` 改吃 `parse_bundle_cached`／`CLOTHES_GRAPHS` 跨执行绪共用）<br>diff 留在 `Saved/Integration-20261217/perf-reverted-20261218.diff` | **瓶颈不在解析 bundle，而且预设组态下没有重复可省。**「载入整颗 bundle」`SPOT clothes bundle: load` 只有 **3.9 ms ×4**，整颗 160.3 MiB 的 `whole-parse` 只要 **22.9 ms** 而且一次开卡本来就只发生 **1 次** ⇒ 换解析来源那一笔买到的是那 3.9 ms。真正的 2.6 秒在 `clothes_graph` 扫描（`SPOT clothes bundle: graph scan` 1355 ms ×5），但**预设下那 5 次对应 5 张不同的 `(bundle,node)`，重复 0 次** ⇒ 跨执行绪共用省 **0 次**，它只抵销「预取顺手算」造成的重复（扫描 5→13 次、不同的只有 8 张，其中 3 张是主执行绪根本不需要的）。三笔合计让查询 4→8 次、扫描 5→8 次，**比今天多做**，只是摊到多核：闲机器可能赚、忙机器赔。单次扫描约 **270 ms**，而一张图只有 30～362 个物件、只读三种型别（115／1／4）⇒ 成本在**逐物件反序列化**（约 0.7 ms 一个），不在扫的范围。正确性验过：六张卡件名清单逐位元组相同。 | **三笔全部回退**（没收益的并行只是风险）。**别再往「换解析来源」或「快取那张图」的方向改一次。** 要省只剩两条路，都不是快取：①让单次反序列化变便宜（第一次开也受惠）②让那 5 次和别的事重叠（代价是多占 CPU）。 |
 | **payload 解码的 memo 换便宜的键**（第四节原本的下一个候选）<br>11-18 量的上限，没开工 | **上限只有 30 ms 合计，不是原估的 100–250 ms**。新增的 `PROFILE repeated work at most <n>ms savable` 把每一笔重复的实际解码时间加起来：C006`14 repeat` 合计 **28 ms**、C011`13 repeat` **27 ms**（最大一笔是 `7x liquid01_t RGB24 512x512` 的 13 ms）。原估计把「重复的那几笔是大张的」想成几十 ms 一笔，实际重复的多是小图，大张的 `2x cf_body_00_t RGBA32 2048x2048` 也只有 8 ms／两次。另外读程式码发现原本的诊断也有一处错：这 14 笔**根本没有进 `png_transform_cache`**（RGB24／RGBA32／256² DXT5 都不在它的格式闸门内），所以它们不是「被杂凑吃掉」，是从来没被 memo 过 | **不开工**。30 ms 合计 ≈ wall 10 ms 以内，而要把出处从 `gamefs`／`oklib` 带到 `png_from_payload` 是跨三个模组的改动 |
 | **把 hair gloss 搬离主执行绪**（`lists: hair gloss` 看起来是最大的单一串行阶段，8 执行绪 216–276 ms、单执行绪 630–770 ms） | **上限只有 50 ms**。临时让它整个不做（`OK_SKIP_GLOSS`，会改结果，只为量上限）：两张卡交错各 n=16，中位数 **1.200 → 1.150 s（−4.2%）**。所以那 216–276 ms 里真正属于它自己的工作不到五分之一，其余是和 8 个 prefetch helper 抢同一条基础库读取路径 —— 和第四节早先那两笔证据（搬离主执行绪后 500 ms 原样出现在 `load_base_bundles`；关掉 prefetch 后同一笔 gloss 从 588 ms 掉到 5 ms）是同一件事的第三次确认 | **不开工**。它那张图是 1024² DXT1，自己的解码本来就只有几十 ms；`profile_tick` 量的是主执行绪的墙钟，在饱和的窗口里**阶段时间不等于该阶段的工作量** |
 | ④`read_strip_all_guids` 併集 | 走树与併集都已免费，成本全在 7300 次 `zip_memo`，其中 97% 是 `fallback_serving_id`。**但那 430 ms 是冷的 Windows 目录元数据**：短路掉它之后这一阶段只剩 18 ms，而且开关开与关都是 18 ms。一次开卡要读几百 MB bundle，会把目录元数据挤出快取，所以下一张卡的全树 stat 又回磁碟（暖 18 ms／被挤掉 250–400 ms／第一张 1.3–1.6 s）。三种做法（serving memo 改吃 `fallback_identity` token、`resolve_mod_archive` 线性扫描换查表、whole-tree pass 并行）交错 A/B 都拿不到 | 全部回退 |
@@ -233,6 +235,34 @@ OK 卡不读 mods 树，所以改动 1 对它几乎无效，它的收益来自�
 **配对差的中位数比「两个边各取中位数再相减」可靠**：后者会被单一个被污染的轮次拉走。
 
 ## 四、还没做的
+
+- **下一版第一项：同一张卡的材质准备做了三次（2026-12-18，E 树）。** 读卡器里使用者等的那 1～2 秒
+  「不在 Rust」的部分，分段**不必另外加计时点就量得到** —— 两段本来就印，第三段在 cooked 版不执行：
+
+  ```
+  CollectTextures = PrepareRuntimeMaterials（"OK runtime material capture ms="，已有）
+                  ＋ SkelBoneCount（"OK preview native reference prepared … ms="，已有，无条件印）
+                  ＋ gather  ← `if(OKSharedParents()&&FirstLoadOption("C6")) return;` 在 cooked 版直接 return
+  ```
+  对得上：洛天依 **434.9（material）＋ 63.2（骨架）＝ 498 ms ≈ `texture_prepare_ms` 508.6**。
+  **所以那段时间不是花在解贴图上**（`OK texture precache` 全程 `inputs=0 skipped=cooked`），
+  「贴图准备」这个名字会误导；而 `PrepareRuntimeMaterials` **本来就在 worker 执行绪上**
+  （`PrecacheSessionTextures(..., bParallelMaterials=true)`），所以「等角色先上画面再做」这个方向前提不成立。
+
+  **真正的线索**：同一张卡的材质准备**做了三次**。第一次开卡的时间轴（`Saved/Logs/CardReader/20261218-014447-4a1c9109.log`）：
+  ```
+  17.45.18.139  开始 洛天依芒种.png
+  17.45.28.595    material capture 434.9 ms      ← worker
+  17.45.28.668    worker 完成 open=10008 ms
+  17.45.29.227  结束（画面上了）
+  17.45.36.973    material capture 456.2 ms      ← **画面之後还有一次，几乎一样贵**
+  17.45.37.036    骨架准备 63.2 ms
+  17.45.40.290    material capture 143.5 ms      ← 第三次
+  17.45.40.347    骨架准备 57.9 ms
+  ```
+  後两次落在「结束」之後 ⇒ 是背景暖机（服装预览）在重做，**不挡使用者等的那段**，但重做的是同一张卡的
+  同一批材质。要查的是「为什麼同一张卡要做三次、其中有多少可共用」，**不是「加计时点」**。
+  骨架准备也一样重复（63／58 ms）。**这一笔不需要新的建置就能继续。**
 
 - **把底图缩小换速度与 VRAM**：等使用者决定。一张 4096² RGBA8 解码后 64 MiB，一张卡的重烘焙可以有 4 张
   （256 MiB），在 8 GB VRAM 的目标机上可疑；但**底图的细节不是遮罩给的**，缩的是底图自己那 4096² 的花纹、
