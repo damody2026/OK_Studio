@@ -7,7 +7,7 @@
 // eyelines, brows, nose line, teeth, tongue -- and what the user saw was a black face with holes where the eyes and
 // mouth belong. Nothing failed, nothing was refused: the parts were quietly not there.
 //
-// So this asks `OKRuntimeSharedMaterialFallbackRecipe` the question the cooked path asks it: given a part whose
+// So this asks `OKRuntimeSharedMaterialSubstituteRecipe` the question the cooked path asks it: given a part whose
 // shader is unknown -- or, as is usual for these, **has no name at all** -- does it get a family to draw with?
 //
 // The thirteen below are the real ones, copied from that card's `crowd-check` output (`part:shader:kind:blend`),
@@ -57,7 +57,7 @@ bool FOKMaterialFallbackCoversHeadTest::RunTest(const FString&)
         const FKKRuntimeMaterialPart P=Part(C.Name,C.Role,C.Blend,C.Shader);
         // The state the bug is about: no recipe knows it.
         if(OKRuntimeSharedMaterialRecipe(P)!=EKKRuntimeMaterialRecipe::None)continue;
-        const auto Fallback=OKRuntimeSharedMaterialFallbackRecipe(P);
+        const auto Fallback=OKRuntimeSharedMaterialSubstituteRecipe(P);
         TestTrue(FString::Printf(TEXT("%s (%s) gets a family to draw with instead of being dropped"),C.Name,C.Role),
             Fallback!=EKKRuntimeMaterialRecipe::None);
         // A family is only worth having if something can be built from it.
@@ -79,15 +79,15 @@ bool FOKMaterialFallbackSkipsPicturelessLineTest::RunTest(const FString&)
     Line.Blend=TEXT("translucent");
     Line.SourceMetadataJson=TEXT("{\"schema\":1,\"material\":{\"shader\":\"\",\"keywords\":[]}}");
     TestEqual(TEXT("an eyeline with no picture of its own is left undrawn"),
-        int32(OKRuntimeSharedMaterialFallbackRecipe(Line)),int32(EKKRuntimeMaterialRecipe::None));
+        int32(OKRuntimeSharedMaterialSubstituteRecipe(Line)),int32(EKKRuntimeMaterialRecipe::None));
     // Carrying *a* texture is not carrying a picture: a ramp is not what the line draws from. Counting textures
     // instead of looking for `_MainTex` would call this one covered and paint a rectangle over her face.
     FKKRuntimeMaterialTexture Ramp;Ramp.Property=TEXT("_RampG");Ramp.Texture=3;Line.Textures.Add(Ramp);
     TestEqual(TEXT("an eyeline with a ramp but no _MainTex is still left undrawn"),
-        int32(OKRuntimeSharedMaterialFallbackRecipe(Line)),int32(EKKRuntimeMaterialRecipe::None));
+        int32(OKRuntimeSharedMaterialSubstituteRecipe(Line)),int32(EKKRuntimeMaterialRecipe::None));
     FKKRuntimeMaterialTexture Main;Main.Property=TEXT("_MainTex");Main.Texture=7;Line.Textures.Add(Main);
     TestTrue(TEXT("the same eyeline with a picture is drawn"),
-        OKRuntimeSharedMaterialFallbackRecipe(Line)!=EKKRuntimeMaterialRecipe::None);
+        OKRuntimeSharedMaterialSubstituteRecipe(Line)!=EKKRuntimeMaterialRecipe::None);
     // The head table is copied from what a working card resolves to, not reasoned out, so these pin the four that
     // reasoning got wrong: the eyeline is the eye white's family (the original draws `cf_m_eyeline_00_up` with
     // `Koikano/main_eyew`), the bare iris layer is the white and only `_02` is the iris, the tears are the glasses
@@ -101,19 +101,39 @@ bool FOKMaterialFallbackSkipsPicturelessLineTest::RunTest(const FString&)
         return P;
     };
     TestEqual(TEXT("cf_O_eyeline takes the eye white's family, not the brow's"),
-        int32(OKRuntimeSharedMaterialFallbackRecipe(Head(TEXT("cf_O_eyeline"),TEXT("translucent")))),
+        int32(OKRuntimeSharedMaterialSubstituteRecipe(Head(TEXT("cf_O_eyeline"),TEXT("translucent")))),
         int32(EKKRuntimeMaterialRecipe::KoikanoEyeWhite));
     TestEqual(TEXT("cf_Ohitomi_L is the eye white layer"),
-        int32(OKRuntimeSharedMaterialFallbackRecipe(Head(TEXT("cf_Ohitomi_L"),TEXT("translucent")))),
+        int32(OKRuntimeSharedMaterialSubstituteRecipe(Head(TEXT("cf_Ohitomi_L"),TEXT("translucent")))),
         int32(EKKRuntimeMaterialRecipe::KoikanoEyeWhite));
-    TestEqual(TEXT("cf_Ohitomi_L02 is the iris"),
-        int32(OKRuntimeSharedMaterialFallbackRecipe(Head(TEXT("cf_Ohitomi_L02"),TEXT("translucent")))),
+    // The iris family is only for a part that can meet its contract. `OKPrepareRuntimeSharedMaterialBinding` refuses
+    // one that has not had its eye UVs prepared ("Runtime iris sampling UV contract missing"), so handing such a part
+    // to the iris family is not a substitution at all -- it is the same drop with a different reason in the log, which
+    // is exactly what Haruno Chika's two eyes did on 2026-12-17.
+    auto Iris=[&Head](const TCHAR* Name,bool bPrepared)
+    {
+        FKKRuntimeMaterialPart P=Head(Name,TEXT("translucent"));
+        if(bPrepared)
+        {
+            P.Values.Add(TEXT("_OKEyeUVPrepared"),FVector4f(1,0,0,0));
+            P.Values.Add(TEXT("_OKEyeExpressionUVPrepared"),FVector4f(1,0,0,0));
+        }
+        return P;
+    };
+    TestEqual(TEXT("cf_Ohitomi_L02 is the iris once its UVs are prepared"),
+        int32(OKRuntimeSharedMaterialSubstituteRecipe(Iris(TEXT("cf_Ohitomi_L02"),true))),
         int32(EKKRuntimeMaterialRecipe::KoikanoEye));
+    TestEqual(TEXT("an iris with no prepared UVs falls to the white, not to the iris family"),
+        int32(OKRuntimeSharedMaterialSubstituteRecipe(Iris(TEXT("cf_Ohitomi_L02"),false))),
+        int32(EKKRuntimeMaterialRecipe::KoikanoEyeWhite));
+    TestEqual(TEXT("KK1's eye_l_02 with no prepared UVs is drawn too, as the white"),
+        int32(OKRuntimeSharedMaterialSubstituteRecipe(Iris(TEXT("eye_l_02"),false))),
+        int32(EKKRuntimeMaterialRecipe::KoikanoEyeWhite));
     TestEqual(TEXT("the tears take the glasses family"),
-        int32(OKRuntimeSharedMaterialFallbackRecipe(Head(TEXT("cf_O_namida_L"),TEXT("translucent")))),
+        int32(OKRuntimeSharedMaterialSubstituteRecipe(Head(TEXT("cf_O_namida_L"),TEXT("translucent")))),
         int32(EKKRuntimeMaterialRecipe::KoikanoGlasses0));
     TestEqual(TEXT("the tongue takes a clothes-item family, not skin"),
-        int32(OKRuntimeSharedMaterialFallbackRecipe(Head(TEXT("o_tang"),TEXT("opaque")))),
+        int32(OKRuntimeSharedMaterialSubstituteRecipe(Head(TEXT("o_tang"),TEXT("opaque")))),
         int32(EKKRuntimeMaterialRecipe::KoikanoClothesItem));
     // The face itself is not a line: it is drawn whether or not this part carries a texture, because a head with no
     // face part is the hole this whole change exists to prevent.
@@ -121,7 +141,7 @@ bool FOKMaterialFallbackSkipsPicturelessLineTest::RunTest(const FString&)
     Face.Blend=TEXT("opaque");
     Face.SourceMetadataJson=TEXT("{\"schema\":1,\"material\":{\"shader\":\"\",\"keywords\":[]}}");
     TestTrue(TEXT("a face with no texture is still drawn"),
-        OKRuntimeSharedMaterialFallbackRecipe(Face)!=EKKRuntimeMaterialRecipe::None);
+        OKRuntimeSharedMaterialSubstituteRecipe(Face)!=EKKRuntimeMaterialRecipe::None);
     return true;
 }
 #endif

@@ -292,7 +292,7 @@ static bool OKPartHasPicture(const FKKRuntimeMaterialPart& P){
   if(T.Property.Equals(TEXT("_MainTex"),ESearchCase::IgnoreCase))return T.Texture!=INDEX_NONE;
  return false;
 }
-EKKRuntimeMaterialRecipe OKRuntimeSharedMaterialFallbackRecipe(const FKKRuntimeMaterialPart& P){
+EKKRuntimeMaterialRecipe OKRuntimeSharedMaterialSubstituteRecipe(const FKKRuntimeMaterialPart& P){
  const FString Name=P.Name.ToLower();const FString Role=P.Role.ToLower();
  const bool K=GOKFallbackUsesKoikano;
  auto Has=[&Name](const TCHAR* S){return Name.Contains(S);};
@@ -316,8 +316,20 @@ EKKRuntimeMaterialRecipe OKRuntimeSharedMaterialFallbackRecipe(const FKKRuntimeM
   // card measured was a Sunshine one and had no such part.
   // `02`, not `_02`: the Sunshine parts are `cf_Ohitomi_L02` / `_R02`, where the digits follow the side letter.
   // KK1's are `eye_l_02`. The first spelling of this test expected `_02` and the test caught it.
+  // **Only when the part can meet the iris family's contract.** That family samples the iris through UVs something
+  // upstream must prepare, and says so by setting `_OKEyeUVPrepared` (checked at `:487`, with
+  // `_OKEyeExpressionUVPrepared` as well for Koikano). An eye from a mod that carries neither is refused there --
+  // which is how Haruno Chika's `eye_l_02` / `eye_r_02` stayed dropped after the substitute started working: the
+  // reason in the log merely changed from "Unsupported shared material family" to "Runtime iris sampling UV
+  // contract missing". In the white's family the eye is a flat eye; dropped, it is a hole in her face.
   if(Name.EndsWith(TEXT("02"))&&(Has(TEXT("hitomi"))||Name.StartsWith(TEXT("eye_"))))
-   return K?EKKRuntimeMaterialRecipe::KoikanoEye:EKKRuntimeMaterialRecipe::ForgeEye;
+  {
+   const auto* Prepared=P.Values.Find(TEXT("_OKEyeUVPrepared"));
+   const auto* Expression=P.Values.Find(TEXT("_OKEyeExpressionUVPrepared"));
+   const bool bIrisReady=Prepared&&Prepared->X==1&&(!K||(Expression&&Expression->X==1));
+   if(bIrisReady)return K?EKKRuntimeMaterialRecipe::KoikanoEye:EKKRuntimeMaterialRecipe::ForgeEye;
+   return K?EKKRuntimeMaterialRecipe::KoikanoEyeWhite:EKKRuntimeMaterialRecipe::ForgeEyeWhite;
+  }
   if(Has(TEXT("hitomi"))||Has(TEXT("eyew"))||Has(TEXT("sirome"))||Has(TEXT("shirome"))||Has(TEXT("eyeline"))||Has(TEXT("matuge")))
    return K?EKKRuntimeMaterialRecipe::KoikanoEyeWhite:EKKRuntimeMaterialRecipe::ForgeEyeWhite;
   // Anything else on the head, including a part some mod invented: her skin rather than a hole in her face.
@@ -394,7 +406,7 @@ EKKRuntimeMaterialRecipe OKRuntimeSharedMaterialRecipe(const FKKRuntimeMaterialP
   if(P.Blend.Equals(TEXT("translucent"),ESearchCase::IgnoreCase)&&P.Unlit&&P.EyeDraw==0&&FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(P.SourceMetadataJson),Root)&&Root&&Root->TryGetObjectField(TEXT("material"),Mat)&&(*Mat)->TryGetStringField(TEXT("shader"),Shader)&&Shader.Equals(TEXT("Shader Forge/toon_eyew_lod0"),ESearchCase::IgnoreCase))return EKKRuntimeMaterialRecipe::ForgeEyeWhite;
   // An accessory or a garment in a mod shader no recipe knows (DA/Chara/TextureScroll on Luo Tianyi cards, 2026-11-12):
   // drawn as a plain studio item (_MainTex x _Color) rather than losing the whole character over it.
-  // Head and body parts return None here and are caught instead by `OKRuntimeSharedMaterialFallbackRecipe`, which
+  // Head and body parts return None here and are caught instead by `OKRuntimeSharedMaterialSubstituteRecipe`, which
   // gives them their own family (skin, eye, eye white, nose, brow). Until 2026-12-17 they simply failed, with the
   // reason "drawn wrong they would be the character's own skin" -- true of the plain studio item, but what the
   // failure actually bought was worse: a cooked build has no own-graph path, so the part was dropped and the face
@@ -422,15 +434,41 @@ EKKRuntimeMaterialRecipe OKRuntimeSharedMaterialRecipe(const FKKRuntimeMaterialP
  return EKKRuntimeMaterialRecipe::ForgeAlphaTranslucent;
 }
 FString OKRuntimeForgeOpaqueProgram(){return GForgeOpaqueForwardProgram;}
+// The recipe to **draw** a part with, as opposed to the one that answers "does a recipe know this part".
+//
+// Only the two functions that build a material use this. `OKRuntimeSharedMaterialRecipe` keeps returning None for a
+// part nothing knows, because `None` is how a dozen other callers ask that question -- the crowd scene refuses a card
+// over it (`OKCrowdRuntimeScene.cpp:998`) and the GPU probe asserts particular parts resolve to None. Making the
+// recipe itself substitute would quietly change all of them.
+//
+// 2026-12-17: the first version of this change only picked a parent material for the dropped part and left the recipe
+// alone. The binding below derives its own recipe, got None, and failed with "Unsupported shared material family" --
+// so the part was **still dropped, and now logged twice**: once as "drawn with M_KoikanoEye instead" and once as
+// "left out". A substitute that stops at the parent is not a substitute.
+static EKKRuntimeMaterialRecipe OKRuntimeDrawRecipe(const FKKRuntimeMaterialPart& P)
+{
+    const auto Recipe=OKRuntimeSharedMaterialRecipe(P);
+#if !WITH_EDITOR
+    // Only a cooked build: the editor draws such a part with its own graph, which is closer to the original than any
+    // substitute, so it must keep seeing None and take that path.
+    if(Recipe==EKKRuntimeMaterialRecipe::None)return OKRuntimeSharedMaterialSubstituteRecipe(P);
+#endif
+    return Recipe;
+}
 bool OKPrepareRuntimeSharedMaterialBinding(const FKKRuntimeMaterialPart& P,const FKKRuntimeMaterialScene& Scene,FKKRuntimeMaterialBinding& Out,FString& Error,bool Outline){
- auto Fail=[&](const TCHAR* Why){Error=Why;return false;};const auto Recipe=OKRuntimeSharedMaterialRecipe(P);const auto* Layout=Outline?OKRuntimeOutlineLayout(Recipe):OKRuntimeSharedMaterialLayout(Recipe);if(!Layout){FString Shader;TSharedPtr<FJsonObject> Meta;const TSharedPtr<FJsonObject>* MetaMat=nullptr;if(FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(P.SourceMetadataJson),Meta)&&Meta&&Meta->TryGetObjectField(TEXT("material"),MetaMat))(*MetaMat)->TryGetStringField(TEXT("shader"),Shader);Error=FString::Printf(TEXT("Unsupported shared material family: part %s (%s%s, shader %s)"),*P.Name,*P.Role,Outline?TEXT(", outline"):TEXT(""),Shader.IsEmpty()?TEXT("?"):*Shader);return false;}
+ auto Fail=[&](const TCHAR* Why){Error=Why;return false;};const auto Recipe=OKRuntimeDrawRecipe(P);const auto*Layout=Outline?OKRuntimeOutlineLayout(Recipe):OKRuntimeSharedMaterialLayout(Recipe);if(!Layout){FString Shader;TSharedPtr<FJsonObject> Meta;const TSharedPtr<FJsonObject>* MetaMat=nullptr;if(FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(P.SourceMetadataJson),Meta)&&Meta&&Meta->TryGetObjectField(TEXT("material"),MetaMat))(*MetaMat)->TryGetStringField(TEXT("shader"),Shader);Error=FString::Printf(TEXT("Unsupported shared material family: part %s (%s%s, shader %s)"),*P.Name,*P.Role,Outline?TEXT(", outline"):TEXT(""),Shader.IsEmpty()?TEXT("?"):*Shader);return false;}
  TSharedPtr<FJsonObject> Root;double Schema=0;if(!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(P.SourceMetadataJson),Root)||!Root||!Root->TryGetNumberField(TEXT("schema"),Schema)||Schema!=1)return Fail(TEXT("Shared material source metadata invalid"));
  // Unity property names are case sensitive: hair prefabs carry a stale
  // `_shadowcolor` that main_hair never reads, and FString's default
  // case-insensitive map bound it as _ShadowColor (C024's near-black hair).
  struct FCaseSensitiveKeys:BaseKeyFuncs<TPair<FString,FLinearColor>,FString,false>{static const FString& GetSetKey(const TPair<FString,FLinearColor>& E){return E.Key;}static bool Matches(const FString& A,const FString& B){return A.Equals(B,ESearchCase::CaseSensitive);}static uint32 GetKeyHash(const FString& K){return FCrc::StrCrc32(*K);}};
  TMap<FString,FLinearColor,FDefaultSetAllocator,FCaseSensitiveKeys> Values;const TSharedPtr<FJsonObject>* Mat=nullptr,*Colors=nullptr,*Floats=nullptr;
- if(!Root->TryGetObjectField(TEXT("material"),Mat))return Fail(TEXT("Shared material source properties missing"));
+ // **No `material` object at all means the family's own defaults, not a missing garment.** The line that used to
+ // `return Fail("Shared material source properties missing")` here was asking the very question the `if` below
+ // already asks tolerantly: with no properties, `Values` stays empty and every lookup falls back to what the parent
+ // material was authored with. 尼托克丽丝's `clothes_bot` was dropped by it on 2026-12-17 -- the cloth in front of
+ // her hips was simply absent, which is a worse answer than drawing it in the family's default colours.
+ // A property that is present but broken is still a failure; that is the checks below, and they say which.
  if(Root->TryGetObjectField(TEXT("material"),Mat)){
   if((*Mat)->TryGetObjectField(TEXT("floats"),Floats))for(const auto& F:(*Floats)->Values){double X;if(!F.Value->TryGetNumber(X)||!FMath::IsFinite(X))return Fail(TEXT("Shared material scalar nonfinite"));Values.Add(FString(F.Key),FLinearColor(X,0,0,0));}
   if((*Mat)->TryGetObjectField(TEXT("colors"),Colors))for(const auto& F:(*Colors)->Values){const TArray<TSharedPtr<FJsonValue>>* A=nullptr;if(!F.Value->TryGetArray(A)||A->Num()!=4)return Fail(TEXT("Shared material color invalid"));FLinearColor V;for(int32 C=0;C<4;++C){double X;if(!(*A)[C]->TryGetNumber(X)||!FMath::IsFinite(X))return Fail(TEXT("Shared material color nonfinite"));(&V.R)[C]=X;}Values.Add(FString(F.Key),V);}
@@ -609,7 +647,7 @@ bool OKPrepareRuntimeSharedMaterialBinding(const FKKRuntimeMaterialPart& P,const
 UMaterialInstanceDynamic* OKCreateRuntimeSharedMaterial(const FKKRuntimeMaterialPart& P,TConstArrayView<UTexture2D*> Textures,UMaterialInterface* Parent,const FKKRuntimeMaterialScene& Scene,FString& Error,bool Outline){
  check(IsInGameThread());FKKRuntimeMaterialBinding B;if(!OKPrepareRuntimeSharedMaterialBinding(P,Scene,B,Error,Outline))return nullptr;
  auto Fail=[&](const TCHAR* Why)->UMaterialInstanceDynamic*{Error=Why;return nullptr;};if(!Parent)return Fail(TEXT("Shared cooked material parent missing"));
- auto Recipe=OKRuntimeSharedMaterialRecipe(P);float Family=0;
+ auto Recipe=OKRuntimeDrawRecipe(P);float Family=0;
  if(!Parent->GetScalarParameterValue(FMaterialParameterInfo(TEXT("__OK_RuntimeMaterialFamily")),Family))return Fail(TEXT("Shared material parent family differs"));
  // A root baked before this recipe gives its fallback's parent (OKLoadRuntimeSharedMaterialParent): that parent's
  // recipe is checked and named instead (same program and layout).
@@ -630,7 +668,21 @@ UMaterialInstanceDynamic* OKCreateRuntimeSharedMaterial(const FKKRuntimeMaterial
  for(auto It=B.Scalars.CreateIterator();It;++It){float X;if(!Parent->GetScalarParameterValue(FMaterialParameterInfo(It.Key()),X)){if(VertexOnly(It.Key().ToString())){It.RemoveCurrent();continue;}return Fail(TEXT("Shared parent scalar parameter absent"));}}
  for(auto It=B.Vectors.CreateIterator();It;++It){FLinearColor X;if(!Parent->GetVectorParameterValue(FMaterialParameterInfo(It.Key()),X)){if(VertexOnly(It.Key().ToString())){It.RemoveCurrent();continue;}return Fail(TEXT("Shared parent vector parameter absent"));}}
  for(const auto& T:Layout->Textures){UTexture* X=nullptr;if(!Parent->GetTextureParameterValue(FMaterialParameterInfo(*T.Name),X)||!X){if(VertexOnly(T.Name)){B.Textures.Remove(*T.Name);continue;}return Fail(TEXT("Shared parent texture/default absent"));}if((T.Dim==2&&!Cast<UTexture2D>(X))||(T.Dim==3&&!Cast<UVolumeTexture>(X))||(T.Dim==4&&!Cast<UTextureCube>(X)))return Fail(TEXT("Shared parent texture dimension differs"));}
- for(const auto& T:B.Textures)if(T.Value>=Textures.Num()||!Textures[T.Value])return Fail(TEXT("Shared material prepared texture absent"));
+ // **A texture that never arrived leaves that one parameter at the parent's authored default; the part is still
+ // drawn.** This used to `return Fail("Shared material prepared texture absent")`, which dropped the whole part --
+ // a garment gone because one of its maps would not decode.
+ //
+ // The default is deliberately not one we invent. The check a few lines above has already established that the
+ // parent carries a default for every texture the layout names, and those were authored per property: white for a
+ // picture, a flat normal for a normal, whatever each mask wants. A single stand-in colour would be right for one
+ // of them and wrong for the rest -- white into a mask slot makes the whole garment glow or disappear.
+ for(auto It=B.Textures.CreateIterator();It;++It)
+ {
+  if(It.Value()>=0&&It.Value()<Textures.Num()&&Textures[It.Value()])continue;
+  UE_LOG(LogTemp,Warning,TEXT("Shared material: part %s has no texture for %s, the material's own default is used"),
+   *P.Name,*It.Key().ToString());
+  It.RemoveCurrent();
+ }
  auto* M=UMaterialInstanceDynamic::Create(Parent,GetTransientPackage());if(!M)return Fail(TEXT("Runtime material instance allocation failed"));
  for(const auto& V:B.Scalars)M->SetScalarParameterValue(V.Key,V.Value);for(const auto& V:B.Vectors)M->SetVectorParameterValue(V.Key,V.Value);for(const auto& T:B.Textures){M->SetTextureParameterValue(T.Key,Textures[T.Value]);OKRecordRuntimeTextureHandoff(Textures[T.Value],M,T.Key);}
  // OK_OUTLINE_DUMP=1: each outline instance's width inputs (diagnostic).

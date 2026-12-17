@@ -35,7 +35,7 @@ KKRUNTIMEPOSE_API EKKRuntimeMaterialRecipe OKRuntimeSharedMaterialRecipe(const F
 // (KKPreviewRuntimeMaterials.inl), which on a head meant a face missing thirteen of its parts -- black, with the eyes
 // and mouth cut out of it. The user's rule is that a character always shows: missing accessories are acceptable,
 // a missing face is not. Returns None when the part is better left undrawn than drawn wrong (see the .cpp).
-KKRUNTIMEPOSE_API EKKRuntimeMaterialRecipe OKRuntimeSharedMaterialFallbackRecipe(const FKKRuntimeMaterialPart&);
+KKRUNTIMEPOSE_API EKKRuntimeMaterialRecipe OKRuntimeSharedMaterialSubstituteRecipe(const FKKRuntimeMaterialPart&);
 KKRUNTIMEPOSE_API const FKKRuntimeShaderLayout* OKRuntimeSharedMaterialLayout(EKKRuntimeMaterialRecipe);
 KKRUNTIMEPOSE_API FString OKRuntimeSharedMaterialProgram(EKKRuntimeMaterialRecipe);
 KKRUNTIMEPOSE_API bool OKPrepareRuntimeSharedMaterialBinding(const FKKRuntimeMaterialPart&,const FKKRuntimeMaterialScene&,FKKRuntimeMaterialBinding&,FString& Error,bool Outline=false);

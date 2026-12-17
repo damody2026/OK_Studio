@@ -255,11 +255,11 @@ static int32 OKPrepareCookedRole(AKKPreviewActor* Actor,FString& Error,double Bu
 #else
             // A cooked build has no own-graph path, so "no family" used to mean the part was left out -- a head lost
             // thirteen parts that way on 2026-12-17 and the face came out black with the eyes and mouth cut out of it.
-            // Draw it with the nearest original family instead (OKRuntimeSharedMaterialFallbackRecipe); only a line
+            // Draw it with the nearest original family instead (OKRuntimeSharedMaterialSubstituteRecipe); only a line
             // with no picture of its own still goes undrawn, because drawing it is a rectangle of flat colour over
             // her face. The line says which part, what its shader called itself (often nothing) and what it got, so
             // a wrong-looking face can be traced back to the substitute rather than guessed at.
-            const auto Substitute=OKRuntimeSharedMaterialFallbackRecipe(Part);
+            const auto Substitute=OKRuntimeSharedMaterialSubstituteRecipe(Part);
             const FString SubstituteName=OKRuntimeSharedMaterialParentName(Substitute);
             if(Substitute!=EKKRuntimeMaterialRecipe::None&&!SubstituteName.IsEmpty()){
                 Recipe=Substitute;Name=SubstituteName;Parent=LoadParent(false);
