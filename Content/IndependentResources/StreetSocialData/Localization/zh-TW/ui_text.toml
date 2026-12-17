@@ -3870,6 +3870,7 @@ slot_state = "{slot}：{state}"
 
 [reader.props]
 revert = "還原到載入時的狀態"
+slot_all = "全部部位"
 revert_confirm = "再按一次「還原到載入時的狀態」：尚未存檔的修改會全部丟掉。"
 revert_done = "已還原到載入這張卡時的狀態。"
 busy_retry = "讀卡器正在忙，等一下再按。"

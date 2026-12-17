@@ -32,7 +32,23 @@ class OPENKOIKATSU_API UOKPropertyReset : public UButton {
 public:
  UPROPERTY() TObjectPtr<UOKCharacterController> Owner;
  FString Key;
+ /** 一整組顏色（`<prefix>.0..3`）的重設：四個通道一起退回卡片的值，空字串代表這顆只管 `Key`。 */
+ FString ColourPrefix;
  UFUNCTION() void Reset();
+};
+/**
+ * 一組顏色的一列：色塊與 `#RRGGBBAA`。原本一個顏色佔四列（紅綠藍透明度各一條數值），
+ * 192 列的頭髮頁有一半以上是這種列，而人要調的是「顏色」不是「紅色的 0.88」（2026-12-18 走查）。
+ * `Prefix` 是那一組的鍵前綴（例如 `hair.parts.0.baseColor`），四個通道的鍵是 `<prefix>.0..3`。
+ */
+UCLASS()
+class OPENKOIKATSU_API UOKPropertyColorHex : public UEditableTextBox {
+ GENERATED_BODY()
+public:
+ UPROPERTY() TObjectPtr<UOKCharacterController> Owner;
+ FString Prefix;
+ int32 Generation=0;
+ UFUNCTION() void Committed(const FText& Value,ETextCommit::Type Type);
 };
 UCLASS()
 class OPENKOIKATSU_API UOKPropertyParentChoice : public UOKComboBoxString {

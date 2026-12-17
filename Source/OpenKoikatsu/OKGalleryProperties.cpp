@@ -20,13 +20,24 @@
 #include "Components/TextBlock.h"
 #include "Components/Button.h"
 #include "Components/Border.h"
+#include "Components/Image.h"
 #include "Misc/Paths.h"
 #include "HAL/FileManager.h"
 #include "OKReaderMods.h"
 
 void UOKPropertyInput::Changed(float V){if(!Owner||Generation!=Owner->PropertyGeneration)return;if(bBoolean)Owner->SetEditorProperty(Key,MakeShared<FJsonValueBoolean>(V>=.5f));else Owner->SetEditorProperty(Key,MakeShared<FJsonValueNumber>(V));}
 void UOKPropertyParent::Committed(const FText& V,ETextCommit::Type Type){if(Owner&&Generation==Owner->PropertyGeneration&&Type!=ETextCommit::OnCleared)Owner->SetEditorProperty(Key,MakeShared<FJsonValueString>(V.ToString()));}
-void UOKPropertyReset::Reset(){if(Owner)Owner->ResetEditorProperty(Key);}
+void UOKPropertyReset::Reset(){
+ if(!Owner)return;
+ // 一整組顏色的那一顆：四個通道一起退回載入時的值（只退一個通道＝調出一個沒人選過的顏色）。
+ if(!ColourPrefix.IsEmpty()){Owner->ResetEditorColour(ColourPrefix);return;}
+ Owner->ResetEditorProperty(Key);
+}
+// 一列顏色：`#RRGGBB` 或 `#RRGGBBAA`，寫回那一組的四個通道（和上方那個取色器同一條路，`OnPropertyColorHex`）。
+void UOKPropertyColorHex::Committed(const FText& V,ETextCommit::Type Type){
+ if(!Owner||Generation!=Owner->PropertyGeneration||Type==ETextCommit::OnCleared)return;
+ Owner->SetEditorColourHex(Prefix,V.ToString());
+}
 void UOKPropertyToggle::Changed(bool bNewChecked){if(Owner&&Generation==Owner->PropertyGeneration)Owner->SetEditorProperty(Key,MakeShared<FJsonValueBoolean>(bNewChecked));}
 void UOKPropertyParentChoice::Selected(FString Option,ESelectInfo::Type SelectionType){if(SelectionType==ESelectInfo::Direct)return;int32 I=FindOptionIndex(Option);if(Input&&Keys.IsValidIndex(I)){Input->SetText(FText::FromString(Keys[I]));Input->Committed(Input->GetText(),ETextCommit::OnEnter);}}
 void UOKPropertyChoice::Selected(FString Option,ESelectInfo::Type SelectionType){if(SelectionType==ESelectInfo::Direct||!Owner||Generation!=Owner->PropertyGeneration)return;const int32 I=FindOptionIndex(Option);if(Values.IsValidIndex(I))Owner->SetEditorProperty(Key,MakeShared<FJsonValueString>(Values[I]));}
@@ -49,6 +60,9 @@ void UOKCharacterController::BuildPropertyControls(UVerticalBox* Parent){
  PropertyPanel=WidgetTree->ConstructWidget<UVerticalBox>();PropertyPanel->SetVisibility(ESlateVisibility::Collapsed);Parent->AddChild(PropertyPanel);
  auto* Actions=WidgetTree->ConstructWidget<UHorizontalBox>();PropertyButton(WidgetTree,Actions,OKReaderT(TEXT("reader.props.apply")),&Said)->OnClicked.AddDynamic(this,&UOKCharacterController::OnApplyProperties);Remember(TEXT("reader.props.apply"));PropertyButton(WidgetTree,Actions,OKReaderT(TEXT("reader.props.undo_all")),&Said)->OnClicked.AddDynamic(this,&UOKCharacterController::OnResetProperties);Remember(TEXT("reader.props.undo_all"));PropertyPanel->AddChild(Actions);
  PropertySearch=WidgetTree->ConstructWidget<UEditableTextBox>();PropertySearch->SetHintText(FText::FromString(OKReaderT(TEXT("reader.props.search"))));PropertySearch->OnTextChanged.AddDynamic(this,&UOKCharacterController::OnPropertySearch);PropertyPanel->AddChild(PropertySearch);
+ // 按部位／欄位篩選：衣服有九個部位、配件有二十欄，整頁列出來是 492 與 759 列（2026-12-18 走查），
+ // 要找「上衣的花紋」得先翻八頁。選單的內容由現在這一頁真正有的列決定，不是寫死的清單。
+ PropertySlotCombo=WidgetTree->ConstructWidget<UOKComboBoxString>();PropertySlotCombo->OnSelectionChanged.AddDynamic(this,&UOKCharacterController::OnPropertySlot);PropertyPanel->AddChild(PropertySlotCombo);
  auto* Pages=WidgetTree->ConstructWidget<UHorizontalBox>();PropertyButton(WidgetTree,Pages,OKReaderT(TEXT("reader.props.prev_page")),&Said)->OnClicked.AddDynamic(this,&UOKCharacterController::OnPropertyPrev);Remember(TEXT("reader.props.prev_page"));PropertyPageText=WidgetTree->ConstructWidget<UTextBlock>();Pages->AddChild(PropertyPageText);PropertyButton(WidgetTree,Pages,OKReaderT(TEXT("reader.props.next_page")),&Said)->OnClicked.AddDynamic(this,&UOKCharacterController::OnPropertyNext);Remember(TEXT("reader.props.next_page"));PropertyPanel->AddChild(Pages);
  PropertyStatus=WidgetTree->ConstructWidget<UTextBlock>();PropertyStatus->SetAutoWrapText(true);PropertyPanel->AddChild(PropertyStatus);
  PropertyColorTarget=WidgetTree->ConstructWidget<UOKComboBoxString>();PropertyColorTarget->OnSelectionChanged.AddDynamic(this,&UOKCharacterController::OnPropertyColorTarget);PropertyPanel->AddChild(PropertyColorTarget);
@@ -110,6 +124,93 @@ FString UOKCharacterController::RevertToLoaded(){
 }
 
 void UOKCharacterController::ResetEditorProperty(const FString& Key){if(bPropertyBusy)return;PendingProperties.Remove(Key);RebuildPropertyControls();}
+
+void UOKCharacterController::OnPropertySlot(FString Option,ESelectInfo::Type SelectionType){
+ if(SelectionType==ESelectInfo::Direct)return;
+ PropertySlotFilter=PropertySlotPrefixes.FindRef(Option);	// 「全部」沒有前綴，FindRef 回空字串
+ PropertyPage=0;
+ RebuildPropertyControls();
+}
+
+/// 這一頁的列裡有哪些部位／欄位。鍵長這樣：`clothes.parts.<i>.…`、`accessory.parts.<i>.…`；
+/// 名字取那一列標籤的第一截（「上衣／花紋 1／紅」→「上衣」），所以三語都跟著文字表走。
+void UOKCharacterController::RebuildPropertySlots(){
+ if(!PropertySlotCombo)return;
+ const FString Previous=PropertySlotFilter;
+ PropertySlotPrefixes.Reset();PropertySlotCombo->ClearOptions();
+ TMap<FString,FString> Names;	// 前綴 → 名字
+ for(auto P:EditorProperties){
+  if(!PropertyInScope(P))continue;
+  const FString Key=P->GetStringField(TEXT("key"));
+  for(const TCHAR* Section:{TEXT("clothes.parts."),TEXT("accessory.parts.")}){
+   if(!Key.StartsWith(Section))continue;
+   const FString Rest=Key.Mid(FCString::Strlen(Section));
+   int32 Dot;if(!Rest.FindChar(TEXT('.'),Dot))continue;
+   const FString Number=Rest.Left(Dot);if(Number.IsEmpty()||!Number.IsNumeric())continue;
+   const FString Prefix=FString(Section)+Number;
+   if(Names.Contains(Prefix))break;
+   // 名字用原作的部位名（上衣／下裝／…、配件欄 N），不要拿屬性標籤的第一截 ——
+   // 那一截是「衣物」，九個部位全都叫「衣物」（2026-12-18 第一版就是這樣，選單變成「衣物 1…8」）。
+   const bool bClothes=FCString::Strcmp(Section,TEXT("clothes.parts."))==0;
+   static const TCHAR* ClothesIds[]={TEXT("reader.appearance.part_top"),TEXT("reader.appearance.part_bottom"),TEXT("reader.appearance.part_bra"),TEXT("reader.appearance.part_shorts"),TEXT("reader.appearance.part_gloves"),TEXT("reader.appearance.part_pantyhose"),TEXT("reader.appearance.part_socks"),TEXT("reader.appearance.part_shoes_inner"),TEXT("reader.appearance.part_shoes_outer")};
+   const int32 SlotNo=FCString::Atoi(*Number);
+   FString Name;
+   if(bClothes)Name=(SlotNo>=0&&SlotNo<=8)?OKReaderT(ClothesIds[SlotNo]):FString();
+   else{auto A=MakeShared<FJsonObject>();A->SetNumberField(TEXT("n"),SlotNo+1);Name=OKReaderMsg(TEXT("reader.appearance.accessory_slot"),A);}
+   Names.Add(Prefix,Name.IsEmpty()?Prefix:Name);
+   break;
+  }
+ }
+ if(Names.IsEmpty()){PropertySlotCombo->SetVisibility(ESlateVisibility::Collapsed);PropertySlotFilter.Empty();return;}
+ PropertySlotCombo->SetVisibility(ESlateVisibility::Visible);
+ TArray<FString> Prefixes;Names.GetKeys(Prefixes);Prefixes.Sort([](const FString& A,const FString& B){
+  // `parts.10` 要排在 `parts.9` 後面：比數字，不比字串。
+  auto Num=[](const FString& S){int32 Dot;return S.FindLastChar(TEXT('.'),Dot)?FCString::Atoi(*S.Mid(Dot+1)):0;};
+  return Num(A)<Num(B);
+ });
+ const FString All=OKReaderT(TEXT("reader.props.slot_all"));
+ PropertySlotCombo->AddOption(All);
+ FString ShownSlot=All;
+ for(const FString& Prefix:Prefixes){
+  FString Option=Names[Prefix];
+  // 同名的兩欄（配件常常好幾欄都叫「頭飾」）後面帶上欄號，不然選了也不知道選到哪一欄。
+  if(PropertySlotPrefixes.Contains(Option)){int32 Dot;Prefix.FindLastChar(TEXT('.'),Dot);Option+=FString::Printf(TEXT(" %s"),*Prefix.Mid(Dot+1));}
+  PropertySlotPrefixes.Add(Option,Prefix);
+  PropertySlotCombo->AddOption(Option);
+  if(Prefix==Previous)ShownSlot=Option;
+ }
+ if(ShownSlot==All)PropertySlotFilter.Empty();
+ PropertySlotCombo->SetSelectedOption(ShownSlot);
+}
+
+FColor UOKCharacterController::EditorColour(const FString& Prefix) const{
+ uint8 Channels[4]={0,0,0,255};
+ for(int32 I=0;I<4;++I){
+  const FString Key=FString::Printf(TEXT("%s.%d"),*Prefix,I);
+  double Value=I==3?1.:0.;
+  if(const TSharedPtr<FJsonValue>* V=PendingProperties.Find(Key))Value=(*V)->AsNumber();
+  else for(auto P:EditorProperties)if(P->GetStringField(TEXT("key"))==Key){Value=P->GetNumberField(TEXT("value"));break;}
+  Channels[I]=uint8(FMath::RoundToInt(FMath::Clamp(Value,0.,1.)*255.));
+ }
+ return FColor(Channels[0],Channels[1],Channels[2],Channels[3]);
+}
+
+void UOKCharacterController::ResetEditorColour(const FString& Prefix){
+ if(bPropertyBusy)return;
+ for(int32 I=0;I<4;++I)PendingProperties.Remove(FString::Printf(TEXT("%s.%d"),*Prefix,I));
+ RebuildPropertyControls();
+}
+
+void UOKCharacterController::SetEditorColourHex(const FString& Prefix,const FString& Text){
+ if(bPropertyBusy)return;
+ FString Hex=Text.TrimStartAndEnd();Hex.RemoveFromStart(TEXT("#"));
+ if(Hex.Len()!=6&&Hex.Len()!=8){PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.hex_len"))));RebuildPropertyControls();return;}
+ for(TCHAR C:Hex)if(!FChar::IsHexDigit(C)){PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.hex_chars"))));RebuildPropertyControls();return;}
+ const FColor C=FColor::FromHex(Hex);const uint8 Values[4]={C.R,C.G,C.B,C.A};
+ // 六碼不動透明度：卡片上大部分顏色的 A 是 1，打六碼的人沒有在說「把它變透明」。
+ for(int32 I=0;I<(Hex.Len()==8?4:3);++I)SetEditorProperty(FString::Printf(TEXT("%s.%d"),*Prefix,I),MakeShared<FJsonValueNumber>(Values[I]/255.));
+ RebuildPropertyControls();
+}
 void UOKCharacterController::OnPropertyColorTarget(FString Option,ESelectInfo::Type SelectionType){PropertyColorKey=PropertyColorLabels.FindRef(Option);RefreshPropertyColor();}
 void UOKCharacterController::RefreshPropertyColor(){
  auto* Keys=PropertyColorGroups.Find(PropertyColorKey);if(!Keys||Keys->Num()!=4)return;uint8 Channels[4]={0,0,0,255};
@@ -121,27 +222,67 @@ void UOKCharacterController::OnPropertyColorHex(const FText& Text,ETextCommit::T
  auto* Keys=PropertyColorGroups.Find(PropertyColorKey);if(!Keys||Keys->Num()!=4)return;const TArray<FString> Copy=*Keys;const FColor C=FColor::FromHex(Hex);const uint8 Values[4]={C.R,C.G,C.B,C.A};for(int32 I=0;I<(Hex.Len()==8?4:3);++I)SetEditorProperty(Copy[I],MakeShared<FJsonValueNumber>(Values[I]/255.));RebuildPropertyControls();
 }
 void UOKCharacterController::RebuildPropertyControls(){
- if(!PropertyRows||bPropertyBusy)return;++PropertyGeneration;PropertyRows->ClearChildren();const FString Search=PropertySearch->GetText().ToString();int32 Count=0;PropertyMatches=0;for(auto P:EditorProperties)if(PropertyInScope(P)&&(Search.IsEmpty()||PropertyLabel(P).Contains(Search)||P->GetStringField(TEXT("key")).Contains(Search)))++PropertyMatches;PropertyPage=FMath::Clamp(PropertyPage,0,FMath::Max(0,(PropertyMatches-1)/64));
+ if(!PropertyRows||bPropertyBusy)return;++PropertyGeneration;PropertyRows->ClearChildren();const FString Search=PropertySearch->GetText().ToString();int32 Count=0;
  const FString PreviousColor=PropertyColorKey;PropertyColorGroups.Reset();PropertyColorLabels.Reset();PropertyColorTarget->ClearOptions();PropertyColorKey=PreviousColor;TMap<FString,FString> GroupLabels;
  for(auto P:EditorProperties)if(PropertyInScope(P)&&P->GetStringField(TEXT("kind"))==TEXT("color")){const FString Key=P->GetStringField(TEXT("key"));int32 Dot;if(!Key.FindLastChar(TEXT('.'),Dot))continue;const FString Component=Key.Mid(Dot+1);int32 Index=INDEX_NONE;if(Component.Len()==1&&Component[0]>=TEXT('0')&&Component[0]<=TEXT('3'))Index=Component[0]-TEXT('0');else for(int32 I=0;I<4;++I)if(Component==TArray<FString>{TEXT("r"),TEXT("g"),TEXT("b"),TEXT("a")}[I])Index=I;if(Index==INDEX_NONE)continue;const FString Prefix=Key.Left(Dot);auto& Keys=PropertyColorGroups.FindOrAdd(Prefix);Keys.SetNum(4);Keys[Index]=Key;FString L=PropertyLabel(P);int32 Slash;if(L.FindLastChar(TEXT('／'),Slash))L=L.Left(Slash);GroupLabels.Add(Prefix,L);}
  TArray<FString> ColorKeys;PropertyColorGroups.GetKeys(ColorKeys);ColorKeys.Sort();FString CurrentOption;for(const FString& Key:ColorKeys){const auto& Keys=PropertyColorGroups[Key];if(Keys.Num()!=4||Keys.Contains(FString()))continue;const FString L=GroupLabels[Key];PropertyColorLabels.Add(L,Key);PropertyColorTarget->AddOption(L);if(Key==PropertyColorKey)CurrentOption=L;}if(CurrentOption.IsEmpty()&&PropertyColorTarget->GetOptionCount()>0)CurrentOption=PropertyColorTarget->GetOptionAtIndex(0);PropertyColorTarget->SetSelectedOption(CurrentOption);OnPropertyColorTarget(CurrentOption,ESelectInfo::Direct);
+ // 一組顏色一列：紅綠藍透明度四條數值合成「色塊＋#碼」。`.1`／`.2`／`.3` 那三條不再各佔一列，
+ // 數列數與分頁的時候也要一起跳過，不然 64 列一頁會留下空洞（2026-12-18 走查：頭髮頁 192 列裡
+ // 一半以上是顏色通道，人要調的是「顏色」不是「紅色的 0.88」）。
+ // 四個通道沒湊齊的那種（少一條的卡）照舊一條一條顯示 —— 合不起來就不要假裝合得起來。
+ auto ColourGroupOf=[this](const TSharedPtr<FJsonObject>& P,int32& Index)->FString{
+  Index=INDEX_NONE;
+  if(P->GetStringField(TEXT("kind"))!=TEXT("color"))return FString();
+  const FString Key=P->GetStringField(TEXT("key"));int32 Dot;if(!Key.FindLastChar(TEXT('.'),Dot))return FString();
+  const FString Component=Key.Mid(Dot+1);
+  if(Component.Len()==1&&Component[0]>=TEXT('0')&&Component[0]<=TEXT('3'))Index=Component[0]-TEXT('0');
+  else for(int32 I=0;I<4;++I)if(Component==TArray<FString>{TEXT("r"),TEXT("g"),TEXT("b"),TEXT("a")}[I])Index=I;
+  if(Index==INDEX_NONE)return FString();
+  const FString Prefix=Key.Left(Dot);
+  const TArray<FString>* Keys=PropertyColorGroups.Find(Prefix);
+  if(!Keys||Keys->Num()!=4||Keys->Contains(FString())){Index=INDEX_NONE;return FString();}
+  return Prefix;
+ };
+ auto MergedAway=[&ColourGroupOf](const TSharedPtr<FJsonObject>& P){int32 Index;return !ColourGroupOf(P,Index).IsEmpty()&&Index>0;};
+ RebuildPropertySlots();
+ // 篩選掉不屬於選中部位的列（選「全部」時 PropertySlotFilter 是空的，什麼都不掉）。
+ auto OutOfSlot=[this](const TSharedPtr<FJsonObject>& P){return !PropertySlotFilter.IsEmpty()&&!P->GetStringField(TEXT("key")).StartsWith(PropertySlotFilter+TEXT("."));};
+ PropertyMatches=0;for(auto P:EditorProperties)if(PropertyInScope(P)&&!MergedAway(P)&&!OutOfSlot(P)&&(Search.IsEmpty()||PropertyLabel(P).Contains(Search)||P->GetStringField(TEXT("key")).Contains(Search)))++PropertyMatches;
+ PropertyPage=FMath::Clamp(PropertyPage,0,FMath::Max(0,(PropertyMatches-1)/64));
  // A plugin's rows (plugins.<id>.*, ok-extract plugins.rs) under a heading: its section's title (group_id, a text id of
  // the reader's language) and how many rows it has here, an ICU message (reader.properties.plugin_group_rows).
  TMap<FString,int32> GroupRows;for(auto P:EditorProperties){FString GroupId;if(PropertyInScope(P)&&P->TryGetStringField(TEXT("group_id"),GroupId)&&!GroupId.IsEmpty())++GroupRows.FindOrAdd(GroupId);}
  FString ShownGroup;
- for(auto P:EditorProperties){const FString Key=P->GetStringField(TEXT("key")),Label=PropertyLabel(P),Kind=P->GetStringField(TEXT("kind"));if(!PropertyInScope(P))continue;if(!Search.IsEmpty()&&!Label.Contains(Search)&&!Key.Contains(Search))continue;const int32 Match=Count++;if(Match<PropertyPage*64||Match>=(PropertyPage+1)*64)continue;
+ for(auto P:EditorProperties){const FString Key=P->GetStringField(TEXT("key")),Label=PropertyLabel(P),Kind=P->GetStringField(TEXT("kind"));if(!PropertyInScope(P))continue;if(MergedAway(P)||OutOfSlot(P))continue;if(!Search.IsEmpty()&&!Label.Contains(Search)&&!Key.Contains(Search))continue;const int32 Match=Count++;if(Match<PropertyPage*64||Match>=(PropertyPage+1)*64)continue;
+  int32 ChannelIndex=INDEX_NONE;const FString ColourPrefix=ColourGroupOf(P,ChannelIndex);
   if(FString GroupId;P->TryGetStringField(TEXT("group_id"),GroupId)&&!GroupId.IsEmpty()&&GroupId!=ShownGroup){
    ShownGroup=GroupId;auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("group"),OKReaderT(GroupId));Args->SetNumberField(TEXT("count"),GroupRows.FindRef(GroupId));
    FString Heading=OKReaderMsg(TEXT("reader.properties.plugin_group_rows"),Args);if(Heading==TEXT("reader.properties.plugin_group_rows"))Heading=OKReaderT(GroupId);
    auto* Header=WidgetTree->ConstructWidget<UTextBlock>();Header->SetText(FText::FromString(Heading));Header->SetToolTipText(FText::FromString(GroupId));Header->SetFont(FCoreStyle::GetDefaultFontStyle("Bold",15));PropertyRows->AddChild(Header);}
-  auto* Row=WidgetTree->ConstructWidget<UHorizontalBox>();auto* Text=WidgetTree->ConstructWidget<UTextBlock>();Text->SetText(FText::FromString(Label));Text->SetAutoWrapText(true);Text->SetToolTipText(FText::FromString(Key));Text->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",14));Row->AddChildToHorizontalBox(Text)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+  // 合起來的那一列：標籤去掉「／紅」那一截（四個通道共用一個名字）。
+  const FString ShownLabel=[&]{if(ColourPrefix.IsEmpty())return Label;FString L=Label;int32 Slash;if(L.FindLastChar(TEXT('／'),Slash))L=L.Left(Slash);return L;}();
+  auto* Row=WidgetTree->ConstructWidget<UHorizontalBox>();auto* Text=WidgetTree->ConstructWidget<UTextBlock>();Text->SetText(FText::FromString(ShownLabel));Text->SetAutoWrapText(true);Text->SetToolTipText(FText::FromString(Key));Text->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",14));Row->AddChildToHorizontalBox(Text)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
   auto V=PendingProperties.Contains(Key)?PendingProperties[Key]:P->Values[TEXT("value")];
   auto* Width=WidgetTree->ConstructWidget<USizeBox>();Width->SetWidthOverride(130);Row->AddChild(Width);
-  if(Kind==TEXT("bool")){auto* Toggle=WidgetTree->ConstructWidget<UOKPropertyToggle>();Toggle->Owner=this;Toggle->Key=Key;Toggle->Generation=PropertyGeneration;Toggle->SetIsChecked(V->AsBool());Toggle->OnCheckStateChanged.AddDynamic(Toggle,&UOKPropertyToggle::Changed);Width->SetContent(Toggle);}
+  if(!ColourPrefix.IsEmpty())
+  {
+   // 色塊＋#碼：色塊是那一組現在的顏色，框裡打 `#RRGGBB` 或 `#RRGGBBAA` 按 Enter 寫回四個通道。
+   const FColor Now=EditorColour(ColourPrefix);
+   auto* Col=WidgetTree->ConstructWidget<UHorizontalBox>();Width->SetWidthOverride(190);Width->SetContent(Col);
+   auto* Swatch=WidgetTree->ConstructWidget<UImage>();Swatch->SetDesiredSizeOverride(FVector2D(22,22));
+   Swatch->SetBrushTintColor(FSlateColor(FLinearColor::FromSRGBColor(Now)));
+   if(auto* SwatchSlot=Col->AddChildToHorizontalBox(Swatch)){SwatchSlot->SetPadding(FMargin(0,0,6,0));SwatchSlot->SetVerticalAlignment(VAlign_Center);}
+   auto* Hex=WidgetTree->ConstructWidget<UOKPropertyColorHex>();Hex->Owner=this;Hex->Prefix=ColourPrefix;Hex->Generation=PropertyGeneration;
+   Hex->SetText(FText::FromString(TEXT("#")+Now.ToHex()));
+   Hex->SetToolTipText(FText::FromString(OKReaderT(TEXT("reader.props.hex_hint"))));
+   Hex->OnTextCommitted.AddDynamic(Hex,&UOKPropertyColorHex::Committed);
+   if(auto* HexSlot=Col->AddChildToHorizontalBox(Hex))HexSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+  }
+  else if(Kind==TEXT("bool")){auto* Toggle=WidgetTree->ConstructWidget<UOKPropertyToggle>();Toggle->Owner=this;Toggle->Key=Key;Toggle->Generation=PropertyGeneration;Toggle->SetIsChecked(V->AsBool());Toggle->OnCheckStateChanged.AddDynamic(Toggle,&UOKPropertyToggle::Changed);Width->SetContent(Toggle);}
   else if(Kind==TEXT("choice")){auto* Choice=WidgetTree->ConstructWidget<UOKPropertyChoice>();Choice->Owner=this;Choice->Key=Key;Choice->Generation=PropertyGeneration;const TArray<TSharedPtr<FJsonValue>>* Options=nullptr;if(P->TryGetArrayField(TEXT("options"),Options))for(auto O:*Options){const auto Option=O->AsObject();const FString Value=Option->GetStringField(TEXT("value")),L=PropertyLabel(Option);Choice->Values.Add(Value);Choice->AddOption(L);if(Value==V->AsString())Choice->SetSelectedOption(L);}Choice->OnSelectionChanged.AddDynamic(Choice,&UOKPropertyChoice::Selected);Width->SetWidthOverride(220);Width->SetContent(Choice);}
   else if(Kind==TEXT("parent")){auto* Col=WidgetTree->ConstructWidget<UVerticalBox>();Width->SetContent(Col);auto* Input=WidgetTree->ConstructWidget<UOKPropertyParent>();Input->Owner=this;Input->Key=Key;Input->Generation=PropertyGeneration;Input->SetText(FText::FromString(V->AsString()));Input->SetToolTipText(FText::FromString(OKReaderT(TEXT("reader.props.rig_hint"))));Input->OnTextCommitted.AddDynamic(Input,&UOKPropertyParent::Committed);Col->AddChild(Input);auto* Choice=WidgetTree->ConstructWidget<UOKPropertyParentChoice>();Choice->Input=Input;for(auto ParentOption:EditorPropertyParents){const FString K=ParentOption->GetStringField(TEXT("key")),L=PropertyLabel(ParentOption);Choice->Keys.Add(K);Choice->AddOption(L);if(K==V->AsString())Choice->SetSelectedOption(L);}Choice->OnSelectionChanged.AddDynamic(Choice,&UOKPropertyParentChoice::Selected);Col->AddChild(Choice);}
   else{auto* Input=WidgetTree->ConstructWidget<UOKPropertyInput>();Input->Owner=this;Input->Key=Key;Input->Generation=PropertyGeneration;Input->bBoolean=Kind==TEXT("bool");Input->SetMinValue(Kind==TEXT("color")||Input->bBoolean?0.f:-1000000.f);Input->SetMaxValue(Kind==TEXT("color")||Input->bBoolean?1.f:1000000.f);Input->SetDelta(Input->bBoolean?1.f:.01f);Input->SetValue(Input->bBoolean?(V->AsBool()?1.f:0.f):V->AsNumber());Input->OnValueChanged.AddDynamic(Input,&UOKPropertyInput::Changed);Width->SetContent(Input);}
-  auto* Reset=WidgetTree->ConstructWidget<UOKPropertyReset>();Reset->Owner=this;Reset->Key=Key;auto* ResetText=WidgetTree->ConstructWidget<UTextBlock>();ResetText->SetText(FText::FromString(OKReaderT(TEXT("reader.props.undo"))));Reset->SetContent(ResetText);Reset->SetToolTipText(FText::FromString(OKReaderT(TEXT("reader.props.undo_tip"))));Reset->OnClicked.AddDynamic(Reset,&UOKPropertyReset::Reset);Row->AddChild(Reset);PropertyRows->AddChild(Row);
+  auto* Reset=WidgetTree->ConstructWidget<UOKPropertyReset>();Reset->Owner=this;Reset->Key=Key;Reset->ColourPrefix=ColourPrefix;auto* ResetText=WidgetTree->ConstructWidget<UTextBlock>();ResetText->SetText(FText::FromString(OKReaderT(TEXT("reader.props.undo"))));Reset->SetContent(ResetText);Reset->SetToolTipText(FText::FromString(OKReaderT(TEXT("reader.props.undo_tip"))));Reset->OnClicked.AddDynamic(Reset,&UOKPropertyReset::Reset);Row->AddChild(Reset);PropertyRows->AddChild(Row);
  }
  PropertyPageText->SetText(FText::FromString(OKReaderMsg(TEXT("reader.props.page_of"),OKReaderArgs(TEXT("page"),PropertyPage+1,TEXT("total"),FMath::Max(1,(PropertyMatches+63)/64)))));
  PropertyStatus->SetText(FText::FromString(OKReaderMsg(TEXT("reader.props.matched"),OKReaderArgs(TEXT("count"),Count,TEXT("total"),EditorProperties.Num()))));
