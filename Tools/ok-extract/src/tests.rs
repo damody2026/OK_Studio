@@ -9592,3 +9592,49 @@ fn a_head_parts_two_name_fields_say_the_same_thing() {
         ("cf_o_top_teacher_d_00", "cf_o_top_teacher_d_00"),
         "the head's vocabulary is the head's: a garment keeps its own mesh name in both fields");
 }
+
+/// Three ways a renderer arrives with no material, told apart **before** anything draws it.
+///
+/// UE substitutes a material for a part that has none, which is right for exactly one of these: a reference we
+/// could not resolve (kind 3) belongs to a renderer the original game does draw. A renderer whose slot is empty
+/// (1) or holds a null reference (2) is one the original draws with no material either, so substituting there
+/// adds a part that should not exist -- `cf_bot_succubus_n_base`, a piece of a hidden garment state, came out
+/// as a black board across a character's thighs and was read as a *missing* cloth for most of 2026-12-17.
+///
+/// Reverse test: let `material_slot_kind` answer 3 for a null PPtr and this goes red on `left: 3 right: 2`.
+#[test]
+fn a_renderer_with_no_material_says_which_of_the_three_it_is() {
+    use unity_asset_core::UnityValue as V;
+    let pptr = |file: i64, path: i64| {
+        let mut value = V::Object(Default::default());
+        if let V::Object(fields) = &mut value {
+            fields.insert("m_FileID".to_string(), V::Integer(file));
+            fields.insert("m_PathID".to_string(), V::Integer(path));
+        }
+        value
+    };
+    // No `m_Materials` at all, and an empty one: the author listed none.
+    assert_eq!(crate::unity::material_slot_kind(None), 1);
+    assert_eq!(crate::unity::material_slot_kind(Some(&V::Array(vec![]))), 1);
+    // One slot holding Unity's `None (Material)`.
+    assert_eq!(crate::unity::material_slot_kind(Some(&V::Array(vec![pptr(0, 0)]))), 2);
+    // A real reference -- this file's, or a dependency bundle's -- that did not resolve here.
+    assert_eq!(crate::unity::material_slot_kind(Some(&V::Array(vec![pptr(0, -8461287391191572013)]))), 3);
+    assert_eq!(crate::unity::material_slot_kind(Some(&V::Array(vec![pptr(1, 77)]))), 3);
+    // Mixed: one null and one real reference is still "we could not read one", not "the author wanted none".
+    assert_eq!(crate::unity::material_slot_kind(Some(&V::Array(vec![pptr(0, 0), pptr(1, 77)]))), 3);
+
+    // And the kind travels with the part, in the carrier the state nodes already use, so `ExtractedMesh`'s
+    // field order (bincode, positional) is untouched and the library's recorded answers stay readable.
+    let mut mesh = crate::unity::ExtractedMesh { name: "cf_bot_succubus_n_base".into(), ..Default::default() };
+    assert_eq!(crate::unity::clothes_states::source_material_kind(&mesh.runtime_textures), 0,
+        "nothing said yet: a part with a material, or an answer recorded before 2026-12-17");
+    crate::unity::clothes_states::mark_source_material(&mut mesh, 2);
+    assert_eq!(crate::unity::clothes_states::source_material_kind(&mesh.runtime_textures), 2);
+    // The state nodes share that map and must not be mistaken for it, in either direction.
+    crate::unity::clothes_states::mark_state_nodes(&mut mesh, &["n_bot_b".to_string()], Some(1));
+    assert_eq!(crate::unity::clothes_states::source_material_kind(&mesh.runtime_textures), 2,
+        "a state node is not a material reason");
+    assert!(!crate::unity::clothes_states::state_nodes_shown(&mesh.runtime_textures, &[0; 9]),
+        "`n_bot_b` is the taken-off state (ChaReference.cs:330): hidden while she is dressed");
+}
