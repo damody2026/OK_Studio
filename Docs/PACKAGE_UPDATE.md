@@ -15,7 +15,7 @@
 ```
 
 - 比的是清單，不是資料夾：內容一樣、只是換了路徑的檔（例如改了名字的 stage）在使用者那邊就地複製，不放進更新包。
-- stage 在包裡固定叫 `Studio.stage`（`package_studio_release.lua` 傳 `--stage-as Studio.stage`），每版同一個路徑，更新只換變了的檔。從 g 包（`StudioFull20261217g.stage`）升上來時，舊 stage 的 `Saved`（使用者設定，含遊戲目錄）搬到新 stage，旁邊三個 junction 只拆連結、不進去刪，其餘清單裡、內容沒變的檔刪掉。
+- stage 在包裡固定叫 `Studio.stage`（`package_studio_release.lua` 傳 `--stage-as Studio.stage`），每版同一個路徑，更新只換變了的檔。從 g 包（`StudioFull20261217g.stage`）升上來時：清單裡、內容沒變的舊檔先刪掉，**舊 stage 裡剩下的每一個檔都是使用者的**（設定與遊戲目錄、「存成 KKS 卡」寫的 `Saved/EditedCards`、存檔、截圖、OK Studio 場景、改過的檔），逐檔搬到新 stage 的同一個位置：先複製、核對 SHA、再刪原檔，中斷時兩份都在、不會兩份都沒有。新 stage 同一個位置已有不同內容時：在 stage 的 `Saved/` 底下**以使用者的為準**（搬過去生效，出廠那份改名為旁邊的 `<名>.new`，和「使用者改過的設定」同一條規則）；其他位置的不搬，舊資料夾就留著並列出來。正式包本來就不帶 stage 的 `Saved/`（`package_street_social.lua` 列檔時排除，出廠狀態；g 包清單裡 0 個），所以這種衝突正常不會發生；全部搬完才拆舊資料夾，裡面的三個 junction 只拆連結、不進去刪。
 - 執行時才產生的快取（`base_*/work/index-cache/*.raw`，gamefs.rs `mapped_index`，來源時間一變就重建，解壓一定會變）不進清單：不送也不刪。
 
 ## 使用者端
