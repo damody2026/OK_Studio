@@ -5638,6 +5638,26 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                 }
             }
         }
+        "mod-declares" => {
+            // mod-declares <mods dir> <cat>:<id>…: whether any INSTALLED zipmod's own list declares that slot, and
+            // which archive. `CompatibilityResolve` (UniversalAutoResolver.cs:1231) is what an item with no ext record
+            // falls back on, and its second step is "any installed mod with that category and original id" -- so
+            // whether that step can save a given card is exactly this question. A tool-only scan: it walks the tree,
+            // which an **open** must never do (AGENTS.md).
+            let mods = PathBuf::from(args.get(1).ok_or("mods directory required")?);
+            if !mods.is_dir() { return Err(format!("{} is not a directory", mods.display())); }
+            let catalog = crate::list::load_mods_catalog(&mods);
+            for spec in &args[2..] {
+                let parsed = spec.split_once(':')
+                    .and_then(|(c, i)| Some((c.trim().parse::<i32>().ok()?, i.trim().parse::<i32>().ok()?)));
+                let Some((cat, id)) = parsed else { println!("OKDECLARES bad-spec\t{spec}\t(want cat:id)"); continue };
+                match catalog.get(cat, id) {
+                    Some(e) => println!("OKDECLARES ok\t{cat}\t{id}\tname={}\tMainAB={}\tMainData={}\tzip={}",
+                        e.name, e.main_ab, e.main_data, e.extra.get("__zip").map(String::as_str).unwrap_or("-")),
+                    None => println!("OKDECLARES none\t{cat}\t{id}\tno installed zipmod declares this slot"),
+                }
+            }
+        }
         "migrations" => {
             // migrations <mods dir> [--dump]: every `<migrationInfo><info …>` in every zipmod under that folder,
             // counted by `migrationType`. **We only apply StripAll** (`mods.rs` `strip_all_manifest_for_game`), while
