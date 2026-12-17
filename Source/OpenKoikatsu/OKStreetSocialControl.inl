@@ -441,6 +441,65 @@ void AOKStreetSocialScene::StartControlServer(){
   auto O=OKControlResult(true);O->SetNumberField(TEXT("places"),Rows.Num());O->SetNumberField(TEXT("with_problems"),Bad);O->SetNumberField(TEXT("not_loaded"),NotLoaded);
   O->SetNumberField(TEXT("ms"),(FPlatformTime::Seconds()-Began)*1000.0);O->SetArrayField(TEXT("rows"),Rows);OKControlReply(Done,O);
  });
+ // Every stair shop's upper floors on an outing (development, 观察-19): from a seat on each floor out to another place
+ // (down: to this floor's landing, the stairs, then the way out from the 1F landing), and from the shop's door up to that
+ // seat (to the 1F landing, the stairs, then over to it). The outing's own planning (PlanOutingRoute), him put there for
+ // the plan and back. {"only": "id,id"}, {"without": true} plans as it was before the stairs were used (what failed).
+ // Rows: {id, floor, from, down, up, why}; only where the world is loaded (stand near, or warp, and ask again).
+ Bind(TEXT("/stairs_check"),EHttpServerRequestVerbs::VERB_POST,[this](const FHttpServerRequest& Req,const FHttpResultCallback& Done){
+  const auto Body=OKControlBody(Req);FString OnlyText;Body->TryGetStringField(TEXT("only"),OnlyText);TArray<FString> Only;OnlyText.ParseIntoArray(Only,TEXT(","));
+  bool Without=false;Body->TryGetBoolField(TEXT("without"),Without);
+  auto& S=*State;const double Began=FPlatformTime::Seconds();
+  auto Loaded=[this](const FVector& At){FHitResult Hit;FCollisionQueryParams Q(SCENE_QUERY_STAT(StreetStairsLoaded),false,this);
+   return GetWorld()->LineTraceSingleByChannel(Hit,At+FVector(0,0,5000),At-FVector(0,0,5000),ECC_WorldStatic,Q);};
+  const FVector Male=S.Male;const auto Lift=S.LiftRide;const auto Stairs=S.OutingStairs;GOKStreetOutingNoStairs=Without;
+  TArray<TSharedPtr<FJsonValue>> Rows;int32 Bad=0,NotLoaded=0,Checked=0;
+  for(const auto& P:OKStreetPlaces()){
+   if(Only.Num()&&!Only.Contains(P.Id))continue;
+   if(!OKStreetPlaceLifts(P).IsEmpty()||!P.Anchors.ContainsByPredicate([](const FOKStreetModelAnchor& A){return OKStreetStairFloor(A)>1;}))continue;
+   if(OKStreetUpstairs(P.Door))continue; // upstairs in a building with a lift (the gym on the sports hall's 4F): out by that lift
+   const FOKStreetPlace* Dest=OKStreetFindPlace(FCString::Strcmp(P.Id,TEXT("restaurant"))==0?TEXT("cafe"):TEXT("restaurant"));if(!Dest)continue;
+   TSet<int32> Floors;for(const auto& A:P.Anchors)if(OKStreetStairFloor(A)>1)Floors.Add(OKStreetStairFloor(A));
+   for(const int32 F:Floors){
+    auto Row=MakeShared<FJsonObject>();Row->SetStringField(TEXT("id"),P.Id);Row->SetNumberField(TEXT("floor"),F);
+    // From a seat on that floor (where two of them sit before they go), else its landing.
+    const FOKStreetModelAnchor* Seat=nullptr;for(const auto& A:P.Anchors)if(OKStreetStairFloor(A)==0&&!A.Name.StartsWith(TEXT("stair"))&&OKStreetPlaceFloor(P,A.Position)==F){Seat=&A;break;}
+    const FOKStreetModelAnchor* Landing=OKStreetStairLanding(P,F,Seat?Seat->Position:P.Door);
+    const FVector From=Seat?Seat->Position:Landing?Landing->Position:P.Door;Row->SetStringField(TEXT("from"),Seat?Seat->Name:Landing?Landing->Name:FString(TEXT("door")));
+    if(!Loaded(From)||!Loaded(P.Door)){Row->SetStringField(TEXT("why"),TEXT("area not loaded"));++NotLoaded;Rows.Add(MakeShared<FJsonValueObject>(Row));continue;}
+    ++Checked;FString Why;
+    // The place's rooms do not reach that floor (city_places.json: the two-storey shops have a 1F room only, their 2F seats
+    // in none): nothing knows they are in the shop up there. The data, not the planning.
+    if(!OKStreetInsidePlace(P,From)){Row->SetStringField(TEXT("why"),FString::Printf(TEXT("data: %dF is in none of its rooms"),F));++Bad;Rows.Add(MakeShared<FJsonValueObject>(Row));continue;}
+    // Down and out.
+    {S.Male=From;S.OutingStairs=FOKStreetOutingStairs();TArray<FVector> Route;FString Error;
+     if(!PlanOutingRoute(Dest,nullptr,Route,Error))Why=FString::Printf(TEXT("down: no plan (%s)"),*Error);
+     else if(!S.OutingStairs.Active)Why=TEXT("down: planned without the stairs");
+     else{const FVector At=S.OutingStairs.To;
+      if(!Landing||FVector::Dist(Route.Last(),Landing->Position)>60.f)Why=TEXT("down: the route does not end at this floor's landing");
+      else if(GridRouteOut(From,Landing->Position).Num()<2)Why=TEXT("down: no way on this floor to its landing");
+      else if(FMath::Abs(At.Z-P.Door.Z)>150.f)Why=TEXT("down: the stairs do not end on the ground floor");
+      else{S.Male=At;S.OutingStairs=FOKStreetOutingStairs();TArray<FVector> Out;FString E2;
+       if(!PlanOutingRoute(Dest,nullptr,Out,E2)||Out.Num()<2)Why=FString::Printf(TEXT("down: from the 1F landing no way out (%s)"),*E2);
+       else Row->SetNumberField(TEXT("down_points"),Route.Num()+Out.Num());}}}
+    Row->SetBoolField(TEXT("down"),Why.IsEmpty());
+    // In and up to that seat from the door.
+    FString WhyUp;
+    {S.Male=P.Door;S.OutingStairs=FOKStreetOutingStairs();TArray<FVector> Route;FString Error;
+     if(!PlanOutingRoute(&P,&From,Route,Error))WhyUp=FString::Printf(TEXT("up: no plan (%s)"),*Error);
+     else if(!S.OutingStairs.Active){WhyUp=Route.Num()>=2&&FMath::Abs(Route[Route.Num()-2].Z-From.Z)>=150.f?TEXT("up: walks to under the seat, no stairs"):TEXT("up: no stairs");}
+     else{const FVector At=S.OutingStairs.To;
+      if(FMath::Abs(At.Z-From.Z)>150.f)WhyUp=TEXT("up: the stairs end on another floor");
+      else if(Route.Num()<2||(GridRoute(Route[Route.Num()-2],Route.Last()).Num()<2&&FVector::Dist2D(Route[Route.Num()-2],Route.Last())>30.f))WhyUp=TEXT("up: no way on the ground floor to the landing");
+      else{TArray<FVector> Over=GridRoute(At,From,150.f);if(Over.Num()<2)WhyUp=TEXT("up: from the landing no way to the seat");else Row->SetNumberField(TEXT("up_points"),Route.Num()+Over.Num());}}}
+    Row->SetBoolField(TEXT("up"),WhyUp.IsEmpty());
+    const FString All=Why.IsEmpty()?WhyUp:WhyUp.IsEmpty()?Why:Why+TEXT("; ")+WhyUp;Row->SetStringField(TEXT("why"),All);if(!All.IsEmpty())++Bad;
+    Rows.Add(MakeShared<FJsonValueObject>(Row));}
+  }
+  S.Male=Male;S.LiftRide=Lift;S.OutingStairs=Stairs;GOKStreetOutingNoStairs=false;
+  auto O=OKControlResult(true);O->SetBoolField(TEXT("without"),Without);O->SetNumberField(TEXT("checked"),Checked);O->SetNumberField(TEXT("failed"),Bad);O->SetNumberField(TEXT("not_loaded"),NotLoaded);
+  O->SetNumberField(TEXT("ms"),(FPlatformTime::Seconds()-Began)*1000.0);O->SetArrayField(TEXT("rows"),Rows);OKControlReply(Done,O);
+ });
  // Every activity, tried for real (development, Tools/street_activity_audit.lua): {"op":"start", girl, id} ends what
  // is going on, puts him at the place's door and her beside him (held), and starts the outing to it as an agreed
  // invitation does (no asking); {"op":"status"} tells what runs now (walking there, pair, solo, facility, restroom,

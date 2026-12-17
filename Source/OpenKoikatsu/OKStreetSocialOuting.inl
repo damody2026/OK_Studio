@@ -689,7 +689,7 @@ void AOKStreetSocialScene::CancelOuting(const FString& Message){
  const int32 Girl=S.OutingGirl;
  MindRemember(Girl,TEXT("outing"),OKMsg(TEXT("ui.memory.outing_cancelled"),{{TEXT("place"),([&](const FString& Id){const FOKStreetPlace* P=OKStreetFindPlace(Id);return P?FString(P->Name):Id.IsEmpty()?FString(OKT(TEXT("ui.etiquette.street_location"))):Id;})(S.OutingPlace)},{TEXT("activity"),OKStreetActivityName(S.OutingActivity)},{TEXT("why"),Message}}),S.OutingPlace,0.25f);
  UE_LOG(LogTemp,Display,TEXT("Street outing: cancelled at %s (%s)"),*S.Male.ToCompactString(),*Message);
- S.OutingGirl=INDEX_NONE;S.TransitQuote.Reset();S.TransitFor=INDEX_NONE;S.OutingRoute.Reset();S.OutingActivity.Reset();S.OutingPlace.Reset();S.LiftRide=FOKStreetLiftRide();S.OutingWaitDoor=false;S.OutingRun=false;S.StrollActivity.Reset();S.PhotoWalkAlbum.Reset();
+ S.OutingGirl=INDEX_NONE;S.TransitQuote.Reset();S.TransitFor=INDEX_NONE;S.OutingRoute.Reset();S.OutingActivity.Reset();S.OutingPlace.Reset();S.LiftRide=FOKStreetLiftRide();S.OutingStairs=FOKStreetOutingStairs();S.OutingWaitDoor=false;S.OutingRun=false;S.StrollActivity.Reset();S.PhotoWalkAlbum.Reset();
  if(S.Companion==Girl)FinishCompanion();
  if(!Message.IsEmpty()){S.Message=Message;ResumeTalkQuiet(Girl);}
  RefreshUI();
@@ -725,6 +725,7 @@ float AOKStreetSocialScene::StepOuting(float Dt){
     UE_LOG(LogTemp,Display,TEXT("Street outing: %s not open yet; they wait at its door (%s)"),Dest->Id,*Why);}
    return 0;}
   if(S.OutingWaitDoor){S.OutingWaitDoor=false;if(Dest){S.Message=OKMsg(TEXT("ui.outing.opened_go_in"),{{TEXT("place"),Dest->Name}});RefreshUI();UE_LOG(LogTemp,Display,TEXT("Street outing: %s opened; they go in"),Dest->Id);}}}
+ if(S.OutingStairs.Active&&S.OutingStep>=S.OutingRoute.Num())return StepOutingStairs();
  if(S.LiftRide.Elevator!=INDEX_NONE&&S.OutingStep>=S.OutingRoute.Num())return StepLiftRide(Dt);
  const float Gap=FVector::Dist2D(S.Male,S.Agents[S.OutingGirl-1].Position);
  if(S.OutingStep>=S.OutingRoute.Num()){if(Gap<=220)ArriveOuting();return 0;}
@@ -807,7 +808,7 @@ float AOKStreetSocialScene::StepOuting(float Dt){
 void AOKStreetSocialScene::ArriveOuting(){
  auto& S=*State;
  const int32 Girl=S.OutingGirl;const FString Activity=S.OutingActivity;const FString Place=S.OutingPlace;
- S.OutingGirl=INDEX_NONE;S.TransitQuote.Reset();S.TransitFor=INDEX_NONE;S.OutingRoute.Reset();S.OutingActivity.Reset();S.OutingPlace.Reset();S.LiftRide=FOKStreetLiftRide();S.OutingWaitDoor=false;
+ S.OutingGirl=INDEX_NONE;S.TransitQuote.Reset();S.TransitFor=INDEX_NONE;S.OutingRoute.Reset();S.OutingActivity.Reset();S.OutingPlace.Reset();S.LiftRide=FOKStreetLiftRide();S.OutingStairs=FOKStreetOutingStairs();S.OutingWaitDoor=false;
  S.LastActivity=Activity;S.LastActivityGirl=Girl;S.LastActivityAt=SceneTime(); // for its aftermath when it ends (Life.inl)
  // Where the two of them just got to, for a meeting there later today that this walk already was (R5-13).
  if(Girl!=INDEX_NONE){const FOKStreetActivity* A=OKStreetFindActivity(Activity);S.ArrivedWith=Girl;S.ArrivedMinute=OKStreetMindNow(S);
@@ -910,6 +911,10 @@ void AOKStreetSocialScene::UnstickMale(FVector& At,float Yaw,const TCHAR* Why) c
 // aquarium, past its lift (R6-234).
 bool AOKStreetSocialScene::PlanOutingRoute(const FOKStreetPlace* Place,const FVector* Spot,TArray<FVector>& Route,FString& Error){
  auto& S=*State;Route.Reset();
+ // Upstairs in a shop its stairs join (landings, no lift): to the landing on this floor and down the stairs together
+ // first (S.OutingStairs). From the drink shop's 3F the way was planned on the 3F alone and found none: "no way to the
+ // restaurant" (R2 seg 34, 观察-19). Every outing comes here: an activity, a place, walking her home, a date's walk.
+ if(PlanOutingStairsDown(Place,Spot,Route))return true;
  // Already inside: walk over on this floor; the spot on another floor (the food court on 9F from the ground floor) is
  // up (or down) by the elevator: to its landing here, the ride (StepLiftRide), then on to the spot. Walking straight at
  // it "arrived" under it and the activity put them on 9F without the ride.
@@ -925,7 +930,10 @@ bool AOKStreetSocialScene::PlanOutingRoute(const FOKStreetPlace* Place,const FVe
  // Already inside, same floor: over on the grid, to the spot or the nearest cell beside it in sight of it (a carousel's
  // spot is in the ride); straight over only when the grid finds nothing. Straight from the amusement park's gate to the
  // carousel he ran into the rides 14 m short and went round for two minutes (activity audit 11-11).
- else if(Spot&&OKStreetInsidePlace(*Place,S.Male)){Route=GridRoute(S.Male,(*Spot),150.f);if(Route.Num()<2)Route={S.Male,(*Spot)};}
+ else if(Spot&&OKStreetInsidePlace(*Place,S.Male)){
+  // Its spot upstairs in a stair shop (a seat on the bookstore's 2F) from its ground floor: to the landing, up together.
+  if(PlanOutingStairsUp(S.Male,*Spot,Route))return true;
+  Route=GridRoute(S.Male,(*Spot),150.f);if(Route.Num()<2)Route={S.Male,(*Spot)};}
  // Open air: no door to go through, the way leads to the spot itself. By the "door" the walk to the Christmas tree went
  // round by the campus gate to the far side of the fence and back (its door had been put on the campus side; activity
  // audit 11-09).
@@ -952,13 +960,75 @@ bool AOKStreetSocialScene::PlanOutingRoute(const FOKStreetPlace* Place,const FVe
    S.LiftRide=FOKStreetLiftRide();S.LiftRide.Elevator=ElevatorOfPlace(OKStreetPlaces().IndexOfByPredicate([LiftPlace](const FOKStreetPlace& P){return &P==LiftPlace;}));S.LiftRide.Floor=Floor;S.LiftRide.Spot=Target;
    if(LiftPlace!=Place)UE_LOG(LogTemp,Display,TEXT("Street outing: %s is upstairs in %s: by its elevator to floor %d"),Place->Id,LiftPlace->Id,Floor);
   }
-  else if(Spot){TArray<FVector> In=GridRoute(Route.Last(),(*Spot));if(In.Num()>=2){In.RemoveAt(0);Route.Append(In);}else Route.Add((*Spot));}
+  else if(Spot){
+   // Upstairs in a stair shop: through its door to the landing, then up together (S.OutingStairs).
+   TArray<FVector> Up;if(PlanOutingStairsUp(Route.Last(),*Spot,Up)){Up.RemoveAt(0);Route.Append(Up);return true;}
+   TArray<FVector> In=GridRoute(Route.Last(),(*Spot));if(In.Num()>=2){In.RemoveAt(0);Route.Append(In);}else Route.Add((*Spot));}
   // Going to a building (no spot of an activity): through the door and a few steps in, so they are in the shop, not outside it.
   else{const FVector In=PlaceInsideSpot(*Place);
    if(In!=Place->Door){TArray<FVector> Steps=GridRoute(Route.Last(),In);if(Steps.Num()>=2){Steps.RemoveAt(0);Route.Append(Steps);}}}
  }
  return true;
 }
+
+// A stair shop's floors on an outing, the same stairs he and the girls take alone (NavByShopStairs, QueueHeroineWalk):
+// both walk to the landing, change floor there together (MoveFloor's fade), and go on from the other landing. Never from
+// a seat straight to the door. GOKStreetOutingNoStairs (the /stairs_check "without" run) leaves them out, to show what
+// fails without them.
+static bool GOKStreetOutingNoStairs=false;
+// The way out from where they sit: from a seat between tables the grid is closed in at once (the bookstore's 2F seat, 4
+// cells), and the way the other way round reaches the cell beside it; that one, turned round, from him.
+TArray<FVector> AOKStreetSocialScene::GridRouteOut(const FVector& From,const FVector& To) const{
+ TArray<FVector> Route=GridRoute(From,To);if(Route.Num()>=2)return Route;
+ TArray<FVector> Back=GridRoute(To,From,80.f);if(Back.Num()<2)return Back;
+ Algo::Reverse(Back);if(FVector::Dist2D(Back[0],From)>5.f)Back.Insert(From,0);return Back;}
+// Upstairs in one, going elsewhere (or to another floor of it): the way to this floor's landing; S.OutingStairs down.
+bool AOKStreetSocialScene::PlanOutingStairsDown(const FOKStreetPlace* Place,const FVector* Spot,TArray<FVector>& Route){
+ auto& S=*State;if(GOKStreetOutingNoStairs||!Place)return false;
+ const FOKStreetPlace* Shop=OKStreetStairShop(S.Male);if(!Shop)return false;
+ const int32 MyF=OKStreetPlaceFloor(*Shop,S.Male);if(MyF<=1)return false;
+ const FVector Target=Spot?*Spot:PlaceInsideSpot(*Place);
+ const bool Same=OKStreetStairShop(Target)==Shop;const int32 ToF=Same?OKStreetPlaceFloor(*Shop,Target):1;
+ if(ToF<1||ToF==MyF)return false;
+ const auto* From=OKStreetStairLanding(*Shop,MyF,S.Male);const auto* To=From?OKStreetStairLanding(*Shop,ToF,From->Position):nullptr;
+ if(!From||!To)return false;
+ Route=GridRouteOut(S.Male,From->Position);if(Route.Num()<2)Route={S.Male,From->Position};
+ S.OutingStairs=FOKStreetOutingStairs();S.OutingStairs.Active=true;S.OutingStairs.Descend=!Same;S.OutingStairs.Floor=ToF;S.OutingStairs.To=To->Position;S.OutingStairs.Spot=Target;
+ UE_LOG(LogTemp,Display,TEXT("Street outing: upstairs (%dF) in %s: to its landing (%d points), down its stairs to %dF%s"),MyF,Shop->Id,Route.Num(),ToF,Same?TEXT(""):TEXT(", then out"));
+ return true;}
+// To a spot upstairs in one from its ground floor at From (inside, or its door): the way to the 1F landing; S.OutingStairs up.
+bool AOKStreetSocialScene::PlanOutingStairsUp(const FVector& From,const FVector& Spot,TArray<FVector>& Route){
+ auto& S=*State;if(GOKStreetOutingNoStairs)return false;
+ const FOKStreetPlace* Shop=OKStreetStairShop(Spot);if(!Shop)return false;
+ const int32 ToF=OKStreetPlaceFloor(*Shop,Spot);if(ToF<=1||FMath::Abs(From.Z-Spot.Z)<150.f)return false;
+ const auto* Up=OKStreetStairLanding(*Shop,ToF,Spot);const auto* Foot=Up?OKStreetStairLanding(*Shop,1,Up->Position):nullptr;
+ if(!Up||!Foot||FMath::Abs(From.Z-Foot->Position.Z)>150.f)return false;
+ Route=GridRoute(From,Foot->Position);if(Route.Num()<2)Route={From,Foot->Position};
+ S.OutingStairs=FOKStreetOutingStairs();S.OutingStairs.Active=true;S.OutingStairs.Floor=ToF;S.OutingStairs.To=Up->Position;S.OutingStairs.Spot=Spot;
+ UE_LOG(LogTemp,Display,TEXT("Street outing: the spot is on %s's %dF: to its 1F landing (%d points), up its stairs"),Shop->Id,ToF,Route.Num());
+ return true;}
+// At the landing: once she is there too, both change floor, she beside him; then the rest of the way.
+float AOKStreetSocialScene::StepOutingStairs(){
+ auto& S=*State;const double Now=SceneTime();
+ if(!S.Agents.IsValidIndex(S.OutingGirl-1)){S.OutingStairs=FOKStreetOutingStairs();return 0;}
+ auto& Her=S.Agents[S.OutingGirl-1];
+ if(FVector::Dist2D(S.Male,Her.Position)>220.f||FMath::Abs(S.Male.Z-Her.Position.Z)>100.f){S.OutingProgressAt=Now;return 0;} // she comes up to the landing
+ const FOKStreetOutingStairs H=S.OutingStairs;S.OutingStairs=FOKStreetOutingStairs();
+ MoveFloor(H.To);
+ // Beside him on the other landing, not in him.
+ const FOKStreetPlace* Shop=OKStreetStairShop(H.To);FVector Beside=H.To+FVector(0,90,0);
+ for(int32 A=0;A<8;++A){const float Angle=A*45.f*PI/180.f;const FVector Near=H.To+FVector(FMath::Cos(Angle),FMath::Sin(Angle),0)*90.f;
+  if((!Shop||OKStreetInsidePlace(*Shop,Near))&&!OKStreetBlockedPoint(Near,30)){Beside=Near;break;}}
+ Her.Position=Beside;S.CompanionTrail.Reset();S.CompanionTrail.Add(S.Male);S.CompanionLastMale=S.Male;
+ S.Message=OKMsg(TEXT("ui.campus.walk_stairs_to"),{{TEXT("floor"),H.Floor}});
+ // Down and out: the way to the place as from its ground floor (its door, a bus, another building's lift or stairs).
+ const FOKStreetPlace* To=H.Descend&&S.OutingGirl!=INDEX_NONE?OKStreetPlaces().FindByPredicate([&S](const FOKStreetPlace& P){return S.OutingPlace==P.Name;}):nullptr;
+ TArray<FVector> Rest;FString Error;
+ if(!(To&&PlanOutingRoute(To,&H.Spot,Rest,Error))){Rest=GridRoute(S.Male,H.Spot,150.f);if(Rest.Num()<2)Rest={S.Male,H.Spot};}
+ S.OutingRoute=MoveTemp(Rest);S.OutingStep=1;S.OutingProgressAt=Now;
+ UE_LOG(LogTemp,Display,TEXT("Street outing: both took the stairs to %dF; %d more points%s"),H.Floor,S.OutingRoute.Num(),S.OutingStairs.Active?TEXT(", then more stairs"):TEXT(""));
+ if(To&&S.OutingActivity!=TEXT("stroll"))TellOutingWalk(S.OutingGirl,*To,S.OutingRoute);
+ RefreshUI();return 0;}
 
 // How long the walk is, and what of her day it runs into: she knows it, the model decides (go on, or say she has to go).
 // 贞德 said "I have class at 13:30" at 12:47 and set off with him for the park: 69 minutes on foot, there at 13:56, and
@@ -1150,8 +1220,11 @@ FString AOKStreetSocialScene::FreeTalkNearby() const{
  TArray<FString> Items;
  // A place not open now says so, with its hours ("not open yet, 7-19"): she knows the cafeteria opens at seven, not
  // eleven, and that it opens in five minutes.
- for(const FOKStreetPlace* P:NearbyPlaces(4000)){FString Why;const bool Closed=PlaceClosedNow(P->Id,Why);
-  Items.Add(OKMsg(Closed?TEXT("ui.outing.person_compass_distance_closed"):TEXT("ui.outing.person_compass_distance"), {{TEXT("name"), P->Name}, {TEXT("compass"), *OKStreetCompass(State->Male,P->Door)}, {TEXT("distance_m"), FVector::Dist2D(State->Male,P->Door)/100.f}, {TEXT("why"), Why}}));}
+ // With the minutes on foot (the straight line and a third for the way round): the metres alone, 雷电 put the fast-food
+ // place "thirty-odd steps" off and then "twenty-odd minutes", and 克拉拉 made 90 m half an hour (R2 seg 28, 31).
+ for(const FOKStreetPlace* P:NearbyPlaces(4000)){FString Why;const bool Closed=PlaceClosedNow(P->Id,Why);const float Metres=float(FVector::Dist2D(State->Male,P->Door))/100.f;
+  const int32 WalkMin=FMath::Max(1,FMath::CeilToInt(Metres*1.3f/OKStreetOutingWalkMPerMin));
+  Items.Add(OKMsg(Closed?TEXT("ui.outing.person_compass_distance_closed"):TEXT("ui.outing.person_compass_distance"), {{TEXT("name"), P->Name}, {TEXT("compass"), *OKStreetCompass(State->Male,P->Door)}, {TEXT("distance_m"), Metres}, {TEXT("walk_min"), WalkMin}, {TEXT("why"), Why}}));}
  // The ones farther off that are closed now, too: at 08:42 安可 proposed the bookstore "since the department store is
  // not open yet", and the bookstore opened at ten; neither was near enough to be listed with its hours.
  TArray<FString> FarClosed;const auto Near=NearbyPlaces(4000);
