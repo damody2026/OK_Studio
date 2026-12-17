@@ -54,6 +54,7 @@
         },
         {
           "name": "眼睛", "name_id": "reader.sub.eyes",
+          "builder": "pupil_copy",
           "sources": [
             {
               "shape": "face",
@@ -165,6 +166,7 @@
         },
         {
           "name": "髮色", "name_id": "reader.sub.hair_colour",
+          "builder": "hair_slot_settings",
           "pickers": {
             "targets": [],
             "properties": [
@@ -377,6 +379,10 @@
           }
         },
         {
+          "name": "材質貼圖", "name_id": "reader.sub.textures",
+          "builder": "textures"
+        },
+        {
           "name": "屬性", "name_id": "reader.sub.properties",
           "sources": [
             {
@@ -397,7 +403,13 @@
               "widget": "inspect_col"
             }
           ],
-          "enter": "show_inspect_col"
+          "enter": "show_inspect_col",
+          "own_buttons": [
+            {
+              "label_id": "reader.props.revert",
+              "action": "revert_to_loaded"
+            }
+          ]
         }
       ]
     },

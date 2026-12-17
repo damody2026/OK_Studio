@@ -13,8 +13,10 @@
         { "name": "眉毛", "name_id": "reader.sub.eyebrows", "sources": [{ "shape": "face", "group": 3 }], "bone_category": "game_params",
           "pickers": { "targets": ["eyebrow"], "properties": ["eyebrow"] } },
         { "name": "眼睛", "name_id": "reader.sub.eyes", "sources": [{ "shape": "face", "group": 4 }], "bone_category": "game_params",
-          "pickers": { "targets": ["pupil", "gradation", "eye_white", "eye_hi_", "eyeline_", "eyeshadow"],
-                       "properties": ["pupil", "grad", "white", "hlUp", "hlDown", "eyeline", "eyeshadow", "foregroundEyes"] } },
+          "pickers": { "targets": ["eyeline_", "eyeshadow"], "properties": ["eyeline", "eyeshadow", "foregroundEyes"] } },
+        { "name": "瞳", "name_id": "reader.sub.pupil", "bone_category": "game_params", "builder": "pupil_copy",
+          "pickers": { "targets": ["pupil", "gradation", "eye_white", "eye_hi_"],
+                       "properties": ["pupil", "grad", "white", "hlUp", "hlDown"] } },
         { "name": "瞳孔覆蓋貼圖", "name_id": "reader.sub.pupil_overlay", "builder": "eye_overlays", "bone_category": "game_params" },
         { "name": "眼部縮放2", "name_id": "reader.sub.eye_scale2", "sources": [{ "widget": "bone_axes" }, { "rows": "bones" }], "shown_only": true,
           "bone_category": "FaceEyes2", "signature": "bone_category", "needs": "bones" },
@@ -30,8 +32,16 @@
     {
       "name": "頭髮", "name_id": "reader.page.hair",
       "subs": [
-        { "name": "髮型", "name_id": "reader.sub.hair_style", "pickers": { "targets": ["hair0", "hair1", "hair2", "hair3", "hair_gloss"], "properties": [] } },
-        { "name": "髮色與設定", "name_id": "reader.sub.hair_colour_settings", "pickers": { "targets": [], "properties": ["hair.", "髮"] } },
+        { "name": "後髮", "name_id": "reader.sub.hair_back", "builder": "hair_slot_settings",
+          "pickers": { "targets": ["hair0"], "properties": ["hair.parts.0"] } },
+        { "name": "前髮", "name_id": "reader.sub.hair_front", "builder": "hair_slot_settings",
+          "pickers": { "targets": ["hair1"], "properties": ["hair.parts.1"] } },
+        { "name": "側髮", "name_id": "reader.sub.hair_side", "builder": "hair_slot_settings",
+          "pickers": { "targets": ["hair2"], "properties": ["hair.parts.2"] } },
+        { "name": "附加髮", "name_id": "reader.sub.hair_extra_slot", "builder": "hair_slot_settings",
+          "pickers": { "targets": ["hair3"], "properties": ["hair.parts.3"] } },
+        { "name": "頭髮共通", "name_id": "reader.sub.hair_common",
+          "pickers": { "targets": ["hair_gloss"], "properties": ["glossId"] } },
         { "name": "HairDeck 生成", "name_id": "reader.sub.hairdeck", "builder": "hairdeck" }
       ]
     },
@@ -66,6 +76,12 @@
       ]
     },
     {
+      "name": "材質貼圖", "name_id": "reader.page.textures",
+      "subs": [
+        { "name": "材質貼圖", "name_id": "reader.sub.textures", "builder": "textures" }
+      ]
+    },
+    {
       "name": "配件", "name_id": "reader.page.accessories",
       "subs": [
         { "name": "飾品", "name_id": "reader.sub.accessory", "sources": [{ "widget": "appearance_panel" }], "enter": "accessory_slot_scope",
@@ -77,7 +93,8 @@
     {
       "name": "角色資訊", "name_id": "reader.page.character",
       "subs": [
-        { "name": "角色", "name_id": "reader.sub.character", "sources": [{ "widget": "inspect_col" }], "enter": "show_inspect_col" }
+        { "name": "角色", "name_id": "reader.sub.character", "sources": [{ "widget": "inspect_col" }], "enter": "show_inspect_col",
+          "own_buttons": [{ "label_id": "reader.props.revert", "action": "revert_to_loaded" }] }
       ]
     },
     {

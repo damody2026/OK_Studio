@@ -90,7 +90,7 @@ bool OKReaderPageItems::IsItemKind(const FString& Kind)
 
 bool OKReaderPageItems::IsKnownAction(const FString& Action)
 {
-	static const TSet<FString> Known={TEXT("add_accessory_slot"),TEXT("apply_properties"),TEXT("reset_properties"),TEXT("tpose"),TEXT("walk"),
+	static const TSet<FString> Known={TEXT("add_accessory_slot"),TEXT("apply_properties"),TEXT("reset_properties"),TEXT("revert_to_loaded"),TEXT("tpose"),TEXT("walk"),
 		TEXT("pause"),TEXT("replay"),TEXT("blink"),TEXT("reset_left_hand"),TEXT("reset_right_hand"),TEXT("speak")};
 	// mod.<id>.<command>: a mod's button (its reader_ui page), run through the mod host.
 	return Known.Contains(Action)||Action.StartsWith(TEXT("mod."));
@@ -110,6 +110,14 @@ bool OKReaderPageItems::RunAction(UOKCharacterController* G,const FString& Actio
 	else if(Action==TEXT("reset_left_hand"))G->OnResetLeftHand();
 	else if(Action==TEXT("reset_right_hand"))G->OnResetRightHand();
 	else if(Action==TEXT("speak"))G->OnSpeak();
+	// 「還原到載入時的狀態」：第一次按只武裝（回一句要再按一次），第二次才真的重讀當初那張卡。
+	// 那句話要讓人看到，所以走畫面上的提示，不是只回 false。
+	else if(Action==TEXT("revert_to_loaded"))
+	{
+		const FString Say=G->RevertToLoaded();
+		G->ScreenNote(1,8.f,Say.IsEmpty()?FColor::Green:FColor::Orange,
+			Say.IsEmpty()?OKReaderT(TEXT("reader.props.revert_done")):Say);
+	}
 	else if(Action.StartsWith(TEXT("mod.")))return OKReaderMods::RunCommand(G,Action,Error);
 	else{Error=TEXT("unknown action ")+Action;return false;}
 	return true;

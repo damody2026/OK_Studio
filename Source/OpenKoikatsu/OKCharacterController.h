@@ -192,6 +192,13 @@ public:
  // 一批贴图修改一次写回（指派／清除／偏移／缩放）。回传没有开始的理由，或空字串。
  FString ApplyTextureChanges(const TArray<TSharedPtr<FJsonValue>>& Changes);
  UFUNCTION() void OnResetProperties();
+ // 「還原到載入時的狀態」（原作系統選單的「元に戻す」那一格）：丟掉暫存的屬性編輯、丟掉套用過的
+ // 工作卡，重讀**當初選的那個檔**（`CardSources` 一直留著原始路徑，`SelectIndex` 讀的就是它），再載回 3D。
+ // **會丟掉尚未存檔的修改**，所以第一次按只是武裝並回報要再按一次；第二次（8 秒內）才真的做。
+ // 回傳要說給人看的那句話，空字串代表「做了」。原作那顆是 defChaInfo 的預設角色值，我們沒有那張表
+ // （屬性清單沒有 `default` 欄），所以這裡是「回到載入時」而不是「回到預設角色」——名字就照這個意思寫。
+ FString RevertToLoaded();
+ double RevertArmedAt=0;
  UFUNCTION() void OnPropertySearch(const FText& Value);
  UFUNCTION() void OnPropertyPrev();
  UFUNCTION() void OnPropertyNext();

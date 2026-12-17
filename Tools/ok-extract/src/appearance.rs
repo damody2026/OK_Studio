@@ -790,7 +790,12 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
     // Both together is the editor's normal case, not a mistake: the person drags the main hair colour (a staged
     // `edits` row, which is what they see) and applying it runs the action that colour implies. The staged row wins.
     let edits=r["edits"].as_array().map(Vec::as_slice).unwrap_or(&[]);
-    properties::patch_properties(&original,outfit,&ops::expand_with_edits(&original,outfit,list,edits)?)?}
+    // 兩種寫法：可編輯清單上的欄位走 `patch_properties`（有允許清單與範圍檢查），整數欄位
+    // （瞳孔圖樣與漸層遮罩 id，可編輯清單裡沒有）走 `patch_paths`，型別保持整數。先寫整數再寫其餘，
+    // 兩者不重疊，所以順序只影響「寫在同一張卡的哪一步」，不影響結果。
+    let (rows,paths)=ops::expand_with_edits(&original,outfit,list,edits)?;
+    let base=if paths.is_empty(){original.clone()}else{properties::patch_paths(&original,outfit,&paths)?};
+    properties::patch_properties(&base,outfit,&rows)?}
    else{properties::patch_properties(&original,outfit,r["edits"].as_array().ok_or("缺少修改清單")?)?};
   return export_edited(root,&r,&raw,output);
  }

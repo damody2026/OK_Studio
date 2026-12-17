@@ -93,6 +93,22 @@ void UOKCharacterController::SetEditorProperty(const FString& Key,TSharedPtr<FJs
  {const TSharedPtr<FJsonValue>* Was=PendingProperties.Find(Key);if(!Equal(Was?*Was:BaseValue,Value))OKReaderMods::PropertyChanged(this,Key);}
  const bool Same=Equal(BaseValue,Value);if(Same)PendingProperties.Remove(Key);else PendingProperties.Add(Key,Value);RefreshPropertyColor();PropertyStatus->SetText(FText::FromString(OKReaderMsg(TEXT("reader.props.changed"),OKReaderArgs(TEXT("count"),PendingProperties.Num()))));}
 void UOKCharacterController::OnResetProperties(){if(bPropertyBusy)return;PendingProperties.Reset();RebuildPropertyControls();}
+FString UOKCharacterController::RevertToLoaded(){
+ if(bPropertyBusy||bAppearanceBusy||bLoadInFlight||bAnimationPreparing)return OKReaderT(TEXT("reader.props.busy_retry"));
+ if(!Entries.IsValidIndex(SelectedIndex))return OKReaderT(TEXT("reader.props.no_card"));
+ const double Now=FPlatformTime::Seconds();
+ // 第一次按只武裝：這一步會丟掉尚未存檔的修改，而按鈕按錯是很容易的事。
+ if(RevertArmedAt<=0||Now-RevertArmedAt>8.){RevertArmedAt=Now;return OKReaderT(TEXT("reader.props.revert_confirm"));}
+ RevertArmedAt=0;
+ PendingProperties.Reset();EditorProperties.Reset();PropertySource.Empty();PropertyOutfit=INDEX_NONE;
+ // SelectIndex 讀的是 CardSources 記著的原始路徑，並把 Entries 的路徑與 bIndependentCards 一起還原；
+ // 套用過的那些工作卡就此不再被指到（它們留在工作資料夾裡，和平常一樣）。
+ PreviewResourceSignature.Empty();
+ SelectIndex(SelectedIndex);
+ OnLoad3D();
+ return FString();
+}
+
 void UOKCharacterController::ResetEditorProperty(const FString& Key){if(bPropertyBusy)return;PendingProperties.Remove(Key);RebuildPropertyControls();}
 void UOKCharacterController::OnPropertyColorTarget(FString Option,ESelectInfo::Type SelectionType){PropertyColorKey=PropertyColorLabels.FindRef(Option);RefreshPropertyColor();}
 void UOKCharacterController::RefreshPropertyColor(){
