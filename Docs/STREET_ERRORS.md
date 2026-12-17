@@ -3881,4 +3881,4 @@
   - 修法第二版：有沒有區塊都先放回原處。有區塊照舊從那裡走過去；沒區塊就從那裡開始漫步，人在室內會先走出門口。他就在旁邊，所以是走的，不是瞬移。log 兩種情況都會印。
   - 正面：stage `Integ1217C2` 讀同一個欄位 9，出現 `actor 9 was in his sight, put back at V(X=47215.43, Y=21836.57, Z=1580.00); no block now, she roams from there`，座標和存檔時一模一樣。接著是 `takes the stairs`、`leaves cafe for the street`：她自己走下樓、走出店門。
   - 反面：同一個欄位 9 在第一版 `Integ1217C` 上讀，她被搬到 233 m 外（見上）。
-  - 還沒驗證的：「有區塊、從原處走過去」那一支。這次的樣本剛好沒有區塊，等 R2 遇到再補。
+  - 「有區塊、從原處走過去」那一支：R2 段 8 讀欄位 8（存檔時克拉拉在旁邊 1.8 m，當下是 rest 區塊），log「actor 8 was in his sight, put back at V(X=58326.23, Y=40306.63, Z=1198.00); her rest block from there」接著「actor 8 10:29 rest at girls_dorm (walks, 214 from him)」——放回原處後**走**回宿舍，不是被放過去（Play-20261217T082547）。兩支都實機過了。
