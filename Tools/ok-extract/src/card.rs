@@ -121,18 +121,46 @@ impl CardInfo {
         // (`id_slots_all`, every group), and this filter is the only difference, so a category can never be in the
         // census and silently missing here again -- but widening it is a measurement, not an edit.
         //
-        // Why hair, clothes, sub parts and accessories are not in it yet (2026-12-17): resolving them moves real
-        // parts off the character -- 11 of 11 measured cards lost back hair (`WeissSchnee` 45 parts -> 43,
-        // `KK_018389` 58 -> 54) -- and whether that is right depends on something no part count can see: if no
-        // installed archive provides the row's bundle, the original draws nothing either
-        // (`ChaControl.LoadCharaFbxDataNoAsync`: a row that exists but whose `LoadAsset` fails ends in `actObj(null)`)
-        // and losing the part is a FIX; if some archive does provide it, we are dropping a part the player had.
-        // The `asset-check` run that said "no archive provides it" was asked wrong -- it takes a zipmod, it was
-        // given the library directory, so it answered `no-archive` for everything, the vanilla body bundle
-        // included. The question is `modsindex`'s `override` table, and until it is asked properly these stay out.
-        const RESOLVED: [i32; 10] = [100, 400, 404, 405, 406, 407, 408, 412, 413, 414];
+        // **Every group, which took three measurements to be sure of** (2026-12-17/18). Widening it makes 11 of 11
+        // measured cards show FEWER parts, and a part count cannot say whether that is right:
+        //   * `RWBY - WeissSchnee` went 45 -> 43. What she lost was `cf_hair_idol_b_00..04` -- the game's **default**
+        //     back hair, the very fallback `ResolveInfo::slot_before_migration` records as wrong (拾光). What she
+        //     gained was `cf_hair_31_b_00`, `cf_hair_31_b_01` and `cf_acs_31_b_ribon_00`: the item her card asks
+        //     for, `101/1882` of `moderchan.BackHairTailNone`, whose row `asset-check` counts at 3 meshes. Five
+        //     wrong meshes out, three right ones in, and the count alone reads as a loss.
+        //   * `RWBY - RubyRose` loses 5 and gains nothing, and that is also right: her `101/3045` names
+        //     `TeaDrinkingIntensifies.PyraAccessories`, whose list row points at `chara/kt_pyra_hair.unity3d`, and
+        //     **no installed archive carries that bundle** (`bundle-archive`, whose own reverse test passes). The
+        //     original keeps such a row (`Lists.cs` LoadListInternal gates only on `ListInfoBase::Set`, which
+        //     always returns true) and then draws nothing (`LoadCharaFbxDataNoAsync` -> `actObj(null)`).
+        // Two wrong readings were published before this one: `asset-check` asked with the library directory instead
+        // of a zipmod said "no archive carries it" for everything (the vanilla body bundle included), and a part
+        // count alone said "the replacement is never drawn". Each was caught by asking something whose answer was
+        // already known.
+        //
+        // **And all of it was measured on a path the product does not take** (`--oklib part-list` with the library
+        // as an argument). Through the reader's own entry -- `OK_BASE_LIBRARY` plus
+        // `oklib::open_original_card`, which is what `FOkSession::Open` calls -- the same card comes out
+        // differently, because the narrow view **refuses the very archives the resolve picked**
+        // (`[yamadamod]acchairF2`, `[Nyako]Bronya Star-rail`: named by the resolve, then `refused to open`).
+        // Widening the resolve while that hole is open moves parts off cards in the product, so head and face stay
+        // the default and `OK_COMPAT_ALL=1` is how the wider scope is measured until the view holds what the
+        // resolve names. `part-list --reader` is the only arm whose numbers may settle that (2026-12-18).
+        // **Hair and face only, and accessories deliberately not** (2026-12-18). Widening to accessories put parts
+        // on cards that their card art does not show -- the same `DetectiveHat` and the same `Glasses_*` arriving on
+        // several unrelated cards (`KK_018140` wears one black bow, `KK_015354` an olive bow and a hair band,
+        // `RWBY - WeissSchnee` no glasses at all). More parts is not the same as right parts: that looks like one
+        // (category, id) several cards happen to carry being taken by whichever mod declares it, not like giving a
+        // card back what it asked for. Hair is the opposite case and reads clearly: what leaves is the game's
+        // default back hair, what arrives is the item the card names, in the number its row holds.
+        // `OK_COMPAT_ALL=1` resolves every group, which is how the accessory question is being investigated.
+        const FACE: [i32; 10] = [100, 400, 404, 405, 406, 407, 408, 412, 413, 414];
+        const HAIR: std::ops::RangeInclusive<i32> = 101..=104; // back, front, side, extension (`ChaFileHair`)
+        let all = crate::profile::var("OK_COMPAT_ALL").as_deref() == Ok("1");
         self.id_slots_all().into_iter()
-            .filter(|(_, category, _, _)| RESOLVED.contains(category) || (410..=411).contains(category))
+            .filter(|(_, category, _, _)| all
+                || FACE.contains(category) || (410..=411).contains(category)
+                || HAIR.contains(category) || *category == 433)
             .map(|(_, category, id, property)| (category, id, property)).collect()
     }
 }

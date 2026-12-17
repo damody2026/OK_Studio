@@ -9690,10 +9690,63 @@ fn every_group_of_ids_is_in_one_list_with_the_property_a_card_stores() {
     for (category, id) in [(100, 7), (406, 41), (408, 51)] {
         assert!(bare.contains(&(category, id)), "category {category} id {id} is counted but never resolved");
     }
-    for (category, id) in [(101, 11), (105, 101), (200, 21), (123, 61)] {
+    assert!(bare.contains(&(101, 11)), "back hair is resolved by default: what leaves is the game's default back \
+        hair and what arrives is the item the card names (`RWBY - WeissSchnee`'s five `cf_hair_idol_b_*` for \
+        `cf_hair_31_b_*`), which is readable against her card art");
+    for (category, id) in [(105, 101), (200, 21), (123, 61)] {
         assert!(!bare.contains(&(category, id)),
-            "category {category} is not resolved yet; widening that is a measurement, not an edit");
+            "category {category} is not resolved by default yet. The original's CompatibilityResolve excludes no \
+             category, and widening measurably swaps the game's default hair for the item a card asks for \
+             (`RWBY - WeissSchnee`'s five `cf_hair_idol_b_*` for `cf_hair_31_b_*`) -- but only on a path the \
+             product does not take. Through the reader's own entry the view still refuses the archives the \
+             resolve picks, so widening there loses those parts. `OK_COMPAT_ALL=1` measures it meanwhile");
     }
     // An unset field reads as 0 and is not a slot.
     assert!(!bare.iter().any(|(_, id)| *id == 0), "0 is an unset field, not an id to resolve");
+}
+
+/// **A card that names no GUID must still get a view.** `card_zipmods` used to open with
+/// `if wanted.is_empty() { return Vec::new(); }`, and the two sections below it -- the ones that put the archive a
+/// *migration* and a *compatibility resolve* will choose into the narrow view -- were therefore unreachable for
+/// exactly the cards that need them: the ones whose slots carry a bare id and no GUID. The reader then refused
+/// every archive the resolve named (11 of them on `RWBY - YangXiaoLong`) and drew the game's **default** back hair
+/// over a card that asks for `cf_hair_b_113_*` -- not as a hole, as a complete-looking character (2026-12-18).
+///
+/// This is a source scan, and it is honest about what it can see: it cannot open a card, so it cannot show that
+/// the parts come back. What it can do is make the early return impossible to reintroduce silently. The
+/// behavioural reading is the measured before/after through the reader's own entry
+/// (`part-list --reader`, `OK_EMPTY_VIEW_SHORTCUT=1` for the old behaviour): 31 -> 48 parts on that card.
+///
+/// Reverse test: drop the `OK_EMPTY_VIEW_SHORTCUT` guard from that line in `oklib.rs` and this goes red.
+#[test]
+fn a_card_that_names_no_guid_still_gets_the_resolve_and_migration_archives_in_its_view() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/oklib.rs");
+    let text = std::fs::read_to_string(&path).expect("oklib.rs");
+    let code: String = text.lines().map(|l| match l.find("//") { Some(i) => &l[..i], None => l })
+        .collect::<Vec<_>>().join("\n");
+    let body = code.split("pub fn card_zipmods").nth(1).expect("card_zipmods is still there");
+    let body = &body[..body.find("\npub fn ").unwrap_or(body.len())];
+    assert!(body.len() > 400, "the scan found the body, not a signature: {} bytes", body.len());
+
+    // The two sections that only a view can serve, both still inside this function.
+    assert!(body.contains("migration_targets"), "the migration section must stay in the view: {body:?}");
+    assert!(body.contains("compatibility_resolves"), "the compatibility section must stay in the view");
+
+    // Any bail-out on an empty GUID set must be the measurement switch and nothing else. Counting, not
+    // `contains`: a plain `contains` would be green with the switch there and so could never be red at all.
+    let bails: Vec<&str> = body.lines()
+        .filter(|l| l.contains("return Vec::new()") && l.contains("is_empty") || l.contains("no_named_guids &&"))
+        .collect();
+    assert_eq!(bails.len(), 1, "exactly one line may bail out for a card that names no GUID -- the \
+        OK_EMPTY_VIEW_SHORTCUT switch that restores the old behaviour for a before/after. More than one, or one \
+        without the switch, means the early return is back and every bare-id card loses its mod parts again: \
+        {bails:?}");
+    assert!(bails[0].contains("OK_EMPTY_VIEW_SHORTCUT"),
+        "the one that is left must be behind the switch, not written in its place: {:?}", bails[0]);
+
+    // And the question put to the index must still be the card's own GUIDs, skipped rather than asked empty: that
+    // set is a question OK cards record, and asking a different one stops every OK card that names a mod from
+    // opening (the 2026-11-19 trap).
+    assert!(body.contains("if no_named_guids { Default::default() }"),
+        "find_guids must be skipped for an empty set, never asked with one");
 }
