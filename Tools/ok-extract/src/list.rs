@@ -62,6 +62,20 @@ pub(crate) fn category_key(category_no: i32) -> Option<&'static str> {
     })
 }
 
+/// `category_key` backwards: the number a category's name stands for. Sideloader's `<migrationInfo>` writes that
+/// attribute either way -- `category="107"` and `category="co_bra"` both occur in this installation -- and a name
+/// parsed as a number fails, which used to read as "no category given", i.e. **applies to every category**: a
+/// `co_bra` migration then moved a gloves slot that happened to carry the same id and her glove disappeared
+/// (2026-12-17, `CrowdAPNG/C014`, `ZMX008:71`). A name this does not know must not become "any" either -- the caller
+/// drops the entry instead.
+/// The texture categories count too: `mt_eyeline_up` and `mt_eyeline_down` are what two of this installation's
+/// archives write there, and dropping them (which the first cut of this did, loudly) would make those migrations
+/// inert for no reason.
+pub(crate) fn category_no(key: &str) -> Option<i32> {
+    let key = key.trim();
+    (100..=504).find(|n| category_key_with_textures(*n).is_some_and(|k| k.eq_ignore_ascii_case(key)))
+}
+
 /// `category_key` plus the texture categories, for the question "has the original taken this texture id off"
 /// (`face_texture::texture_id_taken_off`). Kept apart from `category_key` **on purpose**: that one decides whether a
 /// part comes off, and extending it would silently change what `lookup_entry` answers for every face and body texture

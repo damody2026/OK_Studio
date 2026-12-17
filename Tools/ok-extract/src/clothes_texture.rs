@@ -1352,7 +1352,7 @@ pub(crate) fn finalize_clothes_texture(meshes: &mut [ExtractedMesh], already_bli
 /// Load the three colour channels' pattern textures (cat 430) for a clothes part.
 pub(crate) fn pattern_resolve_matches(r:&crate::card::ResolveInfo,outfit:i32,part:usize,channel:usize,id:i32)->bool {
     let Some(kind)=["Top","Bot","Bra","Shorts","Gloves","Pants","Socks","ShoesInner","ShoesOuter"].get(part) else{return false};
-    r.category_no==430 && (r.slot==id||r.local_slot==id)
+    r.category_no==430 && r.names_card_id(id)
         && r.property==format!("outfit{outfit}.ChaFileClothes.Clothes{kind}Pattern{channel}")
 }
 

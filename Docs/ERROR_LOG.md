@@ -30076,3 +30076,17 @@ c09 26029 B / 512×512      c01 28974 B / 512×512
 - **改法**：量之前**由行程自己回答它是哪支 exe** —— 用 pid 查 `ExecutablePath`，不在受測的 root 底下就中止、不算一次；查不到也中止（不替一個認不出來的行程作答）。放進 `Tools/tests/card_open_sweep.lua` 與拍照腳本（開第一張卡之前，以及讀卡器崩潰重啟之後各一次），反面測試在 `Tools/tests/test_card_open_sweep.lua`（行程報得出自己的 exe、對的 root 收、假的 root 拒）。
 - **附帶一條**：那支臨時 stage 用完要拆，`.stage` 裡有 junction ⇒ 先對每個連結各自 `cmd /c rmdir`、確認沒有殘留，才刪整個資料夾；事後再確認被連結的目標還在（`Content/CharacterCards`、`IndependentResources`、`KKPreview`）。遞迴刪會把目標一起帶走。
 - **還有一條**：換 exe 進 stage 這條路**本身行不通**。主專案的 exe（426,881,536 bytes）比 host 建的那支（364,515,328）大 62 MB，模組／外掛集合不同：它啟動時要 `/Paper2D`、`/AudioWidgets` 的資產，host 烘焙的 pak 裡沒有，於是死在 `SharedPointer.h:1133` 的 `IsValid()`，**根本沒走到開卡**。打包版的驗證只能用真的打包做。
+
+## 2026-12-17（遷移改了 slot，卡片還存著舊的 id：那個槽讀成「目錄裡沒有」，於是原作的預設頭髮被畫了出來）
+
+- **現象**：`ref/png/拾光.png` 與 `[Yeeted] HK416.png` 的後腦多出一頂看不出是什麼的東西，卡面上沒有；件數還**變多**（拾光 15 → 20、HK416 35 → 40）。協調者在 1217c 與 1217e 的照片上看到的是「蝴蝶結髮箍不見、多一頂橘色帽子」。
+- **那五件是什麼**：`hair_b/cf_hair_idol_b_00..04`，原作的預設後髮「ロングヘア」。不是髮箍被換掉 —— 五支 exe 的件名對照裡**沒有任何一件「少了」**，髮箍一直都在組，只是被這頭長髮蓋住。
+- **原因（我自己的 `fb6de431e`／`831c0c995` 那條線，兩個洞）**：這兩張卡的後髮槽寫的是 `enimaroah.TwilekHead:990`，而這個安裝有一條 `Migrate enimaroah.TwilekHead:990 -> yamadamod.nohairB:500`，目標是「なし」（`p_dummy`，什麼都不畫）。
+  1. `apply_guid_migrations` 把 resolve 的 **slot 從 990 改成 500**，而卡片自己的 `ChaFileHair.parts[0].id` 仍然是 990 —— 六處「拿卡片存的 id 去找 resolve」的地方（`extract.rs` 髮型兩處、`catalog_textures`、`clothes_texture`、`face_texture`、`outfit_gaps`）就全都找不到了。
+  2. 就算找到了 resolve，**查目錄還是拿 990 去問 `nohairB`**，一樣答不出來。
+  任一個都足以讓那個槽讀成「目錄裡沒有」，而 2026-12-04 之後**「髮型槽目錄裡沒有」是會退回原作預設 id 並畫出來的**（`ChaControl.ChangeHairAsync` 的 `defId={0,1,0,0,0}`）。所以不是「把看不見的東西畫大了」，是**讓它掉進了預設髮那條路**。
+- **修法**：`ResolveInfo` 多記一個 `slot_before_migration`，六處改用同一個 `ResolveInfo::names_card_id`（自己的 slot、local slot，或遷移前的 slot）；查目錄改用 resolve 自己的 slot／local slot。修好後走的是 `skip dummy hair id=990 cat=101 Twilek Head`，一件都不畫。
+- **沒有把 2026-12-04 那條打回去**：「查不到就畫預設髮」只在 `entry=None`（真的答不出來）時才走；這兩張卡答得出來，答案是「なし」。B 線當時拍到的預設髮，前提（「那個 mod 沒裝」）本身就不對 —— 它被遷移到一個**裝著的**「なし」。
+- **我先前的誤判，一併記著**：我用「五支 exe 件數 15/15/20/20/20，差別出現在 `exe-fixed`→`exe-trim` 之間」推論是 `99c1a89df`（微小網格）造成的，並據此告訴協調者「和遷移無關」。**那個推論是錯的** —— 所有 exe 讀的是同一份索引，差別在「那一支有沒有套那條 `Migrate`」，而不是哪一笔網格修正。**按時間窗口推論提交，不如直接問那支 exe 做了什麼**：`OK_DIAG` 的 `native Migrate …` 與 `hair id=… resolve=… entry=…` 兩行一印出來，答案就只有一個。
+- **測試**：`mods::migration_tests::a_migrated_resolve_still_answers_to_the_id_the_card_stores`。反面測試：把 `names_card_id` 裡記住舊 slot 那一項拿掉，它紅在「the card still stores 990」那行。
+- **按件名比，不只按件數**：這一輪的對照卡（`exe-trim` 對修好的 exe）一樣 5、少了 2、多了 0、換了 0。**件數一樣不等於東西一樣**，而這次正好相反 —— 件數變多，東西是錯的。

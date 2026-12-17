@@ -98,12 +98,27 @@ pub(crate) fn migration_entries_from_zipmod(path:&Path)->Vec<MigrationEntry> {
             let old=old.trim();
             if old.is_empty() {continue;}
             let num=|name:&str| info.attribute(name).and_then(|v|v.trim().parse::<i32>().ok()).unwrap_or(-1);
+            // The category is written as a number **or as its name** (`category="co_bra"`). Absent means "any", as
+            // Sideloader has it; a name is resolved; a name nothing knows makes the entry **inert**, never "any" --
+            // that fallback is what moved a gloves slot with a bra migration and lost her glove (list::category_no).
+            let category=match info.attribute("category").map(str::trim).filter(|v|!v.is_empty()) {
+                None=>-1,
+                Some(v)=>match v.parse::<i32>().ok().or_else(||crate::list::category_no(v)) {
+                    Some(c)=>c,
+                    None=>{
+                        eprintln!("ok-extract: migrationInfo category {v:?} in {} is neither a number nor a category \
+                            name; that entry is ignored (applying it to every category is how a bra migration once \
+                            moved a gloves slot)", path.display());
+                        continue;
+                    }
+                },
+            };
             out.push(MigrationEntry{
                 // Sideloader's default when the attribute is missing (`Manifest.cs`).
                 kind:info.attribute("migrationType").map(|k|k.trim().to_owned()).unwrap_or_else(||"Migrate".to_owned()),
                 guid_old:old.to_owned(),
                 guid_new:info.attribute("guidNew").map(|g|g.trim().to_owned()).unwrap_or_default(),
-                category:num("category"),
+                category,
                 id_old:num("idOld"),
                 id_new:num("idNew"),
             });
@@ -188,6 +203,16 @@ pub(crate) fn apply_strip_all_migrations(game:&Path,card:&mut crate::card::CardI
 /// and common: `kks.backport.clothes` has 78 of them) migrates nothing at all. Measured 2026-12-17: of 871 entries
 /// in this installation, 780 are of these two kinds, and 2 of them actually move an id a card in the sweep asks for.
 pub(crate) fn apply_guid_migrations(game:&Path,card:&mut crate::card::CardInfo) {
+    // An OK card's open migrates too, as the game does. It looked for a while as if it must not: once the shared
+    // mods' listings became readable (`okstrict::library_listing`) the open could see
+    // `Migrate ZMX008:71 -> ZMX008.co_bra.AltSlot:71` and `CrowdAPNG/C014` lost her left maid glove, which the pack
+    // holds under `ZMX008`. **That was not migration being wrong at open time, it was one migration being applied to
+    // the wrong category** -- `category="co_bra"` parsed as a number failed and read as "any category", so a bra
+    // migration moved a gloves slot carrying the same id (`migration_entries_from_zipmod`, 2026-12-17). With the
+    // category honoured, measured on the same three cards, migrating at open costs nothing and gains: C014 105 either
+    // way, C083 35 -> 40 parts with no gaps. `OK_OKCARD_MIGRATE=0` turns it off, so one exe can be measured both ways.
+    if crate::profile::var("OK_OKCARD_MIGRATE").as_deref()==Ok("0")
+        && crate::okstrict::active().is_some() && !crate::okstrict::converting() {return;}
     if !strip_all_enabled(game) {return;}
     if card.resolves.is_empty() {return;}
     let mods=game.join("mods");
@@ -200,20 +225,31 @@ pub(crate) fn apply_guid_migrations(game:&Path,card:&mut crate::card::CardInfo) 
         if entries.iter().any(|m|m.kind.eq_ignore_ascii_case("StripAll")) {continue;}
         let installed=|g:&str| !g.is_empty() && crate::modsindex::guid_archive(&mods,g).is_some();
         match choose_migration(&entries,r.slot,r.category_no,installed) {
-            Some((m,true))=>{
-                eprintln!("ok-extract: native Migrate {}:{} -> {}:{} property={}",
-                    m.guid_old,m.id_old,m.guid_new,m.id_new,r.property);
-                // Keep what the card wrote: questions about "the GUIDs this card names" must still be asked with
-                // it, or every OK card naming a migrated mod stops opening (see `ResolveInfo::migrated_from`).
-                r.migrated_from=Some(std::mem::replace(&mut r.mod_id,m.guid_new.clone()));
-                r.slot=m.id_new;
-            }
-            Some((m,false))=>{
-                eprintln!("ok-extract: native MigrateAll guid {} -> {} property={}",m.guid_old,m.guid_new,r.property);
-                r.migrated_from=Some(std::mem::replace(&mut r.mod_id,m.guid_new.clone()));
-            }
-            None=>{}
+            chosen=>{migrate_one_resolve(r,chosen);}
         }
+    }
+}
+
+/// Move one resolve as `MigrateData` moves one `ResolveInfo`; `true` when something moved. Split out so the move
+/// itself -- which fields change and which are remembered -- can be tested without an installation.
+pub(crate) fn migrate_one_resolve(r:&mut crate::card::ResolveInfo,chosen:Option<(&MigrationEntry,bool)>) -> bool {
+    match chosen {
+        Some((m,true))=>{
+            eprintln!("ok-extract: native Migrate {}:{} -> {}:{} property={}",
+                m.guid_old,m.id_old,m.guid_new,m.id_new,r.property);
+            // Keep what the card wrote: questions about "the GUIDs this card names" must still be asked with
+            // it, or every OK card naming a migrated mod stops opening (see `ResolveInfo::migrated_from`).
+            r.migrated_from=Some(std::mem::replace(&mut r.mod_id,m.guid_new.clone()));
+            // The card's own blocks still hold the old id; `names_card_id` is what lets them find this resolve.
+            r.slot_before_migration=Some(std::mem::replace(&mut r.slot,m.id_new));
+            true
+        }
+        Some((m,false))=>{
+            eprintln!("ok-extract: native MigrateAll guid {} -> {} property={}",m.guid_old,m.guid_new,r.property);
+            r.migrated_from=Some(std::mem::replace(&mut r.mod_id,m.guid_new.clone()));
+            true
+        }
+        None=>false,
     }
 }
 
@@ -227,8 +263,17 @@ pub(crate) fn choose_migration<'a>(entries:&'a [MigrationEntry],slot:i32,categor
     // `GetManifest(GUIDNew)`, and there is no manifest with an empty GUID, so such an entry moves nothing -- a test
     // that passed "everything is installed" migrated to the empty GUID until this check sat next to the rule.
     let usable=|m:&&MigrationEntry| !m.guid_new.trim().is_empty() && installed(m.guid_new.trim());
+    // **Strict category equality, with no "any category" at all.** `MigrateData` filters
+    // `x.IDOld == extResolve.Slot && x.Category == extResolve.CategoryNo` (UniversalAutoResolver.cs:1314 of this
+    // installation's decompiled Sideloader) -- and `Manifest.cs` *requires* the attribute on a `Migrate`, throwing
+    // "Category must be specified for migration." when it is absent, so an entry without one could never have loaded
+    // in the game. This used to read `m.category < 0 || ...`, where -1 (an absent **or unparsable** attribute) meant
+    // "every category": `category="co_bra"` failed to parse as a number and a bra migration moved a gloves slot
+    // carrying the same id, losing C014's glove (2026-12-17). A category we cannot place therefore matches nothing.
+    // `MigrateAll` and `StripAll` carry no category or ids at all (`Manifest.cs` builds them from the GUIDs alone),
+    // so they are chosen by their own branches below and never lean on this.
     if let Some(m)=entries.iter().find(|m|m.kind.eq_ignore_ascii_case("Migrate")
-        && m.id_old==slot && (m.category<0||m.category==category) && usable(m)) {
+        && m.id_old==slot && m.category==category && usable(m)) {
         return Some((m,true));
     }
     entries.iter().find(|m|m.kind.eq_ignore_ascii_case("MigrateAll")&&usable(m)).map(|m|(m,false))
@@ -426,6 +471,46 @@ mod migration_tests {
         let both=vec![e("MigrateAll","new.guid",-1,-1,-1),e("Migrate","new.guid",106,5,7)];
         let (m,moves_id)=super::choose_migration(&both,5,106,have).unwrap();
         assert!(moves_id,"the id-moving entry wins"); assert_eq!(m.id_new,7);
+        // ⑧ **A `Migrate` whose category we could not place matches NOTHING -- it is not "any category".**
+        // `MigrateData` compares `x.Category == extResolve.CategoryNo` and `Manifest.cs` makes the attribute
+        // mandatory for `Migrate`, so there is no such thing as a category-less `Migrate` in the game. Reading -1 as
+        // "any" is what moved a gloves slot with a `co_bra` migration and lost C014's glove (2026-12-17).
+        let catless=vec![e("Migrate","new.guid",-1,71,71)];
+        assert!(super::choose_migration(&catless,71,109,have).is_none(),
+            "a Migrate with no placeable category must not fire on a gloves slot");
+        assert!(super::choose_migration(&catless,71,107,have).is_none(), "nor on the bra slot it might have meant");
+        // And the same entry **with** the category it meant does fire, on that category only.
+        let bra=vec![e("Migrate","new.guid",107,71,71)];
+        assert!(super::choose_migration(&bra,71,109,have).is_none(),"co_bra (107) is not co_gloves (109)");
+        assert!(super::choose_migration(&bra,71,107,have).is_some(),"on its own category it still applies");
+    }
+
+    /// A migration moves the slot as well as the GUID, and the card's own blocks keep the id they were saved with --
+    /// so the resolve must still answer to that id, and the catalogue must be asked with the **new** slot. Getting
+    /// either half wrong makes the slot read as "absent from the catalogue", and an absent hair slot is not a bald
+    /// head: the open falls back to the game's default id and **draws** it. That is how `ref/png/拾光.png` grew five
+    /// `cf_hair_idol_b_*` back-hair meshes on a card whose back hair migrates to `yamadamod.nohairB:500` = なし =
+    /// nothing at all, 15 parts becoming 20 (2026-12-17).
+    #[test]fn a_migrated_resolve_still_answers_to_the_id_the_card_stores() {
+        use crate::card::ResolveInfo;
+        let mut resolves=vec![ResolveInfo{
+            mod_id:"enimaroah.TwilekHead".into(),name:"Twilek Head".into(),
+            property:"ChaFileHair.HairBack".into(),slot:990,local_slot:100029432,category_no:101,
+            migrated_from:None,slot_before_migration:None}];
+        let card_stores=990;                                  // ChaFileHair.parts[0].id, as saved
+        assert!(resolves[0].names_card_id(card_stores),"before any migration, by its own slot");
+        let rows=vec![crate::mods::MigrationEntry{kind:"Migrate".into(),guid_old:"enimaroah.TwilekHead".into(),
+            guid_new:"yamadamod.nohairB".into(),category:101,id_old:990,id_new:500}];
+        let chosen=super::choose_migration(&rows,resolves[0].slot,resolves[0].category_no,|g|g=="yamadamod.nohairB");
+        let moved=super::migrate_one_resolve(&mut resolves[0],chosen);
+        assert!(moved,"the migration applies: idOld, category and an installed target all match");
+        let r=&resolves[0];
+        assert_eq!((r.mod_id.as_str(),r.slot),("yamadamod.nohairB",500),"GUID and slot both move, as MigrateData does");
+        assert_eq!(r.slot_before_migration,Some(990),"the slot it came from is remembered");
+        assert!(r.names_card_id(card_stores),
+            "the card still stores 990: lose this and the hair slot finds no resolve and the default hair is drawn");
+        assert!(r.names_card_id(500),"and the new slot answers too");
+        assert!(!r.names_card_id(991),"but not a slot that is neither");
     }
 
     /// The manifest fields themselves, including the shapes this installation really ships.
@@ -441,11 +526,21 @@ mod migration_tests {
                 <info migrationType='Migrate' category='106' guidOld=' old.one ' guidNew=' new.one ' idOld='5199471' idNew='792'/>\
                 <info migrationType='MigrateAll' guidOld='kks.co_top_30'/>\
                 <info guidOld='defaulted.kind' guidNew='x' category='105' idOld='1' idNew='2'/>\
+                <info migrationType='Migrate' category='co_bra' guidOld='named.cat' guidNew='named.new' idOld='71' idNew='71'/>\
+                <info migrationType='Migrate' category='co_nonsense' guidOld='bad.cat' guidNew='bad.new' idOld='9' idNew='9'/>\
                 <info migrationType='StripAll' guidOld='gone'/></migrationInfo></manifest>").unwrap();
             zip.finish().unwrap();
         }
         let got=super::migration_entries_from_zipmod(&zip_path);
-        assert_eq!(got.len(),4,"{got:?}");
+        // Five of the six: the one whose category is neither a number nor a name is dropped, **not** kept as "any".
+        assert_eq!(got.len(),5,"{got:?}");
+        // A category written as its name is the number it stands for (`co_bra` = 107). Before this it parsed as -1,
+        // which `choose_migration` reads as "no category given" -- so a bra migration moved a gloves slot that
+        // carried the same id and the glove vanished (2026-12-17, C014's `o_gloves_maid_01`).
+        let named=got.iter().find(|m|m.guid_old=="named.cat").expect("the named category is kept");
+        assert_eq!(named.category,107,"co_bra is 107, not -1: {named:?}");
+        assert!(!got.iter().any(|m|m.guid_old=="bad.cat"),
+            "an unreadable category must make the entry inert, never 'applies to every category': {got:?}");
         assert_eq!((got[0].kind.as_str(),got[0].guid_old.as_str(),got[0].guid_new.as_str()),("Migrate","old.one","new.one"),
             "ends trimmed like Sideloader's MigrationInfo.cs");
         assert_eq!((got[0].category,got[0].id_old,got[0].id_new),(106,5199471,792));
@@ -453,13 +548,17 @@ mod migration_tests {
         assert_eq!((got[1].kind.as_str(),got[1].guid_new.as_str(),got[1].id_old),("MigrateAll","",-1));
         // No migrationType at all means `Migrate` (Manifest.cs's default), not "ignore it".
         assert_eq!(got[2].kind,"Migrate");
-        assert_eq!(got[3].kind,"StripAll");
+        // By name, not by index: entries added to the fixture must not silently renumber these.
+        assert_eq!(got.iter().find(|m|m.guid_old=="gone").map(|m|m.kind.as_str()),Some("StripAll"));
         // The legacy two-tuple the old table keeps drops an entry with **no** `migrationType` (it requires the
         // attribute), where the original defaults it to `Migrate`. Harmless for what that table is for -- a
         // defaulted kind is never `StripAll` -- but worth pinning so the difference is not read as a bug later.
         let legacy=super::migrations_from_zipmod(&zip_path);
-        assert_eq!(legacy.len(),3,"the legacy parser needs the attribute: {legacy:?}");
-        assert_eq!(legacy[2],("gone".to_string(),"StripAll".to_string()));
+        assert_eq!(legacy.len(),5,"the legacy parser needs the attribute: {legacy:?}");
+        assert!(legacy.contains(&("gone".to_string(),"StripAll".to_string())),"{legacy:?}");
+        // It keeps the unreadable category too, because it does not read categories at all -- harmless for what that
+        // table answers (is this id `StripAll`-ed), and pinned so the difference is not read as a bug later.
+        assert!(legacy.iter().any(|(g,_)|g=="bad.cat"),"{legacy:?}");
         let _=std::fs::remove_dir_all(&root);
     }
 

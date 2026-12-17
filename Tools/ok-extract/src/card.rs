@@ -18,6 +18,22 @@ pub struct ResolveInfo {
     /// migrated mod then fails to open with `okLt guids (…, never asked: …)` (2026-12-17, `klara.png` and
     /// `enimaroah.TwilekHead -> yamadamod.nohairB`; the same trap as the uncensor GUIDs on 2026-11-19).
     pub migrated_from: Option<String>,
+    /// The slot this resolve had **before** `<migrationInfo>` moved it. The card's own blocks keep the id they were
+    /// saved with (`hair_ids`, the clothes and accessory ids), and every lookup that asks "which resolve is this id's"
+    /// compares against the resolve's slot -- so rewriting the slot made the card's id match nothing, the slot read as
+    /// "not in the catalogue", and the open fell back to the game's default id and **drew it**. That is how
+    /// `ref/png/拾光.png` grew five `cf_hair_idol_b_*` back-hair meshes on a card whose back hair migrates to
+    /// `yamadamod.nohairB:500` = なし = nothing at all (2026-12-17). The original rewrites the structure's value
+    /// instead; keeping the old slot here lets `names_card_id` answer for both.
+    pub slot_before_migration: Option<i32>,
+}
+
+impl ResolveInfo {
+    /// Whether this resolve is the one for the id a card's own block stores -- its slot, its local slot, or the slot
+    /// it had before a migration moved it (see `slot_before_migration`).
+    pub fn names_card_id(&self, id: i32) -> bool {
+        self.slot == id || self.local_slot == id || self.slot_before_migration == Some(id)
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -592,7 +608,7 @@ fn parse_resolve_blob(bytes: &[u8], out: &mut Vec<ResolveInfo>) {
         property: map_get(&val, "Property").map(as_str).unwrap_or_default(),
         category_no: map_get(&val, "CategoryNo").map(as_i32).unwrap_or(0),
         name: map_get(&val, "Name").map(as_str).unwrap_or_default(),
-        migrated_from: None,
+        migrated_from: None, slot_before_migration: None,
     });
 }
 

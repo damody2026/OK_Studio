@@ -180,6 +180,28 @@ pub fn library_entry(zip: &str, entry: &str) -> bool {
 }
 /// Under a strict open: the library may serve this archive's listing (a shared mod, or one a shared bundle is in).
 pub fn library_zip(zip: &str) -> bool { shared().is_some_and(|s| s.zip(zip)) }
+
+/// Under a strict open: the library may serve this **directory's** listing -- the folder of a shared mod, or a folder
+/// on the way to one.
+///
+/// `library_path` cannot answer this. A shared folder is listed as `mods/betterpenetration/`, with the trailing
+/// slash, and `whole` asks `key.starts_with(line)`, so the folder's **own** key (`mods/betterpenetration`, no slash)
+/// matches nothing: everything inside it is shared and the folder itself is not. Listing it was then a gap, which
+/// before 2026-12-17 failed the whole open -- `GAMEFS read_dir mods/betterpenetration` is the one thing
+/// `CrowdAPNG`'s C008, C014 and C083 lack, and one per card in all 19 of a 20-card conversion sample.
+///
+/// This serves the **library's own recorded listing** (`gamefs` `st.index.dirs`), never a walk of the real mods tree:
+/// an open may not read that tree (the user, 2026-11-24).
+pub fn library_listing(key: &str) -> bool {
+    // `OK_LIBRARY_LISTING=0` puts the refusal back, so one exe can be measured both ways -- the same method the
+    // migration view's `OK_MIGRATE_VIEW` exists for. Without it, "what did this change cost or gain" needs two builds,
+    // and the comparison quietly becomes two different programs.
+    if crate::profile::var("OK_LIBRARY_LISTING").as_deref() == Ok("0") { return false; }
+    if !(key == "mods" || key.starts_with("mods/")) { return true; }
+    let prefix = format!("{key}/");
+    shared().is_some_and(|s| s.whole(key) || s.lines.iter().any(|l| l.starts_with(&prefix)
+        || (l.ends_with('/') && prefix.starts_with(l.as_str()))))
+}
 /// The active library has a shared-mods list (`shared_mods.txt`); without one nothing under mods/ counts as shared.
 pub fn shared_list_available() -> bool {
     let Some(lib) = crate::oklib::active_dir() else { return false };

@@ -1464,7 +1464,8 @@ pub fn read_dir<P: AsRef<Path>>(path: P) -> io::Result<std::vec::IntoIter<io::Re
             Mode::Replay => {
                 let overlaid = replay_overlay().and_then(|o| o.index.lock().unwrap().dirs.get(&key).cloned());
                 // An OK card's open never lists the library's mods tree (okstrict.rs): only listings its pack holds.
-                if overlaid.is_none() && is_mods_key(&key) && crate::okstrict::active().is_some() && !crate::okstrict::converting() {
+                if overlaid.is_none() && is_mods_key(&key) && crate::okstrict::active().is_some() && !crate::okstrict::converting()
+                    && !crate::okstrict::library_listing(&key) {
                     missing("read_dir", &key);
                     return Err(not_found());
                 }
@@ -1570,6 +1571,14 @@ pub fn begin_card_archives() {
     r.clear();
 }
 
+/// Every archive this process was refused, **never reset**. `OPENED` above is cleared whenever the next card starts,
+/// so a test that asserts "the refusal was counted" is racing every other test in the binary that opens a card: the
+/// gate test failed twice on 2026-12-17 on that one assertion and passed alone both times, which read like "the
+/// change under test broke the gate" and cost a round of looking for it in the wrong place. The per-card sets are
+/// what an open reports; this counter is what a test can stand on.
+static REFUSED_EVER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub fn refusals_ever() -> u64 { REFUSED_EVER.load(std::sync::atomic::Ordering::Relaxed) }
+
 /// **May this archive really be opened right now?**
 ///
 /// While a card is being opened, only three kinds may: the ones the narrow view shows (what the card names), the
@@ -1602,6 +1611,7 @@ fn may_really_open(path: &Path) -> bool {
     let mut slot = OPENED.lock().unwrap_or_else(|e| e.into_inner());
     let first = slot.get_or_insert_with(Default::default).1.insert(norm.clone());
     drop(slot);
+    REFUSED_EVER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     if first {
         let bt = std::backtrace::Backtrace::force_capture().to_string();
         let who: Vec<&str> = bt.lines().map(str::trim)
@@ -2225,6 +2235,7 @@ mod open_gate_tests {
         let root = std::env::temp_dir().join(format!("ok-gate-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let path = decoy(&root, "stranger.zipmod");
+        let refused_before = super::refusals_ever();
         // Outside an open it is an ordinary file and opens.
         super::set_narrow_mods(None);
         assert!(super::open_zip(&path).is_some(), "with no card being opened, nothing is held back");
@@ -2235,9 +2246,11 @@ mod open_gate_tests {
         let from_thread = { let p = path.clone(); std::thread::spawn(move || super::open_zip(&p).is_none()).join().unwrap() };
         assert!(from_thread, "the same holds in a worker thread: the flag is the process's, not the thread's");
 
-        // And the counter saw the refusal, which is what the per-card line reports.
-        let (_, outside) = super::archives_opened();
-        assert!(outside > 0, "a refused archive is counted, or OKOPEN outside= would read 0 while reads were refused");
+        // And the counter saw the refusal, which is what the per-card line reports. Asked of `refusals_ever`, not of
+        // the per-card sets: those are cleared whenever any card starts, and tests run in parallel in one process, so
+        // the old form of this assertion failed on a green gate (2026-12-17, twice; see `REFUSED_EVER`).
+        assert!(super::refusals_ever() > refused_before,
+            "a refused archive is counted, or OKOPEN outside= would read 0 while reads were refused");
         drop(_open);
         std::fs::remove_dir_all(&root).ok();
     }

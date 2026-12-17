@@ -847,7 +847,7 @@ fn catalog_texture_rows_in(
     let resolve = card.and_then(|c| {
         c.resolves.iter().find(|r| {
             r.category_no == cat
-                && (r.slot == id || r.local_slot == id)
+                && r.names_card_id(id)
                 && property.is_none_or(|p| r.property.eq_ignore_ascii_case(p))
         })
     });
@@ -1222,7 +1222,7 @@ mod catalogue_resolve_tests {
     fn resolve(cat: i32, slot: i32, local: i32, guid: &str, property: &str) -> crate::card::ResolveInfo {
         crate::card::ResolveInfo {
             mod_id: guid.into(), slot, local_slot: local, property: property.into(),
-            category_no: cat, name: String::new(), migrated_from: None,
+            category_no: cat, name: String::new(), migrated_from: None, slot_before_migration: None,
         }
     }
 

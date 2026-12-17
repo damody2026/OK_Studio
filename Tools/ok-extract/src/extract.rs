@@ -2419,7 +2419,7 @@ pub(crate) fn extract_session_from_info(
                 continue;
             }
             let resolve = card.resolves.iter().find(|r| {
-                (r.slot == hid || r.local_slot == hid)
+                r.names_card_id(hid)
                     && (r.category_no == cat || (101..=104).contains(&r.category_no))
             });
             let (guid, zip_path, property, display) = if let Some(r) = resolve {
@@ -2432,14 +2432,19 @@ pub(crate) fn extract_session_from_info(
             } else {
                 (String::new(), None, format!("ChaFileHair.parts[{i}]"), String::new())
             };
+            // The slot to ask the catalogue for is the resolve's own, not the id the card stores: a
+            // `<migrationInfo>` moves the slot as well as the GUID (`enimaroah.TwilekHead:990` ->
+            // `yamadamod.nohairB:500`), so asking `nohairB` for 990 answers nothing and the slot reads as "absent",
+            // which sends the open to the game's default hair and draws it (2026-12-17).
+            let (ask_slot, ask_local) = resolve.map_or((hid, hid), |r| (r.slot, r.local_slot));
             let entry = lookup_entry(
                 &vanilla,
                 &mut zip_lists,
                 zip_path.as_deref(),
                 &guid,
                 cat,
-                hid,
-                hid,
+                ask_slot,
+                ask_local,
             );
             if std::env::var("OK_DIAG").is_ok() {
                 eprintln!(
@@ -4355,7 +4360,7 @@ fn lists_stage(game_root: &Path, parsed_card: &Option<CardInfo>, outfit: i32, ou
         for (i, &hid) in card.hair_ids.iter().enumerate().filter(|_| hair_and_accessories) {
             if hid == 0 { continue; }
             let cat = 101 + i as i32;
-            let resolve = card.resolves.iter().find(|r| (r.slot == hid || r.local_slot == hid) && (r.category_no == cat || (101..=104).contains(&r.category_no)));
+            let resolve = card.resolves.iter().find(|r| r.names_card_id(hid) && (r.category_no == cat || (101..=104).contains(&r.category_no)));
             let (guid, zip_path) = resolve.map_or((String::new(), None), |r| (r.mod_id.clone(), guid_path(&guid_index, &r.mod_id).cloned()));
             let Some(entry) = lookup_entry(&vanilla, &mut lists, zip_path.as_deref(), &guid, cat, hid, hid) else { continue };
             if is_dummy_part(&entry.main_data, Some(&entry.name)) { continue; }

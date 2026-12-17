@@ -96,7 +96,7 @@ pub(crate) fn of_outfit(card: &CardInfo, outfit: i32, vanilla: &ChaListCatalog, 
     for (i, &id) in card.hair_ids.iter().enumerate() {
         if id == 0 || id == TAKEN_OFF { continue; }
         let category = 101 + i as i32;
-        let resolve = card.resolves.iter().find(|r| (r.slot == id || r.local_slot == id) && (101..=104).contains(&r.category_no));
+        let resolve = card.resolves.iter().find(|r| r.names_card_id(id) && (101..=104).contains(&r.category_no));
         let guid = resolve.map_or("", |r| r.mod_id.as_str());
         let zip = resolve.and_then(|r| crate::guid_path(index, &r.mod_id));
         if crate::lookup_entry(vanilla, &mut lists, zip.map(PathBuf::as_path), guid, category, id, id).is_none() {

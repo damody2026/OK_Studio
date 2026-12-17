@@ -2633,7 +2633,7 @@ mod matching_id_tests {
         vanilla.by_id.insert((106, 7), row(106, 7, "chara/co_bot_00.unity3d"));       // a plain vanilla row
         let card = |rows: &[(i32, i32)], guid: &str| crate::card::CardInfo {
             resolves: rows.iter().map(|(cat, slot)| crate::card::ResolveInfo { mod_id: guid.to_owned(),
-                slot: *slot, local_slot: *slot, property: String::new(), category_no: *cat, name: "x".into(), migrated_from: None }).collect(),
+                slot: *slot, local_slot: *slot, property: String::new(), category_no: *cat, name: "x".into(), migrated_from: None, slot_before_migration: None }).collect(),
             ..Default::default() };
 
         // 1. the id is there and the row is not a plain vanilla one -> "Missing mod detected but matching ID found"
