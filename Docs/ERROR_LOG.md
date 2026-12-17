@@ -30314,3 +30314,99 @@ refused to open d:/…/def/[def] kaguya eye set.zipmod: this card's open does no
 規矩兩條：
 - **一個步驟自己填進去的 GUID，和管制檔案的視野要在同一個地方決定。** 現在只有 `mods::compatibility_resolves` 決定「相容解析會用到哪些檔」，`card_zipmods` 與解析步驟都讀它，不各算一次。
 - **守門要跑在產品跑的地方。** CLI 以遊戲為根、又有共用 mod 作答時，正好是這個錯的盲區；這一類檢查要走讀卡器的入口，或至少要有一個「視野拒絕了解析選中的檔」的警報——那個組合必然是我們的錯，不是卡片的。
+
+## 2026-12-17 F 組：讀卡器 PageFault 調查裡的四個坑
+
+1. **把正常載入讀成「卡住」，殺了自己的讀卡器（d 臂）**。我拿「過了幾分鐘」的系統提示推時間，判斷讀卡器卡死而結束它；實際上它在正常載入。數據 `runs-d.tsv` 已更正並告知協調者。**看時間一律 `date` 實讀，不要用提示推算**；判斷「卡住」要看 log 最後一行的時間戳與 CPU 是否還在動。
+2. **GPU 當機後讀卡器不退出，驅動等了 608 秒才判定**。log 早已寫出 `PageFault at VA`，但驅動只看行程在不在、開卡逾時設 600 秒。改成：開卡逾時 90 秒，每次開卡後與停留後讀 log，出現 `GPU crash detected` 或 `PageFault at VA` 就算當機，按自己啟動時記下的 PID 結束它。**當機的判定看 log，不看行程是否還在**。
+3. **補 null 的第一版改了 tier 1 硬體的行為**。`BuildSRVTable` 多傳 ShaderCount 後，tier 1（本來就寫滿整段真實 view）也會把超出的格子改成 null；另外 `CleanSlots` 把寫成 null 的格子也標成乾淨，下一支用同一 root signature、SRV 較多的 shader 會不重建表而讀到 null（協調者審 diff 時抓到）。改成：只在開關打開時傳 ShaderCount，且只清 `min(SlotsNeeded, ShaderCount)` 格。**加一個「多寫一點」的修法，要逐一確認每個下游（dirty 遮罩、residency、transition、其他 tier）看到的是什麼**。
+4. **守門「清之前一直是 0」不代表守門有在做事**。換區塊修法開著時，舊區塊在 pending 那兩幀就被回收清空，清之前、清之後都是 0——分不出「守門有效」與「守門量不到」。補了一段 swap=0 的反面測試（同一支 stage）：24 次交回裡 7 次清之前 >0（2～98 槽），守門當場報 FAIL。**守門要先在沒修的情況下拍到一次 >0，才算數**（Docs/MEASUREMENT_RULES.md 的反面測試）。
+
+## 2026-12-17 F 組：讀卡器殘留的 GPU PageFault（E6753E1E… fragment_02 @ 0x45f90）——根因、量法、被推翻的猜測
+
+**根因（量到的部分）**：當機時 GPU 讀到的描述子，躺在一個全域 online view 區塊裡；那塊被某個 context 在幾幀內寫完表後就**閒置了 628～7276 幀**，沒交回也沒清空（引擎只在區塊交回、回收時清，`D3D12.ClearRecycledOnlineDescriptors`）。這段期間它指的貼圖被釋放、貼圖所在的 64 MB pool heap 也交回了；之後某次繪製讀到它 ⇒ device removed。四次基線當機都是這個模式。至於「繪製為什麼會讀到不是自己的表的格子」沒量到，最可能是硬體會預取表附近的描述子（推測）。
+
+**量法**：引擎加影子表（`D3D12.OK.DescriptorShadow`，預設關；需 `D3D12.TrackAllAllocations=1`）記下每個 online 槽指到哪段 GPU 位址、哪張表、哪幀、哪個區塊與 context；當機時 `LogPageFaultData` 先印出「哪些槽指到 fault 位址」與前後 32 槽、前後 256 槽內起始的表。正面對照：開完第一張卡就對一張活著的貼圖查一次，必須有 HIT 才信後面的「0」。釋放時間靠追蹤的 FrameID，與影子表用同一個 frame fence。
+
+**被推翻的猜測**：
+- 「讀到表裡宣告了、沒寫的那段」（root signature 宣告 64 格、只寫 2～10 格）：第 3 次當機的 HIT 在表的 index 0，是寫過的格子 ⇒ 補 null（宣告範圍全寫）不是解，沒有進版。
+- 「context 跨幀沿用舊的 table handle」：新 command list 一定 `SRVCache.DirtyAll()`、`LastSetViewHeap=nullptr`，表全部重建。
+- 「不要交回空 pool heap 就好」：峰值量到 texture allocator 1 GB，會多佔約 1 GB 顯存，不採用。
+- 「量具開著時那 1～3.5 ms 是修法的成本」：關掉量具後同一修法每幀最長 62 µs，那是影子表自己逐槽刪 map 的成本。
+
+**修法**（`D3D12.OK.SwapBlocksBeforePoolRelease`，Config/DefaultEngine.ini 開，街區的命令列關）：pool heap 或 committed 貼圖要釋放前，世代 +1、每個 context 下次配表時換新區塊；等兩幀，把所有舊世代區塊（閒置的、等回收的）整塊寫 null（每幀至多 2 塊），才真的釋放。守門：真的放掉那刻數「整個 online heap 裡仍指到它的槽」，修後必須 0；swap=0 的反面測試 24 次交回裡 7 次 >0。結果：基線 90 次開卡 4 當 → 修後 GC=10 加量具 90 次 0 當、上線設定 110 次 0 當。
+
+**已知缺口**：committed **buffer** 不延後釋放（數量多且小）。量具印出「committed 釋放時仍被指到」與種類（BUFFER／texture）；整晚只看到 1 次、5 槽、6.25 MB（＝1280×1280×4，看大小像貼圖，當時沒印種類，之後的量具會印）。
+
+## 2026-12-18 一個 GUID 都沒點名的卡，相容解析挑中的 zipmod 全被視野擋掉——而它靜靜退回遊戲預設，看起來像一個完整的角色
+
+`card_zipmods` 開頭有一行 `if wanted.is_empty() { return Vec::new(); }`（`oklib.rs`，`wanted` 是卡片自己點名的
+GUID）。它下面兩段，才是把「**遷移**會改寫到的 GUID」與「**相容解析**會挑中的 archive」放進窄視野的地方。於是
+**一張卡片一個 GUID 都沒點名時，那兩段永遠走不到**：解析在開卡裡照樣挑中了安裝裡的 zipmod，視野隨即把它擋在
+外面（`refused to open`），部件就沒了。而**一個 GUID 都沒點名的卡，正是最需要相容解析的那一群**——使用者抱怨
+的「舊卡缺頭髮／衣服／配件」幾乎都掉在這裡。
+
+讀卡器裡 `RWBY - YangXiaoLong` 一張卡就有 **11 條 `OUR BUG`**（`[dak] Dak Hair v3.1`、`[Nyako]Bronya Star-rail`
+都在內），可見件數 26，後髮是遊戲預設的 `cf_hair_idol_b_00..04`，而她的卡要的是 `cf_hair_b_113_*`。
+
+**它藏這麼久的原因，是它不像壞掉**：`[dak] Dak Hair` 被擋掉之後畫面上**不是缺一塊，而是換成遊戲預設後髮**——
+一個完整、不難看的角色。沒有警報、沒有破圖，不把畫面和卡面擺在一起就發現不了（E 組讀卡加速那條線的觀察）。
+
+修法：提早返回拿掉，只讓「問 `find_guids`」那一段在空集合時跳過（**問題集一字未動**：那組 GUID 是 OK 卡錄著的
+問題，多問一個就會讓每張點名 mod 的 OK 卡打不開，2026-11-19 的同一個陷阱）。遷移與相容兩段照跑。產品入口
+（`part-list --reader`）的前後：YangXiaoLong **31 → 48 件**、後髮換成 `cf_hair_b_113_00..03`、`accessory4` 回來
+（4 件 `25_hair_0.1_0_0` ＝ Bronya 那一列的 4 個網格）、`OUR BUG` **11 → 0**；`RWBY - WeissSchnee` **34 → 43**。
+反面測試是開關 `OK_EMPTY_VIEW_SHORTCUT=1`：放回那一行，那些部件必須再次消失。
+
+### 同一晚的第二課：量了一整晚，量的都不是產品走的那條路
+
+這個根因之所以拖到天亮，是因為前面每一次量測都跑在**使用者不會走的入口**上。同一張 YangXiaoLong：
+
+| 入口 | 件數 |
+|---|---|
+| `--oklib part-list <庫> <卡>`（把庫當參數傳） | 43 |
+| 同上加 `OK_READER_LIB=<庫>` | 30 |
+| 真的讀卡器（StudioPhoto1218a） | **26** |
+
+而產品的入口是 `FOkSession::Open` → `OKPrepareCardEnvironment`（只設 `OK_BASE_LIBRARY`）→
+`ok_session_open(遊戲根, 卡片, 套別)` → `ffi::session_open` → `oklib::open_original_card`：**沒有庫參數**。所以
+前兩條都不是它。`OK_READER_LIB` 是其中最會騙人的一個——名字叫 reader，呼叫時卻把庫當成 *game* 根傳進去——已經
+刪掉，改成 `part-list --reader`，並在開卡**之後**印一行 `PARTLISTMOUNT`（印在開卡之前每張卡都說
+`fallback_installation=(none)`，因為掛載是開卡內部才建立的，這個我自己也踩了一次）。
+
+### 同一晚的第三課：三次「問錯了，所以每一個答案都是否定」
+
+一個晚上同一個形狀踩了三次，每一次的輸出都**像一張合理的表**：
+
+* `asset-check` 吃的是 zipmod，餵它庫目錄 ⇒ 對什麼都答 `no-archive`，**連原作身體 bundle 都說沒裝**，一張
+  「11 張卡／155 槽全是第③類」的表因此作廢。
+* `bundle_archives` 走 `for_tree`，CLI 裡沒有啟用的庫 ⇒ 沒有資料庫 ⇒ 每一條都答 `none`。
+* `list_slot_archive_unfiltered` 加了 `is_file()` 守衛 ⇒ 庫的 `mods/` 是虛擬的，於是**每一次查詢都回 None**，
+  而「RubyRose 回到 41 件」看起來像修好了，其實是什麼都沒解析。
+
+唯一抓得到它的辦法，是**拿一個答案已知的東西去問**（反面測試）。另外兩個同形狀的：只看**件數**下結論（45→43
+讀成「掉件」，其實是五件錯的下去、三件對的上來，要看**網格名字**才分得出來）；以及一支比對腳本的樣式寫錯
+（`PARTLIST` 後面是空格不是 tab），十二張卡全印成「OUT 空、IN 空」而件數有變——**自相矛盾才讓它被一眼抓到**，
+若當初只印 OUT，那份輸出會長得像「沒有東西被拿掉」，完全合理也完全錯。
+
+### 補記：共用工作樹裡「編不過」和「改到一半」不是同一件事
+
+同一晚（2026-12-18 凌晨），開卡加速那條線在 `Tools/vendor/unity-asset-binary` 加了一個模組、在 `Tools/ok-extract/src/unity.rs` 加了呼叫端，**路徑寫錯**（`bundle::block_stats`，而它在 `bundle::types::block_stats`；`bundle/mod.rs` 只 re-export 選定的幾項）。發現後他修了、丟去背景建置，**然後去回別的訊息**——樹在那段時間是壞的，約十分鐘。另一條線的驗收就撞在那個窗口上：`cargo check` 兩種都過（跑在那筆之前幾分鐘），`cargo build --release` 炸。
+
+他自己的結論，照抄：
+
+> 我真正的錯不是寫錯路徑，是寫錯之後還繼續做別的事。共用工作樹裡「編不過」和「改到一半」不一樣：改到一半只擋住我，**編不過擋住所有人**，包括正要打包的那一組。
+
+AGENTS.md 的「不能讓別組編譯失敗」只說了結果，沒說**破壞窗口的長度也是損害的一部分**。可執行的版本是：**跨檔的改動（vendor ＋ 呼叫端、`.Build.cs` ＋ 原始碼）先把兩邊一起 check 過，再去碰別的事**；真要留一個壞狀態，先敲會踩到的人。
+
+**判準是「這個改動會不會讓別的檔編不過」**，不是「每次改完都 check」（那會變成一句空話）：只動一個檔的內部，照常；
+**一旦跨檔（新模組、新 pub 項目、改簽章、改 vendor 的 export），在 check 過之前不要結束回合、不要去回訊息**——
+壞掉的窗口有多長，取決於多久沒回頭看它。
+
+撞上的那一方做對的兩件（也記著）：**沒有 `git stash`**——那會動到別人的檔，而對方會以為自己的改動憑空消失，去懷疑別的東西；以及**貼錯誤原文加 `git status`**，讓對方一眼認出是自己的，不必先排除別人。
+
+### 同一晚的第四課：前後各跑一次，否則別人的既有失敗會記到你頭上
+
+OK 卡抽驗（`ok_cards.lua verify CrowdAPNG --sample 10`）在這筆改動前後**都是 11 張 1 失敗**（`C050` outfit 3 的 `okLt` 缺口）⇒ 那張的失敗是既有的。只跑改後那一次，`1 failed` 會被算到改動頭上，然後去修一個不是自己造成的東西。
+
+而第一次跑那支抽驗時，它用的是 `Tools/ok-extract/target/release/ok-extract.exe`（工具的預設），那支是另一條線建的，**根本沒測到待驗的改動**。同一晚「量到的不是我以為的東西」第三次：舊 exe、共用 exe、工具預設的 exe。抽驗報告因此固定印 **exe 路徑與 mtime**。

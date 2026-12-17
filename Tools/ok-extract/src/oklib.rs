@@ -3012,7 +3012,22 @@ fn migration_targets(
 
 pub fn card_zipmods(game: &Path, card: &Path) -> Vec<PathBuf> {
     let wanted = card_wanted_guids(card);
-    if wanted.is_empty() { return Vec::new(); }
+    // **A card that names no GUID at all still needs a view**, and it is the card that needs it most. Returning
+    // early here was the whole of the bug behind "old cards lost their hair, clothes and accessories": the two
+    // sections below put the archives that a *migration* and a *compatibility resolve* will choose into the view,
+    // and both were unreachable for exactly the cards whose slots carry a bare id and no GUID. The reader then
+    // refused every archive the resolve named -- 11 of them on `RWBY - YangXiaoLong` (`[dak] Dak Hair v3.1`,
+    // `[Nyako]Bronya Star-rail` among them), and she came out with the game's **default** back hair over a card
+    // that asks for `cf_hair_b_113_*`. Not as a hole: as a complete-looking character, which is why it went
+    // unnoticed (product reading, StudioPhoto1218a, 2026-12-18).
+    // Only the question below is skipped when the set is empty, and it is skipped rather than asked with an empty
+    // set on purpose: that question is one an OK card records (`okstrict`/`tree_answers`), so asking a different
+    // one would make every OK card that names a mod stop opening.
+    // `OK_EMPTY_VIEW_SHORTCUT=1` puts the early return back, which is how the before/after is measured with one
+    // build on one entry -- and is the reverse test for the gate below: with it set, a card that names no GUID must
+    // lose those parts again.
+    let no_named_guids = wanted.is_empty();
+    if no_named_guids && crate::profile::var("OK_EMPTY_VIEW_SHORTCUT").as_deref() == Ok("1") { return Vec::new(); }
     // **Where a migration will send a slot has to be in the view too.** `<migrationInfo>` rewrites a legacy GUID to
     // a new one *inside* the open (`mods::apply_guid_migrations`), long after this view is fixed, so the archive
     // that holds the new id was "not named by this card" and the gate refused to open it: the migration fired, the
@@ -3029,7 +3044,8 @@ pub fn card_zipmods(game: &Path, card: &Path) -> Vec<PathBuf> {
     // uncensor GUIDs on 2026-11-19, which I walked straight back into (caught by
     // `appearance::properties` opening `StreetHeroines/klara.png`, 2026-12-17). The migration targets are therefore
     // fetched **beside** it, by a point query against the index, which records nothing.
-    let found = crate::mods::find_guids(&game.join("mods"), Some(&wanted));
+    let found = if no_named_guids { Default::default() }
+        else { crate::mods::find_guids(&game.join("mods"), Some(&wanted)) };
     // **The reading, printed by the program.** Scraped off the other log lines it came out wrong: only the ids with
     // no answer are mentioned there, so a card that names 40 and places 37 reads as "names 3, misses 3" (the KK1
     // table of 2026-12-17 said every card named 0-3). The counts are the card's own resolve list plus the
@@ -4864,17 +4880,37 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             };
             for card in &cards {
             let card = card.clone();
-            // `OK_READER_LIB=<library>`: open it the way the reader opens an original card -- the library **and**
-            // the installation's zipmods (`open_with_zipmods`), which is neither of the two arms a single root
-            // gives. The arms disagree on this card: with the game alone the bottom is the zipmod's
-            // `cf_bot_succubus_d_*`, with the library alone the slot is empty, and the reader draws a third thing
-            // (`cf_bot_succubus_n_base`, a mesh that is in the bundle but not in the prefab the card names). A
-            // configuration nobody can reproduce from the command line is a configuration nobody can argue about
-            // (2026-12-17).
-            let session = match std::env::var_os("OK_READER_LIB") {
-                Some(reader_lib) => crate::oklib::open_with_zipmods(
-                    std::path::Path::new(&reader_lib), &lib, &card, outfit),
-                None => crate::session::open(&lib, Some(&card), outfit),
+            // `--reader`: **the entry the reader itself uses**, and the only arm whose numbers describe the
+            // product. `FOkSession::Open` (KKRustExtract.cpp) does two things: `OKPrepareCardEnvironment` points
+            // OK_BASE_LIBRARY at `Content/IndependentResources/base_v1` when it is empty, then
+            // `ok_session_open(game_root, card, outfit)` -> `ffi::session_open` -> `oklib::open_original_card`.
+            // Note what it does NOT pass: a library argument. Every other arm here hands the library in as a
+            // parameter and gets a different configuration, which is how one night produced three part counts for
+            // one card (43 with the game as root, 30 under OK_READER_LIB, and the product's own, unmeasured).
+            // `OK_READER_LIB` was the worst of them -- the name said reader and the call passed the library in as
+            // the *game* root -- so it is gone rather than left to mislead the next person (2026-12-18).
+            let session = if args.iter().any(|a| a == "--reader") {
+                std::env::set_var("OK_BASE_LIBRARY", &lib);
+                // Say which roots this open is on, so a reading can never again be attributed to the wrong one.
+                println!("PARTLISTROOTS game={} OK_BASE_LIBRARY={} card_dir={} fallback_installation={}",
+                    game.display(), lib.display(),
+                    card.parent().unwrap_or(std::path::Path::new("")).display(),
+                    crate::gamefs::fallback_installation().map_or("(none)".to_owned(), |p| p.display().to_string()));
+                let opened = match crate::oklib::open_original_card(game, &card, outfit) {
+                    Some(result) => result,
+                    None => Err("the reader's own entry declined this card: open_original_card takes original \
+                        cards only (an OK card or a portable pack goes down another path)".to_owned()),
+                };
+                // **After** the open, because the open is what mounts the fallback: printed before it, the line
+                // above says `(none)` for every card and invites exactly the wrong conclusion (2026-12-18).
+                let (zips, card_dirs) = crate::gamefs::fallback_summary();
+                println!("PARTLISTMOUNT fallback_installation={} named_zipmods={zips} card_dirs={card_dirs} \
+                    zipmod_data_used={} say={}",
+                    crate::gamefs::fallback_installation().map_or("(none)".to_owned(), |p| p.display().to_string()),
+                    crate::gamefs::fallback_used(), crate::oklib::LAST_OPEN.lock().unwrap());
+                opened
+            } else {
+                crate::session::open(&lib, Some(&card), outfit)
             };
             let session = match session {
                 Ok(s) => s,
@@ -6227,6 +6263,29 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                 }
             } else {
                 println!("OKASSET no-bundle\t{}\t{main_ab}\t{main_data}", zip.display());
+            }
+        }
+        "bundle-archive" => {
+            // bundle-archive <mods dir> <abdata/...unity3d>…: which installed archives carry that bundle, from the
+            // index alone (a point query, no tree walk). **This is the question "is the asset installed at all",
+            // and it decides what a list row that names a missing bundle means**: the original keeps such a row
+            // (`Lists.cs` LoadListInternal gates only on `ListInfoBase.Set` -- which always returns true -- and on
+            // the id being free; `ListInfoBase.Set` never looks at MainAB) and then draws nothing when the load
+            // fails (`ChaControl.LoadCharaFbxDataNoAsync` -> `actObj(null)`). So "row present, bundle absent" is
+            // not our bug, and "row present, bundle present, nothing drawn" is.
+            //
+            // `asset-check` is the other half (what is inside ONE archive) and it takes a zipmod path; giving it a
+            // library directory makes it print `no-archive` for everything, the vanilla body bundle included
+            // (2026-12-17, and it invalidated a whole classification table before a reverse test caught it).
+            let lib = PathBuf::from(args.get(1).ok_or("library directory required (it holds mods_index.db)")?);
+            let mods = PathBuf::from(args.get(2).ok_or("mods directory required")?);
+            for bundle in &args[3..] {
+                let found = crate::modsindex::bundle_archives_in(&lib, &mods, bundle);
+                if found.is_empty() {
+                    println!("OKBUNDLE none\t{bundle}\tno installed archive carries it");
+                } else {
+                    for path in &found { println!("OKBUNDLE has\t{bundle}\t{}", path.display()); }
+                }
             }
         }
         "mod-list" => {

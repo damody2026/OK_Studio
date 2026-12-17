@@ -4340,7 +4340,12 @@ fn lists_stage(game_root: &Path, parsed_card: &Option<CardInfo>, outfit: i32, ou
         select_card_top_subparts(card, outfit, selected_top_type,
             &vanilla, &mod_catalog, &guid_index));
     if let Some(card) = parsed_card.as_ref() {
-        crate::outfit_gaps::log("opening", outfit, &crate::outfit_gaps::of_outfit(card, outfit, &vanilla, mod_catalog, &guid_index));
+        // Each gap carries WHY it is one (`classify_reasons`, point queries only), because "this part is missing"
+        // and "the mod you lack is X" and "that mod has no such id" and "we failed to draw it" are four different
+        // things to the player, and only the last is ours to fix.
+        let mut gaps = crate::outfit_gaps::of_outfit(card, outfit, &vanilla, mod_catalog, &guid_index);
+        crate::outfit_gaps::classify_reasons(game_root, &mut gaps, mod_catalog, &guid_index);
+        crate::outfit_gaps::log("opening", outfit, &gaps);
     }
     let mut state_types = std::array::from_fn(|kind| selected_clothes.as_ref()
         .and_then(|slots| slots[kind].as_ref())

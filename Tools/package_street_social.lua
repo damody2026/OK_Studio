@@ -241,6 +241,9 @@ local function main()
   -- the HairDeck weights, a third-party license text; Tools/package_studio_release.lua).
   p:opt("--extra", { multiple = true })
   p:flag("--program-only")
+  -- --stage-as <name>.stage: the stage's folder name in the package (OK Studio packs Studio.stage every version, so
+  -- an update replaces the files in place instead of adding a whole new stage folder; Docs/PACKAGE_UPDATE.md).
+  p:opt("--stage-as")
   local a = p:parse(arg)
   if a.program_only and a.cards then error("--program-only takes no --cards (cards are resources)", 0) end
   local skip_groups = (a.skip_group and #a.skip_group > 0) and a.skip_group or (a.studio and STUDIO_SKIP or { "h-voices", "studio-scenes" })
@@ -261,7 +264,11 @@ local function main()
   -- The files: {source, destination relative to out}.
   local plan, bytes = {}, 0
   local function add(src, rel) plan[#plan + 1] = { src, rel } end
-  local stage_rel = "Saved/StreetSocial/Build/" .. path.name(stage)
+  local stage_name = a.stage_as or path.name(stage)
+  if not stage_name:match("^[%w_%-]+%.stage$") or street_stage.is_studio(stage_name) ~= street_stage.is_studio(path.name(stage)) then
+    error("--stage-as " .. stage_name .. ": a <name>.stage of the same kind as " .. path.name(stage), 0)
+  end
+  local stage_rel = "Saved/StreetSocial/Build/" .. stage_name
   for _, f in ipairs(files_under(path.join(stage, "Windows"), function(r)
     return r == "OpenKoikatsu/Content/IndependentResources" or r == "OpenKoikatsu/Content/KKPreview" or r:match("^OpenKoikatsu/Saved")
       or r == "OpenKoikatsu/Content/CharacterCards" -- the scene editor's junction to this checkout's cards (run_scene_editor.lua)
@@ -548,7 +555,7 @@ local function main()
     say("Resources: " .. RESOURCES_FILE .. " (version " .. tostring(back.version) .. "; " .. table.concat(names, ", ") .. ")")
   end
   path.write_text(path.join(out, "PACKAGE.json"), json.encode(json.object({ { "schema", 1 }, { "made", os.date("!%Y-%m-%dT%H:%M:%SZ") },
-    { "stage", path.name(stage) }, { "commit", util.strip(proc.run({ "git", "-C", root, "rev-parse", "HEAD" }, { capture = true }).stdout) },
+    { "stage", stage_name }, { "commit", util.strip(proc.run({ "git", "-C", root, "rev-parse", "HEAD" }, { capture = true }).stdout) },
     { "mode", a.studio and "studio" or "street" }, { "kind", kind }, { "private", a.private and true or false },
     { "skip_groups", json.array(a.private and skip_groups or {}) }, { "maps_in_paks", json.array(report.maps) },
     { "mods", mod_count },

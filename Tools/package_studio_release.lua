@@ -348,7 +348,9 @@ DIRTY_AT_PREFLIGHT = {}
   -- 7. package
   say("7/8 package -> ", win(out))
   local pargs = { "--studio", "--private", "--mods", win(packages),
-    "--readme", "Docs/OK_STUDIO_MOD_PACKAGE.md", "--stage", win(stage), "--out", win(out) }
+    "--readme", "Docs/OK_STUDIO_MOD_PACKAGE.md", "--stage", win(stage), "--out", win(out),
+    -- the same stage folder name every version, so an update replaces files in place (Docs/PACKAGE_UPDATE.md)
+    "--stage-as", "Studio.stage" }
   local function extra(src, dest) pargs[#pargs + 1] = "--extra"; pargs[#pargs + 1] = win(src) .. "=" .. dest end
   if a.program_only then
     -- No original data, cards or weights (package_street_social.lua --program-only stops on any); the licenses are the
@@ -372,6 +374,29 @@ DIRTY_AT_PREFLIGHT = {}
   -- 8. self-check
   say("8/8 self-check")
   local problems = {}
+  -- Every program the self-check runs has a time limit: HairDeck generation 20 minutes, anything else 10. A step that
+  -- runs out is a FAIL naming the step, so nobody has to watch it (2026-12-17 g: the first self-check sat 1 h 50 min
+  -- with nothing written, and only a rerun got through; which step it stopped in was never known).
+  local real_run = proc.run
+  proc.run = function(cmd, opts)
+    opts = opts or {}
+    local limit = opts.selfcheck_limit or 600
+    -- test hook: a short limit, so the time-limit FAIL can be seen once (Docs/MEASUREMENT_RULES.md, negative tests)
+    local test_limit = tonumber(os.getenv("OK_SELFCHECK_TEST_LIMIT") or "")
+    if test_limit then limit = test_limit; opts.timeout = nil end
+    if not opts.timeout or opts.timeout > limit then opts.timeout = limit end
+    local exe = type(cmd) == "table" and path.name(cmd[1] or "?") or tostring(cmd)
+    local what = type(cmd) == "table" and (exe .. " " .. table.concat(cmd, " ", 2, math.min(#cmd, 4))) or exe
+    say("  self-check step: ", what)
+    local t0 = os.time()
+    local r = real_run(cmd, opts)
+    local took = os.time() - t0
+    if not r.ok and took >= opts.timeout - 2 then
+      problems[#problems + 1] = ("self-check step stopped at its time limit (%d s): %s%s"):format(opts.timeout, what,
+        opts.stdout_file and (" (log " .. win(opts.stdout_file) .. ")") or "")
+    end
+    return r
+  end
   -- Findings that are real but not this package's to fix: they do not fail the run, and they are not allowed to
   -- disappear into a plain "ok" either (selfcheck.txt and the passing line both carry them).
   local notes = {}
@@ -379,8 +404,9 @@ DIRTY_AT_PREFLIGHT = {}
     if rel == nil then return end
     if not path.exists(path.join(out, rel)) then problems[#problems + 1] = (what or "missing") .. ": " .. rel end
   end
-  local stage_rel = "Saved/StreetSocial/Build/" .. stage_tag .. ".stage"
   local manifest = json.decode(path.read_text(path.join(out, "PACKAGE.json")))
+  -- the stage's name in the package (Studio.stage since 2026-12-18; older packages carry their tag)
+  local stage_rel = "Saved/StreetSocial/Build/" .. (manifest.stage or (stage_tag .. ".stage"))
   -- A program-only package (made now, or zipped now with --zip-only): no resources in it, checked against a full one.
   local program = a.program_only or manifest.kind == "program"
   for _, rel in ipairs({ "OKStudio.cmd", "CardReaderDevelopment.cmd", "WriteMcpConfig.cmd", "PACKAGE.json", "OK_STUDIO_MOD_PACKAGE.md",
@@ -492,7 +518,7 @@ DIRTY_AT_PREFLIGHT = {}
     if path.is_file(exe) and card then
       say("  HairDeck generate on ", path.name(card), " (CPU)")
       local r = proc.run({ win(exe), "generate", "--image", win(card), "--out", win(test) },
-        { stdout_file = log, merge = true, env = { HAIRDECK_ROOT = false, RAYON_NUM_THREADS = "8" }, timeout = 900 })
+        { stdout_file = log, merge = true, env = { HAIRDECK_ROOT = false, RAYON_NUM_THREADS = "8" }, timeout = 1200, selfcheck_limit = 1200 })
       local text = path.is_file(log) and path.read_text(log) or ""
       local used = text:match("weights ([^\r\n]+)")
       local inside = used and path.norm(used):lower():sub(1, #out + 1) == (out:lower() .. "/")
@@ -774,6 +800,7 @@ DIRTY_AT_PREFLIGHT = {}
   for _, m in ipairs(manifest.maps_in_paks or {}) do
     if not (m:match("Maps/Entry%.umap$") or m:match("Template_Default%.umap$")) then problems[#problems + 1] = "a game map is in the paks: " .. m end
   end
+  proc.run = real_run
   if #problems > 0 then
     path.write_text(path.join(logs, "selfcheck.txt"), table.concat(problems, "\n") .. "\n")
     fail("self-check failed:\n  - " .. table.concat(problems, "\n  - "))

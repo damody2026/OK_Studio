@@ -805,11 +805,24 @@ pub fn list_slot_archive(mods_dir: &Path, category: i32, slot: i32) -> Option<(S
 /// was fixed but because nothing resolved (2026-12-17). Whether the archive can be read is the view's business,
 /// and a view that refuses one of these says so loudly (`gamefs::narrow_allows_archive`).
 pub fn list_slot_archive_unfiltered(mods_dir: &Path, category: i32, slot: i32) -> Option<(String, PathBuf)> {
-    let mods_dir = &effective_tree(mods_dir);
-    let db = for_tree(mods_dir)?;
+    let tree = &effective_tree(mods_dir);
+    let db = for_tree(tree)?;
     let mut rows = db.list_slot_rows(category, slot);
     rows.sort_by(|a, b| guid_order(&a.0, &b.0).then_with(|| a.1.cmp(&b.1)));
-    rows.into_iter().next().map(|(guid, rel)| (guid, mods_dir.join(rel)))
+    let (guid, rel) = rows.into_iter().next()?;
+    // **Named where the file actually is.** `effective_tree` maps a library's `mods/` to the installation's for the
+    // *question*, and the index's paths are relative to that tree -- but the archive may be readable in only one of
+    // them: a library serves its `mods/` from recorded sources, and `base_v1/shared_mods.txt` covers 25 archives
+    // under `Sideloader Modpack` and none under `KKSImportedMods`. Naming the library's copy of an archive it does
+    // not hold loses the part **silently**: no refusal, nothing to grep (`RWBY - YangXiaoLong`'s accessory 4,
+    // `122/546` of `[Nyako]Bronya Star-rail`, whose row has four meshes, 2026-12-18).
+    let in_tree = tree.join(&rel);
+    if in_tree.is_file() { return Some((guid, in_tree)); }
+    let asked = mods_dir.join(&rel);
+    if asked.is_file() { return Some((guid, asked)); }
+    // Neither is a file on this machine: a library's own `mods/` is virtual, so the path that the open's own file
+    // gateway understands is the one under the tree the question was asked about.
+    Some((guid, in_tree))
 }
 
 /// Every GUID the index says declares this slot, in load order, whether or not the view holds its archive.
@@ -933,6 +946,32 @@ pub fn override_archive(mods_dir: &Path, bundle: &str) -> Option<PathBuf> {
     let view = visible(mods_dir);
     candidates.into_iter().find(|rel| view.as_ref().is_none_or(|v| v.contains(&rel.to_ascii_lowercase())))
         .map(|rel| mods_dir.join(rel))
+}
+
+/// **Every** archive the index says carries this bundle, in archive order and without the view's filter: the
+/// question "is this asset installed at all on this machine", which decides whether a list row that names it can
+/// ever be worn. `override_archive` answers "which one would be used here" and is filtered by the card's view, so
+/// it cannot answer that one.
+///
+/// The table is not only about replacing vanilla paths -- a mod's own new bundle is in it too (checked against
+/// `abdata/chara/mt_nip_ngnl.unity3d`, 2026-12-18), which is what makes "not in this table" mean "not installed".
+pub fn bundle_archives(mods_dir: &Path, bundle: &str) -> Vec<PathBuf> {
+    let mods_dir = &effective_tree(mods_dir);
+    let Some(db) = for_tree(mods_dir) else { return Vec::new() };
+    db.override_rows(&bundle.to_ascii_lowercase()).into_iter().map(|rel| mods_dir.join(rel)).collect()
+}
+
+/// `bundle_archives` for a tool: the library's database is opened by path, because `for_tree` picks among the
+/// libraries the ACTIVE one knows (`libraries_to_ask` starts at `oklib::active_dir()`) and a plain CLI run has
+/// none active -- so it found no database at all and answered "no archive carries it" for every bundle, including
+/// ones the table does hold (2026-12-18, caught by asking for a bundle known to be in it).
+pub fn bundle_archives_in(lib: &Path, mods_dir: &Path, bundle: &str) -> Vec<PathBuf> {
+    let Ok(conn) = rusqlite::Connection::open_with_flags(lib.join(DB_FILE),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else { return Vec::new() };
+    let Ok(mut st) = conn.prepare("SELECT a.path FROM override o JOIN archive a ON a.id = o.archive \
+        WHERE o.bundle = ?1 ORDER BY a.id") else { return Vec::new() };
+    let rows = st.query_map([bundle.to_ascii_lowercase()], |r| r.get::<_, String>(0));
+    rows.map(|rows| rows.flatten().map(|rel| mods_dir.join(rel)).collect()).unwrap_or_default()
 }
 
 /// What the index says about UncensorSelector parts: which archives it is about at all (`known`, relative to `mods/`,

@@ -29,6 +29,57 @@ const CLOTHES_PART: [&str; 9] = ["top", "bottom", "bra", "shorts", "gloves", "pa
 /// as that row and is indistinguishable here from a card that asked for it. Not counted, not detectable.
 pub(crate) const TAKEN_OFF: i32 = 99_999_999;
 
+/// **Why** a part is not worn, in the words the player needs (`reader.gap_*` in the text tables). Only the first
+/// four are the card's or the machine's business; `OurBug` is ours, and it is said as such.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum GapReason {
+    /// Nothing has been worked out yet (a caller with no mods tree to ask).
+    #[default]
+    Unknown,
+    /// The card names a mod and this machine does not have it. Installing it brings the part back.
+    ModMissing,
+    /// The mod is installed, but its own list has no such id -- usually a different version of the mod.
+    ModNoId,
+    /// The list row is there and **no installed archive, and no loose `abdata` file, carries its bundle**. The
+    /// original is no better off: `Lists.cs` `LoadListInternal` keeps such a row (it gates only on
+    /// `ListInfoBase::Set`, which always returns true, and on the id being free) and `ChaControl`'s
+    /// `LoadCharaFbxDataNoAsync` then ends in `actObj(null)` -- nothing drawn. Only this case may tell the player
+    /// that the original shows nothing either.
+    ModLacksFile,
+    /// The card stored a bare id and no installed mod declares it.
+    NoSource,
+    /// The row is there, its bundle is there, and the part still is not worn -- or a bare id that something does
+    /// declare went unworn. Neither is the card's fault or the mod's: we failed to draw it.
+    OurBug,
+}
+
+impl GapReason {
+    /// The word the log carries and the text-table id it chooses (`reader.gap_*`). One spelling for both, so a
+    /// reading of the log and what the player saw cannot drift apart.
+    pub fn key(self) -> &'static str {
+        match self {
+            GapReason::Unknown => "unknown",
+            GapReason::ModMissing => "mod_missing",
+            GapReason::ModNoId => "mod_no_id",
+            GapReason::ModLacksFile => "mod_lacks_file",
+            GapReason::NoSource => "no_source",
+            GapReason::OurBug => "our_bug",
+        }
+    }
+    /// The `reader.gap_*` id, for the four the player is told about; `None` for `Unknown` and for `OurBug`, which
+    /// is said in the log rather than blamed on the card.
+    pub fn text_id(self) -> Option<&'static str> {
+        match self {
+            GapReason::ModMissing => Some("reader.gap_mod_missing"),
+            GapReason::ModNoId => Some("reader.gap_mod_no_id"),
+            GapReason::ModLacksFile => Some("reader.gap_mod_lacks_file"),
+            GapReason::NoSource => Some("reader.gap_no_source"),
+            GapReason::Unknown | GapReason::OurBug => None,
+        }
+    }
+}
+
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Gap {
     /// A slot of `CLOTHES_PART`, or "top_sub", "hair", "hair_accessory", "accessory".
@@ -37,6 +88,39 @@ pub struct Gap {
     pub id: i32,
     /// The mod the card names; empty: a plain id.
     pub guid: String,
+    /// Why it is not worn (`classify_reasons`); `Unknown` until that has run.
+    #[serde(default)]
+    pub reason: GapReason,
+}
+
+/// Works out each gap's `reason` from the mods tree, with point queries only (an open never walks it).
+///
+/// The order matters and is the one the messages assume: a GUID that is not installed is the end of it (the
+/// original reports a missing mod and wears nothing); then the mod's own list; then whether anything at all
+/// carries the row's bundle; and only what survives all three is ours to answer for.
+pub fn classify_reasons(game: &Path, gaps: &mut [Gap], mods_catalog: &ChaListCatalog,
+    index: &HashMap<String, PathBuf>) {
+    let mods = game.join("mods");
+    let installed = |guid: &str| index.keys().any(|k| k.eq_ignore_ascii_case(guid.trim()));
+    for g in gaps.iter_mut() {
+        let row = mods_catalog.get(g.category, g.id);
+        let named = !g.guid.trim().is_empty();
+        g.reason = if named && !installed(&g.guid) {
+            GapReason::ModMissing
+        } else if row.is_none() {
+            // Nothing declares this id: either the card named a mod whose list does not have it (a version
+            // difference) or it stored a bare number nobody answers.
+            if named { GapReason::ModNoId } else { GapReason::NoSource }
+        } else {
+            // A row exists. Is its bundle anywhere on this machine?
+            let bundle = row.map(|e| e.main_ab.trim().to_owned()).unwrap_or_default();
+            let key = if bundle.starts_with("abdata/") { bundle.clone() } else { format!("abdata/{bundle}") };
+            let carried = !bundle.is_empty()
+                && (!crate::modsindex::bundle_archives(&mods, &key).is_empty()
+                    || game.join(&key).is_file());
+            if carried { GapReason::OurBug } else { GapReason::ModLacksFile }
+        };
+    }
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -53,7 +137,9 @@ pub fn is_severe(gaps: &[Gap], bottom_asked: bool) -> bool {
     (has("top") && (has("bottom") || !bottom_asked)) || has("hair") || has("hair_accessory")
 }
 
-fn gap(part: &str, category: i32, id: i32, guid: &str) -> Gap { Gap { part: part.to_string(), category, id, guid: guid.to_string() } }
+fn gap(part: &str, category: i32, id: i32, guid: &str) -> Gap {
+    Gap { part: part.to_string(), category, id, guid: guid.to_string(), reason: GapReason::Unknown }
+}
 
 /// The same lookups the open makes for this outfit (`lists_stage`, the hair and accessory passes).
 pub(crate) fn of_outfit(card: &CardInfo, outfit: i32, vanilla: &ChaListCatalog, mods: &ChaListCatalog,
@@ -333,10 +419,22 @@ pub fn clear_empty_slots() { EMPTY_SLOTS.lock().unwrap_or_else(|e| e.into_inner(
 /// and to the game's log, which stderr does not reach.
 pub(crate) fn log(card: &str, outfit: i32, gaps: &[Gap]) {
     for g in gaps {
-        // `pass=catalogue`: this pass knows the slot resolved to `None`, not why (its `Gap` has no reason field), so
-        // the field is what tells the two apart -- the text head stays `item missing`, so every existing grep and
-        // reading still matches (a prose variant would have made a second spelling of the same thing instead).
-        let row = format!("pass=catalogue part={} cat={} id={} guid={}", g.part, g.category, g.id, g.guid);
+        // `pass=catalogue`: this pass knows the slot resolved to `None`. `reason=` says why, when
+        // `classify_reasons` has run (a caller with no mods tree leaves it `unknown`). The text head stays
+        // `item missing`, so every existing grep and reading still matches -- a prose variant would have made a
+        // second spelling of the same thing instead.
+        let row = format!("pass=catalogue part={} cat={} id={} guid={} reason={}",
+            g.part, g.category, g.id, g.guid, g.reason.key());
+        // **Ours, and said so.** The row is in a mod's list, the bundle it names is on this machine, and the part
+        // still is not worn -- or a bare id that something does declare went unworn. No card and no mod can cause
+        // that combination, so it is never reported as a missing mod.
+        if g.reason == GapReason::OurBug {
+            let line = format!("ok-extract: OUR BUG -- {} cat={} id={} guid={} has its list row and its bundle on \
+                this machine and still was not worn. The player is not missing a mod; we failed to draw it.",
+                g.part, g.category, g.id, g.guid);
+            eprintln!("{line}");
+            crate::ffi::ffi_log(1, &line);
+        }
         // Registered under the same key as `report_empty_slot`: the extraction meets the same slot again and would
         // otherwise say it a second time, in a second wording.
         let key = format!("{}|{}|{}|{}", g.part, g.category, g.id, g.guid);
