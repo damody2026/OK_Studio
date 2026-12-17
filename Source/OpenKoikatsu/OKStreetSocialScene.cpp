@@ -562,9 +562,9 @@ int64 BankruptCheckHour=-1,BankruptLogTick=-1;double BankruptShowAt=0;TArray<FSt
  // A photo she is taking (judge she_photo): saved by the screenshot, then filed (and sent, when she said so).
  // Aims: the things there it is of (a drawing's, a photo of a named thing: 观察-18), tried in turn until one frames well.
  struct FHerPhoto{int32 Girl=INDEX_NONE;FString Path,Topic,Subject,Album,Place;double At=0;bool Send=false,Drawing=false,ByHim=false,Requested=false,Failed=false;int32 LaterId=0;
-  TArray<FVector> Aims;TArray<FString> AimNames;int32 AimIndex=0;};bool LaterLoaded=false;int64 LaterNext=0; // LaterId: what she said she would send (R2-04)
+  TArray<FVector> Aims;TArray<FString> AimNames,AimKinds;int32 AimIndex=0,Step=0;}; /* Step: how far the lens moved aside from what stood in front */bool LaterLoaded=false;int64 LaterNext=0; // LaterId: what she said she would send (R2-04)
  // What she draws, chosen from the things really there when a drawing activity starts (观察-18), said to her each turn.
- struct FDrawSubject{int32 Girl=INDEX_NONE;int64 Since=0;TArray<FVector> At;TArray<FString> Names;};FDrawSubject Draw;
+ struct FDrawSubject{int32 Girl=INDEX_NONE;int64 Since=0;TArray<FVector> At;TArray<FString> Names,Kinds;};FDrawSubject Draw;
  // The camera where the one taking a photo holds the phone, for the frame it is taken in (her view, not the game's).
  double PhotoViewUntil=0;FVector PhotoViewLoc=FVector::ZeroVector;FRotator PhotoViewRot=FRotator::ZeroRotator;
  // The photo being taken by its own lens (OKStreetSocialPhotoShot.inl): its rig, where, since when, what it cost.
@@ -3749,7 +3749,7 @@ static void OKStreetLogSubjectSeen(const TCHAR* Shot,int32 Subject,int32 Seen){
 }
 // What she can draw or photograph from where she is (OKStreetSocialPhotos.inl, 观察-18): read when a drawing starts.
 static FVector OKStreetHerEye(AOKStreetSocialScene* Scene,const FOKStreetSceneState& S,int32 Girl);
-static void OKStreetSubjectsInView(AOKStreetSocialScene* Scene,const FOKStreetSceneState& S,int32 Girl,TArray<FVector>& At,TArray<FString>& Names);
+static void OKStreetSubjectsInView(AOKStreetSocialScene* Scene,const FOKStreetSceneState& S,int32 Girl,TArray<FVector>& At,TArray<FString>& Names,TArray<FString>& Kinds);
 #include "OKStreetSocialBooks.inl"
 #include "OKStreetSocialOuting.inl"
 #include "OKStreetSocialTransit.inl"

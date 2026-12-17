@@ -1,5 +1,6 @@
 #include "IImageWrapper.h"
 #include "IImageWrapperModule.h"
+#include "Engine/OverlapResult.h"
 // Included by OKStreetSocialScene.cpp: photos (Docs/STREET_NEW_FEATURES_PLAN.md 0-3). Every picture is filed by the rules
 // (photos.rs: who took it, where, when, who is in it, whose album); here the picture is taken, shown and sent.
 
@@ -65,10 +66,10 @@ bool AOKStreetSocialScene::HerPhoto(int32 Girl,const FString& Topic,const FStrin
  // A drawing: the one chosen when she began (and told to her), unless her own words since named another one there;
  // a photo: the things there its topic names ("the fountain"). None: her view as before.
  if(Subject==TEXT("scene")&&!P.ByHim){
-  TArray<FVector> At;TArray<FString> Names;
-  if(bDrawing&&S.Draw.Girl==Girl){At=S.Draw.At;Names=S.Draw.Names;}else OKStreetSubjectsInView(this,S,Girl,At,Names);
-  if(bDrawing){P.Aims=At;P.AimNames=Names;} // in the order she was told (her own words reorder it as she says them: HistoryAdd)
-  else if(!Topic.IsEmpty())for(int32 I=0;I<Names.Num();++I)if(Topic.Contains(Names[I])){P.Aims.Add(At[I]);P.AimNames.Add(Names[I]);}
+  TArray<FVector> At;TArray<FString> Names,Kinds;
+  if(bDrawing&&S.Draw.Girl==Girl){At=S.Draw.At;Names=S.Draw.Names;Kinds=S.Draw.Kinds;}else OKStreetSubjectsInView(this,S,Girl,At,Names,Kinds);
+  if(bDrawing){P.Aims=At;P.AimNames=Names;P.AimKinds=Kinds;} // in the order she was told (her own words reorder it as she says them: HistoryAdd)
+  else if(!Topic.IsEmpty())for(int32 I=0;I<Names.Num();++I)if(Topic.Contains(Names[I])){P.Aims.Add(At[I]);P.AimNames.Add(Names[I]);P.AimKinds.Add(Kinds.IsValidIndex(I)?Kinds[I]:FString());}
   if(P.Aims.Num())UE_LOG(LogTemp,Display,TEXT("Street photo: actor=%d %s of %s"),Girl,bDrawing?TEXT("draws"):TEXT("photographs"),*FString::Join(P.AimNames,TEXT(", then ")));}
  S.HerPhotos.Add(P); // taken next frame from her view (TickPhotos)
  if(!bDrawing&&LaterId<=0){S.FreeTalkNotice=OKMsg(TEXT("ui.photos.she_takes_photo"),{{TEXT("name"),S.Manifest.Characters[Girl].Name}});RefreshUI();}
@@ -84,17 +85,50 @@ static FVector OKStreetHerEye(AOKStreetSocialScene* Scene,const FOKStreetSceneSt
 
 // The name of a thing one draws or photographs (ui.photos.subject_<kind>: the fountain, the pond); a spot that is only
 // somewhere to sit or stand (seat, stair, tandem) has none.
+static FString OKStreetSubjectKind(const FString& Anchor){
+ FString Base=Anchor;while(Base.Len()&&(FChar::IsDigit(Base[Base.Len()-1])||Base[Base.Len()-1]==TEXT('_')))Base=Base.LeftChop(1);return Base;}
 static FString OKStreetSubjectName(const FString& Anchor){
- FString Base=Anchor;while(Base.Len()&&(FChar::IsDigit(Base[Base.Len()-1])||Base[Base.Len()-1]==TEXT('_')))Base=Base.LeftChop(1);
- const FString Key=TEXT("ui.photos.subject_")+Base;const FString Name=OKT(*Key);return Name==Key?FString():Name;}
+ const FString Key=TEXT("ui.photos.subject_")+OKStreetSubjectKind(Anchor);const FString Name=OKT(*Key);return Name==Key?FString():Name;}
+
+// The thing an anchor stands for, as built (观察-18): the anchor is a spot beside it (the fountain sat at the frame's edge
+// with a bicycle in front). The static mesh at it whose name says what it is, else the biggest one standing within 4 m of
+// it that is neither the ground nor a whole building; none found: an invalid box (the anchor itself is aimed at).
+static FBox OKStreetSubjectBox(UWorld* World,const FVector& Anchor,const FString& Kind,const UPrimitiveComponent** Mesh){
+ if(Mesh)*Mesh=nullptr;if(!World)return FBox(ForceInit);
+ TArray<FOverlapResult> Hits;FCollisionQueryParams Q(SCENE_QUERY_STAT(OKStreetSubjectMesh),false);
+ World->OverlapMultiByObjectType(Hits,Anchor+FVector(0,0,100),FQuat::Identity,FCollisionObjectQueryParams(FCollisionObjectQueryParams::AllStaticObjects),FCollisionShape::MakeSphere(400.f),Q);
+ const UPrimitiveComponent* Best=nullptr;float BestScore=-1.f;
+ for(const FOverlapResult& H:Hits){const UPrimitiveComponent* C=H.GetComponent();if(!C)continue;const FBoxSphereBounds& B=C->Bounds;
+  // Not flat (the paving round the fountain was picked: its middle at the ground, the lens looked straight down at it).
+  if(B.BoxExtent.Z<50.f||B.BoxExtent.Z<.2f*FMath::Max(B.BoxExtent.X,B.BoxExtent.Y)||B.BoxExtent.X>1500.f||B.BoxExtent.Y>1500.f||FVector::Dist2D(B.Origin,Anchor)>400.f)continue;
+  FString Named=C->GetName();if(const AActor* O=C->GetOwner())Named+=O->GetName();
+  if(const UStaticMeshComponent* SM=Cast<UStaticMeshComponent>(C);SM&&SM->GetStaticMesh())Named+=SM->GetStaticMesh()->GetName();
+  const float Score=(!Kind.IsEmpty()&&Named.Contains(Kind)?1e6f:0.f)+B.BoxExtent.Size();
+  if(Score>BestScore){BestScore=Score;Best=C;}}
+ if(!Best){
+  // No mesh of its own (the park is one model, and the fountain's anchor is a spot beside it): the nearest thing built
+  // round the anchor at chest height, probed in 8 directions; its middle 1.5 m in from where the ray meets it, its top
+  // where a ray from above meets it there.
+  FCollisionQueryParams TQ(SCENE_QUERY_STAT(OKStreetSubjectProbe),false);float BestD=601.f;FVector At0=Anchor,Dir0=FVector::ForwardVector;
+  for(int32 K=0;K<8;++K){const FVector Dir=FRotator(0,K*45.f,0).Vector();FHitResult H;const FVector From=Anchor+FVector(0,0,100);
+   if(World->LineTraceSingleByChannel(H,From,From+Dir*600.f,ECC_Visibility,TQ)&&H.Distance<BestD&&FMath::Abs(H.ImpactNormal.Z)<.5f){BestD=H.Distance;At0=H.ImpactPoint;Dir0=Dir;}}
+  if(BestD>600.f)return FBox(ForceInit);
+  FVector C=At0+Dir0*150.f;float TopZ=Anchor.Z+200.f;
+  {FHitResult Top;if(World->LineTraceSingleByChannel(Top,FVector(C.X,C.Y,Anchor.Z+1000.f),FVector(C.X,C.Y,Anchor.Z),ECC_Visibility,TQ))TopZ=Top.ImpactPoint.Z;}
+  const float HalfZ=FMath::Clamp((TopZ-Anchor.Z)*.5f,50.f,400.f);C.Z=Anchor.Z+HalfZ;const FBox Probed(C-FVector(200.f,200.f,HalfZ),C+FVector(200.f,200.f,HalfZ));
+  {static TSet<FString> Told;const FString Key=Kind+Anchor.ToCompactString();if(!Told.Contains(Key)){Told.Add(Key);UE_LOG(LogTemp,Display,TEXT("Street photo: %s at %s probed as built at %s (%.0f cm off the anchor, top %.0f)"),*Kind,*Anchor.ToCompactString(),*C.ToCompactString(),FVector::Dist2D(C,Anchor),TopZ);}}
+  return Probed;}
+ if(Mesh)*Mesh=Best;
+ {static TSet<FString> Told;const FString Key=Kind+Best->GetName();if(!Told.Contains(Key)){Told.Add(Key);UE_LOG(LogTemp,Display,TEXT("Street photo: %s at %s is %s (%s)"),*Kind,*Anchor.ToCompactString(),*Best->GetName(),*Best->Bounds.GetBox().ToString());}}
+ return Best->Bounds.GetBox();}
 
 // The things really there that she sees from her eyes (观察-18): the places' anchors with a subject name, within 70 m on
 // her floor, nothing built between; nearest first, one of each name, at most four. Her drawing of "the fountain" was the
 // paving in front of the bench: what is drawn is chosen from these, and she is told which.
-static void OKStreetSubjectsInView(AOKStreetSocialScene* Scene,const FOKStreetSceneState& S,int32 Girl,TArray<FVector>& At,TArray<FString>& Names){
- At.Reset();Names.Reset();if(!Scene||!S.Agents.IsValidIndex(Girl-1))return;UWorld* World=Scene->GetWorld();if(!World)return;
+static void OKStreetSubjectsInView(AOKStreetSocialScene* Scene,const FOKStreetSceneState& S,int32 Girl,TArray<FVector>& At,TArray<FString>& Names,TArray<FString>& Kinds){
+ At.Reset();Names.Reset();Kinds.Reset();if(!Scene||!S.Agents.IsValidIndex(Girl-1))return;UWorld* World=Scene->GetWorld();if(!World)return;
  const FVector Feet=S.Agents[Girl-1].Position,Eye=OKStreetHerEye(Scene,S,Girl);
- struct FSeen{float Dist;FVector At;FString Name;};TArray<FSeen> Seen;
+ struct FSeen{float Dist;FVector At;FString Name,Kind;};TArray<FSeen> Seen;
  FCollisionQueryParams Q(SCENE_QUERY_STAT(OKStreetSubjects),false,Scene);
  // The place she is in (its rooms hold her): the park's fountain, not the shrine's ema boards next door. Out on the
  // street, any place's within reach.
@@ -105,19 +139,33 @@ static void OKStreetSubjectsInView(AOKStreetSocialScene* Scene,const FOKStreetSc
   const FVector Mid=A.Position+FVector(0,0,100);FHitResult Hit;
   if(World->LineTraceSingleByChannel(Hit,Eye,Mid,ECC_Visibility,Q)&&Hit.Distance<FVector::Dist(Eye,Mid)-250.f)continue; // behind a wall or a tree
   if(const FSeen* Have=Seen.FindByPredicate([&Name](const FSeen& X){return X.Name==Name;});Have&&Have->Dist<=Dist)continue;
-  Seen.RemoveAll([&Name](const FSeen& X){return X.Name==Name;});Seen.Add({Dist,A.Position,Name});}
+  Seen.RemoveAll([&Name](const FSeen& X){return X.Name==Name;});Seen.Add({Dist,A.Position,Name,OKStreetSubjectKind(A.Name)});}
  Seen.Sort([](const FSeen& L,const FSeen& R){return L.Dist<R.Dist;});
- for(int32 I=0;I<Seen.Num()&&I<4;++I){At.Add(Seen[I].At);Names.Add(Seen[I].Name);}}
+ for(int32 I=0;I<Seen.Num()&&I<4;++I){At.Add(Seen[I].At);Names.Add(Seen[I].Name);Kinds.Add(Seen[I].Kind);}}
 
 // Where the phone is held: at her eyes looking at him (subject him), at arm's length facing both (both), along her
 // gaze a little upward (the view: the sky, the moon, the street); on a photo walk or a drawing, from him to her or her view.
 static void OKStreetPhotoView(AOKStreetSocialScene* Scene,const FOKStreetSceneState& S,const FOKStreetSceneState::FHerPhoto& P,FVector& Loc,FRotator& Rot){
  FVector Her=OKStreetHerEye(Scene,S,P.Girl),Him=S.Male+FVector(0,0,155);
- // Of a thing there (what she draws, a photo of a named thing, 观察-18): at her eye height, toward it, from at most 11 m
- // so it fills a third to half of the 70-degree frame, aimed a little above it so the ground is under a third.
- if(P.Aims.IsValidIndex(P.AimIndex)){const FVector Target=P.Aims[P.AimIndex]+FVector(0,0,100);
-  const FVector Dir=(Target-Her).GetSafeNormal2D();const float Back=FMath::Min(FVector::Dist2D(Her,Target),1100.f);
-  Loc=FVector(Target.X,Target.Y,Her.Z)-Dir*Back;Rot=(Target+FVector(0,0,.12f*Back)-Loc).Rotation();Rot.Roll=0;return;}
+ // Of a thing there (what she draws, a photo of a named thing, 观察-18): at her eye height, toward the middle of the thing
+ // as built (its mesh; else round the anchor), from where it is about half of the 70-degree frame's width (3 to 15 m, no
+ // farther than she is), aimed a little above it so the ground is under a third and it stays in the middle third.
+ if(P.Aims.IsValidIndex(P.AimIndex)){FVector Target=P.Aims[P.AimIndex]+FVector(0,0,100);float Width=600.f;
+  const FBox Box=OKStreetSubjectBox(Scene->GetWorld(),P.Aims[P.AimIndex],P.AimKinds.IsValidIndex(P.AimIndex)?P.AimKinds[P.AimIndex]:FString(),nullptr);
+  if(Box.IsValid){Target=Box.GetCenter();Width=2.f*FMath::Max(Box.GetExtent().X,Box.GetExtent().Y);}
+  // Stepping back to that distance even when she stands nearer (1.5 m from the fountain framed a corner of it).
+  const float Back=FMath::Clamp(Width/(2.f*FMath::Tan(FMath::DegreesToRadians(35.f))*.5f),300.f,1500.f);
+  // From her side of it, turned round it as far as needed so that neither of them stands between the lens and it
+  // (stepping back put both of them in front of the fountain).
+  FVector Dir=(Target-Her).GetSafeNormal2D();
+  {const FVector Flat(Target.X,Target.Y,0.f);const FVector People[2]={S.Agents[P.Girl-1].Position,S.Male};
+   for(const float Turn:{0.f,45.f,-45.f,90.f,-90.f,135.f,-135.f,180.f}){const FVector D=FRotator(0,Turn,0).RotateVector(Dir);const FVector Lens=Flat-D*Back;bool Clear=true;
+    for(const FVector& X:People)if(FMath::PointDistToSegment(FVector(X.X,X.Y,0.f),Lens,Flat)<150.f){Clear=false;break;}
+    if(Clear){Dir=D;break;}}}
+  // Something standing in front (a bicycle before the fountain): a step or two aside (Step 1..4: right, left, two right,
+  // two left), the same thing.
+  const FVector Side=FVector(-Dir.Y,Dir.X,0.f)*(P.Step==0?0.f:(P.Step%2?1.f:-1.f)*(P.Step<=2?80.f:160.f));
+  Loc=FVector(Target.X,Target.Y,Her.Z)-Dir*Back+Side;Rot=(Target+FVector(0,0,.13f*Back)-Loc).Rotation();Rot.Roll=0;return;}
  {FVector H;if(OKGetCrowdRuntimeBonePosition(Scene,0,TEXT("cm_j_head"),H)||OKGetCrowdRuntimeBonePosition(Scene,0,TEXT("cf_j_head"),H))Him=H;}
  FVector Gaze=FRotator(0,S.Rotations[P.Girl].Yaw+90.f,0).Vector(); // her forward is facing yaw + 90
  // The view (the moon, what she drew) is not him: when she is turned to him (they were talking), it is the other way.

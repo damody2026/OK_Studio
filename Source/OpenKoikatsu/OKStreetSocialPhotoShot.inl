@@ -25,24 +25,37 @@ static bool OKStreetShotHasSubject(AOKStreetSocialScene* Scene,const FOKStreetSc
    if(A&&!A->GetClass()->GetName().Contains(TEXT("Landscape"))){Why=FString::Printf(TEXT("%s %.0f m ahead"),*A->GetName(),Hit.Distance/100.f);return true;}}}
  Why=TEXT("nothing built within 60 m ahead and she is not in it");return false;}
 
-// A picture of a thing there (观察-18) frames it: inside the lens with nothing between, and the ground under the lens no
-// more than three tenths of the picture (a 16 x 9 grid of rays through the frame; level ground near the thing's foot).
-static bool OKStreetShotFramesAim(AOKStreetSocialScene* Scene,const FOKStreetSceneState::FHerPhoto& P,const FVector& Loc,const FRotator& Rot,FString& Why){
- if(!P.Aims.IsValidIndex(P.AimIndex))return true;
+// A picture of a thing there (观察-18) frames it. 0: it does. 1: something stands in front of it (a bicycle before the
+// fountain): the lens moves a step aside, and taken as it is when every step is blocked too (the same thing, not
+// another). 2: not a picture of it (outside the frame's middle third, behind a wall, mostly ground): the next thing.
+// The thing is its mesh's bounds at the anchor when found (OKStreetSubjectBox), else round the anchor; the ground under
+// the lens no more than three tenths of the picture (a 16 x 9 grid of rays through the frame, level ground at its foot).
+static int32 OKStreetShotFramesAim(AOKStreetSocialScene* Scene,const FOKStreetSceneState::FHerPhoto& P,const FVector& Loc,const FRotator& Rot,FString& Why){
+ if(!P.Aims.IsValidIndex(P.AimIndex))return 0;
  UWorld* World=Scene->GetWorld();FCollisionQueryParams Q(SCENE_QUERY_STAT(OKStreetShotAim),false,Scene);
- const FVector Foot=P.Aims[P.AimIndex],Target=Foot+FVector(0,0,100);const FString& Name=P.AimNames[P.AimIndex];
+ const FVector Foot=P.Aims[P.AimIndex];const FString& Name=P.AimNames[P.AimIndex];
+ const UPrimitiveComponent* Mesh=nullptr;const FBox Box=OKStreetSubjectBox(World,Foot,P.AimKinds.IsValidIndex(P.AimIndex)?P.AimKinds[P.AimIndex]:FString(),&Mesh);
+ const FVector Target=Box.IsValid?Box.GetCenter():Foot+FVector(0,0,100);const FVector Half=Box.IsValid?Box.GetExtent():FVector(300.f,300.f,100.f);
  const float HalfH=35.f,HalfV=FMath::RadiansToDegrees(FMath::Atan(FMath::Tan(FMath::DegreesToRadians(HalfH))*float(OKStreetShotH)/float(OKStreetShotW)));
- const FVector To=Target-Loc,Local=Rot.UnrotateVector(To);
- if(Local.X<=0.f||FMath::Abs(FMath::RadiansToDegrees(FMath::Atan2(Local.Y,Local.X)))>HalfH*.85f||FMath::Abs(FMath::RadiansToDegrees(FMath::Atan2(Local.Z,Local.X)))>HalfV*.85f){Why=Name+TEXT(" is not in the frame");return false;}
- {FHitResult Hit;if(World->LineTraceSingleByChannel(Hit,Loc,Target,ECC_Visibility,Q)&&Hit.Distance<To.Size()-250.f){Why=FString::Printf(TEXT("%s is hidden by %s"),*Name,Hit.GetActor()?*Hit.GetActor()->GetName():TEXT("something"));return false;}}
+ // Its middle in the middle third of the picture.
+ const FVector Local=Rot.UnrotateVector(Target-Loc);
+ if(Local.X<=0.f||FMath::Abs(Local.Y/Local.X)>FMath::Tan(FMath::DegreesToRadians(HalfH))/3.f||FMath::Abs(Local.Z/Local.X)>FMath::Tan(FMath::DegreesToRadians(HalfV))/3.f){Why=Name+TEXT(" is not in the middle third of the frame");return 2;}
+ // In sight: its middle and four points round it (a third of its size out); what stops a ray short of it, other than
+ // the thing itself, stands in front. Its middle hidden by a wall far bigger than clutter: not a picture of it.
+ const FVector Right=Rot.RotateVector(FVector(0,1,0)),Up=FVector(0,0,1);int32 Blocked=0;FString By;
+ const FVector Points[5]={Target,Target+Right*Half.Y*.66f,Target-Right*Half.Y*.66f,Target+Up*Half.Z*.66f,Target-Up*Half.Z*.5f};
+ for(int32 I=0;I<5;++I){FHitResult Hit;const float Dist=FVector::Dist(Loc,Points[I]);
+  if(World->LineTraceSingleByChannel(Hit,Loc,Points[I],ECC_Visibility,Q)&&Hit.Distance<Dist-100.f&&(!Mesh||Hit.GetComponent()!=Mesh)&&!(Box.IsValid&&Box.ExpandBy(50.f).IsInside(Hit.ImpactPoint))){++Blocked; /* not the thing itself (its probed box when it has no mesh) */
+   if(By.IsEmpty()&&Hit.GetActor())By=Hit.GetActor()->GetName();
+   if(I==0&&Hit.Distance<Dist-400.f&&Hit.GetComponent()&&Hit.GetComponent()->Bounds.BoxExtent.Size()>1500.f){ /* a wall well before it; nearer (a bicycle beside it, even in one merged model) is only in front */Why=FString::Printf(TEXT("%s is behind %s"),*Name,*By);return 2;}}}
+ if(Blocked>=2){Why=FString::Printf(TEXT("%s: %d of 5 rays stopped by %s in front"),*Name,Blocked,*By);return 1;}
  int32 Ground=0,All=0;
  for(int32 Y=0;Y<9;++Y)for(int32 X=0;X<16;++X){const float Yaw=(-1.f+(X+.5f)/8.f)*HalfH,Pitch=(1.f-(Y+.5f)/4.5f)*HalfV;++All;
   FHitResult Hit;const FVector Dir=Rot.RotateVector(FRotator(Pitch,Yaw,0).Vector());
   if(World->LineTraceSingleByChannel(Hit,Loc,Loc+Dir*8000.f,ECC_Visibility,Q)&&Hit.ImpactNormal.Z>.85f&&Hit.ImpactPoint.Z<Foot.Z+80.f)++Ground;}
  const float Share=All?float(Ground)/All:0.f;
- if(Share>.3f){Why=FString::Printf(TEXT("%s, but %.0f%% of it is ground"),*Name,Share*100.f);return false;}
- Why=FString::Printf(TEXT("%s in the frame, %.0f%% ground"),*Name,Share*100.f);return true;}
-
+ if(Share>.3f){Why=FString::Printf(TEXT("%s, but %.0f%% of it is ground"),*Name,Share*100.f);return 2;}
+ Why=FString::Printf(TEXT("%s in the middle of the frame (%s), %.0f%% ground"),*Name,Box.IsValid?TEXT("its mesh"):TEXT("its anchor"),Share*100.f);return 0;}
 // Mostly flat white (an unloaded street under the sky) is not a picture of anything.
 static bool OKStreetShotNotBlank(const TArray<FColor>& Px,float& White){
  int32 N=0;for(const FColor& C:Px){const int32 Hi=FMath::Max3(C.R,C.G,C.B),Lo=FMath::Min3(C.R,C.G,C.B);if(Lo>225&&Hi-Lo<14)++N;}
@@ -108,12 +121,20 @@ void AOKStreetSocialScene::TickPhotoShot(){
    if(!P->ByHim&&P->Subject==TEXT("scene")&&FVector::Dist2D(S.Male,S.ShotLoc)<200.f)OKGetCrowdRuntimeCharacterComponents(this,0,Hide);
    for(UPrimitiveComponent* H:Hide)C->HiddenComponents.Add(H);}
   C->RegisterComponent();return;}
+ // Of a thing there (观察-18): neither of them in it, hidden again each frame until it is taken (her meshes may be made
+ // anew meanwhile: she stood in front of the fountain in the picture though hidden when the lens was set up).
+ if(P->Aims.IsValidIndex(P->AimIndex))if(auto* Lens=Rig->FindComponentByClass<USceneCaptureComponent2D>()){TArray<UPrimitiveComponent*> Hide;
+  OKGetCrowdRuntimeCharacterComponents(this,P->Girl,Hide);OKGetCrowdRuntimeCharacterComponents(this,0,Hide);for(UPrimitiveComponent* H:Hide)Lens->HiddenComponents.AddUnique(H);}
  if(Now-S.ShotLoaded<.6)return;
  FString Why;
- if(!OKStreetShotHasSubject(this,S,*P,S.ShotLoc,S.ShotRot,Why)||!OKStreetShotFramesAim(this,*P,S.ShotLoc,S.ShotRot,Why)){
-  // Of a thing there that did not frame: the next one she sees; only when none does is it not taken (观察-18).
-  if(P->AimIndex+1<P->Aims.Num()){UE_LOG(LogTemp,Display,TEXT("Street photo shot: %s; trying %s"),*Why,*P->AimNames[P->AimIndex+1]);
-   ++P->AimIndex;P->Requested=false;if(S.ShotAway)S.ShotUnloadUntil=Now+20.0;Rig->Destroy();S.ShotRig.Reset();S.ShotPhoto.Reset();return;}
+ // Of a thing there (观察-18): something in front of it moves the lens a step aside (four tries, then taken as it is);
+ // not a picture of it: the next thing she sees; only when none is it not taken.
+ auto Again=[&](){P->Requested=false;if(S.ShotAway)S.ShotUnloadUntil=Now+20.0;Rig->Destroy();S.ShotRig.Reset();S.ShotPhoto.Reset();};
+ const int32 Frame=!OKStreetShotHasSubject(this,S,*P,S.ShotLoc,S.ShotRot,Why)?2:OKStreetShotFramesAim(this,*P,S.ShotLoc,S.ShotRot,Why);
+ if(Frame==1&&P->Step<4){UE_LOG(LogTemp,Display,TEXT("Street photo shot: %s; a step aside (%d)"),*Why,P->Step+1);++P->Step;Again();return;}
+ if(Frame==1)UE_LOG(LogTemp,Display,TEXT("Street photo shot: %s at every step aside; taken as it is"),*Why);
+ if(Frame==2){
+  if(P->AimIndex+1<P->Aims.Num()){UE_LOG(LogTemp,Display,TEXT("Street photo shot: %s; trying %s"),*Why,*P->AimNames[P->AimIndex+1]);++P->AimIndex;P->Step=0;Again();return;}
   End(false,Why);return;}
  TArray<FColor> Px;const double T0=FPlatformTime::Seconds();
  FTextureRenderTargetResource* Res=GOKStreetShotTarget->GameThread_GetRenderTargetResource();

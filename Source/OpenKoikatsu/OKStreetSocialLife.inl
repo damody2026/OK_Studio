@@ -561,7 +561,7 @@ void AOKStreetSocialScene::TickActivityWatch(){
   // A drawing (activities.toml yields "drawing"): what she draws is chosen now from the things there she sees, and she
   // is told it each turn; the picture at the end is of it (观察-18).
   S.Draw=FOKStreetSceneState::FDrawSubject();
-  if(const FOKStreetActivity* Act=OKStreetFindActivity(S.ActId);Act&&Act->Draws){S.Draw.Girl=Girl;S.Draw.Since=OKStreetMindNow(S);OKStreetSubjectsInView(this,S,Girl,S.Draw.At,S.Draw.Names);
+  if(const FOKStreetActivity* Act=OKStreetFindActivity(S.ActId);Act&&Act->Draws){S.Draw.Girl=Girl;S.Draw.Since=OKStreetMindNow(S);OKStreetSubjectsInView(this,S,Girl,S.Draw.At,S.Draw.Names,S.Draw.Kinds);
    UE_LOG(LogTemp,Display,TEXT("Street drawing: actor=%d at %s draws %s"),Girl,*S.ActId,S.Draw.Names.Num()?*FString::Join(S.Draw.Names,TEXT(", else ")):TEXT("the view in front of her (nothing named there)"));}
  }
  else if(Girl==INDEX_NONE&&S.ActGirl!=INDEX_NONE){
