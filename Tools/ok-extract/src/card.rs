@@ -154,13 +154,36 @@ impl CardInfo {
         // card back what it asked for. Hair is the opposite case and reads clearly: what leaves is the game's
         // default back hair, what arrives is the item the card names, in the number its row holds.
         // `OK_COMPAT_ALL=1` resolves every group, which is how the accessory question is being investigated.
+        // **Hair is resolved while an original card is being opened, and not while one is being recorded or
+        // replayed.** That line is `oklib::opening_original_card()`: the narrow open belongs to an original card
+        // opening against an installation (`with_zipmods`, narrow). A conversion sees the whole tree
+        // (`with_zipmods_and`) and an OK card opens from its own pack, so neither sets it. It is deliberately
+        // not `gamefs::narrow_mods_active()`, which this was first written as: the view is not up yet when this
+        // question is asked -- the answer is part of what decides which archives go into it -- so that read was
+        // always false and the card opened with the default hair anyway (measured, 2026-12-18).
+        //
+        // The reason for the split is the OK card, not the original card. On the original card
+        // the resolve is right: `RWBY - YangXiaoLong` gets her own `cf_hair_b_113_00..03` instead of the game's
+        // default back hair. But a *conversion* of that card records 46 parts (the convert log's
+        // `OKCARD missing part=hair` line is gone, so her hair was drawn) and the OK card then **replays as 47
+        // with the default hair back**: the replay has no installation to resolve a bare id against, so the
+        // part the resolve supplied at conversion time is not among the card's recorded answers. `recorded=46`
+        // beside `parts=47` is that mismatch in one line; the shipped build's own card is 47/47, the same
+        // character both times. A card that opens as a different character than it was converted from must not
+        // ship, so the scope stays the shipped one until **the resolve's own answer is recorded in the card**
+        // (the design is: record the (category, id) -> resolved row as an `okLt` answer at conversion, so the
+        // replay asks the same question the conversion asked and gets the same part). `OK_COMPAT_HAIR=1` is how
+        // that work is measured; `OK_COMPAT_ALL=1` resolves every group, which is how accessories are being
+        // investigated (2026-12-18).
         const FACE: [i32; 10] = [100, 400, 404, 405, 406, 407, 408, 412, 413, 414];
         const HAIR: std::ops::RangeInclusive<i32> = 101..=104; // back, front, side, extension (`ChaFileHair`)
         let all = crate::profile::var("OK_COMPAT_ALL").as_deref() == Ok("1");
+        let hair = all || crate::profile::var("OK_COMPAT_HAIR").as_deref() == Ok("1")
+            || crate::oklib::opening_original_card();
         self.id_slots_all().into_iter()
             .filter(|(_, category, _, _)| all
                 || FACE.contains(category) || (410..=411).contains(category)
-                || HAIR.contains(category) || *category == 433)
+                || (hair && (HAIR.contains(category) || *category == 433)))
             .map(|(_, category, id, property)| (category, id, property)).collect()
     }
 }
@@ -2618,6 +2641,11 @@ pub fn card_marker(data: &[u8]) -> Option<String> {
     read_dotnet_string(&mut cur).ok()
 }
 
+/// The token an open's error carries when the file is a coordinate (clothes) card rather than a character card.
+/// The reader matches this prefix and shows `reader.load.clothes_card_not_character` in the player's language;
+/// nothing else may be keyed on the sentence after it, which is for the command line.
+pub const CLOTHES_CARD_ERROR: &str = "okerr:clothes-card";
+
 /// A **Koikatsu 1** marker, which is a different game from Sunshine with its own vanilla id lists; the Sunshine
 /// and Special Patch markers both say "CharaSun"/"CharaSP", so this is exact equality, not a substring.
 /// One place for the literal: three asked it separately (this, `shoes_type_default`, and since 2026-12-08 the
@@ -2844,6 +2872,15 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
     let mut cur = Cursor::new(extra);
     let _product = read_i32_le(&mut cur)?;
     let marker = read_dotnet_string(&mut cur)?;
+    // **A coordinate card is one outfit, not a person**, and it says so right here: `【KoiKatuClothes】` where a
+    // character card says `【KoiKatuChara…】`. Read as a character card it gets a few fields further and dies on
+    // `bad header len` -- a sentence that tells the player nothing about what they picked (their own
+    // `UserData/coordinate` folder is full of these). The token is what the reader matches to say it in their
+    // language; the rest of the line is for the command line, which has no text table.
+    if marker.contains("Clothes") {
+        return Err(format!("{CLOTHES_CARD_ERROR}: this is a coordinate card ({}), one outfit rather than a \
+            character -- wear it on a character instead of opening it as one", marker.trim()));
+    }
     let _version = read_dotnet_string(&mut cur)?;
     let face_len = read_i32_le(&mut cur)?;
     if face_len < 0 {

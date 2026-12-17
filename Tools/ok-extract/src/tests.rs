@@ -9690,9 +9690,26 @@ fn every_group_of_ids_is_in_one_list_with_the_property_a_card_stores() {
     for (category, id) in [(100, 7), (406, 41), (408, 51)] {
         assert!(bare.contains(&(category, id)), "category {category} id {id} is counted but never resolved");
     }
-    assert!(bare.contains(&(101, 11)), "back hair is resolved by default: what leaves is the game's default back \
-        hair and what arrives is the item the card names (`RWBY - WeissSchnee`'s five `cf_hair_idol_b_*` for \
-        `cf_hair_31_b_*`), which is readable against her card art");
+    // **Hair is resolved only while an original card is being opened** (`oklib::opening_original_card()`), which
+    // is not the case here, so it is absent from this set. The split is not timidity: a *conversion* resolved
+    // the hair and recorded 46 parts, and the OK card then replayed as 47 with the game's default hair back,
+    // because a replay has no installation to resolve a bare id against (`recorded=46` beside `parts=47`,
+    // 2026-12-18). A card that opens as a different character than it was converted from must not ship, so the
+    // resolve stays on the one path that can do it. The reader's own entry does give `RWBY - YangXiaoLong` her
+    // `cf_hair_b_113_00..03` instead of the default back hair -- that is measured end to end, not here.
+    assert!(!bare.contains(&(101, 11)), "with no original card open, hair is not resolved");
+    {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/card.rs");
+        let text = std::fs::read_to_string(&path).expect("card.rs");
+        let code: String = text.lines().map(|l| match l.find("//") { Some(i) => &l[..i], None => l })
+            .collect::<Vec<_>>().join("\n");
+        let body = code.split("fn bare_texture_slots").nth(1).expect("bare_texture_slots is still there");
+        let body = &body[..body.find("\n    }").unwrap_or(body.len())];
+        assert!(body.contains("opening_original_card()"), "what lets hair through must stay the original card's \
+            own open -- a conversion or a replay reaching it writes a card that opens as someone else. Not \
+            `gamefs::narrow_mods_active()`: the view is not up yet when this is asked, so that read is always \
+            false and the hair silently stays the default: {body:?}");
+    }
     for (category, id) in [(105, 101), (200, 21), (123, 61)] {
         assert!(!bare.contains(&(category, id)),
             "category {category} is not resolved by default yet. The original's CompatibilityResolve excludes no \
@@ -9749,4 +9766,33 @@ fn a_card_that_names_no_guid_still_gets_the_resolve_and_migration_archives_in_it
     // opening (the 2026-11-19 trap).
     assert!(body.contains("if no_named_guids { Default::default() }"),
         "find_guids must be skipped for an empty set, never asked with one");
+}
+
+/// **A diagnostic may not ask an OK card a question it was never recorded with.** `classify_reasons` wanted to
+/// say which kind of gap each missing part is, and asked `ChaListCatalog::get(category, id)` about every gap --
+/// the one id in the whole catalogue an OK card certainly has no recorded answer for. In strict replay each of
+/// those became an `okLt cat <category> <id>` and the card stopped opening: 8 of the 18 shipped StreetHeroines
+/// cards, and the breeding child cards in the package's own self-check (2026-12-18). The non-asking
+/// `row_at_hand` is what a diagnostic must use, as `ids_at_hand` has existed for the same reason since the
+/// 2026-12-04 miss diagnostic broke every OK card.
+///
+/// Reverse-tested: `get` put back here **together with** the `installed` early `continue` makes `klara` fail
+/// again with `okLt cat 101 990`. Putting back only one of the two leaves it green -- the `continue` alone
+/// already keeps the question away -- so this scan checks for both, and a reverse test of one half proves
+/// nothing (the first attempt at one was green and nearly read as "the fix was elsewhere").
+#[test]
+fn a_gap_diagnostic_asks_the_catalogue_only_what_it_can_answer_without_a_new_question() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/outfit_gaps.rs");
+    let text = std::fs::read_to_string(&path).expect("outfit_gaps.rs");
+    let code: String = text.lines().map(|l| match l.find("//") { Some(i) => &l[..i], None => l })
+        .collect::<Vec<_>>().join("\n");
+    let body = code.split("pub fn classify_reasons").nth(1).expect("classify_reasons is still there");
+    let body = &body[..body.find("\n#[derive").unwrap_or(body.len())];
+    assert!(body.len() > 200, "the scan found the body, not a signature: {} bytes", body.len());
+    assert!(body.contains("row_at_hand"), "the gap reasons must be worked out with the non-asking lookup, or \
+        every OK card made before this diagnostic existed stops opening: {body:?}");
+    let asks: Vec<&str> = body.lines()
+        .filter(|l| l.contains("mods_catalog.get(") || l.contains(".entries()")).collect();
+    assert!(asks.is_empty(), "a gap diagnostic may not ask the catalogue about the very ids it is diagnosing: \
+        {asks:?}");
 }

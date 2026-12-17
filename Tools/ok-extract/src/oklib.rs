@@ -147,6 +147,26 @@ pub fn active() -> Option<Arc<Store>> {
 pub fn mode() -> Option<Mode> { active().map(|s| s.mode) }
 pub fn replaying() -> bool { mode() == Some(Mode::Replay) }
 
+/// Whether an **original card** is being opened against an installation right now -- the narrow view's own open
+/// (`with_zipmods`), as against a conversion (the whole mods tree) or an OK card (its own pack).
+///
+/// This cannot be `gamefs::narrow_mods_active()`, which is what it was first written as (2026-12-18): the
+/// narrow view is not up yet while the questions that decide **what goes into it** are being asked, and the
+/// resolve scope (`card::bare_texture_slots`) is one of those questions. Asked there, the view's own flag is
+/// always false, and the card quietly opened with the game's default hair -- the very thing being fixed.
+/// **Per open, not per process.** The reader opens a card in the foreground while it prewarms another in the
+/// background and a conversion may run beside both; a process-wide flag would let one open's answer decide
+/// another's parts. `with_zipmods_view` serialises *its own* callers (`ORIGINAL_OPEN`), but an OK card opens
+/// without that lock, and an OK card that resolved a bare id would ask a question it has no recorded answer for
+/// -- the failure this whole change is about. So the flag is the opening thread's, and a thread carrying an OK
+/// card's pack (`pack_scope_here`) is never treated as an original open whatever it inherits.
+thread_local! { static NARROW_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+pub fn opening_original_card() -> bool { NARROW_OPEN.with(|n| n.get()) && !pack_scope_here() }
+struct NarrowOpenGuard(bool);
+impl Drop for NarrowOpenGuard {
+    fn drop(&mut self) { NARROW_OPEN.with(|n| n.set(self.0)); }
+}
+
 pub(crate) fn hex(id: &[u8]) -> String { id.iter().map(|b| format!("{b:02x}")).collect() }
 pub fn id_hex(id: &Id) -> String { hex(id) }
 pub(crate) fn id_hex_any(bytes: &[u8]) -> String { hex(bytes) }
@@ -2699,6 +2719,24 @@ impl Drop for OpeningGuard { fn drop(&mut self) { OPENING.fetch_sub(1, Ordering:
 #[cfg(test)]
 pub(crate) fn test_card_open_guard() -> impl Drop { OpeningGuard::new() }
 
+/// **One open's answer may not decide another's parts.** The reader opens a card in the foreground while it
+/// prewarms another in the background, and a conversion can run beside both; `opening_original_card` was first
+/// written as a process-wide `AtomicBool`, which an OK card opening at the same moment would have read as "an
+/// original card is open" and resolved a bare id it has no recorded answer for -- the failure this change is
+/// about, arriving by another door (2026-12-18).
+///
+/// Reverse test: make `NARROW_OPEN` a `static AtomicBool` again and the spawned thread reads `true`.
+#[test]
+fn the_original_card_open_flag_is_one_opens_own() {
+    let restore = NarrowOpenGuard(NARROW_OPEN.with(|n| n.replace(true)));
+    assert!(opening_original_card(), "the thread that set it reads it back");
+    assert!(!std::thread::spawn(opening_original_card).join().unwrap(),
+        "another thread -- the reader's background prewarm, a conversion, an OK card opening beside this one -- \
+        must not inherit it");
+    drop(restore);
+    assert!(!opening_original_card(), "and it is put back when the open ends");
+}
+
 /// Runs `f` with the library active and the card's zipmods as fallback (card directory, the game's mods/).
 /// Fallback directories are process-wide: one original card at a time.
 pub fn with_zipmods<R>(lib: &Path, game: &Path, card: &Path, f: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
@@ -2740,6 +2778,9 @@ fn with_zipmods_view<R>(lib: &Path, game: &Path, card: &Path, extra: &[PathBuf],
     // minutes. It is said once, with the way out, because "a few parts are missing" is otherwise unattributable.
     // `OK_WHOLE_MODS_TREE=1` is the command line's diagnostic switch and nothing else sets it.
     let narrow = narrow && std::env::var_os("OK_WHOLE_MODS_TREE").is_none();
+    // Up before `card_zipmods` below, because what the compatibility resolve may touch decides which archives
+    // the view is built with (`card::bare_texture_slots` -> `opening_original_card`).
+    let _narrow_open = NarrowOpenGuard(NARROW_OPEN.with(|n| n.replace(narrow)));
     if narrow && !crate::okstrict::shared_list_available() {
         let line = format!("ok-extract: {} has no shared-mods list (shared_mods.txt + models/.gitignore), so this \
             open sees only what the card names and what is beside it -- shared mods (uncensor bodies, global fixes, \

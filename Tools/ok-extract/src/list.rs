@@ -291,6 +291,20 @@ impl ChaListCatalog {
         Some(v)
     }
 
+    /// One row **without asking anything**, the companion of `ids_at_hand` for a single id: `None` means "this
+    /// view cannot say", `Some(None)` "it says there is no such row", `Some(Some(row))` the row.
+    ///
+    /// A diagnostic must ask this way. `get` on an OK card's recorded catalogue turns every id it was not
+    /// recorded with into a new question (`okLt cat <category> <id>`), and the ids a *gap* diagnostic looks up
+    /// are exactly the ones no answer was recorded for -- so classifying the gaps of an outfit asked one
+    /// unanswerable question per missing part and the card stopped opening (2026-12-18, the same shape as the
+    /// 2026-12-04 miss diagnostic in `ids_at_hand`: **a new question about an old card is a broken old card**).
+    pub fn row_at_hand(&self, category_no: i32, id: i32) -> Option<Option<&ListEntry>> {
+        if let Some(tree) = &self.tree { return tree.get.get(&(category_no, id)).map(|answer| answer.as_ref()); }
+        if self.deferred.is_some() { return None; }
+        Some(self.by_id.get(&(category_no, id)).or_else(|| self.base.as_ref()?.by_id.get(&(category_no, id))))
+    }
+
     /// Every entry once, the layered view included.
     pub fn entries(&self) -> Box<dyn Iterator<Item = &ListEntry> + '_> {
         if let Some(tree) = &self.tree {

@@ -103,11 +103,26 @@ pub fn classify_reasons(game: &Path, gaps: &mut [Gap], mods_catalog: &ChaListCat
     let mods = game.join("mods");
     let installed = |guid: &str| index.keys().any(|k| k.eq_ignore_ascii_case(guid.trim()));
     for g in gaps.iter_mut() {
-        let row = mods_catalog.get(g.category, g.id);
         let named = !g.guid.trim().is_empty();
-        g.reason = if named && !installed(&g.guid) {
-            GapReason::ModMissing
-        } else if row.is_none() {
+        // Whether a GUID is installed is answered by the index already in hand: no question reaches the catalogue.
+        if named && !installed(&g.guid) { g.reason = GapReason::ModMissing; continue; }
+        // **The rest of this needs the catalogue, and an OK card's catalogue only answers what was recorded.**
+        // `get` would turn each missing part's id into a new question (`okLt cat <category> <id>`) -- and the ids
+        // a gap diagnostic asks about are precisely the unrecorded ones, so every old OK card stopped opening
+        // (2026-12-18: 8 of the 18 shipped cards, and the breeding child cards in the package's self-check).
+        // Where the view cannot say without asking, the gap keeps `Unknown` and the player gets the plain
+        // "this part is missing" line, exactly as before this diagnostic existed.
+        //
+        // Reverse-tested both halves (2026-12-18): with `get` and this `continue` both put back, `klara` fails
+        // again with `okLt cat 101 990`. **The first attempt put back only `get` and the card stayed green** --
+        // the `continue` alone already keeps the question away, so a reverse test of one half proves nothing.
+        // An arm that asked anyway while recording (`None if !oklib::replaying() => get(...)`) was tried and
+        // taken out again: a card converted with it was still one answer short of the shipped build's for the
+        // same original card (`okLt cat 405 1801`), so it bought nothing and only widened what this diagnostic
+        // may touch. That one extra question costs no part on screen -- both cards replay the same 47 part
+        // names -- and where it comes from is still open (2026-12-18).
+        let Some(row) = mods_catalog.row_at_hand(g.category, g.id) else { continue; };
+        g.reason = if row.is_none() {
             // Nothing declares this id: either the card named a mod whose list does not have it (a version
             // difference) or it stored a bare number nobody answers.
             if named { GapReason::ModNoId } else { GapReason::NoSource }
