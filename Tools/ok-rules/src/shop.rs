@@ -458,6 +458,22 @@ pub fn activity_minutes(id: &str, kind: &str, code: i32) -> i32 {
     }
 }
 
+/// The minutes of an activity that really went by: cut short (swapped for another by the judge, the place closed, she
+/// had to go), only what went by; else the clock is filled up to its length, so all of it (elapsed is the larger then).
+fn done_minutes(r: &Value) -> i32 {
+    r.get("elapsed").and_then(Value::as_f64).unwrap_or(0.0).round().max(0.0) as i32
+}
+
+/// The part of the activity they did, 0..1, no floor (a floor would still pay a minute's start-and-stop): only a cut
+/// short end counts less, as its minutes over the activity's length (activities.toml minutes, else activity_minutes).
+fn done_share(r: &Value, kind: &str, code: i32, id: &str) -> f32 {
+    if r.get("cut_short").and_then(Value::as_bool) != Some(true) || r.get("elapsed").is_none() {
+        return 1.0;
+    }
+    let full = r.get("table_minutes").and_then(Value::as_i64).map(|m| m as i32).unwrap_or_else(|| activity_minutes(id, kind, code)).max(1);
+    (done_minutes(r) as f32 / full as f32).clamp(0.0, 1.0)
+}
+
 /// An activity together ended: what it cost and who paid, what it did to her, the memory; less of everything for the
 /// same thing again the same day. Request: id, kind, code, name, place, month, again, menu (a meal or drink at the
 /// counter not paid yet), player_cash, relation, profile, name_her, seed. Answer: minutes, price, payer, feed {need:
@@ -625,11 +641,17 @@ fn activity_end(c: &Catalog, r: &Value) -> Result<Value, String> {
                 payer_her = crate::tr::t("shop.her_view_short_she_advanced").into();
             }
         }
-        // Feelings: a little closer, less for the same thing again.
-        rel.add_liking(2.0 / (1 + again) as f32);
-        rel.social = (rel.social + 5.0 / (1 + again) as f32).min(100.0);
+        // Feelings: a little closer, less for the same thing again, and only for the part of it they really did (观察-17):
+        // looking at the sky for one minute before the judge turned it into sitting down paid +13 like a whole outing.
+        let share = done_share(r, kind, code, id);
+        rel.add_liking(2.0 * share / (1 + again) as f32);
+        rel.social = (rel.social + 5.0 * share / (1 + again) as f32).min(100.0);
         fx.relation(&rel, &before);
         let mut what = crate::tr::m("shop.with_him", &[("name", crate::tr::a(&name))]);
+        // She remembers it as short as it was: not "we played a long time" after a minute.
+        if share < 1.0 {
+            what += &crate::tr::m("shop.only_minutes_suffix", &[("minutes", crate::tr::a(&(done_minutes(r))))]);
+        }
         if !bought.is_empty() {
             what += &crate::tr::m("shop.you_ate_suffix", &[("bought", crate::tr::a(&bought))]);
         }
@@ -1271,6 +1293,54 @@ mod tests {
         let slip = |who: &'static str| crate::tr::m("shop.fortune_slip", &[("who", crate::tr::a(crate::tr::t(who))), ("luck", crate::tr::a("\u{1}"))]).split('\u{1}').next().unwrap().to_string();
         assert!(shown.contains(&slip("shop.fortune_her")) && shown.contains(&slip("shop.fortune_you")), "{shown}");
         assert!(!shown.contains(&slip("shop.fortune_him")), "{shown}");
+    }
+
+    #[test]
+    fn activity_favor_follows_the_minutes_done() {
+        // 观察-17: looking at the sky (solo, 20 minutes) for one minute before the judge swapped it for sitting down paid
+        // the whole outing's +13. Only the part they did counts; no floor; a normal end fills the clock, so all of it.
+        let c = Tuning::builtin().catalog;
+        let end = |extra: Value| {
+            let mut r = json!({"id": "park_sky", "kind": "solo", "name": "看天空", "player_cash": 1000, "relation": rel(json!({"stage": "friend", "favor": 10.0, "social": 20.0})), "profile": {}, "seed": 1});
+            r.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            let v = activity_end(&c, &r).unwrap();
+            let set = v["effects"].as_array().unwrap().iter().find(|e| e["op"] == "relation").map(|e| e["set"].clone()).unwrap_or(json!({}));
+            let gain = set["favor"].as_f64().map(|f| f - 10.0).unwrap_or(0.0);
+            let social = set["social"].as_f64().map(|s| s - 20.0).unwrap_or(0.0);
+            let memory = v["effects"].as_array().unwrap().iter().find(|e| e["op"] == "note").map(|e| e["detail"].as_str().unwrap().to_string()).unwrap_or_default();
+            (gain, social, memory)
+        };
+        let short = |m: i32| crate::tr::m("shop.only_minutes_suffix", &[("minutes", crate::tr::a(&m))]);
+        let (full, full_social, full_memory) = end(json!({"elapsed": 3}));
+        assert!(full > 0.5, "a normal end (clock filled up) pays all of it: {full}");
+        assert!(!full_memory.contains(&short(3)), "{full_memory}");
+        // One minute of twenty: a twentieth, social too, and she remembers it was over after a minute.
+        let (one, one_social, one_memory) = end(json!({"elapsed": 1, "cut_short": true}));
+        assert!((one - full / 20.0).abs() < 1e-3, "{one} vs {full}");
+        assert!((one_social - full_social / 20.0).abs() < 1e-3, "{one_social} vs {full_social}");
+        assert!(one_memory.contains(&short(1)), "{one_memory}");
+        // The negative: the old rule paid the whole of it for the minute.
+        assert!(one < full / 10.0, "a minute must not pay like the whole outing: {one} vs {full}");
+        let (half, _, _) = end(json!({"elapsed": 10, "cut_short": true}));
+        assert!((half - full / 2.0).abs() < 1e-3, "{half} vs {full}");
+        // Longer than its length: no more than all of it.
+        let (over, _, over_memory) = end(json!({"elapsed": 45, "cut_short": true}));
+        assert!((over - full).abs() < 1e-3 && !over_memory.contains(&short(45)), "{over} vs {full}, {over_memory}");
+        // The same again today: the half-again discount on top of the share.
+        let (again, _, _) = end(json!({"elapsed": 10, "cut_short": true, "again": 1}));
+        assert!((again - full / 4.0).abs() < 1e-3, "{again} vs {full}");
+        // She had to leave at once (cut short by her): nothing for nothing, and nothing taken off either.
+        let (left, left_social, _) = end(json!({"elapsed": 0, "cut_short": true}));
+        assert!(left.abs() < 1e-6 && left_social.abs() < 1e-6, "{left} {left_social}");
+        // Swapped for another one: the first pays its minute, the next its own length, nothing of his time eaten.
+        let (sky, _, _) = end(json!({"elapsed": 1, "cut_short": true}));
+        let mut seat = json!({"id": "sit_talk", "kind": "", "name": "坐下聊天", "player_cash": 1000, "relation": rel(json!({"stage": "friend", "favor": 10.0, "social": 20.0})), "profile": {}, "seed": 1, "elapsed": 30});
+        let seat_gain = activity_end(&c, &seat).unwrap()["effects"].as_array().unwrap().iter().find(|e| e["op"] == "relation").unwrap()["set"]["favor"].as_f64().unwrap() - 10.0;
+        assert!((sky - full / 20.0).abs() < 1e-3 && (seat_gain - full).abs() < 1e-3, "{sky} {seat_gain} {full}");
+        seat["cut_short"] = json!(true);
+        seat["elapsed"] = json!(15);
+        let seat_half = activity_end(&c, &seat).unwrap()["effects"].as_array().unwrap().iter().find(|e| e["op"] == "relation").unwrap()["set"]["favor"].as_f64().unwrap() - 10.0;
+        assert!((seat_half - full / 2.0).abs() < 1e-3, "sit_talk is 30 minutes: {seat_half} vs {full}");
     }
 
     #[test]
