@@ -9480,3 +9480,45 @@ fn missing_head_mod_falls_back_to_row_zero_like_the_original() {
     let e6 = crate::resolve_face_entry(&vanilla, &card6, &index, &mut lists).expect("c06: its head mod row");
     assert_ne!(e6.id, 0, "c06: an installed head mod fell back to row 0 ({}): the fallback is wider than declared", e6.name);
 }
+
+/// **Recording a card pack fetches BOTH directories of a bundle, and neither while the other is being computed.**
+///
+/// Two halves, and they only work together. (a) `memo_prefab` asks the **prefab** directory before every
+/// prefab-keyed query of a replaying model, and `library_model()` is false while recording, so recording never asks
+/// it on its own: a pack holding `accessory_body_binding` for a third-party mod's model and no directory opens with
+/// three gaps for one hole -- the directory, the query that waited on it, and the whole-bundle parse it falls back to
+/// (`UNMEMOIZED ParsedBundle::with_serialized`). That was 29 of the 31 gaps left over 20 modded cards; with the fetch
+/// in place, 9 of the 10 cards with gaps opened with none and their shortfall went 28 -> 4 parts (2026-12-17).
+/// (b) Each directory is fetched through this same `memo` and caches itself only **after** its own `memo` returns,
+/// so a directory query that triggers the other directory's fetch re-enters the first one: texture -> prefab ->
+/// texture -> ... until the stack is gone. Adding (a) without the `directory_query` guard made every single
+/// conversion die with `0xC00000FD`, which is why both fetches test the same condition.
+#[test]
+fn recording_a_pack_fetches_both_directories_and_neither_recurses() {
+    let src = std::fs::read_to_string("src/unity.rs").expect("unresolvable: cannot read src/unity.rs");
+    let at = src.find("fn memo<A: serde::Serialize").expect("unresolvable: `ParsedBundle::memo` moved -- re-anchor");
+    let end = src[at..].find("fn library_model").expect("unresolvable: `library_model` no longer follows `memo`");
+    let body = &src[at..at + end];
+    assert!(body.len() > 400 && body.len() < 4_000,
+        "the window is {} bytes, so it is not just `memo` -- re-anchor", body.len());
+    let code: String = body.lines().map(|l| l.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
+
+    for fetch in ["self.texture_directory()", "self.prefab_directory()"] {
+        assert!(code.contains(fetch),
+            "recording a card pack no longer fetches `{fetch}`: a card whose part comes from a third-party mod \
+             then opens without that directory, and one hole counts as three gaps");
+    }
+    // Both query names belong to the guard, or the two fetches call each other until the stack is gone.
+    let guard = code.lines().find(|l| l.contains("let directory_query"))
+        .expect("unresolvable: the `directory_query` guard is gone from `memo` -- re-anchor");
+    for query in ["\"texture_directory2\"", "\"prefab_directory\""] {
+        assert!(guard.contains(query),
+            "the `directory_query` guard is `{}`, which does not name {query}: with only one of the two names \
+             there, recording a pack recurses texture -> prefab -> texture and every conversion dies with \
+             0xC00000FD", guard.trim());
+    }
+    let guarded = code.matches("!directory_query").count();
+    assert_eq!(guarded, 2,
+        "{guarded} of the two directory fetches test `!directory_query`: both must, and a third directory added \
+         later must join them rather than run unguarded");
+}

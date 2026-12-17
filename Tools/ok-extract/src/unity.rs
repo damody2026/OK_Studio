@@ -2535,8 +2535,24 @@ impl ParsedBundle {
         // A card pack stores mesh records with texture plans (texture references decoded on use), and decoding a plan
         // asks this bundle's texture directory. Recording reads textures straight from Unity and never needs the
         // directory, so record it with the bundle's first query, or the OK card reopened from OK data alone misses it.
-        if method != "texture_directory2" && self.tex_directory.borrow().is_none() && crate::oklib::recording_card_pack() {
+        // **Neither directory may be fetched while the other one is being computed.** Each is fetched through this
+        // same `memo`, and each caches itself only after its `memo` returns, so a directory query that triggers the
+        // other directory's fetch gets the first one back: texture -> prefab -> texture -> ... until the stack is
+        // gone (`0xC00000FD` on every conversion, 2026-12-17). The name of the query being memoized is the only
+        // thing both calls can see, so the check lives here.
+        let directory_query = matches!(method, "texture_directory2" | "prefab_directory");
+        if !directory_query && self.tex_directory.borrow().is_none() && crate::oklib::recording_card_pack() {
             let _ = self.texture_directory();
+        }
+        // The same hole, one directory over. Every prefab-keyed query of a replaying model asks the **prefab**
+        // directory first (`memo_prefab`: "does this bundle hold that GameObject at all"), and `library_model()` is
+        // false while recording, so recording never asks it. A card whose pack holds `accessory_body_binding` for a
+        // third-party mod's model therefore opens with three gaps for one hole: the directory, the query that waited
+        // on it, and the whole-bundle parse it falls back to (`UNMEMOIZED ParsedBundle::with_serialized`) -- 29 of the
+        // 31 gaps left over 20 modded cards were exactly this (2026-12-17). Recording is the only side that can close
+        // it: at open time the model is the pack's, and the real zipmod is not there to parse.
+        if !directory_query && self.prefab_directory.borrow().is_none() && crate::oklib::recording_card_pack() {
+            let _ = self.prefab_directory();
         }
         crate::oklib::memo(self.lib.as_ref(), method, args, f)
     }

@@ -30090,3 +30090,12 @@ c09 26029 B / 512×512      c01 28974 B / 512×512
 - **我先前的誤判，一併記著**：我用「五支 exe 件數 15/15/20/20/20，差別出現在 `exe-fixed`→`exe-trim` 之間」推論是 `99c1a89df`（微小網格）造成的，並據此告訴協調者「和遷移無關」。**那個推論是錯的** —— 所有 exe 讀的是同一份索引，差別在「那一支有沒有套那條 `Migrate`」，而不是哪一笔網格修正。**按時間窗口推論提交，不如直接問那支 exe 做了什麼**：`OK_DIAG` 的 `native Migrate …` 與 `hair id=… resolve=… entry=…` 兩行一印出來，答案就只有一個。
 - **測試**：`mods::migration_tests::a_migrated_resolve_still_answers_to_the_id_the_card_stores`。反面測試：把 `names_card_id` 裡記住舊 slot 那一項拿掉，它紅在「the card still stores 990」那行。
 - **按件名比，不只按件數**：這一輪的對照卡（`exe-trim` 對修好的 exe）一樣 5、少了 2、多了 0、換了 0。**件數一樣不等於東西一樣**，而這次正好相反 —— 件數變多，東西是錯的。
+
+## 2026-12-17（錄卡時少錄一份目錄，一個洞在開卡時數成三個缺口；而補上它的第一版讓每張轉卡都爆堆疊）
+
+- **缺口的真相**：20 張有 mod 的卡剩下的 31 個缺口裡，**29 個是同一個洞**。`memo_prefab`（`unity.rs`）在 `library_model()` 為真時，**每個以 prefab 為鍵的查詢都會先問 `prefab_directory`**（「這個包裡到底有沒有那個 GameObject」），而 `library_model() = files.is_empty() && lib.is_some() && replaying()` —— **錄製時永遠是假**，所以轉卡從來不問它。於是一張卡的 pack 錄了第三方 mod 的 `accessory_body_binding`、卻沒有目錄，開卡時一個洞記成三筆：`model <id> prefab_directory`（模型查詢）、`prefab_directory <id>`（`missing()`）、`UNMEMOIZED ParsedBundle::with_serialized`（沒有目錄只好整包解析）。
+- **修法在 `memo()` 裡早就有一半**：那裡原本就有「錄卡時順便把**貼圖**目錄錄進去，否則只靠 OK 資料重開的卡會少它」。缺的是 prefab 目錄那一半，照同一個寫法補上。只有錄製端補得了：開卡時模型是 pack 的，真正的 zipmod 不在。
+- **我自己造的坑**：補上之後**每一張轉卡都 `0xC00000FD`（stack overflow）**。兩條補救互相遞迴 —— 兩份目錄都走同一個 `memo`，而且各自**要等自己的 `memo` 回來才快取**，所以貼圖目錄的 `memo` 去問 prefab 目錄、prefab 目錄的 `memo` 看到貼圖目錄還沒填好又回去問貼圖目錄。**原本那條單獨存在時是安全的，加第二條才成環。** 改成「兩條都跳過另一個目錄查詢」（`directory_query`），理由寫進註解。
+- **教訓**：往一個「第一次查詢時順便做某事」的鉤子裡加第二件事之前，先問那第二件事會不會也走這個鉤子。這裡兩件事都走 `memo`，而 `memo` 正是鉤子本身。
+- **量到的**：10 張有缺口的卡，9 張缺口歸零（剩一張是 `GAMEFS zip-entry`／`okLt override` 另一種），**件數短少合計 28 → 4 件**。缺口歸零不等於件回來了（大可以只是不再問那個問題），所以件數是另外量的。
+- **測試**：`tests::recording_a_pack_fetches_both_directories_and_neither_recurses`，兩個反面都做過（拿掉 prefab 那條錄製 → 紅在「no longer fetches」；守衛收窄成只認貼圖目錄 → 紅在「which does not name "prefab_directory"」）。
