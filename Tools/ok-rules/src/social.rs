@@ -433,6 +433,8 @@ const STOOD_UP_FAVOR: f32 = 20.0;
 const LATE_FAVOR_PER_MINUTE: f32 = 1.0 / 3.0;
 /// Minutes past the grace a shift still takes him (late: paid from when he came); later it is a no-show.
 const SHIFT_LATE_WAIT: i64 = 60;
+/// A date with her starting this soon after they part from doing something together, anywhere: that time together was it.
+const JUST_PARTED: i64 = 30;
 
 /// A date kept early: what he just did with her at the appointment's place, earlier the same day, is that date ("tonight,
 /// dinner at the restaurant"; they went to eat at 16:30). It stayed pending, and skipping to the next morning counted
@@ -443,8 +445,12 @@ fn appointment_done_early(r: &Value) -> Result<Value, String> {
     let list: Vec<Appointment> = serde_json::from_value(r.get("appointments").cloned().unwrap_or(json!([]))).map_err(|e| format!("appointments: {e}"))?;
     let done: Vec<i32> = list
         .iter()
-        .filter(|a| a.status == "pending" && a.kind == "date" && !her.is_empty() && a.heroine == her && !place.is_empty() && a.place == place)
+        .filter(|a| a.status == "pending" && a.kind == "date" && !her.is_empty() && a.heroine == her)
         .filter(|a| a.start >= now && a.start.div_euclid(1440) == now.div_euclid(1440))
+        // There later today; or anywhere within half an hour of their parting: 雷电's "lunch, you lead" was booked as
+        // sushi at 12:15, the restaurant could not be reached and they had tea together until 12:02 instead; at 12:15 she
+        // waited at the sushi bar and he was counted a no-show, 13 minutes after she left him (R2 seg 34).
+        .filter(|a| (!place.is_empty() && a.place == place) || a.start - now <= JUST_PARTED)
         .map(|a| a.id)
         .collect();
     Ok(json!({"done": done}))
@@ -1127,6 +1133,23 @@ mod tests {
         ]);
         let v = appointment_done_early(&json!({"heroine": "anke", "place": "restaurant", "now": 1050, "appointments": list})).unwrap();
         assert_eq!(v["done"], json!([1]), "only hers, there, later today: {v}");
+    }
+
+    #[test]
+    fn a_date_just_after_their_time_together_elsewhere_is_kept() {
+        // Tea at the drink shop until 12:02 (722); lunch at the sushi bar booked for 12:15 (735) is that time together;
+        // dinner at 19:00 elsewhere, another girl's lunch, and his shift are not.
+        let list = json!([
+            {"id": 8, "kind": "date", "heroine": "raiden", "place": "sushi", "label": "", "start": 735, "grace": 30, "status": "pending"},
+            {"id": 9, "kind": "date", "heroine": "raiden", "place": "restaurant", "label": "", "start": 1140, "grace": 30, "status": "pending"},
+            {"id": 10, "kind": "date", "heroine": "lan", "place": "sushi", "label": "", "start": 735, "grace": 30, "status": "pending"},
+            {"id": 11, "kind": "shift", "heroine": "", "place": "cafe", "label": "", "start": 740, "grace": 15, "status": "pending"}
+        ]);
+        let v = appointment_done_early(&json!({"heroine": "raiden", "place": "drinkshop", "now": 722, "appointments": list})).unwrap();
+        assert_eq!(v["done"], json!([8]), "hers, within half an hour of parting: {v}");
+        // Parting 40 minutes before it: still a meeting of its own.
+        let v = appointment_done_early(&json!({"heroine": "raiden", "place": "drinkshop", "now": 695, "appointments": list})).unwrap();
+        assert_eq!(v["done"], json!([]), "{v}");
     }
 
     fn rel(v: Value) -> Value {
