@@ -126,10 +126,12 @@ fn sha_file(p: &Path) -> std::io::Result<String> {
     Ok(hex(&h.finalize()))
 }
 
-/// Caches the programs make for themselves at run time (gamefs.rs mapped_index: work/index-cache/<size>-<mtime>.raw,
-/// rebuilt whenever its source's time differs, which an unzip always makes it): neither shipped nor deleted.
+/// What the programs write into a base library's work/ at run time: gamefs.rs mapped_index (work/index-cache), oklib.rs
+/// model_index (work/model-index), both keyed by their source file's length and time and rebuilt when it changes, and
+/// the seal step's scratch cards. Not version controlled, not the library (oklib.rs): neither shipped nor deleted nor
+/// checked -- a package that carries some (g carried 93 model indexes) keeps them as a warm start, nothing more.
 fn is_runtime_cache(rel: &str) -> bool {
-    rel.contains("/work/index-cache/")
+    rel.starts_with("Content/IndependentResources/") && rel.contains("/work/")
 }
 
 fn hex(b: &[u8]) -> String {
@@ -256,7 +258,7 @@ fn cmd_make(args: &HashMap<String, String>) -> Result<(), String> {
     }
     let old_by_path: HashMap<&str, &Entry> = old.files.iter().map(|e| (e.path.as_str(), e)).collect();
     let mut old_by_sha: HashMap<&str, &Entry> = HashMap::new();
-    for e in &old.files {
+    for e in old.files.iter().filter(|e| !is_runtime_cache(&e.path)) {
         old_by_sha.entry(e.sha256.as_str()).or_insert(e);
     }
     let new_paths: std::collections::HashSet<&str> = new.files.iter().map(|e| e.path.as_str()).collect();
