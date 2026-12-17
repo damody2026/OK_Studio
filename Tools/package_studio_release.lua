@@ -378,8 +378,8 @@ DIRTY_AT_PREFLIGHT = {}
   extra(path.join(root, "Tools/package_licenses/THIRD_PARTY.md"), "Licenses/THIRD_PARTY.md")
   extra(path.join(root, "Docs/VIDEO_WEIGHTS.md"), "Docs/VIDEO_WEIGHTS.md")
   -- No .pdb goes in, the tools' or the game's (user 2026-11-23); the self-check below makes sure.
-  -- A program-only zip is made after the self-check passed (it includes the check against the resources), below.
-  if a.zip and not a.program_only then pargs[#pargs + 1] = "--zip"; pargs[#pargs + 1] = win(out .. ".zip") end
+  -- Every zip is made after the self-check passed, below: a self-check that fails leaves no zip behind (2026-12-18:
+  -- the rehearsal's 29.9 GB zip was there at 02:26 and its self-check failed at 02:33 -- a zip that looks delivered).
   run_lua("package", "Tools/package_street_social.lua", pargs)
   end -- not --zip-only
 
@@ -840,7 +840,7 @@ DIRTY_AT_PREFLIGHT = {}
     end
     say(("  %s %s %s%s"):format(win(path.join(root, "Tools/lua/lua.exe")), win(path.join(root, "Tools/tests", t)), win(out), card))
   end
-  if not a.check_only and (a.zip_only or (a.program_only and a.zip)) then
+  if not a.check_only and (a.zip_only or a.zip) then
     -- What packaging put in the folder: the files PACKAGE.json lists, PACKAGE.json itself and the stage's stage.json
     -- (written after the list). A zip made with --zip at packaging time holds exactly these (checked on
     -- Studio-20261124-release-d: 17609 listed + 2 = the zip's 17611); anything a test run added since stays out.
