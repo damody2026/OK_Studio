@@ -443,6 +443,85 @@ fn prune(dir: &Path, remove_links: bool) -> bool {
     empty && fs::remove_dir(dir).is_ok()
 }
 
+fn walk_user_files(dir: &Path, base: &Path, out: &mut Vec<String>) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if is_reparse(&p) {
+            continue; // the launcher's links into Content: never entered
+        }
+        if p.is_dir() {
+            walk_user_files(&p, base, out);
+        } else if let Ok(r) = p.strip_prefix(base) {
+            out.push(r.to_string_lossy().replace('\\', "/"));
+        }
+    }
+}
+
+fn migrate_stage(root: &Path, up: &Update, moved: &mut usize, stayed: &mut Vec<String>) -> Result<(), String> {
+    let (Some(o), Some(n)) = (&up.old_stage, &up.new_stage) else { return Ok(()) };
+    if o == n {
+        return Ok(());
+    }
+    let od = join(root, &format!("Saved/StreetSocial/Build/{o}"));
+    let nd = join(root, &format!("Saved/StreetSocial/Build/{n}"));
+    if !od.is_dir() || is_reparse(&od) {
+        return Ok(());
+    }
+    let mut rels = Vec::new();
+    walk_user_files(&od, &od, &mut rels);
+    rels.sort();
+    for rel in &rels {
+        let src = join(&od, rel);
+        let dst = join(&nd, rel);
+        if !no_reparse_on_the_way(&nd, rel) {
+            stayed.push(format!("{o}/{rel}"));
+            continue;
+        }
+        let Ok(sha) = sha_file(&src) else {
+            stayed.push(format!("{o}/{rel}"));
+            continue;
+        };
+        if dst.is_file() {
+            // already there (an earlier run moved a copy, or the new version has the same content): the old one can go
+            if sha_file(&dst).ok().as_deref() == Some(sha.as_str()) {
+                fs::remove_file(&src).map_err(|e| format!("{}: {e}", src.display()))?;
+                *moved += 1;
+            } else {
+                stayed.push(format!("{o}/{rel}"));
+            }
+            continue;
+        }
+        if let Some(d) = dst.parent() {
+            fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+        }
+        // copy, check, then remove the original: an interruption leaves both, never neither
+        let tmp = PathBuf::from(format!("{}.ok-update-tmp", dst.display()));
+        if fs::copy(&src, &tmp).is_err() || sha_file(&tmp).ok().as_deref() != Some(sha.as_str()) {
+            let _ = fs::remove_file(&tmp);
+            stayed.push(format!("{o}/{rel}"));
+            continue;
+        }
+        fs::rename(&tmp, &dst).map_err(|e| format!("{}: {e}", dst.display()))?;
+        if sha_file(&dst).ok().as_deref() != Some(sha.as_str()) {
+            stayed.push(format!("{o}/{rel}"));
+            continue;
+        }
+        fs::remove_file(&src).map_err(|e| format!("{}: {e}", src.display()))?;
+        *moved += 1;
+    }
+    if stayed.is_empty() {
+        // only empty folders and the junctions are left: links removed as links, never entered
+        if !prune(&od, true) {
+            println!("  旧的 {o} 资料夹没能完全拆掉（可能有程式正开着里面的档）：{}", od.display());
+        }
+    } else {
+        // keep the folder, but its empty subfolders and links can go
+        let _ = prune(&od, true);
+    }
+    Ok(())
+}
+
 fn cmd_apply(args: &HashMap<String, String>) -> Result<i32, String> {
     let root = PathBuf::from(args.get("root").ok_or("--root <install>")?);
     let upd_dir = PathBuf::from(args.get("update").ok_or("--update <folder>")?);
@@ -527,6 +606,7 @@ fn cmd_apply(args: &HashMap<String, String>) -> Result<i32, String> {
 
     let mut kept: Vec<String> = Vec::new();
     let (mut wrote, mut deleted, mut kept_old) = (0usize, 0usize, Vec::new());
+    let (mut moved, mut stayed): (usize, Vec<String>) = (0, Vec::new());
     if !finished {
         // 4. files from the old install that the new one has elsewhere (a renamed stage)
         for (i, c) in up.copy.iter().enumerate() {
@@ -547,17 +627,6 @@ fn cmd_apply(args: &HashMap<String, String>) -> Result<i32, String> {
                 println!("  写入 {}/{}", i + 1, up.ship.len());
             }
         }
-        // 6. the user's settings move with a renamed stage
-        if let (Some(o), Some(n)) = (&up.old_stage, &up.new_stage) {
-            if o != n {
-                let os = join(&root, &format!("Saved/StreetSocial/Build/{o}/Windows/OpenKoikatsu/Saved"));
-                let ns = join(&root, &format!("Saved/StreetSocial/Build/{n}/Windows/OpenKoikatsu/Saved"));
-                if os.is_dir() && !is_reparse(&os) && !ns.exists() {
-                    fs::rename(&os, &ns).map_err(|e| format!("{} -> {}: {e}", os.display(), ns.display()))?;
-                    println!("  设定从 {o} 搬到 {n}");
-                }
-            }
-        }
         // 7. files the new version no longer has: only while they still hold the old content
         for d in &up.delete {
             let p = join(&root, &d.path);
@@ -575,14 +644,10 @@ fn cmd_apply(args: &HashMap<String, String>) -> Result<i32, String> {
                 kept_old.push(d.path.clone());
             }
         }
-        if let Some(o) = &up.old_stage {
-            if up.new_stage.as_deref() != Some(o.as_str()) {
-                let od = join(&root, &format!("Saved/StreetSocial/Build/{o}"));
-                if od.is_dir() && !prune(&od, true) {
-                    println!("  旧的 {o} 里还有不是更新包装的档，留着没删：{}", od.display());
-                }
-            }
-        }
+        // 8. a renamed stage: everything left in the old one after the deletions is the user's (settings, saved and
+        // edited cards, saves, screenshots, scenes, changed files) -- moved to the same place in the new stage and
+        // checked there before the old folder goes; what cannot move stays, and the old folder with it.
+        migrate_stage(&root, &up, &mut moved, &mut stayed)?;
         // empty folders the deleted files leave behind
         let mut dirs: Vec<PathBuf> = up.delete.iter().filter_map(|d| join(&root, &d.path).parent().map(Path::to_path_buf)).collect();
         dirs.sort();
@@ -629,6 +694,15 @@ fn cmd_apply(args: &HashMap<String, String>) -> Result<i32, String> {
     if !kept.is_empty() {
         println!("你改过的 {} 个档保留原样，新版内容放在旁边的 .new：", kept.len());
         for k in kept.iter().take(10) {
+            println!("  {k}");
+        }
+    }
+    if moved > 0 {
+        println!("你在旧 stage 里的 {moved} 个档（设定、存的卡、存档、截图、场景等）已搬到新 stage 的同一个位置，逐档核对过。");
+    }
+    if !stayed.is_empty() {
+        println!("旧 stage 里有 {} 个档没搬（新 stage 同一个位置已有不同内容，或搬不动），旧资料夹留着没删：", stayed.len());
+        for k in stayed.iter().take(10) {
             println!("  {k}");
         }
     }
