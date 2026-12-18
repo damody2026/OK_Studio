@@ -69,6 +69,15 @@ void AOKHUD::DrawHUD()
 		Base = Ground - Side * (72.f * Actor->GetActorScale3D().Z);
 		X = FMath::Clamp(Canvas->Project(Base).X, ViewLeft + 90.f, FMath::Max(ViewLeft + 90.f, ViewRight - 12.f));
 	}
+	// 臉部鏡頭不畫尺：拉近到只看得到臉的時候，那幾格刻度就壓在臉旁邊，量不到任何東西
+	// （2026-12-18 走查 C3）。判斷不靠「現在是哪個鏡頭預設」—— 讀卡器沒存那件事 ——
+	// 而是看畫面現在涵蓋多少公分：100 cm 投影出來比兩個畫面高還長，就是看不到 50 cm 的近鏡。
+	// 兩倍是挑的，不是量出來的；全身與半身都還在尺的範圍內，臉部與眼睛的鏡頭落在外面。
+	{
+		const float Span = FMath::Abs(Canvas->Project(Base + FVector(0.f, 0.f, 100.f)).Y - Canvas->Project(Base).Y);
+		const float ViewHeight = FMath::Max(1.f, Canvas->ClipY - Top);
+		if (Span > ViewHeight * 2.f) return;
+	}
 	float LastY = 0.f;
 	for (int32 Height = 0; Height <= 300; Height += 10)
 	{

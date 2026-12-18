@@ -162,6 +162,22 @@ public:
  void RefreshPropertyFixedLabels();
  void SetEditorProperty(const FString& Key,TSharedPtr<FJsonValue> Value);
  void ResetEditorProperty(const FString& Key);
+ /** 一整組顏色（`<prefix>.0..3`）：四個通道一起丟掉暫存的編輯。 */
+ void ResetEditorColour(const FString& Prefix);
+ /** 一整組顏色：`#RRGGBB`／`#RRGGBBAA` 寫回四個通道；格式不對時在狀態列說為什麼，不寫。 */
+ void SetEditorColourHex(const FString& Prefix,const FString& Text,bool bRebuild=true);
+ /** 那一組顏色現在的四個通道（暫存的編輯優先），`#RRGGBBAA` 與色塊共用。 */
+ FColor EditorColour(const FString& Prefix) const;
+ /** 色盤：按色塊開關那一組的三條滑桿。 */
+ void ToggleColourPicker(const FString& Prefix);
+ /** 色盤拖動中：只改色塊與 #碼；停下來之後由 NativeTick 寫進待套用的修改。 */
+ void ColourPickerDragged(const FString& Prefix);
+ void TickColourPicker();
+ FString PropertyColorOpen;	// 現在開著色盤的那一組（空＝沒開）
+ UPROPERTY() TObjectPtr<class UImage> OpenColourSwatch;
+ UPROPERTY() TObjectPtr<class UOKPropertyColorHex> OpenColourHex;
+ UPROPERTY() TArray<TObjectPtr<class UOKPropertyColorSlider>> OpenColourSliders;
+ double ColourDragAt=0;	// 最後一次拖動的時間；停了 0.2 秒就寫回
  UFUNCTION() void OnOpenProperties();
  UFUNCTION() void OnApplyProperties();
  // The original's four hair-colour settings (`CustomBase.CustomSettingSave`), **all true in a fresh install**: the
@@ -202,6 +218,13 @@ public:
  FString RevertToLoaded();
  double RevertArmedAt=0;
  UFUNCTION() void OnPropertySearch(const FText& Value);
+ /** 按部位／欄位篩選（衣服九個部位、配件二十欄）。空字串＝全部。 */
+ UFUNCTION() void OnPropertySlot(FString Option,ESelectInfo::Type SelectionType);
+ /** 把「這一頁有哪些部位／欄位」重新填進選單（頁面換了、卡換了都要重填）。 */
+ void RebuildPropertySlots();
+ UPROPERTY() TObjectPtr<class UComboBoxString> PropertySlotCombo;
+ FString PropertySlotFilter;
+ TMap<FString,FString> PropertySlotPrefixes;	// 選項文字 → 鍵前綴（`clothes.parts.0`、`accessory.parts.11`）
  UFUNCTION() void OnPropertyPrev();
  UFUNCTION() void OnPropertyNext();
  int32 PropertyPage=0;
