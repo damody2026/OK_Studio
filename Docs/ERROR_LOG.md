@@ -30495,3 +30495,7 @@ OK 卡抽驗（`ok_cards.lua verify CrowdAPNG --sample 10`）在這筆改動前�
    - 修法：spin box 在 Refresh 把該顯示的值放進去之前，**它說什麼都不算**（`bReady`）。
      寫卡那邊的兩道保險留著：只寫標記過的欄位；整個 Parameter 區塊沒人編輯就連重打包都不做。
      三個都驗過：沒動就另存 → 整張卡**一個位元組都沒變**；改兩項 → 就那兩項變。
+
+## 2026-12-18 读卡器复制缺少的 mod 清单时，编辑器链接缺少 ApplicationCore
+
+读卡器调用 `FPlatformApplicationMisc::ClipboardCopy` 时，头文件可以正常编译，但链接编辑器 DLL 报 LNK2019。调用该接口的 `OpenKoikatsu` 模块需要显式依赖 `ApplicationCore`，已补上私有依赖。
