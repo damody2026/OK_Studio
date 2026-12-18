@@ -17,6 +17,7 @@
 #include "OKReaderAccessoryOps.h"
 #include "OKReaderScreen.h"
 #include "OKReaderText.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Styling/CoreStyle.h"
 
 namespace
@@ -185,7 +186,8 @@ UWidget* OKReaderPageItems::Build(UOKCharacterController* G,UVerticalBox*& Box,c
 		else if(I.Kind==TEXT("choice")){auto* C=Make<UOKPageItemChoice>(G,I.Key);C->Owner=G;C->Key=I.Key;C->OnSelectionChanged.AddDynamic(C,&UOKPageItemChoice::Selected);Control=C;}
 		else if(I.Kind==TEXT("spin")){auto* C=Make<UOKPageItemSpin>(G,I.Key);C->Owner=G;C->Key=I.Key;C->OnValueCommitted.AddDynamic(C,&UOKPageItemSpin::Committed);C->OnValueChanged.AddDynamic(C,&UOKPageItemSpin::Moved);Control=C;}
 		else{auto* C=Make<UOKPageItemText>(G,I.Key);C->Owner=G;C->Key=I.Key;C->bColor=I.Kind==TEXT("color");
-			if(C->bColor)C->SetHintText(FText::FromString(TEXT("#RRGGBBAA")));C->OnTextCommitted.AddDynamic(C,&UOKPageItemText::Committed);Control=C;}
+			if(C->bColor)C->SetHintText(FText::FromString(TEXT("#RRGGBBAA")));C->OnTextCommitted.AddDynamic(C,&UOKPageItemText::Committed);
+			if(!C->bColor)C->OnTextChanged.AddDynamic(C,&UOKPageItemText::Typed);Control=C;}
 		Width->SetContent(Control);
 		I.Caption=T;I.Control=Control;
 		// Disabled until the key has a value (Refresh).
@@ -354,6 +356,11 @@ void UOKPageItemChoice::Selected(FString Option,ESelectInfo::Type SelectionType)
 		return;
 	}
 	Write(G,{Edit(Key,MakeShared<FJsonValueString>(*Value))});
+}
+
+void UOKPageItemText::Typed(const FText& Now)
+{
+	if(UOKCharacterController* G=Owner.Get())Write(G,{Edit(Key,MakeShared<FJsonValueString>(Now.ToString()))});
 }
 
 void UOKPageItemText::Committed(const FText& Typed,ETextCommit::Type CommitType)

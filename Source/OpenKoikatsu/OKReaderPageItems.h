@@ -78,6 +78,11 @@ public:
 	FString Key;
 	bool bColor=false;
 	UFUNCTION() void Committed(const FText& Typed,ETextCommit::Type CommitType);
+	// A plain text field writes as it is typed, the way the sliders write as they move. Otherwise what is typed
+	// lives only in the Slate box until it loses the focus, and a save that does not move the focus writes the
+	// value from before the typing (2026-12-18: neither GetText() nor clearing the focus reaches that buffer).
+	// Colour boxes keep waiting for Enter: half a hex code is not a colour.
+	UFUNCTION() void Typed(const FText& Now);
 };
 
 // A number item the page builds itself (kind "spin"), for a registry key that no existing control shows: the range,
