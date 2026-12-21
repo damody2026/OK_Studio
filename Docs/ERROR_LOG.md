@@ -1,3 +1,19 @@
+## 2026-12-22 胸部从外套里穿出来：GPU 骨架导出的静止姿势在胸部链上和身体网格的 bind pose 不在同一个参考系（e-cardload）
+
+**现象**：KK_388415（卡 036，白外套 `o_top_jacket01_a`）在读卡器里乳头和胸侧皮肤从外套里穿出来，两种物理（verlet／component）一样，CPU 蒙皮和 `OK_NODB=1` 也一样。
+
+**先排除的**：几何和原作一致——原作探针烘焙的外套、徽章、身体在胸部和我们 CPU 蒙皮差 ≤0.3 mm，骨骼世界矩阵差 <1 mm；外套 shader 状态、render queue、`_AlphaMask`、蒙皮权重数都对。差别只在**读卡器 GPU 画出来的身体**（`ok.Debug.DumpSkinDrawn Mouth_0`）：胸部比原作最多外凸 17.6 mm，696 个顶点 >2 mm。GPU 的每根骨骼矩阵却和精确的 RestW⁻¹·PoseW 一致（0.0000 cm）。
+
+**根因**：`skel_export.rs` 把顶点先用网格自己的 bind pose 烘焙到 `body_rest`（`p_cf_body_bone` 的静止姿势），GPU 再用 PoseW·RestW⁻¹ 蒙回去。两步只有在一个顶点混合的每根骨骼 RestW·bind 都是同一个矩阵时才抵消。而 prefab 里胸部链（cf_d_bust01..03、cf_s_bust00..03、乳头骨）的 local 是零（形状动画才放到位），身体网格的 bind pose 却是在默认形状位置取的：这 14–16 根骨骼的 RestW·bind 和身体其余部分差 12–24 cm。只挂胸部骨骼的顶点抵消掉看不出；混了胸部骨骼和 `cf_s_spine03` 的顶点（胸侧和边缘）就错，错多少被卡的胸部缩放放大——这张卡 ABMX `cf_s_bust02` 2.5 倍，就从外套里穿出来。**每张卡都有这个错位**（CrowdAPNG 101 张全部 11–12 mm 级），只是一般胸型被外套盖住。
+
+**走过的弯路**：第一次量 RestW·bind − I 时把 bind（网格骨骼顺序）和骨架名字（骨架顺序）按索引对上，得出“所有左胸骨骼都差 1157 mm”这种不可能整齐的数字——对齐方式错了，不是证据。改用在 Rust 里**照 GPU 的做法重算一遍**（导出的烘焙顶点 + 导出的 rest/pose local），和精确 CPU 蒙皮逐顶点比，才直接对上读卡器的 17.7 mm。
+
+**修正**：`skel_export::bind_body` 加 `align_rest_to_binds`：找出身体网格 RestW·bind 最多骨骼共用的那个参考系 M，把不一致的骨骼的静止姿势改成 M·bind⁻¹（Unity `boneWorld·bindPose·v` 意义上的 rest），一致的骨骼一点不动。`build` 每次导出写一行 `rest aligned to the bind poses of …`（`ffi_log` + `eprintln!`）。
+
+**验证**：新测试 `skel_export::tests::skeletal_export_skins_the_body_back_exactly`（`#[ignore]`，`OK_SKIN_CARDS`／`OK_SKIN_GAME`）照 GPU 重算主体蒙皮，和精确值比，>0.05 mm 失败。修后：原作卡 42 张（含 KK_388415）最大 0.002 mm，CrowdAPNG 101 张全过；反面测试（关掉对齐）：101 张全部失败（11–12 mm），KK_388415 17.679 mm。读卡器里 GPU 画出的身体胸部对原作烘焙平均 0.02 mm、最大 0.29 mm（原 17.6 mm），两种物理前后左右截图只剩和原作相当的几个小皮肤点。
+
+**没修的**：一张卡里第二个身体类部件若有自己不同的 bind pose（nun_angel 的 mod 上衣 `OKChara_body_clothes_top`），一个共用的 rest 骨架无法同时对齐两套：修前 11.7 mm、修后 5.8 mm，测试只报告不判失败。手臂末端 CPU 蒙皮和原作差 19–30 mm 是另一件事，也没碰。
+
 ## 2026-12-21 舊 OK 卡碰到開卡的新問題（body_paint）就整張重轉：改成「補齊」，原有資料與答案逐筆不動
 
 **症狀**：`525bc2e1a` 加了 body_paint，開卡多問一個舊 OK 卡沒錄的問題（例如 C048／C049 的 `[DeathWeasel]Birthmarks`）。讀卡器降級顯示（沒有彩繪），verify 失敗。`--oklib card`／`remake` 對這種卡先試 `refresh_edited_ok_card`（從卡自己的資料開），因為新問題而失敗，就**整張從卡片資料重轉**：所有答案與錄下的位元組重做，本機 mods 有什麼不同就改了她，本機少了某個 mod 就少部件。

@@ -1496,6 +1496,8 @@ fn quat_conj(q: [f32; 4]) -> [f32; 4] {
     [-q[0], -q[1], -q[2], q[3]]
 }
 
+pub(crate) fn quat_from_mat_pub(m: &Mat4) -> [f32; 4] { quat_from_mat(m) }
+
 fn quat_from_mat(m: &Mat4) -> [f32; 4] {
     let m00 = m[0][0];
     let m11 = m[1][1];

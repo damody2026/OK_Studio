@@ -25,6 +25,8 @@ local function main()
   p:opt("--minutes", { type = "int", default = 15 })
   p:flag("--shot", { help = "front views .shot-full.png/.shot-torso.png (OK_PROBE_SHOT)" })
   p:flag("--shin", { help = "with the front views, the shins level and from 55 degrees above: .shot-shin-front/-oblique.png (OK_PROBE_SHIN)" })
+  p:opt("--bake", { help = "renderer names (;-separated): their BakeMesh as world points, .baked-<name>.tsv (OK_PROBE_BAKE)" })
+  p:flag("--back", { help = "with the front views, the torso from behind and both sides: .shot-torso-back/-left/-right.png (OK_PROBE_BACK)" })
   p:flag("--legs", { help = "perspective 1600x1000, whole figure, level and 55 degrees above: .shot-legs-*.graded.png (OK_PROBE_LEGS)" })
   p:flag("--feet", { help = "perspective 1600x1000, the feet, level and 40/55/65 degrees above: .shot-feet-<pitch>.graded.png (OK_PROBE_FEET)" })
   p:opt("--set-float", { help = "'<renderer regex>|<property>|<value>;...': set a material float before writing (OK_PROBE_SET_FLOAT)" })
@@ -65,6 +67,8 @@ local function main()
   fs.setenv("OK_PROBE_CARD_LIST", list)
   if a.shot then fs.setenv("OK_PROBE_SHOT", "1") end
   if a.shin then fs.setenv("OK_PROBE_SHOT", "1"); fs.setenv("OK_PROBE_SHIN", "1") end
+  if a.back then fs.setenv("OK_PROBE_SHOT", "1"); fs.setenv("OK_PROBE_BACK", "1") end
+  if a.bake then fs.setenv("OK_PROBE_SHOT", "1"); fs.setenv("OK_PROBE_BAKE", a.bake) end
   if a.legs then fs.setenv("OK_PROBE_SHOT", "1"); fs.setenv("OK_PROBE_LEGS", "1") end
   if a.feet then fs.setenv("OK_PROBE_SHOT", "1"); fs.setenv("OK_PROBE_FEET", "1") end
   if a.barefoot then fs.setenv("OK_PROBE_BAREFOOT", "1") end

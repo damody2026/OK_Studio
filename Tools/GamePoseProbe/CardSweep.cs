@@ -294,8 +294,8 @@ public sealed partial class GamePoseProbe {
     }
 
     private sealed class ShotView {
-        public readonly string name; public readonly Vector3 center; public readonly float size, pitch;
-        public ShotView(string name, Vector3 center, float size, float pitch) { this.name = name; this.center = center; this.size = size; this.pitch = pitch; }
+        public readonly string name; public readonly Vector3 center; public readonly float size, pitch, yaw;
+        public ShotView(string name, Vector3 center, float size, float pitch, float yaw = 0f) { this.name = name; this.center = center; this.size = size; this.pitch = pitch; this.yaw = yaw; }
     }
 
     // OK_PROBE_SHOT=1: orthographic front views on gray with the scene's lights, .shot-full.png and .shot-torso.png (900x1080).
@@ -316,6 +316,37 @@ public sealed partial class GamePoseProbe {
         // OK_PROBE_LEGS=1: perspective 1600x1000 (vertical FOV 30), the whole figure in frame, level and from 55 degrees
         // above. OK_PROBE_LEGS_SPAN = visible height at the figure as a fraction of its height (default 0.92: a sock
         // about 32 px wide, what a 1-on-1 scene gives the same sock). Matches how the reader's own camera sees a leg.
+        // OK_PROBE_BACK=1: the torso view again from behind and from both sides (shot-torso-back/-left/-right.png), the
+        // camera turned about the vertical axis through the same centre (clothes through the breast seen from the side,
+        // 2026-12-21). Yaw 90 looks from the character's left (+x), 270 from her right.
+        if (Environment.GetEnvironmentVariable("OK_PROBE_BACK") == "1") {
+            var torso = views[1];
+            views.Add(new ShotView("torso-back", torso.center, torso.size, 0f, 180f));
+            views.Add(new ShotView("torso-left", torso.center, torso.size, 0f, 90f));
+            views.Add(new ShotView("torso-right", torso.center, torso.size, 0f, 270f));
+        }
+        // OK_PROBE_BAKE=<renderer name>[;...]: each such SkinnedMeshRenderer's BakeMesh (blend shapes + skinning) as
+        // world points, .baked-<name>.tsv (header: shared mesh name and vertex count). The numeric side of the shots:
+        // which mesh's vertices differ when two renders do (2026-12-21, the jacket and the body under it).
+        string bake = Environment.GetEnvironmentVariable("OK_PROBE_BAKE");
+        if (!string.IsNullOrEmpty(bake)) {
+            string bakeOut = Environment.GetEnvironmentVariable("OK_GAME_POSE_OUTPUT");
+            var wanted = bake.Split(';');
+            foreach (var skin in cha.transform.GetComponentsInChildren<SkinnedMeshRenderer>(true)) {
+                if (Array.IndexOf(wanted, skin.name) < 0 || skin.sharedMesh == null) continue;
+                var baked = new Mesh(); skin.BakeMesh(baked);
+                Vector3[] bp = baked.vertices; Transform tr = skin.transform;
+                using (var w = new StreamWriter(bakeOut + ".baked-" + skin.name + ".tsv")) {
+                    w.WriteLine("# mesh=" + skin.sharedMesh.name + " vertices=" + bp.Length + " shared=" + skin.sharedMesh.vertexCount + " active=" + skin.gameObject.activeInHierarchy + " lossyScale=" + tr.lossyScale.ToString("R") +
+                        " quality=" + skin.quality + " qualitySettings.skinWeights=" + QualitySettings.skinWeights + " qualityLevel=" + QualitySettings.GetQualityLevel() + " updateWhenOffscreen=" + skin.updateWhenOffscreen);
+                    for (int i = 0; i < bp.Length; i++) {
+                        Vector3 wp = tr.position + tr.rotation * bp[i];
+                        w.WriteLine(i + "\t" + wp.x.ToString("R") + "\t" + wp.y.ToString("R") + "\t" + wp.z.ToString("R"));
+                    }
+                }
+                UnityEngine.Object.Destroy(baked);
+            }
+        }
         if (Environment.GetEnvironmentVariable("OK_PROBE_LEGS") == "1") ShootLegsPerspective(cha, bounds);
         if (Environment.GetEnvironmentVariable("OK_PROBE_FEET") == "1") ShootFeetPerspective(cha, bounds);
         var cameraObject = new GameObject("OpenKoikatsu sweep camera");
@@ -345,7 +376,8 @@ public sealed partial class GamePoseProbe {
         foreach (var v in views) {
             camera.orthographicSize = v.size;
             float pitch = v.pitch * Mathf.Deg2Rad;
-            camera.transform.position = v.center + new Vector3(0f, 3f * Mathf.Sin(pitch), 3f * Mathf.Cos(pitch)); camera.transform.LookAt(v.center);
+            float yaw = v.yaw * Mathf.Deg2Rad;
+            camera.transform.position = v.center + new Vector3(3f * Mathf.Cos(pitch) * Mathf.Sin(yaw), 3f * Mathf.Sin(pitch), 3f * Mathf.Cos(pitch) * Mathf.Cos(yaw)); camera.transform.LookAt(v.center);
             camera.Render(); RenderTexture.active = target;
             capture.ReadPixels(new Rect(0, 0, 900, 1080), 0, 0); capture.Apply();
             File.WriteAllBytes(output + ".shot-" + v.name + ".png", capture.EncodeToPNG());
