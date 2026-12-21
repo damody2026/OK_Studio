@@ -1374,6 +1374,37 @@ void UOKReaderScreen::Mirror(UWidget* Source,UDreamWidget* Into,bool bInRow)
 		const TArray<UWidget*> Kids=ChildrenOf(Source);Panel.Children=Kids.Num();for(UWidget* K:Kids)Panel.Kids.Add(K);
 		Target->SetShown(IsUmgShown(Source));
 		MirrorRows(Kids,Target,bHorizontal);
+		// A page's own slider row copied from the UMG (特殊表現強度 ...): laid as the shape rows are in a set that lays
+		// the original's sldTemp (FStyle::Row*), name, slider, value, reset.
+		if(bHorizontal&&!bInRow&&Kids.Num()>=3&&IsRowCaption(Kids[0])&&OKReaderUi::Active().Style.RowInset>0.f
+			&&Target->GetChildren().Num()==Kids.Num())
+		{
+			bool bOnPage=false;
+			for(UDreamWidget* At=Into;At;At=At->GetParent())if(PageWidgets.Contains(At)){bOnPage=true;break;}
+			UWidget* Second=Kids[1];
+			if(auto* Size=Cast<USizeBox>(Second);Size&&Size->GetChildrenCount()==1)Second=Size->GetChildAt(0);
+			if(bOnPage&&Second&&Second->IsA<USlider>())
+			{
+				const auto& RowStyle=OKReaderUi::Active().Style;
+				if(auto* Box=Cast<UDreamLayoutContainerHorizontalBox>(Target->GetLayoutContainer()))Box->SetSpacing(RowStyle.RowGap);
+				const TArray<UDreamWidget*> Cells=Target->GetChildren();
+				auto Fix=[](UDreamWidget* Cell,float Width,const FMargin& Pad)
+				{
+					if(!Cell)return;
+					if(Width>0.f)Cell->SetWidth(Width);
+					if(auto* Slot=Cell->GetPanelSlot())
+					{
+						if(Width>0.f){Slot->SetMinDesiredSize(FVector2D(Width,Slot->MinDesiredSize.Y));Slot->SetMaxDesiredSize(FVector2D(Width,Slot->MaxDesiredSize.Y));}
+						Slot->SetPadding(Pad);
+					}
+				};
+				Fix(Cells[0],CaptionWidth(),FMargin(RowStyle.RowInset,0,0,0));
+				const bool bReset=Kids.Last()->IsA<UButton>();
+				const int32 LastValue=Cells.Num()-(bReset?2:1);
+				for(int32 I=2;I<=LastValue;++I)Fix(Cells[I],RowStyle.RowValueWidth,FMargin(I==2?RowStyle.RowValueGap:0.f,0,0,0));
+				if(bReset)Fix(Cells.Last(),RowStyle.RowResetWidth,FMargin(RowStyle.RowResetGap,0,RowStyle.RowInset,0));
+			}
+		}
 		if(bHorizontal)FitButtonRow(Target);
 		if(Panel.Source.IsValid())Panels.Add(Panel);
 	}
@@ -1871,7 +1902,7 @@ void UOKReaderScreen::BuildBaseCategories()
 								{
 									BuildMakerRgb(Page,TEXT("face.lipLineColor"),{},TEXT("reader.prop.lipLineColor"));
 									if(MakerEyeColour==TEXT("face.lipLineColor"))
-										BuildMakerRate(Page,TEXT("face.lipLineColor.3"),TEXT("reader.sub.maker_mole_alpha"));
+										BuildMakerRate(ColourRowsInto(Page),TEXT("face.lipLineColor.3"),TEXT("reader.sub.maker_mole_alpha"));
 									BuildMakerRate(Page,TEXT("face.lipGlossPower"),TEXT("reader.prop.lipGlossPower"));
 									BuildMakerDoubleTooth(Page);
 								}
@@ -2018,7 +2049,7 @@ void UOKReaderScreen::BuildBaseCategories()
 								};
 								Picker(TEXT("mole"),TEXT("reader.appearance.mole"));
 								BuildMakerRgb(Page,TEXT("face.moleColor"),{},TEXT("reader.prop.moleColor"));
-								if(MakerEyeColour==TEXT("face.moleColor"))BuildMakerRate(Page,TEXT("face.moleColor.3"),TEXT("reader.sub.maker_mole_alpha"));
+								if(MakerEyeColour==TEXT("face.moleColor"))BuildMakerRate(ColourRowsInto(Page),TEXT("face.moleColor.3"),TEXT("reader.sub.maker_mole_alpha"));
 								BuildMakerRate(Page,TEXT("face.moleLayout.0"),TEXT("reader.sub.maker_mole_x"));
 								BuildMakerRate(Page,TEXT("face.moleLayout.1"),TEXT("reader.sub.maker_mole_y"));
 								BuildMakerRate(Page,TEXT("face.moleLayout.3"),TEXT("reader.sub.maker_mole_scale"));
@@ -5012,6 +5043,7 @@ void UOKReaderScreen::SyncAll()
 	if(!bRulesProblemSaid){const FString Problem=OKReaderRulesProblem();if(!Problem.IsEmpty()){ShowNotice(7302,1.0e6f,FColor::Red,Problem);bRulesProblemSaid=true;}}
 	TickNotice();
 	FitFloatingWindows();
+	TickColourWindow();
 	if(UOKCharacterController* G=Controller.Get())if(auto* T=TextOf(CardName))
 	{
 		FString Name;

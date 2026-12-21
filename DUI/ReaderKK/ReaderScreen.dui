@@ -224,8 +224,10 @@ Widget Root : ui.FillParent {
         }
     }
 
-    // The colour window: the original maker's CvsColor/Top, 400 x 312 at (632, 752). A page's colour button opens it and
-    // code fills ColourHost with the colour's name, a preview and its hue / saturation / value (BuildMakerRgb).
+    // The colour window: the original maker's CvsColor/Top, 400 x 312 at (632, 752). A page's colour button opens it
+    // (BuildMakerRgb): the colour's name, the saturation / value square and the hue bar the original has (both pressed and
+    // dragged, UOKReaderScreen::TickColourWindow), the colour it is now, its hex code, and under them its transparency
+    // where it has one (moles, lip line). Laid by anchors from its top left.
     Widget ColourWindow {
         Shown = false
         AnchorData.AnchorMin = (0, 0)
@@ -233,14 +235,95 @@ Widget Root : ui.FillParent {
         AnchorData.Pivot = (0, 0)
         AnchorData.AnchoredPosition = (632, 16)
         AnchorData.SizeDelta = (400, 312)
-        + Overlay { }
-        RectBlock ColourFace : ui.Panel : ui.FillSlot
-        VerticalBox ColourHost {
-            Spacing = 6
-            @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill  Padding = (12, 10, 12, 10) }
+        RectBlock ColourFace : ui.Panel {
+            AnchorData.AnchorMin = (0, 0)
+            AnchorData.AnchorMax = (1, 1)
+            AnchorData.SizeDelta = (0, 0)
+        }
+        Text ColourTitle : CjkLabel {
+            Text = ""
+            AnchorData.AnchorMin = (0, 1)
+            AnchorData.AnchorMax = (0, 1)
+            AnchorData.Pivot = (0, 1)
+            AnchorData.AnchoredPosition = (12, -6)
+            AnchorData.SizeDelta = (376, 26)
+        }
+        RectBlock ColourSquare {
+            bRaycastTarget = true
+            bEnableBorder = false
+            CornerRadius = (0, 0, 0, 0)
+            AnchorData.AnchorMin = (0, 1)
+            AnchorData.AnchorMax = (0, 1)
+            AnchorData.Pivot = (0, 1)
+            AnchorData.AnchoredPosition = (12, -36)
+            AnchorData.SizeDelta = (200, 200)
+        }
+        RectBlock ColourHue {
+            bRaycastTarget = true
+            bEnableBorder = false
+            CornerRadius = (0, 0, 0, 0)
+            AnchorData.AnchorMin = (0, 1)
+            AnchorData.AnchorMax = (0, 1)
+            AnchorData.Pivot = (0, 1)
+            AnchorData.AnchoredPosition = (222, -36)
+            AnchorData.SizeDelta = (20, 200)
+        }
+        // The marks: where the colour is on the square, and the hue on the bar. Code moves them (window top-left based).
+        RectBlock ColourSquareMark {
+            bRaycastTarget = false
+            BodyColor = #00000000
+            bEnableBorder = true
+            BorderColor = #FFFFFFFF
+            BorderWidth = 2
+            CornerRadius = (1, 1, 1, 1)
+            AnchorData.AnchorMin = (0, 1)
+            AnchorData.AnchorMax = (0, 1)
+            AnchorData.Pivot = (0.5, 0.5)
+            AnchorData.AnchoredPosition = (112, -136)
+            AnchorData.SizeDelta = (12, 12)
+        }
+        RectBlock ColourHueMark {
+            bRaycastTarget = false
+            BodyColor = #00000000
+            bEnableBorder = true
+            BorderColor = #FFFFFFFF
+            BorderWidth = 2
+            CornerRadius = (0, 0, 0, 0)
+            AnchorData.AnchorMin = (0, 1)
+            AnchorData.AnchorMax = (0, 1)
+            AnchorData.Pivot = (0.5, 0.5)
+            AnchorData.AnchoredPosition = (232, -36)
+            AnchorData.SizeDelta = (26, 6)
+        }
+        RectBlock ColourPreview {
+            bRaycastTarget = false
+            bEnableBorder = true
+            BorderColor = @ui.EdgeStrong
+            AnchorData.AnchorMin = (0, 1)
+            AnchorData.AnchorMax = (0, 1)
+            AnchorData.Pivot = (0, 1)
+            AnchorData.AnchoredPosition = (254, -36)
+            AnchorData.SizeDelta = (134, 72)
+        }
+        // The hex code's field (code fills it).
+        Widget ColourHexHost {
+            AnchorData.AnchorMin = (0, 1)
+            AnchorData.AnchorMax = (0, 1)
+            AnchorData.Pivot = (0, 1)
+            AnchorData.AnchoredPosition = (254, -116)
+            AnchorData.SizeDelta = (134, 36)
+            + VerticalBox { }
+        }
+        // Under the square: the colour's transparency, where it has one (code fills it).
+        Widget ColourHost {
+            AnchorData.AnchorMin = (0, 1)
+            AnchorData.AnchorMax = (0, 1)
+            AnchorData.Pivot = (0, 1)
+            AnchorData.AnchoredPosition = (12, -244)
+            AnchorData.SizeDelta = (376, 60)
+            + VerticalBox { Spacing = 4 }
         }
     }
-
     // ---------------------------------------------------------------------------------------------- right panel
     Widget RightPanel {
         AnchorData.AnchorMin = (1, 0)

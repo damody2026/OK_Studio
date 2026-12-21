@@ -142,3 +142,18 @@
 - 「特殊表現強度」那种由 UMG 行镜像、不经形状行或比例行的参数行，没有套用行样式。
 
 验证：`build_reader_ui --set ReaderKK|ReaderKKS --only WBP_ReaderScreen` 结束码 0；`OpenKoikatsuEditor`、`OpenKoikatsu` 两个目标建置结束码 0（最后一轮在全部 C++ 改动之后）；`test_reader_pages.lua` OK；`check_no_cards --all` 没有卡。
+## 颜色窗补齐、右栏到底（2026-12-21 晚，协调者排的第二批）
+
+- **身高标尺不再画在颜色窗上**：标尺是 `AOKHUD::DrawHUD` 画的，压在 DreamGUI 上面；颜色窗开着时不画（`UOKReaderScreen::IsColourWindowOpen`）。
+- **色盘方块与色条**：两套 `ColourWindow` 改成按锚点排的整块（不再是 VerticalBox）：标题 (12,6)；饱和度／明度方块 (12,36) 200×200，四角渐层白、纯色相、黑、黑（`corners-gradient`）；色相条 (222,36) 20×200，由上到下红黄绿青蓝洋红红；方块上的圆圈、色条上的横标记；当前颜色预览 (254,36) 134×72；色码栏 (254,116)；方块下面 (12,244) 376×60 放透明度。按住方块或色条拖拉（`UOKReaderScreen::TickColourWindow`，读 DreamGUI 自己的指针，和左栏拖拉把手同一种做法）只动标记与预览，放开时写进卡片（和滑杆一样）。色码栏输入一样写入。参数窗那一行只留色块，色码移进窗里。
+- **痣、唇线的透明度**：`BuildMakerRate` 的调用端改用 `ColourRowsInto(Page)`，窗开着时放进窗里那一行（名称 96 宽、不内缩）。
+- **「特殊表現強度」这类从 UMG 复制的参数行**：`Mirror` 的横排面板分支在 sldTemp 样式的 set 里，名称＋滑杆开头的页面行也套用行间距、名称宽、数值与重置钮宽度。
+- **右栏到底**：上下叠之后内容 1874 高、视窗 897，`ok.ReaderScreen pagefit` 的 `rightfit ... ok`，滚轮滚到底看得到「左眼視線」到光影的「重置」。没有收紧行距。
+
+实测（1920 与 2560）：拖色条把虹膜主色从 #B6CFFF 拖到绿、再拖方块到 #359630，两次都写进去（卡片文件没有被改，只是这次会话的待保存修改）。快速点一下（同一帧按下又放开）不会取色，要按住拖。截图：
+
+- `E:\OpenKoikatsu\Saved\KKMakerLayout\colour2_kk_1920_window.png`（色盘、色条、预览、色码，标尺不见）
+- `E:\OpenKoikatsu\Saved\KKMakerLayout\colour2_kk_1920_lipline_alpha.png`（唇线颜色＋透明度在窗里）
+- `E:\OpenKoikatsu\Saved\KKMakerLayout\colour2_kk_1920_special_row.png`（特殊表現強度对齐）
+- `E:\OpenKoikatsu\Saved\KKMakerLayout\colour2_kk_1920_right_end.png`（右栏滚到底）
+- `E:\OpenKoikatsu\Saved\KKMakerLayout\colour2_kk_2560_window.png`、`colour2_kks_2560_lipline.png`

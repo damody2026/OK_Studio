@@ -16,6 +16,11 @@
 #include "Core/Components/DreamWidget.h"
 #include "Core/Components/DreamPanelSlot.h"
 #include "Core/Components/DreamRectBlock.h"
+#include "Core/Components/DreamText.h"
+#include "Core/Text/DreamTextPaint.h"
+#include "Event/DreamEventSystem.h"
+#include "Event/DreamPointerEventData.h"
+#include "Event/DreamUIInputTypes.h"
 #include "Controls/DreamTextInput.h"
 #include "Controls/DreamButton.h"
 #include "Controls/DreamDropdown.h"
@@ -158,20 +163,51 @@ void UOKReaderScreen::BuildMakerRgb(UDreamWidget* Page,const FString& Key,const 
 		};
 		if(auto* Rect=Input->Swatch?Cast<UDreamRectBlock>(Input->Swatch->GetVisual()):nullptr)
 		{Rect->SetEnableBodyGradient(false);Rect->SetBodyColor(Colour.ToFColor(false));}
+		// The sets with a colour window keep the hex code in the window, as the original does: the row shows the swatch.
+		if(ColourWindow&&ColourSquare)
+		{
+			Input->Input->SetShown(false);
+			Input->SetWidth(42.f);
+			if(auto* Slot=Input->GetPanelSlot()){Slot->SetMinDesiredSize(FVector2D(42.f,Slot->MinDesiredSize.Y));Slot->SetMaxDesiredSize(FVector2D(42.f,Slot->MaxDesiredSize.Y));}
+		}
 	}
 	if(MakerEyeColour!=Key)return;
 	// A set with a colour window (KK / KKS, the original's CvsColor) opens the sliders there, under the colour's name;
 	// the others open them under the row.
-	UDreamWidget* Into=Page;
-	if(ColourHost&&ColourWindow)
-	{
-		Into=ColourHost;
-		for(UDreamWidget* W:TArray<UDreamWidget*>(ColourHost->GetChildren()))if(IsValid(W))W->DestroyWidget();
-		ColourWindow->SetShown(true);
-		if(auto* Title=MakeControl(TEXT("Label"),ColourHost))
-		{Title->FixedText=Caption.IsEmpty()?OKReaderT(LabelId):Caption;Title->SetText(Title->FixedText);}
-	}
 	const auto Draft=MakeShared<FLinearColor>(Colour.LinearRGBToHSV());
+	// A set with a colour window (KK / KKS, the original's CvsColor) opens the colour there: its name, the square and the
+	// hue bar (TickColourWindow), the colour now and its hex code. The others open three sliders under the row.
+	if(ColourHost&&ColourWindow&&ColourSquare&&ColourHue)
+	{
+		for(UDreamWidget* Host:{ColourHost.Get(),ColourHexHost.Get()})
+			if(Host)for(UDreamWidget* W:TArray<UDreamWidget*>(Host->GetChildren()))if(IsValid(W))W->DestroyWidget();
+		ColourWindow->SetShown(true);
+		if(UDreamText* Title=ColourTitle?Cast<UDreamText>(ColourTitle->GetVisual()):nullptr)Title->SetText(FText::FromString(Caption.IsEmpty()?OKReaderT(LabelId):Caption));
+		ColourHsv=Draft;
+		ColourSubmit=[Submit](const FLinearColor& Hsv,FString& Error){return Submit(Hsv.HSVToLinearRGB(),Error);};
+		ColourDrag=0;
+		ColourHexInput.Reset();
+		if(UOKDreamControl* Hex=MakeControl(TEXT("Input"),ColourHexHost?ColourHexHost.Get():ColourHost.Get());Hex&&Hex->Input)
+		{
+			Hex->PathName=Key+TEXT(".window_hex");
+			Hex->Input->SetSelectAllWhenActivateInput(true);
+			Hex->Push=[this,Draft](const FString& Text,FString& Error)
+			{
+				const FString Hex=Text.StartsWith(TEXT("#"))?Text.RightChop(1):Text;
+				if(Hex.Len()!=6){Error=OKReaderT(TEXT("reader.props.hex_len"));return false;}
+				for(TCHAR Ch:Hex)if(!FChar::IsHexDigit(Ch)){Error=OKReaderT(TEXT("reader.props.hex_chars"));return false;}
+				const FColor Value=FColor::FromHex(Hex);
+				*Draft=FLinearColor(Value.R/255.f,Value.G/255.f,Value.B/255.f).LinearRGBToHSV();
+				if(!ColourSubmit||!ColourSubmit(*Draft,Error))return false;
+				RefreshColourWindow();
+				return true;
+			};
+			ColourHexInput=Hex;
+		}
+		RefreshColourWindow();
+		return;
+	}
+	UDreamWidget* Into=Page;
 	const TCHAR* Labels[]={TEXT("reader.props.hue"),TEXT("reader.props.saturation"),TEXT("reader.props.value")};
 	for(int32 I=0;I<3;++I)
 	{
@@ -204,6 +240,76 @@ void UOKReaderScreen::BuildMakerRgb(UDreamWidget* Page,const FString& Key,const 
 			FString Error;Submit(Draft->HSVToLinearRGB(),Error);
 		});
 		Slider->PullNow();
+	}
+}
+
+// The colour window shows ColourHsv: the square in the hue it has (white, the hue, black, black at its corners: value
+// times a mix of white and the hue), the marks where the colour is, the colour itself and its hex code.
+void UOKReaderScreen::RefreshColourWindow()
+{
+	if(!ColourHsv||!ColourWindow||!ColourWindow->GetShown())return;
+	const FLinearColor Hsv=*ColourHsv;
+	const FColor Now=FLinearColor(Hsv).HSVToLinearRGB().ToFColor(false);
+	const FColor Pure=FLinearColor(Hsv.R,1.f,1.f).HSVToLinearRGB().ToFColor(false);
+	auto Paint=[](UDreamWidget* W,const FString& Css)
+	{
+		UDreamRectBlock* Rect=W?Cast<UDreamRectBlock>(W->GetVisual()):nullptr;
+		FDreamGradient Gradient;
+		if(!Rect||!FDreamGradient::ParseCss(Css,Gradient))return;
+		Rect->SetBodyColor(FColor::White);
+		Rect->SetBodyGradient(Gradient);
+		Rect->SetEnableBodyGradient(true);
+	};
+	Paint(ColourSquare,FString::Printf(TEXT("corners-gradient(#FFFFFF, #%s, #000000, #000000)"),*Pure.ToHex().Left(6)));
+	static const FString HueCss=TEXT("linear-gradient(180deg, #FF0000, #FFFF00, #00FF00, #00FFFF, #0000FF, #FF00FF, #FF0000)");
+	Paint(ColourHue,HueCss);
+	if(UDreamRectBlock* Preview=ColourPreview?Cast<UDreamRectBlock>(ColourPreview->GetVisual()):nullptr)
+	{Preview->SetEnableBodyGradient(false);Preview->SetBodyColor(Now);}
+	// Marks: from the window's top left (the .dui lays the square at (12, 36) 200 square, the bar at (222, 36) 20 x 200).
+	if(ColourSquare&&ColourSquareMark)
+	{
+		const FVector2D At=ColourSquare->GetAnchoredPosition(),Size(ColourSquare->GetWidth(),ColourSquare->GetHeight());
+		ColourSquareMark->SetAnchoredPosition(FVector2D(At.X+Hsv.G*Size.X,At.Y-(1.f-Hsv.B)*Size.Y));
+		// A dark colour under it: the ring turns white, a light one black.
+		if(UDreamRectBlock* Ring=Cast<UDreamRectBlock>(ColourSquareMark->GetVisual()))
+			Ring->SetBorderColor(Hsv.B<.6f||Hsv.G>.5f?FColor::White:FColor::Black);
+	}
+	if(ColourHue&&ColourHueMark)
+	{
+		const FVector2D At=ColourHue->GetAnchoredPosition();
+		ColourHueMark->SetAnchoredPosition(FVector2D(At.X+ColourHue->GetWidth()*.5f,At.Y-Hsv.R/360.f*ColourHue->GetHeight()));
+	}
+	if(UOKDreamControl* Hex=ColourHexInput.Get();Hex&&Hex->Input)Hex->Input->SetText(TEXT("#")+Now.ToHex().Left(6));
+}
+
+// Pressing the square or the hue bar and dragging picks the colour, as the original's do: the marks follow the pointer, and
+// the colour is written when the button comes up. Read off DreamGUI's own pointer, as the panel's resize handle is.
+void UOKReaderScreen::TickColourWindow()
+{
+	if(!ColourWindow||!ColourWindow->GetShown()||!ColourHsv||!ColourSquare||!ColourHue){ColourDrag=0;return;}
+	UDreamEventSystem* Events=UDreamEventSystem::GetDreamEventSystemInstance(this,0);
+	const UDreamPointerEventData* Pointer=Events?Events->GetPointerEventData(DreamUIPointerIds::Mouse,false):nullptr;
+	if(!Pointer){ColourDrag=0;bColourMouseWasDown=false;return;}
+	const bool Down=Pointer->bNowIsTriggerPressed;
+	const bool bJustPressed=Down&&!bColourMouseWasDown;
+	bColourMouseWasDown=Down;
+	if(bJustPressed)ColourDrag=Pointer->PressWidget==ColourSquare?1:Pointer->PressWidget==ColourHue?2:0;
+	if(ColourDrag==0)return;
+	UDreamWidget* Target=ColourDrag==1?ColourSquare.Get():ColourHue.Get();
+	// Into the pressed widget's own space: Y right, Z up.
+	const FVector Local=Target->GetWorldTransform().InverseTransformPosition(Pointer->GetWorldPointInPlane());
+	const float Left=Target->GetLocalSpaceLeft(),Right=Target->GetLocalSpaceRight();
+	const float Bottom=Target->GetLocalSpaceBottom(),Top=Target->GetLocalSpaceTop();
+	const float U=Right>Left?FMath::Clamp((Local.Y-Left)/(Right-Left),0.f,1.f):0.f;
+	const float V=Top>Bottom?FMath::Clamp((Local.Z-Bottom)/(Top-Bottom),0.f,1.f):0.f;
+	if(ColourDrag==1){ColourHsv->G=U;ColourHsv->B=V;}
+	else ColourHsv->R=FMath::Clamp((1.f-V)*360.f,0.f,359.9f);
+	RefreshColourWindow();
+	if(!Down)
+	{
+		ColourDrag=0;
+		FString Error;
+		if(ColourSubmit)ColourSubmit(*ColourHsv,Error);
 	}
 }
 
@@ -453,7 +559,7 @@ void UOKReaderScreen::BuildMakerMakeup(UDreamWidget* Page)
 		BuildMakerFaceAsset(Page,Targets[Index],OKReaderT(Labels[Index]));
 		const FString Color=FString(TEXT("face.baseMakeup."))+Targets[Index]+TEXT("Color");
 		BuildMakerRgb(Page,Color,{},ColorLabels[Index]);
-		if(MakerEyeColour==Color)BuildMakerRate(Page,Color+TEXT(".3"),TEXT("reader.sub.maker_mole_alpha"));
+		if(MakerEyeColour==Color)BuildMakerRate(ColourRowsInto(Page),Color+TEXT(".3"),TEXT("reader.sub.maker_mole_alpha"));
 	}
 	for(int32 Layer=0;Layer<2;++Layer)
 	{
@@ -462,7 +568,7 @@ void UOKReaderScreen::BuildMakerMakeup(UDreamWidget* Page)
 		BuildMakerFaceAsset(Page,TEXT("facepaint")+Index,OKReaderMsg(TEXT("reader.appearance.facepaint"),Args));
 		const FString Color=TEXT("face.baseMakeup.paintColor.")+Index;
 		BuildMakerRgb(Page,Color,{},TEXT("reader.prop.paintColor"));
-		if(MakerEyeColour==Color)BuildMakerRate(Page,Color+TEXT(".3"),TEXT("reader.sub.maker_mole_alpha"));
+		if(MakerEyeColour==Color)BuildMakerRate(ColourRowsInto(Page),Color+TEXT(".3"),TEXT("reader.sub.maker_mole_alpha"));
 		const TCHAR* Axes[]={TEXT("reader.sub.maker_mole_x"),TEXT("reader.sub.maker_mole_y"),TEXT("reader.prop.rotate"),TEXT("reader.sub.maker_mole_scale")};
 		for(int32 Axis=0;Axis<UE_ARRAY_COUNT(Axes);++Axis)
 			BuildMakerRate(Page,TEXT("face.baseMakeup.paintLayout.")+Index+TEXT(".")+FString::FromInt(Axis),Axes[Axis]);
@@ -510,6 +616,10 @@ void UOKReaderScreen::BuildMakerRate(UDreamWidget* Page,const FString& Key,const
 	// the caption, value and reset at the shape rows' widths and gaps.
 	const auto& RowStyle=OKReaderUi::Active().Style;
 	const bool bSldTemp=RowStyle.RowInset>0.f;
+	// In the colour window (the transparency under the square, 376 wide) the name is narrower and nothing is inset.
+	const bool bInWindow=ColourHost&&Page==ColourHost;
+	const float RateCaption=bInWindow?96.f:CaptionWidth();
+	const float RateInset=bInWindow?0.f:RowStyle.RowInset;
 	const auto FixCell=[](UOKDreamControl* Cell,float Width,const FMargin& Pad)
 	{
 		if(!Cell)return;
@@ -527,7 +637,7 @@ void UOKReaderScreen::BuildMakerRate(UDreamWidget* Page,const FString& Key,const
 	{
 		Caption->FixedText=Label;
 		Caption->SetText(Label);
-		if(bSldTemp)FixCell(Caption,CaptionWidth(),FMargin(RowStyle.RowInset,0,0,0));
+		if(bSldTemp)FixCell(Caption,RateCaption,FMargin(RateInset,0,0,0));
 		else Caption->SetWidth(124.f);
 	}
 	if(!bHasRate)
@@ -631,7 +741,7 @@ void UOKReaderScreen::BuildMakerRate(UDreamWidget* Page,const FString& Key,const
 	{
 		Reset->PathName=Key+TEXT(".reset");
 		if(Reset->Button)Reset->Button->SetIsEnabled(bHasDefault);
-		if(bSldTemp)FixCell(Reset,RowStyle.RowResetWidth,FMargin(RowStyle.RowResetGap,0,RowStyle.RowInset,0));
+		if(bSldTemp)FixCell(Reset,RowStyle.RowResetWidth,FMargin(RowStyle.RowResetGap,0,RateInset,0));
 	}
 }
 

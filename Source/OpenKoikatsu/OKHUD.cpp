@@ -46,6 +46,8 @@ void AOKHUD::DrawHUD()
 	// A screenshot without the UI is the character alone: the character MCP's images are measured.
 	if (FScreenshotRequest::IsScreenshotRequested() && !FScreenshotRequest::ShouldShowUI()) return;
 	if (!Canvas || !Gallery || !PC || !PC->PlayerCameraManager || !Gallery->bModelLayout || Gallery->bOkStudioOpen || Gallery->InteractionWidget || Gallery->InteractionScene) return;
+	// The ruler is drawn over the DreamGUI screen, so it would run across the colour window (KK / KKS): none while it is open.
+	if (Gallery->ReaderScreen && Gallery->ReaderScreen->IsColourWindowOpen()) return;
 	const AKKPreviewActor* Actor = Gallery->PreviewActor;
 	if (!IsValid(Actor) || !Actor->Session.IsOpen()) return;
 	const FVector Ground = Gallery->StyledActor == Actor ? Gallery->StyledActorLocation : Actor->GetActorLocation();

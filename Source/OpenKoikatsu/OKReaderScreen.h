@@ -227,6 +227,24 @@ public:
 	// colour's hue / saturation / value go there instead of under its row on the page (BuildMakerRgb).
 	UPROPERTY() TObjectPtr<UDreamWidget> ColourWindow;
 	UPROPERTY() TObjectPtr<UDreamWidget> ColourHost;
+	UPROPERTY() TObjectPtr<UDreamWidget> ColourTitle;
+	UPROPERTY() TObjectPtr<UDreamWidget> ColourSquare;
+	UPROPERTY() TObjectPtr<UDreamWidget> ColourHue;
+	UPROPERTY() TObjectPtr<UDreamWidget> ColourSquareMark;
+	UPROPERTY() TObjectPtr<UDreamWidget> ColourHueMark;
+	UPROPERTY() TObjectPtr<UDreamWidget> ColourPreview;
+	UPROPERTY() TObjectPtr<UDreamWidget> ColourHexHost;
+	// The open colour as hue (0-360) / saturation / value, and what writes it to the card. The square and bar only move
+	// the marks while dragged; the colour is written when the button comes up (as the sliders are).
+	TSharedPtr<FLinearColor> ColourHsv;
+	TFunction<bool(const FLinearColor&,FString&)> ColourSubmit;
+	TWeakObjectPtr<class UOKDreamControl> ColourHexInput;
+	int32 ColourDrag=0;	// 0 none, 1 the square, 2 the hue bar
+	bool bColourMouseWasDown=false;
+	void RefreshColourWindow();
+	void TickColourWindow();
+	// Where a page puts what belongs in the colour window (a colour's transparency): the window while it is open, else Page.
+	UDreamWidget* ColourRowsInto(UDreamWidget* Page) const{return ColourHost&&ColourWindow&&ColourWindow->GetShown()?ColourHost.Get():Page;}
 	void FitFloatingWindows();
 	UPROPERTY() TObjectPtr<UDreamScrollBox> MakerSubMenu;
 	// The viewport size Layout() last ran for (FStyle::CameraBarEnd depends on the canvas's width).
@@ -351,6 +369,8 @@ public:
 	// The 3D view between the two panels in viewport pixels (the screen canvas is 1080 design pixels high): what the HUD
 	// draws there (the height ruler) stays clear of the panels. False before the screen is laid out.
 	bool ViewSpan(const FVector2D& ViewportSize,float& OutLeft,float& OutRight,float& OutTop,float* OutBottom=nullptr) const;
+	// The colour window is open (KK / KKS): the HUD's height ruler, which DreamGUI does not draw over, stays off it.
+	bool IsColourWindowOpen() const{return ColourWindow&&ColourWindow->GetShown();}
 
 protected:
 	virtual void NativeOnInitialized() override;
