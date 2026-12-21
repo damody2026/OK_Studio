@@ -116,6 +116,23 @@ namespace OKReaderUi
 		// NoticeTop, and the .dui anchors them to the top-right corner.
 		float NoticeWidth = 0.f;
 		float NoticeRightGap = 12.f;
+		// How far the shared interface dropdown (OKGalleryWidget's ReaderUiChoice, 190 x 40 at y 8) stands from the
+		// window's right edge. 12 keeps it over the right panel, which is why RightTop leaves 48 above that panel. KK's
+		// original fold button above its draw panel is only 24 high and the panel starts at y 24, so the kk set moves
+		// the dropdown left of the panel (beside the notice) and the panel goes back to the original's y.
+		float UiSwitchRight = 12.f;
+		// A page's slider row (caption, slider, value, reset): the gap between cells, the space before the caption and
+		// after the reset, the value's and reset's widths and the extra space before each. The slider fills what is left.
+		// KK / KKS lay the original's sldTemp: caption x+8 160 wide, slider to x+320, value 40 after 24, reset 54 after 10.
+		float RowGap = 6.f;
+		float RowInset = 0.f;
+		float RowValueWidth = 56.f;
+		float RowValueGap = 0.f;
+		float RowResetWidth = 68.f;
+		float RowResetGap = 0.f;
+		// Off the page (the right panel), a row of a name and its control lays the name on a line of its own and the
+		// control under it, as the original maker's draw panel does (KK / KKS; UOKReaderScreen::Mirror).
+		bool bStackRowCaptions = false;
 		// The left panel is no solid sheet: its .dui floats the second-level list (SubMenuWindow) and the page
 		// (PageWindow) over the 3D view, and the screen keeps each window as tall as what it holds, at most the room it
 		// has (UOKReaderScreen::FitFloatingWindows). KK / KKS, as the original's (2026-12-21).

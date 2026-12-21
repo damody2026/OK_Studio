@@ -223,6 +223,10 @@ public:
 	UPROPERTY() TObjectPtr<UDreamWidget> SubMenuWindow;
 	UPROPERTY() TObjectPtr<UDreamWidget> PageWindow;
 	float FittedSubMenuHeight=-1.f,FittedPageHeight=-1.f;
+	// The colour window of the sets that have one (KK / KKS: the original's CvsColor, 400 x 312 at (632, 752)): the open
+	// colour's hue / saturation / value go there instead of under its row on the page (BuildMakerRgb).
+	UPROPERTY() TObjectPtr<UDreamWidget> ColourWindow;
+	UPROPERTY() TObjectPtr<UDreamWidget> ColourHost;
 	void FitFloatingWindows();
 	UPROPERTY() TObjectPtr<UDreamScrollBox> MakerSubMenu;
 	// The viewport size Layout() last ran for (FStyle::CameraBarEnd depends on the canvas's width).

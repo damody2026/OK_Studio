@@ -160,11 +160,22 @@ void UOKReaderScreen::BuildMakerRgb(UDreamWidget* Page,const FString& Key,const 
 		{Rect->SetEnableBodyGradient(false);Rect->SetBodyColor(Colour.ToFColor(false));}
 	}
 	if(MakerEyeColour!=Key)return;
+	// A set with a colour window (KK / KKS, the original's CvsColor) opens the sliders there, under the colour's name;
+	// the others open them under the row.
+	UDreamWidget* Into=Page;
+	if(ColourHost&&ColourWindow)
+	{
+		Into=ColourHost;
+		for(UDreamWidget* W:TArray<UDreamWidget*>(ColourHost->GetChildren()))if(IsValid(W))W->DestroyWidget();
+		ColourWindow->SetShown(true);
+		if(auto* Title=MakeControl(TEXT("Label"),ColourHost))
+		{Title->FixedText=Caption.IsEmpty()?OKReaderT(LabelId):Caption;Title->SetText(Title->FixedText);}
+	}
 	const auto Draft=MakeShared<FLinearColor>(Colour.LinearRGBToHSV());
 	const TCHAR* Labels[]={TEXT("reader.props.hue"),TEXT("reader.props.saturation"),TEXT("reader.props.value")};
 	for(int32 I=0;I<3;++I)
 	{
-		UDreamWidget* Line=MakePanel(Page,true,4.f);
+		UDreamWidget* Line=MakePanel(Into,true,4.f);
 		if(auto* Label=MakeControl(TEXT("Label"),Line)){Label->FixedText=OKReaderT(Labels[I]);Label->SetText(Label->FixedText);Label->SetWidth(90.f);}
 		UOKDreamControl* Slider=MakeControl(TEXT("Slider"),Line);
 		if(!Slider||!Slider->Slider)continue;
@@ -495,13 +506,29 @@ void UOKReaderScreen::BuildMakerRate(UDreamWidget* Page,const FString& Key,const
 			break;
 		}
 	if(!bHasRate&&!Owner->bPropertyBusy&&!Owner->EditorProperties.IsEmpty())return;
-	UDreamWidget* Row=MakePanel(Page,true,6.f);
+	// A set that lays its slider rows as the original's sldTemp (FStyle::RowInset > 0, KK / KKS) lays this one the same:
+	// the caption, value and reset at the shape rows' widths and gaps.
+	const auto& RowStyle=OKReaderUi::Active().Style;
+	const bool bSldTemp=RowStyle.RowInset>0.f;
+	const auto FixCell=[](UOKDreamControl* Cell,float Width,const FMargin& Pad)
+	{
+		if(!Cell)return;
+		Cell->SetWidth(Width);
+		if(auto* Slot=Cell->GetPanelSlot())
+		{
+			Slot->SetMinDesiredSize(FVector2D(Width,Slot->MinDesiredSize.Y));
+			Slot->SetMaxDesiredSize(FVector2D(Width,Slot->MaxDesiredSize.Y));
+			if(Pad.Left>0.f||Pad.Right>0.f)Slot->SetPadding(Pad);
+		}
+	};
+	UDreamWidget* Row=MakePanel(Page,true,bSldTemp?RowStyle.RowGap:6.f);
 	const FString Label=OKReaderT(LabelId);
 	if(UOKDreamControl* Caption=MakeControl(TEXT("Label"),Row))
 	{
 		Caption->FixedText=Label;
 		Caption->SetText(Label);
-		Caption->SetWidth(124.f);
+		if(bSldTemp)FixCell(Caption,CaptionWidth(),FMargin(RowStyle.RowInset,0,0,0));
+		else Caption->SetWidth(124.f);
 	}
 	if(!bHasRate)
 	{
@@ -581,7 +608,8 @@ void UOKReaderScreen::BuildMakerRate(UDreamWidget* Page,const FString& Key,const
 		FString Error;
 		if(!Commit(FString::FromInt(*Draft),Error))*Draft=FMath::RoundToInt(Rate*100.0);
 	});
-	Number->SetWidth(48.f);
+	if(bSldTemp)FixCell(Number,RowStyle.RowValueWidth,FMargin(RowStyle.RowValueGap,0,0,0));
+	else Number->SetWidth(48.f);
 	Number->PathName=Key+TEXT(".value");
 	Number->Input->SetText(FString::FromInt(*Draft));
 	Number->Pull=[Draft,Shown=*Draft](UOKDreamControl& C) mutable
@@ -603,6 +631,7 @@ void UOKReaderScreen::BuildMakerRate(UDreamWidget* Page,const FString& Key,const
 	{
 		Reset->PathName=Key+TEXT(".reset");
 		if(Reset->Button)Reset->Button->SetIsEnabled(bHasDefault);
+		if(bSldTemp)FixCell(Reset,RowStyle.RowResetWidth,FMargin(RowStyle.RowResetGap,0,RowStyle.RowInset,0));
 	}
 }
 

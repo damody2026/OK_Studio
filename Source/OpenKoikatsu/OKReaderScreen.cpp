@@ -1109,20 +1109,25 @@ void UOKReaderScreen::Mirror(UWidget* Source,UDreamWidget* Into,bool bInRow)
 			auto* Reset=Cast<UButton>(ShapeRow->GetChildAt(ShapeRow->GetChildrenCount()-1));
 			if(Shape&&Shape->ValueLabel&&Reset)
 			{
-				UDreamWidget* Row=MakePanel(Into,true,6.f);
+				// The cells' widths and the gaps between them are the set's (FStyle::Row*; KK / KKS lay the original's sldTemp).
+				const auto& RowStyle=OKReaderUi::Active().Style;
+				UDreamWidget* Row=MakePanel(Into,true,RowStyle.RowGap);
 				if(!Row)return;
 				Row->SetShown(IsUmgShown(ShapeRow));
-				auto AddFixedCell=[this,Row,SetCellWidth](UWidget* Widget,float Width)
+				auto AddFixedCell=[this,Row,SetCellWidth](UWidget* Widget,float Width,const FMargin& Pad)->UDreamWidget*
 				{
 					const int32 Before=Row->GetChildren().Num();
 					Mirror(Widget,Row,true);
-					if(Row->GetChildren().Num()==Before)return;
-					SetCellWidth(Row->GetChildren().Last(),Width);
+					if(Row->GetChildren().Num()==Before)return nullptr;
+					UDreamWidget* Cell=Row->GetChildren().Last();
+					SetCellWidth(Cell,Width);
+					if(Pad.Left>0.f||Pad.Right>0.f)if(auto* Slot=Cell->GetPanelSlot())Slot->SetPadding(Pad);
+					return Cell;
 				};
-				AddFixedCell(ShapeRow->GetChildAt(0),FMath::Max(132.f,CaptionWidth()));
+				AddFixedCell(ShapeRow->GetChildAt(0),FMath::Max(132.f,CaptionWidth()),FMargin(RowStyle.RowInset,0,0,0));
 				Mirror(Shape,Row,true);
-				AddFixedCell(Shape->ValueLabel.Get(),56.f);
-				AddFixedCell(Reset,68.f);
+				AddFixedCell(Shape->ValueLabel.Get(),RowStyle.RowValueWidth,FMargin(RowStyle.RowValueGap,0,0,0));
+				AddFixedCell(Reset,RowStyle.RowResetWidth,FMargin(RowStyle.RowResetGap,0,RowStyle.RowInset,0));
 				return;
 			}
 		}
@@ -2773,6 +2778,9 @@ void UOKReaderScreen::ClearPage()
 	CardGrid=nullptr;GridCount.Reset();ClothesModeButton.Reset();bClothesGrid=false;BreedLabel.Reset();HairDeckLabel.Reset();
 	for(UDreamWidget* W:PageWidgets)if(IsValid(W))W->DestroyWidget();
 	PageWidgets.Reset();
+	// The colour window belongs to the page that filled it.
+	if(ColourHost)for(UDreamWidget* W:TArray<UDreamWidget*>(ColourHost->GetChildren()))if(IsValid(W))W->DestroyWidget();
+	if(ColourWindow)ColourWindow->SetShown(false);
 	ShownPageHeight=-1.f;
 	for(UOKDreamControl* B:SubButtons)if(IsValid(B))B->DestroyWidget();
 	SubButtons.Reset();

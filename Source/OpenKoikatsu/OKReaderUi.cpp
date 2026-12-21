@@ -81,7 +81,10 @@ namespace OKReaderUi
 				Each.Style.LeftWidth = 608.f;
 				Each.Style.LeftMin = 548.f;
 				Each.Style.RightWidth = 192.f;
-				Each.Style.RightTop = 48.f;
+				// The original's draw panel starts at y 24 under a 24-high fold button; the interface dropdown, 40 high,
+				// does not fit there, so it stands left of the panel, its right edge on the notice's (192 + 12).
+				Each.Style.RightTop = 24.f;
+				Each.Style.UiSwitchRight = 204.f;
 				Each.Style.RailButtonWidth = 112.f;
 				Each.Style.CurrentMark = FColor(100, 76, 138);
 				Each.Style.DisabledDim = .5f;
@@ -97,6 +100,14 @@ namespace OKReaderUi
 				Each.Style.MakerSubGap = 8.f;
 				Each.Style.PageSpacing = 0.f;
 				Each.Style.CaptionWidth = 160.f;
+				// sldTemp: caption 156-316, slider 324-468, value 492-532, reset 542-596 in the 148-604 window.
+				Each.Style.RowGap = 8.f;
+				Each.Style.RowInset = 8.f;
+				Each.Style.RowValueWidth = 40.f;
+				Each.Style.RowValueGap = 16.f;
+				Each.Style.RowResetWidth = 54.f;
+				Each.Style.RowResetGap = 2.f;
+				Each.Style.bStackRowCaptions = true;
 				Each.Style.OutfitX = 632.f;
 				Each.Style.NamePlateX = 1108.f;
 				Each.Style.CameraBarEnd = 1100.f;
@@ -139,6 +150,14 @@ namespace OKReaderUi
 				Each.Style.MakerSubGap = 8.f;
 				Each.Style.PageSpacing = 0.f;
 				Each.Style.CaptionWidth = 160.f;
+				// sldTemp, as KK: caption 156-316, slider 324-468, value 492-532, reset 542-596.
+				Each.Style.RowGap = 8.f;
+				Each.Style.RowInset = 8.f;
+				Each.Style.RowValueWidth = 40.f;
+				Each.Style.RowValueGap = 16.f;
+				Each.Style.RowResetWidth = 54.f;
+				Each.Style.RowResetGap = 2.f;
+				Each.Style.bStackRowCaptions = true;
 				Each.Style.OutfitX = 632.f;
 				Each.Style.NamePlateX = 1108.f;
 				Each.Style.CameraBarEnd = 1100.f;

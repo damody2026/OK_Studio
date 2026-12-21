@@ -1222,6 +1222,10 @@ void UOKGalleryWidget::NativeConstruct()
 void UOKCharacterController::RefreshReaderSwitch()
 {
 	if (!ReaderUiChoice) return;
+	// Where the set wants it (FStyle::UiSwitchRight): re-read on every switch, as the set that comes up may differ.
+	if (USizeBox* SwitchSize = Cast<USizeBox>(ReaderUiChoice->GetParent()))
+		if (UOverlaySlot* SwitchSlot = Cast<UOverlaySlot>(SwitchSize->Slot))
+			SwitchSlot->SetPadding(FMargin(0, 8, OKReaderUi::Active().Style.UiSwitchRight, 0));
 	ReaderUiChoice->SetToolTipText(FText::FromString(OKReaderT(TEXT("reader.page.ui_set"))));
 	ReaderUiChoice->ClearOptions();
 	for (const OKReaderUi::FSet& Set : OKReaderUi::Sets())

@@ -6,7 +6,9 @@
 #include "Components/CheckBox.h"
 #include "Components/AudioComponent.h"
 #include "Components/ComboBoxString.h"
+#include "Components/HorizontalBox.h"
 #include "Components/PanelWidget.h"
+#include "Components/SizeBox.h"
 #include "Components/Slider.h"
 #include "Components/StaticMeshComponent.h"
 #include "Controls/DreamDropdown.h"
@@ -74,7 +76,20 @@ void UOKReaderScreen::BuildMakerPreviewPanel()
 	};
 	auto SliderRow = [this](USlider* Slider, UDreamWidget* Panel)
 	{
-		if (Slider) Mirror(Slider->GetParent(), Panel, false);
+		if (!Slider) return;
+		UPanelWidget* Source = Slider->GetParent();
+		if (Source && Source->IsA<USizeBox>()) Source = Source->GetParent();
+		// The original's draw panel: the slider's name on a line, the slider under it (FStyle::bStackRowCaptions).
+		if (OKReaderUi::Active().Style.bStackRowCaptions && Source && Source->IsA<UHorizontalBox>()
+			&& Source->GetChildrenCount() >= 2 && IsRowCaption(Source->GetChildAt(0)))
+		{
+			Mirror(Source->GetChildAt(0), Panel, false);
+			UDreamWidget* Row = MakePanel(Panel, true, 3.f);
+			for (int32 Index = 1; Row && Index < Source->GetChildrenCount(); ++Index)
+				Mirror(Source->GetChildAt(Index), Row, true);
+			return;
+		}
+		Mirror(Slider->GetParent(), Panel, false);
 	};
 
 	Mirror(Gallery->WidgetTree->FindWidget(TEXT("ClothesBulk")),
@@ -137,15 +152,19 @@ void UOKReaderScreen::BuildMakerPreviewPanel()
 
 void UOKReaderScreen::BuildMakerSceneChoice(UDreamWidget* Panel, int32 Slot, const TCHAR* Label, const TCHAR* Key)
 {
-	UDreamWidget* Row = MakePanel(Panel, true, 3.f);
+	// The original maker's draw panel names a control on a line of its own and puts the control under it
+	// (FStyle::bStackRowCaptions, KK / KKS): beside a name in KK's 192-wide panel the drop-down wrapped 「眉型 0」.
+	const bool bStack = OKReaderUi::Active().Style.bStackRowCaptions;
+	UDreamWidget* Row = bStack ? nullptr : MakePanel(Panel, true, 3.f);
 	if (Label)
 	{
-		if (auto* Caption = OwnLabel(Label, MakeControl(TEXT("Label"), Row)))
+		if (auto* Caption = OwnLabel(Label, MakeControl(TEXT("Label"), bStack ? Panel : Row)))
 		{
 			Caption->FixedText = OKReaderT(Label);
 			Caption->SetText(Caption->FixedText);
 		}
 	}
+	if (bStack) Row = MakePanel(Panel, true, 3.f);
 	const FString Path(Key);
 	auto Navigate = [this, Row, Slot, Path](int32 Step)
 	{

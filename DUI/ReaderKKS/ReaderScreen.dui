@@ -194,6 +194,9 @@ Widget Root : ui.FillParent {
             // card loaded). The mod pages' bar is the same thing in Controls/Progress.dui.
             Native.ProgressBar BusyBar {
                 Percent = 0
+                // The marquee sweep travels from off the near edge to off the far one; clipped here so it stays
+                // inside the bar instead of drawing past the box into the right panel (2026-12-21).
+                Clipping = ClipToBounds
                 StyleSource = Inline
                 Style.Height = 6
                 Style.CornerRadius = 8
@@ -218,6 +221,23 @@ Widget Root : ui.FillParent {
             HAlign = Right
             AnchorData.SizeDelta = (0, 0)
             @slot { HorizontalAlignment = Fill  VerticalAlignment = Center  Padding = (16, 0, 16, 0) }
+        }
+    }
+
+    // The colour window: the original maker's CvsColor/Top, 400 x 312 at (632, 752). A page's colour button opens it and
+    // code fills ColourHost with the colour's name, a preview and its hue / saturation / value (BuildMakerRgb).
+    Widget ColourWindow {
+        Shown = false
+        AnchorData.AnchorMin = (0, 0)
+        AnchorData.AnchorMax = (0, 0)
+        AnchorData.Pivot = (0, 0)
+        AnchorData.AnchoredPosition = (632, 16)
+        AnchorData.SizeDelta = (400, 312)
+        + Overlay { }
+        RectBlock ColourFace : ui.Panel : ui.FillSlot
+        VerticalBox ColourHost {
+            Spacing = 6
+            @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill  Padding = (12, 10, 12, 10) }
         }
     }
 
