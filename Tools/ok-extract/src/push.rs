@@ -137,6 +137,19 @@ impl<'a> PushBatch<'a> {
         let mut by_group: Vec<Vec<PushDone>> = (0..ctxs.len()).map(|_| Vec::new()).collect();
         for (g, d) in done.into_iter().flatten() { by_group[g].push(d); }
         crate::profile_tick("batch: emit/regroup", t_sub);
+        // **The `main_alpha` parts' alpha verdicts on the pool first** (`session::native_alpha_verdict`, kept by
+        // content): the output below is sequential and each verdict rasterises the part's UVs over its texture --
+        // Loreley's 8 such parts were 6.9 s one after another (2026-12-22). A verdict asked here for a texture `emit`
+        // then changes (a clothes part with no main texture, a mod's post-processing) is simply asked again there.
+        let t_sub = std::time::Instant::now();
+        if std::env::var_os("OK_ALPHA_VERDICT_SERIAL").is_none() {
+            let alpha: Vec<&ExtractedMesh> = by_group.iter().flatten().map(|d| &d.1).filter(|m| m.texture_png.is_some()
+                && m.mat.as_ref().is_some_and(|mat| mat.shader.eq_ignore_ascii_case("Shader Forge/main_alpha"))).collect();
+            if alpha.len() > 1 {
+                crate::session::native_parallel_work(|| alpha.par_iter().for_each(|m| { crate::session::native_alpha_verdict(m); }));
+            }
+        }
+        crate::profile_tick("batch: alpha verdicts (par)", t_sub);
         let t_sub = std::time::Instant::now();
         for (ctx, done) in ctxs.iter().zip(by_group) { ctx.emit(done, parts, session_parts)?; }
         crate::profile_tick("batch: emit/ctx.emit", t_sub);

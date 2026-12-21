@@ -143,6 +143,11 @@ void UOKCharacterController::TickClothingPreviews(){
  if(bLoadInFlight||bAppearanceBusy||bAppearanceThumbBusy||bPropertyBusy||
     (AppearancePanel&&AppearancePanel->IsVisible())||bAnimationPreparing||PendingAnimationKind>=0||!bModelLayout||InteractionWidget||InteractionScene||PairedPlayback||!IsValid(PreviewActor)||!Entries.IsValidIndex(SelectedIndex))return;
  if(Selected.DeferredPreview)return; // OnCloseAppearance persists before resuming background source reads.
+ // **The settling time counts from the character being whole, not from the load call** (2026-12-22): the 3 s used
+ // to start at `WarmClothingPreviews`, before materials were ready, so on a heavy card the warm began a second or two
+ // after the user first SAW her -- and the next card they clicked queued behind it (up to 3.8 s on 兰音-兔子 before
+ // the helpers learned to yield). Until the shown character's materials are prepared the clock keeps restarting.
+ if(!ClothingWarmReady&&!PreviewActor->bPlaybackMaterialsReady){ClothingWarmNotBefore=FMath::Max(ClothingWarmNotBefore,FPlatformTime::Seconds()+3.);return;}
  if(!ClothingWarmReady&&FPlatformTime::Seconds()<ClothingWarmNotBefore)return; // let the user settle on this card first
  if(PreviewActor->bClothingHidden)return;
  // With OK_PRELOAD_NEIGHBOR the next card in the list is prepared first (OKGalleryNeighbor.cpp).

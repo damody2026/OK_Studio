@@ -254,6 +254,40 @@ pub(crate) fn is_compatibility_archive(normalized_lower:&str)->bool {
         .is_some_and(|set|set.contains(normalized_lower))
 }
 
+/// Condition ② of `compatibility_resolves`: whether the card carries its own record for this slot, so the slot is not
+/// a bare id. An accessory asks the original's question exactly -- a record **of this property** with a GUID
+/// (`ResolveStructure`, `UniversalAutoResolver.cs:1160-1174`); every other group keeps the category-and-id test.
+pub(crate) fn slot_has_own_record(card:&crate::card::CardInfo,category:i32,id:i32,property:&str)->bool {
+    if (121..=130).contains(&category) {
+        card.resolves.iter().any(|r|r.property==property&&!r.mod_id.trim().is_empty())
+    } else {
+        card.resolves.iter().any(|r|r.category_no==category&&r.names_card_id(id))
+    }
+}
+
+#[cfg(test)]
+mod compat_record_tests {
+    /// **An accessory slot is bare unless ITS OWN property carries a GUID** (the original's `ResolveStructure`).
+    /// Reverse: test the accessory with category and id instead of property -- the first case comes back "has a
+    /// record" because another slot holds one of the same category and id.
+    #[test]
+    fn an_accessorys_record_is_the_one_for_its_own_property() {
+        let r=|property:&str,guid:&str|crate::card::ResolveInfo{mod_id:guid.into(),slot:610,local_slot:610,
+            property:property.into(),category_no:123,name:String::new(),migrated_from:None,slot_before_migration:None};
+        let p0="outfit0.accessory0.ChaFileAccessory.PartsInfo.id";
+        let p1="outfit0.accessory1.ChaFileAccessory.PartsInfo.id";
+        let mut card=crate::card::CardInfo::default();
+        card.resolves=vec![r(p1,"some.mod")];
+        assert!(!super::slot_has_own_record(&card,123,610,p0),"another slot's record of the same id is not this slot's");
+        assert!(super::slot_has_own_record(&card,123,610,p1),"this slot's own record with a GUID");
+        card.resolves=vec![r(p0,"  ")];
+        assert!(!super::slot_has_own_record(&card,123,610,p0),"a blank GUID goes on to CompatibilityResolve");
+        // Faces, hair and clothes: unchanged, category and id.
+        card.resolves=vec![crate::card::ResolveInfo{category_no:101,slot:990,local_slot:990,..r("x","g")}];
+        assert!(super::slot_has_own_record(&card,101,990,"ChaFileHair.HairBack"));
+    }
+}
+
 pub(crate) fn compatibility_resolves(game:&Path,card:&crate::card::CardInfo)
     -> Vec<(crate::card::ResolveInfo,std::path::PathBuf)> {
     let mods=game.join("mods");
@@ -266,8 +300,15 @@ pub(crate) fn compatibility_resolves(game:&Path,card:&crate::card::CardInfo)
     for (category,id,property) in card.bare_texture_slots() {
         // ①: the original's own lists answer it, so nothing is resolved.
         if vanilla.get(category,id).is_some() {continue;}
-        // ②: an item that already has a resolve of any kind is not a bare id.
-        if card.resolves.iter().any(|r|r.category_no==category&&r.names_card_id(id)) {continue;}
+        // ②: an item that already has a resolve is not a bare id. **For an accessory this is the original's own test,
+        // and nothing wider** (2026-12-22): `ResolveStructure` asks `extInfo.FirstOrDefault(x.Property == property)`
+        // with the slot's full property (`outfit<N>.accessory<I>.ChaFileAccessory.PartsInfo.id`), and only a record
+        // whose GUID is blank sends it on to `CompatibilityResolve` anyway (`UniversalAutoResolver.cs:1160-1174`). A
+        // record of the same category and id in ANOTHER accessory slot is not this slot's record. Faces, hair and
+        // clothes keep the category-and-id test they have shipped with (their stored property spellings are not all
+        // the card's own, see `card::id_slots_all`).
+        let accessory=(121..=130).contains(&category);
+        if slot_has_own_record(card,category,id,&property) {continue;}
         // **No third condition.** One was tried and removed the same evening: "a mod the card itself names also
         // declares this id, so leave the slot alone". It was written for `RWBY - RubyRose`, whose five `hair_b`
         // meshes disappear when her bare 101/3045 is resolved -- and the diagnostic then said
@@ -289,11 +330,24 @@ pub(crate) fn compatibility_resolves(game:&Path,card:&crate::card::CardInfo)
             eprintln!("ok-extract: CompatibilityResolve ask cat={category} id={id} declarers={declarers:?} \
                 named-by-card={named_by_card} index={:?}",found.as_ref().map(|(g,p)|(g,p.display().to_string())));
         }
-        let Some((guid,archive))=found else {continue};
+        if let Some((guid,archive))=found {
+            note_compatibility_archive(&archive);
+            out.push((crate::card::ResolveInfo{
+                mod_id:guid,slot:id,local_slot:id,property,category_no:category,name:String::new(),
+                migrated_from:None,slot_before_migration:None},archive));
+            continue;
+        }
+        // **No mod declares the id: the original's migration step** (`UniversalAutoResolver.cs:1252-1266`): the first
+        // `Migrate` (load order) of this category's id, then the new GUID's row for the new id; if that GUID does not
+        // declare it, nothing (the original logs and leaves the id). Accessories only for now, the scope the
+        // coordinator decided (2026-12-22); the other groups' resolve stays what shipped.
+        if !accessory {continue;}
+        let Some((guid_new,id_new))=crate::modsindex::first_migration_of_id(&mods,category,id) else {continue};
+        let Some((guid,archive))=crate::modsindex::list_slot_archive_of_guid(&mods,category,id_new,&guid_new) else {continue};
         note_compatibility_archive(&archive);
         out.push((crate::card::ResolveInfo{
-            mod_id:guid,slot:id,local_slot:id,property,category_no:category,name:String::new(),
-            migrated_from:None,slot_before_migration:None},archive));
+            mod_id:guid,slot:id_new,local_slot:id_new,property,category_no:category,name:String::new(),
+            migrated_from:None,slot_before_migration:Some(id)},archive));
     }
     out
 }

@@ -1,3 +1,24 @@
+## 2026-12-22 配件只存 id 不存 GUID 时没照原作补 mod：12-18 不是规则错，是我们抄错了规则（e-painpoints）
+
+**症状**：KK1 阿狸卡 `KK_103523` 的深蓝配件头发（cat 123 id 610／616／623）和 cat 122 id 514 的配件没画；2026-12-18 那时试过对配件也做 CompatibilityResolve，结果几张不相干的卡多戴了同一顶侦探帽、同一副眼镜，于是决定配件不做。
+
+**原因**：原作 `UniversalAutoResolver.cs` 对配件一样会跑 `CompatibilityResolve`（1148–1163、1231–1251 行）。我们 12-18 那次抄的不是原作的条件：
+- 「这个槽有没有自己的记录」，原作看的是**这个配件槽自己的属性**（`outfit<N>.accessory<I>.ChaFileAccessory.PartsInfo.id`），而且只有记录里 GUID 是空的才继续补（1160–1174 行）；我们看的是「同分类同 id 有没有任何 resolve」。
+- 没有原作的迁移那一步（1252–1266 行）：没有 mod 宣告这个 id 时，按载入顺序取第一个迁移这个分类 id 的 `Migrate`，再找新 GUID 宣告的新 id。
+- 那时的窄 view 还会拒绝 resolve 挑中的档案（12-17 之后 `card_zipmods` 才把它们放进 view）。
+
+**修法**：照原作的条件对配件做：
+- `mods::slot_has_own_record` 对配件改看同一个属性、GUID 不空才算有记录；
+- 加上迁移那一步（`modsindex::first_migration_of_id`、`list_slot_archive_of_guid`）；
+- 和头发一样只在开原作卡时做（OK 卡重放不会多问）；`OK_COMPAT_ACC=0` 关掉，用来对照前后。
+
+**验证**：
+- 测试 `an_accessorys_record_is_the_one_for_its_own_property`，反面测试（配件改回看分类加 id）→ 红。
+- 原作 CharaStudio 开同两张卡（`Saved/Tests/Ahri1222acc`）：KK_103523 原作戴了狐耳、深蓝配件头发，**也戴着 `OfficerHat_Karlsland`**。122/514 有 `WW_Accs`、`WW_Familiars` 两个 mod 宣告，原作按载入顺序取第一个 `WW_Accs`。卡图上没有帽子，是因为卡图是作者自己机器上的样子。
+- 我们修后多出的 18 个部件，每一个都在原作同一个配件槽里有。
+- 部件普查（`part-list --reader`，`OK_COMPAT_ACC=0` 对预设）：154 张只有 KK_103523 变动（+18、−0），CrowdAPNG 101 张 0 变动。
+- 还差的两个：slot17 `cf_hair_base_a`、slot19 `cf_hair_b_12_00`（cat 122 id 498／562）。原作画了，我们的原版清单与 mod 索引都没有这两个 id，不是 CompatibilityResolve 的事，另查。
+
 ## 2026-12-22 拿 ready_ms 量「背景预热让路」量不出效果就撤掉，其实它每张卡省 0.5～3 秒（e-painpoints）
 
 **症状**：下一条写的「prefetch helper 让路」那版修正，我量了几张卡的 `ready_ms`（点卡到人物画好的总时间）看不出差别，就撤掉了，结论写成「没有效果」。

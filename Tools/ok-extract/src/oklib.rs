@@ -5304,7 +5304,10 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                         for v in &p.bone_idx { for x in v { h.write_u16(*x); } }
                         h.finish()
                     };
-                    println!("PARTCOLOR {i}\t{}\tslots={:?}\tmain={}\tgeom={geom:016x}\tcolors={colors}", p.name,
+                    // `alpha=`: a `main_alpha` part's verdict (`session::native_alpha_verdict`: opaque, depth pass).
+                    let alpha = p.source_material.as_ref().map(|m| format!("{:?}/{:?}",
+                        m.floats.get("_OKNativeAlphaOpaque"), m.floats.get("_OKNativeAlphaDepth"))).unwrap_or_default();
+                    println!("PARTCOLOR {i}\t{}\tslots={:?}\tmain={}\tgeom={geom:016x}\talpha={alpha}\tcolors={colors}", p.name,
                         mat.map(|m| m.tex_slots.iter().map(|(k, v)| format!("{k}:{v}")).collect::<Vec<_>>()).unwrap_or_default(),
                         avg(p.png.as_ref()));
                 }

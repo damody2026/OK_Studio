@@ -181,10 +181,19 @@ impl CardInfo {
         let all = crate::profile::var("OK_COMPAT_ALL").as_deref() == Ok("1");
         let hair = all || crate::profile::var("OK_COMPAT_HAIR").as_deref() == Ok("1")
             || crate::oklib::opening_original_card();
+        // **Accessories join hair, under the same gate** (the coordinator's decision, 2026-12-22): the original runs
+        // `CompatibilityResolve` for `PartsInfo` too (`UniversalAutoResolver.cs:1148-1163`), and the KK1 cards
+        // `KK_103523`/`KK_103551` lost their fox ears and navy accessory hair because we did not. What went wrong on
+        // 2026-12-18 was not the rule but our copy of it: ② tested "any resolve of this category and id" instead of
+        // the slot's own property, there was no migration step, and the narrow view then refused the archives the
+        // resolve named. `mods::compatibility_resolves` now asks what the original asks, for accessories.
+        // `OK_COMPAT_ACC=0` leaves accessories out (the before/after of the part census).
+        let acc = hair && crate::profile::var("OK_COMPAT_ACC").as_deref() != Ok("0");
         self.id_slots_all().into_iter()
             .filter(|(_, category, _, _)| all
                 || FACE.contains(category) || (410..=411).contains(category)
-                || (hair && (HAIR.contains(category) || *category == 433)))
+                || (hair && (HAIR.contains(category) || *category == 433))
+                || (acc && (121..=130).contains(category)))
             .map(|(_, category, id, property)| (category, id, property)).collect()
     }
 }

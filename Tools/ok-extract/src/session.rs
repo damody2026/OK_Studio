@@ -1097,33 +1097,7 @@ impl SessionPart {
                     // UE's depth-writing opaque path without changing blending.
                     // A pure function of the two textures and the two switches, decoded for every open of every
                     // outfit before (~0.2–0.3 s a card conversion): kept by content (png_transform_cache).
-                    let (use_a,use_b)=(mat.float("_alpha_a").unwrap_or(1.)!=0.,mat.float("_alpha_b").unwrap_or(1.)!=0.);
-                    // Only the texels this mesh's UVs sample count: an atlas shared with other parts
-                    // may be transparent elsewhere (2026-12-02, C056).
-                    // [opaque, mixed]: mixed = not wholly opaque, yet some sampled texel is (main alpha 255, and the
-                    // switched-on mask channels somewhere 255): only those parts get the depth pass
-                    // (_OKNativeAlphaDepth, OKForgeAlphaWantsDepthPass); a wholly see-through part stays translucent only.
-                    let verdict=mesh.texture_png.as_ref().and_then(|main_png|{
-                        let mut parameters=vec![use_a as u8,use_b as u8,mesh.alpha_mask_png.is_some() as u8];
-                        parameters.extend_from_slice(&(mesh.alpha_mask_png.as_ref().map_or(0,|p|p.len()) as u64).to_le_bytes());
-                        parameters.extend_from_slice(mesh.alpha_mask_png.as_deref().unwrap_or_default());
-                        parameters.extend_from_slice(&(mesh.indices.len() as u64).to_le_bytes());
-                        parameters.extend(mesh.indices.iter().flat_map(|i|i.to_le_bytes()));
-                        parameters.extend(mesh.uvs.iter().flat_map(|uv|uv.iter().flat_map(|c|c.to_le_bytes())));
-                        crate::png_transform_cache::transform("native_alpha_opaque_v3",main_png,&parameters,||{
-                            let main=crate::teximg::load_from_memory(main_png).ok().map(|p|p.to_rgba8());
-                            let mask=mesh.alpha_mask_png.as_ref().and_then(|p|crate::teximg::load_from_memory(p).ok()).map(|p|p.to_rgba8());
-                            let mask_ok=|v:&image::Rgba<u8>|(!use_a || v[0]==255) && (!use_b || v[1]==255);
-                            let opaque=(mesh.alpha_mask_png.is_none() || mask.is_some()) &&
-                                main.as_ref().is_some_and(|p|native_alpha_sampled_all(p.width(),p.height(),&mesh.uvs,&mesh.indices,|x,y|p.get_pixel(x,y)[3]==255)) &&
-                                mask.as_ref().is_none_or(|p|native_alpha_sampled_all(p.width(),p.height(),&mesh.uvs,&mesh.indices,|x,y|mask_ok(p.get_pixel(x,y))));
-                            // Some sampled texel passes: the check stopping at the first that does (`ok` false ends it).
-                            let some=|w:u32,h:u32,pass:&dyn Fn(u32,u32)->bool|!native_alpha_sampled_all(w,h,&mesh.uvs,&mesh.indices,|x,y|!pass(x,y));
-                            let mixed=!opaque && main.as_ref().is_some_and(|p|some(p.width(),p.height(),&|x,y|p.get_pixel(x,y)[3]==255)) &&
-                                mask.as_ref().is_none_or(|p|some(p.width(),p.height(),&|x,y|mask_ok(p.get_pixel(x,y))));
-                            Some(vec![opaque as u8,mixed as u8])
-                        })
-                    });
+                    let verdict=native_alpha_verdict(mesh);
                     let (opaque,mixed)=(verdict.as_deref()==Some(&[1,0][..]),verdict.as_deref()==Some(&[0,1][..]));
                     mat.floats.insert("_OKNativeAlphaOpaque".into(),if opaque {1.}else{0.});
                     if mixed { mat.floats.insert("_OKNativeAlphaDepth".into(),1.); }
@@ -5442,7 +5416,227 @@ fn log_shader_inputs(sess: &OkSession) {
 /// Whether `ok` holds for every texel a triangle of `uvs`/`indices` can sample: texel centres inside a triangle,
 /// texels its edges and corners touch, and their eight neighbours (bilinear footprint). Unity UV, so row
 /// `(1-v)*h` of a PNG. A UV outside [0,1] (tiling, wrap), a bad index or no triangle: every texel, as before.
+/// A `Shader Forge/main_alpha` part's `[opaque, mixed]` verdict (None: no main texture, or not that shader).
+///
+/// Proven alpha=1 permits the native SrcAlpha pass to use UE's depth-writing opaque path without changing blending.
+/// A pure function of the two textures and the two switches: kept by content (png_transform_cache). Only the texels
+/// this mesh's UVs sample count: an atlas shared with other parts may be transparent elsewhere (2026-12-02, C056).
+/// mixed = not wholly opaque, yet some sampled texel is (main alpha 255, and the switched-on mask channels somewhere
+/// 255): only those parts get the depth pass (_OKNativeAlphaDepth, OKForgeAlphaWantsDepthPass); a wholly see-through
+/// part stays translucent only. `push::PushBatch::emit` asks it for a batch's parts on the pool first, so the
+/// sequential output finds every answer kept (2026-12-22: 8 such parts were 6.9 s of Loreley's open, one after another).
+pub(crate) fn native_alpha_verdict(mesh:&crate::unity::ExtractedMesh)->Option<Vec<u8>> {
+    let mat=mesh.mat.as_ref().filter(|m|m.shader.eq_ignore_ascii_case("Shader Forge/main_alpha"))?;
+    let (use_a,use_b)=(mat.float("_alpha_a").unwrap_or(1.)!=0.,mat.float("_alpha_b").unwrap_or(1.)!=0.);
+    let main_png=mesh.texture_png.as_ref()?;
+    let mut parameters=vec![use_a as u8,use_b as u8,mesh.alpha_mask_png.is_some() as u8];
+    parameters.extend_from_slice(&(mesh.alpha_mask_png.as_ref().map_or(0,|p|p.len()) as u64).to_le_bytes());
+    parameters.extend_from_slice(mesh.alpha_mask_png.as_deref().unwrap_or_default());
+    parameters.extend_from_slice(&(mesh.indices.len() as u64).to_le_bytes());
+    parameters.extend(mesh.indices.iter().flat_map(|i|i.to_le_bytes()));
+    parameters.extend(mesh.uvs.iter().flat_map(|uv|uv.iter().flat_map(|c|c.to_le_bytes())));
+    crate::png_transform_cache::transform("native_alpha_opaque_v3",main_png,&parameters,||{
+        let _spot=crate::profile::spot("emit_part: native alpha verdict");
+        let main=crate::teximg::load_from_memory(main_png).ok().map(|p|p.to_rgba8());
+        let mask=mesh.alpha_mask_png.as_ref().and_then(|p|crate::teximg::load_from_memory(p).ok()).map(|p|p.to_rgba8());
+        let mask_ok=|v:&image::Rgba<u8>|(!use_a || v[0]==255) && (!use_b || v[1]==255);
+        // One coverage per texture size, shared by the (up to) four questions below (`native_alpha_coverage`); main
+        // and mask are usually the same size.
+        let covers:std::cell::RefCell<Vec<((u32,u32),std::rc::Rc<Option<Vec<(u32,u32)>>>)>>=Default::default();
+        let cover=|w:u32,h:u32|->std::rc::Rc<Option<Vec<(u32,u32)>>>{
+            if let Some((_,c))=covers.borrow().iter().find(|(k,_)|*k==(w,h)) { return c.clone(); }
+            let t=std::time::Instant::now();
+            let c=std::rc::Rc::new(native_alpha_coverage(w,h,&mesh.uvs,&mesh.indices));
+            if crate::profile_enabled() { crate::profile::line(format!("ok-extract: PROFILE alpha coverage {} {w}x{h} tris={} texels={:?} {:.1}ms",
+                mesh.name,mesh.indices.len()/3,c.as_ref().as_ref().map(Vec::len),t.elapsed().as_secs_f64()*1e3)); }
+            covers.borrow_mut().push(((w,h),c.clone()));
+            c
+        };
+        let all=|w:u32,h:u32,ok:&dyn Fn(u32,u32)->bool|if std::env::var_os("OK_ALPHA_VERDICT_OLD").is_some() {
+            native_alpha_sampled_all_old(w,h,&mesh.uvs,&mesh.indices,ok)
+        } else { native_alpha_all_in(w,h,&cover(w,h),ok) };
+        let opaque=(mesh.alpha_mask_png.is_none() || mask.is_some()) &&
+            main.as_ref().is_some_and(|p|all(p.width(),p.height(),&|x,y|p.get_pixel(x,y)[3]==255)) &&
+            mask.as_ref().is_none_or(|p|all(p.width(),p.height(),&|x,y|mask_ok(p.get_pixel(x,y))));
+        // Some sampled texel passes: the check stopping at the first that does (`ok` false ends it).
+        let some=|w:u32,h:u32,pass:&dyn Fn(u32,u32)->bool|!all(w,h,&|x,y|!pass(x,y));
+        let mixed=!opaque && main.as_ref().is_some_and(|p|some(p.width(),p.height(),&|x,y|p.get_pixel(x,y)[3]==255)) &&
+            mask.as_ref().is_none_or(|p|some(p.width(),p.height(),&|x,y|mask_ok(p.get_pixel(x,y))));
+        Some(vec![opaque as u8,mixed as u8])
+    })
+}
+
+/// **The texels `native_alpha_sampled_all` looks at, computed once** (2026-12-22): the verdict asks up to four
+/// questions of one part (main texture and mask, "all opaque" and "some opaque"), and each used to rasterise every
+/// triangle again -- 6.9 s of Loreley's 7.0 s of part output went there. `None` means the whole texture (a UV outside
+/// 0..1, or no triangle), as in the function below. The texels are in the order that function visits them.
+pub(crate) fn native_alpha_coverage(w:u32,h:u32,uvs:&[[f32;2]],indices:&[u32])->Option<Vec<(u32,u32)>> {
+    if w==0 || h==0 { return Some(Vec::new()); }
+    let in_range=|uv:&[f32;2]|uv.iter().all(|c|c.is_finite() && (-1e-4..=1.0+1e-4).contains(c));
+    let mut tris=Vec::with_capacity(indices.len()/3);
+    for t in indices.chunks_exact(3) {
+        let Some(c)=t.iter().map(|&i|uvs.get(i as usize).copied()).collect::<Option<Vec<_>>>() else { return None; };
+        if !c.iter().all(in_range) { return None; }
+        tris.push(c.iter().map(|uv|[uv[0]*w as f32,(1.0-uv[1])*h as f32]).collect::<Vec<_>>());
+    }
+    if tris.is_empty() { return None; }
+    let (wi,hi)=(w as i64,h as i64);
+    let mut hit=vec![false;(w*h) as usize];
+    let texelwise=std::env::var_os("OK_ALPHA_COVERAGE_TEXELS").is_some();
+    for p in &tris {
+        for k in 0..3 {
+            let (a,b)=(p[k],p[(k+1)%3]);
+            let steps=((b[0]-a[0]).abs().max((b[1]-a[1]).abs())*2.0).ceil().max(1.0) as usize;
+            for s in 0..=steps {
+                let f=s as f32/steps as f32;
+                let (x,y)=(a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f);
+                let (x,y)=((x.floor() as i64).clamp(0,wi-1),(y.floor() as i64).clamp(0,hi-1));
+                hit[(y*wi+x) as usize]=true;
+            }
+        }
+        // A run is a slice fill: the overlapping triangles of a part like Loreley's veil cover most of the texture
+        // many times over, and marking texel by texel was most of what was left of its 2.4 s.
+        triangle_interior(p,w,h,texelwise,&mut |y,a,b|hit[(y*wi+a) as usize..(y*wi+b) as usize].fill(true));
+    }
+    let mut seen=vec![false;(w*h) as usize];
+    let mut out=Vec::new();
+    for y in 0..hi { for x in 0..wi {
+        if !hit[(y*wi+x) as usize] { continue; }
+        for ny in (y-1).max(0)..=(y+1).min(hi-1) { for nx in (x-1).max(0)..=(x+1).min(wi-1) {
+            let i=(ny*wi+nx) as usize;
+            if seen[i] { continue; }
+            seen[i]=true;
+            out.push((nx as u32,ny as u32));
+        }}
+    }}
+    Some(out)
+}
+
+/// The texels of a `w`x`h` texture whose centres lie in triangle `p` (texel units, either winding), clipped to its
+/// bounding box: `mark(x, y)` for each.
+///
+/// **A row at a time, not a texel at a time** (2026-12-22): one of Loreley's parts has 256 triangles that each span most
+/// of a 2048x2048 texture, and testing every texel of every bounding box took 2.4 s. On one row each edge function is
+/// monotone in x (every float step in it is), so "all three >= 0" and "all three <= 0" are each one run of x, found
+/// by bisection -- the same texels as the texel-by-texel test (`texelwise`, `OK_ALPHA_COVERAGE_TEXELS=1`).
+fn triangle_interior(p:&[[f32;2]],w:u32,h:u32,texelwise:bool,mark:&mut dyn FnMut(i64,i64,i64)) {
+    let edge=|a:[f32;2],b:[f32;2],x:f32,y:f32|(b[0]-a[0])*(y-a[1])-(b[1]-a[1])*(x-a[0]);
+    let (x0,x1)=(p.iter().map(|q|q[0]).fold(f32::MAX,f32::min).floor().max(0.) as i64,p.iter().map(|q|q[0]).fold(f32::MIN,f32::max).ceil().min(w as f32) as i64);
+    let (y0,y1)=(p.iter().map(|q|q[1]).fold(f32::MAX,f32::min).floor().max(0.) as i64,p.iter().map(|q|q[1]).fold(f32::MIN,f32::max).ceil().min(h as f32) as i64);
+    for y in y0..y1 {
+        let cy=y as f32+0.5;
+        if texelwise {
+            for x in x0..x1 {
+                let cx=x as f32+0.5;
+                let e=[edge(p[0],p[1],cx,cy),edge(p[1],p[2],cx,cy),edge(p[2],p[0],cx,cy)];
+                if e.iter().all(|v|*v>=0.0) || e.iter().all(|v|*v<=0.0) { mark(y,x,x+1); }
+            }
+            continue;
+        }
+        let e=|k:usize,x:i64|{let cx=x as f32+0.5;match k {0=>edge(p[0],p[1],cx,cy),1=>edge(p[1],p[2],cx,cy),_=>edge(p[2],p[0],cx,cy)}};
+        for positive in [true,false] {
+            let mut run=(x0,x1);
+            for k in 0..3 {
+                let pass=|x:i64|if positive {e(k,x)>=0.0} else {e(k,x)<=0.0};
+                let (a,b)=monotone_run(x0,x1,&pass);
+                run=(run.0.max(a),run.1.min(b));
+                if run.0>=run.1 { break; }
+            }
+            // (The two runs overlap only where all three are 0; marking twice is harmless.)
+            if run.0<run.1 { mark(y,run.0,run.1); }
+        }
+    }
+}
+
+/// Where a predicate that is monotone over `lo..hi` (true on a prefix, or on a suffix) holds, as `(start, end)`;
+/// empty as `(lo, lo)`.
+fn monotone_run(lo:i64,hi:i64,pass:&dyn Fn(i64)->bool)->(i64,i64) {
+    if lo>=hi { return (lo,lo); }
+    let (first,last)=(pass(lo),pass(hi-1));
+    match (first,last) {
+        (true,true)=>(lo,hi),
+        (false,false)=>(lo,lo),
+        // true on a prefix: the first false in (lo, hi-1].
+        (true,false)=>{ let (mut a,mut b)=(lo,hi-1); while b-a>1 { let m=a+(b-a)/2; if pass(m) {a=m} else {b=m} } (lo,b) }
+        // true on a suffix: the first true in (lo, hi-1].
+        (false,true)=>{ let (mut a,mut b)=(lo,hi-1); while b-a>1 { let m=a+(b-a)/2; if pass(m) {b=m} else {a=m} } (b,hi) }
+    }
+}
+
+/// `native_alpha_sampled_all` over a coverage `native_alpha_coverage` already computed.
+pub(crate) fn native_alpha_all_in(w:u32,h:u32,coverage:&Option<Vec<(u32,u32)>>,ok:impl Fn(u32,u32)->bool)->bool {
+    if w==0 || h==0 { return false; }
+    match coverage {
+        None=>(0..h).all(|y|(0..w).all(|x|ok(x,y))),
+        Some(texels)=>texels.iter().all(|&(x,y)|ok(x,y)),
+    }
+}
+
 pub(crate) fn native_alpha_sampled_all(w:u32,h:u32,uvs:&[[f32;2]],indices:&[u32],ok:impl Fn(u32,u32)->bool)->bool {
+    if std::env::var_os("OK_ALPHA_VERDICT_OLD").is_none() {
+        return native_alpha_all_in(w,h,&native_alpha_coverage(w,h,uvs,indices),ok);
+    }
+    native_alpha_sampled_all_old(w,h,uvs,indices,ok)
+}
+
+#[cfg(test)]
+mod alpha_coverage_tests {
+    /// **Row runs mark exactly the texels the texel-by-texel test marks**, for random triangles of both windings,
+    /// slivers and degenerate ones. Reverse: end a prefix run at the last texel that passed instead of after it --
+    /// one texel per row goes missing and the sets differ.
+    #[test]
+    fn row_runs_equal_texel_tests() {
+        let mut seed=0x2545f4914f6cdd1du64;
+        let mut rnd=||{seed^=seed<<13;seed^=seed>>7;seed^=seed<<17;seed};
+        let mut nonempty=0;
+        for round in 0..3000 {
+            let (w,h)=(1+(rnd()%260) as u32,1+(rnd()%260) as u32);
+            let pt=|r:u64,s:u64|[(r%100000) as f32/100000.*w as f32,(s%100000) as f32/100000.*h as f32];
+            let mut p=vec![pt(rnd(),rnd()),pt(rnd(),rnd()),pt(rnd(),rnd())];
+            if round%10==0 { p[2]=p[1]; }                       // degenerate: two corners the same
+            if round%10==1 { p[2]=[p[0][0]*0.5+p[1][0]*0.5,p[0][1]*0.5+p[1][1]*0.5]; } // collinear
+            let set=|texelwise:bool|{let mut v=Vec::new();super::triangle_interior(&p,w,h,texelwise,&mut |y,a,b|v.extend((a..b).map(|x|(x,y))));v.sort();v.dedup();v};
+            let (a,b)=(set(true),set(false));
+            assert_eq!(a,b,"round {round} triangle {p:?} {w}x{h}");
+            if !a.is_empty() { nonempty+=1; }
+        }
+        assert!(nonempty>2000,"the triangles must cover texels ({nonempty})");
+    }
+
+    /// **The shared coverage gives the same verdicts as rasterising per question.** Random meshes (in range, out of
+    /// range, degenerate), random textures, three predicates each, against the old function. Reverse: drop the
+    /// neighbour dilation from `native_alpha_coverage` -- a texel just outside a triangle is then not asked, and a
+    /// mesh whose only bad texel sits there comes out "all pass".
+    #[test]
+    fn shared_coverage_matches_per_question_rasterising() {
+        let mut seed=0x9e3779b97f4a7c15u64;
+        let mut rnd=||{seed^=seed<<13;seed^=seed>>7;seed^=seed<<17;seed};
+        let (mut cases, mut differ_from_trivial)=(0,0);
+        for round in 0..1000 {
+            // Large textures too, so most triangles are wider than 16 texels and take the row-run path.
+            let size=if round%2==0 {48} else {300};
+            let (w,h)=(1+(rnd()%size) as u32,1+(rnd()%size) as u32);
+            let nv=3+(rnd()%12) as usize;
+            let spread=if round%7==0 {1.3} else {1.0};
+            let uvs:Vec<[f32;2]>=(0..nv).map(|_|[(rnd()%10000) as f32/10000.*spread,(rnd()%10000) as f32/10000.*spread]).collect();
+            let indices:Vec<u32>=(0..3*(1+(rnd()%4) as usize)).map(|_|(rnd()%nv as u64) as u32).collect();
+            let tex:Vec<u8>=(0..w*h).map(|_|if rnd()%9==0 {0} else {255}).collect();
+            let cov=super::native_alpha_coverage(w,h,&uvs,&indices);
+            for pred in 0..3 {
+                let ok=|x:u32,y:u32|{let v=tex[(y*w+x) as usize];match pred {0=>v==255,1=>v!=255,_=>(x+y)%3!=0||v==255}};
+                let old=super::native_alpha_sampled_all_old(w,h,&uvs,&indices,ok);
+                let new=super::native_alpha_all_in(w,h,&cov,ok);
+                assert_eq!(old,new,"round {round} pred {pred} w={w} h={h}");
+                cases+=1;
+                if old != (0..h).all(|y|(0..w).all(|x|ok(x,y))) { differ_from_trivial+=1; }
+            }
+        }
+        assert!(cases==3000 && differ_from_trivial>40, "the cases must exercise the coverage, not just the whole texture ({differ_from_trivial})");
+    }
+}
+
+/// The function as it was before the coverage was shared (kept for the equivalence test and `OK_ALPHA_VERDICT_OLD`).
+pub(crate) fn native_alpha_sampled_all_old(w:u32,h:u32,uvs:&[[f32;2]],indices:&[u32],ok:impl Fn(u32,u32)->bool)->bool {
     if w==0 || h==0 { return false; }
     let whole=||(0..h).all(|y|(0..w).all(|x|ok(x,y)));
     let in_range=|uv:&[f32;2]|uv.iter().all(|c|c.is_finite() && (-1e-4..=1.0+1e-4).contains(c));

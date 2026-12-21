@@ -564,6 +564,20 @@ impl Db {
     /// Every installed archive whose own list declares `category`:`slot`, as `(guid, archive)`. **An index written
     /// before 2026-12-17 has no such table and this returns nothing**, which is the behaviour that shipped before:
     /// `CompatibilityResolve`'s second step then never fires, rather than reading an empty answer as "nobody has it".
+    /// Every `Migrate` that moves `category`:`id_old`, with the GUID of the archive that declares it (for load order).
+    fn migration_rows_by_old_id(&self, category: i32, id_old: i32) -> Vec<(crate::mods::MigrationEntry, String)> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(mut st) = conn.prepare_cached(
+            "SELECT m.kind, m.guid_old, m.guid_new, m.category, m.id_old, m.id_new,
+                    COALESCE((SELECT MIN(g.guid) FROM guid g WHERE g.archive = m.archive), '')
+             FROM migration_detail m WHERE m.category = ?1 AND m.id_old = ?2 ORDER BY m.archive")
+        else { return Vec::new() };
+        st.query_map([category, id_old], |r| Ok((crate::mods::MigrationEntry {
+            kind: r.get(0)?, guid_old: r.get(1)?, guid_new: r.get(2)?,
+            category: r.get(3)?, id_old: r.get(4)?, id_new: r.get(5)?,
+        }, r.get::<_, String>(6)?))).map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
+    }
+
     fn list_slot_rows(&self, category: i32, slot: i32) -> Vec<(String, String)> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let Ok(mut st) = conn.prepare_cached(
@@ -965,6 +979,35 @@ pub fn list_slot_archive_unfiltered(mods_dir: &Path, category: i32, slot: i32) -
     // Neither is a file on this machine: a library's own `mods/` is virtual, so the path that the open's own file
     // gateway understands is the one under the tree the question was asked about.
     Some((guid, in_tree))
+}
+
+/// `CompatibilityResolve`'s migration step (`UniversalAutoResolver.cs:1252`): when no installed mod declares a bare
+/// id, `GetMigrationInfo(id).FirstOrDefault(x.Category == category)` -- the first migration in **load order** (the
+/// declaring mod's manifest GUID, `guid_order`) that moves this category's id -- and then the new GUID's row for the
+/// new id. Returns `(guid_new, id_new)` of that first migration; whether its target is installed is the caller's
+/// question (`list_slot_archive_unfiltered` for the new id, filtered to that GUID), exactly as the original only
+/// stops at the first migration and then asks `TryGetResolutionInfo(IDNew, property, category, GUIDNew)`.
+pub fn first_migration_of_id(mods_dir: &Path, category: i32, id_old: i32) -> Option<(String, i32)> {
+    let tree = &effective_tree(mods_dir);
+    let db = for_tree(tree)?;
+    let mut rows = db.migration_rows_by_old_id(category, id_old);
+    // Only a `Migrate` carries an old id (a `MigrateAll`/`StripAll` row has none to compare).
+    rows.retain(|(m, _)| m.kind.eq_ignore_ascii_case("Migrate"));
+    rows.sort_by(|a, b| guid_order(&a.1, &b.1));
+    rows.into_iter().next().map(|(m, _)| (m.guid_new, m.id_new))
+}
+
+/// The archive of `guid` that declares `category`:`slot` (`TryGetResolutionInfo(slot, property, category, guid)`),
+/// unfiltered like `list_slot_archive_unfiltered`.
+pub fn list_slot_archive_of_guid(mods_dir: &Path, category: i32, slot: i32, guid: &str) -> Option<(String, PathBuf)> {
+    let tree = &effective_tree(mods_dir);
+    let db = for_tree(tree)?;
+    let (found, rel) = db.list_slot_rows(category, slot).into_iter().find(|(g, _)| g.trim().eq_ignore_ascii_case(guid.trim()))?;
+    let in_tree = tree.join(&rel);
+    if in_tree.is_file() { return Some((found, in_tree)); }
+    let asked = mods_dir.join(&rel);
+    if asked.is_file() { return Some((found, asked)); }
+    Some((found, in_tree))
 }
 
 /// Every GUID the index says declares this slot, in load order, whether or not the view holds its archive.
