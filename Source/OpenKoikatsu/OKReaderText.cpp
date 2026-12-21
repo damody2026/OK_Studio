@@ -1,4 +1,5 @@
 #include "OKReaderText.h"
+#include "OKBusyProgress.h"
 
 #include "HAL/FileManager.h"
 #include "Misc/CommandLine.h"
@@ -117,6 +118,7 @@ bool OKReaderSetLanguage(const FString& Lang)
 	if(OKStreetCppText().Lang==Lang)return true;
 	OKStreetUseCppLanguage(Lang);++GLanguageGeneration;
 	FFileHelper::SaveStringToFile(Lang,*LanguageFile());
+	OKBusy::Relabel([](const FString& Text){return OKReaderRetranslate(Text);});
 	return true;
 }
 
@@ -147,6 +149,23 @@ namespace
 FCriticalSection GTextCacheLock;
 TMap<FString,FString> GTextCache;
 int32 GTextCacheGeneration=-1;
+// Every word handed out, in every language it was shown in, back to its id: kept across language changes (the cache
+// above is not), so a sentence already on the screen -- a busy notice's 「整理外觀選項」 -- can be said again in the new
+// language (OKReaderRetranslate). Only plain ids: a message with arguments cannot be read back.
+TMap<FString,FString> GTextIds;
+}
+
+FString OKReaderRetranslate(const FString& Text)
+{
+	if(Text.IsEmpty())return Text;
+	FString Id;
+	{
+		FScopeLock Lock(&GTextCacheLock);
+		const FString* Had=GTextIds.Find(Text);
+		if(!Had)return Text;
+		Id=*Had;
+	}
+	return OKReaderT(Id);
 }
 
 FString OKReaderT(const FString& Id)
@@ -161,6 +180,7 @@ FString OKReaderT(const FString& Id)
 	if(Text==Id)NoteMissing(Id);
 	FScopeLock Lock(&GTextCacheLock);
 	GTextCache.Add(Id,Text);
+	if(Text!=Id)GTextIds.Add(Text,Id);
 	return Text;
 }
 

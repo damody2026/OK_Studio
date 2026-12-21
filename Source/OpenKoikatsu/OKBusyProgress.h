@@ -36,6 +36,9 @@ namespace OKBusy
 	bool Current(FJob& Out);
 	/// Everything running now, oldest first (what the game MCP reports as the reader's busy state).
 	TArray<FJob> Running();
+	/// Says every running job's label and step again through Say (the language changed while they ran: 「整理外觀選項」
+	/// stayed in the old one until the job ended).
+	void Relabel(TFunctionRef<FString(const FString&)> Say);
 
 	/// Begins on construction, ends on destruction: for work that begins and ends on one thread, including the error
 	/// paths, which is where a hand-written End is forgotten.

@@ -23,6 +23,9 @@ FString OKReaderRulesProblem();
 
 // A message without arguments in the reader's language; Id when the rules or the id are missing.
 FString OKReaderT(const FString& Id);
+// A word OKReaderT handed out earlier (in any language) said again in the reader's language now; anything else as it
+// is. For sentences kept as text that outlive a language change (the busy notice's label and step).
+FString OKReaderRetranslate(const FString& Text);
 // How many ids the table did not have this run (each one is also logged once, with the id). The words still written
 // into the C++ as literals are not in here -- they never ask for an id; Tools/count_reader_text.lua counts those.
 int32 OKReaderMissingTextIds();

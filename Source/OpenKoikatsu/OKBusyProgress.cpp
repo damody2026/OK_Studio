@@ -55,4 +55,28 @@ namespace OKBusy
 		FScopeLock Guard(&Lock());
 		return Jobs();
 	}
+
+	void Relabel(TFunctionRef<FString(const FString&)> Say)
+	{
+		// Read the texts out, say them without the lock (Say may take the text table's own), then write them back to the
+		// jobs still running.
+		TArray<TTuple<int64, FString, FString>> Was;
+		{
+			FScopeLock Guard(&Lock());
+			for (const FJob& J : Jobs()) Was.Emplace(J.Id, J.Label, J.Stage);
+		}
+		for (TTuple<int64, FString, FString>& Each : Was)
+		{
+			Each.Get<1>() = Say(Each.Get<1>());
+			Each.Get<2>() = Say(Each.Get<2>());
+		}
+		FScopeLock Guard(&Lock());
+		for (const TTuple<int64, FString, FString>& Each : Was)
+		{
+			const int32 I = Find(Each.Get<0>());
+			if (I == INDEX_NONE) continue;
+			Jobs()[I].Label = Each.Get<1>();
+			Jobs()[I].Stage = Each.Get<2>();
+		}
+	}
 }

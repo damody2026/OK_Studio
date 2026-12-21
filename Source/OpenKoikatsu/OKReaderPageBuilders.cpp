@@ -654,7 +654,15 @@ void UOKReaderScreen::BuildMakerRate(UDreamWidget* Page,const FString& Key,const
 	}
 	if(!bHasRate)
 	{
-		if(Owner->PropertyStatus)Mirror(Owner->PropertyStatus,Row,true);
+		// The rate comes with the property rows, which are still being read: say so here, in one short line. This used
+		// to mirror the property page's own status line, which turns into that page's help sentence 「符合 0／0 項；顏色
+		// 可輸入色碼或調整 0–1 色彩通道。飾品變形組…」 and ran across the row past the panel's edge.
+		if(UOKDreamControl* Waiting=MakeControl(TEXT("Label"),Row))
+		{
+			Waiting->FixedText=OKReaderT(TEXT("reader.props.reading"));
+			Waiting->SetText(Waiting->FixedText);
+			if(UDreamText* T=Waiting->Label?Cast<UDreamText>(Waiting->Label->GetVisual()):nullptr){T->SetAutoWrapText(false);T->SetOverflowType(EDreamUITextOverflowType::Ellipsis);}
+		}
 		return;
 	}
 	UOKDreamControl* Slider=MakeControl(TEXT("Slider"),Row);
