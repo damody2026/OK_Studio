@@ -2,6 +2,8 @@
 #include "OKReaderText.h"
 #include "KKPreviewActor.h"
 #include "OKComboBox.h"
+#include "OKHGShading.h"
+#include "OKReaderUi.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/VerticalBox.h"
 #include "Components/ComboBoxString.h"
@@ -10,6 +12,7 @@
 #include "Components/EditableTextBox.h"
 #include "Components/TextBlock.h"
 #include "HAL/IConsoleManager.h"
+#include "Containers/Ticker.h"
 
 TSharedRef<SWidget> UOKCharacterController::RebuildWidget(){
     if(!WidgetTree->RootWidget)InitializeInteractionControls();
@@ -106,6 +109,66 @@ void UOKCharacterController::FillPhysicsBackendCombo(){
     for(int32 I=0;I<UE_ARRAY_COUNT(PhysicsBackendOptions);++I)if(PhysicsBackendOptions[I].Backend==Current)Index=I;
     PhysicsBackendCombo->SetSelectedIndex(Index);
     PhysicsBackendCombo->SetToolTipText(FText::FromString(OKReaderT(TEXT("reader.phys.backend_tip"))));
+}
+void UOKCharacterController::ApplyUiSetProfile(){
+    const FString UiName=OKReaderUi::Active().Name;
+    const bool bMaker=UiName==TEXT("kk")||UiName==TEXT("kks");
+    if(bMaker==UiSetSavedProfile.IsSet())return;
+    IConsoleVariable* Px=IConsoleManager::Get().FindConsoleVariable(TEXT("ok.ClothPx"));
+    IConsoleVariable* Solver=IConsoleManager::Get().FindConsoleVariable(TEXT("ok.ClothSolver"));
+    IConsoleVariable* Enabled=IConsoleManager::Get().FindConsoleVariable(TEXT("OKPhysXSecondary.Enabled"));
+    IConsoleVariable* Backend=IConsoleManager::Get().FindConsoleVariable(TEXT("OKPhysXSecondary.Backend"));
+    if(!Px||!Solver||!Enabled||!Backend)return;
+    const int32 OldPx=Px->GetInt(),OldSolver=Solver->GetInt(),OldStyle=OKRenderStyle();
+    if(bMaker)
+    {
+        FOKUiSetSavedProfile Saved;
+        Saved.ClothPx=OldPx;Saved.ClothSolver=OldSolver;Saved.bPhysicsEnabled=Enabled->GetBool();
+        Saved.PhysicsBackend=Backend->GetInt();Saved.RenderStyle=OldStyle;
+        UiSetSavedProfile=Saved;
+        // The original maker: every chain on its DynamicBone (原始 Verlet is ok-extract's port of it, the host
+        // solver off), no host cloth, the 原作 render style.
+        Px->Set(0,ECVF_SetByConsole);
+        Enabled->Set(0,ECVF_SetByConsole);
+        // -OKRenderStyle= on the command line is a run that asked for one style on purpose: it stays.
+        if(!bLightingStyleFromCommandLine){OKSetRenderStyle(0);bLightingStyleFromUiSet=true;}
+    }
+    else
+    {
+        const FOKUiSetSavedProfile Saved=UiSetSavedProfile.GetValue();
+        UiSetSavedProfile.Reset();
+        Px->Set(Saved.ClothPx,ECVF_SetByConsole);
+        Solver->Set(Saved.ClothSolver,ECVF_SetByConsole);
+        Backend->Set(Saved.PhysicsBackend,ECVF_SetByConsole);
+        Enabled->Set(Saved.bPhysicsEnabled?1:0,ECVF_SetByConsole);
+        OKSetRenderStyle(Saved.RenderStyle);
+        bLightingStyleFromUiSet=false;
+    }
+    // What the menus show follows what runs now (Direct: their handlers stay quiet).
+    if(PhysicsCombo)PhysicsCombo->SetSelectedIndex(Px->GetInt()==0?0:(Solver->GetInt()==1?2:1));
+    FillPhysicsBackendCombo();
+    if(LightingStyleCombo)LightingStyleCombo->SetSelectedIndex(OKRenderStyle()==1?1:0);
+    if(IsValid(PreviewActor))PreviewActor->UseGalleryPhysics();
+    if(IsValid(PartnerActor))PartnerActor->UseGalleryPhysics();
+    UE_LOG(LogTemp,Display,TEXT("OK reader UI set %s: %s the original maker profile (cloth %d->%d solver %d, physics enabled %d backend %d, style %d->%d)"),
+        *UiName,bMaker?TEXT("enters"):TEXT("leaves"),OldPx,Px->GetInt(),Solver->GetInt(),Enabled->GetInt(),Backend->GetInt(),OldStyle,OKRenderStyle());
+    // Host cloth is cut to its solver's mesh size as she loads, and the render style picks her cooked parents when her
+    // materials are built: either change on a shown character builds her again. Cloth turned off needs no reload
+    // (OKClothPxMode hands the new mode to the session the next frame), so only turning it on, or a style change, does.
+    const bool bClothOn=Px->GetInt()!=0&&(OldPx==0||OldSolver!=Solver->GetInt());
+    if(!(bClothOn||OldStyle!=OKRenderStyle())||!IsValid(PreviewActor))return;
+    // The set that just came up starts its own work (its appearance catalogue), and a load asked for meanwhile is
+    // dropped without a word (StartLoad3D returns while bAppearanceBusy): wait until she can be built, then build her.
+    // Up to 60 s; a card opened by hand in between is built with the new settings anyway.
+    const double Until=FPlatformTime::Seconds()+60.;
+    FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this,[this,Until](float)
+    {
+        if(!IsValid(PreviewActor)||FPlatformTime::Seconds()>Until)return false;
+        if(bLoadInFlight||bAppearanceBusy||bPropertyBusy)return true;
+        UE_LOG(LogTemp,Display,TEXT("OK reader UI set profile: rebuilding the shown character"));
+        OnLoad3D();
+        return false;
+    }),.2f);
 }
 void UOKCharacterController::OnPhysicsTail(float Value){
     if(!FMath::IsFinite(Value))return;

@@ -30709,3 +30709,20 @@ Maker 主饰品页此前只显示素材目录，颜色初始化动作也仍报�
 ### 2026-12-21 KK 人物编辑器的脸部彩绘只写卡，预览未更新
 
 对照同一张 KK 原生卡分别修改痣、唇线和两层脸部彩绘，读卡器中的脸部主贴图始终相同。KKS 的同组夹具有响应。KK 的原作材质使用 Shader Forge/create_head。把它交给 KKS 的纹理和常量布局会得到洋红输出。用本机原作的 Unity 材质定义和像素程序交叉核对后，KK 改用 22 个常量向量、对应的 8 个纹理与采样器槽，以及 TEXCOORD0。保留旧独立卡的回放路径，避免因需要新增的查询而打不开。
+
+## 2026-12-21 F 組：KKS 介面下旗袍腰到大腿一塊鋸齒狀深色「陰影」——其實是 FleX 布料把外層和內襯分開模擬
+
+使用者在讀卡器 KKS 介面看 `fin 爱莉希雅1.1`（`D:\KoikatuSunshinezz\UserData\chara\female\19重绘爱莉希雅女仆v1.1.png`）第 1 套粉格旗袍，腰到大腿之間有一塊邊緣破碎的深色區，原作沒有，以為是陰影貼圖或自身陰影。
+
+**逐項排除（同一張卡、站立 01、正面）：**
+- 讀卡器的角色顯示本來就是 Minimalist ramp＋`EnableShadows=False`（日誌 `shadows=0`，toon shadow capture 不跑）；讀卡器的三盞平行光都 `SetCastShadows(false)`。
+- `r.ShadowQuality 0`、`ShowFlag.AmbientOcclusion 0`：深色區還在。
+- 主光水平角 0→70：斑塊位置不動 ⇒ 不是光照方向造成的明暗。
+- `ok.Debug.HideParts cf_o_bot_china_d_g,cf_o_top_china_d_g`（藏光澤層）：斑塊反而更大更碎，露出的是內襯 `*_ura` ⇒ 外層與內襯互相穿插（z-fighting）。
+- 衣服物理選單是 **「FleX 布料」**（`ok.ClothPx` 預設 1、`ok.ClothSolver` 預設 1）。改成「原始物理（DynamicBone）」後，陰影與 AO 全開也乾淨。
+
+**原因**：FleX（PhysX 布料也一樣）把旗袍外層、內襯各當一塊布模擬，兩層各自擺動就互穿；原作的 DynamicBone 讓兩層跟著同一組骨頭動，不會分開。看起來像「奇怪的陰影」，其實是內襯透出來。
+
+**修正**：KK／KKS 介面一律用原作那一套——`UOKCharacterController::ApplyUiSetProfile()`：進 KK／KKS 時記下當時的布料物理、物理解算器、渲染風格，改成不用 host 布料（`ok.ClothPx 0`）、原始 Verlet（ok-extract 的 DynamicBone 移植，`OKPhysXSecondary.Enabled 0`）、原作渲染風格；離開時放回原值。介面強制的風格不寫進 GameUserSettings；命令列 `-OKRenderStyle=` 指定的照舊優先。
+
+**教訓**：「像陰影」的東西先藏部件、轉光看它跟誰走，不要先去關陰影設定；這次光照相關的開關全關了都還在。

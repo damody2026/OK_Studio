@@ -122,6 +122,9 @@ class UOKShapeSlider;
 class FJsonObject;
 class USizeBox;
 
+// What ApplyUiSetProfile found running when a maker UI set took over, put back when it lets go.
+struct FOKUiSetSavedProfile{int32 ClothPx=1;int32 ClothSolver=1;bool bPhysicsEnabled=true;int32 PhysicsBackend=-1;int32 RenderStyle=0;};
+
 UCLASS()
 class OPENKOIKATSU_API UOKCharacterController : public UUserWidget
 {
@@ -514,6 +517,8 @@ public:
  UPROPERTY() TObjectPtr<class UComboBoxString> LightingStyleCombo;
  // The style came from -OKRenderStyle= on the command line: it is not saved to GameUserSettings.
  bool bLightingStyleFromCommandLine = false;
+ // The style a maker UI set forced (ApplyUiSetProfile): not the player's choice, so not saved either.
+ bool bLightingStyleFromUiSet = false;
  UPROPERTY() TObjectPtr<class UComboBoxString> LightingPresetCombo;
  UPROPERTY() TObjectPtr<class UComboBoxString> LightingRampCombo;
  UPROPERTY() TObjectPtr<class USlider> LightingYawSlider;
@@ -970,6 +975,12 @@ public:
     // with. Only the card reader's launcher passes it (run_card_reader_development.lua -Physics, default 原始 Verlet),
     // so no other mode is touched. Call it before FillPhysicsBackendCombo so the menu shows what is running.
     static void ApplyStartupPhysicsBackend();
+    // The KK and KKS UI sets show her as the original maker does (使用者 2026-12-21): its DynamicBone physics on every
+    // chain, skirts and sleeves included (FleX/PhysX cloth simulates the outer layer and its lining apart, and the two
+    // cut through each other: jagged dark patches on the 旗袍), and the 原作 render style. Called whenever the
+    // active set may have changed; entering a maker set keeps what was running, leaving it puts that back.
+    void ApplyUiSetProfile();
+    TOptional<FOKUiSetSavedProfile> UiSetSavedProfile;
     UFUNCTION() void OnPhysicsBackendSelected(FString Item,ESelectInfo::Type Type);
     // Hair/cloth hardness (OKPhysXSecondary.Hardness, 1 = softest .. 10 = as authored).
     UPROPERTY() TObjectPtr<USlider> PhysicsSoftnessSlider;

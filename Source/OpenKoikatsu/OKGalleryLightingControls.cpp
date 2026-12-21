@@ -415,7 +415,7 @@ void UOKCharacterController::SyncLightingWidgets()
 	GConfig->SetFloat(LightingSection, TEXT("Yaw"), LightingYawSlider->GetValue(), GGameUserSettingsIni);
 	GConfig->SetFloat(LightingSection, TEXT("Pitch"), LightingPitchSlider->GetValue(), GGameUserSettingsIni);
 	GConfig->SetFloat(LightingSection, TEXT("Intensity"), LightingIntensitySlider->GetValue(), GGameUserSettingsIni);
-	if (!bLightingStyleFromCommandLine)
+	if (!bLightingStyleFromCommandLine && !bLightingStyleFromUiSet)
 		GConfig->SetString(LightingSection, TEXT("Style"), OKRenderStyle() == 1 ? TEXT("hg") : TEXT("koikatsu"), GGameUserSettingsIni);
 	GConfig->SetFloat(LightingSection, TEXT("Shade"), LightingShadeSlider->GetValue(), GGameUserSettingsIni);
 	// The filter's key, and the custom row's own PNG path as that key: nothing on screen, so a language change

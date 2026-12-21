@@ -1207,6 +1207,8 @@ void UOKGalleryWidget::NativeConstruct()
 	// A card given on the command line (CardReaderDevelopment.cmd CARD.png sets OK_AUTO_3D / OK_AUTO_CARD) opens in 3D
 	// once the wall knows its cards: FinishScan. A folder of OK cards is read on a worker, so right here the wall is still
 	// empty and the open used to find nothing and never come back to it (2026-12-16: the reader stayed on the card wall).
+	// The KK/KKS sets' physics and render style first, so a card opened right below is built with them.
+	ApplyUiSetProfile();
 	if (FPlatformMisc::GetEnvironmentVariable(TEXT("OK_AUTO_3D")) == TEXT("1"))
 	{
 		bAutoOpenPending = true;
@@ -1222,6 +1224,8 @@ void UOKGalleryWidget::NativeConstruct()
 
 void UOKCharacterController::RefreshReaderSwitch()
 {
+	// Every switch of UI set ends here (UOKReaderScreen::SwitchTo, both for a DreamGUI set and the legacy one).
+	ApplyUiSetProfile();
 	if (!ReaderUiChoice) return;
 	// Where the set wants it (FStyle::UiSwitchRight): re-read on every switch, as the set that comes up may differ.
 	if (USizeBox* SwitchSize = Cast<USizeBox>(ReaderUiChoice->GetParent()))
@@ -2510,6 +2514,14 @@ void UOKCharacterController::StartLoad3D(bool bAppearanceGeometryOnly)
         // The render style picks her cooked parents when her materials are built (ok.RenderStyle): a character or a
         // warmed outfit made under the other style is not this one (2026-11-27: 渲染風格 → HG reused the Koikatsu one).
         PendingPreviewResourceSignature+=OKRenderStyle()==1?TEXT("|style=hg"):TEXT("|style=koikatsu");
+        // Host cloth (ok.ClothPx / ok.ClothSolver) is cut to its solver's mesh as she loads: a character built with
+        // DynamicBone skirts is not one with FleX cloth (2026-12-21: leaving the KKS set turned FleX back on, the
+        // reload reused her and the skirts stayed on DynamicBone; picking FleX in the menu did the same).
+        {
+            const IConsoleVariable* Px=IConsoleManager::Get().FindConsoleVariable(TEXT("ok.ClothPx"));
+            const IConsoleVariable* Solver=IConsoleManager::Get().FindConsoleVariable(TEXT("ok.ClothSolver"));
+            PendingPreviewResourceSignature+=FString::Printf(TEXT("|cloth=%d/%d"),Px?Px->GetInt():-1,Solver?Solver->GetInt():-1);
+        }
         if(ClothingPreviewContext!=PendingPreviewResourceSignature)ResetClothingPreviews(PendingPreviewResourceSignature);
         PendingPreviewResourceSignature+=TEXT("|clothes=")+ClothesEnv;
     }
