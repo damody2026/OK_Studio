@@ -52,7 +52,8 @@ pub(crate) fn open_colliders(set: crate::dbone::BodyColliderSet, flags: crate::d
 impl Drop for OpenCollidersScope {
     fn drop(&mut self) { let previous = self.0.take(); OPEN_COLLIDERS.with(|c| *c.borrow_mut() = previous); }
 }
-pub(crate) type PushWork = (usize, ExtractedMesh, bool, bool);
+/// The last field: a hair slot MaterialEditor switched into the `main_item_studio` family (`me_studio_hair`).
+pub(crate) type PushWork = (usize, ExtractedMesh, bool, bool, bool);
 pub(crate) type PushDone = (usize, ExtractedMesh, Option<crate::session::AccessoryRuntime>);
 
 /// OK_FIRSTLOAD=A2: push_meshes calls of one card open, kept until `flush`. A call has only a mesh or two, so
@@ -223,7 +224,7 @@ impl<'a, 's> PushCtx<'a, 's> {
         done
     }
     /// The runtime rig and texture transforms of one mesh.
-    fn transform(&self, (i, mut mesh, source_program, native_hair_color): PushWork) -> PushDone {
+    fn transform(&self, (i, mut mesh, source_program, native_hair_color, me_studio_hair): PushWork) -> PushDone {
         let (role, property, game_root, outfit) = (self.role.as_str(), &self.property, self.game_root, self.outfit);
         let (body_skel, head_skel, part_skel, part_local) = (self.body_skel.as_deref(), self.head_skel.as_deref(), self.part_skel.as_ref(), self.part_local.as_ref());
         let (parent_key, hair_color, me_tex, me_color) = (self.parent_key.as_deref(), self.hair_color, self.me_tex, self.me_color);
@@ -311,7 +312,13 @@ impl<'a, 's> PushCtx<'a, 's> {
                 "koikano/main_clothes_item_glasses" | "shader forge/toon_glasses_lod0"
             ));
             let is_kkuts = mesh.mat.as_ref().is_some_and(|m| crate::is_kkuts_shader(&m.shader));
-            if source_program || is_kkuts || allow_me_color || native_hair_color || is_glasses {
+            if me_studio_hair && hair_like {
+                // `me_studio_hair`: the game writes the card's hair colours into the material (ChangeSettingHairColor),
+                // and the studio item program multiplies them through `_ColorMask` -- baking them into the texture below
+                // left the prefab's own `_Color` (C095 / 023 outfit 7 `U_Char4`: brown) for that program to draw.
+                crate::profile::line(format!("ok-extract: hair colours into the material of an ME main_item_studio hair part={} cols={hair_color:?}", mesh.name));
+            }
+            if source_program || is_kkuts || allow_me_color || native_hair_color || is_glasses || (me_studio_hair && hair_like) {
                 // Both shader families sample the original full-resolution mask;
                 // glasses shaders likewise consume raw _Color.._Color4 directly.
                 if hair_like {
@@ -760,6 +767,24 @@ impl<'a, 's> PushCtx<'a, 's> {
     }
 }
 
+/// A card hair slot (not an accessory) whose shader MaterialEditor switched into the `main_item_studio` family.
+///
+/// `ChaControl.ChangeSettingHairColor` (KKS `ChaControl.cs:4303`) writes the card's base / start / end hair colours
+/// into the material of every `rendHair` renderer, whatever its shader, and `main_item_studio` mixes `_Color`..`_Color3`
+/// through `_ColorMask`. Our colour branch in `transform` does that only for the shaders it lists, so this part had the
+/// colours baked into its texture instead and kept the prefab material's own colours: card 023 / C095 (兔田佩克拉)
+/// outfit 7, back hair `U_Char4`, drew the prefab's brown (0.69,0.56,0.53) beside the twin tail where the original's
+/// material reads the card's 1 / 0.7 / 1 (Docs/ERROR_LOG.md 2026-12-21).
+///
+/// **Narrow on purpose (coordinator, 2026-12-21).** Only this one case joins the colour branch; `source_program` and
+/// every other part are untouched. Census: one such part over the 101 CrowdAPNG OK cards (4184 parts), C095's.
+/// No new question is asked: the shaders before and after are what `apply_me_shader` already decided.
+fn me_studio_hair(role: &str, shader_before: Option<&str>, mesh: &ExtractedMesh) -> bool {
+    if !role.contains("hair") || role.contains("acc") { return false; }
+    let Some(after) = mesh.mat.as_ref().map(|m| m.shader.to_ascii_lowercase()) else { return false };
+    after.starts_with("shader forge/main_item_studio") && shader_before.is_some_and(|b| b != after)
+}
+
 /// `OK_HAIR_PREDICATE=1` turns on the per-part hair-shader predicate log in `push_meshes`.
 pub(crate) fn hair_predicate_log() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -829,7 +854,9 @@ pub(crate) fn push_meshes<'a>(
             continue;
         }
         crate::rig::align_bones_to_bind_poses(&mut mesh);
+        let shader_before = mesh.mat.as_ref().map(|m| m.shader.to_ascii_lowercase());
         apply_me_shader(game_root, me_shader, outfit, role, property.as_deref(), &mut mesh);
+        let me_studio_hair = me_studio_hair(role, shader_before.as_deref(), &mesh);
         if let Some(overrides)=me_float { apply_me_floats(overrides,outfit,role,property.as_deref(),&mut mesh); }
         if let Some(amount)=crate::accessories::me_tess_displacement(game_root,me_shader,me_tex,outfit,role,property.as_deref(),&mesh) {
             crate::accessories::displace_along_normals(&mut mesh,amount);
@@ -884,7 +911,7 @@ pub(crate) fn push_meshes<'a>(
         if !seen_meshes.insert(mesh_key) {
             continue;
         }
-        work.push((i, mesh, source_program, native_hair_color));
+        work.push((i, mesh, source_program, native_hair_color, me_studio_hair));
     }
     // The call's inputs, the skeletons borrowed (immediate) or owned (kept by the batch).
     macro_rules! push_ctx {($body:expr, $head:expr) => {PushCtx { out_dir, game_root, role: role.to_string(), slot, category_no,
