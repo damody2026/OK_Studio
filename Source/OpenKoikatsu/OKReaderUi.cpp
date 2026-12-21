@@ -105,7 +105,7 @@ namespace OKReaderUi
 				Each.Style.RowInset = 8.f;
 				Each.Style.RowValueWidth = 40.f;
 				Each.Style.RowValueGap = 16.f;
-				Each.Style.RowResetWidth = 66.f;	// 「Reset」 (原文) on one line; 54 broke it into Res／et
+				Each.Style.RowResetWidth = 54.f;
 				Each.Style.RowResetGap = 2.f;
 				Each.Style.bStackRowCaptions = true;
 				// CvsDraw's lines: a name 20, a drop-down group or slider 24, a check box 20, no spacing.
@@ -159,7 +159,7 @@ namespace OKReaderUi
 				Each.Style.RowInset = 8.f;
 				Each.Style.RowValueWidth = 40.f;
 				Each.Style.RowValueGap = 16.f;
-				Each.Style.RowResetWidth = 66.f;	// 「Reset」 (原文) on one line; 54 broke it into Res／et
+				Each.Style.RowResetWidth = 54.f;
 				Each.Style.RowResetGap = 2.f;
 				Each.Style.bStackRowCaptions = true;
 				// CvsDraw's lines: a name 20, a drop-down group or slider 24, a check box 20, no spacing.

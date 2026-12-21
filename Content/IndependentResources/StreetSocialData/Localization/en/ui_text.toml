@@ -4049,6 +4049,11 @@ font_size = "Text size"
 font_tip = "Scales the text and the controls together; a larger size keeps each field's smallest width."
 
 [reader.chrome]
+uiset_switched = "Switched to {name}"
+uiset_already = "Already {name}"
+uiset_unknown = "No interface called {name}; there are: {names}"
+reader_not_up = "The card reader is not up yet"
+uiset_open_failed = "The {name} screen would not open (are the {content} widgets compiled? See Docs/READER_UI_SETS.md); staying on the legacy UMG controls"
 back = "Back to launcher"
 tab_edit = "Edit"
 tab_cards = "Character cards"

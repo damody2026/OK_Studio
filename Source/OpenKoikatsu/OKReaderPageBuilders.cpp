@@ -761,7 +761,7 @@ void UOKReaderScreen::BuildMakerRate(UDreamWidget* Page,const FString& Key,const
 	{
 		Reset->PathName=Key+TEXT(".reset");
 		if(Reset->Button)Reset->Button->SetIsEnabled(bHasDefault);
-		if(bSldTemp)FixCell(Reset,RowStyle.RowResetWidth,FMargin(RowStyle.RowResetGap,0,RateInset,0));
+		if(bSldTemp){FixCell(Reset,RowStyle.RowResetWidth,FMargin(RowStyle.RowResetGap,0,RateInset,0));if(UDreamText* T=Reset->Label?Cast<UDreamText>(Reset->Label->GetVisual()):nullptr){T->SetAutoWrapText(false);T->SetOverflowType(EDreamUITextOverflowType::Ellipsis);T->SetBestFit(true);T->SetBestFitMinSize(8.f);}}
 	}
 }
 

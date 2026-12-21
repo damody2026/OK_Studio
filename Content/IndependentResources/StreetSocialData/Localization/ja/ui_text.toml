@@ -1183,6 +1183,11 @@ font_tip = "文字と操作部品の大きさをまとめて調整します。�
 
 
 [reader.chrome]
+uiset_switched = "「{name}」に切り替えました"
+uiset_already = "すでに「{name}」です"
+uiset_unknown = "「{name}」というインターフェースはありません。あるのは：{names}"
+reader_not_up = "カードリーダーがまだ起動していません"
+uiset_open_failed = "「{name}」の画面を開けません（{content} の widget が未コンパイル？ Docs/READER_UI_SETS.md を参照）。旧版 UMG のコントロールのままにします"
 back = "ランチャーに戻る"
 tab_edit = "編集"
 tab_cards = "キャラカード"

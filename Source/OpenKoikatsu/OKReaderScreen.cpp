@@ -142,6 +142,14 @@ namespace OKReaderCameraWatch
 }
 
 UDreamText* TextOf(UDreamWidget* W){return W?Cast<UDreamText>(W->GetVisual()):nullptr;}
+// A cell kept at the original's width (the sldTemp reset is 54) says its word on one line, smaller if it must: 原文's
+// 「Reset」 broke into Res／et at 54, and widening the cell instead took 12 from the slider (2026-12-21).
+static void FitOneLine(UDreamWidget* W)
+{
+	if(!W)return;
+	if(UDreamText* T=TextOf(W)){T->SetAutoWrapText(false);T->SetOverflowType(EDreamUITextOverflowType::Ellipsis);T->SetBestFit(true);T->SetBestFitMinSize(8.f);}
+	for(UDreamWidget* Child:W->GetChildren())FitOneLine(Child);
+}
 
 // The text a UMG control shows: its own (a text block) or the first text inside it (a button's label).
 FString TextIn(UWidget* W)
@@ -716,18 +724,18 @@ bool UOKReaderScreen::SwitchTo(const FString& Name,FString& OutNote)
 	if(!Wanted)
 	{
 		FString Names;for(const OKReaderUi::FSet& Each:OKReaderUi::Sets())Names+=(Names.IsEmpty()?TEXT(""):TEXT(", "))+Each.Name;
-		OutNote=FString::Printf(TEXT("沒有叫「%s」的介面；有：%s"),*Name,*Names);return false;
+		OutNote=OKReaderMsg(TEXT("reader.chrome.uiset_unknown"),OKReaderArgs(TEXT("name"),Name,TEXT("names"),Names));return false;
 	}
 	UOKReaderScreen* Up=GScreen.Get();
 	// The controller is the model under every set, and it outlives the screens: with the legacy set up there is no
 	// screen to ask, so it is found the way the rest of the project finds it.
 	UOKCharacterController* G=Up?Up->GetController():nullptr;
 	if(!G)for(TObjectIterator<UOKCharacterController> It;It;++It)if(IsValid(*It)&&It->GetWorld()){G=*It;break;}
-	if(!G){OutNote=TEXT("讀卡器還沒開起來");return false;}
+	if(!G){OutNote=OKReaderT(TEXT("reader.chrome.reader_not_up"));return false;}
 	if(Wanted->Name==OKReaderUi::ActiveName()&&((Up!=nullptr)!=Wanted->IsLegacy()))
 	{
 		G->RefreshReaderSwitch();
-		OutNote=FString::Printf(TEXT("已經是「%s」"),*Wanted->Label);OKReaderUi::Save(Wanted->Name);return true;
+		OutNote=OKReaderMsg(TEXT("reader.chrome.uiset_already"),OKReaderArgs(TEXT("name"),SetWord(Wanted->Name,TEXT(""),Wanted->Label)));OKReaderUi::Save(Wanted->Name);return true;
 	}
 	// Building the other set's screen is a page build per tab plus the card tiles: over half a second on a full folder,
 	// so it says what it is doing (Docs/READER_BUSY_PROGRESS.md).
@@ -752,18 +760,17 @@ bool UOKReaderScreen::SwitchTo(const FString& Name,FString& OutNote)
 	{
 		// Detaching DreamGUI refreshed the dropdown while the outgoing set was still active.
 		G->RefreshReaderSwitch();
-		OutNote=FString::Printf(TEXT("換成「%s」"),*Wanted->Label);
+		OutNote=OKReaderMsg(TEXT("reader.chrome.uiset_switched"),OKReaderArgs(TEXT("name"),SetWord(Wanted->Name,TEXT(""),Wanted->Label)));
 		return true;
 	}
 	UOKReaderScreen* Opened=UOKReaderScreen::Open(G);
 	G->AdoptReaderScreen(Opened);
 	if(!Opened)
 	{
-		OutNote=FString::Printf(TEXT("「%s」的畫面開不起來（%s 的 widget 還沒編？見 Docs/READER_UI_SETS.md）；先留在舊版 UMG 控制項"),
-			*Wanted->Label,*Wanted->Content);
+		OutNote=OKReaderMsg(TEXT("reader.chrome.uiset_open_failed"),OKReaderArgs(TEXT("name"),SetWord(Wanted->Name,TEXT(""),Wanted->Label),TEXT("content"),Wanted->Content));
 		return false;
 	}
-	OutNote=FString::Printf(TEXT("換成「%s」"),*Wanted->Label);
+	OutNote=OKReaderMsg(TEXT("reader.chrome.uiset_switched"),OKReaderArgs(TEXT("name"),SetWord(Wanted->Name,TEXT(""),Wanted->Label)));
 	return true;
 }
 
@@ -1168,7 +1175,7 @@ void UOKReaderScreen::Mirror(UWidget* Source,UDreamWidget* Into,bool bInRow)
 				AddFixedCell(ShapeRow->GetChildAt(0),FMath::Max(132.f,CaptionWidth()),FMargin(RowStyle.RowInset,0,0,0));
 				Mirror(Shape,Row,true);
 				AddFixedCell(Shape->ValueLabel.Get(),RowStyle.RowValueWidth,FMargin(RowStyle.RowValueGap,0,0,0));
-				AddFixedCell(Reset,RowStyle.RowResetWidth,FMargin(RowStyle.RowResetGap,0,RowStyle.RowInset,0));
+				FitOneLine(AddFixedCell(Reset,RowStyle.RowResetWidth,FMargin(RowStyle.RowResetGap,0,RowStyle.RowInset,0)));
 				return;
 			}
 		}
@@ -1443,7 +1450,7 @@ void UOKReaderScreen::Mirror(UWidget* Source,UDreamWidget* Into,bool bInRow)
 				const bool bReset=Kids.Last()->IsA<UButton>();
 				const int32 LastValue=Cells.Num()-(bReset?2:1);
 				for(int32 I=2;I<=LastValue;++I)Fix(Cells[I],RowStyle.RowValueWidth,FMargin(I==2?RowStyle.RowValueGap:0.f,0,0,0));
-				if(bReset)Fix(Cells.Last(),RowStyle.RowResetWidth,FMargin(RowStyle.RowResetGap,0,RowStyle.RowInset,0));
+				if(bReset){Fix(Cells.Last(),RowStyle.RowResetWidth,FMargin(RowStyle.RowResetGap,0,RowStyle.RowInset,0));FitOneLine(Cells.Last());}
 			}
 		}
 		if(bHorizontal)FitButtonRow(Target);

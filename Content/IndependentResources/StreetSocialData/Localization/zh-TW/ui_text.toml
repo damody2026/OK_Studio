@@ -4050,6 +4050,11 @@ font_size = "顯示字級"
 font_tip = "同步調整文字與操作元件大小；字級較大時會保留欄位所需的最小寬度。"
 
 [reader.chrome]
+uiset_switched = "換成「{name}」"
+uiset_already = "已經是「{name}」"
+uiset_unknown = "沒有叫「{name}」的介面；有：{names}"
+reader_not_up = "讀卡器還沒開起來"
+uiset_open_failed = "「{name}」的畫面開不起來（{content} 的 widget 還沒編？見 Docs/READER_UI_SETS.md）；先留在舊版 UMG 控制項"
 back = "返回啟動器"
 tab_edit = "編輯"
 tab_cards = "人物卡"
