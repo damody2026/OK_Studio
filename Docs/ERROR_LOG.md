@@ -30639,3 +30639,16 @@ Maker 主饰品页此前只显示素材目录，颜色初始化动作也仍报�
    在 `<根>\Saved\StreetSocial\Build\Studio.stage`，結果是 `Build\MyCards`，使用者看不到（f-studio-ui 對照
    `E:\OKPackage\Full-20261218-eb4887ce` 指出）。改成從 stage 往上找同時有 `PACKAGE.json` 與 `OKStudio.cmd` 的那層。
    **沒打開一個真的包看過，就別猜它的目錄結構**；找標記檔比數層數穩。
+
+## 2026-12-21 F 組：沒改東西的存檔替卡片加上 ABMX 與 PregnancyPlus 的資料
+
+`editor_mods::encode`（骨骼編輯存檔與「存成 KKS 卡」都經過它）每次都把兩個外掛的區塊整個寫一遍：卡上沒有就新建
+`KKABMPlugin.ABMData`、`KK_PregnancyPlus`，有就把 PregnancyPlus 的 `pluginVersion` 改成 7.8、補上 16 個 inflation 鍵。
+存檔比對（`card_param_roundtrip.lua`）看得到：一張沒碰過的卡多出 `/KKEx/KKABMPlugin.ABMData（新增）`，另一張
+`/KKEx/KK_PregnancyPlus/2/pluginVersion 6.3.1 → 7.8` 加十幾個（新增）。**存檔改了使用者沒改的資料**。
+- 改成先 `decode` 原本的、比對：骨骼沒變就不碰 ABMX；懷孕設定只寫真的變了的鍵，原有區塊的版本號不動，
+  只有新建區塊才寫版本；兩邊都沒變就原樣回傳位元組（不重新編碼，免得 rmpv 換了數字寬度）。
+- 測試 `an_untouched_save_leaves_the_plugins_as_the_card_had_them`，反面：把判斷改回「永遠寫」，它紅。
+- 舊測試 `future_plugin_version_is_not_silently_overwritten` 原本靠「沒改也要寫」才觸發拒絕；現在沒改就不碰
+  （版本號照留），真的改骨骼才拒絕，測試照這個意思改寫。
+- 實機：同一張卡未改存檔 0 處不同（修前多一個 ABMData）。
