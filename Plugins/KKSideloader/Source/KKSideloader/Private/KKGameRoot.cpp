@@ -122,6 +122,12 @@ UKKGameRoot* UKKGameRoot::Get()
 		if (!Disk.Equals(User, ESearchCase::CaseSensitive)) { WriteUser(TEXT("Root"), &Disk); Game->Root = Disk; }
 	}
 	Game->LocalLibrary = ReadUser(TEXT("LocalLibrary"), User) ? User : ConfigLocalLibrary;
+	// -GameRoot=<folder>: this process only, never written. A test run against a given installation used to have to
+	// type it into 設定 › 遊戲目錄, which rewrites the one OKGameRoot.ini every editor -game run of this checkout shares
+	// -- another session's chosen folder included (2026-12-21, the face-colour repro had to run on D: while the
+	// checkout's setting named someone else's test folder). The same spelling the crowd conversion already passes.
+	static const FString CommandLineRoot = [] { FString Root; FParse::Value(FCommandLine::Get(), TEXT("GameRoot="), Root); return Root.TrimStartAndEnd(); }();
+	if (!CommandLineRoot.IsEmpty()) Game->Root = CommandLineRoot;
 	return Game;
 }
 
