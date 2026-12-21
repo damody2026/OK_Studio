@@ -1,0 +1,21 @@
+// A group heading inside a long column of mirrored rows: a hairline with the group's name on it, 10px, no plate.
+// UOKReaderScreen::Mirror inserts one before each run of rows whose captions share the name in front of their ／
+// (OKReaderUi::FStyle::bGroupHeadings). The package's control.section: a 0.5pt line and a 10px label.
+class /Game/UI/Custom/Controls/WBP_OKSection
+use "SwissPreset.dui" as ui
+
+// The preset's bold face has no Chinese glyphs (it drew nothing): the regular face, which falls back to CJK.
+style CjkOverline : ui.Overline { Font = @ui.FontRegular }
+
+Widget Root {
+    AnchorData.SizeDelta = (400, 30)
+    + Overlay { }
+    RectBlock TopRule : ui.Divider {
+        AnchorData.SizeDelta = (0, 2)
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Top }
+    }
+    Text Label : CjkOverline {
+        Text = ""
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Bottom  Padding = (0, 0, 0, 2) }
+    }
+}

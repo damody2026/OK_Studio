@@ -1,0 +1,17 @@
+// A button mirrored from the character controller; pressing it presses the controller's own button.
+class /Game/UI/Custom/Controls/WBP_OKButton
+use "SwissPreset.dui" as ui
+
+// The preset's bold face has no Chinese glyphs (it drew nothing): the regular face, which falls back to CJK.
+style CjkLabel : ui.Label { Font = @ui.FontRegular }
+
+Widget Root {
+    AnchorData.SizeDelta = (200, 44)
+    + Overlay { }
+    Native.Button Button : ui.ButtonSecondary {
+        Style.Height = 40
+        Style.ContentPadding = (12, 4, 12, 4)
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill }
+        Text Label : CjkLabel { Text = "" }
+    }
+}

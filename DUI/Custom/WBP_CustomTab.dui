@@ -1,0 +1,34 @@
+// 人物编辑器子分类 tab。
+// 主壳/脸页负责把 Label 和 Selected 传进来；点击时 emit Picked，由父级决定跳转。
+class /Game/UI/Custom/WBP_CustomTab
+use "Custom/Theme.dui" as th
+
+props {
+    Text Label
+    Bool Selected = false
+}
+events {
+    Picked
+}
+
+Widget Root : th.FillParent {
+    + Overlay { }
+
+    Native.Button On : th.TabOn : th.FillSlot {
+        Shown <- Selected
+        OnClicked -> emit Picked()
+        Text LabelOn : th.TabLabelOn {
+            Text <- Label
+            bRaycastTarget = false
+        }
+    }
+
+    Native.Button Off : th.TabOff : th.FillSlot {
+        Shown <- !Selected
+        OnClicked -> emit Picked()
+        Text LabelOff : th.TabLabelOff {
+            Text <- Label
+            bRaycastTarget = false
+        }
+    }
+}

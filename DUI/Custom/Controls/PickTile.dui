@@ -1,0 +1,46 @@
+// One item of the picture picker (眉毛種類, 前髮, 配件欄 N ...): its thumbnail over its caption, the whole tile one
+// button. The thumbnail is the UMG picker's own (UOKDreamControl::Sync, UOKAppearanceButton).
+//
+// 84 x 112, so four fit across the parameters region instead of three (design/tokens.json control.grid asks for four
+// columns). The package's own tile is 54 and carries no caption, only an index; this one keeps the caption, since two
+// mod thumbnails of the same hairstyle are told apart by their names. The size here and OKReaderUi::FStyle::PickTile
+// have to agree -- the picture does not shrink with the slot.
+//
+// Face is framed by code while the card has this item on (FStyle::SelectedFrame, 2px ink).
+class /Game/UI/Custom/Controls/WBP_OKPickTile
+use "SwissPreset.dui" as ui
+
+// The preset's bold face has no Chinese glyphs (it drew nothing): the regular face, which falls back to CJK.
+style CjkLabel : ui.Label { Font = @ui.FontRegular }
+
+Widget Root {
+    AnchorData.SizeDelta = (84, 112)
+    + Overlay { }
+    RectBlock Face : ui.Card {
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill }
+    }
+    Image Picture {
+        @slot { HorizontalAlignment = Center  VerticalAlignment = Top  Padding = (3, 3, 3, 0)  MinDesiredSize = (78, 78)  MaxDesiredSize = (78, 78) }
+    }
+    // Over the picture and see-through (hovered or pressed only tints): the whole tile takes the click.
+    Native.Button Button : ui.TabOff {
+        Style.Height = 112
+        Style.ContentPadding = (3, 82, 3, 2)
+        Style.Hovered = #FFFFFF1F
+        Style.Pressed = #00000040
+        Style.Focused = #FFFFFF0A
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill }
+        Text Label : CjkLabel {
+            Text = ""
+            FontSize = @ui.SizeCaption
+            HAlign = Center
+            // A long name must not grow the tile or hang out of it: the title area is what the button's content
+            // padding leaves (112 - 82 - 2 = 28), so it is capped there and what does not fit ends in an ellipsis.
+            // A card whose file name is 60 characters wrapped to four lines and ran over the picture below it
+            // (measured 2026-11-28 with a deliberately long file name; the card wall shows the file name when
+            // the card carries no nickname).
+            OverflowType = Ellipsis
+            @slot { MaxDesiredSize = (0, 28) }
+        }
+    }
+}

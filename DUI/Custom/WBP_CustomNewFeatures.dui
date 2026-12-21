@@ -1,0 +1,129 @@
+// “新功能”临时分类页。
+// 左侧大栏第 10 个分类（索引 9）在目标工程还没有正式归属前，先接住
+// [reader.plugin_group] 里的 13 个新功能。点击 emit OnNavigateRoute("reader.plugin_group.<key>")。
+class /Game/UI/Custom/WBP_CustomNewFeatures
+use "Custom/Theme.dui" as th
+use "Custom/WBP_CustomFeatureCard.dui" as WBP_CustomFeatureCard
+
+props {
+    Integer ActiveFeature = 0
+}
+events {
+    OnNavigateRoute(String Route)
+}
+
+Widget Root : th.FillParent {
+    + Overlay { }
+
+    VerticalBox Layout : th.FillSlot {
+        Padding = (0, 0, 0, 0)
+        Spacing = 5
+
+        HorizontalBox BucketHeader {
+            @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 24) }
+
+            Text Kicker : th.Overline {
+                Text = "NEW FEATURES" @noloc
+                bRaycastTarget = false
+                @fill
+            }
+            Text Note : th.Caption {
+                Text = "临时归类 · 待迁移到正式分类"
+                bRaycastTarget = false
+                @slot HorizontalAlignment = Right
+            }
+        }
+
+        WBP_CustomFeatureCard MaterialEditor {
+            Label = "材质编辑器"
+            Detail = "reader.plugin_group.material_editor"
+            Selected <- ActiveFeature == 0
+            Picked -> emit OnNavigateRoute("reader.plugin_group.material_editor")
+            @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 60) }
+        }
+        WBP_CustomFeatureCard HairAccessory {
+            Label = "发饰进阶设定"
+            Detail = "reader.plugin_group.hair_accessory"
+            Selected <- ActiveFeature == 1
+            Picked -> emit OnNavigateRoute("reader.plugin_group.hair_accessory")
+            @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 60) }
+        }
+        WBP_CustomFeatureCard HairShadowColor {
+            Label = "头发阴影色"
+            Detail = "reader.plugin_group.hair_shadow_color"
+            Selected <- ActiveFeature == 2
+            Picked -> emit OnNavigateRoute("reader.plugin_group.hair_shadow_color")
+            @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 60) }
+        }
+        WBP_CustomFeatureCard Pushup {
+            Label = "内衣塑形"
+            Detail = "reader.plugin_group.pushup"
+            Selected <- ActiveFeature == 3
+            Picked -> emit OnNavigateRoute("reader.plugin_group.pushup")
+            @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 60) }
+        }
+        WBP_CustomFeatureCard DynamicBoneEditor {
+            Label = "骨骼物理"
+            Detail = "reader.plugin_group.dynamic_bone_editor"
+            Selected <- ActiveFeature == 4
+            Picked -> emit OnNavigateRoute("reader.plugin_group.dynamic_bone_editor")
+            @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 60) }
+        }
+        WBP_CustomFeatureCard MoreAccessories {
+            Label = "额外饰品"
+            Detail = "reader.plugin_group.more_accessories"
+            Selected <- ActiveFeature == 5
+            Picked -> emit OnNavigateRoute("reader.plugin_group.more_accessories")
+            @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 60) }
+        }
+        WBP_CustomFeatureCard AccessoryStates {
+            Label = "饰品状态"
+            Detail = "reader.plugin_group.accessory_states"
+            Selected <- ActiveFeature == 6
+            Picked -> emit OnNavigateRoute("reader.plugin_group.accessory_states")
+            @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 60) }
+        }
+        WBP_CustomFeatureCard AccessoryStateSync {
+            Label = "饰品状态同步"
+            Detail = "reader.plugin_group.accessory_state_sync"
+            Selected <- ActiveFeature == 7
+            Picked -> emit OnNavigateRoute("reader.plugin_group.accessory_state_sync")
+            @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 60) }
+        }
+        WBP_CustomFeatureCard SkinOverlay {
+            Label = "肤色覆盖贴图"
+            Detail = "reader.plugin_group.skin_overlay"
+            Selected <- ActiveFeature == 8
+            Picked -> emit OnNavigateRoute("reader.plugin_group.skin_overlay")
+            @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 60) }
+        }
+        WBP_CustomFeatureCard ClothesOverlay {
+            Label = "衣物覆盖贴图"
+            Detail = "reader.plugin_group.clothes_overlay"
+            Selected <- ActiveFeature == 9
+            Picked -> emit OnNavigateRoute("reader.plugin_group.clothes_overlay")
+            @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 60) }
+        }
+        WBP_CustomFeatureCard EyeControl {
+            Label = "眼睛开合"
+            Detail = "reader.plugin_group.eye_control"
+            Selected <- ActiveFeature == 10
+            Picked -> emit OnNavigateRoute("reader.plugin_group.eye_control")
+            @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 60) }
+        }
+        WBP_CustomFeatureCard EyeShaking {
+            Label = "眼睛高光抖动"
+            Detail = "reader.plugin_group.eye_shaking"
+            Selected <- ActiveFeature == 11
+            Picked -> emit OnNavigateRoute("reader.plugin_group.eye_shaking")
+            @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 60) }
+        }
+        WBP_CustomFeatureCard UncensorSelector {
+            Label = "身体替换"
+            Detail = "reader.plugin_group.uncensor_selector"
+            Selected <- ActiveFeature == 12
+            Picked -> emit OnNavigateRoute("reader.plugin_group.uncensor_selector")
+            @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 60) }
+        }
+    }
+}

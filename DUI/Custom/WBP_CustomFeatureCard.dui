@@ -1,0 +1,50 @@
+// “新功能”暂存桶里的一行功能卡片。
+// Label 显示功能名，Detail 显示临时路由；Selected 高亮当前功能，点击 emit Picked。
+class /Game/UI/Custom/WBP_CustomFeatureCard
+use "Custom/Theme.dui" as th
+
+props {
+    Text Label
+    Text Detail
+    Bool Selected = false
+}
+events {
+    Picked
+}
+
+Widget Root : th.FillParent {
+    + Overlay { }
+
+    Native.Button On : th.FeatureOn : th.FillSlot {
+        Shown <- Selected
+        OnClicked -> emit Picked()
+    }
+
+    Native.Button Off : th.FeatureOff : th.FillSlot {
+        Shown <- !Selected
+        OnClicked -> emit Picked()
+    }
+
+    RectBlock Indicator : th.AccentBar {
+        Shown <- Selected
+        bRaycastTarget = false
+        @slot { HorizontalAlignment = Left  VerticalAlignment = Fill  Size = (4, 0) }
+    }
+
+    HorizontalBox Content : th.FillSlot {
+        Padding = (20, 0, 20, 0)
+        Spacing = @th.Gap4
+
+        Text LabelText : th.FeatureLabel {
+            Text <- Label
+            bRaycastTarget = false
+            @slot { HorizontalAlignment = Fill  VerticalAlignment = Center }
+        }
+
+        Text DetailText : th.FeatureDetail {
+            Text <- Detail
+            bRaycastTarget = false
+            @slot { HorizontalAlignment = Right  VerticalAlignment = Center }
+        }
+    }
+}

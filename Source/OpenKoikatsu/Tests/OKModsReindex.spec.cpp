@@ -17,7 +17,7 @@
 
 namespace
 {
-FString StripComments(const FString& In)
+FString StripCppCommentsForReindex(const FString& In)
 {
 	FString Out;
 	Out.Reserve(In.Len());
@@ -132,7 +132,7 @@ bool FOKModsReindexRefusesBeforeItWorksTest::RunTest(const FString&)
 	const FString Path = FPaths::ProjectDir() / TEXT("Source/OpenKoikatsu/OKGalleryWidget.cpp");
 	if (!FFileHelper::LoadFileToString(Cpp, *Path)) { AddError(TEXT("could not read OKGalleryWidget.cpp; this scan's silence would mean nothing")); return false; }
 	TestTrue(TEXT("the file was read whole"), Cpp.Len() > 100000);
-	const FString Code = StripComments(Cpp);
+	const FString Code = StripCppCommentsForReindex(Cpp);
 	TestTrue(TEXT("stripping comments removed something"), Code.Len() < Cpp.Len() - 1000);
 
 	const int32 Begin = Code.Find(TEXT("void UOKCharacterController::ReindexInstalledMods"));

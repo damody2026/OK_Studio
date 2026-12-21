@@ -1,0 +1,32 @@
+// The title row of one of the right panel's blocks; pressing it folds the block's body (made by code, placed right
+// under this row) away. KK1's right column (UI-RESET/docs/KK-TOOLPANEL.md) separates its blocks with a hairline and a
+// small label and gives them no plate of their own, so this row is a rule, a 10px label and the fold sign -- the
+// framed row the dark set draws would put a second box inside the panel's own frame.
+class /Game/UI/Custom/Controls/WBP_OKDrawer
+use "SwissPreset.dui" as ui
+
+// The preset's bold face has no Chinese glyphs (it drew nothing): the regular face, which falls back to CJK.
+style CjkOverline : ui.Overline { Font = @ui.FontRegular }
+
+Widget Root {
+    AnchorData.SizeDelta = (400, 38)
+    + Overlay { }
+    // The line above the block: what separates one block from the one before it.
+    RectBlock TopRule : ui.Divider {
+        AnchorData.SizeDelta = (0, 2)
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Top }
+    }
+    // Under the button (its normal face is see-through): the button keeps the whole row's clicks.
+    Text Arrow : CjkOverline {
+        Text = "▼"
+        HAlign = Right
+        Color = @ui.Ink
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Center  Padding = (0, 2, 12, 0) }
+    }
+    Native.Button Header : ui.ButtonSecondary {
+        Style.Height = 34
+        Style.ContentPadding = (2, 2, 28, 2)
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Bottom }
+        Text Title : CjkOverline { Text = "" }
+    }
+}

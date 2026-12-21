@@ -1,0 +1,110 @@
+# UI 交接包部署报告（2026-12-21）
+
+交接包：`E:\OpenKoikatsu\ref\UI_handoff_20261220.zip`（DreamGUI 人物编辑器 UI，Swiss 风格首版：主壳 `WBP_CustomEditor`、脸部页 `WBP_CustomFacePage`、新功能临时页 `WBP_CustomNewFeatures`，共 7 个 `.dui`）。
+解压在 `E:\OpenKoikatsu\Saved\UI_handoff_20261220\`（不进版控）。证据全部在 `E:\OpenKoikatsu\Saved\UI_DEPLOY_20261221\`。
+
+## 结论
+
+- 交接包部署成读卡器的**第六套 UI set `swisseditor`**（「瑞士人物編輯器」，Content `/Game/UI/Custom`，页面定义沿用 `pages.swiss.json`）。`-ReaderUI=swisseditor`、`設定 › 介面風格`、`ok.ReaderUI use swisseditor` 都能切。
+- `dui check / compile / layout` 7 档全部有真实输出；整套 25 个 widget（6 个交接包组件 + 18 个控件 + 画面）用 `build_reader_ui.lua --set Custom` 编过（结束码 0，0 错误）。
+- `OpenKoikatsuEditor`、`OpenKoikatsu` 两个目标编过、连结成功。
+- 实机（E 树读卡器，editor 目标）：顶部 8 格切换、脸部 18 页签、新功能入口与卡片、返回、服装栏、右侧面板、3D 区透明、1920×1080／1280×720／2560×1440 都截了图（见下表）。
+- 交接包自己写明未完成的项（材质编辑器等窗口、17 个脸部子页的专属控件、新功能只是导航占位）**仍未完成**，照列在最后。
+
+## 落在哪里（对照读卡器 UI set 机制）
+
+交接包的路由（`reader.page.*`、`reader.sub.*`、`reader.plugin_group.*`）正是 `Config/ReaderEditor/pages.swiss.json` 的 `name_id`，所以不另做页面定义：主壳只是另一套画面，读卡器的分类／子页／控件原样放进它的 `PageHost` 与 `GlobalBody` slot。
+
+| 交接包 | 落点 |
+|---|---|
+| 7 个 `.dui` | `DUI/Custom/`（目标原本没有同名档，不需要备份） |
+| 画面 | 新写 `DUI/Custom/ReaderScreen.dui`：`WBP_CustomEditor` 为根，`PageHost` 里放 `WBP_CustomFacePage`、`WBP_CustomNewFeatures`、读卡器的子页列（`SubMenuHost`）与页面列（`LeftScroll`），`GlobalBody` 里放读卡器右栏（`RightScroll`／`PluginHost`）；镜头栏、提示、进度条、名牌照契约节点名 |
+| 控件 | `DUI/Custom/Controls/`：从 `DUI/ReaderSwiss/Controls/` 复制 18 个，资产路径改到 `/Game/UI/Custom/Controls/` |
+| 编译清单 | `DUI/Custom/widgets.json`（组件 → 控件 → 画面的顺序） |
+| 宿主 | `Source/OpenKoikatsu/OKReaderEditorShell.cpp`（新）＋ `OKReaderScreen.h/.cpp` 四处挂点、`OKReaderUi.h/.cpp`（`FStyle::bEditorShell` 与 set 注册） |
+| 文字 | 三语 `ui_text.toml` 新增 `[reader.custom]`（34 条）与 `reader.page.new_features` |
+| 注册 | `Config/DefaultGame.ini` cook 目录 `/Game/UI/Custom`、`Tools/package_studio_release.lua` UI set 自检表、`Tools/build_reader_ui.lua --set Custom|all` |
+
+**没有覆盖任何既有档**，所以 `Saved/UI_DEPLOY_BACKUP_20261221/` 没有东西要放。交接包的 `Reference/`、`Assets/KK`、`Preview/`、`SwissRedesign` 截图、`Tools/*.py|*.js` 都没有进项目。
+
+### 宿主怎么接（`OKReaderEditorShell.cpp`）
+
+- 事件按名字以反射绑定：主壳 `OnNavigateRoute`／`OnBack`／`OnOutfitType`，脸部页 `OnFaceTab`，新功能页 `OnNavigateRoute`。
+- 路由 = 分类的 `NameId` → `ShowCategory`；八格之后读卡器自己的状态反写 `ActiveCategory`（人物卡墙等不属于编辑器的分类：不亮任何格）。
+- 脸部 18 页签 → 7 个读卡器子页，用交接包 `INTEGRATION.md` §4.2 的建议映射；「化妝」没有对应页：页签亮起、留在原页、提示一句。
+- 新功能卡 → 高亮该卡并提示「是临时入口……它的栏位在『配件 › 屬性』的同名分段」（读卡器的外挂栏位本来就在那里）。
+- 返回 → 读卡器的回人物卡墙（`HandleBackToLauncher`）。服装栏是按钮（交接包没给下拉）：每按一下切下一套，栏里显示目前那套的名字。
+- 字：八格、服装标题、返回、右栏标题、18 页签、13 张卡、卡片说明行、新功能页注解，全部从文字表写入，换语言时重写（`RefreshChromeLabels`）。
+- 左栏宽 604、右栏 192 是主壳定死的，这套没有拖拉把手（`TickResize` 在 `bEditorShell` 或没有 `LeftResizeHandle` 时不作用）。
+
+## 跑了什么、真实结果
+
+| 步骤 | 命令 | 结果 | 证据 |
+|---|---|---|---|
+| check | `Plugins/DreamGUI/.skill/dui.ps1 check DUI/Custom/<档>`（7 档） | 修完后 7 档 `RESULT=OK`；FacePage 25、NewFeatures 13、EditScreen 1 条都是 `info DUI5018`（组件尚未编译） | `dui_check.txt`、`dui_check_round2.txt` |
+| compile | `dui.ps1 compile`（6 个 WBP） | 修完后全部 `RESULT=OK diagnostics=0` | `dui_compile*.txt`、`dui_editscreen_retry.txt` |
+| layout | `dui.ps1 layout -Width 1920 -Height 1080 -Sizes "1280x720, 2560x1440"` | 见下「版面诊断」 | `dui_layout.txt` |
+| 整套编译 | `Tools\lua\lua.exe Tools\build_reader_ui.lua --set Custom` | 25 个 `compiled and saved`，结束码 0 | `compile-widgets-Custom.log` |
+| 文字表守门 | `Tools\tests\test_reader_text.lua` | 13 tests OK | — |
+| 页面守门 | `test_reader_pages.lua`、`test_reader_pages_build_clean.lua` | 18 + 2 tests OK（含 UI set Content／widgets.json／ReaderScreen.dui 存在检查） | — |
+| 建置 | `Build.bat OpenKoikatsuEditor|OpenKoikatsu Win64 Development -MaxParallelActions=8`（先 `may-build` 回 go） | 两个目标 0 | — |
+| 实机 | `reader_launch` `-ReaderUI=swisseditor`，开 C000 进编辑 | 见下表 | `run_*.png`、`reader_run.log` |
+
+### 实机截图
+
+| 档 | 内容 | 结果 |
+|---|---|---|
+| `run_00_before_colour_fix.png` | 修色码前：未选中的格子、页签字全透明 | 发现交接包 bug（见下） |
+| `run_01_face_1920.png` | 1920×1080，脸 + 18 页签 + 读卡器脸型滑杆 + 右栏 + 3D 透明 + 镜头栏 | 正常 |
+| `run_02_face_tab_cheek.png` | 页签「臉頰」→ 脸型页（映射） | 正常 |
+| `run_03_face_tab_eyebrow.png` | 页签「眉毛」→ 眉毛子页 | 正常 |
+| `run_04_face_tab_makeup_notice.png` | 页签「化妝」→ 高亮 + 提示无对应页 | 正常 |
+| `run_05_body_tile.png` | 「身體」格 → 身體页 + 读卡器 8 个子页 | 正常 |
+| `run_06_new_features.png` | 「新功能」格 → 13 张卡 | 正常（第二行当时还显示路由 id，已改，见下） |
+| `run_07_feature_card_and_outfit_step.png` | 点「內衣塑形」卡（红条＋提示）；点服装栏 → 服裝 2 重载 | 正常 |
+| `run_08_system_tile.png` | 「系統」格 → 設定页 | 正常 |
+| `run_09_1280x720.png` | 1280×720 | 等比缩放正常 |
+| `run_10_2560x1440.png` | 2560×1440 | 等比缩放正常 |
+| `run_11_back_to_card_wall.png` | 「返回」→ 人物卡墙，八格都不亮 | 正常 |
+
+## 修了什么（部署时遇到的问题）
+
+交接包的 `.dui` 只跑过离线 parser（它自己的 DELIVERY.md 写明本机没有 UE / DreamGUI 编译器），进真编译器后：
+
+1. **`use "Theme.dui"` 读错档**（DUI3004）：`use` 以 `DUI/` 为根，改 `use "Custom/Theme.dui"`。
+2. **`@slot VerticalAlignment = Middle`**（DUI4005）：面板槽只有 `Center`，21 处改掉（Text 的 `VAlign = Middle` 合法，不动）。
+3. **组件用裸类名**（DUI3003）：补 `use "Custom/WBP_CustomTab.dui" as WBP_CustomTab` 等 4 行。
+4. **事件名 `OnNavigate` 与 `UDreamTextUserWidget` 的函数同名**（DUI6014）：改名 `OnNavigateRoute`（35 处）。路由字串不变。
+5. **EditScreen 转发组件事件参数**（DUI5011／DUI6011）：DreamGUI 不能把组件事件的参数经 `emit` 往外转，删掉两条转发；宿主直接在 Editor／FacePage 节点上收。EditScreen 是交接包的预览壳，读卡器不用它（用 `ReaderScreen.dui`）。
+6. **EditScreen 里主壳实例 100×100、脸部页塌成 6×2**：组件实例补锚点拉满。
+7. **色码格式写反（最严重）**：`Theme.dui` 写 `#FF000000`（ARGB），DreamGUI 读 `#RRGGBBAA`（`SwissPreset.dui` 的 `#0000001A` = 10% 黑）⇒ 墨色是 alpha 0 的红（完全透明）、红色只剩 11% 不透明。实机上所有未选中的格子／页签／标签都没字。4 个色码改成 `#000000FF`、`#F2EFE8FF`、`#DA291CFF`、`#D6D0C4FF`。
+8. **脸部页内置 7 行 `emit OnShapeChanged(i, <滑杆>.Value)`**：单档编译过，但**载入时的重编**（依赖它的 Tab／FeatureCard 一编，它就被连带重编）看不到 `Native.Slider` 的变量，DUI5023 七条，连带主壳整个类坏掉、八格无字。`<->` 双向绑定在 Native.Slider 上也不行（参数不合）。改成 emit 该行自己的 prop（`Shape0..5`、`DetailPower`，滑杆是 `Value <- ShapeN`）。**行为差异**：送出的是 prop 现值而不是滑杆的新值；这 7 行在读卡器里 `ShowBuiltIn=false` 不显示、宿主也不收 `OnShapeChanged`，日后要用内置行时须由宿主把滑杆新值回写 prop 或改用 DreamGUI 滑杆。
+9. **新功能卡第二行显示路由 id**（交接包的开发用占位）：违反「画面字一律从文字表来」，宿主改写成 `reader.custom.new_feature_detail`。
+10. **从别的分类回到脸，页签停在「化妝」**：点格子时页签归零。
+11. **非本任务但挡住建置**：两个测试档 `OKDisplayFilter.spec.cpp` 与 `OKModsReindex.spec.cpp` 都在匿名命名空间定义 `StripComments`，新加一个 `.cpp` 改变 unity 分组后撞名（C2084）；把后者改名 `StripCppCommentsForReindex`。
+
+第 9、10 项改完后两个目标重建过，再开读卡器复验：`run_12_face_tab_reset_after_fix.png`（化妝 → 身體 → 臉，页签回到「全體」）、`run_13_new_features_detail_after_fix.png`（卡片第二行是表里的「臨時入口，還沒有自己的頁面」）。`run_06`／`run_07` 是改之前拍的，还看得到路由 id。
+
+## 版面诊断（`dui layout`，未修，照列）
+
+- FacePage：`ShapeUpVert`、`ShapeDownWidth` 0×2 px（DUI8003）；`FaceReset`／`MaterialBody`／`MaterialFace`／`MaterialFull` 428×22 < 24 px；内置 7 行塞进 456×384 的面板，`Label3` 超出 44 px、`Label4` 超出 147 px（DUI8008）。只在 `ShowBuiltIn=true` 时出现，读卡器关掉了。改尺寸就是改版面，留给设计方。
+- NewFeatures 单独 1280×720：`EyeControl` 超出底部 19 px，`EyeShaking`／`UncensorSelector` 在画面外（单独排版没经主壳 ScaleBox；实机在主壳里 1280×720 全部看得到）。
+- Editor 1280×720：`OutfitDropdown` 139×21 < 24 px（缩放所致）；DUI8005 顶差 1–2 px 若干。
+
+## 还缺什么
+
+交接包写明未完成的（它的 `Docs/DELIVERY.md`），部署后仍未完成：
+
+- 其余 17 个脸部子页的**专属控件**：页签现在打开读卡器既有的 7 个子页（映射见上），不是交接包设想的 18 套独立控件；「化妝」没有页。
+- 材质编辑器、类型／种类窗口、贴图载入／导出、系统读档／存档、部分 Mod 后续窗口：交接包只派发事件，读卡器这边也没接（脸部页内置行的材质三钮随 `ShowBuiltIn=false` 一起不显示）。
+- 13 个新功能是**临时导航占位**：点了只高亮并告诉人栏位在哪里，没有自己的页面。
+- 服装栏不是下拉，是「下一套」按钮。
+
+部署带出的限制：
+
+- 主壳内部用 ScaleBox 把 1920×1080 等比塞进视窗，而读卡器的 C++ 用 `LeftWidth=604` 等设计像素排版镜头栏／提示／名牌。16:9 视窗（实测三种解析度）两边一致；**非 16:9 或 `顯示字級`（UiScale）≠1 时两边会对不上**，没有测。
+- 右栏 192 宽：读卡器右栏的抽屉、按钮在里面很挤（`ActionColumns=1`），长标签会截断；右上角「介面風格」下拉压在交接包的「確認操作面板」标题上（实机截图可见）。
+- 子页按钮列（身體等分类）沿用 SwissPreset 的透明按钮，字偏淡。
+- 新功能卡的名字由 C++ 写入，**第一次显示时会被截字**（`run_13`：「膚色覆蓋貼圖」只剩「色覆蓋貼圖」、「眼睛開合」「眼睛高光抖動」只剩「眼睛」、「身體替換」只剩「身體」）；重绘后完整（`run_07`）。同 `RefreshChromeLabels` 里 `PluginTitle` 那条注解说的问题：文字沿用 .dui 预设字串量出的宽度。没修。
+- `reader.plugin_group.eye_control`／`eye_shaking` 在 zh-TW 原表里一个是「眼睛開合」一个是「眼睛高光抖動」，没问题；英文 tile 字为放进 64 px 用了缩写（`Acc.`、`Chara`、`New`）。
+- 读卡器里只实测了 zh-TW；zh-CN／en 只过了文字表守门，没开画面看。

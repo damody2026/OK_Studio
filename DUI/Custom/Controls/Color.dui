@@ -1,0 +1,29 @@
+// A mod's colour: the colour itself and its #RRGGBB text, typed (OKReaderModPage). Swiss: a 30 x 11 swatch framed by
+// a hairline, with the hex in the same faint well the other fields use (design/tokens.json control.swatch).
+class /Game/UI/Custom/Controls/WBP_OKColor
+use "SwissPreset.dui" as ui
+
+Widget Root {
+    AnchorData.SizeDelta = (220, 36)
+    + HorizontalBox { Spacing = 8 }
+    RectBlock Swatch : ui.Card {
+        @slot { VerticalAlignment = Center  Size = (30, 11) }
+    }
+    Native.TextInput Input {
+        StyleSource = Inline
+        Style.Height = 32
+        Style.CornerRadius = 0
+        Style.Background = @ui.Sunken
+        Style.BackgroundHovered = @ui.Edge
+        Style.BackgroundFocused = @ui.Edge
+        Style.BackgroundDisabled = @ui.Sunken
+        Style.TextColor = @ui.Ink
+        Style.PlaceholderColor = @ui.InkSoft
+        Style.FontSize = @ui.SizeBody
+        Style.CaretColor = @ui.Ink
+        Style.CaretWidth = 1
+        Style.SelectionColor = @ui.AccentSoft
+        Style.TransitionDuration = 0.12
+        @slot { VerticalAlignment = Fill  SizeRule = Fill }
+    }
+}

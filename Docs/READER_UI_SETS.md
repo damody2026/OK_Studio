@@ -15,6 +15,7 @@
 | `industrial`（工业控制台） | 浅灰面板、亮黄选中标记、深色分隔线和切角按钮 | `DUI/ReaderIndustrial/` → `/Game/UI/ReaderIndustrial/` | `Config/ReaderEditor/pages.json` |
 | `kk`（KK 界面） | 深紫工作区，上方主分类图标和套装选择、左侧部位列表、右侧预览设置 | `DUI/ReaderKK/` → `/Game/UI/ReaderKK/` | `Config/ReaderEditor/pages.maker.json` |
 | `kks`（KKS 界面） | 浅青工作区，上方主分类图标和套装选择、左侧部位列表、右侧预览设置 | `DUI/ReaderKKS/` → `/Game/UI/ReaderKKS/` | `Config/ReaderEditor/pages.maker.json` |
+| `swisseditor`（瑞士人物編輯器） | 2026-12-20 交接包的人物编辑器主壳：上方八格主分类、左侧脸部 18 页签／子页与参数（604 宽）、右侧确认操作面板（192 宽），宿主在 `OKReaderEditorShell.cpp`，部署见 [DEPLOY_REPORT_UI_20261221.md](DEPLOY_REPORT_UI_20261221.md) | `DUI/Custom/` → `/Game/UI/Custom/` | `Config/ReaderEditor/pages.swiss.json` |
 | `legacy`（旧版 UMG） | 最早的 UMG 画面 `UOKGalleryWidget`，留着做对照 | 没有 DreamGUI 画面 | `Config/ReaderEditor/pages.json` |
 
 **预设仍然是 `classic`，没有退步。** 什么都不指定时开的就是它（2026-11-28 实机确认：`ok ui=classic ... pages=ReaderEditor/pages.json`）。

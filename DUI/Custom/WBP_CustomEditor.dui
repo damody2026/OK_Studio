@@ -1,0 +1,390 @@
+// 人物编辑器主壳 - KK 原版布局 (1920 x 1080)。
+//
+// 顶部：原版 7 个主图标（脸/身子/头发/衣服/配件/角色信息/设定）+「新功能」临时分类栏
+//      （占用原音乐栏位，集中承载 REKK 13 个新功能；后续版本再迁移到正式分类）。
+// 左侧：默认 PageHost slot，由宿主填入人物编辑器页面（本包提供脸部页 WBP_CustomFacePage）。
+// 中间：不绘制任何东西，留给 UE 的 3D 预览透出。
+// 右侧：原版 CvsDraw 全局面板框架，GlobalBody 命名 slot 供现有右侧控件填入。
+// 左下：原版返回按钮。
+//
+// 顶部主图标对目标路由的映射（Config/ReaderEditor/pages.swiss.json）：
+//   脸 -> reader.page.face        身子 -> reader.page.body
+//   头发 -> reader.page.hair      衣服 -> reader.page.clothes
+//   配件 -> reader.page.accessories
+//   角色信息 -> reader.page.character
+//   设定／介面 -> reader.page.settings
+// 新功能（原音乐栏位，第 8 栏） -> reader.page.new_features
+// 人物卡总栏/衣服卡总栏属于读卡器页面，不在人物编辑器主壳内；材质贴图暂归新功能桶文档说明。
+class /Game/UI/Custom/WBP_CustomEditor
+use "Custom/Theme.dui" as th
+
+props {
+    Integer ActiveCategory = 0
+    Text OutfitType = "学生服（校内）"
+}
+events {
+    OnNavigateRoute(String Route)
+    OnBack
+    OnOutfitType
+}
+
+Widget Root : th.FillParent {
+    + Overlay { }
+
+    ScaleBox Fit : th.FillSlot {
+        Stretch = ScaleToFit
+
+        Widget Design {
+            AnchorData.SizeDelta = (1920, 1080)
+            @slot Size = (1920, 1080)
+
+            // ---------------------------------------------------------- 页面 slot
+            // 默认 slot；宿主填入脸部页或其它人物编辑器页面（宽度 604，高度 1008）。
+            VerticalBox PageLayer {
+                AnchorData.AnchorMin = (0, 0)
+                AnchorData.AnchorMax = (0, 0)
+                AnchorData.Pivot = (0, 0)
+                AnchorData.AnchoredPosition = (0, 0)
+                AnchorData.SizeDelta = (604, 1008)
+                Padding = (0, 0, 0, 0)
+                Spacing = 0
+
+                slot PageHost default {
+                    + VerticalBox { Spacing = 0 }
+                    @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill  SizeRule = Fill }
+                }
+            }
+
+            // ---------------------------------------------------------- 3D 预览区
+            // 604..1728 区间不放置任何控件，避免遮挡 UE 的 3D 视图。
+
+            // ---------------------------------------------------------- 顶部主图标
+
+            // 原版顶部服装类型选择器（CvsCoordinateType）：标题 208×32 + 下拉 208×32。
+            RectBlock OutfitTitleBg : th.GlobalHeader {
+                AnchorData.AnchorMin = (0, 0)
+                AnchorData.AnchorMax = (0, 0)
+                AnchorData.Pivot = (0, 0)
+                AnchorData.AnchoredPosition = (632, 1044)
+                AnchorData.SizeDelta = (208, 32)
+                bRaycastTarget = false
+            }
+            Text OutfitTitleText : th.OutfitTitle {
+                AnchorData.AnchorMin = (0, 0)
+                AnchorData.AnchorMax = (0, 0)
+                AnchorData.Pivot = (0, 0)
+                AnchorData.AnchoredPosition = (644, 1048)
+                AnchorData.SizeDelta = (184, 23)
+                Text = "服装搭配"
+                bRaycastTarget = false
+            }
+            Native.Button OutfitDropdown : th.FieldButton {
+                AnchorData.AnchorMin = (0, 0)
+                AnchorData.AnchorMax = (0, 0)
+                AnchorData.Pivot = (0, 0)
+                AnchorData.AnchoredPosition = (632, 1014)
+                AnchorData.SizeDelta = (208, 32)
+                OnClicked -> emit OnOutfitType
+
+                Text OutfitTypeText : th.OutfitTypeLabel {
+                    Text <- OutfitType
+                    HAlign = Left
+                    bRaycastTarget = false
+                    @slot { HorizontalAlignment = Fill  VerticalAlignment = Center  Padding = (20, 0, 20, 0) }
+                }
+            }
+            Text OutfitArrow : th.TopLabel {
+                AnchorData.AnchorMin = (0, 0)
+                AnchorData.AnchorMax = (0, 0)
+                AnchorData.Pivot = (0, 0)
+                AnchorData.AnchoredPosition = (811, 1018)
+                AnchorData.SizeDelta = (24, 24)
+                Text = "▼"
+                bRaycastTarget = false
+            }
+            Native.Button FaceOff : th.TopIcon {
+                AnchorData.AnchorMin = (0, 0)
+                AnchorData.AnchorMax = (0, 0)
+                AnchorData.Pivot = (0, 0)
+                AnchorData.AnchoredPosition = (4, 1012)
+                AnchorData.SizeDelta = (64, 64)
+                Shown <- !(ActiveCategory == 0)
+                OnClicked -> emit OnNavigateRoute("reader.page.face")
+                Text FaceOffLabel : th.TopLabel {
+                    Text = "脸"
+                    bRaycastTarget = false
+                    @slot { HorizontalAlignment = Center  VerticalAlignment = Center }
+                }
+            }
+            Native.Button FaceOn : th.TopIconOn {
+                AnchorData.AnchorMin = (0, 0)
+                AnchorData.AnchorMax = (0, 0)
+                AnchorData.Pivot = (0, 0)
+                AnchorData.AnchoredPosition = (4, 1012)
+                AnchorData.SizeDelta = (64, 64)
+                Shown <- ActiveCategory == 0
+                OnClicked -> emit OnNavigateRoute("reader.page.face")
+                Text FaceOnLabel : th.TopLabelOn {
+                    Text = "脸"
+                    bRaycastTarget = false
+                    @slot { HorizontalAlignment = Center  VerticalAlignment = Center }
+                }
+            }
+
+            Native.Button BodyOff : th.TopIcon {
+                AnchorData.AnchorMin = (0, 0)
+                AnchorData.AnchorMax = (0, 0)
+                AnchorData.Pivot = (0, 0)
+                AnchorData.AnchoredPosition = (76, 1012)
+                AnchorData.SizeDelta = (64, 64)
+                Shown <- !(ActiveCategory == 2)
+                OnClicked -> emit OnNavigateRoute("reader.page.body")
+                Text BodyOffLabel : th.TopLabel {
+                    Text = "身体"
+                    bRaycastTarget = false
+                    @slot { HorizontalAlignment = Center  VerticalAlignment = Center }
+                }
+            }
+            Native.Button BodyOn : th.TopIconOn {
+                AnchorData.AnchorMin = (0, 0)
+                AnchorData.AnchorMax = (0, 0)
+                AnchorData.Pivot = (0, 0)
+                AnchorData.AnchoredPosition = (76, 1012)
+                AnchorData.SizeDelta = (64, 64)
+                Shown <- ActiveCategory == 2
+                OnClicked -> emit OnNavigateRoute("reader.page.body")
+                Text BodyOnLabel : th.TopLabelOn {
+                    Text = "身体"
+                    bRaycastTarget = false
+                    @slot { HorizontalAlignment = Center  VerticalAlignment = Center }
+                }
+            }
+
+            Native.Button HairOff : th.TopIcon {
+                AnchorData.AnchorMin = (0, 0)
+                AnchorData.AnchorMax = (0, 0)
+                AnchorData.Pivot = (0, 0)
+                AnchorData.AnchoredPosition = (148, 1012)
+                AnchorData.SizeDelta = (64, 64)
+                Shown <- !(ActiveCategory == 1)
+                OnClicked -> emit OnNavigateRoute("reader.page.hair")
+                Text HairOffLabel : th.TopLabel {
+                    Text = "头发"
+                    bRaycastTarget = false
+                    @slot { HorizontalAlignment = Center  VerticalAlignment = Center }
+                }
+            }
+            Native.Button HairOn : th.TopIconOn {
+                AnchorData.AnchorMin = (0, 0)
+                AnchorData.AnchorMax = (0, 0)
+                AnchorData.Pivot = (0, 0)
+                AnchorData.AnchoredPosition = (148, 1012)
+                AnchorData.SizeDelta = (64, 64)
+                Shown <- ActiveCategory == 1
+                OnClicked -> emit OnNavigateRoute("reader.page.hair")
+                Text HairOnLabel : th.TopLabelOn {
+                    Text = "头发"
+                    bRaycastTarget = false
+                    @slot { HorizontalAlignment = Center  VerticalAlignment = Center }
+                }
+            }
+
+            Native.Button ClothesOff : th.TopIcon {
+                AnchorData.AnchorMin = (0, 0)
+                AnchorData.AnchorMax = (0, 0)
+                AnchorData.Pivot = (0, 0)
+                AnchorData.AnchoredPosition = (220, 1012)
+                AnchorData.SizeDelta = (64, 64)
+                Shown <- !(ActiveCategory == 3)
+                OnClicked -> emit OnNavigateRoute("reader.page.clothes")
+                Text ClothesOffLabel : th.TopLabel {
+                    Text = "服装"
+                    bRaycastTarget = false
+                    @slot { HorizontalAlignment = Center  VerticalAlignment = Center }
+                }
+            }
+            Native.Button ClothesOn : th.TopIconOn {
+                AnchorData.AnchorMin = (0, 0)
+                AnchorData.AnchorMax = (0, 0)
+                AnchorData.Pivot = (0, 0)
+                AnchorData.AnchoredPosition = (220, 1012)
+                AnchorData.SizeDelta = (64, 64)
+                Shown <- ActiveCategory == 3
+                OnClicked -> emit OnNavigateRoute("reader.page.clothes")
+                Text ClothesOnLabel : th.TopLabelOn {
+                    Text = "服装"
+                    bRaycastTarget = false
+                    @slot { HorizontalAlignment = Center  VerticalAlignment = Center }
+                }
+            }
+
+            Native.Button AccessoryOff : th.TopIcon {
+                AnchorData.AnchorMin = (0, 0)
+                AnchorData.AnchorMax = (0, 0)
+                AnchorData.Pivot = (0, 0)
+                AnchorData.AnchoredPosition = (292, 1012)
+                AnchorData.SizeDelta = (64, 64)
+                Shown <- !(ActiveCategory == 4)
+                OnClicked -> emit OnNavigateRoute("reader.page.accessories")
+                Text AccessoryOffLabel : th.TopLabel {
+                    Text = "饰品"
+                    bRaycastTarget = false
+                    @slot { HorizontalAlignment = Center  VerticalAlignment = Center }
+                }
+            }
+            Native.Button AccessoryOn : th.TopIconOn {
+                AnchorData.AnchorMin = (0, 0)
+                AnchorData.AnchorMax = (0, 0)
+                AnchorData.Pivot = (0, 0)
+                AnchorData.AnchoredPosition = (292, 1012)
+                AnchorData.SizeDelta = (64, 64)
+                Shown <- ActiveCategory == 4
+                OnClicked -> emit OnNavigateRoute("reader.page.accessories")
+                Text AccessoryOnLabel : th.TopLabelOn {
+                    Text = "饰品"
+                    bRaycastTarget = false
+                    @slot { HorizontalAlignment = Center  VerticalAlignment = Center }
+                }
+            }
+
+            Native.Button ParameterOff : th.TopIcon {
+                AnchorData.AnchorMin = (0, 0)
+                AnchorData.AnchorMax = (0, 0)
+                AnchorData.Pivot = (0, 0)
+                AnchorData.AnchoredPosition = (364, 1012)
+                AnchorData.SizeDelta = (64, 64)
+                Shown <- !(ActiveCategory == 5)
+                OnClicked -> emit OnNavigateRoute("reader.page.character")
+                Text ParameterOffLabel : th.TopLabel {
+                    Text = "角色"
+                    bRaycastTarget = false
+                    @slot { HorizontalAlignment = Center  VerticalAlignment = Center }
+                }
+            }
+            Native.Button ParameterOn : th.TopIconOn {
+                AnchorData.AnchorMin = (0, 0)
+                AnchorData.AnchorMax = (0, 0)
+                AnchorData.Pivot = (0, 0)
+                AnchorData.AnchoredPosition = (364, 1012)
+                AnchorData.SizeDelta = (64, 64)
+                Shown <- ActiveCategory == 5
+                OnClicked -> emit OnNavigateRoute("reader.page.character")
+                Text ParameterOnLabel : th.TopLabelOn {
+                    Text = "角色"
+                    bRaycastTarget = false
+                    @slot { HorizontalAlignment = Center  VerticalAlignment = Center }
+                }
+            }
+
+            Native.Button SystemOff : th.TopIcon {
+                AnchorData.AnchorMin = (0, 0)
+                AnchorData.AnchorMax = (0, 0)
+                AnchorData.Pivot = (0, 0)
+                AnchorData.AnchoredPosition = (436, 1012)
+                AnchorData.SizeDelta = (64, 64)
+                Shown <- !(ActiveCategory == 8)
+                OnClicked -> emit OnNavigateRoute("reader.page.settings")
+                Text SystemOffLabel : th.TopLabel {
+                    Text = "系统"
+                    bRaycastTarget = false
+                    @slot { HorizontalAlignment = Center  VerticalAlignment = Center }
+                }
+            }
+            Native.Button SystemOn : th.TopIconOn {
+                AnchorData.AnchorMin = (0, 0)
+                AnchorData.AnchorMax = (0, 0)
+                AnchorData.Pivot = (0, 0)
+                AnchorData.AnchoredPosition = (436, 1012)
+                AnchorData.SizeDelta = (64, 64)
+                Shown <- ActiveCategory == 8
+                OnClicked -> emit OnNavigateRoute("reader.page.settings")
+                Text SystemOnLabel : th.TopLabelOn {
+                    Text = "系统"
+                    bRaycastTarget = false
+                    @slot { HorizontalAlignment = Center  VerticalAlignment = Center }
+                }
+            }
+
+            // ---------------------------------------------------------- 新功能临时分类（第 8 栏）
+            // 原音乐栏位改为「新功能」大分类，集中承载 REKK 13 个 reader.plugin_group.* 路由。
+            Native.Button NewFeaturesOff : th.TopIcon {
+                AnchorData.AnchorMin = (0, 0)
+                AnchorData.AnchorMax = (0, 0)
+                AnchorData.Pivot = (0, 0)
+                AnchorData.AnchoredPosition = (508, 1012)
+                AnchorData.SizeDelta = (64, 64)
+                Shown <- !(ActiveCategory == 9)
+                OnClicked -> emit OnNavigateRoute("reader.page.new_features")
+                Text NewFeaturesOffLabel : th.TopLabel {
+                    Text = "新功能"
+                    bRaycastTarget = false
+                    @slot { HorizontalAlignment = Center  VerticalAlignment = Center }
+                }
+            }
+            Native.Button NewFeaturesOn : th.TopIconOn {
+                AnchorData.AnchorMin = (0, 0)
+                AnchorData.AnchorMax = (0, 0)
+                AnchorData.Pivot = (0, 0)
+                AnchorData.AnchoredPosition = (508, 1012)
+                AnchorData.SizeDelta = (64, 64)
+                Shown <- ActiveCategory == 9
+                OnClicked -> emit OnNavigateRoute("reader.page.new_features")
+                Text NewFeaturesOnLabel : th.TopLabelOn {
+                    Text = "新功能"
+                    bRaycastTarget = false
+                    @slot { HorizontalAlignment = Center  VerticalAlignment = Center }
+                }
+            }
+
+            // ---------------------------------------------------------- 左下返回
+            Native.Button Back : th.TopIcon {
+                AnchorData.AnchorMin = (0, 0)
+                AnchorData.AnchorMax = (0, 0)
+                AnchorData.Pivot = (0, 0)
+                AnchorData.AnchoredPosition = (4, 4)
+                AnchorData.SizeDelta = (64, 64)
+                OnClicked -> emit OnBack
+                Text BackLabel : th.TopLabel {
+                    Text = "返回"
+                    bRaycastTarget = false
+                    @slot { HorizontalAlignment = Center  VerticalAlignment = Center }
+                }
+            }
+
+            // ---------------------------------------------------------- 右侧全局面板
+            Widget GlobalPanel {
+                AnchorData.AnchorMin = (0, 0)
+                AnchorData.AnchorMax = (0, 0)
+                AnchorData.Pivot = (0, 0)
+                AnchorData.AnchoredPosition = (1728, 0)
+                AnchorData.SizeDelta = (192, 1080)
+                + Overlay { }
+
+                RectBlock PanelBg : th.PaperBlock : th.FillSlot {
+                    bRaycastTarget = false
+                }
+
+                VerticalBox PanelLayout : th.FillSlot {
+                    Padding = (0, 0, 0, 0)
+                    Spacing = 4
+
+                    Widget Header {
+                        @slot { HorizontalAlignment = Fill  Size = (0, 24) }
+                        + Overlay { }
+                        RectBlock HeaderBg : th.GlobalHeader : th.FillSlot
+                        Text HeaderText : th.HeaderText {
+                            Text = "确认操作面板"
+                            bRaycastTarget = false
+                            @slot { HorizontalAlignment = Center  VerticalAlignment = Center }
+                        }
+                    }
+
+                    slot GlobalBody {
+                        + VerticalBox { Spacing = 4 }
+                        @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill  SizeRule = Fill }
+                    }
+                }
+            }
+        }
+    }
+}

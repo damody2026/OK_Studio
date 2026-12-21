@@ -757,6 +757,7 @@ void UOKReaderScreen::NativeOnInitialized()
 	if(Tab1)Tab1->OnClicked.AddDynamic(this,&UOKReaderScreen::HandleTab1);
 	if(Tab2)Tab2->OnClicked.AddDynamic(this,&UOKReaderScreen::HandleTab2);
 	if(Tab3)Tab3->OnClicked.AddDynamic(this,&UOKReaderScreen::HandleTab3);
+	SetupEditorShell();
 	RefreshChromeLabels();
 }
 
@@ -787,6 +788,7 @@ void UOKReaderScreen::RefreshChromeLabels()
 	Say(Tab3Label,TEXT("reader.chrome.tab_settings"));
 	// PluginTitle is left to its .dui: written from here the CjkOverline heading keeps the width it was
 	// measured at and clips to one glyph. It needs the dui side to re-measure; not in this batch.
+	RefreshEditorShellLabels();
 }
 
 void UOKReaderScreen::HandleBackToLauncher()
@@ -4372,6 +4374,25 @@ void UOKReaderScreen::ShowCategory(int32 Index,int32 SubIndex)
 					Label->SetBestFitMinSize(10.f);
 				}
 			}
+			// The editor shell's left column: one 136 x 32 entry a row, the size of the face page's tabs beside it.
+			if(B&&OKReaderUi::Active().Style.bEditorShell)
+			{
+				constexpr float Height=32.f;
+				B->SetSizeDelta(FVector2D(136.f,Height));
+				if(auto* Slot=B->GetPanelSlot())
+				{
+					Slot->SetHorizontalAlignment(EDreamPanelHorizontalAlignment::Fill);
+					Slot->SetMinDesiredSize(FVector2D(136.f,Height));
+					Slot->SetMaxDesiredSize(FVector2D(0,Height));
+				}
+				if(UDreamText* Label=TextOf(B->Label))
+				{
+					Label->SetAutoWrapText(false);
+					Label->SetOverflowType(EDreamUITextOverflowType::HorizontalOverflow);
+					Label->SetBestFit(true);
+					Label->SetBestFitMinSize(10.f);
+				}
+			}
 			SubButtons.Add(B);Controls.Remove(B);
 		}
 	}
@@ -4399,6 +4420,7 @@ void UOKReaderScreen::ShowCategory(int32 Index,int32 SubIndex)
 		else LeftScroll->ScrollToStart();
 		PlayPageIn(Page);
 	}
+	SyncEditorShell();
 }
 
 // Off for a measurement or for someone who would rather have none: ok.ReaderMotion 0. It only stops the page coming
@@ -4798,6 +4820,8 @@ void UOKReaderScreen::TickResize()
 	// The mouse as DreamGUI sees it (the same pointer its hit test uses): its Slate input source consumes presses over its
 	// widgets (the handle is one), so the player controller's input never sees them.
 	if(!GEngine||!GEngine->GameViewport||!GEngine->GameViewport->Viewport)return;
+	// The editor shell's page has a fixed width and no handle: a press at x=604 is a press on the page.
+	if(OKReaderUi::Active().Style.bEditorShell||!LeftResizeHandle){bResizing=false;return;}
 	const FIntPoint Size=GEngine->GameViewport->Viewport->GetSizeXY();if(Size.Y<=0)return;
 	UDreamEventSystem* Events=UDreamEventSystem::GetDreamEventSystemInstance(this,0);
 	const UDreamPointerEventData* Pointer=Events?Events->GetPointerEventData(DreamUIPointerIds::Mouse,false):nullptr;
@@ -4937,6 +4961,7 @@ void UOKReaderScreen::Tick(float DeltaSeconds)
 	TickResize();
 	OKReaderPageItems::Refresh(Controller.Get(),DeltaSeconds);
 	SyncAll();
+	TickEditorShell();
 	TickThumbnails();
 	// The camera watch (ok.ReaderScreen look): a changed orbit is put down to the mouse when the player controller noted
 	// a drag or wheel this frame or the last, else to something else; with the mouse buttons Slate holds as pressed then.

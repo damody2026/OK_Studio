@@ -113,6 +113,36 @@ namespace OKReaderUi
 				Each.Style.bMakerLayout = true;
 			}
 			{
+				// The character editor shell of the UI handoff of 2026-12-20 (E:/OpenKoikatsu/ref/UI_handoff_20261220.zip,
+				// Docs/DEPLOY_REPORT_UI_20261221.md): KK's maker layout -- eight tiles on top, the page on the left, the
+				// tools on the right -- in the Swiss paper / ink / red. Its routes are pages.swiss.json's name_ids, so it
+				// reads those pages. The page region is 604 wide and the right panel 192, both fixed by the shell.
+				FSet& Each = Out.AddDefaulted_GetRef();
+				Each.Name = TEXT("swisseditor");
+				Each.Label = TEXT("瑞士人物編輯器");
+				Each.About = TEXT("上方八格主分類、左側子頁與參數、右側確認操作面板；紙與墨加一點紅（2026-12-20 交接包）。");
+				Each.Content = TEXT("Custom");
+				Each.PagesFile = TEXT("ReaderEditor/pages.swiss.json");
+				FStyle& Style = Each.Style;
+				Style.LeftWidth = 604.f;
+				Style.LeftMin = 604.f;
+				Style.RightWidth = 192.f;
+				Style.CameraBarHeight = 62.f;
+				Style.NoticeTop = -84.f;
+				Style.RailButtonWidth = 127.f;
+				Style.CurrentMark = FColor(218, 41, 28, 26);
+				Style.DisabledDim = .4f;
+				Style.bNoticeOnPaper = true;
+				Style.bDrawersOpen = true;
+				// 192 wide: one action a row, or the long labels paint over their neighbour.
+				Style.ActionColumns = 1;
+				Style.PickTile = FVector2D(84, 112);
+				Style.CardTile = FVector2D(174, 274);
+				Style.SelectedFrame = FColor(0, 0, 0, 255);
+				Style.bGroupHeadings = true;
+				Style.bEditorShell = true;
+			}
+			{
 				// No DreamGUI screen at all: the controller's own UMG gallery stays drawn, which is what -LegacyReader
 				// has always given. Kept for comparing against the others.
 				FSet& Each = Out.AddDefaulted_GetRef();

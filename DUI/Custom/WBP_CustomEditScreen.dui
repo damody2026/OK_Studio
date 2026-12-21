@@ -1,0 +1,47 @@
+// 人物编辑器首版组合：主壳 + 脸部页。目标 UE 工程里可直接以此作为整屏入口，
+// 也可以分别实例化 WBP_CustomEditor / WBP_CustomFacePage，把现有脸部控件填入
+// WBP_CustomFacePage 的默认 slot（PanelBody）。
+//
+// PageHost 是 WBP_CustomEditor 的默认 slot，因此脸部页直接嵌套在 Editor 实例里；
+// GlobalBody 是命名 slot，用 slot 块填入。
+class /Game/UI/Custom/WBP_CustomEditScreen
+use "Custom/Theme.dui" as th
+use "Custom/WBP_CustomEditor.dui" as WBP_CustomEditor
+use "Custom/WBP_CustomFacePage.dui" as WBP_CustomFacePage
+
+props {
+    Integer ActiveCategory = 0
+    Integer ActiveFaceTab = 0
+    Text OutfitType = "学生服（校内）"
+}
+events {
+    OnBack
+    OnOutfitType
+}
+
+Widget Root : th.FillParent {
+    WBP_CustomEditor Editor {
+        // 组件实例不写锚点就是默认的 100×100：整个 1920×1080 设计被 ScaleBox 缩到 100×56，
+        // 脸部页跟着塌成 6×2 的页签（2026-12-21 layout 实测）。铺满父层。
+        AnchorData.AnchorMin = (0, 0)
+        AnchorData.AnchorMax = (1, 1)
+        AnchorData.SizeDelta = (0, 0)
+        ActiveCategory <- ActiveCategory
+        OutfitType <- OutfitType
+        // OnNavigateRoute / OnFaceTab 带参数：这一版 DreamGUI 不能把组件事件的参数经 emit 转出去（DUI5011／DUI6011，
+        // 2026-12-21 部署时实测），宿主直接在 Editor／FacePage 节点上收这两个事件。
+        OnBack -> emit OnBack
+        OnOutfitType -> emit OnOutfitType
+
+        WBP_CustomFacePage FacePage {
+            ActiveSub <- ActiveFaceTab
+            // PageHost 是 VerticalBox：脸部页的子节点全是绝对定位、不贡献 desired size，
+            // 不写这一行会被排成 0 高（2026-12-21 layout 实测：页签 6×2、滑杆 11×5）。
+            @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill  SizeRule = Fill }
+        }
+
+        slot GlobalBody {
+            + VerticalBox { Spacing = 4 }
+        }
+    }
+}

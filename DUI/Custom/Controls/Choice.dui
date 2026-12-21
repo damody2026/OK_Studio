@@ -1,0 +1,32 @@
+// A drop-down list mirrored from the character controller, in the Swiss set's look: a faint ink face, no corner, and
+// a list on opaque paper (it floats over the 3D view, so it may not be see-through). The current item is marked in
+// red, which is the one place red appears in a list.
+class /Game/UI/Custom/Controls/WBP_OKChoice
+use "SwissPreset.dui" as ui
+
+Widget Root {
+    AnchorData.SizeDelta = (300, 40)
+    + Overlay { }
+    Native.Dropdown Choice {
+        MaxVisibleItems = 14
+        StyleSource = Inline
+        Style.Height = 32
+        Style.CornerRadius = 0
+        Style.FaceNormal = @ui.Sunken
+        Style.FaceHovered = @ui.Edge
+        Style.FacePressed = @ui.Edge
+        Style.FaceFocused = @ui.Edge
+        Style.FaceDisabled = @ui.Sunken
+        Style.TextColor = @ui.Ink
+        Style.ArrowColor = @ui.InkSoft
+        Style.ListBackground = @ui.Surface
+        Style.ItemHeight = 28
+        Style.ItemHovered = @ui.Sunken
+        Style.ItemFocused = @ui.Edge
+        Style.ItemDisabled = @ui.Sunken
+        Style.CheckColor = @ui.Accent
+        Style.FontSize = @ui.SizeBody
+        Style.TransitionDuration = 0.12
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill }
+    }
+}

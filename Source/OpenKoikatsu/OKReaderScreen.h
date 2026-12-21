@@ -184,6 +184,28 @@ public:
 	UPROPERTY() TObjectPtr<UDreamWidget> Tab2Label;
 	UPROPERTY() TObjectPtr<UDreamWidget> Tab3Label;
 	UPROPERTY() TObjectPtr<UDreamWidget> PluginTitle;
+	// The character editor shell (FStyle::bEditorShell, DUI/Custom/ReaderScreen.dui, OKReaderEditorShell.cpp): the
+	// handoff's WBP_CustomEditor / WBP_CustomFacePage / WBP_CustomNewFeatures instances and the column the reader's
+	// controls sit in. Null in every other set.
+	UPROPERTY() TObjectPtr<UDreamWidget> Editor;
+	UPROPERTY() TObjectPtr<UDreamWidget> FacePage;
+	UPROPERTY() TObjectPtr<UDreamWidget> NewFeatures;
+	UPROPERTY() TObjectPtr<UDreamWidget> ReaderColumn;
+	// Whether the shell's eighth tile (new features) is up: it has no category of the reader's behind it.
+	bool bShellNewFeatures=false;
+	// The face page's tab last chosen (0-17): several tabs open the same reader page, so the page alone cannot say it.
+	int32 ShellFaceTab=0;
+	// The outfit name last written into the shell's outfit field.
+	FString ShellOutfitShown;
+	void SetupEditorShell();
+	// The shell's state from the reader's: which tile is lit, which tab, which of the page's parts shows.
+	void SyncEditorShell();
+	void RefreshEditorShellLabels();
+	void TickEditorShell();
+	UFUNCTION() void HandleShellRoute(const FString& Route);
+	UFUNCTION() void HandleShellFaceTab(int32 FaceTab);
+	UFUNCTION() void HandleShellBack();
+	UFUNCTION() void HandleShellOutfit();
 	class UOKDreamControl* OwnLabel(const TCHAR* Id,class UOKDreamControl* Made);
 	// The search fields above the motion lists: their placeholder is set once when the panel is built, so the
 	// language change writes it again (Docs/READER_I18N.md).

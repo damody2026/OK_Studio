@@ -1,0 +1,357 @@
+// UI优化包工程 - 人物编辑器主题库（KK 原版布局 + Swiss International 视觉）。
+// 本文件只提供 resources / styles，不带 class 与 root；由各个 .dui 通过
+// `use "Theme.dui" as th` 引入。
+//
+// 视觉规则严格对齐 SwissRedesign/style.css：
+//   Ink   #000000 / Paper #F2EFE8 / Red #DA291C；
+//   直角、无圆角、无渐变、无阴影；红色只做少量标记；
+//   拉丁/数字在 HTML 用 Inter，中文在 HTML 用 Noto Sans SC；
+//   DUI 侧继续使用 DreamGUI 默认 CJK 字体资源（wOff2 无法直接作为 DUI 字体导入）。
+// 本文件不再引用 KK 彩色图标贴图，避免带出旧蓝色主题。
+
+resources {
+    Color Ink = #000000FF
+    Color Paper = #F2EFE8FF
+    Color Red = #DA291CFF
+    Color InkSoft = #000000FF
+    Color InkFaint = #000000FF
+    Color Panel = @Paper
+    Color PanelEdge = @Ink
+    Color Raised = @Paper
+    Color Sunken = @Ink
+    Color Accent = @Red
+    Color AccentHover = @Red
+    Color AccentPressed = @Ink
+    Color AccentSoft = @Paper
+    Color OnAccent = @Paper
+    Color Transparent = #00000000
+
+    Number SizeCaption = 12
+    Number SizeBody = 14
+    Number SizeTitle = 18
+    Number SizeTab = 14
+    Number Gap4 = 16
+    Number Radius = 0
+
+    Asset FontCJK = /DreamGUI/DefaultFont_DistanceField_CJK
+}
+
+style FillParent {
+    AnchorData.AnchorMin = (0, 0)
+    AnchorData.AnchorMax = (1, 1)
+    AnchorData.SizeDelta = (0, 0)
+}
+
+style FillSlot {
+    AnchorData.SizeDelta = (0, 0)
+    @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill }
+}
+
+// ------------------------------------------------------------ 顶部主模块
+// 扁平直角块：未选 = 纸色底；选中 = 墨黑底；红色只用于按下反馈。
+style TopIcon {
+    StyleSource = Inline
+    Style.Normal = @Paper
+    Style.Hovered = @Paper
+    Style.Pressed = @Red
+    Style.Focused = @Ink
+    Style.Disabled = @Paper
+    Style.CornerRadius = 0
+    Style.ContentPadding = (0, 0, 0, 0)
+    Style.Height = 64
+}
+
+style TopIconOn {
+    StyleSource = Inline
+    Style.Normal = @Ink
+    Style.Hovered = @Ink
+    Style.Pressed = @Red
+    Style.Focused = @Ink
+    Style.Disabled = @Ink
+    Style.CornerRadius = 0
+    Style.ContentPadding = (0, 0, 0, 0)
+    Style.Height = 64
+}
+
+style TopIconSmall {
+    StyleSource = Inline
+    Style.Normal = @Paper
+    Style.Hovered = @Paper
+    Style.Pressed = @Red
+    Style.Focused = @Ink
+    Style.Disabled = @Paper
+    Style.CornerRadius = 0
+    Style.ContentPadding = (0, 0, 0, 0)
+    Style.Height = 56
+}
+
+style TopIconSmallOn {
+    StyleSource = Inline
+    Style.Normal = @Ink
+    Style.Hovered = @Ink
+    Style.Pressed = @Red
+    Style.Focused = @Ink
+    Style.Disabled = @Ink
+    Style.CornerRadius = 0
+    Style.ContentPadding = (0, 0, 0, 0)
+    Style.Height = 56
+}
+
+style TopLabel {
+    HAlign = Center
+    VAlign = Middle
+    Font = @FontCJK
+    FontSize = @SizeBody
+    Color = @Ink
+}
+
+style TopLabelOn {
+    HAlign = Center
+    VAlign = Middle
+    Font = @FontCJK
+    FontSize = @SizeBody
+    Color = @Paper
+}
+
+// 顶部下拉字段（服装搭配）。
+style FieldButton {
+    StyleSource = Inline
+    Style.Normal = @Paper
+    Style.Hovered = @Paper
+    Style.Pressed = @Red
+    Style.Focused = @Ink
+    Style.Disabled = @Paper
+    Style.CornerRadius = 0
+    Style.ContentPadding = (0, 0, 0, 0)
+    Style.Height = 32
+}
+
+style FieldText {
+    HAlign = Left
+    VAlign = Middle
+    Font = @FontCJK
+    FontSize = @SizeBody
+    Color = @Ink
+}
+
+style BadgeText {
+    HAlign = Left
+    VAlign = Middle
+    Font = @FontCJK
+    FontSize = @SizeCaption
+    Color = @Red
+}
+
+// ------------------------------------------------------------ 左侧子页按钮
+// 原版 KK 的 x=4、y=1008、40px 竖排结构保持不变；视觉改为纸/黑/红直角块。
+style TabOff {
+    StyleSource = Inline
+    Style.Normal = @Paper
+    Style.Hovered = @Paper
+    Style.Pressed = @Red
+    Style.Focused = @Ink
+    Style.Disabled = @Paper
+    Style.CornerRadius = 0
+    Style.ContentPadding = (0, 0, 0, 0)
+    Style.Height = 32
+}
+
+style TabOn {
+    StyleSource = Inline
+    Style.Normal = @Ink
+    Style.Hovered = @Ink
+    Style.Pressed = @Red
+    Style.Focused = @Ink
+    Style.Disabled = @Ink
+    Style.CornerRadius = 0
+    Style.ContentPadding = (0, 0, 0, 0)
+    Style.Height = 32
+}
+
+style TabLabelOff {
+    HAlign = Center
+    VAlign = Middle
+    Font = @FontCJK
+    FontSize = @SizeTab
+    Color = @Ink
+}
+
+style TabLabelOn {
+    HAlign = Center
+    VAlign = Middle
+    Font = @FontCJK
+    FontSize = @SizeTab
+    Color = @Paper
+}
+
+// ------------------------------------------------------------ 面板/标题
+style PaperBlock {
+    CornerRadiusUnitMode = Value
+    CornerRadius = (0, 0, 0, 0)
+    BodyColor = @Paper
+}
+
+style GlobalHeader {
+    CornerRadiusUnitMode = Value
+    CornerRadius = (0, 0, 0, 0)
+    BodyColor = @Ink
+}
+
+style HeaderText {
+    HAlign = Center
+    VAlign = Middle
+    Font = @FontCJK
+    FontSize = @SizeCaption
+    Color = @Paper
+}
+
+// 顶部服装类型选择器（原版 CvsCoordinateType）。
+style OutfitTitle {
+    HAlign = Center
+    VAlign = Middle
+    Font = @FontCJK
+    FontSize = 14
+    Color = @Paper
+}
+
+style OutfitTypeLabel {
+    HAlign = Center
+    VAlign = Middle
+    Font = @FontCJK
+    FontSize = 14
+    Color = @Ink
+}
+
+// ------------------------------------------------------------ 新功能暂存桶
+// 仅用于临时存放 [reader.plugin_group] 的 13 个新功能；黑字纸底，选中用左侧红条标记。
+style FeatureOff {
+    StyleSource = Inline
+    Style.Normal = @Paper
+    Style.Hovered = @Paper
+    Style.Pressed = @Red
+    Style.Focused = @Ink
+    Style.Disabled = @Paper
+    Style.CornerRadius = @Radius
+    Style.ContentPadding = (0, 0, 0, 0)
+    Style.Height = 60
+}
+
+style FeatureOn {
+    StyleSource = Inline
+    Style.Normal = @Paper
+    Style.Hovered = @Paper
+    Style.Pressed = @Red
+    Style.Focused = @Paper
+    Style.Disabled = @Paper
+    Style.CornerRadius = @Radius
+    Style.ContentPadding = (0, 0, 0, 0)
+    Style.Height = 60
+}
+
+style AccentBar {
+    AnchorData.SizeDelta = (0, 0)
+    CornerRadiusUnitMode = Value
+    CornerRadius = (1, 1, 1, 1)
+    BodyColor = @Red
+}
+
+style Divider {
+    AnchorData.SizeDelta = (0, 0)
+    CornerRadius = (0, 0, 0, 0)
+    BodyColor = @Ink
+}
+
+style Scope {
+    HAlign = Left
+    VAlign = Middle
+    Font = @FontCJK
+    FontSize = @SizeCaption
+    Color = @InkFaint
+}
+
+style Caption {
+    HAlign = Right
+    VAlign = Middle
+    Font = @FontCJK
+    FontSize = @SizeCaption
+    Color = @InkFaint
+}
+
+style Overline {
+    HAlign = Left
+    VAlign = Middle
+    Font = @FontCJK
+    FontSize = @SizeCaption
+    Color = @InkFaint
+    TextTransform = ToUpper
+    FontSpace = (2, 0)
+}
+
+style FeatureLabel {
+    HAlign = Left
+    VAlign = Middle
+    Font = @FontCJK
+    FontSize = @SizeBody
+    Color = @Ink
+}
+
+style FeatureDetail {
+    HAlign = Right
+    VAlign = Middle
+    Font = @FontCJK
+    FontSize = @SizeCaption
+    Color = @InkFaint
+}
+
+// ------------------------------------------------------------ 参数行
+// 脸部参数面板：标签 / 滑条 / 重置。数值本身由 Native.Slider 内部刷新；
+// 业务值通过 props 输入，变更通过 events 交给目标 Blueprint 的字符控制器。
+style ParamSection {
+    HAlign = Left
+    VAlign = Middle
+    Font = @FontCJK
+    FontSize = 12
+    Color = @Ink
+}
+
+style ParamLabel {
+    HAlign = Left
+    VAlign = Middle
+    Font = @FontCJK
+    FontSize = @SizeBody
+    Color = @Ink
+}
+
+style ParamReset {
+    StyleSource = Inline
+    Style.Normal = @Paper
+    Style.Hovered = @Paper
+    Style.Pressed = @Red
+    Style.Focused = @Ink
+    Style.Disabled = @Paper
+    Style.CornerRadius = 0
+    Style.ContentPadding = (0, 0, 0, 0)
+    Style.Height = 22
+}
+
+style ParamResetLabel {
+    HAlign = Center
+    VAlign = Middle
+    Font = @FontCJK
+    FontSize = 11
+    Color = @Ink
+}
+
+style ParamSlider {
+    StyleSource = Inline
+    Style.TrackThickness = 2
+    Style.TrackColor = #D6D0C4FF
+    Style.FillColor = @Red
+    Style.HandleSize = (10, 10)
+    Style.HandleNormal = @Paper
+    Style.HandleHovered = @Red
+    Style.HandlePressed = @Red
+    Style.HandleFocused = @Red
+    Style.HandleDisabled = @Paper
+    Style.TransitionDuration = 0.1
+}

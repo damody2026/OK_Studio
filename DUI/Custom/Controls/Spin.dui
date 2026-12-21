@@ -1,0 +1,26 @@
+// A number box for a mod's control (OKReaderModPage): type a number or drag it, between the mod's min and max.
+// Swiss: the same faint ink well as the text field, with square step buttons.
+class /Game/UI/Custom/Controls/WBP_OKSpin
+use "SwissPreset.dui" as ui
+
+Widget Root {
+    AnchorData.SizeDelta = (200, 36)
+    + Overlay { }
+    Native.SpinBox Spin {
+        StyleSource = Inline
+        Style.Height = 32
+        Style.CornerRadius = 0
+        Style.ButtonWidth = 22
+        Style.ButtonNormal = @ui.Sunken
+        Style.ButtonHovered = @ui.Edge
+        Style.ButtonPressed = @ui.Edge
+        Style.ButtonFocused = @ui.Edge
+        Style.ButtonDisabled = @ui.Sunken
+        Style.FieldBackground = @ui.Sunken
+        Style.FieldBackgroundHovered = @ui.Edge
+        Style.TextColor = @ui.Ink
+        Style.FontSize = @ui.SizeBody
+        Style.TransitionDuration = 0.12
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill }
+    }
+}

@@ -1,0 +1,28 @@
+// A text or number field mirrored from the character controller, in the Swiss set's look: a faint ink well, no
+// corner, ink text and a red selection. The control draws itself from its style struct (StyleSource = Inline makes
+// the Style.* lines take effect); there are no child widgets to shape.
+class /Game/UI/Custom/Controls/WBP_OKInput
+use "SwissPreset.dui" as ui
+
+Widget Root {
+    AnchorData.SizeDelta = (200, 40)
+    + Overlay { }
+    Native.TextInput Input {
+        StyleSource = Inline
+        Style.Height = 32
+        Style.CornerRadius = 0
+        Style.Background = @ui.Sunken
+        Style.BackgroundHovered = @ui.Edge
+        Style.BackgroundFocused = @ui.Edge
+        Style.BackgroundDisabled = @ui.Sunken
+        Style.TextColor = @ui.Ink
+        Style.PlaceholderColor = @ui.InkSoft
+        Style.FontSize = @ui.SizeBody
+        Style.CaretColor = @ui.Ink
+        Style.CaretWidth = 1
+        Style.SelectionColor = @ui.AccentSoft
+        Style.ErrorColor = @ui.Bad
+        Style.TransitionDuration = 0.12
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill }
+    }
+}

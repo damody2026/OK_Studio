@@ -78,6 +78,10 @@ namespace OKReaderUi
 		bool bSpaceHides = false;
 		// Keep file commands by the tools and move camera controls to the foot of the preview.
 		bool bMakerLayout = false;
+		// The screen is the character editor shell of the UI handoff of 2026-12-20 (DUI/Custom): its eight top tiles
+		// stand for the category rail, its face page's 18 tabs for the face's second-level menu, and its page and right
+		// panel have fixed widths, so there is no resize handle (OKReaderEditorShell.cpp).
+		bool bEditorShell = false;
 	};
 
 	struct FSet

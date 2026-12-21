@@ -1,0 +1,20 @@
+// A mod's scrolling box of a fixed height (OKReaderModPage fills it in code).
+class /Game/UI/Custom/Controls/WBP_OKScroll
+use "SwissPreset.dui" as ui
+
+Widget Root {
+    AnchorData.SizeDelta = (400, 240)
+    + Overlay { }
+    Native.ScrollBox Scroll {
+        StyleSource = Inline
+        Style.CornerRadius = 0
+        Style.Bar.Thickness = 6
+        Style.Bar.CornerRadius = 0
+        Style.Bar.TrackColor = @ui.AccentGlow
+        Style.Bar.HandleNormal = @ui.Edge
+        Style.Bar.HandleHovered = @ui.InkSoft
+        Style.Bar.HandlePressed = @ui.EdgeStrong
+        Style.Bar.HandleFocused = @ui.InkSoft
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill }
+    }
+}

@@ -1,0 +1,34 @@
+// A slider mirrored from the character controller, in the Swiss set's look: a 2px ink-at-20% track, an ink fill and a
+// square ink handle that turns red under the pointer (design/tokens.json control.slider).
+//
+// The look comes from the control's own style struct, not from child widgets: UDreamSlider builds its five nodes
+// (track, fill area + fill, handle area + handle) in code, and its Fill / Handle properties point at those -- they are
+// not slots a .dui can fill. StyleSource = Inline is what makes the Style.* lines below take effect.
+//
+// The handle is 14 x 14, not the package's 10 x 10: these are design pixels on a 1080-high screen, so 10 is 6.7 real
+// pixels in a 1280 x 720 window, and the handle is the whole drag target. Same reason the Swiss check box is 18 and
+// not 13 (Docs/READER_UI_SETS.md records both).
+class /Game/UI/Custom/Controls/WBP_OKSlider
+use "SwissPreset.dui" as ui
+
+Widget Root {
+    AnchorData.SizeDelta = (240, 36)
+    + Overlay { }
+    Native.Slider Slider {
+        MinValue = 0
+        MaxValue = 1
+        Value = 0.5
+        StyleSource = Inline
+        Style.TrackThickness = 2
+        Style.TrackColor = @ui.Edge
+        Style.FillColor = @ui.EdgeStrong
+        Style.HandleSize = (14, 14)
+        Style.HandleNormal = @ui.EdgeStrong
+        Style.HandleHovered = @ui.Accent
+        Style.HandlePressed = @ui.Accent
+        Style.HandleFocused = @ui.Accent
+        Style.HandleDisabled = @ui.Edge
+        Style.TransitionDuration = 0.12
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Center  MinDesiredSize = (0, 28) }
+    }
+}

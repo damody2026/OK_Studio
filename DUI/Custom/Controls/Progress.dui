@@ -1,0 +1,18 @@
+// A bar showing how far along a mod's value is (OKReaderModPage); it takes no input. Swiss: an ink fill on a
+// hairline track, no corner.
+class /Game/UI/Custom/Controls/WBP_OKProgress
+use "SwissPreset.dui" as ui
+
+Widget Root {
+    AnchorData.SizeDelta = (240, 20)
+    + Overlay { }
+    Native.ProgressBar Progress {
+        Percent = 0
+        StyleSource = Inline
+        Style.Height = 8
+        Style.CornerRadius = 0
+        Style.TrackColor = @ui.Edge
+        Style.FillColor = @ui.EdgeStrong
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Center  MinDesiredSize = (0, 16) }
+    }
+}

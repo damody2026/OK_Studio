@@ -1,0 +1,423 @@
+// 脸部页 - KK 原版布局。
+//
+// 原版结构 + 运行时 mod 页：左侧 18 个子页竖排，顺序与 KK 运行时一致。
+// 右侧参数面板（本文件提供面板底板 + PanelBody 默认 slot，供目标 UE 现有脸部控件接入）。
+// 这里不显示“脸”页大标题；子页文字沿用目标现有中文翻译（场景本身是日文，运行时由汉化插件翻译）。
+// 运行时由 mod 注入的 6 个子页（头部、上睫毛、下睫毛、眼部缩放2、嘴巴2、瞳孔覆盖贴图）已按运行时顺序列入。
+//
+// 目标 Swiss 脸部子路由只做文档映射（见 Docs/ROUTE_MAP.md）。点击 emit OnFaceTab(Integer)。
+class /Game/UI/Custom/WBP_CustomFacePage
+use "Custom/Theme.dui" as th
+use "Custom/WBP_CustomTab.dui" as WBP_CustomTab
+
+props {
+    Integer ActiveSub = 0
+    Bool ShowBuiltIn = true
+    Number Shape0 = 23
+    Number Shape1 = 12
+    Number Shape2 = 0
+    Number Shape3 = 76
+    Number Shape4 = 44
+    Number Shape5 = 0
+    Number DetailPower = 45
+    Integer HeadKind = 0
+    Integer DetailKind = 0
+}
+events {
+    OnFaceTab(Integer Tab)
+    OnShapeChanged(Integer Index, Number Value)
+    OnShapeReset(Integer Index)
+    OnFacePresetReset
+    OnMaterialEditor(String Part)
+    OnHeadTypeSelected(Integer Kind)
+    OnDetailKindSelected(Integer Kind)
+}
+
+Widget Root : th.FillParent {
+    VerticalBox TabColumn {
+        AnchorData.AnchorMin = (0, 0)
+        AnchorData.AnchorMax = (0, 0)
+        AnchorData.Pivot = (0, 1)
+        AnchorData.AnchoredPosition = (4, 1008)
+        AnchorData.SizeDelta = (120, 712)
+        Padding = (0, 0, 0, 0)
+        Spacing = 8
+
+        WBP_CustomTab All {
+            Label = "全体"
+            Selected <- ActiveSub == 0
+            Picked -> emit OnFaceTab(0)
+            @slot Size = (120, 32)
+        }
+        WBP_CustomTab Head {
+            Label = "头部"
+            Selected <- ActiveSub == 1
+            Picked -> emit OnFaceTab(1)
+            @slot Size = (120, 32)
+        }
+        WBP_CustomTab Ear {
+            Label = "耳朵"
+            Selected <- ActiveSub == 2
+            Picked -> emit OnFaceTab(2)
+            @slot Size = (120, 32)
+        }
+        WBP_CustomTab Chin {
+            Label = "下颚"
+            Selected <- ActiveSub == 3
+            Picked -> emit OnFaceTab(3)
+            @slot Size = (120, 32)
+        }
+        WBP_CustomTab Cheek {
+            Label = "脸颊"
+            Selected <- ActiveSub == 4
+            Picked -> emit OnFaceTab(4)
+            @slot Size = (120, 32)
+        }
+        WBP_CustomTab Eyebrow {
+            Label = "眉毛"
+            Selected <- ActiveSub == 5
+            Picked -> emit OnFaceTab(5)
+            @slot Size = (120, 32)
+        }
+        WBP_CustomTab EyelashUp {
+            Label = "上睫毛"
+            Selected <- ActiveSub == 6
+            Picked -> emit OnFaceTab(6)
+            @slot Size = (120, 32)
+        }
+        WBP_CustomTab EyelashDown {
+            Label = "下睫毛"
+            Selected <- ActiveSub == 7
+            Picked -> emit OnFaceTab(7)
+            @slot Size = (120, 32)
+        }
+        WBP_CustomTab Eye01 {
+            Label = "眼型"
+            Selected <- ActiveSub == 8
+            Picked -> emit OnFaceTab(8)
+            @slot Size = (120, 32)
+        }
+        WBP_CustomTab EyeScale2 {
+            Label = "眼部缩放2"
+            Selected <- ActiveSub == 9
+            Picked -> emit OnFaceTab(9)
+            @slot Size = (120, 32)
+        }
+        WBP_CustomTab Eye02 {
+            Label = "眼睛"
+            Selected <- ActiveSub == 10
+            Picked -> emit OnFaceTab(10)
+            @slot Size = (120, 32)
+        }
+        WBP_CustomTab EyeOverlay {
+            Label = "瞳孔覆盖贴图"
+            Selected <- ActiveSub == 11
+            Picked -> emit OnFaceTab(11)
+            @slot Size = (120, 32)
+        }
+        WBP_CustomTab Nose {
+            Label = "鼻子"
+            Selected <- ActiveSub == 12
+            Picked -> emit OnFaceTab(12)
+            @slot Size = (120, 32)
+        }
+        WBP_CustomTab Mouth {
+            Label = "嘴巴"
+            Selected <- ActiveSub == 13
+            Picked -> emit OnFaceTab(13)
+            @slot Size = (120, 32)
+        }
+        WBP_CustomTab Mouth2 {
+            Label = "嘴巴2"
+            Selected <- ActiveSub == 14
+            Picked -> emit OnFaceTab(14)
+            @slot Size = (120, 32)
+        }
+        WBP_CustomTab Mole {
+            Label = "痣"
+            Selected <- ActiveSub == 15
+            Picked -> emit OnFaceTab(15)
+            @slot Size = (120, 32)
+        }
+        WBP_CustomTab Makeup {
+            Label = "化妆"
+            Selected <- ActiveSub == 16
+            Picked -> emit OnFaceTab(16)
+            @slot Size = (120, 32)
+        }
+        WBP_CustomTab Shape {
+            Label = "全部变形"
+            Selected <- ActiveSub == 17
+            Picked -> emit OnFaceTab(17)
+            @slot Size = (120, 32)
+        }
+    }
+
+    // 参数面板：使用原版深灰九宫格底板。默认高度 360（原版“全体”面板高度），
+    // 目标现有脸部控件通过 PanelBody 默认 slot 填入；若某一页更高，可在宿主侧替换底板尺寸。
+    Widget ParamPanel {
+        AnchorData.AnchorMin = (0, 0)
+        AnchorData.AnchorMax = (0, 0)
+        AnchorData.Pivot = (0, 1)
+        AnchorData.AnchoredPosition = (148, 1008)
+        AnchorData.SizeDelta = (456, 384)
+        + Overlay { }
+
+        RectBlock PanelBg : th.PaperBlock : th.FillSlot {
+            bRaycastTarget = false
+        }
+
+        VerticalBox PanelLayout : th.FillSlot {
+            Padding = (14, 12, 14, 12)
+            Spacing = 6
+
+            // 内置默认参数行：使用 KK 运行时 headId=0 的真实初值。
+            // 目标宿主若仍通过 PanelBody 注入现有控件，请设 ShowBuiltIn = false。
+            VerticalBox BuiltInControls : th.FillSlot {
+                Shown <- (ShowBuiltIn) && (ActiveSub == 0)
+                Spacing = 2
+
+                HorizontalBox HeadKindRow {
+                    Spacing = 2
+                    @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 22) }
+                    Text HeadKindLabel : th.ParamLabel {
+                        Text = "头部种类"
+                        @slot MinDesiredSize = (64, 0)
+                    }
+                    WBP_CustomTab HeadKind0 {
+                        Label = "类型 01"
+                        Selected <- HeadKind == 0
+                        Picked -> emit OnHeadTypeSelected(0)
+                        @slot MinDesiredSize = (56, 22)
+                    }
+                    WBP_CustomTab HeadKind1 {
+                        Label = "类型 02"
+                        Selected <- HeadKind == 1
+                        Picked -> emit OnHeadTypeSelected(1)
+                        @slot MinDesiredSize = (56, 22)
+                    }
+                    WBP_CustomTab HeadKind2 {
+                        Label = "类型 03"
+                        Selected <- HeadKind == 2
+                        Picked -> emit OnHeadTypeSelected(2)
+                        @slot MinDesiredSize = (56, 22)
+                    }
+                    WBP_CustomTab HeadKind3 {
+                        Label = "类型 04"
+                        Selected <- HeadKind == 3
+                        Picked -> emit OnHeadTypeSelected(3)
+                        @slot MinDesiredSize = (56, 22)
+                    }
+                }
+
+                Text SectionOutline : th.ParamSection {
+                    Text = "轮廓"
+                    @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 18) }
+                }
+                HorizontalBox Row0 {
+                    Spacing = 8
+                    @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 24) }
+                    Text Label0 : th.ParamLabel {
+                        Text = "面部宽度"
+                        @slot MinDesiredSize = (156, 0)
+                    }
+                    Native.Slider ShapeWidth : th.ParamSlider {
+                        MinValue = 0
+                        MaxValue = 100
+                        Value <- Shape0
+                        bWholeNumbers = true
+                        OnValueChanged -> emit OnShapeChanged(0, Shape0)
+                        @slot { HorizontalAlignment = Fill  SizeRule = Fill  MinDesiredSize = (160, 22) }
+                    }
+                    Native.Button Reset0 : th.ParamReset {
+                        OnClicked -> emit OnShapeReset(0)
+                        Text ResetText0 : th.ParamResetLabel { Text = "重置" }
+                        @slot MinDesiredSize = (36, 22)
+                    }
+                }
+                HorizontalBox Row1 {
+                    Spacing = 8
+                    @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 24) }
+                    Text Label1 : th.ParamLabel {
+                        Text = "面部上方前后"
+                        @slot MinDesiredSize = (156, 0)
+                    }
+                    Native.Slider ShapeUpBack : th.ParamSlider {
+                        MinValue = 0
+                        MaxValue = 100
+                        Value <- Shape1
+                        bWholeNumbers = true
+                        OnValueChanged -> emit OnShapeChanged(1, Shape1)
+                        @slot { HorizontalAlignment = Fill  SizeRule = Fill  MinDesiredSize = (160, 22) }
+                    }
+                    Native.Button Reset1 : th.ParamReset {
+                        OnClicked -> emit OnShapeReset(1)
+                        Text ResetText1 : th.ParamResetLabel { Text = "重置" }
+                        @slot MinDesiredSize = (36, 22)
+                    }
+                }
+                HorizontalBox Row2 {
+                    Spacing = 8
+                    @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 24) }
+                    Text Label2 : th.ParamLabel {
+                        Text = "面部上方上下"
+                        @slot MinDesiredSize = (156, 0)
+                    }
+                    Native.Slider ShapeUpVert : th.ParamSlider {
+                        MinValue = 0
+                        MaxValue = 100
+                        Value <- Shape2
+                        bWholeNumbers = true
+                        OnValueChanged -> emit OnShapeChanged(2, Shape2)
+                        @slot { HorizontalAlignment = Fill  SizeRule = Fill  MinDesiredSize = (160, 22) }
+                    }
+                    Native.Button Reset2 : th.ParamReset {
+                        OnClicked -> emit OnShapeReset(2)
+                        Text ResetText2 : th.ParamResetLabel { Text = "重置" }
+                        @slot MinDesiredSize = (36, 22)
+                    }
+                }
+                HorizontalBox Row3 {
+                    Spacing = 8
+                    @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 24) }
+                    Text Label3 : th.ParamLabel {
+                        Text = "面部上方尺寸"
+                        @slot MinDesiredSize = (156, 0)
+                    }
+                    Native.Slider ShapeUpSize : th.ParamSlider {
+                        MinValue = 0
+                        MaxValue = 100
+                        Value <- Shape3
+                        bWholeNumbers = true
+                        OnValueChanged -> emit OnShapeChanged(3, Shape3)
+                        @slot { HorizontalAlignment = Fill  SizeRule = Fill  MinDesiredSize = (160, 22) }
+                    }
+                    Native.Button Reset3 : th.ParamReset {
+                        OnClicked -> emit OnShapeReset(3)
+                        Text ResetText3 : th.ParamResetLabel { Text = "重置" }
+                        @slot MinDesiredSize = (36, 22)
+                    }
+                }
+                HorizontalBox Row4 {
+                    Spacing = 8
+                    @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 24) }
+                    Text Label4 : th.ParamLabel {
+                        Text = "面部下方前后"
+                        @slot MinDesiredSize = (156, 0)
+                    }
+                    Native.Slider ShapeDownBack : th.ParamSlider {
+                        MinValue = 0
+                        MaxValue = 100
+                        Value <- Shape4
+                        bWholeNumbers = true
+                        OnValueChanged -> emit OnShapeChanged(4, Shape4)
+                        @slot { HorizontalAlignment = Fill  SizeRule = Fill  MinDesiredSize = (160, 22) }
+                    }
+                    Native.Button Reset4 : th.ParamReset {
+                        OnClicked -> emit OnShapeReset(4)
+                        Text ResetText4 : th.ParamResetLabel { Text = "重置" }
+                        @slot MinDesiredSize = (36, 22)
+                    }
+                }
+                HorizontalBox Row5 {
+                    Spacing = 8
+                    @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 24) }
+                    Text Label5 : th.ParamLabel {
+                        Text = "面部下方宽度"
+                        @slot MinDesiredSize = (156, 0)
+                    }
+                    Native.Slider ShapeDownWidth : th.ParamSlider {
+                        MinValue = 0
+                        MaxValue = 100
+                        Value <- Shape5
+                        bWholeNumbers = true
+                        OnValueChanged -> emit OnShapeChanged(5, Shape5)
+                        @slot { HorizontalAlignment = Fill  SizeRule = Fill  MinDesiredSize = (160, 22) }
+                    }
+                    Native.Button Reset5 : th.ParamReset {
+                        OnClicked -> emit OnShapeReset(5)
+                        Text ResetText5 : th.ParamResetLabel { Text = "重置" }
+                        @slot MinDesiredSize = (36, 22)
+                    }
+                }
+
+                Text SectionDetail : th.ParamSection {
+                    Text = "特殊表现"
+                    @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 18) }
+                }
+                HorizontalBox DetailKindRow {
+                    Spacing = 2
+                    @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 22) }
+                    Text DetailKindLabel : th.ParamLabel {
+                        Text = "特殊表现种类"
+                        @slot MinDesiredSize = (64, 0)
+                    }
+                    WBP_CustomTab DetailKind0 {
+                        Label = "无"
+                        Selected <- DetailKind == 0
+                        Picked -> emit OnDetailKindSelected(0)
+                        @slot MinDesiredSize = (44, 22)
+                    }
+                    WBP_CustomTab DetailKind1 {
+                        Label = "类型 01"
+                        Selected <- DetailKind == 1
+                        Picked -> emit OnDetailKindSelected(1)
+                        @slot MinDesiredSize = (56, 22)
+                    }
+                    WBP_CustomTab DetailKind2 {
+                        Label = "类型 02"
+                        Selected <- DetailKind == 2
+                        Picked -> emit OnDetailKindSelected(2)
+                        @slot MinDesiredSize = (56, 22)
+                    }
+                }
+                HorizontalBox Row6 {
+                    Spacing = 8
+                    @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 24) }
+                    Text Label6 : th.ParamLabel {
+                        Text = "特殊表现强度"
+                        @slot MinDesiredSize = (156, 0)
+                    }
+                    Native.Slider DetailPowerSlider : th.ParamSlider {
+                        MinValue = 0
+                        MaxValue = 100
+                        Value <- DetailPower
+                        bWholeNumbers = true
+                        OnValueChanged -> emit OnShapeChanged(6, DetailPower)
+                        @slot { HorizontalAlignment = Fill  SizeRule = Fill  MinDesiredSize = (160, 22) }
+                    }
+                    Native.Button Reset6 : th.ParamReset {
+                        OnClicked -> emit OnShapeReset(6)
+                        Text ResetText6 : th.ParamResetLabel { Text = "重置" }
+                        @slot MinDesiredSize = (36, 22)
+                    }
+                }
+                Native.Button FaceReset : th.ParamReset {
+                    OnClicked -> emit OnFacePresetReset
+                    Text FaceResetText : th.ParamResetLabel { Text = "恢复到头部种类的默认面部" }
+                    @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 22) }
+                }
+                Native.Button MaterialBody : th.ParamReset {
+                    OnClicked -> emit OnMaterialEditor("body")
+                    Text MaterialBodyText : th.ParamResetLabel { Text = "材质编辑器（身体）" }
+                    @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 20) }
+                }
+                Native.Button MaterialFace : th.ParamReset {
+                    OnClicked -> emit OnMaterialEditor("face")
+                    Text MaterialFaceText : th.ParamResetLabel { Text = "材质编辑器（脸部）" }
+                    @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 20) }
+                }
+                Native.Button MaterialFull : th.ParamReset {
+                    OnClicked -> emit OnMaterialEditor("full")
+                    Text MaterialFullText : th.ParamResetLabel { Text = "材质编辑器（全身）" }
+                    @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 20) }
+                }
+            }
+
+            slot PanelBody default {
+                + VerticalBox { Spacing = 8 }
+                @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill  SizeRule = Fill }
+            }
+        }
+    }
+}
