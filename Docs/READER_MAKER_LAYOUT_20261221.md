@@ -71,7 +71,7 @@
 - **KK 右栏顶端低 24**：原作 KK 的折叠钮只有 24 高（y 0–24），面板从 y 24 开始；读卡器右上角是所有 UI set 共用的「介面風格」下拉（约 40 高），右栏得让出 48。KKS 的原作折叠钮本来就是 40 高、面板从 48 开始，所以 KKS 对得上。
 - **KKS 图示后那格窄 12**：原作 KKS 的 BGM 钮 104 宽，右缘 612 已经超过它自己参数窗的 604；读卡器的左栏内侧到 604，放 104 会折到第二排、子项列表被推下去，所以改 92。
 - **文字分类放在 BGM 格**：`材質貼圖`、`Mods` 是读卡器自己的分类，原作没有；为了让顶栏维持一排（子项列表才落在 y 96），两颗叠在原作 BGM 钮那一格。
-- **左栏是整片面板**：原作的子项列表与参数窗是浮在 3D 画面上的两块（高度随内容），读卡器左栏是 0–608 整片到底，底部还有「返回启动器／编辑／人物卡／衣服卡／设定」一排（原作只有左下角 64×64 的离开钮，在 (4,1012)）。这是读卡器的页签结构，没有改。
+- **左栏是整片面板**（已改，见文末「左栏镂空」）：子项列表与参数窗现在各是一块浮在 3D 画面上的窗，高度随内容；底部「返回启动器／编辑／人物卡／衣服卡／设定」那排仍是读卡器自己的页签结构（原作只有左下角 64×64 的离开钮）。
 - **右栏内容的排法**：原作右栏是「标题一行、控件一行」上下叠；读卡器右栏是「名称＋控件」同一行（名称 64 宽）。表情下拉在 KK 的 192 宽里「眉型 0」会折成两行。
 - **颜色窗 (632,752) 没对照**：这次没有打开颜色窗截图。
 - **1280×720**：使用者决定不处理（协调者 2026-12-21 更正），没有截、没有调。
@@ -100,3 +100,21 @@
 - `E:\OpenKoikatsu\Saved\KKMakerLayout\corner_kk_2560_switch.png`、`corner_kks_2560_switch.png`
 
 验证：两套 `ReaderScreen.dui` `dui check` 0 错；`build_reader_ui --only WBP_ReaderScreen` 两套结束码 0；`OpenKoikatsuEditor`、`OpenKoikatsu` 建置结束码 0。
+
+## 左栏镂空（2026-12-21 下午，使用者的决定）
+
+使用者：「左下的選單應該要鏤空 跟原作一樣」。改前左栏是从顶栏到底的一整片实心底色，子项列表与参数窗下面一大块空白也被盖住。
+
+- 两套 `ReaderScreen.dui`：`LeftFace` 改成全透明、不收点击（名字留给程序绑定）；子项列表包进 `SubMenuWindow`、参数窗包进 `PageWindow`，各自一块 `ui.Panel` 底板，槽位顶端对齐；右缘的拖拉宽度把手不再画成一条整栏高的竖条（拖拉照旧，靠位置判断）。
+- 底部页签：`TabOff` 原本是透明底（靠后面的整片面板衬着），新增 `TabSolid` 给非当前页签一块底色（KK `#3B3353`、KKS `#DAEBEB`，各取自己 preset 的次要按钮色），按钮之间与后面是空的。
+- `OKReaderUi::FStyle::bFloatingLeft`（只有 `kk`、`kks` 为 true）：`UOKReaderScreen::FitFloatingWindows` 每帧把两块窗的槽位高度定成「内容高度」与「到页签列为止的可用高度」取小者；超过就在窗里滚动，滚动条自动隐藏（内容放得下时不出现）。只有一组子项的分类，列表窗随列表一起隐藏。
+- 其他 UI set 的 `bFloatingLeft` 为 false，dui 也没动。
+
+实测（1920×1080 与 2560×1440，KK、KKS 各一）：「臉›全体」参数窗 468 高、下缘约 y 571，以下看得到人物与背景；「身子›身體全部形狀」内容 1584、窗高 909（`pagefit view_fraction=0.574 ok`）在页签列上方截止并可滚动。截图：
+
+- `E:\OpenKoikatsu\Saved\KKMakerLayout\float_kk_1920_short.png`、`float_kk_1920_long.png`
+- `E:\OpenKoikatsu\Saved\KKMakerLayout\float_kks_1920_short.png`、`float_kks_1920_long.png`
+- `E:\OpenKoikatsu\Saved\KKMakerLayout\float_kk_2560_short.png`、`float_kk_2560_long.png`
+- `E:\OpenKoikatsu\Saved\KKMakerLayout\float_kks_2560_short.png`、`float_kks_2560_long.png`
+
+验证：两套 `dui check` 0 错 0 警告；`build_reader_ui --only WBP_ReaderScreen` 两套结束码 0；两个 UE 目标建置结束码 0；`test_reader_pages.lua` OK。

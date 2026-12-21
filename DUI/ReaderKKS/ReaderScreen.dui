@@ -6,6 +6,9 @@ style CjkLabel : ui.Label { Font = @ui.FontRegular }
 style CjkTitle : ui.Title { Font = @ui.FontRegular }
 style CjkOverline : ui.Overline { Font = @ui.FontRegular }
 
+// The tabs that are not the current one: TabOff is see-through, and the panel behind them is gone.
+style TabSolid { Style.Normal = #DAEBEBFF }
+
 style TopButton {
     Style.ContentPadding = (8, 4, 8, 4)
     @slot { VerticalAlignment = Fill  MinDesiredSize = (0, 42) }
@@ -21,8 +24,13 @@ Widget Root : ui.FillParent {
         AnchorData.AnchoredPosition = (0, 0)
         AnchorData.SizeDelta = (608, 0)
         + Overlay { }
-        RectBlock LeftFace : ui.Panel : ui.FillSlot {
-            BorderColor = @ui.EdgeStrong
+        // No solid sheet: as in the original, the second-level list and the page are windows floating over the 3D view,
+        // each as tall as what it holds (UOKReaderScreen::FitFloatingWindows, FStyle::bFloatingLeft), and the view shows
+        // under and between them (2026-12-21, the person's call). Kept, empty, for the name the code binds.
+        RectBlock LeftFace : ui.FillSlot {
+            BodyColor = #00000000
+            bEnableBorder = false
+            bRaycastTarget = false
         }
 
         // Where KKS's CustomScene puts its pieces (Docs/READER_MAKER_LAYOUT_20261221.md, 1920x1080): the category icons
@@ -40,24 +48,39 @@ Widget Root : ui.FillParent {
             HorizontalBox LeftBody {
                 Spacing = 20
                 @slot { HorizontalAlignment = Fill  SizeRule = Fill }
-                VerticalBox SubMenuHost {
-                    Spacing = 2
-                    @slot { VerticalAlignment = Fill  MinDesiredSize = (124, 0) }
+                // The second-level list: its window is as tall as its entries (the code sets the slot's height).
+                Widget SubMenuWindow {
+                    @slot { VerticalAlignment = Top  MinDesiredSize = (124, 0) }
+                    + Overlay { }
+                    RectBlock SubMenuFace : ui.Panel : ui.FillSlot {
+                        bRaycastTarget = false
+                    }
+                    VerticalBox SubMenuHost : ui.FillSlot {
+                        Spacing = 2
+                    }
                 }
-                VerticalBox LeftContent {
-                    Spacing = 6
-                    @slot { VerticalAlignment = Fill  SizeRule = Fill }
-                    Native.ScrollBox LeftScroll {
-                        StyleSource = Inline
-                        Style.CornerRadius = 8
-                        Style.Bar.Thickness = 6
-                        Style.Bar.CornerRadius = 0
-                        Style.Bar.TrackColor = @ui.AccentGlow
-                        Style.Bar.HandleNormal = @ui.Edge
-                        Style.Bar.HandleHovered = @ui.InkSoft
-                        Style.Bar.HandlePressed = @ui.EdgeStrong
-                        Style.Bar.HandleFocused = @ui.InkSoft
-                        @slot { HorizontalAlignment = Fill  SizeRule = Fill }
+                // The page: as tall as its rows, at most the room down to the tab row, where it scrolls.
+                Widget PageWindow {
+                    @slot { VerticalAlignment = Top  SizeRule = Fill }
+                    + Overlay { }
+                    RectBlock PageFace : ui.Panel : ui.FillSlot {
+                        bRaycastTarget = false
+                    }
+                    VerticalBox LeftContent : ui.FillSlot {
+                        Padding = (0, 4, 0, 4)
+                        Spacing = 6
+                        Native.ScrollBox LeftScroll {
+                            StyleSource = Inline
+                            Style.CornerRadius = 8
+                            Style.Bar.Thickness = 6
+                            Style.Bar.CornerRadius = 0
+                            Style.Bar.TrackColor = @ui.AccentGlow
+                            Style.Bar.HandleNormal = @ui.Edge
+                            Style.Bar.HandleHovered = @ui.InkSoft
+                            Style.Bar.HandlePressed = @ui.EdgeStrong
+                            Style.Bar.HandleFocused = @ui.InkSoft
+                            @slot { HorizontalAlignment = Fill  SizeRule = Fill }
+                        }
                     }
                 }
             }
@@ -72,15 +95,15 @@ Widget Root : ui.FillParent {
                     @fill
                     Text Tab0Label : CjkLabel { Text = "編輯" }
                 }
-                Native.Button Tab1 : ui.TabOff : TopButton {
+                Native.Button Tab1 : ui.TabOff : TopButton : TabSolid {
                     @fill
                     Text Tab1Label : CjkLabel { Text = "人物卡" }
                 }
-                Native.Button Tab2 : ui.TabOff : TopButton {
+                Native.Button Tab2 : ui.TabOff : TopButton : TabSolid {
                     @fill
                     Text Tab2Label : CjkLabel { Text = "衣服卡" }
                 }
-                Native.Button Tab3 : ui.TabOff : TopButton {
+                Native.Button Tab3 : ui.TabOff : TopButton : TabSolid {
                     @fill
                     Text Tab3Label : CjkLabel { Text = "設定" }
                 }
@@ -89,7 +112,7 @@ Widget Root : ui.FillParent {
 
         // Drag this to resize the panel.
         RectBlock LeftResizeHandle {
-            BodyColor = @ui.Edge
+            BodyColor = #00000000
             AnchorData.SizeDelta = (8, 0)
             @slot { HorizontalAlignment = Right  VerticalAlignment = Fill  Padding = (0, 80, 0, 80) }
         }

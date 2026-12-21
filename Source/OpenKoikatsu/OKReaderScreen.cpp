@@ -4448,6 +4448,8 @@ void UOKReaderScreen::ShowCategory(int32 Index,int32 SubIndex)
 		}
 	}
 	if(SubMenuHost)SubMenuHost->SetShown(C.Groups.Num()>1);
+	// A floating list's window goes with it, or its empty face would hold the page off to the right.
+	if(SubMenuWindow)SubMenuWindow->SetShown(C.Groups.Num()>1);
 	if(MakerSubMenu)
 	{
 		MakerSubMenu->RefreshContentExtent();
@@ -4886,6 +4888,34 @@ void UOKReaderScreen::Layout()
 	if(Busy){Busy->SetSizeDelta(FVector2D(-(LeftWidth+RightWidth+32.f),Busy->GetSizeDelta().Y));Busy->SetHorizontalAnchoredPosition((LeftWidth-RightWidth)*.5f);ShownBusy.Reset();}
 }
 
+// A floating left panel (FStyle::bFloatingLeft): the list's and the page's windows are as tall as what they hold, and
+// no taller than the room down to the tab row -- past that the page scrolls inside its window. A Top-aligned slot is
+// given min(desired, room) by the row, so pinning the slot's desired height to the content's is all it takes.
+void UOKReaderScreen::FitFloatingWindows()
+{
+	if(!OKReaderUi::Active().Style.bFloatingLeft)return;
+	auto Fit=[](UDreamWidget* Window,UDreamScrollBox* Scroll,float Around,float& Fitted)
+	{
+		if(!Window||!Scroll||!Window->GetParent())return;
+		const UDreamWidget* Content=Scroll->GetContentNode();
+		const UDreamLayoutContainer* Stack=Content?Content->GetLayoutContainer():nullptr;
+		if(!Stack)return;
+		// Around: the window's own padding round the scroll box (the page's LeftContent: 4 above, 4 below).
+		const float Room=Window->GetParent()->GetHeight();
+		const float Want=FMath::Min(Stack->GetLayoutPreferredSize().Y+Around,Room);
+		if(Room<=0.f||FMath::IsNearlyEqual(Want,Fitted,0.5f))return;
+		Fitted=Want;
+		if(UDreamPanelSlot* Slot=Window->GetPanelSlot())
+		{
+			Slot->SetMinDesiredSize(FVector2D(Slot->MinDesiredSize.X,Want));
+			Slot->SetMaxDesiredSize(FVector2D(Slot->MaxDesiredSize.X,Want));
+		}
+		Scroll->RefreshContentExtent();
+	};
+	Fit(SubMenuWindow,MakerSubMenu,0.f,FittedSubMenuHeight);
+	Fit(PageWindow,LeftScroll,8.f,FittedPageHeight);
+}
+
 // The left panel's right edge is a handle: press near it and drag.
 void UOKReaderScreen::TickResize()
 {
@@ -4973,6 +5003,7 @@ void UOKReaderScreen::SyncAll()
 	// ids pass for the interface (OKReaderRulesProblem). Asked each frame until it has an answer; one check after that.
 	if(!bRulesProblemSaid){const FString Problem=OKReaderRulesProblem();if(!Problem.IsEmpty()){ShowNotice(7302,1.0e6f,FColor::Red,Problem);bRulesProblemSaid=true;}}
 	TickNotice();
+	FitFloatingWindows();
 	if(UOKCharacterController* G=Controller.Get())if(auto* T=TextOf(CardName))
 	{
 		FString Name;

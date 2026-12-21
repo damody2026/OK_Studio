@@ -116,6 +116,10 @@ namespace OKReaderUi
 		// NoticeTop, and the .dui anchors them to the top-right corner.
 		float NoticeWidth = 0.f;
 		float NoticeRightGap = 12.f;
+		// The left panel is no solid sheet: its .dui floats the second-level list (SubMenuWindow) and the page
+		// (PageWindow) over the 3D view, and the screen keeps each window as tall as what it holds, at most the room it
+		// has (UOKReaderScreen::FitFloatingWindows). KK / KKS, as the original's (2026-12-21).
+		bool bFloatingLeft = false;
 	};
 
 	struct FSet

@@ -218,6 +218,12 @@ public:
 	TArray<TPair<FString, TWeakObjectPtr<class UOKDreamControl>>> OwnLabels;
 	UPROPERTY() TObjectPtr<UDreamWidget> RailHost;
 	UPROPERTY() TObjectPtr<UDreamWidget> SubMenuHost;
+	// The windows a FStyle::bFloatingLeft set floats the list and the page in (null in every other set), and the
+	// heights FitFloatingWindows last gave them.
+	UPROPERTY() TObjectPtr<UDreamWidget> SubMenuWindow;
+	UPROPERTY() TObjectPtr<UDreamWidget> PageWindow;
+	float FittedSubMenuHeight=-1.f,FittedPageHeight=-1.f;
+	void FitFloatingWindows();
 	UPROPERTY() TObjectPtr<UDreamScrollBox> MakerSubMenu;
 	// The viewport size Layout() last ran for (FStyle::CameraBarEnd depends on the canvas's width).
 	FIntPoint LaidOutViewport = FIntPoint::ZeroValue;

@@ -89,6 +89,7 @@ namespace OKReaderUi
 				// The notice and progress bar sit in the top-right corner under the interface dropdown, beside the head.
 				Each.Style.NoticeTop = -56.f;
 				Each.Style.NoticeWidth = 420.f;
+				Each.Style.bFloatingLeft = true;
 				Each.Style.MakerRailIcon = 64.f;
 				Each.Style.MakerRailGap = 8.f;
 				Each.Style.MakerRailTextSlot = 96.f;
@@ -123,6 +124,7 @@ namespace OKReaderUi
 				// The notice and progress bar sit in the top-right corner under the interface dropdown, beside the head.
 				Each.Style.NoticeTop = -56.f;
 				Each.Style.NoticeWidth = 420.f;
+				Each.Style.bFloatingLeft = true;
 				Each.Style.RailButtonWidth = 106.f;
 				Each.Style.CurrentMark = FColor(121, 216, 202);
 				Each.Style.DisabledDim = .5f;
