@@ -3999,6 +3999,7 @@ unreadable = "讀不到這張角色卡："
 loading = "載入拖入的角色卡："
 
 [reader.studio]
+back_to_reader = "返回讀卡器"
 load_first = "請先載入角色，再進入工作室。"
 cannot_open = "無法開啟工作室："
 no_card = "沒有角色卡"

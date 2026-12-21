@@ -155,6 +155,10 @@ public:
 	FSimpleMulticastDelegate OnStopped;
 	/** Closes the studio on the next tick (safe from its own buttons). */
 	void RequestStop() { bStopRequested = true; }
+	/** What the system menu calls the item that closes the studio, said by whoever opened it: the card reader says
+	 *  「返回讀卡器」 (that is where it goes). Empty: 「離開工作室」. It was 「返回標題」 everywhere, but no route leads to
+	 *  a title screen -- from the reader it goes back to the reader, alone it closes the program (C7, 2026-12-21). */
+	FString QuitLabel;
 	/** Adds a character object for a card (OK card or KKS card) and selects it. */
 	int32 AddCharacter(const FString& Card, int32 Outfit);
 	/** After a map change: the characters at the scene's root with no map ground under them, or inside the map's

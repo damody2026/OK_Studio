@@ -3998,6 +3998,7 @@ unreadable = "This character card cannot be read: "
 loading = "Loading the dropped character card: "
 
 [reader.studio]
+back_to_reader = "Back to the card reader"
 load_first = "Load a character before going into the studio."
 cannot_open = "The studio could not be opened: "
 no_card = "no character card"

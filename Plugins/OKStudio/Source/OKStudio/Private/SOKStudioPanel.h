@@ -929,7 +929,7 @@ public:
 			Simple(FString::Printf(TEXT("view.load.%d"), N), FString::Printf(TEXT("讀視角 %d"), N), [this, N] { if (!Game->LoadBookmark(N)) SetStatus(FString::Printf(TEXT("視角 %d 還沒存"), N)); });
 		}
 		// Application.
-		Simple(TEXT("app.quit"), TEXT("返回標題"), [this] { GuardUnsaved([this] { Game->RequestStop(); }); });
+		Simple(TEXT("app.quit"), TEXT("離開工作室"), [this] { GuardUnsaved([this] { Game->RequestStop(); }); });
 		Float_(TEXT("app.settings"), TEXT("設定"), TEXT("settings"));
 		Float_(TEXT("app.screenshot"), TEXT("截圖"), TEXT("shot"));
 		Float_(TEXT("app.quicksearch"), TEXT("快搜"), TEXT("quick"));
@@ -1539,7 +1539,7 @@ public:
 			{ TEXT("畫面設定"), TEXT("page.scene"), On(EPage::Scene) }, { TEXT("Mod"), TEXT("page.mods"), On(EPage::Mods) }, { TEXT("時間軸"), TEXT("toggle.timeline"), Win(TEXT("timeline")) }, { TEXT("VNGE 工作台"), TEXT("toggle.vnge"), Win(TEXT("vnge_hub")) }, { TEXT("MMD 導演"), TEXT("toggle.mmd"), Win(TEXT("mmd")) },
 			{ TEXT("截圖"), TEXT("app.screenshot"), Win(TEXT("shot")) },
 			{ TEXT("備份恢復"), TEXT("scene.backups"), Win(TEXT("backups")) }, { TEXT("資源檢查"), TEXT("scene.resources"), Win(TEXT("resources")) }, { TEXT("匯入原作"), TEXT("scene.import"), nullptr },
-			{ TEXT("播放故事"), TEXT("app.story"), Win(TEXT("stories")) }, { TEXT("設定"), TEXT("app.settings"), Win(TEXT("settings")) }, { TEXT("最近場景"), TEXT("scene.recent"), Win(TEXT("recent")) }, { TEXT("返回標題"), TEXT("app.quit"), nullptr } };
+			{ TEXT("播放故事"), TEXT("app.story"), Win(TEXT("stories")) }, { TEXT("設定"), TEXT("app.settings"), Win(TEXT("settings")) }, { TEXT("最近場景"), TEXT("scene.recent"), Win(TEXT("recent")) }, { Game.IsValid() && !Game->QuitLabel.IsEmpty() ? Game->QuitLabel : FString(TEXT("離開工作室")), TEXT("app.quit"), nullptr } };
 		default: return {};
 		}
 	}
