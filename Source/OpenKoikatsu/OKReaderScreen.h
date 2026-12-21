@@ -153,6 +153,8 @@ private:
 	TArray<int32> OptionMap;
 	FString ShownFilter;
 	int32 ShownSourceCount=-1;
+	// The UMG selection the filtered list was made for (it is kept in that list; see Sync).
+	int32 ShownSelected=INDEX_NONE;
 	TWeakObjectPtr<class UTexture> ShownTexture;
 };
 

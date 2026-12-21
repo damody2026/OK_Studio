@@ -315,11 +315,12 @@ void UOKDreamControl::Sync()
 		// The options the filter keeps (all without one), each mapped to its UMG index. Built again when the filter, the
 		// option count or (unfiltered) any option changed.
 		const int32 Count=U->GetOptionCount();
-		bool Same=ShownSourceCount==Count&&ShownFilter==Filter;
+		const int32 Selected=U->GetSelectedIndex();
+		bool Same=ShownSourceCount==Count&&ShownFilter==Filter&&(Filter.IsEmpty()||ShownSelected==Selected);
 		for(int32 I=0;Same&&Filter.IsEmpty()&&I<ShownOptions.Num();++I)Same=ShownOptions[I]==U->GetOptionAtIndex(I);
 		if(!Same)
 		{
-			ShownSourceCount=Count;ShownFilter=Filter;ShownOptions.Reset();OptionMap.Reset();
+			ShownSourceCount=Count;ShownFilter=Filter;ShownSelected=Selected;ShownOptions.Reset();OptionMap.Reset();
 			if(Filter.IsEmpty())for(int32 I=0;I<Count;++I){ShownOptions.Add(U->GetOptionAtIndex(I));OptionMap.Add(I);}
 			// The motion list searches its labels as its own popup does (names, ids, the display label; words ANDed).
 			else if(auto* M=Cast<UOKMotionComboBox>(U))
@@ -328,6 +329,9 @@ void UOKDreamControl::Sync()
 				for(const FString& O:M->GetFilteredOptions()){const int32 I=U->FindOptionIndex(O);if(I>=0){ShownOptions.Add(O);OptionMap.Add(I);}}
 			}
 			else for(int32 I=0;I<Count;++I)if(U->GetOptionAtIndex(I).Contains(Filter)){ShownOptions.Add(U->GetOptionAtIndex(I));OptionMap.Add(I);}
+			// What is chosen stays shown: a filter that left it out (or matched nothing) blanked the drop-down, as if
+			// the setting had been cleared (walkthrough C19, 2026-12-21: 「kk」 in the shadow-style search).
+			if(!Filter.IsEmpty()&&Selected>=0&&Selected<Count&&!OptionMap.Contains(Selected)){ShownOptions.Insert(U->GetOptionAtIndex(Selected),0);OptionMap.Insert(Selected,0);}
 			TArray<FText> Options;for(const FString& O:ShownOptions)Options.Add(FText::FromString(O));
 			Choice->SetOptions(Options);
 		}
