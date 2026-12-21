@@ -192,6 +192,10 @@
               "body.paint"
             ]
           }
+        },
+        {
+          "name": "Skin Overlays", "name_id": "reader.sub.maker_skin_overlays",
+          "builder": "skin_overlays"
         }
       ]
     },

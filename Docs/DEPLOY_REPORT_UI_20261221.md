@@ -148,3 +148,13 @@
 - KK／KKS 没有这个节点，行为不变。头发／衣服／饰品的瑞士页面本来就把种类格子直接摆在页上（不是点开的），没动。
 
 截图（本机）：`E:\OpenKoikatsu\Saved\KKMakerLayout\swiss_kind_head.png`（头部种类）、`swiss_kind_eyebrow.png`（眉毛种类）、`swiss_kind_closed.png`（再按一次关掉）、`swiss_kind_loading_busy_clipped.png`（进度条跑马灯裁在框里）。`swiss_kind_head_before_ruler.png` 是修标尺之前。
+## 贴图载入／汇出（2026-12-21 晚）
+
+交接包的「贴图载入／清空／导出」对的是 Overlay Mods（KSOX）：脸／身体覆盖图与底图、虹膜覆盖等。读卡器的覆盖图页本来就有完整功能（模板汇出、PNG 路径或档案选择器载入、汇出目前 PNG、清除、每套服装独立、监看汇入的 PNG、分发到其他服装）。swisseditor 脸部的「瞳孔覆蓋貼圖」页随 maker 18 页已经带着；这次在 `pages.swisseditor.json` 的身體加「皮膚覆蓋圖」子页（`maker_skin_overlays`／`skin_overlays`，照 `pages.maker.json`）。
+
+实测（C000，1920×1080，`ok.ReaderScreen pages` = 58 页 0 问题）：
+- 身体覆盖图：PNG 路径栏指定一张图 → 汇入 PNG，身体立刻换上 → 汇出目前 PNG 写出 `E:\OpenKoikatsu\Saved\OverlayExports\KSOX-1-0E01461F4E74C29A80B1DA9EDB7CC883.png`（882,720 bytes）→ 清除覆盖还原。原卡 `C000.png` 修改时间没变（2026-11-04）。
+- 「匯出臉部範本」失败：画面说本机缺 `kks_decomp/plugins/KKS_OverlayMods/OverlayMods.Resources.face.png`。范本是 `KKS_OverlayMods.dll` 的内嵌资源，这台机器那个资料夹在、但没解出 PNG；KK／KKS 那套走的是同一个函数，是既有限制，不是 swisseditor 的问题。
+- 测试途中读卡器视窗被放大成 3840×1978（不是测试指令造成的）；这个尺寸下 swisseditor 的介面風格下拉会压到右栏标题，留作后续。
+
+截图（本机）：`E:\OpenKoikatsu\Saved\KKMakerLayout\swiss_texture_eye_overlays.png`、`swiss_texture_skin_overlays.png`、`swiss_texture_skin_imported.png`、`swiss_texture_skin_exported.png`、`swiss_texture_template_missing.png`。
