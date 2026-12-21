@@ -46,7 +46,9 @@ void UOKCharacterController::GenerateHairDeckHair(const FString& ImageIn)
 	if(!PreviewActor){HairDeckStatus=OKReaderT(TEXT("reader.hair.open_a_card"));return;}
 	// 沒填與填錯是兩件事：沒填的時候把「現在的資料夾」當成找不到的檔案路徑貼出來，看的人以為程式壞了
  // （2026-12-18 走查 C12：訊息是「找不到參考圖：C:/…/Binaries/Win64/」）。沒填就說請先選一張。
- if(ImageIn.TrimStartAndEnd().IsEmpty()){HairDeckStatus=OKReaderT(TEXT("reader.hair.pick_reference"));return;}
+ // 空字串不夠：讀卡器的按鈕傳的是 HairDeckImage，沒填時它早已被轉成「現在的資料夾」的完整路徑，上面那行空值
+ // 檢查永遠過得去，12-21 複驗訊息照舊。所以一個資料夾也算沒選。
+ if(ImageIn.TrimStartAndEnd().TrimQuotes().TrimStartAndEnd().IsEmpty()||FPaths::DirectoryExists(Image)){HairDeckImage.Empty();HairDeckStatus=OKReaderT(TEXT("reader.hair.pick_reference"));return;}
  if(!FPaths::FileExists(Image)){HairDeckStatus=OKReaderT(TEXT("reader.hair.no_reference"))+Image;return;}
 	const FString Exe=OKHairDeckExe();
 	if(Exe.IsEmpty()){TArray<FString> Tried;OKFindTool(TEXT("ok-hairdeck"),&Tried);HairDeckStatus=OKReaderT(TEXT("reader.hair.no_exe"))+FString::Join(Tried,TEXT("\n"));return;}
