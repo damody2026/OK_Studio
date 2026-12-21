@@ -655,6 +655,13 @@ after 3 for 2.1.0 -- so the engine never takes 1.0.0 for the older of the two.
 
 ### Fixed
 
+- **A page with hundreds of new glyphs no longer shows letters missing for seconds.** A font's off-thread glyphs were
+  rasterized by one task, one after another: a page that asked for 700 distance-field glyphs at once (about 6 ms each)
+  drew its last letters 4.5 s later, with gaps in the words until then. Up to `DreamGUI.Text.GlyphWorkers` (default 4)
+  tasks now take one font's queue at once, each with FreeType faces of its own. They run as high-priority tasks of the
+  task scheduler rather than on `GThreadPool`, where they also waited behind the application's long jobs
+  (`DreamGUI.Text.GlyphWorkerPriority 0` puts them back). A font whose glyphs waited more than 100 ms for a worker logs a
+  warning, at most every five seconds, with how many and the longest wait.
 - **GPU resources DreamGUI lets go of wait three render frames before they are released** (`FDreamUIDeferredRelease`).
   A data texture replaced when it grows, a composite group's pooled render target, a canvas's target texture and a
   material proxy's delete now go through a render-thread queue and are released `DelayFrames` (3) frames later, so a

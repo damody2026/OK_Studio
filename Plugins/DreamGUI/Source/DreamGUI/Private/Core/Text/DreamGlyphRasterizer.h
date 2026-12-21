@@ -50,10 +50,14 @@ public:
 		EDreamUICoverageGlyphFlags CoverageFlags = EDreamUICoverageGlyphFlags::None;
 		/** Color: the size bucket the font's colour cache keyed the request by, and the padding reach. */
 		FDreamGlyphColorParams Color;
+		/** FPlatformTime::Seconds() when it was queued (Enqueue sets it). */
+		double EnqueuedAt = 0.0;
 	};
 	struct FResult
 	{
 		FJob Job;
+		/** FPlatformTime::Seconds() when the worker took the job: StartedAt - Job.EnqueuedAt is what it waited in line. */
+		double StartedAt = 0.0;
 		/** The payload of Job.Kind; the other two stay empty. */
 		FDreamGlyphSdfResult Sdf;
 		FDreamGlyphCoverageResult Coverage;
@@ -84,16 +88,24 @@ private:
 		TSharedPtr<const TArray<uint8>, ESPMode::ThreadSafe> Bytes;
 		int32 FaceIndexInFile = 0;
 	};
+	/**
+	 * One worker's FreeType library and the faces it opened. A face is not thread-safe, so each running task holds a
+	 * context of its own; a task that finds the queue empty gives its context back for the next one (IdleContexts).
+	 */
+	struct FWorkerContext
+	{
+		FT_LibraryRec_* Library = nullptr;
+		TMap<int32, FT_FaceRec_*> Faces;
+		~FWorkerContext();
+	};
 	mutable FCriticalSection Lock;
 	TArray<FJob> Queue;
 	TArray<FResult> Results;
 	TMap<int32, FFaceSource> FaceSources;
-	bool bTaskRunning = false;
-
-	// Worker-only state (one task at a time touches it).
-	FT_LibraryRec_* Library = nullptr;
-	TMap<int32, FT_FaceRec_*> Faces;
+	/** Tasks draining the queue now, up to DreamGUI.Text.GlyphWorkers. */
+	int32 RunningTasks = 0;
+	TArray<TUniquePtr<FWorkerContext>> IdleContexts;
 
 	void RunWorker();
-	FT_FaceRec_* GetWorkerFace(int32 FaceIndex);
+	FT_FaceRec_* GetWorkerFace(FWorkerContext& Context, int32 FaceIndex);
 };

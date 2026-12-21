@@ -623,6 +623,10 @@ protected:
 	 * OnGlyphsReady, a relayout; coverage glyphs only mark OnCoverageGlyphsChanged for the end of FlushPendingFontTextures.
 	 */
 	void DrainAsyncGlyphs();
+	/** Glyphs that waited for the worker past DrainAsyncGlyphs's threshold since the last warning about it, the longest wait, and when that was. */
+	int32 SlowGlyphsSinceReport = 0;
+	double LongestGlyphWaitSinceReport = 0.0;
+	double LastSlowGlyphReport = 0.0;
 	/** Whether a glyph request this frame may still be rasterized synchronously. Colour glyphs share this budget with the field's. */
 	static bool TakeSyncGlyphBudget();
 	/** The same for coverage glyphs, whose budget is their own (UDreamUISettings::GetCoverageGlyphSyncBudgetPerFrame). */

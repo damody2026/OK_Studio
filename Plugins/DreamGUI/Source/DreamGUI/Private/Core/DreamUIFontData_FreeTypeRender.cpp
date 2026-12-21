@@ -2316,6 +2316,34 @@ void UDreamUIFontData_FreeTypeRender::DrainAsyncGlyphs()
 	{
 		return;
 	}
+	// Glyphs that waited in line before the worker took them: every text that asked for one was drawn without that letter
+	// all that while. Said at most every few seconds per font, with the longest wait since the last time.
+	{
+		static constexpr double SlowGlyphWaitSeconds = 0.1;
+		double LongestWait = 0.0;
+		int32 SlowCount = 0;
+		for (const FDreamGlyphRasterizer::FResult& Result : Results)
+		{
+			const double Wait = Result.StartedAt - Result.Job.EnqueuedAt;
+			if (Result.Job.EnqueuedAt > 0.0 && Wait > SlowGlyphWaitSeconds)
+			{
+				++SlowCount;
+				LongestWait = FMath::Max(LongestWait, Wait);
+			}
+		}
+		SlowGlyphsSinceReport += SlowCount;
+		LongestGlyphWaitSinceReport = FMath::Max(LongestGlyphWaitSinceReport, LongestWait);
+		const double Now = FPlatformTime::Seconds();
+		if (SlowGlyphsSinceReport > 0 && Now - LastSlowGlyphReport > 5.0)
+		{
+			LastSlowGlyphReport = Now;
+			UE_LOG(DreamGUI, Warning, TEXT("[%s].%d Font:%s, %d glyph(s) waited for the rasterizer worker, the longest %.0f ms: texts asking for them were drawn with those letters missing until they landed (DreamGUI.Text.GlyphWorkerPriority is %d)")
+				, ANSI_TO_TCHAR(__FUNCTION__), __LINE__, *GetName(), SlowGlyphsSinceReport, LongestGlyphWaitSinceReport * 1000.0
+				, IConsoleManager::Get().FindConsoleVariable(TEXT("DreamGUI.Text.GlyphWorkerPriority")) ? IConsoleManager::Get().FindConsoleVariable(TEXT("DreamGUI.Text.GlyphWorkerPriority"))->GetInt() : -1);
+			SlowGlyphsSinceReport = 0;
+			LongestGlyphWaitSinceReport = 0.0;
+		}
+	}
 	bool bAnyLanded = false;
 	bool bAnyFailed = false;
 	bool bAnyCoverage = false;
