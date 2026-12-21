@@ -85,6 +85,8 @@
 
 第 9、10 项改完后两个目标重建过，再开读卡器复验：`run_12_face_tab_reset_after_fix.png`（化妝 → 身體 → 臉，页签回到「全體」）、`run_13_new_features_detail_after_fix.png`（卡片第二行是表里的「臨時入口，還沒有自己的頁面」）。`run_06`／`run_07` 是改之前拍的，还看得到路由 id。
 
+12. **人物被 UI 挡住**（使用者 2026-12-21）：开卡时的取景按整个视窗算，头顶被服装栏下的提示列盖住、脚被镜头栏盖住（`run_05`）。`OKReaderUi::FStyle` 加 `FrameDistance`（默认 1），swisseditor 设 1.3：开卡（`OKGalleryWidget.cpp` 的 `SetupStudioView` 之后）与「全身」按钮都把镜头拉远 1.3 倍，人物约缩成原本的 77%，落在提示列与镜头栏之间。其他 UI set 不变。复验：`run_14_frame_after_open.png`（开卡后）、`run_15_frame_full_button.png`（按「全身」）。两个目标重建为 0。
+
 ## 版面诊断（`dui layout`，未修，照列）
 
 - FacePage：`ShapeUpVert`、`ShapeDownWidth` 0×2 px（DUI8003）；`FaceReset`／`MaterialBody`／`MaterialFace`／`MaterialFull` 428×22 < 24 px；内置 7 行塞进 456×384 的面板，`Label3` 超出 44 px、`Label4` 超出 147 px（DUI8008）。只在 `ShowBuiltIn=true` 时出现，读卡器关掉了。改尺寸就是改版面，留给设计方。

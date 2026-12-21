@@ -82,6 +82,9 @@ namespace OKReaderUi
 		// stand for the category rail, its face page's 18 tabs for the face's second-level menu, and its page and right
 		// panel have fixed widths, so there is no resize handle (OKReaderEditorShell.cpp).
 		bool bEditorShell = false;
+		// How much farther the camera stands than the whole-window fit when a card opens and on 全身: a set whose panels
+		// cover the top and foot of the view (the editor shell's notice and camera bar) pulls back so she fits between them.
+		float FrameDistance = 1.f;
 	};
 
 	struct FSet

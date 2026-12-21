@@ -2988,6 +2988,7 @@ void UOKCharacterController::FinishPreparedPreview(AKKPreviewActor* Actor,bool b
 	if(IsValid(PreviewActor)&&(!bOk||!GeometryOnly))
 	{
 		PreviewActor->SetupStudioView();
+		if(const float Back=OKReaderUi::Active().Style.FrameDistance;!FMath::IsNearlyEqual(Back,1.f)){PreviewActor->OrbitDistance*=Back;PreviewActor->ApplyOrbitCamera();}
 		ApplyLighting(true);
 	}
 	if(bOk)Actor->SetActorHiddenInGame(false);

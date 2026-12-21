@@ -141,6 +141,8 @@ namespace OKReaderUi
 				Style.SelectedFrame = FColor(0, 0, 0, 255);
 				Style.bGroupHeadings = true;
 				Style.bEditorShell = true;
+				// The notice under the outfit bar covered her head and the camera bar her feet (2026-12-21): stand back.
+				Style.FrameDistance = 1.3f;
 			}
 			{
 				// No DreamGUI screen at all: the controller's own UMG gallery stays drawn, which is what -LegacyReader

@@ -2698,7 +2698,7 @@ void UOKReaderScreen::BuildCameraBar()
 	{
 		UOKCharacterController* G=Controller.Get();AKKPreviewActor* A=G?G->PreviewActor.Get():nullptr;if(!A)return;
 		A->FrameCurrentPoseRealtime();	// no CPU-skinned readback (a package crashed in CacheVertices)
-		const FVector Base=A->OrbitFocus;const float Full=A->OrbitDistance;
+		const FVector Base=A->OrbitFocus;const float Full=A->OrbitDistance*(Focus==0?OKReaderUi::Active().Style.FrameDistance:1.f);
 		// Focus: 0 whole body, 1 upper body, 2 face, 3 legs.
 		if(Focus>0&&A->BodySkel)
 		{
