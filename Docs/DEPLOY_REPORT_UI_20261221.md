@@ -200,3 +200,8 @@
 **转视角时背景抖**：背景平面（`PlaceMakerBackground`，放在镜头前 10000）原本在 UMG `NativeTick` 里摆，那时这一帧的场景已经交出去，平面用的是上一帧的镜头 → 转视角时晚一帧、看起来抖。改在 `FWorldDelegates::OnWorldPostActorTick`（镜头更新之后、渲染之前）摆。**还没有用拖曳截图实测**。
 
 **顺手修的崩溃（原本就有，2026-10-20 起）**：KKS 介面下读卡器在背景套用外观时切换语言，读卡器当掉（stack overflow）。`OnOutfitSelected` 在忙碌时先 `RefreshOutfitList()` 才检查 `bSuppressOutfitCombo`，而 `RefreshOutfitList` 的 `ClearOptions` 又触发同一个事件 → 无限递回。改成先忽略自己写入引发的事件。dump 解析：`UnrealEditor.exe.39244.dmp` 主执行绪 3181 层 `OnOutfitSelected → RefreshOutfitList → ClearSelection → OnSelectionChanged`。
+补测（同晚，pid 82336，开之前 `game_instances` 只有自己）：
+- **切语言当掉**：KKS 在背景「整理外觀選項」时连切三次语言（繁→简→繁），读卡器正常，修正确认。截图 `lang_switch_while_busy_kks.png`。
+- **右栏搜寻框提示**：协调者指出「搜尋（名稱或編號，空格隔開多個詞）」在收紧后的 24 高列里折成两行、压到按钮与下拉。`CompactMakerRight` 把输入框的 Placeholder 改成单行加「…」，现在显示「搜尋（名稱或編號，空格隔…」。截图 `right_search_hint_ellipsis_kks.png`。
+- **长下拉单行省略**：重现不出来。目录载好后各选项都是短名（デフォルト、嬉しい、カメラ），原本那串「嘴型 0：kuti_face.f00_def_cl…」只在目录还没载入的那一刻出现，这次开卡时没出现。程式与 UMG 镜像下拉的单行省略同一个做法，**未实机验证**。
+- **转视角背景抖动**：**没测成**。控制通道的 `ui_mouse` 拖曳（down／move／drag 都试过）转不动读卡器镜头（`camera.yaw` 拖完仍是 0），程式化改镜头又测不出「晚一帧」；要真实滑鼠拖曳才看得到，需要使用者自己按住左键转一下确认。

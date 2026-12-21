@@ -168,6 +168,15 @@ void UOKReaderScreen::CompactMakerRight(UDreamWidget* Node)
 		else if (!Control->Header && !Control->Button && !Control->Slider && !Control->Choice && !Control->Input
 			&& !Control->Spin && !Control->Radio && !Control->List) Height = Style.RightCaptionHeight;
 		if (Height <= 0.f) return;
+		// A field's hint on one line cut with "...": in the 24-high row 「搜尋（名稱或編號，空格隔開多個詞）」 wrapped to
+		// two lines over the buttons above it and the drop-down under it.
+		if (Control->Input)
+			if (UDreamWidget* Hint = Control->Input->FindChildByDisplayName(TEXT("Placeholder"), true))
+				if (UDreamText* HintText = Cast<UDreamText>(Hint->GetVisual()))
+				{
+					HintText->SetAutoWrapText(false);
+					HintText->SetOverflowType(EDreamUITextOverflowType::Ellipsis);
+				}
 		Control->SetSizeDelta(FVector2D(Control->GetSizeDelta().X, Height));
 		if (UDreamPanelSlot* Slot = Control->GetPanelSlot())
 		{
