@@ -1,3 +1,13 @@
+## 2026-12-21 盤查續：即時編輯環境、背景 StripAll、缺件清單，三處都寫出會紅的測試、都修了
+
+接上一條列冊的三項，全部從推測變成證據。另外替身開卡（`oklib::beside_a_stand_in_original_open`）原本漏了一樣：真的原作開卡還會拉起**整個 process** 的「有卡在開」計數（`OpeningGuard`），`gamefs::may_really_open` 據此對**所有執行緒**拒開 view 沒點名的壓縮檔——標成不屬於開卡也躲不掉。替身補上這一樣，前兩條的測試因此更接近真的開卡。
+
+- **即時編輯環境**（`appearance::live_head::Context::new`，讀卡器捏人改動後在執行緒池裡開）：旁邊有原作卡開卡時，它記下的安裝 GUID 索引從 **7300 個變 0 個**（目錄 28789 列不受影響），而且整個環境的生命期都用這份。把那兩行抽成 `installed_mods`，只有 `find_guids` 套 `library_reads_of_no_open()`（約 1.1 秒）。
+- **背景 StripAll**（`catalog_cache::prepare_migrations_later`）：開卡期間算過一次之後，**這個 process 之後所有開卡的 StripAll 清單都是空的**（應為 91 條，例如 `kks.co_top_63`）——毒不在清單那層（`mods_migration_cache` 只存完整的），在 `gamefs::zip_memo`：它的鍵只有壓縮檔本身，被拒開時記下的「讀不到」一輩子有效。這裡不能用鎖（冷算 25–31 秒，開卡會跟著等），修在 `zip_memo` 本身：此刻會被拒開的壓縮檔（新的 `gamefs::refuses_archive_now`，從 `narrow_allows_archive`／`may_really_open` 拆出沒有副作用的判斷）照算、不記。這一刀涵蓋所有用 `zip_memo` 的種類，不只遷移；被拒開時回的答案本來就同樣是「讀不到」。
+- **缺件清單**（`oklib::card_absent_mods` 合併的 `modsindex::unanswered_guids()`）：開完一張卡之後，不屬於開卡的執行緒（捏人格子）或下一張卡的開卡拒答的 GUID，會被算成這張卡缺的 mod，讀卡器畫面上的「缺少 N 個 mod」就把別人的 mod 也列進來。改成清單記著是哪張卡的開卡開的（`begin_card_refusals_for(source_digest)`），`card_absent_mods` 只認自己那張（兩種 parse 模式的 digest 都算，開卡用的模式不一定是這裡的）；不屬於開卡的執行緒拒答不寫入。只在那一次開卡內，不跨卡保存。測試裡先做正向檢查：這張卡自己開卡後來才問到的 id 一定在它的答案裡，免得「全部丟掉」也算過。
+
+反面測試：即時編輯環境（未修即紅，7300→0）、StripAll（拿掉那一行 → later=0／truth=91）、缺件清單兩個保護各拿掉一次（outside 過濾 → (a) 紅；owner 比對 → (b) 紅）。三支情境測試都是 `#[ignore]`、單獨跑、缺資料失敗。
+
 ## 2026-12-21 盤查「不屬於開卡的執行緒」被原作卡開卡的全域狀態影響：兩處有證據、修了，其餘列冊
 
 接續上一條（OK 卡穿脫規則）。原作卡開卡在 `ORIGINAL_OPEN` 下設的 narrow view 不只管基礎庫：`gamefs::narrow_allows_archive` 對**任何**路徑含 `/mods/` 的壓縮檔都套用，真的安裝資料夾也算 ⇒ 任何在「不屬於開卡的執行緒」上讀 mod 的程式，在旁邊有原作卡開卡時都可能被擋。證據的做法：`oklib::beside_a_stand_in_original_open`（測試用）——本執行緒握 `ORIGINAL_OPEN`、立起一個空的 fallback 與不含任何壓縮檔的 narrow view，受測的工作在另一條執行緒跑；不等鎖的工作就在那個狀態下作答。這種測試自己設全域狀態，一律 `#[ignore]`、單獨跑，**而且缺資料時要失敗不能跳過**——第一次跑兩支都因為沒設 `OK_TEST_GAME_ROOT` 印一行就「過了」。

@@ -25,6 +25,9 @@ pub(crate) mod timings;
 mod live_head_ffi;
 pub(crate) mod catalog_watch;
 mod catalog_cache;
+/// `catalog_cache::prepare_migrations_later`'s job, run here and now (its test drives it beside a stand-in open).
+#[cfg(test)]
+pub(crate) fn prepare_migrations_now(root:&Path){catalog_cache::migrations_work(root)}
 #[cfg(test)]
 mod single_slot_tests;
 #[derive(Clone,Serialize,Deserialize)]

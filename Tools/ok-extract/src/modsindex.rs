@@ -1348,14 +1348,29 @@ pub fn tree_scan_forbidden(mods_dir: &Path) -> bool {
 /// (2026-12-17); `card_absent_mods` takes the union and then drops what is not a mod to go looking for (a StripAll-ed
 /// legacy id, an UncensorSelector part) through `classify`.
 static UNANSWERED: Mutex<Option<std::collections::BTreeSet<String>>> = Mutex::new(None);
+/// **Whose list it is**: the `CardInfo::source_digest` of the card whose open began it (`begin_card_refusals_for`),
+/// None for one begun without a card. The list was once simply "the process's": whatever asked the index next and
+/// was not answered -- the maker's grid, another card's open -- wrote into it, and the reader told the user this card
+/// lacked mods it does not use (`oklib::absent_mods_scope_tests`, 2026-12-21).
+static OWNER: Mutex<Option<u64>> = Mutex::new(None);
 /// The ids of the open that has just run, in order. Emptied when the next card starts.
 pub fn unanswered_guids() -> Vec<String> {
     UNANSWERED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|s| s.iter().cloned().collect()).unwrap_or_default()
 }
+/// `unanswered_guids`, only if the open that began the list was of a card with one of these digests (the same card
+/// parsed in either mode: the digest covers the parse mode as well as the bytes). Another card's list, or one no card
+/// began: nothing. One open's list, never kept for a card once the next one starts.
+pub fn unanswered_guids_of(digests: &[u64]) -> Vec<String> {
+    let owner = *OWNER.lock().unwrap_or_else(|e| e.into_inner());
+    if owner.is_some_and(|o| digests.contains(&o)) { unanswered_guids() } else { Vec::new() }
+}
 
-pub fn begin_card_refusals() -> u64 {
+pub fn begin_card_refusals() -> u64 { begin_card_refusals_for(None) }
+/// `begin_card_refusals` for the open of the card with this `source_digest`.
+pub fn begin_card_refusals_for(card: Option<u64>) -> u64 {
     use std::sync::atomic::Ordering;
     UNANSWERED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).clear();
+    *OWNER.lock().unwrap_or_else(|e| e.into_inner()) = card;
     let said = SAID.swap(0, Ordering::Relaxed);
     let suppressed = said.saturating_sub(REFUSE_CAP);
     if suppressed > 0 {
@@ -1370,7 +1385,9 @@ static SAID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0)
 pub fn refuse(what: &str, detail: &str) {
     use std::sync::atomic::Ordering;
     // A single id's question ("guid") names the id in `detail`; the bulk one ("guids") does not, and is not an id.
-    if what == "guid" {
+    // Only an open's own threads write the open's list: a thread of no open (the maker's grid, the reader's prewarm,
+    // `oklib::library_reads_of_no_open`) is no card's, and its id is no card's missing mod.
+    if what == "guid" && !crate::oklib::is_outside_opens() {
         UNANSWERED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(detail.to_owned());
     }
     let n = SAID.fetch_add(1, Ordering::Relaxed);

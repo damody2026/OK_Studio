@@ -387,15 +387,24 @@ impl NarrowMods {
 /// Only archives under a `mods/` folder are gated: the library's own `abdata` bundles, a card's pack and the
 /// conversion commands' reads are not what this is about. With no view active (a conversion, the offline tools)
 /// nothing is refused.
-fn narrow_allows_archive(path: &Path) -> bool {
+/// The decision alone, with nothing said or counted (`narrow_allows_archive` says it; `refuses_archive_now` asks).
+fn narrow_view_admits(path: &Path) -> bool {
     if PHYSICAL_INDEX_READ.with(std::cell::Cell::get) { return true; }
     let Some(view) = narrow_mods() else { return true };
-    let norm = normalize(path);
-    let lower = norm.to_ascii_lowercase();
+    let lower = normalize(path).to_ascii_lowercase();
     let Some((_, rest)) = lower.split_once("/mods/") else { return true };
     let name = rest.rsplit('/').next().unwrap_or(rest);
     if !(name.ends_with(".zipmod") || name.ends_with(".zip")) { return true; }
-    if view.visible(&format!("mods/{rest}"), false) { return true; }
+    view.visible(&format!("mods/{rest}"), false)
+}
+/// **Would `open_zip` refuse this archive right now** -- the narrow view's gate or the gate of a card being opened
+/// (`may_really_open`) -- asked without counting or saying anything. For an answer that is remembered: a refusal is
+/// this moment's, not the archive's, and remembering it outlives the open that caused it (`mods::zipmod_migrations_memo`).
+pub(crate) fn refuses_archive_now(path: &Path) -> bool { !narrow_view_admits(path) || !really_open_admits(path) }
+fn narrow_allows_archive(path: &Path) -> bool {
+    if narrow_view_admits(path) { return true; }
+    let norm = normalize(path);
+    let lower = norm.to_ascii_lowercase();
     static SAID: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
     let first = SAID.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(norm.clone());
     if first {
@@ -1625,7 +1634,8 @@ pub fn refusals_ever() -> u64 { REFUSED_EVER.load(std::sync::atomic::Ordering::R
 /// that is how the walk came back a third time the same night: `collect_zipmods` lists the tree itself and the reads
 /// never touch the view's listing gate at all (`OK_FILE_LOG`'s `root=-` lines). Offline work says so with
 /// `OfflineWork::begin`.
-fn may_really_open(path: &Path) -> bool {
+/// The decision alone, with nothing counted or said (`may_really_open` does that; `refuses_archive_now` asks).
+fn really_open_admits(path: &Path) -> bool {
     if PHYSICAL_INDEX_READ.with(std::cell::Cell::get) || offline_work() || !crate::oklib::card_open_in_progress() { return true; }
     let norm = normalize(path);
     let lower = norm.to_ascii_lowercase();
@@ -1643,6 +1653,11 @@ fn may_really_open(path: &Path) -> bool {
     if let Some(lib) = crate::oklib::active_dir() {
         if lower.starts_with(&format!("{}/mods/", normalize(&lib).to_ascii_lowercase())) { return true; }
     }
+    false
+}
+fn may_really_open(path: &Path) -> bool {
+    if really_open_admits(path) { return true; }
+    let norm = normalize(path);
     let mut slot = OPENED.lock().unwrap_or_else(|e| e.into_inner());
     let first = slot.get_or_insert_with(Default::default).1.insert(norm.clone());
     drop(slot);
@@ -2112,6 +2127,13 @@ pub fn library_zips_unbacked(paths: &[PathBuf]) -> Vec<bool> {
 /// size and modification time. Mods-tree scans (manifests, GUIDs, overrides) then read only the archives that are
 /// new or changed instead of all ~7000 on every card whose zip list differs.
 pub fn zip_memo<T: Clone + Send + Sync + 'static>(what: &str, zip: &Path, build: impl FnOnce() -> T) -> T {
+    // **A refusal is this moment's, not the archive's.** While an original card opens, every archive its view does
+    // not name is refused (`refuses_archive_now`), and the memo below is keyed by the archive alone -- so whatever was
+    // worked out then remembered those archives as unreadable for the rest of the process. A StripAll list computed by
+    // the maker's background job during an open left all 91 of the installation's StripAll ids out of every later
+    // open (`mods::migration_tests::the_background_strip_all_list_keeps_nothing_an_original_card_open_hid`,
+    // 2026-12-21). Built and handed back, not remembered: the answer this time is the same "could not be read".
+    if refuses_archive_now(zip) { return build(); }
     // Separate index reads from answers cached while a card's narrow view may have refused an archive.
     let physical = PHYSICAL_INDEX_READ.with(std::cell::Cell::get);
     if let Some(st) = state().filter(|st| st.mode == Mode::Replay) {

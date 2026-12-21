@@ -421,6 +421,7 @@ struct ZipMigrations {strip_all:Vec<String>,migrate_all:Vec<String>}
 
 /// Read once per zip and process (both lists come from the same manifest read).
 fn zipmod_migrations_memo(path:&Path,kk:bool)->(Arc<ZipMigrations>,bool) {
+    // An archive refused at this moment is not remembered as empty (`gamefs::zip_memo`, 2026-12-21).
     let memo_kind=if kk{"migrations_kk"}else{"migrations"};
     crate::gamefs::zip_memo(memo_kind,path,||{let (m,ok)=zipmod_migrations(path,kk);(Arc::new(m),ok)})
 }
@@ -518,6 +519,32 @@ mod migration_tests {
     /// (`kks.trial.clothes` in `kks.backport.clothes.zipmod`, 2026-12-02). The tree scan must place it on that archive,
     /// as Sideloader and the library's index do -- not leave it unplaced, which wears the vanilla item of the same id.
     /// A `StripAll` of the same id elsewhere wins. Reverse: `OK_TREE_MIGRATE_ALL=0` leaves it unplaced (checked last).
+    /// **The StripAll list worked out in the background must not keep what an original card's open hid.**
+    /// `appearance::catalog_cache::prepare_migrations_later` computes it on a pool thread after the maker's catalogue
+    /// is handed back; an original card opening meanwhile refuses every archive its view does not name
+    /// (`gamefs::may_really_open`), and `gamefs::zip_memo` keeps each archive's answer for the life of the process,
+    /// keyed by the archive alone -- not by the view it was read through. So: the background job beside a stand-in
+    /// open (`oklib::beside_a_stand_in_original_open`), then, with nothing open, the list as everything else asks for
+    /// it; it has to equal the list read straight from disk (`gamefs::physical_index_read`, its own memo key, no
+    /// refusal). Run in a process of its own -- the point is what the process remembers.
+    #[test]
+    #[ignore="sets the process-wide zipmod fallback, narrow view and open count (a stand-in original open); needs the \
+        installation: run alone (`-- --ignored the_background_strip_all_list_keeps`)"]
+    fn the_background_strip_all_list_keeps_nothing_an_original_card_open_hid() {
+        let game=crate::test_support::game_path("");let mods=game.join("mods");
+        assert!(mods.is_dir(),"STRIPBESIDE needs an installation's mods/ (OK_TEST_GAME_ROOT): {}",mods.display());
+        let install=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../Saved/Tests/StripBesideAnOpen_{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(install.join("mods")).unwrap();
+        let g=game.clone();
+        crate::oklib::beside_a_stand_in_original_open(&install,std::time::Duration::from_secs(60),move||crate::appearance::prepare_migrations_now(&g));
+        let _=std::fs::remove_dir_all(&install);
+        let later=super::strip_all_guids(&mods);
+        let truth=crate::gamefs::physical_index_read(||super::read_strip_all_guids(&mods).0);
+        eprintln!("STRIPBESIDE later={} truth={}",later.len(),truth.len());
+        assert!(!truth.is_empty(),"the installation has StripAll migrations, or this checks nothing");
+        assert_eq!(*later,truth,"the StripAll list kept what an original card's open hid while it was worked out in the background");
+    }
     #[test]fn tree_scan_places_a_migrate_all_legacy_guid() {
         use std::io::Write;
         let _no_open=crate::oklib::library_reads_of_no_open(); // reads of no open, so no original card's open (or a test standing in for one) narrows them: `oklib::library_reads_of_no_open`

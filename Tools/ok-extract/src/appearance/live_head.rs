@@ -67,6 +67,18 @@ impl Checkpoint {
   Ok(json!({"valid":true,"output":output,"revision":self.revision,"outfit_count":self.snapshots.len(),"source_reresolved":false}))
  }
 }
+/// The installation's mod list catalogue and GUID index, as a live appearance context keeps them for its whole life.
+/// Read on the reader's thread pool after an edit (`OKGalleryAppearance.cpp`, the rebase), which belongs to no open.
+fn installed_mods(root:&Path)->(crate::list::ChaListCatalog,std::collections::HashMap<String,PathBuf>){
+ // Only the GUID index waits for an original card's open: read through that open's narrow view it came back with
+ // none of the installation's 7,300 GUIDs (`a_live_context_reads_the_whole_installation_while_an_original_card_opens`,
+ // 2026-12-21), and the context would have kept that for its whole life. The list catalogue read the same either way.
+ let guids={let _no_open=crate::oklib::library_reads_of_no_open();
+  let t=std::time::Instant::now();let guids=crate::mods::find_guids(&root.join("mods"),None);
+  if std::env::var_os("OK_TIMING").is_some(){eprintln!("OKTIME live_head guids {:.3}s ({} guids)",t.elapsed().as_secs_f64(),guids.len());}
+  guids};
+ (crate::list::load_mods_catalog(&root.join("mods")),guids)
+}
 impl Context {
  pub fn new(root:&Path,base:&Path,resources:&Path,cache:&Path,outfit:usize)->Result<Self,String>{
   let original=crate::gamefs::read(base).map_err(|e|e.to_string())?;
@@ -87,13 +99,13 @@ impl Context {
   let mut blocks=blocks_from_card(&original)?;
   if let Some(metadata)=original_metadata(root,cache,&original)?{blocks.insert("KKEx".into(),metadata);}
   let raw=Arc::new(write_blocks(&original,blocks)?);
+  let installed=installed_mods(root);
   let dictionary_started=std::time::Instant::now();let mut dictionary_cache=crate::card::PngDictionaryCache::default();
   crate::card::parse_card_bytes_cached(&raw,0,&mut dictionary_cache)?;
   eprintln!("APPEARANCE_DICTIONARY_READY retained_bytes={} initialization_ms={:.3}",dictionary_cache.retained_bytes(),dictionary_started.elapsed().as_secs_f64()*1000.);
   let context=Self{root:root.into(),base:Arc::new(original),resources:resources.into(),outfit,revision:0,raw,snapshots:Arc::new(snapshots),materials,items:catalog(root,cache)?,
    vanilla:crate::list::load_characustom_dir(&root.join("abdata/list/characustom")),
-   mods:crate::list::load_mods_catalog(&root.join("mods")),
-   guids:crate::mods::find_guids(&root.join("mods"),None),dirty:BTreeSet::new(),dictionary_cache:std::cell::RefCell::new(dictionary_cache),geometry_template:std::cell::RefCell::new(None)};
+   mods:installed.0,guids:installed.1,dirty:BTreeSet::new(),dictionary_cache:std::cell::RefCell::new(dictionary_cache),geometry_template:std::cell::RefCell::new(None)};
   context.prepare_shared_source_directories();Ok(context)
  }
  fn prepare_shared_source_directories(&self){
@@ -292,6 +304,33 @@ impl Context {
    eprintln!("BENCH item={index} prepare_ms={ms:.1} {}",stages.join(" "));
    context.commit_geometry(p,&mut live).unwrap();
   }
+ }
+ /// What a live appearance context keeps of the installation's mods (`installed_mods`) must not depend on an original
+ /// card opening on another thread while it is read: that open's narrow view is process-wide, and the context keeps
+ /// what it read for its whole life. Read alone, then again beside a stand-in open
+ /// (`oklib::beside_a_stand_in_original_open`); the catalogue's entries and the GUID index have to be the same.
+ #[test]
+ #[ignore="sets the process-wide zipmod fallback and narrow view (a stand-in original open); needs the installation: \
+  run alone (`-- --ignored a_live_context_reads_the_whole_installation`)"]
+ fn a_live_context_reads_the_whole_installation_while_an_original_card_opens(){
+  let root=crate::test_support::game_path("");
+  assert!(root.join("mods").is_dir(),"LIVEBESIDE needs an installation's mods/ (OK_TEST_GAME_ROOT): {}",root.display());
+  let digest=|(catalog,guids):&(crate::list::ChaListCatalog,HashMap<String,PathBuf>)|{
+   let mut rows:Vec<(i32,i32,String)>=catalog.entries().map(|e|(e.category_no,e.id,e.name.clone())).collect();rows.sort();
+   let mut placed:Vec<(String,String)>=guids.iter().map(|(g,p)|(g.clone(),p.to_string_lossy().into_owned())).collect();placed.sort();
+   (rows,placed)
+  };
+  let (alone_rows,alone_placed)=digest(&installed_mods(&root));
+  assert!(!alone_rows.is_empty()&&!alone_placed.is_empty(),"alone, the installation has mod rows ({}) and GUIDs ({}), or this checks nothing",
+   alone_rows.len(),alone_placed.len());
+  let install=Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../Saved/Tests/LiveBesideAnOpen_{}",
+   std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+  std::fs::create_dir_all(install.join("mods")).unwrap();
+  let r=root.clone();
+  let (rows,placed)=crate::oklib::beside_a_stand_in_original_open(&install,std::time::Duration::from_secs(15),move||digest(&installed_mods(&r)));
+  let _=std::fs::remove_dir_all(&install);
+  eprintln!("LIVEBESIDE rows alone={} beside={} guids alone={} beside={}",alone_rows.len(),rows.len(),alone_placed.len(),placed.len());
+  assert!(rows==alone_rows&&placed==alone_placed,"a live context read the installation's mods through an original card's open");
  }
  fn first_difference(a:&J,b:&J,path:&str)->Option<String>{
   if a==b{return None;}

@@ -1421,6 +1421,9 @@ pub(crate) fn holds_original_open() -> bool { HOLDS_ORIGINAL_OPEN.with(|h| h.get
 pub(crate) fn beside_a_stand_in_original_open<R: Send + 'static>(install: &Path, hold: std::time::Duration,
     work: impl FnOnce() -> R + Send + 'static) -> R {
     let open = lock_original_open();
+    // And the process-wide "a card is opening" count a real open raises (`OpeningGuard`), under which
+    // `gamefs::may_really_open` refuses, on every thread, an archive the view does not name.
+    let opening = OpeningGuard::new();
     crate::gamefs::set_fallback(vec![crate::gamefs::Fallback { root: install.to_path_buf(), loose_mods: false,
         files: Vec::new(), installation: true, settings: true }]);
     crate::gamefs::set_narrow_mods(Some(crate::gamefs::NarrowMods::new(install, &[], &[])));
@@ -1429,6 +1432,7 @@ pub(crate) fn beside_a_stand_in_original_open<R: Send + 'static>(install: &Path,
     while !worker.is_finished() && t.elapsed() < hold { std::thread::sleep(std::time::Duration::from_millis(20)); }
     crate::gamefs::set_narrow_mods(None);
     crate::gamefs::set_fallback(Vec::new());
+    drop(opening);
     drop(open);
     worker.join().unwrap()
 }
@@ -2624,7 +2628,12 @@ pub fn card_absent_mods(game: &Path, card: &Path) -> Result<Vec<String>, String>
     // the reader's 「缺少 N 個 mod」 said nothing about them (2026-12-17). `modsindex` keeps the ids of the open that
     // just ran (cleared when the next card starts), so the union is what the user is looking at. What is not a mod to
     // go and find (a StripAll-ed legacy id, an UncensorSelector part) still drops out below, through `classify`.
-    wanted.extend(crate::modsindex::unanswered_guids());
+    // **This card's** open's ids only: the list is the process's, and another card's open or a thread of no open may
+    // have written it since (`modsindex::unanswered_guids_of`, `absent_mods_scope_tests`, 2026-12-21). Its digest in
+    // either parse mode, since the open's mode is not this one's.
+    let digests: Vec<u64> = [false, true].iter()
+        .filter_map(|&mode| crate::card::parse_card_bytes_mode(&bytes, 0, mode).ok().map(|c| c.source_digest)).collect();
+    wanted.extend(crate::modsindex::unanswered_guids_of(&digests));
     let wanted = wanted;
     if wanted.is_empty() { return Ok(Vec::new()); }
     let game = &installation_for("absent mods", game);
@@ -2708,6 +2717,55 @@ fn every_row_found_a_matching_id(info: &crate::card::CardInfo, vanilla: &crate::
         vanilla.get(r.category_no, r.slot)
             .is_some_and(|e| !crate::list::id_is_a_vanilla_coincidence_keyed(e, r.category_no, Some(key)))
     })
+}
+
+/// **A card's 「缺少 N 個 mod」 is its own open's.** `card_absent_mods` adds the ids that card's open could not place
+/// (`modsindex::unanswered_guids`), and that list was one per process: whatever asked the GUID index next and was not
+/// answered -- the maker's grid on another thread, another card's open -- wrote into it, and the reader then told the
+/// user this card lacked mods it does not use. A real open of one of the game's own cards, then (a) a thread of no
+/// open that is refused an id, and (b) another card's open that starts and is refused one: neither id may appear in
+/// this card's answer, and what it says may only shrink (after (b) the card's own list is gone -- it is one open's,
+/// not kept across cards).
+#[cfg(test)]
+mod absent_mods_scope_tests {
+    #[test]
+    #[ignore = "opens one of the game's cards and writes the process-wide unanswered-id list: needs the game and the \
+        base library; run alone (`-- --ignored a_cards_absent_mods_are_its_own`)"]
+    fn a_cards_absent_mods_are_its_own_opens_and_no_one_elses() {
+        if std::env::var_os("OK_BASE_LIBRARY").is_none() {
+            std::env::set_var("OK_BASE_LIBRARY", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/IndependentResources/base_v1"));
+        }
+        let game = crate::test_support::game_path("");
+        let dir = game.join("UserData/chara/female");
+        let mut pngs: Vec<_> = std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("ABSENTSCOPE needs the game's cards (OK_TEST_GAME_ROOT): {}: {e}", dir.display()))
+            .flatten().map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')))
+            .collect();
+        pngs.sort();
+        let card = pngs.into_iter().find(|p| crate::card::parse_card(p).is_ok_and(|c| c.resolves.iter().any(|r| !r.mod_id.is_empty())))
+            .expect("a card of the game that names a mod");
+        super::open_original_card(&game, &card, 0).expect("an original card").expect("it opens");
+        // The counter-case first, so the scoping cannot pass by dropping everything: an id asked for late by this
+        // card's own open (on an open's thread, the list still this card's) is in its answer -- which is also what
+        // shows that the open's digest and this question's digest are the same card's (the parse modes differ).
+        let own_late = "zz.ok.a-mod-this-cards-own-open-asked-for-late";
+        crate::modsindex::refuse("guid", own_late);
+        let own = super::card_absent_mods(&game, &card).expect("its absent mods");
+        assert!(own.iter().any(|g| g == own_late), "an id this card's own open could not place is missing from its answer: {own:?}");
+        let (stranger, other_card) = ("zz.ok.a-mod-a-thread-of-no-open-asked-for", "zz.ok.a-mod-another-cards-open-asked-for");
+        // (a) A thread of no open -- the maker's grid -- asks the index for a mod and is refused.
+        std::thread::spawn(move || { let _no_open = super::library_reads_of_no_open(); crate::modsindex::refuse("guid", stranger); }).join().unwrap();
+        let after_a = super::card_absent_mods(&game, &card).expect("its absent mods");
+        // (b) Another card's open starts and is refused a mod of its own.
+        crate::modsindex::begin_card_refusals();
+        crate::modsindex::refuse("guid", other_card);
+        let after_b = super::card_absent_mods(&game, &card).expect("its absent mods");
+        eprintln!("ABSENTSCOPE card={} own={own:?} after_a={after_a:?} after_b={after_b:?}", card.display());
+        for (when, list) in [("a thread of no open was refused", &after_a), ("another card's open was refused", &after_b)] {
+            assert!(!list.iter().any(|g| g == stranger || g == other_card), "after {when}, this card's absent mods name a mod it never asked for: {list:?}");
+            assert!(list.iter().all(|g| own.contains(g)), "after {when}, this card's absent mods grew: {own:?} -> {list:?}");
+        }
+    }
 }
 
 #[cfg(test)]

@@ -151,17 +151,20 @@ fn save(path: &Path, store: &Store) -> Result<(), String> {
 /// the hair page in 1.0 s of catalogue plus 1.26 s of this; now the page has the 1.0 s.
 pub(super) fn prepare_migrations_later(root: &Path) {
     let root = root.to_path_buf();
-    let work = move || {
-        let t = Instant::now();
-        crate::mods::prepare_strip_all_migrations(&root);
-        let line = format!("ok-extract: appearance catalog timing strip_all_migrations={}ms (in the background)", t.elapsed().as_millis());
-        crate::ffi::ffi_log(0, &line);
-        eprintln!("{line}");
-    };
+    let work = move || migrations_work(&root);
     match pool() {
         Some(p) => p.spawn(work),
         None => work(),
     }
+}
+
+/// The background job of `prepare_migrations_later`, on whatever thread runs it.
+pub(super) fn migrations_work(root: &Path) {
+    let t = Instant::now();
+    crate::mods::prepare_strip_all_migrations(root);
+    let line = format!("ok-extract: appearance catalog timing strip_all_migrations={}ms (in the background)", t.elapsed().as_millis());
+    crate::ffi::ffi_log(0, &line);
+    eprintln!("{line}");
 }
 
 /// The catalogue of `root`, reusing what `cache/catalog-v2.json` already holds.

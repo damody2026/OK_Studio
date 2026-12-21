@@ -76,7 +76,7 @@ pub(crate) fn extract_session_from_info(
     // card's slots because the first card had the same ids.
     if let Some(digest) = card_digest { crate::outfit_gaps::begin_card(digest); }
     // The GUID-index refusal lines are a per-card budget, not a per-process one (`modsindex::begin_card_refusals`).
-    crate::modsindex::begin_card_refusals();
+    crate::modsindex::begin_card_refusals_for(card_digest);
     // Per card too: which archives this open really read, for the one line it prints at the end.
     crate::gamefs::begin_card_archives();
     crate::oklib::begin_card_body();
