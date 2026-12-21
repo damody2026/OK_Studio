@@ -743,6 +743,9 @@ bool UOKReaderScreen::SwitchTo(const FString& Name,FString& OutNote)
 	}
 	else G->AdoptReaderScreen(nullptr);
 	OKReaderUi::Use(Wanted->Name);
+	// The KK / KKS sets may show the original's words (原文) and the others never do: the words' language moves with the
+	// set, before the new screen is built, so it is built in it and the controller's own controls follow.
+	if(OKReaderSetMakerSetShown(Wanted->Style.bMakerLayout))OKReaderPageItems::WordsChanged();
 	G->SyncBoneSliders();
 	OKReaderUi::Save(Wanted->Name);
 	if(Wanted->IsLegacy())
@@ -5268,30 +5271,41 @@ static FAutoConsoleCommand GReaderUiCommand(TEXT("ok.ReaderUI"),
 // A package cannot be driven to the language dropdown by name: the buttons on the way there are themselves
 // translated. This is the same switch the dropdown makes (Tools/tests/package_reader_smoke.lua uses it).
 static FAutoConsoleCommand GReaderLangCommand(TEXT("ok.ReaderLang"),
-	TEXT("ok.ReaderLang list | state | use <zh-TW|zh-CN|en>: which language the card reader's words are in"),
+	TEXT("ok.ReaderLang list | state | use <zh-TW|zh-CN|en> | words <chinese|original>: which language the card reader's words are in; words is the KK / KKS interface's Chinese or original (Japanese) words"),
 	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args,UWorld*,FOutputDevice& Out)
 	{
 		const FString Verb=Args.Num()>0?Args[0]:TEXT("state");
+		// chosen: the language picked; words: the KK / KKS 中文／原文; showing: the table the words come from now ("ja"
+		// while a maker set shows 原文).
+		const auto State=[&Out]()
+		{
+			Out.Logf(TEXT("ok lang=%s words=%s showing=%s"),*OKReaderChosenLanguage(),OKReaderOriginalWords()?TEXT("original"):TEXT("chinese"),*OKReaderLanguage());
+		};
 		if(Verb==TEXT("list"))
 		{
 			for(const TPair<FString,FString>& Each:OKReaderLanguages())
-				Out.Logf(TEXT("%s %s (%s)"),Each.Key==OKReaderLanguage()?TEXT("*"):TEXT("-"),*Each.Key,*Each.Value);
+				Out.Logf(TEXT("%s %s (%s)"),Each.Key==OKReaderChosenLanguage()?TEXT("*"):TEXT("-"),*Each.Key,*Each.Value);
 			return;
 		}
-		if(Verb==TEXT("use"))
+		if(Verb==TEXT("use")||Verb==TEXT("words"))
 		{
-			if(Args.Num()<2){Out.Log(TEXT("failed use <lang>: ok.ReaderLang list says which"));return;}
+			if(Args.Num()<2){Out.Log(TEXT("failed use <lang> | words <chinese|original>: ok.ReaderLang list says which languages"));return;}
 			// The DreamGUI screen is only one of the UI sets: -LegacyReader has no screen, and the gallery widget
 			// is the controller itself, so look for it before giving up (Docs/READER_UI_SETS.md).
 			UOKCharacterController* G=UOKReaderScreen::Shown()?UOKReaderScreen::Shown()->GetController():nullptr;
 			if(!G)for(TObjectIterator<UOKCharacterController> It;It&&!G;++It)if(IsValid(*It)&&It->GetWorld())G=*It;
 			if(!G){Out.Log(TEXT("failed the reader is not up"));return;}
-			if(!OKReaderPageItems::ApplyLanguage(G,Args[1])){Out.Logf(TEXT("failed no such language %s"),*Args[1]);return;}
-			Out.Logf(TEXT("ok lang=%s"),*OKReaderLanguage());
+			if(Verb==TEXT("words"))
+			{
+				if(Args[1]!=TEXT("chinese")&&Args[1]!=TEXT("original")){Out.Logf(TEXT("failed words is chinese or original, not %s"),*Args[1]);return;}
+				OKReaderPageItems::ApplyOriginalWords(G,Args[1]==TEXT("original"));
+			}
+			else if(!OKReaderPageItems::ApplyLanguage(G,Args[1])){Out.Logf(TEXT("failed no such language %s"),*Args[1]);return;}
+			State();
 			return;
 		}
-		if(Verb!=TEXT("state")){Out.Log(TEXT("ok.ReaderLang list | state | use <lang>"));return;}
-		Out.Logf(TEXT("ok lang=%s"),*OKReaderLanguage());
+		if(Verb!=TEXT("state")){Out.Log(TEXT("ok.ReaderLang list | state | use <lang> | words <chinese|original>"));return;}
+		State();
 	}));
 
 static FAutoConsoleCommand GReaderScreenCommand(TEXT("ok.ReaderScreen"),

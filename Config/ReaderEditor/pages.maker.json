@@ -133,7 +133,7 @@
         {"name":"光影","name_id":"reader.page.lighting","sources":[{"drawer":"Lighting"}]},
         {"name":"角色風格","name_id":"reader.page.character_style","sources":[{"widget":"style_box"}],"bone_category":"style"},
         {"name":"物理","name_id":"reader.page.physics","sources":[{"rows":"physics"}],"pickers":{"targets":[],"properties":["physics."]}},
-        {"name":"介面","name_id":"reader.page.interface","items":[{"widget":"font_size_row"},{"kind":"choice","key":"reader.lang","label_id":"reader.settings.language"},{"kind":"note","label_id":"reader.settings.language_scope"}]}
+        {"name":"介面","name_id":"reader.page.interface","items":[{"widget":"font_size_row"},{"kind":"choice","key":"reader.lang","label_id":"reader.settings.language"},{"kind":"note","label_id":"reader.settings.language_scope"},{"kind":"choice","key":"reader.maker_words","label_id":"reader.settings.maker_words"},{"kind":"note","label_id":"reader.settings.maker_words_note"}]}
       ]
     },
     {

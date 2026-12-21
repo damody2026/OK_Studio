@@ -38,6 +38,10 @@ TArray<TWeakObjectPtr<UVerticalBox>> GBoxes;
 float GSinceRefresh=0.f;
 
 const TCHAR* LanguageKey=TEXT("reader.lang");
+// The KK / KKS interface's words, 中文 or 原文 (OKReaderSetOriginalWords): a choice of two, values chinese／original.
+const TCHAR* MakerWordsKey=TEXT("reader.maker_words");
+const TCHAR* MakerWordsValues[]={TEXT("chinese"),TEXT("original")};
+const TCHAR* MakerWordsLabels[]={TEXT("reader.settings.maker_words_chinese"),TEXT("reader.settings.maker_words_original")};
 
 // The colour components of a colour key: key.r／.g／.b／.a, else key.0–.3 (ok-extract's two spellings).
 TArray<FString> ColorKeys(const FString& Key,const TMap<FString,TSharedPtr<FJsonObject>>& Rows)
@@ -166,6 +170,7 @@ UWidget* OKReaderPageItems::Build(UOKCharacterController* G,UVerticalBox*& Box,c
 	{
 		if(I.Key.IsEmpty()){Error=I.Kind+TEXT(" 要有 key");return nullptr;}
 		if(I.Key==LanguageKey&&I.Kind!=TEXT("choice")){Error=TEXT("reader.lang 只能是 choice");return nullptr;}
+		if(I.Key==MakerWordsKey&&I.Kind!=TEXT("choice")){Error=TEXT("reader.maker_words 只能是 choice");return nullptr;}
 		if(I.Label.IsEmpty()&&I.LabelId.IsEmpty())I.Label=I.Key;
 	}
 	if(!Box)
@@ -234,7 +239,7 @@ void OKReaderPageItems::Refresh(UOKCharacterController* G,float DeltaSeconds)
 	if(!G||GSinceRefresh<.25f)return;
 	GSinceRefresh=0.f;
 	bool bAny=false,bRegistry=false;
-	for(const FItem& I:GItems)if(Shown(I)){bAny=true;bRegistry|=I.Action.StartsWith(TEXT("maker_voice_"))||(I.Kind!=TEXT("button")&&I.Kind!=TEXT("note")&&I.Key!=LanguageKey);}
+	for(const FItem& I:GItems)if(Shown(I)){bAny=true;bRegistry|=I.Action.StartsWith(TEXT("maker_voice_"))||(I.Kind!=TEXT("button")&&I.Kind!=TEXT("note")&&I.Key!=LanguageKey&&I.Key!=MakerWordsKey);}
 	if(!bAny)return;
 	const TMap<FString,TSharedPtr<FJsonObject>> Rows=bRegistry?RegistryRows(G):TMap<FString,TSharedPtr<FJsonObject>>();
 	for(const FItem& I:GItems)
@@ -262,7 +267,24 @@ void OKReaderPageItems::Refresh(UOKCharacterController* G,float DeltaSeconds)
 			auto* C=Cast<UOKPageItemChoice>(W);if(!C)continue;
 			C->bQuiet=true;
 			if(C->GetOptionCount()!=OKReaderLanguages().Num()){C->ClearOptions();C->Values.Reset();for(const auto& L:OKReaderLanguages()){C->AddOption(L.Value);C->Values.Add(L.Value,L.Key);}}
-			for(const auto& L:OKReaderLanguages())if(L.Key==OKReaderLanguage()&&C->GetSelectedOption()!=L.Value)C->SetSelectedOption(L.Value);
+			for(const auto& L:OKReaderLanguages())if(L.Key==OKReaderChosenLanguage()&&C->GetSelectedOption()!=L.Value)C->SetSelectedOption(L.Value);
+			C->bQuiet=false;C->SetIsEnabled(true);
+			continue;
+		}
+		if(I.Key==MakerWordsKey)
+		{
+			// Its two options are words of the table themselves (中文／原文, or 中文／オリジナル in 原文): rebuilt when the
+			// words' language changed, the value they stand for kept beside them.
+			auto* C=Cast<UOKPageItemChoice>(W);if(!C)continue;
+			C->bQuiet=true;
+			const FString First=OKReaderT(MakerWordsLabels[0]);
+			if(C->GetOptionCount()!=2||C->GetOptionAtIndex(0)!=First)
+			{
+				C->ClearOptions();C->Values.Reset();
+				for(int32 N=0;N<2;++N){const FString Said=OKReaderT(MakerWordsLabels[N]);C->AddOption(Said);C->Values.Add(Said,MakerWordsValues[N]);}
+			}
+			const int32 Want=OKReaderOriginalWords()?1:0;
+			if(C->GetSelectedIndex()!=Want)C->SetSelectedIndex(Want);
 			C->bQuiet=false;C->SetIsEnabled(true);
 			continue;
 		}
@@ -386,6 +408,19 @@ void UOKPageItemSpin::Committed(float NewValue,ETextCommit::Type CommitType)
 bool OKReaderPageItems::ApplyLanguage(UOKCharacterController* G,const FString& Lang)
 {
 	if(!G||!OKReaderSetLanguage(Lang))return false;
+	WordsChanged();
+	return true;
+}
+
+bool OKReaderPageItems::ApplyOriginalWords(UOKCharacterController* G,bool bOriginal)
+{
+	if(!G)return false;
+	if(OKReaderSetOriginalWords(bOriginal))WordsChanged();
+	return true;
+}
+
+void OKReaderPageItems::WordsChanged()
+{
 	OKReaderPageItems::Relabel();
 	// Every gallery alive, not just the one the command reached: in the one-on-one scene the gallery that answers
 	// is not the one hosting the scene, so writing only G left the scene's own controls in the language just left
@@ -398,6 +433,9 @@ bool OKReaderPageItems::ApplyLanguage(UOKCharacterController* G,const FString& L
 		Each->RefreshCardSourceLabels();Each->RefreshAppearanceLabels();Each->RefreshVoiceLabels();Each->RefreshAnimationLabels();
 		Each->RefreshBoneCategoryLabels();Each->RefreshLightingLabels();Each->RefreshDisplayLabels();Each->FillPhysicsBackendCombo();
 		Each->RefreshGalleryLabels();
+		// The eye and brow pattern lists (「眉型 0」…) are written from the table when they are filled, and filled again
+		// only when the model changes: without this they stayed in the language before (seen in KKS 原文, 2026-12-21).
+		Each->RefreshFaceControls();
 	}
 	// The two scenes that draw their own panel beside the reader's: the one-on-one and the H scene. Both build
 	// their words once, so both are told (Docs/ERROR_LOG.md 2026-12-01).
@@ -412,7 +450,6 @@ bool OKReaderPageItems::ApplyLanguage(UOKCharacterController* G,const FString& L
 	// The screen's own words (rail, titles, the pages it draws) wait for the next frame: showing the page again
 	// destroys the dropdown this can be called from, and that call is still inside its own callback.
 	AsyncTask(ENamedThreads::GameThread,[](){if(UOKReaderScreen* S=UOKReaderScreen::Shown())S->LanguageChanged();});
-	return true;
 }
 
 void UOKPageItemChoice::Selected(FString Option,ESelectInfo::Type SelectionType)
@@ -422,6 +459,11 @@ void UOKPageItemChoice::Selected(FString Option,ESelectInfo::Type SelectionType)
 	if(Key==LanguageKey)
 	{
 		OKReaderPageItems::ApplyLanguage(G,*Value);
+		return;
+	}
+	if(Key==MakerWordsKey)
+	{
+		OKReaderPageItems::ApplyOriginalWords(G,*Value==TEXT("original"));
 		return;
 	}
 	Write(G,{Edit(Key,MakeShared<FJsonValueString>(*Value))});

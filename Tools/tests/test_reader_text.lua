@@ -14,7 +14,8 @@ local lfs = require "lfs"
 
 local T = ok.test.suite("reader text")
 
-local LANGS = { "zh-TW", "zh-CN", "en" }
+-- ja：KK／KKS 介面的「原文」（原作捏人畫面的日文），讀卡器的 reader.* 一條不少，所以和另外三個一起檢。
+local LANGS = { "zh-TW", "zh-CN", "en", "ja" }
 local TABLE_DIR = "Content/IndependentResources/StreetSocialData/Localization/%s/ui_text.toml"
 local SKIP = { "StreetSocial", "Crowd", "Studio", "Interaction", "Paint", "OKHScene", "Tests/" }
 

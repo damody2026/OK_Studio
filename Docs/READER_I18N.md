@@ -166,6 +166,16 @@ root_ok     = "✓ mods/ found, {count, plural, one {# zipmod} other {# zipmods}
 已知缺口：簡體下目前套的是繁體那份字典（沒有簡體版）。
 `OKBoneControls.h`（ABMX 的 1190 個滑桿名）同理，而且它是產生出來的，手改會被蓋掉。
 
+## KK／KKS 介面的「中文／原文」（2026-12-21）
+
+KK 與 KKS 兩套介面（`FStyle::bMakerLayout`）可以切成**原文**：原作捏人畫面的日文。其他介面永遠照「語言」那一項。
+
+- **原文是第四張表 `ja`**：`Localization/ja/ui_text.toml`，**只有 `reader.*`**，一條不少（讀卡器問的每個 id 都有，`test_reader_text.lua` 四張表一起檢）。表外的 id（街區、`ui.*`）照 `Texts::table()` 退回 zh-TW。ok-rules 的 `TABLE_LANGS` 有 `ja`，玩家語言 `LANGS` 沒有：街區不會選到它。ja 沒有內建副本，資料夾不在就是空表（打包自檢 `package_studio_release.lua` 會查這個檔）。
+- **字的來源**：原作有同一個項目的，用原作的字（`ChaFileDefine.cs` 的捏人參數名、KKS `level3` 的 CustomScene 文字，整理在本機 `Saved/KKMakerLayout/kks_customscene_text.tsv`，原作資料，不進版控）；原作沒有的讀卡器功能是翻譯。原作本來就是英文的維持英文：滑桿旁的 `Reset`、KKABMX 等外掛加的分頁（Head、Upper Eyelashes、Eyes 2…，zh-TW 也是英文）。
+- **實際語言 = 原文開著 且 現在是 KK／KKS ？ `ja` : 選的語言**（`OKReaderText.cpp` 的 `ApplyWordsLanguage()`）。`OKReaderLanguage()` 回的是實際語言，`OKReaderChosenLanguage()` 是「語言」下拉選的那個（存檔、下拉的勾、`ok lang=` 都用它）。
+- **切換的地方**：KK／KKS 的 `設定 › 介面`（`pages.maker.json`）的「KK／KKS 介面文字」，鍵 `reader.maker_words`，值 `chinese`／`original`；存在 `Saved/CardReader/maker_words.txt`，命令列 `-ReaderWords=original|chinese` 蓋過它。換介面（`ok.ReaderUI use`）時 `OKReaderSetMakerSetShown()` 先改語言再建新畫面。
+- **主控台**：`ok.ReaderLang words original|chinese`；`ok.ReaderLang state` 印 `ok lang=<選的> words=<…> showing=<實際>`。
+- 兩種切換（語言、原文）走同一支 `OKReaderPageItems::WordsChanged()` 重寫下表那些字。
 ## 換語言時要重寫哪些字
 
 `設定 › 介面 › 語言` 一變，**開機時只建一次的 UMG／DreamGUI 控制項不會自己重畫**，要一支一支寫回去。
@@ -196,6 +206,7 @@ if(OKReaderSetLanguage(*Value))
 | 顯示字級／編輯欄寬那兩列 | `RefreshDisplayLabels()` |
 | 物理後端下拉 | `FillPhysicsBackendCombo()`（整份重建） |
 | 骨骼分類下拉 | `RefreshBoneCategoryLabels()` |
+| 眼型／眉型下拉（「眉型 0」…） | `RefreshFaceControls()`（2026-12-21 補上：以前換語言後一直留著舊字） |
 
 `UComboBoxString` 不能就地改某一列的字：整列重建後把 index 還原（`OKRelabelFirstOption`）。
 **換語言時 `AsyncTask` 延一幀**，否則在語言下拉自己的回呼裡重建它，會把自己拆掉。

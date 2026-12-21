@@ -1,5 +1,6 @@
 #include "OKReaderText.h"
 #include "OKBusyProgress.h"
+#include "OKReaderUi.h"
 
 #include "HAL/FileManager.h"
 #include "Misc/CommandLine.h"
@@ -25,6 +26,27 @@ void TellNative(const FString& Lang)
 	UE_LOG(LogTemp,Display,TEXT("Card reader text: native language <- %s (%s)"),*Lang,bKnown?TEXT("known"):TEXT("fell back to zh-TW"));
 }
 
+// The KK / KKS interface's 中文／原文 (OKReaderSetOriginalWords), and whether a maker set is up: together with the chosen
+// language they decide the language the words are in (ApplyWordsLanguage). The original's words are the "ja" table,
+// which ok-rules carries but offers no player (Tools/ok-rules/src/locale.rs TABLE_LANGS).
+FString MakerWordsFile(){return FPaths::ProjectSavedDir()/TEXT("CardReader/maker_words.txt");}
+const TCHAR* OriginalLang=TEXT("ja");
+FString GChosen=TEXT("zh-TW");
+bool GOriginalWords=false;
+bool GMakerSetShown=false;
+
+// Puts the words in the language the three above ask for. True when that changed it.
+bool ApplyWordsLanguage()
+{
+	const FString Want=GOriginalWords&&GMakerSetShown?FString(OriginalLang):GChosen;
+	if(OKStreetCppText().Lang==Want)return false;
+	OKStreetUseCppLanguage(Want);++GLanguageGeneration;
+	// The native library has no Japanese table: it keeps to zh-TW, and its rows carry ids the reader says in "ja".
+	TellNative(Want);
+	OKBusy::Relabel([](const FString& Text){return OKReaderRetranslate(Text);});
+	return true;
+}
+
 void ReadLanguage()
 {
 	if(GLanguageRead)return;
@@ -32,8 +54,14 @@ void ReadLanguage()
 	FString Lang;
 	if(!FParse::Value(FCommandLine::Get(),TEXT("ReaderLang="),Lang))FFileHelper::LoadFileToString(Lang,*LanguageFile());
 	Lang.TrimStartAndEndInline();
-	for(const auto& L:OKReaderLanguages())if(L.Key==Lang){OKStreetUseCppLanguage(Lang);TellNative(Lang);return;}
-	TellNative(OKStreetCppText().Lang);
+	GChosen=OKStreetCppText().Lang;
+	for(const auto& L:OKReaderLanguages())if(L.Key==Lang)GChosen=Lang;
+	FString Words;
+	if(!FParse::Value(FCommandLine::Get(),TEXT("ReaderWords="),Words))FFileHelper::LoadFileToString(Words,*MakerWordsFile());
+	GOriginalWords=Words.TrimStartAndEnd()==TEXT("original");
+	// The set the reader opens with is known before any word is asked for (its command line or saved choice).
+	GMakerSetShown=OKReaderUi::Active().Style.bMakerLayout;
+	if(!ApplyWordsLanguage())TellNative(OKStreetCppText().Lang);
 }
 
 // The rules the words come from: the ones already open in this process (the street, the one-on-one), else the reader's
@@ -109,17 +137,33 @@ const TArray<TPair<FString,FString>>& OKReaderLanguages()
 
 FString OKReaderLanguage(){ReadLanguage();return OKStreetCppText().Lang;}
 
+FString OKReaderChosenLanguage(){ReadLanguage();return GChosen;}
+
 bool OKReaderSetLanguage(const FString& Lang)
 {
 	ReadLanguage();
 	bool bKnown=false;for(const auto& L:OKReaderLanguages())bKnown|=L.Key==Lang;
 	if(!bKnown)return false;
-	TellNative(Lang);	// even when nothing else changes: the native side may not have been told yet
-	if(OKStreetCppText().Lang==Lang)return true;
-	OKStreetUseCppLanguage(Lang);++GLanguageGeneration;
-	FFileHelper::SaveStringToFile(Lang,*LanguageFile());
-	OKBusy::Relabel([](const FString& Text){return OKReaderRetranslate(Text);});
+	if(GChosen!=Lang){GChosen=Lang;FFileHelper::SaveStringToFile(Lang,*LanguageFile());}
+	// Even when nothing else changes the native side may not have been told yet.
+	if(!ApplyWordsLanguage())TellNative(OKStreetCppText().Lang);
 	return true;
+}
+
+bool OKReaderOriginalWords(){ReadLanguage();return GOriginalWords;}
+
+bool OKReaderSetOriginalWords(bool bOriginal)
+{
+	ReadLanguage();
+	if(GOriginalWords!=bOriginal){GOriginalWords=bOriginal;FFileHelper::SaveStringToFile(FString(bOriginal?TEXT("original"):TEXT("chinese")),*MakerWordsFile());}
+	return ApplyWordsLanguage();
+}
+
+bool OKReaderSetMakerSetShown(bool bMakerSet)
+{
+	ReadLanguage();
+	GMakerSetShown=bMakerSet;
+	return ApplyWordsLanguage();
 }
 
 int32 OKReaderLanguageGeneration(){return GLanguageGeneration;}

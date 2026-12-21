@@ -7,7 +7,7 @@
 //! The language and region come from the request (`scope`, set for every request by `Rules::eval`); money goes in as an
 //! argument already formatted by `money` (the region's currency: "NT$1,200", "¥45", "$1.99").
 use crate::icu::{self, Arg};
-use crate::locale::{Texts, FALLBACK_LANG, LANGS, REGIONS};
+use crate::locale::{Texts, FALLBACK_LANG, REGIONS, TABLE_LANGS};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::RwLock;
@@ -33,7 +33,7 @@ fn leak(s: &str) -> &'static str {
 /// thousand short strings), so `t` can hand out `&'static str`.
 pub fn install(texts: &Texts) {
     let mut all = HashMap::new();
-    for lang in LANGS {
+    for lang in TABLE_LANGS {
         let mut table = Table::new();
         for (k, pattern) in texts.table(lang, "") {
             let plain = icu::format(&pattern, lang, &icu::Args::new());
@@ -71,7 +71,7 @@ pub struct Scope {
 }
 
 pub fn scope(lang: &str, region: &str) -> Scope {
-    let l = LANGS.iter().copied().find(|x| *x == lang).unwrap_or(FALLBACK_LANG);
+    let l = TABLE_LANGS.iter().copied().find(|x| *x == lang).unwrap_or(FALLBACK_LANG);
     let g = REGIONS.iter().copied().find(|x| *x == region).unwrap_or("CN");
     Scope { lang: LANG.with(|c| c.replace(l)), region: REGION.with(|c| c.replace(g)) }
 }

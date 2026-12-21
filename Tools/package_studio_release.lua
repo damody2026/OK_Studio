@@ -456,6 +456,8 @@ DIRTY_AT_PREFLIGHT = {}
       "Config/UncensorSelector.cfg",                                                   -- body choice for a card with no game beside it
       "Content/IndependentResources/StreetSocialData/name_overrides.json",             -- the name the reader calls her
       "Content/IndependentResources/StreetSocialData/Localization/zh-TW/ui.toml",       -- the ramp names on 設定／光影
+      -- KK / KKS 原文: without it the switch takes and every word stays zh-TW (ok-rules has no built-in copy of "ja").
+      "Content/IndependentResources/StreetSocialData/Localization/ja/ui_text.toml",
     }) do need(rel, "loose reader data missing") end
   if not program then
     for _, rel in ipairs({ "Content/IndependentResources/base_v1/sources.okidx", "Content/IndependentResources/base_v1/anims",

@@ -1,3 +1,12 @@
+## 2026-12-21 眼型／眉型下拉换语言后一直留着旧字；KK 的「Reset」被挤成两行（e-dreamui）
+
+**症状**：做 KK／KKS「原文」时截图看到：切成原文后，右栏表情的眉型／眼型下拉还是「眉型 0」「眼型 0」（中文），其他字都已是日文。这不是原文才有的问题：换「语言」本身也一样（英文下也留着中文），只是之前没人截到这一格。另外原文的滑桿重设钮是原作的「Reset」，在 KK／KKS 54 宽的格子里断成「Res／et」。
+
+**原因**：`RefreshFaceControls()` 在填选项时用 `OKReaderT` 写「眉型 %d」，但只在模型换了时才重填；换语言要重写的那张清单（`Docs/READER_I18N.md`「换语言时要重写哪些字」）漏了它。宽度是照中文「重設」两个字量的。
+
+**修法**：`OKReaderPageItems::WordsChanged()`（语言与原文共用）多叫一次 `RefreshFaceControls()`，清单补一列；KK／KKS 的 `RowResetWidth` 54→66。
+
+**验证**：KKS 读卡器 `ok.ReaderLang words original` 后截图，下拉随着变；KK 重开后「Reset」一行。截图：`E:\OpenKoikatsu\Saved\KKMakerLayout\maker_words_original_kk.png`、`…_kks.png`（本机，不进版控）。
 ## 2026-12-21 舊 OK 卡碰到開卡的新問題（body_paint）就整張重轉：改成「補齊」，原有資料與答案逐筆不動
 
 **症狀**：`525bc2e1a` 加了 body_paint，開卡多問一個舊 OK 卡沒錄的問題（例如 C048／C049 的 `[DeathWeasel]Birthmarks`）。讀卡器降級顯示（沒有彩繪），verify 失敗。`--oklib card`／`remake` 對這種卡先試 `refresh_edited_ok_card`（從卡自己的資料開），因為新問題而失敗，就**整張從卡片資料重轉**：所有答案與錄下的位元組重做，本機 mods 有什麼不同就改了她，本機少了某個 mod 就少部件。

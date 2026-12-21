@@ -8,10 +8,22 @@
 // itself when nothing has (a private copy of the DLL, as the one-on-one does), on the first word asked for.
 // Without the rules the id itself is shown, so a missing table never hides a control.
 
-// The reader's language: -ReaderLang=<lang>, else what was last chosen (Saved/CardReader/language.txt), else zh-TW.
+// The language the words are in now: the chosen one (OKReaderChosenLanguage), or "ja" -- the original games' Japanese --
+// while the KK / KKS interface shows 原文 (OKReaderOriginalWords). Code that picks words or readings by language asks this.
 FString OKReaderLanguage();
+// The language the person chose: -ReaderLang=<lang>, else what was last chosen (Saved/CardReader/language.txt), else
+// zh-TW. Always one of OKReaderLanguages: the settings' language list and ok.ReaderLang show this one.
+FString OKReaderChosenLanguage();
 // Sets (and keeps) the reader's language; the words asked for afterwards are in it. False: not one of OKReaderLanguages.
 bool OKReaderSetLanguage(const FString& Lang);
+// The KK / KKS interface's words: 中文 (the chosen language, false) or 原文 (true: the original maker's Japanese, the
+// "ja" table). Kept in Saved/CardReader/maker_words.txt. It only takes effect while a maker set (FStyle::bMakerLayout) is
+// up; every other set keeps the chosen language. True from the setter: the language the words are in changed, so the
+// screen has to be written again (OKReaderPageItems::Relabel*).
+bool OKReaderOriginalWords();
+bool OKReaderSetOriginalWords(bool bOriginal);
+// The reader switched to or away from a maker set (UOKReaderScreen::SwitchTo). True: the words' language changed.
+bool OKReaderSetMakerSetShown(bool bMakerSet);
 // The languages the tables have: code and the language's own name.
 const TArray<TPair<FString, FString>>& OKReaderLanguages();
 // Changes each time the language does (callers rebuild text they cached).

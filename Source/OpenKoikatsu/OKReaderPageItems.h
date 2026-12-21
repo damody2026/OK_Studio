@@ -36,6 +36,12 @@ namespace OKReaderPageItems
 	// Switch the reader's language and write every built-once word again (the settings dropdown and
 	// ok.ReaderLang both call this). False: not one of OKReaderLanguages.
 	bool ApplyLanguage(class UOKCharacterController* G,const FString& Lang);
+	// The KK / KKS interface's 中文 (false) or 原文 (true), and every built-once word written again when that moved the
+	// words' language (the settings item reader.maker_words and ok.ReaderLang words both call this).
+	bool ApplyOriginalWords(class UOKCharacterController* G,bool bOriginal);
+	// The words' language moved (a language, 中文／原文, or a switch to or from a maker set): every built-once word of
+	// every gallery, panel and the screen written again.
+	void WordsChanged();
 	// A reader action by name: what a button item, the pages' own_buttons and (later) mods run.
 	bool IsKnownAction(const FString& Action);
 	bool RunAction(UOKCharacterController* G,const FString& Action,FString& Error);

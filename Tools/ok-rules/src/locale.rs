@@ -10,7 +10,12 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// The languages a player picks (the street's settings list them).
 pub const LANGS: [&str; 3] = ["zh-TW", "zh-CN", "en"];
+/// Every language with a text table: LANGS, and "ja", the original games' Japanese. "ja" is not a player language: the
+/// card reader asks for it only while its KK / KKS interface is set to 原文 (the words of the original maker), and its
+/// table holds only the reader's ids (Localization/ja/ui_text.toml); every other id falls back to zh-TW.
+pub const TABLE_LANGS: [&str; 4] = ["zh-TW", "zh-CN", "en", "ja"];
 pub const REGIONS: [&str; 3] = ["TW", "CN", "US"];
 pub const FALLBACK_LANG: &str = "zh-TW";
 
@@ -32,7 +37,7 @@ const BUILTIN: [(&str, [&str; 7]); 3] = [tables!("zh-TW"), tables!("zh-CN"), tab
 /// The language a request asks for (an unknown or missing one is zh-TW).
 pub fn lang(r: &Value) -> &str {
     let l = r.get("lang").and_then(Value::as_str).unwrap_or(FALLBACK_LANG);
-    LANGS.iter().copied().find(|x| *x == l).unwrap_or(FALLBACK_LANG)
+    TABLE_LANGS.iter().copied().find(|x| *x == l).unwrap_or(FALLBACK_LANG)
 }
 
 /// The region a request plays in (an unknown or missing one is CN: the money of saves made before regions).
@@ -122,7 +127,9 @@ impl Texts {
     pub fn load(dir: Option<&Path>) -> Result<Texts, String> {
         let mut texts = Texts::default();
         let root = dir.and_then(Path::parent).map(|d| d.join("Localization"));
-        for (lang, builtin) in BUILTIN {
+        for lang in TABLE_LANGS {
+            // "ja" has no copy in the DLL: without its folder it is empty and every id falls back to zh-TW.
+            let builtin: &[&str] = BUILTIN.iter().find(|(l, _)| *l == lang).map(|(_, b)| &b[..]).unwrap_or(&[]);
             let mut table = BTreeMap::new();
             let folder = root.as_ref().map(|r| r.join(lang)).filter(|f| f.is_dir());
             let mut files: Vec<_> = folder.iter().flat_map(|f| std::fs::read_dir(f).into_iter().flatten().flatten()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "toml")).collect();
@@ -444,6 +451,26 @@ fn text_of(r: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// "ja" (the reader's 原文) is a table language but not a player one; it holds the reader's ids and anything it does
+    /// not have is zh-TW's, so a street sentence asked for in "ja" never shows a bare id.
+    #[test]
+    fn ja_is_the_readers_original_words_over_zh_tw() {
+        assert!(!LANGS.contains(&"ja") && TABLE_LANGS.contains(&"ja"));
+        assert_eq!(lang(&json!({"lang": "ja"})), "ja");
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Content/IndependentResources/StreetSocialData/rules"));
+        let texts = Texts::load(Some(dir)).expect("tables load");
+        assert!(texts.sources.iter().any(|s| s.replace('\\', "/").contains("Localization/ja/")), "the ja folder was not read: {:?}", texts.sources);
+        // An id of the original maker's words: Japanese, not the Chinese.
+        let ja = texts.t("ja", "reader.page.face", &[]);
+        assert_ne!(ja, texts.t("zh-TW", "reader.page.face", &[]), "reader.page.face is not in the ja table");
+        // A street id the ja table does not carry: zh-TW's.
+        assert_eq!(texts.t("ja", "ui.saves.load", &[]), texts.t("zh-TW", "ui.saves.load", &[]));
+        // Every reader id of zh-TW is in ja (the reader screen is translated whole), and nothing else is.
+        let zh: Vec<_> = texts.table("zh-TW", "reader.").into_keys().collect();
+        let missing: Vec<_> = zh.iter().filter(|k| texts.own("ja", k).is_none()).collect();
+        assert!(missing.is_empty(), "{} reader ids are not in ja, e.g. {:?}", missing.len(), &missing[..missing.len().min(10)]);
+    }
 
     #[test]
     fn a_call_is_wei_not_feed() {

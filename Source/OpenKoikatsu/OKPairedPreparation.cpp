@@ -287,7 +287,7 @@ void UOKCharacterController::PreparePairSelection(int32 I){
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKPairCatalogueLabelLanguageTest, "OpenKoikatsu.Pair.CatalogueLabelLanguage", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FOKPairCatalogueLabelLanguageTest::RunTest(const FString&)
 {
-	const FString Was=OKReaderLanguage();
+	const FString Was=OKReaderChosenLanguage();
 	auto Row=MakeShared<FJsonObject>();
 	Row->SetStringField(TEXT("category"),TEXT("AnimationInfo_01"));
 	Row->SetNumberField(TEXT("id"),7);
