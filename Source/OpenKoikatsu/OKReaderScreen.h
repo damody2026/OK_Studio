@@ -23,6 +23,18 @@ class UPanelWidget;
 class FJsonValue;
 class FJsonObject;
 
+// The options of a choice control, for a refusal ("not one of the choices: a | b | c"): a caller of ui_set／the control
+// channel that names an option the control does not have learns which it has instead of guessing again. At most 40
+// are written (a catalogue combo has thousands), with how many there are in all.
+inline FString OKChoiceList(const TArray<FString>& Options)
+{
+	constexpr int32 Shown=40;
+	TArray<FString> Head(Options.GetData(),FMath::Min(Options.Num(),Shown));
+	FString Out=FString::Join(Head,TEXT(" | "));
+	if(Options.Num()>Shown)Out+=FString::Printf(TEXT(" | ... (%d in all)"),Options.Num());
+	return Options.IsEmpty()?FString(TEXT("(none)")):Out;
+}
+
 // The card reader's DreamGUI screen (DUI/Reader/ReaderScreen.dui) and its controls (DUI/Reader/Controls/*.dui).
 //
 // The character controller (UOKCharacterController) keeps its UMG widgets as the model: every handler, the save
@@ -143,6 +155,8 @@ private:
 	TArray<int32> OptionMap;
 	FString ShownFilter;
 	int32 ShownSourceCount=-1;
+	// The UMG selection the filtered list was made for (it is kept in that list; see Sync).
+	int32 ShownSelected=INDEX_NONE;
 	TWeakObjectPtr<class UTexture> ShownTexture;
 };
 

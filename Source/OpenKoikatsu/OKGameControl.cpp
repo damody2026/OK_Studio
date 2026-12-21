@@ -168,7 +168,11 @@ bool SetValue(UWidget* W,const TSharedPtr<FJsonValue>& V,FString& Error)
  double N=0;bool B=false;FString T;
  if(auto* S=Cast<USlider>(W)){if(!V->TryGetNumber(N)||N<S->GetMinValue()||N>S->GetMaxValue()){Error=TEXT("number in range required");return false;}S->SetValue(N);S->OnValueChanged.Broadcast(N);}
  else if(auto* Spin=Cast<USpinBox>(W)){if(!V->TryGetNumber(N)){Error=TEXT("number required");return false;}Spin->SetValue(N);Spin->OnValueChanged.Broadcast(N);Spin->OnValueCommitted.Broadcast(N,ETextCommit::OnEnter);}
- else if(auto* C=Cast<UComboBoxString>(W)){if(!V->TryGetString(T)||C->FindOptionIndex(T)==INDEX_NONE){Error=TEXT("not one of the choices");return false;}auto Changed=C->OnSelectionChanged;C->OnSelectionChanged.Clear();C->SetSelectedOption(T);C->OnSelectionChanged=Changed;C->OnSelectionChanged.Broadcast(T,ESelectInfo::OnMouseClick);}
+ else if(auto* C=Cast<UComboBoxString>(W)){if(!V->TryGetString(T)||C->FindOptionIndex(T)==INDEX_NONE){
+   // The choices go into the refusal: a caller that asked for one that is not there (094 has four outfits, not seven:
+   // a sweep asked for 服裝 7 for 90 s and read the silence as a locked combo, 2026-12-18) sees what it could ask for.
+   TArray<FString> Options;for(int32 I=0;I<C->GetOptionCount();++I)Options.Add(C->GetOptionAtIndex(I));
+   Error=TEXT("not one of the choices: ")+OKChoiceList(Options);return false;}auto Changed=C->OnSelectionChanged;C->OnSelectionChanged.Clear();C->SetSelectedOption(T);C->OnSelectionChanged=Changed;C->OnSelectionChanged.Broadcast(T,ESelectInfo::OnMouseClick);}
  else if(auto* Check=Cast<UCheckBox>(W)){if(!V->TryGetBool(B)){Error=TEXT("true or false required");return false;}Check->SetIsChecked(B);Check->OnCheckStateChanged.Broadcast(B);}
  else if(auto* Box=Cast<UEditableTextBox>(W)){if(!V->TryGetString(T)){Error=TEXT("text required");return false;}auto Changed=Box->OnTextChanged;Box->OnTextChanged.Clear();Box->SetText(FText::FromString(T));Box->OnTextChanged=Changed;Box->OnTextChanged.Broadcast(Box->GetText());Box->OnTextCommitted.Broadcast(Box->GetText(),ETextCommit::OnEnter);}
  if(auto* G=W->GetTypedOuter<UOKCharacterController>())G->ApplyPendingEditorMods();

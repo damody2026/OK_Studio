@@ -148,6 +148,15 @@ swisseditor 部署补测时，第二次启动的读卡器（pid 84596）被别�
 ## 2026-12-21 交接包 DUI 只过离线 parser，进 DreamGUI 编译器后一串错，且实机文字全透明
 
 UI 交接包（`ref/UI_handoff_20261220.zip`）的 7 个 .dui 只跑过离线 parser。部署时：use 路径以 DUI/ 为根、面板槽没有 Middle、组件要 use … as、事件名 OnNavigate 与基类函数同名、组件事件参数不能经 emit 转发——都是编译器才抓得到的。最坑的两个：①色码写成 #AARRGGBB（#FF000000），DreamGUI 读 #RRGGBBAA，墨色变成完全透明，check／compile／layout 全绿，**只有实机看得出来**；②emit X(i, <Native.Slider>.Value) 单档编译过，但依赖它的组件一重编（批次编译、读卡器载入时）就报 DUI5023，连带整个主壳类坏掉。修正：色码改 #RRGGBBAA；emit 改送 prop。教训：别人的 .dui 编过不算数，要在读卡器里开起来看一眼；批次编译（`build_reader_ui.lua`）与单档 dui.ps1 compile 结果可能不同，以批次与实机为准。见 [DEPLOY_REPORT_UI_20261221.md](DEPLOY_REPORT_UI_20261221.md)。
+## 2026-12-21 HairDeck「請先選參考圖」的修正只查了空字串，按鈕送來的不是空字串
+
+12-18 走查 C12 的修正在 `GenerateHairDeckHair` 開頭加了「輸入是空字串就說請先選一張」。但讀卡器的按鈕傳的是 `HairDeckImage`，而它沒填時早已被 `ConvertRelativePathToFull` 轉成目前資料夾的完整路徑（`D:/PhysX/UE5.8/Engine/Binaries/Win64/`），所以空值檢查永遠過得去，複驗時訊息照舊。修正：去掉引號後是空的、或是一個資料夾，都算沒選（`131944283`）。教訓：修 UI 訊息要從那顆按鈕實際按一次驗，不能只看函式的參數假設。
+## 2026-12-21 人物編輯器走查：兩次誤報都是腳本沒讀回應（094「服裝下拉鎖住」、B6「第 21 欄改不了顏色」）
+
+- **094**：隨機開卡腳本對每張卡切「服裝 7」。094 是 KKS 卡，只有 4 套，`/widget` 每次都回 `not one of the choices`，腳本沒讀回應、只等日誌出現 `OK load3d card=`，等了 90 秒就報「開完卡下拉被鎖」。協調者據此去讀 `OutfitCombo->SetIsEnabled(!bBusy)`，白查一輪。重開 094 三次：busy=false、下拉可用，切第 4 套 7.4 秒。
+- **B6**：在「飾品顏色與位置」搜「額外 顏色」「額外飾品 色」都是 0 項，就報「第 21 欄以後沒有顏色可改」。顏色列其實叫「飾品欄 21／顏色層 1／紅」，標題的「額外飾品」不在列名裡。搜「21」展開那 36 項就看得到；改顏色層 1 的綠、藍為 0.1，蝴蝶結變紅。
+- **修正**：送出指令一定讀回應，`ok:false` 就停下來報錯，不要拿「後來有沒有發生」代替「有沒有被接受」。搜尋得到 0 項時，換成列名裡一定有的字（欄號）再搜一次，才能說「沒有」。
+- **順手補上**：拒絕選項的訊息現在會列出可選值（`OKChoiceList`：`OKGameControl.cpp` 的 UMG 下拉、`OKReaderScreen.cpp` 的 DreamGUI 下拉），送錯的人看得到能送什麼。測試 `Tools/tests/test_ui_set_choice_refusal.lua <pid>`；反面測試是對舊 stage `StudioFull-20261218-eb4887ce` 跑，第 2 條 FAIL（訊息只有 `not one of the choices`）。
 ## 2026-12-21 原生试听编译找不到 `studio_sounds`（E0433）
 
 UE 链接的 Rust 库关闭了会重复链接 Vorbis 的 `studio-sounds` 功能。试听通过原有的本地 `ok-extract` 查找规则调用带该功能的工具，在子进程转换原作 FSB，UE 继续用已有的音频播放器。角色卡打开流程未调用该转换。

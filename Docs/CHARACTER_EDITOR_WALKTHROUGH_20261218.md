@@ -72,8 +72,29 @@
 | C6 log | 協調者說已修 | **未複驗** | |
 | B3、B6、C13（原 B4）、C9、C16 | 已派，未說修好 | — | 等修好的 tag |
 
-## 隨機開卡 100 張（12-18 02:34～04:00，stage `StudioFull-20261218r`）
+## 複驗（12-21，stage `StudioFull-20261218-eb4887ce` 與 HEAD 編輯器 `-game`）
 
+| # | 結果 |
+|---|---|
+| B6 額外配件欄顏色 | **撤銷，我的錯**：顏色列在，叫「飾品欄 21／顏色層 1／紅」，標題的「額外飾品」不在列名裡，當時搜「額外 顏色」才是 0 項。改第 21 欄顏色層 1 的綠、藍為 0.1 → 套用，蝴蝶結變紅（`78600-0004.png`、`0005.png`）。參數表裡也有（`plugins.MoreAccessories.a1.@additionalAccessories.xml.20.color0r` 等），C15 的「讀不到」一併撤銷。**但簡體／英文畫面確實有 bug**（F 組 12-21）：「饰品颜色与位置」頁靠標籤裡的繁體「飾品」篩選，簡體寫「饰品」，只存在 MoreAccessories XML 的額外欄整批被篩掉；F 樹 `4c3cdcda2` 已修（簡體也列出、「部位」多「额外配件栏 N」、四個顏色層合成顏色行），C9 欄名同一提交 |
+| B3 格子名稱 | **已複驗**：格子顯示真名（「セーラータイプ · 原始遊戲」）。新 C18：名字長的換三行，壓到下一列縮圖上 |
+| C16 遊戲目錄 | **已複驗**：第二次開 stage 的 `OKGameRoot.ini` 仍是 `D:/KoikatuSunshinezz` |
+| 094 服裝下拉 | **不是 bug，我的錯**：094 只有 4 套，腳本送「服裝 7」被拒，沒讀回應就當成鎖住。重開三次各等 15 秒：busy=false、下拉可用，切第 4 套 7.4 秒。順手修：送不存在的選項時拒絕訊息列出可選值（`16814a0bf`，測試 `Tools/tests/test_ui_set_choice_refusal.lua`） |
+| 031／092 臉偏黃、鼻影 | 不是 MaterialEditor：兩張卡的臉部 ME 18 條完全一樣（41 條差的都在頭髮、衣服、配件）。原因是 **KK1 卡（099、097）的臉走了 legacy 近似**：base_kk1 的 `cf_m_face_create` 是 KK 的 `Shader Forge/create_head`，舊程式只認 KKS 的 `Koikano/create_skinface`（日誌 `FACECREATE-REJECT`），legacy 不畫腮紅、唇線、彩繪、痣 ⇒ 099／097 臉偏白、嘴鼻淡；KKS 存的 031／092 是對的那一邊。`525bc2e1a` 已改 `face_create_source.rs`，HEAD 編輯器四張都走 `create_skinface`，031≈099、092≈097（`Saved/EditorWalk1218/repro/shots/faces_head.png`）。17:42 用 HEAD 編輯器帶 `-GameRoot=D:/KoikatuSunshinezz`（`1329c4d79`，不改共用設定）再拍一次，四張都走 `create_skinface`，兩對一致（`Saved/EditorWalk1218/repro/shots/faces_d.png`）。**結案**：12-18 stage 的舊程式讓 KK1 卡臉走 legacy，`525bc2e1a` 已修 |
+| C18 格子標題 | **已修**（`8b7101f5d`）：一行加省略號，不再壓到下一列 |
+| C2 自己的外掛區段被列成未知 | **已複驗**：卡 A 開卡沒有「尚未支援的外掛區段」提示（`plugins.rs` `NOT_A_GAP`） |
+| C10 色碼框 | **已複驗**（衣服›顏色與設定的 `#E6E6E6FF`）：單擊點進去就全選，打 `#00FF00FF` 直接取代。雙擊仍是「選取點到的那個字」（`#` 不算字，結果 `##00FF00FF`）——那是 Slate／UMG 文字框的標準手勢（DreamGUI `UITextInput::OnPointerDoubleClick`），不改 |
+| B2 換款式耗時（12-21 量） | 031 原作卡換上衣三次：點下到 `OK load3d result` 10.0／6.0 秒，第三次相近。編輯卡片本身 0.1 秒（`OK appearance apply timings` native=81～166 ms），**其餘全是整張重開**：`extract_session` 7.9／4.7 秒、texture_prepare 0.5 秒、遊戲執行緒約 1 秒。重開裡最大的一段是 `base: head textures` 2.2 秒（換的是上衣，頭部照樣重讀：`meshes_for_maindata` 2.3 秒 ×7、`zipmod_one_unity3d_uncached` 0.86 秒 ×15），其次 prefetch 0.73 秒。原作卡沒有可攜快照，所以走不了增量更新（log：`live appearance requires a portable snapshot`）。量測時另有一個 Unreal（e-cardload）在跑，數字受干擾。要再快得動 ok-extract（只重抽換掉的那件），協調者 12-21 決定不做增量換件（見下一列） |
+| B2 結論（12-21 協調者定案） | **換款式＝整張重開，6～10 秒**，這是現況，不另做增量。它的速度靠冷開路徑優化，由 e-cardload 負責（重開裡最大的 `base: head textures` 2.2 秒已轉給它）。**給之後想做增量換件的人**：①現有增量機制（`appearance/live_head.rs` 的 `Context`／`prepare`／`prepare_geometry`，C++ `ApplyPreparedAppearance`／`ApplyPreparedGeometry`，`AKKPreviewActor::ApplyHeadTextureCandidate`／`ApplyAccessoryGeometryCandidate`）只認舊格式可攜快照卡（APNG 帶 `okPv`）；現在的 OK 卡（`okLc`）與原作卡都沒有，`Context::new` 回 `live appearance requires a portable snapshot`，實測 OK 卡 `CrowdAPNG/C001` 換配件仍整張重開 13.8 秒。②配件幾何那條還有開關 `OK_APPEARANCE_GEOMETRY=1`（註解「實畫面驗收後才啟用」），**從未驗收**。③衣服沒有任何增量路徑；上衣與內搭提供身體 `_AlphaMask`（`clothes_texture.rs` `body_mask_for_alpha_state`），換它們本來就動到身體 |
+| B1 外觀目錄每次重建 | **已複驗**：同一個遊戲目錄第一次建索引 `archives read=7352`、`active=1593ms`；之後每次啟動 `read=0 reused=7352`、`active=1201～1450ms`，不再整個重讀。另有背景 `strip_all_migrations` 1.7～2.2 秒（不擋畫面） || C11 頭髮頁殘留 | **已複驗**（從臉頁切過去）：沒有殘留、沒有「正在建立外觀目錄」 |
+| C12 HairDeck 沒選參考圖 | 12-18 的修正沒生效（按鈕傳的是早已轉成資料夾路徑的 `HairDeckImage`），**已修**（`131944283`）：「請先選一張參考圖」 |
+| C14 光影頁搜尋框 | **已複驗**：它是陰影風格下拉的篩選，提示改成通用的「搜尋（名稱或編號…）」，不是錯放 |
+| C19（新）下拉篩選到 0 項時顯示空白 | **已修**（`46192e8e4`）：目前選的那項一律留在清單最前 |## 隨機開卡 100 張（12-18 02:34～04:00，stage `StudioFull-20261218r`）
+| C3 臉部鏡頭疊身高尺 | **已複驗**：臉部鏡頭不再畫身高尺（`86452-0005.png`） |
+| C6 log 洗版 | **已複驗**：12-21 一段 9136 行的 log 裡「OK display filter set lut」只有 1 行 |
+| C8 空檔名警告 | 12-21 仍在（每次建款式格子 11 行，對應沒有縮圖的格子），**已修**：`CachedThumb` 擋掉空路徑，複驗 0 行 |
+| C7 工作室「返回標題」 | 未改：在 OK Studio（`SOKStudioPanel.h`），交給 F 組 |
+| C17 1 對 1 進場台詞 | 未複驗（對話內容由 AI 產生） |
 - 卡：`D:\KoikatuSunshinezz\UserData\chara\female` 依檔名排序後用 `System.Random(20261218)` 洗牌取前 92 張，加上 `E:\OpenKoikatsu\ref\png` 全部 8 張（不足 20 張）；複製成 `E:\OpenKoikatsu\Saved\Integration-20261217\sweep100\cards\001.png`～`100.png`，清單 `list.json`。
 - 同一個讀卡器連續開、不重啟（每 slot 一個讀卡器，共四趟）。`OK_LOAD_PROFILE=1`；每張記 `open_ms`／`texture_prepare_ms`／`pair_catalogue_ms`、load3d→result、前一張是誰（`rows2.jsonl`；1～26 第一輪沒有 profile，在 `rows.jsonl`）。
 - 結果：**100 張沒有當機、都出角色、`OUR BUG` 0 行**。load3d→result 比 `open_ms` 多 5 秒以上的 0 張（最多 3.3 秒）；開卡最慢 095 19.6 秒、091 15.4 秒、078 15.0 秒，都是 Rust 開卡本身。第一輪 015 的 29.7 秒之後沒重現（4.3 秒）。
@@ -96,6 +117,7 @@
 | C14 | 設定／光影 | 「陰影風格」上方多一個搜尋框，提示文字是「搜尋動作（名稱或編號，空格隔開多個詞）」，跟這頁無關 | `71000-0016.png` |
 | C15 | 配件 21 欄以後 | 新增的額外配件欄不在參數表（`reader_call parameters`），MCP／外部 AI 讀不到也改不到；畫面上位置改得到、顏色改不到（顏色升 B6） | — |
 | C16 | 設定／遊戲目錄 | 遊戲目錄存在每個 stage 自己的 `Saved/Config/Windows/GameUserSettings.ini`（`[OKGameRoot]`）。`Editor1218A` 第一次開時頁面顯示全小寫 `d:/koikatusunshinezz`（像是自動偵測），但沒寫進設定檔；下一次開就變「未設定」、開卡紅字「沒有設定遊戲資料夾」。手動打一次按 Enter 才存下來。換新版（新 stage）也會丟掉這項設定 | `5448-0001.png`、`5448-0002.png` |
+| C18 | 衣服／外觀選擇格子（classic UI） | 名字長的格子標題換三行，壓到下一列的縮圖上；其他四套 UI 的格子早就有兩行上限加省略號，classic 沒有。已補 DUI/Reader/Controls/PickTile.dui（12-21） | 78600-0006.png |
 | C17 | 1 對 1 進場台詞 | 進場她說「怎麼突然換上制服？」，身上是她自己的衣服（藍上衣、短裙），不是制服 | `72936-0003.png` |
 | C6 | log | 讀卡器每秒寫 4 行「OK display filter set lut=…」，3 小時的 log 4 MB 大半是它，蓋住別的訊息 | 同上 log |
 | C5 | 存成 KKS 卡 | 檔案寫在 stage 自己的 `Windows/OpenKoikatsu/Saved/EditedCards/`（打包版裡就是套件資料夾深處），檔名是雜湊；訊息只說「身材、臉部與骨骼調整已寫入」，實際顏色與配件也有寫（重開 0 項不同），訊息少講 | 截圖 `54140-0002.png` |

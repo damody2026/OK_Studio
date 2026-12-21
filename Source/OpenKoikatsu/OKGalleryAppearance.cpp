@@ -840,6 +840,9 @@ UTexture2D* UOKCharacterController::EyeOverlayThumb(const FString& Png){
 // one.
 static TAutoConsoleVariable<int32> CVarAppearanceThumbCacheMax(TEXT("ok.AppearanceThumbCacheMax"),128,TEXT("Picker thumbnails kept in the cache: N the N most recently used (default 128, four pages), 0 no limit."));
 UTexture2D* UOKCharacterController::CachedThumb(const FString& Path){
+ // An item with no thumbnail comes back with an empty path. Reading "" wrote "LogStreaming: Warning: Failed to read
+ // file '' error." once per such tile, eleven times a page (walkthrough C8, still there 2026-12-21).
+ if(Path.IsEmpty())return nullptr;
  UTexture2D* T=nullptr;
  if(TObjectPtr<UTexture2D>* Cached=AppearanceThumbCache.Find(Path))T=Cached->Get();
  if(!T&&(T=Thumbnail(Path))!=nullptr){AppearanceThumbCache.Add(Path,T);++AppearanceThumbDecodes;}
