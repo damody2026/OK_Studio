@@ -347,6 +347,9 @@ TArray<FString> UOKCharacterController::OkClothesFolders() const{
   FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()/TEXT("UserData/okclothes")),
   FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()/TEXT("UserData/coordinate"))
  };
+ // The save folder's old default (Saved/EditedCards, before MyCards, C5 2026-12-21): what was saved there before
+ // the move is still listed. Only when it exists, so a fresh install does not grow an empty folder.
+ if (const FString Old = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/TEXT("EditedCards")); FPaths::DirectoryExists(Old)) Folders.AddUnique(Old);
  if (const FString& Root = UKKGameRoot::Get()->Root; !Root.IsEmpty()) Folders.Add(Root/TEXT("UserData/coordinate"));
  return Folders;
 }

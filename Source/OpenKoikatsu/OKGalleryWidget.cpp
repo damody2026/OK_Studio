@@ -592,6 +592,11 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	static_cast<UOKCharacterController*>(this)->OKTip(KksSave,TEXT("reader.editor.save_kks_tip"));
 	KksSave->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnSaveKks);
 	ShapeCol->AddChild(KksSave);
+	UButton* SaveFolder=WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(),TEXT("EditorOpenSaveFolder"));
+	UTextBlock* SaveFolderLabel=WidgetTree->ConstructWidget<UTextBlock>();
+	static_cast<UOKCharacterController*>(this)->OKSay(SaveFolderLabel,TEXT("reader.editor.open_save_folder"));SaveFolder->SetContent(SaveFolderLabel);StylePoseButton(SaveFolder);
+	SaveFolder->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnOpenCardSaveFolder);
+	ShapeCol->AddChild(SaveFolder);
 	OutfitCombo = WidgetTree->ConstructWidget<UOKComboBoxString>(UOKComboBoxString::StaticClass(), TEXT("OutfitCombo"));
 	OutfitCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this), &UOKCharacterController::OnOutfitSelected);
 	USizeBox* OutfitBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("OutfitBox"));
@@ -883,7 +888,7 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	OutputDirectoryInput = WidgetTree->ConstructWidget<UEditableTextBox>(UEditableTextBox::StaticClass(), TEXT("OutputDirectory"));
 	OutputDirectoryInput->SetHintText(FText::FromString(OKReaderT(TEXT("reader.editor.save_folder"))));
 	const FString Output = GetDefault<UKKCardWorkspace>()->OutputDirectory;
-	OutputDirectoryInput->SetText(FText::FromString(Output.IsEmpty() ? FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("EditedCards")) : Output));
+	OutputDirectoryInput->SetText(FText::FromString(Output.IsEmpty() ? UOKCharacterController::DefaultCardFolder() : Output));
 	Right->AddChild(OutputDirectoryInput);
 	CopyZipmodsCheck = WidgetTree->ConstructWidget<UCheckBox>(UCheckBox::StaticClass(), TEXT("CopyLocalZipmods"));
 	UTextBlock* CopyText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());

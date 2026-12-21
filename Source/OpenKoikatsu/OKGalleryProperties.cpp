@@ -57,6 +57,20 @@ bool IsKksMakerTransform(const FString& Key)
 }
 }
 namespace {
+// Which channel of a colour a key is (0..3: r, g, b, a) and the colour it belongs to (Prefix), or INDEX_NONE. Three
+// spellings: the card's own `….color.0.2` (last part 0..3), named channels `….r`, and MoreAccessories' XML attributes
+// `….xml.20.color0r` (layer and channel in one name). Without the third, an XML-only extra slot's sixteen channels were
+// sixteen bare number rows instead of four colours like the first twenty slots (2026-12-21, B6).
+int32 ColourChannelOf(const FString& Key,FString& Prefix){
+ int32 Dot;if(!Key.FindLastChar(TEXT('.'),Dot))return INDEX_NONE;
+ const FString Component=Key.Mid(Dot+1);
+ static const TCHAR Channels[]=TEXT("rgba");
+ if(Component.Len()==1&&Component[0]>=TEXT('0')&&Component[0]<=TEXT('3')){Prefix=Key.Left(Dot);return Component[0]-TEXT('0');}
+ for(int32 I=0;I<4;++I)if(Component.Len()==1&&Component[0]==Channels[I]){Prefix=Key.Left(Dot);return I;}
+ if(Component.Len()==7&&Component.StartsWith(TEXT("color"))&&Component[5]>=TEXT('0')&&Component[5]<=TEXT('3'))
+  for(int32 I=0;I<4;++I)if(Component[6]==Channels[I]){Prefix=Key.LeftChop(1);return I;}
+ return INDEX_NONE;
+}
 // The property's name in the reader's language: ok-extract sends `label_ids`, one id per path segment, and keeps the
 // composed `label` as the fallback. Same reason as OKGalleryAppearance.cpp's TargetLabel for asking the quiet way: a
 // property without a "label" is ordinary, but GetStringField writes 「Field label was not found」 plus 「Json Value of
@@ -170,6 +184,16 @@ void UOKCharacterController::RebuildPropertySlots(){
  for(auto P:EditorProperties){
   if(!PropertyInScope(P))continue;
   const FString Key=P->GetStringField(TEXT("key"));
+  // A slot that only MoreAccessories' XML holds (PropertyInScope lets its rows in, B6) is a part of its own here too,
+  // named like the others, so 配件欄 21 can be picked on a card that keeps it the old way.
+  if(Key.StartsWith(TEXT("plugins.MoreAccessories."))){
+   const int32 At=Key.Find(TEXT(".xml."));const FString Rest=At==INDEX_NONE?FString():Key.Mid(At+5);int32 Dot;
+   if(Rest.FindChar(TEXT('.'),Dot)&&Rest.Left(Dot).IsNumeric()&&!BaseAccessorySlots.Contains(FCString::Atoi(*Rest.Left(Dot)))){
+    const FString Prefix=Key.Left(At+5+Dot);
+    if(!Names.Contains(Prefix)){auto A=MakeShared<FJsonObject>();A->SetNumberField(TEXT("n"),FCString::Atoi(*Rest.Left(Dot))+1);Names.Add(Prefix,OKReaderMsg(TEXT("reader.appearance.accessory_slot_extra"),A));}
+   }
+   continue;
+  }
   for(const TCHAR* Section:{TEXT("clothes.parts."),TEXT("accessory.parts.")}){
    if(!Key.StartsWith(Section))continue;
    const FString Rest=Key.Mid(FCString::Strlen(Section));
@@ -290,7 +314,7 @@ void UOKCharacterController::OnPropertyColorHex(const FText& Text,ETextCommit::T
 void UOKCharacterController::RebuildPropertyControls(){
  if(!PropertyRows||bPropertyBusy)return;++PropertyGeneration;PropertyRows->ClearChildren();const FString Search=PropertySearch->GetText().ToString();int32 Count=0;
  const FString PreviousColor=PropertyColorKey;PropertyColorGroups.Reset();PropertyColorLabels.Reset();PropertyColorTarget->ClearOptions();PropertyColorKey=PreviousColor;TMap<FString,FString> GroupLabels;
- for(auto P:EditorProperties)if(PropertyInScope(P)&&P->GetStringField(TEXT("kind"))==TEXT("color")){const FString Key=P->GetStringField(TEXT("key"));int32 Dot;if(!Key.FindLastChar(TEXT('.'),Dot))continue;const FString Component=Key.Mid(Dot+1);int32 Index=INDEX_NONE;if(Component.Len()==1&&Component[0]>=TEXT('0')&&Component[0]<=TEXT('3'))Index=Component[0]-TEXT('0');else for(int32 I=0;I<4;++I)if(Component==TArray<FString>{TEXT("r"),TEXT("g"),TEXT("b"),TEXT("a")}[I])Index=I;if(Index==INDEX_NONE)continue;const FString Prefix=Key.Left(Dot);auto& Keys=PropertyColorGroups.FindOrAdd(Prefix);Keys.SetNum(4);Keys[Index]=Key;FString L=PropertyLabel(P);int32 Slash;if(L.FindLastChar(TEXT('／'),Slash))L=L.Left(Slash);GroupLabels.Add(Prefix,L);}
+ for(auto P:EditorProperties)if(PropertyInScope(P)&&P->GetStringField(TEXT("kind"))==TEXT("color")){const FString Key=P->GetStringField(TEXT("key"));FString Prefix;const int32 Index=ColourChannelOf(Key,Prefix);if(Index==INDEX_NONE)continue;auto& Keys=PropertyColorGroups.FindOrAdd(Prefix);Keys.SetNum(4);Keys[Index]=Key;FString L=PropertyLabel(P);int32 Slash;if(L.FindLastChar(TEXT('／'),Slash))L=L.Left(Slash);GroupLabels.Add(Prefix,L);}
  TArray<FString> ColorKeys;PropertyColorGroups.GetKeys(ColorKeys);ColorKeys.Sort();FString CurrentOption;for(const FString& Key:ColorKeys){const auto& Keys=PropertyColorGroups[Key];if(Keys.Num()!=4||Keys.Contains(FString()))continue;const FString L=GroupLabels[Key];PropertyColorLabels.Add(L,Key);PropertyColorTarget->AddOption(L);if(Key==PropertyColorKey)CurrentOption=L;}if(CurrentOption.IsEmpty()&&PropertyColorTarget->GetOptionCount()>0)CurrentOption=PropertyColorTarget->GetOptionAtIndex(0);PropertyColorTarget->SetSelectedOption(CurrentOption);OnPropertyColorTarget(CurrentOption,ESelectInfo::Direct);
  // 一組顏色一列：紅綠藍透明度四條數值合成「色塊＋#碼」。`.1`／`.2`／`.3` 那三條不再各佔一列，
  // 數列數與分頁的時候也要一起跳過，不然 64 列一頁會留下空洞（2026-12-18 走查：頭髮頁 192 列裡
@@ -299,12 +323,8 @@ void UOKCharacterController::RebuildPropertyControls(){
  auto ColourGroupOf=[this](const TSharedPtr<FJsonObject>& P,int32& Index)->FString{
   Index=INDEX_NONE;
   if(P->GetStringField(TEXT("kind"))!=TEXT("color"))return FString();
-  const FString Key=P->GetStringField(TEXT("key"));int32 Dot;if(!Key.FindLastChar(TEXT('.'),Dot))return FString();
-  const FString Component=Key.Mid(Dot+1);
-  if(Component.Len()==1&&Component[0]>=TEXT('0')&&Component[0]<=TEXT('3'))Index=Component[0]-TEXT('0');
-  else for(int32 I=0;I<4;++I)if(Component==TArray<FString>{TEXT("r"),TEXT("g"),TEXT("b"),TEXT("a")}[I])Index=I;
+  const FString Key=P->GetStringField(TEXT("key"));FString Prefix;Index=ColourChannelOf(Key,Prefix);
   if(Index==INDEX_NONE)return FString();
-  const FString Prefix=Key.Left(Dot);
   const TArray<FString>* Keys=PropertyColorGroups.Find(Prefix);
   if(!Keys||Keys->Num()!=4||Keys->Contains(FString())){Index=INDEX_NONE;return FString();}
   return Prefix;
@@ -556,12 +576,32 @@ bool UOKCharacterController::PropertyInScope(const TSharedPtr<FJsonObject>& P) c
   const bool bHairGloss=Key.StartsWith(TEXT("hair.parts."))&&Key.Contains(TEXT(".glossColor."));
   if(IsKksMakerTransform(Key)||bHairGloss)return false;
  }
+ // The slots past the twentieth: a card whose coordinate holds them (MoreAccessories 2, `accessory.parts.20…`) has
+ // rows that say "accessory"; a card that keeps them only in MoreAccessories' XML (`plugins.MoreAccessories.….xml.<slot>.
+ // <field>`, the older format) has rows whose keys do not, and the only thing that let those through was a label
+ // containing 「飾品」 -- which the Simplified and English screens do not show. Every accessory scope dropped them, and
+ // slot 21's colours could not be found or set there (2026-12-21, B6). "accessory" now takes the XML rows too, but only
+ // for a slot the coordinate does not hold: where both exist the XML is the legacy copy, and showing it would put two
+ // rows for one colour on the page, one of which the game does not read.
+ bool bExtraSlot=false;
+ if(Key.StartsWith(TEXT("plugins.MoreAccessories."))){
+  const void* Of=EditorProperties.Num()?EditorProperties[0].Get():nullptr;
+  if(Of!=BaseAccessorySlotsOf||EditorProperties.Num()!=BaseAccessorySlotsNum){
+   BaseAccessorySlots.Reset();BaseAccessorySlotsOf=Of;BaseAccessorySlotsNum=EditorProperties.Num();
+   for(const auto& Row:EditorProperties){const FString K=Row->GetStringField(TEXT("key"));if(!K.StartsWith(TEXT("accessory.parts.")))continue;
+    const FString Rest=K.Mid(16);int32 Dot;if(Rest.FindChar(TEXT('.'),Dot)&&Rest.Left(Dot).IsNumeric())BaseAccessorySlots.Add(FCString::Atoi(*Rest.Left(Dot)));}
+  }
+  const int32 At=Key.Find(TEXT(".xml."));
+  if(At!=INDEX_NONE){const FString Rest=Key.Mid(At+5);int32 Dot;
+   if(Rest.FindChar(TEXT('.'),Dot)&&Rest.Left(Dot).IsNumeric())bExtraSlot=!BaseAccessorySlots.Contains(FCString::Atoi(*Rest.Left(Dot)));}
+ }
  for(const FString& Token:PropertyScope)
  {
   // `group:<text id>`: one plugin's section (its rows' group_id, ok-extract plugins.rs) -- the editor shell's
   // new-features pages, one per plugin (pages.swisseditor.json, 2026-12-21).
   if(Token.StartsWith(TEXT("group:"))){FString GroupId;if(P->TryGetStringField(TEXT("group_id"),GroupId)&&GroupId==Token.RightChop(6))return true;continue;}
   if(Key.Contains(Token,ESearchCase::IgnoreCase)||Label.Contains(Token))return true;
+  if(bExtraSlot&&Token.Equals(TEXT("accessory"),ESearchCase::IgnoreCase))return true;
  }
  return false;
 }

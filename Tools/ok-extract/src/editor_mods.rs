@@ -34,10 +34,25 @@ fn data_value(d: &AbmData) -> Value {
     let a = |v:[f32;3]|Value::Array(v.into_iter().map(Value::F32).collect());
     Value::Array(vec![a(d.scale),Value::F32(d.length),a(d.pos),a(d.rot)])
 }
+/// Writes the bone modifiers and the pregnancy settings back into the card's ExtendedSave -- **only what changed**.
+/// It used to write both plugins every time: a card without them came back with a `KKABMPlugin.ABMData` and a
+/// `KK_PregnancyPlus` it never had, and one with PregnancyPlus 6.3.1 came back as "7.8" with eleven inflation keys
+/// added (2026-12-21, the save diff of an untouched card). What the card did not have and the edit does not need stays
+/// absent; what it had stays as it was.
 pub fn encode(bytes: &[u8], mods: &EditorMods) -> Result<Vec<u8>, String> {
     if !valid(mods) { return Err("invalid bone modifiers".into()); }
     let mut root = if bytes.is_empty(){Value::Map(vec![])}else{rmpv::decode::read_value(&mut &bytes[..]).map_err(|e|e.to_string())?};
     let entries=match &mut root {Value::Map(entries)=>entries,_=>return Err("ExtendedSave is not a map".into())};
+    let before=decode(bytes)?;
+    let worn=|abm:&[AbmBone]|abm.iter().filter(|b|b.coord.iter().any(|d|!d.is_empty())).cloned().collect::<Vec<_>>();
+    let bones_changed=worn(&before.abm)!=worn(&mods.abm);
+    // Pregnancy compares by meaning: a key the card does not have reads 0 (Settings::get), as the plugin does.
+    let preg_keys=["inflationSize","inflationMultiplier","inflationRoundness","inflationMoveY","inflationMoveZ","inflationStretchX","inflationStretchY","inflationShiftY","inflationShiftZ","inflationTaperY","inflationTaperZ","inflationDrop","inflationClothOffset","inflationFatFold","inflationFatFoldHeight","inflationFatFoldGap"];
+    let preg_changed_keys:Vec<&str>=preg_keys.iter().copied().filter(|k|before.pregnancy.get(k)!=mods.pregnancy.get(k)).collect();
+    let enabled_changed=before.pregnancy.enabled!=mods.pregnancy.enabled;
+    // Nothing to write: the bytes as they came, not a re-encoding of them (rmpv may pick other widths).
+    if !bones_changed&&!enabled_changed&&preg_changed_keys.is_empty(){return Ok(bytes.to_vec());}
+    if bones_changed {
     let bones=Value::Array(mods.abm.iter().filter(|b|b.coord.iter().any(|d|!d.is_empty())).map(|b|
         Value::Array(vec![b.name.clone().into(),Value::Array(b.coord.iter().map(data_value).collect()),b.location.into()])).collect());
     let mut packed=vec![];rmpv::encode::write_value(&mut packed,&bones).map_err(|e|e.to_string())?;
@@ -50,14 +65,19 @@ pub fn encode(bytes: &[u8], mods: &EditorMods) -> Result<Vec<u8>, String> {
     if array.first().and_then(Value::as_i64)!=Some(2){return Err("unsupported ABMX plugin version".into());}
     let Some(Value::Map(data))=array.get_mut(1) else{return Err("invalid ABMX plugin data".into());};
     if let Some((_,old))=data.iter_mut().find(|(k,_)|k.as_str()==Some("boneData")){*old=Value::Binary(binary);}else{data.push(("boneData".into(),Value::Binary(binary)));}
+    }
+    if enabled_changed||!preg_changed_keys.is_empty() {
+    let had=entries.iter().any(|(k,_)|k.as_str()==Some("KK_PregnancyPlus"));
     let preg=if let Some((_,old))=entries.iter_mut().find(|(k,_)|k.as_str()==Some("KK_PregnancyPlus")){old}else{
         entries.push(("KK_PregnancyPlus".into(),Value::Array(vec![1.into(),Value::Map(vec![])])));&mut entries.last_mut().unwrap().1};
     let Value::Array(array)=preg else{return Err("invalid PregnancyPlus plugin data".into());};
     let Some(Value::Map(data))=array.get_mut(1) else{return Err("invalid PregnancyPlus plugin data".into());};
     let mut set=|key:&str,value:Value|{if let Some((_,old))=data.iter_mut().find(|(k,_)|k.as_str()==Some(key)){*old=value;}else{data.push((key.into(),value));}};
-    set("GameplayEnabled",Value::Boolean(mods.pregnancy.enabled));
-    set("pluginVersion",Value::String("7.8".into()));
-    for key in ["inflationSize","inflationMultiplier","inflationRoundness","inflationMoveY","inflationMoveZ","inflationStretchX","inflationStretchY","inflationShiftY","inflationShiftZ","inflationTaperY","inflationTaperZ","inflationDrop","inflationClothOffset","inflationFatFold","inflationFatFoldHeight","inflationFatFoldGap"] {set(key,Value::F32(mods.pregnancy.get(key)));}
+    // A new block says which plugin version wrote it; an existing one keeps its own.
+    if !had{set("pluginVersion",Value::String("7.8".into()));}
+    if enabled_changed||!had{set("GameplayEnabled",Value::Boolean(mods.pregnancy.enabled));}
+    for key in &preg_changed_keys {set(key,Value::F32(mods.pregnancy.get(key)));}
+    }
     let mut out=vec![];rmpv::encode::write_value(&mut out,&root).map_err(|e|e.to_string())?;Ok(out)
 }
 
@@ -96,10 +116,35 @@ pub(crate) fn apply_with_shape(sess:&mut crate::session::OkSession,mods:&EditorM
         assert_eq!(get(&get(&root,"KK_PregnancyPlus").unwrap().as_array().unwrap()[1],"meshBlendShape"),get(&get(&actual,"KK_PregnancyPlus").unwrap().as_array().unwrap()[1],"meshBlendShape"));
         let mut bad=mods;bad.abm[0].coord[0].scale[0]=f32::NAN;assert!(encode(&bytes,&bad).is_err());
     }
+    /// An untouched save writes neither plugin into a card that had neither, and leaves a card's own PregnancyPlus
+    /// block (its version, its keys) as it was; an edit writes just the key it changed. Negative half: before
+    /// 2026-12-21 encode wrote both blocks every time, so each assertion below on an untouched card failed.
+    #[test] fn an_untouched_save_leaves_the_plugins_as_the_card_had_them(){
+        let plain=Value::Map(vec![("other.plugin".into(),Value::Array(vec![7.into(),Value::Map(vec![])]))]);
+        let mut bytes=vec![];rmpv::encode::write_value(&mut bytes,&plain).unwrap();
+        let out=encode(&bytes,&decode(&bytes).unwrap()).unwrap();
+        assert_eq!(out,bytes,"an untouched card without ABMX／PregnancyPlus came back changed");
+        let root=rmpv::decode::read_value(&mut &out[..]).unwrap();
+        assert!(get(&root,"KKABMPlugin.ABMData").is_none()&&get(&root,"KK_PregnancyPlus").is_none());
+        let old=Value::Map(vec![("KK_PregnancyPlus".into(),Value::Array(vec![1.into(),Value::Map(vec![
+            ("pluginVersion".into(),"6.3.1".into()),("GameplayEnabled".into(),true.into()),("inflationSize".into(),Value::F32(10.))])]))]);
+        let mut bytes=vec![];rmpv::encode::write_value(&mut bytes,&old).unwrap();
+        assert_eq!(encode(&bytes,&decode(&bytes).unwrap()).unwrap(),bytes,"an untouched PregnancyPlus block came back changed");
+        let mut edit=decode(&bytes).unwrap();edit.pregnancy.values.insert("inflationSize".into(),20.);
+        let root=rmpv::decode::read_value(&mut &encode(&bytes,&edit).unwrap()[..]).unwrap();
+        let data=&get(&root,"KK_PregnancyPlus").unwrap().as_array().unwrap()[1];
+        assert_eq!(get(data,"pluginVersion").and_then(Value::as_str),Some("6.3.1"));
+        assert_eq!(get(data,"inflationSize").and_then(Value::as_f64),Some(20.));
+        assert_eq!(data.as_map().unwrap().len(),3,"the edit added keys the card did not have");
+        assert!(get(&root,"KKABMPlugin.ABMData").is_none());
+    }
     #[test] fn future_plugin_version_is_not_silently_overwritten(){
         let root=Value::Map(vec![("KKABMPlugin.ABMData".into(),Value::Array(vec![99.into(),Value::Map(vec![])]))]);
         let mut bytes=vec![];rmpv::encode::write_value(&mut bytes,&root).unwrap();
-        assert!(encode(&bytes,&EditorMods::default()).unwrap_err().contains("unsupported"));
+        // Untouched: the block is left alone, version and all. An edit to it is refused rather than overwriting.
+        assert_eq!(rmpv::decode::read_value(&mut &encode(&bytes,&EditorMods::default()).unwrap()[..]).unwrap(),root);
+        let edit=EditorMods{abm:vec![AbmBone{name:"cf_s_neck".into(),location:0,coord:vec![AbmData{scale:[1.2,1.,1.],length:1.,pos:[0.;3],rot:[0.;3]}]}],..Default::default()};
+        assert!(encode(&bytes,&edit).unwrap_err().contains("unsupported"));
     }
     #[test] fn native_bone_edit_survives_animation_and_physics_controls(){
         let mut s=crate::oklib::open_test_card(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/CharacterCards/CrowdAPNG/C000.png"),0).unwrap();

@@ -403,6 +403,10 @@ local function main()
     say(("Cards: %d heroines from %s"):format(#roster, win(dir)))
   end
   if a.readme then add(path.abs(a.readme), path.name(a.readme)) end
+  -- The folder the reader saves cards into when no folder is chosen (UOKCharacterController::DefaultCardFolder: the
+  -- package root's MyCards). Its README says so, and it is the mark ok-update looks for before it moves the cards an
+  -- older version kept in <stage>/.../Saved/EditedCards: a version without it does not read MyCards (Docs/PACKAGE_UPDATE.md).
+  if a.studio then add(path.join(root, "Docs/MyCards-README.txt"), "MyCards/README.txt") end
   -- Program-only: not one resource file goes in (an --extra of the weights, a manifest file that is also tracked...).
   local manifest_paths = {}
   for _, f in ipairs(json.decode(path.read_text(path.join(root, "Tools/original_data_manifest.json"))).files) do manifest_paths[f.path] = true end

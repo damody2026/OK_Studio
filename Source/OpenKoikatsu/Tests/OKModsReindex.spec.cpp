@@ -17,7 +17,9 @@
 
 namespace
 {
-FString StripCppCommentsForReindex(const FString& In)
+// Not "StripComments": OKDisplayFilter.spec.cpp has one in its own anonymous namespace, and when the unity build puts
+// both test files in one blob the two collide (C2084／C2264, 2026-12-21).
+FString ReindexStripComments(const FString& In)
 {
 	FString Out;
 	Out.Reserve(In.Len());
@@ -132,7 +134,7 @@ bool FOKModsReindexRefusesBeforeItWorksTest::RunTest(const FString&)
 	const FString Path = FPaths::ProjectDir() / TEXT("Source/OpenKoikatsu/OKGalleryWidget.cpp");
 	if (!FFileHelper::LoadFileToString(Cpp, *Path)) { AddError(TEXT("could not read OKGalleryWidget.cpp; this scan's silence would mean nothing")); return false; }
 	TestTrue(TEXT("the file was read whole"), Cpp.Len() > 100000);
-	const FString Code = StripCppCommentsForReindex(Cpp);
+	const FString Code = ReindexStripComments(Cpp);
 	TestTrue(TEXT("stripping comments removed something"), Code.Len() < Cpp.Len() - 1000);
 
 	const int32 Begin = Code.Find(TEXT("void UOKCharacterController::ReindexInstalledMods"));

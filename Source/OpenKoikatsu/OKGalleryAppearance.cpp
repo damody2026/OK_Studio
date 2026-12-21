@@ -227,8 +227,11 @@ void UOKCharacterController::RefreshAccessorySlots(){
   // SlotIndex, not Slot: a local named Slot hides the widget's own member and the game target fails with C4458.
   const int32 SlotIndex=FCString::Atoi(*Number);if(AccessorySlots.Contains(SlotIndex))continue;
   FString Label=AccessorySlotLabel(SlotIndex);
-  // What the slot holds now (the catalog's current), so the slot list says which slots are used.
-  const FString Prefix=FString::Printf(TEXT("accessory%d_"),SlotIndex);for(const auto& C:AppearanceCurrent)if(C.Key.StartsWith(Prefix)&&C.Value.IsValid()){FString Name;C.Value->TryGetStringField(TEXT("name"),Name);FString Item;C.Value->TryGetStringField(TEXT("item"),Item);if(!Name.IsEmpty())Label+=TEXT("：")+Name.Left(24)+(Item.IsEmpty()?OKReaderT(TEXT("reader.appearance.source_missing")):FString());break;}
+  // What the slot holds now (the catalog's current), so the slot list says which slots are used. A slot has one
+  // target per accessory category and only the worn one carries a name; AppearanceCurrent is a TMap, so "the first
+  // one under this slot" was whichever the hash put first -- often an empty category, and the slot read
+  // 「配件欄 11」 with no name although she wore something there (2026-12-21, C9). The named one is taken.
+  const FString Prefix=FString::Printf(TEXT("accessory%d_"),SlotIndex);for(const auto& C:AppearanceCurrent)if(C.Key.StartsWith(Prefix)&&C.Value.IsValid()){FString Name;C.Value->TryGetStringField(TEXT("name"),Name);FString Item;C.Value->TryGetStringField(TEXT("item"),Item);if(Name.IsEmpty())continue;Label+=TEXT("：")+Name.Left(24)+(Item.IsEmpty()?OKReaderT(TEXT("reader.appearance.source_missing")):FString());break;}
   AccessorySlots.Add(SlotIndex);Labels.Add(Label);
  }
  if(!AccessorySlots.Contains(AccessorySlot)&&AccessorySlots.Num())AccessorySlot=AccessorySlots[0];

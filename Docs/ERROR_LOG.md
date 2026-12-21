@@ -30791,3 +30791,57 @@ Maker 主饰品页此前只显示素材目录，颜色初始化动作也仍报�
 **修正**：KK／KKS 介面一律用原作那一套——`UOKCharacterController::ApplyUiSetProfile()`：進 KK／KKS 時記下當時的布料物理、物理解算器、渲染風格，改成不用 host 布料（`ok.ClothPx 0`）、原始 Verlet（ok-extract 的 DynamicBone 移植，`OKPhysXSecondary.Enabled 0`）、原作渲染風格；離開時放回原值。介面強制的風格不寫進 GameUserSettings；命令列 `-OKRenderStyle=` 指定的照舊優先。
 
 **教訓**：「像陰影」的東西先藏部件、轉光看它跟誰走，不要先去關陰影設定；這次光照相關的開關全關了都還在。
+## 2026-12-21 F 組：額外飾品欄在簡體／英文畫面整批消失；同名匿名函式在 unity build 又撞一次
+
+1. **第 21 欄以後的飾品顏色「改不到、搜不到」，資料其實都在**。額外欄有兩種存法：MoreAccessories 2 把它們
+   直接接在 coordinate 的 `accessory.parts` 陣列後面（C001 有 52 欄，列的 key 是 `accessory.parts.20.…`），
+   舊的存法只放在 MoreAccessories 的 XML（證據卡 A_extra21b，陣列只有 20 欄，列的 key 是
+   `plugins.MoreAccessories.….xml.20.…`）。讀卡器「飾品顏色與位置」用「key 含 `accessory` 或標籤含「飾品」」挑列：
+   前一種本來就進得來；後一種的 key 不含 `accessory`（`MoreAccessories` 是 accessories），只能靠標籤——
+   **而簡體畫面的標籤是「饰品」**，整批被篩掉。走查用簡體跑、拿的又是舊存法的卡，所以看起來像「沒做」。
+   - **靠畫面上的字當篩選條件，換一種語言就壞**。修在唯一的篩選點 `PropertyInScope`：`accessory` 也收 XML 的列，
+     **但只收陣列沒有的那一欄**——兩份都有時 XML 是舊副本，再列一次就是同一個顏色兩列、其中一列遊戲不讀。
+     「部位」下拉也補上只在 XML 裡的欄（「額外配件欄 21」）。
+   - `ok-appearance.exe` 是 12-18 建的，比今天的程式舊——第一次用它看，XML 欄的 `hideCategory`「不存在」，
+     其實是工具舊。**離線驗之前先重建那支工具**。
+   - 證據卡是 C 樹存的可攜卡（`okPv`），F 樹的 `v1` 只有 3,226 個資料塊（C 有 71,877），開卡報 missing builtin
+     resource。去掉 `okPv` 的副本當原作卡開就行，**別把「這棵樹開不了這張卡」當成功能壞了**。
+   - 用 `ui_set` 改顏色文字框不會觸發 commit，按「套用」後卡裡什麼都沒變；實機驗顏色要走 MCP `set` 或真的打字＋Enter。
+
+2. **C9「新配件重開後下拉只顯示「配件欄 11」」**：同一欄每個配件分類各有一個目標，只有戴著的那個有名字；
+   程式在 `TMap` 裡碰到這一欄的**第一個**就 `break`，順序由雜湊決定，常常先碰到空的分類。改成跳過沒名字的。
+
+3. **B4 新配件存出 `parentKey=""`**：原作換款後 `ChangeAccessory` 在掛點空著時取清單的 `Parent`，
+   `ChangeAccessoryParent` 再把它寫回存檔（kks_decomp ChaControl.cs 7027、2407–2408）。我們只寫了款式，
+   掛點留空。補上 `settle_accessory_parent`：換了款式就把清單預設掛點寫回（已有掛點的照原作「沿用掛點」不動），
+   `partsOfHead` 跟著對齊；測試含反面那半（不補就是空字串）。
+
+4. **`StripComments` 在 unity build 撞名**（和 12-18 的 `RegistryRows` 同一類）：`OKDisplayFilter.spec.cpp` 與
+   `OKModsReindex.spec.cpp` 都在匿名 namespace 定義了它，平常分在不同 blob，**我改了別的檔，adaptive build
+   把那些檔移出 unity，分組一變兩個測試就撞在一起**，兩個目標都 C2084。改名 `ReindexStripComments`。
+   **匿名 namespace 擋不住 unity build**：同一個 blob 裡它們就是同一個 namespace。新檔的小工具函式取個帶檔名的名字。
+
+5. **「存成 KKS 卡」使用者找不到自己存的卡（C5）**：寫到 `<stage>\Windows\OpenKoikatsu\Saved\EditedCards\`，
+   檔名是庫卡自己的雜湊，訊息只說「身材、臉部與骨骼」（其實整個角色、顏色、配件都寫了）。改成：沒選資料夾時預設
+   `<OK Studio 根>\MyCards\`（stage 的上一層，更新包換 stage 不會動到；checkout 裡是 `Saved\MyCards`），
+   檔名「姓 名_KKS_01.png」往上數、永不覆寫，訊息寫完整路徑與寫了什麼，旁邊多一顆「開啟存檔資料夾」。
+   - **訊息說的要是真的寫了的**：舊訊息少說了一大半，使用者以為顏色沒存。
+   - 舊位置 `Saved\EditedCards`：人物卡欄本來就只掃設定的卡片資料夾，沒有退步；**衣服卡欄會讀「另存資料夾」**，預設一改舊的衣服卡就不見了，所以舊資料夾在時照樣列進來。其餘搬卡交給更新包（f-studio-ui）。
+
+6. **MyCards 第一版放錯層**：`DefaultCardFolder` 取「stage 的上一層」，以為 stage 在包的根目錄；實際打包版的 stage
+   在 `<根>\Saved\StreetSocial\Build\Studio.stage`，結果是 `Build\MyCards`，使用者看不到（f-studio-ui 對照
+   `E:\OKPackage\Full-20261218-eb4887ce` 指出）。改成從 stage 往上找同時有 `PACKAGE.json` 與 `OKStudio.cmd` 的那層。
+   **沒打開一個真的包看過，就別猜它的目錄結構**；找標記檔比數層數穩。
+
+## 2026-12-21 F 組：沒改東西的存檔替卡片加上 ABMX 與 PregnancyPlus 的資料
+
+`editor_mods::encode`（骨骼編輯存檔與「存成 KKS 卡」都經過它）每次都把兩個外掛的區塊整個寫一遍：卡上沒有就新建
+`KKABMPlugin.ABMData`、`KK_PregnancyPlus`，有就把 PregnancyPlus 的 `pluginVersion` 改成 7.8、補上 16 個 inflation 鍵。
+存檔比對（`card_param_roundtrip.lua`）看得到：一張沒碰過的卡多出 `/KKEx/KKABMPlugin.ABMData（新增）`，另一張
+`/KKEx/KK_PregnancyPlus/2/pluginVersion 6.3.1 → 7.8` 加十幾個（新增）。**存檔改了使用者沒改的資料**。
+- 改成先 `decode` 原本的、比對：骨骼沒變就不碰 ABMX；懷孕設定只寫真的變了的鍵，原有區塊的版本號不動，
+  只有新建區塊才寫版本；兩邊都沒變就原樣回傳位元組（不重新編碼，免得 rmpv 換了數字寬度）。
+- 測試 `an_untouched_save_leaves_the_plugins_as_the_card_had_them`，反面：把判斷改回「永遠寫」，它紅。
+- 舊測試 `future_plugin_version_is_not_silently_overwritten` 原本靠「沒改也要寫」才觸發拒絕；現在沒改就不碰
+  （版本號照留），真的改骨骼才拒絕，測試照這個意思改寫。
+- 實機：同一張卡未改存檔 0 處不同（修前多一個 ABMData）。

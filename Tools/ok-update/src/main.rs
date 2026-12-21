@@ -465,6 +465,93 @@ fn walk_user_files(dir: &Path, base: &Path, out: &mut Vec<String>) {
     }
 }
 
+/// Cards the reader saved before it had MyCards (2026-12-21, F 0ab7b889f): they were written into the stage, at
+/// <stage>/Windows/OpenKoikatsu/Saved/EditedCards, where the player never looks and the card list does not read. A
+/// version that saves into <package root>/MyCards ships MyCards/README.txt; only then do they move there, so an update
+/// to an older version never hides them. Never over a card that is already there: the same name with the same content
+/// lets the old copy go, the same name with other content gets " (2)", " (3)"... Copy, check, then remove the
+/// original, as migrate_stage does. Runs on every apply, so an interrupted one finishes on the next.
+fn move_saved_cards(root: &Path, up: &Update, newm: &Manifest, cards: &mut usize, cards_stayed: &mut Vec<String>) -> Result<(), String> {
+    if !newm.files.iter().any(|e| e.path == "MyCards/README.txt") || !no_reparse_on_the_way(root, "MyCards/README.txt") {
+        return Ok(());
+    }
+    let dst_dir = join(root, "MyCards");
+    if is_reparse(&dst_dir) {
+        return Ok(());
+    }
+    let mut stages: Vec<&String> = up.new_stage.iter().chain(up.old_stage.iter()).collect();
+    stages.dedup();
+    for stage in stages {
+        let rel = format!("Saved/StreetSocial/Build/{stage}/Windows/OpenKoikatsu/Saved/EditedCards");
+        let src_dir = join(root, &rel);
+        if !src_dir.is_dir() || is_reparse(&src_dir) || !no_reparse_on_the_way(root, &format!("{rel}/x")) {
+            continue;
+        }
+        let mut names: Vec<String> = fs::read_dir(&src_dir)
+            .map_err(|e| format!("{}: {e}", src_dir.display()))?
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.to_lowercase().ends_with(".png"))
+            .collect();
+        names.sort();
+        if names.is_empty() {
+            continue;
+        }
+        fs::create_dir_all(&dst_dir).map_err(|e| format!("{}: {e}", dst_dir.display()))?;
+        for name in &names {
+            let src = src_dir.join(name);
+            let Ok(sha) = sha_file(&src) else {
+                cards_stayed.push(format!("{rel}/{name}"));
+                continue;
+            };
+            let (stem, ext) = match name.rfind('.') {
+                Some(i) => (&name[..i], &name[i..]),
+                None => (name.as_str(), ""),
+            };
+            // the first free name, or a card already there with this content
+            let mut dst = None;
+            let mut same = false;
+            for k in 1..1000 {
+                let cand = dst_dir.join(if k == 1 { name.clone() } else { format!("{stem} ({k}){ext}") });
+                if !cand.exists() {
+                    dst = Some(cand);
+                    break;
+                }
+                if sha_file(&cand).ok().as_deref() == Some(sha.as_str()) {
+                    same = true;
+                    break;
+                }
+            }
+            if same {
+                fs::remove_file(&src).map_err(|e| format!("{}: {e}", src.display()))?;
+                *cards += 1;
+                continue;
+            }
+            let Some(dst) = dst else {
+                cards_stayed.push(format!("{rel}/{name}"));
+                continue;
+            };
+            let tmp = PathBuf::from(format!("{}.ok-update-tmp", dst.display()));
+            if fs::copy(&src, &tmp).is_err() || sha_file(&tmp).ok().as_deref() != Some(sha.as_str()) {
+                let _ = fs::remove_file(&tmp);
+                cards_stayed.push(format!("{rel}/{name}"));
+                continue;
+            }
+            fs::rename(&tmp, &dst).map_err(|e| format!("{}: {e}", dst.display()))?;
+            if sha_file(&dst).ok().as_deref() != Some(sha.as_str()) {
+                cards_stayed.push(format!("{rel}/{name}"));
+                continue;
+            }
+            fs::remove_file(&src).map_err(|e| format!("{}: {e}", src.display()))?;
+            *cards += 1;
+        }
+        // the folder goes when nothing is left in it (the reader still lists it while it exists)
+        let _ = fs::remove_dir(&src_dir);
+    }
+    Ok(())
+}
+
 fn migrate_stage(root: &Path, up: &Update, moved: &mut usize, stayed: &mut Vec<String>) -> Result<(), String> {
     let (Some(o), Some(n)) = (&up.old_stage, &up.new_stage) else { return Ok(()) };
     if o == n {
@@ -621,6 +708,7 @@ fn cmd_apply(args: &HashMap<String, String>) -> Result<i32, String> {
     let mut kept: Vec<String> = Vec::new();
     let (mut wrote, mut deleted, mut kept_old) = (0usize, 0usize, Vec::new());
     let (mut moved, mut stayed): (usize, Vec<String>) = (0, Vec::new());
+    let (mut cards, mut cards_stayed): (usize, Vec<String>) = (0, Vec::new());
     if !finished {
         // 4. files from the old install that the new one has elsewhere (a renamed stage)
         for (i, c) in up.copy.iter().enumerate() {
@@ -675,6 +763,9 @@ fn cmd_apply(args: &HashMap<String, String>) -> Result<i32, String> {
         place(&root, "PACKAGE.json", &join(&upd_dir.join("files"), "PACKAGE.json"), &pjs.sha256, Some(&up.old_package_json_sha256), &mut kept)?;
     }
 
+    // 9. cards saved inside the stage by a version before MyCards: to <root>/MyCards (every apply, see move_saved_cards)
+    move_saved_cards(&root, &up, &newm, &mut cards, &mut cards_stayed)?;
+
     // 8. every file of the new version, checked
     println!("  逐檔核對 {} 個檔…", newm.files.len());
     let rels: Vec<String> = newm.files.iter().map(|e| e.path.clone()).collect();
@@ -713,6 +804,15 @@ fn cmd_apply(args: &HashMap<String, String>) -> Result<i32, String> {
     }
     if moved > 0 {
         println!("你在舊 stage 裡的 {moved} 個檔（設定、存的卡、存檔、截圖、場景等）已搬到新 stage 的同一個位置，逐檔核對過。");
+    }
+    if cards > 0 {
+        println!("你存的 {cards} 張人物卡已搬到 OK Studio 資料夾裡的 MyCards（同名不同內容的檔名後加了 (2)），逐檔核對過。");
+    }
+    if !cards_stayed.is_empty() {
+        println!("有 {} 張存的人物卡沒能搬到 MyCards，留在原處：", cards_stayed.len());
+        for k in cards_stayed.iter().take(10) {
+            println!("  {k}");
+        }
     }
     if !stayed.is_empty() {
         println!("舊 stage 裡有 {} 個檔沒搬（新 stage 同一個位置已有不同內容，或搬不動），舊資料夾留著沒刪：", stayed.len());

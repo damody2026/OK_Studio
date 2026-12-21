@@ -82,6 +82,37 @@ namespace
 	}
 }
 
+FString UOKCharacterController::DefaultCardFolder()
+{
+	// A package: the folder the player unpacked is the one with PACKAGE.json and OKStudio.cmd, found by walking up from
+	// the stage (RootDir is <stage>\\Windows\\). The stage sits at <root>\\Saved\\StreetSocial\\Build\\Studio.stage, so
+	// "the stage's parent" was Build\\MyCards, where nobody looks (f-studio-ui, 2026-12-21) -- asking for the markers
+	// does not depend on how deep the stage is. A checkout has neither: Saved/MyCards.
+	FString Dir = FPaths::ConvertRelativePathToFull(FPaths::RootDir());
+	if (Dir.EndsWith(TEXT("/"))) Dir.LeftChopInline(1);
+	for (int32 Up = 0; Up < 8 && !Dir.IsEmpty(); ++Up)
+	{
+		if (FPaths::FileExists(Dir / TEXT("PACKAGE.json")) && FPaths::FileExists(Dir / TEXT("OKStudio.cmd"))) return Dir / TEXT("MyCards");
+		const FString Parent = FPaths::GetPath(Dir);
+		if (Parent == Dir) break;
+		Dir = Parent;
+	}
+	return FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("MyCards"));
+}
+
+void UOKCharacterController::OnOpenCardSaveFolder()
+{
+	FString Folder = OutputDirectoryInput ? OutputDirectoryInput->GetText().ToString().TrimStartAndEnd() : FString();
+	if (Folder.IsEmpty()) Folder = DefaultCardFolder();
+	Folder = FPaths::ConvertRelativePathToFull(Folder);
+	IFileManager::Get().MakeDirectory(*Folder, true);
+	// ExploreFolder hands the path to ILCreateFromPath, which refuses forward slashes; the log line is the only evidence
+	// a check can see (no automated check sees an Explorer window).
+	FPaths::MakePlatformFilename(Folder);
+	UE_LOG(LogTemp, Display, TEXT("OK card save folder opened: %s"), *Folder);
+	FPlatformProcess::ExploreFolder(*Folder);
+}
+
 void UOKCharacterController::OnSaveKks() { SaveKksCard(FString()); }
 void UOKCharacterController::SaveKksCard(const FString& Lead)
 {
@@ -96,8 +127,9 @@ void UOKCharacterController::SaveKksCard(const FString& Lead)
 		ScreenNote(1, 10.f, FColor::Green, Shown);
 	};
 	if (NicknameBox) Selected.Nickname = NicknameBox->GetText().ToString();
-	const FString Directory = OutputDirectoryInput ? OutputDirectoryInput->GetText().ToString().TrimStartAndEnd() : FString();
-	if (Directory.IsEmpty()) { Report(OKReaderT(TEXT("reader.save.need_folder"))); return; }
+	FString Directory = OutputDirectoryInput ? OutputDirectoryInput->GetText().ToString().TrimStartAndEnd() : FString();
+	// No folder chosen: the visible default (DefaultCardFolder), not a refusal.
+	if (Directory.IsEmpty()) Directory = DefaultCardFolder();
 
 	FKKCharacterFile Card = Selected;
 	FString Note;
@@ -160,15 +192,22 @@ void UOKCharacterController::SaveKksCard(const FString& Lead)
 	const double WriteBegan = FPlatformTime::Seconds();
 	ON_SCOPE_EXIT{ UE_LOG(LogTemp, Verbose, TEXT("KKS card save (game thread): %.2fs"), FPlatformTime::Seconds() - WriteBegan); };
 	const FString Source = Entries[SelectedIndex].Path;
-	FString OutPath = UKKCardWorkspace::NewCardPath(FPaths::ConvertRelativePathToFull(Directory), Source);
-	OutPath = FPaths::GetPath(OutPath) / FPaths::GetBaseFilename(OutPath).Replace(TEXT("_edited"), TEXT("_kks")) + TEXT(".png");
-	for (int32 Suffix = 2; IFileManager::Get().FileExists(*OutPath); ++Suffix)
-		OutPath = FPaths::GetPath(OutPath) / FString::Printf(TEXT("%s_kks_%d.png"), *FPaths::GetBaseFilename(Source), Suffix);
+	// The file is named after her (「姓 名」 as the card has it), then a number that never meets an existing file: a
+	// library card's own file name is its hash, and the player could not find the card they had just saved (C5).
+	FString Stem = (Card.LastName + TEXT(" ") + Card.FirstName).TrimStartAndEnd();
+	if (Stem.IsEmpty()) Stem = FPaths::GetBaseFilename(Source);
+	for (const TCHAR Bad : FString(TEXT("\\/:*?\"<>|"))) Stem.ReplaceCharInline(Bad, TEXT('_'));
+	const FString Folder = FPaths::ConvertRelativePathToFull(Directory);
+	FString OutPath;
+	for (int32 Number = 1; OutPath.IsEmpty() || IFileManager::Get().FileExists(*OutPath); ++Number)
+		OutPath = Folder / FString::Printf(TEXT("%s_KKS_%02d.png"), *Stem, Number);
 	IFileManager::Get().MakeDirectory(*FPaths::GetPath(OutPath), true);
 	FString Error;
 	if (!UKKCardWriter::SaveWithEdits(Card, OutPath, Error)) { Report(OKReaderT(TEXT("reader.save.kks_failed")) + Error); return; }
 	// The mods' card data rides along (okMx; the original game ignores the chunk).
 	OKReaderMods::Saved(this, OutPath);
 	UE_LOG(LogTemp, Display, TEXT("KKS card saved: %s style=%.2f face_style=%.2f"), *OutPath, CharacterStyle, CharacterFaceStyle);
-	{auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("path"),OutPath);Report(OKReaderMsg(TEXT("reader.save.kks_saved"),Args) + Note);}
+	{FString Shown=OutPath;FPaths::MakePlatformFilename(Shown);
+	auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("path"),Shown);Args->SetNumberField(TEXT("outfits"),Card.Outfits.Num());
+	Report(OKReaderMsg(TEXT("reader.save.kks_saved"),Args) + Note);}
 }

@@ -32,6 +32,7 @@ void UOKCharacterController::OnEnterOkStudio()
 	VisibilityBeforeOkStudio = GetVisibility();
 	SetVisibility(ESlateVisibility::Collapsed);
 	TWeakObjectPtr<UOKCharacterController> Self(this);
+	Game->QuitLabel = OKReaderT(TEXT("reader.studio.back_to_reader"));
 	Game->OnStopped.AddLambda([Self] { if (Self.IsValid()) Self->OnOkStudioStopped(); });
 	UE_LOG(LogTemp, Display, TEXT("OK studio (scene tree) open card=%s"), *Card);
 }
