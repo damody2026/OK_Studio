@@ -30634,3 +30634,8 @@ Maker 主饰品页此前只显示素材目录，颜色初始化动作也仍报�
    檔名「姓 名_KKS_01.png」往上數、永不覆寫，訊息寫完整路徑與寫了什麼，旁邊多一顆「開啟存檔資料夾」。
    - **訊息說的要是真的寫了的**：舊訊息少說了一大半，使用者以為顏色沒存。
    - 舊位置 `Saved\EditedCards`：人物卡欄本來就只掃設定的卡片資料夾，沒有退步；**衣服卡欄會讀「另存資料夾」**，預設一改舊的衣服卡就不見了，所以舊資料夾在時照樣列進來。其餘搬卡交給更新包（f-studio-ui）。
+
+6. **MyCards 第一版放錯層**：`DefaultCardFolder` 取「stage 的上一層」，以為 stage 在包的根目錄；實際打包版的 stage
+   在 `<根>\Saved\StreetSocial\Build\Studio.stage`，結果是 `Build\MyCards`，使用者看不到（f-studio-ui 對照
+   `E:\OKPackage\Full-20261218-eb4887ce` 指出）。改成從 stage 往上找同時有 `PACKAGE.json` 與 `OKStudio.cmd` 的那層。
+   **沒打開一個真的包看過，就別猜它的目錄結構**；找標記檔比數層數穩。

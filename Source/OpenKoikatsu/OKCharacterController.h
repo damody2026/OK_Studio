@@ -608,9 +608,9 @@ public:
 	/** Opens the folder 另存新檔 and 存成 KKS 卡 write into (the save folder box, or DefaultCardFolder). */
 	UFUNCTION()
 	void OnOpenCardSaveFolder();
-	/** Where saved cards go when the player has not chosen a folder: MyCards beside the package's stage (the OK Studio
-	 *  folder the player unpacked, where they can see it), or Saved/MyCards in a checkout. Not inside the stage: an
-	 *  update replaces the stage, and nobody looks for their cards under Windows\\OpenKoikatsu\\Saved (C5, 2026-12-21). */
+	/** Where saved cards go when the player has not chosen a folder: MyCards in the package's root (the folder with
+	 *  PACKAGE.json and OKStudio.cmd, which the player unpacked), or Saved/MyCards in a checkout. Not inside the stage:
+	 *  an update replaces it, and nobody looks for their cards there (C5, 2026-12-21). */
 	static FString DefaultCardFolder();
 	/** What OnSaveKks does, with a line in front of the result saying why this route was taken (empty: the button
 	 *  itself). 另存新檔 uses it for a card that cannot become an APNG — Docs/READER_WALKTHROUGH_FINDINGS_20261128.md

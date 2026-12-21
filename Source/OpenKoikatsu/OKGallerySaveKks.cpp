@@ -84,10 +84,19 @@ namespace
 
 FString UOKCharacterController::DefaultCardFolder()
 {
-	// A package: <OK Studio>\\Studio.stage\\Windows\\ is RootDir. The folder the player unpacked is the stage's parent.
-	const FString Windows = FPaths::ConvertRelativePathToFull(FPaths::RootDir());
-	const FString Stage = FPaths::GetPath(Windows.EndsWith(TEXT("/")) ? Windows.LeftChop(1) : Windows);
-	if (Stage.EndsWith(TEXT(".stage"))) return FPaths::GetPath(Stage) / TEXT("MyCards");
+	// A package: the folder the player unpacked is the one with PACKAGE.json and OKStudio.cmd, found by walking up from
+	// the stage (RootDir is <stage>\\Windows\\). The stage sits at <root>\\Saved\\StreetSocial\\Build\\Studio.stage, so
+	// "the stage's parent" was Build\\MyCards, where nobody looks (f-studio-ui, 2026-12-21) -- asking for the markers
+	// does not depend on how deep the stage is. A checkout has neither: Saved/MyCards.
+	FString Dir = FPaths::ConvertRelativePathToFull(FPaths::RootDir());
+	if (Dir.EndsWith(TEXT("/"))) Dir.LeftChopInline(1);
+	for (int32 Up = 0; Up < 8 && !Dir.IsEmpty(); ++Up)
+	{
+		if (FPaths::FileExists(Dir / TEXT("PACKAGE.json")) && FPaths::FileExists(Dir / TEXT("OKStudio.cmd"))) return Dir / TEXT("MyCards");
+		const FString Parent = FPaths::GetPath(Dir);
+		if (Parent == Dir) break;
+		Dir = Parent;
+	}
 	return FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("MyCards"));
 }
 
