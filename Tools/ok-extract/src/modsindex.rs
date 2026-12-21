@@ -638,6 +638,21 @@ impl Db {
         st.query_map([], |r| Ok((crate::mods::xml_unescape(&r.get::<_, String>(0)?), r.get::<_, String>(1)?, r.get::<_, String>(2)?)))
             .map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
     }
+
+    /// **One point query: which archive declares `(category, slot)`** -- `(guid, path relative to mods/)`, best
+    /// first in the same order `list_slot_archive_in` uses. For a *diagnostic* that must not ask the card's
+    /// catalogue: an OK card answers the catalogue only from what it recorded, and the ids a gap diagnostic asks
+    /// about are the ones it recorded nothing for (`outfit_gaps::classify_reasons`, 2026-12-18). The index is the
+    /// library's (or the installation's), never the card's, so asking it adds no question to any card.
+    pub fn slot_archive(&self, category: i32, slot: i32) -> Option<(String, String)> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut st = conn.prepare("SELECT l.guid, a.path FROM list_slot l JOIN archive a ON a.id = l.archive \
+            WHERE l.category = ?1 AND l.slot = ?2").ok()?;
+        let mut rows: Vec<(String, String)> = st.query_map(rusqlite::params![category, slot],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).ok()?.flatten().collect();
+        rows.sort_by(|a, b| guid_order(&a.0, &b.0).then_with(|| a.1.cmp(&b.1)));
+        rows.into_iter().next()
+    }
 }
 
 /// Opened databases by library path. A module static, not a local one, because `reindex` has to drop the entry it

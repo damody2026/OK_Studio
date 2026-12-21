@@ -93,6 +93,35 @@ pub struct Gap {
     pub reason: GapReason,
 }
 
+/// Why a gap is one, answered by the mods index alone (`classify_reasons`, where the catalogue cannot say
+/// without asking). An archive **on this machine** declares the slot and the part is still not drawn: ours
+/// (`OurBug`). One declares it but is not here: the mod is missing. None declares it: a version difference for
+/// a named mod, a bare number nobody answers otherwise. No index at all: still `Unknown`, never a guess.
+fn reason_from_index(mods: &Path, category: i32, id: i32, named: bool) -> GapReason {
+    let Some(db) = crate::modsindex::for_tree(mods).or_else(crate::modsindex::active) else {
+        return GapReason::Unknown;
+    };
+    match db.slot_archive(category, id) {
+        Some((_, rel)) => {
+            // **Anchor `rel` on the folder the index was built from**, not on the `game` this was called with:
+            // the reader's own open hands the *library* in there, so `mods` was `base_v1/mods` while the index had
+            // been built from the installation's `mods/` -- and every installed mod read as "not on this machine"
+            // (`here=false` on all seven of `RWBY - YangXiaoLong`'s gaps, 2026-12-21, caught by printing the
+            // comparison instead of trusting the label).
+            let here = std::path::Path::new(db.built_from()).join(&rel).is_file()
+                || mods.join(&rel).is_file()
+                || crate::oklib::active_dir().is_some_and(|lib| lib.join("mods").join(&rel).is_file());
+            if std::env::var_os("OK_DIAG").is_some() {
+                // `here` first: the path after it can hold CJK that a console code page cuts short.
+                eprintln!("OKGAPINDEX here={here} cat={category} id={id} mods={} index_from={} rel={rel}",
+                    mods.display(), db.built_from());
+            }
+            if here { GapReason::OurBug } else { GapReason::ModMissing }
+        }
+        None => if named { GapReason::ModNoId } else { GapReason::NoSource },
+    }
+}
+
 /// Works out each gap's `reason` from the mods tree, with point queries only (an open never walks it).
 ///
 /// The order matters and is the one the messages assume: a GUID that is not installed is the end of it (the
@@ -121,7 +150,16 @@ pub fn classify_reasons(game: &Path, gaps: &mut [Gap], mods_catalog: &ChaListCat
         // same original card (`okLt cat 405 1801`), so it bought nothing and only widened what this diagnostic
         // may touch. That one extra question costs no part on screen -- both cards replay the same 47 part
         // names -- and where it comes from is still open (2026-12-18).
-        let Some(row) = mods_catalog.row_at_hand(g.category, g.id) else { continue; };
+        let Some(row) = mods_catalog.row_at_hand(g.category, g.id) else {
+            // **The catalogue cannot say without asking; the mods index can, as one point query.** An original
+            // card's catalogue is deferred, so on the reader's own path every gap used to come out `unknown`
+            // (2026-12-18: all 8 on `RWBY - YangXiaoLong`) and the player got the bare "this part is missing"
+            // line. The index (`mods_index.db`, the installation's or the library's) is not the card's recorded
+            // answers, so asking it adds no question to an OK card -- that is the rule this whole function is
+            // built around. It changes only the sentence, never which parts are drawn.
+            g.reason = reason_from_index(&mods, g.category, g.id, named);
+            continue;
+        };
         g.reason = if row.is_none() {
             // Nothing declares this id: either the card named a mod whose list does not have it (a version
             // difference) or it stored a bare number nobody answers.
