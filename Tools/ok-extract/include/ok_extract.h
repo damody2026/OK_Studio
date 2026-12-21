@@ -39,6 +39,9 @@ int32_t ok_card_outfit_gaps(const char* game,const char* card,char* out,int32_t 
 /* The base library's mods index (<lib>/mods_index.db): guid<TAB>version<TAB>path relative to mods/, one per line.
  * out null or capacity 0 returns the size to allocate. The reader builds its installed-mods index from this. */
 int32_t ok_library_mod_guids(const char* library,char* out,int32_t capacity);
+int32_t ok_installed_mods_prepare(const char* mods_dir, int32_t force, char* out, int32_t capacity);
+int32_t ok_installed_mods_guids(const char* mods_dir, char* out, int32_t capacity);
+int64_t ok_installed_mods_built_at(const char* mods_dir);
 /* The resource pack / program compatibility gate as JSON (src/resources.rs): {"ok":bool,"resources":{...},
  * "program":{...},"problems":[{"id","level","what","fix","fixable_locally","command"}]}. library null or empty uses
  * the configured base library. The gate is applied in Rust when a library is activated; this is for the screen.
@@ -299,10 +302,10 @@ int32_t ok_part_material_metadata(OkSession* s,int32_t part,uint8_t* out,int32_t
    where a substitute is what keeps a part the original DOES draw visible. All three arrive as material: null, and
    no log line can be consulted from inside the decision that draws it. -1 for an index the session lacks. */
 int32_t ok_part_no_material_reason(OkSession* s,int32_t part);
+int32_t ok_part_accessory_categories(OkSession* s,const char* card,int32_t outfit,int32_t* out,int32_t capacity);
 // Original expression varying: count query with null out; capacity is vertices.
 int32_t ok_part_eye_expression_uvs(OkSession* s,int32_t part,float* out,int32_t capacity);
 int32_t ok_part_material_keyword(OkSession* s, int32_t part, const char* keyword);
-int32_t ok_part_accessory_categories(OkSession* s,const char* card,int32_t outfit,int32_t* out,int32_t capacity);
 int32_t ok_part_material_value(OkSession* s, int32_t part, const char* property, float* out4);
 int32_t ok_part_shader_texture(OkSession* s, int32_t part, const char* property, const uint8_t** out, int32_t* len);
 
@@ -577,10 +580,10 @@ int32_t ok_session_cache_ready(const char* card, int32_t outfit, const uint8_t* 
 void ok_release_source_caches(void);
 int32_t ok_common_animation_pair_clip(const char* root,const char* key,int32_t layer,char* out,int32_t cap);
 int32_t ok_select_common_animation(OkSession* s,const char* root,const char* key);
+int32_t ok_select_native_preview_animation(OkSession* s,const char* root,const char* key);
 /* Two distinct handles, one shared elapsed clock; returns 0 on success. */
 /* Optional profiling only. Register once; callback must outlive the module.
    event identifies a fixed native scope; begin is 1, end is 0. */
-int32_t ok_select_native_preview_animation(OkSession* s,const char* root,const char* key);
 int32_t ok_set_cpu_trace_callback(void (*callback)(uint32_t event,int32_t begin));
 int32_t ok_animation_pair_set_third(OkSession* female,OkSession* third,const char* motion,int32_t swapped);
 int32_t ok_animation_pair_frame(OkSession* female, OkSession* male, float time, float dt,

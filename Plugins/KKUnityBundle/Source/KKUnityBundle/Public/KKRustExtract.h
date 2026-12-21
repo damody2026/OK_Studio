@@ -206,6 +206,9 @@ public:
  // The base library's mods index as guid<TAB>version<TAB>path lines (<library>/mods_index.db): what the reader's own
  // installed-mods index is built from, instead of the installation's 7,296 manifests.
  static FString LibraryModGuids(const FString& Library);
+ static FString InstalledModGuids(const FString& Mods);
+ static FString PrepareInstalledMods(const FString& Mods, bool bForce);
+ static int64 InstalledModsBuiltAt(const FString& Mods);
  // Rebuilds <Library>/mods_index.db from <Mods> in this process, so a mod installed while the reader is open can
  // be used without restarting it. Returns JSON: {"archives","guid_rows","override_rows","millis"} or {"error"}.
  // Slow (21 s on 7,296 packages): a worker, never the game thread. The database cannot be replaced while this
@@ -310,10 +313,10 @@ public:
 	// 这个分类不走 `OkRustBindings` 那张函式指标表，是直接连结的独立匯出（`ok_part_material_metadata` 的先例），
 	// 所以它是纯加法：C／E／F 三组不必同时重编。
 	int32 PartNoMaterialReason(int32 Index) const;
+	bool PartAccessoryCategories(const FString& Card, int32 Outfit, TArray<int32>& Categories) const;
  int32 SkinPalette(int32 Index,OkSkinPaletteView& Out,TArray<float>& Matrices) const;
  // Private GPU input uses skin then placement/normal correction separately.
  int32 PrivateSkinStages(int32 Index,OkSkinPaletteView& Out,TArray<float>& Matrices,TArray<float>& PostCorrection) const;
-	bool PartAccessoryCategories(const FString& Card, int32 Outfit, TArray<int32>& Categories) const;
  uint64 PrivateSkinSourceRevision(int32 Index) const;
  int32 PrivateSkinStagesRevision(int32 Index,uint64 ExpectedRevision,OkSkinPaletteView& Out,TArray<float>& Matrices,TArray<float>& PostCorrection) const;
  bool PrivateSkinStagesBatch(TConstArrayView<int32> Parts,TConstArrayView<uint64> Revisions,TConstArrayView<int32> Counts,TArray<float>& Matrices,TArray<float>& Posts) const;

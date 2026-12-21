@@ -1135,11 +1135,14 @@ public:
 	 *  while the reader is open can be used without restarting it (痛点 1). Hands `OnDone` the line to show.
 	 *  Refuses, and says why, while a card open is in flight: the database cannot be replaced while this process is
 	 *  reading it (Windows gives "access denied" and nothing is rebuilt), so this is a refusal and not a failure. */
-	void ReindexInstalledMods(TFunction<void(const FString&)> OnDone);
+	void ReindexInstalledMods(TFunction<void(const FString&)> OnDone, const FString& ModsOverride = FString(), bool bForce = true);
 	/** True between the worker starting and its answer: a second press must not start a second walk. */
 	bool bModReindexInFlight = false;
 	/** The mods/ folder the index is for, or is being built for. */
 	FString ModIndexDir;
+	TSet<FString> AttemptedModIndexDirs;
+	FString UpdatingModIndexDir;
+	TFunction<void()> PendingModIndexOpen;
 	int32 SelectedIndex = INDEX_NONE;
 	int32 OutfitIndex = 0;
 	int32 LoadGeneration = 0;
@@ -1209,10 +1212,10 @@ public:
  TArray<FString> PreparedAnimationNames,PreparedAnimationStateNames;
 	bool bSuppressClipCombo = false;
 	FString SelectedGameClip;
+	TMap<FString,FString> NativeMakerAnimationRoots;
 	FString SelectedGameSource;
 	FName SelectedStudioRow = NAME_None;
 	FVector SavedStudioOptions = FVector::ZeroVector;
-	TMap<FString,FString> NativeMakerAnimationRoots;
 	int32 SelectedGameSceneMode = 0;
 	int32 SelectedMouthPattern = 0;
 	float SelectedMouthOpen = 0.f;
@@ -1246,12 +1249,12 @@ public:
 	UPROPERTY() TObjectPtr<UTextBlock> FpsText;
 	// The DreamGUI screen that shows these UMG controls (OKReaderScreen.h); null keeps the UMG controls on screen.
 	UPROPERTY() TObjectPtr<class UOKReaderScreen> ReaderScreen;
-	// Take this screen as the one drawing the interface (null: none, so these UMG controls are the interface again).
-	// Both the reader's startup and a switch between UI sets (UOKReaderScreen::SwitchTo) go through here, so what it
-	// takes to hide or restore this layer is written once.
 	UPROPERTY() TObjectPtr<UComboBoxString> ReaderUiChoice;
 	UFUNCTION() void OnReaderUiSelected(FString Choice, ESelectInfo::Type SelectInfo);
 	void RefreshReaderSwitch();
+	// Take this screen as the one drawing the interface (null: none, so these UMG controls are the interface again).
+	// Both the reader's startup and a switch between UI sets (UOKReaderScreen::SwitchTo) go through here, so what it
+	// takes to hide or restore this layer is written once.
 	void AdoptReaderScreen(class UOKReaderScreen* Screen);
 	// A report for the user (loaded, saved, a mod missing): on the DreamGUI screen's notice when it is shown, else the
 	// engine's on-screen messages (those draw at the top left, over the screen's left panel). Key replaces a report

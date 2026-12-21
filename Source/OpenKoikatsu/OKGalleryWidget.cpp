@@ -1170,6 +1170,8 @@ void UOKGalleryWidget::NativeConstruct()
 	OKReaderMods::Keys(this);	// mod hotkeys (FOKModKeys)
 
 	ScanAndShow();
+	if (const UKKGameRoot* Game=UKKGameRoot::Get();Game&&!Game->Root.IsEmpty())
+		StartInstalledModIndex(Game->Mods());
 	// Once per process: build the native memos every open shares (lists, mods scans, pair metadata) while the
 	// user picks a card, so the first open costs what later ones do.
 	{
@@ -1214,8 +1216,6 @@ void UOKGalleryWidget::NativeConstruct()
 	// (what -LegacyReader gives, now one of the sets). The reader opens with the same set from every entry
 	// (CardReaderDevelopment.cmd, MCP reader_launch, a stage exe run directly).
 	if(!OKReaderUi::Active().IsLegacy())AdoptReaderScreen(UOKReaderScreen::Open(this));
-}
-
 	else RefreshReaderSwitch();
 }
 
@@ -1247,13 +1247,15 @@ void UOKCharacterController::OnReaderUiSelected(FString Choice, ESelectInfo::Typ
 		if (!UOKReaderScreen::SwitchTo(Target, Note))
 			Weak->ScreenNote(0x5549, 6.f, FColor::Red, Note);
 	});
+}
+
 void UOKCharacterController::AdoptReaderScreen(UOKReaderScreen* Screen)
 {
 	ReaderScreen=Screen;
-	if(Screen)
-	{
 	RefreshReaderSwitch();
 	UWidget* Content = RootBox->GetParent();
+	if(Screen)
+	{
 		SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 		// Only a model now: its controls' values, lists and handlers are read and driven by the DreamGUI screen, which also
 		// reads each control's own visibility flag (IsUmgShown), and none of that needs Slate to lay out or paint them.
@@ -1342,80 +1344,81 @@ static void OKWriteUserCardFolder(const FString* Value)
 void OKBackgroundWorkerPriority();
 
 // Which GUID is in which package of one mods/ folder: read from the base library's own mods index
-// (`<library>/mods_index.db`, written with shared_mods.txt by `--oklib shared-ignore`). The card list and each
-// card's requirement list read it.
-//
-// It used to be built here, on a worker, by reading the manifest of all 7,296 packages (~466 MiB, ~2.8 s cold) and
-// kept in Saved/mod_index.json: a whole-tree read and a per-installation cache, both forbidden (2026-11-24). The
-// library's database answers in milliseconds, so there is no worker and no progress bar left; the stale cache file is
-// removed if it is still lying about.
+// Display the same installation's index the native card loader uses. The background worker checks the
+// shared index once for each installation visited in this process.
+static FString OKInstalledModsPath(FString Mods)
+{
+	Mods=FPaths::ConvertRelativePathToFull(Mods);
+	FPaths::NormalizeDirectoryName(Mods);
+	return Mods;
+}
 void UOKCharacterController::StartInstalledModIndex(const FString& Mods)
 {
-	if (Mods.IsEmpty() || ModIndexDir == Mods) return;
-	if (!FPaths::DirectoryExists(Mods)) return;
-	ModIndexDir = Mods;
-	const FString Stale = FPaths::ProjectSavedDir() / TEXT("mod_index.json");
-	if (FPaths::FileExists(Stale)) IFileManager::Get().Delete(*Stale);
-	const FString Library = FKKModIndex::DefaultLibraryDir();
-	FKKModIndex Index;
-	FString Err;
-	const double Began = FPlatformTime::Seconds();
-	const bool bOk = Index.LoadGuidRows(FOkSession::LibraryModGuids(Library), Mods, Err);
-	UE_LOG(LogTemp, Display, TEXT("OK reader mod index: %d GUID from %s in %.0f ms%s"),
-		Index.Num(), *Library, (FPlatformTime::Seconds() - Began) * 1000.0, bOk ? TEXT("") : *(TEXT(" / ") + Err));
-	if (!bOk) { ModIndexDir.Reset(); return; }
-	ModIndex = MoveTemp(Index);
+	if (Mods.IsEmpty() || !FPaths::DirectoryExists(Mods)) return;
+	const FString Dir=OKInstalledModsPath(Mods);
+	if (Dir!=ModIndexDir)
+	{
+		FKKModIndex Index;
+		FString Error;
+		Index.LoadGuidRows(FOkSession::InstalledModGuids(Dir),Dir,Error);
+		ModIndex=MoveTemp(Index);
+		ModIndexDir=Dir;
+	}
+	if (!AttemptedModIndexDirs.Contains(Dir) && !bModReindexInFlight && !bLoadInFlight)
+		ReindexInstalledMods({},Dir,false);
 }
 
-// Rebuild that index from the installation, here, while the reader is open: pain point 1 -- install a mod, press
-// this, open its card, without restarting.
-//
-// Two refusals before any work, both spoken rather than silent. A card open in flight is the important one: this
-// process holds the database open while it answers that card's GUIDs, and Windows will not let a file be replaced
-// while the process reading it has it open -- the rebuild would end in "access denied" having done nothing
-// (measured 2026-12-08). That is a refusal, not a failure, so it says what to do instead of reporting a fault.
-//
-// The rebuild itself is slow (21 s on this machine's 7,296 packages) and so goes on a worker with the progress bar,
-// and it ends by making the reader read the new file: `StartInstalledModIndex` returns at once when the folder it is
-// given is the one it already indexed, so the folder has to be forgotten first or the whole thing would look as if
-// it had worked while the reader kept answering out of the table it read at startup.
-void UOKCharacterController::ReindexInstalledMods(TFunction<void(const FString&)> OnDone)
+void UOKCharacterController::ReindexInstalledMods(TFunction<void(const FString&)> OnDone,const FString& ModsOverride,bool bForce)
 {
 	const auto Say=[&OnDone](const FString& Line){ UE_LOG(LogTemp,Display,TEXT("OK mods reindex: %s"),*Line); if(OnDone)OnDone(Line); };
 	if(bModReindexInFlight){Say(OKReaderT(TEXT("reader.settings.mods_reindex_running")));return;}
 	if(bLoadInFlight){Say(OKReaderT(TEXT("reader.settings.mods_reindex_busy_card")));return;}
 	const UKKGameRoot* Root=UKKGameRoot::Get();
-	const FString Mods=(Root&&!Root->Root.IsEmpty())?Root->Mods():FString();
-	const FString Library=FKKModIndex::DefaultLibraryDir();
-	if(Mods.IsEmpty()||!FPaths::DirectoryExists(Mods)||Library.IsEmpty()){Say(OKReaderT(TEXT("reader.settings.mods_reindex_no_game")));return;}
+	const FString Chosen=ModsOverride.IsEmpty()&&Root&&!Root->Root.IsEmpty()?Root->Mods():ModsOverride;
+	if(Chosen.IsEmpty()||!FPaths::DirectoryExists(Chosen)){Say(OKReaderT(TEXT("reader.settings.mods_reindex_no_game")));return;}
+	const FString Mods=OKInstalledModsPath(Chosen);
 	bModReindexInFlight=true;
+	UpdatingModIndexDir=Mods;
 	const TWeakObjectPtr<UOKCharacterController> Weak(this);
 	const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(TEXT("reader.settings.busy_mods_reindex")));
-	Async(EAsyncExecution::ThreadPool,[Weak,Mods,Library,Busy,OnDone](){
-		const FString Json=FOkSession::ReindexMods(Library,Mods);
+	Async(EAsyncExecution::ThreadPool,[Weak,Mods,bForce,Busy,OnDone](){
+		const FString Json=FOkSession::PrepareInstalledMods(Mods,bForce);
 		AsyncTask(ENamedThreads::GameThread,[Weak,Mods,Json,Busy,OnDone](){
 			UOKCharacterController* G=Weak.Get();
 			if(!G){if(OnDone)OnDone(FString());return;}
 			G->bModReindexInFlight=false;
+			G->UpdatingModIndexDir.Reset();
+			G->AttemptedModIndexDirs.Add(Mods);
 			TSharedPtr<FJsonObject> Obj;const TSharedRef<TJsonReader<>> Reader=TJsonReaderFactory<>::Create(Json);
 			FString Error;int32 Archives=0,Guids=0;
 			if(!FJsonSerializer::Deserialize(Reader,Obj)||!Obj.IsValid())Error=Json;
 			else if(Obj->TryGetStringField(TEXT("error"),Error)){}
 			else{Obj->TryGetNumberField(TEXT("archives"),Archives);Obj->TryGetNumberField(TEXT("guid_rows"),Guids);}
 			FString Line;
-			if(!Error.IsEmpty()){auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("reason"),Error);Line=OKReaderMsg(TEXT("reader.settings.mods_reindex_failed"),Args);}
+			if(!Error.IsEmpty())
+			{
+				auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("reason"),Error);
+				Line=OKReaderMsg(TEXT("reader.settings.mods_reindex_failed"),Args);
+				if(!OnDone)G->ScreenNote(9,10.f,FColor::Orange,Line);
+			}
 			else
 			{
 				// The index is new; the reader is still answering from the table it read before. Forget the folder so
 				// the re-read actually happens -- without this the numbers below would be true and the answers stale.
-				G->ModIndexDir.Reset();
-				G->StartInstalledModIndex(Mods);
+				if(G->ModIndexDir.IsEmpty()||G->ModIndexDir==Mods)
+				{
+					G->ModIndexDir.Reset();
+					G->StartInstalledModIndex(Mods);
+				}
 				auto Args=MakeShared<FJsonObject>();
-				Args->SetNumberField(TEXT("archives"),Archives);Args->SetNumberField(TEXT("guids"),G->ModIndex.Num());
+				Args->SetNumberField(TEXT("archives"),Archives);Args->SetNumberField(TEXT("guids"),Guids);
 				Line=OKReaderMsg(TEXT("reader.settings.mods_reindex_done"),Args);
 			}
 			UE_LOG(LogTemp,Display,TEXT("OK mods reindex: %s | %s"),*Line,*Json);
 			if(OnDone)OnDone(Line);
+			if(auto Resume=MoveTemp(G->PendingModIndexOpen))Resume();
+			else if(const UKKGameRoot* Current=UKKGameRoot::Get();Current&&!Current->Root.IsEmpty())
+				G->StartInstalledModIndex(Current->Mods());
 		});
 	});
 }
@@ -1768,12 +1771,12 @@ void UOKCharacterController::SelectIndex(int32 Index)
 	// A card folder lists OK cards and original ones together: an OK card opens from its own resources, an original
 	// card as the KKS source does (game folder when set, else the shared library alone).
 	else if(!CurrentCardDirectory.IsEmpty())bIndependentCards=!UKKCardWorkspace::PortableSourcePath(Entries[Index].Path).IsEmpty();
-	SelectedIndex = Index;Selected=MoveTemp(LoadedCard);
-	// Only when the card being selected is the one already on screen. Selecting ANOTHER card used to mark the mods
-	// dirty too, and the next ApplyPendingEditorMods then pushed that card's shape, ABM bones and bust physics onto the
 	EyeOverlayWatch={};
 	EyeOverlayOutfitScope.Reset();
 	RevertArmedAt=0;
+	SelectedIndex = Index;Selected=MoveTemp(LoadedCard);
+	// Only when the card being selected is the one already on screen. Selecting ANOTHER card used to mark the mods
+	// dirty too, and the next ApplyPendingEditorMods then pushed that card's shape, ABM bones and bust physics onto the
 	// character still displayed: breast distorted, physics wrong (the user, 2026-11-23). Loading applies the whole card
 	// anyway, so there is nothing to apply on selection.
 	bEditorModsDirty = (Index == PreviewIndex);
@@ -2201,10 +2204,10 @@ void UOKCharacterController::NativeTick(const FGeometry& Geometry,float DeltaSec
 	if((CharacterStyle!=0.f||CharacterFaceStyle!=0.f)&&StyledActor!=PreviewActor)ApplyCharacterStyle();
 	ApplyLighting(false);
 	TickAppearanceCatalogStatus();
+	TickEyeOverlayWatch();
 	TickColourPicker();
  // The shown character solves its next frame while this one draws; the interaction scene and paired playback pose it themselves.
  if(IsValid(PreviewActor))PreviewActor->bAsyncNativePose=!InteractionWidget&&!InteractionScene&&!PairedPlayback;
-	TickEyeOverlayWatch();
     OKNoteFrameGraph(this, DeltaSeconds);
  if(ReaderScreen)ReaderScreen->Tick(DeltaSeconds);
  TickFpsText();
@@ -2474,6 +2477,24 @@ void UOKCharacterController::StartLoad3D(bool bAppearanceGeometryOnly)
 		// set, by the index built from that installation. The static-extraction guard further down stays: that one
 		// only speaks when the open has *already* failed, and it keeps a failure from coming back as 「已載入3D」.
 	}
+	if(!EffectiveGameRoot.IsEmpty())
+	{
+		const FString Mods=OKInstalledModsPath(EffectiveGameRoot/TEXT("mods"));
+		if(FPaths::DirectoryExists(Mods)&&(!AttemptedModIndexDirs.Contains(Mods)||UpdatingModIndexDir==Mods))
+		{
+			StartInstalledModIndex(Mods);
+			if(bModReindexInFlight)
+			{
+				RestorePairAfterReload();
+				bLoadInFlight=true;
+				PendingModIndexOpen=[this,bAppearanceGeometryOnly](){
+					bLoadInFlight=false;
+					StartLoad3D(bAppearanceGeometryOnly);
+				};
+				return;
+			}
+		}
+	}
 	PendingPreviewResourceSignature=Entries.IsValidIndex(SelectedIndex)?PortableGallerySignature(Entries[SelectedIndex].Path):FString();
 	if(PendingPreviewResourceSignature.IsEmpty()&&Entries.IsValidIndex(SelectedIndex)){
         const FString Path=FPaths::ConvertRelativePathToFull(Entries[SelectedIndex].Path);const auto Stat=IFileManager::Get().GetStatData(*Path);
@@ -2559,12 +2580,13 @@ void UOKCharacterController::StartLoad3D(bool bAppearanceGeometryOnly)
 	const bool PrepareSkeleton=OKLiveGpuSkinRequested();
 	// SetLoadBusy(true) above opened this load's entry on the progress bar; the worker names the step it is on.
 	const int64 BusyId=LoadBusyId;
-	Async(EAsyncExecution::Thread, [Weak, Gen, GameRoot, CardPath, Outfit, Job, MenuSource, MenuClip, RequestedClothes, PrepareSkeleton, BusyId]()
+	const FString OpenProgressText=OKReaderT(TEXT("reader.load.busy_open"));
+	Async(EAsyncExecution::Thread, [Weak, Gen, GameRoot, CardPath, Outfit, Job, MenuSource, MenuClip, RequestedClothes, PrepareSkeleton, BusyId, OpenProgressText]()
 	{
 		OKBackgroundWorkerPriority();
 		FOkSession::InitBindings();
 		const double WorkerStart=FPlatformTime::Seconds();
-		OKBusy::Progress(BusyId,-1.f,OKReaderT(TEXT("reader.load.busy_open")));
+		OKBusy::Progress(BusyId,-1.f,OpenProgressText);
 		Job->bOk = Job->Session.Open(GameRoot, CardPath, Outfit, Job->Err,RequestedClothes.GetData());
 		const double OpenDone=FPlatformTime::Seconds();
 		if(Job->bOk){
@@ -4611,6 +4633,13 @@ void UOKCharacterController::OnShapeChanged(bool bBody, int32 Index, float Value
 	ApplyShapeValue(bBody,Index,Value);
 }
 
+float UOKCharacterController::ShapeDefault(bool bBody,int32 Index) const
+{
+	float Default;
+	if(ReaderScreen&&ReaderScreen->TryMakerShapeDefault(bBody,Index,Default))return Default;
+	return OKShapeDefaults::Value(Selected.Sex,bBody,Index);
+}
+
 void UOKCharacterController::ResetShape(bool bBody, int32 Index)
 {
 	if (InteractionWidget || InteractionScene || bEnterInteractionAfterLoad || Index < 0 || Index >= (bBody ? 44 : 52)) return;
@@ -4633,13 +4662,6 @@ void UOKCharacterController::OnResetAllShapes()
   Mods->SetArrayField(TEXT("abm"),Bones);auto Preg=MakeShared<FJsonObject>();Preg->SetBoolField(TEXT("GameplayEnabled"),true);Mods->SetObjectField(TEXT("pregnancy"),Preg);CommitEditorMods(Mods);
  }
  // Batch updates so the preview rebuilds once with both complete arrays.
-float UOKCharacterController::ShapeDefault(bool bBody,int32 Index) const
-{
-	float Default;
-	if(ReaderScreen&&ReaderScreen->TryMakerShapeDefault(bBody,Index,Default))return Default;
-	return OKShapeDefaults::Value(Selected.Sex,bBody,Index);
-}
-
 	Selected.Body.BustSoftness=.5f;Selected.Body.BustWeight=.5f;
  Selected.Body.ShapeValueBody.SetNum(44);
 	Selected.Face.ShapeValueFace.SetNum(52);
@@ -5025,6 +5047,7 @@ static void VerifyAnimationCatalogNow()
 			{
 				const float Time=Actor->AnimPhase;
 				Gallery->AutomaticBlinkCheck->SetIsChecked(true);
+				Gallery->OnAutomaticBlink(true);
 				Gallery->FaceCombos[0]->SetSelectedIndex(2);
 				Actor->AdvanceFaceAnimation(.05f);
 				const float Alpha=Actor->FaceTransitions[1].Alpha();
@@ -5047,7 +5070,6 @@ static void VerifyAnimationCatalogNow()
 				Gallery->AutomaticBlinkCheck->SetIsChecked(true);
 				Actor->FaceBlink.FixedFlags=1;Actor->BlinkEyeRate=1.f;Actor->BlinkBrowRate=1.f;
 				Gallery->OnGazeLeft(.6f);Gallery->OnGazeRight(-.4f);Gallery->OnGazeVertical(-.4f);
-				Gallery->OnAutomaticBlink(true);
 				const float Correct=OKEyeCorrectOpenMax(Actor->Session.FaceDefaultRate(1),.6f,-.4f,Actor->Session.FaceRuntimeSetting(8),Actor->Session.FaceRuntimeSetting(9),Actor->Session.FaceRuntimeSetting(10));
 				if(Actor->AnimPhase!=Time || !FMath::IsNearlyEqual(Actor->EffectiveFaceRate(1),Correct,1e-6f)
 					|| Actor->EyeGaze[0]!=.6f || Actor->EyeGaze[1]!=-.4f || Actor->EyeGaze[2]!=-.4f)

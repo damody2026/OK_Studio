@@ -921,7 +921,15 @@ pub fn zipmod_count(dir: &Path) -> Result<usize, String> {
 }
 
 pub fn find_guids(mods_dir: &Path, wanted: Option<&std::collections::HashSet<String>>) -> HashMap<String, PathBuf> {
-    let found = find_guids_inner(mods_dir, wanted);
+    find_guids_with_reporting(mods_dir, wanted, true)
+}
+
+pub(crate) fn find_optional_guids(mods_dir: &Path, wanted: &std::collections::HashSet<String>) -> HashMap<String, PathBuf> {
+    find_guids_with_reporting(mods_dir, Some(wanted), false)
+}
+
+fn find_guids_with_reporting(mods_dir: &Path, wanted: Option<&std::collections::HashSet<String>>, report_missing: bool) -> HashMap<String, PathBuf> {
+    let found = find_guids_inner(mods_dir, wanted, report_missing);
     let Some(w) = wanted else { return found };
     if extra_zipmod_dirs().is_empty() { return found }
     // Only what the tree could not answer, so the extra folders never change a card that already resolves.
@@ -932,11 +940,11 @@ pub fn find_guids(mods_dir: &Path, wanted: Option<&std::collections::HashSet<Str
     found
 }
 
-fn find_guids_inner(mods_dir: &Path, wanted: Option<&std::collections::HashSet<String>>) -> HashMap<String, PathBuf> {
+fn find_guids_inner(mods_dir: &Path, wanted: Option<&std::collections::HashSet<String>>, report_missing: bool) -> HashMap<String, PathBuf> {
     let Some(w) = wanted else {
         if crate::tree_answers::unanswered("guids", b"(every guid)") { return HashMap::new(); }
         if crate::modsindex::serves(mods_dir) {
-            return crate::modsindex::all_guids().into_iter()
+            return crate::modsindex::all_guids(mods_dir).into_iter()
                 .filter_map(|g| crate::modsindex::guid_archive(mods_dir, &g).map(|p| (g, p))).collect();
         }
         if crate::modsindex::tree_scan_forbidden(mods_dir) { crate::modsindex::refuse("guids", "(every guid)"); return HashMap::new(); }
@@ -959,7 +967,8 @@ fn find_guids_inner(mods_dir: &Path, wanted: Option<&std::collections::HashSet<S
             match crate::modsindex::guid_archive(mods_dir, g) {
                 Some(p) => { out.insert(g.clone(), p); }
                 // Not placed: say what it is (a migrated legacy id, an UncensorSelector part, or a real gap).
-                None => { crate::modsindex::report_unplaced(mods_dir, g); }
+                None if report_missing => { crate::modsindex::report_unplaced(mods_dir, g); }
+                None => {}
             }
         }
         // Recorded like the tree scan's answer. A strict open never asks the library's index (`unanswered` above
@@ -971,7 +980,7 @@ fn find_guids_inner(mods_dir: &Path, wanted: Option<&std::collections::HashSet<S
         return out;
     }
     if crate::modsindex::tree_scan_forbidden(mods_dir) {
-        crate::modsindex::refuse("guids", &format!("{} wanted, library has no index", names.len()));
+        if report_missing { crate::modsindex::refuse("guids", &format!("{} wanted, library has no index", names.len())); }
         return HashMap::new();
     }
     // A tree the library's index was **not** built from -- a player's installation, or a test's fake one. The old
@@ -1413,6 +1422,10 @@ fn find_guids_uncached(mods_dir: &Path, wanted: Option<&std::collections::HashSe
 
 pub fn all_zipmods(root: &Path) -> Vec<PathBuf> {
     collect_zipmods(root).unwrap_or_default()
+}
+
+pub(crate) fn index_zipmods(root: &Path) -> std::io::Result<Vec<PathBuf>> {
+    crate::gamefs::physical_index_read(|| collect_zipmods_walk(root).map(|(paths, _)| paths))
 }
 
 fn override_cache_path(mods_dir: &Path) -> PathBuf {
