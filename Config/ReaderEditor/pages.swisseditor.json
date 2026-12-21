@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "about": "瑞士人物編輯器（swisseditor，DUI/Custom）的頁面定義：pages.swiss.json 的分類，臉部換成 pages.maker.json 的 18 個子頁，和交接包脸部页的 18 個頁籤一一對應（2026-12-21）。由 pages.swiss.json 與 pages.maker.json 拼成，改這兩份的臉或其他分類時這份要跟著改。",
+  "about": "瑞士人物編輯器（swisseditor，DUI/Custom）的頁面定義：pages.swiss.json 的分類，臉部換成 pages.maker.json 的 18 個子頁，和交接包脸部页的 18 個頁籤一一對應（2026-12-21）。由 pages.swiss.json 與 pages.maker.json 拼成，改這兩份的臉或其他分類時這份要跟著改。另外照 pages.maker.json 接上 Material Editor：皮膚頁（body）、飾品頁（accessory/selected）的 Material Editor 按鈕，與頭髮／衣服／配件的材质子頁。",
   "categories": [
     {
       "name": "臉",
@@ -57,6 +57,10 @@
         {
           "name": "追加髮型", "name_id": "reader.sub.hair_extra",
           "builder": "hairdeck"
+        },
+        {
+          "name": "头发材质", "name_id": "reader.sub.maker_material_hair",
+          "builder": "maker_material_hair"
         }
       ]
     },
@@ -156,6 +160,7 @@
         },
         {
           "name": "皮膚", "name_id": "reader.sub.skin",
+          "material_scope": "body",
           "pickers": {
             "targets": [
               "body_detail",
@@ -233,6 +238,10 @@
               "clothes"
             ]
           }
+        },
+        {
+          "name": "衣服材质", "name_id": "reader.sub.maker_material_clothes",
+          "builder": "maker_material_clothes"
         }
       ]
     },
@@ -247,6 +256,7 @@
             }
           ],
           "enter": "accessory_slot_scope",
+          "material_scope": "accessory/selected",
           "own_buttons": [
             {
               "label": "新增飾品欄位",
@@ -265,6 +275,10 @@
           "name": "飾品位移", "name_id": "reader.sub.accessory_move",
           "builder": "accessory_move",
           "enter": "accessory_slot_scope"
+        },
+        {
+          "name": "配件材质", "name_id": "reader.sub.maker_material_accessory",
+          "builder": "maker_material_accessory"
         },
         {
           "name": "飾品欄來源", "name_id": "reader.sub.accessory_source",

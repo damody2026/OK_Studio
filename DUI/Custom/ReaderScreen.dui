@@ -198,6 +198,9 @@ Widget Root : ui.FillParent {
             }
             Native.ProgressBar BusyBar {
                 Percent = 0
+                // The marquee sweep travels from off the near edge to off the far one; clipped so it stays inside the
+                // bar instead of drawing over the page on the left (2026-12-21, as KK / KKS).
+                Clipping = ClipToBounds
                 StyleSource = Inline
                 Style.Height = 6
                 Style.CornerRadius = 0

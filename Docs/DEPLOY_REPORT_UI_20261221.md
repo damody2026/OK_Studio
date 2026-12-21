@@ -126,3 +126,14 @@
 - 其他 7 格（身體、頭髮、服裝、飾品、角色、系統、新功能）的页面定义和 `pages.swiss.json` 一字不差；骨骼列在非 maker 模式下本来就有 FaceHead／FaceEyes2 等分类，身體的骨骼页不受影响。
 - 守门：`test_reader_pages_build_clean.lua`、`test_reader_text.lua` 加进新档；`package_studio_release.lua` 的 UI set 自检表 Custom 改查 `pages.swisseditor.json`。
 - 顺手：「介面風格」下拉 190 → 230 宽（所有 UI set），「瑞士人物編輯器」最后一个字不再被截。
+## 材质编辑器（Material Editor）接进 swisseditor（2026-12-21 晚）
+
+交接包把材质编辑器写成「只派发 swiss-action、没接真实窗口」。读卡器的 Material Editor 本来就有（KK／KKS 用的那套：材质清单、复制／贴上修改、渲染器开关、重命名、着色器、渲染序列、属性、贴图、颜色），它是页面内容，不依赖 KK 版面，swisseditor 只是页面定义没接上。照 `pages.maker.json` 接在 `pages.swisseditor.json`：
+
+- 脸：18 页本来就带着（全體的 Material Editor (Body)／(Face)／(All)，眉毛、眼型、鼻子、嘴巴页的 Material Editor 按钮）。
+- 身體 › 皮膚：`material_scope: body`，页底多一个 Material Editor 按钮，按下在页里展开。
+- 頭髮、服裝、飾品：各多一个子页「頭髮材質」「衣服材質」「配件材質」（`maker_material_hair|clothes|accessory`）；飾品页另有 `accessory/selected` 的 Material Editor 按钮（选中的那一栏）。
+- 实测（C000）：衣服材質、配件材質列出材质、可编辑；頭髮材質显示「目前範圍內沒有可編輯的材質」——这张卡的粉发是配件（`[SolityL]Elysia_Hair`），头发槽是「なし」，和 KK 用的是同一份目录，不是这次的缺口。
+- 顺手：swisseditor 的进度条跑马灯跑出框外压到左页／右栏（KK／KKS 早上修过的同一件事），`DUI/Custom/ReaderScreen.dui` 的 `BusyBar` 加 `Clipping = ClipToBounds`，`build_reader_ui.lua --set Custom --only WBP_ReaderScreen` 结束码 0。classic／swiss／industrial 的 `BusyBar` 也没有裁切，没动。
+
+截图（本机）：`E:\OpenKoikatsu\Saved\KKMakerLayout\swiss_material_clothes.png`、`swiss_material_accessory.png`、`swiss_material_hair_empty.png`、`swiss_material_skin_button.png`。
