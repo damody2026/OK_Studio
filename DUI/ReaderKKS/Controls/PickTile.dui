@@ -1,0 +1,37 @@
+class /Game/UI/ReaderKKS/Controls/WBP_OKPickTile
+use "KKSWorkspacePreset.dui" as ui
+
+// The preset's bold face has no Chinese glyphs (it drew nothing): the regular face, which falls back to CJK.
+style CjkLabel : ui.Label { Font = @ui.FontRegular }
+
+Widget Root {
+    AnchorData.SizeDelta = (84, 112)
+    + Overlay { }
+    RectBlock Face : ui.Card {
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill }
+    }
+    Image Picture {
+        @slot { HorizontalAlignment = Center  VerticalAlignment = Top  Padding = (3, 3, 3, 0)  MinDesiredSize = (78, 78)  MaxDesiredSize = (78, 78) }
+    }
+    // Over the picture and see-through (hovered or pressed only tints): the whole tile takes the click.
+    Native.Button Button : ui.TabOff {
+        Style.Height = 112
+        Style.ContentPadding = (3, 82, 3, 2)
+        Style.Hovered = #FFFFFF1F
+        Style.Pressed = #00000040
+        Style.Focused = #FFFFFF0A
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill }
+        Text Label : CjkLabel {
+            Text = ""
+            FontSize = @ui.SizeCaption
+            HAlign = Center
+            // A long name must not grow the tile or hang out of it: the title area is what the button's content
+            // padding leaves (112 - 82 - 2 = 28), so it is capped there and what does not fit ends in an ellipsis.
+            // A card whose file name is 60 characters wrapped to four lines and ran over the picture below it
+            // (measured 2026-11-28 with a deliberately long file name; the card wall shows the file name when
+            // the card carries no nickname).
+            OverflowType = Ellipsis
+            @slot { MaxDesiredSize = (0, 28) }
+        }
+    }
+}

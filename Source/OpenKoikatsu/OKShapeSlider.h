@@ -58,6 +58,8 @@ public:
 	FString AnimationParameter;
  FString ModBone, ModRight, ModCategory, PregnancyParameter, BodyParameter, StyleParameter;
  int32 ModAxis=-1;
+ float ModBaseMax=0.f;
+ bool bMakerCategoryBone=false;
  bool ModCoordinateSpecific=false;
  UPROPERTY() TObjectPtr<UComboBoxString> ModSide;
  UPROPERTY() TObjectPtr<UWidget> ModRow;

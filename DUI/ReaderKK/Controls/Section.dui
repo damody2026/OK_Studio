@@ -1,0 +1,18 @@
+class /Game/UI/ReaderKK/Controls/WBP_OKSection
+use "KKWorkbenchPreset.dui" as ui
+
+// The preset's bold face has no Chinese glyphs (it drew nothing): the regular face, which falls back to CJK.
+style CjkOverline : ui.Overline { Font = @ui.FontRegular }
+
+Widget Root {
+    AnchorData.SizeDelta = (400, 30)
+    + Overlay { }
+    RectBlock TopRule : ui.Divider {
+        AnchorData.SizeDelta = (0, 2)
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Top }
+    }
+    Text Label : CjkOverline {
+        Text = ""
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Bottom  Padding = (0, 0, 0, 2) }
+    }
+}

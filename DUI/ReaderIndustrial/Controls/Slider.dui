@@ -1,0 +1,24 @@
+class /Game/UI/ReaderIndustrial/Controls/WBP_OKSlider
+use "IndustrialPreset.dui" as ui
+
+Widget Root {
+    AnchorData.SizeDelta = (240, 36)
+    + Overlay { }
+    Native.Slider Slider {
+        MinValue = 0
+        MaxValue = 1
+        Value = 0.5
+        StyleSource = Inline
+        Style.TrackThickness = 2
+        Style.TrackColor = @ui.Edge
+        Style.FillColor = @ui.EdgeStrong
+        Style.HandleSize = (14, 14)
+        Style.HandleNormal = @ui.EdgeStrong
+        Style.HandleHovered = @ui.Accent
+        Style.HandlePressed = @ui.Accent
+        Style.HandleFocused = @ui.Accent
+        Style.HandleDisabled = @ui.Edge
+        Style.TransitionDuration = 0.12
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Center  MinDesiredSize = (0, 28) }
+    }
+}

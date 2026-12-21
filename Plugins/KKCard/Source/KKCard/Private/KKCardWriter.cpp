@@ -298,6 +298,30 @@ bool UKKCardWriter::SaveWithEdits(FKKCharacterFile& SourceFile, const FString& P
 	// Same for voiceRate: present in every card the game writes, so the guard costs nothing, and a card that
 	// somehow lacks it keeps lacking it. It is written only when the person moved it.
 	if (Edited(EKKParameterEdit::VoiceRate) && Parameter.Find(TEXT("voiceRate"))) MsgSetFloat(Parameter, TEXT("voiceRate"), File.VoiceRate);
+	for(const FString& Path:File.EditedMakerFields)
+	{
+		if(const int32* Number=File.MakerNumbers.Find(Path))
+		{
+			if(const FKKMsgValue* Value=Parameter.Find(*Path);Value&&Value->Kind==EKKMsgKind::Int)
+				MsgSetInt(Parameter,*Path,*Number);
+			continue;
+		}
+		FString Section,Key;
+		const bool* Flag=File.MakerFlags.Find(Path);
+		if(!Flag||!Path.Split(TEXT("."),&Section,&Key))continue;
+		const TSharedPtr<FKKMsgValue> Fields=Parameter.Map.FindRef(Section);
+		const TSharedPtr<FKKMsgValue> Value=Fields?Fields->Map.FindRef(Key):nullptr;
+		if(Value&&Value->Kind==EKKMsgKind::Bool)Value->b=*Flag;
+	}
+	if(File.bMakerInterestsEdited)
+	{
+		const TSharedPtr<FKKMsgValue> Interest=Parameter.Map.FindRef(TEXT("interest"));
+		const TSharedPtr<FKKMsgValue> Answers=Interest?Interest->Map.FindRef(TEXT("answer")):nullptr;
+		if(Answers&&Answers->Kind==EKKMsgKind::Array&&Answers->Array.Num()==File.MakerInterests.Num())
+			for(int32 Index=0;Index<Answers->Array.Num();++Index)
+				if(TSharedPtr<FKKMsgValue>& Answer=Answers->Array[Index];Answer&&Answer->Kind==EKKMsgKind::Int)
+					Answer->i=File.MakerInterests[Index];
+	}
 
     if (bBodyChanged || bFaceChanged)
     {
@@ -359,7 +383,7 @@ bool UKKCardWriter::SaveWithEdits(FKKCharacterFile& SourceFile, const FString& P
         File.RawBlocks.Add(TEXT("Custom"), MoveTemp(PackedCustom));
     }
 
-	if (RawParam && bNamesUnchanged && File.EditedParameters == 0)
+	if (RawParam && bNamesUnchanged && File.EditedParameters == 0 && File.EditedMakerFields.IsEmpty() && !File.bMakerInterestsEdited)
 	{
 		// Nothing in the Parameter block was edited: leave the bytes that were read exactly where they were.
 	}

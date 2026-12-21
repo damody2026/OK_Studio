@@ -1,0 +1,28 @@
+class /Game/UI/ReaderIndustrial/Controls/WBP_OKRadio
+use "IndustrialPreset.dui" as ui
+
+Widget Root {
+    AnchorData.SizeDelta = (200, 32)
+    + HorizontalBox { Spacing = 8 }
+    Native.RadioButton Radio {
+        bAutoGroupWithSiblings = false
+        StyleSource = Inline
+        Style.BoxSize = (18, 18)
+        Style.DotSize = (10, 10)
+        Style.CornerRadius = 0
+        Style.BoxNormal = @ui.Sunken
+        Style.BoxHovered = @ui.Edge
+        Style.BoxPressed = @ui.Edge
+        Style.BoxFocused = @ui.Edge
+        Style.BoxDisabled = @ui.Sunken
+        Style.DotChecked = @ui.EdgeStrong
+        Style.DotUnchecked = @ui.AccentGlow
+        Style.TransitionDuration = 0.12
+        @slot { VerticalAlignment = Center  MinDesiredSize = (18, 18)  MaxDesiredSize = (18, 18) }
+    }
+    Text Label : ui.Body {
+        Text = ""
+        FontSize = @ui.SizeCaption
+        @slot { VerticalAlignment = Center  SizeRule = Fill }
+    }
+}

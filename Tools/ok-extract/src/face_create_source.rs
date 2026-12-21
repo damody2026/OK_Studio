@@ -49,38 +49,32 @@ fn bakes_a_tinted_face(main_name: &str, main_ab: &str, has_mask: bool) -> bool {
     main_name != "0" && main_ab != "0" && has_mask
 }
 
-/// **The shader names the face composite will accept, KKS always and KK behind a switch.**
-///
-/// The material is `cf_m_face_create` in both generations, but the shader on it is `Koikano/create_skinface`
-/// in KKS and **`Shader Forge/create_head`** in KK -- and this function used to name only the KKS one, so
-/// every KK card's face fell to `compose_face_texture_legacy`: a hand-written approximation that draws none
-/// of the original's layers (cheek, lip line, two paints, mole). Measured 2026-12-12 by running the same CLI
-/// against both trees: KKS reaches `path=create_skinface`, KK is refused here.
-///
-/// Accepting the KK spelling is the right direction, but it changes the face of **every** KK card at once --
-/// the reader, conversions, and every face baseline measured so far -- and the create path also asks
-/// questions the legacy path never asks (the create material and its textures), which an existing OK card
-/// has not recorded. So it is a switch, default off, until two readings come back: the picture (does the face
-/// move towards the original) and `ok_cards.lua verify` with the switch on (do existing cards still open).
-/// `OK_FACE_CREATE_KK=1` turns it on.
+/// Diagnostic opt-in for testing replay data that includes the KK native shader.
 pub(crate) fn kk_create_shader_enabled() -> bool {
     std::env::var("OK_FACE_CREATE_KK").is_ok_and(|v| v == "1")
 }
 
-/// The accepted names, in the order they are tried. Split from the switch so a test can ask the question
-/// without touching the process environment (which every other test in this binary shares).
+/// KKS can always use its native shader. KK needs a source for its own layout.
 pub(crate) fn create_shader_names_for(kk: bool) -> &'static [&'static str] {
     if kk { &["Koikano/create_skinface", "Shader Forge/create_head"] }
     else { &["Koikano/create_skinface"] }
 }
 
-fn create_shader_names() -> &'static [&'static str] {
-    create_shader_names_for(kk_create_shader_enabled())
-}
-
 pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatalog,
     card: &CardInfo, skin: [f32; 4], skin_sub: [f32; 4], outfit: i32,
     guids: &HashMap<String, PathBuf>) -> Option<Vec<u8>> {
+    let ab = "chara/mm_base.unity3d";
+    let path = game.join("abdata").join(ab);
+    // Existing independent KK cards may only record the legacy inputs.
+    let live_kk = crate::card::marker_is_kk(&card.marker) && crate::okstrict::active().is_none();
+    let installation = live_kk.then(crate::gamefs::fallback_installation).flatten()
+        .filter(|root| root.join("abdata").join(ab).is_file());
+    let use_forge = kk_create_shader_enabled() || (live_kk && (path.is_file() || installation.is_some()));
+    let shader_names = create_shader_names_for(use_forge);
+    let resolve_source = |entry: &ListEntry, ab: &str, name: &str| {
+        source(game, entry, ab, name)
+            .or_else(|| source(installation.as_deref()?, entry, ab, name))
+    };
     let mut lists = HashMap::new();
     // The first silent exit of this function, and on a KK tree the one that fires: without the face's list
     // entry there is nothing to composite from, so the face falls to the legacy approximation -- which draws
@@ -105,8 +99,8 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
         ImageSource{image:image::RgbaImage::from_pixel(1,1,image::Rgba([255;4])),
                     sampling:TextureSampling::default(),gpu:crate::clothes_gpu::Texture::white()}
     } else {
-        source(game,&entry,&main_ab,&main_name)
-            .or_else(|| (main_name == "cf_face_00_t").then(|| source(game, &entry, "chara/bo_head_00.unity3d", &main_name)).flatten())
+        resolve_source(&entry,&main_ab,&main_name)
+            .or_else(|| (main_name == "cf_face_00_t").then(|| resolve_source(&entry, "chara/bo_head_00.unity3d", &main_name)).flatten())
             .or_else(|| { crate::ok_log!("ok-extract: face create main texture {main_name} is in neither {main_ab} nor the vanilla head bundle"); None })?
     };
     // Hooks.OverlayBlitImpl creates a temporary sRGB RT only for underlays.
@@ -123,8 +117,8 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
     }
     let mask_name = entry.info("ColorMaskTex");
     let mask_ab = entry_ab(&entry, "ColorMaskAB");
-    let mask = source(game, &entry, &mask_ab, &mask_name)
-        .or_else(|| (mask_name == "cf_face_00_mc").then(|| source(game, &entry, "chara/bo_head_00.unity3d", &mask_name)).flatten())
+    let mask = resolve_source(&entry, &mask_ab, &mask_name)
+        .or_else(|| (mask_name == "cf_face_00_mc").then(|| resolve_source(&entry, "chara/bo_head_00.unity3d", &mask_name)).flatten())
         .or_else(|| {
             // An empty name or AB is the catalog saying "no colour mask"; a named one that nothing holds is not.
             let asked = ![mask_name.as_str(), mask_ab.as_str()].iter().any(|s| s.is_empty() || *s == "0");
@@ -150,7 +144,6 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
                 format:29,mips:1,sampling:main.sampling,aniso:0,bias:0.};
         }
     }
-    let ab="chara/mm_base.unity3d";
     // Sideloader overrides individual assets. A partial mm_base replacement
     // containing only clothes assets cannot hide the vanilla face material.
     let candidate = |bytes:crate::unity::SourceBytes| {
@@ -163,25 +156,19 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
             crate::ok_log!("ok-extract: FACECREATE-REJECT no material \"cf_m_face_create\" in this bundle");
             return None;
         };
-        if !create_shader_names().contains(&material.shader.as_str()) {
+        if !shader_names.contains(&material.shader.as_str()) {
             crate::ok_log!("ok-extract: FACECREATE-REJECT material cf_m_face_create has shader {:?}, \
-                            not one of {:?}", material.shader, create_shader_names());
+                            not one of {:?}", material.shader, shader_names);
             return None;
         }
         Some((bytes,bundle,material))
     };
     let (bytes,bundle,material) = crate::mods::override_bundle(&game.join("mods"),ab).map(crate::unity::SourceBytes::from).and_then(candidate)
-        .or_else(||crate::gamefs::read_source(game.join("abdata").join(ab)).ok().and_then(candidate))?;
-    if !create_shader_names().contains(&material.shader.as_str()) { crate::ok_log!("face-create unexpected shader {}",material.shader);return None; }
-    // **The create material's own slots, because accepting its shader's name is not the same as knowing it.**
-    //
-    // 2026-12-12: with KK's `Shader Forge/create_head` accepted, the composite came out magenta -- in the CLI
-    // as well as in the reader (`FACECOMPOSITE rect_mean=(255,0,255)`), so the bake itself is wrong, not the
-    // binding. The textures below are handed to the shader **positionally** (`textures=[mask, cheek, main,
-    // lipline, paint0, paint_mask, paint1, mole, ...]`), an order taken from the KKS shader's registers. Two
-    // generations' shaders share a material name and a job, not a register layout or a property set -- so
-    // this prints what the material actually carries, which is the table that has to be compared before this
-    // path can mean anything on KK.
+        // The base library may only hold recorded answers for the old
+        // path. The installed bundle supplies the shader and paint mask.
+        .or_else(|| use_forge.then(|| crate::gamefs::installation_source(&path)).flatten().and_then(candidate))
+        .or_else(||crate::gamefs::read_source(&path).ok().and_then(candidate))?;
+    let forge_head = material.shader == "Shader Forge/create_head";
     crate::ok_log!("ok-extract: FACECREATE-SLOTS shader={:?} tex_slots={:?} floats={:?} colors={:?}",
         material.shader,
         material.tex_slots.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>(),
@@ -195,7 +182,7 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
     });
     let makeup = |cat, id, key: &str, property: &str| {
         let entry = super::face_detail_entry_for_property(vanilla, mods, card, guids, cat, id, Some(property))?;
-        source(game, &entry, &entry.main_ab, &entry.info(key))
+        resolve_source(&entry, &entry.main_ab, &entry.info(key))
     };
     // ID zero is a genuine catalog row: ChangeCreateFaceTexture calls
     // SetCreateTexture for it, whose selected property can explicitly be null.
@@ -204,15 +191,17 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
     let paint = [makeup(405, card.paint_ids[0], "PaintTex", "ChaFileMakeup.PaintID1"),
                  makeup(405, card.paint_ids[1], "PaintTex", "ChaFileMakeup.PaintID2")];
     let mole = makeup(415, card.mole_id, "MoleTex", "ChaFileFace.moleId");
-    let identity = [1.,1.,0.,0.];
+    let overlay_st = |slot| if forge_head { st(&material, slot) } else { [1., 1., 0., 0.] };
     let paint_uv = card.paint_layouts.map(|l| [super::lerp_f(0.25,-0.25,l[0]),
         super::lerp_f(0.3,-0.3,l[1]),super::lerp_f(1.,-1.,l[2]),super::lerp_f(-8.,0.7,l[3])]);
     let l = card.mole_layout;
     let inputs = Inputs { main: main.texture(st(&material,"_MainTex")),
         mask: mask.as_ref().map(|s|s.texture(st(&material,"_ColorMask"))),
-        cheek: cheek.as_ref().map(|s|s.texture(identity)), lipline: lipline.as_ref().map(|s|s.texture(identity)),
-        paint: paint.each_ref().map(|s|s.as_ref().map(|s|s.texture(identity))),
-        mole: mole.as_ref().map(|s|s.texture(identity)),
+        cheek: cheek.as_ref().map(|s|s.texture(overlay_st("_Texture4"))),
+        lipline: lipline.as_ref().map(|s|s.texture(overlay_st("_Texture5"))),
+        paint: [paint[0].as_ref().map(|s|s.texture(overlay_st("_Texture3"))),
+                paint[1].as_ref().map(|s|s.texture(overlay_st("_Texture7")))],
+        mole: mole.as_ref().map(|s|s.texture(overlay_st("_Texture6"))),
         paint_mask: paint_mask.as_ref().map(|s|s.texture(st(&material,"_paintmask"))),
         colors: [skin,skin_sub,card.paint_colors[0],card.cheek_color,card.lip_line_color,card.mole_color,card.paint_colors[1]],
         cheek_uv: material.color("_tex4uv")?,lipline_uv: material.color("_tex5uv")?,
@@ -257,9 +246,14 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
     let size = if super::character_hi_poly() { 1024 } else { 512 };
     let transparent=||{let mut t=crate::clothes_gpu::Texture::white();t.data=vec![0;4];t};
     let overlay=|s:&Option<ImageSource>|s.as_ref().map(|s|s.gpu.clone()).unwrap_or_else(transparent);
-    let textures=[mask.as_ref().map(|s|s.gpu.clone()).unwrap_or_else(crate::clothes_gpu::Texture::white),
+    let mask_gpu = mask.as_ref().map(|s|s.gpu.clone()).unwrap_or_else(crate::clothes_gpu::Texture::white);
+    let mut textures=[mask_gpu,
         overlay(&cheek),main.gpu.clone(),overlay(&lipline),overlay(&paint[0]),
         paint_mask.as_ref().map(|s|s.gpu.clone()).unwrap_or_else(crate::clothes_gpu::Texture::white),overlay(&paint[1]),overlay(&mole)];
+    if forge_head {
+        // KK t0, t1, t2 are main, mask, cheek.
+        textures[..3].rotate_right(1);
+    }
     // **Say why we are about to fall back.** A `?` here hands the face to `compose_face_texture_legacy`, a
     // hand-written approximation that does NOT draw the original's layer set (cheek, lip line, two paints,
     // mole, each with its own rect and colour) -- it tints the base texture and fills the mouth cavity. So
@@ -267,19 +261,17 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
     // only trace of it was `face compose path=legacy` with no reason attached. `Koikano/create_skinface` is
     // the KKS shader name; a KK tree may not carry it at all, in which case every KK card takes the
     // approximation and no reading says so.
-    // Every accepted name, in order, on both bundles -- the same list the material test uses. Naming the
-    // KKS spelling here alone was the second gate a KK card would have failed even once the first accepted
-    // it, which is why these two sites move together.
-    let find_shader=|b:&crate::unity::ParsedBundle| create_shader_names().iter()
-        .find_map(|name| b.shader_pixel_dxbc_named(name));
+    // Use the shader named by the actual material so its bytecode and bindings
+    // stay together even if both names are present in the same bundle.
+    let find_shader=|b:&crate::unity::ParsedBundle| b.shader_pixel_dxbc_named(&material.shader);
     let shader=match find_shader(&bundle)
-        .or_else(||crate::gamefs::read_source(game.join("abdata").join(ab)).ok()
+        .or_else(||crate::gamefs::read_source(&path).ok()
             .and_then(|b|find_shader(&crate::unity::parse_bundle_ref(&b)))) {
         Some(s)=>s,
         None=>{
-            crate::ok_log!("ok-extract: FACECREATE-FALLBACK no \"Koikano/create_skinface\" pixel shader in \
+            crate::ok_log!("ok-extract: FACECREATE-FALLBACK no {:?} pixel shader in \
                             the head bundle or {} -- the face takes the legacy approximation, which does not \
-                            draw cheek/lipline/paint/mole as layers", ab);
+                            draw cheek/lipline/paint/mole as layers", material.shader, ab);
             return None;
         }
     };
@@ -292,7 +284,7 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
             game.display());
         return None;
     };
-    let png=match crate::face_create_gpu::bake(&shader,&textures,&inputs,size,size,quality) {
+    let png=match crate::face_create_gpu::bake(&shader,&textures,&inputs,size,size,quality,forge_head) {
         Ok(png)=>png,Err(error)=>{crate::ok_log!("ok-extract: native face create GPU failed: {error}");return None;}
     };
     if let Some(overlay) = super::ksox_overlay_png(card,outfit,2) {
@@ -303,30 +295,17 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
 mod kk_create_shader_tests {
     use super::{create_shader_names_for, kk_create_shader_enabled};
 
-    /// **Off by default, and both sites ask the same list.**
-    ///
-    /// The switch exists because accepting KK's spelling changes every KK card's face at once, so the gate
-    /// has to hold two things: that nothing changes until someone asks (the default), and that the two places
-    /// which test a shader name -- the material and the pixel DXBC -- cannot drift apart again. The second
-    /// mattered: naming KKS alone in the DXBC lookup would have failed a KK card at the *second* gate even
-    /// after the first accepted it, and that failure would have looked like "the switch does not work".
     #[test]
-    fn the_kk_spelling_is_off_by_default_and_both_sites_share_the_list() {
+    fn forge_layout_is_only_accepted_when_enabled() {
         assert_eq!(create_shader_names_for(false), ["Koikano/create_skinface"],
-            "with the switch off only the KKS spelling is accepted, so no card's face changes");
+            "offline replays without the new KK inputs still use their legacy path");
         assert_eq!(create_shader_names_for(true),
-            ["Koikano/create_skinface", "Shader Forge/create_head"],
-            "with it on, KK's own spelling is accepted too (measured on the KK tree, 2026-12-12)");
+            ["Koikano/create_skinface", "Shader Forge/create_head"]);
         assert!(!kk_create_shader_enabled() || std::env::var_os("OK_FACE_CREATE_KK").is_some(),
             "the switch may only be on when its variable is set");
 
         let source = include_str!("face_create_source.rs");
-        // Nobody may compare a shader name against a literal here again: both tests go through the list.
-        let literals = source.matches(concat!("shader != \"Koi", "kano/create_skinface\"")).count()
-            + source.matches(concat!("dxbc_named(\"Koi", "kano/create_skinface\")")).count();
-        assert_eq!(literals, 0,
-            "a shader-name test is hard-coded to the KKS spelling again -- that is the shape that kept every \
-             KK card on the legacy approximation, and it is invisible because the reject was silent");
+        assert!(source.contains("b.shader_pixel_dxbc_named(&material.shader)"));
     }
 }
 

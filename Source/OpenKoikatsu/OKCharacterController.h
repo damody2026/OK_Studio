@@ -17,6 +17,12 @@ struct FOKAnimationMenuJob;
 struct FOKClothingWarmJob;
 struct FOKAppearanceCardJob;
 struct FOKCharacterMCPState;
+struct FOKMakerCoordinateLoad
+{
+	bool bClothes;
+	bool bAccessories;
+	bool bOverlays;
+};
 /** Whether a file found under Root is not one of the user's cards: its name, or a folder between Root and it, starts
  *  with '.' (temporary or tool files such as .okremake-*.png). Card lists skip these and do not count them. */
 inline bool OKIsHiddenCardPath(const FString& Path,const FString& Root=FString())
@@ -172,7 +178,7 @@ public:
  void ToggleColourPicker(const FString& Prefix);
  /** 色盤拖動中：只改色塊與 #碼；停下來之後由 NativeTick 寫進待套用的修改。 */
  void ColourPickerDragged(const FString& Prefix);
- void TickColourPicker();
+ void TickColourPicker(bool bFlush=false);
  FString PropertyColorOpen;	// 現在開著色盤的那一組（空＝沒開）
  UPROPERTY() TObjectPtr<class UImage> OpenColourSwatch;
  UPROPERTY() TObjectPtr<class UOKPropertyColorHex> OpenColourHex;
@@ -207,6 +213,11 @@ public:
  int32 TextureGeneration=0;
  bool bTextureBusy=false;
  void LoadTextureRows();
+ void LoadMaterialCatalog();
+ TSharedPtr<FJsonObject> EditorMaterialCatalog;
+ FString MaterialCatalogCard;
+ int32 MaterialCatalogOutfit=INDEX_NONE;
+ bool bMaterialCatalogBusy=false;
  // 一批贴图修改一次写回（指派／清除／偏移／缩放）。回传没有开始的理由，或空字串。
  FString ApplyTextureChanges(const TArray<TSharedPtr<FJsonValue>>& Changes);
  UFUNCTION() void OnResetProperties();
@@ -247,6 +258,9 @@ public:
  UPROPERTY() TObjectPtr<class UTextBlock> PropertyStatus;
  UPROPERTY() TObjectPtr<class UEditableTextBox> PropertySearch;
  TArray<TSharedPtr<FJsonObject>> EditorProperties;
+ TSharedPtr<FJsonObject> EditorClothesModels;
+ TArray<TPair<int32,FString>> MakerClubOptions;
+ TArray<TPair<int32,FString>> MakerPersonalityOptions;
  TArray<TSharedPtr<FJsonObject>> EditorPropertyParents;
  /// KKEx sections this card carries that ok-extract does not know (its `unknown_plugin_sections`). They are not
  /// walked — we do not know their shape — but they are named here and in the property panel's status, because a
@@ -274,10 +288,27 @@ public:
  void RebuildAppearancePage();
  void LoadAppearanceThumbnails();
  void ApplyAppearanceItem(const FString& Key);
+ FString MakerLinkedEyeAsset;
  // The pupil overlay page (eye_overlays / eye_overlay_set): what the card has, read on request; set writes a new work card.
  TSharedPtr<class FJsonObject> EyeOverlayData; FString EyeOverlayStatus,EyeOverlayCard; int32 EyeOverlayGeneration=0; bool bEyeOverlayBusy=false;
+ int32 EyeOverlayOutfit=INDEX_NONE, EyeOverlayScopeSelection=INDEX_NONE;
+ TOptional<bool> EyeOverlayOutfitScope;
+ bool bWatchEyeOverlayFiles=false;
+ struct FOverlayFileWatch
+ {
+  FString File,Card;
+  int32 Selection=INDEX_NONE,Outfit=INDEX_NONE,Type=INDEX_NONE;
+  FDateTime AppliedTime,PendingTime;
+  int64 AppliedSize=-1,PendingSize=-1;
+  int32 Attempts=0;
+  double CheckAt=0;
+ } EyeOverlayWatch;
  void RequestEyeOverlays();
- void SetEyeOverlay(const FString& Material,const FString& Property,const FString& Candidate);
+ bool SetEyeOverlay(const FString& Material,const FString& Property,const FString& Candidate,int32 SkinType=INDEX_NONE,TOptional<bool> PerOutfit={},const TArray<int32>& Destinations={},bool bWatched=false);
+ void WatchEyeOverlayFile(const FString& File,int32 Type);
+ void TickEyeOverlayWatch();
+ void ExportEyeOverlay(int32 Type);
+ void ExportEyeOverlayTemplate(const TCHAR* Name);
  class UTexture2D* EyeOverlayThumb(const FString& Png);
  void RunAppearanceRequest(TSharedRef<FJsonObject> Request,TFunction<void(UOKCharacterController*,TSharedPtr<FJsonObject>,const FString&)> Complete,TSharedPtr<FOKAppearanceCardJob,ESPMode::ThreadSafe> CardJob=nullptr);
  UFUNCTION() void OnOpenAppearance();
@@ -330,6 +361,9 @@ public:
  UPROPERTY() TObjectPtr<class UComboBoxString> AccessorySlotChoice;
  TArray<int32> AccessorySlots;
  int32 AccessorySlot=0;
+ bool bAccessoryMakerAdditions=false;
+ FIntVector AccessoryFineStepContext=FIntVector(-1);
+ bool bAccessoryFineStep[2][2]={};
  bool bFillingAccessorySlots=false;
  // The catalog's `current` (Docs/READER_UI_APPEARANCE_API.md): per target key what the card has now; an empty item is a mod
  // this machine does not have (its guid and name still say what it was).
@@ -540,7 +574,7 @@ public:
 
  void ApplyPendingEditorMods();
  void SyncBoneSliders();
- void OnBoneChanged(UOKShapeSlider* Slider,float Value);
+ void OnBoneChanged(UOKShapeSlider* Slider,float Value,bool bReset=false);
  FString EditorModsJson() const;
  // Her card's mods decoded ahead on a worker, for EditorModsJson.
  void PrepareEditorModsJson() const;
@@ -553,6 +587,10 @@ public:
  bool bSyncingBoneControls=false;
  // Bone rows the current model cannot use, as last applied to ShapeBox (they are moved to the end).
  FString BoneUnusableOrder;
+ FString MakerBoneConfigSource;
+ TMap<FString,bool> BoneAxesByInterface;
+ bool bMakerBoneRaisedLimits=false;
+ bool bMakerBoneResetToSaved=true;
 
 
 
@@ -583,7 +621,8 @@ public:
 	 *  wears it now; Done gets (ok, path or error). Wear an outfit card on the shown character as her shown outfit: made
 	 *  into a work card (Saved/OKClothes/Worn, sealed when she is an OK card) on a worker thread and opened at once. */
 	void ExportOkClothesTo(const FString& Out, TFunction<void(bool, const FString&)> Done = nullptr);
-	void WearOkClothesFrom(const FString& Clothes, bool bClothesOnly, TFunction<void(bool, const FString&)> Done = nullptr);
+	void WearOkClothesFrom(const FString& Clothes, bool bClothesOnly, TFunction<void(bool, const FString&)> Done = nullptr,
+		TOptional<FOKMakerCoordinateLoad> MakerParts = {});
 	/** A wear on a worker thread is running (its card opens when it ends). */
 	bool bWearingOkClothes = false;
 	/** The action on the progress bar now takes its step and fraction from the native job (FOkSession::JobProgress)
@@ -592,7 +631,7 @@ public:
 	void TickBusyProgress();
 	double WearProgressBegan = 0., BusyProgressAt = 0.;
 	/** WearOkClothesFrom with what happened told in the inspector and on screen (the outfit-card list's tiles). */
-	void WearOkClothesReported(const FString& Clothes, bool bClothesOnly);
+	void WearOkClothesReported(const FString& Clothes, bool bClothesOnly, TOptional<FOKMakerCoordinateLoad> MakerParts = {});
 	/** The outfit cards the reader lists (衣服卡總欄): *.okclothes in the folder 匯出服裝卡 writes to (the save folder, else
 	 *  UserData/okclothes) and in UserData/okclothes, plus the game's own coordinate cards (*.png marked
 	 *  【KoiKatuClothes】) dropped into those folders, newest first. */
@@ -737,6 +776,7 @@ public:
 	TObjectPtr<UComboBoxString> PhysicsCombo;
 
 	void OnShapeChanged(bool bBody, int32 Index, float Value);
+	float ShapeDefault(bool bBody,int32 Index) const;
 	void ResetShape(bool bBody, int32 Index);
 	UFUNCTION()
 	void OnResetAllShapes();
@@ -779,6 +819,7 @@ public:
 	void OnBrowOpen(float Value);
 	void RefreshFaceControls();
 	void UpdateFaceControl(int32 Index, bool bBlend = false);
+	void SetManualFaceOpening(int32 Index, float Value);
 	UFUNCTION()
 	void OnAutomaticBlink(bool bEnabled);
 	UFUNCTION()
@@ -1171,6 +1212,7 @@ public:
 	FString SelectedGameSource;
 	FName SelectedStudioRow = NAME_None;
 	FVector SavedStudioOptions = FVector::ZeroVector;
+	TMap<FString,FString> NativeMakerAnimationRoots;
 	int32 SelectedGameSceneMode = 0;
 	int32 SelectedMouthPattern = 0;
 	float SelectedMouthOpen = 0.f;
@@ -1207,6 +1249,9 @@ public:
 	// Take this screen as the one drawing the interface (null: none, so these UMG controls are the interface again).
 	// Both the reader's startup and a switch between UI sets (UOKReaderScreen::SwitchTo) go through here, so what it
 	// takes to hide or restore this layer is written once.
+	UPROPERTY() TObjectPtr<UComboBoxString> ReaderUiChoice;
+	UFUNCTION() void OnReaderUiSelected(FString Choice, ESelectInfo::Type SelectInfo);
+	void RefreshReaderSwitch();
 	void AdoptReaderScreen(class UOKReaderScreen* Screen);
 	// A report for the user (loaded, saved, a mod missing): on the DreamGUI screen's notice when it is shown, else the
 	// engine's on-screen messages (those draw at the top left, over the screen's left panel). Key replaces a report

@@ -51,9 +51,13 @@ pub unsafe extern "C" fn ok_clothes_file(op:i32,a:*const c_char,b:*const c_char,
             1=>crate::okclothes::file::export(a,outfit?,out),
             // An OK card wearing new clothes gets the outfit's pack, is sealed and made again (okclothes::file::wear_into).
             // 2: her hair and head accessories kept (the reader's 套用服裝卡); 3: all her accessories kept; 5: everything
-            // of the outfit, hair made of accessories too (the game's coordinate load).
-            2|3|5=>{let b=cstr_opt(b).ok_or("okclothes: clothes path missing")?;
-                let scope=match op{2=>crate::okclothes::WearScope::KeepHair,3=>crate::okclothes::WearScope::ClothesOnly,_=>crate::okclothes::WearScope::All};
+            // of the outfit (the game's coordinate load). 6/7 select clothes/accessories; 8–10 repeat 5–7 with KCOX off.
+            2|3|5..=10=>{let b=cstr_opt(b).ok_or("okclothes: clothes path missing")?;
+                use crate::okclothes::WearScope;
+                let scope=match op {
+                    2=>WearScope::KeepHair, 3=>WearScope::ClothesOnly,
+                    _=>WearScope::Maker {clothes:!matches!(op,7|10),accessories:!matches!(op,6|9),overlays:op<=7},
+                };
                 crate::okclothes::file::wear_into(None,&installed_game_root(),a,std::path::Path::new(&b),outfit?,scope,out)}
             // 4: export outfit `outfit` of card `a` with picture `b` (a PNG of the outfit as shown).
             4=>{let b=cstr_opt(b).ok_or("okclothes: picture path missing")?;crate::okclothes::file::export_with_thumbnail(a,outfit?,std::path::Path::new(&b),out)}
@@ -629,11 +633,11 @@ pub unsafe extern "C" fn ok_hang_hair(s:*mut OkSession,on:i32)->i32 {
     s.parts.iter_mut().filter_map(|p|p.runtime_accessory.as_mut()).filter_map(|r|r.dynamic_state_mut()).map(|d|d.hang_hair(on!=0) as i32).sum()
 }
 #[no_mangle]
-pub unsafe extern "C" fn ok_set_head_look(s:*mut OkSession,x:f32,y:f32,z:f32,enabled:i32)->i32 {
+pub unsafe extern "C" fn ok_set_head_look(s:*mut OkSession,x:f32,y:f32,z:f32,mode:i32)->i32 {
     let Some(s)=sess_ref(s) else{return -1;};
-    if enabled==0 {s.head_look.reset();return 0;}
+    if mode==0 {s.head_look.reset();return 0;}
     if ![x,y,z].iter().all(|v|v.is_finite()) || !s.body_skel.as_ref().is_some_and(|sk|sk.tfs.values().any(|t|t.name=="cf_j_head")) {return -1;}
-    s.head_look.target=Some([x,y,z]);0
+    s.head_look.set_target([x,y,z],mode==2);0
 }
 /// Studio FK: `names` is `count` NUL-terminated bone names back to back, `euler` 3 floats each (Unity local Euler
 /// degrees). count 0 clears FK. Applied from the next pose frame on.
@@ -1848,7 +1852,20 @@ pub unsafe extern "C" fn ok_select_common_animation(s:*mut OkSession,root:*const
     let (Some(s),Some(root),Some(key))=(sess_ref(s),cstr_opt(root),cstr_opt(key)) else{return 1;};
     let root=std::path::PathBuf::from(root);
     // The real file system: under a running base library, gamefs replays paths inside it (the animation root is not recorded).
-    if !std::path::Path::is_file(&root.join("manifest.json"))||!crate::anim::selectable_clip(&root,&key){return 1;}
+    if !root.join("manifest.json").is_file(){return 1;}
+    select_animation_at_root(s, root, key)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn ok_select_native_preview_animation(s:*mut OkSession,root:*const c_char,key:*const c_char)->i32 {
+    let (Some(s),Some(root),Some(key))=(sess_ref(s),cstr_opt(root),cstr_opt(key)) else{return 1;};
+    let root=std::path::PathBuf::from(root);
+    if !key.starts_with("states:") || !root.join("abdata/custom").is_dir(){return 1;}
+    select_animation_at_root(s, root, key)
+}
+
+unsafe fn select_animation_at_root(s:&mut OkSession,root:std::path::PathBuf,key:String)->i32 {
+    if !crate::anim::selectable_clip(&root,&key){return 1;}
     let previous=s.game_root.clone();s.game_root=root;
     let code=set_anim_clip(s,std::ffi::CString::new(key).unwrap().as_ptr());
     if code!=0{s.game_root=previous;}code
@@ -2783,6 +2800,33 @@ pub unsafe extern "C" fn ok_part_shader_texture(s:*mut OkSession,index:i32,prope
 /// Unknown/static textures retain the caller's existing loading path.
 #[no_mangle]
 pub unsafe extern "C" fn ok_part_texture_settings(
+/// Resolve each rendered part to its native outfit slot, then read that slot's hideCategory.
+/// Returns the number of resolved parts. A part without origin data is left unclassified.
+#[no_mangle]
+pub unsafe extern "C" fn ok_part_accessory_categories(
+    session: *mut OkSession, card: *const c_char, outfit: i32,
+    out: *mut i32, capacity: i32,
+) -> i32 {
+    let Some(session) = sess_ref(session) else { return -1; };
+    let Some(card) = cstr_opt(card) else { return -1; };
+    if out.is_null() || capacity < 0 || (capacity as usize) < session.parts.len() { return -1; }
+    crate::run_no_panic(|| {
+        let categories = std::slice::from_raw_parts_mut(out, session.parts.len());
+        categories.fill(-1);
+        let bytes = std::fs::read(&card).map_err(|e| format!("read card: {e}"))?;
+        let info = crate::card::parse_card_bytes_mode(&bytes, outfit, false)?;
+        let mut count = 0;
+        for (part, category) in session.parts.iter().zip(categories) {
+            let slot = part.source_property.as_deref().and_then(crate::accessory_slot_from_property);
+            if let Some(accessory) = slot.and_then(|slot| info.accessory.get(slot)) {
+                *category = accessory.hide_category;
+                count += 1;
+            }
+        }
+        Ok(count)
+    }).unwrap_or(-1)
+}
+
     s: *mut OkSession, index: i32, property: *const c_char, out: *mut OkTextureSettings,
 ) -> i32 {
     if index < 0 || property.is_null() || out.is_null() { return 1; }

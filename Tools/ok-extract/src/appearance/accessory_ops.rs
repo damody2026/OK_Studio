@@ -4,14 +4,14 @@
 //!   (the "轉移" window; the original keeps the source slot too).
 //! - `{"op":"accessory_swap","a":x,"b":y}`: the two slots of the shown outfit exchanged (the change window's 互換,
 //!   which the original does by copying twice through its own buffer).
-//! - `{"op":"accessory_copy","from_outfit":o,"slots":[..]}`: those slots of outfit `o` copied onto the same slots of the
-//!   shown outfit (the "複製" window between outfits).
+//! - `{"op":"accessory_copy","from_outfit":o,"to_outfit":d,"slots":[..]}` copies the selected slots to the
+//!   same slots in `d`. Omitting `to_outfit` uses the shown outfit.
 //!
 //! What moves is the slot's `ChaFileAccessory.PartsInfo` (kind, item, parent, the three move sets, colours, hide
 //! category, no-shake) and the sideloader resolve row that says which zipmod item the id is
 //! (`outfit<o>.accessory<s>.ChaFileAccessory.PartsInfo.id`): without that row a mod accessory copied by id alone would
-//! open as whatever another mod numbers the same. Other plugins' per-slot data (Material Editor, ...) is theirs, as in
-//! the original, where each plugin copies its own on the copy/transfer event; a mod gets the same event as
+//! open as whatever another mod numbers the same. Material Editor rows follow the slot in the same write.
+//! Other plugins can handle their own data on
 //! `reader.accessory_copy` / `reader.accessory_transfer` (Docs/OK_MOD_HOOKS.md).
 //!
 //! **MoreAccessories' extra slots (20 and up) are included** since 痛点 §8c: such a slot lives in two places -- its
@@ -31,6 +31,7 @@ fn moves(outfit: usize, ops: &[J]) -> Result<Vec<(usize, usize, usize)>, String>
     // that outfit actually has -- and it is checked in `apply`, against the data; this is only the syntactic bound
     // (the same 20+4096 `changes` uses, whose 4096 is `extra`'s own guard).
     let slot = |v: &J, what: &str| v.as_u64().map(|n| n as usize).filter(|n| *n < 20 + 4096).ok_or_else(|| format!("{what} 不是飾品欄"));
+    if ops.is_empty() || ops.len()>64 {return Err("動作清單數量錯誤".into());}
     let mut out = Vec::new();
     for op in ops {
         match op["op"].as_str().unwrap_or("") {
@@ -53,24 +54,36 @@ fn moves(outfit: usize, ops: &[J]) -> Result<Vec<(usize, usize, usize)>, String>
                 let from_outfit = op["from_outfit"].as_u64().map(|n| n as usize).ok_or("缺少 from_outfit")?;
                 if from_outfit == outfit { return Err("來源和目的是同一套服裝".into()); }
                 let slots = op["slots"].as_array().filter(|a| !a.is_empty()).ok_or("缺少要複製的飾品欄")?;
-                for s in slots { let s = slot(s, "slots")?; out.push((from_outfit, s, s)); }
+                if slots.len()>4116{return Err("配件欄位數量錯誤".into());}
+                let mut seen=std::collections::HashSet::new();
+                for s in slots {
+                    let s=slot(s,"slots")?;
+                    if !seen.insert(s){return Err("重複指定配件欄位".into());}
+                    out.push((from_outfit,s,s));
+                }
             }
             other => return Err(format!("不支援的動作：{other}")),
         }
     }
-    if out.is_empty() || out.len() > 64 { return Err("動作清單數量錯誤".into()); }
+    if ops.len()>1 && out.len()>64 { return Err("動作清單數量錯誤".into()); }
     Ok(out)
 }
 
-/// The accessory parts of `outfit` (a clone; `sections` walks a copy of the blocks).
-fn parts_of(blocks: &BTreeMap<String, Vec<u8>>, outfit: usize) -> Result<Vec<Value>, String> {
-    let mut copy = blocks.clone();
-    let mut parts = None;
-    properties::sections(&mut copy, outfit, |name, v| {
-        if name == "accessory" { parts = Some(at(v, "parts")?.as_array().cloned().ok_or("飾品資料格式錯誤")?); }
-        Ok(())
-    })?;
-    parts.ok_or_else(|| "這套服裝沒有飾品資料".into())
+/// Decode the accessory payload after the length-prefixed clothes payload.
+pub(super) fn parts_of(blocks: &BTreeMap<String, Vec<u8>>, outfit: usize) -> Result<Vec<Value>, String> {
+    let coordinate=decode(blocks.get("Coordinate").ok_or("缺少服裝區塊")?)?;
+    let slot=match &coordinate {
+        Value::Array(outfits)=>outfits.get(outfit).ok_or("服裝索引超出範圍")?,
+        single=>single,
+    };
+    let mut bytes=std::io::Cursor::new(slot.as_slice().ok_or("服裝資料格式錯誤")?);
+    let clothes=crate::card::read_i32_le(&mut bytes)?;
+    let start=4+u64::try_from(clothes).map_err(|_|"服裝長度錯誤")?;
+    bytes.set_position(start);
+    let size=usize::try_from(crate::card::read_i32_le(&mut bytes)?).map_err(|_|"飾品長度錯誤")?;
+    let from=bytes.position() as usize;
+    let mut accessory=decode(bytes.get_ref().get(from..from+size).ok_or("飾品資料截斷")?)?;
+    at(&mut accessory,"parts")?.as_array().cloned().ok_or_else(||"飾品資料格式錯誤".into())
 }
 
 pub(super) fn resolve_property(outfit: usize, slot: usize) -> String { format!("outfit{outfit}.accessory{slot}.ChaFileAccessory.PartsInfo.id") }
@@ -98,20 +111,49 @@ pub(super) fn row_property(row: &Value) -> Option<String> {
 
 /// `{"op":"accessory_transfer"|"accessory_copy", ...}` applied to `original`'s outfit `outfit`, as one write.
 pub(super) fn apply(original: &[u8], outfit: usize, ops: &[J]) -> Result<Vec<u8>, String> {
+    let outfit = match ops.iter().find(|op| op.get("to_outfit").is_some()) {
+        Some(op) if ops.len() == 1 && op["op"] == "accessory_copy" => {
+            op["to_outfit"].as_u64().and_then(|n| usize::try_from(n).ok()).ok_or("目標服裝格式錯誤")?
+        }
+        Some(_) => return Err("指定目標服裝的配件複製必須單獨送出".into()),
+        None => outfit,
+    };
     let moves = moves(outfit, ops)?;
     let mut blocks = blocks_from_card(original)?;
     // Sources read before anything is written: a transfer list may chain (0->1, 1->2 copies the old slot 1).
     let mut sources = BTreeMap::new();
+    let mut extra_sources = BTreeMap::new();
     for &(o, s, _) in &moves {
-        if !sources.contains_key(&(o, s)) {
-            let parts = parts_of(&blocks, o)?;
-            sources.insert((o, s), parts.get(s).cloned().ok_or("飾品欄超出範圍")?);
+        if let std::collections::btree_map::Entry::Vacant(entry) = sources.entry(o) {
+            entry.insert(parts_of(&blocks, o)?);
+        }
+        if s<20 {sources[&o].get(s).ok_or("飾品欄超出範圍")?;}
+        else if !extra_sources.contains_key(&(o,s)){
+            extra_sources.insert((o,s),super::extra::slot_attributes(&blocks,o,s)?);
         }
     }
     properties::sections(&mut blocks, outfit, |name, v| {
         if name != "accessory" { return Ok(()); }
         let Value::Array(parts) = at(v, "parts")? else { return Err("飾品資料格式錯誤".into()) };
-        for &(o, s, to) in &moves { *parts.get_mut(to).ok_or("飾品欄超出範圍")? = sources[&(o, s)].clone(); }
+        for &(o,s,to) in &moves {
+            if (s>=20)!=(to>=20){return Err("不能在原生槽位和額外飾品槽位之間複製".into());}
+            let Some(dst)=parts.get_mut(to) else {
+                if to>=20 {continue;}
+                return Err("飾品欄超出範圍".into());
+            };
+            if let Some(src)=sources[&o].get(s){*dst=src.clone();}
+            if let Some(attrs)=extra_sources.get(&(o,s)){
+                for (field,raw) in attrs{
+                    let value=match field.as_str(){
+                        "type"|"id"|"hideCategory"=>raw.parse::<i32>().ok().map(Value::from),
+                        "parentKey"=>Some(Value::from(raw.as_str())),
+                        "noShake"|"partsOfHead"=>Some(Value::Boolean(raw.eq_ignore_ascii_case("true"))),
+                        _=>raw.parse::<f32>().ok().filter(|v|v.is_finite()).map(Value::F32),
+                    };
+                    if let Some(value)=value{super::extra::mirror_field(dst,field,value)?;}
+                }
+            }
+        }
         Ok(())
     })?;
     if let Some(raw) = blocks.get("KKEx").cloned() {
@@ -153,6 +195,7 @@ pub(super) fn apply(original: &[u8], outfit: usize, ops: &[J]) -> Result<Vec<u8>
                 rows.push(match row { Value::Binary(_) => Value::Binary(encode(&v)?), _ => v });
             }
         }
+        super::material_ops::replace_accessory_slots(&mut kkex, outfit, &moves)?;
         blocks.insert("KKEx".into(), encode(&kkex)?);
     }
     write_blocks(original, blocks)
@@ -462,7 +505,14 @@ mod tests {
         let after = parts_of(&blocks_from_card(&out).unwrap(), 0).unwrap();
         assert_eq!(after[empty], before[used]);
         assert_eq!(after[used], before[used], "the source slot stays");
-        let out = apply(&card, 1, &[json!({"op": "accessory_copy", "from_outfit": 0, "slots": [used]})]).unwrap();
-        assert_eq!(parts_of(&blocks_from_card(&out).unwrap(), 1).unwrap()[used], before[used]);
+        let target_before = parts_of(&blocks, 1).unwrap();
+        let out = apply(&card, 0, &[json!({"op": "accessory_copy", "from_outfit": 0, "to_outfit": 1, "slots": [used, empty]})]).unwrap();
+        let out_blocks = blocks_from_card(&out).unwrap();
+        let target_after = parts_of(&out_blocks, 1).unwrap();
+        assert_eq!(parts_of(&out_blocks, 0).unwrap(), before);
+        for (i, part) in target_after.iter().enumerate() {
+            assert_eq!(part, if i == used || i == empty { &before[i] } else { &target_before[i] }, "slot {i}");
+        }
+        assert!(apply(&card, 1, &[json!({"op": "accessory_copy", "from_outfit": 0, "to_outfit": 0, "slots": [used]})]).is_err());
     }
 }

@@ -3,10 +3,10 @@
 local ok = require "ok"
 local path = ok.path
 
--- m_Script bytes of the first TextAsset in a bundle (UnityPy asset.m_Script, surrogateescape-encoded).
-local function text_asset_script(bundle)
-  local objs = ok.kit.unity_objects(bundle, { type = "TextAsset", tree = false })
-  assert(objs[1], "StopIteration")
+-- CustomControl.Entry selects the preset by asset name.
+local function text_asset_script(bundle, asset)
+  local objs = ok.kit.unity_objects(bundle, { type = "TextAsset", name = asset, tree = false })
+  assert(#objs == 1, ("Expected one %s TextAsset in %s, found %d"):format(asset, bundle, #objs))
   local tmp = path.temp(".bin")
   ok.kit.call({ "unity-raw", bundle, "--path-id", objs[1].path_id, tmp })
   local raw = path.read_bytes(tmp)
@@ -19,7 +19,8 @@ local function text_asset_script(bundle)
 end
 
 local function shapes(game, sex)
-  local data = text_asset_script(path.join(game, "abdata/custom/presets_" .. sex .. "_00.unity3d"))
+  local asset = sex == "f" and "ill_Default_Female" or "ill_Default_Male"
+  local data = text_asset_script(path.join(game, "abdata/custom/presets_" .. sex .. "_00.unity3d"), asset)
   local offset = 8 -- 0-based positions as in the Python original
   while true do
     local size = string.unpack(">I4", data, offset + 1)
@@ -99,7 +100,10 @@ local function main()
       actual[#actual + 1] = x + 0.0
     end
     assert(#actual == #expected)
-    for i = 1, #actual do assert(math.abs(actual[i] - expected[i]) < 1e-8, name) end
+    for i = 1, #actual do
+      assert(math.abs(actual[i] - expected[i]) < 1e-8,
+        ("%s[%d]: reset value %.9f, preset value %.9f"):format(name, i - 1, actual[i], expected[i]))
+    end
     print(("%s: %d values match original maker preset"):format(name, #actual))
   end
 end

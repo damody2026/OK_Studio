@@ -1,0 +1,10 @@
+class /Game/UI/ReaderKK/Controls/WBP_OKImage
+use "KKWorkbenchPreset.dui" as ui
+
+Widget Root {
+    AnchorData.SizeDelta = (300, 400)
+    + Overlay { }
+    Image Picture {
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill }
+    }
+}

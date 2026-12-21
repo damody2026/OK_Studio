@@ -121,6 +121,40 @@ pub(super) fn worn(blocks:&BTreeMap<String,Vec<u8>>,outfit:usize)->Result<Vec<(u
  Ok(doc.descendants().filter(|n|n.has_tag_name("accessorySet")&&n.attribute("type").and_then(|v|v.parse::<usize>().ok())==Some(outfit)).flat_map(|n|n.children().filter(|n|n.has_tag_name("accessory"))).enumerate()
   .filter(|(_,n)|n.attribute("type").is_some_and(|t|t!="120")).map(|(i,n)|(i+20,n.attribute("type").unwrap_or_default().to_string(),n.attribute("parentKey").unwrap_or_default().to_string())).collect())
 }
+
+pub(super) fn slot_attributes(blocks:&BTreeMap<String,Vec<u8>>,outfit:usize,slot:usize)->Result<Vec<(String,String)>,String>{
+ let index=slot.checked_sub(20).ok_or("額外飾品欄位錯誤")?;
+ let mut block=decode(blocks.get("KKEx").ok_or("缺少額外飾品資料")?)?;
+ let text=xml(&mut block).and_then(|value|value.as_str()).ok_or("缺少額外飾品 XML")?;
+ let doc=roxmltree::Document::parse(text).map_err(|e|e.to_string())?;
+ let set=doc.descendants().find(|node|node.has_tag_name("accessorySet")&&node.attribute("type").and_then(|n|n.parse::<usize>().ok())==Some(outfit))
+  .ok_or("缺少服裝的額外飾品")?;
+ let part=set.children().filter(|node|node.has_tag_name("accessory")).nth(index).ok_or("額外飾品欄位不存在")?;
+ Ok(part.attributes().map(|attr|(attr.name().to_owned(),attr.value().to_owned())).collect())
+}
+
+/// Some plugin versions also serialize expanded PartsInfo rows. Keep known fields in an existing mirror in sync.
+pub(super) fn mirror_field(part:&mut Value,field:&str,value:Value)->Result<(),String>{
+ match field {
+  "type"|"id"|"parentKey"|"hideCategory"|"noShake"|"partsOfHead"=>super::set(part,field,value)?,
+  _=>{
+   let path=match field.as_bytes() {
+    [b'c',b'o',b'l',b'o',b'r',layer @ b'0'..=b'3',channel]=>{
+     let Some(index)=b"rgba".iter().position(|c|c==channel) else{return Ok(())};
+     format!("color.{}.{index}",layer-b'0')
+    }
+    [b'a',b'd',b'd',b'M',b'o',b'v',b'e',group @ b'0'|group @ b'1',kind @ b'0'..=b'2',axis]=>{
+     let Some(index)=b"xyz".iter().position(|c|c==axis) else{return Ok(())};
+     format!("addMove.2.{}.{index}",(group-b'0')*3+(kind-b'0'))
+    }
+    _=>return Ok(()),
+   };
+   // Other plugin versions store the values only in XML or use a different array shape in the mirror.
+   if let Ok(target)=super::at(part,&path){*target=value;}
+  }
+ }
+ Ok(())
+}
 pub(super) fn patch(bytes:&[u8],t:&Target,item:Option<&Item>,outfit:usize)->Result<Vec<u8>,String>{
  let mut v=decode(bytes)?;let value=xml(&mut v).ok_or("缺少額外飾品資料")?;let s=value.as_str().ok_or("額外飾品 XML 格式錯誤")?;let doc=roxmltree::Document::parse(s).map_err(|e|e.to_string())?;
  let index=t.path.split('.').nth(1).and_then(|s|s.parse::<usize>().ok()).and_then(|i|i.checked_sub(20)).ok_or("額外飾品欄位錯誤")?;

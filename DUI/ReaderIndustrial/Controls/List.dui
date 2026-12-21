@@ -1,0 +1,10 @@
+class /Game/UI/ReaderIndustrial/Controls/WBP_OKList
+use "IndustrialPreset.dui" as ui
+
+Widget Root {
+    AnchorData.SizeDelta = (300, 180)
+    + Overlay { }
+    Native.List List {
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill }
+    }
+}

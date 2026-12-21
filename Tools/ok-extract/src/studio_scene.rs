@@ -1429,7 +1429,7 @@ fn texture_edits_to_files(json: &mut serde_json::Value, out_dir: &std::path::Pat
 }
 
 /// Standard base64 back to bytes (what `base64` writes); None for anything else.
-fn unbase64(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn unbase64(text: &str) -> Option<Vec<u8>> {
     let mut table = [255u8; 256];
     for (i, c) in b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".iter().enumerate() { table[*c as usize] = i as u8; }
     let s = text.trim_end_matches('=').as_bytes();

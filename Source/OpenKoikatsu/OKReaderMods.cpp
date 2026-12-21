@@ -539,7 +539,9 @@ void OKReaderMods::AccessoriesMoved(UOKCharacterController* G,const TArray<TShar
 		else if(Name==TEXT("accessory_copy"))
 		{
 			const TArray<TSharedPtr<FJsonValue>>* Slots=nullptr;if(!O->TryGetArrayField(TEXT("slots"),Slots))continue;
-			P->SetNumberField(TEXT("from_outfit"),O->GetNumberField(TEXT("from_outfit")));P->SetNumberField(TEXT("to_outfit"),Outfit);P->SetArrayField(TEXT("slots"),*Slots);
+			double Target=Outfit;
+			O->TryGetNumberField(TEXT("to_outfit"),Target);
+			P->SetNumberField(TEXT("from_outfit"),O->GetNumberField(TEXT("from_outfit")));P->SetNumberField(TEXT("to_outfit"),Target);P->SetArrayField(TEXT("slots"),*Slots);
 			FollowReplies(G,Ask(Hook(TEXT("reader.accessory_copy"),P)));
 		}
 	}

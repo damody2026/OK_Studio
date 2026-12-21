@@ -6,12 +6,15 @@
 
 **UI 集合（UI set）** 是一整棵自己的 widget 树——版面、控件外观、配色、字阶都是自己的——共用同一份人物数据、同一套页面机制、同一个 MCP 接口。加一套 UI 的代价是一棵 `.dui` 树加注册表里的一行，不是复制一份 `UOKReaderScreen`（3470 行）。
 
-目前三套：
+目前六套：
 
 | 名称 | 画面 | widget 来源 | 页面定义 |
 |---|---|---|---|
 | `classic`（预设介面） | 2026-11-18 起的版面：左栏分页与分类、中间 3D 视窗、右栏抽屉（[CARD_READER_DREAMGUI.md](CARD_READER_DREAMGUI.md)） | `DUI/Reader/` → `/Game/UI/Reader/` | `Config/ReaderEditor/pages.json` |
 | `swiss`（瑞士风格） | 四区网格、纸与墨加一点红、两级字阶、细线无圆角 | `DUI/ReaderSwiss/` → `/Game/UI/ReaderSwiss/` | `Config/ReaderEditor/pages.swiss.json`（22 页） |
+| `industrial`（工业控制台） | 浅灰面板、亮黄选中标记、深色分隔线和切角按钮 | `DUI/ReaderIndustrial/` → `/Game/UI/ReaderIndustrial/` | `Config/ReaderEditor/pages.json` |
+| `kk`（KK 界面） | 深紫工作区，上方主分类图标和套装选择、左侧部位列表、右侧预览设置 | `DUI/ReaderKK/` → `/Game/UI/ReaderKK/` | `Config/ReaderEditor/pages.maker.json` |
+| `kks`（KKS 界面） | 浅青工作区，上方主分类图标和套装选择、左侧部位列表、右侧预览设置 | `DUI/ReaderKKS/` → `/Game/UI/ReaderKKS/` | `Config/ReaderEditor/pages.maker.json` |
 | `legacy`（旧版 UMG） | 最早的 UMG 画面 `UOKGalleryWidget`，留着做对照 | 没有 DreamGUI 画面 | `Config/ReaderEditor/pages.json` |
 
 **预设仍然是 `classic`，没有退步。** 什么都不指定时开的就是它（2026-11-28 实机确认：`ok ui=classic ... pages=ReaderEditor/pages.json`）。
@@ -20,14 +23,16 @@
 
 ## 1. 怎么切换
 
-四个入口，优先级从高到低：
+右上角的下拉菜单显示当前界面，可直接选择任意一套界面。
+
+其他入口和启动选择如下。
 
 | # | 入口 | 怎么用 |
 |---|---|---|
 | 1 | 启动参数 | `CardReaderDevelopment.cmd -- -ReaderUI=swiss`；MCP 是 `reader_launch` 的 `extra: ["-ReaderUI=swiss"]`。`-LegacyReader` 仍然有效，等于 `-ReaderUI=legacy`（旧旗标没废除） |
-| 2 | 画面上的选单 | `设定 › 介面风格`（三套里都有这一页）。按下去立刻换，并存下来 |
+| 2 | 画面上的选单 | DreamGUI 界面的 `设定 › 介面风格` 可选择全部界面 |
 | 3 | 主控台指令 | `ok.ReaderUI list｜state｜use <名称>`（给 MCP `ui_exec` 与测试用） |
-| 4 | 存下来的选择 | `Saved/Config/WindowsEditor/GameUserSettings.ini` 的 `[OK.Reader] UiSet`。上面三种选过之后下次开还是它；没选过就是 `classic` |
+| 4 | 存下来的选择 | 界面切换和控制台切换会保存到 `Saved/Config/<平台>/OKReaderUi.ini` 的 `[OK.Reader] UiSet`。启动参数优先，未指定且没有记录时使用 `classic` |
 
 ```
 ok.ReaderUI list     列出每一套，* 是目前这套

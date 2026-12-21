@@ -6148,7 +6148,8 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 			continue;
 		}
 		const bool bBody = PartRole.Equals(TEXT("body"));
-		const bool bFaceDraw = Lower.Equals(TEXT("cf_o_face")) && (View.shader_kind==5 || View.shader_kind==7);
+		const bool bFaceSkin = Lower.Equals(TEXT("cf_o_face")) || Lower.StartsWith(TEXT("cf_o_face_material_layer_"));
+		const bool bFaceDraw = bFaceSkin && (View.shader_kind==5 || View.shader_kind==7);
 		const bool bHead = PartRole.Equals(TEXT("head")) || Lower.StartsWith(TEXT("head"));
 		const bool bHair = PartRole.Contains(TEXT("hair"));
 		const bool bAcc = PartRole.Contains(TEXT("acc"));
@@ -6924,7 +6925,6 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 		UE_LOG(LogTemp, Display, TEXT("OK overtex name=%s uv4=%d over=%s color=(%.3f,%.3f,%.3f,%.3f)"),
 			*Name, Part.UV4.Num(), Part.Overtex ? TEXT("yes") : TEXT("no"),
 			Part.OverColor.R, Part.OverColor.G, Part.OverColor.B, Part.OverColor.A);
-		const bool bFaceSkin = Lower.Equals(TEXT("cf_o_face"));
 		UE_LOG(LogTemp, Display, TEXT("OK part png name=%s len=%d detail=%d line=%d normal=%d normalMask=%d faceNormal=%.3f shader=%d shadow=(%.3f,%.3f,%.3f) extend=%.3f"),
 			*Name, View.png_len, View.detail_mask_len, View.line_mask_len, View.normal_map_len, View.normal_mask_len, View.face_normal, Part.ShaderKind, Part.ShadowColor.R, Part.ShadowColor.G,
 			Part.ShadowColor.B, Part.ShadowExtend);
@@ -7157,6 +7157,9 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 				Follow->SkinCacheUsage.Reset();
 				Follow->SkinCacheUsage.Add(ESkinCacheUsage::Disabled);
 				Follow->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+				FLinearColor Offscreen;
+				if (Source.MaterialValue(i, "_OKRendererUpdateWhenOffscreen", Offscreen) && Offscreen.R == 0.f)
+					Follow->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
 				Follow->SetComponentTickEnabled(true);
 				Follow->AllocateTransformData();
 				OKApplySkelPose(Follow, Source);
@@ -10234,14 +10237,14 @@ bool AKKPreviewActor::SetUnrealAnimation(UAnimSequence* Sequence,bool bLoop)
     return true;
 }
 
-bool AKKPreviewActor::SetGameAnimation(const FString& ClipName, bool bPublishFrame)
+bool AKKPreviewActor::SetGameAnimation(const FString& ClipName, bool bPublishFrame, const FString& NativeMakerRoot)
 {
 	const double SwitchBegin=FPlatformTime::Seconds();
 	if (!Session.IsOpen())
 	{
 		return false;
 	}
-	if(!Session.HasAnimationClip(ClipName)) return false;
+	if(NativeMakerRoot.IsEmpty() && !Session.HasAnimationClip(ClipName)) return false;
 	// Switching Animator states is not a shape/character reload. Rebuilding a
 	// neutral pose here reinitializes every private DynamicBone (240 warmup
 	// steps each). Keep the loaded shape and rigid neutral reference unless an
@@ -10249,7 +10252,8 @@ bool AKKPreviewActor::SetGameAnimation(const FString& ClipName, bool bPublishFra
 	if(bShapeDirty) SetPoseMode(0);
 	WalkSeq=nullptr;
 	const double SwitchNeutral=FPlatformTime::Seconds();
-	if (!(Session.IsPortable()&&!ClipName.StartsWith(TEXT("states:"))&&!FOkSession::IsVideoClipKey(ClipName)?Session.SelectImportedSharedClip(ClipName):Session.SetAnimClip(ClipName)))
+	if (!(NativeMakerRoot.IsEmpty() && Session.IsPortable()&&!ClipName.StartsWith(TEXT("states:"))&&!FOkSession::IsVideoClipKey(ClipName)
+		? Session.SelectImportedSharedClip(ClipName) : Session.SetAnimClip(ClipName, NativeMakerRoot)))
 	{
 		return false;
 	}
@@ -11058,6 +11062,11 @@ bool AKKPreviewActor::AdvanceEyeLook(float DeltaSeconds)
         UE_LOG(LogTemp,Warning,TEXT("EyeLook native rejected pattern=%d dt=%.9f target=(%.9f,%.9f,%.9f) rates=(%.9f,%.9f,%.9f)"),
             EyeLookPattern,DeltaSeconds,Unity.X,Unity.Y,Unity.Z,Rates[0],Rates[1],Rates[2]);return false;
     }
+    // Camera following runs continuously in Maker. Keep solving, but only resubmit
+    // the eye UVs when the resolved gaze moves.
+    if (FMath::IsNearlyEqual(Rates[0], EyeGazeAsked[0], 1.e-4f) &&
+        FMath::IsNearlyEqual(Rates[1], EyeGazeAsked[1], 1.e-4f) &&
+        FMath::IsNearlyEqual(Rates[2], EyeGazeAsked[2], 1.e-4f)) return true;
     const bool Applied=SetEyeGaze(Rates[0],Rates[1],Rates[2]);
     if(!Applied) UE_LOG(LogTemp,Warning,TEXT("EyeLook display rejected rates=(%.9f,%.9f,%.9f)"),Rates[0],Rates[1],Rates[2]);
     return Applied;
@@ -12735,11 +12744,9 @@ void AKKPreviewActor::UpdateCameraKeyLight()
 	{
 		return;
 	}
-	// The maker's directional light is a child of the camera. Keep the old
-	// fixed front light's 40 degree elevation (Unity (0,.643,.766)) relative
-	// to the camera, so the default framing looks unchanged and orbiting keeps
-	// the character's camera-facing side lit. A product close-up overrides that
-	// with a world-space arc (character left, through the front, to her right).
+	// The directional light follows the camera. The reader's default uses zero
+	// offset; its other presets can add an angle. A product close-up uses an arc
+	// in world space (character left, through the front, to her right).
 	const bool bProduct = bProductSweep || bProductLightLatched;
 	FVector Towards;
 	if (bProduct)
@@ -12751,7 +12758,7 @@ void AKKPreviewActor::UpdateCameraKeyLight()
 	{
 		const FVector Forward = StudioCam->GetActorForwardVector();
 		const FVector Up = StudioCam->GetActorUpVector();
-		// KeyLightYaw/KeyLightPitch (card reader 光影風格): 0/40 is the maker's (-Forward*cos40 + Up*sin40).
+		// Zero yaw and pitch make the light travel in the camera's forward direction.
 		const FVector Horizontal = (-Forward).RotateAngleAxis(KeyLightYaw, Up);
 		const float Pitch = FMath::DegreesToRadians(FMath::Clamp(KeyLightPitch, -89.f, 89.f));
 		Towards = (Horizontal * FMath::Cos(Pitch) + Up * FMath::Sin(Pitch)).GetSafeNormal();

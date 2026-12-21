@@ -11,10 +11,22 @@
 use super::*;
 use crate::unity::ClothesOptionGroups;
 
-struct Garment {groups:ClothesOptionGroups,top_kind:i32}
+// ChaFileDefine.defClothesSubColor, identical in KK and KKS. The sub-prefabs
+// determine which controls exist; GetClothesDefaultColor uses this palette.
+const SUB_TOP_COLORS:[[f32;4];4]=[
+ [0.882,0.882,0.882,1.0],
+ [0.376,0.431,0.529,1.0],
+ [0.882,0.882,0.882,1.0],
+ [0.784,0.352,0.352,1.0],
+];
 
 fn worn_item<'a>(selection:&J,items:&'a [Item],key:&str)->Option<&'a Item>{
  let item=selection.get(key)?.get("item")?.as_str()?;items.iter().find(|i|i.key==item)
+}
+
+fn accessory_field<'a>(key:&'a str,slot:usize,base:&str,extra_suffix:&str)->Option<&'a str>{
+ if slot<20 {key.strip_prefix(base)}
+ else {key.split_once(extra_suffix).filter(|(prefix,_)|prefix.starts_with("plugins.MoreAccessories.")).map(|(_,field)|field)}
 }
 /// The accessory node the second move group needs, **lowercase because that is how the query stores it**:
 /// `prefab_node_names_unity` lowercases every name it keeps (`unity.rs:1468`, inserted into the returned set
@@ -37,14 +49,43 @@ fn source(root:&Path,item:&Item)->Option<std::sync::Arc<(crate::unity::SourceByt
  let zip=(!item.source.is_empty()).then(||PathBuf::from(&item.source));
  crate::accessories::accessory_bundle_shared(root,zip.as_deref(),&item.entry)
 }
-fn garment(root:&Path,item:&Item)->Option<Garment>{
- if item.entry.main_data.is_empty()||item.entry.main_data.eq_ignore_ascii_case("p_dummy"){return None}
+pub(super) fn accessory_colors(root:&Path,item:&Item)->Option<[[f32;4];4]>{
+ let bytes=source(root,item)?;
+ crate::unity::accessory_default_colors_recorded(&bytes.0,&item.entry.main_data).flatten()
+}
+fn garment(root:&Path,item:&Item)->Option<ClothesOptionGroups>{
+ if item.entry.main_data.is_empty()||item.entry.main_data.eq_ignore_ascii_case("p_dummy"){
+  return Some(ClothesOptionGroups{def_colors:[[1.0;4];3],..Default::default()});
+ }
  let shared=source(root,item)?;
  // None: a model recorded before this query (an older OK card's own model), so its switches are unknown. The rows stay
  // as they were. Told by the store saying "not recorded", never from the value: a garment whose groups are legitimately
  // all defaults (no option, no sleeves, no colour layer) must still have its rows marked.
- let groups=crate::unity::clothes_option_groups_recorded(&shared.0,&item.entry.main_data)?;
- Some(Garment{groups,top_kind:item.entry.info("Kind").trim().parse().unwrap_or(0)})
+ crate::unity::clothes_option_groups_recorded(&shared.0,&item.entry.main_data)
+}
+
+fn sub_top_channels(subs:&[ClothesOptionGroups])->([bool;4],[bool;2]){
+ let mut colors=[false;4];
+ let mut emblems=[false;2];
+ for sub in subs {
+  for (used,sub_used) in colors[..3].iter_mut().zip(sub.use_color){*used|=sub_used;}
+  colors[3]|=sub.has_accessory_renderer;
+  for (used,sub_used) in emblems.iter_mut().zip(sub.emblem){*used|=sub_used;}
+ }
+ (colors,emblems)
+}
+
+fn annotate_clothes_layer(row:&mut J,prefix:&str,base:[f32;4]){
+ let Some(suffix)=row["key"].as_str().and_then(|key|key.strip_prefix(prefix)) else{return;};
+ let Some((field,channel))=suffix.split_once('.') else{return;};
+ let Some(index)=channel.parse::<usize>().ok().filter(|i|*i<4) else{return;};
+ let value=match field{
+  "baseColor"=>base[index],
+  "patternColor"=>1.0,
+  _=>return,
+ };
+ row["default"]=json!(value);
+ row["maker_default"]=json!(value);
 }
 
 /// Which clothes pages the maker lets you click, from the list entries (no model needed):
@@ -72,59 +113,111 @@ fn pages(selection:&J,items:&[Item])->J{
 
 /// Annotate `props` (from `catalog_properties`) and return the per-garment summary (`clothes_model`).
 pub(super) fn annotate(root:&Path,cache:&Path,original:&[u8],outfit:usize,props:&mut [J])->Result<J,String>{
- let items=catalog(root,cache)?;let targets=targets();
+ let items=catalog(root,cache)?;let targets=extra::targets_for(&blocks_from_card(original)?,outfit)?;
  let selection=current_selection(original,outfit,&targets,&items)?;
- let mut set=|prefix:&str,available:bool,default:Option<[f32;4]>|{
-  for p in props.iter_mut(){let Some(key)=p["key"].as_str().map(str::to_string) else{continue};if !key.starts_with(prefix){continue}
+ let set=|props:&mut [J],prefix:&str,available:bool|{
+  for p in props.iter_mut().filter(|p|p["key"].as_str().is_some_and(|key|key.starts_with(prefix))){
    p["available"]=json!(available);
-   if let Some(d)=default {if key.starts_with(&format!("{prefix}baseColor.")) {let c:usize=key.rsplit('.').next().and_then(|c|c.parse().ok()).unwrap_or(0);p["default"]=json!(d.get(c).copied().unwrap_or(1.0));}}}
+  }
  };
  let mut summary=serde_json::Map::new();
- let subs:Vec<Garment>=(0..3).filter_map(|i|{
-  // The sub-parts the top uses: sailor 200..202 or jacket 210..212, whichever category the selection resolved.
-  [200,210].iter().find_map(|base|worn_item(&selection,&items,&format!("sub{}",base+i))).and_then(|it|garment(root,it))
- }).collect();
  for kind in 0..9usize {
-  let Some(g)=worn_item(&selection,&items,&format!("clothes{kind}")).and_then(|it|garment(root,it)) else{continue};
-  let sailor_or_jacket=kind==0&&matches!(g.top_kind,1|2);
-  // CheckUseColor: a sailor／jacket top takes the colour layers (and the 4th, rendAccessory) and emblems of its sub-parts;
-  // the option and sleeve toggles are hidden then.
-  let (mut use_color,mut emblem)=([false;4],[false;2]);
-  if sailor_or_jacket {for s in &subs {for i in 0..3{use_color[i]|=s.groups.use_color[i];}use_color[3]|=s.groups.has_accessory_renderer;for i in 0..2{emblem[i]|=s.groups.emblem[i];}}}
-  else {for i in 0..3{use_color[i]=g.groups.use_color[i];}emblem=g.groups.emblem;}
-  let opt=if sailor_or_jacket{[false;2]}else{g.groups.opt_present};
-  let sleeves=kind==0&&!sailor_or_jacket&&g.groups.sleeves_present.iter().any(|b|*b);
-  for i in 0..4 {set(&format!("clothes.parts.{kind}.colorInfo.{i}."),use_color[i],(i<3&&!sailor_or_jacket).then(||g.groups.def_colors[i]));}
-  match kind {
-   2=>{for i in 0..2{set(&format!("clothes.hideBraOpt.{i}"),opt[i],None);set(&format!("clothes.parts.2.hideOpt.{i}"),false,None);}}
-   3=>{for i in 0..2{set(&format!("clothes.hideShortsOpt.{i}"),opt[i],None);set(&format!("clothes.parts.3.hideOpt.{i}"),false,None);}}
-   _=>{for i in 0..2{set(&format!("clothes.parts.{kind}.hideOpt.{i}"),opt[i],None);}}
+  let Some(item)=worn_item(&selection,&items,&format!("clothes{kind}")) else{continue};
+  let top_kind:i32=item.entry.info("Kind").trim().parse().unwrap_or(0);
+  let (use_color,emblem,opt,sleeves,defaults)=if kind==0&&matches!(top_kind,1|2){
+   // The parent list entry can name a dummy prefab. Its Kind picks exactly
+   // one family; the other three sub-targets reflect the same stored IDs.
+   let base=if top_kind==1{200}else{210};
+   let subs:Vec<_>=(base..base+3).filter_map(|cat|{
+    worn_item(&selection,&items,&format!("sub{cat}")).and_then(|sub|garment(root,sub))
+   }).collect();
+   let (colors,emblems)=sub_top_channels(&subs);
+   // If the recorded sources omit some sub-parts, keep unresolved layers
+   // reachable. A positive flag can still be proven by a resolved sub-part.
+   let colors=colors.map(|used|(used||subs.len()==3).then_some(used));
+   (colors,emblems,[false;2],[false;3],SUB_TOP_COLORS)
+  }else{
+   let Some(g)=garment(root,item) else{continue};
+   ([Some(g.use_color[0]),Some(g.use_color[1]),Some(g.use_color[2]),Some(false)],
+    g.emblem,g.opt_present,if kind==0{g.sleeves_present}else{[false;3]},
+    [g.def_colors[0],g.def_colors[1],g.def_colors[2],[1.0;4]])
+  };
+  for (i,(used,base)) in use_color.into_iter().zip(defaults).enumerate() {
+   let prefix=format!("clothes.parts.{kind}.colorInfo.{i}.");
+   if let Some(used)=used{set(props,&prefix,used);}
+   for row in props.iter_mut(){annotate_clothes_layer(row,&prefix,base);}
   }
-  if kind==0 {set("clothes.parts.0.sleevesType",sleeves,None);}
-  summary.insert(kind.to_string(),json!({"use_color":use_color,"option":opt,"sleeves":if kind==0{json!(g.groups.sleeves_present)}else{json!([false,false,false])},
-   "emblem":emblem,"default_colors":g.groups.def_colors,"top_kind":if kind==0{json!(g.top_kind)}else{J::Null}}));
+  match kind {
+   2=>{for i in 0..2{set(props,&format!("clothes.hideBraOpt.{i}"),opt[i]);set(props,&format!("clothes.parts.2.hideOpt.{i}"),false);}}
+   3=>{for i in 0..2{set(props,&format!("clothes.hideShortsOpt.{i}"),opt[i]);set(props,&format!("clothes.parts.3.hideOpt.{i}"),false);}}
+   _=>{for i in 0..2{set(props,&format!("clothes.parts.{kind}.hideOpt.{i}"),opt[i]);}}
+  }
+  if kind==0 {
+   set(props,"clothes.parts.0.sleevesType",sleeves.iter().any(|on|*on));
+   if let Some(row)=props.iter_mut().find(|p|p["key"]=="clothes.parts.0.sleevesType"){
+    row["maker_options"]=json!(sleeves);
+   }
+  }
+  summary.insert(kind.to_string(),json!({"use_color":use_color,"option":opt,"sleeves":sleeves,
+   "emblem":emblem,"default_colors":defaults,"top_kind":if kind==0{json!(top_kind)}else{J::Null}}));
  }
  // Accessories: useColor01..03 and rendAlpha (the 4th colour) of the worn item's ChaAccessoryComponent; whether the
  // parent and move rows are offered (`CvsAccessory.ChangeParentAndMoveSettingVisible`): not for an empty slot (type
  // 120), nor when the item's list says `HideHair==1` or `Parent=="null"`; the second move group only when the model
  // has an `N_move2` node. All of these are display only (see the module comment).
  let mut accessories=serde_json::Map::new();
- for slot in 0..20usize {
+ let extra_slots=targets.iter().filter(|target|target.section=="accessory_extra").count()/10;
+ for slot in 0..20+extra_slots {
+  let base=format!("accessory.parts.{slot}.");
+  let extra_suffix=format!(".xml.{slot}.");
   let Some(item)=(121..=130).find_map(|cat|worn_item(&selection,&items,&format!("accessory{slot}_{cat}"))) else{
-   set(&format!("accessory.parts.{slot}.parentKey"),false,None);set(&format!("accessory.parts.{slot}.addMove."),false,None);
+   let empty=!(121..=130).any(|cat|selection.get(format!("accessory{slot}_{cat}")).is_some());
+   for row in props.iter_mut(){
+    if let Some(field)=row["key"].as_str().and_then(|key|accessory_field(key,slot,&base,&extra_suffix)){
+     if field=="parentKey"||field.starts_with("addMove")||
+      (empty&&(field.starts_with("color")||matches!(field,"hideCategory"|"noShake"))){
+      row["available"]=json!(false);
+     }
+    }
+   }
    accessories.insert(slot.to_string(),json!({"parent_editable":false}));continue};
   let parent_editable=!(item.entry.info("HideHair").trim()=="1"||item.entry.info("Parent").trim()=="null");
   let shared=source(root,item);
-  let use_color=shared.as_ref().and_then(|s|crate::unity::parse_bundle_ref(&s.0).accessory_color_use(&item.entry.main_data)).map(|u|[u.use01,u.use02,u.use03,!u.alpha.is_empty()]);
-  if let Some(use_color)=use_color {for (c,on) in use_color.iter().enumerate(){set(&format!("accessory.parts.{slot}.color.{c}."),*on,None);}}
+  let palette=shared.as_ref().and_then(|s|match crate::unity::accessory_maker_palette_recorded(&s.0,&item.entry.main_data){
+   Some(result)=>result,
+   None=>crate::unity::parse_bundle_ref(&s.0).accessory_color_use(&item.entry.main_data).map(|u|crate::unity::AccessoryMakerPalette{
+    enabled:[u.use01,u.use02,u.use03,!u.alpha.is_empty()],
+    defaults:crate::unity::accessory_default_colors_recorded(&s.0,&item.entry.main_data).flatten(),
+   }),
+  });
+  let use_color=palette.as_ref().map(|p|p.enabled);
+  let default_colors=palette.and_then(|p|{
+   let mut reset=p.defaults.or_else(||(!p.enabled.iter().any(|&enabled|enabled)).then_some([[1.;4];4]))?;
+   for (enabled,color) in p.enabled.into_iter().zip(&mut reset){if !enabled{*color=[1.;4];}}
+   Some(reset)
+  });
   // None: the model was recorded before node names were kept for accessories; the second group's rows stay as they were.
   let move2=shared.as_ref().and_then(|s|crate::unity::prefab_node_names_recorded(&s.0,&item.entry.main_data)).map(|n|n.contains(SECOND_MOVE_NODE));
-  // `defColor01..04` for the colour reset button only (`CvsAccessory.btnInitColor`). Not put on the rows as `default`:
-  // reading a card never falls back to it. null: not recorded for this model, or the model has no ChaAccessoryComponent.
-  let default_colors=shared.as_ref().and_then(|s|crate::unity::accessory_default_colors_recorded(&s.0,&item.entry.main_data)).flatten();
-  set(&format!("accessory.parts.{slot}.parentKey"),parent_editable,None);
-  for i in 0..3 {set(&format!("accessory.parts.{slot}.addMove.2.{i}."),parent_editable,None);}
-  if let Some(a)=second_move_available(move2,parent_editable){for i in 3..6 {set(&format!("accessory.parts.{slot}.addMove.2.{i}."),a,None);}}
+  for row in props.iter_mut(){
+   let Some(field)=row["key"].as_str().and_then(|key|accessory_field(key,slot,&base,&extra_suffix)) else{continue};
+   let color=if slot<20 {
+    field.strip_prefix("color.").and_then(|path|path.split_once('.')).and_then(|(layer,channel)|Some((layer.parse::<usize>().ok()?,channel.parse::<usize>().ok()?)))
+   }else{
+    field.strip_prefix("color").and_then(|path|{let mut chars=path.chars();Some((chars.next()?.to_digit(10)? as usize,"rgba".find(chars.next()?)?))})
+   };
+   if let Some((layer,channel))=color.filter(|(layer,channel)|*layer<4&&*channel<4){
+    if let Some(enabled)=use_color{row["available"]=json!(enabled[layer]);}
+    if let Some(defaults)=default_colors{row["maker_default"]=json!(defaults[layer][channel]);}
+    continue;
+   }
+   let available=if field=="parentKey"{Some(parent_editable)}
+    else if let Some(path)=field.strip_prefix("addMove.2.") {
+     path.split('.').next().and_then(|n|n.parse::<usize>().ok()).and_then(|index|if index<3{Some(parent_editable)}else{second_move_available(move2,parent_editable)})
+    }else if let Some(path)=field.strip_prefix("addMove"){
+     if path.starts_with('0'){Some(parent_editable)}else{second_move_available(move2,parent_editable)}
+    }else{None};
+   if let Some(available)=available{row["available"]=json!(available);}
+  }
   accessories.insert(slot.to_string(),json!({"use_color":use_color,"parent_editable":parent_editable,"move2":move2,"default_colors":default_colors}));
  }
  Ok(json!({"clothes":summary,"accessories":accessories,"pages":pages(&selection,&items)}))
@@ -137,6 +230,23 @@ mod tests {
   Item{key:key.into(),guid:String::new(),source:String::new(),entry:crate::list::ListEntry{category_no:cat,extra:info.iter().map(|(k,v)|(k.to_string(),v.to_string())).collect(),..Default::default()}}
  }
  fn wear(pairs:&[(&str,&str)])->J{J::Object(pairs.iter().map(|(k,i)|(k.to_string(),json!({"item":i}))).collect())}
+
+ #[test]
+ fn sub_top_layers_and_defaults_stay_independent(){
+  let outer=ClothesOptionGroups{use_color:[true,false,false],has_accessory_renderer:true,..Default::default()};
+  let collar=ClothesOptionGroups{use_color:[false,true,false],..Default::default()};
+  assert_eq!(sub_top_channels(&[outer,collar]).0,[true,true,false,true]);
+  let mut rows=[
+   json!({"key":"clothes.parts.0.colorInfo.3.baseColor.0","value":0.2}),
+   json!({"key":"clothes.parts.0.colorInfo.3.patternColor.0","value":0.3}),
+   json!({"key":"clothes.parts.0.colorInfo.2.baseColor.0","value":0.4}),
+  ];
+  for row in &mut rows{annotate_clothes_layer(row,"clothes.parts.0.colorInfo.3.",SUB_TOP_COLORS[3]);}
+  assert!((rows[0]["maker_default"].as_f64().unwrap()-0.784).abs()<1e-6);
+  assert_eq!(rows[1]["maker_default"],1.0);
+  assert!(rows[2]["maker_default"].is_null());
+  assert_eq!(rows[0]["value"],0.2);
+ }
 
  #[test]
  fn pages_follow_the_list_entries_as_change_clothes_sets_them(){

@@ -2,10 +2,10 @@
 -- widget Blueprints under Content/UI/<set> with DreamGUI's DreamUICompileWidgets commandlet. Run it after editing a
 -- .dui outside the editor; the editor itself recompiles a loaded .dui when its file is saved.
 --
---   Tools\lua\lua.exe Tools\build_reader_ui.lua [--set Reader|ReaderSwiss|all] [--engine DIR] [--only WBP_A,WBP_B]
+--   Tools\lua\lua.exe Tools\build_reader_ui.lua [--set Reader|ReaderSwiss|ReaderIndustrial|ReaderKK|ReaderKKS|all] [--engine DIR] [--only WBP_A,WBP_B]
 --
 -- --set is the folder under DUI/, which is the UI set's Content name (OKReaderUi.h): Reader is the default set,
--- ReaderSwiss the Swiss one. "all" compiles every set that has a widgets.json. See Docs/READER_UI_SETS.md.
+-- ReaderSwiss is the Swiss set and ReaderIndustrial is the industrial set. See Docs/READER_UI_SETS.md.
 --
 -- Needs the editor target built (Build.bat OpenKoikatsuEditor). Fails on any compile error; the log is
 -- Saved/DreamGUI/compile-widgets.log.
@@ -23,7 +23,7 @@ local a = p:parse(arg)
 -- Which sets to compile: one folder under DUI/, or every folder there that has a widgets.json.
 local sets = {}
 if a.set == "all" then
-  for _, name in ipairs({ "Reader", "ReaderSwiss" }) do
+  for _, name in ipairs({ "Reader", "ReaderSwiss", "ReaderIndustrial", "ReaderKK", "ReaderKKS" }) do
     if path.is_file(path.join(ok.root, "DUI/" .. name .. "/widgets.json")) then sets[#sets + 1] = name end
   end
   if #sets == 0 then error("No DUI/<set>/widgets.json found", 0) end

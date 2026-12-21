@@ -512,7 +512,7 @@ bool FOkSession::PenisClipDeltas(const FVector& At,const FVector& Normal,const F
 	if(N>Idx.Num()){Idx.SetNumUninitialized(N);D.SetNumUninitialized(N*6);N=ok_penis_clip_deltas(Handle,In,Idx.GetData(),D.GetData(),uint32(Idx.Num()));if(N<0)return false;}
 	OutIndices.Append(Idx.GetData(),N);OutDeltas.Reserve(N);for(int32 I=0;I<N;++I)OutDeltas.Add(FVector3f(D[I*6],D[I*6+1],D[I*6+2]));return true; }
 bool FOkSession::HeadLookError(float& Residual,float& Excess) const { float Out[2]={0.f,0.f}; if(!Handle||ok_head_look_error(Handle,Out)!=0)return false; Residual=Out[0];Excess=Out[1];return true; }
-bool FOkSession::SetHeadLook(const FVector& Target,bool Enabled) { return Handle&&ok_set_head_look(Handle,Target.X,Target.Y,Target.Z,Enabled?1:0)==0; }
+bool FOkSession::SetHeadLook(const FVector& Target,int32 Mode) { return Handle&&ok_set_head_look(Handle,Target.X,Target.Y,Target.Z,Mode)==0; }
 bool FOkSession::SetFk(const TArray<FString>& Bones,const TArray<FVector>& UnityEuler)
 {
 	if(!Handle||Bones.Num()!=UnityEuler.Num())return false;
@@ -1311,6 +1311,16 @@ FString FOkSession::MaterialShaderName(int32 Index) const
 
 bool FOkSession::MaterialValue(int32 Index,const char* Property,FLinearColor& Out) const
 {
+bool FOkSession::PartAccessoryCategories(const FString& Card, int32 Outfit, TArray<int32>& Categories) const
+{
+    Categories.SetNum(PartCount());
+    if (Categories.IsEmpty()) return false;
+    if (ok_part_accessory_categories(Handle, TCHAR_TO_UTF8(*Card), Outfit, Categories.GetData(), Categories.Num()) >= 0)
+        return true;
+    Categories.Reset();
+    return false;
+}
+
 	FKKSessionQueryStats& QueryStats = OKSessionQueryStats();
 	const double QueryStart = QueryStats.bOn ? FPlatformTime::Seconds() : 0.;
 	ON_SCOPE_EXIT{ if (QueryStats.bOn) { ++QueryStats.MaterialValueCalls; QueryStats.MaterialValueSeconds += FPlatformTime::Seconds() - QueryStart; } };
@@ -1696,7 +1706,7 @@ TArray<FString> FOkSession::ClipNamesForSource(const FString& Source) const
  return ReadAnimationNames([&](uint8* Out,int32 Size){return ok_session_animation_names(Handle,SourceUtf.Get(),0,Out,Size);});
 }
 
-bool FOkSession::SetAnimClip(const FString& Name)
+bool FOkSession::SetAnimClip(const FString& Name, const FString& NativeMakerRoot)
 {
 	if (IsVideoClipKey(Name))
 	{
@@ -1721,6 +1731,13 @@ bool FOkSession::SetAnimClip(const FString& Name)
 	// Open prepares T-pose/external sampling. Selecting a game clip is the
 	// common source-playback entry, including non-Actor and catalogue callers.
 	FPlatformMisc::SetEnvironmentVar(TEXT("OK_UE_ANIM"), nullptr);
+	if (!NativeMakerRoot.IsEmpty())
+	{
+		if (!Handle || ok_select_native_preview_animation(Handle, TCHAR_TO_UTF8(*NativeMakerRoot), TCHAR_TO_UTF8(*Name)) != 0)
+			return false;
+		bSharedAnimation = bPortable;
+		return true;
+	}
 	return true;
 }
 
@@ -1955,6 +1972,14 @@ bool FOkSession::MakeOkCard(const FString& Card,const FString& Out,FString& Summ
 bool FOkSession::MakeOkCardForOutfit(const FString& Card,const FString& Out,int32 Outfit,FString& Summary,const FString& GameRoot){
  OKPrepareCardEnvironment();char Buffer[2048]{};
  const FTCHARToUTF8 GameUtf8(*GameRoot);
+bool FOkSession::ClothesWearMaker(const FString& Card,const FString& OkClothes,int32 Outfit,const FString& Out,
+ bool bLoadClothes,bool bLoadAccessories,bool bLoadOverlays,FString& Summary)
+{
+ if(!bLoadClothes&&!bLoadAccessories)return false;
+ OKPrepareCardEnvironment();
+ const int32 Op=(bLoadClothes?(bLoadAccessories?5:6):7)+(bLoadOverlays?0:3);
+ return OKClothesFile(Op,Card,OkClothes,Outfit,Out,Summary);
+}
  const int32 Result=ok_okcard_make_outfit(GameRoot.IsEmpty()?nullptr:GameUtf8.Get(),TCHAR_TO_UTF8(*FPaths::ConvertRelativePathToFull(Card)),TCHAR_TO_UTF8(*FPaths::ConvertRelativePathToFull(Out)),Outfit,Buffer,UE_ARRAY_COUNT(Buffer));
  Summary=UTF8_TO_TCHAR(Buffer);return Result==0;
 }

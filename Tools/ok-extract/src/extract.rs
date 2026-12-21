@@ -872,6 +872,10 @@ pub(crate) fn extract_session_from_info(
         let t_skin = Instant::now();
         rig_memo(rig_key("body", mesh), mesh,
             |mesh| rig_mesh(mesh, "body", body_skel.as_ref(), head_skel.as_ref(), None, None, None, None, None));
+        let mut body_layers = parsed_card.as_ref().map(|card|
+            me_material_copy_layers(std::slice::from_ref(mesh), &card.me_copies, outfit, "body", None)).unwrap_or_default();
+        for (layer, mesh) in std::iter::once(&mut *mesh).chain(body_layers.iter_mut()).enumerate() {
+        if let Some(card)=parsed_card.as_ref() { apply_me_material_identity(mesh,card,outfit,"body",None); }
         // ChaControl writes the liquid amounts (siruLv) into the draw material; its liquid region mask and pattern come
         // with it (the body mesh's own material has none, so the skin drew no liquid). After the rig memo, which
         // returns the mesh as an earlier build made it.
@@ -963,6 +967,8 @@ pub(crate) fn extract_session_from_info(
         let start_late = std::env::var_os("OK_LATE_BODY_NORMAL").is_some();
         let (mut normal_source, mut normal_job) = if start_late { (None, None) } else { start_normal_job(mesh) };
         let t_body_tex = Instant::now();
+        let body_paint = parsed_card.as_ref().and_then(|card| crate::body_paint::resolve(game_root,
+            &vanilla, &mod_catalog, card, &guid_index, skin_material_bundle.as_deref()));
         compose_body_texture(
             mesh,
             parsed_card.as_ref(),
@@ -971,6 +977,7 @@ pub(crate) fn extract_session_from_info(
             &body_texs,
             outfit,
             body_sex,
+            body_paint.as_ref(),
         );
         // ChaControl.ChangeSettingBodyDetail assigns the list's normal and
         // line detail to the draw material, then sets DetailNormalMapScale.
@@ -1233,7 +1240,8 @@ pub(crate) fn extract_session_from_info(
              (both absent is the original's state)",
             if mesh.line_mask_png.is_some() { "present" } else { "absent" },
             mesh.mat.as_ref().and_then(|m| m.floats.get("_linetexon"))));
-        let (p, tex) = emit_part(out_dir, &mut session_parts, "body", "body", mesh, body_blend, false)?;
+        let stem = if layer==0 { "body".into() } else { format!("body_material_layer_{layer}") };
+        let (p, tex) = emit_part(out_dir, &mut session_parts, &stem, "body", mesh, body_blend, false)?;
         crate::material_editor::apply_me_shadow_color(parsed_card.as_ref(), outfit, "body", mesh, &mut session_parts);
         crate::material_editor::report_skin_shade("body", mesh);
         profile_tick("body draw+emit", t_mark); t_mark = Instant::now();
@@ -1332,6 +1340,7 @@ pub(crate) fn extract_session_from_info(
             blend: body_blend.into(),
             ..Default::default()
         });
+        }
     }
     // Penis and scrotum are separate body renderers. A replacement body that
     // does not ship them keeps the penis inside o_body_a; do not also attach
@@ -1483,7 +1492,36 @@ pub(crate) fn extract_session_from_info(
         eprintln!("ok-extract: body material={} shader={} rimV={:?} rimPower={:?} shadowColor={:?}",
             mat.name, mat.shader, mat.float("_rimV"), mat.float("_rimpower"), mat.color("_ShadowColor"));
     }
-    if let Some(mut mesh) = face_mesh.filter(|_| std::env::var("OK_SKIP_FACE").is_err()) {
+    let face_mesh=face_mesh.filter(|_| std::env::var("OK_SKIP_FACE").is_err());
+    let mut face_layers=Vec::new();
+    let mut detail_layers=Vec::new();
+    if let Some(card)=parsed_card.as_ref() {
+        let mut skin_names=std::collections::HashSet::new();
+        if let Some(material)=face_mesh.as_ref().and_then(|mesh|mesh.mat.as_ref()) {
+            skin_names.insert(crate::card::me_mat_key(&material.name));
+        }
+        if let Some(face)=&face_mesh {
+            skin_names.extend(crate::material_editor::me_face_mat_names(&face.name));
+        }
+        for copy in card.me_copies.iter().filter(|copy|copy.object_type==4&&copy.slot==0) {
+            if skin_names.contains(&copy.source) { skin_names.insert(crate::card::me_mat_key(&copy.copy)); }
+        }
+        for layer in me_material_copy_layers(&head_meshes,&card.me_copies,outfit,"head",None) {
+            if let Some(face)=face_mesh.as_ref().filter(|face|face.path_id==layer.path_id && face.renderer_names==layer.renderer_names) {
+                if layer.mat.as_ref().is_some_and(|material|skin_names.contains(&crate::card::me_mat_key(&material.name))) {
+                    let mut mesh=face.clone();
+                    mesh.mat.as_mut().unwrap().name.clone_from(&layer.mat.as_ref().unwrap().name);
+                    mesh.indices=layer.indices;
+                    mesh.submesh_index=layer.submesh_index;
+                    face_layers.push(mesh);
+                    continue;
+                }
+            }
+            detail_layers.push(layer);
+        }
+    }
+    for (layer, mut mesh) in face_mesh.into_iter().chain(face_layers).enumerate() {
+        if let Some(card)=parsed_card.as_ref() { apply_me_material_identity(&mut mesh,card,outfit,"head",None); }
         if let Some(mat) = mesh.mat.as_ref() {
             eprintln!("ok-extract: face material={} shader={} rimV={:?} rimPower={:?} faceNormal={:?} shadowColor={:?}",
                 mat.name, mat.shader, mat.float("_rimV"), mat.float("_rimpower"),
@@ -1573,7 +1611,9 @@ pub(crate) fn extract_session_from_info(
             eyes:head_eye_patterns.get(&key).map(|(_,p)|p.as_slice()),
             eyebrow:head_eyebrow_patterns.get(&key).map(|(_,p)|p.as_slice()),
         };
-        rig_memo(rig_key("face", &mesh), &mut mesh, |mesh| rig_mesh(
+        // The memo stores the entire mesh, including the original material and indices.
+        let face_rig_key=if layer==0 { rig_key("face",&mesh) } else { None };
+        rig_memo(face_rig_key, &mut mesh, |mesh| rig_mesh(
             mesh,
             "head",
             body_skel.as_ref(),
@@ -1732,8 +1772,14 @@ pub(crate) fn extract_session_from_info(
         // already matches the reference, so a difference there would mean something else entirely.
         crate::material_editor::report_face_normal_regions(
             &mesh.name, "as_emitted", &mesh.positions, &mesh.normals);
+        if layer!=0 {
+            let source=mesh.name.to_ascii_lowercase();
+            mesh.name=format!("cf_O_face_material_layer_{layer}");
+            head_fbs_sources.insert(mesh.name.to_ascii_lowercase(),source);
+        }
+        let stem = if layer==0 { "head".into() } else { format!("head_material_layer_{layer}") };
         let (p, tex) =
-            emit_part(out_dir, &mut session_parts, "head", "head", &mesh, face_blend, false)?;
+            emit_part(out_dir, &mut session_parts, &stem, "head", &mesh, face_blend, false)?;
         crate::material_editor::apply_me_shadow_color(parsed_card.as_ref(), outfit, "head", &mesh, &mut session_parts);
         crate::material_editor::report_skin_shade("head", &mesh);
         seen_meshes.insert(mesh.name.to_ascii_lowercase());
@@ -1762,7 +1808,9 @@ pub(crate) fn extract_session_from_info(
     // original order, because that order *is* the session's part order (`batch: emit (serial)` for the same reason).
     // Kill switch OK_SERIAL_HEAD_DETAIL=1 runs pass 2 one at a time, so the A/B differs only in the iterator.
     let mut head_jobs: Vec<(ExtractedMesh, Option<crate::pose::Skeleton>, String)> = Vec::new();
-    for mut mesh in head_meshes.iter().cloned() {
+    for (mut mesh, copy_index) in head_meshes.iter().cloned().map(|mesh|(mesh,None))
+        .chain(detail_layers.into_iter().enumerate().map(|(index,mesh)|(mesh,Some(index)))) {
+        if let Some(card)=parsed_card.as_ref() { apply_me_material_identity(&mut mesh,card,outfit,"head",None); }
         let key = mesh.name.to_ascii_lowercase();
         // FBS target references are authoritative, including inactive tears
         // and arbitrarily named mod meshes. Visibility must not remove their
@@ -1818,6 +1866,10 @@ pub(crate) fn extract_session_from_info(
         if face_submesh {
             mesh.name = format!("cf_O_face_sub{}", mesh.submesh_index);
             head_fbs_sources.insert(mesh.name.to_ascii_lowercase(), key.clone());
+        }
+        if let Some(index)=copy_index {
+            mesh.name=format!("{}_material_layer_{index}",mesh.name);
+            head_fbs_sources.insert(mesh.name.to_ascii_lowercase(),key.clone());
         }
         let head_key = mesh.name.to_ascii_lowercase();
         if !seen_head.insert(head_key.clone()) || !seen_meshes.insert(head_key) {
@@ -2320,7 +2372,7 @@ pub(crate) fn extract_session_from_info(
                         set_selected_hair_gloss(&mut meshes, selected_hair_gloss.as_ref().map(|g|g.0.as_slice()), parsed_card.as_ref());
                         if (101..=104).contains(&resolve.category_no) {set_hair_part_materials(&mut meshes,&card.hair_parts[(resolve.category_no-101) as usize]);}
                     }
-                    apply_me_material_copies(&mut meshes, &card.me_copies, outfit, role, Some(&resolve.property));
+                    apply_me_material_layout(&mut meshes, card, outfit, role, Some(&resolve.property));
                     let pk = parent_for_part(card, &resolve.property, "", role);
                     let acc_local = acc_local_for(card, &resolve.property);
                     push_meshes(
@@ -2403,7 +2455,7 @@ pub(crate) fn extract_session_from_info(
             if (101..=104).contains(&resolve.category_no) && role.contains("hair") {
                 set_hair_part_materials(&mut meshes,&card.hair_parts[(resolve.category_no - 101) as usize]);
             }
-            apply_me_material_copies(&mut meshes, &card.me_copies, outfit, role, Some(&resolve.property));
+            apply_me_material_layout(&mut meshes, card, outfit, role, Some(&resolve.property));
             let assignment=if role.contains("acc") {accessory_assignment(game_root,zip_path.map(|p|p.as_path()),&entry)} else {None};
             push_meshes(
                 &mut parts,
@@ -2528,7 +2580,7 @@ pub(crate) fn extract_session_from_info(
                 game_root, zip_path.as_deref(), &entry, !card.hair_parts[i].no_shake);
             set_selected_hair_gloss(&mut meshes, selected_hair_gloss.as_ref().map(|g|g.0.as_slice()), parsed_card.as_ref());
             set_hair_part_materials(&mut meshes,&card.hair_parts[i]);
-            apply_me_material_copies(&mut meshes, &card.me_copies, outfit, role, Some(&property));
+            apply_me_material_layout(&mut meshes, card, outfit, role, Some(&property));
             // Both names, never one standing in for the other. `display` is the sideloader resolve's name --
             // the hair the card ASKED for -- while `entry` is what was actually drawn, which differs whenever
             // the mod is absent and `:1916`'s ChaControl fallback put the game's default id here instead.
@@ -2847,7 +2899,7 @@ pub(crate) fn extract_session_from_info(
             }
             profile_tick("clothes dynamics", t_part);
             let clothes_prop = format!("outfit{outfit}.clothes{kind}");
-            apply_me_material_copies(&mut meshes, &card.me_copies, outfit, role, Some(&clothes_prop));
+            apply_me_material_layout(&mut meshes, card, outfit, role, Some(&clothes_prop));
             let t_part = Instant::now();
             push_meshes(
                 &mut parts,
@@ -3002,7 +3054,7 @@ pub(crate) fn extract_session_from_info(
                 apply_clothes_overlay(card,outfit,["ct_top_parts_A","ct_top_parts_B","ct_top_parts_C"][kind],&mut meshes,cmp.as_ref(),&baked);
                 let subclothes_role = role_for_category(cat, "");
                 let subclothes_prop = format!("outfit{outfit}.clothesTopParts{kind}");
-                apply_me_material_copies(&mut meshes, &card.me_copies, outfit, subclothes_role, Some(&subclothes_prop));
+                apply_me_material_layout(&mut meshes, card, outfit, subclothes_role, Some(&subclothes_prop));
                 let role = role_for_category(cat, "");
                 // Top subparts use the same copyDynamicBone path as the top.
                 if let (Some(part), Some(body), Some((bytes,source_zip))) = (
@@ -3505,6 +3557,9 @@ pub(crate) fn extract_session_from_info(
     }
     apply_copy_body_material(&mut session_parts, &copy_body_targets);
     apply_foreground_eyes(&mut session_parts, foreground_queues.as_deref(), parsed_card.as_ref());
+    if let Some(card) = parsed_card.as_ref() {
+        crate::material_editor::apply_character_renderer_modes(&mut session_parts, card, outfit);
+    }
     assign_draw_layers(&mut session_parts);
     let session = crate::session::OkSession {
         pair_third:None,
@@ -3718,6 +3773,39 @@ pub(crate) fn add_draw_liquid_textures(bundle: &crate::unity::ParsedBundle, mat:
         dims("_liquidmask"), dims("_Texture2"), dims("_Texture3"));
 }
 
+fn stock_body_from_base_bundle(
+    bundle: &crate::unity::ParsedBundle,
+    meshes: &[ExtractedMesh],
+    base_skeleton: Option<crate::pose::Skeleton>,
+    body_sex: i32,
+) -> Option<crate::pose::Skeleton> {
+    // Both stock oo_base bundles use these mesh IDs for the full-resolution bodies.
+    const FEMALE_MESH: i64 = -3792098243900159189;
+    const MALE_MESH: i64 = -3862836432449208001;
+    const FEMALE_BONES: usize = 100;
+    let mesh_id = if body_sex == 0 { MALE_MESH } else { FEMALE_MESH };
+    let mesh = meshes.iter().find(|mesh| mesh.path_id == mesh_id && mesh.name == "o_body_a")?;
+    if let Some(skeleton) = mesh.smr_skel.clone().or_else(|| bundle.available_skeleton(mesh_id)) {
+        return Some(skeleton);
+    }
+    let mut skeleton = base_skeleton?;
+    if skeleton.source_mesh == mesh_id {
+        return Some(skeleton);
+    }
+    // Older library bundles captured one skeleton with the raw meshes. In both games the
+    // female renderer uses the male renderer's first 100 bone slots in the same order.
+    // Keep the transform tree, and let the selected mesh supply its own bind matrices.
+    if mesh_id == FEMALE_MESH && skeleton.source_mesh == MALE_MESH
+        && skeleton.smr_count == FEMALE_BONES + 1 && mesh.bind_poses.len() == FEMALE_BONES
+        && skeleton.names.get(FEMALE_BONES).is_some_and(|name| name == "cf_d_bust00")
+    {
+        skeleton.smr_count = FEMALE_BONES;
+        skeleton.source_mesh = mesh_id;
+        return Some(skeleton);
+    }
+    None
+}
+
 fn base_bundles_stage(game_root: &Path, parsed_card: &Option<CardInfo>, vanilla: &ChaListCatalog,
     guid_index: &std::collections::HashMap<String, PathBuf>, mods_dir: &Path) -> Result<BaseStage, String> {
     let body_bundle = game_root.join("abdata/chara/oo_base.unity3d");
@@ -3753,17 +3841,34 @@ fn base_bundles_stage(game_root: &Path, parsed_card: &Option<CardInfo>, vanilla:
     // through its female jacket (§AR122).
     let body_sex = parsed_card.as_ref().map_or(1, |card|
         crate::mods::body_sex_for_card(game_root, card.body_guid.as_deref(), card.sex));
-    if body_sex == 0 {
-        let (male_meshes,_)=parsed_body.meshes_for_maindata("p_cm_body_00");
-        if !male_meshes.iter().any(|m|m.name.eq_ignore_ascii_case("o_body_a")) {
-            return Err("male body prefab p_cm_body_00 has no o_body_a".into());
+    let body_prefab = if body_sex == 0 { "p_cm_body_00" } else { "p_cf_body_00" };
+    let recorded = parsed_body.has_prefab_mesh_source(body_prefab);
+    // The generic bundle scan picks one skeleton by bone count. In KK the male
+    // body has one more bone, even when the card asks for the female prefab.
+    let exact = if recorded {
+        Some(parsed_body.clone())
+    } else {
+        crate::gamefs::installation_source(&body_bundle).map(|source| {
+            let native = crate::unity::parse_bundle_cached(source);
+            native.configure_game_references(game_root);
+            native
+        })
+    };
+    let mut body_mesh_source = "prefab";
+    let mut selected_body = None;
+    if let Some(exact) = exact {
+        let (meshes, _) = exact.meshes_for_maindata(body_prefab);
+        let mesh = meshes.iter().find(|mesh| mesh.name.eq_ignore_ascii_case("o_body_a"));
+        if let Some(skeleton) = mesh.and_then(|mesh| mesh.smr_skel.clone().or_else(|| exact.available_skeleton(mesh.path_id))) {
+            selected_body = Some(skeleton);
+            body_meshes = meshes;
         }
-        body_skel=male_meshes.iter().find(|m|m.name.eq_ignore_ascii_case("o_body_a"))
-            .and_then(|m|m.smr_skel.clone());
-        if body_skel.is_none() {return Err("male body renderer has no source skeleton".into());}
-        body_meshes=male_meshes;
-        eprintln!("ok-extract: selected male body prefab p_cm_body_00");
     }
+    if selected_body.is_none() {
+        body_mesh_source = "stock-mesh";
+        selected_body = stock_body_from_base_bundle(&parsed_body, &body_meshes, body_skel.take(), body_sex);
+    }
+    body_skel = Some(selected_body.ok_or_else(|| format!("body prefab {body_prefab} has no available skinned o_body_a"))?);
     // Which body asset this open actually used, **on both arms and in the game's log too**. B line asked
     // for it by name: its acceptance shot could see that c12's belly still pokes through the jacket but
     // not which body was picked, so it had to guess (and guessed the mesh, while the uncensor step had
@@ -3771,10 +3876,10 @@ fn base_bundles_stage(game_root: &Path, parsed_card: &Option<CardInfo>, vanilla:
     // the reader never shows it, and it only printed on the male arm, so picking the female body said
     // nothing at all. The vertex count is here because the next question is always *which* mesh: the
     // stock male `o_body_a` is 6823 and `p_cf_body_00` is 8302 (`mods.rs`), so one line settles it.
-    crate::ok_log!("ok-extract: body base prefab {} (body sex {body_sex}, card sex {}), o_body_a {} verts",
-        if body_sex == 0 { "p_cm_body_00" } else { "p_cf_body_00" },
+    crate::ok_log!("ok-extract: body prefab target {body_prefab} source={body_mesh_source} (body sex {body_sex}, card sex {}), o_body_a {} verts",
         parsed_card.as_ref().map_or(-1, |card| card.sex),
-        body_meshes.iter().find(|m| m.name.eq_ignore_ascii_case("o_body_a")).map_or(0, |m| m.positions.len()));
+        body_skel.as_ref().and_then(|s| pick_path(&body_meshes, "o_body_a", s.source_mesh))
+            .or_else(|| pick_named(&body_meshes, "o_body_a")).map_or(0, |m| m.positions.len()));
     if let (Some(body), Some(bone_prefab)) = (
         body_skel.as_mut(), parsed_body.skeleton_for_prefab_name("p_cf_body_bone"),
     ) {
@@ -4007,7 +4112,9 @@ fn base_bundles_stage(game_root: &Path, parsed_card: &Option<CardInfo>, vanilla:
     }
     let t_head_md = Instant::now();
     let (head_filtered, mut head_skel) =
-        if let Some(hit) = crate::sqlcache::load_prefab(game_root, &head_key, &head_main) {
+        if crate::material_editor::maker_renderer_defaults_requested() {
+            parsed_head.meshes_for_maindata(&head_main)
+        } else if let Some(hit) = crate::sqlcache::load_prefab(game_root, &head_key, &head_main) {
             eprintln!("ok-extract: sql head prefab hit {head_main}");
             hit
         } else {

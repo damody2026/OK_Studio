@@ -77,6 +77,7 @@ public:
 	TWeakObjectPtr<UOKCharacterController> Owner;
 	FString Key;
 	bool bColor=false;
+	bool bQuiet=false;
 	UFUNCTION() void Committed(const FText& Typed,ETextCommit::Type CommitType);
 	// A plain text field writes as it is typed, the way the sliders write as they move. Otherwise what is typed
 	// lives only in the Slate box until it loses the focus, and a save that does not move the focus writes the
@@ -95,6 +96,7 @@ class OPENKOIKATSU_API UOKPageItemSpin : public USpinBox
 public:
 	TWeakObjectPtr<UOKCharacterController> Owner;
 	FString Key;
+	double DisplayScale=1.;
 	bool bQuiet=false;
 	// A spin box reports a value change while it is being built, before Refresh has given it the row's value: that
 	// report said "the person set this to 0" and overwrote the card (2026-12-18, voiceRate; Docs/ERROR_LOG.md).

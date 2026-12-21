@@ -73,6 +73,9 @@ bool FKKCardParameterReadTest::RunTest(const FString& Parameters)
 					TestEqual(TEXT("personality survives save and reload"), Again.Personality, File.Personality);
 					TestEqual(TEXT("bloodType survives save and reload"), Again.BloodType, File.BloodType);
 					TestEqual(TEXT("club survives save and reload"), Again.Club, File.Club);
+					TestTrue(TEXT("untouched maker numbers survive"), Again.MakerNumbers.OrderIndependentCompareEqual(File.MakerNumbers));
+					TestTrue(TEXT("untouched maker flags survive"), Again.MakerFlags.OrderIndependentCompareEqual(File.MakerFlags));
+					TestTrue(TEXT("untouched interest slots survive"), Again.MakerInterests==File.MakerInterests);
 				}
 
 				// An untouched field is not written at all, so even a value that is wrong in memory stays off the
@@ -96,6 +99,31 @@ bool FKKCardParameterReadTest::RunTest(const FString& Parameters)
 				{
 					TestTrue(TEXT("a marked voiceRate reaches the card"), FMath::IsNearlyEqual(Read.VoiceRate, .25f, 1e-6f));
 					TestEqual(TEXT("a marked club reaches the card"), Read.Club, 99);
+				}
+
+				FKKCharacterFile MakerEdited=File;
+				if(const bool* Original=File.MakerFlags.Find(TEXT("attribute.friendly")))
+				{
+					MakerEdited.MakerFlags[TEXT("attribute.friendly")]=!*Original;
+					MakerEdited.EditedMakerFields.Add(TEXT("attribute.friendly"));
+				}
+				if(MakerEdited.MakerNumbers.Contains(TEXT("aggressive")))
+				{
+					int32& Aggressive=MakerEdited.MakerNumbers[TEXT("aggressive")];
+					Aggressive=Aggressive==5?-5:5;
+					MakerEdited.EditedMakerFields.Add(TEXT("aggressive"));
+				}
+				if(MakerEdited.MakerInterests.IsValidIndex(0))
+				{
+					MakerEdited.MakerInterests[0]=MakerEdited.MakerInterests[0]==INDEX_NONE?0:INDEX_NONE;
+					MakerEdited.bMakerInterestsEdited=true;
+				}
+				if(TestTrue(TEXT("maker settings save"),UKKCardWriter::SaveWithEdits(MakerEdited,Untouched,SaveError))
+					&&TestTrue(TEXT("maker settings reload"),UKKCardReader::LoadFromFile(Untouched,Read,ReadError)))
+				{
+					TestTrue(TEXT("edited maker numbers survive"),Read.MakerNumbers.OrderIndependentCompareEqual(MakerEdited.MakerNumbers));
+					TestTrue(TEXT("edited maker flags survive"),Read.MakerFlags.OrderIndependentCompareEqual(MakerEdited.MakerFlags));
+					TestTrue(TEXT("edited interests survive"),Read.MakerInterests==MakerEdited.MakerInterests);
 				}
 
 				// A nickname is not one of the marked fields -- it has always been written from the box -- so the

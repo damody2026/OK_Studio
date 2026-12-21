@@ -10,9 +10,24 @@
 #include "OKReaderText.h"
 #include "Dom/JsonObject.h"
 #include "OKCharacterController.h"
+#include "OKReaderUi.h"
+#include "KKPreviewActor.h"
+#include "KKPreviewActor.h"
 #include "Core/Components/DreamWidget.h"
 #include "Core/Components/DreamPanelSlot.h"
+#include "Core/Components/DreamRectBlock.h"
 #include "Controls/DreamTextInput.h"
+#include "Controls/DreamButton.h"
+#include "Controls/DreamDropdown.h"
+#include "Controls/DreamSlider.h"
+#include "Controls/DreamRadioButton.h"
+#include "Core/Components/DreamImage.h"
+#include "Components/TextBlock.h"
+#include "Components/SizeBox.h"
+#include "Components/VerticalBox.h"
+#include "Components/WrapBox.h"
+#include "Components/VerticalBox.h"
+#include "Components/WrapBox.h"
 
 // 瞳（`CvsEye02`）：兩顆複製按鈕是原作的，每顆是 `PupilInfo.Copy` 複製的那七個欄位**一次寫完**
 // （id、兩個顏色、漸層遮罩與它的三個數字），所以「把左眼複製過去」不會把漸層留在原地。
@@ -25,12 +40,337 @@ void UOKReaderScreen::BuildPupilCopyButtons(UDreamWidget* Page)
 		{
 			if(!Weak.IsValid())return;
 			auto Entry=MakeShared<FJsonObject>();Entry->SetStringField(TEXT("op"),TEXT("eye_copy"));Entry->SetNumberField(TEXT("from"),From);
-			const FString Refused=Weak->ApplyPropertyOps({MakeShared<FJsonValueObject>(Entry)});
+			const TArray<TSharedPtr<FJsonValue>> Ops={MakeShared<FJsonValueObject>(Entry)};
+			const FString Refused=OKReaderUi::Active().Style.bMakerLayout
+				?Weak->ApplyCardAction(TEXT("properties_apply"),Ops,{{TEXT("raw_card"),MakeShared<FJsonValueBoolean>(!Weak->bIndependentCards)}})
+				:Weak->ApplyPropertyOps(Ops);
 			if(!Refused.IsEmpty())Weak->ScreenNote(71,6.f,FColor::Orange,Refused);
 		});
 	};
 	Copy(Page,OKReaderT(TEXT("reader.pupil.copy_left_to_right")),0);
 	Copy(Page,OKReaderT(TEXT("reader.pupil.copy_right_to_left")),1);
+}
+
+static FString MakerEyeTarget(const FString& Picker,int32 Side)
+{
+	if(Picker==TEXT("pupil")||Picker==TEXT("gradation"))
+		return Picker+(Side==2?TEXT("1"):TEXT("0"));
+	return Picker;
+}
+
+void UOKReaderScreen::EnterMakerEyePage()
+{
+	UOKCharacterController* Owner=Controller.Get();
+	if(!Owner)return;
+	const FString Target=MakerEyeTarget(MakerEyePicker,MakerEyeSide);
+	Owner->MakerLinkedEyeAsset=MakerEyeSide==0&&(Target==TEXT("pupil0")||Target==TEXT("gradation0"))?Target:FString();
+	WantedTargets=TArray<FString>{TEXT("=")+(Target.IsEmpty()?TEXT("eye_white"):Target)};
+	WantedProperties=TArray<FString>{TEXT("face.pupil."),TEXT("face.white"),TEXT("face.hl"),TEXT("face.foregroundEyes")};
+	ApplyWantedScopes();
+}
+
+FString UOKReaderScreen::MakerEyeSignature() const
+{
+	const UOKCharacterController* Owner=Controller.Get();
+	if(!Owner)return FString();
+	FString Signature=FString::Printf(TEXT("eye:%d:%d:%d:%d:%d:%d|"),Owner->LoadGeneration,Owner->PropertyGeneration,
+		Owner->bPropertyBusy,Owner->bAppearanceBusy,Owner->AppearancePageGeneration,MakerEyeSide)+MakerEyePicker;
+	Signature+=TEXT("|")+(Owner->OpenedGameRoot.IsEmpty()?Owner->AppearanceRoot:Owner->OpenedGameRoot);
+	for(const TCHAR* Key:{TEXT("eye_white"),TEXT("eye_hi_up"),TEXT("eye_hi_down"),TEXT("pupil0"),TEXT("pupil1"),TEXT("gradation0"),TEXT("gradation1")})
+		if(const auto Item=Owner->AppearanceCurrent.FindRef(Key))
+		{
+			FString Id;
+			Item->TryGetStringField(TEXT("item"),Id);
+			Signature+=TEXT("|")+Id+TEXT("|")+MakerFaceThumbPaths.FindRef(Id);
+		}
+	return Signature;
+}
+
+void UOKReaderScreen::BuildMakerRgb(UDreamWidget* Page,const FString& Key,const FString& OtherKey,const FString& LabelId,
+	const TArray<FString>& FieldKeys,const FString& Caption)
+{
+	UOKCharacterController* Owner=Controller.Get();
+	if(!Owner)return;
+	TArray<FString> Primary=FieldKeys;
+	if(Primary.IsEmpty())for(int32 I=0;I<3;++I)Primary.Add(Key+TEXT(".")+FString::FromInt(I));
+	if(Primary.Num()!=3)return;
+	FLinearColor Colour=FLinearColor::White;
+	const float White=1.f;
+	float* Channels[]={&Colour.R,&Colour.G,&Colour.B};
+	for(int32 I=0;I<3;++I)
+	{
+		const FString& Field=Primary[I];
+		const auto* Property=Owner->EditorProperties.FindByPredicate([&](const auto& Row){return Row->GetStringField(TEXT("key"))==Field;});
+		if(!Property)return;
+		double Value=White;
+		if(!(*Property)->TryGetNumberField(TEXT("value"),Value))return;
+		*Channels[I]=Value;
+	}
+	const TWeakObjectPtr<UOKCharacterController> Weak(Owner);
+	const FString Card=Owner->Entries.IsValidIndex(Owner->SelectedIndex)?Owner->Entries[Owner->SelectedIndex].Path:FString();
+	const auto Submit=[Weak,Card,Primary,OtherKey](const FLinearColor& New,FString& Error)
+	{
+		UOKCharacterController* G=Weak.Get();
+		if(!G||!G->Entries.IsValidIndex(G->SelectedIndex)||G->Entries[G->SelectedIndex].Path!=Card)return false;
+		TArray<TSharedPtr<FJsonValue>> Edits;
+		const float Values[]={New.R,New.G,New.B};
+		for(int32 I=0;I<3;++I)
+		{
+			auto Add=[&](const FString& Field)
+			{
+				auto Edit=MakeShared<FJsonObject>();
+				Edit->SetStringField(TEXT("key"),Field);
+				Edit->SetNumberField(TEXT("value"),Values[I]);
+				Edits.Add(MakeShared<FJsonValueObject>(Edit));
+			};
+			Add(Primary[I]);
+			if(!OtherKey.IsEmpty())Add(OtherKey+TEXT(".")+FString::FromInt(I));
+		}
+		Error=G->ApplyCardAction(TEXT("properties_apply"),{},{{TEXT("edits"),MakeShared<FJsonValueArray>(Edits)},
+			{TEXT("raw_card"),MakeShared<FJsonValueBoolean>(!G->bIndependentCards)}});
+		if(!Error.IsEmpty())G->ScreenNote(72,6.f,FColor::Orange,Error);
+		return Error.IsEmpty();
+	};
+	UDreamWidget* Row=MakePanel(Page,true,4.f);
+	if(auto* Button=MakeOwnButton(Row,Caption.IsEmpty()?OKReaderT(LabelId):Caption,[this,Key]()
+	{
+		MakerEyeColour=MakerEyeColour==Key?FString():Key;
+		ShowCategory(Category,Sub);
+	}))
+	{
+		Button->PathName=Key+TEXT(".palette");
+		if(auto* Slot=Button->GetPanelSlot())Slot->SetSizeRule(EDreamPanelSizeRule::Fill);
+	}
+	if(auto* Input=MakeControl(TEXT("Color"),Row);Input&&Input->Input)
+	{
+		Input->PathName=Key+TEXT(".hex");
+		const auto Draft=MakeShared<FString>(TEXT("#")+Colour.ToFColor(false).ToHex().Left(6));
+		Input->Input->SetText(*Draft);
+		Input->Push=[Submit,Draft](const FString& Text,FString& Error)
+		{
+			const FString Hex=Text.StartsWith(TEXT("#"))?Text.RightChop(1):Text;
+			if(Hex.Len()!=6){Error=OKReaderT(TEXT("reader.props.hex_len"));return false;}
+			for(TCHAR Ch:Hex)if(!FChar::IsHexDigit(Ch)){Error=OKReaderT(TEXT("reader.props.hex_chars"));return false;}
+			const FColor Value=FColor::FromHex(Hex);
+			if(!Submit(FLinearColor(Value.R/255.f,Value.G/255.f,Value.B/255.f),Error))return false;
+			*Draft=TEXT("#")+Hex;
+			return true;
+		};
+		if(auto* Rect=Input->Swatch?Cast<UDreamRectBlock>(Input->Swatch->GetVisual()):nullptr)
+		{Rect->SetEnableBodyGradient(false);Rect->SetBodyColor(Colour.ToFColor(false));}
+	}
+	if(MakerEyeColour!=Key)return;
+	const auto Draft=MakeShared<FLinearColor>(Colour.LinearRGBToHSV());
+	const TCHAR* Labels[]={TEXT("reader.props.hue"),TEXT("reader.props.saturation"),TEXT("reader.props.value")};
+	for(int32 I=0;I<3;++I)
+	{
+		UDreamWidget* Line=MakePanel(Page,true,4.f);
+		if(auto* Label=MakeControl(TEXT("Label"),Line)){Label->FixedText=OKReaderT(Labels[I]);Label->SetText(Label->FixedText);Label->SetWidth(90.f);}
+		UOKDreamControl* Slider=MakeControl(TEXT("Slider"),Line);
+		if(!Slider||!Slider->Slider)continue;
+		Slider->PathName=Key+FString::Printf(TEXT(".hsv.%d"),I);
+		if(auto* Slot=Slider->GetPanelSlot())Slot->SetSizeRule(EDreamPanelSizeRule::Fill);
+		Slider->Slider->SetMinValue(0.f);Slider->Slider->SetMaxValue(1.f);
+		const auto Dragging=MakeShared<bool>(false);
+		Slider->Pull=[Draft,I](UOKDreamControl& Self)
+		{
+			const float Value=I==0?Draft->R/360.f:I==1?Draft->G:Draft->B;
+			if(!FMath::IsNearlyEqual(Self.Slider->GetValue(),Value))Self.Slider->SetValue(Value);
+		};
+		Slider->Push=[Draft,Dragging,Submit,I](const FString& Text,FString& Error)
+		{
+			float Value;
+			if(!LexTryParseString(Value,*Text)||!FMath::IsFinite(Value)||Value<0.f||Value>1.f)return false;
+			if(I==0)Draft->R=Value*360.f;
+			else if(I==1)Draft->G=Value;
+			else Draft->B=Value;
+			return *Dragging||Submit(Draft->HSVToLinearRGB(),Error);
+		};
+		Slider->Slider->GetOnMouseCaptureBeginEvent().AddWeakLambda(this,[Dragging](){*Dragging=true;});
+		Slider->Slider->GetOnMouseCaptureEndEvent().AddWeakLambda(this,[Dragging,Draft,Submit]()
+		{
+			*Dragging=false;
+			FString Error;Submit(Draft->HSVToLinearRGB(),Error);
+		});
+		Slider->PullNow();
+	}
+}
+
+void UOKReaderScreen::BuildMakerForeground(UDreamWidget* Page,const FString& Key,const FString& LabelId,const FString& Path)
+{
+	UOKCharacterController* G=Controller.Get();
+	if(!G)return;
+	const TWeakObjectPtr<UOKCharacterController> Weak(G);
+	const auto* Foreground=G->EditorProperties.FindByPredicate([&](const auto& Row){return Row->GetStringField(TEXT("key"))==Key;});
+	if(Foreground)
+	{
+		UDreamWidget* Line=MakePanel(Page,true,4.f);
+		if(auto* Caption=MakeControl(TEXT("Label"),Line))
+		{Caption->FixedText=OKReaderT(LabelId);Caption->SetText(Caption->FixedText);Caption->SetWidth(124.f);}
+		const int32 Current=(*Foreground)->GetIntegerField(TEXT("value"));
+		const TCHAR* Labels[]={TEXT("ui.editor_eyes.foreground_config"),TEXT("ui.editor_eyes.foreground_off"),TEXT("ui.editor_eyes.foreground_on")};
+		for(int32 I=0;I<3;++I)if(auto* Radio=MakeControl(TEXT("Radio"),Line);Radio&&Radio->Radio)
+		{
+			Radio->PathName=Path+FString::Printf(TEXT(".%d"),I);
+			Radio->FixedText=OKReaderT(Labels[I]);
+			Radio->SetText(Radio->FixedText);
+			Radio->Radio->SetIsOn(I==Current);
+			if(auto* Slot=Radio->GetPanelSlot())Slot->SetSizeRule(EDreamPanelSizeRule::Fill);
+			Radio->Pull=[I,Current](UOKDreamControl& Control)
+			{
+				if(Control.Radio->GetIsOn()!=(I==Current))Control.Radio->SetIsOn(I==Current);
+			};
+			Radio->Push=[Weak,I,Current,Key](const FString&,FString& Error)
+			{
+				if(!Weak.IsValid())return false;
+				if(I==Current)return true;
+				auto Edit=MakeShared<FJsonObject>();
+				Edit->SetStringField(TEXT("key"),Key);Edit->SetNumberField(TEXT("value"),I);
+				Error=Weak->ApplyCardAction(TEXT("properties_apply"),{},{{TEXT("edits"),MakeShared<FJsonValueArray>(TArray<TSharedPtr<FJsonValue>>{MakeShared<FJsonValueObject>(Edit)})},
+					{TEXT("raw_card"),MakeShared<FJsonValueBoolean>(!Weak->bIndependentCards)}});
+				return Error.IsEmpty();
+			};
+		}
+	}
+}
+
+void UOKReaderScreen::BuildMakerDoubleTooth(UDreamWidget* Page)
+{
+	UOKCharacterController* Owner=Controller.Get();
+	if(!Owner)return;
+	const FString Key=TEXT("face.doubleTooth");
+	const auto* Property=Owner->EditorProperties.FindByPredicate([&](const auto& Row){return Row->GetStringField(TEXT("key"))==Key;});
+	if(!Property)return;
+	bool bValue=false;
+	if(!(*Property)->TryGetBoolField(TEXT("value"),bValue))return;
+	const TWeakObjectPtr<UOKCharacterController> Weak(Owner);
+	if(auto* Toggle=MakeOwnToggle(Page,OKReaderT(TEXT("reader.prop.doubleTooth")),bValue,[Weak,Key](bool bOn)
+	{
+		if(!Weak.IsValid())return;
+		auto Edit=MakeShared<FJsonObject>();
+		Edit->SetStringField(TEXT("key"),Key);
+		Edit->SetBoolField(TEXT("value"),bOn);
+		const FString Error=Weak->ApplyCardAction(TEXT("properties_apply"),{},{
+			{TEXT("edits"),MakeShared<FJsonValueArray>(TArray<TSharedPtr<FJsonValue>>{MakeShared<FJsonValueObject>(Edit)})},
+			{TEXT("raw_card"),MakeShared<FJsonValueBoolean>(!Weak->bIndependentCards)}});
+		if(!Error.IsEmpty())Weak->ScreenNote(72,6.f,FColor::Orange,Error);
+	}))
+		Toggle->PathName=Key;
+}
+
+void UOKReaderScreen::BuildMakerEyePage(UDreamWidget* Page)
+{
+	UOKCharacterController* G=Controller.Get();
+	if(!G||!G->bModelLayout)return;
+	LoadMakerFaceThumbs(true);
+	const TWeakObjectPtr<UOKCharacterController> Weak(G);
+	const bool bKks=OKReaderUi::Active().Name==TEXT("kks");
+	const bool bEditable=!G->bAppearanceBusy&&!G->bPropertyBusy&&!G->bLoadInFlight;
+	const auto Picker=[this,Page,G,bEditable](const FString& Kind,const FString& LabelId)
+	{
+		const FString Target=MakerEyeTarget(Kind,MakerEyeSide);
+		FString Caption=OKReaderT(LabelId),ItemKey;
+		if(const auto Current=G->AppearanceCurrent.FindRef(Target))
+		{
+			FString Name;
+			if(Current->TryGetStringField(TEXT("name"),Name)&&!Name.IsEmpty())Caption+=TEXT(" — ")+Name;
+			Current->TryGetStringField(TEXT("item"),ItemKey);
+		}
+		UDreamWidget* Row=MakePanel(Page,true,4.f);
+		if(auto* Button=MakeOwnButton(Row,Caption,[this,Kind]()
+		{
+			MakerEyePicker=MakerEyePicker==Kind?FString():Kind;
+			ShowCategory(Category,Sub);
+		}))
+		{
+			Button->PathName=TEXT("maker.eye.")+Kind;
+			if(Button->Button)Button->Button->SetIsEnabled(bEditable);
+			if(auto* Slot=Button->GetPanelSlot())Slot->SetSizeRule(EDreamPanelSizeRule::Fill);
+		}
+		if(UTexture2D* Texture=G->EyeOverlayThumb(MakerFaceThumbPaths.FindRef(ItemKey)))
+			if(auto* Icon=MakeControl(TEXT("Image"),Row))
+			{
+				if(auto* Slot=Icon->GetPanelSlot()){Slot->SetMinDesiredSize(FVector2D(34.f,34.f));Slot->SetMaxDesiredSize(FVector2D(34.f,34.f));}
+				if(auto* Image=Icon->Picture?Cast<UDreamImage>(Icon->Picture->GetVisual()):nullptr)
+				{
+					FDreamUIImageBrush Brush=Image->GetBrush();Brush.SetResourceObject(Texture);Image->SetBrush(Brush);
+				}
+			}
+		if(MakerEyePicker==Kind&&G->AppearanceTargetKey==Target)Mirror(G->AppearancePanel,Page,false);
+	};
+	Picker(TEXT("eye_white"),TEXT("reader.appearance.eye_white"));
+	BuildMakerRgb(Page,TEXT("face.whiteBaseColor"),{},TEXT("reader.pupil.white_main"));
+	BuildMakerRgb(Page,TEXT("face.whiteSubColor"),{},TEXT("reader.pupil.white_secondary"));
+	Picker(TEXT("eye_hi_up"),TEXT("reader.appearance.eye_hi_up"));
+	BuildMakerRate(Page,TEXT("face.hlUpY"),TEXT("reader.prop.hlUpY"));
+	if(bKks)BuildMakerRate(Page,TEXT("face.hlUpX"),TEXT("reader.prop.hlUpX"));
+	BuildMakerRgb(Page,TEXT("face.hlUpColor"),{},TEXT("reader.prop.hlUpColor"));
+	Picker(TEXT("eye_hi_down"),TEXT("reader.appearance.eye_hi_down"));
+	BuildMakerRate(Page,TEXT("face.hlDownY"),TEXT("reader.prop.hlDownY"));
+	if(bKks)BuildMakerRate(Page,TEXT("face.hlDownX"),TEXT("reader.prop.hlDownX"));
+	BuildMakerRgb(Page,TEXT("face.hlDownColor"),{},TEXT("reader.prop.hlDownColor"));
+	for(const TCHAR* Key:{TEXT("pupilX"),TEXT("pupilY"),TEXT("pupilWidth"),TEXT("pupilHeight")})
+		BuildMakerRate(Page,FString(TEXT("face."))+Key,FString(TEXT("reader.prop."))+Key);
+	BuildMakerForeground(Page,TEXT("face.foregroundEyes"),TEXT("reader.prop.foregroundEyes"),TEXT("maker.eye.foreground"));
+	UDreamWidget* SideRow=MakePanel(Page,true,4.f);
+	if(auto* Caption=MakeControl(TEXT("Label"),SideRow))
+	{Caption->FixedText=OKReaderT(TEXT("reader.pupil.side"));Caption->SetText(Caption->FixedText);Caption->SetWidth(100.f);}
+	const TCHAR* Sides[]={TEXT("both"),TEXT("left"),TEXT("right")};
+	const TCHAR* SideLabels[]={TEXT("reader.pupil.both"),TEXT("reader.pupil.left"),TEXT("reader.pupil.right")};
+	for(int32 I=0;I<3;++I)
+		if(auto* Radio=MakeControl(TEXT("Radio"),SideRow);Radio&&Radio->Radio)
+		{
+			Radio->FixedText=OKReaderT(SideLabels[I]);Radio->SetText(Radio->FixedText);
+			Radio->PathName=FString(TEXT("maker.eye.side."))+Sides[I];
+			Radio->SetWidth(65.f);
+			Radio->Radio->SetIsOn(MakerEyeSide==I);
+			Radio->Pull=[this,I](UOKDreamControl& Control){if(Control.Radio->GetIsOn()!=(MakerEyeSide==I))Control.Radio->SetIsOn(MakerEyeSide==I);};
+			Radio->Push=[this,Weak,I](const FString&,FString& Error)
+			{
+				if(!Weak.IsValid()||Weak->bAppearanceBusy||Weak->bPropertyBusy||Weak->bLoadInFlight)return false;
+				if(MakerEyeSide==I)return true;
+				if(I==0)
+				{
+					if(Weak->EditorProperties.IsEmpty()||!Weak->AppearanceCurrent.Contains(TEXT("pupil0"))||!Weak->AppearanceCurrent.Contains(TEXT("pupil1")))return false;
+					bool bDifferent=false;
+					for(const auto& Item:Weak->EditorProperties)
+					{
+						const FString Key=Item->GetStringField(TEXT("key"));
+						if(!Key.StartsWith(TEXT("face.pupil.0.")))continue;
+						const FString Other=TEXT("face.pupil.1.")+Key.RightChop(13);
+						const auto* Peer=Weak->EditorProperties.FindByPredicate([&](const auto& Row){return Row->GetStringField(TEXT("key"))==Other;});
+						if(Peer&&!FMath::IsNearlyEqual(Item->GetNumberField(TEXT("value")),(*Peer)->GetNumberField(TEXT("value")),1.e-7))
+						{bDifferent=true;break;}
+					}
+					for(const TCHAR* Prefix:{TEXT("pupil"),TEXT("gradation")})
+					{
+						const auto L=Weak->AppearanceCurrent.FindRef(FString(Prefix)+TEXT("0"));
+						const auto R=Weak->AppearanceCurrent.FindRef(FString(Prefix)+TEXT("1"));
+						if(L&&R&&(L->GetStringField(TEXT("guid"))!=R->GetStringField(TEXT("guid"))||
+							L->GetIntegerField(TEXT("stored_id"))!=R->GetIntegerField(TEXT("stored_id"))))bDifferent=true;
+					}
+					if(bDifferent)
+					{
+						auto Op=MakeShared<FJsonObject>();Op->SetStringField(TEXT("op"),TEXT("eye_copy"));Op->SetNumberField(TEXT("from"),0);
+						Error=Weak->ApplyCardAction(TEXT("properties_apply"),{MakeShared<FJsonValueObject>(Op)},
+							{{TEXT("raw_card"),MakeShared<FJsonValueBoolean>(!Weak->bIndependentCards)}});
+						if(!Error.IsEmpty())return false;
+					}
+				}
+				MakerEyeSide=I;
+				return true;
+			};
+		}
+	const FString Pupil=MakerEyeSide==2?TEXT("face.pupil.1."):TEXT("face.pupil.0.");
+	const FString Linked=MakerEyeSide==0?TEXT("face.pupil.1."):FString();
+	const auto Other=[Linked](const TCHAR* Key){return Linked.IsEmpty()?FString():Linked+Key;};
+	Picker(TEXT("pupil"),TEXT("reader.pupil.kind"));
+	BuildMakerRgb(Page,Pupil+TEXT("baseColor"),Other(TEXT("baseColor")),TEXT("reader.pupil.iris_main"));
+	BuildMakerRgb(Page,Pupil+TEXT("subColor"),Other(TEXT("subColor")),TEXT("reader.pupil.iris_secondary"));
+	Picker(TEXT("gradation"),TEXT("reader.pupil.gradient"));
+	for(const TCHAR* Key:{TEXT("gradBlend"),TEXT("gradOffsetY"),TEXT("gradScale")})
+		BuildMakerRate(Page,Pupil+Key,FString(TEXT("reader.prop."))+Key,Other(Key));
+	BuildPupilCopyButtons(Page);
 }
 
 // 四個髮槽頁共通的那一組：原作的四個顏色設定（全新安裝時四個都開）決定「拉一下主色寫多少東西」，
@@ -45,6 +385,7 @@ void UOKReaderScreen::BuildHairSlotSettings(UDreamWidget* Page)
 		{TEXT("reader.hair.auto_gradient"),TEXT("auto")},{TEXT("reader.hair.follow_outline"),TEXT("outline")},{TEXT("reader.hair.follow_gloss"),TEXT("gloss")}})
 	{
 		const FString Name=Setting.Value;
+		if(Name==TEXT("gloss")&&OKReaderUi::Active().Name==TEXT("kk"))continue;
 		const bool bOn=!Weak.IsValid()||(Name==TEXT("same")?Weak->bHairSameSetting:Name==TEXT("auto")?Weak->bHairAutoSetting
 			:Name==TEXT("outline")?Weak->bHairOutlineSetting:Weak->bHairGlossSetting);
 		MakeOwnToggle(Page,OKReaderT(Setting.Key),bOn,[Weak,Name](bool bNow){if(Weak.IsValid())Weak->SetHairColourSetting(Name,bNow);});
@@ -60,7 +401,8 @@ void UOKReaderScreen::BuildHairSlotSettings(UDreamWidget* Page)
 		});
 	};
 	OpButton(Page,OKReaderT(TEXT("reader.hair.reset_outline")),TEXT("hair_reset_outline"));
-	OpButton(Page,OKReaderT(TEXT("reader.hair.reset_gloss")),TEXT("hair_reset_gloss"));
+	if(OKReaderUi::Active().Name!=TEXT("kk"))
+		OpButton(Page,OKReaderT(TEXT("reader.hair.reset_gloss")),TEXT("hair_reset_gloss"));
 	OpButton(Page,OKReaderT(TEXT("reader.hair.to_eyebrow_underhair")),TEXT("hair_color_to_eyebrow_and_underhair"));
 	OpButton(Page,OKReaderT(TEXT("reader.hair.from_eyebrow")),TEXT("hair_from_eyebrow"));
 	OpButton(Page,OKReaderT(TEXT("reader.hair.from_underhair")),TEXT("hair_from_underhair"));
@@ -69,6 +411,199 @@ void UOKReaderScreen::BuildHairSlotSettings(UDreamWidget* Page)
 void UOKReaderScreen::TexturesEnter()
 {
 	if(UOKCharacterController* C=Controller.Get())C->LoadTextureRows();
+}
+
+void UOKReaderScreen::BuildMakerFaceAsset(UDreamWidget* Page,const FString& Target,const FString& Label)
+{
+	const auto* G=Controller.Get();
+	if(!G||!G->bModelLayout)return;
+	FString Caption=Label;
+	if(const auto Current=G->AppearanceCurrent.FindRef(Target))
+		if(FString Name;Current->TryGetStringField(TEXT("name"),Name)&&!Name.IsEmpty())Caption+=TEXT(" — ")+Name;
+	if(auto* Button=MakeOwnButton(Page,Caption,[this,Target]()
+	{
+		MakerFacePicker=MakerFacePicker==Target?FString():Target;
+		ShowCategory(Category,Sub);
+	}))Button->PathName=TEXT("maker.face.")+Target;
+	if(MakerFacePicker==Target&&G->AppearanceTargetKey==Target)
+	{
+		if(Target.Contains(TEXT("_layout")))Mirror(G->AppearanceGrid.Get(),Page,false);
+		else Mirror(G->AppearancePanel.Get(),Page,false);
+	}
+}
+
+void UOKReaderScreen::BuildMakerMakeup(UDreamWidget* Page)
+{
+	const TCHAR* Targets[]={TEXT("eyeshadow"),TEXT("cheek"),TEXT("lip")};
+	const TCHAR* Labels[]={TEXT("reader.appearance.eyeshadow"),TEXT("reader.appearance.cheek"),TEXT("reader.appearance.lip")};
+	const TCHAR* ColorLabels[]={TEXT("reader.prop.eyeshadowColor"),TEXT("reader.prop.cheekColor"),TEXT("reader.prop.lipColor")};
+	for(int32 Index=0;Index<UE_ARRAY_COUNT(Targets);++Index)
+	{
+		BuildMakerFaceAsset(Page,Targets[Index],OKReaderT(Labels[Index]));
+		const FString Color=FString(TEXT("face.baseMakeup."))+Targets[Index]+TEXT("Color");
+		BuildMakerRgb(Page,Color,{},ColorLabels[Index]);
+		if(MakerEyeColour==Color)BuildMakerRate(Page,Color+TEXT(".3"),TEXT("reader.sub.maker_mole_alpha"));
+	}
+	for(int32 Layer=0;Layer<2;++Layer)
+	{
+		const FString Index=FString::FromInt(Layer);
+		const auto Args=OKReaderArgs(TEXT("n"),Layer+1);
+		BuildMakerFaceAsset(Page,TEXT("facepaint")+Index,OKReaderMsg(TEXT("reader.appearance.facepaint"),Args));
+		const FString Color=TEXT("face.baseMakeup.paintColor.")+Index;
+		BuildMakerRgb(Page,Color,{},TEXT("reader.prop.paintColor"));
+		if(MakerEyeColour==Color)BuildMakerRate(Page,Color+TEXT(".3"),TEXT("reader.sub.maker_mole_alpha"));
+		const TCHAR* Axes[]={TEXT("reader.sub.maker_mole_x"),TEXT("reader.sub.maker_mole_y"),TEXT("reader.prop.rotate"),TEXT("reader.sub.maker_mole_scale")};
+		for(int32 Axis=0;Axis<UE_ARRAY_COUNT(Axes);++Axis)
+			BuildMakerRate(Page,TEXT("face.baseMakeup.paintLayout.")+Index+TEXT(".")+FString::FromInt(Axis),Axes[Axis]);
+		BuildMakerFaceAsset(Page,TEXT("facepaint_layout")+Index,OKReaderMsg(TEXT("reader.appearance.facepaint_layout"),Args));
+	}
+}
+
+void UOKReaderScreen::BuildMakerAllFaceShapes(UDreamWidget* Page)
+{
+	UDreamWidget* BatchButtons=MakeWrapPanel(Page,4.f);
+	const TCHAR* Labels[]={TEXT("reader.sub.face_shape_min"),TEXT("reader.sub.face_shape_default"),TEXT("reader.sub.face_shape_max")};
+	const TCHAR* Keys[]={TEXT("shape.face.all.min"),TEXT("shape.face.all.default"),TEXT("shape.face.all.max")};
+	for(int32 Batch=0;Batch<UE_ARRAY_COUNT(Labels);++Batch)
+	{
+		if(auto* Button=MakeOwnButton(BatchButtons,OKReaderT(Labels[Batch]),[Weak=Controller,Batch]()
+		{
+			auto* G=Weak.Get();
+			if(!G||!G->bModelLayout||G->bLoadInFlight||G->Selected.Face.ShapeValueFace.Num()!=52)return;
+			auto& Values=G->Selected.Face.ShapeValueFace;
+			for(int32 Index=0;Index<Values.Num();++Index)
+				Values[Index]=Batch==1?G->ShapeDefault(false,Index):Batch==0?0.f:1.f;
+			G->SyncShapeSliders();
+			if(G->PreviewActor)G->PreviewActor->MarkShapeDirty(Values,G->Selected.Body.ShapeValueBody);
+		}))Button->PathName=Keys[Batch];
+	}
+}
+
+void UOKReaderScreen::BuildMakerRate(UDreamWidget* Page,const FString& Key,const FString& LabelId,const FString& OtherKey)
+{
+	UOKCharacterController* Owner=Controller.Get();
+	if(!Owner||!Owner->bModelLayout)return;
+	bool bHasRate=false;
+	bool bHasDefault=false;
+	double Rate=0.0;
+	double Default=0.0;
+	for(const TSharedPtr<FJsonObject>& Property:Owner->EditorProperties)
+		if(Property->GetStringField(TEXT("key"))==Key&&Property->TryGetNumberField(TEXT("value"),Rate))
+		{
+			bHasRate=true;
+			bHasDefault=Property->TryGetNumberField(TEXT("maker_default"),Default);
+			break;
+		}
+	if(!bHasRate&&!Owner->bPropertyBusy&&!Owner->EditorProperties.IsEmpty())return;
+	UDreamWidget* Row=MakePanel(Page,true,6.f);
+	const FString Label=OKReaderT(LabelId);
+	if(UOKDreamControl* Caption=MakeControl(TEXT("Label"),Row))
+	{
+		Caption->FixedText=Label;
+		Caption->SetText(Label);
+		Caption->SetWidth(124.f);
+	}
+	if(!bHasRate)
+	{
+		if(Owner->PropertyStatus)Mirror(Owner->PropertyStatus,Row,true);
+		return;
+	}
+	UOKDreamControl* Slider=MakeControl(TEXT("Slider"),Row);
+	UOKDreamControl* Number=MakeControl(TEXT("Input"),Row);
+	if(!Slider||!Slider->Slider||!Number||!Number->Input)return;
+	const auto Draft=MakeShared<int32>(FMath::RoundToInt32(Rate*100.0));
+	const auto Dragging=MakeShared<bool>(false);
+	const TWeakObjectPtr<UOKCharacterController> Weak(Owner);
+	const FString Card=Owner->Entries.IsValidIndex(Owner->SelectedIndex)?Owner->Entries[Owner->SelectedIndex].Path:FString();
+	auto Write=[Weak,Key,OtherKey,Card,Rate](double Value,FString& Error)
+	{
+		UOKCharacterController* G=Weak.Get();
+		if(!G||!G->Entries.IsValidIndex(G->SelectedIndex)||G->Entries[G->SelectedIndex].Path!=Card)
+		{
+			Error=OKReaderT(TEXT("reader.page.need_card_for_edit"));
+			return false;
+		}
+		const bool bMolePosition=Key.StartsWith(TEXT("face.moleLayout."));
+		if(!bMolePosition&&OtherKey.IsEmpty()&&FMath::IsNearlyEqual(Value,Rate,1.e-6))return true;
+		TArray<TSharedPtr<FJsonValue>> Edits;
+		for(const FString& Field:{Key,OtherKey})
+		{
+			if(Field.IsEmpty())continue;
+			auto Edit=MakeShared<FJsonObject>();
+			Edit->SetStringField(TEXT("key"),Field);
+			Edit->SetNumberField(TEXT("value"),Value);
+			Edits.Add(MakeShared<FJsonValueObject>(Edit));
+		}
+		if(bMolePosition)
+		{
+			auto Rotation=MakeShared<FJsonObject>();
+			Rotation->SetStringField(TEXT("key"),TEXT("face.moleLayout.2"));
+			Rotation->SetNumberField(TEXT("value"),0.);
+			Edits.Add(MakeShared<FJsonValueObject>(Rotation));
+		}
+		Error=G->ApplyCardAction(TEXT("properties_apply"),{},
+			{{TEXT("edits"),MakeShared<FJsonValueArray>(Edits)},
+			 {TEXT("raw_card"),MakeShared<FJsonValueBoolean>(!G->bIndependentCards)}});
+		if(!Error.IsEmpty())G->ScreenNote(72,6.f,FColor::Orange,Error);
+		return Error.IsEmpty();
+	};
+	auto Commit=[Write](const FString& Text,FString& Error)
+	{
+		double NumberValue=0.0;
+		if(!LexTryParseString(NumberValue,*Text)||!FMath::IsFinite(NumberValue)||NumberValue<0.0||NumberValue>100.0)
+		{
+			Error=TEXT("Expected 0–100");
+			return false;
+		}
+		return Write(FMath::RoundToInt(NumberValue)/100.0,Error);
+	};
+	Slider->PathName=Key;
+	Slider->Slider->SetMinValue(0);
+	Slider->Slider->SetMaxValue(100);
+	Slider->Slider->SetStepSize(1);
+	Slider->Slider->SetMouseUsesStep(true);
+	if(auto* Slot=Slider->GetPanelSlot())Slot->SetSizeRule(EDreamPanelSizeRule::Fill);
+	Slider->Pull=[Draft](UOKDreamControl& C)
+	{
+		const int32 Value=FMath::Clamp(*Draft,0,100);
+		if(C.Slider->GetValue()!=Value)C.Slider->SetValue(Value);
+	};
+	Slider->Push=[Draft,Dragging,Commit](const FString& Value,FString& Error)
+	{
+		if(!*Dragging&&!Commit(Value,Error))return false;
+		*Draft=FMath::RoundToInt(FCString::Atof(*Value));
+		return true;
+	};
+	Slider->Slider->GetOnMouseCaptureBeginEvent().AddWeakLambda(this,[Dragging](){*Dragging=true;});
+	Slider->Slider->GetOnMouseCaptureEndEvent().AddWeakLambda(this,[Draft,Dragging,Commit,Rate]()
+	{
+		*Dragging=false;
+		FString Error;
+		if(!Commit(FString::FromInt(*Draft),Error))*Draft=FMath::RoundToInt(Rate*100.0);
+	});
+	Number->SetWidth(48.f);
+	Number->PathName=Key+TEXT(".value");
+	Number->Input->SetText(FString::FromInt(*Draft));
+	Number->Pull=[Draft,Shown=*Draft](UOKDreamControl& C) mutable
+	{
+		if(Shown!=*Draft){Shown=*Draft;C.Input->SetText(FString::FromInt(Shown));}
+	};
+	Number->Push=[Draft,Commit](const FString& Value,FString& Error)
+	{
+		if(!Commit(Value,Error))return false;
+		*Draft=FMath::RoundToInt(FCString::Atof(*Value));
+		return true;
+	};
+	Slider->PullNow();
+	if(UOKDreamControl* Reset=MakeOwnButton(Row,OKReaderT(TEXT("reader.ctl.reset")),[Draft,Write,Default,bHasDefault]()
+	{
+		FString Error;
+		if(bHasDefault&&Write(Default,Error))*Draft=FMath::Clamp(FMath::RoundToInt(Default*100.0),0,100);
+	}))
+	{
+		Reset->PathName=Key+TEXT(".reset");
+		if(Reset->Button)Reset->Button->SetIsEnabled(bHasDefault);
+	}
 }
 
 FString UOKReaderScreen::TexturesSignature() const
@@ -80,7 +615,377 @@ FString UOKReaderScreen::TexturesSignature() const
 // 材質貼圖：MaterialEditor 指派給材質屬性的 PNG。不是屬性頁 —— 一張貼圖是檔案不是數字 —— 所以走
 // `textures`／`textures_apply`（Docs/READER_UI_APPEARANCE_API.md §11），每一列自己帶五個身分欄位；
 // 這一頁永遠不記「第 N 列」，因為清單的順序是每張卡自己的事。列是非同步讀回來的，所以重建判準帶讀取世代。
-void UOKReaderScreen::BuildTexturesPage(UDreamWidget* Into)
+void UOKReaderScreen::BuildMakerMaterialPage(UDreamWidget* Page,const FString& Scope)
+{
+	UOKCharacterController* G=Controller.Get();
+	if(!G||!G->Entries.IsValidIndex(G->SelectedIndex))return;
+	const TWeakObjectPtr<UOKCharacterController> Weak(G);
+	auto Label=[this](UDreamWidget* Host,const FString& Text)
+	{
+		if(UOKDreamControl* C=MakeControl(TEXT("Label"),Host)){C->FixedText=Text;C->SetText(Text);}
+	};
+	const bool bCurrent=G->MaterialCatalogCard==G->Entries[G->SelectedIndex].Path&&G->MaterialCatalogOutfit==G->OutfitIndex;
+	if(!bCurrent||G->bMaterialCatalogBusy)
+	{
+		Label(Page,OKReaderT(TEXT("reader.material.loading")));
+		if(!G->bMaterialCatalogBusy)G->LoadMaterialCatalog();
+		return;
+	}
+	const TArray<TSharedPtr<FJsonValue>>* Materials=nullptr;
+	if(!G->EditorMaterialCatalog||!G->EditorMaterialCatalog->TryGetArrayField(TEXT("materials"),Materials))
+	{
+		MakeOwnButton(Page,OKReaderT(TEXT("reader.eyeover.reread")),[Weak](){if(Weak.IsValid()){Weak->MaterialCatalogCard.Reset();Weak->LoadMaterialCatalog();}});
+		return;
+	}
+	TArray<TSharedPtr<FJsonObject>> Rows;
+	TArray<FString> Names;
+	TArray<FString> Keys;
+	TArray<FText> Options;
+	FString AreaFilter=Scope,Detail;
+	Scope.Split(TEXT("/"),&AreaFilter,&Detail);
+	TArray<FString> RendererFilters;
+	if(AreaFilter==TEXT("face"))Detail.ParseIntoArray(RendererFilters,TEXT(","),true);
+	const FString Card=G->Entries[G->SelectedIndex].Path;
+	const int32 Outfit=G->OutfitIndex;
+	auto Submit=[Weak,Card,Outfit](TSharedPtr<FJsonObject> Edit)
+	{
+		if(!Weak.IsValid()||Weak->OutfitIndex!=Outfit||!Weak->Entries.IsValidIndex(Weak->SelectedIndex)
+			||Weak->Entries[Weak->SelectedIndex].Path!=Card)return;
+		const FString Error=Weak->ApplyCardAction(TEXT("material_ui_apply"),{},
+			{{TEXT("change"),MakeShared<FJsonValueObject>(Edit)},{TEXT("raw_card"),MakeShared<FJsonValueBoolean>(!Weak->bIndependentCards)}});
+		if(!Error.IsEmpty())Weak->ScreenNote(72,6.f,FColor::Orange,Error);
+	};
+	if(const TArray<TSharedPtr<FJsonValue>>* Disabled=nullptr;G->EditorMaterialCatalog->TryGetArrayField(TEXT("hidden_renderers"),Disabled))
+	{
+		for(const auto& Value:*Disabled)
+		{
+			const auto Edit=Value->AsObject();
+			if(!Edit)continue;
+			const int32 Object=Edit->GetIntegerField(TEXT("object"));
+			const int32 Slot=Edit->GetIntegerField(TEXT("slot"));
+			const FString Renderer=Edit->GetStringField(TEXT("property"));
+			const bool bVisible=(Object==4&&(AreaFilter==TEXT("all")||
+				RendererFilters.ContainsByPredicate([&](const FString& Token){return Renderer.Contains(Token);})))||
+				(Object==1&&AreaFilter==TEXT("clothes"))||(Object==2&&AreaFilter==TEXT("accessory"))||
+				(Object==3&&AreaFilter==TEXT("hair"));
+			if(!bVisible||(Object!=4&&!Detail.IsEmpty()&&Slot!=FCString::Atoi(*Detail)))continue;
+			UDreamWidget* Row=MakeWrapPanel(Page,4.f);
+			Label(Row,Object==4?Renderer:FString::Printf(TEXT("%d · %s"),Slot+1,*Renderer));
+			if(UOKDreamControl* Reset=MakeOwnButton(Row,OKReaderT(TEXT("reader.ctl.reset")),[Submit,Edit](){Submit(Edit);}))
+				Reset->PathName=TEXT("material.renderer.reset.")+Renderer;
+		}
+	}
+	for(const auto& Value:*Materials)
+	{
+		const auto Row=Value->AsObject();
+		if(!Row)continue;
+		const FString Area=Row->GetStringField(TEXT("scope"));
+		if(AreaFilter==TEXT("all")?Area!=TEXT("body")&&Area!=TEXT("face"):Area!=AreaFilter)continue;
+		const FString Name=Row->GetStringField(TEXT("name"));
+		const int32 Slot=Row->GetIntegerField(TEXT("slot"));
+		const int32 Object=Row->GetIntegerField(TEXT("object"));
+		if(!RendererFilters.IsEmpty())
+		{
+			TArray<FString> Renderers;
+			Row->TryGetStringArrayField(TEXT("renderers"),Renderers);
+			if(!RendererFilters.ContainsByPredicate([&](const FString& Token)
+			{
+				return Name.Contains(Token)||Renderers.ContainsByPredicate([&](const FString& Renderer){return Renderer.Contains(Token);});
+			}))continue;
+		}
+		else if(!Detail.IsEmpty()&&Slot!=FCString::Atoi(*Detail))continue;
+		const FString Shown=Object==4?Name:FString::Printf(TEXT("%d · %s"),Slot+1,*Name);
+		Keys.Add(FString::Printf(TEXT("%s/%d/%d/%s"),*Area,Object,Slot,*Name));
+		Rows.Add(Row);Names.Add(Shown);Options.Add(FText::FromString(Shown));
+	}
+	if(Rows.IsEmpty()){Label(Page,OKReaderT(TEXT("reader.material.empty")));return;}
+	int32 Index=Keys.IndexOfByKey(MakerMaterialName);
+	if(Index==INDEX_NONE){Index=0;MakerMaterialName=Keys[0];}
+	if(UOKDreamControl* Choice=MakeControl(TEXT("Choice"),Page);Choice&&Choice->Choice)
+	{
+		Choice->PathName=TEXT("material.active");Choice->BoundOptions=Names;Choice->Choice->SetOptions(Options);
+		Choice->Choice->SetSelectedIndex(Index);
+		Choice->Push=[this,Keys](const FString& Value,FString& Error)
+		{
+			const int32 New=FCString::Atoi(*Value);
+			if(!Keys.IsValidIndex(New)){Error=TEXT("Unknown material");return false;}
+			MakerMaterialName=Keys[New];return true;
+		};
+	}
+	const auto Material=Rows[Index];
+	if(Material->GetBoolField(TEXT("shared"))){Label(Page,OKReaderT(TEXT("reader.material.shared")));return;}
+	auto Identity=MakeShared<FJsonObject>();
+	Identity->SetStringField(TEXT("material"),Material->GetStringField(TEXT("name")));
+	for(const TCHAR* Key:{TEXT("object"),TEXT("coordinate"),TEXT("slot")})Identity->SetNumberField(Key,Material->GetNumberField(Key));
+	UDreamWidget* ClipboardRow=MakeWrapPanel(Page,4.f);
+	if(auto* Copy=MakeOwnButton(ClipboardRow,OKReaderT(TEXT("reader.material.copy_edits")),[this,Weak,Card,Outfit,Identity]()
+	{
+		if(bMakerMaterialClipboardBusy||!Weak.IsValid()||Weak->OutfitIndex!=Outfit||!Weak->Entries.IsValidIndex(Weak->SelectedIndex)
+			||Weak->Entries[Weak->SelectedIndex].Path!=Card)return;
+		bMakerMaterialClipboardBusy=true;
+		auto Request=MakeShared<FJsonObject>();
+		Request->SetStringField(TEXT("action"),TEXT("material_ui_copy"));
+		Request->SetStringField(TEXT("card"),Card);
+		Request->SetNumberField(TEXT("outfit"),Outfit);
+		Request->SetObjectField(TEXT("material"),Identity);
+		const TWeakObjectPtr<UOKReaderScreen> Screen(this);
+		Weak->RunAppearanceRequest(Request,[Screen](UOKCharacterController* Owner,TSharedPtr<FJsonObject> Result,const FString& Error)
+		{
+			if(!Screen.IsValid())return;
+			Screen->bMakerMaterialClipboardBusy=false;
+			++Owner->TextureGeneration;
+			if(!Result){Owner->ScreenNote(72,6.f,FColor::Orange,Error);return;}
+			Screen->MakerMaterialClipboard=Result->GetStringField(TEXT("clipboard"));
+			const FString Message=OKReaderT(Screen->MakerMaterialClipboard.IsEmpty()?
+				TEXT("reader.material.no_edits"):TEXT("reader.material.edits_copied"));
+			Owner->ScreenNote(72,4.f,FColor::White,Message);
+		});
+	}))Copy->PathName=TEXT("material.edits.copy");
+	if(auto* Paste=MakeOwnButton(ClipboardRow,OKReaderT(TEXT("reader.material.paste_edits")),[this,Identity,Submit,Material]()
+	{
+		if(MakerMaterialClipboard.IsEmpty()||bMakerMaterialClipboardBusy)return;
+		auto Edit=MakeShared<FJsonObject>(*Identity);
+		Edit->SetStringField(TEXT("kind"),TEXT("paste_edits"));
+		Edit->SetStringField(TEXT("property"),TEXT("paste_edits"));
+		Edit->SetStringField(TEXT("clipboard"),MakerMaterialClipboard);
+		Edit->SetArrayField(TEXT("target_fields"),Material->GetArrayField(TEXT("fields")));
+		Submit(Edit);
+	}))
+	{
+		Paste->PathName=TEXT("material.edits.paste");
+		if(Paste->Button)Paste->Button->SetIsEnabled(!MakerMaterialClipboard.IsEmpty()&&!bMakerMaterialClipboardBusy);
+	}
+	for(const auto& Value:Material->GetArrayField(TEXT("fields")))
+	{
+		const auto Field=Value->AsObject();
+		const FString Kind=Field->GetStringField(TEXT("kind")),Property=Field->GetStringField(TEXT("property"));
+		if(Kind==TEXT("category")){Label(Page,Property);continue;}
+		const int32 RendererMode=Kind==TEXT("renderer_state")?Field->GetIntegerField(TEXT("renderer_property")):0;
+		if(RendererMode==4&&OKReaderUi::Active().Name!=TEXT("kks"))continue;
+		const auto Current=Field->TryGetField(TEXT("value"));
+		auto Send=[Submit,Field,Material,Weak](const TSharedPtr<FJsonValue>& New,bool bReset)
+		{
+			auto Edit=MakeShared<FJsonObject>(*Field);Edit->SetStringField(TEXT("material"),Material->GetStringField(TEXT("name")));
+			for(const TCHAR* Key:{TEXT("object"),TEXT("coordinate"),TEXT("slot")})Edit->SetNumberField(Key,Material->GetNumberField(Key));
+			if(!bReset&&Field->GetStringField(TEXT("kind"))==TEXT("rename")&&Weak.IsValid()&&Weak->EditorMaterialCatalog)
+			{
+				const FString Name=New->AsString();
+				const auto& All=Weak->EditorMaterialCatalog->GetArrayField(TEXT("materials"));
+				if(All.ContainsByPredicate([&](const TSharedPtr<FJsonValue>& Row)
+				{
+					const auto Other=Row->AsObject();
+					return Other&&Other!=Material
+						&&Other->GetIntegerField(TEXT("object"))==Edit->GetIntegerField(TEXT("object"))
+						&&Other->GetIntegerField(TEXT("coordinate"))==Edit->GetIntegerField(TEXT("coordinate"))
+						&&Other->GetIntegerField(TEXT("slot"))==Edit->GetIntegerField(TEXT("slot"))
+						&&Other->GetStringField(TEXT("name")).Equals(Name,ESearchCase::IgnoreCase);
+				}))
+				{
+					Weak->ScreenNote(72,6.f,FColor::Orange,OKReaderT(TEXT("reader.material.name_exists")));
+					return;
+				}
+			}
+			if(bReset){Edit->SetBoolField(TEXT("reset"),true);if(Field->GetStringField(TEXT("kind"))==TEXT("texture"))Edit->SetBoolField(TEXT("clear"),true);}
+			else if(Field->GetStringField(TEXT("kind"))==TEXT("texture"))Edit->SetStringField(TEXT("png"),New->AsString());
+			else Edit->SetField(TEXT("value"),New);
+			Submit(Edit);
+		};
+		UDreamWidget* Row=MakeWrapPanel(Page,4.f);
+		if(Kind==TEXT("copy"))
+		{
+			const bool bRemove=Current->AsBool();
+			const FString Caption=OKReaderT(bRemove?TEXT("reader.material.copy_remove"):TEXT("reader.material.copy_add"));
+			if(auto* Button=MakeOwnButton(Row,Caption,[Send,bRemove](){Send(MakeShared<FJsonValueBoolean>(true),bRemove);}))
+				Button->PathName=bRemove?TEXT("material.copy.remove"):TEXT("material.copy.add");
+		}
+		else if(Kind==TEXT("keyword"))
+		{
+			const FString Path=TEXT("material.keyword.")+Property;
+			if(auto* Toggle=MakeOwnToggle(Row,TEXT("_")+Property,Current->AsBool(),[Send](bool bOn){Send(MakeShared<FJsonValueBoolean>(bOn),false);}))
+				Toggle->PathName=Path;
+			if(auto* Reset=MakeOwnButton(Row,OKReaderT(TEXT("reader.ctl.reset")),[Send](){Send(nullptr,true);}))
+				Reset->PathName=Path+TEXT(".reset");
+		}
+		else if(Kind==TEXT("renderer"))
+		{
+			MakeOwnToggle(Row,Property,Current->AsBool(),[Send](bool bOn){Send(MakeShared<FJsonValueBoolean>(bOn),false);});
+			MakeOwnButton(Row,OKReaderT(TEXT("reader.ctl.reset")),[Send](){Send(nullptr,true);});
+		}
+		else if(RendererMode!=0)
+		{
+			const FString Caption=Property+TEXT(" · ")+OKReaderT(FString::Printf(TEXT("reader.material.renderer_%d"),RendererMode));
+			const FString Path=FString::Printf(TEXT("material.renderer_state.%s.%d"),*Property,RendererMode);
+			if(RendererMode==1)
+			{
+				Label(Row,Caption);
+				if(UOKDreamControl* Choice=MakeControl(TEXT("Choice"),Row);Choice&&Choice->Choice)
+				{
+					TArray<FText> ShadowOptions;
+					for(const TCHAR* Id:{TEXT("reader.material.shadow_off"),TEXT("reader.material.shadow_on"),
+						TEXT("reader.material.shadow_two_sided"),TEXT("reader.material.shadow_only")})
+					{
+						const FString Text=OKReaderT(Id);
+						Choice->BoundOptions.Add(Text);
+						ShadowOptions.Add(FText::FromString(Text));
+					}
+					Choice->PathName=Path;
+					Choice->Choice->SetOptions(ShadowOptions);
+					Choice->Choice->SetSelectedIndex(FMath::Clamp(FMath::RoundToInt(Current->AsNumber()),0,3));
+					Choice->Push=[Send](const FString& Text,FString& Error)
+					{
+						int32 Index;
+						if(!LexTryParseString(Index,*Text)||Index<0||Index>3){Error=TEXT("Unknown shadow mode");return false;}
+						Send(MakeShared<FJsonValueNumber>(Index),false);
+						return true;
+					};
+				}
+			}
+			else if(UOKDreamControl* Toggle=MakeOwnToggle(Row,Caption,Current->AsNumber()!=0,[Send](bool bOn)
+			{
+				Send(MakeShared<FJsonValueNumber>(bOn?1:0),false);
+			}))Toggle->PathName=Path;
+			if(UOKDreamControl* Reset=MakeOwnButton(Row,OKReaderT(TEXT("reader.ctl.reset")),[Send](){Send(nullptr,true);}))
+				Reset->PathName=Path+TEXT(".reset");
+		}
+		else
+		{
+			FString Caption=Kind==TEXT("shader")?OKReaderT(TEXT("reader.material.shader")):Kind==TEXT("queue")?OKReaderT(TEXT("reader.material.queue")):Property;
+			if(Kind==TEXT("rename"))Caption=OKReaderT(TEXT("reader.material.rename"))+TEXT(" · ")+Property;
+			Label(Row,Caption);
+			if(Kind==TEXT("texture"))
+			{
+				MakeOwnButton(Row,OKReaderT(TEXT("reader.textures.assign")),[this,Send]()
+				{
+					const FString Path=PickFile(OKReaderT(TEXT("reader.textures.pick_title")),TexturePath);
+					if(!Path.IsEmpty())Send(MakeShared<FJsonValueString>(Path),false);
+				});
+			}
+			else
+			{
+				const auto Held=MakeShared<FString>();
+				if(Kind==TEXT("shader")||Kind==TEXT("rename"))*Held=Current->AsString();
+				else if(Kind==TEXT("color"))
+				{
+					TArray<FString> Channels;for(const auto& Item:Current->AsArray())Channels.Add(FString::SanitizeFloat(Item->AsNumber()));
+					*Held=FString::Join(Channels,TEXT(","));
+				}
+				else *Held=FString::SanitizeFloat(Current->AsNumber());
+				const TArray<TSharedPtr<FJsonValue>>* Range=nullptr;
+				if(Kind==TEXT("float")&&Field->TryGetArrayField(TEXT("range"),Range)&&Range->Num()==2)
+				{
+					const double Min=(*Range)[0]->AsNumber(),Max=(*Range)[1]->AsNumber();
+					if(auto* Slider=MakeControl(TEXT("Slider"),Row);Slider&&Slider->Slider)
+					{
+						Slider->PathName=TEXT("material.float.")+Property+TEXT(".slider");
+						Slider->Slider->SetMinValue(Min);Slider->Slider->SetMaxValue(Max);
+						if(auto* Slot=Slider->GetPanelSlot())Slot->SetMinDesiredSize(FVector2D(108.f,0.f));
+						const auto Dragging=MakeShared<bool>(false);
+						Slider->Slider->GetOnMouseCaptureBeginEvent().AddWeakLambda(this,[Dragging](){*Dragging=true;});
+						Slider->Slider->GetOnMouseCaptureEndEvent().AddWeakLambda(this,[Dragging,Held,Send]()
+						{
+							*Dragging=false;Send(MakeShared<FJsonValueNumber>(FCString::Atod(**Held)),false);
+						});
+						Slider->Pull=[Held,Min,Max](UOKDreamControl& Self)
+						{
+							const double Value=FMath::Clamp(FCString::Atod(**Held),Min,Max);
+							if(!FMath::IsNearlyEqual(Self.Slider->GetValue(),Value,1.e-5))Self.Slider->SetValue(Value);
+						};
+						Slider->Push=[Held,Dragging,Send,Min,Max](const FString& Text,FString& Error)
+						{
+							double Value;
+							if(!LexTryParseString(Value,*Text)||!FMath::IsFinite(Value)||Value<Min||Value>Max)
+							{Error=OKReaderT(TEXT("reader.material.invalid_value"));return false;}
+							*Held=FString::SanitizeFloat(Value);
+							if(!*Dragging)Send(MakeShared<FJsonValueNumber>(Value),false);
+							return true;
+						};
+					}
+				}
+				const auto ReadColor=[Held]()->TOptional<FLinearColor>
+				{
+					TArray<FString> Channels;Held->ParseIntoArray(Channels,TEXT(","),false);
+					if(Channels.Num()!=4)return {};
+					for(FString& Text:Channels){Text.TrimStartAndEndInline();if(!Text.IsNumeric())return {};}
+					return FLinearColor(FCString::Atof(*Channels[0]),FCString::Atof(*Channels[1]),FCString::Atof(*Channels[2]),FCString::Atof(*Channels[3]));
+				};
+				if(UOKDreamControl* Input=MakeControl(Kind==TEXT("color")?TEXT("Color"):TEXT("Input"),Row);Input&&Input->Input)
+				{
+					Input->PathName=TEXT("material.")+Kind+TEXT(".")+Property;
+					Input->Input->SetText(*Held);
+					Input->Input->GetOnTextChangedEvent().AddWeakLambda(this,[Held](const FString& Text){*Held=Text.TrimStartAndEnd();});
+					Input->Push=[Held](const FString& Text,FString&){*Held=Text.TrimStartAndEnd();return true;};
+					Input->Pull=[Held,ReadColor](UOKDreamControl& Self)
+					{
+						if(Self.Input->GetText()!=*Held)Self.Input->SetText(*Held);
+						if(auto* Rect=Self.Swatch?Cast<UDreamRectBlock>(Self.Swatch->GetVisual()):nullptr)
+						{
+							Rect->SetEnableBodyGradient(false);
+							Rect->SetBodyColor(ReadColor().Get(FLinearColor::Transparent).ToFColor(true));
+						}
+					};
+				}
+				if(auto* Apply=MakeOwnButton(Row,OKReaderT(TEXT("reader.material.apply")),[Kind,Held,Send,Weak]()
+				{
+					if(Kind==TEXT("shader")||Kind==TEXT("rename")){Send(MakeShared<FJsonValueString>(*Held),false);return;}
+					if(Kind==TEXT("color"))
+					{
+						TArray<FString> Channels;Held->ParseIntoArray(Channels,TEXT(","),false);
+						TArray<TSharedPtr<FJsonValue>> Values;
+						for(const FString& Part:Channels)if(Part.TrimStartAndEnd().IsNumeric())Values.Add(MakeShared<FJsonValueNumber>(FCString::Atod(*Part)));
+						if(Channels.Num()==4&&Values.Num()==4){Send(MakeShared<FJsonValueArray>(Values),false);return;}
+					}
+					else if(Held->IsNumeric()){Send(MakeShared<FJsonValueNumber>(FCString::Atod(**Held)),false);return;}
+					if(Weak.IsValid())Weak->ScreenNote(72,6.f,FColor::Orange,OKReaderT(TEXT("reader.material.invalid_value")));
+				});Apply&&Kind==TEXT("rename"))Apply->PathName=TEXT("material.rename.")+Property+TEXT(".apply");
+				if(Kind==TEXT("color"))
+				{
+					UDreamWidget* Palette=MakePanel(Page,false,3.f);
+					if(Palette)
+					{
+						Palette->SetShown(false);
+						const TWeakObjectPtr<UDreamWidget> WeakPalette(Palette);
+						MakeOwnButton(Row,OKReaderT(TEXT("reader.material.palette")),[WeakPalette]()
+						{
+							if(WeakPalette.IsValid())WeakPalette->SetShown(!WeakPalette->GetShown());
+						});
+						const TCHAR* Ids[]={TEXT("reader.props.hue"),TEXT("reader.props.saturation"),TEXT("reader.props.value")};
+						for(int32 Channel=0;Channel<3;++Channel)
+						{
+							UDreamWidget* Line=MakePanel(Palette,true,4.f);Label(Line,OKReaderT(Ids[Channel]));
+							UOKDreamControl* Slider=MakeControl(TEXT("Slider"),Line);
+							if(!Slider||!Slider->Slider)continue;
+							Slider->PathName=Property+TEXT(".")+Ids[Channel];
+							Slider->Slider->SetMinValue(0.f);Slider->Slider->SetMaxValue(1.f);
+							if(auto* Slot=Slider->GetPanelSlot())Slot->SetSizeRule(EDreamPanelSizeRule::Fill);
+							Slider->Pull=[ReadColor,Channel](UOKDreamControl& Self)
+							{
+								const auto Hsv=ReadColor().Get(FLinearColor::Black).LinearRGBToHSV();
+								const float Value=FMath::Clamp(Channel==0?Hsv.R/360.f:Channel==1?Hsv.G:Hsv.B,0.f,1.f);
+								if(!FMath::IsNearlyEqual(Self.Slider->GetValue(),Value,1.e-5f))Self.Slider->SetValue(Value);
+							};
+							Slider->Push=[ReadColor,Held,Channel](const FString& Text,FString& Error)
+							{
+								const auto Color=ReadColor();if(!Color.IsSet()){Error=TEXT("Invalid colour");return false;}
+								auto Hsv=Color->LinearRGBToHSV();const float V=FCString::Atof(*Text);
+								if(Channel==0)Hsv.R=V*360.f;else if(Channel==1)Hsv.G=V;else Hsv.B=V;
+								const auto Rgb=Hsv.HSVToLinearRGB();
+								*Held=FString::Printf(TEXT("%.9g,%.9g,%.9g,%.9g"),Rgb.R,Rgb.G,Rgb.B,Color->A);
+								return true;
+							};
+							Slider->PullNow();
+						}
+					}
+				}
+			}
+		}
+		if(Kind!=TEXT("copy")&&Kind!=TEXT("keyword")&&Kind!=TEXT("renderer")&&RendererMode==0
+			&&(Kind!=TEXT("rename")||Field->GetBoolField(TEXT("renamed"))))
+			if(auto* Reset=MakeOwnButton(Row,OKReaderT(TEXT("reader.acc.reset")),[Send](){Send(nullptr,true);});Reset&&Kind==TEXT("rename"))
+				Reset->PathName=TEXT("material.rename.")+Property+TEXT(".reset");
+	}
+}
+
+void UOKReaderScreen::BuildTexturesPage(UDreamWidget* Into,const FString& CharacterScope)
 {
 	TWeakObjectPtr<UOKCharacterController> Weak(Controller);
 	auto Label=[this](UDreamWidget* Host,const FString& Text)
@@ -140,9 +1045,13 @@ void UOKReaderScreen::BuildTexturesPage(UDreamWidget* Into)
 		if(C)C->SetWidth(72);
 		return C;
 	};
+	int32 Shown=0;
 	for(const TSharedPtr<FJsonObject>& Row:Weak->EditorTextures)
 	{
 		const FString Kind=Row->GetStringField(TEXT("kind")),Material=Row->GetStringField(TEXT("material")),Property=Row->GetStringField(TEXT("property"));
+		if(!CharacterScope.IsEmpty()&&(Row->GetIntegerField(TEXT("object"))!=4||
+			(CharacterScope!=TEXT("all")&&!Material.Contains(CharacterScope,ESearchCase::IgnoreCase))))continue;
+		++Shown;
 		FString Size;const TArray<TSharedPtr<FJsonValue>>* Wh=nullptr;
 		if(Row->TryGetArrayField(TEXT("size"),Wh)&&Wh->Num()==2)
 			Size=FString::Printf(TEXT("%d×%d, %.0f KB"),int32((*Wh)[0]->AsNumber()),int32((*Wh)[1]->AsNumber()),Row->GetNumberField(TEXT("bytes"))/1024.);
@@ -191,4 +1100,5 @@ void UOKReaderScreen::BuildTexturesPage(UDreamWidget* Into)
 			Send(C);
 		});
 	}
+	if(!CharacterScope.IsEmpty()&&Shown==0&&!Weak->bTextureBusy)Label(Into,OKReaderT(TEXT("reader.textures.no_saved_scope")));
 }

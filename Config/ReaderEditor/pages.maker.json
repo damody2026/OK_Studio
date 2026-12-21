@@ -1,0 +1,164 @@
+{
+  "version": 1,
+  "about": "KK and KKS character editor workflow using shared editor controls.",
+  "categories": [
+    {
+      "name": "臉",
+      "name_id": "reader.page.face",
+      "subs": [
+        {"name":"全体","name_id":"reader.sub.maker_face_all","sources":[{"shape":"face","group":0}],"builder":"maker_face_all"},
+        {"name":"Head","name_id":"reader.sub.maker_head","sources":[{"rows":"bones"}],"shown_only":true,"bone_category":"FaceHead","signature":"bone_category","needs":"bones"},
+        {"name":"耳朵","name_id":"reader.sub.ears","sources":[{"shape":"face","group":7},{"rows":"bones"}],"shown_only":true,"bone_category":"FaceEar","signature":"bone_category"},
+        {"name":"下颚","name_id":"reader.sub.maker_jaw","sources":[{"shape":"face","group":1},{"widget":"bone_axes"},{"rows":"bones"}],"shown_only":true,"bone_category":"FaceChin","signature":"bone_category"},
+        {"name":"脸颊","name_id":"reader.sub.maker_cheeks","sources":[{"shape":"face","group":2},{"widget":"bone_axes"},{"rows":"bones"}],"shown_only":true,"bone_category":"FaceCheek","signature":"bone_category","builder":"maker_cheek_rate"},
+        {"name":"眉毛","name_id":"reader.sub.eyebrows","material_scope":"face/mayuge","sources":[{"shape":"face","group":3},{"widget":"bone_axes"},{"rows":"bones"}],"shown_only":true,"bone_category":"FaceEyebrow","signature":"bone_category","builder":"maker_eyebrow",
+         "own_buttons":[{"label_id":"reader.hair.eyebrow_to_hair_underhair","action":"eyebrow_to_hair_and_underhair"},{"label_id":"reader.hair.use_hair_color","action":"eyebrow_from_hair"},{"label_id":"reader.hair.use_underhair_color","action":"eyebrow_from_underhair"}]},
+        {"name":"Upper Eyelashes","name_id":"reader.sub.maker_upper_eyelashes","sources":[{"widget":"bone_axes"},{"rows":"bones"}],"shown_only":true,"bone_category":"FaceEyelashUp","signature":"bone_category","builder":"maker_lash_up"},
+        {"name":"Lower Eyelashes","name_id":"reader.sub.maker_lower_eyelashes","sources":[{"widget":"bone_axes"},{"rows":"bones"}],"shown_only":true,"bone_category":"FaceEyelashDn","signature":"bone_category","builder":"maker_lash_down"},
+        {"name":"眼型","name_id":"reader.sub.maker_eye_shape","material_scope":"face/eyeline,hitomi,sirome","sources":[{"shape":"face","group":4}],"bone_category":"game_params","builder":"maker_eyeline"},
+        {"name":"Eyes 2","name_id":"reader.sub.maker_eyes2","sources":[{"widget":"bone_axes"},{"rows":"bones"}],"shown_only":true,"bone_category":"FaceEyes2","signature":"bone_category","needs":"bones"},
+        {"name":"眼睛","name_id":"reader.sub.maker_eyes","material_scope_kks":"face/eyeline,hitomi,sirome","bone_category":"game_params","builder":"maker_eye"},
+        {"name":"Eye Overlays","name_id":"reader.sub.maker_eye_overlays","builder":"eye_overlays","bone_category":"game_params"},
+        {"name":"鼻子","name_id":"reader.sub.nose","material_scope":"face/nose","sources":[{"shape":"face","group":5},{"widget":"bone_axes"},{"rows":"bones"}],"shown_only":true,"bone_category":"FaceNose","signature":"bone_category","pickers":{"targets":["nose"],"properties":[]}},
+        {"name":"嘴巴","name_id":"reader.sub.mouth","material_scope":"face/tang,tooth,canine","sources":[{"shape":"face","group":6}],"bone_category":"game_params","builder":"maker_mouth"},
+        {"name":"Mouth 2","name_id":"reader.sub.maker_mouth2","sources":[{"widget":"bone_axes"},{"rows":"bones"}],"shown_only":true,"bone_category":"FaceMouth2","signature":"bone_category","needs":"bones"},
+        {"name":"痣","name_id":"reader.sub.maker_mole","builder":"maker_mole"},
+        {"name":"化妆","name_id":"reader.sub.maker_makeup","builder":"maker_makeup"},
+        {"name":"全部变形","name_id":"reader.sub.maker_all_deformation","builder":"maker_all_face_shapes","bone_category":"game_params"}
+      ]
+    },
+    {
+      "name": "身子",
+      "name_id": "reader.page.body",
+      "subs": [
+        {"name":"全身","name_id":"reader.sub.whole_body","material_scope":"body","sources":[{"shape":"body","group":0},{"widget":"bone_axes"},{"rows":"bones"}],"bone_category":"BodyAll","shown_only":true,"signature":"bone_category","builder":"maker_body_all"},
+        {"name":"胸部","name_id":"reader.sub.bust","sources":[{"shape":"body","group":1},{"rows":"bust"},{"widget":"bone_axes"},{"rows":"bones"}],"bone_category":"BodyBreast","shown_only":true,"signature":"bone_category","pickers":{"targets":["nipple"],"properties":["bust","areola","nip"]}},
+        {"name":"Chest 2","name_id":"reader.sub.maker_chest2","sources":[{"widget":"bone_axes"},{"rows":"bones"}],"shown_only":true,"bone_category":"BodyBreast2","signature":"bone_category","needs":"bones"},
+        {"name":"Nipples","name_id":"reader.sub.maker_nipples","sources":[{"widget":"bone_axes"},{"rows":"bones"}],"shown_only":true,"bone_category":"BodyNipples","signature":"bone_category","needs":"bones"},
+        {"name":"軀幹","name_id":"reader.sub.torso","sources":[{"shape":"body","group":2},{"widget":"bone_axes"},{"rows":"bones"}],"bone_category":"BodyUpper","shown_only":true,"signature":"bone_category"},
+        {"name":"Upper Body 2","name_id":"reader.sub.maker_upper_body2","sources":[{"widget":"bone_axes"},{"rows":"bones"}],"shown_only":true,"bone_category":"BodyUpper2","signature":"bone_category","needs":"bones"},
+        {"name":"腰臀","name_id":"reader.sub.hips","sources":[{"shape":"body","group":3},{"widget":"bone_axes"},{"rows":"bones"}],"bone_category":"BodyLower","shown_only":true,"signature":"bone_category"},
+        {"name":"Lower Body 2","name_id":"reader.sub.maker_lower_body2","sources":[{"widget":"bone_axes"},{"rows":"bones"}],"shown_only":true,"bone_category":"BodyLower2","signature":"bone_category","needs":"bones"},
+        {"name":"手臂","name_id":"reader.sub.arms","sources":[{"shape":"body","group":4}],"bone_category":"game_params"},
+        {"name":"Arms 2","name_id":"reader.sub.maker_arms2","sources":[{"widget":"bone_axes"},{"rows":"bones"}],"shown_only":true,"bone_category":"BodyArm2","signature":"bone_category","needs":"bones"},
+        {"name":"Forearms","name_id":"reader.sub.maker_forearms","sources":[{"widget":"bone_axes"},{"rows":"bones"}],"shown_only":true,"bone_category":"BodyForearms","signature":"bone_category","needs":"bones"},
+        {"name":"Hands","name_id":"reader.sub.maker_hands","sources":[{"widget":"bone_axes"},{"rows":"bones"}],"shown_only":true,"bone_category":"BodyHands","signature":"bone_category","needs":"bones"},
+        {"name":"腿部","name_id":"reader.sub.legs","sources":[{"shape":"body","group":5}],"bone_category":"game_params"},
+        {"name":"Thighs","name_id":"reader.sub.maker_thighs","sources":[{"widget":"bone_axes"},{"rows":"bones"}],"shown_only":true,"bone_category":"BodyThighs","signature":"bone_category","needs":"bones"},
+        {"name":"Feet & Calves","name_id":"reader.sub.maker_feet_calves","sources":[{"widget":"bone_axes"},{"rows":"bones"}],"shown_only":true,"bone_category":"BodyFeet","signature":"bone_category","needs":"bones"},
+        {"name":"指甲","name_id":"reader.sub.nails","builder":"maker_nails"},
+        {"name":"體毛","name_id":"reader.sub.maker_underhair","pickers":{"targets":["underhair"],"properties":["underhair"]},
+         "own_buttons":[{"label_id":"reader.hair.underhair_to_hair_eyebrow","action":"underhair_to_hair_and_eyebrow"},{"label_id":"reader.hair.use_eyebrow_color","action":"underhair_from_eyebrow"},{"label_id":"reader.hair.use_hair_color","action":"underhair_from_hair"}]},
+        {"name":"Genitals","name_id":"reader.sub.maker_genitals","sources":[{"widget":"bone_axes"},{"rows":"bones"}],"shown_only":true,"bone_category":"BodyGenitals","signature":"bone_category","needs":"bones"},
+        {"name":"曬痕","name_id":"reader.sub.maker_tan","pickers":{"targets":["sunburn"],"properties":["sunburn"]}},
+        {"name":"身體彩繪","name_id":"reader.sub.body_paint","builder":"maker_body_paint"},
+        {"name":"Skin Overlays","name_id":"reader.sub.maker_skin_overlays","builder":"skin_overlays"},
+        {"name":"身體全部形狀","name_id":"reader.sub.maker_body_shapes","sources":[{"shape":"body","group":0},{"shape":"body","group":1},{"shape":"body","group":2},{"shape":"body","group":3},{"shape":"body","group":4},{"shape":"body","group":5}],"bone_category":"game_params"},
+        {"name":"骨骼","name_id":"reader.sub.bones","sources":[{"widget":"bone_category"},{"widget":"bone_axes"},{"rows":"bones"}],"shown_only":true,"signature":"bone_category","enter":"first_bone_category"},
+        {"name":"懷孕","name_id":"reader.sub.pregnancy","sources":[{"widget":"pregnancy_box"}],"bone_category":"belly"}
+      ]
+    },
+    {
+      "name": "頭髮",
+      "name_id": "reader.page.hair",
+      "subs": [
+        {"name":"頭髮共通","name_id":"reader.sub.hair_common","builder":"hair_slot_settings"},
+        {"name":"後髮","name_id":"reader.sub.hair_back","material_scope":"hair/0","builder":"hair_slot_settings","pickers":{"targets":["hair0"],"properties":["hair.parts.0"]}},
+        {"name":"前髮","name_id":"reader.sub.hair_front","material_scope":"hair/1","builder":"hair_slot_settings","pickers":{"targets":["hair1"],"properties":["hair.parts.1"]}},
+        {"name":"側髮","name_id":"reader.sub.hair_side","material_scope":"hair/2","builder":"hair_slot_settings","pickers":{"targets":["hair2"],"properties":["hair.parts.2"]}},
+        {"name":"附加髮","name_id":"reader.sub.hair_extra_slot","material_scope":"hair/3","builder":"hair_slot_settings","pickers":{"targets":["hair3"],"properties":["hair.parts.3"]}},
+        {"name":"发质","name_id":"reader.sub.maker_hair_gloss","builder":"maker_hair_gloss"},
+        {"name":"头发材质","name_id":"reader.sub.maker_material_hair","builder":"maker_material_hair"},
+        {"name":"HairDeck 生成","name_id":"reader.sub.hairdeck","builder":"hairdeck"}
+      ]
+    },
+    {
+      "name": "衣服",
+      "name_id": "reader.page.clothes",
+      "subs": [
+        {"name":"上衣","name_id":"reader.sub.maker_clothes_top","material_scope":"clothes/0","pickers":{"targets":["clothes0","pattern0_","emblem0_","sub"],"properties":["clothes.parts.0."]},"sources":[{"named":"ClothesState0"}]},
+        {"name":"下装","name_id":"reader.sub.maker_clothes_bottom","material_scope":"clothes/1","pickers":{"targets":["clothes1","pattern1_","emblem1_"],"properties":["clothes.parts.1."]},"sources":[{"named":"ClothesState1"}]},
+        {"name":"Skirt Scale","name_id":"reader.sub.maker_skirt_scale","sources":[{"widget":"bone_axes"},{"rows":"bones"}],"shown_only":true,"bone_category":"BodySkirtScl","signature":"bone_category","needs":"bones"},
+        {"name":"胸罩","name_id":"reader.sub.maker_clothes_bra","material_scope":"clothes/2","pickers":{"targets":["clothes2","pattern2_","emblem2_"],"properties":["clothes.parts.2.","clothes.hideBraOpt."]},"sources":[{"named":"ClothesState2"}]},
+        {"name":"内裤","name_id":"reader.sub.maker_clothes_shorts","material_scope":"clothes/3","pickers":{"targets":["clothes3","pattern3_","emblem3_"],"properties":["clothes.parts.3.","clothes.hideShortsOpt."]},"sources":[{"named":"ClothesState3"}]},
+        {"name":"手套","name_id":"reader.sub.maker_clothes_gloves","material_scope":"clothes/4","pickers":{"targets":["clothes4","pattern4_","emblem4_"],"properties":["clothes.parts.4."]},"sources":[{"named":"ClothesState4"}]},
+        {"name":"裤袜","name_id":"reader.sub.maker_clothes_pantyhose","material_scope":"clothes/5","pickers":{"targets":["clothes5","pattern5_","emblem5_"],"properties":["clothes.parts.5."]},"sources":[{"named":"ClothesState5"}]},
+        {"name":"袜子","name_id":"reader.sub.maker_clothes_socks","material_scope":"clothes/6","pickers":{"targets":["clothes6","pattern6_","emblem6_"],"properties":["clothes.parts.6."]},"sources":[{"named":"ClothesState6"}]},
+        {"name":"室内鞋","name_id":"reader.sub.maker_clothes_inner_shoes","material_scope":"clothes/7","maker_ui":"kk","pickers":{"targets":["clothes7","pattern7_","emblem7_"],"properties":["clothes.parts.7."]},"sources":[{"named":"ClothesState7"}]},
+        {"name":"鞋子","name_id":"reader.sub.maker_clothes_outer_shoes","material_scope":"clothes/8","pickers":{"targets":["clothes8","pattern8_","emblem8_"],"properties":["clothes.parts.8."]},"sources":[{"named":"ClothesState8"}]},
+        {"name":"衣服材质","name_id":"reader.sub.maker_material_clothes","builder":"maker_material_clothes"},
+        {"name":"套裝複製","name_id":"reader.sub.outfit_copy","builder":"outfit_copy"},
+        {"name":"服裝","name_id":"reader.sub.outfit","sources":[{"widget":"outfit_row"},{"widget":"outfit_nav"}]}
+      ]
+    },
+    {
+      "name": "配件",
+      "name_id": "reader.page.accessories",
+      "subs": [
+        {"name":"飾品","name_id":"reader.sub.accessory","material_scope":"accessory/selected","enter":"maker_accessory_slot_scope","builder":"maker_accessory_colors","own_buttons":[{"label":"新增飾品欄位","action":"add_accessory_slot"}],"items":[{"kind":"bool","key":"acc_setting.keep_parent","label_id":"reader.acc.keep_parent"},{"kind":"bool","key":"acc_setting.keep_color","label_id":"reader.acc.keep_color"},{"widget":"appearance_panel"}]},
+        {"name":"飾品顏色與位置","name_id":"reader.sub.accessory_colour_pos","pickers":{"targets":[],"properties":["accessory","飾品"]}},
+        {"name":"飾品位移","name_id":"reader.sub.accessory_move","builder":"accessory_move","enter":"maker_accessory_slot_scope","items":[{"widget":"accessory_slot_choice"},{"kind":"button","label_id":"reader.props.apply","action":"apply_properties"}]},
+        {"name":"配件交换","name_id":"reader.sub.maker_accessory_change","enter":"accessory_transfer_scope","items":[{"kind":"spin","key":"acc_source.slot","label_id":"reader.acc.source_slot"},{"kind":"note","label_id":"reader.sub.maker_accessory_destination"},{"widget":"accessory_slot_choice"},{"kind":"bool","key":"acc_source.reverse_parent","label_id":"reader.acc.mirror_parent"},{"kind":"button","label_id":"reader.acc.slot_copy","action":"acc.slot.copy"},{"kind":"button","label_id":"reader.acc.slot_swap","action":"acc.slot.swap"},{"kind":"button","label_id":"reader.acc.copy_group_1","action":"acc.move.0.transfer"},{"kind":"button","label_id":"reader.acc.mirror_group_lr_1","action":"acc.move.0.mirror_lr"},{"kind":"button","label_id":"reader.acc.mirror_group_ud_1","action":"acc.move.0.mirror_ud"},{"kind":"button","label_id":"reader.acc.copy_group_2","action":"acc.move.1.transfer"},{"kind":"button","label_id":"reader.acc.mirror_group_lr_2","action":"acc.move.1.mirror_lr"},{"kind":"button","label_id":"reader.acc.mirror_group_ud_2","action":"acc.move.1.mirror_ud"}]},
+        {"name":"配件复制","name_id":"reader.sub.maker_accessory_copy","builder":"maker_accessory_copy"},
+        {"name":"配件材质","name_id":"reader.sub.maker_material_accessory","builder":"maker_material_accessory"},
+        {"name":"全部屬性","name_id":"reader.sub.all_properties","sources":[{"widget":"property_panel"}],"enter":"all_properties"}
+      ]
+    },
+    {
+      "name": "角色資訊",
+      "name_id": "reader.page.character",
+      "subs": [
+        {"name":"角色參數","name_id":"reader.sub.character_params","items":[{"kind":"text","key":"chara.lastname","label_id":"reader.chara.lastname"},{"kind":"text","key":"chara.firstname","label_id":"reader.chara.firstname"},{"kind":"text","key":"chara.nickname","label_id":"reader.chara.nickname"},{"kind":"choice","key":"chara.personality","label_id":"reader.chara.personality"},{"kind":"choice","key":"chara.bloodType","label_id":"reader.chara.blood_type"},{"kind":"choice","key":"chara.birthMonth","label_id":"reader.chara.birth_month"},{"kind":"choice","key":"chara.birthDay","label_id":"reader.chara.birth_day"},{"kind":"choice","key":"chara.club","label_id":"reader.chara.club_maker"},{"kind":"spin","key":"chara.voiceRate","label_id":"reader.chara.voice_rate"},{"kind":"button","action":"maker_voice_play","label_id":"reader.chara.voice_play"},{"kind":"button","action":"maker_voice_reset","label_id":"reader.chara.voice_reset"},{"kind":"note","label_id":"reader.chara.save_note"}]},
+        {"name":"角色","name_id":"reader.sub.character","sources":[{"widget":"inspect_col"}],"enter":"show_inspect_col","own_buttons":[{"label_id":"reader.props.revert","action":"revert_to_loaded"}]},
+        {"name":"偏好","name_id":"reader.sub.maker_denial","maker_sex":1,"items":[{"kind":"choice","key":"chara.weakPoint","label_id":"reader.chara.weak_point"},{"kind":"bool","key":"chara.denial.kiss","label_id":"reader.chara.kiss"},{"kind":"bool","key":"chara.denial.aibu","label_id":"reader.chara.aibu"},{"kind":"bool","key":"chara.denial.anal","label_id":"reader.chara.anal"},{"kind":"bool","key":"chara.denial.massage","label_id":"reader.chara.massage"},{"kind":"bool","key":"chara.denial.notCondom","label_id":"reader.chara.notCondom"}]},
+        {"name":"问答","name_id":"reader.sub.maker_qa","maker_ui":"kk","maker_sex":1,"items":[{"kind":"bool","key":"chara.awnser.animal","label_id":"reader.chara.animal"},{"kind":"bool","key":"chara.awnser.eat","label_id":"reader.chara.eat"},{"kind":"bool","key":"chara.awnser.cook","label_id":"reader.chara.cook"},{"kind":"bool","key":"chara.awnser.exercise","label_id":"reader.chara.exercise"},{"kind":"bool","key":"chara.awnser.study","label_id":"reader.chara.study"},{"kind":"bool","key":"chara.awnser.fashionable","label_id":"reader.chara.fashionable"},{"kind":"bool","key":"chara.awnser.blackCoffee","label_id":"reader.chara.blackCoffee"},{"kind":"bool","key":"chara.awnser.spicy","label_id":"reader.chara.spicy"},{"kind":"bool","key":"chara.awnser.sweet","label_id":"reader.chara.sweet"}]},
+        {"name":"特征","name_id":"reader.sub.maker_attribute","maker_ui":"kk","maker_sex":1,"items":[{"kind":"bool","key":"chara.attribute.hinnyo","label_id":"reader.chara.hinnyo"},{"kind":"bool","key":"chara.attribute.harapeko","label_id":"reader.chara.harapeko"},{"kind":"bool","key":"chara.attribute.donkan","label_id":"reader.chara.donkan"},{"kind":"bool","key":"chara.attribute.choroi","label_id":"reader.chara.choroi"},{"kind":"bool","key":"chara.attribute.bitch","label_id":"reader.chara.bitch"},{"kind":"bool","key":"chara.attribute.mutturi","label_id":"reader.chara.mutturi"},{"kind":"bool","key":"chara.attribute.dokusyo","label_id":"reader.chara.dokusyo"},{"kind":"bool","key":"chara.attribute.ongaku","label_id":"reader.chara.ongaku"},{"kind":"bool","key":"chara.attribute.kappatu","label_id":"reader.chara.kappatu"},{"kind":"bool","key":"chara.attribute.ukemi","label_id":"reader.chara.ukemi"},{"kind":"bool","key":"chara.attribute.friendly","label_id":"reader.chara.friendly"},{"kind":"bool","key":"chara.attribute.kireizuki","label_id":"reader.chara.kireizuki"},{"kind":"bool","key":"chara.attribute.taida","label_id":"reader.chara.taida"},{"kind":"bool","key":"chara.attribute.sinsyutu","label_id":"reader.chara.sinsyutu"},{"kind":"bool","key":"chara.attribute.hitori","label_id":"reader.chara.hitori"},{"kind":"bool","key":"chara.attribute.undo","label_id":"reader.chara.undo"},{"kind":"bool","key":"chara.attribute.majime","label_id":"reader.chara.majime"},{"kind":"bool","key":"chara.attribute.likeGirls","label_id":"reader.chara.likeGirls"}]},
+        {"name":"特征","name_id":"reader.sub.maker_attribute","maker_ui":"kks","maker_sex":1,"items":[{"kind":"bool","key":"chara.attribute.harapeko","label_id":"reader.chara.harapeko"},{"kind":"bool","key":"chara.attribute.choroi","label_id":"reader.chara.choroi"},{"kind":"bool","key":"chara.attribute.dokusyo","label_id":"reader.chara.dokusyo"},{"kind":"bool","key":"chara.attribute.ongaku","label_id":"reader.chara.ongaku"},{"kind":"bool","key":"chara.attribute.okute","label_id":"reader.chara.okute"},{"kind":"bool","key":"chara.attribute.friendly","label_id":"reader.chara.friendly"},{"kind":"bool","key":"chara.attribute.kireizuki","label_id":"reader.chara.kireizuki"},{"kind":"bool","key":"chara.attribute.sinsyutu","label_id":"reader.chara.sinsyutu"},{"kind":"bool","key":"chara.attribute.hitori","label_id":"reader.chara.hitori"},{"kind":"bool","key":"chara.attribute.active","label_id":"reader.chara.active"},{"kind":"bool","key":"chara.attribute.majime","label_id":"reader.chara.majime"},{"kind":"bool","key":"chara.attribute.info","label_id":"reader.chara.info"},{"kind":"bool","key":"chara.attribute.love","label_id":"reader.chara.love"},{"kind":"bool","key":"chara.attribute.talk","label_id":"reader.chara.talk"},{"kind":"bool","key":"chara.attribute.nakama","label_id":"reader.chara.nakama"},{"kind":"bool","key":"chara.attribute.nonbiri","label_id":"reader.chara.nonbiri"},{"kind":"bool","key":"chara.attribute.hinnyo","label_id":"reader.chara.hinnyo"},{"kind":"bool","key":"chara.attribute.likeGirls","label_id":"reader.chara.likeGirls"},{"kind":"bool","key":"chara.attribute.bitch","label_id":"reader.chara.bitch"},{"kind":"bool","key":"chara.attribute.mutturi","label_id":"reader.chara.mutturi"},{"kind":"bool","key":"chara.attribute.lonely","label_id":"reader.chara.lonely"}]},
+        {"name":"性格倾向","name_id":"reader.sub.maker_adk","maker_sex":0,"items":[{"kind":"spin","key":"chara.aggressive","label_id":"reader.chara.aggressive"},{"kind":"spin","key":"chara.diligence","label_id":"reader.chara.diligence"},{"kind":"spin","key":"chara.kindness","label_id":"reader.chara.kindness"}]},
+        {"name":"兴趣","name_id":"reader.sub.maker_interest","maker_ui":"kks","maker_sex":1,"items":[{"kind":"bool","key":"chara.interest.0","label_id":"reader.chara.interest_0"},{"kind":"bool","key":"chara.interest.1","label_id":"reader.chara.interest_1"},{"kind":"bool","key":"chara.interest.2","label_id":"reader.chara.interest_2"},{"kind":"bool","key":"chara.interest.3","label_id":"reader.chara.interest_3"},{"kind":"bool","key":"chara.interest.4","label_id":"reader.chara.interest_4"}]}
+      ]
+    },
+    {
+      "name": "設定／介面",
+      "name_id": "reader.page.maker_system",
+      "tab": 3,
+      "subs": [
+        {"name":"人物檔案","name_id":"reader.sub.maker_files","builder":"maker_files"},
+        {"name":"卡面重拍","name_id":"reader.sub.card_face","builder":"card_face"},
+        {"name":"遊戲目錄","name_id":"reader.page.game_root","builder":"game_root"},
+        {"name":"介面更新率","name_id":"reader.page.ui_rate","builder":"ui_rate"},
+        {"name":"介面風格","name_id":"reader.page.ui_set","builder":"ui_set"},
+        {"name":"進階表情與語音","name_id":"reader.page.maker_expression_tools","sources":[{"drawer":"Expression"}]},
+        {"name":"進階動作","name_id":"reader.page.maker_motion_tools","sources":[{"drawer":"Animation"}]},
+        {"name":"光影","name_id":"reader.page.lighting","sources":[{"drawer":"Lighting"}]},
+        {"name":"角色風格","name_id":"reader.page.character_style","sources":[{"widget":"style_box"}],"bone_category":"style"},
+        {"name":"物理","name_id":"reader.page.physics","sources":[{"rows":"physics"}],"pickers":{"targets":[],"properties":["physics."]}},
+        {"name":"介面","name_id":"reader.page.interface","items":[{"widget":"font_size_row"},{"kind":"choice","key":"reader.lang","label_id":"reader.settings.language"},{"kind":"note","label_id":"reader.settings.language_scope"}]}
+      ]
+    },
+    {
+      "name": "人物卡總欄",
+      "name_id": "reader.page.card_wall",
+      "tab": 1,
+      "subs": [
+        {"name":"人物卡","name_id":"reader.sub.character_card","sources":[{"widget":"card_col"}]},
+        {"name":"配種","name_id":"reader.sub.breeding","builder":"breed"}
+      ]
+    },
+    {
+      "name": "衣服卡總欄",
+      "name_id": "reader.page.clothes_wall",
+      "tab": 2,
+      "subs": [
+        {"name":"服裝卡","name_id":"reader.sub.outfit_card","sources":[{"named":"OkClothesRow"}],"builder":"okclothes_grid"}
+      ]
+    },
+    {
+      "name": "材質貼圖",
+      "name_id": "reader.page.textures",
+      "subs": [
+        {"name":"材質貼圖","name_id":"reader.sub.textures","builder":"textures"}
+      ]
+    }
+  ]
+}

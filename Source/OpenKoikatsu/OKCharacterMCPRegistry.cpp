@@ -1,12 +1,13 @@
 #include "OKCharacterMCPRegistry.h"
 #include "OKCharacterController.h"
 #include "OKShapeSlider.h"
-#include "OKShapeDefaults.h"
 #include "OKBoneControls.h"
 #include "OKPropertyInput.h"
 #include "OKReaderMods.h"
 #include "OKReaderCharaInfo.h"
+#include "OKReaderText.h"
 #include "OKReaderAccessoryOps.h"
+#include "OKReaderUi.h"
 #include "KKPreviewActor.h"
 #include "ok_extract.h"
 #include "Blueprint/WidgetTree.h"
@@ -102,22 +103,27 @@ static FObject BoneData(FObject M,const FString& Name,int32 Outfit)
   const auto& C=O->GetArrayField(TEXT("coord"));const int32 Index=C.Num()==1?0:Outfit;return C.IsValidIndex(Index)?C[Index]->AsObject():nullptr;}
  return nullptr;
 }
-static double BoneValue(FObject Data,int32 Axis)
+static double BoneValue(FObject Data,int32 Axis,bool bMaker)
 {
  if(!Data)return Axis>=4?0:1;if(Axis==3)return Data->GetNumberField(TEXT("length"));
- const auto& V=Data->GetArrayField(Axis>=7?TEXT("rot"):Axis>=4?TEXT("pos"):TEXT("scale"));return V[Axis<0?0:Axis>=4?(Axis-4)%3:Axis]->AsNumber();
+ const auto& V=Data->GetArrayField(Axis>=7?TEXT("rot"):Axis>=4?TEXT("pos"):TEXT("scale"));
+ if(bMaker&&Axis==-1)return (V[0]->AsNumber()+V[1]->AsNumber()+V[2]->AsNumber())/3.;
+ return V[Axis<0?0:Axis>=4?(Axis-4)%3:Axis]->AsNumber();
 }
 FRows Parameters(UOKCharacterController* G)
 {
  FRows Rows;auto Add=[&](FObject P){Rows.Add(MakeShared<FJsonValueObject>(P));};
+ const bool bMakerLayout=OKReaderUi::Active().Style.bMakerLayout;
  for(bool Body:{true,false}){const auto& Values=Body?G->Selected.Body.ShapeValueBody:G->Selected.Face.ShapeValueFace;
-  for(int32 I=0;I<(Body?44:52);++I){FString L;for(auto S:G->ShapeSliders)if(S&&S->bBody==Body&&S->Index==I){L=Label(S);break;}
-   auto P=Number(FString::Printf(TEXT("shape.%s.%d"),Body?TEXT("body"):TEXT("face"),I),L,Values.IsValidIndex(I)?Values[I]:.5,0,1,OKShapeDefaults::Value(G->Selected.Sex,Body,I));
-   // The maker's range for every body／face slider (ConvertTextFromRate(0,100,…) on all 241): the API value is 0..1,
-   // shown 0..100 in whole points. display_scale／unit are for the screen only. 0..1 is the slider, not the data:
-   // ChaControl.SetShapeBodyValue／SetShapeFaceValue never clamp, and ABMX／slider unlocker cards hold values outside.
-   // So no limit_min／limit_max here: any finite value is accepted and kept as sent (never clamped), and a value outside
-   // 0..1 is marked out_of_range below. The default is the reset target of this character's sex (OKShapeDefaults).
+  for(int32 I=0;I<(Body?44:52);++I){
+   FString L;float Min=0.f,Max=1.f;
+   for(auto S:G->ShapeSliders)if(S&&S->bBody==Body&&S->Index==I){
+    L=Label(S);
+    if(bMakerLayout){Min=S->GetMinValue();Max=S->GetMaxValue();}
+    break;
+   }
+   auto P=Number(FString::Printf(TEXT("shape.%s.%d"),Body?TEXT("body"):TEXT("face"),I),L,Values.IsValidIndex(I)?Values[I]:.5,Min,Max,G->ShapeDefault(Body,I));
+   // The visible slider has a soft range. Cards and semantic edits may carry any finite value.
    P->SetNumberField(TEXT("step"),0.01);P->SetNumberField(TEXT("decimals"),2);P->SetNumberField(TEXT("display_scale"),100);P->SetStringField(TEXT("unit"),TEXT("%"));
    P->RemoveField(TEXT("limit_min"));P->RemoveField(TEXT("limit_max"));
    P->SetStringField(TEXT("category"),Body?TEXT("body"):TEXT("face"));Add(P);}
@@ -132,10 +138,15 @@ FRows Parameters(UOKCharacterController* G)
  for(FString& Name:Missing)Name.TrimStartAndEndInline();
  if(G->PreviewActor&&G->PreviewActor->Session.IsOpen())for(int32 I=0;I<G->PreviewActor->Session.SkelBoneCount();++I){OkBoneView V{};if(G->PreviewActor->Session.SkelBoneAt(I,V)&&V.name)Available.Add(UTF8_TO_TCHAR(V.name));}
  for(const FString& Name:Missing)if(!Name.IsEmpty())Available.Remove(Name);
+ const FString& UiName=OKReaderUi::Active().Name;
+ const bool bOriginalMaker=UiName==TEXT("kk")||UiName==TEXT("kks");
  TSet<FString> Seen;
  for(const auto& Def:OKBoneControls)for(const FString Name:{FString(Def.Bone),FString(Def.Right)}){
   if(Name.IsEmpty())continue;const FString Key=TEXT("bone.")+Name+TEXT(".")+AxisName(Def.Axis);if(Seen.Contains(Key))continue;Seen.Add(Key);
-  auto P=Number(Key,Def.Label,BoneValue(BoneData(M,Name,G->OutfitIndex),Def.Axis),Def.Min,Def.Max,Def.Axis>=4?0:1);
+  const bool bStandard=&Def < OKBoneControls+OKMakerStandardBoneControlCount||
+   (Def.Axis<=3&&FCString::Strcmp(Def.Category,TEXT("BodyHands"))==0);
+  const float Max=bOriginalMaker&&G->bMakerBoneRaisedLimits&&bStandard?2.f*Def.Max:Def.Max;
+  auto P=Number(Key,Def.Label,BoneValue(BoneData(M,Name,G->OutfitIndex),Def.Axis,bOriginalMaker),Def.Min,Max,Def.Axis>=4?0:1);
   P->SetStringField(TEXT("category"),Def.Category);P->SetStringField(TEXT("bone"),Name);P->SetNumberField(TEXT("axis"),Def.Axis);P->SetBoolField(TEXT("coordinate_specific"),FString(Def.Category)==TEXT("BodySkirtScl"));
   P->SetBoolField(TEXT("supported"),M.IsValid()&&Available.Contains(Name));P->SetStringField(TEXT("unit"),Def.Axis>=7?TEXT("degrees"):Def.Axis>=4?TEXT("source_units"):TEXT("multiplier"));
   if(!Available.Contains(Name))P->SetStringField(TEXT("unsupported_reason"),TEXT("Bone absent from current character skeleton"));Add(P);
@@ -217,6 +228,24 @@ bool SetParameters(UOKCharacterController* G,const FRows& Edits,FString& Error)
   if(!P||Seen.Contains(Key)){Error=TEXT("Unknown or duplicate key: ")+Key;return false;}Seen.Add(Key);if(!Validate(*P,(*O)->TryGetField(TEXT("value")),Error)){Error+=TEXT(": ")+Key;return false;}
  }
  // The values written are the normalized ones (rounded to decimals, wrapped), not what was sent.
+ int32 InterestCount=0;
+ for(const int32 Slot:G->Selected.MakerInterests)
+ {
+  const auto* Row=Catalog.Find(FString::Printf(TEXT("chara.interest.%d"),Slot));
+  bool bVisible=true;
+  if(Row)(*Row)->TryGetBoolField(TEXT("visible"),bVisible);
+  InterestCount+=Row&&bVisible;
+ }
+ for(const auto& Edit:Edits)
+ {
+  const auto Row=Edit->AsObject();
+  const FString Key=Row->GetStringField(TEXT("key"));
+  if(!Key.StartsWith(TEXT("chara.interest.")))continue;
+  const bool bBefore=Catalog[Key]->GetBoolField(TEXT("value"));
+  const bool bAfter=Row->GetBoolField(TEXT("value"));
+  InterestCount+=int32(bAfter)-int32(bBefore);
+  if(InterestCount>G->Selected.MakerInterests.Num()){Error=OKReaderT(TEXT("reader.chara.interest_limit"));return false;}
+ }
  FRows Normalized;
  for(auto E:Edits){auto O=E->AsObject();const auto V=O->TryGetField(TEXT("value"));double Out;FString Ignored;
   if(V&&V->Type==EJson::Number&&NormalizeNumber(Catalog[O->GetStringField(TEXT("key"))],V->AsNumber(),Out,Ignored)&&Out!=V->AsNumber())
@@ -249,7 +278,7 @@ bool SetParameters(UOKCharacterController* G,const FRows& Edits,FString& Error)
   else if(OKReaderMods::IsAccessorySlotKey(Key))OKReaderMods::SetAccessorySlot(G,int32(V->AsNumber()));
   // chara.*: straight into the card the save writes. A refusal here is reported like a mod control's.
   else if(OKReaderCharaInfo::IsKey(Key)){FString CharaError;if(!OKReaderCharaInfo::Set(G,Key,V,CharaError))UE_LOG(LogTemp,Warning,TEXT("%s: %s"),*Key,*CharaError);}
-  else if(OKReaderAccessoryOps::IsStepKey(Key)){FString StepError;if(!OKReaderAccessoryOps::SetStep(Key,V,StepError))UE_LOG(LogTemp,Warning,TEXT("%s: %s"),*Key,*StepError);}
+  else if(OKReaderAccessoryOps::IsStepKey(Key)){FString StepError;if(!OKReaderAccessoryOps::SetStep(G,Key,V,StepError))UE_LOG(LogTemp,Warning,TEXT("%s: %s"),*Key,*StepError);}
   else if(!Key.StartsWith(TEXT("bone."))&&!Key.StartsWith(TEXT("pregnancy.")))G->SetEditorProperty(Key,V);
  }
  for(auto E:Normalized)OKReaderMods::PropertyChanged(G,E->AsObject()->GetStringField(TEXT("key")));	// reader.property_change

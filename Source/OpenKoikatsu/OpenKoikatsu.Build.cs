@@ -42,7 +42,7 @@ public class OpenKoikatsu : ModuleRules
             "KKRuntimePose"
 		});
 
-		PrivateDependencyModuleNames.AddRange(new string[] { "RenderCore", "RHI", "Renderer", "KKCrowdGpuPacking", "OKHGShading", "ImageCore", "ProceduralMeshComponent", "MeshDescription", "StaticMeshDescription", "Niagara", "NiagaraCore", "NavigationSystem", "AIModule", "HTTP", "HTTPServer", "OKPhysXSecondary", "OKStudio", "OKModding", "OKModDream", "CityEnvironment", "MoviePlayer", "DreamGUI", "DreamGUIInput", "DreamGUIControls", "DreamGUIRenderer", "DreamGUIExtensions", "DreamTween" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "ApplicationCore", "RenderCore", "RHI", "Renderer", "KKCrowdGpuPacking", "OKHGShading", "ImageCore", "ProceduralMeshComponent", "MeshDescription", "StaticMeshDescription", "Niagara", "NiagaraCore", "NavigationSystem", "AIModule", "HTTP", "HTTPServer", "OKPhysXSecondary", "OKStudio", "OKModding", "OKModDream", "CityEnvironment", "MoviePlayer", "DreamGUI", "DreamGUIInput", "DreamGUIControls", "DreamGUIRenderer", "DreamGUIExtensions", "DreamTween" });
 		PrivateIncludePaths.Add(System.IO.Path.Combine(EngineDirectory,"Source/Runtime/Renderer/Private"));
         PrivateIncludePaths.Add(System.IO.Path.Combine(EngineDirectory,"Source/Runtime/Renderer/Internal"));
   PrivateIncludePaths.Add(System.IO.Path.Combine(EngineDirectory,"Source/Runtime/Engine/Internal"));

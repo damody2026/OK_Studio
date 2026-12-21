@@ -22,6 +22,7 @@
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Engine/Texture2D.h"
+#include "HAL/PlatformApplicationMisc.h"
 #include "ImageUtils.h"
 #include "Misc/Paths.h"
 #include "Core/Components/DreamWidget.h"
@@ -140,7 +141,17 @@ void UOKReaderScreen::AddModCategory()
 			const UOKCharacterController* C=Weak.Get();const AKKPreviewActor* A=C?C->PreviewActor.Get():nullptr;
 			if(!A){Line(OKReaderT(TEXT("reader.mods.absent_no_card")));return;}
 			if(A->MissingMods.IsEmpty()){Line(OKReaderT(TEXT("reader.mods.absent_none")));return;}
-			Line(OKReaderMsg(TEXT("reader.mods.absent_head"),OKReaderArgs(TEXT("count"),A->MissingMods.Num())));
+			const FString Heading=OKReaderMsg(TEXT("reader.mods.absent_head"),OKReaderArgs(TEXT("count"),A->MissingMods.Num()));
+			const FString Report=Heading+TEXT("\r\n")+FString::Join(A->MissingMods,TEXT("\r\n"));
+			MakeOwnButton(Page,OKReaderT(TEXT("reader.mods.absent_copy")),[Weak,Report]()
+			{
+				FPlatformApplicationMisc::ClipboardCopy(*Report);
+				if(UOKCharacterController* Reader=Weak.Get())
+				{
+					Reader->ScreenNote(1,3.f,FColor::Green,OKReaderT(TEXT("reader.mods.absent_copied")));
+				}
+			});
+			Line(Heading);
 			for(const FString& M:A->MissingMods)Line(M);	// a GUID is an identity: shown as it is, never translated
 			Line(OKReaderT(TEXT("reader.load.install_mods")));
 		};

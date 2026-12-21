@@ -1,0 +1,291 @@
+// Palette for the character editor.
+
+resources {
+    Color Base       = #252139
+    Color Surface    = #252139
+    Color Raised     = #3B3353
+    Color Sunken     = #332B49
+    Color Edge       = #8578A0
+    Color EdgeStrong = #F5EFFC
+    Color Ink        = #F5EFFC
+    Color InkSoft    = #BEB3D1
+    Color InkFaint   = #BEB3D1
+    Color Accent     = #CAADFF
+    Color AccentSoft = #5D4C7B
+    Color AccentGlow = #00000000
+    Color AccentEdge = #CAADFF
+    Color OnAccent   = #15202D
+    Color Good       = #F5EFFC
+    Color Bad        = #F5EFFC
+    Color Warn       = #F5EFFC
+    Color Common     = #BEB3D1
+    Color Uncommon   = #F5EFFC
+    Color Rare       = #F5EFFC
+    Color Epic       = #F5EFFC
+    Color Legendary  = #CAADFF
+    Color Glass      = #EDEEF0E0
+    Color GlassFlat  = #EDEEF0F5
+    Color Scrim      = #252139
+    Color Shadow     = #16161600
+    Number SizeCaption = 11
+    Number SizeBody    = 14
+    Number SizeLead    = 12
+    Number SizeTitle   = 16
+    Number SizeHeading = 24
+    Number SizeDisplay = 34
+    Number Gap1 = 4
+    Number Gap2 = 8
+    Number Gap3 = 12
+    Number Gap4 = 16
+    Number Gap5 = 24
+    Number Gap6 = 32
+    Number Gap7 = 48
+    Number Gap8 = 64
+    Number RadiusSmall = 0
+    Number Radius      = 0
+    Number RadiusLarge = 0
+    Number EdgeWidth   = 1
+
+    Asset FontRegular = /DreamGUI/DefaultFont_DistanceField
+    Asset FontBold    = /DreamGUI/DefaultFont_DistanceField_Bold
+}
+
+style Display {
+    HAlign = Left
+    Font = @FontBold
+    FontSize = @SizeDisplay
+    Color = @Ink
+}
+style Heading {
+    HAlign = Left
+    Font = @FontBold
+    FontSize = @SizeHeading
+    Color = @Ink
+}
+style Title {
+    HAlign = Left
+    Font = @FontBold
+    FontSize = @SizeTitle
+    Color = @Ink
+}
+style Lead {
+    HAlign = Left
+    Font = @FontRegular
+    FontSize = @SizeLead
+    Color = @Ink
+}
+style Body {
+    HAlign = Left
+    Font = @FontRegular
+    FontSize = @SizeBody
+    Color = @Ink
+    LineHeightPercentage = 1.3
+}
+style Caption {
+    HAlign = Left
+    Font = @FontRegular
+    FontSize = @SizeCaption
+    Color = @InkSoft
+}
+style Overline {
+    HAlign = Left
+    Font = @FontRegular
+    FontSize = @SizeCaption
+    Color = @InkSoft
+    TextTransform = ToUpper
+    FontSpace = (2, 0)
+}
+style Figure {
+    HAlign = Left
+    Font = @FontBold
+    FontSize = @SizeTitle
+    Color = @Ink
+}
+style AccentText {
+    HAlign = Left
+    Font = @FontRegular
+    FontSize = @SizeBody
+    Color = @Accent
+}
+style GoodText {
+    HAlign = Left
+    Font = @FontRegular
+    FontSize = @SizeBody
+    Color = @Good
+}
+style BadText {
+    HAlign = Left
+    Font = @FontRegular
+    FontSize = @SizeBody
+    Color = @Bad
+}
+style WarnText {
+    HAlign = Left
+    Font = @FontRegular
+    FontSize = @SizeBody
+    Color = @Warn
+}
+style Label {
+    Font = @FontRegular
+    FontSize = @SizeBody
+    Color = @Ink
+    HAlign = Left
+    VAlign = Middle
+}
+style LabelOnAccent : Label {
+    Color = @OnAccent
+}
+style LabelQuiet : Label {
+    Color = @InkSoft
+}
+
+style ScreenBackdrop {
+    CornerRadius = (0, 0, 0, 0)
+    bEnableBodyGradient = false
+    BodyColor = @Base
+}
+style Panel {
+    CornerRadius = (0, 0, 0, 0)
+    bEnableBodyGradient = false
+    BodyColor = @Surface
+    bEnableBorder = true
+    BorderWidthUnitMode = Value
+    BorderWidth = @EdgeWidth
+    BorderColor = @Edge
+}
+style Card {
+    CornerRadius = (0, 0, 0, 0)
+    bEnableBodyGradient = false
+    BodyColor = @Surface
+    bEnableBorder = true
+    BorderWidthUnitMode = Value
+    BorderWidth = @EdgeWidth
+    BorderColor = @Edge
+}
+style CardSelected : Card {
+    BorderWidth = 2
+    BorderColor = @EdgeStrong
+}
+style Well {
+    CornerRadius = (0, 0, 0, 0)
+    bEnableBodyGradient = false
+    BodyColor = @Sunken
+    bEnableBorder = true
+    BorderWidthUnitMode = Value
+    BorderWidth = @EdgeWidth
+    BorderColor = @Edge
+}
+style Plate {
+    CornerRadius = (0, 0, 0, 0)
+    bEnableBodyGradient = false
+    BodyColor = @Scrim
+    bEnableBorder = true
+    BorderWidthUnitMode = Value
+    BorderWidth = @EdgeWidth
+    BorderColor = @Edge
+}
+style Chip {
+    CornerRadius = (0, 0, 0, 0)
+    BodyColor = @AccentSoft
+}
+style KeyCap {
+    CornerRadius = (0, 0, 0, 0)
+    BodyColor = @Surface
+    bEnableBorder = true
+    BorderWidthUnitMode = Value
+    BorderWidth = @EdgeWidth
+    BorderColor = @EdgeStrong
+}
+style Divider {
+    AnchorData.SizeDelta = (0, 0)
+    CornerRadius = (0, 0, 0, 0)
+    BodyColor = @Edge
+}
+style AccentBar {
+    AnchorData.SizeDelta = (0, 0)
+    CornerRadius = (0, 0, 0, 0)
+    BodyColor = @Accent
+}
+style AccentFade {
+    AnchorData.SizeDelta = (0, 0)
+    CornerRadius = (0, 0, 0, 0)
+    bEnableBodyGradient = false
+    BodyColor = @AccentGlow
+}
+style Glow {
+    CornerRadius = (0, 0, 0, 0)
+    bEnableBodyGradient = false
+    BodyColor = @AccentGlow
+}
+style ButtonPrimary {
+    StyleSource = Inline
+    Style.TransitionDuration = 0.10
+    Style.Normal = @Accent
+    Style.Hovered = #5D4C7B
+    Style.Pressed = #4D3C69
+    Style.Focused = #5D4C7B
+    Style.Disabled = @Sunken
+    Style.CornerRadius = 4
+    Style.ContentPadding = (12, 3, 12, 3)
+    Style.Height = 41
+}
+style ButtonSecondary {
+    StyleSource = Inline
+    Style.TransitionDuration = 0.10
+    Style.Normal = #3B3353
+    Style.Hovered = #5D4C7B
+    Style.Pressed = #4D3C69
+    Style.Focused = #5D4C7B
+    Style.Disabled = #1616160D
+    Style.CornerRadius = 4
+    Style.ContentPadding = (12, 3, 12, 3)
+    Style.Height = 41
+}
+style TabOn {
+    StyleSource = Inline
+    Style.TransitionDuration = 0.10
+    Style.Normal = @AccentSoft
+    Style.Hovered = @AccentSoft
+    Style.Pressed = @AccentSoft
+    Style.Focused = @AccentSoft
+    Style.CornerRadius = 4
+    Style.ContentPadding = (9, 3, 9, 3)
+    Style.Height = 41
+}
+style TabOff {
+    StyleSource = Inline
+    Style.TransitionDuration = 0.10
+    Style.Normal = #16161600
+    Style.Hovered = #5D4C7B
+    Style.Pressed = #4D3C69
+    Style.Focused = #5D4C7B
+    Style.CornerRadius = 4
+    Style.ContentPadding = (9, 3, 9, 3)
+    Style.Height = 41
+}
+style Meter {
+    StyleSource = Inline
+    Style.TrackColor = @Edge
+    Style.FillColor = @EdgeStrong
+    Style.CornerRadius = 4
+    Style.Height = 8
+}
+style MeterGood : Meter {
+    Style.FillColor = @Good
+}
+style MeterBad : Meter {
+    Style.FillColor = @Bad
+}
+style MeterWarn : Meter {
+    Style.FillColor = @Warn
+}
+
+style FillParent {
+    AnchorData.AnchorMin = (0, 0)
+    AnchorData.AnchorMax = (1, 1)
+    AnchorData.SizeDelta = (0, 0)
+}
+style FillSlot {
+    AnchorData.SizeDelta = (0, 0)
+    @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill }
+}

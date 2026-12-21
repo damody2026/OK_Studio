@@ -230,7 +230,7 @@ public:
 
 	void MarkShapeDirty(const TArray<float>& Face, const TArray<float>& Body);
 	void SetPoseMode(int32 Mode);
-	bool SetGameAnimation(const FString& ClipName, bool bPublishFrame = true);
+	bool SetGameAnimation(const FString& ClipName, bool bPublishFrame = true, const FString& NativeMakerRoot = FString());
 	bool PreparePlaybackMaterials(bool Wait=true);
  static bool PreparePreviewMaterialParents(bool Save=false);
  // Loads the preview parents and starts their shader maps (a reader calls it while idle, so the first card's
@@ -1059,7 +1059,10 @@ public:
     // <Parent>_Fg parents (her hair meshes draw into custom depth / stencil ForegroundStencil),
     // and what UpdateForegroundHair last saw (component count, ok.ForegroundThrough / ok.ForegroundNear).
     TArray<TWeakObjectPtr<class UMaterialInstanceDynamic>> ForegroundFaceMaterials;TSet<int32> ForegroundHairParts;
+    TSet<TWeakObjectPtr<class UMaterialInstanceDynamic>> ForegroundBrowMaterials;
+    bool bForegroundEyesEnabled=true,bForegroundBrowsEnabled=true;
     uint8 ForegroundStencil=0;int32 ForegroundSeenComponents=-1;float ForegroundSeenThrough=-1.f,ForegroundSeenNear=-1.f;
+    void SetMakerFaceForeground(bool bEyes,bool bBrows);
     void UpdateForegroundHair();
     // The occlusion depth the _Fg parents ask "is the thing in front of this eye really hair?" with
     // (__OK_ForegroundOcclusion): her own body from the player camera with her hair left out, so an eye shows through

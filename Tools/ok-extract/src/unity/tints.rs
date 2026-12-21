@@ -113,6 +113,13 @@ pub fn apply_body_create_colors_sampled(
 pub fn apply_body_create_colors_rgba(
     out:&mut image::RgbaImage,mask:&image::RgbaImage,skin:[f32;4],sub:[f32;4],nail:[f32;4],main_srgb:bool,
 )->Option<()> {
+    apply_body_create_colors_and_paint(out, mask, skin, sub, nail, main_srgb, None)
+}
+
+pub(crate) fn apply_body_create_colors_and_paint(
+    out: &mut image::RgbaImage, mask: &image::RgbaImage, skin: [f32; 4], sub: [f32; 4], nail: [f32; 4],
+    main_srgb: bool, paint: Option<&crate::body_paint::BodyPaint>,
+) -> Option<()> {
     let (w, h) = out.dimensions();
     let (mw, mh) = mask.dimensions();
     if w == 0 || h == 0 || mw == 0 || mh == 0 {
@@ -133,11 +140,18 @@ pub fn apply_body_create_colors_rgba(
                 let sub_weight=m[1]*sub[3];
                 let nail_weight=m[2];
                 let p=&mut line[x*4..x*4+4];
-                for c in 0..4 {
+                let mut color: [f32; 4] = std::array::from_fn(|c| {
                     let sub_tint = 1.0 + sub_weight * (sub_l[c] - 1.0);
-                    let nail_tint = 1.0 + nail_weight * (nail_l[c] - 1.0);
                     let base=if c<3 {base_lut[p[c] as usize]} else {raw_lut[p[c] as usize]};
-                    let value=base * skin_l[c] * sub_tint * nail_tint;
+                    base * skin_l[c] * sub_tint
+                });
+                if let Some(paint) = paint {
+                    // The base bundle decoder's row zero is Unity v=0 here. The final body Blit reverses it.
+                    paint.colors_at([(x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32], &mut color);
+                }
+                for c in 0..4 {
+                    let nail_tint = 1.0 + nail_weight * (nail_l[c] - 1.0);
+                    let value = color[c] * nail_tint;
                     let value=if c<3 {crate::linear_channel_to_srgb(value)}else{value};
                     p[c]=(value*255.).clamp(0.,255.).round() as u8;
                 }

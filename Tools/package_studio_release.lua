@@ -430,7 +430,13 @@ DIRTY_AT_PREFLIGHT = {}
   -- by starting the reader, because a missing set does not crash it, it quietly falls back (2026-11-28: with no page
   -- file every set answered `builtin, 49 pages`). Keep this list following `OKReaderUi::Sets()`; `legacy` has no
   -- content of its own (it is the old UMG gallery) so it is not here.
-  for _, set in ipairs({ { content = "Reader", pages = "pages.json" }, { content = "ReaderSwiss", pages = "pages.swiss.json" } }) do
+  for _, set in ipairs({
+    { content = "Reader", pages = "pages.json" },
+    { content = "ReaderSwiss", pages = "pages.swiss.json" },
+    { content = "ReaderIndustrial", pages = "pages.json" },
+    { content = "ReaderKK", pages = "pages.maker.json" },
+    { content = "ReaderKKS", pages = "pages.maker.json" },
+  }) do
     need(stage_rel .. "/Windows/OpenKoikatsu/Config/ReaderEditor/" .. set.pages, "reader UI set page definition missing")
     -- The .dui tree is cooked into the pak, so the file to look at is the staging manifest that lists what went in.
     local mf = path.join(out, stage_rel, "Windows/Manifest_UFSFiles_Win64.txt")

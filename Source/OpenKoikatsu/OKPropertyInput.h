@@ -16,6 +16,7 @@ public:
  FString Key;
  int32 Generation=0;
  bool bBoolean=false;
+ float DisplayScale=1.f;
  UFUNCTION() void Changed(float NewValue);
 };
 UCLASS()
@@ -35,6 +36,7 @@ public:
  FString Key;
  /** 一整組顏色（`<prefix>.0..3`）的重設：四個通道一起退回卡片的值，空字串代表這顆只管 `Key`。 */
  FString ColourPrefix;
+ TOptional<float> MakerDefault;
  UFUNCTION() void Reset();
 };
 /**

@@ -51,6 +51,54 @@ pub(crate) fn me_object_type(role: &str) -> Option<i32> {
     }
 }
 
+/// Hair and character properties are shared across outfits.
+pub(crate) fn me_coordinate(object_type: i32, outfit: i32) -> i32 {
+    if matches!(object_type, 1 | 2) { outfit } else { 0 }
+}
+
+thread_local! { static MAKER_RENDERER_DEFAULTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+pub(crate) fn with_maker_renderer_defaults<T>(read: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) { MAKER_RENDERER_DEFAULTS.set(self.0); }
+    }
+    let _restore = Restore(MAKER_RENDERER_DEFAULTS.replace(true));
+    read()
+}
+
+pub(crate) fn maker_renderer_defaults_requested() -> bool { MAKER_RENDERER_DEFAULTS.get() }
+
+pub(crate) fn maker_renderer_defaults_key(name: &str) -> String {
+    format!("_OKMakerRendererDefaults/{name}")
+}
+
+pub(crate) fn apply_character_renderer_modes(parts: &mut [crate::session::SessionPart], card: &crate::card::CardInfo, outfit: i32) {
+    if card.me_renderer_modes.is_empty() { return; }
+    for part in parts {
+        let Some(object) = me_object_type(&part.role) else { continue };
+        let Some(slot) = me_slot(&part.role, part.source_property.as_deref()) else { continue };
+        let coordinate = me_coordinate(object, outfit);
+        let mode = |property| part.source_renderer_names.iter().find_map(|name|
+            card.me_renderer_modes.get(&(object, coordinate, slot, name.to_ascii_lowercase(), property)).copied());
+        let (shadow, receive, normals, offscreen) = (mode(1), mode(2), mode(3), mode(4));
+        if let Some(material) = part.source_material.as_mut() {
+            for (name, value) in [("_OKRendererShadowMode", shadow), ("_OKRendererReceiveShadows", receive),
+                ("_OKRendererUpdateWhenOffscreen", offscreen)] {
+                if let Some(value) = value { material.floats.insert(name.into(), value as f32); }
+            }
+        }
+        if normals == Some(1) && !part.weights.is_empty() {
+            if !part.positions.is_empty() {
+                part.normals = crate::pregnancy::recalculate_normals(&part.positions, &part.indices, &part.normals);
+            }
+            if !part.rest_positions.is_empty() {
+                part.rest_normals = crate::pregnancy::recalculate_normals(&part.rest_positions, &part.indices, &part.rest_normals);
+            }
+        }
+    }
+}
+
 /// Material Editor `Enabled=0` for every renderer of this mesh.
 pub(crate) fn me_hides_mesh(
     off: Option<&std::collections::HashSet<(i32, i32, i32, String)>>,
@@ -71,7 +119,7 @@ pub(crate) fn me_hides_mesh(
     let Some(slot) = me_slot(role, property) else {
         return false;
     };
-    let coord = if ot == 4 { 0 } else { outfit };
+    let coord = me_coordinate(ot, outfit);
     let names: Vec<String> = if mesh.renderer_names.is_empty() {
         vec![mesh.name.to_ascii_lowercase()]
     } else {
@@ -146,7 +194,7 @@ pub(crate) fn me_texture<'a>(
         && !native_item_has_texture_property(tex_property) {return None;}
     let ot = me_object_type(role)?;
     let slot = me_slot(role, property)?;
-    let coord = if ot == 4 { 0 } else { outfit };
+    let coord = me_coordinate(ot, outfit);
     let mut mats = Vec::new();
     if let Some(mat) = mesh.mat.as_ref() {
         let key = crate::card::me_mat_key(&mat.name);
@@ -154,7 +202,7 @@ pub(crate) fn me_texture<'a>(
             mats.push(key);
         }
     }
-    if ot == 4 {
+    if ot == 4 && !mats.iter().any(|name|name.contains(".mecopy")) {
         for n in me_face_mat_names(&mesh.name) {
             if !mats.iter().any(|m| m == &n) {
                 mats.push(n);
@@ -386,7 +434,7 @@ pub(crate) fn set_selected_hair_gloss(meshes: &mut [ExtractedMesh], gloss: Optio
 
 /// Character.UpdateGlobalShader loads the selected mt_ramp texture from the
 /// system graphic settings. The GUID resolves Sideloader ramp replacements.
-pub(crate) fn configured_ramp_png(game_root: &Path, vanilla: &ChaListCatalog) -> Option<Vec<u8>> {
+pub(crate) fn configured_ramp_selection(game_root: &Path) -> Option<(i32, String)> {
     fn tag<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
         let start = format!("<{name}>");
         let end = format!("</{name}>");
@@ -395,7 +443,11 @@ pub(crate) fn configured_ramp_png(game_root: &Path, vanilla: &ChaListCatalog) ->
     }
     let xml = crate::gamefs::read_to_string(game_root.join("UserData/config/system.xml")).ok()?;
     let id: i32 = tag(&xml, "rampId")?.parse().ok()?;
-    let guid = tag(&xml, "rampGUID").unwrap_or_default();
+    Some((id, tag(&xml, "rampGUID").unwrap_or_default().to_owned()))
+}
+
+pub(crate) fn configured_ramp_png(game_root: &Path, vanilla: &ChaListCatalog) -> Option<Vec<u8>> {
+    let (id, guid) = configured_ramp_selection(game_root)?;
     // The same setting gives the same ramp: reading its zipmod again on every open cost ~0.5 s.
     type RampMemo = std::sync::Mutex<Vec<(String, Option<Vec<u8>>)>>;
     static MEMO: RampMemo = std::sync::Mutex::new(Vec::new());
@@ -404,7 +456,7 @@ pub(crate) fn configured_ramp_png(game_root: &Path, vanilla: &ChaListCatalog) ->
     if let Some((_, hit)) = MEMO.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, _)| *k == memo_key && !crate::tree_answers::recording()) {
         return hit.clone();
     }
-    let found = configured_ramp_png_uncached(game_root, vanilla, id, guid);
+    let found = configured_ramp_png_uncached(game_root, vanilla, id, &guid);
     let mut memo = MEMO.lock().unwrap_or_else(|e| e.into_inner());
     if memo.len() >= 16 { memo.remove(0); }
     memo.push((memo_key, found.clone()));
@@ -413,7 +465,8 @@ pub(crate) fn configured_ramp_png(game_root: &Path, vanilla: &ChaListCatalog) ->
 pub(crate) fn configured_ramp_png_uncached(game_root: &Path, vanilla: &ChaListCatalog, id: i32, guid: &str) -> Option<Vec<u8>> {
     if !guid.is_empty() {
         let wanted = std::collections::HashSet::from([guid.to_string()]);
-        let index = crate::mods::find_guids(&game_root.join("mods"), Some(&wanted));
+        // The installation's lighting preference is optional and is not a dependency of the character.
+        let index = crate::mods::find_optional_guids(&game_root.join("mods"), &wanted);
         let zip = guid_path(&index, guid)?;
         // The ramp is that archive's (once per archive generation, whatever mods view a card pack makes).
         return crate::gamefs::zip_memo(&format!("ramp {id}"), zip, || {
@@ -577,7 +630,7 @@ pub(crate) fn me_material_color(
     let ot = me_object_type(role)?;
     let slot = me_slot(role, property)?;
     let mat = crate::card::me_mat_key(&mesh.mat.as_ref()?.name);
-    let coord = if ot == 4 { 0 } else { outfit };
+    let coord = me_coordinate(ot, outfit);
     map.get(&(ot, coord, slot, mat, property_name.to_ascii_lowercase())).copied()
 }
 

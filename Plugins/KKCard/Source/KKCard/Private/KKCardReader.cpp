@@ -122,6 +122,23 @@ namespace
 		Out.BirthMonth = Byte(TEXT("birthMonth"), 1);
 		Out.BirthDay = Byte(TEXT("birthDay"), 1);
 		Out.Club = Byte(TEXT("clubActivities"), 0);
+		for(const TCHAR* Name:{TEXT("weakPoint"),TEXT("aggressive"),TEXT("diligence"),TEXT("kindness")})
+			if(const FKKMsgValue* V=Root.Find(Name);V&&V->Kind==EKKMsgKind::Int)
+				Out.MakerNumbers.Add(Name,V->AsInt());
+		for(const TCHAR* Section:{TEXT("denial"),TEXT("awnser"),TEXT("attribute")})
+			if(const FKKMsgValue* Fields=Root.Find(Section);Fields&&Fields->Kind==EKKMsgKind::Map)
+				for(const auto& Field:Fields->Map)
+					if(Field.Value&&Field.Value->Kind==EKKMsgKind::Bool)
+						Out.MakerFlags.Add(FString(Section)+TEXT(".")+Field.Key,Field.Value->b);
+		if(const FKKMsgValue* Interest=Root.Find(TEXT("interest")))
+			if(const FKKMsgValue* Answers=Interest->Find(TEXT("answer"));Answers&&Answers->Kind==EKKMsgKind::Array)
+			{
+				for(const TSharedPtr<FKKMsgValue>& Answer:Answers->Array)
+				{
+					if(!Answer||Answer->Kind!=EKKMsgKind::Int){Out.MakerInterests.Reset();break;}
+					Out.MakerInterests.Add(Answer->AsInt());
+				}
+			}
 	}
 
 	void ParseCoordinate(const FKKMsgValue& Root, TArray<FKKCoordinateSlot>& Out)

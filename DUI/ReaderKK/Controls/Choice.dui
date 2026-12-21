@@ -1,0 +1,29 @@
+class /Game/UI/ReaderKK/Controls/WBP_OKChoice
+use "KKWorkbenchPreset.dui" as ui
+
+Widget Root {
+    AnchorData.SizeDelta = (300, 40)
+    + Overlay { }
+    Native.Dropdown Choice {
+        MaxVisibleItems = 14
+        StyleSource = Inline
+        Style.Height = 32
+        Style.CornerRadius = 4
+        Style.FaceNormal = @ui.Sunken
+        Style.FaceHovered = @ui.Edge
+        Style.FacePressed = @ui.Edge
+        Style.FaceFocused = @ui.Edge
+        Style.FaceDisabled = @ui.Sunken
+        Style.TextColor = @ui.Ink
+        Style.ArrowColor = @ui.InkSoft
+        Style.ListBackground = @ui.Surface
+        Style.ItemHeight = 28
+        Style.ItemHovered = @ui.Sunken
+        Style.ItemFocused = @ui.Edge
+        Style.ItemDisabled = @ui.Sunken
+        Style.CheckColor = @ui.Accent
+        Style.FontSize = @ui.SizeBody
+        Style.TransitionDuration = 0.12
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill }
+    }
+}

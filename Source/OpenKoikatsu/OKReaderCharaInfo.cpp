@@ -2,11 +2,25 @@
 
 #include "OKCharacterController.h"
 #include "OKReaderText.h"
+#include "OKReaderUi.h"
+#include "KKGameRoot.h"
+#include "HAL/FileManager.h"
 #include "Components/EditableTextBox.h"
+#include "Containers/StringConv.h"
 
 namespace
 {
 using FObject = TSharedPtr<FJsonObject>;
+
+bool ShowKksAddonInterest(const UOKCharacterController& G)
+{
+	const FString Root=G.OpenedGameRoot.IsEmpty()?UKKGameRoot::UserOrDefaultRoot():G.OpenedGameRoot;
+	if(Root.IsEmpty())return true;
+	IFileManager& Files=IFileManager::Get();
+	// A full KKS installation exposes the add01 manifest. A standalone card or resource subset has no manifest inventory.
+	const bool bFullInstall=Files.FileExists(*(Root/TEXT("KoikatsuSunshine.exe")))||Files.FileExists(*(Root/TEXT("KoikatuSunshine.exe")));
+	return !bFullInstall||Files.FileExists(*(Root/TEXT("abdata/add01")));
+}
 
 // A row the page items and the MCP both understand: see OKCharacterMCPRegistry::Validate for what each kind accepts.
 FObject Base(const FString& Key, const FString& LabelId, bool bSupported)
@@ -63,6 +77,14 @@ FObject Number(const FString& Key, const FString& LabelId, double Value, double 
 	return P;
 }
 
+FObject Flag(const FString& Field,const FString& LabelId,bool bValue,bool bSupported)
+{
+	auto P=Base(TEXT("chara.")+Field,LabelId,bSupported);
+	P->SetStringField(TEXT("kind"),TEXT("bool"));
+	P->SetBoolField(TEXT("value"),bValue);
+	return P;
+}
+
 // The 40 heroine voices are this project's own names for personality 0..39 (reader.voice.cNN, already used by the
 // speech panel). A male card's personality numbering is the game's own and we have no names for it, so there the
 // row is a plain number instead of a made-up list.
@@ -114,6 +136,17 @@ int32 OKReaderCharaInfo::DaysInMonth(int32 Month)
 	return Days[FMath::Clamp(Month, 1, 12) - 1];
 }
 
+int32 OKReaderCharaInfo::TextLimit(const UOKCharacterController* G,const FString& Key)
+{
+	if(!G||!OKReaderUi::Active().Style.bMakerLayout)return 0;
+	const EKKCardKind Kind=G->Selected.Header.Kind;
+	if(Kind!=EKKCardKind::KK&&Kind!=EKKCardKind::KKS)return 0;
+	// CustomInputNameWindow and CustomInputNickNameWindow bind Unity InputFields in the Maker scene.
+	if(Key==TEXT("chara.lastname")||Key==TEXT("chara.firstname"))return 8;
+	if(Key==TEXT("chara.nickname"))return Kind==EKKCardKind::KK?6:8;
+	return 0;
+}
+
 bool OKReaderCharaInfo::IsKey(const FString& Key)
 {
 	return Key.StartsWith(TEXT("chara."));
@@ -128,21 +161,37 @@ TArray<TSharedPtr<FJsonValue>> OKReaderCharaInfo::Rows(UOKCharacterController* G
 	}
 	const bool bOpen = CardOpen(G);
 	const FKKCharacterFile& C = G->Selected;
+	const bool bMaker=OKReaderUi::Active().Style.bMakerLayout;
+	const bool bFemale=C.Sex==1;
 	auto Add = [&Rows](FObject P) { Rows.Add(MakeShared<FJsonValueObject>(P)); };
 
-	Add(Text(TEXT("chara.lastname"), TEXT("reader.chara.lastname"), C.LastName, bOpen));
-	Add(Text(TEXT("chara.firstname"), TEXT("reader.chara.firstname"), C.FirstName, bOpen));
-	Add(Text(TEXT("chara.nickname"), TEXT("reader.chara.nickname"), C.Nickname, bOpen));
+	auto AddFemaleOption=[&](FObject P)
+	{
+		if(bMaker&&!bFemale)P->SetBoolField(TEXT("visible"),false);
+		Add(P);
+	};
+	for(const auto& Entry:{TPair<const TCHAR*,FString>(TEXT("lastname"),C.LastName),
+		{TEXT("firstname"),C.FirstName},{TEXT("nickname"),C.Nickname}})
+	{
+		const FString Key=FString(TEXT("chara."))+Entry.Key;
+		auto P=Text(Key,FString(TEXT("reader."))+Key,Entry.Value,bOpen);
+		if(const int32 Limit=TextLimit(G,Key);Limit>0)P->SetNumberField(TEXT("max_length"),Limit);
+		if(Key==TEXT("chara.nickname"))AddFemaleOption(P);
+		else Add(P);
+	}
 
 	if (C.Sex == 1)
 	{
-		Add(Choice(TEXT("chara.personality"), TEXT("reader.chara.personality"), C.Personality, PersonalityOptions(), bOpen));
+		auto Options=bMaker&&!G->MakerPersonalityOptions.IsEmpty()?G->MakerPersonalityOptions:PersonalityOptions();
+		if(!Options.ContainsByPredicate([&](const auto& Choice){return Choice.Key==C.Personality;}))
+			Options.Emplace(C.Personality,FString::Printf(TEXT("#%d"),C.Personality));
+		Add(Choice(TEXT("chara.personality"), TEXT("reader.chara.personality"), C.Personality, Options, bOpen));
 	}
 	else
 	{
 		auto P = Number(TEXT("chara.personality"), TEXT("reader.chara.personality"), C.Personality, 0, 39, 0, 0, bOpen);
 		P->SetStringField(TEXT("note"), OKReaderT(TEXT("reader.chara.personality_male_note")));
-		Add(P);
+		AddFemaleOption(P);
 	}
 
 	// A field the card did not carry is read as -1 and is not written back; the row then says it is not there instead
@@ -166,17 +215,63 @@ TArray<TSharedPtr<FJsonValue>> OKReaderCharaInfo::Rows(UOKCharacterController* G
 		Add(P);
 	}
 	{
-		// The number the card stores. The maker shows a name for it from the game's club table, which the reader does
-		// not read; the note says so rather than listing clubs we would have to invent.
-		auto P = Number(TEXT("chara.club"), TEXT("reader.chara.club"), FMath::Max(C.Club, 0), 0, 255, 0, 0, Carried(C.Club));
-		P->SetStringField(TEXT("note"), OKReaderT(TEXT("reader.chara.club_note")));
-		if (bOpen && C.Club < 0) P->SetStringField(TEXT("unsupported_reason"), OKReaderT(TEXT("reader.chara.absent")));
-		Add(P);
+		TArray<TPair<int32,FString>> Options=G->MakerClubOptions;
+		if(bMaker&&bFemale&&!Options.IsEmpty())
+		{
+			if(!Options.ContainsByPredicate([&](const auto& Choice){return Choice.Key==C.Club;}))
+				Options.Emplace(C.Club,FString::Printf(TEXT("#%d"),C.Club));
+			Add(Choice(TEXT("chara.club"),TEXT("reader.chara.club"),C.Club,Options,Carried(C.Club)));
+		}
+		else
+		{
+			auto P = Number(TEXT("chara.club"), TEXT("reader.chara.club"), FMath::Max(C.Club, 0), 0, 255, 0, 0, Carried(C.Club));
+			P->SetStringField(TEXT("note"), OKReaderT(TEXT("reader.chara.club_note")));
+			if (bOpen && C.Club < 0) P->SetStringField(TEXT("unsupported_reason"), OKReaderT(TEXT("reader.chara.absent")));
+			if(bMaker)P->SetBoolField(TEXT("visible"),false);
+			Add(P);
+		}
 	}
 	{
 		auto P = Number(TEXT("chara.voiceRate"), TEXT("reader.chara.voice_rate"), C.VoiceRate, 0, 1, .5, 2, bOpen);
 		P->SetNumberField(TEXT("display_scale"), 100);
 		P->SetStringField(TEXT("unit"), TEXT("%"));
+		AddFemaleOption(P);
+	}
+	for(const TCHAR* Name:{TEXT("aggressive"),TEXT("diligence"),TEXT("kindness")})
+	{
+		const int32* Value=C.MakerNumbers.Find(Name);
+		Add(Number(FString(TEXT("chara."))+Name,FString(TEXT("reader.chara."))+Name,Value?*Value:0,-5,5,0,0,bOpen&&!bFemale&&Value));
+	}
+	const int32* WeakPoint=C.MakerNumbers.Find(TEXT("weakPoint"));
+	TArray<TPair<int32,FString>> WeakPoints;
+	for(int32 I=-1;I<=5;++I)
+		WeakPoints.Emplace(I,OKReaderT(*FString::Printf(TEXT("reader.chara.weak_point_%d"),I+1)));
+	Add(Choice(TEXT("chara.weakPoint"),TEXT("reader.chara.weak_point"),WeakPoint?*WeakPoint:-1,WeakPoints,bOpen&&bFemale&&WeakPoint));
+	auto AddFlags=[&](const TCHAR* Group,std::initializer_list<const TCHAR*> Fields)
+	{
+		for(const TCHAR* Field:Fields)
+		{
+			const FString Key=FString(Group)+TEXT(".")+Field;
+			const bool* Value=C.MakerFlags.Find(Key);
+			Add(Flag(Key,FString(TEXT("reader.chara."))+Field,Value&&*Value,bOpen&&bFemale&&Value));
+		}
+	};
+	AddFlags(TEXT("denial"),{TEXT("kiss"),TEXT("aibu"),TEXT("anal"),TEXT("massage"),TEXT("notCondom")});
+	AddFlags(TEXT("awnser"),{TEXT("animal"),TEXT("eat"),TEXT("cook"),TEXT("exercise"),TEXT("study"),TEXT("fashionable"),TEXT("blackCoffee"),TEXT("spicy"),TEXT("sweet")});
+	AddFlags(TEXT("attribute"),{TEXT("hinnyo"),TEXT("harapeko"),TEXT("donkan"),TEXT("choroi"),TEXT("bitch"),TEXT("mutturi"),
+		TEXT("dokusyo"),TEXT("ongaku"),TEXT("kappatu"),TEXT("ukemi"),TEXT("friendly"),TEXT("kireizuki"),TEXT("taida"),
+		TEXT("sinsyutu"),TEXT("hitori"),TEXT("undo"),TEXT("majime"),TEXT("likeGirls"),TEXT("okute"),TEXT("active"),TEXT("info"),
+		TEXT("love"),TEXT("talk"),TEXT("nakama"),TEXT("nonbiri"),TEXT("lonely")});
+	const bool bAddonInterest=C.Header.Kind!=EKKCardKind::KKS||ShowKksAddonInterest(*G);
+	const int32 ShownInterestCount=bAddonInterest?5:4;
+	bool bFreeInterestSlot=false;
+	for(int32 Value:C.MakerInterests)bFreeInterestSlot|=Value==INDEX_NONE||(!bAddonInterest&&Value==4);
+	for(int32 I=0;I<5;++I)
+	{
+		const bool bOn=C.MakerInterests.Contains(I);
+		auto P=Flag(FString::Printf(TEXT("interest.%d"),I),FString::Printf(TEXT("reader.chara.interest_%d"),I),
+			bOn,bOpen&&bFemale&&C.Header.Kind==EKKCardKind::KKS&&I<ShownInterestCount&&(bOn||bFreeInterestSlot));
+		if(I>=ShownInterestCount)P->SetBoolField(TEXT("visible"),false);
 		Add(P);
 	}
 	return Rows;
@@ -196,6 +291,11 @@ bool OKReaderCharaInfo::Set(UOKCharacterController* G, const FString& Key, const
 	const FString Field = Key.Mid(6);
 	FString Str;
 	Value->TryGetString(Str);
+	if(const int32 Limit=TextLimit(G,Key);Limit>0&&Str.Len()>Limit)
+	{
+		const bool bSplitPair=sizeof(TCHAR)==2&&StringConv::IsHighSurrogate(Str[Limit-1]);
+		Str.LeftInline(bSplitPair?Limit-1:Limit);
+	}
 	const int32 Int = FCString::Atoi(*Str);
 
 	if (Field == TEXT("lastname")) C.LastName = Str;
@@ -218,14 +318,41 @@ bool OKReaderCharaInfo::Set(UOKCharacterController* G, const FString& Key, const
 	else if (Field == TEXT("birthMonth"))
 	{
 		C.BirthMonth = FMath::Clamp(Int, 1, 12);
-		// 31 February is not a date the maker can produce either: the day list shortens and the day follows it.
-		C.BirthDay = FMath::Clamp(C.BirthDay, 1, DaysInMonth(C.BirthMonth));
+		// CvsChara selects the first entry when the old day falls outside the new list.
+		if(C.BirthDay<1||C.BirthDay>DaysInMonth(C.BirthMonth))C.BirthDay=1;
 		// The day moved with the month, so it is an edit too, even though nobody asked for it directly.
 		Mark(EKKParameterEdit::BirthMonth); Mark(EKKParameterEdit::BirthDay);
 	}
 	else if (Field == TEXT("birthDay")) { C.BirthDay = FMath::Clamp(Int, 1, DaysInMonth(FMath::Clamp(C.BirthMonth, 1, 12))); Mark(EKKParameterEdit::BirthDay); }
-	else if (Field == TEXT("club")) { C.Club = FMath::Clamp(int32(Value->AsNumber()), 0, 255); Mark(EKKParameterEdit::Club); }
+	else if (Field == TEXT("club")) { C.Club = FMath::Clamp(Value->Type==EJson::String?Int:int32(Value->AsNumber()), 0, 255); Mark(EKKParameterEdit::Club); }
 	else if (Field == TEXT("voiceRate")) { C.VoiceRate = FMath::Clamp(float(Value->AsNumber()), 0.f, 1.f); Mark(EKKParameterEdit::VoiceRate); }
+	else if(int32* Number=C.MakerNumbers.Find(Field))
+	{
+		*Number=Field==TEXT("weakPoint")?Int:FMath::RoundToInt32(Value->AsNumber());
+		C.EditedMakerFields.Add(Field);
+	}
+	else if(bool* FlagValue=C.MakerFlags.Find(Field))
+	{
+		if(!Value->TryGetBool(*FlagValue)){Error=TEXT("Expected a boolean maker setting");return false;}
+		C.EditedMakerFields.Add(Field);
+	}
+	else if(Field.StartsWith(TEXT("interest.")))
+	{
+		int32 Interest=INDEX_NONE;
+		bool bOn=false;
+		const int32 ShownInterestCount=ShowKksAddonInterest(*G)?5:4;
+		if(C.Header.Kind!=EKKCardKind::KKS||!LexTryParseString(Interest,*Field.RightChop(9))||Interest<0||Interest>=ShownInterestCount||!Value->TryGetBool(bOn))
+		{
+			Error=TEXT("Unknown interest setting");
+			return false;
+		}
+		const int32 Existing=C.MakerInterests.IndexOfByKey(Interest);
+		if(bOn==(Existing!=INDEX_NONE))return true;
+		const int32 Slot=bOn?C.MakerInterests.IndexOfByPredicate([ShownInterestCount](int32 Value){return Value==INDEX_NONE||(ShownInterestCount==4&&Value==4);}):Existing;
+		if(Slot==INDEX_NONE){Error=OKReaderT(TEXT("reader.chara.interest_limit"));return false;}
+		C.MakerInterests[Slot]=bOn?Interest:INDEX_NONE;
+		C.bMakerInterestsEdited=true;
+	}
 	else
 	{
 		Error = TEXT("unknown character field: ") + Field;

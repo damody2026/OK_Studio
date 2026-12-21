@@ -63,8 +63,8 @@ void AOKHUD::DrawHUD()
 	// character's left, inside the 3D view between the panels, so it clears the right panel and the card's name plate at
 	// the view's bottom right; its numbers (76 px left of the line) stay off the left panel.
 	FVector Base = Foot;
-	float ViewLeft = 0.f, ViewRight = 0.f, Top = 0.f;
-	if (Gallery->ReaderScreen && Gallery->ReaderScreen->ViewSpan(FVector2D(Canvas->ClipX, Canvas->ClipY), ViewLeft, ViewRight, Top))
+	float ViewLeft = 0.f, ViewRight = 0.f, Top = 0.f, Bottom = Canvas->ClipY;
+	if (Gallery->ReaderScreen && Gallery->ReaderScreen->ViewSpan(FVector2D(Canvas->ClipX, Canvas->ClipY), ViewLeft, ViewRight, Top, &Bottom))
 	{
 		Base = Ground - Side * (72.f * Actor->GetActorScale3D().Z);
 		X = FMath::Clamp(Canvas->Project(Base).X, ViewLeft + 90.f, FMath::Max(ViewLeft + 90.f, ViewRight - 12.f));
@@ -78,16 +78,17 @@ void AOKHUD::DrawHUD()
 		const float ViewHeight = FMath::Max(1.f, Canvas->ClipY - Top);
 		if (Span > ViewHeight * 2.f) return;
 	}
-	float LastY = 0.f;
+	TOptional<float> LastY;
 	for (int32 Height = 0; Height <= 300; Height += 10)
 	{
 		const FVector At = Canvas->Project(Base + FVector(0.f, 0.f, Height));
 		if (At.Z <= 0.f) return;	// behind the camera
 		if (At.Y < Top) return;	// above: the camera bar and the notice under it
+		if (At.Y + 9.f > Bottom) continue;
 		const bool bMajor = Height % 50 == 0;
 		DrawLine(X - (bMajor ? 18.f : 9.f), At.Y, X, At.Y, Colour, bMajor ? 2.f : 1.f);
 		if (bMajor) DrawText(FString::Printf(TEXT("%d cm"), Height), Colour, X - 76.f, At.Y - 9.f, Font);
-		if (Height > 0) DrawLine(X, LastY, X, At.Y, Colour, 2.f);
+		if (LastY) DrawLine(X, *LastY, X, At.Y, Colour, 2.f);
 		LastY = At.Y;
 	}
 }

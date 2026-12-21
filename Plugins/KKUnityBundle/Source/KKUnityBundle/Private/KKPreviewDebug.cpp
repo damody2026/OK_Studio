@@ -1,6 +1,7 @@
 #include "KKPreviewDebug.h"
 #include "KKPreviewActor.h"
 #include "KKColliderOverlay.h"
+#include "KKExactSkinning.h"
 #include "Components/PoseableMeshComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "ProceduralMeshComponent.h"
@@ -451,6 +452,32 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKBoneLocalCommand(TEXT(
 		}
 	}));
 
+static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKBoneWorldCommand(TEXT("ok.Debug.BoneWorld"),
+	TEXT("ok.Debug.BoneWorld <bone>...: world position and axes of each named posed bone."),
+	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World, FOutputDevice& Ar)
+	{
+		for (TObjectIterator<AKKPreviewActor> It; It; ++It)
+		{
+			if (It->HasAnyFlags(RF_ClassDefaultObject) || (World && It->GetWorld() != World) || !It->Session.IsOpen()) continue;
+			const FTransform WorldTransform=It->SkeletonWorldTransform();
+			for (const FString& Bone : Args)
+			{
+				float Matrix[16];
+				if (!It->Session.BoneWorldMatrix(Bone, Matrix))
+				{
+					Ar.Logf(TEXT("OK bone world %s: none"), *Bone);
+					continue;
+				}
+				const FMatrix Posed=OKSkinPaletteToUnreal(Matrix);
+				const FVector P=WorldTransform.TransformPosition(Posed.GetOrigin());
+				const FVector X=WorldTransform.TransformVector(Posed.GetScaledAxis(EAxis::X));
+				const FVector Y=WorldTransform.TransformVector(Posed.GetScaledAxis(EAxis::Y));
+				const FVector Z=WorldTransform.TransformVector(Posed.GetScaledAxis(EAxis::Z));
+				Ar.Logf(TEXT("OK bone world %s pos=%s x=%s y=%s z=%s"), *Bone, *P.ToString(), *X.ToString(), *Y.ToString(), *Z.ToString());
+			}
+		}
+	}));
+
 static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKDynamicChainsCommand(TEXT("ok.Debug.DynamicChains"),
 	TEXT("ok.Debug.DynamicChains <file>: each character's dynamic chains as read (owner, component, root, parameters, colliders) written as JSON to <file> (actor name appended)."),
 	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World, FOutputDevice& Ar)
@@ -540,7 +567,7 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKCollidersCommand(TEXT(
 	}));
 
 static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKDumpPartMaterialCommand(TEXT("ok.Debug.DumpPartMaterial"),
-	TEXT("ok.Debug.DumpPartMaterial <part>: every material slot of each character's part of that name: each texture parameter (object uid, size, SRGB, compression, mip-0 FNV when resident) and each scalar parameter."),
+	TEXT("ok.Debug.DumpPartMaterial <part>: every material slot of each character's part of that name: texture parameters (including resident mip-0 FNV), scalar values and vector values."),
 	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World, FOutputDevice& Ar)
 	{
 		// An optional last argument naming an existing folder writes every resident BGRA8 texture as
@@ -638,6 +665,14 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKDumpPartMaterialComman
 						float Value = 0.f;
 						if (Material->GetScalarParameterValue(Info, Value)) Ar.Logf(TEXT("  s %s = %.7g"), *Info.Name.ToString(), Value);
 						else Ar.Logf(TEXT("  s %s <unreadable>"), *Info.Name.ToString());
+					}
+					Infos.Reset(); Ids.Reset();
+					Material->GetAllVectorParameterInfo(Infos, Ids);
+					for(const FMaterialParameterInfo& Info:Infos)
+					{
+						FLinearColor Value;
+						if(Material->GetVectorParameterValue(Info,Value))
+							Ar.Logf(TEXT("  v %s = %.7g %.7g %.7g %.7g"),*Info.Name.ToString(),Value.R,Value.G,Value.B,Value.A);
 					}
 				}
 			}

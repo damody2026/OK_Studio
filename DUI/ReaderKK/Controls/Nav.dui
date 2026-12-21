@@ -1,0 +1,16 @@
+class /Game/UI/ReaderKK/Controls/WBP_OKNav
+use "KKWorkbenchPreset.dui" as ui
+
+Widget Root {
+    AnchorData.SizeDelta = (52, 42)
+    + Overlay { }
+    Native.Button Button : ui.ButtonSecondary {
+        Style.Height = 42
+        Style.ContentPadding = (0, 0, 0, 0)
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill  MinDesiredSize = (48, 42) }
+    }
+    Image Picture {
+        bRaycastTarget = false
+        @slot { HorizontalAlignment = Center  VerticalAlignment = Center  Size = (26, 26) }
+    }
+}

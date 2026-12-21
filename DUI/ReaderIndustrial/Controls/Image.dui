@@ -1,0 +1,10 @@
+class /Game/UI/ReaderIndustrial/Controls/WBP_OKImage
+use "IndustrialPreset.dui" as ui
+
+Widget Root {
+    AnchorData.SizeDelta = (300, 400)
+    + Overlay { }
+    Image Picture {
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill }
+    }
+}

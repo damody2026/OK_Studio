@@ -5,6 +5,7 @@
 #include "OKReaderScreen.generated.h"
 
 class UOKCharacterController;
+class AKKPreviewActor;
 class UDreamButton;
 class UDreamSlider;
 class UDreamToggle;
@@ -195,10 +196,28 @@ public:
 	TArray<TPair<FString, TWeakObjectPtr<class UOKDreamControl>>> OwnLabels;
 	UPROPERTY() TObjectPtr<UDreamWidget> RailHost;
 	UPROPERTY() TObjectPtr<UDreamWidget> SubMenuHost;
+	UPROPERTY() TObjectPtr<UDreamScrollBox> MakerSubMenu;
+	FString MakerFacePicker;
+	FString MakerEyePicker;
+	FString MakerEyeColour;
+	int32 MakerEyeSide=0;
+	FString MakerFaceMaterialScope;
+	FString MakerMaterialName;
+	FString MakerMaterialClipboard;
+	bool bMakerMaterialClipboardBusy=false;
+	FString KsoxImportPath;
+	TMap<FString,FString> MakerFaceThumbPaths;
+	FString MakerFaceThumbRoot;
+	void LoadMakerFaceThumbs(bool bEyes=false);
+	int32 MakerCategorySex = INDEX_NONE;
 	UPROPERTY() TObjectPtr<UDreamWidget> CategoryTitle;
 	UPROPERTY() TObjectPtr<UDreamScrollBox> LeftScroll;
 	UPROPERTY() TObjectPtr<UDreamWidget> LeftResizeHandle;
 	UPROPERTY() TObjectPtr<UDreamWidget> CameraBarHost;
+	UPROPERTY() TObjectPtr<UDreamWidget> FileBarHost;
+	UPROPERTY() TObjectPtr<UDreamWidget> OutfitBar;
+	UPROPERTY() TObjectPtr<UDreamWidget> OutfitBarHost;
+	UPROPERTY(Transient) TMap<FString, TObjectPtr<UTexture2D>> MakerIcons;
 	UPROPERTY() TObjectPtr<UDreamWidget> CardName;
 	UPROPERTY() TObjectPtr<UDreamScrollBox> RightScroll;
 	UPROPERTY() TObjectPtr<UDreamWidget> PluginHost;
@@ -256,6 +275,7 @@ public:
 	// "pagefit": the shown page's height against the left scroll box (its view, how far it lets you scroll): a page
 	// taller than the view must scroll to its end (MISMATCH otherwise). Read a few frames after the page opens.
 	FString PageFit() const;
+	FString DescribeMakerPreview() const;
 	// Space takes the two panels away and brings them back, where the set asks for it
 	// (OKReaderUi::FStyle::bSpaceHides); "ok.ReaderScreen panels [0|1]" does the same from a script.
 	void ShowPanels(bool bShow);
@@ -294,7 +314,7 @@ public:
 	class UOKCharacterController* GetController() const;
 	// The 3D view between the two panels in viewport pixels (the screen canvas is 1080 design pixels high): what the HUD
 	// draws there (the height ruler) stays clear of the panels. False before the screen is laid out.
-	bool ViewSpan(const FVector2D& ViewportSize,float& OutLeft,float& OutRight,float& OutTop) const;
+	bool ViewSpan(const FVector2D& ViewportSize,float& OutLeft,float& OutRight,float& OutTop,float* OutBottom=nullptr) const;
 
 protected:
 	virtual void NativeOnInitialized() override;
@@ -360,6 +380,9 @@ private:
 	bool bClothesListInFlight=false,bClothesListStale=false;
 	void BeginClothesListScan();
 	bool bWearClothesOnly=false;
+	bool bMakerLoadCoordinateClothes=true;
+	bool bMakerLoadCoordinateAccessories=true;
+	bool bMakerLoadCoordinateOverlays=true;
 	int32 ShownCardSelection=INDEX_NONE;
 	// How many cards were marked as not opening when the list was last marked.
 	int32 ShownUnopenable=0;
@@ -448,7 +471,7 @@ private:
 	int32 ShownPicturesVersion=-1;
 	// The tiles let go of their pictures and go, decodes still on the way are dropped.
 	void ClearCardTiles();
-	void BuildEyeOverlayPage(UDreamWidget* Page);
+	void BuildEyeOverlayPage(UDreamWidget* Page,bool bSkin=false);
 	void BuildGameRootPage(UDreamWidget* Page);
 	// 設定 › 介面更新率: how many times a second the DreamGUI interface updates (DreamUI.UpdateRate), apart from the 3D view.
 	void BuildUIRatePage(UDreamWidget* Page);
@@ -463,23 +486,45 @@ public:
 	// 同一个系统对话框，挑一个 PNG（材質貼圖那页用）。
 	static FString PickFile(const FString& Title,const FString& Start);
 	static FString PickPath(const FString& Title,const FString& Start,bool bFolder,const TCHAR* TypeName=TEXT("PNG"),const TCHAR* TypePattern=TEXT("*.png"));
+	bool TryMakerShapeDefault(bool bBody,int32 Index,float& Out) const;
+	bool PlayMakerVoiceSample(FString& Error);
 private:
 	// 頭髮 › HairDeck 生成: a reference picture to generate hair from, a HairDeck hair file, keeping it in the card
 	// (HairDeckLabel says what the last step did, kept current by SyncAll).
 	void BuildHairDeckPage(UDreamWidget* Page);
 	// The accessory move window (OKReaderAccessoryPage.cpp).
 	void BuildAccessoryMovePage(UDreamWidget* Page);
+	void BuildMakerAccessoryColors(UDreamWidget* Page);
 	// The outfit copy window (OKReaderAccessoryPage.cpp).
 	void BuildOutfitCopyPage(UDreamWidget* Page);
+	void BuildMakerAccessoryCopyPage(UDreamWidget* Page);
 	// Re-shooting the card picture (OKReaderCardFace.cpp).
 	void BuildCardFacePage(UDreamWidget* Page);
+	void BuildMakerFiles(UDreamWidget* Page);
+	void LoadMakerCharacterParts(const FString& Source);
+	bool bMakerCharacterLoadWindow=false;
+	static constexpr uint16 AllMakerCharacterParts=(1u<<9)-1;
+	uint16 MakerCharacterParts=AllMakerCharacterParts;
+	void CaptureCardPicture(int32 View, TFunction<void(UOKCharacterController&, TArray<uint8>)> Apply);
 	TWeakObjectPtr<UOKDreamControl> HairDeckLabel;
 	// 原作編輯器那幾頁自己的按鈕與開關（OKReaderPageBuilders.cpp）。手寫的 BuildCategories 與
 	// Config/ReaderEditor/pages.json 的 `builder` 兩條路都呼叫同一份，所以兩條路上的那一頁長得一樣：
 	// 2026-11-19 `a1377c52b` 只加在手寫那條，於是預設走 pages.json 的畫面整頁都沒有（2026-12-18）。
 	void BuildPupilCopyButtons(UDreamWidget* Page);		// 瞳：左右眼互相複製（eye_copy）
 	void BuildHairSlotSettings(UDreamWidget* Page);		// 四個髮槽頁共通：四個開關與五顆按鈕
-	void BuildTexturesPage(UDreamWidget* Page);			// 材質貼圖：指派／清除／偏移與縮放
+	void BuildTexturesPage(UDreamWidget* Page,const FString& CharacterScope=FString());
+	void BuildMakerMaterialPage(UDreamWidget* Page,const FString& Scope);
+	void BuildMakerRate(UDreamWidget* Page,const FString& Key,const FString& LabelId,const FString& OtherKey=FString());
+	void BuildMakerFaceAsset(UDreamWidget* Page,const FString& Target,const FString& Caption);
+	void BuildMakerMakeup(UDreamWidget* Page);
+	void BuildMakerAllFaceShapes(UDreamWidget* Page);
+	void BuildMakerEyePage(UDreamWidget* Page);
+	void BuildMakerForeground(UDreamWidget* Page,const FString& Key,const FString& LabelId,const FString& Path);
+	void BuildMakerDoubleTooth(UDreamWidget* Page);
+	void EnterMakerEyePage();
+	FString MakerEyeSignature() const;
+	void BuildMakerRgb(UDreamWidget* Page,const FString& Key,const FString& OtherKey,const FString& LabelId,
+		const TArray<FString>& FieldKeys={},const FString& Caption={});
 	// 這三頁要的進頁動作與重建判準，兩條路共用（builder 只給 Build，這兩個要另外掛）。
 	void TexturesEnter();
 	FString TexturesSignature() const;
@@ -489,6 +534,70 @@ private:
 	void TickResize();
 	void SyncAll();
 	void ApplyWantedScopes();
+	void BuildMakerPreviewPanel();
+	void BuildMakerSceneChoice(UDreamWidget* Panel, int32 Slot, const TCHAR* Label, const TCHAR* Key);
+	void BuildMakerLookRate(UDreamWidget* Panel, int32 Slot, const TCHAR* Key);
+	void TickMakerSceneControls();
+	void TickMakerVoice(bool bMaker);
+	TWeakObjectPtr<AKKPreviewActor> MakerVoiceActor;
+	TWeakObjectPtr<class UKKSpeechWave> MakerVoiceWave;
+	TFunction<void(AKKPreviewActor&)> RestoreMakerVoiceFace;
+	TArray<int32> MakerVoiceSamples;
+	bool bMakerVoiceLoading=false;
+	void ApplyMakerSceneChoice(int32 Slot);
+	void ApplyMakerLook(int32 Slot);
+	TArray<TSharedPtr<FJsonValue>> MakerSceneRows[6];
+	int32 MakerSceneSelection[6] = {};
+	float MakerLookRate[2] = {0.5f, 0.5f};
+	FString MakerSceneCatalogKey;
+	FString MakerForegroundConfigRoot;
+	bool bMakerConfigForegroundEyes=false,bMakerConfigForegroundBrows=false;
+	TArray<float> MakerBodyDefaults;
+	TArray<float> MakerFaceDefaults;
+	FString MakerSceneCard;
+	int32 MakerSceneRevision = 0;
+	bool bMakerSceneCatalogBusy = false;
+	bool bMakerResetPoseOnCard = false;
+	bool bMakerResetExpressionOnCard = false;
+	TWeakObjectPtr<AKKPreviewActor> MakerSceneActor;
+	void BuildMakerBackground(UDreamWidget* Panel);
+	void RefreshMakerBackgroundFiles();
+	void ApplyMakerBackground();
+	void PlaceMakerBackground();
+	void BuildMakerFrame(UDreamWidget* Panel, int32 Index);
+	FString MakerFrameFile(int32 Index) const;
+	void ApplyMakerPreviewDisplay();
+	void RestoreMakerPreviewDisplay();
+	TWeakObjectPtr<AKKPreviewActor> MakerDisplayActor;
+	float MakerPreviewRefreshDelay = 0.f;
+	TSet<TWeakObjectPtr<USceneComponent>> MakerHiddenAccessories;
+	TArray<int32> MakerAccessoryCategories;
+	FString MakerAccessoryCard;
+	int32 MakerAccessoryOutfit = INDEX_NONE;
+	int32 MakerAccessoryLoad = INDEX_NONE;
+	TSet<TWeakObjectPtr<AActor>> MakerHiddenBackdrops;
+	bool bMakerShowAccessoryMain = true;
+	bool bMakerShowAccessorySub = true;
+	bool bMakerShowBackdrop = true;
+	bool bMakerImageBackdrop = true;
+	bool bMakerBackdropReady = false;
+	FColor MakerBackdropColor = FColor(143, 151, 148);
+	FString MakerBackdropRoot;
+	FString MakerBackdropSource;
+	TArray<FString> MakerBackgroundFiles;
+	int32 MakerBackgroundIndex = 0;
+	TWeakObjectPtr<class UProceduralMeshComponent> MakerBackdropPlane;
+	TWeakObjectPtr<UOKDreamControl> MakerBackdropPicker;
+	struct FMakerFrame
+	{
+		TArray<FString> Files;
+		int32 Index = 0;
+		bool bShow = false;
+		FString ShownFile;
+		TWeakObjectPtr<class UProceduralMeshComponent> Plane;
+		TWeakObjectPtr<UOKDreamControl> Position;
+	};
+	FMakerFrame MakerFrames[2];
 
 	UOKDreamControl* MakeControl(const TCHAR* Kind,UDreamWidget* Into);
 	UOKDreamControl* MakeOwnButton(UDreamWidget* Into,const FString& Text,TFunction<void()> Press);

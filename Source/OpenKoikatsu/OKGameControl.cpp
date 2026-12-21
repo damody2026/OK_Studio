@@ -91,19 +91,14 @@ FScreen Screen()
 }
 template<class T> bool IsA(UWidget* W){return Cast<T>(W)!=nullptr;}
 // The Slate tree does not lead into what a player's layer holds, so UMG is found by its objects and judged by its own parents.
-// A user widget kept only as the model of another screen: the card reader's gallery under its DreamGUI screen
-// (OKGalleryWidget.cpp: opacity 0, hit-test invisible, its content collapsed so Slate neither lays out nor paints it).
-// Its controls have no geometry, yet they are what that screen shows and drives.
-bool IsModelLayer(const UUserWidget* U)
-{
- return U&&U->GetRenderOpacity()<=0.f&&U->GetVisibility()==ESlateVisibility::HitTestInvisible&&U->GetRootWidget()&&U->GetRootWidget()->GetVisibility()==ESlateVisibility::Collapsed;
-}
+// Only the collapsed gallery cache is mirrored. Its sibling, the UI switch, has real Slate geometry in every set.
 bool InModelLayer(UWidget* W)
 {
+ static const FName ReaderCache(TEXT("ReaderControlsCache"));
  for(UWidget* At=W;At;){
+  if(At->GetFName()==ReaderCache&&At->GetVisibility()==ESlateVisibility::Collapsed)return true;
   if(UWidget* Parent=At->GetParent()){At=Parent;continue;}
   auto* Tree=At->GetTypedOuter<UWidgetTree>();auto* Owner=Tree?Cast<UUserWidget>(Tree->GetOuter()):nullptr;
-  if(IsModelLayer(Owner))return true;
   At=Owner;
  }
  return false;
@@ -213,7 +208,7 @@ void Routes()
   for(UWidget* W:Widgets)if(!IsA<UButton>(W))Values.Add(MakeShared<FJsonValueObject>(Describe(W)));
   for(UOKDreamControl* C:DreamBound())
   {
-   if(C->BoundKind()==TEXT("button")){FObject O=MakeShared<FJsonObject>();const FString Label=C->GetShownText();O->SetStringField(TEXT("label"),Label);O->SetNumberField(TEXT("index"),Seen.FindOrAdd(Label)++);O->SetBoolField(TEXT("enabled"),C->GetIsEnabled());Pressable.Add(MakeShared<FJsonValueObject>(O));}
+   if(C->BoundKind()==TEXT("button")){FObject O=MakeShared<FJsonObject>();const FString Label=C->GetShownText();O->SetStringField(TEXT("label"),Label);O->SetNumberField(TEXT("index"),Seen.FindOrAdd(Label)++);O->SetBoolField(TEXT("enabled"),C->GetIsEnabled()&&C->IsOperable());Pressable.Add(MakeShared<FJsonValueObject>(O));}
    else Values.Add(MakeShared<FJsonValueObject>(DescribeDream(C)));
   }
   FObject O=Result(true);O->SetArrayField(TEXT("buttons"),Pressable);O->SetArrayField(TEXT("controls"),Values);Reply(Done,O);});

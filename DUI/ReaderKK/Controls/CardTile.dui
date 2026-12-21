@@ -1,0 +1,47 @@
+class /Game/UI/ReaderKK/Controls/WBP_OKCardTile
+use "KKWorkbenchPreset.dui" as ui
+
+// The preset's bold face has no Chinese glyphs (it drew nothing): the regular face, which falls back to CJK.
+style CjkLabel : ui.Label { Font = @ui.FontRegular }
+
+Widget Root {
+    AnchorData.SizeDelta = (174, 274)
+    + Overlay { }
+    RectBlock Face : ui.Card {
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill }
+    }
+    // A card is 252 x 352: 162 x 227 keeps its shape, with the name under it. 174 wide fills the parameters column two
+    // across; the size here and OKReaderUi::FStyle::CardTile have to agree (the picture does not shrink with the slot).
+    Image Picture {
+        @slot { HorizontalAlignment = Center  VerticalAlignment = Top  Padding = (6, 6, 6, 0)  MinDesiredSize = (162, 227)  MaxDesiredSize = (162, 227) }
+    }
+    // Over the picture and see-through (hovered or pressed only tints): the whole tile takes the click.
+    // 5 = left and right (one bit per EDreamUIMouseButtonType): a left click selects the card, a right click loads it
+    // at once. Without this the right button is not a use of the button at all and goes through to what is behind.
+    Native.Button Button : ui.TabOff {
+        AcceptedMouseButtons = 5
+        // Fired on the PRESS, not on the release: which mouse button is down can only be read while it is down,
+        // and the handler asks that to tell a left click (select) from a right click (load). Measured 2026-11-23:
+        // with the default DownAndUp the right button had already been released by the time the handler ran, so
+        // a right click selected the card like a left one and never loaded it.
+        ClickMethod = MouseDown
+        Style.Height = 274
+        Style.ContentPadding = (6, 236, 6, 4)
+        Style.Hovered = #FFFFFF1F
+        Style.Pressed = #00000040
+        Style.Focused = #FFFFFF0A
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill }
+        Text Label : CjkLabel {
+            Text = ""
+            FontSize = @ui.SizeCaption
+            HAlign = Center
+            // A long name must not grow the tile or hang out of it: the title area is what the button's content
+            // padding leaves (274 - 236 - 4 = 34), so it is capped there and what does not fit ends in an ellipsis.
+            // A card whose file name is 60 characters wrapped to four lines and ran over the picture below it
+            // (measured 2026-11-28 with a deliberately long file name; the card wall shows the file name when
+            // the card carries no nickname).
+            OverflowType = Ellipsis
+            @slot { MaxDesiredSize = (0, 34) }
+        }
+    }
+}

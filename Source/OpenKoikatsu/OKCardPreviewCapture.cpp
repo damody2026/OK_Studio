@@ -15,8 +15,13 @@
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Components/SceneCaptureComponent2D.h"
+#include "Components/StaticMeshComponent.h"
 #include "Components/PoseableMeshComponent.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
+#include "ImageUtils.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "EngineUtils.h"
 #include "ProceduralMeshComponent.h"
@@ -35,6 +40,55 @@
 
 namespace OKCardPreviewCapture
 {
+UTexture2D* ReadPicture(const FString& Source)
+{
+    if (Source.IsEmpty()) return nullptr;
+    if (!Source.StartsWith(TEXT("color:"))) return FImageUtils::ImportFileAsTexture2D(Source);
+    UTexture2D* Texture = UTexture2D::CreateTransient(1, 1, PF_B8G8R8A8);
+    if (!Texture) return nullptr;
+    FByteBulkData& Data = Texture->GetPlatformData()->Mips[0].BulkData;
+    *static_cast<FColor*>(Data.Lock(LOCK_READ_WRITE)) = FColor::FromHex(Source.Mid(6)).WithAlpha(255);
+    Data.Unlock();
+    Texture->UpdateResource();
+    return Texture;
+}
+
+UProceduralMeshComponent* MakePicturePlane(AActor* Owner, UTexture2D* Texture, bool bTranslucent)
+{
+    if (!Texture || !Owner) return nullptr;
+    UMaterialInterface* Base = LoadObject<UMaterialInterface>(nullptr, bTranslucent
+        ? TEXT("/Engine/EngineMaterials/Widget3DPassThrough_Translucent.Widget3DPassThrough_Translucent")
+        : TEXT("/Engine/EngineMaterials/Widget3DPassThrough_Opaque.Widget3DPassThrough_Opaque"));
+    if (!Base) return nullptr;
+    auto* Plane = NewObject<UProceduralMeshComponent>(Owner);
+    Owner->AddInstanceComponent(Plane);
+    const double HalfWidth = 0.5 * Texture->GetSizeX() / FMath::Max(1, Texture->GetSizeY());
+    Plane->CreateMeshSection(0,
+        {{-HalfWidth,-0.5,0},{-HalfWidth,0.5,0},{HalfWidth,0.5,0},{HalfWidth,-0.5,0}},
+        {0,1,2,0,2,3}, {{0,0,1},{0,0,1},{0,0,1},{0,0,1}},
+        {{0,0},{0,1},{1,1},{1,0}}, {}, {}, false);
+    Plane->SetMaterial(0, Base);
+    Plane->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Plane->SetCastShadow(false);
+    Plane->bReceivesDecals = false;
+    UMaterialInstanceDynamic* Material = Plane->CreateDynamicMaterialInstance(0, Base);
+    Material->SetTextureParameterValue(TEXT("SlateUI"), Texture);
+    Plane->RegisterComponent();
+    return Plane;
+}
+
+void PlacePicturePlane(UProceduralMeshComponent& Plane, const FVector& Location, const FRotator& Rotation,
+    double Distance, double Width, double Height, bool bFit)
+{
+    const FVector Forward = Rotation.Vector();
+    const FVector Up = Rotation.RotateVector(FVector::UpVector);
+    const FVector Right = Rotation.RotateVector(FVector::RightVector);
+    Plane.SetWorldLocationAndRotation(Location + Forward * Distance, FRotationMatrix::MakeFromXY(Right, -Up).Rotator());
+    const double Aspect = Plane.GetProcMeshSection(0)->SectionLocalBox.GetSize().X;
+    const double Scale = bFit ? FMath::Min(Width / Aspect, Height) : FMath::Max(Width / Aspect, Height);
+    Plane.SetWorldScale3D(FVector(Scale, Scale, 1));
+}
+
 // Face-mesh widths across a HairDeck reference view. 1.5 until 2026-11-26: about 21 cm, which cut her hair off at the
 // chin and made HairDeck draw a short cap (the user: "這頭髮也少太多了"). Five face widths takes in her whole upper
 // body (the user), so the longest hair is in the picture whatever she wears.
@@ -55,6 +109,7 @@ struct FJob : TSharedFromThis<FJob>
 {
     TWeakObjectPtr<AKKPreviewActor> Actor;
     TWeakObjectPtr<USceneCaptureComponent2D> Camera;
+    TWeakObjectPtr<UProceduralMeshComponent> Pictures[3];
     FComplete Complete;
     TArray<TArray<uint8>> Views;
     // Read-back pixels (linear-target bytes); converted to sRGB and PNG-encoded off the game thread at the end.
@@ -88,6 +143,8 @@ struct FJob : TSharedFromThis<FJob>
         if(auto* W=World.Get())W->GetTimerManager().ClearTimer(Timer);
         if(AKKPreviewActor* A=Actor.Get()) {A->GetWorldTimerManager().ClearTimer(Timer);A->SetActorTickEnabled(WasTicking);}
         if(auto* C=Camera.Get()) C->DestroyComponent();
+        for (const auto& Picture : Pictures)
+            if (auto* Plane = Picture.Get()) Plane->DestroyComponent();
         if(!Error.IsEmpty()||RawViews.IsEmpty()){Complete(MoveTemp(Views),MoveTemp(Error));return;}
         // zlib level 9 (~20% smaller frames than the encoder's default 3) costs ~0.7 s per view: the views are
         // encoded in parallel on workers, and the caller continues on the game thread.
@@ -167,13 +224,22 @@ struct FJob : TSharedFromThis<FJob>
         C->SetWorldLocationAndRotation(Look+Axis*500,(Look-(Look+Axis*500)).Rotation());
         const FVector Size=Bounds.GetSize();
         C->OrthoWidth=View==0?FMath::Max(Size.X,Size.Z*.75)*1.25:FMath::Max3(Size.X,Size.Y,Size.Z*.75)*1.10;
+        const double Distances[] = {750.0, 15.0, 900.0};
+        for (int32 Index = 0; Index < 3; ++Index)
+            if (auto* Plane = Pictures[Index].Get()) PlacePicturePlane(*Plane, C->GetComponentLocation(),
+                C->GetComponentRotation(), Distances[Index], C->OrthoWidth, C->OrthoWidth * 1024.0 / 768.0, Index < 2);
         C->CaptureScene();Frame=GFrameCounter;Pending=true;
     }
 };
 
-static void Start(AKKPreviewActor* Actor,FComplete Complete,bool bBodyOnly,bool bHairRef=false);
+static void Start(AKKPreviewActor* Actor,FComplete Complete,bool bBodyOnly,bool bHairRef=false,
+    const FString& Back=FString(),const FString& Front=FString(),const FString& Background=FString());
 
 void Begin(AKKPreviewActor* Actor,FComplete Complete){Start(Actor,MoveTemp(Complete),false);}
+void BeginFramed(AKKPreviewActor* Actor,FComplete Complete,const FString& Back,const FString& Front,const FString& Background)
+{
+    Start(Actor,MoveTemp(Complete),false,false,Back,Front,Background);
+}
 
 void BeginHairReference(AKKPreviewActor* Actor,FComplete Complete){Start(Actor,MoveTemp(Complete),false,true);}
 
@@ -190,7 +256,8 @@ void BeginTPoseViews(AKKPreviewActor* Actor,FComplete Complete)
     }),.3f,false);
 }
 
-static void Start(AKKPreviewActor* Actor,FComplete Complete,bool bBodyOnly,bool bHairRef)
+static void Start(AKKPreviewActor* Actor,FComplete Complete,bool bBodyOnly,bool bHairRef,
+    const FString& Back,const FString& Front,const FString& Background)
 {
     if(!IsValid(Actor)||!Actor->GetWorld()){Complete({},OKReaderT(TEXT("reader.capture.load_3d_first")));return;}
     auto Job=MakeShared<FJob>();Job->Actor=Actor;Job->World=Actor->GetWorld();Job->Complete=MoveTemp(Complete);
@@ -240,7 +307,20 @@ static void Start(AKKPreviewActor* Actor,FComplete Complete,bool bBodyOnly,bool 
     Capture->bCaptureEveryFrame=false;Capture->bCaptureOnMovement=false;Capture->ProjectionType=ECameraProjectionMode::Orthographic;
     Capture->CaptureSource=ESceneCaptureSource::SCS_FinalColorLDR;Capture->PrimitiveRenderMode=ESceneCapturePrimitiveRenderMode::PRM_UseShowOnlyList;
     Capture->ShowOnlyActorComponents(Actor);
-    for(TActorIterator<AActor> It(Actor->GetWorld());It;++It) if(It->ActorHasTag(TEXT("OKStudioBackdrop")))Capture->ShowOnlyActorComponents(*It);
+    if (Back.IsEmpty() && Background.IsEmpty())
+        for(TActorIterator<AActor> It(Actor->GetWorld());It;++It)
+            if(It->ActorHasTag(TEXT("OKStudioBackdrop")))Capture->ShowOnlyActorComponents(*It);
+    const FString* Sources[] = {&Back, &Front, &Background};
+    for (int32 Index = 0; Index < 3; ++Index)
+    {
+        if (Sources[Index]->IsEmpty()) continue;
+        auto* Plane = MakePicturePlane(Actor, ReadPicture(*Sources[Index]), Index < 2);
+        if (!Plane) { Job->Finish(OKReaderT(TEXT("reader.page.maker_backdrop_unreadable"))); return; }
+        Plane->SetVisibleInSceneCaptureOnly(true);
+        Plane->SetTranslucentSortPriority(Index == 0 ? -1000 : 1000);
+        Job->Pictures[Index] = Plane;
+        Capture->ShowOnlyComponent(Plane);
+    }
     if(bHairRef)
     {
         // Her accessories that are not her hair (bunny ears, hats, pins) are left out: HairDeck draws whatever sits on

@@ -76,6 +76,8 @@ namespace OKReaderUi
 		// resting at either edge of the screen. The model is not moved or reframed -- the panels are drawn over the
 		// view, so hiding them only uncovers it (UOKReaderScreen::ShowPanels).
 		bool bSpaceHides = false;
+		// Keep file commands by the tools and move camera controls to the foot of the preview.
+		bool bMakerLayout = false;
 	};
 
 	struct FSet
@@ -113,6 +115,6 @@ namespace OKReaderUi
 	// Remember this set as the one to open with. It does not change the screen that is up: UOKReaderScreen::UseSet
 	// does that, and calls this.
 	void Save(const FString& Name);
-	// The active set's name, for the game MCP and the logs ("classic", "swiss", "legacy").
+	// The active set's name, for the game MCP and the logs.
 	FString ActiveName();
 }

@@ -80,7 +80,7 @@ pub fn sculpt(p:[f32;3],s:&Settings,cloth:f32)->[f32;3]{
  mix(p,v,s.get("inflationSize")/40.)
 }
 
-fn recalculate_normals(points:&[[f32;3]],indices:&[u32],fallback:&[[f32;3]])->Vec<[f32;3]>{
+pub(crate) fn recalculate_normals(points:&[[f32;3]],indices:&[u32],fallback:&[[f32;3]])->Vec<[f32;3]>{
  let mut normals=vec![[0.;3];points.len()];for tri in indices.chunks_exact(3){let[a,b,c]=[tri[0] as usize,tri[1] as usize,tri[2] as usize];if a>=points.len()||b>=points.len()||c>=points.len(){continue;}
  let u=sub(points[b],points[a]);let v=sub(points[c],points[a]);let n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];for i in[a,b,c]{normals[i]=add(normals[i],n);}}
  for(i,n)in normals.iter_mut().enumerate(){*n=if mag(*n)>1e-8{unit(*n)}else{fallback.get(i).copied().unwrap_or([0.,1.,0.])};}normals

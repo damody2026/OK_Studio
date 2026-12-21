@@ -164,7 +164,7 @@ void UOKShapeSlider::OnResetClicked()
 	if(Owner&&!StyleParameter.IsEmpty()){Owner->OnStyleReset(this);return;}
 	if(Owner&&!BodyParameter.IsEmpty()){Owner->OnBodyPhysicsChanged(BodyParameter,.5f);Owner->SyncBoneSliders();return;}
 	if(Owner&&!PregnancyParameter.IsEmpty()){Owner->OnPregnancyChanged(PregnancyParameter,0.f);Owner->SyncBoneSliders();return;}
-	if(Owner&&!ModBone.IsEmpty()){Owner->OnBoneChanged(this,ModAxis>=4?0.f:1.f);return;}
+	if(Owner&&!ModBone.IsEmpty()){Owner->OnBoneChanged(this,ModAxis>=4?0.f:1.f,true);return;}
 	if (Owner && AnimationParameter.IsEmpty()) Owner->ResetShape(bBody, Index);
 }
 

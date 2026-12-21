@@ -135,6 +135,8 @@ public:
  // Only the clothes worn: the character keeps that outfit's accessories and makeup (the maker's coordinate load with its
  // accessories unticked).
  static bool ClothesWearClothesOnly(const FString& Card,const FString& OkClothes,int32 Outfit,const FString& Out,FString& Summary);
+ static bool ClothesWearMaker(const FString& Card,const FString& OkClothes,int32 Outfit,const FString& Out,
+  bool bLoadClothes,bool bLoadAccessories,bool bLoadOverlays,FString& Summary);
  /** Breeding (ok-extract breed.rs): the child of the cards Mother and Father from Seed, written to Out (an OK card when
   *  either parent is one: both packs, sealed). BreedPicture: Card shown by Picture (a PNG), written to Out. */
  static bool Breed(const FString& Mother,const FString& Father,uint64 Seed,const FString& Out,FString& Summary);
@@ -311,6 +313,7 @@ public:
  int32 SkinPalette(int32 Index,OkSkinPaletteView& Out,TArray<float>& Matrices) const;
  // Private GPU input uses skin then placement/normal correction separately.
  int32 PrivateSkinStages(int32 Index,OkSkinPaletteView& Out,TArray<float>& Matrices,TArray<float>& PostCorrection) const;
+	bool PartAccessoryCategories(const FString& Card, int32 Outfit, TArray<int32>& Categories) const;
  uint64 PrivateSkinSourceRevision(int32 Index) const;
  int32 PrivateSkinStagesRevision(int32 Index,uint64 ExpectedRevision,OkSkinPaletteView& Out,TArray<float>& Matrices,TArray<float>& PostCorrection) const;
  bool PrivateSkinStagesBatch(TConstArrayView<int32> Parts,TConstArrayView<uint64> Revisions,TConstArrayView<int32> Counts,TArray<float>& Matrices,TArray<float>& Posts) const;
@@ -359,7 +362,7 @@ public:
  bool ApplyEditorModsAndShape(const FString& Json,int32 Coordinate,const TArray<float>& Body,const TArray<float>& Face,bool* GeometryChanged=nullptr);
  bool ApplyShape(const TArray<float>& Body, const TArray<float>& Face);
 	bool ApplyShapeLive(const TArray<float>& Body,const TArray<float>& Face,bool DeferDynamics=false);
-	bool SetHeadLook(const FVector& UnityTarget,bool Enabled);
+	bool SetHeadLook(const FVector& UnityTarget,int32 Mode);
 	/** Studio FK: these bones take these local rotations (Unity Euler degrees) instead of the animated ones; empty clears. */
 	bool SetFk(const TArray<FString>& Bones,const TArray<FVector>& UnityEuler);
 	bool SetBonePosScale(const TArray<FString>& Bones,const TArray<FVector>& UnityPos,const TArray<FVector>& UnityScale,const TArray<uint8>& Flags);
@@ -519,7 +522,7 @@ public:
 	TArray<FString> ClipSources() const;
 	TArray<FString> ClipNamesForSource(const FString& Source) const;
 	// Successful selection enters source Animator playback after Open's T-pose.
-	bool SetAnimClip(const FString& Name);
+	bool SetAnimClip(const FString& Name, const FString& NativeMakerRoot = FString());
 	bool SetAnimSceneMode(int32 Mode);
 	// Pins only the limb size corrections' scene (0 clears, 1..=4 as SetAnimSceneMode); every other per-scene
 	// decision, the ExpressionBone above all, keeps following SetAnimSceneMode / the clip (ok_extract.h).

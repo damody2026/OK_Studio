@@ -83,24 +83,43 @@ fn walk(v:&Value,path:&str,labels:&str,ids:&[J],color:bool,out:&mut Vec<J>) {
 /// before the check), `wrap` (taken modulo [min,max): such a value is never refused for its range), `default` (the
 /// game's own default, what a reset goes back to). A number without them keeps the old wide limit.
 fn range_meta(path:&str)->Option<J>{
+ if let Some(kind)=accessory_move_kind(path){return accessory_move_range(kind);}
  let parts:Vec<&str>=path.split('.').collect();
  match parts.as_slice() {
   // Pattern size, position and rotation: sliders over 0..1 (shown 0..100); defaults tiling 0, offset 0.5, rotate 0.5.
   // The range is in the API's unit (0..1); display_scale／unit only tell the screen to show 0..100 like the maker.
   ["clothes","parts",_,"colorInfo",_,"tiling",_]=>Some(json!({"min":0.0,"max":1.0,"step":0.01,"default":0.0,"display_scale":100,"unit":"%"})),
   ["clothes","parts",_,"colorInfo",_,"offset",_]|["clothes","parts",_,"colorInfo",_,"rotate"]=>Some(json!({"min":0.0,"max":1.0,"step":0.01,"default":0.5,"display_scale":100,"unit":"%"})),
-  // addMove[group][pos／rot／scl][xyz], flattened by walk as `addMove.2.{group*3+kind}.{axis}`.
-  ["accessory","parts",_,"addMove","2",i,_]=>match i.parse::<usize>().ok()?%3 {
-   0=>Some(json!({"min":-100.0,"max":100.0,"step":0.1,"decimals":1,"default":0.0})),
-   1=>Some(json!({"min":0.0,"max":360.0,"step":1.0,"decimals":0,"wrap":true,"default":0.0})),
-   _=>Some(json!({"min":0.01,"max":100.0,"step":0.01,"decimals":2,"default":1.0})),
-  },
   // Every number of the face／body pages is a 0..100 slider on the maker's screen (CustomBase.ConvertTextFromRate(0,100,…),
   // all 241 uses; Docs/CHARACTER_EDITOR_PARITY_BODY_FACE.md 三之二, e-cardload): 0..1 in the API, no wrap. Colours are
   // left out by with_range (they are 0..1 already).
   ["face",..]|["body",..]=>Some(json!({"min":0.0,"max":1.0,"step":0.01,"decimals":2,"display_scale":100,"unit":"%"})),
   _=>None,
  }
+}
+
+fn accessory_move_kind(key: &str) -> Option<usize> {
+    let parts: Vec<_> = key.split('.').collect();
+    match parts.as_slice() {
+        ["accessory", "parts", _, "addMove", "2", component, _] => {
+            Some(component.parse::<usize>().ok()? % 3)
+        }
+        ["plugins", "MoreAccessories", .., "xml", _, field] => {
+            let axes = field.strip_prefix("addMove")?.as_bytes();
+            matches!(axes, [b'0' | b'1', b'0'..=b'2', b'x' | b'y' | b'z'])
+                .then(|| (axes[1] - b'0') as usize)
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn maker_additions_ranges(properties: &mut [J]) {
+    for property in properties {
+        if matches!(property["key"].as_str().and_then(accessory_move_kind), Some(0 | 1)) {
+            property["decimals"] = json!(2);
+            property["step"] = json!(0.01);
+        }
+    }
 }
 /// `min`／`max` are the maker's slider ends (its UI range), not what the card may hold: the game writes these floats
 /// without clamping (ABMX／slider unlocker cards carry values outside them), so a value outside is kept as it is and
@@ -138,6 +157,7 @@ fn integer_choice(path:&str)->Option<(i64,J)>{
   // (`EtceteraSystem.ForegroundEyes`／`ForegroundEyebrow`, both off in a fresh install), 1 forces it off, 2 on.
   ["face","foregroundEyes"]=>Some((2,json!([{"value":0,"label_id":"ui.editor_eyes.foreground_config"},{"value":1,"label_id":"ui.editor_eyes.foreground_off"},{"value":2,"label_id":"ui.editor_eyes.foreground_on"}]))),
   ["face","foregroundEyebrow"]=>Some((2,json!([{"value":0,"label_id":"ui.editor_eyes.foreground_config"},{"value":1,"label_id":"ui.editor_eyes.foreground_off"},{"value":2,"label_id":"ui.editor_eyes.foreground_on"}]))),
+  ["body","typeBone"]=>Some((1,json!([{"value":0,"label_id":"reader.sub.maker_bone_type1"},{"value":1,"label_id":"reader.sub.maker_bone_type2"}]))),
   _=>None,
  }
 }
@@ -146,7 +166,142 @@ pub(super) fn catalog_properties(original:&[u8],outfit:usize)->Result<Vec<J>,Str
 }
 /// The editable properties, plus the KKEx section keys this build does not know (`plugins::catalog`).
 pub(super) fn catalog_properties_with_unknown(original:&[u8],outfit:usize)->Result<(Vec<J>,Vec<String>),String>{
- let mut blocks=blocks_from_card(original)?;let mut props=physics::catalog(original,outfit)?;sections(&mut blocks,outfit,|name,v|{walk(v,name,&label(name),&[label_id(name)],false,&mut props);Ok(())})?;let unknown=plugins::catalog(&blocks,outfit,&mut props)?;refuse_unapplied(&mut props);Ok((props,unknown))
+ let mut blocks=blocks_from_card(original)?;let mut props=physics::catalog(original,outfit)?;sections(&mut blocks,outfit,|name,v|{
+  if name=="accessory"{
+   if let Ok(Value::Array(parts))=at(v,"parts"){
+    for part in parts { default_accessory_no_shake(part); }
+   }
+  }
+  walk(v,name,&label(name),&[label_id(name)],false,&mut props);Ok(())
+ })?;let unknown=plugins::catalog(&blocks,outfit,&mut props)?;refuse_unapplied(&mut props);Ok((props,unknown))
+}
+
+fn accessory_move_range(kind:usize)->Option<J>{
+ match kind {
+  0=>Some(json!({"min":-100.0,"max":100.0,"step":0.1,"decimals":1,"default":0.0})),
+  1=>Some(json!({"min":0.0,"max":360.0,"step":1.0,"decimals":0,"wrap":true,"default":0.0})),
+  2=>Some(json!({"min":0.01,"max":100.0,"step":0.01,"decimals":2,"default":1.0})),
+  _=>None,
+ }
+}
+
+// Older KK cards may omit this optional field. ChaFileAccessory.PartsInfo initializes it to false.
+fn default_accessory_no_shake(part:&mut Value){
+ let Value::Map(fields)=part else{return};
+ let worn=fields.iter().any(|(k,v)|k.as_str()==Some("type")&&v.as_i64().is_some_and(|kind|(121..=130).contains(&kind)));
+ if worn && !fields.iter().any(|(k,_)|k.as_str()==Some("noShake")){
+  fields.push((Value::from("noShake"),Value::Boolean(false)));
+ }
+}
+
+/// CustomControl.Entry loads this card into defChaInfo before any of the
+/// native Maker reset buttons read their default values.
+pub(super) fn maker_preset(root:&Path,sex:i64)->Option<Vec<u8>>{
+ let (bundle,asset)=match sex {
+  0=>("presets_m_00.unity3d","ill_Default_Male"),
+  1=>("presets_f_00.unity3d","ill_Default_Female"),
+  _=>return None,
+ };
+ let native=root.join("abdata/custom").join(bundle);
+ crate::list::text_assets_from_bundle(&native).into_iter().find_map(|(name,bytes)|name.eq_ignore_ascii_case(asset).then_some(bytes))
+}
+
+pub(super) fn annotate_maker_defaults(root:&Path,original:&[u8],outfit:usize,properties:&mut [J]){
+ let Ok(mut parameter)=blocks_from_card(original).and_then(|b|decode(b.get("Parameter").ok_or("缺少角色资料")?)) else{return;};
+ let Some(sex)=at(&mut parameter,"sex").ok().and_then(|value|value.as_i64()) else{return;};
+ let Some(bytes)=maker_preset(root,sex) else{return;};
+ // KK ships a face preset that predates the vertical highlight fields.
+ // Use the same defaults as the loaded face (ChaFileFace.ComplementWithVersion).
+ let Ok(defaults)=crate::card::parse_card_bytes_mode(&bytes,0,false) else{return;};
+ let preset_fields:BTreeMap<_,_>=list_paths(&bytes,outfit).unwrap_or_default().into_iter()
+  .filter(|(key,_)|(key.starts_with("clothes.parts.")&&key.contains(".colorInfo."))||key.starts_with("face.baseMakeup.paintLayout.")).collect();
+ for property in properties {
+  let rate=match property["key"].as_str(){
+   Some("face.detailPower")=>defaults.face_detail_power,
+   Some("face.cheekGlossPower")=>defaults.cheek_gloss_power,
+   Some("face.lipGlossPower")=>defaults.lip_gloss_power,
+   Some("face.lipLineColor.3")=>defaults.lip_line_color[3],
+   Some("face.hlUpY")=>defaults.hl_up_y,
+   Some("face.hlDownY")=>defaults.hl_down_y,
+   Some("face.hlUpX")=>defaults.hl_up_x,
+   Some("face.hlDownX")=>defaults.hl_down_x,
+   Some("face.pupilX")=>defaults.pupil_x,
+   Some("face.pupilY")=>defaults.pupil_y,
+   Some("face.pupilWidth")=>defaults.pupil_width,
+   Some("face.pupilHeight")=>defaults.pupil_height,
+   Some("face.pupil.0.gradBlend"|"face.pupil.1.gradBlend")=>defaults.pupils[0].grad_blend,
+   Some("face.pupil.0.gradOffsetY"|"face.pupil.1.gradOffsetY")=>defaults.pupils[0].grad_offset_y,
+   Some("face.pupil.0.gradScale"|"face.pupil.1.gradScale")=>defaults.pupils[0].grad_scale,
+   Some("body.detailPower")=>defaults.body_detail_power,
+   Some("body.skinGlossPower")=>defaults.skin_gloss_power,
+   Some("body.nailGlossPower")=>defaults.nail_gloss_power,
+   Some("face.moleLayout.0")=>defaults.mole_layout[0],
+   Some("face.moleLayout.1")=>defaults.mole_layout[1],
+   Some("face.moleLayout.3")=>defaults.mole_layout[3],
+   Some("face.moleColor.3")=>defaults.mole_color[3],
+   Some(key) if key.starts_with("clothes.parts.")&&key.contains(".colorInfo.")&&
+     (key.contains(".tiling.")||key.contains(".offset.")||key.ends_with(".rotate"))=>
+    match preset_fields.get(key).and_then(|value|value.parse::<f32>().ok()){
+     Some(value)=>value,
+     None=>continue,
+    },
+   Some(key) if key.starts_with("face.baseMakeup.paintLayout.")||key.starts_with("makeup.paintLayout.")=>{
+    let component=key.split("paintLayout.").nth(1).unwrap_or_default();
+    let path=format!("face.baseMakeup.paintLayout.{component}");
+    let Some(value)=preset_fields.get(&path).and_then(|value|value.parse::<f32>().ok()) else{continue;};
+    property["min"]=json!(0.0);
+    property["max"]=json!(1.0);
+    property["step"]=json!(0.01);
+    property["decimals"]=json!(2);
+    property["display_scale"]=json!(100);
+    property["unit"]=json!("%");
+    property["default"]=json!(value);
+    value
+   },
+   Some(key) if key.starts_with("body.paintLayout.")=>{
+    let mut path=key.split('.').skip(2).filter_map(|part|part.parse::<usize>().ok());
+    let Some(slot)=path.next().filter(|i|*i<2) else {continue};
+    let Some(component)=path.next().filter(|i|*i<4) else {continue};
+    // The native reset button uses the default character's value even after another layout is selected.
+    let value=defaults.body_paint_layouts[slot][component];
+    property["min"]=json!(0.0);
+    property["max"]=json!(1.0);
+    property["step"]=json!(0.01);
+    property["decimals"]=json!(2);
+    property["display_scale"]=json!(100);
+    property["unit"]=json!("%");
+    value
+   },
+   Some("body.paintColor.0.3")=>defaults.body_paint_colors[0][3],
+   Some("body.paintColor.1.3")=>defaults.body_paint_colors[1][3],
+   _=>continue,
+  };
+  if rate.is_finite(){
+   property["maker_default"]=json!(rate);
+   if property["key"].as_str().is_some_and(|key|key.starts_with("clothes.parts.")){
+    property["default"]=json!(rate);
+   }
+  }
+ }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires both local Maker installations"]
+fn original_maker_presets_supply_native_reset_values(){
+ for variable in ["OK_MAKER_KK","OK_MAKER_KKS"]{
+  let root=PathBuf::from(std::env::var_os(variable).expect("Set the path to the installed game"));
+  let native=root.join("abdata/custom/presets_f_00.unity3d");
+  let assets=crate::list::text_assets_from_bundle(&native);
+  let (_,bytes)=assets.iter().find(|(name,_)|name.eq_ignore_ascii_case("ill_Default_Female"))
+   .unwrap_or_else(||panic!("{variable}: {:?} in {native:?}",assets.iter().map(|(name,_)|name).collect::<Vec<_>>()));
+  let mut fields=vec![json!({"key":"face.hlUpY"}),json!({"key":"face.pupilWidth"})];
+  annotate_maker_defaults(&root,bytes,0,&mut fields);
+  assert_eq!(fields[0]["maker_default"].as_f64(),Some(0.5),"{variable}: {:?}",blocks_from_card(bytes).map(|b|b.keys().cloned().collect::<Vec<_>>()));
+  let width=fields[1]["maker_default"].as_f64().unwrap();
+  assert!((0.0..=1.0).contains(&width),"{variable}: {fields:?}");
+  if variable=="OK_MAKER_KKS"{assert!((width-0.87193537).abs()<0.00001,"{variable}: {fields:?}");}
+ }
 }
 /// Rows the card stores and we parse but **nobody applies**: an edit there would change the saved card and nothing
 /// else, which reads as a bug ("I moved the slider and nothing happened") and hides that the data side is fine.
@@ -180,11 +335,17 @@ fn refuse_unapplied(props:&mut [J]){
  }
 }
 pub(super) fn patch_properties(original:&[u8],outfit:usize,edits:&[J])->Result<Vec<u8>,String>{
+ patch_properties_with_maker_additions(original,outfit,edits,false)
+}
+
+pub(super) fn patch_properties_with_maker_additions(original:&[u8],outfit:usize,edits:&[J],maker_additions:bool)->Result<Vec<u8>,String>{
  if edits.is_empty()||edits.len()>8192{return Err("修改清單數量錯誤".into());}
  let (edits,physics_edits)=physics::take_edits(edits);
  if edits.is_empty(){return physics::apply(original,original,outfit,&physics_edits);}
  let edits=&edits[..];
- let allowed=catalog_properties(original,outfit)?;let mut changes=BTreeMap::new();
+ let mut allowed=catalog_properties(original,outfit)?;
+ if maker_additions {maker_additions_ranges(&mut allowed);}
+ let mut changes=BTreeMap::new();
  for edit in edits {let key=text(edit,"key")?;let p=allowed.iter().find(|p|p["key"]==key).ok_or("找不到可編輯欄位")?;
   if changes.contains_key(key){return Err("修改清單含重複欄位".into());}
   let value=match p["kind"].as_str().unwrap_or("") {
@@ -198,7 +359,16 @@ pub(super) fn patch_properties(original:&[u8],outfit:usize,edits:&[J])->Result<V
   };changes.insert(key.to_string(),value);
  }
  let mut blocks=blocks_from_card(original)?;
- sections(&mut blocks,outfit,|name,v|{for(key,value)in &changes {if let Some(path)=key.strip_prefix(&format!("{name}.")){*at(v,path)?=value.clone();}}Ok(())})?;
+ sections(&mut blocks,outfit,|name,v|{for(key,value)in &changes {if let Some(path)=key.strip_prefix(&format!("{name}.")){
+  if name=="accessory"{
+   if let Some(part)=path.strip_suffix(".noShake"){default_accessory_no_shake(at(v,part)?);}
+  }
+  *at(v,path)?=value.clone();
+ }else if name=="accessory"&&key.starts_with("plugins.MoreAccessories."){
+  if let Some((slot,field))=key.split_once(".xml.").and_then(|(_,tail)|tail.split_once('.')){
+   if let Ok(part)=at(v,&format!("parts.{slot}")){super::extra::mirror_field(part,field,value.clone())?;}
+  }
+ }}Ok(())})?;
  plugins::patch(&mut blocks,&changes,outfit)?;
  let card=super::write_blocks(original,blocks)?;
  if physics_edits.is_empty(){Ok(card)}else{physics::apply(original,&card,outfit,&physics_edits)}
