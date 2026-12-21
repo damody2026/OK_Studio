@@ -28,6 +28,7 @@
 
 use super::*;
 use textures::{section_data, packed, mget, mset};
+use material_ui::{read_rows, write_rows};
 
 /// 五张清单，连同它们的身分栏位（`None` = 这张清单没有 `Property`）。
 pub(super) const LISTS: [(&str, bool); 5] = [
@@ -65,6 +66,40 @@ fn retarget(row: &Value, to: &Mat) -> Result<Value, String> {
     mset(&mut r, "Slot", to.2.into())?;
     mset(&mut r, "MaterialName", to.3.clone().into())?;
     Ok(r)
+}
+
+/// MaterialEditorCharaController.AccessoriesCopiedEvent and AccessoryTransferredEvent replace the destination
+/// accessory's rows in all eight lists. Read every source from the old lists so swaps do not overwrite either one.
+pub(super) fn replace_accessory_slots(kkex:&mut Value,outfit:usize,moves:&[(usize,usize,usize)])->Result<(),String>{
+    let Ok(data)=section_data(kkex) else {return Ok(())};
+    let targets:BTreeMap<_,_>=moves.iter().map(|&(src,slot,dst)|(dst,(src,slot))).collect();
+    let location=|row:&Value|{
+        if mget(row,"ObjectType")?.as_i64()!=Some(2){return None;}
+        let coordinate=usize::try_from(mget(row,"CoordinateIndex")?.as_i64()?).ok()?;
+        let slot=usize::try_from(mget(row,"Slot")?.as_i64()?).ok()?;
+        Some((coordinate,slot))
+    };
+    for list in ["MaterialShaderList","RendererPropertyList","MaterialNamePropertyList","MaterialFloatPropertyList",
+        "MaterialKeywordPropertyList","MaterialColorPropertyList","MaterialTexturePropertyList","MaterialCopyList"]{
+        let rows=packed(data,list);
+        let mut result=Vec::new();
+        let mut changed=false;
+        for row in &rows{
+            if location(row).is_some_and(|(coord,slot)|coord==outfit&&targets.contains_key(&slot)){changed=true;}
+            else{result.push(row.clone());}
+        }
+        for (&to,&source) in &targets{
+            for old in rows.iter().filter(|row|location(row)==Some(source)){
+                let mut row=old.clone();
+                mset(&mut row,"CoordinateIndex",(outfit as i64).into())?;
+                mset(&mut row,"Slot",(to as i64).into())?;
+                result.push(row);
+                changed=true;
+            }
+        }
+        if changed{mset(data,list,Value::Binary(encode(&Value::Array(result))?))?;}
+    }
+    Ok(())
 }
 
 /// 把 `from` 材质的 ME 编辑贴到 `to` 材质上。**就地 upsert**，照原作 `Set…` 的语意：
@@ -131,10 +166,159 @@ pub(super) fn apply(original: &[u8], outfit: usize, r: &J) -> Result<Vec<u8>, St
     write_blocks(original, blocks)
 }
 
+pub(super) fn copy_snapshot(blocks:&BTreeMap<String,Vec<u8>>,outfit:usize,material:&J)->Result<J,String>{
+    let source=mat_of(material,outfit)?;
+    let mut kkex=blocks.get("KKEx").map(|bytes|decode(bytes)).transpose()?.unwrap_or(Value::Nil);
+    let data=section_data(&mut kkex).ok();
+    let mut snapshot=Vec::new();
+    let mut used=std::collections::BTreeSet::new();
+    let mut count=0;
+    if let Some(data)=data {
+        for (list,has_property) in LISTS {
+            let rows=read_rows(data,list)?.into_iter().filter(|row|{
+                let (object,coordinate,slot,material,_)=identity(row,has_property);
+                (object,coordinate,slot)==(source.0,source.1,source.2)
+                    &&crate::card::me_mat_key(&material)==crate::card::me_mat_key(&source.3)
+            }).collect::<Vec<_>>();
+            if list=="MaterialTexturePropertyList" {
+                used.extend(rows.iter().filter_map(|r|mget(r,"TexID").and_then(Value::as_i64)));
+            }
+            count+=rows.len();
+            snapshot.push((list.into(),Value::Array(rows)));
+        }
+        let images=textures::packed_map(data,"TextureDictionary").into_iter().filter(|(id,_)|used.contains(id))
+            .map(|(id,bytes)|(id.into(),Value::Binary(bytes))).collect();
+        snapshot.push(("TextureDictionary".into(),Value::Map(images)));
+    }
+    Ok(json!({"valid":true,"count":count,"clipboard":if count>0{
+        crate::studio_scene::base64(&encode(&Value::Map(snapshot))?)
+    }else{String::new()}}))
+}
+
+pub(super) fn paste_snapshot(data:&mut Value,target:&Mat,edit:&J)->Result<(),String>{
+    let bytes=crate::studio_scene::unbase64(text(edit,"clipboard")?).ok_or("材质剪贴板格式错误")?;
+    let snapshot=decode(&bytes)?;
+    let fields=edit["target_fields"].as_array().ok_or("缺少目标材质属性")?;
+    let images=mget(&snapshot,"TextureDictionary").and_then(Value::as_map);
+    let mut dictionary=textures::packed_map(data,"TextureDictionary");
+    let mut updated=false;
+    for (list,has_property) in LISTS {
+        let Some(source)=mget(&snapshot,list).and_then(Value::as_array) else {continue;};
+        let mut rows=read_rows(data,list)?;
+        for entry in source {
+            let property=identity(entry,has_property).4;
+            let row_id=|row:&Value|{
+                let (object,coordinate,slot,material,prop)=identity(row,has_property);
+                (object,coordinate,slot)==(target.0,target.1,target.2)
+                    &&crate::card::me_mat_key(&material)==crate::card::me_mat_key(&target.3)&&prop==property
+            };
+            let index=rows.iter().position(row_id);
+            let mut row=if let Some(index)=index {rows[index].clone()} else {
+                let mut row=retarget(&Value::Map(Vec::new()),target)?;
+                if has_property {mset(&mut row,"Property",property.as_str().into())?;}
+                row
+            };
+            let field=|kind| fields.iter().find(|v|v["kind"]==kind&&(!has_property||v["property"]==property));
+            let mut changed=false;
+            let specs:&[(&str,&str,&str)]=match list {
+                "MaterialShaderList"=>&[("shader","ShaderName","ShaderNameOriginal"),("queue","RenderQueue","RenderQueueOriginal")],
+                "MaterialFloatPropertyList"=>&[("float","Value","ValueOriginal")],
+                "MaterialColorPropertyList"=>&[("color","Color","ColorOriginal")],
+                "MaterialKeywordPropertyList"=>&[("keyword","Value","ValueOriginal")],
+                _=>&[],
+            };
+            for &(kind,key,original) in specs {
+                let Some(value)=mget(entry,key).filter(|v|!v.is_nil()&&v.as_str()!=Some("")) else {continue;};
+                if field(kind).is_none()&&kind!="keyword" {continue;}
+                let base=match kind {
+                    "shader"=>field(kind).and_then(|f|f["original"].as_str()).map(Value::from),
+                    "queue"=>field(kind).and_then(|f|f["original"].as_i64()).map(Value::from),
+                    "keyword"=>Some(field(kind).and_then(|f|f["original"].as_bool()).unwrap_or(false).into()),
+                    "float"=>field(kind).and_then(|f|f["original"].as_f64()).map(|n|Value::from((n as f32).to_string())),
+                    "color"=>field(kind).and_then(|f|f["original"].as_array()).and_then(|a|a.iter()
+                        .map(|v|v.as_f64().map(|n|Value::F32(n as f32))).collect::<Option<Vec<_>>>()).map(Value::Array),
+                    _=>None,
+                };
+                let value=if mget(&row,original).or(base.as_ref())==Some(value) {Value::Nil} else {value.clone()};
+                mset(&mut row,key,value)?;
+                if mget(&row,original).is_none_or(Value::is_nil) {
+                    if let Some(base)=base {mset(&mut row,original,base)?;}
+                }
+                changed=true;
+            }
+            if list=="MaterialTexturePropertyList"&&field("texture").is_some() {
+                if let Some(id)=mget(entry,"TexID").and_then(Value::as_i64) {
+                    let image=images.and_then(|m|m.iter().find(|(i,_)|i.as_i64()==Some(id)))
+                        .and_then(|(_,v)|v.as_slice()).ok_or("剪贴板缺少贴图数据")?;
+                    let id=match dictionary.iter().find(|(_,bytes)|bytes.as_slice()==image) {
+                        Some((id,_))=>*id,
+                        None=>{
+                            let id=dictionary.iter().map(|(id,_)|*id).max().unwrap_or(0).checked_add(1).ok_or("贴图 ID 已满")?;
+                            dictionary.push((id,image.to_vec()));id
+                        }
+                    };
+                    mset(&mut row,"TexID",id.into())?;
+                    mset(&mut row,"TexAnimationDef",Value::Nil)?;
+                    changed=true;
+                }
+                for key in ["Offset","Scale"] {
+                    if let Some(value)=mget(entry,key).filter(|v|!v.is_nil()) {mset(&mut row,key,value.clone())?;changed=true;}
+                }
+            }
+            if !changed {continue;}
+            updated=true;
+            let keys:Vec<&str>=if list=="MaterialTexturePropertyList"{vec!["TexID","Offset","Scale"]}
+                else{specs.iter().map(|(_,key,_)|*key).collect()};
+            if keys.iter().all(|key|mget(&row,key).is_none_or(Value::is_nil)) {
+                if let Some(index)=index {rows.remove(index);}
+            } else if let Some(index)=index {rows[index]=row;}
+            else {rows.push(row);}
+        }
+        write_rows(data,list,rows)?;
+    }
+    if !updated {return Err("所选材质没有可粘贴的属性".into());}
+    if !dictionary.is_empty(){
+        mset(data,"TextureDictionary",Value::Binary(encode(&Value::Map(dictionary.into_iter()
+            .map(|(id,bytes)|(id.into(),Value::Binary(bytes))).collect()))?))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn clipboard_snapshot_remaps_images_and_keeps_destination_originals() {
+        let source_id=(2,0,0,"Hair".to_string());
+        let target=(2,1,1,"Hair".to_string());
+        let source_row=|property|retarget(&Value::Map(vec![("Property".into(),Value::from(property))]),&source_id).unwrap();
+        let mut shader=source_row("");
+        mset(&mut shader,"RenderQueue",3001.into()).unwrap();
+        let mut image=source_row("MainTex");
+        mset(&mut image,"TexID",1.into()).unwrap();
+        let mut from=section(vec![("MaterialShaderList",vec![shader]),("MaterialTexturePropertyList",vec![image])]);
+        let dict=|bytes| Value::Binary(encode(&Value::Map(vec![(1.into(),Value::Binary(vec![bytes]))])).unwrap());
+        mset(&mut from,"TextureDictionary",dict(9)).unwrap();
+        let mut blocks=BTreeMap::new();
+        blocks.insert("KKEx".into(),encode(&Value::Map(vec![("com.deathweasel.bepinex.materialeditor".into(),
+            Value::Array(vec![1.into(),from]))])).unwrap());
+        let clipboard=copy_snapshot(&blocks,0,&json!({"object":2,"coordinate":0,"slot":0,"material":"Hair"})).unwrap();
+        assert_eq!(clipboard["count"],2);
+        let mut to=section(vec![]);
+        mset(&mut to,"TextureDictionary",dict(7)).unwrap();
+        let edit=json!({"clipboard":clipboard["clipboard"],"target_fields":[
+            {"kind":"queue","property":"Render queue","original":2411},
+            {"kind":"texture","property":"MainTex"}]});
+        paste_snapshot(&mut to,&target,&edit).unwrap();
+        let queues=packed(&to,"MaterialShaderList");
+        assert_eq!(identity(&queues[0],false),(2,1,1,"Hair".into(),String::new()));
+        assert_eq!(mget(&queues[0],"RenderQueueOriginal").and_then(Value::as_i64),Some(2411));
+        let textures=packed(&to,"MaterialTexturePropertyList");
+        assert_eq!(mget(&textures[0],"TexID").and_then(Value::as_i64),Some(2));
+        assert_eq!(textures::packed_map(&to,"TextureDictionary"),[(1,vec![7]),(2,vec![9])]);
+    }
 
     /// 手搭一张 KKEx 的 MaterialEditor 区段：五张清单各自打包。
     fn section(lists: Vec<(&str, Vec<Value>)>) -> Value {
@@ -159,6 +343,30 @@ mod tests {
     fn count(data: &Value, mat: &str, prop: &str) -> usize {
         packed(data, "MaterialFloatPropertyList").iter()
             .filter(|r| { let i = identity(r, true); i.3 == mat && i.4 == prop }).count()
+    }
+
+    #[test]
+    fn copying_accessory_rows_changes_only_the_selected_destination_slots() {
+        let make=|outfit:i64,slot:i64,value:&str|{
+            let mut row=frow("clip","Power",value);
+            mset(&mut row,"ObjectType",2.into()).unwrap();
+            mset(&mut row,"CoordinateIndex",outfit.into()).unwrap();
+            mset(&mut row,"Slot",slot.into()).unwrap();
+            row
+        };
+        let source=make(0,3,"7");
+        let destination=make(1,3,"1");
+        let destination_empty_source=make(1,4,"2");
+        let untouched=make(1,5,"9");
+        let cloth=frow("shirt","Power","4");
+        let list="MaterialFloatPropertyList";
+        let mut plugin=section(vec![(list,vec![source.clone(),destination,destination_empty_source,untouched.clone(),cloth.clone()])]);
+        mset(&mut plugin,"TextureDictionary",Value::Binary(vec![1,2,3])).unwrap();
+        let mut kkex=Value::Map(vec![("com.deathweasel.bepinex.materialeditor".into(),Value::Array(vec![1.into(),plugin]))]);
+        replace_accessory_slots(&mut kkex,1,&[(0,3,3),(0,4,4)]).unwrap();
+        let plugin=section_data(&mut kkex).unwrap();
+        assert_eq!(packed(plugin,list),vec![source,untouched,cloth,make(1,3,"7")]);
+        assert_eq!(mget(plugin,"TextureDictionary"),Some(&Value::Binary(vec![1,2,3])));
     }
 
     /// **贴上是就地 upsert，不是附加一列。**

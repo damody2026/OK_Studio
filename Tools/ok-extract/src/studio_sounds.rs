@@ -11,7 +11,7 @@ pub const BGM_DIR: &str = "studio/bgm";
 pub const VOICE_DIR: &str = "studio/voice";
 
 /// The FSB5 banks of the AudioClips named in `clips` in a game bundle (`abdata/...`), loading the bundle once.
-fn clip_banks(game: &Path, bundle: &str, clips: &BTreeSet<&str>) -> Result<Vec<(String, Vec<u8>)>, String> {
+pub(crate) fn clip_banks(game: &Path, bundle: &str, clips: &BTreeSet<&str>) -> Result<Vec<(String, Vec<u8>)>, String> {
     clip_banks_where(game, bundle, &|n| clips.contains(n))
 }
 

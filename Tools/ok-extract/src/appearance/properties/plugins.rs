@@ -71,6 +71,7 @@ fn xml_rows(xml:&str,outfit:usize)->Result<Vec<XmlRow>,String>{
   for a in node.attributes(){let n=a.name();
    let (label,mut ids)=if n=="parentKey"{("綁定骨架".to_string(),vec![J::from("reader.prop.parentKey")])}
    else if n=="noShake"{("停止擺動".to_string(),vec![J::from("reader.prop.noShake")])}
+   else if n=="hideCategory"{("H 時分組".to_string(),vec![J::from("reader.prop.hideCategory")])}
    else if let Some(k)=n.strip_prefix("color"){if k.len()!=2{continue;}
     let channel=match &k[1..]{"r"=>0,"g"=>1,"b"=>2,"a"=>3,_=>continue};
     let layer=k[..1].parse::<usize>().unwrap_or(0)+1;
@@ -148,7 +149,22 @@ fn visit_with(v:&Value,path:&str,labels:&str,ids:&[J],color:bool,outfit:usize,ou
    if let Ok(n)=s.trim().parse::<f64>(){if n.is_finite(){out.push(json!({"key":path,"label":labels,"label_ids":ids,"kind":"number","value":n,"stored_as":"string"}));}}
    else if s.eq_ignore_ascii_case("true")||s.eq_ignore_ascii_case("false"){out.push(json!({"key":path,"label":labels,"label_ids":ids,"kind":"bool","value":s.eq_ignore_ascii_case("true"),"stored_as":"string"}));}
   },
-  Value::String(s)=>if let Some(xml)=s.as_str().filter(|s|s.trim_start().starts_with('<')){if let Ok(rows)=xml_rows(xml,outfit){for(key,label,row_ids,raw,_)in rows {let (kind,value)=if key.ends_with("parentKey"){("parent",json!(raw))}else if key.ends_with("noShake"){("bool",json!(raw.eq_ignore_ascii_case("true")))}else{let Ok(n)=raw.parse::<f64>()else{continue};(if key.contains("color"){"color"}else{"number"},json!(n))};out.push(json!({"key":format!("{path}.xml.{key}"),"label":format!("{labels}／{label}"),"label_ids":chain(&row_ids),"kind":kind,"value":value}));}}},
+  Value::String(s)=>if let Some(xml)=s.as_str().filter(|s|s.trim_start().starts_with('<')){if let Ok(rows)=xml_rows(xml,outfit){for(key,label,row_ids,raw,_)in rows {
+   let full=format!("{path}.xml.{key}");
+   let (kind,value)=if key.ends_with("parentKey"){("parent",json!(raw))}
+    else if key.ends_with("noShake"){("bool",json!(raw.eq_ignore_ascii_case("true")))}
+    else if key.ends_with("hideCategory"){let Ok(n)=raw.parse::<i32>()else{continue};("choice",json!(n))}
+    else{let Ok(n)=raw.parse::<f64>()else{continue};(if key.contains("color"){"color"}else{"number"},json!(n))};
+   let mut row=json!({"key":full,"label":format!("{labels}／{label}"),"label_ids":chain(&row_ids),"kind":kind,"value":value});
+   if kind=="choice"{
+    let (max,options)=super::integer_choice("accessory.parts.0.hideCategory").unwrap();
+    row["integer"]=json!(true);
+    row["min"]=json!(0);
+    row["max"]=json!(max);
+    row["options"]=options;
+   }
+   out.push(super::with_range(row,&full));
+  }}},
   Value::F32(n)=>out.push(json!({"key":path,"label":labels,"label_ids":ids,"kind":if color{"color"}else{"number"},"value":n})),
   Value::F64(n)=>out.push(json!({"key":path,"label":labels,"label_ids":ids,"kind":if color{"color"}else{"number"},"value":n})),
   Value::Boolean(n)=>out.push(json!({"key":path,"label":labels,"label_ids":ids,"kind":"bool","value":n})),

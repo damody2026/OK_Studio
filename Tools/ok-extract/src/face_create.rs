@@ -10,7 +10,7 @@ pub(crate) struct Texture<'a> {
 }
 
 impl Texture<'_> {
-    fn sample(&self, uv: [f32; 2]) -> [f32; 4] {
+    pub(crate) fn sample(&self, uv: [f32; 2]) -> [f32; 4] {
         let u = uv[0] * self.st[0] + self.st[2];
         let v = uv[1] * self.st[1] + self.st[3];
         super::sample_clothes_mask(self.image, u, 1. - v, self.sampling)
@@ -39,7 +39,7 @@ fn scale_uv(uv: [f32; 2], value: [f32; 4]) -> [f32; 2] {
                         + value[i + 2] - 0.5)
 }
 
-fn layout_uv(uv: [f32; 2], value: [f32; 4]) -> [f32; 2] {
+pub(crate) fn layout_uv(uv: [f32; 2], value: [f32; 4]) -> [f32; 2] {
     let scale = 4. * (1. - value[3]);
     let x = (uv[0] + value[0]) * scale - scale * 0.5;
     let y = (uv[1] + value[1]) * scale - scale * 0.5;

@@ -32,29 +32,53 @@ struct Input { data:*const u8,size:usize,width:u32,height:u32,format:u32,mips:u3
 #[cfg(windows)]
 extern "C" {
     fn ok_face_create_gpu_bake(shader:*const u8,size:usize,input:*const Input,constants:*const f32,
-        width:u32,height:u32,quality:u32,output:*mut u8,output_size:usize,error:*mut u8,error_size:usize)->i32;
+        width:u32,height:u32,quality:u32,forge_head:i32,output:*mut u8,output_size:usize,error:*mut u8,error_size:usize)->i32;
 }
 
 pub(crate) fn bake(shader:&[u8],textures:&[Texture;8],inputs:&Inputs<'_>,
-                   width:u32,height:u32,quality:u32)->Result<Vec<u8>,String> {
-    #[cfg(not(windows))] { let _=(shader,textures,inputs,width,height,quality);return Err("D3D11 unavailable".into()); }
+                   width:u32,height:u32,quality:u32,forge_head:bool)->Result<Vec<u8>,String> {
+    #[cfg(not(windows))] { let _=(shader,textures,inputs,width,height,quality,forge_head);return Err("D3D11 unavailable".into()); }
     #[cfg(windows)] {
-        let mut constants=[[0.;4];17];
+        let mut constants=[[0.;4];22];
         let colors=inputs.colors.map(|color| std::array::from_fn(|c|
             if c<3 {crate::srgb_channel_to_linear(color[c])}else{color[c]}));
-        for (i,color) in [(2,colors[0]),(4,colors[1]),(7,colors[3]),(9,colors[4]),
-                          (11,colors[2]),(14,colors[6]),(16,colors[5])] {constants[i]=color;}
-        constants[3]=inputs.mask.as_ref().map(|t|t.st).unwrap_or([1.,1.,0.,0.]);
-        constants[5]=inputs.main.st;constants[6]=inputs.cheek_uv;constants[8]=inputs.lipline_uv;
-        constants[10]=inputs.paint_uv[0];constants[12]=inputs.paint_mask.as_ref().map(|t|t.st).unwrap_or([1.,1.,0.,0.]);
-        constants[13]=inputs.paint_uv[1];constants[15]=inputs.mole_uv;
+        let transform = |texture: &Option<crate::face_create::Texture<'_>>|
+            texture.as_ref().map(|t| t.st).unwrap_or([1., 1., 0., 0.]);
+        if forge_head {
+            // Shader Forge/create_head in KK mm_base: CB0 is 22 vectors, and
+            // each overlay has a texture transform in addition to its layout.
+            for (i, color) in [(2, colors[0]), (4, colors[2]), (7, colors[1]),
+                (8, colors[3]), (10, colors[4]), (12, colors[5]), (15, colors[6])] {
+                constants[i] = color;
+            }
+            constants[3] = inputs.main.st;
+            constants[5] = transform(&inputs.paint[0]);
+            constants[6] = transform(&inputs.mask);
+            constants[9] = transform(&inputs.cheek);
+            constants[11] = transform(&inputs.lipline);
+            constants[13] = transform(&inputs.mole);
+            constants[14] = inputs.paint_uv[0];
+            constants[16] = transform(&inputs.paint[1]);
+            constants[17] = inputs.paint_uv[1];
+            constants[18] = inputs.mole_uv;
+            constants[19] = inputs.cheek_uv;
+            constants[20] = inputs.lipline_uv;
+            constants[21] = transform(&inputs.paint_mask);
+        } else {
+            for (i,color) in [(2,colors[0]),(4,colors[1]),(7,colors[3]),(9,colors[4]),
+                              (11,colors[2]),(14,colors[6]),(16,colors[5])] {constants[i]=color;}
+            constants[3]=transform(&inputs.mask);
+            constants[5]=inputs.main.st;constants[6]=inputs.cheek_uv;constants[8]=inputs.lipline_uv;
+            constants[10]=inputs.paint_uv[0];constants[12]=transform(&inputs.paint_mask);
+            constants[13]=inputs.paint_uv[1];constants[15]=inputs.mole_uv;
+        }
         let native=textures.each_ref().map(|t| Input{data:t.data.as_ptr(),size:t.data.len(),width:t.width,height:t.height,
             format:t.format,mips:t.mips,filter:t.sampling.filter as u32,wrap_u:t.sampling.wrap_u as u32,
             wrap_v:t.sampling.wrap_v as u32,aniso:t.aniso,bias:t.bias});
         let size=(width as usize).checked_mul(height as usize).and_then(|s|s.checked_mul(4)).ok_or("image overflow")?;
         let mut output=vec![0;size];let mut error=[0u8;512];
         let result=unsafe {ok_face_create_gpu_bake(shader.as_ptr(),shader.len(),native.as_ptr(),constants.as_ptr().cast(),
-            width,height,quality,output.as_mut_ptr(),output.len(),error.as_mut_ptr(),error.len())};
+            width,height,quality,i32::from(forge_head),output.as_mut_ptr(),output.len(),error.as_mut_ptr(),error.len())};
         if result!=0 {return Err(String::from_utf8_lossy(&error[..error.iter().position(|&b|b==0).unwrap_or(error.len())]).into());}
         let image=image::RgbaImage::from_raw(width,height,output).ok_or("invalid face readback")?;
         crate::encode_png(&image).ok_or("PNG encode failed".into())

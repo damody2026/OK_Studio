@@ -3,10 +3,13 @@
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "Async/Async.h"
 #include "Misc/ScopeLock.h"
+#include "Misc/FileHelper.h"
+#include "KKGameRoot.h"
 #include "OKComboBox.h"
 #include "OKShapeSlider.h"
 #include "OKBoneControls.h"
 #include "KKPreviewActor.h"
+#include "KKCardReader.h"
 #include "ok_extract.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/ComboBoxString.h"
@@ -18,6 +21,7 @@
 #include "Components/TextBlock.h"
 #include "Components/EditableTextBox.h"
 #include "OKReaderText.h"
+#include "OKReaderUi.h"
 #include "Components/Button.h"
 #include "Serialization/JsonSerializer.h"
 #include "Styling/CoreStyle.h"
@@ -58,8 +62,11 @@ void UOKCharacterController::RefreshSliderLabels(){
  for(UOKShapeSlider* Slider:BoneSliders)Write(Slider);
  // The side chooser on a two-sided row: its three rows are words, so the list is made again and the
  // row that was chosen is chosen again (a UComboBoxString cannot rename one row in place).
+ TSet<UComboBoxString*> UpdatedSides;
  for(UOKShapeSlider* Slider:BoneSliders){
   if(!IsValid(Slider)||!Slider->ModSide||Slider->ModSide->GetOptionCount()==0)continue;
+  if(UpdatedSides.Contains(Slider->ModSide))continue;
+  UpdatedSides.Add(Slider->ModSide);
   const int32 Row=FMath::Max(Slider->ModSide->GetSelectedIndex(),0);
   TGuardValue<bool> Quiet(bSyncingBoneControls,true);
   Slider->ModSide->ClearOptions();
@@ -80,6 +87,12 @@ void UOKCharacterController::RefreshBoneCategoryLabels(){
 namespace {
 TArray<TSharedPtr<FJsonValue>> Vec3(float X,float Y,float Z){return {MakeShared<FJsonValueNumber>(X),MakeShared<FJsonValueNumber>(Y),MakeShared<FJsonValueNumber>(Z)};}
 FString OriginalCategory(bool Body,int32 Index){
+ if(Body&&OKReaderUi::Active().Style.bMakerLayout){
+  if(Index<2)return TEXT("BodyAll");
+  if(Index<4||(Index>=14&&Index<=19))return TEXT("BodyUpper");
+  if(Index<=13)return TEXT("BodyBreast");
+  if(Index<=27)return TEXT("BodyLower");
+ }
  if(Body){if(Index<2)return TEXT("BodyAll");if(Index<4||(Index>=14&&Index<=19))return TEXT("BodyUpper");if(Index<=10)return TEXT("BodyBreast2");if(Index<=13)return TEXT("BodyNipples");if(Index==21)return TEXT("BodyLower2");if(Index<=27)return TEXT("BodyLower");if(Index<=33)return TEXT("BodyThighs");if(Index<=36)return TEXT("BodyFeet");if(Index<=42)return TEXT("BodyArm2");return TEXT("BodyForearms");}
  if(Index<=5)return TEXT("FaceHead");if(Index<=13)return TEXT("FaceChin");if(Index<=18)return TEXT("FaceCheek");if(Index<=23)return TEXT("FaceEyebrow");if(Index<=37)return TEXT("FaceEyes2");if(Index<=40)return TEXT("FaceNose");if(Index<=46)return TEXT("FaceMouth2");return TEXT("FaceEar");
 }
@@ -127,6 +140,7 @@ void UOKCharacterController::BuildBoneControls(){
   Slider->ResetLabel=Text;Slider->ResetLabelId=TEXT("reader.ctl.reset");
   ShapeBox->AddChild(Row);BoneSliders.Add(Slider);Slider->RefreshValueLabel();
  }
+ TMap<FString,UComboBoxString*> EarSides;
  for(const auto& Def:OKBoneControls){
   const FString Category=Def.Category;
   if(BoneCategoryRow(Category)==INDEX_NONE){BoneCategoryKeys.Add(Category);BoneCategoryCombo->AddOption(BoneCategoryLabel(Category));}
@@ -136,6 +150,9 @@ void UOKCharacterController::BuildBoneControls(){
   Label->SetColorAndOpacity(FSlateColor(FLinearColor(1.f,.72f,.35f)));LabelBox->SetContent(Label);Row->AddChild(LabelBox);
   auto Slider=WidgetTree->ConstructWidget<UOKShapeSlider>();Slider->Owner=this;Slider->ModBone=Def.Bone;Slider->ModRight=Def.Right;
   Slider->ModAxis=Def.Axis;Slider->ModCategory=Category;Slider->ModCoordinateSpecific=FString(Def.Category)==TEXT("BodySkirtScl");
+  Slider->ModBaseMax=Def.Max;
+  Slider->bMakerCategoryBone=&Def < OKBoneControls+OKMakerStandardBoneControlCount||
+   (Def.Axis<=3&&Category==TEXT("BodyHands"));
   Slider->ModRow=Row;Slider->SetMinValue(Def.Min);Slider->SetMaxValue(Def.Max);Slider->SetValue(Def.Axis>=4?0.f:1.f);
   Slider->SetSliderBarColor(FLinearColor(.35f,.85f,.9f));Slider->SetSliderHandleColor(FLinearColor(.45f,.92f,1));
   Slider->OnValueChanged.AddDynamic(Slider,&UOKShapeSlider::OnSliderMoved);
@@ -143,8 +160,18 @@ void UOKCharacterController::BuildBoneControls(){
   auto ValueBox=WidgetTree->ConstructWidget<USizeBox>();ValueBox->SetWidthOverride(42.f);ValueBox->SetContent(Slider->MakeValueField(WidgetTree,16,42.f));
   Row->AddChild(ValueBox);
   if(!Slider->ModRight.IsEmpty()){
-   Slider->ModSide=WidgetTree->ConstructWidget<UOKComboBoxString>();for(const TCHAR* Side:{TEXT("reader.bone.axis_both"),TEXT("reader.bone.axis_left"),TEXT("reader.bone.axis_right")})Slider->ModSide->AddOption(OKReaderT(Side));
-   Slider->ModSide->SetSelectedIndex(0);Slider->ModSide->OnSelectionChanged.AddDynamic(Slider,&UOKShapeSlider::OnModSideChanged);Row->AddChild(Slider->ModSide);
+   if(Category==TEXT("FaceEar"))Slider->ModSide=EarSides.FindRef(Slider->ModBone);
+   if(!Slider->ModSide)
+   {
+    Slider->ModSide=WidgetTree->ConstructWidget<UOKComboBoxString>();for(const TCHAR* Side:{TEXT("reader.bone.axis_both"),TEXT("reader.bone.axis_left"),TEXT("reader.bone.axis_right")})Slider->ModSide->AddOption(OKReaderT(Side));
+    Slider->ModSide->SetSelectedIndex(0);Slider->ModSide->OnSelectionChanged.AddDynamic(Slider,&UOKShapeSlider::OnModSideChanged);
+    if(Category==TEXT("FaceEar"))
+    {
+     EarSides.Add(Slider->ModBone,Slider->ModSide.Get());
+     ShapeBox->AddChild(Slider->ModSide);
+    }
+    else Row->AddChild(Slider->ModSide);
+   }
   }
   auto Reset=WidgetTree->ConstructWidget<UButton>();auto Text=WidgetTree->ConstructWidget<UTextBlock>();Text->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",14));Text->SetAutoWrapText(false);Text->SetText(FText::FromString(OKReaderT(TEXT("reader.ctl.reset"))));Reset->SetContent(Text);
   Slider->ModReset=Reset;Slider->ResetLabel=Text;Slider->ResetLabelId=TEXT("reader.ctl.reset");
@@ -162,12 +189,14 @@ void UOKCharacterController::OnBoneCategoryChanged(FString Value,ESelectInfo::Ty
  for(UOKShapeSlider* Slider:ShapeSliders)if(Slider&&Slider->GetParent())Slider->GetParent()->SetVisibility((Category==TEXT("game_params")||Category==OriginalCategory(Slider->bBody,Slider->Index))?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
  for(UOKShapeSlider* Slider:BoneSliders){
   if(!Slider->PregnancyParameter.IsEmpty())continue;
-  if(!Slider->BodyParameter.IsEmpty()){Slider->ModRow->SetVisibility((Category==TEXT("game_params")||Category==Slider->ModCategory)?ESlateVisibility::Visible:ESlateVisibility::Collapsed);continue;}
+  if(!Slider->BodyParameter.IsEmpty()){Slider->ModRow->SetVisibility((Category==TEXT("game_params")||Category==Slider->ModCategory||Category==TEXT("BodyBreast"))?ESlateVisibility::Visible:ESlateVisibility::Collapsed);continue;}
   const bool Group=Category==TEXT("bones_all")||Slider->ModCategory==Category;
   const bool Axes=BoneAxesCheck&&BoneAxesCheck->IsChecked();
   bool HasUniform=false;if(Slider->ModAxis>=0&&Slider->ModAxis<3)for(UOKShapeSlider* Other:BoneSliders)if(Other->ModBone==Slider->ModBone&&Other->ModAxis==-1){HasUniform=true;break;}
   const bool Show=Group&&(Slider->ModAxis==3||(Axes?Slider->ModAxis!=-1:Slider->ModAxis==-1||(Slider->ModAxis<3&&!HasUniform)));
   Slider->ModRow->SetVisibility(Show?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
+  if(Slider->ModCategory==TEXT("FaceEar")&&Slider->ModAxis==-1&&Slider->ModSide&&Slider->ModSide->GetParent()==ShapeBox)
+   Slider->ModSide->SetVisibility(Group?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
  }
  if(PregnancyBox)PregnancyBox->SetVisibility(Category==TEXT("belly")?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
  if(StyleBox)StyleBox->SetVisibility(Category==TEXT("style")?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
@@ -175,12 +204,46 @@ void UOKCharacterController::OnBoneCategoryChanged(FString Value,ESelectInfo::Ty
 }
 void UOKCharacterController::SyncBoneSliders(){
  if(bSyncingBoneControls)return;TGuardValue<bool> Guard(bSyncingBoneControls,true);
+ const FString& UiName=OKReaderUi::Active().Name;
+ const bool bMaker=UiName==TEXT("kk")||UiName==TEXT("kks");
+ const FString Root=bMaker?(OpenedGameRoot.IsEmpty()?UKKGameRoot::Get()->Root:OpenedGameRoot):FString();
+ const FString Source=bMaker?UiName+TEXT("|")+Root:UiName;
+ if(MakerBoneConfigSource!=Source){
+  if(BoneAxesCheck&&!MakerBoneConfigSource.IsEmpty())BoneAxesByInterface.Add(MakerBoneConfigSource,BoneAxesCheck->IsChecked());
+  MakerBoneConfigSource=Source;
+  FString Settings;
+  if(!Root.IsEmpty())FFileHelper::LoadFileToString(Settings,*(Root/TEXT("BepInEx/config/KKABMX.Core.cfg")));
+  TArray<FString> Lines;Settings.ParseIntoArrayLines(Lines);
+  bool bInMaker=false,bUseAxes=false,bRaiseLimits=false,bResetToSaved=true;
+  for(FString& Line:Lines){
+   Line.TrimStartAndEndInline();
+   if(Line.StartsWith(TEXT("[")))bInMaker=Line==TEXT("[Maker]");
+   FString Key,Value;
+   if(!bInMaker||Line.StartsWith(TEXT("#"))||!Line.Split(TEXT("="),&Key,&Value))continue;
+   Key.TrimStartAndEndInline();Value.TrimStartAndEndInline();
+   if(Key==TEXT("Use XYZ scale sliders"))bUseAxes=Value.Equals(TEXT("true"),ESearchCase::IgnoreCase);
+   if(Key==TEXT("Increase slider limits 2x"))bRaiseLimits=Value.Equals(TEXT("true"),ESearchCase::IgnoreCase);
+   if(Key==TEXT("Reset button restores saved card value"))bResetToSaved=!Value.Equals(TEXT("false"),ESearchCase::IgnoreCase);
+  }
+  bMakerBoneRaisedLimits=bRaiseLimits;
+  bMakerBoneResetToSaved=bResetToSaved;
+  if(const bool* SavedAxes=BoneAxesByInterface.Find(Source))bUseAxes=*SavedAxes;
+  if(BoneAxesCheck)BoneAxesCheck->SetIsChecked(bUseAxes);
+  for(UOKShapeSlider* Slider:BoneSliders)
+   if(Slider&&Slider->bMakerCategoryBone)Slider->SetMaxValue(Slider->ModBaseMax*(bRaiseLimits?2.f:1.f));
+  OnBoneCategoryChanged(FString(),ESelectInfo::Direct);
+ }
  TSharedPtr<FJsonObject> Mods;if(!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(EditorModsJson()),Mods))return;
  const TArray<TSharedPtr<FJsonValue>>* Bones=nullptr;if(!Mods->TryGetArrayField(TEXT("abm"),Bones))return;
  const TSharedPtr<FJsonObject>* Preg=nullptr;Mods->TryGetObjectField(TEXT("pregnancy"),Preg);
  if(Preg&&PregnancyEnabled){bool Enabled=true;(*Preg)->TryGetBoolField(TEXT("GameplayEnabled"),Enabled);PregnancyEnabled->SetIsChecked(Enabled);}
  TSet<FString> Available;
  if(PreviewActor&&PreviewActor->Session.IsOpen()){for(int32 I=0;I<PreviewActor->Session.SkelBoneCount();++I){OkBoneView Bone{};if(PreviewActor->Session.SkelBoneAt(I,Bone)&&Bone.name)Available.Add(UTF8_TO_TCHAR(Bone.name));}}
+ const bool bExplicitAxes=BoneAxesCheck&&BoneAxesCheck->IsChecked();
+ const FString Category=SelectedBoneCategory();
+ TSet<FString> UniformBones;
+ if(bMaker)for(const UOKShapeSlider* Slider:BoneSliders)
+  if(Slider->ModAxis==-1&&!Slider->ModBone.IsEmpty())UniformBones.Add(Slider->ModBone);
  TArray<UOKShapeSlider*> Usable,Unusable;
  for(UOKShapeSlider* Slider:BoneSliders){
   if(!Slider->BodyParameter.IsEmpty()){Slider->SetValue(Slider->BodyParameter==TEXT("bustSoftness")?Selected.Body.BustSoftness:Selected.Body.BustWeight);Slider->RefreshValueLabel();continue;}
@@ -197,11 +260,28 @@ void UOKCharacterController::SyncBoneSliders(){
     Label->SetColorAndOpacity(FSlateColor(AnySide?FLinearColor(1.f,.72f,.35f):FLinearColor(.45f,.45f,.45f)));
    Slider->ModRow->SetToolTipText(FText::FromString(OKReaderT(Supported?TEXT("reader.bone.both_sides_tip") : AnySide?TEXT("reader.bone.one_side_tip") : TEXT("reader.bone.missing_tip"))));
   }
-  float Value=Slider->ModAxis>=4?0.f:1.f;
+  const int32 Axis=Slider->ModAxis;
+  float Value=Axis>=4?0.f:1.f;
+  bool bUnevenScale=false;
   for(const auto& B:*Bones){auto Bone=B->AsObject();if(!Bone.IsValid()||Bone->GetStringField(TEXT("name"))!=Name||Bone->GetIntegerField(TEXT("location"))>=10)continue;
    const auto& Coordinates=Bone->GetArrayField(TEXT("coord"));const int32 Coord=Coordinates.Num()==1?0:OutfitIndex;
    if(!Coordinates.IsValidIndex(Coord))break;auto D=Coordinates[Coord]->AsObject();if(!D.IsValid())break;
-   if(Slider->ModAxis==3)Value=D->GetNumberField(TEXT("length"));else{const TCHAR* Field=Slider->ModAxis>=7?TEXT("rot"):Slider->ModAxis>=4?TEXT("pos"):TEXT("scale");const auto& Scale=D->GetArrayField(Field);const int32 Axis=Slider->ModAxis>=4?(Slider->ModAxis-4)%3:FMath::Max(0,Slider->ModAxis);if(Scale.Num()==3)Value=Scale[Axis]->AsNumber();}break;
+   if(Axis==3)Value=D->GetNumberField(TEXT("length"));
+   else{
+    const TCHAR* Field=Axis>=7?TEXT("rot"):Axis>=4?TEXT("pos"):TEXT("scale");
+    const auto& Components=D->GetArrayField(Field);
+    if(Components.Num()==3){
+     const float X=Components[0]->AsNumber(),Y=Components[1]->AsNumber(),Z=Components[2]->AsNumber();
+     bUnevenScale=!FMath::IsNearlyEqual(X,Y)||!FMath::IsNearlyEqual(X,Z);
+     Value=bMaker&&Axis==-1?(X+Y+Z)/3.f:Components[Axis>=4?(Axis-4)%3:FMath::Max(0,Axis)]->AsNumber();
+    }
+   }
+   break;
+  }
+  if(bMaker&&Slider->ModRow&&Axis<3){
+   const bool bUseAxes=bExplicitAxes||bUnevenScale||!UniformBones.Contains(Slider->ModBone);
+   const bool bVisible=(Category==TEXT("bones_all")||Category==Slider->ModCategory)&&(bUseAxes?Axis!=-1:Axis==-1);
+   Slider->ModRow->SetVisibility(bVisible?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
   }
   Slider->SetValue(Value);Slider->RefreshValueLabel();
  }
@@ -224,9 +304,22 @@ bool UOKCharacterController::CommitEditorMods(const TSharedPtr<FJsonObject>& Mod
  bEditorModsDirty=true;
  return true;
 }
-void UOKCharacterController::OnBoneChanged(UOKShapeSlider* Slider,float Value){
+void UOKCharacterController::OnBoneChanged(UOKShapeSlider* Slider,float Value,bool bReset){
  if(bSyncingBoneControls||!Slider||!FMath::IsFinite(Value)||InteractionWidget||InteractionScene||bEnterInteractionAfterLoad)return;
  TSharedPtr<FJsonObject> Mods;if(!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(EditorModsJson()),Mods))return;
+ const FString& UiName=OKReaderUi::Active().Name;
+ TSharedPtr<FJsonObject> SavedMods;
+ const TArray<TSharedPtr<FJsonValue>>* SavedBones=nullptr;
+ const bool bRestoreSaved=bReset&&(UiName==TEXT("kk")||UiName==TEXT("kks"))&&
+  (Slider->ModAxis>3||bMakerBoneResetToSaved)&&Entries.IsValidIndex(SelectedIndex);
+ if(bRestoreSaved){
+  FKKCharacterFile Saved;FString Error;
+  if(!UKKCardReader::LoadFromFile(Entries[SelectedIndex].Path,Saved,Error)){
+   ScreenNote(1,8.f,FColor::Red,Error);return;
+  }
+  if(FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(OKEditorModsJsonOf(Saved.RawBlocks.FindRef(TEXT("KKEx")))),SavedMods)&&SavedMods)
+   SavedMods->TryGetArrayField(TEXT("abm"),SavedBones);
+ }
  auto Bones=Mods->GetArrayField(TEXT("abm"));TArray<FString> Names;
  const int32 Side=Slider->ModSide?Slider->ModSide->GetSelectedIndex():1;
  if(Side!=2)Names.Add(Slider->ModBone);if(Side!=1&&!Slider->ModRight.IsEmpty())Names.Add(Slider->ModRight);
@@ -238,7 +331,32 @@ void UOKCharacterController::OnBoneChanged(UOKShapeSlider* Slider,float Value){
     auto Copy=MakeShared<FJsonObject>();Copy->Values=Initial->AsObject()->Values;Coordinates.Add(MakeShared<FJsonValueObject>(Copy));}}
   const int32 Coord=Coordinates.Num()==1?0:OutfitIndex;while(Coordinates.Num()<=Coord)Coordinates.Add(MakeShared<FJsonValueObject>(DefaultData()));
   auto Data=Coordinates[Coord]->AsObject();
-  if(Slider->ModAxis==3)Data->SetNumberField(TEXT("length"),Value);else{const TCHAR* Field=Slider->ModAxis>=7?TEXT("rot"):Slider->ModAxis>=4?TEXT("pos"):TEXT("scale");auto Scale=Data->GetArrayField(Field);if(Slider->ModAxis==-1)Scale=Vec3(Value,Value,Value);else Scale[Slider->ModAxis>=4?(Slider->ModAxis-4)%3:Slider->ModAxis]=MakeShared<FJsonValueNumber>(Value);Data->SetArrayField(Field,Scale);}
+  const int32 Axis=Slider->ModAxis;
+  TSharedPtr<FJsonObject> Restore;
+  if(bRestoreSaved){
+   Restore=DefaultData();
+   if(SavedBones)
+    for(const auto& Entry:*SavedBones){
+     const auto Saved=Entry->AsObject();
+     if(!Saved||Saved->GetStringField(TEXT("name"))!=Name||Saved->GetIntegerField(TEXT("location"))>=10)continue;
+     const auto& SavedCoordinates=Saved->GetArrayField(TEXT("coord"));
+     const int32 SavedCoord=SavedCoordinates.Num()==1?0:OutfitIndex;
+     if(SavedCoordinates.IsValidIndex(SavedCoord))Restore=SavedCoordinates[SavedCoord]->AsObject();
+     if(!Restore)Restore=DefaultData();
+     break;
+    }
+  }
+  if(Axis==3)Data->SetNumberField(TEXT("length"),Restore?Restore->GetNumberField(TEXT("length")):Value);
+  else{
+   const TCHAR* Field=Axis>=7?TEXT("rot"):Axis>=4?TEXT("pos"):TEXT("scale");
+   auto Values=Data->GetArrayField(Field);
+   if(Axis==-1)Values=Restore?Restore->GetArrayField(Field):Vec3(Value,Value,Value);
+   else{
+    const int32 Component=Axis>=4?(Axis-4)%3:Axis;
+    Values[Component]=Restore?Restore->GetArrayField(Field)[Component]:MakeShared<FJsonValueNumber>(Value);
+   }
+   Data->SetArrayField(Field,Values);
+  }
   Bone->SetArrayField(TEXT("coord"),Coordinates);
  }
  Mods->SetArrayField(TEXT("abm"),Bones);if(CommitEditorMods(Mods))SyncBoneSliders();

@@ -40,7 +40,7 @@ namespace
 	// Ramp keys from Content/KKPreview/Ramps/ramps.json; "" keeps each material's card ramp.
 	// OK_IDENTITY below: OldName is the value an older ini kept, never drawn (LabelId is the word).
 	const FLightingPreset LightingPresets[] = {
-		/* OK_IDENTITY */ { TEXT("default"), TEXT("原作預設"), TEXT("reader.light.p_default"), TEXT(""), 0.f, 40.f, 1.f, 1.f },
+		/* OK_IDENTITY */ { TEXT("default"), TEXT("原作預設"), TEXT("reader.light.p_default"), TEXT(""), 0.f, 0.f, 1.f, 1.f },
 		/* OK_IDENTITY */ { TEXT("soft"), TEXT("柔和卡通"), TEXT("reader.light.p_soft"), TEXT("kk_0"), 0.f, 40.f, 0.95f, 0.6f },
 		/* OK_IDENTITY */ { TEXT("contrast"), TEXT("強對比卡通"), TEXT("reader.light.p_contrast"), TEXT("kk_1"), 35.f, 30.f, 1.15f, 1.f },
 		/* OK_IDENTITY */ { TEXT("side"), TEXT("側光"), TEXT("reader.light.p_side"), TEXT(""), 90.f, 20.f, 1.f, 1.f },
@@ -272,8 +272,13 @@ void UOKCharacterController::BuildLightingControls(UVerticalBox* Parent)
 	Parent->AddChildToVerticalBox(LightingFilterStatus);
 	RefreshLightingFilterStatus();
 
-	LightingYawSlider = Slider(TEXT("reader.light.yaw"), TEXT("LightingYaw"), -180.f, 180.f, 1.f, Float(TEXT("Yaw"), 0.f));
-	LightingPitchSlider = Slider(TEXT("reader.light.pitch"), TEXT("LightingPitch"), -30.f, 89.f, 1.f, Float(TEXT("Pitch"), 40.f));
+	// The named default adopts the current camera alignment even if its old angles were saved.
+	const FLightingPreset& Default = LightingPresets[0];
+	const bool bDefaultPreset = SelectedLightingPreset() == Default.Key;
+	LightingYawSlider = Slider(TEXT("reader.light.yaw"), TEXT("LightingYaw"), -180.f, 180.f, 1.f,
+		bDefaultPreset ? Default.Yaw : Float(TEXT("Yaw"), Default.Yaw));
+	LightingPitchSlider = Slider(TEXT("reader.light.pitch"), TEXT("LightingPitch"), -30.f, 89.f, 1.f,
+		bDefaultPreset ? Default.Pitch : Float(TEXT("Pitch"), Default.Pitch));
 	LightingIntensitySlider = Slider(TEXT("reader.light.intensity"), TEXT("LightingIntensity"), 0.f, 2.f, 0.01f, Float(TEXT("Intensity"), 1.f));
 	// Clothes etc. on a card shader (UTS2) shade with their own colours, which the ramp above never reaches.
 	LightingShadeSlider = Slider(TEXT("reader.light.shade"), TEXT("LightingShade"), 0.f, 1.f, 0.01f, Float(TEXT("Shade"), 1.f));

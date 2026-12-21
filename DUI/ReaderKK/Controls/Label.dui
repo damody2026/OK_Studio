@@ -1,0 +1,13 @@
+class /Game/UI/ReaderKK/Controls/WBP_OKLabel
+use "KKWorkbenchPreset.dui" as ui
+
+Widget Root {
+    AnchorData.SizeDelta = (400, 30)
+    + Overlay { }
+    Text Label : ui.Body {
+        Text = ""
+        FontSize = @ui.SizeCaption
+        bAutoWrapText = true
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Center }
+    }
+}

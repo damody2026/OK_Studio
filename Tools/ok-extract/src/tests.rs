@@ -2813,7 +2813,7 @@ fn body_under_rows_match_native_rt_coordinates() {
     let main=crate::unity::solid_png([1.;4],1,2).unwrap();
     let mask=crate::unity::solid_png([0.,0.,0.,1.],1,2).unwrap();
     let mut mesh=ExtractedMesh::default();
-    compose_body_texture(&mut mesh,Some(&card),[1.;4],[1.;4],&[("cf_body_00_t".into(),main),("cf_body_00_mc".into(),mask)],0,1);
+    compose_body_texture(&mut mesh,Some(&card),[1.;4],[1.;4],&[("cf_body_00_t".into(),main),("cf_body_00_mc".into(),mask)],0,1,None);
     let result=crate::teximg::load_from_memory(mesh.texture_png.as_ref().unwrap()).unwrap().into_rgba8();
     for (actual,expected) in result.pixels().zip(overlay.pixels()) {
         for c in 0..4 {assert!((actual[c] as i16-expected[c] as i16).abs()<=1,"BodyUnder must remain in native RT row coordinates after the body Blit");}

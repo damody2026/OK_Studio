@@ -300,6 +300,13 @@ struct KKCARD_API FKKCharacterFile
 	// save then wrote the 0 over it (Docs/ERROR_LOG.md).
 	UPROPERTY(BlueprintReadOnly, Category = "KKCard")
 	int32 EditedParameters = 0;
+	// The original maker stores these settings as integers or boolean maps. Only explicitly edited
+	// paths are repacked, and any fields this reader does not know stay in the original block.
+	TMap<FString,int32> MakerNumbers;
+	TMap<FString,bool> MakerFlags;
+	TSet<FString> EditedMakerFields;
+	TArray<int32> MakerInterests;
+	bool bMakerInterestsEdited = false;
 
 	UPROPERTY(BlueprintReadOnly, Category = "KKCard")
 	TArray<FKKResolveInfo> Resolves;

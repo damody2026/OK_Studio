@@ -1,0 +1,16 @@
+class /Game/UI/ReaderKKS/Controls/WBP_OKProgress
+use "KKSWorkspacePreset.dui" as ui
+
+Widget Root {
+    AnchorData.SizeDelta = (240, 20)
+    + Overlay { }
+    Native.ProgressBar Progress {
+        Percent = 0
+        StyleSource = Inline
+        Style.Height = 8
+        Style.CornerRadius = 8
+        Style.TrackColor = @ui.Edge
+        Style.FillColor = @ui.EdgeStrong
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Center  MinDesiredSize = (0, 16) }
+    }
+}

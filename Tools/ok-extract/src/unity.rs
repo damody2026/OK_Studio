@@ -698,13 +698,32 @@ fn accessory_default_colors_unity(bytes: &[u8], prefab_name: &str) -> Option<[[f
         .filter_map(|fb| parse_serialized_file(fb).ok()).collect();
     accessory_component_in(&files, prefab_name).1
 }
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct AccessoryMakerPalette {
+    pub enabled: [bool; 4],
+    pub defaults: Option<[[f32; 4]; 4]>,
+}
+
+/// The Maker palette uses the authored array length, including null renderer references.
+/// Keep this separate from existing recorded render and default-colour answers.
+pub(crate) fn accessory_maker_palette_recorded(bytes: &[u8], prefab_name: &str) -> Option<Option<AccessoryMakerPalette>> {
+    crate::oklib::memo_bytes_recorded(bytes, "accessory_maker_palette", prefab_name, || {
+        let bundle = load_bundle_unbounded(bytes.to_vec()).ok()?;
+        let _ = bundle.data_checked();
+        let files: Vec<_> = bundle.files.iter().filter_map(|file| bundle.extract_file_data(file).ok())
+            .filter_map(|data| parse_serialized_file(data).ok()).collect();
+        accessory_component_in(&files, prefab_name).2
+    })
+}
+
 /// The prefab's `ChaAccessoryComponent`: colour use and renderer groups, and its `defColor01..04`, picked by the same
 /// subtree association (the component in the prefab's tree, else the first one in the bundle).
-fn accessory_component_in(files: &[unity_asset_binary::asset::SerializedFile], prefab_name: &str) -> (Option<AccessoryColorUse>, Option<[[f32; 4]; 4]>) {
+fn accessory_component_in(files: &[unity_asset_binary::asset::SerializedFile], prefab_name: &str) -> (Option<AccessoryColorUse>, Option<[[f32; 4]; 4]>, Option<AccessoryMakerPalette>) {
     let want = prefab_name.to_ascii_lowercase();
     let want_trim = prefab_name.trim_start_matches("p_").to_ascii_lowercase();
     let mut fallback: Option<AccessoryColorUse> = None;
     let mut fallback_def: Option<[[f32; 4]; 4]> = None;
+    let mut palette = None;
     for ser in files {
         let mut scripts: HashMap<i64, String> = HashMap::new();
         for info in ser.objects_of_type(115) {
@@ -771,6 +790,9 @@ fn accessory_component_in(files: &[unity_asset_binary::asset::SerializedFile], p
         }
         // A different prefab's component is never a default for this asset.
         if !prefab_name.is_empty() && subtree.is_empty() { continue; }
+        if !subtree.is_empty() && palette.is_none() {
+            palette = Some(AccessoryMakerPalette { enabled: [false; 4], defaults: None });
+        }
         let mut found: Option<AccessoryColorUse> = None;
         let mut found_def: Option<[[f32; 4]; 4]> = None;
         for info in ser.objects_of_type(114) {
@@ -858,6 +880,11 @@ fn accessory_component_in(files: &[unity_asset_binary::asset::SerializedFile], p
             };
             if in_tree {
                 found_def = Some(def);
+                palette = Some(AccessoryMakerPalette {
+                    enabled: [use_cfg.use01, use_cfg.use02, use_cfg.use03,
+                        props.get("rendAlpha").and_then(|v| v.as_array()).is_some_and(|rows| !rows.is_empty())],
+                    defaults: Some(def),
+                });
                 if let Some(prev) = found.as_mut() {
                     prev.has_accessory_component = true;
                     prev.use01 = use_cfg.use01;
@@ -875,10 +902,10 @@ fn accessory_component_in(files: &[unity_asset_binary::asset::SerializedFile], p
             }
         }
         if found.is_some() {
-            return (found, found_def);
+            return (found, found_def, palette);
         }
     }
-    (fallback, fallback_def)
+    (fallback, fallback_def, palette)
 }
 
 /// `ChaClothesComponent` renderer groups. `ChangeCustomClothes`
@@ -3114,6 +3141,11 @@ pub(crate) fn shader_property_declarations(&self, filter: &str) -> Vec<String> {
             })
     }
     pub fn skeleton(&self,path_id:i64)->Option<crate::pose::Skeleton> {self.memo("skeleton",&path_id,||self.skeleton_unity(path_id))}
+
+    pub(crate) fn available_skeleton(&self, path_id: i64) -> Option<crate::pose::Skeleton> {
+        (!self.library_model() || crate::oklib::memo_known(self.lib.as_ref(), "skeleton", &path_id))
+            .then(|| self.skeleton(path_id)).flatten()
+    }
     /// Private skeletons of (Mesh, renderer) pairs whose Mesh is shared by renderers with different bone lists.
     pub(crate) fn renderer_skeletons(&self,pairs:&[(i64,i64)])->Vec<(i64,crate::pose::Skeleton)> {
         if pairs.is_empty() {return Vec::new();}
@@ -4550,6 +4582,10 @@ impl ParsedBundle {
         out
     }
 
+    pub(crate) fn has_prefab_mesh_source(&self, main_data: &str) -> bool {
+        !self.library_model() || crate::oklib::memo_known(self.lib.as_ref(), "meshes_for_maindata", &(main_data, false))
+    }
+
     pub fn meshes_for_maindata(
         &self,
         main_data: &str,
@@ -4682,6 +4718,9 @@ impl ParsedBundle {
         }
         self.clothes_state_filter(&mut picked, &chains, clothes_category);
         self.prefer_normal_renderer_material(&mut picked);
+        if crate::material_editor::maker_renderer_defaults_requested() && !self.files.is_empty() {
+            self.attach_maker_renderer_defaults(&mut picked);
+        }
         if let Some(e) = self.model_edits() { self.apply_mesh_edits(&e, main_data, &mut picked); }
         // A prefab can contain static and skinned renderers together. The
         // first decoded mesh is not necessarily an SMR, so use the first
@@ -4691,6 +4730,35 @@ impl ParsedBundle {
         let worn = |m: &&ExtractedMesh| state_nodes_shown(&m.runtime_textures, &[0; 9]);
         let skel = picked.iter().filter(worn).find_map(|m| self.skeleton(m.path_id)).or_else(|| picked.iter().find_map(|m| self.skeleton(m.path_id)));
         (picked, skel)
+    }
+
+    fn attach_maker_renderer_defaults(&self, meshes: &mut [ExtractedMesh]) {
+        let ids: std::collections::HashSet<_> = meshes.iter().flat_map(|mesh| mesh.renderer_ids.iter().copied()).collect();
+        if ids.is_empty() { return; }
+        let defaults = self.with_serialized(|serialized| {
+            let mut result = HashMap::new();
+            for ser in serialized {
+                for (class, skinned) in [(23, false), (137, true)] {
+                    for info in ser.objects_of_type(class).into_iter().filter(|info| ids.contains(&info.path_id)) {
+                        let Ok(component) = ser.scene_object(info) else { continue };
+                        let properties = component.class.properties();
+                        let number = |key| properties.get(key).map(uv_i32).unwrap_or(-1);
+                        let flag = |key| properties.get(key).map(|value| i32::from(uv_bool(value))).unwrap_or(-1);
+                        result.insert(info.path_id, [flag("m_Enabled"), number("m_CastShadows"),
+                            flag("m_ReceiveShadows"), flag("m_UpdateWhenOffscreen"), i32::from(skinned)]);
+                    }
+                }
+            }
+            result
+        });
+        for mesh in meshes {
+            if mesh.renderer_ids.len() != mesh.renderer_names.len() { continue; }
+            for (id, name) in mesh.renderer_ids.iter().zip(&mesh.renderer_names) {
+                if let Some(values) = defaults.get(id) {
+                    mesh.runtime_textures.insert(crate::material_editor::maker_renderer_defaults_key(name), *values);
+                }
+            }
+        }
     }
 
     fn meshes_for_maindata_unfiltered(&self, main_data: &str, include_disabled: bool)
@@ -4869,6 +4937,63 @@ impl ParsedBundle {
                 }
             }
             out
+        })
+    }
+
+    /// Inspect the serialized renderer and mesh together, before material
+    /// resolution removes unavailable references or splits the draw meshes.
+    pub(crate) fn renderer_slot_audit(&self) -> Vec<serde_json::Value> {
+        self.with_serialized(|files| {
+            let mut rows = Vec::new();
+            for file in files {
+                let mut objects = HashMap::new();
+                let mut meshes = HashMap::new();
+                let mut filters = HashMap::new();
+                let mut materials = HashMap::new();
+                let mut renderers = Vec::new();
+                for info in &file.objects {
+                    if !matches!(info.type_id, 1 | 21 | 23 | 33 | 43 | 137) { continue; }
+                    let Ok(object) = file.scene_object(info) else { continue; };
+                    let properties = object.class.properties();
+                    let owner = properties.get("m_GameObject").and_then(references::PPtr::local);
+                    let mesh = properties.get("m_Mesh").and_then(references::PPtr::read);
+                    match info.type_id {
+                        1 => { objects.insert(info.path_id, object.name().unwrap_or_default()); }
+                        21 => { materials.insert(info.path_id, object.name().unwrap_or_default()); }
+                        43 => {
+                            let Some(submeshes) = properties.get("m_SubMeshes") else { continue; };
+                            let counts = uv_arr(submeshes).iter().map(|submesh|
+                                uv_obj(submesh, "indexCount").and_then(|count| count.as_i64())).collect::<Vec<_>>();
+                            meshes.insert(info.path_id, (object.name().unwrap_or_default(), counts));
+                        }
+                        33 => {
+                            if let Some(go) = owner { filters.insert(go, mesh); }
+                        }
+                        _ => {
+                            let slots = properties.get("m_Materials").map(|array|
+                                uv_arr(array).iter().map(references::PPtr::read).collect::<Vec<_>>()).unwrap_or_default();
+                            renderers.push((info.path_id, owner, mesh, slots));
+                        }
+                    }
+                }
+                for (id, owner, mesh, slots) in renderers {
+                    let mesh = mesh.or_else(|| owner.and_then(|go| filters.get(&go).copied().flatten()));
+                    let Some(mesh) = mesh else { continue; };
+                    let geometry = (mesh.file == 0).then(|| meshes.get(&mesh.path)).flatten();
+                    if geometry.is_some_and(|(_, counts)| counts.len() < 2 && slots.len() < 2) { continue; }
+                    let slots = slots.into_iter().map(|slot| slot.map(|ptr| serde_json::json!({
+                        "file":ptr.file, "id":ptr.path, "material":(ptr.file == 0).then(|| materials.get(&ptr.path)).flatten(),
+                    }))).collect::<Vec<_>>();
+                    rows.push(serde_json::json!({
+                        "renderer_id":id, "renderer":owner.and_then(|go| objects.get(&go)),
+                        "mesh_file":mesh.file, "mesh_id":mesh.path,
+                        "mesh":geometry.map(|(name, _)| name),
+                        "submesh_indices":geometry.map(|(_, counts)| counts),
+                        "slots":slots
+                    }));
+                }
+            }
+            rows
         })
     }
 
@@ -6428,6 +6553,7 @@ pub fn head_part_name(role: &str, mesh: &ExtractedMesh) -> String {
         // The head path names the face renderer's further submeshes itself (`cf_O_face_sub1`): they are drawn
         // with their own materials and must stay apart, so do not hand them all the face's name back.
         || mesh.name.to_ascii_lowercase().starts_with("cf_o_face_sub")
+        || mesh.name.contains("_material_layer_")
     {
         return mesh.name.clone();
     }
@@ -6439,6 +6565,10 @@ pub fn head_part_name(role: &str, mesh: &ExtractedMesh) -> String {
         }
     }
     mesh.name.clone()
+}
+
+pub(crate) fn is_face_skin_part_name(name: &str) -> bool {
+    name.eq_ignore_ascii_case("cf_O_face") || name.starts_with("cf_O_face_material_layer_")
 }
 
 /// Picks by the **mesh asset's** name -- and the original picks by the **GameObject's**.

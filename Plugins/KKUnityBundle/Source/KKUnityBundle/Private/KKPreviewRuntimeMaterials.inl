@@ -45,6 +45,13 @@ static UMaterialInterface* OKPreviewForegroundParent(const FString& Root,const F
     if(!FPackageName::DoesPackageExist(Root/Fg))return nullptr;
     return LoadObject<UMaterialInterface>(nullptr,*(Root/Fg+TEXT(".")+Fg));
 }
+void AKKPreviewActor::SetMakerFaceForeground(bool bEyes,bool bBrows){
+    if(bForegroundEyesEnabled==bEyes&&bForegroundBrowsEnabled==bBrows)return;
+    bForegroundEyesEnabled=bEyes;
+    bForegroundBrowsEnabled=bBrows;
+    ForegroundSeenComponents=-1;
+    UpdateForegroundHair();
+}
 void AKKPreviewActor::UpdateForegroundHair(){
     if(ForegroundFaceMaterials.IsEmpty())return;
     const float Through=FMath::Clamp(CVarOkForegroundThrough.GetValueOnGameThread(),0.f,1.f),Near=FMath::Max(0.f,CVarOkForegroundNear.GetValueOnGameThread());
@@ -55,7 +62,9 @@ void AKKPreviewActor::UpdateForegroundHair(){
     if(!ForegroundStencil){static uint8 Next=0;Next=uint8(Next%254+1);ForegroundStencil=Next;}
     for(const auto& M:ForegroundFaceMaterials)if(auto* I=M.Get()){
         I->SetScalarParameterValue(TEXT("__OK_ForegroundStencil"),ForegroundStencil);
-        I->SetScalarParameterValue(TEXT("__OK_ForegroundThrough"),Through);I->SetScalarParameterValue(TEXT("__OK_ForegroundNear"),Near);
+        const bool bThrough=ForegroundBrowMaterials.Contains(M)?bForegroundBrowsEnabled:bForegroundEyesEnabled;
+        I->SetScalarParameterValue(TEXT("__OK_ForegroundThrough"),bThrough?Through:0.f);
+        I->SetScalarParameterValue(TEXT("__OK_ForegroundNear"),Near);
     }
     // Every hair mesh of hers (role hair_*, not hair accessories; HairDeck / Tripo hair too, which draws on its own
     // graph): the user corrected "the front hair" to all hair over the eyes (2026-11-22). Parts by session index;
@@ -212,7 +221,7 @@ static int32 OKPrepareCookedRole(AKKPreviewActor* Actor,FString& Error,double Bu
         if(FPlatformTime::Seconds()>=Deadline)return 0;
     }}
     if(Role.NextPart==0&&To.Materials.IsEmpty()){
-        if(!To.bWardrobe){Actor->FlatFaceMaterials.Reset();Actor->FlatFaceState=FKKFaceFlattenState();Actor->ForegroundFaceMaterials.Reset();Actor->ForegroundHairParts.Reset();}
+        if(!To.bWardrobe){Actor->FlatFaceMaterials.Reset();Actor->FlatFaceState=FKKFaceFlattenState();Actor->ForegroundFaceMaterials.Reset();Actor->ForegroundBrowMaterials.Reset();Actor->ForegroundHairParts.Reset();}
         Actor->ForegroundSeenComponents=-1;
         To.Materials.SetNum(To.Source.PartCount());To.Outlines.SetNum(To.Source.PartCount());
     }
@@ -280,7 +289,10 @@ static int32 OKPrepareCookedRole(AKKPreviewActor* Actor,FString& Error,double Bu
         UMaterialInterface* Flat=Part.Role==TEXT("head")?FlatParent(Parent):nullptr;
         auto* Material=OKCreateRuntimeSharedMaterial(Part,Textures,Flat?Flat:Parent,Scene,Error);
         if(Material&&Flat)Actor->FlatFaceMaterials.Add(Material);
-        if(Material&&Fore)Actor->ForegroundFaceMaterials.Add(Material);
+        if(Material&&Fore){
+            Actor->ForegroundFaceMaterials.Add(Material);
+            if(Part.Name.Equals(TEXT("cf_O_mayuge"),ESearchCase::IgnoreCase))Actor->ForegroundBrowMaterials.Add(Material);
+        }
         // Its PSOs asked for now, while the high model is still loading: asked when its part first drew, a cold driver
         // cache had them still compiling and the one-on-one's first frame waited 100-200 ms each (2026-11-12).
         UKKAffineProceduralMeshComponent::PrecacheAhead(Flat?Flat:Parent);

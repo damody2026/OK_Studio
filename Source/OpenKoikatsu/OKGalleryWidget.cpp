@@ -53,6 +53,8 @@
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
 #include "Components/InvalidationBox.h"
+#include "Components/Overlay.h"
+#include "Components/OverlaySlot.h"
 #include "Components/Image.h"
 #include "Components/Border.h"
 #include "Components/ScrollBox.h"
@@ -227,6 +229,7 @@ void UOKCharacterController::OKTip(UWidget* Which,const TCHAR* Id)
 
 void UOKCharacterController::RefreshGalleryLabels()
 {
+	RefreshReaderSwitch();
 	for(const TPair<FString,TWeakObjectPtr<UWidget>>& Each:GalleryTexts)
 		if(UTextBlock* Text=Cast<UTextBlock>(Each.Value.Get()))Text->SetText(FText::FromString(OKReaderT(*Each.Key)));
 	for(const TPair<FString,TWeakObjectPtr<UWidget>>& Each:GalleryTips)
@@ -290,7 +293,13 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
     ControlsCache->SetCanCache(true);
     ControlsCache->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
     ControlsCache->SetContent(RootBox);
-    WidgetTree->RootWidget = ControlsCache;
+	// Only the legacy controls collapse under DreamGUI. The switch keeps one viewport anchor in every set.
+	auto* Layers = WidgetTree->ConstructWidget<UOverlay>();
+	WidgetTree->RootWidget = Layers;
+	Layers->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+	auto* ModelSlot = Layers->AddChildToOverlay(ControlsCache);
+	ModelSlot->SetHorizontalAlignment(HAlign_Fill);
+	ModelSlot->SetVerticalAlignment(VAlign_Fill);
 	RootBox->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 
 
@@ -416,6 +425,18 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	Load3DLabel->SetColorAndOpacity(FSlateColor(FLinearColor::White));
 	ShapeLoadButton->AddChild(Load3DLabel);
 	StylePoseButton(ShapeLoadButton);
+
+	auto* SwitchSize = WidgetTree->ConstructWidget<USizeBox>();
+	SwitchSize->SetWidthOverride(190.f);
+	SwitchSize->SetHeightOverride(40.f);
+	auto* SwitchSlot = Layers->AddChildToOverlay(SwitchSize);
+	SwitchSlot->SetHorizontalAlignment(HAlign_Right);
+	SwitchSlot->SetVerticalAlignment(VAlign_Top);
+	SwitchSlot->SetPadding(FMargin(0,8,12,0));
+	ReaderUiChoice = WidgetTree->ConstructWidget<UOKComboBoxString>(UOKComboBoxString::StaticClass(),TEXT("ReaderUiChoice"));
+	SwitchSize->SetContent(ReaderUiChoice);
+	ReaderUiChoice->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnReaderUiSelected);
+	RefreshReaderSwitch();
 	ShapeLoadButton->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this), &UOKCharacterController::OnLoad3D);
 	UButton* BackBtn = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("BackGallery"));
 	UTextBlock* BackText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("BackGalleryText"));
@@ -1040,7 +1061,9 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	if(USizeBoxSlot* FpsSlot=Cast<USizeBoxSlot>(PreviewSpace->AddChild(FpsText))){FpsSlot->SetHorizontalAlignment(HAlign_Right);FpsSlot->SetVerticalAlignment(VAlign_Top);FpsSlot->SetPadding(FMargin(0.f,6.f,10.f,0.f));}
 	RootBox->AddChildToHorizontalBox(PreviewSpace)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	RootBox->AddChildToHorizontalBox(AppearancePanel)->SetSize(FSlateChildSize(ESlateSizeRule::Automatic));
-	RootBox->AddChildToHorizontalBox(MotionPanel)->SetSize(FSlateChildSize(ESlateSizeRule::Automatic));
+	auto* MotionSlot = RootBox->AddChildToHorizontalBox(MotionPanel);
+	MotionSlot->SetSize(FSlateChildSize(ESlateSizeRule::Automatic));
+	MotionSlot->SetPadding(FMargin(0, 56, 0, 0));
 	SetModelLayout(bModelLayout);
 	RefreshPartnerMales();
 
@@ -1121,7 +1144,7 @@ void UOKCharacterController::SetModelLayout(bool bEnabled)
 	if (InspectCol) InspectCol->SetVisibility(Gallery);
 	// With the DreamGUI screen (OKReaderScreen) on top these UMG controls are only the model: never hit-testable, or
 	// they take the clicks meant for the DreamGUI controls drawn over them.
-	SetVisibility(ReaderScreen ? ESlateVisibility::HitTestInvisible : bEnabled ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Visible);
+	SetVisibility(ReaderScreen || bEnabled ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Visible);
 	// The studio replaces both side panels; reloads (clothes, outfit) must not bring them back.
 	if (bStudioMode)
 	{
@@ -1193,25 +1216,56 @@ void UOKGalleryWidget::NativeConstruct()
 	if(!OKReaderUi::Active().IsLegacy())AdoptReaderScreen(UOKReaderScreen::Open(this));
 }
 
+	else RefreshReaderSwitch();
+}
+
+void UOKCharacterController::RefreshReaderSwitch()
+{
+	if (!ReaderUiChoice) return;
+	ReaderUiChoice->SetToolTipText(FText::FromString(OKReaderT(TEXT("reader.page.ui_set"))));
+	ReaderUiChoice->ClearOptions();
+	for (const OKReaderUi::FSet& Set : OKReaderUi::Sets())
+	{
+		const FString LabelId = FString::Printf(TEXT("reader.settings.uiset_%s"), *Set.Name);
+		const FString Label = OKReaderT(LabelId);
+		ReaderUiChoice->AddOption(Label == LabelId ? Set.Label : Label);
+	}
+	ReaderUiChoice->SetSelectedIndex(OKReaderUi::Sets().IndexOfByPredicate(
+		[](const OKReaderUi::FSet& Set) { return Set.Name == OKReaderUi::ActiveName(); }));
+}
+
+void UOKCharacterController::OnReaderUiSelected(FString Choice, ESelectInfo::Type SelectInfo)
+{
+	if (SelectInfo == ESelectInfo::Direct || !ReaderUiChoice) return;
+	const int32 Index = ReaderUiChoice->FindOptionIndex(Choice);
+	if (!OKReaderUi::Sets().IsValidIndex(Index)) return;
+	const FString Target = OKReaderUi::Sets()[Index].Name;
+	AsyncTask(ENamedThreads::GameThread, [Weak = TWeakObjectPtr<UOKCharacterController>(this), Target]()
+	{
+		if (!Weak.IsValid()) return;
+		FString Note;
+		if (!UOKReaderScreen::SwitchTo(Target, Note))
+			Weak->ScreenNote(0x5549, 6.f, FColor::Red, Note);
+	});
 void UOKCharacterController::AdoptReaderScreen(UOKReaderScreen* Screen)
 {
 	ReaderScreen=Screen;
 	if(Screen)
 	{
-		// These UMG controls stay as the screen's model, see-through and letting the pointer through.
-		SetRenderOpacity(0.f);SetVisibility(ESlateVisibility::HitTestInvisible);
+	RefreshReaderSwitch();
+	UWidget* Content = RootBox->GetParent();
+		SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 		// Only a model now: its controls' values, lists and handlers are read and driven by the DreamGUI screen, which also
 		// reads each control's own visibility flag (IsUmgShown), and none of that needs Slate to lay out or paint them.
 		// Left visible at opacity 0 it still cost every frame -- attribute updates and prepass over the whole tree (~2 ms),
 		// and a 12-14 ms repaint on every change a click made to it (2026-11-20 trace). Collapsing its content leaves this
 		// widget itself visible, so its NativeTick (which ticks the DreamGUI screen) keeps running.
-		if(UWidget* Content=GetRootWidget())Content->SetVisibility(ESlateVisibility::Collapsed);
+		Content->SetVisibility(ESlateVisibility::Collapsed);
 	}
 	else
 	{
 		// No screen over them any more (the legacy set, or a screen that would not open): they are the interface again.
-		SetRenderOpacity(1.f);
-		if(UWidget* Content=GetRootWidget())Content->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+		Content->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 		SetModelLayout(bModelLayout);	// recomputes this widget's own visibility, which keys off ReaderScreen
 	}
 }
@@ -1717,6 +1771,9 @@ void UOKCharacterController::SelectIndex(int32 Index)
 	SelectedIndex = Index;Selected=MoveTemp(LoadedCard);
 	// Only when the card being selected is the one already on screen. Selecting ANOTHER card used to mark the mods
 	// dirty too, and the next ApplyPendingEditorMods then pushed that card's shape, ABM bones and bust physics onto the
+	EyeOverlayWatch={};
+	EyeOverlayOutfitScope.Reset();
+	RevertArmedAt=0;
 	// character still displayed: breast distorted, physics wrong (the user, 2026-11-23). Loading applies the whole card
 	// anyway, so there is nothing to apply on selection.
 	bEditorModsDirty = (Index == PreviewIndex);
@@ -1958,7 +2015,7 @@ void UOKCharacterController::RestoreAnimationAfterCapture(int32 PoseBefore)
 {
  if(!IsValid(PreviewActor))return;
  if(!SelectedStudioRow.IsNone()){FString StudioError;PreviewActor->SetStudioAnimation(AnimationCatalog,SelectedStudioRow,StudioError,SavedStudioOptions.X,SavedStudioOptions.Y,SavedStudioOptions.Z);}
- else if(!SelectedGameClip.IsEmpty())PreviewActor->SetGameAnimation(SelectedGameClip);
+ else if(!SelectedGameClip.IsEmpty())PreviewActor->SetGameAnimation(SelectedGameClip,true,NativeMakerAnimationRoots.FindRef(SelectedGameClip));
  else if(PoseBefore!=0)PreviewActor->SetPoseMode(PoseBefore);
 }
 
@@ -2147,6 +2204,7 @@ void UOKCharacterController::NativeTick(const FGeometry& Geometry,float DeltaSec
 	TickColourPicker();
  // The shown character solves its next frame while this one draws; the interaction scene and paired playback pose it themselves.
  if(IsValid(PreviewActor))PreviewActor->bAsyncNativePose=!InteractionWidget&&!InteractionScene&&!PairedPlayback;
+	TickEyeOverlayWatch();
     OKNoteFrameGraph(this, DeltaSeconds);
  if(ReaderScreen)ReaderScreen->Tick(DeltaSeconds);
  TickFpsText();
@@ -2838,7 +2896,7 @@ void UOKCharacterController::FinishPreparedPreview(AKKPreviewActor* Actor,bool b
 			if (SavedClipIndex > 0)
 			{
 				FString StudioError;
-				if(SelectedStudioRow.IsNone()) Actor->SetGameAnimation(SelectedGameClip);
+				if(SelectedStudioRow.IsNone()) Actor->SetGameAnimation(SelectedGameClip,true,NativeMakerAnimationRoots.FindRef(SelectedGameClip));
 				else Actor->SetStudioAnimation(AnimationCatalog,SelectedStudioRow,StudioError,SavedStudioOptions.X,SavedStudioOptions.Y,SavedStudioOptions.Z);
 				RefreshGameAnimationParameters();
 			}
@@ -2849,7 +2907,7 @@ void UOKCharacterController::FinishPreparedPreview(AKKPreviewActor* Actor,bool b
   Actor->SetGameSceneMode(SelectedGameSceneMode);
   if(!SelectedGameClip.IsEmpty()){
    FString AnimationError;
-   if(SelectedStudioRow.IsNone())Actor->SetGameAnimation(SelectedGameClip,false);
+   if(SelectedStudioRow.IsNone())Actor->SetGameAnimation(SelectedGameClip,false,NativeMakerAnimationRoots.FindRef(SelectedGameClip));
    else Actor->SetStudioAnimation(AnimationCatalog,SelectedStudioRow,AnimationError,SavedStudioOptions.X,SavedStudioOptions.Y,SavedStudioOptions.Z);
   }else if(Actor->PoseMode!=StalePreview->PoseMode)Actor->SetPoseMode(StalePreview->PoseMode);
   for(int32 I=0;I<StalePreview->Session.AnimationFloatCount();++I){FString Name;float Value,Min,Max;if(StalePreview->Session.AnimationFloatAt(I,Name,Value,Min,Max))Actor->Session.SetAnimationFloat(Name,Value);}
@@ -2905,7 +2963,11 @@ void UOKCharacterController::FinishPreparedPreview(AKKPreviewActor* Actor,bool b
 	}
 	if(Entries.IsValidIndex(SelectedIndex)){const FString& Opened=Entries[SelectedIndex].Path;if(bOk)UnopenableCards.Remove(Opened);else UnopenableCards.Add(Opened,Report);}
 	ScreenNote(1, 8.f, bOk ? FColor::Green : FColor::Red, Report.TrimEnd());
-	if(IsValid(PreviewActor)&&(!bOk||!GeometryOnly))PreviewActor->SetupStudioView();
+	if(IsValid(PreviewActor)&&(!bOk||!GeometryOnly))
+	{
+		PreviewActor->SetupStudioView();
+		ApplyLighting(true);
+	}
 	if(bOk)Actor->SetActorHiddenInGame(false);
 	SetLoadBusy(false);
 	// Paint is armed inside SetModelLayout, which the load path calls while
@@ -2991,7 +3053,7 @@ static void OKRelabelFirstOption(UComboBoxString* Combo,const FString& Word)
 FString UOKCharacterController::MouthPatternLabel(int32 Pattern) const
 {
 	FString From,To;
-	if(PreviewActor&&PreviewActor->GetMouthPatternMapping(Pattern,From,To))
+	if(!OKReaderUi::Active().Style.bMakerLayout&&PreviewActor&&PreviewActor->GetMouthPatternMapping(Pattern,From,To))
 		return OKReaderMsg(TEXT("reader.face.mouth_pattern_mapped"),OKReaderArgs(TEXT("n"),Pattern,TEXT("from"),From,TEXT("to"),To));
 	return OKReaderMsg(TEXT("reader.face.mouth_pattern"),OKReaderArgs(TEXT("n"),Pattern));
 }
@@ -3250,7 +3312,7 @@ void UOKCharacterController::RefreshFaceControls()
             FaceCombos[Index]->AddOption(FString::Printf(TEXT("%s %d"),
                 *OKReaderT(Index == 0 ? TEXT("reader.face.eye_shape") : TEXT("reader.face.brow_shape")), Pattern));
         FaceCombos[Index]->SetIsEnabled(Count > 0);
-        FaceOpenSliders[Index]->SetIsEnabled(Count > 0 && !Automatic);
+        FaceOpenSliders[Index]->SetIsEnabled(Count > 0);
         SelectedFacePattern[Index] = FMath::Clamp(SelectedFacePattern[Index], 0, FMath::Max(Count - 1, 0));
         FaceCombos[Index]->SetSelectedIndex(SelectedFacePattern[Index]);
         const float Rate = SelectedFaceOpen[Index] >= 0.f ? SelectedFaceOpen[Index]
@@ -3282,7 +3344,6 @@ void UOKCharacterController::OnAutomaticBlink(bool bEnabled)
 {
     if (bSuppressFaceControls || !PreviewActor) return;
     PreviewActor->SetAutomaticBlink(bEnabled);
-    for (auto& Slider : FaceOpenSliders) Slider->SetIsEnabled(!bEnabled);
 }
 void UOKCharacterController::OnFaceFlatten(float Value)
 {
@@ -3358,17 +3419,24 @@ void UOKCharacterController::OnForceBlink()
 }
 void UOKCharacterController::OnEyesOpen(float Value)
 {
-    if (bSuppressFaceControls) return;
-    SelectedFaceOpen[0] = Value;
-    if (FaceOpenSliders.IsValidIndex(0) && !FMath::IsNearlyEqual(FaceOpenSliders[0]->GetValue(),Value)) FaceOpenSliders[0]->SetValue(Value);
-    UpdateFaceControl(0);
+    SetManualFaceOpening(0, Value);
 }
 void UOKCharacterController::OnBrowOpen(float Value)
 {
-    if (bSuppressFaceControls) return;
-    SelectedFaceOpen[1] = Value;
-    if (FaceOpenSliders.IsValidIndex(1) && !FMath::IsNearlyEqual(FaceOpenSliders[1]->GetValue(),Value)) FaceOpenSliders[1]->SetValue(Value);
-    UpdateFaceControl(1);
+    SetManualFaceOpening(1, Value);
+}
+void UOKCharacterController::SetManualFaceOpening(int32 Index, float Value)
+{
+    if (bSuppressFaceControls || !PreviewActor || !FaceOpenSliders.IsValidIndex(Index)
+        || PreviewActor->GetFacePatternCount(Index + 1) <= 0) return;
+    if (PreviewActor->bAutomaticBlink)
+    {
+        if (AutomaticBlinkCheck) AutomaticBlinkCheck->SetIsChecked(false);
+        OnAutomaticBlink(false);
+    }
+    SelectedFaceOpen[Index] = Value;
+    if (!FMath::IsNearlyEqual(FaceOpenSliders[Index]->GetValue(), Value)) FaceOpenSliders[Index]->SetValue(Value);
+    UpdateFaceControl(Index);
 }
 
 void UOKCharacterController::OnMouthChanged(float NewValue)
@@ -3468,7 +3536,7 @@ void UOKCharacterController::OnReplayPlayback(){
   StartPairBreath();ShowAnimationStatus(OKReaderT(TEXT("reader.pair.replaying_pair")));
  }else if(PreviewActor&&!SelectedGameClip.IsEmpty()){
   PreviewActor->SetActorTickEnabled(true);
-  const bool Ready=SelectedStudioRow.IsNone()?PreviewActor->SetGameAnimation(SelectedGameClip):PreviewActor->SetStudioAnimation(AnimationCatalog,SelectedStudioRow,Error,SavedStudioOptions.X,SavedStudioOptions.Y,SavedStudioOptions.Z);
+  const bool Ready=SelectedStudioRow.IsNone()?PreviewActor->SetGameAnimation(SelectedGameClip,true,NativeMakerAnimationRoots.FindRef(SelectedGameClip)):PreviewActor->SetStudioAnimation(AnimationCatalog,SelectedStudioRow,Error,SavedStudioOptions.X,SavedStudioOptions.Y,SavedStudioOptions.Z);
   ShowAnimationStatus(Ready?OKReaderT(TEXT("reader.pair.replaying"))+SelectedGameClip:(Error.IsEmpty()?OKReaderT(TEXT("reader.pair.replay_failed")):Error),!Ready);
  }
 }
@@ -4002,7 +4070,9 @@ void UOKCharacterController::LaunchAnimationPreparation(){
  }
  // Common original controllers are decoded/prepared off the game thread,
  // just like native game animations. Imported Unreal clips use the path above.
- if(PreviewActor->Session.IsPortable())Job->Root=FOkSession::CommonPairRoot();
+ const FString MakerRoot=NativeMakerAnimationRoots.FindRef(Job->Key);
+ if(!MakerRoot.IsEmpty())Job->Root=MakerRoot;
+ else if(PreviewActor->Session.IsPortable())Job->Root=FOkSession::CommonPairRoot();
  TWeakObjectPtr<UOKCharacterController> Weak(this);
  const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(TEXT("reader.anim.busy_load_motion")));
  Async(EAsyncExecution::Thread,[Weak,Job,Busy](){
@@ -4011,7 +4081,7 @@ void UOKCharacterController::LaunchAnimationPreparation(){
   // Only source browsing / Studio row resolution needs a separate names list.
   if(!Job->Key.IsEmpty()&&Job->Row.IsNone()&&Job->Kind!=0&&Job->Kind!=3){
    Job->Ready=FOkSession::PrepareAnimationClip(Job->Root,Job->Key);
-   UE_LOG(LogTemp,Display,TEXT("OK animation menu phase=prepare generation=%d ms=%.3f ready=%d key=%s"),Job->Generation,(FPlatformTime::Seconds()-Job->Start)*1000.,Job->Ready,*Job->Key);
+   UE_LOG(LogTemp,Display,TEXT("OK animation menu phase=prepare generation=%d ms=%.3f ready=%d root=%s key=%s"),Job->Generation,(FPlatformTime::Seconds()-Job->Start)*1000.,Job->Ready,*Job->Root,*Job->Key);
    AsyncTask(ENamedThreads::GameThread,[Weak,Job,Busy](){if(auto* G=Weak.Get())G->FinishAnimationPreparation(Job);});return;
   }
   const double LabelsStart=FPlatformTime::Seconds();
@@ -4310,7 +4380,7 @@ void UOKCharacterController::OnGameClipSelected(FString SelectedItem, ESelectInf
 			if(GameSceneCombo)GameSceneCombo->SetSelectedIndex(1);
 			PreviewActor->SetGameSceneMode(1,false);
 		}
-		if (PreviewActor->SetGameAnimation(Key)) {
+		if (PreviewActor->SetGameAnimation(Key,true,NativeMakerAnimationRoots.FindRef(Key))) {
             SelectedStudioRow=NAME_None;SelectedGameClip=Key;
             FString Source,Clip;SelectedGameSource=Key.Split(TEXT("|"),&Source,&Clip)?Source:FString();
             const bool Previous=bSuppressClipCombo;bSuppressClipCombo=true;
@@ -4544,7 +4614,7 @@ void UOKCharacterController::OnShapeChanged(bool bBody, int32 Index, float Value
 void UOKCharacterController::ResetShape(bool bBody, int32 Index)
 {
 	if (InteractionWidget || InteractionScene || bEnterInteractionAfterLoad || Index < 0 || Index >= (bBody ? 44 : 52)) return;
-	OnShapeChanged(bBody, Index, OKShapeDefaults::Value(Selected.Sex, bBody, Index));
+	OnShapeChanged(bBody, Index, ShapeDefault(bBody,Index));
 	SyncShapeSliders();
 }
 
@@ -4563,13 +4633,20 @@ void UOKCharacterController::OnResetAllShapes()
   Mods->SetArrayField(TEXT("abm"),Bones);auto Preg=MakeShared<FJsonObject>();Preg->SetBoolField(TEXT("GameplayEnabled"),true);Mods->SetObjectField(TEXT("pregnancy"),Preg);CommitEditorMods(Mods);
  }
  // Batch updates so the preview rebuilds once with both complete arrays.
+float UOKCharacterController::ShapeDefault(bool bBody,int32 Index) const
+{
+	float Default;
+	if(ReaderScreen&&ReaderScreen->TryMakerShapeDefault(bBody,Index,Default))return Default;
+	return OKShapeDefaults::Value(Selected.Sex,bBody,Index);
+}
+
 	Selected.Body.BustSoftness=.5f;Selected.Body.BustWeight=.5f;
  Selected.Body.ShapeValueBody.SetNum(44);
 	Selected.Face.ShapeValueFace.SetNum(52);
 	for (int32 Index = 0; Index < 44; ++Index)
-		Selected.Body.ShapeValueBody[Index] = OKShapeDefaults::Value(Selected.Sex, true, Index);
+		Selected.Body.ShapeValueBody[Index] = ShapeDefault(true,Index);
 	for (int32 Index = 0; Index < 52; ++Index)
-		Selected.Face.ShapeValueFace[Index] = OKShapeDefaults::Value(Selected.Sex, false, Index);
+		Selected.Face.ShapeValueFace[Index] = ShapeDefault(false,Index);
 	SyncShapeSliders();
 	if (PreviewActor && bModelLayout)
 		PreviewActor->MarkShapeDirty(Selected.Face.ShapeValueFace, Selected.Body.ShapeValueBody);
@@ -4926,9 +5003,8 @@ static void VerifyAnimationCatalogNow()
 			}
 			if (FPlatformMisc::GetEnvironmentVariable(TEXT("OK_VERIFY_FACE_CONTROLS")) == TEXT("1"))
 			{
-				Gallery->AutomaticBlinkCheck->SetIsChecked(false);
-				// SetIsChecked changes the widget value without broadcasting its event.
-				Gallery->OnAutomaticBlink(false);
+				Gallery->AutomaticBlinkCheck->SetIsChecked(true);
+				Gallery->OnAutomaticBlink(true);
 				const float Time = Actor->AnimPhase;
 				if (Gallery->FaceCombos.Num() != 2 || Gallery->FaceOpenSliders.Num() != 2
 					|| Gallery->FaceCombos[0]->GetOptionCount() != Actor->GetFacePatternCount(1)
@@ -4936,7 +5012,8 @@ static void VerifyAnimationCatalogNow()
 				{ UE_LOG(LogTemp, Error, TEXT("face gallery controls/count missing")); FPlatformMisc::RequestExitWithStatus(false, 1); return; }
 				Gallery->FaceCombos[0]->SetSelectedIndex(1); Gallery->OnEyesOpen(.61337f);
 				Gallery->FaceCombos[1]->SetSelectedIndex(2); Gallery->OnBrowOpen(.8f);
-				if (Actor->AnimPhase != Time || Actor->FacePattern[0] != 1 || Actor->FacePattern[1] != 2
+				if (Actor->bAutomaticBlink || Gallery->AutomaticBlinkCheck->IsChecked()
+					|| Actor->AnimPhase != Time || Actor->FacePattern[0] != 1 || Actor->FacePattern[1] != 2
 					|| !FMath::IsNearlyEqual(Actor->FaceOpen01[0], .61337f) || !FMath::IsNearlyEqual(Actor->FaceOpen01[1], .8f)
 					|| !FMath::IsNearlyEqual(Gallery->FaceOpenSliders[0]->GetValue(), .61337f))
 				{ UE_LOG(LogTemp, Error, TEXT("face gallery selection/rate/clock gate failed")); FPlatformMisc::RequestExitWithStatus(false, 1); return; }
@@ -4956,7 +5033,7 @@ static void VerifyAnimationCatalogNow()
 				Actor->AdvanceFaceAnimation(.15f);
 				Gallery->OnForceBlink();
 				Actor->AdvanceFaceAnimation(Actor->FaceBlink.CalcSpeed*.5f);
-				if (!Actor->bAutomaticBlink || Gallery->FaceOpenSliders[0]->GetIsEnabled()
+				if (!Actor->bAutomaticBlink || !Gallery->FaceOpenSliders[0]->GetIsEnabled()
 					|| Back!=2 || !FMath::IsNearlyEqual(Alpha,1.f/3.f,1e-6f) || Actor->AnimPhase!=Time
 					|| !FMath::IsNearlyEqual(Actor->FaceBlink.OpenRate,.5f,1e-5f))
 				{ UE_LOG(LogTemp,Error,TEXT("KK face time gallery failed")); FPlatformMisc::RequestExitWithStatus(false,1); return; }
@@ -4970,6 +5047,7 @@ static void VerifyAnimationCatalogNow()
 				Gallery->AutomaticBlinkCheck->SetIsChecked(true);
 				Actor->FaceBlink.FixedFlags=1;Actor->BlinkEyeRate=1.f;Actor->BlinkBrowRate=1.f;
 				Gallery->OnGazeLeft(.6f);Gallery->OnGazeRight(-.4f);Gallery->OnGazeVertical(-.4f);
+				Gallery->OnAutomaticBlink(true);
 				const float Correct=OKEyeCorrectOpenMax(Actor->Session.FaceDefaultRate(1),.6f,-.4f,Actor->Session.FaceRuntimeSetting(8),Actor->Session.FaceRuntimeSetting(9),Actor->Session.FaceRuntimeSetting(10));
 				if(Actor->AnimPhase!=Time || !FMath::IsNearlyEqual(Actor->EffectiveFaceRate(1),Correct,1e-6f)
 					|| Actor->EyeGaze[0]!=.6f || Actor->EyeGaze[1]!=-.4f || Actor->EyeGaze[2]!=-.4f)

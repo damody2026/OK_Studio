@@ -302,11 +302,11 @@ void UOKCharacterController::OnWearOkClothes(){
 void UOKCharacterController::OnWearOkClothesOnly(){
  OKWearPicked(this,true,[this](const FString& Text){if(InspectorText)InspectorText->SetText(FText::FromString(Text));ScreenNote(1,8.f,FColor::Cyan,Text);});
 }
-void UOKCharacterController::WearOkClothesReported(const FString& Clothes,bool bClothesOnly){
+void UOKCharacterController::WearOkClothesReported(const FString& Clothes,bool bClothesOnly,TOptional<FOKMakerCoordinateLoad> MakerParts){
  TWeakObjectPtr<UOKCharacterController> Weak(this);
  auto Report=[Weak](const FString& Text){if(UOKCharacterController* Self=Weak.Get()){if(Self->InspectorText)Self->InspectorText->SetText(FText::FromString(Text));Self->ScreenNote(1,8.f,FColor::Cyan,Text);}};
  Report((bClothesOnly?OKReaderT(TEXT("reader.clothes.only_clothes")):OKReaderT(TEXT("reader.clothes.applying_named")))+FPaths::GetBaseFilename(Clothes));
- WearOkClothesFrom(Clothes,bClothesOnly,[Report](bool bOk,const FString& What){Report(bOk?OKReaderT(TEXT("reader.clothes.applied"))+What:OKReaderT(TEXT("reader.clothes.apply_failed"))+What);});
+ WearOkClothesFrom(Clothes,bClothesOnly,[Report](bool bOk,const FString& What){Report(bOk?OKReaderT(TEXT("reader.clothes.applied"))+What:OKReaderT(TEXT("reader.clothes.apply_failed"))+What);},MakerParts);
 }
 FString UOKCharacterController::OkClothesFolderPath() const{
  const FString Folder=OKClothesFolder(OutputDirectoryInput);
@@ -342,7 +342,13 @@ static bool OKIsCoordinateCardFile(const FString& Path){
 // Which folders the outfit cards come from: read here, because the save folder is a field on screen (the game thread),
 // while the reading of the folders themselves is not (ScanOkClothesFiles).
 TArray<FString> UOKCharacterController::OkClothesFolders() const{
- return TArray<FString>{OKClothesFolder(OutputDirectoryInput),FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()/TEXT("UserData/okclothes"))};
+ TArray<FString> Folders{
+  OKClothesFolder(OutputDirectoryInput),
+  FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()/TEXT("UserData/okclothes")),
+  FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()/TEXT("UserData/coordinate"))
+ };
+ if (const FString& Root = UKKGameRoot::Get()->Root; !Root.IsEmpty()) Folders.Add(Root/TEXT("UserData/coordinate"));
+ return Folders;
 }
 // Any thread: nothing here touches a UObject. OnProgress gets (how many PNGs read, how many there are) -- a folder of
 // hundreds of cards takes seconds, and that is a fraction the reader can really show (OKBusyProgress.h), not a guess.
@@ -380,14 +386,18 @@ void UOKCharacterController::TickBusyProgress(){
  if(!FOkSession::JobProgress(Stage,Done,Generation))return;
  OKBusy::Progress(Job.Id,Done,Stage);
 }
-void UOKCharacterController::WearOkClothesFrom(const FString& Clothes,bool bClothesOnly,TFunction<void(bool,const FString&)> Done){
+void UOKCharacterController::WearOkClothesFrom(const FString& Clothes,bool bClothesOnly,TFunction<void(bool,const FString&)> Done,
+ TOptional<FOKMakerCoordinateLoad> MakerParts){
  if(!Done)Done=[](bool,const FString&){};
+ if(MakerParts&&!MakerParts->bClothes&&!MakerParts->bAccessories){Done(false,OKReaderT(TEXT("reader.cards.maker_coordinate_select")));return;}
  if(!Entries.IsValidIndex(SelectedIndex)){Done(false,OKReaderT(TEXT("reader.clothes.pick_card_first")));return;}
  if(bWearingOkClothes){Done(false,OKReaderT(TEXT("reader.clothes.another_apply")));return;}
  if(!IFileManager::Get().FileExists(*Clothes)){Done(false,OKReaderT(TEXT("reader.clothes.not_found"))+Clothes);return;}
  const FString Card=Entries[SelectedIndex].Path;const int32 Outfit=OutfitIndex;
  // A work card: the card shown stays as it was; saving keeps the result (the reader's save).
- const FString Output=FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/TEXT("OKClothes/Worn")/FString::Printf(TEXT("%s+%s.png"),*FPaths::GetBaseFilename(Card).Left(60),*FPaths::GetBaseFilename(Clothes).Left(60)));
+ const FString Name=MakerParts?FGuid::NewGuid().ToString(EGuidFormats::Digits)+TEXT(".png"):
+  FString::Printf(TEXT("%s+%s.png"),*FPaths::GetBaseFilename(Card).Left(60),*FPaths::GetBaseFilename(Clothes).Left(60));
+ const FString Output=FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/TEXT("OKClothes/Worn")/Name);
  IFileManager::Get().MakeDirectory(*FPaths::GetPath(Output),true);
  bWearingOkClothes=true;WearProgressBegan=FPlatformTime::Seconds();BusyProgressAt=0.;
  // The whole of it, from the press to her standing there dressed: the reseal here and the open OnLoad3D does after.
@@ -397,11 +407,12 @@ void UOKCharacterController::WearOkClothesFrom(const FString& Clothes,bool bClot
  // The two halves of "點縮圖到她換好衣服" are timed and logged, always: the wear (resealing the card, which is
  // nearly all of it -- Docs/OK_CLOTHES_CARD.md) and the open that follows. OK_PROFILE=1 splits the wear further.
  const double Pressed=FPlatformTime::Seconds();
- Async(EAsyncExecution::Thread,[Weak,Card,Clothes,Outfit,Output,bClothesOnly,Done,Pressed,BusyId](){
+ Async(EAsyncExecution::Thread,[Weak,Card,Clothes,Outfit,Output,bClothesOnly,MakerParts,Done,Pressed,BusyId](){
   FString Summary;
-  const bool Ok=bClothesOnly?FOkSession::ClothesWearClothesOnly(Card,Clothes,Outfit,Output,Summary):FOkSession::ClothesWear(Card,Clothes,Outfit,Output,Summary);
+  const bool Ok=MakerParts?FOkSession::ClothesWearMaker(Card,Clothes,Outfit,Output,MakerParts->bClothes,MakerParts->bAccessories,MakerParts->bOverlays,Summary)
+   :bClothesOnly?FOkSession::ClothesWearClothesOnly(Card,Clothes,Outfit,Output,Summary):FOkSession::ClothesWear(Card,Clothes,Outfit,Output,Summary);
   const double Worn=FPlatformTime::Seconds();
-  AsyncTask(ENamedThreads::GameThread,[Weak,Card,Clothes,Outfit,Output,Ok,Summary,Done,Pressed,Worn,BusyId](){
+  AsyncTask(ENamedThreads::GameThread,[Weak,Card,Clothes,Outfit,Output,Ok,Summary,MakerParts,Done,Pressed,Worn,BusyId](){
    UE_LOG(LogTemp,Display,TEXT("OK clothes wear %s on %s outfit %d -> %s: %s"),*Clothes,*Card,Outfit,*Output,*Summary);
    // Ended last of all, after OnLoad3D has begun its own job, so the bar hands over instead of blinking out.
    ON_SCOPE_EXIT{OKBusy::End(BusyId);};
@@ -410,8 +421,11 @@ void UOKCharacterController::WearOkClothesFrom(const FString& Clothes,bool bClot
    if(!Self){return;}
    Self->bWearingOkClothes=false;
    if(!Ok){Done(false,Summary);return;}
+   if(MakerParts&&(!Self->Entries.IsValidIndex(Self->SelectedIndex)
+     ||!FPaths::IsSamePath(Self->Entries[Self->SelectedIndex].Path,Card)||Self->OutfitIndex!=Outfit))return;
    // The worn card is a work card of the same character; the mods take the outfit card's data (reader.coordinate_load).
-   OKReaderMods::WorkingCard(Card,Output);OKReaderMods::ClothesWorn(Self,Clothes,Output,Outfit);
+   OKReaderMods::WorkingCard(Card,Output);
+   if(!MakerParts||(MakerParts->bClothes&&MakerParts->bAccessories))OKReaderMods::ClothesWorn(Self,Clothes,Output,Outfit);
    // Opened at once, in the outfit she now wears.
    Self->bIndependentCards=!UKKCardWorkspace::PortableSourcePath(Output).IsEmpty();
    int32 Index=Self->Entries.IndexOfByPredicate([&](const auto& E){return FPaths::IsSamePath(E.Path,Output);});

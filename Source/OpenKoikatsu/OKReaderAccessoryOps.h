@@ -30,7 +30,15 @@ namespace OKReaderAccessoryOps
 	// The three step-size choices (`acc_step.pos`／`rot`／`scl`), as registry rows.
 	TArray<TSharedPtr<FJsonValue>> Rows(UOKCharacterController* G);
 	bool IsStepKey(const FString& Key);
-	bool SetStep(const FString& Key, const TSharedPtr<FJsonValue>& Value, FString& Error);
+	bool SetStep(UOKCharacterController* G,const FString& Key, const TSharedPtr<FJsonValue>& Value, FString& Error);
+	bool HasMakerAdditions(const UOKCharacterController* G);
+	bool FineStepOn(UOKCharacterController* G,int32 Group,int32 Kind);
+	FString FineStepKey(int32 Group,int32 Kind);
+	bool KeepParent();
+	bool KeepColor();
+	FString ColorKey(const UOKCharacterController* G, int32 Slot, int32 Layer, int32 Channel);
+	TOptional<double> MoveValue(const UOKCharacterController* G,int32 Slot,int32 Group,int32 Kind,int32 Axis,FString* PropertyKey=nullptr,double* SavedValue=nullptr);
+	bool SetMoveValue(UOKCharacterController* G,int32 Group,int32 Kind,int32 Axis,const FString& Text,FString& Error);
 	// The step a kind is set to now (kind: 0 position, 1 rotation, 2 scale).
 	double Step(int32 Kind);
 	// The slot operations of the original's 互換／複製 window (`CvsAccessoryChange`) and of the copy between outfits

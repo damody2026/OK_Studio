@@ -12,9 +12,7 @@ class UOKCharacterController;
 // `ok.ReaderScreen set`. Writing goes into the controller's own FKKCharacterFile, which is what the save writes,
 // so "edit then 另存" persists without a second path.
 //
-// What is NOT here, on purpose: 興趣, 問答 and the H settings (the task does not ask for them), and the club's NAME --
-// the maker reads that from the game's own club table (Game.ClubInfos), which the reader does not have, so the row
-// carries the number the card stores and says so instead of inventing a list.
+// Club activities use the number stored by the card. The original club names come from its game tables.
 namespace OKReaderCharaInfo
 {
 	// `chara.*`: one of this page's keys.
@@ -25,4 +23,5 @@ namespace OKReaderCharaInfo
 	bool Set(UOKCharacterController* G, const FString& Key, const TSharedPtr<FJsonValue>& Value, FString& Error);
 	// Days in a birth month, the maker's own table (February is 29 there).
 	int32 DaysInMonth(int32 Month);
+	int32 TextLimit(const UOKCharacterController* G,const FString& Key);
 }

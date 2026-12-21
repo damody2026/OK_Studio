@@ -1,0 +1,24 @@
+class /Game/UI/ReaderIndustrial/Controls/WBP_OKSpin
+use "IndustrialPreset.dui" as ui
+
+Widget Root {
+    AnchorData.SizeDelta = (200, 36)
+    + Overlay { }
+    Native.SpinBox Spin {
+        StyleSource = Inline
+        Style.Height = 32
+        Style.CornerRadius = 0
+        Style.ButtonWidth = 22
+        Style.ButtonNormal = @ui.Sunken
+        Style.ButtonHovered = @ui.Edge
+        Style.ButtonPressed = @ui.Edge
+        Style.ButtonFocused = @ui.Edge
+        Style.ButtonDisabled = @ui.Sunken
+        Style.FieldBackground = @ui.Sunken
+        Style.FieldBackgroundHovered = @ui.Edge
+        Style.TextColor = @ui.Ink
+        Style.FontSize = @ui.SizeBody
+        Style.TransitionDuration = 0.12
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill }
+    }
+}

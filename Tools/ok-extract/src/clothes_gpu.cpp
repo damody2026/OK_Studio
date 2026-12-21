@@ -21,23 +21,29 @@ struct OKClothesTexture {const unsigned char*data;size_t size;unsigned width,hei
 // One D3D11 device for the process. Creating a device per bake (clothes, face, every texture readback) cost
 // ~0.1-0.15 s each and set a floor under every mesh load of a card open. The immediate context is not thread-safe:
 // every use holds GpuLock. A removed/reset device is dropped and made again on the next call.
-struct SharedGpu {ComPtr<ID3D11Device> device;ComPtr<ID3D11DeviceContext> ctx;ComPtr<ID3D11VertexShader> vertex;ComPtr<ID3D11RasterizerState> raster;};
+struct SharedGpu {ComPtr<ID3D11Device> device;ComPtr<ID3D11DeviceContext> ctx;ComPtr<ID3D11VertexShader> vertex,forge_face_vertex;ComPtr<ID3D11RasterizerState> raster;};
 static std::mutex GpuLock;
 static SharedGpu Gpu;
 static SharedGpu& SharedDevice(){
  if(Gpu.device){HRESULT r=Gpu.device->GetDeviceRemovedReason();if(SUCCEEDED(r))return Gpu;Gpu=SharedGpu{};}
  SharedGpu g;D3D_FEATURE_LEVEL fl;
  Check(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&g.device,&fl,&g.ctx));
- const char* vs="struct O{float4 p:SV_POSITION;float2 uv:TEXCOORD1;};O main(uint id:SV_VertexID){O o;float2 p=id==0?float2(-1,-1):id==1?float2(-1,3):float2(3,-1);o.p=float4(p,0,1);o.uv=p*.5+.5;return o;}";
- ComPtr<ID3DBlob> vc,error;Check(D3DCompile(vs,strlen(vs),nullptr,nullptr,nullptr,"main","vs_4_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&vc,&error));
- Check(g.device->CreateVertexShader(vc->GetBufferPointer(),vc->GetBufferSize(),nullptr,&g.vertex));
+ const auto create_vertex_shader=[&g](const char* semantic,ComPtr<ID3D11VertexShader>& vertex){
+  const std::string source=std::string("struct O{float4 p:SV_POSITION;float2 uv:")+semantic+
+      ";};O main(uint id:SV_VertexID){O o;float2 p=id==0?float2(-1,-1):id==1?float2(-1,3):float2(3,-1);o.p=float4(p,0,1);o.uv=p*.5+.5;return o;}";
+  ComPtr<ID3DBlob> code,error;
+  Check(D3DCompile(source.data(),source.size(),nullptr,nullptr,nullptr,"main","vs_4_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&code,&error));
+  Check(g.device->CreateVertexShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&vertex));
+ };
+ create_vertex_shader("TEXCOORD1",g.vertex);
+ create_vertex_shader("TEXCOORD0",g.forge_face_vertex);
  D3D11_RASTERIZER_DESC rd={};rd.FillMode=D3D11_FILL_SOLID;rd.CullMode=D3D11_CULL_NONE;rd.DepthClipEnable=TRUE;Check(g.device->CreateRasterizerState(&rd,&g.raster));
  Gpu=g;return Gpu;
 }
-static int bake_impl(const unsigned char*ps,size_t ps_size,const OKClothesTexture*input,const float*constants,unsigned width,unsigned height,unsigned quality,bool srgb_output,unsigned char*output,size_t output_size,char*error,size_t error_size,unsigned count=5,unsigned constant_bytes=256,const unsigned*sampler_bindings=nullptr) noexcept {
+static int bake_impl(const unsigned char*ps,size_t ps_size,const OKClothesTexture*input,const float*constants,unsigned width,unsigned height,unsigned quality,bool srgb_output,unsigned char*output,size_t output_size,char*error,size_t error_size,unsigned count=5,unsigned constant_bytes=256,const unsigned*sampler_bindings=nullptr,bool forge_head=false) noexcept {
  try {if(!ps||!input||!constants||!output||!width||!height||width>16384||height>16384||!count||count>8||!constant_bytes||constant_bytes%16||output_size!=(size_t)width*height*4)throw std::runtime_error("invalid bake arguments");
  std::lock_guard<std::mutex> hold(GpuLock);
- SharedGpu& shared=SharedDevice();ComPtr<ID3D11Device> device=shared.device;ComPtr<ID3D11DeviceContext> ctx=shared.ctx;ComPtr<ID3D11VertexShader> vertex=shared.vertex;
+ SharedGpu& shared=SharedDevice();ComPtr<ID3D11Device> device=shared.device;ComPtr<ID3D11DeviceContext> ctx=shared.ctx;ComPtr<ID3D11VertexShader> vertex=forge_head?shared.forge_face_vertex:shared.vertex;
  // Nothing from an earlier bake stays bound (its textures and targets are released with it).
  struct Clear{ID3D11DeviceContext*c;~Clear(){c->ClearState();}} clear{ctx.Get()};
  ComPtr<ID3D11PixelShader> pixel;Check(device->CreatePixelShader(ps,ps_size,nullptr,&pixel));
@@ -71,9 +77,11 @@ return 0;}catch(const std::exception&e){if(error&&error_size)snprintf(error,erro
 extern "C" int ok_clothes_gpu_bake(const unsigned char*ps,size_t ps_size,const OKClothesTexture*input,const float*constants,unsigned width,unsigned height,unsigned quality,unsigned char*output,size_t output_size,char*error,size_t error_size) noexcept {
  return bake_impl(ps,ps_size,input,constants,width,height,quality,true,output,output_size,error,error_size);
 }
-extern "C" int ok_face_create_gpu_bake(const unsigned char*ps,size_t ps_size,const OKClothesTexture*input,const float*constants,unsigned width,unsigned height,unsigned quality,unsigned char*output,size_t output_size,char*error,size_t error_size) noexcept {
- const unsigned bindings[8]={0,2,1,3,4,5,6,7};
- return bake_impl(ps,ps_size,input,constants,width,height,quality,true,output,output_size,error,error_size,8,17*16,bindings);
+extern "C" int ok_face_create_gpu_bake(const unsigned char*ps,size_t ps_size,const OKClothesTexture*input,const float*constants,unsigned width,unsigned height,unsigned quality,int forge_head,unsigned char*output,size_t output_size,char*error,size_t error_size) noexcept {
+ const unsigned sunshine_samplers[8]={0,2,1,3,4,5,6,7};
+ const unsigned forge_samplers[8]={0,4,1,2,3,7,6,5};
+ return bake_impl(ps,ps_size,input,constants,width,height,quality,true,output,output_size,error,error_size,
+     8,forge_head?22*16:17*16,forge_head?forge_samplers:sunshine_samplers,forge_head!=0);
 }
 extern "C" int ok_clothes_gpu_identity(char*out,size_t size) noexcept {try {
  std::lock_guard<std::mutex> hold(GpuLock);ComPtr<ID3D11Device>d=SharedDevice().device;

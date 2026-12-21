@@ -940,8 +940,16 @@ pub(crate) fn resolve_head_detail_texture(
             // unchanged in that helper. MaterialEditor PNG replacements returned
             // above. Native GPU coverage verifies all three source paths; PNG
             // readback alone cannot identify the original texture provenance.
-            let draw_tint = if is_kkuts { me_material_color(Some(&card.me_color), 0, "head", None, mesh, "color").unwrap_or(tint) } else { tint };
-            let tinted = crate::appearance::timings::measure("detail.tint",||crate::unity::tint_png(&png, draw_tint)).unwrap_or(png);
+            let uses_eyeline_color = ln.contains("eyeline") && !ln.ends_with("_kage")
+                && mesh.mat.as_ref().is_some_and(|m| m.shader.eq_ignore_ascii_case("Shader Forge/toon_eyew_lod0"));
+            let tinted = if uses_eyeline_color {
+                // ChaControl assigns the catalog texture and sets _Color on the stroke material.
+                // This shader already multiplies by _Color, so pass through the authored texels.
+                png
+            } else {
+                let draw_tint = if is_kkuts { me_material_color(Some(&card.me_color), 0, "head", None, mesh, "color").unwrap_or(tint) } else { tint };
+                crate::appearance::timings::measure("detail.tint",||crate::unity::tint_png(&png, draw_tint)).unwrap_or(png)
+            };
             let flip = if direct {
                 false
             } else {
@@ -1143,6 +1151,7 @@ pub(crate) fn compose_body_texture(
     body_texs: &[(String, Vec<u8>)],
     outfit: i32,
     body_sex: i32,
+    paint: Option<&crate::body_paint::BodyPaint>,
 ) {let _spot=crate::profile::spot("compose_body_texture");
     // The same composite for the same inputs in every open of a view (crate::view_memo): the body mesh as it comes in
     // (its content, not only its outfit: a garment state may change it), the outfit, the colours and the textures.
@@ -1173,7 +1182,7 @@ pub(crate) fn compose_body_texture(
     };
     let made = crate::view_memo(key, || {
         let mut made = ExtractedMesh { texture_png: mesh.texture_png.clone(), ..Default::default() };
-        compose_body_texture_uncached(&mut made, card, skin, sub, body_texs, outfit, body_sex);
+        compose_body_texture_uncached(&mut made, card, skin, sub, body_texs, outfit, body_sex, paint);
         (made.texture_name.is_empty()).then_some(None).unwrap_or(Some((made.texture_png, made.texture_name)))
     });
     if let Some((png, name)) = made {
@@ -1191,6 +1200,7 @@ fn compose_body_texture_uncached(
     body_texs: &[(String, Vec<u8>)],
     outfit: i32,
     body_sex: i32,
+    paint: Option<&crate::body_paint::BodyPaint>,
 ) {
     if !crate::okstrict::assembling() { return; }
     // ChaControl.CreateBodyTexture assigns cf_body_00_t and cf_body_00_mc
@@ -1230,8 +1240,8 @@ fn compose_body_texture_uncached(
     // Not while texture memos are recorded or replayed (ok-card-bake --memo tex, OK_CARD_MEMO=tex): those record the
     // per-transform cache entries this path does not go through.
     // OK_NO_CHAINED_BODY=1: every composite goes step by step through PNG (to compare with the chained path).
-    if !crate::memosnap::active(crate::memosnap::TEX) && !chained_body_off() {
-        if let Some(out) = compose_body_texture_chained(&png, card, skin, sub, body_texs, outfit, body_sex) {
+    if paint.is_some() || (!crate::memosnap::active(crate::memosnap::TEX) && !chained_body_off()) {
+        if let Some(out) = compose_body_texture_chained(&png, card, skin, sub, body_texs, outfit, body_sex, paint) {
             mesh.texture_png = Some(out);
             mark_runtime_main_texture(mesh);
             mesh.texture_name = "cf_body_00_t".into();
@@ -1282,6 +1292,7 @@ fn compose_body_texture_chained(
     body_texs: &[(String, Vec<u8>)],
     outfit: i32,
     body_sex: i32,
+    paint: Option<&crate::body_paint::BodyPaint>,
 ) -> Option<Vec<u8>> {
     let _spot = crate::profile::spot("compose_body_texture chained");
     let mut img = crate::teximg::load_from_memory(png).ok()?.into_rgba8();
@@ -1297,7 +1308,7 @@ fn compose_body_texture_chained(
     if let Some((_, mask)) = pick_named_png(body_texs, &[mask_name]) {
         let nail = card.map(|c| c.nail_color).unwrap_or([1.0; 4]);
         let mask = crate::teximg::load_from_memory(&mask).ok()?.into_rgba8();
-        crate::unity::apply_body_create_colors_rgba(&mut img, &mask, skin, sub, nail, body_source_srgb)?;
+        crate::unity::apply_body_create_colors_and_paint(&mut img, &mask, skin, sub, nail, body_source_srgb, paint)?;
     } else {
         crate::unity::overlay_skin_rgba(&mut img, skin);
     }

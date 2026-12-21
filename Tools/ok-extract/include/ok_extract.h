@@ -104,7 +104,8 @@ int32_t ok_part_private_skin_stages_revision(OkSession* s,int32_t part,uint64_t 
    All counts/revisions must match; failure writes neither output buffer. */
 int32_t ok_private_skin_stages_batch(const OkSession* s,const int32_t* parts,const uint64_t* revisions,const int32_t* counts,int32_t count,float* matrices,int32_t matrix_count,float* posts);
 /* Exact native socket world matrix, row-major, Unity meters; error=-1. */
-int32_t ok_set_head_look(OkSession* s,float x,float y,float z,int32_t enabled);
+/* mode: 0 clears tracking, 1 looks at the target, 2 applies Maker's AWAY state. */
+int32_t ok_set_head_look(OkSession* s,float x,float y,float z,int32_t mode);
 /* Studio FK: count NUL-terminated bone names back to back, 3 floats (Unity local Euler degrees) each; count 0 clears. */
 int32_t ok_session_set_fk(OkSession* s,const char* names,const float* euler,int32_t count);
 /* KKPE / Timeline bone position (Unity local metres) & scale overrides; flags[i]: bit 1 = pos, bit 2 = scale; count 0 clears. */
@@ -301,6 +302,7 @@ int32_t ok_part_no_material_reason(OkSession* s,int32_t part);
 // Original expression varying: count query with null out; capacity is vertices.
 int32_t ok_part_eye_expression_uvs(OkSession* s,int32_t part,float* out,int32_t capacity);
 int32_t ok_part_material_keyword(OkSession* s, int32_t part, const char* keyword);
+int32_t ok_part_accessory_categories(OkSession* s,const char* card,int32_t outfit,int32_t* out,int32_t capacity);
 int32_t ok_part_material_value(OkSession* s, int32_t part, const char* property, float* out4);
 int32_t ok_part_shader_texture(OkSession* s, int32_t part, const char* property, const uint8_t** out, int32_t* len);
 
@@ -578,6 +580,7 @@ int32_t ok_select_common_animation(OkSession* s,const char* root,const char* key
 /* Two distinct handles, one shared elapsed clock; returns 0 on success. */
 /* Optional profiling only. Register once; callback must outlive the module.
    event identifies a fixed native scope; begin is 1, end is 0. */
+int32_t ok_select_native_preview_animation(OkSession* s,const char* root,const char* key);
 int32_t ok_set_cpu_trace_callback(void (*callback)(uint32_t event,int32_t begin));
 int32_t ok_animation_pair_set_third(OkSession* female,OkSession* third,const char* motion,int32_t swapped);
 int32_t ok_animation_pair_frame(OkSession* female, OkSession* male, float time, float dt,

@@ -103,7 +103,7 @@ pub(super) fn packed(data: &Value, name: &str) -> Vec<Value> {
         .and_then(|b| rmpv::decode::read_value(&mut Cursor::new(b)).ok())
         .and_then(|v| v.as_array().map(|a| a.to_vec())).unwrap_or_default()
 }
-fn packed_map(data: &Value, name: &str) -> Vec<(i64, Vec<u8>)> {
+pub(super) fn packed_map(data: &Value, name: &str) -> Vec<(i64, Vec<u8>)> {
     mget(data, name).and_then(Value::as_slice)
         .and_then(|b| rmpv::decode::read_value(&mut Cursor::new(b)).ok())
         .and_then(|v| v.as_map().map(|m| m.iter()

@@ -365,6 +365,9 @@ fn learn_state_nodes(game_root: &Path, zip: Option<&Path>, entry: &ListEntry, sh
 /// one predicted, and extracts itself otherwise. A wrong prediction only costs the helper's work.
 pub(crate) fn prefetch_entries(game_root: &Path, items: Vec<(Option<PathBuf>, ListEntry, bool)>) {
     clear_entry_prefetch();
+    if crate::material_editor::maker_renderer_defaults_requested() {
+        return;
+    }
     if items.is_empty() || std::env::var_os("OK_NO_ENTRY_PREFETCH").is_some() { return; }
     let states = crate::unity::clothes_states();
     let requested = crate::unity::requested_clothes_states();
@@ -459,7 +462,9 @@ pub(crate) fn meshes_for_entry_shake(
 ) -> (Vec<ExtractedMesh>, Option<crate::pose::Skeleton>) {
     use crate::memosnap::{MESH,active,get,put};
     // Recorded into / replayed from the card (OK_CARD_MEMO=mesh), under the in-process memo's key.
-    if !active(MESH) { return meshes_for_entry_shake_memo(game_root, zip, entry, shake_enabled); }
+    if !active(MESH) || crate::material_editor::maker_renderer_defaults_requested() {
+        return meshes_for_entry_shake_memo(game_root, zip, entry, shake_enabled);
+    }
     let (memo_key, _) = entry_memo_key_for(game_root, zip, entry, shake_enabled);
     if let Some(bytes) = get(MESH, memo_key.as_bytes()) {
         if let Ok(hit) = bincode::deserialize::<EntryMeshes>(&bytes) { return hit; }
@@ -475,6 +480,10 @@ pub(crate) fn meshes_for_entry_shake_memo(
     entry: &ListEntry,
     shake_enabled: bool,
 ) -> (Vec<ExtractedMesh>, Option<crate::pose::Skeleton>) {
+    // Prefab geometry cached by preview opens omits the Unity component defaults used by Maker.
+    if crate::material_editor::maker_renderer_defaults_requested() {
+        return meshes_for_entry_inner(game_root, zip, entry, shake_enabled);
+    }
     let (memo_key, _) = entry_memo_key_for(game_root, zip, entry, shake_enabled);
     if let Some(hit) = ENTRY_MEMO.with(|m| m.borrow().get(&memo_key).cloned()) {
         return hit;

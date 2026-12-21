@@ -1232,7 +1232,7 @@ pub fn pack_delta(full: &[u8], parents: &[&[u8]]) -> Result<Option<Vec<u8>>, Str
 /// staged project, and that project has no `Tools` of its own, so taking the staged path literally is what made a
 /// packaged Studio report the program as missing while it sat in the package root. The link is therefore resolved
 /// before the search, and the program's own folders are searched too, for a layout that ships the tool beside it.
-fn ok_extract_exe(lib: &Path) -> Result<PathBuf, String> {
+pub(crate) fn ok_extract_exe(lib: &Path) -> Result<PathBuf, String> {
     let current = std::env::current_exe().map_err(|e| e.to_string())?;
     if current.file_stem().and_then(|s| s.to_str()).is_some_and(|s| s.starts_with("ok-extract")) { return Ok(current); }
     if let Some(exe) = std::env::var_os("OK_EXTRACT_EXE").map(PathBuf::from).filter(|p| p.is_file()) { return Ok(exe); }
@@ -6065,6 +6065,48 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                     };
                     let dir = parsed.prefab_directory();
                     println!("OKPREFABDIR\troots={}\tobjects={}\tmeshes={}", dir.roots.len(),
+            if args.get(1).is_some_and(|arg| arg == "session-draws") {
+                use std::hash::{DefaultHasher, Hash, Hasher};
+                let card = Path::new(args.get(2).ok_or("session-draws requires a card")?);
+                let outfit = args
+                    .get(3)
+                    .map(|value| value.parse::<i32>().map_err(|error| error.to_string()))
+                    .transpose()?
+                    .unwrap_or(0);
+                let session = crate::session::open(game, Some(card), outfit)?;
+                for part in &session.parts {
+                    let mut index_hasher = DefaultHasher::new();
+                    part.indices.hash(&mut index_hasher);
+                    let material = part.source_material.as_ref();
+                    println!("{}", serde_json::json!({
+                        "role": part.role,
+                        "name": part.name,
+                        "property": part.source_property,
+                        "renderers": part.source_renderer_names,
+                        "visible": part.render_visible,
+                        "draw_layer": part.draw_layer,
+                        "material": material.map(|value| &value.name),
+                        "queue": material.map(|value| value.render_queue),
+                        "vertices": part.positions.len(),
+                        "indices": part.indices.len(),
+                        "index_hash": format!("{:016x}", index_hasher.finish()),
+                    }));
+                }
+                return Ok(());
+            }
+            if args.get(1).is_some_and(|arg|arg=="renderer-slots") {
+                // The input lists either standalone bundle paths or zipmod<TAB>bundle pairs.
+                let list=args.get(2).ok_or("renderer-slots requires a bundle list")?;
+                let input=std::fs::read_to_string(list).map_err(|e|format!("{list}: {e}"))?;
+                for row in input.lines().map(str::trim).filter(|row|!row.is_empty()) {
+                    let parsed=if let Some((zip,bundle))=row.split_once('\t') {
+                        crate::unity::parse_bundle_zip_cached(Path::new(zip),bundle)
+                    } else { crate::unity::parse_bundle_path_cached(Path::new(row)) };
+                    let records=parsed.as_ref().map(|bundle|bundle.renderer_slot_audit());
+                    println!("{}",serde_json::json!({"source":row,"renderers":records}));
+                }
+                return Ok(());
+            }
                         dir.objects.iter().map(std::collections::BTreeSet::len).sum::<usize>(), dir.meshes.len());
                     println!("OKPREFABDIR\tproves_no_meshes({main})\t{}", dir.proves_no_meshes(main));
                     for name in &names {

@@ -21,6 +21,7 @@
 //! 体积：覆盖图建议大小是身体 2048²、脸 1024²、眼／眉／眼线 512²（`Util.GetRecommendedTexSize`）。一次换图让卡
 //! 大约多出那个 PNG 档的大小（同一张图在同一张卡里只存一份：KSOX 按 bytes 去重；KCOX 每个物件各存一份）。
 use super::*;
+use std::io::Write;
 
 const KSOX: &str = "KSOX";
 const KCOX: &str = "KCOX";
@@ -46,8 +47,34 @@ fn read_png(path: &str) -> Result<Vec<u8>, String> {
     if png_size(&bytes).is_none() { return Err(format!("{path} 不是 PNG")) }
     Ok(bytes)
 }
+
+fn validate_watched_png(bytes: &[u8]) -> Result<(), String> {
+    let [w,h]=png_size(bytes).ok_or("覆盖图还不是完整的 PNG")?;
+    if w==0 || h==0 || u64::from(w)*u64::from(h)>16_777_216 || bytes.len()>64*1024*1024 {
+        return Err("覆盖图超过监视导入的大小上限".into());
+    }
+    image::load_from_memory_with_format(bytes,image::ImageFormat::Png).map(|_|()).map_err(|e|e.to_string())
+}
+
+pub(super) fn export_ksox(original:&[u8],outfit:usize,kind:i64,output:&Path)->Result<J,String>{
+    let blocks=blocks_from_card(original)?;
+    if outfit>=coordinate_count(&blocks){return Err("服装索引超出范围".into());}
+    if !KSOX_TYPES.iter().any(|(k,_)|*k==kind){return Err("覆盖类型无效".into());}
+    let mut kkex=decode(blocks.get("KKEx").ok_or("卡片没有覆盖图资料")?)?;
+    let data=section(&mut kkex,KSOX,None)?.ok_or("卡片没有 KSOX 覆盖图")?;
+    let lookup=ksox_lookup(data);
+    let table=ksox_table(&lookup,outfit as i64).ok_or("这套服装没有覆盖图")?;
+    // The original's Both export selects the left layer. Right has its own export button.
+    let kind=if matches!(kind,5|6){kind+2}else{kind};
+    let id=table.iter().find(|(t,_)|*t==kind).map(|(_,id)|id).ok_or("该图层没有覆盖图")?;
+    let bytes=mget(data,&format!("_TextureID_{id}")).and_then(Value::as_slice).ok_or("覆盖图资料缺失")?;
+    if png_size(bytes).is_none(){return Err("该图层不是 PNG".into());}
+    let mut file=fs::OpenOptions::new().create_new(true).write(true).open(output).map_err(|e|e.to_string())?;
+    if let Err(error)=file.write_all(bytes){drop(file);let _=fs::remove_file(output);return Err(error.to_string());}
+    Ok(json!({"valid":true,"output":output,"bytes":bytes.len()}))
+}
 /// 这张卡的服装数（`ChaFile.coordinate.Length`）：KSOX 的「套到所有服装」就到这里为止。
-fn coordinate_count(blocks: &BTreeMap<String, Vec<u8>>) -> usize {
+pub(super) fn coordinate_count(blocks: &BTreeMap<String, Vec<u8>>) -> usize {
     blocks.get("Coordinate").and_then(|b| decode(b).ok()).and_then(|v| v.as_array().map(Vec::len)).unwrap_or(1).max(1)
 }
 /// KKEx 里一个外挂那一节的 data map（`[版本, data]`，或旧卡直接是 map），没有就建一个（版本照外挂现行：KSOX 2、KCOX 1）。
@@ -82,6 +109,35 @@ fn ksox_per_coord(lookup: &Lookup) -> bool {
     let norm = |t: &Vec<(i64, i64)>| { let mut t = t.clone(); t.sort(); t };
     lookup.windows(2).any(|w| norm(&w[0].1) != norm(&w[1].1))
 }
+fn ksox_table(lookup:&Lookup,outfit:i64)->Option<&Vec<(i64,i64)>>{
+    lookup.iter().find(|(c,_)|*c==outfit).or_else(||(!ksox_per_coord(lookup)).then(||lookup.first()).flatten()).map(|(_,t)|t)
+}
+fn ksox_kinds(kind:i64)->Vec<i64>{if matches!(kind,5|6){vec![kind+2,kind+4]}else{vec![kind]}}
+fn write_ksox_lookup(data:&mut Value,mut lookup:Lookup)->Result<(),String>{
+    lookup.sort_by_key(|(c,_)|*c);
+    let packed=Value::Map(lookup.into_iter().map(|(c,t)|(c.into(),Value::Map(t.into_iter().map(|(k,v)|(k.into(),v.into())).collect()))).collect());
+    mset(data,"Lookup",Value::Binary(encode(&packed)?))
+}
+fn ksox_distribute(data:&mut Value,outfit:usize,count:usize,kind:i64,targets:&[J])->Result<(),String>{
+    let mut indices=std::collections::BTreeSet::new();
+    for target in targets{
+        let i=target.as_u64().and_then(|n|usize::try_from(n).ok()).filter(|i|*i<count&&*i!=outfit).ok_or("目标服装无效或与来源相同")?;
+        if !indices.insert(i){return Err("目标服装重复".into());}
+    }
+    if indices.is_empty(){return Err("请选择目标服装".into());}
+    let mut lookup=ksox_lookup(data);
+    let separate=ksox_per_coord(&lookup);
+    let source=ksox_table(&lookup,outfit as i64).cloned().unwrap_or_default();
+    let baseline=if separate{Vec::new()}else{lookup.first().map(|(_,t)|t.clone()).unwrap_or_default()};
+    let kinds=ksox_kinds(kind);
+    for i in indices{
+        let index=lookup.iter().position(|(c,_)|*c==i as i64).unwrap_or_else(||{lookup.push((i as i64,baseline.clone()));lookup.len()-1});
+        let table=&mut lookup[index].1;
+        table.retain(|(t,_)|!kinds.contains(t));
+        table.extend(source.iter().filter(|(t,_)|kinds.contains(t)).copied());
+    }
+    write_ksox_lookup(data,lookup)
+}
 fn ksox_name(t: i64) -> &'static str { KSOX_TYPES.iter().find(|(k, _)| *k == t).map(|(_, n)| *n).unwrap_or("Unknown") }
 
 // ---- KCOX ----
@@ -104,7 +160,10 @@ fn kcox_overlays(data: &Value) -> Vec<(Value, Vec<(String, Value)>)> {
 
 /// 这张卡（这套服装）的覆盖图。身分栏位一起送出去，界面与写回都用它。
 pub(super) fn list(original: &[u8], outfit: usize) -> Result<J, String> {
-    let blocks = blocks_from_card(original)?;
+    list_blocks(&blocks_from_card(original)?, outfit)
+}
+
+pub(super) fn list_blocks(blocks: &std::collections::BTreeMap<String, Vec<u8>>, outfit: usize) -> Result<J, String> {
     let Some(raw) = blocks.get("KKEx") else { return Ok(json!({"skin": [], "clothes": []})) };
     let mut kkex = decode(raw)?;
     let mut skin = Vec::new();
@@ -113,7 +172,7 @@ pub(super) fn list(original: &[u8], outfit: usize) -> Result<J, String> {
     if let Some(data) = section(&mut kkex, KSOX, None)? {
         let lookup = ksox_lookup(data);let textures = ksox_textures(data);
         per_coord = Some(ksox_per_coord(&lookup));
-        if let Some((_, types)) = lookup.iter().find(|(c, _)| *c == outfit as i64) {
+        if let Some(types) = ksox_table(&lookup,outfit as i64) {
             for (t, id) in types {
                 let png = textures.iter().find(|(k, _)| k == id).map(|(_, b)| b.as_slice());
                 skin.push(json!({"plugin": KSOX, "outfit": outfit, "type": t, "type_name": ksox_name(*t),
@@ -152,12 +211,24 @@ pub(super) fn apply(original: &[u8], outfit: usize, changes: &[J]) -> Result<Vec
         match c["plugin"].as_str() {
             Some(KSOX) => {
                 if c.get("override").is_some() { return Err("KSOX 没有 override".into()) }
-                let t = c["type"].as_i64().ok_or("缺少覆盖种类 type")?;
-                if !KSOX_TYPES.iter().any(|(k, _)| *k == t) { return Err(format!("不认得的覆盖种类：{t}")) }
-                if png.is_none() && !clear { return Err("KSOX 要给 png 或 clear".into()) }
+                let t = c["type"].as_i64();
+                let per_outfit = c["per_outfit"].as_bool();
+                let targets=c.get("copy_to").map(|v|v.as_array().ok_or("目标服装必须是数组")).transpose()?;
+                if let Some(t) = t {
+                    if !KSOX_TYPES.iter().any(|(k, _)| *k == t) { return Err(format!("不认得的覆盖种类：{t}")) }
+                    if png.is_none() && !clear && targets.is_none() { return Err("KSOX 要给 png、clear 或 copy_to".into()) }
+                } else if c.get("type").is_some() || per_outfit != Some(false) || png.is_some() || clear {
+                    return Err("缺少覆盖种类 type".into());
+                }
                 if section_version(&kkex, KSOX).is_some_and(|v| v <= 1) { return Err("这张卡的 KSOX 是旧版格式（v1），先在原作重新存一次".into()) }
                 let data = section(&mut kkex, KSOX, Some(2))?.ok_or("无法建立 KSOX 资料")?;
-                ksox_apply(data, outfit, coordinates, t, png)?;
+                if let Some(targets)=targets{
+                    if png.is_some()||clear||per_outfit.is_some(){return Err("分发不能和导入、清除或共享模式一起修改".into());}
+                    ksox_distribute(data,outfit,coordinates,t.ok_or("缺少覆盖种类 type")?,targets)?;
+                }else{
+                    if c["watched"]==true{validate_watched_png(png.as_deref().ok_or("缺少监视文件")?)?;}
+                    ksox_edit(data, outfit, coordinates, t, png, per_outfit)?;
+                }
             }
             Some(KCOX) => {
                 let slot = c["slot"].as_str().ok_or("缺少覆盖物件 slot")?;
@@ -174,13 +245,20 @@ pub(super) fn apply(original: &[u8], outfit: usize, changes: &[J]) -> Result<Vec
     write_blocks(original, blocks)
 }
 
-fn ksox_apply(data: &mut Value, outfit: usize, coordinates: usize, t: i64, png: Option<Vec<u8>>) -> Result<(), String> {
+fn ksox_edit(data: &mut Value, outfit: usize, coordinates: usize, t: Option<i64>, png: Option<Vec<u8>>, per_outfit: Option<bool>) -> Result<(), String> {
     let mut lookup = ksox_lookup(data);let mut textures = ksox_textures(data);
-    let per_coord = ksox_per_coord(&lookup);
+    let was_per_coord = ksox_per_coord(&lookup);
+    let per_coord = per_outfit.unwrap_or(was_per_coord);
     let outfit = outfit as i64;
+    if per_coord && !was_per_coord {
+        let baseline=lookup.first().map(|(_, t)| t.clone()).unwrap_or_default();
+        for c in 0..coordinates as i64 {
+            if !lookup.iter().any(|(existing, _)| *existing == c) { lookup.push((c, baseline.clone())); }
+        }
+    }
     if !lookup.iter().any(|(c, _)| *c == outfit) {
         // `GetOverlayTextures`：还没有表时，不是每套各自就复制第一套的表。
-        let start = if per_coord { Vec::new() } else { lookup.first().map(|(_, t)| t.clone()).unwrap_or_default() };
+        let start = if was_per_coord { Vec::new() } else { lookup.first().map(|(_, t)| t.clone()).unwrap_or_default() };
         lookup.push((outfit, start));
     }
     let id = match png {
@@ -191,7 +269,7 @@ fn ksox_apply(data: &mut Value, outfit: usize, coordinates: usize, t: i64, png: 
         }),
         None => None,
     };
-    let kinds: Vec<i64> = if t == 5 || t == 6 { vec![t + 2, t + 4] } else { vec![t] };
+    let kinds = t.map(ksox_kinds).unwrap_or_default();
     let table = &mut lookup.iter_mut().find(|(c, _)| *c == outfit).unwrap().1;
     for k in kinds {
         table.retain(|(x, _)| *x != k);
@@ -206,9 +284,7 @@ fn ksox_apply(data: &mut Value, outfit: usize, coordinates: usize, t: i64, png: 
     }
     // 存档时 `PurgeUnused`：没有任何服装引用的贴图丢掉。
     textures.retain(|(id, _)| lookup.iter().any(|(_, t)| t.iter().any(|(_, x)| x == id)));
-    lookup.sort_by_key(|(c, _)| *c);
-    let packed = Value::Map(lookup.into_iter().map(|(c, t)| (c.into(), Value::Map(t.into_iter().map(|(k, v)| (k.into(), v.into())).collect()))).collect());
-    mset(data, "Lookup", Value::Binary(encode(&packed)?))?;
+    write_ksox_lookup(data,lookup)?;
     let stale: Vec<String> = data.as_map().map(|m| m.iter().filter_map(|(k, _)| k.as_str().filter(|k| k.starts_with("_TextureID_")).map(str::to_string)).collect()).unwrap_or_default();
     for k in stale { mremove(data, &k); }
     for (id, bytes) in textures { mset(data, &format!("_TextureID_{id}"), Value::Binary(bytes))?; }
@@ -243,6 +319,46 @@ mod tests {
     fn png(w: u32, h: u32, tag: u8) -> Vec<u8> {
         let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();b.extend(w.to_be_bytes());b.extend(h.to_be_bytes());b.push(tag);b
     }
+    #[test]
+    fn selecting_separate_then_shared_keeps_other_outfits_until_shared() {
+        let mut data = Value::Map(Vec::new());
+        ksox_edit(&mut data, 0, 3, Some(8), Some(png(512, 512, 1)), None).unwrap();
+        let shared = ksox_lookup(&data);
+        ksox_edit(&mut data, 1, 3, Some(8), Some(png(512, 512, 2)), Some(true)).unwrap();
+        let separate = ksox_lookup(&data);
+        assert!(ksox_per_coord(&separate));
+        assert_eq!(separate[0], shared[0]);
+        assert_eq!(separate[2], shared[2]);
+        assert_ne!(separate[1], shared[1]);
+        ksox_edit(&mut data, 1, 3, None, None, Some(false)).unwrap();
+        let shared_again = ksox_lookup(&data);
+        assert!(!ksox_per_coord(&shared_again));
+        assert!(shared_again.iter().all(|(_, textures)| textures == &separate[1].1));
+        assert_eq!(ksox_textures(&data).len(), 1);
+    }
+    #[test]
+    fn distributing_both_eyes_preserves_unrelated_layers_and_rejects_invalid_targets() {
+        let mut data=Value::Map(Vec::new());
+        ksox_edit(&mut data,0,3,Some(7),Some(png(32,32,1)),Some(true)).unwrap();
+        ksox_edit(&mut data,1,3,Some(9),Some(png(32,32,2)),Some(true)).unwrap();
+        ksox_edit(&mut data,1,3,Some(20),Some(png(32,32,3)),Some(true)).unwrap();
+        let before=ksox_lookup(&data);
+        let originals=ksox_textures(&data);
+        assert!(ksox_distribute(&mut data,0,3,5,&[json!(1),json!(3)]).is_err());
+        assert_eq!(ksox_lookup(&data),before);
+        ksox_distribute(&mut data,0,3,5,&[json!(1)]).unwrap();
+        let after=ksox_lookup(&data);
+        assert_eq!(after[0],before[0]);assert_eq!(after[2],before[2]);
+        assert_eq!(after[1].1,vec![(20,1002),(7,1000)]);
+        assert_eq!(ksox_textures(&data),originals);
+    }
+    #[test]
+    fn watched_partial_png_is_rejected_even_with_a_valid_header() {
+        let mut bytes=Vec::new();
+        image::DynamicImage::new_rgba8(2,2).write_to(&mut std::io::Cursor::new(&mut bytes),image::ImageFormat::Png).unwrap();
+        assert!(validate_watched_png(&bytes).is_ok());
+        assert!(validate_watched_png(&bytes[..28]).is_err());
+    }
     fn ksox(lookup: Value, textures: &[(i64, Vec<u8>)]) -> Value {
         let mut m = vec![("Lookup".into(), Value::Binary(encode(&lookup).unwrap()))];
         for (id, b) in textures { m.push((format!("_TextureID_{id}").into(), Value::Binary(b.clone()))); }
@@ -255,15 +371,15 @@ mod tests {
         // Two outfits with the same table: not per-outfit, so an edit to outfit 1 lands on both (CopyToOtherCoords).
         let lookup = Value::Map(vec![(0.into(), table(&[(1, 1500)])), (1.into(), table(&[(1, 1500)]))]);
         let mut data = match ksox(lookup, &[(1500, png(2048, 2048, 1))]) { Value::Array(mut a) => a.remove(1), _ => unreachable!() };
-        ksox_apply(&mut data, 1, 2, 2, Some(png(1024, 1024, 2))).unwrap();
+        ksox_edit(&mut data, 1, 2, Some(2), Some(png(1024, 1024, 2)), None).unwrap();
         let l = ksox_lookup(&data);
         assert!(l.iter().all(|(_, t)| t.iter().any(|(k, _)| *k == 2)), "{l:?}");
         // Clear: the kind leaves the table (not an empty picture); its texture is purged when nothing uses it.
-        ksox_apply(&mut data, 0, 2, 2, None).unwrap();
+        ksox_edit(&mut data, 0, 2, Some(2), None, None).unwrap();
         assert!(ksox_lookup(&data).iter().all(|(_, t)| t.iter().all(|(k, _)| *k != 2)));
         assert_eq!(ksox_textures(&data).len(), 1);
         // Both eyes (6) write left and right (8, 10), not 6.
-        ksox_apply(&mut data, 0, 2, 6, Some(png(512, 512, 3))).unwrap();
+        ksox_edit(&mut data, 0, 2, Some(6), Some(png(512, 512, 3)), None).unwrap();
         let t = &ksox_lookup(&data)[0].1;assert!(t.iter().any(|(k, _)| *k == 8) && t.iter().any(|(k, _)| *k == 10) && !t.iter().any(|(k, _)| *k == 6));
     }
 
@@ -272,7 +388,7 @@ mod tests {
         let lookup = Value::Map(vec![(0.into(), table(&[(1, 1500)])), (1.into(), table(&[(2, 1501)]))]);
         let a = png(2048, 2048, 1);
         let mut data = match ksox(lookup, &[(1500, a.clone()), (1501, png(1024, 1024, 2))]) { Value::Array(mut v) => v.remove(1), _ => unreachable!() };
-        ksox_apply(&mut data, 1, 2, 3, Some(a.clone())).unwrap();
+        ksox_edit(&mut data, 1, 2, Some(3), Some(a.clone()), None).unwrap();
         let l = ksox_lookup(&data);
         assert!(!l[0].1.iter().any(|(k, _)| *k == 3));
         assert_eq!(l[1].1.iter().find(|(k, _)| *k == 3).map(|(_, id)| *id), Some(1500), "same bytes reuse the same id");

@@ -1078,7 +1078,18 @@ impl SessionPart {
             source_property: None,
             draw_layer: 0,
             source_renderer_names: mesh.renderer_names.clone(),
-            runtime_textures: mesh.runtime_textures.clone(),
+            runtime_textures: {
+                let mut runtime = mesh.runtime_textures.clone();
+                if crate::material_editor::maker_renderer_defaults_requested() {
+                    if let Some(skinned) = mesh.renderer_skinned {
+                        for renderer in &mesh.renderer_names {
+                            runtime.entry(crate::material_editor::maker_renderer_defaults_key(renderer))
+                                .or_insert([-1, -1, -1, -1, i32::from(skinned)]);
+                        }
+                    }
+                }
+                runtime
+            },
             source_material: {
                 let mut material=mesh.mat.clone();
                 if let Some(mat)=material.as_mut().filter(|m|m.shader.eq_ignore_ascii_case("Shader Forge/main_alpha")) {
@@ -1352,7 +1363,7 @@ impl SessionPart {
                 // properties, but Koikano's face also has _FaceNormalG.
                 else if shader == "shader forge/main_skin"
                     || (shader.is_empty()
-                        && role == "head" && mesh.name.eq_ignore_ascii_case("cf_O_face")
+                        && role == "head" && crate::unity::is_face_skin_part_name(&mesh.name)
                         && mesh.mat.as_ref().is_some_and(|m|
                             m.float("_rimV").is_some() && m.float("_rimpower").is_some()
                             && m.float("_FaceNormalG").is_none())) { 7 }
@@ -1361,7 +1372,7 @@ impl SessionPart {
                 // Koikano/main_skin's renderer in the KKS prefab.
                 else if shader.contains("main_skin")
                     || (shader.is_empty() && role == "body")
-                    || (role == "head" && mesh.name.eq_ignore_ascii_case("cf_O_face")
+                    || (role == "head" && crate::unity::is_face_skin_part_name(&mesh.name)
                         && mat_name.starts_with("cf_m_face_00")) { 5 }
                 else if is_forge_opaque { 2 }
                 else if role == "head" && crate::head_uses_item_draw(mesh) { 3 }

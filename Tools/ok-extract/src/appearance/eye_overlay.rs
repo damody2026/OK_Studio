@@ -170,8 +170,9 @@ pub(super) fn list(root:&Path,r:&J)->Result<J,String>{
   }
  }
  let current:serde_json::Map<String,J>=slots.iter().map(|s|(s["key"].as_str().unwrap_or("").to_owned(),s["candidate"].clone())).collect();
+ let skin=super::overlays::list_blocks(&blocks,outfit as usize)?;
  Ok(json!({"valid":true,"slots":slots,"candidates":candidates,"current":current,"skipped":skipped,
-  "plugin":key.unwrap_or_else(||DEFAULT_ME_KEY.into()),"outfit":outfit}))
+   "plugin":key.unwrap_or_else(||DEFAULT_ME_KEY.into()),"outfit":outfit,"skin_overlays":skin["skin"],"skin_per_outfit":skin["skin_per_outfit"]}))
 }
 
 /// `{"action":"eye_overlay_set","card":<png>,"output":<png>,"resources":<v1>,"outfit":0,

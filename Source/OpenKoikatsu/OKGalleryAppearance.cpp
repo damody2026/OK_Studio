@@ -1,6 +1,8 @@
 #include "OKGalleryWidget.h"
 #include "OKBusyProgress.h"
 #include "OKReaderText.h"
+#include "OKReaderAccessoryOps.h"
+#include "OKReaderUi.h"
 #include "KKTextureLifetimeLog.h"
 #include "OKComboBox.h"
 #include "OKAppearanceButton.h"
@@ -137,9 +139,18 @@ void UOKCharacterController::RefreshAppearanceLabels()
  RebuildAppearancePage();
 }
 void UOKCharacterController::RunAppearanceRequest(TSharedRef<FJsonObject> Request,TFunction<void(UOKCharacterController*,TSharedPtr<FJsonObject>,const FString&)> Complete,TSharedPtr<FOKAppearanceCardJob,ESPMode::ThreadSafe> CardJob){
+ const FString Action=Request->GetStringField(TEXT("action"));
+ if(Action==TEXT("properties")||Action==TEXT("properties_apply"))Request->SetStringField(TEXT("maker_ui"),OKReaderUi::Active().Name);
  const FString Folder=FPaths::ProjectSavedDir()/TEXT("AppearanceEditor");IFileManager::Get().MakeDirectory(*Folder,true);const FString Id=FGuid::NewGuid().ToString(EGuidFormats::Digits),Input=Folder/(Id+TEXT(".request.json")),Output=Folder/(Id+TEXT(".report.json"));
  Request->SetStringField(TEXT("cache"),Folder/TEXT("cache"));FString Text;FJsonSerializer::Serialize(Request,TJsonWriterFactory<>::Create(&Text));if(!FFileHelper::SaveStringToFile(Text,*Input,FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)){Complete(this,nullptr,OKReaderT(TEXT("reader.appearance.request_write_failed")));return;}
- TWeakObjectPtr<UOKCharacterController> Weak(this);const FString Root=AppearanceRoot;
+ TWeakObjectPtr<UOKCharacterController> Weak(this);FString Root=AppearanceRoot;
+ if(Request->GetStringField(TEXT("action"))==TEXT("thumbnails"))
+ {
+  FString SnapshotRoot;
+  if(Request->TryGetStringField(TEXT("thumbnail_game_root"),SnapshotRoot)&&!SnapshotRoot.IsEmpty())Root=MoveTemp(SnapshotRoot);
+ }
+ if(Request->GetStringField(TEXT("action"))==TEXT("maker_preview_catalog")||Request->GetStringField(TEXT("action"))==TEXT("maker_voice_sample"))
+  Request->TryGetStringField(TEXT("preview_game_root"),Root);
  FString CardInput,CardOutput,RequestTarget;Request->TryGetStringField(TEXT("card"),CardInput);Request->TryGetStringField(TEXT("output"),CardOutput);Request->TryGetStringField(TEXT("target"),RequestTarget);
  const bool bCatalog=Request->GetStringField(TEXT("action"))==TEXT("catalog");
  const int32 ContextSelection=SelectedIndex,ContextGeneration=LoadGeneration;
@@ -270,9 +281,35 @@ void UOKCharacterController::FillAppearanceTargets(const FString& Preferred){
  if(!AppearanceTarget)return;
  if(AccessorySlotChoice)AccessorySlotChoice->SetVisibility(AppearanceScope.Num()==1&&AppearanceScope[0].StartsWith(TEXT("accessory"))?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
  TArray<FString> Labels;
+ auto Offered=[this](const FString& Key)
+ {
+  if(!OKReaderUi::Active().Style.bMakerLayout||!EditorClothesModels||!Entries.IsValidIndex(SelectedIndex)||
+   PropertySource!=Entries[SelectedIndex].Path||PropertyOutfit!=OutfitIndex||bPropertyBusy)return true;
+  if(Key.StartsWith(TEXT("sub"))&&Key.Len()==6)
+  {
+   const TSharedPtr<FJsonObject>* Top=nullptr;
+   if(!EditorClothesModels->TryGetObjectField(TEXT("0"),Top))return true;
+   const int32 Kind=(*Top)->GetIntegerField(TEXT("top_kind"));
+   return (Kind==1&&Key.StartsWith(TEXT("sub20")))||(Kind==2&&Key.StartsWith(TEXT("sub21")));
+  }
+  const FString Prefix=Key.StartsWith(TEXT("pattern"))?TEXT("pattern"):Key.StartsWith(TEXT("emblem"))?TEXT("emblem"):FString();
+  if(Prefix.IsEmpty())return true;
+  FString Garment,Layer;
+  if(!Key.RightChop(Prefix.Len()).Split(TEXT("_"),&Garment,&Layer)||!Layer.IsNumeric())return true;
+  const TSharedPtr<FJsonObject>* Model=nullptr;
+  if(!EditorClothesModels->TryGetObjectField(Garment,Model))return true;
+  const TArray<TSharedPtr<FJsonValue>>* Flags=nullptr;
+  const int32 Index=FCString::Atoi(*Layer);
+  if(!(*Model)->TryGetArrayField(Prefix==TEXT("pattern")?TEXT("use_color"):TEXT("emblem"),Flags)||!Flags->IsValidIndex(Index))return true;
+  return (*Flags)[Index]->IsNull()||(*Flags)[Index]->AsBool();
+ };
  // In the scope's order (頭髮: 後髮 … before 光澤), the catalog's order within each prefix.
  if(AppearanceScope.IsEmpty())for(auto T:AppearanceTargets)Labels.Add(TargetLabel(T));
- for(const FString& P:AppearanceScope)for(auto T:AppearanceTargets)if(T->GetStringField(TEXT("key")).StartsWith(P))Labels.AddUnique(TargetLabel(T));
+ for(const FString& P:AppearanceScope)for(auto T:AppearanceTargets){
+  const FString Key=T->GetStringField(TEXT("key"));
+  // A leading '=' selects one key, even when another key shares its prefix (lip and lipline).
+  if((P.StartsWith(TEXT("="))?Key.Equals(P.RightChop(1)):Key.StartsWith(P))&&Offered(Key))Labels.AddUnique(TargetLabel(T));
+ }
  // One accessory slot: the category the slot holds (current) rather than 髮飾 first.
  FString Chosen=Labels.Contains(Preferred)?Preferred:FString();
  if(Chosen.IsEmpty()&&AppearanceScope.Num()==1&&AppearanceScope[0].StartsWith(TEXT("accessory")))for(auto T:AppearanceTargets){const FString L=TargetLabel(T);if(Labels.Contains(L)&&AppearanceCurrent.Contains(T->GetStringField(TEXT("key")))){Chosen=L;break;}}
@@ -370,7 +407,20 @@ void UOKCharacterController::RefreshAppearanceCatalog(bool bSelectNewestSlot){
  });
 }
 void UOKCharacterController::OnCloseAppearance(){if(MaterializeAppearance([](UOKCharacterController* G){G->OnCloseAppearance();}))return;if(AppearancePanel)AppearancePanel->SetVisibility(ESlateVisibility::Collapsed);if(MotionPanel)MotionPanel->SetVisibility(bModelLayout?ESlateVisibility::Visible:ESlateVisibility::Collapsed);WarmClothingPreviews();}
-void UOKCharacterController::OnAppearanceTarget(FString Value,ESelectInfo::Type){for(auto T:AppearanceTargets)if(TargetLabel(T)==Value){AppearanceTargetKey=T->GetStringField(TEXT("key"));break;}AppearancePage=0;bAppearanceJumpToChosen=true;RebuildAppearancePage();}
+void UOKCharacterController::OnAppearanceTarget(FString Value,ESelectInfo::Type){
+ const FString Previous=AppearanceTargetKey;
+ for(auto T:AppearanceTargets)if(TargetLabel(T)==Value){AppearanceTargetKey=T->GetStringField(TEXT("key"));break;}
+ // Maker panels with a dedicated selector are independent. A query typed
+ // in an eyelash picker must not filter the hair or the fixed mole presets.
+ const bool bLayoutPreset=AppearanceTargetKey==TEXT("mole_layout")||AppearanceTargetKey.StartsWith(TEXT("facepaint_layout"));
+ const bool bDedicated=AppearanceScope.Num()==1&&AppearanceScope[0].StartsWith(TEXT("="));
+ if(Previous!=AppearanceTargetKey&&OKReaderUi::Active().Style.bMakerLayout&&(bDedicated||bLayoutPreset)
+  &&AppearanceSearch&&!AppearanceSearch->GetText().IsEmpty()){
+  TGuardValue<bool> Guard(bAppearanceBusy,true);
+  AppearanceSearch->SetText(FText::GetEmpty());
+ }
+ AppearancePage=0;bAppearanceJumpToChosen=true;RebuildAppearancePage();
+}
 void UOKCharacterController::OnAppearanceSearch(const FText&){AppearancePage=0;RebuildAppearancePage();}
 void UOKCharacterController::OnAppearancePrev(){AppearancePage=FMath::Max(0,AppearancePage-1);RebuildAppearancePage();}
 void UOKCharacterController::OnAppearanceNext(){AppearancePage++;RebuildAppearancePage();}
@@ -378,7 +428,11 @@ void UOKCharacterController::OnAppearanceRandom(){if(!bAppearanceBusy&&!Appearan
 void UOKCharacterController::OnAppearanceReset(){ApplyAppearanceItem(FString());}
 void UOKCharacterController::OnAddAccessorySlot(){ApplyAppearanceItem(TEXT("__add_accessory_slot"));}
 void UOKCharacterController::RebuildAppearancePage(){
- if(!AppearanceGrid||bAppearanceBusy)return;int32 Category=-1;for(auto T:AppearanceTargets)if(T->GetStringField(TEXT("key"))==AppearanceTargetKey)Category=T->GetIntegerField(TEXT("category"));
+ if(!AppearanceGrid||bAppearanceBusy)return;int32 Category=-1;bool bPreset=false;
+ for(auto T:AppearanceTargets)if(T->GetStringField(TEXT("key"))==AppearanceTargetKey){
+  Category=T->GetIntegerField(TEXT("category"));bPreset=T->GetStringField(TEXT("block"))==TEXT("Preset");break;
+ }
+ if(AppearanceResetButton)AppearanceResetButton->SetIsEnabled(!bPreset);
  const FString Search=AppearanceSearch->GetText().ToString();AppearanceFiltered.Reset();for(int32 I=0;I<AppearanceItems.Num();++I){auto Item=AppearanceItems[I];auto E=Item->GetObjectField(TEXT("entry"));if(E->GetIntegerField(TEXT("category_no"))!=Category)continue;
   // The haystack is what the tiles show, so a search in the reader's language finds what is on screen.
   const FString Text=OKReaderT(Item->GetStringField(TEXT("source")).IsEmpty()?TEXT("reader.appearance.stock"):TEXT("reader.appearance.mod"))+TEXT(" ")+OKReaderT(TEXT("reader.appearance.type_word"))+TEXT(" ")+E->GetStringField(TEXT("name"))+TEXT(" ")+FString::FromInt(E->GetIntegerField(TEXT("id")))+TEXT(" ")+Item->GetStringField(TEXT("source"));if(!Search.IsEmpty()&&!Text.Contains(Search))continue;AppearanceFiltered.Add(I);}
@@ -554,25 +608,42 @@ bool UOKCharacterController::ApplyPreparedGeometry(const FString& Key){
 }
 void UOKCharacterController::ApplyAppearanceItem(const FString& Key){
  const bool bAddSlot=Key==TEXT("__add_accessory_slot");
- if(bAppearanceBusy||bPropertyBusy||bLoadInFlight||bAnimationPreparing||PendingAnimationKind>=0||!Entries.IsValidIndex(SelectedIndex)||(!bAddSlot&&AppearanceTargetKey.IsEmpty()))return;
- if(!bAddSlot&&ApplyPreparedAppearance(Key))return;
+ const bool bFacePreset=Key==TEXT("__reset_face_preset");
+ if(bAppearanceBusy||bPropertyBusy||bLoadInFlight||bAnimationPreparing||PendingAnimationKind>=0||!Entries.IsValidIndex(SelectedIndex)||(!bAddSlot&&!bFacePreset&&AppearanceTargetKey.IsEmpty()))return;
+ const bool bAccessoryReplacement=OKReaderUi::Active().Style.bMakerLayout&&AppearanceTargetKey.StartsWith(TEXT("accessory"))&&!bAddSlot&&!Key.IsEmpty();
+ const bool bLinkEyes=!MakerLinkedEyeAsset.IsEmpty()&&MakerLinkedEyeAsset==AppearanceTargetKey;
+ const bool bKeepParent=!bAccessoryReplacement||OKReaderAccessoryOps::KeepParent();
+ const bool bKeepColor=!bAccessoryReplacement||OKReaderAccessoryOps::KeepColor();
+ if(!bAddSlot&&!bFacePreset&&!bLinkEyes&&bKeepParent&&bKeepColor&&ApplyPreparedAppearance(Key))return;
  if(bAddSlot){auto* Root=UKKGameRoot::Get();AppearanceRoot=Root?Root->Root:FString();}
  const FString Folder=AppearanceWorkFolder(Entries[SelectedIndex].Path),Id=FGuid::NewGuid().ToString(EGuidFormats::Digits),Input=Folder/(Id+TEXT(".input.png")),Output=Folder/(Id+TEXT(".png"));IFileManager::Get().MakeDirectory(*Folder,true);
  auto CardJob=MakeShared<FOKAppearanceCardJob,ESPMode::ThreadSafe>(Selected);
- bAppearanceBusy=true;if(ShapePanel)ShapePanel->SetIsEnabled(false);AppearancePanel->SetVisibility(ESlateVisibility::Visible);AppearanceTarget->SetIsEnabled(false);AppearanceSearch->SetIsEnabled(false);AppearanceStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.applying_assets"))));auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),bAddSlot?TEXT("accessory_slot_add"):TEXT("apply"));R->SetStringField(TEXT("card"),Input);R->SetStringField(TEXT("output"),Output);R->SetStringField(TEXT("resources"),OKPortableSplitResources());R->SetStringField(TEXT("target"),AppearanceTargetKey);R->SetStringField(TEXT("item"),Key);R->SetNumberField(TEXT("outfit"),OutfitIndex);
+ bAppearanceBusy=true;if(ShapePanel)ShapePanel->SetIsEnabled(false);AppearancePanel->SetVisibility(ESlateVisibility::Visible);AppearanceTarget->SetIsEnabled(false);AppearanceSearch->SetIsEnabled(false);AppearanceStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.applying_assets"))));auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),bFacePreset?TEXT("reset_face_preset"):bAddSlot?TEXT("accessory_slot_add"):TEXT("apply"));R->SetStringField(TEXT("card"),Input);R->SetStringField(TEXT("output"),Output);R->SetStringField(TEXT("resources"),OKPortableSplitResources());R->SetStringField(TEXT("target"),bFacePreset?TEXT("head"):AppearanceTargetKey);R->SetStringField(TEXT("item"),Key);R->SetNumberField(TEXT("outfit"),OutfitIndex);
  // 原作卡（沒有可攜快照）的預覽：**只把改好的卡寫出來**，照原作卡那條路開一次就好。
  // 不這樣做的話 `export_edited` 會退回 `portable::shared`，那是「每一套服裝各開一次整張卡」——
  // 走查 B2 量到換一件上衣要 25～28 秒，log 裡 `OKCARD mods named=39` 連出現七次（2026-12-18）。
  // OK 卡與已經是可攜的卡本來就有自己的快路（`export_edited` 開頭那兩個分支），不動它們。
  const bool bRawPreview=!bIndependentCards;
  if(bRawPreview)R->SetBoolField(TEXT("raw_card"),true);
+ if(bLinkEyes)R->SetBoolField(TEXT("link_pupils"),true);
+ if(!bKeepParent)R->SetBoolField(TEXT("keep_accessory_parent"),false);
+ if(!bKeepColor)R->SetBoolField(TEXT("keep_accessory_color"),false);
  const int32 Selection=SelectedIndex,Generation=LoadGeneration,Outfit=OutfitIndex;const FString Target=AppearanceTargetKey;
- RunAppearanceRequest(R,[Selection,Generation,Outfit,Target,Key,Output,CardJob,bRawPreview](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){G->bAppearanceBusy=false;if(G->ShapePanel)G->ShapePanel->SetIsEnabled(true);G->AppearanceTarget->SetIsEnabled(true);G->AppearanceSearch->SetIsEnabled(true);if(Selection!=G->SelectedIndex||Generation!=G->LoadGeneration||Outfit!=G->OutfitIndex)return;if(!Data){G->AppearanceStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.apply_failed"))+Failure));return;}
+ RunAppearanceRequest(R,[Selection,Generation,Outfit,Target,Key,Output,CardJob,bRawPreview,bFacePreset](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){G->bAppearanceBusy=false;if(G->ShapePanel)G->ShapePanel->SetIsEnabled(true);G->AppearanceTarget->SetIsEnabled(true);G->AppearanceSearch->SetIsEnabled(true);if(Selection!=G->SelectedIndex||Generation!=G->LoadGeneration||Outfit!=G->OutfitIndex)return;if(!Data){G->AppearanceStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.apply_failed"))+Failure));if(bFacePreset)G->ScreenNote(72,6.f,FColor::Orange,Failure);return;}
   G->AppearanceLastTiming=MakeShared<FJsonObject>();
   G->AppearanceLastTiming->SetNumberField(TEXT("input_save_ms"),CardJob->SaveMs);G->AppearanceLastTiming->SetNumberField(TEXT("native_request_ms"),CardJob->RequestMs);
   G->AppearanceLastTiming->SetNumberField(TEXT("output_read_ms"),CardJob->ReadMs);G->AppearanceLastTiming->SetNumberField(TEXT("preview_session_prepare_ms"),CardJob->PreviewPrepareMs);
   // 可攜卡才改旗標：raw_card 寫出來的是**一張原作卡**，要照原作卡那條路開（旗標設成可攜就找不到快照）。
-  G->Selected=MoveTemp(CardJob->Card);G->SetWorkingCardPath(Output);if(!bRawPreview)G->bIndependentCards=true;if(Key!=TEXT("__add_accessory_slot"))G->AppearanceSelectedKeys.Add(Target,Key);
+  G->Selected=MoveTemp(CardJob->Card);G->SetWorkingCardPath(Output);if(!bRawPreview)G->bIndependentCards=true;
+  if(bFacePreset)
+  {
+   G->PreviewResourceSignature.Empty();
+   G->SyncShapeSliders();
+   G->StartLoad3D(false);
+   G->RefreshAppearanceCatalog(true);
+   return;
+  }
+  if(Key!=TEXT("__add_accessory_slot"))G->AppearanceSelectedKeys.Add(Target,Key);
   // reader.accessory_change: the slot from the target ("accessory<slot>_<category>"); a new slot has none yet.
   if(Key==TEXT("__add_accessory_slot"))OKReaderMods::AccessoryChanged(G,-1,FString(),true);
   else if(Target.StartsWith(TEXT("accessory"))){int32 Slot=0,At=9;while(At<Target.Len()&&FChar::IsDigit(Target[At]))Slot=Slot*10+(Target[At++]-'0');if(At>9)OKReaderMods::AccessoryChanged(G,Slot,Key);}if(Key==TEXT("__add_accessory_slot")){G->RefreshAppearanceCatalog(true);}else{
@@ -600,41 +671,164 @@ void UOKCharacterController::RequestEyeOverlays(){
  auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),TEXT("eye_overlays"));R->SetStringField(TEXT("card"),Input);R->SetNumberField(TEXT("outfit"),OutfitIndex);
  if(auto* GameRoot=UKKGameRoot::Get())AppearanceRoot=GameRoot->Root;	// as the catalog: the request reads the game's abdata
  bEyeOverlayBusy=true;EyeOverlayStatus=OKReaderT(TEXT("reader.appearance.pupil_reading"));++EyeOverlayGeneration;
- const int32 Selection=SelectedIndex;
- RunAppearanceRequest(R,[Selection](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){
+ const int32 Selection=SelectedIndex,Outfit=OutfitIndex;
+ RunAppearanceRequest(R,[Selection,Outfit](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){
   G->bEyeOverlayBusy=false;++G->EyeOverlayGeneration;
-  if(Selection!=G->SelectedIndex)return;
+  if(Selection!=G->SelectedIndex||Outfit!=G->OutfitIndex){G->EyeOverlayStatus.Reset();return;}
   bool bValid=false;if(Data)Data->TryGetBoolField(TEXT("valid"),bValid);
   G->EyeOverlayStatus.Reset();
   if(!Data||!bValid){G->EyeOverlayData.Reset();FString Why=Failure;if(Data)Data->TryGetStringField(TEXT("error"),Why);G->EyeOverlayStatus=OKReaderT(TEXT("reader.appearance.pupil_read_failed"))+Why;return;}
-  G->EyeOverlayData=Data;G->EyeOverlayCard=G->Entries.IsValidIndex(G->SelectedIndex)?G->Entries[G->SelectedIndex].Path:FString();G->EyeOverlayStatus.Reset();
+  G->EyeOverlayData=Data;G->EyeOverlayOutfit=Outfit;G->EyeOverlayCard=G->Entries.IsValidIndex(G->SelectedIndex)?G->Entries[G->SelectedIndex].Path:FString();G->EyeOverlayStatus.Reset();
   UE_LOG(LogTemp,Display,TEXT("Eye overlays read: slots=%d candidates=%d"),Data->GetArrayField(TEXT("slots")).Num(),Data->GetArrayField(TEXT("candidates")).Num());
  },CardJob);
 }
-void UOKCharacterController::SetEyeOverlay(const FString& Material,const FString& Property,const FString& Candidate){
- if(bEyeOverlayBusy||bAppearanceBusy||bLoadInFlight||!Entries.IsValidIndex(SelectedIndex)||Material.IsEmpty()||Property.IsEmpty())return;
+bool UOKCharacterController::SetEyeOverlay(const FString& Material,const FString& Property,const FString& Candidate,int32 SkinType,TOptional<bool> PerOutfit,const TArray<int32>& Destinations,bool bWatched){
+ const bool bKsox=SkinType!=INDEX_NONE||PerOutfit.IsSet();
+ if(bEyeOverlayBusy||bAppearanceBusy||bPropertyBusy||bLoadInFlight||!Entries.IsValidIndex(SelectedIndex)||(!bKsox&&(Material.IsEmpty()||Property.IsEmpty())))return false;
+ if(!PendingProperties.IsEmpty()){ScreenNote(72,6.f,FColor::Orange,OKReaderT(TEXT("reader.eyeover.pending_edits")));return false;}
+ const FString CardPath=Entries[SelectedIndex].Path;
  const FString Folder=AppearanceWorkFolder(Entries[SelectedIndex].Path),Id=FGuid::NewGuid().ToString(EGuidFormats::Digits),Input=Folder/(Id+TEXT(".input.png")),Output=Folder/(Id+TEXT(".png"));IFileManager::Get().MakeDirectory(*Folder,true);
  auto CardJob=MakeShared<FOKAppearanceCardJob,ESPMode::ThreadSafe>(Selected);
- auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),TEXT("eye_overlay_set"));R->SetStringField(TEXT("card"),Input);R->SetStringField(TEXT("output"),Output);
+ auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),bKsox?TEXT("overlays_apply"):TEXT("eye_overlay_set"));R->SetStringField(TEXT("card"),Input);R->SetStringField(TEXT("output"),Output);
  R->SetStringField(TEXT("resources"),OKPortableSplitResources());R->SetNumberField(TEXT("outfit"),OutfitIndex);
- R->SetStringField(TEXT("material"),Material);R->SetStringField(TEXT("property"),Property);if(!Candidate.IsEmpty())R->SetStringField(TEXT("candidate"),Candidate);
- if(auto* GameRoot=UKKGameRoot::Get())AppearanceRoot=GameRoot->Root;
- bEyeOverlayBusy=true;EyeOverlayStatus=Candidate.IsEmpty()?OKReaderT(TEXT("reader.appearance.overlay_clearing")):OKReaderT(TEXT("reader.appearance.overlay_applying"));++EyeOverlayGeneration;
- UE_LOG(LogTemp,Display,TEXT("Eye overlay set material=%s property=%s candidate=%s"),*Material,*Property,Candidate.IsEmpty()?TEXT("(clear)"):*Candidate);
- const int32 Selection=SelectedIndex,Generation=LoadGeneration;
- RunAppearanceRequest(R,[Selection,Generation,Output,CardJob](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){
-  G->bEyeOverlayBusy=false;++G->EyeOverlayGeneration;
-  if(Selection!=G->SelectedIndex||Generation!=G->LoadGeneration)return;
+ if(bKsox)
+ {
+  auto Change=MakeShared<FJsonObject>();
+  Change->SetStringField(TEXT("plugin"),TEXT("KSOX"));
+  if(SkinType!=INDEX_NONE)
+  {
+   Change->SetNumberField(TEXT("type"),SkinType);
+   if(!Destinations.IsEmpty())
+   {
+    TArray<TSharedPtr<FJsonValue>> Targets;
+    for(int32 Target:Destinations)Targets.Add(MakeShared<FJsonValueNumber>(Target));
+    Change->SetArrayField(TEXT("copy_to"),Targets);
+   }
+   else if(Candidate.IsEmpty())Change->SetBoolField(TEXT("clear"),true);
+   else Change->SetStringField(TEXT("png"),Candidate);
+  }
+  if(PerOutfit.IsSet())Change->SetBoolField(TEXT("per_outfit"),PerOutfit.GetValue());
+  if(bWatched||(!Candidate.IsEmpty()&&bWatchEyeOverlayFiles))Change->SetBoolField(TEXT("watched"),true);
+  R->SetArrayField(TEXT("changes"),{MakeShared<FJsonValueObject>(Change)});
+  if(!bIndependentCards)R->SetBoolField(TEXT("raw_card"),true);
+ }
+ else
+ {
+  R->SetStringField(TEXT("material"),Material);R->SetStringField(TEXT("property"),Property);
+  if(!Candidate.IsEmpty())R->SetStringField(TEXT("candidate"),Candidate);
+ }
+ AppearanceRoot=OpenedGameRoot.IsEmpty()?UKKGameRoot::UserOrDefaultRoot():OpenedGameRoot;
+ if(bKsox&&!bWatched&&SkinType!=INDEX_NONE&&Destinations.IsEmpty())
+ {
+  EyeOverlayWatch={};
+  if(bWatchEyeOverlayFiles&&!Candidate.IsEmpty())WatchEyeOverlayFile(Candidate,SkinType);
+ }
+ bEyeOverlayBusy=true;bAppearanceBusy=true;
+ const bool bShapeEnabled=ShapePanel&&ShapePanel->GetIsEnabled(),bPropertyEnabled=PropertyPanel&&PropertyPanel->GetIsEnabled();
+ if(ShapePanel)ShapePanel->SetIsEnabled(false);
+ if(PropertyPanel)PropertyPanel->SetIsEnabled(false);
+ EyeOverlayStatus=Candidate.IsEmpty()&&Destinations.IsEmpty()?OKReaderT(TEXT("reader.appearance.overlay_clearing")):OKReaderT(TEXT("reader.appearance.overlay_applying"));++EyeOverlayGeneration;
+ UE_LOG(LogTemp,Display,TEXT("Eye overlay set material=%s property=%s skin_type=%d candidate=%s"),*Material,*Property,SkinType,Candidate.IsEmpty()?TEXT("(clear)"):*Candidate);
+ const int32 Selection=SelectedIndex,Generation=LoadGeneration,Outfit=OutfitIndex;
+ const bool bTrack=bWatched||(bKsox&&Destinations.IsEmpty()&&!Candidate.IsEmpty()&&EyeOverlayWatch.File==Candidate);
+ const FString WatchedFile=bTrack?EyeOverlayWatch.File:FString();
+ const FDateTime WatchedTime=EyeOverlayWatch.PendingTime;
+ const int64 WatchedSize=EyeOverlayWatch.PendingSize;
+ const bool bRawCard=bKsox&&!bIndependentCards;
+ RunAppearanceRequest(R,[Selection,Generation,Outfit,CardPath,Output,CardJob,bRawCard,bWatched,Candidate,WatchedFile,WatchedTime,WatchedSize,bShapeEnabled,bPropertyEnabled](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){
+  if(bWatched)IFileManager::Get().Delete(*Candidate);
+  G->bEyeOverlayBusy=false;G->bAppearanceBusy=false;++G->EyeOverlayGeneration;
+  if(G->ShapePanel)G->ShapePanel->SetIsEnabled(bShapeEnabled);
+  if(G->PropertyPanel)G->PropertyPanel->SetIsEnabled(bPropertyEnabled);
+  if(Selection!=G->SelectedIndex||Generation!=G->LoadGeneration||Outfit!=G->OutfitIndex||!G->Entries.IsValidIndex(Selection)||G->Entries[Selection].Path!=CardPath){G->EyeOverlayStatus.Reset();return;}
   bool bValid=false;if(Data)Data->TryGetBoolField(TEXT("valid"),bValid);
+  auto& Watch=G->EyeOverlayWatch;
+  if(!WatchedFile.IsEmpty()&&Watch.File==WatchedFile&&Watch.Selection==Selection&&Watch.Outfit==Outfit
+    &&Watch.PendingTime==WatchedTime&&Watch.PendingSize==WatchedSize)
+  {
+   if(bValid){Watch.AppliedTime=WatchedTime;Watch.AppliedSize=WatchedSize;Watch.Attempts=0;}
+   else{++Watch.Attempts;Watch.CheckAt=FPlatformTime::Seconds()+3.;}
+  }
   if(!Data||!bValid){FString Why=Failure;if(Data)Data->TryGetStringField(TEXT("error"),Why);G->EyeOverlayStatus=OKReaderT(TEXT("reader.appearance.overlay_failed"))+Why;return;}
   // As an appearance item: the new work card becomes the selection, the head textures follow it.
-  G->Selected=MoveTemp(CardJob->Card);G->SetWorkingCardPath(Output);G->bIndependentCards=true;
+  G->Selected=MoveTemp(CardJob->Card);G->SetWorkingCardPath(Output);if(!bRawCard)G->bIndependentCards=true;
   FString UpdateError;const bool Incremental=CardJob->AppearanceSession&&IsValid(G->PreviewActor.Get())&&G->PreviewActor->ApplyHeadTextureSession(*CardJob->AppearanceSession,UpdateError);
   G->PreviewResourceSignature.Empty();
   if(Incremental)G->PreviewCardPath=Output;else G->StartLoad3D(false);
   // Read again from the new card: the page asks once the reload is done (it waits while a load is in flight).
   G->EyeOverlayStatus.Reset();G->EyeOverlayData.Reset();G->EyeOverlayCard.Reset();
  },CardJob);
+ return true;
+}
+
+void UOKCharacterController::WatchEyeOverlayFile(const FString& File,int32 Type)
+{
+ if(!Entries.IsValidIndex(SelectedIndex))return;
+ const FFileStatData Stat=IFileManager::Get().GetStatData(*File);
+ if(!Stat.bIsValid||Stat.bIsDirectory)return;
+ const auto* Original=CardSources.Find(SelectedIndex);
+ EyeOverlayWatch.File=File;EyeOverlayWatch.Card=Original?Original->Key:Entries[SelectedIndex].Path;
+ EyeOverlayWatch.Selection=SelectedIndex;EyeOverlayWatch.Outfit=OutfitIndex;EyeOverlayWatch.Type=Type;
+ EyeOverlayWatch.PendingTime=Stat.ModificationTime;EyeOverlayWatch.PendingSize=Stat.FileSize;
+}
+
+void UOKCharacterController::TickEyeOverlayWatch()
+{
+ auto& Watch=EyeOverlayWatch;
+ if(Watch.File.IsEmpty())return;
+ const auto* Original=CardSources.Find(SelectedIndex);
+ if(!bWatchEyeOverlayFiles||Watch.Selection!=SelectedIndex||Watch.Outfit!=OutfitIndex||!Entries.IsValidIndex(SelectedIndex)
+   ||Watch.Card!=(Original?Original->Key:Entries[SelectedIndex].Path)){Watch={};return;}
+ const double Now=FPlatformTime::Seconds();
+ if(Now<Watch.CheckAt||bLoadInFlight||bEyeOverlayBusy||bAppearanceBusy||bPropertyBusy||!PendingProperties.IsEmpty())return;
+ Watch.CheckAt=Now+.5;
+ const FFileStatData Stat=IFileManager::Get().GetStatData(*Watch.File);
+ if(!Stat.bIsValid||Stat.bIsDirectory){Watch={};++EyeOverlayGeneration;return;}
+ if(Watch.AppliedTime==Stat.ModificationTime&&Watch.AppliedSize==Stat.FileSize)return;
+ if(Watch.PendingTime!=Stat.ModificationTime||Watch.PendingSize!=Stat.FileSize)
+ {
+  Watch.PendingTime=Stat.ModificationTime;Watch.PendingSize=Stat.FileSize;Watch.Attempts=0;return;
+ }
+ if(Watch.Attempts>=2||Stat.FileSize<24||Stat.FileSize>64*1024*1024)return;
+ TArray<uint8> Bytes;
+ if(!FFileHelper::LoadFileToArray(Bytes,*Watch.File)||Bytes.Num()!=Stat.FileSize)return;
+ const FFileStatData ReadStat=IFileManager::Get().GetStatData(*Watch.File);
+ if(ReadStat.ModificationTime!=Stat.ModificationTime||ReadStat.FileSize!=Stat.FileSize)return;
+ const FString Stage=FPaths::ProjectSavedDir()/TEXT("AppearanceEditor")/(FGuid::NewGuid().ToString(EGuidFormats::Digits)+TEXT(".watch.png"));
+ if(!FFileHelper::SaveArrayToFile(Bytes,*Stage))return;
+ if(!SetEyeOverlay(FString(),FString(),Stage,Watch.Type,EyeOverlayOutfitScope,{},true))IFileManager::Get().Delete(*Stage);
+}
+
+void UOKCharacterController::ExportEyeOverlay(int32 Type)
+{
+ if(bEyeOverlayBusy||bLoadInFlight||!Entries.IsValidIndex(SelectedIndex))return;
+ const FString Folder=FPaths::ProjectSavedDir()/TEXT("OverlayExports");
+ IFileManager::Get().MakeDirectory(*Folder,true);
+ const FString Output=Folder/FString::Printf(TEXT("KSOX-%d-%s.png"),Type,*FGuid::NewGuid().ToString(EGuidFormats::Digits));
+ auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),TEXT("ksox_export"));
+ R->SetStringField(TEXT("card"),Entries[SelectedIndex].Path);R->SetStringField(TEXT("export"),Output);
+ R->SetNumberField(TEXT("outfit"),OutfitIndex);R->SetNumberField(TEXT("type"),Type);
+ AppearanceRoot=OpenedGameRoot.IsEmpty()?UKKGameRoot::UserOrDefaultRoot():OpenedGameRoot;
+ RunAppearanceRequest(R,[Output](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Error)
+ {
+  G->ScreenNote(72,8.f,Data?FColor::Green:FColor::Orange,Data?Output:Error);
+ });
+}
+
+void UOKCharacterController::ExportEyeOverlayTemplate(const TCHAR* Name)
+{
+ const bool bKks=Selected.Header.Kind==EKKCardKind::KKS;
+ const FString Relative=FString(bKks?TEXT("kks_decomp/plugins/KKS_OverlayMods"):TEXT("kk_decomp/plugins/KK_OverlayMods"))
+  /FString::Printf(TEXT("OverlayMods.Resources.%s.png"),Name);
+ const FString Folder=FPaths::ProjectSavedDir()/TEXT("OverlayExports");
+ const FString Output=Folder/FString::Printf(TEXT("%s-template-%s.png"),Name,*FGuid::NewGuid().ToString(EGuidFormats::Digits));
+ IFileManager::Get().MakeDirectory(*Folder,true);
+ for(const FString& Root:{OpenedGameRoot,UKKGameRoot::UserOrDefaultRoot(),UKKGameRoot::DefaultRoot()})
+ {
+  if(!Root.IsEmpty()&&IFileManager::Get().Copy(*Output,*(Root/Relative),false)==COPY_OK)
+  {ScreenNote(72,8.f,FColor::Green,Output);return;}
+ }
+ ScreenNote(72,8.f,FColor::Orange,OKReaderT(TEXT("reader.eyeover.template_missing"))+TEXT(" ")+Relative);
 }
 UTexture2D* UOKCharacterController::EyeOverlayThumb(const FString& Png){
  if(Png.IsEmpty())return nullptr;

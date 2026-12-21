@@ -46,6 +46,73 @@ namespace OKReaderUi
 				Each.Style = FStyle{ 557.f, 557.f, 279.f, 76.f, -96.f, 127.f, FColor(218, 41, 28, 26), .4f, true, true, 2, FVector2D(84, 112), FVector2D(174, 274), FColor(0, 0, 0, 255), true, true, true };
 			}
 			{
+				FSet& Each = Out.AddDefaulted_GetRef();
+				Each.Name = TEXT("industrial");
+				Each.Label = TEXT("工業控制台");
+				Each.About = TEXT("淺灰面板、亮黃選取標記、深色分隔線與切角按鈕。");
+				Each.Content = TEXT("ReaderIndustrial");
+				FStyle& Style = Each.Style;
+				Style.LeftWidth = 576.f;
+				Style.LeftMin = 556.f;
+				Style.RightWidth = 328.f;
+				Style.CameraBarHeight = 62.f;
+				Style.NoticeTop = -82.f;
+				Style.RailButtonWidth = 116.f;
+				Style.CurrentMark = FColor(255, 250, 0);
+				Style.DisabledDim = .45f;
+				Style.bNoticeOnPaper = true;
+				Style.ActionColumns = 2;
+				Style.PickTile = FVector2D(84, 112);
+				Style.CardTile = FVector2D(174, 274);
+				Style.SelectedFrame = FColor(22, 22, 22);
+				Style.bGroupHeadings = true;
+				Style.bSpaceHides = true;
+			}
+			{
+				FSet& Each = Out.AddDefaulted_GetRef();
+				Each.Name = TEXT("kk");
+				Each.Label = TEXT("KK 介面");
+				Each.About = TEXT("深紫介面，上方圖示切主分類，左側清單選部位，右側控制預覽。");
+				Each.Content = TEXT("ReaderKK");
+				Each.PagesFile = TEXT("ReaderEditor/pages.maker.json");
+				Each.Style.LeftWidth = 558.f;
+				Each.Style.LeftMin = 548.f;
+				Each.Style.RightWidth = 388.f;
+				Each.Style.RailButtonWidth = 112.f;
+				Each.Style.CurrentMark = FColor(100, 76, 138);
+				Each.Style.DisabledDim = .5f;
+				Each.Style.ActionColumns = 2;
+				Each.Style.NoticeTop = -12.f;
+				Each.Style.bMakerLayout = true;
+				Each.Style.PickTile = FVector2D(84, 112);
+				Each.Style.CardTile = FVector2D(174, 274);
+				Each.Style.SelectedFrame = FColor(202, 173, 255);
+			}
+			{
+				FSet& Each = Out.AddDefaulted_GetRef();
+				Each.Name = TEXT("kks");
+				Each.Label = TEXT("KKS 介面");
+				Each.About = TEXT("淺青介面，上方圖示切主分類，左側清單選部位，右側控制預覽。");
+				Each.Content = TEXT("ReaderKKS");
+				Each.PagesFile = TEXT("ReaderEditor/pages.maker.json");
+				Each.Style.LeftWidth = 586.f;
+				Each.Style.LeftMin = 556.f;
+				Each.Style.RightWidth = 356.f;
+				Each.Style.CameraBarHeight = 62.f;
+				Each.Style.NoticeTop = -12.f;
+				Each.Style.RailButtonWidth = 106.f;
+				Each.Style.CurrentMark = FColor(121, 216, 202);
+				Each.Style.DisabledDim = .5f;
+				Each.Style.bNoticeOnPaper = true;
+				Each.Style.ActionColumns = 2;
+				Each.Style.PickTile = FVector2D(84, 112);
+				Each.Style.CardTile = FVector2D(174, 274);
+				Each.Style.SelectedFrame = FColor(37, 116, 104);
+				Each.Style.bGroupHeadings = true;
+				Each.Style.bSpaceHides = true;
+				Each.Style.bMakerLayout = true;
+			}
+			{
 				// No DreamGUI screen at all: the controller's own UMG gallery stays drawn, which is what -LegacyReader
 				// has always given. Kept for comparing against the others.
 				FSet& Each = Out.AddDefaulted_GetRef();

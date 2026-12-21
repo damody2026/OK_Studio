@@ -754,6 +754,28 @@ pub(crate) fn me_shader_game_loads(game_root: &Path, shader: &str) -> Option<boo
 /// element's whole text (`block`, the tag through its `</Shader>`) for the properties it declares.
 pub(crate) struct MeRegistration { guid: String, version: crate::mods::ParsedModVersion, zip: PathBuf, bundle: String, asset: bool, block: String }
 
+/// The Maker's registered MaterialEditor manifest sections, with the same per-GUID
+/// version and game selection as the shader loader.
+pub(crate) fn me_maker_manifest_sections(game_root: &Path) -> Vec<String> {
+    let kk=crate::is_kk_installation(game_root);
+    let sections=me_manifest_sections(game_root);
+    let mut selected=Vec::new();
+    for (zip,xml) in sections.iter() {
+        if !zipmod_for_game(zip,kk){continue;}
+        let Some(bytes)=crate::mods::zipmod_file_suffix(zip,"manifest.xml") else{continue;};
+        let Ok(text)=std::str::from_utf8(&bytes) else{continue;};
+        let Ok(manifest)=roxmltree::Document::parse(text) else{continue;};
+        let get=|tag|manifest.root_element().children().find(|node|node.has_tag_name(tag)).and_then(|node|node.text()).map(str::trim);
+        let Some(guid)=get("guid") else{continue;};
+        let version=crate::mods::parse_manifest_version(get("version").unwrap_or_default());
+        selected.push((guid.to_ascii_lowercase(),version,zip,xml));
+    }
+    selected.sort_by(|a,b|a.0.cmp(&b.0).then_with(||b.1.cmp(&a.1)).then_with(||
+        b.2.file_name().map_or(0,|name|name.len()).cmp(&a.2.file_name().map_or(0,|name|name.len()))));
+    selected.dedup_by(|later,first|later.0==first.0);
+    selected.into_iter().map(|(_,_,_,xml)|xml.clone()).collect()
+}
+
 /// The registrations of `shader` in the order MaterialEditorPlugin.LoadXML runs them: one archive per GUID (the
 /// highest version, then the longer file name: Sideloader's tie-break), archives meant for another game skipped, GUID
 /// order. The last one is the one that stands, both for the loaded Shader (`me_shader_game_loads`) and for its
@@ -1016,7 +1038,7 @@ pub(crate) fn apply_me_shader(
     let Some(slot) = me_slot(role, property) else { say("no-slot", "-"); return; };
     let material_name = mesh.mat.as_ref().map(|m| m.name.clone());
     let Some(material) = mesh.mat.as_mut() else { say("no-material", "-"); return; };
-    let key = (ot, if ot == 4 { 0 } else { outfit }, slot, crate::card::me_mat_key(&material.name));
+    let key = (ot, crate::material_editor::me_coordinate(ot, outfit), slot, crate::card::me_mat_key(&material.name));
     if overrides.is_none_or(|map| !map.contains_key(&key)) {
         let name = material_name.unwrap_or_else(|| "-".to_owned());
         // **What the card wrote, beside what we asked for.** `key=` alone says what we looked up, so a miss
@@ -1032,7 +1054,7 @@ pub(crate) fn apply_me_shader(
         crate::profile::line(format!(
             "ok-extract: me shader ask why=no-request role={role} part={} material={name} want=- \
              supported=- key=({ot},{},{slot}) card_records_for_this_material={elsewhere:?}",
-            mesh.name, if ot == 4 { 0 } else { outfit }));
+            mesh.name, crate::material_editor::me_coordinate(ot, outfit)));
     }
     if let Some((shader, queue)) = overrides.and_then(|map| map.get(&key)) {
         // MaterialAPI.SetShader returns false when the requested shader is not
@@ -1163,7 +1185,7 @@ pub(crate) fn mark_main_opaque_plus(
     mesh: &mut ExtractedMesh,
 ) {
     let (Some(ot), Some(slot), Some(material)) = (me_object_type(role), me_slot(role, property), mesh.mat.as_mut()) else { return; };
-    let coord = if ot == 4 { 0 } else { outfit };
+    let coord = crate::material_editor::me_coordinate(ot, outfit);
     let name = crate::card::me_mat_key(&material.name);
     let switched = overrides.and_then(|map| map.get(&(ot, coord, slot, name.clone())))
         .is_some_and(|(shader, _)| shader.eq_ignore_ascii_case("xukmi/MainOpaquePlus"));
@@ -1192,7 +1214,7 @@ pub(crate) fn me_tess_displacement(
     mesh: &ExtractedMesh,
 ) -> Option<f32> {
     let (Some(ot), Some(slot), Some(material)) = (me_object_type(role), me_slot(role, property), mesh.mat.as_ref()) else { return None; };
-    let coord = if ot == 4 { 0 } else { outfit };
+    let coord = crate::material_editor::me_coordinate(ot, outfit);
     let name = crate::card::me_mat_key(&material.name);
     let (shader, _) = overrides?.get(&(ot, coord, slot, name.clone()))?;
     let amount = xukmi_tess_constant(shader, &material.floats)?;
@@ -1260,7 +1282,7 @@ pub(crate) fn apply_me_floats(
     let (Some(ot), Some(slot), Some(mat)) = (me_object_type(role), me_slot(role, property), mesh.mat.as_mut()) else { return; };
     let name = crate::card::me_mat_key(&mat.name);
     for ((t, coord, s, material, prop), value) in overrides {
-        if *t == ot && *coord == (if ot == 4 { 0 } else { outfit }) && *s == slot && *material == name {
+        if *t == ot && *coord == crate::material_editor::me_coordinate(ot, outfit) && *s == slot && *material == name {
             let key = if prop.starts_with('_') { prop.clone() } else { format!("_{prop}") };
             // Card properties are parsed lowercase, but Unity material keys
             // retain their original case. Replace the old key so an exact
@@ -1496,19 +1518,151 @@ pub(crate) fn apply_me_material_copies(
     role: &str,
     property: Option<&str>,
 ) {
-    let (Some(ot), Some(slot)) = (me_object_type(role), me_slot(role, property)) else { return; };
+    let additions = me_material_copy_layers(meshes,copies,outfit,role,property);
+    meshes.extend(additions);
+}
+
+pub(crate) fn me_material_copy_layers(
+    meshes: &[ExtractedMesh], copies: &[crate::card::MeMaterialCopy], outfit: i32, role: &str, property: Option<&str>,
+) -> Vec<ExtractedMesh> {
+    let (Some(ot), Some(slot)) = (me_object_type(role), me_slot(role, property)) else { return Vec::new(); };
     let mut additions = Vec::new();
-    for copy in copies.iter().filter(|c| c.object_type == ot && c.coordinate == outfit && c.slot == slot) {
-        let candidates: Vec<_> = meshes.iter().chain(additions.iter()).cloned().collect();
-        for mesh in candidates {
+    let mut copied=std::collections::HashSet::new();
+    for copy in copies.iter().filter(|c| c.object_type == ot && c.slot == slot
+        && (!matches!(ot,1|2) || c.coordinate == outfit)) {
+        if !copied.insert((&copy.source,&copy.copy)){continue;}
+        let same_renderer = |a: &ExtractedMesh, b: &ExtractedMesh| {
+            a.path_id == b.path_id && a.name == b.name && a.renderer_ids == b.renderer_ids
+                && a.renderer_names == b.renderer_names
+        };
+        let mut append = Vec::new();
+        // The original copies the last matching material once per renderer, even when
+        // the same material is assigned to multiple slots.
+        for mesh in meshes.iter().chain(additions.iter()).rev() {
             let Some(mat) = mesh.mat.as_ref() else { continue; };
-            if crate::card::me_mat_key(&mat.name) != copy.source { continue; }
-            let mut extra = mesh;
+            let matches = crate::card::me_mat_key(&mat.name)==copy.source ||
+                (role=="head" && !mat.name.to_ascii_lowercase().contains(".mecopy")
+                    && crate::material_editor::me_face_mat_names(&mesh.name).iter().any(|alias|alias==&copy.source)
+                    && !meshes.iter().chain(&additions).any(|part|same_renderer(mesh,part)
+                        && part.mat.as_ref().is_some_and(|mat|crate::card::me_mat_key(&mat.name)==copy.source)));
+            if !matches
+                || append.iter().any(|part| same_renderer(mesh, part)) { continue; }
+            let mut extra = mesh.clone();
             extra.mat.as_mut().unwrap().name = copy.copy.clone();
-            additions.push(extra);
+            // Each expanded row of the same renderer retains the same vertex buffers.
+            // The appended material draws on the last submesh when all the slots are occupied.
+            let last = meshes.iter().filter(|part| same_renderer(mesh, part)).max_by_key(|part| part.submesh_index);
+            if let Some(last) = last.filter(|part| part.submesh_index + 1 == part.submesh_ranges.len()) {
+                extra.submesh_index = last.submesh_index;
+                extra.indices.clone_from(&last.indices);
+            }
+            append.push(extra);
+        }
+        additions.extend(append.into_iter().rev());
+    }
+    additions
+}
+
+#[cfg(test)]
+#[test]
+fn material_copy_appends_to_each_renderers_last_submesh() {
+    let part = |renderer: i64, submesh: usize, name: &str, color: u8| {
+        ExtractedMesh {
+            name: "mesh".into(),
+            path_id: 12,
+            renderer_ids: vec![renderer],
+            renderer_names: vec![format!("renderer{renderer}")],
+            mat: Some(crate::unity::MeshMaterial { name: name.into(), ..Default::default() }),
+            texture_png: Some(vec![color]),
+            submesh_ranges: vec![(0,3,0), (3,3,0), (6,3,0)],
+            submesh_index: submesh,
+            indices: vec![3 * submesh as u32, 3 * submesh as u32 + 1, 3 * submesh as u32 + 2],
+            ..Default::default()
+        }
+    };
+    let mut meshes = (1..=2).flat_map(|renderer| [
+        part(renderer, 0, "base", 10),
+        part(renderer, 1, "base", 20),
+        part(renderer, 2, "other", 30),
+    ]).collect::<Vec<_>>();
+    let copies = [("base", "base.MECopy1"), ("base.MECopy1", "base.MECopy1.MECopy1")].map(|(source, copy)| {
+        crate::card::MeMaterialCopy {
+            object_type: 2, coordinate: 0, slot: 0,
+            source: crate::card::me_mat_key(source), copy: copy.into(),
+        }
+    });
+    apply_me_material_copies(&mut meshes, &copies, 0, "accessory", Some("accessory0"));
+    assert_eq!(meshes.len(), 10);
+    for (row, (copy, renderer)) in meshes[6..].iter().zip(copies.iter().flat_map(|copy| [(copy, 1), (copy, 2)])) {
+        assert_eq!(row.mat.as_ref().unwrap().name, copy.copy);
+        assert_eq!(row.renderer_ids, vec![renderer]);
+        assert_eq!(row.indices, vec![6, 7, 8]);
+        assert_eq!(row.submesh_index, 2);
+        assert_eq!(row.texture_png.as_deref(), Some(&[20][..]));
+    }
+}
+
+pub(crate) fn apply_me_material_layout(
+    meshes: &mut Vec<ExtractedMesh>, card: &CardInfo, outfit: i32, role: &str, property: Option<&str>,
+) {
+    apply_me_material_copies(meshes, &card.me_copies, outfit, role, property);
+    let (Some(object), Some(slot)) = (me_object_type(role),me_slot(role,property)) else { return; };
+    let coordinate = crate::material_editor::me_coordinate(object,outfit);
+    if !card.me_names.is_empty() {
+        let mut split = Vec::new();
+        for mesh in meshes.iter_mut() {
+            if mesh.renderer_names.len() < 2 { continue; }
+            let Some(material) = mesh.mat.as_ref() else { continue; };
+            let name = crate::card::me_mat_key(&material.name);
+            let mut index = 0;
+            while index < mesh.renderer_names.len() && mesh.renderer_names.len() > 1 {
+                let renderer = &mesh.renderer_names[index];
+                if !card.me_names.iter().any(|r| (r.object_type,r.coordinate,r.slot)==(object,coordinate,slot)
+                    && r.source==name && r.renderer.eq_ignore_ascii_case(renderer)) {
+                    index += 1;
+                    continue;
+                }
+                let mut part = mesh.clone();
+                part.renderer_names = vec![mesh.renderer_names.remove(index)];
+                if mesh.renderer_ids.len() == mesh.renderer_names.len()+1 {
+                    part.renderer_ids = vec![mesh.renderer_ids.remove(index)];
+                }
+                split.push(part);
+            }
+        }
+        meshes.extend(split);
+    }
+    for mesh in meshes {
+        apply_me_material_identity(mesh, card, outfit, role, property);
+    }
+}
+
+pub(crate) fn apply_me_material_identity(
+    mesh: &mut ExtractedMesh, card: &CardInfo, outfit: i32, role: &str, property: Option<&str>,
+) {
+    if card.me_names.is_empty() && card.me_keywords.is_empty() { return; }
+    let (Some(object), Some(slot), Some(mat)) = (me_object_type(role),me_slot(role,property),mesh.mat.as_mut()) else { return; };
+    let coordinate = crate::material_editor::me_coordinate(object,outfit);
+    let key = crate::card::me_mat_key(&mat.name);
+    let aliases = if role=="head" && !card.me_copies.iter().any(|copy|copy.object_type==object&&crate::card::me_mat_key(&copy.copy)==key) {
+        crate::material_editor::me_face_mat_names(&mesh.name)
+    } else {Vec::new()};
+    let matches = |name:&str| name==key || aliases.iter().any(|alias|crate::card::me_mat_key(alias)==name);
+    if let Some(rename) = card.me_names.iter().find(|r| (r.object_type,r.coordinate,r.slot)==(object,coordinate,slot)
+        && matches(&r.source) && (mesh.renderer_names.iter().all(|name|name.eq_ignore_ascii_case(&r.renderer)))
+        && (!mesh.renderer_names.is_empty() || mesh.name.eq_ignore_ascii_case(&r.renderer))) {
+        mat.name.clone_from(&rename.name);
+    }
+    let active = crate::card::me_mat_key(&mat.name);
+    let rows = card.me_keywords.get(&(object,coordinate,slot,active.clone())).or_else(|| {
+        (active==key).then(||aliases.iter().find_map(|name|card.me_keywords.get(&(object,coordinate,slot,crate::card::me_mat_key(name))))).flatten()
+    });
+    if let Some(rows) = rows {
+        for (keyword,enabled) in rows {
+            mat.keywords.retain(|value|!value.eq_ignore_ascii_case(keyword));
+            if *enabled { mat.keywords.push(keyword.clone()); }
         }
     }
-    meshes.extend(additions);
 }
 
 /// Accessory colour, in game order:
@@ -1530,7 +1684,7 @@ pub(crate) fn color_accessory_meshes(
     body_texs: &[(String, Vec<u8>)],
     selected_hair_gloss: Option<&[u8]>,
 ) {
-    apply_me_material_copies(meshes, &card.me_copies, outfit, "accessory", Some(property));
+    apply_me_material_layout(meshes, card, outfit, "accessory", Some(property));
     let slot = accessory_slot_from_property(property);
     let part = slot.and_then(|s| card.accessory.get(s));
     let card_cols = part

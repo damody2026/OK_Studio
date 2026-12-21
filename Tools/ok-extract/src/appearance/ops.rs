@@ -126,6 +126,35 @@ pub(super) fn expand(original: &[u8], outfit: usize, ops: &[J]) -> Result<(Vec<J
                     set_colour(&now, &format!("hair.parts.{slot}.endColor"), shift_value(c, 0.1), &mut out);
                 }
             }
+            "eyebrow_from_hair" | "eyebrow_from_underhair" |
+            "underhair_from_hair" | "underhair_from_eyebrow" |
+            "eyebrow_to_hair_and_underhair" | "underhair_to_hair_and_eyebrow" => {
+                let (from,to) = match name {
+                    "eyebrow_from_hair" => ("hair.parts.0.baseColor","face.eyebrowColor"),
+                    "eyebrow_from_underhair" | "underhair_to_hair_and_eyebrow" => ("body.underhairColor","face.eyebrowColor"),
+                    "underhair_from_hair" => ("hair.parts.0.baseColor","body.underhairColor"),
+                    _ => ("face.eyebrowColor","body.underhairColor"),
+                };
+                let rgb=now.colour(from).ok_or("缺少来源颜色")?;
+                let alpha=now.0.get(&format!("{from}.3")).copied().unwrap_or(1.0);
+                let copy_alpha=|key:&str, alpha:f64, out:&mut BTreeMap<String,f64>| {
+                    let key=format!("{key}.3");
+                    if now.has(&key) { out.insert(key,alpha); }
+                };
+                set_colour(&now,to,rgb,&mut out);
+                copy_alpha(to,alpha,&mut out);
+                if matches!(name,"eyebrow_to_hair_and_underhair"|"underhair_to_hair_and_eyebrow") {
+                    for slot in now.hair_slots() {
+                        let prefix=format!("hair.parts.{slot}");
+                        for (field,rgb,alpha) in [("baseColor",rgb,alpha),
+                            ("startColor",shift_value(rgb,-0.2),1.0),("endColor",shift_value(rgb,0.1),1.0)] {
+                            let key=format!("{prefix}.{field}");
+                            set_colour(&now,&key,rgb,&mut out);
+                            copy_alpha(&key,alpha,&mut out);
+                        }
+                    }
+                }
+            }
             "hair_reset_outline" | "hair_reset_gloss" => {
                 let (field, by) = if name == "hair_reset_outline" { ("outlineColor", -0.4) } else { ("glossColor", 0.3) };
                 for slot in now.hair_slots() {
@@ -141,6 +170,10 @@ pub(super) fn expand(original: &[u8], outfit: usize, ops: &[J]) -> Result<(Vec<J
                 for field in ["baseColor", "subColor"] {
                     let c = now.colour(&format!("face.pupil.{from}.{field}")).ok_or("卡片沒有瞳孔顏色欄位")?;
                     set_colour(&now, &format!("face.pupil.{to}.{field}"), c, &mut out);
+                    let alpha = format!("face.pupil.{from}.{field}.3");
+                    if let Some(value)=now.0.get(&alpha) {
+                        out.insert(format!("face.pupil.{to}.{field}.3"),*value);
+                    }
                 }
                 for field in ["gradBlend", "gradOffsetY", "gradScale"] {
                     let key = format!("face.pupil.{from}.{field}");
@@ -164,6 +197,10 @@ pub(super) fn expand(original: &[u8], outfit: usize, ops: &[J]) -> Result<(Vec<J
 /// The colour picker on a hair page, with the four settings of the original. Each flag defaults to **true**, as in a
 /// fresh install: a caller that sends none gets the original's behaviour, not the single-field one.
 fn hair_base_color(now: &Now, op: &J, out: &mut BTreeMap<String, f64>) -> Result<(), String> {
+    let field = op["field"].as_str().unwrap_or("baseColor");
+    if !matches!(field, "baseColor" | "startColor" | "endColor" | "outlineColor" | "glossColor") {
+        return Err("未知的髮色欄位".into());
+    }
     let rgba = op["rgba"].as_array().ok_or("缺少顏色")?;
     if rgba.len() < 3 { return Err("顏色需要三或四個數值".into()) }
     let mut c = [0.0; 3];
@@ -176,13 +213,14 @@ fn hair_base_color(now: &Now, op: &J, out: &mut BTreeMap<String, f64>) -> Result
     let (same, auto, outline, gloss) = (flag("same"), flag("auto"), flag("outline"), flag("gloss"));
     let slots: Vec<usize> = if same { now.hair_slots() } else {
         let slot = op["slot"].as_u64().unwrap_or(0) as usize;
-        if !now.has(&format!("hair.parts.{slot}.baseColor.0")) { return Err("卡片沒有這個頭髮槽位".into()) }
+        if !now.has(&format!("hair.parts.{slot}.{field}.0")) { return Err("卡片沒有這個頭髮槽位的顏色".into()) }
         vec![slot]
     };
     if slots.is_empty() { return Err("卡片沒有頭髮顏色欄位".into()) }
     for slot in slots {
         let at = |field: &str| format!("hair.parts.{slot}.{field}");
-        set_colour(now, &at("baseColor"), c, out);
+        set_colour(now, &at(field), c, out);
+        if field != "baseColor" { continue; }
         if auto {
             set_colour(now, &at("startColor"), shift_value(c, -0.3), out);
             set_colour(now, &at("endColor"), shift_value(c, 0.15), out);
@@ -205,6 +243,35 @@ fn set_colour(now: &Now, prefix: &str, rgb: [f64; 3], out: &mut BTreeMap<String,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manual_hair_colour_respects_each_slots_linkage() {
+        let fields = ["baseColor", "startColor", "endColor", "outlineColor", "glossColor"];
+        let mut current = BTreeMap::new();
+        for slot in 0..4 {
+            for field in fields {
+                for channel in 0..4 {
+                    current.insert(format!("hair.parts.{slot}.{field}.{channel}"), 0.5);
+                }
+            }
+        }
+        let now = Now(current, BTreeMap::new());
+        for field in &fields[1..] {
+            for same in [true, false] {
+                let mut edits = BTreeMap::new();
+                hair_base_color(&now, &json!({
+                    "field": field, "same": same, "slot": 2, "rgba": [0.1, 0.2, 0.3]
+                }), &mut edits).unwrap();
+                assert_eq!(edits.len(), if same { 12 } else { 3 });
+                for slot in 0..4 {
+                    for (channel, value) in [0.1, 0.2, 0.3].into_iter().enumerate() {
+                        let key = format!("hair.parts.{slot}.{field}.{channel}");
+                        assert_eq!(edits.get(&key).copied(), (same || slot == 2).then_some(value));
+                    }
+                }
+            }
+        }
+    }
 
     /// Hue and saturation survive a value shift; the original clamps rather than wrapping, so a bright colour's
     /// "+0.3 gloss" stops at white instead of coming back round as black.

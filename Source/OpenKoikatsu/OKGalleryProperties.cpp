@@ -6,6 +6,7 @@
 #include "OKComboBox.h"
 #include "OKPropertyInput.h"
 #include "OKReaderText.h"
+#include "OKReaderUi.h"
 #include "OKAppearanceCardJob.h"
 #include "KKCardReader.h"
 #include "KKCardWriter.h"
@@ -24,13 +25,15 @@
 #include "Misc/Paths.h"
 #include "HAL/FileManager.h"
 #include "OKReaderMods.h"
+#include "OKReaderUi.h"
 
-void UOKPropertyInput::Changed(float V){if(!Owner||Generation!=Owner->PropertyGeneration)return;if(bBoolean)Owner->SetEditorProperty(Key,MakeShared<FJsonValueBoolean>(V>=.5f));else Owner->SetEditorProperty(Key,MakeShared<FJsonValueNumber>(V));}
+void UOKPropertyInput::Changed(float V){if(!Owner||Generation!=Owner->PropertyGeneration)return;if(bBoolean)Owner->SetEditorProperty(Key,MakeShared<FJsonValueBoolean>(V>=.5f));else Owner->SetEditorProperty(Key,MakeShared<FJsonValueNumber>(V/DisplayScale));}
 void UOKPropertyParent::Committed(const FText& V,ETextCommit::Type Type){if(Owner&&Generation==Owner->PropertyGeneration&&Type!=ETextCommit::OnCleared)Owner->SetEditorProperty(Key,MakeShared<FJsonValueString>(V.ToString()));}
 void UOKPropertyReset::Reset(){
  if(!Owner)return;
  // 一整組顏色的那一顆：四個通道一起退回載入時的值（只退一個通道＝調出一個沒人選過的顏色）。
  if(!ColourPrefix.IsEmpty()){Owner->ResetEditorColour(ColourPrefix);return;}
+ if(MakerDefault.IsSet()){Owner->SetEditorProperty(Key,MakeShared<FJsonValueNumber>(MakerDefault.GetValue()));Owner->RebuildPropertyControls();return;}
  Owner->ResetEditorProperty(Key);
 }
 void UOKPropertySwatch::Toggle(){if(Owner)Owner->ToggleColourPicker(Prefix);}
@@ -43,6 +46,16 @@ void UOKPropertyColorHex::Committed(const FText& V,ETextCommit::Type Type){
 void UOKPropertyToggle::Changed(bool bNewChecked){if(Owner&&Generation==Owner->PropertyGeneration)Owner->SetEditorProperty(Key,MakeShared<FJsonValueBoolean>(bNewChecked));}
 void UOKPropertyParentChoice::Selected(FString Option,ESelectInfo::Type SelectionType){if(SelectionType==ESelectInfo::Direct)return;int32 I=FindOptionIndex(Option);if(Input&&Keys.IsValidIndex(I)){Input->SetText(FText::FromString(Keys[I]));Input->Committed(Input->GetText(),ETextCommit::OnEnter);}}
 void UOKPropertyChoice::Selected(FString Option,ESelectInfo::Type SelectionType){if(SelectionType==ESelectInfo::Direct||!Owner||Generation!=Owner->PropertyGeneration)return;const int32 I=FindOptionIndex(Option);if(Values.IsValidIndex(I))Owner->SetEditorProperty(Key,MakeShared<FJsonValueString>(Values[I]));}
+
+namespace
+{
+bool IsKksMakerTransform(const FString& Key)
+{
+ return Key==TEXT("face.hlUpX")||Key==TEXT("face.hlDownX")||
+  (Key.StartsWith(TEXT("clothes.parts."))&&Key.Contains(TEXT(".colorInfo."))&&
+   (Key.Contains(TEXT(".offset."))||Key.EndsWith(TEXT(".rotate"))));
+}
+}
 namespace {
 // The property's name in the reader's language: ok-extract sends `label_ids`, one id per path segment, and keeps the
 // composed `label` as the fallback. Same reason as OKGalleryAppearance.cpp's TargetLabel for asking the quiet way: a
@@ -82,18 +95,31 @@ void UOKCharacterController::OnOpenProperties(){
  if(bPropertyBusy||bAppearanceBusy||bLoadInFlight||!Entries.IsValidIndex(SelectedIndex))return;
  if(PropertyPanel->GetVisibility()!=ESlateVisibility::Collapsed&&!EditorProperties.IsEmpty()){++PropertyGeneration;PropertyPanel->SetVisibility(ESlateVisibility::Collapsed);return;}
  if(!EditorProperties.IsEmpty()&&PropertySource==Entries[SelectedIndex].Path&&PropertyOutfit==OutfitIndex){PropertyPanel->SetVisibility(ESlateVisibility::Visible);RebuildPropertyControls();return;}
- PropertyPanel->SetVisibility(ESlateVisibility::Visible);++PropertyGeneration;PendingProperties.Reset();EditorProperties.Reset();PropertyRows->ClearChildren();PropertySource=Entries[SelectedIndex].Path;PropertyOutfit=OutfitIndex;
+ PropertyPanel->SetVisibility(ESlateVisibility::Visible);++PropertyGeneration;PendingProperties.Reset();EditorProperties.Reset();bAccessoryMakerAdditions=false;PropertyRows->ClearChildren();PropertySource=Entries[SelectedIndex].Path;PropertyOutfit=OutfitIndex;
  const FString Folder=AppearanceWorkFolder(Entries[SelectedIndex].Path),Input=Folder/(FGuid::NewGuid().ToString(EGuidFormats::Digits)+TEXT(".properties.png"));IFileManager::Get().MakeDirectory(*Folder,true);
  auto CardJob=MakeShared<FOKAppearanceCardJob,ESPMode::ThreadSafe>(Selected);
- if(auto* Root=UKKGameRoot::Get())AppearanceRoot=Root->Root;
- auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),TEXT("properties"));R->SetStringField(TEXT("card"),Input);R->SetNumberField(TEXT("outfit"),OutfitIndex);bPropertyBusy=true;PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.reading"))));const int32 Selection=SelectedIndex,Generation=LoadGeneration,Outfit=OutfitIndex;
+ if(!OpenedGameRoot.IsEmpty())AppearanceRoot=OpenedGameRoot;
+ else if(auto* Root=UKKGameRoot::Get())AppearanceRoot=Root->Root;
+ const auto& Ui=OKReaderUi::Active().Name;
+ auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),TEXT("properties"));R->SetStringField(TEXT("card"),Input);R->SetNumberField(TEXT("outfit"),OutfitIndex);
+ R->SetBoolField(TEXT("maker_defaults"),Ui==TEXT("kk")||Ui==TEXT("kks"));
+ bPropertyBusy=true;PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.reading"))));const int32 Selection=SelectedIndex,Generation=LoadGeneration,Outfit=OutfitIndex;
  RunAppearanceRequest(R,[Selection,Generation,Outfit](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Error){G->bPropertyBusy=false;if(Selection!=G->SelectedIndex||Generation!=G->LoadGeneration||Outfit!=G->OutfitIndex)return;if(!Data){G->PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.read_failed"))+Error));return;}for(auto V:Data->GetArrayField(TEXT("properties")))G->EditorProperties.Add(V->AsObject());G->EditorPropertyParents.Reset();for(auto V:Data->GetArrayField(TEXT("parents")))G->EditorPropertyParents.Add(V->AsObject());
   // Sections ok-extract does not know: named, never silently dropped (see EditorUnknownPluginSections).
   G->EditorUnknownPluginSections.Reset();const TArray<TSharedPtr<FJsonValue>>* Unknown=nullptr;
   G->bEditorUnknownPluginSectionsReported=Data->TryGetArrayField(TEXT("unknown_plugin_sections"),Unknown);
   G->EditorUnknownPluginSectionsCard=G->Entries.IsValidIndex(G->SelectedIndex)?G->Entries[G->SelectedIndex].Path:FString();G->EditorUnknownPluginSectionsOutfit=G->OutfitIndex;
   if(Unknown)for(auto V:*Unknown){const FString S=V->AsString();if(!S.IsEmpty())G->EditorUnknownPluginSections.Add(S);}
+  G->bAccessoryMakerAdditions=Data->GetBoolField(TEXT("accessory_additions"));
+  G->EditorClothesModels.Reset();
+  const TSharedPtr<FJsonObject>* Models=nullptr;
+  const TSharedPtr<FJsonObject>* Clothes=nullptr;
+  if(Data->TryGetObjectField(TEXT("model"),Models)&&Models->IsValid()&&(*Models)->TryGetObjectField(TEXT("clothes"),Clothes))
+   G->EditorClothesModels=*Clothes;
   G->RebuildPropertyControls();
+  if(OKReaderUi::Active().Style.bMakerLayout&&G->AppearancePanel&&G->AppearanceTarget&&
+   G->AppearancePanel->GetVisibility()!=ESlateVisibility::Collapsed)
+   G->FillAppearanceTargets(G->AppearanceTarget->GetSelectedOption());
   if(!G->EditorUnknownPluginSections.IsEmpty())G->PropertyStatus->SetText(FText::FromString(
    OKReaderMsg(TEXT("reader.props.unknown_sections"),OKReaderArgs(
     TEXT("count"),G->EditorUnknownPluginSections.Num(),
@@ -199,7 +225,7 @@ FColor UOKCharacterController::EditorColour(const FString& Prefix) const{
 
 void UOKCharacterController::ToggleColourPicker(const FString& Prefix){
  if(bPropertyBusy)return;
- TickColourPicker();	// 關掉之前先把還沒寫回的那一下寫回去
+ TickColourPicker(true);
  PropertyColorOpen=PropertyColorOpen==Prefix?FString():Prefix;
  RebuildPropertyControls();
 }
@@ -220,8 +246,8 @@ void UOKCharacterController::ColourPickerDragged(const FString& Prefix){
 
 /// 停了 0.2 秒才把那一組的四個通道寫進待套用的修改（放開滑鼠這件事從 DreamGUI 這邊看不到：
 /// 它只把值丟進 UMG 的 OnValueChanged，沒有 capture end，2026-12-18）。
-void UOKCharacterController::TickColourPicker(){
- if(ColourDragAt<=0||FPlatformTime::Seconds()-ColourDragAt<.2)return;
+void UOKCharacterController::TickColourPicker(bool bFlush){
+ if(ColourDragAt<=0||(!bFlush&&FPlatformTime::Seconds()-ColourDragAt<.2))return;
  ColourDragAt=0;
  if(PropertyColorOpen.IsEmpty()||!OpenColourHex)return;
  SetEditorColourHex(PropertyColorOpen,OpenColourHex->GetText().ToString(),false);
@@ -229,7 +255,14 @@ void UOKCharacterController::TickColourPicker(){
 
 void UOKCharacterController::ResetEditorColour(const FString& Prefix){
  if(bPropertyBusy)return;
- for(int32 I=0;I<4;++I)PendingProperties.Remove(FString::Printf(TEXT("%s.%d"),*Prefix,I));
+ const bool bMakerClothes=OKReaderUi::Active().Style.bMakerLayout&&!PropertyScope.IsEmpty()&&Prefix.StartsWith(TEXT("clothes.parts."));
+ for(int32 I=0;I<4;++I){
+  const FString Key=FString::Printf(TEXT("%s.%d"),*Prefix,I);
+  double Default;
+  const TSharedPtr<FJsonObject>* Row=bMakerClothes?EditorProperties.FindByPredicate([&Key](const auto& P){return P->GetStringField(TEXT("key"))==Key;}):nullptr;
+  if(Row&&(*Row)->TryGetNumberField(TEXT("maker_default"),Default))SetEditorProperty(Key,MakeShared<FJsonValueNumber>(Default));
+  else PendingProperties.Remove(Key);
+ }
  RebuildPropertyControls();
 }
 
@@ -240,7 +273,8 @@ void UOKCharacterController::SetEditorColourHex(const FString& Prefix,const FStr
  for(TCHAR C:Hex)if(!FChar::IsHexDigit(C)){PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.hex_chars"))));if(bRebuild)RebuildPropertyControls();return;}
  const FColor C=FColor::FromHex(Hex);const uint8 Values[4]={C.R,C.G,C.B,C.A};
  // 六碼不動透明度：卡片上大部分顏色的 A 是 1，打六碼的人沒有在說「把它變透明」。
- for(int32 I=0;I<(Hex.Len()==8?4:3);++I)SetEditorProperty(FString::Printf(TEXT("%s.%d"),*Prefix,I),MakeShared<FJsonValueNumber>(Values[I]/255.));
+ const bool bMakerClothes=OKReaderUi::Active().Style.bMakerLayout&&Prefix.StartsWith(TEXT("clothes.parts."));
+ for(int32 I=0;I<(!bMakerClothes&&Hex.Len()==8?4:3);++I)SetEditorProperty(FString::Printf(TEXT("%s.%d"),*Prefix,I),MakeShared<FJsonValueNumber>(Values[I]/255.));
  if(bRebuild)RebuildPropertyControls();
 }
 void UOKCharacterController::OnPropertyColorTarget(FString Option,ESelectInfo::Type SelectionType){PropertyColorKey=PropertyColorLabels.FindRef(Option);RefreshPropertyColor();}
@@ -293,6 +327,8 @@ void UOKCharacterController::RebuildPropertyControls(){
    auto* Header=WidgetTree->ConstructWidget<UTextBlock>();Header->SetText(FText::FromString(Heading));Header->SetToolTipText(FText::FromString(GroupId));Header->SetFont(FCoreStyle::GetDefaultFontStyle("Bold",15));PropertyRows->AddChild(Header);}
   // 合起來的那一列：標籤去掉「／紅」那一截（四個通道共用一個名字）。
   const FString ShownLabel=[&]{if(ColourPrefix.IsEmpty())return Label;FString L=Label;int32 Slash;if(L.FindLastChar(TEXT('／'),Slash))L=L.Left(Slash);return L;}();
+  const bool bMakerTiling=OKReaderUi::Active().Style.bMakerLayout&&Key.StartsWith(TEXT("clothes.parts."))&&Key.Contains(TEXT(".tiling."));
+  const bool bMakerTransform=!PropertyScope.IsEmpty()&&(bMakerTiling||(OKReaderUi::Active().Name==TEXT("kks")&&IsKksMakerTransform(Key)));
   auto* Row=WidgetTree->ConstructWidget<UHorizontalBox>();auto* Text=WidgetTree->ConstructWidget<UTextBlock>();Text->SetText(FText::FromString(ShownLabel));Text->SetAutoWrapText(true);Text->SetToolTipText(FText::FromString(Key));Text->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",14));Row->AddChildToHorizontalBox(Text)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
   auto V=PendingProperties.Contains(Key)?PendingProperties[Key]:P->Values[TEXT("value")];
   auto* Width=WidgetTree->ConstructWidget<USizeBox>();Width->SetWidthOverride(130);Row->AddChild(Width);
@@ -318,10 +354,37 @@ void UOKCharacterController::RebuildPropertyControls(){
    if(ColourPrefix==PropertyColorOpen)OpenColourHex=Hex;
   }
   else if(Kind==TEXT("bool")){auto* Toggle=WidgetTree->ConstructWidget<UOKPropertyToggle>();Toggle->Owner=this;Toggle->Key=Key;Toggle->Generation=PropertyGeneration;Toggle->SetIsChecked(V->AsBool());Toggle->OnCheckStateChanged.AddDynamic(Toggle,&UOKPropertyToggle::Changed);Width->SetContent(Toggle);}
-  else if(Kind==TEXT("choice")){auto* Choice=WidgetTree->ConstructWidget<UOKPropertyChoice>();Choice->Owner=this;Choice->Key=Key;Choice->Generation=PropertyGeneration;const TArray<TSharedPtr<FJsonValue>>* Options=nullptr;if(P->TryGetArrayField(TEXT("options"),Options))for(auto O:*Options){const auto Option=O->AsObject();const FString Value=Option->GetStringField(TEXT("value")),L=PropertyLabel(Option);Choice->Values.Add(Value);Choice->AddOption(L);if(Value==V->AsString())Choice->SetSelectedOption(L);}Choice->OnSelectionChanged.AddDynamic(Choice,&UOKPropertyChoice::Selected);Width->SetWidthOverride(220);Width->SetContent(Choice);}
+  else if(Kind==TEXT("choice")){auto* Choice=WidgetTree->ConstructWidget<UOKPropertyChoice>();Choice->Owner=this;Choice->Key=Key;Choice->Generation=PropertyGeneration;const TArray<TSharedPtr<FJsonValue>>* Options=nullptr;const TArray<TSharedPtr<FJsonValue>>* Mask=nullptr;
+   if(OKReaderUi::Active().Style.bMakerLayout&&!PropertyScope.IsEmpty())P->TryGetArrayField(TEXT("maker_options"),Mask);
+   if(P->TryGetArrayField(TEXT("options"),Options))for(auto O:*Options){
+    const auto Option=O->AsObject();const FString Value=Option->GetStringField(TEXT("value")),L=PropertyLabel(Option);
+    const int32 Index=FCString::Atoi(*Value);
+    if(Mask&&Mask->IsValidIndex(Index)&&!(*Mask)[Index]->AsBool())continue;
+    Choice->Values.Add(Value);Choice->AddOption(L);if(Value==V->AsString())Choice->SetSelectedOption(L);
+   }
+   Choice->OnSelectionChanged.AddDynamic(Choice,&UOKPropertyChoice::Selected);Width->SetWidthOverride(220);Width->SetContent(Choice);}
   else if(Kind==TEXT("parent")){auto* Col=WidgetTree->ConstructWidget<UVerticalBox>();Width->SetContent(Col);auto* Input=WidgetTree->ConstructWidget<UOKPropertyParent>();Input->Owner=this;Input->Key=Key;Input->Generation=PropertyGeneration;Input->SetText(FText::FromString(V->AsString()));Input->SetToolTipText(FText::FromString(OKReaderT(TEXT("reader.props.rig_hint"))));Input->OnTextCommitted.AddDynamic(Input,&UOKPropertyParent::Committed);Col->AddChild(Input);auto* Choice=WidgetTree->ConstructWidget<UOKPropertyParentChoice>();Choice->Input=Input;for(auto ParentOption:EditorPropertyParents){const FString K=ParentOption->GetStringField(TEXT("key")),L=PropertyLabel(ParentOption);Choice->Keys.Add(K);Choice->AddOption(L);if(K==V->AsString())Choice->SetSelectedOption(L);}Choice->OnSelectionChanged.AddDynamic(Choice,&UOKPropertyParentChoice::Selected);Col->AddChild(Choice);}
-  else{auto* Input=WidgetTree->ConstructWidget<UOKPropertyInput>();Input->Owner=this;Input->Key=Key;Input->Generation=PropertyGeneration;Input->bBoolean=Kind==TEXT("bool");Input->SetMinValue(Kind==TEXT("color")||Input->bBoolean?0.f:-1000000.f);Input->SetMaxValue(Kind==TEXT("color")||Input->bBoolean?1.f:1000000.f);Input->SetDelta(Input->bBoolean?1.f:.01f);Input->SetValue(Input->bBoolean?(V->AsBool()?1.f:0.f):V->AsNumber());Input->OnValueChanged.AddDynamic(Input,&UOKPropertyInput::Changed);Width->SetContent(Input);}
-  auto* Reset=WidgetTree->ConstructWidget<UOKPropertyReset>();Reset->Owner=this;Reset->Key=Key;Reset->ColourPrefix=ColourPrefix;auto* ResetText=WidgetTree->ConstructWidget<UTextBlock>();ResetText->SetText(FText::FromString(OKReaderT(TEXT("reader.props.undo"))));Reset->SetContent(ResetText);Reset->SetToolTipText(FText::FromString(OKReaderT(TEXT("reader.props.undo_tip"))));Reset->OnClicked.AddDynamic(Reset,&UOKPropertyReset::Reset);Row->AddChild(Reset);PropertyRows->AddChild(Row);
+  else
+  {
+   auto* Input=WidgetTree->ConstructWidget<UOKPropertyInput>();
+   Input->Owner=this;Input->Key=Key;Input->Generation=PropertyGeneration;
+   Input->DisplayScale=bMakerTransform?100.f:1.f;
+   Input->SetMinValue(bMakerTransform||Kind==TEXT("color")?0.f:-1000000.f);
+   Input->SetMaxValue(bMakerTransform?100.f:Kind==TEXT("color")?1.f:1000000.f);
+   Input->SetDelta(bMakerTransform?1.f:.01f);
+   Input->SetValue(V->AsNumber()*Input->DisplayScale);
+   Input->OnValueChanged.AddDynamic(Input,&UOKPropertyInput::Changed);
+   Width->SetContent(Input);
+  }
+  auto* Reset=WidgetTree->ConstructWidget<UOKPropertyReset>();Reset->Owner=this;Reset->Key=Key;Reset->ColourPrefix=ColourPrefix;
+  double NativeDefault=0.0;
+  const bool bClothesDefault=OKReaderUi::Active().Style.bMakerLayout&&!PropertyScope.IsEmpty()&&Key.StartsWith(TEXT("clothes.parts."))&&P->TryGetNumberField(TEXT("maker_default"),NativeDefault);
+  if(bClothesDefault&&ColourPrefix.IsEmpty())Reset->MakerDefault=NativeDefault;
+  else if(bMakerTransform&&!Key.StartsWith(TEXT("clothes.parts.")))Reset->MakerDefault=.5f;
+  const bool bMakerReset=bClothesDefault||Reset->MakerDefault.IsSet();
+  auto* ResetText=WidgetTree->ConstructWidget<UTextBlock>();ResetText->SetText(FText::FromString(OKReaderT(bMakerReset?TEXT("reader.ctl.reset"):TEXT("reader.props.undo"))));Reset->SetContent(ResetText);
+  if(!bMakerReset)Reset->SetToolTipText(FText::FromString(OKReaderT(TEXT("reader.props.undo_tip"))));
+  Reset->OnClicked.AddDynamic(Reset,&UOKPropertyReset::Reset);Row->AddChild(Reset);PropertyRows->AddChild(Row);
   // 開著色盤的那一列：底下三條滑桿（色相／彩度／明度）。拖的時候只改色塊與 #碼。
   if(!ColourPrefix.IsEmpty()&&ColourPrefix==PropertyColorOpen)
   {
@@ -346,6 +409,7 @@ void UOKCharacterController::RebuildPropertyControls(){
  PropertyStatus->SetText(FText::FromString(OKReaderMsg(TEXT("reader.props.matched"),OKReaderArgs(TEXT("count"),Count,TEXT("total"),EditorProperties.Num()))));
 }
 void UOKCharacterController::OnApplyProperties(){
+ TickColourPicker(true);
  if(bPropertyBusy||bAppearanceBusy||bLoadInFlight||bAnimationPreparing||PendingProperties.IsEmpty()||!Entries.IsValidIndex(SelectedIndex))return;
  if(PropertySource!=Entries[SelectedIndex].Path||PropertyOutfit!=OutfitIndex){PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.switched"))));return;}
  const FString Folder=AppearanceWorkFolder(Entries[SelectedIndex].Path),Id=FGuid::NewGuid().ToString(EGuidFormats::Digits),Input=Folder/(Id+TEXT(".input.png")),Output=Folder/(Id+TEXT(".png"));
@@ -394,36 +458,43 @@ void UOKCharacterController::SetHairColourSetting(const FString& Name,bool Value
 // Dragging the main hair colour is not one field in the original: with the four settings on it writes every slot's
 // base, gradient start and end, outline and gloss (parity doc §7.1). The rows the person dragged stay as they are --
 // they are what is on screen -- and this adds the action those rows imply, so one apply writes the whole thing.
-// Only `baseColor`: a person editing the gradient or the outline directly means that one field, as the original does.
+// Manual gradient, outline and gloss edits share the slot switch without recomputing the other colours.
 TArray<TSharedPtr<FJsonValue>> UOKCharacterController::HairColourOpsForStagedEdits() const
 {
  TArray<TSharedPtr<FJsonValue>> Ops;
- TSet<int32> Slots;
+ TSet<FString> Pickers;
  for(const TPair<FString,TSharedPtr<FJsonValue>>& Edit:PendingProperties)
  {
-  int32 SlotIndex=INDEX_NONE;
-  // `hair.parts.<N>.baseColor.<channel>`: the channel is which of RGBA, so any of them means this slot's main colour.
-  if(!Edit.Key.StartsWith(TEXT("hair.parts."))||!Edit.Key.Contains(TEXT(".baseColor.")))continue;
-  const FString Rest=Edit.Key.RightChop(11);FString Number,Tail;
-  if(!Rest.Split(TEXT("."),&Number,&Tail)||!Number.IsNumeric())continue;
-  SlotIndex=FCString::Atoi(*Number);
-  if(SlotIndex>=0)Slots.Add(SlotIndex);
+  if(!Edit.Key.StartsWith(TEXT("hair.parts.")))continue;
+  FString Number, Tail, Field, Channel;
+  if(!Edit.Key.RightChop(11).Split(TEXT("."),&Number,&Tail)||!Number.IsNumeric()||
+   !Tail.Split(TEXT("."),&Field,&Channel)||!(Channel==TEXT("0")||Channel==TEXT("1")||Channel==TEXT("2")))continue;
+  if(Field==TEXT("baseColor")||Field==TEXT("startColor")||Field==TEXT("endColor")||
+   Field==TEXT("outlineColor")||Field==TEXT("glossColor"))Pickers.Add(Number+TEXT(".")+Field);
  }
- for(int32 SlotIndex:Slots)
+ TArray<FString> Ordered=Pickers.Array();
+ Ordered.Sort([](const FString& A,const FString& B)
  {
+  const bool bBaseA=A.EndsWith(TEXT(".baseColor")),bBaseB=B.EndsWith(TEXT(".baseColor"));
+  return bBaseA!=bBaseB?bBaseA:A<B;
+ });
+ for(const FString& Picker:Ordered)
+ {
+  FString Number,Field;Picker.Split(TEXT("."),&Number,&Field);
   // The colour sent is the one the rows will hold after this apply: the staged channels, and for a channel not
   // dragged the value the row shows now. Reading only the staged ones would send a colour nobody chose.
   double Channels[3]={0,0,0};bool Known[3]={false,false,false};
   for(int32 Channel=0;Channel<3;++Channel)
   {
-   const FString Key=FString::Printf(TEXT("hair.parts.%d.baseColor.%d"),SlotIndex,Channel);
+   const FString Key=FString::Printf(TEXT("hair.parts.%s.%d"),*Picker,Channel);
    if(const TSharedPtr<FJsonValue>* Staged=PendingProperties.Find(Key)){Channels[Channel]=(*Staged)->AsNumber();Known[Channel]=true;continue;}
    for(const TSharedPtr<FJsonObject>& Row:EditorProperties)if(Row->GetStringField(TEXT("key"))==Key){Channels[Channel]=Row->GetNumberField(TEXT("value"));Known[Channel]=true;break;}
   }
   if(!Known[0]||!Known[1]||!Known[2])continue;	// an incomplete colour is not an action; the staged rows still apply
   auto Op=MakeShared<FJsonObject>();Op->SetStringField(TEXT("op"),TEXT("hair_base_color"));
   TArray<TSharedPtr<FJsonValue>> Rgba;for(double V:Channels)Rgba.Add(MakeShared<FJsonValueNumber>(FMath::Clamp(V,0.,1.)));
-  Op->SetArrayField(TEXT("rgba"),Rgba);Op->SetNumberField(TEXT("slot"),SlotIndex);
+  Op->SetArrayField(TEXT("rgba"),Rgba);Op->SetNumberField(TEXT("slot"),FCString::Atoi(*Number));
+  Op->SetStringField(TEXT("field"),Field);
   Op->SetBoolField(TEXT("same"),bHairSameSetting);Op->SetBoolField(TEXT("auto"),bHairAutoSetting);
   Op->SetBoolField(TEXT("outline"),bHairOutlineSetting);Op->SetBoolField(TEXT("gloss"),bHairGlossSetting);
   Ops.Add(MakeShared<FJsonValueObject>(Op));
@@ -444,20 +515,26 @@ FString UOKCharacterController::ApplyCardAction(const FString& Action,const TArr
  if(bPropertyBusy||bAppearanceBusy||bLoadInFlight||bAnimationPreparing)return TEXT("Busy; retry when the current work finishes");
  if(!Entries.IsValidIndex(SelectedIndex))return TEXT("No character loaded");
  if(!PendingProperties.IsEmpty())return TEXT("Apply or discard the staged property edits first");
- if(PropertySource!=Entries[SelectedIndex].Path||PropertyOutfit!=OutfitIndex)return TEXT("Character or outfit changed; reopen the detailed editor");
+ // Batch copy identifies both outfits in the operation and reads the current saved card, without a property-table selection.
+ const auto First=Ops.Num()==1?Ops[0]->AsObject():nullptr;
+ const bool bBatchCopy=Action==TEXT("properties_apply")&&First&&First->GetStringField(TEXT("op"))==TEXT("accessory_copy")&&First->HasField(TEXT("to_outfit"));
+ if(!bBatchCopy&&Action!=TEXT("material_ui_apply")&&(PropertySource!=Entries[SelectedIndex].Path||PropertyOutfit!=OutfitIndex))return TEXT("Character or outfit changed; reopen the detailed editor");
  const FString Folder=AppearanceWorkFolder(Entries[SelectedIndex].Path),Id=FGuid::NewGuid().ToString(EGuidFormats::Digits),Input=Folder/(Id+TEXT(".input.png")),Output=Folder/(Id+TEXT(".png"));
  auto CardJob=MakeShared<FOKAppearanceCardJob,ESPMode::ThreadSafe>(Selected);
  auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),Action);R->SetStringField(TEXT("card"),Input);R->SetStringField(TEXT("output"),Output);R->SetStringField(TEXT("resources"),OKPortableSplitResources());R->SetNumberField(TEXT("outfit"),OutfitIndex);if(!Ops.IsEmpty())R->SetArrayField(TEXT("ops"),Ops);for(const auto& F:Fields)R->SetField(F.Key,F.Value);
+ bool bRawCard=false;
+ R->TryGetBoolField(TEXT("raw_card"),bRawCard);
  bPropertyBusy=true;bAppearanceBusy=true;if(PropertyPanel)PropertyPanel->SetIsEnabled(false);if(ShapePanel)ShapePanel->SetIsEnabled(false);
  if(PropertyStatus)PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.act_making"))));
  const int32 Selection=SelectedIndex,Generation=LoadGeneration,Outfit=OutfitIndex;
- RunAppearanceRequest(R,[Selection,Generation,Outfit,Output,CardJob,Ops](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){
+ RunAppearanceRequest(R,[Selection,Generation,Outfit,Output,CardJob,Ops,bRawCard](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){
   G->bPropertyBusy=false;G->bAppearanceBusy=false;if(G->PropertyPanel)G->PropertyPanel->SetIsEnabled(true);if(G->ShapePanel)G->ShapePanel->SetIsEnabled(true);
   if(Selection!=G->SelectedIndex||Generation!=G->LoadGeneration||Outfit!=G->OutfitIndex)return;
   if(!Data){if(G->PropertyStatus)G->PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.act_failed"))+Failure));return;}
   OKReaderMods::AccessoriesMoved(G,Ops);	// reader.accessory_copy／accessory_transfer (other ops are ignored there)
   // The rows are stale in a way we cannot repair from here, so they are re-read rather than guessed.
-  G->EditorProperties.Reset();G->Selected=MoveTemp(CardJob->Card);G->SetWorkingCardPath(Output);G->PropertySource=Output;G->bIndependentCards=true;G->PreviewResourceSignature.Empty();G->OnLoad3D();
+  G->EditorProperties.Reset();G->Selected=MoveTemp(CardJob->Card);G->SetWorkingCardPath(Output);G->PropertySource=Output;if(!bRawCard)G->bIndependentCards=true;G->PreviewResourceSignature.Empty();G->OnLoad3D();
+  ++G->TextureGeneration;
   if(G->PropertyStatus)G->PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.act_applied"))));
  },CardJob);
  return FString();
@@ -469,6 +546,16 @@ FString UOKCharacterController::ApplyPropertyOps(const TArray<TSharedPtr<FJsonVa
 bool UOKCharacterController::PropertyInScope(const TSharedPtr<FJsonObject>& P) const{
  if(PropertyScope.IsEmpty())return true;
  const FString Key=P->GetStringField(TEXT("key")),Label=PropertyLabel(P);
+ if(OKReaderUi::Active().Style.bMakerLayout)
+ {
+  bool bAvailable=true;
+  if(P->TryGetBoolField(TEXT("available"),bAvailable)&&!bAvailable)return false;
+ }
+ if(OKReaderUi::Active().Name==TEXT("kk"))
+ {
+  const bool bHairGloss=Key.StartsWith(TEXT("hair.parts."))&&Key.Contains(TEXT(".glossColor."));
+  if(IsKksMakerTransform(Key)||bHairGloss)return false;
+ }
  for(const FString& Token:PropertyScope)if(Key.Contains(Token,ESearchCase::IgnoreCase)||Label.Contains(Token))return true;
  return false;
 }
@@ -503,6 +590,26 @@ void UOKCharacterController::LoadTextureRows(){
   G->TextureNote=G->EditorTextures.IsEmpty()?OKReaderT(TEXT("reader.props.tex_none"))
    :OKReaderMsg(TEXT("reader.props.tex_count"),OKReaderArgs(TEXT("count"),G->EditorTextures.Num()));
  },CardJob);
+}
+
+void UOKCharacterController::LoadMaterialCatalog()
+{
+ if(bMaterialCatalogBusy||bAppearanceBusy||bPropertyBusy||bLoadInFlight||!Entries.IsValidIndex(SelectedIndex))return;
+ const FString Card=Entries[SelectedIndex].Path;
+ const int32 Outfit=OutfitIndex,Generation=LoadGeneration;
+ if(MaterialCatalogCard==Card&&MaterialCatalogOutfit==Outfit)return;
+ bMaterialCatalogBusy=true;MaterialCatalogCard=Card;MaterialCatalogOutfit=Outfit;EditorMaterialCatalog.Reset();
+ AppearanceRoot=OpenedGameRoot.IsEmpty()?UKKGameRoot::UserOrDefaultRoot():OpenedGameRoot;
+ auto Request=MakeShared<FJsonObject>();Request->SetStringField(TEXT("action"),TEXT("material_ui"));
+ Request->SetStringField(TEXT("card"),Card);Request->SetNumberField(TEXT("outfit"),Outfit);
+ RunAppearanceRequest(Request,[Card,Outfit,Generation](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Error)
+ {
+  G->bMaterialCatalogBusy=false;++G->TextureGeneration;
+  if(Generation!=G->LoadGeneration||Outfit!=G->OutfitIndex||!G->Entries.IsValidIndex(G->SelectedIndex)||G->Entries[G->SelectedIndex].Path!=Card)
+  {G->MaterialCatalogCard.Reset();return;}
+  G->EditorMaterialCatalog=Data;
+  if(!Data)G->ScreenNote(72,7.f,FColor::Orange,Error);
+ });
 }
 // 一批修改一次送出，和 ApplyPropertyOps 同一个理由：卡片不会停在半套用的状态，开卡也只发生一次。
 FString UOKCharacterController::ApplyTextureChanges(const TArray<TSharedPtr<FJsonValue>>& Changes){

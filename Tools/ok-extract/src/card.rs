@@ -1,5 +1,6 @@
 #[allow(unused_imports)] use crate::gamefs::GamePath as _;
 use rmpv::Value;
+use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::path::Path;
 
@@ -331,6 +332,10 @@ pub struct CardInfo {
     /// ChaFileFace.moleLayout (default 0.5,0.5,0,0.5).
     pub mole_layout: [f32; 4],
     pub paint_layouts: [[f32; 4]; 2],
+    pub body_paint_ids: [i32; 2],
+    pub body_paint_layout_ids: [i32; 2],
+    pub body_paint_colors: [[f32; 4]; 2],
+    pub body_paint_layouts: [[f32; 4]; 2],
     pub pupils: [PupilInfo; 2],
     pub hl_up_id: i32,
     pub hl_down_id: i32,
@@ -412,6 +417,7 @@ pub struct CardInfo {
     /// ObjectType: 1 clothing, 2 accessory, 3 hair, 4 character.
     pub me_renderer_off: std::collections::HashSet<(i32, i32, i32, String)>,
     pub me_renderer_on: std::collections::HashSet<(i32, i32, i32, String)>,
+    pub(crate) me_renderer_modes: BTreeMap<(i32, i32, i32, String, i32), i32>,
     /// Material Editor `MaterialTexturePropertyList` resolved against
     /// `TextureDictionary`. Key is
     /// `(object_type, coordinate, slot, material lower, property lower)`.
@@ -427,6 +433,8 @@ pub struct CardInfo {
     /// Material Editor `MaterialCopyList`, replayed before shader and texture
     /// overrides. A copy adds another material pass over the same renderer.
     pub me_copies: Vec<MeMaterialCopy>,
+    pub me_names: Vec<MeMaterialName>,
+    pub me_keywords: std::collections::HashMap<(i32, i32, i32, String), Vec<(String, bool)>>,
     /// Material Editor numeric properties. The plugin stores their values as strings.
     pub me_float: MeFloatMap,
     /// HairAccessoryCustomizer `HairAccessories`: `(coordinate, slot)`.
@@ -452,6 +460,16 @@ pub struct MeMaterialCopy {
     pub slot: i32,
     pub source: String,
     pub copy: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct MeMaterialName {
+    pub object_type: i32,
+    pub coordinate: i32,
+    pub slot: i32,
+    pub renderer: String,
+    pub source: String,
+    pub name: String,
 }
 
 pub(crate) fn me_mat_key(name: &str) -> String {
@@ -612,6 +630,7 @@ impl Default for HairAccessoryInfo {
 pub struct AccPart {
     pub type_id: i32,
     pub id: i32,
+    pub hide_category: i32,
     /// ChaControl.ChangeShakeAccessory disables prefab DynamicBone when true.
     pub no_shake: bool,
     pub parent_key: String,
@@ -786,7 +805,7 @@ fn parse_resolve_blob(bytes: &[u8], out: &mut Vec<ResolveInfo>) {
     });
 }
 
-fn parse_kkex(val: &Value, out: &mut Vec<ResolveInfo>) {
+pub(crate) fn parse_kkex(val: &Value, out: &mut Vec<ResolveInfo>) {
     const KEYS: &[&str] = &[
         "com.bepis.sideloader.universalautoresolver",
         "EC.Core.Sideloader.UniversalAutoResolver",
@@ -909,6 +928,22 @@ fn parse_material_editor_visibility(plugin:&Value,out:&mut std::collections::Has
     if !out.is_empty() && card_diagnostics_enabled() {
         eprintln!("ok-extract: material editor renderer off {}", out.len());
     }
+}
+
+fn material_editor_renderer_modes(plugin: &Value) -> BTreeMap<(i32, i32, i32, String, i32), i32> {
+    let data = plugin.as_array().and_then(|a| a.get(1)).or_else(|| map_get(plugin, "1")).unwrap_or(plugin);
+    let inner = map_get(data, "data").unwrap_or(data);
+    let Some(bytes) = map_get(inner, "RendererPropertyList").and_then(Value::as_slice) else { return BTreeMap::new(); };
+    let Ok(Value::Array(rows)) = rmpv::decode::read_value(&mut Cursor::new(bytes)) else { return BTreeMap::new(); };
+    rows.iter().filter_map(|row| {
+        let number = |key| map_get(row,key).and_then(|v| v.as_i64().and_then(|n| i32::try_from(n).ok()).or_else(||v.as_str()?.parse().ok()));
+        let mode = number("Property")?;
+        if !(1..=4).contains(&mode) { return None; }
+        let value = number("Value").filter(|v|(0..=if mode==1{3}else{1}).contains(v))?;
+        let name = map_get(row,"RendererName")?.as_str()?.trim().to_ascii_lowercase();
+        if name.is_empty() { return None; }
+        Some(((number("ObjectType")?, number("CoordinateIndex")?, number("Slot")?, name, mode),value))
+    }).collect()
 }
 
 /// DynamicBoneEditor's `AccessoryDynamicBoneData`: a MessagePack list of DynamicBoneData
@@ -1333,6 +1368,31 @@ fn parse_material_editor_copies(plugin: &Value, out: &mut Vec<MeMaterialCopy>) {
     }
 }
 
+fn parse_material_editor_layout(plugin: &Value, info: &mut CardInfo) {
+    let Some(data) = me_plugin_data(plugin) else { return; };
+    for list in ["MaterialNamePropertyList", "MaterialKeywordPropertyList"] {
+        let Some(bytes) = map_get(data, list).and_then(Value::as_slice) else { continue; };
+        let Ok(Value::Array(rows)) = rmpv::decode::read_value(&mut Cursor::new(bytes)) else { continue; };
+        for row in &rows {
+            let number = |key| map_get(row, key).and_then(Value::as_i64).unwrap_or_default() as i32;
+            let name = |key| map_get(row, key).and_then(Value::as_str).filter(|s| !s.is_empty());
+            let (object_type, coordinate, slot) = (number("ObjectType"), number("CoordinateIndex"), number("Slot"));
+            let Some(source) = name("MaterialName") else { continue; };
+            if list == "MaterialNamePropertyList" {
+                let (Some(renderer), Some(target)) = (name("Renderer"), name("Value")) else { continue; };
+                info.me_names.push(MeMaterialName {
+                    object_type, coordinate, slot, renderer: renderer.into(),
+                    source: me_mat_key(source), name: target.into(),
+                });
+            } else {
+                let (Some(property), Some(enabled)) = (name("Property"), map_get(row, "Value").and_then(Value::as_bool)) else { continue; };
+                let keyword = format!("_{}", property.trim_start_matches('_'));
+                info.me_keywords.entry((object_type, coordinate, slot, me_mat_key(source))).or_default().push((keyword, enabled));
+            }
+        }
+    }
+}
+
 fn parse_material_editor_floats(plugin: &Value, out: &mut MeFloatMap) {
     let Some(inner) = me_plugin_data(plugin) else { return; };
     let Some(bin) = map_get(inner, "MaterialFloatPropertyList").and_then(Value::as_slice) else { return; };
@@ -1533,6 +1593,7 @@ fn append_more_accessories(xml: &str, outfit: i32, info: &mut CardInfo) {
         extra.push(AccPart {
             type_id,
             id: xml_attr(tag, "id").and_then(|s| s.parse().ok()).unwrap_or(0),
+            hide_category: xml_attr(tag, "hideCategory").and_then(|s| s.parse().ok()).unwrap_or(0),
             no_shake: xml_attr(tag, "noShake").is_some_and(|s| s.eq_ignore_ascii_case("true")),
             parent_key: xml_attr(tag, "parentKey").unwrap_or("").to_string(),
             add_pos: moves[0].pos,
@@ -1848,6 +1909,7 @@ fn apply_accessory(acc: &Value, info: &mut CardInfo) {
             let mut a = AccPart {
                 type_id: map_get(p, "type").map(as_i32).unwrap_or(0),
                 id: map_get(p, "id").map(as_i32).unwrap_or(0),
+                hide_category: map_get(p, "hideCategory").map(as_i32).unwrap_or(0),
                 no_shake: map_get(p, "noShake").and_then(Value::as_bool).unwrap_or(false),
                 parent_key: map_get(p, "parentKey").map(as_str).unwrap_or_default(),
                 color: [1.0, 1.0, 1.0, 1.0],
@@ -2205,6 +2267,19 @@ fn apply_face(face: &Value, info: &mut CardInfo) {
 }
 
 fn apply_body(body: &Value, info: &mut CardInfo) {
+    for (key, values) in [("paintId", &mut info.body_paint_ids), ("paintLayoutId", &mut info.body_paint_layout_ids)] {
+        if let Some(array) = map_get(body, key).and_then(Value::as_array) {
+            for (value, stored) in array.iter().zip(values) { *stored = as_i32(value); }
+        }
+    }
+    for (key, values, decode) in [
+        ("paintColor", &mut info.body_paint_colors, parse_color as fn(&Value) -> [f32; 4]),
+        ("paintLayout", &mut info.body_paint_layouts, vec4 as fn(&Value) -> [f32; 4]),
+    ] {
+        if let Some(array) = map_get(body, key).and_then(Value::as_array) {
+            for (value, stored) in array.iter().zip(values) { *stored = decode(value); }
+        }
+    }
     info.bust_softness = map_get(body, "bustSoftness").map(as_f32).unwrap_or(info.bust_softness);
     info.bust_weight = map_get(body, "bustWeight").map(as_f32).unwrap_or(info.bust_weight);
     info.body_detail_id = map_get(body, "detailId").map(as_i32).unwrap_or(info.body_detail_id);
@@ -2987,6 +3062,10 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
         mole_color: [1.0, 1.0, 1.0, 1.0],
         mole_layout: [0.5, 0.5, 0.0, 0.5],
         paint_layouts: [[0.5, 0.5, 0.5, 0.7], [0.5, 0.5, 0.5, 0.7]],
+        body_paint_ids: [0; 2],
+        body_paint_layout_ids: [0; 2],
+        body_paint_colors: [[1.; 4]; 2],
+        body_paint_layouts: [[0.5; 4]; 2],
         pupils: Default::default(),
         hl_up_id: 0,
         hl_down_id: 0,
@@ -3051,10 +3130,13 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
         outfit_index: outfit.max(0),
         me_renderer_off: std::collections::HashSet::new(),
         me_renderer_on: std::collections::HashSet::new(),
+        me_renderer_modes: BTreeMap::new(),
         me_tex: MeTexMap::new(),
         me_color: MeColorMap::new(),
         me_shader: MeShaderMap::new(),
         me_copies: Vec::new(),
+        me_names: Vec::new(),
+        me_keywords: Default::default(),
         me_float: MeFloatMap::new(),
         hair_acc: std::collections::HashMap::new(),
         edit_fangs: None,
@@ -3284,10 +3366,12 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
                         {
                             parse_material_editor(kv, &mut info.me_renderer_off);
                             parse_material_editor_visibility(kv,&mut info.me_renderer_on,"1");
+                            info.me_renderer_modes = material_editor_renderer_modes(kv);
                             parse_material_editor_textures_cached(kv,dictionaries.get(plugin_index).copied().flatten(),&mut info.me_tex,cache.as_deref_mut());
                             parse_material_editor_colors(kv, &mut info.me_color);
                             parse_material_editor_shaders(kv, &mut info.me_shader);
                             parse_material_editor_copies(kv, &mut info.me_copies);
+                            parse_material_editor_layout(kv, &mut info);
                             parse_material_editor_floats(kv, &mut info.me_float);
                             parse_material_editor_texture_transforms(kv, &mut info.me_float);
                             // **Which MaterialEditor texture properties this card actually carries.** The

@@ -3,6 +3,7 @@
 #include "OKCharacterController.h"
 #include "OKCharacterMCPRegistry.h"
 #include "OKReaderText.h"
+#include "OKReaderUi.h"
 #include "KKCardWriter.h"
 #include "Misc/Paths.h"
 #include "HAL/FileManager.h"
@@ -20,6 +21,9 @@ int32 StepIndex[3] = { 0, 0, 0 };
 // data, so it is not saved into the card and switching slots keeps it.
 int32 SourceSlot = 0;
 int32 SourceOutfit = 0;
+bool bMirrorTransferParent = false;
+bool bKeepParent = true;
+bool bKeepColor = true;
 // The clipboard: one correction group's position, rotation and scale (CustomBase.vecAcsClipBord).
 bool bClipboardFilled = false;
 double Clipboard[3][3] = { { 0, 0, 0 }, { 0, 0, 0 }, { 1, 1, 1 } };
@@ -27,14 +31,48 @@ double Clipboard[3][3] = { { 0, 0, 0 }, { 0, 0, 0 }, { 1, 1, 1 } };
 const TCHAR* KindName(int32 Kind) { return Kind == 0 ? TEXT("pos") : Kind == 1 ? TEXT("rot") : TEXT("scl"); }
 double DefaultOf(int32 Kind) { return Kind == 2 ? 1. : 0.; }
 
+// The stock Maker bounds apply when editing a component. Loading a card leaves its stored values alone.
+double NativeMoveValue(int32 Kind,double Value,bool bFromInput=false,bool bMakerAdditions=false)
+{
+	if(bMakerAdditions&&Kind<2)
+	{
+		if(bFromInput)Value=FMath::Clamp(Value,Kind==0?-100.:0.,Kind==0?100.:360.);
+		if(Kind==1)Value=FMath::Fmod(FMath::Fmod(Value,360.)+360.,360.);
+		return FMath::RoundHalfToEven(Value*100.)/100.;
+	}
+	if(Kind==1)
+	{
+		const double Degrees=bFromInput?FMath::Clamp(FMath::RoundHalfFromZero(Value),0.,360.):FMath::TruncToDouble(Value);
+		const double Wrapped=FMath::Fmod(Degrees,360.);
+		return Wrapped<0.?Wrapped+360.:Wrapped;
+	}
+	const double Factor=Kind==0?10.:100.;
+	return FMath::Clamp(FMath::RoundHalfFromZero(Value*Factor)/Factor,Kind==0?-100.:.01,100.);
+}
+
 // `accessory.parts.<slot>.addMove.2.<group*3+kind>.<axis>` -- the key ok-extract's properties.rs flattens the
 // two-by-three array of vectors to.
-FString MoveKey(int32 Slot, int32 Group, int32 Kind, int32 Axis)
+FString ExtraField(const UOKCharacterController* G,int32 Slot,const FString& Field)
 {
+	const FString Suffix=FString::Printf(TEXT(".xml.%d.%s"),Slot,*Field);
+	for(const auto& Row:G->EditorProperties)
+	{
+		const FString Key=Row->GetStringField(TEXT("key"));
+		if(Key.StartsWith(TEXT("plugins.MoreAccessories."))&&Key.EndsWith(Suffix))return Key;
+	}
+	return {};
+}
+
+FString MoveKey(const UOKCharacterController* G,int32 Slot, int32 Group, int32 Kind, int32 Axis)
+{
+	if(Slot>=20)return ExtraField(G,Slot,FString::Printf(TEXT("addMove%d%d%c"),Group,Kind,TEXT("xyz")[Axis]));
 	return FString::Printf(TEXT("accessory.parts.%d.addMove.2.%d.%d"), Slot, Group * 3 + Kind, Axis);
 }
 
-FString ParentKeyOf(int32 Slot) { return FString::Printf(TEXT("accessory.parts.%d.parentKey"), Slot); }
+FString ParentKeyOf(const UOKCharacterController* G,int32 Slot)
+{
+	return Slot>=20?ExtraField(G,Slot,TEXT("parentKey")):FString::Printf(TEXT("accessory.parts.%d.parentKey"),Slot);
+}
 
 TMap<FString, FObject> AccessoryRegistryRows(UOKCharacterController* G)
 {
@@ -94,6 +132,28 @@ double OKReaderAccessoryOps::Step(int32 Kind)
 	return StepTable[Kind][FMath::Clamp(StepIndex[Kind], 0, 2)];
 }
 
+bool OKReaderAccessoryOps::HasMakerAdditions(const UOKCharacterController* G)
+{
+	return G&&G->bAccessoryMakerAdditions&&OKReaderUi::Active().Name==TEXT("kks");
+}
+
+FString OKReaderAccessoryOps::FineStepKey(int32 Group,int32 Kind)
+{
+	return FString::Printf(TEXT("acc_step.fine.%d.%s"),Group,KindName(Kind));
+}
+
+bool OKReaderAccessoryOps::FineStepOn(UOKCharacterController* G,int32 Group,int32 Kind)
+{
+	if(!HasMakerAdditions(G)||Group<0||Group>=2||Kind<0||Kind>=2)return false;
+	const FIntVector Context(G->LoadGeneration,G->OutfitIndex,G->AccessorySlot);
+	if(G->AccessoryFineStepContext!=Context)
+	{
+		G->AccessoryFineStepContext=Context;
+		FMemory::Memzero(G->bAccessoryFineStep);
+	}
+	return G->bAccessoryFineStep[Group][Kind];
+}
+
 FString OKReaderAccessoryOps::ReverseParent(const FString& Key)
 {
 	// ChaAccessoryDefine.GetReverseParent's 18 pairs, both ways. `a_n_hair_pin` is the odd one out: its partner is
@@ -121,11 +181,70 @@ bool OKReaderAccessoryOps::IsAction(const FString& Action)
 
 bool OKReaderAccessoryOps::IsStepKey(const FString& Key)
 {
-	return Key.StartsWith(TEXT("acc_step.")) || Key.StartsWith(TEXT("acc_source."));
+	return Key.StartsWith(TEXT("acc_step.")) || Key.StartsWith(TEXT("acc_source."))
+		|| Key==TEXT("acc_setting.keep_parent") || Key==TEXT("acc_setting.keep_color");
 }
 
-bool OKReaderAccessoryOps::SetStep(const FString& Key, const TSharedPtr<FJsonValue>& Value, FString& Error)
+bool OKReaderAccessoryOps::KeepParent(){return bKeepParent;}
+bool OKReaderAccessoryOps::KeepColor(){return bKeepColor;}
+
+FString OKReaderAccessoryOps::ColorKey(const UOKCharacterController* G,int32 Slot,int32 Layer,int32 Channel)
 {
+	if(Slot<20)return FString::Printf(TEXT("accessory.parts.%d.color.%d.%d"),Slot,Layer,Channel);
+	return ExtraField(G,Slot,FString::Printf(TEXT("color%d%c"),Layer,TEXT("rgba")[Channel]));
+}
+
+TOptional<double> OKReaderAccessoryOps::MoveValue(const UOKCharacterController* G,int32 Slot,int32 Group,int32 Kind,int32 Axis,FString* PropertyKey,double* SavedValue)
+{
+	if(!G||Slot<0)return {};
+	const FString Key=MoveKey(G,Slot,Group,Kind,Axis);
+	const auto* Row=G->EditorProperties.FindByPredicate([&](const auto& Entry){return Entry->GetStringField(TEXT("key"))==Key;});
+	if(!Row)return {};
+	bool bAvailable=true;
+	if((*Row)->TryGetBoolField(TEXT("available"),bAvailable)&&!bAvailable)return {};
+	double Value;
+	if(!(*Row)->TryGetNumberField(TEXT("value"),Value))return {};
+	if(PropertyKey)*PropertyKey=Key;
+	if(SavedValue)*SavedValue=Value;
+	if(const auto* Pending=G->PendingProperties.Find(Key))return (*Pending)->AsNumber();
+	return Value;
+}
+
+bool OKReaderAccessoryOps::SetMoveValue(UOKCharacterController* G,int32 Group,int32 Kind,int32 Axis,const FString& Text,FString& Error)
+{
+	if(!G||!MoveValue(G,G->AccessorySlot,Group,Kind,Axis).IsSet())
+	{
+		Error=TEXT("Accessory correction is unavailable for this slot");
+		return false;
+	}
+	double Value=0.;
+	// ConvertValueFromTextLimit treats an empty or invalid input as zero.
+	if(!LexTryParseString(Value,*Text)||!FMath::IsFinite(Value))Value=0.;
+	const FString Key=MoveKey(G,G->AccessorySlot,Group,Kind,Axis);
+	return Write(G,{{Key,MakeShared<FJsonValueNumber>(NativeMoveValue(Kind,Value,true,HasMakerAdditions(G)))}},Error);
+}
+
+bool OKReaderAccessoryOps::SetStep(UOKCharacterController* G,const FString& Key, const TSharedPtr<FJsonValue>& Value, FString& Error)
+{
+	if(Key.StartsWith(TEXT("acc_step.fine.")))
+	{
+		if(HasMakerAdditions(G)&&Value.IsValid())
+			for(int32 Group=0;Group<2;++Group)for(int32 Kind=0;Kind<2;++Kind)
+				if(Key==FineStepKey(Group,Kind))
+				{
+					FineStepOn(G,Group,Kind);
+					return Value->TryGetBool(G->bAccessoryFineStep[Group][Kind]);
+				}
+		Error=TEXT("Maker Additions precision is unavailable");
+		return false;
+	}
+	if(Key==TEXT("acc_source.reverse_parent")||Key==TEXT("acc_setting.keep_parent")||Key==TEXT("acc_setting.keep_color"))
+	{
+		bool& Setting=Key==TEXT("acc_source.reverse_parent")?bMirrorTransferParent:Key==TEXT("acc_setting.keep_parent")?bKeepParent:bKeepColor;
+		if(Value&&Value->TryGetBool(Setting))return true;
+		Error=TEXT("Expected a boolean");
+		return false;
+	}
 	if (Key == TEXT("acc_source.slot") || Key == TEXT("acc_source.outfit"))
 	{
 		double Number = 0;
@@ -213,6 +332,21 @@ TArray<TSharedPtr<FJsonValue>> OKReaderAccessoryOps::Rows(UOKCharacterController
 		P->SetNumberField(TEXT("step"), 1);
 		Out.Add(MakeShared<FJsonValueObject>(P));
 	}
+	auto Flag=[&Out](const TCHAR* Key,const TCHAR* Label,bool bValue)
+	{
+		auto Row=MakeShared<FJsonObject>();
+		Row->SetStringField(TEXT("key"),Key);Row->SetStringField(TEXT("label"),OKReaderT(Label));
+		Row->SetStringField(TEXT("kind"),TEXT("bool"));Row->SetStringField(TEXT("category"),TEXT("accessory"));
+		Row->SetBoolField(TEXT("supported"),true);Row->SetBoolField(TEXT("requires_apply"),false);
+		Row->SetBoolField(TEXT("value"),bValue);
+		Out.Add(MakeShared<FJsonValueObject>(Row));
+	};
+	Flag(TEXT("acc_source.reverse_parent"),TEXT("reader.acc.mirror_parent"),bMirrorTransferParent);
+	Flag(TEXT("acc_setting.keep_parent"),TEXT("reader.acc.keep_parent"),bKeepParent);
+	Flag(TEXT("acc_setting.keep_color"),TEXT("reader.acc.keep_color"),bKeepColor);
+	if(HasMakerAdditions(G))
+		for(int32 Group=0;Group<2;++Group)for(int32 Kind=0;Kind<2;++Kind)
+			Flag(*FineStepKey(Group,Kind),Kind==0?TEXT("reader.acc.step_pos"):TEXT("reader.acc.step_rot"),FineStepOn(G,Group,Kind));
 	return Out;
 }
 
@@ -235,7 +369,19 @@ bool OKReaderAccessoryOps::RunSlot(UOKCharacterController* G, const FString& Act
 	{
 		if (SourceSlot == Slot) { Error = OKReaderT(TEXT("reader.acc.same_slot")); return false; }
 		O = Op(Action == TEXT("acc.slot.copy") ? TEXT("accessory_transfer") : TEXT("accessory_swap"));
-		if (Action == TEXT("acc.slot.copy")) { O->SetNumberField(TEXT("from"), SourceSlot); O->SetNumberField(TEXT("to"), Slot); }
+		if (Action == TEXT("acc.slot.copy"))
+		{
+			O->SetNumberField(TEXT("from"),SourceSlot);O->SetNumberField(TEXT("to"),Slot);
+			if(bMirrorTransferParent)
+			{
+				const auto Rows=AccessoryRegistryRows(G);
+				if(const auto* Parent=Rows.Find(ParentKeyOf(G,SourceSlot)))
+				{
+					const FString Mirrored=ReverseParent((*Parent)->GetStringField(TEXT("value")));
+					if(!Mirrored.IsEmpty())O->SetStringField(TEXT("parent"),Mirrored);
+				}
+			}
+		}
 		else { O->SetNumberField(TEXT("a"), SourceSlot); O->SetNumberField(TEXT("b"), Slot); }
 	}
 	else if (Action == TEXT("acc.outfit.copy"))
@@ -303,6 +449,7 @@ bool OKReaderAccessoryOps::RunSlot(UOKCharacterController* G, const FString& Act
 			return false;
 		}
 		G->AccessoryOpStatus = OKReaderMsg(TEXT("reader.acc.coordinate_card_written"), OKReaderArgs(TEXT("path"), Out));
+		++G->OkClothesVersion;
 		return true;
 	}
 	else { Error = TEXT("unknown accessory action: ") + Action; return false; }
@@ -321,7 +468,12 @@ bool OKReaderAccessoryOps::Run(UOKCharacterController* G, const FString& Action,
 	const int32 Slot = G->AccessorySlot;
 	if (Slot < 0) { Error = TEXT("no accessory slot chosen"); return false; }
 	const TMap<FString, FObject> All = AccessoryRegistryRows(G);
-	auto Have = [&All](const FString& Key) { return All.Contains(Key); };
+	auto Have = [&All](const FString& Key)
+	{
+		const FObject* Row=All.Find(Key);
+		bool bAvailable=true;
+		return Row&&(!(*Row)->TryGetBoolField(TEXT("available"),bAvailable)||bAvailable);
+	};
 
 	if (IsSlotAction(Action)) return RunSlot(G, Action, Error);
 
@@ -329,6 +481,25 @@ bool OKReaderAccessoryOps::Run(UOKCharacterController* G, const FString& Action,
 	FString Rest;
 	if (ParseMove(Action, Group, Rest))
 	{
+		if(Rest==TEXT("transfer")||Rest==TEXT("mirror_lr")||Rest==TEXT("mirror_ud"))
+		{
+			if(SourceSlot==Slot){Error=OKReaderT(TEXT("reader.acc.same_slot"));return false;}
+			const int32 MirrorAxis=Rest==TEXT("mirror_lr")?1:Rest==TEXT("mirror_ud")?0:INDEX_NONE;
+			TArray<TSharedPtr<FJsonValue>> Edits;
+			for(int32 Kind=0;Kind<3;++Kind)for(int32 Axis=0;Axis<3;++Axis)
+			{
+				const FString From=MoveKey(G,SourceSlot,Group,Kind,Axis),To=MoveKey(G,Slot,Group,Kind,Axis);
+				if(!Have(From)||!Have(To)){Error=TEXT("Accessory correction is unavailable for one of the slots");return false;}
+				double Value=Current(All,From,DefaultOf(Kind));
+				if(Kind==1&&Axis==MirrorAxis){Value+=180.;if(Value>=360.)Value-=360.;}
+				auto Edit=MakeShared<FJsonObject>();
+				Edit->SetStringField(TEXT("key"),To);Edit->SetNumberField(TEXT("value"),Value);
+				Edits.Add(MakeShared<FJsonValueObject>(Edit));
+			}
+			Error=G->ApplyCardAction(TEXT("properties_apply"),{},{{TEXT("edits"),MakeShared<FJsonValueArray>(Edits)},
+				{TEXT("raw_card"),MakeShared<FJsonValueBoolean>(!G->bIndependentCards)}});
+			return Error.IsEmpty();
+		}
 		TArray<FString> Parts;
 		Rest.ParseIntoArray(Parts, TEXT("."));
 		// acc.move.<g>.reset -- the whole group back to 0／0／1 (btnAllReset).
@@ -338,7 +509,7 @@ bool OKReaderAccessoryOps::Run(UOKCharacterController* G, const FString& Action,
 			for (int32 Kind = 0; Kind < 3; ++Kind)
 				for (int32 Axis = 0; Axis < 3; ++Axis)
 				{
-					const FString Key = MoveKey(Slot, Group, Kind, Axis);
+					const FString Key = MoveKey(G,Slot,Group,Kind,Axis);
 					if (Have(Key)) Edits.Emplace(Key, MakeShared<FJsonValueNumber>(DefaultOf(Kind)));
 				}
 			if (Edits.IsEmpty()) { Error = TEXT("this slot has no correction values"); return false; }
@@ -351,7 +522,7 @@ bool OKReaderAccessoryOps::Run(UOKCharacterController* G, const FString& Action,
 			for (int32 Kind = 0; Kind < 3; ++Kind)
 				for (int32 Axis = 0; Axis < 3; ++Axis)
 				{
-					const FString Key = MoveKey(Slot, Group, Kind, Axis);
+					const FString Key = MoveKey(G,Slot,Group,Kind,Axis);
 					if (Have(Key)) { Clipboard[Kind][Axis] = Current(All, Key, DefaultOf(Kind)); bAny = true; }
 				}
 			if (!bAny) { Error = TEXT("this slot has no correction values"); return false; }
@@ -365,8 +536,8 @@ bool OKReaderAccessoryOps::Run(UOKCharacterController* G, const FString& Action,
 			for (int32 Kind = 0; Kind < 3; ++Kind)
 				for (int32 Axis = 0; Axis < 3; ++Axis)
 				{
-					const FString Key = MoveKey(Slot, Group, Kind, Axis);
-					if (Have(Key)) Edits.Emplace(Key, MakeShared<FJsonValueNumber>(Clipboard[Kind][Axis]));
+					const FString Key = MoveKey(G,Slot,Group,Kind,Axis);
+				if (Have(Key)) Edits.Emplace(Key, MakeShared<FJsonValueNumber>(NativeMoveValue(Kind,Clipboard[Kind][Axis],false,HasMakerAdditions(G))));
 				}
 			if (Edits.IsEmpty()) { Error = TEXT("this slot has no correction values"); return false; }
 			return Write(G, Edits, Error);
@@ -379,7 +550,7 @@ bool OKReaderAccessoryOps::Run(UOKCharacterController* G, const FString& Action,
 			TArray<TPair<FString, TSharedPtr<FJsonValue>>> Edits;
 			for (int32 Axis = 0; Axis < 3; ++Axis)
 			{
-				const FString Key = MoveKey(Slot, Group, Kind, Axis);
+				const FString Key = MoveKey(G,Slot,Group,Kind,Axis);
 				if (Have(Key)) Edits.Emplace(Key, MakeShared<FJsonValueNumber>(DefaultOf(Kind)));
 			}
 			if (Edits.IsEmpty()) { Error = TEXT("this slot has no correction values"); return false; }
@@ -387,16 +558,20 @@ bool OKReaderAccessoryOps::Run(UOKCharacterController* G, const FString& Action,
 		}
 		if (Parts.Num() == 3)
 		{
-			const int32 Axis = Parts[1] == TEXT("x") ? 0 : Parts[1] == TEXT("y") ? 1 : Parts[1] == TEXT("z") ? 2 : FCString::Atoi(*Parts[1]);
+			int32 Axis=INDEX_NONE;
+			if(Parts[1]==TEXT("x"))Axis=0;
+			else if(Parts[1]==TEXT("y"))Axis=1;
+			else if(Parts[1]==TEXT("z"))Axis=2;
+			else LexTryParseString(Axis,*Parts[1]);
 			if (Axis < 0 || Axis > 2) { Error = TEXT("axis must be x, y or z"); return false; }
 			const bool bPlus = Parts[2] == TEXT("plus") || Parts[2] == TEXT("+");
-			if (!bPlus && Parts[2] != TEXT("minus") && Parts[2] != TEXT("-")) { Error = TEXT("direction must be plus or minus"); return false; }
-			const FString Key = MoveKey(Slot, Group, Kind, Axis);
+			const bool bReset=Parts[2]==TEXT("reset");
+			if (!bPlus && !bReset && Parts[2] != TEXT("minus") && Parts[2] != TEXT("-")) { Error = TEXT("direction must be plus or minus"); return false; }
+			const FString Key = MoveKey(G,Slot,Group,Kind,Axis);
 			if (!Have(Key)) { Error = TEXT("this slot has no ") + Key; return false; }
-			// Rounding and the rotation's wrap are the row's own (properties.rs range metadata), applied by
-			// SetParameters -- 359.6 + 1 becomes 0.6 there, not here.
 			const double Now = Current(All, Key, DefaultOf(Kind));
-			const double Next = Now + (bPlus ? 1. : -1.) * Step(Kind);
+			const double Increment=FineStepOn(G,Group,Kind)?(Kind==0?.01:.1):Step(Kind);
+			const double Next = bReset?DefaultOf(Kind):NativeMoveValue(Kind,Now+(bPlus?1.:-1.)*Increment,false,HasMakerAdditions(G));
 			return Write(G, { { Key, MakeShared<FJsonValueNumber>(Next) } }, Error);
 		}
 		// acc.move.<g>.reset handled above; anything else is a name we do not know.
@@ -408,15 +583,15 @@ bool OKReaderAccessoryOps::Run(UOKCharacterController* G, const FString& Action,
 	{
 		// The maker's 父骨初期化 puts the key back to "", which means "whatever the item itself says" -- not a bone
 		// name of our choosing (CLOTHES §10.3: "" is the material's own default, not an invalid value).
-		const FString Key = ParentKeyOf(Slot);
+		const FString Key = ParentKeyOf(G,Slot);
 		if (!Have(Key)) { Error = TEXT("this slot has no parent bone"); return false; }
 		return Write(G, { { Key, MakeShared<FJsonValueString>(FString()) } }, Error);
 	}
 	if (Action == TEXT("acc.parent.reverse"))
 	{
-		const FString Key = ParentKeyOf(Slot);
+		const FString Key = ParentKeyOf(G,Slot);
 		const FObject* P = All.Find(Key);
-		if (!P) { Error = TEXT("this slot has no parent bone"); return false; }
+		if (!P||!Have(Key)) { Error = TEXT("this slot has no parent bone"); return false; }
 		FString Now;
 		(*P)->TryGetStringField(TEXT("value"), Now);
 		const FString Other = ReverseParent(Now);
@@ -425,12 +600,25 @@ bool OKReaderAccessoryOps::Run(UOKCharacterController* G, const FString& Action,
 	}
 	if (Action == TEXT("acc.color.init"))
 	{
-		// 顏色初期化 wants the model's own default colours (GetAccessoryDefaultColor). The data side does not output
-		// them yet (CLOTHES §10.3 marks it B: `model.accessories.n` needs `default_colors`), so rather than put back
-		// white -- which is NOT the maker's answer for most items -- this says so instead of quietly doing the wrong
-		// thing.
-		Error = OKReaderT(TEXT("reader.acc.color_init_missing"));
-		return false;
+		TArray<TSharedPtr<FJsonValue>> Edits;
+		for(int32 Layer=0;Layer<4;++Layer)for(int32 Channel=0;Channel<4;++Channel)
+		{
+			const FString Key=ColorKey(G,Slot,Layer,Channel);
+			const auto* Found=G->EditorProperties.FindByPredicate([&Key](const auto& Row){return Row->GetStringField(TEXT("key"))==Key;});
+			double Default;
+			if(!Found||!(*Found)->TryGetNumberField(TEXT("maker_default"),Default))
+			{
+				Error=OKReaderT(TEXT("reader.acc.color_init_missing"));
+				return false;
+			}
+			auto Edit=MakeShared<FJsonObject>();
+			Edit->SetStringField(TEXT("key"),Key);
+			Edit->SetNumberField(TEXT("value"),Default);
+			Edits.Add(MakeShared<FJsonValueObject>(Edit));
+		}
+		Error=G->ApplyCardAction(TEXT("properties_apply"),{},{{TEXT("edits"),MakeShared<FJsonValueArray>(Edits)},
+			{TEXT("raw_card"),MakeShared<FJsonValueBoolean>(!G->bIndependentCards)}});
+		return Error.IsEmpty();
 	}
 	Error = TEXT("unknown accessory action: ") + Action;
 	return false;

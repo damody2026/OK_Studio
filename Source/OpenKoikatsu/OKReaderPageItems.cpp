@@ -17,6 +17,7 @@
 #include "OKReaderAccessoryOps.h"
 #include "OKReaderScreen.h"
 #include "OKReaderText.h"
+#include "OKReaderUi.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Styling/CoreStyle.h"
 
@@ -27,6 +28,7 @@ using FRows=TArray<TSharedPtr<FJsonValue>>;
 struct FItem
 {
 	TWeakObjectPtr<UWidget> Control;
+	TWeakObjectPtr<UWidget> Row;
 	TWeakObjectPtr<UTextBlock> Caption;
 	TWeakObjectPtr<UVerticalBox> Box;
 	FString Kind,Key,Action,Label,LabelId;
@@ -94,7 +96,9 @@ bool OKReaderPageItems::IsItemKind(const FString& Kind)
 bool OKReaderPageItems::IsKnownAction(const FString& Action)
 {
 	static const TSet<FString> Known={TEXT("add_accessory_slot"),TEXT("apply_properties"),TEXT("reset_properties"),TEXT("revert_to_loaded"),TEXT("tpose"),TEXT("walk"),
-		TEXT("pause"),TEXT("replay"),TEXT("blink"),TEXT("reset_left_hand"),TEXT("reset_right_hand"),TEXT("speak")};
+		TEXT("pause"),TEXT("replay"),TEXT("blink"),TEXT("reset_left_hand"),TEXT("reset_right_hand"),TEXT("speak"),TEXT("maker_voice_reset"),TEXT("maker_voice_play"),
+		TEXT("eyebrow_from_hair"),TEXT("eyebrow_from_underhair"),TEXT("eyebrow_to_hair_and_underhair"),
+		TEXT("underhair_from_hair"),TEXT("underhair_from_eyebrow"),TEXT("underhair_to_hair_and_eyebrow")};
 	// mod.<id>.<command>: a mod's button (its reader_ui page), run through the mod host.
 	// acc.*: the accessory move window's own buttons (OKReaderAccessoryOps).
 	return Known.Contains(Action)||Action.StartsWith(TEXT("mod."))||OKReaderAccessoryOps::IsAction(Action);
@@ -114,6 +118,17 @@ bool OKReaderPageItems::RunAction(UOKCharacterController* G,const FString& Actio
 	else if(Action==TEXT("reset_left_hand"))G->OnResetLeftHand();
 	else if(Action==TEXT("reset_right_hand"))G->OnResetRightHand();
 	else if(Action==TEXT("speak"))G->OnSpeak();
+	else if(Action==TEXT("maker_voice_reset"))return Write(G,{Edit(TEXT("chara.voiceRate"),MakeShared<FJsonValueNumber>(.5))});
+	else if(Action==TEXT("maker_voice_play"))return G->ReaderScreen&&G->ReaderScreen->PlayMakerVoiceSample(Error);
+	else if((Action.StartsWith(TEXT("eyebrow_"))||Action.StartsWith(TEXT("underhair_")))&&IsKnownAction(Action))
+	{
+		const auto Operation=MakeShared<FJsonObject>();
+		Operation->SetStringField(TEXT("op"),Action);
+		Error=G->ApplyCardAction(TEXT("properties_apply"),{MakeShared<FJsonValueObject>(Operation)},
+			{{TEXT("raw_card"),MakeShared<FJsonValueBoolean>(!G->bIndependentCards)}});
+		if(!Error.IsEmpty())G->ScreenNote(71,6.f,FColor::Orange,Error);
+		return Error.IsEmpty();
+	}
 	// 「還原到載入時的狀態」：第一次按只武裝（回一句要再按一次），第二次才真的重讀當初那張卡。
 	// 那句話要讓人看到，所以走畫面上的提示，不是只回 false。
 	else if(Action==TEXT("revert_to_loaded"))
@@ -175,6 +190,7 @@ UWidget* OKReaderPageItems::Build(UOKCharacterController* G,UVerticalBox*& Box,c
 		return T;
 	}
 	auto* Row=Make<UHorizontalBox>(G,I.Key.IsEmpty()?(I.Action.IsEmpty()?I.LabelId:I.Action):I.Key);
+	I.Row=Row;
 	if(I.Kind==TEXT("button"))
 	{
 		auto* B=Make<UOKPageItemButton>(G,I.Action);B->Owner=G;B->Action=I.Action;
@@ -218,13 +234,29 @@ void OKReaderPageItems::Refresh(UOKCharacterController* G,float DeltaSeconds)
 	if(!G||GSinceRefresh<.25f)return;
 	GSinceRefresh=0.f;
 	bool bAny=false,bRegistry=false;
-	for(const FItem& I:GItems)if(Shown(I)){bAny=true;bRegistry|=I.Kind!=TEXT("button")&&I.Kind!=TEXT("note")&&I.Key!=LanguageKey;}
+	for(const FItem& I:GItems)if(Shown(I)){bAny=true;bRegistry|=I.Action.StartsWith(TEXT("maker_voice_"))||(I.Kind!=TEXT("button")&&I.Kind!=TEXT("note")&&I.Key!=LanguageKey);}
 	if(!bAny)return;
 	const TMap<FString,TSharedPtr<FJsonObject>> Rows=bRegistry?RegistryRows(G):TMap<FString,TSharedPtr<FJsonObject>>();
 	for(const FItem& I:GItems)
 	{
-		if(!Shown(I)||I.Kind==TEXT("button")||I.Kind==TEXT("note"))continue;
+		if(!Shown(I)||I.Kind==TEXT("note"))continue;
 		UWidget* W=I.Control.Get();
+		if(I.Kind==TEXT("button"))
+		{
+			if(I.Action.StartsWith(TEXT("maker_voice_")))
+			{
+				const auto* Voice=Rows.Find(TEXT("chara.voiceRate"));
+				bool bVisible=Voice!=nullptr,bSupported=false;
+				if(Voice)
+				{
+					(*Voice)->TryGetBoolField(TEXT("visible"),bVisible);
+					(*Voice)->TryGetBoolField(TEXT("supported"),bSupported);
+				}
+				if(I.Row.IsValid())I.Row->SetVisibility(bVisible?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
+				W->SetIsEnabled(bSupported);
+			}
+			continue;
+		}
 		if(I.Key==LanguageKey)
 		{
 			auto* C=Cast<UOKPageItemChoice>(W);if(!C)continue;
@@ -249,6 +281,8 @@ void OKReaderPageItems::Refresh(UOKCharacterController* G,float DeltaSeconds)
 		}
 		const TSharedPtr<FJsonObject>* Row=Rows.Find(I.Key);
 		bool bSupported=true;if(Row)(*Row)->TryGetBoolField(TEXT("supported"),bSupported);
+		bool bVisible=true;if(Row)(*Row)->TryGetBoolField(TEXT("visible"),bVisible);
+		if(I.Row.IsValid())I.Row->SetVisibility(bVisible?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
 		W->SetIsEnabled(Row&&bSupported);
 		if(!Row)continue;
 		const TSharedPtr<FJsonValue> Value=(*Row)->TryGetField(TEXT("value"));
@@ -261,23 +295,50 @@ void OKReaderPageItems::Refresh(UOKCharacterController* G,float DeltaSeconds)
 			if((*Row)->TryGetArrayField(TEXT("options"),List))for(const auto& O:*List){const TSharedPtr<FJsonObject> Ob=O->AsObject();if(Ob.IsValid())Options.Emplace(Ob->GetStringField(TEXT("label")),Ob->GetStringField(TEXT("value")));}
 			else if((*Row)->TryGetArrayField(TEXT("choices"),List))for(const auto& O:*List)Options.Emplace(O->AsString(),O->AsString());
 			C->bQuiet=true;
-			if(C->GetOptionCount()!=Options.Num()){C->ClearOptions();C->Values.Reset();for(const auto& O:Options){C->AddOption(O.Key);C->Values.Add(O.Key,O.Value);}}
+			bool bOptionsChanged=C->GetOptionCount()!=Options.Num();
+			for(int32 Index=0;!bOptionsChanged&&Index<Options.Num();++Index)
+			{
+				const auto& Option=Options[Index];
+				bOptionsChanged=C->GetOptionAtIndex(Index)!=Option.Key||C->Values.FindRef(Option.Key)!=Option.Value;
+			}
+			if(bOptionsChanged)
+			{
+				C->ClearOptions();
+				C->Values.Reset();
+				for(const auto& Option:Options){C->AddOption(Option.Key);C->Values.Add(Option.Key,Option.Value);}
+			}
 			FString Now;if(Value.IsValid())Value->TryGetString(Now);
 			for(const auto& O:Options)if(O.Value==Now&&C->GetSelectedOption()!=O.Key)C->SetSelectedOption(O.Key);
 			C->bQuiet=false;
 		}
-		else if(auto* T=Cast<UOKPageItemText>(W)){FString Now;if(Value.IsValid()&&Value->TryGetString(Now)&&!T->HasKeyboardFocus()&&T->GetText().ToString()!=Now)T->SetText(FText::FromString(Now));}
+		else if(auto* T=Cast<UOKPageItemText>(W))
+		{
+			FString Now;
+			if(Value.IsValid()&&Value->TryGetString(Now)&&!T->HasKeyboardFocus()&&T->GetText().ToString()!=Now)
+			{
+				TGuardValue<bool> Quiet(T->bQuiet,true);
+				T->SetText(FText::FromString(Now));
+			}
+		}
 		else if(auto* S=Cast<UOKPageItemSpin>(W))
 		{
 			// The range is the row's own (min／max／decimals, as the registry hands them over), so a key whose data
 			// says 0..1 in hundredths and one that says 0..255 whole both get the control their data describes.
 			double Lo=0,Hi=1,Decimals=2,Now=0;
 			(*Row)->TryGetNumberField(TEXT("min"),Lo);(*Row)->TryGetNumberField(TEXT("max"),Hi);(*Row)->TryGetNumberField(TEXT("decimals"),Decimals);
-			S->SetMinValue(Lo);S->SetMaxValue(Hi);S->SetMinSliderValue(Lo);S->SetMaxSliderValue(Hi);
-			S->SetMinFractionalDigits(0);S->SetMaxFractionalDigits(FMath::Clamp(int32(Decimals),0,6));
-			S->SetDelta(Decimals<=0?1.:FMath::Pow(10.,-Decimals));
-			if(Value.IsValid()&&Value->TryGetNumber(Now)&&!S->HasKeyboardFocus()&&!FMath::IsNearlyEqual(S->GetValue(),float(Now),1e-6f))
-			{S->bQuiet=true;S->SetValue(Now);S->bQuiet=false;}
+			double Scale=1.;
+			if(S->Key==TEXT("chara.voiceRate")&&OKReaderUi::Active().Style.bMakerLayout)
+				(*Row)->TryGetNumberField(TEXT("display_scale"),Scale);
+			S->DisplayScale=Scale;
+			const double DisplayStep=Scale*FMath::Pow(10.,-Decimals);
+			const int32 DisplayDecimals=FMath::Clamp(FMath::RoundToInt(-FMath::LogX(10.,DisplayStep)),0,6);
+			S->bQuiet=true;
+			S->SetMinValue(Lo*Scale);S->SetMaxValue(Hi*Scale);S->SetMinSliderValue(Lo*Scale);S->SetMaxSliderValue(Hi*Scale);
+			S->SetMinFractionalDigits(0);S->SetMaxFractionalDigits(DisplayDecimals);
+			S->SetDelta(DisplayStep);
+			if(Value.IsValid()&&Value->TryGetNumber(Now)&&!S->HasKeyboardFocus()&&!FMath::IsNearlyEqual(S->GetValue(),float(Now*Scale),1e-6f))
+				S->SetValue(Now*Scale);
+			S->bQuiet=false;
 			// From here on it holds the row's own value, so what it reports is the person's doing.
 			S->bReady=true;
 		}
@@ -311,13 +372,13 @@ void UOKPageItemToggle::Changed(bool bNewChecked)
 void UOKPageItemSpin::Moved(float NewValue)
 {
 	if(bQuiet||!bReady)return;
-	if(UOKCharacterController* G=Owner.Get())Write(G,{Edit(Key,MakeShared<FJsonValueNumber>(NewValue))});
+	if(UOKCharacterController* G=Owner.Get())Write(G,{Edit(Key,MakeShared<FJsonValueNumber>(NewValue/DisplayScale))});
 }
 
 void UOKPageItemSpin::Committed(float NewValue,ETextCommit::Type CommitType)
 {
 	if(bQuiet||!bReady||CommitType==ETextCommit::Default)return;
-	if(UOKCharacterController* G=Owner.Get())Write(G,{Edit(Key,MakeShared<FJsonValueNumber>(NewValue))});
+	if(UOKCharacterController* G=Owner.Get())Write(G,{Edit(Key,MakeShared<FJsonValueNumber>(NewValue/DisplayScale))});
 }
 
 // Everything the reader has to write again when the language changes, in one place: the settings page's own
@@ -368,6 +429,7 @@ void UOKPageItemChoice::Selected(FString Option,ESelectInfo::Type SelectionType)
 
 void UOKPageItemText::Typed(const FText& Now)
 {
+	if(bQuiet)return;
 	if(UOKCharacterController* G=Owner.Get())Write(G,{Edit(Key,MakeShared<FJsonValueString>(Now.ToString()))});
 }
 

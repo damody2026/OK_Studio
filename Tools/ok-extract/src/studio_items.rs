@@ -130,9 +130,19 @@ pub const VOICE_FILE_NAME: &str = "studio_voices.json";
 
 /// ExcelData sheets of one bundle: (MonoBehaviour name, rows of cells).
 pub fn sheets(bytes: Vec<u8>) -> Vec<(String, Vec<Vec<String>>)> {
+    read_sheets(bytes, false)
+}
+
+/// ExcelData entries visible to AssetBundle.LoadAsset/LoadAllAssets, in container order.
+pub(crate) fn asset_sheets(bytes: Vec<u8>) -> Vec<(String, Vec<Vec<String>>)> {
+    read_sheets(bytes, true)
+}
+
+fn read_sheets(bytes: Vec<u8>, exported_assets: bool) -> Vec<(String, Vec<Vec<String>>)> {
     let parsed = crate::unity::parse_bundle_cached(bytes);
     let mut out = Vec::new();
     parsed.with_serialized(|files| for f in files {
+        let mut named = BTreeMap::new();
         for info in f.objects_of_type(114) {
             let Ok(obj) = UnityObject::from_serialized_file(f, &info) else { continue; };
             let Some(name) = obj.name() else { continue; };
@@ -142,10 +152,34 @@ pub fn sheets(bytes: Vec<u8>) -> Vec<(String, Vec<Vec<String>>)> {
                 UnityValue::Object(o) => o.get("list").and_then(|v| v.as_array()).map(|cells| cells.iter().map(|c| c.as_str().unwrap_or_default().to_owned()).collect()).unwrap_or_default(),
                 _ => Vec::new(),
             }).collect();
-            out.push((name.to_string(), rows));
+            if exported_assets {
+                named.insert(info.path_id, rows);
+            } else {
+                out.push((name.to_string(), rows));
+            }
+        }
+        if !exported_assets { continue; }
+        for info in f.objects_of_type(142) {
+            let Ok(bundle) = UnityObject::from_serialized_file(f, &info) else { continue; };
+            let props = bundle.class.properties();
+            let Some(container) = props.get("m_Container").and_then(UnityValue::as_array) else { continue; };
+            for entry in container {
+                let pair = match entry {
+                    UnityValue::Array(pair) if pair.len() == 2 => Some((&pair[0], &pair[1])),
+                    UnityValue::Object(pair) => pair.get("first").zip(pair.get("second")),
+                    _ => None,
+                };
+                let Some((path, UnityValue::Object(info))) = pair else { continue; };
+                let (Some(path), Some(UnityValue::Object(asset))) = (path.as_str(), info.get("asset")) else { continue; };
+                if asset.get("m_FileID").and_then(UnityValue::as_i64) != Some(0) { continue; }
+                let Some(id) = asset.get("m_PathID").and_then(UnityValue::as_i64) else { continue; };
+                if let Some(rows) = named.remove(&id) {
+                    out.push((path.to_owned(), rows));
+                }
+            }
         }
     });
-    out.sort_by(|a, b| a.0.cmp(&b.0));
+    if !exported_assets { out.sort_by(|a, b| a.0.cmp(&b.0)); }
     out
 }
 

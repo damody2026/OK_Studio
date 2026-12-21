@@ -245,11 +245,11 @@ fn unbin(v: &Value) -> Value { match v { Value::Binary(b) => decode(b).unwrap_or
 fn bin(v: &Value) -> Value { Value::Binary(encode(v)) }
 fn array_mut(v: &mut Value) -> Option<&mut Vec<Value>> { match v { Value::Array(a) => Some(a), _ => None } }
 /// [version, data] -> data
-fn plugin_data<'a>(plugins: &'a Value, key: &str) -> Option<(Value, &'a Value)> {
+pub(crate) fn plugin_data<'a>(plugins: &'a Value, key: &str) -> Option<(Value, &'a Value)> {
     let p = map_get(plugins, key)?;
     match p { Value::Array(a) if a.len() == 2 => Some((a[0].clone(), &a[1])), other => Some((Value::from(0), other)) }
 }
-fn set_plugin(plugins: &mut Value, key: &str, version: Value, data: Value) { map_set(plugins, key, Value::Array(vec![version, data])); }
+pub(crate) fn set_plugin(plugins: &mut Value, key: &str, version: Value, data: Value) { map_set(plugins, key, Value::Array(vec![version, data])); }
 fn int_key(v: &Value) -> Option<i64> { v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())) }
 
 const SIDELOADER: &str = "com.bepis.sideloader.universalautoresolver";
@@ -268,17 +268,18 @@ const ACCESSORY_SWITCH: &str = "madevil.kk.ass";
 /// How a worn outfit's accessories meet the character's: the outfit's replace hers (a whole outfit), hers stay (clothes
 /// only), or per slot (`SlotPlan`: her hair and head accessories stay, the outfit's others move in).
 #[derive(Clone, Copy)]
-enum Accessories<'a> { Outfit, Character, Slots(&'a SlotPlan) }
+enum Accessories<'a> { Outfit, Only, Character, Slots(&'a SlotPlan) }
 
 /// Accessory slots of the worn outfit: `keep` hers (same slot), `take` the outfit's slot -> the slot it is worn in.
 #[derive(Default, Debug)]
 struct SlotPlan { keep: std::collections::HashSet<i64>, take: std::collections::HashMap<i64, i64> }
 
 impl Accessories<'_> {
+    fn wears_clothes(&self) -> bool { !matches!(self, Self::Only) }
     /// Her accessory in `slot` of the worn outfit stays.
-    fn keeps(&self, slot: i64) -> bool { match self { Self::Outfit => false, Self::Character => true, Self::Slots(p) => p.keep.contains(&slot) } }
+    fn keeps(&self, slot: i64) -> bool { match self { Self::Outfit | Self::Only => false, Self::Character => true, Self::Slots(p) => p.keep.contains(&slot) } }
     /// The slot the outfit's accessory in `slot` is worn in (None: not worn).
-    fn takes(&self, slot: i64) -> Option<i64> { match self { Self::Outfit => Some(slot), Self::Character => None, Self::Slots(p) => p.take.get(&slot).copied() } }
+    fn takes(&self, slot: i64) -> Option<i64> { match self { Self::Outfit | Self::Only => Some(slot), Self::Character => None, Self::Slots(p) => p.take.get(&slot).copied() } }
 }
 
 /// The slot of a Sideloader property `accessory<N>.ChaFileAccessory...`.
@@ -293,7 +294,9 @@ fn sideloader(from: &Value, to: &mut Value, outfit: usize, wear: bool, acc: Acce
     let prefix = format!("outfit{outfit}.");
     let entries = |v: Option<(Value, &Value)>| -> Vec<Value> { v.and_then(|(_, d)| map_get(d, "info").and_then(|i| i.as_array()).cloned()).unwrap_or_default() };
     // Hers for other outfits stay; for this one only the accessories that stay.
-    let stays = |p: &str| p.strip_prefix(&prefix).is_none_or(|rest| accessory_property_slot(rest).is_some_and(|s| acc.keeps(s)));
+    let stays = |p: &str| p.strip_prefix(&prefix).is_none_or(|rest| {
+        accessory_property_slot(rest).map_or(!acc.wears_clothes(), |slot| acc.keeps(slot))
+    });
     let mut kept: Vec<Value> = if wear { entries(plugin_data(to, SIDELOADER)).into_iter().filter(|e| map_get(&unbin(e), "Property").and_then(|p| p.as_str()).is_none_or(stays)).collect() } else { Vec::new() };
     for e in entries(plugin_data(from, SIDELOADER)) {
         let mut info = unbin(&e);
@@ -304,7 +307,8 @@ fn sideloader(from: &Value, to: &mut Value, outfit: usize, wear: bool, acc: Acce
                     Some(to) => format!("accessory{to}{}", property["accessory".len()..].trim_start_matches(|c: char| c.is_ascii_digit())),
                     None => continue,
                 },
-                None => property,
+                None if acc.wears_clothes() => property,
+                None => continue,
             };
             format!("{prefix}{property}")
         } else { match property.strip_prefix(&prefix) { Some(p) => p.to_owned(), None => continue } };
@@ -319,6 +323,10 @@ fn sideloader(from: &Value, to: &mut Value, outfit: usize, wear: bool, acc: Acce
 /// Material Editor: list entries carry CoordinateIndex; clothing (1) and
 /// accessory (2) objects follow the outfit, with their textures.
 fn material_editor(from: &Value, to: &mut Value, outfit: usize, wear: bool, acc: Accessories) {
+    merge_material_editor(from,to,outfit,wear,acc,None);
+}
+
+fn merge_material_editor(from: &Value, to: &mut Value, outfit: usize, wear: bool, acc: Accessories, character: Option<&[i64]>) {
     let src = plugin_data(from, MATERIAL_EDITOR);
     // As in `per_outfit_maps`: worn, her own clothing entries for this outfit go even when the outfit brings none.
     if src.is_none() && (!wear || plugin_data(to, MATERIAL_EDITOR).is_none()) { return; }
@@ -357,20 +365,25 @@ fn material_editor(from: &Value, to: &mut Value, outfit: usize, wear: bool, acc:
         let slot = |e: &Value| map_get(e, "Slot").and_then(int_key).unwrap_or(-1);
         let ours = |e: &Value, index: i64| map_get(e, "CoordinateIndex").and_then(int_key) == Some(index) && matches!(object(e), 1 | 2);
         // Worn: her clothing entries of this outfit go, her accessories' unless they stay.
-        if wear { out.retain(|e| !ours(e, outfit) || (object(e) == 2 && acc.keeps(slot(e)))); }
+        if let Some(objects) = character {
+            out.retain(|e| !objects.contains(&object(e)));
+        } else if wear { out.retain(|e| !ours(e, outfit) || if object(e) == 2 { acc.keeps(slot(e)) } else { !acc.wears_clothes() }); }
         for mut e in incoming {
             // A coordinate card's entries keep the outfit index they were saved from (bunny.png 5, extra.png 2), and the
             // game's coordinate load takes them all whatever it is: taking index 0 only lost every shader, texture,
             // colour and transparency change of such a card (2026-11-12, the bunny suit opaque and dark, extra white).
-            if wear {
+            if let Some(objects) = character {
+                if !objects.contains(&object(&e)) { continue; }
+            } else if wear {
                 match object(&e) {
-                    1 => {}
+                    1 if acc.wears_clothes() => {}
                     2 => match acc.takes(slot(&e)) { Some(to) => map_set(&mut e, "Slot", Value::from(to)), None => continue },
                     _ => continue,
                 }
             } else if !ours(&e, outfit) { continue; }
-            map_set(&mut e, "CoordinateIndex", Value::from(if wear { outfit } else { 0 }));
-            if let Some(id) = map_get(&e, "TexID").and_then(int_key) {
+            if character.is_none() { map_set(&mut e, "CoordinateIndex", Value::from(if wear { outfit } else { 0 })); }
+            let mut remap_id = |row:&mut Value,key:&str| {
+                let Some(id)=map_get(row,key).and_then(int_key) else { return; };
                 let new = *tex_map.entry(id).or_insert_with(|| {
                     let png = src_tex.as_map().and_then(|m| m.iter().find(|(k, _)| int_key(k) == Some(id)).map(|(_, v)| v.clone()));
                     if !wear {
@@ -385,7 +398,16 @@ fn material_editor(from: &Value, to: &mut Value, outfit: usize, wear: bool, acc:
                     if let Some(k) = key { by_content.insert(k, n); }
                     n
                 });
-                map_set(&mut e, "TexID", Value::from(new));
+                map_set(row,key,Value::from(new));
+            };
+            remap_id(&mut e,"TexID");
+            if let Some(mut definition @ Value::Map(_))=map_get(&e,"TexAnimationDef").cloned() {
+                remap_id(&mut definition,"parentTexID");
+                if let Some(Value::Array(mut frames))=map_get(&definition,"frames").cloned() {
+                    for frame in &mut frames { remap_id(frame,"texID"); }
+                    map_set(&mut definition,"frames",Value::Array(frames));
+                }
+                map_set(&mut e,"TexAnimationDef",definition);
             }
             out.push(e);
         }
@@ -394,6 +416,56 @@ fn material_editor(from: &Value, to: &mut Value, outfit: usize, wear: bool, acc:
     }
     if dst_tex.as_map().is_some_and(|m| !m.is_empty()) || wear { map_set(&mut dst, "TextureDictionary", bin(&dst_tex)); }
     if dst.as_map().is_some_and(|m| !m.is_empty()) { set_plugin(to, MATERIAL_EDITOR, version, dst); }
+}
+
+/// ChaFileControl.LoadFileLimited loads sections of a character, without rebasing the coordinate indexes.
+pub(crate) fn merge_character_plugins(source: &Value, target: &mut Value, selected: u8, skin_overlays: bool, clothes_overlays: bool) {
+    let face = selected & 1 != 0;
+    let body = selected & 2 != 0;
+    let hair = selected & 4 != 0;
+    let outfit = selected & 16 != 0;
+    let selected_property = |property: &str| {
+        let prefix = property.split_once('.').map_or("", |(name,_)| name);
+        match prefix.to_ascii_lowercase().as_str() {
+            "face" | "chafileface" | "chafilemakeup" => face,
+            "body" | "chafilebody" => body,
+            "hair" | "chafilehair" => hair,
+            prefix => outfit && prefix.strip_prefix("outfit").is_some_and(|n| n.parse::<usize>().is_ok()),
+        }
+    };
+    if selected & 23 != 0 {
+        let resolver_keys = [SIDELOADER, "EC.Core.Sideloader.UniversalAutoResolver"];
+        let resolves = |plugins: &Value| {
+            resolver_keys.iter().flat_map(|key| plugin_data(plugins,key)
+                .and_then(|(_, data)| map_get(data,"info")?.as_array().cloned()).unwrap_or_default()).collect::<Vec<_>>()
+        };
+        let take = |record: &Value| map_get(&unbin(record),"Property").and_then(Value::as_str).is_some_and(selected_property);
+        if let Some((version,data)) = resolver_keys.iter().find_map(|key| plugin_data(target,key).or_else(|| plugin_data(source,key))) {
+            let merged = resolves(target).into_iter().filter(|r| !take(r)).chain(resolves(source).into_iter().filter(take)).collect();
+            let mut data = data.clone();
+            map_set(&mut data,"info",Value::Array(merged));
+            if let Value::Map(rows)=target { rows.retain(|(key,_)| !key.as_str().is_some_and(|key| resolver_keys.contains(&key))); }
+            set_plugin(target,SIDELOADER,version,data);
+            migration(source,target);
+        }
+    }
+    let mut objects = Vec::new();
+    if face || body { objects.push(4); }
+    if hair { objects.push(3); }
+    if outfit { objects.extend([1,2]); }
+    if !objects.is_empty() { merge_material_editor(source,target,0,true,Accessories::Outfit,Some(&objects)); }
+    let mut replace = Vec::new();
+    if body { replace.push("com.deathweasel.bepinex.uncensorselector"); }
+    if selected & 8 != 0 { replace.push("Marco.SkinEffects"); }
+    if outfit { replace.extend([PUSHUP,HAIR_ACCESSORIES,ACCESSORY_STATES,MORE_ACCESSORIES,DYNAMIC_BONES,ACCESSORY_SWITCH]); }
+    if skin_overlays { replace.extend(["KSOX","com.jim60105.kk.charaoverlaysbasedoncoordinate"]); }
+    if clothes_overlays { replace.push(OVERLAYS); }
+    if let Value::Map(rows) = target {
+        rows.retain(|(key,_)| !key.as_str().is_some_and(|key| replace.contains(&key)));
+        if let Some(incoming) = source.as_map() {
+            rows.extend(incoming.iter().filter(|(key,_)| key.as_str().is_some_and(|key| replace.contains(&key))).cloned());
+        }
+    }
 }
 
 /// Overlays (KCOX) and Pushup: the character keeps one entry per outfit index.
@@ -585,11 +657,12 @@ fn indexed_lists(from: &Value, to: &mut Value, outfit: usize, wear: bool, key: &
         let incoming = map_get(&src, &list).map(unbin).and_then(|v| v.as_array().cloned()).unwrap_or_default();
         let mut out: Vec<Value> = if wear { map_get(&dst, &list).map(unbin).and_then(|v| v.as_array().cloned()).unwrap_or_default() } else { Vec::new() };
         let slot = |e: &Value| map_get(e, "Slot").and_then(int_key);
-        if wear { out.retain(|e| index(e) != Some(outfit as i64) || slot(e).is_some_and(|s| acc.keeps(s))); }
+        if wear { out.retain(|e| index(e) != Some(outfit as i64) || slot(e).map_or(!acc.wears_clothes(), |s| acc.keeps(s))); }
         for mut e in incoming {
             // Worn: every entry of the coordinate whatever index it was saved with (DynamicBoneEditor keeps the outfit's,
             // as Material Editor does); ASS writes -1.
             if if wear { index(&e).is_none() } else { index(&e) != Some(outfit as i64) } { continue; }
+            if wear && !acc.wears_clothes() && slot(&e).is_none() { continue; }
             if let (true, Some(s)) = (wear, slot(&e)) {
                 let Some(to) = acc.takes(s) else { continue };
                 map_set(&mut e, "Slot", Value::from(to));
@@ -621,14 +694,18 @@ const HANDLED: [&str; 10] = [SIDELOADER, MATERIAL_EDITOR, OVERLAYS, PUSHUP, MORE
 /// Outfit-scoped plugin data, both directions (`wear` = coordinate -> character).
 /// `acc`: whose accessories the worn outfit has (export: `Accessories::Outfit`). Per slot, the MoreAccessories document
 /// is written by `wear_scoped`.
-fn convert_plugins(from: &Value, to: &mut Value, outfit: usize, wear: bool, acc: Accessories) {
+fn convert_plugins(from: &Value, to: &mut Value, outfit: usize, wear: bool, acc: Accessories, load_overlays: bool) {
     sideloader(from, to, outfit, wear, acc);
     material_editor(from, to, outfit, wear, acc);
-    per_outfit_maps(from, to, outfit, wear, OVERLAYS, &[("Overlays", "Overlays")]);
-    per_outfit_maps(from, to, outfit, wear, PUSHUP, &[("PushupCoordinate_BraData", "Pushup_BraData"), ("PushupCoordinate_TopData", "Pushup_TopData")]);
+    if load_overlays {
+        per_outfit_maps(from, to, outfit, wear, OVERLAYS, &[("Overlays", "Overlays"),("TextureSizeOverride", "TextureSizeOverride")]);
+    }
+    if acc.wears_clothes() {
+        per_outfit_maps(from, to, outfit, wear, PUSHUP, &[("PushupCoordinate_BraData", "Pushup_BraData"), ("PushupCoordinate_TopData", "Pushup_TopData")]);
+    }
     match acc {
         Accessories::Character => return,
-        Accessories::Outfit => {
+        Accessories::Outfit | Accessories::Only => {
             per_outfit_maps(from, to, outfit, wear, HAIR_ACCESSORIES, &[("CoordinateHairAccessories", "HairAccessories")]);
             per_outfit_maps(from, to, outfit, wear, ACCESSORY_STATES, &[("CoordinateData", "CoordinateData")]);
             more_accessories(from, to, outfit, wear);
@@ -643,16 +720,39 @@ fn convert_plugins(from: &Value, to: &mut Value, outfit: usize, wear: bool, acc:
 }
 
 /// Coordinate-level plugin data -> the character's, for outfit `outfit`.
-fn wear_plugins(coordinate: &Value, character: &mut Value, outfit: usize, acc: Accessories) -> Vec<String> {
-    convert_plugins(coordinate, character, outfit, true, acc);
+fn wear_plugins(coordinate: &Value, character: &mut Value, outfit: usize, acc: Accessories, load_overlays: bool) -> Vec<String> {
+    convert_plugins(coordinate, character, outfit, true, acc, load_overlays);
     migration(coordinate, character);
     coordinate.as_map().map(|m| m.iter().filter_map(|(k, _)| k.as_str()).filter(|k| !HANDLED.contains(k)).map(str::to_owned).collect()).unwrap_or_default()
+}
+
+#[cfg(test)]
+#[test]
+fn maker_coordinate_overlay_toggle_is_independent_of_clothing() {
+    let overlay_data=|bytes:Value,size:Value| Value::Map(vec![
+        ("Overlays".into(),bin(&bytes)),("TextureSizeOverride".into(),bin(&size)),
+    ]);
+    let entry=|value:i32| Value::Map(vec![("ct_top".into(),value.into())]);
+    let outfits=|value:i32| Value::Map(vec![(0.into(),entry(value)),(1.into(),entry(value+1))]);
+    let mut target=Value::Map(Vec::new());
+    let mut source=Value::Map(Vec::new());
+    set_plugin(&mut target,OVERLAYS,1.into(),overlay_data(outfits(10),outfits(20)));
+    set_plugin(&mut source,OVERLAYS,1.into(),overlay_data(entry(30),entry(40)));
+    let original=target.clone();
+    wear_plugins(&source,&mut target,1,Accessories::Outfit,false);
+    assert_eq!(map_get(&target,OVERLAYS),map_get(&original,OVERLAYS));
+    wear_plugins(&source,&mut target,1,Accessories::Only,true);
+    let (_,data)=plugin_data(&target,OVERLAYS).unwrap();
+    for (field,base,incoming) in [("Overlays",10,30),("TextureSizeOverride",20,40)] {
+        let rows=unbin(map_get(data,field).unwrap());
+        assert_eq!(rows,Value::Map(vec![(0.into(),entry(base)),(1.into(),entry(incoming))]));
+    }
 }
 
 /// The character's plugin data for outfit `outfit` -> coordinate level.
 fn export_plugins(character: &Value, outfit: usize) -> Value {
     let mut out = Value::Map(Vec::new());
-    convert_plugins(character, &mut out, outfit, false, Accessories::Outfit);
+    convert_plugins(character, &mut out, outfit, false, Accessories::Outfit, true);
     if let Some(m) = map_get(character, MIGRATION) { map_set(&mut out, MIGRATION, m.clone()); }
     out
 }
@@ -770,12 +870,23 @@ pub enum WearScope {
     All,
     /// Clothes and the outfit's accessories, but her hair and head accessories (`is_head_accessory`) and makeup stay.
     KeepHair,
-    /// Clothes only: all her accessories and makeup stay, as the maker loads a coordinate with accessories unticked.
+    /// The reader's legacy clothes-only mode preserves the character's accessories and makeup.
     ClothesOnly,
+    /// Maker coordinate load with independently selected native and KCOX content.
+    Maker { clothes: bool, accessories: bool, overlays: bool },
 }
 
 impl WearScope {
-    pub fn name(self) -> &'static str { match self { Self::All => "all", Self::KeepHair => "keep-hair", Self::ClothesOnly => "clothes-only" } }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::KeepHair => "keep-hair",
+            Self::ClothesOnly => "clothes-only",
+            Self::Maker { clothes: true, accessories: true, .. } => "all",
+            Self::Maker { clothes: true, accessories: false, .. } => "maker-clothes-only",
+            Self::Maker { clothes: false, .. } => "maker-accessories-only",
+        }
+    }
 }
 
 /// Wear okclothes as outfit `outfit` of a character card (a new card).
@@ -784,7 +895,7 @@ pub fn wear(card: &[u8], clothes: &OkClothes, outfit: usize) -> Result<(Vec<u8>,
 }
 
 /// Only the clothes of okclothes worn as outfit `outfit`: the character keeps that outfit's accessories (hair made of
-/// accessories among them) and makeup, as the game's maker loads a coordinate card with its accessories unticked.
+/// accessories among them) and makeup.
 pub fn wear_clothes_only(card: &[u8], clothes: &OkClothes, outfit: usize) -> Result<(Vec<u8>, Vec<String>), String> {
     wear_scoped(card, clothes, outfit, WearScope::ClothesOnly)
 }
@@ -876,7 +987,7 @@ fn wear_keep_hair(entry: &[u8], clothes: &OkClothes, kkex: &mut Value, outfit: u
     map_set(&mut her_section, "parts", Value::Array(new_parts));
     let section = encode(&her_section);
     let entry = [worn, &(section.len() as i32).to_le_bytes(), &section, after].concat();
-    let mut dropped = wear_plugins(&clothes.plugins, kkex, outfit, Accessories::Slots(&plan));
+    let mut dropped = wear_plugins(&clothes.plugins, kkex, outfit, Accessories::Slots(&plan), true);
     let version = plugin_data(&clothes.plugins, MORE_ACCESSORIES).map(|(v, _)| v).unwrap_or(Value::from(2));
     set_outfit_xml(kkex, outfit, &xml, version);
     if !full.is_empty() { dropped.push(format!("no free accessory slot for outfit slots {full:?}")); }
@@ -890,6 +1001,19 @@ fn split_clothes(entry: &[u8]) -> Option<(&[u8], &[u8])> {
     (end <= entry.len()).then(|| entry.split_at(end))
 }
 
+fn maker_partial_coordinate(current: &[u8], source: &[u8], load_clothes: bool) -> Option<Vec<u8>> {
+    let (current_clothes, current_rest) = split_clothes(current)?;
+    let (source_clothes, source_rest) = split_clothes(source)?;
+    let (current_accessories, _) = split_clothes(current_rest)?;
+    let (source_accessories, source_makeup) = split_clothes(source_rest)?;
+    // CustomCoordinateFile loads the whole coordinate first and only restores the unchecked parts.
+    Some(if load_clothes {
+        [source_clothes, current_accessories, source_makeup].concat()
+    } else {
+        [current_clothes, source_accessories, source_makeup].concat()
+    })
+}
+
 fn wear_scoped(card: &[u8], clothes: &OkClothes, outfit: usize, scope: WearScope) -> Result<(Vec<u8>, Vec<String>), String> {
     let mut blocks = crate::appearance::blocks_from_card(card)?;
     let mut entries = coordinate_entries(&blocks)?;
@@ -898,13 +1022,29 @@ fn wear_scoped(card: &[u8], clothes: &OkClothes, outfit: usize, scope: WearScope
     let dropped = match scope {
         WearScope::All => {
             entries[outfit] = clothes.coordinate.clone();
-            wear_plugins(&clothes.plugins, &mut kkex, outfit, Accessories::Outfit)
+            wear_plugins(&clothes.plugins, &mut kkex, outfit, Accessories::Outfit, true)
         }
         WearScope::ClothesOnly => {
             let (worn, _) = split_clothes(&clothes.coordinate).ok_or("okclothes coordinate shape")?;
             let (_, kept) = split_clothes(&entries[outfit]).ok_or("card outfit shape")?;
             entries[outfit] = [worn, kept].concat();
-            wear_plugins(&clothes.plugins, &mut kkex, outfit, Accessories::Character)
+            wear_plugins(&clothes.plugins, &mut kkex, outfit, Accessories::Character, true)
+        }
+        WearScope::Maker { clothes: load_clothes, accessories: load_accessories, overlays } => {
+            let scope=match (load_clothes,load_accessories) {
+                (true,true) => {
+                    entries[outfit]=clothes.coordinate.clone();
+                    Accessories::Outfit
+                }
+                (true,false) => Accessories::Character,
+                (false,true) => Accessories::Only,
+                (false,false) => return Err("请选择服装或配件".into()),
+            };
+            if load_clothes!=load_accessories {
+                entries[outfit]=maker_partial_coordinate(&entries[outfit],&clothes.coordinate,load_clothes)
+                    .ok_or("invalid partial coordinate layout")?;
+            }
+            wear_plugins(&clothes.plugins,&mut kkex,outfit,scope,overlays)
         }
         WearScope::KeepHair => {
             let (entry, dropped) = wear_keep_hair(&entries[outfit], clothes, &mut kkex, outfit)?;
@@ -1207,6 +1347,60 @@ pub mod file {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn maker_partial_coordinate_loads_makeup_and_preserves_the_unchecked_section() {
+        use super::*;
+        let coordinate = |clothes, accessories, makeup| vec![
+            1, 0, 0, 0, clothes, 1, 0, 0, 0, accessories, 1, 0, 0, 0, makeup,
+        ];
+        let current = coordinate(1, 2, 3);
+        let source = coordinate(4, 5, 6);
+        assert_eq!(maker_partial_coordinate(&current, &source, true), Some(coordinate(4, 2, 6)));
+        assert_eq!(maker_partial_coordinate(&current, &source, false), Some(coordinate(1, 5, 6)));
+        assert_eq!(maker_partial_coordinate(&current, &source[..7], false), None);
+    }
+
+    #[test]
+    fn maker_partial_accessories_keep_clothing_resolves_and_materials() {
+        use super::*;
+        let plugins = |outfit: i64, prefix: &str, material: &str| {
+            let mut data = Value::Map(Vec::new());
+            let resolves = ["clothes.ChaFileClothes.id", "accessory0.ChaFileAccessory.id"].map(|property| {
+                bin(&Value::Map(vec![("Property".into(), format!("{prefix}{property}").into()),
+                    ("GUID".into(), material.into())]))
+            });
+            set_plugin(&mut data, SIDELOADER, 1.into(),
+                Value::Map(vec![("info".into(), Value::Array(resolves.to_vec()))]));
+            let edits = [1, 2].map(|object: i64| Value::Map(vec![
+                ("ObjectType".into(), object.into()), ("CoordinateIndex".into(), outfit.into()),
+                ("Slot".into(), 0.into()), ("MaterialName".into(), material.into()),
+            ]));
+            set_plugin(&mut data, MATERIAL_EDITOR, 1.into(),
+                Value::Map(vec![("MaterialColorPropertyList".into(), bin(&Value::Array(edits.to_vec())))]));
+            data
+        };
+        let mut character = plugins(1, "outfit1.", "character");
+        let source = plugins(0, "", "coordinate");
+        let overlay = Value::Map(vec![("Overlays".into(), bin(&Value::Map(vec![(1.into(), "original".into())])))]);
+        set_plugin(&mut character, OVERLAYS, 1.into(), overlay.clone());
+        wear_plugins(&source, &mut character, 1, Accessories::Only, false);
+        let (_, resolves) = plugin_data(&character, SIDELOADER).unwrap();
+        let resolves: Vec<_> = map_get(resolves, "info").unwrap().as_array().unwrap().iter().map(unbin).collect();
+        assert_eq!(resolves.len(), 2);
+        assert_eq!(map_get(&resolves[0], "GUID").and_then(Value::as_str), Some("character"));
+        assert_eq!(map_get(&resolves[1], "GUID").and_then(Value::as_str), Some("coordinate"));
+        let (_, me) = plugin_data(&character, MATERIAL_EDITOR).unwrap();
+        let edits = unbin(map_get(me, "MaterialColorPropertyList").unwrap());
+        let edits = edits.as_array().unwrap();
+        assert_eq!(edits.len(), 2);
+        for (index, (object, name)) in [(1, "character"), (2, "coordinate")].into_iter().enumerate() {
+            assert_eq!(map_get(&edits[index], "CoordinateIndex").and_then(int_key), Some(1));
+            assert_eq!(map_get(&edits[index], "ObjectType").and_then(int_key), Some(object));
+            assert_eq!(map_get(&edits[index], "MaterialName").and_then(Value::as_str), Some(name));
+        }
+        assert_eq!(plugin_data(&character, OVERLAYS).unwrap().1, &overlay);
+    }
+
     /// Hers for the outfit goes even when the outfit brings none of that plugin. Alice's KCOX `ct_bra` (an override
     /// with no texture, which blanks the bra) stayed behind, so the bra of every outfit worn on her was invisible
     /// while its mesh was there and shown (2026-11-24).
@@ -1219,7 +1413,7 @@ mod tests {
         let mut character = Value::Map(Vec::new());
         set_plugin(&mut character, OVERLAYS, Value::from(1), overlays);
         // An outfit with no KCOX data of its own.
-        super::wear_plugins(&Value::Map(Vec::new()), &mut character, 0, Accessories::Outfit);
+        super::wear_plugins(&Value::Map(Vec::new()), &mut character, 0, Accessories::Outfit, true);
         let table = plugin_data(&character, OVERLAYS).and_then(|(_, d)| map_get(d, "Overlays").map(unbin)).expect("KCOX kept");
         let outfits: Vec<i64> = table.as_map().expect("overlay table").iter().filter_map(|(k, _)| int_key(k)).collect();
         assert_eq!(outfits, vec![3], "outfit 0's overlay goes with her old clothes; her other outfits stay");

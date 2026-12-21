@@ -1,0 +1,250 @@
+class /Game/UI/ReaderKKS/WBP_ReaderScreen
+use "KKSWorkspacePreset.dui" as ui
+
+// The preset's bold face has no Chinese glyphs (it drew nothing): the regular face, which falls back to CJK.
+style CjkLabel : ui.Label { Font = @ui.FontRegular }
+style CjkTitle : ui.Title { Font = @ui.FontRegular }
+style CjkOverline : ui.Overline { Font = @ui.FontRegular }
+
+style TopButton {
+    Style.ContentPadding = (8, 4, 8, 4)
+    @slot { VerticalAlignment = Fill  MinDesiredSize = (0, 42) }
+}
+
+Widget Root : ui.FillParent {
+
+    // ---------------------------------------------------------------------------------------------- left panel
+    Widget LeftPanel {
+        AnchorData.AnchorMin = (0, 0)
+        AnchorData.AnchorMax = (0, 1)
+        AnchorData.Pivot = (0, 0.5)
+        AnchorData.AnchoredPosition = (0, 0)
+        AnchorData.SizeDelta = (586, 0)
+        + Overlay { }
+        RectBlock LeftFace : ui.Panel : ui.FillSlot {
+            BorderColor = @ui.EdgeStrong
+        }
+
+        VerticalBox LeftColumn : ui.FillSlot {
+            Padding = (12, 12, 16, 12)
+            Spacing = 10
+
+            WrapBox RailHost {
+                @slot HorizontalAlignment = Fill
+            }
+            RectBlock TopRule : ui.Divider {
+                @slot { HorizontalAlignment = Fill  Size = (0, 2) }
+            }
+            HorizontalBox LeftBody {
+                Spacing = 8
+                @slot { HorizontalAlignment = Fill  SizeRule = Fill }
+                VerticalBox SubMenuHost {
+                    Spacing = 2
+                    @slot { VerticalAlignment = Fill  MinDesiredSize = (112, 0) }
+                }
+                VerticalBox LeftContent {
+                    Spacing = 6
+                    @slot { VerticalAlignment = Fill  SizeRule = Fill }
+                    Text CategoryTitle : CjkTitle {
+                        Text = "臉"
+                        @slot HorizontalAlignment = Fill
+                    }
+                    Native.ScrollBox LeftScroll {
+                        StyleSource = Inline
+                        Style.CornerRadius = 8
+                        Style.Bar.Thickness = 6
+                        Style.Bar.CornerRadius = 0
+                        Style.Bar.TrackColor = @ui.AccentGlow
+                        Style.Bar.HandleNormal = @ui.Edge
+                        Style.Bar.HandleHovered = @ui.InkSoft
+                        Style.Bar.HandlePressed = @ui.EdgeStrong
+                        Style.Bar.HandleFocused = @ui.InkSoft
+                        @slot { HorizontalAlignment = Fill  SizeRule = Fill }
+                    }
+                }
+            }
+            // OpenKoikatsu navigation stays separate from the editing categories.
+            HorizontalBox UtilityTabs {
+                Spacing = 6
+                @slot HorizontalAlignment = Fill
+                Native.Button BackToLauncher : ui.ButtonSecondary : TopButton {
+                    Text BackLabel : CjkLabel { Text = "返回啟動器" }
+                }
+                Native.Button Tab0 : ui.TabOn : TopButton {
+                    @fill
+                    Text Tab0Label : CjkLabel { Text = "編輯" }
+                }
+                Native.Button Tab1 : ui.TabOff : TopButton {
+                    @fill
+                    Text Tab1Label : CjkLabel { Text = "人物卡" }
+                }
+                Native.Button Tab2 : ui.TabOff : TopButton {
+                    @fill
+                    Text Tab2Label : CjkLabel { Text = "衣服卡" }
+                }
+                Native.Button Tab3 : ui.TabOff : TopButton {
+                    @fill
+                    Text Tab3Label : CjkLabel { Text = "設定" }
+                }
+            }
+        }
+
+        // Drag this to resize the panel.
+        RectBlock LeftResizeHandle {
+            BodyColor = @ui.Edge
+            AnchorData.SizeDelta = (8, 0)
+            @slot { HorizontalAlignment = Right  VerticalAlignment = Fill  Padding = (0, 80, 0, 80) }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------- centre
+    Widget OutfitBar {
+        AnchorData.AnchorMin = (0, 1)
+        AnchorData.AnchorMax = (0, 1)
+        AnchorData.Pivot = (0, 1)
+        AnchorData.AnchoredPosition = (570, -12)
+        AnchorData.SizeDelta = (180, 50)
+        + Overlay { }
+        RectBlock OutfitFace : ui.Plate : ui.FillSlot
+        VerticalBox OutfitBarHost : ui.FillSlot {
+            Padding = (8, 6, 8, 6)
+        }
+    }
+
+    // The camera controls below the 3D view. Code keeps it between the two panels.
+    Widget CameraBar {
+        AnchorData.AnchorMin = (0, 0)
+        AnchorData.AnchorMax = (1, 0)
+        AnchorData.Pivot = (0.5, 0)
+        AnchorData.AnchoredPosition = (80, 12)
+        AnchorData.SizeDelta = (-936, 62)
+        + Overlay { }
+        RectBlock CameraFace : ui.Plate : ui.FillSlot
+        RectBlock CameraRule : ui.Divider {
+            BodyColor = @ui.Edge
+            bRaycastTarget = false
+            @slot { HorizontalAlignment = Fill  VerticalAlignment = Top  Size = (0, 3) }
+        }
+        HorizontalBox CameraBarHost : ui.FillSlot {
+            Padding = (10, 6, 10, 6)
+            Spacing = 6
+        }
+    }
+
+    // What the controller reports (loaded, saved, a mod missing...), under the camera bar; hidden with nothing to say.
+    // Code keeps it between the panels, sizes it to its lines and colours it after the latest report.
+    Widget Notice {
+        AnchorData.AnchorMin = (0, 1)
+        AnchorData.AnchorMax = (1, 1)
+        AnchorData.Pivot = (0.5, 1)
+        AnchorData.AnchoredPosition = (80, -12)
+        AnchorData.SizeDelta = (-1000, 44)
+        + Overlay { }
+        RectBlock NoticeFace : ui.Plate : ui.FillSlot
+        Text NoticeText : CjkLabel {
+            Text = ""
+            bAutoWrapText = true
+            AnchorData.SizeDelta = (0, 0)
+            @slot { HorizontalAlignment = Fill  VerticalAlignment = Center  Padding = (14, 6, 14, 6) }
+        }
+    }
+
+    // Any action the person started that has run longer than half a second (OKBusyProgress.h): what it is doing and
+    // how far along. Code shows it, keeps it between the panels and moves the notice down out of its way.
+    Widget Busy {
+        AnchorData.AnchorMin = (0, 1)
+        AnchorData.AnchorMax = (1, 1)
+        AnchorData.Pivot = (0.5, 1)
+        AnchorData.AnchoredPosition = (80, -12)
+        AnchorData.SizeDelta = (-1000, 58)
+        + Overlay { }
+        RectBlock BusyFace : ui.Plate : ui.FillSlot
+        VerticalBox BusyBody {
+            Spacing = 4
+            @slot { HorizontalAlignment = Fill  VerticalAlignment = Center  Padding = (14, 6, 14, 6) }
+            Text BusyText : CjkLabel {
+                Text = ""
+                @slot HorizontalAlignment = Fill
+            }
+            // Styled here and not left to the preset: a control's own look comes from its style struct, which no
+            // preset style reaches, so an unstyled bar draws DreamGUI's blue on the paper (2026-11-28, seen while a
+            // card loaded). The mod pages' bar is the same thing in Controls/Progress.dui.
+            Native.ProgressBar BusyBar {
+                Percent = 0
+                StyleSource = Inline
+                Style.Height = 6
+                Style.CornerRadius = 8
+                Style.TrackColor = @ui.Edge
+                Style.FillColor = @ui.Accent
+                @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 10) }
+            }
+        }
+    }
+
+    // The loaded card's name, bottom right of the 3D view.
+    Widget NamePlate {
+        AnchorData.AnchorMin = (1, 0)
+        AnchorData.AnchorMax = (1, 0)
+        AnchorData.Pivot = (1, 0)
+        AnchorData.AnchoredPosition = (-344, 86)
+        AnchorData.SizeDelta = (420, 44)
+        + Overlay { }
+        RectBlock NameFace : ui.Plate : ui.FillSlot
+        Text CardName : CjkTitle {
+            Text = ""
+            HAlign = Right
+            AnchorData.SizeDelta = (0, 0)
+            @slot { HorizontalAlignment = Fill  VerticalAlignment = Center  Padding = (16, 0, 16, 0) }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------- right panel
+    Widget RightPanel {
+        AnchorData.AnchorMin = (1, 0)
+        AnchorData.AnchorMax = (1, 1)
+        AnchorData.Pivot = (1, 0.5)
+        AnchorData.AnchoredPosition = (0, 0)
+        AnchorData.SizeDelta = (356, 0)
+        + Overlay { }
+        RectBlock RightFace : ui.Panel : ui.FillSlot {
+            BorderColor = @ui.EdgeStrong
+        }
+
+        VerticalBox RightColumn : ui.FillSlot {
+            Padding = (14, 12, 12, 12)
+            Spacing = 10
+            RectBlock ToolsRule : ui.Divider {
+                BodyColor = @ui.Edge
+                @slot { HorizontalAlignment = Fill  Size = (0, 3) }
+            }
+            // The drawers: a title row each, filled by code.
+            Native.ScrollBox RightScroll {
+                StyleSource = Inline
+                Style.CornerRadius = 8
+                Style.Bar.Thickness = 6
+                Style.Bar.CornerRadius = 0
+                Style.Bar.TrackColor = @ui.AccentGlow
+                Style.Bar.HandleNormal = @ui.Edge
+                Style.Bar.HandleHovered = @ui.InkSoft
+                Style.Bar.HandlePressed = @ui.EdgeStrong
+                Style.Bar.HandleFocused = @ui.InkSoft
+                @slot { HorizontalAlignment = Fill  SizeRule = Fill }
+            }
+            HorizontalBox FileBarHost {
+                Spacing = 6
+                @slot HorizontalAlignment = Fill
+            }
+            RectBlock PluginRule : ui.Divider {
+                @slot { HorizontalAlignment = Fill  Size = (0, 2) }
+            }
+            // Plugin tools, always at the bottom.
+            Text PluginTitle : CjkOverline {
+                Text = "外掛工具"
+                @slot HorizontalAlignment = Fill
+            }
+            WrapBox PluginHost {
+                @slot HorizontalAlignment = Fill
+            }
+        }
+    }
+}

@@ -12,7 +12,10 @@ mod eye_overlay;
 mod ops;
 mod accessory_ops;
 mod coordinate_ops;
+mod character_load;
 mod material_ops;
+mod material_ui;
+mod maker_preview;
 mod acc_parent;
 mod textures;
 mod overlays;
@@ -79,6 +82,9 @@ pub fn targets()->Vec<Target>{
  ("body_detail","身體皮膚細節",420,"body","detailId"),("sunburn","曬痕種類",422,"body","sunburnId"),
  ("nipple","乳頭種類",423,"body","nipId"),("underhair","陰毛種類",424,"body","underhairId"),
  ("hair_gloss","頭髮光澤種類",433,"hair","glossId")]{t.push(target(key,label,key,cat,section,path));}
+ let mut mole_layout=target("mole_layout","痣位置預設","mole_layout",8,"face","moleLayout");
+ mole_layout.block="Preset".into();
+ t.push(mole_layout);
  for (i,label,id,cat) in [(0,"後髮","hair_back",101),(1,"前髮","hair_front",102),(2,"側髮","hair_side",103),(3,"附加頭髮","hair_option",104)]{
   t.push(target(&format!("hair{i}"),label,id,cat,"hair",&format!("parts.{i}.id")));}
  for i in 0..2 {
@@ -87,7 +93,18 @@ pub fn targets()->Vec<Target>{
   t.push(target(&format!("pupil{i}"),&format!("{side}瞳孔種類"),"pupil",408,"face",&format!("pupil.{i}.id")).with("side",side_id.clone()));
   t.push(target(&format!("gradation{i}"),&format!("{side}瞳孔漸層"),"gradation",409,"face",&format!("pupil.{i}.gradMaskId")).with("side",side_id));
   t.push(target(&format!("facepaint{i}"),&format!("臉部彩繪 {}",i+1),"facepaint",405,"face",&format!("baseMakeup.paintId.{i}")).with("n",J::from(i+1)));
-  t.push(target(&format!("bodypaint{i}"),&format!("身體彩繪 {}",i+1),"bodypaint",421,"body",&format!("paintId.{i}")).with("n",J::from(i+1)));
+  let mut paint_layout=target(&format!("facepaint_layout{i}"),&format!("臉部彩繪 {} 位置預設",i+1),
+   "facepaint_layout",7,"face",&format!("baseMakeup.paintLayout.{i}")).with("n",J::from(i+1));
+  paint_layout.block="Preset".into();
+  t.push(paint_layout);
+  let mut body_paint=target(&format!("bodypaint{i}"),&format!("身體彩繪 {}",i+1),"bodypaint",421,"body",&format!("paintId.{i}")).with("n",J::from(i+1));
+  body_paint.property=format!("ChaFileBody.PaintID{}", i+1);
+  t.push(body_paint);
+  let mut body_layout=target(&format!("bodypaint_layout{i}"),&format!("身體彩繪 {} 位置預設",i+1),
+   "bodypaint_layout",3,"body",&format!("paintLayoutId.{i}")).with("n", J::from(i+1));
+  body_layout.block="Preset".into();
+  body_layout.property=format!("ChaFileBody.PaintLayoutID{}", i+1);
+  t.push(body_layout);
  }
  for (i,label,cat) in [(0,"上衣",105),(1,"下裝",106),(2,"胸罩",107),(3,"內褲",108),(4,"手套",109),(5,"褲襪",110),(6,"襪子",111),(7,"室內鞋",112),(8,"室外鞋",112)]{
   let part=J::from(CLOTHES_PART_IDS[i]);
@@ -131,9 +148,15 @@ fn current_selection(original:&[u8],outfit:usize,targets:&[Target],items:&[Item]
  let card=crate::card::parse_card_bytes(original,outfit as i32).ok();
  let mut out=serde_json::Map::new();
  for t in targets {
-  if t.section=="accessory_extra" {continue}
-  let Some(raw)=values.get(&format!("{}.{}",t.section,t.path)) else {continue};
-  let Ok(stored)=raw.parse::<i32>() else {continue};
+  let stored=if t.section=="accessory_extra" {
+   let Some(slot)=t.path.split('.').nth(1).and_then(|n|n.parse::<usize>().ok()) else {continue};
+   let Some(part)=card.as_ref().and_then(|card|card.accessory.get(slot)).filter(|part|part.type_id==t.category) else {continue};
+   part.id
+  } else {
+   let Some(raw)=values.get(&format!("{}.{}",t.section,t.path)) else {continue};
+   let Ok(value)=raw.parse::<i32>() else {continue};
+   value
+  };
   // An accessory slot wears one category at a time; the other nine targets of that slot are not what it holds.
   if t.section=="accessory" {
    let worn=t.path.split('.').nth(1).and_then(|i|values.get(&format!("accessory.parts.{i}.type"))).and_then(|v|v.parse::<i32>().ok());
@@ -145,12 +168,16 @@ fn current_selection(original:&[u8],outfit:usize,targets:&[Target],items:&[Item]
   let resolve=card.as_ref().and_then(|c|c.resolves.iter().find(|r|r.property==t.property||r.property==prefixed));
   // The field holds the resolved slot; which of Slot/LocalSlot is the mod's own id differs by card, so both are
   // offered, in the order `ChaListCatalog::get_slot` (list.rs) tries them.
-  let (guid,ids)=match resolve {Some(r)=>(r.mod_id.clone(),vec![r.slot,r.local_slot]),None=>(String::new(),vec![stored])};
-  let item=ids.iter().find_map(|id|items.iter().find(|i|i.entry.category_no==t.category&&i.entry.id==*id&&i.guid.eq_ignore_ascii_case(&guid)));
+  let (guid,ids,item)=find_current_item(items,t.category,stored,resolve);
   out.insert(t.key.clone(),json!({"stored_id":stored,"ids":ids,"guid":guid,"item":item.map(|i|i.key.as_str()),
    "name":item.map(|i|i.entry.name.as_str()).or_else(||resolve.map(|r|r.name.as_str()))}));
  }
  Ok(J::Object(out))
+}
+fn find_current_item<'a>(items:&'a [Item],category:i32,stored:i32,resolve:Option<&crate::card::ResolveInfo>)->(String,Vec<i32>,Option<&'a Item>){
+ let (guid,ids)=match resolve {Some(r)=>(r.mod_id.clone(),vec![r.slot,r.local_slot]),None=>(String::new(),vec![stored])};
+ let item=ids.iter().find_map(|id|items.iter().find(|i|i.entry.category_no==category&&i.entry.id==*id&&i.guid.eq_ignore_ascii_case(&guid)));
+ (guid,ids,item)
 }
 fn hash(data:&[u8])->String{format!("{:x}",Sha256::digest(data))}
 fn retain_active_sources(items:&mut Vec<Item>,index:&std::collections::HashMap<String,PathBuf>){
@@ -267,6 +294,48 @@ pub(crate) fn blocks_from_card(bytes:&[u8])->Result<BTreeMap<String,Vec<u8>>,Str
  let n=crate::card::read_i32_le(&mut c)?;if n<0{return Err("預覽資料長度錯誤".into());}c.set_position(c.position()+n as u64);let n=crate::card::read_i32_le(&mut c)?;if n<0{return Err("區塊表長度錯誤".into());}let p=c.position() as usize;let table=decode(extra.get(p..p+n as usize).ok_or("區塊表截斷")?)?;c.set_position((p+n as usize) as u64);crate::card::read_i64_le(&mut c)?;let base=c.position() as usize;
  crate::card::lst_blocks(&table).into_iter().map(|(name,pos,len)|{if pos<0||len<0{return Err("區塊位置錯誤".into());}Ok((name,extra.get(base+pos as usize..base+pos as usize+len as usize).ok_or("區塊截斷")?.to_vec()))}).collect()
 }
+
+// ChaFileControl.LoadFacePreset resolves category 416 by the current headId
+// and deserializes the TextAsset as a complete ChaFileFace.
+fn apply_face_preset(root:&Path, original:&[u8], metadata:Option<Vec<u8>>)->Result<Vec<u8>,String>{
+ let mut blocks=blocks_from_card(original)?;
+ let custom=blocks.get_mut("Custom").ok_or("Missing Custom card data")?;
+ let (mut face, wrapped, tail)=if let Ok(mut block @ Value::Map(_))=decode(custom) {
+  if let Ok(face)=at(&mut block,"face"){(face.clone(),Some(block),None)}
+  else{(block,None,None)}
+ }else{
+  let len=u32::from_le_bytes(custom.get(..4).ok_or("Truncated Custom block")?.try_into().unwrap()) as usize;
+  let end=len.checked_add(4).filter(|end|*end<=custom.len()).ok_or("Truncated Face section")?;
+  (decode(&custom[4..end])?,None,Some(end))
+ };
+ let head=at(&mut face,"headId")?.as_i64().and_then(|id|i32::try_from(id).ok()).ok_or("Invalid head ID")?;
+ let catalog=crate::list::load_characustom_dir_shared(&root.join("abdata/list/characustom"));
+ let entry=catalog.get(416,head).ok_or_else(||format!("No face preset for head {head} in {}",root.display()))?;
+ let assets=crate::list::text_assets_from_bundle(&root.join("abdata").join(&entry.main_ab));
+ let (_,bytes)=assets.into_iter().find(|(name,_)|name.eq_ignore_ascii_case(&entry.main_data)).ok_or("Face preset TextAsset is missing")?;
+ let mut preset=decode(&bytes)?;
+ if at(&mut preset,"headId")?.as_i64().is_none() || at(&mut preset,"shapeValueFace")?.as_array().is_none_or(|a|a.len()!=52){
+  return Err("Face preset has an unexpected head ID or shape count".into());
+ }
+ *custom=if let Some(mut block)=wrapped{
+  *at(&mut block,"face")?=preset;
+  encode(&block)?
+ }else if let Some(end)=tail{
+  let mut result=(bytes.len() as u32).to_le_bytes().to_vec();
+  result.extend(bytes);
+  result.extend_from_slice(&custom[end..]);
+  result
+ }else{bytes};
+ if let Some(data)=metadata{blocks.insert("KKEx".into(),data);}
+ if let Some(data)=blocks.get_mut("KKEx"){
+  let mut extended=decode(data)?;
+  for target in targets().into_iter().filter(|target|target.block=="Custom"&&target.section=="face"){
+   resolver_value(&mut extended,&target.property,None)?;
+  }
+  *data=encode(&extended)?;
+ }
+ write_blocks(original,blocks)
+}
 fn appearance_fingerprint(blocks:&BTreeMap<String,Vec<u8>>)->Result<String,String>{
  fn clean(v:&mut Value){match v{Value::Map(m)=>{m.retain(|(k,_)|!matches!(k.as_str(),Some("shapeValueFace"|"shapeValueBody"|"bustSoftness"|"bustWeight")));for(_,v)in m.iter_mut(){clean(v)}m.sort_by(|(a,_),(b,_)|a.to_string().cmp(&b.to_string()));},Value::Array(a)=>for v in a{clean(v)},_=>{}}}
  let raw=blocks.get("Custom").ok_or("缺少身體資料")?;let mut values=Vec::new();
@@ -357,7 +426,7 @@ fn resolver(kkex:&[u8],property:&str,item:Option<&Item>)->Result<Vec<u8>,String>
  let mut v=if kkex.is_empty(){Value::Map(Vec::new())}else{decode(kkex)?};
  resolver_value(&mut v,property,item)?;encode(&v)
 }
-fn resolver_value(v:&mut Value,property:&str,item:Option<&Item>)->Result<(),String>{
+fn resolver_rows(v:&mut Value)->Result<&mut Vec<Value>,String>{
  let key=if !v.as_map().is_some_and(|m|m.iter().any(|(k,_)|k.as_str()==Some("com.bepis.sideloader.universalautoresolver")))&&v.as_map().is_some_and(|m|m.iter().any(|(k,_)|k.as_str()==Some("EC.Core.Sideloader.UniversalAutoResolver"))){"EC.Core.Sideloader.UniversalAutoResolver"}else{"com.bepis.sideloader.universalautoresolver"};
  
  if !v.as_map().is_some_and(|m|m.iter().any(|(k,_)|k.as_str()==Some(key))){set(v,key,Value::Array(vec![1.into(),Value::Map(vec![("info".into(),Value::Array(Vec::new()))])]))?;}
@@ -366,9 +435,45 @@ fn resolver_value(v:&mut Value,property:&str,item:Option<&Item>)->Result<(),Stri
  let plugin=map.iter_mut().find(|(k,_)|k.as_str()==Some(key)).map(|(_,v)|v).unwrap();
  let data=match plugin{Value::Array(a)=>a.get_mut(1).ok_or("解析器資料不足")?,v if v.as_map().is_some_and(|m|m.iter().any(|(k,_)|k.as_str()==Some("info")))=>v,Value::Map(m)=>m.iter_mut().find(|(k,_)|k.as_str()==Some("1")||k.as_i64()==Some(1)).map(|(_,v)|v).ok_or("解析器資料不足")?,v=>v};
  let info=at(data,"info")?;let Value::Array(list)=info else{return Err("解析器清單格式不支援".into());};
+ Ok(list)
+}
+fn resolver_value(v:&mut Value,property:&str,item:Option<&Item>)->Result<(),String>{
+ let list=resolver_rows(v)?;
  list.retain(|v|{let decoded=if let Value::Binary(b)=v{decode(b).ok()}else{Some(v.clone())};!decoded.and_then(|mut v|at(&mut v,"Property").ok().and_then(|v|v.as_str().map(str::to_owned))).is_some_and(|p|p==property)});
  if let Some(item)=item.filter(|i|!i.guid.is_empty()) {let row=Value::Map(vec![("ModID".into(),item.guid.clone().into()),("Slot".into(),item.entry.id.into()),("LocalSlot".into(),item.entry.id.into()),("Property".into(),property.into()),("CategoryNo".into(),item.entry.category_no.into()),("Name".into(),item.entry.name.clone().into())]);list.push(Value::Binary(encode(&row)?));}
  Ok(())
+}
+
+fn copy_pupil_resolver(original:&[u8],patched:&[u8],ops:&[J])->Result<Vec<u8>,String>{
+ let copies:Vec<_>=ops.iter().filter(|op|op["op"]=="eye_copy").filter_map(|op|op["from"].as_u64().filter(|side|*side<2)).collect();
+ if copies.is_empty(){return Ok(patched.to_vec());}
+ let mut blocks=blocks_from_card(patched)?;
+ let Some(bytes)=blocks.get("KKEx") else{return Ok(patched.to_vec());};
+ let mut source=decode(blocks_from_card(original)?.get("KKEx").ok_or("缺少瞳孔来源区段")?)?;
+ if !source.as_map().is_some_and(|m|m.iter().any(|(key,_)|matches!(key.as_str(),
+  Some("com.bepis.sideloader.universalautoresolver"|"EC.Core.Sideloader.UniversalAutoResolver")))){
+  return Ok(patched.to_vec());
+ }
+ let mut target=decode(bytes)?;
+ let source=resolver_rows(&mut source)?;
+ let target_rows=resolver_rows(&mut target)?;
+ let definitions=targets();
+ for side in copies {
+  for prefix in ["pupil","gradation"] {
+   let property=|side|definitions.iter().find(|t|t.key==format!("{prefix}{side}")).map(|t|t.property.as_str());
+   let (Some(from),Some(to))=(property(side),property(1-side)) else{continue;};
+   let unpack=|row:&Value| if let Some(bin)=row.as_slice(){decode(bin).ok()}else{Some(row.clone())};
+   let matches=|row:&Value,name:&str|textures::mget(row,"Property").and_then(Value::as_str)==Some(name);
+   target_rows.retain(|row|!unpack(row).is_some_and(|row|matches(&row,to)));
+   for row in source.iter().filter_map(unpack).filter(|row|matches(row,from)) {
+    let mut row=row;
+    set(&mut row,"Property",to.into())?;
+    target_rows.push(Value::Binary(encode(&row)?));
+   }
+  }
+ }
+ blocks.insert("KKEx".into(),encode(&target)?);
+ write_blocks(patched,blocks)
 }
 /// A type selection replaces the selected slot's authored texture. A saved
 /// MaterialEditor MainTex must not silently keep drawing the previous type.
@@ -508,10 +613,62 @@ fn apply_item(original:&[u8],t:&Target,item:Option<&Item>,outfit:usize,metadata:
  let raw=patch_with_metadata(original,t,item,outfit,metadata)?;
  if changed {settle_top_sub_parts(raw,item,outfit,items)} else {Ok(raw)}
 }
+fn reset_replacement_accessory(root:&Path,raw:Vec<u8>,t:&Target,item:&Item,outfit:usize,reset_parent:bool,reset_color:bool)->Result<Vec<u8>,String>{
+ let slot=t.path.split('.').nth(1).and_then(|s|s.parse::<usize>().ok()).ok_or("配件欄位缺少索引")?;
+ let colors=if reset_color{
+  Some(model_flags::accessory_colors(root,item).ok_or("找不到新配件的原生默认颜色")?)
+ }else{None};
+ let mut edits=Vec::new();
+ if reset_parent{edits.push((format!("accessory.parts.{slot}.parentKey"),json!("")));}
+ if let Some(colors)=colors{for(i,color)in colors.iter().enumerate(){edits.push((format!("accessory.parts.{slot}.color.{i}"),json!(color)));}}
+ if slot<20{return properties::patch_paths(&raw,outfit,&edits);}
+
+ let mut blocks=blocks_from_card(&raw)?;
+ let mut attrs=Vec::new();
+ if reset_parent{attrs.push(("parentKey".to_string(),"".to_string()));}
+ if let Some(colors)=colors{for(i,color)in colors.iter().enumerate(){for(channel,n)in ["r","g","b","a"].into_iter().zip(color){attrs.push((format!("color{i}{channel}"),n.to_string()));}}}
+ let kkex=extra::set(blocks.get("KKEx").ok_or("缺少額外飾品資料")?,slot,outfit,&attrs)?;
+ blocks.insert("KKEx".into(),kkex);
+ let result=write_blocks(&raw,blocks)?;
+ let prefix=format!("accessory.parts.{slot}.");
+ if list_paths(&result,outfit)?.iter().any(|(key,_)|key.starts_with(&prefix)){
+  properties::patch_paths(&result,outfit,&edits)
+ }else{Ok(result)}
+}
 fn patch(original:&[u8],t:&Target,item:Option<&Item>,outfit:usize)->Result<Vec<u8>,String>{
  patch_with_metadata(original,t,item,outfit,None)
 }
 fn patch_with_metadata(original:&[u8],t:&Target,item:Option<&Item>,outfit:usize,metadata:Option<Vec<u8>>)->Result<Vec<u8>,String>{
+ if t.block=="Preset" {
+  let item=item.ok_or("请选择位置预设")?;
+  if let Some(slot)=t.path.strip_prefix("paintLayoutId.").filter(|_|t.section=="body") {
+   if current_selection(original,outfit,std::slice::from_ref(t),std::slice::from_ref(item))?
+    .get(&t.key).and_then(|entry|entry["item"].as_str())==Some(item.key.as_str()) {
+    return Ok(original.to_vec());
+   }
+   let pose=crate::body_paint::default_rates(&item.entry).ok_or("身体彩绘位置预设缺少有效的坐标范围")?;
+   let mut blocks=blocks_from_card(original)?;
+   let extended=metadata.as_deref().or_else(||blocks.get("KKEx").map(Vec::as_slice)).unwrap_or_default();
+   if !extended.is_empty() || !item.guid.is_empty() {
+    let patched=patch_extended_data(extended,&t.property,Some(item),t,outfit)?;
+    blocks.insert("KKEx".into(),patched);
+   }
+   let base=write_blocks(original,blocks)?;
+   return properties::patch_paths(&base,outfit,&[(format!("body.paintLayoutId.{slot}"),json!(item.entry.id)),
+    (format!("body.paintLayout.{slot}"),json!(pose))]);
+  }
+  let number=|column|item.entry.info(column).trim().parse::<f64>().ok().filter(|v|(*v as f32).is_finite())
+    .ok_or_else(||format!("位置预设缺少有效的 {column} 数值"));
+  let rotation=if t.key=="mole_layout"{0.0}else{number("Rot")?};
+  let pose=[number("PosX")?,number("PosY")?,rotation,number("Scale")?];
+  let base=if let Some(metadata)=metadata {
+   let mut blocks=blocks_from_card(original)?;
+   blocks.insert("KKEx".into(),metadata);
+   Some(write_blocks(original,blocks)?)
+  } else {None};
+  let path=format!("{}.{}",t.section,t.path);
+  return properties::patch_paths(base.as_deref().unwrap_or(original),outfit,&[(path,json!(pose))]);
+ }
  use std::borrow::Cow;
  let (iend,snapshot)=crate::portable::png_snapshot(original)?;let mut png=original[..iend+12].to_vec();
  if let Some(span)=snapshot {png.drain(span.start-8..span.end+4);}
@@ -634,6 +791,9 @@ fn export_edited(root:&Path,r:&J,raw:&[u8],output:&Path)->Result<J,String>{
 }
 pub fn request(root:&Path,path:&Path)->Result<J,String>{
  let r:J=serde_json::from_slice(&crate::gamefs::read(path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+ if text(&r,"action")?=="maker_preview_catalog" { return maker_preview::catalog(root,&r); }
+ if text(&r,"action")?=="maker_voice_sample" { return maker_preview::voice_sample(root,path,&r); }
+ if text(&r,"action")?=="maker_character_load" { return character_load::request(root,&r); }
  // **`in_place` 的白名单，由码强制。**
  //
  // `in_place` **跳过预览重建**。对挂点是对的（**挂点不改任何部件** ⇒ 没有东西需要重建），
@@ -683,6 +843,27 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
  // not by a catalogue id, so they take neither the catalogue nor a target (appearance/eye_overlay.rs).
  if text(&r,"action")?=="eye_overlays"{return eye_overlay::list(root,&r);}
  if text(&r,"action")?=="eye_overlay_set"{return eye_overlay::apply(root,&r);}
+ if matches!(r["action"].as_str(),Some("material_ui"|"material_ui_apply"|"material_ui_copy")){
+  let card=Path::new(text(&r,"card")?);
+  let outfit=r["outfit"].as_u64().unwrap_or(0) as usize;
+  let bytes=crate::gamefs::read(card).map_err(|e|e.to_string())?;
+  let mut blocks=blocks_from_card(&bytes)?;
+  if let Some(metadata)=original_metadata(root,Path::new(text(&r,"cache")?),&bytes)?{blocks.insert("KKEx".into(),metadata);}
+  if r["action"]=="material_ui"{return material_ui::catalog(root,card,outfit,&blocks);}
+  if r["action"]=="material_ui_copy"{return material_ops::copy_snapshot(&blocks,outfit,&r["material"]);}
+  let patch=material_ui::apply(&bytes,blocks,outfit,&r["change"])?;
+  let output=Path::new(text(&r,"output")?);
+  if output.ok_exists(){return Err("材质输出已存在".into());}
+  return export_edited(root,&r,&patch,output);
+ }
+ if text(&r,"action")?=="reset_face_preset"{
+  let original=crate::gamefs::read(text(&r,"card")?).map_err(|e|e.to_string())?;
+  let output=Path::new(text(&r,"output")?);
+  if output.ok_exists(){return Err("Appearance output already exists".into());}
+  let metadata=original_metadata(root,Path::new(text(&r,"cache")?),&original)?;
+  let raw=apply_face_preset(root,&original,metadata)?;
+  return export_edited(root,&r,&raw,output);
+ }
  // MaterialEditor 的贴图：PNG 不是属性值，所以不走 `properties` 的键／值清单，自己一个动作。
  // 身分是那一列的 5 个栏位，不是列号 —— 列的顺序是每张卡自己的事（和外挂栏位改成身分式键同一个理由）。
  if matches!(text(&r,"action")?,"textures"|"textures_apply"){
@@ -723,11 +904,14 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
  }
  // KoiSkinOverlayX／KoiClothesOverlayX 的覆盖图：和 MaterialEditor 贴图同一个形状（读一支、写一支），身分是
  // （外挂, 服装号, 覆盖种类／物件名），不是列号。语意与体积见 `overlays.rs`。
- if matches!(text(&r,"action")?,"overlays"|"overlays_apply"){
+ if matches!(text(&r,"action")?,"overlays"|"overlays_apply"|"ksox_export"){
   let original=crate::gamefs::read(text(&r,"card")?).map_err(|e|e.to_string())?;let outfit=r["outfit"].as_u64().unwrap_or(0) as usize;
   let cache=Path::new(text(&r,"cache")?);let metadata=original_metadata(root,cache,&original)?;
   let mut blocks=blocks_from_card(&original)?;if let Some(metadata)=metadata{blocks.insert("KKEx".into(),metadata);}
   let original=write_blocks(&original,blocks)?;
+  if r["action"]=="ksox_export"{
+   return overlays::export_ksox(&original,outfit,r["type"].as_i64().ok_or("缺少覆盖种类 type")?,Path::new(text(&r,"export")?));
+  }
   if text(&r,"action")?=="overlays"{let mut out=overlays::list(&original,outfit)?;out["valid"]=json!(true);return Ok(out);}
   let output=Path::new(text(&r,"output")?);if output.ok_exists(){return Err("外觀輸出已存在".into());}
   let raw=overlays::apply(&original,outfit,r["changes"].as_array().ok_or("缺少修改清单")?)?;
@@ -735,6 +919,8 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
  }
  if matches!(text(&r,"action")?,"properties"|"properties_apply"|"accessory_slot_add"|"coordinate_add"|"coordinate_copy"){
   let original=crate::gamefs::read(text(&r,"card")?).map_err(|e|e.to_string())?;let outfit=r["outfit"].as_u64().unwrap_or(0) as usize;
+  let accessory_additions=r["maker_ui"]=="kks"&&crate::card::card_marker(&original).as_deref()==Some("【KoiKatuCharaSun】")
+   && maker_preview::accessory_additions_installed(root);
   let cache=Path::new(text(&r,"cache")?);let metadata=original_metadata(root,cache,&original)?;let mut blocks=blocks_from_card(&original)?;if let Some(metadata)=metadata{blocks.insert("KKEx".into(),metadata);}
   if text(&r,"action")?=="accessory_slot_add"{extra::append(&mut blocks,outfit)?;}
   let original=write_blocks(&original,blocks)?;
@@ -743,13 +929,15 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
    // shape), but they are named, because a section that disappears without a word goes unnoticed for months — that
    // is exactly how KoiSkinOverlayX's `KSOX` stayed unreachable (2026-11-19).
    let (mut props,unknown)=properties::catalog_properties_with_unknown(&original,outfit)?;
+   if accessory_additions {properties::maker_additions_ranges(&mut props);}
+   if r["maker_defaults"]==true{properties::annotate_maker_defaults(root,&original,outfit,&mut props);}
    // The worn models' switches (colour layers, options, sleeves, emblems): a failure leaves the rows unmarked.
    let model=model_flags::annotate(root,cache,&original,outfit,&mut props).unwrap_or_else(|e|json!({"error":e}));
    mark_unknown_parents(&mut props,&parents);
    // `outfits`: how many wardrobe slots the card has. The panel needs it to offer "copy this slot from outfit k"
    // (and a future "add an outfit" button): the number is the card's, not a constant -- `coordinate_ops` says why.
    let outfits=coordinate_ops::count(&original)?;
-   return Ok(json!({"valid":true,"properties":props,"parents":parents,"model":model,"outfits":outfits,"unknown_plugin_sections":unknown}));}
+   return Ok(json!({"valid":true,"properties":props,"parents":parents,"model":model,"outfits":outfits,"unknown_plugin_sections":unknown,"accessory_additions":accessory_additions}));}
   let output=Path::new(text(&r,"output")?);if output.ok_exists(){return Err("外觀輸出已存在".into());}
   // `ops`: one action of the original editor (a hair colour with its four settings, "reflect to eyebrow", a reset
   // button, copying one eye to the other) expanded into the fields it writes, then patched in ONE call -- so the
@@ -779,7 +967,21 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
    // The accessory copy and transfer windows: whole slots, not fields (appearance/accessory_ops.rs); alone in the list.
    else if let Some(list)=r["ops"].as_array().filter(|l|l.iter().any(|o|o["op"].as_str().is_some_and(|n|accessory_ops::NAMES.contains(&n)))){
     if r["edits"].as_array().is_some_and(|e|!e.is_empty())||!list.iter().all(|o|o["op"].as_str().is_some_and(|n|accessory_ops::NAMES.contains(&n))){return Err("飾品複製／轉移要單獨送出".into());}
-    accessory_ops::apply(&original,outfit,list)?}
+    let mut result=accessory_ops::apply(&original,outfit,list)?;
+    let mut parents=Vec::new();
+    for op in list.iter().filter(|op|op["op"]=="accessory_transfer"&&op["parent"].is_string()){
+     let slot=op["to"].as_u64().ok_or("目標飾品欄位錯誤")?;
+     let key=if slot<20{format!("accessory.parts.{slot}.parentKey")}
+      else{
+       let suffix=format!(".xml.{slot}.parentKey");
+       properties::catalog_properties(&result,outfit)?.iter()
+        .find_map(|row|row["key"].as_str().filter(|key|key.starts_with("plugins.MoreAccessories.")&&key.ends_with(&suffix)).map(str::to_owned))
+        .ok_or("找不到額外飾品掛點")?
+      };
+     parents.push(json!({"key":key,"value":op["parent"]}));
+    }
+    if !parents.is_empty(){result=properties::patch_properties(&result,outfit,&parents)?;}
+    result}
    else if let Some(list)=r["ops"].as_array(){
     // Both together is the editor's normal case, not a mistake: the person drags the main hair colour (a staged
     // `edits` row, which is what they see) and applying it runs the action that colour implies. The staged row wins.
@@ -789,8 +991,9 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
     // 兩者不重疊，所以順序只影響「寫在同一張卡的哪一步」，不影響結果。
     let (rows,paths)=ops::expand_with_edits(&original,outfit,list,edits)?;
     let base=if paths.is_empty(){original.clone()}else{properties::patch_paths(&original,outfit,&paths)?};
-    properties::patch_properties(&base,outfit,&rows)?}
-   else{properties::patch_properties(&original,outfit,r["edits"].as_array().ok_or("缺少修改清單")?)?};
+    let patched=properties::patch_properties_with_maker_additions(&base,outfit,&rows,accessory_additions)?;
+    if list.iter().any(|op|op["op"]=="eye_copy"){copy_pupil_resolver(&original,&patched,list)?}else{patched}}
+   else{properties::patch_properties_with_maker_additions(&original,outfit,r["edits"].as_array().ok_or("缺少修改清單")?,accessory_additions)?};
   return export_edited(root,&r,&raw,output);
  }
  // 外觀目錄是「一個 process 付一次」的共用快取，但**到底有沒有付第二次**，以前看不出來：
@@ -807,6 +1010,28 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
   "catalog"=>{let t=if let Some(card)=r["card"].as_str(){let original=crate::gamefs::read(card).map_err(|e|e.to_string())?;let mut blocks=blocks_from_card(&original)?;if let Some(metadata)=original_metadata(root,cache,&original)?{blocks.insert("KKEx".into(),metadata);}extra::targets_for(&blocks,r["outfit"].as_u64().unwrap_or(0) as usize)?}else{targets()};
    let current=if let Some(card)=r["card"].as_str(){let original=crate::gamefs::read(card).map_err(|e|e.to_string())?;current_selection(&original,r["outfit"].as_u64().unwrap_or(0) as usize,&t,&items)?}else{J::Object(serde_json::Map::new())};
    Ok(json!({"valid":true,"targets":t,"items":items.as_ref(),"current":current}))},
+  "accessory_outfit_names"=>{
+   let original=crate::gamefs::read(text(&r,"card")?).map_err(|e|e.to_string())?;
+   let blocks=blocks_from_card(&original)?;
+   let count=overlays::coordinate_count(&blocks);
+   let mut outfits=Vec::with_capacity(count);
+   for outfit in 0..count{
+    let card=crate::card::parse_card_bytes_mode(&original,outfit as i32,false)?;
+    let mut names=vec![None;card.accessory.len().max(20)];
+    for (slot,row) in card.accessory.iter().enumerate(){
+     let category=row.type_id;
+     if !(121..=130).contains(&category){continue;}
+     let stored=row.id;
+     let property=accessory_ops::resolve_property(outfit,slot);
+     let resolve=card.resolves.iter().find(|r|r.property==property);
+     let (_,_,item)=find_current_item(&items,category,stored,resolve);
+     names[slot]=Some(item.map(|i|i.entry.name.as_str()).or_else(||resolve.map(|r|r.name.as_str()))
+      .filter(|name|!name.is_empty()).map(str::to_owned).unwrap_or_else(||format!("#{stored}")));
+    }
+    outfits.push(json!(names));
+   }
+   Ok(json!({"valid":true,"outfits":outfits}))
+  },
   // The picker half of the accessory panel (plan §L). `catalog(root,cache)` above is the shared-resource cache a
   // process pays once -- not a per-card cache, which this project forbids: it is keyed by the game root and a file
   // watch, and the disk half is one `catalog-v1-<sig>.json` for that root.
@@ -842,7 +1067,20 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
    let output=Path::new(text(&r,"output")?);if output.ok_exists(){return Err("外觀輸出已存在".into());}
    let targets_ms=step.elapsed().as_secs_f64()*1000.;
    let step=std::time::Instant::now();
-   let raw=apply_item(&original,&t,item,r["outfit"].as_u64().unwrap_or(0) as usize,metadata,&items)?;
+   let outfit=r["outfit"].as_u64().unwrap_or(0) as usize;
+   let mut raw=apply_item(&original,&t,item,outfit,metadata,&items)?;
+   if r["link_pupils"]==true {
+    let opposite=match target{"pupil0"=>"pupil1","gradation0"=>"gradation1",_=>return Err("此素材选择不能联动双眼".into())};
+    let linked=targets().into_iter().find(|t|t.key==opposite).ok_or("缺少对侧瞳孔素材目录")?;
+    raw=patch(&raw,&linked,item,outfit)?;
+   }
+   if let Some(item)=item.filter(|_|matches!(t.section.as_str(),"accessory"|"accessory_extra")){
+    let reset_parent=r["keep_accessory_parent"].as_bool()==Some(false);
+    let reset_color=r["keep_accessory_color"].as_bool()==Some(false);
+    if (reset_parent||reset_color)&&current_selection(&original,outfit,std::slice::from_ref(&t),&items)?[&t.key]["item"].as_str()!=Some(key){
+     raw=reset_replacement_accessory(root,raw,&t,item,outfit,reset_parent,reset_color)?;
+    }
+   }
    let patch_ms=step.elapsed().as_secs_f64()*1000.;
    let step=std::time::Instant::now();
    export_edited(root,&r,&raw,output)?;
@@ -856,6 +1094,59 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
 
 #[cfg(test)]mod tests{
  use super::*;
+
+ #[test]
+ #[ignore = "requires a local original character card"]
+ fn eye_copy_replaces_only_the_destination_pupil_sources(){
+  let path=crate::test_support::project_path!("Content/CharacterCards/CrowdAPNG/C000.png");
+  let original=fs::read(path).unwrap();
+  let targets=targets();
+  let pick=|name|targets.iter().find(|t|t.key==name).unwrap();
+  let item=|category,id:i32,guid:&str|Item{key:id.to_string(),guid:guid.into(),source:String::new(),
+   entry:crate::list::ListEntry{id,category_no:category,..Default::default()}};
+  let base=patch(&original,pick("pupil0"),Some(&item(408,18_i32,"local.fixture.eye_left")),0).unwrap();
+  let base=patch(&base,pick("pupil1"),Some(&item(408,24_i32,"local.fixture.eye_right")),0).unwrap();
+  let base=patch(&base,pick("gradation0"),None,0).unwrap();
+  let base=patch(&base,pick("gradation1"),Some(&item(409,7_i32,"local.fixture.gradient_right")),0).unwrap();
+  let base=patch(&base,pick("eye_white"),Some(&item(407,5_i32,"local.fixture.sclera")),0).unwrap();
+  let operation=json!({"op":"eye_copy","from":0});
+  let (rows,paths)=ops::expand(&base,0,std::slice::from_ref(&operation)).unwrap();
+  let numeric=properties::patch_paths(&base,0,&paths).unwrap();
+  let numeric=properties::patch_properties(&numeric,0,&rows).unwrap();
+  let result=copy_pupil_resolver(&base,&numeric,&[operation]).unwrap();
+  let card=crate::card::parse_card_bytes_mode(&result,0,false).unwrap();
+  assert_eq!(card.pupil_ids,[18,18]);
+  let resolved=|key|card.resolves.iter().find(|entry|entry.property==pick(key).property).map(|entry|entry.mod_id.as_str());
+  assert_eq!(resolved("pupil0"),Some("local.fixture.eye_left"));
+  assert_eq!(resolved("pupil1"),Some("local.fixture.eye_left"));
+  assert_eq!(resolved("gradation1"),None);
+  assert_eq!(resolved("eye_white"),Some("local.fixture.sclera"));
+ }
+
+ #[test]
+ #[ignore = "requires both Maker installations and a local test card"]
+ fn native_mole_layout_presets_write_only_the_position_vector(){
+  let source=fs::read(crate::test_support::project_path!("Content/CharacterCards/CrowdAPNG/C000.png")).unwrap();
+  let before=crate::card::parse_card_bytes_mode(&source,0,false).unwrap();
+  let target=targets().into_iter().find(|t|t.key=="mole_layout").unwrap();
+  for name in ["OK_MAKER_KK","OK_MAKER_KKS"]{
+   let root=PathBuf::from(std::env::var_os(name).expect("Set the path to the installed game"));
+   let catalog=crate::list::load_characustom_dir_shared(&root.join("abdata/list/characustom"));
+   let entry=catalog.by_id.values().find(|e|e.category_no==8).unwrap_or_else(||panic!("No mole layout presets in {name}")).clone();
+   let expected=[entry.info("PosX").parse::<f32>().unwrap(),entry.info("PosY").parse::<f32>().unwrap(),0.0,
+    entry.info("Scale").parse::<f32>().unwrap()];
+   let item=Item{key:"native-preset".into(),guid:String::new(),source:String::new(),entry};
+   let changed=patch(&source,&target,Some(&item),0).unwrap();
+   let updated=crate::card::parse_card_bytes_mode(&changed,0,false).unwrap();
+   assert_eq!(updated.mole_layout,expected);
+   assert_eq!(updated.mole_id,before.mole_id);
+   assert_eq!(updated.mole_color,before.mole_color);
+   assert_eq!(updated.pupil_ids,before.pupil_ids);
+   let original_blocks=blocks_from_card(&source).unwrap();
+   let patched_blocks=blocks_from_card(&changed).unwrap();
+   assert_eq!(patched_blocks.get("KKEx"),original_blocks.get("KKEx"));
+  }
+ }
 
  /// **`accessory_change` reaches `patch` without a catalogue, so it needs no game folder.** That is the whole point
  /// **The picker's row carries only what the op needs, and a page is a page.** This is the payload gate's pure
@@ -1540,7 +1831,12 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
   }
  }
  #[test]fn registry_unique_and_covers_original_surfaces(){let t=targets();let keys=t.iter().map(|t|&t.key).collect::<std::collections::HashSet<_>>();assert_eq!(keys.len(),t.len());for category in [100,101,102,103,104,105,112,121,130,200,212,400,401,406,408,409,412,413,420,421,422,423,424,430,431,433]{assert!(t.iter().any(|t|t.category==category));}}
- #[test]fn every_target_has_real_card_field(){let p=Path::new(crate::test_support::project_path!("Content/CharacterCards/CrowdAPNG/C000.png"));if !p.ok_exists(){return;}let original=crate::gamefs::read(p).unwrap();let mut errors=Vec::new();for t in targets(){if let Err(e)=patch(&original,&t,None,0){errors.push(format!("{}: {e}",t.key));}}assert!(errors.is_empty(),"{}",errors.join("\n"));}
+ #[test]fn every_target_has_real_card_field(){let p=Path::new(crate::test_support::project_path!("Content/CharacterCards/CrowdAPNG/C000.png"));if !p.ok_exists(){return;}let original=crate::gamefs::read(p).unwrap();let mut errors=Vec::new();for t in targets(){
+  let preset=(t.block=="Preset").then(||Item{key:"preset-test".into(),guid:String::new(),source:String::new(),entry:crate::list::ListEntry{
+   category_no:t.category,extra:[("PosX","0.2"),("PosY","0.7"),("Rot","0.3"),("Scale","0.8")].into_iter()
+    .map(|(key,value)|(key.into(),value.into())).collect(),..Default::default()}});
+  if let Err(e)=patch(&original,&t,preset.as_ref(),0){errors.push(format!("{}: {e}",t.key));}
+ }assert!(errors.is_empty(),"{}",errors.join("\n"));}
  #[test]fn resolver_preserves_other_mods_and_unknown_data(){for key in ["com.bepis.sideloader.universalautoresolver","EC.Core.Sideloader.UniversalAutoResolver"]{let row=Value::Map(vec![("Property".into(),"untouched.property".into()),("ModID".into(),"other.mod".into())]);let v=Value::Map(vec![("unknown.plugin".into(),Value::Binary(vec![1,2,3])),(key.into(),Value::Array(vec![1.into(),Value::Map(vec![("info".into(),Value::Array(vec![Value::Binary(encode(&row).unwrap())]))])]))]);let result=decode(&resolver(&encode(&v).unwrap(),"ChaFileFace.eyebrowId",None).unwrap()).unwrap();assert_eq!(v,result);}}
  #[test]#[ignore="game oracle: reads the original KKS installation (set OK_TEST_GAME_ROOT)"]fn sprite_atlas_reads_distinct_original_thumbnails(){let p=&crate::test_support::game_path("/abdata/chara/thumb/mt_eyebrow_00.unity3d");if !p.ok_exists(){return;}let bytes=crate::gamefs::read(p).unwrap();let a=crate::unity::sprite_png_from_bytes(bytes.clone(),"thumb_mayuge_000").expect("first sprite");let b=crate::unity::sprite_png_from_bytes(bytes,"thumb_mayuge_001").expect("second sprite");assert_ne!(a,b);let image=crate::teximg::load_from_memory(&a).unwrap();assert!(image.width()>=100&&image.height()>=100);}
  #[test]fn wrapped_custom_body_and_accessory_reset(){let t=targets().into_iter().find(|t|t.key=="body_detail").unwrap();let v=Value::Map(vec![("body".into(),Value::Map(vec![("detailId".into(),9.into())]))]);let b=encode(&v).unwrap();let mut wrapped=(b.len() as u32).to_le_bytes().to_vec();wrapped.extend(b);let result=custom(&wrapped,&t,2).unwrap();let mut decoded=decode(&result[4..]).unwrap();assert_eq!(at(&mut decoded,"body.detailId").unwrap().as_i64(),Some(2));

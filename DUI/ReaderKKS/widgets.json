@@ -1,0 +1,22 @@
+{ "widgets": [
+  { "asset": "/Game/UI/ReaderKKS/Controls/WBP_OKNav", "parent": "/Script/OpenKoikatsu.OKDreamControl", "source": "ReaderKKS/Controls/Nav.dui" },
+  { "asset": "/Game/UI/ReaderKKS/Controls/WBP_OKLabel",  "parent": "/Script/OpenKoikatsu.OKDreamControl", "source": "ReaderKKS/Controls/Label.dui" },
+  { "asset": "/Game/UI/ReaderKKS/Controls/WBP_OKButton", "parent": "/Script/OpenKoikatsu.OKDreamControl", "source": "ReaderKKS/Controls/Button.dui" },
+  { "asset": "/Game/UI/ReaderKKS/Controls/WBP_OKSlider", "parent": "/Script/OpenKoikatsu.OKDreamControl", "source": "ReaderKKS/Controls/Slider.dui" },
+  { "asset": "/Game/UI/ReaderKKS/Controls/WBP_OKToggle", "parent": "/Script/OpenKoikatsu.OKDreamControl", "source": "ReaderKKS/Controls/Toggle.dui" },
+  { "asset": "/Game/UI/ReaderKKS/Controls/WBP_OKChoice", "parent": "/Script/OpenKoikatsu.OKDreamControl", "source": "ReaderKKS/Controls/Choice.dui" },
+  { "asset": "/Game/UI/ReaderKKS/Controls/WBP_OKInput",  "parent": "/Script/OpenKoikatsu.OKDreamControl", "source": "ReaderKKS/Controls/Input.dui" },
+  { "asset": "/Game/UI/ReaderKKS/Controls/WBP_OKImage",  "parent": "/Script/OpenKoikatsu.OKDreamControl", "source": "ReaderKKS/Controls/Image.dui" },
+  { "asset": "/Game/UI/ReaderKKS/Controls/WBP_OKDrawer", "parent": "/Script/OpenKoikatsu.OKDreamControl", "source": "ReaderKKS/Controls/Drawer.dui" },
+  { "asset": "/Game/UI/ReaderKKS/Controls/WBP_OKCardTile", "parent": "/Script/OpenKoikatsu.OKDreamControl", "source": "ReaderKKS/Controls/CardTile.dui" },
+  { "asset": "/Game/UI/ReaderKKS/Controls/WBP_OKPickTile", "parent": "/Script/OpenKoikatsu.OKDreamControl", "source": "ReaderKKS/Controls/PickTile.dui" },
+  { "asset": "/Game/UI/ReaderKKS/Controls/WBP_OKSpin", "parent": "/Script/OpenKoikatsu.OKDreamControl", "source": "ReaderKKS/Controls/Spin.dui" },
+  { "asset": "/Game/UI/ReaderKKS/Controls/WBP_OKProgress", "parent": "/Script/OpenKoikatsu.OKDreamControl", "source": "ReaderKKS/Controls/Progress.dui" },
+  { "asset": "/Game/UI/ReaderKKS/Controls/WBP_OKRadio", "parent": "/Script/OpenKoikatsu.OKDreamControl", "source": "ReaderKKS/Controls/Radio.dui" },
+  { "asset": "/Game/UI/ReaderKKS/Controls/WBP_OKColor", "parent": "/Script/OpenKoikatsu.OKDreamControl", "source": "ReaderKKS/Controls/Color.dui" },
+  { "asset": "/Game/UI/ReaderKKS/Controls/WBP_OKList", "parent": "/Script/OpenKoikatsu.OKDreamControl", "source": "ReaderKKS/Controls/List.dui" },
+  { "asset": "/Game/UI/ReaderKKS/Controls/WBP_OKTabs", "parent": "/Script/OpenKoikatsu.OKDreamControl", "source": "ReaderKKS/Controls/Tabs.dui" },
+  { "asset": "/Game/UI/ReaderKKS/Controls/WBP_OKSection", "parent": "/Script/OpenKoikatsu.OKDreamControl", "source": "ReaderKKS/Controls/Section.dui" },
+  { "asset": "/Game/UI/ReaderKKS/Controls/WBP_OKScroll", "parent": "/Script/OpenKoikatsu.OKDreamControl", "source": "ReaderKKS/Controls/Scroll.dui" },
+  { "asset": "/Game/UI/ReaderKKS/WBP_ReaderScreen",      "parent": "/Script/OpenKoikatsu.OKReaderScreen", "source": "ReaderKKS/ReaderScreen.dui" }
+] }

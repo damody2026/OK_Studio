@@ -1,0 +1,10 @@
+class /Game/UI/ReaderKK/Controls/WBP_OKTabs
+use "KKWorkbenchPreset.dui" as ui
+
+Widget Root {
+    AnchorData.SizeDelta = (400, 300)
+    + Overlay { }
+    Native.TabView Tabs {
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill }
+    }
+}

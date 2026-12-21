@@ -1,7 +1,9 @@
 #include "OKReaderScreen.h"
 #include "OKReaderUi.h"
+#include "Algo/AllOf.h"
 #include "UObject/UObjectIterator.h"
 #include "Engine/Texture.h"
+#include "ImageUtils.h"
 #include "RHIStats.h"
 #include "DynamicRHI.h"
 #include "Misc/FileHelper.h"
@@ -15,9 +17,11 @@ bool OKReaderPicturesShown();	// ok.ReaderPictures (below)
 #include "OKCardListView.h"
 #include "OKMotionComboBox.h"
 #include "KKShapeRows.h"
+#include "OKBoneControls.h"
 #include "OKShapeSlider.h"
 #include "Framework/Application/SlateApplication.h"
 #include "OKAppearanceButton.h"
+#include "OKPropertyInput.h"
 #include "Components/VerticalBox.h"
 #include "KKPreviewActor.h"
 #include "Components/PoseableMeshComponent.h"
@@ -82,6 +86,7 @@ bool OKReaderPicturesShown();	// ok.ReaderPictures (below)
 #include "OKReaderMods.h"
 #include "OKReaderText.h"
 #include "OKReaderPageItems.h"
+#include "OKReaderCharaInfo.h"
 #include "OKReaderAccessoryOps.h"
 #include "Dom/JsonValue.h"
 #include "Tasks/Task.h"
@@ -117,6 +122,7 @@ static TAutoConsoleVariable<int32> GReaderGlass(TEXT("ok.ReaderGlass"),1,
 	TEXT("1: the reader's two panels are frosted glass over the 3D view (the sets that have it). 0: paper at 96%, nothing blurred."),
 	ECVF_Default);
 TWeakObjectPtr<UOKReaderScreen> GScreen;
+TOptional<FDreamButtonStyle> GTabOnStyle, GTabOffStyle, GEntryStyle;
 
 // Who moved the reader's camera last (ok.ReaderScreen look): the player controller says so when the mouse turns, pans or
 // zooms it (OKNoteCameraChange); a change nobody announced came from elsewhere (a view button, the MCP, a load).
@@ -267,7 +273,27 @@ void UOKDreamControl::Sync()
 		}
 		return;
 	}
-	if(Button){SetText(FixedText.IsEmpty()?TextIn(S):FixedText);Button->SetIsEnabled(S->GetIsEnabled());}
+	if(Button)
+	{
+		SetText(FixedText.IsEmpty()?TextIn(S):FixedText);
+		Button->SetIsEnabled(S->GetIsEnabled());
+		if(const UOKPropertySwatch* SourceSwatch=Cast<UOKPropertySwatch>(S))
+		{
+			if(const UImage* Image=Cast<UImage>(SourceSwatch->GetContent()))
+			{
+				const FColor Colour=Image->GetBrush().TintColor.GetSpecifiedColor().ToFColor(true).WithAlpha(255);
+				FDreamButtonStyle Style=Button->GetStyle();
+				if(Style.Normal!=Colour)
+				{
+					Style.Normal=Colour;
+					const FLinearColor Linear=FLinearColor::FromSRGBColor(Colour);
+					Style.Hovered=FMath::Lerp(Linear,FLinearColor::White,.18f).ToFColor(true);
+					Style.Pressed=FMath::Lerp(Linear,FLinearColor::Black,.18f).ToFColor(true);
+					Button->SetStyle(Style);
+				}
+			}
+		}
+	}
 	else if(Label&&!Toggle){SetText(TextIn(S));}
 	if(auto* U=Cast<USlider>(S))if(Slider)
 	{
@@ -387,7 +413,7 @@ bool UOKDreamControl::IsOperable() const
 {
 	UWidget* S=Source.Get();
 	if(Header)return true;
-	return !S||S->GetIsEnabled();
+	return S?S->GetIsEnabled():!Button||Button->GetIsEnabled();
 }
 bool UOKDreamControl::Press()
 {
@@ -612,6 +638,9 @@ UOKReaderScreen* UOKReaderScreen::Open(UOKCharacterController* Controller)
 	{
 		Canvas->SetScaleMode(EDreamCanvasScaleMode::ScaleWithScreenSize);Canvas->SetReferenceResolution(FVector2D(1920,1080)/UiScaleOf(Controller));Canvas->SetMatchFromWidthToHeight(1.f);
 	}
+	GTabOnStyle.Reset();
+	GTabOffStyle.Reset();
+	GEntryStyle.Reset();
 	auto* Screen=Cast<UOKReaderScreen>(UDreamUIBPLibrary::AddWidgetOfClassToViewport(Controller,Class,10));
 	if(!Screen)return nullptr;
 	Screen->Controller=Controller;GScreen=Screen;Screen->UiScale=UiScaleOf(Controller);
@@ -669,6 +698,7 @@ bool UOKReaderScreen::SwitchTo(const FString& Name,FString& OutNote)
 	if(!G){OutNote=TEXT("讀卡器還沒開起來");return false;}
 	if(Wanted->Name==OKReaderUi::ActiveName()&&((Up!=nullptr)!=Wanted->IsLegacy()))
 	{
+		G->RefreshReaderSwitch();
 		OutNote=FString::Printf(TEXT("已經是「%s」"),*Wanted->Label);OKReaderUi::Save(Wanted->Name);return true;
 	}
 	// Building the other set's screen is a page build per tab plus the card tiles: over half a second on a full folder,
@@ -678,14 +708,22 @@ bool UOKReaderScreen::SwitchTo(const FString& Name,FString& OutNote)
 	{
 		// Decodes on worker threads stop reporting to a screen that is going away, and its tiles let go of the pictures.
 		Up->ClearCardTiles();
+		Up->RestoreMakerPreviewDisplay();
 		G->AdoptReaderScreen(nullptr);
 		Up->RemoveFromParent();
 		GScreen.Reset();
 	}
 	else G->AdoptReaderScreen(nullptr);
 	OKReaderUi::Use(Wanted->Name);
+	G->SyncBoneSliders();
 	OKReaderUi::Save(Wanted->Name);
-	if(Wanted->IsLegacy()){OutNote=FString::Printf(TEXT("換成「%s」"),*Wanted->Label);return true;}
+	if(Wanted->IsLegacy())
+	{
+		// Detaching DreamGUI refreshed the dropdown while the outgoing set was still active.
+		G->RefreshReaderSwitch();
+		OutNote=FString::Printf(TEXT("換成「%s」"),*Wanted->Label);
+		return true;
+	}
 	UOKReaderScreen* Opened=UOKReaderScreen::Open(G);
 	G->AdoptReaderScreen(Opened);
 	if(!Opened)
@@ -701,6 +739,19 @@ bool UOKReaderScreen::SwitchTo(const FString& Name,FString& OutNote)
 void UOKReaderScreen::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
+	if(OKReaderUi::Active().Style.bMakerLayout&&SubMenuHost&&LeftScroll)
+	{
+		MakerSubMenu=Cast<UDreamScrollBox>(UDreamUIBPLibrary::CreateDreamWidgetOfClass(this,UDreamScrollBox::StaticClass()));
+		if(MakerSubMenu)
+		{
+			MakerSubMenu->SetDisplayName(TEXT("MakerSubMenu"));
+			MakerSubMenu->SetSizeDelta(FVector2D::ZeroVector);
+			AddToHost(SubMenuHost,MakerSubMenu,true);
+			if(auto* Slot=MakerSubMenu->GetPanelSlot())Slot->SetVerticalAlignment(EDreamPanelVerticalAlignment::Fill);
+			MakerSubMenu->SetStyleSource(EDreamUIStyleSource::Inline);
+			MakerSubMenu->SetStyle(LeftScroll->GetStyle());
+		}
+	}
 	if(BackToLauncher)BackToLauncher->OnClicked.AddDynamic(this,&UOKReaderScreen::HandleBackToLauncher);
 	if(Tab0)Tab0->OnClicked.AddDynamic(this,&UOKReaderScreen::HandleTab0);
 	if(Tab1)Tab1->OnClicked.AddDynamic(this,&UOKReaderScreen::HandleTab1);
@@ -847,6 +898,52 @@ void UOKReaderScreen::AddToHost(UDreamWidget* Host,UDreamWidget* Child,bool bFil
 	}
 }
 
+void UOKReaderScreen::LoadMakerFaceThumbs(bool bEyes)
+{
+	UOKCharacterController* Owner=Controller.Get();
+	if(!Owner||!Owner->bModelLayout||Owner->bAppearanceBusy)return;
+	const FString Root=Owner->OpenedGameRoot.IsEmpty()?Owner->AppearanceRoot:Owner->OpenedGameRoot;
+	if(Root.IsEmpty())return;
+	if(MakerFaceThumbRoot!=Root)
+	{
+		MakerFaceThumbRoot=Root;
+		MakerFaceThumbPaths.Reset();
+	}
+	TArray<TSharedPtr<FJsonValue>> Keys;
+	const TArray<FString> Targets=bEyes?TArray<FString>{TEXT("eye_white"),TEXT("eye_hi_up"),TEXT("eye_hi_down"),
+		TEXT("pupil0"),TEXT("pupil1"),TEXT("gradation0"),TEXT("gradation1")}:TArray<FString>{TEXT("head"),TEXT("face_detail")};
+	for(const FString& Target:Targets)
+	{
+		const TSharedPtr<FJsonObject> Item=Owner->AppearanceCurrent.FindRef(Target);
+		FString Key;
+		if(!Item||!Item->TryGetStringField(TEXT("item"),Key)||Key.IsEmpty()||MakerFaceThumbPaths.Contains(Key))continue;
+		if(Key.Len()==64&&Algo::AllOf(Key,[](TCHAR Ch){return FChar::IsHexDigit(Ch);}))
+		{
+			const FString Cached=FPaths::ProjectSavedDir()/TEXT("AppearanceEditor/cache/thumbnails")/(Key+TEXT(".png"));
+			if(FPaths::FileExists(Cached))
+			{
+				MakerFaceThumbPaths.Add(Key,Cached);
+				continue;
+			}
+		}
+		MakerFaceThumbPaths.Add(Key,FString());
+		Keys.Add(MakeShared<FJsonValueString>(Key));
+	}
+	if(Keys.IsEmpty())return;
+	auto Request=MakeShared<FJsonObject>();
+	Request->SetStringField(TEXT("action"),TEXT("thumbnails"));
+	Request->SetStringField(TEXT("thumbnail_game_root"),Root);
+	Request->SetArrayField(TEXT("keys"),Keys);
+	Owner->RunAppearanceRequest(Request,[Weak=TWeakObjectPtr<UOKReaderScreen>(this),Root](UOKCharacterController* Active,TSharedPtr<FJsonObject> Result,const FString&)
+	{
+		const FString& ActiveRoot=Active->OpenedGameRoot.IsEmpty()?Active->AppearanceRoot:Active->OpenedGameRoot;
+		if(!Weak.IsValid()||!Result||ActiveRoot!=Root||Weak->MakerFaceThumbRoot!=Root)return;
+		for(const TSharedPtr<FJsonValue>& Thumb:Result->GetArrayField(TEXT("thumbnails")))
+			if(const TSharedPtr<FJsonObject> Row=Thumb->AsObject())
+				Weak->MakerFaceThumbPaths.Add(Row->GetStringField(TEXT("key")),Row->GetStringField(TEXT("path")));
+	});
+}
+
 // Whether a UMG widget sits in the property editor (配件／屬性).
 bool UOKReaderScreen::InPropertyPanel(UWidget* W) const
 {
@@ -917,8 +1014,118 @@ void UOKReaderScreen::Mirror(UWidget* Source,UDreamWidget* Into,bool bInRow)
 {
 	if(!Source||!Into)return;
 	if(Source->IsA<UOKDrawerButton>())return;	// the right panel's drawers show these
+	const FString& UiName=OKReaderUi::Active().Name;
+	const bool bMaker=UiName==TEXT("kk")||UiName==TEXT("kks");
+	const auto SetCellWidth=[](UDreamWidget* Cell,float Width)
+	{
+		Cell->SetWidth(Width);
+		if(auto* Slot=Cell->GetPanelSlot())
+		{
+			Slot->SetMinDesiredSize(FVector2D(Width,Slot->MinDesiredSize.Y));
+			Slot->SetMaxDesiredSize(FVector2D(Width,Slot->MaxDesiredSize.Y));
+		}
+	};
+	UOKCharacterController* Owner=Controller.Get();
+	if(Owner&&bMaker
+		&&(Source->GetParent()==Owner->ShapeBox||Source->IsA<UComboBoxString>()))
+	{
+		const auto* Binding=Owner->BoneSliders.FindByPredicate([Source](const UOKShapeSlider* Slider)
+		{
+			return Slider&&Slider->ModSide&&(Slider->ModSide==Source||Slider->ModRow==Source);
+		});
+		if(Binding)
+		{
+			const UOKShapeSlider* Bone=Binding->Get();
+			UComboBoxString* Side=Bone->ModSide.Get();
+			const bool bCombo=Side==Source;
+			if(bCombo&&Side->GetParent()!=Owner->ShapeBox)return;
+			const FString Path=Bone->ModBone+TEXT(".side.");
+			const FString BothPath=Path+TEXT("Both");
+			bool bGroupShown=false;
+			for(const UDreamWidget* Child:Into->GetChildren())
+			{
+				if(!Child)continue;
+				for(const UDreamWidget* Cell:Child->GetChildren())
+					if(const UOKDreamControl* Control=Cast<UOKDreamControl>(Cell);Control&&Control->PathName==BothPath)
+					{
+						bGroupShown=true;
+						break;
+					}
+				if(bGroupShown)break;
+			}
+			if(!bGroupShown&&IsUmgShown(Source))
+			{
+				TArray<TWeakObjectPtr<UComboBoxString>> Axes;
+				for(const UOKShapeSlider* Slider:Owner->BoneSliders)
+					if(Slider&&Slider->ModSide&&Slider->ModCategory==Bone->ModCategory&&
+						Slider->ModBone==Bone->ModBone&&Slider->ModRight==Bone->ModRight)Axes.AddUnique(Slider->ModSide.Get());
+				UDreamWidget* Row=MakePanel(Into,true,6.f);
+				if(UOKDreamControl* Caption=MakeControl(TEXT("Label"),Row))
+				{
+					Caption->FixedText=TEXT("Side to edit");
+					Caption->SetText(Caption->FixedText);
+					SetCellWidth(Caption,FMath::Max(132.f,CaptionWidth()));
+				}
+				const TCHAR* Names[]={TEXT("Both"),TEXT("Left"),TEXT("Right")};
+				for(int32 Index=0;Index<UE_ARRAY_COUNT(Names);++Index)
+					if(UOKDreamControl* Option=MakeControl(TEXT("Radio"),Row);Option&&Option->Radio)
+					{
+						Option->FixedText=Names[Index];
+						Option->SetText(Names[Index]);
+						Option->SetWidth(0);
+						if(auto* Slot=Option->GetPanelSlot())Slot->SetSizeRule(EDreamPanelSizeRule::Fill);
+						Option->PathName=Path+Names[Index];
+						Option->Pull=[Weak=TWeakObjectPtr<UComboBoxString>(Side),Index](UOKDreamControl& Control)
+						{
+							if(!Weak.IsValid())return;
+							const bool bSelected=Weak->GetSelectedIndex()==Index;
+							if(Control.Radio->GetIsOn()!=bSelected)Control.Radio->SetIsOn(bSelected);
+						};
+						Option->Push=[Weak=TWeakObjectPtr<UOKCharacterController>(Owner),Axes,Index](const FString&,FString&)
+						{
+							if(!Weak.IsValid())return false;
+							{
+								TGuardValue<bool> Guard(Weak->bSyncingBoneControls,true);
+								for(const auto& Axis:Axes)if(Axis.IsValid())Axis->SetSelectedIndex(Index);
+							}
+							Weak->SyncBoneSliders();
+							return true;
+						};
+						Option->PullNow();
+					}
+			}
+			if(bCombo)return;
+		}
+	}
+	if(bMaker&&Owner&&Source->GetParent()==Owner->ShapeBox)
+	{
+		auto* ShapeRow=Cast<UHorizontalBox>(Source);
+		if(ShapeRow&&ShapeRow->GetChildrenCount()>=4)
+		{
+			auto* Shape=Cast<UOKShapeSlider>(ShapeRow->GetChildAt(1));
+			auto* Reset=Cast<UButton>(ShapeRow->GetChildAt(ShapeRow->GetChildrenCount()-1));
+			if(Shape&&Shape->ValueLabel&&Reset)
+			{
+				UDreamWidget* Row=MakePanel(Into,true,6.f);
+				if(!Row)return;
+				Row->SetShown(IsUmgShown(ShapeRow));
+				auto AddFixedCell=[this,Row,SetCellWidth](UWidget* Widget,float Width)
+				{
+					const int32 Before=Row->GetChildren().Num();
+					Mirror(Widget,Row,true);
+					if(Row->GetChildren().Num()==Before)return;
+					SetCellWidth(Row->GetChildren().Last(),Width);
+				};
+				AddFixedCell(ShapeRow->GetChildAt(0),FMath::Max(132.f,CaptionWidth()));
+				Mirror(Shape,Row,true);
+				AddFixedCell(Shape->ValueLabel.Get(),56.f);
+				AddFixedCell(Reset,68.f);
+				return;
+			}
+		}
+	}
 	// The picker's 關閉 would fold the picker away out of the page it is part of.
-	if(UOKCharacterController* Owner=Controller.Get())if(Source==Owner->AppearanceCloseButton)return;
+	if(Owner&&Source==Owner->AppearanceCloseButton)return;
 	if(Source->IsA<UListView>())return;	// the card list has a page of its own
 	auto Place=[&](UOKDreamControl* C,float RowWidth,bool bFill)
 	{
@@ -928,9 +1135,56 @@ void UOKReaderScreen::Mirror(UWidget* Source,UDreamWidget* Into,bool bInRow)
 	// The picture picker's items: a tile with the item's thumbnail (the button's own label is only its caption).
 	// Every tile the same size (a long caption such as 類型 1806 · 模組 widened its tile, so rows held two or three).
 	if(Source->IsA<UOKAppearanceButton>()){if(UOKDreamControl* C=MakeControl(TEXT("PickTile"),Into)){C->Source=Source;if(C->Picture)C->Picture->SetShown(false);if(UDreamPanelSlot* Slot=C->GetPanelSlot()){const FVector2D Tile=OKReaderUi::Active().Style.PickTile;Slot->SetMinDesiredSize(Tile);Slot->SetMaxDesiredSize(Tile);}C->Sync();}return;}
+	if(const UOKPropertySwatch* Swatch=Cast<UOKPropertySwatch>(Source))
+	{
+		UOKDreamControl* C=MakeControl(TEXT("Button"),Into);
+		if(C)C->PathName=TEXT("color_picker.")+Swatch->Prefix;
+		Place(C,42.f,false);
+		return;
+	}
 	if(Source->IsA<UButton>()){UOKDreamControl* C=MakeControl(TEXT("Button"),Into);const FString T=TextIn(Source);Place(C,FMath::Max(56.f,TextWidth(T,20.f)+36.f),false);return;}
 	if(Source->IsA<USlider>()){Place(MakeControl(TEXT("Slider"),Into),0,true);return;}
-	if(Source->IsA<UCheckBox>()){Place(MakeControl(TEXT("Toggle"),Into),FMath::Max(80.f,TextWidth(TextIn(Source),18.f)+56.f),false);return;}
+	if(auto* Check=Cast<UCheckBox>(Source))
+	{
+		const auto* Item=Cast<UOKPageItemToggle>(Check);
+		if(bMaker&&Item&&(Item->Key.StartsWith(TEXT("chara.awnser."))||Item->Key.StartsWith(TEXT("chara.denial."))))
+		{
+			const TWeakObjectPtr<UCheckBox> Weak(Check);
+			for(const bool bValue:{true,false})
+			{
+				const TCHAR* Label=bValue?TEXT("reader.chara.answer_yes"):TEXT("reader.chara.answer_no");
+				auto* Choice=OwnLabel(Label,MakeControl(TEXT("Radio"),Into));
+				if(!Choice||!Choice->Radio)continue;
+				Choice->PathName=Item->Key+(bValue?TEXT(".yes"):TEXT(".no"));
+				Choice->FixedText=OKReaderT(Label);
+				Choice->SetText(Choice->FixedText);
+				Choice->SetWidth(64.f);
+				Choice->Pull=[Weak,bValue](UOKDreamControl& Current)
+				{
+					if(auto* Target=Weak.Get())
+					{
+						Current.SetIsEnabled(Target->GetIsEnabled());
+						const bool bSelected=Target->IsChecked()==bValue;
+						if(Current.Radio->GetIsOn()!=bSelected)Current.Radio->SetIsOn(bSelected);
+					}
+				};
+				Choice->Push=[Weak,bValue](const FString&,FString&)
+				{
+					auto* Target=Weak.Get();
+					if(!Target||!Target->GetIsEnabled())return false;
+					if(Target->IsChecked()!=bValue)
+					{
+						Target->SetIsChecked(bValue);
+						Target->OnCheckStateChanged.Broadcast(bValue);
+					}
+					return true;
+				};
+			}
+			return;
+		}
+		Place(MakeControl(TEXT("Toggle"),Into),FMath::Max(80.f,TextWidth(TextIn(Source),18.f)+56.f),false);
+		return;
+	}
 	// The motion lists run to tens of thousands of entries: a search field above the drop-down narrows it, as the UMG
 	// popup's own search box did.
 	if(Source->IsA<UOKMotionComboBox>())
@@ -957,11 +1211,63 @@ void UOKReaderScreen::Mirror(UWidget* Source,UDreamWidget* Into,bool bInRow)
 	// a "0" field shrank to its digit and long choices wrapped over the next row).
 	const bool bPropertyRow=bInRow&&InPropertyPanel(Source);
 	if(Source->IsA<UComboBoxString>()){Place(MakeControl(TEXT("Choice"),Into),0,true);return;}
+	if(const auto* Pitch=Cast<UOKPageItemSpin>(Source);bMaker&&Pitch&&Pitch->Key==TEXT("chara.voiceRate"))
+	{
+		if(auto* Control=MakeControl(TEXT("Slider"),Into);Control&&Control->Slider)
+		{
+			Control->PathName=TEXT("chara.voiceRate.slider");
+			Control->Slider->SetMinValue(0.f);
+			Control->Slider->SetMaxValue(100.f);
+			Control->Slider->SetStepSize(1.f);
+			if(auto* Slot=Control->GetPanelSlot())Slot->SetSizeRule(EDreamPanelSizeRule::Fill);
+			const TWeakObjectPtr<UOKPageItemSpin> Weak(Cast<UOKPageItemSpin>(Source));
+			Control->Pull=[Weak](UOKDreamControl& Current)
+			{
+				if(auto* Spin=Weak.Get())
+				{
+					Current.SetIsEnabled(Spin->GetIsEnabled());
+					if(!FMath::IsNearlyEqual(Current.Slider->GetValue(),Spin->GetValue()))
+						Current.Slider->SetValue(Spin->GetValue());
+				}
+			};
+			Control->Push=[Weak](const FString& Text,FString&)
+			{
+				auto* Spin=Weak.Get();
+				float Value;
+				if(!Spin||!Spin->GetIsEnabled()||!LexTryParseString(Value,*Text)||!FMath::IsFinite(Value))return false;
+				Value=FMath::RoundToFloat(FMath::Clamp(Value,0.f,100.f));
+				if(!FMath::IsNearlyEqual(Spin->GetValue(),Value))
+				{
+					{
+						TGuardValue<bool> Guard(Spin->bQuiet,true);
+						Spin->SetValue(Value);
+					}
+					Spin->Moved(Value);
+				}
+				return true;
+			};
+			Control->Slider->GetOnMouseCaptureEndEvent().AddWeakLambda(this,[this]()
+			{
+				if(!MakerVoiceWave.IsValid())
+				{
+					FString Error;
+					PlayMakerVoiceSample(Error);
+				}
+			});
+		}
+	}
 	if(Source->IsA<UEditableTextBox>()||Source->IsA<USpinBox>()){UOKDreamControl* C=MakeControl(TEXT("Input"),Into);Place(C,bPropertyRow?0.f:bInRow?84.f:0.f,bPropertyRow);
 		// The UMG field's hint (搜尋名稱、編號或模組來源 ...) as the placeholder: an empty box said nothing.
 		// Copied once, so it keeps the language it was mirrored in: the pair is remembered and copied again
 		// when the language changes (RefreshChromeLabels).
 		if(auto* E=Cast<UEditableTextBox>(Source))if(C&&C->Input&&!E->GetHintText().IsEmpty()){C->Input->SetPlaceholder(E->GetHintText());MirroredHints.Add(TPair<TWeakObjectPtr<UEditableTextBox>,TWeakObjectPtr<UOKDreamControl>>(E,C));}
+		if(const auto* Item=Cast<UOKPageItemText>(Source);C&&C->Input&&Item)
+		{
+			const int32 Limit=OKReaderCharaInfo::TextLimit(Controller.Get(),Item->Key);
+			C->Input->SetMaxLength(Limit);
+			if(Limit>0)
+				if(auto* Slot=C->GetPanelSlot())Slot->SetSizeRule(EDreamPanelSizeRule::Fill);
+		}
 		// 點進一個「值」的框就選起整個值：色碼、數值、路徑都是整個換掉，不是在舊字後面接著打
 		// （2026-12-18 走查 C10：要改色碼得先自己全選刪掉）。
 		if(C&&C->Input)C->Input->SetSelectAllWhenActivateInput(true);
@@ -972,6 +1278,38 @@ void UOKReaderScreen::Mirror(UWidget* Source,UDreamWidget* Into,bool bInRow)
 		const bool bCaption=bInRow&&IsRowCaption(Source);
 		Place(C,bCaption?CaptionWidth():FMath::Min(200.f,TextWidth(TextIn(Source),18.f)+12.f),false);
 		if(!C)return;
+		if(bCaption&&OKReaderUi::Active().Style.bMakerLayout)
+		{
+			const UPanelWidget* Row=Source->GetParent();
+			if(Row->IsA<USizeBox>())Row=Row->GetParent();
+			const UWidget* Value=Row->GetChildAt(1);
+			if(const auto* Size=Cast<USizeBox>(Value))Value=Size->GetChildAt(0);
+			if(const auto* Shape=Cast<UOKShapeSlider>(Value);Shape&&!Shape->bBody&&
+				((Shape->Index>=0&&Shape->Index<6)||(Shape->Index>=47&&Shape->Index<52)))
+			{
+				const FString Id=FString::Printf(TEXT("reader.maker_shape.face_%d"),Shape->Index);
+				C->Source.Reset();
+				C->FixedText=OKReaderT(*Id);
+				C->SetText(C->FixedText);
+				OwnLabel(*Id,C);
+			}
+			else if(Shape&&!Shape->ModBone.IsEmpty())
+			{
+				const bool bOriginalMaker=UiName==TEXT("kk")||UiName==TEXT("kks");
+				if(bOriginalMaker)
+				{
+					for(const FOKBoneControl& Def:OKBoneControls)
+					{
+						if(Shape->ModCategory!=Def.Category||Shape->ModBone!=Def.Bone
+							||Shape->ModRight!=Def.Right||Shape->ModAxis!=Def.Axis)continue;
+						C->Source.Reset();
+						C->FixedText=Def.MakerLabel;
+						C->SetText(C->FixedText);
+						break;
+					}
+				}
+			}
+		}
 		// A caption is the row's name column: the same width on every page (臉, 身子, 屬性, 光影 ...), so the values
 		// start at one x whichever page is shown. A longer name wraps (and the row grows) rather than lose its end --
 		// "物理／頭髮（後髮）" and "（前髮）" differ only there.
@@ -1081,6 +1419,7 @@ void UOKReaderScreen::BuildCategories()
 void UOKReaderScreen::BuildBaseCategories()
 {
 	UOKCharacterController* G=Controller.Get();if(!G)return;
+	MakerCategorySex=G->Selected.Sex;
 	Categories.Reset();
 	// Body and face sliders, grouped as the separators in KKShapeRows group them.
 	auto ShapeGroups=[&](bool bBody,const TArray<FString>& Names)
@@ -1106,8 +1445,8 @@ void UOKReaderScreen::BuildBaseCategories()
 	// Asked for again by SyncAll while the controller is busy: reading the catalog, it opens neither panel.
 	auto Pickers=[this,G](FGroup& Into,const TArray<FString>& Targets,const TArray<FString>& Properties)
 	{
-		if(!Targets.IsEmpty()&&G->AppearancePanel)Into.Sources.Add(G->AppearancePanel.Get());
-		if(!Properties.IsEmpty()&&G->PropertyPanel)Into.Sources.Add(G->PropertyPanel.Get());
+		if(!Targets.IsEmpty()&&G->AppearancePanel)Into.Sources.AddUnique(G->AppearancePanel.Get());
+		if(!Properties.IsEmpty()&&G->PropertyPanel)Into.Sources.AddUnique(G->PropertyPanel.Get());
 		// Without a character in 3D the picker and the detailed editor have nothing to read (both work on the loaded card):
 		// the page says so, and is built again once a character is in (the signature changes).
 		TFunction<void(UDreamWidget*)> BeforeBuild=MoveTemp(Into.Build);
@@ -1143,7 +1482,8 @@ void UOKReaderScreen::BuildBaseCategories()
 	{
 		return TFunction<void()>([Weak=TWeakObjectPtr<UOKCharacterController>(G),Want]()
 		{
-			if(Weak.IsValid())Weak->SelectBoneCategory(Want);
+			if(!Weak.IsValid())return;
+			Weak->SelectBoneCategory(Want);
 		});
 	};
 	// 胸部柔軟度／胸部重量 (shown under 原遊戲參數) go with the breast sliders; the bone rows are what follows the last
@@ -1151,7 +1491,23 @@ void UOKReaderScreen::BuildBaseCategories()
 	TArray<UWidget*> BustRows;
 	for(UOKShapeSlider* S:G->BoneSliders)if(S&&!S->BodyParameter.IsEmpty()&&S->ModRow)BustRows.Add(S->ModRow);
 	TArray<UWidget*> BoneRows;
-	if(G->ShapeBox&&G->ShapeSliders.Num())
+	TArray<UWidget*> MakerBoneRows;
+	if(OKReaderUi::Active().Style.bMakerLayout)
+	{
+		// The original Maker keeps the registered order even for bones absent from a custom rig.
+		for(const UOKShapeSlider* Slider:G->BoneSliders)
+			if(Slider&&Slider->ModRow&&!Slider->ModBone.IsEmpty())
+			{
+				if(Slider->ModSide&&Slider->ModSide->GetParent()==G->ShapeBox)BoneRows.AddUnique(Slider->ModSide.Get());
+				BoneRows.Add(Slider->ModRow.Get());
+				if(Slider->bMakerCategoryBone)
+				{
+					if(Slider->ModSide&&Slider->ModSide->GetParent()==G->ShapeBox)MakerBoneRows.AddUnique(Slider->ModSide.Get());
+					MakerBoneRows.Add(Slider->ModRow.Get());
+				}
+			}
+	}
+	else if(G->ShapeBox&&G->ShapeSliders.Num())
 	{
 		const int32 Last=G->ShapeBox->GetChildIndex(G->ShapeSliders.Last()?G->ShapeSliders.Last()->GetParent():nullptr);
 		for(int32 I=Last+1;Last>=0&&I<G->ShapeBox->GetChildrenCount();++I)
@@ -1205,10 +1561,17 @@ void UOKReaderScreen::BuildBaseCategories()
 			auto BoneSignature=[Weak]()
 			{
 				if(!Weak.IsValid()||!Weak->BoneCategoryCombo)return FString();
-				return Weak->SelectedBoneCategory()+(Weak->BoneAxesCheck&&Weak->BoneAxesCheck->IsChecked()?TEXT("|axes"):TEXT(""));
+				const FString Category=Weak->SelectedBoneCategory();
+				FString Signature=Category+(Weak->BoneAxesCheck&&Weak->BoneAxesCheck->IsChecked()?TEXT("|axes"):TEXT(""));
+				const FString& UiName=OKReaderUi::Active().Name;
+				if(UiName==TEXT("kk")||UiName==TEXT("kks"))
+					for(const UOKShapeSlider* Slider:Weak->BoneSliders)
+						if(Slider&&Slider->ModRow&&(Category==TEXT("bones_all")||Slider->ModCategory==Category))
+							Signature.AppendChar(IsUmgShown(Slider->ModRow)?TCHAR('1'):TCHAR('0'));
+				return Signature;
 			};
 			static const TSet<FString> CategoryFields={TEXT("name"),TEXT("name_id"),TEXT("tab"),TEXT("subs")};
-			static const TSet<FString> SubFields={TEXT("name"),TEXT("name_id"),TEXT("sources"),TEXT("pickers"),TEXT("bone_category"),TEXT("enter"),TEXT("signature"),TEXT("shown_only"),TEXT("builder"),TEXT("own_buttons"),TEXT("needs"),TEXT("items")};
+			static const TSet<FString> SubFields={TEXT("name"),TEXT("name_id"),TEXT("sources"),TEXT("pickers"),TEXT("bone_category"),TEXT("enter"),TEXT("signature"),TEXT("shown_only"),TEXT("builder"),TEXT("own_buttons"),TEXT("needs"),TEXT("items"),TEXT("maker_ui"),TEXT("maker_sex"),TEXT("material_scope"),TEXT("material_scope_kks")};
 			TArray<FCategory> Built;TSet<FString> CategoryNames;
 			TMap<FString,TSharedPtr<FJsonObject>> Registry;	// OKCharacterMCPRegistry::Parameters by key, read when an item first needs it
 			for(int32 CI=0;CI<CategoryList->Num();++CI)
@@ -1237,6 +1600,8 @@ void UOKReaderScreen::BuildBaseCategories()
 					FString Where=FString::Printf(TEXT("%s›subs[%d]"),*CatWhere,SI);
 					if(!(*SubList)[SI]->TryGetObject(SO)){PagesErrors.Add(Where+TEXT("：不是物件"));continue;}
 					const TSharedPtr<FJsonObject>& S=*SO;
+					if(FString MakerUi;S->TryGetStringField(TEXT("maker_ui"),MakerUi)&&MakerUi!=OKReaderUi::Active().Name)continue;
+					if(double Sex;S->TryGetNumberField(TEXT("maker_sex"),Sex)&&Sex!=MakerCategorySex)continue;
 					if(!S->TryGetStringField(TEXT("name"),Out.Name)||Out.Name.IsEmpty()){PagesErrors.Add(Where+TEXT("：沒有 name"));continue;}
 					S->TryGetStringField(TEXT("name_id"),Out.NameId);
 					Where=CatWhere+TEXT("›")+Out.Name;
@@ -1299,7 +1664,9 @@ void UOKReaderScreen::BuildBaseCategories()
 						}
 						else if((*Spec)->TryGetStringField(TEXT("rows"),Value))
 						{
-							const TArray<UWidget*>* Rows=Value==TEXT("bones")?&BoneRows:Value==TEXT("bust")?&BustRows:Value==TEXT("physics")?&PhysicsRows:nullptr;
+							const FString& UiName=OKReaderUi::Active().Name;
+							const bool bStandardMakerPage=(UiName==TEXT("kk")||UiName==TEXT("kks"))&&S->HasField(TEXT("bone_category"));
+							const TArray<UWidget*>* Rows=Value==TEXT("bones")?(bStandardMakerPage?&MakerBoneRows:&BoneRows):Value==TEXT("bust")?&BustRows:Value==TEXT("physics")?&PhysicsRows:nullptr;
 							if(!Rows){Bad(TEXT("不認得的 rows ")+Value+TEXT("（bones／bust／physics）"));continue;}
 							for(UWidget* W:*Rows)Out.Sources.Add(W);
 						}
@@ -1311,6 +1678,7 @@ void UOKReaderScreen::BuildBaseCategories()
 							else if(Value==TEXT("pregnancy_box"))W=G->PregnancyBox.Get();
 							else if(Value==TEXT("style_box"))W=G->StyleBox.Get();
 							else if(Value==TEXT("appearance_panel"))W=G->AppearancePanel.Get();
+							else if(Value==TEXT("accessory_slot_choice"))W=G->AccessorySlotChoice.Get();
 							else if(Value==TEXT("property_panel"))W=G->PropertyPanel.Get();
 							else if(Value==TEXT("inspect_col"))W=G->InspectCol.Get();
 							else if(Value==TEXT("card_col"))W=G->CardCol.Get();
@@ -1349,6 +1717,14 @@ void UOKReaderScreen::BuildBaseCategories()
 								if(UOKCharacterController::BoneCategoryIsBones(Weak->BoneCategoryKeyAt(I))){Weak->BoneCategoryCombo->SetSelectedIndex(I);return;}
 						});
 						else if(Value==TEXT("accessory_slot_scope"))Enter.Add([this,Weak](){if(!Weak.IsValid())return;WantedTargets=TArray<FString>{Weak->AccessorySlotScope()};ApplyWantedScopes();});
+						else if(Value==TEXT("maker_accessory_slot_scope"))Enter.Add([this,Weak]()
+						{
+							if(!Weak.IsValid())return;
+							WantedTargets=TArray<FString>{Weak->AccessorySlotScope()};
+							WantedProperties=TArray<FString>{TEXT("accessory"),TEXT("飾品")};
+							ApplyWantedScopes();
+						});
+						else if(Value==TEXT("accessory_transfer_scope"))Enter.Add([this,Weak](){if(!Weak.IsValid())return;WantedTargets=TArray<FString>{Weak->AccessorySlotScope()};WantedProperties=TArray<FString>{TEXT("accessory")};ApplyWantedScopes();});
 						else if(Value==TEXT("all_properties"))Enter.Add([this](){WantedProperties=TArray<FString>();ApplyWantedScopes();});
 						else if(Value==TEXT("show_inspect_col"))Enter.Add([Weak](){if(Weak.IsValid()&&Weak->InspectCol)Weak->InspectCol->SetVisibility(ESlateVisibility::SelfHitTestInvisible);});
 						else Bad(TEXT("不認得的 enter ")+Value);
@@ -1363,10 +1739,10 @@ void UOKReaderScreen::BuildBaseCategories()
 					if(S->HasField(TEXT("shown_only"))&&!S->TryGetBoolField(TEXT("shown_only"),Out.bShownOnly))Bad(TEXT("shown_only 要是 true／false"));
 					if(S->TryGetStringField(TEXT("builder"),Value))
 					{
-						if(Value==TEXT("eye_overlays"))
+						if(Value==TEXT("eye_overlays")||Value==TEXT("skin_overlays"))
 						{
-							Out.Signature=[G](){return FString::Printf(TEXT("%d|%d|%d|%d|%s"),G->bModelLayout?1:0,G->bLoadInFlight?1:0,G->EyeOverlayGeneration,G->bEyeOverlayBusy?1:0,*G->EyeOverlayStatus);};
-							Out.Build=[this](UDreamWidget* Page){BuildEyeOverlayPage(Page);};
+							Out.Signature=[G](){return FString::Printf(TEXT("%d|%d|%d|%d|%d|%d|%s"),G->bModelLayout?1:0,G->bLoadInFlight?1:0,G->EyeOverlayGeneration,G->bEyeOverlayBusy?1:0,G->bAppearanceBusy?1:0,G->OutfitIndex,*G->EyeOverlayStatus);};
+							Out.Build=[this,bSkin=Value==TEXT("skin_overlays")](UDreamWidget* Page){BuildEyeOverlayPage(Page,bSkin);};
 						}
 						else if(Value==TEXT("game_root"))Out.Build=[this](UDreamWidget* Page){BuildGameRootPage(Page);};
 						else if(Value==TEXT("ui_rate"))Out.Build=[this](UDreamWidget* Page){BuildUIRatePage(Page);};
@@ -1378,22 +1754,481 @@ void UOKReaderScreen::BuildBaseCategories()
 						{
 							// Rebuilt when the slot, the last message or one of the three step sizes changes -- the page
 							// shows which step is on, so it has to follow it.
-							Out.Signature=[G](){return FString::Printf(TEXT("%d|%s|%g|%g|%g"),G->AccessorySlot,*G->AccessoryOpStatus,OKReaderAccessoryOps::Step(0),OKReaderAccessoryOps::Step(1),OKReaderAccessoryOps::Step(2));};
+							Out.Signature=[G]()
+							{
+								int32 Fine=0;
+								for(int32 Group=0;Group<2;++Group)for(int32 Kind=0;Kind<2;++Kind)
+									if(OKReaderAccessoryOps::FineStepOn(G,Group,Kind))Fine|=1<<(2*Group+Kind);
+								return FString::Printf(TEXT("%d|%d|%d|%d|%s|%g|%g|%g|%d|%d"),G->AccessorySlot,G->LoadGeneration,G->PropertyGeneration,
+									G->bPropertyBusy,*G->AccessoryOpStatus,OKReaderAccessoryOps::Step(0),OKReaderAccessoryOps::Step(1),OKReaderAccessoryOps::Step(2),
+									OKReaderAccessoryOps::HasMakerAdditions(G),Fine);
+							};
 							Out.Build=[this](UDreamWidget* Page){BuildAccessoryMovePage(Page);};
+						}
+						else if(Value==TEXT("maker_accessory_colors"))
+						{
+							Out.Signature=[G](){return FString::Printf(TEXT("%d|%d|%d|%d|%d"),
+								G->AccessorySlot,G->PropertyGeneration,G->bPropertyBusy,G->LoadGeneration,G->AppearancePageGeneration);};
+							Out.Build=[this](UDreamWidget* Page){BuildMakerAccessoryColors(Page);};
 						}
 						else if(Value==TEXT("outfit_copy"))
 						{
 							Out.Signature=[G](){return FString::Printf(TEXT("%d|%d|%s"),G->OutfitIndex,G->Selected.Outfits.Num(),*G->AccessoryOpStatus);};
 							Out.Build=[this](UDreamWidget* Page){BuildOutfitCopyPage(Page);};
 						}
+						else if(Value==TEXT("maker_accessory_copy"))
+						{
+							Out.Signature=[G](){return FString::Printf(TEXT("%d|%d"),G->SelectedIndex,G->Selected.Outfits.Num());};
+							Out.Build=[this](UDreamWidget* Page){BuildMakerAccessoryCopyPage(Page);};
+						}
 						else if(Value==TEXT("card_face"))
 						{
-							Out.Signature=[G](){return FString::Printf(TEXT("%d|%s|%d"),G->bCardFaceBusy?1:0,*G->CardFaceStatus,G->Selected.Header.PreviewPng.Num());};
+							Out.Signature=[G](){return FString::Printf(TEXT("%d|%s|%d|%d"),G->bCardFaceBusy?1:0,*G->CardFaceStatus,G->Selected.Header.PreviewPng.Num(),G->Selected.Header.FacePng.Num());};
 							Out.Build=[this](UDreamWidget* Page){BuildCardFacePage(Page);};
 						}
 						// 原作編輯器那幾頁自己的按鈕與開關，和手寫那條路用同一份（OKReaderPageBuilders.cpp）。
 						else if(Value==TEXT("pupil_copy"))Out.Build=[this](UDreamWidget* Page){BuildPupilCopyButtons(Page);};
+						else if(Value==TEXT("maker_eye"))
+						{
+							Out.Build=[this](UDreamWidget* Page){BuildMakerEyePage(Page);};
+							Out.Signature=[this](){return MakerEyeSignature();};
+							auto BeforeEyePage=MoveTemp(Out.OnEnter);
+							Out.OnEnter=[this,BeforeEyePage](){if(BeforeEyePage)BeforeEyePage();EnterMakerEyePage();};
+						}
+						else if(Value==TEXT("maker_eyeline")||Value==TEXT("maker_lash_up")||
+							Value==TEXT("maker_lash_down")||Value==TEXT("maker_hair_gloss")||
+							Value==TEXT("maker_eyebrow")||Value==TEXT("maker_mouth"))
+						{
+							const bool bEyeLine=Value==TEXT("maker_eyeline");
+							const bool bEyebrow=Value==TEXT("maker_eyebrow");
+							const bool bMouth=Value==TEXT("maker_mouth");
+							TArray<FString> Targets;
+							if(bEyeLine||Value==TEXT("maker_lash_up"))Targets.Add(TEXT("eyeline_up"));
+							if(bEyeLine||Value==TEXT("maker_lash_down"))Targets.Add(TEXT("eyeline_down"));
+							if(Value==TEXT("maker_hair_gloss"))Targets.Add(TEXT("hair_gloss"));
+							if(bEyebrow)Targets.Add(TEXT("eyebrow"));
+							if(bMouth)Targets.Add(TEXT("lipline"));
+							TArray<FString> Properties;
+							if(bEyeLine)Properties={TEXT("face.eyelineColor")};
+							if(bEyebrow)Properties={TEXT("face.eyebrowColor"),TEXT("face.foregroundEyebrow")};
+							if(bMouth)Properties={TEXT("face.lipLineColor"),TEXT("face.lipGlossPower"),TEXT("face.doubleTooth")};
+							auto BeforeSelector=MoveTemp(Out.OnEnter);
+							Out.OnEnter=[this,BeforeSelector,Targets,Properties]()
+							{
+								if(BeforeSelector)BeforeSelector();
+								WantedTargets=TArray<FString>{TEXT("=")+(MakerFacePicker.IsEmpty()?Targets[0]:MakerFacePicker)};
+								if(!Properties.IsEmpty())WantedProperties=Properties;
+								ApplyWantedScopes();
+							};
+							Out.Build=[this,Weak,Targets,bEyeLine,bEyebrow,bMouth](UDreamWidget* Page)
+							{
+								if(!Weak.IsValid()||!Weak->bModelLayout)return;
+								static const TMap<FString,const TCHAR*> Labels={
+									{TEXT("eyeline_up"),TEXT("reader.appearance.eyeline_up")},
+									{TEXT("eyeline_down"),TEXT("reader.appearance.eyeline_down")},
+									{TEXT("hair_gloss"),TEXT("reader.appearance.hair_gloss")},
+									{TEXT("eyebrow"),TEXT("reader.appearance.eyebrow")},
+									{TEXT("lipline"),TEXT("reader.appearance.lipline")}};
+								for(const FString& Target:Targets)
+								{
+									FString Caption=OKReaderT(Labels.FindChecked(Target));
+									if(const auto Current=Weak->AppearanceCurrent.FindRef(Target))
+									{
+										FString Name;
+										if(Current->TryGetStringField(TEXT("name"),Name)&&!Name.IsEmpty())Caption+=TEXT(" — ")+Name;
+									}
+									if(auto* Button=MakeOwnButton(Page,Caption,[this,Target]()
+									{
+										MakerFacePicker=MakerFacePicker==Target?FString():Target;
+										ShowCategory(Category,Sub);
+									}))Button->PathName=TEXT("maker.asset.")+Target;
+									if(MakerFacePicker==Target&&Weak->AppearanceTargetKey==Target)Mirror(Weak->AppearancePanel.Get(),Page,false);
+								}
+								if(bEyeLine)BuildMakerRgb(Page,TEXT("face.eyelineColor"),{},TEXT("reader.prop.eyelineColor"));
+								if(bEyebrow)
+								{
+									BuildMakerRgb(Page,TEXT("face.eyebrowColor"),{},TEXT("reader.prop.eyebrowColor"));
+									BuildMakerForeground(Page,TEXT("face.foregroundEyebrow"),TEXT("reader.prop.foregroundEyebrow"),TEXT("maker.eyebrow.foreground"));
+								}
+								if(bMouth)
+								{
+									BuildMakerRgb(Page,TEXT("face.lipLineColor"),{},TEXT("reader.prop.lipLineColor"));
+									if(MakerEyeColour==TEXT("face.lipLineColor"))
+										BuildMakerRate(Page,TEXT("face.lipLineColor.3"),TEXT("reader.sub.maker_mole_alpha"));
+									BuildMakerRate(Page,TEXT("face.lipGlossPower"),TEXT("reader.prop.lipGlossPower"));
+									BuildMakerDoubleTooth(Page);
+								}
+							};
+							auto BeforeSignature=MoveTemp(Out.Signature);
+							Out.Signature=[Weak,BeforeSignature,Targets]()
+							{
+								FString Signature=BeforeSignature?BeforeSignature():FString();
+								if(!Weak.IsValid())return Signature;
+								Signature+=FString::Printf(TEXT("|%d:%d:%d:%d"),Weak->bAppearanceBusy,Weak->AppearancePageGeneration,Weak->PropertyGeneration,Weak->bPropertyBusy);
+								for(const FString& Target:Targets)
+									if(const auto Current=Weak->AppearanceCurrent.FindRef(Target))
+									{
+										FString Item;
+										Current->TryGetStringField(TEXT("item"),Item);
+										Signature+=TEXT("|")+Item;
+									}
+								return Signature;
+							};
+						}
+						else if(Value==TEXT("maker_cheek_rate"))
+						{
+							const int32 Native=FaceShapes.IsValidIndex(2)?FaceShapes[2].Sources.Num():0;
+							Out.Build=[this,Native,Rows=MoveTemp(Out.Sources)](UDreamWidget* Page)
+							{
+								for(int32 I=0;I<Rows.Num();++I)
+								{
+									if(I==Native)BuildMakerRate(Page,TEXT("face.cheekGlossPower"),TEXT("reader.prop.cheekGlossPower"));
+									if(Rows[I].IsValid()&&IsUmgShown(Rows[I].Get()))Mirror(Rows[I].Get(),Page,false);
+								}
+								if(Rows.Num()<=Native)BuildMakerRate(Page,TEXT("face.cheekGlossPower"),TEXT("reader.prop.cheekGlossPower"));
+							};
+							auto EnterBeforeRate=MoveTemp(Out.OnEnter);
+							Out.OnEnter=[this,EnterBeforeRate]()
+							{
+								if(EnterBeforeRate)EnterBeforeRate();
+								WantedProperties=TArray<FString>{TEXT("face.cheekGlossPower")};
+								ApplyWantedScopes();
+							};
+						}
+						else if(Value==TEXT("maker_nails"))
+						{
+							Out.Build=[this](UDreamWidget* Page)
+							{
+								BuildMakerRgb(Page,TEXT("body.nailColor"),{},TEXT("reader.prop.nailColor"));
+								BuildMakerRate(Page,TEXT("body.nailGlossPower"),TEXT("reader.prop.nailGlossPower"));
+							};
+							Out.OnEnter=[this]()
+							{
+								WantedProperties=TArray<FString>{TEXT("body.nail")};
+								ApplyWantedScopes();
+							};
+						}
+						else if(Value==TEXT("maker_body_paint"))
+						{
+							Out.Build=[this,Weak](UDreamWidget* Page)
+							{
+								if(!Weak.IsValid()||!Weak->bModelLayout)return;
+								for(int32 Layer=0;Layer<2;++Layer)
+								{
+									const FString Number=FString::FromInt(Layer);
+									const auto Picker=[this,Page,Weak,Layer](const FString& Target,const TCHAR* LabelId)
+									{
+										FString Caption=OKReaderMsg(LabelId,OKReaderArgs(TEXT("n"),FString::FromInt(Layer+1)));
+										if(const auto Current=Weak->AppearanceCurrent.FindRef(Target))
+											if(FString Name;Current->TryGetStringField(TEXT("name"),Name)&&!Name.IsEmpty())Caption+=TEXT(" — ")+Name;
+										if(auto* Button=MakeOwnButton(Page,Caption,[this,Target]()
+										{
+											MakerFacePicker=MakerFacePicker==Target?FString():Target;
+											ShowCategory(Category,Sub);
+										}))Button->PathName=TEXT("maker.paint.")+Target;
+										if(MakerFacePicker==Target&&Weak->AppearanceTargetKey==Target)Mirror(Weak->AppearanceGrid.Get(),Page,false);
+									};
+									Picker(TEXT("bodypaint")+Number,TEXT("reader.appearance.bodypaint"));
+									const FString Colour=TEXT("body.paintColor.")+Number;
+									BuildMakerRgb(Page,Colour,{},TEXT("reader.prop.paintColor"));
+									BuildMakerRate(Page,Colour+TEXT(".3"),TEXT("reader.sub.maker_mole_alpha"));
+									Picker(TEXT("bodypaint_layout") + Number,TEXT("reader.appearance.bodypaint_layout"));
+									const TCHAR* Labels[]={TEXT("reader.sub.maker_mole_x"),TEXT("reader.sub.maker_mole_y"),TEXT("reader.prop.rotate"),TEXT("reader.sub.maker_mole_scale")};
+									for(int32 Axis=0;Axis<UE_ARRAY_COUNT(Labels);++Axis)
+										BuildMakerRate(Page,TEXT("body.paintLayout.")+Number+TEXT(".")+FString::FromInt(Axis),Labels[Axis]);
+								}
+							};
+							Out.OnEnter=[this]()
+							{
+								WantedTargets=TArray<FString>{TEXT("=")+(MakerFacePicker.StartsWith(TEXT("bodypaint"))?MakerFacePicker:TEXT("bodypaint0"))};
+								WantedProperties=TArray<FString>{TEXT("body.paint")};
+								ApplyWantedScopes();
+							};
+							Out.Signature=[Weak]()
+							{
+								return Weak.IsValid()?FString::Printf(TEXT("%d|%d|%d"),Weak->AppearancePageGeneration,Weak->bAppearanceBusy,Weak->bAppearanceThumbBusy):FString();
+							};
+						}
+						else if(Value==TEXT("maker_all_face_shapes"))
+						{
+							Out.Build=[this,Weak](UDreamWidget* Page)
+							{
+								if(!Weak.IsValid())return;
+								BuildMakerAllFaceShapes(Page);
+								for(int32 Index=0;Index<52;++Index)
+									if(const auto* Match=Weak->ShapeSliders.FindByPredicate([Index](const auto& Slider)
+										{return Slider&&!Slider->bBody&&Slider->ModBone.IsEmpty()&&Slider->Index==Index;}))
+										if(auto* Row=(*Match)->GetParent())Mirror(Row,Page,false);
+							};
+						}
+						else if(Value==TEXT("maker_makeup"))
+						{
+							Out.Build=[this](UDreamWidget* Page){BuildMakerMakeup(Page);};
+							Out.OnEnter=[this]()
+							{
+								WantedTargets=TArray<FString>{TEXT("=")+(MakerFacePicker.IsEmpty()?TEXT("eyeshadow"):MakerFacePicker)};
+								WantedProperties=TArray<FString>{TEXT("face.baseMakeup")};
+								ApplyWantedScopes();
+							};
+							Out.Signature=[Weak]()
+							{
+								return Weak.IsValid()?FString::Printf(TEXT("%d|%d|%d|%d"),Weak->AppearancePageGeneration,Weak->PropertyGeneration,Weak->bAppearanceBusy,Weak->bPropertyBusy):FString();
+							};
+						}
+						else if(Value==TEXT("maker_mole"))
+						{
+							Out.Build=[this,Weak](UDreamWidget* Page)
+							{
+								if(!Weak.IsValid()||!Weak->bModelLayout)return;
+								const auto Picker=[this,Page,Weak](const FString& Target,const FString& LabelId)
+								{
+									FString Caption=OKReaderT(LabelId);
+									if(const auto Current=Weak->AppearanceCurrent.FindRef(Target))
+									{
+										FString Name;
+										if(Current->TryGetStringField(TEXT("name"),Name)&&!Name.IsEmpty())Caption+=TEXT(" — ")+Name;
+									}
+									if(auto* Button=MakeOwnButton(Page,Caption,[this,Target]()
+									{
+										MakerFacePicker=MakerFacePicker==Target?FString():Target;
+										ShowCategory(Category,Sub);
+									}))Button->PathName=TEXT("maker.face.")+Target;
+									if(MakerFacePicker==Target&&Weak->AppearanceTargetKey==Target)
+									{
+										if(Target==TEXT("mole_layout"))Mirror(Weak->AppearanceGrid.Get(),Page,false);
+										else Mirror(Weak->AppearancePanel.Get(),Page,false);
+									}
+								};
+								Picker(TEXT("mole"),TEXT("reader.appearance.mole"));
+								BuildMakerRgb(Page,TEXT("face.moleColor"),{},TEXT("reader.prop.moleColor"));
+								if(MakerEyeColour==TEXT("face.moleColor"))BuildMakerRate(Page,TEXT("face.moleColor.3"),TEXT("reader.sub.maker_mole_alpha"));
+								BuildMakerRate(Page,TEXT("face.moleLayout.0"),TEXT("reader.sub.maker_mole_x"));
+								BuildMakerRate(Page,TEXT("face.moleLayout.1"),TEXT("reader.sub.maker_mole_y"));
+								BuildMakerRate(Page,TEXT("face.moleLayout.3"),TEXT("reader.sub.maker_mole_scale"));
+								Picker(TEXT("mole_layout"),TEXT("reader.appearance.mole_layout"));
+							};
+							Out.OnEnter=[this]()
+							{
+								WantedTargets=TArray<FString>{TEXT("=")+(MakerFacePicker.IsEmpty()?TEXT("mole"):MakerFacePicker)};
+								WantedProperties=TArray<FString>{TEXT("face.mole")};
+								ApplyWantedScopes();
+							};
+							Out.Signature=[Weak]()
+							{
+								if(!Weak.IsValid())return FString();
+								const auto Current=Weak->AppearanceCurrent.FindRef(TEXT("mole"));
+								FString Item;
+								if(Current)Current->TryGetStringField(TEXT("item"),Item);
+								return Item+FString::Printf(TEXT("|%d:%d:%d:%d"),Weak->bAppearanceBusy,Weak->AppearancePageGeneration,
+									Weak->PropertyGeneration,Weak->bPropertyBusy);
+							};
+						}
+						else if(Value==TEXT("maker_body_all"))
+						{
+							const int32 Native=BodyShapes.IsValidIndex(0)?BodyShapes[0].Sources.Num():0;
+							Out.Build=[this,Weak,Native,Rows=MoveTemp(Out.Sources)](UDreamWidget* Page)
+							{
+								if(!Weak.IsValid()||!Weak->bModelLayout)return;
+								for(int32 I=0;I<FMath::Min(Native,Rows.Num());++I)if(Rows[I].IsValid()&&IsUmgShown(Rows[I].Get()))Mirror(Rows[I].Get(),Page,false);
+								const auto* BoneType=Weak->EditorProperties.FindByPredicate([](const auto& Row)
+								{return Row->GetStringField(TEXT("key"))==TEXT("body.typeBone");});
+								if(BoneType)
+								{
+									UDreamWidget* Line=MakePanel(Page,true,4.f);
+									if(auto* Label=MakeControl(TEXT("Label"),Line))
+									{
+										Label->FixedText=OKReaderT(TEXT("reader.sub.maker_bone_type"));
+										Label->SetText(Label->FixedText);Label->SetWidth(124.f);
+									}
+									const int32 Current=(*BoneType)->GetIntegerField(TEXT("value"));
+									const TCHAR* Labels[]={TEXT("reader.sub.maker_bone_type1"),TEXT("reader.sub.maker_bone_type2")};
+									for(int32 I=0;I<2;++I)if(auto* Radio=MakeControl(TEXT("Radio"),Line);Radio&&Radio->Radio)
+									{
+										Radio->FixedText=OKReaderT(Labels[I]);Radio->SetText(Radio->FixedText);
+										Radio->PathName=FString::Printf(TEXT("body.typeBone.%d"),I);
+										Radio->SetWidth(82.f);
+										Radio->Radio->SetIsOn(I==Current);
+										Radio->Pull=[I,Current](UOKDreamControl& Control)
+										{
+											if(Control.Radio->GetIsOn()!=(I==Current))Control.Radio->SetIsOn(I==Current);
+										};
+										Radio->Push=[Weak,I,Current](const FString&,FString& Error)
+										{
+											if(!Weak.IsValid())return false;
+											if(I==Current)return true;
+											auto Edit=MakeShared<FJsonObject>();
+											Edit->SetStringField(TEXT("key"),TEXT("body.typeBone"));
+											Edit->SetNumberField(TEXT("value"),I);
+											const TArray<TSharedPtr<FJsonValue>> Edits={MakeShared<FJsonValueObject>(Edit)};
+											Error=Weak->ApplyCardAction(TEXT("properties_apply"),{},{{TEXT("edits"),MakeShared<FJsonValueArray>(Edits)},
+												{TEXT("raw_card"),MakeShared<FJsonValueBoolean>(!Weak->bIndependentCards)}});
+											return Error.IsEmpty();
+										};
+									}
+								}
+								FString Caption=OKReaderT(TEXT("reader.appearance.body_detail"));
+								if(const auto Current=Weak->AppearanceCurrent.FindRef(TEXT("body_detail")))
+								{
+									FString Name;
+									if(Current->TryGetStringField(TEXT("name"),Name)&&!Name.IsEmpty())Caption+=TEXT(" — ")+Name;
+								}
+								if(auto* Button=MakeOwnButton(Page,Caption,[this]()
+								{
+									MakerFacePicker=MakerFacePicker==TEXT("body_detail")?FString():TEXT("body_detail");
+									ShowCategory(Category,Sub);
+								}))Button->PathName=TEXT("maker.body.detail_kind");
+								if(MakerFacePicker==TEXT("body_detail"))Mirror(Weak->AppearancePanel.Get(),Page,false);
+								BuildMakerRate(Page,TEXT("body.detailPower"),TEXT("reader.prop.detailPower"));
+								BuildMakerRgb(Page,TEXT("body.skinMainColor"),{},TEXT("reader.prop.skinMainColor"));
+								BuildMakerRgb(Page,TEXT("body.skinSubColor"),{},TEXT("reader.prop.skinSubColor"));
+								BuildMakerRate(Page,TEXT("body.skinGlossPower"),TEXT("reader.prop.skinGlossPower"));
+								const auto* DrawLine=Weak->EditorProperties.FindByPredicate([](const auto& Row)
+								{return Row->GetStringField(TEXT("key"))==TEXT("body.drawAddLine");});
+								if(DrawLine)
+									if(auto* Button=MakeOwnToggle(Page,OKReaderT(TEXT("reader.prop.drawAddLine")),(*DrawLine)->GetBoolField(TEXT("value")),[Weak](bool bOn)
+									{
+										if(!Weak.IsValid())return;
+										auto Edit=MakeShared<FJsonObject>();
+										Edit->SetStringField(TEXT("key"),TEXT("body.drawAddLine"));Edit->SetBoolField(TEXT("value"),bOn);
+										const TArray<TSharedPtr<FJsonValue>> Edits={MakeShared<FJsonValueObject>(Edit)};
+										const FString Error=Weak->ApplyCardAction(TEXT("properties_apply"),{},{{TEXT("edits"),MakeShared<FJsonValueArray>(Edits)},
+											{TEXT("raw_card"),MakeShared<FJsonValueBoolean>(!Weak->bIndependentCards)}});
+										if(!Error.IsEmpty())Weak->ScreenNote(72,6.f,FColor::Orange,Error);
+									}))Button->PathName=TEXT("body.drawAddLine");
+								for(int32 I=Native;I<Rows.Num();++I)if(Rows[I].IsValid()&&IsUmgShown(Rows[I].Get()))Mirror(Rows[I].Get(),Page,false);
+							};
+							auto BeforeBodyPage=MoveTemp(Out.OnEnter);
+							Out.OnEnter=[this,BeforeBodyPage]()
+							{
+								if(BeforeBodyPage)BeforeBodyPage();
+								WantedTargets=TArray<FString>{TEXT("=body_detail")};
+								WantedProperties=TArray<FString>{TEXT("body.typeBone"),TEXT("body.detailPower"),TEXT("body.skin"),TEXT("body.drawAddLine")};
+								ApplyWantedScopes();
+							};
+							auto BodyBoneSignature=MoveTemp(Out.Signature);
+							Out.Signature=[Weak,BodyBoneSignature]()
+							{
+								FString Signature=BodyBoneSignature?BodyBoneSignature():FString();
+								if(!Weak.IsValid())return Signature;
+								const auto Current=Weak->AppearanceCurrent.FindRef(TEXT("body_detail"));
+								FString Item;
+								if(Current)Current->TryGetStringField(TEXT("item"),Item);
+								return Signature+TEXT("|")+Item+FString::Printf(TEXT("|%d:%d"),Weak->bAppearanceBusy,Weak->AppearancePageGeneration);
+							};
+						}
+						else if(Value==TEXT("maker_face_all"))
+						{
+							Out.Build=[this,Weak,Rows=MoveTemp(Out.Sources)](UDreamWidget* Page)
+							{
+								UOKCharacterController* Owner=Weak.Get();
+								if(!Owner)return;
+								LoadMakerFaceThumbs();
+								const bool bEditable=Owner->bModelLayout;
+								auto Picker=[&](const TCHAR* Key,const TCHAR* LabelId)
+								{
+									FString Label=OKReaderT(LabelId),ItemKey;
+									if(const TSharedPtr<FJsonObject>* Current=Owner->AppearanceCurrent.Find(Key);Current&&Current->IsValid())
+									{
+										FString Name;
+										if((*Current)->TryGetStringField(TEXT("name"),Name)&&!Name.IsEmpty())Label+=TEXT(" — ")+Name;
+										(*Current)->TryGetStringField(TEXT("item"),ItemKey);
+									}
+									UDreamWidget* Row=MakePanel(Page,true,4.f);
+									if(UOKDreamControl* Button=MakeOwnButton(Row,Label,[this,Key]()
+									{
+										if(!Controller.IsValid()||!Controller->bModelLayout)return;
+										MakerFacePicker=MakerFacePicker==Key?FString():FString(Key);
+										ShowCategory(Category,Sub);
+									}))
+									{
+										Button->PathName=FString(TEXT("maker.face."))+Key;
+										if(Button->Button)Button->Button->SetIsEnabled(bEditable);
+										if(auto* Slot=Button->GetPanelSlot())Slot->SetSizeRule(EDreamPanelSizeRule::Fill);
+									}
+									if(UTexture2D* Texture=Owner->EyeOverlayThumb(MakerFaceThumbPaths.FindRef(ItemKey)))
+										if(UOKDreamControl* Icon=MakeControl(TEXT("Image"),Row))
+										{
+											Icon->SetSizeDelta(FVector2D(34.f,34.f));
+											if(auto* Slot=Icon->GetPanelSlot()){Slot->SetMinDesiredSize(FVector2D(34.f,34.f));Slot->SetMaxDesiredSize(FVector2D(34.f,34.f));}
+											if(Icon->Picture)if(UDreamImage* Image=Cast<UDreamImage>(Icon->Picture->GetVisual()))
+											{
+												FDreamUIImageBrush Brush=Image->GetBrush();
+												Brush.SetResourceObject(Texture);
+												Image->SetBrush(Brush);
+											}
+										}
+									if(MakerFacePicker==Key)Mirror(Owner->AppearancePanel,Page,false);
+								};
+								Picker(TEXT("head"),TEXT("reader.sub.maker_head_kind"));
+								if(UOKDreamControl* Reset=MakeOwnButton(Page,OKReaderT(TEXT("reader.sub.maker_face_preset")),
+									[Weak](){if(Weak.IsValid()&&Weak->bModelLayout)Weak->ApplyAppearanceItem(TEXT("__reset_face_preset"));}))
+								{
+									Reset->PathName=TEXT("maker.face.reset_preset");
+									if(Reset->Button)Reset->Button->SetIsEnabled(bEditable);
+								}
+								for(const TWeakObjectPtr<UWidget>& Row:Rows)Mirror(Row.Get(),Page,false);
+								Picker(TEXT("face_detail"),TEXT("reader.sub.maker_face_detail_kind"));
+								BuildMakerRate(Page,TEXT("face.detailPower"),TEXT("reader.sub.maker_face_detail_power"));
+								for(const auto& Scope:{TPair<const TCHAR*,const TCHAR*>{TEXT("body"),TEXT("Material Editor (Body)")},
+									{TEXT("face"),TEXT("Material Editor (Face)")},{TEXT("all"),TEXT("Material Editor (All)")}})
+								{
+									if(UOKDreamControl* Entry=MakeOwnButton(Page,Scope.Value,[this,Filter=FString(Scope.Key)]()
+									{
+										if(!Controller.IsValid()||!Controller->bModelLayout)return;
+										MakerFaceMaterialScope=MakerFaceMaterialScope==Filter?FString():Filter;
+										if(!MakerFaceMaterialScope.IsEmpty())TexturesEnter();
+										ShowCategory(Category,Sub);
+									}))
+									{
+										Entry->PathName=FString(TEXT("maker.face.material."))+Scope.Key;
+										if(Entry->Button)Entry->Button->SetIsEnabled(bEditable);
+									}
+								}
+								if(!MakerFaceMaterialScope.IsEmpty())BuildMakerMaterialPage(Page,MakerFaceMaterialScope);
+							};
+							Out.OnEnter=[this]()
+							{
+								if(Controller.IsValid())Controller->SelectBoneCategory(TEXT("game_params"));
+								// Fetch the head and detail catalogue for their closed selectors as well.
+								WantedTargets=TArray<FString>{MakerFacePicker.IsEmpty()?FString(TEXT("head")):MakerFacePicker};
+								WantedProperties=TArray<FString>{TEXT("face.detailPower")};
+								ApplyWantedScopes();
+							};
+							Out.Signature=[this,Weak]()
+							{
+								const UOKCharacterController* Owner=Weak.Get();
+								if(!Owner)return FString();
+								FString Signature=Owner->bModelLayout?TEXT("3d"):TEXT("none");
+								Signature+=TEXT("|")+(Owner->OpenedGameRoot.IsEmpty()?Owner->AppearanceRoot:Owner->OpenedGameRoot)
+									+FString::Printf(TEXT("|%d"),Owner->bAppearanceBusy);
+								for(const TCHAR* Key:{TEXT("head"),TEXT("face_detail")})
+									if(const TSharedPtr<FJsonObject>* Current=Owner->AppearanceCurrent.Find(Key);Current&&Current->IsValid())
+									{
+										FString Name;
+										if((*Current)->TryGetStringField(TEXT("name"),Name))Signature+=TEXT("|")+Name;
+										FString Item;
+										if((*Current)->TryGetStringField(TEXT("item"),Item))
+											Signature+=TEXT("|")+Item+TEXT("|")+MakerFaceThumbPaths.FindRef(Item);
+									}
+								if(!MakerFaceMaterialScope.IsEmpty())Signature+=TEXT("|")+TexturesSignature()+TEXT("|")+MakerMaterialName+
+									FString::Printf(TEXT("|%d|%d|%d|%d"),Owner->LoadGeneration,Owner->bAppearanceBusy,Owner->bPropertyBusy,Owner->bLoadInFlight);
+								Signature+=FString::Printf(TEXT("|p%d:%d:%d"),Owner->PropertyGeneration,Owner->EditorProperties.Num(),Owner->bPropertyBusy?1:0);
+								return Signature;
+							};
+						}
 						else if(Value==TEXT("hair_slot_settings"))Out.Build=[this](UDreamWidget* Page){BuildHairSlotSettings(Page);};
+						else if(Value==TEXT("maker_files"))
+						{
+							Out.Signature=[G](){return G->Entries.IsValidIndex(G->SelectedIndex) ? FString::FromInt(G->SelectedIndex) : FString();};
+							Out.Build=[this](UDreamWidget* Page){BuildMakerFiles(Page);};
+						}
+						else if(Value==TEXT("maker_material_hair")||Value==TEXT("maker_material_clothes")||Value==TEXT("maker_material_accessory"))
+						{
+							const FString Scope=Value.RightChop(15);
+							Out.Build=[this,Scope](UDreamWidget* Page){BuildMakerMaterialPage(Page,Scope);};
+							Out.Signature=[this,G](){return TexturesSignature()+MakerMaterialName+
+								FString::Printf(TEXT("|%d|%d|%d|%d"),G->LoadGeneration,G->bAppearanceBusy,G->bPropertyBusy,G->bLoadInFlight);};
+						}
 						else if(Value==TEXT("textures"))
 						{
 							Out.OnEnter=[this](){TexturesEnter();};
@@ -1432,6 +2267,49 @@ void UOKReaderScreen::BuildBaseCategories()
 						(*PickerSpec)->TryGetStringArrayField(TEXT("targets"),Targets);(*PickerSpec)->TryGetStringArrayField(TEXT("properties"),Properties);
 						if(Targets.IsEmpty()&&Properties.IsEmpty())Bad(TEXT("pickers 的 targets 與 properties 都是空的"));
 						else Pickers(Out,Targets,Properties);
+					}
+					FString MaterialScope,MaterialScopeKKS;
+					FString RateBuilder;
+					if(S->TryGetStringField(TEXT("builder"),RateBuilder)&&
+						(RateBuilder==TEXT("maker_cheek_rate")||RateBuilder==TEXT("maker_nails")||
+						 RateBuilder==TEXT("maker_body_all")||RateBuilder==TEXT("maker_body_paint")||RateBuilder==TEXT("maker_mole")))
+					{
+						auto Signature=MoveTemp(Out.Signature);
+						Out.Signature=[Weak,Signature]()
+						{
+							const UOKCharacterController* Owner=Weak.Get();
+							return (Signature?Signature():FString())+(Owner?FString::Printf(TEXT("|rate:%d:%d:%d"),
+								Owner->LoadGeneration,Owner->PropertyGeneration,Owner->bPropertyBusy?1:0):FString());
+						};
+					}
+					S->TryGetStringField(TEXT("material_scope"),MaterialScope);
+					const FString& MakerUi=OKReaderUi::Active().Name;
+					if(S->TryGetStringField(TEXT("material_scope_kks"),MaterialScopeKKS)&&MakerUi==TEXT("kks"))MaterialScope=MaterialScopeKKS;
+					if(!MaterialScope.IsEmpty())
+					{
+						TFunction<void(UDreamWidget*)> Build=MoveTemp(Out.Build);
+						TFunction<FString()> Signature=MoveTemp(Out.Signature);
+						Out.Build=[this,G,Build,MaterialScope](UDreamWidget* Page)
+						{
+							if(Build)Build(Page);
+							if(!G->bModelLayout)return;
+							if(UOKDreamControl* Button=MakeOwnButton(Page,TEXT("Material Editor"),[this,MaterialScope]()
+							{
+								MakerFaceMaterialScope=MakerFaceMaterialScope==MaterialScope?FString():MaterialScope;
+								ShowCategory(Category,Sub);
+							}))Button->PathName=TEXT("maker.material.open");
+							if(MakerFaceMaterialScope!=MaterialScope)return;
+							const FString Scope=MaterialScope==TEXT("accessory/selected")
+								?FString::Printf(TEXT("accessory/%d"),G->AccessorySlot):MaterialScope;
+							BuildMakerMaterialPage(Page,Scope);
+						};
+						Out.Signature=[this,G,Signature,MaterialScope]()
+						{
+							FString Base=Signature?Signature():FString();
+							if(MakerFaceMaterialScope!=MaterialScope)return Base;
+							return Base+TEXT("|")+TexturesSignature()+TEXT("|")+MakerMaterialName+
+								FString::Printf(TEXT("|%d|%d|%d|%d|%d"),G->LoadGeneration,G->bAppearanceBusy,G->bPropertyBusy,G->bLoadInFlight,G->AccessorySlot);
+						};
 					}
 					bool bSkip=false;
 					if(S->TryGetStringField(TEXT("needs"),Value))
@@ -1728,25 +2606,53 @@ void UOKReaderScreen::ReloadPages(const FString& Mode,FOutputDevice& Out)
 void UOKReaderScreen::BuildDrawers()
 {
 	UOKCharacterController* G=Controller.Get();if(!G||!RightScroll)return;
+	if(OutfitBarHost&&G->OutfitCombo)Mirror(G->OutfitCombo.Get(),OutfitBarHost,false);
+	if(FileBarHost)
+	{
+		OwnLabel(TEXT("reader.sub.character_card"), MakeOwnButton(FileBarHost, OKReaderT(TEXT("reader.sub.character_card")),
+			[this](){ShowTab(1);}));
+		OwnLabel(TEXT("reader.sub.card_face"), MakeOwnButton(FileBarHost, OKReaderT(TEXT("reader.sub.card_face")),
+			[this]()
+			{
+				const int32 System=Categories.IndexOfByPredicate([](const FCategory& C){return C.NameId==TEXT("reader.page.maker_system");});
+				if(!Categories.IsValidIndex(System))return;
+				const int32 Capture=Categories[System].Groups.IndexOfByPredicate(
+					[](const FGroup& Page){return Page.NameId==TEXT("reader.sub.card_face");});
+				if(Capture!=INDEX_NONE)ShowCategory(System,Capture);
+			}));
+		if(UWidget* Save=G->WidgetTree->FindWidget(TEXT("ModelApngSave")))Mirror(Save,FileBarHost,true);
+		for(UDreamWidget* Button:FileBarHost->GetChildren())if(Button)
+		{
+			Button->SetWidth(0);
+			if(auto* Slot=Button->GetPanelSlot())Slot->SetSizeRule(EDreamPanelSizeRule::Fill);
+		}
+	}
 	// The sketch (2026-11-18, again 11-18 noon): the titled drawers on top, folded, then the editor's own button block.
 	// A set whose right column is meant to be read as a tool panel rather than a list of titles opens them instead
 	// (bDrawersOpen): the titles still fold them, the column just does not start empty.
-	const bool bOpenDrawers=OKReaderUi::Active().Style.bDrawersOpen;
-	for(UOKDrawerButton* D:G->MotionDrawers)
+	const auto& Style=OKReaderUi::Active().Style;
+	if(Style.bMakerLayout)
 	{
-		if(!D||D->Key==TEXT("Clothes")||D->Key==TEXT("Lighting"))continue;	// those are left-panel categories
-		UOKDreamControl* Drawer=MakeControl(TEXT("Drawer"),RightScroll);if(!Drawer)continue;
-		Drawer->Body=MakePanel(RightScroll,false,6.f);
-		// Folded to their titles at first, as drawn; the UMG drawer folds with it (its layer is not seen).
-		if(D->bOpen!=bOpenDrawers)D->SetOpen(bOpenDrawers,false);
-		Drawer->Source=D;Drawer->SetOpen(bOpenDrawers);Drawers.Add(Drawer);
-		if(D->Body)Mirror(D->Body,Drawer->Body,false);
-		Drawer->Sync();
+		BuildMakerPreviewPanel();
+	}
+	else
+	{
+		for(UOKDrawerButton* D:G->MotionDrawers)
+		{
+			if(!D||D->Key==TEXT("Clothes")||D->Key==TEXT("Lighting"))continue;
+			const bool bOpenDrawers=Style.bDrawersOpen;
+			UOKDreamControl* Drawer=MakeControl(TEXT("Drawer"),RightScroll);if(!Drawer)continue;
+			Drawer->Body=MakePanel(RightScroll,false,6.f);
+			if(D->bOpen!=bOpenDrawers)D->SetOpen(bOpenDrawers,false);
+			Drawer->Source=D;Drawer->SetOpen(bOpenDrawers);Drawers.Add(Drawer);
+			if(D->Body)Mirror(D->Body,Drawer->Body,false);
+			Drawer->Sync();
+		}
 	}
 	// The editor's own buttons, below the drawers (the user: "this belongs here").
 	if(UOKDreamControl* Main=MakeControl(TEXT("Drawer"),RightScroll))
 	{
-		Main->FixedText=OKReaderT(TEXT("reader.page.editor_drawer"));Main->SetText(Main->FixedText);OwnLabel(TEXT("reader.page.editor_drawer"),Main);Main->Body=MakePanel(RightScroll,false,6.f);Main->SetOpen(true);Drawers.Add(Main);
+		Main->FixedText=OKReaderT(TEXT("reader.page.editor_drawer"));Main->SetText(Main->FixedText);OwnLabel(TEXT("reader.page.editor_drawer"),Main);Main->Body=MakePanel(RightScroll,false,6.f);Main->SetOpen(!Style.bMakerLayout);Drawers.Add(Main);
 		UDreamWidget* Grid=MakePanel(Main->Body,false,6.f);
 		// Equal columns, one line each: a long label (重設到預設值, 進入1對1互動場景) shrinks to fit instead of wrapping
 		// and making its row taller than the others. How many share a row is the set's (FStyle::ActionColumns): three
@@ -1760,6 +2666,7 @@ void UOKReaderScreen::BuildDrawers()
 		UDreamWidget* R=nullptr;int32 InRow=Columns;
 		for(const TCHAR* Name:Actions)
 		{
+			if(FileBarHost && FCString::Strcmp(Name,TEXT("ModelApngSave"))==0)continue;
 			UWidget* W=G->WidgetTree->FindWidget(FName(Name));if(!W)continue;
 			if(InRow>=Columns){R=MakePanel(Grid,true,6.f);InRow=0;}
 			const int32 Before=R->GetChildren().Num();Mirror(W,R,true);
@@ -1777,7 +2684,7 @@ void UOKReaderScreen::BuildDrawers()
 				T->SetBestFit(true);T->SetBestFitMinSize(10.f);
 			}
 		}
-		if(G->OutfitCombo)Mirror(G->OutfitCombo.Get(),Grid,false);
+		if(G->OutfitCombo&&!OutfitBarHost)Mirror(G->OutfitCombo.Get(),Grid,false);
 		if(G->PhysicsCombo)Mirror(G->PhysicsCombo.Get(),Grid,false);
 	}
 }
@@ -2198,6 +3105,11 @@ void UOKReaderScreen::FollowController()
 	const bool bShow=!bOtherMode||CVarReaderScreenUnderOtherModes.GetValueOnGameThread()!=0;
 	if(GetShown()==bShow)return;
 	SetShown(bShow);
+	if(OKReaderUi::Active().Style.bMakerLayout)
+	{
+		if(bShow)ApplyMakerPreviewDisplay();
+		else RestoreMakerPreviewDisplay();
+	}
 	UE_LOG(LogTemp,Display,TEXT("ok.ReaderScreen %s (%s)"),bShow?TEXT("shown"):TEXT("hidden"),
 		bOtherMode?TEXT("another mode has the screen; ok.Experiment.ReaderScreenUnderOtherModes 1 keeps it drawn"):TEXT("back in the reader"));
 }
@@ -2383,18 +3295,53 @@ void UOKReaderScreen::BuildCardGrid(UDreamWidget* Page,bool bClothes)
 	UOKCharacterController* G=Controller.Get();if(!G||!Page)return;
 	bClothesGrid=bClothes;
 	TWeakObjectPtr<UOKReaderScreen> WeakSelf(this);
+	if(!bClothes&&bMakerCharacterLoadWindow&&OKReaderUi::Active().Style.bMakerLayout)
+	{
+		UDreamWidget* Row=MakeWrapPanel(Page,6.f);
+		const TCHAR* Labels[]={TEXT("reader.cards.maker_character_face"),TEXT("reader.cards.maker_character_body"),
+			TEXT("reader.cards.maker_character_hair"),TEXT("reader.cards.maker_character_parameters"),TEXT("reader.cards.maker_character_outfits"),
+			TEXT("reader.cards.maker_character_face_bonemod"),TEXT("reader.cards.maker_character_body_bonemod"),
+			TEXT("reader.cards.maker_character_skin_overlays"),TEXT("reader.cards.maker_character_clothes_overlays")};
+		const TCHAR* Paths[]={TEXT("face"),TEXT("body"),TEXT("hair"),TEXT("parameters"),TEXT("outfits"),
+			TEXT("face_bonemod"),TEXT("body_bonemod"),TEXT("skin_overlays"),TEXT("clothes_overlays")};
+		for(int32 Index=0;Index<UE_ARRAY_COUNT(Labels);++Index)
+		{
+			const uint16 Bit=1u<<Index;
+			if(auto* Toggle=OwnLabel(Labels[Index],MakeOwnToggle(Row,OKReaderT(Labels[Index]),(MakerCharacterParts&Bit)!=0,[WeakSelf,Bit](bool bOn)
+			{
+				if(auto* Self=WeakSelf.Get())
+					Self->MakerCharacterParts=bOn?Self->MakerCharacterParts|Bit:Self->MakerCharacterParts&~Bit;
+			})))
+				Toggle->PathName=FString(TEXT("maker.files.character."))+Paths[Index];
+		}
+	}
 	if(bClothes)
 	{
-		// What a tile does: the outfit's clothes and accessories with her hair and head accessories kept
-		// (okclothes::WearScope::KeepHair), or only its clothes (all her accessories kept).
-		UDreamWidget* Row=MakePanel(Page,true,6.f);
-		auto ModeText=[](bool bOnly){return OKReaderT(bOnly?TEXT("reader.cards.clothes_mode_only"):TEXT("reader.cards.clothes_mode_keep_hair"));};
-		ClothesModeButton=MakeOwnButton(Row,ModeText(bWearClothesOnly),[WeakSelf,ModeText]()
+		UDreamWidget* Row=MakeWrapPanel(Page,6.f);
+		if(OKReaderUi::Active().Style.bMakerLayout)
 		{
-			UOKReaderScreen* Self=WeakSelf.Get();if(!Self)return;
-			Self->bWearClothesOnly=!Self->bWearClothesOnly;
-			if(UOKDreamControl* B=Self->ClothesModeButton.Get()){B->FixedText=ModeText(Self->bWearClothesOnly);B->SetText(B->FixedText);B->SetWidth(FMath::Max(64.f,TextWidth(B->FixedText,20.f)+36.f));}
-		});
+			auto AddPart=[this,Row,WeakSelf](const TCHAR* Label,const TCHAR* Path,bool UOKReaderScreen::*Selected)
+			{
+				if(auto* Toggle=OwnLabel(Label,MakeOwnToggle(Row,OKReaderT(Label),this->*Selected,[WeakSelf,Selected](bool bOn)
+				{
+					if(auto* Self=WeakSelf.Get())Self->*Selected=bOn;
+				})))
+					Toggle->PathName=Path;
+			};
+			AddPart(TEXT("reader.cards.maker_coordinate_clothes"),TEXT("maker.files.coordinate.clothes"),&UOKReaderScreen::bMakerLoadCoordinateClothes);
+			AddPart(TEXT("reader.cards.maker_coordinate_accessories"),TEXT("maker.files.coordinate.accessories"),&UOKReaderScreen::bMakerLoadCoordinateAccessories);
+			AddPart(TEXT("reader.cards.maker_character_clothes_overlays"),TEXT("maker.files.coordinate.clothes_overlays"),&UOKReaderScreen::bMakerLoadCoordinateOverlays);
+		}
+		else
+		{
+			auto ModeText=[](bool bOnly){return OKReaderT(bOnly?TEXT("reader.cards.clothes_mode_only"):TEXT("reader.cards.clothes_mode_keep_hair"));};
+			ClothesModeButton=MakeOwnButton(Row,ModeText(bWearClothesOnly),[WeakSelf,ModeText]()
+			{
+				UOKReaderScreen* Self=WeakSelf.Get();if(!Self)return;
+				Self->bWearClothesOnly=!Self->bWearClothesOnly;
+				if(UOKDreamControl* B=Self->ClothesModeButton.Get()){B->FixedText=ModeText(Self->bWearClothesOnly);B->SetText(B->FixedText);B->SetWidth(FMath::Max(64.f,TextWidth(B->FixedText,20.f)+36.f));}
+			});
+		}
 		// The mode button is wide, so these two go on a row of their own; beside it they fall off the panel's edge.
 		UDreamWidget* Row2=MakePanel(Page,true,6.f);
 		// Cards dropped into the folder from File Explorer are not announced, so this reads the folders again (the
@@ -2626,7 +3573,38 @@ void UOKReaderScreen::FillCardGrid()
 		UOKDreamControl* B=MakeControl(TEXT("CardTile"),CardGrid);
 		if(B)
 		{
-			if(bClothesGrid)B->OnPressed=[Weak,WeakSelf,Path=Paths[K]](){if(Weak.IsValid()&&WeakSelf.IsValid())Weak->WearOkClothesReported(Path,WeakSelf->bWearClothesOnly);};
+			if(bClothesGrid)
+			{
+				if(OKReaderUi::Active().Style.bMakerLayout)
+				{
+					B->Pull=[WeakSelf](UOKDreamControl& Control)
+					{
+						if(auto* Self=WeakSelf.Get();Self&&Control.Button)
+							Control.Button->SetIsEnabled(Self->bMakerLoadCoordinateClothes||Self->bMakerLoadCoordinateAccessories);
+					};
+					B->Pull(*B);
+				}
+				B->OnPressed=[Weak,WeakSelf,Path=Paths[K]]()
+				{
+					auto* G=Weak.Get();auto* Self=WeakSelf.Get();
+					if(!G||!Self)return;
+					TOptional<FOKMakerCoordinateLoad> MakerParts;
+					if(OKReaderUi::Active().Style.bMakerLayout)
+						MakerParts.Emplace(FOKMakerCoordinateLoad{Self->bMakerLoadCoordinateClothes,Self->bMakerLoadCoordinateAccessories,Self->bMakerLoadCoordinateOverlays});
+					G->WearOkClothesReported(Path,Self->bWearClothesOnly,MakerParts);
+				};
+			}
+			else if(bMakerCharacterLoadWindow&&OKReaderUi::Active().Style.bMakerLayout)
+			{
+				B->Pull=[WeakSelf,Weak,I=Indices[K]](UOKDreamControl& Control)
+				{
+					if(auto* Self=WeakSelf.Get();Self&&Control.Button)
+						Control.Button->SetIsEnabled(Weak.IsValid()&&I!=Weak->SelectedIndex&&Self->MakerCharacterParts!=0
+							&&!Weak->bLoadInFlight&&!Weak->bAppearanceBusy);
+				};
+				B->Pull(*B);
+				B->OnPressed=[WeakSelf,Path=Paths[K]](){if(auto* Self=WeakSelf.Get())Self->LoadMakerCharacterParts(Path);};
+			}
 			else B->OnPressed=[Weak,I=Indices[K]]()
 			{
 				if(!Weak.IsValid())return;
@@ -2765,7 +3743,7 @@ FString UOKReaderScreen::PickPath(const FString& Title,const FString& Start,bool
 // 設定 › 遊戲目錄: where the original game is (its mods/ is where zipmods are looked for) and the local library, each a
 // field, a folder button and what is found there, said as soon as it is typed. Kept as the user's own setting
 // (UKKGameRoot::SetUserRoot: GameUserSettings.ini, writable in a package), read again at each card open.
-void UOKReaderScreen::BuildEyeOverlayPage(UDreamWidget* Page)
+void UOKReaderScreen::BuildEyeOverlayPage(UDreamWidget* Page,bool bSkin)
 {
 	UOKCharacterController* G=Controller.Get();if(!G||!Page)return;
 	auto Text=[this](UDreamWidget* Into,const FString& Value)
@@ -2778,10 +3756,11 @@ void UOKReaderScreen::BuildEyeOverlayPage(UDreamWidget* Page)
 	if(G->bLoadInFlight){Text(Page,OKReaderT(TEXT("reader.eyeover.wait_load")));return;}
 	const FString Card=G->Entries.IsValidIndex(G->SelectedIndex)?G->Entries[G->SelectedIndex].Path:FString();
 	// Read once per card (and again after a pick); a failed read waits for 重新讀取 instead of retrying on every rebuild.
-	if(!G->bEyeOverlayBusy&&G->EyeOverlayStatus.IsEmpty()&&(!G->EyeOverlayData.IsValid()||G->EyeOverlayCard!=Card))
+	if(!G->bEyeOverlayBusy&&G->EyeOverlayStatus.IsEmpty()&&(!G->EyeOverlayData.IsValid()||G->EyeOverlayCard!=Card||G->EyeOverlayOutfit!=G->OutfitIndex))
 	{
 		G->EyeOverlayData.Reset();
-		AsyncTask(ENamedThreads::GameThread,[Weak=TWeakObjectPtr<UOKCharacterController>(G)](){if(Weak.IsValid())Weak->RequestEyeOverlays();});
+		if(!G->bAppearanceBusy&&!G->bLoadInFlight)
+			AsyncTask(ENamedThreads::GameThread,[Weak=TWeakObjectPtr<UOKCharacterController>(G)](){if(Weak.IsValid())Weak->RequestEyeOverlays();});
 		Text(Page,OKReaderT(TEXT("reader.eyeover.reading")));
 		return;
 	}
@@ -2793,6 +3772,108 @@ void UOKReaderScreen::BuildEyeOverlayPage(UDreamWidget* Page)
 	}
 	const TSharedPtr<FJsonObject> Data=G->EyeOverlayData;
 	if(!Data.IsValid()||G->bEyeOverlayBusy)return;
+	if(OKReaderUi::Active().Style.bMakerLayout)
+	{
+		const TArray<TSharedPtr<FJsonValue>>* Skin=nullptr;
+		Data->TryGetArrayField(TEXT("skin_overlays"),Skin);
+		const TWeakObjectPtr<UOKCharacterController> Weak(G);
+		if(G->EyeOverlayScopeSelection!=G->SelectedIndex){G->EyeOverlayScopeSelection=G->SelectedIndex;G->EyeOverlayOutfitScope.Reset();}
+		bool bStoredScope=false;
+		Data->TryGetBoolField(TEXT("skin_per_outfit"),bStoredScope);
+		const bool bSeparate=G->EyeOverlayOutfitScope.Get(bStoredScope);
+		MakeOwnToggle(Page,OKReaderT(TEXT("reader.eyeover.per_outfit")),bSeparate,[Weak,bStoredScope](bool bOn)
+		{
+			if(!Weak.IsValid())return;
+			Weak->EyeOverlayOutfitScope=bOn;
+			if(!bOn&&bStoredScope)Weak->SetEyeOverlay(FString(),FString(),FString(),INDEX_NONE,TOptional<bool>(false));
+			else ++Weak->EyeOverlayGeneration;
+		});
+		MakeOwnToggle(Page,OKReaderT(TEXT("reader.eyeover.watch_file")),G->bWatchEyeOverlayFiles,[Weak](bool bOn)
+		{
+			if(!Weak.IsValid())return;
+			Weak->bWatchEyeOverlayFiles=bOn;
+			if(!bOn)Weak->EyeOverlayWatch={};
+			++Weak->EyeOverlayGeneration;
+		});
+		if(!G->EyeOverlayWatch.File.IsEmpty())Text(Page,OKReaderMsg(TEXT("reader.eyeover.watching"),OKReaderArgs(TEXT("file"),FPaths::GetCleanFilename(G->EyeOverlayWatch.File))));
+		UDreamWidget* Templates=MakeWrapPanel(Page,4.f);
+		MakeOwnButton(Templates,OKReaderT(bSkin?TEXT("reader.eyeover.face_template"):TEXT("reader.eyeover.iris_template")),[Weak,bSkin](){if(Weak.IsValid())Weak->ExportEyeOverlayTemplate(bSkin?TEXT("face"):TEXT("eye"));});
+		MakeOwnButton(Templates,OKReaderT(bSkin?TEXT("reader.eyeover.body_template"):TEXT("reader.eyeover.eyeline_template")),[Weak,bSkin](){if(Weak.IsValid())Weak->ExportEyeOverlayTemplate(bSkin?TEXT("body"):TEXT("eyeline"));});
+		if(UOKDreamControl* Path=MakeControl(TEXT("Input"),Page);Path&&Path->Input)
+		{
+			Path->PathName=TEXT("ksox.import_path");Path->Input->SetText(KsoxImportPath);
+			Path->Input->SetPlaceholder(FText::FromString(OKReaderT(TEXT("reader.eyeover.png_path"))));
+			Path->Input->GetOnTextChangedEvent().AddWeakLambda(this,[this](const FString& Value){KsoxImportPath=Value.TrimStartAndEnd();});
+			Path->Push=[this](const FString& Value,FString&){KsoxImportPath=Value.TrimStartAndEnd();return true;};
+			Path->Pull=[this](UOKDreamControl& Self){if(Self.Input->GetText()!=KsoxImportPath)Self.Input->SetText(KsoxImportPath);};
+		}
+		const auto Destinations=MakeShared<TSet<int32>>();
+		if(bSeparate&&G->Selected.Outfits.Num()>1)
+		{
+			Text(Page,OKReaderT(TEXT("reader.eyeover.distribute_targets")));
+			UDreamWidget* Outfits=MakeWrapPanel(Page,4.f);
+			for(int32 I=0;I<G->Selected.Outfits.Num();++I)
+			{
+				if(I==G->OutfitIndex)continue;
+				const FString OutfitLabel=G->OutfitCombo&&I<G->OutfitCombo->GetOptionCount()?G->OutfitCombo->GetOptionAtIndex(I):OKReaderMsg(TEXT("reader.load.outfit_n"),OKReaderArgs(TEXT("n"),I+1));
+				MakeOwnToggle(Outfits,OutfitLabel,false,[Destinations,I](bool bOn){if(bOn)Destinations->Add(I);else Destinations->Remove(I);});
+			}
+		}
+		const TPair<int32,const TCHAR*> EyeLayers[]={
+			{6,TEXT("reader.eyeover.iris_over")},{8,TEXT("reader.eyeover.iris_over_left")},{10,TEXT("reader.eyeover.iris_over_right")},
+			{5,TEXT("reader.eyeover.iris_under")},{7,TEXT("reader.eyeover.iris_under_left")},{9,TEXT("reader.eyeover.iris_under_right")},
+			{30,TEXT("reader.eyeover.eyelash_under")},{20,TEXT("reader.eyeover.eyebrow_under")}
+		};
+		const TPair<int32,const TCHAR*> SkinLayers[]={
+			{2,TEXT("reader.eyeover.face_over")},{1,TEXT("reader.eyeover.body_over")},
+			{4,TEXT("reader.eyeover.face_under")},{3,TEXT("reader.eyeover.body_under")}
+		};
+		for(const auto& Layer:bSkin?MakeArrayView(SkinLayers):MakeArrayView(EyeLayers))
+		{
+			const int32 Type=Layer.Key;
+			const bool bAssigned=Skin&&Skin->ContainsByPredicate([Type](const TSharedPtr<FJsonValue>& Value)
+			{
+				const TSharedPtr<FJsonObject> Row=Value->AsObject();
+				if(!Row)return false;
+				const int32 Stored=Row->GetIntegerField(TEXT("type"));
+				return Stored==Type||(Type==6&&(Stored==8||Stored==10))||(Type==5&&(Stored==7||Stored==9));
+			});
+			Text(Page,OKReaderT(Layer.Value));
+			UDreamWidget* Row=MakePanel(Page,true,6.f);
+			if(UOKDreamControl* Import=MakeOwnButton(Row,OKReaderT(TEXT("reader.eyeover.import_png")),[this,Weak,Type]()
+			{
+				const FString File=KsoxImportPath.IsEmpty()?PickFile(OKReaderT(TEXT("reader.eyeover.import_png")),FString()):KsoxImportPath;
+				if(Weak.IsValid()&&!File.IsEmpty())Weak->SetEyeOverlay(FString(),FString(),File,Type,Weak->EyeOverlayOutfitScope);
+			}))
+				Import->PathName=FString::Printf(TEXT("ksox.%d.import"),Type);
+			if(bAssigned)
+			{
+				const int32 ExportType=Type==5||Type==6?Type+2:Type;
+				if(ExportType==Type||Skin->ContainsByPredicate([ExportType](const auto& V){const auto Item=V->AsObject();return Item&&Item->GetIntegerField(TEXT("type"))==ExportType;}))
+					if(UOKDreamControl* Export=MakeOwnButton(Row,OKReaderT(TEXT("reader.eyeover.export_png")),[Weak,Type](){if(Weak.IsValid())Weak->ExportEyeOverlay(Type);}))
+						Export->PathName=FString::Printf(TEXT("ksox.%d.export"),Type);
+				if(UOKDreamControl* Clear=MakeOwnButton(Row,OKReaderT(TEXT("reader.eyeover.clear_layer")),[Weak,Type]()
+				{
+					if(Weak.IsValid())Weak->SetEyeOverlay(FString(),FString(),FString(),Type,Weak->EyeOverlayOutfitScope);
+				}))
+					Clear->PathName=FString::Printf(TEXT("ksox.%d.clear"),Type);
+			}
+			if(bSeparate&&G->Selected.Outfits.Num()>1)
+			{
+				if(UOKDreamControl* Copy=MakeOwnButton(Row,OKReaderT(TEXT("reader.eyeover.distribute")),[Weak,Type,Destinations]()
+				{
+					if(Weak.IsValid()&&!Destinations->IsEmpty())Weak->SetEyeOverlay(FString(),FString(),FString(),Type,{},Destinations->Array());
+				}))
+				{
+					Copy->PathName=FString::Printf(TEXT("ksox.%d.distribute"),Type);
+					Copy->Pull=[Destinations](UOKDreamControl& Control){if(Control.Button)Control.Button->SetIsEnabled(!Destinations->IsEmpty());};
+					Copy->PullNow();
+				}
+			}
+		}
+		if(bSkin)return;
+		Text(Page,OKReaderT(TEXT("reader.eyeover.material_overrides")));
+	}
 	const TArray<TSharedPtr<FJsonValue>>* Slots=nullptr;const TArray<TSharedPtr<FJsonValue>>* Candidates=nullptr;
 	Data->TryGetArrayField(TEXT("slots"),Slots);Data->TryGetArrayField(TEXT("candidates"),Candidates);
 	if(!Slots||Slots->IsEmpty()){Text(Page,OKReaderT(TEXT("reader.eyeover.no_slots")));return;}
@@ -3094,7 +4175,6 @@ void UOKReaderScreen::CheckLocalLibrary(const FString& Library)
 // The current tab takes the .dui's TabOn look (Tab0's), the rest TabOff (Tab1's); before this only Tab0 ever had the
 // raised face, so 編輯 looked chosen on every tab. Both looks come from the same .dui for every reader screen: taken
 // once, before any tab changed. Also used when a page of another tab is opened directly (前往 設定 › 遊戲目錄).
-static TOptional<FDreamButtonStyle> GTabOnStyle,GTabOffStyle;
 // The category rail's current entry, and the second-level menu's: drawn as the UI set says.
 //
 // Dimming the others is the whole mark in the classic set, and it works there because its buttons are filled -- a
@@ -3105,7 +4185,6 @@ static TOptional<FDreamButtonStyle> GTabOnStyle,GTabOffStyle;
 //
 // Rail buttons outlive a category switch, so the one that was current has to be given its own look back; the
 // second-level buttons are built afresh each time and start pristine.
-static TOptional<FDreamButtonStyle> GEntryStyle;
 static void PaintEntry(UOKDreamControl* Entry,bool bCurrent,float Dim)
 {
 	if(!IsValid(Entry))return;
@@ -3127,9 +4206,15 @@ static void PaintTabs(UDreamButton* const (&Tabs)[4],int32 Current)
 		if(GTabOnStyle.IsSet())Tabs[I]->SetStyle(I==Current?GTabOnStyle.GetValue():GTabOffStyle.GetValue());
 		Tabs[I]->SetRenderOpacity(I==Current?1.f:.62f);
 	}
+namespace
+{
+	constexpr float MakerRailIconWidth = 42.f;
+}
+
 }
 
 void UOKReaderScreen::ShowTab(int32 Index)
+	if(Tab!=1)bMakerCharacterLoadWindow=false;
 {
 	Tab=FMath::Clamp(Index,0,3);
 	UDreamButton* Tabs[]={Tab0,Tab1,Tab2,Tab3};
@@ -3144,15 +4229,64 @@ void UOKReaderScreen::ShowTab(int32 Index)
 	for(UOKDreamControl* B:RailButtons)if(IsValid(B))B->DestroyWidget();
 	for(UDreamWidget* Gap:RailSpacers)if(IsValid(Gap))Gap->DestroyWidget();
 	RailSpacers.Reset();
+	const auto& Style=OKReaderUi::Active().Style;
+	static const TMap<FString,FString> MakerCategoryIcons={
+		{TEXT("reader.page.face"),TEXT("face")},{TEXT("reader.page.body"),TEXT("body")},
+		{TEXT("reader.page.hair"),TEXT("hair")},{TEXT("reader.page.clothes"),TEXT("clothes")},
+		{TEXT("reader.page.accessories"),TEXT("accessories")},{TEXT("reader.page.character"),TEXT("character")},
+		{TEXT("reader.page.maker_system"),TEXT("system")}};
+	if(Style.bMakerLayout&&RailHost)
+		if(auto* Wrap=Cast<UDreamLayoutContainerWrapBox>(RailHost->GetLayoutContainer()))Wrap->SetSpacing(FVector2D(5,4));
 	RailButtons.Reset();
 	int32 First=INDEX_NONE;
 	for(int32 I=0;I<Categories.Num();++I)
+		if(OKReaderUi::Active().Style.bMakerLayout && (Categories[I].Tab==1||Categories[I].Tab==2))
+		{
+			RailButtons.Add(nullptr);
+			continue;
+		}
 	{
 		if(First==INDEX_NONE&&Categories[I].Tab==Tab)First=I;
 		// the rail's gap sits before 設定／介面: the page's own Name from pages.json, not the word drawn
-		if(RailHost&&Categories[I].Name==TEXT("設定／介面")/* OK_IDENTITY */)if(UDreamWidget* Gap=MakePanel(RailHost,false,0.f)){RailSpacers.Add(Gap);if(auto* Slot=Gap->GetPanelSlot())Slot->SetSizeRule(EDreamPanelSizeRule::Fill);}
-		UOKDreamControl* B=MakeOwnButton(RailHost,PageText(Categories[I].Name,Categories[I].NameId),[this,I](){ShowCategory(I);});
-		if(B){B->SetWidth(OKReaderUi::Active().Style.RailButtonWidth);if(auto* Slot=B->GetPanelSlot())Slot->SetHorizontalAlignment(EDreamPanelHorizontalAlignment::Fill);RailButtons.Add(B);}
+		if(!Style.bMakerLayout&&RailHost&&Categories[I].Name==TEXT("設定／介面")/* OK_IDENTITY */)if(UDreamWidget* Gap=MakePanel(RailHost,false,0.f)){RailSpacers.Add(Gap);if(auto* Slot=Gap->GetPanelSlot())Slot->SetSizeRule(EDreamPanelSizeRule::Fill);}
+		const FString Label=PageText(Categories[I].Name,Categories[I].NameId);
+		const FString* IconName=Style.bMakerLayout?MakerCategoryIcons.Find(Categories[I].NameId):nullptr;
+		UOKDreamControl* B=nullptr;
+		if(IconName)
+		{
+			TObjectPtr<UTexture2D>& Icon=MakerIcons.FindOrAdd(*IconName);
+			if(!Icon)Icon=FImageUtils::ImportFileAsTexture2D(FPaths::ProjectContentDir()/TEXT("UI/MakerIcons")/(*IconName+TEXT(".png")));
+			if(Icon)B=MakeControl(TEXT("Nav"),RailHost);
+			if(B)
+			{
+				B->FixedText=Label;
+				B->SetText(Label);
+				B->SetToolTipText(FText::FromString(Label));
+				B->OnPressed=[this,I](){ShowCategory(I);};
+				if(UDreamImage* Picture=B->Picture?Cast<UDreamImage>(B->Picture->GetVisual()):nullptr)
+				{
+					Picture->SetBrush_Texture(Icon.Get());
+					Picture->SetBrushTintColor(Style.bNoticeOnPaper?FColor(21,45,49):FColor::White);
+				}
+			}
+		}
+		const bool bIconButton=B!=nullptr;
+		if(!B)B=MakeOwnButton(RailHost,Label,[this,I](){ShowCategory(I);});
+		if(B)
+		{
+			const float Width=Style.bMakerLayout?(bIconButton?MakerRailIconWidth:FMath::Max(64.f,TextWidth(Label,20.f)+24.f)):Style.RailButtonWidth;
+			B->SetWidth(Width);
+			if(auto* Slot=B->GetPanelSlot())
+			{
+				Slot->SetHorizontalAlignment(EDreamPanelHorizontalAlignment::Fill);
+				if(Style.bMakerLayout)
+				{
+					Slot->SetMinDesiredSize(FVector2D(Width,Slot->MinDesiredSize.Y));
+					Slot->SetMaxDesiredSize(FVector2D(Width,Slot->MaxDesiredSize.Y));
+				}
+			}
+		}
+		RailButtons.Add(B);
 	}
 	if(First!=INDEX_NONE)ShowCategory(First);
 }
@@ -3162,12 +4296,39 @@ void UOKReaderScreen::LanguageChanged()
 	// The rail is not rebuilt (that would take you back to the first category): its buttons are renamed where they
 	// are, and the page you are on is shown again, which redraws the title, the second-level menu and the page.
 	for(int32 I=0;I<RailButtons.Num()&&I<Categories.Num();++I)
-		if(IsValid(RailButtons[I])){const FString Shown=PageText(Categories[I].Name,Categories[I].NameId);RailButtons[I]->FixedText=Shown;RailButtons[I]->SetText(Shown);}
+		if(IsValid(RailButtons[I]))
+		{
+			UOKDreamControl* Button=RailButtons[I];
+			const FString Shown=PageText(Categories[I].Name,Categories[I].NameId);
+			Button->FixedText=Shown;Button->SetText(Shown);
+			if(!OKReaderUi::Active().Style.bMakerLayout)continue;
+			if(Button->GetWidth()==MakerRailIconWidth){Button->SetToolTipText(FText::FromString(Shown));continue;}
+			const float Width=FMath::Max(64.f,TextWidth(Shown,20.f)+24.f);
+			Button->SetWidth(Width);
+			if(auto* Slot=Button->GetPanelSlot())
+			{
+				Slot->SetMinDesiredSize(FVector2D(Width,Slot->MinDesiredSize.Y));
+				Slot->SetMaxDesiredSize(FVector2D(Width,Slot->MaxDesiredSize.Y));
+			}
+		}
 	RefreshChromeLabels();
 	if(Categories.IsValidIndex(Category))ShowCategory(Category,Sub);
 }
 
 void UOKReaderScreen::ShowCategory(int32 Index,int32 SubIndex)
+	const bool bRetainPageOffset=LeftScroll&&Index==Category&&SubIndex==Sub&&OKReaderUi::Active().Style.bMakerLayout;
+	const float PreviousPageOffset=bRetainPageOffset?LeftScroll->GetScrollOffset():0.f;
+	if(Category!=Index||Sub!=SubIndex)
+	{
+		if(UOKCharacterController* G=Controller.Get())
+			FMemory::Memzero(G->bAccessoryFineStep);
+		MakerFacePicker.Reset();
+		MakerEyePicker.Reset();
+		MakerEyeColour.Reset();
+		MakerFaceMaterialScope.Reset();
+	}
+	if(Controller.IsValid())Controller->MakerLinkedEyeAsset.Reset();
+	const float MenuOffset=MakerSubMenu&&Category==Index?MakerSubMenu->GetScrollOffset():0.f;
 {
 	if(!Categories.IsValidIndex(Index))return;
 	ClearPage();
@@ -3182,8 +4343,44 @@ void UOKReaderScreen::ShowCategory(int32 Index,int32 SubIndex)
 	// The second-level menu: one button per group; the page shows the chosen group.
 	if(C.Groups.Num()>1)for(int32 I=0;I<C.Groups.Num();++I)
 	{
-		UOKDreamControl* B=MakeOwnButton(SubMenuHost,PageText(C.Groups[I].Name,C.Groups[I].NameId),[this,Index,I](){ShowCategory(Index,I);});
-		if(B){PaintEntry(B,I==Sub,.65f);SubButtons.Add(B);Controls.Remove(B);}
+		UDreamWidget* Host=MakerSubMenu?static_cast<UDreamWidget*>(MakerSubMenu.Get()):SubMenuHost.Get();
+		UOKDreamControl* B=MakeOwnButton(Host,PageText(C.Groups[I].Name,C.Groups[I].NameId),[this,Index,I](){ShowCategory(Index,I);});
+		if(B)
+		{
+			PaintEntry(B,I==Sub,.65f);
+			if(OKReaderUi::Active().Style.bMakerLayout)
+			{
+				constexpr float Height=28.f;
+				B->SetSizeDelta(FVector2D(112.f,Height));
+				if(auto* Slot=B->GetPanelSlot())
+				{
+					Slot->SetHorizontalAlignment(EDreamPanelHorizontalAlignment::Fill);
+					Slot->SetMinDesiredSize(FVector2D(0,Height));
+					Slot->SetMaxDesiredSize(FVector2D(0,Height));
+					Slot->SetPadding(FMargin(0,0,0,2.f));
+				}
+				if(B->Button)
+				{
+					FDreamButtonStyle Style=B->Button->GetStyle();
+					Style.Height=Height;
+					Style.ContentPadding=FMargin(5.f,1.f);
+					B->Button->SetStyle(Style);
+				}
+				if(UDreamText* Label=TextOf(B->Label))
+				{
+					Label->SetAutoWrapText(false);
+					Label->SetOverflowType(EDreamUITextOverflowType::HorizontalOverflow);
+					Label->SetBestFit(true);
+					Label->SetBestFitMinSize(10.f);
+				}
+			}
+			SubButtons.Add(B);Controls.Remove(B);
+		}
+	if(MakerSubMenu)
+	{
+		MakerSubMenu->RefreshContentExtent();
+		MakerSubMenu->SetScrollOffset(MenuOffset);
+	}
 	}
 	if(SubMenuHost)SubMenuHost->SetShown(C.Groups.Num()>1);
 	if(LeftScroll&&C.Groups.IsValidIndex(Sub))
@@ -3196,7 +4393,12 @@ void UOKReaderScreen::ShowCategory(int32 Index,int32 SubIndex)
 		if(C.Groups[Sub].Build&&Page)C.Groups[Sub].Build(Page);
 		// The card list: a search and a grid of the cards' pictures (BuildCardGrid).
 		if(Tab==1&&Page&&Controller.IsValid())BuildCardGrid(Page,false);
-		LeftScroll->ScrollToStart();
+		if(bRetainPageOffset)
+		{
+			LeftScroll->RefreshContentExtent();
+			LeftScroll->SetScrollOffset(PreviousPageOffset);
+		}
+		else LeftScroll->ScrollToStart();
 		PlayPageIn(Page);
 	}
 }
@@ -3267,7 +4469,9 @@ void UOKReaderScreen::ApplyGlass()
 	UDreamWidget* Faces[2]={LeftFace,RightFace};
 	for(int32 I=0;I<2;++I)
 	{
-		if(UDreamWidget* G=Glass[I])G->SetShown(Want!=0);
+		UDreamWidget* G=Glass[I];
+		if(!G)continue;
+		G->SetShown(Want!=0);
 		if(UDreamWidget* F=Faces[I])if(UDreamRectBlock* Rect=Cast<UDreamRectBlock>(F->GetVisual()))Rect->SetBodyColor(Body);
 	}
 }
@@ -3469,7 +4673,7 @@ bool UOKReaderScreen::PressControl(const FString& Text,int32 Index,FString* OutN
 	TArray<UOKDreamControl*> All;TArray<FString> Paths;
 	OKReaderAllControls(this,All,Paths,Controls,SubButtons,RailButtons,Drawers,CardButtons);
 	// A path names one control; a text may name several. Exact first, then containing it.
-	const bool bPath=Text.Contains(TEXT("›"));
+	const bool bPath=Text.Contains(TEXT("›"))||Paths.Contains(Text);
 	TArray<int32> Found;
 	for(int32 Pass=0;Pass<2&&Found.IsEmpty();++Pass)
 		for(int32 I=0;I<All.Num();++I)
@@ -3546,14 +4750,16 @@ void UOKReaderScreen::ReaderRenderSettings()
 		if(Defrag->GetInt()!=0){Defrag->Set(0,ECVF_SetByCode);UE_LOG(LogTemp,Display,TEXT("ok.ReaderScreen: d3d12.VRAMTexturePoolDefrag 0"));}
 }
 
-bool UOKReaderScreen::ViewSpan(const FVector2D& ViewportSize,float& OutLeft,float& OutRight,float& OutTop) const
+bool UOKReaderScreen::ViewSpan(const FVector2D& ViewportSize,float& OutLeft,float& OutRight,float& OutTop,float* OutBottom) const
 {
 	if(!bBuilt||ViewportSize.X<=0.f||ViewportSize.Y<=0.f)return false;
 	// The screen canvas scales with the viewport height (Open: 1920x1080 reference, matched on height).
 	const float Scale=ViewportSize.Y/1080.f*UiScale;
 	OutLeft=LeftWidth*Scale;OutRight=ViewportSize.X-RightWidth*Scale;
-	// Below the camera bar (12 from the top, 56 high) and a gap.
-	OutTop=(12.f+OKReaderUi::Active().Style.CameraBarHeight+8.f)*Scale;
+	// A top camera bar pushes the preview down. Bottom camera controls leave that space free.
+	const auto& Style=OKReaderUi::Active().Style;
+	OutTop=(20.f+(Style.bMakerLayout?0.f:Style.CameraBarHeight))*Scale;
+	if(OutBottom)*OutBottom=ViewportSize.Y-(Style.bMakerLayout?(Style.CameraBarHeight+24.f)*Scale:0.f);
 	// And below the notice while it shows.
 	if(Notice&&bNoticeShown&&!ShownNotice.IsEmpty())OutTop+=(Notice->GetHeight()+8.f)*Scale;
 	return OutRight>OutLeft;
@@ -3572,8 +4778,14 @@ void UOKReaderScreen::SetLeftWidth(float Width)
 void UOKReaderScreen::Layout()
 {
 	if(LeftPanel)LeftPanel->SetWidth(LeftWidth);
-	if(RightPanel)RightPanel->SetWidth(RightWidth);
+	if(RightPanel)
+	{
+		// Leave room above the tools for the shared Slate interface dropdown.
+		RightPanel->SetSizeDelta(FVector2D(RightWidth, -64.f));
+		RightPanel->SetVerticalAnchoredPosition(-32.f);
+	}
 	// The camera bar spans the 3D view between the two panels, 16 px clear of each.
+	if(OutfitBar)OutfitBar->SetHorizontalAnchoredPosition(LeftWidth+16.f);
 	if(CameraBar){CameraBar->SetSizeDelta(FVector2D(-(LeftWidth+RightWidth+32.f),OKReaderUi::Active().Style.CameraBarHeight));CameraBar->SetHorizontalAnchoredPosition((LeftWidth-RightWidth)*.5f);}
 	if(NamePlate)NamePlate->SetHorizontalAnchoredPosition(-(RightWidth+16.f));
 	// The notice spans the 3D view as the camera bar does; its height follows its lines (TickNotice).
@@ -3634,6 +4846,12 @@ void UOKReaderScreen::SyncAll()
 	for(int32 I=0;I<Controls.Num();++I)Controls[I]->Sync();
 	for(UOKDreamControl* D:Drawers)if(IsValid(D))D->Sync();
 	if(UOKCharacterController* G=Controller.Get())
+		if(OKReaderUi::Active().Style.bMakerLayout&&G->bModelLayout&&MakerCategorySex!=G->Selected.Sex)
+		{
+			bShownModelLayout=true;
+			BuildCategories();
+			ShowTab(0);
+		}
 	{
 		// The card wall until a card is open, the editor once one is; a new card folder lists again.
 		if(G->bModelLayout!=bShownModelLayout){bShownModelLayout=G->bModelLayout;ShowTab(bShownModelLayout?0:1);}
@@ -3678,6 +4896,21 @@ void UOKReaderScreen::Tick(float DeltaSeconds)
 		bBuilt=true;
 		BuildCategories();BuildDrawers();BuildCameraBar();BuildPluginTools();Layout();
 		bShownModelLayout=Controller->bModelLayout;ShowTab(bShownModelLayout?0:1);
+	TickMakerVoice(OKReaderUi::Active().Style.bMakerLayout&&GetShown());
+	if(!OKReaderUi::Active().Style.bMakerLayout&&Controller.IsValid()&&GetShown())
+		if(AKKPreviewActor* Actor=Controller->PreviewActor.Get())Actor->SetMakerFaceForeground(true,true);
+	if(OKReaderUi::Active().Style.bMakerLayout && Controller.IsValid() && GetShown())
+	{
+		TickMakerSceneControls();
+		MakerPreviewRefreshDelay -= DeltaSeconds;
+		if(MakerDisplayActor.Get() != Controller->PreviewActor.Get()
+			|| MakerBackdropRoot != UKKGameRoot::Get()->Root
+			|| (MakerPreviewRefreshDelay <= 0.f && (!bMakerShowAccessoryMain || !bMakerShowAccessorySub || !bMakerShowBackdrop)))
+		{
+			ApplyMakerPreviewDisplay();
+		}
+		PlaceMakerBackground();
+	}
 	}
 	if(!bBuilt)return;
 	// The page animation gives way to the frame rate: three frames over 12 ms in a row and the next pages open at
@@ -3772,7 +5005,9 @@ bool OKReaderScreenUnderCursor()
 	const FIntPoint Size=GEngine->GameViewport->Viewport->GetSizeXY();if(Size.Y<=0)return false;
 	const float Scale=Size.Y/1080.f*S->GetUiScale();
 	const OKReaderUi::FStyle& Style=OKReaderUi::Active().Style;
-	return X<=(S->GetLeftWidth()+10.f)*Scale||X>=Size.X-Style.RightWidth*Scale||Y<=(Style.CameraBarHeight+24.f)*Scale;
+	const float BarEdge=(Style.CameraBarHeight+24.f)*Scale;
+	return X<=(S->GetLeftWidth()+10.f)*Scale||X>=Size.X-Style.RightWidth*Scale
+		||(Style.bMakerLayout?Y>=Size.Y-BarEdge:Y<=BarEdge);
 }
 
 // For the game MCP (ui_exec) and tests: the screen's own navigation, which has no UMG control to set.
@@ -3781,7 +5016,7 @@ bool OKReaderScreenUnderCursor()
 // other set's opens; the choice is saved for the next start (Docs/READER_UI_SETS.md).
 //   ok.ReaderUI list | state | use <name>
 static FAutoConsoleCommand GReaderUiCommand(TEXT("ok.ReaderUI"),
-	TEXT("ok.ReaderUI list | state | use <classic|swiss|legacy>: which interface the card reader shows"),
+	TEXT("ok.ReaderUI list | state | use <name>: which interface the card reader shows"),
 	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args,UWorld*,FOutputDevice& Out)
 	{
 		const FString Verb=Args.Num()>0?Args[0]:TEXT("state");
@@ -3920,6 +5155,7 @@ static FAutoConsoleCommand GReaderScreenCommand(TEXT("ok.ReaderScreen"),
 			Out.Logf(TEXT("panels %s space_hides=%d"),S->PanelsShown()?TEXT("shown"):TEXT("hidden"),
 				OKReaderUi::Active().Style.bSpaceHides?1:0);
 			if(Value.IsEmpty())return;
+		else if(Verb==TEXT("makerpreview"))Out.Log(S->DescribeMakerPreview());
 		}
 		else if(Verb==TEXT("pagefit"))Out.Log(S->PageFit());
 		else if(Verb==TEXT("scroll")){Done=Value.IsNumeric();if(Done)S->ScrollLeftPage(FCString::Atof(*Value));}
