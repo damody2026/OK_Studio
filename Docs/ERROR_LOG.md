@@ -32,6 +32,18 @@ swisseditor 部署补测时，第二次启动的读卡器（pid 84596）被别�
 - body_paint（525bc2e1a）讓舊 OK 卡多一個沒錄的問題，舊卡 verify 會失敗、讀卡器降級顯示。原作 `ChaControl.SetCreateTexture`：清單沒有那一列就不設、bundle 讀不到就 `SetTexture(null)` —— 缺資料時本來就不畫彩繪；但這三張是 mod 在、卡沒錄，不同於「資料不存在」。
 - `refresh_edited_ok_card` 遇到「新問題、舊卡沒錄」就退回整張重轉，應改為只補新問題。
 
+## 2026-12-21 「同一次开卡只解码一次」的验证里，三次差点把「没对照到」读成「没差异」（e-cardload）
+
+修法见 `16d96aa56` 与 `Docs/CARD_OPEN_PERF_20261117.md` 第二十一节。这里记验证时踩到的坑，三次都是被「要求一定有共享」那条防呆挡下的：
+
+- **CrowdAPNG 101 张：0 处不同，但一次共享都没有。** OK 卡的网格从基础库重放，不现场解码，修法根本没被走到。「0 处不同」只证明没触发时不变，不能当修法的对照。
+- **原作卡不带 `--reader`：还是 0 次共享。** 先跑的「关」那轮把结果写进遊戏资料夹的 `.ok_cache.sqlite`，「开」那轮直接读快取。加了 `OK_NOCACHE=1` 仍然 0 次：这个模式下原作卡的网格另有现成答案（031 有 17 个部件；带 `--reader` 是 50 个，两条路不同）。读卡器走的是 `--reader` 冷读，对照要用它。
+- **规则**：A/B 的对照，除了比「两边相等」，**一定要断言「开」那一边修法真的发生过**（这里是 `mesh share took N` 的总数 > 0），否则相等可能只是两边都没走到。
+
+同一件事的另一面——**「关」那一边也要证明真的关了**：读卡器换卡十次的内存 A/B，第一次的「关」是用环境变量 `OK_NO_MESH_SHARE=1` 从启动器传进读卡器，读卡器 log 里没有任何东西证明它生效，协调者判定那一轮不算数。补了 `d9583479a`（进程第一次判断开关时 `ffi_log`＋`eprintln` 各印一次「mesh share within an open is OFF/on」），对照脚本读自己读卡器 `-abslog` 的 log，没看到预期那一行、或看到相反那一行，就判那一轮无效。
+
+另：开卡基准 `card_open_baseline.lua` 每跑一次都会改写 `Saved/Reports/card-open-baseline/latest.json`。为了交替 A/B 多跑几次时，先备份正式那次、跑完还原，并用杂凑核对——否则别人下一次 `-Compare latest` 比的是我的实验臂。
+
 ## 2026-12-21 已知问题：`Shader Forge/main_texture` 在 UE 没有配方，用它的部件整个被丢掉（038 狐耳内层白毛；e-cardload，协调者决定先不做）
 
 现象：038（`KK_019440.png`）卡面狐耳是浅色，读卡器是深棕渐层。原作对照（`Saved/Tests/Orig1221_036_038o0`，`Card1`）：狐耳两层，外层 `cf_hair_o_foxear_rcl_00`（`main_hair_front`）的 `_Color` 与我们送出的完全相同（0.899,0.719,0.679）；**内层 `cf_hair_o_foxear_rcl_01` 在原作开着**，shader `Shader Forge/main_texture`，`_Color` 近白（0.917,0.876,0.868），有 `_MainTex`、`_ColorMask`、`_Cutoff` 0.5——就是耳内那撮白毛。读卡器 log：`Part 19 (cf_hair_o_foxear_rcl_01) left out: Unsupported shared material family`。根因：`KKRuntimeSharedMaterial.cpp` 的 `OKRuntimeSharedMaterialRecipe` 没有这个 shader 的配方。
