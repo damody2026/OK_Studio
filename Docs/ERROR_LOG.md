@@ -1,10 +1,20 @@
+## 2026-12-22 拿 ready_ms 量「背景预热让路」量不出效果就撤掉，其实它每张卡省 0.5～3 秒（e-painpoints）
+
+**症状**：下一条写的「prefetch helper 让路」那版修正，我量了几张卡的 `ready_ms`（点卡到人物画好的总时间）看不出差别，就撤掉了，结论写成「没有效果」。
+
+**原因**：总时间里混着那张卡自己的开卡工作量、系统档案快取、顺序，三五张卡的差异淹没在里面。直接量「这次开卡在自己的抽取开始前，排在上一张卡的背景服装预热后面等了多久」（读卡器 log 里 `OK load3d card=` 到这次的 `PROFILE open cache key`）就很清楚：80 张卡里 78 张要等，合计 35.8 s，兰音-兔子一张就等 3.8 s。等的原因是被抢占的背景开卡在 `clear_entry_prefetch` 等它的 helper，而 helper 不知道自己属于背景开卡，把**还在队列里、抢占之后才开始**的项也全做完（HS2-KK 那一项 2.5 s）。
+
+**修法**：补丁收回：背景开卡的 helper 继承 background 旗标，每一项之前 `check_preempted`，被抢占就回「没预取」。量法改成直接量等待时间（scratchpad `warmwait.lua`）。
+
+**验证**：同 80 张、同顺序、独占机器：等待合计 35.8 → 25.3 s，兰音-兔子 3.8 → 0.8 s；画好时间超过 5 s 的 10 → 8 张、平均 3.04 → 2.87 s。测试 `a_background_opens_helper_gives_way_to_a_foreground_open`（反面：拿掉检查 → 红）。
+
 ## 2026-12-22 拿同名的另一张卡当对照，把「读卡器比 CLI 慢 8 秒」当成发现追了一小时（e-painpoints）
 
 **症状**：读卡器开 `ref/png/…秋无际.png` 10–12 s，我拿 CLI（`part-list --reader`）对照只量到 1.3 s，于是认定「读卡器自己多出 8 秒」，先后怀疑背景服装预热的抢占、prefetch helper 不让路，各写了一版修正、各量一轮，都没有效果。
 
 **原因**：CLI 那次用的是卡片清单第 74 行——`D:/KoikatuSunshinezz/UserData/chara/female/` 底下**同名但不同的另一张卡**（9.0 MB 的 ref 版是 KK1 卡、走 `base_kk1`、18 个 zipmod、76 个部件；female 那张读卡器里本来就只要 2 s）。同一张 ref 卡用 CLI 开也是 7.65 s，读卡器并没有多出东西。
 
-**修法**：两版「修正」都撤掉（`entries.rs` 的 helper 让路已存成补丁，未提交），结论改成「慢卡是开卡本身的工作量」。之后对照一律用**同一个路径**，路径从清单按行号取，不凭档名。
+**修法**：两版「修正」都撤掉（`entries.rs` 的 helper 让路已存成补丁，未提交；**后来证实它有效，已收回，见上一条**），结论改成「慢卡是开卡本身的工作量」。之后对照一律用**同一个路径**，路径从清单按行号取，不凭档名。
 
 **验证**：`OK_NO_CLOTHING_WARM=1` 与预设下同一顺序开卡：秋无际 10.9 s／11.3 s，没有差；CLI 开同一个 ref 路径 7.65 s（`extract_card_outfit TOTAL`）。
 ## 2026-12-22 「OUR BUG -- hair cat=101 id=990 guid=yamadamod.nohairB」是误报：缺件侦测拿迁移前的 id 去问迁移后的 mod（e-painpoints）

@@ -111,6 +111,8 @@ struct FOKCharacterMCPState
  FString Root,Session,Identity,RequestId,Action,Source,BeforePath;
  FMCPObject Request;
  double Deadline=0,ReadyAt=0,HeartbeatAt=0,LastRequestAt=-1000;
+ // The first frame an open's character was whole on screen (drawn_ms), apart from the reader's other work: see the tick.
+ double DrawnAt=0;
  TSharedPtr<FOKCharacterMCPBox> Box;
  FTSTicker::FDelegateHandle StudioTicker;
  FString LoggedOperation;
@@ -664,9 +666,17 @@ void UOKCharacterController::TickCharacterMCP()
   bIndependentCards=!UKKCardWorkspace::PortableSourcePath(Card).IsEmpty();int32 Index=Entries.IndexOfByPredicate([&](const auto& E){return E.Path==Card;});if(Index==INDEX_NONE){FKKCardListEntry E;E.Path=Card;E.FileName=FPaths::GetCleanFilename(Card);Index=Entries.Add(E);}SelectIndex(Index);OnLoad3D();return;
  }}
  if(!S.Request){TPair<FString,FString> In;if(S.Box->Incoming.Dequeue(In)){FMCPObject R;S.RequestId=In.Key;S.LastRequestAt=FPlatformTime::Seconds();if(In.Value.IsEmpty()||!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(In.Value),R)||!R){Finish(S,nullptr,TEXT("Invalid request JSON"));return;}
-  S.Request=R;if(!R->TryGetStringField(TEXT("action"),S.Action))S.Action.Empty();if(!R->TryGetNumberField(TEXT("deadline"),S.Deadline))S.Deadline=0;S.Selection=SelectedIndex;S.Outfit=OutfitIndex;S.Source=Source(this);S.BeforePath=Entries.IsValidIndex(SelectedIndex)?Entries[SelectedIndex].Path:FString();Refresh(this,S);}}
+  S.Request=R;S.DrawnAt=0;if(!R->TryGetStringField(TEXT("action"),S.Action))S.Action.Empty();if(!R->TryGetNumberField(TEXT("deadline"),S.Deadline))S.Deadline=0;S.Selection=SelectedIndex;S.Outfit=OutfitIndex;S.Source=Source(this);S.BeforePath=Entries.IsValidIndex(SelectedIndex)?Entries[SelectedIndex].Path:FString();Refresh(this,S);}}
  if(!S.Request)return;if(!FMath::IsFinite(S.Deadline)||FDateTime::UtcNow().ToUnixTimestamp()>S.Deadline){Finish(S,nullptr,TEXT("Request expired; re-query state before retrying"),TEXT("expired"));return;}
  if(S.Phase==6){DriveShapeRamp(this,S);return;}
+ // drawn_ms: the open's own character is on screen and whole -- this card's actor, its load finished, its materials
+ // prepared, no shader compiling. Unlike ready_ms it does not wait for the reader's other work (the appearance
+ // catalogue built on the first card after launch, the property panel, animation preparation), which `Busy` folds in
+ // and which the player does not see as "the character is not drawn yet" (2026-12-22: the first card after launch
+ // read 7.5 s ready with the character whole at about 4 s).
+ if(S.Phase==4&&!S.DrawnAt&&(S.Action==TEXT("open")||S.Action==TEXT("load"))&&IsValid(PreviewActor)&&!bLoadInFlight&&!PreparingPreview
+  &&Entries.IsValidIndex(SelectedIndex)&&FPaths::IsSamePath(PreviewCardPath,Entries[SelectedIndex].Path)&&!PreviewActor->bShapeDirty
+  &&PreviewActor->PreparePlaybackMaterials(false)&&!(GShaderCompilingManager&&GShaderCompilingManager->IsCompiling()))S.DrawnAt=FPlatformTime::Seconds();
  if(S.Phase>0&&Busy(this)){S.ReadyAt=0;return;}
  auto LoadCard=[&](const FString& Path){bIndependentCards=!UKKCardWorkspace::PortableSourcePath(Path).IsEmpty();int32 Index=Entries.IndexOfByPredicate([&](const auto& E){return FPaths::IsSamePath(E.Path,Path);});if(Index==INDEX_NONE){FKKCardListEntry E;E.Path=Path;E.FileName=FPaths::GetCleanFilename(Path);Index=Entries.Add(E);}SelectIndex(Index);if(SelectedIndex!=Index){Finish(S,nullptr,TEXT("Card could not be read"),TEXT("load_failed"));return;}OnLoad3D();S.Selection=SelectedIndex;S.Outfit=OutfitIndex;S.Source=Source(this);S.Phase=4;S.ReadyAt=0;};
  const bool Interaction=bInteractionOnly||InteractionWidget||InteractionScene||bEnterInteractionAfterLoad;
@@ -728,7 +738,8 @@ void UOKCharacterController::TickCharacterMCP()
  // ready_ms: from taking the request to the first frame the character was whole (nothing loading, its materials
  // prepared, no shader compiling -- the point Settled starts its short wait from). What "click to character drawn"
  // means for an open (2026-12-22, every card of a folder under 5 s); the answer itself comes ~0.3 s later.
- if(S.Phase==4){if(!Settled(this,S))return;auto R=State(this,S);if(S.Action==TEXT("open")||S.Action==TEXT("load"))R->SetNumberField(TEXT("ready_ms"),FMath::RoundToDouble((S.ReadyAt-S.LastRequestAt)*1000.));Finish(S,R);return;}
+ if(S.Phase==4){if(!Settled(this,S))return;auto R=State(this,S);if(S.Action==TEXT("open")||S.Action==TEXT("load")){R->SetNumberField(TEXT("ready_ms"),FMath::RoundToDouble((S.ReadyAt-S.LastRequestAt)*1000.));
+  R->SetNumberField(TEXT("drawn_ms"),FMath::RoundToDouble(((S.DrawnAt>0?S.DrawnAt:S.ReadyAt)-S.LastRequestAt)*1000.));}Finish(S,R);return;}
  if(S.Phase==5){Capture(this,S);return;}
  if(S.Phase==3){if(!Settled(this,S))return;FString Target,Item;S.Request->TryGetStringField(TEXT("target"),Target);S.Request->TryGetStringField(TEXT("item"),Item);if((S.Action==TEXT("apply")&&!PendingProperties.IsEmpty())||(S.Action==TEXT("appearance")&&AppearanceSelectedKeys.FindRef(Target)!=Item)||(S.Action==TEXT("add_accessory")&&Entries[SelectedIndex].Path==S.BeforePath)||(S.Action==TEXT("ops")&&Entries[SelectedIndex].Path==S.BeforePath)||(S.Action==TEXT("textures_apply")&&Entries[SelectedIndex].Path==S.BeforePath)){Finish(S,nullptr,TEXT("Operation failed; inspect editor status"));return;}Finish(S,State(this,S));return;}
  if(S.Phase==2){if(!Settled(this,S))return;if(S.Action==TEXT("views")&&!S.CaptureActor.IsValid()){Refresh(this,S);S.CaptureRevision=S.Revision;S.CaptureActor=PreviewActor;S.WasTicking=PreviewActor->IsActorTickEnabled();S.SavedYaw=PreviewActor->OrbitYaw;S.SavedPitch=PreviewActor->OrbitPitch;PreviewActor->SetActorTickEnabled(false);PreviewActor->OrbitYaw=0;PreviewActor->OrbitPitch=0;PreviewActor->ApplyOrbitCamera();S.View=0;S.ReadyAt=0;return;}Capture(this,S);return;}

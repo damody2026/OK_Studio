@@ -407,6 +407,15 @@ pub(crate) fn prefetch_entries(game_root: &Path, items: Vec<(Option<PathBuf>, Li
     // This open's mesh table (`OpenMeshShare`): on this thread until `clear_entry_prefetch`, on each helper while it runs.
     let share = (helpers > 0).then(begin_open_mesh_share);
     if profile_enabled() { let sizes: Vec<usize> = queue.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|g| g.len()).collect(); crate::profile::line(format!("ok-extract: PROFILE prefetch {} groups {sizes:?} items, {helpers} helpers", sizes.len())); }
+    // **A background open's helpers are background work too.** They ran on the shared pool with the flag of the
+    // thread they landed on (never set), so a foreground open preempted the background open's own thread and left its
+    // helpers decoding every group they had -- and that thread then sat in `clear_entry_prefetch` waiting for them,
+    // holding the card pack mount, while the foreground's own helpers queued behind them on the same pool. The card the
+    // user clicked ran with no prefetch help and every stage came out slower: 秋无际 opened in 10.0 s right after a
+    // clothing warm-up gave way, against 1.3 s for the same open alone (2026-12-22). Now a helper of a background
+    // open stops taking items once a foreground open waits; an item it does not take is answered "not prefetched"
+    // and its asker decodes it (or gives up at its own next check).
+    let background = thread_is_background();
     for _ in 0..helpers {
         let (game_root, switches, queue, share) = (game_root.to_path_buf(), switches.clone(), queue.clone(), share.clone());
         let pack = crate::oklib::current_pack_scope();
@@ -417,9 +426,17 @@ pub(crate) fn prefetch_entries(game_root: &Path, items: Vec<(Option<PathBuf>, Li
             let _switches = crate::profile::scope(&switches);
             let _requested = crate::unity::request_clothes_states(requested);
             let _states = crate::unity::set_session_clothes_states(states);
+            // The pool thread's own flag back afterwards: the next job it runs may be a foreground open's.
+            let was_background = thread_is_background();
+            set_thread_background(background);
             loop {
                 let Some(group) = queue.lock().unwrap_or_else(|e| e.into_inner()).pop_front() else { break };
                 for (key, slot, zip, entry, shake) in group {
+                    if check_preempted().is_err() {
+                        *slot.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(None);
+                        slot.1.notify_all();
+                        continue;
+                    }
                     PREFETCH_WORKER.with(|w| w.set(true));
                     // Only a result made under the same key may stand in for the asking thread's own extraction.
                     let (mine, unlearned) = entry_memo_keys(&game_root, zip.as_deref(), &entry, shake);
@@ -436,6 +453,7 @@ pub(crate) fn prefetch_entries(game_root: &Path, items: Vec<(Option<PathBuf>, Li
                 // Recording a card pack keeps every cache as it was (the pack records the queries that run).
                 if !crate::oklib::recording_card_pack() { crate::unity::release_thread_bundle_cache(); }
             }
+            set_thread_background(was_background);
         });
     }
 }
@@ -1034,6 +1052,40 @@ pub(crate) fn meshes_for_accessory_entry_prefab(
     hang_part_dynamic_bones(game_root, source_zip.as_deref(), &bytes, &mut meshes, skel.as_mut(), true, shake_enabled);
     meshes.retain(|m| !is_dummy_part(&m.name, Some(&entry.name)));
     (meshes, skel)
+}
+
+#[cfg(test)]
+mod background_prefetch_tests {
+    use super::*;
+    use std::sync::atomic::Ordering::SeqCst;
+
+    /// **A background open's prefetch helper gives way to a foreground open.** The helper runs on the shared pool;
+    /// before 2026-12-22 it never knew its open was background, so a clothing warm-up the user's click preempted kept
+    /// decoding everything it had queued, and the clicked card ran without help (秋无际 10.0 s against 1.3 s). With a
+    /// foreground open waiting, the item comes back "not prefetched" (`Some(None)`) instead of decoded.
+    /// Reverse: drop the `check_preempted` in the helper loop -- the item is decoded (`Some(Some(..))`).
+    #[test]
+    fn a_background_opens_helper_gives_way_to_a_foreground_open() {
+        std::thread::spawn(|| {
+            let root = std::env::temp_dir().join("ok_bg_prefetch_test_no_game");
+            let entry = ListEntry { category_no: 105, id: 1, name: "x".into(), main_ab: "chara/ok_bg_prefetch_test.unity3d".into(),
+                main_data: "p_ok_bg_prefetch_test".into(), ..Default::default() };
+            set_thread_background(true);
+            FOREGROUND_OPENS.fetch_add(1, SeqCst);
+            prefetch_entries(&root, vec![(None, entry, true)]);
+            let slots: Vec<PrefetchSlot> = ENTRY_PREFETCH.with(|c| c.borrow().as_ref().map(|s| s.values().cloned().collect()).unwrap_or_default());
+            assert_eq!(slots.len(), 1, "the item was handed to a helper");
+            let answer = {
+                let mut done = slots[0].0.lock().unwrap();
+                while done.is_none() { done = slots[0].1.wait(done).unwrap(); }
+                done.as_ref().map(|r| r.is_some())
+            };
+            FOREGROUND_OPENS.fetch_sub(1, SeqCst);
+            clear_entry_prefetch();
+            set_thread_background(false);
+            assert_eq!(answer, Some(false), "a background helper must not decode while a foreground open waits");
+        }).join().unwrap();
+    }
 }
 
 #[cfg(test)]
