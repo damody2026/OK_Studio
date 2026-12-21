@@ -16,6 +16,7 @@
 #include "Controls/DreamSlider.h"
 #include "Controls/DreamTextInput.h"
 #include "Core/Components/DreamRectBlock.h"
+#include "Core/Components/DreamText.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Camera/PlayerCameraManager.h"
@@ -53,14 +54,16 @@ void UOKReaderScreen::BuildMakerPreviewPanel()
 	UOKCharacterController* Gallery = Controller.Get();
 	if (!Gallery || !Gallery->WidgetTree || !RightScroll) return;
 
-	auto Section = [this](const TCHAR* Label)
+	const bool bCompact = OKReaderUi::Active().Style.RightControlHeight > 0.f;
+	auto Section = [this, bCompact](const TCHAR* Label)
 	{
 		if (UOKDreamControl* Header = OwnLabel(Label, MakeControl(TEXT("Section"), RightScroll)))
 		{
 			Header->FixedText = OKReaderT(Label);
 			Header->SetText(Header->FixedText);
 		}
-		return MakePanel(RightScroll, false, 3.f);
+		// The original's draw panel puts its lines against each other (VerticalLayoutGroup spacing 0).
+		return MakePanel(RightScroll, false, bCompact ? 0.f : 3.f);
 	};
 	auto PreviewToggle = [this](UDreamWidget* Panel, const TCHAR* Label, const TCHAR* Path, bool& State)
 	{
@@ -148,6 +151,32 @@ void UOKReaderScreen::BuildMakerPreviewPanel()
 	BuildMakerBackground(Background);
 	PreviewToggle(Background, TEXT("reader.page.maker_show_backdrop"), TEXT("maker.preview.background"), bMakerShowBackdrop);
 	for (int32 Index = 0; Index < 2; ++Index) BuildMakerFrame(Background, Index);
+	if (bCompact) CompactMakerRight(RightScroll->GetContentNode());
+}
+
+// The right panel's lines at the original's heights (FStyle::RightCaptionHeight / RightControlHeight / RightToggleHeight):
+// each control the panel holds, however deep in its rows, is given the height of its kind -- a name, a check box, or a
+// control (drop-down, slider, button, field). The .dui heights (36) with 3 between made every item two loose lines.
+void UOKReaderScreen::CompactMakerRight(UDreamWidget* Node)
+{
+	if (!Node) return;
+	const OKReaderUi::FStyle& Style = OKReaderUi::Active().Style;
+	if (UOKDreamControl* Control = Cast<UOKDreamControl>(Node))
+	{
+		float Height = Style.RightControlHeight;
+		if (Control->Toggle) Height = Style.RightToggleHeight;
+		else if (!Control->Header && !Control->Button && !Control->Slider && !Control->Choice && !Control->Input
+			&& !Control->Spin && !Control->Radio && !Control->List) Height = Style.RightCaptionHeight;
+		if (Height <= 0.f) return;
+		Control->SetSizeDelta(FVector2D(Control->GetSizeDelta().X, Height));
+		if (UDreamPanelSlot* Slot = Control->GetPanelSlot())
+		{
+			Slot->SetMinDesiredSize(FVector2D(0, Height));
+			Slot->SetMaxDesiredSize(FVector2D(0, Height));
+		}
+		return;
+	}
+	for (UDreamWidget* Child : TArray<UDreamWidget*>(Node->GetChildren())) CompactMakerRight(Child);
 }
 
 void UOKReaderScreen::BuildMakerSceneChoice(UDreamWidget* Panel, int32 Slot, const TCHAR* Label, const TCHAR* Key)
@@ -199,6 +228,14 @@ void UOKReaderScreen::BuildMakerSceneChoice(UDreamWidget* Panel, int32 Slot, con
 		if (auto* Layout = Control->GetPanelSlot()) Layout->SetSizeRule(EDreamPanelSizeRule::Fill);
 		Control->Pull = [this, Slot, SeenRevision = int32(INDEX_NONE)](UOKDreamControl& Current) mutable
 		{
+			// The chosen option on one line, cut with "...", as a mirrored drop-down's (UOKDreamControl::Sync): between ‹ and ›
+			// in KK's 192-wide panel 「嘴型 0：kuti_face.f00_def_cl → …」 wrapped to four lines over the rows under it.
+			if (Current.Choice->CaptionNode)
+				if (UDreamText* Caption = Cast<UDreamText>(Current.Choice->CaptionNode->GetVisual()))
+				{
+					Caption->SetAutoWrapText(false);
+					Caption->SetOverflowType(EDreamUITextOverflowType::Ellipsis);
+				}
 			TArray<FString> Names;
 			UComboBoxString* Fallback = MakerSceneRows[Slot].IsEmpty() ? ExpressionCombo(Controller.Get(), Slot) : nullptr;
 			if (Fallback)

@@ -108,6 +108,10 @@ namespace OKReaderUi
 				Each.Style.RowResetWidth = 54.f;
 				Each.Style.RowResetGap = 2.f;
 				Each.Style.bStackRowCaptions = true;
+				// CvsDraw's lines: a name 20, a drop-down group or slider 24, a check box 20, no spacing.
+				Each.Style.RightCaptionHeight = 20.f;
+				Each.Style.RightControlHeight = 24.f;
+				Each.Style.RightToggleHeight = 20.f;
 				Each.Style.OutfitX = 632.f;
 				Each.Style.NamePlateX = 1108.f;
 				Each.Style.CameraBarEnd = 1100.f;
@@ -158,6 +162,10 @@ namespace OKReaderUi
 				Each.Style.RowResetWidth = 54.f;
 				Each.Style.RowResetGap = 2.f;
 				Each.Style.bStackRowCaptions = true;
+				// CvsDraw's lines: a name 20, a drop-down group or slider 24, a check box 20, no spacing.
+				Each.Style.RightCaptionHeight = 20.f;
+				Each.Style.RightControlHeight = 24.f;
+				Each.Style.RightToggleHeight = 20.f;
 				Each.Style.OutfitX = 632.f;
 				Each.Style.NamePlateX = 1108.f;
 				Each.Style.CameraBarEnd = 1100.f;

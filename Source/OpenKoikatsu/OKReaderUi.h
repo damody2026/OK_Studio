@@ -142,6 +142,12 @@ namespace OKReaderUi
 		// Off the page (the right panel), a row of a name and its control lays the name on a line of its own and the
 		// control under it, as the original maker's draw panel does (KK / KKS; UOKReaderScreen::Mirror).
 		bool bStackRowCaptions = false;
+		// The right panel's line heights where they are the original's (CvsDraw's LayoutElements: a name 20, a drop-down
+		// group or slider 24, a check box 20, no spacing -- KK / KKS, user 2026-12-21 「右邊的選單要像KKS那樣緊密」).
+		// 0 leaves every control at its .dui height and the panels at 3 apart (UOKReaderScreen::CompactMakerRight).
+		float RightCaptionHeight = 0.f;
+		float RightControlHeight = 0.f;
+		float RightToggleHeight = 0.f;
 		// Draw the 3D view centred in the part of the window the panels leave open, not in the window (an off-centre
 		// projection, UOKViewCenterModifier). The editor shell, whose left page is 604 wide and right panel 192.
 		bool bCenterInView = false;

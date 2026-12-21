@@ -119,6 +119,8 @@ protected:
 	UFUNCTION() void HandleHeader();
 	UFUNCTION() void HandleSlider(float Value);
 	UFUNCTION() void HandleToggle(bool bOn);
+	/** A press on a toggle's caption: flips it as a press on its box does (the whole row is the switch). */
+	void FlipFromCaption();
 	UFUNCTION() void HandleChoice(int32 Index);
 	UFUNCTION() void HandleInputCommitted(const FString& Text);
 	UFUNCTION() void HandleSpin(float Value);
@@ -599,6 +601,7 @@ private:
 	void SyncAll();
 	void ApplyWantedScopes();
 	void BuildMakerPreviewPanel();
+	void CompactMakerRight(UDreamWidget* Node);
 	void BuildMakerSceneChoice(UDreamWidget* Panel, int32 Slot, const TCHAR* Label, const TCHAR* Key);
 	void BuildMakerLookRate(UDreamWidget* Panel, int32 Slot, const TCHAR* Key);
 	void TickMakerSceneControls();

@@ -54,6 +54,7 @@ bool OKReaderPicturesShown();	// ok.ReaderPictures (below)
 #include "Event/DreamEventSystem.h"
 #include "OKViewCenterModifier.h"
 #include "Event/DreamPointerEventData.h"
+#include "Interaction/UIEventTrigger.h"
 #include "Event/DreamUIInputTypes.h"
 #include "Components/Button.h"
 #include "Components/Slider.h"
@@ -183,6 +184,24 @@ void UOKDreamControl::NativeOnInitialized()
 	if(Spin)Spin->OnValueCommitted.AddDynamic(this,&UOKDreamControl::HandleSpin);
 	if(Radio)Radio->OnToggleChanged.AddDynamic(this,&UOKDreamControl::HandleRadio);
 	if(List)List->OnSelectionChanged.AddDynamic(this,&UOKDreamControl::HandleList);
+	// A check box's caption is part of the switch, as in the original editor and in UMG's CheckBox with content: a press on
+	// the words flips it too, not only one on the 18px box (user, 2026-12-21). Every set's Toggle.dui puts the caption
+	// beside the box as a text of its own, so it is made a hit target with a click of its own here, once for all sets.
+	if(Toggle&&Label)
+	{
+		if(UDreamText* Caption=TextOf(Label))Caption->SetRaycastTarget(true);
+		if(UUIEventTrigger* Trigger=Label->AddComponent<UUIEventTrigger>())
+			Trigger->GetOnPointerClickEvent().AddWeakLambda(this,[this](UDreamPointerEventData*){FlipFromCaption();});
+	}
+}
+
+void UOKDreamControl::FlipFromCaption()
+{
+	if(!Toggle||!Toggle->GetIsEnabled())return;
+	if(auto* U=Cast<UCheckBox>(Source.Get()))if(!U->GetIsEnabled())return;
+	const bool bOn=!Toggle->GetIsOn();
+	{TGuardValue<bool> Guard(bPushing,true);Toggle->SetIsOn(bOn);}
+	HandleToggle(bOn);
 }
 
 void UOKDreamControl::SetText(const FString& Text)
@@ -742,6 +761,14 @@ void UOKReaderScreen::NativeOnInitialized()
 	Super::NativeOnInitialized();
 	// Off-centre projection for the sets that centre her in the open view (FStyle::bCenterInView; inert for the others).
 	if(UWorld* World=GetWorld())UOKViewCenterModifier::Install(World->GetFirstPlayerController());
+	// The maker preview's background picture is a plane held in front of the camera, so it is placed from the camera of the
+	// frame being drawn: after the world's tick, where the camera has been updated (LevelTick: UpdateCameraManager before
+	// TG_PostUpdateWork) and before the scene is sent to render. Placed from this widget's tick -- Slate's, after the scene
+	// went -- it stood where the camera was the frame before, and shook while a left drag turned the view (user, 2026-12-21).
+	FWorldDelegates::OnWorldPostActorTick.AddWeakLambda(this,[this](UWorld* World,ELevelTick,float)
+	{
+		if(World&&World==GetWorld()&&OKReaderUi::Active().Style.bMakerLayout&&Controller.IsValid()&&GetShown())PlaceMakerBackground();
+	});
 	if(OKReaderUi::Active().Style.bMakerLayout&&SubMenuHost&&LeftScroll)
 	{
 		MakerSubMenu=Cast<UDreamScrollBox>(UDreamUIBPLibrary::CreateDreamWidgetOfClass(this,UDreamScrollBox::StaticClass()));
@@ -5098,7 +5125,7 @@ void UOKReaderScreen::Tick(float DeltaSeconds)
 		{
 			ApplyMakerPreviewDisplay();
 		}
-		PlaceMakerBackground();
+		// The background picture is placed after the world's tick (NativeOnInitialized), from the camera being drawn.
 	}
 	// The page animation gives way to the frame rate: three frames over 12 ms in a row and the next pages open at
 	// once, until one opens on a machine that is keeping up again (MOTION.md: 掉帧是硬伤).

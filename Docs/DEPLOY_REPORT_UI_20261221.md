@@ -166,7 +166,7 @@
 - `pages.swisseditor.json` 系統（設定／介面）最前面加「人物檔案」子页。
 - 顺手修 KK／KKS 共用的一个错：部分读取后脸型／身形滑杆还显示读取前那张卡的数字（卡里已经是新值，`ok.ReaderScreen` 的参数查询读到 `shape.face.0` = 0.30、页面写 22）。`LoadMakerCharacterParts` 换卡后补 `SyncShapeSliders()`（脸型预设读取那条路本来就有）。
 
-实测（1920×1080）：系統 › 人物檔案页 5 个按钮；載入人物 → 人物卡墙出现 9 个部分读取勾选；点 C001 → 读进工作卡、回到编辑页、模型换成 C001 的外观。**滑杆刷新的修正建好了但没测完**：第二次启动的读卡器（pid 84596）被别的程序操作（log 里有不是我发的 `camera hide_hair` 三视图操作与截图，读卡器被切到 `兔田佩克拉.png` 第 7 套服装），约两分钟后进程消失，log 在 19:25:34 中断、没有关机记录也没有 crash 资料夹，系统可用 commit 43 GB。log：`E:\OpenKoikatsu\Saved\Logs\CardReader\20261221-192344-25aac550.log`。`Docs/ERROR_LOG.md` 有别人未提交的改动，这条先记在这里。
+实测（1920×1080）：系統 › 人物檔案页 5 个按钮；載入人物 → 人物卡墙出现 9 个部分读取勾选；点 C001 → 读进工作卡、回到编辑页、模型换成 C001 的外观。**滑杆刷新的修正建好了但没测完**：第二次启动的读卡器（pid 84596）被别的程序操作后自己消失，经过记在 `Docs/ERROR_LOG.md`（2026-12-21「读卡器被别的程序操作后自己消失」）。
 
 截图（本机）：`E:\OpenKoikatsu\Saved\KKMakerLayout\swiss_files_page.png`、`swiss_files_load_parts.png`、`swiss_files_loaded_stale_sliders.png`（修之前：模型已换、滑杆是旧值）。
 补测（同晚，pid 66100，开之前 `game_instances` 确认 E 树没有别人的读卡器）：系統 › 人物檔案 › 載入人物，点 C001 → 脸型滑杆变成 30、35、-25、-40、44、5（就是卡里的值），**滑杆刷新确认**。名牌原本显示人物卡墙那个档案的名字，读进别人后仍是「fin 愛莉希雅1.1」：改成显示目前人物（`Selected` 的姓名，空的才退回档案名），这次显示「Alice」。截图：`E:\OpenKoikatsu\Saved\KKMakerLayout\swiss_files_loaded_sliders_name.png`。
@@ -185,3 +185,18 @@
 另：刚开卡、「整理外觀選項」那几秒，画面上的字会缺字（「身體替」少「換」、镜头栏「全身」以外只剩一个字、右栏 UMG 下拉「c00 性」少「感」），过一会儿自己恢复。UMG 也受影响，是字型快取的事，不是这次改动；早上看到的「新功能卡名第一次显示被截」应该也是同一件事。没有追。
 
 截图（本机）：`E:\OpenKoikatsu\Saved\KKMakerLayout\swiss_nf_material_editor.png`、`swiss_nf_pushup.png`、`swiss_nf_eye_shaking_empty.png`、`swiss_nf_skin_overlay.png`、`swiss_nf_cards_detail_glyph_dropout.png`（新说明＋缺字）。
+## 缺字修正、勾选框整行可点、KK／KKS 右栏收紧、转视角背景抖动（2026-12-21 夜）
+
+**缺字的原因**（先猜错两次，见 `Docs/ERROR_LOG.md`）：DreamGUI 每帧只同步光栅化少量字形，其余交给背景的 `FDreamGlyphRasterizer`；它每个字型只有**一个**背景工作、一个一个排队做（distance field 每字约 6 ms）。一页新字很多时（材质编辑器页约 700 字），排在后面的字要等 4 秒多，那段时间这些字是空的。负面测试：`DreamGUI.Text.GlyphWorkerPriority 0` 重现截图里的「cf_m_ ody」「性」（少「屬」）「RendererProperty ist」，log「716 glyph(s) waited … the longest 4041 ms」。
+- 修法：每个字型最多 `DreamGUI.Text.GlyphWorkers`（默认 4，1–8）个背景工作，各自持有 FreeType library／face；`DreamGUI.Text.GlyphWorkerPriority`（默认 1 = 高优先级 task）。字形等超过 0.1 s 就在 log 警告（每字型每 5 秒最多一条），以后缺字会留下记录。修后同一页最长等待 995 ms（原 4508），中文字型 143 ms（原 514）。
+- 截图（开卡后马上、5 秒后各一张，都没有缺字）：swisseditor 繁／简、classic 繁／简、KK 繁／简，`E:\OpenKoikatsu\Saved\KKMakerLayout\glyph_*_open.png`、`glyph_*_later.png`。简中下有些资料名称仍是繁体（例如「左右手動作（獨立設定）」、骨骼名），是原本就有的，没动。
+
+**人物背后的淡人形**：不是多画了一份模型。对比拉高后可见一圈贴身亮边与外面一大片模糊暗影；关 `ShowFlag.AmbientOcclusion` 后偏暗像素 532k → 113k，再关 `ShowFlag.Bloom` → 5.5k，关 `ShowFlag.DynamicShadows` 不再变化。是屏幕空间 AO（暗影）加 bloom（亮边），不是阴影也不是第二个模型。截图：`ghost_base_contrast.png`、`ghost_ao_off_contrast.png`、`ghost_ao_bloom_off_contrast.png`。
+
+**勾选框整行可点**（所有 UI set）：`UOKDreamControl` 的 Toggle 把文字 Label 设为 raycast target 并挂 `UUIEventTrigger`，点文字等于点勾（停用时不动，`bPushing` 防止回写）。实测：KK 右栏点「主」字 → 主配件（含头发）隐藏、再点恢复；点「自動眨眼」字 → 勾取消并维持（镜像控件每帧跟 UMG 同步，所以 UMG 那边的值也改了）。截图 `toggle_caption_click_kk.png`、`toggle_caption_click_mirrored_kk.png`。
+
+**KK／KKS 右栏收紧**：照原作 `CvsDraw`（标题行 20、下拉／滑杆行 24、勾选 20、间距 0）：`FStyle::RightCaptionHeight／RightControlHeight／RightToggleHeight`，`CompactMakerRight` 按控件种类设高度，分组间距 0。下拉选项太长原本会在 192 宽的栏里折成四行盖到下面（「嘴型 0：kuti_face.f00_def_cl…」），改成单行加「…」。截图 `right_compact_kk_zhTW.png`、`right_compact_kks_zhCN.png`。
+
+**转视角时背景抖**：背景平面（`PlaceMakerBackground`，放在镜头前 10000）原本在 UMG `NativeTick` 里摆，那时这一帧的场景已经交出去，平面用的是上一帧的镜头 → 转视角时晚一帧、看起来抖。改在 `FWorldDelegates::OnWorldPostActorTick`（镜头更新之后、渲染之前）摆。**还没有用拖曳截图实测**。
+
+**顺手修的崩溃（原本就有，2026-10-20 起）**：KKS 介面下读卡器在背景套用外观时切换语言，读卡器当掉（stack overflow）。`OnOutfitSelected` 在忙碌时先 `RefreshOutfitList()` 才检查 `bSuppressOutfitCombo`，而 `RefreshOutfitList` 的 `ClearOptions` 又触发同一个事件 → 无限递回。改成先忽略自己写入引发的事件。dump 解析：`UnrealEditor.exe.39244.dmp` 主执行绪 3181 层 `OnOutfitSelected → RefreshOutfitList → ClearSelection → OnSelectionChanged`。
