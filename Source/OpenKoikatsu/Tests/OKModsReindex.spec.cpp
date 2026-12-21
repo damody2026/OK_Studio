@@ -1,4 +1,4 @@
-#include "Misc/AutomationTest.h"
+﻿#include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Engine/World.h"
@@ -142,13 +142,13 @@ bool FOKModsReindexRefusesBeforeItWorksTest::RunTest(const FString&)
 	TestTrue(TEXT("the body was found and is not a sliver"), Body.Len() > 400);
 
 	const int32 Loading = Body.Find(TEXT("bLoadInFlight"));
-	const int32 Running = Body.Find(TEXT("bModReindexInFlight"));
+	const int32 InFlightAt = Body.Find(TEXT("bModReindexInFlight"));
 	const int32 Worker = Body.Find(TEXT("Async(EAsyncExecution"));
 	TestTrue(TEXT("it looks at whether a card is loading"), Loading != INDEX_NONE);
-	TestTrue(TEXT("it looks at whether a rebuild is already running"), Running != INDEX_NONE);
+	TestTrue(TEXT("it looks at whether a rebuild is already running"), InFlightAt != INDEX_NONE);
 	TestTrue(TEXT("and it starts a worker"), Worker != INDEX_NONE);
 	TestTrue(FString::Printf(TEXT("the card-open refusal comes before the worker (%d < %d)"), Loading, Worker), Loading < Worker);
-	TestTrue(FString::Printf(TEXT("so does the already-running one (%d < %d)"), Running, Worker), Running < Worker);
+	TestTrue(FString::Printf(TEXT("so does the already-running one (%d < %d)"), InFlightAt, Worker), InFlightAt < Worker);
 	// And the folder is forgotten before the index is re-read, or the reader keeps answering from the table it read
 	// at startup while the numbers on screen say the rebuild worked (StartInstalledModIndex returns at once when it
 	// is given the folder it already indexed).
@@ -158,7 +158,7 @@ bool FOKModsReindexRefusesBeforeItWorksTest::RunTest(const FString&)
 	TestTrue(TEXT("and the index is re-read"), Reread != INDEX_NONE);
 	TestTrue(FString::Printf(TEXT("forgotten before re-read (%d < %d)"), Forget, Reread), Forget != INDEX_NONE && Reread != INDEX_NONE && Forget < Reread);
 	UE_LOG(LogTemp, Display, TEXT("OK mods reindex order loading=%d running=%d worker=%d forget=%d reread=%d body=%d valid=1"),
-		Loading, Running, Worker, Forget, Reread, Body.Len());
+		Loading, InFlightAt, Worker, Forget, Reread, Body.Len());
 	return true;
 }
 
