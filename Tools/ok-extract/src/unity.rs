@@ -5236,6 +5236,50 @@ impl ParsedBundle {
         if !external.is_empty() {
             self.decode_external_meshes(&external, &ver);
         }
+        // Another thread of this open may be decoding the same meshes of the same bundle right now (a prefetch helper
+        // and the open's own thread both asking for a mod head): take its result instead of decoding them twice
+        // (`entries::OpenMeshShare`, which says why waiting here cannot deadlock or outlive the open).
+        let local: Vec<i64> = need.iter().copied().filter(|id| !external.contains_key(id)).collect();
+        // `OK_NO_MESH_SHARE=1`: every thread decodes for itself, as before (the A/B of this, and a way back).
+        static NO_SHARE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let off = *NO_SHARE.get_or_init(|| std::env::var_os("OK_NO_MESH_SHARE").is_some());
+        let share = crate::entries::open_mesh_share().filter(|_| !local.is_empty() && !off);
+        let (mut claim, theirs) = match &share { Some(s) => { let (c, t) = s.claim(self.share_key(), &local); (Some(c), t) } None => (None, Vec::new()) };
+        let first: Vec<i64> = match &claim { Some(c) => c.ids(), None => need.clone() };
+        self.decode_local_meshes(ids, &first, &external, &ver);
+        if let Some(c) = claim.as_mut() { c.publish(|id| self.meshes.borrow().get(&id).cloned()); }
+        drop(claim);
+        if theirs.is_empty() { return; }
+        let (mut took, mut retry) = (0usize, Vec::new());
+        for (id, slot) in &theirs {
+            match crate::entries::wait_mesh(slot) {
+                Some(m) => { self.meshes.borrow_mut().insert(*id, (*m).clone()); took += 1; }
+                None => retry.push(*id),
+            }
+        }
+        if std::env::var_os("OK_PROFILE").is_some() {
+            crate::profile::line(format!("ok-extract: PROFILE mesh share took {took} mesh(es) another thread of this open decoded, decoded {} itself", first.len() + retry.len()));
+        }
+        if !retry.is_empty() { self.decode_local_meshes(ids, &retry, &external, &ver); }
+    }
+
+    /// Identity of this bundle for `entries::OpenMeshShare`: every file's name and size and a sample of its bytes.
+    /// Two `ParsedBundle`s of the same bundle agree on it; mesh path ids are only meaningful within one bundle.
+    fn share_key(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for (name, f) in &self.files {
+            name.hash(&mut h);
+            f.file.size.hash(&mut h);
+            let head = f.file.size.min(65536) as u32;
+            f.read_range(0, head).hash(&mut h);
+            if f.file.size > 65536 { f.read_range(f.file.size - 65536, 65536).hash(&mut h); }
+        }
+        h.finish()
+    }
+
+    /// Decodes the local (not dependency-bundle) meshes `need` into this bundle's cache, and the skeletons of `ids`.
+    fn decode_local_meshes(&self, ids: &[i64], need: &[i64], external: &HashMap<i64, String>, ver: &UnityVersion) {
         self.with_serialized(|sers| {
             for ser in sers {
                 for info in ser.objects_of_type(MESH_CLASS_ID) {

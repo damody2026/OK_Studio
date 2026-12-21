@@ -2329,3 +2329,40 @@ thread-local 快取。而 `clear_bundle_cache()` 的呼叫者里有一个是**�
 - 先把测试名与断言行号抓下来（输出存档再 grep），再和一之六那八个断言对照。
 - 如果失败的是 `settle` 自己的「a completed change under ... was never delivered」，
   那是**投递真的坏了**（watch 或核心侧），不是时序脆弱，跟这一节的结论汇报起来。
+
+## 二十一、同一次开卡里，预取与主执行绪把同一颗 mod 头各解码一次：改成共享（2026-12-21，E 树，e-cardload）
+
+### 一、量到什么
+
+031（`C:\portable\OpenKoikatsu\Saved\EditorWalk1218\repro\031.png`，mod 头 `jq_lty_lv4_head_00`）冷开的 `base: head textures` 约 1.6–2.0 s。
+临时分段计时（`unity.rs` 的 `meshes_for_maindata_unfiltered`／`decode_meshes_batch`，量完已还原），三次冷开一致：
+
+- 头的第一次呼叫 1.75–2.05 s，其中**解码网格 1.65–1.90 s**（25 个网格、10.8 万顶点、18 个 Mesh 物件），挂材质只有 62–141 ms。
+- **不是解压缩**：进 `with_serialized` 0 ms（bundle 已解析）、`stream_bytes` 0 B（顶点资料内嵌在物件里，不读 resS）。
+- 解码里：读 Mesh 物件结构（`scene_object`）700–1000 ms、真正解码 340–410 ms，其余约 550 ms 在逐网格回圈外（找骨架等，没细拆）。
+- **每次冷开，这颗头都在两条执行绪上各被完整解码一次**，两边同时跑。另一条是开卡的预取：`entries::prefetch_entries` → `meshes_for_entry_shake` → `prefabs::meshes_skel_for_maindata_ref_with_category`，为头的清单项目（`jq_lty_lv4_head`）从 bytes 另建一个 `ParsedBundle`；主执行绪是 `extract::base_bundles_stage` 用自己的 `ParsedBundle` 为 head textures 再解一次。`ParsedBundle` 内部是 `RefCell`、不是 `Sync`，所以两边各有实例，各解一遍——不是有意的，是两条路径都需要这颗头。（用临时呼叫堆叠诊断查到，已还原。）
+
+### 二、做法：`entries::OpenMeshShare`
+
+- 键是（bundle 身分，网格 path_id）。bundle 身分 `ParsedBundle::share_key` = 各个档的名称、大小、头尾各 64 KB 的杂凑：同一个 bundle 的两个实例会得出同一个值。分享的是**原始解码结果**（`decoded_from_object` 的输出），所以两边拿到的逐件相同。
+- `decode_meshes_batch`：在锁里**一次认领整批**——没人认领的归自己（解码后发布），已被认领的登记成等待者；**先把自己的解完、发布，才去等别人的**，两条执行绪不可能互等（不会死锁）。
+- 认领者失败或 panic：`MeshClaim` 被丢弃时把没发布的标成「没留下」，等待者自己解（`a_claimant_that_panics_does_not_hang_its_waiter`）。
+- 记忆体：只有真的有人在等时才留下解码结果，最后一个等待者拿走就放掉——表不会多抱一份整次开卡的网格。
+- 生命期：表由 `prefetch_entries` 建（没有预取就没有第二条执行绪，也就不建），装在开卡的执行绪与每个 helper 上（`MeshShareScope`），由 `clear_entry_prefetch` 在 helper 都做完后丢掉。没有进程级静态区；下一次开卡是新表（`the_next_open_does_not_see_the_last_opens_meshes`）。符合「开卡不做每张卡的快取」：只在一次开卡之内，开完就丢。
+- 退路／A-B 开关：`OK_NO_MESH_SHARE=1` 每条执行绪各自解码，和改前一样。`OK_PROFILE` 下每次共享印一行 `mesh share took N mesh(es) ...`。
+
+### 三、验证
+
+- 测试 4 支（`entries::open_mesh_share_tests`）。反面测试：拿掉 `MeshClaim` 的丢弃标记 → panic 那支以「等到逾时」失败；拿掉 `clear_entry_prefetch` 的清表 → 跨开卡那支以「表活过了开卡」失败。放回后都过。
+- 031 冷开，同一支 exe 交替关／开共享各 3 次（`--reader`）：
+
+| | 改前（`OK_NO_MESH_SHARE=1`） | 改后 |
+|---|---|---|
+| head textures 平均 | 2120 ms | 1465 ms（−655） |
+| extract TOTAL 平均 | 7790 ms | 7212 ms（−578，约 7%） |
+| 共享的网格 | 0 | 每次 18 |
+
+- 逐件对照（同一支 exe，关 vs 开，`OK_DIAG` 的 PARTLIST＋PARTCOLOR 整行）：CrowdAPNG 101 张各 4184 行、0 处不同（这批是 OK 卡，网格从库重放，**没触发共享**，只证明没触发时不变）；原作卡走 `--reader` 冷读、关掉 `.ok_cache.sqlite`（`OK_NOCACHE=1`）31 张各 1875 行、0 处不同，共享 18 个（031 的头），另有一次对方没留下结果、自己解了 14 个——退路在实际开卡里走到过，结果也相同。
+- **对照的坑（下次照着做）**：不带 `--reader` 时原作卡的网格另有现成答案，不现场解码，共享无从发生；先跑的那轮还会把结果写进遊戏资料夹的 `.ok_cache.sqlite`，后跑的那轮就不解码。所以要 `--reader`＋`OK_NOCACHE=1`，并且**要求「开」那轮一定有共享**——两次「0 处不同」都是被这条防呆挡下才发现根本没对照到修法。
+- `cargo check` 两种通过；遊戏目标建置成功（exe 已含此改动）。
+- **待补（写在这里，补完更新）**：编辑器目标建置、`card_open_baseline.lua -Compare latest`、读卡器换卡十次的内存——当时机器上有用户的读卡器在跑，不能做。

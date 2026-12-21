@@ -404,13 +404,16 @@ pub(crate) fn prefetch_entries(game_root: &Path, items: Vec<(Option<PathBuf>, Li
     }).collect();
     let queue = std::sync::Arc::new(std::sync::Mutex::new(groups.into_iter().collect::<std::collections::VecDeque<_>>()));
     let helpers = queue.lock().unwrap_or_else(|e| e.into_inner()).len().min(PREFETCH_HELPERS);
+    // This open's mesh table (`OpenMeshShare`): on this thread until `clear_entry_prefetch`, on each helper while it runs.
+    let share = (helpers > 0).then(begin_open_mesh_share);
     if profile_enabled() { let sizes: Vec<usize> = queue.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|g| g.len()).collect(); crate::profile::line(format!("ok-extract: PROFILE prefetch {} groups {sizes:?} items, {helpers} helpers", sizes.len())); }
     for _ in 0..helpers {
-        let (game_root, switches, queue) = (game_root.to_path_buf(), switches.clone(), queue.clone());
+        let (game_root, switches, queue, share) = (game_root.to_path_buf(), switches.clone(), queue.clone(), share.clone());
         let pack = crate::oklib::current_pack_scope();
         rayon::spawn(move || {
             // The asking open's card pack (cards opening at once each read their own).
             let _pack = crate::oklib::enter_pack_scope(pack);
+            let _share = MeshShareScope::enter(share);
             let _switches = crate::profile::scope(&switches);
             let _requested = crate::unity::request_clothes_states(requested);
             let _states = crate::unity::set_session_clothes_states(states);
@@ -437,6 +440,106 @@ pub(crate) fn prefetch_entries(game_root: &Path, items: Vec<(Option<PathBuf>, Li
     }
 }
 
+/// **Meshes one open decodes, shared by that open's threads** (2026-12-21). An open's prefetch helper and the open's
+/// own thread can each need the same prefab of the same bundle at once -- a mod head is both the head list entry the
+/// helpers prefetch and the head `base_bundles_stage` reads (031: `jq_lty_lv4_head_00`, 18 meshes, about 1.7 s, decoded
+/// twice, in parallel, on every cold open). `ParsedBundle` is not `Sync` (RefCell caches), so the two hold separate
+/// instances; what they can share is each decoded mesh, keyed by the bundle's identity and the mesh's path id.
+///
+/// Rules: the first thread to ask for a mesh claims it and decodes; a thread that finds it claimed waits for it --
+/// **only after publishing everything it claimed itself**, so two threads can never wait on each other. A claimant that
+/// fails or panics leaves the slot "not kept" (its `MeshClaim` drop) and the waiter decodes for itself. A decoded mesh
+/// is kept only while someone is waiting for it, and dropped when the last waiter took it, so the table does not hold
+/// a second copy of every mesh the open decoded.
+///
+/// Lifetime: the table is made by `prefetch_entries` (no prefetch, no second thread to share with), installed on the
+/// open's thread and on each helper while it runs, and dropped by `clear_entry_prefetch` once the helpers are done --
+/// i.e. it lives exactly as long as the open's prefetch. Nothing is process-wide; the next open makes a new table.
+pub(crate) struct OpenMeshShare { slots: std::sync::Mutex<std::collections::HashMap<(u64, i64), MeshSlot>> }
+pub(crate) type MeshSlot = std::sync::Arc<(std::sync::Mutex<MeshSlotState>, std::sync::Condvar)>;
+pub(crate) struct MeshSlotState { phase: MeshPhase, waiters: usize }
+enum MeshPhase { Pending, Ready(std::sync::Arc<ExtractedMesh>), NotKept }
+thread_local! { static OPEN_MESH_SHARE: std::cell::RefCell<Option<std::sync::Arc<OpenMeshShare>>> = const { std::cell::RefCell::new(None) }; }
+
+/// A new, empty mesh table for the open on this thread, installed here (replacing any other); `clear_entry_prefetch`
+/// drops it.
+fn begin_open_mesh_share() -> std::sync::Arc<OpenMeshShare> {
+    let share = std::sync::Arc::new(OpenMeshShare::new());
+    OPEN_MESH_SHARE.with(|c| *c.borrow_mut() = Some(share.clone()));
+    share
+}
+
+/// The mesh table of the open running on this thread, if it has one.
+pub(crate) fn open_mesh_share() -> Option<std::sync::Arc<OpenMeshShare>> { OPEN_MESH_SHARE.with(|c| c.borrow().clone()) }
+/// Installs `share` on this thread until dropped (then puts back what was there).
+pub(crate) struct MeshShareScope(Option<std::sync::Arc<OpenMeshShare>>);
+impl MeshShareScope {
+    pub(crate) fn enter(share: Option<std::sync::Arc<OpenMeshShare>>) -> Self { Self(OPEN_MESH_SHARE.with(|c| c.replace(share))) }
+}
+impl Drop for MeshShareScope { fn drop(&mut self) { let prev = self.0.take(); OPEN_MESH_SHARE.with(|c| *c.borrow_mut() = prev); } }
+
+impl OpenMeshShare {
+    fn new() -> Self { Self { slots: Default::default() } }
+    /// Claims every id of `bundle` nobody has asked for yet (the caller decodes and publishes them) and hands back the
+    /// slots of the others, registered as waited for.
+    pub(crate) fn claim(&self, bundle: u64, ids: &[i64]) -> (MeshClaim, Vec<(i64, MeshSlot)>) {
+        let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut mine, mut theirs) = (Vec::new(), Vec::new());
+        for &id in ids {
+            match slots.get(&(bundle, id)) {
+                Some(slot) => {
+                    let mut st = slot.0.lock().unwrap_or_else(|e| e.into_inner());
+                    if !matches!(st.phase, MeshPhase::NotKept) { st.waiters += 1; }
+                    drop(st);
+                    theirs.push((id, slot.clone()));
+                }
+                None => {
+                    let slot: MeshSlot = std::sync::Arc::new((std::sync::Mutex::new(MeshSlotState { phase: MeshPhase::Pending, waiters: 0 }), std::sync::Condvar::new()));
+                    slots.insert((bundle, id), slot.clone());
+                    mine.push((id, slot));
+                }
+            }
+        }
+        (MeshClaim { slots: mine }, theirs)
+    }
+}
+
+/// The meshes a thread claimed. Publish them once decoded; any left unpublished (an error, a panic) are marked not kept
+/// when this is dropped, so their waiters decode for themselves instead of waiting forever.
+pub(crate) struct MeshClaim { slots: Vec<(i64, MeshSlot)> }
+impl MeshClaim {
+    pub(crate) fn ids(&self) -> Vec<i64> { self.slots.iter().map(|(id, _)| *id).collect() }
+    /// Hands each claimed mesh to its waiters (`get` is asked only for a mesh somebody waits for).
+    pub(crate) fn publish(&mut self, get: impl Fn(i64) -> Option<ExtractedMesh>) {
+        for (id, slot) in self.slots.drain(..) {
+            let mut st = slot.0.lock().unwrap_or_else(|e| e.into_inner());
+            st.phase = match (st.waiters > 0).then(|| get(id)).flatten() { Some(m) => MeshPhase::Ready(std::sync::Arc::new(m)), None => MeshPhase::NotKept };
+            drop(st);
+            slot.1.notify_all();
+        }
+    }
+}
+impl Drop for MeshClaim {
+    fn drop(&mut self) {
+        for (_, slot) in self.slots.drain(..) {
+            slot.0.lock().unwrap_or_else(|e| e.into_inner()).phase = MeshPhase::NotKept;
+            slot.1.notify_all();
+        }
+    }
+}
+
+/// Waits for a mesh another thread of this open claimed. None: it was not kept (failed, panicked, or nobody waited
+/// when it was published) -- decode it yourself.
+pub(crate) fn wait_mesh(slot: &MeshSlot) -> Option<std::sync::Arc<ExtractedMesh>> {
+    let mut st = slot.0.lock().unwrap_or_else(|e| e.into_inner());
+    while matches!(st.phase, MeshPhase::Pending) { st = slot.1.wait(st).unwrap_or_else(|e| e.into_inner()); }
+    let MeshPhase::Ready(m) = &st.phase else { return None };
+    let m = m.clone();
+    st.waiters = st.waiters.saturating_sub(1);
+    if st.waiters == 0 { st.phase = MeshPhase::NotKept; }
+    Some(m)
+}
+
 /// Prefetch helpers working at once on one card's items: as fast as one helper per group on the 10-card check
 /// (every source bundle of a card parsed at once), with about a quarter less memory per card.
 pub(crate) const PREFETCH_HELPERS: usize = 8;
@@ -452,6 +555,8 @@ pub(crate) fn clear_entry_prefetch() {
         let mut done = slot.0.lock().unwrap_or_else(|e| e.into_inner());
         while done.is_none() { done = slot.1.wait(done).unwrap_or_else(|e| e.into_inner()); }
     }
+    // The helpers are done: this open's mesh table goes with them (the next open makes its own).
+    OPEN_MESH_SHARE.with(|c| c.borrow_mut().take());
 }
 
 pub(crate) fn meshes_for_entry_shake(
@@ -659,12 +764,22 @@ pub(crate) fn hang_part_dynamic_bones(
         let set = parsed.dynamic_bones_for_skeleton(sk).with_game_fixes(game_root);
         if shake_enabled { set } else { set.after_no_shake() }
     };
+    // `OK_DBONE_DIAG=1`: how many DynamicBone components each part got, and from which script context -- so "the
+    // bundle has none" and "we did not read them" can be told apart (2026-12-21: card 023's `[atoz]Pekora` back hair,
+    // four DynamicBones in the game, none simulated here). Both the CLI and the game log carry it.
+    let diag = std::env::var_os("OK_DBONE_DIAG").is_some();
     for m in meshes.iter_mut() {
         if let Some(sk) = m.smr_skel.as_mut() {
             // A garment state's renderer no opened state showed: it keeps its plain rig.
             if crate::unity::all_clothes_states() && !parsed.bone_implants_known(sk) { continue; }
             m.bone_implants = parsed.bone_implants_for_skeleton(sk);
             let set = source_set(sk);
+            if diag {
+                let line = format!("ok-extract: DBONEPART mesh={} components={} source_zip={} defer={defer_accessory} shake={shake_enabled}",
+                    m.name, set.len(), source_zip.map(|p| p.display().to_string()).unwrap_or_else(|| "-".into()));
+                eprintln!("{line}");
+                crate::ffi::ffi_log(1, &line);
+            }
             if !set.is_empty() {
                 m.deferred_dbones = Some(set.clone());
                 if !defer_accessory { crate::dbone::hang_set(&set, sk); }
@@ -919,6 +1034,90 @@ pub(crate) fn meshes_for_accessory_entry_prefab(
     hang_part_dynamic_bones(game_root, source_zip.as_deref(), &bytes, &mut meshes, skel.as_mut(), true, shake_enabled);
     meshes.retain(|m| !is_dummy_part(&m.name, Some(&entry.name)));
     (meshes, skel)
+}
+
+#[cfg(test)]
+mod open_mesh_share_tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    fn named(name: &str) -> ExtractedMesh { ExtractedMesh { name: name.into(), ..Default::default() } }
+
+    /// A waiter gets the mesh the claimant published, and the table lets go of it once the last waiter took it.
+    #[test]
+    fn a_waiter_gets_the_published_mesh() {
+        let share = OpenMeshShare::new();
+        let (mut mine, theirs) = share.claim(7, &[1, 2]);
+        assert_eq!((mine.ids(), theirs.len()), (vec![1, 2], 0));
+        let (later, waited) = share.claim(7, &[1]);
+        assert!(later.ids().is_empty(), "an id already claimed must not be claimed again");
+        mine.publish(|id| Some(named(&format!("m{id}"))));
+        assert_eq!(wait_mesh(&waited[0].1).map(|m| m.name.clone()), Some("m1".into()));
+        // Taken by its only waiter: not kept any longer.
+        assert!(matches!(waited[0].1.0.lock().unwrap().phase, MeshPhase::NotKept));
+        // Another bundle's mesh with the same path id is a different mesh.
+        let (other, _) = share.claim(8, &[1]);
+        assert_eq!(other.ids(), vec![1]);
+    }
+
+    /// The claimant fails (panics before publishing): the waiter must not wait forever -- it gets None and decodes
+    /// for itself (协调者 2026-12-21: 先来的那边解码失败或 panic，后来的那边要自己解).
+    #[test]
+    fn a_claimant_that_panics_does_not_hang_its_waiter() {
+        let share = std::sync::Arc::new(OpenMeshShare::new());
+        let (claimed_tx, claimed_rx) = mpsc::channel();
+        let (go_tx, go_rx) = mpsc::channel::<()>();
+        let a = { let share = share.clone(); std::thread::spawn(move || {
+            let (_claim, _) = share.claim(3, &[10]);
+            claimed_tx.send(()).unwrap();
+            go_rx.recv().unwrap();
+            panic!("decode failed (test)");
+        }) };
+        claimed_rx.recv().unwrap();
+        let (none_mine, theirs) = share.claim(3, &[10]);
+        assert!(none_mine.ids().is_empty() && theirs.len() == 1);
+        let (done_tx, done_rx) = mpsc::channel();
+        let slot = theirs[0].1.clone();
+        std::thread::spawn(move || { done_tx.send(wait_mesh(&slot).is_none()).unwrap(); });
+        go_tx.send(()).unwrap();
+        assert!(a.join().is_err(), "the claimant was meant to panic");
+        let decode_yourself = done_rx.recv_timeout(Duration::from_secs(10)).expect("the waiter hung after the claimant panicked");
+        assert!(decode_yourself, "a panicked claimant's mesh must come back as None (decode it yourself)");
+    }
+
+    /// A claimant that publishes a decode failure (no mesh) also sends its waiter to decode for itself.
+    #[test]
+    fn a_failed_decode_sends_the_waiter_to_decode_itself() {
+        let share = OpenMeshShare::new();
+        let (mut mine, _) = share.claim(4, &[5]);
+        let (_, theirs) = share.claim(4, &[5]);
+        mine.publish(|_| None);
+        assert!(wait_mesh(&theirs[0].1).is_none());
+    }
+
+    /// The table belongs to one open: after the open ends (`clear_entry_prefetch`) this thread has none, and the next
+    /// open's table knows nothing of the last one's meshes -- it claims the same mesh afresh rather than being handed
+    /// (or waiting for) the previous card's (协调者 2026-12-21: 第二张拿不到第一张的结果).
+    #[test]
+    fn the_next_open_does_not_see_the_last_opens_meshes() {
+        let first = begin_open_mesh_share();
+        assert!(open_mesh_share().is_some_and(|s| std::sync::Arc::ptr_eq(&s, &first)));
+        let (mut mine, _) = first.claim(9, &[1]);
+        let (_, waiting) = first.claim(9, &[1]);
+        mine.publish(|_| Some(named("first card's mesh")));
+        clear_entry_prefetch();
+        assert!(open_mesh_share().is_none(), "the open's table outlived the open");
+        let second = begin_open_mesh_share();
+        assert!(!std::sync::Arc::ptr_eq(&first, &second));
+        let (fresh, theirs) = second.claim(9, &[1]);
+        assert_eq!((fresh.ids(), theirs.len()), (vec![1], 0), "the next open was handed the last open's mesh");
+        drop(fresh);
+        clear_entry_prefetch();
+        // The first table is only alive through this test's own handles (nothing process-wide holds it).
+        drop(waiting);
+        assert_eq!(std::sync::Arc::strong_count(&first), 1);
+    }
 }
 
 #[cfg(test)]
