@@ -3649,6 +3649,10 @@ pub(crate) fn extract_session_from_info(
         head_full_rest,
         head_full_posed: head_full_skel,
     };
+    // Skin that comes out through her top is cut by her body's _AlphaMask (body_cover; 2026-12-22).
+    let mut session = session;
+    crate::body_cover::apply(&mut session, manifest.clothes_states[0]);
+    let session = session;
     // The premises of the Pregnancy+ filters, on every open: `moved=0` has many causes, a bone count
     // of 0 has one (crate::pregnancy::log_eligibility). The CLI never runs `pregnancy::apply`, so
     // without this line the only place to ask "can this garment inflate at all" was the reader.
