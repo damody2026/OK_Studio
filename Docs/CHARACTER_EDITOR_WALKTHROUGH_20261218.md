@@ -84,12 +84,17 @@
 | C18 格子標題 | **已修**（`8b7101f5d`）：一行加省略號，不再壓到下一列 |
 | C2 自己的外掛區段被列成未知 | **已複驗**：卡 A 開卡沒有「尚未支援的外掛區段」提示（`plugins.rs` `NOT_A_GAP`） |
 | C10 色碼框 | **已複驗**（衣服›顏色與設定的 `#E6E6E6FF`）：單擊點進去就全選，打 `#00FF00FF` 直接取代。雙擊仍是「選取點到的那個字」（`#` 不算字，結果 `##00FF00FF`）——那是 Slate／UMG 文字框的標準手勢（DreamGUI `UITextInput::OnPointerDoubleClick`），不改 |
-| B2 換款式耗時（12-21 量） | 031 原作卡換上衣三次：點下到 `OK load3d result` 10.0／6.0 秒，第三次相近。編輯卡片本身 0.1 秒（`OK appearance apply timings` native=81～166 ms），**其餘全是整張重開**：`extract_session` 7.9／4.7 秒、texture_prepare 0.5 秒、遊戲執行緒約 1 秒。重開裡最大的一段是 `base: head textures` 2.2 秒（換的是上衣，頭部照樣重讀：`meshes_for_maindata` 2.3 秒 ×7、`zipmod_one_unity3d_uncached` 0.86 秒 ×15），其次 prefetch 0.73 秒。原作卡沒有可攜快照，所以走不了增量更新（log：`live appearance requires a portable snapshot`）。量測時另有一個 Unreal（e-cardload）在跑，數字受干擾。要再快得動 ok-extract（只重抽換掉的那件），已報協調者待定 |
-| C11 頭髮頁殘留 | **已複驗**（從臉頁切過去）：沒有殘留、沒有「正在建立外觀目錄」 |
+| B2 換款式耗時（12-21 量） | 031 原作卡換上衣三次：點下到 `OK load3d result` 10.0／6.0 秒，第三次相近。編輯卡片本身 0.1 秒（`OK appearance apply timings` native=81～166 ms），**其餘全是整張重開**：`extract_session` 7.9／4.7 秒、texture_prepare 0.5 秒、遊戲執行緒約 1 秒。重開裡最大的一段是 `base: head textures` 2.2 秒（換的是上衣，頭部照樣重讀：`meshes_for_maindata` 2.3 秒 ×7、`zipmod_one_unity3d_uncached` 0.86 秒 ×15），其次 prefetch 0.73 秒。原作卡沒有可攜快照，所以走不了增量更新（log：`live appearance requires a portable snapshot`）。量測時另有一個 Unreal（e-cardload）在跑，數字受干擾。要再快得動 ok-extract（只重抽換掉的那件），協調者 12-21 決定不做增量換件（見下一列） |
+| B2 結論（12-21 協調者定案） | **換款式＝整張重開，6～10 秒**，這是現況，不另做增量。它的速度靠冷開路徑優化，由 e-cardload 負責（重開裡最大的 `base: head textures` 2.2 秒已轉給它）。**給之後想做增量換件的人**：①現有增量機制（`appearance/live_head.rs` 的 `Context`／`prepare`／`prepare_geometry`，C++ `ApplyPreparedAppearance`／`ApplyPreparedGeometry`，`AKKPreviewActor::ApplyHeadTextureCandidate`／`ApplyAccessoryGeometryCandidate`）只認舊格式可攜快照卡（APNG 帶 `okPv`）；現在的 OK 卡（`okLc`）與原作卡都沒有，`Context::new` 回 `live appearance requires a portable snapshot`，實測 OK 卡 `CrowdAPNG/C001` 換配件仍整張重開 13.8 秒。②配件幾何那條還有開關 `OK_APPEARANCE_GEOMETRY=1`（註解「實畫面驗收後才啟用」），**從未驗收**。③衣服沒有任何增量路徑；上衣與內搭提供身體 `_AlphaMask`（`clothes_texture.rs` `body_mask_for_alpha_state`），換它們本來就動到身體 |
+| B1 外觀目錄每次重建 | **已複驗**：同一個遊戲目錄第一次建索引 `archives read=7352`、`active=1593ms`；之後每次啟動 `read=0 reused=7352`、`active=1201～1450ms`，不再整個重讀。另有背景 `strip_all_migrations` 1.7～2.2 秒（不擋畫面） || C11 頭髮頁殘留 | **已複驗**（從臉頁切過去）：沒有殘留、沒有「正在建立外觀目錄」 |
 | C12 HairDeck 沒選參考圖 | 12-18 的修正沒生效（按鈕傳的是早已轉成資料夾路徑的 `HairDeckImage`），**已修**（`131944283`）：「請先選一張參考圖」 |
 | C14 光影頁搜尋框 | **已複驗**：它是陰影風格下拉的篩選，提示改成通用的「搜尋（名稱或編號…）」，不是錯放 |
 | C19（新）下拉篩選到 0 項時顯示空白 | **已修**（`46192e8e4`）：目前選的那項一律留在清單最前 |## 隨機開卡 100 張（12-18 02:34～04:00，stage `StudioFull-20261218r`）
-
+| C3 臉部鏡頭疊身高尺 | **已複驗**：臉部鏡頭不再畫身高尺（`86452-0005.png`） |
+| C6 log 洗版 | **已複驗**：12-21 一段 9136 行的 log 裡「OK display filter set lut」只有 1 行 |
+| C8 空檔名警告 | 12-21 仍在（每次建款式格子 11 行，對應沒有縮圖的格子），**已修**：`CachedThumb` 擋掉空路徑，複驗 0 行 |
+| C7 工作室「返回標題」 | 未改：在 OK Studio（`SOKStudioPanel.h`），交給 F 組 |
+| C17 1 對 1 進場台詞 | 未複驗（對話內容由 AI 產生） |
 - 卡：`D:\KoikatuSunshinezz\UserData\chara\female` 依檔名排序後用 `System.Random(20261218)` 洗牌取前 92 張，加上 `E:\OpenKoikatsu\ref\png` 全部 8 張（不足 20 張）；複製成 `E:\OpenKoikatsu\Saved\Integration-20261217\sweep100\cards\001.png`～`100.png`，清單 `list.json`。
 - 同一個讀卡器連續開、不重啟（每 slot 一個讀卡器，共四趟）。`OK_LOAD_PROFILE=1`；每張記 `open_ms`／`texture_prepare_ms`／`pair_catalogue_ms`、load3d→result、前一張是誰（`rows2.jsonl`；1～26 第一輪沒有 profile，在 `rows.jsonl`）。
 - 結果：**100 張沒有當機、都出角色、`OUR BUG` 0 行**。load3d→result 比 `open_ms` 多 5 秒以上的 0 張（最多 3.3 秒）；開卡最慢 095 19.6 秒、091 15.4 秒、078 15.0 秒，都是 Rust 開卡本身。第一輪 015 的 29.7 秒之後沒重現（4.3 秒）。
