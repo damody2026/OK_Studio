@@ -1,3 +1,13 @@
+## 2026-12-21 舊 OK 卡碰到開卡的新問題（body_paint）就整張重轉：改成「補齊」，原有資料與答案逐筆不動
+
+**症狀**：`525bc2e1a` 加了 body_paint，開卡多問一個舊 OK 卡沒錄的問題（例如 C048／C049 的 `[DeathWeasel]Birthmarks`）。讀卡器降級顯示（沒有彩繪），verify 失敗。`--oklib card`／`remake` 對這種卡先試 `refresh_edited_ok_card`（從卡自己的資料開），因為新問題而失敗，就**整張從卡片資料重轉**：所有答案與錄下的位元組重做，本機 mods 有什麼不同就改了她，本機少了某個 mod 就少部件。
+
+**修法**（`oklib::top_up_ok_card`）：refresh 失敗時先「補齊」：用卡片自己的原作資料＋遊戲 mods 再轉一次，**只取卡上沒有的**——答案用 `tree_answers::merge`（卡自己的優先）、卡包用 `merge_card_pack`（卡自己的優先）；其餘 chunk（okId、語音、暱稱、捏人參數、okAb、okMx）都是舊卡的原樣。補好的卡在**另一個行程**做嚴格開卡（同行程可能被轉卡留下的記憶答掉），過了再照 refresh 的方式寫 `okLb`（含「部件不減」守門）。補不齊才退回整張重轉，並把原因寫進 log（CLI 與遊戲 log 都寫）。
+
+**驗證**：真的舊卡 C048（備份）走補齊：log 寫「topped up」、嚴格開卡 ok parts=35、舊的 41 筆答案逐筆不變、新增 8 筆。新測試 `oklib::installation_reads_recorded_tests::an_old_card_is_topped_up_and_keeps_what_it_carried`（#[ignore]）：轉好的卡拿掉一個 zipmod 的卡包項目當作舊卡，再放一筆轉卡不會產生的哨兵答案與哨兵卡包檔；補齊後嚴格開卡過、每筆原答案不變、哨兵還在、okId 不變。反面測試：讓 `top_up_ok_card` 一開始就失敗 → 退回整張重轉 → 紅在 `answer "zz-top-up-sentinel" q changed or went missing`（log 也正確寫出退回原因）。
+
+**出貨卡掃描（body_paint）**：CrowdAPNG 101 張 verify 0 失敗（C034／C048／C049 已於 0938d57ee 後重做）；RefCards20261109 8 張、StreetHeroines 18 張 0 失敗；Demo 的 C050 失敗，但缺口是 `okLt cat 105 343`（目錄列，2026-12-01 那類），**不是 body_paint**，未處理、已回報。
+
 ## 2026-12-21 缺字先猜成字型图集满、再猜成执行绪池抢不到，都不对：是每个字型只有一个背景光栅化工作（e-dreamui）
 
 现象：读卡器刚开卡或打开字很多的页时，字缺几秒（「cf_m_ ody」、「性」少「屬」），之后自己恢复，所有 UI set 都有。

@@ -2049,10 +2049,67 @@ pub fn remake_ok_card(lib: &Path, game: &Path, card: &Path) -> Result<(String, u
         Ok(None) => None,
         Err(e) => Some(e),
     };
+    // A card that opened from itself until the open started asking something new (body paint, 525bc2e1a) is topped up
+    // with the new answers only; made again from its card data only when that cannot be done -- and the log says why.
+    if let Some(why) = &refreshed {
+        match top_up_ok_card(lib, game, card) {
+            Ok(made) => return Ok(made),
+            Err(e) => {
+                let line = format!("ok-extract: {}: could not top up the OK card ({e}) after its own open failed ({}); \
+                    making it again from its card data", card.display(), why.lines().next().unwrap_or(why));
+                eprintln!("{line}");
+                crate::ffi::ffi_log(2, &line);
+            }
+        }
+    }
     remake_from_card_data(lib, game, card).map_err(|e| match refreshed {
         Some(own) => format!("{e} (with its own pack and answers: {own})"),
         None => e,
     })
+}
+
+/// **An OK card topped up with what it never recorded**, everything it already carries left as it is.
+///
+/// The open keeps learning to draw more (body paint, 2026-12-21, `525bc2e1a`), and every such step asks a question no
+/// card made before it recorded: the card's own open then fails strictly (the reader still shows her, without that
+/// part). `refresh_edited_ok_card` fails on it and the old way out was to make the whole card again from its card
+/// data and this machine's mods -- every answer and every recorded byte re-made, so anything this machine's mods do
+/// differently changes her, and a mod no longer here takes parts away. Here the card is converted once more only to
+/// **have** the new answers, and only what the card lacks is taken from that: answers it has no answer for
+/// (`tree_answers::merge`, its own win) and pack entries, files and records it does not hold (`merge_card_pack`, its
+/// own win). Every other chunk -- `okId`, the voice, the nickname, the character data, `okAb`, `okMx` -- is the old
+/// card's byte for byte. The result must open strictly **in a process of its own** (a check in this process could be
+/// answered by what the conversion left in memory, see `seal_card`), and its `okLb` is then written as a refresh writes
+/// it (`refresh_edited_ok_card`, with its "no parts lost" gate). Any failure is returned: the caller makes it again.
+fn top_up_ok_card(lib: &Path, game: &Path, card: &Path) -> Result<(String, usize, Vec<u8>, usize), String> {
+    let old = std::fs::read(card).map_err(|e| format!("{}: {e}", card.display()))?;
+    if png_chunk(&old, CARD_CHUNK).is_none() || png_chunk(&old, crate::tree_answers::CHUNK).is_none() {
+        return Err("not an OK card carrying its own answers".into());
+    }
+    let source = card_as_made(card)?;
+    let (_, _, fresh, _) = make_ok_card(lib, game, source.as_ref().map_or(card, |t| &t.0))
+        .map_err(|e| format!("converting it again for the missing answers: {e}"))?;
+    let mut merged = old.clone();
+    if let Some(answers) = png_chunk(&fresh, crate::tree_answers::CHUNK) { merged = crate::tree_answers::merge(&merged, answers)?; }
+    if let Some(pack) = png_chunk(&fresh, PACK_CHUNK) { merged = merge_card_pack(&merged, pack)?; }
+    let work = lib.join("work");
+    std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+    static N: AtomicU64 = AtomicU64::new(0);
+    let topped = TempCard(work.join(format!("topup_{}_{}.png", std::process::id(), N.fetch_add(1, Ordering::Relaxed))));
+    std::fs::write(&topped.0, &merged).map_err(|e| format!("{}: {e}", topped.0.display()))?;
+    let exe = ok_extract_exe(lib)?;
+    let mut command = std::process::Command::new(&exe);
+    #[cfg(windows)] { use std::os::windows::process::CommandExt; command.creation_flags(0x0800_0000); }
+    let out = command.arg("X:/NoGame").arg("--oklib").arg("strict-check").arg(lib).arg(&topped.0)
+        .stderr(std::process::Stdio::null()).output().map_err(|e| format!("{}: {e}", exe.display()))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    if !text.contains("OKSTRICT ok") {
+        return Err(format!("the topped-up card does not open from itself: {}",
+            text.lines().find(|l| l.starts_with("OKSTRICT")).unwrap_or("no result").chars().take(600).collect::<String>()));
+    }
+    let made = refresh_edited_ok_card(lib, &topped.0)?.ok_or("the topped-up card is not an OK card with answers")?;
+    eprintln!("ok-extract: {}: topped up with what it never recorded (its own data and answers kept; digest {})", card.display(), made.0);
+    Ok(made)
 }
 
 /// `remake_ok_card` for a bred child that depends on her parents (`okDn` with `depends`): she is opened **as she
@@ -2752,6 +2809,63 @@ mod installation_reads_recorded_tests {
         let strict_parts = digest.map(|(_, p)| p).expect("outfit 0's digest");
         eprintln!("INSTREC converted parts={parts} strict parts={strict_parts}");
         assert_eq!(strict_parts, parts, "the strict open assembled a different number of parts than the conversion");
+    }
+
+    /// An OK card that lacks what a newer open asks is **topped up**, not made again (`top_up_ok_card`): it opens
+    /// strictly afterwards, and everything it carried is still there byte for byte. The "old" card is the converted
+    /// card with one third-party archive taken out of its pack and its answers about it removed -- what a card made
+    /// before an open learned to read that archive looks like -- plus a sentinel answer and a sentinel pack file no
+    /// conversion makes, which only a top-up can keep (a card made again from its data has neither). Reverse-tested:
+    /// with `top_up_ok_card` failing at once, `remake_ok_card` makes the card again and the sentinels are gone.
+    #[test]
+    #[ignore = "converts one of the game's cards twice against the base library: needs both; run alone \
+        (`-- --ignored an_old_card_is_topped_up_and_keeps_what_it_carried`)"]
+    fn an_old_card_is_topped_up_and_keeps_what_it_carried() {
+        use super::*;
+        let lib = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/IndependentResources/base_v1");
+        assert!(lib.join("sources.okidx").is_file(), "TOPUP needs the base library at {}", lib.display());
+        let game = crate::test_support::game_path("");
+        let card = game.join("UserData/chara/female/19重绘爱莉希雅女仆v1.1.png");
+        assert!(card.is_file(), "TOPUP needs the game's card {} (OK_TEST_GAME_ROOT)", card.display());
+        let (_, _, made, _) = make_ok_card(&lib, &game, &card).expect("the card converts");
+        // Make it old: no `[nashi]babydoll` in its pack, no answer naming it.
+        let gone = "babydoll";
+        let mut pack: CardPack = bincode::deserialize(&decode_card_pack_bytes(png_chunk(&made, PACK_CHUNK).expect("a pack")).unwrap()).unwrap();
+        let zips_before = pack.index.zips.len();
+        pack.index.zips.retain(|k, _| !k.contains(gone));
+        assert!(pack.index.zips.len() < zips_before, "the converted card's pack holds no {gone} archive to take out");
+        pack.index.files.insert("zz/top-up-sentinel.txt".into(), crate::gamefs::Entry::Data(b"kept".to_vec()));
+        let mut answers: crate::tree_answers::Table = (*crate::tree_answers::parse(&made).expect("answers")).clone();
+        let answers_before = answers.len();
+        answers.retain(|(_, key), value| !String::from_utf8_lossy(key).contains(gone) && !String::from_utf8_lossy(value).contains(gone));
+        eprintln!("TOPUP removed {} answer(s) naming {gone}", answers_before - answers.len());
+        answers.insert(("zz-top-up-sentinel".into(), b"q".to_vec()), b"a".to_vec());
+        let old = crate::tree_answers::with_chunk(&made, PACK_CHUNK, &encode_card_pack(&pack).unwrap()).unwrap();
+        let old = crate::tree_answers::with_answers(&old, &crate::tree_answers::encode(answers.clone()).unwrap()).unwrap();
+        let dir = lib.join("work").join(format!("topup_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("old.png");
+        std::fs::write(&path, &old).unwrap();
+        let (_, _, result, _) = remake_ok_card(&lib, &game, &path).expect("the old card is made to open again");
+        let _ = std::fs::remove_dir_all(&dir);
+        // It opens strictly, in a process of its own.
+        let checked = dir.with_extension("png");
+        std::fs::write(&checked, &result).unwrap();
+        let out = std::process::Command::new(ok_extract_exe(&lib).unwrap()).arg("X:/NoGame").arg("--oklib").arg("strict-check")
+            .arg(&lib).arg(&checked).stderr(std::process::Stdio::null()).output().unwrap();
+        let _ = std::fs::remove_file(&checked);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("OKSTRICT ok"), "the topped-up card does not open from itself: {}", text.lines().find(|l| l.starts_with("OKSTRICT")).unwrap_or("no result"));
+        // Every answer it carried, byte for byte; the archive is back in its pack.
+        let after = crate::tree_answers::parse(&result).expect("answers after");
+        for (key, value) in &answers {
+            assert_eq!(after.get(key), Some(value), "answer {:?} {} changed or went missing", key.0, String::from_utf8_lossy(&key.1));
+        }
+        let pack_after: CardPack = bincode::deserialize(&decode_card_pack_bytes(png_chunk(&result, PACK_CHUNK).unwrap()).unwrap()).unwrap();
+        assert!(pack_after.index.files.contains_key("zz/top-up-sentinel.txt"), "the card's own pack file went missing: it was made again, not topped up");
+        assert!(pack_after.index.zips.keys().any(|k| k.contains(gone)), "the {gone} archive was not added back");
+        assert_eq!(card_identity(&result), card_identity(&old), "okId changed");
+        eprintln!("TOPUP ok answers kept={} zips {}->{}", answers.len(), pack.index.zips.len(), pack_after.index.zips.len());
     }
 }
 

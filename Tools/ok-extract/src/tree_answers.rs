@@ -59,7 +59,7 @@ pub fn end() -> Result<Vec<u8>, String> {
     encode(table)
 }
 
-fn encode(table: Table) -> Result<Vec<u8>, String> {
+pub(crate) fn encode(table: Table) -> Result<Vec<u8>, String> {
     let mut rows: Vec<(String, Vec<u8>, Vec<u8>)> = table.into_iter().map(|((k, key), v)| (k, key, v)).collect();
     rows.sort();
     let raw = bincode::serialize(&Saved { version: VERSION, rows }).map_err(|e| e.to_string())?;
