@@ -5054,7 +5054,15 @@ void UOKReaderScreen::SyncAll()
 	if(UOKCharacterController* G=Controller.Get())if(auto* T=TextOf(CardName))
 	{
 		FString Name;
-		if(G->Entries.IsValidIndex(G->SelectedIndex)){const auto& E=G->Entries[G->SelectedIndex];Name=(E.LastName+TEXT(" ")+E.FirstName).TrimStartAndEnd();if(Name.IsEmpty())Name=E.FileName;}
+		// The character as it is now (G->Selected), not the wall entry's: a character loaded into this one from another
+		// card (系統 › 人物檔案 › 載入人物 with 人物資料) has that card's name, while the entry keeps the file's (2026-12-21).
+		if(G->Entries.IsValidIndex(G->SelectedIndex))
+		{
+			const auto& E=G->Entries[G->SelectedIndex];
+			Name=(G->Selected.LastName+TEXT(" ")+G->Selected.FirstName).TrimStartAndEnd();
+			if(Name.IsEmpty())Name=(E.LastName+TEXT(" ")+E.FirstName).TrimStartAndEnd();
+			if(Name.IsEmpty())Name=E.FileName;
+		}
 		if(T->GetText().ToString()!=Name)T->SetText(FText::FromString(Name));
 		if(NamePlate)NamePlate->SetShown(!Name.IsEmpty());
 		if(CameraBar)CameraBar->SetShown(G->bModelLayout);

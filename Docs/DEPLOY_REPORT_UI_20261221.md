@@ -169,3 +169,4 @@
 实测（1920×1080）：系統 › 人物檔案页 5 个按钮；載入人物 → 人物卡墙出现 9 个部分读取勾选；点 C001 → 读进工作卡、回到编辑页、模型换成 C001 的外观。**滑杆刷新的修正建好了但没测完**：第二次启动的读卡器（pid 84596）被别的程序操作（log 里有不是我发的 `camera hide_hair` 三视图操作与截图，读卡器被切到 `兔田佩克拉.png` 第 7 套服装），约两分钟后进程消失，log 在 19:25:34 中断、没有关机记录也没有 crash 资料夹，系统可用 commit 43 GB。log：`E:\OpenKoikatsu\Saved\Logs\CardReader\20261221-192344-25aac550.log`。`Docs/ERROR_LOG.md` 有别人未提交的改动，这条先记在这里。
 
 截图（本机）：`E:\OpenKoikatsu\Saved\KKMakerLayout\swiss_files_page.png`、`swiss_files_load_parts.png`、`swiss_files_loaded_stale_sliders.png`（修之前：模型已换、滑杆是旧值）。
+补测（同晚，pid 66100，开之前 `game_instances` 确认 E 树没有别人的读卡器）：系統 › 人物檔案 › 載入人物，点 C001 → 脸型滑杆变成 30、35、-25、-40、44、5（就是卡里的值），**滑杆刷新确认**。名牌原本显示人物卡墙那个档案的名字，读进别人后仍是「fin 愛莉希雅1.1」：改成显示目前人物（`Selected` 的姓名，空的才退回档案名），这次显示「Alice」。截图：`E:\OpenKoikatsu\Saved\KKMakerLayout\swiss_files_loaded_sliders_name.png`。
