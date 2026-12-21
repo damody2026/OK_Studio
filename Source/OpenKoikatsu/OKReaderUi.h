@@ -83,6 +83,10 @@ namespace OKReaderUi
 		// pupil overlay's per-outfit toggle, a dedicated picker's search cleared -- shows here too. The swisseditor set.
 		bool bMakerFacePages = false;
 		bool MakerFace() const { return bMakerLayout || bMakerFacePages; }
+		// The original maker's file pages (系統 › 人物檔案): loading a character picks which parts to take (face, body,
+		// hair, parameters, outfits, the mods' data) and loading an outfit which of clothes / accessories / overlays.
+		// The maker sets and the editor shell; the other sets load the whole card or outfit.
+		bool MakerFiles() const { return bMakerLayout || bEditorShell; }
 		// The screen is the character editor shell of the UI handoff of 2026-12-20 (DUI/Custom): its eight top tiles
 		// stand for the category rail, its face page's 18 tabs for the face's second-level menu, and its page and right
 		// panel have fixed widths, so there is no resize handle (OKReaderEditorShell.cpp).

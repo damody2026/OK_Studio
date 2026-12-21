@@ -3359,7 +3359,7 @@ void UOKReaderScreen::BuildCardGrid(UDreamWidget* Page,bool bClothes)
 	UOKCharacterController* G=Controller.Get();if(!G||!Page)return;
 	bClothesGrid=bClothes;
 	TWeakObjectPtr<UOKReaderScreen> WeakSelf(this);
-	if(!bClothes&&bMakerCharacterLoadWindow&&OKReaderUi::Active().Style.bMakerLayout)
+	if(!bClothes&&bMakerCharacterLoadWindow&&OKReaderUi::Active().Style.MakerFiles())
 	{
 		UDreamWidget* Row=MakeWrapPanel(Page,6.f);
 		const TCHAR* Labels[]={TEXT("reader.cards.maker_character_face"),TEXT("reader.cards.maker_character_body"),
@@ -3382,7 +3382,7 @@ void UOKReaderScreen::BuildCardGrid(UDreamWidget* Page,bool bClothes)
 	if(bClothes)
 	{
 		UDreamWidget* Row=MakeWrapPanel(Page,6.f);
-		if(OKReaderUi::Active().Style.bMakerLayout)
+		if(OKReaderUi::Active().Style.MakerFiles())
 		{
 			auto AddPart=[this,Row,WeakSelf](const TCHAR* Label,const TCHAR* Path,bool UOKReaderScreen::*Selected)
 			{
@@ -3639,7 +3639,7 @@ void UOKReaderScreen::FillCardGrid()
 		{
 			if(bClothesGrid)
 			{
-				if(OKReaderUi::Active().Style.bMakerLayout)
+				if(OKReaderUi::Active().Style.MakerFiles())
 				{
 					B->Pull=[WeakSelf](UOKDreamControl& Control)
 					{
@@ -3653,12 +3653,12 @@ void UOKReaderScreen::FillCardGrid()
 					auto* G=Weak.Get();auto* Self=WeakSelf.Get();
 					if(!G||!Self)return;
 					TOptional<FOKMakerCoordinateLoad> MakerParts;
-					if(OKReaderUi::Active().Style.bMakerLayout)
+					if(OKReaderUi::Active().Style.MakerFiles())
 						MakerParts.Emplace(FOKMakerCoordinateLoad{Self->bMakerLoadCoordinateClothes,Self->bMakerLoadCoordinateAccessories,Self->bMakerLoadCoordinateOverlays});
 					G->WearOkClothesReported(Path,Self->bWearClothesOnly,MakerParts);
 				};
 			}
-			else if(bMakerCharacterLoadWindow&&OKReaderUi::Active().Style.bMakerLayout)
+			else if(bMakerCharacterLoadWindow&&OKReaderUi::Active().Style.MakerFiles())
 			{
 				B->Pull=[WeakSelf,Weak,I=Indices[K]](UOKDreamControl& Control)
 				{

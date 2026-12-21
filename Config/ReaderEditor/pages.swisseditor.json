@@ -434,6 +434,10 @@
       "tab": 3,
       "subs": [
         {
+          "name": "人物檔案", "name_id": "reader.sub.maker_files",
+          "builder": "maker_files"
+        },
+        {
           "name": "介面", "name_id": "reader.page.interface",
           "items": [
             {

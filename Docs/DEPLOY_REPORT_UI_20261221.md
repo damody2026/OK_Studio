@@ -158,3 +158,14 @@
 - 测试途中读卡器视窗被放大成 3840×1978（不是测试指令造成的）；这个尺寸下 swisseditor 的介面風格下拉会压到右栏标题，留作后续。
 
 截图（本机）：`E:\OpenKoikatsu\Saved\KKMakerLayout\swiss_texture_eye_overlays.png`、`swiss_texture_skin_overlays.png`、`swiss_texture_skin_imported.png`、`swiss_texture_skin_exported.png`、`swiss_texture_template_missing.png`。
+## 读档／存档（2026-12-21 晚）
+
+交接包的「系統 Load/Save 文件页」对的是原作的人物／服装档案。读卡器有 KK／KKS 那套的「人物檔案」页（`maker_files`：載入人物、儲存人物、載入服裝、儲存服裝、還原到載入時的狀態），不依赖 KK 版面；但「載入人物」到人物卡墙后**只读部分项目**（脸、身体、头发、人物资料、服装、脸／身体骨骼修改、皮肤与眼部覆盖、服装覆盖）、「載入服裝」只读衣服／配件／覆盖，这两处原本被 `bMakerLayout` 挡着，swisseditor 会退回整张卡读取。
+
+- `FStyle::MakerFiles()`（`bMakerLayout || bEditorShell`）取代那 5 处闸门（`OKReaderScreen.cpp` 人物卡墙／服装卡墙的选项列与按卡动作）。
+- `pages.swisseditor.json` 系統（設定／介面）最前面加「人物檔案」子页。
+- 顺手修 KK／KKS 共用的一个错：部分读取后脸型／身形滑杆还显示读取前那张卡的数字（卡里已经是新值，`ok.ReaderScreen` 的参数查询读到 `shape.face.0` = 0.30、页面写 22）。`LoadMakerCharacterParts` 换卡后补 `SyncShapeSliders()`（脸型预设读取那条路本来就有）。
+
+实测（1920×1080）：系統 › 人物檔案页 5 个按钮；載入人物 → 人物卡墙出现 9 个部分读取勾选；点 C001 → 读进工作卡、回到编辑页、模型换成 C001 的外观。**滑杆刷新的修正建好了但没测完**：第二次启动的读卡器（pid 84596）被别的程序操作（log 里有不是我发的 `camera hide_hair` 三视图操作与截图，读卡器被切到 `兔田佩克拉.png` 第 7 套服装），约两分钟后进程消失，log 在 19:25:34 中断、没有关机记录也没有 crash 资料夹，系统可用 commit 43 GB。log：`E:\OpenKoikatsu\Saved\Logs\CardReader\20261221-192344-25aac550.log`。`Docs/ERROR_LOG.md` 有别人未提交的改动，这条先记在这里。
+
+截图（本机）：`E:\OpenKoikatsu\Saved\KKMakerLayout\swiss_files_page.png`、`swiss_files_load_parts.png`、`swiss_files_loaded_stale_sliders.png`（修之前：模型已换、滑杆是旧值）。

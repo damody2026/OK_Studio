@@ -149,6 +149,9 @@ void UOKReaderScreen::LoadMakerCharacterParts(const FString& Source)
 		Active->EditorProperties.Reset();
 		Active->PreviewResourceSignature.Empty();
 		Active->RefreshOutfitList();
+		// The loaded parts' face / body numbers into the shape rows (the face-preset load does the same): without it the
+		// rows kept showing the card loaded before while the character had the new numbers (2026-12-21, swisseditor).
+		Active->SyncShapeSliders();
 		Active->OnLoad3D();
 		if(auto* Screen=Weak.Get())Screen->ShowTab(0);
 	},Job);
