@@ -238,8 +238,14 @@ pub(crate) fn of_outfit(card: &CardInfo, outfit: i32, vanilla: &ChaListCatalog, 
         let resolve = card.resolves.iter().find(|r| r.names_card_id(id) && (101..=104).contains(&r.category_no));
         let guid = resolve.map_or("", |r| r.mod_id.as_str());
         let zip = resolve.and_then(|r| crate::guid_path(index, &r.mod_id));
-        if crate::lookup_entry(vanilla, &mut lists, zip.map(PathBuf::as_path), guid, category, id, id).is_none() {
-            gaps.push(gap("hair", category, id, guid));
+        // **Asked with the resolve's slot, as the open itself asks** (`extract.rs`, `lookup_entry(.., resolve.slot,
+        // resolve.local_slot)`). The card's block keeps the id it was saved with, and after a `Migrate` that is the
+        // OLD mod's id: `enimaroah.TwilekHead:990 -> yamadamod.nohairB:500` asked nohairB for 990, found nothing and
+        // printed "OUR BUG -- hair cat=101 id=990" on 22 opens of 2026-12-22 while the hair was drawn right (500 is
+        // なし). Clothes above already take `r.slot`.
+        let (slot, local) = resolve.map_or((id, id), |r| (r.slot, r.local_slot));
+        if crate::lookup_entry(vanilla, &mut lists, zip.map(PathBuf::as_path), guid, category, slot, local).is_none() {
+            gaps.push(gap("hair", category, slot, guid));
         }
     }
     let part = |slot: Option<usize>, name: &str| if slot.is_some_and(|s| card.hair_acc.contains_key(&(outfit, s as i32)))
@@ -583,6 +589,32 @@ mod tests {
         assert_eq!(outer.len(), 1, "the outer half alone is still a gap: {outer:?}");
         assert_eq!(outer[0].part, "shoes_outer", "{outer:?}");
     }
+    /// **A migrated hair slot is asked with the slot the migration moved it to**, as the open asks it. The card's
+    /// block keeps the old mod's id (990); asking the new mod for 990 found nothing and reported "OUR BUG -- hair"
+    /// on 22 opens of the 2026-12-22 run (拾光, 克拉拉, 洛天依...) whose hair was drawn right. Reverse: ask with `id`.
+    #[test]
+    fn a_migrated_hair_slot_is_no_gap() {
+        let _gate = test_gate();
+        let mut vanilla = ChaListCatalog::default();
+        // Not a plain vanilla bundle name, so the lookup wears it (`id_is_a_vanilla_coincidence` is false).
+        vanilla.by_id.insert((101, 500), crate::list::ListEntry { category_no: 101, id: 500, name: "なし".into(),
+            main_ab: "chara/etc.unity3d".into(), ..Default::default() });
+        let resolve = crate::card::ResolveInfo { mod_id: "yamadamod.nohairB".into(), name: "nohairB".into(),
+            property: "ChaFileHair.HairBack".into(), slot: 500, local_slot: 100029432, category_no: 101,
+            migrated_from: Some("enimaroah.TwilekHead".into()), slot_before_migration: Some(990) };
+        let card = CardInfo { hair_ids: [990, 0, 0, 0], resolves: vec![resolve], ..Default::default() };
+        begin_card(0x5eed_0990);
+        let found = of_outfit(&card, 0, &vanilla, &ChaListCatalog::default(), &HashMap::new());
+        assert!(found.iter().all(|g| g.part != "hair"), "the migrated hair is worn, not a gap: {found:?}");
+        // Liveness: the same card with the slot unmigrated (990 nowhere) is a hair gap, so the pass did run.
+        let mut plain = card.clone();
+        plain.resolves[0].slot = 990;
+        plain.resolves[0].slot_before_migration = None;
+        let missing = of_outfit(&plain, 0, &vanilla, &ChaListCatalog::default(), &HashMap::new());
+        assert!(missing.iter().any(|g| g.part == "hair" && g.id == 990), "an id nothing has is still a gap: {missing:?}");
+        clear_empty_slots();
+    }
+
     /// C065: a skirt GUID that no archive declares fell back to vanilla skirt 5 and nothing said so. The stand-in is
     /// reported (once, of the asked category only); a plain id without a GUID is not. Reverse: `OK_SILENT_STAND_IN=1`.
     #[test]

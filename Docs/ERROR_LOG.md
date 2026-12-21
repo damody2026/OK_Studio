@@ -1,3 +1,30 @@
+## 2026-12-22 拿同名的另一张卡当对照，把「读卡器比 CLI 慢 8 秒」当成发现追了一小时（e-painpoints）
+
+**症状**：读卡器开 `ref/png/…秋无际.png` 10–12 s，我拿 CLI（`part-list --reader`）对照只量到 1.3 s，于是认定「读卡器自己多出 8 秒」，先后怀疑背景服装预热的抢占、prefetch helper 不让路，各写了一版修正、各量一轮，都没有效果。
+
+**原因**：CLI 那次用的是卡片清单第 74 行——`D:/KoikatuSunshinezz/UserData/chara/female/` 底下**同名但不同的另一张卡**（9.0 MB 的 ref 版是 KK1 卡、走 `base_kk1`、18 个 zipmod、76 个部件；female 那张读卡器里本来就只要 2 s）。同一张 ref 卡用 CLI 开也是 7.65 s，读卡器并没有多出东西。
+
+**修法**：两版「修正」都撤掉（`entries.rs` 的 helper 让路已存成补丁，未提交），结论改成「慢卡是开卡本身的工作量」。之后对照一律用**同一个路径**，路径从清单按行号取，不凭档名。
+
+**验证**：`OK_NO_CLOTHING_WARM=1` 与预设下同一顺序开卡：秋无际 10.9 s／11.3 s，没有差；CLI 开同一个 ref 路径 7.65 s（`extract_card_outfit TOTAL`）。
+## 2026-12-22 「OUR BUG -- hair cat=101 id=990 guid=yamadamod.nohairB」是误报：缺件侦测拿迁移前的 id 去问迁移后的 mod（e-painpoints）
+
+**症状**：154 张卡全开时，22 次开卡（拾光、克拉拉、洛天依公式服、星街彗星、重绘灵砂…）都印 `OUR BUG -- hair cat=101 id=990 guid=yamadamod.nohairB has its list row and its bundle on this machine and still was not worn`，看起来像我们画丢了后发。
+
+**原因**：这些卡的后发是 `enimaroah.TwilekHead:990`，安装里的迁移规则把它搬到 `yamadamod.nohairB:500`（なし，本来就什么都不画）。开卡本身用迁移后的 `resolve.slot`（500）查，画得是对的；`outfit_gaps::of_outfit` 的头发那一段却拿卡里存的 `id`（990）去问 nohairB，当然查不到，于是报 our_bug。衣服那一段早就用 `r.slot`。
+
+**修法**：头发那一段改用 resolve 的 `(slot, local_slot)`，和开卡问的一样（`outfit_gaps.rs`）。测试 `a_migrated_hair_slot_is_no_gap`，反面测试（改回 `id`）红。
+
+**验证**：全套 846 过；最终全量轮的读卡器 log 里这条不再出现（见 `Docs/CARD_READ_ALL_20261222.md`）。
+## 2026-12-22 独占量测进行中自己跑了 cargo check（e-painpoints）
+
+**症状**：独占 slot 里跑 38 张慢卡的 A 轮时，我在旁边改并行解码并跑了两次 `cargo check`，前 7 张的时间被自己的编译吃掉。
+
+**原因**：只记得「建置前问 may-build」，没意识到 `cargo check` 也是吃满 8 核的建置，而且独占是我自己握着的，may-build 不会拦我自己。
+
+**修法**：那一轮前 7 张不采用；之后握独占时只读码、写文件，编译一律等 release 之后。
+
+**验证**：后续 C 轮与最终全量轮期间没有任何编译（见 `Docs/CARD_READ_ALL_20261222.md` 量法）。
 ## 2026-12-21 右栏「背景」区：「001 / 025 · bg_01.png」折两行、「フレーム画像がありません」超出栏宽（e-dreamui）
 
 **症状**：KK 原文滚到右栏背景区，背景图下拉的字折成两行；背面／前面框的「没有框图」那句贴到右边框外。

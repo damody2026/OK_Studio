@@ -3419,9 +3419,15 @@ pub fn card_zipmods(game: &Path, card: &Path) -> Vec<PathBuf> {
         // (`mods::compatibility_resolves`) and both read it, so the archive the step names is the archive the view
         // holds. Every outfit, because one view serves them all (a conversion opens each) and the clothes and
         // accessory ids differ per outfit.
-        let outfits = crate::card::parse_card_outfit(card, 0).map(|c| c.coordinate_count.max(1)).unwrap_or(1);
-        for outfit in 0..outfits as i32 {
-            let Ok(info) = crate::card::parse_card_outfit(card, outfit) else { continue };
+        // One read and one PNG-dictionary decode for all of them (`card::parse_card_all_outfits` says what asking
+        // outfit by outfit cost). `OK_OUTFITS_ONE_BY_ONE=1` asks them one at a time as before (the A/B, a way back).
+        let infos = if std::env::var_os("OK_OUTFITS_ONE_BY_ONE").is_some() {
+            let outfits = crate::card::parse_card_outfit(card, 0).map(|c| c.coordinate_count.max(1)).unwrap_or(1);
+            (0..outfits as i32).filter_map(|outfit| crate::card::parse_card_outfit(card, outfit).ok()).collect()
+        } else {
+            crate::card::parse_card_all_outfits(card).unwrap_or_default()
+        };
+        for info in infos {
             for (_, archive) in crate::mods::compatibility_resolves(game, &info) { zips.push(archive); }
         }
     }
@@ -5284,7 +5290,21 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                             format!("{k}={:.2},{:.2},{:.2},{:.2}", c[0], c[1], c[2], c[3])).collect();
                         v.sort(); v.join(" ")
                     }).unwrap_or_default();
-                    println!("PARTCOLOR {i}\t{}\tslots={:?}\tmain={}\tcolors={colors}", p.name,
+                    // `geom=`: one hash over every vertex the part carries (rest positions, normals, uvs, indices,
+                    // weights, bone indices), so two opens compared line by line agree to the vertex and not just
+                    // to the bounding box (2026-12-22, decoding a bundle's meshes side by side).
+                    let geom = {
+                        use std::hash::Hasher;
+                        let mut h = std::collections::hash_map::DefaultHasher::new();
+                        for v in &p.rest_positions { for x in v { h.write_u32(x.to_bits()); } }
+                        for v in &p.normals { for x in v { h.write_u32(x.to_bits()); } }
+                        for v in &p.uvs { for x in v { h.write_u32(x.to_bits()); } }
+                        for x in &p.indices { h.write_u32(*x); }
+                        for v in &p.weights { for x in v { h.write_u32(x.to_bits()); } }
+                        for v in &p.bone_idx { for x in v { h.write_u16(*x); } }
+                        h.finish()
+                    };
+                    println!("PARTCOLOR {i}\t{}\tslots={:?}\tmain={}\tgeom={geom:016x}\tcolors={colors}", p.name,
                         mat.map(|m| m.tex_slots.iter().map(|(k, v)| format!("{k}:{v}")).collect::<Vec<_>>()).unwrap_or_default(),
                         avg(p.png.as_ref()));
                 }

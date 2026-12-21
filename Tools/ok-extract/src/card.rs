@@ -2650,6 +2650,28 @@ pub fn parse_card_outfit(path: &Path, outfit: i32) -> Result<CardInfo, String> {
     Ok(info)
 }
 
+/// **Every outfit of a card, from one read of its file.** What `parse_card_outfit` gives for outfit 0..count, one
+/// after another -- the same parser with the same switches, the Studio state applied to each -- but the file is read
+/// once and the MaterialEditor PNG dictionary (the bulk of a large card) is decoded once and shared. Asked outfit by
+/// outfit, a 12-outfit card overflowed `parse_card_outfit`'s eight remembered parses on every pass, so each pass read
+/// and parsed the whole file again: `SPOT parse_card_outfit 4942.9ms x36` on one open of 星街彗星 (2026-12-22, the
+/// view's `card_zipmods` asks every outfit, and it is asked three times per open).
+pub(crate) fn parse_card_all_outfits(path: &Path) -> Result<Vec<CardInfo>, String> {
+    let _spot = crate::profile::spot("parse_card_all_outfits");
+    let data = crate::gamefs::read(path).map_err(|e| format!("read card: {e}"))?;
+    let mut cache = PngDictionaryCache::default();
+    let first = parse_card_bytes_mode_cached(&data, 0, true, Some(&mut cache))?;
+    let count = first.coordinate_count.max(1);
+    let mut all = Vec::with_capacity(count as usize);
+    all.push(first);
+    // An outfit that does not parse is left out, as the per-outfit loops did (`let Ok(..) else { continue }`).
+    for outfit in 1..count as i32 {
+        if let Ok(info) = parse_card_bytes_mode_cached(&data, outfit, true, Some(&mut cache)) { all.push(info); }
+    }
+    for info in &mut all { crate::studio_status::apply(info); }
+    Ok(all)
+}
+
 pub(crate) fn parse_card_bytes(data: &[u8], outfit: i32) -> Result<CardInfo, String> {
     let mut info = parse_card_bytes_mode(data, outfit, true)?;
     // An OK Studio scene's character state (only while a session is opened for it).
@@ -3438,6 +3460,42 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
         eprintln!("ok-extract: hair accessories {}", info.hair_acc.len());
     }
     Ok(info)
+}
+
+#[cfg(test)]
+mod all_outfits_tests {
+    /// **`parse_card_all_outfits` is `parse_card_outfit` for every outfit, from one read.** Each card of a folder
+    /// (`OK_ALL_OUTFITS_DIR`, else the installation's female cards) is parsed both ways and compared field by field
+    /// (`Debug`). Needs local cards, hence `#[ignore]`. Reverse: parse outfit 0 in the loop -- the second outfit of
+    /// any multi-outfit card differs.
+    #[test]
+    #[ignore = "needs local character cards (OK_ALL_OUTFITS_DIR or the installation's UserData/chara/female)"]
+    fn all_outfits_from_one_read_equal_one_by_one() {
+        let dir = std::env::var_os("OK_ALL_OUTFITS_DIR").map(std::path::PathBuf::from)
+            .unwrap_or_else(|| crate::test_support::game_path("/UserData/chara/female"));
+        let mut cards: Vec<_> = std::fs::read_dir(&dir).expect("card folder").flatten().map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("png"))).collect();
+        cards.sort();
+        let (mut checked, mut multi) = (0, 0);
+        for card in &cards {
+            let Ok(all) = super::parse_card_all_outfits(card) else { continue };
+            for (outfit, info) in all.iter().enumerate() {
+                let one = super::parse_card_outfit(card, outfit as i32).expect("the same card parses one by one");
+                // `Debug` of the whole card cannot be compared byte for byte -- its HashMaps (`ksox` among them) list
+                // their entries in a different order on every parse -- and on a large card it runs to a gigabyte. So:
+                // what the caller reads, in a fixed order (the outfit, its resolves, every id slot the compatibility
+                // resolve asks about, the clothes, hair and accessory ids). The whole open is compared separately
+                // (part-list over the cards, `OK_OUTFITS_ONE_BY_ONE=1` against not: every PARTLIST/PARTCOLOR line equal).
+                let key = |c: &super::CardInfo| format!("{}|{:?}|{:?}|{:?}|{:?}|{:?}", c.coordinate_count, c.resolves,
+                    c.id_slots_all(), c.clothes_ids, c.hair_ids, c.accessory.iter().map(|a| (a.type_id, a.id)).collect::<Vec<_>>());
+                assert_eq!(key(info), key(&one), "{} outfit {outfit}: what the compatibility resolve reads", card.display());
+            }
+            checked += 1;
+            if all.len() > 1 { multi += 1; }
+        }
+        assert!(checked > 0 && multi > 0, "nothing compared in {} ({checked} cards, {multi} with several outfits)", dir.display());
+        println!("all_outfits: {checked} cards, {multi} with several outfits, identical");
+    }
 }
 
 #[cfg(test)]
