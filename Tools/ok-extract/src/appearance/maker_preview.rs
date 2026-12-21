@@ -205,9 +205,12 @@ fn parameter_choices(
 }
 
 pub(super) fn catalog(root: &Path, request: &Value) -> Result<Value, String> {
-    let sunshine = request["variant"] == "kks";
     let sex = request["sex"].as_u64().filter(|sex| *sex < 2).unwrap_or(1) as usize;
     let custom = root.join("abdata/custom");
+    // The KK set over a Koikatsu Sunshine folder (the usual case: one game installed, a KK card opened with it) has no
+    // KK customscenelist.unity3d, and its gaze / neck / pose drop-downs stayed empty (2026-12-21): read the folder's
+    // own lists, the same rows the Sunshine set reads.
+    let sunshine = request["variant"] == "kks" || !crate::gamefs::is_file(&custom.join("customscenelist.unity3d"));
     let mut files = Vec::new();
     if sunshine {
         sunshine_bundles(&custom.join("customscenelist"), &mut files);

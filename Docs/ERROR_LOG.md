@@ -1,3 +1,12 @@
+## 2026-12-21 KK 介面的视线／首／姿势下拉一直空白：KK 读的是 KK1 的 customscenelist.unity3d，KKS 游戏资料夹里没有（e-dreamui）
+
+**症状**：KK 介面右栏「視線の向き」「首の向き」「ポーズ」三个下拉一直空白，眉／眼／口的花样也只有「眉型 0」那种后备字；中文与原文都一样。KKS 介面正常（目录读完前同样是空白，那是读取中，不是缺）。协调者在原文截图里先看到。
+
+**原因**：`maker_preview::catalog` 对 `variant=kk` 只读 `abdata/custom/customscenelist.unity3d`（KK1 的版面）。一般只装了 KKS，开 KK 卡也是拿 KKS 的资料夹，那个档不存在，每张表都是空的，也没报错（KKS 的表在 `customscenelist/` 资料夹里）。
+
+**修法**：KK 的那个档不在时改读资料夹自己的清单（与 KKS 同一套列）。另外原文的长字被截：底部三钮改成一列一个（`FileBarHost` 改 VerticalBox，KK／KKS 的 .dui 重编），预览下拉的字可缩到 8，过长的 ja 字照原作换短（新規保存、カード画像、KKS 画面…）。
+
+**验证**：KK 原文：三个下拉显示 カメラ／アニメ／基本，花样是 デフォルト；底部三钮完整。截图 `E:\OpenKoikatsu\Saved\KKMakerLayout\maker_words_original_kk.png`、`…_kks.png`（本机）。
 ## 2026-12-21 眼型／眉型下拉换语言后一直留着旧字；KK 的「Reset」被挤成两行（e-dreamui）
 
 **症状**：做 KK／KKS「原文」时截图看到：切成原文后，右栏表情的眉型／眼型下拉还是「眉型 0」「眼型 0」（中文），其他字都已是日文。这不是原文才有的问题：换「语言」本身也一样（英文下也留着中文），只是之前没人截到这一格。另外原文的滑桿重设钮是原作的「Reset」，在 KK／KKS 54 宽的格子里断成「Res／et」。

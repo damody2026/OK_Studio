@@ -2710,10 +2710,12 @@ void UOKReaderScreen::BuildDrawers()
 				if(Capture!=INDEX_NONE)ShowCategory(System,Capture);
 			}));
 		if(UWidget* Save=G->WidgetTree->FindWidget(TEXT("ModelApngSave")))Mirror(Save,FileBarHost,true);
+		// A row (the other sets) shares the width; a column (KK / KKS, one button a row) gives each the whole of it.
+		const bool bFileRow=Cast<UDreamLayoutContainerHorizontalBox>(FileBarHost->GetLayoutContainer())!=nullptr;
 		for(UDreamWidget* Button:FileBarHost->GetChildren())if(Button)
 		{
 			Button->SetWidth(0);
-			if(auto* Slot=Button->GetPanelSlot())Slot->SetSizeRule(EDreamPanelSizeRule::Fill);
+			if(auto* Slot=Button->GetPanelSlot()){if(bFileRow)Slot->SetSizeRule(EDreamPanelSizeRule::Fill);else Slot->SetHorizontalAlignment(EDreamPanelHorizontalAlignment::Fill);}
 			// One line each, shrunk to fit: in a 192-wide panel (the KK set) 卡面重拍 wrapped a character a line.
 			if(auto* Control=Cast<UOKDreamControl>(Button))if(UDreamText* T=TextOf(Control->Label))
 			{

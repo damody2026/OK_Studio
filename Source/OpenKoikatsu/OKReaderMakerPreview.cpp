@@ -243,7 +243,7 @@ void UOKReaderScreen::BuildMakerSceneChoice(UDreamWidget* Panel, int32 Slot, con
 				if (UDreamText* Caption = Cast<UDreamText>(Current.Choice->CaptionNode->GetVisual()))
 				{
 					Caption->SetAutoWrapText(false);
-					Caption->SetOverflowType(EDreamUITextOverflowType::Ellipsis);
+					Caption->SetOverflowType(EDreamUITextOverflowType::Ellipsis);Caption->SetBestFit(true);Caption->SetBestFitMinSize(8.f);	// 原文 「デフォルト」 fits KK's ‹ › at 8, was 「デフォ…」
 				}
 			TArray<FString> Names;
 			UComboBoxString* Fallback = MakerSceneRows[Slot].IsEmpty() ? ExpressionCombo(Controller.Get(), Slot) : nullptr;
