@@ -460,7 +460,13 @@ impl<'a, 's> PushCtx<'a, 's> {
             // tinted the create texture — C074, C078, C079, C085, C087, C089 red where the game draws them with the
             // card's white _Color (CrowdAPNG rescan, Saved/Reports/yvonne-20261130/rescan/FINDINGS.md).
             let me_studio_item = mesh.mat.as_ref().is_some_and(|m| { let family = shader_family(&m.shader); family.contains("main_item_studio") && !family.contains("_add") });
-            if source_program || is_kkuts || allow_me_color || native_hair_color || is_glasses || me_studio_item {
+            // `IBL_Shader` / `IBL_Shader_alpha` (the installed IBL programs, M_IBLOpaque / M_IBLAlpha) read `_Color` and its
+            // alpha live, and nothing bakes a colour into their texture, so a card's ME colour has to land in the material
+            // like it does in the game (`MaterialAPI.SetColor` writes whatever the shader). Without it 058 / 029's
+            // `cf_m_panst_02.MECopy1` kept the clothes colour 0.31 with alpha 1 where the card says (1,1,1,0.0947): an opaque
+            // black layer over sheer tights, the skin showing only at the silhouette as a burnt-orange rim (B2, 2026-12-21).
+            let me_ibl = mesh.mat.as_ref().is_some_and(|m| m.shader.eq_ignore_ascii_case("IBL_Shader_alpha") || m.shader.eq_ignore_ascii_case("IBL_Shader"));
+            if source_program || is_kkuts || allow_me_color || native_hair_color || is_glasses || me_studio_item || me_ibl {
                 if let Some(overrides)=me_color {
                     if let (Some(ot),Some(s),Some(mat))=(me_object_type(role),me_slot(role,property.as_deref()),mesh.mat.as_mut()) {
                         let material=crate::card::me_mat_key(&mat.name);
