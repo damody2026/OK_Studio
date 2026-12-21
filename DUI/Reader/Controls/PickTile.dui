@@ -27,6 +27,12 @@ Widget Root {
             Text = ""
             FontSize = @ui.SizeCaption
             HAlign = Center
+            // A long name must not hang out of the tile: the title area is what the button's content padding leaves
+            // (150 - 110 - 2 = 38, two lines), so it is capped there and what does not fit ends in an ellipsis. The
+            // other four sets had this cap since 2026-11-28; this one did not, and once the tiles showed real names
+            // (2026-12-18, walkthrough B3) a three-line name ran over the picture of the tile below (C18, 2026-12-21).
+            OverflowType = Ellipsis
+            @slot { MaxDesiredSize = (0, 38) }
         }
     }
 }
