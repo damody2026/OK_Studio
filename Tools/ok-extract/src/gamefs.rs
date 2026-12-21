@@ -2269,6 +2269,10 @@ mod open_gate_tests {
     /// halves of this go green again -- the archive opens.
     #[test]
     fn an_open_with_no_view_may_not_read_an_unnamed_archive() {
+        // This stands in for an open (`test_card_open_guard` raises the process-wide "a card is opening" count, and
+        // every archive no view names is refused while it is up), so it holds what a real open holds: the tests that
+        // read their own temporary mods (`oklib::library_reads_of_no_open`) wait for it instead of being refused.
+        let _as_an_open = crate::oklib::hold_original_open();
         let root = std::env::temp_dir().join(format!("ok-gate-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let path = decoy(&root, "stranger.zipmod");

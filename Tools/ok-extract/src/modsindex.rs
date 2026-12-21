@@ -1633,6 +1633,7 @@ mod migration_resolution_tests {
     /// leaves the second unplaced; before 2026-11-27 it placed neither, so such a card silently lost those parts.
     #[test]
     fn migrate_all_places_a_legacy_id_while_strip_all_stays_unplaced() {
+        let _no_open = crate::oklib::library_reads_of_no_open(); // reads of no open, so no original card's open (or a test standing in for one) narrows them: `oklib::library_reads_of_no_open`
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let root = std::env::temp_dir().join(format!("ok-modsindex-migration-{stamp}"));
         let (lib, mods) = (root.join("lib"), root.join("mods"));
@@ -1671,6 +1672,7 @@ mod migration_resolution_tests {
     /// or drop the `exact` branch of `guid_archive`, and the two lookups below return the same archive.
     #[test]
     fn two_guids_that_differ_only_in_case_each_get_their_own_archive() {
+        let _no_open = crate::oklib::library_reads_of_no_open(); // reads of no open, so no original card's open (or a test standing in for one) narrows them: `oklib::library_reads_of_no_open`
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let root = std::env::temp_dir().join(format!("ok-modsindex-case-{stamp}"));
         let (lib, mods) = (root.join("lib"), root.join("mods"));

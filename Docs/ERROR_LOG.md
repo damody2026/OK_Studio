@@ -1,3 +1,17 @@
+## 2026-12-21 盤查「不屬於開卡的執行緒」被原作卡開卡的全域狀態影響：兩處有證據、修了，其餘列冊
+
+接續上一條（OK 卡穿脫規則）。原作卡開卡在 `ORIGINAL_OPEN` 下設的 narrow view 不只管基礎庫：`gamefs::narrow_allows_archive` 對**任何**路徑含 `/mods/` 的壓縮檔都套用，真的安裝資料夾也算 ⇒ 任何在「不屬於開卡的執行緒」上讀 mod 的程式，在旁邊有原作卡開卡時都可能被擋。證據的做法：`oklib::beside_a_stand_in_original_open`（測試用）——本執行緒握 `ORIGINAL_OPEN`、立起一個空的 fallback 與不含任何壓縮檔的 narrow view，受測的工作在另一條執行緒跑；不等鎖的工作就在那個狀態下作答。這種測試自己設全域狀態，一律 `#[ignore]`、單獨跑，**而且缺資料時要失敗不能跳過**——第一次跑兩支都因為沒設 `OK_TEST_GAME_ROOT` 印一行就「過了」。
+
+- **原作卡的穿脫規則**（`clothing_rules::load_uncached` 原作卡那條路）——**有證據**：遊戲人物卡裡 12 張穿 mod 衣服的，旁邊有原作卡開卡時 8 張規則不同（未修）；修後 0。修法：上一條只套 OK 卡的 `library_reads_of_no_open()` 改成所有卡都套（這條執行緒不在自己的開卡裡，沒有自己的 fallback 會被藏掉）。
+- **捏人格子的 mod 項目**（`appearance::active_catalog` 的 `mods::find_guids`）——**有證據**：40 個 GUID 的項目，旁邊有原作卡開卡時剩 39（未修）；修後 40。只包那一次索引查詢。旁邊的 `catalog_cache::read_zip` 早就用 `yield_to_opens` 讓開卡先走，`active_catalog` 沒有。
+- 反面測試兩處都做了：拿掉保護 → 紅，放回 → 綠。
+
+只列冊、沒改的（推測，沒寫出會紅的測試）：`appearance::live_head` 建立即時編輯環境時的 `load_mods_catalog`／`find_guids(None)`（與捏人格子同一個機制，很可能同樣受影響，但要一張卡加整套資源才測得到）；`catalog_cache::prepare_migrations_later` 在背景池算 StripAll 記憶（若剛好在開卡時算，可能把縮小後的結果記下來）；`oklib::card_absent_mods` 合併的 `modsindex::unanswered_guids()`（「上一次開卡」的全域清單，不在鎖下）；`appearance::maker_preview::catalog` 與其他只讀 `abdata` 的請求（只有 `without_library` 把整個庫關掉時會受影響，那只在沒有該遊戲的庫時發生）。不受影響的：`modsindex::open`／`installed_db`（直接用路徑開 SQLite，不走閘道）、讀卡器預熱（本來就標成不屬於開卡）、Studio 的 `studio_items` 壓縮檔讀取（只在建庫的 CLI 用）。
+
+測試這一側也是同一件事：連跑全套時第二次又冒出 `mods::migration_tests` 的兩支（`tree_scan_places_a_migrate_all_legacy_guid`、`duplicate_guid_prefers_highest_manifest_version`），都是在自己的暫存 mods 找 GUID 得到 `None`。除了真的原作開卡，`gamefs` 的 `an_open_with_no_view_may_not_read_an_unnamed_archive` 用 `test_card_open_guard()` 拉起**整個 process 的**「有卡在開」計數，期間任何不在 view 裡的壓縮檔都被拒。處理：那支冒充開卡的測試改握 `ORIGINAL_OPEN`（`hold_original_open`，不加不屬於開卡的旗標，它要看得到自己設的狀態）；`mods.rs`、`modsindex.rs` 讀自己暫存 mods 的八支套 `library_reads_of_no_open()`，斷言不動。其他建暫存 zipmod 的測試（`sqlcache`、`catalog_watch`、`list`、`accessories`、`catalog_textures`、`references`、`gamefs` 另兩支、`oklib` 兩支、`tests.rs:15`）沒紅過、也沒逐一確認走不走得到被擋的那一步，沒動。
+
+代價：原作卡開卡現在可能要等一次穿脫規則（約 0.8 秒、每張卡每個 process 一次）或一次索引查詢才進得去，反過來也一樣——只在兩件事剛好同時發生時。開卡本身的路徑這次沒改。
+
 ## 2026-12-21 全套 ok-extract 測試四個紅：一個程式退化、兩個測試過時、一個是兩個測試同時跑才看得見的程式缺陷
 
 `cargo test --release --lib` 834 過、4 個失敗，在不含當時改動的樹上一樣紅，於是逐個判：

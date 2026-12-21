@@ -1409,6 +1409,29 @@ pub(crate) fn library_reads_of_no_open() -> LibraryReadsOfNoOpen {
 pub(crate) struct LibraryReadsOfNoOpen { _outside: OutsideOpens, _lock: Option<OriginalOpenLock> }
 #[cfg(test)]
 pub(crate) fn holds_original_open() -> bool { HOLDS_ORIGINAL_OPEN.with(|h| h.get()) > 0 }
+
+/// **A stand-in for an original card opening on another thread**, for the tests that check that some reader of the
+/// library or the mods (on a thread of no open) is not decided by it. While `work` runs on a thread of its own, this
+/// thread holds `ORIGINAL_OPEN` and puts up what such an open puts up process-wide: a zipmod fallback whose
+/// installation is `install` (an empty folder will do) and a narrow view that holds no archive. It keeps them up until
+/// `work` is done or `hold` has passed, then takes them down and lets go of the lock, and returns `work`'s answer.
+/// Work that waits for the lock (`library_reads_of_no_open`) answers after the stand-in is gone; work that does not
+/// answers under it. **It sets process-wide state: only `#[ignore]` tests may use it, run alone.**
+#[cfg(test)]
+pub(crate) fn beside_a_stand_in_original_open<R: Send + 'static>(install: &Path, hold: std::time::Duration,
+    work: impl FnOnce() -> R + Send + 'static) -> R {
+    let open = lock_original_open();
+    crate::gamefs::set_fallback(vec![crate::gamefs::Fallback { root: install.to_path_buf(), loose_mods: false,
+        files: Vec::new(), installation: true, settings: true }]);
+    crate::gamefs::set_narrow_mods(Some(crate::gamefs::NarrowMods::new(install, &[], &[])));
+    let worker = std::thread::spawn(work);
+    let t = std::time::Instant::now();
+    while !worker.is_finished() && t.elapsed() < hold { std::thread::sleep(std::time::Duration::from_millis(20)); }
+    crate::gamefs::set_narrow_mods(None);
+    crate::gamefs::set_fallback(Vec::new());
+    drop(open);
+    worker.join().unwrap()
+}
 thread_local! { static SEES_FALLBACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 /// A thread outside every open's pack that still reads the zipmod fallback (gamefs::fallback_roots): the scan pool of an
 /// open with no pack (an original card with its zipmods beside it), see `pack_parallel`.

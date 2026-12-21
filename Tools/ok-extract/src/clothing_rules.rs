@@ -79,11 +79,13 @@ pub(crate) fn load_uncached(game:&Path,path:&Path,outfit:i32)->Result<Rules,Stri
     let bytes=crate::gamefs::read(path).map_err(|e|e.to_string())?;
     if !bytes.starts_with(b"\x89PNG\r\n\x1a\n")||crate::portable::png_snapshot(&bytes)?.1.is_none(){
         let game=crate::oklib::root_for_card(game,Some(path));
-        // An OK card's rules are the library's answers and nothing else's: no original card's open may reconfigure the
-        // process while they are worked out -- lend this thread its zipmod fallback, or switch the library off for a
-        // card the library must not answer (`oklib::library_reads_of_no_open`). Only for an OK card: an original
-        // card's rules may need its own zipmods, which that fallback carries.
-        let _no_open=crate::oklib::is_library_card(path).then(crate::oklib::library_reads_of_no_open);
+        // A card's rules are worked out for no open: no original card's open may reconfigure the process meanwhile --
+        // lend this thread its zipmod fallback and narrow view, or switch the library off for a card the library must
+        // not answer (`oklib::library_reads_of_no_open`). An OK card's rules read the library; an original card's read
+        // the installation's mods, which another card's narrow view hid: 10 of 12 of the game's cards came out with
+        // other rules beside a stand-in open (`an_original_cards_rules_ignore_another_original_card_opening_beside_them`,
+        // 2026-12-21). This thread is never inside an open of its own here, so nothing of its own is hidden.
+        let _no_open=crate::oklib::library_reads_of_no_open();
         crate::oklib::ensure_library(&game)?;
         return native(&game,path,outfit);
     }
@@ -179,6 +181,38 @@ pub(crate) fn load_uncached(game:&Path,path:&Path,outfit:i32)->Result<Rules,Stri
         assert_eq!((beside.types,beside.not_bot,beside.not_shorts),(alone.types,alone.not_bot,alone.not_shorts),
             "an OK card's rules changed because an original card was opening on another thread");
         let _=fs::remove_dir_all(&install);
+    }
+    /// The original-card half of the one above: an original card's rules read the installation's mods (its list
+    /// catalogue and the GUID index), and an original card opening on another thread meanwhile must not decide them.
+    /// Up to twelve of the game's own cards that wear mod clothes, each worked out alone first and then again beside a
+    /// stand-in open (`oklib::beside_a_stand_in_original_open`); every answer has to be the same.
+    #[test]
+    #[ignore="sets the process-wide zipmod fallback and narrow view (a stand-in original open); needs the game's cards: \
+        run alone (`-- --ignored an_original_cards_rules_ignore`)"]
+    fn an_original_cards_rules_ignore_another_original_card_opening_beside_them(){
+        let game=crate::test_support::game_path("");let dir=game.join("UserData/chara/female");
+        // Run on purpose, so no game is a failure, not a green that checked nothing.
+        let entries=fs::read_dir(&dir).unwrap_or_else(|e|panic!("RULESBESIDE needs the game's cards (OK_TEST_GAME_ROOT): {}: {e}",dir.display()));
+        // Not the dot-files: a remake's scratch copies (`.okremake-*.png`) are left there by other tools.
+        let mut pngs:Vec<_>=entries.flatten().map(|e|e.path()).filter(|p|p.extension().is_some_and(|e|e.eq_ignore_ascii_case("png"))
+            && !p.file_name().is_some_and(|n|n.to_string_lossy().starts_with('.'))).collect();
+        pngs.sort();
+        // Cards whose outfit 0 names a mod for one of its clothes: the ones a narrowed mods view could change.
+        let cards:Vec<_>=pngs.into_iter().filter(|p|crate::card::parse_card(p).is_ok_and(|c|c.resolves.iter()
+            .any(|r|!r.mod_id.is_empty()&&r.property.contains("ChaFileClothes")))).take(12).collect();
+        assert!(!cards.is_empty(),"no card of {} wears mod clothes, so this checks nothing",dir.display());
+        let alone:Vec<_>=cards.iter().map(|c|load_uncached(&game,c,0).map(|r|(r.types,r.not_bot,r.not_shorts))).collect();
+        let install=Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../Saved/Tests/RulesBesideAnOpen_{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir_all(install.join("mods")).unwrap();
+        let (g,cs)=(game.clone(),cards.clone());
+        let beside=crate::oklib::beside_a_stand_in_original_open(&install,std::time::Duration::from_secs(20),move||
+            cs.iter().map(|c|load_uncached(&g,c,0).map(|r|(r.types,r.not_bot,r.not_shorts))).collect::<Vec<_>>());
+        let _=fs::remove_dir_all(&install);
+        let differ:Vec<String>=cards.iter().zip(alone.iter().zip(&beside)).filter(|(_,(a,b))|a!=b)
+            .map(|(c,(a,b))|format!("{}: alone {a:?} beside {b:?}",c.display())).collect();
+        eprintln!("RULESBESIDE cards={} differ={}",cards.len(),differ.len());
+        assert!(differ.is_empty(),"an original card's rules changed because another original card was opening:\n{}",differ.join("\n"));
     }
     #[test]fn portable_rules_are_native_and_remain_available_offline(){
         let root=Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/CharacterCards/CrowdAPNG");let card=root.join("C000.png");

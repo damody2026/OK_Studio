@@ -186,7 +186,11 @@ fn retain_active_sources(items:&mut Vec<Item>,index:&std::collections::HashMap<S
 }
 fn active_catalog(root:&Path,mut items:Vec<Item>)->Vec<Item>{
  let wanted=items.iter().filter(|i|!i.guid.is_empty()).map(|i|i.guid.clone()).collect();
- let index=crate::mods::find_guids(&root.join("mods"),Some(&wanted));retain_active_sources(&mut items,&index);items
+ // Answered for no open: an original card opening on another thread meanwhile puts up its narrow view process-wide,
+ // and read through it the grid lost a mod item that card does not wear (1 of 40 beside a stand-in open,
+ // `the_maker_grid_keeps_its_mod_items_while_an_original_card_opens`, 2026-12-21). Only the index lookup waits.
+ let index={let _no_open=crate::oklib::library_reads_of_no_open();crate::mods::find_guids(&root.join("mods"),Some(&wanted))};
+ retain_active_sources(&mut items,&index);items
 }
 struct CachedCatalog {root:PathBuf,watch:catalog_watch::Watch,items:std::sync::Arc<Vec<Item>>}
 /// The one line that says how many items the panel is answered with. **A zero here used to be silent**: the request
@@ -1449,6 +1453,34 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
    eprintln!("ACCSLOT {i} type_id={} id={} parent={:?} worn={}",a.type_id,a.id,a.parent_key,a.type_id!=120);
   }
   eprintln!("ACCSLOTS slots={} worn={}",info.accessory.len(),worn);
+ }
+ /// The maker's item grid keeps a mod item only while its archive is the one the GUID index places
+ /// (`active_catalog` -> `mods::find_guids`). An original card opening on another thread meanwhile puts up its narrow
+ /// view, process-wide; that answer must not be read through it, or the grid loses every mod item that card does not
+ /// wear. Forty of the installation's GUIDs, kept alone first, then again beside a stand-in open
+ /// (`oklib::beside_a_stand_in_original_open`): the same items have to stay.
+ #[test]
+ #[ignore="sets the process-wide zipmod fallback and narrow view (a stand-in original open); needs the installation: \
+  run alone (`-- --ignored the_maker_grid_keeps_its_mod_items`)"]
+ fn the_maker_grid_keeps_its_mod_items_while_an_original_card_opens(){
+  let game=crate::test_support::game_path("");let mods=game.join("mods");
+  // Run on purpose, so no installation is a failure, not a green that checked nothing.
+  let db=crate::modsindex::installed_db(&mods).or_else(||crate::modsindex::for_tree(&mods))
+   .unwrap_or_else(||panic!("GRIDBESIDE needs an installation with a mods index (OK_TEST_GAME_ROOT): {}",mods.display()));
+  let wanted:std::collections::HashSet<String>=db.guid_table().into_iter().map(|(g,_,_)|g).take(40).collect();
+  let index=crate::mods::find_guids(&mods,Some(&wanted));
+  let items:Vec<Item>=index.iter().map(|(g,p)|Item{key:g.clone(),guid:g.clone(),source:p.to_string_lossy().into_owned(),
+   entry:crate::list::ListEntry::default()}).collect();
+  let alone=active_catalog(&game,items.clone()).len();
+  assert!(alone>0&&alone==items.len(),"alone, every placed item stays ({alone} of {}), or this checks nothing",items.len());
+  let install=Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../Saved/Tests/GridBesideAnOpen_{}",
+   std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+  std::fs::create_dir_all(install.join("mods")).unwrap();
+  let g=game.clone();
+  let beside=crate::oklib::beside_a_stand_in_original_open(&install,std::time::Duration::from_secs(10),move||active_catalog(&g,items).len());
+  let _=std::fs::remove_dir_all(&install);
+  eprintln!("GRIDBESIDE items={alone} beside={beside}");
+  assert_eq!(beside,alone,"the maker grid lost mod items because an original card was opening on another thread");
  }
  fn c001()->std::path::PathBuf{Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/CharacterCards/CrowdAPNG/C001.png")}
  /// **The card layer's denominator for `N_move2`, and the fixture for its end-to-end check.** The library

@@ -520,6 +520,7 @@ mod migration_tests {
     /// A `StripAll` of the same id elsewhere wins. Reverse: `OK_TREE_MIGRATE_ALL=0` leaves it unplaced (checked last).
     #[test]fn tree_scan_places_a_migrate_all_legacy_guid() {
         use std::io::Write;
+        let _no_open=crate::oklib::library_reads_of_no_open(); // reads of no open, so no original card's open (or a test standing in for one) narrows them: `oklib::library_reads_of_no_open`
         let unique=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let root=std::env::temp_dir().join(format!("ok-migrate-all-{unique}"));std::fs::create_dir_all(&root).unwrap();
         let package=|path:&std::path::Path,guid:&str,migrations:&str| {
@@ -621,6 +622,7 @@ mod migration_tests {
     /// The manifest fields themselves, including the shapes this installation really ships.
     #[test]fn migration_entries_read_every_field_the_original_reads() {
         use std::io::Write;
+        let _no_open=crate::oklib::library_reads_of_no_open(); // reads of no open, so no original card's open (or a test standing in for one) narrows them: `oklib::library_reads_of_no_open`
         let unique=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let root=std::env::temp_dir().join(format!("ok-migentry-{unique}"));std::fs::create_dir_all(&root).unwrap();
         let zip_path=root.join("m.zipmod");
@@ -669,6 +671,7 @@ mod migration_tests {
 
     #[test]fn strip_all_inventory_cache_invalidates_on_changes_and_root() {
         use std::io::Write;
+        let _no_open=crate::oklib::library_reads_of_no_open(); // reads of no open, so no original card's open (or a test standing in for one) narrows them: `oklib::library_reads_of_no_open`
         let unique=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let root=std::env::temp_dir().join(format!("ok-migration-{unique}"));std::fs::create_dir_all(&root).unwrap();
         let package=|path:&std::path::Path,guid:&str| {
@@ -706,6 +709,7 @@ mod migration_tests {
     /// KK archive as `unknown-game` while every assertion about the other spellings still passed (2026-12-08).
     #[test]fn an_archives_declared_games_decide_which_generation_may_load_it() {
         use std::io::Write;
+        let _no_open=crate::oklib::library_reads_of_no_open(); // reads of no open, so no original card's open (or a test standing in for one) narrows them: `oklib::library_reads_of_no_open`
         let unique=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let root=std::env::temp_dir().join(format!("ok-archive-games-{unique}"));std::fs::create_dir_all(&root).unwrap();
         let package=|name:&str,manifests:&[&str]| {
@@ -773,6 +777,7 @@ mod migration_tests {
     #[test]
     fn duplicate_guid_prefers_highest_manifest_version() {
         use std::{collections::HashSet, io::Write};
+        let _no_open = crate::oklib::library_reads_of_no_open(); // reads of no open, so no original card's open (or a test standing in for one) narrows them: `oklib::library_reads_of_no_open`
         assert!(super::parse_manifest_version("1.24") > super::parse_manifest_version("1.11"));
         assert!(super::parse_manifest_version("1.11") > super::parse_manifest_version("1.4"));
         assert_eq!(super::parse_manifest_version("1.2"), super::parse_manifest_version("v1.2.0"));
@@ -839,6 +844,7 @@ fn load_guid_cache(mods_dir: &Path) -> (HashMap<String, (PathBuf, String)>, bool
 #[cfg(test)]
 #[test]
 fn guid_cache_drops_rows_of_another_installation() {
+    let _no_open = crate::oklib::library_reads_of_no_open(); // reads of no open, so no original card's open (or a test standing in for one) narrows them: `oklib::library_reads_of_no_open`
     let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let mods = std::env::temp_dir().join(format!("ok_guid_cache_{unique}")).join("mods");
     fs::create_dir_all(&mods).unwrap();
