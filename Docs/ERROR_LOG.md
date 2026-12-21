@@ -1,3 +1,14 @@
+## 2026-12-21 全套 ok-extract 測試四個紅：一個程式退化、兩個測試過時、一個是兩個測試同時跑才看得見的程式缺陷
+
+`cargo test --release --lib` 834 過、4 個失敗，在不含當時改動的樹上一樣紅，於是逐個判：
+
+1. **`copying_between_a_base_slot_and_an_extra_slot_is_refused` —— 程式退化。** `525bc2e1a`（KK／KKS 編輯器細項）在配件複製前面加了一道檢查，訊息是「不能在原生槽位和額外飾品槽位之間複製」，把兩個欄號丟了；互換（`accessory_swap`）與同一個函式後半的拒絕都說「飾品欄 {a} 和 {b} 一個是卡片本身的欄、一個是額外飾品欄」。改回同一句、帶兩個欄號，測試不動。
+2. **`every_image_selector_patches_and_resets_its_own_field` —— 測試過時。** 同一筆提交把痣、臉部／身體彩繪的「位置預設」加進 `targets()`。位置預設寫的是目錄裡的位置欄（`PosX`／`PosY`／`Rot`／`Scale`，身體彩繪另要 `CenterX`／`MoveX` 等範圍），沒有欄位的列**應該**被拒；原作捏人永遠選著一個預設，所以「重設成無」也**應該**被拒。這個測試比位置預設早，拿圖片選擇器那套 fixture（無欄位的列、再重設）餵它們，紅的理由是對的。改成按種類各驗各的約定：位置預設要拒無欄位的列、要拒重設、帶欄位的列要寫得進去、解得開、寫兩次相同；並加一條「至少有一個位置預設跑到這裡」，免得那一支空轉。**沒有放寬**：原本對圖片選擇器的檢查一條沒少。
+3. **`native_item_me_sampling_survives_all_draw_roles` —— 測試過時。** `525bc2e1a` 新增 `me_coordinate`：髮與角色的 Material Editor 屬性存在 coordinate 0，衣服與配件才跟著當前服裝。這和原作一致（KKS／KK `MaterialEditorCharaController.GetCoordinateIndex`：只有 Accessory／Clothing 回 `CurrentCoordinateIndex`，其他回 0）。fixture 用 `if object==4 {0} else {1}`，把髮的列放在服裝 1——ME 從來不會寫在那裡。fixture 改用 `me_coordinate`，斷言不動。
+4. **`portable_rules_are_native_and_remain_available_offline` —— 程式缺陷，只在旁邊有測試同時開原作卡時看得見。** 單獨跑過、單執行緒跟 `appearance::` 一起跑也過（不是前一個測試留下的狀態），只在平行時紅。原因：OK 卡的穿脫規則（`clothing_rules::load_uncached`）在**不屬於任何開卡**的執行緒上從基礎庫算，但原作卡開卡時設的 zipmod fallback 與 narrow view 是**整個 process 共用**的，這個執行緒也看得到 ⇒ 基礎庫的 GUID 問題被轉去問「那一張原作卡的安裝」的索引，C000 的 mod 全部答不出，連身裙判成不是連身裙。正式環境一樣會發生：遊戲執行緒算衣服規則時，背景剛好在開一張原作卡。程式裡本來就有「不屬於任何開卡的執行緒不看 fallback」的機制（`mark_outside_opens`，給讀卡器預熱用），但它是一次設定就永久的；新增有範圍的 `oklib::outside_opens_scope()`，只在算 **OK 卡**規則時套上（原作卡的規則可能需要它自己的 zipmod，那些正是 fallback 帶的，不動）。新測試 `an_ok_cards_rules_ignore_an_original_card_opening_beside_them`：握著每個原作開卡都要握的鎖、手動設一個沒有 mod 的安裝當 fallback 加一個空的 narrow view，再算 C000 的規則，要和單獨算的一模一樣。**反面測試**：拿掉那一行保護，它紅——九件衣服全部 `None`、`not_bot=false`，正是全套測試時的症狀。
+
+教訓：「單獨跑會過」不是「測試不穩」的同義詞，先分清是前一個測試留下狀態，還是同時跑的測試共用了 process 全域狀態；後者常常是正式環境也會踩到的程式缺陷。
+
 ## 2026-12-21 缺件原因改問 mods 索引：一晚四次「量的東西不是我以為的那個」
 
 `0bae19dcc` 讓缺件診斷不再問目錄（問了會讓舊 OK 卡打不開），代價是讀卡器開原作卡時每一條缺件都是 `reason=unknown`——原作卡的目錄是延遲的，不發問的 `row_at_hand` 答不出來。改成在答不出來時問 `mods_index.db`（新增 `Db::slot_archive`，一次點查詢：誰宣告這個 `(類別, 槽)`）。只改訊息，不改畫哪些件；18 張出貨卡仍是 `0 failed, 39 of 126 outfits lack items (30 severe)`、兩對配種的孩子卡嚴格開得起來。做的途中錯了四次，每一次都是「輸出看起來合理」：
@@ -30627,6 +30638,8 @@ Maker 主饰品页此前只显示素材目录，颜色初始化动作也仍报�
 **存在 E 树外的东西也被清了。** 12-18 放在 `Saved\Integration-20261217\` 和 `E:\OKMeasure\1218\` 的卡副本（sweep100）、参考部件清单、量测用 exe 与窗口脚本，12-21 回来时全没了。023 的原卡是靠对话里留下的第 7 套指纹认回来的：`METEXPROPS count=162`，加上 `AS01_O_kami_01F_0`、`AS01_O_kami_04F_0`、`cf_hair_f_116_02_c`、`U_Char4`、`acs_pin` 五个部件名。原作资料夹里有十张兔田佩克拉，其中两份符合，两份杂凑相同（`female\兔田佩克拉.png` 与 `作者\ZMX虚拟主播\兔田佩克拉.png`）。拿副本做测试时，要把原卡路径和杂凑记在不会被清的地方。
 
 **第三轮（12-21，`StudioFull-20261218s`）量到的与没量到的。** ② o0→o6 和 ③ o0→o6→o0→o6 拍到的第 7 套一样，额头前都有一条橘绿的胡萝卜图样，两张 PNG 只差 47 bytes。① 没做成：读卡器换卡时会把套装归回 0，所以读卡器里的 023 永远先载 o0，「从没载过 o0 的 o6」在读卡器里做不出来。只凭 ②③ 分不出是换套装残留还是材质族的问题。Rust 端两边相同：读卡器 o6 那次交给瀏海 `AS01_O_kami_0[1-4]F_0` 的 `_MainTex` 是 `len=14108`（ME 槽 fallback，`main_from_me=true`），CLI 直接开 o6 也是这张，平均色是淡蓝灰。读卡器那次只对三件眼泪报 `OK texture binding … kept the first writer`，瀏海没有。我拿「`_Color` 偏橘或偏绿」的筛选找胡萝卜部件，o0 当反面测试，结果辫子上明明画着胡萝卜，筛选只找到一件绿色的 `o_furpole`。**这个筛选看不见胡萝卜**（胡萝卜的颜色不在 `_MainTex` 平均色、也不在 `_Color*` 上），它在 o6 回空不能当成「o6 没有橘色部件」。
+
+**第四轮找到了（12-21）：画胡萝卜的不是瀏海，是后发 `U_Char4`。** 用 `ok.Mat hide` 逐件隐藏，只有 `U_Char4` 隐藏後额头图样消失，下面的瀏海是正确的淡蓝。`U_Char4` 是 `ChaFileHair.HairBack`，main_item 系网格整个包住头。卡上它的 MaterialEditor 记录（shader 换 `main_item_studio`、换 `_MainTex`）登在 `coord0/slot0`。头发在 MaterialEditor 里不分套装，可是 12-18 的程式拿**套装编号**去查（log 的 `key=(3,6,0)`），所以第 2～7 套都查不到，退回 mod 自带的贴图（1481088 bytes），第 1 套才拿到卡上那张（904179 bytes）。**不是换套装残留，也不是材质族的问题**。这一轮前面有两次假失败：①先设 `arg` 再 `require('ok')`，`ok` 载入时重写了全局 `arg`，stage 名和卡片路径都没传进去，我先误判成 spawn 少带 `env`；②把镜头焦点往上抬了 55 cm，结果对着空处，8 张头部照片全黑、bytes 全相同。之後加了防呆：头部照片小于 60 KB 就停。C 组今天的 `525bc2e1a` 加了 `me_coordinate`，头发与人物固定查 coord 0。用 HEAD（01f54b69f）编出的 CLI 对照：旧版 o6 是 1481088 bytes、`main_item`，HEAD 的 o6 是 904179 bytes、`main_item_studio`，与 o0 相同。读卡器画面还没用 HEAD 的建置重拍。
 
 ### 2026-12-21 KK 人物编辑器的脸部彩绘只写卡，预览未更新
 
