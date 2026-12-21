@@ -1,3 +1,18 @@
+## 2026-12-21 已知问题：`Shader Forge/main_texture` 在 UE 没有配方，用它的部件整个被丢掉（038 狐耳内层白毛；e-cardload，协调者决定先不做）
+
+现象：038（`KK_019440.png`）卡面狐耳是浅色，读卡器是深棕渐层。原作对照（`Saved/Tests/Orig1221_036_038o0`，`Card1`）：狐耳两层，外层 `cf_hair_o_foxear_rcl_00`（`main_hair_front`）的 `_Color` 与我们送出的完全相同（0.899,0.719,0.679）；**内层 `cf_hair_o_foxear_rcl_01` 在原作开着**，shader `Shader Forge/main_texture`，`_Color` 近白（0.917,0.876,0.868），有 `_MainTex`、`_ColorMask`、`_Cutoff` 0.5——就是耳内那撮白毛。读卡器 log：`Part 19 (cf_hair_o_foxear_rcl_01) left out: Unsupported shared material family`。根因：`KKRuntimeSharedMaterial.cpp` 的 `OKRuntimeSharedMaterialRecipe` 没有这个 shader 的配方。
+
+影响：CrowdAPNG 101 张只有 C007，加上 038；全部读卡器 log 里因 `main_texture` 被丢的部件也只有这一个。（同一份 log 里另一个被丢的族是 `toon_eye_lod0`，不在这件范围。）
+
+原作程式（`Tools/dump_shader_stage.lua --shader "Shader Forge/main_texture" --stage fragment --keywords "DIRECTIONAL SHADOWS_SCREEN"`，安装的 DXBC sha256 `94a894c8…`）：与 `main_item`、`main_item_studio`、`main_hair`、`main_hair_front`、`main_opaque`、`main_alpha` 都不是同一支程式。**只读 UV（v1），不读法线与光照方向**：`_MainTex`（cb0[7]）× ColorMask（t1）混合的 `_Color`（cb0[3]）／`_Color2`（cb0[5]）／`_Color3`（cb0[6]），乘 `(1 − t2.z)`，再经 HSV 调色；阴影全部来自一张遮罩贴图（t3，cb0[10]，配 cb0[12]／cb0[14]）；`MainTex.a` 低于 0.25 丢弃。`main_item` 是 525 行带法线、光照、rim 的完整光照程式（`main_texture` 221 行），套过去会多出光照——**不能硬套现有配方**。
+
+要修需要三步（没做）：
+1. 用 `shader_program_codegen`（照 `Tools/generate_runtime_forge_hair.lua`）产生 `ForgeTexture` 的 `Program.inl`／`Bindings.inl`，加配方 enum、layout、program 对应与父材质名——C++ 只新增。
+2. 父材质 `M_ForgeTexture` 是资产：`Tools/prepare_runtime_shared_material.lua` 在 bake host 跑 GpuPoseAudit commandlet，产出**新的一整套** `RuntimeMaterials/<tag>`，再把读卡器（与街区，若要）的 `materials.json` 指到新 tag。这会重新产出所有材质族的父材质，「其他族不变」要拿 101 张卡逐件对照材质绑定才能证明。
+3. 两个 UE 目标都建，用自己启动的读卡器重拍 038 与 C007，耳内白毛要出现。
+
+协调者 2026-12-21 决定：只影响 2 张卡，却要重新产出整套父材质，风险与工作量不成比例，先记为已知问题。同一轮 036（`KK_388415.png`）「左胸彩色图样」经原作对照是卡片上衣自己的徽章（emblem id 9，`emblem_08`），原作也有，不是错误。
+
 ## 2026-12-21 023 第 7 套胡萝卜露出：mod 头发（[atoz]Pekora）三股辫的动态骨，原作不弯、我们垂下——原因未定，先停（e-cardload）
 
 现象：原作三股辫第 4～8 节的世界旋转到小数点后第 7 位完全相同，等于预制件静止时那条斜向外的直线（末端 x=0.316）；我们每节弯约 5°，辫子垂直（末端 x=0.198），胡萝卜从发圈后露出来。
