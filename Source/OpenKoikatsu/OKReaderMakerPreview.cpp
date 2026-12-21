@@ -701,6 +701,13 @@ void UOKReaderScreen::BuildMakerFrame(UDreamWidget* Panel, int32 Index)
 		Position->Pull = [this, Index](UOKDreamControl& Control)
 		{
 			const FMakerFrame& Selected = MakerFrames[Index];
+			// One line inside ‹ ›, smaller if it must: 原文's 「フレーム画像がありません」 ran past the panel's edge (2026-12-21).
+			if (UDreamText* Text = Control.Label ? Cast<UDreamText>(Control.Label->GetVisual()) : nullptr)
+			{
+				Text->SetAutoWrapText(false);
+				Text->SetOverflowType(EDreamUITextOverflowType::Ellipsis);
+				Text->SetBestFit(true);Text->SetBestFitMinSize(8.f);
+			}
 			Control.SetText(Selected.Files.IsEmpty() ? OKReaderT(TEXT("reader.page.maker_frame_empty")) :
 				FString::Printf(TEXT("%03d / %03d"), Selected.Index + 1, Selected.Files.Num()));
 		};
@@ -769,6 +776,14 @@ void UOKReaderScreen::BuildMakerBackground(UDreamWidget* Panel)
 		Picker->PathName = TEXT("maker.preview.background.image");
 		Picker->Pull = [this](UOKDreamControl& Control)
 		{
+			// One line, smaller if it must: 「001 / 025 · bg_01.png」 wrapped to two in KK's 192-wide panel (2026-12-21).
+			if (Control.Choice->CaptionNode)
+				if (UDreamText* Caption = Cast<UDreamText>(Control.Choice->CaptionNode->GetVisual()))
+				{
+					Caption->SetAutoWrapText(false);
+					Caption->SetOverflowType(EDreamUITextOverflowType::Ellipsis);
+					Caption->SetBestFit(true);Caption->SetBestFitMinSize(8.f);
+				}
 			if (Control.Choice->GetSelectedIndex() != MakerBackgroundIndex)
 				Control.Choice->SetSelectedIndex(MakerBackgroundIndex);
 		};

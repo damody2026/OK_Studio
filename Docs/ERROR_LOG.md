@@ -1,3 +1,12 @@
+## 2026-12-21 右栏「背景」区：「001 / 025 · bg_01.png」折两行、「フレーム画像がありません」超出栏宽（e-dreamui）
+
+**症状**：KK 原文滚到右栏背景区，背景图下拉的字折成两行；背面／前面框的「没有框图」那句贴到右边框外。
+
+**原因**：这两格是 `BuildMakerBackground`／`BuildMakerFrame` 自己建的，没像预览下拉那样设成不折行；KK 192 宽装不下，日文句子又比中文长。
+
+**修法**：两格都不折行、超长加「…」、可缩到 8；ja 的 `maker_frame_empty` 照原作习惯缩成「フレームなし」。
+
+**验证**：KK／KKS 原文 1920×1080 滚到背景区：一行、在框内。截图 `E:\OpenKoikatsu\Saved\KKMakerLayout\maker_words_original_kk_background.png`、`…_kks_background.png`（本机）。
 ## 2026-12-21 为了让「Reset」一行放下把重置钮从 54 加宽到 66，参数行滑杆被吃掉 12（e-dreamui）
 
 **症状**：协调者对照原作 `sldTemp`：参数行的滑杆、数值、重置钮宽度与原作差 4–12px。
