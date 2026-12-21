@@ -635,6 +635,41 @@ fn reset_replacement_accessory(root:&Path,raw:Vec<u8>,t:&Target,item:&Item,outfi
   properties::patch_paths(&result,outfit,&edits)
  }else{Ok(result)}
 }
+/// `ChaAccessoryDefine.CheckPartsOfHead`: the parents 1..14 of `AccessoryParentKey` (a_n_hair_pony .. a_n_mouth) are
+/// on the head.
+fn parts_of_head(parent:&str)->bool{
+ matches!(parent,"a_n_hair_pony"|"a_n_hair_twin_L"|"a_n_hair_twin_R"|"a_n_hair_pin"|"a_n_hair_pin_R"|"a_n_headtop"|
+  "a_n_headflont"|"a_n_head"|"a_n_headside"|"a_n_earrings_L"|"a_n_earrings_R"|"a_n_megane"|"a_n_nose"|"a_n_mouth")
+}
+/// What the maker writes into the slot once a new accessory is on: `ChaControl.ChangeAccessory` (kks_decomp
+/// ChaControl.cs 7027) takes the list's `Parent` when the slot's `parentKey` is empty, and `ChangeAccessoryParent`
+/// (2407–2408) writes that parent and `partsOfHead` back into the coordinate. Without this a slot that was empty (or
+/// whose parent was reset by "keep parent" off, or by HideHair) is saved with `parentKey=""`: the reader drew it on
+/// the list's bone, the card said nothing (2026-12-21, B4). A slot that already has a parent keeps it -- that is the
+/// maker's "keep parent" -- and only its `partsOfHead` is brought in line. A list `Parent` of "0" means the item has
+/// no bone (ChangeAccessoryParent returns early, 2394), so nothing is written for it either.
+fn settle_accessory_parent(raw:Vec<u8>,t:&Target,item:&Item,outfit:usize)->Result<Vec<u8>,String>{
+ let slot=t.path.split('.').nth(1).and_then(|s|s.parse::<usize>().ok()).ok_or("配件欄位缺少索引")?;
+ let listed=item.entry.parent.trim();
+ if slot<20{
+  let paths=properties::list_paths(&raw,outfit)?;
+  let field=|name:&str|paths.iter().find(|(k,_)|*k==format!("accessory.parts.{slot}.{name}")).map(|(_,v)|v.trim_matches('"').to_string());
+  let Some(now)=field("parentKey") else{return Ok(raw)};
+  let parent=if now.is_empty(){if listed.is_empty()||listed=="0"{return Ok(raw);}listed.to_string()}else{now.clone()};
+  let mut edits:Vec<(String,J)>=Vec::new();
+  if parent!=now{edits.push((format!("accessory.parts.{slot}.parentKey"),json!(parent)));}
+  if field("partsOfHead").is_some(){edits.push((format!("accessory.parts.{slot}.partsOfHead"),json!(parts_of_head(&parent))));}
+  return if edits.is_empty(){Ok(raw)}else{properties::patch_paths(&raw,outfit,&edits)};
+ }
+ let mut blocks=blocks_from_card(&raw)?;
+ let Some(now)=extra::worn(&blocks,outfit)?.into_iter().find(|(i,_,_)|*i==slot).map(|(_,_,p)|p) else{return Ok(raw)};
+ let parent=if now.is_empty(){if listed.is_empty()||listed=="0"{return Ok(raw);}listed.to_string()}else{now.clone()};
+ let mut attrs=vec![("partsOfHead".to_string(),if parts_of_head(&parent){"true"}else{"false"}.to_string())];
+ if parent!=now{attrs.push(("parentKey".to_string(),parent));}
+ let kkex=extra::set(blocks.get("KKEx").ok_or("缺少額外飾品資料")?,slot,outfit,&attrs)?;
+ blocks.insert("KKEx".into(),kkex);
+ write_blocks(&raw,blocks)
+}
 fn patch(original:&[u8],t:&Target,item:Option<&Item>,outfit:usize)->Result<Vec<u8>,String>{
  patch_with_metadata(original,t,item,outfit,None)
 }
@@ -1077,9 +1112,11 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
    if let Some(item)=item.filter(|_|matches!(t.section.as_str(),"accessory"|"accessory_extra")){
     let reset_parent=r["keep_accessory_parent"].as_bool()==Some(false);
     let reset_color=r["keep_accessory_color"].as_bool()==Some(false);
-    if (reset_parent||reset_color)&&current_selection(&original,outfit,std::slice::from_ref(&t),&items)?[&t.key]["item"].as_str()!=Some(key){
+    let replaced=current_selection(&original,outfit,std::slice::from_ref(&t),&items)?[&t.key]["item"].as_str()!=Some(key);
+    if (reset_parent||reset_color)&&replaced{
      raw=reset_replacement_accessory(root,raw,&t,item,outfit,reset_parent,reset_color)?;
     }
+    if replaced{raw=settle_accessory_parent(raw,&t,item,outfit)?;}
    }
    let patch_ms=step.elapsed().as_secs_f64()*1000.;
    let step=std::time::Instant::now();
@@ -1590,6 +1627,32 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
   let after=crate::editor_mods::decode(&restored).unwrap();
   assert_eq!(serde_json::to_value(&current).unwrap(),serde_json::to_value(&after).unwrap());
   assert!(decode(&restored).unwrap().as_map().unwrap().len()>before.get("KKEx").and_then(|v|decode(v).ok()).and_then(|v|v.as_map().map(Vec::len)).unwrap_or(0));
+ }
+
+ /// B4 (2026-12-21): a new accessory in an empty slot was saved with `parentKey=""` -- the reader drew it on the
+ /// list's bone, the card said nothing. The maker writes the list's `Parent` back (ChaControl.cs 7027, 2407). And a
+ /// slot that already has a parent keeps it ("keep parent", the maker's default). Negative half: the same write
+ /// without settle_accessory_parent leaves the empty parent, so this test would catch the bug coming back.
+ #[test]
+ fn a_new_accessory_takes_its_list_parent_and_a_kept_one_stays(){
+  let base=Path::new(crate::test_support::project_path!("Content/CharacterCards/CrowdAPNG/C001.png"));
+  let Ok(original)=crate::gamefs::read(base) else{return};
+  let paths=properties::list_paths(&original,0).unwrap();
+  let field=|p:&[(String,String)],slot:usize,name:&str|p.iter().find(|(k,_)|*k==format!("accessory.parts.{slot}.{name}")).map(|(_,v)|v.trim_matches('"').to_string());
+  let empty=(0..20).find(|s|field(&paths,*s,"type").as_deref()==Some("120")&&field(&paths,*s,"parentKey").as_deref()==Some("")).expect("C001 has an empty slot");
+  let t=targets().into_iter().find(|t|t.key==format!("accessory{empty}_121")).unwrap();
+  let item=Item{key:"b4".into(),guid:String::new(),source:String::new(),entry:crate::list::ListEntry{id:1,category_no:121,parent:"a_n_hair_pin".into(),..Default::default()}};
+  let written=patch(&original,&t,Some(&item),0).unwrap();
+  // Without the settle the slot has the item and no parent: the bug.
+  assert_eq!(field(&properties::list_paths(&written,0).unwrap(),empty,"parentKey").as_deref(),Some(""));
+  let settled=settle_accessory_parent(written,&t,&item,0).unwrap();
+  assert_eq!(field(&properties::list_paths(&settled,0).unwrap(),empty,"parentKey").as_deref(),Some("a_n_hair_pin"));
+  // A slot that holds a parent keeps it, whatever the new item's list says.
+  let worn=(0..20).find(|s|field(&paths,*s,"type").as_deref()!=Some("120")&&field(&paths,*s,"parentKey").is_some_and(|p|!p.is_empty())).expect("C001 wears an accessory");
+  let before=field(&paths,worn,"parentKey").unwrap();
+  let t=targets().into_iter().find(|t|t.key==format!("accessory{worn}_121")).unwrap();
+  let kept=settle_accessory_parent(patch(&original,&t,Some(&item),0).unwrap(),&t,&item,0).unwrap();
+  assert_eq!(field(&properties::list_paths(&kept,0).unwrap(),worn,"parentKey").as_deref(),Some(before.as_str()));
  }
  #[test]
  #[ignore="installed legacy APNG display regression"]

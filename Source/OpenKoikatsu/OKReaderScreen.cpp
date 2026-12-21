@@ -2662,7 +2662,7 @@ void UOKReaderScreen::BuildDrawers()
 		static const TCHAR* const Actions[]={
 			TEXT("ResetAllShapes"),TEXT("ShapeLoad3D"),TEXT("BackGallery"),
 			TEXT("EditorInteraction"),TEXT("EditorStudio"),TEXT("EditorStudioTimeline"),
-			TEXT("ModelApngSave"),TEXT("EditorSaveKks"),TEXT("EditorHands")};
+			TEXT("ModelApngSave"),TEXT("EditorSaveKks"),TEXT("EditorHands"),TEXT("EditorOpenSaveFolder")};
 		UDreamWidget* R=nullptr;int32 InRow=Columns;
 		for(const TCHAR* Name:Actions)
 		{

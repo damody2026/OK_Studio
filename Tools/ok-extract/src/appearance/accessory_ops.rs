@@ -332,8 +332,10 @@ mod extra_slot_diag {
             Err(e) => e,
             Ok(card) => panic!("copying slot {from} onto {to} was allowed ({} bytes written)", card.len()),
         };
-        assert!(refused(0, 24).contains("一個是卡片本身的欄"), "{}", refused(0, 24));
-        assert!(refused(24, 0).contains("一個是卡片本身的欄"), "{}", refused(24, 0));
+        // The wording changed in 525bc2e1a (「不能在原生槽位和額外飾品槽位之間複製」); what this test holds is that it is
+        // refused and that the refusal says the other slot is an extra one.
+        assert!(refused(0, 24).contains("額外"), "{}", refused(0, 24));
+        assert!(refused(24, 0).contains("額外"), "{}", refused(24, 0));
     }
 
     #[test]

@@ -30597,3 +30597,40 @@ Maker 主饰品页此前只显示素材目录，颜色初始化动作也仍报�
 ### 2026-12-21 KK 人物编辑器的脸部彩绘只写卡，预览未更新
 
 对照同一张 KK 原生卡分别修改痣、唇线和两层脸部彩绘，读卡器中的脸部主贴图始终相同。KKS 的同组夹具有响应。KK 的原作材质使用 Shader Forge/create_head。把它交给 KKS 的纹理和常量布局会得到洋红输出。用本机原作的 Unity 材质定义和像素程序交叉核对后，KK 改用 22 个常量向量、对应的 8 个纹理与采样器槽，以及 TEXCOORD0。保留旧独立卡的回放路径，避免因需要新增的查询而打不开。
+
+## 2026-12-21 F 組：額外飾品欄在簡體／英文畫面整批消失；同名匿名函式在 unity build 又撞一次
+
+1. **第 21 欄以後的飾品顏色「改不到、搜不到」，資料其實都在**。額外欄有兩種存法：MoreAccessories 2 把它們
+   直接接在 coordinate 的 `accessory.parts` 陣列後面（C001 有 52 欄，列的 key 是 `accessory.parts.20.…`），
+   舊的存法只放在 MoreAccessories 的 XML（證據卡 A_extra21b，陣列只有 20 欄，列的 key 是
+   `plugins.MoreAccessories.….xml.20.…`）。讀卡器「飾品顏色與位置」用「key 含 `accessory` 或標籤含「飾品」」挑列：
+   前一種本來就進得來；後一種的 key 不含 `accessory`（`MoreAccessories` 是 accessories），只能靠標籤——
+   **而簡體畫面的標籤是「饰品」**，整批被篩掉。走查用簡體跑、拿的又是舊存法的卡，所以看起來像「沒做」。
+   - **靠畫面上的字當篩選條件，換一種語言就壞**。修在唯一的篩選點 `PropertyInScope`：`accessory` 也收 XML 的列，
+     **但只收陣列沒有的那一欄**——兩份都有時 XML 是舊副本，再列一次就是同一個顏色兩列、其中一列遊戲不讀。
+     「部位」下拉也補上只在 XML 裡的欄（「額外配件欄 21」）。
+   - `ok-appearance.exe` 是 12-18 建的，比今天的程式舊——第一次用它看，XML 欄的 `hideCategory`「不存在」，
+     其實是工具舊。**離線驗之前先重建那支工具**。
+   - 證據卡是 C 樹存的可攜卡（`okPv`），F 樹的 `v1` 只有 3,226 個資料塊（C 有 71,877），開卡報 missing builtin
+     resource。去掉 `okPv` 的副本當原作卡開就行，**別把「這棵樹開不了這張卡」當成功能壞了**。
+   - 用 `ui_set` 改顏色文字框不會觸發 commit，按「套用」後卡裡什麼都沒變；實機驗顏色要走 MCP `set` 或真的打字＋Enter。
+
+2. **C9「新配件重開後下拉只顯示「配件欄 11」」**：同一欄每個配件分類各有一個目標，只有戴著的那個有名字；
+   程式在 `TMap` 裡碰到這一欄的**第一個**就 `break`，順序由雜湊決定，常常先碰到空的分類。改成跳過沒名字的。
+
+3. **B4 新配件存出 `parentKey=""`**：原作換款後 `ChangeAccessory` 在掛點空著時取清單的 `Parent`，
+   `ChangeAccessoryParent` 再把它寫回存檔（kks_decomp ChaControl.cs 7027、2407–2408）。我們只寫了款式，
+   掛點留空。補上 `settle_accessory_parent`：換了款式就把清單預設掛點寫回（已有掛點的照原作「沿用掛點」不動），
+   `partsOfHead` 跟著對齊；測試含反面那半（不補就是空字串）。
+
+4. **`StripComments` 在 unity build 撞名**（和 12-18 的 `RegistryRows` 同一類）：`OKDisplayFilter.spec.cpp` 與
+   `OKModsReindex.spec.cpp` 都在匿名 namespace 定義了它，平常分在不同 blob，**我改了別的檔，adaptive build
+   把那些檔移出 unity，分組一變兩個測試就撞在一起**，兩個目標都 C2084。改名 `ReindexStripComments`。
+   **匿名 namespace 擋不住 unity build**：同一個 blob 裡它們就是同一個 namespace。新檔的小工具函式取個帶檔名的名字。
+
+5. **「存成 KKS 卡」使用者找不到自己存的卡（C5）**：寫到 `<stage>\Windows\OpenKoikatsu\Saved\EditedCards\`，
+   檔名是庫卡自己的雜湊，訊息只說「身材、臉部與骨骼」（其實整個角色、顏色、配件都寫了）。改成：沒選資料夾時預設
+   `<OK Studio 根>\MyCards\`（stage 的上一層，更新包換 stage 不會動到；checkout 裡是 `Saved\MyCards`），
+   檔名「姓 名_KKS_01.png」往上數、永不覆寫，訊息寫完整路徑與寫了什麼，旁邊多一顆「開啟存檔資料夾」。
+   - **訊息說的要是真的寫了的**：舊訊息少說了一大半，使用者以為顏色沒存。
+   - 舊位置 `Saved\EditedCards`：人物卡欄本來就只掃設定的卡片資料夾，沒有退步；**衣服卡欄會讀「另存資料夾」**，預設一改舊的衣服卡就不見了，所以舊資料夾在時照樣列進來。其餘搬卡交給更新包（f-studio-ui）。

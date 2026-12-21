@@ -354,6 +354,9 @@ public:
  void SetAppearanceScope(const TArray<FString>& Prefixes);
  void SetPropertyScope(const TArray<FString>& Tokens);
  bool PropertyInScope(const TSharedPtr<FJsonObject>& Property) const;
+ // The accessory slots the coordinate itself holds (accessory.parts.N), read from EditorProperties: a MoreAccessories
+ // XML row for one of them is the legacy copy and is not shown (PropertyInScope). Rebuilt when EditorProperties changes.
+ mutable TSet<int32> BaseAccessorySlots;mutable const void* BaseAccessorySlotsOf=nullptr;mutable int32 BaseAccessorySlotsNum=-1;
  void FillAppearanceTargets(const FString& Preferred);
  // The reader's 配件 › 飾品 page picks the slot first (配件欄 1 … 額外配件欄 N), then the category in AppearanceTarget:
  // the slots the catalog has, inside the picker panel and shown only on that page (the old picker lists every slot's
@@ -602,6 +605,13 @@ public:
 	 *  baked into the sliders and ABMX bones, the preview without the OK card's frames and chunks. */
 	UFUNCTION()
 	void OnSaveKks();
+	/** Opens the folder 另存新檔 and 存成 KKS 卡 write into (the save folder box, or DefaultCardFolder). */
+	UFUNCTION()
+	void OnOpenCardSaveFolder();
+	/** Where saved cards go when the player has not chosen a folder: MyCards beside the package's stage (the OK Studio
+	 *  folder the player unpacked, where they can see it), or Saved/MyCards in a checkout. Not inside the stage: an
+	 *  update replaces the stage, and nobody looks for their cards under Windows\\OpenKoikatsu\\Saved (C5, 2026-12-21). */
+	static FString DefaultCardFolder();
 	/** What OnSaveKks does, with a line in front of the result saying why this route was taken (empty: the button
 	 *  itself). 另存新檔 uses it for a card that cannot become an APNG — Docs/READER_WALKTHROUGH_FINDINGS_20261128.md
 	 *  UI-2: the save button must save, not send the person to the button next to it. */
