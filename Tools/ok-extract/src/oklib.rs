@@ -2727,6 +2727,35 @@ fn every_row_found_a_matching_id(info: &crate::card::CardInfo, vanilla: &crate::
 /// this card's answer, and what it says may only shrink (after (b) the card's own list is gone -- it is one open's,
 /// not kept across cards).
 #[cfg(test)]
+mod installation_reads_recorded_tests {
+    /// A card converted from the game's mods opens strictly from what it carries. The card is the one that showed it
+    /// (19重绘爱莉希雅女仆v1.1.png): its `[nashi]babydoll` and `[ryo2003] stiletto3` bundles were read through their real
+    /// installation path while converting and never recorded, so the strict open failed on two `GAMEFS zip-entry`
+    /// gaps (`gamefs::installation_mods_key`, 2026-12-21). Reverse-tested: with that function answering `None` the
+    /// strict open below fails naming those two entries.
+    #[test]
+    #[ignore = "converts one of the game's cards against the base library: needs both; run alone \
+        (`-- --ignored a_converted_card_carries_what_it_read_from_the_installation`)"]
+    fn a_converted_card_carries_what_it_read_from_the_installation() {
+        let lib = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/IndependentResources/base_v1");
+        assert!(lib.join("sources.okidx").is_file(), "INSTREC needs the base library at {}", lib.display());
+        let game = crate::test_support::game_path("");
+        let card = game.join("UserData/chara/female/19重绘爱莉希雅女仆v1.1.png");
+        assert!(card.is_file(), "INSTREC needs the game's card {} (OK_TEST_GAME_ROOT)", card.display());
+        let (_, parts, made, _) = super::make_ok_card(&lib, &game, &card).expect("the card converts");
+        // Nothing the conversion kept in this process may answer the strict open in its place.
+        crate::unity::release_bundle_caches();
+        crate::clear_entry_memo();
+        if let Some(store) = super::active() { store.forget_models(); }
+        let opened = super::open_outfits_reporting(&lib, &made, "strict", true);
+        let (digest, _) = opened.unwrap_or_else(|e| panic!("the converted card does not open from itself: {e}"));
+        let strict_parts = digest.map(|(_, p)| p).expect("outfit 0's digest");
+        eprintln!("INSTREC converted parts={parts} strict parts={strict_parts}");
+        assert_eq!(strict_parts, parts, "the strict open assembled a different number of parts than the conversion");
+    }
+}
+
+#[cfg(test)]
 mod absent_mods_scope_tests {
     #[test]
     #[ignore = "opens one of the game's cards and writes the process-wide unanswered-id list: needs the game and the \

@@ -1,3 +1,19 @@
+## 2026-12-21 轉 OK 卡時，經安裝目錄真實路徑讀的 zipmod 項目沒錄進卡（C034／C048／C049 verify 失敗的根因），以及我先報錯成「今天的提交弄壞轉卡」
+
+**症狀**：CrowdAPNG 的 C034、C048、C049 在 `ok_cards verify` 一直失敗；`remake` 重做也不過。新轉的原作卡（`19重绘爱莉希雅女仆v1.1.png`）同樣 strict-check 失敗：`GAMEFS zip-entry mods/sideloader modpack/nashi/[nashi]babydoll.zipmod|abdata/chara/nashi/ns_babydoll.unity3d` 等。讀卡器裡這些卡都開得起來（降級顯示），只有嚴格開卡不過。
+
+**根因**：轉卡時，卡片的 zipmod 由安裝目錄的索引點查詢找到（`modsindex::guid_archive`），給的是**安裝目錄的真實路徑**（`D:/KoikatuSunshinezz\mods\Sideloader Modpack/...`，2026-11-24 起如此）。答案那一層 12-17 已經補過（`tree_answers::ALSO`），可是 `gamefs` 錄卡包的入口 `logical()` 只認基礎庫的根目錄：經真實路徑的讀取一律走 `open_real(path, None)` —— 讀到了、也畫了，**既沒錄進卡、也不算缺口**；而缺口正是轉卡用來「掛上那個 zipmod 再轉一次」的訊號（`Fallback::installation` 的註解），兩邊都漏。卡的嚴格開卡改用 `<基礎庫>/mods/...`（錄下的 GUID 答案 rebase）問同一個壓縮檔，基礎庫只記著名稱，於是缺口。
+
+**修法**（`gamefs::installation_mods_key`）：**只在錄卡包期間**，`logical()` 把安裝目錄 fallback 的 `mods/` 底下的路徑對到 `mods/<相對路徑>`，讀取走正常的 Replay 分支並錄進卡包；基礎庫自己有的（共用模型）照舊由基礎庫供應、不複製。讀卡器開原作卡不受影響（不在錄卡）。
+
+**驗證**：原作卡轉出 strict-check 從 2 個缺口到 0（parts=33＝轉卡時的 33）；C034／C048／C049 以 `ok_cards.lua remake` 重做，三張都 `fixed`、`okId` 不變（parts 27／35／34）。新測試 `oklib::installation_reads_recorded_tests::a_converted_card_carries_what_it_read_from_the_installation`（#[ignore]，缺資料失敗）；反面測試：讓那個函式回 `None`，測試紅在 `the converted card does not open from itself`。
+
+**我做錯的**：二分時拿 OK 卡（C049）去轉，舊建置因為沒有 body_paint、`refresh_edited_ok_card` 成功就**根本沒真的轉**（留著舊卡包），新建置 refresh 失敗才掉進真的重轉，看起來像「12-21 的提交把轉卡弄壞」，我據此請協調者暫停轉卡。逼舊建置也真的轉，一樣缺 8 項 —— 這是舊 bug。**教訓**：比較「轉卡」前後，輸入要用原作卡，或先確認兩邊走的是同一條路（refresh 還是 remake），不然比的是兩件事。中途還猜過「樹掃描執行緒填的共用 memo 讓卡自己的開卡沒讀」，照猜的改了、量了沒有用，已全部退回。
+
+**還沒處理（交協調者決定）**：
+- body_paint（525bc2e1a）讓舊 OK 卡多一個沒錄的問題，舊卡 verify 會失敗、讀卡器降級顯示。原作 `ChaControl.SetCreateTexture`：清單沒有那一列就不設、bundle 讀不到就 `SetTexture(null)` —— 缺資料時本來就不畫彩繪；但這三張是 mod 在、卡沒錄，不同於「資料不存在」。
+- `refresh_edited_ok_card` 遇到「新問題、舊卡沒錄」就退回整張重轉，應改為只補新問題。
+
 ## 2026-12-21 已知问题：`Shader Forge/main_texture` 在 UE 没有配方，用它的部件整个被丢掉（038 狐耳内层白毛；e-cardload，协调者决定先不做）
 
 现象：038（`KK_019440.png`）卡面狐耳是浅色，读卡器是深棕渐层。原作对照（`Saved/Tests/Orig1221_036_038o0`，`Card1`）：狐耳两层，外层 `cf_hair_o_foxear_rcl_00`（`main_hair_front`）的 `_Color` 与我们送出的完全相同（0.899,0.719,0.679）；**内层 `cf_hair_o_foxear_rcl_01` 在原作开着**，shader `Shader Forge/main_texture`，`_Color` 近白（0.917,0.876,0.868），有 `_MainTex`、`_ColorMask`、`_Cutoff` 0.5——就是耳内那撮白毛。读卡器 log：`Part 19 (cf_hair_o_foxear_rcl_01) left out: Unsupported shared material family`。根因：`KKRuntimeSharedMaterial.cpp` 的 `OKRuntimeSharedMaterialRecipe` 没有这个 shader 的配方。

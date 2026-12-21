@@ -959,7 +959,11 @@ pub fn normalize(path: &Path) -> String {
 fn logical(st: &State, path: &Path) -> Option<String> {
     let n = normalize(path);
     if n == st.root { return Some(String::new()); }
-    let rest = n.strip_prefix(&st.root)?.strip_prefix('/')?;
+    let installed;
+    let rest = match n.strip_prefix(&st.root).and_then(|r| r.strip_prefix('/')) {
+        Some(rest) => rest,
+        None => { installed = installation_mods_key(&n)?; installed.as_str() }
+    };
     // Library bookkeeping and the extractor's own caches are not game data.
     if rest.split('/').any(|p| p == "oklib.json" || p.starts_with("calls.ok") || p.starts_with("sources.ok")) { return None; }
     // The library's own working area (verification outputs, packs being recorded) is not game data.
@@ -967,6 +971,29 @@ fn logical(st: &State, path: &Path) -> Option<String> {
     // Cards and coordinates are the user's own data, never library content.
     if rest.starts_with("userdata/") && !rest.starts_with("userdata/config") { return None; }
     Some(rest.to_owned())
+}
+
+/// **An archive of the installation, named by its real path, while a card is being turned into an OK card**: its key
+/// under the library (`mods/<path in the installation's mods>`), so the read is recorded into the card's pack.
+///
+/// A conversion finds the card's zipmods by a point query on the installation's index, which names them by their
+/// real path (`modsindex::guid_archive`, since 2026-11-24 -- `tree_answers::ALSO` is the same fix for the answers).
+/// `logical` only knew the library's root, so every read through such a path went to `open_real(path, None)`: read,
+/// drawn, and **neither recorded nor charged as a gap** -- and the gap is what the conversion counts on to mount the
+/// zipmod and read it again (`Fallback::installation`). The card's strict open then asks the same archive under the
+/// library (`<library>/mods/...`, the recorded GUID answer rebased), finds only the names the library keeps, and
+/// fails: `GAMEFS zip-entry mods/sideloader modpack/nashi/[nashi]babydoll.zipmod|abdata/chara/nashi/ns_babydoll.unity3d`
+/// on a freshly converted 19重绘爱莉希雅女仆, C049's Denia, Tekken and birthmark entries (2026-12-21,
+/// Docs/ERROR_LOG.md). Only while recording: a reader's open of an original card reads the installation as before.
+fn installation_mods_key(normalized: &str) -> Option<String> {
+    if !crate::oklib::recording_card_pack() { return None; }
+    let roots = fallback_roots()?;
+    roots.iter().filter(|f| f.installation && !f.root.as_os_str().is_empty()).find_map(|f| {
+        let root = normalize(&f.root);
+        let rest = normalized.strip_prefix(&root)?.strip_prefix('/')?;
+        let (head, tail) = rest.split_once('/')?;
+        head.eq_ignore_ascii_case("mods").then(|| format!("mods/{}", tail.to_ascii_lowercase()))
+    })
 }
 
 pub fn index_path(dir: &Path) -> PathBuf { dir.join("sources.okidx") }
