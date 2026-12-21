@@ -5,12 +5,12 @@ use "KKSWorkspacePreset.dui" as ui
 style CjkLabel : ui.Label { Font = @ui.FontRegular }
 
 Widget Root {
-    AnchorData.SizeDelta = (200, 44)
+    AnchorData.SizeDelta = (200, 36)
     + Overlay { }
     Native.Button Button : ui.ButtonSecondary {
-        Style.Height = 40
+        Style.Height = 28
         Style.ContentPadding = (12, 4, 12, 4)
-        @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill }
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Center }
         Text Label : CjkLabel { Text = "" }
     }
 }

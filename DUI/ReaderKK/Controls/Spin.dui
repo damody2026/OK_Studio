@@ -6,7 +6,7 @@ Widget Root {
     + Overlay { }
     Native.SpinBox Spin {
         StyleSource = Inline
-        Style.Height = 32
+        Style.Height = 28
         Style.CornerRadius = 4
         Style.ButtonWidth = 22
         Style.ButtonNormal = @ui.Sunken
@@ -19,6 +19,6 @@ Widget Root {
         Style.TextColor = @ui.Ink
         Style.FontSize = @ui.SizeBody
         Style.TransitionDuration = 0.12
-        @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill }
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Center }
     }
 }

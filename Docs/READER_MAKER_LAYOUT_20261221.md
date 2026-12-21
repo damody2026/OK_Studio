@@ -1,0 +1,84 @@
+# 读卡器 KK／KKS 两套 UI 对齐原作捏人画面的位置（2026-12-21）
+
+协调者转达使用者：「幫我處理 KK 跟 kks風格的排版位置跟原作差異過大 問題」。只改 `kk`（`DUI/ReaderKK/`）与 `kks`（`DUI/ReaderKKS/`）两套，其他 UI set 不动；只验 1920×1080 及以上（使用者更正：720p 不处理）。
+
+## 原作数值从哪来
+
+原作捏人画面是内建场景 `CustomScene`（KK：`Koikatu_Data/level2`；KKS：`KoikatsuSunshine_Data/level3`，场景序号由 `globalgamemanagers` 的 BuildSettings 查到），不在 abdata。用本机一次性的读取脚本（UnityPy，脚本在 scratchpad，不进版控）把场景里每个 `RectTransform` 的 anchorMin/Max、anchoredPosition、sizeDelta、pivot 换算成 1920×1080 画布上的矩形，并解出 `LayoutElement`／`VerticalLayoutGroup`／`GridLayoutGroup` 的原始字段（版面多由 LayoutGroup 驱动，场景里存的子项 sizeDelta 是 0）。只取数值，没有复制任何原作素材。
+
+本机结果（不进版控）：`E:\OpenKoikatsu\Saved\KKMakerLayout\kk_customscene_rects.txt`、`E:\OpenKoikatsu\Saved\KKMakerLayout\kks_customscene_rects.txt`。
+
+| 区块 | 原作节点 | KK（1920×1080） | KKS（1920×1080） |
+|---|---|---|---|
+| 顶部分类图示 | `CvsMainMenu/BaseTop/tgl*` | 64×64，从 (4,4) 起每格 72（间距 8），7 格 | 72×72，从 (4,4) 起每格 72（相接），7 格 |
+| 图示后的格子 | `tgl_BGM` | 96×64，x 508 | 104×64，x 508 |
+| 服装选择 | `CvsCoordinateType/coordinateType` | x 632，标题 208×32（y 4）+ 下拉 208×32（y 34），到 y 66 | x 632，标题 280×48（y 4）+ 下拉 208×32（y 52），到 y 84 |
+| 左侧子项列表 | `CvsMenuTree/00_FaceTop`（VerticalLayoutGroup spacing 8）+ `tglAll` LayoutElement | (4,96)，每项 120×32，间距 8 | (4,96)，每项 124×32，间距 8 |
+| 参数窗 | `tglAll/AllTop`（LayoutElement min 456） | x 148，y 96，宽 456（到 x 604） | 同左 |
+| 参数行 | `sldTemp` | 行高 36，无间距；名称 x+8 宽 160；滑杆宽 144；数值 40；重置 54×24 | 同左 |
+| 右侧面板 | `CvsDraw/tglPopup` + `Top` | 顶端折叠钮 192×24（y 0），面板 x 1728 宽 192，y 24–1080 | 折叠钮 230×40（y 8），面板 x 1690 宽 230，y 48–1050 |
+| 角色名 | `CvsCharaName/charaname` | (1108,997)，512×64 | 同左 |
+| 颜色窗 | `CvsColor/Top` | (632,752)，400×312 | 同左 |
+| 离开钮 | `CvsEtc/btnExit` | (4,1012)，64×64 | 同左 |
+
+## 改了什么
+
+- `Source/OpenKoikatsu/OKReaderUi.h`：`FStyle` 加 `RightTop`／`RightBottom`、`MakerRailIcon`／`MakerRailGap`／`MakerRailTextSlot`、`MakerSubHeight`／`MakerSubGap`、`PageSpacing`、`CaptionWidth`、`OutfitX`、`NamePlateX`、`CameraBarEnd`，默认值都等于原来的写死值，其他 UI set 不受影响。
+- `Source/OpenKoikatsu/OKReaderUi.cpp`：`kk`、`kks` 两套填原作数值（见上表）。
+- `Source/OpenKoikatsu/OKReaderScreen.cpp/.h`：
+  - `Layout()`：右栏上下边、镜头栏终点、名牌与服装栏的 x 改读样式；视窗换比例时重新排（`LaidOutViewport`）。
+  - 顶栏：图示宽、间距读样式；`材質貼圖`、`Mods` 这两个原作没有的分类，叠成两行放进原作 BGM 钮那一格（`MakerRailStack`），顶栏保持一排。
+  - 子项列表：行高、间距读样式（32／8）。
+  - 页面行距读 `PageSpacing`（0：原作的 36 行紧贴）。
+  - 行名称宽读 `CaptionWidth`（160）；不在左侧页面里的行（右栏）用 64，否则 192／230 宽的右栏被 160 的名称吃光、滑杆宽 0。
+  - 右栏底部三颗档案钮单行缩字。
+- `DUI/ReaderKK/`、`DUI/ReaderKKS/`：
+  - `ReaderScreen.dui`：左栏 608 宽、内距 4；顶栏与内容的间距让子项列表落在 y 96；子项列表宽 120／124、与参数窗间距 24／20（参数窗落在 x 148、宽 456）；拿掉页面上方的分类标题（原作没有）；服装栏 (632,4) 208 宽；提示列与进度条挂在服装栏下方（y 74／92）；名牌 (1108,997) 512×64；右栏 192／230 宽。
+  - `Controls/Nav.dui`：图示钮 64／72 见方。
+  - `Controls/Button.dui`、`Input.dui`、`Choice.dui`、`Spin.dui`：外框 36 高、内容 28 高（原作 36 行里放 24 高的钮）。
+  - `Controls/Slider.dui`：根宽 240 → 96（左侧页面的滑杆是填满的，不受影响；窄右栏里不必先留 240）。右栏滑杆不见的真正原因是行名称宽 160，见 [ERROR_LOG](ERROR_LOG.md) 2026-12-21。
+
+## 对照结果
+
+量法：读卡器 `-ReaderUI=kk`／`kks` 开 C000（`Content/CharacterCards/CrowdAPNG/C000.png`）进编辑，截图（MCP 截图缩成 1600 宽，量到的像素 ×1.2 换回 1920 画布，读数误差约 ±2）。2560×1440 的版面与 1920 等比（画布按高度 1080 缩放），两张图各区位置比例一致。
+
+截图（本机，不提交）：
+
+| | 改前 | 改后 1920×1080 | 改后 2560×1440 |
+|---|---|---|---|
+| KK | `E:\OpenKoikatsu\Saved\KKMakerLayout\before_kk_1920.png` | `E:\OpenKoikatsu\Saved\KKMakerLayout\after_kk_1920.png` | `E:\OpenKoikatsu\Saved\KKMakerLayout\after_kk_2560.png` |
+| KKS | `E:\OpenKoikatsu\Saved\KKMakerLayout\before_kks_1920.png` | `E:\OpenKoikatsu\Saved\KKMakerLayout\after_kks_1920.png` | `E:\OpenKoikatsu\Saved\KKMakerLayout\after_kks_2560.png` |
+
+中途一轮（右栏滑杆不见）：`E:\OpenKoikatsu\Saved\KKMakerLayout\round1_kk_1920.png`、`E:\OpenKoikatsu\Saved\KKMakerLayout\round1_kks_1920.png`。
+
+| 区块 | 原作 | 改前 | 改后 | 差 |
+|---|---|---|---|---|
+| 顶栏图示 | KK 64 见方、每格 72；KKS 72 相接 | 约 48 见方、间距 5，文字分类接在后面 | KK 64／72；KKS 72／72 | 对齐 |
+| 图示后的格子 | KK 96×64；KKS 104×64 | 两颗文字钮横排约 104＋72 | 两颗文字钮上下叠在一格：KK 96；KKS 92 | KKS 窄 12（见下） |
+| 子项列表 | (4,96)，120／124×32，间距 8 | (4,≈80)，约 112×28，间距 2 | (4,96)，120／124×32，间距 8 | 对齐 |
+| 参数窗 | x 148，宽 456（到 604） | x ≈133，到 ≈557；分类标题占一行 | x 148，到 604（滚动条 6 在内） | 对齐 |
+| 参数行 | 行高 36、无行距 | 约 52（44＋8） | 36、无行距 | 对齐 |
+| 行名称宽 | 160 | ≈113 | 160 | 对齐 |
+| 行内滑杆／数值／重置 | 滑杆 324–468、数值 492–532、重置 542–596 | — | 滑杆 ≈314–468、数值 ≈480–528、重置 ≈538–600 | 各差 4–12（数值框与重置钮是读卡器自己的宽度） |
+| 服装选择 | (632,4) 208 宽，到 y 66／84 | 被提示列盖住，看不到 | (632,4) 208×62／208×80 | 位置对齐；原作上方的「服装」标题牌没有做（我们只有下拉） |
+| 右栏 | KK x 1728 宽 192，y 24–1080；KKS x 1690 宽 230，y 48–1050 | KK 388 宽、KKS 356 宽，y 64–1080 | KK x 1728 宽 192，y 48–1080；KKS x 1690 宽 230，y 48–1050 | KK 顶端低 24（见下）；KKS 对齐 |
+| 角色名 | (1108,997) 512×64 | 贴右栏左边、y ≈955 | (1108,997) 512×64 | 对齐 |
+| 镜头栏 | 原作没有 | 两栏之间整宽 | x 624–1100（停在名牌左边），y ≈1006–1068 | 自有功能 |
+| 提示列／进度条 | 原作没有 | 顶端 y 12，盖住服装选择 | 服装选择下方 y 74（KK）／92（KKS） | 自有功能 |
+
+## 还差什么、为什么
+
+- **KK 右栏顶端低 24**：原作 KK 的折叠钮只有 24 高（y 0–24），面板从 y 24 开始；读卡器右上角是所有 UI set 共用的「介面風格」下拉（约 40 高），右栏得让出 48。KKS 的原作折叠钮本来就是 40 高、面板从 48 开始，所以 KKS 对得上。
+- **KKS 图示后那格窄 12**：原作 KKS 的 BGM 钮 104 宽，右缘 612 已经超过它自己参数窗的 604；读卡器的左栏内侧到 604，放 104 会折到第二排、子项列表被推下去，所以改 92。
+- **文字分类放在 BGM 格**：`材質貼圖`、`Mods` 是读卡器自己的分类，原作没有；为了让顶栏维持一排（子项列表才落在 y 96），两颗叠在原作 BGM 钮那一格。
+- **左栏是整片面板**：原作的子项列表与参数窗是浮在 3D 画面上的两块（高度随内容），读卡器左栏是 0–608 整片到底，底部还有「返回启动器／编辑／人物卡／衣服卡／设定」一排（原作只有左下角 64×64 的离开钮，在 (4,1012)）。这是读卡器的页签结构，没有改。
+- **右栏内容的排法**：原作右栏是「标题一行、控件一行」上下叠；读卡器右栏是「名称＋控件」同一行（名称 64 宽）。表情下拉在 KK 的 192 宽里「眉型 0」会折成两行。
+- **颜色窗 (632,752) 没对照**：这次没有打开颜色窗截图。
+- **1280×720**：使用者决定不处理（协调者 2026-12-21 更正），没有截、没有调。
+
+## 验证
+
+- `Plugins/DreamGUI/.skill/dui.ps1 check`（`-Engine E:\PhysX\UE5.8`）：两套 `ReaderScreen.dui`、`Nav`／`Button`／`Choice` 都 `RESULT=OK`，0 错 0 警告。
+- `Tools\build_reader_ui.lua --set ReaderKK`、`--set ReaderKKS`：结束码 0（各 20 个 widget）；改 `Slider.dui` 后 `--only WBP_OKSlider` 再编，结束码 0。日志 `E:\OpenKoikatsu\Saved\KKMakerLayout\compile-ReaderKK.log` 等。
+- `OpenKoikatsuEditor`、`OpenKoikatsu` 两个目标 Development 建置结束码 0（最后一轮在所有 C++ 改动之后）。
+- 读卡器实机：KK、KKS 各在 1920×1080 与 2560×1440 开卡截图，右栏滑杆、表情下拉、档案钮都在。其他 UI set 没有开来看；它们的样式值全是默认（与改前写死的数一样）。

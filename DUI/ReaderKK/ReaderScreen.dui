@@ -19,15 +19,17 @@ Widget Root : ui.FillParent {
         AnchorData.AnchorMax = (0, 1)
         AnchorData.Pivot = (0, 0.5)
         AnchorData.AnchoredPosition = (0, 0)
-        AnchorData.SizeDelta = (558, 0)
+        AnchorData.SizeDelta = (608, 0)
         + Overlay { }
         RectBlock LeftFace : ui.Panel : ui.FillSlot {
             BorderColor = @ui.EdgeStrong
         }
 
+        // Where KK's CustomScene puts its pieces (Docs/READER_MAKER_LAYOUT_20261221.md, 1920x1080): the category icons
+        // from (4,4), the second-level list from (4,96) 120 wide, the page from x 148, 456 wide (to x 604).
         VerticalBox LeftColumn : ui.FillSlot {
-            Padding = (12, 12, 16, 12)
-            Spacing = 10
+            Padding = (4, 4, 4, 12)
+            Spacing = 13
 
             WrapBox RailHost {
                 @slot HorizontalAlignment = Fill
@@ -36,19 +38,15 @@ Widget Root : ui.FillParent {
                 @slot { HorizontalAlignment = Fill  Size = (0, 2) }
             }
             HorizontalBox LeftBody {
-                Spacing = 8
+                Spacing = 24
                 @slot { HorizontalAlignment = Fill  SizeRule = Fill }
                 VerticalBox SubMenuHost {
                     Spacing = 2
-                    @slot { VerticalAlignment = Fill  MinDesiredSize = (112, 0) }
+                    @slot { VerticalAlignment = Fill  MinDesiredSize = (120, 0) }
                 }
                 VerticalBox LeftContent {
                     Spacing = 6
                     @slot { VerticalAlignment = Fill  SizeRule = Fill }
-                    Text CategoryTitle : CjkTitle {
-                        Text = "臉"
-                        @slot HorizontalAlignment = Fill
-                    }
                     Native.ScrollBox LeftScroll {
                         StyleSource = Inline
                         Style.CornerRadius = 4
@@ -102,8 +100,8 @@ Widget Root : ui.FillParent {
         AnchorData.AnchorMin = (0, 1)
         AnchorData.AnchorMax = (0, 1)
         AnchorData.Pivot = (0, 1)
-        AnchorData.AnchoredPosition = (570, -12)
-        AnchorData.SizeDelta = (180, 50)
+        AnchorData.AnchoredPosition = (632, -4)
+        AnchorData.SizeDelta = (208, 62)
         + Overlay { }
         RectBlock OutfitFace : ui.Plate : ui.FillSlot
         VerticalBox OutfitBarHost : ui.FillSlot {
@@ -137,7 +135,7 @@ Widget Root : ui.FillParent {
         AnchorData.AnchorMin = (0, 1)
         AnchorData.AnchorMax = (1, 1)
         AnchorData.Pivot = (0.5, 1)
-        AnchorData.AnchoredPosition = (80, -12)
+        AnchorData.AnchoredPosition = (80, -74)
         AnchorData.SizeDelta = (-1000, 44)
         + Overlay { }
         RectBlock NoticeFace : ui.Plate : ui.FillSlot
@@ -150,12 +148,13 @@ Widget Root : ui.FillParent {
     }
 
     // Any action the person started that has run longer than half a second (OKBusyProgress.h): what it is doing and
-    // how far along. Code shows it, keeps it between the panels and moves the notice down out of its way.
+    // how far along. Code shows it, keeps it between the panels and moves the notice down out of its way. Both hang
+    // under the outfit selector (top 4, 62 high), which the original keeps alone at the top of the view.
     Widget Busy {
         AnchorData.AnchorMin = (0, 1)
         AnchorData.AnchorMax = (1, 1)
         AnchorData.Pivot = (0.5, 1)
-        AnchorData.AnchoredPosition = (80, -12)
+        AnchorData.AnchoredPosition = (80, -74)
         AnchorData.SizeDelta = (-1000, 58)
         + Overlay { }
         RectBlock BusyFace : ui.Plate : ui.FillSlot
@@ -183,11 +182,11 @@ Widget Root : ui.FillParent {
 
     // The loaded card's name, bottom right of the 3D view.
     Widget NamePlate {
-        AnchorData.AnchorMin = (1, 0)
-        AnchorData.AnchorMax = (1, 0)
-        AnchorData.Pivot = (1, 0)
-        AnchorData.AnchoredPosition = (-344, 86)
-        AnchorData.SizeDelta = (350, 48)
+        AnchorData.AnchorMin = (0, 0)
+        AnchorData.AnchorMax = (0, 0)
+        AnchorData.Pivot = (0, 0)
+        AnchorData.AnchoredPosition = (1108, 19)
+        AnchorData.SizeDelta = (512, 64)
         + Overlay { }
         RectBlock NameFace : ui.Plate : ui.FillSlot
         Text CardName : CjkTitle {
@@ -204,7 +203,7 @@ Widget Root : ui.FillParent {
         AnchorData.AnchorMax = (1, 1)
         AnchorData.Pivot = (1, 0.5)
         AnchorData.AnchoredPosition = (0, 0)
-        AnchorData.SizeDelta = (388, 0)
+        AnchorData.SizeDelta = (192, 0)
         + Overlay { }
         RectBlock RightFace : ui.Panel : ui.FillSlot {
             BorderColor = @ui.EdgeStrong

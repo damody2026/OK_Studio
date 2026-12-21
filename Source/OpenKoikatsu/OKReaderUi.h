@@ -85,6 +85,31 @@ namespace OKReaderUi
 		// How much farther the camera stands than the whole-window fit when a card opens and on 全身: a set whose panels
 		// cover the top and foot of the view (the editor shell's notice and camera bar) pulls back so she fits between them.
 		float FrameDistance = 1.f;
+		// Where the original maker's pieces sit, for the KK and KKS sets (their CustomScene, measured on its 1920x1080
+		// canvas: Docs/READER_MAKER_LAYOUT_20261221.md). Every default leaves the layout as it was.
+		// The right panel's top and bottom edges (the interface dropdown sits above it).
+		float RightTop = 64.f;
+		float RightBottom = 0.f;
+		// The rail's category icons (CvsMainMenu tglFace...: 64 apart 72 in KK, 72 touching in KKS) and the gap between them.
+		float MakerRailIcon = 42.f;
+		float MakerRailGap = 5.f;
+		// The slot after the icons (KK's BGM toggle: 96 x 64, KKS 104 x 64). Above 0, the rail's text entries (材質貼圖,
+		// Mods -- the original has none) stack in it one above the other, so the rail stays one row.
+		float MakerRailTextSlot = 0.f;
+		// One second-level entry (CvsMenuTree tglAll: 32 high, 8 apart) and the gap under it.
+		float MakerSubHeight = 28.f;
+		float MakerSubGap = 2.f;
+		// The gap between a page's rows (the original's windows stack 36-high rows with none).
+		float PageSpacing = 8.f;
+		// A slider row's caption (the original's textShape: 160). 0 follows the panel's width.
+		float CaptionWidth = 0.f;
+		// The outfit selector's left edge (coordinateType: 632). 0 puts it 16 clear of the left panel.
+		float OutfitX = 0.f;
+		// The card name's left edge (charaname: 1108, 512 x 64). 0 keeps it 16 clear of the right panel.
+		float NamePlateX = 0.f;
+		// The camera bar's right edge. 0 runs it to 16 clear of the right panel; a set whose name plate sits at the foot
+		// of the view (the original's) stops it short of the plate.
+		float CameraBarEnd = 0.f;
 	};
 
 	struct FSet

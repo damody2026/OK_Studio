@@ -2,15 +2,15 @@ class /Game/UI/ReaderKKS/Controls/WBP_OKNav
 use "KKSWorkspacePreset.dui" as ui
 
 Widget Root {
-    AnchorData.SizeDelta = (52, 42)
+    AnchorData.SizeDelta = (72, 72)
     + Overlay { }
     Native.Button Button : ui.ButtonSecondary {
-        Style.Height = 42
+        Style.Height = 72
         Style.ContentPadding = (0, 0, 0, 0)
-        @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill  MinDesiredSize = (48, 42) }
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill  MinDesiredSize = (72, 72) }
     }
     Image Picture {
         bRaycastTarget = false
-        @slot { HorizontalAlignment = Center  VerticalAlignment = Center  Size = (26, 26) }
+        @slot { HorizontalAlignment = Center  VerticalAlignment = Center  Size = (44, 44) }
     }
 }

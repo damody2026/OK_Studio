@@ -2,7 +2,7 @@ class /Game/UI/ReaderKKS/Controls/WBP_OKSlider
 use "KKSWorkspacePreset.dui" as ui
 
 Widget Root {
-    AnchorData.SizeDelta = (240, 36)
+    AnchorData.SizeDelta = (96, 36)
     + Overlay { }
     Native.Slider Slider {
         MinValue = 0

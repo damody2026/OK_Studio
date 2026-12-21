@@ -2,12 +2,12 @@ class /Game/UI/ReaderKKS/Controls/WBP_OKChoice
 use "KKSWorkspacePreset.dui" as ui
 
 Widget Root {
-    AnchorData.SizeDelta = (300, 40)
+    AnchorData.SizeDelta = (300, 36)
     + Overlay { }
     Native.Dropdown Choice {
         MaxVisibleItems = 14
         StyleSource = Inline
-        Style.Height = 32
+        Style.Height = 28
         Style.CornerRadius = 8
         Style.FaceNormal = @ui.Sunken
         Style.FaceHovered = @ui.Edge
@@ -24,6 +24,6 @@ Widget Root {
         Style.CheckColor = @ui.Accent
         Style.FontSize = @ui.SizeBody
         Style.TransitionDuration = 0.12
-        @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill }
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Center }
     }
 }

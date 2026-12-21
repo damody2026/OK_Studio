@@ -2,11 +2,11 @@ class /Game/UI/ReaderKK/Controls/WBP_OKInput
 use "KKWorkbenchPreset.dui" as ui
 
 Widget Root {
-    AnchorData.SizeDelta = (200, 40)
+    AnchorData.SizeDelta = (200, 36)
     + Overlay { }
     Native.TextInput Input {
         StyleSource = Inline
-        Style.Height = 32
+        Style.Height = 28
         Style.CornerRadius = 4
         Style.Background = @ui.Sunken
         Style.BackgroundHovered = @ui.Edge
@@ -20,6 +20,6 @@ Widget Root {
         Style.SelectionColor = @ui.AccentSoft
         Style.ErrorColor = @ui.Bad
         Style.TransitionDuration = 0.12
-        @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill }
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Center }
     }
 }

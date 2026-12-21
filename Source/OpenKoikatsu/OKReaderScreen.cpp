@@ -970,6 +970,7 @@ bool UOKReaderScreen::IsRowCaption(UWidget* W)
 // The name column's width: one rule for every page, a share of the page between the rail and the panel's edge.
 float UOKReaderScreen::CaptionWidth() const
 {
+	if(const float Fixed=OKReaderUi::Active().Style.CaptionWidth;Fixed>0.f)return Fixed;
 	return FMath::RoundToFloat(FMath::Clamp((LeftWidth-204.f)*0.32f,110.f,240.f));
 }
 
@@ -1278,7 +1279,16 @@ void UOKReaderScreen::Mirror(UWidget* Source,UDreamWidget* Into,bool bInRow)
 	{
 		UOKDreamControl* C=MakeControl(TEXT("Label"),Into);
 		const bool bCaption=bInRow&&IsRowCaption(Source);
-		Place(C,bCaption?CaptionWidth():FMath::Min(200.f,TextWidth(TextIn(Source),18.f)+12.f),false);
+		// The original's 160-wide caption is its page window's (FStyle::CaptionWidth); the right panel of those sets is
+		// 192 / 230 wide, where 160 left the slider beside it no room at all (2026-12-21): a short caption there.
+		// A row is on the page when one of its panels is a page ShowCategory put in the left scroll box.
+		bool bShortCaption=false;
+		if(bCaption&&OKReaderUi::Active().Style.CaptionWidth>0.f)
+		{
+			bShortCaption=true;
+			for(UDreamWidget* At=Into;At;At=At->GetParent())if(PageWidgets.Contains(At)){bShortCaption=false;break;}
+		}
+		Place(C,bCaption?(bShortCaption?64.f:CaptionWidth()):FMath::Min(200.f,TextWidth(TextIn(Source),18.f)+12.f),false);
 		if(!C)return;
 		if(bCaption&&OKReaderUi::Active().Style.bMakerLayout)
 		{
@@ -1318,7 +1328,7 @@ void UOKReaderScreen::Mirror(UWidget* Source,UDreamWidget* Into,bool bInRow)
 		UDreamPanelSlot* Slot=C->GetPanelSlot();
 		if(bCaption&&Slot)
 		{
-			const float Width=CaptionWidth();
+			const float Width=bShortCaption?64.f:CaptionWidth();
 			Slot->SetMinDesiredSize(FVector2D(Width,Slot->MinDesiredSize.Y));Slot->SetMaxDesiredSize(FVector2D(Width,0));
 			if(UDreamText* T=TextOf(C->Label))T->SetAutoWrapText(true);
 		}
@@ -2627,6 +2637,12 @@ void UOKReaderScreen::BuildDrawers()
 		{
 			Button->SetWidth(0);
 			if(auto* Slot=Button->GetPanelSlot())Slot->SetSizeRule(EDreamPanelSizeRule::Fill);
+			// One line each, shrunk to fit: in a 192-wide panel (the KK set) 卡面重拍 wrapped a character a line.
+			if(auto* Control=Cast<UOKDreamControl>(Button))if(UDreamText* T=TextOf(Control->Label))
+			{
+				T->SetAutoWrapText(false);T->SetOverflowType(EDreamUITextOverflowType::Ellipsis);
+				T->SetBestFit(true);T->SetBestFitMinSize(10.f);
+			}
 		}
 	}
 	// The sketch (2026-11-18, again 11-18 noon): the titled drawers on top, folded, then the editor's own button block.
@@ -4208,11 +4224,6 @@ static void PaintTabs(UDreamButton* const (&Tabs)[4],int32 Current)
 	}
 }
 
-namespace
-{
-	constexpr float MakerRailIconWidth = 42.f;
-}
-
 void UOKReaderScreen::ShowTab(int32 Index)
 {
 	Tab=FMath::Clamp(Index,0,3);
@@ -4238,7 +4249,8 @@ void UOKReaderScreen::ShowTab(int32 Index)
 		{TEXT("reader.page.accessories"),TEXT("accessories")},{TEXT("reader.page.character"),TEXT("character")},
 		{TEXT("reader.page.maker_system"),TEXT("system")}};
 	if(Style.bMakerLayout&&RailHost)
-		if(auto* Wrap=Cast<UDreamLayoutContainerWrapBox>(RailHost->GetLayoutContainer()))Wrap->SetSpacing(FVector2D(5,4));
+		if(auto* Wrap=Cast<UDreamLayoutContainerWrapBox>(RailHost->GetLayoutContainer()))Wrap->SetSpacing(FVector2D(Style.MakerRailGap,4));
+	MakerRailStack=nullptr;
 	for(int32 I=0;I<Categories.Num();++I)
 	{
 		if(First==INDEX_NONE&&Categories[I].Tab==Tab)First=I;
@@ -4271,10 +4283,47 @@ void UOKReaderScreen::ShowTab(int32 Index)
 			}
 		}
 		const bool bIconButton=B!=nullptr;
+		// A text entry in a set that keeps the rail one row (the original's BGM slot): stacked in that slot.
+		if(!B&&Style.bMakerLayout&&Style.MakerRailTextSlot>0.f&&RailHost)
+		{
+			if(!MakerRailStack)
+			{
+				MakerRailStack=MakePanel(RailHost,false,4.f);
+				if(MakerRailStack)
+				{
+					RailSpacers.Add(MakerRailStack);
+					MakerRailStack->SetWidth(Style.MakerRailTextSlot);
+					if(auto* Slot=MakerRailStack->GetPanelSlot())
+						Slot->SetMinDesiredSize(FVector2D(Style.MakerRailTextSlot,Style.MakerRailIcon));
+				}
+			}
+			if(MakerRailStack)
+			{
+				B=MakeOwnButton(MakerRailStack,Label,[this,I](){ShowCategory(I);});
+				if(B)
+				{
+					const float Height=FMath::FloorToFloat((Style.MakerRailIcon-4.f)*.5f);
+					B->SetWidth(Style.MakerRailTextSlot);B->SetSizeDelta(FVector2D(Style.MakerRailTextSlot,Height));
+					if(auto* Slot=B->GetPanelSlot())
+					{
+						Slot->SetHorizontalAlignment(EDreamPanelHorizontalAlignment::Fill);
+						Slot->SetMinDesiredSize(FVector2D(0,Height));Slot->SetMaxDesiredSize(FVector2D(0,Height));
+					}
+					if(B->Button){FDreamButtonStyle S=B->Button->GetStyle();S.Height=Height;S.ContentPadding=FMargin(4.f,0.f);B->Button->SetStyle(S);}
+					if(UDreamText* T=TextOf(B->Label))
+					{
+						T->SetAutoWrapText(false);T->SetOverflowType(EDreamUITextOverflowType::Ellipsis);
+						T->SetBestFit(true);T->SetBestFitMinSize(10.f);
+					}
+					RailButtons.Add(B);
+					continue;
+				}
+			}
+		}
 		if(!B)B=MakeOwnButton(RailHost,Label,[this,I](){ShowCategory(I);});
 		if(B)
 		{
-			const float Width=Style.bMakerLayout?(bIconButton?MakerRailIconWidth:FMath::Max(64.f,TextWidth(Label,20.f)+24.f)):Style.RailButtonWidth;
+			const float Width=Style.bMakerLayout?(bIconButton?Style.MakerRailIcon:FMath::Max(64.f,TextWidth(Label,20.f)+24.f)):Style.RailButtonWidth;
 			B->SetWidth(Width);
 			if(auto* Slot=B->GetPanelSlot())
 			{
@@ -4302,7 +4351,9 @@ void UOKReaderScreen::LanguageChanged()
 			const FString Shown=PageText(Categories[I].Name,Categories[I].NameId);
 			Button->FixedText=Shown;Button->SetText(Shown);
 			if(!OKReaderUi::Active().Style.bMakerLayout)continue;
-			if(Button->GetWidth()==MakerRailIconWidth){Button->SetToolTipText(FText::FromString(Shown));continue;}
+			if(Button->GetWidth()==OKReaderUi::Active().Style.MakerRailIcon){Button->SetToolTipText(FText::FromString(Shown));continue;}
+			// A text entry stacked in the rail's slot keeps the slot's width.
+			if(MakerRailStack&&Button->GetParent()==MakerRailStack)continue;
 			const float Width=FMath::Max(64.f,TextWidth(Shown,20.f)+24.f);
 			Button->SetWidth(Width);
 			if(auto* Slot=Button->GetPanelSlot())
@@ -4350,14 +4401,14 @@ void UOKReaderScreen::ShowCategory(int32 Index,int32 SubIndex)
 			PaintEntry(B,I==Sub,.65f);
 			if(OKReaderUi::Active().Style.bMakerLayout)
 			{
-				constexpr float Height=28.f;
+				const float Height=OKReaderUi::Active().Style.MakerSubHeight;
 				B->SetSizeDelta(FVector2D(112.f,Height));
 				if(auto* Slot=B->GetPanelSlot())
 				{
 					Slot->SetHorizontalAlignment(EDreamPanelHorizontalAlignment::Fill);
 					Slot->SetMinDesiredSize(FVector2D(0,Height));
 					Slot->SetMaxDesiredSize(FVector2D(0,Height));
-					Slot->SetPadding(FMargin(0,0,0,2.f));
+					Slot->SetPadding(FMargin(0,0,0,OKReaderUi::Active().Style.MakerSubGap));
 				}
 				if(B->Button)
 				{
@@ -4405,7 +4456,7 @@ void UOKReaderScreen::ShowCategory(int32 Index,int32 SubIndex)
 	if(LeftScroll&&C.Groups.IsValidIndex(Sub))
 	{
 		if(C.Groups[Sub].OnEnter)C.Groups[Sub].OnEnter();
-		UDreamWidget* Page=MakePanel(nullptr,false,8.f);
+		UDreamWidget* Page=MakePanel(nullptr,false,OKReaderUi::Active().Style.PageSpacing);
 		if(Page){LeftScroll->AddContent(Page);PageWidgets.Add(Page);ShowPagesErrors(Page);}
 		for(const TWeakObjectPtr<UWidget>& Source:C.Groups[Sub].Sources)if(Source.IsValid()&&Page&&(!C.Groups[Sub].bShownOnly||IsUmgShown(Source.Get())))Mirror(Source.Get(),Page,false);
 		ShownSignature=C.Groups[Sub].Signature?C.Groups[Sub].Signature():FString();
@@ -4797,17 +4848,30 @@ void UOKReaderScreen::SetLeftWidth(float Width)
 
 void UOKReaderScreen::Layout()
 {
+	const auto& Style=OKReaderUi::Active().Style;
 	if(LeftPanel)LeftPanel->SetWidth(LeftWidth);
 	if(RightPanel)
 	{
-		// Leave room above the tools for the shared Slate interface dropdown.
-		RightPanel->SetSizeDelta(FVector2D(RightWidth, -64.f));
-		RightPanel->SetVerticalAnchoredPosition(-32.f);
+		// Leave room above the tools for the shared Slate interface dropdown (RightTop), and below them what the set's
+		// original leaves free (KKS's draw panel stops 30 short of the foot).
+		RightPanel->SetSizeDelta(FVector2D(RightWidth, -(Style.RightTop+Style.RightBottom)));
+		RightPanel->SetVerticalAnchoredPosition(-(Style.RightTop-Style.RightBottom)*.5f);
 	}
-	// The camera bar spans the 3D view between the two panels, 16 px clear of each.
-	if(CameraBar){CameraBar->SetSizeDelta(FVector2D(-(LeftWidth+RightWidth+32.f),OKReaderUi::Active().Style.CameraBarHeight));CameraBar->SetHorizontalAnchoredPosition((LeftWidth-RightWidth)*.5f);}
-	if(NamePlate)NamePlate->SetHorizontalAnchoredPosition(-(RightWidth+16.f));
-	if(OutfitBar)OutfitBar->SetHorizontalAnchoredPosition(LeftWidth+16.f);
+	// The camera bar spans the 3D view between the two panels, 16 px clear of each -- or, in a set whose name plate sits
+	// at the foot of the view, from the left panel to CameraBarEnd.
+	if(CameraBar)
+	{
+		float RightMargin=RightWidth+16.f;
+		if(Style.CameraBarEnd>0.f&&GEngine&&GEngine->GameViewport&&GEngine->GameViewport->Viewport)
+		{
+			const FIntPoint Size=GEngine->GameViewport->Viewport->GetSizeXY();
+			if(Size.Y>0)RightMargin=FMath::Max(0.f,Size.X*1080.f/(Size.Y*FMath::Max(.01f,UiScale))-Style.CameraBarEnd);
+		}
+		CameraBar->SetSizeDelta(FVector2D(-(LeftWidth+16.f+RightMargin),Style.CameraBarHeight));
+		CameraBar->SetHorizontalAnchoredPosition((LeftWidth+16.f-RightMargin)*.5f);
+	}
+	if(NamePlate)NamePlate->SetHorizontalAnchoredPosition(Style.NamePlateX>0.f?Style.NamePlateX:-(RightWidth+16.f));
+	if(OutfitBar)OutfitBar->SetHorizontalAnchoredPosition(Style.OutfitX>0.f?Style.OutfitX:LeftWidth+16.f);
 	// The notice spans the 3D view as the camera bar does; its height follows its lines (TickNotice).
 	if(Notice){Notice->SetSizeDelta(FVector2D(-(LeftWidth+RightWidth+32.f),Notice->GetSizeDelta().Y));Notice->SetHorizontalAnchoredPosition((LeftWidth-RightWidth)*.5f);ShownNotice.Reset();}
 	// The progress bar spans the 3D view like the notice, and sits where the notice sits when there is no bar.
@@ -4920,6 +4984,13 @@ void UOKReaderScreen::Tick(float DeltaSeconds)
 		bShownModelLayout=Controller->bModelLayout;ShowTab(bShownModelLayout?0:1);
 	}
 	if(!bBuilt)return;
+	// The camera bar's end is a distance from the canvas's left edge, and the canvas is as wide as the window's aspect
+	// makes it: lay out again when the window changes shape.
+	if(OKReaderUi::Active().Style.CameraBarEnd>0.f&&GEngine&&GEngine->GameViewport&&GEngine->GameViewport->Viewport)
+	{
+		const FIntPoint Size=GEngine->GameViewport->Viewport->GetSizeXY();
+		if(Size!=LaidOutViewport){LaidOutViewport=Size;Layout();}
+	}
 	TickMakerVoice(OKReaderUi::Active().Style.bMakerLayout&&GetShown());
 	if(!OKReaderUi::Active().Style.bMakerLayout&&Controller.IsValid()&&GetShown())
 		if(AKKPreviewActor* Actor=Controller->PreviewActor.Get())Actor->SetMakerFaceForeground(true,true);

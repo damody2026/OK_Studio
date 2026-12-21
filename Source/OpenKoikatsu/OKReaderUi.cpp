@@ -75,14 +75,28 @@ namespace OKReaderUi
 				Each.About = TEXT("深紫介面，上方圖示切主分類，左側清單選部位，右側控制預覽。");
 				Each.Content = TEXT("ReaderKK");
 				Each.PagesFile = TEXT("ReaderEditor/pages.maker.json");
-				Each.Style.LeftWidth = 558.f;
+				// Laid where KK's CustomScene lays them (2026-12-21, Docs/READER_MAKER_LAYOUT_20261221.md): icons 64 at
+				// (4,4) 72 apart, the second-level list at (4,96) 120 wide, the page at x 148 456 wide, the draw panel 192
+				// wide on the right, the outfit selector at x 632, the name at (1108,997).
+				Each.Style.LeftWidth = 608.f;
 				Each.Style.LeftMin = 548.f;
-				Each.Style.RightWidth = 388.f;
+				Each.Style.RightWidth = 192.f;
+				Each.Style.RightTop = 48.f;
 				Each.Style.RailButtonWidth = 112.f;
 				Each.Style.CurrentMark = FColor(100, 76, 138);
 				Each.Style.DisabledDim = .5f;
-				Each.Style.ActionColumns = 2;
-				Each.Style.NoticeTop = -12.f;
+				Each.Style.ActionColumns = 1;
+				Each.Style.NoticeTop = -74.f;
+				Each.Style.MakerRailIcon = 64.f;
+				Each.Style.MakerRailGap = 8.f;
+				Each.Style.MakerRailTextSlot = 96.f;
+				Each.Style.MakerSubHeight = 32.f;
+				Each.Style.MakerSubGap = 8.f;
+				Each.Style.PageSpacing = 0.f;
+				Each.Style.CaptionWidth = 160.f;
+				Each.Style.OutfitX = 632.f;
+				Each.Style.NamePlateX = 1108.f;
+				Each.Style.CameraBarEnd = 1100.f;
 				Each.Style.bMakerLayout = true;
 				Each.Style.PickTile = FVector2D(84, 112);
 				Each.Style.CardTile = FVector2D(174, 274);
@@ -95,16 +109,33 @@ namespace OKReaderUi
 				Each.About = TEXT("淺青介面，上方圖示切主分類，左側清單選部位，右側控制預覽。");
 				Each.Content = TEXT("ReaderKKS");
 				Each.PagesFile = TEXT("ReaderEditor/pages.maker.json");
-				Each.Style.LeftWidth = 586.f;
+				// Laid where KKS's CustomScene lays them (2026-12-21, Docs/READER_MAKER_LAYOUT_20261221.md): icons 72
+				// touching at (4,4), the second-level list at (4,96) 124 wide, the page at x 148 456 wide, the draw panel
+				// 230 wide from y 48 to 1050, the outfit selector at x 632, the name at (1108,997).
+				Each.Style.LeftWidth = 608.f;
 				Each.Style.LeftMin = 556.f;
-				Each.Style.RightWidth = 356.f;
+				Each.Style.RightWidth = 230.f;
+				Each.Style.RightTop = 48.f;
+				Each.Style.RightBottom = 30.f;
 				Each.Style.CameraBarHeight = 62.f;
-				Each.Style.NoticeTop = -12.f;
+				Each.Style.NoticeTop = -92.f;
 				Each.Style.RailButtonWidth = 106.f;
 				Each.Style.CurrentMark = FColor(121, 216, 202);
 				Each.Style.DisabledDim = .5f;
 				Each.Style.bNoticeOnPaper = true;
-				Each.Style.ActionColumns = 2;
+				Each.Style.ActionColumns = 1;
+				Each.Style.MakerRailIcon = 72.f;
+				Each.Style.MakerRailGap = 0.f;
+				// The original's BGM toggle is 104 wide and ends at x 612, past its own page window's 604: here the
+				// panel's inside ends at 604, so the slot is 92 or it wraps onto a second row.
+				Each.Style.MakerRailTextSlot = 92.f;
+				Each.Style.MakerSubHeight = 32.f;
+				Each.Style.MakerSubGap = 8.f;
+				Each.Style.PageSpacing = 0.f;
+				Each.Style.CaptionWidth = 160.f;
+				Each.Style.OutfitX = 632.f;
+				Each.Style.NamePlateX = 1108.f;
+				Each.Style.CameraBarEnd = 1100.f;
 				Each.Style.PickTile = FVector2D(84, 112);
 				Each.Style.CardTile = FVector2D(174, 274);
 				Each.Style.SelectedFrame = FColor(37, 116, 104);

@@ -219,6 +219,10 @@ public:
 	UPROPERTY() TObjectPtr<UDreamWidget> RailHost;
 	UPROPERTY() TObjectPtr<UDreamWidget> SubMenuHost;
 	UPROPERTY() TObjectPtr<UDreamScrollBox> MakerSubMenu;
+	// The viewport size Layout() last ran for (FStyle::CameraBarEnd depends on the canvas's width).
+	FIntPoint LaidOutViewport = FIntPoint::ZeroValue;
+	// The rail's slot after the icons where its text entries stack (FStyle::MakerRailTextSlot).
+	UPROPERTY() TObjectPtr<UDreamWidget> MakerRailStack;
 	FString MakerFacePicker;
 	FString MakerEyePicker;
 	FString MakerEyeColour;
