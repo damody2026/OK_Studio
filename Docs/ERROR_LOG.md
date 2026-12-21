@@ -1,3 +1,21 @@
+## 2026-12-21 缺字先猜成字型图集满、再猜成执行绪池抢不到，都不对：是每个字型只有一个背景光栅化工作（e-dreamui）
+
+现象：读卡器刚开卡或打开字很多的页时，字缺几秒（「cf_m_ ody」、「性」少「屬」），之后自己恢复，所有 UI set 都有。
+- **第一次猜错**：字型图集加切片（`AddAtlasSlice`）时字形没上传。量过：缺字出现在任何扩充之前（pid 82412），不是它。
+- **第二次猜错**：`Async(ThreadPool)` 被读卡器的 Rust 长工作占满。改成高优先级 task 后仍缺字（710 字、最长等 4508 ms），`GlyphWorkerPriority 0` 是 716 字、4041 ms，差不多。
+- **真正原因**：`FDreamGlyphRasterizer` 每个字型只有**一个**背景工作串行做 distance field（每字约 6 ms），一页 700 字就排 4 秒。修法是每个字型最多 `DreamGUI.Text.GlyphWorkers`（默认 4）个工作、各自的 FreeType face；修后最长 995 ms，并加了等待超过 0.1 s 的 log 警告。
+- **该做的**：先量「排队等了多久」（入队到开始的时间），再猜是谁慢。等待时间一量就知道不是图集、也不是池子被占，而是排队本身。
+
+## 2026-12-21 用 PowerShell 5.1 的 `git show … | Set-Content -Encoding Byte` 想暂时还原四个档，结果把档案清空（e-dreamui）
+
+想把 DreamGUI 四个改过的档暂时换回 HEAD 做对照，用了 `git show HEAD:<档> | Set-Content -Encoding Byte`。PS 5.1 管线送的是**字串**不是位元组，`-Encoding Byte` 收字串会失败，加了 `-ErrorAction SilentlyContinue` 就没出声，四个档都变成空的（`git diff --stat` 显示 4786 行删除）。幸好先复制了备份，立刻从备份还原，diff 回到原本的 132／25 行。
+- **该做的**：要拿 HEAD 的版本，用 `git show HEAD:<档> > <暂存路径>` 写到别处再比，或 `git -c core.autocrlf=false show` 加 `[IO.File]::WriteAllBytes`；不要在工作树上覆盖、也不要对写档指令加 `SilentlyContinue`。共用工作树里别人的改动没有备份就没了。
+
+## 2026-12-21 读卡器被别的程序操作后自己消失（ui-dreamui，从 DEPLOY_REPORT_UI_20261221 搬来）
+
+swisseditor 部署补测时，第二次启动的读卡器（pid 84596）被别的程序操作（log 里有不是我发的 `camera hide_hair` 三视图操作与截图，读卡器被切到 `兔田佩克拉.png` 第 7 套服装），约两分钟后进程消失，log 在 19:25:34 中断，没有关机记录也没有 crash 资料夹，系统可用 commit 43 GB。log：`Saved/Logs/CardReader/20261221-192344-25aac550.log`。
+- 当时 E 树同时有两个 session 用读卡器：`game_instances` 只列 pid，ok-game-mcp 的工具会作用在「目前选的」那个，两边的操作打到同一个读卡器上。之后协调者定了规矩：E 树的读卡器同一时间只给一个 session 用，开之前看 `game_instances`，每次操作前确认 `answered by pid` 是自己的。
+- 截图也一样：`ui_screenshot` 在两个同标题视窗时可能拍到使用者的视窗（同晚 pid 63780 的截图拍到使用者 pid 75236 的 KKS 画面）。看到不是自己的画面就停。
 ## 2026-12-21 轉 OK 卡時，經安裝目錄真實路徑讀的 zipmod 項目沒錄進卡（C034／C048／C049 verify 失敗的根因），以及我先報錯成「今天的提交弄壞轉卡」
 
 **症狀**：CrowdAPNG 的 C034、C048、C049 在 `ok_cards verify` 一直失敗；`remake` 重做也不過。新轉的原作卡（`19重绘爱莉希雅女仆v1.1.png`）同樣 strict-check 失敗：`GAMEFS zip-entry mods/sideloader modpack/nashi/[nashi]babydoll.zipmod|abdata/chara/nashi/ns_babydoll.unity3d` 等。讀卡器裡這些卡都開得起來（降級顯示），只有嚴格開卡不過。

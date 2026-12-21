@@ -3199,11 +3199,15 @@ void UOKCharacterController::OnPhysicsSelected(FString SelectedItem, ESelectInfo
 
 void UOKCharacterController::OnOutfitSelected(FString SelectedItem, ESelectInfo::Type SelectionType)
 {
-	if (bLoadInFlight || bAppearanceBusy || bPropertyBusy) { RefreshOutfitList(); return; }
+	// Our own writes first: RefreshOutfitList's ClearOptions／SetSelectedIndex raise this event too, and answering one
+	// of those with another RefreshOutfitList while busy recursed until the stack ran out (switching the language
+	// while KKS applied an appearance: OnOutfitSelected → RefreshOutfitList → ClearOptions → OnOutfitSelected …).
 	if (bSuppressOutfitCombo || SelectionType == ESelectInfo::Direct || !OutfitCombo)
 	{
 		return;
 	}
+	// The user picked one while the reader is busy: put the list back to the outfit she is in.
+	if (bLoadInFlight || bAppearanceBusy || bPropertyBusy) { RefreshOutfitList(); return; }
 	const int32 Index = OutfitCombo->FindOptionIndex(SelectedItem);
 	if (Index == INDEX_NONE || Index == OutfitIndex)
 	{
