@@ -30601,6 +30601,22 @@ Maker 主饰品页此前只显示素材目录，颜色初始化动作也仍报�
 
 扩展饰品复制曾假设所有卡的 `Coordinate` 中都保存了扩展槽镜像。读卡器新增的扩展槽可以只存在于 MoreAccessories 的 XML，旧复制逻辑对这些已存在的槽也会报越界。复制和变换现在按实际 XML 槽操作，并同步已存在的原生镜像。跨套复制页按两套实际槽数分页，只提交被勾选且两套衣服均存在的槽。
 
+## 2026-12-18～21 照片核对与换套装测试：几次「什麼都没量到」，都是仪器把自己的失败说成外界的事实（E 组 e-cardload）
+
+**手镯判错。** 洛天依芒种第 1 套，我们画的右腕是散开的碎晶、左腕是完整一圈。我用原作探针的 `.world.tsv` 看座标：两腕槽位 x＝∓0.5023、y 完全相同，就推论「左右同一件、一边散开是我们摆错」，报成 B 级。原作照片 `Card5.json.shot-full.png` 和那份 TSV 在同一个资料夹，我宣布「不必看图」後没打开。原作右腕同样是碎晶；`huwanA`／`huwanB` 名字本来就不同，是两件东西。座标对称只说明挂点对称，不说明网格相同。有照片先看照片。
+
+**说诊断字串「不存在」。** 我只搜了 `Plugins\KKUnityBundle` 与 `Source\OpenKoikatsu` 两处，就说整个码里没有 `OK texture binding … kept the first writer`。它在 `Plugins\KKRuntimePose\…\KKRuntimeMaterial.cpp`。搜过没找到，只能说「这两处没有」。
+
+**`Get-ChildItem -Filter '03[68]*'` 回空。** `-Filter` 走的是档案系统的万用字元，不认 `[68]` 字元类。036／038 明明在，我差点报成「这两张不存在」。字元类要用 `Where-Object { $_.Name -match … }`。
+
+**换套装污染测试第一版：五张图全没拍到，三次 load3d 全是 `outfit=0`。** 三种格式都是猜的：用旧 UMG 画廊的按钮名 `OutfitNext`，读卡器预设的 DreamGUI 画面没有这个控件，换套装要用 `ui_set key=OKGalleryWidget/OutfitCombo value=服裝 N`；假设 `ui_screenshot` 回传带 `"path"` 的 JSON，实际只回一行纯路径；只等到 UI 埠就送 `reader_call open`，信箱还没起来，回 `no_reader`。脚本的保险网有响（「没拍到」、log 列出的 `outfit=` 全是 0），所以没有报出结论。之後先写一支只做探查的脚本，把每种回传的原文存档，看过再写测试。
+
+**第二版：把自己解析失败报成「信箱一直没起来」。** `ok-game-mcp call` 的回传在 JSON 後面多一行 `(answered by pid N: no game was picked; …)`，我拿整段去 `json.decode`，`state()` 永远回 nil。读卡器的 log 显示信箱启动 15 秒就登记了。反面测试：同一份原档，整段 decode 为 `false`，只取第一个 `%b{}` 为 `true`。那行注记也说明同一个 checkout 有别的读卡器时，`reader_call` 可能由别的行程回答；现在每次核对 `answered by pid` 是否为自己启动的 pid。
+
+**存在 E 树外的东西也被清了。** 12-18 放在 `Saved\Integration-20261217\` 和 `E:\OKMeasure\1218\` 的卡副本（sweep100）、参考部件清单、量测用 exe 与窗口脚本，12-21 回来时全没了。023 的原卡是靠对话里留下的第 7 套指纹认回来的：`METEXPROPS count=162`，加上 `AS01_O_kami_01F_0`、`AS01_O_kami_04F_0`、`cf_hair_f_116_02_c`、`U_Char4`、`acs_pin` 五个部件名。原作资料夹里有十张兔田佩克拉，其中两份符合，两份杂凑相同（`female\兔田佩克拉.png` 与 `作者\ZMX虚拟主播\兔田佩克拉.png`）。拿副本做测试时，要把原卡路径和杂凑记在不会被清的地方。
+
+**第三轮（12-21，`StudioFull-20261218s`）量到的与没量到的。** ② o0→o6 和 ③ o0→o6→o0→o6 拍到的第 7 套一样，额头前都有一条橘绿的胡萝卜图样，两张 PNG 只差 47 bytes。① 没做成：读卡器换卡时会把套装归回 0，所以读卡器里的 023 永远先载 o0，「从没载过 o0 的 o6」在读卡器里做不出来。只凭 ②③ 分不出是换套装残留还是材质族的问题。Rust 端两边相同：读卡器 o6 那次交给瀏海 `AS01_O_kami_0[1-4]F_0` 的 `_MainTex` 是 `len=14108`（ME 槽 fallback，`main_from_me=true`），CLI 直接开 o6 也是这张，平均色是淡蓝灰。读卡器那次只对三件眼泪报 `OK texture binding … kept the first writer`，瀏海没有。我拿「`_Color` 偏橘或偏绿」的筛选找胡萝卜部件，o0 当反面测试，结果辫子上明明画着胡萝卜，筛选只找到一件绿色的 `o_furpole`。**这个筛选看不见胡萝卜**（胡萝卜的颜色不在 `_MainTex` 平均色、也不在 `_Color*` 上），它在 o6 回空不能当成「o6 没有橘色部件」。
+
 ### 2026-12-21 KK 人物编辑器的脸部彩绘只写卡，预览未更新
 
 对照同一张 KK 原生卡分别修改痣、唇线和两层脸部彩绘，读卡器中的脸部主贴图始终相同。KKS 的同组夹具有响应。KK 的原作材质使用 Shader Forge/create_head。把它交给 KKS 的纹理和常量布局会得到洋红输出。用本机原作的 Unity 材质定义和像素程序交叉核对后，KK 改用 22 个常量向量、对应的 8 个纹理与采样器槽，以及 TEXCOORD0。保留旧独立卡的回放路径，避免因需要新增的查询而打不开。
