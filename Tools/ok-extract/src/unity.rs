@@ -5242,7 +5242,15 @@ impl ParsedBundle {
         let local: Vec<i64> = need.iter().copied().filter(|id| !external.contains_key(id)).collect();
         // `OK_NO_MESH_SHARE=1`: every thread decodes for itself, as before (the A/B of this, and a way back).
         static NO_SHARE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let off = *NO_SHARE.get_or_init(|| std::env::var_os("OK_NO_MESH_SHARE").is_some());
+        // Said once per process, on or off, in the reader's log and the CLI's: an A/B whose "off" arm cannot show it
+        // was off measures nothing (the reader gets the switch through the launcher's environment).
+        let off = *NO_SHARE.get_or_init(|| {
+            let off = std::env::var_os("OK_NO_MESH_SHARE").is_some();
+            let line = format!("ok-extract: mesh share within an open is {} (OK_NO_MESH_SHARE {})", if off { "OFF" } else { "on" }, if off { "set" } else { "not set" });
+            eprintln!("{line}");
+            crate::ffi::ffi_log(1, &line);
+            off
+        });
         let share = crate::entries::open_mesh_share().filter(|_| !local.is_empty() && !off);
         let (mut claim, theirs) = match &share { Some(s) => { let (c, t) = s.claim(self.share_key(), &local); (Some(c), t) } None => (None, Vec::new()) };
         let first: Vec<i64> = match &claim { Some(c) => c.ids(), None => need.clone() };
