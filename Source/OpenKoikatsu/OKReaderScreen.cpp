@@ -462,7 +462,7 @@ bool UOKDreamControl::SetValue(const FString& Value,FString* OutNote)
 		{
 			int32 Index=BoundOptions.IndexOfByKey(Value);
 			if(Index==INDEX_NONE&&Value.IsNumeric())Index=FCString::Atoi(*Value);
-			if(!BoundOptions.IsValidIndex(Index))return Fail(TEXT("no option ")+Value);
+			if(!BoundOptions.IsValidIndex(Index))return Fail(TEXT("no option ")+Value+TEXT("; the choices: ")+OKChoiceList(BoundOptions));
 			return PushValue(FString::FromInt(Index),OutNote);
 		}
 		if(Input)return PushValue(Value,OutNote);
@@ -498,7 +498,11 @@ bool UOKDreamControl::SetValue(const FString& Value,FString* OutNote)
 	{
 		int32 Index=U->FindOptionIndex(Value);
 		if(Index==INDEX_NONE&&Value.IsNumeric())Index=FCString::Atoi(*Value);
-		if(Index<0||Index>=U->GetOptionCount())return Fail(TEXT("no option ")+Value);
+		if(Index<0||Index>=U->GetOptionCount())
+		{
+			TArray<FString> Options;for(int32 I=0;I<U->GetOptionCount();++I)Options.Add(U->GetOptionAtIndex(I));
+			return Fail(TEXT("no option ")+Value+TEXT("; the choices: ")+OKChoiceList(Options));
+		}
 		const int32 ShownIndex=OptionMap.IsEmpty()?Index:OptionMap.IndexOfByKey(Index);
 		if(ShownIndex==INDEX_NONE)return Fail(TEXT("option hidden by the filter: ")+Value);
 		HandleChoice(ShownIndex);return true;
