@@ -79,6 +79,11 @@ pub(crate) fn load_uncached(game:&Path,path:&Path,outfit:i32)->Result<Rules,Stri
     let bytes=crate::gamefs::read(path).map_err(|e|e.to_string())?;
     if !bytes.starts_with(b"\x89PNG\r\n\x1a\n")||crate::portable::png_snapshot(&bytes)?.1.is_none(){
         let game=crate::oklib::root_for_card(game,Some(path));
+        // An OK card's rules are the library's answers and nothing else's: no original card's open may reconfigure the
+        // process while they are worked out -- lend this thread its zipmod fallback, or switch the library off for a
+        // card the library must not answer (`oklib::library_reads_of_no_open`). Only for an OK card: an original
+        // card's rules may need its own zipmods, which that fallback carries.
+        let _no_open=crate::oklib::is_library_card(path).then(crate::oklib::library_reads_of_no_open);
         crate::oklib::ensure_library(&game)?;
         return native(&game,path,outfit);
     }
@@ -120,10 +125,71 @@ pub(crate) fn load_uncached(game:&Path,path:&Path,outfit:i32)->Result<Rules,Stri
         assert_eq!(linked.transition([3;9],100).unwrap(),[0;9]);
         assert!(linked.transition([0;9],-1).is_err());
     }
+    /// An OK card's rules do not change because an original card is opening on another thread. That open sets the
+    /// process-wide zipmod fallback and narrow view; this sets the same two by hand -- an installation with no mods,
+    /// and a view that holds no archive -- under the lock every original open holds, so no real open runs beside it,
+    /// then works out C000's rules on this thread, which belongs to no open. Before `outside_opens_scope` they came out
+    /// as if C000 wore none of her mods (`not_bot` false): the red that
+    /// `portable_rules_are_native_and_remain_available_offline` showed only when other tests ran beside it.
+    /// What the scope promises, without touching any process-wide state (so it can run beside every other test):
+    /// inside it this thread is outside every open, and leaving it puts back what was there -- including a thread that
+    /// was already marked, which must stay marked.
+    #[test]fn the_outside_opens_scope_is_set_inside_and_put_back_after(){
+        std::thread::spawn(||{
+            assert!(!crate::oklib::is_outside_opens(),"a fresh thread starts inside the opens");
+            {let _s=crate::oklib::outside_opens_scope();assert!(crate::oklib::is_outside_opens(),"inside the scope");
+             {let _t=crate::oklib::outside_opens_scope();assert!(crate::oklib::is_outside_opens());}
+             assert!(crate::oklib::is_outside_opens(),"a nested scope ending does not end the outer one");}
+            assert!(!crate::oklib::is_outside_opens(),"put back after the scope");
+            crate::oklib::mark_outside_opens();
+            {let _s=crate::oklib::outside_opens_scope();}
+            assert!(crate::oklib::is_outside_opens(),"a thread marked for good stays marked after a scope");
+        }).join().unwrap();
+        // The lock half: taken and given back, and a thread that already holds it (an open working out rules inside
+        // itself) does not wait for itself -- this would hang rather than fail if it did.
+        std::thread::spawn(||{
+            {let _r=crate::oklib::library_reads_of_no_open();assert!(crate::oklib::holds_original_open());
+             let _again=crate::oklib::library_reads_of_no_open();assert!(crate::oklib::holds_original_open());}
+            assert!(!crate::oklib::holds_original_open(),"given back after the reads");
+            let _open=crate::oklib::hold_original_open();
+            {let _r=crate::oklib::library_reads_of_no_open();}
+            assert!(crate::oklib::holds_original_open(),"reads inside an open leave the open's own lock alone");
+        }).join().unwrap();
+    }
+    #[test]
+    #[ignore="sets the process-wide zipmod fallback and narrow view itself, which every thread outside an open sees: \
+        run alone (`-- --ignored an_ok_cards_rules_ignore`), never beside other tests"]
+    fn an_ok_cards_rules_ignore_an_original_card_opening_beside_them(){
+        let root=Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/CharacterCards/CrowdAPNG");let card=root.join("C000.png");
+        if !card.is_file(){return;}
+        if std::env::var_os("OK_BASE_LIBRARY").is_none(){std::env::set_var("OK_BASE_LIBRARY",Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/IndependentResources/base_v1"));}
+        if !crate::oklib::is_library_card(&card){return;}
+        let alone=load_uncached(Path::new(""),&card,0).unwrap();
+        assert!(alone.not_bot,"C000's top is a one-piece when nothing else is open");
+        let _one=crate::oklib::hold_original_open();
+        let unique=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let install=Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../Saved/Tests/ClothingRulesBesideAnOpen_{unique}"));
+        fs::create_dir_all(install.join("mods")).unwrap();
+        struct Put;impl Drop for Put{fn drop(&mut self){crate::gamefs::set_narrow_mods(None);crate::gamefs::set_fallback(Vec::new());}}
+        let _put=Put;
+        crate::gamefs::set_fallback(vec![crate::gamefs::Fallback{root:install.clone(),loose_mods:false,files:Vec::new(),installation:true,settings:true}]);
+        crate::gamefs::set_narrow_mods(Some(crate::gamefs::NarrowMods::new(&install,&[],&[])));
+        assert!(crate::gamefs::fallback_installation().is_some(),"the stand-in open's fallback is visible here, or this test checks nothing");
+        let beside=load_uncached(Path::new(""),&card,0).unwrap();
+        assert_eq!((beside.types,beside.not_bot,beside.not_shorts),(alone.types,alone.not_bot,alone.not_shorts),
+            "an OK card's rules changed because an original card was opening on another thread");
+        let _=fs::remove_dir_all(&install);
+    }
     #[test]fn portable_rules_are_native_and_remain_available_offline(){
         let root=Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/CharacterCards/CrowdAPNG");let card=root.join("C000.png");
         if std::env::var_os("OK_BASE_LIBRARY").is_none(){std::env::set_var("OK_BASE_LIBRARY",Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/IndependentResources/base_v1"));}
-        let rules=load(Path::new(""),&card,0).unwrap();assert!(rules.not_bot);
+        let rules=load(Path::new(""),&card,0).unwrap();
+        // Which roots answered, said when it goes wrong: red only beside other tests, it has to name what they changed.
+        let lib=crate::oklib::root_for_card(Path::new(""),Some(&card));
+        assert!(rules.not_bot,"C000's one-piece top read as not one: {rules:?}; library={} active={:?} index_for_library_mods={:?} \
+            fallback_installation={:?} narrow_view={}",lib.display(),crate::oklib::active_dir(),
+            crate::modsindex::for_tree(&lib.join("mods")).map(|d|d.built_from().to_owned()),
+            crate::gamefs::fallback_installation(),crate::gamefs::narrow_mods_active());
         let half=rules.transition([0;9],0).unwrap();let off=rules.transition(half,0).unwrap();assert_eq!(&off[..2],&[3,3]);
         // An OK card's rules come from the OK base library; the offline cache below belongs to legacy okPv cards.
         if crate::oklib::is_library_card(&card){return;}

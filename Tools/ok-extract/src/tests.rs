@@ -4819,7 +4819,12 @@ fn native_item_me_sampling_survives_all_draw_roles() {
                 runtime_textures:names.iter().map(|p|(p.to_string(),[1,wrap,wrap,0,7])).collect(),
                 ..Default::default()};
             let object=me_object_type(role).unwrap();let slot=me_slot(role,Some(property)).unwrap();
-            let coord=if object==4 {0}else{1};
+            // Where Material Editor itself files the row: `GetCoordinateIndex` puts clothing and accessories on
+            // the current outfit and everything else -- hair included -- on 0 (KKS MaterialEditorCharaController.cs
+            // `GetCoordinateIndex`, KK :3226). This fixture used `if object==4 {0} else {1}` and so filed the hair
+            // rows under outfit 1, a place ME never writes them; `me_coordinate` (2026-12-21) reads hair from 0,
+            // as the original does, and the hair arm failed on the fixture rather than on the program.
+            let coord=crate::material_editor::me_coordinate(object,1);
             let textures:crate::card::MeTexMap=names.iter().map(|p|
                 ((object,coord,slot,"fixture".into(),p.trim_start_matches('_').to_ascii_lowercase()),
                 std::sync::Arc::new(png.clone()))).collect();

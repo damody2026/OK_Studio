@@ -750,6 +750,10 @@ mod migration_tests {
     #[test]
     fn linked_mod_sources_remain_fresh_without_publishing_root_only_cache(){
         use std::{io::Write,os::windows::process::CommandExt};
+        // These reads belong to no open. An original card opening in another test meanwhile puts up its process-wide
+        // narrow view, which refused this fixture's archive ("this card's open does not name it") and turned the
+        // test red only beside others (2026-12-21); wait that open out instead (`library_reads_of_no_open`).
+        let _no_open=crate::oklib::library_reads_of_no_open();
         let base=std::env::temp_dir().join(format!("ok-migration-junction-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         let root=base.join("mods");let external=base.join("external");std::fs::create_dir_all(&root).unwrap();std::fs::create_dir_all(&external).unwrap();
         let linked=root.join("linked");

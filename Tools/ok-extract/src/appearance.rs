@@ -1659,12 +1659,44 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
   let resolved=crate::face_detail_entry_for_property(&vanilla,&Default::default(),&card,&Default::default(),409,1,Some("ChaFileFace.PupilGradient1")).unwrap();
   assert_eq!(resolved.name,"vanilla left");
  }
+ /// A preset row as the catalogue gives it: the four positions (`PosX`/`PosY`/`Rot`/`Scale`) and, for body paint,
+ /// the slider ranges (`CenterX`/`MoveX`, `CenterY`/`MoveY`, `CenterScale`/`AddScale`, `body_paint::limits`).
+ fn preset_entry(category:i32)->crate::list::ListEntry{
+  let extra=[("PosX","0.25"),("PosY","-0.1"),("Rot","15"),("Scale","0.8"),("CenterX","0"),("MoveX","0.5"),
+   ("CenterY","0"),("MoveY","0.5"),("CenterScale","1"),("AddScale","0.5")]
+   .into_iter().map(|(k,v)|(k.to_owned(),v.to_owned())).collect();
+  crate::list::ListEntry{id:17,category_no:category,extra,..Default::default()}
+ }
+ /// Every selector patches and resets its own field -- **each kind by its own contract**. An image selector takes
+ /// any row of its category and can be reset to none. A *position preset* (`block == "Preset"`: the mole and the
+ /// face/body paint layouts, added to `targets()` on 2026-12-21) is a different thing: it writes the catalogue's
+ /// position columns, so a row without them must be refused, and it has no "none" -- the original's maker always
+ /// has one selected -- so a reset must be refused too. This test predates the presets and fed them the
+ /// image-selector fixture (a row with no columns, then a reset), which fails for the right reason; it now checks
+ /// both of those refusals *and* that a row carrying the columns patches, parses and is idempotent.
  #[test]
  fn every_image_selector_patches_and_resets_its_own_field(){
   let path=c001();let path=path.as_path();
   if !path.ok_exists(){return;}
-  let original=crate::gamefs::read(path).unwrap();let mut failures=Vec::new();let mut checked=0;
+  let original=crate::gamefs::read(path).unwrap();let mut failures=Vec::new();let mut checked=0;let mut presets=0;
   for t in targets(){
+   if t.block=="Preset"{
+    presets+=1;
+    let bare=Item{key:"audit".into(),guid:String::new(),source:String::new(),entry:crate::list::ListEntry{id:17,category_no:t.category,..Default::default()}};
+    if patch(&original,&t,Some(&bare),0).is_ok(){failures.push(format!("{}: a preset row with no position columns was accepted",t.key));}
+    if patch(&original,&t,None,0).is_ok(){failures.push(format!("{}: a position preset was reset to none",t.key));}
+    let item=Item{key:"audit".into(),guid:String::new(),source:String::new(),entry:preset_entry(t.category)};
+    match patch(&original,&t,Some(&item),0){
+     Err(error)=>failures.push(format!("{} (preset with its columns): {error}",t.key)),
+     Ok(bytes)=>{
+      if let Err(error)=crate::card::parse_card_bytes_mode(&bytes,0,false){failures.push(format!("{}: {error}",t.key));}
+      let repeated=patch(&bytes,&t,Some(&item),0).unwrap();
+      assert_eq!(blocks_from_card(&bytes).unwrap(),blocks_from_card(&repeated).unwrap(),"saved verification is not idempotent: {}",t.key);
+      checked+=1;
+     }
+    }
+    continue;
+   }
    let item=Item{key:"audit".into(),guid:String::new(),source:String::new(),entry:crate::list::ListEntry{id:17,category_no:t.category,..Default::default()}};
    for selected in [Some(&item),None]{
     match patch(&original,&t,selected,0){
@@ -1678,7 +1710,8 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
     }
    }
   }
-  eprintln!("image selector field transactions checked={checked}");
+  eprintln!("image selector field transactions checked={checked} presets={presets}");
+  assert!(presets>0,"no position preset reached this test, so its arm checks nothing");
   assert!(failures.is_empty(),"{}",failures.join("\n"));
  }
  #[test]

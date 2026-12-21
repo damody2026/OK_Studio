@@ -1365,6 +1365,50 @@ fn own_scope() -> Option<Arc<PackScope>> { PACK_SCOPE.with(|c| c.borrow().clone(
 thread_local! { static OUTSIDE_OPENS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 pub fn mark_outside_opens() { OUTSIDE_OPENS.with(|o| o.set(true)); }
 pub fn is_outside_opens() -> bool { OUTSIDE_OPENS.with(|o| o.get()) }
+/// `mark_outside_opens` for as long as the returned guard lives, then put back as it was: for work that belongs to no
+/// open but runs on a thread that may later do one (the game thread working out an OK card's clothes rules from the
+/// library, `clothing_rules::load_uncached`). Without it, an original card opening at the same time on another thread
+/// lent this one its process-wide zipmod fallback and narrow view (`gamefs::fallback_roots`, `narrow_mods`): the
+/// library's GUID questions went to *that* installation's index, every mod of the OK card came back unanswered, and
+/// its rules came out wrong (`portable_rules_are_native_and_remain_available_offline`, red only beside other tests,
+/// 2026-12-21).
+#[must_use]
+pub fn outside_opens_scope() -> OutsideOpens { OutsideOpens(OUTSIDE_OPENS.with(|o| o.replace(true))) }
+pub struct OutsideOpens(bool);
+impl Drop for OutsideOpens { fn drop(&mut self) { OUTSIDE_OPENS.with(|o| o.set(self.0)); } }
+/// Holds the lock every original card's open holds (`with_zipmods_view`), for a test that has to set the
+/// process-wide fallback itself without an open running beside it.
+#[cfg(test)]
+pub(crate) fn hold_original_open() -> impl Drop { lock_original_open() }
+
+thread_local! { static HOLDS_ORIGINAL_OPEN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+/// `ORIGINAL_OPEN`, taken so that this thread knows it holds it (`library_reads_of_no_open` must not take it twice:
+/// the lock is not reentrant, and a second `lock()` on the same thread would wait for itself forever).
+struct OriginalOpenLock(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+impl Drop for OriginalOpenLock { fn drop(&mut self) { HOLDS_ORIGINAL_OPEN.with(|h| h.set(h.get() - 1)); } }
+fn lock_original_open() -> OriginalOpenLock {
+    let guard = ORIGINAL_OPEN.lock().unwrap_or_else(|e| e.into_inner());
+    HOLDS_ORIGINAL_OPEN.with(|h| h.set(h.get() + 1));
+    OriginalOpenLock(guard)
+}
+/// **Reading the base library for no open, with no original card's open reconfiguring the process meanwhile.** An
+/// original card's open changes what every thread sees while it runs, all of it process-wide and all of it under
+/// `ORIGINAL_OPEN`: its zipmod fallback and narrow view (`with_zipmods_view`), or the library switched off altogether
+/// for a card the library must not answer (`without_library`). Work that only reads the library for an OK card -- the
+/// game thread's clothes rules, `clothing_rules::load_uncached` -- took neither the lock nor the precaution, and an
+/// open beside it decided its answer: C000's mods all came back unanswered and her one-piece read as two pieces
+/// (`portable_rules_are_native_and_remain_available_offline`, red only beside other tests, 2026-12-21). So: the
+/// lock, unless this thread already holds it, and outside every open (`outside_opens_scope`) for good measure.
+#[must_use]
+pub(crate) fn library_reads_of_no_open() -> LibraryReadsOfNoOpen {
+    // The lock first, then the flag: dropped in field order, the flag (declared first) is put back before the lock
+    // lets the next open in.
+    let lock = (HOLDS_ORIGINAL_OPEN.with(|h| h.get()) == 0).then(lock_original_open);
+    LibraryReadsOfNoOpen { _outside: outside_opens_scope(), _lock: lock }
+}
+pub(crate) struct LibraryReadsOfNoOpen { _outside: OutsideOpens, _lock: Option<OriginalOpenLock> }
+#[cfg(test)]
+pub(crate) fn holds_original_open() -> bool { HOLDS_ORIGINAL_OPEN.with(|h| h.get()) > 0 }
 thread_local! { static SEES_FALLBACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 /// A thread outside every open's pack that still reads the zipmod fallback (gamefs::fallback_roots): the scan pool of an
 /// open with no pack (an original card with its zipmods beside it), see `pack_parallel`.
@@ -2382,7 +2426,7 @@ fn card_is_foreign_to_library(bytes: &[u8], lib: &Path) -> bool {
 /// not answer (`card_is_foreign_to_library`) would otherwise be served the library's data through the back door --
 /// the substitution this exists to stop. The same process opens cards of the library's own game before and after.
 fn without_library<R>(lib: &Path, f: impl FnOnce() -> R) -> R {
-    let _one = ORIGINAL_OPEN.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = lock_original_open();
     struct Restore(PathBuf);
     impl Drop for Restore { fn drop(&mut self) { let _ = ensure_library(&self.0); } }
     let _restore = Restore(lib.to_path_buf());
@@ -2766,7 +2810,7 @@ fn with_zipmods_and<R>(lib: &Path, game: &Path, card: &Path, extra: &[PathBuf], 
 
 /// `with_zipmods_and`; `narrow`: the open sees only the archives the card needs under mods/ (gamefs::NarrowMods).
 fn with_zipmods_view<R>(lib: &Path, game: &Path, card: &Path, extra: &[PathBuf], narrow: bool, f: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
-    let _one = ORIGINAL_OPEN.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = lock_original_open();
     let _opening = OpeningGuard::new();
     ensure_library(lib)?;
     let (game, settings) = zipmod_source(game);

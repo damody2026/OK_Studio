@@ -136,7 +136,11 @@ pub(super) fn apply(original: &[u8], outfit: usize, ops: &[J]) -> Result<Vec<u8>
         if name != "accessory" { return Ok(()); }
         let Value::Array(parts) = at(v, "parts")? else { return Err("飾品資料格式錯誤".into()) };
         for &(o,s,to) in &moves {
-            if (s>=20)!=(to>=20){return Err("不能在原生槽位和額外飾品槽位之間複製".into());}
+            // Name both slots, as the swap (`accessory_swap`) and the later arm of this copy do: "you cannot copy
+            // between those" is no help when the player does not know which of the two was the extra one. The
+            // short sentence that stood here from 2026-12-21 dropped the numbers, and
+            // `copying_between_a_base_slot_and_an_extra_slot_is_refused` caught it.
+            if (s>=20)!=(to>=20){return Err(format!("飾品欄 {s} 和 {to} 一個是卡片本身的欄、一個是額外飾品欄，不能互相複製"));}
             let Some(dst)=parts.get_mut(to) else {
                 if to>=20 {continue;}
                 return Err("飾品欄超出範圍".into());
