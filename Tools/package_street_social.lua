@@ -498,6 +498,15 @@ local function main()
   -- these a program needs, and how it says so, is the compatibility gate's (Docs/PROGRAM_ONLY_UPDATE_PLAN.md).
   local kind = a.program_only and "program" or (next(carried) and "full" or "no-resources")
   if kind == "full" then
+    -- Keep the library's virtual archive catalogue for standalone cards, without publishing a host installation.
+    for _, base in ipairs({ "base_v1", "base_kk1" }) do
+      local base_dir = path.join(out, "Content/IndependentResources", base)
+      if path.is_file(path.join(base_dir, "mods_index.db")) then
+        proc.run({ win(path.join(root, "Tools/ok-extract/target/release/ok-extract.exe")),
+          "X:/NoGame", "--oklib", "portable-mods-index", win(base_dir) },
+          { check = true, env = { RAYON_NUM_THREADS = "8" } })
+      end
+    end
     local hash = require "ok.hash"
     local lib = "Content/IndependentResources/base_v1"
     local parts = {}

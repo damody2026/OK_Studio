@@ -221,6 +221,29 @@ FString FOkSession::LibraryModGuids(const FString& Library){
  if(ok_library_mod_guids(Lib.Get(),Bytes.GetData(),Size)!=0)return FString();return UTF8_TO_TCHAR(Bytes.GetData());
 }
 
+FString FOkSession::InstalledModGuids(const FString& Mods)
+{
+ const FTCHARToUTF8 Dir(*Mods);
+ const int32 Size=ok_installed_mods_guids(Dir.Get(),nullptr,0);
+ if(Size<=0||Size>64*1024*1024)return FString();
+ TArray<ANSICHAR> Bytes;Bytes.SetNumZeroed(Size);
+ if(ok_installed_mods_guids(Dir.Get(),Bytes.GetData(),Size)!=0)return FString();
+ return UTF8_TO_TCHAR(Bytes.GetData());
+}
+
+FString FOkSession::PrepareInstalledMods(const FString& Mods, bool bForce)
+{
+ TArray<ANSICHAR> Bytes;Bytes.SetNumZeroed(64*1024);
+ if(ok_installed_mods_prepare(TCHAR_TO_UTF8(*Mods),bForce?1:0,Bytes.GetData(),Bytes.Num())!=0)
+  return TEXT("{\"error\":\"the installation index returned no result\"}");
+ return UTF8_TO_TCHAR(Bytes.GetData());
+}
+
+int64 FOkSession::InstalledModsBuiltAt(const FString& Mods)
+{
+ return Mods.IsEmpty()?-1:ok_installed_mods_built_at(TCHAR_TO_UTF8(*Mods));
+}
+
 // Rebuild that index from the installation, in this process: what makes a mod installed while the reader is open
 // usable without restarting it. Minutes-scale work on a big installation (21 s on 7,296 packages), so a worker; and
 // the database cannot be replaced while this process is reading it, so the caller keeps it off a card open.
@@ -1288,6 +1311,16 @@ FString FOkSession::MaterialMetadataJson(int32 Index) const
     return UTF8_TO_TCHAR(reinterpret_cast<const char*>(Bytes.GetData()));
 }
 
+bool FOkSession::PartAccessoryCategories(const FString& Card, int32 Outfit, TArray<int32>& Categories) const
+{
+    Categories.SetNum(PartCount());
+    if (Categories.IsEmpty()) return false;
+    if (ok_part_accessory_categories(Handle, TCHAR_TO_UTF8(*Card), Outfit, Categories.GetData(), Categories.Num()) >= 0)
+        return true;
+    Categories.Reset();
+    return false;
+}
+
 int32 FOkSession::PartNoMaterialReason(int32 Index) const
 {
     // 没有 session 时回 `0`＝「没人说」，而不是某一个分类：这条退路不该代替任何一方作答。
@@ -1311,16 +1344,6 @@ FString FOkSession::MaterialShaderName(int32 Index) const
 
 bool FOkSession::MaterialValue(int32 Index,const char* Property,FLinearColor& Out) const
 {
-bool FOkSession::PartAccessoryCategories(const FString& Card, int32 Outfit, TArray<int32>& Categories) const
-{
-    Categories.SetNum(PartCount());
-    if (Categories.IsEmpty()) return false;
-    if (ok_part_accessory_categories(Handle, TCHAR_TO_UTF8(*Card), Outfit, Categories.GetData(), Categories.Num()) >= 0)
-        return true;
-    Categories.Reset();
-    return false;
-}
-
 	FKKSessionQueryStats& QueryStats = OKSessionQueryStats();
 	const double QueryStart = QueryStats.bOn ? FPlatformTime::Seconds() : 0.;
 	ON_SCOPE_EXIT{ if (QueryStats.bOn) { ++QueryStats.MaterialValueCalls; QueryStats.MaterialValueSeconds += FPlatformTime::Seconds() - QueryStart; } };
@@ -1708,6 +1731,13 @@ TArray<FString> FOkSession::ClipNamesForSource(const FString& Source) const
 
 bool FOkSession::SetAnimClip(const FString& Name, const FString& NativeMakerRoot)
 {
+	if (!NativeMakerRoot.IsEmpty())
+	{
+		if (!Handle || ok_select_native_preview_animation(Handle, TCHAR_TO_UTF8(*NativeMakerRoot), TCHAR_TO_UTF8(*Name)) != 0)
+			return false;
+		bSharedAnimation = bPortable;
+		return true;
+	}
 	if (IsVideoClipKey(Name))
 	{
 		// Portable sessions already run on a shared clip root; game sessions
@@ -1731,13 +1761,6 @@ bool FOkSession::SetAnimClip(const FString& Name, const FString& NativeMakerRoot
 	// Open prepares T-pose/external sampling. Selecting a game clip is the
 	// common source-playback entry, including non-Actor and catalogue callers.
 	FPlatformMisc::SetEnvironmentVar(TEXT("OK_UE_ANIM"), nullptr);
-	if (!NativeMakerRoot.IsEmpty())
-	{
-		if (!Handle || ok_select_native_preview_animation(Handle, TCHAR_TO_UTF8(*NativeMakerRoot), TCHAR_TO_UTF8(*Name)) != 0)
-			return false;
-		bSharedAnimation = bPortable;
-		return true;
-	}
 	return true;
 }
 
@@ -1949,6 +1972,14 @@ bool FOkSession::ClothesExport(const FString& Card,int32 Outfit,const FString& O
 bool FOkSession::ClothesExportPictured(const FString& Card,int32 Outfit,const FString& Picture,const FString& Out,FString& Summary){return OKClothesFile(4,Card,Picture,Outfit,Out,Summary);}
 bool FOkSession::ClothesWear(const FString& Card,const FString& OkClothes,int32 Outfit,const FString& Out,FString& Summary){OKPrepareCardEnvironment();return OKClothesFile(2,Card,OkClothes,Outfit,Out,Summary);}
 bool FOkSession::ClothesWearClothesOnly(const FString& Card,const FString& OkClothes,int32 Outfit,const FString& Out,FString& Summary){OKPrepareCardEnvironment();return OKClothesFile(3,Card,OkClothes,Outfit,Out,Summary);}
+bool FOkSession::ClothesWearMaker(const FString& Card,const FString& OkClothes,int32 Outfit,const FString& Out,
+ bool bLoadClothes,bool bLoadAccessories,bool bLoadOverlays,FString& Summary)
+{
+ if(!bLoadClothes&&!bLoadAccessories)return false;
+ OKPrepareCardEnvironment();
+ const int32 Op=(bLoadClothes?(bLoadAccessories?5:6):7)+(bLoadOverlays?0:3);
+ return OKClothesFile(Op,Card,OkClothes,Outfit,Out,Summary);
+}
 extern "C" int32_t ok_breed_file(int32_t,const char*,const char*,uint64_t,const char*,char*,int32_t);
 static bool OKBreedFile(int32 Op,const FString& A,const FString& B,uint64 Seed,const FString& Out,FString& Summary){
  char Buffer[8192]{};const int32 Result=ok_breed_file(Op,TCHAR_TO_UTF8(*A),TCHAR_TO_UTF8(*B),Seed,TCHAR_TO_UTF8(*Out),Buffer,UE_ARRAY_COUNT(Buffer));
@@ -1972,14 +2003,6 @@ bool FOkSession::MakeOkCard(const FString& Card,const FString& Out,FString& Summ
 bool FOkSession::MakeOkCardForOutfit(const FString& Card,const FString& Out,int32 Outfit,FString& Summary,const FString& GameRoot){
  OKPrepareCardEnvironment();char Buffer[2048]{};
  const FTCHARToUTF8 GameUtf8(*GameRoot);
-bool FOkSession::ClothesWearMaker(const FString& Card,const FString& OkClothes,int32 Outfit,const FString& Out,
- bool bLoadClothes,bool bLoadAccessories,bool bLoadOverlays,FString& Summary)
-{
- if(!bLoadClothes&&!bLoadAccessories)return false;
- OKPrepareCardEnvironment();
- const int32 Op=(bLoadClothes?(bLoadAccessories?5:6):7)+(bLoadOverlays?0:3);
- return OKClothesFile(Op,Card,OkClothes,Outfit,Out,Summary);
-}
  const int32 Result=ok_okcard_make_outfit(GameRoot.IsEmpty()?nullptr:GameUtf8.Get(),TCHAR_TO_UTF8(*FPaths::ConvertRelativePathToFull(Card)),TCHAR_TO_UTF8(*FPaths::ConvertRelativePathToFull(Out)),Outfit,Buffer,UE_ARRAY_COUNT(Buffer));
  Summary=UTF8_TO_TCHAR(Buffer);return Result==0;
 }

@@ -97,6 +97,7 @@ fn read_health(lib: &Path) -> IndexHealth {
 /// The path the database records answers it without touching the file system. The fallback **lists the tree**, which
 /// an open may never do, so only the CLI and the C ABI call this, and only when a game directory is configured.
 pub fn index_covers(lib: &Path, mods_dir: &Path) -> bool {
+    if installed_db(mods_dir).is_some() { return true; }
     let Some(db) = open(lib) else { return false };
     if !db.built_from.is_empty() && db.built_from == tree_key(mods_dir) { return true; }
     crate::mods::all_zipmods(mods_dir).iter().any(|z| db.knows(&relative(mods_dir, z).to_ascii_lowercase()))
@@ -148,30 +149,35 @@ pub struct Index {
 
 /// Walks the tree and reads every archive once: **library build only** (`--oklib shared-ignore`), never an open.
 pub fn build(mods_dir: &Path) -> Index {
+    build_archives(mods_dir, &crate::mods::all_zipmods(mods_dir), false)
+}
+
+fn build_archives(mods_dir: &Path, zips: &[PathBuf], physical: bool) -> Index {
     use rayon::prelude::*;
     // Walk order, not sorted: both maps this replaces let the FIRST archive of the walk win (the override map by
     // `or_insert`, the GUID map by replacing only on a strictly higher rank), so sorting here handed a bundle
     // shipped by two archives to a different one and six original-card outfits came out different.
-    let zips = crate::mods::all_zipmods(mods_dir);
     type Row = (String, Vec<(String, String)>, Vec<String>, Vec<crate::mods::MigrationEntry>, Vec<String>,
         Vec<(i32, i32)>);
     let rows: Vec<Row> = zips
         .par_iter()
         .map(|zip| {
-            let rel = relative(mods_dir, zip);
-            // One read of the manifests, both shapes out of it: the legacy `(guidOld, kind)` rows the old table
-            // keeps, and the full entries the new one does.
-            // The archive's own list rows come with it: `(category, the id the list declares)`, which is what
-            // `CompatibilityResolve`'s second step matches (`Index::list_slots`).
-            let slots: Vec<(i32, i32)> = {
+            let read = || {
+                let rel = relative(mods_dir, zip);
                 let cat = crate::list::catalog_from_zipmod(zip);
-                let mut v: Vec<(i32, i32)> = cat.entries().map(|e| (e.category_no, e.id)).collect();
-                v.sort_unstable();
-                v.dedup();
-                v
+                let mut slots: Vec<_> = cat.entries().map(|e| (e.category_no, e.id)).collect();
+                slots.sort_unstable();
+                slots.dedup();
+                let guids = crate::mods::guids_and_versions_from_zipmod(zip);
+                if physical && guids.is_empty() && zip.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("zipmod")) {
+                    let message = format!("OKMODS: no readable manifest GUID in {}", zip.display());
+                    crate::ffi::ffi_log(1, &message);
+                    eprintln!("{message}");
+                }
+                (rel, guids, crate::mods::zipmod_override_keys(zip),
+                    crate::mods::migration_entries_from_zipmod(zip), crate::mods::uncensor_manifest_xmls(zip), slots)
             };
-            (rel, crate::mods::guids_and_versions_from_zipmod(zip), crate::mods::zipmod_override_keys(zip),
-                crate::mods::migration_entries_from_zipmod(zip), crate::mods::uncensor_manifest_xmls(zip), slots)
+            if physical { crate::gamefs::physical_index_read(read) } else { read() }
         })
         .collect();
     let mut index = Index::default();
@@ -214,6 +220,123 @@ fn relative(mods_dir: &Path, zip: &Path) -> String {
 fn tree_key(mods_dir: &Path) -> String {
     let absolute = std::path::absolute(mods_dir).unwrap_or_else(|_| mods_dir.to_path_buf());
     absolute.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_ascii_lowercase()
+}
+
+type InstalledIndexes = RwLock<HashMap<String, Option<Arc<Db>>>>;
+static INSTALLED: OnceLock<InstalledIndexes> = OnceLock::new();
+fn installed_indexes() -> &'static InstalledIndexes { INSTALLED.get_or_init(Default::default) }
+static MANAGED: OnceLock<RwLock<std::collections::HashSet<String>>> = OnceLock::new();
+
+pub(crate) fn installation_managed(mods_dir: &Path) -> bool {
+    MANAGED.get().is_some_and(|trees| trees.read().unwrap_or_else(|e| e.into_inner()).contains(&tree_key(mods_dir)))
+}
+
+fn installed_cache(mods_dir: &Path) -> Option<PathBuf> {
+    use sha2::{Digest, Sha256};
+    let base = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("XDG_CACHE_HOME"))
+        .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".cache").into_os_string()))?;
+    let identity = format!("{:x}", Sha256::digest(tree_key(mods_dir).as_bytes()));
+    Some(PathBuf::from(base).join("OpenKoikatsu").join("mods-index-v1").join(identity))
+}
+
+fn current_generation(cache: &Path) -> Option<PathBuf> {
+    let name = std::fs::read_to_string(cache.join("current")).ok()?;
+    let name = name.trim();
+    if !name.strip_prefix("index-").is_some_and(|tail| !tail.is_empty()
+        && tail.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-')) {
+        return None;
+    }
+    Some(cache.join(name))
+}
+
+/// Published snapshots are immutable: a live SQLite reader can hold the preceding generation on Windows.
+pub fn installed_db(mods_dir: &Path) -> Option<Arc<Db>> {
+    let key = tree_key(mods_dir);
+    if let Some(hit) = installed_indexes().read().unwrap_or_else(|e| e.into_inner()).get(&key) {
+        return hit.clone();
+    }
+    let hit = installed_cache(mods_dir).and_then(|cache| current_generation(&cache))
+        .and_then(|dir| Db::open(&dir)).filter(|db| db.built_from == key).map(Arc::new);
+    installed_indexes().write().unwrap_or_else(|e| e.into_inner()).entry(key).or_insert(hit).clone()
+}
+
+fn installation_signature(mods_dir: &Path, zips: &[PathBuf]) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut ordered: Vec<_> = zips.iter().collect();
+    ordered.sort_unstable();
+    let mut hash = Sha256::new();
+    for zip in ordered {
+        let metadata = std::fs::metadata(zip)?;
+        let path = relative(mods_dir, zip);
+        hash.update((path.len() as u64).to_le_bytes());
+        hash.update(path.as_bytes());
+        hash.update(metadata.len().to_le_bytes());
+        let since_epoch = metadata.modified()?.duration_since(std::time::UNIX_EPOCH)
+            .map_err(std::io::Error::other)?;
+        hash.update(since_epoch.as_nanos().to_le_bytes());
+    }
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+/// Run by the reader's index worker, never by a card's index lookup.
+pub fn prepare_installation(mods_dir: &Path, force: bool) -> Result<Report, String> {
+    let key = tree_key(mods_dir);
+    MANAGED.get_or_init(Default::default).write().unwrap_or_else(|e| e.into_inner()).insert(key.clone());
+    let result = installed_cache(mods_dir).ok_or_else(|| "No writable user cache directory is configured".to_owned())
+        .and_then(|cache| prepare_installation_at(mods_dir, &cache, force));
+    if result.is_err() {
+        installed_indexes().write().unwrap_or_else(|e| e.into_inner()).insert(key, None);
+    }
+    result
+}
+
+fn prepare_installation_at(mods_dir: &Path, cache: &Path, force: bool) -> Result<Report, String> {
+    static BUILD: Mutex<()> = Mutex::new(());
+    let _guard = BUILD.lock().unwrap_or_else(|e| e.into_inner());
+    let started = std::time::Instant::now();
+    let key = tree_key(mods_dir);
+    let zips = crate::mods::index_zipmods(mods_dir).map_err(|e| format!("{}: {e}", mods_dir.display()))?;
+    let sig = installation_signature(mods_dir, &zips).map_err(|e| format!("{}: {e}", mods_dir.display()))?;
+    if !force {
+        if let Some(dir) = current_generation(cache) {
+            let matches = meta_value(&dir, "installation_signature").as_deref() == Some(sig.as_str());
+            if let Some(db) = matches.then(|| Db::open(&dir)).flatten().filter(|db| db.built_from == key) {
+                let report = installation_report(&db, zips.len(), started);
+                installed_indexes().write().unwrap_or_else(|e| e.into_inner()).insert(key, Some(Arc::new(db)));
+                return Ok(report);
+            }
+        }
+    }
+    let index = build_archives(mods_dir, &zips, true);
+    let name = format!("index-{}-{:x}-{:x}", &sig[..16], std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos());
+    let generation = cache.join(&name);
+    let io_error = |e: std::io::Error| format!("{}: {e}", cache.display());
+    std::fs::create_dir_all(&generation).map_err(io_error)?;
+    write(&generation, mods_dir, &index)?;
+    let conn = Connection::open(generation.join(DB_FILE)).map_err(|e| e.to_string())?;
+    conn.execute("INSERT INTO meta VALUES ('installation_signature', ?1)", [&sig]).map_err(|e| e.to_string())?;
+    drop(conn);
+    let db = Db::open(&generation).ok_or("Cannot open the rebuilt installation index")?;
+    let report = installation_report(&db, zips.len(), started);
+    let pending = cache.join(format!("{name}.current"));
+    std::fs::write(&pending, &name).map_err(io_error)?;
+    std::fs::rename(&pending, cache.join("current")).map_err(io_error)?;
+    installed_indexes().write().unwrap_or_else(|e| e.into_inner()).insert(key, Some(Arc::new(db)));
+    crate::gamefs::bump_generation("installation mods index published");
+    let message = format!("OKMODS installed index {} -> {} archives={} guids={} overrides={} in {}ms",
+        mods_dir.display(), generation.display(), report.archives, report.guid_rows, report.override_rows, report.millis);
+    crate::ffi::ffi_log(1, &message);
+    eprintln!("{message}");
+    Ok(report)
+}
+
+fn installation_report(db: &Db, archives: usize, started: std::time::Instant) -> Report {
+    let conn = db.conn.lock().unwrap_or_else(|e| e.into_inner());
+    let count = |key| conn.query_row("SELECT value FROM meta WHERE key=?1", [key],
+        |r| r.get::<_, String>(0)).ok().and_then(|s| s.parse().ok()).unwrap_or(0);
+    Report { archives, guid_rows: count("guid_rows"), override_rows: count("override_rows"),
+        millis: started.elapsed().as_millis() as u64 }
 }
 
 /// Writes the database into the library, atomically (built beside it, then renamed over). Called by `shared-ignore`
@@ -589,8 +712,10 @@ fn libraries_to_ask() -> Vec<PathBuf> {
 /// the case the file-name path in `mods::find_guids` is for.
 pub fn for_tree(mods_dir: &Path) -> Option<Arc<Db>> {
     static SEEN: OnceLock<RwLock<Vec<(PathBuf, PathBuf, Option<Arc<Db>>)>>> = OnceLock::new();
+    let dir = effective_tree(mods_dir);
+    if let Some(db) = installed_db(&dir) { return Some(db); }
+    if installation_managed(&dir) { return None; }
     let here = crate::oklib::active_dir()?;
-    let dir = mods_dir.to_path_buf();
     let slot = SEEN.get_or_init(|| RwLock::new(Vec::new()));
     if let Some((_, _, hit)) = slot.read().unwrap_or_else(|e| e.into_inner()).iter()
         .find(|(a, d, _)| *a == here && *d == dir) { return hit.clone(); }
@@ -600,7 +725,6 @@ pub fn for_tree(mods_dir: &Path) -> Option<Arc<Db>> {
     // fell back to the active library's: base_kk1's index, which knows nothing of the Sunshine installation, and
     // 拾光's hair mod came back "unanswered" though the player has it (2026-12-17). An installation mounted as a
     // fallback is the tree those questions mean.
-    let dir = effective_tree(&dir);
     let key = tree_key(&dir);
     let mut answer: Option<Arc<Db>> = None;
     for lib in libraries_to_ask() {
@@ -655,6 +779,9 @@ fn built_from(mods_dir: &Path) -> bool {
 /// 7296 names whose memo key changes with every card, so asking for it when nothing narrows the view cost every open
 /// (the OK cards too, which have nothing to ask the index) about 8% (measured 2026-11-24).
 fn visible(mods_dir: &Path) -> Option<Arc<std::collections::HashSet<String>>> {
+    if installed_db(mods_dir).is_some() {
+        return crate::gamefs::narrow_relative_archives().map(Arc::new);
+    }
     if !crate::gamefs::narrow_mods_active() && built_from(mods_dir) { return None; }
     Some(view(mods_dir))
 }
@@ -918,6 +1045,7 @@ fn guid_archive_with(mods_dir: &Path, db: &Db, guid: &str, view: Option<&std::co
     for (rel, version) in candidates {
         if view.is_some_and(|v| !v.contains(&rel.to_ascii_lowercase())) { continue; }
         let path = mods_dir.join(&rel);
+        if installation_managed(mods_dir) && !path.is_file() { continue; }
         let unbacked = crate::gamefs::library_zips_unbacked(std::slice::from_ref(&path)).first().copied().unwrap_or(false);
         let rank = crate::mods::guid_rank_with(unbacked, &version);
         if best.as_ref().is_none_or(|(cur, _)| rank > *cur) { best = Some((rank, rel)); }
@@ -1070,8 +1198,8 @@ pub fn indexed_names_for(mods_dir: &Path, wanted: &std::collections::HashSet<Str
 }
 
 /// Every GUID the active library's installation declares, for the one caller that wants them all.
-pub fn all_guids() -> Vec<String> {
-    active().map(|db| db.all_guids()).unwrap_or_default()
+pub fn all_guids(mods_dir: &Path) -> Vec<String> {
+    for_tree(mods_dir).map(|db| db.all_guids()).unwrap_or_default()
 }
 
 /// Whether the active library carries the database at all, so a caller can tell "not named" (a gap) from "no index".
@@ -1097,8 +1225,8 @@ pub fn available() -> bool {
 pub fn serves(mods_dir: &Path) -> bool {
     static SERVES: OnceLock<RwLock<Vec<(PathBuf, u64, bool)>>> = OnceLock::new();
     let Some(db) = for_tree(mods_dir) else { return false };
-    if db.rows == 0 { return false; }
     if built_from(mods_dir) { return true; }
+    if db.rows == 0 { return false; }
     let slot = SERVES.get_or_init(|| RwLock::new(Vec::new()));
     let generation = crate::gamefs::fallback_generation();
     let dir = mods_dir.to_path_buf();
@@ -1151,7 +1279,8 @@ pub fn reindex(lib: &Path, mods_dir: &Path) -> Result<Report, String> {
             records instead of the installation", mods_dir.display()));
     }
     let started = std::time::Instant::now();
-    let index = build(mods_dir);
+    let zips = crate::mods::index_zipmods(mods_dir).map_err(|e| format!("{}: {e}", mods_dir.display()))?;
+    let index = build_archives(mods_dir, &zips, true);
     // The walk first, the handle let go second, and in this order for a measured reason: Windows refuses to replace a
     // file this process still has open (`write` deletes the old one, then renames `.new` over it), so with the handle
     // alive the rebuild ends in `os error 5` -- loud, but the rebuild has not happened. Letting go after the walk
@@ -1189,7 +1318,8 @@ pub fn forget(lib: &Path) -> bool {
 /// all, which is the case the user has to fix (`mods-index`) and must not be papered over by a walk. The
 /// conversion commands that *build* the library have no library active and walk as before.
 pub fn tree_scan_forbidden(mods_dir: &Path) -> bool {
-    crate::oklib::active_dir().is_some() && (serves(mods_dir) || !available())
+    installation_managed(&effective_tree(mods_dir))
+        || crate::oklib::active_dir().is_some() && (serves(mods_dir) || !available())
 }
 
 /// The cap on `refuse`'s lines, and the reset point: a budget that ran out silently reads exactly like "this card
@@ -1314,6 +1444,51 @@ mod reindex_tests {
         std::fs::create_dir_all(&mods).unwrap();
         std::fs::write(lib.join("oklib.json"), "{\"game\":\"kks\"}").unwrap();
         (root, lib, mods)
+    }
+
+    #[test]
+    fn installed_snapshot_reads_all_physical_manifests_and_replaces_without_closing_old_reader() {
+        let (root, lib, mods) = fixture("installed");
+        let moved = root.join("另一个 安装").join("mods");
+        std::fs::create_dir_all(&moved).unwrap();
+        let nested = mods.join("中文 Mod");
+        std::fs::create_dir(&nested).unwrap();
+        let first = nested.join("one.ZIPMOD");
+        let second = nested.join("two.zipmod");
+        package(&first, "Existing.Mod");
+        package(&second, "New.Mod");
+        std::fs::write(mods.join("broken.zipmod"), b"not a zip").unwrap();
+        let cache = lib.join("user-index");
+        crate::gamefs::set_narrow_mods(Some(crate::gamefs::NarrowMods::new(
+            &root, std::slice::from_ref(&first), &[])));
+        let result = prepare_installation_at(&mods, &cache, false);
+        crate::gamefs::set_narrow_mods(None);
+        let report = result.unwrap();
+        assert_eq!((report.archives, report.guid_rows), (3, 2));
+        assert!(!lib.join(DB_FILE).exists());
+        let path = current_generation(&cache).unwrap();
+        let old = Db::open(&path).unwrap();
+        assert_eq!(guid_archive_with(&mods, &old, "nEw.MoD", None), Some(second.clone()));
+        prepare_installation_at(&mods, &cache, false).unwrap();
+        assert_eq!(current_generation(&cache).unwrap(), path);
+        package(&second, "Changed.Mod");
+        prepare_installation_at(&mods, &cache, true).unwrap();
+        let latest = current_generation(&cache).unwrap();
+        assert_ne!(latest, path);
+        assert!(guid_archive_with(&mods, &old, "New.Mod", None).is_some());
+        let latest = Db::open(&latest).unwrap();
+        assert!(guid_archive_with(&mods, &latest, "New.Mod", None).is_none());
+        assert_eq!(guid_archive_with(&mods, &latest, "Changed.Mod", None), Some(second.clone()));
+        std::fs::copy(&second, moved.join("renamed.zipmod")).unwrap();
+        prepare_installation_at(&moved, &lib.join("second-user-index"), false).unwrap();
+        let different = installed_db(&moved).unwrap();
+        assert_eq!(guid_archive_with(&moved, &different, "Changed.Mod", None), Some(moved.join("renamed.zipmod")));
+        assert!(guid_archive_with(&moved, &different, "Existing.Mod", None).is_none());
+        drop((old, latest, different));
+        for dir in [&mods, &moved] {
+            installed_indexes().write().unwrap().remove(&tree_key(dir));
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     fn finds(lib: &Path, guid: &str) -> bool {

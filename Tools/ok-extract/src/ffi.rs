@@ -1824,6 +1824,41 @@ pub unsafe extern "C" fn ok_mods_index_built_at(lib: *const c_char) -> i64 {
     let Some(lib) = cstr_opt(lib) else { return -1; };
     match crate::modsindex::open(std::path::Path::new(&lib)) { Some(db) => db.built_at_unix(), None => -1 }
 }
+
+#[no_mangle]
+pub unsafe extern "C" fn ok_installed_mods_prepare(mods: *const c_char, force: i32, out: *mut c_char, cap: i32) -> i32 {
+    let Some(mods) = cstr_opt(mods) else { return -1 };
+    if out.is_null() || cap <= 0 { return -1; }
+    let text = match crate::run_no_panic(|| crate::modsindex::prepare_installation(
+        std::path::Path::new(&mods), force != 0)) {
+        Ok(r) => serde_json::json!({"archives": r.archives, "guid_rows": r.guid_rows, "override_rows": r.override_rows, "millis": r.millis}),
+        Err(e) => serde_json::json!({"error": e}),
+    }.to_string();
+    if cap as usize <= text.len() { return -1; }
+    write_err(out, cap, &text);
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn ok_installed_mods_guids(mods: *const c_char, out: *mut c_char, cap: i32) -> i32 {
+    let Some(mods) = cstr_opt(mods) else { return -1 };
+    let Some(db) = crate::modsindex::installed_db(std::path::Path::new(&mods)) else { return -1 };
+    let mut text = String::new();
+    for (guid, version, path) in db.guid_table() {
+        use std::fmt::Write;
+        let _ = writeln!(text, "{guid}\t{version}\t{path}");
+    }
+    if out.is_null() || cap <= 0 { return text.len() as i32 + 1; }
+    if cap as usize <= text.len() { return -1; }
+    write_err(out, cap, &text);
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn ok_installed_mods_built_at(mods: *const c_char) -> i64 {
+    let Some(mods) = cstr_opt(mods) else { return -1 };
+    crate::modsindex::installed_db(std::path::Path::new(&mods)).map_or(-1, |db| db.built_at_unix())
+}
 /// The resource pack / program compatibility gate as JSON (Tools/ok-extract/src/resources.rs §3.2): what the screen
 /// has to say about this installation. `lib` null or empty: the configured base library. The gate itself is applied in
 /// Rust when a library is activated -- this call exists only so the UE side can show *why*. `out` null or `cap<=0`:
@@ -2765,6 +2800,33 @@ pub unsafe extern "C" fn ok_part_no_material_reason(s:*mut OkSession,index:i32)-
     crate::unity::clothes_states::source_material_kind(&p.runtime_textures) as i32
 }
 
+/// Resolve each rendered part to its native outfit slot, then read that slot's hideCategory.
+/// Returns the number of resolved parts. A part without origin data is left unclassified.
+#[no_mangle]
+pub unsafe extern "C" fn ok_part_accessory_categories(
+    session: *mut OkSession, card: *const c_char, outfit: i32,
+    out: *mut i32, capacity: i32,
+) -> i32 {
+    let Some(session) = sess_ref(session) else { return -1; };
+    let Some(card) = cstr_opt(card) else { return -1; };
+    if out.is_null() || capacity < 0 || (capacity as usize) < session.parts.len() { return -1; }
+    crate::run_no_panic(|| {
+        let categories = std::slice::from_raw_parts_mut(out, session.parts.len());
+        categories.fill(-1);
+        let bytes = std::fs::read(&card).map_err(|e| format!("read card: {e}"))?;
+        let info = crate::card::parse_card_bytes_mode(&bytes, outfit, false)?;
+        let mut count = 0;
+        for (part, category) in session.parts.iter().zip(categories) {
+            let slot = part.source_property.as_deref().and_then(crate::accessory_slot_from_property);
+            if let Some(accessory) = slot.and_then(|slot| info.accessory.get(slot)) {
+                *category = accessory.hide_category;
+                count += 1;
+            }
+        }
+        Ok(count)
+    }).unwrap_or(-1)
+}
+
 /// Borrowed PNG remains valid until the session is closed/reloaded.
 /// Copy the original expression varying, independent of pupil/EyeLook sampling.
 /// Count-only query uses null output; invalid data never modifies caller output.
@@ -2800,33 +2862,6 @@ pub unsafe extern "C" fn ok_part_shader_texture(s:*mut OkSession,index:i32,prope
 /// Unknown/static textures retain the caller's existing loading path.
 #[no_mangle]
 pub unsafe extern "C" fn ok_part_texture_settings(
-/// Resolve each rendered part to its native outfit slot, then read that slot's hideCategory.
-/// Returns the number of resolved parts. A part without origin data is left unclassified.
-#[no_mangle]
-pub unsafe extern "C" fn ok_part_accessory_categories(
-    session: *mut OkSession, card: *const c_char, outfit: i32,
-    out: *mut i32, capacity: i32,
-) -> i32 {
-    let Some(session) = sess_ref(session) else { return -1; };
-    let Some(card) = cstr_opt(card) else { return -1; };
-    if out.is_null() || capacity < 0 || (capacity as usize) < session.parts.len() { return -1; }
-    crate::run_no_panic(|| {
-        let categories = std::slice::from_raw_parts_mut(out, session.parts.len());
-        categories.fill(-1);
-        let bytes = std::fs::read(&card).map_err(|e| format!("read card: {e}"))?;
-        let info = crate::card::parse_card_bytes_mode(&bytes, outfit, false)?;
-        let mut count = 0;
-        for (part, category) in session.parts.iter().zip(categories) {
-            let slot = part.source_property.as_deref().and_then(crate::accessory_slot_from_property);
-            if let Some(accessory) = slot.and_then(|slot| info.accessory.get(slot)) {
-                *category = accessory.hide_category;
-                count += 1;
-            }
-        }
-        Ok(count)
-    }).unwrap_or(-1)
-}
-
     s: *mut OkSession, index: i32, property: *const c_char, out: *mut OkTextureSettings,
 ) -> i32 {
     if index < 0 || property.is_null() || out.is_null() { return 1; }

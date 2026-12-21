@@ -4074,7 +4074,8 @@ void UOKReaderScreen::RefreshModReindexStatus(const FString& Line)
 	if(UOKDreamControl* C=ModReindexStatus.Get();C&&!Line.IsEmpty()){C->FixedText=Line;C->SetText(Line);}
 	UOKDreamControl* Built=ModReindexBuilt.Get();
 	if(!Built)return;
-	const int64 At=FOkSession::ModsIndexBuiltAt(FKKModIndex::DefaultLibraryDir());
+	const UKKGameRoot* Game=UKKGameRoot::Get();
+	const int64 At=Game&&!Game->Root.IsEmpty()?FOkSession::InstalledModsBuiltAt(Game->Mods()):-1;
 	FString Text;
 	if(At<=0)Text=OKReaderT(TEXT("reader.settings.mods_reindex_never"));
 	else
@@ -4149,10 +4150,7 @@ void UOKReaderScreen::ApplyFolderSetting(bool bLibrary,const FString& Folder,boo
 		if(UOKCharacterController* G=GetController())
 		{
 			G->AppearanceCatalogPath.Reset();
-			// And a new mods/ to read the index for: the old folder's GUIDs answer nothing here. Not a worker and not
-			// on the progress bar, whatever this line used to say -- since 2026-11-24 it is one query against the
-			// library's database, in milliseconds. A folder whose mods were never indexed answers nothing at all, and
-			// 重新索引 mods on this page is what fixes that.
+			// A different installation gets its own background index check.
 			if(const UKKGameRoot* R=UKKGameRoot::Get();R&&!R->Root.IsEmpty())G->StartInstalledModIndex(R->Mods());
 		}
 		if(RootStatus.IsValid())CheckGameRoot(Now);
@@ -4206,17 +4204,17 @@ static void PaintTabs(UDreamButton* const (&Tabs)[4],int32 Current)
 		if(GTabOnStyle.IsSet())Tabs[I]->SetStyle(I==Current?GTabOnStyle.GetValue():GTabOffStyle.GetValue());
 		Tabs[I]->SetRenderOpacity(I==Current?1.f:.62f);
 	}
+}
+
 namespace
 {
 	constexpr float MakerRailIconWidth = 42.f;
 }
 
-}
-
 void UOKReaderScreen::ShowTab(int32 Index)
-	if(Tab!=1)bMakerCharacterLoadWindow=false;
 {
 	Tab=FMath::Clamp(Index,0,3);
+	if(Tab!=1)bMakerCharacterLoadWindow=false;
 	UDreamButton* Tabs[]={Tab0,Tab1,Tab2,Tab3};
 	TOptional<FDreamButtonStyle>& TabOnStyle=GTabOnStyle;TOptional<FDreamButtonStyle>& TabOffStyle=GTabOffStyle;
 	if(!TabOnStyle.IsSet()&&Tab0&&Tab1){TabOnStyle=Tab0->GetStyle();TabOffStyle=Tab1->GetStyle();}
@@ -4229,6 +4227,8 @@ void UOKReaderScreen::ShowTab(int32 Index)
 	for(UOKDreamControl* B:RailButtons)if(IsValid(B))B->DestroyWidget();
 	for(UDreamWidget* Gap:RailSpacers)if(IsValid(Gap))Gap->DestroyWidget();
 	RailSpacers.Reset();
+	RailButtons.Reset();
+	int32 First=INDEX_NONE;
 	const auto& Style=OKReaderUi::Active().Style;
 	static const TMap<FString,FString> MakerCategoryIcons={
 		{TEXT("reader.page.face"),TEXT("face")},{TEXT("reader.page.body"),TEXT("body")},
@@ -4237,16 +4237,14 @@ void UOKReaderScreen::ShowTab(int32 Index)
 		{TEXT("reader.page.maker_system"),TEXT("system")}};
 	if(Style.bMakerLayout&&RailHost)
 		if(auto* Wrap=Cast<UDreamLayoutContainerWrapBox>(RailHost->GetLayoutContainer()))Wrap->SetSpacing(FVector2D(5,4));
-	RailButtons.Reset();
-	int32 First=INDEX_NONE;
 	for(int32 I=0;I<Categories.Num();++I)
+	{
+		if(First==INDEX_NONE&&Categories[I].Tab==Tab)First=I;
 		if(OKReaderUi::Active().Style.bMakerLayout && (Categories[I].Tab==1||Categories[I].Tab==2))
 		{
 			RailButtons.Add(nullptr);
 			continue;
 		}
-	{
-		if(First==INDEX_NONE&&Categories[I].Tab==Tab)First=I;
 		// the rail's gap sits before 設定／介面: the page's own Name from pages.json, not the word drawn
 		if(!Style.bMakerLayout&&RailHost&&Categories[I].Name==TEXT("設定／介面")/* OK_IDENTITY */)if(UDreamWidget* Gap=MakePanel(RailHost,false,0.f)){RailSpacers.Add(Gap);if(auto* Slot=Gap->GetPanelSlot())Slot->SetSizeRule(EDreamPanelSizeRule::Fill);}
 		const FString Label=PageText(Categories[I].Name,Categories[I].NameId);
@@ -4316,6 +4314,8 @@ void UOKReaderScreen::LanguageChanged()
 }
 
 void UOKReaderScreen::ShowCategory(int32 Index,int32 SubIndex)
+{
+	if(!Categories.IsValidIndex(Index))return;
 	const bool bRetainPageOffset=LeftScroll&&Index==Category&&SubIndex==Sub&&OKReaderUi::Active().Style.bMakerLayout;
 	const float PreviousPageOffset=bRetainPageOffset?LeftScroll->GetScrollOffset():0.f;
 	if(Category!=Index||Sub!=SubIndex)
@@ -4329,8 +4329,6 @@ void UOKReaderScreen::ShowCategory(int32 Index,int32 SubIndex)
 	}
 	if(Controller.IsValid())Controller->MakerLinkedEyeAsset.Reset();
 	const float MenuOffset=MakerSubMenu&&Category==Index?MakerSubMenu->GetScrollOffset():0.f;
-{
-	if(!Categories.IsValidIndex(Index))return;
 	ClearPage();
 	Category=Index;const FCategory& C=Categories[Index];
 	if(C.Tab!=Tab){Tab=C.Tab;UDreamButton* Tabs[4]={Tab0,Tab1,Tab2,Tab3};PaintTabs(Tabs,Tab);}
@@ -4376,13 +4374,13 @@ void UOKReaderScreen::ShowCategory(int32 Index,int32 SubIndex)
 			}
 			SubButtons.Add(B);Controls.Remove(B);
 		}
+	}
+	if(SubMenuHost)SubMenuHost->SetShown(C.Groups.Num()>1);
 	if(MakerSubMenu)
 	{
 		MakerSubMenu->RefreshContentExtent();
 		MakerSubMenu->SetScrollOffset(MenuOffset);
 	}
-	}
-	if(SubMenuHost)SubMenuHost->SetShown(C.Groups.Num()>1);
 	if(LeftScroll&&C.Groups.IsValidIndex(Sub))
 	{
 		if(C.Groups[Sub].OnEnter)C.Groups[Sub].OnEnter();
@@ -4785,9 +4783,9 @@ void UOKReaderScreen::Layout()
 		RightPanel->SetVerticalAnchoredPosition(-32.f);
 	}
 	// The camera bar spans the 3D view between the two panels, 16 px clear of each.
-	if(OutfitBar)OutfitBar->SetHorizontalAnchoredPosition(LeftWidth+16.f);
 	if(CameraBar){CameraBar->SetSizeDelta(FVector2D(-(LeftWidth+RightWidth+32.f),OKReaderUi::Active().Style.CameraBarHeight));CameraBar->SetHorizontalAnchoredPosition((LeftWidth-RightWidth)*.5f);}
 	if(NamePlate)NamePlate->SetHorizontalAnchoredPosition(-(RightWidth+16.f));
+	if(OutfitBar)OutfitBar->SetHorizontalAnchoredPosition(LeftWidth+16.f);
 	// The notice spans the 3D view as the camera bar does; its height follows its lines (TickNotice).
 	if(Notice){Notice->SetSizeDelta(FVector2D(-(LeftWidth+RightWidth+32.f),Notice->GetSizeDelta().Y));Notice->SetHorizontalAnchoredPosition((LeftWidth-RightWidth)*.5f);ShownNotice.Reset();}
 	// The progress bar spans the 3D view like the notice, and sits where the notice sits when there is no bar.
@@ -4846,14 +4844,14 @@ void UOKReaderScreen::SyncAll()
 	for(int32 I=0;I<Controls.Num();++I)Controls[I]->Sync();
 	for(UOKDreamControl* D:Drawers)if(IsValid(D))D->Sync();
 	if(UOKCharacterController* G=Controller.Get())
+	{
+		// The card wall until a card is open, the editor once one is; a new card folder lists again.
 		if(OKReaderUi::Active().Style.bMakerLayout&&G->bModelLayout&&MakerCategorySex!=G->Selected.Sex)
 		{
 			bShownModelLayout=true;
 			BuildCategories();
 			ShowTab(0);
 		}
-	{
-		// The card wall until a card is open, the editor once one is; a new card folder lists again.
 		if(G->bModelLayout!=bShownModelLayout){bShownModelLayout=G->bModelLayout;ShowTab(bShownModelLayout?0:1);}
 		else if(IsValid(CardGrid)&&!bClothesGrid&&G->Entries.Num()!=ShownEntries)FillCardGrid();
 		// A new outfit card (exported, converted) shows in the list at once.
@@ -4896,6 +4894,8 @@ void UOKReaderScreen::Tick(float DeltaSeconds)
 		bBuilt=true;
 		BuildCategories();BuildDrawers();BuildCameraBar();BuildPluginTools();Layout();
 		bShownModelLayout=Controller->bModelLayout;ShowTab(bShownModelLayout?0:1);
+	}
+	if(!bBuilt)return;
 	TickMakerVoice(OKReaderUi::Active().Style.bMakerLayout&&GetShown());
 	if(!OKReaderUi::Active().Style.bMakerLayout&&Controller.IsValid()&&GetShown())
 		if(AKKPreviewActor* Actor=Controller->PreviewActor.Get())Actor->SetMakerFaceForeground(true,true);
@@ -4911,8 +4911,6 @@ void UOKReaderScreen::Tick(float DeltaSeconds)
 		}
 		PlaceMakerBackground();
 	}
-	}
-	if(!bBuilt)return;
 	// The page animation gives way to the frame rate: three frames over 12 ms in a row and the next pages open at
 	// once, until one opens on a machine that is keeping up again (MOTION.md: 掉帧是硬伤).
 	SlowFrames=DeltaSeconds>.012f?SlowFrames+1:0;
@@ -5155,9 +5153,9 @@ static FAutoConsoleCommand GReaderScreenCommand(TEXT("ok.ReaderScreen"),
 			Out.Logf(TEXT("panels %s space_hides=%d"),S->PanelsShown()?TEXT("shown"):TEXT("hidden"),
 				OKReaderUi::Active().Style.bSpaceHides?1:0);
 			if(Value.IsEmpty())return;
-		else if(Verb==TEXT("makerpreview"))Out.Log(S->DescribeMakerPreview());
 		}
 		else if(Verb==TEXT("pagefit"))Out.Log(S->PageFit());
+		else if(Verb==TEXT("makerpreview"))Out.Log(S->DescribeMakerPreview());
 		else if(Verb==TEXT("scroll")){Done=Value.IsNumeric();if(Done)S->ScrollLeftPage(FCString::Atof(*Value));}
 		else if(Verb==TEXT("width")){Done=Value.IsNumeric();if(Done)S->SetLeftWidth(FCString::Atof(*Value));}
 		// 設定 › 遊戲目錄: "gameroot <folder>" / "library <folder>" save as the page does ("default" forgets the user's choice);

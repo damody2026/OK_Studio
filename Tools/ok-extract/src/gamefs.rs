@@ -388,6 +388,7 @@ impl NarrowMods {
 /// conversion commands' reads are not what this is about. With no view active (a conversion, the offline tools)
 /// nothing is refused.
 fn narrow_allows_archive(path: &Path) -> bool {
+    if PHYSICAL_INDEX_READ.with(std::cell::Cell::get) { return true; }
     let Some(view) = narrow_mods() else { return true };
     let norm = normalize(path);
     let lower = norm.to_ascii_lowercase();
@@ -420,6 +421,11 @@ fn narrow_allows_archive(path: &Path) -> bool {
 }
 
 static NARROW: RwLock<Option<Arc<NarrowMods>>> = RwLock::new(None);
+
+pub(crate) fn narrow_relative_archives() -> Option<std::collections::HashSet<String>> {
+    let narrow = narrow_mods()?;
+    Some(narrow.zips.iter().filter_map(|key| key.strip_prefix("mods/").map(str::to_owned)).collect())
+}
 /// Sets (or clears) the original card's narrow mods view; a new view for every memo keyed by the fallback.
 pub fn set_narrow_mods(view: Option<NarrowMods>) {
     *NARROW.write().unwrap() = view.map(Arc::new);
@@ -893,7 +899,24 @@ fn fallback_listing(key: &str) -> Option<Vec<(String, bool)>> {
     if found { Some(out) } else { None }
 }
 
-fn state() -> Option<Arc<State>> { STATE.read().unwrap().clone() }
+thread_local! {
+    static PHYSICAL_INDEX_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// An installation index worker reads disk independently of a card's mounted view.
+pub(crate) fn physical_index_read<T>(read: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) { PHYSICAL_INDEX_READ.with(|flag| flag.set(self.0)); }
+    }
+    let _restore = Restore(PHYSICAL_INDEX_READ.with(|flag| flag.replace(true)));
+    read()
+}
+
+fn state() -> Option<Arc<State>> {
+    if PHYSICAL_INDEX_READ.with(std::cell::Cell::get) { return None; }
+    STATE.read().unwrap().clone()
+}
 
 /// True when `root` is the OK base library being replayed: a session opened from it reads OK data only (and the
 /// card's own zipmods through the fallback), never project copies of Unity files such as the uncensor pack.
@@ -1081,6 +1104,7 @@ pub fn eager_tree_stat() -> bool {
 }
 
 fn note_access(path: &Path) {
+    if PHYSICAL_INDEX_READ.with(std::cell::Cell::get) { return; }
     if let Some(root) = WATCH.read().unwrap().as_deref() {
         let n = normalize(path);
         if n == root || n.starts_with(&format!("{root}/")) { WATCHED.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
@@ -1110,6 +1134,7 @@ fn file_log_sink() -> Option<&'static Option<PathBuf>> {
 /// Repeats are kept: how many times an archive is opened is part of what one asks this for. Lines are prefixed
 /// `OKFILE` with what did it (`read`, `zip`, `map`, `entry`) so a log can be filtered.
 pub fn note_real_open(what: &str, path: &Path) {
+    if PHYSICAL_INDEX_READ.with(std::cell::Cell::get) { return; }
     // Before the OK_FILE_LOG early return: the counter is what the narrow-view tests assert on, and it must not
     // depend on a diagnostic switch being set.
     if what == "zip" {
@@ -1601,7 +1626,7 @@ pub fn refusals_ever() -> u64 { REFUSED_EVER.load(std::sync::atomic::Ordering::R
 /// never touch the view's listing gate at all (`OK_FILE_LOG`'s `root=-` lines). Offline work says so with
 /// `OfflineWork::begin`.
 fn may_really_open(path: &Path) -> bool {
-    if offline_work() || !crate::oklib::card_open_in_progress() { return true; }
+    if PHYSICAL_INDEX_READ.with(std::cell::Cell::get) || offline_work() || !crate::oklib::card_open_in_progress() { return true; }
     let norm = normalize(path);
     let lower = norm.to_ascii_lowercase();
     let name = lower.rsplit('/').next().unwrap_or(&lower);
@@ -2087,6 +2112,8 @@ pub fn library_zips_unbacked(paths: &[PathBuf]) -> Vec<bool> {
 /// size and modification time. Mods-tree scans (manifests, GUIDs, overrides) then read only the archives that are
 /// new or changed instead of all ~7000 on every card whose zip list differs.
 pub fn zip_memo<T: Clone + Send + Sync + 'static>(what: &str, zip: &Path, build: impl FnOnce() -> T) -> T {
+    // Separate index reads from answers cached while a card's narrow view may have refused an archive.
+    let physical = PHYSICAL_INDEX_READ.with(std::cell::Cell::get);
     if let Some(st) = state().filter(|st| st.mode == Mode::Replay) {
         if let Some(key) = logical(&st, zip) {
             if st.index.lock().unwrap().zips.contains_key(&key) { return library_zip_memo(what, zip, build); }
@@ -2096,7 +2123,7 @@ pub fn zip_memo<T: Clone + Send + Sync + 'static>(what: &str, zip: &Path, build:
     static MEMO: std::sync::OnceLock<Mutex<std::collections::HashMap<String, Slot>>> = std::sync::OnceLock::new();
     let Ok(meta) = metadata(zip) else { return build() };
     let Some(time) = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()) else { return build() };
-    let key = format!("{what}\n{}\n{}\n{}", normalize(zip), meta.len(), time.as_nanos());
+    let key = format!("{what}\n{physical}\n{}\n{}\n{}", normalize(zip), meta.len(), time.as_nanos());
     let memo = MEMO.get_or_init(Default::default);
     if let Some(hit) = memo.lock().unwrap().get(&key).and_then(|v| v.downcast_ref::<T>().cloned()) { return hit; }
     let value = build();

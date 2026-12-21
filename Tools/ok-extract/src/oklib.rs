@@ -2561,6 +2561,11 @@ pub fn card_absent_mods(game: &Path, card: &Path) -> Result<Vec<String>, String>
     let wanted = wanted;
     if wanted.is_empty() { return Ok(Vec::new()); }
     let game = &installation_for("absent mods", game);
+    let installed_mods = game.join("mods");
+    if crate::modsindex::installation_managed(&installed_mods)
+        && crate::modsindex::installed_db(&installed_mods).is_none() {
+        return Err("OKMODS_UNDETERMINABLE: the configured installation's mod index is unavailable; use Rebuild mod index in Game directory settings.".into());
+    }
     // A card from the other game does not open from the library (`open_original_card`), so neither can this
     // question be answered from it: the library's recorded mods are the other game's. Ask the installation that
     // opens it, which is the only tree that answers for this card.
@@ -2823,6 +2828,15 @@ fn with_zipmods_view<R>(lib: &Path, game: &Path, card: &Path, extra: &[PathBuf],
     set_view_pack_ids();
     if narrow {
         let t = std::time::Instant::now();
+        // A game-wide shadow ramp can come from a mod the card never names.
+        let mods = game.join("mods");
+        if installed && crate::modsindex::installed_db(&mods).is_some() {
+            if let Some((_, guid)) = crate::material_editor::configured_ramp_selection(lib).filter(|(_, guid)| !guid.is_empty()) {
+                if let Some(path) = crate::modsindex::guid_archive(&mods, &guid) {
+                    if !needed.contains(&path) { needed.push(path); }
+                }
+            }
+        }
         // No installation: the card's GUIDs can only be found among the library's records (one lookup over its tree).
         // With one, the installation is what the game loads: a GUID it does not declare is a mod the game lacks too.
         let mut keys = Vec::new();
@@ -6051,20 +6065,6 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             // survive a Windows command line built by another process (`io.popen` hands cmd mojibake and it
             // answers "The system cannot find the path specified" -- 124 of 124 heads failed that way,
             // 2026-12-17). Every row prints its own `OKPREFABDIR row` line first so the answers can be matched up.
-            if let Some(list) = args.get(1).and_then(|a| a.strip_prefix('@')) {
-                let text = std::fs::read_to_string(list).map_err(|e| format!("{list}: {e}"))?;
-                let names: Vec<&String> = args[2..].iter().collect();
-                for row in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
-                    let mut it = row.split('\t');
-                    let (Some(zip), Some(ab), Some(main)) = (it.next(), it.next(), it.next()) else {
-                        println!("OKPREFABDIR badrow\t{row}"); continue;
-                    };
-                    println!("OKPREFABDIR row\t{zip}\t{ab}\t{main}");
-                    let Some(parsed) = crate::unity::parse_bundle_zip_cached(std::path::Path::new(zip), ab) else {
-                        println!("OKPREFABDIR no-bundle\t{zip}\t{ab}"); continue;
-                    };
-                    let dir = parsed.prefab_directory();
-                    println!("OKPREFABDIR\troots={}\tobjects={}\tmeshes={}", dir.roots.len(),
             if args.get(1).is_some_and(|arg| arg == "session-draws") {
                 use std::hash::{DefaultHasher, Hash, Hasher};
                 let card = Path::new(args.get(2).ok_or("session-draws requires a card")?);
@@ -6107,6 +6107,20 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                 }
                 return Ok(());
             }
+            if let Some(list) = args.get(1).and_then(|a| a.strip_prefix('@')) {
+                let text = std::fs::read_to_string(list).map_err(|e| format!("{list}: {e}"))?;
+                let names: Vec<&String> = args[2..].iter().collect();
+                for row in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+                    let mut it = row.split('\t');
+                    let (Some(zip), Some(ab), Some(main)) = (it.next(), it.next(), it.next()) else {
+                        println!("OKPREFABDIR badrow\t{row}"); continue;
+                    };
+                    println!("OKPREFABDIR row\t{zip}\t{ab}\t{main}");
+                    let Some(parsed) = crate::unity::parse_bundle_zip_cached(std::path::Path::new(zip), ab) else {
+                        println!("OKPREFABDIR no-bundle\t{zip}\t{ab}"); continue;
+                    };
+                    let dir = parsed.prefab_directory();
+                    println!("OKPREFABDIR\troots={}\tobjects={}\tmeshes={}", dir.roots.len(),
                         dir.objects.iter().map(std::collections::BTreeSet::len).sum::<usize>(), dir.meshes.len());
                     println!("OKPREFABDIR\tproves_no_meshes({main})\t{}", dir.proves_no_meshes(main));
                     for name in &names {
@@ -6554,6 +6568,18 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
         "mods-index" => {
             // mods-index <lib>: just the tree's two maps, for when mods were installed or removed.
             write_mods_index(game, &lib.ok_or("library directory required")?)?;
+        }
+        "installed-mods-index" => {
+            let r = crate::modsindex::prepare_installation(&game.join("mods"), args.iter().any(|arg| arg == "--force"))?;
+            println!("OKMODS installed index archives={} guids={} overrides={} millis={}", r.archives, r.guid_rows, r.override_rows, r.millis);
+        }
+        "portable-mods-index" => {
+            let lib = lib.ok_or("library directory required")?;
+            let db = lib.join(crate::modsindex::DB_FILE);
+            let conn = rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+                .map_err(|e| format!("{}: {e}", db.display()))?;
+            conn.execute_batch("DELETE FROM meta WHERE key='mods_dir'; VACUUM;")
+                .map_err(|e| format!("{}: {e}", db.display()))?;
         }
         "resources-check" => {
             // resources-check <lib> [--want-min N] [--want-max N] [--selftest] [--quiet]
