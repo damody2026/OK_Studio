@@ -1,3 +1,26 @@
+## 2026-12-21 023 第 7 套胡萝卜露出：mod 头发（[atoz]Pekora）三股辫的动态骨，原作不弯、我们垂下——原因未定，先停（e-cardload）
+
+现象：原作三股辫第 4～8 节的世界旋转到小数点后第 7 位完全相同，等于预制件静止时那条斜向外的直线（末端 x=0.316）；我们每节弯约 5°，辫子垂直（末端 x=0.198），胡萝卜从发圈后露出来。
+
+已排除（每项都有读数，诊断都在 CLI 测试里跑，临时改动均核对后还原）：
+- **没读到**：新加的 `OK_DBONE_DIAG`（`entries.rs` 的 `hang_part_dynamic_bones`，`eprintln!`＋`ffi_log` 两边都印）显示 `U_Char4 components=4`，来源 `[atoz]Pekora.zipmod`，`defer=true`，和原作的 4 条一致。
+- **读到了没跑**：执行期状态 4 条链都在、粒子 8/7/3/3、没被隐藏；开卡时模拟已跑到稳定，再跑 300 帧几乎所有部件都不动（只有一条项链动 2 mm）。
+- **碰撞体**：每条链 25 个外部碰撞体，名单对得上原作的 24 个；半径照原作 `m_Radius*|lossyScale.z|`（如 `cf_hit_arm_R` 0.0277，与原作相同）。用原作的数字算，辫子离手臂碰撞体 0.089，大于两半径和 0.066，原作也碰不到——「被碰撞体推开」不成立。
+- **参数**：gravity 0、force (0,−0.004,0)、更新率 60、没被 `hang_hair` 改；stiffness 从根部 1.0 递减到第 6 粒子 0.206、末端 0.021。这么软的链，−0.004 就会把它拉垂，我们垂下是这组参数的合理结果。
+
+还剩的嫌疑（都没证实）：
+1. 原作的 `m_DistantDisable`（`DynamicBone.cs:131-169`：开着且离镜头超过 `m_DistanceToObject` 就整个不更新）。我们完全没读这两栏。**但若是这个，原作照片不弯只是镜头远，近看也会垂——不能拿它「修」照片**（协调者）。三次想读出这两栏都没印出一行：`--oklib part-list` 的动态骨从基础库重放、一般 CLI 抽取与 `OK_NOCACHE=1` 也一样，诊断加在 `parse_dbones_resolved` 却没被走到，表示这条卡的动态骨设定在更早处已转存。下一步改从原作那边读（GamePoseProbe 的 dynamicbone 行加上这两栏），不要再从 ok-extract 绕。
+2. 粒子 stiffness／elasticity 分布曲线（`m_StiffnessDistrib` 等 AnimationCurve）求值与原作不同：原作若整条接近 1 就是刚性。要验证需在探针里印出原作每个粒子的 `m_Stiffness`。
+
+过程中犯的错：
+- 自己的读卡器启动失败（Live Coding 开着）时，脚本把新出现的 pid 当成自己的，**停掉了 ui-dreamui-ui 的读卡器 84596**；那次重拍作废。脚本改成：有任何实例就等、只认命令行带自己 lane 的、启动失败就停、每次呼叫核对 `answered by`。
+- 建置後无条件 `git restore` 可能抹掉别人的改动 ⇒ 改成档案雜湊等于我存的副本、或 numstat 等于我预期的行数才还原。
+- 临时改动还没写进去（刚还原、或 Edit 的比对不唯一失败）就开了背景测试 ⇒ 执行前先确认 `git diff` 非空／numstat 正确。
+- 用 PowerShell `Out-File -Encoding ascii` 写含中文路径的 Lua，路径变成 `?`、什么都没跑 ⇒ Lua 一律用 Write 工具写，并断言有输出行。
+- 测试编译错三次（类型不在范围、私有栏位）⇒ 先 `cargo test --no-run`。
+- 量测脚本的假零被防呆挡下三次：`panst_check` 找原作卡在 `--reader` 下不印的 PARTLIST（改用 CLOTHESCLIP）、`matcmp` 把 PARTCOLOR 算到上一张卡、`matcmp_shader` 按顺序而不是按部件索引配对。
+- 胡萝卜先后猜过 alpha test 缺失、V 翻转、多出 submesh，全部被读数否定；应该先比关节位置。
+
 ## 2026-12-21 盤查續：即時編輯環境、背景 StripAll、缺件清單，三處都寫出會紅的測試、都修了
 
 接上一條列冊的三項，全部從推測變成證據。另外替身開卡（`oklib::beside_a_stand_in_original_open`）原本漏了一樣：真的原作開卡還會拉起**整個 process** 的「有卡在開」計數（`OpeningGuard`），`gamefs::may_really_open` 據此對**所有執行緒**拒開 view 沒點名的壓縮檔——標成不屬於開卡也躲不掉。替身補上這一樣，前兩條的測試因此更接近真的開卡。
