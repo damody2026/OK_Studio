@@ -2906,7 +2906,7 @@ face_mole = "痣"
 face_makeup = "化妝"
 face_shape_all = "全部變形"
 new_features_note = "臨時歸類 · 待遷移到正式分類"
-new_feature_detail = "臨時入口，還沒有自己的頁面"
+new_feature_detail = "打開這個外掛存在卡裡的欄位"
 new_feature_where = "「{name}」是臨時入口，還沒有自己的頁面；卡片帶著這個外掛的資料時，它的欄位在「配件 › 屬性」的同名分段。"
 face_tab_no_page = "「{name}」在這個版本沒有對應的頁面，上一頁留著。"
 

@@ -170,3 +170,18 @@
 
 截图（本机）：`E:\OpenKoikatsu\Saved\KKMakerLayout\swiss_files_page.png`、`swiss_files_load_parts.png`、`swiss_files_loaded_stale_sliders.png`（修之前：模型已换、滑杆是旧值）。
 补测（同晚，pid 66100，开之前 `game_instances` 确认 E 树没有别人的读卡器）：系統 › 人物檔案 › 載入人物，点 C001 → 脸型滑杆变成 30、35、-25、-40、44、5（就是卡里的值），**滑杆刷新确认**。名牌原本显示人物卡墙那个档案的名字，读进别人后仍是「fin 愛莉希雅1.1」：改成显示目前人物（`Selected` 的姓名，空的才退回档案名），这次显示「Alice」。截图：`E:\OpenKoikatsu\Saved\KKMakerLayout\swiss_files_loaded_sliders_name.png`。
+## 13 个新功能页（2026-12-21 晚）
+
+交接包的新功能 13 张卡原本只是导航占位（点了只亮卡、提示「栏位在配件 › 屬性的同名分段」）。现在每张卡有自己的页：
+
+- `pages.swisseditor.json` 新增「新功能」分类（name_id 就是格子的路由 `reader.page.new_features`，所以格子会亮），13 个子页的 name_id 是各卡的路由 `reader.plugin_group.<key>`，内容是属性面板、只列那个外挂的栏位（`pickers.properties` = `group:reader.plugin_group.<key>`）。
+- `PropertyInScope`：范围字串 `group:<text id>` 只比对属性列的 `group_id`（ok-extract `plugins.rs` 给的分组，13 个 key 与卡片一一对上）。
+- 外壳：点卡片打开该外挂的子页（左边是 13 个外挂的子页列，可以直接换）；格子「新功能」还是打开卡片总览。目前打开哪个外挂页，那张卡就亮（不管从卡片、子页列还是 MCP 打开的）。没有这个分类的页面档时照旧提示。
+- 「膚色覆蓋貼圖」页另外带着覆盖图工具（`skin_overlays`：范本汇出、载入、汇出、清除、每套独立）。
+- 卡片第二行从「臨時入口，還沒有自己的頁面」改成「打開這個外掛存在卡裡的欄位」（三语）。
+
+实测（C000）：材質編輯器 25 项、內衣塑形 292 项，可编辑；眼睛高光抖動「符合 0／2191 項」（这张卡没有这个外挂的资料）；膚色覆蓋貼圖页有覆盖图工具。
+
+另：刚开卡、「整理外觀選項」那几秒，画面上的字会缺字（「身體替」少「換」、镜头栏「全身」以外只剩一个字、右栏 UMG 下拉「c00 性」少「感」），过一会儿自己恢复。UMG 也受影响，是字型快取的事，不是这次改动；早上看到的「新功能卡名第一次显示被截」应该也是同一件事。没有追。
+
+截图（本机）：`E:\OpenKoikatsu\Saved\KKMakerLayout\swiss_nf_material_editor.png`、`swiss_nf_pushup.png`、`swiss_nf_eye_shaking_empty.png`、`swiss_nf_skin_overlay.png`、`swiss_nf_cards_detail_glyph_dropout.png`（新说明＋缺字）。

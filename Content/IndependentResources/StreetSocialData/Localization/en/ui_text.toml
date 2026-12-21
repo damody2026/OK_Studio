@@ -2905,7 +2905,7 @@ face_mole = "Mole"
 face_makeup = "Makeup"
 face_shape_all = "All shapes"
 new_features_note = "Temporary bucket, to move to a proper category"
-new_feature_detail = "Temporary entry, no page of its own yet"
+new_feature_detail = "Opens this plugin's fields stored on the card"
 new_feature_where = "\"{name}\" is a temporary entry with no page of its own yet; when the card carries this plugin's data, its fields are the same-named section of Accessories › Properties."
 face_tab_no_page = "\"{name}\" has no page in this version; the page up stays."
 

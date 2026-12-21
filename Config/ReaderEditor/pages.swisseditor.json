@@ -498,6 +498,129 @@
           "builder": "game_root"
         }
       ]
+    },
+    {
+      "name": "新功能", "name_id": "reader.page.new_features",
+      "subs": [
+        {
+          "name": "材質編輯器", "name_id": "reader.plugin_group.material_editor",
+          "pickers": {
+            "targets": [],
+            "properties": [
+              "group:reader.plugin_group.material_editor"
+            ]
+          }
+        },
+        {
+          "name": "髮飾進階設定", "name_id": "reader.plugin_group.hair_accessory",
+          "pickers": {
+            "targets": [],
+            "properties": [
+              "group:reader.plugin_group.hair_accessory"
+            ]
+          }
+        },
+        {
+          "name": "頭髮陰影色", "name_id": "reader.plugin_group.hair_shadow_color",
+          "pickers": {
+            "targets": [],
+            "properties": [
+              "group:reader.plugin_group.hair_shadow_color"
+            ]
+          }
+        },
+        {
+          "name": "內衣塑形", "name_id": "reader.plugin_group.pushup",
+          "pickers": {
+            "targets": [],
+            "properties": [
+              "group:reader.plugin_group.pushup"
+            ]
+          }
+        },
+        {
+          "name": "骨骼物理", "name_id": "reader.plugin_group.dynamic_bone_editor",
+          "pickers": {
+            "targets": [],
+            "properties": [
+              "group:reader.plugin_group.dynamic_bone_editor"
+            ]
+          }
+        },
+        {
+          "name": "額外飾品", "name_id": "reader.plugin_group.more_accessories",
+          "pickers": {
+            "targets": [],
+            "properties": [
+              "group:reader.plugin_group.more_accessories"
+            ]
+          }
+        },
+        {
+          "name": "飾品狀態", "name_id": "reader.plugin_group.accessory_states",
+          "pickers": {
+            "targets": [],
+            "properties": [
+              "group:reader.plugin_group.accessory_states"
+            ]
+          }
+        },
+        {
+          "name": "飾品狀態同步", "name_id": "reader.plugin_group.accessory_state_sync",
+          "pickers": {
+            "targets": [],
+            "properties": [
+              "group:reader.plugin_group.accessory_state_sync"
+            ]
+          }
+        },
+        {
+          "name": "膚色覆蓋貼圖", "name_id": "reader.plugin_group.skin_overlay",
+          "builder": "skin_overlays",
+          "pickers": {
+            "targets": [],
+            "properties": [
+              "group:reader.plugin_group.skin_overlay"
+            ]
+          }
+        },
+        {
+          "name": "衣物覆蓋貼圖", "name_id": "reader.plugin_group.clothes_overlay",
+          "pickers": {
+            "targets": [],
+            "properties": [
+              "group:reader.plugin_group.clothes_overlay"
+            ]
+          }
+        },
+        {
+          "name": "眼睛開合", "name_id": "reader.plugin_group.eye_control",
+          "pickers": {
+            "targets": [],
+            "properties": [
+              "group:reader.plugin_group.eye_control"
+            ]
+          }
+        },
+        {
+          "name": "眼睛高光抖動", "name_id": "reader.plugin_group.eye_shaking",
+          "pickers": {
+            "targets": [],
+            "properties": [
+              "group:reader.plugin_group.eye_shaking"
+            ]
+          }
+        },
+        {
+          "name": "身體替換", "name_id": "reader.plugin_group.uncensor_selector",
+          "pickers": {
+            "targets": [],
+            "properties": [
+              "group:reader.plugin_group.uncensor_selector"
+            ]
+          }
+        }
+      ]
     }
   ]
 }

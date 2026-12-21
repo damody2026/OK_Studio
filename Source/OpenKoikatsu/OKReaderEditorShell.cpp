@@ -177,6 +177,12 @@ void UOKReaderScreen::SyncEditorShell()
 	if(Tab!=0)bShellNewFeatures=false;
 	if(bShellNewFeatures)Lit=9;
 	SetInt(Editor,TEXT("ActiveCategory"),Lit);
+	// A plugin's page up: its card is the one marked, however the page was opened (a card, the sub-page list, MCP).
+	if(NameId==NewFeaturesRoute&&Categories[Category].Groups.IsValidIndex(Sub))
+	{
+		const FString Key=Categories[Category].Groups[Sub].NameId.RightChop(PluginGroupPrefix.Len());
+		for(int32 I=0;I<UE_ARRAY_COUNT(Features);++I)if(Key==Features[I].Key)SetInt(NewFeatures,TEXT("ActiveFeature"),I);
+	}
 	const bool bFace=!bShellNewFeatures&&NameId==TEXT("reader.page.face");
 	if(FacePage)FacePage->SetShown(bFace);
 	if(NewFeatures)
@@ -232,11 +238,20 @@ void UOKReaderScreen::HandleShellRoute(const FString& Route)
 	}
 	if(Route.StartsWith(PluginGroupPrefix))
 	{
-		// A card of the new-features bucket. The handoff makes these navigation placeholders (its DELIVERY.md); the
-		// reader has no page per plugin either -- a plugin's fields are the same-named section of the 屬性 pages when
-		// the card carries that plugin's data -- so the card is marked and the person is told where they are.
+		// A card of the new-features bucket opens its page: the set's new-features category (pages.swisseditor.json,
+		// name_id reader.page.new_features) has one sub-page per plugin whose name_id is the card's route. Without that
+		// page (another page file) the card is marked and the person is told where the plugin's fields are.
 		const FString Key=Route.RightChop(PluginGroupPrefix.Len());
 		for(int32 I=0;I<UE_ARRAY_COUNT(Features);++I)if(Key==Features[I].Key)SetInt(NewFeatures,TEXT("ActiveFeature"),I);
+		for(int32 I=0;I<Categories.Num();++I)if(Categories[I].NameId==NewFeaturesRoute)
+		{
+			const int32 Group=Categories[I].Groups.IndexOfByPredicate([&Route](const FGroup& Each){return Each.NameId==Route;});
+			if(Group==INDEX_NONE)break;
+			bShellNewFeatures=false;
+			if(Categories[I].Tab!=Tab)ShowTab(Categories[I].Tab);
+			ShowCategory(I,Group);
+			return;
+		}
 		if(UOKCharacterController* G=Controller.Get())
 			G->ScreenNote(41,8.f,FColor::White,OKReaderMsg(TEXT("reader.custom.new_feature_where"),OKReaderArgs(TEXT("name"),OKReaderT(*Route))));
 		return;

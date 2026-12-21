@@ -556,7 +556,13 @@ bool UOKCharacterController::PropertyInScope(const TSharedPtr<FJsonObject>& P) c
   const bool bHairGloss=Key.StartsWith(TEXT("hair.parts."))&&Key.Contains(TEXT(".glossColor."));
   if(IsKksMakerTransform(Key)||bHairGloss)return false;
  }
- for(const FString& Token:PropertyScope)if(Key.Contains(Token,ESearchCase::IgnoreCase)||Label.Contains(Token))return true;
+ for(const FString& Token:PropertyScope)
+ {
+  // `group:<text id>`: one plugin's section (its rows' group_id, ok-extract plugins.rs) -- the editor shell's
+  // new-features pages, one per plugin (pages.swisseditor.json, 2026-12-21).
+  if(Token.StartsWith(TEXT("group:"))){FString GroupId;if(P->TryGetStringField(TEXT("group_id"),GroupId)&&GroupId==Token.RightChop(6))return true;continue;}
+  if(Key.Contains(Token,ESearchCase::IgnoreCase)||Label.Contains(Token))return true;
+ }
  return false;
 }
 void UOKCharacterController::SetPropertyScope(const TArray<FString>& Tokens){
