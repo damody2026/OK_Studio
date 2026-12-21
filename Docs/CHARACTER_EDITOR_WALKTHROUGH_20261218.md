@@ -83,7 +83,8 @@
 | 031／092 臉偏黃、鼻影 | 不是 MaterialEditor：兩張卡的臉部 ME 18 條完全一樣（41 條差的都在頭髮、衣服、配件）。原因是 **KK1 卡（099、097）的臉走了 legacy 近似**：base_kk1 的 `cf_m_face_create` 是 KK 的 `Shader Forge/create_head`，舊程式只認 KKS 的 `Koikano/create_skinface`（日誌 `FACECREATE-REJECT`），legacy 不畫腮紅、唇線、彩繪、痣 ⇒ 099／097 臉偏白、嘴鼻淡；KKS 存的 031／092 是對的那一邊。`525bc2e1a` 已改 `face_create_source.rs`，HEAD 編輯器四張都走 `create_skinface`，031≈099、092≈097（`Saved/EditorWalk1218/repro/shots/faces_head.png`）。17:42 用 HEAD 編輯器帶 `-GameRoot=D:/KoikatuSunshinezz`（`1329c4d79`，不改共用設定）再拍一次，四張都走 `create_skinface`，兩對一致（`Saved/EditorWalk1218/repro/shots/faces_d.png`）。**結案**：12-18 stage 的舊程式讓 KK1 卡臉走 legacy，`525bc2e1a` 已修 |
 | C18 格子標題 | **已修**（`8b7101f5d`）：一行加省略號，不再壓到下一列 |
 | C2 自己的外掛區段被列成未知 | **已複驗**：卡 A 開卡沒有「尚未支援的外掛區段」提示（`plugins.rs` `NOT_A_GAP`） |
-| C10 色碼框 | 未複驗（這輪沒找到合適的色碼框） |
+| C10 色碼框 | **已複驗**（衣服›顏色與設定的 `#E6E6E6FF`）：單擊點進去就全選，打 `#00FF00FF` 直接取代。雙擊仍是「選取點到的那個字」（`#` 不算字，結果 `##00FF00FF`）——那是 Slate／UMG 文字框的標準手勢（DreamGUI `UITextInput::OnPointerDoubleClick`），不改 |
+| B2 換款式耗時（12-21 量） | 031 原作卡換上衣三次：點下到 `OK load3d result` 10.0／6.0 秒，第三次相近。編輯卡片本身 0.1 秒（`OK appearance apply timings` native=81～166 ms），**其餘全是整張重開**：`extract_session` 7.9／4.7 秒、texture_prepare 0.5 秒、遊戲執行緒約 1 秒。重開裡最大的一段是 `base: head textures` 2.2 秒（換的是上衣，頭部照樣重讀：`meshes_for_maindata` 2.3 秒 ×7、`zipmod_one_unity3d_uncached` 0.86 秒 ×15），其次 prefetch 0.73 秒。原作卡沒有可攜快照，所以走不了增量更新（log：`live appearance requires a portable snapshot`）。量測時另有一個 Unreal（e-cardload）在跑，數字受干擾。要再快得動 ok-extract（只重抽換掉的那件），已報協調者待定 |
 | C11 頭髮頁殘留 | **已複驗**（從臉頁切過去）：沒有殘留、沒有「正在建立外觀目錄」 |
 | C12 HairDeck 沒選參考圖 | 12-18 的修正沒生效（按鈕傳的是早已轉成資料夾路徑的 `HairDeckImage`），**已修**（`131944283`）：「請先選一張參考圖」 |
 | C14 光影頁搜尋框 | **已複驗**：它是陰影風格下拉的篩選，提示改成通用的「搜尋（名稱或編號…）」，不是錯放 |
