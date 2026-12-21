@@ -80,8 +80,14 @@
 | B3 格子名稱 | **已複驗**：格子顯示真名（「セーラータイプ · 原始遊戲」）。新 C18：名字長的換三行，壓到下一列縮圖上 |
 | C16 遊戲目錄 | **已複驗**：第二次開 stage 的 `OKGameRoot.ini` 仍是 `D:/KoikatuSunshinezz` |
 | 094 服裝下拉 | **不是 bug，我的錯**：094 只有 4 套，腳本送「服裝 7」被拒，沒讀回應就當成鎖住。重開三次各等 15 秒：busy=false、下拉可用，切第 4 套 7.4 秒。順手修：送不存在的選項時拒絕訊息列出可選值（`16814a0bf`，測試 `Tools/tests/test_ui_set_choice_refusal.lua`） |
-| 031／092 臉偏黃、鼻影 | 不是 MaterialEditor：兩張卡的臉部 ME 18 條完全一樣（41 條差的都在頭髮、衣服、配件）。原因是 **KK1 卡（099、097）的臉走了 legacy 近似**：base_kk1 的 `cf_m_face_create` 是 KK 的 `Shader Forge/create_head`，舊程式只認 KKS 的 `Koikano/create_skinface`（日誌 `FACECREATE-REJECT`），legacy 不畫腮紅、唇線、彩繪、痣 ⇒ 099／097 臉偏白、嘴鼻淡；KKS 存的 031／092 是對的那一邊。`525bc2e1a` 已改 `face_create_source.rs`，HEAD 編輯器四張都走 `create_skinface`，031≈099、092≈097（`Saved/EditorWalk1218/repro/shots/faces_head.png`）。但那次的遊戲目錄是別人設的測試目錄，**下一個整合 stage 用 `D:/KoikatuSunshinezz` 再拍一次才結案** |
-## 隨機開卡 100 張（12-18 02:34～04:00，stage `StudioFull-20261218r`）
+| 031／092 臉偏黃、鼻影 | 不是 MaterialEditor：兩張卡的臉部 ME 18 條完全一樣（41 條差的都在頭髮、衣服、配件）。原因是 **KK1 卡（099、097）的臉走了 legacy 近似**：base_kk1 的 `cf_m_face_create` 是 KK 的 `Shader Forge/create_head`，舊程式只認 KKS 的 `Koikano/create_skinface`（日誌 `FACECREATE-REJECT`），legacy 不畫腮紅、唇線、彩繪、痣 ⇒ 099／097 臉偏白、嘴鼻淡；KKS 存的 031／092 是對的那一邊。`525bc2e1a` 已改 `face_create_source.rs`，HEAD 編輯器四張都走 `create_skinface`，031≈099、092≈097（`Saved/EditorWalk1218/repro/shots/faces_head.png`）。17:42 用 HEAD 編輯器帶 `-GameRoot=D:/KoikatuSunshinezz`（`1329c4d79`，不改共用設定）再拍一次，四張都走 `create_skinface`，兩對一致（`Saved/EditorWalk1218/repro/shots/faces_d.png`）。**結案**：12-18 stage 的舊程式讓 KK1 卡臉走 legacy，`525bc2e1a` 已修 |
+| C18 格子標題 | **已修**（`8b7101f5d`）：一行加省略號，不再壓到下一列 |
+| C2 自己的外掛區段被列成未知 | **已複驗**：卡 A 開卡沒有「尚未支援的外掛區段」提示（`plugins.rs` `NOT_A_GAP`） |
+| C10 色碼框 | 未複驗（這輪沒找到合適的色碼框） |
+| C11 頭髮頁殘留 | **已複驗**（從臉頁切過去）：沒有殘留、沒有「正在建立外觀目錄」 |
+| C12 HairDeck 沒選參考圖 | 12-18 的修正沒生效（按鈕傳的是早已轉成資料夾路徑的 `HairDeckImage`），**已修**（`131944283`）：「請先選一張參考圖」 |
+| C14 光影頁搜尋框 | **已複驗**：它是陰影風格下拉的篩選，提示改成通用的「搜尋（名稱或編號…）」，不是錯放 |
+| C19（新）下拉篩選到 0 項時顯示空白 | **已修**（`46192e8e4`）：目前選的那項一律留在清單最前 |## 隨機開卡 100 張（12-18 02:34～04:00，stage `StudioFull-20261218r`）
 
 - 卡：`D:\KoikatuSunshinezz\UserData\chara\female` 依檔名排序後用 `System.Random(20261218)` 洗牌取前 92 張，加上 `E:\OpenKoikatsu\ref\png` 全部 8 張（不足 20 張）；複製成 `E:\OpenKoikatsu\Saved\Integration-20261217\sweep100\cards\001.png`～`100.png`，清單 `list.json`。
 - 同一個讀卡器連續開、不重啟（每 slot 一個讀卡器，共四趟）。`OK_LOAD_PROFILE=1`；每張記 `open_ms`／`texture_prepare_ms`／`pair_catalogue_ms`、load3d→result、前一張是誰（`rows2.jsonl`；1～26 第一輪沒有 profile，在 `rows.jsonl`）。
