@@ -211,6 +211,37 @@ Widget Root : ui.FillParent {
         }
     }
 
+    // The kind window (the original maker's type-select window): a picker opened from a page row -- head kind, eyebrow,
+    // eyeline, mole... -- lists its kinds here, beside the page over the view, instead of pushing the page's rows down.
+    // Code fills KindTitle and KindScroll and shows it (UOKReaderScreen::KindRowsInto); a page change empties and hides
+    // it. 480 wide (the original's 456 rows plus padding), from under the notice to above the camera bar.
+    Widget KindWindow {
+        Shown = false
+        AnchorData.AnchorMin = (0, 1)
+        AnchorData.AnchorMax = (0, 1)
+        AnchorData.Pivot = (0, 1)
+        AnchorData.AnchoredPosition = (612, -150)
+        AnchorData.SizeDelta = (480, 840)
+        + Overlay { }
+        RectBlock KindFace : ui.Panel {
+            BodyColor = @ui.Surface
+            BorderColor = @ui.InkSoft
+            @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill }
+        }
+        VerticalBox KindBody {
+            Padding = (12, 10, 8, 12)
+            Spacing = 8
+            @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill }
+            Text KindTitle : CjkTitle {
+                Text = ""
+                @slot HorizontalAlignment = Fill
+            }
+            Native.ScrollBox KindScroll : ScrollLook {
+                @slot { HorizontalAlignment = Fill  SizeRule = Fill }
+            }
+        }
+    }
+
     // The loaded card's name, above the camera bar at the right of the view.
     Widget NamePlate {
         AnchorData.AnchorMin = (1, 0)

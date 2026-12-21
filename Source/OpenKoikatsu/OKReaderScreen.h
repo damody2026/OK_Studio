@@ -245,6 +245,13 @@ public:
 	void TickColourWindow();
 	// Where a page puts what belongs in the colour window (a colour's transparency): the window while it is open, else Page.
 	UDreamWidget* ColourRowsInto(UDreamWidget* Page) const{return ColourHost&&ColourWindow&&ColourWindow->GetShown()?ColourHost.Get():Page;}
+	// The kind window of the sets that have one (swisseditor: the original maker's type-select window, beside the page
+	// over the view): a picker opened from a page row (head kind, eyebrow, eyeline...) lists its kinds there instead of
+	// under the row. Every other set has none and the kinds go on the page as before.
+	UPROPERTY() TObjectPtr<UDreamWidget> KindWindow;
+	UPROPERTY() TObjectPtr<UDreamWidget> KindTitle;
+	UPROPERTY() TObjectPtr<UDreamScrollBox> KindScroll;
+	UDreamWidget* KindRowsInto(UDreamWidget* Page,const FString& Title);
 	void FitFloatingWindows();
 	UPROPERTY() TObjectPtr<UDreamScrollBox> MakerSubMenu;
 	// The viewport size Layout() last ran for (FStyle::CameraBarEnd depends on the canvas's width).
@@ -369,8 +376,9 @@ public:
 	// The 3D view between the two panels in viewport pixels (the screen canvas is 1080 design pixels high): what the HUD
 	// draws there (the height ruler) stays clear of the panels. False before the screen is laid out.
 	bool ViewSpan(const FVector2D& ViewportSize,float& OutLeft,float& OutRight,float& OutTop,float* OutBottom=nullptr) const;
-	// The colour window is open (KK / KKS): the HUD's height ruler, which DreamGUI does not draw over, stays off it.
-	bool IsColourWindowOpen() const{return ColourWindow&&ColourWindow->GetShown();}
+	// The colour window (KK / KKS) or the kind window (swisseditor) is open: the HUD's height ruler, which DreamGUI does
+	// not draw over, stays off it.
+	bool IsColourWindowOpen() const{return (ColourWindow&&ColourWindow->GetShown())||(KindWindow&&KindWindow->GetShown());}
 
 protected:
 	virtual void NativeOnInitialized() override;

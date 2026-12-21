@@ -1893,7 +1893,7 @@ void UOKReaderScreen::BuildBaseCategories()
 										MakerFacePicker=MakerFacePicker==Target?FString():Target;
 										ShowCategory(Category,Sub);
 									}))Button->PathName=TEXT("maker.asset.")+Target;
-									if(MakerFacePicker==Target&&Weak->AppearanceTargetKey==Target)Mirror(Weak->AppearancePanel.Get(),Page,false);
+									if(MakerFacePicker==Target&&Weak->AppearanceTargetKey==Target)Mirror(Weak->AppearancePanel.Get(),KindRowsInto(Page,Caption),false);
 								}
 								if(bEyeLine)BuildMakerRgb(Page,TEXT("face.eyelineColor"),{},TEXT("reader.prop.eyelineColor"));
 								if(bEyebrow)
@@ -2046,8 +2046,8 @@ void UOKReaderScreen::BuildBaseCategories()
 									}))Button->PathName=TEXT("maker.face.")+Target;
 									if(MakerFacePicker==Target&&Weak->AppearanceTargetKey==Target)
 									{
-										if(Target==TEXT("mole_layout"))Mirror(Weak->AppearanceGrid.Get(),Page,false);
-										else Mirror(Weak->AppearancePanel.Get(),Page,false);
+										if(Target==TEXT("mole_layout"))Mirror(Weak->AppearanceGrid.Get(),KindRowsInto(Page,Caption),false);
+										else Mirror(Weak->AppearancePanel.Get(),KindRowsInto(Page,Caption),false);
 									}
 								};
 								Picker(TEXT("mole"),TEXT("reader.appearance.mole"));
@@ -2128,7 +2128,7 @@ void UOKReaderScreen::BuildBaseCategories()
 									MakerFacePicker=MakerFacePicker==TEXT("body_detail")?FString():TEXT("body_detail");
 									ShowCategory(Category,Sub);
 								}))Button->PathName=TEXT("maker.body.detail_kind");
-								if(MakerFacePicker==TEXT("body_detail"))Mirror(Weak->AppearancePanel.Get(),Page,false);
+								if(MakerFacePicker==TEXT("body_detail"))Mirror(Weak->AppearancePanel.Get(),KindRowsInto(Page,Caption),false);
 								BuildMakerRate(Page,TEXT("body.detailPower"),TEXT("reader.prop.detailPower"));
 								BuildMakerRgb(Page,TEXT("body.skinMainColor"),{},TEXT("reader.prop.skinMainColor"));
 								BuildMakerRgb(Page,TEXT("body.skinSubColor"),{},TEXT("reader.prop.skinSubColor"));
@@ -2208,7 +2208,7 @@ void UOKReaderScreen::BuildBaseCategories()
 												Image->SetBrush(Brush);
 											}
 										}
-									if(MakerFacePicker==Key)Mirror(Owner->AppearancePanel,Page,false);
+									if(MakerFacePicker==Key)Mirror(Owner->AppearancePanel,KindRowsInto(Page,Label),false);
 								};
 								Picker(TEXT("head"),TEXT("reader.sub.maker_head_kind"));
 								if(UOKDreamControl* Reset=MakeOwnButton(Page,OKReaderT(TEXT("reader.sub.maker_face_preset")),
@@ -2815,6 +2815,10 @@ void UOKReaderScreen::ClearPage()
 	// The colour window belongs to the page that filled it.
 	if(ColourHost)for(UDreamWidget* W:TArray<UDreamWidget*>(ColourHost->GetChildren()))if(IsValid(W))W->DestroyWidget();
 	if(ColourWindow)ColourWindow->SetShown(false);
+	// So does the kind window.
+	if(UDreamWidget* Kinds=KindScroll?KindScroll->GetContentNode():nullptr)
+		for(UDreamWidget* W:TArray<UDreamWidget*>(Kinds->GetChildren()))if(IsValid(W))W->DestroyWidget();
+	if(KindWindow)KindWindow->SetShown(false);
 	ShownPageHeight=-1.f;
 	for(UOKDreamControl* B:SubButtons)if(IsValid(B))B->DestroyWidget();
 	SubButtons.Reset();

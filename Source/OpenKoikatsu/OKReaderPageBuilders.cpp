@@ -25,6 +25,7 @@
 #include "Controls/DreamButton.h"
 #include "Controls/DreamDropdown.h"
 #include "Controls/DreamSlider.h"
+#include "Controls/DreamScrollBox.h"
 #include "Controls/DreamRadioButton.h"
 #include "Core/Components/DreamImage.h"
 #include "Components/TextBlock.h"
@@ -245,6 +246,17 @@ void UOKReaderScreen::BuildMakerRgb(UDreamWidget* Page,const FString& Key,const 
 
 // The colour window shows ColourHsv: the square in the hue it has (white, the hue, black, black at its corners: value
 // times a mix of white and the hue), the marks where the colour is, the colour itself and its hex code.
+UDreamWidget* UOKReaderScreen::KindRowsInto(UDreamWidget* Page,const FString& Title)
+{
+	UDreamWidget* Host=KindWindow&&KindScroll?KindScroll->GetContentNode():nullptr;
+	if(!Host)return Page;
+	// One picker at a time (each row toggles MakerFacePicker / MakerEyePicker): what an earlier row put there goes.
+	for(UDreamWidget* W:TArray<UDreamWidget*>(Host->GetChildren()))if(IsValid(W))W->DestroyWidget();
+	if(KindTitle)if(UDreamText* Text=Cast<UDreamText>(KindTitle->GetVisual()))Text->SetText(FText::FromString(Title));
+	KindWindow->SetShown(true);
+	return Host;
+}
+
 void UOKReaderScreen::RefreshColourWindow()
 {
 	if(!ColourHsv||!ColourWindow||!ColourWindow->GetShown())return;
@@ -413,7 +425,7 @@ void UOKReaderScreen::BuildMakerEyePage(UDreamWidget* Page)
 					FDreamUIImageBrush Brush=Image->GetBrush();Brush.SetResourceObject(Texture);Image->SetBrush(Brush);
 				}
 			}
-		if(MakerEyePicker==Kind&&G->AppearanceTargetKey==Target)Mirror(G->AppearancePanel,Page,false);
+		if(MakerEyePicker==Kind&&G->AppearanceTargetKey==Target)Mirror(G->AppearancePanel,KindRowsInto(Page,Caption),false);
 	};
 	Picker(TEXT("eye_white"),TEXT("reader.appearance.eye_white"));
 	BuildMakerRgb(Page,TEXT("face.whiteBaseColor"),{},TEXT("reader.pupil.white_main"));
@@ -544,8 +556,8 @@ void UOKReaderScreen::BuildMakerFaceAsset(UDreamWidget* Page,const FString& Targ
 	}))Button->PathName=TEXT("maker.face.")+Target;
 	if(MakerFacePicker==Target&&G->AppearanceTargetKey==Target)
 	{
-		if(Target.Contains(TEXT("_layout")))Mirror(G->AppearanceGrid.Get(),Page,false);
-		else Mirror(G->AppearancePanel.Get(),Page,false);
+		if(Target.Contains(TEXT("_layout")))Mirror(G->AppearanceGrid.Get(),KindRowsInto(Page,Caption),false);
+		else Mirror(G->AppearancePanel.Get(),KindRowsInto(Page,Caption),false);
 	}
 }
 

@@ -137,3 +137,14 @@
 - 顺手：swisseditor 的进度条跑马灯跑出框外压到左页／右栏（KK／KKS 早上修过的同一件事），`DUI/Custom/ReaderScreen.dui` 的 `BusyBar` 加 `Clipping = ClipToBounds`，`build_reader_ui.lua --set Custom --only WBP_ReaderScreen` 结束码 0。classic／swiss／industrial 的 `BusyBar` 也没有裁切，没动。
 
 截图（本机）：`E:\OpenKoikatsu\Saved\KKMakerLayout\swiss_material_clothes.png`、`swiss_material_accessory.png`、`swiss_material_hair_empty.png`、`swiss_material_skin_button.png`。
+## 种类视窗（2026-12-21 晚）
+
+原作捏人点「○○の種類」会在参数面板旁边开一个种类选择窗。读卡器原本把种类格子展开在页面里那一行下面（KK／KKS 也是），后面的行被整个往下推。swisseditor 现在有自己的种类窗：
+
+- `DUI/Custom/ReaderScreen.dui` 新增 `KindWindow`（`KindTitle` + `KindScroll`），在页面右边、3D 画面上（x 612、提示列下面到镜头栏上面，480×840）。
+- `UOKReaderScreen::KindRowsInto(Page, Title)`：有种类窗的 UI set 把格子放进窗里（标题是那一行的字，例如「頭部種類 — Head Mod」），没有的照旧放进页面。六处从页面行开种类的地方都改走它（头部种类、特殊表现种类、眉毛、上下眼线、唇线、眼白／瞳孔等眼睛种类、痣与彩绘的种类和位置、身体皮肤细节）。
+- 同一时间只有一个种类在窗里；再按一次那一行就关；换子页、换分类时窗清空、隐藏（`ClearPage`）。
+- 窗开着时 HUD 的身高标尺不画（和颜色窗一样，`IsColourWindowOpen` 也看种类窗）。
+- KK／KKS 没有这个节点，行为不变。头发／衣服／饰品的瑞士页面本来就把种类格子直接摆在页上（不是点开的），没动。
+
+截图（本机）：`E:\OpenKoikatsu\Saved\KKMakerLayout\swiss_kind_head.png`（头部种类）、`swiss_kind_eyebrow.png`（眉毛种类）、`swiss_kind_closed.png`（再按一次关掉）、`swiss_kind_loading_busy_clipped.png`（进度条跑马灯裁在框里）。`swiss_kind_head_before_ruler.png` 是修标尺之前。
