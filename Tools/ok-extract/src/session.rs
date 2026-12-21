@@ -3171,6 +3171,7 @@ impl OkSession {
     pub(crate) fn prepare_shape_live_oracle(&mut self,body:&[f32],face:&[f32]) {self.apply_shape_impl(body,face,true,true,false);}
 
     fn apply_shape_impl(&mut self, body: &[f32], face: &[f32],live:bool,defer_dynamics:bool,reuse_preparation:bool) {
+        let height_changed = live && self.shape_body.first() != body.first();
         let same_face=live&&self.shape_face==face;
         let previous_head_scale=self.body_shaped.as_ref().and_then(|s|s.world_tf("cf_s_head")).map(|m|crate::shape::world_scale(&m));
         self.shape_body = body.to_vec();
@@ -3335,6 +3336,11 @@ impl OkSession {
         }
         // Animator will publish the changed pose and physics once this frame.
         drop(references_trace);
+        if height_changed && !defer_dynamics {
+            if let (Some(runtime), Some(sk)) = (&mut self.body_dynamic_runtime, &mut self.body_skel) {
+                runtime.reanchor_breasts(sk);
+            }
+        }
         if defer_dynamics {return;}
         self.update_body_dynamics(0.0);
         self.update_clothes_dynamics(0.0);
@@ -10086,4 +10092,42 @@ mod eye_white_rig_input {
             }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires Demo/C050 and base_v1"]
+fn live_height_follows() {
+    std::env::set_var("OK_SKELMESH","0");
+    let card=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/CharacterCards/Demo/C050.png");
+    let mut s=crate::oklib::open_test_card(&card,0).unwrap();
+    s.external_animation=Some(true);
+    let mut body=s.shape_body.clone();
+    let face=s.shape_face.clone();
+    let mut samples = Vec::new();
+    for (h,live) in [(0.,false),(1.,true),(0.,true),(1.,false)] {
+        body[0]=h;
+        if live {s.apply_shape_live(&body,&face)} else {s.apply_shape(&body,&face)}
+        s.skin_all();
+        let sk=s.body_skel.as_ref().unwrap();
+        let y=|n:&str| sk.world_tf(n).unwrap()[1][3];
+        let mut sum=0.;
+        let mut weight=0.;
+        for p in s.parts.iter().filter(|p|p.skel_kind==1 && p.role=="body") {
+            for ((v,ids),ws) in p.positions.iter().zip(&p.bone_idx).zip(&p.weights) {
+                for (&id,&w) in ids.iter().zip(ws) {
+                    if w>0. && sk.names[id as usize].contains("bust") {sum+=v[1]*w;weight+=w;}
+                }
+            }
+        }
+        assert!(weight > 0. && s.body_dynamic_runtime.is_some());
+        samples.push([y("cf_j_spine03"), y("cf_j_bust03_L"), y("cf_j_bust03_R"), sum / weight]);
+        eprintln!("h={h} live={live} spine={} L={} R={} mesh={} weight={weight} physics={}",y("cf_j_spine03"),y("cf_j_bust03_L"),y("cf_j_bust03_R"),sum/weight,s.body_dynamic_runtime.is_some());
+    }
+    for (actual, reference) in [(samples[1], samples[3]), (samples[2], samples[0])] {
+        for (value, expected) in actual.into_iter().zip(reference) {
+            assert!((value - expected).abs() < 0.01, "live {actual:?} vs rebuilt {reference:?}");
+        }
+    }
+    assert!(samples[1][0] - samples[0][0] > 0.15);
 }

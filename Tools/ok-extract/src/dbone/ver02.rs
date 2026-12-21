@@ -299,6 +299,23 @@ impl BodyDynamicRuntime {
         }
         skel.rebuild_worlds();
     }
+    // Static edits have no simulation time. Carry both Verlet samples with the
+    // posed anchor so resizing contributes neither lag nor a velocity impulse.
+    pub(crate) fn reanchor_breasts(&mut self, skel: &mut Skeleton) {
+        for chain in &mut self.chains {
+            if !chain.enabled || !matches!(chain.kind, Some(0 | 1)) { continue; }
+            chain.init_transforms(skel);
+            let Some(anchor) = chain.particles.first() else { continue };
+            let Some(id) = anchor.id else { continue };
+            let delta = vsub(parts_pos(&skel.tfs, id), anchor.pos);
+            for p in &mut chain.particles {
+                p.pos = vadd(p.pos, delta);
+                p.prev = vadd(p.prev, delta);
+            }
+            chain.previous = parts_pos(&skel.tfs, chain.root);
+        }
+    }
+
     pub(crate) fn refresh_breast_references(&mut self,fresh:Self) {
         // ResetPosition rebuilds breast reference locals/parameters after shape
         // changes. It does not clear particle history or rebuild hip chains.

@@ -1,3 +1,9 @@
+## 2026-12-19 人物编辑器调整身高时胸部停在旧高度
+
+静态预览的实时捏人路径会更新 Ver02 参考骨骼，随后以 dt=0 写回姿势。物理粒子仍在旧世界坐标，零时间步不会让 PhysX 求解到新高度。仅在静态实时身高变化时，按两侧各自第一颗粒子的骨骼锚点位移平移当前与上一帧粒子位置，并同步链根历史位置。保留速度和计时，动画延迟求解路径不变。
+
+本机 Demo/C050、服装 0，运行 cargo test -j 8 --manifest-path Tools/ok-extract/Cargo.toml --release --lib live_height_follows -- --ignored --nocapture。身高 0→1，脊柱上移 199.88 mm。与按身高 1 重新初始化相比，左右 cf_j_bust03 高度误差各从 199.17 降至 1.66 mm，身体网格按 bust 骨权重计算的平均高度误差从 146.55 降至 1.29 mm。调回 0 后三项与起点一致。10 mm 回归阈值用于区分上述两组读数，旧数据三项失败，新数据通过。UE5.8 人物编辑器同卡侧视图 0→1→0.5 复核上衣和胸部轮廓跟随。只验证这张卡的静态编辑。
+
 ## 2026-12-18 PowerShell 的 `cd` 不會改 .NET 的工作目錄：`[IO.File]::WriteAllText` 用相對路徑寫到了**另一棵樹**
 
 `cd C:\portable\OpenKoikatsu` 之後 `[IO.File]::ReadAllText('Source/OpenKoikatsu/OKReaderScreen.cpp')` 讀到的是
