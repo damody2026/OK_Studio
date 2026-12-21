@@ -110,6 +110,12 @@ namespace OKReaderUi
 		// The camera bar's right edge. 0 runs it to 16 clear of the right panel; a set whose name plate sits at the foot
 		// of the view (the original's) stops it short of the plate.
 		float CameraBarEnd = 0.f;
+		// The notice and progress bar's width. 0 spans them across the 3D view under the outfit selector (and pushes the
+		// framing down while the notice shows); above 0 they sit this wide in the top-right corner, NoticeRightGap clear
+		// of the right panel, beside the head instead of over the face (KK / KKS, 2026-12-21). Their top is still
+		// NoticeTop, and the .dui anchors them to the top-right corner.
+		float NoticeWidth = 0.f;
+		float NoticeRightGap = 12.f;
 	};
 
 	struct FSet

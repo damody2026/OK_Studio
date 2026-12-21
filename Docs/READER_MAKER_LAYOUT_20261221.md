@@ -64,7 +64,7 @@
 | 右栏 | KK x 1728 宽 192，y 24–1080；KKS x 1690 宽 230，y 48–1050 | KK 388 宽、KKS 356 宽，y 64–1080 | KK x 1728 宽 192，y 48–1080；KKS x 1690 宽 230，y 48–1050 | KK 顶端低 24（见下）；KKS 对齐 |
 | 角色名 | (1108,997) 512×64 | 贴右栏左边、y ≈955 | (1108,997) 512×64 | 对齐 |
 | 镜头栏 | 原作没有 | 两栏之间整宽 | x 624–1100（停在名牌左边），y ≈1006–1068 | 自有功能 |
-| 提示列／进度条 | 原作没有 | 顶端 y 12，盖住服装选择 | 服装选择下方 y 74（KK）／92（KKS） | 自有功能 |
+| 提示列／进度条 | 原作没有 | 顶端 y 12，盖住服装选择 | 右上角、右栏左边 12、y 56 起，宽 420（见文末「提示移到右上角」） | 自有功能 |
 
 ## 还差什么、为什么
 
@@ -82,3 +82,21 @@
 - `Tools\build_reader_ui.lua --set ReaderKK`、`--set ReaderKKS`：结束码 0（各 20 个 widget）；改 `Slider.dui` 后 `--only WBP_OKSlider` 再编，结束码 0。日志 `E:\OpenKoikatsu\Saved\KKMakerLayout\compile-ReaderKK.log` 等。
 - `OpenKoikatsuEditor`、`OpenKoikatsu` 两个目标 Development 建置结束码 0（最后一轮在所有 C++ 改动之后）。
 - 读卡器实机：KK、KKS 各在 1920×1080 与 2560×1440 开卡截图，右栏滑杆、表情下拉、档案钮都在。其他 UI set 没有开来看；它们的样式值全是默认（与改前写死的数一样）。
+
+## 提示移到右上角（2026-12-21 下午，使用者的决定）
+
+使用者：「這些訊息提示可以移動到右上角的空白 才不會檔住臉」。原先进度条和结果提示横跨两栏之间（KKS 1920×1080 下 x≈624–1673、y≈92–200），正好压在「全身」取景的脸上。
+
+- 新增 `OKReaderUi::FStyle::NoticeWidth`（默认 0＝维持横跨 3D 画面）与 `NoticeRightGap`（12）。大于 0 时 `UOKReaderScreen::Layout()` 把 `Notice`、`Busy` 定为这个宽度、右缘距右栏 `NoticeRightGap`；提示出现时也不再把取景往下推（`UOKReaderScreen::ViewSpan`）。
+- `kk`、`kks` 设 `NoticeWidth = 420`、`NoticeTop = -56`（「介面風格」下拉底边 y 48 再往下 8）；两套 `ReaderScreen.dui` 的 `Notice`／`Busy` 改锚右上角 (1,1)、pivot (1,1)。
+- 「服裝 1」下面那块空框是 `OutfitBar` 的底板比内容高（KK 62、KKS 80，下拉只要 36＋上下各 6）：两套改成 48 高，底板刚好包住下拉。
+- 其他 UI set 的 `NoticeWidth` 是 0，行为不变。
+
+实测位置（1920 画布）：KKS 进度条／提示 x 1258–1678、y 56 起；KK x 1296–1716、y 56 起（右栏 1728）；两者都在头部右边，不碰右栏、不碰脸。2560×1440 画布相同。截图：
+
+- `E:\OpenKoikatsu\Saved\KKMakerLayout\corner_kks_1920_open.png`（开卡中，进度条＋「已載入3D」）
+- `E:\OpenKoikatsu\Saved\KKMakerLayout\corner_kk_1920_switch.png`、`corner_kks_1920_switch.png`（换 UI 的提示）
+- `E:\OpenKoikatsu\Saved\KKMakerLayout\corner_kks_2560_open.png`（开卡后两行的缺 mod 提示）
+- `E:\OpenKoikatsu\Saved\KKMakerLayout\corner_kk_2560_switch.png`、`corner_kks_2560_switch.png`
+
+验证：两套 `ReaderScreen.dui` `dui check` 0 错；`build_reader_ui --only WBP_ReaderScreen` 两套结束码 0；`OpenKoikatsuEditor`、`OpenKoikatsu` 建置结束码 0。

@@ -101,7 +101,7 @@ Widget Root : ui.FillParent {
         AnchorData.AnchorMax = (0, 1)
         AnchorData.Pivot = (0, 1)
         AnchorData.AnchoredPosition = (632, -4)
-        AnchorData.SizeDelta = (208, 80)
+        AnchorData.SizeDelta = (208, 48)
         + Overlay { }
         RectBlock OutfitFace : ui.Plate : ui.FillSlot
         VerticalBox OutfitBarHost : ui.FillSlot {
@@ -132,11 +132,11 @@ Widget Root : ui.FillParent {
     // What the controller reports (loaded, saved, a mod missing...), under the camera bar; hidden with nothing to say.
     // Code keeps it between the panels, sizes it to its lines and colours it after the latest report.
     Widget Notice {
-        AnchorData.AnchorMin = (0, 1)
+        AnchorData.AnchorMin = (1, 1)
         AnchorData.AnchorMax = (1, 1)
-        AnchorData.Pivot = (0.5, 1)
-        AnchorData.AnchoredPosition = (80, -92)
-        AnchorData.SizeDelta = (-1000, 44)
+        AnchorData.Pivot = (1, 1)
+        AnchorData.AnchoredPosition = (-242, -56)
+        AnchorData.SizeDelta = (420, 44)
         + Overlay { }
         RectBlock NoticeFace : ui.Plate : ui.FillSlot
         Text NoticeText : CjkLabel {
@@ -148,14 +148,15 @@ Widget Root : ui.FillParent {
     }
 
     // Any action the person started that has run longer than half a second (OKBusyProgress.h): what it is doing and
-    // how far along. Code shows it, keeps it between the panels and moves the notice down out of its way. Both hang
-    // under the outfit selector (top 4, 80 high), which the original keeps alone at the top of the view.
+    // how far along. Code shows it and moves the notice down out of its way. Both sit in the top-right corner, under
+    // the interface dropdown and 12 clear of the right panel (FStyle::NoticeWidth sizes them), beside the head and not
+    // over the face (2026-12-21, the person's call).
     Widget Busy {
-        AnchorData.AnchorMin = (0, 1)
+        AnchorData.AnchorMin = (1, 1)
         AnchorData.AnchorMax = (1, 1)
-        AnchorData.Pivot = (0.5, 1)
-        AnchorData.AnchoredPosition = (80, -92)
-        AnchorData.SizeDelta = (-1000, 58)
+        AnchorData.Pivot = (1, 1)
+        AnchorData.AnchoredPosition = (-242, -56)
+        AnchorData.SizeDelta = (420, 58)
         + Overlay { }
         RectBlock BusyFace : ui.Plate : ui.FillSlot
         VerticalBox BusyBody {

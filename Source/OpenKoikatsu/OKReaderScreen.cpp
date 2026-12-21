@@ -4831,8 +4831,8 @@ bool UOKReaderScreen::ViewSpan(const FVector2D& ViewportSize,float& OutLeft,floa
 	const auto& Style=OKReaderUi::Active().Style;
 	OutTop=(20.f+(Style.bMakerLayout?0.f:Style.CameraBarHeight))*Scale;
 	if(OutBottom)*OutBottom=ViewportSize.Y-(Style.bMakerLayout?(Style.CameraBarHeight+24.f)*Scale:0.f);
-	// And below the notice while it shows.
-	if(Notice&&bNoticeShown&&!ShownNotice.IsEmpty())OutTop+=(Notice->GetHeight()+8.f)*Scale;
+	// And below the notice while it shows (unless it sits in the corner beside the head).
+	if(Style.NoticeWidth<=0.f&&Notice&&bNoticeShown&&!ShownNotice.IsEmpty())OutTop+=(Notice->GetHeight()+8.f)*Scale;
 	return OutRight>OutLeft;
 }
 
@@ -4872,6 +4872,14 @@ void UOKReaderScreen::Layout()
 	}
 	if(NamePlate)NamePlate->SetHorizontalAnchoredPosition(Style.NamePlateX>0.f?Style.NamePlateX:-(RightWidth+16.f));
 	if(OutfitBar)OutfitBar->SetHorizontalAnchoredPosition(Style.OutfitX>0.f?Style.OutfitX:LeftWidth+16.f);
+	if(Style.NoticeWidth>0.f)
+	{
+		// A corner set: both hang beside the right panel, the .dui anchoring them to the top-right corner.
+		const float X=-(RightWidth+Style.NoticeRightGap);
+		if(Notice){Notice->SetSizeDelta(FVector2D(Style.NoticeWidth,Notice->GetSizeDelta().Y));Notice->SetHorizontalAnchoredPosition(X);ShownNotice.Reset();}
+		if(Busy){Busy->SetSizeDelta(FVector2D(Style.NoticeWidth,Busy->GetSizeDelta().Y));Busy->SetHorizontalAnchoredPosition(X);ShownBusy.Reset();}
+		return;
+	}
 	// The notice spans the 3D view as the camera bar does; its height follows its lines (TickNotice).
 	if(Notice){Notice->SetSizeDelta(FVector2D(-(LeftWidth+RightWidth+32.f),Notice->GetSizeDelta().Y));Notice->SetHorizontalAnchoredPosition((LeftWidth-RightWidth)*.5f);ShownNotice.Reset();}
 	// The progress bar spans the 3D view like the notice, and sits where the notice sits when there is no bar.
