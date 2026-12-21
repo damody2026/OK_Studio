@@ -171,14 +171,15 @@ namespace OKReaderUi
 			{
 				// The character editor shell of the UI handoff of 2026-12-20 (E:/OpenKoikatsu/ref/UI_handoff_20261220.zip,
 				// Docs/DEPLOY_REPORT_UI_20261221.md): KK's maker layout -- eight tiles on top, the page on the left, the
-				// tools on the right -- in the Swiss paper / ink / red. Its routes are pages.swiss.json's name_ids, so it
-				// reads those pages. The page region is 604 wide and the right panel 192, both fixed by the shell.
+				// tools on the right -- in the Swiss paper / ink / red. Its routes are pages.swiss.json's name_ids, and its
+				// face is pages.maker.json's 18 pages, one per face tab (pages.swisseditor.json, 2026-12-21). The page
+				// region is 604 wide and the right panel 192, both fixed by the shell.
 				FSet& Each = Out.AddDefaulted_GetRef();
 				Each.Name = TEXT("swisseditor");
 				Each.Label = TEXT("瑞士人物編輯器");
 				Each.About = TEXT("上方八格主分類、左側子頁與參數、右側確認操作面板；紙與墨加一點紅（2026-12-20 交接包）。");
 				Each.Content = TEXT("Custom");
-				Each.PagesFile = TEXT("ReaderEditor/pages.swiss.json");
+				Each.PagesFile = TEXT("ReaderEditor/pages.swisseditor.json");
 				FStyle& Style = Each.Style;
 				Style.LeftWidth = 604.f;
 				Style.LeftMin = 604.f;
@@ -201,6 +202,8 @@ namespace OKReaderUi
 				Style.FrameDistance = 1.3f;
 				// She stood in the middle of the window, half behind the 604-wide page (2026-12-21): in the middle of the view.
 				Style.bCenterInView = true;
+				// Its face is the maker's 18 pages, one per face tab (pages.swisseditor.json).
+				Style.bMakerFacePages = true;
 				// The interface dropdown sat on the right panel's title: left of the panel, in the 3D view's top corner.
 				Style.UiSwitchRight = 204.f;
 			}

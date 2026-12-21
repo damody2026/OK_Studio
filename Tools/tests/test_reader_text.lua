@@ -103,7 +103,7 @@ local function asked_ids()
     end
   end
   walk("Source/OpenKoikatsu")
-  for _, file in ipairs({ "Config/ReaderEditor/pages.json", "Config/ReaderEditor/pages.swiss.json", "Config/ReaderEditor/pages.maker.json" }) do
+  for _, file in ipairs({ "Config/ReaderEditor/pages.json", "Config/ReaderEditor/pages.swiss.json", "Config/ReaderEditor/pages.maker.json", "Config/ReaderEditor/pages.swisseditor.json" }) do
     local text = read(file) or ""
     for id in text:gmatch('"name_id"%s*:%s*"([^"]+)"') do note(id, file) end
     for id in text:gmatch('"label_id"%s*:%s*"([^"]+)"') do note(id, file) end

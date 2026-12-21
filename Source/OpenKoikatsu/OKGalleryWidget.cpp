@@ -427,7 +427,8 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	StylePoseButton(ShapeLoadButton);
 
 	auto* SwitchSize = WidgetTree->ConstructWidget<USizeBox>();
-	SwitchSize->SetWidthOverride(190.f);
+	// 230: at 190 the longest set name (瑞士人物編輯器, 16 pt) lost its last character under the arrow (2026-12-21).
+	SwitchSize->SetWidthOverride(230.f);
 	SwitchSize->SetHeightOverride(40.f);
 	auto* SwitchSlot = Layers->AddChildToOverlay(SwitchSize);
 	SwitchSlot->SetHorizontalAlignment(HAlign_Right);

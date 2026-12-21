@@ -118,3 +118,11 @@
 - **人物在可见区置中**：新的 `UOKViewCenterModifier`（相机 modifier，`FMinimalViewInfo::OffCenterProjectionOffset`）把画面中心横向移到左页与右栏之间的中点（`FStyle::bCenterInView`，只有 swisseditor 开）。只平移影像，镜头绕的还是她、距离不变；纵向不动（提示出现时可见区顶端会变，画面不跟着跳）。实测她的中线 x≈1164，可见区 604–1728 的中点 1166。
 
 截图（本机）：`E:\OpenKoikatsu\Saved\KKMakerLayout\swiss_before_1920.png`、`swiss_after_1920.png`、`swiss_after_2560.png`。
+## 脸部 18 个页签各有自己的页（2026-12-21 晚，协调者同意的做法）
+
+- 页面定义：新增 `Config/ReaderEditor/pages.swisseditor.json`＝`pages.swiss.json` 的分类，脸部换成 `pages.maker.json` 的 18 个子页（全體、Head、耳朵、下顎、臉頰、眉毛、上睫毛、下睫毛、眼型、Eyes 2、眼睛、Eye Overlays、鼻子、嘴巴、Mouth 2、痣、化妝、全部變形），和交接包脸部页 18 个页签同序。`pages.swiss.json` 仍给 swiss（瑞士風格）用，没动。这份是拼出来的：改那两份的脸部或其他分类时要跟着改。
+- `OKReaderEditorShell.cpp` 的 `FaceTabs`：18 个页签一对一对到上面 18 页；「化妝」现在有页，不再只是提示。
+- 只在 KK／KKS 版面才出现的脸部专属东西，拆成独立开关 `FStyle::bMakerFacePages`（swisseditor 开）＋ `FStyle::MakerFace()`：脸型名称与骨骼名称用原作的叫法、左右眼复制写进卡片、瞳孔覆盖贴图的「每套服装分开」开关、专用挑选器换目标时清掉搜寻字。版面相关的（图示列、右栏预览面板、镜头栏位置、档案窗）仍只看 `bMakerLayout`。
+- 其他 7 格（身體、頭髮、服裝、飾品、角色、系統、新功能）的页面定义和 `pages.swiss.json` 一字不差；骨骼列在非 maker 模式下本来就有 FaceHead／FaceEyes2 等分类，身體的骨骼页不受影响。
+- 守门：`test_reader_pages_build_clean.lua`、`test_reader_text.lua` 加进新档；`package_studio_release.lua` 的 UI set 自检表 Custom 改查 `pages.swisseditor.json`。
+- 顺手：「介面風格」下拉 190 → 230 宽（所有 UI set），「瑞士人物編輯器」最后一个字不再被截。

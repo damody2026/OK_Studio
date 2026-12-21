@@ -436,7 +436,7 @@ DIRTY_AT_PREFLIGHT = {}
     { content = "ReaderIndustrial", pages = "pages.json" },
     { content = "ReaderKK", pages = "pages.maker.json" },
     { content = "ReaderKKS", pages = "pages.maker.json" },
-    { content = "Custom", pages = "pages.swiss.json" },
+    { content = "Custom", pages = "pages.swisseditor.json" },
   }) do
     need(stage_rel .. "/Windows/OpenKoikatsu/Config/ReaderEditor/" .. set.pages, "reader UI set page definition missing")
     -- The .dui tree is cooked into the pak, so the file to look at is the staging manifest that lists what went in.

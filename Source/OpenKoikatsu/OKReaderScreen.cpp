@@ -1298,7 +1298,7 @@ void UOKReaderScreen::Mirror(UWidget* Source,UDreamWidget* Into,bool bInRow)
 		}
 		Place(C,bCaption?(bShortCaption?64.f:CaptionWidth()):FMath::Min(200.f,TextWidth(TextIn(Source),18.f)+12.f),false);
 		if(!C)return;
-		if(bCaption&&OKReaderUi::Active().Style.bMakerLayout)
+		if(bCaption&&OKReaderUi::Active().Style.MakerFace())
 		{
 			const UPanelWidget* Row=Source->GetParent();
 			if(Row->IsA<USizeBox>())Row=Row->GetParent();
@@ -1315,7 +1315,7 @@ void UOKReaderScreen::Mirror(UWidget* Source,UDreamWidget* Into,bool bInRow)
 			}
 			else if(Shape&&!Shape->ModBone.IsEmpty())
 			{
-				const bool bOriginalMaker=UiName==TEXT("kk")||UiName==TEXT("kks");
+				const bool bOriginalMaker=UiName==TEXT("kk")||UiName==TEXT("kks")||OKReaderUi::Active().Style.bMakerFacePages;
 				if(bOriginalMaker)
 				{
 					for(const FOKBoneControl& Def:OKBoneControls)
@@ -3832,7 +3832,7 @@ void UOKReaderScreen::BuildEyeOverlayPage(UDreamWidget* Page,bool bSkin)
 	}
 	const TSharedPtr<FJsonObject> Data=G->EyeOverlayData;
 	if(!Data.IsValid()||G->bEyeOverlayBusy)return;
-	if(OKReaderUi::Active().Style.bMakerLayout)
+	if(OKReaderUi::Active().Style.MakerFace())
 	{
 		const TArray<TSharedPtr<FJsonValue>>* Skin=nullptr;
 		Data->TryGetArrayField(TEXT("skin_overlays"),Skin);

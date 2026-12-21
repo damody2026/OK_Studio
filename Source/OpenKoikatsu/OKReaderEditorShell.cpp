@@ -6,8 +6,8 @@
 // declare props and events; this file is the host the handoff asks for:
 //   - their events are bound by name to the handlers here (the .dui cannot route a component event's argument on to the
 //     reader: DUI5011 / DUI6011, measured while deploying);
-//   - a route is a name_id of Config/ReaderEditor/pages.swiss.json, so a tile opens the category whose NameId it is, a
-//     face tab opens the sub-page the handoff's table maps it to (its Docs/INTEGRATION.md §4.2);
+//   - a route is a name_id of Config/ReaderEditor/pages.swisseditor.json, so a tile opens the category whose NameId it
+//     is, a face tab opens its own face sub-page (the maker's 18, one to one);
 //   - the shell's props (ActiveCategory, ActiveSub, ActiveFeature, OutfitType) are written back from the reader's own
 //     state after every page change, so a page opened another way (MCP, the console) lights the right tile too;
 //   - every word on them comes from the text table (Docs/READER_I18N.md); their .dui keeps a readable default only.
@@ -42,28 +42,29 @@ namespace
 	// out of the shell on purpose).
 	constexpr int32 NoTile=-1;
 
-	// The face page's 18 tabs (WBP_CustomFacePage, top to bottom): the node, its word, and the reader sub-page the
-	// handoff's table suggests (Docs/INTEGRATION.md §4.2). Makeup has none: pages.swiss.json has no make-up page.
+	// The face page's 18 tabs (WBP_CustomFacePage, top to bottom): the node, its word, and its sub-page. The set's pages
+	// (pages.swisseditor.json) carry pages.maker.json's 18 face pages, in the same order as the original maker's and these
+	// tabs, so each tab opens its own page (2026-12-21; before, 18 tabs shared pages.swiss.json's seven).
 	struct FFaceTab {const TCHAR* Node;const TCHAR* WordId;const TCHAR* Sub;};
 	const FFaceTab FaceTabs[]={
-		{TEXT("All"),TEXT("reader.custom.face_all"),TEXT("reader.sub.face_shape")},
-		{TEXT("Head"),TEXT("reader.custom.face_head"),TEXT("reader.sub.face_shape")},
-		{TEXT("Ear"),TEXT("reader.custom.face_ear"),TEXT("reader.sub.nose_mouth_ears")},
-		{TEXT("Chin"),TEXT("reader.custom.face_chin"),TEXT("reader.sub.face_shape")},
-		{TEXT("Cheek"),TEXT("reader.custom.face_cheek"),TEXT("reader.sub.face_shape")},
+		{TEXT("All"),TEXT("reader.custom.face_all"),TEXT("reader.sub.maker_face_all")},
+		{TEXT("Head"),TEXT("reader.custom.face_head"),TEXT("reader.sub.maker_head")},
+		{TEXT("Ear"),TEXT("reader.custom.face_ear"),TEXT("reader.sub.ears")},
+		{TEXT("Chin"),TEXT("reader.custom.face_chin"),TEXT("reader.sub.maker_jaw")},
+		{TEXT("Cheek"),TEXT("reader.custom.face_cheek"),TEXT("reader.sub.maker_cheeks")},
 		{TEXT("Eyebrow"),TEXT("reader.custom.face_eyebrow"),TEXT("reader.sub.eyebrows")},
-		{TEXT("EyelashUp"),TEXT("reader.custom.face_eyelash_up"),TEXT("reader.sub.eyebrows")},
-		{TEXT("EyelashDown"),TEXT("reader.custom.face_eyelash_down"),TEXT("reader.sub.eyebrows")},
-		{TEXT("Eye01"),TEXT("reader.custom.face_eye_shape"),TEXT("reader.sub.eyes")},
-		{TEXT("EyeScale2"),TEXT("reader.custom.face_eye_scale2"),TEXT("reader.sub.eyes")},
-		{TEXT("Eye02"),TEXT("reader.custom.face_eyes"),TEXT("reader.sub.eyes")},
-		{TEXT("EyeOverlay"),TEXT("reader.custom.face_eye_overlay"),TEXT("reader.sub.pupil_texture")},
-		{TEXT("Nose"),TEXT("reader.custom.face_nose"),TEXT("reader.sub.nose_mouth_ears")},
-		{TEXT("Mouth"),TEXT("reader.custom.face_mouth"),TEXT("reader.sub.nose_mouth_ears")},
-		{TEXT("Mouth2"),TEXT("reader.custom.face_mouth2"),TEXT("reader.sub.nose_mouth_ears")},
-		{TEXT("Mole"),TEXT("reader.custom.face_mole"),TEXT("reader.sub.skin_and_head")},
-		{TEXT("Makeup"),TEXT("reader.custom.face_makeup"),nullptr},
-		{TEXT("Shape"),TEXT("reader.custom.face_shape_all"),TEXT("reader.sub.face_shape")},
+		{TEXT("EyelashUp"),TEXT("reader.custom.face_eyelash_up"),TEXT("reader.sub.maker_upper_eyelashes")},
+		{TEXT("EyelashDown"),TEXT("reader.custom.face_eyelash_down"),TEXT("reader.sub.maker_lower_eyelashes")},
+		{TEXT("Eye01"),TEXT("reader.custom.face_eye_shape"),TEXT("reader.sub.maker_eye_shape")},
+		{TEXT("EyeScale2"),TEXT("reader.custom.face_eye_scale2"),TEXT("reader.sub.maker_eyes2")},
+		{TEXT("Eye02"),TEXT("reader.custom.face_eyes"),TEXT("reader.sub.maker_eyes")},
+		{TEXT("EyeOverlay"),TEXT("reader.custom.face_eye_overlay"),TEXT("reader.sub.maker_eye_overlays")},
+		{TEXT("Nose"),TEXT("reader.custom.face_nose"),TEXT("reader.sub.nose")},
+		{TEXT("Mouth"),TEXT("reader.custom.face_mouth"),TEXT("reader.sub.mouth")},
+		{TEXT("Mouth2"),TEXT("reader.custom.face_mouth2"),TEXT("reader.sub.maker_mouth2")},
+		{TEXT("Mole"),TEXT("reader.custom.face_mole"),TEXT("reader.sub.maker_mole")},
+		{TEXT("Makeup"),TEXT("reader.custom.face_makeup"),TEXT("reader.sub.maker_makeup")},
+		{TEXT("Shape"),TEXT("reader.custom.face_shape_all"),TEXT("reader.sub.maker_all_deformation")},
 	};
 
 	// The new-features cards (WBP_CustomNewFeatures, ActiveFeature 0-12): the node and its plugin group, whose
@@ -202,7 +203,7 @@ void UOKReaderScreen::SyncEditorShell()
 		// The tab last chosen, while it still maps to the page up; else the first tab that does.
 		const FString& SubId=Categories[Category].Groups[Sub].NameId;
 		int32 FaceTab=ShellFaceTab;
-		if(!(FaceTabs[FaceTab].Sub&&SubId==FaceTabs[FaceTab].Sub)&&FaceTab!=16)
+		if(!(FaceTabs[FaceTab].Sub&&SubId==FaceTabs[FaceTab].Sub))
 			for(int32 I=0;I<UE_ARRAY_COUNT(FaceTabs);++I)if(FaceTabs[I].Sub&&SubId==FaceTabs[I].Sub){FaceTab=I;break;}
 		ShellFaceTab=FaceTab;
 		SetInt(FacePage,TEXT("ActiveSub"),FaceTab);
@@ -260,7 +261,8 @@ void UOKReaderScreen::HandleShellFaceTab(int32 FaceTab)
 	const TCHAR* SubId=FaceTabs[FaceTab].Sub;
 	if(!SubId)
 	{
-		// 化妝: pages.swiss.json has no make-up page. The tab is lit and the page up stays, and the person is told.
+		// A tab with no page (none since the maker's 18 pages came in; kept for a page file that lacks one): the tab is
+		// lit and the page up stays, and the person is told.
 		SetInt(FacePage,TEXT("ActiveSub"),FaceTab);
 		if(UOKCharacterController* G=Controller.Get())
 			G->ScreenNote(41,8.f,FColor::White,OKReaderMsg(TEXT("reader.custom.face_tab_no_page"),OKReaderArgs(TEXT("name"),OKReaderT(FaceTabs[FaceTab].WordId))));

@@ -12,7 +12,7 @@ local ok = require "ok"
 local T = ok.test.suite("reader pages build clean")
 
 local function read(file) local f = assert(io.open(file, "rb")); local s = f:read("a"); f:close(); return s end
-local PAGES = { "Config/ReaderEditor/pages.json", "Config/ReaderEditor/pages.swiss.json" }
+local PAGES = { "Config/ReaderEditor/pages.json", "Config/ReaderEditor/pages.swiss.json", "Config/ReaderEditor/pages.swisseditor.json" }
 
 -- `else if(Value==TEXT("hairdeck"))Out.Build=…` 那一串，就是 pages.json 可以寫的 builder 名字。
 local function known_builders()

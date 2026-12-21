@@ -414,7 +414,7 @@ void UOKCharacterController::OnAppearanceTarget(FString Value,ESelectInfo::Type)
  // in an eyelash picker must not filter the hair or the fixed mole presets.
  const bool bLayoutPreset=AppearanceTargetKey==TEXT("mole_layout")||AppearanceTargetKey.StartsWith(TEXT("facepaint_layout"));
  const bool bDedicated=AppearanceScope.Num()==1&&AppearanceScope[0].StartsWith(TEXT("="));
- if(Previous!=AppearanceTargetKey&&OKReaderUi::Active().Style.bMakerLayout&&(bDedicated||bLayoutPreset)
+ if(Previous!=AppearanceTargetKey&&OKReaderUi::Active().Style.MakerFace()&&(bDedicated||bLayoutPreset)
   &&AppearanceSearch&&!AppearanceSearch->GetText().IsEmpty()){
   TGuardValue<bool> Guard(bAppearanceBusy,true);
   AppearanceSearch->SetText(FText::GetEmpty());

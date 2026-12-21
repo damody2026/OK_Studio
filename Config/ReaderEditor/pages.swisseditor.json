@@ -1,0 +1,481 @@
+{
+  "version": 1,
+  "about": "瑞士人物編輯器（swisseditor，DUI/Custom）的頁面定義：pages.swiss.json 的分類，臉部換成 pages.maker.json 的 18 個子頁，和交接包脸部页的 18 個頁籤一一對應（2026-12-21）。由 pages.swiss.json 與 pages.maker.json 拼成，改這兩份的臉或其他分類時這份要跟著改。",
+  "categories": [
+    {
+      "name": "臉",
+      "name_id": "reader.page.face",
+      "subs": [
+        {"name":"全体","name_id":"reader.sub.maker_face_all","sources":[{"shape":"face","group":0}],"builder":"maker_face_all"},
+        {"name":"Head","name_id":"reader.sub.maker_head","sources":[{"rows":"bones"}],"shown_only":true,"bone_category":"FaceHead","signature":"bone_category","needs":"bones"},
+        {"name":"耳朵","name_id":"reader.sub.ears","sources":[{"shape":"face","group":7},{"rows":"bones"}],"shown_only":true,"bone_category":"FaceEar","signature":"bone_category"},
+        {"name":"下颚","name_id":"reader.sub.maker_jaw","sources":[{"shape":"face","group":1},{"widget":"bone_axes"},{"rows":"bones"}],"shown_only":true,"bone_category":"FaceChin","signature":"bone_category"},
+        {"name":"脸颊","name_id":"reader.sub.maker_cheeks","sources":[{"shape":"face","group":2},{"widget":"bone_axes"},{"rows":"bones"}],"shown_only":true,"bone_category":"FaceCheek","signature":"bone_category","builder":"maker_cheek_rate"},
+        {"name":"眉毛","name_id":"reader.sub.eyebrows","material_scope":"face/mayuge","sources":[{"shape":"face","group":3},{"widget":"bone_axes"},{"rows":"bones"}],"shown_only":true,"bone_category":"FaceEyebrow","signature":"bone_category","builder":"maker_eyebrow",
+         "own_buttons":[{"label_id":"reader.hair.eyebrow_to_hair_underhair","action":"eyebrow_to_hair_and_underhair"},{"label_id":"reader.hair.use_hair_color","action":"eyebrow_from_hair"},{"label_id":"reader.hair.use_underhair_color","action":"eyebrow_from_underhair"}]},
+        {"name":"Upper Eyelashes","name_id":"reader.sub.maker_upper_eyelashes","sources":[{"widget":"bone_axes"},{"rows":"bones"}],"shown_only":true,"bone_category":"FaceEyelashUp","signature":"bone_category","builder":"maker_lash_up"},
+        {"name":"Lower Eyelashes","name_id":"reader.sub.maker_lower_eyelashes","sources":[{"widget":"bone_axes"},{"rows":"bones"}],"shown_only":true,"bone_category":"FaceEyelashDn","signature":"bone_category","builder":"maker_lash_down"},
+        {"name":"眼型","name_id":"reader.sub.maker_eye_shape","material_scope":"face/eyeline,hitomi,sirome","sources":[{"shape":"face","group":4}],"bone_category":"game_params","builder":"maker_eyeline"},
+        {"name":"Eyes 2","name_id":"reader.sub.maker_eyes2","sources":[{"widget":"bone_axes"},{"rows":"bones"}],"shown_only":true,"bone_category":"FaceEyes2","signature":"bone_category","needs":"bones"},
+        {"name":"眼睛","name_id":"reader.sub.maker_eyes","material_scope_kks":"face/eyeline,hitomi,sirome","bone_category":"game_params","builder":"maker_eye"},
+        {"name":"Eye Overlays","name_id":"reader.sub.maker_eye_overlays","builder":"eye_overlays","bone_category":"game_params"},
+        {"name":"鼻子","name_id":"reader.sub.nose","material_scope":"face/nose","sources":[{"shape":"face","group":5},{"widget":"bone_axes"},{"rows":"bones"}],"shown_only":true,"bone_category":"FaceNose","signature":"bone_category","pickers":{"targets":["nose"],"properties":[]}},
+        {"name":"嘴巴","name_id":"reader.sub.mouth","material_scope":"face/tang,tooth,canine","sources":[{"shape":"face","group":6}],"bone_category":"game_params","builder":"maker_mouth"},
+        {"name":"Mouth 2","name_id":"reader.sub.maker_mouth2","sources":[{"widget":"bone_axes"},{"rows":"bones"}],"shown_only":true,"bone_category":"FaceMouth2","signature":"bone_category","needs":"bones"},
+        {"name":"痣","name_id":"reader.sub.maker_mole","builder":"maker_mole"},
+        {"name":"化妆","name_id":"reader.sub.maker_makeup","builder":"maker_makeup"},
+        {"name":"全部变形","name_id":"reader.sub.maker_all_deformation","builder":"maker_all_face_shapes","bone_category":"game_params"}
+      ]
+    },
+    {
+      "name": "頭髮", "name_id": "reader.page.hair",
+      "subs": [
+        {
+          "name": "髮型", "name_id": "reader.sub.hair_style",
+          "pickers": {
+            "targets": [
+              "hair0",
+              "hair1",
+              "hair2",
+              "hair3",
+              "hair_gloss"
+            ],
+            "properties": []
+          }
+        },
+        {
+          "name": "髮色", "name_id": "reader.sub.hair_colour",
+          "builder": "hair_slot_settings",
+          "pickers": {
+            "targets": [],
+            "properties": [
+              "hair.",
+              "髮"
+            ]
+          }
+        },
+        {
+          "name": "追加髮型", "name_id": "reader.sub.hair_extra",
+          "builder": "hairdeck"
+        }
+      ]
+    },
+    {
+      "name": "身子", "name_id": "reader.page.body",
+      "subs": [
+        {
+          "name": "身體", "name_id": "reader.sub.body",
+          "sources": [
+            {
+              "shape": "body",
+              "group": 0
+            },
+            {
+              "shape": "body",
+              "group": 2
+            },
+            {
+              "shape": "body",
+              "group": 3
+            }
+          ],
+          "bone_category": "game_params",
+          "pickers": {
+            "targets": [],
+            "properties": [
+              "body.detail",
+              "body.skinGloss",
+              "body.skinMain",
+              "body.skinSub",
+              "drawAddLine"
+            ]
+          }
+        },
+        {
+          "name": "胸部", "name_id": "reader.sub.bust",
+          "sources": [
+            {
+              "shape": "body",
+              "group": 1
+            },
+            {
+              "rows": "bust"
+            }
+          ],
+          "bone_category": "game_params",
+          "pickers": {
+            "targets": [
+              "nipple"
+            ],
+            "properties": [
+              "bust",
+              "areola",
+              "nip"
+            ]
+          }
+        },
+        {
+          "name": "手臂與腿部", "name_id": "reader.sub.arms_and_legs",
+          "sources": [
+            {
+              "shape": "body",
+              "group": 4
+            },
+            {
+              "shape": "body",
+              "group": 5
+            }
+          ],
+          "bone_category": "game_params"
+        },
+        {
+          "name": "骨骼", "name_id": "reader.sub.bones",
+          "sources": [
+            {
+              "widget": "bone_category"
+            },
+            {
+              "widget": "bone_axes"
+            },
+            {
+              "rows": "bones"
+            }
+          ],
+          "shown_only": true,
+          "signature": "bone_category",
+          "enter": "first_bone_category"
+        },
+        {
+          "name": "懷孕", "name_id": "reader.sub.pregnancy",
+          "sources": [
+            {
+              "widget": "pregnancy_box"
+            }
+          ],
+          "bone_category": "belly"
+        },
+        {
+          "name": "皮膚", "name_id": "reader.sub.skin",
+          "pickers": {
+            "targets": [
+              "body_detail",
+              "sunburn",
+              "underhair"
+            ],
+            "properties": [
+              "sunburn",
+              "underhair"
+            ]
+          }
+        },
+        {
+          "name": "指甲", "name_id": "reader.sub.nails",
+          "pickers": {
+            "targets": [],
+            "properties": [
+              "nail"
+            ]
+          }
+        },
+        {
+          "name": "身體彩繪", "name_id": "reader.sub.body_paint",
+          "pickers": {
+            "targets": [
+              "bodypaint"
+            ],
+            "properties": [
+              "body.paint"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "衣服", "name_id": "reader.page.clothes",
+      "subs": [
+        {
+          "name": "穿著", "name_id": "reader.sub.worn",
+          "sources": [
+            {
+              "drawer": "Clothes"
+            }
+          ]
+        },
+        {
+          "name": "套裝複製", "name_id": "reader.sub.outfit_copy",
+          "builder": "outfit_copy"
+        },
+        {
+          "name": "服裝", "name_id": "reader.sub.outfit",
+          "sources": [
+            {
+              "widget": "outfit_row"
+            },
+            {
+              "widget": "outfit_nav"
+            }
+          ],
+          "pickers": {
+            "targets": [
+              "clothes",
+              "pattern",
+              "emblem",
+              "sub"
+            ],
+            "properties": []
+          }
+        },
+        {
+          "name": "顏色", "name_id": "reader.sub.colour",
+          "pickers": {
+            "targets": [],
+            "properties": [
+              "clothes"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "配件", "name_id": "reader.page.accessories",
+      "subs": [
+        {
+          "name": "飾品", "name_id": "reader.sub.accessory",
+          "sources": [
+            {
+              "widget": "appearance_panel"
+            }
+          ],
+          "enter": "accessory_slot_scope",
+          "own_buttons": [
+            {
+              "label": "新增飾品欄位",
+              "action": "add_accessory_slot"
+            }
+          ],
+          "pickers": {
+            "targets": [],
+            "properties": [
+              "accessory",
+              "飾品"
+            ]
+          }
+        },
+        {
+          "name": "飾品位移", "name_id": "reader.sub.accessory_move",
+          "builder": "accessory_move",
+          "enter": "accessory_slot_scope"
+        },
+        {
+          "name": "飾品欄來源", "name_id": "reader.sub.accessory_source",
+          "items": [
+            {
+              "kind": "spin",
+              "key": "acc_source.slot",
+              "label_id": "reader.acc.source_slot"
+            },
+            {
+              "kind": "spin",
+              "key": "acc_source.outfit",
+              "label_id": "reader.acc.source_outfit"
+            },
+            {
+              "kind": "note",
+              "label_id": "reader.acc.source_note"
+            }
+          ]
+        },
+        {
+          "name": "材質貼圖", "name_id": "reader.sub.textures",
+          "builder": "textures"
+        },
+        {
+          "name": "屬性", "name_id": "reader.sub.properties",
+          "sources": [
+            {
+              "widget": "property_panel"
+            }
+          ],
+          "enter": "all_properties"
+        }
+      ]
+    },
+    {
+      "name": "角色資訊", "name_id": "reader.page.character",
+      "subs": [
+        {
+          "name": "角色", "name_id": "reader.sub.character",
+          "sources": [
+            {
+              "widget": "inspect_col"
+            }
+          ],
+          "enter": "show_inspect_col",
+          "own_buttons": [
+            {
+              "label_id": "reader.props.revert",
+              "action": "revert_to_loaded"
+            }
+          ]
+        },
+        {
+          "name": "角色參數", "name_id": "reader.sub.character_params",
+          "items": [
+            {
+              "kind": "text",
+              "key": "chara.lastname",
+              "label_id": "reader.chara.lastname"
+            },
+            {
+              "kind": "text",
+              "key": "chara.firstname",
+              "label_id": "reader.chara.firstname"
+            },
+            {
+              "kind": "text",
+              "key": "chara.nickname",
+              "label_id": "reader.chara.nickname"
+            },
+            {
+              "kind": "choice",
+              "key": "chara.personality",
+              "label_id": "reader.chara.personality"
+            },
+            {
+              "kind": "choice",
+              "key": "chara.bloodType",
+              "label_id": "reader.chara.blood_type"
+            },
+            {
+              "kind": "choice",
+              "key": "chara.birthMonth",
+              "label_id": "reader.chara.birth_month"
+            },
+            {
+              "kind": "choice",
+              "key": "chara.birthDay",
+              "label_id": "reader.chara.birth_day"
+            },
+            {
+              "kind": "spin",
+              "key": "chara.club",
+              "label_id": "reader.chara.club"
+            },
+            {
+              "kind": "spin",
+              "key": "chara.voiceRate",
+              "label_id": "reader.chara.voice_rate"
+            },
+            {
+              "kind": "note",
+              "label_id": "reader.chara.save_note"
+            }
+          ]
+        },
+        {
+          "name": "卡面重拍", "name_id": "reader.sub.card_face",
+          "builder": "card_face"
+        }
+      ]
+    },
+    {
+      "name": "人物卡總欄", "name_id": "reader.page.card_wall",
+      "tab": 1,
+      "subs": [
+        {
+          "name": "人物卡", "name_id": "reader.sub.character_card",
+          "sources": [
+            {
+              "widget": "card_col"
+            }
+          ]
+        },
+        {
+          "name": "配種", "name_id": "reader.sub.breeding",
+          "builder": "breed"
+        }
+      ]
+    },
+    {
+      "name": "衣服卡總欄", "name_id": "reader.page.clothes_wall",
+      "tab": 2,
+      "subs": [
+        {
+          "name": "服裝卡", "name_id": "reader.sub.outfit_card",
+          "sources": [
+            {
+              "named": "OkClothesRow"
+            }
+          ],
+          "builder": "okclothes_grid"
+        }
+      ]
+    },
+    {
+      "name": "設定／介面", "name_id": "reader.page.settings",
+      "tab": 3,
+      "subs": [
+        {
+          "name": "介面", "name_id": "reader.page.interface",
+          "items": [
+            {
+              "widget": "font_size_row"
+            },
+            {
+              "kind": "choice",
+              "key": "reader.lang",
+              "label_id": "reader.settings.language"
+            },
+            {
+              "kind": "note",
+              "label_id": "reader.settings.language_scope"
+            }
+          ]
+        },
+        {
+          "name": "效能", "name_id": "reader.page.performance",
+          "builder": "ui_rate"
+        },
+        {
+          "name": "介面風格", "name_id": "reader.page.ui_set",
+          "builder": "ui_set"
+        },
+        {
+          "name": "光影", "name_id": "reader.page.lighting",
+          "sources": [
+            {
+              "drawer": "Lighting"
+            }
+          ]
+        },
+        {
+          "name": "角色風格", "name_id": "reader.page.character_style",
+          "sources": [
+            {
+              "widget": "style_box"
+            }
+          ],
+          "bone_category": "style"
+        },
+        {
+          "name": "物理", "name_id": "reader.page.physics",
+          "sources": [
+            {
+              "rows": "physics"
+            }
+          ],
+          "pickers": {
+            "targets": [],
+            "properties": [
+              "physics."
+            ]
+          }
+        },
+        {
+          "name": "遊戲目錄", "name_id": "reader.page.game_root",
+          "builder": "game_root"
+        }
+      ]
+    }
+  ]
+}

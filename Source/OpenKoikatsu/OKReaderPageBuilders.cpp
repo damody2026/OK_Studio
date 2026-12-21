@@ -46,7 +46,7 @@ void UOKReaderScreen::BuildPupilCopyButtons(UDreamWidget* Page)
 			if(!Weak.IsValid())return;
 			auto Entry=MakeShared<FJsonObject>();Entry->SetStringField(TEXT("op"),TEXT("eye_copy"));Entry->SetNumberField(TEXT("from"),From);
 			const TArray<TSharedPtr<FJsonValue>> Ops={MakeShared<FJsonValueObject>(Entry)};
-			const FString Refused=OKReaderUi::Active().Style.bMakerLayout
+			const FString Refused=OKReaderUi::Active().Style.MakerFace()
 				?Weak->ApplyCardAction(TEXT("properties_apply"),Ops,{{TEXT("raw_card"),MakeShared<FJsonValueBoolean>(!Weak->bIndependentCards)}})
 				:Weak->ApplyPropertyOps(Ops);
 			if(!Refused.IsEmpty())Weak->ScreenNote(71,6.f,FColor::Orange,Refused);
