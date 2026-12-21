@@ -133,6 +133,9 @@ namespace OKReaderUi
 		// Off the page (the right panel), a row of a name and its control lays the name on a line of its own and the
 		// control under it, as the original maker's draw panel does (KK / KKS; UOKReaderScreen::Mirror).
 		bool bStackRowCaptions = false;
+		// Draw the 3D view centred in the part of the window the panels leave open, not in the window (an off-centre
+		// projection, UOKViewCenterModifier). The editor shell, whose left page is 604 wide and right panel 192.
+		bool bCenterInView = false;
 		// The left panel is no solid sheet: its .dui floats the second-level list (SubMenuWindow) and the page
 		// (PageWindow) over the 3D view, and the screen keeps each window as tall as what it holds, at most the room it
 		// has (UOKReaderScreen::FitFloatingWindows). KK / KKS, as the original's (2026-12-21).

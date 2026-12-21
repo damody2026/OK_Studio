@@ -52,6 +52,7 @@ bool OKReaderPicturesShown();	// ok.ReaderPictures (below)
 #include "Controls/DreamListView.h"
 #include "Controls/DreamTabView.h"
 #include "Event/DreamEventSystem.h"
+#include "OKViewCenterModifier.h"
 #include "Event/DreamPointerEventData.h"
 #include "Event/DreamUIInputTypes.h"
 #include "Components/Button.h"
@@ -739,6 +740,8 @@ bool UOKReaderScreen::SwitchTo(const FString& Name,FString& OutNote)
 void UOKReaderScreen::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
+	// Off-centre projection for the sets that centre her in the open view (FStyle::bCenterInView; inert for the others).
+	if(UWorld* World=GetWorld())UOKViewCenterModifier::Install(World->GetFirstPlayerController());
 	if(OKReaderUi::Active().Style.bMakerLayout&&SubMenuHost&&LeftScroll)
 	{
 		MakerSubMenu=Cast<UDreamScrollBox>(UDreamUIBPLibrary::CreateDreamWidgetOfClass(this,UDreamScrollBox::StaticClass()));

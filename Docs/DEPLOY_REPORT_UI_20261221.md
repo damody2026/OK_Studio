@@ -110,3 +110,11 @@
 - 新功能卡的名字由 C++ 写入，**第一次显示时会被截字**（`run_13`：「膚色覆蓋貼圖」只剩「色覆蓋貼圖」、「眼睛開合」「眼睛高光抖動」只剩「眼睛」、「身體替換」只剩「身體」）；重绘后完整（`run_07`）。同 `RefreshChromeLabels` 里 `PluginTitle` 那条注解说的问题：文字沿用 .dui 预设字串量出的宽度。没修。
 - `reader.plugin_group.eye_control`／`eye_shaking` 在 zh-TW 原表里一个是「眼睛開合」一个是「眼睛高光抖動」，没问题；英文 tile 字为放进 64 px 用了缩写（`Acc.`、`Chara`、`New`）。
 - 读卡器里只实测了 zh-TW；zh-CN／en 只过了文字表守门，没开画面看。
+
+## 部署后修正（2026-12-21 晚）
+
+- **「介面風格」下拉压在右栏标题上**（上面「部署带出的限制」第二条）：`FStyle::UiSwitchRight = 204`，下拉移到右栏左边、3D 画面的右上角（1920 画布 x 1524–1716、y 8–48），「確認操作面板」标题露出来。下拉本身 190 宽，「瑞士人物編輯器」末字仍被截。
+- **新功能卡名字第一次显示被截**：`SyncEditorShell` 在新功能分类第一次显示时，把每张卡的名字经过空字串重写一次（隐藏时写入的字沿用 .dui 预设字串的宽度）。直接以 `-ReaderUI=swisseditor` 启动、第一次点「新功能」，13 张卡的名字都完整。
+- **人物在可见区置中**：新的 `UOKViewCenterModifier`（相机 modifier，`FMinimalViewInfo::OffCenterProjectionOffset`）把画面中心横向移到左页与右栏之间的中点（`FStyle::bCenterInView`，只有 swisseditor 开）。只平移影像，镜头绕的还是她、距离不变；纵向不动（提示出现时可见区顶端会变，画面不跟着跳）。实测她的中线 x≈1164，可见区 604–1728 的中点 1166。
+
+截图（本机）：`E:\OpenKoikatsu\Saved\KKMakerLayout\swiss_before_1920.png`、`swiss_after_1920.png`、`swiss_after_2560.png`。

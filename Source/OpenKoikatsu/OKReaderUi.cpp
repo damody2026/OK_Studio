@@ -199,6 +199,10 @@ namespace OKReaderUi
 				Style.bEditorShell = true;
 				// The notice under the outfit bar covered her head and the camera bar her feet (2026-12-21): stand back.
 				Style.FrameDistance = 1.3f;
+				// She stood in the middle of the window, half behind the 604-wide page (2026-12-21): in the middle of the view.
+				Style.bCenterInView = true;
+				// The interface dropdown sat on the right panel's title: left of the panel, in the 3D view's top corner.
+				Style.UiSwitchRight = 204.f;
 			}
 			{
 				// No DreamGUI screen at all: the controller's own UMG gallery stays drawn, which is what -LegacyReader

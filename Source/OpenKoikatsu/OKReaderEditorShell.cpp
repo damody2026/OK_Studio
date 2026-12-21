@@ -178,7 +178,22 @@ void UOKReaderScreen::SyncEditorShell()
 	SetInt(Editor,TEXT("ActiveCategory"),Lit);
 	const bool bFace=!bShellNewFeatures&&NameId==TEXT("reader.page.face");
 	if(FacePage)FacePage->SetShown(bFace);
-	if(NewFeatures)NewFeatures->SetShown(bShellNewFeatures);
+	if(NewFeatures)
+	{
+		const bool bWasShown=NewFeatures->GetShown();
+		NewFeatures->SetShown(bShellNewFeatures);
+		// The card names are written at start-up while the bucket is hidden, and a text written then keeps the width of
+		// its .dui default: the first look showed 「色覆蓋貼圖」 for 「膚色覆蓋貼圖」 (DEPLOY_REPORT_UI_20261221 run_13). Written
+		// again, through an empty one, now that it is shown, each name is measured as it is.
+		if(bShellNewFeatures&&!bWasShown)
+			if(UDreamUserWidget* N=AsComponent(NewFeatures))
+				for(const FFeature& Each:Features)
+				{
+					UDreamWidget* Card=N->GetWidgetFromName(FName(Each.Node));
+					SetText(Card,TEXT("Label"),FString());
+					SetText(Card,TEXT("Label"),OKReaderT(*(PluginGroupPrefix+Each.Key)));
+				}
+	}
 	if(ReaderColumn)ReaderColumn->SetShown(!bShellNewFeatures);
 	// The face page's tabs stand for the face's own second-level menu.
 	if(SubMenuHost&&(bFace||bShellNewFeatures))SubMenuHost->SetShown(false);
