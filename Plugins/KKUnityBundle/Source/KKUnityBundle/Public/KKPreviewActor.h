@@ -527,11 +527,21 @@ public:
 	bool PrepareLiveFace();
 	int32 SetLiveFace(const FString& Key,float Value);
 	void StoreLiveFace();
+	// Another kind of makeup (cheek, lip, eyeshadow, face paint, mole, lip line, eyebrow, eye lines, a position preset)
+	// put on her as she stands. Root and Cache: the picker's game folder and the appearance requests' cache. Done: whether
+	// she wears it; false, and only opening the card shows it. Called before this returns when the kind has been read
+	// already, else once it has (its texture is read on a worker). False: she has no live face, Done is not called.
+	bool PickLiveFace(const FString& Root,const FString& Cache,const FString& Target,const FString& Item,TFunction<void(AKKPreviewActor&,bool)> Done);
+	bool LiveFaceValue(const FString& Key,float& Value) const;	// what a live key stands at (a preset moved four)
 	bool LiveFaceFailed() const;
 	bool LiveFaceBusy() const;
+	bool LiveKindsReading() const;	// a picked kind that still counts is being read
 	bool ReadLiveFace(TArray<FColor>& Pixels,FIntPoint& Size);	// tests: the texture her face draws with
+	FString LiveFaceDigest();	// tests: every texture of her face and its thin parts, by size, sampling and pixels
 	void TickLiveFace();
 	void StartLiveFace();
+	void TakeLiveKinds();
+	bool WearLiveKind(void* Kind,uint32 AskedFrame,double AskedAt);
 	bool ShowLiveFace(struct FOKLiveFaceDraw& Draw);
 	void ForLiveFaceMaterials(TFunctionRef<void(class UMaterialInstanceDynamic*,int32)> Visit);
 	TSharedPtr<struct FOKLiveFace> LiveFace;

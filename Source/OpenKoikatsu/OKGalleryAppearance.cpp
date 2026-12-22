@@ -736,6 +736,7 @@ void UOKCharacterController::ApplyAppearanceItem(const FString& Key){
  const bool bLinkEyes=!MakerLinkedEyeAsset.IsEmpty()&&MakerLinkedEyeAsset==AppearanceTargetKey;
  const bool bKeepParent=!bAccessoryReplacement||OKReaderAccessoryOps::KeepParent();
  const bool bKeepColor=!bAccessoryReplacement||OKReaderAccessoryOps::KeepColor();
+ if(!bAddSlot&&!bFacePreset&&!bLinkEyes&&TryLivePick(AppearanceTargetKey,Key))return;
  if(!bAddSlot&&!bFacePreset&&!bLinkEyes&&bKeepParent&&bKeepColor&&ApplyPreparedAppearance(Key))return;
  if(bAddSlot){auto* Root=UKKGameRoot::Get();AppearanceRoot=Root?Root->Root:FString();}
  const FString Folder=AppearanceWorkFolder(Entries[SelectedIndex].Path),Id=FGuid::NewGuid().ToString(EGuidFormats::Digits),Input=Folder/(Id+TEXT(".input.png")),Output=Folder/(Id+TEXT(".png"));IFileManager::Get().MakeDirectory(*Folder,true);

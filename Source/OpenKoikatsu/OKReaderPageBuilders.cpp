@@ -728,8 +728,14 @@ void UOKReaderScreen::BuildMakerRate(UDreamWidget* Page,const FString& Key,const
 	Slider->Slider->SetStepSize(1);
 	Slider->Slider->SetMouseUsesStep(true);
 	if(auto* Slot=Slider->GetPanelSlot())Slot->SetSizeRule(EDreamPanelSizeRule::Fill);
-	Slider->Pull=[Draft](UOKDreamControl& C)
+	Slider->Pull=[Draft,Held,Weak,Key,Seen=MakeShared<int32>(Owner->LivePlacedSerial)](UOKDreamControl& C)
 	{
+		// A position preset moved this number under the slider.
+		if(const UOKCharacterController* G=Weak.Get();G&&G->LivePlacedSerial!=*Seen)
+		{
+			*Seen=G->LivePlacedSerial;
+			if(const double* Placed=G->LivePlaced.Find(Key)){*Held=*Placed;*Draft=FMath::RoundToInt32(*Placed*100.0);}
+		}
 		const int32 Value=FMath::Clamp(*Draft,0,100);
 		if(C.Slider->GetValue()!=Value)C.Slider->SetValue(Value);
 	};

@@ -1,0 +1,170 @@
+-- Does another kind of makeup answer the click in the card reader, and is what it leaves the card opened again?
+--
+--   Tools\lua\lua.exe Tools\tests\reader_live_pick_smoke.lua --card <png> [--second 5] [--lane livepick] [--reverse] [--keep]
+--
+-- --second: the other item picked (one of the game's own for a card kept in the other game's folder: there a mod's item is
+-- opened as before).
+-- Starts its own reader (stopped at the end, by its lane) and picks with `ok.LiveEdit pick <target> <n>`, the call a tile
+-- makes. Per target: item n for the first time (its texture is read then: the time is printed, no load may run), another
+-- one, and n again -- read already, so on screen within 2 frames. "None" too where the list has it. Then every texture of
+-- her face and thin parts (main, lip, eyeshadow: size, mips, sampling, pixels of three mips) must be the same after the
+-- working card is opened again; the comparison is asked to tell two faces apart first.
+-- A target the card cannot show live (Material Editor holds the picture) goes the old way and is printed as such; the
+-- composite's targets must not. --reverse: ok.LiveFace.Hold 1 draws nothing; right only when the checks FAIL.
+local ok = require "ok"
+local proc, path, json = require "ok.proc", require "ok.path", ok.json
+local fs = require "okfs"
+local card = path.abs(ok.args.value(arg, "--card", "Content/CharacterCards/CrowdAPNG/C050.png"))
+local lane = ok.args.value(arg, "--lane", "livepick")
+local second = tonumber(ok.args.value(arg, "--second", "5"))
+local reverse, keep = false, false
+for _, a in ipairs(arg) do if a == "--reverse" then reverse = true elseif a == "--keep" then keep = true end end
+-- { target, must be live, a "none" }
+local TARGETS = {
+  { "cheek", true, true }, { "facepaint0", true, true }, { "facepaint1", true, true }, { "mole", true, true }, { "lipline", true, true },
+  { "lip", true, true }, { "eyeshadow", true, true }, { "facepaint_layout0", true }, { "facepaint_layout1", true }, { "mole_layout", true },
+  { "eyebrow", false }, { "eyeline_up", false }, { "eyeline_down", false },
+}
+local MCP = path.abs("Tools/ok-game-mcp/target/release/ok-game-mcp.exe"):gsub("/", "\\")
+local function call(tool, payload)
+  local r = proc.run({ MCP, "call", tool, json.encode(payload) }, { capture = true })
+  return (r.stdout or "") .. (r.stderr or "")
+end
+local function exec(command) return call("ui_exec", { command = command }) end
+local failed, checks = 0, 0
+local function check(good, what, detail)
+  checks = checks + 1
+  if not good then failed = failed + 1 end
+  io.write(("%s  %s%s\n"):format(good and "ok  " or "FAIL", what, detail and ("  (" .. detail .. ")") or "")); io.flush()
+end
+local started = call("reader_launch", { lane = lane, no_build = true, card = card, card_directory = path.parent(card), width = 1600, height = 900, extra = { "-FORCELOGFLUSH" } })  -- what is written can be read at once
+local log = started:match('"log"%s*:%s*"([^"]+)"')
+if not log then io.write("the reader did not start:\n" .. started .. "\n"); os.exit(1) end
+log = log:gsub("\\\\", "/")
+if not path.is_file(log) then log = path.abs(log) end
+io.write("log " .. log .. "\n")
+local function read() local f = assert(io.open(log, "rb"), log); local s = f:read("a"); f:close(); return s end
+local function mark() return #read() end
+local function wait_for(from, pattern, seconds)
+  for _ = 1, seconds * 20 do
+    local s = read():sub(from + 1)
+    if s:find(pattern) then return s, true end
+    fs.sleep(0.05)
+  end
+  return read():sub(from + 1), false
+end
+local SHOWN = "OK live face shown: [^\n]- frames=(%-?%d+) ms=([%d.]+)"
+-- One click. Returns "live", frames, ms, read ms (nil: read already) | "old" | "none".
+local function pick(target, n)
+  local at = mark()
+  exec(("ok.LiveEdit pick %s %d"):format(target, n))
+  local text = wait_for(at, "OK live edit pick: [^\n]*\n", 20)
+  if text:find("no such item", 1, true) then return "none" end
+  if text:find("old_way=1", 1, true) then return "old" end
+  local key = text:match("OK live edit pick: target=[^\n]-item=(%S*)")
+  text = wait_for(at, SHOWN, 5)
+  if text:find("worn=0", 1, true) then return "old" end
+  local frames, ms = text:match(SHOWN)
+  return frames and "live" or "unseen", tonumber(frames), tonumber(ms), tonumber(text:match("OK live kind: [^\n]-read ([%d.]+) ms")), key
+end
+local function settle(at)  -- an old-way pick opens the card again: until she can be edited live again
+  local _, opened = wait_for(at, "OK live face ready", 60)
+  fs.sleep(1)
+  return opened
+end
+-- A layer whose colour is clear shows no kind at all: its colour is made opaque first, live.
+local OPAQUE = { cheek = "face.baseMakeup.cheekColor.3", facepaint0 = "face.baseMakeup.paintColor.0.3", facepaint1 = "face.baseMakeup.paintColor.1.3",
+  mole = "face.moleColor.3", lipline = "face.lipLineColor.3" }
+-- The digest's own lines (wait_for: until they are all there).
+local LINES = "digest[^\n]*\n" .. ("cf_o_[^\n]*\n"):rep(4)
+local function digest()
+  local at = mark(); exec("ok.LiveEdit digest")
+  local text = wait_for(at, LINES, 20)
+  local rows = {}
+  for row in text:gmatch("cf_o_[^\r\n]+") do rows[#rows + 1] = row end
+  return table.concat(rows, "\n")
+end
+local function run()
+  local loaded = ""
+  for _ = 1, 240 do
+    loaded = call("reader_call", { action = "load", path = card })
+    if loaded:find('"card"', 1, true) or not loaded:find("busy", 1, true) then break end
+    fs.sleep(0.5)
+  end
+  check(loaded:find('"card"', 1, true) ~= nil, "the card opens", loaded:sub(1, 160))
+  exec("t.MaxFPS 60")
+  exec("ok.LiveFace.Hold " .. (reverse and 1 or 0))
+  local listed = false
+  for _ = 1, 60 do
+    local at = mark(); exec("ok.LiveEdit pick nothing 1")
+    local text = wait_for(at, "OK live edit pick: [^\n]*\n", 5)
+    if text:find("no such item", 1, true) then listed = true; break end
+    fs.sleep(1)
+  end
+  check(listed, "the kinds are listed")
+  fs.sleep(2)
+  local from, live, firsts, repeats = mark(), 0, {}, 0
+  for _, t in ipairs(TARGETS) do
+    local target, must = t[1], t[2]
+    local at = mark()
+    local how, frames, ms, read_ms = pick(target, 3)
+    local settled = how == "old" and settle(at)
+    if settled then
+      -- Material Editor's texture was over this place: the pick took it off, which only an open shows. Live from here on.
+      io.write(("--    %s: the card was opened again once\n"):format(target))
+      at = mark(); how, frames, ms, read_ms = pick(target, 3)
+    end
+    if how == "old" then
+      check(settled and not must, target .. ": not one this card shows live, opened again as before"); settle(at)
+    else
+      check(how == "live", target .. ": the first click shows it, no load", ("%s, read %s ms, on screen after %s ms / %s frames"):format(how, read_ms or "already", ms, frames))
+      if how == "live" then
+        live = live + 1; firsts[#firsts + 1] = ms
+        local worst, all, changed = 0, true, false
+        if OPAQUE[target] then local a = mark(); exec(("ok.LiveEdit drag %s 0.5 1 3"):format(OPAQUE[target])); wait_for(a, "OK live edit drag: ", 10); fs.sleep(0.3) end
+        local before = digest()
+        local list = t[3] and { second, 3, 0, second, 3 } or { second, 3, second, 3 }
+        for i, n in ipairs(list) do
+          local h, f, _, again = pick(target, n)
+          if again then firsts[#firsts + 1] = select(3, h, f, _) or 0 else repeats = repeats + 1; worst = math.max(worst, f or 99) end
+          all = all and h == "live"
+          if i == 1 then changed = digest() ~= before end
+        end
+        check(changed, target .. ": the other kind is another picture on her face")
+        check(all and worst <= 2, target .. ": a kind read already is on screen within 2 frames", "worst " .. worst)
+      elseif reverse then return end
+    end
+  end
+  table.sort(firsts)
+  if #firsts > 0 then io.write(("      first clicks: %d, median %.0f ms, longest %.0f ms; repeats: %d\n"):format(#firsts, firsts[(#firsts + 1) // 2], firsts[#firsts], repeats)) end
+  -- Three clicks before the first is read: only the last is worn, and nothing waits for the ones it replaced.
+  fs.sleep(2); from = mark()
+  exec("ok.LiveEdit pick eyeshadow 7 8 9")
+  local quick, worn = wait_for(from, "OK live edit: %d+ values saved to the working card %(%d+ kinds", 20)
+  local _, kinds = quick:gsub("OK live kind: target=eyeshadow[^\n]*worn=1", "")
+  check(worn and kinds == 1, "clicked three times at once: the last one is worn and saved", kinds .. " worn")
+  local saved = worn
+  check(saved and live > 0, "written to the working card behind it")
+  fs.sleep(4)
+  local at = mark(); exec("ok.LiveEdit digest keep"); wait_for(at, "digest kept", 20)
+  pick("cheek", second); fs.sleep(1)
+  at = mark(); exec("ok.LiveEdit digest")
+  check(wait_for(at, "digest: same=%d", 20):find("digest: same=0", 1, true) ~= nil, "the comparison tells another kind from the kept one")
+  pick("cheek", 3); fs.sleep(4)
+  check(not read():find("not saved to the working card", 1, true), "no save failed")
+  at = mark(); exec("ok.LiveEdit digest keep"); local kept = wait_for(at, LINES, 20)
+  at = mark(); exec("ok.LiveEdit reopen")
+  local _, opened = wait_for(at, "OK live edit reopen: done", 120)
+  check(opened, "the working card opens again")
+  at = mark(); exec("ok.LiveEdit digest")
+  local text = wait_for(at, LINES, 20)
+  local same = text:find("digest: same=1", 1, true) ~= nil
+  check(same, "opened again, every texture of her face is the live one's", text:match("lines=%d+"))
+  if not same then io.write("live:\n" .. kept .. "\nopened again:\n" .. text .. "\n") end
+end
+local good, why = xpcall(run, debug.traceback)
+if not good then check(false, "the walk ran to its end", why) end
+if not keep then call("reader_stop", { lane = lane }) end
+if reverse then io.write(("reverse: %d of %d checks failed\n"):format(failed, checks)); os.exit(failed > 0 and 0 or 1) end
+io.write(("%d checks, %d failed\n"):format(checks, failed))
+os.exit(failed == 0 and 0 or 1)

@@ -21,6 +21,7 @@ mod textures;
 mod overlays;
 mod model_flags;
 pub(crate) mod live_head;
+pub(crate) mod live_kind;
 pub(crate) mod timings;
 mod live_head_ffi;
 pub(crate) mod catalog_watch;
@@ -223,12 +224,14 @@ fn announce_catalog(root:&Path,items:&[Item]){
  eprintln!("{line}");
 }
 fn catalog(root:&Path,cache:&Path)->Result<std::sync::Arc<Vec<Item>>,String>{
- static CURRENT:std::sync::OnceLock<std::sync::Mutex<Option<CachedCatalog>>>=std::sync::OnceLock::new();
- let mut current=CURRENT.get_or_init(||std::sync::Mutex::new(None)).lock().map_err(|_|"外觀目錄快取鎖定失敗")?;
+ // Two folders, not one: a card opened from the other game's folder asks for its own list and the set folder's by turns,
+ // and each turn read the whole list again (2.2 s before the first makeup kind showed, 2026-12-23).
+ static CURRENT:std::sync::Mutex<Vec<CachedCatalog>>=std::sync::Mutex::new(Vec::new());
+ let mut current=CURRENT.lock().map_err(|_|"外觀目錄快取鎖定失敗")?;
  let canonical=root.canonicalize().map_err(|e|e.to_string())?;
  // A cache hit says nothing when there is something to pick (one line per rebuild is enough, and the panel asks
  // once per card); an empty catalogue says it every time, because every one of those is a page drawn blank.
- if let Some(entry)=current.as_mut(){if entry.root==canonical&&!entry.watch.changed(){let items=entry.items.clone();drop(current);catalog_cache::prepare_migrations_later(root);if items.is_empty(){announce_catalog(root,&items);}return Ok(items);}}
+ if let Some(at)=current.iter().position(|e|e.root==canonical){let mut entry=current.remove(at);if !entry.watch.changed(){let items=entry.items.clone();current.push(entry);drop(current);catalog_cache::prepare_migrations_later(root);if items.is_empty(){announce_catalog(root,&items);}return Ok(items);}}
  let mut watch=catalog_watch::Watch::new(&canonical);
  for _ in 0..3 {
   // One installation-level store, per zipmod (appearance/catalog_cache.rs): only new and changed archives are read.
@@ -239,7 +242,7 @@ fn catalog(root:&Path,cache:&Path)->Result<std::sync::Arc<Vec<Item>>,String>{
   let line=format!("ok-extract: appearance catalog timing list={}ms store_load={}ms read={}ms (archives read={} reused={} dropped={} waited_for_opens={}ms) store_write={}ms active={}ms store={}",
    timing.list_ms,timing.load_ms,timing.read_ms,timing.read,timing.reused,timing.dropped,timing.waited_ms,timing.write_ms,active_ms,timing.store);
   crate::ffi::ffi_log(0,&line);eprintln!("{line}");
-  if !watch.available()||!watch.changed(){announce_catalog(root,&items);*current=Some(CachedCatalog{root:canonical,watch,items:items.clone()});drop(current);catalog_cache::prepare_migrations_later(root);return Ok(items);}
+  if !watch.available()||!watch.changed(){announce_catalog(root,&items);if current.len()>1{current.remove(0);}current.push(CachedCatalog{root:canonical,watch,items:items.clone()});drop(current);catalog_cache::prepare_migrations_later(root);return Ok(items);}
  }
  Err("素材目錄持續變更，請等檔案更新完成後再試".into())
 }
@@ -655,6 +658,26 @@ fn apply_item(original:&[u8],t:&Target,item:Option<&Item>,outfit:usize,metadata:
  let raw=patch_with_metadata(original,t,item,outfit,metadata)?;
  if changed {settle_top_sub_parts(raw,item,outfit,items)} else {Ok(raw)}
 }
+fn apply_picks(root:&Path,cache:&Path,mut raw:Vec<u8>,outfit:usize,picks:&[(String,String)])->Result<Vec<u8>,String>{
+ let items=catalog(root,cache)?;
+ for (target,key) in picks{
+  let t=extra::targets_for(&blocks_from_card(&raw)?,outfit)?.into_iter().find(|t|t.key==*target).ok_or("找不到外觀種類")?;
+  let item=if key.is_empty(){None}else{Some(items.iter().find(|i|i.key==*key&&i.entry.category_no==t.category).ok_or("找不到此外觀素材")?)};
+  if item.is_some_and(|i|!i.source.is_empty()&&i.guid.is_empty()){return Err("此模組沒有可辨識的識別碼，無法安全套用素材".into());}
+  raw=apply_item(&raw,&t,item,outfit,None,&items)?;
+ }
+ Ok(raw)
+}
+#[cfg(test)]
+pub(crate) fn live_test_pick(root:&Path,cache:&Path,card:&[u8],picks:&[(String,String)])->Result<Vec<u8>,String>{
+ let mut blocks=blocks_from_card(card)?;if let Some(b)=original_metadata(root,cache,card)?{blocks.insert("KKEx".into(),b);}
+ apply_picks(root,cache,write_blocks(card,blocks)?,0,picks)
+}
+#[cfg(test)]
+/// The keys of a category's items: (key, from a mod).
+pub(crate) fn live_test_items(root:&Path,cache:&Path,category:i32)->Vec<(String,bool)>{
+ catalog(root,cache).unwrap().iter().filter(|i|i.entry.category_no==category&&(i.source.is_empty()||!i.guid.is_empty())).map(|i|(i.key.clone(),!i.source.is_empty())).collect()
+}
 fn reset_replacement_accessory(root:&Path,raw:Vec<u8>,t:&Target,item:&Item,outfit:usize,reset_parent:bool,reset_color:bool)->Result<Vec<u8>,String>{
  let slot=t.path.split('.').nth(1).and_then(|s|s.parse::<usize>().ok()).ok_or("配件欄位缺少索引")?;
  let colors=if reset_color{
@@ -1021,6 +1044,13 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
    let outfits=coordinate_ops::count(&original)?;
    return Ok(json!({"valid":true,"properties":props,"parents":parents,"model":model,"outfits":outfits,"unknown_plugin_sections":unknown,"accessory_additions":accessory_additions}));}
   let output=Path::new(text(&r,"output")?);if output.ok_exists(){return Err("外觀輸出已存在".into());}
+  // `picks`: kinds the person chose while the face showed them live (live_kind.rs), written as `apply` writes one; before
+  // `edits`, so a number moved after a position preset stands.
+  let original=match r["picks"].as_array().filter(|p|!p.is_empty()){
+   Some(picks)=>{let picks=picks.iter().map(|p|Ok((text(p,"target")?.to_string(),text(p,"item")?.to_string()))).collect::<Result<Vec<_>,String>>()?;
+    apply_picks(root,cache,original,outfit,&picks)?}
+   None=>original};
+  if r["picks"].as_array().is_some_and(|p|!p.is_empty())&&r["edits"].as_array().is_some_and(|e|e.is_empty())&&r["ops"].is_null(){return export_edited(root,&r,&original,output);}
   // `ops`: one action of the original editor (a hair colour with its four settings, "reflect to eyebrow", a reset
   // button, copying one eye to the other) expanded into the fields it writes, then patched in ONE call -- so the
   // card never holds a half-applied action and the open happens once. `edits` is still the plain per-field list.

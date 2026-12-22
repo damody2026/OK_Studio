@@ -7,6 +7,8 @@
 //   - bFinal（放開滑桿、輸入數字、按重設）後停 0.3 秒，在背景把那些值寫進一張新的工作卡，不換角色、不閃、不讀條；
 //   - 另存、換服裝、換卡、別的改卡動作開始之前，先寫完再繼續（DeferForLiveEdits），值不會丟。
 #include "OKCharacterController.h"
+#include "OKAppearanceButton.h"
+#include "Components/TextBlock.h"
 #include "OKAppearanceCardJob.h"
 #include "OKReaderText.h"
 #include "KKGameRoot.h"
@@ -22,6 +24,12 @@
 namespace
 {
 constexpr double LiveSaveDelay=.3;	// after the last release: a burst of drags is written once
+// The keys a position preset moves, without the axis; empty for any other target.
+FString LivePresetKeys(const FString& Target)
+{
+	if(Target==TEXT("mole_layout"))return TEXT("face.moleLayout.");
+	return Target.StartsWith(TEXT("facepaint_layout"))?FString::Printf(TEXT("face.baseMakeup.paintLayout.%s."),*Target.Mid(16)):FString();
+}
 }
 
 bool UOKCharacterController::CanLiveEdit() const
@@ -66,16 +74,85 @@ bool UOKCharacterController::TryLiveEdits(const TArray<TPair<FString,double>>& E
 
 bool UOKCharacterController::DeferForLiveEdits(TFunction<void(UOKCharacterController*,const FString&)> Then)
 {
-	if(!bLiveSaving&&LiveUnsaved.IsEmpty())return false;
+	if(!bLiveSaving&&!HasLiveUnsaved()&&!LivePicking())return false;
 	LiveDeferred.Add(MoveTemp(Then));
-	if(!bLiveSaving)StartLiveSave();
+	if(!bLiveSaving&&!LivePicking())StartLiveSave();	// a kind still being read: TickLiveEdit goes on once it is worn
 	return true;
 }
 
 void UOKCharacterController::DropLiveEdits()
 {
 	LiveUnsaved.Reset();
+	LivePicks.Reset();
 	LiveSaveAt=0;
+}
+
+bool UOKCharacterController::LivePicking() const{return IsValid(PreviewActor)&&PreviewActor->LiveKindsReading();}
+
+bool UOKCharacterController::TryLivePick(const FString& Target,const FString& Item)
+{
+	static const TSet<FString> Live={TEXT("cheek"),TEXT("lip"),TEXT("eyeshadow"),TEXT("facepaint0"),TEXT("facepaint1"),TEXT("mole"),TEXT("lipline"),
+		TEXT("facepaint_layout0"),TEXT("facepaint_layout1"),TEXT("mole_layout"),TEXT("eyebrow"),TEXT("eyeline_up"),TEXT("eyeline_down")};
+	if(bPickOldWay||!Live.Contains(Target)||!CanLiveEdit())return false;
+	// The list and its keys are the set game folder's (RefreshAppearanceCatalog), wherever the card itself was opened from.
+	// Opened from another game's folder she has only that one's mods: what a mod of the list would leave her with, an open shows.
+	const FString ListRoot=UKKGameRoot::Get()?UKKGameRoot::Get()->Root:FString();
+	if(!OpenedGameRoot.IsEmpty()&&!FPaths::IsSamePath(OpenedGameRoot,ListRoot)&&!Item.IsEmpty())
+	{
+		// The shown list first: the whole one is 39,000 rows, a frame's time to walk.
+		const auto Is=[&](const TSharedPtr<FJsonObject>& I){return I->GetStringField(TEXT("key"))==Item;};
+		const TSharedPtr<FJsonObject>* Row=nullptr;
+		for(const int32 I:AppearanceFiltered)if(AppearanceItems.IsValidIndex(I)&&Is(AppearanceItems[I])){Row=&AppearanceItems[I];break;}
+		if(!Row)Row=AppearanceItems.FindByPredicate(Is);
+		if(!Row||!(*Row)->GetStringField(TEXT("source")).IsEmpty())return false;
+	}
+	const FString Had=AppearanceSelectedKeys.FindRef(Target);const bool bHad=AppearanceSelectedKeys.Contains(Target);
+	const auto Mark=[Target](UOKCharacterController* G,const FString& Key)
+	{
+		if(G->AppearanceTargetKey!=Target)return;
+		for(UOKAppearanceButton* B:G->AppearanceButtons)if(B){B->bChosen=B->ItemKey==Key;B->SetBackgroundColor(B->bChosen?FLinearColor(.95f,.45f,.25f):FLinearColor::White);}
+	};
+	const int32 Selection=SelectedIndex,Generation=LoadGeneration;
+	const bool bStarted=PreviewActor->PickLiveFace(ListRoot,FPaths::ProjectSavedDir()/TEXT("AppearanceEditor/cache"),Target,Item,
+		[Weak=TWeakObjectPtr<UOKCharacterController>(this),Selection,Generation,Target,Item,Had,bHad,Mark](AKKPreviewActor& Actor,bool bWorn)
+	{
+		UOKCharacterController* G=Weak.Get();
+		if(!G||G->PreviewActor!=&Actor)return;
+		if(Selection!=G->SelectedIndex||Generation!=G->LoadGeneration)return;
+		if(!bWorn)
+		{
+			// Only an open shows this one (Material Editor's picture is in its place, ...): as it always was.
+			if(bHad)G->AppearanceSelectedKeys.Add(Target,Had);else G->AppearanceSelectedKeys.Remove(Target);
+			Mark(G,Had);
+			const TGuardValue<bool> OldWay(G->bPickOldWay,true);
+			const TGuardValue<FString> Of(G->AppearanceTargetKey,Target);
+			G->ApplyAppearanceItem(Item);
+			return;
+		}
+		G->LivePicks.RemoveAll([&](const auto& P){return P.Key==Target;});
+		G->LivePicks.Emplace(Target,Item);
+		if(const FString Place=LivePresetKeys(Target);!Place.IsEmpty())
+		{
+			// The four numbers are the preset's from here on: in the save (written after it), in the rows and on the sliders.
+			for(int32 Axis=0;Axis<4;++Axis)
+			{
+				const FString Key=Place+FString::FromInt(Axis);float Value=0;
+				if(!Actor.LiveFaceValue(Key,Value))continue;
+				G->LiveUnsaved.Remove(Key);
+				G->LivePlaced.Add(Key,Value);
+				for(const TSharedPtr<FJsonObject>& Row:G->EditorProperties)if(Row->GetStringField(TEXT("key"))==Key){Row->SetNumberField(TEXT("value"),Value);break;}
+			}
+			++G->LivePlacedSerial;
+		}
+		G->LiveSaveAt=FPlatformTime::Seconds()+LiveSaveDelay;
+	});
+	if(!bStarted)return false;
+	// Already refused and on its way through the old path: that one says what is chosen.
+	if(bAppearanceBusy)return true;
+	AppearanceSelectedKeys.Add(Target,Item);
+	Mark(this,Item);
+	if(AppearanceStatus)AppearanceStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.applied"))));
+	return true;
 }
 
 void UOKCharacterController::PrepareLiveEdit(const FString& Key)
@@ -93,7 +170,13 @@ void UOKCharacterController::TickLiveEdit()
 		if(!DeferForLiveEdits(Again))Again(this,FString());
 		return;
 	}
-	if(LiveSaveAt>0&&!bLiveSaving&&!LiveUnsaved.IsEmpty()&&FPlatformTime::Seconds()>=LiveSaveAt
+	// What waited for a kind to be read goes on once it is worn, or once she is gone.
+	if(!LiveDeferred.IsEmpty()&&!bLiveSaving&&!LivePicking()&&!bLoadInFlight&&!bAppearanceBusy&&!bPropertyBusy)
+	{
+		if(HasLiveUnsaved())StartLiveSave();else FinishLiveSave(FString());
+		return;
+	}
+	if(LiveSaveAt>0&&!bLiveSaving&&HasLiveUnsaved()&&FPlatformTime::Seconds()>=LiveSaveAt
 		&&!bLoadInFlight&&!bAppearanceBusy&&!bPropertyBusy)StartLiveSave();
 }
 
@@ -101,12 +184,13 @@ void UOKCharacterController::FinishLiveSave(const FString& Error)
 {
 	bLiveSaving=false;
 	LiveSaving.Reset();
+	LivePicksSaving.Reset();
 	if(!Error.IsEmpty())
 	{
 		UE_LOG(LogTemp,Warning,TEXT("OK live edit: not saved to the working card: %s"),*Error);
 		ScreenNote(72,8.f,FColor::Orange,OKReaderT(TEXT("reader.props.act_failed"))+Error);
 	}
-	else if(!LiveUnsaved.IsEmpty()&&!LiveDeferred.IsEmpty())
+	else if(HasLiveUnsaved()&&!LiveDeferred.IsEmpty())
 	{
 		StartLiveSave();	// moved again while the card was written: what waits gets the newest values
 		return;
@@ -123,6 +207,8 @@ void UOKCharacterController::StartLiveSave()
 	if(!Entries.IsValidIndex(SelectedIndex)){DropLiveEdits();FinishLiveSave(FString());return;}
 	LiveSaving=MoveTemp(LiveUnsaved);
 	LiveUnsaved.Reset();
+	LivePicksSaving=MoveTemp(LivePicks);
+	LivePicks.Reset();
 	bLiveSaving=true;
 	const FString Before=Entries[SelectedIndex].Path,Folder=AppearanceWorkFolder(Before),Id=FGuid::NewGuid().ToString(EGuidFormats::Digits);
 	const FString Input=Folder/(Id+TEXT(".input.png")),Output=Folder/(Id+TEXT(".png"));
@@ -144,8 +230,18 @@ void UOKCharacterController::StartLiveSave()
 	// The outfit she is in: OutfitIndex may already be the one being changed to, which waits for this.
 	Request->SetNumberField(TEXT("outfit"),PreviewOutfitIndex!=INDEX_NONE?PreviewOutfitIndex:OutfitIndex);
 	Request->SetArrayField(TEXT("edits"),Edits);
+	TArray<TSharedPtr<FJsonValue>> Picks;
+	for(const auto& Pick:LivePicksSaving)
+	{
+		auto Row=MakeShared<FJsonObject>();
+		Row->SetStringField(TEXT("target"),Pick.Key);
+		Row->SetStringField(TEXT("item"),Pick.Value);
+		Picks.Add(MakeShared<FJsonValueObject>(Row));
+	}
+	if(Picks.Num())Request->SetArrayField(TEXT("picks"),Picks);
 	if(!bIndependentCards)Request->SetBoolField(TEXT("raw_card"),true);
 	if(!OpenedGameRoot.IsEmpty())AppearanceRoot=OpenedGameRoot;
+	if(LivePicksSaving.Num()&&UKKGameRoot::Get())AppearanceRoot=UKKGameRoot::Get()->Root;	// the picked keys are of that folder's list
 	const int32 Selection=SelectedIndex,Generation=LoadGeneration;
 	RunAppearanceRequest(Request,[Before,Input,Output,Selection,Generation,Extended,Job](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Error)
 	{
@@ -155,7 +251,15 @@ void UOKCharacterController::StartLiveSave()
 			G->FinishLiveSave(FString());	// another card or another open owns the reader now
 			return;
 		}
-		const auto TakeBack=[G]{for(const auto& Edit:G->LiveSaving)if(!G->LiveUnsaved.Contains(Edit.Key))G->LiveUnsaved.Add(Edit.Key,Edit.Value);};
+		const auto TakeBack=[G]
+		{
+			// What was chosen or moved since stands; a preset chosen since stands over the numbers of before it.
+			const auto Placed=[G](const FString& Key){return G->LivePicks.ContainsByPredicate([&](const auto& P){const FString Of=LivePresetKeys(P.Key);return !Of.IsEmpty()&&Key.StartsWith(Of);});};
+			for(const auto& Edit:G->LiveSaving)if(!G->LiveUnsaved.Contains(Edit.Key)&&!Placed(Edit.Key))G->LiveUnsaved.Add(Edit.Key,Edit.Value);
+			TArray<TPair<FString,FString>> All;
+			for(const auto& Pick:G->LivePicksSaving)if(!G->LivePicks.ContainsByPredicate([&](const auto& P){return P.Key==Pick.Key;}))All.Add(Pick);
+			All.Append(G->LivePicks);G->LivePicks=MoveTemp(All);
+		};
 		if(!Data){TakeBack();G->FinishLiveSave(Error.IsEmpty()?FString(TEXT("no answer")):Error);return;}
 		if(G->Selected.RawBlocks.FindRef(TEXT("KKEx"))!=*Extended)
 		{
@@ -187,8 +291,8 @@ void UOKCharacterController::StartLiveSave()
 		// The card this replaces was one of these too: a day of dragging would otherwise leave gigabytes behind.
 		if(!G->LiveCardPath.IsEmpty()&&G->LiveCardPath==Before)IFileManager::Get().Delete(*Before,false,true,true);
 		G->LiveCardPath=Output;
-		UE_LOG(LogTemp,Display,TEXT("OK live edit: %d values saved to the working card (snapshot %.1f ms on the game thread, request %.0f ms)"),
-			G->LiveSaving.Num(),Job->SnapshotMs,Job->SaveMs+Job->RequestMs+Job->ReadMs);
+		UE_LOG(LogTemp,Display,TEXT("OK live edit: %d values saved to the working card (%d kinds, snapshot %.1f ms on the game thread, request %.0f ms)"),
+			G->LiveSaving.Num(),G->LivePicksSaving.Num(),Job->SnapshotMs,Job->SaveMs+Job->RequestMs+Job->ReadMs);
 		if(IsValid(G->PreviewActor))G->PreviewActor->StoreLiveFace();
 		G->FinishLiveSave(FString());
 	},Job,true);
@@ -198,10 +302,10 @@ void UOKCharacterController::StartLiveSave()
 //   ok.LiveEdit drag <key> <from> <to> <frames>   每一幀改一次值，最後一幀放開；先量同樣幀數的閒置幀時間
 //   ok.LiveEdit keep | diff                       記下她臉上這張貼圖的像素；之後（重新開卡後）再讀一次比最大誤差
 static FAutoConsoleCommand LiveEditCmd(TEXT("ok.LiveEdit"),
-	TEXT("ok.LiveEdit drag <key> <from> <to> <frames> | keep | diff | reopen: tests of the reader's live edits"),
+	TEXT("ok.LiveEdit drag <key> <from> <to> <frames> | keep | diff | reopen | digest [keep] | pick <target> <n>: tests of the reader's live edits"),
 	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
 	{
-		static TArray<FColor> Kept;static FIntPoint KeptSize;
+		static TArray<FColor> Kept;static FIntPoint KeptSize;TArray<FString> KeptLines;
 		UOKCharacterController* G=nullptr;
 		for(TObjectIterator<UOKCharacterController> It;It;++It)if(It->HasPreviewCharacter()){G=*It;break;}
 		if(!G||Args.IsEmpty()){UE_LOG(LogTemp,Display,TEXT("OK live edit test: no character"));return;}
@@ -219,6 +323,30 @@ static FAutoConsoleCommand LiveEditCmd(TEXT("ok.LiveEdit"),
 			}
 			UE_LOG(LogTemp,Display,TEXT("OK live edit diff: max_error=%d pixels=%d of %d"),Worst,Pixels,Now.Num());
 			return;
+		}
+		if(Args[0]==TEXT("digest"))
+		{
+			// Every texture of her face: `digest keep`, then `digest` after a reopen says whether anything differs.
+			static FString KeptDigest;
+			const FString Now=G->PreviewActor->LiveFaceDigest();
+			if(Args.Num()>1){KeptDigest=Now;UE_LOG(LogTemp,Display,TEXT("OK live edit digest kept\n%s"),*Now);return;}
+			UE_LOG(LogTemp,Display,TEXT("OK live edit digest: same=%d lines=%d\n%s"),Now==KeptDigest&&!Now.IsEmpty(),Now.IsEmpty()?0:Now.ParseIntoArrayLines(KeptLines),*Now);
+			return;
+		}
+		// pick <target> <n> <n>...: the nth item of the target's list (0: none), as a click on its tile, however the picker
+		// stands; more than one: that many clicks before the first is read.
+		if(Args[0]==TEXT("pick")&&Args.Num()>2)for(int32 Click=2;Click<Args.Num();++Click)
+		{
+			if(G->AppearanceItems.IsEmpty()){if(!G->bAppearanceBusy)G->RefreshAppearanceCatalog();UE_LOG(LogTemp,Display,TEXT("OK live edit pick: the list is being read"));return;}
+			int32 Category=-1,N=FCString::Atoi(*Args[Click]);FString Key;bool bFound=N==0;
+			for(const auto& T:G->AppearanceTargets)if(T->GetStringField(TEXT("key"))==Args[1])Category=T->GetIntegerField(TEXT("category"));
+			for(const auto& Item:G->AppearanceItems)if(!bFound&&Item->GetObjectField(TEXT("entry"))->GetIntegerField(TEXT("category_no"))==Category&&--N==0){Key=Item->GetStringField(TEXT("key"));bFound=true;}
+			if(Category<0||!bFound){UE_LOG(LogTemp,Display,TEXT("OK live edit pick: no such item (targets %d, items %d)"),G->AppearanceTargets.Num(),G->AppearanceItems.Num());return;}
+			const TGuardValue<FString> Of(G->AppearanceTargetKey,Args[1]);
+			const double Began=FPlatformTime::Seconds();
+			G->ApplyAppearanceItem(Key);
+			UE_LOG(LogTemp,Display,TEXT("OK live edit pick: target=%s item=%s old_way=%d game thread %.1f ms"),*Args[1],*Key,G->bAppearanceBusy||G->bLoadInFlight,(FPlatformTime::Seconds()-Began)*1000.);
+			if(Click+1==Args.Num())return;
 		}
 		if(Args[0]==TEXT("reopen"))
 		{

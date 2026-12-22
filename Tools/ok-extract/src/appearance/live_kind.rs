@@ -1,0 +1,111 @@
+//! **Another kind of makeup, shown without opening the card again** (the user, 2026-12-22: eyeshadow, cheek, lip, face
+//! paint and their position presets must answer the click). What the picked list row draws is read here, by the same
+//! functions an open reads it with; `live_face.rs` puts it on the face. The card is written behind it with `apply`'s own
+//! patch (`properties_apply`'s `picks`), so what is saved is what a pick always saved.
+use super::*;
+use crate::{list::ListEntry, live_face::{From, Kind, Over, Thin, What}};
+use std::sync::{Arc, Mutex};
+
+/// Read kinds, newest last: textures of the installation, whoever wears them. Never anything of a card.
+static READ: Mutex<Vec<(String, Arc<Kind>)>> = Mutex::new(Vec::new());
+const KEPT_BYTES: usize = 192 << 20;
+
+fn named(root: &Path, target: &str, key: &str, from: &From) -> String { format!("{}|{target}|{key}|{from:?}", root.display()) }
+/// The kind if this process has read it already: a click on it draws the same frame.
+pub(crate) fn read_already(root: &Path, target: &str, key: &str, from: &From) -> Option<Arc<Kind>> {
+    let name = named(root, target, key, from);
+    let mut all = READ.lock().unwrap_or_else(|e| e.into_inner());
+    let at = all.iter().position(|(n, _)| *n == name)?;
+    let hit = all.remove(at);
+    all.push(hit);
+    all.last().map(|(_, kind)| kind.clone())
+}
+/// Err: not a pick this can show -- the caller opens
+/// the card again, as it always did.
+pub(crate) fn read(root: &Path, cache: &Path, target: &str, key: &str, from: &From) -> Result<Arc<Kind>, String> {
+    if let Some(kind) = read_already(root, target, key, from) { return Ok(kind); }
+    let t = targets().into_iter().find(|t| t.key == target).ok_or("unknown appearance target")?;
+    if !matches!(t.category, 7 | 8 | 401..=406 | 412 | 413 | 415) || t.section != "face" { return Err(format!("{target} is not a kind the face can show live")); }
+    let began = std::time::Instant::now();
+    // Reading for no open: an original card's open beside this one must not decide what the library answers.
+    let _no_open = crate::oklib::library_reads_of_no_open();
+    let waited = began.elapsed();
+    let items = catalog(root, cache)?;
+    let listed = began.elapsed();
+    // No item: the card stores 0, and the original looks row 0 up like any other.
+    let item = items.iter().find(|i| i.entry.category_no == t.category && if key.is_empty() { i.source.is_empty() && i.entry.id == 0 } else { i.key == key });
+    if item.is_none() && !key.is_empty() { return Err("no such item".into()); }
+    if item.is_some_and(|i| !i.source.is_empty() && i.guid.is_empty()) { return Err("the mod has no identity".into()); }
+    let entry = item.map(|i| {
+        let mut entry = i.entry.clone();
+        if !i.source.is_empty() { entry.extra.entry("__zip".into()).or_insert_with(|| i.source.clone()); }
+        entry
+    });
+    // A Koikatsu 1 card is drawn from its own game's rows and textures (both games name them alike; the pixels differ).
+    let what = match &from.kk {
+        Some(own) if t.block != "Preset" => {
+            crate::oklib::ensure_library(own)?;
+            let entry = match entry { Some(e) if e.extra.contains_key("__zip") => Some(e), Some(e) => own_row(own, t.category, e.id), None => None };
+            what(own, &t, entry.as_ref(), from.head)?
+        }
+        _ => what(root, &t, entry.as_ref(), from.head)?,
+    };
+    if began.elapsed().as_millis() > 100 {
+        crate::ffi::ffi_log(0, &format!("ok-extract: live kind {target}: waited for an open {} ms, list {} ms, texture {} ms", waited.as_millis(), (listed - waited).as_millis(), (began.elapsed() - listed).as_millis()));
+    }
+    let kind = Arc::new(Kind { target: target.into(), what });
+    let mut all = READ.lock().unwrap_or_else(|e| e.into_inner());
+    all.push((named(root, target, key, from), kind.clone()));
+    while all.len() > 1 && all.iter().map(|(_, k)| k.bytes()).sum::<usize>() > KEPT_BYTES { all.remove(0); }
+    Ok(kind)
+}
+fn own_row(own: &Path, category: i32, id: i32) -> Option<ListEntry> {
+    static ROWS: Mutex<Option<(PathBuf, crate::list::ChaListCatalog)>> = Mutex::new(None);
+    let mut rows = ROWS.lock().unwrap_or_else(|e| e.into_inner());
+    if rows.as_ref().is_none_or(|(of, _)| of != own) { *rows = Some((own.to_owned(), crate::list::load_characustom_dir(&own.join("abdata/list/characustom")))); }
+    rows.as_ref()?.1.get(category, id).cloned()
+}
+fn what(root: &Path, t: &Target, entry: Option<&ListEntry>, head: i32) -> Result<What, String> {
+    let named = |entry: &ListEntry, column: &str| { let n = entry.info(column); !n.is_empty() && n != "0" && !entry.main_ab.is_empty() && entry.main_ab != "0" };
+    Ok(match t.category {
+        7 | 8 => {
+            let entry = entry.ok_or("a preset has to be chosen")?;
+            let number = |column: &str| entry.info(column).trim().parse::<f64>().ok().map(|v| v as f32).filter(|v| v.is_finite()).ok_or_else(|| format!("the preset has no {column}"));
+            What::Place([number("PosX")?, number("PosY")?, if t.category == 8 { 0. } else { number("Rot")? }, number("Scale")?])
+        }
+        402 | 404 | 405 | 415 => {
+            let (at, column) = match t.key.as_str() { "cheek" => (0, "CheekTex"), "lipline" => (1, "LiplineTex"), "facepaint0" => (2, "PaintTex"),
+                "facepaint1" => (3, "PaintTex"), "mole" => (4, "MoleTex"), other => return Err(format!("{other} is no layer of the face")) };
+            let texture = match entry.filter(|e| named(e, column)) {
+                Some(entry) => Some(crate::face_create_source::layer(root, entry, column).ok_or("the kind's texture does not read")?),
+                None => None,
+            };
+            What::Layer(at, Arc::new(texture))
+        }
+        401 | 403 => {
+            let (at, column) = if t.category == 403 { (0, "LipTex") } else { (1, "EyeshadowTex") };
+            What::Over(at, match entry.filter(|e| named(e, column)) {
+                Some(entry) => {
+                    let (png, settings) = crate::catalog_textures::display_texture(root, entry, column).ok_or("the kind's texture does not read")?;
+                    Some(Arc::new(Over { png, settings: settings.ok_or("the kind's texture has no sampling of its own")? }))
+                }
+                None => None,
+            })
+        }
+        _ => {
+            let entry = entry.ok_or("no such row")?;
+            let columns: &[&str] = match t.category { 406 => &["EyebrowTex"], 413 => &["EyelineDownTex"], _ => &["EyelineUpTex", "EyelineShadowTex"] };
+            let mut pictures = Vec::new();
+            for column in columns {
+                let names = crate::head_body::detail_names(entry, &[column], t.category != 406, head);
+                let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+                let png = if refs.is_empty() || entry.main_ab.is_empty() || entry.main_ab == "0" { None } else { crate::catalog_textures::direct_catalog_png(root, entry, &refs) };
+                pictures.push(png);
+            }
+            if std::env::var_os("OK_LIVE_FACE_PROFILE").is_some() { println!("KIND {} {:?} {} {:?} main={} zip={:?}", t.key, entry.id, entry.main_ab, columns.iter().map(|c| entry.info(c)).collect::<Vec<_>>(), entry.main_tex, entry.extra.get("__zip")); }
+            // A row that draws nothing leaves the part as its prefab has it: what that is, only an open knows.
+            if pictures[0].is_none() { return Err("the row names no texture that reads".into()); }
+            What::Thin(pictures.into_iter().map(|p| p.map(|png| Arc::new(Thin::picture(png)))).collect())
+        }
+    })
+}

@@ -72,6 +72,13 @@ pub(crate) fn card_constants(constants: &mut crate::face_create_gpu::Constants, 
         &[v.skin, v.skin_sub, v.paint_colors[0], v.cheek, v.lip_line, v.mole, v.paint_colors[1]], &paint_uv(v.paint_layouts), mole_uv(v.mole_layout));
 }
 
+/// The create texture a list row names in `column` (CheekTex, PaintTex, ...), as `compose` reads it: another kind picked in
+/// the reader (`appearance/live_kind.rs`).
+pub(crate) fn layer(game: &Path, entry: &ListEntry, column: &str) -> Option<crate::clothes_gpu::Texture> {
+    source(game, entry, &entry.main_ab, &entry.info(column)).map(|s| s.gpu)
+}
+pub(crate) fn no_layer() -> crate::clothes_gpu::Texture { let mut t = crate::clothes_gpu::Texture::white(); t.data = vec![0; 4]; t }
+
 pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatalog,
     card: &CardInfo, skin: [f32; 4], skin_sub: [f32; 4], outfit: i32,
     guids: &HashMap<String, PathBuf>) -> Option<Vec<u8>> {
@@ -254,8 +261,7 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
             shape(&paint_mask));
     }
     let size = if super::character_hi_poly() { 1024 } else { 512 };
-    let transparent=||{let mut t=crate::clothes_gpu::Texture::white();t.data=vec![0;4];t};
-    let overlay=|s:&Option<ImageSource>|s.as_ref().map(|s|s.gpu.clone()).unwrap_or_else(transparent);
+    let overlay=|s:&Option<ImageSource>|s.as_ref().map(|s|s.gpu.clone()).unwrap_or_else(no_layer);
     let mask_gpu = mask.as_ref().map(|s|s.gpu.clone()).unwrap_or_else(crate::clothes_gpu::Texture::white);
     let mut textures=[mask_gpu,
         overlay(&cheek),main.gpu.clone(),overlay(&lipline),overlay(&paint[0]),
@@ -304,8 +310,8 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
     // The reader's sliders draw this again with other constants (live_face.rs). A composite made with colours other
     // than the card's own, or while a conversion only records its questions, is nobody's shown face.
     if skin == card.skin_color && skin_sub == card.skin_sub_color && crate::okstrict::assembling() {
-        crate::live_face::leave(&png, card, || crate::live_face::Recipe::new(shader, textures, constants, forge_head, size, quality,
-            overlay.as_deref(), skin_in_source).map(Some));
+        crate::live_face::leave(&png, game, card, || crate::live_face::Recipe::new(shader, textures, constants, forge_head, size, quality,
+            overlay.as_deref(), skin_in_source, ["_Texture4", "_Texture5", "_Texture3", "_Texture7", "_Texture6"].map(overlay_st)).map(Some));
     }
     Some(png)
 }

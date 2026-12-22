@@ -223,7 +223,17 @@ public:
 	TWeakObjectPtr<AKKPreviewActor> LiveFailedOn;
  void StartLiveSave();
  void FinishLiveSave(const FString& Error);
+ // Another kind of makeup picked (cheek, lip, eyeshadow, paint, mole, lip line, eyebrow, eye lines, position presets):
+ // worn at once, saved behind like a slider's value. False: nothing was started, apply it the old way.
+ bool TryLivePick(const FString& Target,const FString& Item);
+ bool LivePicking() const;	// one is still being read
+ bool HasLiveUnsaved() const {return !LiveUnsaved.IsEmpty()||!LivePicks.IsEmpty();}
  TMap<FString,double> LiveUnsaved,LiveSaving;
+ TArray<TPair<FString,FString>> LivePicks,LivePicksSaving;	// target, item ("" for none)
+ // Numbers a position preset moved, for sliders already on the page (they hold a draft of their own).
+ TMap<FString,double> LivePlaced;
+ int32 LivePlacedSerial=0;
+ bool bPickOldWay=false;	// this apply is a pick her face could not show live
  TArray<TFunction<void(UOKCharacterController*,const FString&)>> LiveDeferred;
  bool bLiveSaving=false;
  double LiveSaveAt=0;	// when the released values go to the card; 0: nothing released

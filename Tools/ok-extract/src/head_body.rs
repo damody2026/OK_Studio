@@ -354,6 +354,19 @@ pub(crate) fn mark_face_detail_mask_srgb_map(
     }
 }
 
+/// The list row stores texture *keys* (EyebrowTex...) whose values are the asset names inside main_ab. Eyeline
+/// (`head_suffix`) also tries `_{headId}` (ChaControl.cs:4043).
+pub(crate) fn detail_names(entry: &ListEntry, keys: &[&str], head_suffix: bool, head_id: i32) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for base in keys.iter().map(|k| entry.info(k)).filter(|s| !s.is_empty() && s != "0") {
+        names.extend(detail_asset_names(&base, head_suffix, head_id));
+    }
+    if !entry.main_tex.is_empty() && entry.main_tex != "0" {
+        names.extend(detail_asset_names(&entry.main_tex, head_suffix, head_id));
+    }
+    names
+}
+
 pub(crate) fn resolve_head_detail_texture(
     game_root: &Path,
     vanilla: &ChaListCatalog,
@@ -602,7 +615,7 @@ pub(crate) fn resolve_head_detail_texture(
         let drawn = tinted.unwrap_or_else(|| png.to_vec());
         // Material Editor's own `_Color` stands over the card's: nothing a slider moves is in this texture then.
         let mine = base_color.is_some() && me_material_color(Some(&card.me_color), 0, "head", None, mesh, "color").is_none();
-        crate::live_face::leave_thin(&drawn, png, &mesh.name, mine, false);
+        crate::live_face::leave_thin(&drawn, png, &mesh.name, mine, false, true);
         mesh.texture_png = Some(drawn);
         // CreateEyeTexture/CreateEyeWhiteTexture have installed their RT on
         // these same targets before ME runs, even when the CPU bake is skipped.
@@ -889,21 +902,8 @@ pub(crate) fn resolve_head_detail_texture(
     let Some(entry) = face_detail_entry_for_property(vanilla, mod_catalog, card, guid_index, cat, id, property) else {
         return;
     };
-    // The list row stores texture *keys* (EyebrowTex...) whose values are the
-    // asset names inside main_ab. Eyeline also tries `_{headId}` (ChaControl.cs:4043).
-    let bases: Vec<String> = keys
-        .iter()
-        .map(|k| entry.info(k))
-        .filter(|s| !s.is_empty() && s != "0")
-        .collect();
-    let mut names: Vec<String> = Vec::new();
-    let head_suffix = ln.contains("eyeline");
-    for b in &bases {
-        names.extend(detail_asset_names(b, head_suffix, card.head_id));
-    }
-    if !entry.main_tex.is_empty() && entry.main_tex != "0" {
-        names.extend(detail_asset_names(&entry.main_tex, head_suffix, card.head_id));
-    }
+    let bases: Vec<String> = keys.iter().map(|k| entry.info(k)).filter(|s| !s.is_empty() && s != "0").collect();
+    let names = detail_names(&entry, &keys, ln.contains("eyeline"), card.head_id);
     if (entry.main_ab.is_empty() || entry.main_ab=="0" || names.is_empty()) && cat==414 {
         // ChangeTexture assigns null for the list's explicit zero selection.
         // main_nose / toon_nose_lod0 default MainTex is black; its coverage
@@ -962,7 +962,7 @@ pub(crate) fn resolve_head_detail_texture(
             };
             if let (Some(source), true) = (source, direct) {
                 let texture = !uses_eyeline_color && !(is_kkuts && me_color.is_some());
-                crate::live_face::leave_thin(&tinted, &source, &mesh.name, texture, ln.contains("eyeline") && me_color.is_none());
+                crate::live_face::leave_thin(&tinted, &source, &mesh.name, texture, ln.contains("eyeline") && me_color.is_none(), false);
             }
             mesh.texture_png = if flip {
                 flip_png_v(&tinted).or(Some(tinted))
