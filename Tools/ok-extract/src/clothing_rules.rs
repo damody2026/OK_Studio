@@ -30,6 +30,9 @@ impl Rules {
 }
 
 fn native(game:&Path,path:&Path,outfit:i32)->Result<Rules,String> {
+    // A background caller (the reader's clothing-rules warm-up) gives way to a card the user opens: it holds the
+    // original-card lock, so the open waits for it. `Err` here is not kept (`load` caches only an answer).
+    crate::check_preempted()?;
     let card=crate::card::parse_card_bytes_mode(&crate::gamefs::read(path).map_err(|e|e.to_string())?,outfit,false)?;
     let vanilla=crate::list::load_characustom_dir(&game.join("abdata/list/characustom"));
     let mods_dir=game.join("mods");let mods=crate::list::load_mods_catalog(&mods_dir);
@@ -44,7 +47,8 @@ fn native(game:&Path,path:&Path,outfit:i32)->Result<Rules,String> {
     let top_not_bra=slots[0].as_ref().is_some_and(|(e,_,_)|e.info("NotBra").trim()=="1");
     let sub_not_bra:[Option<bool>;2]=std::array::from_fn(|i|sub[i].as_ref().and_then(|(_,e,_,_)|(!crate::is_dummy_part(&e.main_data,Some(&e.name))).then(||e.info("NotBra").trim()=="1")));
     let not_bra=match top_type {1=>sub_not_bra[0].unwrap_or(top_not_bra),2 if sub_not_bra.iter().any(Option::is_some)=>sub_not_bra.iter().any(|v|*v==Some(true)),_=>top_not_bra};
-    types=crate::adjust_clothes_state_types(types,crate::selected_clothes_reference_flags(game,&slots),not_bra,not_shorts);
+    crate::check_preempted()?;
+    types=crate::adjust_clothes_state_types(types,crate::selected_clothes_reference_flags(game,&slots)?,not_bra,not_shorts);
     Ok(Rules{types,not_bot,not_shorts})
 }
 

@@ -186,12 +186,18 @@ void UOKCharacterController::TickClothingPreviews(){
   Async(EAsyncExecution::Thread,[Weak,Game,Card,Context,Generation,Outfit](){
    OKBackgroundWorkerPriority();
    TArray<FString> Keys;FString Errors;
+   // Speculative, like the warm-up below: working the rules out holds the original-card lock and reads each garment's
+   // whole bundle (KKS co_top_00 is 1.1 GB), so it gives way to the card the user opens next -- the rules are then
+   // simply not worked out (nothing is kept) and this card's variants are not warmed (2026-12-22: 拾光 and 兔田佩克拉
+   // waited 1.9-2.4 s for the previous card's rules before their own open began).
+   FOkSession::SetThreadBackground(true);
    for(int32 Action:{100,101,103}){
     uint8 Base[9]{},State[9]{};FString Error;
     if(Action==103)FMemory::Memset(Base,3,sizeof(Base));
     if(FOkSession::ClothingTransition(Game,Card,Outfit,Base,Action==103?101:Action,State,Error))Keys.AddUnique(Context+TEXT("|clothes=")+StatesKey(State));
     else Errors+=Error+TEXT("\n");
    }
+   FOkSession::SetThreadBackground(false);
    AsyncTask(ENamedThreads::GameThread,[Weak,Context,Generation,Keys=MoveTemp(Keys),Errors=MoveTemp(Errors)](){
     if(auto* G=Weak.Get()){
      G->bClothingWarmInFlight=false;

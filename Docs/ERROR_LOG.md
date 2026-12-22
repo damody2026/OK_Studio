@@ -1,3 +1,39 @@
+## 2026-12-22 两个让前景开卡排队的背景工作：服装规则预热不让路、prefetch helper 占满 rayon pool（e-painpoints）
+
+**一、服装规则预热拿着锁不放**
+
+症状：
+- 拾光、兔田佩克拉在读卡器里点下去，要等 1.9–2.4 s 抽取才开始；抽取本身只要 2.7 s、1.8 s。
+- 这段时间 log 只有 `memo id prefab_node_names 1148.1 MiB in 334.1ms` 这类行。
+
+原因：
+- 上一张卡画好后，读卡器会在背景算服装规则（`OKGalleryClothing.cpp` 的 `ClothingTransition` 三次）。
+- `clothing_rules::load_uncached` 会拿原作卡的开卡锁（`library_reads_of_no_open`）。
+- 规则里的 `selected_clothes_reference_flags` 逐件读上衣／下身／胸罩／内裤的整个 bundle。KKS 的 `co_top_00` 是 1.1 GB，为了查记忆还要整个算一次 CRC。
+- 这段工作没有标成背景，也没有让路检查点。
+
+修法：
+- C++ 端在规则预热前后呼叫 `SetThreadBackground(true/false)`。
+- `clothing_rules::native` 开头和算 reference flags 前各检查一次让路，`selected_clothes_reference_flags` 每件衣服前也检查一次。
+- 让路时回 `Err`，`load` 只缓存成功的答案，所以不会存半成品；这张卡的服装变体就不预热。
+
+**二、prefetch helper 把 rayon pool 占满**
+
+症状：
+- 秋无际的 `lists: hair gloss` 单独跑 14 ms，helper 在跑时变成 640–800 ms，卡在一张 Augh 高光贴图的解码。
+
+原因：
+- 预设 pool 是 8 条执行绪（`MAX_THREADS`，使用者的规定），prefetch 最多开 8 个 helper，每个都拿着一条 pool 执行绪做完一整项（几百 ms）。
+- 开卡执行绪自己的平行步骤（贴图解码、`slot colour (par)`、`alpha verdicts (par)`）只能排在后面。
+
+修法：
+- helper 最多占 pool 的一半，pool 8 条时就是 4 个（`prefetch_helper_cap`；`OK_PREFETCH_HELPERS=N` 可覆盖）。
+- helper 改成独立执行绪在秋无际上还能再快约 230 ms，但总执行绪会超过 8 条，所以没用。
+
+**教训**：
+- 背景工作只要拿了前景也要的锁，就要标成背景、而且要有让路检查点，不能只看它是不是「推测性」的。
+- 共用 pool 上的长工作不能开到和 pool 一样多；判断准则是「开卡执行绪的平行步骤会不会被挡住」。
+
 ## 2026-12-22 一个 prefab 的网格平行解码让 fgo 玛修开卡卡了 17 秒，已撤回：在 rayon 范围里等待的执行绪会去偷不相干的长工作（e-painpoints）
 
 **症状**：`cdbcc1e1f` 把 `unity::decode_local_meshes` 改成用 `rayon::in_place_scope` 平行解码。之后读卡器独占量测时，`fgo 玛修·基列莱特.png` 的 drawn 从 2.4 s 变成 19.8 s，重开一次还是 22.0 s。

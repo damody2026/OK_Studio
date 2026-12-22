@@ -263,18 +263,26 @@ pub(crate) fn adjust_clothes_state_types(
     types
 }
 
+/// Whether the top, bottom, bra and shorts prefabs each carry the other garment's node (`AddClothesStateKind`).
+/// **Each garment reads its whole bundle** (KKS `co_top_00` is 1.1 GB, and the memo over it CRCs all of it), so a
+/// background caller gives way between garments: `Err` when a foreground open is waiting, and nothing half-made is
+/// kept (2026-12-22: the reader's clothing-rules warm-up held the original-card lock through all four, and the card
+/// the user clicked next waited 1.9–2.4 s before its open began -- 拾光, 兔田佩克拉).
 pub(crate) fn selected_clothes_reference_flags(
     game_root: &Path, selected: &[SelectedClothes],
-) -> [bool; 4] {
-    std::array::from_fn(|kind| {
-        let Some((entry, _, zip_path)) = selected[kind].as_ref() else { return false; };
-        if is_dummy_part(&entry.main_data, Some(&entry.name)) { return false; }
+) -> Result<[bool; 4], String> {
+    let mut flags = [false; 4];
+    for (kind, flag) in flags.iter_mut().enumerate() {
+        check_preempted()?;
+        let Some((entry, _, zip_path)) = selected[kind].as_ref() else { continue };
+        if is_dummy_part(&entry.main_data, Some(&entry.name)) { continue; }
         let zip = entry.extra.get("__zip").map(PathBuf::from).or_else(|| zip_path.clone());
-        let Some(bytes) = accessory_bundle_bytes(game_root, zip.as_deref(), entry) else { return false; };
+        let Some(bytes) = accessory_bundle_bytes(game_root, zip.as_deref(), entry) else { continue };
         let nodes = crate::unity::prefab_node_names(&bytes, &entry.main_data);
         let wanted = if kind == 0 || kind == 2 { "n_bot_a" } else { "n_top_a" };
-        nodes.contains(wanted)
-    })
+        *flag = nodes.contains(wanted);
+    }
+    Ok(flags)
 }
 
 pub(crate) fn meshes_for_entry(
@@ -452,7 +460,15 @@ fn prefetch_entries_with(game_root: &Path, items: Vec<(Option<PathBuf>, ListEntr
         vec![g, rest]
     }).collect();
     let queue = std::sync::Arc::new(std::sync::Mutex::new(groups.into_iter().collect::<std::collections::VecDeque<_>>()));
-    let helpers = queue.lock().unwrap_or_else(|e| e.into_inner()).len().min(PREFETCH_HELPERS);
+    // **At most half the pool** (2026-12-22). Each helper holds a pool thread for a whole item (hundreds of ms), and
+    // the pool is eight threads (MAX_THREADS, the user's rule): with eight helpers every parallel step the open's own
+    // thread ran meanwhile -- texture decodes, `slot colour (par)`, `alpha verdicts (par)` -- queued behind them, and
+    // 秋无际's hair gloss, 14 ms alone, waited 640–800 ms for a pool thread. Helpers as threads of their own were
+    // ~230 ms faster still on that card, but go past the eight threads an ok tool may take. `OK_PREFETCH_HELPERS=N`
+    // overrides the count (to compare).
+    let cap = prefetch_helper_cap(rayon::current_num_threads(),
+        std::env::var("OK_PREFETCH_HELPERS").ok().and_then(|v| v.parse::<usize>().ok()));
+    let helpers = queue.lock().unwrap_or_else(|e| e.into_inner()).len().min(cap);
     // This open's mesh table (`OpenMeshShare`): on this thread until `clear_entry_prefetch`, on each helper while it runs.
     let share = (helpers > 0).then(begin_open_mesh_share);
     if profile_enabled() { let sizes: Vec<usize> = queue.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|g| g.len()).collect(); crate::profile::line(format!("ok-extract: PROFILE prefetch {} groups {sizes:?} items, {helpers} helpers", sizes.len())); }
@@ -614,6 +630,12 @@ pub(crate) fn wait_mesh(slot: &MeshSlot) -> Option<std::sync::Arc<ExtractedMesh>
 /// Prefetch helpers working at once on one card's items: as fast as one helper per group on the 10-card check
 /// (every source bundle of a card parsed at once), with about a quarter less memory per card.
 pub(crate) const PREFETCH_HELPERS: usize = 8;
+
+/// How many prefetch helpers an open may run on a pool of `pool` threads: half of it (at least one, at most
+/// `PREFETCH_HELPERS`), or `asked` when set (`OK_PREFETCH_HELPERS`). See `prefetch_entries_with`.
+fn prefetch_helper_cap(pool: usize, asked: Option<usize>) -> usize {
+    asked.filter(|n| *n > 0).unwrap_or_else(|| (pool / 2).clamp(1, PREFETCH_HELPERS))
+}
 
 pub(crate) struct PrefetchGuard;
 impl Drop for PrefetchGuard { fn drop(&mut self) { clear_entry_prefetch(); } }
@@ -1165,6 +1187,39 @@ mod background_prefetch_tests {
         }).join().unwrap();
     }
 
+    /// **Prefetch helpers leave half the pool to the open's own thread** (2026-12-22): on the default eight-thread
+    /// pool, eight helpers held every pool thread and 秋无际's hair gloss (14 ms alone) waited 640–800 ms for one.
+    /// Reverse: make the cap the whole pool -- the first assertion goes red.
+    #[test]
+    fn prefetch_helpers_take_at_most_half_the_pool() {
+        assert_eq!(prefetch_helper_cap(8, None), 4, "the default pool of eight keeps four threads for the open");
+        assert_eq!(prefetch_helper_cap(1, None), 1, "a pool of one still gets a helper");
+        assert_eq!(prefetch_helper_cap(64, None), PREFETCH_HELPERS, "never more than PREFETCH_HELPERS");
+        assert_eq!(prefetch_helper_cap(8, Some(6)), 6, "OK_PREFETCH_HELPERS overrides");
+        assert_eq!(prefetch_helper_cap(8, Some(0)), 4, "zero is not a count");
+    }
+
+    /// **Working out clothing reference flags gives way between garments** (2026-12-22): each garment reads its whole
+    /// bundle, and the reader's clothing-rules warm-up did all four while holding the original-card lock, so the card
+    /// the user clicked next waited for it. A background thread gets `Err` once a foreground open waits; a foreground
+    /// one is never stopped. Reverse: drop the `check_preempted()?` in the loop -- the background call answers `Ok`.
+    #[test]
+    fn clothing_reference_flags_give_way_to_a_foreground_open() {
+        std::thread::spawn(|| {
+            let root = std::env::temp_dir().join("ok_reference_flags_test_no_game");
+            let top = ListEntry { category_no: 105, id: 3, name: "x".into(), main_ab: "chara/ok_reference_flags_test.unity3d".into(),
+                main_data: "p_ok_reference_flags_test".into(), ..Default::default() };
+            let selected: Vec<SelectedClothes> = vec![Some((top, String::new(), None)), None, None, None];
+            assert_eq!(selected_clothes_reference_flags(&root, &selected), Ok([false; 4]), "nothing waits: it answers");
+            set_thread_background(true);
+            FOREGROUND_OPENS.fetch_add(1, SeqCst);
+            let yielded = selected_clothes_reference_flags(&root, &selected);
+            FOREGROUND_OPENS.fetch_sub(1, SeqCst);
+            set_thread_background(false);
+            assert!(yielded.is_err(), "a background caller must give way while a foreground open waits");
+        }).join().unwrap();
+    }
+
     /// **Starting the prefetch works out no item's key on the open's own thread** (2026-12-22): naming a key reads the
     /// item's bundle, and done there item by item it held up every heavy card 150–840 ms before any helper started.
     /// The helper works it out and records it with the result; the open's thread, asking for the item, gets the
@@ -1186,14 +1241,17 @@ mod background_prefetch_tests {
                 let mut done = slot.0.lock().unwrap();
                 while done.is_none() { done = slot.1.wait(done).unwrap(); }
             }
-            // As the asker compares: either form of the helper's keys against either of its own (the helper named
-            // its key before its extraction learned the prefab's state nodes).
-            let (learned, unlearned) = entry_memo_keys(&root, None, &item(1), true);
-            let made = held.iter().filter_map(|(_, k)| k.get().cloned())
-                .any(|(m, u)| [m, u].iter().any(|k| *k == learned || *k == unlearned));
+            // Each helper recorded the keys it made its result under, and they name its own item. (Not compared with
+            // a key worked out here afterwards: other tests running beside this one change process-wide parts of a
+            // key -- the mounted pack -- and the asker's comparison then rightly refuses; that is its job.)
+            let recorded: Vec<(String, String)> = held.iter().filter_map(|(_, k)| k.get().cloned()).collect();
             clear_entry_prefetch();
             assert_eq!(at_start, 0, "no key may be worked out on the open's thread before the helpers start");
-            assert!(made, "the helper records the keys it made its result under");
+            assert_eq!(recorded.len(), 2, "each helper records the keys it made its result under");
+            for n in [1, 2] {
+                assert!(recorded.iter().any(|(m, u)| m.contains(&format!("p_ok_prefetch_keys_{n}")) && u.contains(&format!("p_ok_prefetch_keys_{n}"))),
+                    "item {n}'s keys name item {n}");
+            }
         }).join().unwrap();
     }
 }

@@ -4465,7 +4465,7 @@ fn lists_stage(game_root: &Path, parsed_card: &Option<CardInfo>, outfit: i32, ou
     let mut reference_flags = [false; 4];
     if requested_states != [0; 9] {
         if let Some(slots) = selected_clothes.as_ref() {
-            reference_flags = selected_clothes_reference_flags(game_root, slots);
+            reference_flags = selected_clothes_reference_flags(game_root, slots)?;
             let top_not_bra = slots[0].as_ref()
                 .is_some_and(|(entry, _, _)| entry.info("NotBra").trim() == "1");
             let sub_not_bra: [Option<bool>; 2] = std::array::from_fn(|kind|
