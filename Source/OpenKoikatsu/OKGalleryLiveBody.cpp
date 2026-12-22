@@ -110,7 +110,7 @@ static FAutoConsoleCommand LiveBodyCmd(TEXT("ok.LiveBody"),
 		struct FDrag{FString Key;double From=0,To=0;int32 Frames=0,At=0,Taken=0,Busy=0;TArray<double> Idle,Moving;double Last=0;};
 		const auto D=MakeShared<FDrag>();
 		D->Key=Args[1];D->From=FCString::Atod(*Args[2]);D->To=FCString::Atod(*Args[3]);D->Frames=FMath::Clamp(FCString::Atoi(*Args[4]),2,600);
-		G->PreviewActor->PrepareLiveBody();	// as the page with this slider does when it is built
+		G->PrepareLiveEdit(D->Key);	// as the page with this slider does when it is built
 		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([D,Weak=TWeakObjectPtr<UOKCharacterController>(G)](float)
 		{
 			if(!Weak.IsValid())return false;
@@ -122,7 +122,18 @@ static FAutoConsoleCommand LiveBodyCmd(TEXT("ok.LiveBody"),
 			const int32 Step=I-D->Frames-1;
 			if(Step<D->Frames)
 			{
-				D->Taken+=Weak->TryLiveEdit(D->Key,FMath::Lerp(D->From,D->To,double(Step)/(D->Frames-1)),Step==D->Frames-1);
+				// As a real slider or colour wheel: the value more than once a frame, a colour (`body.skinMainColor.*`) as its
+				// three channels.
+				bool bTaken=true;
+				for(const double Late:{.5,0.})
+				{
+					const double V=FMath::Lerp(D->From,D->To,FMath::Max(0.,Step-Late)/(D->Frames-1));
+					TArray<TPair<FString,double>> Edits;
+					if(D->Key.EndsWith(TEXT("*")))for(int32 C=0;C<3;++C)Edits.Emplace(D->Key.LeftChop(1)+FString::FromInt(C),FMath::Clamp(V-.1*C,0.,1.));
+					else Edits.Emplace(D->Key,V);
+					bTaken&=Weak->TryLiveEdits(Edits,Late==0.&&Step==D->Frames-1);
+				}
+				D->Taken+=bTaken;
 				D->Busy+=Weak->bLoadInFlight||Weak->bAppearanceBusy;
 				return true;
 			}

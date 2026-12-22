@@ -25,7 +25,7 @@ for _, a in ipairs(arg) do if a == "--reverse" then reverse = true elseif a == "
 
 -- { key, from, to, what is shown: texture, values, bones; false: nothing to see on this card }
 local KEYS = {
-  { "body.skinMainColor.1", 0.6, 0.9, "texture", skin = true }, { "body.skinSubColor.0", 0.3, 0.8, "texture", skin = true }, { "body.nailColor.0", 0.2, 0.9, "texture" },
+  { "body.skinMainColor.*", 0.6, 0.9, "texture", skin = true }, { "body.skinSubColor.*", 0.3, 0.8, "texture", skin = true }, { "body.nailColor.*", 0.2, 0.9, "texture" },
   { "body.detailPower", 0.1, 0.9, "values" }, { "body.skinGlossPower", 0.1, 0.9, "values" }, { "body.nailGlossPower", 0.1, 0.9, "values" },
   { "body.areolaSize", 0.2, 0.8, "values" }, { "body.nipGlossPower", 0.2, 0.8, "values" }, { "body.underhairColor.0", 0.1, 0.8, "values" },
   { "body.sunburnColor.0", 0.1, 0.8, false },
@@ -83,12 +83,12 @@ local function run()
   local loaded = ""
   for _ = 1, 240 do
     loaded = call("reader_call", { action = "load", path = card })
-    if loaded:find('"card"', 1, true) or not loaded:find("busy", 1, true) then break end
+    if loaded:find('"card"', 1, true) or not (loaded:find("busy", 1, true) or loaded:find("stale", 1, true)) then break end
     fs.sleep(0.5)
   end
   check(loaded:find('"card"', 1, true) ~= nil, "the card opens", loaded:sub(1, 160))
   exec("t.MaxFPS " .. fps)
-  exec("ok.LiveBody.Hold " .. (reverse and 1 or 0))
+  exec("ok.LiveBody.Hold " .. (reverse and 1 or 0)); exec("ok.LiveFace.Hold " .. (reverse and 1 or 0))
   local flip = 0
   for set in sets:gmatch("[^,]+") do
     exec("ok.ReaderUI use " .. set); fs.sleep(2)
@@ -103,6 +103,11 @@ local function run()
       local text, done = wait_for(at, "OK live body drag: [^\n]*\n", 60)
       fs.sleep(0.3); text = read():sub(at + 1)
       local name = set .. " " .. k[1]
+      if k.skin then  -- her face is the other half of it
+        local n, worst = 0, 0
+        for f in text:gmatch("OK live face shown: [^\n]- frames=(%-?%d+)") do n = n + 1; worst = math.max(worst, tonumber(f)) end
+        check(n > 0 and worst <= 2, name .. ": her face within 2 frames too", ("%d shown, worst %d"):format(n, worst))
+      end
       local taken, busy = text:match("taken=(%d+) busy=(%d+)")
       check(done and tonumber(taken) == frames and tonumber(busy) == 0, name .. ": taken live, no load", ("taken %s of %d, busy %s"):format(taken, frames, busy))
       if k[4] then

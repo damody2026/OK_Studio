@@ -303,9 +303,10 @@ public:
 	int32 SetLiveBody(const FString& Key,float Value);
 	bool LiveBodyFailed() const;
 	void TickLiveBody();
+	void StartLiveBody();
 	void ShowLiveBodyValues();
 	bool ShowLiveBodyTexture(int32 Which,struct FOKLiveBodyDraw& Draw);
-	void ForLiveBodyMaterials(TFunctionRef<void(class UMaterialInstanceDynamic*,int32)> Visit);
+	void ForLiveBodyMaterials(TFunctionRef<void(class UMaterialInstanceDynamic*,int32)> Visit,bool bHead=false);
 	bool ReadLiveBody(struct FOKLiveBodyRead& Out);	// tests
 	TSharedPtr<struct FOKLiveBody> LiveBody;
  TMap<TWeakObjectPtr<UMaterialInstanceDynamic>, TPair<float, FLinearColor>> NippleBase;

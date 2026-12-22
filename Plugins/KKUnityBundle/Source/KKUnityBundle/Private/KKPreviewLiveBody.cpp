@@ -9,6 +9,7 @@
 #include "Async/Async.h"
 #include "Components/MeshComponent.h"
 #include "Engine/Texture2D.h"
+#include "Misc/CoreDelegates.h"
 #include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "RHICommandList.h"
@@ -27,19 +28,22 @@ TAutoConsoleVariable<int32> CVarLiveBodyHold(TEXT("ok.LiveBody.Hold"),0,TEXT("Te
 // starts to render, so "shown" is a scene that was really drawn after the new pixels or values arrived.
 struct FShownBody { uint32 Serial=0,Asked=0;double AskedAt=0;const TCHAR* What=TEXT(""); };
 FShownBody GBodySent,GBodyReported;
+// Whole frames of the game thread, counted at their end: GFrameNumber moves in the middle of one (when the viewport draws),
+// so a value set by the page and one set after the draw would count differently.
+uint32 GBodyFrames=0,GBodyDrawnFrame=0;
 class FLiveBodyView final : public FSceneViewExtensionBase
 {
 public:
 	FLiveBodyView(const FAutoRegister& Register):FSceneViewExtensionBase(Register){}
 	virtual void SetupViewFamily(FSceneViewFamily&) override {}
 	virtual void SetupView(FSceneViewFamily&,FSceneView&) override {}
-	virtual void BeginRenderViewFamily(FSceneViewFamily&) override {}
-	virtual void PreRenderViewFamily_RenderThread(FRDGBuilder&,FSceneViewFamily& Family) override
+	virtual void BeginRenderViewFamily(FSceneViewFamily&) override {ENQUEUE_RENDER_COMMAND(OKLiveBodyFrame)([Frame=GBodyFrames](FRHICommandListImmediate&){GBodyDrawnFrame=Frame;});}
+	virtual void PreRenderViewFamily_RenderThread(FRDGBuilder&,FSceneViewFamily&) override
 	{
 		if(GBodyReported.Serial==GBodySent.Serial)return;
 		GBodyReported=GBodySent;
 		UE_LOG(LogTemp,Display,TEXT("OK live body shown: edit=%u what=%s asked_frame=%u shown_frame=%u frames=%d ms=%.1f"),GBodySent.Serial,GBodySent.What,GBodySent.Asked,
-			Family.FrameNumber,int32(Family.FrameNumber-GBodySent.Asked),(FPlatformTime::Seconds()-GBodySent.AskedAt)*1000.);
+			GBodyDrawnFrame,int32(GBodyDrawnFrame-GBodySent.Asked),(FPlatformTime::Seconds()-GBodySent.AskedAt)*1000.);
 	}
 };
 TSharedPtr<FLiveBodyView,ESPMode::ThreadSafe> GLiveBodyView;
@@ -59,7 +63,7 @@ struct FOKLiveBodyDraw
 {
 	TArray<FOKEncodedMip> Mips;TArray<uint8> Png;
 	bool bOk=false;double DrawMs=0,MipMs=0;std::atomic<bool> bDone{false};
-	const uint32 Started=GFrameNumber;FEventRef Done{EEventMode::ManualReset};
+	FEventRef Done{EEventMode::ManualReset};
 };
 struct FOKLiveBodyTexture
 {
@@ -77,6 +81,8 @@ struct FOKLiveBody
 	TArray<FOKLiveBodyTexture> Textures;
 	bool bFailed=false,bStoreValues=false;
 	uint32 Serial=0;double StoreAt=0;
+	FDelegateHandle FrameEnd;
+	~FOKLiveBody(){FCoreDelegates::OnEndFrame.Remove(FrameEnd);}
 	int32 PartAt(int32 Index) const {return Parts.IndexOfByPredicate([Index](const auto& P){return P.Key==Index;});}
 };
 
@@ -111,13 +117,23 @@ static TSharedPtr<FOKLiveBodyDraw,ESPMode::ThreadSafe> StartBodyDraw(const TShar
 	return Draw;
 }
 
-void AKKPreviewActor::ForLiveBodyMaterials(TFunctionRef<void(UMaterialInstanceDynamic*,int32)> Visit)
+void AKKPreviewActor::ForLiveBodyMaterials(TFunctionRef<void(UMaterialInstanceDynamic*,int32)> Visit,bool bHead)
 {
+	TMap<int32,bool> Head;
+	auto Wanted=[&](int32 Index)
+	{
+		if(LiveBody->PartAt(Index)!=INDEX_NONE)return true;
+		if(!bHead)return false;
+		if(const bool* Known=Head.Find(Index))return *Known;
+		OkMeshView View{};bool bIs=false;
+		if(Session.PartAt(Index,View)&&View.name)for(const char* Name:{"cf_O_face","cf_O_eyeline_kage","cf_O_eyeline","cf_O_mayuge"})bIs|=FCStringAnsi::Stricmp(View.name,Name)==0;
+		return Head.Add(Index,bIs);
+	};
 	TSet<UMaterialInstanceDynamic*> Seen;
 	auto One=[&](UMaterialInterface* Material,int32 Index)
 	{
 		auto* M=Cast<UMaterialInstanceDynamic>(Material);
-		if(M&&Index!=INDEX_NONE&&LiveBody->PartAt(Index)!=INDEX_NONE&&!Seen.Contains(M)){Seen.Add(M);Visit(M,Index);}
+		if(M&&Index!=INDEX_NONE&&Wanted(Index)&&!Seen.Contains(M)){Seen.Add(M);Visit(M,Index);}
 	};
 	for(const auto* List:{&CookedRoleMaterials,&CookedRoleOutlines})for(int32 I=0;I<List->Num();++I)One((*List)[I].Get(),I);
 	for(const FKKLoadedPart& Part:Parts)One(Part.SurfaceMat.Get(),Part.SessionIndex);
@@ -174,7 +190,12 @@ bool AKKPreviewActor::PrepareLiveBody()
 		return false;
 	}
 	LiveBody->bFailed=false;
-	if(!GLiveBodyView)GLiveBodyView=FSceneViewExtensions::NewExtension<FLiveBodyView>();
+	if(!GLiveBodyView)
+	{
+		GLiveBodyView=FSceneViewExtensions::NewExtension<FLiveBodyView>();
+		FCoreDelegates::OnEndFrame.AddLambda([](){++GBodyFrames;});
+	}
+	LiveBody->FrameEnd=FCoreDelegates::OnEndFrame.AddWeakLambda(this,[this](){if(LiveBody)StartLiveBody();});
 	// Drawn once as it is: the inputs are decoded and our texture is in the materials before the first drag.
 	for(int32 I=0;I<LiveBody->Textures.Num();++I){LiveBody->Textures[I].bWarm=true;LiveBody->Textures[I].Drawing=StartBodyDraw(LiveBody->Handle,I,false);}
 	return true;
@@ -189,21 +210,19 @@ int32 AKKPreviewActor::SetLiveBody(const FString& Key,float Value)
 	Live.StoreAt=FPlatformTime::Seconds()+StoreDelay;
 	if(Moved&1)
 	{
-		for(auto& T:Live.Textures){if(!T.bDirty){T.Asked=GFrameNumber;T.AskedAt=FPlatformTime::Seconds();}T.bDirty=T.bStore=true;}
-		TickLiveBody();
-		if(Live.bFailed)return -1;
+		for(auto& T:Live.Textures){if(!T.bDirty){T.Asked=GBodyFrames;T.AskedAt=FPlatformTime::Seconds();}T.bDirty=T.bStore=true;}
 	}
 	if(Moved&2)
 	{
 		ShowLiveBodyValues();
 		Live.bStoreValues=true;
-		SendShown(Live,GFrameNumber,FPlatformTime::Seconds(),TEXT("values"));
+		SendShown(Live,GBodyFrames,FPlatformTime::Seconds(),TEXT("values"));
 	}
 	if(Moved&4)
 	{
 		// The session works her shape out again now; the pose pass of this frame draws it (the caller marks the shape dirty).
 		ok_session_live_type_bone(Live.Of,Live.Handle->Raw);
-		SendShown(Live,GFrameNumber,FPlatformTime::Seconds(),TEXT("bones"));
+		SendShown(Live,GBodyFrames,FPlatformTime::Seconds(),TEXT("bones"));
 	}
 	return Moved;
 }
@@ -240,10 +259,10 @@ void AKKPreviewActor::TickLiveBody()
 	for(int32 I=0;I<Live.Textures.Num();++I)
 	{
 		FOKLiveBodyTexture& T=Live.Textures[I];
-		// The frame after the one that asked shows it: what is left of the drawing is waited for, so dragging the skin's
-		// colour runs at the drawing's pace instead of falling behind the hand. Never for long: a worker pool full of
+		// A frame's values are drawn once, from its end (StartLiveBody), and the frame after it shows them: what is left of
+		// the drawing is waited for, so dragging the skin's colour runs at the drawing's pace instead of falling behind the hand. Never for long: a worker pool full of
 		// other work must not stop the picture. The first drawing (decoding) is waited for only by an edit.
-		const bool bDue=T.Drawing&&GFrameNumber!=T.Drawing->Started&&(!T.bWarm||T.bDirty);
+		const bool bDue=T.Drawing&&(!T.bWarm||T.bDirty);
 		if(bDue&&!T.Drawing->bDone.load(std::memory_order_acquire))T.Drawing->Done->Wait(T.bWarm?250:60);
 		if(T.Drawing&&T.Drawing->bDone.load(std::memory_order_acquire))
 		{
@@ -254,11 +273,6 @@ void AKKPreviewActor::TickLiveBody()
 				UE_LOG(LogTemp,Warning,TEXT("OK live body: the texture could not be drawn; this card's skin is written and opened as before"));
 				return;
 			}
-		}
-		if(T.bDirty&&!T.Drawing)
-		{
-			T.bDirty=false;T.DrawnAsked=T.Asked;T.DrawnAskedAt=T.AskedAt;
-			T.Drawing=StartBodyDraw(Live.Handle,I,false);
 		}
 		// The session keeps what is shown (what is built from it later starts there), once the hand has left the slider.
 		if(T.Encoding&&T.Encoding->bDone.load(std::memory_order_acquire))
@@ -273,6 +287,21 @@ void AKKPreviewActor::TickLiveBody()
 		if(Live.bStoreValues)ok_session_store_live_body(Live.Of,Live.Handle->Raw,-1,nullptr,0);
 		Live.bStoreValues=false;
 		Live.StoreAt=Live.Textures.ContainsByPredicate([](const auto& T){return T.bStore;})?Live.StoreAt:0;
+	}
+}
+
+// The end of a frame, when the page has said all it had to in it: a colour is three values, and a slider sends its own more
+// than once a frame.
+void AKKPreviewActor::StartLiveBody()
+{
+	FOKLiveBody& Live=*LiveBody;
+	if(Live.bFailed||Live.Of!=Session.RawForLiveBody())return;
+	for(int32 I=0;I<Live.Textures.Num();++I)
+	{
+		FOKLiveBodyTexture& T=Live.Textures[I];
+		if(!T.bDirty||T.Drawing)continue;
+		T.bDirty=false;T.DrawnAsked=T.Asked;T.DrawnAskedAt=T.AskedAt;
+		T.Drawing=StartBodyDraw(Live.Handle,I,false);
 	}
 }
 
@@ -347,7 +376,8 @@ bool AKKPreviewActor::ReadLiveBody(FOKLiveBodyRead& Out)
 		const FString Part=FString::Printf(TEXT("%s#%d/%s"),Session.PartAt(Index,View)&&View.name?UTF8_TO_TCHAR(View.name):TEXT("?"),Index,*GetNameSafe(M->Parent));
 		TArray<FMaterialParameterInfo> Infos;TArray<FGuid> Ids;
 		M->GetAllScalarParameterInfo(Infos,Ids);
-		for(const auto& Info:Infos){float V=0;if(M->GetScalarParameterValue(Info,V))Out.Values.Add(Part+TEXT(" ")+Info.Name.ToString(),FLinearColor(V,0,0,0));}
+		// (Not the stencil number: every actor is given the next one.)
+		for(const auto& Info:Infos){float V=0;if(Info.Name!=TEXT("__OK_ForegroundStencil")&&M->GetScalarParameterValue(Info,V))Out.Values.Add(Part+TEXT(" ")+Info.Name.ToString(),FLinearColor(V,0,0,0));}
 		Infos.Reset();Ids.Reset();M->GetAllVectorParameterInfo(Infos,Ids);
 		for(const auto& Info:Infos){FLinearColor V;if(M->GetVectorParameterValue(Info,V))Out.Values.Add(Part+TEXT(" ")+Info.Name.ToString(),V);}
 		UTexture* Main=nullptr;
@@ -361,6 +391,6 @@ bool AKKPreviewActor::ReadLiveBody(FOKLiveBodyRead& Out)
 		{if(FRHITexture* RHI=Resource->GetTexture2DRHI())Commands.ReadSurfaceData(RHI,FIntRect(FIntPoint::ZeroValue,Size),Pixels,FReadSurfaceDataFlags(RCM_UNorm));});
 		FlushRenderingCommands();
 		Out.Pixels.Add(Key,MoveTemp(Pixels));
-	});
+	},true);
 	return Out.Values.Num()>0;
 }
