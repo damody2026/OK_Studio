@@ -599,7 +599,11 @@ pub(crate) fn resolve_head_detail_texture(
                 rng(png), tinted.as_deref().and_then(rng),
                 mesh.mat.as_ref().and_then(|m| m.color("_Color"))));
         }
-        mesh.texture_png = Some(tinted.unwrap_or_else(|| png.to_vec()));
+        let drawn = tinted.unwrap_or_else(|| png.to_vec());
+        // Material Editor's own `_Color` stands over the card's: nothing a slider moves is in this texture then.
+        let mine = base_color.is_some() && me_material_color(Some(&card.me_color), 0, "head", None, mesh, "color").is_none();
+        crate::live_face::leave_thin(&drawn, png, &mesh.name, mine, false);
+        mesh.texture_png = Some(drawn);
         // CreateEyeTexture/CreateEyeWhiteTexture have installed their RT on
         // these same targets before ME runs, even when the CPU bake is skipped.
         if ln.contains("hitomi") { mark_runtime_main_texture(mesh); }
@@ -942,6 +946,7 @@ pub(crate) fn resolve_head_detail_texture(
             // readback alone cannot identify the original texture provenance.
             let uses_eyeline_color = ln.contains("eyeline") && !ln.ends_with("_kage")
                 && mesh.mat.as_ref().is_some_and(|m| m.shader.eq_ignore_ascii_case("Shader Forge/toon_eyew_lod0"));
+            let source = crate::live_face::keeping().then(|| png.clone());
             let tinted = if uses_eyeline_color {
                 // ChaControl assigns the catalog texture and sets _Color on the stroke material.
                 // This shader already multiplies by _Color, so pass through the authored texels.
@@ -955,6 +960,10 @@ pub(crate) fn resolve_head_detail_texture(
             } else {
                 true
             };
+            if let (Some(source), true) = (source, direct) {
+                let texture = !uses_eyeline_color && !(is_kkuts && me_color.is_some());
+                crate::live_face::leave_thin(&tinted, &source, &mesh.name, texture, ln.contains("eyeline") && me_color.is_none());
+            }
             mesh.texture_png = if flip {
                 flip_png_v(&tinted).or(Some(tinted))
             } else {

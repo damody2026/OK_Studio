@@ -28,6 +28,7 @@ mod body_paint;
 pub mod live_body;
 mod face_create_source;
 mod early_pictures;
+mod live_face;
 mod face_create_gpu;
 mod dbone;
 pub mod px;

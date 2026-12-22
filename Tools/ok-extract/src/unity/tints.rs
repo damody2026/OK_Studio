@@ -496,20 +496,26 @@ pub fn stamp_overtex(
 
 pub fn tint_png(png: &[u8], color: [f32; 4]) -> Option<Vec<u8>> {
     if !crate::okstrict::assembling() { return None; }
-    let (cr, cg, cb) = (color[0].clamp(0.0, 2.0), color[1].clamp(0.0, 2.0), color[2].clamp(0.0, 2.0));
-    if (cr - 1.0).abs() < 0.02 && (cg - 1.0).abs() < 0.02 && (cb - 1.0).abs() < 0.02 {
-        return None;
-    }
+    let [cr, cg, cb] = tint_factors(color)?;
     let parameters:Vec<u8>=[cr,cg,cb].into_iter().flat_map(|v|v.to_bits().to_le_bytes()).collect();
     crate::png_transform_cache::transform("tint_rgb_v1",png,&parameters,||tint_png_uncached(png,[cr,cg,cb]))
 }
-pub(crate) fn tint_png_uncached(png:&[u8],color:[f32;3])->Option<Vec<u8>>{let _spot=crate::profile::spot("tint_png");
-    let [cr,cg,cb]=color;
-    let mut img = crate::teximg::load_from_memory(png).ok()?.into_rgba8();
-    for p in img.pixels_mut() {
+/// What `tint_png` multiplies by; None: as good as white, the picture stays as it is.
+pub(crate) fn tint_factors(color:[f32;4])->Option<[f32;3]> {
+    let c=[0,1,2].map(|i|color[i].clamp(0.0,2.0));
+    (!c.iter().all(|v|(v-1.0).abs()<0.02)).then_some(c)
+}
+/// The multiply of `tint_png`, for live colour edits as well (live_face.rs).
+pub(crate) fn tint_rgba(img:&mut image::RgbaImage,[cr,cg,cb]:[f32;3]) {
+    use rayon::prelude::*;
+    img.as_mut().par_chunks_mut(4096).for_each(|line|for p in line.chunks_exact_mut(4) {
         p[0] = ((p[0] as f32) * cr).clamp(0.0, 255.0) as u8;
         p[1] = ((p[1] as f32) * cg).clamp(0.0, 255.0) as u8;
         p[2] = ((p[2] as f32) * cb).clamp(0.0, 255.0) as u8;
-    }
+    });
+}
+pub(crate) fn tint_png_uncached(png:&[u8],color:[f32;3])->Option<Vec<u8>>{let _spot=crate::profile::spot("tint_png");
+    let mut img = crate::teximg::load_from_memory(png).ok()?.into_rgba8();
+    tint_rgba(&mut img,color);
     crate::teximg::encode_rgba_owned(img)
 }

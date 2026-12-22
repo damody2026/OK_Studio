@@ -1,0 +1,376 @@
+// The face on screen follows a makeup slider without the card opened again (Docs/READER_LIVE_EDIT.md). The new texture is
+// drawn by ok-extract (live_face.rs) from what the open composited the face from, on a worker; its mips are made as every
+// runtime texture's are; the pixels go into a texture of this actor's own that stands in for the opened one in every
+// material that draws it. Values of the draw material (lip colour, gloss, detail) are written the same frame.
+#include "KKPreviewLiveFace.h"
+#include "KKPreviewActor.h"
+#include "KKTextureRuntime.h"
+#include "ok_extract.h"
+#include "Tasks/Task.h"
+#include "Async/ParallelFor.h"
+#include "HAL/Event.h"
+#include "Components/MeshComponent.h"
+#include "Engine/Texture2D.h"
+#include "HAL/IConsoleManager.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Misc/CoreDelegates.h"
+#include "RHICommandList.h"
+#include "RenderingThread.h"
+#include "SceneView.h"
+#include "SceneViewExtension.h"
+#include "TextureResource.h"
+#include "UObject/StrongObjectPtr.h"
+
+namespace
+{
+// Test only: a live edit is taken and never drawn, so every check of "the change shows within two frames" must fail.
+TAutoConsoleVariable<int32> CVarLiveFaceHold(TEXT("ok.LiveFace.Hold"),0,TEXT("Tests only: 1 takes live face edits without drawing them."));
+
+// Which edit the scene is drawn with, on the render thread: written by the upload's own command, read when a view family
+// starts to render, so "shown" is a scene that was really drawn after the pixels arrived.
+struct FShown { uint32 Serial=0,Asked=0; double AskedAt=0; };
+FShown GUploaded,GReported;
+// Whole frames of the game thread, counted at their end: GFrameNumber moves in the middle of one (when the viewport draws),
+// so a value set by the page and one set after the draw would count differently.
+uint32 GFrames=0,GDrawnFrame=0;
+class FLiveFaceView final : public FSceneViewExtensionBase
+{
+public:
+	FLiveFaceView(const FAutoRegister& Register):FSceneViewExtensionBase(Register){}
+	virtual void SetupViewFamily(FSceneViewFamily&) override {}
+	virtual void SetupView(FSceneViewFamily&,FSceneView&) override {}
+	virtual void BeginRenderViewFamily(FSceneViewFamily&) override {ENQUEUE_RENDER_COMMAND(OKLiveFaceFrame)([Frame=GFrames](FRHICommandListImmediate&){GDrawnFrame=Frame;});}
+	virtual void PreRenderViewFamily_RenderThread(FRDGBuilder&,FSceneViewFamily&) override
+	{
+		if(GReported.Serial==GUploaded.Serial)return;
+		GReported=GUploaded;
+		UE_LOG(LogTemp,Display,TEXT("OK live face shown: edit=%u asked_frame=%u shown_frame=%u frames=%d ms=%.1f"),GUploaded.Serial,GUploaded.Asked,
+			GDrawnFrame,int32(GDrawnFrame-GUploaded.Asked),(FPlatformTime::Seconds()-GUploaded.AskedAt)*1000.);
+	}
+};
+TSharedPtr<FLiveFaceView,ESPMode::ThreadSafe> GLiveFaceView;
+
+float Linear(float V){return V<=.04045f?V/12.92f:FMath::Pow((V+.055f)/1.055f,2.4f);}
+const FName MainNames[]={TEXT("_MainTex"),TEXT("KKAppearanceMain")};
+}
+
+struct FOKLiveFaceHandle
+{
+	void* Raw=nullptr;
+	explicit FOKLiveFaceHandle(void* In):Raw(In){}
+	~FOKLiveFaceHandle(){ok_live_face_free(Raw);}
+};
+// One texture an edit draws again: the face's composite, or a thin part's own (an eyebrow, an eye line, its shadow).
+struct FOKLiveFaceTexture
+{
+	int32 Part=INDEX_NONE;						// as ok_live_face_draw counts them; none: the composite
+	TArray<int32> Indices;						// the session parts that draw it
+	TWeakObjectPtr<UTexture> Opened;			// the texture the open gave them
+	TStrongObjectPtr<UTexture2D> Shown;			// ours, once drawn
+	bool bDirty=false,bStore=false;
+};
+struct FOKLiveFaceDraw
+{
+	struct FOne{int32 Texture=0,Part=INDEX_NONE;TArray<FOKEncodedMip> Mips;TArray<uint8> Png;bool bOk=false;};
+	TArray<FOne> Each;
+	bool bOk=false;double DrawMs=0,MipMs=0;std::atomic<bool> bDone{false};
+	FEventRef Done{EEventMode::ManualReset};
+};
+struct FOKLiveFace
+{
+	TSharedPtr<FOKLiveFaceHandle,ESPMode::ThreadSafe> Handle;
+	OkSession* Of=nullptr;
+	TArray<int32> Parts;						// the session parts edits reach
+	TArray<FOKLiveFaceTexture> Textures;
+	bool bThinMissing=false;					// a thin part shows a texture we do not know: its colours open the card again
+	TSharedPtr<FOKLiveFaceDraw,ESPMode::ThreadSafe> Drawing,Encoding;
+	bool bDirty=false,bWarm=false,bFailed=false,bStore=false;
+	uint32 Serial=0,Asked=0,DrawnAsked=0;double AskedAt=0,DrawnAskedAt=0;
+	FDelegateHandle FrameEnd;
+	~FOKLiveFace(){FCoreDelegates::OnEndFrame.Remove(FrameEnd);}
+};
+
+void OKKeepLiveFaces(bool bKeep){ok_live_face_keep(bKeep?1:0);}
+
+// `Which`: the textures to draw, by their place in FOKLiveFace::Textures.
+static TSharedPtr<FOKLiveFaceDraw,ESPMode::ThreadSafe> StartDraw(FOKLiveFace& Live,const TArray<int32>& Which,bool bPng)
+{
+	auto Draw=MakeShared<FOKLiveFaceDraw,ESPMode::ThreadSafe>();
+	for(int32 Index:Which){auto& One=Draw->Each.AddDefaulted_GetRef();One.Texture=Index;One.Part=Live.Textures[Index].Part;}
+	// Ahead of the thread pool's work (a catalogue, a card being written) while the hand is on the slider.
+	UE::Tasks::Launch(TEXT("OKLiveFaceDraw"),[Handle=Live.Handle,Draw,bPng]()
+	{
+		struct FTaken{TArray<uint8> Bytes;int32 Width=0,Height=0;};
+		const double Begin=FPlatformTime::Seconds();
+		ParallelFor(Draw->Each.Num(),[&](int32 I)
+		{
+			FOKLiveFaceDraw::FOne& One=Draw->Each[I];FTaken Taken;
+			if(ok_live_face_draw(Handle->Raw,One.Part,bPng?1:0,[](void* User,const uint8_t* Bytes,int64_t Length,int32_t Width,int32_t Height)
+			{
+				auto& Out=*static_cast<FTaken*>(User);Out.Bytes.Append(Bytes,Length);Out.Width=Width;Out.Height=Height;
+			},&Taken)!=0)return;
+			if(bPng){One.Png=MoveTemp(Taken.Bytes);One.bOk=One.Png.Num()>0;return;}
+			if(I==0)Draw->DrawMs=(FPlatformTime::Seconds()-Begin)*1000.;
+			One.Mips=OKBuildEncodedMipChain(Taken.Bytes,Taken.Width,Taken.Height,true);One.bOk=One.Mips.Num()>0;
+		},Draw->Each.Num()<2);
+		Draw->MipMs=(FPlatformTime::Seconds()-Begin)*1000.-Draw->DrawMs;
+		Draw->bOk=Draw->Each.Num()>0&&!Draw->Each.ContainsByPredicate([](const auto& One){return !One.bOk;});
+		Draw->bDone.store(true,std::memory_order_release);
+		Draw->Done->Trigger();
+	},bPng?UE::Tasks::ETaskPriority::BackgroundNormal:UE::Tasks::ETaskPriority::High);
+	return Draw;
+}
+
+void AKKPreviewActor::ForLiveFaceMaterials(TFunctionRef<void(UMaterialInstanceDynamic*,int32)> Visit)
+{
+	TSet<UMaterialInstanceDynamic*> Seen;
+	auto One=[&](UMaterialInterface* Material,int32 Index){if(auto* M=Cast<UMaterialInstanceDynamic>(Material))if(!Seen.Contains(M)){Seen.Add(M);Visit(M,Index);}};
+	for(const auto* List:{&CookedRoleMaterials,&CookedRoleOutlines})for(int32 I=0;I<List->Num();++I)One((*List)[I].Get(),I);
+	for(const FKKLoadedPart& Part:Parts)One(Part.SurfaceMat.Get(),Part.SessionIndex);
+	TInlineComponentArray<UMeshComponent*> Meshes(this);
+	for(UMeshComponent* Mesh:Meshes)
+	{
+		int32 Index=INDEX_NONE;
+		for(const FName& Tag:Mesh->ComponentTags){const FString Name=Tag.ToString();if(Name.StartsWith(TEXT("KKSessionPart_"))){Index=FCString::Atoi(*Name.Mid(14));break;}}
+		for(int32 Slot=0;Slot<Mesh->GetNumMaterials();++Slot)One(Mesh->GetMaterial(Slot),Index);
+	}
+	for(const FKKPreviewMaterialSlot& Slot:PendingPreviewMaterials)One(Slot.FinalMaterial.Get(),INDEX_NONE);
+}
+
+bool AKKPreviewActor::PrepareLiveFace()
+{
+	check(IsInGameThread());
+	OkSession* Raw=Session.RawForLiveFace();
+	if(LiveFace&&LiveFace->Of==Raw)return !LiveFace->bFailed;
+	LiveFace.Reset();
+	if(!Raw)return false;
+	LiveFace=MakeShared<FOKLiveFace>();LiveFace->Of=Raw;LiveFace->bFailed=true;
+	void* Handle=ok_session_live_face(Raw);
+	if(!Handle)return false;
+	LiveFace->Handle=MakeShared<FOKLiveFaceHandle,ESPMode::ThreadSafe>(Handle);
+	int32 Kind=0;
+	const bool bComposite=ok_live_face_size(Handle)>0;
+	if(bComposite)LiveFace->Textures.AddDefaulted();
+	for(int32 I=0,Index;(Index=ok_live_face_part(Handle,I,&Kind))>=0;++I)
+	{
+		LiveFace->Parts.Add(Index);
+		if(Kind==1&&bComposite)LiveFace->Textures[0].Indices.Add(Index);
+		else if(Kind==2){auto& Own=LiveFace->Textures.AddDefaulted_GetRef();Own.Part=I;Own.Indices.Add(Index);}
+	}
+	bool bMaterial=false;
+	ForLiveFaceMaterials([&](UMaterialInstanceDynamic* M,int32 Index)
+	{
+		if(!LiveFace->Parts.Contains(Index))return;
+		bMaterial=true;
+		for(FOKLiveFaceTexture& Own:LiveFace->Textures)
+		{
+			if(Own.Opened.IsValid()||!Own.Indices.Contains(Index))continue;
+			UTexture* Main=nullptr;
+			for(const FName& Name:MainNames)if(M->GetTextureParameterValue(FMaterialParameterInfo(Name),Main)&&Cast<UTexture2D>(Main)){Own.Opened=Main;break;}
+		}
+	});
+	if(!bMaterial||(bComposite&&!LiveFace->Textures[0].Opened.IsValid()))
+	{
+		UE_LOG(LogTemp,Display,TEXT("OK live face: none, her face's material takes no new values (material=%d textures=%d)"),bMaterial,LiveFace->Textures.Num());
+		LiveFace.Reset();	// asked again later: a load may still be putting her materials on
+		return false;
+	}
+	LiveFace->bThinMissing=LiveFace->Textures.RemoveAll([](const auto& T){return T.Part!=INDEX_NONE&&!T.Opened.IsValid();})>0;
+	LiveFace->bFailed=false;
+	if(!GLiveFaceView)
+	{
+		GLiveFaceView=FSceneViewExtensions::NewExtension<FLiveFaceView>();
+		FCoreDelegates::OnEndFrame.AddLambda([](){++GFrames;});
+	}
+	if(!LiveFace->FrameEnd.IsValid())LiveFace->FrameEnd=FCoreDelegates::OnEndFrame.AddWeakLambda(this,[this](){if(LiveFace)StartLiveFace();});
+	// Drawn once as it is: the shader and textures are on the GPU and our texture is in the materials before the first drag.
+	if(LiveFace->Textures.Num())
+	{
+		TArray<int32> All;for(int32 I=0;I<LiveFace->Textures.Num();++I)All.Add(I);
+		LiveFace->bWarm=true;LiveFace->Drawing=StartDraw(*LiveFace,All,false);
+	}
+	return true;
+}
+
+int32 AKKPreviewActor::SetLiveFace(const FString& Key,float Value)
+{
+	if(!PrepareLiveFace())return -1;
+	FOKLiveFace& Live=*LiveFace;
+	if(Live.bThinMissing&&(Key.StartsWith(TEXT("face.eyebrowColor."))||Key.StartsWith(TEXT("face.eyelineColor."))||Key.StartsWith(TEXT("body.skinMainColor."))))return -1;
+	const int32 Moved=ok_live_face_set(Live.Handle->Raw,TCHAR_TO_UTF8(*Key),Value);
+	if(Moved<=0||CVarLiveFaceHold.GetValueOnGameThread()!=0)return Moved;
+	if(Moved&5)
+	{
+		if(!Live.bDirty){Live.Asked=GFrames;Live.AskedAt=FPlatformTime::Seconds();}
+		Live.bDirty=true;
+		// The thin parts are redrawn together: they are small, and which of them this colour is in is Rust's to know.
+		for(FOKLiveFaceTexture& Own:Live.Textures)if(Moved&(Own.Part==INDEX_NONE?1:4))Own.bDirty=Own.bStore=true;
+	}
+	if(Moved&2)ForLiveFaceMaterials([&](UMaterialInstanceDynamic* M,int32 Index)
+	{
+		const int32 Part=Live.Parts.IndexOfByKey(Index);
+		if(Part==INDEX_NONE)return;
+		char Name[32]={};float V[4]={};
+		for(int32 I=0,Kind;(Kind=ok_live_face_material(Live.Handle->Raw,Part,I,Name,V))!=-1;++I)
+		{
+			if(Kind<0)continue;
+			const FName Parameter(UTF8_TO_TCHAR(Name)),Alpha(*(FString(UTF8_TO_TCHAR(Name))+TEXT("__A")));
+			// As the shared materials are bound: a colour property is authored sRGB, its alpha is not; float4 uniforms
+			// carry their alpha in <name>__A as well (KKRuntimeSharedMaterial.cpp).
+			const FLinearColor Vector=Kind==1?FLinearColor(Linear(V[0]),Linear(V[1]),Linear(V[2]),V[3]):FLinearColor(V[0],V[0],V[0],V[0]);
+			float Scalar=0;FLinearColor Now;
+			if(M->GetVectorParameterValue(FMaterialParameterInfo(Parameter),Now))M->SetVectorParameterValue(Parameter,Kind==1?Vector:FLinearColor(V[0],Now.G,Now.B,Now.A));
+			else if(M->GetScalarParameterValue(FMaterialParameterInfo(Parameter),Scalar))M->SetScalarParameterValue(Parameter,V[0]);
+			if(Kind==1&&M->GetScalarParameterValue(FMaterialParameterInfo(Alpha),Scalar))M->SetScalarParameterValue(Alpha,V[3]);
+		}
+	});
+	return Moved;
+}
+
+void AKKPreviewActor::StoreLiveFace(){if(LiveFace&&!LiveFace->bFailed)LiveFace->bStore=true;}
+bool AKKPreviewActor::LiveFaceFailed() const{return LiveFace&&LiveFace->Handle&&LiveFace->bFailed&&LiveFace->Serial>0;}
+bool AKKPreviewActor::LiveFaceBusy() const{return LiveFace&&!LiveFace->bFailed&&(LiveFace->bDirty||LiveFace->Drawing);}
+
+void AKKPreviewActor::TickLiveFace()
+{
+	if(!LiveFace||LiveFace->bFailed)return;
+	FOKLiveFace& Live=*LiveFace;
+	if(Live.Of!=Session.RawForLiveFace()){LiveFace.Reset();return;}
+	// A frame's values are drawn once, from its end (StartLiveFace), and are on screen in the next: what a drawing still
+	// needs by now is waited for (a few ms, at rates where a frame is shorter than a drawing). Never for long: a machine
+	// full of other work must not stop the picture.
+	if(Live.Drawing&&!Live.bWarm&&!Live.Drawing->bDone.load(std::memory_order_acquire))Live.Drawing->Done->Wait(12);
+	if(Live.Drawing&&Live.Drawing->bDone.load(std::memory_order_acquire))
+	{
+		const auto Draw=MoveTemp(Live.Drawing);Live.Drawing.Reset();
+		if(!Draw->bOk)
+		{
+			if(!Live.bWarm)++Live.Serial;
+			Live.bFailed=true;
+			UE_LOG(LogTemp,Warning,TEXT("OK live face: the texture could not be drawn; this card's makeup is written and opened as before"));
+			return;
+		}
+		if(!ShowLiveFace(*Draw)){Live.bFailed=true;if(!Live.bWarm)++Live.Serial;return;}
+	}
+	// The session keeps what is shown (what is built from it later starts there), once the hand has left the slider.
+	if(Live.Encoding&&Live.Encoding->bDone.load(std::memory_order_acquire))
+	{
+		ok_session_store_live_face(Live.Of,Live.Handle->Raw,-1,nullptr,0);
+		for(const auto& One:Live.Encoding->Each)if(One.bOk)ok_session_store_live_face(Live.Of,Live.Handle->Raw,One.Part,One.Png.GetData(),One.Png.Num());
+		Live.Encoding.Reset();
+	}
+	if(Live.bStore&&!Live.bDirty&&!Live.Drawing&&!Live.Encoding)
+	{
+		Live.bStore=false;
+		TArray<int32> Which;
+		for(int32 I=0;I<Live.Textures.Num();++I)if(Live.Textures[I].bStore){Which.Add(I);Live.Textures[I].bStore=false;}
+		if(Which.Num())Live.Encoding=StartDraw(Live,Which,true);
+		else ok_session_store_live_face(Live.Of,Live.Handle->Raw,-1,nullptr,0);
+	}
+}
+
+// The end of a frame, when the page has said all it had to in it (a slider sends a value more than once a frame).
+void AKKPreviewActor::StartLiveFace()
+{
+	FOKLiveFace& Live=*LiveFace;
+	if(Live.bFailed||!Live.bDirty||Live.Drawing||Live.Of!=Session.RawForLiveFace())return;
+	Live.bDirty=false;Live.DrawnAsked=Live.Asked;Live.DrawnAskedAt=Live.AskedAt;
+	TArray<int32> Which;
+	for(int32 I=0;I<Live.Textures.Num();++I)if(Live.Textures[I].bDirty){Which.Add(I);Live.Textures[I].bDirty=false;}
+	Live.Drawing=StartDraw(Live,Which,false);
+}
+
+static bool ShowTexture(FOKLiveFaceTexture& Own,TArray<FOKEncodedMip>& Mips)
+{
+	UTexture2D* Texture=Own.Shown.Get();
+	if(!Texture)
+	{
+		auto* Opened=Cast<UTexture2D>(Own.Opened.Get());
+		if(!Opened)return false;
+		// The opened texture's size (a low-memory PC starts at a smaller mip) and its sampling, this one's pixels.
+		const int32 First=FMath::Max(0,Mips.IndexOfByPredicate([Opened](const FOKEncodedMip& M){return M.Width==Opened->GetSizeX();}));
+		const int32 Count=Opened->GetPlatformData()&&Opened->GetPlatformData()->Mips.Num()==1?1:Mips.Num()-First;
+		Texture=UTexture2D::CreateTransient(Mips[First].Width,Mips[First].Height,PF_B8G8R8A8);
+		if(!Texture)return false;
+		for(int32 I=0;I<Count;++I)
+		{
+			const FOKEncodedMip& From=Mips[First+I];
+			FTexture2DMipMap* Mip=I==0?&Texture->GetPlatformData()->Mips[0]:new FTexture2DMipMap();
+			if(I>0)Texture->GetPlatformData()->Mips.Add(Mip);
+			Mip->SizeX=From.Width;Mip->SizeY=From.Height;Mip->SizeZ=1;
+			Mip->BulkData.Lock(LOCK_READ_WRITE);
+			FMemory::Memcpy(Mip->BulkData.Realloc(From.Bytes.Num()),From.Bytes.GetData(),From.Bytes.Num());
+			Mip->BulkData.Unlock();
+		}
+		Texture->SRGB=Opened->SRGB;Texture->Filter=Opened->Filter;Texture->AddressX=Opened->AddressX;Texture->AddressY=Opened->AddressY;
+		Texture->LODGroup=Opened->LODGroup;Texture->NeverStream=true;Texture->UpdateResource();
+		Own.Shown.Reset(Texture);
+		return true;
+	}
+	FTextureResource* Resource=Texture->GetResource();
+	const int32 First=Mips.IndexOfByPredicate([Texture](const FOKEncodedMip& M){return M.Width==Texture->GetSizeX();});
+	if(!Resource||First==INDEX_NONE)return false;
+	ENQUEUE_RENDER_COMMAND(OKLiveFaceUpload)([Resource,First,Count=Texture->GetNumMips(),Mips=MoveTemp(Mips)](FRHICommandListImmediate& Commands)
+	{
+		FRHITexture* RHI=Resource->GetTexture2DRHI();
+		if(RHI)for(int32 I=0;I<Count&&Mips.IsValidIndex(First+I);++I)
+		{
+			const FOKEncodedMip& Mip=Mips[First+I];
+			Commands.UpdateTexture2D(RHI,I,FUpdateTextureRegion2D(0,0,0,0,Mip.Width,Mip.Height),Mip.Width*4,Mip.Bytes.GetData());
+		}
+	});
+	return true;
+}
+
+bool AKKPreviewActor::ShowLiveFace(FOKLiveFaceDraw& Draw)
+{
+	FOKLiveFace& Live=*LiveFace;const double Begin=FPlatformTime::Seconds();
+	for(auto& One:Draw.Each)
+	{
+		FOKLiveFaceTexture& Own=Live.Textures[One.Texture];
+		if(!ShowTexture(Own,One.Mips))return false;
+	}
+	ForLiveFaceMaterials([&](UMaterialInstanceDynamic* M,int32 Index)
+	{
+		for(const auto& One:Draw.Each)
+		{
+			const FOKLiveFaceTexture& Own=Live.Textures[One.Texture];
+			// A material of no part we know (one waiting to be put on) is hers by the texture it draws. Two thin parts can
+			// have been opened with one texture between them, so a known part is asked for by its number alone.
+			const bool bMine=Own.Indices.Contains(Index);
+			if(!bMine&&Index!=INDEX_NONE&&Own.Part!=INDEX_NONE)continue;
+			for(const FName& Name:MainNames)
+			{
+				UTexture* Main=nullptr;
+				if(M->GetTextureParameterValue(FMaterialParameterInfo(Name),Main)&&Main!=Own.Shown.Get()&&(bMine||Main==Own.Opened.Get()))M->SetTextureParameterValue(Name,Own.Shown.Get());
+			}
+		}
+	});
+	for(FKKLoadedPart& Part:Parts)for(const auto& One:Draw.Each)if(Live.Textures[One.Texture].Indices.Contains(Part.SessionIndex))Part.Texture=Live.Textures[One.Texture].Shown.Get();
+	if(Live.bWarm){Live.bWarm=false;UE_LOG(LogTemp,Display,TEXT("OK live face ready: %d textures, draw %.1f ms, mips %.1f ms"),Draw.Each.Num(),Draw.DrawMs,Draw.MipMs);return true;}
+	++Live.Serial;
+	ENQUEUE_RENDER_COMMAND(OKLiveFaceShown)([Shown=FShown{Live.Serial,Live.DrawnAsked,Live.DrawnAskedAt}](FRHICommandListImmediate&){GUploaded=Shown;});
+	UE_LOG(LogTemp,Verbose,TEXT("OK live face drawn: edit=%u draw %.1f ms, mips %.1f ms, game thread %.2f ms"),Live.Serial,Draw.DrawMs,Draw.MipMs,(FPlatformTime::Seconds()-Begin)*1000.);
+	return true;
+}
+
+bool AKKPreviewActor::ReadLiveFace(TArray<FColor>& Pixels,FIntPoint& Size)
+{
+	UTexture2D* Texture=nullptr;
+	const bool bOurs=LiveFace&&LiveFace->Textures.Num()&&LiveFace->Textures[0].Shown;
+	ForLiveFaceMaterials([&](UMaterialInstanceDynamic* M,int32 Index)
+	{
+		OkMeshView View{};UTexture* Main=nullptr;
+		if(Texture||!Session.PartAt(Index,View)||!View.name||FCStringAnsi::Stricmp(View.name,"cf_o_face")!=0)return;
+		for(const FName& Name:MainNames)if(M->GetTextureParameterValue(FMaterialParameterInfo(Name),Main)&&Cast<UTexture2D>(Main)){Texture=Cast<UTexture2D>(Main);break;}
+	});
+	FTextureResource* Resource=Texture?Texture->GetResource():nullptr;
+	if(!Resource)return false;
+	Size=FIntPoint(Texture->GetSizeX(),Texture->GetSizeY());
+	FlushRenderingCommands();
+	ENQUEUE_RENDER_COMMAND(OKReadLiveFace)([Resource,Size,&Pixels](FRHICommandListImmediate& Commands)
+	{if(FRHITexture* RHI=Resource->GetTexture2DRHI())Commands.ReadSurfaceData(RHI,FIntRect(FIntPoint::ZeroValue,Size),Pixels,FReadSurfaceDataFlags(RCM_UNorm));});
+	FlushRenderingCommands();
+	UE_LOG(LogTemp,Display,TEXT("OK live face read: %dx%d ours=%d"),Size.X,Size.Y,bOurs);
+	return Pixels.Num()==Size.X*Size.Y;
+}

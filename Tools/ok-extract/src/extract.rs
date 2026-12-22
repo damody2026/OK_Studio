@@ -1706,6 +1706,7 @@ pub(crate) fn extract_session_from_info(
             let t_face_tex = Instant::now();
             if let Some(png) = me_maintex(Some(&card.me_tex), outfit, "head", None, &mesh) {
                 mesh.texture_png = Some(png.to_vec());
+                crate::live_face::leave(png, card, || Some(None));
                 // CreateFaceTexture has already installed its RT in the game
                 // before MaterialEditor replaces it; no CPU bake is required.
                 mark_runtime_main_texture(&mut mesh);
@@ -3671,6 +3672,7 @@ pub(crate) fn extract_session_from_info(
         mmdd_face_bone_dirty: false,
         active_shoe_meta,
         shoe_meta_known: true,
+        live_face: None,
         card_path: None,
         wardrobe_body_mask: None,
         wardrobe_quick_settle: false,

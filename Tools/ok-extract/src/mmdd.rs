@@ -5465,7 +5465,7 @@ mod tests {
             mmdd_face_bone_dirty: false,
             active_shoe_meta: None,
             shoe_meta_known: false,
-            card_path: None,
+            card_path: None, live_face: None,
             wardrobe_body_mask: None,
             wardrobe_quick_settle: false,
             hidden_parts: Vec::new(),

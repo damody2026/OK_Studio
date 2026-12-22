@@ -298,6 +298,8 @@ pub struct CardInfo {
     /// ChaFileStatus.hohoAkaRate. `ChangeHohoAkaRate` sets `_overcolor2.a =
     /// lerp(0, 0.2, rate)` on `matDraw` (ChaControl.cs:7820).
     pub hoho_aka_rate: f32,
+    /// The outfit wears a makeup of its own (enableMakeup): the face's base makeup is not the one drawn.
+    pub outfit_makeup: bool,
     /// ChaFileStatus.skinTuyaRate blends saved body gloss towards 1.
     pub skin_tuya_rate: f32,
     /// ChaFileStatus.tearsLv: 0 none, 1..3 the small / medium / large tears object (ChaControl.ChangeTearsLv).
@@ -2039,6 +2041,7 @@ fn apply_coordinate_slot(
     info: &mut CardInfo,
 ) {
     if enable_makeup {
+        info.outfit_makeup = true;
         apply_makeup(makeup, info);
     }
     if let Some(parts) = map_get(clothes, "parts").and_then(|v| v.as_array()) {
@@ -3114,6 +3117,7 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
         eyebrow_open_max: 1.0,
         eyes_blink: true,
         hoho_aka_rate: 0.0,
+        outfit_makeup: false,
         white_id: 0,
         eyebrow_id: 0,
         eyeline_up_id: 0,

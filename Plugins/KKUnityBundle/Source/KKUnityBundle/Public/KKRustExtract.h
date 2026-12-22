@@ -493,6 +493,8 @@ public:
 	float EyeMaterialSetting(int32 PartIndex, int32 Setting) const;
 	bool SetEyeGaze(float LeftH, float RightH, float Vertical);
 	bool SetBlush(float Rate);
+	// For AKKPreviewActor's live face (KKPreviewLiveFace.cpp), on the game thread.
+	OkSession* RawForLiveFace() const { return Handle.Get(); }
 	bool SetIrisSmall(float Rate);
 	// For AKKPreviewActor's live body (KKPreviewLiveBody.cpp), on the game thread.
 	OkSession* RawForLiveBody() const { return Handle.Get(); }

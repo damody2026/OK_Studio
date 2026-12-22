@@ -15,6 +15,9 @@
 #include "HAL/FileManager.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/Paths.h"
+#include "Containers/Ticker.h"
+#include "HAL/IConsoleManager.h"
+#include "UObject/UObjectIterator.h"
 
 namespace
 {
@@ -23,7 +26,8 @@ constexpr double LiveSaveDelay=.3;	// after the last release: a burst of drags i
 
 bool UOKCharacterController::CanLiveEdit() const
 {
-	return bModelLayout&&!bLoadInFlight&&!bAppearanceBusy&&!bPropertyBusy&&PendingProperties.IsEmpty()&&LiveDeferred.IsEmpty()
+	// The picker's catalogue being read changes nothing about her; every other appearance request writes the card.
+	return bModelLayout&&!bLoadInFlight&&(!bAppearanceBusy||AppearanceCatalogStarted>0)&&!bPropertyBusy&&PendingProperties.IsEmpty()&&LiveDeferred.IsEmpty()
 		&&IsValid(PreviewActor)&&PreviewActor->Session.IsOpen()&&Entries.IsValidIndex(SelectedIndex)&&!Selected.DeferredPreview
 		&&PreviewCardPath==Entries[SelectedIndex].Path&&PreviewOutfitIndex==OutfitIndex
 		&&PropertySource==PreviewCardPath&&PropertyOutfit==OutfitIndex;
@@ -76,13 +80,14 @@ void UOKCharacterController::DropLiveEdits()
 
 void UOKCharacterController::PrepareLiveEdit(const FString& Key)
 {
+	if((Key.StartsWith(TEXT("face."))||Key.StartsWith(TEXT("body.skin")))&&CanLiveEdit())PreviewActor->PrepareLiveFace();	// the skin's colour is on both
 	if(Key.StartsWith(TEXT("body."))&&CanLiveEdit())PreviewActor->PrepareLiveBody();
 }
 
 void UOKCharacterController::TickLiveEdit()
 {
-	// A texture that could not be drawn: what was moved is saved, and she is opened again as before.
-	if(IsValid(PreviewActor)&&PreviewActor->LiveBodyFailed()&&LiveFailedOn.Get()!=PreviewActor)
+	// A texture that could not be drawn (the GPU was lost): what was moved is saved, and she is opened again as before.
+	if(IsValid(PreviewActor)&&(PreviewActor->LiveFaceFailed()||PreviewActor->LiveBodyFailed())&&LiveFailedOn.Get()!=PreviewActor)
 	{
 		LiveFailedOn=PreviewActor;
 		const auto Again=[](UOKCharacterController* G,const FString&){G->OnLoad3D();};
@@ -185,6 +190,77 @@ void UOKCharacterController::StartLiveSave()
 		G->LiveCardPath=Output;
 		UE_LOG(LogTemp,Display,TEXT("OK live edit: %d values saved to the working card (snapshot %.1f ms on the game thread, request %.0f ms)"),
 			G->LiveSaving.Num(),Job->SnapshotMs,Job->SaveMs+Job->RequestMs+Job->ReadMs);
+		if(IsValid(G->PreviewActor))G->PreviewActor->StoreLiveFace();
 		G->FinishLiveSave(FString());
 	},Job,true);
 }
+
+// 量測與守門用（Tools/tests/reader_live_edit_smoke.lua）：
+//   ok.LiveEdit drag <key> <from> <to> <frames>   每一幀改一次值，最後一幀放開；先量同樣幀數的閒置幀時間
+//   ok.LiveEdit keep | diff                       記下她臉上這張貼圖的像素；之後（重新開卡後）再讀一次比最大誤差
+static FAutoConsoleCommand LiveEditCmd(TEXT("ok.LiveEdit"),
+	TEXT("ok.LiveEdit drag <key> <from> <to> <frames> | keep | diff | reopen: tests of the reader's live edits"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		static TArray<FColor> Kept;static FIntPoint KeptSize;
+		UOKCharacterController* G=nullptr;
+		for(TObjectIterator<UOKCharacterController> It;It;++It)if(It->HasPreviewCharacter()){G=*It;break;}
+		if(!G||Args.IsEmpty()){UE_LOG(LogTemp,Display,TEXT("OK live edit test: no character"));return;}
+		if(Args[0]==TEXT("keep")){const bool bOk=G->PreviewActor->ReadLiveFace(Kept,KeptSize);UE_LOG(LogTemp,Display,TEXT("OK live edit keep: ok=%d"),bOk);return;}
+		if(Args[0]==TEXT("diff"))
+		{
+			TArray<FColor> Now;FIntPoint Size;
+			if(!G->PreviewActor->ReadLiveFace(Now,Size)||Size!=KeptSize||Now.Num()!=Kept.Num()){UE_LOG(LogTemp,Display,TEXT("OK live edit diff: not comparable"));return;}
+			int32 Worst=0,Pixels=0;
+			for(int32 I=0;I<Now.Num();++I)
+			{
+				const FColor A=Now[I],B=Kept[I];
+				const int32 D=FMath::Max(FMath::Max(FMath::Abs(A.R-B.R),FMath::Abs(A.G-B.G)),FMath::Max(FMath::Abs(A.B-B.B),FMath::Abs(A.A-B.A)));
+				Worst=FMath::Max(Worst,D);Pixels+=D>0;
+			}
+			UE_LOG(LogTemp,Display,TEXT("OK live edit diff: max_error=%d pixels=%d of %d"),Worst,Pixels,Now.Num());
+			return;
+		}
+		if(Args[0]==TEXT("reopen"))
+		{
+			G->OnLoad3D();
+			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Weak=TWeakObjectPtr<UOKCharacterController>(G),Seen=false](float) mutable
+			{
+				if(!Weak.IsValid())return false;
+				if(Weak->bLoadInFlight){Seen=true;return true;}
+				if(!Seen||!IsValid(Weak->PreviewActor))return true;
+				UE_LOG(LogTemp,Display,TEXT("OK live edit reopen: done"));
+				return false;
+			}),.5f);
+			return;
+		}
+		if(Args[0]!=TEXT("drag")||Args.Num()<5)return;
+		struct FDrag{FString Key;double From=0,To=0;int32 Frames=0,At=0,Taken=0,Busy=0;TArray<double> Idle,Moving;double Last=0;};
+		const auto D=MakeShared<FDrag>();
+		D->Key=Args[1];D->From=FCString::Atod(*Args[2]);D->To=FCString::Atod(*Args[3]);D->Frames=FMath::Clamp(FCString::Atoi(*Args[4]),2,600);
+		G->PrepareLiveEdit(D->Key);	// as the page with this slider does when it is built
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([D,Weak=TWeakObjectPtr<UOKCharacterController>(G)](float)
+		{
+			if(!Weak.IsValid())return false;
+			const double Now=FPlatformTime::Seconds(),Ms=D->Last>0?(Now-D->Last)*1000.:0;D->Last=Now;
+			const int32 I=D->At++;
+			if(I>0&&I<=D->Frames)D->Idle.Add(Ms);
+			if(I>D->Frames+1&&I<=2*D->Frames+1)D->Moving.Add(Ms);
+			if(I<=D->Frames)return true;
+			const int32 Step=I-D->Frames-1;
+			if(Step<D->Frames)
+			{
+				// Twice a frame, as a slider's change and its label's do: the first value must not cost the second a frame.
+				const double Near=FMath::Lerp(D->From,D->To,FMath::Max(0.,Step-.5)/(D->Frames-1));
+				Weak->TryLiveEdit(D->Key,Near,false);
+				D->Taken+=Weak->TryLiveEdit(D->Key,FMath::Lerp(D->From,D->To,double(Step)/(D->Frames-1)),Step==D->Frames-1);
+				D->Busy+=Weak->bLoadInFlight||Weak->bAppearanceBusy;
+				return true;
+			}
+			D->Idle.Sort();D->Moving.Sort();
+			const auto At=[](const TArray<double>& V,double P){return V.IsEmpty()?0.:V[FMath::Min(V.Num()-1,int32(V.Num()*P))];};
+			UE_LOG(LogTemp,Display,TEXT("OK live edit drag: key=%s frames=%d taken=%d busy=%d idle_ms p50=%.1f p95=%.1f moving_ms p50=%.1f p95=%.1f max=%.1f"),
+				*D->Key,D->Frames,D->Taken,D->Busy,At(D->Idle,.5),At(D->Idle,.95),At(D->Moving,.5),At(D->Moving,.95),At(D->Moving,1.));
+			return false;
+		}));
+	}));
