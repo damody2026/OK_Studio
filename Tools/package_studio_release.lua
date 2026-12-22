@@ -291,6 +291,12 @@ DIRTY_AT_PREFLIGHT = {}
       end
       run("tools-" .. t.name, cmd, { env = CARGO_ENV })
     end
+    -- The libraries the game loads and package_street_social.lua copies as they are. No Unreal target builds them, so an
+    -- old one went out unnoticed: on 2026-12-22 ok_rules.dll was from before the ja table, and 原文 would have shown zh-TW.
+    for _, name in ipairs({ "ok-rules", "ok-mind", "ok-story" }) do
+      run("tools-" .. name, { "cargo", "build", "--release", "-j", "8", "--manifest-path", win(path.join(root, "Tools/" .. name .. "/Cargo.toml")) },
+        { env = CARGO_ENV })
+    end
   else say("2/8 tools: skipped (--skip-build)") end
   for _, t in ipairs(TOOLS) do
     if not path.is_file(path.join(root, t.exe)) then fail("not built: " .. t.exe .. " (" .. t.name .. "; run without --skip-build)") end
