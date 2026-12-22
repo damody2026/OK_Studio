@@ -3292,6 +3292,10 @@ fn zip_entry_source(zip: &mut crate::gamefs::Zip, path: &Path, idx: usize) -> Op
     if let Some((start, len)) = zip.stored_range(idx).filter(|(_, len)| *len >= crate::unity::MAP_AT_LEAST) {
         if let Some(mapped) = crate::unity::SourceBytes::map(path, start, len) { return Some(mapped); }
     }
+    if let Some(bytes) = inflate_whole(zip, path, idx) {
+        zip.note_read(idx, &bytes);
+        return Some(bytes.into());
+    }
     // Read whole into a buffer of its size: a recording logs it, and an entry the library holds is handed over without
     // a copy (grown by doubling, and copied once more into a buffer of its own, a large entry was allocated anew
     // several times over: C030 ~0.8 GB of fresh pages a card).
@@ -3301,6 +3305,71 @@ fn zip_entry_source(zip: &mut crate::gamefs::Zip, path: &Path, idx: usize) -> Op
         return None;
     }
     Some(bytes.into())
+}
+
+/// **A large deflated entry inflated in one go** (2026-12-22): its compressed bytes read straight from the archive and
+/// inflated into a buffer of its known size by `zune-inflate`, then checked against the archive's own length and
+/// CRC-32 -- anything that does not match, and anything that fails, returns `None` and the caller reads it the
+/// ordinary way. The streaming reader (`zip` over miniz_oxide) took 922 ms for the 670 MB of bundles in ai_内衣's
+/// zipmod; this takes 374 ms with the check. `OK_ZIP_STREAM_INFLATE=1` turns it off.
+fn inflate_whole(zip: &mut crate::gamefs::Zip, path: &Path, idx: usize) -> Option<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *OFF.get_or_init(|| std::env::var_os("OK_ZIP_STREAM_INFLATE").is_some()) { return None; }
+    let (start, compressed, size, crc) = zip.deflated_range(idx)?;
+    if size < 1 << 20 || size > 4 << 30 { return None; }
+    let mut file = std::fs::File::open(path).ok()?;
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut raw = vec![0u8; usize::try_from(compressed).ok()?];
+    file.read_exact(&mut raw).ok()?;
+    let options = zune_inflate::DeflateOptions::default().set_size_hint(size as usize).set_limit(size as usize + 1);
+    let bytes = zune_inflate::DeflateDecoder::new_with_options(&raw, options).decode_deflate().ok()?;
+    (bytes.len() as u64 == size && crc32fast::hash(&bytes) == crc).then_some(bytes)
+}
+
+#[cfg(test)]
+mod inflate_whole_tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    /// **The one-go inflate hands back exactly the entry's bytes, and nothing when the archive's check fails.**
+    /// A 2 MiB entry of noise (deflate stores it, so a flipped byte still inflates -- only the CRC can tell).
+    /// Reverse: drop the `crc32fast::hash(..) == crc` check -- the corrupted archive's bytes come back.
+    #[test]
+    fn a_large_deflated_entry_inflates_whole_and_a_bad_one_falls_back() {
+        let dir = std::env::temp_dir().join(format!("ok-inflate-whole-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("big.zipmod");
+        let mut seed = 0x2545_f491_u32;
+        let noise: Vec<u8> = (0..(2 << 20)).map(|_| { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; (seed >> 3) as u8 }).collect();
+        let mut data = noise.clone();
+        data.extend(std::iter::repeat_n(b'k', 1 << 20));
+        {
+            let mut w = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            let deflated = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            w.start_file("abdata/chara/big.unity3d", deflated).unwrap();
+            w.write_all(&data).unwrap();
+            w.start_file("abdata/chara/small.unity3d", deflated).unwrap();
+            w.write_all(b"small").unwrap();
+            w.finish().unwrap();
+        }
+        let mut zip = crate::gamefs::open_zip(&path).expect("open");
+        assert_eq!(inflate_whole(&mut zip, &path, 0).as_deref(), Some(data.as_slice()), "the whole entry, byte for byte");
+        let mut streamed = Vec::new();
+        zip.by_index(0).unwrap().read_to_end(&mut streamed).unwrap();
+        assert_eq!(streamed, data);
+        assert!(inflate_whole(&mut zip, &path, 1).is_none(), "a small entry is read the ordinary way");
+        // One byte of the stored noise flipped: it still inflates, to the wrong bytes.
+        let (start, ..) = zip.deflated_range(0).unwrap();
+        drop(zip);
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[start as usize + 4096] ^= 0x5a;
+        std::fs::write(&path, &bytes).unwrap();
+        let mut zip = crate::gamefs::open_zip(&path).expect("open");
+        assert!(inflate_whole(&mut zip, &path, 0).is_none(), "a corrupted entry must fall back, not come back wrong");
+        drop(zip);
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
 
 pub fn zipmod_list_files(path: &Path) -> Vec<(String, Vec<u8>)> {

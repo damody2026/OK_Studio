@@ -1092,6 +1092,7 @@ dependencies = [
  "unity-asset-decode",
  "zip",
  "zstd",
+ "zune-inflate",
 ]
 
 [[package]]

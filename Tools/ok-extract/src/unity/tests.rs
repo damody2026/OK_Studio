@@ -2273,6 +2273,73 @@ fn unpack_red_packed_atlas() {
     assert!(p[2] > 80, "b={}", p[2]);
 }
 
+/// **Blend-shape vertices read whole give exactly what the element-by-element read gave**: every Mesh in the
+/// bundles below is parsed both ways and compared -- `decode_blend_shapes` bit for bit (index and the three f32s),
+/// and every other property of the object as written. Bundles: the game's `oo_base` (the KKS faces and body) plus
+/// any `.unity3d` or `<zipmod>|<entry>` listed in `OK_MESH_EQ_EXTRA` (`;`-separated, e.g. a KK1 bundle and a mod
+/// head). Reverse: make the bytes branch of `decode_blend_shapes` read the normal (offset 12) instead of the vertex.
+#[test]
+#[ignore = "game oracle: reads the original KKS installation (set OK_TEST_GAME_ROOT)"]
+fn compact_blend_shape_vertices_read_the_same_as_the_generic_path() {
+    use std::io::Read;
+    let mut sources: Vec<(String, Vec<u8>)> = vec![{
+        let p = crate::test_support::game_path(r"\abdata\chara\oo_base.unity3d");
+        (p.display().to_string(), std::fs::read(&p).expect("oo_base"))
+    }];
+    for item in std::env::var("OK_MESH_EQ_EXTRA").unwrap_or_default().split(';').filter(|s| !s.trim().is_empty()) {
+        let bytes = match item.split_once('|') {
+            Some((zip_path, entry)) => {
+                let mut z = zip::ZipArchive::new(std::fs::File::open(zip_path).unwrap()).unwrap();
+                let mut b = Vec::new();
+                z.by_name(entry).unwrap().read_to_end(&mut b).unwrap();
+                b
+            }
+            None => std::fs::read(item).unwrap(),
+        };
+        sources.push((item.to_string(), bytes));
+    }
+    let (mut meshes, mut shape_vertices, mut compact) = (0usize, 0usize, 0usize);
+    for (label, bytes) in &sources {
+        let tmp = std::env::temp_dir().join(format!("ok-mesh-eq-{}.unity3d", std::process::id()));
+        std::fs::write(&tmp, bytes).unwrap();
+        let bundle = unity_asset_binary::bundle::load_bundle(&tmp).expect("bundle");
+        let _ = bundle.data_checked();
+        for file in &bundle.files {
+            let Ok(data) = bundle.extract_file_data(file) else { continue };
+            let Ok(serialized) = parse_serialized_file(data) else { continue };
+            for info in serialized.objects_of_type(MESH_CLASS_ID) {
+                let fast = UnityObject::from_serialized_file(&serialized, &info).expect("compact parse");
+                let slow = unity_asset_binary::typetree::serializer::with_generic_blend_shape_vertices(|| {
+                    UnityObject::from_serialized_file(&serialized, &info).expect("generic parse")
+                });
+                let name = fast.name().unwrap_or_default();
+                let bits = |v: Vec<(String, Vec<(u32, [f32; 3])>)>| -> Vec<(String, Vec<(u32, [u32; 3])>)> {
+                    v.into_iter().map(|(n, d)| (n, d.into_iter().map(|(i, p)| (i, p.map(f32::to_bits))).collect())).collect()
+                };
+                let (a, b) = (bits(decode_blend_shapes(&fast)), bits(decode_blend_shapes(&slow)));
+                assert_eq!(a, b, "{label}: mesh {name} blend shapes differ");
+                shape_vertices += b.iter().map(|(_, d)| d.len()).sum::<usize>();
+                // Everything else as written: only `m_Shapes.vertices` may change form.
+                let strip = |o: &UnityObject| {
+                    let mut p = o.class.properties().clone();
+                    if let Some(UnityValue::Object(s)) = p.get_mut("m_Shapes") { s.shift_remove("vertices"); }
+                    format!("{p:?}")
+                };
+                assert_eq!(strip(&fast), strip(&slow), "{label}: mesh {name} other properties differ");
+                let whole = |o: &UnityObject| matches!(o.class.properties().get("m_Shapes"),
+                    Some(UnityValue::Object(s)) if matches!(s.get("vertices"), Some(UnityValue::Bytes(_))));
+                assert!(!whole(&slow), "{label}: mesh {name}: the generic parse must not take the fast path");
+                compact += usize::from(whole(&fast));
+                meshes += 1;
+            }
+        }
+        std::fs::remove_file(&tmp).ok();
+    }
+    eprintln!("compact blend shapes: {meshes} meshes ({compact} read whole), {shape_vertices} shape vertices, identical");
+    assert!(meshes > 0 && shape_vertices > 0, "the comparison saw nothing");
+    assert!(compact == meshes, "every Mesh here has the standard BlendShapeVertex layout; {compact} of {meshes} were read whole");
+}
+
 #[test]
 #[ignore="game oracle: reads the original KKS installation (set OK_TEST_GAME_ROOT)"]
 fn dump_body_vertex_layout() {

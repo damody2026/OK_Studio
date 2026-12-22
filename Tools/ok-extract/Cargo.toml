@@ -40,6 +40,9 @@ crc32fast = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
+# A large zipmod entry is inflated in one go into a buffer of its known size (mods.rs `inflate_whole`); already built
+# for `exr` (through `image`).
+zune-inflate = { version = "0.2", default-features = false }
 roxmltree = "0.20"
 # The reader's text tables, for the few sentences this library puts on screen (src/tr.rs).
 toml = "0.8"

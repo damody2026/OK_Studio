@@ -1865,6 +1865,13 @@ impl Zip {
         (f.compression() == zip::CompressionMethod::Stored && f.compressed_size() == f.size()).then(|| (f.data_start(), f.size()))
     }
 
+    /// A deflated entry of a real archive: (archive path is the caller's; data start, compressed size, size, crc32).
+    pub fn deflated_range(&mut self, i: usize) -> Option<(u64, u64, u64, u32)> {
+        let Zip::Real(z, _) = self else { return None };
+        let f = z.by_index_raw(i).ok()?;
+        (f.compression() == zip::CompressionMethod::Deflated).then(|| (f.data_start(), f.compressed_size(), f.size(), f.crc32()))
+    }
+
     /// Entry `i` was read whole in parts (`Read::read`, which logs nothing): a recording logs it as `read_to_end` does.
     pub fn note_read(&self, i: usize, bytes: &[u8]) {
         if let Zip::Real(_, Some((sink, key))) = self {

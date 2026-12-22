@@ -1026,6 +1026,24 @@ impl<'a> TypeTreeSerializer<'a> {
             }
         }
 
+        // A Mesh's blend-shape vertices are read whole (OpenKoikatsu, 2026-12-22): a face carries ~320k of them, and
+        // one IndexMap per element plus one per Vector3f cost 0.65 s for a single `cf_O_face`. Only when the
+        // element's layout is exactly the one `compact_blend_shape_vertex_stride` checks, and the file is little
+        // endian; anything else goes through the element-by-element path below.
+        if reader.byte_order() == ByteOrder::Little
+            && COMPACT_BLEND_SHAPE_VERTICES.with(|c| c.get())
+            && let Some(stride) = compact_blend_shape_vertex_stride(element_node)
+        {
+            let byte_len = size
+                .checked_mul(stride)
+                .ok_or_else(|| BinaryError::invalid_data("Array byte length overflow"))?;
+            let bytes = reader.read_bytes(byte_len)?;
+            if array_node.is_aligned() {
+                reader.align_to(4)?;
+            }
+            return Ok(UnityValue::Bytes(bytes));
+        }
+
         for _ in 0..size {
             let element = self.parse_value_by_type_ctx(reader, element_node, ctx)?;
             elements.push(element);
@@ -1311,6 +1329,42 @@ fn resolve_ref_type_tree_triplet<'a>(
     })
 }
 
+thread_local! {
+    /// Whether `BlendShapeVertex` arrays are read whole into `UnityValue::Bytes` (the default). A parse on this
+    /// thread with it off yields the old element-by-element `UnityValue::Array`, which is what the equivalence
+    /// tests compare against.
+    static COMPACT_BLEND_SHAPE_VERTICES: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// Run `f` with blend-shape vertex arrays parsed element by element (the generic path), on this thread only.
+pub fn with_generic_blend_shape_vertices<R>(f: impl FnOnce() -> R) -> R {
+    let before = COMPACT_BLEND_SHAPE_VERTICES.with(|c| c.replace(false));
+    let out = f();
+    COMPACT_BLEND_SHAPE_VERTICES.with(|c| c.set(before));
+    out
+}
+
+/// The byte size of one Unity `BlendShapeVertex` -- `Vector3f vertex, normal, tangent; UInt32 index`, 40 bytes --
+/// when `element` is exactly that and nothing in it is aligned; `None` for any other layout.
+pub fn compact_blend_shape_vertex_stride(element: &TypeTreeNode) -> Option<usize> {
+    if element.type_name != "BlendShapeVertex" || element.is_aligned() || element.children.len() != 4 {
+        return None;
+    }
+    let plain = |n: &TypeTreeNode, ty: &[&str]| ty.contains(&n.type_name.as_str()) && n.children.is_empty() && !n.is_aligned();
+    for (child, name) in element.children[..3].iter().zip(["vertex", "normal", "tangent"]) {
+        if child.name != name || child.type_name != "Vector3f" || child.is_aligned() || child.children.len() != 3 {
+            return None;
+        }
+        for (axis, axis_name) in child.children.iter().zip(["x", "y", "z"]) {
+            if axis.name != axis_name || !plain(axis, &["float"]) {
+                return None;
+            }
+        }
+    }
+    let index = &element.children[3];
+    (index.name == "index" && plain(index, &["UInt32", "unsigned int"])).then_some(40)
+}
+
 fn referenced_type_triplet(
     referenced_object: &IndexMap<String, UnityValue>,
 ) -> Option<(String, String, String)> {
@@ -1339,6 +1393,61 @@ mod tests {
         n.type_name = type_name.to_string();
         n.name = name.to_string();
         n
+    }
+
+    fn blend_shape_vertex() -> TypeTreeNode {
+        let v3 = |name: &str| {
+            let mut n = node("Vector3f", name);
+            n.children = vec![node("float", "x"), node("float", "y"), node("float", "z")];
+            n
+        };
+        let mut e = node("BlendShapeVertex", "data");
+        e.children = vec![v3("vertex"), v3("normal"), v3("tangent"), node("UInt32", "index")];
+        e
+    }
+
+    /// The whole-array read takes only the exact `BlendShapeVertex` layout, and reads it as the element path does.
+    #[test]
+    fn blend_shape_vertices_read_whole_only_for_the_known_layout() {
+        assert_eq!(compact_blend_shape_vertex_stride(&blend_shape_vertex()), Some(40));
+        let mut aligned = blend_shape_vertex();
+        aligned.children[3].meta_flags = 0x4000;
+        let mut extra = blend_shape_vertex();
+        extra.children.push(node("float", "w"));
+        let mut renamed = blend_shape_vertex();
+        renamed.children[0].children[1].type_name = "double".into();
+        for other in [aligned, extra, renamed] {
+            assert_eq!(compact_blend_shape_vertex_stride(&other), None);
+        }
+        // An array of two, read both ways.
+        let mut tree = TypeTree::new();
+        let mut root = node("Mesh", "Mesh");
+        let mut array = node("Array", "Array");
+        array.children = vec![node("int", "size"), blend_shape_vertex()];
+        let mut field = node("vector", "vertices");
+        field.children = vec![array];
+        root.children = vec![field, node("int", "m_Next")];
+        tree.nodes.push(root);
+        let serializer = TypeTreeSerializer::new(&tree);
+        let mut bytes = 2i32.to_le_bytes().to_vec();
+        for i in 0..20u32 { bytes.extend_from_slice(&(if i % 10 == 9 { i } else { (i as f32 * 0.5).to_bits() }).to_le_bytes()); }
+        bytes.extend_from_slice(&7i32.to_le_bytes());
+        let options = TypeTreeParseOptions { mode: TypeTreeParseMode::Strict };
+        let parse = || {
+            let mut reader = BinaryReader::new(&bytes, crate::reader::ByteOrder::Little);
+            serializer.parse_object_detailed(&mut reader, options).unwrap().properties
+        };
+        let whole = parse();
+        let generic = with_generic_blend_shape_vertices(parse);
+        assert_eq!(whole.get("m_Next").unwrap().as_i64(), Some(7));
+        assert_eq!(generic.get("m_Next").unwrap().as_i64(), Some(7));
+        let UnityValue::Bytes(raw) = whole.get("vertices").unwrap() else { panic!("read whole") };
+        assert_eq!(raw.as_slice(), &bytes[4..84]);
+        let UnityValue::Array(items) = generic.get("vertices").unwrap() else { panic!("element by element") };
+        assert_eq!(items.len(), 2);
+        let second = items[1].as_object().unwrap();
+        assert_eq!(second.get("index").unwrap().as_i64(), Some(19));
+        assert_eq!(second.get("vertex").unwrap().as_object().unwrap().get("x").unwrap().as_f64(), Some(5.0));
     }
 
     #[test]

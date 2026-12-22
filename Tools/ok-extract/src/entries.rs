@@ -85,8 +85,21 @@ pub(crate) fn entry_sql_key(game_root: &Path, zip: Option<&Path>, entry: &ListEn
     // The same in every open of a view (crate::view_memo): finding the entry's bundle again took ~0.5 ms, for every
     // item of every open (ACCESSORY_SOURCE_MEMO keeps only four bundles).
     // The entry prefetch helpers ask for it of every item they extract too (a miss reads the entry's bundle, 10–30 ms).
-    pack_memo(format!("entry_sql_key|{}|{zip:?}|{}|{}", game_root.display(), entry.main_ab, entry.main_data),
-        || entry_sql_key_view(game_root, zip, entry))
+    let key = format!("entry_sql_key|{}|{zip:?}|{}|{}", game_root.display(), entry.main_ab, entry.main_data);
+    // **Within an open with prefetch helpers, its threads share the answer** (2026-12-22): the first thread to ask
+    // works it out and the others wait for it. A helper works out the key of each item it is handed (that is where
+    // the item's bundle is first read), and the open's own thread then asks for the same key: on an original card
+    // (no pack, so `view_memo`, which is per thread) it read the bundle again just to name it.
+    if let Some(share) = open_mesh_share() {
+        let cell = share.sql_keys.lock().unwrap_or_else(|e| e.into_inner()).entry(key.clone()).or_default().clone();
+        return cell.get_or_init(|| pack_memo(key, || entry_sql_key_view(game_root, zip, entry))).clone();
+    }
+    pack_memo(key, || entry_sql_key_view(game_root, zip, entry))
+}
+
+thread_local! {
+    /// How many entry keys this thread worked out itself (`entry_sql_key_view` runs): the prefetch test reads it.
+    static SQL_KEYS_WORKED_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The key a `pack_memo` value is kept under. **The card's own `okLt` answers belong in it as well as the pack**:
@@ -147,6 +160,7 @@ pub(crate) fn pack_memo<T: Clone + Send + Sync + 'static>(key: String, make: imp
 }
 
 fn entry_sql_key_view(game_root: &Path, zip: Option<&Path>, entry: &ListEntry) -> String {
+    SQL_KEYS_WORKED_OUT.with(|c| c.set(c.get() + 1));
     // Everything asked here goes into a key, so a strict open charges no gap for it (`okstrict::for_key` says why).
     // The answer does not change: the override lookup already returns `None` to an OK card that has no answer for
     // it, and the key then comes from the vanilla path -- which is what it came from before.
@@ -290,8 +304,19 @@ pub(crate) fn check_preempted() -> Result<(), String> {
 pub(crate) type EntryMeshes = (Vec<ExtractedMesh>, Option<crate::pose::Skeleton>);
 /// One prefetched item: filled by a helper thread, waited for by the extraction that asks for the same memo key.
 pub(crate) type PrefetchSlot = std::sync::Arc<(std::sync::Mutex<Option<Option<EntryMeshes>>>, std::sync::Condvar)>;
-// The prefetched items of the extraction running on this thread (cards opening at once each keep their own).
-thread_local! { static ENTRY_PREFETCH: std::cell::RefCell<Option<std::collections::HashMap<String, PrefetchSlot>>> = const { std::cell::RefCell::new(None) }; }
+/// The memo keys (as `entry_memo_keys` gives them) the helper worked out for its item, set before it extracts.
+pub(crate) type PrefetchKeys = std::sync::Arc<std::sync::OnceLock<(String, String)>>;
+// The prefetched items of the extraction running on this thread (cards opening at once each keep their own), by
+// `prefetch_item_id`: the item, not its memo key -- working the key out reads the item's bundle, which is the
+// helper's job (see `prefetch_entries_with`).
+thread_local! { static ENTRY_PREFETCH: std::cell::RefCell<Option<std::collections::HashMap<String, (PrefetchSlot, PrefetchKeys)>>> = const { std::cell::RefCell::new(None) }; }
+
+/// Which item a prefetch slot is for: everything the asker passes to `meshes_for_entry_shake` that names it. The
+/// rest of its memo key (states, pack, references) is the same on the helper, which runs with the asker's switches;
+/// the asker still compares the helper's keys with its own before taking the result.
+fn prefetch_item_id(zip: Option<&Path>, entry: &ListEntry, shake: bool) -> String {
+    format!("{zip:?}|{}|{}|{}|shake={shake}", entry.main_ab, entry.main_data, entry.category_no)
+}
 thread_local! { static PREFETCH_WORKER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 
 /// (in-process memo key, disk cache key; empty when the entry has no source to key on) of an entry's meshes.
@@ -383,17 +408,30 @@ fn prefetch_entries_with(game_root: &Path, items: Vec<(Option<PathBuf>, ListEntr
     let states = crate::unity::clothes_states();
     let requested = crate::unity::requested_clothes_states();
     let switches = crate::profile::snapshot();
+    // **No memo key is worked out here** (2026-12-22). Naming an item's memo key means finding which source holds its
+    // prefab, which reads -- and inflates out of its zipmod -- the item's bundle. Done here, item by item, before any
+    // helper started, that was 150–840 ms on the open's own thread of every heavy card (ai_内衣 626 ms for 12
+    // zipmod bundles), and the helper then read each bundle again. Now each helper works out its own items' keys,
+    // in parallel and right before it extracts them from the bundle it just read; the open's thread, asking for the
+    // same key later, waits for that answer (`entry_sql_key`, shared through the open's mesh table).
+    // `OK_PREFETCH_KEYS_FIRST=1` works the keys out here first again (to compare).
+    if std::env::var_os("OK_PREFETCH_KEYS_FIRST").is_some() {
+        for (zip, entry, shake) in &items { let _ = entry_memo_key_for(game_root, zip.as_deref(), entry, *shake); }
+    }
+    // What this view's opens already hold (a conversion opens every outfit): the helper skips those items.
+    let known: std::sync::Arc<std::collections::HashSet<String>> =
+        std::sync::Arc::new(ENTRY_MEMO.with(|m| m.borrow().keys().cloned().collect()));
     let mut jobs = Vec::new();
     {
         ENTRY_PREFETCH.with(|cell| { let mut store = cell.borrow_mut();
         let store = store.get_or_insert_with(std::collections::HashMap::new);
         for (zip, entry, shake) in items {
             if entry.main_data.is_empty() || entry.main_data.eq_ignore_ascii_case("p_dummy") { continue; }
-            let (key, _) = entry_memo_key_for(game_root, zip.as_deref(), &entry, shake);
-            if store.contains_key(&key) || ENTRY_MEMO.with(|m| m.borrow().contains_key(&key)) { continue; }
-            let slot: PrefetchSlot = Default::default();
-            store.insert(key.clone(), slot.clone());
-            jobs.push((key, slot, zip, entry, shake));
+            let id = prefetch_item_id(zip.as_deref(), &entry, shake);
+            if store.contains_key(&id) { continue; }
+            let (slot, keys): (PrefetchSlot, PrefetchKeys) = Default::default();
+            store.insert(id, (slot.clone(), keys.clone()));
+            jobs.push((slot, keys, zip, entry, shake));
         }
         });
     }
@@ -428,7 +466,7 @@ fn prefetch_entries_with(game_root: &Path, items: Vec<(Option<PathBuf>, ListEntr
     // and its asker decodes it (or gives up at its own next check).
     let background = thread_is_background();
     for _ in 0..helpers {
-        let (game_root, switches, queue, share) = (game_root.to_path_buf(), switches.clone(), queue.clone(), share.clone());
+        let (game_root, switches, queue, share, known) = (game_root.to_path_buf(), switches.clone(), queue.clone(), share.clone(), known.clone());
         let pack = crate::oklib::current_pack_scope();
         rayon::spawn(move || {
             // The asking open's card pack (cards opening at once each read their own).
@@ -442,19 +480,19 @@ fn prefetch_entries_with(game_root: &Path, items: Vec<(Option<PathBuf>, ListEntr
             set_thread_background(background);
             loop {
                 let Some(group) = queue.lock().unwrap_or_else(|e| e.into_inner()).pop_front() else { break };
-                for (key, slot, zip, entry, shake) in group {
+                for (slot, keys, zip, entry, shake) in group {
                     if check_preempted().is_err() {
                         *slot.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(None);
                         slot.1.notify_all();
                         continue;
                     }
                     PREFETCH_WORKER.with(|w| w.set(true));
-                    // Only a result made under the same key may stand in for the asking thread's own extraction.
+                    // The keys this result is made under: the asker takes it only if they are its own.
                     let (mine, unlearned) = entry_memo_keys(&game_root, zip.as_deref(), &entry, shake);
-                    let same = mine == key || unlearned == key;
-                    if !same && profile_enabled() { crate::profile::line(format!("ok-extract: PROFILE prefetch key differs\n  asked {key}\n  here  {mine}")); }
+                    let held = known.contains(&mine) || known.contains(&unlearned);
+                    let _ = keys.set((mine, unlearned));
                     let t_item = std::time::Instant::now();
-                    let result = same.then(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(||
+                    let result = (!held).then(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(||
                         meshes_for_entry_shake(&game_root, zip.as_deref(), &entry, shake))).ok()).flatten();
                     PREFETCH_WORKER.with(|w| w.set(false));
                     if profile_enabled() { crate::profile::line(format!("ok-extract: PROFILE prefetch item {} {} {:.1}ms", entry.main_ab, entry.main_data, t_item.elapsed().as_secs_f64() * 1e3)); }
@@ -484,7 +522,11 @@ fn prefetch_entries_with(game_root: &Path, items: Vec<(Option<PathBuf>, ListEntr
 /// Lifetime: the table is made by `prefetch_entries` (no prefetch, no second thread to share with), installed on the
 /// open's thread and on each helper while it runs, and dropped by `clear_entry_prefetch` once the helpers are done --
 /// i.e. it lives exactly as long as the open's prefetch. Nothing is process-wide; the next open makes a new table.
-pub(crate) struct OpenMeshShare { slots: std::sync::Mutex<std::collections::HashMap<(u64, i64), MeshSlot>> }
+pub(crate) struct OpenMeshShare {
+    slots: std::sync::Mutex<std::collections::HashMap<(u64, i64), MeshSlot>>,
+    /// This open's entry keys (`entry_sql_key`): the first thread to ask works one out, the others wait for it.
+    sql_keys: std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<std::sync::OnceLock<String>>>>,
+}
 pub(crate) type MeshSlot = std::sync::Arc<(std::sync::Mutex<MeshSlotState>, std::sync::Condvar)>;
 pub(crate) struct MeshSlotState { phase: MeshPhase, waiters: usize }
 enum MeshPhase { Pending, Ready(std::sync::Arc<ExtractedMesh>), NotKept }
@@ -508,7 +550,7 @@ impl MeshShareScope {
 impl Drop for MeshShareScope { fn drop(&mut self) { let prev = self.0.take(); OPEN_MESH_SHARE.with(|c| *c.borrow_mut() = prev); } }
 
 impl OpenMeshShare {
-    fn new() -> Self { Self { slots: Default::default() } }
+    fn new() -> Self { Self { slots: Default::default(), sql_keys: Default::default() } }
     /// Claims every id of `bundle` nobody has asked for yet (the caller decodes and publishes them) and hands back the
     /// slots of the others, registered as waited for.
     pub(crate) fn claim(&self, bundle: u64, ids: &[i64]) -> (MeshClaim, Vec<(i64, MeshSlot)>) {
@@ -580,7 +622,7 @@ impl Drop for PrefetchGuard { fn drop(&mut self) { clear_entry_prefetch(); } }
 /// outlive the extraction's card pack mount (the next card's pack would answer its reads).
 pub(crate) fn clear_entry_prefetch() {
     let slots = ENTRY_PREFETCH.with(|cell| cell.borrow_mut().take());
-    for slot in slots.into_iter().flat_map(|s| s.into_values()) {
+    for (slot, _) in slots.into_iter().flat_map(|s| s.into_values()) {
         let mut done = slot.0.lock().unwrap_or_else(|e| e.into_inner());
         while done.is_none() { done = slot.1.wait(done).unwrap_or_else(|e| e.into_inner()); }
     }
@@ -623,17 +665,24 @@ pub(crate) fn meshes_for_entry_shake_memo(
         return hit;
     }
     if !PREFETCH_WORKER.with(|w| w.get()) {
-        let slot = ENTRY_PREFETCH.with(|cell| cell.borrow_mut().as_mut().and_then(|s| s.remove(&memo_key)
-            .or_else(|| s.remove(&entry_memo_keys(game_root, zip, entry, shake_enabled).1))));
+        let id = prefetch_item_id(zip, entry, shake_enabled);
+        let slot = ENTRY_PREFETCH.with(|cell| cell.borrow_mut().as_mut().and_then(|s| s.remove(&id)));
         let _prefetch_spot = crate::profile::spot(if slot.is_some() { "prefetch hit (wait)" } else { "prefetch miss" });
         if slot.is_none() && profile_enabled() && !entry.main_data.is_empty() {
-            let keys: Vec<String> = ENTRY_PREFETCH.with(|cell| cell.borrow().as_ref().map(|s| s.keys().cloned().collect()).unwrap_or_default());
-            let near = keys.iter().find(|k| k.contains(&entry.main_data)).cloned().unwrap_or_default();
-            eprintln!("ok-extract: prefetch miss {} {} zip={:?} shake={shake_enabled}\n  key ={memo_key}\n  near={near}", entry.main_ab, entry.main_data, zip);
+            let ids: Vec<String> = ENTRY_PREFETCH.with(|cell| cell.borrow().as_ref().map(|s| s.keys().cloned().collect()).unwrap_or_default());
+            let near = ids.iter().find(|k| k.contains(&entry.main_data)).cloned().unwrap_or_default();
+            eprintln!("ok-extract: prefetch miss {} {} zip={:?} shake={shake_enabled}\n  id  ={id}\n  near={near}", entry.main_ab, entry.main_data, zip);
         }
-        if let Some(slot) = slot {
+        if let Some((slot, keys)) = slot {
             let mut done = slot.0.lock().unwrap_or_else(|e| e.into_inner());
             while done.is_none() { done = slot.1.wait(done).unwrap_or_else(|e| e.into_inner()); }
+            // Only a result made under this thread's own key may stand in for its extraction.
+            let unlearned = entry_memo_keys(game_root, zip, entry, shake_enabled).1;
+            let same = keys.get().is_some_and(|(m, u)| [m, u].iter().any(|k| **k == memo_key || **k == unlearned));
+            if !same {
+                if profile_enabled() { crate::profile::line(format!("ok-extract: PROFILE prefetch key differs {} {}\n  asked {memo_key}\n  made  {:?}", entry.main_ab, entry.main_data, keys.get())); }
+                done.take();
+            }
             // Handed over as is: copying the meshes (texture bytes included, tens of MB) into this thread's memo
             // cost more than the extraction saved when an extraction asks for an item once. Within a view that is
             // opened again (a conversion opens every outfit, extract_session keeps the memo) it is asked again:
@@ -1084,7 +1133,7 @@ mod background_prefetch_tests {
             set_thread_background(true);
             FOREGROUND_OPENS.fetch_add(1, SeqCst);
             prefetch_entries_with(&root, vec![(None, entry, true)], true);
-            let slots: Vec<PrefetchSlot> = ENTRY_PREFETCH.with(|c| c.borrow().as_ref().map(|s| s.values().cloned().collect()).unwrap_or_default());
+            let slots: Vec<PrefetchSlot> = ENTRY_PREFETCH.with(|c| c.borrow().as_ref().map(|s| s.values().map(|(s, _)| s.clone()).collect()).unwrap_or_default());
             assert_eq!(slots.len(), 1, "the item was handed to a helper");
             let answer = {
                 let mut done = slots[0].0.lock().unwrap();
@@ -1113,6 +1162,38 @@ mod background_prefetch_tests {
             clear_entry_prefetch();
             set_thread_background(false);
             assert_eq!(slots, 0, "a background open must not hand items to helpers");
+        }).join().unwrap();
+    }
+
+    /// **Starting the prefetch works out no item's key on the open's own thread** (2026-12-22): naming a key reads the
+    /// item's bundle, and done there item by item it held up every heavy card 150–840 ms before any helper started.
+    /// The helper works it out and records it with the result; the open's thread, asking for the item, gets the
+    /// helper's key from the open's shared table instead of working it out again.
+    /// Reverse: work the keys out first (the `OK_PREFETCH_KEYS_FIRST` loop, without its switch) -- the count is 2.
+    #[test]
+    fn starting_the_prefetch_works_out_no_key_on_the_opens_thread() {
+        std::thread::spawn(|| {
+            let root = std::env::temp_dir().join("ok_prefetch_keys_test_no_game");
+            let item = |n: i32| ListEntry { category_no: 105, id: n, name: "x".into(), main_ab: format!("chara/ok_prefetch_keys_{n}.unity3d"),
+                main_data: format!("p_ok_prefetch_keys_{n}"), ..Default::default() };
+            let before = SQL_KEYS_WORKED_OUT.with(|c| c.get());
+            prefetch_entries_with(&root, vec![(None, item(1), true), (None, item(2), true)], false);
+            let at_start = SQL_KEYS_WORKED_OUT.with(|c| c.get()) - before;
+            // The helpers' keys reach the asker: each slot's keys are the asker's own.
+            let held: Vec<(PrefetchSlot, PrefetchKeys)> = ENTRY_PREFETCH.with(|c| c.borrow().as_ref().map(|s| s.values().cloned().collect()).unwrap_or_default());
+            assert_eq!(held.len(), 2, "both items were handed to helpers");
+            for (slot, _) in &held {
+                let mut done = slot.0.lock().unwrap();
+                while done.is_none() { done = slot.1.wait(done).unwrap(); }
+            }
+            // As the asker compares: either form of the helper's keys against either of its own (the helper named
+            // its key before its extraction learned the prefab's state nodes).
+            let (learned, unlearned) = entry_memo_keys(&root, None, &item(1), true);
+            let made = held.iter().filter_map(|(_, k)| k.get().cloned())
+                .any(|(m, u)| [m, u].iter().any(|k| *k == learned || *k == unlearned));
+            clear_entry_prefetch();
+            assert_eq!(at_start, 0, "no key may be worked out on the open's thread before the helpers start");
+            assert!(made, "the helper records the keys it made its result under");
         }).join().unwrap();
     }
 }

@@ -1238,10 +1238,29 @@ pub(crate) fn decode_blend_shapes(
     let Some(UnityValue::Object(so)) = object.class.properties().get("m_Shapes") else {
         return out;
     };
-    let (Some(UnityValue::Array(chans)), Some(UnityValue::Array(shapes)), Some(UnityValue::Array(verts))) =
+    let (Some(UnityValue::Array(chans)), Some(UnityValue::Array(shapes)), Some(verts)) =
         (so.get("channels"), so.get("shapes"), so.get("vertices"))
     else {
         return out;
+    };
+    // The vertices come whole as bytes (40 per `BlendShapeVertex`, the vendor parser's fast path) or, when the
+    // layout was not the one it knows, element by element; both give the same (index, vertex) pairs.
+    let vertex_at = |k: usize| -> Option<(i64, [f32; 3])> {
+        match verts {
+            UnityValue::Bytes(b) => {
+                let e = b.get(k * 40..k * 40 + 40)?;
+                let f = |o: usize| f32::from_le_bytes([e[o], e[o + 1], e[o + 2], e[o + 3]]);
+                Some((u32::from_le_bytes([e[36], e[37], e[38], e[39]]) as i64, [f(0), f(4), f(8)]))
+            }
+            UnityValue::Array(a) => {
+                let Some(UnityValue::Object(ve)) = a.get(k) else { return None };
+                let idx = ve.get("index").and_then(|v| v.as_i64()).unwrap_or(-1);
+                let Some(UnityValue::Object(vv)) = ve.get("vertex") else { return None };
+                let c = |n: &str| vv.get(n).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+                Some((idx, [c("x"), c("y"), c("z")]))
+            }
+            _ => None,
+        }
     };
     for (ci, c) in chans.iter().enumerate() {
         let UnityValue::Object(co) = c else { continue };
@@ -1260,16 +1279,11 @@ pub(crate) fn decode_blend_shapes(
         }
         let mut deltas = Vec::with_capacity(count as usize);
         for k in first as usize..(first as usize + count as usize) {
-            let Some(UnityValue::Object(ve)) = verts.get(k) else { continue };
-            let idx = ve.get("index").and_then(|v| v.as_i64()).unwrap_or(-1);
+            let Some((idx, v)) = vertex_at(k) else { continue };
             if idx < 0 {
                 continue;
             }
-            let Some(UnityValue::Object(vv)) = ve.get("vertex") else { continue };
-            let x = vv.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
-            let y = vv.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
-            let z = vv.get("z").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
-            deltas.push((idx as u32, [x, y, z]));
+            deltas.push((idx as u32, v));
         }
         out.push((name, deltas));
     }
