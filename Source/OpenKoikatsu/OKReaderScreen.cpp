@@ -1002,7 +1002,7 @@ void UOKReaderScreen::LoadMakerFaceThumbs(const TArray<FString>& Targets)
 				FString Path;Row->TryGetStringField(TEXT("path"),Path);
 				Weak->MakerFaceThumbPaths.Add(Row->GetStringField(TEXT("key")),Path);
 			}
-	});
+	},nullptr,true);	// no bar: the frame says it is reading
 }
 
 void UOKReaderScreen::AddPictureNote(UOKDreamControl* Tile)
@@ -1140,6 +1140,8 @@ UOKDreamControl* UOKReaderScreen::MakeKindRow(UDreamWidget* Page,const FString& 
 		if(*Named==Key)return;
 		*Named=Key;
 		Row.FixedText=Screen->KindCaption(Label,Target);
+		if(Screen->KindWindow&&Screen->KindWindow->GetShown()&&Screen->Controller->AppearanceTargetKey==Target)
+			if(UDreamText* Title=Screen->KindTitle?Cast<UDreamText>(Screen->KindTitle->GetVisual()):nullptr)Title->SetText(FText::FromString(Row.FixedText));
 		Row.SetText(Row.FixedText);
 	};
 	return Button;
@@ -2112,19 +2114,12 @@ void UOKReaderScreen::BuildBaseCategories()
 								}
 							};
 							auto BeforeSignature=MoveTemp(Out.Signature);
-							Out.Signature=[Weak,BeforeSignature,Targets]()
+							Out.Signature=[Weak,BeforeSignature]()
 							{
 								FString Signature=BeforeSignature?BeforeSignature():FString();
 								if(!Weak.IsValid())return Signature;
 								Signature+=FString::Printf(TEXT("|%d:%d:%d:%d"),Weak->bAppearanceBusy,Weak->AppearanceListGeneration,Weak->PropertyGeneration,Weak->bPropertyBusy);
-								for(const FString& Target:Targets)
-									if(const auto Current=Weak->AppearanceCurrent.FindRef(Target))
-									{
-										FString Item;
-										Current->TryGetStringField(TEXT("item"),Item);
-										Signature+=TEXT("|")+Item;
-									}
-								return Signature;
+								return Signature;	// not which item she has: the row shows that by itself (MakeKindRow)
 							};
 						}
 						else if(Value==TEXT("maker_cheek_rate"))
@@ -2261,10 +2256,7 @@ void UOKReaderScreen::BuildBaseCategories()
 							Out.Signature=[Weak]()
 							{
 								if(!Weak.IsValid())return FString();
-								const auto Current=Weak->AppearanceCurrent.FindRef(TEXT("mole"));
-								FString Item;
-								if(Current)Current->TryGetStringField(TEXT("item"),Item);
-								return Item+FString::Printf(TEXT("|%d:%d:%d:%d"),Weak->bAppearanceBusy,Weak->AppearanceListGeneration,
+								return FString::Printf(TEXT("|%d:%d:%d:%d"),Weak->bAppearanceBusy,Weak->AppearanceListGeneration,
 									Weak->PropertyGeneration,Weak->bPropertyBusy);
 							};
 						}
@@ -5022,6 +5014,23 @@ void UOKReaderScreen::ListControls(FOutputDevice& Out,const FString& Filter) con
 		Out.Log(Paths[I]+(!All[I]->IsOnScreen()?TEXT("  [not shown]"):!All[I]->IsOperable()?TEXT("  [disabled]"):TEXT("")));
 }
 
+void UOKReaderScreen::WhereControls(FOutputDevice& Out,const FString& Filter) const
+{
+	TArray<UOKDreamControl*> All;TArray<FString> Paths;
+	OKReaderAllControls(this,All,Paths,Controls,SubButtons,RailButtons,Drawers,CardButtons);
+	for(int32 I=0;I<Paths.Num();++I)
+	{
+		if((!Filter.IsEmpty()&&!Paths[I].Contains(Filter))||!All[I]->IsOnScreen())continue;
+		const UDreamCanvas* Canvas=All[I]->GetRootCanvas();
+		if(!Canvas)continue;
+		const FVector2D Center=All[I]->GetLocalSpaceCenter();FVector2D At;
+		const FIntPoint Size=Canvas->GetViewportSize();
+		if(!UDreamCanvas::ProjectWorldToScreenWithViewProjectionMatrix(Canvas->GetViewProjectionMatrix(),FVector2D(Size),All[I]->GetWorldTransform().TransformPosition(FVector(0,Center.X,Center.Y)),At))continue;
+		// The control's middle in the window's pixels, as ui_mouse takes them.
+		Out.Logf(TEXT("at %.0f %.0f of %dx%d %s"),At.X,Size.Y-At.Y,Size.X,Size.Y,*Paths[I]);
+	}
+}
+
 float UOKReaderScreen::UiScaleOf(const UOKCharacterController* G)
 {
 	// The old screen's 顯示字級 is 8 by default (its UMG drawn at half its 16-point design): 8 draws this screen as
@@ -5503,6 +5512,7 @@ static FAutoConsoleCommand GReaderScreenCommand(TEXT("ok.ReaderScreen"),
 		}
 		// "controls [filter]": every shown control's path (what press takes), flagging paths two controls share.
 		else if(Verb==TEXT("controls"))S->ListControls(Out,Value);
+		else if(Verb==TEXT("where"))S->WhereControls(Out,Value);
 		// "resources": counts and sizes that must not grow without bound over a long session (thumbnail pools and caches,
 		// mirrored controls, live textures by kind, the RHI's texture memory).
 		else if(Verb==TEXT("resources"))S->ListResources(Out);

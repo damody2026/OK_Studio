@@ -228,7 +228,7 @@ static int32 OKPrepareCookedRole(AKKPreviewActor* Actor,FString& Error,double Bu
     TRACE_CPUPROFILER_EVENT_SCOPE(KK_CookedRoleParts);
     auto BuildPart=[&](const FKKRuntimeMaterialPart& SourcePart)->int32{
         auto& Textures=Role.Textures;auto& Scene=Role.Scene;const FString& Root=Role.Root;const bool HG=Role.HG;int32& Uncovered=Role.Uncovered;int32& Substituted=Role.Substituted;
-        OkMeshView View{};if(!To.Source.PartAt(SourcePart.NativePart,View)||(!View.render_visible&&OKTearLevel(View.name)==0)||View.n_verts<=0)return 1; // the tears are built hidden and shown live (ApplyTears): they need theirs
+        OkMeshView View{};if(!To.Source.PartAt(SourcePart.NativePart,View)||(!View.render_visible&&OKTearLevel(View.name)==0&&!(ok_live_face_keeping()&&View.name&&FCStringAnsi::Stricmp(View.name,"cf_O_canine")==0))||View.n_verts<=0)return 1; // the tears are built hidden and shown live (ApplyTears): they need theirs
         // Her hair parts by session index, whatever draws them (HairDeck hair takes its own graph): UpdateForegroundHair.
         if(!To.bWardrobe&&OKPreviewHairPart(SourcePart))Actor->ForegroundHairParts.Add(SourcePart.NativePart);
         // OK Studio item state (AKKPreviewActor::ItemColorOverrides, ItemShadowColorOverride: sRGB, the values the game

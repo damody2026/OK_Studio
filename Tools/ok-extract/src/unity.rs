@@ -584,7 +584,7 @@ pub fn parse_prefab_ik(game_root: &Path) -> Option<crate::finalik::PrefabIkConfi
 /// from mesh names. `tex_slots` keeps every authored `m_TexEnvs` property name
 /// (e.g. `_ColorMask`, `_DetailMask`, `_NormalMap`) paired with its texture
 /// object name; `colors` keeps `m_Colors` (`_Color`, `_Color2`, ...).
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MeshMaterial {
     pub name: String,
     pub shader: String,

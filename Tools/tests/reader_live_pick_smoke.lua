@@ -9,8 +9,8 @@
 -- one, and n again -- read already, so on screen within 2 frames. "None" too where the list has it. Then every texture of
 -- her face and thin parts (main, lip, eyeshadow: size, mips, sampling, pixels of three mips) must be the same after the
 -- working card is opened again; the comparison is asked to tell two faces apart first.
--- A target the card cannot show live (Material Editor holds the picture) goes the old way and is printed as such; the
--- composite's targets must not. --reverse: ok.LiveFace.Hold 1 draws nothing; right only when the checks FAIL.
+-- A target the card cannot show live (Material Editor holds the picture: the pick takes it off) goes to the looks path
+-- (OKGalleryLooks.cpp) once and is live from there on. Her model is never loaded again by any of them. --reverse: ok.LiveFace.Hold 1 draws nothing; right only when the checks FAIL.
 local ok = require "ok"
 local proc, path, json = require "ok.proc", require "ok.path", ok.json
 local fs = require "okfs"
@@ -26,8 +26,9 @@ local TARGETS = {
   { "eyebrow", false }, { "eyeline_up", false }, { "eyeline_down", false },
 }
 local MCP = path.abs("Tools/ok-game-mcp/target/release/ok-game-mcp.exe"):gsub("/", "\\")
+local pid  -- the reader's: said to every call, which otherwise looks for the game first (seconds each)
 local function call(tool, payload)
-  local r = proc.run({ MCP, "call", tool, json.encode(payload) }, { capture = true })
+  local r = proc.run({ MCP, "call", tool, json.encode(payload) }, { capture = true, env = pid and { OK_GAME_PID = pid } or nil })
   return (r.stdout or "") .. (r.stderr or "")
 end
 local function exec(command) return call("ui_exec", { command = command }) end
@@ -38,6 +39,7 @@ local function check(good, what, detail)
   io.write(("%s  %s%s\n"):format(good and "ok  " or "FAIL", what, detail and ("  (" .. detail .. ")") or "")); io.flush()
 end
 local started = call("reader_launch", { lane = lane, no_build = true, card = card, card_directory = path.parent(card), width = 1600, height = 900, extra = { "-FORCELOGFLUSH" } })  -- what is written can be read at once
+pid = started:match('"pid"%s*:%s*(%d+)')
 local log = started:match('"log"%s*:%s*"([^"]+)"')
 if not log then io.write("the reader did not start:\n" .. started .. "\n"); os.exit(1) end
 log = log:gsub("\\\\", "/")
@@ -67,10 +69,10 @@ local function pick(target, n)
   local frames, ms = text:match(SHOWN)
   return frames and "live" or "unseen", tonumber(frames), tonumber(ms), tonumber(text:match("OK live kind: [^\n]-read ([%d.]+) ms")), key
 end
-local function settle(at)  -- an old-way pick opens the card again: until she can be edited live again
-  local _, opened = wait_for(at, "OK live face ready", 60)
-  fs.sleep(1)
-  return opened
+local function settle(at)  -- a pick the face could not show itself: until her looks are changed
+  local text, shown = wait_for(at, "OK looks shown", 60)
+  fs.sleep(0.5)
+  return shown and tonumber(text:match("OK looks shown: [^\n]-total=(%d+)"))
 end
 -- A layer whose colour is clear shows no kind at all: its colour is made opaque first, live.
 local OPAQUE = { cheek = "face.baseMakeup.cheekColor.3", facepaint0 = "face.baseMakeup.paintColor.0.3", facepaint1 = "face.baseMakeup.paintColor.1.3",
@@ -104,18 +106,19 @@ local function run()
   check(listed, "the kinds are listed")
   fs.sleep(2)
   local from, live, firsts, repeats = mark(), 0, {}, 0
+  local from0 = from
   for _, t in ipairs(TARGETS) do
     local target, must = t[1], t[2]
     local at = mark()
     local how, frames, ms, read_ms = pick(target, 3)
     local settled = how == "old" and settle(at)
     if settled then
-      -- Material Editor's texture was over this place: the pick took it off, which only an open shows. Live from here on.
-      io.write(("--    %s: the card was opened again once\n"):format(target))
+      -- Material Editor's texture was over this place: the pick took it off. Live from here on.
+      io.write(("--    %s: through her looks once, %d ms\n"):format(target, settled))
       at = mark(); how, frames, ms, read_ms = pick(target, 3)
     end
     if how == "old" then
-      check(settled and not must, target .. ": not one this card shows live, opened again as before"); settle(at)
+      check(settled and not must, target .. ": not one this card shows live, shown through her looks"); settle(at)
     else
       check(how == "live", target .. ": the first click shows it, no load", ("%s, read %s ms, on screen after %s ms / %s frames"):format(how, read_ms or "already", ms, frames))
       if how == "live" then
@@ -152,6 +155,7 @@ local function run()
   check(wait_for(at, "digest: same=%d", 20):find("digest: same=0", 1, true) ~= nil, "the comparison tells another kind from the kept one")
   pick("cheek", 3); fs.sleep(4)
   check(not read():find("not saved to the working card", 1, true), "no save failed")
+  check(not read():sub(from0 + 1):find("OK load3d card=", 1, true), "her model was never loaded again")
   at = mark(); exec("ok.LiveEdit digest keep"); local kept = wait_for(at, LINES, 20)
   at = mark(); exec("ok.LiveEdit reopen")
   local _, opened = wait_for(at, "OK live edit reopen: done", 120)

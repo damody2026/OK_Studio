@@ -792,7 +792,7 @@ impl AccessoryRuntime {
     fn reset(&mut self) { self.state = None; }
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ItemDrawMaterial {
     pub color_count: u8,
     pub colors: [[f32; 4]; 4],
@@ -1463,6 +1463,8 @@ fn acc_cache_on() -> bool { std::env::var("OK_ACC_CACHE").ok().as_deref() != Som
 pub struct OkSession {
     /// What her face was composited from, for the reader's makeup sliders (live_face.rs); None unless the opener keeps it.
     pub(crate) live_face:Option<std::sync::Arc<crate::live_face::LiveFace>>,
+    /// A garment draws the body's own material (ChaCopyBodyMaterial): the body's looks are not hers alone (looks.rs).
+    pub(crate) copies_body:bool,
     /// On the female of a pair: the second heroine solved in the same frame (3P).
     pub(crate) pair_third:Option<crate::h_playback::PairThird>,
     pub(crate) accessory_context:Option<std::sync::Arc<crate::accessory_extract::Context>>,
@@ -5034,6 +5036,7 @@ impl SessionBlob {
             shoe_meta_known: false,
             card_path: None,
             live_face: None,
+            copies_body: false,
             wardrobe_body_mask: None,
             wardrobe_quick_settle: false,
             hidden_parts: Vec::new(),
@@ -5250,6 +5253,7 @@ impl PartBlob {
 
 pub fn open(game: &Path, card: Option<&Path>, outfit: i32) -> Result<OkSession, String> {
     let mut sess = open_unconfigured(game, card, outfit)?;
+    crate::looks::step("unmounted");
     if let Some(bytes) = card.and_then(|c| crate::card::card_file_bytes(c).ok()) {
         sess.physics = crate::okphysics::CardPhysics::read_card(&bytes);
         // 挂到另一个饰品的骨（`okAp`）：只收**这一套**的条目 —— 槽按套各自一份。
@@ -5325,7 +5329,7 @@ fn open_unconfigured(game: &Path, card: Option<&Path>, outfit: i32) -> Result<Ok
         // selected nonzero outfit. A cached final session cannot record those dependencies.
         let t_key = std::time::Instant::now();
         // (the key hashes the whole card: only worked out when something is looked up by it)
-        let keyed = crate::oklib::session_cache_enabled() || crate::cardbake::enabled() || crate::memosnap::replay_kinds() != 0;
+        let keyed = !crate::looks::only() && (crate::oklib::session_cache_enabled() || crate::cardbake::enabled() || crate::memosnap::replay_kinds() != 0);
         let key = if crate::oklib::recording_card_pack() || !keyed { None }
             else { card.and_then(|c| crate::oklib::session_cache_key(game, c, outfit)) };
         if std::env::var_os("OK_PROFILE").is_some() { crate::profile::line(format!("ok-extract: PROFILE open cache key {:>8.1}ms", t_key.elapsed().as_secs_f64() * 1e3)); }
@@ -5342,9 +5346,11 @@ fn open_unconfigured(game: &Path, card: Option<&Path>, outfit: i32) -> Result<Ok
             }
         }
         // An OK card carrying its own resources: mounted over the library while it opens.
+        crate::looks::step("library");
         let t = std::time::Instant::now();
         let _pack = match card { Some(c) => crate::oklib::mount_card_pack(c)?, None => None };
         if std::env::var_os("OK_PROFILE").is_some() { crate::profile::line(format!("ok-extract: PROFILE mount card pack {:>8.1}ms", t.elapsed().as_secs_f64() * 1e3)); }
+        crate::looks::step("mounted");
         // A background warm process (ok-card-warm) already building this entry finishes it sooner than a new build.
         for attempt in 0..2 {
             if let Some(bytes) = key.as_ref().and_then(|k| crate::oklib::session_cache_load(k)) {

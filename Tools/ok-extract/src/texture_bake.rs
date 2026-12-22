@@ -77,22 +77,35 @@ pub(crate) fn bake_eye_white_create_rt_sized(png:&[u8],base:[f32;4],sub:[f32;4],
     for v in base.into_iter().chain(sub){parameters.extend(v.to_bits().to_le_bytes());}
     parameters.push(u8::from(source_linear));parameters.extend(size.to_le_bytes());parameters.push(u8::from(flip_source));
     png_transform_cache::transform("create_eyew_rt_v1",png,&parameters,||{
+        encode_png(&WhiteBake::new(png,source_linear,size,flip_source)?.draw(base,sub))
+    })
+}
+/// `create_eyew`'s source sampled once for the RT's texels: what the two colours are then laid over, at an open and by a
+/// live edit (live_face.rs) alike.
+pub(crate) struct WhiteBake {size:u32,shade:Vec<f32>}
+impl WhiteBake {
+    pub fn new(png:&[u8],source_linear:bool,size:u32,flip_source:bool)->Option<Self>{
         let image=crate::teximg::load_from_memory(png).ok()?.into_rgba8();
         let decode:[f32;256]=std::array::from_fn(|i|{
             let v=i as f32/255.;if source_linear{v}else{srgb_channel_to_linear(v)}
         });
+        let shade=(0..size).flat_map(|y|(0..size).map(move|x|(x,y))).map(|(x,y)|
+            sample_red_clamped_lookup(&image,(x as f32+0.5)/size as f32,(y as f32+0.5)/size as f32,&decode,flip_source)).collect();
+        Some(WhiteBake{size,shade})
+    }
+    pub fn draw(&self,base:[f32;4],sub:[f32;4])->image::RgbaImage {
+        let tables=crate::clothes_texture::srgb_tables();
         let base_alpha=base[3];
         let base:[f32;3]=std::array::from_fn(|i|srgb_channel_to_linear(base[i]));
         let sub_rgb:[f32;3]=std::array::from_fn(|i|srgb_channel_to_linear(sub[i]));
-        let mut result=image::RgbaImage::new(size,size);
-        for(y,row)in result.rows_mut().enumerate(){for(x,pixel)in row.enumerate(){
-            let shade=sample_red_clamped_lookup(&image,(x as f32+0.5)/size as f32,(y as f32+0.5)/size as f32,&decode,flip_source);
-            for c in 0..3{pixel[c]=to_unorm8(linear_channel_to_srgb(lerp_f(sub_rgb[c],base[c],shade)));}
+        let mut result=image::RgbaImage::new(self.size,self.size);
+        for (pixel,&shade) in result.pixels_mut().zip(&self.shade) {
+            for c in 0..3{pixel[c]=tables.encode(lerp_f(sub_rgb[c],base[c],shade));}
             // Source alpha never supplies the create_eyew output alpha.
             pixel[3]=to_unorm8(lerp_f(sub[3],base_alpha,shade));
-        }}
-        encode_png(&result)
-    })
+        }
+        result
+    }
 }
 pub(crate) fn sample_red_clamped_lookup(image:&image::RgbaImage,u:f32,v:f32,decode:&[f32;256],flip_source:bool)->f32{
     let(width,height)=image.dimensions();let x=u*width as f32-0.5;let y=v*height as f32-0.5;
@@ -160,35 +173,56 @@ pub(crate) fn bake_iris_with_space_uncached(
     hl_up:Option<&[u8]>,hl_down:Option<&[u8]>,hl_up_color:[f32;4],hl_down_color:[f32;4],
     hl_up_y:f32,hl_down_y:f32,source_linear:bool,
 ) -> Option<Vec<u8>> {
-    let source=crate::teximg::load_from_memory(png).ok()?.into_rgba8();
-    let gradient=grad.and_then(|p|crate::teximg::load_from_memory(p).ok().map(|i|i.to_rgba8()));
-    let highlights=[hl_up,hl_down].map(|p|p.and_then(|p|crate::teximg::load_from_memory(p).ok().map(|i|i.to_rgba8())));
-    let colors=[hl_up_color,hl_down_color];let offsets=[lerp_f(0.1,-0.1,hl_up_y),lerp_f(0.1,-0.1,hl_down_y)];
-    let scale=2.0*(1.0-lerp_f(-1.0,1.0,pupil.grad_scale));let offset=lerp_f(-0.5,0.5,pupil.grad_offset_y);
-    let sub=pupil.sub_color.map(srgb_channel_to_linear);let base=pupil.base_color.map(srgb_channel_to_linear);
-    let mut result=image::RgbaImage::new(512,512);
-    for y in 0..512 {for x in 0..512 {
-        let u=(x as f32+0.5)/512.0;let v=(y as f32+0.5)/512.0;
-        let main=sample_rgba_clamped_space(&source,u,v,!source_linear);
-        // create_eye enables AlphaToMask. With the single-sample create RT,
-        // coverage below one half leaves its transparent cleared background.
-        if main[3]<0.5 {continue;}
-        let g=gradient.as_ref().map_or(1.0,|image|sample_rgba_linear(image,u*scale+0.5-scale*0.5,(v-offset)*scale+0.5-scale*0.5)[0]);
-        let mut rgb=[0.0;3];
-        for c in 0..3 {
-            let tint=lerp_f(sub[c],base[c],g);
-            let vivid=if main[c]>0.5 {tint/(2.0*(1.0-main[c])).max(0.00001)} else {1.0-(1.0-tint)*0.5/main[c].max(0.00001)};
-            let linear=lerp_f(tint*main[c],vivid.clamp(0.0,1.0),pupil.grad_blend)*(main[0]*64.0).clamp(0.0,1.0);
-            rgb[c]=linear_channel_to_srgb(linear);
-        }
-        // Known main_eye/toon_eye draw shaders receive their highlights at
-        // draw time. Preserve the legacy fallback only for unknown draw shaders.
-        for i in 0..2 {if let Some(highlight)=&highlights[i] {
-            let h=sample_rgba_clamped(highlight,u,v-offsets[i]);let a=h[3]*colors[i][3]*main[3];
-            for c in 0..3 {rgb[c]=lerp_f(rgb[c],h[c]*colors[i][c],a);}
-        }}
-        result.put_pixel(x,y,image::Rgba([to_unorm8(rgb[0]),to_unorm8(rgb[1]),to_unorm8(rgb[2]),to_unorm8(main[3])]));
-    }}encode_png(&result)
+    encode_png(&IrisBake::new(png,grad,hl_up,hl_down,source_linear)?.draw(pupil,[hl_up_color,hl_down_color],[hl_up_y,hl_down_y]))
+}
+/// `create_eye`'s textures, the iris sampled once for the RT's texels: the pupil's colours and gradation are then laid
+/// over it, at an open and by a live edit (live_face.rs) alike.
+pub(crate) struct IrisBake {main:Vec<[f32;4]>,gradient:Option<image::RgbaImage>,highlights:[Option<image::RgbaImage>;2]}
+impl IrisBake {
+    pub fn new(png:&[u8],grad:Option<&[u8]>,hl_up:Option<&[u8]>,hl_down:Option<&[u8]>,source_linear:bool)->Option<Self>{
+        use rayon::prelude::*;
+        let source=crate::teximg::load_from_memory(png).ok()?.into_rgba8();
+        let decode=|p:Option<&[u8]>|p.and_then(|p|crate::teximg::load_from_memory(p).ok().map(|i|i.to_rgba8()));
+        let main=(0..512u32*512).into_par_iter().with_min_len(4096).map(|i|
+            sample_rgba_clamped_space(&source,((i%512) as f32+0.5)/512.0,((i/512) as f32+0.5)/512.0,!source_linear)).collect();
+        Some(IrisBake{main,gradient:decode(grad),highlights:[decode(hl_up),decode(hl_down)]})
+    }
+    pub fn draw(&self,pupil:&crate::card::PupilInfo,colors:[[f32;4];2],hl_y:[f32;2])->image::RgbaImage {
+        use rayon::prelude::*;
+        let tables=crate::clothes_texture::srgb_tables();
+        let offsets=hl_y.map(|y|lerp_f(0.1,-0.1,y));
+        let scale=2.0*(1.0-lerp_f(-1.0,1.0,pupil.grad_scale));let offset=lerp_f(-0.5,0.5,pupil.grad_offset_y);
+        let sub=pupil.sub_color.map(srgb_channel_to_linear);let base=pupil.base_color.map(srgb_channel_to_linear);
+        let layered=self.highlights.iter().any(Option::is_some);
+        let mut result=image::RgbaImage::new(512,512);
+        result.as_mut().par_chunks_mut(512*4).zip(self.main.par_chunks(512)).enumerate().for_each(|(y,(row,mains))|{
+            let v=(y as f32+0.5)/512.0;
+            for (x,(out,main)) in row.chunks_exact_mut(4).zip(mains).enumerate() {
+                let u=(x as f32+0.5)/512.0;
+                // create_eye enables AlphaToMask. With the single-sample create RT,
+                // coverage below one half leaves its transparent cleared background.
+                if main[3]<0.5 {continue;}
+                let g=self.gradient.as_ref().map_or(1.0,|image|sample_rgba_linear(image,u*scale+0.5-scale*0.5,(v-offset)*scale+0.5-scale*0.5)[0]);
+                let mut linear=[0.0;3];
+                for c in 0..3 {
+                    let tint=lerp_f(sub[c],base[c],g);
+                    let vivid=if main[c]>0.5 {tint/(2.0*(1.0-main[c])).max(0.00001)} else {1.0-(1.0-tint)*0.5/main[c].max(0.00001)};
+                    linear[c]=lerp_f(tint*main[c],vivid.clamp(0.0,1.0),pupil.grad_blend)*(main[0]*64.0).clamp(0.0,1.0);
+                }
+                out[3]=to_unorm8(main[3]);
+                if !layered {for c in 0..3 {out[c]=tables.encode(linear[c]);} continue;}
+                let mut rgb=linear.map(linear_channel_to_srgb);
+                // Known main_eye/toon_eye draw shaders receive their highlights at
+                // draw time. Preserve the legacy fallback only for unknown draw shaders.
+                for i in 0..2 {if let Some(highlight)=&self.highlights[i] {
+                    let h=sample_rgba_clamped(highlight,u,v-offsets[i]);let a=h[3]*colors[i][3]*main[3];
+                    for c in 0..3 {rgb[c]=lerp_f(rgb[c],h[c]*colors[i][c],a);}
+                }}
+                for c in 0..3 {out[c]=to_unorm8(rgb[c]);}
+            }
+        });
+        result
+    }
 }
 
 #[test]

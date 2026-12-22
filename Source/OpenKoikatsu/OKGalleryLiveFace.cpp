@@ -4,6 +4,6 @@
 
 bool UOKCharacterController::LiveFaceEdit(const FString& Key,double Value,bool bFinal)
 {
-	// 眼睛（瞳孔、眼白、高光）的顏色與位置不在臉部合成圖裡，SetLiveFace 不認得那些鍵，回傳 -1，照原來的寫卡重開。
+	// 臉部合成圖、眉毛眼線、眼睛（瞳孔、眼白、高光）都在這裡；這張卡做不到的回傳 -1，照原來的寫卡重開。
 	return PreviewActor->SetLiveFace(Key,static_cast<float>(Value))>=0;
 }

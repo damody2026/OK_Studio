@@ -221,11 +221,11 @@ static UTexture* OKIrisLike(UTexture2D* Source,const TArray<FColor>& Pixels)
     if(Made){Made->SRGB=Source->SRGB;Made->Filter=Source->Filter;Made->AddressX=Source->AddressX;Made->AddressY=Source->AddressY;Made->UpdateResource();}
     return Made;
 }
+namespace {struct FRecolored{TArray<FColor> Pixels;FVector3f Asked=FVector3f(0.f,1.f,1.f);FOKIrisMarks Marked;TStrongObjectPtr<UTexture> Shown;};TMap<TObjectKey<UTexture>,FRecolored> GIrisRecolored;}
 UTexture* OKIrisRecolored(UTexture* Iris,float Hue,float Saturation,float Value,const FOKIrisMarks& Marks)
 {
     check(IsInGameThread());
-    struct FRecolored{TArray<FColor> Pixels;FVector3f Asked=FVector3f(0.f,1.f,1.f);FOKIrisMarks Marked;TStrongObjectPtr<UTexture> Shown;};
-    static TMap<TObjectKey<UTexture>,FRecolored> Made;
+    TMap<TObjectKey<UTexture>,FRecolored>& Made=GIrisRecolored;
     UTexture2D* Source=Cast<UTexture2D>(Iris);const FVector3f Asked(Hue,Saturation,Value);
     if(!Source||(Asked==FVector3f(0.f,1.f,1.f)&&!Marks.Any()))return Iris;
     FRecolored& R=Made.FindOrAdd(Iris);
@@ -241,6 +241,7 @@ UTexture* OKIrisRecolored(UTexture* Iris,float Hue,float Saturation,float Value,
 // Each iris's own without its highlights, once (OKIrisWithoutHighlights, or OKPrepareIrisWithoutHighlights ahead).
 static TMap<TObjectKey<UTexture>,TStrongObjectPtr<UTexture>> GIrisWithoutHighlights;
 static TSet<TObjectKey<UTexture>> GIrisPreparing;
+void OKForgetIris(UTexture* Iris){check(IsInGameThread());GIrisWithoutHighlights.Remove(Iris);GIrisRecolored.Remove(Iris);}
 // Every iris made again on its next ask (to measure the irises' first making, ahead or not).
 static FAutoConsoleCommand GIrisCacheClear(TEXT("ok.IrisCacheClear"),TEXT("Forget the irises made without highlights"),
     FConsoleCommandDelegate::CreateLambda([](){UE_LOG(LogTemp,Display,TEXT("Iris cache cleared: %d"),GIrisWithoutHighlights.Num());GIrisWithoutHighlights.Reset();}));

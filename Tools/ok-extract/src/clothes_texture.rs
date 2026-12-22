@@ -2055,17 +2055,17 @@ fn overlay_texel(d:&mut [u8],p:[f32;4],base_srgb:bool,output_srgb:bool) {
 }
 /// `srgb_channel_to_linear` of every byte, and `to_unorm8(linear_channel_to_srgb(v))` as where each byte begins: the same
 /// bytes without a power per channel (a face under a full overlay: 11 ms of a live edit's 16, 2026-12-22).
-struct SrgbTables { linear:[f32;256], first:[f32;257], coarse:Vec<u8> }
+pub(crate) struct SrgbTables { linear:[f32;256], first:[f32;257], coarse:Vec<u8> }
 impl SrgbTables {
     fn plain(v:f32)->u8 {to_unorm8(linear_channel_to_srgb(v))}
-    fn encode(&self,v:f32)->u8 {
+    pub(crate) fn encode(&self,v:f32)->u8 {
         if !(v>0.) {return 0;} if v>=1. {return 255;}
         let mut k=self.coarse[(v*4096.) as usize];
         while v>=self.first[k as usize+1] {k+=1;}
         k
     }
 }
-fn srgb_tables()->&'static SrgbTables {
+pub(crate) fn srgb_tables()->&'static SrgbTables {
     static TABLES:std::sync::OnceLock<SrgbTables>=std::sync::OnceLock::new();
     TABLES.get_or_init(||{
         let mut first=[f32::INFINITY;257];first[0]=0.;

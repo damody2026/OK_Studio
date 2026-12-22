@@ -347,6 +347,7 @@ public:
 	FString ControlPath(const UOKDreamControl* C) const;
 	// Every shown control, path per line (ok.ReaderScreen controls).
 	void ListControls(FOutputDevice& Out,const FString& Filter) const;
+	void WhereControls(FOutputDevice& Out,const FString& Filter) const;	// where to put a real mouse: each shown control's middle, in window pixels
 	// One line of what the screen and the controller hold and of the live textures (ok.ReaderScreen resources): run it
 	// after each card of a long session to see whether anything only grows.
 	void ListResources(FOutputDevice& Out) const;

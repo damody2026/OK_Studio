@@ -557,7 +557,7 @@ pub struct HairPart {
     pub gloss_color: [f32; 4],
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PupilInfo {
     pub id: i32,
     pub base_color: [f32; 4],

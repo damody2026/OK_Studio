@@ -818,12 +818,11 @@ void UOKReaderScreen::BuildMakerMaterialPage(UDreamWidget* Page,const FString& S
 	Scope.Split(TEXT("/"),&AreaFilter,&Detail);
 	TArray<FString> RendererFilters;
 	if(AreaFilter==TEXT("face"))Detail.ParseIntoArray(RendererFilters,TEXT(","),true);
-	const FString Card=G->Entries[G->SelectedIndex].Path;
+	const int32 Selection=G->SelectedIndex;	// not the path: an edit shown in place gives the same card a new one
 	const int32 Outfit=G->OutfitIndex;
-	auto Submit=[Weak,Card,Outfit](TSharedPtr<FJsonObject> Edit)
+	auto Submit=[Weak,Selection,Outfit](TSharedPtr<FJsonObject> Edit)
 	{
-		if(!Weak.IsValid()||Weak->OutfitIndex!=Outfit||!Weak->Entries.IsValidIndex(Weak->SelectedIndex)
-			||Weak->Entries[Weak->SelectedIndex].Path!=Card)return;
+		if(!Weak.IsValid()||Weak->OutfitIndex!=Outfit||!Weak->Entries.IsValidIndex(Weak->SelectedIndex)||Weak->SelectedIndex!=Selection)return;
 		const FString Error=Weak->ApplyCardAction(TEXT("material_ui_apply"),{},
 			{{TEXT("change"),MakeShared<FJsonValueObject>(Edit)},{TEXT("raw_card"),MakeShared<FJsonValueBoolean>(!Weak->bIndependentCards)}});
 		if(!Error.IsEmpty())Weak->ScreenNote(72,6.f,FColor::Orange,Error);
@@ -891,10 +890,10 @@ void UOKReaderScreen::BuildMakerMaterialPage(UDreamWidget* Page,const FString& S
 	Identity->SetStringField(TEXT("material"),Material->GetStringField(TEXT("name")));
 	for(const TCHAR* Key:{TEXT("object"),TEXT("coordinate"),TEXT("slot")})Identity->SetNumberField(Key,Material->GetNumberField(Key));
 	UDreamWidget* ClipboardRow=MakeWrapPanel(Page,4.f);
-	if(auto* Copy=MakeOwnButton(ClipboardRow,OKReaderT(TEXT("reader.material.copy_edits")),[this,Weak,Card,Outfit,Identity]()
+	if(auto* Copy=MakeOwnButton(ClipboardRow,OKReaderT(TEXT("reader.material.copy_edits")),[this,Weak,Selection,Outfit,Identity]()
 	{
-		if(bMakerMaterialClipboardBusy||!Weak.IsValid()||Weak->OutfitIndex!=Outfit||!Weak->Entries.IsValidIndex(Weak->SelectedIndex)
-			||Weak->Entries[Weak->SelectedIndex].Path!=Card)return;
+		if(bMakerMaterialClipboardBusy||!Weak.IsValid()||Weak->OutfitIndex!=Outfit||!Weak->Entries.IsValidIndex(Weak->SelectedIndex)||Weak->SelectedIndex!=Selection)return;
+		const FString Card=Weak->Entries[Weak->SelectedIndex].Path;
 		bMakerMaterialClipboardBusy=true;
 		auto Request=MakeShared<FJsonObject>();
 		Request->SetStringField(TEXT("action"),TEXT("material_ui_copy"));

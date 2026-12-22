@@ -43,7 +43,7 @@ public:
 	virtual void BeginRenderViewFamily(FSceneViewFamily&) override {ENQUEUE_RENDER_COMMAND(OKLiveFaceFrame)([Frame=GFrames](FRHICommandListImmediate&){GDrawnFrame=Frame;});}
 	virtual void PreRenderViewFamily_RenderThread(FRDGBuilder&,FSceneViewFamily&) override
 	{
-		if(GReported.Serial==GUploaded.Serial)return;
+		if(GReported.Serial==GUploaded.Serial&&GReported.AskedAt==GUploaded.AskedAt)return;	// another face counts from one again
 		GReported=GUploaded;
 		UE_LOG(LogTemp,Display,TEXT("OK live face shown: edit=%u asked_frame=%u shown_frame=%u frames=%d ms=%.1f"),GUploaded.Serial,GUploaded.Asked,
 			GDrawnFrame,int32(GDrawnFrame-GUploaded.Asked),(FPlatformTime::Seconds()-GUploaded.AskedAt)*1000.);
@@ -70,6 +70,7 @@ struct FOKLiveFaceTexture
 	TWeakObjectPtr<UTexture> Opened;			// the texture the open gave them
 	TStrongObjectPtr<UTexture2D> Shown;			// ours, once drawn
 	bool bDirty=false,bStore=false;
+	bool bRendered=false;						// an eye white or iris: a render target of the game's, mipped as one
 	bool bPlain=false;							// no colour of the card is in it: only another kind draws it again
 };
 // A kind the person picked, being read.
@@ -86,7 +87,7 @@ struct FOKLiveFaceDraw
 	double LaunchedAt=0;std::atomic<int32> Started{0},Drawn{0};	// how far it is, for the alarm in TickLiveFace
 	struct FOver{int32 At=0;bool bNone=false,bOk=false;FKKRuntimePreparedTexture Texture;};
 	TArray<FOver> Overs;
-	struct FOne{int32 Texture=0,Part=INDEX_NONE;TArray<FOKEncodedMip> Mips;TArray<uint8> Png;bool bOk=false;};
+	struct FOne{int32 Texture=0,Part=INDEX_NONE;bool bRendered=true;TArray<FOKEncodedMip> Mips;TArray<uint8> Png;bool bOk=false;};
 	TArray<FOne> Each;
 	bool bOk=false;double DrawMs=0,MipMs=0;std::atomic<bool> bDone{false};
 	FEventRef Done{EEventMode::ManualReset};
@@ -116,7 +117,7 @@ void OKKeepLiveFaces(bool bKeep){ok_live_face_keep(bKeep?1:0);}
 static TSharedPtr<FOKLiveFaceDraw,ESPMode::ThreadSafe> StartDraw(FOKLiveFace& Live,const TArray<int32>& Which,bool bPng)
 {
 	auto Draw=MakeShared<FOKLiveFaceDraw,ESPMode::ThreadSafe>();
-	for(int32 Index:Which){auto& One=Draw->Each.AddDefaulted_GetRef();One.Texture=Index;One.Part=Live.Textures[Index].Part;}
+	for(int32 Index:Which){auto& One=Draw->Each.AddDefaulted_GetRef();One.Texture=Index;One.Part=Live.Textures[Index].Part;One.bRendered=One.Part==INDEX_NONE||Live.Textures[Index].bRendered;}
 	if(!bPng)for(int32 At=0;At<2;++At)if(Live.bOverDirty[At]){Live.bOverDirty[At]=false;Draw->Overs.AddDefaulted_GetRef().At=At;}
 	Draw->LaunchedAt=FPlatformTime::Seconds();
 	// Ahead of the thread pool's work (a catalogue, a card being written) while the hand is on the slider.
@@ -145,7 +146,7 @@ static TSharedPtr<FOKLiveFaceDraw,ESPMode::ThreadSafe> StartDraw(FOKLiveFace& Li
 			Draw->Drawn.fetch_add(1,std::memory_order_acq_rel);
 			if(bPng){One.Png=MoveTemp(Taken.Bytes);One.bOk=One.Png.Num()>0;return;}
 			if(I==0)Draw->DrawMs=(FPlatformTime::Seconds()-Begin)*1000.;
-			if(One.Part==INDEX_NONE){One.Mips=OKBuildEncodedMipChain(Taken.Bytes,Taken.Width,Taken.Height,true);One.bOk=One.Mips.Num()>0;return;}
+			if(One.bRendered){One.Mips=OKBuildEncodedMipChain(Taken.Bytes,Taken.Width,Taken.Height,true);One.bOk=One.Mips.Num()>0;return;}
 			// A thin part's picture is no render target of the game's: its mips are the ones an open makes for it.
 			TArray<FKKRuntimeTextureMip> Mips;FString Error;
 			if(!OKBuildRuntimeTextureMips(MoveTemp(Taken.Bytes),Taken.Width,Taken.Height,FKKRuntimeTextureSettings(),Mips,Error))return;
@@ -195,7 +196,7 @@ bool AKKPreviewActor::PrepareLiveFace()
 		LiveFace->Parts.Add(Index);
 		if(Kind<=1)LiveFace->Faces.Add(Index);
 		if(Kind==1&&bComposite)LiveFace->Textures[0].Indices.Add(Index);
-		else if(Kind==2||Kind==3){auto& Own=LiveFace->Textures.AddDefaulted_GetRef();Own.Part=I;Own.Indices.Add(Index);Own.bPlain=Kind==3;}
+		else if(Kind==2||Kind==3||Kind==5){auto& Own=LiveFace->Textures.AddDefaulted_GetRef();Own.Part=I;Own.Indices.Add(Index);Own.bPlain=Kind==3;Own.bRendered=Kind==5;}
 	}
 	bool bMaterial=false;
 	ForLiveFaceMaterials([&](UMaterialInstanceDynamic* M,int32 Index)
@@ -216,6 +217,12 @@ bool AKKPreviewActor::PrepareLiveFace()
 		return false;
 	}
 	LiveFace->bPlainMissing=LiveFace->Textures.RemoveAll([](const auto& T){return T.bPlain&&!T.Opened.IsValid();})>0;
+	for(const auto& T:LiveFace->Textures)if(T.Part!=INDEX_NONE&&!T.Opened.IsValid())for(int32 Index:T.Indices)
+	{
+		OkMeshView View{};FString Materials;
+		ForLiveFaceMaterials([&](UMaterialInstanceDynamic* M,int32 At){UTexture* Main=nullptr;if(At==Index)Materials+=TEXT(" ")+M->GetMaterial()->GetName()+TEXT("=")+(M->GetTextureParameterValue(FMaterialParameterInfo(MainNames[0]),Main)?GetNameSafe(Main):FString(TEXT("no such parameter")));});
+		if(Session.PartAt(Index,View))UE_LOG(LogTemp,Display,TEXT("OK live face: part %d %s shows no texture of its own:%s"),Index,UTF8_TO_TCHAR(View.name),*Materials);
+	}
 	LiveFace->bThinMissing=LiveFace->Textures.RemoveAll([](const auto& T){return T.Part!=INDEX_NONE&&!T.Opened.IsValid();})>0;
 	LiveFace->bFailed=false;
 	if(!GLiveFaceView)
@@ -233,19 +240,25 @@ bool AKKPreviewActor::PrepareLiveFace()
 	return true;
 }
 
+static bool IsEyeKey(const FString& Key){return Key.StartsWith(TEXT("face.pupil"))||Key.StartsWith(TEXT("face.hl"));}
+
 int32 AKKPreviewActor::SetLiveFace(const FString& Key,float Value)
 {
 	if(!PrepareLiveFace())return -1;
 	FOKLiveFace& Live=*LiveFace;
 	if(Live.bThinMissing&&(Key.StartsWith(TEXT("face.eyebrowColor."))||Key.StartsWith(TEXT("face.eyelineColor."))||Key.StartsWith(TEXT("body.skinMainColor."))))return -1;
+	// Eyes shown dulled, recoloured or marked (a scene's) are not the card's: the open lays the card's under them.
+	if(IsEyeKey(Key)&&(bEyeHighlightHidden||EyeIrisHsv!=FVector3f(0.f,1.f,1.f)||EyePupilMarks.Any()))return -1;
 	const int32 Moved=ok_live_face_set(Live.Handle->Raw,TCHAR_TO_UTF8(*Key),Value);
 	if(Moved<=0||CVarLiveFaceHold.GetValueOnGameThread()==1)return Moved;
+	// What her dulled eyes would be put back to is the card's own look, which this changes: read again when next needed.
+	if(IsEyeKey(Key)){EyeHighlightBase.Reset();EyeIrisBase.Reset();}
 	if(Moved&5)
 	{
 		if(!Live.bDirty){Live.Asked=GFrames;Live.AskedAt=FPlatformTime::Seconds();}
 		Live.bDirty=true;
-		// The thin parts are redrawn together: they are small, and which of them this colour is in is Rust's to know.
-		for(FOKLiveFaceTexture& Own:Live.Textures)if(Moved&(Own.Part==INDEX_NONE?1:Own.bPlain?0:4))Own.bDirty=Own.bStore=true;
+		// Which part's own texture a value is in is Rust's to know (one eye, both, an eyebrow).
+		for(FOKLiveFaceTexture& Own:Live.Textures)if(Own.Part==INDEX_NONE?(Moved&1)!=0:(Moved&4)&&ok_live_face_moved(Live.Handle->Raw,Own.Part))Own.bDirty=Own.bStore=true;
 	}
 	if(Moved&2)ForLiveFaceMaterials([&](UMaterialInstanceDynamic* M,int32 Index)
 	{
@@ -265,6 +278,14 @@ int32 AKKPreviewActor::SetLiveFace(const FString& Key,float Value)
 			if(Kind==1&&M->GetScalarParameterValue(FMaterialParameterInfo(Alpha),Scalar))M->SetScalarParameterValue(Alpha,V[3]);
 		}
 	});
+	// The place and size of her irises and highlights: the session's look, drawn again where she is looking now.
+	if(Moved&8){ok_session_place_live_eyes(Live.Of,Live.Handle->Raw);SetEyeGaze(EyeGazeAsked[0],EyeGazeAsked[1],EyeGazeAsked[2]);}
+	// Values of the materials are in the very next scene drawn; reported as the drawn textures are.
+	if((Moved&10)&&!(Moved&5))
+	{
+		++Live.Serial;
+		ENQUEUE_RENDER_COMMAND(OKLiveFaceValues)([Shown=FShown{Live.Serial,GFrames,FPlatformTime::Seconds()}](FRHICommandListImmediate&){GUploaded=Shown;});
+	}
 	return Moved;
 }
 
@@ -322,8 +343,8 @@ bool AKKPreviewActor::WearLiveKind(void* Kind,uint32 AskedFrame,double AskedAt)
 	FOKLiveFace& Live=*LiveFace;
 	const int32 Moved=ok_live_face_pick(Live.Handle->Raw,Kind);
 	if(Moved<0)return false;
-	if((Moved&32)&&(Live.bThinMissing||Live.bPlainMissing))return false;
-	if(Moved&24)
+	if((Moved&64)&&(Live.bThinMissing||Live.bPlainMissing))return false;
+	if(Moved&48)
 	{
 		// Every material of her face has to take the texture as a parameter, or it is not all of her face.
 		bool bAny=false,bAll=true;
@@ -331,7 +352,7 @@ bool AKKPreviewActor::WearLiveKind(void* Kind,uint32 AskedFrame,double AskedAt)
 		{
 			if(!Live.Faces.Contains(Index))return;
 			UTexture* Now=nullptr;
-			const bool bTakes=M->GetTextureParameterValue(FMaterialParameterInfo(OverNames[Moved&8?0:1]),Now);
+			const bool bTakes=M->GetTextureParameterValue(FMaterialParameterInfo(OverNames[Moved&16?0:1]),Now);
 			bAny|=bTakes;bAll&=bTakes||CookedRoleOutlines.Contains(M);
 		});
 		if(!bAny||!bAll)return false;
@@ -339,11 +360,12 @@ bool AKKPreviewActor::WearLiveKind(void* Kind,uint32 AskedFrame,double AskedAt)
 	if(!Moved||CVarLiveFaceHold.GetValueOnGameThread()==1)return true;
 	if(!Live.bDirty){Live.Asked=AskedFrame;Live.AskedAt=AskedAt;}
 	Live.bDirty=true;
-	for(int32 At=0;At<2;++At)if(Moved&(8<<At))Live.bOverDirty[At]=true;
-	for(FOKLiveFaceTexture& Own:Live.Textures)if(Moved&(Own.Part==INDEX_NONE?1:32))Own.bDirty=Own.bStore=true;
+	for(int32 At=0;At<2;++At)if(Moved&(16<<At))Live.bOverDirty[At]=true;
+	for(FOKLiveFaceTexture& Own:Live.Textures)if(Moved&(Own.Part==INDEX_NONE?1:64)&&!Own.bRendered)Own.bDirty=Own.bStore=true;
 	return true;
 }
 
+void AKKPreviewActor::ForgetLiveFace(){LiveFace.Reset();}
 void AKKPreviewActor::StoreLiveFace(){if(LiveFace&&!LiveFace->bFailed)LiveFace->bStore=true;}
 bool AKKPreviewActor::LiveFaceFailed() const{return LiveFace&&LiveFace->Handle&&LiveFace->bFailed&&LiveFace->Serial>0;}
 bool AKKPreviewActor::LiveKindsReading() const{return LiveFace&&!LiveFace->bFailed&&LiveFace->Kinds.ContainsByPredicate([](const auto& Kind){return bool(Kind->Done);});}
@@ -355,10 +377,11 @@ void AKKPreviewActor::TickLiveFace()
 	FOKLiveFace& Live=*LiveFace;
 	if(Live.Of!=Session.RawForLiveFace()){LiveFace.Reset();return;}
 	if(Live.Kinds.Num()){TakeLiveKinds();if(LiveFace.Get()!=&Live||Live.bFailed)return;}
-	// A frame's values are drawn once, from its end (StartLiveFace), and are on screen in the next: what a drawing still
-	// needs by now is waited for (a few ms, at rates where a frame is shorter than a drawing). Never for long: a machine
-	// full of other work must not stop the picture.
-	if(Live.Drawing&&!Live.bWarm&&!Live.Drawing->bDone.load(std::memory_order_acquire))Live.Drawing->Done->Wait(12);
+	// A frame's values are drawn once, from its end (StartLiveFace), and are mostly on screen in the next. Where a frame is
+	// shorter than a drawing they get a second one, and only what is still missing then is waited for: waiting at once made
+	// every frame of a drag as long as a frame and a drawing together (6 ms -> 14). Never for long: a machine full of other
+	// work must not stop the picture.
+	if(Live.Drawing&&!Live.bWarm&&GFrames>=Live.DrawnAsked+2&&!Live.Drawing->bDone.load(std::memory_order_acquire))Live.Drawing->Done->Wait(12);
 	if(Live.Drawing&&Live.Drawing->bDone.load(std::memory_order_acquire))
 	{
 		const auto Draw=MoveTemp(Live.Drawing);Live.Drawing.Reset();
@@ -370,6 +393,8 @@ void AKKPreviewActor::TickLiveFace()
 			return;
 		}
 		if(!ShowLiveFace(*Draw)){Live.bFailed=true;if(!Live.bWarm)++Live.Serial;return;}
+		// What an earlier frame said while this was drawn: its two frames are running.
+		if(Live.bDirty&&Live.Asked<GFrames)StartLiveFace();
 	}
 	// Seen once in many runs (2026-12-23), cause unknown: a drawing that never came back, and every edit after it taken with
 	// nothing on screen. Say where it is, and let the card be written and opened as before.
@@ -405,17 +430,21 @@ void AKKPreviewActor::StartLiveFace()
 	Live.bDirty=false;Live.DrawnAsked=Live.Asked;Live.DrawnAskedAt=Live.AskedAt;
 	TArray<int32> Which;
 	for(int32 I=0;I<Live.Textures.Num();++I)if(Live.Textures[I].bDirty){Which.Add(I);Live.Textures[I].bDirty=false;}
+	if(Which.IsEmpty()&&!Live.bOverDirty[0]&&!Live.bOverDirty[1]){UE_LOG(LogTemp,Warning,TEXT("OK live face: a value moved and no texture of hers draws it (%d textures)"),Live.Textures.Num());Live.bFailed=true;return;}
 	Live.Drawing=StartDraw(Live,Which,false);
 }
 
 static bool ShowTexture(FOKLiveFaceTexture& Own,TArray<FOKEncodedMip>& Mips)
 {
 	UTexture2D* Texture=Own.Shown.Get();
+	// What an open gave this part, or ours after it: nothing holds the opened one once ours is in the materials, and it is
+	// gone with the next collection (the first lower eye line of another size then loaded her again, 2026-12-23).
 	auto* Opened=Cast<UTexture2D>(Own.Opened.Get());
+	if(!Opened)Opened=Texture;
 	// The mip to start at. The composite: the opened texture's size (a low-memory PC starts at a smaller one). A thin part's
 	// other kind can come in any size -- a lower eye line of none is 16x16 -- so there it is what an open makes of this one.
 	int32 Start=0;
-	if(Own.Part==INDEX_NONE)Start=Opened?FMath::Max(0,Mips.IndexOfByPredicate([Opened](const FOKEncodedMip& M){return M.Width==Opened->GetSizeX();})):0;
+	if(Own.Part==INDEX_NONE||Own.bRendered)Start=Opened?FMath::Max(0,Mips.IndexOfByPredicate([Opened](const FOKEncodedMip& M){return M.Width==Opened->GetSizeX();})):0;
 	else if(OKRuntimeLowMemory())
 	{
 		static IConsoleVariable* Cap=IConsoleManager::Get().FindConsoleVariable(TEXT("kk.RuntimeTextureLowMemoryMaxSize"));
@@ -466,7 +495,12 @@ bool AKKPreviewActor::ShowLiveFace(FOKLiveFaceDraw& Draw)
 	for(auto& One:Draw.Each)
 	{
 		FOKLiveFaceTexture& Own=Live.Textures[One.Texture];
-		if(!ShowTexture(Own,One.Mips))return false;
+		if(Own.Shown)OKForgetIris(Own.Shown.Get());
+		if(!ShowTexture(Own,One.Mips))
+		{
+			UE_LOG(LogTemp,Warning,TEXT("OK live face: no texture could be made for part %d (%d mips); this card's makeup is written and opened as before"),Own.Part,One.Mips.Num());
+			return false;
+		}
 	}
 	ForLiveFaceMaterials([&](UMaterialInstanceDynamic* M,int32 Index)
 	{
@@ -501,7 +535,7 @@ bool AKKPreviewActor::ShowLiveFace(FOKLiveFaceDraw& Draw)
 		});
 	}
 	for(FKKLoadedPart& Part:Parts)for(const auto& One:Draw.Each)if(Live.Textures[One.Texture].Indices.Contains(Part.SessionIndex))Part.Texture=Live.Textures[One.Texture].Shown.Get();
-	if(Live.bWarm){Live.bWarm=false;UE_LOG(LogTemp,Display,TEXT("OK live face ready: %d textures, draw %.1f ms, mips %.1f ms"),Draw.Each.Num(),Draw.DrawMs,Draw.MipMs);return true;}
+	if(Live.bWarm){Live.bWarm=false;UE_LOG(LogTemp,Display,TEXT("OK live face ready: %d textures (%s), draw %.1f ms, mips %.1f ms"),Draw.Each.Num(),*FString::JoinBy(Live.Textures,TEXT(" "),[](const auto& T){return FString::FromInt(T.Indices.Num()?T.Indices[0]:-1);}),Draw.DrawMs,Draw.MipMs);return true;}
 	++Live.Serial;
 	ENQUEUE_RENDER_COMMAND(OKLiveFaceShown)([Shown=FShown{Live.Serial,Live.DrawnAsked,Live.DrawnAskedAt}](FRHICommandListImmediate&){GUploaded=Shown;});
 	UE_LOG(LogTemp,Verbose,TEXT("OK live face drawn: edit=%u draw %.1f ms, mips %.1f ms, game thread %.2f ms"),Live.Serial,Draw.DrawMs,Draw.MipMs,(FPlatformTime::Seconds()-Begin)*1000.);
@@ -541,23 +575,54 @@ FString AKKPreviewActor::LiveFaceDigest()
 	return FString::Join(Lines,TEXT("\n"));
 }
 
-bool AKKPreviewActor::ReadLiveFace(TArray<FColor>& Pixels,FIntPoint& Size)
+bool AKKPreviewActor::ReadLiveFace(TMap<FString,TArray<FColor>>& Pixels,TMap<FString,FLinearColor>& Values)
 {
-	UTexture2D* Texture=nullptr;
-	const bool bOurs=LiveFace&&LiveFace->Textures.Num()&&LiveFace->Textures[0].Shown;
+	Pixels.Reset();Values.Reset();
+	TMap<FString,UTexture2D*> Textures;
 	ForLiveFaceMaterials([&](UMaterialInstanceDynamic* M,int32 Index)
 	{
-		OkMeshView View{};UTexture* Main=nullptr;
-		if(Texture||!Session.PartAt(Index,View)||!View.name||FCStringAnsi::Stricmp(View.name,"cf_o_face")!=0)return;
-		for(const FName& Name:MainNames)if(M->GetTextureParameterValue(FMaterialParameterInfo(Name),Main)&&Cast<UTexture2D>(Main)){Texture=Cast<UTexture2D>(Main);break;}
+		OkMeshView View{};
+		if(Index<0||!Session.PartAt(Index,View)||!View.name||!View.role||(FCStringAnsi::Stricmp(View.role,"head")!=0&&FCStringAnsi::Stricmp(View.role,"body")!=0))return;
+		const FString Part=UTF8_TO_TCHAR(View.name);
+		// Every picture the part draws with, whoever made it; one that is not ours to read (compressed, an asset) by its name.
+		TArray<FMaterialParameterInfo> Slots;TArray<FGuid> SlotIds;
+		M->GetAllTextureParameterInfo(Slots,SlotIds);
+		for(const auto& Info:Slots)
+		{
+			UTexture* Value=nullptr;
+			if(!M->GetTextureParameterValue(Info,Value))continue;
+			auto* Picture=Cast<UTexture2D>(Value);
+			if(!Picture)continue;	// her shadow's targets
+			FString Slot=Part+TEXT("/")+M->GetMaterial()->GetName()+TEXT("/")+Info.Name.ToString();
+			// Several materials of a part (its surface, its outline, what it was cooked from) can be the same program.
+			for(int32 N=2;Textures.Contains(Slot)||Values.Contains(Slot);++N)Slot=Slot.Left(Slot.Find(TEXT("#"))==INDEX_NONE?Slot.Len():Slot.Find(TEXT("#")))+FString::Printf(TEXT("#%d"),N);
+			if(Picture->GetPixelFormat()==PF_B8G8R8A8&&Picture->GetOutermost()==GetTransientPackage())Textures.Add(Slot,Picture);
+			else Values.Add(Slot,FLinearColor(float(GetTypeHash(Picture->GetPathName())&0xffffff),0,0,0));
+		}
+		// The source's own properties; where an iris is sampled follows her look, which never stands still (compared in Rust).
+		const auto Own=[](const FName& Name){const FString Text=Name.ToString();return Text.StartsWith(TEXT("_"))&&!Text.StartsWith(TEXT("__"))&&!Text.StartsWith(TEXT("_MainTex_ST"))&&!Text.Contains(TEXT("Shadow"))&&!Text.StartsWith(TEXT("_World"))&&!Text.StartsWith(TEXT("_Light"));};
+		TArray<FMaterialParameterInfo> Infos;TArray<FGuid> Ids;
+		M->GetAllVectorParameterInfo(Infos,Ids);
+		for(const auto& Info:Infos){FLinearColor V;if(Own(Info.Name)&&M->GetVectorParameterValue(Info,V))Values.Add(Part+TEXT("/")+M->GetMaterial()->GetName()+TEXT("/")+Info.Name.ToString(),V);}
+		Infos.Reset();Ids.Reset();M->GetAllScalarParameterInfo(Infos,Ids);
+		for(const auto& Info:Infos){float V=0;if(Own(Info.Name)&&M->GetScalarParameterValue(Info,V))Values.Add(Part+TEXT("/")+M->GetMaterial()->GetName()+TEXT("/")+Info.Name.ToString(),FLinearColor(V,V,V,V));}
 	});
-	FTextureResource* Resource=Texture?Texture->GetResource():nullptr;
-	if(!Resource)return false;
-	Size=FIntPoint(Texture->GetSizeX(),Texture->GetSizeY());
 	FlushRenderingCommands();
-	ENQUEUE_RENDER_COMMAND(OKReadLiveFace)([Resource,Size,&Pixels](FRHICommandListImmediate& Commands)
-	{if(FRHITexture* RHI=Resource->GetTexture2DRHI())Commands.ReadSurfaceData(RHI,FIntRect(FIntPoint::ZeroValue,Size),Pixels,FReadSurfaceDataFlags(RCM_UNorm));});
-	FlushRenderingCommands();
-	UE_LOG(LogTemp,Display,TEXT("OK live face read: %dx%d ours=%d"),Size.X,Size.Y,bOurs);
-	return Pixels.Num()==Size.X*Size.Y;
+	int32 Ours=0;
+	Pixels.Reserve(Textures.Num());
+	TMap<UTexture2D*,FString> Read;	// one picture in several materials is read once
+	for(const auto& One:Textures)
+	{
+		FTextureResource* Resource=One.Value->GetResource();
+		if(!Resource)return false;
+		if(const FString* Same=Read.Find(One.Value)){TArray<FColor> Copy=Pixels[*Same];Pixels.Add(One.Key,MoveTemp(Copy));continue;}
+		Read.Add(One.Value,One.Key);
+		const FIntPoint Size(One.Value->GetSizeX(),One.Value->GetSizeY());TArray<FColor>& Into=Pixels.Add(One.Key);
+		if(LiveFace)for(const auto& Own:LiveFace->Textures)Ours+=Own.Shown.Get()==One.Value;
+		ENQUEUE_RENDER_COMMAND(OKReadLiveFace)([Resource,Size,&Into](FRHICommandListImmediate& Commands)
+		{if(FRHITexture* RHI=Resource->GetTexture2DRHI())Commands.ReadSurfaceData(RHI,FIntRect(FIntPoint::ZeroValue,Size),Into,FReadSurfaceDataFlags(RCM_UNorm));});
+		FlushRenderingCommands();
+	}
+	UE_LOG(LogTemp,Display,TEXT("OK live face read: %d textures, %d values, ours=%d"),Pixels.Num(),Values.Num(),Ours);
+	return Pixels.Num()>0;
 }

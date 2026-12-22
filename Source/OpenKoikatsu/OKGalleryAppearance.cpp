@@ -200,7 +200,7 @@ void UOKCharacterController::RunAppearanceRequest(TSharedRef<FJsonObject> Reques
  if(Busy)Busy->Report(-1.f,OKReaderT(bFirstCatalog?TEXT("reader.appearance.busy_catalog_first_step"):bCatalog?TEXT("reader.appearance.busy_catalog_step"):TEXT("reader.appearance.busy_apply_step")));
  double RequestOutfit=0;Request->TryGetNumberField(TEXT("outfit"),RequestOutfit);TArray<uint8> RequestClothes;RequestClothes.Append(ClothesStates,9);
  const double Queued=FPlatformTime::Seconds();
- Async(EAsyncExecution::ThreadPool,[Weak,Input,Output,RequestText=MoveTemp(Text),Root,CardInput,CardOutput,RequestTarget,RequestOutfit,RequestClothes,CardJob,Queued,bCatalog,ContextSelection,ContextGeneration,Busy,Complete=MoveTemp(Complete)]() mutable {
+ Async(EAsyncExecution::ThreadPool,[Weak,Input,Output,RequestText=MoveTemp(Text),Root,CardInput,CardOutput,RequestTarget,RequestOutfit,RequestClothes,CardJob,Queued,bCatalog,bQuiet,ContextSelection,ContextGeneration,Busy,Complete=MoveTemp(Complete)]() mutable {
   if(CardJob)CardJob->QueueMs=(FPlatformTime::Seconds()-Queued)*1000.;
   FString Error;TSharedPtr<FJsonObject> Result;
   auto Execute=[&](FString& Failure){
@@ -211,7 +211,8 @@ void UOKCharacterController::RunAppearanceRequest(TSharedRef<FJsonObject> Reques
   const bool Succeeded=CardJob?CardJob->Run(CardInput,CardOutput,Execute,Error):Execute(Error);
   if(!Succeeded)Result.Reset();
   TSharedPtr<FOkAppearanceContext,ESPMode::ThreadSafe> PreparedContext;
-  const bool bRebase=Succeeded&&(bCatalog||(CardJob&&!CardOutput.IsEmpty()));
+  // A quiet one is shown by its looks (OKGalleryLooks.cpp): it needs no second session and no prepared appearance.
+  const bool bRebase=Succeeded&&!bQuiet&&(bCatalog||(CardJob&&!CardOutput.IsEmpty()));
   const FString ContextPath=bCatalog?CardInput:CardOutput;
   if(bRebase){
    PreparedContext=MakeShared<FOkAppearanceContext,ESPMode::ThreadSafe>();FString PrepareError;
@@ -219,7 +220,7 @@ void UOKCharacterController::RunAppearanceRequest(TSharedRef<FJsonObject> Reques
     UE_LOG(LogTemp,Display,TEXT("Appearance context unavailable, retaining full preparation: %s"),*PrepareError);PreparedContext.Reset();
    }
   }
-  if(Succeeded&&CardJob&&!CardOutput.IsEmpty()&&(RequestTarget==TEXT("eyebrow")||RequestTarget.StartsWith(TEXT("eyeline_"))||
+  if(Succeeded&&CardJob&&!bQuiet&&!CardOutput.IsEmpty()&&(RequestTarget==TEXT("eyebrow")||RequestTarget.StartsWith(TEXT("eyeline_"))||
       RequestTarget.StartsWith(TEXT("eye_hi_"))||RequestTarget==TEXT("eye_white")||RequestTarget==TEXT("nose")||
       RequestTarget.StartsWith(TEXT("pupil"))||RequestTarget.StartsWith(TEXT("gradation")))){
    const double PrepareStart=FPlatformTime::Seconds();auto Prepared=MakeShared<FOkSession,ESPMode::ThreadSafe>();FString PrepareError;
@@ -281,6 +282,7 @@ void UOKCharacterController::RefreshAccessorySlots(){
 // The status line's word on what the card has for the shown target: where it is, or that its mod is not here.
 FString UOKCharacterController::CurrentAppearanceNote() const{
  const TSharedPtr<FJsonObject>* Current=AppearanceCurrent.Find(AppearanceTargetKey);
+ if(const TSharedPtr<FJsonObject>* Before=nullptr;Current&&Current->IsValid()&&(*Current)->TryGetObjectField(TEXT("before"),Before))Current=Before;	// PickedAppearance
  FString Item,Name,Guid;if(Current&&Current->IsValid()){(*Current)->TryGetStringField(TEXT("item"),Item);(*Current)->TryGetStringField(TEXT("name"),Name);(*Current)->TryGetStringField(TEXT("guid"),Guid);}
  // An item applied since the catalogue was read (AppearanceSelectedKeys, what the ▶ marks): the working card has it,
  // and the catalogue's current is what the card had before. Say what is on her now, and what the card had.
@@ -409,6 +411,7 @@ void UOKCharacterController::RefreshAppearanceCatalog(bool bSelectNewestSlot){
  bAppearanceBusy=true;AppearanceCatalogStarted=FPlatformTime::Seconds();AppearanceCatalogShownSecond=-1;TickAppearanceCatalogStatus();auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),TEXT("catalog"));R->SetStringField(TEXT("card"),Entries[SelectedIndex].Path);R->SetNumberField(TEXT("outfit"),OutfitIndex);
  const int32 Selection=SelectedIndex,Outfit=OutfitIndex,Generation=LoadGeneration;
  RunAppearanceRequest(R,[Selection,Outfit,Generation,bSelectNewestSlot](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Error){G->bAppearanceBusy=false;G->AppearanceCatalogStarted=0;if(Selection!=G->SelectedIndex||Outfit!=G->OutfitIndex||Generation!=G->LoadGeneration)return;if(!Data){G->AppearanceStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.catalog_failed"))+Error));return;}
+  G->AppearanceThumbPaths.Reset();
   G->AppearanceTargets.Reset();G->AppearanceItems.Reset();G->AppearanceTarget->ClearOptions();
   for(auto V:Data->GetArrayField(TEXT("targets")))G->AppearanceTargets.Add(V->AsObject());for(auto V:Data->GetArrayField(TEXT("items")))G->AppearanceItems.Add(V->AsObject());
   // What the card has now: marked in the grid; a mod not installed here is told in the status line.
@@ -467,6 +470,18 @@ void UOKCharacterController::OnAppearanceNext(){AppearancePage++;RebuildAppearan
 void UOKCharacterController::OnAppearanceRandom(){if(!bAppearanceBusy&&!AppearanceFiltered.IsEmpty())ApplyAppearanceItem(AppearanceItems[AppearanceFiltered[FMath::RandRange(0,AppearanceFiltered.Num()-1)]]->GetStringField(TEXT("key")));}
 void UOKCharacterController::OnAppearanceReset(){ApplyAppearanceItem(FString());}
 void UOKCharacterController::OnAddAccessorySlot(){ApplyAppearanceItem(TEXT("__add_accessory_slot"));}
+void UOKCharacterController::PickedAppearance(const FString& Target,const FString& Item){
+ const TSharedPtr<FJsonObject> Was=AppearanceCurrent.FindRef(Target);const TSharedPtr<FJsonObject>* First=nullptr;
+ auto Now=MakeShared<FJsonObject>();Now->SetStringField(TEXT("item"),Item);
+ for(const auto& Row:AppearanceItems)if(Row->GetStringField(TEXT("key"))==Item){
+  const TSharedPtr<FJsonObject>* Entry=nullptr;FString Name;
+  if(Row->TryGetObjectField(TEXT("entry"),Entry)){(*Entry)->TryGetStringField(TEXT("name"),Name);double Id=0;if((*Entry)->TryGetNumberField(TEXT("id"),Id))Now->SetNumberField(TEXT("id"),Id);
+   if(Name.IsEmpty()){auto A=MakeShared<FJsonObject>();A->SetNumberField(TEXT("id"),Id);Name=OKReaderMsg(TEXT("reader.appearance.type_n"),A);}}
+  Now->SetStringField(TEXT("name"),Name);FString Guid;if(Row->TryGetStringField(TEXT("guid"),Guid))Now->SetStringField(TEXT("guid"),Guid);break;}
+ // What the card had when the catalogue was read, for the status line.
+ if(Was)Now->SetObjectField(TEXT("before"),Was->TryGetObjectField(TEXT("before"),First)?*First:Was);
+ AppearanceCurrent.Add(Target,Now);AppearanceSelectedKeys.Add(Target,Item);
+}
 void UOKCharacterController::RebuildAppearancePage(bool bTurned){
  const double T0=FPlatformTime::Seconds();
  if(!AppearanceGrid||bAppearanceBusy)return;int32 Category=-1;bool bPreset=false;
@@ -515,6 +530,12 @@ void UOKCharacterController::RebuildAppearancePage(bool bTurned){
   const FString Named=E->GetStringField(TEXT("name"));A->SetStringField(TEXT("name"),Named);
   B->Caption->SetText(FText::FromString(OKReaderMsg(Named.IsEmpty()?TEXT("reader.appearance.tile_caption"):TEXT("reader.appearance.tile_caption_named"),A)));
   AppearanceButtons.Add(B);
+  // Its picture is known: shown with the page, not asked for again (a pick builds the page once more).
+  if(const FString* Path=AppearanceThumbPaths.Find(B->ItemKey))
+  {
+   if(Path->IsEmpty())B->ThumbnailStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.no_thumb"))));
+   else if(AppearanceThumbCache.Contains(*Path))if(UTexture2D* T=CachedThumb(*Path)){AppearanceTextures.Add(T);B->Thumbnail->SetBrushFromTexture(T);B->ThumbnailStatus->SetText(FText::GetEmpty());B->ThumbnailStatus->SetVisibility(ESlateVisibility::Collapsed);}
+  }
  }
  const double T2=FPlatformTime::Seconds();
  {auto A=MakeShared<FJsonObject>();A->SetNumberField(TEXT("page"),AppearancePage+1);A->SetNumberField(TEXT("pages"),FMath::Max(1,(AppearanceFiltered.Num()+31)/32));AppearancePageText->SetText(FText::FromString(OKReaderMsg(TEXT("reader.appearance.page_of"),A)));}
@@ -526,13 +547,23 @@ void UOKCharacterController::RebuildAppearancePage(bool bTurned){
 void UOKCharacterController::LoadAppearanceThumbnails(){
  // Eight at a time, shown as they come: a page of 32 used to stay blank until the slowest of its archives was read.
  constexpr int32 Batch=8;
- if(bAppearanceThumbBusy||AppearanceThumbNext>=AppearanceButtons.Num())return;
- const int32 Generation=AppearancePageGeneration,First=AppearanceThumbNext;
- AppearanceThumbNext=FMath::Min(First+Batch,AppearanceButtons.Num());
- bAppearanceThumbBusy=true;
+ if(bAppearanceThumbBusy)return;
+ const int32 Generation=AppearancePageGeneration;
  auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),TEXT("thumbnails"));
  TArray<TSharedPtr<FJsonValue>> Keys;TArray<FString> Asked;
- for(int32 At=First;At<AppearanceThumbNext;++At){Asked.Add(AppearanceButtons[At]->ItemKey);Keys.Add(MakeShared<FJsonValueString>(Asked.Last()));}
+ for(;AppearanceThumbNext<AppearanceButtons.Num()&&Asked.Num()<Batch;++AppearanceThumbNext)
+ {
+  UOKAppearanceButton* B=AppearanceButtons[AppearanceThumbNext];const FString& Item=B->ItemKey;
+  if(const FString* Known=AppearanceThumbPaths.Find(Item))
+  {
+   if(Known->IsEmpty())continue;
+   // In memory: on the tile since the page was built, or only now -- the batch before this one read it for another item.
+   if(AppearanceThumbCache.Contains(*Known))if(UTexture2D* T=CachedThumb(*Known)){AppearanceTextures.AddUnique(T);B->Thumbnail->SetBrushFromTexture(T);B->ThumbnailStatus->SetText(FText::GetEmpty());B->ThumbnailStatus->SetVisibility(ESlateVisibility::Collapsed);continue;}
+  }
+  Asked.Add(Item);Keys.Add(MakeShared<FJsonValueString>(Item));
+ }
+ if(Asked.IsEmpty())return;
+ bAppearanceThumbBusy=true;
  R->SetArrayField(TEXT("keys"),Keys);
  RunAppearanceRequest(R,[Generation,Asked](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Error){
   G->bAppearanceThumbBusy=false;
@@ -540,7 +571,7 @@ void UOKCharacterController::LoadAppearanceThumbnails(){
   if(Generation!=G->AppearancePageGeneration){G->LoadAppearanceThumbnails();return;}
   if(!Data)G->AppearanceStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.thumb_failed"))+Error));
   TMap<FString,FString> Paths;
-  if(Data)for(auto V:Data->GetArrayField(TEXT("thumbnails"))){auto Row=V->AsObject();FString Path;Row->TryGetStringField(TEXT("path"),Path);Paths.Add(Row->GetStringField(TEXT("key")),Path);}
+  if(Data)for(auto V:Data->GetArrayField(TEXT("thumbnails"))){auto Row=V->AsObject();FString Path;Row->TryGetStringField(TEXT("path"),Path);Paths.Add(Row->GetStringField(TEXT("key")),Path);G->AppearanceThumbPaths.Add(Row->GetStringField(TEXT("key")),Path);}
   // The pictures not in memory yet are unpacked on a worker: eight of them here were 20-70 ms of one frame.
   TArray<FString> Fresh;
   for(const auto& Each:Paths)if(!Each.Value.IsEmpty()&&!G->AppearanceThumbCache.Contains(Each.Value))Fresh.AddUnique(Each.Value);
@@ -569,7 +600,8 @@ void UOKCharacterController::LoadAppearanceThumbnails(){
     UE_LOG(LogTemp,Verbose,TEXT("OK picker pictures: %d new, shown %.1f ask %.1f ms"),Read.Num(),(T1-T0)*1000.,(FPlatformTime::Seconds()-T1)*1000.);
    });
   });
- });
+ },nullptr,true);	// no bar: each tile says it is reading
+
 }
 bool UOKCharacterController::MaterializeAppearance(TFunction<void(UOKCharacterController*)> Complete){
  // Saving, opening and leaving the card all pass here: live edits are written first. When they cannot be, the person is
@@ -736,8 +768,19 @@ void UOKCharacterController::ApplyAppearanceItem(const FString& Key){
  const bool bLinkEyes=!MakerLinkedEyeAsset.IsEmpty()&&MakerLinkedEyeAsset==AppearanceTargetKey;
  const bool bKeepParent=!bAccessoryReplacement||OKReaderAccessoryOps::KeepParent();
  const bool bKeepColor=!bAccessoryReplacement||OKReaderAccessoryOps::KeepColor();
+ // Shown in the next frame where the face can (OKGalleryLiveEdit.cpp); what it cannot goes on below, and no kind of her
+ // face or body loads her model again.
  if(!bAddSlot&&!bFacePreset&&!bLinkEyes&&TryLivePick(AppearanceTargetKey,Key))return;
- if(!bAddSlot&&!bFacePreset&&!bLinkEyes&&bKeepParent&&bKeepColor&&ApplyPreparedAppearance(Key))return;
+ // A kind of her face or body changes how she looks, not her model: written and shown behind the picture, with no bar.
+ bool bLooks=bFacePreset,bFaceOnly=bFacePreset;
+ for(const auto& T:AppearanceTargets)if(!bAddSlot&&!bFacePreset&&T->GetStringField(TEXT("key"))==AppearanceTargetKey&&AppearanceTargetKey!=TEXT("head")){
+  FString Section;T->TryGetStringField(TEXT("section"),Section);bFaceOnly=Section==TEXT("face");bLooks=bFaceOnly||Section==TEXT("body");}
+ if(bLooks&&DeferForLiveEdits([Key,Target=AppearanceTargetKey,bOld=bPickOldWay](UOKCharacterController* G,const FString& Error){
+  if(!Error.IsEmpty())return;
+  const TGuardValue<FString> Of(G->AppearanceTargetKey,Target);const TGuardValue<bool> OldWay(G->bPickOldWay,bOld);
+  G->ApplyAppearanceItem(Key);}))return;
+ const FString Before=Entries[SelectedIndex].Path;
+ if(!bLooks&&!bAddSlot&&!bLinkEyes&&bKeepParent&&bKeepColor&&ApplyPreparedAppearance(Key))return;
  if(bAddSlot){auto* Root=UKKGameRoot::Get();AppearanceRoot=Root?Root->Root:FString();}
  const FString Folder=AppearanceWorkFolder(Entries[SelectedIndex].Path),Id=FGuid::NewGuid().ToString(EGuidFormats::Digits),Input=Folder/(Id+TEXT(".input.png")),Output=Folder/(Id+TEXT(".png"));IFileManager::Get().MakeDirectory(*Folder,true);
  auto CardJob=MakeShared<FOKAppearanceCardJob,ESPMode::ThreadSafe>(Selected);
@@ -752,7 +795,8 @@ void UOKCharacterController::ApplyAppearanceItem(const FString& Key){
  if(!bKeepParent)R->SetBoolField(TEXT("keep_accessory_parent"),false);
  if(!bKeepColor)R->SetBoolField(TEXT("keep_accessory_color"),false);
  const int32 Selection=SelectedIndex,Generation=LoadGeneration,Outfit=OutfitIndex;const FString Target=AppearanceTargetKey;
- RunAppearanceRequest(R,[Selection,Generation,Outfit,Target,Key,Output,CardJob,bRawPreview,bFacePreset](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){G->bAppearanceBusy=false;if(G->ShapePanel)G->ShapePanel->SetIsEnabled(true);G->AppearanceTarget->SetIsEnabled(true);G->AppearanceSearch->SetIsEnabled(true);if(Selection!=G->SelectedIndex||Generation!=G->LoadGeneration||Outfit!=G->OutfitIndex)return;if(!Data){G->AppearanceStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.apply_failed"))+Failure));if(bFacePreset)G->ScreenNote(72,6.f,FColor::Orange,Failure);return;}
+ bLooksWriting=bLooks;if(!bLooksBusy)LooksReplay.Reset();
+ RunAppearanceRequest(R,[Selection,Generation,Outfit,Target,Key,Output,CardJob,bRawPreview,bFacePreset,bLooks,bFaceOnly,bLinkEyes,Before](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){G->bAppearanceBusy=false;G->bLooksWriting=false;if(G->ShapePanel)G->ShapePanel->SetIsEnabled(true);G->AppearanceTarget->SetIsEnabled(true);G->AppearanceSearch->SetIsEnabled(true);if(Selection!=G->SelectedIndex||Generation!=G->LoadGeneration||Outfit!=G->OutfitIndex)return;if(!Data){G->AppearanceStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.apply_failed"))+Failure));if(bFacePreset)G->ScreenNote(72,6.f,FColor::Orange,Failure);return;}
   G->AppearanceLastTiming=MakeShared<FJsonObject>();
   G->AppearanceLastTiming->SetNumberField(TEXT("input_save_ms"),CardJob->SaveMs);G->AppearanceLastTiming->SetNumberField(TEXT("native_request_ms"),CardJob->RequestMs);
   G->AppearanceLastTiming->SetNumberField(TEXT("output_read_ms"),CardJob->ReadMs);G->AppearanceLastTiming->SetNumberField(TEXT("preview_session_prepare_ms"),CardJob->PreviewPrepareMs);
@@ -762,11 +806,15 @@ void UOKCharacterController::ApplyAppearanceItem(const FString& Key){
   {
    G->PreviewResourceSignature.Empty();
    G->SyncShapeSliders();
-   G->StartLoad3D(false);
+   G->ShowEditedLooks(Before,bFaceOnly);
    G->RefreshAppearanceCatalog(true);
    return;
   }
   if(Key!=TEXT("__add_accessory_slot"))G->AppearanceSelectedKeys.Add(Target,Key);
+  if(bLooks){
+   G->PickedAppearance(Target,Key);
+   if(bLinkEyes&&(Target.StartsWith(TEXT("pupil"))||Target.StartsWith(TEXT("gradation"))))G->PickedAppearance(Target.LeftChop(1)+(Target.EndsWith(TEXT("0"))?TEXT("1"):TEXT("0")),Key);
+  }
   // reader.accessory_change: the slot from the target ("accessory<slot>_<category>"); a new slot has none yet.
   if(Key==TEXT("__add_accessory_slot"))OKReaderMods::AccessoryChanged(G,-1,FString(),true);
   else if(Target.StartsWith(TEXT("accessory"))){int32 Slot=0,At=9;while(At<Target.Len()&&FChar::IsDigit(Target[At]))Slot=Slot*10+(Target[At++]-'0');if(At>9)OKReaderMods::AccessoryChanged(G,Slot,Key);}if(Key==TEXT("__add_accessory_slot")){G->RefreshAppearanceCatalog(true);}else{
@@ -774,7 +822,7 @@ void UOKCharacterController::ApplyAppearanceItem(const FString& Key){
    FString UpdateError;const bool Incremental=CardJob->AppearanceSession&&IsValid(G->PreviewActor.Get())&&G->PreviewActor->ApplyHeadTextureSession(*CardJob->AppearanceSession,UpdateError);
    G->PreviewResourceSignature.Empty();
    if(Incremental){G->PreviewCardPath=Output;UE_LOG(LogTemp,Display,TEXT("Appearance preview committed without model reload target=%s"),*Target);}
-   else{if(CardJob->AppearanceSession)UE_LOG(LogTemp,Display,TEXT("Appearance incremental commit fallback: %s"),*UpdateError);G->StartLoad3D(Target.StartsWith(TEXT("accessory"))||Target.StartsWith(TEXT("clothes")));}
+   else{if(CardJob->AppearanceSession)UE_LOG(LogTemp,Display,TEXT("Appearance incremental commit fallback: %s"),*UpdateError);if(bLooks)G->ShowEditedLooks(Before,bFaceOnly);else G->StartLoad3D(Target.StartsWith(TEXT("accessory"))||Target.StartsWith(TEXT("clothes")));}
    G->AppearanceLastTiming->SetBoolField(TEXT("incremental_preview"),Incremental);G->AppearanceLastTiming->SetNumberField(TEXT("preview_commit_ms"),(FPlatformTime::Seconds()-CommitStart)*1000.);
    // 換一個款式要幾秒，一直只有「總共幾秒」這一個數字（2026-12-18 走查 B2）。這些分段本來就量著，
    // 只是沒人看得到：印出來，才知道下一刀該切哪裡。`load3d` 自己的秒數在它那兩行之間。
@@ -782,7 +830,7 @@ void UOKCharacterController::ApplyAppearanceItem(const FString& Key){
     *Target,CardJob->QueueMs,CardJob->SaveMs,CardJob->RequestMs,CardJob->ReadMs,CardJob->PreviewPrepareMs,(FPlatformTime::Seconds()-CommitStart)*1000.,Incremental?1:0);
    ++G->AppearanceListGeneration;G->RebuildAppearancePage();
   }
- },CardJob);
+ },CardJob,bLooks);
 }
 
 // The pupil overlay page: Material Editor texture overrides on the eye materials (eye_overlays / eye_overlay_set,
@@ -877,7 +925,7 @@ bool UOKCharacterController::SetEyeOverlay(const FString& Material,const FString
   G->Selected=MoveTemp(CardJob->Card);G->SetWorkingCardPath(Output);if(!bRawCard)G->bIndependentCards=true;
   FString UpdateError;const bool Incremental=CardJob->AppearanceSession&&IsValid(G->PreviewActor.Get())&&G->PreviewActor->ApplyHeadTextureSession(*CardJob->AppearanceSession,UpdateError);
   G->PreviewResourceSignature.Empty();
-  if(Incremental)G->PreviewCardPath=Output;else G->StartLoad3D(false);
+  if(Incremental)G->PreviewCardPath=Output;else G->ShowEditedLooks(CardPath,true);
   // Read again from the new card: the page asks once the reload is done (it waits while a load is in flight).
   G->EyeOverlayStatus.Reset();G->EyeOverlayData.Reset();G->EyeOverlayCard.Reset();
  },CardJob);

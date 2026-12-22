@@ -35,7 +35,7 @@ FString LivePresetKeys(const FString& Target)
 bool UOKCharacterController::CanLiveEdit() const
 {
 	// The picker's catalogue being read changes nothing about her; every other appearance request writes the card.
-	return bModelLayout&&!bLoadInFlight&&(!bAppearanceBusy||AppearanceCatalogStarted>0)&&!bPropertyBusy&&PendingProperties.IsEmpty()&&LiveDeferred.IsEmpty()
+	return bModelLayout&&!bLoadInFlight&&(!bAppearanceBusy||AppearanceCatalogStarted>0||bLooksWriting)&&(!bPropertyBusy||bLooksWriting)&&PendingProperties.IsEmpty()&&LiveDeferred.IsEmpty()
 		&&IsValid(PreviewActor)&&PreviewActor->Session.IsOpen()&&Entries.IsValidIndex(SelectedIndex)&&!Selected.DeferredPreview
 		&&PreviewCardPath==Entries[SelectedIndex].Path&&PreviewOutfitIndex==OutfitIndex
 		&&PropertySource==PreviewCardPath&&PropertyOutfit==OutfitIndex;
@@ -60,13 +60,20 @@ bool UOKCharacterController::TryLiveEdits(const TArray<TPair<FString,double>>& E
 			return false;
 		}
 		LiveUnsaved.Add(Edit.Key,Edit.Value);
+		if(bLooksBusy||bLooksWriting)LooksReplay.Add(Edit.Key,Edit.Value);
 	}
 	if(!bFinal)return true;
 	// The rows hold the new value from here on: a page built again shows it, and nothing reads the card back for it.
 	for(const TSharedPtr<FJsonObject>& Row:EditorProperties)
 	{
 		const FString Key=Row->GetStringField(TEXT("key"));
-		for(const auto& Edit:Edits)if(Edit.Key==Key){Row->SetNumberField(TEXT("value"),Edit.Value);break;}
+		for(const auto& Edit:Edits)if(Edit.Key==Key)
+		{
+			// What the property page's undo goes back to: the value its rows were read with.
+			if(!Row->HasField(TEXT("live_loaded")))Row->SetField(TEXT("live_loaded"),Row->Values[TEXT("value")]);
+			Row->SetNumberField(TEXT("value"),Edit.Value);
+			break;
+		}
 	}
 	LiveSaveAt=FPlatformTime::Seconds()+LiveSaveDelay;
 	return true;
@@ -85,6 +92,7 @@ void UOKCharacterController::DropLiveEdits()
 	LiveUnsaved.Reset();
 	LivePicks.Reset();
 	LiveSaveAt=0;
+	LooksReplay.Reset();
 }
 
 bool UOKCharacterController::LivePicking() const{return IsValid(PreviewActor)&&PreviewActor->LiveKindsReading();}
@@ -93,7 +101,8 @@ bool UOKCharacterController::TryLivePick(const FString& Target,const FString& It
 {
 	static const TSet<FString> Live={TEXT("cheek"),TEXT("lip"),TEXT("eyeshadow"),TEXT("facepaint0"),TEXT("facepaint1"),TEXT("mole"),TEXT("lipline"),
 		TEXT("facepaint_layout0"),TEXT("facepaint_layout1"),TEXT("mole_layout"),TEXT("eyebrow"),TEXT("eyeline_up"),TEXT("eyeline_down")};
-	if(bPickOldWay||!Live.Contains(Target)||!CanLiveEdit())return false;
+	// While her looks are made again for another pick, this one joins it (ShowEditedLooks): what is worn now is about to go.
+	if(bPickOldWay||bLooksBusy||bLooksWriting||!Live.Contains(Target)||!CanLiveEdit())return false;
 	// The list and its keys are the set game folder's (RefreshAppearanceCatalog), wherever the card itself was opened from.
 	// Opened from another game's folder she has only that one's mods: what a mod of the list would leave her with, an open shows.
 	const FString ListRoot=UKKGameRoot::Get()?UKKGameRoot::Get()->Root:FString();
@@ -107,6 +116,7 @@ bool UOKCharacterController::TryLivePick(const FString& Target,const FString& It
 		if(!Row||!(*Row)->GetStringField(TEXT("source")).IsEmpty())return false;
 	}
 	const FString Had=AppearanceSelectedKeys.FindRef(Target);const bool bHad=AppearanceSelectedKeys.Contains(Target);
+	const TSharedPtr<FJsonObject> HadRow=AppearanceCurrent.FindRef(Target);
 	const auto Mark=[Target](UOKCharacterController* G,const FString& Key)
 	{
 		if(G->AppearanceTargetKey!=Target)return;
@@ -114,7 +124,7 @@ bool UOKCharacterController::TryLivePick(const FString& Target,const FString& It
 	};
 	const int32 Selection=SelectedIndex,Generation=LoadGeneration;
 	const bool bStarted=PreviewActor->PickLiveFace(ListRoot,FPaths::ProjectSavedDir()/TEXT("AppearanceEditor/cache"),Target,Item,
-		[Weak=TWeakObjectPtr<UOKCharacterController>(this),Selection,Generation,Target,Item,Had,bHad,Mark](AKKPreviewActor& Actor,bool bWorn)
+		[Weak=TWeakObjectPtr<UOKCharacterController>(this),Selection,Generation,Target,Item,Had,bHad,HadRow,Mark](AKKPreviewActor& Actor,bool bWorn)
 	{
 		UOKCharacterController* G=Weak.Get();
 		if(!G||G->PreviewActor!=&Actor)return;
@@ -123,6 +133,7 @@ bool UOKCharacterController::TryLivePick(const FString& Target,const FString& It
 		{
 			// Only an open shows this one (Material Editor's picture is in its place, ...): as it always was.
 			if(bHad)G->AppearanceSelectedKeys.Add(Target,Had);else G->AppearanceSelectedKeys.Remove(Target);
+			if(HadRow)G->AppearanceCurrent.Add(Target,HadRow);else G->AppearanceCurrent.Remove(Target);
 			Mark(G,Had);
 			const TGuardValue<bool> OldWay(G->bPickOldWay,true);
 			const TGuardValue<FString> Of(G->AppearanceTargetKey,Target);
@@ -148,9 +159,11 @@ bool UOKCharacterController::TryLivePick(const FString& Target,const FString& It
 	});
 	if(!bStarted)return false;
 	// Already refused and on its way through the old path: that one says what is chosen.
-	if(bAppearanceBusy)return true;
-	AppearanceSelectedKeys.Add(Target,Item);
+	if(bAppearanceBusy||bLooksWriting||!LiveDeferred.IsEmpty())return true;
+	PickedAppearance(Target,Item);
 	Mark(this,Item);
+	// No new list generation: the page's own name and picture of it follow by themselves (MakeKindRow), and building the page
+	// again took 200-500 ms of the very frame this is to be seen in.
 	if(AppearanceStatus)AppearanceStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.applied"))));
 	return true;
 }
@@ -162,6 +175,7 @@ void UOKCharacterController::PrepareLiveEdit(const FString& Key)
 
 void UOKCharacterController::TickLiveEdit()
 {
+	TickLooks();
 	// A texture that could not be drawn (the GPU was lost): what was moved is saved, and she is opened again as before.
 	if(IsValid(PreviewActor)&&PreviewActor->LiveFaceFailed()&&LiveFailedOn.Get()!=PreviewActor)
 	{
@@ -289,7 +303,7 @@ void UOKCharacterController::StartLiveSave()
 			&G->EyeOverlayCard,&G->EditorUnknownPluginSectionsCard})if(*Of==Before)*Of=Output;
 		G->PreviewResourceSignature.Empty();	// a later 載入 3D opens the card, not the character kept in memory
 		// The card this replaces was one of these too: a day of dragging would otherwise leave gigabytes behind.
-		if(!G->LiveCardPath.IsEmpty()&&G->LiveCardPath==Before)IFileManager::Get().Delete(*Before,false,true,true);
+		if(!G->LiveCardPath.IsEmpty()&&G->LiveCardPath==Before&&!G->bLooksBusy)IFileManager::Get().Delete(*Before,false,true,true);
 		G->LiveCardPath=Output;
 		UE_LOG(LogTemp,Display,TEXT("OK live edit: %d values saved to the working card (%d kinds, snapshot %.1f ms on the game thread, request %.0f ms)"),
 			G->LiveSaving.Num(),G->LivePicksSaving.Num(),Job->SnapshotMs,Job->SaveMs+Job->RequestMs+Job->ReadMs);
@@ -300,28 +314,46 @@ void UOKCharacterController::StartLiveSave()
 
 // 量測與守門用（Tools/tests/reader_live_edit_smoke.lua）：
 //   ok.LiveEdit drag <key> <from> <to> <frames>   每一幀改一次值，最後一幀放開；先量同樣幀數的閒置幀時間
-//   ok.LiveEdit keep | diff                       記下她臉上這張貼圖的像素；之後（重新開卡後）再讀一次比最大誤差
+//   ok.LiveEdit keep | diff                       記下她臉、眉、眼線、眼睛的貼圖像素與材質數值；之後（重新開卡後）再讀一次比
 static FAutoConsoleCommand LiveEditCmd(TEXT("ok.LiveEdit"),
 	TEXT("ok.LiveEdit drag <key> <from> <to> <frames> | keep | diff | reopen | digest [keep] | pick <target> <n>: tests of the reader's live edits"),
 	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
 	{
-		static TArray<FColor> Kept;static FIntPoint KeptSize;TArray<FString> KeptLines;
+		static TMap<FString,TArray<FColor>> Kept;static TMap<FString,FLinearColor> KeptValues;
+		TArray<FString> KeptLines;
 		UOKCharacterController* G=nullptr;
 		for(TObjectIterator<UOKCharacterController> It;It;++It)if(It->HasPreviewCharacter()){G=*It;break;}
 		if(!G||Args.IsEmpty()){UE_LOG(LogTemp,Display,TEXT("OK live edit test: no character"));return;}
-		if(Args[0]==TEXT("keep")){const bool bOk=G->PreviewActor->ReadLiveFace(Kept,KeptSize);UE_LOG(LogTemp,Display,TEXT("OK live edit keep: ok=%d"),bOk);return;}
+		if(Args[0]==TEXT("keep")){const bool bOk=G->PreviewActor->ReadLiveFace(Kept,KeptValues);UE_LOG(LogTemp,Display,TEXT("OK live edit keep: ok=%d"),bOk);return;}
 		if(Args[0]==TEXT("diff"))
 		{
-			TArray<FColor> Now;FIntPoint Size;
-			if(!G->PreviewActor->ReadLiveFace(Now,Size)||Size!=KeptSize||Now.Num()!=Kept.Num()){UE_LOG(LogTemp,Display,TEXT("OK live edit diff: not comparable"));return;}
-			int32 Worst=0,Pixels=0;
-			for(int32 I=0;I<Now.Num();++I)
+			TMap<FString,TArray<FColor>> Now;TMap<FString,FLinearColor> Values;
+			if(!G->PreviewActor->ReadLiveFace(Now,Values)||Kept.IsEmpty()){UE_LOG(LogTemp,Display,TEXT("OK live edit diff: not comparable (%d parts, kept %d)"),Now.Num(),Kept.Num());return;}
+			int32 Worst=0,Pixels=0,Total=0,Different=0,Unmatched=0;FString Where;
+			const auto Lone=[&](const FString& Key,const TCHAR* Which){++Unmatched;UE_LOG(LogTemp,Display,TEXT("OK live edit picture: %s %s"),*Key,Which);};
+			for(const auto& One:Kept)if(!Now.Contains(One.Key))Lone(One.Key,TEXT("was there before only"));
+			for(const auto& One:Now)
 			{
-				const FColor A=Now[I],B=Kept[I];
-				const int32 D=FMath::Max(FMath::Max(FMath::Abs(A.R-B.R),FMath::Abs(A.G-B.G)),FMath::Max(FMath::Abs(A.B-B.B),FMath::Abs(A.A-B.A)));
-				Worst=FMath::Max(Worst,D);Pixels+=D>0;
+				const auto* Before=Kept.Find(One.Key);
+				if(!Before||Before->Num()!=One.Value.Num()){Lone(One.Key,Before?TEXT("has another size"):TEXT("is there now only"));continue;}
+				int32 Mine=0;
+				for(int32 I=0;I<One.Value.Num();++I)
+				{
+					const FColor A=One.Value[I],B=(*Before)[I];
+					const int32 D=FMath::Max(FMath::Max(FMath::Abs(A.R-B.R),FMath::Abs(A.G-B.G)),FMath::Max(FMath::Abs(A.B-B.B),FMath::Abs(A.A-B.A)));
+					Worst=FMath::Max(Worst,D);Mine+=D>0;
+				}
+				Pixels+=Mine;Total+=One.Value.Num();
+				if(Mine)Where+=TEXT(" ")+One.Key;
 			}
-			UE_LOG(LogTemp,Display,TEXT("OK live edit diff: max_error=%d pixels=%d of %d"),Worst,Pixels,Now.Num());
+			for(const auto& One:KeptValues)
+			{
+				const FLinearColor* After=Values.Find(One.Key);
+				if(After&&After->Equals(One.Value,1.e-5f))continue;
+				++Different;
+				UE_LOG(LogTemp,Display,TEXT("OK live edit value: %s %s -> %s"),*One.Key,*One.Value.ToString(),After?*After->ToString():TEXT("none"));
+			}
+			UE_LOG(LogTemp,Display,TEXT("OK live edit diff: max_error=%d pixels=%d of %d values=%d of %d unmatched=%d in%s"),Worst,Pixels,Total,Different,KeptValues.Num(),Unmatched,Where.IsEmpty()?TEXT(" none"):*Where);
 			return;
 		}
 		if(Args[0]==TEXT("digest"))
