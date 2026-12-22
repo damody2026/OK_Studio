@@ -1,3 +1,31 @@
+## 2026-12-22 开卡四项量测的结论：两项量过不留、一项改成开关、一次 17 秒卡住没重现（e-painpoints）
+
+**一、读卡器的材质准备加 lane：量过没效果，撤回**
+- 在读卡器前景时，把 `KKRuntimeMaterial.cpp` 的贴图解码从「工作执行绪/4、背景优先级」改成「/2（最多 8）、一般优先级」。
+- 150 张卡的 UE `capture_ms` 合计只少 4.6%（49.8 → 47.5 s），慢的那几张不变（秋无际 1161 → 1180 ms）。
+- 瓶颈不在 lane 数，所以撤回，街区／1 对 1／Studio 的行为都没动。
+
+**二、贴图阶段间传 raw（`OK_RAW_TEXTURES=1`）：每阶段量过，Rust 端不是每段都快，维持关闭**
+- 先查清楚上次「净慢」的原因：不是复制，也不是 UE 端同步建立，是 **lz4_flex 的预设 `safe-encode`**。它压 RGBA 比 PNG 的 fdeflate 还慢：Blackbird 的 `encode_png` 537 → 1027 ms／84 次。另外更正一句：文件里写的是 −1.7%，不是净慢。
+- 关掉 `safe-encode`（解码仍是 safe＋checked）之后，编码 518 → 364 ms。
+- 但 CLI 五张卡 3 轮平均，各阶段有快有慢，秋无际 +2%。
+- 读卡器里 UE 端每段都变快：解码合计 −25…−70%、texture prepare −4…−33%。但整张卡从点下到载完是 −0.9 … +0.4 s，有两张变慢。
+- 没达到「每段都比 PNG 快」，raw 维持关闭，Cargo.toml 也还原。
+
+**三、KK1 卡的衣服为什么全走 CPU**
+- KK1 卡的衣服以 KK1 基础库（`base_kk1`）当游戏根解析，那里没有 Koikano 的 create shader，所以「native clothes create PS unresolved」。
+- 一旁的 Sunshine 安装虽然以 fallback 挂着，但 `fallback_installation()` 要求 `settings: true`，KK1 卡挂的是 `settings: false`，所以也拿不到。
+- 改从 Sunshine 安装拿 shader 之后 7 件都能 GPU 烘焙。但和 CPU 结果最多差 7/255（平均 ≤ 0.11）：这是 CPU replay 本身的误差，KKS 卡（Blackbird）上 GPU 对 CPU 一样差到 7/255。没达到「1/255 内」，而且只省约 0.1 s，所以做成开关 `OK_KK_CLOTHES_KKS_SHADER=1`，预设关。
+
+**四、fgo 玛修一次 17 秒卡住，没重现**
+- final11 那一轮第 17 张：抽取 1.0 s 结束后，worker 有 17 s 没有任何一行 log（遊戲執行緒照跑），`open_ms=18270`。
+- 同一个 build 单独开（伊莉雅 → 玛修 ×3）是 2.4／1.7／0.2 s，没重现。
+- 之前平行网格解码那次也是这张卡 19.8 s，两次都在这张卡、都没留下 log，原因未明。
+
+**教训**：
+- 「每阶段都比 PNG 快」这种验收要拆到每一段量；只看总时间会把 Rust 端变慢、UE 端变快抵掉的情形看成没差。
+- 删 `// TMPG` 行的脚本会把「改过的函式本体」也一起删掉（`let r=…` 那行带着 TMPG），只剩半个函式。量测用的临时改动要用 `git checkout` 还原整个档，不要逐行删。
+
 ## 2026-12-22 两个让前景开卡排队的背景工作：服装规则预热不让路、prefetch helper 占满 rayon pool（e-painpoints）
 
 **一、服装规则预热拿着锁不放**

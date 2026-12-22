@@ -97,6 +97,13 @@ pub(crate) fn clothes_gpu_bake_with_quality_rows(game:&Path,entry:&ListEntry,mai
     let read=|bytes:crate::unity::SourceBytes|crate::unity::parse_bundle_ref(&bytes).shader_pixel_dxbc_named("Koikano/create_topN");
     let shader=crate::mods::override_bundle_with_source(&game.join("mods"),ab).and_then(|(_,b)|read(b.into()))
         .or_else(||crate::gamefs::read_source(game.join("abdata").join(ab)).ok().and_then(read))
+        // **A Koikatsu 1 card on a Sunshine machine can bake with the Sunshine shader** (2026-12-22, opt-in, see below). Its garments resolve
+        // against the KK1 library (`base_kk1`), which holds KK1's `Shader Forge/create_topN` and no Koikano one, so
+        // every garment took the CPU branch -- and that branch is a replay *of this same Koikano shader*
+        // (`apply_clothes_color_mask_sampled`, same constants, same rotation), only 10-30x slower: 秋无际's clothes
+        // were 2.0 s of a 9.6 s open. Taking the shader from the Sunshine installation beside it gives the CPU branch's
+        // picture on the GPU (pixel-compared, `OK_CLOTHES_BAKE_DUMP`); it does not make KK's own ABI the reference.
+        .or_else(||kks_installation_create_shader(ab))
         // Naming the reason, because "unresolved" otherwise reads as "the file is missing". On a Koikatsu 1
         // installation the create shader exists but is **another ABI**: `Shader Forge/create_topN`, 240-byte
         // constant buffer (KKS: 256), two fragment subprograms behind a keyword, `_ColorMask_ST` at 96 (112),
@@ -119,6 +126,26 @@ pub(crate) fn clothes_gpu_bake_with_quality_rows(game:&Path,entry:&ListEntry,mai
     }
     if !crate::okstrict::assembling() { return crate::unity::solid_png([1.0;4],1,1).ok_or_else(||"solid png".into()); }
     let r=clothes_gpu::bake_rows(&shader,&textures,&cb,quality,source_order);profile_tick("gpu bake: bake",t0);r
+}
+
+/// The Koikano create shader of the Sunshine installation this process falls back to, when there is one (not a
+/// Koikatsu 1 one): its `mods/` override first, then its `abdata`, like the lookup in the open's own game root. Read
+/// and parsed once per process and installation (a shared resource, the same for every card).
+/// **Off unless `OK_KK_CLOTHES_KKS_SHADER=1`** (2026-12-22): against the CPU branch it differs by up to 7/255 (mean <= 0.11)
+/// on 4 of 秋无际's 7 garments -- the same size as GPU vs CPU on a Sunshine card (Blackbird: up to 7/255), i.e. the CPU
+/// replay's own error -- but the bar set for it was 1/255 against the CPU picture, and it saves only ~0.1 s.
+fn kks_installation_create_shader(ab:&str)->Option<Vec<u8>> {
+    if std::env::var("OK_KK_CLOTHES_KKS_SHADER").as_deref()!=Ok("1") {return None;}
+    let inst=crate::gamefs::fallback_installation_root()?;
+    if crate::is_kk_installation(&inst) {return None;}
+    static MEMO:std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<(std::path::PathBuf,String),Option<Vec<u8>>>>>=std::sync::OnceLock::new();
+    let key=(inst.clone(),ab.to_owned());
+    if let Some(hit)=MEMO.get_or_init(Default::default).lock().unwrap_or_else(|e|e.into_inner()).get(&key) {return hit.clone();}
+    let read=|bytes:crate::unity::SourceBytes|crate::unity::parse_bundle_ref(&bytes).shader_pixel_dxbc_named("Koikano/create_topN");
+    let found=crate::mods::override_bundle_with_source(&inst.join("mods"),ab).and_then(|(_,b)|read(b.into()))
+        .or_else(||crate::gamefs::read_source(inst.join("abdata").join(ab)).ok().and_then(read));
+    MEMO.get_or_init(Default::default).lock().unwrap_or_else(|e|e.into_inner()).insert(key,found.clone());
+    found
 }
 
 pub(crate) fn clothes_mask_sampling(game:&Path,entry:&ListEntry,key:&str)->crate::unity::TextureSampling {
@@ -2344,5 +2371,35 @@ mod overlay_canvas_tests {
         assert!(include_str!("clothes_texture.rs").contains(needle),
             "composite_overlay_rgba has to keep asking for the canvas; without it the overlay is sampled one \
              texel in sixteen again and only the OVERLAY-RATE line says so");
+    }
+}
+
+#[cfg(test)]
+mod bake_dump_compare_tests {
+    /// Two `OK_CLOTHES_BAKE_DUMP` folders of the same card (a GPU run and an `OK_CLOTHES_CPU=1` run) compared channel
+    /// by channel: prints each file's largest difference and how many channels differ by more than 1/255, and fails
+    /// on any such channel. `OK_BAKE_A=<dir> OK_BAKE_B=<dir> cargo test --release --lib bake_dumps_agree -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn bake_dumps_agree_within_one_step() {
+        let (Some(a), Some(b)) = (std::env::var_os("OK_BAKE_A"), std::env::var_os("OK_BAKE_B")) else { panic!("set OK_BAKE_A and OK_BAKE_B") };
+        let (a, b) = (std::path::PathBuf::from(a), std::path::PathBuf::from(b));
+        let mut names: Vec<_> = std::fs::read_dir(&a).unwrap().flatten().map(|e| e.file_name()).collect();
+        names.sort();
+        assert!(!names.is_empty(), "no dumps in {}", a.display());
+        let mut over_total = 0usize;
+        for name in names {
+            let x = image::open(a.join(&name)).unwrap().into_rgba8();
+            let y = image::open(b.join(&name)).unwrap_or_else(|e| panic!("{name:?} missing in B: {e}")).into_rgba8();
+            assert_eq!(x.dimensions(), y.dimensions(), "{name:?} sizes differ");
+            let (mut max, mut over, mut sum) = (0u8, 0usize, 0u64);
+            for (p, q) in x.as_raw().iter().zip(y.as_raw()) {
+                let d = p.abs_diff(*q);
+                max = max.max(d); sum += d as u64; if d > 1 { over += 1; }
+            }
+            println!("{name:?} {}x{} max={max} mean={:.4} over1={over}", x.width(), x.height(), sum as f64 / x.as_raw().len() as f64);
+            over_total += over;
+        }
+        assert_eq!(over_total, 0, "channels differing by more than 1/255");
     }
 }

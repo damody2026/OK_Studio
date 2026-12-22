@@ -232,6 +232,13 @@ pub(crate) fn bake_clothes_create_textures(
             BAKE_BRANCH.2.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
             if blit_order_bake() {crate::clothes_texture::flip_runtime_blit_v(main)} else {main}
         };
+        // `OK_CLOTHES_BAKE_DUMP=<dir>`: each baked create texture as `<bundle>_<entry id>_<key>.png`, so a GPU run and
+        // an `OK_CLOTHES_CPU=1` run of the same card can be compared pixel by pixel (image_diff).
+        if let Some(dir) = std::env::var_os("OK_CLOTHES_BAKE_DUMP") {
+            let name = format!("{}_{}_{mt}.png", entry.main_ab.replace(['/', '\\'], "@"), entry.id);
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::write(std::path::Path::new(&dir).join(name), &*crate::teximg::as_png(&tex));
+        }
         baked[i] = Some(tex);
     }
     (baked, used_mask)

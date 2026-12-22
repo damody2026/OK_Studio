@@ -2,6 +2,7 @@
 #include "OKGalleryWidget.h"
 #include "KKPreviewActor.h"
 #include "OKReaderScreen.h"
+#include "OKReaderGlyphWarm.h"
 #include "Blueprint/UserWidget.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/SizeBox.h"
@@ -25,6 +26,8 @@ void AOKHUD::BeginPlay()
 	if (Gallery)
 	{
 		Gallery->AddToViewport(100);
+		// The reader's words into the glyph caches before the first card shows them (OKReaderGlyphWarm.h).
+		OKStartReaderGlyphWarm();
 	}
 }
 

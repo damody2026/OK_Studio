@@ -240,6 +240,12 @@ const INSTALLATION_SETTINGS: &[&str] = &["userdata/config/system.xml", "bepinex/
 pub fn fallback_installation() -> Option<PathBuf> {
     fallback_roots()?.iter().find(|f| f.installation && f.settings && !f.root.as_os_str().is_empty()).map(|f| f.root.clone())
 }
+/// The game installation mounted as the current fallback, whether or not its settings are read: a Koikatsu 1 card
+/// opened beside a Sunshine installation mounts it for its mods only (`settings: false`), and it is still the place
+/// a Sunshine shader can come from (`clothes_texture::kks_installation_create_shader`).
+pub fn fallback_installation_root() -> Option<PathBuf> {
+    fallback_roots()?.iter().find(|f| f.installation && !f.root.as_os_str().is_empty()).map(|f| f.root.clone())
+}
 /// The card directory exposed by the current fallback, if any.
 pub fn fallback_card_dir() -> Option<PathBuf> {
     fallback_roots()?.iter().find(|f| f.loose_mods && !f.root.as_os_str().is_empty()).map(|f| f.root.clone())
