@@ -239,6 +239,9 @@ pub struct LiveBody { values: Mutex<Values>, worn: Mutex<Worn>, recipes: Vec<Arc
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum Paint { #[default] None, Here, Unread }
 
+/// The session's garments drawn with the body's own material. Asked each time: a change of clothes trades them.
+fn copies(session: &OkSession) -> impl Iterator<Item = usize> + '_ { session.parts.iter().enumerate().filter(|(_, p)| p.draws_body).map(|(i, _)| i) }
+
 /// The open's end. `left`: the skin parts it built from the card's body colours.
 pub(crate) fn attach(session: &mut OkSession, game: &std::path::Path, card: &CardInfo, outfit: i32, left: Vec<Left>) {
     session.live_body = None;
@@ -408,11 +411,18 @@ impl LiveBody {
         let (values, paint) = (self.values(), self.worn().paint());
         self.recipes.get(recipe).ok_or("no such texture")?.draw(&values, paint.as_ref())
     }
+    /// Part `at` in the session, and for the body itself (the first of these) the garments drawn with its material.
+    fn places(&self, session: &OkSession, at: usize) -> Vec<usize> {
+        let mut all = vec![self.parts[at].index];
+        if at == 0 && self.parts[0].skin.is_some() { all.extend(copies(session)); }
+        all
+    }
     /// The session keeps the material values shown, for whatever is built from it later.
     pub fn store(&self, session: &mut OkSession) {
         let material = self.values().material();
         for (at, one) in self.parts.iter().enumerate() {
-            let Some(part) = session.parts.get_mut(one.index) else { continue };
+            for index in self.places(session, at) {
+            let Some(part) = session.parts.get_mut(index) else { continue };
             for ((name, value, colour), _) in material.iter().zip(one.flows).filter(|(_, flows)| *flows) { write(part, name, *value, *colour); }
             if one.flows[UNDERHAIR] && one.skin.is_some() { part.overcolor2 = self.shown(one, UNDERHAIR, material[UNDERHAIR].1); }
             for (which, slot) in ["_overtex1", "_overtex2", "_NormalMapDetail", "_DetailMask"].into_iter().enumerate() {
@@ -424,13 +434,14 @@ impl LiveBody {
                     crate::catalog_textures::assign_display_texture_settings(part, slot, settings);
                 }
             }
+            }
         }
     }
     /// The same for one drawn texture.
     pub fn store_texture(&self, session: &mut OkSession, recipe: usize, png: &[u8]) {
         if !self.seen(recipe) { return; }
-        for one in self.parts.iter().filter(|p| p.recipe == Some(recipe)) {
-            let Some(part) = session.parts.get_mut(one.index) else { continue };
+        for index in (0..self.parts.len()).filter(|&at| self.parts[at].recipe == Some(recipe)).flat_map(|at| self.places(session, at)).collect::<Vec<_>>() {
+            let Some(part) = session.parts.get_mut(index) else { continue };
             if let Some(main) = part.shader_textures.get_mut("_MainTex") { *main = png.to_vec(); }
             part.png = Some(png.to_vec());
         }
@@ -517,6 +528,10 @@ mod abi {
         let Some(part) = usize::try_from(i).ok().and_then(|i| body(h)?.parts.get(i)) else { return -1 };
         if let Some(t) = texture.as_mut() { *t = part.recipe.map_or(-1, |r| r as i32); }
         part.index as i32
+    }
+    /// The session part of the garment number `i` that is drawn with the body's own material, so as part 0 of these; -1 past the last.
+    #[no_mangle] pub unsafe extern "C" fn ok_session_live_body_copy(s: *const OkSession, i: i32) -> i32 {
+        s.as_ref().and_then(|s| super::copies(s).nth(usize::try_from(i).ok()?)).map_or(-1, |i| i as i32)
     }
     /// Draw material value `i` of part `part`: -1 past the last, -2 not one that follows, 0 a number, 1 a colour. `name`
     /// takes 32 bytes, `value` four floats.
@@ -864,9 +879,10 @@ mod tests {
                 }
                 if same != (true, true, true) {
                     others.push(format!("{}/{} texture={} values={} shader={}", a.role, a.name, same.0, same.1, same.2));
-                    if live.parts.iter().any(|p| p.index == index) { wrong.push(format!("{card} {}: {same:?}", a.name)); }
+                    if a.draws_body || live.parts.iter().any(|p| p.index == index) { wrong.push(format!("{card} {}: {same:?}", a.name)); }
                 }
             }
+            println!("LIVEBODY {card}: garments drawn with her skin={}", copies(&shown).count());
             println!("LIVEBODY {card}: refused={refused:?} other parts differing={others:?}");
             cards += 1;
         }

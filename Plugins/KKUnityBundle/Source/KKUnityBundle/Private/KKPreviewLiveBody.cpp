@@ -105,7 +105,8 @@ struct FOKLiveBody
 	uint32 Serial=0;double StoreAt=0;
 	FDelegateHandle FrameEnd;
 	~FOKLiveBody(){FCoreDelegates::OnEndFrame.Remove(FrameEnd);}
-	int32 PartAt(int32 Index) const {return Parts.IndexOfByPredicate([Index](const auto& P){return P.Key==Index;});}
+	TSet<int32> Copies;	// her garments drawn with the body's own material, as of the last look (ForLiveBodyMaterials)
+	int32 PartAt(int32 Index) const {return Copies.Contains(Index)?0:Parts.IndexOfByPredicate([Index](const auto& P){return P.Key==Index;});}
 };
 
 void OKKeepLiveBodies(bool bKeep){ok_live_body_keep(bKeep?1:0);}
@@ -142,6 +143,8 @@ static TSharedPtr<FOKLiveBodyDraw,ESPMode::ThreadSafe> StartBodyDraw(const TShar
 
 void AKKPreviewActor::ForLiveBodyMaterials(TFunctionRef<void(UMaterialInstanceDynamic*,int32)> Visit,bool bHead)
 {
+	LiveBody->Copies.Reset();
+	if(LiveBody->Of==Session.RawForLiveBody())for(int32 I=0,Index;(Index=ok_session_live_body_copy(LiveBody->Of,I))>=0;++I)LiveBody->Copies.Add(Index);
 	TMap<int32,bool> Head;
 	auto Wanted=[&](int32 Index)
 	{
@@ -386,7 +389,7 @@ bool AKKPreviewActor::ShowLiveBodyOvers(FOKLiveBodyOvers& Overs)
 		ForLiveBodyMaterials([&](UMaterialInstanceDynamic* M,int32 Of)
 		{
 			UTexture* Now=nullptr;UTexture* To=Texture;
-			if(Of!=Index||!M->GetTextureParameterValue(Name,Now))return;
+			if(Live.PartAt(Of)!=One.Part||!M->GetTextureParameterValue(Name,Now))return;
 			if(!To&&(!M->Parent||!M->Parent->GetTextureParameterValue(Name,To)))return;
 			M->SetTextureParameterValue(Name.Name,To);
 		});

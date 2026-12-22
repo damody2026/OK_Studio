@@ -132,11 +132,27 @@ bool UOKCharacterController::LiveBodyRow(const FString& Key,const TSharedPtr<FJs
 //   ok.LiveBody set <key> <value>                 改一次並放開（開關、骨架種類）
 //   ok.LiveBody keep | diff                       記下身體材質的所有數值與貼圖像素；之後（重新開卡後）再讀一次比最大誤差
 //   ok.LiveBody reopen                            重新開現在的工作卡
+//   ok.LiveBody early <key> <value> [<key> <value>…]  下一個開出來的角色一能改就改（reader_live_early_smoke.lua）
 static FAutoConsoleCommand LiveBodyCmd(TEXT("ok.LiveBody"),
 	TEXT("ok.LiveBody drag <key> <from> <to> <frames> | set <key> <value> | keep | diff | reopen: tests of the reader's live body edits"),
 	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
 	{
 		static FOKLiveBodyRead Kept;
+		if(Args.Num()>2&&Args[0]==TEXT("early"))
+		{
+			// The first frame that takes it on the next character shown.
+			int32 Was=0;for(TObjectIterator<UOKCharacterController> It;It;++It)Was=FMath::Max(Was,It->LoadGeneration);
+			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Args,Was](float)
+			{
+				UOKCharacterController* G=nullptr;
+				for(TObjectIterator<UOKCharacterController> It;It;++It)if(It->LoadGeneration>Was&&It->HasPreviewCharacter()&&!It->bLoadInFlight){G=*It;break;}
+				if(!G)return true;
+				for(int32 At=1;At+1<Args.Num();At+=2)if(!G->TryLiveEdit(Args[At],FCString::Atod(*Args[At+1]),true))return true;
+				UE_LOG(LogTemp,Display,TEXT("OK live body early: taken with queued=%d"),G->PreviewActor->MaterialsStillQueued());
+				return false;
+			}));
+			return;
+		}
 		UOKCharacterController* G=nullptr;
 		for(TObjectIterator<UOKCharacterController> It;It;++It)if(It->HasPreviewCharacter()){G=*It;break;}
 		if(!G||Args.IsEmpty()){UE_LOG(LogTemp,Display,TEXT("OK live body test: no character"));return;}

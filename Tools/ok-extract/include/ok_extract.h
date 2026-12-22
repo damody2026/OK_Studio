@@ -832,6 +832,9 @@ int32_t ok_live_body_textures(const void* body);
 int32_t ok_live_body_draw(const void* body, int32_t texture, int32_t png,
     void (*take)(void* user, const uint8_t* bytes, int64_t length, int32_t width, int32_t height), void* user);
 int32_t ok_live_body_part(const void* body, int32_t i, int32_t* texture);
+/* The session part of garment i that is drawn with the body's own material (as part 0 of the above); -1 past the last.
+   Changes with her clothes. */
+int32_t ok_session_live_body_copy(const OkSession* s, int32_t i);
 int32_t ok_live_body_material(const void* body, int32_t part, int32_t i, char* name, float* value);
 int32_t ok_session_store_live_body(OkSession* s, const void* body, int32_t texture, const uint8_t* png, int64_t length);
 int32_t ok_session_live_type_bone(OkSession* s, const void* body);

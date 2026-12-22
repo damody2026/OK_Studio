@@ -25,7 +25,7 @@
 namespace
 {
 constexpr int32 TilesPressed=3;
-constexpr double Settle=.15,Late=1.5,Longest=90.,Ready=8.;
+constexpr double SweepSettle=.15,SweepLate=1.5,SweepLongest=90.,SweepReady=8.;
 
 struct FSweep
 {
@@ -72,8 +72,8 @@ bool Step(FSweep& S)
 	if(bHeld&&S.BusySince==0)S.BusySince=Now;
 	if(!bHeld&&S.BusySince>0){S.Busy+=Now-S.BusySince;S.BusySince=0;}
 	S.bLoaded|=G->bLoadInFlight||G->LoadGeneration!=S.Generation;
-	if((bHeld||bReading)&&Now-S.Began<Longest)return true;
-	if(Now-S.Began<(S.bLate?Late:Settle))return true;
+	if((bHeld||bReading)&&Now-S.Began<SweepLongest)return true;
+	if(Now-S.Began<(S.bLate?SweepLate:SweepSettle))return true;
 	if(S.bWaiting)
 	{
 		// What the reader said to it: a click it turned away changes nothing, and that is no live edit.
@@ -87,7 +87,7 @@ bool Step(FSweep& S)
 	}
 	else if(S.bLate&&S.bLoaded){S.Control=TEXT("(after the page's last control)");S.Kind=TEXT("late");++S.Reloads;Say(S,TEXT("reload"),(Now-S.Began)*1000.);}
 	// After an open the page's rows are read again: until then nothing can be edited, whatever is pressed.
-	if(!G->CanLiveEdit()||(G->EditorProperties.IsEmpty()&&!G->PropertySource.IsEmpty())){if(S.NotReadySince==0)S.NotReadySince=Now;if(Now-S.NotReadySince<Ready)return true;UE_LOG(LogTemp,Display,TEXT("OK sweep waited: nothing of her can be edited live on this page now"));}
+	if(!G->CanLiveEdit()||(G->EditorProperties.IsEmpty()&&!G->PropertySource.IsEmpty())){if(S.NotReadySince==0)S.NotReadySince=Now;if(Now-S.NotReadySince<SweepReady)return true;UE_LOG(LogTemp,Display,TEXT("OK sweep waited: nothing of her can be edited live on this page now"));}
 	S.NotReadySince=0;S.Notice=Screen->NoticeState();
 	S.Generation=G->LoadGeneration;S.bLoaded=false;S.Busy=0;S.Began=Now;
 	if(S.At>=0)	// after the last control once more: a page that reads her again brings new ones

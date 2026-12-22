@@ -63,6 +63,9 @@
 - `cargo test --release --lib a_kind_picked_live_is_the_card_opened_again -- --ignored`：每種款式選幾個，和寫好再開的卡比貼圖、取樣、數值；`OK_LIVE_REVERSE=1` 是反面。`a_skin_overlay_changed_live_is_the_card_opened_again` 比四種覆蓋圖的放上與清除。
 - `Tools\lua\lua.exe Tools\tests\reader_body_sweep.lua --card <png> --png <圖>`：用 `ok.ReaderSweep` 把身體每一頁的**真實控制**逐項操作一次，列出哪些重開卡、哪些只是暫存或被拒絕，最後重開卡比貼圖與數值；`--out` 輸出表格。每個選單只點前 3 格，其餘計數。`--reverse`（`ok.LiveBody.Off 1`）必須抓到重開。
 
+- `Tools\lua\lua.exe Tools\tests\reader_live_early_smoke.lua --card <png>`：角色剛開出來、材質還是替身時就改值，材質到齊後和重新開卡比（`ok.HoldStandIns`、`ok.LiveBody early`）；`--reverse` 必須失敗。
+- 照抄身體材質的衣服（`ChaCopyBodyMaterial`，過膝襪口的皮膚）跟著身體一起換：`SessionPart::draws_body`。對照用 `KK_384915`、`Faelynn`。
+
 ### 2026-12-23 的總表（C033，真實控制逐項操作）
 
 | 頁 | classic | KK | KKS |

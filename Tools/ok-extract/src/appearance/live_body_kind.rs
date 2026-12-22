@@ -264,7 +264,7 @@ mod tests {
                     live.store_texture(&mut shown, recipe, &crate::encode_png(&image).unwrap());
                 }
                 live.store(&mut shown);
-                for (a, b) in shown.parts.iter().zip(&again.parts).filter(|(a, _)| a.role == "body") {
+                for (a, b) in shown.parts.iter().zip(&again.parts).filter(|(a, _)| a.role == "body" || a.draws_body) {
                     let values = |p: &crate::session::SessionPart| (p.overcolor, p.overcolor2, p.nip_size, p.normal_detail_scale,
                         p.source_material.as_ref().map(|m| m.colors.iter().map(|(k, v)| (k.clone(), v.map(f32::to_bits))).collect::<BTreeMap<_, _>>()));
                     let sampling = |p: &crate::session::SessionPart| p.runtime_textures.iter().map(|(k, v)| (k.clone(), *v)).collect::<BTreeMap<_, _>>();

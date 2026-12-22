@@ -307,6 +307,7 @@ public:
 	bool LiveBodyValue(const FString& Key,float& Value) const;	// what a live key stands at (a preset moved four)
 	bool LiveBodyKindsReading() const;
 	bool LiveBodyFailed() const;
+	int32 MaterialsStillQueued() const {return PendingPreviewMaterials.Num();}	// slots that show a stand-in
 	void TakeLiveBodyKinds();
 	bool WearLiveBodyKind(void* Kind,uint32 AskedFrame,double AskedAt);
 	void StartLiveBodyOvers();

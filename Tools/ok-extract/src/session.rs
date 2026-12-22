@@ -821,6 +821,8 @@ pub struct SessionPart {
     pub name: String,
     /// Source GameObject visibility; inactive targets retain their FBS data.
     pub render_visible: bool,
+    /// A garment that draws the body's own material (`copy_body_material`): the body's live edits are its too.
+    pub(crate) draws_body: bool,
     /// Draw order among parts drawing the very same surface (0 first), from `assign_draw_layers`; not stored in
     /// snapshots: recomputed whenever a session is built or its parts change.
     pub draw_layer: u16,
@@ -956,6 +958,7 @@ impl SessionPart {
             if (0..=5000).contains(&custom_render_queue) { m.render_queue = custom_render_queue as _; }
         }
         self.source_material = mat;
+        self.draws_body = true;
         self.runtime_textures = body.runtime_textures.clone();
         self.shader_textures = body.shader_textures.clone();
         self.shader_textures.remove("_AlphaMask");
@@ -1172,7 +1175,7 @@ impl SessionPart {
             },
             role: role.to_string(),
             name: crate::unity::head_part_name(role, mesh),
-            render_visible: true,
+            render_visible: true, draws_body: false,
             eye_draw: None,
             item_draw: (role == "head" && crate::head_uses_item_draw(mesh)
                 || is_hair_shader || is_studio_item || live_item_colors).then(|| ItemDrawMaterial {
@@ -5170,7 +5173,7 @@ impl PartBlob {
                 .unwrap_or_default(),
             role: self.role,
             name: self.name,
-            render_visible: self.render_visible,
+            render_visible: self.render_visible, draws_body: false,
             item_draw: self.item_draw,
             eye_draw: self.eye_draw,
             rest_positions: self.rest_positions,
