@@ -74,6 +74,16 @@ pub(crate) const ACCESSORY_CATEGORY_IDS:[(i32,&str,&str);10]=[
  (129,"reader.appearance.acs_hand","手部配件"),(130,"reader.appearance.acs_private","私密部位配件")];
 #[cfg(test)]
 pub(crate) fn live_test_apply(card:&[u8],edits:&[J])->Result<Vec<u8>,String>{properties::patch_properties(card,0,edits)}
+/// A kind picked as the grid picks it: the `nth` stock item of `target`'s own category, not the one worn.
+#[cfg(test)]
+pub(crate) fn live_test_pick(card:&[u8],library:&Path,target:&str,nth:usize)->Result<Vec<u8>,String>{
+ let t=targets().into_iter().find(|t|t.key==target).ok_or("no such target")?;
+ let lists=crate::list::load_characustom_dir_shared(&library.join("abdata/list/characustom"));
+ let mut entries:Vec<_>=(0..2000).filter_map(|id|lists.get(t.category,id)).cloned().collect();
+ if entries.len()<2{return Err(format!("{} stock items",entries.len()));}
+ let entry=entries.swap_remove(1+nth%(entries.len()-1));
+ patch(card,&t,Some(&Item{key:format!("stock{}",entry.id),guid:String::new(),source:String::new(),entry}),0)
+}
 pub fn targets()->Vec<Target>{
  let mut t=Vec::new();
  for (key,label,cat,section,path) in [

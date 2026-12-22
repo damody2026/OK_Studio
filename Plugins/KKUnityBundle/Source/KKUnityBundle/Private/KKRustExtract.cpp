@@ -2078,6 +2078,36 @@ static FAutoConsoleCommand GOKMakeOkCardCommand(TEXT("OK.MakeOkCard"),
   else{UE_LOG(LogTemp,Error,TEXT("OK.MakeOkCard: %s failed: %s"),*Args[0],*Summary);}
  }));
 extern "C" int32_t ok_head_texture_changes(OkSession*,const OkSession*,int32_t*,int32_t,int32_t,char*,int32_t);
+bool FOkSession::OpenLooks(const FString& GameRoot, const FString& CardPath, int32 Outfit, FString& OutError, const uint8* Clothes)
+{
+	Close();
+	OKPrepareLiveGpuEnv();
+	OKPrepareCardEnvironment();
+	if (!InitBindings()) { OutError = TEXT("ok_register_bindings failed"); return false; }
+	char Err[2048] = {};
+	OkSession* Out = nullptr;
+	if (ok_session_open_looks(TCHAR_TO_UTF8(*GameRoot), TCHAR_TO_UTF8(*CardPath), Outfit, Clothes, &Out, Err, 2048) != 0 || !Out)
+	{
+		OutError = UTF8_TO_TCHAR(Err);
+		return false;
+	}
+	Handle = Out;
+	return true;
+}
+bool FOkSession::LookChanges(FOkSession& Now, bool bFaceOnly, TArray<int32>& Indices, FString& Why) const
+{
+	char Err[512] = {};
+	Indices.SetNum(FMath::Max(1, Now.PartCount()));
+	const int32 Count = ok_session_look_changes(Handle.Get(), Now.Handle.Get(), bFaceOnly ? 1 : 0, Indices.GetData(), Indices.Num(), Err, 512);
+	Why = UTF8_TO_TCHAR(Err);
+	Indices.SetNum(FMath::Max(0, Count));
+	return Count >= 0;
+}
+void FOkSession::TakeLooks(const FOkSession& Now, const TArray<int32>& Indices)
+{
+	const int32 None = 0;
+	ok_session_take_looks(Handle.Get(), Now.Handle.Get(), Indices.Num() ? Indices.GetData() : &None, Indices.Num());
+}
 bool FOkSession::HeadTextureChanges(const FOkSession& Source,TArray<int32>& Parts,bool Apply,FString& Error){
  Parts.SetNumUninitialized(PartCount());char Buffer[4096]{};
  const int32 Count=ok_head_texture_changes(Handle,Source.Handle,Parts.GetData(),Parts.Num(),Apply?1:0,Buffer,UE_ARRAY_COUNT(Buffer));

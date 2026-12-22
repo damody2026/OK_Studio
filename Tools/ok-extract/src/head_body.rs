@@ -58,11 +58,13 @@ pub(crate) fn source_eye_draw(game:&Path,vanilla:&ChaListCatalog,mods:&ChaListCa
     let me_rotation=card.me_float.iter().find(|((obj,coord,slot,m,p),_)|
         *obj==4 && *coord==0 && *slot==0 && *m==name && p.trim_start_matches('_').eq_ignore_ascii_case("rotation"))
         .map(|(_,v)|*v).unwrap_or(rotation);
+    // Material Editor's highlight colour stands over the card's, whatever the two are: said by the lookup that draws it.
+    crate::live_face::leave_highlights(card,&raw.name,["overcolor1","overcolor2"].map(|p|
+        me_material_color(Some(&card.me_color),0,"head",None,&mesh,p).is_none()));
     Some(crate::eye_gaze::EyeDraw {
         kind,
         textures,colors:[color("overcolor1",card.hl_up_color),color("overcolor2",card.hl_down_color)],
-        offsets:[[lerp(0.2,-0.2,card.hl_up_x),lerp(0.1,-0.1,card.hl_up_y)],
-            [lerp(0.2,-0.2,card.hl_down_x),lerp(0.1,-0.1,card.hl_down_y)]],
+        offsets:crate::eye_gaze::highlight_offsets([[card.hl_up_x,card.hl_up_y],[card.hl_down_x,card.hl_down_y]]),
         rotations:[me_rotation,mat.float("_rotation1").unwrap_or(0.5),mat.float("_rotation2").unwrap_or(0.5)],
         color:if kind==1 {color("color",mat.color("_Color").unwrap_or([1.;4]))}else{[1.;4]},
         enabled:mat.float("_isHighLight").unwrap_or(1.),
@@ -977,6 +979,7 @@ pub(crate) fn resolve_head_detail_texture(
             let source_linear=source_color_space==Some(0);
             let bake_start=Instant::now();
             let baked = bake_eye_white_create_rt(&png, card.white_base_color, card.white_sub_color, source_linear,source_flip)
+                .inspect(|drawn| crate::live_face::leave_white(drawn, &png, &mesh.name, source_linear, source_flip))
                 .or_else(|| white_on_black_alpha(&png, tint));
             if std::env::var_os("OK_APPEARANCE_PROFILE").is_some(){eprintln!("APPEARANCE_PROFILE phase=eye_white_bake part={} png_bytes={} source_size={:?} ms={:.3}",mesh.name,png.len(),png.get(16..24).map(|b|(u32::from_be_bytes(b[..4].try_into().unwrap()),u32::from_be_bytes(b[4..].try_into().unwrap()))),bake_start.elapsed().as_secs_f64()*1000.);}
             mesh.texture_png = baked;
@@ -1074,23 +1077,31 @@ pub(crate) fn resolve_head_detail_texture(
                 source_linear=false;composite_overlay(&encoded,&overlay).unwrap_or(encoded)
             }else{png};
             let bake_started=Instant::now();
+            let baked_highlights = if head_uses_eye_draw(mesh) { [None, None] } else { [hl_up.as_deref(), hl_down.as_deref()] };
             mesh.texture_png = bake_iris_with_space(
                 &png,
                 &pi,
                 grad.as_deref(),
-                if head_uses_eye_draw(mesh) {None}else{hl_up.as_deref()},
-                if head_uses_eye_draw(mesh) {None}else{hl_down.as_deref()},
+                baked_highlights[0],
+                baked_highlights[1],
                 card.hl_up_color,
                 card.hl_down_color,
                 card.hl_up_y,
                 card.hl_down_y,
                 source_linear,
-            )
-            .or_else(|| rgb_on_black_alpha(&png));
+            );
+            let baked = mesh.texture_png.is_some();
+            if !baked { mesh.texture_png = rgb_on_black_alpha(&png); }
             if std::env::var_os("OK_APPEARANCE_PROFILE").is_some(){eprintln!("APPEARANCE_PROFILE phase=iris_bake part={} ms={:.3}",mesh.name,bake_started.elapsed().as_secs_f64()*1000.);}
             if let Some(base)=mesh.texture_png.take() {
-                mesh.texture_png=Some(ksox_overlay_png(card,outfit,if right {10}else{8})
-                    .and_then(|overlay|composite_overlay(&base,&overlay)).unwrap_or(base));
+                let over=ksox_overlay_png(card,outfit,if right {10}else{8});
+                let laid=over.as_deref().and_then(|overlay|composite_overlay(&base,overlay));
+                let over=over.filter(|_|laid.is_some());
+                let drawn=laid.unwrap_or(base);
+                if baked {
+                    crate::live_face::leave_iris(&drawn,&png,&mesh.name,grad.as_deref(),baked_highlights,source_linear,over.as_deref());
+                }
+                mesh.texture_png=Some(drawn);
                 mark_runtime_main_texture(mesh);
             }
             let (scale, offset) = iris_uv_transform(

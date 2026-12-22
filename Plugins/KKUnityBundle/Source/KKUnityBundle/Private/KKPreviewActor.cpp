@@ -5832,6 +5832,8 @@ static int32 OKTearLevel(const char* Name){
  if(!Name)return 0;const FString N=FString(UTF8_TO_TCHAR(Name)).ToLower();
  return N.Contains(TEXT("cf_o_namida_s"))?1:N.Contains(TEXT("cf_o_namida_m"))?2:N.Contains(TEXT("cf_o_namida_l"))?3:0;
 }
+// Her double teeth (cf_O_canine): built hidden where her looks are edited, so that the setting can show them.
+static bool OKDoubleTooth(const char* Name){return Name&&FCStringAnsi::Stricmp(Name,"cf_O_canine")==0;}
 bool AKKPreviewActor::SetTearsLevel(int32 Level){
  Level=FMath::Clamp(Level,-1,3);if(Level==TearsLevel)return false;TearsLevel=Level;ApplyTears();return true;
 }
@@ -5843,8 +5845,8 @@ void AKKPreviewActor::ApplyTears(){
  for(UPrimitiveComponent* C:Comps)for(const FName& Tag:C->ComponentTags){const FString T=Tag.ToString();
   const bool bMorph=T.StartsWith(TEXT("KKMorphPart_"));if(!bMorph&&!T.StartsWith(TEXT("KKSessionPart_")))continue;
   const int32 Index=FCString::Atoi(*T.Mid(bMorph?12:14));if(!bMorph&&Morphed.Contains(Index))break;
-  OkMeshView V{};if(!Session.PartAt(Index,V))break;const int32 Level=OKTearLevel(V.name);if(Level==0)break;
-  const bool bShown=TearsLevel<0?bool(V.render_visible):Level==TearsLevel;
+  OkMeshView V{};if(!Session.PartAt(Index,V))break;const int32 Level=OKTearLevel(V.name);if(Level==0&&!OKDoubleTooth(V.name))break;
+  const bool bShown=TearsLevel<0||Level==0?bool(V.render_visible):Level==TearsLevel;
   if(C->bHiddenInGame==bShown)C->SetHiddenInGame(!bShown);break;}
 }
 
@@ -5948,7 +5950,7 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 		}
 		// The tears (cf_O_namida_S/M/L) are built hidden too: a scene shows a level of them live (SetTearsLevel, as the
 		// original's ChangeTearsLv); ApplyTears keeps the card's hidden ones hidden.
-		if (!View.render_visible && OKTearLevel(View.name) == 0)
+		if (!View.render_visible && OKTearLevel(View.name) == 0 && !(ok_live_face_keeping() && OKDoubleTooth(View.name)))
 		{
 			UE_LOG(LogTemp, Display, TEXT("OK part source inactive name=%s"),
 				View.name ? UTF8_TO_TCHAR(View.name) : TEXT(""));
@@ -8176,6 +8178,140 @@ void AKKPreviewActor::CancelWardrobeStage()
  for(UTexture2D* Texture:W.Textures)if(Texture&&!LoadedTextures.Contains(Texture)&&Texture!=ToonRampTex)Texture->RemoveFromRoot();
  ToonShadowMaterials.RemoveAll([&](UMaterialInstanceDynamic* M){return W.Cooked.Contains(M)||W.ShadowMaterials.Contains(M);});
  WardrobeStage.Reset();WardrobeStaged.Reset();
+}
+
+bool AKKPreviewActor::BeginLooks(TSharedPtr<FOkSession,ESPMode::ThreadSafe> Now,const TArray<int32>& Indices,FString& Error)
+{
+ CancelLooks();
+ if(!Now||!BeginWardrobeStage(*Now,Error))return false;
+ // Its parts stand in for ones she has, so none of what a second part of the same name or place would get.
+ WardrobeStage->Offset=0;WardrobeStage->SeenHead.Reset();WardrobeStage->Depth.Reset();
+ LooksNow=Now;LooksIndices=Indices;return true;
+}
+void AKKPreviewActor::CancelLooks(){if(LooksNow){CancelWardrobeStage();LooksNow.Reset();LooksIndices.Reset();}}
+int32 AKKPreviewActor::ContinueLooks(FString& Error,double Budget)
+{
+ if(!LooksNow||!WardrobeStage){Error=TEXT("No looks are staged");return -1;}
+ const int32 Step=ContinueWardrobeStage(Error,Budget);
+ if(Step==0)return 0;
+ const bool bTaken=Step>0&&TakeStagedLooks(Error);
+ CancelLooks();
+ return bTaken?1:-1;
+}
+
+// Which of her components draws the same thing: the part, its hidden follower or what is drawn, surface or outline.
+static FString OKLookSlot(const UMeshComponent* Mesh,int32 Slot,int32& Part)
+{
+ Part=INDEX_NONE;bool bMorph=false;const bool bOutline=Mesh->ComponentHasTag(TEXT("KKPreviewOutline"));
+ for(const FName& Tag:Mesh->ComponentTags)
+ {
+  const FString T=Tag.ToString();
+  if(T.StartsWith(TEXT("KKMorphPart_"))){Part=FCString::Atoi(*T.Mid(12));bMorph=true;}
+  else if(Part==INDEX_NONE&&T.StartsWith(TEXT("KKSessionPart_")))Part=FCString::Atoi(*T.Mid(14));
+ }
+ const bool bDepth=Mesh->bRenderInDepthPass&&!Mesh->bRenderInMainPass;
+ return FString::Printf(TEXT("%d%d%d/%d"),bMorph,bOutline,bDepth,Slot);
+}
+// The values of `From` where they differ, in `To` (one parent for both). Not what follows the scene, her gaze or her clothes.
+static int32 OKCopyLooks(UMaterialInstanceDynamic* To,UMaterialInstanceDynamic* From)
+{
+ if(!To||!From||To==From)return 0;
+ const auto Hers=[](const FName& Name)
+ {
+  const FString N=Name.ToString();
+  return !N.StartsWith(TEXT("_AlphaMask"))&&!N.StartsWith(TEXT("_alpha_a"))&&!N.StartsWith(TEXT("_alpha_b"))&&!N.StartsWith(TEXT("_MainTex_ST"))
+   &&!N.StartsWith(TEXT("_World"))&&!N.StartsWith(TEXT("_Light"))&&!N.StartsWith(TEXT("__"))&&!N.Contains(TEXT("Shadow"))&&N!=TEXT("_RampG");
+ };
+ int32 Moved=0;TArray<FMaterialParameterInfo> Infos;TArray<FGuid> Ids;
+ To->GetAllTextureParameterInfo(Infos,Ids);
+ for(const auto& Info:Infos)
+ {
+  UTexture *A=nullptr,*B=nullptr;
+  if(!Hers(Info.Name)||!From->GetTextureParameterValue(Info,B)||!To->GetTextureParameterValue(Info,A)||A==B||!Cast<UTexture2D>(B))continue;
+  To->SetTextureParameterValueByInfo(Info,B);++Moved;
+ }
+ Infos.Reset();Ids.Reset();To->GetAllVectorParameterInfo(Infos,Ids);
+ for(const auto& Info:Infos)
+ {
+  FLinearColor A,B;
+  if(!Hers(Info.Name)||!From->GetVectorParameterValue(Info,B)||!To->GetVectorParameterValue(Info,A)||A==B)continue;
+  To->SetVectorParameterValueByInfo(Info,B);++Moved;
+ }
+ Infos.Reset();Ids.Reset();To->GetAllScalarParameterInfo(Infos,Ids);
+ for(const auto& Info:Infos)
+ {
+  float A=0,B=0;
+  if(!Hers(Info.Name)||!From->GetScalarParameterValue(Info,B)||!To->GetScalarParameterValue(Info,A)||A==B)continue;
+  To->SetScalarParameterValueByInfo(Info,B);++Moved;
+ }
+ return Moved;
+}
+bool AKKPreviewActor::TakeStagedLooks(FString& Error)
+{
+ FWardrobeStage& W=*WardrobeStage;
+ TMap<int32,TMap<FString,UMaterialInterface*>> Staged;TMap<int32,TSet<FString>> Unplaced;
+ for(UActorComponent* Component:W.Staged)if(auto* Mesh=Cast<UMeshComponent>(Component))
+  for(int32 Slot=0;Slot<Mesh->GetNumMaterials();++Slot)
+  {
+   int32 Part;const FString Where=OKLookSlot(Mesh,Slot,Part);
+   if(LooksIndices.IsValidIndex(Part)){
+    Staged.FindOrAdd(LooksIndices[Part]).Add(Where,Mesh->GetMaterial(Slot));
+    if(Mesh->IsVisible()&&Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(Slot)))Unplaced.FindOrAdd(LooksIndices[Part]).Add(Where.Mid(1));
+   }
+  }
+ // Everything has its place in her before anything is changed.
+ struct FMove{UMeshComponent* Mesh;int32 Slot;UMaterialInstanceDynamic *To,*From;};
+ TArray<FMove> Moves;TSet<int32> Shown;
+ TInlineComponentArray<UMeshComponent*> Meshes(this);
+ for(UMeshComponent* Mesh:Meshes)
+ {
+  if(W.Staged.Contains(Mesh))continue;
+  for(int32 Slot=0;Slot<Mesh->GetNumMaterials();++Slot)
+  {
+   int32 Part;const FString Where=OKLookSlot(Mesh,Slot,Part);
+   const auto* Mine=Staged.Find(Part);if(!Mine)continue;
+   Shown.Add(Part);
+   UMaterialInterface* const* Found=Mine->Find(Where);
+   // Her body bulges (belly_bulge.rs) and the staged one, which nobody poses, does not: the same surface on another kind of component.
+   if(!Found)Found=Mine->Find((Where[0]==TCHAR('1')?TEXT("0"):TEXT("1"))+Where.Mid(1));
+   auto* From=Found?Cast<UMaterialInstanceDynamic>(*Found):nullptr;auto* To=Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(Slot));
+   if(!From&&!To)continue;
+   if((!From||!To)&&!Mesh->IsVisible())continue;	// the follower under one that is drawn
+   if(!From||!To){Error=FString::Printf(TEXT("part %d %s is drawn with another kind of material (hers %s, new %s)"),Part,*Where,*GetNameSafe(Mesh->GetMaterial(Slot)),Found?*GetNameSafe(*Found):TEXT("none"));return false;}
+   Moves.Add({Mesh,Slot,To,From});
+   if(auto* Rest=Unplaced.Find(Part))Rest->Remove(Where.Mid(1));
+  }
+ }
+ for(const auto& One:Staged)if(!Shown.Contains(One.Key)){Error=FString::Printf(TEXT("part %d is not in her model"),One.Key);return false;}
+ for(const auto& One:Unplaced)for(const FString& Where:One.Value){Error=FString::Printf(TEXT("part %d has no %s in her model"),One.Key,*Where);return false;}
+ int32 Values=0,Replaced=0;
+ for(FMove& Move:Moves)
+ {
+  if(Move.To->Parent==Move.From->Parent){Values+=OKCopyLooks(Move.To,Move.From);continue;}
+  // Another program (a kind that draws with its own): the material itself, where hers was.
+  for(FKKLoadedPart& Part:Parts)if(Part.SurfaceMat==Move.To)Part.SurfaceMat=Move.From;
+  for(auto* List:{&ToonShadowMaterials,&CookedRoleMaterials,&CookedRoleOutlines})for(auto& M:*List)if(M==Move.To)M=Move.From;
+  Move.Mesh->SetMaterial(Move.Slot,Move.From);++Replaced;
+ }
+ for(int32 K=0;K<LooksIndices.Num();++K)
+ {
+  const int32 Index=LooksIndices[K];
+  if(W.Cooked.IsValidIndex(K)&&CookedRoleMaterials.IsValidIndex(Index)&&W.Cooked[K]&&CookedRoleMaterials[Index]&&W.Cooked[K]->Parent==CookedRoleMaterials[Index]->Parent)OKCopyLooks(CookedRoleMaterials[Index],W.Cooked[K]);
+  if(W.Outlines.IsValidIndex(K)&&CookedRoleOutlines.IsValidIndex(Index)&&W.Outlines[K]&&CookedRoleOutlines[Index]&&W.Outlines[K]->Parent==CookedRoleOutlines[Index]->Parent)OKCopyLooks(CookedRoleOutlines[Index],W.Outlines[K]);
+  FKKLoadedPart* Mine=Parts.FindByPredicate([Index](const auto& P){return P.SessionIndex==Index;});
+  const FKKLoadedPart* New=W.Parts.FindByPredicate([K](const auto& P){return P.SessionIndex==K;});
+  if(Mine&&New){Mine->Texture=New->Texture;Mine->Overtex=New->Overtex;Mine->Overtex2=New->Overtex2;Mine->OverColor=New->OverColor;Mine->LineColor=New->LineColor;Mine->ShadowColor=New->ShadowColor;}
+ }
+ for(UTexture2D* Texture:W.Textures)if(Texture)LoadedTextures.AddUnique(Texture);
+ ForegroundFaceMaterials.RemoveAll([](const auto& M){return !M.IsValid();});
+ Session.TakeLooks(*LooksNow,LooksIndices);
+ // The makeup sliders go on from the new card; what her eyes were before a scene dulled them is hers no more.
+ LiveFace.Reset();EyeHighlightBase.Reset();EyeIrisBase.Reset();
+ SetEyeGaze(EyeGazeAsked[0],EyeGazeAsked[1],EyeGazeAsked[2]);
+ ApplyTears();ApplyMouth();
+ if(!MaterialOverrides.IsEmpty())ApplyMaterialOverrides();
+ UE_LOG(LogTemp,Display,TEXT("OK looks taken: parts=%d materials=%d values=%d replaced=%d geometry_rebuilt=0"),LooksIndices.Num(),Moves.Num(),Values,Replaced);
+ return true;
 }
 
 bool AKKPreviewActor::CommitWardrobeStage(FString& Error)

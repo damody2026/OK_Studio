@@ -245,6 +245,12 @@ public:
  bool CommitWardrobeStage(FString& Error);
  void CancelWardrobeStage();
  bool IsWardrobeStaging() const {return WardrobeStage.IsValid();}
+ // A face or body setting without the model loaded again (Docs/READER_LIVE_EDIT.md): `Now` is her changed parts alone
+ // (FOkSession::OpenLooks, LookChanges). Their materials are built as a load builds them, beside her and a few
+ // milliseconds a frame; what differs goes into the materials she is drawn with. 1 done, 0 later, -1 she has to be loaded.
+ bool BeginLooks(TSharedPtr<FOkSession,ESPMode::ThreadSafe> Now,const TArray<int32>& Indices,FString& Error);
+ int32 ContinueLooks(FString& Error,double Budget);
+ void CancelLooks();
  // Her session keeps every garment state (FOkSession::AllClothesStates): SetClothingPartsHidden shows the one asked for.
  bool bAllClothesStates=false;
  bool SetClothingHidden(bool Hidden);
@@ -527,9 +533,11 @@ public:
 	bool PrepareLiveFace();
 	int32 SetLiveFace(const FString& Key,float Value);
 	void StoreLiveFace();
+	void ForgetLiveFace();	// her session was given another recipe (FOkSession::TakeLooks)
 	bool LiveFaceFailed() const;
 	bool LiveFaceBusy() const;
-	bool ReadLiveFace(TArray<FColor>& Pixels,FIntPoint& Size);	// tests: the texture her face draws with
+	// tests: what her face, brows, lines and eyes draw with, by part: the main texture's pixels, the materials' values
+	bool ReadLiveFace(TMap<FString,TArray<FColor>>& Pixels,TMap<FString,FLinearColor>& Values);
 	void TickLiveFace();
 	void StartLiveFace();
 	bool ShowLiveFace(struct FOKLiveFaceDraw& Draw);
@@ -738,6 +746,8 @@ private:
     struct FPartBuildOutput;
     struct FWardrobeStage;
     TSharedPtr<FWardrobeStage> WardrobeStage;
+    TSharedPtr<FOkSession,ESPMode::ThreadSafe> LooksNow;TArray<int32> LooksIndices;
+    bool TakeStagedLooks(FString& Error);
     UPROPERTY() TArray<TObjectPtr<UObject>> WardrobeStaged; // what a stage made, until she wears it
     UPROPERTY() TArray<TObjectPtr<UTexture2D>> WornTextures; // the textures only her current clothes use
     void SetBodyMask(UTexture* Mask);

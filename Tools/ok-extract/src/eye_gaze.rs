@@ -20,6 +20,11 @@ pub(crate) struct EyeDraw {
     pub main_texcoord_st:[f32;4],
     pub sample_uvs:Vec<[f32;2]>,
 }
+/// ChangeSettingEyeHiUp/Down's places: the card's `[x, y]` of the upper and the lower highlight as texture offsets.
+pub(crate) fn highlight_offsets(places:[[f32;2];2])->[[f32;2];2] {
+    let lerp=|a:f32,b:f32,t:f32| a+(b-a)*t.clamp(0.,1.);
+    places.map(|[x,y]|[lerp(0.2,-0.2,x),lerp(0.1,-0.1,y)])
+}
 impl EyeDraw {
     /// Native expression varying precedes pupil rotation and MainTex EyeLook ST.
     /// Koikano's vertex shader alone applies _texcoord_ST to that varying.
@@ -183,6 +188,14 @@ pub(crate) fn stretched(st:[f32;4],across:f32,down:f32)->[f32;4] {
     [x,y,u,v]
 }
 impl IrisRuntime {
+    /// ChangeSettingEyePosX/Y and EyeWidth/Height: the card's pupil place and size (each 0..1, `x`, `y`, `width`, `height`).
+    pub fn place(&mut self,[x,y,width,height]:[f32;4]) {
+        let lerp=|a:f32,b:f32,t:f32| a+(b-a)*t.clamp(0.,1.);
+        self.settings[10]=lerp(0.2,-0.6,x)*if self.settings[0]==1. {-1.}else{1.};
+        self.settings[11]=lerp(-0.5,0.5,y);
+        self.settings[12]=lerp(1.8,-0.2,width);
+        self.settings[13]=lerp(1.8,-0.2,height);
+    }
     pub fn st(&self,h:f32,v:f32)->[f32;4] {
         let s=&self.settings;
         // Unlimited (eye_look::unlimited): no circle on the look, no hold on the offset, the look's line carried on.

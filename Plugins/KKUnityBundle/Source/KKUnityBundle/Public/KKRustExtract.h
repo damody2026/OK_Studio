@@ -22,6 +22,8 @@ KKUNITYBUNDLE_API UTexture* OKIrisWithoutHighlights(UTexture* Iris);
 /** OKIrisWithoutHighlights made ahead without waiting on the game thread (read back on the render thread, painted on a
  *  worker); nothing when it is made or on its way. */
 KKUNITYBUNDLE_API void OKPrepareIrisWithoutHighlights(UTexture* Iris);
+/** What was made from Iris is made again when next asked for: its own pixels changed (a live edit). */
+KKUNITYBUNDLE_API void OKForgetIris(UTexture* Iris);
 /** Marks of ours over the middle of an iris, the first under the second: Shape (x; 0 none), across, down, opacity, and each one's
  *  Colour (hue in degrees, saturation, value). */
 struct FOKIrisMarks
@@ -495,6 +497,11 @@ public:
 	bool SetBlush(float Rate);
 	// For AKKPreviewActor's live face (KKPreviewLiveFace.cpp), on the game thread.
 	OkSession* RawForLiveFace() const { return Handle.Get(); }
+	/** Her head and body of a card alone, as Open opens them (looks.rs): what a face or body setting can change. */
+	bool OpenLooks(const FString& GameRoot, const FString& CardPath, int32 Outfit, FString& OutError, const uint8* Clothes);
+	/** `Now` (from OpenLooks) keeps the parts this session draws differently; Indices: theirs here. False: she has to be loaded. */
+	bool LookChanges(FOkSession& Now, bool bFaceOnly, TArray<int32>& Indices, FString& Why) const;
+	void TakeLooks(const FOkSession& Now, const TArray<int32>& Indices);
 	bool SetIrisSmall(float Rate);
 	/** Her pupils drawn Scale times as large; 1 is as on her card. */
 	bool SetPupilScale(float Scale);

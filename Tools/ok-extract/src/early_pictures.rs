@@ -65,7 +65,7 @@ pub(crate) fn start(game: &Path, card: Option<&CardInfo>, vanilla: &Arc<ChaListC
         || crate::entries::thread_is_background() || std::env::var("OK_FACE_LEGACY").as_deref() == Ok("1") { return guard; }
     let inputs = Arc::new((game.to_path_buf(), card.clone(), vanilla.clone(), mods.clone(), guids.clone()));
     let mut early = Early { digest: card.source_digest, outfit, jobs: Vec::new() };
-    for name in MASKS.into_iter().chain([FACE]) {
+    for name in MASKS.into_iter().filter(|m| *m == MASKS[0] || !crate::looks::only()).chain([FACE]) {
         let (job, inputs) = (Job::new(name), inputs.clone());
         early.jobs.push(job.clone());
         let (pack, switches) = (crate::oklib::current_pack_scope(), crate::profile::snapshot());

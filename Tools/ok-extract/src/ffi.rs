@@ -2036,6 +2036,42 @@ pub unsafe extern "C" fn ok_session_open_clothes(game:*const c_char,card:*const 
     session_open(game,card,outfit,out,err,cap)
 }
 
+/// Whether opens keep what live edits of her need (`ok_live_face_keep`).
+#[no_mangle]
+pub extern "C" fn ok_live_face_keeping()->i32 {i32::from(crate::live_face::keeping())}
+/// Her head and body of a card, as `ok_session_open_clothes` opens them, without hair, accessories and clothes (looks.rs).
+#[no_mangle]
+pub unsafe extern "C" fn ok_session_open_looks(game:*const c_char,card:*const c_char,outfit:i32,states:*const u8,out:*mut *mut OkSession,err:*mut c_char,cap:i32)->i32 {
+    let _looks=crate::looks::Scope::begin();
+    ok_session_open_clothes(game,card,outfit,states,out,err,cap)
+}
+/// Leaves in `now` (from `ok_session_open_looks`) only the parts `live` draws differently; `indices[k]` is the live index
+/// of its part k. The count, or -1 with the reason in `err`: she has to be loaded.
+#[no_mangle]
+pub unsafe extern "C" fn ok_session_look_changes(live:*const OkSession,now:*mut OkSession,face_only:i32,indices:*mut i32,capacity:i32,err:*mut c_char,cap:i32)->i32 {
+    let (Some(live),Some(now))=(live.as_ref(),now.as_mut()) else {write_err(err,cap,"no session");return -1;};
+    match crate::looks::changes(live,now,face_only!=0) {
+        Ok(found) if found.len()<=capacity.max(0) as usize => {
+            let mut at=0;
+            now.parts.retain(|_|{let keep=found.iter().any(|(_,n)|*n==at);at+=1;keep});
+            let mut order=found;order.sort_by_key(|(_,n)|*n);
+            for (k,(l,_)) in order.iter().enumerate(){*indices.add(k)=*l as i32;}
+            now.skel_export=None;
+            order.len() as i32
+        }
+        Ok(_) => {write_err(err,cap,"more parts than asked for");-1}
+        Err(e) => {write_err(err,cap,&e);-1}
+    }
+}
+/// Those looks taken over into the session on screen.
+#[no_mangle]
+pub unsafe extern "C" fn ok_session_take_looks(live:*mut OkSession,now:*const OkSession,indices:*const i32,count:i32) {
+    let (Some(live),Some(now))=(live.as_mut(),now.as_ref()) else {return;};
+    if indices.is_null()||count<0||count as usize!=now.parts.len(){return;}
+    let changed:Vec<_>=std::slice::from_raw_parts(indices,count as usize).iter().enumerate().map(|(k,l)|(*l as usize,k)).collect();
+    if changed.iter().all(|(l,_)|*l<live.parts.len()){crate::looks::take(live,now,&changed);}
+}
+
 /// `session_open` for an OK Studio character: `status_json` is a `studio_status::StatusOverride` (tears, blush,
 /// nipples, skin gloss, fluids, accessory slots); `states` (nullable) the clothing states as in `ok_session_open_clothes`.
 #[no_mangle]
@@ -2059,6 +2095,7 @@ pub(crate) unsafe extern "C" fn session_open(
     err_cap: i32,
 ) -> i32 {
     let card_for_meta = cstr_opt(card_path_utf8);
+    crate::looks::step("begin");
     let run = crate::run_no_panic(|| {
         // A foreground open makes background opens (clothing variant warm-up) yield the card pack mount.
         let _foreground = crate::ForegroundOpen::begin();
@@ -2080,12 +2117,13 @@ pub(crate) unsafe extern "C" fn session_open(
             let path = card.as_deref().ok_or("missing portable pack path")?;
             return crate::portable::load_outfit(std::path::Path::new(path),outfit);
         }
+        crate::looks::step("root");
         let sess = crate::session::open(
             std::path::Path::new(&game),
             card.as_deref().map(std::path::Path::new),
             outfit,
         )?;
-        if library_card {
+        if library_card && !crate::looks::only() {
             let pack = card.as_deref().and_then(|c| std::fs::read(c).ok()).is_some_and(|b| crate::oklib::png_chunk(&b, crate::oklib::PACK_CHUNK).is_some());
             ffi_log(0, &format!("ok-extract: {}: OK card from OK data only (card pack {}, models {}, zipmod data used {})",
                 card.as_deref().unwrap_or_default(), if pack { "mounted" } else { "none" },
@@ -2095,15 +2133,18 @@ pub(crate) unsafe extern "C" fn session_open(
     });
     match run {
         Ok(mut sess) => {
+            crate::looks::step("opened");
             // Her belly bulge targets (belly_bulge.rs), on every way a body opens: original cards, OK cards, packs.
-            crate::belly_bulge::add(&mut sess);
+            if !crate::looks::only() { crate::belly_bulge::add(&mut sess); }
             sess.card_path = card_for_meta.as_deref().map(std::path::PathBuf::from);
             crate::live_face::attach(&mut sess);
+            crate::looks::step("attached");
             if !sess.shoe_meta_known {
                 if let Some(cp) = card_for_meta.as_deref() {
                     crate::mmdd::populate_session_shoe_meta(&mut sess, std::path::Path::new(cp), outfit);
                 }
             }
+            crate::looks::step("shoes"); crate::looks::done();
             if out.is_null() {
                 write_err(err_buf, err_cap, "null out");
                 return 1;

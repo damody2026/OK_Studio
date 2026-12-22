@@ -2287,7 +2287,7 @@ pub(crate) fn extract_session_from_info(
         check_preempted()?;
         // A conversion's garment-state variant of an outfit (state_variant_open) is opened only for what the other
         // garment states read; hair and accessories read the same in every state, and the outfit's own open read them.
-        let hair_and_accessories = !crate::state_variant_open();
+        let hair_and_accessories = !crate::state_variant_open() && !crate::looks::only();
         if hair_and_accessories {
         let t_res = Instant::now();
         for resolve in &card.resolves {
@@ -2688,8 +2688,9 @@ pub(crate) fn extract_session_from_info(
         // LocalSlot that goes stale when the mod updates, so the ResolveInfo is
         // the authority. Only fall back to the card id for vanilla items.
         let t_clo = Instant::now();
-        let bra_over_mask = over_layer_mask_png(game_root, card, &vanilla, &mod_catalog, &index, outfit, "OverBraMask");
-        let inner_over_mask = over_layer_mask_png(game_root, card, &vanilla, &mod_catalog, &index, outfit, "OverInnerMask");
+        let dressed = !crate::looks::only(); // her head and body only (looks.rs)
+        let over = |key: &str| dressed.then(|| over_layer_mask_png(game_root, card, &vanilla, &mod_catalog, &index, outfit, key)).flatten();
+        let (bra_over_mask, inner_over_mask) = (over("OverBraMask"), over("OverInnerMask"));
         let mut top_type = 0;
         let mut top_not_bra = false;
         let mut not_bot = false;
@@ -2701,7 +2702,7 @@ pub(crate) fn extract_session_from_info(
         let mut top_prefab_world = crate::pose::ident();
         for (kind, &cid) in card.clothes_ids.iter().enumerate() {
             check_preempted()?; // a background warm gives way to the card the user opens
-            if kind >= CLOTHES_PROP.len() {
+            if kind >= CLOTHES_PROP.len() || !dressed {
                 break;
             }
             // 105..=111 for parts[0..6]; both shoe slots are category 112.
@@ -2961,7 +2962,7 @@ pub(crate) fn extract_session_from_info(
             // is zero. ID 0 is a real vanilla item (e.g. jacket subpart A),
             // not an absent-part sentinel. Resolved mod entries below retain
             // their explicit category and take precedence.
-            for kind in 0..3usize {
+            for kind in 0..if dressed { 3usize } else { 0 } {
                 check_preempted()?; // a background warm gives way to the card the user opens
                 if manifest.clothes_states[0] == 3 {
                     continue;
@@ -3332,11 +3333,7 @@ pub(crate) fn extract_session_from_info(
                 if let Some(raw)=head_meshes.iter().find(|mesh|mesh.name.eq_ignore_ascii_case(key)) {
                     let mut runtime=crate::eye_gaze::IrisRuntime {settings:*settings,raw_uvs:raw.uvs.clone()};
                     if let Some(card)=parsed_card.as_ref() {
-                        let lerp=|a:f32,b:f32,t:f32| a+(b-a)*t.clamp(0.,1.);
-                        runtime.settings[10]=lerp(0.2,-0.6,card.pupil_x)*if settings[0]==1. {-1.}else{1.};
-                        runtime.settings[11]=lerp(-0.5,0.5,card.pupil_y);
-                        runtime.settings[12]=lerp(1.8,-0.2,card.pupil_width);
-                        runtime.settings[13]=lerp(1.8,-0.2,card.pupil_height);
+                        runtime.place([card.pupil_x,card.pupil_y,card.pupil_width,card.pupil_height]);
                         // The four card-driven slots next to the card values they come from, and next to
                         // the original's own constants for the same chain, under `OK_IRISUV`.
                         //
@@ -3644,6 +3641,7 @@ pub(crate) fn extract_session_from_info(
         active_shoe_meta,
         shoe_meta_known: true,
         live_face: None,
+        copies_body: !copy_body_targets.is_empty(),
         card_path: None,
         wardrobe_body_mask: None,
         wardrobe_quick_settle: false,
@@ -3662,7 +3660,7 @@ pub(crate) fn extract_session_from_info(
     };
     // Skin that comes out through her top is cut by her body's _AlphaMask (body_cover; 2026-12-22).
     let mut session = session;
-    crate::body_cover::apply(&mut session, manifest.clothes_states[0]);
+    if !crate::looks::only() { crate::body_cover::apply(&mut session, manifest.clothes_states[0]); }
     let session = session;
     // The premises of the Pregnancy+ filters, on every open: `moved=0` has many causes, a bone count
     // of 0 has one (crate::pregnancy::log_eligibility). The CLI never runs `pregnancy::apply`, so
@@ -4516,7 +4514,7 @@ fn lists_stage(game_root: &Path, parsed_card: &Option<CardInfo>, outfit: i32, ou
         let mut lists: std::collections::HashMap<String, std::sync::Arc<ChaListCatalog>> = std::collections::HashMap::new();
         let mut seen = std::collections::HashSet::new();
         // A garment-state variant does not extract the hair and accessories (extract_session_from_info).
-        let hair_and_accessories = !crate::state_variant_open();
+        let hair_and_accessories = !crate::state_variant_open() && !crate::looks::only();
         for resolve in card.resolves.iter().filter(|_| hair_and_accessories) {
             if !is_mesh_category(resolve.category_no) { continue; }
             let p = resolve.property.to_ascii_lowercase();
@@ -4534,7 +4532,7 @@ fn lists_stage(game_root: &Path, parsed_card: &Option<CardInfo>, outfit: i32, ou
             };
             items.push((zip_path.cloned(), entry, shake));
         }
-        if let Some(slots) = selected_clothes.as_ref() {
+        if let Some(slots) = selected_clothes.as_ref().filter(|_| !crate::looks::only()) {
             for (kind, slot) in slots.iter().enumerate() {
                 let Some((entry, _, zip_path)) = slot.as_ref() else { continue };
                 if !crate::unity::clothes_kind_visible(kind, &manifest.clothes_states, manifest.shoes_type)
@@ -4567,7 +4565,7 @@ fn lists_stage(game_root: &Path, parsed_card: &Option<CardInfo>, outfit: i32, ou
             items.push((zip, entry, !a.no_shake));
         }
         // The top's sailor/jacket subparts (the subclothes pass).
-        if manifest.clothes_states[0] != 3 {
+        if manifest.clothes_states[0] != 3 && !crate::looks::only() {
             for (_, entry, _, zip_path) in selected_top_subparts.iter().flatten().flatten() {
                 if is_dummy_part(&entry.main_data, Some(&entry.name)) { continue; }
                 let zip = entry.extra.get("__zip").map(PathBuf::from).or_else(|| zip_path.clone());

@@ -2017,15 +2017,18 @@ fn session_cache_write(dir: &Path, key: &str, preview: &[u8], inputs: &str) {
 
 /// The card names OK base library models (`okLb`, written by `--oklib card`).
 pub fn is_library_card(card: &Path) -> bool {
-    let Ok(bytes) = std::fs::read(card) else { return false; };
-    if bytes.len() < 8 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" { return false; }
-    let mut pos = 8usize;
-    while pos + 12 <= bytes.len() {
-        let len = u32::from_be_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
-        let kind = &bytes[pos + 4..pos + 8];
-        if kind == CARD_CHUNK { return true; }
-        if kind == b"IEND" { return false; }
-        pos += 12 + len;
+    // The chunk heads alone: a card with its pack is tens of MB, and every open asks this several times.
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut file) = std::fs::File::open(card) else { return false; };
+    let size = file.metadata().map_or(0, |m| m.len());
+    let mut head = [0u8; 8];
+    if file.read_exact(&mut head).is_err() || &head != b"\x89PNG\r\n\x1a\n" { return false; }
+    let mut pos = 8u64;
+    while pos + 12 <= size {
+        if file.seek(SeekFrom::Start(pos)).is_err() || file.read_exact(&mut head).is_err() { return false; }
+        if &head[4..] == CARD_CHUNK { return true; }
+        if &head[4..] == b"IEND" { return false; }
+        pos += 12 + u64::from(u32::from_be_bytes(head[..4].try_into().unwrap()));
     }
     false
 }
@@ -2638,8 +2641,9 @@ mod installation_choice_tests {
 /// here would hand the card to the library with its zipmods taken away, which is worse than today.
 pub fn open_original_card(game: &Path, card: &Path, outfit: i32) -> Option<Result<crate::session::OkSession, String>> {
     let lib = configured_library()?;
+    if is_library_card(card) { return None; }
     let bytes = std::fs::read(card).ok()?;
-    if is_library_card(card) || crate::portable::png_snapshot(&bytes).ok()?.1.is_some() { return None; }
+    if crate::portable::png_snapshot(&bytes).ok()?.1.is_some() { return None; }
     // Callers showing independent cards pass no game directory (or a configured one that is not installed):
     // the installation named by OK_GAME_ROOT still provides the card's zipmods.
     let game = &installation_for("open", game);

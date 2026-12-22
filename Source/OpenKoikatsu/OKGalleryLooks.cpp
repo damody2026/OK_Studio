@@ -1,0 +1,213 @@
+// 讀卡器：改了臉或身體的種類、位置預設、開關之後，不重新載入模型（使用者 2026-12-23：「臉跟身體的所有設定都不應該重新
+// 載入模型才對」）。卡片已經寫好；這裡在背景只把她的頭和身體再做一次（ok-extract looks.rs，和開卡同一段程式），和畫面上
+// 的她逐部件比，只換不一樣的貼圖與數值。模型、骨架、動作、視線、相機都不動，沒有讀條。真的換了網格的設定（頭型）或
+// 換不了的，才走原來的載入。說明見 Docs/READER_LIVE_EDIT.md。
+#include "OKCharacterController.h"
+#include "OKAppearanceCardJob.h"
+#include "OKReaderUi.h"
+#include "KKPreviewActor.h"
+#include "KKCardWorkspace.h"
+#include "Async/Async.h"
+#include "Dom/JsonObject.h"
+#include "HAL/FileManager.h"
+#include "HAL/PlatformTime.h"
+#include "Misc/Paths.h"
+
+void OKBackgroundWorkerPriority();
+
+namespace
+{
+// Her changed parts, ready to be put on; one at a time, the newest edit's.
+struct FLooks
+{
+	TWeakObjectPtr<AKKPreviewActor> Actor;
+	int32 Serial=0,Load=0;
+	TSharedPtr<FOkSession,ESPMode::ThreadSafe> Now;
+	TArray<int32> Indices;
+	bool bStaged=false;
+	double Begin=0,OpenMs=0,TextureMs=0,StageMs=0,StageMost=0;
+};
+TMap<TWeakObjectPtr<UOKCharacterController>,TSharedPtr<FLooks,ESPMode::ThreadSafe>> GLooks;
+}
+
+bool UOKCharacterController::IsLooksEdit(const TSharedRef<FJsonObject>& Request,bool& bFaceOnly)
+{
+	bFaceOnly=false;
+	const FString Action=Request->GetStringField(TEXT("action"));
+	int32 Known=0,Body=0;
+	const TArray<TSharedPtr<FJsonValue>>* List=nullptr;
+	// Material Editor's rows of the character itself (ObjectType 4): her body and head, never a garment, hair or an accessory.
+	const auto Hers=[](const TSharedPtr<FJsonObject>& Row){double Object=0;return Row&&Row->TryGetNumberField(TEXT("object"),Object)&&int32(Object)==4;};
+	if(Action==TEXT("material_ui_apply"))
+	{
+		const TSharedPtr<FJsonObject>* Change=nullptr;
+		return Request->TryGetObjectField(TEXT("change"),Change)&&Hers(*Change);
+	}
+	if(Action==TEXT("textures_apply"))
+	{
+		if(Request->TryGetArrayField(TEXT("changes"),List))for(const auto& Value:*List){if(!Hers(Value->AsObject()))return false;++Known;}
+		return Known>0;
+	}
+	if(Action!=TEXT("properties_apply"))return false;
+	if(Request->TryGetArrayField(TEXT("edits"),List))for(const auto& Value:*List)
+	{
+		const auto Edit=Value->AsObject();FString Key;
+		if(!Edit||!Edit->TryGetStringField(TEXT("key"),Key)||(!Key.StartsWith(TEXT("face."))&&!Key.StartsWith(TEXT("body.")))||Key==TEXT("face.headId"))return false;
+		++Known;Body+=Key.StartsWith(TEXT("body."));
+	}
+	if(Request->TryGetArrayField(TEXT("ops"),List))for(const auto& Value:*List)
+	{
+		const auto Op=Value->AsObject();FString Name;
+		if(!Op||!Op->TryGetStringField(TEXT("op"),Name)||Name!=TEXT("eye_copy"))return false;
+		++Known;
+	}
+	bFaceOnly=Known>0&&Body==0;
+	return Known>0;
+}
+
+void UOKCharacterController::ShowEditedLooks(const FString& Before,bool bFaceOnly,bool bMaterials)
+{
+	check(IsInGameThread());
+	const bool bHers=Entries.IsValidIndex(SelectedIndex)&&IsValid(PreviewActor)&&PreviewActor->Session.IsOpen()&&PreviewActor->IsSessionLoadComplete()
+		&&PreviewCardPath==Before&&PreviewOutfitIndex==OutfitIndex&&!bLoadInFlight&&!PreviewActor->IsWardrobeStaging();
+	const bool bAgain=bHers||(bLooksBusy&&PreviewCardPath==Before);	// another pick while the last one is still being made
+	if(!bAgain||!IsValid(PreviewActor))
+	{
+		UE_LOG(LogTemp,Display,TEXT("OK looks: she is loaded instead (shown from %s, edited %s, outfit %d of %d, loading %d, actor %d)"),*PreviewCardPath,*Before,PreviewOutfitIndex,OutfitIndex,bLoadInFlight,IsValid(PreviewActor)?PreviewActor->IsSessionLoadComplete():-1);
+		OnLoad3D();return;
+	}
+	const FString Output=Entries[SelectedIndex].Path;
+	// The same character in the same clothes: every list read for the card before is still this card's.
+	for(FString* Of:{&PreviewCardPath,&PropertySource,&AppearanceCatalogPath,&TextureSource,&MaterialCatalogCard,&EyeOverlayCard,
+		&EditorUnknownPluginSectionsCard})if(*Of==Before)*Of=Output;
+	PreviewResourceSignature.Empty();
+	ResetClothingPreviews();	// the outfits warmed ahead have her old face
+	PreviewActor->CancelLooks();
+	const auto Looks=MakeShared<FLooks,ESPMode::ThreadSafe>();
+	Looks->Actor=PreviewActor;Looks->Serial=++LooksSerial;Looks->Load=LoadGeneration;Looks->Begin=FPlatformTime::Seconds();
+	GLooks.Add(this,nullptr);
+	bLooksFaceOnly=bFaceOnly&&(!bLooksBusy||bLooksFaceOnly);	// a pick still being made is in this card too
+	bLooksBusy=true;
+	LooksReplay.Append(LiveUnsaved);
+	const FString Card=bIndependentCards?UKKCardWorkspace::LoadableSourcePath(Output):Output,Root=bIndependentCards?FString():OpenedGameRoot;
+	TArray<uint8> Clothes;Clothes.Append(LoadedClothesStates,9);
+	const int32 Outfit=OutfitIndex;
+	Async(EAsyncExecution::Thread,[Weak=TWeakObjectPtr<UOKCharacterController>(this),Looks,Card,Root,Outfit,Clothes]()
+	{
+		OKBackgroundWorkerPriority();
+		FOkSession::InitBindings();
+		Looks->Now=MakeShared<FOkSession,ESPMode::ThreadSafe>();
+		FString Error;const bool bOpen=Looks->Now->OpenLooks(Root,Card,Outfit,Error,Clothes.GetData());
+		Looks->OpenMs=(FPlatformTime::Seconds()-Looks->Begin)*1000.;
+		AsyncTask(ENamedThreads::GameThread,[Weak,Looks,bOpen,Error]()
+		{
+			auto* G=Weak.Get();
+			if(!G||Looks->Serial!=G->LooksSerial)return;
+			AKKPreviewActor* Her=Looks->Actor.Get();
+			if(Looks->Load!=G->LoadGeneration||!Her||Her!=G->PreviewActor||!Her->Session.IsOpen()){G->bLooksBusy=false;G->LooksReplay.Reset();return;}
+			FString Why=Error;
+			if(!bOpen||!Her->Session.LookChanges(*Looks->Now,G->bLooksFaceOnly,Looks->Indices,Why))
+			{
+				UE_LOG(LogTemp,Display,TEXT("OK looks: she is loaded instead (%s)"),*Why);
+				G->bLooksBusy=false;G->LooksReplay.Reset();G->OnLoad3D();return;
+			}
+			// Their textures are decoded off the game thread, as an open's are.
+			Async(EAsyncExecution::Thread,[Weak,Looks]()
+			{
+				OKBackgroundWorkerPriority();
+				const double At=FPlatformTime::Seconds();
+				if(Looks->Indices.Num())AKKPreviewActor::PrecacheSessionTextures(*Looks->Now,true,true);
+				Looks->TextureMs=(FPlatformTime::Seconds()-At)*1000.;
+				AsyncTask(ENamedThreads::GameThread,[Weak,Looks](){auto* G=Weak.Get();if(G&&Looks->Serial==G->LooksSerial)GLooks.Add(G,Looks);});
+			});
+		});
+	});
+	ReadPropertyRowsAgain();
+	if(bMaterials)ReadMaterialCatalogAgain();
+}
+
+void UOKCharacterController::TickLooks()
+{
+	const auto* Found=GLooks.Find(this);
+	if(!bLooksBusy||!Found||!Found->IsValid())return;
+	const TSharedPtr<FLooks,ESPMode::ThreadSafe> Looks=*Found;
+	AKKPreviewActor* Her=Looks->Actor.Get();
+	if(Looks->Load!=LoadGeneration||!Her||Her!=PreviewActor){GLooks.Remove(this);bLooksBusy=false;LooksReplay.Reset();return;}
+	FString Error;int32 Step=1;
+	const double At=FPlatformTime::Seconds();
+	if(Looks->Indices.IsEmpty())Her->Session.TakeLooks(*Looks->Now,Looks->Indices);	// a kind that looks like the one before
+	else if(!Looks->bStaged)
+	{
+		Looks->bStaged=true;
+		Step=Her->BeginLooks(Looks->Now,Looks->Indices,Error)?0:-1;
+	}
+	else Step=Her->ContinueLooks(Error,.004);
+	const double Ms=(FPlatformTime::Seconds()-At)*1000.;Looks->StageMs+=Ms;Looks->StageMost=FMath::Max(Looks->StageMost,Ms);
+	if(Step==0)return;
+	GLooks.Remove(this);bLooksBusy=false;
+	const TMap<FString,double> Replay=MoveTemp(LooksReplay);LooksReplay.Reset();
+	if(Step<0)
+	{
+		UE_LOG(LogTemp,Warning,TEXT("OK looks: she is loaded instead (%s)"),*Error);
+		OnLoad3D();return;
+	}
+	if(Looks->Indices.IsEmpty())Her->ForgetLiveFace();
+	// Numbers the same edit can hold that are not looks: her shape and how her body moves.
+	Her->Session.ApplyBodyPhysics(Selected.Body.BustSoftness,Selected.Body.BustWeight);
+	if(Selected.Face.ShapeValueFace!=Her->Session.ShapeFace()||Selected.Body.ShapeValueBody!=Her->Session.ShapeBody())Her->ApplyShapes(Selected.Face.ShapeValueFace,Selected.Body.ShapeValueBody);
+	for(const auto& Edit:Replay)Her->SetLiveFace(Edit.Key,Edit.Value);
+	UE_LOG(LogTemp,Display,TEXT("OK looks shown: parts=%d open=%.0f textures=%.0f staged=%.1f most=%.1f total=%.0f ms replayed=%d"),Looks->Indices.Num(),
+		Looks->OpenMs,Looks->TextureMs,Looks->StageMs,Looks->StageMost,(FPlatformTime::Seconds()-Looks->Begin)*1000.,Replay.Num());
+}
+
+void UOKCharacterController::ReadMaterialCatalogAgain()
+{
+	if(!EditorMaterialCatalog||bMaterialCatalogBusy||!Entries.IsValidIndex(SelectedIndex)||MaterialCatalogCard!=Entries[SelectedIndex].Path||MaterialCatalogOutfit!=OutfitIndex)return;
+	auto Request=MakeShared<FJsonObject>();
+	Request->SetStringField(TEXT("action"),TEXT("material_ui"));Request->SetStringField(TEXT("card"),MaterialCatalogCard);Request->SetNumberField(TEXT("outfit"),OutfitIndex);
+	RunAppearanceRequest(Request,[Serial=LooksSerial,Load=LoadGeneration](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Error)
+	{
+		if(Serial!=G->LooksSerial||Load!=G->LoadGeneration)return;
+		if(Data)G->EditorMaterialCatalog=Data;else G->MaterialCatalogCard.Reset();
+		++G->TextureGeneration;
+	},nullptr,true);
+}
+
+void UOKCharacterController::ReadPropertyRowsAgain()
+{
+	if(EditorProperties.IsEmpty()||!Entries.IsValidIndex(SelectedIndex)||PropertySource!=Entries[SelectedIndex].Path||PropertyOutfit!=OutfitIndex||!PendingProperties.IsEmpty())return;
+	const FString Folder=AppearanceWorkFolder(Entries[SelectedIndex].Path),Input=Folder/(FGuid::NewGuid().ToString(EGuidFormats::Digits)+TEXT(".properties.png"));
+	auto Job=MakeShared<FOKAppearanceCardJob,ESPMode::ThreadSafe>(Selected);
+	auto Request=MakeShared<FJsonObject>();
+	Request->SetStringField(TEXT("action"),TEXT("properties"));Request->SetStringField(TEXT("card"),Input);Request->SetNumberField(TEXT("outfit"),OutfitIndex);
+	const FString& Ui=OKReaderUi::Active().Name;
+	Request->SetBoolField(TEXT("maker_defaults"),Ui==TEXT("kk")||Ui==TEXT("kks"));
+	const int32 Serial=LooksSerial,Load=LoadGeneration;
+	RunAppearanceRequest(Request,[Serial,Load,Input](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString&)
+	{
+		IFileManager::Get().Delete(*Input,false,true,true);
+		if(Serial!=G->LooksSerial||Load!=G->LoadGeneration||!Data||!G->PendingProperties.IsEmpty()||G->bPropertyBusy)return;
+		const TArray<TSharedPtr<FJsonValue>>* Rows=nullptr;
+		if(!Data->TryGetArrayField(TEXT("properties"),Rows)||Rows->IsEmpty())return;
+		TMap<FString,TSharedPtr<FJsonObject>> Was;
+		for(const auto& Row:G->EditorProperties)Was.Add(Row->GetStringField(TEXT("key")),Row);
+		TArray<TSharedPtr<FJsonObject>> Next;int32 Moved=0;
+		for(const auto& Value:*Rows)
+		{
+			const auto Row=Value->AsObject();if(!Row)continue;
+			const FString Key=Row->GetStringField(TEXT("key"));
+			const TSharedPtr<FJsonObject> Old=Was.FindRef(Key);
+			// Moved since the card was read: the row says what is on screen.
+			const double* Live=G->LiveUnsaved.Find(Key);if(!Live)Live=G->LiveSaving.Find(Key);
+			if(Live)Row->SetNumberField(TEXT("value"),*Live);
+			if(Old)if(const auto Loaded=Old->Values.FindRef(TEXT("live_loaded")))Row->SetField(TEXT("live_loaded"),Loaded);
+			const auto A=Old?Old->Values.FindRef(TEXT("value")):nullptr,B=Row->Values.FindRef(TEXT("value"));
+			Moved+=!A||!B||!FJsonValue::CompareEqual(*A,*B);
+			Next.Add(Row);
+		}
+		Moved+=Next.Num()!=G->EditorProperties.Num();
+		G->EditorProperties=MoveTemp(Next);
+		UE_LOG(LogTemp,Display,TEXT("OK looks: property rows read again, %d changed"),Moved);
+		if(Moved&&!G->bLiveSaving&&G->LiveUnsaved.IsEmpty())G->RebuildPropertyControls();	// the pages are built again only when a row says something else
+	},Job,true);
+}

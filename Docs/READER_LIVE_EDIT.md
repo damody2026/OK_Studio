@@ -1,6 +1,9 @@
 # 讀卡器的即時編輯
 
 使用者 2026-12-22：「調整妝容位置跟身體參數要反覆讀條是不對的，應該要 2 幀內即時反應」。
+使用者 2026-12-23：「應該臉跟身體的所有設定都不應該重新載入模型才對」。
+
+兩條路：滑桿與顏色**即時改值**（兩幀內），種類、位置預設、開關**換外觀**（約一秒，不讀條、不重載模型，見下面「換外觀」）。
 
 以前捏人頁的滑桿與顏色每改一次就改寫卡片、重新開卡、跑一次讀條。現在拖動時直接改畫面上的人物，放開後在背景寫進工作卡。
 
@@ -25,9 +28,39 @@
 
 時序：一幀之內只收值，幀末（`OnEndFrame`）畫一次最新的，下一幀的 Tick 取用，沒畫完就等（最多 12 ms）。所以高幀率下拖動時幀會變長（約到一次合成的時間）。
 
-即時可改的鍵：`face.baseMakeup.paintLayout／paintColor／cheekColor／lipColor／eyeshadowColor`、`face.moleLayout／moleColor`、`face.lipLineColor`、`face.detailPower／cheekGlossPower／lipGlossPower`、`face.eyebrowColor／eyelineColor`。瞳孔、眼白、高光還是寫卡重開。`live_face.rs` 也認得 `body.skinMainColor／skinSubColor`（只管臉那一半，`AKKPreviewActor::SetLiveFace`）。
+即時可改的鍵：`face.baseMakeup.paintLayout／paintColor／cheekColor／lipColor／eyeshadowColor`、`face.moleLayout／moleColor`、`face.lipLineColor`、`face.detailPower／cheekGlossPower／lipGlossPower`、`face.eyebrowColor／eyelineColor`，以及瞳孔（`face.pupil.*`、`face.pupilX／Y／Width／Height`）、眼白（`face.whiteBaseColor／whiteSubColor`）、高光（`face.hl*`）的顏色、位置與大小。瞳孔與眼白用開卡時的同一個算式重烤，高光是材質數值；視線不中斷。`live_face.rs` 也認得 `body.skinMainColor／skinSubColor`（只管臉那一半，`AKKPreviewActor::SetLiveFace`）。
+
+## 換外觀（種類、位置預設、開關、材質頁裡臉與身體的項目）
+
+以前選一個眼影種類就要重新開卡：模型拆掉重建、讀條、頁面上的滑桿列全部退回「讀取目前角色的可編輯設定…」。
+
+1. 卡片在背景寫好後呼叫 `UOKCharacterController::ShowEditedLooks`（`Source/OpenKoikatsu/OKGalleryLooks.cpp`）。走這條的動作由 `IsLooksEdit` 與 `ApplyAppearanceItem` 的 `section` 判斷：只動臉或身體的才算。
+2. 背景執行緒用 `ok_session_open_looks`（`Tools/ok-extract/src/looks.rs`）開那張卡。它和開卡是**同一段程式**，只是不做頭髮、衣服、飾品。
+3. `ok_session_look_changes` 和畫面上的 session 逐部件比。每個欄位都歸在「外觀」或「網格」，`every_field_is_a_look_or_a_shape` 守著：`SessionPart` 加了欄位沒歸類就失敗。
+4. 有變的部件交給換衣用的分段搭建（`BeginWardrobeStage`，每幀幾毫秒）做出材質，把不同的貼圖與數值抄進她現在的材質（`AKKPreviewActor::TakeStagedLooks`），搭好的東西丟掉。模型、骨架、動作、視線、相機都不動。
+5. 屬性列留在畫面上，背景重讀，值有變才重建頁面。
+
+規矩：
+
+- 身體的 `_AlphaMask` 是衣服決定的，換外觀時留用畫面上的那張。
+- 抄之前先確認每個材質都有對應的位置，缺一個就整個不換、改走載入，log 寫 `OK looks: she is loaded instead (原因)`。
+- 格子點選之後，縮圖沿用已有的（`AppearanceThumbPaths`），標題用新項目的名字（`PickedAppearance`），不重讀目錄。
+- 等待期間滑桿照樣能拖，換上新外觀後重放（`LooksReplay`）。
+- 雙齒（`cf_O_canine`）在讀卡器裡一律先建好、藏起來，開關只切顯示。
+
+仍要載入的：
+
+| 設定 | 原因 |
+|---|---|
+| 頭型（`face.headId`） | 換的是另一個網格 |
+| 改皮膚時，身上的衣服照抄身體材質（`ChaCopyBodyMaterial`） | 衣服也要跟著變 |
+| 第一次改身體種類，而 OK 卡自帶的身體網格和安裝目錄裡的不同（例 `klara.png`，8387 與 8302 頂點） | 改過的卡是用安裝目錄的資料開的，身體是另一個網格；載入過一次之後就不再載入。只改臉不受影響（臉的改動不比身體） |
+| 材質頁把臉或身體換成另一類 shader 或混合方式 | 要另一種材質 |
 
 ## 量測與測試
+
+- 換外觀：`Tools\lua\lua.exe Tools\tests\reader_looks_smoke.lua`（24 個種類與預設、雙齒、前景、複製左右眼；最後完整重開，臉與身體的每張貼圖、每個材質數值都要一樣）。`--reverse` 換頭型，「沒有載入」必須失敗。
+- 換外觀的 Rust 比對：`cargo test --release --lib looks:: -- --include-ignored`（`OK_LIVE_CARDS`、`OK_TEST_GAME_ROOT`）。反面：`OK_LOOKS_REVERSE=1`。
 
 - 整套守門：`Tools\lua\lua.exe Tools\tests\reader_live_edit_smoke.lua`（自己開讀卡器、量完關掉；先領 slot）。`--reverse` 是反面，`--fps 0` 不限幀。
 - 畫面訊號：`OK live face shown: edit=… asked_frame=… shown_frame=… frames=…`。`shown_frame` 是像素上傳之後真正開始繪製的那個畫面的幀號，由 view extension 在繪製執行緒記下。

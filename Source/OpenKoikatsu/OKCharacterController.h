@@ -214,11 +214,26 @@ public:
  bool LiveFaceEdit(const FString& Key,double Value,bool bFinal);	// OKGalleryLiveFace.cpp
  bool LiveBodyEdit(const FString& Key,double Value,bool bFinal);	// OKGalleryLiveBody.cpp
  bool CanLiveEdit() const;
+ TSharedPtr<FJsonValue> LiveLoadedValue(const FString& Key) const;	// what the row was read with, once a live edit moved it
  // Before anything that reads or replaces the card: true when live values are not on it yet, and Then runs once they
  // are (its FString is why they could not be written, empty when they were). False: nothing waits, go on.
  bool DeferForLiveEdits(TFunction<void(UOKCharacterController*,const FString&)> Then);
  void DropLiveEdits();	// 還原到載入時的狀態
  void TickLiveEdit();
+	// The card was written again with a setting of her face or body (`Before`: the card she is shown from): only what it
+	// changes of her is made and put on, behind the picture (OKGalleryLooks.cpp). Where that cannot be, she is loaded.
+	void ShowEditedLooks(const FString& Before,bool bFaceOnly,bool bMaterials=false);	// bMaterials: what the material page lists changed too
+	void ReadMaterialCatalogAgain();
+	void TickLooks();
+	void ReadPropertyRowsAgain();	// the page keeps the rows it has until the new ones are there
+	static bool IsLooksEdit(const TSharedRef<class FJsonObject>& Request,bool& bFaceOnly);	// bFaceOnly: nothing of her body in it
+	void PickedAppearance(const FString& Target,const FString& Item);	// what the pages say she has now, without reading the catalogue again
+	TMap<FString,FString> AppearanceThumbPaths;	// item -> its picture's file: a page built again shows its pictures at once
+	bool bLooksFaceOnly=false;
+	bool bLooksWriting=false;	// the card is being written for ShowEditedLooks: her sliders go on, their values are put on again after
+	bool bLooksBusy=false;
+	int32 LooksSerial=0;
+	TMap<FString,double> LooksReplay;	// live values moved meanwhile: the new looks do not have them
 	void PrepareLiveEdit(const FString& Key);	// a page with this slider is up: what a drag needs is made ready
 	TWeakObjectPtr<AKKPreviewActor> LiveFailedOn;
  void StartLiveSave();
