@@ -325,7 +325,13 @@ if pid then
       if not floor then
         return false, "no part floor for " .. win(card) .. ": measure one run of this card and write its number into PART_FLOORS (Tools/tests/package_reader_smoke.lua)"
       end
-      local passed, said = smoke.no_part_left_out(logs, true, args.material_root ~= "" and args.material_root or nil, floor)
+      -- The floor is asked of the character on the screen, by asking the reader: the newest build in the log can be her
+      -- next undress state, built hidden in the background (alice: 77, while she stands there with 82).
+      -- parts_len is the session's part count, which is what the log line prints (drawn_parts_num is one less on alice).
+      local out, repro = call("reader_call", { action = "state" })
+      local shown = tonumber(out:match('"parts_len"%s*:%s*(%d+)'))
+      if not shown then return false, "the reader did not say how many parts the character on the screen has: " .. out:gsub("%s+", " "):sub(1, 160), repro end
+      local passed, said = smoke.no_part_left_out(logs, true, args.material_root ~= "" and args.material_root or nil, floor, shown)
       said = said .. " (" .. settle_said .. ")"
       if min_parts then said = said .. " -- floor from --min-parts: local debugging only, not an integration pass" end
       return passed, said

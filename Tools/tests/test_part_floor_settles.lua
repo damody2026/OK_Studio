@@ -25,8 +25,8 @@ local function log_with(passes)
 end
 
 local failures = 0
-local function case(what, passes, floor, want_pass)
-  local got, said = smoke.no_part_left_out(log_with(passes), true, nil, floor)
+local function case(what, passes, floor, want_pass, shown)
+  local got, said = smoke.no_part_left_out(log_with(passes), true, nil, floor, shown)
   if got ~= want_pass then
     failures = failures + 1
     io.write(("FAIL  %s: wanted %s, got %s -- %s\n"):format(what, tostring(want_pass), tostring(got), said))
@@ -41,6 +41,12 @@ case("a short pass before the settled one is not a failure", { 83, 82, 82 }, 82,
 case("a card that settles under the floor still fails", { 83, 82, 77 }, 82, false)
 -- And the floor still bites when every pass is short (the resource gate off, 2026-12-08).
 case("every pass short still fails", { 3, 3 }, 82, false)
+-- Her next undress states are built hidden and log the same line (2026-12-22, alice): the one on the screen counts.
+case("a background undress state after the shown one is not a failure", { 83, 82, 77 }, 82, true, 82)
+-- The reverse: SHE is short, whatever fuller builds the log has around her.
+case("the character on the screen being short still fails", { 83, 77, 82 }, 82, false, 77)
+-- A number no build made is not about this walk's character.
+case("a shown count no build made is not judged as a pass", { 83, 82 }, 82, false, 90)
 -- No floor asked for: the gate only reports.
 case("no floor still passes", { 3 }, nil, true)
 

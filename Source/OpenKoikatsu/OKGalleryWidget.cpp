@@ -3457,9 +3457,11 @@ void UOKCharacterController::UpdateGaze()
     if(PreviewActor && GazeSliders.Num()==3)
         PreviewActor->SetEyeGaze(GazeSliders[0]->GetValue(),GazeSliders[1]->GetValue(),GazeSliders[2]->GetValue());
 }
-void UOKCharacterController::OnGazeLeft(float Value) { if(GazeSliders.Num()==3) {GazeSliders[0]->SetValue(Value);UpdateGaze();} }
-void UOKCharacterController::OnGazeRight(float Value) { if(GazeSliders.Num()==3) {GazeSliders[1]->SetValue(Value);UpdateGaze();} }
-void UOKCharacterController::OnGazeVertical(float Value) { if(GazeSliders.Num()==3) {GazeSliders[2]->SetValue(Value);UpdateGaze();} }
+// RefreshFaceControls fills the sliders from her eyes, which is not the user moving them: unguarded, the first one
+// ended the camera look and wrote its passing angle into the gaze, at every language switch (2026-12-22).
+void UOKCharacterController::OnGazeLeft(float Value) { if(!bSuppressFaceControls&&GazeSliders.Num()==3) {GazeSliders[0]->SetValue(Value);UpdateGaze();} }
+void UOKCharacterController::OnGazeRight(float Value) { if(!bSuppressFaceControls&&GazeSliders.Num()==3) {GazeSliders[1]->SetValue(Value);UpdateGaze();} }
+void UOKCharacterController::OnGazeVertical(float Value) { if(!bSuppressFaceControls&&GazeSliders.Num()==3) {GazeSliders[2]->SetValue(Value);UpdateGaze();} }
 void UOKCharacterController::OnForceBlink()
 {
     if (!PreviewActor) return;
