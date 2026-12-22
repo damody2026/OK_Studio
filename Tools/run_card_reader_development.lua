@@ -120,6 +120,13 @@ local function main()
   local exe, module = stage_exe or editor_exe, stage_exe
   if not stage_exe then
     editor.ensure(root, engine, { build = not o.nobuild and not o.dryrun })
+    -- The screen's words and the rules come from Tools/ok-rules' DLL, which the Unreal targets do not build: after a merge
+    -- the editor was new and the DLL was four days old, and the KK / KKS 原文 showed Traditional Chinese (2026-12-22).
+    -- A no-op when up to date (as the street launcher does). A running game holds a copy, so it is not in the way.
+    if not o.nobuild and not o.dryrun and proc.which("cargo") then
+      local r = proc.run({ "cargo", "build", "--release", "--quiet", "-j", "8" }, { cwd = path.join(root, "Tools/ok-rules"), capture = true })
+      if not r.ok then io.write("Game rules build failed; using the previous build if there is one\n") end
+    end
     local manifest = path.join(root, "Binaries/Win64/UnrealEditor.modules")
     for _, f in ipairs({ project, exe, manifest }) do
       if not path.is_file(f) then error("Missing launch dependency: " .. f, 0) end

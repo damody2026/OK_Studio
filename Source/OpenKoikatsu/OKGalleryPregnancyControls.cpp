@@ -107,6 +107,9 @@ void UOKCharacterController::RefreshPregnancyLabels()
  if(PregnancyEnabledLabel)PregnancyEnabledLabel->SetText(FText::FromString(OKReaderT(TEXT("reader.preg.enable"))));
  if(!PregnancyPreset||PregnancyPreset->GetOptionCount()==0)return;
  const int32 Row=FMath::Max(PregnancyPreset->GetSelectedIndex(),0);
+ // Filling the list again is not a choice: without this the row chosen again ran OnPregnancyPreset and wrote that preset
+ // (inflationSize 40) over what her card says -- every language or 中文／原文 switch gave her a belly (2026-12-22).
+ TGuardValue<bool> Syncing(bSyncingBoneControls,true);
  PregnancyPreset->ClearOptions();
  for(const auto& Preset:OKPregnancyPresets)PregnancyPreset->AddOption(OKReaderT(Preset.LabelId));
  PregnancyPreset->SetSelectedIndex(FMath::Min(Row,PregnancyPreset->GetOptionCount()-1));
