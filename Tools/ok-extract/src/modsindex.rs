@@ -260,6 +260,15 @@ pub fn installed_db(mods_dir: &Path) -> Option<Arc<Db>> {
     installed_indexes().write().unwrap_or_else(|e| e.into_inner()).entry(key).or_insert(hit).clone()
 }
 
+/// The signature (every archive's path, size and time) the reader's own index of this installation was built from;
+/// `None` when this process prepared none.
+pub(crate) fn installed_signature(mods_dir: &Path) -> Option<String> {
+    if !installation_managed(mods_dir) { return None; }
+    let db = installed_db(mods_dir)?;
+    let conn = db.conn.lock().unwrap_or_else(|e| e.into_inner());
+    conn.query_row("SELECT value FROM meta WHERE key='installation_signature'", [], |r| r.get(0)).ok()
+}
+
 fn installation_signature(mods_dir: &Path, zips: &[PathBuf]) -> std::io::Result<String> {
     use sha2::{Digest, Sha256};
     let mut ordered: Vec<_> = zips.iter().collect();
@@ -1521,8 +1530,28 @@ pub fn classify(game_root: &Path, guid: &str) -> Unplaced {
     if let Some(db) = for_tree(&game_root.join("mods")).or_else(active) {
         if let Some((kind, by)) = db.migration(&key) { return Unplaced::Migrated { kind, by }; }
     }
-    if crate::mods::uncensor_guid_known(game_root, guid) { return Unplaced::UncensorPart; }
+    if uncensor_part_known(game_root, guid) { return Unplaced::UncensorPart; }
     Unplaced::Missing
+}
+
+/// The archives of this installation that declare a `StripAll` migration, for `mods::strip_all_guids` to read; `None`
+/// when no index was built from it (then every manifest is read).
+pub(crate) fn strip_all_archives(mods_dir: &Path) -> Option<Vec<PathBuf>> {
+    let db = for_tree(mods_dir).filter(|_| built_from(mods_dir))?;
+    let conn = db.conn.lock().unwrap_or_else(|e| e.into_inner());
+    let mut st = conn.prepare_cached("SELECT DISTINCT a.id, a.path FROM migration m JOIN archive a ON a.id = m.archive \
+        WHERE m.kind = 'StripAll' COLLATE NOCASE ORDER BY a.id").ok()?;
+    let rows = st.query_map([], |r| r.get::<_, String>(1)).ok()?;
+    rows.map(|rel| rel.ok().map(|rel| mods_dir.join(rel))).collect()
+}
+
+/// Whether an id is an UncensorSelector part, without listing an installation: the index's table of them, then the
+/// library's own recorded packs. Asking the installation (`uncensor_guid_known(game_root, ..)`) listed its whole
+/// `mods/` twice, before the open's view was up, on every card naming a mod that is not installed (2026-12-22).
+fn uncensor_part_known(game_root: &Path, guid: &str) -> bool {
+    if !crate::mods::uncensor_archives_for_guid(game_root, guid).is_empty() { return true; }
+    let library = crate::oklib::active_dir();
+    crate::mods::uncensor_guid_known(library.as_deref().unwrap_or(game_root), guid)
 }
 
 /// Report an id the GUID index could not place, as what it is. Returns whether it is a real gap.

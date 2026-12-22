@@ -295,6 +295,9 @@ int32_t ok_part_outline_enabled(OkSession* s, int32_t part);
 /* Keyword returns 1 enabled, 0 disabled, -1 absent/invalid material. */
 /* Complete source metadata JSON; query null/0 then copy, -1 invalid/capacity. */
 int32_t ok_part_material_metadata(OkSession* s,int32_t part,uint8_t* out,int32_t cap);
+/* An 8-bit RGBA PNG as BGRA8 rows into `out` (`cap` must be width*height*4). 1 decoded; 0 not such a PNG, damaged, or
+   another size: decode it another way. No session; any thread. */
+int32_t ok_decode_png_bgra(const uint8_t* bytes,int32_t len,uint8_t* out,int32_t cap);
 /* Why this part has no material -- ask BEFORE drawing it. 0 nothing said (it has one, or this answer was recorded
    by a build older than 2026-12-17); 1 the renderer lists none; 2 it lists a null reference (0:0); 3 it lists one
    we could not resolve (its dependency bundle is not installed here). 1 and 2 are the asset's author saying "draw

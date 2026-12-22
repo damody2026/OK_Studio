@@ -1175,7 +1175,10 @@ fn read_png_dictionary(bytes:&[u8])->Option<PngDictionary>{
     }
     // Last valid PNG for a duplicate ID wins, as before. Only final values
     // acquire ownership; bindings to one ID share the same immutable PNG.
-    Some(pngs.into_iter().map(|(id,bytes)|(id,std::sync::Arc::new(unity_load_image_png(bytes)))).collect())
+    // Each on its own (2026-12-22): a picture with a gamma chunk is decoded, corrected and encoded again, and a card with
+    // forty of them spent 560-650 ms here on one thread before its open began.
+    use rayon::prelude::*;
+    Some(pngs.into_par_iter().map(|(id,bytes)|(id,std::sync::Arc::new(unity_load_image_png(bytes)))).collect())
 }
 
 /// Exponent Unity's `ImageConversion.LoadImage` raises a PNG's colour channels to, or `None` when it leaves them.
@@ -2659,8 +2662,13 @@ pub fn parse_card_outfit(path: &Path, outfit: i32) -> Result<CardInfo, String> {
     // read and parsed once while its length and time stay the same. The Studio state is applied to each copy.
     use std::sync::Mutex;
     static PARSED: Mutex<Vec<((std::path::PathBuf, u64, std::time::SystemTime, i32), CardInfo)>> = Mutex::new(Vec::new());
-    let stamp = crate::gamefs::metadata(path).ok().and_then(|m| Some((path.to_path_buf(), m.len(), m.modified().ok()?, outfit)));
-    let hit = stamp.as_ref().and_then(|key| PARSED.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, _)| k == key).map(|(_, info)| info.clone()));
+    let stamp = card_stamp(path).map(|(p, len, time)| (p, len, time, outfit));
+    // An original card's view has just read every outfit of it (`parse_card_all_outfits`): that parse, not another. Its
+    // open used to read the card and its MaterialEditor pictures a second time, 560-650 ms for a 40 MB card
+    // (星街彗星, March 7th, 兔田佩克拉; 2026-12-22).
+    let read = card_stamp(path).and_then(|s| LAST_ALL.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        .filter(|(k, _)| *k == s).and_then(|(_, all)| all.iter().find(|(o, _)| *o == outfit).map(|(_, info)| info.clone())));
+    let hit = read.or_else(|| stamp.as_ref().and_then(|key| PARSED.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, _)| k == key).map(|(_, info)| info.clone())));
     let mut info = match hit {
         Some(info) => info,
         None => {
@@ -2678,6 +2686,12 @@ pub fn parse_card_outfit(path: &Path, outfit: i32) -> Result<CardInfo, String> {
     Ok(info)
 }
 
+/// (file, length, write time): what a remembered parse of a card is good for.
+type CardStamp = (std::path::PathBuf, u64, std::time::SystemTime);
+fn card_stamp(path: &Path) -> Option<CardStamp> { let m = crate::gamefs::metadata(path).ok()?; Some((path.to_path_buf(), m.len(), m.modified().ok()?)) }
+/// The outfits `parse_card_all_outfits` read last, one card's, before the Studio state is applied.
+static LAST_ALL: std::sync::Mutex<Option<(CardStamp, Vec<(i32, CardInfo)>)>> = std::sync::Mutex::new(None);
+
 /// **Every outfit of a card, from one read of its file.** What `parse_card_outfit` gives for outfit 0..count, one
 /// after another -- the same parser with the same switches, the Studio state applied to each -- but the file is read
 /// once and the MaterialEditor PNG dictionary (the bulk of a large card) is decoded once and shared. Asked outfit by
@@ -2686,18 +2700,21 @@ pub fn parse_card_outfit(path: &Path, outfit: i32) -> Result<CardInfo, String> {
 /// view's `card_zipmods` asks every outfit, and it is asked three times per open).
 pub(crate) fn parse_card_all_outfits(path: &Path) -> Result<Vec<CardInfo>, String> {
     let _spot = crate::profile::spot("parse_card_all_outfits");
+    let stamp = card_stamp(path);
+    let kept = stamp.as_ref().and_then(|s| LAST_ALL.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(k, _)| k == s).map(|(_, all)| all.clone()));
+    if let Some(all) = kept { return Ok(all.into_iter().map(|(_, mut info)| { crate::studio_status::apply(&mut info); info }).collect()); }
     let data = crate::gamefs::read(path).map_err(|e| format!("read card: {e}"))?;
     let mut cache = PngDictionaryCache::default();
     let first = parse_card_bytes_mode_cached(&data, 0, true, Some(&mut cache))?;
     let count = first.coordinate_count.max(1);
     let mut all = Vec::with_capacity(count as usize);
-    all.push(first);
+    all.push((0, first));
     // An outfit that does not parse is left out, as the per-outfit loops did (`let Ok(..) else { continue }`).
     for outfit in 1..count as i32 {
-        if let Ok(info) = parse_card_bytes_mode_cached(&data, outfit, true, Some(&mut cache)) { all.push(info); }
+        if let Ok(info) = parse_card_bytes_mode_cached(&data, outfit, true, Some(&mut cache)) { all.push((outfit, info)); }
     }
-    for info in &mut all { crate::studio_status::apply(info); }
-    Ok(all)
+    if let Some(s) = stamp { *LAST_ALL.lock().unwrap_or_else(|e| e.into_inner()) = Some((s, all.clone())); }
+    Ok(all.into_iter().map(|(_, mut info)| { crate::studio_status::apply(&mut info); info }).collect())
 }
 
 pub(crate) fn parse_card_bytes(data: &[u8], outfit: i32) -> Result<CardInfo, String> {
@@ -3508,11 +3525,18 @@ mod all_outfits_tests {
         let mut cards: Vec<_> = std::fs::read_dir(&dir).expect("card folder").flatten().map(|e| e.path())
             .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("png"))).collect();
         cards.sort();
-        let (mut checked, mut multi) = (0, 0);
+        let (mut checked, mut multi, mut shared) = (0, 0, 0);
         for card in &cards {
             let Ok(all) = super::parse_card_all_outfits(card) else { continue };
+            // The open that follows takes this very parse: its pictures are the same ones, not a second decode.
+            let opened = super::parse_card_outfit(card, 0).expect("the same card opens");
+            for (key, png) in &all[0].me_tex {
+                assert!(std::sync::Arc::ptr_eq(png, &opened.me_tex[key]), "{}: {key:?} was decoded again", card.display());
+                shared += 1;
+            }
+            let data = std::fs::read(card).unwrap();
             for (outfit, info) in all.iter().enumerate() {
-                let one = super::parse_card_outfit(card, outfit as i32).expect("the same card parses one by one");
+                let one = super::parse_card_bytes(&data, outfit as i32).expect("the same card parses one by one");
                 // `Debug` of the whole card cannot be compared byte for byte -- its HashMaps (`ksox` among them) list
                 // their entries in a different order on every parse -- and on a large card it runs to a gigabyte. So:
                 // what the caller reads, in a fixed order (the outfit, its resolves, every id slot the compatibility
@@ -3525,6 +3549,7 @@ mod all_outfits_tests {
             checked += 1;
             if all.len() > 1 { multi += 1; }
         }
+        assert!(shared > 0, "no card here has a Material Editor picture");
         assert!(checked > 0 && multi > 0, "nothing compared in {} ({checked} cards, {multi} with several outfits)", dir.display());
         println!("all_outfits: {checked} cards, {multi} with several outfits, identical");
     }

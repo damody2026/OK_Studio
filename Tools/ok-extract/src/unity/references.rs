@@ -51,7 +51,7 @@ fn script_classes(file: &SerializedFile) -> HashMap<i64, String> {
         .iter()
         .filter(|o| o.type_id == 115)
         .filter_map(|info| {
-            let obj = UnityObject::from_serialized_file(file, info).ok()?;
+            let obj = file.scene_object(info).ok()?;
             // m_Name is an asset label, not a managed type identity.
             let class = obj.class.properties().get("m_ClassName")?.as_str()?;
             Some((info.path_id, class.to_owned()))
@@ -77,7 +77,7 @@ pub(crate) fn resolve(
         let mut scripts=Scripts { classes:local[index].iter().map(|(id,name)|
             (PPtr {file:0,path:*id},name.clone())).collect() };
         let wanted: HashSet<_>=file.objects.iter().filter(|o|o.type_id==114).filter_map(|info| {
-            let obj=UnityObject::from_serialized_file(file,info).ok()?;
+            let obj=file.scene_object(info).ok()?;
             PPtr::read(obj.class.properties().get("m_Script")?).filter(|p|p.file>0)
         }).collect();
         for pointer in wanted {

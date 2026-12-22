@@ -2738,10 +2738,16 @@ pub(crate) fn extract_session_from_info(
                     }
                 }
             }
+            let active_shoe_kind = if manifest.shoes_type == 0 || card.clothes_ids.len() <= 8 { 7 } else { 8 };
             let Some((entry, guid, zip_path)) = picked.cloned() else {
+                // Shoes the card wears and this open could not place (their mod is not installed): she still wears
+                // shoes, of a name nobody knows. Said here, because this is the answer: looking again after the open
+                // is what read the whole mods tree (`mmdd::populate_session_shoe_meta`, 2026-12-22).
+                if kind == active_shoe_kind {
+                    active_shoe_meta = crate::mmdd::unplaced_shoe_meta(card, outfit, kind);
+                }
                 continue;
             };
-            let active_shoe_kind = if manifest.shoes_type == 0 || card.clothes_ids.len() <= 8 { 7 } else { 8 };
             if !is_dummy_part(&entry.main_data, Some(&entry.name)) {
                 clothes_state_present[kind] = true;
             }
@@ -3633,6 +3639,7 @@ pub(crate) fn extract_session_from_info(
         mmdd_world_lock: false,
         mmdd_face_bone_dirty: false,
         active_shoe_meta,
+        shoe_meta_known: true,
         card_path: None,
         wardrobe_body_mask: None,
         wardrobe_quick_settle: false,

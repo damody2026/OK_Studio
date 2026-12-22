@@ -451,7 +451,10 @@ pub(crate) fn strip_all_guids(mods:&Path)->Arc<HashSet<String>> {
     // base library's recorded tree cannot be canonicalized or watched, so that cache never published and every
     // open rescanned all zipmods (~0.25 s); its archives cannot change while the library is active, so key it by
     // the zip list signature (and what a mounted card pack adds under mods/) instead.
-    if mods.canonicalize().is_ok() { return migration_cache::get(mods,read_strip_all_guids); }
+    if mods.canonicalize().is_ok() {
+        if let Some(archives)=crate::modsindex::strip_all_archives(mods) { return strip_all_guids_of(mods,&archives); }
+        return migration_cache::get(mods,read_strip_all_guids);
+    }
     use std::sync::Mutex;
     static MEMO: Mutex<Vec<(String, Arc<HashSet<String>>)>> = Mutex::new(Vec::new());
     let kk = mods.parent().is_some_and(crate::is_kk_installation);
@@ -463,6 +466,29 @@ pub(crate) fn strip_all_guids(mods:&Path)->Arc<HashSet<String>> {
     memo.retain(|(k, _)| *k != key);
     if memo.len() >= 8 { memo.remove(0); }
     memo.push((key, value.clone()));
+    value
+}
+
+/// `strip_all_guids` when an index names the few archives that declare a StripAll: only those are read, by the same
+/// rule. Reading the manifest of every archive instead ran for ~40 s behind the opens of a reader's first minutes
+/// (the picker's warm-up, `appearance::catalog_cache::migrations_work`): each archive an open's gate refused also took a
+/// backtrace, 5,645 of them in one run, and the cards opened meanwhile were slower for it (2026-12-22).
+/// `physical_index_read`: a card opening on another thread hides nothing of this from us, as for the index itself.
+fn strip_all_guids_of(mods:&Path,archives:&[PathBuf])->Arc<HashSet<String>> {
+    use std::sync::Mutex;
+    static MEMO:Mutex<Vec<(String,Arc<HashSet<String>>)>>=Mutex::new(Vec::new());
+    let kk=mods.parent().is_some_and(crate::is_kk_installation);
+    let mut key=format!("{} kk={kk}",mods.display());
+    for p in archives {
+        let m=std::fs::metadata(p).ok();
+        key.push_str(&format!("\n{}|{}|{:?}",p.display(),m.as_ref().map_or(0,|m|m.len()),m.and_then(|m|m.modified().ok())));
+    }
+    if let Some((_,hit))=MEMO.lock().unwrap_or_else(|e|e.into_inner()).iter().find(|(k,_)|*k==key) {return hit.clone();}
+    let value:HashSet<String>=crate::gamefs::physical_index_read(||archives.iter().flat_map(|p|zipmod_migrations(p,kk).0.strip_all).collect());
+    let value=Arc::new(value);
+    let mut memo=MEMO.lock().unwrap_or_else(|e|e.into_inner());
+    if memo.len()>=8 {memo.remove(0);}
+    memo.push((key,value.clone()));
     value
 }
 
@@ -606,6 +632,30 @@ mod migration_tests {
         eprintln!("STRIPBESIDE later={} truth={}",later.len(),truth.len());
         assert!(!truth.is_empty(),"the installation has StripAll migrations, or this checks nothing");
         assert_eq!(*later,truth,"the StripAll list kept what an original card's open hid while it was worked out in the background");
+    }
+    /// The StripAll list of an indexed installation is the one reading every manifest gives, and it reads only the
+    /// archives the index names. Reverse: take the `strip_all_archives` branch out of `strip_all_guids`.
+    ///   cargo test --release --lib -- --ignored --nocapture an_indexed_installations_strip_all_list
+    #[test]
+    #[ignore="reads every manifest of the installation (OK_TEST_GAME_ROOT)"]
+    fn an_indexed_installations_strip_all_list_reads_only_the_archives_that_declare_one() {
+        let mods=crate::test_support::game_path("").join("mods");
+        assert!(mods.is_dir(),"{}",mods.display());
+        crate::modsindex::prepare_installation(&mods,false).expect("the installation's index");
+        let _no_open=crate::oklib::library_reads_of_no_open();
+        crate::gamefs::watch_root(Some(&mods));
+        let t=std::time::Instant::now();
+        let list=super::strip_all_guids(&mods);
+        let (ms,opened)=(t.elapsed().as_secs_f64()*1000.,crate::gamefs::watched_real_opens());
+        crate::gamefs::watch_root(None);
+        let named=crate::modsindex::strip_all_archives(&mods).map_or(0,|a|a.len());
+        let archives=super::all_zipmods(&mods).len();
+        let truth=crate::gamefs::physical_index_read(||super::read_strip_all_guids(&mods).0);
+        println!("STRIPINDEX list={} truth={} named={named} opened={opened} of {archives} ms={ms:.1}",list.len(),truth.len());
+        assert!(!truth.is_empty(),"the installation has StripAll migrations, or this checks nothing");
+        assert_eq!(*list,truth);
+        assert!(named>0&&named<archives/10,"the index names the few that declare one: {named} of {archives}");
+        assert!(opened<=named,"opened {opened} archives for the {named} the index names");
     }
     #[test]fn tree_scan_places_a_migrate_all_legacy_guid() {
         use std::io::Write;
@@ -1723,6 +1773,17 @@ fn collect_zipmods_checked(root: &Path) -> std::io::Result<(Vec<PathBuf>,bool)> 
     collect_zipmods_walk(root)
 }
 
+/// How many times this process walked an installation's real `mods/` while a base library was active (the reader, the
+/// packaged game): the walk an open must never do. A library's own `mods/` is recorded, not walked on disk.
+pub(crate) static INSTALLATION_WALKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+fn note_installation_walk(root: &Path) {
+    if crate::oklib::active_dir().is_none() || !root.file_name().is_some_and(|n| n.eq_ignore_ascii_case("mods")) || !root.is_dir()
+        || root.parent().is_some_and(|p| p.join("oklib.json").is_file()) { return; }
+    INSTALLATION_WALKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let who = if crate::oklib::is_outside_opens() { "a thread of no open" } else { "an open's thread, or one after it" };
+    crate::profile::line(format!("OKMODS WHOLE TREE WALK {} by {who} (OK_TREE_TRACE=1 names the caller)", root.display()));
+}
+
 /// OK_TREE_TRACE=1: who walks a whole mods tree, and who opens many archives (the ok_extract frames of the stack,
 /// once per distinct stack). Finds what still reads every mod when an original card opens.
 pub(crate) fn tree_trace(what: &str) {
@@ -1755,6 +1816,7 @@ fn collect_zipmods_walk(root: &Path) -> std::io::Result<(Vec<PathBuf>,bool)> {
 /// Docs/CARD_OPEN_PERF_20261117.md).
 fn collect_zipmods_walk_stat(root: &Path) -> std::io::Result<(Vec<(PathBuf, ZipStat)>,bool)> {
     tree_trace(&format!("walk {}", root.display()));
+    note_installation_walk(root);
     let mut out = Vec::new();
     let mut trackable=true;
     fn rec(dir: &Path, out: &mut Vec<(PathBuf, ZipStat)>,trackable:&mut bool) -> std::io::Result<()> {

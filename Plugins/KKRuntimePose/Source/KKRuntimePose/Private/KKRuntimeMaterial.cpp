@@ -97,6 +97,55 @@ FORCEINLINE void WriteResizedPixel(uint8* Out,const double Mean[4],bool Decode){
  }else for(int32 C=0;C<3;++C)Out[C]=uint8(FMath::Clamp(FMath::FloorToInt(Mean[C]*255.+1e-7),0,255));
  Out[3]=uint8(FMath::Clamp(FMath::FloorToInt(Mean[3]*255.+1e-7),0,255));
 }
+/// The sRGB byte of a linear value, exactly as `FLinearColor::ToFColorSRGB` gives it, from the 255 values where that
+/// byte changes (found once, by bisection of the engine's own function) instead of a conversion per channel.
+struct FLinearToSRGBByte{
+ float From[257];uint8 Near[4097];bool bKeepsBytes=true;
+ static uint8 Engine(float V){return FLinearColor(V,V,V,1).ToFColorSRGB().R;}
+ FLinearToSRGBByte(){
+  From[0]=-1.f;From[256]=2.f;
+  for(int32 B=1;B<256;++B){
+   uint32 Low=0,High=0x3f800000u; // the bits of 0.f and 1.f: between them, larger bits are larger floats
+   while(Low<High){const uint32 Mid=Low+(High-Low)/2;float V;FMemory::Memcpy(&V,&Mid,4);if(Engine(V)>=B)High=Mid;else Low=Mid+1;}
+   FMemory::Memcpy(&From[B],&Low,4);}
+  for(int32 I=0;I<=4096;++I)Near[I]=Engine(float(I)/4096.f);
+  for(int32 I=0;I<256;++I)bKeepsBytes&=(*this)(float(SRGBToLinearTable()[I]))==I;
+ }
+ FORCEINLINE uint8 operator()(float V)const{
+  int32 B=Near[FMath::Clamp(int32(V*4096.f),0,4096)];
+  while(B>0&&V<From[B])--B;
+  while(V>=From[B+1])++B;
+  return uint8(B);}
+};
+const FLinearToSRGBByte& LinearToSRGBByte(){static const FLinearToSRGBByte T;return T;}
+/// The first step of a picture larger than `OKRuntimeTextureMaxSide` (1024 in the reader): 4096 to 1024 is one box of
+/// 4x4, not two of 2x2, so it went through the general box and was nearly all of the mip time (秋无际's 502 Mtexel,
+/// 2.3 s over the lanes; 2026-12-22). Every box is whole texels of weight 1 and a power of two of them.
+void ResizeWholeBoxes(const FKKRuntimeTextureMip& A,FKKRuntimeTextureMip& B,int32 KX,int32 KY,bool Decode){
+ const uint32 Shift=FMath::FloorLog2(uint32(KX))+FMath::FloorLog2(uint32(KY));const double InvArea=1./double(1ull<<Shift);
+ const double* Linear=SRGBToLinearTable().GetData();const FLinearToSRGBByte& Byte=LinearToSRGBByte();
+ const int64 Row=int64(A.Width)*4;
+ for(int32 Y=0;Y<B.Height;++Y){
+  const uint8* Rows=A.BGRA.GetData()+int64(Y)*KY*Row;uint8* Out=B.BGRA.GetData()+int64(Y)*B.Width*4;
+  for(int32 X=0;X<B.Width;++X,Out+=4){
+   const uint8* Box=Rows+int64(X)*KX*4;
+   uint32 First;FMemory::Memcpy(&First,Box,4);bool Flat=Byte.bKeepsBytes;
+   for(int32 J=0;J<KY&&Flat;++J){const uint8* P=Box+J*Row;uint32 Differs=0;
+    for(int32 I=0;I<KX;++I){uint32 T;FMemory::Memcpy(&T,P+I*4,4);Differs|=T^First;}
+    Flat=Differs==0;}
+   if(Flat){FMemory::Memcpy(Out,&First,4);continue;}
+   if(Decode){
+    double S0=0,S1=0,S2=0;uint64 Alpha=0;
+    for(int32 J=0;J<KY;++J){const uint8* P=Box+J*Row;for(int32 I=0;I<KX;++I,P+=4){S0+=Linear[P[0]];S1+=Linear[P[1]];S2+=Linear[P[2]];Alpha+=P[3];}}
+    Out[0]=Byte(float(S0*InvArea));Out[1]=Byte(float(S1*InvArea));Out[2]=Byte(float(S2*InvArea));Out[3]=uint8(Alpha>>Shift);
+   }else{
+    uint64 S[4]={};
+    for(int32 J=0;J<KY;++J){const uint8* P=Box+J*Row;for(int32 I=0;I<KX;++I,P+=4)for(int32 C=0;C<4;++C)S[C]+=P[C];}
+    for(int32 C=0;C<4;++C)Out[C]=uint8(S[C]>>Shift);
+   }
+  }
+ }
+}
 /// A step whose box lands on whole source texels: each axis shrinks by exactly 1 or 2, so every covered texel has
 /// weight 1 and the area is that product. Every step of a mip chain with even dimensions is one of these, and it is
 /// where a card's time goes (a 2048² chain is ~5.6 M output pixels, and the general box spends four double divisions
@@ -105,19 +154,32 @@ FORCEINLINE void WriteResizedPixel(uint8* Out,const double Mean[4],bool Decode){
 FKKRuntimeTextureMip ResizeAligned(const FKKRuntimeTextureMip& A,int32 Width,int32 Height,int32 KX,int32 KY,bool Decode){
  const TArray<double>& SRGBToLinear=SRGBToLinearTable();
  FKKRuntimeTextureMip B;B.Width=Width;B.Height=Height;B.BGRA.SetNumUninitialized(B.Width*B.Height*4);
- // The area is 1, 2 or 4, so its reciprocal is exact in IEEE754 and `x*(1/Area)` is `x/Area` to the bit -- four
- // divisions per output pixel were the rest of this loop's time once the weights were gone. Multiplying by a
- // reciprocal is bit-exact only for these powers of two, which is why the general path below keeps dividing.
- const double InvArea=1./(double(KX)*double(KY));
- for(int32 Y=0;Y<Height;++Y)for(int32 X=0;X<Width;++X){
-  double Sum[4]={};
-  for(int32 DY=0;DY<KY;++DY){
-   const uint8* Row=&A.BGRA[(((Y*KY+DY)*A.Width)+X*KX)*4];
-   for(int32 DX=0;DX<KX;++DX){const uint8* P=Row+DX*4;
-    for(int32 C=0;C<4;++C)Sum[C]+=C<3&&Decode?SRGBToLinear[P[C]]:double(P[C])/255.;}
+ if(KX>2||KY>2){ResizeWholeBoxes(A,B,KX,KY,Decode);return B;}
+ // The area is 1, 2 or 4. A channel kept as it is encoded averages in integers: `floor(sum/area/255*255+1e-7)` is the
+ // sum shifted, for every sum there is. A linear average is taken in doubles in the same order as the general box,
+ // and its byte read from the table above. (2026-12-22: 秋无际's 502 Mtexel, 2.6 s of mip chains over the lanes.)
+ const int32 Shift=(KX==2?1:0)+(KY==2?1:0);const double InvArea=1./double(1<<Shift);
+ const double* Linear=SRGBToLinear.GetData();const FLinearToSRGBByte& Byte=LinearToSRGBByte();
+ const int32 DX=KX==2?4:0;
+ for(int32 Y=0;Y<Height;++Y){
+  const uint8* R0=A.BGRA.GetData()+int64(Y*KY)*A.Width*4;const uint8* R1=KY==2?R0+int64(A.Width)*4:R0;
+  uint8* Out=B.BGRA.GetData()+int64(Y)*Width*4;
+  for(int32 X=0;X<Width;++X,Out+=4){
+   const uint8* P=R0+int64(X)*KX*4;const uint8* Q=R1+int64(X)*KX*4;
+   if(KX==2&&KY==2){
+    // Four equal texels average to themselves (`bKeepsBytes`: for every byte): most of a large garment picture.
+    uint32 T[4];FMemory::Memcpy(T,P,8);FMemory::Memcpy(T+2,Q,8);
+    if(Byte.bKeepsBytes&&((T[0]^T[1])|(T[0]^T[2])|(T[0]^T[3]))==0){FMemory::Memcpy(Out,T,4);continue;}
+    if(Decode)for(int32 C=0;C<3;++C)Out[C]=Byte(float((((Linear[P[C]]+Linear[P[C+4]])+Linear[Q[C]])+Linear[Q[C+4]])*InvArea));
+    else for(int32 C=0;C<3;++C)Out[C]=uint8((uint32(P[C])+P[C+4]+Q[C]+Q[C+4])>>2);
+    Out[3]=uint8((uint32(P[3])+P[7]+Q[3]+Q[7])>>2);
+   }else{
+    const uint8* S=KY==2?Q:P+DX;const bool Two=Shift==1;
+    for(int32 C=0;C<4;++C){
+     if(C<3&&Decode)Out[C]=Byte(float((Two?Linear[P[C]]+Linear[S[C]]:Linear[P[C]])*InvArea));
+     else Out[C]=uint8((uint32(P[C])+(Two?S[C]:0))>>Shift);}
+   }
   }
-  const double Mean[4]={Sum[0]*InvArea,Sum[1]*InvArea,Sum[2]*InvArea,Sum[3]*InvArea};
-  WriteResizedPixel(&B.BGRA[(Y*Width+X)*4],Mean,Decode);
  }
  return B;
 }
@@ -184,13 +246,26 @@ bool MipMatchesItsOwnSize(const FKKRuntimeTextureMip& M)
 thread_local int32 GGeneralBoxLevels=0;
 
 FKKRuntimeTextureMip Resize(const FKKRuntimeTextureMip& A,const FKKRuntimeTextureSettings& S,int32 Width,int32 Height){
- const int32 KX=A.Width==Width?1:(A.Width==Width*2?2:0),KY=A.Height==Height?1:(A.Height==Height*2?2:0);
+ // How many whole source texels one of the target's takes, when that is a power of two (0: the general box).
+ auto Whole=[](int32 From,int32 To){const int32 K=To>0?From/To:0;return K>0&&K<=256&&To*K==From&&FMath::IsPowerOfTwo(K)?K:0;};
+ const int32 KX=Whole(A.Width,Width),KY=Whole(A.Height,Height);
  if(KX&&KY&&!SlowMips())return ResizeAligned(A,Width,Height,KX,KY,S.SRGB&&!S.EncodedMips);
  ++GGeneralBoxLevels;
  return ResizeGeneral(A,S,Width,Height);
 }
 }
 
+bool OKDecodePngFast(const uint8* Bytes,int32 Length,TArray<uint8>& BGRA,int32& Width,int32& Height){
+ // OK_UE_PNG=1: the engine's image wrapper for every PNG, as before 2026-12-22 (the A/B switch and the way back).
+ static const bool bEngine=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_UE_PNG"))==TEXT("1");
+ // An 8-bit RGBA PNG only (IHDR: size at 16, depth at 24, colour type at 25, interlace at 28): what a session writes.
+ if(bEngine||Length<33||Bytes[0]!=0x89||Bytes[1]!='P'||Bytes[24]!=8||Bytes[25]!=6||Bytes[28]!=0)return false;
+ const uint32 W=(uint32(Bytes[16])<<24)|(uint32(Bytes[17])<<16)|(uint32(Bytes[18])<<8)|Bytes[19],H=(uint32(Bytes[20])<<24)|(uint32(Bytes[21])<<16)|(uint32(Bytes[22])<<8)|Bytes[23];
+ if(!W||!H||uint64(W)*H*4>OKRuntimeTextureDecodeLimit||uint64(W)*H*4>uint64(MAX_int32))return false;
+ BGRA.SetNumUninitialized(int32(W*H*4));
+ if(ok_decode_png_bgra(Bytes,Length,BGRA.GetData(),BGRA.Num())!=1){BGRA.Reset();return false;}
+ Width=int32(W);Height=int32(H);return true;
+}
 void OKForceSlowRuntimeMips(bool bSlow){SlowMipsOverride.store(bSlow?1:0,std::memory_order_relaxed);}
 void OKResetSlowRuntimeMipsOverride(){SlowMipsOverride.store(-1,std::memory_order_relaxed);}
 
@@ -249,6 +324,7 @@ bool PrepareSharedRuntimeTexture(const FString& Key,const FString& Hash,const ui
  const double DecodeBegan=FPlatformTime::Seconds();
  // PNG, or ok-extract's raw LZ4 container (OK_RAW_TEXTURES=1).
  if(OKIsRawTexture(Bytes,Length)){if(!OKDecodeRawTexture(Bytes,Length,M.BGRA,Width,Height)){Error=TEXT("Runtime raw texture invalid");return false;}}
+ else if(OKDecodePngFast(Bytes,Length,M.BGRA,Width,Height)){}
  else{
  // A worker still preparing when the game quits finds the image module already unloaded: it stops, the scene is gone.
  auto* Images=IsEngineExitRequested()?nullptr:FModuleManager::GetModulePtr<IImageWrapperModule>(TEXT("ImageWrapper"));

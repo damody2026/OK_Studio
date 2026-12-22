@@ -438,8 +438,12 @@ fn prefetch_entries_with(game_root: &Path, items: Vec<(Option<PathBuf>, ListEntr
             let id = prefetch_item_id(zip.as_deref(), &entry, shake);
             if store.contains_key(&id) { continue; }
             let (slot, keys): (PrefetchSlot, PrefetchKeys) = Default::default();
+            // A garment's pictures are decoded after its meshes are handed over: a slot of their own, so the open waits
+            // for that work too before it ends (`clear_entry_prefetch`).
+            let pictures: Option<PrefetchSlot> = is_garment(&entry).then(Default::default);
+            if let Some(p) = &pictures { store.insert(format!("pictures|{id}"), (p.clone(), Default::default())); }
             store.insert(id, (slot.clone(), keys.clone()));
-            jobs.push((slot, keys, zip, entry, shake));
+            jobs.push((slot, keys, zip, entry, shake, pictures));
         }
         });
     }
@@ -496,10 +500,14 @@ fn prefetch_entries_with(game_root: &Path, items: Vec<(Option<PathBuf>, ListEntr
             set_thread_background(background);
             loop {
                 let Some(group) = queue.lock().unwrap_or_else(|e| e.into_inner()).pop_front() else { break };
-                for (slot, keys, zip, entry, shake) in group {
-                    if check_preempted().is_err() {
-                        *slot.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(None);
+                for (slot, keys, zip, entry, shake, pictures) in group {
+                    let hand_over = |slot: &PrefetchSlot, result| {
+                        *slot.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
                         slot.1.notify_all();
+                    };
+                    if check_preempted().is_err() {
+                        hand_over(&slot, None);
+                        if let Some(p) = &pictures { hand_over(p, None); }
                         continue;
                     }
                     PREFETCH_WORKER.with(|w| w.set(true));
@@ -510,10 +518,18 @@ fn prefetch_entries_with(game_root: &Path, items: Vec<(Option<PathBuf>, ListEntr
                     let t_item = std::time::Instant::now();
                     let result = (!held).then(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(||
                         meshes_for_entry_shake(&game_root, zip.as_deref(), &entry, shake))).ok()).flatten();
+                    // (not while a card pack is recorded: the pack keeps the queries the open itself runs)
+                    let extra = pictures.is_some() && !crate::oklib::recording_card_pack();
+                    if extra { let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prefetch_garment_facts(&game_root, zip.as_deref(), &entry))); }
                     PREFETCH_WORKER.with(|w| w.set(false));
                     if profile_enabled() { crate::profile::line(format!("ok-extract: PROFILE prefetch item {} {} {:.1}ms", entry.main_ab, entry.main_data, t_item.elapsed().as_secs_f64() * 1e3)); }
-                    *slot.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
-                    slot.1.notify_all();
+                    hand_over(&slot, result);
+                    if let Some(p) = &pictures {
+                        if extra && check_preempted().is_ok() {
+                            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prefetch_garment_textures(&game_root, &entry)));
+                        }
+                        hand_over(p, None);
+                    }
                 }
                 // Recording a card pack keeps every cache as it was (the pack records the queries that run).
                 if !crate::oklib::recording_card_pack() { crate::unity::release_thread_bundle_cache(); }
@@ -542,6 +558,10 @@ pub(crate) struct OpenMeshShare {
     slots: std::sync::Mutex<std::collections::HashMap<(u64, i64), MeshSlot>>,
     /// This open's entry keys (`entry_sql_key`): the first thread to ask works one out, the others wait for it.
     sql_keys: std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<std::sync::OnceLock<String>>>>,
+    /// What the helpers learned of each garment besides its meshes (`GarmentFacts`).
+    garments: std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<GarmentFacts>>>,
+    /// The parsed files of the bundles this open reads (`unity::SharedFiles`).
+    pub(crate) files: crate::unity::OpenFiles,
 }
 pub(crate) type MeshSlot = std::sync::Arc<(std::sync::Mutex<MeshSlotState>, std::sync::Condvar)>;
 pub(crate) struct MeshSlotState { phase: MeshPhase, waiters: usize }
@@ -566,7 +586,7 @@ impl MeshShareScope {
 impl Drop for MeshShareScope { fn drop(&mut self) { let prev = self.0.take(); OPEN_MESH_SHARE.with(|c| *c.borrow_mut() = prev); } }
 
 impl OpenMeshShare {
-    fn new() -> Self { Self { slots: Default::default(), sql_keys: Default::default() } }
+    fn new() -> Self { Self { slots: Default::default(), sql_keys: Default::default(), garments: Default::default(), files: Default::default() } }
     /// Claims every id of `bundle` nobody has asked for yet (the caller decodes and publishes them) and hands back the
     /// slots of the others, registered as waited for.
     pub(crate) fn claim(&self, bundle: u64, ids: &[i64]) -> (MeshClaim, Vec<(i64, MeshSlot)>) {
@@ -1053,6 +1073,34 @@ pub(crate) fn apply_dynamic_bone_editor(meshes: &mut [ExtractedMesh], card: &Car
     }
 }
 
+/// What `apply_clothes_options` asks of a garment's bundle.
+pub(crate) struct GarmentFacts { groups: crate::unity::ClothesOptionGroups, meshes: Option<crate::unity::GarmentMeshes> }
+fn garment_facts(bytes: &crate::unity::SourceBytes, entry: &ListEntry) -> GarmentFacts {
+    let groups = crate::unity::clothes_option_groups(bytes, &entry.main_data);
+    let named = groups.opt.iter().chain(&groups.sleeves).any(|g| !g.is_empty());
+    let meshes = if named { crate::unity::parse_bundle_ref(bytes).garment_meshes(&entry.main_data) } else { None };
+    GarmentFacts { groups, meshes }
+}
+fn garment_facts_key(zip: Option<&Path>, entry: &ListEntry) -> String { format!("{zip:?}|{}|{}", entry.main_ab, entry.main_data) }
+fn garment_facts_of_open(zip: Option<&Path>, entry: &ListEntry) -> Option<std::sync::Arc<GarmentFacts>> {
+    open_mesh_share()?.garments.lock().unwrap_or_else(|e| e.into_inner()).get(&garment_facts_key(zip, entry)).cloned()
+}
+/// A prefetch helper's extra work for a garment it just decoded, while its bundle is still parsed on that thread: the
+/// answers `apply_clothes_options` wants (kept in the open's table) ...
+fn prefetch_garment_facts(game_root: &Path, zip: Option<&Path>, entry: &ListEntry) {
+    let (Some(share), Some(shared)) = (open_mesh_share(), accessory_bundle_shared(game_root, zip, entry)) else { return };
+    let facts = std::sync::Arc::new(garment_facts(&shared.0, entry));
+    share.garments.lock().unwrap_or_else(|e| e.into_inner()).insert(garment_facts_key(zip, entry), facts);
+}
+/// ... and the pictures its create bake starts from. Only the decode is wanted: it is kept by content for the process
+/// (`png_transform_cache`), so the bake finds it whichever source it takes the picture from.
+fn prefetch_garment_textures(game_root: &Path, entry: &ListEntry) {
+    for (main, mask) in crate::catalog_textures::CLOTHES_CREATE_KEYS {
+        for key in [main, mask] { let _ = crate::catalog_textures::clothes_list_png(game_root, entry, key, &[], &[]); }
+    }
+}
+fn is_garment(entry: &ListEntry) -> bool { (105..=112).contains(&entry.category_no) }
+
 /// `ChaControl.DrawOption`／`DrawSode` on a worn garment: the renderers under `objOpt01/02` show when that option is not
 /// hidden, those under `objSleeves0{n+1}` only for the card's sleeve type. Turning a group off drops the meshes whose
 /// renderers all sit under it; turning on a group the prefab ships inactive (the other sleeves) adds its meshes from
@@ -1068,7 +1116,9 @@ pub(crate) fn apply_clothes_options(
 ) {
     let hide = card.clothes_hide_opt.get(kind).copied().unwrap_or([false; 2]);
     let Some(shared) = accessory_bundle_shared(game_root, zip, entry) else { return };
-    let groups = crate::unity::clothes_option_groups(&shared.0, &entry.main_data);
+    // Worked out by the prefetch helper that decoded this garment, where there was one.
+    let facts = garment_facts_of_open(zip, entry).unwrap_or_else(|| std::sync::Arc::new(garment_facts(&shared.0, entry)));
+    let groups = &facts.groups;
     let mut wanted: Vec<(&[i64], bool)> = vec![(&groups.opt[0], !hide[0]), (&groups.opt[1], !hide[1])];
     if kind == 0 {
         for (i, g) in groups.sleeves.iter().enumerate() { wanted.push((g, i as i32 == card.sleeves_type)); }
@@ -1081,7 +1131,8 @@ pub(crate) fn apply_clothes_options(
     let removed = before - meshes.len();
     let shown: std::collections::HashSet<i64> = meshes.iter().flat_map(|m| m.renderer_ids.iter().copied()).collect();
     let mut added = 0;
-    if on.iter().any(|id| !shown.contains(id)) {
+    let missing: std::collections::HashSet<i64> = on.iter().filter(|id| !shown.contains(id)).copied().collect();
+    if !missing.is_empty() && facts.meshes.as_ref().is_none_or(|m| m.could_add(entry.category_no, &missing)) {
         let (bytes, source_zip) = (&shared.0, shared.1.clone());
         let parsed = crate::unity::parse_bundle_ref(bytes);
         let (mut extra, _) = parsed.meshes_for_maindata_including_disabled_with_category(&entry.main_data, entry.category_no);
@@ -1137,6 +1188,63 @@ pub(crate) fn meshes_for_accessory_entry_prefab(
 }
 
 #[cfg(test)]
+mod shortcut_tests {
+    use super::*;
+    use std::collections::HashSet;
+    /// The three answers an open now takes from less than the whole bundle (2026-12-22) are the whole bundle's: a
+    /// texture's name and wrap from the head of its object, "does this bundle hold the prefab" from its container, and
+    /// "would the disabled objects add an option mesh" from the node table. Cards: OK_RULE_CARDS, a file of paths.
+    ///   cargo test --release --lib -- --ignored --nocapture answers_from_part_of_a_bundle
+    #[test]
+    #[ignore = "reads the installation (OK_TEST_GAME_ROOT) and the cards listed in OK_RULE_CARDS"]
+    fn answers_from_part_of_a_bundle_are_the_whole_bundles() {
+        let game = crate::test_support::game();
+        let list = std::fs::read_to_string(std::env::var("OK_RULE_CARDS").expect("OK_RULE_CARDS")).unwrap();
+        crate::modsindex::prepare_installation(&game.join("mods"), false).expect("the installation's index");
+        let mut zips: std::collections::BTreeSet<PathBuf> = Default::default();
+        for card in list.lines().map(|l| l.trim_start_matches('\u{feff}').trim()).filter(|l| !l.is_empty()) {
+            let Ok(card) = crate::card::parse_card_outfit(Path::new(card), 0) else { continue };
+            let wanted: HashSet<String> = card.resolves.iter().filter(|r| (105..=112).contains(&r.category_no)).map(|r| r.mod_id.clone()).collect();
+            if !wanted.is_empty() { zips.extend(crate::mods::find_guids(&game.join("mods"), Some(&wanted)).into_values()); }
+        }
+        let (mut bundles, mut textures, mut names, mut garments, mut adds) = (0, 0, 0, 0, 0);
+        let sources: Vec<(PathBuf, ListEntry)> = zips.iter().take(60).flat_map(|zip| crate::list::zipmod_catalog(zip).by_id.values()
+            .filter(|e| is_garment(e) && !e.main_data.is_empty()).take(3).map(|e| (zip.clone(), e.clone())).collect::<Vec<_>>()).collect();
+        for (zip, entry) in &sources {
+            {
+                let Some((_, bytes)) = crate::mods::zipmod_one_unity3d_source(zip, &entry.main_ab) else { continue };
+                bundles += 1;
+                let parsed = crate::unity::parse_bundle_uncached(bytes.clone());
+                textures += parsed.compare_texture_heads(40);
+                // Ask before the directory exists: that is the shortcut; then the directory itself.
+                let mut ask: Vec<String> = vec![entry.main_data.clone(), entry.main_data.to_ascii_uppercase(), "no_such_prefab".into(), String::new()];
+                ask.extend(crate::unity::parse_bundle_uncached(bytes.clone()).prefab_directory().objects.iter().flatten().take(60).cloned());
+                let quick: Vec<bool> = ask.iter().map(|n| parsed.contains_prefab(n)).collect();
+                let whole = parsed.prefab_directory();
+                for (n, q) in ask.iter().zip(quick) { assert_eq!(q, whole.contains(n), "{} {n}", zip.display()); names += 1; }
+                assert_eq!(crate::unity::prefab_node_names(&bytes, &entry.main_data), crate::unity::prefab_node_names_whole(&bytes, &entry.main_data),
+                    "{} {}", zip.display(), entry.main_data);
+                let facts = garment_facts(&bytes, entry);
+                let Some(meshes) = &facts.meshes else { continue };
+                assert!(!meshes.could_add(entry.category_no, &HashSet::from([1])), "a renderer the prefab has not");
+                let (all, _) = parsed.meshes_for_maindata_including_disabled_with_category(&entry.main_data, entry.category_no);
+                for id in facts.groups.opt.iter().chain(&facts.groups.sleeves).flatten() {
+                    let decoded = all.iter().any(|m| m.renderer_ids.contains(id));
+                    let could = meshes.could_add(entry.category_no, &HashSet::from([*id]));
+                    // (`could` may say yes to a mesh that then fails to decode; it must never say no to one that does not)
+                    assert!(could || !decoded, "{} {} renderer {id}", zip.display(), entry.main_data);
+                    if could != decoded { println!("SHORTCUT could but did not: {} {} {id}", zip.display(), entry.main_data); }
+                    adds += usize::from(decoded);
+                }
+                garments += 1;
+            }
+        }
+        println!("SHORTCUT bundles={bundles} textures={textures} names={names} garments={garments} option renderers decoded={adds}");
+        assert!(bundles > 10 && textures > 50 && names > 200 && garments > 2 && adds > 2);
+    }
+}
+
+#[cfg(test)]
 mod background_prefetch_tests {
     use super::*;
     use std::sync::atomic::Ordering::SeqCst;
@@ -1155,8 +1263,15 @@ mod background_prefetch_tests {
             set_thread_background(true);
             FOREGROUND_OPENS.fetch_add(1, SeqCst);
             prefetch_entries_with(&root, vec![(None, entry, true)], true);
-            let slots: Vec<PrefetchSlot> = ENTRY_PREFETCH.with(|c| c.borrow().as_ref().map(|s| s.values().map(|(s, _)| s.clone()).collect()).unwrap_or_default());
-            assert_eq!(slots.len(), 1, "the item was handed to a helper");
+            // A garment has a second slot, for its pictures: it has to be answered as well, or the open waits forever.
+            let (pictures, slots): (Vec<_>, Vec<_>) = ENTRY_PREFETCH.with(|c| c.borrow().as_ref().map(|s| s.iter().map(|(id, (s, _))| (id.clone(), s.clone())).collect::<Vec<_>>())
+                .unwrap_or_default()).into_iter().partition(|(id, _)| id.starts_with("pictures|"));
+            let slots: Vec<PrefetchSlot> = slots.into_iter().map(|(_, s)| s).collect();
+            assert_eq!((slots.len(), pictures.len()), (1, 1), "the item was handed to a helper");
+            for (_, slot) in &pictures {
+                let mut done = slot.0.lock().unwrap();
+                while done.is_none() { done = slot.1.wait(done).unwrap(); }
+            }
             let answer = {
                 let mut done = slots[0].0.lock().unwrap();
                 while done.is_none() { done = slots[0].1.wait(done).unwrap(); }
@@ -1235,7 +1350,8 @@ mod background_prefetch_tests {
             prefetch_entries_with(&root, vec![(None, item(1), true), (None, item(2), true)], false);
             let at_start = SQL_KEYS_WORKED_OUT.with(|c| c.get()) - before;
             // The helpers' keys reach the asker: each slot's keys are the asker's own.
-            let held: Vec<(PrefetchSlot, PrefetchKeys)> = ENTRY_PREFETCH.with(|c| c.borrow().as_ref().map(|s| s.values().cloned().collect()).unwrap_or_default());
+            let held: Vec<(PrefetchSlot, PrefetchKeys)> = ENTRY_PREFETCH.with(|c| c.borrow().as_ref()
+                .map(|s| s.iter().filter(|(id, _)| !id.starts_with("pictures|")).map(|(_, v)| v.clone()).collect()).unwrap_or_default());
             assert_eq!(held.len(), 2, "both items were handed to helpers");
             for (slot, _) in &held {
                 let mut done = slot.0.lock().unwrap();

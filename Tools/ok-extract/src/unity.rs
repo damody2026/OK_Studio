@@ -991,6 +991,7 @@ fn scan_clothes_subtree(
 
     // 型别只看 metadata，不反序列化任何物件 ⇒ 便宜。
     let type_of: HashMap<i64, i32> = ser.objects.iter().map(|o| (o.path_id, o.type_id)).collect();
+    let by_id: HashMap<i64, &unity_asset_binary::asset::ObjectInfo> = ser.objects.iter().rev().map(|o| (o.path_id, o)).collect();
 
     let roots_by_name = prefab_asset_roots(ser);
     let want = prefab_name.to_ascii_lowercase();
@@ -1015,7 +1016,8 @@ fn scan_clothes_subtree(
     let mut tf_children: HashMap<i64, Vec<i64>> = HashMap::new();
     let mut tf_father: HashMap<i64, i64> = HashMap::new();
     let mut mono: Vec<i64> = Vec::new();
-    let info_of = |id: i64| ser.objects.iter().find(|o| o.path_id == id);
+    // (a search of the whole object table per node before 2026-12-22: a thousand nodes times a hundred thousand objects)
+    let info_of = |id: i64| by_id.get(&id).copied();
 
     // 从根的 GameObject 出发，走它的 Transform 的 `m_Children`。
     let mut stack: Vec<i64> = roots.clone();
@@ -1139,16 +1141,11 @@ pub fn clothes_renderer_map<B: BundleInput + ?Sized>(bytes: &B, prefab_name: &st
     crate::oklib::memo_bytes(bytes.bundle_bytes(),"clothes_renderer_map",prefab_name,||clothes_renderer_map_unity(bytes,prefab_name))
 }
 fn clothes_renderer_map_unity<B: BundleInput + ?Sized>(bytes: &B, prefab_name: &str) -> Option<ClothesRendererMap> {
-    // Lazily: the serialized files' metadata, objects read when used (installed bundles reach 1.7 GB).
-    let bundle = Arc::new(load_bundle_source(bytes.to_source(), false).ok()?);
     let want = prefab_name.to_ascii_lowercase();
     let want_trim = prefab_name.trim_start_matches("p_").to_ascii_lowercase();
-    for node in &bundle.nodes {
-        let file = unity_asset_binary::bundle::BundleFileInfo::new(node.name.clone(), node.offset, node.size);
-        let Ok(ser) = parse_shared_serialized(BundleFileBytes { bundle: bundle.clone(), file }) else {
-            continue;
-        };
-        let graph = clothes_graph(content_key(bytes.bundle_bytes()), &node.name, prefab_name, &ser);
+    for (node, ser) in node_files(bytes.to_source()) {
+        let ser = &*ser;
+        let graph = clothes_graph(content_key(bytes.bundle_bytes()), &node, prefab_name, ser);
         let (scripts, go_names, tf_go, tf_children) =
             (&graph.scripts, &graph.go_names, &graph.tf_go, &graph.tf_children);
         let mut go_tf: HashMap<i64, i64> = HashMap::new();
@@ -1266,13 +1263,11 @@ fn clothes_option_groups_unity<B: BundleInput + ?Sized>(bytes: &B, prefab_name: 
     // GameObjects and Transforms, and this query's own pass. `clothes_renderer_map` and `copy_body_material_targets`
     // repeat the first two over the same bundle (2026-11-24, Docs/CARD_OPEN_PERF_20261117.md).
     let _spot = crate::profile::spot("clothes groups: whole");
-    let bundle = { let _s = crate::profile::spot("clothes bundle: load"); Arc::new(load_bundle_source(bytes.to_source(), false).ok()?) };
     let want = prefab_name.to_ascii_lowercase();
     let want_trim = prefab_name.trim_start_matches("p_").to_ascii_lowercase();
-    for node in &bundle.nodes {
-        let file = unity_asset_binary::bundle::BundleFileInfo::new(node.name.clone(), node.offset, node.size);
-        let Ok(ser) = parse_shared_serialized(BundleFileBytes { bundle: bundle.clone(), file }) else { continue };
-        let graph = clothes_graph(content_key(bytes.bundle_bytes()), &node.name, prefab_name, &ser);
+    for (node, ser) in node_files(bytes.to_source()) {
+        let ser = &*ser;
+        let graph = clothes_graph(content_key(bytes.bundle_bytes()), &node, prefab_name, ser);
         let (scripts, go_names, tf_go, tf_children) =
             (&graph.scripts, &graph.go_names, &graph.tf_go, &graph.tf_children);
         let go_tf: HashMap<i64, i64> = tf_go.iter().map(|(tf, go)| (*go, *tf)).collect();
@@ -1341,15 +1336,12 @@ pub fn copy_body_material_targets<B: BundleInput + ?Sized>(bytes: &B, prefab_nam
     crate::oklib::memo_bytes_optional(bytes.bundle_bytes(), "copy_body_material_targets", prefab_name, || copy_body_material_targets_unity(bytes, prefab_name))
 }
 fn copy_body_material_targets_unity<B: BundleInput + ?Sized>(bytes: &B, prefab_name: &str) -> Vec<(i64, i32)> {
-    let Ok(bundle) = load_bundle_source(bytes.to_source(), false) else { return Vec::new() };
-    let bundle = Arc::new(bundle);
     let want = prefab_name.to_ascii_lowercase();
     let want_trim = prefab_name.trim_start_matches("p_").to_ascii_lowercase();
     let mut out = Vec::new();
-    for node in &bundle.nodes {
-        let file = unity_asset_binary::bundle::BundleFileInfo::new(node.name.clone(), node.offset, node.size);
-        let Ok(ser) = parse_shared_serialized(BundleFileBytes { bundle: bundle.clone(), file }) else { continue };
-        let graph = clothes_graph(content_key(bytes.bundle_bytes()), &node.name, prefab_name, &ser);
+    for (node, ser) in node_files(bytes.to_source()) {
+        let ser = &*ser;
+        let graph = clothes_graph(content_key(bytes.bundle_bytes()), &node, prefab_name, ser);
         let (scripts, go_names, tf_go, tf_father) = (&graph.scripts, &graph.go_names, &graph.tf_go, &graph.tf_father);
         let mut parent_go: HashMap<i64, i64> = HashMap::new();
         for (tf, go) in tf_go {
@@ -1403,15 +1395,12 @@ pub fn foreground_render_queues_recorded<B: BundleInput + ?Sized>(bytes: &B, pre
     crate::oklib::memo_bytes_recorded(bytes.bundle_bytes(), "foreground_render_queues", prefab_name, || foreground_render_queues_unity(bytes, prefab_name))
 }
 fn foreground_render_queues_unity<B: BundleInput + ?Sized>(bytes: &B, prefab_name: &str) -> Vec<(String, Vec<(i32, i32, i32)>)> {
-    let Ok(bundle) = load_bundle_source(bytes.to_source(), false) else { return Vec::new() };
-    let bundle = Arc::new(bundle);
     let want = prefab_name.to_ascii_lowercase();
     let want_trim = prefab_name.trim_start_matches("p_").to_ascii_lowercase();
     let mut out: Vec<(String, Vec<(i32, i32, i32)>)> = Vec::new();
-    for node in &bundle.nodes {
-        let file = unity_asset_binary::bundle::BundleFileInfo::new(node.name.clone(), node.offset, node.size);
-        let Ok(ser) = parse_shared_serialized(BundleFileBytes { bundle: bundle.clone(), file }) else { continue };
-        let graph = clothes_graph(content_key(bytes.bundle_bytes()), &node.name, prefab_name, &ser);
+    for (node, ser) in node_files(bytes.to_source()) {
+        let ser = &*ser;
+        let graph = clothes_graph(content_key(bytes.bundle_bytes()), &node, prefab_name, ser);
         let (scripts, go_names, tf_go, tf_father) = (&graph.scripts, &graph.go_names, &graph.tf_go, &graph.tf_father);
         let mut parent_go: HashMap<i64, i64> = HashMap::new();
         for (tf, go) in tf_go {
@@ -1467,16 +1456,10 @@ fn clothes_blend_shape_defs_unity<B: BundleInput + ?Sized>(
     bytes: &B,
     prefab_name: &str,
 ) -> Vec<crate::card_plugins::ClothesBlendShapeSlot> {
-    let Some(bundle) = load_bundle_source(bytes.to_source(), false).ok().map(Arc::new) else {
-        return Vec::new();
-    };
     let want = prefab_name.to_ascii_lowercase();
     let want_trim = prefab_name.trim_start_matches("p_").to_ascii_lowercase();
-    for node in &bundle.nodes {
-        let file = unity_asset_binary::bundle::BundleFileInfo::new(node.name.clone(), node.offset, node.size);
-        let Ok(ser) = parse_shared_serialized(BundleFileBytes { bundle: bundle.clone(), file }) else {
-            continue;
-        };
+    for (node, ser) in node_files(bytes.to_source()) {
+        let ser = &*ser;
         let mut scripts: HashMap<i64, String> = HashMap::new();
         for info in ser.objects_of_type(115) {
             if let Ok(obj) = ser.scene_object(&info) {
@@ -1604,7 +1587,49 @@ pub fn prefab_node_names(bytes: &[u8], prefab_name: &str) -> std::collections::B
 pub fn prefab_node_names_recorded(bytes: &[u8], prefab_name: &str) -> Option<std::collections::BTreeSet<String>> {
     crate::oklib::memo_bytes_recorded(bytes,"prefab_node_names",prefab_name,||prefab_node_names_unity(bytes,prefab_name))
 }
+/// Objects read when used, and kept with the open's (`SharedFiles`). Until 2026-12-22 this copied the bundle and
+/// decompressed all of it: a 507 MiB dress held the original-card lock for a second after its card was shown, and the
+/// card clicked next waited for that (拾光, 兔田佩克拉). Every node of the file, not the prefab's subtree alone
+/// (`clothes_graph`): a mesh object elsewhere with the prefab's trimmed name counts here ([nashi]TShirt).
 fn prefab_node_names_unity(bytes: &[u8], prefab_name: &str) -> std::collections::BTreeSet<String> {
+    let mut names = std::collections::BTreeSet::new();
+    let want = prefab_name.to_ascii_lowercase();
+    let want_trim = prefab_name.trim_start_matches("p_").to_ascii_lowercase();
+    for (_, ser) in node_files(bytes.to_source()) {
+        let mut go_names = HashMap::<i64, String>::new();
+        let mut tf_go = HashMap::<i64, i64>::new();
+        let mut tf_children = HashMap::<i64, Vec<i64>>::new();
+        for info in ser.objects_of_type(1) {
+            if let Some(name) = ser.scene_object(info).ok().and_then(|obj| obj.name()) { go_names.insert(info.path_id, name.to_ascii_lowercase()); }
+        }
+        for info in ser.objects_of_type(4) {
+            let Ok(obj) = ser.scene_object(info) else { continue };
+            let props = obj.class.properties();
+            if let Some(go) = props.get("m_GameObject").and_then(pptr_path_id) { tf_go.insert(info.path_id, go); }
+            if let Some(unity_asset_core::UnityValue::Array(children)) = props.get("m_Children") {
+                tf_children.insert(info.path_id, children.iter().filter_map(pptr_path_id).collect());
+            }
+        }
+        let go_tf: HashMap<i64, i64> = tf_go.iter().map(|(tf, go)| (*go, *tf)).collect();
+        let mut stack: Vec<i64> = go_names.iter()
+            .filter(|(_, name)| **name == want || (!want_trim.is_empty() && **name == want_trim))
+            .map(|(id, _)| *id).collect();
+        let mut seen = std::collections::HashSet::new();
+        while let Some(go) = stack.pop() {
+            if !seen.insert(go) { continue; }
+            if let Some(name) = go_names.get(&go) { names.insert(name.clone()); }
+            if let Some(kids) = go_tf.get(&go).and_then(|tf| tf_children.get(tf)) {
+                for tf in kids {
+                    if let Some(child) = tf_go.get(tf) { stack.push(*child); }
+                }
+            }
+        }
+    }
+    names
+}
+/// As it was, for the test that compares the two.
+#[cfg(test)]
+pub(crate) fn prefab_node_names_whole(bytes: &[u8], prefab_name: &str) -> std::collections::BTreeSet<String> {
     let mut names = std::collections::BTreeSet::new();
     let Ok(bundle) = load_bundle_unbounded(bytes.to_vec()) else { return names; };
     let want = prefab_name.to_ascii_lowercase();
@@ -2228,7 +2253,9 @@ pub(crate) struct AccessoryBodyBinding {
 
 pub struct ParsedBundle {
     pub files: Vec<(String, BundleFileBytes)>,
-    serialized: RefCell<Option<Vec<unity_asset_binary::asset::SerializedFile>>>,
+    /// The bytes this was parsed from: what `SharedFiles` are found by.
+    source: Option<SourceBytes>,
+    serialized: RefCell<Option<Arc<SharedFiles>>>,
     serialized_names: RefCell<Vec<String>>,
     /// Index into `files` of each parsed serialized file.
     serialized_file_index: RefCell<Vec<usize>>,
@@ -2770,7 +2797,30 @@ impl ParsedBundle {
     }
     pub(crate) fn exact_texture_png(&self,name:&str)->Option<Vec<u8>> {self.exact_texture_png_unity(name)}
     pub(crate) fn accessory_color_use(&self,prefab_name:&str)->Option<AccessoryColorUse> {self.memo_prefab("accessory_color_use",prefab_name,prefab_name,||self.accessory_color_use_unity(prefab_name))}
-    pub(crate) fn contains_prefab(&self,name:&str)->bool {self.prefab_directory().contains(name)}
+    pub(crate) fn contains_prefab(&self,name:&str)->bool {
+        // `PrefabDirectory::contains` looks only at a file's container roots where it has them, and those are one
+        // object. Building the whole directory (every GameObject, Transform and mesh name of the bundle) to ask took
+        // 100-300 ms for a large mod bundle, on every thread of an open that asked (2026-12-22). A recorded or
+        // recording source keeps asking through the directory's own record.
+        if self.prefab_directory.borrow().is_none()&&!self.files.is_empty()&&!crate::oklib::recording_card_pack()
+            &&crate::oklib::mode()!=Some(crate::oklib::Mode::Record) {
+            if let Some(answer)=self.container_contains(name) {return answer;}
+        }
+        self.prefab_directory().contains(name)
+    }
+    /// `PrefabDirectory::contains` where every serialized file has container roots; `None` when one has not.
+    fn container_contains(&self,name:&str)->Option<bool> {
+        let key=name.to_ascii_lowercase();
+        self.with_serialized(|files| {
+            let mut found=false;
+            for file in files {
+                let roots=prefab_asset_roots(file);
+                if roots.is_empty() {return if found {Some(true)} else {None};}
+                found|=roots.contains_key(&key);
+            }
+            Some(found)
+        })
+    }
     pub fn face_runtime_settings(&self,main_data:&str)->[f32;12] {self.memo_prefab("face_runtime_settings",main_data,main_data,||self.face_runtime_settings_unity(main_data))}
     pub(crate) fn accessory_body_binding(&self,prefab:&str)->Option<AccessoryBodyBinding> {
         self.memo_prefab("accessory_body_binding",prefab,&(prefab,self.script_context()),||self.accessory_body_binding_unity(prefab))
@@ -3313,6 +3363,42 @@ pub(crate) fn parse_shared_serialized(bytes: BundleFileBytes)
     parse_serialized_file(data)
 }
 
+/// The parsed serialized files of one bundle: their object tables, and every GameObject, Transform, renderer and
+/// behaviour read from them so far (`scene_object`). **Shared by the threads of one card open** (2026-12-22): each
+/// parsed bundle, and each garment query, used to have its own, so a mod pack holding a hundred thousand objects was
+/// read again by the open's thread after its prefetch helper had read it, and once more per query.
+pub(crate) struct SharedFiles { files: Vec<unity_asset_binary::asset::SerializedFile>, names: Vec<String>, index: Vec<usize> }
+impl SharedFiles {
+    fn parse(files: &[(String, BundleFileBytes)]) -> Self {
+        let mut out = Self { files: Vec::new(), names: Vec::new(), index: Vec::new() };
+        for (index, (name, fb)) in files.iter().enumerate() {
+            if let Ok(s) = parse_shared_serialized(fb.clone()) { out.files.push(s); out.names.push(name.clone()); out.index.push(index); }
+        }
+        out
+    }
+}
+/// One open's `SharedFiles`, found by the source buffer itself (its address and length; the entry keeps the buffer, so
+/// the address cannot be another bundle's). Never by the sampled content key: two bundles of one length can share it.
+#[derive(Default)]
+pub(crate) struct OpenFiles(std::sync::Mutex<HashMap<(usize, usize), (SourceBytes, Arc<std::sync::OnceLock<Arc<SharedFiles>>>)>>);
+fn shared_files(source: Option<&SourceBytes>, files: &[(String, BundleFileBytes)]) -> Arc<SharedFiles> {
+    let (Some(share), Some(source)) = (crate::entries::open_mesh_share(), source) else { return Arc::new(SharedFiles::parse(files)) };
+    let cell = share.files.0.lock().unwrap_or_else(|e| e.into_inner())
+        .entry((source.as_ptr() as usize, source.len())).or_insert_with(|| (source.clone(), Default::default())).1.clone();
+    cell.get_or_init(|| Arc::new(SharedFiles::parse(files))).clone()
+}
+/// A serialized file of a bundle for one query (the garment queries read one node at a time): the open's, or parsed.
+struct NodeFile(Arc<SharedFiles>, usize);
+impl std::ops::Deref for NodeFile { type Target = unity_asset_binary::asset::SerializedFile; fn deref(&self) -> &Self::Target { &self.0.files[self.1] } }
+fn node_files(source: SourceBytes) -> Vec<(String, NodeFile)> {
+    let Ok(bundle) = load_bundle_source(source.clone(), false) else { return Vec::new() };
+    let bundle = Arc::new(bundle);
+    let files: Vec<_> = bundle.nodes.iter().map(|node| (node.name.clone(), BundleFileBytes { bundle: bundle.clone(),
+        file: unity_asset_binary::bundle::BundleFileInfo::new(node.name.clone(), node.offset, node.size) })).collect();
+    let shared = shared_files(Some(&source), &files);
+    (0..shared.files.len()).map(|i| (shared.names[i].clone(), NodeFile(shared.clone(), i))).collect()
+}
+
 struct BundleObjects(BundleFileBytes);
 impl unity_asset_binary::asset::ObjectSource for BundleObjects {
     fn read(&self,offset:u64,size:usize)->Option<Vec<u8>> {self.0.read_range(offset,u32::try_from(size).ok()?)}
@@ -3475,8 +3561,10 @@ pub(crate) fn parse_bundle_uncached(bytes: SourceBytes) -> ParsedBundle {let _sp
     let source_len=bytes.len();
     let lib=crate::oklib::bundle_id(&bytes);
     let token=crate::oklib::token_id(&bytes).is_some();
+    let source=bytes.clone();
     let empty = || ParsedBundle {
         files: Vec::new(),
+        source: None,
         serialized: RefCell::new(None),
         serialized_names: RefCell::new(Vec::new()),
         serialized_file_index: RefCell::new(Vec::new()),
@@ -3529,6 +3617,7 @@ pub(crate) fn parse_bundle_uncached(bytes: SourceBytes) -> ParsedBundle {let _sp
     if profile { eprintln!("APPEARANCE_PROFILE phase=bundle_parse bytes={} load_ms={:.3} decompress_ms={:.3} extract_ms={:.3}",source_len,loaded.as_secs_f64()*1000.,(decompressed-loaded).as_secs_f64()*1000.,(started.elapsed()-decompressed).as_secs_f64()*1000.); }
     ParsedBundle {
         files,
+        source: Some(source),
         serialized: RefCell::new(None),
         serialized_names: RefCell::new(Vec::new()),
         serialized_file_index: RefCell::new(Vec::new()),
@@ -3646,6 +3735,10 @@ impl ParsedBundle {
     fn accessory_body_binding_unity(&self,prefab:&str)->Option<AccessoryBodyBinding> {
         self.with_scripts(|files,scripts| {
             for (file,scripts) in files.iter().zip(scripts) {
+                // Asked of every accessory, and almost no bundle has this component. The script table says so at
+                // once; reading every GameObject, Transform and MonoBehaviour of a large mod bundle to find none
+                // took ~80 ms an accessory on the open's own thread (秋无际: 1.2 s, 2026-12-22).
+                if !scripts.has_class(|class|class=="ChaAccessoryClothes") {continue;}
                 let mut gos=HashMap::new();let mut nodes=HashMap::new();let mut by_go=HashMap::new();
                 for info in file.objects_of_type(1) {
                     if let Ok(obj)=file.scene_object(info) {gos.insert(info.path_id,obj.name().unwrap_or_default());}
@@ -4244,7 +4337,7 @@ impl ParsedBundle {
             let mut textures = HashMap::<i64, String>::new();
             for ser in sers {
                 for info in ser.objects_of_type(28) {
-                    if let Ok(o) = ser.scene_object(info) {
+                    if let Some(o) = Self::texture_head(ser, info, &["m_Name"]) {
                         textures.insert(o.path_id(), o.name().unwrap_or_default());
                     }
                 }
@@ -4345,8 +4438,8 @@ impl ParsedBundle {
         let sampling=self.texture_sampling_named(name)?;
         self.with_serialized(|files| {
             for file in files {for info in file.objects_of_type(28) {
+                if !Self::texture_head(file,info,&["m_Name"]).is_some_and(|o|o.name().unwrap_or_default().eq_ignore_ascii_case(name)){continue;}
                 let Ok(object)=file.scene_object(info) else {continue;};
-                if !object.name().unwrap_or_default().eq_ignore_ascii_case(name){continue;}
                 let tex=read_texture_payload(&object,&self.files,None)?;
                 use unity_asset_decode::texture::TextureFormat;
                 let srgb=tex.color_space!=0;
@@ -4429,20 +4522,15 @@ impl ParsedBundle {
             let started=std::time::Instant::now();
             let mut slot = self.serialized.borrow_mut();
             if slot.is_none() {
-                let mut v = Vec::new();
-                for (index, (name, fb)) in self.files.iter().enumerate() {
-                    if let Ok(s) = parse_shared_serialized(fb.clone()) {
-                        v.push(s);
-                        self.serialized_names.borrow_mut().push(name.clone());
-                        self.serialized_file_index.borrow_mut().push(index);
-                    }
-                }
-                *slot = Some(v);
+                let shared = shared_files(self.source.as_ref(), &self.files);
+                *self.serialized_names.borrow_mut() = shared.names.clone();
+                *self.serialized_file_index.borrow_mut() = shared.index.clone();
+                *slot = Some(shared);
             }
             if std::env::var_os("OK_APPEARANCE_PROFILE").is_some() {eprintln!("APPEARANCE_PROFILE phase=serialized_init ms={:.3}",started.elapsed().as_secs_f64()*1000.);}
         }
         let slot = self.serialized.borrow();
-        f(slot.as_ref().map(|v| v.as_slice()).unwrap_or(&[]))
+        f(slot.as_ref().map(|v| v.files.as_slice()).unwrap_or(&[]))
     }
 
     /// Bind dependency resolution to the actual installation. Byte-only parsing
@@ -4761,6 +4849,20 @@ impl ParsedBundle {
         }
     }
 
+    /// What `meshes_for_maindata_including_disabled_with_category` could return for a prefab, from the bundle's node
+    /// table alone (nothing is decoded): `GarmentMeshes::could_add`. `None` where the answer must come from (or go
+    /// into) a record: the library's models and a card pack being made.
+    pub(crate) fn garment_meshes(&self, main_data: &str) -> Option<GarmentMeshes> {
+        if self.files.is_empty() || self.library_model() || crate::oklib::recording_card_pack()
+            || crate::oklib::mode() == Some(crate::oklib::Mode::Record) { return None; }
+        let (ids, mut renderers, _) = self.ensure_prefab_ids(main_data, true);
+        let all: std::collections::HashSet<i64> = ids.iter().copied().collect();
+        let mut chains: HashMap<i64, Vec<Vec<String>>> = HashMap::new();
+        if !ids.is_empty() {
+            for (mesh, chain) in self.clothes_state_chains() { if all.contains(&mesh) { chains.entry(mesh).or_default().push(chain); } }
+        }
+        Some(GarmentMeshes(ids.iter().map(|id| (renderers.remove(id).unwrap_or_default(), chains.remove(id).unwrap_or_default())).collect()))
+    }
     fn meshes_for_maindata_unfiltered(&self, main_data: &str, include_disabled: bool)
         -> (Vec<ExtractedMesh>, Vec<(i64, Vec<String>)>) {
         let (ids, mesh_renderers, renderer_names) = crate::oklib::timed("#prefab ids", || self.ensure_prefab_ids(main_data, include_disabled));
@@ -5287,6 +5389,9 @@ impl ParsedBundle {
     }
 
     /// Decodes the local (not dependency-bundle) meshes `need` into this bundle's cache, and the skeletons of `ids`.
+    /// One after another. Spreading them over the pool was tried twice and taken out twice (2026-12-22): it saves 3-7% on
+    /// the command line and nothing in the reader (19 heavy cards: 71.9 s spread, 71.6 s in order). It was first blamed for
+    /// fgo 玛修's 17 s stall, wrongly: that was the shoe lookup reading the whole mods tree (`session::populate_session_shoe_meta`).
     fn decode_local_meshes(&self, ids: &[i64], need: &[i64], external: &HashMap<i64, String>, ver: &UnityVersion) {
         self.with_serialized(|sers| {
             for ser in sers {
@@ -5397,7 +5502,7 @@ impl ParsedBundle {
     fn external_texture_name(&self, external_path: &str, path_id: i64) -> Option<String> {
         let file = self.external_file(external_path)?;
         let info = file.0.objects_of_type(28).into_iter().find(|i| i.path_id == path_id).or_else(|| file.0.objects_of_type(89).into_iter().find(|i| i.path_id == path_id))?;
-        file.0.scene_object(info).ok()?.name()
+        Self::texture_head(&file.0, info, &["m_Name"])?.name()
     }
 
     /// A texture of a dependency bundle's material, by name, as PNG (cached under the external path).
@@ -5407,8 +5512,8 @@ impl ParsedBundle {
         let png = self.external_file(external_path).and_then(|file| {
             let (ser, streams) = (&file.0, &file.1);
             ser.objects_of_type(28).into_iter().find_map(|info| {
+                if !Self::texture_head(ser, info, &["m_Name"])?.name().is_some_and(|n| n.eq_ignore_ascii_case(name)) { return None; }
                 let object = ser.scene_object(info).ok()?;
-                if !object.name().is_some_and(|n| n.eq_ignore_ascii_case(name)) { return None; }
                 png_from_texture(&object, streams, None).map(|(_, png)| png)
             })
         });
@@ -5535,6 +5640,31 @@ impl ParsedBundle {
         Self::texture_header_fields(ser,info,bytes,&["m_Name","m_Width","m_Height","m_TextureSettings","m_ColorSpace","m_MipCount"])
     }
 
+    /// `fields` of a texture (they lead the object), read without its pixels; the whole object where the head does not
+    /// give them. A mod keeps its pixels inside the Texture2D object, so parsing the object for its name copied every
+    /// picture of the bundle: 5 garments of one card spent 1.8 s on that (2026-12-22).
+    pub(crate) fn texture_head(ser:&unity_asset_binary::asset::SerializedFile,
+        info:&unity_asset_binary::asset::ObjectInfo,fields:&[&str])->Option<UnityObject> {
+        let mut head=info.clone();head.byte_size=info.byte_size.min(4096);
+        ser.object_bytes(&head).ok().and_then(|b|Self::texture_header_fields(ser,info,&b,fields))
+            .or_else(||UnityObject::from_serialized_file(ser,info).ok())
+    }
+
+    /// Checks `texture_head` against the whole object for up to `most` textures; how many it compared.
+    #[cfg(test)]
+    pub(crate) fn compare_texture_heads(&self,most:usize)->usize {
+        self.with_serialized(|files| {
+            let mut n=0;
+            for file in files {for info in file.objects_of_type(28) {
+                if n>=most {return n;}
+                let (Some(head),Ok(whole))=(Self::texture_head(file,info,&["m_Name","m_TextureSettings"]),UnityObject::from_serialized_file(file,info)) else {continue};
+                assert_eq!(head.name(),whole.name());
+                assert_eq!(format!("{:?}",head.class.properties().get("m_TextureSettings")),format!("{:?}",whole.class.properties().get("m_TextureSettings")),"{:?}",whole.name());
+                n+=1;
+            }} n
+        })
+    }
+
     fn texture_header_fields(ser:&unity_asset_binary::asset::SerializedFile,
         info:&unity_asset_binary::asset::ObjectInfo,bytes:&[u8],fields:&[&str])->Option<UnityObject> {
         use unity_asset_binary::typetree::{TypeTreeSerializer,TypeTreeParseOptions,TypeTreeParseMode};
@@ -5562,7 +5692,7 @@ impl ParsedBundle {
     pub(crate) fn cubemap_names(&self) -> std::collections::HashSet<String> {
         let mut names = std::collections::HashSet::new();
         let mut add = |ser: &unity_asset_binary::asset::SerializedFile| for info in ser.objects_of_type(89) {
-            if let Some(n) = UnityObject::from_serialized_file(ser, info).ok().and_then(|o| o.name()) { names.insert(n.to_ascii_lowercase()); }
+            if let Some(n) = Self::texture_head(ser, info, &["m_Name"]).and_then(|o| o.name()) { names.insert(n.to_ascii_lowercase()); }
         };
         self.with_texture_sources(|sers| for (_, ser) in sers.iter() { add(ser); });
         for file in self.external_files.borrow().values().flatten() { add(&file.0); }
@@ -6224,7 +6354,7 @@ impl ParsedBundle {
 
     fn attach_material_texs(&self, picked: &mut Vec<ExtractedMesh>) {
         if picked.is_empty() { return; }
-        let maps = self.resolved_material_maps();
+        let maps = crate::oklib::timed("#material maps", || self.resolved_material_maps());
         let (mesh_mats, renderer_mats) = (&maps.0, &maps.1);
 
         let mut expanded = Vec::with_capacity(picked.len());
@@ -6526,6 +6656,24 @@ impl ParsedBundle {
             skel = meshes.first().and_then(|m| self.skeleton(m.path_id));
         }
         (meshes, textures, skel)
+    }
+}
+
+/// Every mesh of a prefab (disabled ones too): its renderers and the GameObject chains it is drawn under.
+pub(crate) struct GarmentMeshes(Vec<(Vec<i64>, Vec<Vec<String>>)>);
+impl GarmentMeshes {
+    /// Whether decoding the prefab with its disabled objects would give a mesh drawn by one of `renderers` in this
+    /// thread's clothes states. A garment names option renderers that are not in the worn prefab or belong to a hidden
+    /// state, and decoding the whole garment again to find that out took 265-460 ms of the open's own thread for each
+    /// such garment (2026-12-22). The rule is `clothes_state_filter`'s, the state nodes noted as it notes them.
+    pub(crate) fn could_add(&self, category: i32, renderers: &std::collections::HashSet<i64>) -> bool {
+        let wanted = |rs: &[i64]| rs.iter().any(|r| renderers.contains(r));
+        if !self.0.iter().any(|(rs, _)| wanted(rs)) { return false; }
+        if all_clothes_states() { return true; }
+        let states = clothes_states();
+        note_state_nodes(self.0.iter().flat_map(|(_, chains)| chains.iter().flatten()), Some(category));
+        let hidden = |chain: &Vec<String>| chain.iter().any(|name| clothes_state_node_visible(name, &states, Some(category)) == Some(false));
+        self.0.iter().any(|(rs, chains)| wanted(rs) && (chains.is_empty() || !chains.iter().all(hidden)))
     }
 }
 

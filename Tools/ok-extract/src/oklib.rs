@@ -3338,6 +3338,10 @@ fn migration_targets(
 }
 
 pub fn card_zipmods(game: &Path, card: &Path) -> Vec<PathBuf> {
+    // Every outfit first, from one read: the questions below and the open itself take outfit 0 from it.
+    if crate::profile::var("OK_COMPAT_VIEW").as_deref() != Ok("0") && crate::okstrict::active().is_none() && std::env::var_os("OK_OUTFITS_ONE_BY_ONE").is_none() {
+        let _ = crate::card::parse_card_all_outfits(card);
+    }
     let wanted = card_wanted_guids(card);
     // **A card that names no GUID at all still needs a view**, and it is the card that needs it most. Returning
     // early here was the whole of the bug behind "old cards lost their hair, clothes and accessories": the two

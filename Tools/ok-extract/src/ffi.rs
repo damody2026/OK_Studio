@@ -2095,7 +2095,7 @@ pub(crate) unsafe extern "C" fn session_open(
             // Her belly bulge targets (belly_bulge.rs), on every way a body opens: original cards, OK cards, packs.
             crate::belly_bulge::add(&mut sess);
             sess.card_path = card_for_meta.as_deref().map(std::path::PathBuf::from);
-            if sess.active_shoe_meta.is_none() {
+            if !sess.shoe_meta_known {
                 if let Some(cp) = card_for_meta.as_deref() {
                     crate::mmdd::populate_session_shoe_meta(&mut sess, std::path::Path::new(cp), outfit);
                 }
@@ -2755,6 +2755,41 @@ pub unsafe extern "C" fn ok_part_material_value(s:*mut OkSession,index:i32,prope
         .or_else(||(name=="_OKRenderQueue").then(||[mat.render_queue as f32,0.,0.,0.]));
     let Some(value)=value.filter(|v|v.iter().all(|v|v.is_finite())) else{return 1;};
     std::ptr::copy_nonoverlapping(value.as_ptr(),out,4);0
+}
+
+/// An 8-bit RGBA PNG as BGRA8 rows, straight into the host's buffer: Unreal's texture preparation decodes every picture
+/// of a card with it (its own PNG reader took 9.6 ns a texel, 4.8 s over the lanes for 秋无际, 2026-12-22).
+#[no_mangle]
+pub unsafe extern "C" fn ok_decode_png_bgra(bytes:*const u8,len:i32,out:*mut u8,cap:i32)->i32 {
+    if bytes.is_null()||out.is_null()||len<=0||cap<=0 {return 0;}
+    let (bytes,out)=(std::slice::from_raw_parts(bytes,len as usize),std::slice::from_raw_parts_mut(out,cap as usize));
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(||decode_png_bgra(bytes,out))).is_ok_and(|v|v.is_some()) as i32
+}
+fn decode_png_bgra(bytes:&[u8],out:&mut [u8])->Option<()> {
+    use image::ImageDecoder;
+    let decoder=image::codecs::png::PngDecoder::new(std::io::Cursor::new(bytes)).ok()?;
+    if decoder.color_type()!=image::ColorType::Rgba8||decoder.total_bytes()!=out.len() as u64 {return None;}
+    decoder.read_image(out).ok()?;
+    for p in out.chunks_exact_mut(4) {p.swap(0,2);}
+    Some(())
+}
+#[cfg(test)]
+mod decode_png_tests {
+    #[test]
+    fn a_session_png_decodes_to_its_own_pixels_and_anything_else_is_refused() {
+        let mut image=image::RgbaImage::new(37,19);
+        for (i,p) in image.pixels_mut().enumerate() {*p=image::Rgba([(i*7) as u8,(i*13) as u8,(i*29) as u8,(i*3) as u8]);}
+        for png in [crate::teximg::png_fast_bytes(&image).unwrap(),crate::teximg::png_bytes(&image).unwrap()] {
+            let mut out=vec![0u8;37*19*4];
+            assert!(super::decode_png_bgra(&png,&mut out).is_some());
+            for (p,o) in image.pixels().zip(out.chunks_exact(4)) {assert_eq!([p[2],p[1],p[0],p[3]],[o[0],o[1],o[2],o[3]]);}
+            assert!(super::decode_png_bgra(&png,&mut vec![0u8;37*19*4-4]).is_none(),"another size");
+            assert!(super::decode_png_bgra(&png[..png.len()/2],&mut out).is_none(),"cut short");
+        }
+        let gray=image::DynamicImage::ImageRgba8(image).into_luma8();
+        let mut png=Vec::new();gray.write_to(&mut std::io::Cursor::new(&mut png),image::ImageFormat::Png).unwrap();
+        assert!(super::decode_png_bgra(&png,&mut vec![0u8;37*19*4]).is_none(),"grey");
+    }
 }
 
 /// Complete material metadata, additive ABI; no PNG data or borrowed strings.

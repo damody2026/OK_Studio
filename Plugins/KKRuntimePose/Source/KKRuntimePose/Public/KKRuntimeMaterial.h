@@ -92,5 +92,7 @@ KKRUNTIMEPOSE_API bool OKBuildRuntimeTextureMips(TArray<uint8> BGRA,int32 Width,
 // halving step can take. `OK_SLOW_MIPS=1` forces the general one for the whole process; this is for the test that
 // compares the two byte for byte (`Reset` puts the environment back in charge).
 KKRUNTIMEPOSE_API void OKForceSlowRuntimeMips(bool bSlow);
+/// An 8-bit RGBA PNG through ok-extract's decoder; false (nothing kept) for any other picture. OK_UE_PNG=1 turns it off.
+KKRUNTIMEPOSE_API bool OKDecodePngFast(const uint8* Bytes,int32 Length,TArray<uint8>& BGRA,int32& Width,int32& Height);
 KKRUNTIMEPOSE_API void OKResetSlowRuntimeMipsOverride();
 struct FKKRuntimeMaterialStats {uint32 Parts=0,Slots=0,Textures=0,Mips=0,SharedInstances=0,UnsupportedParts=0,OpaqueInstances=0,AlphaMaskedInstances=0,AlphaTranslucentInstances=0,ItemInstances=0,HairInstances=0,HairFrontInstances=0,StudioAlphaInstances=0,EyeWhiteInstances=0,EyeInstances=0,KoikanoEyeWhiteInstances=0,KoikanoEyeInstances=0,NoseInstances=0,AdditionalInstances=0;bool SharedParentUsed=false,SourceRasterVerified=false,SourceMeshShadersVerified=false,SourceMeshPixelsVerified=false,SourceMeshRasterPixelsVerified=false;uint64 PixelBytes=0;double PrepareMs=0;};

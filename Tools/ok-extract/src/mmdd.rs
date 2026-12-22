@@ -1997,6 +1997,10 @@ pub fn resolve_card_shoe_meta(
         return None;
     }
     let guid = resolve.map(|r| r.mod_id.clone()).unwrap_or_default();
+    // The shoe is named by a GUID or is the game's own, so no question here is about every mod. The merged catalogue
+    // of the whole `mods/` was read for it: after an original card's open its view is gone, so that walked and stated
+    // all ~7300 archives of the installation -- 0.5 s with the disk warm, 17-20 s cold (fgo 玛修, 2026-12-22).
+    let no_mods = crate::list::ChaListCatalog::default();
     let roots = candidate_catalog_roots(search_roots);
     for root in &roots {
         let chara_dir = root.join("abdata/list/characustom");
@@ -2005,7 +2009,6 @@ pub fn resolve_card_shoe_meta(
             continue;
         }
         let vanilla = crate::list::load_characustom_dir_shared(&chara_dir);
-        let mod_catalog = crate::list::load_mods_catalog_shared(&mods_dir);
         let guid_index = if guid.is_empty() || !mods_dir.exists() {
             HashMap::new()
         } else {
@@ -2017,7 +2020,7 @@ pub fn resolve_card_shoe_meta(
             card,
             outfit.max(0),
             &vanilla,
-            &mod_catalog,
+            &no_mods,
             &guid_index,
         );
         if let Some(Some((entry, resolved_guid, _))) = slots.get(kind) {
@@ -2031,7 +2034,17 @@ pub fn resolve_card_shoe_meta(
     Some((String::new(), String::new(), guid))
 }
 
-/// Populates `session.active_shoe_meta` when opening via cached/OK-card paths where `SessionBlob` did not store it.
+/// What the extraction says of an active shoe slot nothing was found for: `None` when the card wears no shoe there,
+/// otherwise a shoe without a name (its mod is not installed), as `resolve_card_shoe_meta` ends with.
+pub(crate) fn unplaced_shoe_meta(card: &crate::card::CardInfo, outfit: i32, kind: usize) -> Option<(String, String, String)> {
+    let prop = format!("outfit{}.ChaFileClothes.{}", outfit.max(0), crate::accessories::CLOTHES_PROP.get(kind)?);
+    let guid = card.resolves.iter().find(|r| r.property == prop).map(|r| r.mod_id.clone());
+    if guid.is_none() && card.clothes_ids.get(kind).copied().unwrap_or(0) == 0 { return None; }
+    Some((String::new(), String::new(), guid.unwrap_or_default()))
+}
+
+/// Fills `session.active_shoe_meta` on a session no extraction made (`shoe_meta_known` false: `SessionBlob` does not
+/// store it). Point queries only.
 pub(crate) fn populate_session_shoe_meta(
     session: &mut crate::session::OkSession,
     card_path: &Path,
@@ -2053,6 +2066,7 @@ pub(crate) fn populate_session_shoe_meta(
         roots.push(parent);
     }
     session.active_shoe_meta = resolve_card_shoe_meta(&info, eff_outfit, shoes_type, &roots);
+    session.shoe_meta_known = true;
 }
 
 /// Per-character shaped skeleton and scale context matching KKS `vmdlib.py` `bindChara` / `createVmdBone`.
@@ -5451,6 +5465,7 @@ mod tests {
             mmdd_world_lock: false,
             mmdd_face_bone_dirty: false,
             active_shoe_meta: None,
+            shoe_meta_known: false,
             card_path: None,
             wardrobe_body_mask: None,
             wardrobe_quick_settle: false,
@@ -7069,5 +7084,84 @@ mod tests {
             rig_c3.height_scale,
             rig_c0.height_scale
         );
+    }
+
+    fn card_with_shoes(guid: Option<&str>, id: i32) -> crate::card::CardInfo {
+        let mut card = crate::card::CardInfo { clothes_ids: vec![0, 0, 0, 0, 0, 0, 0, id, 0], ..Default::default() };
+        if let Some(guid) = guid {
+            card.resolves.push(crate::card::ResolveInfo {
+                mod_id: guid.into(), slot: id, local_slot: id,
+                property: format!("outfit0.ChaFileClothes.{}", crate::accessories::CLOTHES_PROP[7]),
+                category_no: 112, name: String::new(), migrated_from: None, slot_before_migration: None,
+            });
+        }
+        card
+    }
+
+    /// The extraction's word for a shoe slot nothing was found for, so nobody has to look again after the open.
+    #[test]
+    fn a_shoe_the_open_could_not_place_is_still_a_shoe_and_an_empty_slot_is_none() {
+        assert_eq!(unplaced_shoe_meta(&card_with_shoes(None, 0), 0, 7), None);
+        assert_eq!(unplaced_shoe_meta(&card_with_shoes(Some("absent.mod"), 3), 0, 7),
+            Some((String::new(), String::new(), "absent.mod".into())));
+        assert_eq!(unplaced_shoe_meta(&card_with_shoes(None, 9), 0, 7), Some(Default::default()));
+    }
+
+    /// **Which shoe a card wears is not a question about every mod** (fgo 玛修 stalled 17-20 s after her open,
+    /// 2026-12-22): the archives of an installation that the card does not name are never opened for it. Putting
+    /// `load_mods_catalog_shared` back into `resolve_card_shoe_meta` opens every one of these.
+    #[test]
+    fn finding_the_shoe_opens_no_archive_the_card_does_not_name() {
+        use std::io::Write;
+        let root = std::env::temp_dir().join(format!("ok-shoe-meta-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("mods")).unwrap();
+        for i in 0..12 {
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(root.join(format!("mods/decoy{i:02}.zipmod"))).unwrap());
+            zip.start_file("manifest.xml", zip::write::SimpleFileOptions::default()).unwrap();
+            write!(zip, "<manifest schema-ver=\"1\"><guid>ok.test.shoe.{i}</guid><version>1.0</version></manifest>").unwrap();
+            zip.finish().unwrap();
+        }
+        let _no_open = crate::oklib::library_reads_of_no_open();
+        crate::gamefs::watch_root(Some(&root.join("mods")));
+        // An id no list holds and no GUID: the case that asked the merged catalogue of every mod.
+        let meta = resolve_card_shoe_meta(&card_with_shoes(None, 987_654), 0, 0, &[&root]);
+        let opened = crate::gamefs::watched_real_opens();
+        crate::gamefs::watch_root(None);
+        std::fs::remove_dir_all(&root).ok();
+        assert_eq!(meta, Some(Default::default()), "a shoe, of a name nobody knows");
+        assert_eq!(opened, 0, "opened {opened} of 12 archives the card never named");
+    }
+
+    /// The whole of `session_open` on the card that stalled: the installation's `mods/` is not walked once, and the
+    /// shoe is known without asking again.
+    ///   cargo test --release --lib -- --ignored --nocapture opening_a_card_with_an_absent_shoe
+    #[test]
+    #[ignore = "reads the local base library, the installation and one original card (OK_ORIGINAL_CARD)"]
+    fn opening_a_card_with_an_absent_shoe_never_walks_the_mods_tree() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let game = crate::test_support::game();
+        let card = std::env::var("OK_ORIGINAL_CARD").map(PathBuf::from)
+            .unwrap_or_else(|_| game.join("UserData/chara/female/fgo 玛修·基列莱特.png"));
+        assert!(card.is_file(), "needs {}", card.display());
+        if std::env::var_os("OK_BASE_LIBRARY").is_none() {
+            std::env::set_var("OK_BASE_LIBRARY", crate::repo_root().join("Content/IndependentResources/base_v1"));
+        }
+        let c = |p: &Path| std::ffi::CString::new(p.to_string_lossy().into_owned()).unwrap();
+        let (g, p) = (c(&game), c(&card));
+        // What the reader does once at its start (its index worker), before any card is opened.
+        crate::modsindex::prepare_installation(&game.join("mods"), false).expect("the installation's index");
+        let before = crate::mods::INSTALLATION_WALKS.load(Relaxed);
+        let mut out: *mut crate::session::OkSession = std::ptr::null_mut();
+        let mut err = vec![0i8; 2048];
+        let t = std::time::Instant::now();
+        let status = unsafe { crate::ffi::session_open(g.as_ptr(), p.as_ptr(), 0, &mut out, err.as_mut_ptr(), err.len() as i32) };
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(status, 0, "{}", unsafe { std::ffi::CStr::from_ptr(err.as_ptr()) }.to_string_lossy());
+        let session = unsafe { Box::from_raw(out) };
+        let walks = crate::mods::INSTALLATION_WALKS.load(Relaxed) - before;
+        println!("SHOEOPEN ms={ms:.0} walks={walks} shoe={:?} known={}", session.active_shoe_meta, session.shoe_meta_known);
+        assert!(session.shoe_meta_known);
+        assert_eq!(walks, 0, "the open walked {}/mods {walks} time(s)", game.display());
     }
 }

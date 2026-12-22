@@ -559,9 +559,9 @@ pub(crate) fn each_legacy_texture(bytes: &[u8], mut each: impl FnMut(String, &dy
     for (_n, data) in &files {
         let Ok(serialized) = parse_shared_serialized(data.clone()) else { continue };
         for info in serialized.objects_of_type(28) {
-            let Ok(object) = UnityObject::from_serialized_file(&serialized, info) else { continue };
-            let name = object.name().unwrap_or_default();
-            each(name, &|| read_texture_payload(&object, &files, Some(bytes)));
+            let Some(head) = ParsedBundle::texture_head(&serialized, info, &["m_Name"]) else { continue };
+            let name = head.name().unwrap_or_default();
+            each(name, &|| read_texture_payload(&UnityObject::from_serialized_file(&serialized, info).ok()?, &files, Some(bytes)));
         }
     }
 }
@@ -819,10 +819,10 @@ pub(crate) fn materials_in(ser: &unity_asset_binary::asset::SerializedFile, tex_
     shader_id_rim.clear();
     // Cubemaps (Skybox/Cubemap `_Tex`) are named too; only their own readers decode them.
     for info in ser.objects_of_type(89) {
-        if let Some(n) = UnityObject::from_serialized_file(ser, info).ok().and_then(|o| o.name()).filter(|n| !n.is_empty()) { tex_id_name.insert(info.path_id, n); }
+        if let Some(n) = ParsedBundle::texture_head(ser, info, &["m_Name"]).and_then(|o| o.name()).filter(|n| !n.is_empty()) { tex_id_name.insert(info.path_id, n); }
     }
     for info in ser.objects_of_type(28) {
-        if let Ok(object) = UnityObject::from_serialized_file(ser, info) {
+        if let Some(object) = ParsedBundle::texture_head(ser, info, &["m_Name", "m_TextureSettings"]) {
             let n = object.name().unwrap_or_default();
             if !n.is_empty() {
                 tex_id_name.insert(object.path_id(), n);

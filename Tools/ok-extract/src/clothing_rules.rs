@@ -29,15 +29,24 @@ impl Rules {
     }
 }
 
-fn native(game:&Path,path:&Path,outfit:i32)->Result<Rules,String> {
+fn native(game:&Path,path:&Path,outfit:i32)->Result<Rules,String> {native_with(game,path,outfit,false)}
+/// `whole_tree`: with the merged lists of every archive of the installation, as it was until 2026-12-22 (the test).
+fn native_with(game:&Path,path:&Path,outfit:i32,whole_tree:bool)->Result<Rules,String> {
     // A background caller (the reader's clothing-rules warm-up) gives way to a card the user opens: it holds the
     // original-card lock, so the open waits for it. `Err` here is not kept (`load` caches only an answer).
     crate::check_preempted()?;
     let card=crate::card::parse_card_bytes_mode(&crate::gamefs::read(path).map_err(|e|e.to_string())?,outfit,false)?;
     let vanilla=crate::list::load_characustom_dir(&game.join("abdata/list/characustom"));
-    let mods_dir=game.join("mods");let mods=crate::list::load_mods_catalog(&mods_dir);
+    let mods_dir=game.join("mods");
     let wanted=card.resolves.iter().map(|r|r.mod_id.clone()).collect();
     let guids=crate::mods::find_guids(&mods_dir,Some(&wanted));
+    // An installation with an index: the lists of the archives the card names, as its open sees them. The merged lists
+    // of all ~7300 walked and stated the tree and copied the catalogue after every card, holding the lock the next
+    // card's open waits for (177 walks in a run of 154 cards, 2026-12-22).
+    let mods=if !whole_tree&&mods_dir.is_dir()&&crate::modsindex::serves(&mods_dir) {
+        let mut zips:Vec<_>=guids.values().cloned().collect();zips.sort();zips.dedup();
+        crate::list::named_mods_catalog(&zips)
+    }else{crate::list::load_mods_catalog(&mods_dir)};
     let slots=crate::select_card_clothes(&card,outfit,&vanilla,&mods,&guids);
     let mut types=std::array::from_fn(|i|slots[i].as_ref().and_then(|(e,_,_)|e.info("StateType").trim().parse::<u8>().ok()));
     let not_bot=slots[0].as_ref().is_some_and(|(e,_,_)|e.info("Coordinate").trim()=="2");
@@ -118,6 +127,32 @@ pub(crate) fn load_uncached(game:&Path,path:&Path,outfit:i32)->Result<Rules,Stri
         let _=std::panic::catch_unwind(||{let _nested=crate::unity::request_clothes_states([2;9]);assert_eq!(crate::unity::requested_clothes_states(),[2;9]);panic!("test scope unwind");});
         assert_eq!(crate::unity::requested_clothes_states(),[1;9]);
         drop(outer);assert_eq!(crate::unity::requested_clothes_states(),previous);
+    }
+    /// The rules worked out from the archives a card names are the ones worked out from every archive of the
+    /// installation, and nothing walks its `mods/`. Cards: OK_RULE_CARDS, a file of paths.
+    ///   cargo test --release --lib -- --ignored --nocapture rules_from_the_named_archives
+    #[test]
+    #[ignore="reads the installation (OK_TEST_GAME_ROOT) and the cards listed in OK_RULE_CARDS"]
+    fn rules_from_the_named_archives_are_the_rules_of_the_whole_tree(){
+        use std::sync::atomic::Ordering::Relaxed;
+        let game=crate::test_support::game();
+        let list=std::fs::read_to_string(std::env::var("OK_RULE_CARDS").expect("OK_RULE_CARDS")).unwrap();
+        if std::env::var_os("OK_BASE_LIBRARY").is_none(){std::env::set_var("OK_BASE_LIBRARY",crate::repo_root().join("Content/IndependentResources/base_v1"));}
+        crate::modsindex::prepare_installation(&game.join("mods"),false).expect("the installation's index");
+        let (mut checked,mut walks,mut other)=(0,0,Vec::new());
+        for card in list.lines().map(|l|l.trim_start_matches('\u{feff}').trim()).filter(|l|!l.is_empty()) {
+            let path=Path::new(card);let root=crate::oklib::root_for_card(&game,Some(path));
+            let _no_open=crate::oklib::library_reads_of_no_open();
+            if crate::oklib::ensure_library(&root).is_err(){continue;}
+            let before=crate::mods::INSTALLATION_WALKS.load(Relaxed);
+            let named=native_with(&root,path,0,false).map(|r|format!("{r:?}"));
+            walks+=crate::mods::INSTALLATION_WALKS.load(Relaxed)-before;
+            let whole=native_with(&root,path,0,true).map(|r|format!("{r:?}"));
+            checked+=1;
+            if named!=whole{println!("RULES {card}\n  named {named:?}\n  whole {whole:?}");other.push(card.to_owned());}
+        }
+        println!("RULES checked={checked} different={} walks={walks}",other.len());
+        assert!(checked>0);assert_eq!(walks,0);assert!(other.is_empty(),"{other:#?}");
     }
     #[test]fn native_linked_and_independent_transitions(){
         let linked=Rules{types:[Some(0);9],not_bot:true,not_shorts:true};

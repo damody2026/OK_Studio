@@ -537,7 +537,12 @@ fn fallback_identity_now() -> String {
         if f.installation && !f.root.as_os_str().is_empty() && narrow.is_some() {
             roots_seen.push(normalize(&f.root));
         } else if f.installation && !f.root.as_os_str().is_empty() {
-            roots_seen.push(format!("{} {:016x}", normalize(&f.root), crate::list::zip_list_sig(&f.root.join("mods"))));
+            // The reader indexed this installation at its start: every answer about its mods comes from that index, so
+            // its signature is the tree's. Signing the tree itself lists and states all ~7300 archives on the first
+            // open of a process (2026-12-22).
+            let mods = f.root.join("mods");
+            let tree = crate::modsindex::installed_signature(&mods).unwrap_or_else(|| format!("{:016x}", crate::list::zip_list_sig(&mods)));
+            roots_seen.push(format!("{} {tree}", normalize(&f.root)));
         } else if !f.root.as_os_str().is_empty() && !f.loose_mods { roots_seen.push(normalize(&f.root)); }
     }
     for r in roots_seen { out.push_str(&format!("root {r};")); }

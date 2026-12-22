@@ -134,6 +134,7 @@ impl OkSession {
         self.wardrobe_quick_settle = true;
         self.hidden_parts.clear();
         std::mem::swap(&mut self.active_shoe_meta, &mut donor.active_shoe_meta);
+        std::mem::swap(&mut self.shoe_meta_known, &mut donor.shoe_meta_known);
         std::mem::swap(&mut self.accessory_context, &mut donor.accessory_context);
         if let Some(body) = body_index(&self.parts) {
             let next = donor.wardrobe_body_mask.take().or_else(white_mask);

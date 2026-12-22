@@ -1598,6 +1598,9 @@ pub struct OkSession {
     pub(crate) mmdd_face_bone_dirty: bool,
     /// Active shoe metadata `(entry_name, main_data, mod_guid)` for the outfit's `shoesType` slot.
     pub(crate) active_shoe_meta: Option<(String, String, String)>,
+    /// `active_shoe_meta` was decided by the extraction that made this session, so `None` means "no shoes". False on
+    /// a session restored without one (`SessionBlob` does not store it): only then is the card asked again.
+    pub(crate) shoe_meta_known: bool,
     /// The card file the session was opened from (ffi session_open): HairDeck reads its hair accessory slots.
     pub(crate) card_path: Option<std::path::PathBuf>,
     /// On a wardrobe donor (`wardrobe.rs`): the mask this outfit gives her body.
@@ -5009,6 +5012,7 @@ impl SessionBlob {
             mmdd_world_lock: false,
             mmdd_face_bone_dirty: false,
             active_shoe_meta: None,
+            shoe_meta_known: false,
             card_path: None,
             wardrobe_body_mask: None,
             wardrobe_quick_settle: false,
@@ -5442,12 +5446,12 @@ pub(crate) fn native_alpha_verdict(mesh:&crate::unity::ExtractedMesh)->Option<Ve
         let mask_ok=|v:&image::Rgba<u8>|(!use_a || v[0]==255) && (!use_b || v[1]==255);
         // One coverage per texture size, shared by the (up to) four questions below (`native_alpha_coverage`); main
         // and mask are usually the same size.
-        let covers:std::cell::RefCell<Vec<((u32,u32),std::rc::Rc<Option<Vec<(u32,u32)>>>)>>=Default::default();
-        let cover=|w:u32,h:u32|->std::rc::Rc<Option<Vec<(u32,u32)>>>{
+        let covers:std::cell::RefCell<Vec<((u32,u32),std::rc::Rc<Option<Vec<(u32,u32,u32)>>>)>>=Default::default();
+        let cover=|w:u32,h:u32|->std::rc::Rc<Option<Vec<(u32,u32,u32)>>>{
             if let Some((_,c))=covers.borrow().iter().find(|(k,_)|*k==(w,h)) { return c.clone(); }
             let t=std::time::Instant::now();
             let c=std::rc::Rc::new(native_alpha_coverage(w,h,&mesh.uvs,&mesh.indices));
-            if crate::profile_enabled() { crate::profile::line(format!("ok-extract: PROFILE alpha coverage {} {w}x{h} tris={} texels={:?} {:.1}ms",
+            if crate::profile_enabled() { crate::profile::line(format!("ok-extract: PROFILE alpha coverage {} {w}x{h} tris={} runs={:?} {:.1}ms",
                 mesh.name,mesh.indices.len()/3,c.as_ref().as_ref().map(Vec::len),t.elapsed().as_secs_f64()*1e3)); }
             covers.borrow_mut().push(((w,h),c.clone()));
             c
@@ -5469,8 +5473,10 @@ pub(crate) fn native_alpha_verdict(mesh:&crate::unity::ExtractedMesh)->Option<Ve
 /// **The texels `native_alpha_sampled_all` looks at, computed once** (2026-12-22): the verdict asks up to four
 /// questions of one part (main texture and mask, "all opaque" and "some opaque"), and each used to rasterise every
 /// triangle again -- 6.9 s of Loreley's 7.0 s of part output went there. `None` means the whole texture (a UV outside
-/// 0..1, or no triangle), as in the function below. The texels are in the order that function visits them.
-pub(crate) fn native_alpha_coverage(w:u32,h:u32,uvs:&[[f32;2]],indices:&[u32])->Option<Vec<(u32,u32)>> {
+/// 0..1, or no triangle), as in the function below. The texels are runs of a row, `(y, first x, end x)`, each texel in
+/// one run: the questions are "all" and "any", so their order does not matter, and listing 4 M texels one by one with
+/// nine neighbour checks each was half a second of 洛天依公式服's open.
+pub(crate) fn native_alpha_coverage(w:u32,h:u32,uvs:&[[f32;2]],indices:&[u32])->Option<Vec<(u32,u32,u32)>> {
     if w==0 || h==0 { return Some(Vec::new()); }
     let in_range=|uv:&[f32;2]|uv.iter().all(|c|c.is_finite() && (-1e-4..=1.0+1e-4).contains(c));
     let mut tris=Vec::with_capacity(indices.len()/3);
@@ -5498,17 +5504,21 @@ pub(crate) fn native_alpha_coverage(w:u32,h:u32,uvs:&[[f32;2]],indices:&[u32])->
         // many times over, and marking texel by texel was most of what was left of its 2.4 s.
         triangle_interior(p,w,h,texelwise,&mut |y,a,b|hit[(y*wi+a) as usize..(y*wi+b) as usize].fill(true));
     }
-    let mut seen=vec![false;(w*h) as usize];
-    let mut out=Vec::new();
-    for y in 0..hi { for x in 0..wi {
-        if !hit[(y*wi+x) as usize] { continue; }
-        for ny in (y-1).max(0)..=(y+1).min(hi-1) { for nx in (x-1).max(0)..=(x+1).min(wi-1) {
-            let i=(ny*wi+nx) as usize;
-            if seen[i] { continue; }
-            seen[i]=true;
-            out.push((nx as u32,ny as u32));
-        }}
-    }}
+    // A texel is sampled when it or one of its eight neighbours is hit: the three rows together, then one either side.
+    let (n,mut out,mut row)=(w as usize,Vec::new(),vec![false;w as usize]);
+    for y in 0..h as usize {
+        row.copy_from_slice(&hit[y*n..(y+1)*n]);
+        for other in [y.checked_sub(1),(y+1<h as usize).then_some(y+1)].into_iter().flatten() {
+            for (r,o) in row.iter_mut().zip(&hit[other*n..(other+1)*n]) { *r|=*o; }
+        }
+        let mut x=0;
+        while let Some(first)=row[x..].iter().position(|v|*v).map(|i|x+i) {
+            let end=row[first..].iter().position(|v|!*v).map_or(n,|i|first+i);
+            let (a,b)=(first.saturating_sub(1) as u32,(end+1).min(n) as u32);
+            match out.last_mut() { Some((ly,_,lb)) if *ly==y as u32 && *lb>=a => *lb=b, _=>out.push((y as u32,a,b)) }
+            x=end;
+        }
+    }
     Some(out)
 }
 
@@ -5564,11 +5574,11 @@ fn monotone_run(lo:i64,hi:i64,pass:&dyn Fn(i64)->bool)->(i64,i64) {
 }
 
 /// `native_alpha_sampled_all` over a coverage `native_alpha_coverage` already computed.
-pub(crate) fn native_alpha_all_in(w:u32,h:u32,coverage:&Option<Vec<(u32,u32)>>,ok:impl Fn(u32,u32)->bool)->bool {
+pub(crate) fn native_alpha_all_in(w:u32,h:u32,coverage:&Option<Vec<(u32,u32,u32)>>,ok:impl Fn(u32,u32)->bool)->bool {
     if w==0 || h==0 { return false; }
     match coverage {
         None=>(0..h).all(|y|(0..w).all(|x|ok(x,y))),
-        Some(texels)=>texels.iter().all(|&(x,y)|ok(x,y)),
+        Some(runs)=>runs.iter().all(|&(y,a,b)|(a..b).all(|x|ok(x,y))),
     }
 }
 

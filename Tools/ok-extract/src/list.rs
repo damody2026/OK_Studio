@@ -208,6 +208,16 @@ pub fn card_mods_catalog(mods_dir: &Path, zips: &[std::path::PathBuf]) -> std::s
     std::sync::Arc::new(cat)
 }
 
+/// The lists of these archives and nothing behind them: `card_mods_catalog` for a reader that is no open and has no
+/// narrow view to fall back on (`clothing_rules::native`).
+pub(crate) fn named_mods_catalog(zips: &[std::path::PathBuf]) -> ChaListCatalog {
+    let mut cat = ChaListCatalog::default();
+    for zip in zips {
+        for (key, entry) in zipmod_catalog(zip).by_id.iter() { cat.by_id.entry(*key).or_insert_with(|| entry.clone()); }
+    }
+    cat
+}
+
 /// See `ChaListCatalog::tree`. While answers are recorded (`record`), every question is answered by `full` and logged.
 #[derive(Debug)]
 pub(crate) struct TreeCatalog {

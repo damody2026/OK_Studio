@@ -357,7 +357,13 @@ pub fn apply(session:&mut OkSession,settings:&Settings)->bool{
   // sculpt itself only reaches the ones inside the belly sphere, so dropping the per-vertex weight test
   // leaves the count well under 734 (measured: 480/452/480 instead of 384/358/384 -- arm A). The three
   // numbers are what this card does today; a change in them is exactly when someone should look.
-  assert_eq!(moved.iter().map(|(_,c)|*c).collect::<Vec<_>>(),vec![384usize,358,384],
+  //
+  // Looked at on 2026-12-22: 384/358/384 became 320/292/324 when `skel_export::align_rest_to_binds` put the bust
+  // chain's rest where the body mesh was bound (01d2bc644). The garment hangs from a bone near it, so its rest had
+  // been out of place under the belly sphere. Checked against where the garment really is (posed vertices carried
+  // back to the rest by the bone they follow): the vertices on cf_s_spine02 are 8.8 mm off (median, 21 mm at most)
+  // with the aligned rest and 13.8 mm (52 mm) without; those on cf_s_waist01 are the same either way.
+  assert_eq!(moved.iter().map(|(_,c)|*c).collect::<Vec<_>>(),vec![320usize,292,324],
    "the belly reaches a different set of vertices than when this was measured: {moved:?}");
   assert!(session.parts.iter().all(|p|p.rest_positions.iter().flatten().chain(p.rest_normals.iter().flatten()).all(|v|v.is_finite())));
   eprintln!("BELLYACC accessory_parts={accessories} moved={} rows={moved:?}",moved.len());

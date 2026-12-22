@@ -440,7 +440,11 @@ impl SerializedFile {
     /// A GameObject or Transform parsed once for every reader of this file (hierarchy scans read them all, again and
     /// again); other objects are parsed for the call.
     pub fn scene_object(&self, info: &ObjectInfo) -> Result<Arc<crate::object::UnityObject>> {
-        if !matches!(info.type_id, 1 | 4) { return crate::object::UnityObject::from_serialized_file(self, info).map(Arc::new); }
+        // Renderers, mesh filters, behaviours and scripts are read whole-file by half a dozen questions of one card
+        // open as well (2026-12-22: a 125 MiB accessory pack, 1.8 s for two of its meshes). A behaviour holding a lot
+        // of data is parsed for the call, so what is kept stays small.
+        let kept = matches!(info.type_id, 1 | 4) || (matches!(info.type_id, 23 | 33 | 114 | 115 | 137) && info.byte_size <= 64 * 1024);
+        if !kept { return crate::object::UnityObject::from_serialized_file(self, info).map(Arc::new); }
         if let Some(hit) = self.scene_objects.lock().unwrap_or_else(|e| e.into_inner()).get(&info.path_id) { return Ok(hit.clone()); }
         let object = Arc::new(crate::object::UnityObject::from_serialized_file(self, info)?);
         self.scene_objects.lock().unwrap_or_else(|e| e.into_inner()).insert(info.path_id, object.clone());
