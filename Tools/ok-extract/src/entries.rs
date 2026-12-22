@@ -400,6 +400,19 @@ pub(crate) fn prefetch_entries(game_root: &Path, items: Vec<(Option<PathBuf>, Li
     prefetch_entries_with(game_root, items, std::env::var_os("OK_BG_PREFETCH").is_some())
 }
 
+/// **The items of the largest archive second, not wherever the passes ask for them** (2026-12-22). Reading a 129 MB
+/// accessory pack's object tables and naming its bones takes over a second for two meshes, however few items it has; it
+/// was eighteenth in 秋无际's queue, so it began half a second in and her open's own thread then stood waiting for it.
+/// The first group stays first: the head, which is asked for at once. The others keep the order they are asked in.
+fn largest_archive_early<G>(mut groups: Vec<G>, archive_bytes: impl Fn(&G) -> u64) -> Vec<G> {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *OFF.get_or_init(|| std::env::var_os("OK_PREFETCH_IN_ORDER").is_some()) { return groups; }
+    let sizes: Vec<u64> = groups.iter().map(&archive_bytes).collect();
+    let Some((at, _)) = sizes.iter().enumerate().filter(|(_, s)| **s >= 64 << 20).max_by_key(|(i, s)| (**s, std::cmp::Reverse(*i))) else { return groups };
+    if at > 1 { let group = groups.remove(at); groups.insert(1, group); }
+    groups
+}
+
 /// `prefetch_entries`; `background_helpers`: a background open gets helpers too (`OK_BG_PREFETCH=1`).
 fn prefetch_entries_with(game_root: &Path, items: Vec<(Option<PathBuf>, ListEntry, bool)>, background_helpers: bool) {
     clear_entry_prefetch();
@@ -463,6 +476,7 @@ fn prefetch_entries_with(game_root: &Path, items: Vec<(Option<PathBuf>, ListEntr
         let rest = g.split_off(g.len().div_ceil(2));
         vec![g, rest]
     }).collect();
+    let groups = largest_archive_early(groups, |g| g.first().and_then(|j| j.2.as_ref()).and_then(|z| std::fs::metadata(z).ok()).map_or(0, |m| m.len()));
     let queue = std::sync::Arc::new(std::sync::Mutex::new(groups.into_iter().collect::<std::collections::VecDeque<_>>()));
     // **At most half the pool** (2026-12-22). Each helper holds a pool thread for a whole item (hundreds of ms), and
     // the pool is eight threads (MAX_THREADS, the user's rule): with eight helpers every parallel step the open's own
@@ -1208,8 +1222,14 @@ mod shortcut_tests {
             if !wanted.is_empty() { zips.extend(crate::mods::find_guids(&game.join("mods"), Some(&wanted)).into_values()); }
         }
         let (mut bundles, mut textures, mut names, mut garments, mut adds) = (0, 0, 0, 0, 0);
-        let sources: Vec<(PathBuf, ListEntry)> = zips.iter().take(60).flat_map(|zip| crate::list::zipmod_catalog(zip).by_id.values()
-            .filter(|e| is_garment(e) && !e.main_data.is_empty()).take(3).map(|e| (zip.clone(), e.clone())).collect::<Vec<_>>()).collect();
+        // In the order of their ids: a map's own order drew other garments each run, and one run in a few had too few
+        // with option meshes to check anything (2026-12-22).
+        let sources: Vec<(PathBuf, ListEntry)> = zips.iter().take(60).flat_map(|zip| {
+            let catalog = crate::list::zipmod_catalog(zip);
+            let mut of: Vec<&ListEntry> = catalog.by_id.values().filter(|e| is_garment(e) && !e.main_data.is_empty()).collect();
+            of.sort_by_key(|e| (e.category_no, e.id));
+            of.into_iter().take(3).map(|e| (zip.clone(), e.clone())).collect::<Vec<_>>()
+        }).collect();
         for (zip, entry) in &sources {
             {
                 let Some((_, bytes)) = crate::mods::zipmod_one_unity3d_source(zip, &entry.main_ab) else { continue };
@@ -1282,6 +1302,17 @@ mod background_prefetch_tests {
             set_thread_background(false);
             assert_eq!(answer, Some(false), "a background helper must not decode while a foreground open waits");
         }).join().unwrap();
+    }
+
+    /// Reverse: insert it first instead of second -- the head, asked for at once, waits behind a second of reading.
+    #[test]
+    fn the_largest_archive_goes_second_and_the_rest_keep_their_order() {
+        const M: u64 = 1 << 20;
+        let order = |sizes: &[u64]| largest_archive_early((0..sizes.len()).collect(), |i| sizes[*i]);
+        assert_eq!(order(&[5 * M, 6 * M, 129 * M, 7 * M, 129 * M]), [0, 2, 1, 3, 4]);
+        assert_eq!(order(&[5 * M, 6 * M, 63 * M]), [0, 1, 2], "small archives stay where they are");
+        assert_eq!(order(&[300 * M, 6 * M, 129 * M]), [0, 1, 2], "already first");
+        assert!(order(&[]).is_empty());
     }
 
     /// **A background open gets no prefetch helpers at all** (2026-12-22): an item a helper is decoding cannot be

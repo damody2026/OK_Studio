@@ -1639,9 +1639,10 @@ pub(crate) fn over_layer_mask_png(
 ) -> Option<Vec<u8>> {let _spot=crate::profile::spot("over_layer_mask_png");
     // The card's outfit decides it (not the garment states): once per view, card, outfit and mask.
     crate::view_memo(format!("over_layer_mask|{:016x}|{outfit}|{key}", card.source_digest),
-        || over_layer_mask_png_now(game_root, card, vanilla, mod_catalog, guid_index, outfit, key))
+        || crate::early_pictures::mask(key, card, outfit)
+            .unwrap_or_else(|| over_layer_mask_png_now(game_root, card, vanilla, mod_catalog, guid_index, outfit, key)))
 }
-fn over_layer_mask_png_now(
+pub(crate) fn over_layer_mask_png_now(
     game_root: &Path, card: &CardInfo, vanilla: &ChaListCatalog,
     mod_catalog: &ChaListCatalog, guid_index: &std::collections::HashMap<String,PathBuf>,
     outfit: i32, key: &str,

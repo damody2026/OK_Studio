@@ -26,6 +26,7 @@ pub mod studio_scene_plugins;
 mod face_create;
 mod body_paint;
 mod face_create_source;
+mod early_pictures;
 mod face_create_gpu;
 mod dbone;
 pub mod px;

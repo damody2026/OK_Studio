@@ -920,6 +920,15 @@ pub fn ensure_library(game: &Path) -> Result<bool, String> {
     // (the store, then the file gateway): without the lock a second thread saw the store active while gamefs was
     // not yet, and read the library directory as a game installation ("game_root missing abdata").
     static ACTIVATING: Mutex<()> = Mutex::new(());
+    // **Not to another library under an original card's open** (2026-12-22). A Koikatsu 1 card opens from base_kk1 and
+    // holds `ORIGINAL_OPEN` for it; the 1-on-1 scene's hand items (`okmodel_view`, of no open) asked for base_v1 half way
+    // through, and the rest of that open read the wrong library: her face came out with no main texture, her emblem and
+    // eye highlights were missing. So a switch waits for the open to end. The lock is taken before `ACTIVATING`, in the
+    // order an open takes them. A pool thread does not wait: the open may need it to finish.
+    let same = |s: &Store| s.mode == Mode::Replay && crate::gamefs::normalize(&s.dir) == crate::gamefs::normalize(game);
+    let switches = active().is_some_and(|s| s.mode == Mode::Replay && !same(&s));
+    let _no_open = (switches && HOLDS_ORIGINAL_OPEN.with(|h| h.get()) == 0 && rayon::current_thread_index().is_none())
+        .then(lock_original_open);
     let _one = ACTIVATING.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(store) = active() {
         if store.mode == Mode::Replay && crate::gamefs::normalize(&store.dir) == crate::gamefs::normalize(game)
@@ -1411,6 +1420,29 @@ pub(crate) fn library_reads_of_no_open() -> LibraryReadsOfNoOpen {
     LibraryReadsOfNoOpen { _outside: outside_opens_scope(), _lock: lock }
 }
 pub(crate) struct LibraryReadsOfNoOpen { _outside: OutsideOpens, _lock: Option<OriginalOpenLock> }
+/// A library asked for beside an original card's open is not switched to until that open is over. Reverse: take
+/// `_no_open` out of `ensure_library` -- the open's library is gone while it runs.
+///   cargo test --release --lib -- --ignored a_library_switch_waits
+#[test]
+#[ignore = "switches the process-wide base library (base_v1 and base_kk1): run alone"]
+fn a_library_switch_waits_for_an_original_cards_open() {
+    let at = |name: &str| crate::repo_root().join("Content/IndependentResources").join(name);
+    let (kks, kk) = (at("base_v1"), at("base_kk1"));
+    assert!(kks.join("oklib.json").is_file() && kk.join("oklib.json").is_file(), "both base libraries");
+    let is = |lib: &Path| active().is_some_and(|s| crate::gamefs::normalize(&s.dir) == crate::gamefs::normalize(lib));
+    let open = lock_original_open();
+    ensure_library(&kk).unwrap();
+    assert!(is(&kk), "the open's own thread switches at once");
+    let other = { let kks = kks.clone(); std::thread::spawn(move || ensure_library(&kks).unwrap()) };
+    let same = { let kk = kk.clone(); std::thread::spawn(move || ensure_library(&kk).unwrap()) };
+    let t = std::time::Instant::now();
+    while !same.is_finished() && t.elapsed().as_secs() < 5 { std::thread::sleep(std::time::Duration::from_millis(5)); }
+    assert!(same.is_finished(), "asking for the library in use waits for nothing");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(is(&kk) && !other.is_finished(), "the library was switched under the open");
+    drop(open);
+    assert!(other.join().unwrap() && is(&kks), "and switched once it was over");
+}
 #[cfg(test)]
 pub(crate) fn holds_original_open() -> bool { HOLDS_ORIGINAL_OPEN.with(|h| h.get()) > 0 }
 

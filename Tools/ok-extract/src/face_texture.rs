@@ -232,7 +232,8 @@ pub(crate) fn compose_face_texture(
             crate::clothes_texture::canvas_cap_active(),
         );
         let composed = crate::view_memo(format!("compose_face|{:016x}|{skin:?}|{skin_sub:?}|{overlays:?}|{canvas_policy:?}", card.source_digest),
-            || face_create_source::compose(game_root, vanilla, mod_catalog, card, skin, skin_sub, outfit, guid_index)
+            || crate::early_pictures::face(card, skin, skin_sub, outfit)
+                .unwrap_or_else(|| face_create_source::compose(game_root, vanilla, mod_catalog, card, skin, skin_sub, outfit, guid_index))
                 .map(|png| { crate::ok_log!("ok-extract: face compose path=create_skinface"); png })
                 .or_else(|| {
                     crate::ok_log!("ok-extract: face compose path=legacy");

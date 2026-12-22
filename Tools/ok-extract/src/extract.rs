@@ -182,6 +182,8 @@ pub(crate) fn extract_session_from_info(
     let ListsStage { vanilla, ramp_png, mods_dir, mod_catalog, guid_index, selected_clothes,
         selected_top_subparts, selected_hair_gloss, clothes_scope: _clothes_scope, prefetch_guard: _prefetch_guard } =
         lists_stage(game_root, &parsed_card, outfit, out_dir, &mut manifest)?;
+    // The face composite and the masks her top cuts, on the pool while the body and head are read (early_pictures).
+    let _early_pictures = crate::early_pictures::start(game_root, parsed_card.as_ref(), &vanilla, &mod_catalog, &guid_index, outfit);
     let mod_catalog = &*mod_catalog;
     profile_tick("lists+mods+guids", t);
     check_preempted()?; // a background warm gives way to the card the user opens
