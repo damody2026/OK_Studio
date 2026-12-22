@@ -7,7 +7,7 @@ struct FOKEncodedMip {
     TArray<uint8> Bytes;
 };
 // Unity/D3D runtime GenerateMips samples encoded channels, including alpha.
-TArray<FOKEncodedMip> OKBuildEncodedMipChain(const TArray<uint8>& BGRA, int32 Width, int32 Height);
+TArray<FOKEncodedMip> OKBuildEncodedMipChain(const TArray<uint8>& BGRA, int32 Width, int32 Height, bool bParallel = false);
 UTexture2D* OKCreateRuntimeTexture(const TArray<uint8>& BGRA, int32 Width, int32 Height,
     const OkTextureSettings* Settings, bool bFallbackClamp);
 

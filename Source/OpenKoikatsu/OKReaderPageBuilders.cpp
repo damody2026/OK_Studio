@@ -113,11 +113,27 @@ void UOKReaderScreen::BuildMakerRgb(UDreamWidget* Page,const FString& Key,const 
 		*Channels[I]=Value;
 	}
 	const TWeakObjectPtr<UOKCharacterController> Weak(Owner);
-	const FString Card=Owner->Entries.IsValidIndex(Owner->SelectedIndex)?Owner->Entries[Owner->SelectedIndex].Path:FString();
-	const auto Submit=[Weak,Card,Primary,OtherKey](const FLinearColor& New,FString& Error)
+	const int32 Selection=Owner->SelectedIndex;	// not the path: a live edit's save gives the same card a new one
+	const TSharedRef<TWeakObjectPtr<UDreamRectBlock>> Swatch=MakeShared<TWeakObjectPtr<UDreamRectBlock>>();
+	Owner->PrepareLiveEdit(Primary[0]);
+	// bFinal false: the colour while it is being dragged, shown live when it can be and otherwise left for the release.
+	const auto Submit=[Weak,Selection,Primary,OtherKey,Swatch](const FLinearColor& New,FString& Error,bool bFinal)
 	{
 		UOKCharacterController* G=Weak.Get();
-		if(!G||!G->Entries.IsValidIndex(G->SelectedIndex)||G->Entries[G->SelectedIndex].Path!=Card)return false;
+		if(!G||!G->Entries.IsValidIndex(G->SelectedIndex)||G->SelectedIndex!=Selection)return false;
+		TArray<TPair<FString,double>> Live;
+		const float Channel[]={New.R,New.G,New.B};
+		for(int32 I=0;I<3;++I)
+		{
+			Live.Emplace(Primary[I],Channel[I]);
+			if(!OtherKey.IsEmpty())Live.Emplace(OtherKey+TEXT(".")+FString::FromInt(I),Channel[I]);
+		}
+		if(G->TryLiveEdits(Live,bFinal))
+		{
+			if(UDreamRectBlock* Rect=Swatch->Get())Rect->SetBodyColor(New.ToFColor(false));
+			return true;
+		}
+		if(!bFinal)return true;
 		TArray<TSharedPtr<FJsonValue>> Edits;
 		const float Values[]={New.R,New.G,New.B};
 		for(int32 I=0;I<3;++I)
@@ -158,12 +174,12 @@ void UOKReaderScreen::BuildMakerRgb(UDreamWidget* Page,const FString& Key,const 
 			if(Hex.Len()!=6){Error=OKReaderT(TEXT("reader.props.hex_len"));return false;}
 			for(TCHAR Ch:Hex)if(!FChar::IsHexDigit(Ch)){Error=OKReaderT(TEXT("reader.props.hex_chars"));return false;}
 			const FColor Value=FColor::FromHex(Hex);
-			if(!Submit(FLinearColor(Value.R/255.f,Value.G/255.f,Value.B/255.f),Error))return false;
+			if(!Submit(FLinearColor(Value.R/255.f,Value.G/255.f,Value.B/255.f),Error,true))return false;
 			*Draft=TEXT("#")+Hex;
 			return true;
 		};
 		if(auto* Rect=Input->Swatch?Cast<UDreamRectBlock>(Input->Swatch->GetVisual()):nullptr)
-		{Rect->SetEnableBodyGradient(false);Rect->SetBodyColor(Colour.ToFColor(false));}
+		{Rect->SetEnableBodyGradient(false);Rect->SetBodyColor(Colour.ToFColor(false));*Swatch=Rect;}
 		// The sets with a colour window keep the hex code in the window, as the original does: the row shows the swatch.
 		if(ColourWindow&&ColourSquare)
 		{
@@ -185,7 +201,7 @@ void UOKReaderScreen::BuildMakerRgb(UDreamWidget* Page,const FString& Key,const 
 		ColourWindow->SetShown(true);
 		if(UDreamText* Title=ColourTitle?Cast<UDreamText>(ColourTitle->GetVisual()):nullptr)Title->SetText(FText::FromString(Caption.IsEmpty()?OKReaderT(LabelId):Caption));
 		ColourHsv=Draft;
-		ColourSubmit=[Submit](const FLinearColor& Hsv,FString& Error){return Submit(Hsv.HSVToLinearRGB(),Error);};
+		ColourSubmit=[Submit](const FLinearColor& Hsv,FString& Error,bool bFinal){return Submit(Hsv.HSVToLinearRGB(),Error,bFinal);};
 		ColourDrag=0;
 		ColourHexInput.Reset();
 		if(UOKDreamControl* Hex=MakeControl(TEXT("Input"),ColourHexHost?ColourHexHost.Get():ColourHost.Get());Hex&&Hex->Input)
@@ -199,7 +215,7 @@ void UOKReaderScreen::BuildMakerRgb(UDreamWidget* Page,const FString& Key,const 
 				for(TCHAR Ch:Hex)if(!FChar::IsHexDigit(Ch)){Error=OKReaderT(TEXT("reader.props.hex_chars"));return false;}
 				const FColor Value=FColor::FromHex(Hex);
 				*Draft=FLinearColor(Value.R/255.f,Value.G/255.f,Value.B/255.f).LinearRGBToHSV();
-				if(!ColourSubmit||!ColourSubmit(*Draft,Error))return false;
+				if(!ColourSubmit||!ColourSubmit(*Draft,Error,true))return false;
 				RefreshColourWindow();
 				return true;
 			};
@@ -232,13 +248,13 @@ void UOKReaderScreen::BuildMakerRgb(UDreamWidget* Page,const FString& Key,const 
 			if(I==0)Draft->R=Value*360.f;
 			else if(I==1)Draft->G=Value;
 			else Draft->B=Value;
-			return *Dragging||Submit(Draft->HSVToLinearRGB(),Error);
+			return Submit(Draft->HSVToLinearRGB(),Error,!*Dragging);
 		};
 		Slider->Slider->GetOnMouseCaptureBeginEvent().AddWeakLambda(this,[Dragging](){*Dragging=true;});
 		Slider->Slider->GetOnMouseCaptureEndEvent().AddWeakLambda(this,[Dragging,Draft,Submit]()
 		{
 			*Dragging=false;
-			FString Error;Submit(Draft->HSVToLinearRGB(),Error);
+			FString Error;Submit(Draft->HSVToLinearRGB(),Error,true);
 		});
 		Slider->PullNow();
 	}
@@ -295,7 +311,7 @@ void UOKReaderScreen::RefreshColourWindow()
 }
 
 // Pressing the square or the hue bar and dragging picks the colour, as the original's do: the marks follow the pointer, and
-// the colour is written when the button comes up. Read off DreamGUI's own pointer, as the panel's resize handle is.
+// the character wears it as they go, and it is written when the button comes up. Read off DreamGUI's own pointer, as the panel's resize handle is.
 void UOKReaderScreen::TickColourWindow()
 {
 	if(!ColourWindow||!ColourWindow->GetShown()||!ColourHsv||!ColourSquare||!ColourHue){ColourDrag=0;return;}
@@ -314,15 +330,17 @@ void UOKReaderScreen::TickColourWindow()
 	const float Bottom=Target->GetLocalSpaceBottom(),Top=Target->GetLocalSpaceTop();
 	const float U=Right>Left?FMath::Clamp((Local.Y-Left)/(Right-Left),0.f,1.f):0.f;
 	const float V=Top>Bottom?FMath::Clamp((Local.Z-Bottom)/(Top-Bottom),0.f,1.f):0.f;
+	const FLinearColor Before=*ColourHsv;
 	if(ColourDrag==1){ColourHsv->G=U;ColourHsv->B=V;}
 	else ColourHsv->R=FMath::Clamp((1.f-V)*360.f,0.f,359.9f);
 	RefreshColourWindow();
+	FString Error;
 	if(!Down)
 	{
 		ColourDrag=0;
-		FString Error;
-		if(ColourSubmit)ColourSubmit(*ColourHsv,Error);
+		if(ColourSubmit)ColourSubmit(*ColourHsv,Error,true);
 	}
+	else if(ColourSubmit&&*ColourHsv!=Before)ColourSubmit(*ColourHsv,Error,false);
 }
 
 void UOKReaderScreen::BuildMakerForeground(UDreamWidget* Page,const FString& Key,const FString& LabelId,const FString& Path)
@@ -652,19 +670,26 @@ void UOKReaderScreen::BuildMakerRate(UDreamWidget* Page,const FString& Key,const
 	UOKDreamControl* Number=MakeControl(TEXT("Input"),Row);
 	if(!Slider||!Slider->Slider||!Number||!Number->Input)return;
 	const auto Draft=MakeShared<int32>(FMath::RoundToInt32(Rate*100.0));
+	Owner->PrepareLiveEdit(Key);
 	const auto Dragging=MakeShared<bool>(false);
 	const TWeakObjectPtr<UOKCharacterController> Weak(Owner);
-	const FString Card=Owner->Entries.IsValidIndex(Owner->SelectedIndex)?Owner->Entries[Owner->SelectedIndex].Path:FString();
-	auto Write=[Weak,Key,OtherKey,Card,Rate](double Value,FString& Error)
+	const int32 Selection=Owner->SelectedIndex;	// not the path: a live edit's save gives the same card a new one
+	const auto Held=MakeShared<double>(Rate);	// what the card holds, live edits included
+	auto Write=[Weak,Key,OtherKey,Selection,Held](double Value,FString& Error,bool bFinal=true)
 	{
 		UOKCharacterController* G=Weak.Get();
-		if(!G||!G->Entries.IsValidIndex(G->SelectedIndex)||G->Entries[G->SelectedIndex].Path!=Card)
+		if(!G||!G->Entries.IsValidIndex(G->SelectedIndex)||G->SelectedIndex!=Selection)
 		{
 			Error=OKReaderT(TEXT("reader.page.need_card_for_edit"));
 			return false;
 		}
 		const bool bMolePosition=Key.StartsWith(TEXT("face.moleLayout."));
-		if(!bMolePosition&&OtherKey.IsEmpty()&&FMath::IsNearlyEqual(Value,Rate,1.e-6))return true;
+		TArray<TPair<FString,double>> Live;
+		for(const FString& Field:{Key,OtherKey})if(!Field.IsEmpty())Live.Emplace(Field,Value);
+		if(bMolePosition)Live.Emplace(TEXT("face.moleLayout.2"),0.);
+		if(G->TryLiveEdits(Live,bFinal)){if(bFinal)*Held=Value;return true;}
+		if(!bFinal)return true;	// not one that can be shown live: written at the release, as before
+		if(!bMolePosition&&OtherKey.IsEmpty()&&FMath::IsNearlyEqual(Value,*Held,1.e-6))return true;
 		TArray<TSharedPtr<FJsonValue>> Edits;
 		for(const FString& Field:{Key,OtherKey})
 		{
@@ -687,7 +712,7 @@ void UOKReaderScreen::BuildMakerRate(UDreamWidget* Page,const FString& Key,const
 		if(!Error.IsEmpty())G->ScreenNote(72,6.f,FColor::Orange,Error);
 		return Error.IsEmpty();
 	};
-	auto Commit=[Write](const FString& Text,FString& Error)
+	auto Commit=[Write](const FString& Text,FString& Error,bool bFinal=true)
 	{
 		double NumberValue=0.0;
 		if(!LexTryParseString(NumberValue,*Text)||!FMath::IsFinite(NumberValue)||NumberValue<0.0||NumberValue>100.0)
@@ -695,7 +720,7 @@ void UOKReaderScreen::BuildMakerRate(UDreamWidget* Page,const FString& Key,const
 			Error=TEXT("Expected 0–100");
 			return false;
 		}
-		return Write(FMath::RoundToInt(NumberValue)/100.0,Error);
+		return Write(FMath::RoundToInt(NumberValue)/100.0,Error,bFinal);
 	};
 	Slider->PathName=Key;
 	Slider->Slider->SetMinValue(0);
@@ -710,16 +735,16 @@ void UOKReaderScreen::BuildMakerRate(UDreamWidget* Page,const FString& Key,const
 	};
 	Slider->Push=[Draft,Dragging,Commit](const FString& Value,FString& Error)
 	{
-		if(!*Dragging&&!Commit(Value,Error))return false;
+		if(!Commit(Value,Error,!*Dragging))return false;
 		*Draft=FMath::RoundToInt(FCString::Atof(*Value));
 		return true;
 	};
 	Slider->Slider->GetOnMouseCaptureBeginEvent().AddWeakLambda(this,[Dragging](){*Dragging=true;});
-	Slider->Slider->GetOnMouseCaptureEndEvent().AddWeakLambda(this,[Draft,Dragging,Commit,Rate]()
+	Slider->Slider->GetOnMouseCaptureEndEvent().AddWeakLambda(this,[Draft,Dragging,Commit,Held]()
 	{
 		*Dragging=false;
 		FString Error;
-		if(!Commit(FString::FromInt(*Draft),Error))*Draft=FMath::RoundToInt(Rate*100.0);
+		if(!Commit(FString::FromInt(*Draft),Error))*Draft=FMath::RoundToInt(*Held*100.0);
 	});
 	if(bSldTemp)FixCell(Number,RowStyle.RowValueWidth,FMargin(RowStyle.RowValueGap,0,0,0));
 	else Number->SetWidth(48.f);

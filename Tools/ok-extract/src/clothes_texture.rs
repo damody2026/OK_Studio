@@ -2038,16 +2038,82 @@ pub(crate) fn composite_overlay_rgba(dst:&mut image::RgbaImage,over:&image::Rgba
     dst.as_mut().par_chunks_mut(row).enumerate().for_each(|(y,line)|{
         for x in 0..w {
             let p=sample_rgba_linear(over,(x as f32+0.5)/w as f32,(y as f32+0.5)/h as f32);
-            let d=&mut line[x as usize*4..x as usize*4+4];let alpha=d[3] as f32/255.0;let source_alpha=alpha.max(p[3]);
-            for c in 0..3 {
-                let base=d[c] as f32/255.;let base=if base_srgb {srgb_channel_to_linear(base)}else{base};
-                let value=lerp_f(base,p[c],p[3]*source_alpha);
-                d[c]=to_unorm8(if output_srgb {linear_channel_to_srgb(value)}else{value});
-            }
-            d[3]=to_unorm8(lerp_f(alpha,source_alpha,source_alpha));
+            overlay_texel(&mut line[x as usize*4..x as usize*4+4],p,base_srgb,output_srgb);
         }
     });
     Some(())
+}
+/// One texel of `composite_overlay_rgba`: `p` the overlay's sample over the base's `d`.
+fn overlay_texel(d:&mut [u8],p:[f32;4],base_srgb:bool,output_srgb:bool) {
+    let alpha=d[3] as f32/255.0;let source_alpha=alpha.max(p[3]);
+    for c in 0..3 {
+        let base=d[c] as f32/255.;let base=if base_srgb {srgb_channel_to_linear(base)}else{base};
+        let value=lerp_f(base,p[c],p[3]*source_alpha);
+        d[c]=to_unorm8(if output_srgb {linear_channel_to_srgb(value)}else{value});
+    }
+    d[3]=to_unorm8(lerp_f(alpha,source_alpha,source_alpha));
+}
+/// `srgb_channel_to_linear` of every byte, and `to_unorm8(linear_channel_to_srgb(v))` as where each byte begins: the same
+/// bytes without a power per channel (a face under a full overlay: 11 ms of a live edit's 16, 2026-12-22).
+struct SrgbTables { linear:[f32;256], first:[f32;257], coarse:Vec<u8> }
+impl SrgbTables {
+    fn plain(v:f32)->u8 {to_unorm8(linear_channel_to_srgb(v))}
+    fn encode(&self,v:f32)->u8 {
+        if !(v>0.) {return 0;} if v>=1. {return 255;}
+        let mut k=self.coarse[(v*4096.) as usize];
+        while v>=self.first[k as usize+1] {k+=1;}
+        k
+    }
+}
+fn srgb_tables()->&'static SrgbTables {
+    static TABLES:std::sync::OnceLock<SrgbTables>=std::sync::OnceLock::new();
+    TABLES.get_or_init(||{
+        let mut first=[f32::INFINITY;257];first[0]=0.;
+        for k in 1..=255u8 { // the smallest value that rounds to k, by halving over the bits of 0..=1
+            let (mut below,mut at)=(0u32,1f32.to_bits());
+            while at-below>1 {let middle=below+(at-below)/2;if SrgbTables::plain(f32::from_bits(middle))>=k {at=middle}else{below=middle}}
+            first[k as usize]=f32::from_bits(at);
+        }
+        SrgbTables{linear:std::array::from_fn(|i|srgb_channel_to_linear(i as f32/255.)),first,
+            coarse:(0..4096).map(|i|SrgbTables::plain(i as f32/4096.)).collect()}
+    })
+}
+#[test]
+fn srgb_tables_give_the_same_bytes() {
+    let tables=srgb_tables();
+    for i in 0..=4_000_000u32 {let v=i as f32/4_000_000.;assert_eq!(tables.encode(v),SrgbTables::plain(v),"{v}");}
+    for first in &tables.first[1..256] {for step in -40i32..=40 {
+        let v=f32::from_bits((first.to_bits() as i32+step) as u32);assert_eq!(tables.encode(v),SrgbTables::plain(v),"{v}");
+    }}
+    for v in [-1.,-0.,0.,1.,1.5] {assert_eq!(tables.encode(v),SrgbTables::plain(v),"{v}");}
+}
+/// An sRGB overlay sampled once for a base of one size, for a composite drawn over and over (live_face.rs): only the
+/// texels it covers, a clear one leaves the base's bytes as they are. None: the canvas would outgrow the base.
+pub(crate) struct OverlaySamples { size:(u32,u32), rows:Vec<Vec<(u32,[f32;4])>> }
+impl OverlaySamples {
+    pub fn new(over:&image::RgbaImage,(w,h):(u32,u32))->Option<Self> {
+        if w==0||h==0||over.width()==0||over.height()==0{return None;}
+        if overlay_canvas((w,h),over.dimensions(),ksox_size_limit_mult(ksox_config_text().as_deref()),our_canvas_cap()).0!=(w,h){return None;}
+        use rayon::prelude::*;
+        let rows=(0..h).into_par_iter().map(|y|(0..w).filter_map(|x|{
+            let p=sample_rgba_linear(over,(x as f32+0.5)/w as f32,(y as f32+0.5)/h as f32);(p[3]>0.).then_some((x,p))
+        }).collect()).collect();
+        Some(Self{size:(w,h),rows})
+    }
+    pub fn over(&self,dst:&mut image::RgbaImage)->bool {
+        if dst.dimensions()!=self.size{return false;}
+        use rayon::prelude::*;
+        dst.as_mut().par_chunks_mut(self.size.0 as usize*4).zip(&self.rows).for_each(|(line,row)|{
+            // `overlay_texel` for an sRGB base and result, its two powers per channel read from tables.
+            let tables=srgb_tables();
+            for &(x,p) in row {
+                let d=&mut line[x as usize*4..x as usize*4+4];let alpha=d[3] as f32/255.0;let source_alpha=alpha.max(p[3]);
+                for c in 0..3 {d[c]=tables.encode(lerp_f(tables.linear[d[c] as usize],p[c],p[3]*source_alpha));}
+                d[3]=to_unorm8(lerp_f(alpha,source_alpha,source_alpha));
+            }
+        });
+        true
+    }
 }
 
 #[cfg(test)]

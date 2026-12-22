@@ -18,12 +18,13 @@
 #include "KKRustExtract.h"
 #include "RenderingThread.h"
 #include "HAL/IConsoleManager.h"
+#include "Async/ParallelFor.h"
 #include "RHICommandList.h"
 #include "TextureResource.h"
 #include "Async/Async.h"
 #include "KKRuntimeMaterial.h"
 
-static void ExtendEncodedMipChain(TArray<FOKEncodedMip>& Mips);
+static void ExtendEncodedMipChain(TArray<FOKEncodedMip>& Mips,bool bParallel=false);
 
 // Diagnostic (log only, default off), for the GPU page fault of 2026-11-19: with D3D12.TrackAllAllocations on,
 // the faulting address landed inside a RELEASED B8G8R8A8 texture named Texture2D_<n> plus the 64 MB
@@ -110,17 +111,17 @@ KKUNITYBUNDLE_API void OKLogRuntimeTextureLife(const TCHAR* Event, const UTextur
     UE_LOG(LogTemp, Display, TEXT("OK texture lifetime: %s name=%s %dx%d mips=%d bytes=%lld frame=%u"),
         Event, *Tex->GetFName().ToString(), W, H, Data ? Data->Mips.Num() : 0, Bytes, GFrameNumber);
 }
-TArray<FOKEncodedMip> OKBuildEncodedMipChain(const TArray<uint8>& BGRA, int32 Width, int32 Height)
+TArray<FOKEncodedMip> OKBuildEncodedMipChain(const TArray<uint8>& BGRA, int32 Width, int32 Height, bool bParallel)
 {
     TArray<FOKEncodedMip> Mips;
     if (Width <= 0 || Height <= 0 || int64(Width) * Height * 4 != BGRA.Num()) return Mips;
     FOKEncodedMip Top; Top.Width=Width; Top.Height=Height; Top.Bytes=BGRA; Mips.Add(MoveTemp(Top));
-    ExtendEncodedMipChain(Mips);
+    ExtendEncodedMipChain(Mips,bParallel);
     return Mips;
 }
 
 // The chain below Mips[0] (the top level already in place, moved in by the caller).
-static void ExtendEncodedMipChain(TArray<FOKEncodedMip>& Mips)
+static void ExtendEncodedMipChain(TArray<FOKEncodedMip>& Mips,bool bParallel)
 {
     while (Mips.Last().Width > 1 || Mips.Last().Height > 1) {
         const FOKEncodedMip& Src=Mips.Last();
@@ -130,10 +131,10 @@ static void ExtendEncodedMipChain(TArray<FOKEncodedMip>& Mips)
             // For an exact 2:1 reduction, normalized bilinear sampling is
             // the four encoded texels' mean. Integer division preserves the
             // native floor rule, including alpha=127 at a half-coverage edge.
-            for(int32 Y=0;Y<Dst.Height;++Y)for(int32 X=0;X<Dst.Width;++X){
+            ParallelFor(Dst.Height,[&](int32 Y){for(int32 X=0;X<Dst.Width;++X){
                 const int32 A=(Y*2*Src.Width+X*2)*4,B=A+Src.Width*4,D=(Y*Dst.Width+X)*4;
                 for(int32 C=0;C<4;++C)Dst.Bytes[D+C]=uint8((uint32(Src.Bytes[A+C])+Src.Bytes[A+4+C]+Src.Bytes[B+C]+Src.Bytes[B+4+C])/4);
-            }
+            }},!bParallel||Dst.Height<64);
             Mips.Add(MoveTemp(Dst));continue;
         }
         for (int32 Y=0; Y<Dst.Height; ++Y) for (int32 X=0; X<Dst.Width; ++X) {

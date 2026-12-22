@@ -165,7 +165,14 @@ void UOKCharacterController::RefreshAppearanceLabels()
  }
  RebuildAppearancePage();
 }
-void UOKCharacterController::RunAppearanceRequest(TSharedRef<FJsonObject> Request,TFunction<void(UOKCharacterController*,TSharedPtr<FJsonObject>,const FString&)> Complete,TSharedPtr<FOKAppearanceCardJob,ESPMode::ThreadSafe> CardJob){
+void UOKCharacterController::RunAppearanceRequest(TSharedRef<FJsonObject> Request,TFunction<void(UOKCharacterController*,TSharedPtr<FJsonObject>,const FString&)> Complete,TSharedPtr<FOKAppearanceCardJob,ESPMode::ThreadSafe> CardJob,bool bQuiet){
+ // A request that rewrites or reads the whole card starts from the card with every live edit on it (OKGalleryLiveEdit.cpp).
+ if(CardJob&&!bQuiet&&DeferForLiveEdits([Request,Complete,CardJob](UOKCharacterController* G,const FString& Error)
+ {
+  if(!Error.IsEmpty()){Complete(G,nullptr,Error);return;}
+  CardJob->Card=G->Selected;
+  G->RunAppearanceRequest(Request,Complete,CardJob);
+ }))return;
  const FString Action=Request->GetStringField(TEXT("action"));
  if(Action==TEXT("properties")||Action==TEXT("properties_apply"))Request->SetStringField(TEXT("maker_ui"),OKReaderUi::Active().Name);
  const FString Folder=FPaths::ProjectSavedDir()/TEXT("AppearanceEditor");IFileManager::Get().MakeDirectory(*Folder,true);const FString Id=FGuid::NewGuid().ToString(EGuidFormats::Digits),Input=Folder/(Id+TEXT(".request.json")),Output=Folder/(Id+TEXT(".report.json"));
@@ -186,11 +193,11 @@ void UOKCharacterController::RunAppearanceRequest(TSharedRef<FJsonObject> Reques
  // into both lambdas, so it is released whether the request succeeds, fails, or the window is gone by then; the quick
  // ones (the catalog) finish inside the half second the bar waits before showing, so nothing flashes.
  // ok-extract reports no steps inside this action, so the bar sweeps and the step name says what it is doing.
- const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(bCatalog?TEXT("reader.appearance.busy_catalog"):TEXT("reader.appearance.busy_apply")));
+ const TSharedPtr<OKBusy::FScope,ESPMode::ThreadSafe> Busy=bQuiet?nullptr:MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(bCatalog?TEXT("reader.appearance.busy_catalog"):TEXT("reader.appearance.busy_apply"))).ToSharedPtr();
  // The catalogue's store (ok-extract appearance/catalog_cache.rs) is made once per installation: the first time it
  // reads every zipmod (about a minute), every later start only lists them. Said, so the first wait is not a mystery.
  const bool bFirstCatalog=bCatalog&&!FPaths::FileExists(Folder/TEXT("cache")/TEXT("catalog-v2.json"));
- Busy->Report(-1.f,OKReaderT(bFirstCatalog?TEXT("reader.appearance.busy_catalog_first_step"):bCatalog?TEXT("reader.appearance.busy_catalog_step"):TEXT("reader.appearance.busy_apply_step")));
+ if(Busy)Busy->Report(-1.f,OKReaderT(bFirstCatalog?TEXT("reader.appearance.busy_catalog_first_step"):bCatalog?TEXT("reader.appearance.busy_catalog_step"):TEXT("reader.appearance.busy_apply_step")));
  double RequestOutfit=0;Request->TryGetNumberField(TEXT("outfit"),RequestOutfit);TArray<uint8> RequestClothes;RequestClothes.Append(ClothesStates,9);
  const double Queued=FPlatformTime::Seconds();
  Async(EAsyncExecution::ThreadPool,[Weak,Input,Output,RequestText=MoveTemp(Text),Root,CardInput,CardOutput,RequestTarget,RequestOutfit,RequestClothes,CardJob,Queued,bCatalog,ContextSelection,ContextGeneration,Busy,Complete=MoveTemp(Complete)]() mutable {
@@ -565,6 +572,9 @@ void UOKCharacterController::LoadAppearanceThumbnails(){
  });
 }
 bool UOKCharacterController::MaterializeAppearance(TFunction<void(UOKCharacterController*)> Complete){
+ // Saving, opening and leaving the card all pass here: live edits are written first. When they cannot be, the person is
+ // told (FinishLiveSave) and the step does not run without them.
+ if(DeferForLiveEdits([Complete](UOKCharacterController* G,const FString& Error){if(Error.IsEmpty())Complete(G);}))return true;
  if(!Selected.DeferredPreview)return false;
  if(bAppearanceBusy||bPropertyBusy||bLoadInFlight||!Entries.IsValidIndex(SelectedIndex))return true;
  auto Job=MakeShared<FOKAppearanceCardJob,ESPMode::ThreadSafe>(Selected);

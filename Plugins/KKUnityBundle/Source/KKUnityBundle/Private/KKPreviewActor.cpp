@@ -12924,6 +12924,7 @@ void AKKPreviewActor::Tick(float DeltaSeconds)
 	OKClothPxMode();
 	PublishPhysicsFrame();
 	PublishFlexScene();
+	if(LiveFace)TickLiveFace();
 	// The face pressed flat along the view (ok.FaceFlatten): the head and the player camera.
 	if (!FlatFaceMaterials.IsEmpty() && BodySkel)
 	{

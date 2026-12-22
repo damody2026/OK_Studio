@@ -15,6 +15,8 @@ void UOKCharacterController::OnEnterOkStudio()
 		ShowAnimationStatus(OKReaderT(TEXT("reader.studio.load_first")), true);
 		return;
 	}
+	// The studio reads the card file: live edits go to it first.
+	if (DeferForLiveEdits([](UOKCharacterController* G, const FString& Error) { if (Error.IsEmpty()) G->OnEnterOkStudio(); })) return;
 	ApplyPendingEditorMods();
 	const FString Card = !PreviewCardPath.IsEmpty() ? PreviewCardPath : (Entries.IsValidIndex(SelectedIndex) ? Entries[SelectedIndex].Path : FString());
 	FString Error;

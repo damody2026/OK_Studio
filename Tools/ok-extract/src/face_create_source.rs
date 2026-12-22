@@ -60,6 +60,18 @@ pub(crate) fn create_shader_names_for(kk: bool) -> &'static [&'static str] {
     else { &["Koikano/create_skinface"] }
 }
 
+/// What a card's makeup layouts are to the create shader (ChaControl.ChangeCustomFaceMakeup's lerps).
+fn paint_uv(layouts: [[f32; 4]; 2]) -> [[f32; 4]; 2] {
+    layouts.map(|l| [super::lerp_f(0.25,-0.25,l[0]),
+        super::lerp_f(0.3,-0.3,l[1]),super::lerp_f(1.,-1.,l[2]),super::lerp_f(-8.,0.7,l[3])])
+}
+fn mole_uv(l: [f32; 4]) -> [f32; 4] { [super::lerp_f(0.25,-0.25,l[0]),super::lerp_f(0.3,-0.3,l[1]),0.,0.7*l[3]] }
+/// The constants a live edit moves (live_face.rs), from the same values and through the same conversions as `compose`.
+pub(crate) fn card_constants(constants: &mut crate::face_create_gpu::Constants, forge_head: bool, v: &crate::live_face::Values) {
+    crate::face_create_gpu::write_card_constants(constants, forge_head,
+        &[v.skin, v.skin_sub, v.paint_colors[0], v.cheek, v.lip_line, v.mole, v.paint_colors[1]], &paint_uv(v.paint_layouts), mole_uv(v.mole_layout));
+}
+
 pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatalog,
     card: &CardInfo, skin: [f32; 4], skin_sub: [f32; 4], outfit: i32,
     guids: &HashMap<String, PathBuf>) -> Option<Vec<u8>> {
@@ -131,7 +143,8 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
     // compositor asks questions of its own (`okLt override abdata/chara/thumb.unity3d` for heroine_klara), and an OK
     // card made before today has no answer for them, so it would stop opening. This way the pixels change and the
     // questions do not (2026-11-30).
-    if !bakes_a_tinted_face(&main_name, &main_ab, mask.is_some()) {
+    let skin_in_source = !bakes_a_tinted_face(&main_name, &main_ab, mask.is_some());
+    if skin_in_source {
         if std::env::var_os("OK_DEBUG_FACE_CREATE").is_some() {
             crate::ok_log!("FACECREATE head={} cannot be tinted by the shader (main={main_name}@{main_ab} mask={mask_name}@{mask_ab} found={}): tinting the source with the skin colour",
                 card.head_id, mask.is_some());
@@ -192,9 +205,6 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
                  makeup(405, card.paint_ids[1], "PaintTex", "ChaFileMakeup.PaintID2")];
     let mole = makeup(415, card.mole_id, "MoleTex", "ChaFileFace.moleId");
     let overlay_st = |slot| if forge_head { st(&material, slot) } else { [1., 1., 0., 0.] };
-    let paint_uv = card.paint_layouts.map(|l| [super::lerp_f(0.25,-0.25,l[0]),
-        super::lerp_f(0.3,-0.3,l[1]),super::lerp_f(1.,-1.,l[2]),super::lerp_f(-8.,0.7,l[3])]);
-    let l = card.mole_layout;
     let inputs = Inputs { main: main.texture(st(&material,"_MainTex")),
         mask: mask.as_ref().map(|s|s.texture(st(&material,"_ColorMask"))),
         cheek: cheek.as_ref().map(|s|s.texture(overlay_st("_Texture4"))),
@@ -205,7 +215,7 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
         paint_mask: paint_mask.as_ref().map(|s|s.texture(st(&material,"_paintmask"))),
         colors: [skin,skin_sub,card.paint_colors[0],card.cheek_color,card.lip_line_color,card.mole_color,card.paint_colors[1]],
         cheek_uv: material.color("_tex4uv")?,lipline_uv: material.color("_tex5uv")?,
-        paint_uv,mole_uv:[super::lerp_f(0.25,-0.25,l[0]),super::lerp_f(0.3,-0.3,l[1]),0.,0.7*l[3]] };
+        paint_uv:paint_uv(card.paint_layouts),mole_uv:mole_uv(card.mole_layout) };
     // OK_DEBUG_FACE_CREATE=1: which head row this card uses and what the create shader is fed. The colour mask is
     // what carries the skin tint in `Koikano/create_skinface` (t = 1 + (skin - 1) * mask.r), so a card whose face
     // comes out untinted while its body is tinted is first of all a question about this mask.
@@ -284,12 +294,20 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
             game.display());
         return None;
     };
-    let png=match crate::face_create_gpu::bake(&shader,&textures,&inputs,size,size,quality,forge_head) {
+    let constants=crate::face_create_gpu::constants(&inputs,forge_head);
+    let png=match crate::face_create_gpu::bake(&shader,&textures,&constants,size,size,quality,forge_head)
+        .and_then(|image|super::encode_png(&image).ok_or("PNG encode failed".into())) {
         Ok(png)=>png,Err(error)=>{crate::ok_log!("ok-extract: native face create GPU failed: {error}");return None;}
     };
-    if let Some(overlay) = super::ksox_overlay_png(card,outfit,2) {
-        super::composite_overlay(&png,&overlay)
-    } else { Some(png) }
+    let overlay = super::ksox_overlay_png(card,outfit,2);
+    let png = match &overlay { Some(overlay) => super::composite_overlay(&png,overlay)?, None => png };
+    // The reader's sliders draw this again with other constants (live_face.rs). A composite made with colours other
+    // than the card's own, or while a conversion only records its questions, is nobody's shown face.
+    if skin == card.skin_color && skin_sub == card.skin_sub_color && crate::okstrict::assembling() {
+        crate::live_face::leave(&png, card, || crate::live_face::Recipe::new(shader, textures, constants, forge_head, size, quality,
+            overlay.as_deref(), skin_in_source).map(Some));
+    }
+    Some(png)
 }
 #[cfg(test)]
 mod kk_create_shader_tests {

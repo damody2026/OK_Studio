@@ -1,0 +1,265 @@
+// 讀卡器的即時編輯：滑桿與顏色拖曳時直接改畫面上的人物，不改寫卡片、不重新開卡、沒有讀條（使用者 2026-12-22：
+// 「調整妝容位置跟身體參數要反覆讀條是不對的，應該要 2 幀內即時反應」）。
+//
+// 分派：`face.*` 給 OKGalleryLiveFace.cpp，`body.*` 給 OKGalleryLiveBody.cpp。處理得了就回傳 true；回傳 false 時呼叫端
+// 走原來的 properties_apply。處理函式只負責畫面，**存檔全在這裡**：
+//   - 每次成功的即時編輯都記進 LiveUnsaved（同一個鍵只留最後一個值）；
+//   - bFinal（放開滑桿、輸入數字、按重設）後停 0.3 秒，在背景把那些值寫進一張新的工作卡，不換角色、不閃、不讀條；
+//   - 另存、換服裝、換卡、別的改卡動作開始之前，先寫完再繼續（DeferForLiveEdits），值不會丟。
+#include "OKCharacterController.h"
+#include "OKAppearanceCardJob.h"
+#include "OKReaderText.h"
+#include "KKGameRoot.h"
+#include "KKPreviewActor.h"
+#include "Dom/JsonObject.h"
+#include "HAL/FileManager.h"
+#include "HAL/PlatformTime.h"
+#include "Misc/Paths.h"
+#include "Containers/Ticker.h"
+#include "HAL/IConsoleManager.h"
+#include "UObject/UObjectIterator.h"
+
+namespace
+{
+constexpr double LiveSaveDelay=.3;	// after the last release: a burst of drags is written once
+}
+
+bool UOKCharacterController::CanLiveEdit() const
+{
+	// The picker's catalogue being read changes nothing about her; every other appearance request writes the card.
+	return bModelLayout&&!bLoadInFlight&&(!bAppearanceBusy||AppearanceCatalogStarted>0)&&!bPropertyBusy&&PendingProperties.IsEmpty()&&LiveDeferred.IsEmpty()
+		&&IsValid(PreviewActor)&&PreviewActor->Session.IsOpen()&&Entries.IsValidIndex(SelectedIndex)&&!Selected.DeferredPreview
+		&&PreviewCardPath==Entries[SelectedIndex].Path&&PreviewOutfitIndex==OutfitIndex
+		&&PropertySource==PreviewCardPath&&PropertyOutfit==OutfitIndex;
+}
+
+bool UOKCharacterController::TryLiveEdit(const FString& Key,double Value,bool bFinal)
+{
+	return TryLiveEdits({{Key,Value}},bFinal);
+}
+
+bool UOKCharacterController::TryLiveEdits(const TArray<TPair<FString,double>>& Edits,bool bFinal)
+{
+	if(Edits.IsEmpty()||!CanLiveEdit())return false;
+	for(const auto& Edit:Edits)
+	{
+		const bool bShown=Edit.Key.StartsWith(TEXT("face."))?LiveFaceEdit(Edit.Key,Edit.Value,bFinal)
+			:Edit.Key.StartsWith(TEXT("body."))?LiveBodyEdit(Edit.Key,Edit.Value,bFinal):false;
+		if(!bShown)
+		{
+			// The caller writes the whole edit the old way: what this call took is in it, so it is not saved twice.
+			for(const auto& Taken:Edits)LiveUnsaved.Remove(Taken.Key);
+			return false;
+		}
+		LiveUnsaved.Add(Edit.Key,Edit.Value);
+	}
+	if(!bFinal)return true;
+	// The rows hold the new value from here on: a page built again shows it, and nothing reads the card back for it.
+	for(const TSharedPtr<FJsonObject>& Row:EditorProperties)
+	{
+		const FString Key=Row->GetStringField(TEXT("key"));
+		for(const auto& Edit:Edits)if(Edit.Key==Key){Row->SetNumberField(TEXT("value"),Edit.Value);break;}
+	}
+	LiveSaveAt=FPlatformTime::Seconds()+LiveSaveDelay;
+	return true;
+}
+
+bool UOKCharacterController::DeferForLiveEdits(TFunction<void(UOKCharacterController*,const FString&)> Then)
+{
+	if(!bLiveSaving&&LiveUnsaved.IsEmpty())return false;
+	LiveDeferred.Add(MoveTemp(Then));
+	if(!bLiveSaving)StartLiveSave();
+	return true;
+}
+
+void UOKCharacterController::DropLiveEdits()
+{
+	LiveUnsaved.Reset();
+	LiveSaveAt=0;
+}
+
+void UOKCharacterController::PrepareLiveEdit(const FString& Key)
+{
+	if(Key.StartsWith(TEXT("face."))&&CanLiveEdit())PreviewActor->PrepareLiveFace();
+}
+
+void UOKCharacterController::TickLiveEdit()
+{
+	// A texture that could not be drawn (the GPU was lost): what was moved is saved, and she is opened again as before.
+	if(IsValid(PreviewActor)&&PreviewActor->LiveFaceFailed()&&LiveFailedOn.Get()!=PreviewActor)
+	{
+		LiveFailedOn=PreviewActor;
+		const auto Again=[](UOKCharacterController* G,const FString&){G->OnLoad3D();};
+		if(!DeferForLiveEdits(Again))Again(this,FString());
+		return;
+	}
+	if(LiveSaveAt>0&&!bLiveSaving&&!LiveUnsaved.IsEmpty()&&FPlatformTime::Seconds()>=LiveSaveAt
+		&&!bLoadInFlight&&!bAppearanceBusy&&!bPropertyBusy)StartLiveSave();
+}
+
+void UOKCharacterController::FinishLiveSave(const FString& Error)
+{
+	bLiveSaving=false;
+	LiveSaving.Reset();
+	if(!Error.IsEmpty())
+	{
+		UE_LOG(LogTemp,Warning,TEXT("OK live edit: not saved to the working card: %s"),*Error);
+		ScreenNote(72,8.f,FColor::Orange,OKReaderT(TEXT("reader.props.act_failed"))+Error);
+	}
+	else if(!LiveUnsaved.IsEmpty()&&!LiveDeferred.IsEmpty())
+	{
+		StartLiveSave();	// moved again while the card was written: what waits gets the newest values
+		return;
+	}
+	TArray<TFunction<void(UOKCharacterController*,const FString&)>> Waiting=MoveTemp(LiveDeferred);
+	LiveDeferred.Reset();
+	for(auto& Then:Waiting)Then(this,Error);
+}
+
+void UOKCharacterController::StartLiveSave()
+{
+	check(IsInGameThread()&&!bLiveSaving);
+	LiveSaveAt=0;
+	if(!Entries.IsValidIndex(SelectedIndex)){DropLiveEdits();FinishLiveSave(FString());return;}
+	LiveSaving=MoveTemp(LiveUnsaved);
+	LiveUnsaved.Reset();
+	bLiveSaving=true;
+	const FString Before=Entries[SelectedIndex].Path,Folder=AppearanceWorkFolder(Before),Id=FGuid::NewGuid().ToString(EGuidFormats::Digits);
+	const FString Input=Folder/(Id+TEXT(".input.png")),Output=Folder/(Id+TEXT(".png"));
+	auto Job=MakeShared<FOKAppearanceCardJob,ESPMode::ThreadSafe>(Selected);
+	const auto Extended=MakeShared<TArray<uint8>>(Selected.RawBlocks.FindRef(TEXT("KKEx")));
+	TArray<TSharedPtr<FJsonValue>> Edits;
+	for(const auto& Edit:LiveSaving)
+	{
+		auto Row=MakeShared<FJsonObject>();
+		Row->SetStringField(TEXT("key"),Edit.Key);
+		Row->SetNumberField(TEXT("value"),Edit.Value);
+		Edits.Add(MakeShared<FJsonValueObject>(Row));
+	}
+	auto Request=MakeShared<FJsonObject>();
+	Request->SetStringField(TEXT("action"),TEXT("properties_apply"));
+	Request->SetStringField(TEXT("card"),Input);
+	Request->SetStringField(TEXT("output"),Output);
+	Request->SetStringField(TEXT("resources"),OKPortableSplitResources());
+	// The outfit she is in: OutfitIndex may already be the one being changed to, which waits for this.
+	Request->SetNumberField(TEXT("outfit"),PreviewOutfitIndex!=INDEX_NONE?PreviewOutfitIndex:OutfitIndex);
+	Request->SetArrayField(TEXT("edits"),Edits);
+	if(!bIndependentCards)Request->SetBoolField(TEXT("raw_card"),true);
+	if(!OpenedGameRoot.IsEmpty())AppearanceRoot=OpenedGameRoot;
+	const int32 Selection=SelectedIndex,Generation=LoadGeneration;
+	RunAppearanceRequest(Request,[Before,Input,Output,Selection,Generation,Extended,Job](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Error)
+	{
+		IFileManager::Get().Delete(*Input,false,true,true);
+		if(Selection!=G->SelectedIndex||Generation!=G->LoadGeneration||!G->Entries.IsValidIndex(Selection)||G->Entries[Selection].Path!=Before)
+		{
+			G->FinishLiveSave(FString());	// another card or another open owns the reader now
+			return;
+		}
+		const auto TakeBack=[G]{for(const auto& Edit:G->LiveSaving)if(!G->LiveUnsaved.Contains(Edit.Key))G->LiveUnsaved.Add(Edit.Key,Edit.Value);};
+		if(!Data){TakeBack();G->FinishLiveSave(Error.IsEmpty()?FString(TEXT("no answer")):Error);return;}
+		if(G->Selected.RawBlocks.FindRef(TEXT("KKEx"))!=*Extended)
+		{
+			// Bones or other plugin data were edited while this was written: write again, from the card as it is now.
+			TakeBack();
+			IFileManager::Get().Delete(*Output,false,true,true);
+			G->bLiveSaving=false;
+			G->StartLiveSave();
+			return;
+		}
+		// The new card's data; everything the person can still be changing (names, sliders) stays as it is on screen.
+		FKKCharacterFile& Card=Job->Card;
+		Card.Face.ShapeValueFace=G->Selected.Face.ShapeValueFace;
+		Card.Body.ShapeValueBody=G->Selected.Body.ShapeValueBody;
+		Card.Body.BustSoftness=G->Selected.Body.BustSoftness;
+		Card.Body.BustWeight=G->Selected.Body.BustWeight;
+		FKKCharacterFile& Mine=G->Selected;
+		Mine.Header=MoveTemp(Card.Header);
+		Mine.Blocks=MoveTemp(Card.Blocks);
+		Mine.Face=MoveTemp(Card.Face);
+		Mine.Body=MoveTemp(Card.Body);
+		Mine.RawBlocks=MoveTemp(Card.RawBlocks);
+		Mine.OriginalBytes=MoveTemp(Card.OriginalBytes);
+		G->SetWorkingCardPath(Output);
+		// The same character in the same clothes: every list read for the card before is still this card's.
+		for(FString* Of:{&G->PreviewCardPath,&G->PropertySource,&G->AppearanceCatalogPath,&G->TextureSource,&G->MaterialCatalogCard,
+			&G->EyeOverlayCard,&G->EditorUnknownPluginSectionsCard})if(*Of==Before)*Of=Output;
+		G->PreviewResourceSignature.Empty();	// a later 載入 3D opens the card, not the character kept in memory
+		// The card this replaces was one of these too: a day of dragging would otherwise leave gigabytes behind.
+		if(!G->LiveCardPath.IsEmpty()&&G->LiveCardPath==Before)IFileManager::Get().Delete(*Before,false,true,true);
+		G->LiveCardPath=Output;
+		UE_LOG(LogTemp,Display,TEXT("OK live edit: %d values saved to the working card (snapshot %.1f ms on the game thread, request %.0f ms)"),
+			G->LiveSaving.Num(),Job->SnapshotMs,Job->SaveMs+Job->RequestMs+Job->ReadMs);
+		if(IsValid(G->PreviewActor))G->PreviewActor->StoreLiveFace();
+		G->FinishLiveSave(FString());
+	},Job,true);
+}
+
+// 量測與守門用（Tools/tests/reader_live_edit_smoke.lua）：
+//   ok.LiveEdit drag <key> <from> <to> <frames>   每一幀改一次值，最後一幀放開；先量同樣幀數的閒置幀時間
+//   ok.LiveEdit keep | diff                       記下她臉上這張貼圖的像素；之後（重新開卡後）再讀一次比最大誤差
+static FAutoConsoleCommand LiveEditCmd(TEXT("ok.LiveEdit"),
+	TEXT("ok.LiveEdit drag <key> <from> <to> <frames> | keep | diff | reopen: tests of the reader's live edits"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		static TArray<FColor> Kept;static FIntPoint KeptSize;
+		UOKCharacterController* G=nullptr;
+		for(TObjectIterator<UOKCharacterController> It;It;++It)if(It->HasPreviewCharacter()){G=*It;break;}
+		if(!G||Args.IsEmpty()){UE_LOG(LogTemp,Display,TEXT("OK live edit test: no character"));return;}
+		if(Args[0]==TEXT("keep")){const bool bOk=G->PreviewActor->ReadLiveFace(Kept,KeptSize);UE_LOG(LogTemp,Display,TEXT("OK live edit keep: ok=%d"),bOk);return;}
+		if(Args[0]==TEXT("diff"))
+		{
+			TArray<FColor> Now;FIntPoint Size;
+			if(!G->PreviewActor->ReadLiveFace(Now,Size)||Size!=KeptSize||Now.Num()!=Kept.Num()){UE_LOG(LogTemp,Display,TEXT("OK live edit diff: not comparable"));return;}
+			int32 Worst=0,Pixels=0;
+			for(int32 I=0;I<Now.Num();++I)
+			{
+				const FColor A=Now[I],B=Kept[I];
+				const int32 D=FMath::Max(FMath::Max(FMath::Abs(A.R-B.R),FMath::Abs(A.G-B.G)),FMath::Max(FMath::Abs(A.B-B.B),FMath::Abs(A.A-B.A)));
+				Worst=FMath::Max(Worst,D);Pixels+=D>0;
+			}
+			UE_LOG(LogTemp,Display,TEXT("OK live edit diff: max_error=%d pixels=%d of %d"),Worst,Pixels,Now.Num());
+			return;
+		}
+		if(Args[0]==TEXT("reopen"))
+		{
+			G->OnLoad3D();
+			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Weak=TWeakObjectPtr<UOKCharacterController>(G),Seen=false](float) mutable
+			{
+				if(!Weak.IsValid())return false;
+				if(Weak->bLoadInFlight){Seen=true;return true;}
+				if(!Seen||!IsValid(Weak->PreviewActor))return true;
+				UE_LOG(LogTemp,Display,TEXT("OK live edit reopen: done"));
+				return false;
+			}),.5f);
+			return;
+		}
+		if(Args[0]!=TEXT("drag")||Args.Num()<5)return;
+		struct FDrag{FString Key;double From=0,To=0;int32 Frames=0,At=0,Taken=0,Busy=0;TArray<double> Idle,Moving;double Last=0;};
+		const auto D=MakeShared<FDrag>();
+		D->Key=Args[1];D->From=FCString::Atod(*Args[2]);D->To=FCString::Atod(*Args[3]);D->Frames=FMath::Clamp(FCString::Atoi(*Args[4]),2,600);
+		G->PrepareLiveEdit(D->Key);	// as the page with this slider does when it is built
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([D,Weak=TWeakObjectPtr<UOKCharacterController>(G)](float)
+		{
+			if(!Weak.IsValid())return false;
+			const double Now=FPlatformTime::Seconds(),Ms=D->Last>0?(Now-D->Last)*1000.:0;D->Last=Now;
+			const int32 I=D->At++;
+			if(I>0&&I<=D->Frames)D->Idle.Add(Ms);
+			if(I>D->Frames+1&&I<=2*D->Frames+1)D->Moving.Add(Ms);
+			if(I<=D->Frames)return true;
+			const int32 Step=I-D->Frames-1;
+			if(Step<D->Frames)
+			{
+				// Twice a frame, as a slider's change and its label's do: the first value must not cost the second a frame.
+				const double Near=FMath::Lerp(D->From,D->To,FMath::Max(0.,Step-.5)/(D->Frames-1));
+				Weak->TryLiveEdit(D->Key,Near,false);
+				D->Taken+=Weak->TryLiveEdit(D->Key,FMath::Lerp(D->From,D->To,double(Step)/(D->Frames-1)),Step==D->Frames-1);
+				D->Busy+=Weak->bLoadInFlight||Weak->bAppearanceBusy;
+				return true;
+			}
+			D->Idle.Sort();D->Moving.Sort();
+			const auto At=[](const TArray<double>& V,double P){return V.IsEmpty()?0.:V[FMath::Min(V.Num()-1,int32(V.Num()*P))];};
+			UE_LOG(LogTemp,Display,TEXT("OK live edit drag: key=%s frames=%d taken=%d busy=%d idle_ms p50=%.1f p95=%.1f moving_ms p50=%.1f p95=%.1f max=%.1f"),
+				*D->Key,D->Frames,D->Taken,D->Busy,At(D->Idle,.5),At(D->Idle,.95),At(D->Moving,.5),At(D->Moving,.95),At(D->Moving,1.));
+			return false;
+		}));
+	}));

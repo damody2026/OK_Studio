@@ -230,8 +230,11 @@ unsafe fn okcard_make_impl(game:*const c_char,card:*const c_char,out:*const c_ch
 pub unsafe extern "C" fn ok_appearance_request(root:*const c_char,request:*const c_char,report:*const c_char,err:*mut c_char,cap:i32)->i32 {
     static LOCK:Mutex<()>=Mutex::new(());
     let result=std::panic::catch_unwind(||{
-        let _guard=LOCK.lock().map_err(|_|"圖片選擇工作鎖定失敗".to_string())?;
         let (Some(root),Some(request),Some(report))=(cstr_opt(root),cstr_opt(request),cstr_opt(report)) else{return Err("圖片選擇請求缺少路徑".into());};
+        // The maker's scene lists only read the game folder, for 25 s the first time: nothing else waits for them.
+        let reads_only=std::fs::read(&request).ok().and_then(|b|serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .is_some_and(|r|r["action"]=="maker_preview_catalog");
+        let _guard=if reads_only{None}else{Some(LOCK.lock().map_err(|_|"圖片選擇工作鎖定失敗".to_string())?)};
         let result=crate::appearance::request(std::path::Path::new(&root),std::path::Path::new(&request))?;
         std::fs::write(report,serde_json::to_vec(&result).map_err(|e|e.to_string())?).map_err(|e|e.to_string())
     }).unwrap_or_else(|_|Err("圖片選擇資源處理失敗".into()));
@@ -2095,6 +2098,7 @@ pub(crate) unsafe extern "C" fn session_open(
             // Her belly bulge targets (belly_bulge.rs), on every way a body opens: original cards, OK cards, packs.
             crate::belly_bulge::add(&mut sess);
             sess.card_path = card_for_meta.as_deref().map(std::path::PathBuf::from);
+            crate::live_face::attach(&mut sess);
             if !sess.shoe_meta_known {
                 if let Some(cp) = card_for_meta.as_deref() {
                     crate::mmdd::populate_session_shoe_meta(&mut sess, std::path::Path::new(cp), outfit);
