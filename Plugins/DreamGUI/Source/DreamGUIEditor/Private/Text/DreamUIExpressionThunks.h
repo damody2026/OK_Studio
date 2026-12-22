@@ -45,8 +45,21 @@ struct FEdGraphPinType;
  * binding while an object along its dependency paths is unset. And every `<-` line records what it reads
  * (FDreamUIProperty::BindingDependencies) for the run time to subscribe to instead of polling.
  */
+class UK2Node_EditablePinBase;
+
 namespace DreamUIExpressionThunks
 {
+	/**
+	 * Writes the defaults a generated node's pins hold into its user-pin records.
+	 *
+	 * A pin made by CreateUserDefinedPin ends up with its type's default ("0.0" for a number) and an empty record. The engine evens them out the next
+	 * time the node is serialized by a reference collector (UK2Node_FunctionEntry::FixupPinStringDataReferences), and on an entry
+	 * node that marks the Blueprint structurally modified: a recompile. In a cook the collector is the Blueprint dependency
+	 * scan, so the recompile replaced the generated graphs while they were being scanned, the next one had no Blueprint above
+	 * it, and the ensure for that failed the whole cook (2026-12-22, WBP_CustomFacePage, "emit OnShapeChanged(i, value)").
+	 */
+	void SyncUserPinDefaults(UK2Node_EditablePinBase* InNode);
+
 	/** The prefix every generated thunk graph name carries; the cleanup pass keys on it. */
 	extern DREAMGUIEDITOR_API const TCHAR* GeneratedGraphPrefix;
 

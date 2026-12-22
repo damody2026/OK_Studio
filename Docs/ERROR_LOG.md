@@ -1,3 +1,22 @@
+## 2026-12-22 打包时 cook 失败：DreamGUI 产生的事件节点，参数预设值和记录不一致，cook 扫描途中触发重编
+
+症状：
+- `package_studio_release.lua` 第 4 步 cook 失败。1806 个资产其实都 cook 完了，但有一条 ensure 记成 Error，结束码变成 1。
+- 讯息：`HandleParameterDefaultValueChanged(): Failed to find a Blueprint for target node: /Game/UI/Custom/WBP_CustomFacePage.…`。
+- `/Game/UI/Custom`（swisseditor）是 12-21 加的，之前没有真的打包过，所以这时才发现。
+
+原因：
+- 脸部页有 7 条 `emit OnShapeChanged(i, 数值)`，编译器会产生带 float 参数的函式入口节点。`CreateUserDefinedPin` 之后，节点上的预设值会变成 `0.0`，节点自己的记录却是空的。
+- cook 扫描 Blueprint 相依时会序列化每个节点，引擎发现不一致就当场更正，并把 Blueprint 标成结构已改，于是重编。重编把正在扫描的图换掉，下一个节点上面已经没有 Blueprint，就报 ensure。
+
+修正：
+- `DreamUIExpressionThunks::SyncUserPinDefaults`：产生节点时先照型别填好预设值，再写进记录，四个产生参数的地方都用。
+- 用和打包相同的参数单独 cook：1806 个资产，0 错误、0 警告。
+
+教训：
+- 前三次修法都错（把旧图搬到暂存套件、把节点标成 transient、在 OnCookEvent 里标），因为只看讯息就认定是「移除的旧图没清掉」。加一段诊断，把两边的值印出来，一次就看到是哪 7 个节点。先印真实资料再改。
+- 新增 UI set 要跑过一次 cook 才算部署完；只编译 `.dui` 看不到这种错。
+
 ## 2026-12-22 开卡四项量测的结论：两项量过不留、一项改成开关、一次 17 秒卡住没重现（e-painpoints）
 
 **一、读卡器的材质准备加 lane：量过没效果，撤回**

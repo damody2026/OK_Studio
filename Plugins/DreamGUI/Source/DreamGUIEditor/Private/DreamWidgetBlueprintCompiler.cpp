@@ -634,6 +634,7 @@ UEdGraph* FDreamWidgetBlueprintCompilerContext::DeclareDispatcher(const FName In
 	{
 		Entry->CreateUserDefinedPin(Parameter.VarName, Parameter.VarType, EGPD_Output);
 	}
+	DreamUIExpressionThunks::SyncUserPinDefaults(Entry);
 	Blueprint->DelegateSignatureGraphs.Add(Graph);
 	DispatcherSignatureGraphs.Emplace(Graph);
 
