@@ -43,6 +43,7 @@ pub mod modsindex;
 pub mod resources;
 mod pose;
 mod gpu_rig;
+mod body_cover;
 mod ordered;
 mod profile;
 mod ffi;

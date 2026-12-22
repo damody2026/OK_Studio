@@ -2,6 +2,7 @@
 #include "KKPreviewActor.h"
 #include "KKColliderOverlay.h"
 #include "KKExactSkinning.h"
+#include "KKSkeletalBuilder.h"
 #include "Components/PoseableMeshComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "ProceduralMeshComponent.h"
@@ -268,6 +269,74 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKNormalCheckCommand(TEX
 					Odd.IsValid ? *Odd.Min.ToCompactString() : TEXT("-"), Odd.IsValid ? *Odd.Max.ToCompactString() : TEXT("-"), Part.PrivateGpuDisplay ? 1 : 0);
 			}
 		}
+	}));
+
+// The skinned component of that name (Mouth_<n>, Skel_<n>, SkinOutline_<n>) as the GPU skins it now: LOD 0 through
+// GetCurrentRefToLocalMatrices, which honours the runtime affine ref-pose override and a leader's pose, morphs not
+// added. Unity metres and axes like DumpPartObj, so it sits beside a native BakeMesh (2026-12-22, the bust through the
+// jacket: the CPU body matched the original, the question was whether the drawn one did).
+static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKDumpSkinDrawnCommand(TEXT("ok.Debug.DumpSkinDrawn"),
+	TEXT("ok.Debug.DumpSkinDrawn <component> <file.obj>: the first character's skinned component of that name, LOD 0 as the GPU skins it now (no morphs), Unity metres and axes."),
+	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World, FOutputDevice& Ar)
+	{
+		if (Args.Num() < 2) { Ar.Logf(TEXT("ok.Debug.DumpSkinDrawn <component> <file.obj>")); return; }
+		for (TObjectIterator<AKKPreviewActor> It; It; ++It)
+		{
+			if (It->HasAnyFlags(RF_ClassDefaultObject) || (World && It->GetWorld() != World)) continue;
+			TInlineComponentArray<USkinnedMeshComponent*> Skins(*It);
+			for (USkinnedMeshComponent* Skin : Skins)
+			{
+				if (!Skin || Skin->GetName() != Args[0] || !Skin->GetSkinnedAsset()) continue;
+				FSkeletalMeshRenderData* RD = Skin->GetSkinnedAsset()->GetResourceForRendering();
+				if (!RD || RD->LODRenderData.IsEmpty()) { Ar.Logf(TEXT("OK skin drawn %s: no render data"), *Args[0]); return; }
+				FSkeletalMeshLODRenderData& LOD = RD->LODRenderData[0];
+				TArray<FMatrix44f> Matrices; Skin->GetCurrentRefToLocalMatrices(Matrices, 0);
+				TArray<FVector3f> Positions; USkinnedMeshComponent::ComputeSkinnedPositions(Skin, Positions, Matrices, LOD, LOD.SkinWeightVertexBuffer);
+				const FTransform Transform = Skin->GetComponentTransform();
+				FString Text = FString::Printf(TEXT("# %s %s vertices=%d leader=%d override=%d\n"), *It->GetName(), *Skin->GetName(), Positions.Num(),
+					Skin->LeaderPoseComponent.IsValid() ? 1 : 0, Skin->GetRefPoseOverride().IsValid() ? 1 : 0);
+				for (const FVector3f& P : Positions)
+				{
+					const FVector W = Transform.TransformPosition(FVector(P));
+					Text += FString::Printf(TEXT("v %.6f %.6f %.6f\n"), -W.X / 100.0, W.Z / 100.0, W.Y / 100.0);
+				}
+				// Each used bone's GPU matrix against the source's exact one (rest and pose locals composed as full matrices,
+				// reference bone b = session skeleton bone b, as OKReaderRegressionAudit's skin_matrix row reads them).
+				{
+					const FReferenceSkeleton& Ref = Skin->GetSkinnedAsset()->GetRefSkeleton();
+					TSet<int32> Used; for (const auto& Section : LOD.RenderSections) for (auto Bone : Section.BoneMap) Used.Add(Bone);
+					TArray<FMatrix44f> RestWorld, PoseWorld; RestWorld.SetNum(Ref.GetNum()); PoseWorld.SetNum(Ref.GetNum());
+					TArray<TPair<float, int32>> Errors;
+					for (int32 B = 0; B < Ref.GetNum(); ++B)
+					{
+						OkBoneView Bone{}; if (!It->Session.SkelBoneAt(B, Bone)) continue;
+						const int32 Parent = Ref.GetParentIndex(B);
+						RestWorld[B] = FMatrix44f(OKUnityLocalToUnreal(Bone.rest_pos, Bone.rest_rot, Bone.rest_scl).ToMatrixWithScale());
+						PoseWorld[B] = FMatrix44f(OKUnityLocalToUnreal(Bone.pose_pos, Bone.pose_rot, Bone.pose_scl).ToMatrixWithScale());
+						if (Parent >= 0) { RestWorld[B] = RestWorld[B] * RestWorld[Parent]; PoseWorld[B] = PoseWorld[B] * PoseWorld[Parent]; }
+						if (!Used.Contains(B) || !Matrices.IsValidIndex(B)) continue;
+						const FMatrix44f Exact = RestWorld[B].Inverse() * PoseWorld[B];
+						// How far the two move a point 10 cm out along each axis (cm).
+						float Worst = 0.f;
+						for (const FVector3f P : { FVector3f::ZeroVector, FVector3f(10, 0, 0), FVector3f(0, 10, 0), FVector3f(0, 0, 10) })
+							Worst = FMath::Max(Worst, (Matrices[B].TransformPosition(P) - Exact.TransformPosition(P)).Size());
+						Errors.Add({ Worst, B });
+					}
+					Errors.Sort([](const auto& A, const auto& C) { return A.Key > C.Key; });
+					Text += FString::Printf(TEXT("# used_bones=%d\n"), Errors.Num());
+					for (int32 K = 0; K < FMath::Min(16, Errors.Num()); ++K)
+					{
+						Text += FString::Printf(TEXT("# bone %s gpu_vs_exact_cm=%.4f\n"), *Ref.GetBoneName(Errors[K].Value).ToString(), Errors[K].Key);
+						if (K < 6) Ar.Logf(TEXT("OK skin drawn bone %s gpu_vs_exact_cm=%.4f"), *Ref.GetBoneName(Errors[K].Value).ToString(), Errors[K].Key);
+					}
+				}
+				const bool Ok = FFileHelper::SaveStringToFile(Text, *Args.Last());
+				Ar.Logf(TEXT("OK skin drawn %s actor=%s vertices=%d leader=%d override=%d file=%s ok=%d"), *Args[0], *It->GetName(), Positions.Num(),
+					Skin->LeaderPoseComponent.IsValid() ? 1 : 0, Skin->GetRefPoseOverride().IsValid() ? 1 : 0, *Args.Last(), Ok ? 1 : 0);
+				return;
+			}
+		}
+		Ar.Logf(TEXT("OK skin drawn %s: none"), *Args[0]);
 	}));
 
 // The part as drawn now (her CPU-side vertices through the component), in Unity's metres and axes, to set beside a

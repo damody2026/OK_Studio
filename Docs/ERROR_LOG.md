@@ -244,6 +244,41 @@
 **修法**：`OKReaderPageItems::WordsChanged()`（语言与原文共用）多叫一次 `RefreshFaceControls()`，清单补一列；KK／KKS 的 `RowResetWidth` 54→66。
 
 **验证**：KKS 读卡器 `ok.ReaderLang words original` 后截图，下拉随着变；KK 重开后「Reset」一行。截图：`E:\OpenKoikatsu\Saved\KKMakerLayout\maker_words_original_kk.png`、`…_kks.png`（本机，不进版控）。
+## 2026-12-22 衣服下的皮肤点：用身体的 `_AlphaMask` 剪掉从上衣里穿出来的皮肤；三条规则各自先把别的卡弄坏过一次（e-cardload）
+
+**现象**：01d2bc644 修好 bind pose 后，KK_388415（卡 036）乳头仍从外套穿出、胸侧与背面胸边缘还有几块皮肤点（`after_verlet_back.png` 等）。原作也这样，但读卡器里要看不到。
+
+**为什么不能靠推衣服**：现有的 `belly_bulge::cover` 把衣服顶点推到皮肤外，可外套顶点间距一两公分，乳头在两个顶点之间突出 2 cm，推不到：这张卡外套被推了 11 mm，乳头顶点还是全部看得见。
+
+**做法**：照原作 `ChaControl.ChangeAlphaMask`：`Koikano/main_skin` 用 `_AlphaMask` 的 R（上衣全穿）／G（半脱）剪身体。新模块 `body_cover.rs` 开卡时（`extract` 末尾、每次换衣服状态重开都会跑）用开卡的姿势与身形，拿上衣（`clothes_top`、不透明、看 MainTex alpha）三角形，对身体每个顶点分类，把该剪的画进遮罩（和卡自带遮罩取 min），全脱时两个通道都关、什么都不剪。
+
+**关键发现：静态姿势看不到的点**：读卡器里的胸部有物理（下垂、晃），画出来的几何和开卡姿势不同：静态下 036 下外侧胸在外套外 2.6–4.5 cm、乳下 5.9 cm，物理后才 2–8 mm。所以乳房的“穿出”距离放宽到 7 cm、外套下 2 cm 内的胸部皮肤也剪（物理后会顶出来）。靠拿读卡器 `ok.Debug.DumpSkinDrawn` 的实际画出几何回灌探针才找到；只看静态几何的探针说“背面 0 个点”，截图却有。
+
+**三次把别的卡弄坏**（101 张 CrowdAPNG 剪／不剪逐张对比，每次都看裁图）：
+1. 躯干皮肤只要穿出就剪：C090 V 领、C031 和服 V 领、C088／C000 立领、C013／C029 领口、C051 袖口变出黑点。原因是遮罩按顶点插值、`< 0.5` 才剪：剪掉的顶点和看得见的裸露皮肤之间那个三角形会被剪掉一半，**洞开在看得见的皮肤上，露出衣服里面**。改成：穿出只剪乳房皮肤（`cf_s_bust01..03`／乳头骨）；衣服下的皮肤（外套下、胸部松量、被包住）旁边若有从侧面或上方看得见的裸露皮肤，就不剪。
+2. 改成“离衣服开口边 1.5 cm 内一律不剪”：领口好了，036 背面又冒出点（外套袖窿边就在旁边）。改成边界规则只管“穿出”类，衣服下的皮肤交给上面的“看得见的裸露皮肤”判断。
+3. 中间试过把看得见的判断放在边中点（剪到一半的位置）：静态下翻领还没盖住，物理后才盖住，036 正面多出 10 个点，作罢。
+
+**验证**：036 两种物理正面／背面／左／右都看不到皮肤点（`E:\OKMeasure\1218\bustshots\cover13_*`，修前 `after_*`），只剩正面胸下缘一条约 1 像素、很淡的线；半脱（101）、全脱（102）皮肤完整无洞（`cover13_c101_*`、`cover13_c102_*`）。101 张 CrowdAPNG 剪／不剪对比（排除底部介面区）：C032 乳头与乳下皮肤消失（改善）；C015 衬衫 V 领底 2–3 像素的暗点形状变了（不剪时同位置已有两个暗点）；C051／C052 外套内缘描边变细；其余无可见差别。新测试 `body_cover::body_cover_cuts_the_nipples_out_of_her_jacket`（`#[ignore]`，要游戏）：036 有 622 个乳头顶点在外套前，修后 0 个还画；`OK_NO_BODY_COVER=1` 反面测试失败。开卡成本：log 行 `body cover mask … (分类 ms + mask ms)`，036 约 21＋4 ms（半脱与全穿看到同一批布时只算一次）；`card_open_baseline` 开／关各跑一次，工作计数 502→502 不变，时间 +6.8%／+9.3% 但两次机器负载不同（11%→15–17%），工具自己说不可比（`OK_NO_BODY_COVER=1` 可关）。
+
+**没做的**：只看 `clothes_top`，外套以外的部件（下装、连身衣分在别的槽）不参与；遮罩按开卡姿势算一次，动作很大时（举手、弯腰）物理把皮肤带到别处不会重算。
+
+## 2026-12-22 胸部从外套里穿出来：GPU 骨架导出的静止姿势在胸部链上和身体网格的 bind pose 不在同一个参考系（e-cardload）
+
+**现象**：KK_388415（卡 036，白外套 `o_top_jacket01_a`）在读卡器里乳头和胸侧皮肤从外套里穿出来，两种物理（verlet／component）一样，CPU 蒙皮和 `OK_NODB=1` 也一样。
+
+**先排除的**：几何和原作一致——原作探针烘焙的外套、徽章、身体在胸部和我们 CPU 蒙皮差 ≤0.3 mm，骨骼世界矩阵差 <1 mm；外套 shader 状态、render queue、`_AlphaMask`、蒙皮权重数都对。差别只在**读卡器 GPU 画出来的身体**（`ok.Debug.DumpSkinDrawn Mouth_0`）：胸部比原作最多外凸 17.6 mm，696 个顶点 >2 mm。GPU 的每根骨骼矩阵却和精确的 RestW⁻¹·PoseW 一致（0.0000 cm）。
+
+**根因**：`skel_export.rs` 把顶点先用网格自己的 bind pose 烘焙到 `body_rest`（`p_cf_body_bone` 的静止姿势），GPU 再用 PoseW·RestW⁻¹ 蒙回去。两步只有在一个顶点混合的每根骨骼 RestW·bind 都是同一个矩阵时才抵消。而 prefab 里胸部链（cf_d_bust01..03、cf_s_bust00..03、乳头骨）的 local 是零（形状动画才放到位），身体网格的 bind pose 却是在默认形状位置取的：这 14–16 根骨骼的 RestW·bind 和身体其余部分差 12–24 cm。只挂胸部骨骼的顶点抵消掉看不出；混了胸部骨骼和 `cf_s_spine03` 的顶点（胸侧和边缘）就错，错多少被卡的胸部缩放放大——这张卡 ABMX `cf_s_bust02` 2.5 倍，就从外套里穿出来。**每张卡都有这个错位**（CrowdAPNG 101 张全部 11–12 mm 级），只是一般胸型被外套盖住。
+
+**走过的弯路**：第一次量 RestW·bind − I 时把 bind（网格骨骼顺序）和骨架名字（骨架顺序）按索引对上，得出“所有左胸骨骼都差 1157 mm”这种不可能整齐的数字——对齐方式错了，不是证据。改用在 Rust 里**照 GPU 的做法重算一遍**（导出的烘焙顶点 + 导出的 rest/pose local），和精确 CPU 蒙皮逐顶点比，才直接对上读卡器的 17.7 mm。
+
+**修正**：`skel_export::bind_body` 加 `align_rest_to_binds`：找出身体网格 RestW·bind 最多骨骼共用的那个参考系 M，把不一致的骨骼的静止姿势改成 M·bind⁻¹（Unity `boneWorld·bindPose·v` 意义上的 rest），一致的骨骼一点不动。`build` 每次导出写一行 `rest aligned to the bind poses of …`（`ffi_log` + `eprintln!`）。
+
+**验证**：新测试 `skel_export::tests::skeletal_export_skins_the_body_back_exactly`（`#[ignore]`，`OK_SKIN_CARDS`／`OK_SKIN_GAME`）照 GPU 重算主体蒙皮，和精确值比，>0.05 mm 失败。修后：原作卡 42 张（含 KK_388415）最大 0.002 mm，CrowdAPNG 101 张全过；反面测试（关掉对齐）：101 张全部失败（11–12 mm），KK_388415 17.679 mm。读卡器里 GPU 画出的身体胸部对原作烘焙平均 0.02 mm、最大 0.29 mm（原 17.6 mm），两种物理前后左右截图只剩和原作相当的几个小皮肤点。
+
+**没修的**：一张卡里第二个身体类部件若有自己不同的 bind pose（nun_angel 的 mod 上衣 `OKChara_body_clothes_top`），一个共用的 rest 骨架无法同时对齐两套：修前 11.7 mm、修后 5.8 mm，测试只报告不判失败。手臂末端 CPU 蒙皮和原作差 19–30 mm 是另一件事，也没碰。
+
 ## 2026-12-21 舊 OK 卡碰到開卡的新問題（body_paint）就整張重轉：改成「補齊」，原有資料與答案逐筆不動
 
 **症狀**：`525bc2e1a` 加了 body_paint，開卡多問一個舊 OK 卡沒錄的問題（例如 C048／C049 的 `[DeathWeasel]Birthmarks`）。讀卡器降級顯示（沒有彩繪），verify 失敗。`--oklib card`／`remake` 對這種卡先試 `refresh_edited_ok_card`（從卡自己的資料開），因為新問題而失敗，就**整張從卡片資料重轉**：所有答案與錄下的位元組重做，本機 mods 有什麼不同就改了她，本機少了某個 mod 就少部件。

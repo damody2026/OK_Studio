@@ -765,7 +765,101 @@ pub fn bind_body(sess: &OkSession) -> Option<Skeleton> {
     let mut sk = sess.body_rest.clone()?;
     pose::assigned_weights_remap(&mut sk);
     sk.include_tree_bones();
+    // The body mesh's bind poses are the reference Unity skins against; the unshaped prefab is not, for every bone.
+    let body = sess.parts.iter().filter(|p| p.skel_kind == 1 && !p.bind_poses.is_empty())
+        .max_by_key(|p| p.rest_positions.len());
+    if let Some(body) = body { align_rest_to_binds(&mut sk, &body.bind_poses); }
     Some(sk)
+}
+
+/// The line `build` prints once per export (bind_body runs for every part batch).
+fn report_rest_alignment(sess: &OkSession) {
+    let Some(mut sk) = sess.body_rest.clone() else { return };
+    pose::assigned_weights_remap(&mut sk);
+    sk.include_tree_bones();
+    let Some(body) = sess.parts.iter().filter(|p| p.skel_kind == 1 && !p.bind_poses.is_empty()).max_by_key(|p| p.rest_positions.len()) else { return };
+    let (moved, differing, worst) = align_rest_to_binds(&mut sk, &body.bind_poses);
+    if differing == 0 { return; }
+    let line = format!("ok-extract: rest aligned to the bind poses of {}: {moved} bone(s) moved (of {differing} differing, worst {:.1} mm within 10 cm)", body.name, worst * 1000.);
+    eprintln!("{line}");
+    crate::ffi::ffi_log(1, &line);
+}
+
+/// **The prefab's rest is not the frame the body mesh was bound in, on the bust chain.** `p_cf_body_bone` carries
+/// cf_d_bust01..03 / cf_s_bust00..03 / the nipple bones with zero locals (ChaControl's shape animation places them),
+/// while the body mesh's bind poses were taken with them where the default shape puts them. `bake_part` bakes each
+/// vertex onto this rest with the mesh's own binds and the GPU skins it back as PoseW·RestW⁻¹; the two cancel only
+/// where RestW·bind is one matrix for every bone a vertex blends. On the bust chain it was ~12 cm off from the rest of
+/// the body, so a vertex blending a breast bone with cf_s_spine03 (the sides and edges of the breast) came out wrong
+/// by an amount the card's bust scale multiplies: KK_388415's ABMX (cf_s_bust02 2.5x) put the drawn body 17.7 mm out
+/// through her jacket while the CPU body matched the original to 0.3 mm (2026-12-22, Docs/ERROR_LOG.md).
+///
+/// So the rest of each bone whose RestW·bind disagrees with the body's common frame M (the most shared one) is set to
+/// M·bind⁻¹: what Unity's `boneWorld·bindPose·v` means as a rest. Bones that agree are left exactly as they were, and
+/// the bones under a moved one keep their locals.
+fn align_rest_to_binds(sk: &mut Skeleton, binds: &[pose::Mat4]) -> (usize, usize, f32) {
+    let n = binds.len().min(sk.worlds.len()).min(sk.bone_ids.len());
+    if n == 0 { return (0, 0, 0.); }
+    let m: Vec<pose::Mat4> = (0..n).map(|i| pose::mat_mul_pub(&sk.worlds[i], &binds[i])).collect();
+    // How far two matrices move points within 10 cm (metres).
+    let gap = |a: &pose::Mat4, b: &pose::Mat4| -> f32 {
+        let mut worst = 0f32;
+        for p in [[0f32, 0., 0.], [0.1, 0., 0.], [0., 0.1, 0.], [0., 0., 0.1]] {
+            let mut d2 = 0f32;
+            for r in 0..3 { let d = (a[r][0] - b[r][0]) * p[0] + (a[r][1] - b[r][1]) * p[1] + (a[r][2] - b[r][2]) * p[2] + a[r][3] - b[r][3]; d2 += d * d; }
+            worst = worst.max(d2.sqrt());
+        }
+        worst
+    };
+    const AGREE: f32 = 1e-4;
+    // The common frame: the matrix the most bones agree with.
+    let Some(common) = (0..n).max_by_key(|&i| m.iter().filter(|x| gap(x, &m[i]) < AGREE).count()) else { return (0, 0, 0.) };
+    let frame = m[common];
+    let mut target: HashMap<i64, pose::Mat4> = HashMap::new();
+    let mut worst = 0f32;
+    for i in 0..n {
+        let g = gap(&m[i], &frame);
+        if g < AGREE { continue; }
+        worst = worst.max(g);
+        target.insert(sk.bone_ids[i], pose::mat_mul_pub(&frame, &pose::mat_inv_pub(&binds[i])));
+    }
+    if target.is_empty() { return (0, 0, 0.); }
+    // Parent first: a moved bone's local comes from its parent's (possibly moved) world.
+    let mut world: HashMap<i64, pose::Mat4> = HashMap::new();
+    let mut moved = 0usize;
+    for id in parent_first_ids(sk) {
+        let Some(tf) = sk.tfs.get(&id) else { continue };
+        let parent = tf.parent.and_then(|p| world.get(&p).copied()).unwrap_or_else(pose::ident);
+        let local = match target.get(&id) {
+            Some(t) => {
+                let local = pose::mat_mul_pub(&pose::mat_inv_pub(&parent), t);
+                let tf = sk.tfs.get_mut(&id).unwrap();
+                let (pos, rot, scale) = trs_from_mat(&local);
+                tf.pos = pos; tf.rot = rot; tf.scale = scale;
+                moved += 1;
+                pose::trs(pos, rot, scale)
+            }
+            None => pose::trs(tf.pos, tf.rot, tf.scale),
+        };
+        world.insert(id, pose::mat_mul_pub(&parent, &local));
+    }
+    sk.rebuild_worlds();
+    (moved, target.len(), worst)
+}
+
+/// A TRS local from an affine matrix (columns: scaled axes, translation in column 3). Shear, if any, is dropped.
+fn trs_from_mat(m: &pose::Mat4) -> ([f32; 3], [f32; 4], [f32; 3]) {
+    let col = |c: usize| [m[0][c], m[1][c], m[2][c]];
+    let len = |v: [f32; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    let (x, y, z) = (col(0), col(1), col(2));
+    let mut s = [len(x), len(y), len(z)];
+    let det = x[0] * (y[1] * z[2] - y[2] * z[1]) - y[0] * (x[1] * z[2] - x[2] * z[1]) + z[0] * (x[1] * y[2] - x[2] * y[1]);
+    if det < 0.0 { s[0] = -s[0]; }
+    let mut r = *m;
+    for c in 0..3 { let k = if s[c].abs() > 1e-12 { 1.0 / s[c] } else { 0.0 }; for row in 0..3 { r[row][c] *= k; } }
+    let q = pose::quat_from_mat_pub(&r);
+    let n = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt().max(1e-12);
+    ([m[0][3], m[1][3], m[2][3]], [q[0] / n, q[1] / n, q[2] / n, q[3] / n], s)
 }
 
 pub fn bind_head(sess: &OkSession) -> Option<Skeleton> {
@@ -851,6 +945,7 @@ fn bake_part(
 }
 
 pub fn build(sess: &OkSession) -> SkelExport {
+    report_rest_alignment(sess);
     let body_rest = bind_body(sess);
     let head_rest = bind_head(sess);
     let body_posed = sess.body_skel.as_ref();
@@ -1211,6 +1306,92 @@ fn _unique_check(bones: &[ExportBone]) -> (bool, Vec<String>) {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    /// **The skeletal export skins every body-kind part back to its exact pose** (2026-12-22). For each card in
+    /// OK_SKIN_CARDS (a folder of PNGs, or a ;-list), opened with game root OK_SKIN_GAME (empty for OK cards), outfit 0:
+    /// replay what the GPU does with the export -- the baked reference vertices skinned by PoseW·RestW⁻¹ from the
+    /// exported locals -- against the exact CPU skin (body_skel worlds × the mesh's own binds, Unity's
+    /// `boneWorld·bindPose·v`). Fails on any vertex further than 0.05 mm. KK_388415 (ABMX cf_s_bust02 2.5x) was
+    /// 17.7 mm off on the breast before `align_rest_to_binds`, and her body came out through her jacket.
+    ///   OK_SKIN_CARDS=<dir|a.png;b.png> OK_SKIN_GAME=<root> cargo test --release --lib skeletal_export_skins -- --ignored --nocapture
+    #[test]
+    #[ignore = "cards: OK_SKIN_CARDS (and OK_SKIN_GAME for original cards)"]
+    fn skeletal_export_skins_the_body_back_exactly() {
+        let spec = std::env::var("OK_SKIN_CARDS").expect("OK_SKIN_CARDS");
+        let game = std::env::var("OK_SKIN_GAME").unwrap_or_default();
+        let mut cards: Vec<PathBuf> = Vec::new();
+        for item in spec.split(';').filter(|s| !s.is_empty()) {
+            let p = PathBuf::from(item);
+            if p.is_dir() {
+                let mut found: Vec<PathBuf> = std::fs::read_dir(&p).unwrap().filter_map(|e| e.ok().map(|e| e.path()))
+                    .filter(|f| f.extension().is_some_and(|x| x.eq_ignore_ascii_case("png"))
+                        && !f.file_name().unwrap().to_string_lossy().starts_with('.')).collect();
+                found.sort(); cards.extend(found);
+            } else { cards.push(p); }
+        }
+        assert!(!cards.is_empty(), "OK_SKIN_CARDS named no cards");
+        if std::env::var("OK_BUILTIN_RESOURCES").is_err() { std::env::set_var("OK_BUILTIN_RESOURCES", crate::repo_root().join("Content/IndependentResources/v1").to_string_lossy().into_owned()); }
+        if std::env::var("OK_BASE_LIBRARY").is_err() { std::env::set_var("OK_BASE_LIBRARY", crate::repo_root().join("Content/IndependentResources/base_v1").to_string_lossy().into_owned()); }
+        let pt = |m: &pose::Mat4, v: [f32; 3]| [0, 1, 2].map(|r| m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2] + m[r][3]);
+        let (mut opened, mut failed, mut parts_checked) = (0usize, Vec::new(), 0usize);
+        for card in &cards {
+            let mut session = unsafe {
+                let (g, path) = (std::ffi::CString::new(game.clone()).unwrap(), std::ffi::CString::new(card.to_string_lossy().into_owned()).unwrap());
+                let mut out: *mut crate::session::OkSession = std::ptr::null_mut();
+                let mut err = vec![0i8; 2048];
+                let status = crate::ffi::session_open(g.as_ptr(), path.as_ptr(), 0, &mut out, err.as_mut_ptr(), err.len() as i32);
+                if status != 0 || out.is_null() {
+                    println!("SKINEXPORT {} not opened: {}", card.display(), std::ffi::CStr::from_ptr(err.as_ptr()).to_string_lossy());
+                    failed.push(format!("{} (not opened)", card.display())); continue;
+                }
+                Box::from_raw(out)
+            };
+            opened += 1;
+            let s = &mut *session;
+            let (bones, rest, idx) = { let ex = s.ensure_skel_export(); (ex.bones.clone(), ex.part_rest.clone(), ex.part_bone_idx.clone()) };
+            let (mut rw, mut pw): (Vec<pose::Mat4>, Vec<pose::Mat4>) = (Vec::new(), Vec::new());
+            for b in &bones {
+                let (r, p) = (pose::trs(b.rest_pos, b.rest_rot, b.rest_scl), pose::trs(b.pose_pos, b.pose_rot, b.pose_scl));
+                if b.parent >= 0 { let q = b.parent as usize; rw.push(pose::mat_mul_pub(&rw[q], &r)); pw.push(pose::mat_mul_pub(&pw[q], &p)); }
+                else { rw.push(r); pw.push(p); }
+            }
+            let gpu: Vec<pose::Mat4> = pw.iter().zip(&rw).map(|(p, r)| pose::mat_mul_pub(p, &pose::mat_inv_pub(r))).collect();
+            let Some(skel) = s.body_skel.as_ref() else { println!("SKINEXPORT {} no body skeleton", card.display()); continue };
+            let mut card_worst = (0f32, String::new());
+            // The rest is one skeleton, aligned to the body mesh (bind_body). A part bound in another frame (a mod
+            // garment with its own binds, nun_angel's top 5.8 mm) is reported, not failed: one rest cannot serve two.
+            let main = s.parts.iter().enumerate().filter(|(_, p)| p.skel_kind == 1 && !p.bind_poses.is_empty())
+                .max_by_key(|(_, p)| p.rest_positions.len()).map(|(i, _)| i);
+            for (pi, part) in s.parts.iter().enumerate() {
+                if part.skel_kind != 1 || part.bind_poses.is_empty() || part.weights.is_empty() { continue; }
+                let (Some(vref), Some(vidx)) = (rest.get(pi), idx.get(pi)) else { continue };
+                if vref.len() != part.rest_positions.len() { continue; }
+                parts_checked += 1;
+                let mut part_worst = 0f32;
+                for v in 0..vref.len() {
+                    let (w, bi, bg) = (part.weights[v], part.bone_idx[v], vidx[v]);
+                    let (mut exact, mut drawn) = ([0f32; 3], [0f32; 3]);
+                    for k in 0..4 {
+                        if w[k].abs() < 1e-6 { continue; }
+                        let (b, g) = (bi[k] as usize, bg[k] as usize);
+                        if b >= skel.worlds.len() || b >= part.bind_poses.len() || g >= gpu.len() { continue; }
+                        let e = pt(&pose::mat_mul_pub(&skel.worlds[b], &part.bind_poses[b]), part.rest_positions[v]);
+                        let d = pt(&gpu[g], vref[v]);
+                        for a in 0..3 { exact[a] += w[k] * e[a]; drawn[a] += w[k] * d[a]; }
+                    }
+                    let mm = ((exact[0] - drawn[0]).powi(2) + (exact[1] - drawn[1]).powi(2) + (exact[2] - drawn[2]).powi(2)).sqrt() * 1000.;
+                    if Some(pi) == main && mm > card_worst.0 { card_worst = (mm, format!("{} v{v}", part.name)); }
+                    part_worst = part_worst.max(mm);
+                }
+                println!("SKINEXPORT   part {} vertices={} worst={part_worst:.3} mm", part.name, vref.len());
+            }
+            println!("SKINEXPORT {} worst={:.3} mm at {}", card.display(), card_worst.0, card_worst.1);
+            if card_worst.0 > 0.05 { failed.push(format!("{} {:.3} mm at {}", card.display(), card_worst.0, card_worst.1)); }
+        }
+        println!("SKINEXPORT cards={} opened={opened} body_parts_checked={parts_checked} failed={}", cards.len(), failed.len());
+        assert!(parts_checked > 0, "no body part was checked: the comparison never ran");
+        assert!(failed.is_empty(), "the skeletal export does not skin these bodies back: {failed:#?}");
+    }
 
     #[test]
     fn slot_export_replacement_validates_before_mutation_and_preserves_retained_buffers() {
