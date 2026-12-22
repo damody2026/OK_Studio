@@ -5290,27 +5290,65 @@ impl ParsedBundle {
     fn decode_local_meshes(&self, ids: &[i64], need: &[i64], external: &HashMap<i64, String>, ver: &UnityVersion) {
         self.with_serialized(|sers| {
             for ser in sers {
-                for info in ser.objects_of_type(MESH_CLASS_ID) {
-                    if !need.contains(&info.path_id) || external.contains_key(&info.path_id) {
-                        continue;
-                    }
-                    if self.meshes.borrow().contains_key(&info.path_id) {
-                        continue;
-                    }
-                    let Ok(object) = ser.scene_object(&info) else {
-                        continue;
+                // **The meshes of one prefab decode in parallel** (2026-12-22). A mod head's 18 meshes decoded one after
+                // another on one prefetch helper while the open waited for it in `base: head textures`: 1.3 s of
+                // 洛天依公式服's open. Reading an object and decoding it touch only the serialized file and the stream
+                // bytes, so the work is spread and the results go into `self.meshes` in the file's order, as before.
+                // `OK_MESH_DECODE_SERIAL=1` decodes them one by one.
+                let todo: Vec<_> = ser.objects_of_type(MESH_CLASS_ID).into_iter()
+                    .filter(|info| need.contains(&info.path_id) && !external.contains_key(&info.path_id)
+                        && !self.meshes.borrow().contains_key(&info.path_id))
+                    .collect();
+                let files = &self.files;
+                let decode = |info: &&unity_asset_binary::asset::ObjectInfo| -> (i64, Option<Option<ExtractedMesh>>) {
+                    let info: &unity_asset_binary::asset::ObjectInfo = info;
+                    let Ok(object) = ser.scene_object(info) else { return (info.path_id, None) };
+                    let stream = mesh_stream_bytes(&object, files);
+                    let r = decoded_from_object(&object, ver, stream.as_deref(), &ser.unity_version);
+                    (info.path_id, Some(r))
+                };
+                let serial = todo.len() < 2 || std::env::var_os("OK_MESH_DECODE_SERIAL").is_some();
+                let decoded: Vec<_> = if serial { todo.iter().map(decode).collect() } else {
+                    // **The asking thread decodes too** (`in_place_scope`): a plain `par_iter` from a thread outside the
+                    // pool -- the open's own thread -- only queues the work and waits, and with every pool thread busy
+                    // on prefetch items nobody picks it up; the open then waited longer than decoding alone took. Here
+                    // it takes meshes off the same counter as the pool threads that join in when they are free.
+                    let next = std::sync::atomic::AtomicUsize::new(0);
+                    let slots: Vec<std::sync::OnceLock<(i64, Option<Option<ExtractedMesh>>)>> = (0..todo.len()).map(|_| Default::default()).collect();
+                    let work = || loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(info) = todo.get(i) else { break };
+                        let _ = slots[i].set(decode(info));
                     };
-                    let stream = mesh_stream_bytes(&object, &self.files);
-                    if let Some(mesh) = decoded_from_object(&object, &ver, stream.as_deref(), &ser.unity_version) {
-                        self.meshes.borrow_mut().insert(info.path_id, mesh);
+                    // A pool thread works with this open's thread-local state, as a prefetch helper does
+                    // (`entries::prefetch_entries_with`): its card pack, its switches, its clothes states.
+                    let (pack, switches) = (crate::oklib::current_pack_scope(), crate::profile::snapshot());
+                    let (states, requested) = (clothes_states(), requested_clothes_states());
+                    rayon::in_place_scope(|s| {
+                        for _ in 1..todo.len().min(rayon::current_num_threads().max(1)) {
+                            let (pack, switches, work) = (pack.clone(), switches.clone(), &work);
+                            s.spawn(move |_| {
+                                let _pack = crate::oklib::enter_pack_scope(pack);
+                                let _switches = crate::profile::scope(&switches);
+                                let _requested = request_clothes_states(requested);
+                                let _states = set_session_clothes_states(states);
+                                work();
+                            });
+                        }
+                        work();
+                    });
+                    slots.into_iter().filter_map(|s| s.into_inner()).collect()
+                };
+                for (path_id, result) in decoded {
+                    let Some(result) = result else { continue };
+                    if let Some(mesh) = result {
+                        self.meshes.borrow_mut().insert(path_id, mesh);
                     } else if std::env::var_os("OK_DIAG").is_some() {
                         // **A mesh that will not decode has to say so.** Three ways to end up with nothing were
                         // silent here: the object not being in the file at all, `scene_object` erroring, and the
                         // decoder returning None. The caller then printed `zip bundle parsed but 0 meshes`,
                         // which blames the archive for a decode we never managed (2026-12-17).
-                        eprintln!("ok-extract: mesh {} did not decode (unity {}, stream bytes {})",
-                            info.path_id, ser.unity_version,
-                            stream.as_deref().map(|s| s.len() as i64).unwrap_or(-1));
+                        eprintln!("ok-extract: mesh {path_id} did not decode (unity {})", ser.unity_version);
                     }
                 }
                 if std::env::var_os("OK_DIAG").is_some() {

@@ -237,6 +237,14 @@ pub(crate) fn apply_clothing_unlocker(card: &CardInfo, entry: &mut ListEntry) {
     }
 }
 
+/// The GUID, id and archive the card wrote, for a resolve that was migrated to a GUID this open cannot place --
+/// `None` when it was not migrated, or the old GUID is not placed either (see `select_card_clothes_as_listed`).
+fn unmigrated_placement(r: &crate::card::ResolveInfo, index: &std::collections::HashMap<String, PathBuf>) -> Option<(String, i32, PathBuf)> {
+    let old = r.migrated_from.as_deref().filter(|g| !g.trim().is_empty())?;
+    let path = guid_path(index, old)?;
+    Some((old.to_owned(), r.slot_before_migration.unwrap_or(r.slot), path.clone()))
+}
+
 pub(crate) fn select_card_clothes(
     card: &CardInfo, outfit: i32, vanilla: &ChaListCatalog,
     mod_catalog: &ChaListCatalog, index: &std::collections::HashMap<String, PathBuf>,
@@ -257,11 +265,21 @@ fn select_card_clothes_as_listed(
         let prop = format!("outfit{outfit}.ChaFileClothes.{name}");
         let resolve = card.resolves.iter().find(|r| r.property == prop);
         if resolve.is_none() && cid == 0 { return None; }
-        let (guid, slot, local) = match resolve {
+        let (mut guid, mut slot, local) = match resolve {
             Some(r) => (r.mod_id.clone(), r.slot, 0),
             None => (String::new(), cid, cid),
         };
-        let zip_path = if guid.is_empty() { None } else { guid_path(index, &guid).cloned() };
+        let mut zip_path = if guid.is_empty() { None } else { guid_path(index, &guid).cloned() };
+        // **A migration whose new GUID this open cannot place is not made** -- Sideloader migrates only when the new
+        // GUID's manifest is loaded (`if (Sideloader.GetManifest(item.GUIDNew) != null)`, UniversalAutoResolver.cs
+        // 1322/1332). An OK card made before blank `guidNew`s read as the manifest's own GUID (2026-12-22) holds its
+        // top under the GUID it wrote (`kks.trial.clothes`) and has no answer for `kks.backport.clothes`: CrowdAPNG
+        // C048/C049 lost their see-through overwear. Back to what the card wrote when only that is placed.
+        if zip_path.is_none() {
+            if let Some((g, s, p)) = resolve.and_then(|r| unmigrated_placement(r, index)) {
+                (guid, slot, zip_path) = (g, s, Some(p));
+            }
+        }
         // Without an archive (no GUID, one a StripAll migration removed, or one not installed) the id belongs to this
         // slot's own category, as in Sideloader: the vanilla list, then (no GUID) a mod item with that id. The vanilla
         // `get_slot` tries the category first and, failing that, any category; an answer from another category is
@@ -2494,6 +2512,31 @@ mod clothing_unlocker_rows {
         e.extra.insert("HideShorts".into(), "1".into());
         e.extra.insert("Kind".into(), "2".into());
         e
+    }
+
+    /// **A migration to a GUID this open cannot place falls back to what the card wrote** (Sideloader migrates only
+    /// when the new GUID's manifest is loaded). An OK card holds its top under `kks.trial.clothes`; the open migrates
+    /// it to `kks.backport.clothes`, which the card has no answer for. Reverse: make `unmigrated_placement` return
+    /// `None` -- the first assertion goes red.
+    #[test]
+    fn an_unplaced_migration_target_falls_back_to_the_written_guid() {
+        // `guid_path` places only an archive that is a file.
+        let dir = std::env::temp_dir().join(format!("ok-unmigrated-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let trial = dir.join("trial.zipmod");
+        std::fs::write(&trial, b"x").unwrap();
+        let mut index = std::collections::HashMap::new();
+        index.insert("kks.trial.clothes".to_string(), trial.clone());
+        let resolve = |from: Option<&str>| crate::card::ResolveInfo { mod_id: "kks.backport.clothes".into(), slot: 307,
+            local_slot: 0, property: "outfit0.ChaFileClothes.ClothesTop".into(), category_no: 105, name: String::new(),
+            migrated_from: from.map(str::to_owned), slot_before_migration: from.map(|_| 307) };
+        let r = resolve(Some("kks.trial.clothes"));
+        assert_eq!(unmigrated_placement(&r, &index), Some(("kks.trial.clothes".into(), 307, trial.clone())));
+        let plain = resolve(None);
+        assert_eq!(unmigrated_placement(&plain, &index), None, "a resolve that was not migrated has nothing to go back to");
+        index.clear();
+        assert_eq!(unmigrated_placement(&r, &index), None, "nor one whose written GUID is not placed either");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// **An unlocked outfit's rows answer `Coordinate`, `NotBra` and `HideShorts` with "0"**, as the plugin's

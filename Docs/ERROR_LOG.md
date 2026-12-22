@@ -1,3 +1,39 @@
+## 2026-12-22 空白 guidNew 修好之后，旧 OK 卡的上衣不见：迁移的新 GUID 这次开卡找不到时，照原作留在卡写的旧 GUID（e-painpoints）
+
+**症状**：`f6b510f06` 之后，CrowdAPNG `C048`、`C049` 少了透视罩衫 `top_ovswa`（`kind=0 card_id=307 picked=-`，log：`missing mod part ... guid=kks.backport.clothes`）。
+
+**原因**：
+- 空白 `guidNew` 改成该 mod 自己的 GUID 之后，`kks.trial.clothes` 的 MigrateAll 开始生效，会迁到 `kks.backport.clothes`。
+- 这两张 OK 卡是在改之前做的，卡里的答案录在卡写的旧 GUID `kks.trial.clothes` 名下，新 GUID 没有答案，上衣就找不到了。
+- 迁移判断「新 GUID 装了没」问的是安装的索引（有），挑衣服问的是这次开卡的 GUID 表（没有），两边答案不一致。
+
+**修法**：
+- 照原作的守卫：Sideloader 只在新 GUID 的 manifest 有载入时才迁移（`if (Sideloader.GetManifest(item.GUIDNew) != null)`，UniversalAutoResolver.cs 1322／1332）。
+- `accessories::select_card_clothes_as_listed`：迁移后的 GUID 这次开卡找不到档案、卡写的旧 GUID 找得到时，用旧 GUID 和旧 id（`unmigrated_placement`）。
+- 原作卡开卡时，新 GUID 在安装里找得到，不受影响。
+
+**验证**：
+- C048、C049 的上衣回来了。
+- 测试 `an_unplaced_migration_target_falls_back_to_the_written_guid`，反面测试（拿掉回退）红。
+
+## 2026-12-22 「CrowdAPNG 101 张 0 变动」是空的：`part-list --reader` 不收 OK 卡，比对的是两份一样的错误讯息（e-painpoints）
+
+**症状**：`cba047f6d`（配件 bug B）与 `f6b510f06`（空白 guidNew、ClothingUnlocker）的提交讯息和报告都写着「CrowdAPNG 101 张 0 变动」。
+- CrowdAPNG 全是 OK 卡，`part-list --reader` 走读卡器开原作卡那条路，每张卡都回 `error=the reader's own entry declined this card`，一个部件都没列出来。
+- 普查脚本按卡名比部件，两边都是零个部件，所以「0 变动」，其实什么都没比到。
+
+**原因**：
+- 用同一个指令跑两组卡，没有先看第二组的输出长什么样。
+- 只看了「变动几张」这个数，没看分母：一组 101 张、总共只有 303 行（每张 3 行表头），本来一眼就看得出来。
+
+**修法**：
+- OK 卡改用不带 `--reader` 的 `part-list`。
+- 拿 `3c9dffa29`（两次改动之前）建的 ok-extract 当基准，对现在的版本重新比对 101 张。结果写在 `Docs/CARD_READ_ALL_20261222.md`。
+
+**教训**：
+- 每个普查结果都要同时报分母：几张卡真的开起来、列出几个部件。
+- 「0 变动」要先确认两边都真的有东西，才算证据（`Docs/MEASUREMENT_RULES.md` 的反面测试：先让它能红）。
+
 ## 2026-12-22 manifest 里空白的 `guidNew` 是那个 mod 自己的 GUID，不是「不迁移」；补上 ClothingUnlocker（e-painpoints）
 
 **症状**：
