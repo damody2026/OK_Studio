@@ -1,3 +1,21 @@
+## 2026-12-22 一个 prefab 的网格平行解码让 fgo 玛修开卡卡了 17 秒，已撤回：在 rayon 范围里等待的执行绪会去偷不相干的长工作（e-painpoints）
+
+**症状**：`cdbcc1e1f` 把 `unity::decode_local_meshes` 改成用 `rayon::in_place_scope` 平行解码。之后读卡器独占量测时，`fgo 玛修·基列莱特.png` 的 drawn 从 2.4 s 变成 19.8 s，重开一次还是 22.0 s。
+- `extract_session` 只花了 1.3 s，worker 的 `open_ms` 却是 19085 ms。
+- 中间 17 秒一行 log 都没有。
+- 同一个读卡器加上 `OK_MESH_DECODE_SERIAL=1`，这张卡是 2.5 s。
+
+**原因**：
+- 在 rayon 的 scope 里等待的执行绪不会闲着，会去偷 pool 里任何一个工作来做，包括和这次解码完全无关、要跑很久的工作，做完才回来。
+- 「平行解码」因此可能把一次开卡挂在别人的长工作后面。
+- CLI 的 A/B 只看得到每次快 3–7%，因为 CLI 的 pool 里没有那些长工作。
+
+**修法**：撤回，`decode_local_meshes` 回到逐一依序解码。
+
+**教训**：
+- 在开卡路径上，凡是会「等别人」的平行化（rayon `scope`／`join`／`par_iter`，从 pool 内或 pool 外呼叫都一样），都要在读卡器里独占量 154 张，不能只看 CLI。
+- 这次是最后一轮全量量测才抓到；前面只在 4 张卡上量过。
+
 ## 2026-12-22 空白 guidNew 修好之后，旧 OK 卡的上衣不见：迁移的新 GUID 这次开卡找不到时，照原作留在卡写的旧 GUID（e-painpoints）
 
 **症状**：`f6b510f06` 之后，CrowdAPNG `C048`、`C049` 少了透视罩衫 `top_ovswa`（`kind=0 card_id=307 picked=-`，log：`missing mod part ... guid=kks.backport.clothes`）。
