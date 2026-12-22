@@ -1765,6 +1765,8 @@ void UOKCharacterController::SelectIndex(int32 Index)
 	{
 		return;
 	}
+	// Live edits of the card being left go to it first; one that cannot be written does not hold the person here.
+	if (DeferForLiveEdits([Index](UOKCharacterController* G, const FString& Error) { if (!Error.IsEmpty()) G->DropLiveEdits(); G->SelectIndex(Index); })) return;
 	FString Err;
 	FKKCharacterFile LoadedCard;
 	const auto* Source=CardSources.Find(Index);
@@ -2220,6 +2222,7 @@ void UOKCharacterController::NativeTick(const FGeometry& Geometry,float DeltaSec
 	TickAppearanceCatalogStatus();
 	TickEyeOverlayWatch();
 	TickColourPicker();
+	TickLiveEdit();
  // The shown character solves its next frame while this one draws; the interaction scene and paired playback pose it themselves.
  if(IsValid(PreviewActor))PreviewActor->bAsyncNativePose=!InteractionWidget&&!InteractionScene&&!PairedPlayback;
     OKNoteFrameGraph(this, DeltaSeconds);
@@ -3457,9 +3460,11 @@ void UOKCharacterController::UpdateGaze()
     if(PreviewActor && GazeSliders.Num()==3)
         PreviewActor->SetEyeGaze(GazeSliders[0]->GetValue(),GazeSliders[1]->GetValue(),GazeSliders[2]->GetValue());
 }
-void UOKCharacterController::OnGazeLeft(float Value) { if(GazeSliders.Num()==3) {GazeSliders[0]->SetValue(Value);UpdateGaze();} }
-void UOKCharacterController::OnGazeRight(float Value) { if(GazeSliders.Num()==3) {GazeSliders[1]->SetValue(Value);UpdateGaze();} }
-void UOKCharacterController::OnGazeVertical(float Value) { if(GazeSliders.Num()==3) {GazeSliders[2]->SetValue(Value);UpdateGaze();} }
+// RefreshFaceControls fills the sliders from her eyes, which is not the user moving them: unguarded, the first one
+// ended the camera look and wrote its passing angle into the gaze, at every language switch (2026-12-22).
+void UOKCharacterController::OnGazeLeft(float Value) { if(!bSuppressFaceControls&&GazeSliders.Num()==3) {GazeSliders[0]->SetValue(Value);UpdateGaze();} }
+void UOKCharacterController::OnGazeRight(float Value) { if(!bSuppressFaceControls&&GazeSliders.Num()==3) {GazeSliders[1]->SetValue(Value);UpdateGaze();} }
+void UOKCharacterController::OnGazeVertical(float Value) { if(!bSuppressFaceControls&&GazeSliders.Num()==3) {GazeSliders[2]->SetValue(Value);UpdateGaze();} }
 void UOKCharacterController::OnForceBlink()
 {
     if (!PreviewActor) return;

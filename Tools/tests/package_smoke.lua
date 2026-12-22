@@ -100,7 +100,13 @@ end
 -- `expected_root` (a negative test that swapped the root): every build must have drawn with that root, or the
 -- switch never reached the reader and a clean result would say nothing about it.
 --
--- `min_parts` (> 0): the smallest build must have at least that many parts. "0 left out" only says that every part
+-- `shown` (a number): how many parts the character ON THE SCREEN has (package_reader_smoke asks the reader). The floor
+-- is asked of that. The log alone cannot say it: a few seconds after an open the reader builds her next undress states
+-- hidden ("OK clothing warm begin"), and those print the same line -- alice's warm state makes 77 parts, and a walk
+-- that read the log after it called a character with all her 82 short (2026-12-22). Without `shown` the last build in
+-- the log is used, as before.
+--
+-- `min_parts` (> 0): the build it settled on must have at least that many parts. "0 left out" only says that every part
 -- that WAS built found its parent; a build that made three parts (a card missing most of its pieces, e.g. with the
 -- resource gate off) passes it just the same (2026-12-08).
 -- Counts the "High model cooked shared materials" lines in `files` right now.
@@ -140,7 +146,7 @@ function M.wait_for_builds_to_settle(list_files, quiet_s, timeout_s)
   return files, false, ("still rebuilding after %.0fs (%d build(s) so far)"):format(timeout_s, seen)
 end
 
-function M.no_part_left_out(files, required, expected_root, min_parts)
+function M.no_part_left_out(files, required, expected_root, min_parts, shown)
   local builds, parts, own, left, roots, smallest = 0, 0, 0, {}, {}, nil
   local sizes, settled_parts = {}, nil
   for _, file in ipairs(files) do
@@ -181,8 +187,17 @@ function M.no_part_left_out(files, required, expected_root, min_parts)
   -- The floor is asked of the pass the card settled on, not of every pass: see wait_for_builds_to_settle for why
   -- the earlier, shorter passes are not failures. Every size is printed either way, so a human reading a green
   -- result still sees them.
+  if shown then
+    -- The number must be one of the builds this walk logged, or it is not about the character these logs are of.
+    local logged = false
+    for _, n in ipairs(sizes) do if n == shown then logged = true end end
+    if not logged then
+      return false, ("the character on the screen has %d part(s), which no build in the log made (all passes: %s): cannot judge"):format(shown, table.concat(sizes, ","))
+    end
+    settled_parts = shown
+  end
   if min_parts and min_parts > 0 and (settled_parts or 0) < min_parts then
-    return false, ("0 left out, but the build this card settled on made only %d part(s), under the floor %d (all passes: %s): a card missing its pieces passes 'none left out' just the same"):format(settled_parts or 0, min_parts, table.concat(sizes, ","))
+    return false, ("0 left out, but the " .. (shown and "character on the screen has" or "build this card settled on made") .. " only %d part(s), under the floor %d (all passes: %s): a card missing its pieces passes 'none left out' just the same"):format(settled_parts or 0, min_parts, table.concat(sizes, ","))
   end
   return true, ("0 left out across %d build(s), %d parts (settled on %d, all passes %s, floor %s), own_graph %d, root %s"):format(builds, parts,
     settled_parts or 0, table.concat(sizes, ","), (min_parts and min_parts > 0) and tostring(min_parts) or "none", own, table.concat(names, ","))

@@ -279,6 +279,35 @@ T:case("every_id_the_reader_asks_for_is_in_all_three", function(t)
   t:eq(missing, {})
 end)
 
+-- 介面風格的名字與說明是拼出來的 id（reader.settings.uiset_<set>、…_about），上面那一項看不到：2026-12-21 加了
+-- swisseditor，四張表都沒有它的字，畫面靠程式裡的後備字，英文與簡中也是繁中。所以照 OKReaderUi.cpp 登記的
+-- UI set 一套一套問。
+local function ui_set_words_missing(source, tables)
+  local missing, sets = {}, 0
+  for name in source:gmatch('Each%.Name%s*=%s*TEXT%("([%w_]+)"%)') do
+    sets = sets + 1
+    for _, suffix in ipairs({ "", "_about" }) do
+      for _, lang in ipairs(LANGS) do
+        local id = "reader.settings.uiset_" .. name .. suffix
+        if (tables[lang][id] or "") == "" then missing[#missing + 1] = lang .. " 沒有 " .. id end
+      end
+    end
+  end
+  table.sort(missing)
+  return missing, sets
+end
+
+T:case("every_ui_set_has_its_name_and_line_in_every_table", function(t)
+  local source = assert(read("Source/OpenKoikatsu/OKReaderUi.cpp"))
+  local missing, sets = ui_set_words_missing(source, TABLES)
+  t:eq(missing, {})
+  -- 真的讀到登記的那幾套（寫法改了就找不到，沉默會和通過一樣）。
+  t:truthy(sets >= 7, "只找到 " .. sets .. " 套 UI set")
+  -- 反面測試：表裡沒有的那一套要抓得到。
+  local caught = ui_set_words_missing('Each.Name = TEXT("nosuchset");', TABLES)
+  t:eq(#caught, 2 * #LANGS)
+end)
+
 T:case("the_same_id_takes_the_same_arguments_in_every_language", function(t)
   -- 一個語言可以自己多用一個參數當 plural／select 的判斷（英文的 {count, plural, ...} 是這樣來的，
   -- 中文那句不需要數量）；多出來的參數只有不是判斷用的時候才算錯（打錯字的那種）。

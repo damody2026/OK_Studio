@@ -388,6 +388,36 @@ fn find_install_nearby(root: &Path) -> Option<PathBuf> {
     if found.len() == 1 { found.pop() } else { None }
 }
 
+/// Whether a file that is not what the manifest says still reads as something a person edited, rather than a damaged
+/// one: settings and scripts are text (no control bytes, in any encoding; JSON that parses), a card is a
+/// whole PNG. Everything else (exe, dll, pak, models ...) nobody edits by hand, so other content there is damage, and so
+/// is an empty file.
+fn edited_by_hand(p: &Path) -> bool {
+    const TEXT: [&str; 17] = ["cfg", "ini", "json", "toml", "txt", "md", "xml", "csv", "tsv", "lua", "cmd", "bat", "ps1", "html", "css", "js", "dui"];
+    let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if ext != "png" && !TEXT.contains(&ext.as_str()) {
+        return false;
+    }
+    let Ok(b) = fs::read(p) else { return false };
+    if ext == "png" {
+        return b.starts_with(b"\x89PNG\r\n\x1a\n") && b.windows(8).any(|w| w == b"IEND\xae\x42\x60\x82");
+    }
+    if b.is_empty() {
+        return false;
+    }
+    if b.starts_with(&[0xff, 0xfe]) || b.starts_with(&[0xfe, 0xff]) {
+        return b.len() % 2 == 0 && b[2..].iter().any(|x| *x != 0);
+    }
+    if b.iter().any(|x| *x < 0x20 && !matches!(*x, b'\t' | b'\r' | b'\n' | 0x0c)) {
+        return false;
+    }
+    let text = b.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&b);
+    if ext == "json" {
+        return serde_json::from_slice::<serde_json::Value>(text).is_ok();
+    }
+    true
+}
+
 fn locked(p: &Path) -> bool {
     p.is_file() && fs::OpenOptions::new().write(true).open(p).is_err()
 }
@@ -793,12 +823,29 @@ fn cmd_apply(args: &HashMap<String, String>) -> Result<i32, String> {
             kept.push(b.clone());
         }
     }
-    let bad: Vec<String> = bad.into_inner().unwrap().into_iter().filter(|b| !kept.contains(b)).collect();
+    // A file both versions have with the same content is not in the update at all: nothing wrote it, so other content
+    // there is the user's own edit (Config/UncensorSelector.cfg, 2026-12-22 -- the update said "does not match, get the
+    // full package" and exited 1 over it) unless the file is gone or no longer reads as what it is.
+    let written: std::collections::HashSet<&str> = up.ship.iter().map(|s| s.path.as_str()).chain(up.copy.iter().map(|c| c.to.as_str())).collect();
+    let (mut own, mut bad): (Vec<String>, Vec<String>) = bad
+        .into_inner()
+        .unwrap()
+        .into_iter()
+        .filter(|b| !kept.contains(b))
+        .partition(|b| !written.contains(b.as_str()) && edited_by_hand(&join(&root, b)));
+    own.sort();
+    bad.sort();
     write_json(&root.join("MANIFEST.json"), &newm)?;
     println!("\n結果：寫入 {wrote} 個、刪除 {deleted} 個舊檔。");
     if !kept.is_empty() {
         println!("你改過的 {} 個檔保留原樣，新版內容放在旁邊的 .new：", kept.len());
         for k in kept.iter().take(10) {
+            println!("  {k}");
+        }
+    }
+    if !own.is_empty() {
+        println!("保留了你改過的 {} 個檔（這次更新沒有動到它們，兩版內容相同）：", own.len());
+        for k in &own {
             println!("  {k}");
         }
     }
@@ -827,7 +874,11 @@ fn cmd_apply(args: &HashMap<String, String>) -> Result<i32, String> {
         }
     }
     if !bad.is_empty() {
-        println!("\n有 {} 個檔和 {} 版對不上（例如 {}）。請再執行一次 UPDATE.cmd；還是不行就下載完整包。", bad.len(), up.to_package, bad[0]);
+        println!("\n有 {} 個檔不見了或損壞，和 {} 版對不上：", bad.len(), up.to_package);
+        for k in bad.iter().take(10) {
+            println!("  {k}");
+        }
+        println!("請再執行一次 UPDATE.cmd；還是不行就下載完整包 {}.zip。", full_zip(&up.to_package));
         return Ok(1);
     }
     println!("已經是 {} 版。可以關掉這個視窗，照常用 OKStudio.cmd 啟動。", up.to_package);
