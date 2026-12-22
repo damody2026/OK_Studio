@@ -2530,7 +2530,9 @@ impl OkSession {
         let flags = self.collider_settings.resolve(studio, self.collider_overrides);
         crate::dbone::collider_report(self.body_skel.as_ref(), &self.body_colliders, flags)
     }
-    fn update_clothes_dynamics(&mut self, dt: f32) {
+    fn update_clothes_dynamics(&mut self, dt: f32) {self.update_clothes_dynamics_from(dt,false)}
+    /// `carry`: a still character's body was edited, the chains go along with their bones instead of swinging to them.
+    fn update_clothes_dynamics_from(&mut self, dt: f32, carry: bool) {
         if std::env::var("OK_NODB").is_ok() || std::env::var("OK_NO_CLOTH_DYNAMICS").ok().as_deref()==Some("1") || self.clothes_dynamics.is_empty() { return; }
         let studio = crate::anim::clip_expression_bone_mode(&self.game_root, &self.anim_clip, self.anim_scene_mode);
         let flags = self.collider_settings.resolve(studio, self.collider_overrides);
@@ -2573,6 +2575,16 @@ impl OkSession {
             state.configure_shared_clothes_colliders(body, &self.body_colliders, flags);
             prof::add(23, t);
             let t = std::time::Instant::now();
+            if carry {
+                // Along with their bones first; then a few steps, for what only a step does: a waist, hip or thigh made
+                // wider pushes the skirt out through its colliders.
+                state.carry_to_pose();
+                for _ in 0..clothes_edit_steps() {
+                    state.step_on_animated_pose(1.0 / 60.0);
+                    state.sync_shared_pose(body);
+                    state.configure_shared_clothes_colliders(body, &self.body_colliders, flags);
+                }
+            }
             state.step_on_animated_pose(dt);
             prof::add(24, t);
             let t = std::time::Instant::now();
@@ -3163,8 +3175,8 @@ impl OkSession {
     pub(crate) fn prepare_shape_live_oracle(&mut self,body:&[f32],face:&[f32]) {self.apply_shape_impl(body,face,true,true,false);}
 
     fn apply_shape_impl(&mut self, body: &[f32], face: &[f32],live:bool,defer_dynamics:bool,reuse_preparation:bool) {
-        let height_changed = live && self.shape_body.first() != body.first();
         let same_face=live&&self.shape_face==face;
+        let body_edited=live&&self.shape_body!=body;
         let previous_head_scale=self.body_shaped.as_ref().and_then(|s|s.world_tf("cf_s_head")).map(|m|crate::shape::world_scale(&m));
         self.shape_body = body.to_vec();
         self.shape_face = face.to_vec();
@@ -3328,14 +3340,15 @@ impl OkSession {
         }
         // Animator will publish the changed pose and physics once this frame.
         drop(references_trace);
-        if height_changed && !defer_dynamics {
+        // A still character: whatever moved an anchor (a body slider, a bone modifier), its chain goes along.
+        if live && !defer_dynamics {
             if let (Some(runtime), Some(sk)) = (&mut self.body_dynamic_runtime, &mut self.body_skel) {
-                runtime.reanchor_breasts(sk);
+                runtime.reanchor_chains(sk);
             }
         }
         if defer_dynamics {return;}
         self.update_body_dynamics(0.0);
-        self.update_clothes_dynamics(0.0);
+        self.update_clothes_dynamics_from(0.0,body_edited);
         if let Some(mut ex) = self.skel_export.take() {
             crate::skel_export::refresh_pose(self, &mut ex);
             self.skel_export = Some(ex);
@@ -10314,6 +10327,15 @@ mod eye_white_rig_input {
     }
 }
 
+/// Steps the clothes chains take when a still character's body was edited (`update_clothes_dynamics_from`).
+fn clothes_edit_steps()->usize {
+    #[cfg(test)]
+    if let Some(n)=std::env::var("OK_CLOTHES_EDIT_STEPS").ok().and_then(|v|v.parse().ok()) {return n;}
+    CLOTHES_EDIT_STEPS
+}
+/// C050's skirt against a rebuilt character: 12 steps left it 19 mm off, 18 3 mm, 40 0.6 mm; one step is about 0.25 ms.
+const CLOTHES_EDIT_STEPS:usize=18;
+
 #[cfg(test)]
 #[test]
 #[ignore = "requires Demo/C050 and base_v1"]
@@ -10350,4 +10372,68 @@ fn live_height_follows() {
         }
     }
     assert!(samples[1][0] - samples[0][0] > 0.15);
+}
+
+/// Every body slider dragged to both ends and back on a still character: what the live edit shows is what the same values
+/// give when the character is built again, for all four Ver02 chains (bust and hips) and every body vertex.
+/// Her clothes too. Reverse: skip the hips (`kind` 2 / 3) in `reanchor_chains`; `OK_CLOTHES_EDIT_STEPS=0`.
+#[cfg(test)]
+#[test]
+#[ignore = "requires Demo/C050 and base_v1"]
+fn live_body_sliders_carry_all_four_chains() {
+    std::env::set_var("OK_SKELMESH","0");
+    let card=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/CharacterCards/Demo/C050.png");
+    let mut s=crate::oklib::open_test_card(&card,0).unwrap();
+    s.external_animation=Some(true);
+    let original=s.shape_body.clone();
+    let face=s.shape_face.clone();
+    s.apply_shape(&original,&face);
+    let shot=|s:&mut OkSession| {
+        s.skin_all();
+        let sk=s.body_skel.as_ref().unwrap();
+        let bones=s.body_dynamic_runtime.as_ref().unwrap().bone_positions(sk);
+        let vertices:Vec<[f32;3]>=s.parts.iter().filter(|p|p.skel_kind==1&&p.role=="body").flat_map(|p|p.positions.iter().copied()).collect();
+        let worn:Vec<(String,Vec<[f32;3]>)>=s.parts.iter().filter(|p|p.role.starts_with("clothes")).map(|p|(p.name.clone(),p.positions.clone())).collect();
+        (bones,vertices,worn)
+    };
+    let (start,rest,_)=shot(&mut s);
+    for kind in 0..4 {assert!(start.iter().any(|(k,_)|*k==kind),"chain {kind} is not in this body");}
+    let far=|a:&[f32;3],b:&[f32;3]|(0..3).map(|k|(a[k]-b[k]).powi(2)).sum::<f32>().sqrt();
+    let mut live=Vec::new();
+    let mut spent=std::time::Duration::ZERO;
+    for index in 0..original.len() {
+        for value in [0.0,1.0,original[index]] {
+            let mut body=original.clone();body[index]=value;
+            let t=std::time::Instant::now();s.apply_shape_live(&body,&face);spent+=t.elapsed();
+            live.push((index,value,body,shot(&mut s)));
+        }
+    }
+    eprintln!("live edit {:.2} ms",spent.as_secs_f64()*1000.0/live.len() as f64);
+    let mut bad=Vec::new();
+    let mut moved=std::collections::BTreeSet::new();
+    for (index,value,body,(bones,vertices,worn)) in &live {
+        let travel=vertices.iter().zip(&rest).map(|(a,b)|far(a,b)).fold(0f32,f32::max);
+        let hip=bones.iter().zip(&start).filter(|((k,_),_)|*k>1).map(|((_,a),(_,b))|far(a,b)).fold(0f32,f32::max);
+        if travel>0.005 {moved.insert(*index);}
+        s.apply_shape(body,&face);
+        let (want_bones,want_vertices,want_worn)=shot(&mut s);
+        assert!(!vertices.is_empty()&&vertices.len()==want_vertices.len());
+        let mut chain=[0f32;4];
+        for ((kind,a),(_,b)) in bones.iter().zip(&want_bones) {chain[*kind]=chain[*kind].max(far(a,b));}
+        let vertex=vertices.iter().zip(&want_vertices).map(|(a,b)|far(a,b)).fold(0f32,f32::max);
+        let line=format!("body[{index}]={value:.2}: vertex {vertex:.5}, bust {:.5} {:.5}, hips {:.5} {:.5}; moved {travel:.4}, hip bones {hip:.4}",chain[0],chain[1],chain[2],chain[3]);
+        let mut garment=(0f32,String::new());
+        for ((name,a),(_,b)) in worn.iter().zip(&want_worn) {
+            let off=a.iter().zip(b).map(|(a,b)|far(a,b)).fold(0f32,f32::max);
+            if off>garment.0 {garment=(off,name.clone());}
+        }
+        let line=format!("{line}; clothes {:.5} {}",garment.0,garment.1);
+        eprintln!("{line}");
+        // The bust's own size also changes its weight, so how far it hangs: a live edit has no time to settle to that.
+        let (body_limit,bust_limit)=if *index==4 {(0.02,0.02)} else {(0.01,0.01)};
+        if vertex>=body_limit||garment.0>=body_limit||chain[0].max(chain[1])>=bust_limit||chain[2].max(chain[3])>=0.001 {bad.push(line);}
+    }
+    // Equal because nothing moved would prove nothing.
+    assert!(moved.len()>=20,"only these sliders move the body: {moved:?}");
+    assert!(bad.is_empty(),"{} live edits differ from a rebuilt character:\n{}",bad.len(),bad.join("\n"));
 }

@@ -3249,6 +3249,8 @@ struct AttachedChain {
     physics: Option<crate::px::PhysicsComponent>,
     /// While hanging (`hang_hair`): the authored gravity, local gravity and per-particle elasticity / stiffness / damping.
     unhung: Option<([f32; 3], [f32; 3], Vec<(f32, f32, f32)>)>,
+    /// Where each particle's bone was in the animated pose the last step started from (`carry_to_pose`).
+    rest: Vec<[f32; 3]>,
 }
 
 /// Hair let hang (`AttachedDynamicSet::hang_hair`): pull per step (world down, metres before object scale) and how much of
@@ -3269,6 +3271,20 @@ fn attached_parent_tf(placement: &Mat4) -> Option<Tf> {
     }
     Some(Tf { sibling_index: None, name: "__ok_accessory_placement".into(), parent: None,
         pos: pos_of(placement), rot: quat_from_mat(&rotation), scale })
+}
+
+impl AttachedChain {
+    fn note_rest(&mut self, skel: &Skeleton, cache: &mut HashMap<i64, Mat4>) {
+        self.rest.clear();
+        for p in &self.particles {
+            let at = match p.id {
+                Some(id) => pos_of(&world_of(id, &skel.tfs, cache)),
+                None => usize::try_from(p.parent).ok().and_then(|i| self.particles.get(i)).and_then(|parent| parent.id)
+                    .map(|id| mat_vec_local(&world_of(id, &skel.tfs, cache), p.end_offset)).unwrap_or(p.pos),
+            };
+            self.rest.push(at);
+        }
+    }
 }
 
 impl AttachedDynamicSet {
@@ -3407,7 +3423,7 @@ impl AttachedDynamicSet {
             }
             chains.push(AttachedChain { db: db.clone(), authored_freeze_axis: db.freeze_axis, particles, component,
                 local_gravity: root_local_gravity_rotation(world_rot_of(db.root, &skel.tfs), db.gravity),
-                prev_component_pos: component_pos, time: 0.0, colliders, external_colliders: Vec::new(), implanted_colliders,implanted_collider_offset:0,px_key:crate::px::PxKey::new(),body_radius:Vec::new(),physics:None, unhung: None });
+                prev_component_pos: component_pos, time: 0.0, colliders, external_colliders: Vec::new(), implanted_colliders,implanted_collider_offset:0,px_key:crate::px::PxKey::new(),body_radius:Vec::new(),physics:None, unhung: None, rest: Vec::new() });
         }
         if chains.is_empty() { return None; }
         Some(Self { skel, parent_id, exact_placement: *placement, chains, shared_component_tfs,body_space:!set.rigs.is_empty(),attachment_ids:Vec::new(),world_cache:HashMap::new(),rotation_cache:HashMap::new(),lossy_rotation_cache:HashMap::new(),child_counts:HashMap::new(),child_ids:HashMap::new(),child_topology:Vec::new(),px_batch:crate::px::PxKey::new(),skin_chains:false })
@@ -3734,6 +3750,23 @@ impl AttachedDynamicSet {
         self.step_impl(dt, true);
     }
 
+    /// A still character whose body was edited: no time passes, so each particle is moved by what its own bone moved
+    /// since the last step. Call between `sync_shared_pose` and the step (Ver02's `reanchor_chains`, for clothes).
+    pub(crate) fn carry_to_pose(&mut self) {
+        let mut cache = HashMap::new();
+        for chain in &mut self.chains {
+            let before = std::mem::take(&mut chain.rest);
+            chain.note_rest(&self.skel, &mut cache);
+            if before.len() != chain.rest.len() { continue; }
+            for ((p, now), was) in chain.particles.iter_mut().zip(&chain.rest).zip(&before) {
+                let delta = vsub(*now, *was);
+                p.pos = vadd(p.pos, delta);
+                p.prev = vadd(p.prev, delta);
+            }
+            chain.prev_component_pos = pos_of(&world_of(chain.component, &self.skel.tfs, &mut cache));
+        }
+    }
+
     pub(crate) fn step_on_animated_pose(&mut self, dt: f32) {
         self.step_impl(dt, false);
     }
@@ -3762,6 +3795,7 @@ impl AttachedDynamicSet {
         // invalidate the written node and all cached dependent descendants.
         // Retain unchanged ancestors through particle phases and later chains.
         cache.clear();
+        for chain in &mut self.chains {chain.note_rest(&self.skel,&mut cache);}
         let mut rotations=std::mem::take(&mut self.rotation_cache);
         // Rotation writes invalidate their descendants across overlapping chains.
         // Position writes leave this rotation-only cache valid. Start every
