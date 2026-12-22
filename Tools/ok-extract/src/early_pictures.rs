@@ -121,12 +121,7 @@ mod tests {
             let st = unsafe { crate::ffi::session_open(g.as_ptr(), p.as_ptr(), 0, &mut out, err.as_mut_ptr(), err.len() as i32) };
             assert!(st == 0 && !out.is_null(), "{card}: {}", unsafe { std::ffi::CStr::from_ptr(err.as_ptr()) }.to_string_lossy());
             let session = unsafe { Box::from_raw(out) };
-            let crc = |b: Option<&[u8]>| b.map(|b| (b.len(), crc32fast::hash(b)));
-            session.parts.iter().map(|p| {
-                let mut tex: Vec<_> = p.shader_textures.iter().map(|(k, v)| (k.clone(), v.len(), crc32fast::hash(v))).collect();
-                tex.sort();
-                format!("{} {} main={:?} alpha={:?} {tex:?}", p.role, p.name, crc(p.png.as_ref().map(|v| &**v)), crc(p.alpha_mask.as_ref().map(|v| &**v)))
-            }).collect()
+            crate::test_support::parts_digest(&session)
         };
         let (mut cards, mut made) = (0, 0);
         for card in std::fs::read_to_string(&list).unwrap().lines().map(|l| l.trim_start_matches('\u{feff}').trim()).filter(|l| !l.is_empty()) {

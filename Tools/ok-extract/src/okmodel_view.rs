@@ -264,7 +264,7 @@ pub fn with_library<R>(lib: &Path, f: impl FnOnce() -> Result<R, String>) -> Res
     // minute), and the model editor makes many calls (info, preview session, every texture). Deactivating after each
     // one reloaded the index every time and kept the editor busy for tens of minutes.
     let t = std::time::Instant::now();
-    oklib::ensure_library(lib)?;
+    let _library = oklib::hold_library(lib)?;
     if std::env::var_os("OK_PROFILE").is_some() { crate::profile::line(format!("ok-extract: PROFILE okmodel ensure_library {:.1}ms", t.elapsed().as_secs_f64() * 1000.0)); }
     f()
 }
@@ -294,7 +294,7 @@ fn decode<T: serde::de::DeserializeOwned>(raw: &[u8]) -> Option<T> {
 
 impl ModelView {
     pub fn open(lib: &Path, id: Id) -> Result<ModelView, String> {
-        oklib::ensure_library(lib)?;
+        let _library = oklib::hold_library(lib)?;
         if !oklib::model_file(lib, &id).is_file() { return Err(format!("{} not found", oklib::model_file(lib, &id).display())); }
         let parsed = crate::unity::parse_bundle_cached(oklib::token(&id));
         Ok(ModelView { lib: lib.to_owned(), id, parsed, records: std::sync::OnceLock::new() })

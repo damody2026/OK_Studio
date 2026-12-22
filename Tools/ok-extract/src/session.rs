@@ -5299,7 +5299,8 @@ fn open_unconfigured(game: &Path, card: Option<&Path>, outfit: i32) -> Result<Ok
     // A game root that is an OK base library needs no installation. The
     // session it builds is a portable one: no game root afterwards, so every
     // later feature (animation, pairing) treats it like an okPv card.
-    if crate::oklib::ensure_library(game)? {
+    let library = crate::oklib::hold_library(game)?;
+    if library.is_some() {
         crate::gamefs::reset_fallback_used();
         // Recording a card pack must visit source models/queries, including an explicitly
         // selected nonzero outfit. A cached final session cannot record those dependencies.

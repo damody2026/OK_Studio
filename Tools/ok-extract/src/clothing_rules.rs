@@ -99,7 +99,7 @@ pub(crate) fn load_uncached(game:&Path,path:&Path,outfit:i32)->Result<Rules,Stri
         // other rules beside a stand-in open (`an_original_cards_rules_ignore_another_original_card_opening_beside_them`,
         // 2026-12-21). This thread is never inside an open of its own here, so nothing of its own is hidden.
         let _no_open=crate::oklib::library_reads_of_no_open();
-        crate::oklib::ensure_library(&game)?;
+        let _library=crate::oklib::hold_library(&game)?;
         return native(&game,path,outfit);
     }
     let digest=crate::portable::clothing_resource_digest(&bytes)?;

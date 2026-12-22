@@ -1479,10 +1479,16 @@ impl IkSolver {
 
 static STANDARD_SKELETON: OnceLock<Option<Skeleton>> = OnceLock::new();
 
+/// `cell`'s value, made outside it: `make` waits for its base library (`oklib::hold_library`), and the reader it waits
+/// for may ask for this same value -- inside the cell the two would wait for each other. At worst it is made twice.
+fn made_once<T>(cell: &OnceLock<T>, make: impl FnOnce() -> T) -> &T {
+    if let Some(value) = cell.get() { return value; }
+    let made = make();
+    cell.get_or_init(|| made)
+}
+
 pub fn standard_kk_skeleton() -> Option<Skeleton> {
-    STANDARD_SKELETON
-        .get_or_init(load_standard_kk_skeleton_uncached)
-        .clone()
+    made_once(&STANDARD_SKELETON, load_standard_kk_skeleton_uncached).clone()
 }
 
 fn mmdd_resource_candidates() -> Vec<PathBuf> {
@@ -1541,9 +1547,7 @@ fn load_standard_kk_skeleton_uncached() -> Option<Skeleton> {
     }
 
     for root in candidates {
-        if root.join("oklib.json").is_file() {
-            let _ = crate::oklib::ensure_library(&root);
-        }
+        let _library = crate::oklib::hold_library(&root);
         let studio_base = root.join("abdata/studio/base/00.unity3d");
         let oo_base = root.join("abdata/chara/oo_base.unity3d");
         let parsed_studio = crate::gamefs::read_source(&studio_base)
@@ -1594,12 +1598,9 @@ struct MmddShapeTemplate {
 
 fn mmdd_shape_template() -> Option<&'static MmddShapeTemplate> {
     static TEMPLATE: OnceLock<Option<MmddShapeTemplate>> = OnceLock::new();
-    TEMPLATE
-        .get_or_init(|| {
+    made_once(&TEMPLATE, || {
             for root in mmdd_resource_candidates() {
-                if root.join("oklib.json").is_file() {
-                    let _ = crate::oklib::ensure_library(&root);
-                }
+                let _library = crate::oklib::hold_library(&root);
                 let studio_base = root.join("abdata/studio/base/00.unity3d");
                 let oo_base = root.join("abdata/chara/oo_base.unity3d");
                 let bo_head = root.join("abdata/chara/bo_head_00.unity3d");
@@ -3279,14 +3280,12 @@ struct MmddFbsTables {
 
 fn mmdd_fbs_tables() -> &'static MmddFbsTables {
     static TABLES: OnceLock<MmddFbsTables> = OnceLock::new();
-    TABLES.get_or_init(|| {
+    made_once(&TABLES, || {
         let mut eyeset_to_fbs: HashMap<i32, i32> =
             HashMap::from([(22, 0), (24, 0), (25, 0), (30, 15), (31, 16)]);
         let mut sinken_brow_ptn = 0;
         for root in mmdd_resource_candidates() {
-            if root.join("oklib.json").is_file() {
-                let _ = crate::oklib::ensure_library(&root);
-            }
+            let _library = crate::oklib::hold_library(&root);
             let mut got_any = false;
             for &id in &[22, 24, 25, 30, 31] {
                 if let Some(set) = crate::eye_set::eye_set(&root, id) {
@@ -6168,9 +6167,7 @@ mod tests {
 
     fn open_vanilla_head_session() -> Option<crate::session::OkSession> {
         for root in mmdd_resource_candidates() {
-            if root.join("oklib.json").is_file() {
-                let _ = crate::oklib::ensure_library(&root);
-            }
+            let _library = crate::oklib::hold_library(&root);
             if let Ok(sess) = crate::extract_session(&root, None, 0, None) {
                 if sess
                     .parts

@@ -655,7 +655,7 @@ pub(crate) fn prewarm_skips_the_tree(game_root: &Path) -> bool {
 
 pub fn prewarm(game_root: &Path) -> Result<(), String> {
     let t = Instant::now();
-    crate::oklib::ensure_library(game_root)?;
+    let _library = crate::oklib::hold_library(game_root)?;
     let mods_dir = game_root.join("mods");
     static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
     let pool = POOL.get_or_init(|| rayon::ThreadPoolBuilder::new()
