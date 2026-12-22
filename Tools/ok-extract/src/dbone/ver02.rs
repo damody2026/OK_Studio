@@ -267,7 +267,7 @@ impl BodyDynamicSet {
             }).collect();
             chains.push(Chain { root, kind: c.kind, enabled:c.enabled, particles, end: pattern.end, gravity: pattern.gravity,
                 force: c.force, update_rate: c.update_rate, reflect_speed: c.reflect_speed,
-                max_steps: c.max_steps, elapsed: 0.0, previous: pos_of(&prepared_world(root,&skel.tfs,&mut source_worlds)), authored_colliders:colliders.len(), colliders, px_key: crate::px::PxKey::new() });
+                max_steps: c.max_steps, elapsed: 0.0, previous: pos_of(&prepared_world(root,&skel.tfs,&mut source_worlds)), rest: Vec::new(), authored_colliders:colliders.len(), colliders, px_key: crate::px::PxKey::new() });
             if reuse_references {reference_scratch=Some(reference_pose);}
         }
         BodyDynamicRuntime { chains, suppress_skip_update: false, collider_flags: None, reference_scratch:None, px_batch: crate::px::PxKey::new() }
@@ -278,7 +278,9 @@ struct Node { id: Option<i64>, reference: Option<i64>, initial: Option<Tf>,
     local: [f32; 3], pos: [f32; 3], prev: [f32; 3], authored_radius:f32, params: Parameter }
 #[derive(Clone)]
 struct Chain { root: i64, kind: Option<usize>, enabled:bool, particles: Vec<Node>, end: [f32; 3], gravity: [f32; 3], force: [f32; 3],
-    update_rate: f32, reflect_speed: f32, max_steps: usize, elapsed: f32, previous: [f32; 3], authored_colliders:usize, colliders: Vec<BodyCollider>, px_key: crate::px::PxKey }
+    update_rate: f32, reflect_speed: f32, max_steps: usize, elapsed: f32, previous: [f32; 3],
+    /// Where each particle's bone was with the chain at rest, at the last step (`reanchor_chains`).
+    rest: Vec<[f32; 3]>, authored_colliders:usize, colliders: Vec<BodyCollider>, px_key: crate::px::PxKey }
 #[derive(Clone)]
 pub struct BodyDynamicRuntime { chains: Vec<Chain>, suppress_skip_update: bool, collider_flags: Option<super::game_colliders::Flags>, reference_scratch:Option<Skeleton>, px_batch: crate::px::PxKey }
 impl BodyDynamicRuntime {
@@ -300,15 +302,19 @@ impl BodyDynamicRuntime {
         skel.rebuild_worlds();
     }
     // Static edits have no simulation time. Carry both Verlet samples with the
-    // posed anchor so resizing contributes neither lag nor a velocity impulse.
-    pub(crate) fn reanchor_breasts(&mut self, skel: &mut Skeleton) {
+    // posed bones so resizing contributes neither lag nor a velocity impulse.
+    // All four chains: bust and hips hang from bones the body sliders move.
+    // Each particle by its own bone: a taller or fuller body also moves the
+    // later particles away from the anchor, which one shift for all left short.
+    pub(crate) fn reanchor_chains(&mut self, skel: &mut Skeleton) {
         for chain in &mut self.chains {
-            if !chain.enabled || !matches!(chain.kind, Some(0 | 1)) { continue; }
+            if !chain.enabled { continue; }
+            let before = std::mem::take(&mut chain.rest);
             chain.init_transforms(skel);
-            let Some(anchor) = chain.particles.first() else { continue };
-            let Some(id) = anchor.id else { continue };
-            let delta = vsub(parts_pos(&skel.tfs, id), anchor.pos);
-            for p in &mut chain.particles {
+            chain.note_rest(skel);
+            if before.len() != chain.particles.len() { continue; }
+            for (i, p) in chain.particles.iter_mut().enumerate() {
+                let delta = vsub(chain.rest[i], before[i]);
                 p.pos = vadd(p.pos, delta);
                 p.prev = vadd(p.prev, delta);
             }
@@ -329,6 +335,11 @@ impl BodyDynamicRuntime {
             }
             chain.gravity=new.gravity;chain.end=new.end;
         }
+    }
+    /// Where the bones the chains move are, each with its chain's kind (0/1 bust, 2/3 hips).
+    #[cfg(test)]
+    pub(crate) fn bone_positions(&self,skel:&Skeleton)->Vec<(usize,[f32;3])> {
+        self.chains.iter().filter_map(|c|Some((c.kind?,c))).flat_map(|(kind,c)|c.particles.iter().filter_map(move |p|Some((kind,parts_pos(&skel.tfs,p.id?))))).collect()
     }
     #[cfg(test)]
     pub(crate) fn particle_snapshot(&self)->String {format!("{:?}",self.chains.iter().map(|c|(c.elapsed,c.previous,c.enabled,c.particles.iter().map(|p|(p.pos,p.prev)).collect::<Vec<_>>())).collect::<Vec<_>>())}
@@ -440,6 +451,17 @@ impl Chain {
             }
         }
     }
+    fn note_rest(&mut self, skel: &Skeleton) {
+        let mut cache = HashMap::new();
+        self.rest.clear();
+        let mut last = self.root;
+        for p in &self.particles {
+            self.rest.push(match p.id {
+                Some(id) => { last = id; pos_of(&world_of(id, &skel.tfs, &mut cache)) }
+                None => mat_vec_local(&world_of(last, &skel.tfs, &mut cache), self.end),
+            });
+        }
+    }
     fn step(&mut self, skel: &mut Skeleton, dt: f32, suppress_skip_update: bool) {
         let (movement, steps, force, scale) = self.prepare(skel, dt);
         let px_on = crate::px::enabled();
@@ -448,6 +470,7 @@ impl Chain {
     }
     fn prepare(&mut self, skel: &mut Skeleton, dt: f32) -> ([f32; 3], usize, [f32; 3], f32) {
         self.init_transforms(skel);
+        self.note_rest(skel);
         let root_w = world_of(self.root, &skel.tfs, &mut HashMap::new());
         let scale = vlen([root_w[0][0], root_w[1][0], root_w[2][0]]);
         let movement = vsub(pos_of(&root_w), self.previous);
