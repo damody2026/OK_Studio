@@ -73,6 +73,13 @@ pub(crate) const ACCESSORY_CATEGORY_IDS:[(i32,&str,&str);10]=[
  (125,"reader.appearance.acs_body","身體配件"),(126,"reader.appearance.acs_waist","腰部配件"),
  (127,"reader.appearance.acs_leg","腿部配件"),(128,"reader.appearance.acs_arm","手臂配件"),
  (129,"reader.appearance.acs_hand","手部配件"),(130,"reader.appearance.acs_private","私密部位配件")];
+/// The card after one of a page's operations (ops.rs), as `properties_apply` writes it.
+#[cfg(test)]
+pub(crate) fn live_test_op(card:&[u8],op:&str)->Result<Vec<u8>,String>{
+  let (rows,paths)=ops::expand(card,0,&[serde_json::json!({"op":op})])?;
+  if !paths.is_empty(){return Err(format!("{op} writes more than properties"));}
+  properties::patch_properties(card,0,&rows)
+}
 #[cfg(test)]
 pub(crate) fn live_test_apply(card:&[u8],edits:&[J])->Result<Vec<u8>,String>{properties::patch_properties(card,0,edits)}
 /// A kind picked as the grid picks it: the `nth` stock item of `target`'s own category, not the one worn.
@@ -84,6 +91,14 @@ pub(crate) fn live_test_pick(card:&[u8],library:&Path,target:&str,nth:usize)->Re
  if entries.len()<2{return Err(format!("{} stock items",entries.len()));}
  let entry=entries.swap_remove(1+nth%(entries.len()-1));
  patch(card,&t,Some(&Item{key:format!("stock{}",entry.id),guid:String::new(),source:String::new(),entry}),0)
+}
+#[cfg(test)]
+pub(crate) fn live_test_pick_mod(card:&[u8],game:&Path,target:&str,nth:usize)->Result<Vec<u8>,String>{
+ let t=targets().into_iter().find(|t|t.key==target).ok_or("no such target")?;
+ let cache=std::env::temp_dir().join("ok-looks-catalog-mods");fs::create_dir_all(&cache).map_err(|e|e.to_string())?;
+ let items=catalog(game,&cache)?;let mine:Vec<_>=items.iter().filter(|i|i.entry.category_no==t.category&&!i.guid.is_empty()).collect();
+ if mine.is_empty(){return Err("no mod item".into());}
+ patch(card,&t,Some(mine[(nth*37+5)%mine.len()]),0)
 }
 pub fn targets()->Vec<Target>{
  let mut t=Vec::new();

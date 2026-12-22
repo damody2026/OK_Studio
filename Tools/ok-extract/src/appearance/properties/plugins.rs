@@ -132,9 +132,13 @@ fn visit_with(v:&Value,path:&str,labels:&str,ids:&[J],color:bool,outfit:usize,ou
      // The name after the word is this card's own data (a material, a renderer), so it rides in as an argument.
      context_ids.push(json!({"id":id,"args":{"name":s}}));}}
    let binding=m.iter().find(|(k,_)|k.as_str()==Some("_binding")).and_then(|(_,v)|v.as_i64());
+   let first=out.len();
    for(i,(k,v))in m.iter().enumerate(){let name=k.as_str().map(str::to_string).unwrap_or_else(||k.to_string());if name.to_ascii_lowercase().contains("texture")||name.ends_with("Original") {continue;}
     let mut deeper=context_ids.clone();deeper.push(label_id(&name));
-    visit_with(v,&format!("{path}.{}",map_step(k,i)),&format!("{context}／{}",label(&name)),&deeper,color||name.to_ascii_lowercase().contains("color"),outfit,out,int_spec(&name,path,v,binding))}},
+    visit_with(v,&format!("{path}.{}",map_step(k,i)),&format!("{context}／{}",label(&name)),&deeper,color||name.to_ascii_lowercase().contains("color"),outfit,out,int_spec(&name,path,v,binding))}
+   // Whose material it is (4: her own body and head, never a garment, hair or an accessory): the reader shows a change of
+   // hers without loading her again (OKGalleryLooks.cpp).
+   if path.starts_with("plugins.MaterialEditor."){if let Some(n)=m.iter().find(|(k,_)|k.as_str()==Some("ObjectType")).and_then(|(_,v)|v.as_i64()){for p in &mut out[first..]{p["object"]=json!(n);}}}},
   // An integer spec reaches into lists (`_state`'s pairs), never into a nested map.
   Value::Array(a)=>for(i,v)in a.iter().enumerate(){
    let (word,id)=if color&&a.len()==4{(["紅","綠","藍","透明度"][i].to_string(),J::from(["reader.prop.r","reader.prop.g","reader.prop.b","reader.prop.a"][i]))}else{(format!("{}",i+1),J::from(format!("{}",i+1)))};

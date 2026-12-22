@@ -1,0 +1,191 @@
+-- Which controls of the face pages load the character again?  Goal: none.
+--
+--   Tools\lua\lua.exe Tools\tests\reader_face_controls.lua [--sets classic,kk,kks] [--card <png>] [--lane faceui] [--out <report.md>]
+--                                                          [--pages 痣,眉毛] [--reverse]
+--
+-- Starts its own reader (stopped at the end). On every page of 臉, everything a mouse reaches (`ok.ReaderScreen places`) is
+-- worked with the real mouse (ui_mouse, through Slate): a slider is dragged, anything else clicked, the page scrolled down as it
+-- goes; a grid's first tiles are picked. What the reader's log says decides:
+--   load    "OK load3d card=": the model was loaded again -- a failure
+--   looks   "OK looks shown": her materials or her head changed, the model stayed
+--   live    her face was drawn again in the frame of the drag, or her shape moved: nothing is logged
+-- Controls that open a file dialog or leave the page are named in the report as not worked, never counted as good.
+-- --reverse: with `ok.Looks 0` the kinds and switches load: the run is right only when some do.
+local ok = require "ok"
+local proc, path, json = require "ok.proc", require "ok.path", ok.json
+local fs = require "okfs"
+local sets = ok.args.value(arg, "--sets", "classic,kk,kks")
+local card = path.abs(ok.args.value(arg, "--card", "Content/CharacterCards/CrowdAPNG/C050.png"))
+local lane = ok.args.value(arg, "--lane", "faceui")
+local out = ok.args.value(arg, "--out", "Saved/Reports/reader-face-controls.md")
+local only = ok.args.value(arg, "--pages", "")
+local reverse = false
+for _, a in ipairs(arg) do if a == "--reverse" then reverse = true end end
+
+local MCP = path.abs(ok.args.value(arg, "--mcp", "Tools/ok-game-mcp/target/release/ok-game-mcp.exe")):gsub("/", "\\")
+-- A half-transparent blue square, for the overlays.
+local overlay = path.abs("Saved/Reports/reader-face-overlay.png")
+do
+  local crcs = {}
+  for n = 0, 255 do local c = n; for _ = 1, 8 do c = c & 1 == 1 and 0xEDB88320 ~ (c >> 1) or c >> 1 end crcs[n] = c end
+  local function crc(s) local c = 0xFFFFFFFF; for i = 1, #s do c = crcs[(c ~ s:byte(i)) & 255] ~ (c >> 8) end return c ~ 0xFFFFFFFF end
+  local function chunk(kind, data) return (">I4"):pack(#data) .. kind .. data .. (">I4"):pack(crc(kind .. data)) end
+  local raw, side = {}, 256
+  for _ = 1, side do raw[#raw + 1] = "\0" .. ("\40\80\220\128"):rep(side) end
+  raw = table.concat(raw)
+  local a, b, body = 1, 0, { "\x78\x01" }
+  for i = 1, #raw do a = (a + raw:byte(i)) % 65521; b = (b + a) % 65521 end
+  for i = 1, #raw, 65535 do local part = raw:sub(i, i + 65534); body[#body + 1] = ("<BI2I2"):pack(i + 65535 > #raw and 1 or 0, #part, ~#part & 0xFFFF) .. part end
+  body[#body + 1] = (">I4"):pack(b << 16 | a)
+  local f = assert(io.open(overlay, "wb"))
+  f:write("\137PNG\r\n\26\n" .. chunk("IHDR", (">I4I4BBBBB"):pack(side, side, 8, 6, 0, 0, 0)) .. chunk("IDAT", table.concat(body)) .. chunk("IEND", "")); f:close()
+end
+local pid
+local function call(tool, payload)
+  local r = proc.run({ MCP, "call", tool, json.encode(payload) }, { capture = true, env = pid and { OK_GAME_PID = pid } or nil })
+  return (r.stdout or "") .. (r.stderr or "")
+end
+local function exec(command) return (call("ui_exec", { command = command }):gsub("\\r", ""):gsub("\\n", "\n")) end
+local started = call("reader_launch", { lane = lane, no_build = true, card = card, card_directory = path.parent(card), width = 1600, height = 900 })
+local log = started:match('"log"%s*:%s*"([^"]+)"')
+pid = started:match('"pid"%s*:%s*(%d+)')
+if not log then io.write("the reader did not start:\n" .. started .. "\n"); os.exit(1) end
+log = log:gsub("\\\\", "/"); if not path.is_file(log) then log = path.abs(log) end
+io.write("log " .. log .. "\n")
+-- Only what was written since: a long run's log is tens of megabytes.
+local function size() local f = assert(io.open(log, "rb")); local n = f:seek("end"); f:close(); return n end
+local function since(at) local f = assert(io.open(log, "rb")); f:seek("set", at); local s = f:read("a") or ""; f:close(); return s end
+
+-- A file dialog holds the game until a person answers it; the others leave the page.
+local DIALOG = { "%.export$", "匯出", "汇出", "导出", "導出", "選擇圖", "选择图", "浏览", "瀏覽", "載入貼圖", "载入贴图" }
+local rows, failed, worked, skipped = {}, 0, 0, 0
+-- Written after every page: a run cut short still says what it saw.
+local function report()
+  local f = assert(io.open(out, "wb"))
+  f:write("# 讀卡器臉部頁面：每個控件會不會重新載入模型\n\n| 介面 | 頁 | 控件 | 操作 | 結果 |\n|---|---|---|---|---|\n")
+  for _, r in ipairs(rows) do f:write("| " .. table.concat(r, " | ") .. " |\n") end
+  f:close()
+end
+local function note(ui, page, name, act, result) rows[#rows + 1] = { ui, page, name, act, result } end
+-- Waits until the change is on her (or 0.6 s pass without anything beginning), and says which way it went.
+local function settle(at)
+  local began = 0
+  for i = 1, 300 do
+    fs.sleep(0.1)
+    local text = since(at)
+    if text:find("OK load3d card=", 1, true) then
+      if text:find("OK load3d result", 1, true) then return "load", text:match("OK looks: she is loaded instead ([^\r\n]+)") or text:match("OK load3d card=[^\r\n]+") end
+      began = i
+    elseif text:find("OK looks shown", 1, true) then return "looks", text:match("total=(%d+) ms") .. " ms"
+    elseif began == 0 and (text:find("written in", 1, true) or text:find("LOOKS open steps", 1, true)) then began = i end
+    if began == 0 and i >= 6 then
+      -- A write of the card that has not reached the log yet says so on the page.
+      local state = exec("ok.ReaderScreen places __none__")
+      if not state:find("busy=", 1, true) then error("the reader does not answer: a dialog, or it stopped") end
+      if state:find("busy=%- looks=0") then
+        -- What finished between the log read above and this answer.
+        if not since(at):find("OK looks shown", 1, true) and not since(at):find("OK load3d card=", 1, true) then return "live", "" end
+      end
+    end
+    if began > 0 and i - began > 150 then return "stuck", text:sub(-200) end
+  end
+  return "stuck", ""
+end
+local function places(prefix)
+  local list, seen = {}, {}
+  for x, y, w, h, at, p in exec("ok.ReaderScreen places " .. prefix):gmatch("PLACE (%-?%d+) (%-?%d+) (%d+) (%d+)( ?=?[%-%.%d]*)  ([^\n]*)") do
+    if p:sub(1, #prefix) == prefix and not seen[p] then seen[p] = true; list[#list + 1] = { x = tonumber(x), y = tonumber(y), w = tonumber(w), h = tonumber(h), path = p, at = tonumber((at:match("=(.+)"))) }; seen[p] = list[#list] end
+  end
+  return list, seen
+end
+local function walk(ui)
+  exec("ok.ReaderUI use " .. ui); fs.sleep(3)
+  exec("ok.Looks " .. (reverse and 0 or 1))
+  exec("ok.ReaderScreen category 臉"); fs.sleep(2)
+  local loads = select(2, since(0):gsub("OK load3d card=", ""))
+  local pages = {}
+  for _, c in ipairs((places("臉›"))) do local name = c.path:match("^臉›(.+)$"); if not name:find("›", 1, true) then pages[#pages + 1] = name end end
+  io.write(("== %s: %d pages\n"):format(ui, #pages))
+  for _, page in ipairs(pages) do if only == "" or ("," .. only .. ","):find("," .. page .. ",", 1, true) then
+    exec("ok.ReaderScreen sub " .. page); fs.sleep(1.5)
+    -- (A page's group can be written another way than its button: 脸型, 臉型.)
+    local prefix, done, tiles, before = "臉›", {}, 0, worked
+    for _, scroll in ipairs { 0, 0.25, 0.5, 0.75, 1 } do
+      exec("ok.ReaderScreen scroll " .. scroll); fs.sleep(0.3)
+      local again, last = true, ""
+      while again do
+        again = false
+        local list, seen = places(prefix)
+        -- After a change some pages are read again, and stand empty meanwhile.
+        for _ = 1, last == "looks" and 20 or 0 do
+          local left = #list > 0
+          for _, c in ipairs(list) do left = left and not c.path:find("正在读取", 1, true) end
+          if left then break end
+          fs.sleep(0.5); list, seen = places(prefix)
+        end
+        for _, c in ipairs(list) do if not done[c.path] and c.path:find("›", #prefix + 1, true) then
+          done[c.path] = true
+          local group, name = c.path:match("^臉›(.-)›(.+)$")
+          local slider = c.at ~= nil
+          -- One tile of a grid stands for all of them (hundreds): three after each control that opens or changes one.
+          local alike = 0
+          for _, o in ipairs(list) do if o.w == c.w and o.h == c.h then alike = alike + 1 end end
+          local tile = not slider and c.h >= 40 and c.w <= 160 and alike >= 4
+          local dialog = false
+          for _, d in ipairs(DIALOG) do dialog = dialog or name:find(d) ~= nil end
+          -- With a file named, an overlay's import asks no dialog.
+          if name:find("^ksox%.%d+%.import$") then dialog = not exec("ok.ReaderScreen set " .. prefix .. group .. "›ksox.import_path=" .. overlay):find("^%s*{?.-ok tab=") end
+          if dialog then skipped = skipped + 1; note(ui, page, name, "-", "not worked: opens a file dialog")
+          elseif seen[c.path .. "›Slider"] or name:find("Input") or name:find("%.value$") then -- a caption, or the number beside a slider (the slider is worked)
+          elseif tile and tiles >= 3 then
+          else
+            if tile then tiles = tiles + 1 elseif not slider then tiles = 0 end
+            -- The slider a reset is for, where it stands now.
+            local own = c.path:match("^(.+)›重置$") or c.path:match("^(.+)%.reset$")
+            own = own and (seen[own .. "›Slider"] or seen[own])
+            local stood = own and own.at and select(2, places(own.path))[own.path]
+            local at = size()
+            if slider then call("ui_mouse", { action = "drag", x = c.x - c.w // 6, y = c.y, to_x = c.x + c.w // 5, to_y = c.y })
+            else call("ui_mouse", { action = "click", x = c.x, y = c.y }) end
+            local how, detail = settle(at)
+            if slider then
+              local now = select(2, places(c.path))[c.path]
+              if now and now.at == c.at then
+                -- The rows move up a line when the text above them gets shorter: once more, where it is now.
+                call("ui_mouse", { action = "drag", x = now.x - now.w // 6, y = now.y, to_x = now.x + now.w // 5, to_y = now.y })
+                how, detail = settle(at); now = select(2, places(c.path))[c.path]
+              end
+              if now and now.at == c.at then how, detail = "untouched", "the drag did not move it from " .. c.at end
+            elseif how == "live" then
+              how = "nothing loaded"
+              -- A reset right after its slider was dragged has to move the slider back.
+              local now = stood and select(2, places(own.path))[own.path]
+              if now then if now.at ~= stood.at then how, detail = "live", ("%g → %g"):format(stood.at, now.at) else how, detail = "untouched", "the reset left it at " .. stood.at end end
+            end
+            worked = worked + 1; last = how
+            if how == "load" or how == "stuck" or how == "untouched" then failed = failed + 1; io.write(("FAIL  %s › %s › %s: %s %s\n"):format(ui, page, name, how, (detail or ""):sub(1, 200))); io.flush() end
+            note(ui, page, name, slider and "drag" or "click", how .. (detail ~= "" and (" (" .. detail:gsub("[\r\n|]", " "):sub(1, 90) .. ")") or ""))
+            -- A click can open a grid under itself or build the page again: where things are is asked again.
+            again = true; break
+          end
+        end end
+      end
+    end
+    if worked == before then failed = failed + 1; io.write(("FAIL  %s › %s: no control was reached\n"):format(ui, page)) end
+    io.write(("   %s %s: %d controls\n"):format(os.date("%H:%M:%S"), page, worked - before)); io.flush(); report()
+  end end
+  -- Whatever was put down to which control: the whole walk's own count.
+  local now = select(2, since(0):gsub("OK load3d card=", ""))
+  io.write(("%s  %s: the model was loaded %d times during the walk\n"):format(now == loads and "ok   " or "FAIL ", ui, now - loads))
+  if now ~= loads then failed = failed + 1 end
+end
+local good, why = xpcall(function()
+  for _ = 1, 240 do if call("reader_call", { action = "load", path = card }):find('"card"', 1, true) then break end fs.sleep(0.5) end
+  for ui in sets:gmatch("[^,]+") do walk(ui) end
+end, debug.traceback)
+call("reader_stop", { lane = lane })
+report()
+io.write(("%d controls worked with the mouse, %d not worked, %d loaded the model or never finished; %s\n"):format(worked, skipped, failed, path.abs(out)))
+if not good then io.write("the walk stopped: " .. tostring(why) .. "\n"); os.exit(1) end
+if reverse then io.write("reverse: " .. failed .. " loads\n"); os.exit(failed > 0 and 0 or 1) end
+os.exit(failed == 0 and worked > 0 and 0 or 1)

@@ -1465,6 +1465,8 @@ pub struct OkSession {
     pub(crate) live_face:Option<std::sync::Arc<crate::live_face::LiveFace>>,
     /// A garment draws the body's own material (ChaCopyBodyMaterial): the body's looks are not hers alone (looks.rs).
     pub(crate) copies_body:bool,
+    /// The rig its parts are to be built for, another session's (looks.rs `on_rig`); none: its own.
+    pub(crate) rig_of:Option<std::sync::Arc<Vec<crate::skel_export::ExportBone>>>,
     /// On the female of a pair: the second heroine solved in the same frame (3P).
     pub(crate) pair_third:Option<crate::h_playback::PairThird>,
     pub(crate) accessory_context:Option<std::sync::Arc<crate::accessory_extract::Context>>,
@@ -4560,6 +4562,7 @@ impl OkSession {
     pub fn ensure_skel_export(&mut self) -> &crate::skel_export::SkelExport {
         if self.skel_export.is_none() {
             self.skel_export = Some(crate::skel_export::build(self));
+            if let (Some(rig), Some(export)) = (self.rig_of.clone(), self.skel_export.as_mut()) { crate::looks::on_rig(export, &rig); }
 
         }
         self.skel_export.as_ref().unwrap()
@@ -5037,6 +5040,7 @@ impl SessionBlob {
             card_path: None,
             live_face: None,
             copies_body: false,
+            rig_of: None,
             wardrobe_body_mask: None,
             wardrobe_quick_settle: false,
             hidden_parts: Vec::new(),

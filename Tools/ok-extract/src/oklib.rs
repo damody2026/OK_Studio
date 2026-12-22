@@ -3076,7 +3076,9 @@ fn with_zipmods_and<R>(lib: &Path, game: &Path, card: &Path, extra: &[PathBuf], 
 fn with_zipmods_view<R>(lib: &Path, game: &Path, card: &Path, extra: &[PathBuf], narrow: bool, f: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
     let _one = lock_original_open();
     let _opening = OpeningGuard::new();
+    crate::looks::step("read");
     ensure_library(lib)?;
+    crate::looks::step("ensured");
     let (game, settings) = zipmod_source(game);
     let game = game.as_path();
     // The tree this open really reads: a conversion records its answers against the library (`tree_answers::begin`),
@@ -3104,17 +3106,22 @@ fn with_zipmods_view<R>(lib: &Path, game: &Path, card: &Path, extra: &[PathBuf],
     }
     // The archives the narrow view shows: the card's directory's, and the installation's that declare its GUIDs.
     let mut needed: Vec<PathBuf> = Vec::new();
+    crate::looks::step("list");
     if let Some(dir) = &dir {
         if narrow {
+            // The name first: asked the other way round, every file beside the card was looked up on disk (0.7 s of an open
+            // in a folder of some thousand files, 2026-12-23).
             needed.extend(std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path())
-                .filter(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("zipmod") || e.eq_ignore_ascii_case("zip"))));
+                .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("zipmod") || e.eq_ignore_ascii_case("zip")) && p.is_file()));
         }
+        crate::looks::step("beside");
         roots.push(crate::gamefs::Fallback { root: dir.to_owned(), loose_mods: true, files: Vec::new(), installation: false, settings: false });
     }
     let installed = !game.as_os_str().is_empty() && game.is_dir() && crate::gamefs::normalize(game) != crate::gamefs::normalize(lib);
     if installed {
         let t = std::time::Instant::now();
         let mut files = card_zipmods(game, card);
+        crate::looks::step("zipmods");
         if std::env::var_os("OK_TIMING").is_some() { eprintln!("OKTIME card_zipmods {:.2}s ({} zips)", t.elapsed().as_secs_f64(), files.len()); }
         for z in extra { if !files.contains(z) { files.push(z.clone()); } }
         needed.extend(files.iter().cloned());
@@ -3124,6 +3131,7 @@ fn with_zipmods_view<R>(lib: &Path, game: &Path, card: &Path, extra: &[PathBuf],
         roots.push(crate::gamefs::Fallback { root: game.to_owned(), loose_mods: false, files: Vec::new(), installation: true, settings });
     }
     crate::gamefs::set_fallback(roots);
+    crate::looks::step("fallback");
     struct FallbackGuard;
     impl Drop for FallbackGuard {
         fn drop(&mut self) {
@@ -3174,10 +3182,12 @@ fn with_zipmods_view<R>(lib: &Path, game: &Path, card: &Path, extra: &[PathBuf],
         // machine nearly every archive is in the index, so asking first cost only a dozen opens and measured as
         // nothing -- on a player's machine, whose mods our index was never built from, it is the walk again
         // (caught in review, 2026-12-17). Between entering this function and the line below, no zipmod is opened.
+        crate::looks::step("ramp");
         let mut view = crate::gamefs::NarrowMods::new(game, &needed, &keys);
         let mut count = view.len();
         crate::gamefs::set_narrow_mods(Some(view));
         set_view_pack_ids();
+        crate::looks::step("view");
         let mut unknown: Vec<String> = Vec::new();
         let mut added = false;
         for guid in card_uncensor_guids(card).into_iter().filter(|g| !crate::mods::uncensor_guid_known(lib, g)) {
@@ -3205,6 +3215,7 @@ fn with_zipmods_view<R>(lib: &Path, game: &Path, card: &Path, extra: &[PathBuf],
     struct NarrowGuard;
     impl Drop for NarrowGuard { fn drop(&mut self) { crate::gamefs::set_narrow_mods(None); } }
     let _narrow = NarrowGuard;
+    crate::looks::step("uncensor");
     let result = f();
     // **The gate's own reading, one fixed line per open.** `outside` has to be 0: it counts the archives this card's
     // open asked for that it does not name, that are not beside it and are not shared mods -- the walk, in whatever
@@ -3375,7 +3386,8 @@ fn migration_targets(
 
 pub fn card_zipmods(game: &Path, card: &Path) -> Vec<PathBuf> {
     // Every outfit first, from one read: the questions below and the open itself take outfit 0 from it.
-    if crate::profile::var("OK_COMPAT_VIEW").as_deref() != Ok("0") && crate::okstrict::active().is_none() && std::env::var_os("OK_OUTFITS_ONE_BY_ONE").is_none() {
+    // (Her head and body alone, looks.rs: one open of one outfit, whose clothes are not made.)
+    if !crate::looks::only_her() && crate::profile::var("OK_COMPAT_VIEW").as_deref() != Ok("0") && crate::okstrict::active().is_none() && std::env::var_os("OK_OUTFITS_ONE_BY_ONE").is_none() {
         let _ = crate::card::parse_card_all_outfits(card);
     }
     let wanted = card_wanted_guids(card);
@@ -3393,6 +3405,7 @@ pub fn card_zipmods(game: &Path, card: &Path) -> Vec<PathBuf> {
     // `OK_EMPTY_VIEW_SHORTCUT=1` puts the early return back, which is how the before/after is measured with one
     // build on one entry -- and is the reverse test for the gate below: with it set, a card that names no GUID must
     // lose those parts again.
+    crate::looks::step("z.wanted");
     let no_named_guids = wanted.is_empty();
     if no_named_guids && crate::profile::var("OK_EMPTY_VIEW_SHORTCUT").as_deref() == Ok("1") { return Vec::new(); }
     // **Where a migration will send a slot has to be in the view too.** `<migrationInfo>` rewrites a legacy GUID to
@@ -3413,6 +3426,7 @@ pub fn card_zipmods(game: &Path, card: &Path) -> Vec<PathBuf> {
     // fetched **beside** it, by a point query against the index, which records nothing.
     let found = if no_named_guids { Default::default() }
         else { crate::mods::find_guids(&game.join("mods"), Some(&wanted)) };
+    crate::looks::step("z.guids");
     // **The reading, printed by the program.** Scraped off the other log lines it came out wrong: only the ids with
     // no answer are mentioned there, so a card that names 40 and places 37 reads as "names 3, misses 3" (the KK1
     // table of 2026-12-17 said every card named 0-3). The counts are the card's own resolve list plus the
@@ -3423,6 +3437,7 @@ pub fn card_zipmods(game: &Path, card: &Path) -> Vec<PathBuf> {
     // run -- `SAC.gash2` was listed as "not in this installation" in the same log that says
     // `uncensor body guid=SAC.gash2 <- chara/oo_base_sacgash2.unity3d` (2026-12-17). They are said apart.
     let uncensor = card_uncensor_guids(card);
+    crate::looks::step("z.uncensor");
     let mut missing: Vec<&str> = wanted.iter()
         .filter(|g| !found.contains_key(g.as_str()) && !uncensor.iter().any(|u| u == *g)).map(String::as_str).collect();
     let mut parts: Vec<&str> = wanted.iter()
@@ -3451,6 +3466,7 @@ pub fn card_zipmods(game: &Path, card: &Path) -> Vec<PathBuf> {
             if let Some(p) = crate::modsindex::guid_archive(&mods, &target) { zips.push(p); }
         }
     }
+    crate::looks::step("z.migrate");
     // **Where a bare id will be resolved to, fetched the same way.** `CompatibilityResolve` picks an installed mod
     // by category and id *inside* the open (`mods::apply_compatibility_resolve`), so that archive was likewise "not
     // named by this card". Without it the step makes things **worse** than no resolve at all: the clothes lookup
@@ -3468,9 +3484,12 @@ pub fn card_zipmods(game: &Path, card: &Path) -> Vec<PathBuf> {
         let infos = if std::env::var_os("OK_OUTFITS_ONE_BY_ONE").is_some() {
             let outfits = crate::card::parse_card_outfit(card, 0).map(|c| c.coordinate_count.max(1)).unwrap_or(1);
             (0..outfits as i32).filter_map(|outfit| crate::card::parse_card_outfit(card, outfit).ok()).collect()
+        } else if crate::looks::only_her() {
+            crate::card::parse_card(card).into_iter().collect()
         } else {
             crate::card::parse_card_all_outfits(card).unwrap_or_default()
         };
+        crate::looks::step("z.infos");
         for info in infos {
             for (_, archive) in crate::mods::compatibility_resolves(game, &info) { zips.push(archive); }
         }

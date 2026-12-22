@@ -10,10 +10,12 @@
 #include "Async/Async.h"
 #include "Dom/JsonObject.h"
 #include "HAL/FileManager.h"
+#include "HAL/IConsoleManager.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/Paths.h"
 
 void OKBackgroundWorkerPriority();
+static TAutoConsoleVariable<int32> CVarLooks(TEXT("ok.Looks"),1,TEXT("0: a kind, preset or switch of her face or body loads the model again (what the smoke test must notice)"));
 
 namespace
 {
@@ -24,17 +26,17 @@ struct FLooks
 	int32 Serial=0,Load=0;
 	TSharedPtr<FOkSession,ESPMode::ThreadSafe> Now;
 	TArray<int32> Indices;
-	bool bStaged=false;
+	bool bStaged=false,bHead=false;
 	double Begin=0,OpenMs=0,TextureMs=0,StageMs=0,StageMost=0;
 };
 TMap<TWeakObjectPtr<UOKCharacterController>,TSharedPtr<FLooks,ESPMode::ThreadSafe>> GLooks;
 }
 
-bool UOKCharacterController::IsLooksEdit(const TSharedRef<FJsonObject>& Request,bool& bFaceOnly)
+bool UOKCharacterController::IsLooksEdit(const TSharedRef<FJsonObject>& Request,int32& Scope)
 {
-	bFaceOnly=false;
+	Scope=0;
 	const FString Action=Request->GetStringField(TEXT("action"));
-	int32 Known=0,Body=0;
+	int32 Known=0,Body=0,Hair=0;
 	const TArray<TSharedPtr<FJsonValue>>* List=nullptr;
 	// Material Editor's rows of the character itself (ObjectType 4): her body and head, never a garment, hair or an accessory.
 	const auto Hers=[](const TSharedPtr<FJsonObject>& Row){double Object=0;return Row&&Row->TryGetNumberField(TEXT("object"),Object)&&int32(Object)==4;};
@@ -52,24 +54,27 @@ bool UOKCharacterController::IsLooksEdit(const TSharedRef<FJsonObject>& Request,
 	if(Request->TryGetArrayField(TEXT("edits"),List))for(const auto& Value:*List)
 	{
 		const auto Edit=Value->AsObject();FString Key;
-		if(!Edit||!Edit->TryGetStringField(TEXT("key"),Key)||(!Key.StartsWith(TEXT("face."))&&!Key.StartsWith(TEXT("body.")))||Key==TEXT("face.headId"))return false;
+		if(Edit&&Edit->TryGetStringField(TEXT("key"),Key)&&Key.StartsWith(TEXT("plugins.MaterialEditor."))&&Hers(Edit)){++Known;++Body;continue;}
+		if(!Edit||!Edit->TryGetStringField(TEXT("key"),Key)||(!Key.StartsWith(TEXT("face."))&&!Key.StartsWith(TEXT("body."))&&!Key.StartsWith(TEXT("makeup."))))return false;	// makeup.: her outfit's own, on her face
 		++Known;Body+=Key.StartsWith(TEXT("body."));
 	}
 	if(Request->TryGetArrayField(TEXT("ops"),List))for(const auto& Value:*List)
 	{
 		const auto Op=Value->AsObject();FString Name;
-		if(!Op||!Op->TryGetStringField(TEXT("op"),Name)||Name!=TEXT("eye_copy"))return false;
+		if(!Op||!Op->TryGetStringField(TEXT("op"),Name)||(Name!=TEXT("eye_copy")&&!Name.StartsWith(TEXT("eyebrow_"))&&!Name.StartsWith(TEXT("underhair_"))))return false;
+		// The colour of her brows or underhair taken from, or given to, her hair (ops.rs).
+		Hair+=Name.Contains(TEXT("_to_hair"));Body+=Name.Contains(TEXT("underhair"));
 		++Known;
 	}
-	bFaceOnly=Known>0&&Body==0;
+	Scope=Hair?2:Known>0&&Body==0?1:0;
 	return Known>0;
 }
 
-void UOKCharacterController::ShowEditedLooks(const FString& Before,bool bFaceOnly,bool bMaterials)
+void UOKCharacterController::ShowEditedLooks(const FString& Before,int32 Scope,bool bMaterials)
 {
 	check(IsInGameThread());
 	const bool bHers=Entries.IsValidIndex(SelectedIndex)&&IsValid(PreviewActor)&&PreviewActor->Session.IsOpen()&&PreviewActor->IsSessionLoadComplete()
-		&&PreviewCardPath==Before&&PreviewOutfitIndex==OutfitIndex&&!bLoadInFlight&&!PreviewActor->IsWardrobeStaging();
+		&&PreviewCardPath==Before&&PreviewOutfitIndex==OutfitIndex&&!bLoadInFlight&&!PreviewActor->IsWardrobeStaging()&&CVarLooks.GetValueOnGameThread()!=0;
 	const bool bAgain=bHers||(bLooksBusy&&PreviewCardPath==Before);	// another pick while the last one is still being made
 	if(!bAgain||!IsValid(PreviewActor))
 	{
@@ -86,18 +91,19 @@ void UOKCharacterController::ShowEditedLooks(const FString& Before,bool bFaceOnl
 	const auto Looks=MakeShared<FLooks,ESPMode::ThreadSafe>();
 	Looks->Actor=PreviewActor;Looks->Serial=++LooksSerial;Looks->Load=LoadGeneration;Looks->Begin=FPlatformTime::Seconds();
 	GLooks.Add(this,nullptr);
-	bLooksFaceOnly=bFaceOnly&&(!bLooksBusy||bLooksFaceOnly);	// a pick still being made is in this card too
+	// A pick still being made is in this card too.
+	LooksScope=!bLooksBusy||LooksScope==Scope?Scope:FMath::Max(LooksScope,Scope)==2?2:0;
 	bLooksBusy=true;
 	LooksReplay.Append(LiveUnsaved);
 	const FString Card=bIndependentCards?UKKCardWorkspace::LoadableSourcePath(Output):Output,Root=bIndependentCards?FString():OpenedGameRoot;
 	TArray<uint8> Clothes;Clothes.Append(LoadedClothesStates,9);
 	const int32 Outfit=OutfitIndex;
-	Async(EAsyncExecution::Thread,[Weak=TWeakObjectPtr<UOKCharacterController>(this),Looks,Card,Root,Outfit,Clothes]()
+	Async(EAsyncExecution::Thread,[Weak=TWeakObjectPtr<UOKCharacterController>(this),Looks,Card,Root,Outfit,Clothes,Asked=LooksScope]()
 	{
 		OKBackgroundWorkerPriority();
 		FOkSession::InitBindings();
 		Looks->Now=MakeShared<FOkSession,ESPMode::ThreadSafe>();
-		FString Error;const bool bOpen=Looks->Now->OpenLooks(Root,Card,Outfit,Error,Clothes.GetData());
+		FString Error;const bool bOpen=Looks->Now->OpenLooks(Root,Card,Outfit,Error,Clothes.GetData(),Asked);
 		Looks->OpenMs=(FPlatformTime::Seconds()-Looks->Begin)*1000.;
 		AsyncTask(ENamedThreads::GameThread,[Weak,Looks,bOpen,Error]()
 		{
@@ -105,9 +111,14 @@ void UOKCharacterController::ShowEditedLooks(const FString& Before,bool bFaceOnl
 			if(!G||Looks->Serial!=G->LooksSerial)return;
 			AKKPreviewActor* Her=Looks->Actor.Get();
 			if(Looks->Load!=G->LoadGeneration||!Her||Her!=G->PreviewActor||!Her->Session.IsOpen()){G->bLooksBusy=false;G->LooksReplay.Reset();return;}
-			FString Why=Error;
-			if(!bOpen||!Her->Session.LookChanges(*Looks->Now,G->bLooksFaceOnly,Looks->Indices,Why))
+			FString Why=Error,WhyHead;
+			const bool bChanges=bOpen&&Her->Session.LookChanges(*Looks->Now,G->LooksScope,Looks->Indices,Why);
+			// Another mesh or another program: another head, which can be put on her as she stands.
+			Looks->bHead=bOpen&&!bChanges&&Her->Session.HeadFits(*Looks->Now,G->LooksScope==1,WhyHead);
+			if(Looks->bHead)UE_LOG(LogTemp,Display,TEXT("OK looks: her head is put on (%s)"),*Why);
+			if(!bChanges&&!Looks->bHead)
 			{
+				if(!WhyHead.IsEmpty())Why+=TEXT("; ")+WhyHead;
 				UE_LOG(LogTemp,Display,TEXT("OK looks: she is loaded instead (%s)"),*Why);
 				G->bLooksBusy=false;G->LooksReplay.Reset();G->OnLoad3D();return;
 			}
@@ -116,7 +127,8 @@ void UOKCharacterController::ShowEditedLooks(const FString& Before,bool bFaceOnl
 			{
 				OKBackgroundWorkerPriority();
 				const double At=FPlatformTime::Seconds();
-				if(Looks->Indices.Num())AKKPreviewActor::PrecacheSessionTextures(*Looks->Now,true,true);
+				FString Kept;if(Looks->bHead&&!Looks->Now->HeadKeep(Kept))UE_LOG(LogTemp,Warning,TEXT("OK looks: %s"),*Kept);
+				if(Looks->Indices.Num()||Looks->bHead)AKKPreviewActor::PrecacheSessionTextures(*Looks->Now,true,true);
 				Looks->TextureMs=(FPlatformTime::Seconds()-At)*1000.;
 				AsyncTask(ENamedThreads::GameThread,[Weak,Looks](){auto* G=Weak.Get();if(G&&Looks->Serial==G->LooksSerial)GLooks.Add(G,Looks);});
 			});
@@ -135,11 +147,11 @@ void UOKCharacterController::TickLooks()
 	if(Looks->Load!=LoadGeneration||!Her||Her!=PreviewActor){GLooks.Remove(this);bLooksBusy=false;LooksReplay.Reset();return;}
 	FString Error;int32 Step=1;
 	const double At=FPlatformTime::Seconds();
-	if(Looks->Indices.IsEmpty())Her->Session.TakeLooks(*Looks->Now,Looks->Indices);	// a kind that looks like the one before
+	if(!Looks->bHead&&Looks->Indices.IsEmpty())Her->Session.TakeLooks(*Looks->Now,Looks->Indices);	// a kind that looks like the one before
 	else if(!Looks->bStaged)
 	{
 		Looks->bStaged=true;
-		Step=Her->BeginLooks(Looks->Now,Looks->Indices,Error)?0:-1;
+		Step=(Looks->bHead?Her->BeginHead(Looks->Now,Error):Her->BeginLooks(Looks->Now,Looks->Indices,Error))?0:-1;
 	}
 	else Step=Her->ContinueLooks(Error,.004);
 	const double Ms=(FPlatformTime::Seconds()-At)*1000.;Looks->StageMs+=Ms;Looks->StageMost=FMath::Max(Looks->StageMost,Ms);
@@ -151,7 +163,7 @@ void UOKCharacterController::TickLooks()
 		UE_LOG(LogTemp,Warning,TEXT("OK looks: she is loaded instead (%s)"),*Error);
 		OnLoad3D();return;
 	}
-	if(Looks->Indices.IsEmpty())Her->ForgetLiveFace();
+	if(!Looks->bHead&&Looks->Indices.IsEmpty())Her->ForgetLiveFace();
 	// Numbers the same edit can hold that are not looks: her shape and how her body moves.
 	Her->Session.ApplyBodyPhysics(Selected.Body.BustSoftness,Selected.Body.BustWeight);
 	if(Selected.Face.ShapeValueFace!=Her->Session.ShapeFace()||Selected.Body.ShapeValueBody!=Her->Session.ShapeBody())Her->ApplyShapes(Selected.Face.ShapeValueFace,Selected.Body.ShapeValueBody);

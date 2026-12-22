@@ -250,6 +250,9 @@ public:
  // milliseconds a frame; what differs goes into the materials she is drawn with. 1 done, 0 later, -1 she has to be loaded.
  bool BeginLooks(TSharedPtr<FOkSession,ESPMode::ThreadSafe> Now,const TArray<int32>& Indices,FString& Error);
  int32 ContinueLooks(FString& Error,double Budget);
+ // The same for another head: `Now` is her new head alone (FOkSession::HeadKeep). Its parts are built beside her and take the
+ // place of hers; her body, hair and clothes stay. ContinueLooks goes on with it.
+ bool BeginHead(TSharedPtr<FOkSession,ESPMode::ThreadSafe> Now,FString& Error);
  void CancelLooks();
  // Her session keeps every garment state (FOkSession::AllClothesStates): SetClothingPartsHidden shows the one asked for.
  bool bAllClothesStates=false;
@@ -757,7 +760,10 @@ private:
     struct FWardrobeStage;
     TSharedPtr<FWardrobeStage> WardrobeStage;
     TSharedPtr<FOkSession,ESPMode::ThreadSafe> LooksNow;TArray<int32> LooksIndices;
+    bool bLooksHead=false;
     bool TakeStagedLooks(FString& Error);
+    bool TakeStagedHead(FString& Error);
+    void LetGoTextures(TSet<UTexture2D*>& Were); // those nothing of hers is drawn with any more
     UPROPERTY() TArray<TObjectPtr<UObject>> WardrobeStaged; // what a stage made, until she wears it
     UPROPERTY() TArray<TObjectPtr<UTexture2D>> WornTextures; // the textures only her current clothes use
     void SetBodyMask(UTexture* Mask);

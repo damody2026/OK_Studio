@@ -58,6 +58,8 @@ void AKKPreviewActor::UpdateForegroundHair(){
     const int32 Count=GetComponents().Num();
     if(Count==ForegroundSeenComponents&&Through==ForegroundSeenThrough&&Near==ForegroundSeenNear)return;
     ForegroundSeenComponents=Count;ForegroundSeenThrough=Through;ForegroundSeenNear=Near;
+    // The eyes of a head put on later have not been given the photo yet.
+    ForegroundSeenOcclusionOn=-1;
     // Her own id: another character's front hair (the one-on-one's partner) does not let her eyes through.
     if(!ForegroundStencil){static uint8 Next=0;Next=uint8(Next%254+1);ForegroundStencil=Next;}
     for(const auto& M:ForegroundFaceMaterials)if(auto* I=M.Get()){
