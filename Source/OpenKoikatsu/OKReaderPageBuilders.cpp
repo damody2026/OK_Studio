@@ -80,7 +80,7 @@ FString UOKReaderScreen::MakerEyeSignature() const
 	const UOKCharacterController* Owner=Controller.Get();
 	if(!Owner)return FString();
 	FString Signature=FString::Printf(TEXT("eye:%d:%d:%d:%d:%d:%d|"),Owner->LoadGeneration,Owner->PropertyGeneration,
-		Owner->bPropertyBusy,Owner->bAppearanceBusy,Owner->AppearancePageGeneration,MakerEyeSide)+MakerEyePicker;
+		Owner->bPropertyBusy,Owner->bAppearanceBusy,Owner->AppearanceListGeneration,MakerEyeSide)+MakerEyePicker;
 	Signature+=TEXT("|")+(Owner->OpenedGameRoot.IsEmpty()?Owner->AppearanceRoot:Owner->OpenedGameRoot);
 	for(const TCHAR* Key:{TEXT("eye_white"),TEXT("eye_hi_up"),TEXT("eye_hi_down"),TEXT("pupil0"),TEXT("pupil1"),TEXT("gradation0"),TEXT("gradation1")})
 		if(const auto Item=Owner->AppearanceCurrent.FindRef(Key))

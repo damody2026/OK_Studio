@@ -288,7 +288,11 @@ public:
  int32 PropertyOutfit=INDEX_NONE;
  int32 PropertyGeneration=0;
  void BuildAppearancePanel();
- void RebuildAppearancePage();
+ // Another catalogue or target in the picker, as opposed to another page of it (AppearancePageGeneration): what the pages
+ // round the picker are built again for.
+ int32 AppearanceListGeneration=0;
+ // bTurned: another page of the same list, which is not searched again.
+ void RebuildAppearancePage(bool bTurned=false);
  void LoadAppearanceThumbnails();
  // The first tile of the page whose picture has not been asked for (they are asked for a few at a time).
  int32 AppearanceThumbNext=0;

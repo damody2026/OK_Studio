@@ -2598,7 +2598,9 @@ impl OkSession {
         if self.game_root.as_os_str().is_empty() { return true; }
         crate::dbone::dynamic_bones_fix_enabled(&self.game_root)
     }
-    fn update_body_dynamics(&mut self, dt: f32) {
+    fn update_body_dynamics(&mut self, dt: f32) { self.update_body_dynamics_from(dt, false); }
+    /// `settle`: she stands still and was edited, so a bust given another weight hangs as that at once.
+    fn update_body_dynamics_from(&mut self, dt: f32, settle: bool) {
         if std::env::var("OK_NODB").is_ok() { return; }
         let studio = crate::anim::clip_expression_bone_mode(&self.game_root, &self.anim_clip, self.anim_scene_mode);
         let flags = self.collider_settings.resolve(studio, self.collider_overrides);
@@ -2628,13 +2630,15 @@ impl OkSession {
             runtime.configure_colliders(&shaped, flags, self.shape_body.get(4).copied().unwrap_or(0.5));
             if let Some(active)=held {runtime.set_actives(&mut shaped,active);}
             let animated = sk.clone();
-            for _ in 0..240 {
+            for _ in 0..crate::dbone::ver02::SETTLE_STEPS {
                 *sk = animated.clone(); runtime.step(sk, 1.0 / 60.0);
             }
             *sk = animated;
             self.body_dynamic_runtime = Some(runtime);
         }
-        self.body_dynamic_runtime.as_mut().unwrap().step(sk, dt);
+        let runtime=self.body_dynamic_runtime.as_mut().unwrap();
+        if settle {runtime.settle_retuned(sk);}
+        runtime.step(sk, dt);
         crate::dbone::step_ragdoll(group, sk, dt);
     }
 
@@ -3343,7 +3347,7 @@ impl OkSession {
             }
         }
         if defer_dynamics {return;}
-        self.update_body_dynamics(0.0);
+        self.update_body_dynamics_from(0.0,live);
         self.update_clothes_dynamics_from(0.0,body_edited);
         if let Some(mut ex) = self.skel_export.take() {
             crate::skel_export::refresh_pose(self, &mut ex);
@@ -10424,9 +10428,7 @@ fn live_body_sliders_carry_all_four_chains() {
         }
         let line=format!("{line}; clothes {:.5} {}",garment.0,garment.1);
         eprintln!("{line}");
-        // The bust's own size also changes its weight, so how far it hangs: a live edit has no time to settle to that.
-        let (body_limit,bust_limit)=if *index==4 {(0.02,0.02)} else {(0.01,0.01)};
-        if vertex>=body_limit||garment.0>=body_limit||chain[0].max(chain[1])>=bust_limit||chain[2].max(chain[3])>=0.001 {bad.push(line);}
+        if vertex>=0.01||garment.0>=0.01||chain[0].max(chain[1])>=0.01||chain[2].max(chain[3])>=0.001 {bad.push(line);}
     }
     // Equal because nothing moved would prove nothing.
     assert!(moved.len()>=20,"only these sliders move the body: {moved:?}");

@@ -2025,7 +2025,7 @@ void UOKReaderScreen::BuildBaseCategories()
 						else if(Value==TEXT("maker_accessory_colors"))
 						{
 							Out.Signature=[G](){return FString::Printf(TEXT("%d|%d|%d|%d|%d"),
-								G->AccessorySlot,G->PropertyGeneration,G->bPropertyBusy,G->LoadGeneration,G->AppearancePageGeneration);};
+								G->AccessorySlot,G->PropertyGeneration,G->bPropertyBusy,G->LoadGeneration,G->AppearanceListGeneration);};
 							Out.Build=[this](UDreamWidget* Page){BuildMakerAccessoryColors(Page);};
 						}
 						else if(Value==TEXT("outfit_copy"))
@@ -2116,7 +2116,7 @@ void UOKReaderScreen::BuildBaseCategories()
 							{
 								FString Signature=BeforeSignature?BeforeSignature():FString();
 								if(!Weak.IsValid())return Signature;
-								Signature+=FString::Printf(TEXT("|%d:%d:%d:%d"),Weak->bAppearanceBusy,Weak->AppearancePageGeneration,Weak->PropertyGeneration,Weak->bPropertyBusy);
+								Signature+=FString::Printf(TEXT("|%d:%d:%d:%d"),Weak->bAppearanceBusy,Weak->AppearanceListGeneration,Weak->PropertyGeneration,Weak->bPropertyBusy);
 								for(const FString& Target:Targets)
 									if(const auto Current=Weak->AppearanceCurrent.FindRef(Target))
 									{
@@ -2196,7 +2196,7 @@ void UOKReaderScreen::BuildBaseCategories()
 							};
 							Out.Signature=[Weak]()
 							{
-								return Weak.IsValid()?FString::Printf(TEXT("%d|%d|%d"),Weak->AppearancePageGeneration,Weak->bAppearanceBusy,Weak->bAppearanceThumbBusy):FString();
+								return Weak.IsValid()?FString::Printf(TEXT("%d|%d"),Weak->AppearanceListGeneration,Weak->bAppearanceBusy):FString();
 							};
 						}
 						else if(Value==TEXT("maker_all_face_shapes"))
@@ -2222,7 +2222,7 @@ void UOKReaderScreen::BuildBaseCategories()
 							};
 							Out.Signature=[Weak]()
 							{
-								return Weak.IsValid()?FString::Printf(TEXT("%d|%d|%d|%d"),Weak->AppearancePageGeneration,Weak->PropertyGeneration,Weak->bAppearanceBusy,Weak->bPropertyBusy):FString();
+								return Weak.IsValid()?FString::Printf(TEXT("%d|%d|%d|%d"),Weak->AppearanceListGeneration,Weak->PropertyGeneration,Weak->bAppearanceBusy,Weak->bPropertyBusy):FString();
 							};
 						}
 						else if(Value==TEXT("maker_mole"))
@@ -2264,7 +2264,7 @@ void UOKReaderScreen::BuildBaseCategories()
 								const auto Current=Weak->AppearanceCurrent.FindRef(TEXT("mole"));
 								FString Item;
 								if(Current)Current->TryGetStringField(TEXT("item"),Item);
-								return Item+FString::Printf(TEXT("|%d:%d:%d:%d"),Weak->bAppearanceBusy,Weak->AppearancePageGeneration,
+								return Item+FString::Printf(TEXT("|%d:%d:%d:%d"),Weak->bAppearanceBusy,Weak->AppearanceListGeneration,
 									Weak->PropertyGeneration,Weak->bPropertyBusy);
 							};
 						}
@@ -2358,7 +2358,7 @@ void UOKReaderScreen::BuildBaseCategories()
 								const auto Current=Weak->AppearanceCurrent.FindRef(TEXT("body_detail"));
 								FString Item;
 								if(Current)Current->TryGetStringField(TEXT("item"),Item);
-								return Signature+TEXT("|")+Item+FString::Printf(TEXT("|%d:%d"),Weak->bAppearanceBusy,Weak->AppearancePageGeneration);
+								return Signature+TEXT("|")+Item+FString::Printf(TEXT("|%d:%d"),Weak->bAppearanceBusy,Weak->AppearanceListGeneration);
 							};
 						}
 						else if(Value==TEXT("maker_face_all"))
@@ -5162,6 +5162,7 @@ void UOKReaderScreen::TickResize()
 
 void UOKReaderScreen::SyncAll()
 {
+	const double SyncStart=FPlatformTime::Seconds();double PanelsDone=0,PageDone=0,Slowest=0;FString SlowestName;
 	// Panels whose UMG children came or went (a list the controller rebuilt) are mirrored again.
 	Panels.RemoveAll([](const FOKDreamMirrorPanel& P){return !P.Source.IsValid()||!P.Target.IsValid()||!IsValid(P.Target.Get());});
 	const int32 Count=Panels.Num();	// mirroring again appends the new panels after these
@@ -5181,6 +5182,7 @@ void UOKReaderScreen::SyncAll()
 			MirrorChildren(S,T,bHorizontal);
 		}
 	}
+	PanelsDone=FPlatformTime::Seconds();
 	// A page built from what showed then (the bone rows of one category) is built again when that changes.
 	if(Categories.IsValidIndex(Category)&&Categories[Category].Groups.IsValidIndex(Sub))
 	{
@@ -5189,7 +5191,17 @@ void UOKReaderScreen::SyncAll()
 	}
 	ApplyWantedScopes();
 	Controls.RemoveAll([](const TObjectPtr<UOKDreamControl>& C){return !IsValid(C);});
-	for(int32 I=0;I<Controls.Num();++I)Controls[I]->Sync();
+	PageDone=FPlatformTime::Seconds();
+	for(int32 I=0;I<Controls.Num();++I)
+	{
+		const double Before=FPlatformTime::Seconds();
+		Controls[I]->Sync();
+		if(const double Took=FPlatformTime::Seconds()-Before;Took>Slowest){Slowest=Took;SlowestName=Controls.IsValidIndex(I)&&Controls[I]?Controls[I]->GetShownText().Left(40)+TEXT("|")+Controls[I]->PathName:FString();}
+	}
+	// The hitches this screen makes itself: a line when it held a frame for longer than half of one at 60.
+	if(const double Took=(FPlatformTime::Seconds()-SyncStart)*1000.;Took>8.)UE_LOG(LogTemp,Verbose,
+		TEXT("ok.ReaderScreen: sync %.1f ms (panels %.1f, page %.1f, %d controls %.1f, slowest %.1f %s)"),Took,(PanelsDone-SyncStart)*1000.,
+		(PageDone-PanelsDone)*1000.,Controls.Num(),(FPlatformTime::Seconds()-PageDone)*1000.,Slowest*1000.,*SlowestName);
 	for(UOKDreamControl* D:Drawers)if(IsValid(D))D->Sync();
 	if(UOKCharacterController* G=Controller.Get())
 	{
@@ -5534,6 +5546,40 @@ static FAutoConsoleCommand GReaderScreenCommand(TEXT("ok.ReaderScreen"),
 		else if(Verb==TEXT("pagefit"))Out.Log(S->PageFit());
 		else if(Verb==TEXT("pictures"))Out.Log(S->DescribePictures());
 		else if(Verb==TEXT("makerpreview"))Out.Log(S->DescribeMakerPreview());
+		// "flick <frames> <page every>": frame times with the picker left alone, scrolled up and down as fast as a hand does,
+		// and paged as well (the pictures of each page read and shown meanwhile). One line in the log when done.
+		else if(Verb==TEXT("flick"))
+		{
+			TArray<FString> Given;Value.ParseIntoArrayWS(Given);
+			struct FFlick{int32 Frames=120,Every=30,At=0;double Last=0;TArray<double> Ms[3];};
+			const auto F=MakeShared<FFlick>();
+			if(Given.Num()>0)F->Frames=FMath::Clamp(FCString::Atoi(*Given[0]),10,2000);
+			if(Given.Num()>1)F->Every=FMath::Max(1,FCString::Atoi(*Given[1]));
+			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([F,Weak=TWeakObjectPtr<UOKReaderScreen>(S)](float)
+			{
+				UOKReaderScreen* Screen=Weak.Get();UOKCharacterController* G=Screen?Screen->GetController():nullptr;
+				if(!G)return false;
+				const double Now=FPlatformTime::Seconds();
+				const int32 Part=(F->At-1)/F->Frames;
+				if(F->Last>0&&F->At>0&&Part<3)F->Ms[Part].Add((Now-F->Last)*1000.);
+				F->Last=Now;
+				const int32 Do=F->At++/F->Frames;
+				if(Do>0&&Do<3)Screen->ScrollLeftPage(.5f+.5f*FMath::Sin(F->At*.35f));
+				if(Do==2&&F->At%F->Every==0)G->OnAppearanceNext();
+				if(Do<3)return true;
+				FString Line=TEXT("OK picker flick:");
+				static const TCHAR* Names[]={TEXT("still"),TEXT("scrolling"),TEXT("paging")};
+				for(int32 I=0;I<3;++I)
+				{
+					TArray<double>& V=F->Ms[I];V.Sort();
+					const auto P=[&V](double Q){return V.IsEmpty()?0.:V[FMath::Min(V.Num()-1,int32(V.Num()*Q))];};
+					int32 Slow=0;for(double Ms:V)Slow+=Ms>33.4;
+					Line+=FString::Printf(TEXT(" %s p50=%.1f p95=%.1f max=%.1f over33=%d/%d;"),Names[I],P(.5),P(.95),P(1.),Slow,V.Num());
+				}
+				UE_LOG(LogTemp,Display,TEXT("%s"),*Line);
+				return false;
+			}));
+		}
 		else if(Verb==TEXT("scroll")){Done=Value.IsNumeric();if(Done)S->ScrollLeftPage(FCString::Atof(*Value));}
 		else if(Verb==TEXT("width")){Done=Value.IsNumeric();if(Done)S->SetLeftWidth(FCString::Atof(*Value));}
 		// 設定 › 遊戲目錄: "gameroot <folder>" / "library <folder>" save as the page does ("default" forgets the user's choice);

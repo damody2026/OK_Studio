@@ -96,7 +96,41 @@ pub(crate) fn read_texture_payload<B: StreamBytes>(object:&UnityObject,files:&[(
     if let Some(min_bytes) = top_mip_bytes.filter(|_| !from_stream) {
         repair_inline_texture_payload(object.raw_data(), &mut tex, min_bytes);
     }
+    unpack_crunched(object.raw_data(), &mut tex);
     Some(tex)
+}
+
+/// A Crunch-compressed texture as plain RGBA32, which everything past here reads (unity-asset-decode refuses the format).
+/// Unity changed its Crunch in 2017.3, and either decoder takes the other's data without an error and gives noise
+/// (2026-12-22, a 5.6 mod's thumbnail): the object says which it is, m_ForcedFallbackFormat came in the same version.
+fn unpack_crunched(raw: &[u8], tex: &mut unity_asset_decode::texture::Texture2D) {
+    use unity_asset_decode::texture::TextureFormat as F;
+    if !matches!(tex.format, F::DXT1Crunched | F::DXT5Crunched | F::ETC_RGB4Crunched | F::ETC2_RGBA8Crunched) { return; }
+    let (w, h) = (tex.width.max(0) as usize, tex.height.max(0) as usize);
+    if w == 0 || h == 0 || w > 16384 || h > 16384 { return; }
+    let mut texels = vec![0u32; w * h];
+    let decode = if crunch_before_2017_3(raw, tex.width, tex.height) { texture2ddecoder::decode_crunch } else { texture2ddecoder::decode_unity_crunch };
+    // Without its result the format stays what it was, and the texture is refused as before.
+    let Ok(Ok(())) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode(&tex.image_data, w, h, &mut texels))) else { return; };
+    tex.image_data = texels.iter().flat_map(|p| { let [b, g, r, a] = p.to_le_bytes(); [r, g, b, a] }).collect();
+    tex.data_size = tex.image_data.len() as i32;
+    tex.format = F::RGBA32;
+    tex.mip_count = 1;
+}
+/// Whether a Texture2D's bytes have its size right after its name (up to 2017.2) and not the fallback format.
+fn crunch_before_2017_3(raw: &[u8], width: i32, height: i32) -> bool {
+    let int = |at: usize| raw.get(at..at + 4).map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let Some(name) = int(0).filter(|n| (0..4096).contains(n)) else { return false; };
+    let at = 4 + (name as usize + 3) / 4 * 4;
+    int(at) == Some(width) && int(at + 4) == Some(height)
+}
+#[cfg(test)]
+#[test]
+fn a_crunched_texture_says_which_crunch_it_is() {
+    let object = |ints: &[i32]| { let mut b = 5i32.to_le_bytes().to_vec(); b.extend(b"thumb\0\0\0"); for i in ints { b.extend(i.to_le_bytes()); } b };
+    assert!(crunch_before_2017_3(&object(&[256, 128, 11800, 28]), 256, 128));
+    assert!(!crunch_before_2017_3(&object(&[4, 0, 256, 128, 11800]), 256, 128));
+    assert!(!crunch_before_2017_3(&[1, 0], 256, 128));
 }
 
 pub(crate) fn png_from_texture<B: StreamBytes>(

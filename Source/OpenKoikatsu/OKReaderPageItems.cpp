@@ -56,10 +56,10 @@ TArray<FString> ColorKeys(const FString& Key,const TMap<FString,TSharedPtr<FJson
 	return Out;
 }
 
-TMap<FString,TSharedPtr<FJsonObject>> RegistryRows(UOKCharacterController* G)
+TMap<FString,TSharedPtr<FJsonObject>> RegistryRows(UOKCharacterController* G,const TSet<FString>& Only)
 {
 	TMap<FString,TSharedPtr<FJsonObject>> Rows;
-	for(const TSharedPtr<FJsonValue>& V:OKCharacterMCPRegistry::Parameters(G))
+	for(const TSharedPtr<FJsonValue>& V:OKCharacterMCPRegistry::Parameters(G,&Only))
 		if(const TSharedPtr<FJsonObject> P=V.IsValid()?V->AsObject():nullptr){FString K;if(P->TryGetStringField(TEXT("key"),K))Rows.Add(K,P);}
 	return Rows;
 }
@@ -239,9 +239,10 @@ void OKReaderPageItems::Refresh(UOKCharacterController* G,float DeltaSeconds)
 	if(!G||GSinceRefresh<.25f)return;
 	GSinceRefresh=0.f;
 	bool bAny=false,bRegistry=false;
-	for(const FItem& I:GItems)if(Shown(I)){bAny=true;bRegistry|=I.Action.StartsWith(TEXT("maker_voice_"))||(I.Kind!=TEXT("button")&&I.Kind!=TEXT("note")&&I.Key!=LanguageKey&&I.Key!=MakerWordsKey);}
+	TSet<FString> Asked{TEXT("chara.voiceRate")};
+	for(const FItem& I:GItems)if(Shown(I)){if(!I.Key.IsEmpty())Asked.Add(I.Key);bAny=true;bRegistry|=I.Action.StartsWith(TEXT("maker_voice_"))||(I.Kind!=TEXT("button")&&I.Kind!=TEXT("note")&&I.Key!=LanguageKey&&I.Key!=MakerWordsKey);}
 	if(!bAny)return;
-	const TMap<FString,TSharedPtr<FJsonObject>> Rows=bRegistry?RegistryRows(G):TMap<FString,TSharedPtr<FJsonObject>>();
+	const TMap<FString,TSharedPtr<FJsonObject>> Rows=bRegistry?RegistryRows(G,Asked):TMap<FString,TSharedPtr<FJsonObject>>();
 	for(const FItem& I:GItems)
 	{
 		if(!Shown(I)||I.Kind==TEXT("note"))continue;
@@ -484,7 +485,7 @@ void UOKPageItemText::Committed(const FText& Typed,ETextCommit::Type CommitType)
 	bool bHex=Hex.Len()==6||Hex.Len()==8;for(TCHAR C:Hex)bHex&=FChar::IsHexDigit(C);
 	if(!bHex){UE_LOG(LogTemp,Warning,TEXT("ok.ReaderScreen page item %s: %s is not #RRGGBB or #RRGGBBAA"),*Key,*Typed.ToString());return;}
 	const FColor C=FColor::FromHex(Hex);const uint8 Channels[4]={C.R,C.G,C.B,C.A};
-	const TArray<FString> Keys=ColorKeys(Key,RegistryRows(G));
+	const TArray<FString> Keys=ColorKeys(Key,RegistryRows(G,{Key}));
 	FRows Edits;
 	for(int32 I=0;I<(Hex.Len()==8?4:3);++I)if(!Keys[I].IsEmpty())Edits.Add(Edit(Keys[I],MakeShared<FJsonValueNumber>(Channels[I]/255.)));
 	if(Edits.Num())Write(G,Edits);
