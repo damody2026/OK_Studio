@@ -206,6 +206,26 @@ public:
  FString ApplyPropertyOps(const TArray<TSharedPtr<FJsonValue>>& Ops);
  // One card-rewriting request (OKGalleryProperties.cpp): the op list, or an action with its own fields.
  FString ApplyCardAction(const FString& Action,const TArray<TSharedPtr<FJsonValue>>& Ops,const TMap<FString,TSharedPtr<FJsonValue>>& Fields);
+ // Live edits (OKGalleryLiveEdit.cpp): a slider or colour changes the character on screen within two frames, no card
+ // rewrite, no reopen, no progress bar. True when it is shown; false and the caller goes through ApplyCardAction.
+ // bFinal is the release (or a typed number, a reset): the values are then written to the working card in the background.
+ bool TryLiveEdit(const FString& Key,double Value,bool bFinal);
+ bool TryLiveEdits(const TArray<TPair<FString,double>>& Edits,bool bFinal);	// one edit of several fields: all or nothing
+ bool LiveFaceEdit(const FString& Key,double Value,bool bFinal);	// OKGalleryLiveFace.cpp
+ bool LiveBodyEdit(const FString& Key,double Value,bool bFinal);	// OKGalleryLiveBody.cpp
+ bool CanLiveEdit() const;
+ // Before anything that reads or replaces the card: true when live values are not on it yet, and Then runs once they
+ // are (its FString is why they could not be written, empty when they were). False: nothing waits, go on.
+ bool DeferForLiveEdits(TFunction<void(UOKCharacterController*,const FString&)> Then);
+ void DropLiveEdits();	// 還原到載入時的狀態
+ void TickLiveEdit();
+ void StartLiveSave();
+ void FinishLiveSave(const FString& Error);
+ TMap<FString,double> LiveUnsaved,LiveSaving;
+ TArray<TFunction<void(UOKCharacterController*,const FString&)>> LiveDeferred;
+ bool bLiveSaving=false;
+ double LiveSaveAt=0;	// when the released values go to the card; 0: nothing released
+ FString LiveCardPath;	// the working card the last live save made
  // 材質貼圖（MaterialEditor）。和 EditorProperties 分开：一张 PNG 不是属性值，ok-extract 那边也是另外两个动作
  // （`textures`／`textures_apply`，Docs/READER_UI_APPEARANCE_API.md §11）。每一列带着自己的 5 个身分栏位
  // （object／coordinate／slot／material／property），界面不记列号 —— 清单的顺序是每张卡自己的事。
@@ -313,7 +333,7 @@ public:
  void ExportEyeOverlay(int32 Type);
  void ExportEyeOverlayTemplate(const TCHAR* Name);
  class UTexture2D* EyeOverlayThumb(const FString& Png);
- void RunAppearanceRequest(TSharedRef<FJsonObject> Request,TFunction<void(UOKCharacterController*,TSharedPtr<FJsonObject>,const FString&)> Complete,TSharedPtr<FOKAppearanceCardJob,ESPMode::ThreadSafe> CardJob=nullptr);
+ void RunAppearanceRequest(TSharedRef<FJsonObject> Request,TFunction<void(UOKCharacterController*,TSharedPtr<FJsonObject>,const FString&)> Complete,TSharedPtr<FOKAppearanceCardJob,ESPMode::ThreadSafe> CardJob=nullptr,bool bQuiet=false);	// bQuiet: a live edit's save, no progress bar
  UFUNCTION() void OnOpenAppearance();
  UFUNCTION() void OnCloseAppearance();
  UFUNCTION() void OnAppearanceTarget(FString Value,ESelectInfo::Type Type);

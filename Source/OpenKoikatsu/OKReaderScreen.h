@@ -253,7 +253,7 @@ public:
 	// The open colour as hue (0-360) / saturation / value, and what writes it to the card. The square and bar only move
 	// the marks while dragged; the colour is written when the button comes up (as the sliders are).
 	TSharedPtr<FLinearColor> ColourHsv;
-	TFunction<bool(const FLinearColor&,FString&)> ColourSubmit;
+	TFunction<bool(const FLinearColor&,FString&,bool)> ColourSubmit;	// the last: released (false while dragged)
 	TWeakObjectPtr<class UOKDreamControl> ColourHexInput;
 	int32 ColourDrag=0;	// 0 none, 1 the square, 2 the hue bar
 	bool bColourMouseWasDown=false;

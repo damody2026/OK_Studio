@@ -156,6 +156,7 @@ FString UOKCharacterController::RevertToLoaded(){
  // 第一次按只武裝：這一步會丟掉尚未存檔的修改，而按鈕按錯是很容易的事。
  if(RevertArmedAt<=0||Now-RevertArmedAt>8.){RevertArmedAt=Now;return OKReaderT(TEXT("reader.props.revert_confirm"));}
  RevertArmedAt=0;
+ DropLiveEdits();
  PendingProperties.Reset();EditorProperties.Reset();PropertySource.Empty();PropertyOutfit=INDEX_NONE;
  // SelectIndex 讀的是 CardSources 記著的原始路徑，並把 Entries 的路徑與 bIndependentCards 一起還原；
  // 套用過的那些工作卡就此不再被指到（它們留在工作資料夾裡，和平常一樣）。

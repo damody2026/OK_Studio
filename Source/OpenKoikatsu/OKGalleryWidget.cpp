@@ -1765,6 +1765,8 @@ void UOKCharacterController::SelectIndex(int32 Index)
 	{
 		return;
 	}
+	// Live edits of the card being left go to it first; one that cannot be written does not hold the person here.
+	if (DeferForLiveEdits([Index](UOKCharacterController* G, const FString& Error) { if (!Error.IsEmpty()) G->DropLiveEdits(); G->SelectIndex(Index); })) return;
 	FString Err;
 	FKKCharacterFile LoadedCard;
 	const auto* Source=CardSources.Find(Index);
@@ -2220,6 +2222,7 @@ void UOKCharacterController::NativeTick(const FGeometry& Geometry,float DeltaSec
 	TickAppearanceCatalogStatus();
 	TickEyeOverlayWatch();
 	TickColourPicker();
+	TickLiveEdit();
  // The shown character solves its next frame while this one draws; the interaction scene and paired playback pose it themselves.
  if(IsValid(PreviewActor))PreviewActor->bAsyncNativePose=!InteractionWidget&&!InteractionScene&&!PairedPlayback;
     OKNoteFrameGraph(this, DeltaSeconds);
