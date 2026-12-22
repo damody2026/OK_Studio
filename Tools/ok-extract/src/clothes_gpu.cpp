@@ -48,30 +48,34 @@ struct BakeSet {
  ComPtr<ID3D11Device> device;ComPtr<ID3D11VertexShader> vertex;ComPtr<ID3D11PixelShader> pixel;
  std::vector<ComPtr<ID3D11ShaderResourceView>> views;std::vector<ComPtr<ID3D11SamplerState>> states;
  ComPtr<ID3D11Texture2D> target,stage;ComPtr<ID3D11RenderTargetView> rt;
- unsigned width=0,height=0,constant_bytes=0;
+ unsigned width=0,height=0,constant_bytes=0,quality=0;std::vector<unsigned> bindings;
 };
-// GpuLock is held by the caller.
-static BakeSet make_set(const unsigned char*ps,size_t ps_size,const OKClothesTexture*input,unsigned width,unsigned height,unsigned quality,bool srgb_output,unsigned count,unsigned constant_bytes,const unsigned*sampler_bindings,bool forge_head) {
- SharedGpu& shared=SharedDevice();ComPtr<ID3D11Device> device=shared.device;
- BakeSet set;set.device=device;set.vertex=forge_head?shared.forge_face_vertex:shared.vertex;set.width=width;set.height=height;set.constant_bytes=constant_bytes;
- Check(device->CreatePixelShader(ps,ps_size,nullptr,&set.pixel));
- for(unsigned i=0;i<count;++i){unsigned w=input[i].width,h=input[i].height,fmt=input[i].format,mips=input[i].mips;if(!w||!h||!mips||mips>16)throw std::runtime_error("invalid texture input");
+static ComPtr<ID3D11ShaderResourceView> make_view(ID3D11Device*device,const OKClothesTexture&t) {
+ unsigned w=t.width,h=t.height,fmt=t.format,mips=t.mips;if(!w||!h||!mips||mips>16)throw std::runtime_error("invalid texture input");
   D3D11_TEXTURE2D_DESC d={};d.Width=w;d.Height=h;d.MipLevels=mips;d.ArraySize=1;d.Format=(DXGI_FORMAT)fmt;d.SampleDesc.Count=1;d.BindFlags=D3D11_BIND_SHADER_RESOURCE;
   std::vector<D3D11_SUBRESOURCE_DATA> init(mips);size_t offset=0;
-  for(unsigned m=0;m<mips;++m){bool bc=fmt==71||fmt==72||fmt==77||fmt==78||fmt==98||fmt==99;unsigned pitch=bc?((w+3)/4)*(fmt==71||fmt==72?8:16):w*4;unsigned rows=bc?(h+3)/4:h;size_t size=(size_t)pitch*rows;if(offset+size>input[i].size)throw std::runtime_error("short mip payload");init[m].pSysMem=input[i].data+offset;init[m].SysMemPitch=pitch;offset+=size;w=std::max(1u,w/2);h=std::max(1u,h/2);}
-  ComPtr<ID3D11Texture2D> tex;Check(device->CreateTexture2D(&d,init.data(),&tex));ComPtr<ID3D11ShaderResourceView> view;Check(device->CreateShaderResourceView(tex.Get(),nullptr,&view));set.views.push_back(view);
- }
- // Unity texture-to-sampler bindings: Main=0, Pattern1=1, Mask=2, Pattern2=3, Pattern3=4.
- const unsigned clothes_bindings[5]={4,0,1,2,3};
- const unsigned*bindings=sampler_bindings?sampler_bindings:clothes_bindings;
- for(unsigned s=0;s<count;++s){if(bindings[s]>=count)throw std::runtime_error("invalid sampler binding");const auto&t=input[bindings[s]];D3D11_SAMPLER_DESC sd={};
+  for(unsigned m=0;m<mips;++m){bool bc=fmt==71||fmt==72||fmt==77||fmt==78||fmt==98||fmt==99;unsigned pitch=bc?((w+3)/4)*(fmt==71||fmt==72?8:16):w*4;unsigned rows=bc?(h+3)/4:h;size_t size=(size_t)pitch*rows;if(offset+size>t.size)throw std::runtime_error("short mip payload");init[m].pSysMem=t.data+offset;init[m].SysMemPitch=pitch;offset+=size;w=std::max(1u,w/2);h=std::max(1u,h/2);}
+  ComPtr<ID3D11Texture2D> tex;Check(device->CreateTexture2D(&d,init.data(),&tex));ComPtr<ID3D11ShaderResourceView> view;Check(device->CreateShaderResourceView(tex.Get(),nullptr,&view));return view;
+}
+static ComPtr<ID3D11SamplerState> make_sampler(ID3D11Device*device,const OKClothesTexture&t,unsigned quality) {
+ D3D11_SAMPLER_DESC sd={};
   unsigned aniso=quality==0?1:quality==2&&t.aniso>0?std::max(9u,std::min(16u,t.aniso)):std::max(1u,std::min(16u,t.aniso));
   sd.Filter=t.filter==0?D3D11_FILTER_MIN_MAG_MIP_POINT:aniso>1?D3D11_FILTER_ANISOTROPIC:t.filter==2?D3D11_FILTER_MIN_MAG_MIP_LINEAR:D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
   sd.MaxAnisotropy=aniso;sd.MipLODBias=t.bias;sd.MaxLOD=D3D11_FLOAT32_MAX;
   auto address=[](unsigned mode){return mode==0?D3D11_TEXTURE_ADDRESS_WRAP:mode==2?D3D11_TEXTURE_ADDRESS_MIRROR:mode==3?D3D11_TEXTURE_ADDRESS_MIRROR_ONCE:D3D11_TEXTURE_ADDRESS_CLAMP;};
   sd.AddressU=address(t.wrap_u);sd.AddressV=address(t.wrap_v);sd.AddressW=D3D11_TEXTURE_ADDRESS_WRAP;
-  ComPtr<ID3D11SamplerState> state;Check(device->CreateSamplerState(&sd,&state));set.states.push_back(state);
- }
+  ComPtr<ID3D11SamplerState> state;Check(device->CreateSamplerState(&sd,&state));return state;
+}
+// GpuLock is held by the caller.
+static BakeSet make_set(const unsigned char*ps,size_t ps_size,const OKClothesTexture*input,unsigned width,unsigned height,unsigned quality,bool srgb_output,unsigned count,unsigned constant_bytes,const unsigned*sampler_bindings,bool forge_head) {
+ SharedGpu& shared=SharedDevice();ComPtr<ID3D11Device> device=shared.device;
+ BakeSet set;set.device=device;set.vertex=forge_head?shared.forge_face_vertex:shared.vertex;set.width=width;set.height=height;set.constant_bytes=constant_bytes;set.quality=quality;
+ Check(device->CreatePixelShader(ps,ps_size,nullptr,&set.pixel));
+ for(unsigned i=0;i<count;++i)set.views.push_back(make_view(device.Get(),input[i]));
+ // Unity texture-to-sampler bindings: Main=0, Pattern1=1, Mask=2, Pattern2=3, Pattern3=4.
+ const unsigned clothes_bindings[5]={4,0,1,2,3};
+ const unsigned*bindings=sampler_bindings?sampler_bindings:clothes_bindings;
+ for(unsigned s=0;s<count;++s){if(bindings[s]>=count)throw std::runtime_error("invalid sampler binding");set.bindings.push_back(bindings[s]);set.states.push_back(make_sampler(device.Get(),input[bindings[s]],quality));}
  D3D11_TEXTURE2D_DESC td={};td.Width=width;td.Height=height;td.MipLevels=td.ArraySize=1;td.Format=srgb_output?DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:DXGI_FORMAT_R8G8B8A8_UNORM;td.SampleDesc.Count=1;td.BindFlags=D3D11_BIND_RENDER_TARGET;Check(device->CreateTexture2D(&td,nullptr,&set.target));Check(device->CreateRenderTargetView(set.target.Get(),nullptr,&set.rt));td.BindFlags=0;td.Usage=D3D11_USAGE_STAGING;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;Check(device->CreateTexture2D(&td,nullptr,&set.stage));
  return set;
 }
@@ -114,6 +118,14 @@ extern "C" void* ok_face_live_prepare(const unsigned char*ps,size_t ps_size,cons
 extern "C" int ok_face_live_draw(const void*set,const float*constants,unsigned char*output,size_t output_size,char*error,size_t error_size) noexcept {
  try{const BakeSet*s=(const BakeSet*)set;if(!s||!constants||!output||output_size!=(size_t)s->width*s->height*4)throw std::runtime_error("invalid live face draw arguments");
  std::lock_guard<std::mutex> hold(GpuLock);draw_set(*s,constants,output);return 0;
+ }catch(const std::exception&e){if(error&&error_size)snprintf(error,error_size,"%s",e.what());return -1;}catch(...){return -2;}
+}
+// Texture `index` of a kept set becomes `input` (another kind of cheek, paint, mole or lip line picked).
+extern "C" int ok_face_live_replace(void*set,unsigned index,const OKClothesTexture*input,char*error,size_t error_size) noexcept {
+ try{BakeSet*s=(BakeSet*)set;if(!s||!input||index>=s->views.size())throw std::runtime_error("invalid live face texture");
+ std::lock_guard<std::mutex> hold(GpuLock);if(SharedDevice().device!=s->device)throw std::runtime_error("the device was made again");
+ auto view=make_view(s->device.Get(),*input);auto state=make_sampler(s->device.Get(),*input,s->quality);
+ s->views[index]=view;for(size_t i=0;i<s->bindings.size();++i)if(s->bindings[i]==index)s->states[i]=state;return 0;
  }catch(const std::exception&e){if(error&&error_size)snprintf(error,error_size,"%s",e.what());return -1;}catch(...){return -2;}
 }
 extern "C" void ok_face_live_free(void*set) noexcept {std::lock_guard<std::mutex> hold(GpuLock);delete (BakeSet*)set;if(Gpu.ctx)Gpu.ctx->Flush();}

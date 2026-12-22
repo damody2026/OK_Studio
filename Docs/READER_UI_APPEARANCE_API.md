@@ -117,7 +117,7 @@ RunAppearanceRequest({"action":"thumbnails","keys":[item key…]})   // 一次�
 → {"thumbnails":[{"key":"…","path":"<本机 PNG 路径>"}]}
 ```
 
-没有缩图的素材不会出现在回传里，UI 显示「素材未提供縮圖」。
+没有缩图的素材不会出现在回传里，UI 显示「无预览」。
 
 ## 5. 套用
 
@@ -426,7 +426,7 @@ UI 在读卡器行程内，所以**走 C++ 直接呼叫**（下表左栏）；�
 - `source` 非空 → **模组**，值是那个 zipmod 的绝对路径，`guid` 是它的 sideloader GUID；格子上标「模組」，
   tooltip 用 `entry.name` ＋ `source`。
 - 缩图从 `entry.extra` 的 `ThumbAB`／`ThumbTex` 抽出来（`thumb()`）；这两个是 `0` 或空的素材**不会**有缩图，
-  `thumbnails` 的回传里就没有它，UI 显示「素材未提供縮圖」。
+  `thumbnails` 的回传里就没有它，UI 显示「无预览」。
 - **共享资源（基础库）不在这个清单里**：目录只从游戏的 `abdata` 与 `mods/` 建（第 0 节），
   所以没有设定游戏目录时这三页的种类格子本来就是空的，要先把使用者导去设定页。
 - 排序与筛选照旧在 UI 侧做：`AppearanceItems` 已按 `(category_no, source, id)` 排好，

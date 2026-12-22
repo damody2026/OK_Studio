@@ -56,6 +56,9 @@ public:
 	UPROPERTY() TObjectPtr<UDreamDropdown> Choice;
 	UPROPERTY() TObjectPtr<UDreamTextInput> Input;
 	UPROPERTY() TObjectPtr<UDreamWidget> Picture;
+	// Shown in the picture's place while there is none (UOKReaderScreen::AddPictureNote).
+	TWeakObjectPtr<UOKDreamControl> PictureNote;
+	void ShowPicture(UTexture* Texture,const FString& Note);
 	// A drawer: the header button, its title and the body that folds away.
 	UPROPERTY() TObjectPtr<UDreamButton> Header;
 	UPROPERTY() TObjectPtr<UDreamWidget> Title;
@@ -285,7 +288,20 @@ public:
 	FString KsoxImportPath;
 	TMap<FString,FString> MakerFaceThumbPaths;
 	FString MakerFaceThumbRoot;
-	void LoadMakerFaceThumbs(bool bEyes=false);
+	// Asks for the pictures of what the card has in Targets, those not asked for yet (one request for them all).
+	void LoadMakerFaceThumbs(const TArray<FString>& Targets);
+	// A kind row as the original maker lays it: the picture of the kind in use in a frame that is always there (empty for
+	// 「なし」), and the button that opens the kinds. Pressing the frame opens them too.
+	class UOKDreamControl* MakeKindRow(UDreamWidget* Page,const FString& Target,const FString& Label,TFunction<void()> Press);
+	// The frame alone. TargetNow is asked at every sync, so a kind just chosen shows without the page being built again.
+	class UOKDreamControl* MakeKindPreview(UDreamWidget* Into,TFunction<FString()> TargetNow,TFunction<void()> Press);
+	// Label with the name of what the card has in Target now.
+	FString KindCaption(const FString& Label,const FString& Target) const;
+	// The words over a tile that has no picture (being read, or none to show).
+	void AddPictureNote(class UOKDreamControl* Tile);
+	// ok.ReaderScreen pictures: how many picker tiles show a picture, say there is none, are being read or are blank, and
+	// each kind frame of the page (Tools/tests/reader_pictures_smoke.lua).
+	FString DescribePictures() const;
 	int32 MakerCategorySex = INDEX_NONE;
 	UPROPERTY() TObjectPtr<UDreamWidget> CategoryTitle;
 	UPROPERTY() TObjectPtr<UDreamScrollBox> LeftScroll;

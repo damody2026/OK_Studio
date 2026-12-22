@@ -22,6 +22,7 @@ mod overlays;
 mod model_flags;
 pub(crate) mod live_head;
 pub(crate) mod live_body_kind;
+pub(crate) mod live_kind;
 pub(crate) mod timings;
 mod live_head_ffi;
 pub(crate) mod catalog_watch;
@@ -227,12 +228,14 @@ fn announce_catalog(root:&Path,items:&[Item]){
  eprintln!("{line}");
 }
 fn catalog(root:&Path,cache:&Path)->Result<std::sync::Arc<Vec<Item>>,String>{
- static CURRENT:std::sync::OnceLock<std::sync::Mutex<Option<CachedCatalog>>>=std::sync::OnceLock::new();
- let mut current=CURRENT.get_or_init(||std::sync::Mutex::new(None)).lock().map_err(|_|"外觀目錄快取鎖定失敗")?;
+ // Two folders, not one: a card opened from the other game's folder asks for its own list and the set folder's by turns,
+ // and each turn read the whole list again (2.2 s before the first makeup kind showed, 2026-12-23).
+ static CURRENT:std::sync::Mutex<Vec<CachedCatalog>>=std::sync::Mutex::new(Vec::new());
+ let mut current=CURRENT.lock().map_err(|_|"外觀目錄快取鎖定失敗")?;
  let canonical=root.canonicalize().map_err(|e|e.to_string())?;
  // A cache hit says nothing when there is something to pick (one line per rebuild is enough, and the panel asks
  // once per card); an empty catalogue says it every time, because every one of those is a page drawn blank.
- if let Some(entry)=current.as_mut(){if entry.root==canonical&&!entry.watch.changed(){let items=entry.items.clone();drop(current);catalog_cache::prepare_migrations_later(root);if items.is_empty(){announce_catalog(root,&items);}return Ok(items);}}
+ if let Some(at)=current.iter().position(|e|e.root==canonical){let mut entry=current.remove(at);if !entry.watch.changed(){let items=entry.items.clone();current.push(entry);drop(current);catalog_cache::prepare_migrations_later(root);if items.is_empty(){announce_catalog(root,&items);}return Ok(items);}}
  let mut watch=catalog_watch::Watch::new(&canonical);
  for _ in 0..3 {
   // One installation-level store, per zipmod (appearance/catalog_cache.rs): only new and changed archives are read.
@@ -243,7 +246,7 @@ fn catalog(root:&Path,cache:&Path)->Result<std::sync::Arc<Vec<Item>>,String>{
   let line=format!("ok-extract: appearance catalog timing list={}ms store_load={}ms read={}ms (archives read={} reused={} dropped={} waited_for_opens={}ms) store_write={}ms active={}ms store={}",
    timing.list_ms,timing.load_ms,timing.read_ms,timing.read,timing.reused,timing.dropped,timing.waited_ms,timing.write_ms,active_ms,timing.store);
   crate::ffi::ffi_log(0,&line);eprintln!("{line}");
-  if !watch.available()||!watch.changed(){announce_catalog(root,&items);*current=Some(CachedCatalog{root:canonical,watch,items:items.clone()});drop(current);catalog_cache::prepare_migrations_later(root);return Ok(items);}
+  if !watch.available()||!watch.changed(){announce_catalog(root,&items);if current.len()>1{current.remove(0);}current.push(CachedCatalog{root:canonical,watch,items:items.clone()});drop(current);catalog_cache::prepare_migrations_later(root);return Ok(items);}
  }
  Err("素材目錄持續變更，請等檔案更新完成後再試".into())
 }
@@ -288,11 +291,44 @@ fn accessory_item_rows(items:&[Item],category:i32,page:usize,page_size:usize)->(
 
 fn thumb(root:&Path,cache:&Path,item:&Item)->Result<Option<PathBuf>,String>{
  let folder=cache.join("thumbnails");fs::create_dir_all(&folder).map_err(|e|e.to_string())?;let path=folder.join(format!("{}.png",item.key));if path.ok_exists(){return Ok(Some(path));}
- let ab=item.entry.info("ThumbAB");let tex=item.entry.info("ThumbTex");if ab.is_empty()||tex.is_empty()||ab=="0"||tex=="0"{return Ok(None);}
- let zip=if item.source.is_empty(){None}else{Some(item.source.as_str())};
- let bytes=zip.and_then(|z|crate::mods::zipmod_bundle_named(Path::new(z),&ab)).or_else(||crate::gamefs::read(root.join("abdata").join(&ab)).ok().map(crate::unity::SourceBytes::from));
- let png=crate::sideloader_png(zip,root,&ab,&[&tex]).or_else(||bytes.and_then(|b|crate::unity::sprite_png_from_bytes(b.to_vec(),&tex).or_else(||crate::unity::exact_png_from_bytes(b.to_vec(),&tex).map(crate::flip_runtime_blit_v))));
- if let Some(png)=png {fs::write(&path,png).map_err(|e|e.to_string())?;return Ok(Some(path));}Ok(None)
+ let Some(png)=thumb_png(root,item) else {return Ok(None);};
+ fs::write(&path,png).map_err(|e|e.to_string())?;Ok(Some(path))
+}
+/// The bundle and the asset a list row names for its thumbnail; none when the row names no picture.
+fn thumb_source(item:&Item)->Option<(String,String)>{
+ let (ab,tex)=(item.entry.info("ThumbAB"),item.entry.info("ThumbTex"));
+ (!ab.is_empty()&&!tex.is_empty()&&ab!="0"&&tex!="0").then(||(ab.to_string(),tex.to_string()))
+}
+fn thumb_png(root:&Path,item:&Item)->Option<Vec<u8>>{
+ let (ab,tex)=thumb_source(item)?;
+ let zip=(!item.source.is_empty()).then_some(item.source.as_str());
+ if let Some(png)=crate::sideloader_png(zip,root,&ab,&[tex.as_str()]) {return Some(png);}
+ let picture=|bytes:&[u8]|crate::unity::sprite_png_from_ref(bytes,&tex)
+  .or_else(||crate::unity::exact_png_from_ref(bytes,&tex).map(crate::flip_runtime_blit_v));
+ // The archive's bundle of that name need not hold every row's picture: a mod may point at the game's own.
+ let in_archive=|ab:&str|zip.and_then(|z|crate::mods::zipmod_thumb_bundle(Path::new(z),ab)).and_then(|b|picture(&b));
+ in_archive(&ab)
+  // Rows that name only the folder keep one bundle per picture in it, under the picture's name.
+  .or_else(||if ab.ends_with(".unity3d") {None} else {in_archive(&format!("{}/{tex}.unity3d",ab.trim_end_matches('/')))})
+  .or_else(||crate::gamefs::read(root.join("abdata").join(&ab)).ok().and_then(|b|picture(&b)))
+  // Or in another mod's archive, as a part added to someone's set does: the index's one point query, no tree walk.
+  .or_else(||zip.and_then(|_|crate::mods::override_bundle_source(&root.join("mods"),&ab)).and_then(|other|crate::mods::zipmod_thumb_bundle(&other,&ab)).and_then(|b|picture(&b)))
+}
+/// The pictures of a page of keys, a few archives at a time (each may be hundreds of MB), in the order asked. One that
+/// cannot be read or written is an item with no picture, not a page with none.
+fn thumbs(root:&Path,cache:&Path,items:&[Item],keys:&[&str])->Vec<J>{
+ let wanted:Vec<&Item>=keys.iter().filter_map(|key|items.iter().find(|i|i.key==*key)).collect();
+ let mut paths:Vec<Option<PathBuf>>=vec![None;wanted.len()];
+ let next=std::sync::atomic::AtomicUsize::new(0);let done=std::sync::Mutex::new(&mut paths);
+ std::thread::scope(|scope|for _ in 0..wanted.len().min(4) {scope.spawn(||{
+  let _outside=crate::oklib::outside_opens_scope();
+  loop {
+   let at=next.fetch_add(1,std::sync::atomic::Ordering::Relaxed);let Some(item)=wanted.get(at) else {break;};
+   let path=thumb(root,cache,item).unwrap_or_else(|e|{let line=format!("ok-extract: thumbnail of {} not written: {e}",item.entry.name);crate::ffi::ffi_log(1,&line);eprintln!("{line}");None});
+   done.lock().unwrap_or_else(|e|e.into_inner())[at]=path;
+  }
+ });});
+ wanted.iter().zip(paths).map(|(item,path)|json!({"key":item.key,"path":path})).collect()
 }
 fn decode(bytes:&[u8])->Result<Value,String>{rmpv::decode::read_value(&mut Cursor::new(bytes)).map_err(|e|e.to_string())}
 fn encode(v:&Value)->Result<Vec<u8>,String>{let mut b=Vec::new();rmpv::encode::write_value(&mut b,v).map_err(|e|e.to_string())?;Ok(b)}
@@ -625,6 +661,26 @@ fn apply_item(original:&[u8],t:&Target,item:Option<&Item>,outfit:usize,metadata:
  let changed=top&&{let sel=current_selection(original,outfit,std::slice::from_ref(t),items)?;sel[&t.key]["item"].as_str()!=item.map(|i|i.key.as_str())};
  let raw=patch_with_metadata(original,t,item,outfit,metadata)?;
  if changed {settle_top_sub_parts(raw,item,outfit,items)} else {Ok(raw)}
+}
+fn apply_picks(root:&Path,cache:&Path,mut raw:Vec<u8>,outfit:usize,picks:&[(String,String)])->Result<Vec<u8>,String>{
+ let items=catalog(root,cache)?;
+ for (target,key) in picks{
+  let t=extra::targets_for(&blocks_from_card(&raw)?,outfit)?.into_iter().find(|t|t.key==*target).ok_or("找不到外觀種類")?;
+  let item=if key.is_empty(){None}else{Some(items.iter().find(|i|i.key==*key&&i.entry.category_no==t.category).ok_or("找不到此外觀素材")?)};
+  if item.is_some_and(|i|!i.source.is_empty()&&i.guid.is_empty()){return Err("此模組沒有可辨識的識別碼，無法安全套用素材".into());}
+  raw=apply_item(&raw,&t,item,outfit,None,&items)?;
+ }
+ Ok(raw)
+}
+#[cfg(test)]
+pub(crate) fn live_test_pick(root:&Path,cache:&Path,card:&[u8],picks:&[(String,String)])->Result<Vec<u8>,String>{
+ let mut blocks=blocks_from_card(card)?;if let Some(b)=original_metadata(root,cache,card)?{blocks.insert("KKEx".into(),b);}
+ apply_picks(root,cache,write_blocks(card,blocks)?,0,picks)
+}
+#[cfg(test)]
+/// The keys of a category's items: (key, from a mod).
+pub(crate) fn live_test_items(root:&Path,cache:&Path,category:i32)->Vec<(String,bool)>{
+ catalog(root,cache).unwrap().iter().filter(|i|i.entry.category_no==category&&(i.source.is_empty()||!i.guid.is_empty())).map(|i|(i.key.clone(),!i.source.is_empty())).collect()
 }
 fn reset_replacement_accessory(root:&Path,raw:Vec<u8>,t:&Target,item:&Item,outfit:usize,reset_parent:bool,reset_color:bool)->Result<Vec<u8>,String>{
  let slot=t.path.split('.').nth(1).and_then(|s|s.parse::<usize>().ok()).ok_or("配件欄位缺少索引")?;
@@ -992,6 +1048,13 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
    let outfits=coordinate_ops::count(&original)?;
    return Ok(json!({"valid":true,"properties":props,"parents":parents,"model":model,"outfits":outfits,"unknown_plugin_sections":unknown,"accessory_additions":accessory_additions}));}
   let output=Path::new(text(&r,"output")?);if output.ok_exists(){return Err("外觀輸出已存在".into());}
+  // `picks`: kinds the person chose while the face showed them live (live_kind.rs), written as `apply` writes one; before
+  // `edits`, so a number moved after a position preset stands.
+  let original=match r["picks"].as_array().filter(|p|!p.is_empty()){
+   Some(picks)=>{let picks=picks.iter().map(|p|Ok((text(p,"target")?.to_string(),text(p,"item")?.to_string()))).collect::<Result<Vec<_>,String>>()?;
+    apply_picks(root,cache,original,outfit,&picks)?}
+   None=>original};
+  if r["picks"].as_array().is_some_and(|p|!p.is_empty())&&r["edits"].as_array().is_some_and(|e|e.is_empty())&&r["ops"].is_null(){return export_edited(root,&r,&original,output);}
   // `ops`: one action of the original editor (a hair colour with its four settings, "reflect to eyebrow", a reset
   // button, copying one eye to the other) expanded into the fields it writes, then patched in ONE call -- so the
   // card never holds a half-applied action and the open happens once. `edits` is still the plain per-field list.
@@ -1098,7 +1161,7 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
    // `catalog` action (43.5 MiB) whose targets would otherwise be the only place they are named.
    Ok(json!({"valid":true,"category":category,"total":total,"page":page,
              "page_size":page_size.clamp(1,ITEM_PAGE_MAX),"items":rows,"categories":accessory_categories()}))},
-  "thumbnails"=>{let keys=r["keys"].as_array().ok_or("缺少縮圖清單")?;if keys.len()>48{return Err("縮圖分頁超過上限".into());}let mut out=Vec::new();for k in keys {let key=k.as_str().ok_or("縮圖識別碼錯誤")?;if let Some(i)=items.iter().find(|i|i.key==key){out.push(json!({"key":key,"path":thumb(root,cache,i)?}));}}Ok(json!({"valid":true,"thumbnails":out}))},
+  "thumbnails"=>{let keys=r["keys"].as_array().ok_or("缺少縮圖清單")?;if keys.len()>48{return Err("縮圖分頁超過上限".into());}let keys=keys.iter().map(|k|k.as_str().ok_or("縮圖識別碼錯誤")).collect::<Result<Vec<_>,_>>()?;let out=thumbs(root,cache,&items,&keys);Ok(json!({"valid":true,"thumbnails":out}))},
   "verify"=>{
    let original=crate::gamefs::read(text(&r,"card")?).map_err(|e|e.to_string())?;
    let blocks=blocks_from_card(&original)?;let outfit=r["outfit"].as_u64().unwrap_or(0) as usize;
@@ -1980,7 +2043,7 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
   if let Err(e)=patch(&original,&t,preset.as_ref(),0){errors.push(format!("{}: {e}",t.key));}
  }assert!(errors.is_empty(),"{}",errors.join("\n"));}
  #[test]fn resolver_preserves_other_mods_and_unknown_data(){for key in ["com.bepis.sideloader.universalautoresolver","EC.Core.Sideloader.UniversalAutoResolver"]{let row=Value::Map(vec![("Property".into(),"untouched.property".into()),("ModID".into(),"other.mod".into())]);let v=Value::Map(vec![("unknown.plugin".into(),Value::Binary(vec![1,2,3])),(key.into(),Value::Array(vec![1.into(),Value::Map(vec![("info".into(),Value::Array(vec![Value::Binary(encode(&row).unwrap())]))])]))]);let result=decode(&resolver(&encode(&v).unwrap(),"ChaFileFace.eyebrowId",None).unwrap()).unwrap();assert_eq!(v,result);}}
- #[test]#[ignore="game oracle: reads the original KKS installation (set OK_TEST_GAME_ROOT)"]fn sprite_atlas_reads_distinct_original_thumbnails(){let p=&crate::test_support::game_path("/abdata/chara/thumb/mt_eyebrow_00.unity3d");if !p.ok_exists(){return;}let bytes=crate::gamefs::read(p).unwrap();let a=crate::unity::sprite_png_from_bytes(bytes.clone(),"thumb_mayuge_000").expect("first sprite");let b=crate::unity::sprite_png_from_bytes(bytes,"thumb_mayuge_001").expect("second sprite");assert_ne!(a,b);let image=crate::teximg::load_from_memory(&a).unwrap();assert!(image.width()>=100&&image.height()>=100);}
+ #[test]#[ignore="game oracle: reads the original KKS installation (set OK_TEST_GAME_ROOT)"]fn sprite_atlas_reads_distinct_original_thumbnails(){let p=&crate::test_support::game_path("/abdata/chara/thumb/mt_eyebrow_00.unity3d");if !p.ok_exists(){return;}let bytes=crate::gamefs::read(p).unwrap();let a=crate::unity::sprite_png_from_ref(&bytes,"thumb_mayuge_000").expect("first sprite");let b=crate::unity::sprite_png_from_ref(&bytes,"thumb_mayuge_001").expect("second sprite");assert_ne!(a,b);let image=crate::teximg::load_from_memory(&a).unwrap();assert!(image.width()>=100&&image.height()>=100);}
  #[test]fn wrapped_custom_body_and_accessory_reset(){let t=targets().into_iter().find(|t|t.key=="body_detail").unwrap();let v=Value::Map(vec![("body".into(),Value::Map(vec![("detailId".into(),9.into())]))]);let b=encode(&v).unwrap();let mut wrapped=(b.len() as u32).to_le_bytes().to_vec();wrapped.extend(b);let result=custom(&wrapped,&t,2).unwrap();let mut decoded=decode(&result[4..]).unwrap();assert_eq!(at(&mut decoded,"body.detailId").unwrap().as_i64(),Some(2));
  let t=targets().into_iter().find(|t|t.key=="accessory0_123").unwrap();let c=Value::Map(Vec::new());let a=Value::Map(vec![("parts".into(),Value::Array(vec![Value::Map(vec![("id".into(),88.into()),("type".into(),123.into()),("unknown".into(),"keep".into())])]))]);let mut raw=Vec::new();for v in [&c,&a]{let b=encode(v).unwrap();raw.extend((b.len() as u32).to_le_bytes());raw.extend(b);}raw.push(0);let b=encode(&c).unwrap();raw.extend((b.len() as u32).to_le_bytes());raw.extend(b);let result=coordinate(&encode(&Value::Array(vec![Value::Binary(raw)])).unwrap(),&t,0,0,true,false).unwrap();let v=decode(&result).unwrap();let b=v.as_array().unwrap()[0].as_slice().unwrap();let n=u32::from_le_bytes(b[..4].try_into().unwrap()) as usize;let p=4+n;let n=u32::from_le_bytes(b[p..p+4].try_into().unwrap()) as usize;let mut a=decode(&b[p+4..p+4+n]).unwrap();assert_eq!(at(&mut a,"parts.0.type").unwrap().as_i64(),Some(120));assert_eq!(at(&mut a,"parts.0.unknown").unwrap().as_str(),Some("keep"));}
  #[test]fn new_top_starts_at_sleeve_zero_and_hide_hair_accessory_drops_parent(){
@@ -2156,4 +2219,35 @@ mod catalog_line_tests {
         assert!(zero.contains("characustom entries=0") && zero.contains("zipmods=0"), "{zero}");
         assert!(zero.contains("X:/NoGame") || zero.contains("X:\\NoGame"), "the root is named: {zero}");
     }
+}
+/// How many of the picker's items get their picture, category by category: a row that names a thumbnail must give one.
+/// `OK_THUMB_SAMPLE` items of each category (default 12, spread evenly over it; 0 = all), the misses written to
+/// `OK_THUMB_MISSES`. Reverse: read the archive's bundle with `zipmod_bundle_named` in `thumb_png`.
+///   OK_TEST_GAME_ROOT=<game> cargo test --release --lib -- --ignored --nocapture picker_items_that_name_a_picture
+#[cfg(test)]#[test]#[ignore="game oracle: reads the original installation and its mods (set OK_TEST_GAME_ROOT)"]
+fn picker_items_that_name_a_picture_have_one(){
+ use rayon::prelude::*;
+ let root=PathBuf::from(crate::test_support::game_path(""));
+ let cache=crate::repo_root().join("Saved/AppearanceEditor/cache");
+ let items=catalog(&root,&cache).unwrap();
+ let sample=std::env::var("OK_THUMB_SAMPLE").ok().and_then(|v|v.parse::<usize>().ok()).unwrap_or(12);
+ let mut groups:BTreeMap<i32,Vec<&Item>>=BTreeMap::new();
+ for item in items.iter() {groups.entry(item.entry.category_no).or_default().push(item);}
+ let _outside=crate::oklib::outside_opens_scope();
+ let (mut named,mut got,mut misses)=(0,0,Vec::new());
+ eprintln!("category total sampled named got");
+ for (category,group) in &groups {
+  let step=if sample==0 {1} else {group.len().div_ceil(sample)};
+  let picked:Vec<&Item>=group.iter().copied().step_by(step.max(1)).collect();
+  let read:Vec<(bool,bool)>=picked.par_iter().map(|item|{let _outside=crate::oklib::outside_opens_scope();
+   (thumb_source(item).is_some(),thumb_png(&root,item).is_some())}).collect();
+  let (n,g)=(read.iter().filter(|r|r.0).count(),read.iter().filter(|r|r.1).count());
+  eprintln!("THUMB {category} {} {} {n} {g}",group.len(),picked.len());
+  named+=n;got+=g;
+  misses.extend(picked.iter().zip(&read).filter(|(_,r)|r.0&&!r.1).map(|(i,_)|format!("{category}\t{}\t{}\t{}\t{}",i.entry.name,i.entry.info("ThumbAB"),i.entry.info("ThumbTex"),i.source)));
+ }
+ if let Ok(path)=std::env::var("OK_THUMB_MISSES") {fs::write(path,misses.join("\n")).unwrap();}
+ eprintln!("THUMB all named {named} got {got}");
+ // (What is left names a bundle or a picture its archive does not have: blank in the original too.)
+ assert!(got*100>=named*95,"{} of {named} items that name a picture have none:\n{}",named-got,misses.iter().take(40).cloned().collect::<Vec<_>>().join("\n"));
 }

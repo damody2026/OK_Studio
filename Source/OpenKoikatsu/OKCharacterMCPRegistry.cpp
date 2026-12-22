@@ -10,6 +10,7 @@
 #include "OKReaderUi.h"
 #include "KKPreviewActor.h"
 #include "ok_extract.h"
+#include "Algo/AnyOf.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/CheckBox.h"
 #include "Components/ComboBoxString.h"
@@ -110,11 +111,22 @@ static double BoneValue(FObject Data,int32 Axis,bool bMaker)
  if(bMaker&&Axis==-1)return (V[0]->AsNumber()+V[1]->AsNumber()+V[2]->AsNumber())/3.;
  return V[Axis<0?0:Axis>=4?(Axis-4)%3:Axis]->AsNumber();
 }
-FRows Parameters(UOKCharacterController* G)
+FRows Parameters(UOKCharacterController* G,const TSet<FString>* Only)
 {
  FRows Rows;auto Add=[&](FObject P){Rows.Add(MakeShared<FJsonValueObject>(P));};
+ const auto Asked=[Only](std::initializer_list<const TCHAR*> Groups)
+ {
+  if(!Only)return true;
+  for(const FString& Key:*Only)for(const TCHAR* Group:Groups)if(Key.StartsWith(Group))return true;
+  return false;
+ };
+ const auto Wanted=[Only](const FString& Key)
+ {
+  int32 Dot=INDEX_NONE;
+  return !Only||Only->Contains(Key)||(Key.FindLastChar(TEXT('.'),Dot)&&Only->Contains(Key.Left(Dot)));
+ };
  const bool bMakerLayout=OKReaderUi::Active().Style.bMakerLayout;
- for(bool Body:{true,false}){const auto& Values=Body?G->Selected.Body.ShapeValueBody:G->Selected.Face.ShapeValueFace;
+ if(Asked({TEXT("shape.")}))for(bool Body:{true,false}){const auto& Values=Body?G->Selected.Body.ShapeValueBody:G->Selected.Face.ShapeValueFace;
   for(int32 I=0;I<(Body?44:52);++I){
    FString L;float Min=0.f,Max=1.f;
    for(auto S:G->ShapeSliders)if(S&&S->bBody==Body&&S->Index==I){
@@ -128,7 +140,8 @@ FRows Parameters(UOKCharacterController* G)
    P->RemoveField(TEXT("limit_min"));P->RemoveField(TEXT("limit_max"));
    P->SetStringField(TEXT("category"),Body?TEXT("body"):TEXT("face"));Add(P);}
  }
- const auto M=Mods(G);TSet<FString> Available;
+ const bool bBones=Asked({TEXT("bone."),TEXT("physics."),TEXT("pregnancy.")});
+ const auto M=bBones?Mods(G):FObject();TSet<FString> Available;
  // Diagnostics: pretend these bones are absent from the skeleton, so the "this character has no such bone"
  // branch (supported=false, and `set` refusing that key) can be exercised on a card whose skeleton has them
  // all -- every ABMX bone exists on the stock KKS skeleton, so no test card reaches it.
@@ -136,12 +149,12 @@ FRows Parameters(UOKCharacterController* G)
   TEXT("Comma separated bone names to report as absent from the character's skeleton (diagnostics)."));
  TArray<FString> Missing;CVarMissingBones.GetValueOnGameThread().ParseIntoArray(Missing,TEXT(","));
  for(FString& Name:Missing)Name.TrimStartAndEndInline();
- if(G->PreviewActor&&G->PreviewActor->Session.IsOpen())for(int32 I=0;I<G->PreviewActor->Session.SkelBoneCount();++I){OkBoneView V{};if(G->PreviewActor->Session.SkelBoneAt(I,V)&&V.name)Available.Add(UTF8_TO_TCHAR(V.name));}
+ if(bBones&&G->PreviewActor&&G->PreviewActor->Session.IsOpen())for(int32 I=0;I<G->PreviewActor->Session.SkelBoneCount();++I){OkBoneView V{};if(G->PreviewActor->Session.SkelBoneAt(I,V)&&V.name)Available.Add(UTF8_TO_TCHAR(V.name));}
  for(const FString& Name:Missing)if(!Name.IsEmpty())Available.Remove(Name);
  const FString& UiName=OKReaderUi::Active().Name;
  const bool bOriginalMaker=UiName==TEXT("kk")||UiName==TEXT("kks");
  TSet<FString> Seen;
- for(const auto& Def:OKBoneControls)for(const FString Name:{FString(Def.Bone),FString(Def.Right)}){
+ if(bBones)for(const auto& Def:OKBoneControls)for(const FString Name:{FString(Def.Bone),FString(Def.Right)}){
   if(Name.IsEmpty())continue;const FString Key=TEXT("bone.")+Name+TEXT(".")+AxisName(Def.Axis);if(Seen.Contains(Key))continue;Seen.Add(Key);
   const bool bStandard=&Def < OKBoneControls+OKMakerStandardBoneControlCount||
    (Def.Axis<=3&&FCString::Strcmp(Def.Category,TEXT("BodyHands"))==0);
@@ -151,14 +164,16 @@ FRows Parameters(UOKCharacterController* G)
   P->SetBoolField(TEXT("supported"),M.IsValid()&&Available.Contains(Name));P->SetStringField(TEXT("unit"),Def.Axis>=7?TEXT("degrees"):Def.Axis>=4?TEXT("source_units"):TEXT("multiplier"));
   if(!Available.Contains(Name))P->SetStringField(TEXT("unsupported_reason"),TEXT("Bone absent from current character skeleton"));Add(P);
  }
- for(auto S:G->BoneSliders)if(S&&(!S->BodyParameter.IsEmpty()||!S->PregnancyParameter.IsEmpty())){
+ if(bBones)for(auto S:G->BoneSliders)if(S&&(!S->BodyParameter.IsEmpty()||!S->PregnancyParameter.IsEmpty())){
   double V=0;FString Key;
   if(!S->BodyParameter.IsEmpty()){Key=TEXT("physics.")+S->BodyParameter;V=S->BodyParameter==TEXT("bustSoftness")?G->Selected.Body.BustSoftness:G->Selected.Body.BustWeight;}
   else{Key=TEXT("pregnancy.")+S->PregnancyParameter;const FObject* Preg=nullptr;if(M&&M->TryGetObjectField(TEXT("pregnancy"),Preg))(*Preg)->TryGetNumberField(S->PregnancyParameter,V);}
   auto P=Number(Key,Label(S),V,S->GetMinValue(),S->GetMaxValue(),S->BodyParameter.IsEmpty()?0:.5);P->SetBoolField(TEXT("supported"),!S->BodyParameter.IsEmpty()||M.IsValid());Add(P);
  }
- for(auto S:G->StyleSliders)if(S){auto P=Number(TEXT("style.")+S->StyleParameter,Label(S),S->GetValue(),S->GetMinValue(),S->GetMaxValue(),G->StyleDefault(S->StyleParameter));P->SetStringField(TEXT("category"),TEXT("style"));Add(P);}
- for(auto P:G->EditorProperties){auto Copy=MakeShared<FJsonObject>(*P);const FString Key=P->GetStringField(TEXT("key"));
+ if(Asked({TEXT("style.")}))for(auto S:G->StyleSliders)if(S){auto P=Number(TEXT("style.")+S->StyleParameter,Label(S),S->GetValue(),S->GetMinValue(),S->GetMaxValue(),G->StyleDefault(S->StyleParameter));P->SetStringField(TEXT("category"),TEXT("style"));Add(P);}
+ // The reader's own settings and the mods' are none of the card's rows.
+ const bool bProperties=!Only||Algo::AnyOf(*Only,[](const FString& Key){return !Key.StartsWith(TEXT("acc_"))&&!Key.StartsWith(TEXT("reader."))&&!Key.StartsWith(TEXT("mod."))&&!Key.StartsWith(TEXT("chara."));});
+ if(bProperties)for(auto P:G->EditorProperties){const FString Key=P->GetStringField(TEXT("key"));if(!Wanted(Key))continue;auto Copy=MakeShared<FJsonObject>(*P);
   if(auto* Pending=G->PendingProperties.Find(Key))Copy->SetField(TEXT("value"),*Pending);
   // Range metadata comes with the row (min／max／step／decimals／wrap／default, ok-extract properties.rs). A colour is
   // 0..1. A number without it is marked range_missing and gets no min／max here (Validate then only asks for a finite

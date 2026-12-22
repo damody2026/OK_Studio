@@ -235,7 +235,17 @@ public:
 	TWeakObjectPtr<AKKPreviewActor> LiveFailedOn;
  void StartLiveSave();
  void FinishLiveSave(const FString& Error);
+ // Another kind of makeup picked (cheek, lip, eyeshadow, paint, mole, lip line, eyebrow, eye lines, position presets):
+ // worn at once, saved behind like a slider's value. False: nothing was started, apply it the old way.
+ bool TryLivePick(const FString& Target,const FString& Item);
+ bool LivePicking() const;	// one is still being read
+ bool HasLiveUnsaved() const {return !LiveUnsaved.IsEmpty()||!LivePicks.IsEmpty();}
  TMap<FString,double> LiveUnsaved,LiveSaving;
+ TArray<TPair<FString,FString>> LivePicks,LivePicksSaving;	// target, item ("" for none)
+ // Numbers a position preset moved, for sliders already on the page (they hold a draft of their own).
+ TMap<FString,double> LivePlaced;
+ int32 LivePlacedSerial=0;
+ bool bPickOldWay=false;	// this apply is a pick her face could not show live
  TArray<TFunction<void(UOKCharacterController*,const FString&)>> LiveDeferred;
  bool bLiveSaving=false;
  double LiveSaveAt=0;	// when the released values go to the card; 0: nothing released
@@ -322,8 +332,14 @@ public:
  int32 PropertyOutfit=INDEX_NONE;
  int32 PropertyGeneration=0;
  void BuildAppearancePanel();
- void RebuildAppearancePage();
+ // Another catalogue or target in the picker, as opposed to another page of it (AppearancePageGeneration): what the pages
+ // round the picker are built again for.
+ int32 AppearanceListGeneration=0;
+ // bTurned: another page of the same list, which is not searched again.
+ void RebuildAppearancePage(bool bTurned=false);
  void LoadAppearanceThumbnails();
+ // The first tile of the page whose picture has not been asked for (they are asked for a few at a time).
+ int32 AppearanceThumbNext=0;
  void ApplyAppearanceItem(const FString& Key);
  FString MakerLinkedEyeAsset;
  // The pupil overlay page (eye_overlays / eye_overlay_set): what the card has, read on request; set writes a new work card.
@@ -381,6 +397,10 @@ public:
  TSharedPtr<FJsonObject> AppearanceLastTiming;
  TArray<int32> AppearanceFiltered;
  TMap<FString,FString> AppearanceSelectedKeys;
+ // The item pressed for a target while it is being put on (seconds, on some cards): a kind row's frame shows it at once
+ // and goes back to the selected one if it fails.
+ TPair<FString,FString> AppearancePending;
+ FString ShownAppearanceKey(const FString& Target);
  FString AppearanceRoot,AppearanceTargetKey;
  TSharedPtr<FOkAppearanceContext,ESPMode::ThreadSafe> AppearanceContext;
  FString AppearanceContextPath;

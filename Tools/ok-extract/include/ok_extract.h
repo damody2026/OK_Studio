@@ -844,6 +844,13 @@ int32_t ok_live_body_pick(const void* body, const void* kind);
 int32_t ok_live_body_value(const void* body, const char* key, float* out);
 int32_t ok_live_body_over(const void* body, int32_t part, int32_t at, int32_t* settings5,
     void (*take)(void* user, const uint8_t* bytes, int64_t length, int32_t width, int32_t height), void* user);
+/* Another kind of makeup (appearance/live_kind.rs). read: worker (wait 1) or, for one read already, anywhere (wait 0); null:
+   the card has to be opened to see it. pick: -1 the same, else bits as set, 8 lip, 16 eyeshadow, 32 thin parts. */
+void* ok_live_kind_read(const void* face, const char* root, const char* cache, const char* target, const char* key, int32_t wait, char* err, int32_t cap);
+void ok_live_kind_free(void* kind);
+int32_t ok_live_face_pick(const void* face, const void* kind);
+int32_t ok_live_face_value(const void* face, const char* key, float* out);
+int32_t ok_live_face_over(const void* face, int32_t at, int32_t* settings5, void (*take)(void* user, const uint8_t* bytes, int64_t length, int32_t width, int32_t height), void* user);
 int32_t ok_session_set_iris_small(OkSession* s, float rate);
 int32_t ok_session_set_pupil_scale(OkSession* s, float scale);
 int32_t ok_session_set_pupil_offset(OkSession* s, float x, float y);

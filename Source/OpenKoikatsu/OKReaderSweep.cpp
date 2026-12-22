@@ -87,7 +87,7 @@ bool Step(FSweep& S)
 	}
 	else if(S.bLate&&S.bLoaded){S.Control=TEXT("(after the page's last control)");S.Kind=TEXT("late");++S.Reloads;Say(S,TEXT("reload"),(Now-S.Began)*1000.);}
 	// After an open the page's rows are read again: until then nothing can be edited, whatever is pressed.
-	if(!G->CanLiveEdit()){if(S.NotReadySince==0)S.NotReadySince=Now;if(Now-S.NotReadySince<Ready)return true;UE_LOG(LogTemp,Display,TEXT("OK sweep waited: nothing of her can be edited live on this page now"));}
+	if(!G->CanLiveEdit()||(G->EditorProperties.IsEmpty()&&!G->PropertySource.IsEmpty())){if(S.NotReadySince==0)S.NotReadySince=Now;if(Now-S.NotReadySince<Ready)return true;UE_LOG(LogTemp,Display,TEXT("OK sweep waited: nothing of her can be edited live on this page now"));}
 	S.NotReadySince=0;S.Notice=Screen->NoticeState();
 	S.Generation=G->LoadGeneration;S.bLoaded=false;S.Busy=0;S.Began=Now;
 	if(S.At>=0)	// after the last control once more: a page that reads her again brings new ones
@@ -113,6 +113,8 @@ bool Step(FSweep& S)
 			// Files: an export writes one, and an import without a path asks for one in a dialog.
 			if(C.PathName.EndsWith(TEXT(".export"))||C.GetShownText()==OKReaderT(TEXT("reader.eyeover.body_template"))||C.GetShownText()==OKReaderT(TEXT("reader.eyeover.face_template"))
 				||(C.PathName.EndsWith(TEXT(".import"))&&S.Picture.IsEmpty())){++S.Skipped;Say(S,TEXT("skipped"),0,TEXT(" (a file)"));continue;}
+			// Material Editor's own window: every material of hers by shader, with file dialogs of its own; not the page's settings.
+			if(C.PathName==TEXT("maker.material.open")){++S.Skipped;Say(S,TEXT("skipped"),0,TEXT(" (Material Editor)"));continue;}
 			FString To,Why;bool bDid=false;
 			if(C.Slider||C.Spin||C.Choice||C.List||C.Input){if(C.Choice)To=FString::FromInt(Option);else if(!Another(C,S.Picture,To)){++S.Skipped;Say(S,TEXT("skipped"),0,TEXT(" (a search field)"));continue;}bDid=C.SetValue(To,&Why);}
 			else{if(C.PathName.StartsWith(TEXT("maker.")))S.Group=S.Sub+Name;bDid=C.Toggle&&C.OnToggled?C.SetValue(C.Toggle->GetIsOn()?TEXT("0"):TEXT("1"),&Why):C.Press();}	// a page row that opens another picker

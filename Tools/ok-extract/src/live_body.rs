@@ -401,6 +401,8 @@ impl LiveBody {
     fn shown(&self, part: &Part, i: usize, value: [f32; 4]) -> [f32; 4] {
         if i == UNDERHAIR && part.skin.is_some() && !self.worn().under { [0.; 4] } else { value }
     }
+    #[cfg(test)]
+    pub(crate) fn parts_covered(&self) -> bool { !self.worn().uncovered[0] && self.parts.iter().filter(|p| p.recipe.is_some()).all(|p| p.covered) }
     pub(crate) fn values(&self) -> Values { self.values.lock().unwrap_or_else(|e| e.into_inner()).clone() }
     pub fn draw(&self, recipe: usize) -> Result<image::RgbaImage, String> {
         let (values, paint) = (self.values(), self.worn().paint());

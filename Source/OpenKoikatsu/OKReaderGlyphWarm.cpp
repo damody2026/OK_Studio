@@ -2,6 +2,7 @@
 #include "OKReaderText.h"
 #include "OKBusyProgress.h"
 #include "Core/DreamUIFontData_FreeTypeRender.h"
+#include "Core/DreamUISettings.h"
 #include "Containers/Ticker.h"
 #include "HAL/PlatformMisc.h"
 #include "Misc/FileHelper.h"
@@ -95,6 +96,10 @@ namespace
 
 void OKStartReaderGlyphWarm()
 {
+	// A glyph not seen before is about 4 ms of field making, and the frame's default share of 24 of them made each new
+	// picker page (mod names in every script) one 100 ms frame. Three keep a short label whole; the workers do the rest.
+	UDreamUISettings* Settings = GetMutableDefault<UDreamUISettings>();
+	Settings->AsyncGlyphSyncBudgetPerFrame = FMath::Min(Settings->AsyncGlyphSyncBudgetPerFrame, 3);
 	static bool bStarted = false;
 	if (bStarted || FPlatformMisc::GetEnvironmentVariable(TEXT("OK_READER_GLYPH_WARM")) == TEXT("0"))return;
 	bStarted = true;

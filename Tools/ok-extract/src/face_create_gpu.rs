@@ -37,6 +37,7 @@ extern "C" {
         error:*mut u8,error_size:usize)->*mut std::ffi::c_void;
     fn ok_face_live_draw(set:*const std::ffi::c_void,constants:*const f32,output:*mut u8,output_size:usize,error:*mut u8,error_size:usize)->i32;
     fn ok_face_live_free(set:*mut std::ffi::c_void);
+    fn ok_face_live_replace(set:*mut std::ffi::c_void,index:u32,input:*const Input,error:*mut u8,error_size:usize)->i32;
 }
 
 pub(crate) type Constants=[[f32;4];22];
@@ -76,11 +77,12 @@ pub(crate) fn constants(inputs:&Inputs<'_>,forge_head:bool)->Constants {
         constants
 }
 
-fn native_inputs(textures:&[Texture;8])->[Input;8] {
-    textures.each_ref().map(|t| Input{data:t.data.as_ptr(),size:t.data.len(),width:t.width,height:t.height,
+fn native_input(t:&Texture)->Input {
+    Input{data:t.data.as_ptr(),size:t.data.len(),width:t.width,height:t.height,
         format:t.format,mips:t.mips,filter:t.sampling.filter as u32,wrap_u:t.sampling.wrap_u as u32,
-        wrap_v:t.sampling.wrap_v as u32,aniso:t.aniso,bias:t.bias})
+        wrap_v:t.sampling.wrap_v as u32,aniso:t.aniso,bias:t.bias}
 }
+fn native_inputs(textures:&[Texture;8])->[Input;8] {textures.each_ref().map(native_input)}
 fn error_text(error:&[u8])->String {String::from_utf8_lossy(&error[..error.iter().position(|&b|b==0).unwrap_or(error.len())]).into()}
 
 /// The composite's shader, textures and samplers on the device (`BakeSet`), drawn again for every new set of constants.
@@ -100,6 +102,13 @@ impl Kept {
         let set=unsafe{ok_face_live_prepare(shader.as_ptr(),shader.len(),native.as_ptr(),width,height,quality,i32::from(forge_head),error.as_mut_ptr(),error.len())};
         if set.is_null(){return Err(error_text(&error));}
         Ok(Self{set,width,height})
+    }
+    /// Texture `index` (as `new` was given them) becomes `texture` for the drawings after this.
+    pub fn replace(&mut self,index:usize,texture:&Texture)->Result<(),String> {
+        let mut error=[0u8;512];
+        let result=unsafe{ok_face_live_replace(self.set,index as u32,&native_input(texture),error.as_mut_ptr(),error.len())};
+        if result!=0{return Err(error_text(&error));}
+        Ok(())
     }
     pub fn draw(&self,constants:&Constants)->Result<image::RgbaImage,String> {
         let (mut output,mut error)=(vec![0;self.width as usize*self.height as usize*4],[0u8;512]);

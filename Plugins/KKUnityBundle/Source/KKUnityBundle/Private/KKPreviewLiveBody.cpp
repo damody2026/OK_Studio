@@ -544,7 +544,8 @@ bool AKKPreviewActor::ReadLiveBody(FOKLiveBodyRead& Out)
 		// (Not the stencil number: every actor is given the next one.)
 		for(const auto& Info:Infos){float V=0;if(Info.Name!=TEXT("__OK_ForegroundStencil")&&M->GetScalarParameterValue(Info,V))Out.Values.Add(Part+TEXT(" ")+Info.Name.ToString(),FLinearColor(V,0,0,0));}
 		Infos.Reset();Ids.Reset();M->GetAllVectorParameterInfo(Infos,Ids);
-		for(const auto& Info:Infos){FLinearColor V;if(M->GetVectorParameterValue(Info,V))Out.Values.Add(Part+TEXT(" ")+Info.Name.ToString(),V);}
+		// (Nor where her head is and looks this instant: that is the pose's.)
+		for(const auto& Info:Infos){FLinearColor V;if(!Info.Name.ToString().StartsWith(TEXT("__OK_FaceFlat"))&&M->GetVectorParameterValue(Info,V))Out.Values.Add(Part+TEXT(" ")+Info.Name.ToString(),V);}
 		UTexture* Main=nullptr;
 		for(const FName& Name:BodyMainNames)if(M->GetTextureParameterValue(FMaterialParameterInfo(Name),Main)&&Cast<UTexture2D>(Main))break;
 		TArray<TPair<FString,UTexture*>> All={{FString::Printf(TEXT("part %d"),Index),Main}};

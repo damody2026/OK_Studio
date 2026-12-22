@@ -54,7 +54,7 @@ pub(crate) fn read(root: &Path, cache: &Path, target: &str, key: &str, from: &Fr
         let mut entry = item.entry.clone();
         if !item.source.is_empty() { entry.extra.entry("__zip".into()).or_insert_with(|| item.source.clone()); return Some(entry); }
         // A Koikatsu 1 card is drawn from its own game's rows (both games name them alike; what is in them differs).
-        match &from.kk { Some(own) => own_row(own, entry.category_no, entry.id), None => Some(entry) }
+        match &from.kk { Some(own) => super::live_kind::own_row(own, entry.category_no, entry.id), None => Some(entry) }
     };
     let named = |category: i32, row: &Row| find_current_item(&items, category, row.id, row.resolve.as_ref()).2;
     // No item: the card stores 0, and row 0 is looked up like any other where the original does.
@@ -82,16 +82,10 @@ fn overlays(path: &str, outfit: i32, worn: &[(i32, usize, u32)]) -> Result<Kind,
     let card = crate::card::parse_card_bytes(&crate::gamefs::read(path).map_err(|e| e.to_string())?, outfit).map_err(|e| e.to_string())?;
     let now = crate::live_body::overlay_marks(&card, outfit);
     let changed: Vec<i32> = now.iter().filter(|m| !worn.contains(m)).chain(worn.iter().filter(|m| !now.contains(m))).map(|m| m.0).collect();
-    if changed.iter().any(|kind| !matches!(kind, 1 | 3)) { return Err(format!("overlays of the head changed too: {changed:?}")); }
+    if changed.iter().any(|kind| *kind > 4) { return Err(format!("overlays of the eyes changed: {changed:?}")); }	// 2 and 4: her face's, live_kind.rs
     let layer = |kind| crate::clothes_texture::ksox_overlay_png(&card, outfit, kind);
-    let what = if changed.is_empty() { What::Nothing } else { What::Overlays([layer(3), layer(1)]) };
+    let what = if !changed.iter().any(|kind| matches!(kind, 1 | 3)) { What::Nothing } else { What::Overlays([layer(3), layer(1)]) };
     Ok(Kind { overlays: now, uncovers: [false; 2], what: Arc::new(what), bounds: None, mask: None })
-}
-fn own_row(own: &Path, category: i32, id: i32) -> Option<ListEntry> {
-    static ROWS: Mutex<Option<(PathBuf, crate::list::ChaListCatalog)>> = Mutex::new(None);
-    let mut rows = ROWS.lock().unwrap_or_else(|e| e.into_inner());
-    if rows.as_ref().is_none_or(|(of, _)| of != own) { *rows = Some((own.to_owned(), crate::list::load_characustom_dir(&own.join("abdata/list/characustom")))); }
-    rows.as_ref()?.1.get(category, id).cloned()
 }
 /// The body's create material, as `base_bundles_stage` reads it.
 fn create_material(root: &Path) -> Option<(Arc<crate::unity::ParsedBundle>, crate::unity::MeshMaterial)> {
@@ -169,7 +163,7 @@ mod tests {
         let list = std::env::var("OK_LIVE_CARDS").expect("OK_LIVE_CARDS=<list file>");
         if std::env::var("OK_BASE_LIBRARY").is_err() { std::env::set_var("OK_BASE_LIBRARY", crate::repo_root().join("Content/IndependentResources/base_v1").to_string_lossy().into_owned()); }
         std::env::set_var("OK_NO_VIEW_MEMO", "1"); std::env::set_var("OK_NOCACHE", "1");
-        crate::live_body::set_keep(true);
+        crate::live_body::set_keep(true); crate::live_face::set_keep(true);
         let (root, cache) = (crate::test_support::game_path(""), crate::repo_root().join("Saved/AppearanceEditor/cache"));
         let scratch = std::env::temp_dir().join(format!("ok-live-overlay-{}.png", std::process::id()));
         let picture = scratch.with_extension("layer.png");
@@ -180,16 +174,25 @@ mod tests {
             std::fs::write(&scratch, &bytes).unwrap();
             let shown = open(&scratch);
             let Some(live) = shown.live_body.clone() else { wrong.push(format!("{card}: no live body")); continue };
-            for change in [json!({"plugin": "KSOX", "type": 1, "png": picture}), json!({"plugin": "KSOX", "type": 3, "png": picture}), json!({"plugin": "KSOX", "type": 1, "clear": true}), json!({"plugin": "KSOX", "type": 3, "clear": true})] {
+            for change in [json!({"plugin": "KSOX", "type": 1, "png": picture}), json!({"plugin": "KSOX", "type": 3, "png": picture}), json!({"plugin": "KSOX", "type": 4, "png": picture}), json!({"plugin": "KSOX", "type": 2, "png": picture}),
+                json!({"plugin": "KSOX", "type": 1, "clear": true}), json!({"plugin": "KSOX", "type": 3, "clear": true}), json!({"plugin": "KSOX", "type": 4, "clear": true}), json!({"plugin": "KSOX", "type": 2, "clear": true})] {
                 bytes = overlays::apply(&bytes, 0, &[change.clone()]).unwrap();
                 std::fs::write(&scratch, &bytes).unwrap();
                 let kind = read(&root, &cache, "overlays:0", &scratch.to_string_lossy(), &live.from, &live.overlays(), true).unwrap();
-                if live.pick(&kind) != Some(1) { wrong.push(format!("{card} {change}: not drawn again")); }
+                let of_face = matches!(change["type"].as_i64(), Some(2 | 4));
+                let face = shown.live_face.clone().expect("no live face");
+                let drawn = face.pick(&super::super::live_kind::read(&root, &cache, "overlays:0", &scratch.to_string_lossy(), &face.from).unwrap());
+                // Under Material Editor's picture neither is seen, here or opened again.
+                let (face_under, body_under) = (face.draw().is_err(), live.parts_covered());
+                if drawn != Some(i32::from(of_face && !face_under)) { wrong.push(format!("{card} {change}: the face answered {drawn:?}")); }
+                if live.pick(&kind) != Some(i32::from(!of_face && !body_under)) { wrong.push(format!("{card} {change}: not drawn again")); }
                 let again = open(&scratch);
+                let looks = again.parts.iter().find(|p| p.role == "head" && p.name.eq_ignore_ascii_case("cf_o_face")).unwrap();
+                if !face_under && crate::teximg::load_from_memory(looks.png.as_deref().unwrap()).unwrap().into_rgba8() != face.draw().unwrap() { wrong.push(format!("{card} {change}: another face")); }
                 let want = again.parts.iter().find(|p| p.role == "body").unwrap();
                 let got = live.draw(0).unwrap();
                 compared += 1;
-                if crate::teximg::load_from_memory(want.png.as_deref().unwrap()).unwrap().into_rgba8() != got { wrong.push(format!("{card} {change}: another texture")); }
+                if !body_under && crate::teximg::load_from_memory(want.png.as_deref().unwrap()).unwrap().into_rgba8() != got { wrong.push(format!("{card} {change}: another texture")); }
             }
         }
         for f in [&scratch, &picture] { let _ = std::fs::remove_file(f); }

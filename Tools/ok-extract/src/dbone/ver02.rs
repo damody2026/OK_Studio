@@ -176,7 +176,7 @@ impl BodyDynamicSet {
         }).collect();
         let mut scratch=runtime.reference_scratch.take();
         if let Some(saved)=scratch.as_mut(){saved.restore_from(skel);}
-        let mut previous_targets:Vec<i64>=Vec::new();let mut source_worlds=HashMap::new();
+        let mut previous_targets:Vec<i64>=Vec::new();let mut source_worlds=HashMap::new();let mut retuned=false;
         for chain in &mut runtime.chains {
             if !matches!(chain.kind,Some(0|1)) {continue;}
             // A duplicate root/kind selects the first valid source, just like
@@ -204,9 +204,10 @@ impl BodyDynamicSet {
                 }else{[0.0;3]};
                 let radius=old.params.radius;old.authored_radius=p.radius;old.reference=reference;old.initial=initial;old.local=local;old.params=p.clone();old.params.radius=radius;
             }
+            retuned|=chain.gravity!=pattern.gravity;
             chain.gravity=pattern.gravity;chain.end=pattern.end;scratch=Some(reference_pose);
         }
-        runtime.reference_scratch=scratch;
+        runtime.reference_scratch=scratch;runtime.retuned|=retuned;
     }
     #[cfg(test)]
     pub(crate) fn breast_references_oracle(&self, skel: &mut Skeleton, sex: i32, softness: f32, weight: f32, size: f32) -> BodyDynamicRuntime {
@@ -270,7 +271,7 @@ impl BodyDynamicSet {
                 max_steps: c.max_steps, elapsed: 0.0, previous: pos_of(&prepared_world(root,&skel.tfs,&mut source_worlds)), rest: Vec::new(), authored_colliders:colliders.len(), colliders, px_key: crate::px::PxKey::new() });
             if reuse_references {reference_scratch=Some(reference_pose);}
         }
-        BodyDynamicRuntime { chains, suppress_skip_update: false, collider_flags: None, reference_scratch:None, px_batch: crate::px::PxKey::new() }
+        BodyDynamicRuntime { chains, suppress_skip_update: false, collider_flags: None, reference_scratch:None, px_batch: crate::px::PxKey::new(), retuned: false }
     }
 }
 #[derive(Clone)]
@@ -281,8 +282,12 @@ struct Chain { root: i64, kind: Option<usize>, enabled:bool, particles: Vec<Node
     update_rate: f32, reflect_speed: f32, max_steps: usize, elapsed: f32, previous: [f32; 3],
     /// Where each particle's bone was with the chain at rest, at the last step (`reanchor_chains`).
     rest: Vec<[f32; 3]>, authored_colliders:usize, colliders: Vec<BodyCollider>, px_key: crate::px::PxKey }
+/// How long a new body's chains are left to hang before she is shown.
+pub(crate) const SETTLE_STEPS: usize = 240;
 #[derive(Clone)]
-pub struct BodyDynamicRuntime { chains: Vec<Chain>, suppress_skip_update: bool, collider_flags: Option<super::game_colliders::Flags>, reference_scratch:Option<Skeleton>, px_batch: crate::px::PxKey }
+pub struct BodyDynamicRuntime { chains: Vec<Chain>, suppress_skip_update: bool, collider_flags: Option<super::game_colliders::Flags>, reference_scratch:Option<Skeleton>, px_batch: crate::px::PxKey,
+    /// The bust's weight or spring changed since it last settled (`settle_retuned`).
+    retuned: bool }
 impl BodyDynamicRuntime {
     pub(crate) fn set_actives(&mut self,skel:&mut Skeleton,active:[bool;4]) {
         for chain in &mut self.chains {
@@ -322,6 +327,23 @@ impl BodyDynamicRuntime {
         }
     }
 
+    /// A still character whose bust was given another weight or spring (its size, softness and weight are one product):
+    /// no time passes for it to find where it hangs now, so it is let hang here, as `update_body_dynamics` does for a new
+    /// character (the same 240 steps at most; it stops once nothing moves). The original gets there over its next frames.
+    pub(crate) fn settle_retuned(&mut self, skel: &mut Skeleton) -> usize {
+        if !std::mem::take(&mut self.retuned) { return 0; }
+        let mut quiet = 0;
+        for step in 1..=SETTLE_STEPS {
+            let before: Vec<[f32; 3]> = self.chains.iter().flat_map(|c| c.particles.iter().map(|p| p.pos)).collect();
+            self.step(skel, 1.0 / 60.0);
+            let moved = self.chains.iter().flat_map(|c| c.particles.iter()).zip(&before).map(|(p, b)| vlen(vsub(p.pos, *b))).fold(0f32, f32::max);
+            quiet = if moved < 2e-6 { quiet + 1 } else { 0 };
+            // Several in a row: a swing also stands still for one step at its end.
+            if quiet >= 4 { return step; }
+        }
+        SETTLE_STEPS
+    }
+
     pub(crate) fn refresh_breast_references(&mut self,fresh:Self) {
         // ResetPosition rebuilds breast reference locals/parameters after shape
         // changes. It does not clear particle history or rebuild hip chains.
@@ -333,6 +355,7 @@ impl BodyDynamicRuntime {
                 let radius=old.params.radius; // Retain GameColliders' live radius override.
                 old.authored_radius=new.authored_radius;old.reference=new.reference;old.initial=new.initial.clone();old.local=new.local;old.params=new.params.clone();old.params.radius=radius;
             }
+            self.retuned|=chain.gravity!=new.gravity;
             chain.gravity=new.gravity;chain.end=new.end;
         }
     }

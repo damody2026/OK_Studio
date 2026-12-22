@@ -80,14 +80,14 @@ FString UOKReaderScreen::MakerEyeSignature() const
 	const UOKCharacterController* Owner=Controller.Get();
 	if(!Owner)return FString();
 	FString Signature=FString::Printf(TEXT("eye:%d:%d:%d:%d:%d:%d|"),Owner->LoadGeneration,Owner->PropertyGeneration,
-		Owner->bPropertyBusy,Owner->bAppearanceBusy,Owner->AppearancePageGeneration,MakerEyeSide)+MakerEyePicker;
+		Owner->bPropertyBusy,Owner->bAppearanceBusy,Owner->AppearanceListGeneration,MakerEyeSide)+MakerEyePicker;
 	Signature+=TEXT("|")+(Owner->OpenedGameRoot.IsEmpty()?Owner->AppearanceRoot:Owner->OpenedGameRoot);
 	for(const TCHAR* Key:{TEXT("eye_white"),TEXT("eye_hi_up"),TEXT("eye_hi_down"),TEXT("pupil0"),TEXT("pupil1"),TEXT("gradation0"),TEXT("gradation1")})
 		if(const auto Item=Owner->AppearanceCurrent.FindRef(Key))
 		{
 			FString Id;
 			Item->TryGetStringField(TEXT("item"),Id);
-			Signature+=TEXT("|")+Id+TEXT("|")+MakerFaceThumbPaths.FindRef(Id);
+			Signature+=TEXT("|")+Id;
 		}
 	return Signature;
 }
@@ -409,22 +409,16 @@ void UOKReaderScreen::BuildMakerEyePage(UDreamWidget* Page)
 {
 	UOKCharacterController* G=Controller.Get();
 	if(!G||!G->bModelLayout)return;
-	LoadMakerFaceThumbs(true);
+	LoadMakerFaceThumbs({TEXT("eye_white"),TEXT("eye_hi_up"),TEXT("eye_hi_down"),
+		TEXT("pupil0"),TEXT("pupil1"),TEXT("gradation0"),TEXT("gradation1")});
 	const TWeakObjectPtr<UOKCharacterController> Weak(G);
 	const bool bKks=OKReaderUi::Active().Name==TEXT("kks");
 	const bool bEditable=!G->bAppearanceBusy&&!G->bPropertyBusy&&!G->bLoadInFlight;
 	const auto Picker=[this,Page,G,bEditable](const FString& Kind,const FString& LabelId)
 	{
 		const FString Target=MakerEyeTarget(Kind,MakerEyeSide);
-		FString Caption=OKReaderT(LabelId),ItemKey;
-		if(const auto Current=G->AppearanceCurrent.FindRef(Target))
-		{
-			FString Name;
-			if(Current->TryGetStringField(TEXT("name"),Name)&&!Name.IsEmpty())Caption+=TEXT(" — ")+Name;
-			Current->TryGetStringField(TEXT("item"),ItemKey);
-		}
-		UDreamWidget* Row=MakePanel(Page,true,4.f);
-		if(auto* Button=MakeOwnButton(Row,Caption,[this,Kind]()
+		const FString Caption=KindCaption(OKReaderT(LabelId),Target);
+		if(auto* Button=MakeKindRow(Page,Target,OKReaderT(LabelId),[this,Kind]()
 		{
 			MakerEyePicker=MakerEyePicker==Kind?FString():Kind;
 			ShowCategory(Category,Sub);
@@ -432,17 +426,7 @@ void UOKReaderScreen::BuildMakerEyePage(UDreamWidget* Page)
 		{
 			Button->PathName=TEXT("maker.eye.")+Kind;
 			if(Button->Button)Button->Button->SetIsEnabled(bEditable);
-			if(auto* Slot=Button->GetPanelSlot())Slot->SetSizeRule(EDreamPanelSizeRule::Fill);
 		}
-		if(UTexture2D* Texture=G->EyeOverlayThumb(MakerFaceThumbPaths.FindRef(ItemKey)))
-			if(auto* Icon=MakeControl(TEXT("Image"),Row))
-			{
-				if(auto* Slot=Icon->GetPanelSlot()){Slot->SetMinDesiredSize(FVector2D(34.f,34.f));Slot->SetMaxDesiredSize(FVector2D(34.f,34.f));}
-				if(auto* Image=Icon->Picture?Cast<UDreamImage>(Icon->Picture->GetVisual()):nullptr)
-				{
-					FDreamUIImageBrush Brush=Image->GetBrush();Brush.SetResourceObject(Texture);Image->SetBrush(Brush);
-				}
-			}
 		if(MakerEyePicker==Kind&&G->AppearanceTargetKey==Target)Mirror(G->AppearancePanel,KindRowsInto(Page,Caption),false);
 	};
 	Picker(TEXT("eye_white"),TEXT("reader.appearance.eye_white"));
@@ -564,10 +548,8 @@ void UOKReaderScreen::BuildMakerFaceAsset(UDreamWidget* Page,const FString& Targ
 {
 	const auto* G=Controller.Get();
 	if(!G||!G->bModelLayout)return;
-	FString Caption=Label;
-	if(const auto Current=G->AppearanceCurrent.FindRef(Target))
-		if(FString Name;Current->TryGetStringField(TEXT("name"),Name)&&!Name.IsEmpty())Caption+=TEXT(" — ")+Name;
-	if(auto* Button=MakeOwnButton(Page,Caption,[this,Target]()
+	const FString Caption=KindCaption(Label,Target);
+	if(auto* Button=MakeKindRow(Page,Target,Label,[this,Target]()
 	{
 		MakerFacePicker=MakerFacePicker==Target?FString():Target;
 		ShowCategory(Category,Sub);
@@ -583,6 +565,7 @@ void UOKReaderScreen::BuildMakerMakeup(UDreamWidget* Page)
 {
 	const TCHAR* Targets[]={TEXT("eyeshadow"),TEXT("cheek"),TEXT("lip")};
 	const TCHAR* Labels[]={TEXT("reader.appearance.eyeshadow"),TEXT("reader.appearance.cheek"),TEXT("reader.appearance.lip")};
+	LoadMakerFaceThumbs({TEXT("eyeshadow"),TEXT("cheek"),TEXT("lip"),TEXT("facepaint0"),TEXT("facepaint1"),TEXT("facepaint_layout0"),TEXT("facepaint_layout1")});
 	const TCHAR* ColorLabels[]={TEXT("reader.prop.eyeshadowColor"),TEXT("reader.prop.cheekColor"),TEXT("reader.prop.lipColor")};
 	for(int32 Index=0;Index<UE_ARRAY_COUNT(Targets);++Index)
 	{
@@ -745,8 +728,14 @@ void UOKReaderScreen::BuildMakerRate(UDreamWidget* Page,const FString& Key,const
 	Slider->Slider->SetStepSize(1);
 	Slider->Slider->SetMouseUsesStep(true);
 	if(auto* Slot=Slider->GetPanelSlot())Slot->SetSizeRule(EDreamPanelSizeRule::Fill);
-	Slider->Pull=[Draft](UOKDreamControl& C)
+	Slider->Pull=[Draft,Held,Weak,Key,Seen=MakeShared<int32>(Owner->LivePlacedSerial)](UOKDreamControl& C)
 	{
+		// A position preset moved this number under the slider.
+		if(const UOKCharacterController* G=Weak.Get();G&&G->LivePlacedSerial!=*Seen)
+		{
+			*Seen=G->LivePlacedSerial;
+			if(const double* Placed=G->LivePlaced.Find(Key)){*Held=*Placed;*Draft=FMath::RoundToInt32(*Placed*100.0);}
+		}
 		const int32 Value=FMath::Clamp(*Draft,0,100);
 		if(C.Slider->GetValue()!=Value)C.Slider->SetValue(Value);
 	};

@@ -6,6 +6,7 @@
 #include "OKCharacterController.h"
 #include "KKPreviewActor.h"
 #include "KKGameRoot.h"
+#include "OKShapeSlider.h"
 #include "KKPreviewLiveBody.h"
 #if __has_include("KKPreviewLiveFace.h")
 #include "KKPreviewLiveFace.h"
@@ -23,6 +24,14 @@ bool UOKCharacterController::LiveBodyEdit(const FString& Key,double Value,bool b
 	// The skin's colour is on her face too, and the two meet at her neck: both follow, or she is opened again.
 	const bool bSkin=Key.StartsWith(TEXT("body.skinMainColor"))||Key.StartsWith(TEXT("body.skinSubColor"));
 	if(bSkin&&!OK_LIVE_SKIN_FACE)return false;	// until the live face (KKPreviewLiveFace.h) is in this tree
+	// The bust's softness and weight: the page's two sliders do these, and they show the number typed here.
+	for(const TCHAR* Bust:{TEXT("bustSoftness"),TEXT("bustWeight")})if(Key==FString(TEXT("body."))+Bust)
+	{
+		OnBodyPhysicsChanged(Bust,static_cast<float>(Value));
+		ApplyPendingEditorMods();
+		for(UOKShapeSlider* Slider:BoneSliders)if(Slider&&Slider->BodyParameter==Bust){const TGuardValue<bool> Syncing(bSyncingBoneControls,true);Slider->SetValue(static_cast<float>(Value));Slider->RefreshValueLabel();}
+		return !bEditorModsDirty;
+	}
 	const int32 Moved=PreviewActor->SetLiveBody(Key,static_cast<float>(Value));
 	if(Moved<0)return WakeLivePaint(Key,Value);
 #if OK_LIVE_SKIN_FACE
@@ -64,16 +73,15 @@ bool UOKCharacterController::TryLiveOverlays(const FString& Card)
 	if(!bModelLayout||bLoadInFlight||bAppearanceBusy||bPropertyBusy||!PendingProperties.IsEmpty()||!IsValid(PreviewActor)||!PreviewActor->Session.IsOpen()
 		||Selected.DeferredPreview||PreviewOutfitIndex!=OutfitIndex||LiveOverlaysOf!=PreviewCardPath)return false;
 	const int32 Selection=SelectedIndex,Generation=LoadGeneration;
-	bool bRefused=false;
-	const bool bStarted=PreviewActor->PickLiveBody(OpenedGameRoot,FString(TEXT("-")),FString::Printf(TEXT("overlays:%d"),OutfitIndex),Card,
-		[Weak=TWeakObjectPtr<UOKCharacterController>(this),Selection,Generation,&bRefused,Began=GFrameCounter](AKKPreviewActor& Actor,bool bWorn)
+	// Both read the card just written (never read already, so never answered inside the call): her skin's two and her face's two.
+	const auto Done=[Weak=TWeakObjectPtr<UOKCharacterController>(this),Selection,Generation](AKKPreviewActor& Actor,bool bWorn)
 	{
 		UOKCharacterController* G=Weak.Get();
-		if(!G||G->PreviewActor!=&Actor||Selection!=G->SelectedIndex||Generation!=G->LoadGeneration||bWorn)return;
-		if(Began==GFrameCounter)bRefused=true;
-		else if(!G->bLoadInFlight)G->StartLoad3D(false);
-	});
-	if(!bStarted||bRefused)return false;
+		if(!G||G->PreviewActor!=&Actor||Selection!=G->SelectedIndex||Generation!=G->LoadGeneration||bWorn||G->bLoadInFlight)return;
+		if(!G->DeferForLiveEdits([](UOKCharacterController* Then,const FString& Error){if(Error.IsEmpty())Then->StartLoad3D(false);}))G->StartLoad3D(false);
+	};
+	const FString Target=FString::Printf(TEXT("overlays:%d"),OutfitIndex),NoCache=TEXT("-");
+	if(!PreviewActor->PickLiveBody(OpenedGameRoot,NoCache,Target,Card,Done)||!PreviewActor->PickLiveFace(OpenedGameRoot,NoCache,Target,Card,Done))return false;
 	// The card differs from hers in its overlays only: its rows stand, and she is that card from here on.
 	const FString Before=PreviewCardPath;
 	for(FString* Of:{&PreviewCardPath,&PropertySource,&AppearanceCatalogPath,&TextureSource,&MaterialCatalogCard,&EditorUnknownPluginSectionsCard})if(*Of==Before)*Of=Card;
@@ -123,7 +131,6 @@ bool UOKCharacterController::LiveBodyRow(const FString& Key,const TSharedPtr<FJs
 //   ok.LiveBody drag <key> <from> <to> <frames>   每一幀改一次值，最後一幀放開；先量同樣幀數的閒置幀時間
 //   ok.LiveBody set <key> <value>                 改一次並放開（開關、骨架種類）
 //   ok.LiveBody keep | diff                       記下身體材質的所有數值與貼圖像素；之後（重新開卡後）再讀一次比最大誤差
-//   ok.LiveBody pick <n> | open <n>               目前這個選單的第 n 項：即時穿上，或走重開卡的舊路（給前者對照）
 //   ok.LiveBody reopen                            重新開現在的工作卡
 static FAutoConsoleCommand LiveBodyCmd(TEXT("ok.LiveBody"),
 	TEXT("ok.LiveBody drag <key> <from> <to> <frames> | set <key> <value> | keep | diff | reopen: tests of the reader's live body edits"),
@@ -173,18 +180,6 @@ static FAutoConsoleCommand LiveBodyCmd(TEXT("ok.LiveBody"),
 				UE_LOG(LogTemp,Display,TEXT("OK live body reopen: done"));
 				return false;
 			}),.5f);
-			return;
-		}
-		if((Args[0]==TEXT("pick")||Args[0]==TEXT("open"))&&Args.Num()>1)
-		{
-			// Item n of the picker up now: worn live, or the way that opens her again (what the first is compared with).
-			const int32 N=FCString::Atoi(*Args[1]);
-			if(G->bAppearanceBusy||!G->AppearanceItems.IsValidIndex(N)){UE_LOG(LogTemp,Display,TEXT("OK live body pick: no item %d of %d"),N,G->AppearanceItems.Num());return;}
-			const FString Item=G->AppearanceItems[N]->GetStringField(TEXT("key")),Target=G->AppearanceTargetKey;
-			if(Args[0]==TEXT("open")){G->ApplyAppearanceItem(Item);return;}
-			const bool bStarted=G->PreviewActor->PickLiveBody(UKKGameRoot::Get()->Root,FPaths::ProjectSavedDir()/TEXT("AppearanceEditor/cache"),Target,Item,
-				[Target,Item](AKKPreviewActor&,bool bWorn){UE_LOG(LogTemp,Display,TEXT("OK live body pick: %s %s worn=%d"),*Target,*Item,bWorn);});
-			if(!bStarted)UE_LOG(LogTemp,Display,TEXT("OK live body pick: %s %s not started"),*Target,*Item);
 			return;
 		}
 		if(Args[0]==TEXT("set")&&Args.Num()>2)
