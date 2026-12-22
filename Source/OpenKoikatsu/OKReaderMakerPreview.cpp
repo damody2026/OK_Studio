@@ -166,7 +166,23 @@ void UOKReaderScreen::CompactMakerRight(UDreamWidget* Node)
 		float Height = Style.RightControlHeight;
 		if (Control->Toggle) Height = Style.RightToggleHeight;
 		else if (!Control->Header && !Control->Button && !Control->Slider && !Control->Choice && !Control->Input
-			&& !Control->Spin && !Control->Radio && !Control->List) Height = Style.RightCaptionHeight;
+			&& !Control->Spin && !Control->Radio && !Control->List)
+		{
+			Height = Style.RightCaptionHeight;
+			// One line, smaller if it must: in KK's 192-wide panel 「主光水平角（0 鏡頭方向、正值往右）」 wrapped to two in this
+			// 20-high row and ran over the 「燈光」 heading above it (2026-12-22).
+			if (UDreamText* Text = Control->Label ? Cast<UDreamText>(Control->Label->GetVisual()) : nullptr)
+			{
+				Text->SetAutoWrapText(false);
+				Text->SetOverflowType(EDreamUITextOverflowType::Ellipsis);
+				Text->SetBestFit(true);
+				Text->SetBestFitMinSize(8.f);
+				// The text's box is the whole row (its own alignment centres it): centred by the slot, the box was as high as
+				// the size last drawn, and a caption once shrunk for a long 中文 stayed small when 原文 was a short one.
+				if (UDreamPanelSlot* TextSlot = Control->Label->GetPanelSlot())
+					TextSlot->SetVerticalAlignment(EDreamPanelVerticalAlignment::Fill);
+			}
+		}
 		if (Height <= 0.f) return;
 		// A field's hint on one line cut with "...": in the 24-high row 「搜尋（名稱或編號，空格隔開多個詞）」 wrapped to
 		// two lines over the buttons above it and the drop-down under it.
