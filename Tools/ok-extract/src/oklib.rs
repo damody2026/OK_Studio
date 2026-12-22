@@ -925,8 +925,12 @@ pub fn ensure_library(game: &Path) -> Result<bool, String> {
         if store.mode == Mode::Replay && crate::gamefs::normalize(&store.dir) == crate::gamefs::normalize(game)
             && crate::gamefs::serves_from_library(game) { return Ok(true); }
     }
+    let t = std::time::Instant::now();
     activate(game, Mode::Replay)?;
+    let store_ms = t.elapsed().as_secs_f64() * 1e3;
     crate::gamefs::activate(crate::gamefs::Mode::Replay, game, game)?;
+    if crate::profile_enabled() { crate::profile::line(format!("ok-extract: PROFILE library switch to {}: store {store_ms:.1}ms, file gateway {:.1}ms",
+        game.display(), t.elapsed().as_secs_f64() * 1e3 - store_ms)); }
     Ok(true)
 }
 

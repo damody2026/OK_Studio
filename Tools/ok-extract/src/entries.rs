@@ -364,11 +364,22 @@ fn learn_state_nodes(game_root: &Path, zip: Option<&Path>, entry: &ListEntry, sh
 /// `meshes_for_entry_shake` then takes the helper's result (waiting if it is still running) when its memo key is the
 /// one predicted, and extracts itself otherwise. A wrong prediction only costs the helper's work.
 pub(crate) fn prefetch_entries(game_root: &Path, items: Vec<(Option<PathBuf>, ListEntry, bool)>) {
+    prefetch_entries_with(game_root, items, std::env::var_os("OK_BG_PREFETCH").is_some())
+}
+
+/// `prefetch_entries`; `background_helpers`: a background open gets helpers too (`OK_BG_PREFETCH=1`).
+fn prefetch_entries_with(game_root: &Path, items: Vec<(Option<PathBuf>, ListEntry, bool)>, background_helpers: bool) {
     clear_entry_prefetch();
     if crate::material_editor::maker_renderer_defaults_requested() {
         return;
     }
     if items.is_empty() || std::env::var_os("OK_NO_ENTRY_PREFETCH").is_some() { return; }
+    // **A background open gets no helpers** (2026-12-22). It is speculative and nobody waits for it -- but when the
+    // user clicks the next card it must get out of the way, and it can only leave once its helpers have handed back
+    // what they hold (they read through this open's view, so they cannot be cut loose). An item in flight cannot be
+    // stopped: 拾光 waited 2.4 s for two big bundles a preempted clothing warm-up's helpers were decoding. Without
+    // helpers the background open leaves at its own next check. `OK_BG_PREFETCH=1` gives it helpers again.
+    if thread_is_background() && !background_helpers { return; }
     let states = crate::unity::clothes_states();
     let requested = crate::unity::requested_clothes_states();
     let switches = crate::profile::snapshot();
@@ -1072,7 +1083,7 @@ mod background_prefetch_tests {
                 main_data: "p_ok_bg_prefetch_test".into(), ..Default::default() };
             set_thread_background(true);
             FOREGROUND_OPENS.fetch_add(1, SeqCst);
-            prefetch_entries(&root, vec![(None, entry, true)]);
+            prefetch_entries_with(&root, vec![(None, entry, true)], true);
             let slots: Vec<PrefetchSlot> = ENTRY_PREFETCH.with(|c| c.borrow().as_ref().map(|s| s.values().cloned().collect()).unwrap_or_default());
             assert_eq!(slots.len(), 1, "the item was handed to a helper");
             let answer = {
@@ -1084,6 +1095,24 @@ mod background_prefetch_tests {
             clear_entry_prefetch();
             set_thread_background(false);
             assert_eq!(answer, Some(false), "a background helper must not decode while a foreground open waits");
+        }).join().unwrap();
+    }
+
+    /// **A background open gets no prefetch helpers at all** (2026-12-22): an item a helper is decoding cannot be
+    /// stopped, and a preempted open waits for it (拾光 2.4 s). Reverse: drop the early return for a background
+    /// thread -- the item is handed to a helper and a slot appears.
+    #[test]
+    fn a_background_open_starts_no_helpers() {
+        std::thread::spawn(|| {
+            let root = std::env::temp_dir().join("ok_bg_prefetch_test_no_game");
+            let entry = ListEntry { category_no: 105, id: 2, name: "x".into(), main_ab: "chara/ok_bg_prefetch_test.unity3d".into(),
+                main_data: "p_ok_bg_prefetch_test_2".into(), ..Default::default() };
+            set_thread_background(true);
+            prefetch_entries_with(&root, vec![(None, entry, true)], false);
+            let slots = ENTRY_PREFETCH.with(|c| c.borrow().as_ref().map_or(0, |s| s.len()));
+            clear_entry_prefetch();
+            set_thread_background(false);
+            assert_eq!(slots, 0, "a background open must not hand items to helpers");
         }).join().unwrap();
     }
 }
