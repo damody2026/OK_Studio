@@ -827,9 +827,14 @@ int32_t ok_session_place_live_eyes(OkSession* s, const void* face);
 // A face or body setting without the model loaded again (looks.rs): the card's head and body opened alone; what of them
 // `live` draws differently (`now` keeps only those parts, indices[k] the live index of its part k; -1: to be loaded);
 // their looks taken over into `live`.
-int32_t ok_session_open_looks(const char* game, const char* card, int32_t outfit, const uint8_t* states, OkSession** out, char* err, int32_t err_cap);
-int32_t ok_session_look_changes(const OkSession* live, OkSession* now, int32_t face_only, int32_t* indices, int32_t capacity, char* err, int32_t err_cap);
+int32_t ok_session_open_looks(const char* game, const char* card, int32_t outfit, const uint8_t* states, int32_t scope, OkSession** out, char* err, int32_t err_cap);
+int32_t ok_session_look_changes(const OkSession* live, OkSession* now, int32_t scope, int32_t* indices, int32_t capacity, char* err, int32_t err_cap);
 void ok_session_take_looks(OkSession* live, const OkSession* now, const int32_t* indices, int32_t count);
+// Another head on the character on screen: whether only it differs (0), `now` cut down to it (any thread), put on her (its
+// parts come last; gone[]: the numbers of those that are no more, their count returned, -1 not possible).
+int32_t ok_session_head_fits(const OkSession* live, OkSession* now, int32_t face_only, char* err, int32_t err_cap);
+int32_t ok_session_head_keep(OkSession* now, char* err, int32_t err_cap);
+int32_t ok_session_head_take(OkSession* live, OkSession* now, int32_t* gone, int32_t capacity, char* err, int32_t err_cap);
 int32_t ok_session_store_live_face(OkSession* s, const void* face, int32_t part, const uint8_t* png, int64_t length);
 int32_t ok_session_set_iris_small(OkSession* s, float rate);
 int32_t ok_session_set_pupil_scale(OkSession* s, float scale);

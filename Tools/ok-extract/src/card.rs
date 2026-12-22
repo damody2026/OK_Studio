@@ -1166,14 +1166,16 @@ impl PngDictionaryCache {
         Some(pngs)
     }
 }
-fn read_png_dictionary(bytes:&[u8])->Option<PngDictionary>{
+fn read_png_dictionary(bytes:&[u8])->Option<PngDictionary>{read_png_dictionary_of(bytes,None)}
+/// `only`: the pictures asked for, the others left out.
+fn read_png_dictionary_of(bytes:&[u8],only:Option<&std::collections::HashSet<i64>>)->Option<PngDictionary>{
     let value=rmpv::decode::read_value_ref(&mut Cursor::new(bytes)).ok()?;
     let rmpv::ValueRef::Map(dict)=value else{return None};
     let mut pngs=std::collections::HashMap::new();
     for(key,value)in &dict{
         let id=match key{rmpv::ValueRef::Integer(id)=>id.as_i64(),_=>None};
         let bytes=match value{rmpv::ValueRef::Binary(bytes)=>Some(*bytes),rmpv::ValueRef::String(text)=>Some(text.as_bytes()),_=>None};
-        if let(Some(id),Some(bytes))=(id,bytes){if bytes.starts_with(b"\x89PNG"){pngs.insert(id,bytes);}}
+        if let(Some(id),Some(bytes))=(id,bytes){if bytes.starts_with(b"\x89PNG")&&only.is_none_or(|o|o.contains(&id)){pngs.insert(id,bytes);}}
     }
     // Last valid PNG for a duplicate ID wins, as before. Only final values
     // acquire ownership; bindings to one ID share the same immutable PNG.
@@ -1233,8 +1235,6 @@ fn parse_material_editor_textures_cached(plugin:&Value,dictionary:Option<&[u8]>,
     let Some(dict_bin) = dictionary.or_else(||map_get(inner, "TextureDictionary").and_then(|v| v.as_slice())) else {
         return;
     };
-    let pngs=if let Some(cache)=cache{cache.read(dict_bin)}else{read_png_dictionary(dict_bin).map(std::sync::Arc::new)};
-    let Some(pngs)=pngs else{return};
     let Some(list_bin) = map_get(inner, "MaterialTexturePropertyList").and_then(|v| v.as_slice())
     else {
         return;
@@ -1245,6 +1245,17 @@ fn parse_material_editor_textures_cached(plugin:&Value,dictionary:Option<&[u8]>,
     let Some(arr) = list_val.as_array() else {
         return;
     };
+    // Her head and body alone (looks.rs) wear the character's own pictures (ObjectType 4): those of her clothes, hair and
+    // accessories are not decoded: a picture with a gamma chunk is encoded again (`read_png_dictionary`).
+    let hers:Option<std::collections::HashSet<i64>>=crate::looks::only_her().then(||arr.iter()
+        .filter(|item|map_get(item,"ObjectType").and_then(|x|x.as_i64()).unwrap_or(0)==4)
+        .filter_map(|item|map_get(item,"TexID").and_then(|x|x.as_i64())).collect());
+    let pngs=match (hers,cache){
+        (Some(hers),_)=>read_png_dictionary_of(dict_bin,Some(&hers)).map(std::sync::Arc::new),
+        (None,Some(cache))=>cache.read(dict_bin),
+        (None,None)=>read_png_dictionary(dict_bin).map(std::sync::Arc::new),
+    };
+    let Some(pngs)=pngs else{return};
     let texture_diagnostics=std::env::var("OK_ME_TEX_DIAG").as_deref()==Ok("1");
     for item in arr {
         let Some(tex_id) = map_get(item, "TexID").and_then(|x| x.as_i64()) else {
@@ -2660,6 +2671,8 @@ pub(crate) fn card_file_bytes(path: &Path) -> std::io::Result<std::sync::Arc<Vec
     Ok(bytes)
 }
 
+/// Marks the outfit number of a parse made for her looks alone.
+const LOOKS_PARSE: i32 = 1 << 24;
 pub fn parse_card_outfit(path: &Path, outfit: i32) -> Result<CardInfo, String> {let _spot=crate::profile::spot("parse_card_outfit");
     // The same card file opened again (every outfit and garment state of a conversion, a reader switching outfits):
     // read and parsed once while its length and time stay the same. The Studio state is applied to each copy.
@@ -2671,13 +2684,14 @@ pub fn parse_card_outfit(path: &Path, outfit: i32) -> Result<CardInfo, String> {
     // (星街彗星, March 7th, 兔田佩克拉; 2026-12-22).
     let read = card_stamp(path).and_then(|s| LAST_ALL.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
         .filter(|(k, _)| *k == s).and_then(|(_, all)| all.iter().find(|(o, _)| *o == outfit).map(|(_, info)| info.clone())));
-    let hit = read.or_else(|| stamp.as_ref().and_then(|key| PARSED.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, _)| k == key).map(|(_, info)| info.clone())));
+    let hit = read.or_else(|| stamp.as_ref().and_then(|key| PARSED.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, _)| k == key || (crate::looks::only_her() && (&k.0, k.1, k.2, k.3) == (&key.0, key.1, key.2, key.3 | LOOKS_PARSE))).map(|(_, info)| info.clone())));
     let mut info = match hit {
         Some(info) => info,
         None => {
             let data = crate::gamefs::read(path).map_err(|e| format!("read card: {e}"))?;
             let info = parse_card_bytes_mode(&data, outfit, true)?;
-            if let Some(key) = stamp {
+            // (A looks open's parse lacks her clothes' pictures: no other open may take it.)
+            if let Some(key) = stamp.map(|(p, len, time, o)| (p, len, time, if crate::looks::only_her() { o | LOOKS_PARSE } else { o })) {
                 let mut parsed = PARSED.lock().unwrap_or_else(|e| e.into_inner());
                 if parsed.len() >= 8 { parsed.remove(0); }
                 parsed.push((key, info.clone()));

@@ -498,10 +498,15 @@ public:
 	// For AKKPreviewActor's live face (KKPreviewLiveFace.cpp), on the game thread.
 	OkSession* RawForLiveFace() const { return Handle.Get(); }
 	/** Her head and body of a card alone, as Open opens them (looks.rs): what a face or body setting can change. */
-	bool OpenLooks(const FString& GameRoot, const FString& CardPath, int32 Outfit, FString& OutError, const uint8* Clothes);
+	bool OpenLooks(const FString& GameRoot, const FString& CardPath, int32 Outfit, FString& OutError, const uint8* Clothes, int32 Scope);
 	/** `Now` (from OpenLooks) keeps the parts this session draws differently; Indices: theirs here. False: she has to be loaded. */
-	bool LookChanges(FOkSession& Now, bool bFaceOnly, TArray<int32>& Indices, FString& Why) const;
+	bool LookChanges(FOkSession& Now, int32 Scope, TArray<int32>& Indices, FString& Why) const;
 	void TakeLooks(const FOkSession& Now, const TArray<int32>& Indices);
+	/** When LookChanges says no: whether only her head is another. HeadKeep cuts `this` down to its head (any thread), HeadTake
+	    puts it on `this`: its parts come last, Gone are the numbers of those that are no more. */
+	bool HeadFits(FOkSession& Now, bool bFaceOnly, FString& Why) const;
+	bool HeadKeep(FString& Why);
+	bool HeadTake(FOkSession& Now, TArray<int32>& Gone, FString& Why);
 	bool SetIrisSmall(float Rate);
 	/** Her pupils drawn Scale times as large; 1 is as on her card. */
 	bool SetPupilScale(float Scale);

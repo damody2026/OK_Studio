@@ -331,6 +331,8 @@ public:
 	FString ControlPath(const UOKDreamControl* C) const;
 	// Every shown control, path per line (ok.ReaderScreen controls).
 	void ListControls(FOutputDevice& Out,const FString& Filter) const;
+	// The controls a mouse reaches now: where each is on ui_screenshot's picture ("x y w h  path"), so a script can click it.
+	void ListPlaces(FOutputDevice& Out,const FString& Filter) const;
 	// One line of what the screen and the controller hold and of the live textures (ok.ReaderScreen resources): run it
 	// after each card of a long session to see whether anything only grows.
 	void ListResources(FOutputDevice& Out) const;

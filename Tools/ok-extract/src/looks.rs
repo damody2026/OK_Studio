@@ -9,7 +9,7 @@
 use crate::session::{OkSession, SessionPart};
 use std::cell::Cell;
 
-thread_local! { static ONLY: Cell<bool> = const { Cell::new(false) }; }
+thread_local! { static ONLY: Cell<bool> = const { Cell::new(false) }; static HAIR: Cell<bool> = const { Cell::new(false) }; }
 /// Whether this thread's open wants her head and body only.
 thread_local! { static STEPS: std::cell::RefCell<(Option<std::time::Instant>, String)> = const { std::cell::RefCell::new((None, String::new())) }; }
 /// Where a looks open's time goes: named steps of the opening thread, one log line at the end (`done`).
@@ -24,11 +24,18 @@ pub(crate) fn done() {
     if only() { STEPS.with(|s| { let mut s = s.borrow_mut(); s.0 = None; crate::ok_log!("ok-extract: LOOKS open steps (ms):{}", std::mem::take(&mut s.1)); }); }
 }
 pub(crate) fn only() -> bool { ONLY.with(Cell::get) }
-pub(crate) struct Scope(bool);
-impl Scope { pub fn begin() -> Self { Scope(ONLY.with(|o| o.replace(true))) } }
-impl Drop for Scope { fn drop(&mut self) { ONLY.with(|o| o.set(self.0)); } }
+/// Not her hair and accessories either. An edit that colours her hair from a face or body page (`Asked::WithHair`) wants them too.
+pub(crate) fn only_her() -> bool { only() && !HAIR.with(Cell::get) }
+pub(crate) struct Scope(bool, bool);
+impl Scope { pub fn begin(hair: bool) -> Self { Scope(ONLY.with(|o| o.replace(true)), HAIR.with(|o| o.replace(hair))) } }
+impl Drop for Scope { fn drop(&mut self) { ONLY.with(|o| o.set(self.0)); HAIR.with(|o| o.set(self.1)); } }
+/// What an edit was of, and so what is compared. The numbers are the reader's (`ok_session_open_looks`, OKGalleryLooks.cpp).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Asked { Her = 0, Face = 1, WithHair = 2 }
+impl Asked { pub fn of(n: i32) -> Self { match n { 1 => Asked::Face, 2 => Asked::WithHair, _ => Asked::Her } } }
 
-fn of_her(part: &SessionPart) -> bool { !["clothes", "acc", "hair"].iter().any(|r| part.role.starts_with(r)) }
+fn of_hair(part: &SessionPart) -> bool { part.role.starts_with("hair") || part.role.starts_with("acc") }
+fn of_her(part: &SessionPart) -> bool { !["clothes", "acc", "hair", RETIRED].iter().any(|r| part.role.starts_with(r)) }
 
 /// The fields of a part that are how it looks: compared, and taken over. Every other field is its shape (`SHAPE`);
 /// `every_field_is_a_look_or_a_shape` keeps the two lists complete.
@@ -65,7 +72,12 @@ fn shape_differs(a: &SessionPart, b: &SessionPart) -> Option<&'static str> {
     if a.rest_positions.len() != b.rest_positions.len() { return Some("vertices"); }
     if a.eye_draw.is_some() != b.eye_draw.is_some() || a.iris_runtime.is_some() != b.iris_runtime.is_some() { return Some("eye"); }
     if a.iris_runtime.is_none() && a.uvs != b.uvs { return Some("uvs"); }
-    // Another program or blend is another material, which only a load builds.
+    material_differs(a, b)
+}
+/// What `shape_differs` calls the mesh itself.
+const MESH: [&str; 3] = ["indices", "vertices", "uvs"];
+/// Another program or blend is another material, which only a load builds.
+fn material_differs(a: &SessionPart, b: &SessionPart) -> Option<&'static str> {
     if a.shader_kind != b.shader_kind { return Some("shader_kind"); }
     (a.blend != b.blend).then_some("blend")
 }
@@ -89,12 +101,12 @@ fn keep_clothes_mask(now: &mut SessionPart, live: &SessionPart) {
 }
 
 /// The parts of `live` that `now` draws differently, as (index in live, index in now); or why she has to be loaded.
-/// `face_only`: the edit was of her face, so her body is not asked about. An OK card can have been shown with the body its own
+/// `Asked::Face`: the edit was of her face, so her body is not asked about. An OK card can have been shown with the body its own
 /// pack holds, and the edited card opens with the installation's: another mesh, which this edit has nothing to do with
 /// (klara.png, 8387 and 8302 vertices, 2026-12-23).
-pub(crate) fn changes(live: &OkSession, now: &mut OkSession, face_only: bool) -> Result<Vec<(usize, usize)>, String> {
+pub(crate) fn changes(live: &OkSession, now: &mut OkSession, asked: Asked) -> Result<Vec<(usize, usize)>, String> {
     if (live.sex, live.type_bone, live.nip_stand_rate) != (now.sex, now.type_bone, now.nip_stand_rate) { return Err("her bones are others".into()); }
-    let of_her = |p: &SessionPart| of_her(p) && !(face_only && p.role == "body");
+    let of_her = |p: &SessionPart| match asked { Asked::Her => of_her(p), Asked::Face => of_her(p) && p.role != "body", Asked::WithHair => of_her(p) || of_hair(p) };
     let mut left: Vec<usize> = (0..live.parts.len()).filter(|i| of_her(&live.parts[*i])).collect();
     let mut found = Vec::new();
     for (index, part) in now.parts.iter_mut().enumerate().filter(|(_, p)| of_her(p)) {
@@ -105,7 +117,16 @@ pub(crate) fn changes(live: &OkSession, now: &mut OkSession, face_only: bool) ->
         let was = &live.parts[mine];
         if part.role == "body" { keep_clothes_mask(part, was); }
         let part = &*part;
-        if let Some(what) = shape_differs(was, part) { return Err(format!("{} {}: other {what}", part.role, part.name)); }
+        // Her body can be another mesh although no setting changes it: an OK card is shown with the one its own pack holds, and
+        // the edited card opens with the installation's (klara.png). The pictures lie on it the same way: hers stays, drawn as
+        // the edited card says (the reader puts another program's material in the place of hers).
+        // Another program is another material in the place of hers, for her hair and accessories too (C050.png: a pigtail of the
+        // pack is drawn by another one than the installation's). A head goes the way of another head (`head_fits`).
+        let shape = shape_differs(was, part).unwrap_or("");
+        let other_mesh = part.role == "body" && MESH.contains(&shape);
+        let other_program = shape == "shader_kind" && (part.role == "body" || of_hair(part));
+        if other_mesh { crate::ok_log!("ok-extract: LOOKS her body mesh is kept ({} vertices, program {:?}; the edited card opens with {}, {:?})", was.rest_positions.len(), was.shader_kind, part.rest_positions.len(), part.shader_kind); }
+        if let Some(what) = if other_mesh || other_program { (was.blend != part.blend).then_some("blend") } else { shape_differs(was, part) } { return Err(format!("{} {}: other {what}", part.role, part.name)); }
         let Some(what) = same_fields(was, part).or_else(|| eyes_differ(was, part)) else { continue };
         crate::ok_log!("ok-extract: LOOKS {} {} differs from {what}", part.role, part.name);
         found.push((mine, index));
@@ -131,6 +152,115 @@ pub(crate) fn take(live: &mut OkSession, now: &OkSession, changed: &[(usize, usi
     crate::live_face::attach(live);
 }
 
+/// The bones of the character on screen, for parts to be built beside her.
+pub(crate) fn rig(live: &OkSession) -> Option<std::sync::Arc<Vec<crate::skel_export::ExportBone>>> { live.skel_export.as_ref().map(|e| std::sync::Arc::new(e.bones.clone())) }
+/// `export` on that rig: her list of bones in her order, placed as this card places them. An OK card can be shown with the body its
+/// own pack holds, which has bones the installation's lacks (klara.png, 715 and 710): a renderer built for one list is refused by
+/// the skeleton made of the other. A bone her rig does not have hands its vertices to the nearest one above it that it has.
+pub(crate) fn on_rig(export: &mut crate::skel_export::SkelExport, rig: &[crate::skel_export::ExportBone]) {
+    if export.bones.len() == rig.len() && export.bones.iter().zip(rig).all(|(a, b)| a.name == b.name && a.parent == b.parent) { return; }
+    let at: std::collections::HashMap<&str, usize> = rig.iter().enumerate().rev().map(|(i, b)| (b.name.as_str(), i)).collect();
+    let mut lacking = std::collections::BTreeSet::new();
+    let map: Vec<u16> = (0..export.bones.len()).map(|i| {
+        let mut up = i;
+        loop {
+            if let Some(&k) = at.get(export.bones[up].name.as_str()) { return k as u16; }
+            lacking.insert(export.bones[i].name.clone());
+            match usize::try_from(export.bones[up].parent) { Ok(p) if p != up => up = p, _ => return 0 }
+        }
+    }).collect();
+    for part in &mut export.part_bone_idx { for v in part { for b in v { if let Some(&k) = map.get(*b as usize) { *b = k; } } } }
+    let old: std::collections::HashMap<String, crate::skel_export::ExportBone> = export.bones.drain(..).map(|b| (b.name.clone(), b)).collect();
+    export.bones = rig.iter().map(|b| { let mut own = b.clone(); if let Some(o) = old.get(&b.name) {
+        (own.rest_pos, own.rest_rot, own.rest_scl) = (o.rest_pos, o.rest_rot, o.rest_scl);
+        (own.pose_pos, own.pose_rot, own.pose_scl) = (o.pose_pos, o.pose_rot, o.pose_scl);
+    } own }).collect();
+    export.name_to_idx = rig.iter().enumerate().map(|(i, b)| (b.name.clone(), i as u16)).collect();
+    crate::ok_log!("ok-extract: LOOKS built for her rig of {} bones (the card's has {}; not on hers: {lacking:?})", rig.len(), old.len());
+}
+
+// Another head (or a head part drawn by another program): its parts, its bones and its shape keys, on the character on
+// screen. The parts of the head before stay in their places, empty, so that nothing else changes its number; the new ones
+// come last. The rig is one list of bones for every head of the game (710 of 710 in the heads tried, 2026-12-23): her body,
+// hair, clothes and what moves them stay as they are, and follow the new head's bones by name.
+const RETIRED: &str = "retired";
+
+/// Whether only her head is another: anything else that differs has to be loaded.
+pub(crate) fn head_fits(live: &OkSession, now: &mut OkSession, face_only: bool) -> Result<(), String> {
+    if (live.sex, live.type_bone, live.nip_stand_rate) != (now.sex, now.type_bone, now.nip_stand_rate) { return Err("her bones are others".into()); }
+    if live.skel_export.is_none() { return Err("she has no rig".into()); }
+    if !now.parts.iter().any(|p| p.role == "head") { return Err("the card has no head".into()); }
+    now.rig_of = rig(live);
+    if face_only { return Ok(()); }
+    for part in now.parts.iter_mut().filter(|p| of_her(p) && p.role != "head") {
+        let Some(was) = live.parts.iter().find(|p| p.role == part.role && p.name == part.name) else { return Err(format!("{} {} is new", part.role, part.name)); };
+        if part.role == "body" { keep_clothes_mask(part, was); }
+        if let Some(what) = same_fields(was, part) { return Err(format!("her head and {} {} ({what}) are both others", part.role, part.name)); }
+    }
+    Ok(())
+}
+/// `now` cut down to its head, with what a renderer needs of it. No other session is read: any thread.
+pub(crate) fn head_keep(now: &mut OkSession) -> Result<(), String> {
+    now.skel_export = None;
+    now.ensure_skel_export();
+    let mut next = 0;
+    let retained: Vec<Option<usize>> = now.parts.iter().map(|p| (p.role == "head").then(|| { next += 1; next - 1 })).collect();
+    let none = crate::skel_export::PartExports { morphs: vec![], rest: vec![], normals: vec![], tangents: vec![], bone_idx: vec![] };
+    now.skel_export.as_mut().ok_or("the card has no rig")?.replace_part_exports(&retained, none)?;
+    now.parts.retain(|p| p.role == "head");
+    Ok(())
+}
+fn retire(part: &mut SessionPart) {
+    macro_rules! empty { ($($field:ident)*) => { $(part.$field = Default::default();)* } }
+    empty! { source_property source_renderer_names rest_positions positions rest_normals rest_tangents normals uvs uv2 uv3 uv4 vertex_colors
+        indices weights bone_idx bind_poses parent_bone rigid_follow_bone runtime_accessory mouth_patterns eye_patterns eyebrow_patterns
+        face_baseline_weights blend_shapes morph_idx morph_dxyz runtime_textures source_material shader_textures item_draw overtex_png
+        overtex2_png png alpha_mask hair_gloss detail_mask line_mask normal_map normal_detail normal_mask eye_draw iris_runtime }
+    part.name = String::new();
+    part.name_c = Default::default();
+    part.role = RETIRED.into();
+    part.role_c = std::ffi::CString::new(RETIRED).unwrap();
+    part.render_visible = false;
+}
+/// Her head becomes `now`'s (`head_keep`), which is left empty. The numbers of the parts that are no more.
+pub(crate) fn head_take(live: &mut OkSession, now: &mut OkSession) -> Result<Vec<usize>, String> {
+    let (hers, other) = (live.skel_export.as_ref().ok_or("she has no rig")?, now.skel_export.as_ref().ok_or("the head has no rig")?);
+    if hers.bones.len() != other.bones.len() || hers.bones.iter().zip(&other.bones).any(|(a, b)| a.name != b.name || a.parent != b.parent) {
+        return Err("the head has other bones".into());
+    }
+    let count = |e: &crate::skel_export::SkelExport| [e.part_morphs.len(), e.part_rest.len(), e.part_ref_normals.len(), e.part_ref_tangents.len(), e.part_bone_idx.len()];
+    if count(hers) != [live.parts.len(); 5] || count(other) != [now.parts.len(); 5] || now.parts.iter().any(|p| p.role != "head") { return Err("part exports do not match the parts".into()); }
+    let gone: Vec<usize> = (0..live.parts.len()).filter(|i| live.parts[*i].role == "head").collect();
+    let mut other = now.skel_export.take().unwrap();
+    let of_body: std::collections::HashSet<String> = live.body_rest.as_ref().map(|s| s.names.iter().map(|n| n.to_string()).collect()).unwrap_or_default();
+    let hers = live.skel_export.as_mut().unwrap();
+    for &i in &gone {
+        retire(&mut live.parts[i]);
+        hers.part_morphs[i].clear(); hers.part_rest[i].clear(); hers.part_ref_normals[i].clear(); hers.part_ref_tangents[i].clear(); hers.part_bone_idx[i].clear();
+    }
+    hers.part_morphs.append(&mut other.part_morphs);
+    hers.part_rest.append(&mut other.part_rest);
+    hers.part_ref_normals.append(&mut other.part_ref_normals);
+    hers.part_ref_tangents.append(&mut other.part_ref_tangents);
+    hers.part_bone_idx.append(&mut other.part_bone_idx);
+    for (to, from) in hers.bones.iter_mut().zip(other.bones) { if !of_body.contains(&from.name) { *to = from; } }
+    live.parts.append(&mut now.parts);
+    crate::assign_draw_layers(&mut live.parts);
+    live.head_rest = now.head_rest.take();
+    live.head_skel = now.head_skel.take();
+    live.head_keys = std::mem::take(&mut now.head_keys);
+    live.head_shaped = now.head_shaped.take();
+    live.head_full_rest = now.head_full_rest.take();
+    live.head_full_posed = now.head_full_posed.take();
+    live.eye_look_config = now.eye_look_config.take();
+    live.eye_look_runtime = None;
+    live.face_runtime.iris_base_settings.clear();
+    live.acc_cache = Default::default();
+    live.cover_ready = None;
+    crate::live_face::attach(live);
+    Ok(gone)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,7 +278,10 @@ mod tests {
     }
 
     fn open(card: &std::path::Path, looks: bool) -> OkSession {
-        let _looks = looks.then(Scope::begin);
+        let _looks = looks.then(|| Scope::begin(false));
+        open_as_asked(card)
+    }
+    fn open_as_asked(card: &std::path::Path) -> OkSession {
         let (g, p) = (std::ffi::CString::new(crate::test_support::game_path("").to_string_lossy().as_ref()).unwrap(),
             std::ffi::CString::new(card.to_string_lossy().as_ref()).unwrap());
         let (mut out, mut err) = (std::ptr::null_mut(), vec![0i8; 2048]);
@@ -162,6 +295,130 @@ mod tests {
         ("mole", 0), ("mole_layout", 1), ("lipline", 0), ("nose", 1), ("face_detail", 1), ("eyebrow", 3), ("eyeline_up", 2), ("eyeline_down", 1),
         ("eye_white", 0), ("eye_hi_up", 2), ("eye_hi_down", 1), ("pupil0", 4), ("gradation1", 1), ("body_detail", 1), ("sunburn", 1), ("nipple", 1),
         ("underhair", 2), ("bodypaint0", 3), ("bodypaint_layout0", 1)];
+
+    /// **Her hair coloured from her brows is her opened with that hair**, hair and accessories too. `OK_LIVE_CARDS`,
+    /// `OK_TEST_GAME_ROOT`. Reverse: `OK_LOOKS_REVERSE=1` takes nothing over.
+    #[test]
+    #[ignore = "opens local character cards (OK_LIVE_CARDS, OK_TEST_GAME_ROOT)"]
+    fn hair_coloured_from_a_face_page_is_the_card_opened_with_it() {
+        crate::live_face::set_keep(true);
+        std::env::set_var("OK_NO_VIEW_MEMO", "1"); std::env::set_var("OK_NOCACHE", "1");
+        let reverse = std::env::var_os("OK_LOOKS_REVERSE").is_some();
+        let scratch = std::env::temp_dir().join(format!("ok-hair-{}.png", std::process::id()));
+        let with_hair = |p: &std::path::Path| { let _looks = Scope::begin(true); open_as_asked(p) };
+        let (mut wrong, mut moved, mut coloured) = (0, 0, 0);
+        for card in std::fs::read_to_string(std::env::var("OK_LIVE_CARDS").unwrap()).unwrap().lines().map(str::trim).filter(|l| !l.is_empty()) {
+            // As the reader has her after any edit: opened from the installation.
+            std::fs::write(&scratch, crate::oklib::strip_ok_chunks(&std::fs::read(card).unwrap()).unwrap()).unwrap();
+            // (OK_LOOKS_PACK=1: as the card's own pack shows her, before any edit.)
+            let pack = std::env::var_os("OK_LOOKS_PACK").is_some();
+            let mut live = open(if pack { std::path::Path::new(card) } else { &scratch }, false);
+            let same = if pack { Ok(Vec::new()) } else { changes(&live, &mut with_hair(&scratch), Asked::WithHair) };
+            println!("HAIR {card}: unchanged {same:?}");
+            wrong += usize::from(same != Ok(Vec::new()));
+            // Her brows another colour first: cards often have them in her hair's already.
+            let bytes = std::fs::read(&scratch).unwrap();
+            let edits: Vec<_> = [0.8, 0.2, 0.3].iter().enumerate().map(|(i, v)| serde_json::json!({ "key": format!("face.eyebrowColor.{i}"), "value": v })).collect();
+            let bytes = crate::appearance::live_test_apply(&bytes, &edits).unwrap();
+            for op in ["eyebrow_to_hair_and_underhair", "eyebrow_from_hair", "underhair_to_hair_and_eyebrow"] {
+                std::fs::write(&scratch, crate::appearance::live_test_op(&bytes, op).unwrap()).unwrap();
+                let began = std::time::Instant::now();
+                let mut now = with_hair(&scratch);
+                let took = began.elapsed().as_secs_f64() * 1000.;
+                let found = match changes(&live, &mut now, Asked::WithHair) { Ok(f) => f, Err(e) => { println!("HAIR {card} {op}: to be loaded: {e}"); wrong += 1; continue } };
+                let names: Vec<_> = found.iter().map(|(i, _)| format!("{} {}", live.parts[*i].role, live.parts[*i].name)).collect();
+                if !reverse { take(&mut live, &now, &found); }
+                let left = changes(&live, &mut open(&scratch, false), Asked::WithHair);
+                println!("HAIR {card} {op}: {took:.0} ms, {names:?}, left {left:?}");
+                moved += usize::from(!found.is_empty()); wrong += usize::from(left != Ok(Vec::new()));
+                coloured += found.iter().filter(|(i, _)| of_hair(&live.parts[*i])).count();
+            }
+        }
+        let _ = std::fs::remove_file(&scratch);
+        println!("HAIR moved={moved} hair parts coloured={coloured} wrong={wrong}");
+        assert!(coloured > 0, "no hair changed colour: these cards cannot tell (Material Editor colours)");
+        if reverse { assert!(wrong > 0, "the comparison cannot tell"); } else { assert_eq!(wrong, 0); }
+    }
+
+    /// **Her with another head put on is her opened with that head.** Three heads of the installation's mods and the stock one after
+    /// another on each card of `OK_LIVE_CARDS`: every part (what it is drawn with, its mesh, where it stands) and every bone against
+    /// a full open. Reverse: `OK_LOOKS_REVERSE=1` puts none on -- every head must differ.
+    #[test]
+    #[ignore = "opens local character cards (OK_LIVE_CARDS, OK_TEST_GAME_ROOT)"]
+    fn another_head_is_the_card_opened_with_it() {
+        let game = std::env::var("OK_TEST_GAME_ROOT").expect("OK_TEST_GAME_ROOT");
+        let library = std::path::PathBuf::from(std::env::var("OK_BASE_LIBRARY").expect("OK_BASE_LIBRARY"));
+        crate::live_face::set_keep(true);
+        std::env::set_var("OK_NOCACHE", "1");
+        let reverse = std::env::var_os("OK_LOOKS_REVERSE").is_some();
+        let scratch = std::env::temp_dir().join(format!("ok-head-{}.png", std::process::id()));
+        let far = |a: &[[f32; 3]], b: &[[f32; 3]]| if a.len() != b.len() { f32::MAX } else { a.iter().zip(b).flat_map(|(a, b)| (0..3).map(move |i| (a[i] - b[i]).abs())).fold(0., f32::max) };
+        let (mut wrong, mut compared) = (0, 0);
+        for card in std::fs::read_to_string(std::env::var("OK_LIVE_CARDS").unwrap()).unwrap().lines().map(str::trim).filter(|l| !l.is_empty()) {
+            let bytes = std::fs::read(card).unwrap();
+            let write = |b: &[u8]| std::fs::write(&scratch, crate::oklib::strip_ok_chunks(b).unwrap()).unwrap();
+            write(&bytes);
+            // OK_LOOKS_PACK=1: she is on screen as the OK card's own pack makes her (another body, another list of bones): then only
+            // her head is asked about.
+            let pack = std::env::var_os("OK_LOOKS_PACK").is_some();
+            let mut live = if pack { open(std::path::Path::new(card), false) } else { open(&scratch, false) };
+            live.ensure_skel_export();
+            let (face, body) = (live.shape_face.clone(), live.shape_body.clone());
+            live.head_shaped = None; live.body_shaped = None; live.apply_shape(&body, &face);
+            // Hair and accessories fixed to a bone keep the place they were opened in; they are drawn moved as far as that bone has
+            // moved since (the reader's rigid sockets): so far, no more and no less.
+            let bones: Vec<Option<crate::pose::Mat4>> = live.parts.iter().map(|p| p.rigid_follow_bone.as_deref().and_then(|b| crate::bone_world(live.body_skel.as_ref(), live.head_skel.as_ref(), b))).collect();
+            println!("HEAD {card}: fixed head parts {:?}", live.parts.iter().filter(|p| p.role == "head" && p.rigid_follow_bone.is_some()).map(|p| p.name.clone()).collect::<Vec<_>>());
+            for nth in 0..4 {
+                let picked = if nth == 3 { crate::appearance::live_test_pick(&bytes, &library, "head", 0) } else { crate::appearance::live_test_pick_mod(&bytes, std::path::Path::new(&game), "head", nth) };
+                match picked { Ok(b) => write(&b), Err(e) => { println!("HEAD {card} #{nth}: not picked: {e}"); continue } }
+                let mut now = open(&scratch, true);
+                if let Err(e) = changes(&live, &mut now, Asked::Her).map(|_| ()).and(Err::<(), _>(String::new())).or_else(|_| head_fits(&live, &mut now, pack)) { println!("HEAD {card} #{nth}: to be loaded: {e}"); wrong += 1; continue; }
+                head_keep(&mut now).unwrap();
+                if !reverse { if let Err(e) = head_take(&mut live, &mut now) { println!("HEAD {card} #{nth}: to be loaded: {e}"); wrong += 1; continue; } }
+                let mut full = open(&scratch, false);
+                full.ensure_skel_export();
+                for s in [&mut live, &mut full] { s.head_shaped = None; s.body_shaped = None; s.apply_shape(&body, &face); }
+                let (mut differ, mut left) = (Vec::new(), live.parts.iter().enumerate().filter(|(_, p)| p.role != RETIRED).collect::<Vec<_>>());
+                for (at, n) in full.parts.iter().enumerate() {
+                    let Some(k) = left.iter().position(|(_, p)| p.role == n.role && p.name == n.name && p.indices == n.indices) else { differ.push(format!("{} {} is missing", n.role, n.name)); continue };
+                    let (i, p) = left.remove(k);
+                    if pack && p.role != "head" { continue; }
+                    // Her clothes' and hair's looks are not made here; where they stand is.
+                    let looks = if of_her(p) { shape_differs(p, n).or_else(|| same_fields(p, n)).or_else(|| eyes_differ(p, n)) } else { None };
+                    let carried = |from: &[[f32; 3]]| -> Vec<[f32; 3]> {
+                        let mut at = from.to_vec();
+                        if !of_her(p) { if let (Some(Some(was)), Some(is)) = (bones.get(i), p.rigid_follow_bone.as_deref().and_then(|b| crate::bone_world(live.body_skel.as_ref(), live.head_skel.as_ref(), b))) {
+                            crate::pose::apply_mat(&mut at, &crate::pose::mat_mul_pub(&is, &crate::pose::mat_inv_pub(was)));
+                        } }
+                        at
+                    };
+                    let off = far(&carried(&p.positions), &n.positions);
+                    let (a, b) = (live.skel_export.as_ref().unwrap(), full.skel_export.as_ref().unwrap());
+                    // (What a renderer was built from is only asked of the new head: the others keep theirs, which goes with the rig they were built on.)
+                    let drawn = if of_her(p) { far(&a.part_rest[i], &b.part_rest[at]) } else { 0. };
+                    if looks.is_some() || off > 2e-5 || drawn > 2e-5 || p.weights != n.weights || p.bone_idx != n.bone_idx || a.part_bone_idx[i].iter().flatten().map(|b| &a.bones[*b as usize].name).ne(b.part_bone_idx[at].iter().flatten().map(|k| &b.bones[*k as usize].name)) || p.mouth_patterns != n.mouth_patterns || p.eye_patterns != n.eye_patterns {
+                        differ.push(format!("{} {}: {looks:?} moved {off} drawn {drawn}", p.role, p.name));
+                    }
+                }
+                if pack { differ.retain(|d| d.starts_with("head ") || d.starts_with("bone")); left.retain(|(_, p)| p.role == "head"); }
+                differ.extend(left.iter().map(|(_, p)| format!("{} {} is left", p.role, p.name)));
+                let of_body: Vec<String> = full.body_rest.as_ref().map(|s| s.names.iter().map(|n| n.to_string()).collect()).unwrap_or_default();
+                for b in &full.skel_export.as_ref().unwrap().bones {
+                    if pack && of_body.contains(&b.name) { continue; }
+                    let Some(a) = live.skel_export.as_ref().unwrap().bones.iter().find(|a| a.name == b.name) else { differ.push(format!("bone {} is missing", b.name)); continue };
+                    let off = |a: &[f32], b: &[f32]| a.iter().zip(b).any(|(a, b)| (a - b).abs() > 1e-4);
+                    if a.name != b.name || off(&a.pose_pos, &b.pose_pos) || off(&a.pose_rot, &b.pose_rot) || off(&a.pose_scl, &b.pose_scl) || off(&a.rest_pos, &b.rest_pos) { differ.push(format!("bone {}", b.name)); }
+                }
+                println!("HEAD {card} #{nth}: {} parts, {} differ {:?}, sliders {}", full.parts.len(), differ.len(), &differ[..differ.len().min(8)], live.live_face.is_some());
+                compared += 1; wrong += usize::from(!differ.is_empty() || (!reverse && live.live_face.is_some() != full.live_face.is_some()));
+            }
+        }
+        let _ = std::fs::remove_file(&scratch);
+        println!("HEAD compared={compared} wrong={wrong}");
+        assert!(compared > 0);
+        if reverse { assert_eq!(wrong, compared, "the comparison cannot tell"); } else { assert_eq!(wrong, 0); }
+    }
 
     /// **Her looks taken over are those of the card opened in full.** For every card of `OK_LIVE_CARDS`: the unchanged card
     /// changes nothing; then each pick, one on top of another, is taken over and the session compared with a full open of
@@ -181,25 +438,30 @@ mod tests {
             let began = std::time::Instant::now();
             let mut live = open(path, false);
             let full = began.elapsed().as_secs_f64() * 1000.;
-            let same = changes(&live, &mut open(path, true), false);
+            let same = changes(&live, &mut open(path, true), Asked::Her);
             let mask = |s: &OkSession| s.parts.iter().find(|p| p.role == "body").map(|p| (p.alpha_mask.as_ref().map(Vec::len), p.blend.clone()));
-            println!("LOOKS {card}: two full opens {:?}, masks {:?} {:?} {:?}", changes(&live, &mut open(path, false), false), mask(&live), mask(&open(path, false)), mask(&open(path, true)));
+            println!("LOOKS {card}: two full opens {:?}, masks {:?} {:?} {:?}", changes(&live, &mut open(path, false), Asked::Her), mask(&live), mask(&open(path, false)), mask(&open(path, true)));
             println!("LOOKS {card}: full open {full:.0} ms, unchanged {same:?}");
             if same != Ok(Vec::new()) { wrong += 1; }
             let mut bytes = std::fs::read(path).unwrap();
             let library = std::path::PathBuf::from(std::env::var("OK_BASE_LIBRARY").unwrap());
             for (key, nth) in PICKS {
                 let before = bytes.clone();
-                match crate::appearance::live_test_pick(&bytes, &library, key, nth) { Ok(b) => bytes = b, Err(e) => { println!("LOOKS {card} {key}: not picked: {e}"); continue } };
-                std::fs::write(&scratch, &bytes).unwrap();
+                // OK_LOOKS_MODS=<game>: a mod's item of each kind instead, which the card's own pack knows nothing of.
+                let picked = match std::env::var("OK_LOOKS_MODS") { Ok(game) => crate::appearance::live_test_pick_mod(&bytes, std::path::Path::new(&game), key, nth), _ => crate::appearance::live_test_pick(&bytes, &library, key, nth) };
+                match picked { Ok(b) => bytes = b, Err(e) => { println!("LOOKS {card} {key}: not picked: {e}"); continue } };
+                // As the reader writes it: without the pack, opened from the library and the installation (OK_LOOKS_PACK=1: with it).
+                if std::env::var_os("OK_LOOKS_PACK").is_some() { std::fs::write(&scratch, &bytes) } else { std::fs::write(&scratch, crate::oklib::strip_ok_chunks(&bytes).unwrap()) }.unwrap();
+                crate::okstrict::take_open_gaps();
                 let began = std::time::Instant::now();
                 let mut now = open(&scratch, true);
                 let took = began.elapsed().as_secs_f64() * 1000.;
+                println!("LOOKS {card} {key}: gaps {:?}", crate::okstrict::take_open_gaps());
                 assert!(now.parts.iter().all(of_her), "a looks open made hair, accessories or clothes");
-                let found = match changes(&live, &mut now, false) { Ok(f) => f, Err(e) => { println!("LOOKS {card} {key}: {took:.0} ms, to be loaded: {e}"); wrong += 1; bytes = before; continue } };
+                let found = match changes(&live, &mut now, Asked::Her) { Ok(f) => f, Err(e) => { println!("LOOKS {card} {key}: {took:.0} ms, to be loaded: {e}"); wrong += 1; bytes = before; continue } };
                 let names: Vec<_> = found.iter().map(|(i, _)| live.parts[*i].name.clone()).collect();
                 if !reverse { take(&mut live, &now, &found); }
-                let left = changes(&live, &mut open(&scratch, false), false);
+                let left = changes(&live, &mut open(&scratch, false), Asked::Her);
                 println!("LOOKS {card} {key}: {took:.0} ms, parts {names:?}, left {left:?}, sliders {}", live.live_face.is_some());
                 compared += 1; moved += usize::from(!found.is_empty());
                 if left != Ok(Vec::new()) || (!reverse && live.live_face.is_none()) { wrong += 1; }

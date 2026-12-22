@@ -170,13 +170,19 @@ fn listing(all: &[Value]) -> String {
 /// the only one that has it. With several and none picked, a change is refused (listing them); a read goes to the newest
 /// and the reply says which pid answered.
 fn target(root: &Path, key: &str) -> Result<Option<Value>> {
-    let all = instances(root);
     // OK_GAME_PID picks the game as game_select does, for `ok-game-mcp call` (a process per call keeps no selection).
     let env_pid = std::env::var("OK_GAME_PID").ok().and_then(|p| p.trim().parse::<u32>().ok()).unwrap_or(0);
     let selected = if env_pid != 0 { env_pid } else { SELECTED.load(Ordering::Relaxed) };
     if selected != 0 {
-        return Ok(all.into_iter().find(|v| v["pid"].as_u64() == Some(selected.into())));
+        // A game named by its pid needs no list of what runs: tasklist took 1.1 of the 1.2 s of every call (2026-12-23). One
+        // that has gone answers on no port, and the call says so.
+        if let Some(v) = std::fs::read_to_string(root.join("Saved/OKControl").join(format!("{selected}.json"))).ok()
+            .and_then(|t| serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}')).ok()) {
+            return Ok(Some(v));
+        }
+        return Ok(instances(root).into_iter().find(|v| v["pid"].as_u64() == Some(selected.into())));
     }
+    let all = instances(root);
     let own = OWN.load(Ordering::Relaxed);
     if own != 0 {
         if let Some(v) = all.iter().find(|v| v["pid"].as_u64() == Some(own.into())) {

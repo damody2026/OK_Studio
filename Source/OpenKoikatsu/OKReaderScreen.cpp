@@ -4894,6 +4894,31 @@ void UOKReaderScreen::ListControls(FOutputDevice& Out,const FString& Filter) con
 		Out.Log(Paths[I]+(!All[I]->IsOnScreen()?TEXT("  [not shown]"):!All[I]->IsOperable()?TEXT("  [disabled]"):TEXT("")));
 }
 
+void UOKReaderScreen::ListPlaces(FOutputDevice& Out,const FString& Filter) const
+{
+	UDreamCanvas* Canvas=GetRootCanvas();if(!Canvas)return;
+	const FMatrix View=Canvas->GetViewProjectionMatrix();const FVector2D Size(Canvas->GetViewportSize());
+	const auto Place=[&](const UDreamWidget* W)
+	{
+		FBox2D Box(ForceInit);
+		for(const FVector2D& P:{W->GetLocalSpaceLeftBottomPoint(),W->GetLocalSpaceRightTopPoint()})
+		{FVector2D At;if(UDreamCanvas::ProjectWorldToScreenWithViewProjectionMatrix(View,Size,W->GetWorldTransform().TransformPosition(FVector(0,P.X,P.Y)),At))Box+=FVector2D(At.X,Size.Y-At.Y);}
+		return Box;
+	};
+	TArray<UOKDreamControl*> All;TArray<FString> Paths;
+	OKReaderAllControls(this,All,Paths,Controls,SubButtons,RailButtons,Drawers,CardButtons);
+	const UDreamWidget* Scroll=LeftScroll;const FBox2D Page=Scroll?Place(Scroll):FBox2D(ForceInit);
+	for(int32 I=0;I<Paths.Num();++I)if((Filter.IsEmpty()||Paths[I].Contains(Filter))&&All[I]->IsOnScreen()&&All[I]->IsOperable())
+	{
+		const FBox2D Box=Place(All[I]);if(!Box.bIsValid)continue;
+		// Scrolled out of the page: under its edge the mouse meets something else.
+		bool bInPage=false;for(const UDreamWidget* Up=All[I];Up&&!bInPage;Up=Up->GetParent())bInPage=Up==Scroll;
+		if(!FBox2D(FVector2D::ZeroVector,Size).IsInside(Box.GetCenter())||(bInPage&&!Page.IsInside(Box.GetCenter())))continue;
+		const FString Value=All[I]->Slider?FString::Printf(TEXT(" =%.5f"),All[I]->Slider->GetValue()):FString();	// a slider says where it stands: did the drag move it?
+		Out.Logf(TEXT("PLACE %.0f %.0f %.0f %.0f%s  %s"),Box.GetCenter().X,Box.GetCenter().Y,Box.GetSize().X,Box.GetSize().Y,*Value,*Paths[I]);
+	}
+}
+
 float UOKReaderScreen::UiScaleOf(const UOKCharacterController* G)
 {
 	// The old screen's 顯示字級 is 8 by default (its UMG drawn at half its 16-point design): 8 draws this screen as
@@ -5363,6 +5388,7 @@ static FAutoConsoleCommand GReaderScreenCommand(TEXT("ok.ReaderScreen"),
 		}
 		// "controls [filter]": every shown control's path (what press takes), flagging paths two controls share.
 		else if(Verb==TEXT("controls"))S->ListControls(Out,Value);
+		else if(Verb==TEXT("places"))S->ListPlaces(Out,Value);
 		// "resources": counts and sizes that must not grow without bound over a long session (thumbnail pools and caches,
 		// mirrored controls, live textures by kind, the RHI's texture memory).
 		else if(Verb==TEXT("resources"))S->ListResources(Out);
@@ -5464,5 +5490,5 @@ static FAutoConsoleCommand GReaderScreenCommand(TEXT("ok.ReaderScreen"),
 			};
 			Walk(S,0);
 		}
-		Out.Logf(TEXT("%s tab=%s category=%s left_width=%.0f thumbs=%s busy=%s notice=%s"),Done?TEXT("ok"):TEXT("failed"),*S->CurrentTab(),*S->CurrentCategory(),S->GetLeftWidth(),*S->ThumbState(),*S->BusyState(),*S->NoticeState().Replace(TEXT("\n"),TEXT(" | ")));
+		Out.Logf(TEXT("%s tab=%s category=%s left_width=%.0f thumbs=%s busy=%s looks=%d notice=%s"),Done?TEXT("ok"):TEXT("failed"),*S->CurrentTab(),*S->CurrentCategory(),S->GetLeftWidth(),*S->ThumbState(),*S->BusyState(),S->GetController()&&S->GetController()->IsMakingLooks(),*S->NoticeState().Replace(TEXT("\n"),TEXT(" | ")));
 	}));

@@ -32,6 +32,8 @@
 
 ## 換外觀（種類、位置預設、開關、材質頁裡臉與身體的項目）
 
+`ok.Looks 0` 關掉這條路，一律走載入（守門的反面用）。
+
 以前選一個眼影種類就要重新開卡：模型拆掉重建、讀條、頁面上的滑桿列全部退回「讀取目前角色的可編輯設定…」。
 
 1. 卡片在背景寫好後呼叫 `UOKCharacterController::ShowEditedLooks`（`Source/OpenKoikatsu/OKGalleryLooks.cpp`）。走這條的動作由 `IsLooksEdit` 與 `ApplyAppearanceItem` 的 `section` 判斷：只動臉或身體的才算。
@@ -47,22 +49,47 @@
 - 格子點選之後，縮圖沿用已有的（`AppearanceThumbPaths`），標題用新項目的名字（`PickedAppearance`），不重讀目錄。
 - 等待期間滑桿照樣能拖，換上新外觀後重放（`LooksReplay`）。
 - 雙齒（`cf_O_canine`）在讀卡器裡一律先建好、藏起來，開關只切顯示。
+- shader 還在編譯時，表面先用替身材質，真正的材質在 `PendingPreviewMaterials` 等著；換外觀要改的是那一個，不是替身（2026-12-23：漏了這點，改了卡、畫面沒變、log 還寫成功）。
+- 搭好的部件一個也沒接上就算失敗、走載入，不能算「沒有要換的」。
+- 用一般網格畫的部件（頭髮、沒有眼睛畫法的虹膜）身上沒有編號標籤，從 `Parts` 查是哪一個。
+- OK 卡第一次改身體時，卡內的身體網格可能和安裝目錄的不同（`klara.png`，8387 與 8302 頂點）：留用畫面上的網格，只換材質。骨頭清單也不同（715 與 710 根），搭建前先照她現在的骨頭改寫（`looks::on_rig`），否則每個部件都搭不起來。
+- 臉部、身體頁上會染頭髮的按鈕（眉色或體毛色套用到頭髮）：連頭髮與飾品一起開、一起比（`Asked::WithHair`）。
+
+### 換頭型
+
+頭型是另一個網格，但不必重新載入。`LookChanges` 說不行時問 `HeadFits`，可以就只換頭部：
+
+1. `HeadKeep`（背景）把新開的那份只留頭部。
+2. `BeginHead`／`ContinueLooks` 用同一套分段搭建做出新的頭。
+3. `TakeStagedHead` 一次換上：舊頭的部件留在原編號、清空（role `retired`），新頭接在最後，所以頭髮、衣服、飾品的編號都不變；頭的骨頭、表情與形狀鍵換成新的（`looks::head_take`）。頭髮與掛在骨頭上的東西跟著新頭的骨頭走。
+
+換完要讓「透過頭髮看見眉眼」重新接上（`ForegroundSeenComponents`、`ForegroundSeenOcclusionOn`）。
 
 仍要載入的：
 
 | 設定 | 原因 |
 |---|---|
-| 頭型（`face.headId`） | 換的是另一個網格 |
 | 改皮膚時，身上的衣服照抄身體材質（`ChaCopyBodyMaterial`） | 衣服也要跟著變 |
-| 第一次改身體種類，而 OK 卡自帶的身體網格和安裝目錄裡的不同（例 `klara.png`，8387 與 8302 頂點） | 改過的卡是用安裝目錄的資料開的，身體是另一個網格；載入過一次之後就不再載入。只改臉不受影響（臉的改動不比身體） |
-| 材質頁把臉或身體換成另一類 shader 或混合方式 | 要另一種材質 |
+| 材質頁把臉或身體換成另一種混合方式 | 要另一種材質 |
+| 眉色染頭髮，而 OK 卡製作時缺了頭髮的 mod（例 `klara.png`：卡內用預設長髮代替，安裝目錄有那個「無後髮」mod） | 兩邊的頭髮不是同一個；載入過一次之後就不再載入 |
 
 ## 量測與測試
 
-- 換外觀：`Tools\lua\lua.exe Tools\tests\reader_looks_smoke.lua`（24 個種類與預設、雙齒、前景、複製左右眼；最後完整重開，臉與身體的每張貼圖、每個材質數值都要一樣）。`--reverse` 換頭型，「沒有載入」必須失敗。
-- 換外觀的 Rust 比對：`cargo test --release --lib looks:: -- --include-ignored`（`OK_LIVE_CARDS`、`OK_TEST_GAME_ROOT`）。反面：`OK_LOOKS_REVERSE=1`。
+- 換外觀：`Tools\lua\lua.exe Tools\tests\reader_looks_smoke.lua`（種類、預設、頭型、雙齒、前景、複製左右眼；最後完整重開，臉與身體的每張貼圖、每個材質數值都要一樣）。`--reverse` 用 `ok.Looks 0`，「沒有載入」必須失敗。
+- 臉部頁面的每個控件：`Tools\lua\lua.exe Tools\tests\reader_face_controls.lua --sets classic,kk,kks`。用真的滑鼠逐個點、逐個拖，從 log 判斷有沒有載入，寫成一張表；滑桿拖了數值沒動算失敗（滑鼠沒碰到）。`--reverse` 用 `ok.Looks 0`，必須抓到載入。控件的位置與滑桿數值來自 `ok.ReaderScreen places [篩選]`。
+- 換外觀、換頭、眉色染頭髮的 Rust 比對：`cargo test --release --lib looks:: -- --include-ignored`（`OK_LIVE_CARDS`、`OK_TEST_GAME_ROOT`、`OK_BASE_LIBRARY`；`OK_LOOKS_PACK=1` 從卡內資源包開）。反面：`OK_LOOKS_REVERSE=1`。染頭髮的比對要用頭髮沒被 Material Editor 蓋色的卡，否則什麼都不會變。
 
 - 整套守門：`Tools\lua\lua.exe Tools\tests\reader_live_edit_smoke.lua`（自己開讀卡器、量完關掉；先領 slot）。`--reverse` 是反面，`--fps 0` 不限幀。
 - 畫面訊號：`OK live face shown: edit=… asked_frame=… shown_frame=… frames=…`。`shown_frame` 是像素上傳之後真正開始繪製的那個畫面的幀號，由 view extension 在繪製執行緒記下。
 - 和重新開卡比對：`cargo test --release --lib a_live_edit_is_the_card_opened_again -- --ignored`（`OK_LIVE_CARDS`＝卡片清單檔、`OK_TEST_GAME_ROOT`）。反面：`OK_LIVE_REVERSE=1` 時每張卡都必須比出差異。
 - 反面開關：`ok.LiveFace.Hold 1` 收下改動但不畫，「兩幀內看得到」的檢查必須失敗。
+
+### 逐控件結果（2026-12-23，真實滑鼠，`C050.png`）
+
+| 介面 | 頁 | 即時 | 換外觀 | 不改她的控件 | 未測（檔案視窗） | 重新載入 |
+|---|---:|---:|---:|---:|---:|---:|
+| kks | 18 | 456 | 202 | 410 | 3 | 0 |
+| classic | 12 | 137 | 57 | 319 | 0 | 0 |
+| kk | 18 | 460 | 117 | 327 | 2 | 0 |
+
+換外觀從點下到畫面更新：中位 0.63 秒、九成在 0.85 秒內、最久 2.0 秒；格子當下就標記。眉色染頭髮約 1.6 秒。換頭裝上的那一幀約 0.13 秒，會看到一下停頓。同樣的格子每種控件只點三格，不是每個項目都點。

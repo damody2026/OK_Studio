@@ -454,7 +454,11 @@ void UOKCharacterController::OnApplyProperties(){
  if(PropertySource!=Entries[SelectedIndex].Path||PropertyOutfit!=OutfitIndex){PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.switched"))));return;}
  const FString Folder=AppearanceWorkFolder(Entries[SelectedIndex].Path),Id=FGuid::NewGuid().ToString(EGuidFormats::Digits),Input=Folder/(Id+TEXT(".input.png")),Output=Folder/(Id+TEXT(".png"));
  auto CardJob=MakeShared<FOKAppearanceCardJob,ESPMode::ThreadSafe>(Selected);
- TArray<TSharedPtr<FJsonValue>> Edits;for(auto& E:PendingProperties){auto V=MakeShared<FJsonObject>();V->SetStringField(TEXT("key"),E.Key);V->SetField(TEXT("value"),E.Value);Edits.Add(MakeShared<FJsonValueObject>(V));}
+ TArray<TSharedPtr<FJsonValue>> Edits;bool bMaterials=false;for(auto& E:PendingProperties){auto V=MakeShared<FJsonObject>();V->SetStringField(TEXT("key"),E.Key);V->SetField(TEXT("value"),E.Value);
+  // A Material Editor value: whose material it is (IsLooksEdit).
+  if(E.Key.StartsWith(TEXT("plugins.MaterialEditor."))){bMaterials=true;double Object=0;
+   if(const auto* Row=EditorProperties.FindByPredicate([&E](const auto& P){return P->GetStringField(TEXT("key"))==E.Key;}))if((*Row)->TryGetNumberField(TEXT("object"),Object))V->SetNumberField(TEXT("object"),Object);}
+  Edits.Add(MakeShared<FJsonValueObject>(V));}
  auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),TEXT("properties_apply"));R->SetStringField(TEXT("card"),Input);R->SetStringField(TEXT("output"),Output);R->SetStringField(TEXT("resources"),OKPortableSplitResources());R->SetNumberField(TEXT("outfit"),OutfitIndex);R->SetArrayField(TEXT("edits"),Edits);
  // 原作卡的預覽只寫出改好的卡（見 OKGalleryAppearance.cpp 的同一條註解：退回 portable::shared 等於每套服裝各開一次整張卡）。
  const bool bRawPreview=!bIndependentCards;
@@ -465,15 +469,15 @@ void UOKCharacterController::OnApplyProperties(){
  LoadHairColourSettings();
  const TArray<TSharedPtr<FJsonValue>> HairOps=HairColourOpsForStagedEdits();
  if(!HairOps.IsEmpty())R->SetArrayField(TEXT("ops"),HairOps);
- bool bFaceOnly=false;const bool bLooks=IsLooksEdit(R,bFaceOnly);const FString Before=Entries[SelectedIndex].Path;
+ int32 Scope=0;const bool bLooks=IsLooksEdit(R,Scope);const FString Before=Entries[SelectedIndex].Path;
  if(bLooks&&DeferForLiveEdits([](UOKCharacterController* G,const FString& Error){if(Error.IsEmpty())G->OnApplyProperties();}))return;
  bPropertyBusy=true;bAppearanceBusy=true;PropertyPanel->SetIsEnabled(false);if(ShapePanel)ShapePanel->SetIsEnabled(false);PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.making"))));const int32 Selection=SelectedIndex,Generation=LoadGeneration,Outfit=OutfitIndex;const bool bActionApplied=!HairOps.IsEmpty();
  bLooksWriting=bLooks;if(!bLooksBusy)LooksReplay.Reset();
- RunAppearanceRequest(R,[Selection,Generation,Outfit,Output,CardJob,bActionApplied,bRawPreview,bLooks,bFaceOnly,Before](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){G->bLooksWriting=false;G->bPropertyBusy=false;G->bAppearanceBusy=false;G->PropertyPanel->SetIsEnabled(true);if(G->ShapePanel)G->ShapePanel->SetIsEnabled(true);if(Selection!=G->SelectedIndex||Generation!=G->LoadGeneration||Outfit!=G->OutfitIndex)return;
+ RunAppearanceRequest(R,[Selection,Generation,Outfit,Output,CardJob,bActionApplied,bRawPreview,bLooks,Scope,Before,bMaterials](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){G->bLooksWriting=false;G->bPropertyBusy=false;G->bAppearanceBusy=false;G->PropertyPanel->SetIsEnabled(true);if(G->ShapePanel)G->ShapePanel->SetIsEnabled(true);if(Selection!=G->SelectedIndex||Generation!=G->LoadGeneration||Outfit!=G->OutfitIndex)return;
   if(!Data){G->PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.make_failed"))+Failure));return;}
   if(bActionApplied)G->EditorProperties.Reset();	// the action wrote fields no staged row asked for: read them back rather than show stale ones
   else for(auto P:G->EditorProperties)if(auto* V=G->PendingProperties.Find(P->GetStringField(TEXT("key")))){P->SetField(TEXT("value"),*V);P->RemoveField(TEXT("live_loaded"));}
-  G->PendingProperties.Reset();G->Selected=MoveTemp(CardJob->Card);G->SetWorkingCardPath(Output);G->PropertySource=Output;if(!bRawPreview)G->bIndependentCards=true;G->PreviewResourceSignature.Empty();if(bLooks)G->ShowEditedLooks(Before,bFaceOnly);else G->OnLoad3D();G->PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.applied"))));
+  G->PendingProperties.Reset();G->Selected=MoveTemp(CardJob->Card);G->SetWorkingCardPath(Output);G->PropertySource=Output;if(!bRawPreview)G->bIndependentCards=true;G->PreviewResourceSignature.Empty();if(bLooks)G->ShowEditedLooks(Before,Scope,bMaterials);else G->OnLoad3D();G->PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.applied"))));
  },CardJob,bLooks);
 }
 namespace { constexpr const TCHAR* HairColourSection=TEXT("OpenKoikatsu.HairEditor"); }
@@ -567,7 +571,7 @@ FString UOKCharacterController::ApplyCardAction(const FString& Action,const TArr
  auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),Action);R->SetStringField(TEXT("card"),Input);R->SetStringField(TEXT("output"),Output);R->SetStringField(TEXT("resources"),OKPortableSplitResources());R->SetNumberField(TEXT("outfit"),OutfitIndex);if(!Ops.IsEmpty())R->SetArrayField(TEXT("ops"),Ops);for(const auto& F:Fields)R->SetField(F.Key,F.Value);
  bool bRawCard=false;
  R->TryGetBoolField(TEXT("raw_card"),bRawCard);
- bool bFaceOnly=false;const bool bLooks=IsLooksEdit(R,bFaceOnly);const FString Before=Entries[SelectedIndex].Path;
+ int32 Scope=0;const bool bLooks=IsLooksEdit(R,Scope);const FString Before=Entries[SelectedIndex].Path;
  if(bLooks&&!bIndependentCards&&!bRawCard){bRawCard=true;R->SetBoolField(TEXT("raw_card"),true);}
  if(bLooks&&DeferForLiveEdits([Action,Ops,Fields](UOKCharacterController* G,const FString& Error){
   const FString Refused=Error.IsEmpty()?G->ApplyCardAction(Action,Ops,Fields):Error;
@@ -576,7 +580,7 @@ FString UOKCharacterController::ApplyCardAction(const FString& Action,const TArr
  if(PropertyStatus)PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.act_making"))));
  const int32 Selection=SelectedIndex,Generation=LoadGeneration,Outfit=OutfitIndex;
  bLooksWriting=bLooks;if(!bLooksBusy)LooksReplay.Reset();
- RunAppearanceRequest(R,[Selection,Generation,Outfit,Output,CardJob,Ops,bRawCard,bLooks,bFaceOnly,Before,bMaterials=Action==TEXT("material_ui_apply")](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){
+ RunAppearanceRequest(R,[Selection,Generation,Outfit,Output,CardJob,Ops,bRawCard,bLooks,Scope,Before,bMaterials=Action==TEXT("material_ui_apply")](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){
   G->bLooksWriting=false;G->bPropertyBusy=false;G->bAppearanceBusy=false;if(G->PropertyPanel)G->PropertyPanel->SetIsEnabled(true);if(G->ShapePanel)G->ShapePanel->SetIsEnabled(true);
   if(Selection!=G->SelectedIndex||Generation!=G->LoadGeneration||Outfit!=G->OutfitIndex)return;
   if(!Data){if(G->PropertyStatus)G->PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.act_failed"))+Failure));return;}
@@ -588,7 +592,7 @@ FString UOKCharacterController::ApplyCardAction(const FString& Action,const TArr
    int32 From=0;if(!Value->AsObject()->TryGetNumberField(TEXT("from"),From))continue;
    for(const TCHAR* Kind:{TEXT("pupil"),TEXT("gradation")})if(const auto Eye=G->AppearanceCurrent.FindRef(FString::Printf(TEXT("%s%d"),Kind,From))){
     FString Item;Eye->TryGetStringField(TEXT("item"),Item);G->PickedAppearance(FString::Printf(TEXT("%s%d"),Kind,1-From),Item);}}
-  if(bLooks)G->ShowEditedLooks(Before,bFaceOnly,bMaterials);else G->OnLoad3D();
+  if(bLooks)G->ShowEditedLooks(Before,Scope,bMaterials);else G->OnLoad3D();
   ++G->TextureGeneration;
   if(G->PropertyStatus)G->PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.act_applied"))));
  },CardJob,bLooks);
@@ -704,20 +708,20 @@ FString UOKCharacterController::ApplyTextureChanges(const TArray<TSharedPtr<FJso
  auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),TEXT("textures_apply"));R->SetStringField(TEXT("card"),Input);
  R->SetStringField(TEXT("output"),Output);R->SetStringField(TEXT("resources"),OKPortableSplitResources());
  R->SetNumberField(TEXT("outfit"),OutfitIndex);R->SetArrayField(TEXT("changes"),Changes);
- bool bFaceOnly=false;const bool bLooks=IsLooksEdit(R,bFaceOnly);const FString Before=Entries[SelectedIndex].Path;
+ int32 Scope=0;const bool bLooks=IsLooksEdit(R,Scope);const FString Before=Entries[SelectedIndex].Path;
  if(bLooks&&DeferForLiveEdits([Changes](UOKCharacterController* G,const FString& Error){const FString Refused=Error.IsEmpty()?G->ApplyTextureChanges(Changes):Error;if(!Refused.IsEmpty())G->TextureNote=Refused;}))return FString();
  bTextureBusy=true;bAppearanceBusy=true;if(PropertyPanel)PropertyPanel->SetIsEnabled(false);
  TextureNote=OKReaderT(TEXT("reader.props.tex_writing"));++TextureGeneration;
  const int32 Selection=SelectedIndex,Generation=LoadGeneration,Outfit=OutfitIndex;
  bLooksWriting=bLooks;if(!bLooksBusy)LooksReplay.Reset();
- RunAppearanceRequest(R,[Selection,Generation,Outfit,Output,CardJob,bLooks,bFaceOnly,Before](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){
+ RunAppearanceRequest(R,[Selection,Generation,Outfit,Output,CardJob,bLooks,Scope,Before](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){
   G->bLooksWriting=false;G->bTextureBusy=false;G->bAppearanceBusy=false;++G->TextureGeneration;if(G->PropertyPanel)G->PropertyPanel->SetIsEnabled(true);
   if(Selection!=G->SelectedIndex||Generation!=G->LoadGeneration||Outfit!=G->OutfitIndex)return;
   if(!Data){G->TextureNote=OKReaderT(TEXT("reader.props.tex_write_failed"))+Failure;return;}
   // 清单与属性都已经不是这张卡的了（purge 会丢掉没人引用的字典项），重读而不是猜。
   G->EditorTextures.Reset();G->TextureSource.Empty();G->TextureOutfit=INDEX_NONE;if(!bLooks)G->EditorProperties.Reset();
   G->Selected=MoveTemp(CardJob->Card);G->SetWorkingCardPath(Output);G->PropertySource=Output;G->bIndependentCards=true;
-  G->PreviewResourceSignature.Empty();if(bLooks)G->ShowEditedLooks(Before,bFaceOnly,true);else G->OnLoad3D();
+  G->PreviewResourceSignature.Empty();if(bLooks)G->ShowEditedLooks(Before,Scope,true);else G->OnLoad3D();
   G->TextureNote=OKReaderT(TEXT("reader.props.tex_written"));
  },CardJob,bLooks);
  return FString();

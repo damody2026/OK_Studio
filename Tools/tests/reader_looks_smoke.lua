@@ -7,7 +7,10 @@
 --   * no load ran ("OK load3d card=" never appears) and the looks were shown ("OK looks shown");
 --   * at the end the working card is opened in full, and every picture and value her head and body are drawn with is the same.
 --     That comparison is asked to tell two looks apart first, or its 0 would mean nothing.
--- --reverse: picks another head, which is another mesh: the run is right only when the no-load check FAILS.
+--   * what changed was put into materials she is drawn with (on 2026-12-23 picks made while her shaders were still being compiled
+--     changed the card and nothing on the screen, and only the log line "materials=0" said so).
+-- The head is another mesh: its parts are put on her ("OK head taken"), and the picks after it act on the new head.
+-- --reverse: with `ok.Looks 0` every setting loads the model: the run is right only when the no-load checks FAIL.
 local ok = require "ok"
 local proc, path, json = require "ok.proc", require "ok.path", ok.json
 local fs = require "okfs"
@@ -18,8 +21,8 @@ for _, a in ipairs(arg) do if a == "--reverse" then reverse = true elseif a == "
 
 local TARGETS = { "eyeshadow", "cheek", "lip", "facepaint0", "facepaint_layout0", "mole", "mole_layout", "lipline", "nose", "face_detail",
   "eyebrow", "eyeline_up", "eyeline_down", "eye_white", "eye_hi_up", "eye_hi_down", "pupil0", "gradation1", "body_detail", "sunburn",
-  "nipple", "underhair", "bodypaint0", "bodypaint_layout0" }
-if reverse then TARGETS = { "head" } end
+  "nipple", "underhair", "bodypaint0", "bodypaint_layout0", "head", "eyebrow", "lip", "pupil0", "head" }
+if reverse then TARGETS = { "eyeshadow", "head" } end
 if only ~= "" then TARGETS = {}; for t in only:gmatch("[^,]+") do if t ~= "switches" then TARGETS[#TARGETS + 1] = t end end end
 local MCP = path.abs("Tools/ok-game-mcp/target/release/ok-game-mcp.exe"):gsub("/", "\\")
 local pid  -- the reader's: said to every call, which otherwise looks for the game first (four seconds each)
@@ -52,6 +55,11 @@ local function change(name, ask)
   local text, how = wait_for(at, { "OK looks shown: [^\n]*\n", "OK load3d card=" }, 30)
   check(how == "OK looks shown: [^\n]*\n" and not text:find("OK load3d card=", 1, true), name .. ": no load",
     text:match("OK looks shown: ([^\r\n]+)") or text:match("OK looks: she is loaded instead ([^\r\n]+)") or text:match("OK appearance apply timings ([^\r\n]+)") or "nothing in the log")
+  for parts, materials in text:gmatch("OK looks taken: parts=(%d+) materials=(%d+)") do
+    check(parts == "0" or materials ~= "0", name .. ": her materials changed", "parts=" .. parts .. " materials=" .. materials)
+  end
+  if name == "head" then check(text:find("OK head taken:", 1, true) ~= nil or reverse, "head: put on her", text:match("OK head taken: ([^\r\n]+)") or "not taken")
+    exec("ok.ReaderScreen camera face"); fs.sleep(1); io.write("      picture " .. (call("ui_screenshot", { ui = false }):match('[A-Za-z]:[^"%c]+%.png') or "none") .. "\n") end
   if text:find("OK load3d card=", 1, true) then wait_for(at, { "OK load3d result" }, 60) end
 end
 local function run()
@@ -63,13 +71,16 @@ local function run()
   end
   check(loaded:find('"card"', 1, true) ~= nil, "the card opens")
   exec("ok.ReaderUI use " .. ui); fs.sleep(2)
+  exec("ok.Looks " .. (reverse and 0 or 1))
   exec("ok.LiveEdit keep")
+  local last = {}
   for _, target in ipairs(TARGETS) do
     local keys, page = {}, call("reader_call", { action = "catalog", target = target, limit = 12 })
     for key in page:gmatch('"key"%s*:%s*"([^"]+)"') do keys[#keys + 1] = key end
     local current = page:match('"current_item"%s*:%s*"([^"]*)"')
     local item = keys[math.min(#keys, 3)]
-    if item == current then item = keys[1] end
+    if item == current or item == last[target] then item = keys[1] end
+    last[target] = item
     if not item then check(false, target .. ": has items", page:sub(1, 200))
     else change(target, function() return call("reader_call", { action = "appearance", target = target, item = item }) end) end
   end
@@ -92,7 +103,13 @@ local function run()
   local _, opened = wait_for(at, { "OK live edit reopen: done" }, 120)
   check(opened ~= nil, "the working card opens in full"); fs.sleep(1)
   at = #read(); exec("ok.LiveEdit diff"); text = wait_for(at, { "OK live edit diff: [^\n]*\n" }, 20)
-  check(text:find("max_error=0 ", 1, true) ~= nil and text:find("values=0 of", 1, true) ~= nil and text:find("unmatched=0 ", 1, true) ~= nil, "opened in full, she looks the same: every picture and value of her head and body",
+  -- An OK card shown with the body of its own pack keeps that mesh (looks.rs), and with it the mask cut for it: the installation's
+  -- body has another (klara.png: 2694 pixels, on the surface and on the outline, with no edit at all). Nothing but the mask may differ.
+  local where = text:match("unmatched=%d+ in ([^\r\n]*)") or ""
+  local own_mask = where ~= "" and read():find("LOOKS her body mesh is kept", 1, true) ~= nil
+  for one in where:gmatch("%S+") do own_mask = own_mask and one:find("^o_body_a/.*/_AlphaMask$") ~= nil end
+  if own_mask then io.write("      her own body's mask differs from the installation's: " .. text:match("pixels=%d+") .. "\n") end
+  check((own_mask or text:find("max_error=0 ", 1, true) ~= nil) and text:find("values=0 of", 1, true) ~= nil and text:find("unmatched=0 ", 1, true) ~= nil, "opened in full, she looks the same: every picture and value of her head and body",
     (text:match("OK live edit diff: ([^\r\n]+)") or "none"):sub(1, 400))
 end
 local good, why = xpcall(run, debug.traceback)

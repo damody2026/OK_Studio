@@ -2078,7 +2078,7 @@ static FAutoConsoleCommand GOKMakeOkCardCommand(TEXT("OK.MakeOkCard"),
   else{UE_LOG(LogTemp,Error,TEXT("OK.MakeOkCard: %s failed: %s"),*Args[0],*Summary);}
  }));
 extern "C" int32_t ok_head_texture_changes(OkSession*,const OkSession*,int32_t*,int32_t,int32_t,char*,int32_t);
-bool FOkSession::OpenLooks(const FString& GameRoot, const FString& CardPath, int32 Outfit, FString& OutError, const uint8* Clothes)
+bool FOkSession::OpenLooks(const FString& GameRoot, const FString& CardPath, int32 Outfit, FString& OutError, const uint8* Clothes, int32 Scope)
 {
 	Close();
 	OKPrepareLiveGpuEnv();
@@ -2086,7 +2086,7 @@ bool FOkSession::OpenLooks(const FString& GameRoot, const FString& CardPath, int
 	if (!InitBindings()) { OutError = TEXT("ok_register_bindings failed"); return false; }
 	char Err[2048] = {};
 	OkSession* Out = nullptr;
-	if (ok_session_open_looks(TCHAR_TO_UTF8(*GameRoot), TCHAR_TO_UTF8(*CardPath), Outfit, Clothes, &Out, Err, 2048) != 0 || !Out)
+	if (ok_session_open_looks(TCHAR_TO_UTF8(*GameRoot), TCHAR_TO_UTF8(*CardPath), Outfit, Clothes, Scope, &Out, Err, 2048) != 0 || !Out)
 	{
 		OutError = UTF8_TO_TCHAR(Err);
 		return false;
@@ -2094,11 +2094,11 @@ bool FOkSession::OpenLooks(const FString& GameRoot, const FString& CardPath, int
 	Handle = Out;
 	return true;
 }
-bool FOkSession::LookChanges(FOkSession& Now, bool bFaceOnly, TArray<int32>& Indices, FString& Why) const
+bool FOkSession::LookChanges(FOkSession& Now, int32 Scope, TArray<int32>& Indices, FString& Why) const
 {
 	char Err[512] = {};
 	Indices.SetNum(FMath::Max(1, Now.PartCount()));
-	const int32 Count = ok_session_look_changes(Handle.Get(), Now.Handle.Get(), bFaceOnly ? 1 : 0, Indices.GetData(), Indices.Num(), Err, 512);
+	const int32 Count = ok_session_look_changes(Handle.Get(), Now.Handle.Get(), Scope, Indices.GetData(), Indices.Num(), Err, 512);
 	Why = UTF8_TO_TCHAR(Err);
 	Indices.SetNum(FMath::Max(0, Count));
 	return Count >= 0;
@@ -2107,6 +2107,27 @@ void FOkSession::TakeLooks(const FOkSession& Now, const TArray<int32>& Indices)
 {
 	const int32 None = 0;
 	ok_session_take_looks(Handle.Get(), Now.Handle.Get(), Indices.Num() ? Indices.GetData() : &None, Indices.Num());
+}
+bool FOkSession::HeadFits(FOkSession& Now, bool bFaceOnly, FString& Why) const
+{
+	char Err[512] = {};
+	const bool bFits = ok_session_head_fits(Handle.Get(), Now.Handle.Get(), bFaceOnly ? 1 : 0, Err, 512) == 0;
+	Why = UTF8_TO_TCHAR(Err);return bFits;
+}
+bool FOkSession::HeadKeep(FString& Why)
+{
+	char Err[512] = {};
+	const bool bKept = ok_session_head_keep(Handle.Get(), Err, 512) == 0;
+	RuntimeMaterials.Reset();Why = UTF8_TO_TCHAR(Err);return bKept;
+}
+bool FOkSession::HeadTake(FOkSession& Now, TArray<int32>& Gone, FString& Why)
+{
+	char Err[512] = {};
+	Gone.SetNum(FMath::Max(1, PartCount()));
+	const int32 Count = ok_session_head_take(Handle.Get(), Now.Handle.Get(), Gone.GetData(), Gone.Num(), Err, 512);
+	Why = UTF8_TO_TCHAR(Err);Gone.SetNum(FMath::Max(0, Count));
+	if(Count >= 0)RuntimeMaterials.Reset();
+	return Count >= 0;
 }
 bool FOkSession::HeadTextureChanges(const FOkSession& Source,TArray<int32>& Parts,bool Apply,FString& Error){
  Parts.SetNumUninitialized(PartCount());char Buffer[4096]{};

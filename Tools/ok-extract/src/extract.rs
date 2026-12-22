@@ -2287,7 +2287,7 @@ pub(crate) fn extract_session_from_info(
         check_preempted()?;
         // A conversion's garment-state variant of an outfit (state_variant_open) is opened only for what the other
         // garment states read; hair and accessories read the same in every state, and the outfit's own open read them.
-        let hair_and_accessories = !crate::state_variant_open() && !crate::looks::only();
+        let hair_and_accessories = !crate::state_variant_open() && !crate::looks::only_her();
         if hair_and_accessories {
         let t_res = Instant::now();
         for resolve in &card.resolves {
@@ -3642,6 +3642,7 @@ pub(crate) fn extract_session_from_info(
         shoe_meta_known: true,
         live_face: None,
         copies_body: !copy_body_targets.is_empty(),
+        rig_of: None,
         card_path: None,
         wardrobe_body_mask: None,
         wardrobe_quick_settle: false,
@@ -4514,7 +4515,7 @@ fn lists_stage(game_root: &Path, parsed_card: &Option<CardInfo>, outfit: i32, ou
         let mut lists: std::collections::HashMap<String, std::sync::Arc<ChaListCatalog>> = std::collections::HashMap::new();
         let mut seen = std::collections::HashSet::new();
         // A garment-state variant does not extract the hair and accessories (extract_session_from_info).
-        let hair_and_accessories = !crate::state_variant_open() && !crate::looks::only();
+        let hair_and_accessories = !crate::state_variant_open() && !crate::looks::only_her();
         for resolve in card.resolves.iter().filter(|_| hair_and_accessories) {
             if !is_mesh_category(resolve.category_no) { continue; }
             let p = resolve.property.to_ascii_lowercase();

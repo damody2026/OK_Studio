@@ -7865,6 +7865,14 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 		}
 		}
 		Part.Comp = bGpu ? nullptr : Comp;
+		// Drawn by its follower: the mesh made for the CPU path is empty, and nothing keeps it. Left behind it stayed on her when the part
+		// went (16 more after every new head, and all of them in the photo of what stands before her eyes; 2026-12-23).
+		if (bGpu && Comp && Comp != BodyMesh && Comp != HeadMesh)
+		{
+			if (Output.bStage) Output.Staged->Remove(Comp);
+			Comp->DestroyComponent();
+			Comp = nullptr;
+		}
 		if (!bGpu && Comp)
 		{
 			FString ExpectedClose;
@@ -8188,19 +8196,27 @@ bool AKKPreviewActor::BeginLooks(TSharedPtr<FOkSession,ESPMode::ThreadSafe> Now,
  WardrobeStage->Offset=0;WardrobeStage->SeenHead.Reset();WardrobeStage->Depth.Reset();
  LooksNow=Now;LooksIndices=Indices;return true;
 }
-void AKKPreviewActor::CancelLooks(){if(LooksNow){CancelWardrobeStage();LooksNow.Reset();LooksIndices.Reset();}}
+bool AKKPreviewActor::BeginHead(TSharedPtr<FOkSession,ESPMode::ThreadSafe> Now,FString& Error)
+{
+ CancelLooks();
+ if(!Now||!BeginWardrobeStage(*Now,Error))return false;
+ WardrobeStage->Offset=Session.PartCount();WardrobeStage->SeenHead.Reset();WardrobeStage->Depth.Reset();
+ LooksNow=Now;bLooksHead=true;return true;
+}
+void AKKPreviewActor::CancelLooks(){if(LooksNow){CancelWardrobeStage();LooksNow.Reset();LooksIndices.Reset();bLooksHead=false;}}
 int32 AKKPreviewActor::ContinueLooks(FString& Error,double Budget)
 {
  if(!LooksNow||!WardrobeStage){Error=TEXT("No looks are staged");return -1;}
  const int32 Step=ContinueWardrobeStage(Error,Budget);
  if(Step==0)return 0;
- const bool bTaken=Step>0&&TakeStagedLooks(Error);
+ const bool bTaken=Step>0&&(bLooksHead?TakeStagedHead(Error):TakeStagedLooks(Error));
  CancelLooks();
  return bTaken?1:-1;
 }
 
 // Which of her components draws the same thing: the part, its hidden follower or what is drawn, surface or outline.
-static FString OKLookSlot(const UMeshComponent* Mesh,int32 Slot,int32& Part)
+// A part drawn as a plain mesh (her hair, an iris without the eye's own draw) has no tag: whose it is stands in the list of parts.
+static FString OKLookSlot(const UMeshComponent* Mesh,int32 Slot,const TArray<FKKLoadedPart>& Parts,int32& Part)
 {
  Part=INDEX_NONE;bool bMorph=false;const bool bOutline=Mesh->ComponentHasTag(TEXT("KKPreviewOutline"));
  for(const FName& Tag:Mesh->ComponentTags)
@@ -8209,11 +8225,12 @@ static FString OKLookSlot(const UMeshComponent* Mesh,int32 Slot,int32& Part)
   if(T.StartsWith(TEXT("KKMorphPart_"))){Part=FCString::Atoi(*T.Mid(12));bMorph=true;}
   else if(Part==INDEX_NONE&&T.StartsWith(TEXT("KKSessionPart_")))Part=FCString::Atoi(*T.Mid(14));
  }
+ if(Part==INDEX_NONE)for(const FKKLoadedPart& Own:Parts)if(Own.Comp==Mesh){Part=Own.SessionIndex;break;}
  const bool bDepth=Mesh->bRenderInDepthPass&&!Mesh->bRenderInMainPass;
  return FString::Printf(TEXT("%d%d%d/%d"),bMorph,bOutline,bDepth,Slot);
 }
 // The values of `From` where they differ, in `To` (one parent for both). Not what follows the scene, her gaze or her clothes.
-static int32 OKCopyLooks(UMaterialInstanceDynamic* To,UMaterialInstanceDynamic* From)
+static int32 OKCopyLooks(UMaterialInstanceDynamic* To,UMaterialInstanceDynamic* From,TSet<UTexture2D*>& Were)
 {
  if(!To||!From||To==From)return 0;
  const auto Hers=[](const FName& Name)
@@ -8228,6 +8245,7 @@ static int32 OKCopyLooks(UMaterialInstanceDynamic* To,UMaterialInstanceDynamic* 
  {
   UTexture *A=nullptr,*B=nullptr;
   if(!Hers(Info.Name)||!From->GetTextureParameterValue(Info,B)||!To->GetTextureParameterValue(Info,A)||A==B||!Cast<UTexture2D>(B))continue;
+  if(auto* Old=Cast<UTexture2D>(A))Were.Add(Old);
   To->SetTextureParameterValueByInfo(Info,B);++Moved;
  }
  Infos.Reset();Ids.Reset();To->GetAllVectorParameterInfo(Infos,Ids);
@@ -8246,14 +8264,116 @@ static int32 OKCopyLooks(UMaterialInstanceDynamic* To,UMaterialInstanceDynamic* 
  }
  return Moved;
 }
+static void OKTexturesOf(const UMaterialInterface* Material,TSet<UTexture2D*>& Out)
+{
+ const auto* M=Cast<UMaterialInstanceDynamic>(Material);if(!M)return;
+ for(const FTextureParameterValue& Value:M->TextureParameterValues)if(auto* T=Cast<UTexture2D>(Value.ParameterValue.Get()))Out.Add(T);
+}
+void AKKPreviewActor::LetGoTextures(TSet<UTexture2D*>& Were)
+{
+ if(Were.IsEmpty())return;
+ TSet<UTexture2D*> Used;
+ TInlineComponentArray<UMeshComponent*> Meshes(this);
+ for(UMeshComponent* Mesh:Meshes)for(int32 Slot=0;Slot<Mesh->GetNumMaterials();++Slot)OKTexturesOf(Mesh->GetMaterial(Slot),Used);
+ for(const auto& Entry:PendingPreviewMaterials)OKTexturesOf(Entry.FinalMaterial,Used);
+ for(auto* List:{&CookedRoleMaterials,&CookedRoleOutlines,&ToonShadowMaterials})for(const auto& M:*List)OKTexturesOf(M,Used);
+ for(const FKKLoadedPart& Part:Parts){OKTexturesOf(Part.SurfaceMat,Used);Used.Add(Part.Texture);Used.Add(Part.Overtex);Used.Add(Part.Overtex2);}
+ for(UTexture2D* T:WornTextures)Used.Add(T);
+ for(const auto& Mask:WornBodyMasks)Used.Add(Mask.Value);
+ int32 Gone=0;
+ for(UTexture2D* T:Were)if(T&&T!=ToonRampTex&&!Used.Contains(T)&&LoadedTextures.Remove(T)>0){T->RemoveFromRoot();++Gone;}
+ if(Gone)UE_LOG(LogTemp,Verbose,TEXT("OK looks: %d textures let go"),Gone);
+}
+bool AKKPreviewActor::TakeStagedHead(FString& Error)
+{
+ FWardrobeStage& W=*WardrobeStage;const int32 First=W.Offset;const double Begin=FPlatformTime::Seconds();
+ // A part fixed to a bone is drawn by how far the bone has moved since she was opened: not one of a head opened later.
+ for(const FKKLoadedPart& Part:W.Parts)if(!Part.RigidFollowBone.IsNone()&&!Part.bRuntimeAccessory){Error=FString::Printf(TEXT("the new head has a part fixed to %s"),*Part.RigidFollowBone.ToString());return false;}
+ for(const auto& Socket:W.Sockets)if(!BodySkel||BodySkel->GetBoneIndex(Socket.Value)==INDEX_NONE){Error=TEXT("the new head needs a socket she does not have");return false;}
+ if(Session.PartCount()!=First){Error=TEXT("her parts changed meanwhile");return false;}
+ TSet<int32> Old;for(const FKKLoadedPart& Part:Parts){OkMeshView View{};if(Session.PartAt(Part.SessionIndex,View)&&View.role&&!FCStringAnsi::Strcmp(View.role,"head"))Old.Add(Part.SessionIndex);}
+ for(const FOkMouthSlot& Slot:TArray<FOkMouthSlot>(MouthSlots))if(Old.Contains(Slot.SessionPartIndex))SetPartWrapDeltas(Slot.SessionPartIndex,{},{});
+ if(!WrapReleases.IsEmpty()){for(auto& R:WrapReleases)if(!R->bReleased)BeginReleaseResource(&R->Set->MorphBuffers);FlushRenderingCommands();WrapReleases.Reset();}
+ TArray<int32> Numbers;
+ if(!Session.HeadTake(*LooksNow,Numbers,Error))return false;
+ const double AfterSession=FPlatformTime::Seconds();
+ // Nothing below can fail: the head she had goes.
+ const TSet<int32> Gone(Numbers);
+ TArray<TSharedPtr<FExternalMorphSet>> RetiredSets;TSet<UTexture2D*> Were;
+ ON_SCOPE_EXIT{if(!RetiredSets.IsEmpty())FlushRenderingCommands();};
+ auto Retire=[&](UPrimitiveComponent* Component){
+  if(!Component)return;
+  if(auto* Mesh=Cast<UMeshComponent>(Component))for(int32 Slot=0;Slot<Mesh->GetNumMaterials();++Slot)OKTexturesOf(Mesh->GetMaterial(Slot),Were);
+  GenitalPrimitives.Remove(Component);OkReleaseExternalMorphSets(Cast<USkinnedMeshComponent>(Component),RetiredSets);
+  if(ToonShadowCapture)ToonShadowCapture->RemoveShowOnlyComponent(Component);
+  PendingPreviewMaterials.RemoveAll([&](const FKKPreviewMaterialSlot& Entry){if(Entry.Component!=Component)return false;OKTexturesOf(Entry.FinalMaterial,Were);return true;});
+  if(Component==HeadMesh)HeadMesh->ClearAllMeshSections();else Component->DestroyComponent();
+ };
+ for(int32 Index=SkelFollowers.Num()-1;Index>=0;--Index)if(Gone.Contains(OKSessionPartTag(SkelFollowers[Index]))){Retire(SkelFollowers[Index]);SkelFollowers.RemoveAt(Index);}
+ TArray<int32> ArrayMap;ArrayMap.Init(INDEX_NONE,Parts.Num());
+ TArray<FKKLoadedPart> Kept;Kept.Reserve(Parts.Num()+W.Parts.Num());
+ for(int32 Index=0;Index<Parts.Num();++Index){
+  if(Gone.Contains(Parts[Index].SessionIndex)){ToonShadowMaterials.Remove(Cast<UMaterialInstanceDynamic>(Parts[Index].SurfaceMat));Retire(Parts[Index].Comp);continue;}
+  ArrayMap[Index]=Kept.Num();Kept.Add(MoveTemp(Parts[Index]));
+ }
+ for(int32 Index=MouthSlots.Num()-1;Index>=0;--Index){
+  FOkMouthSlot& Slot=MouthSlots[Index];
+  if(Gone.Contains(Slot.SessionPartIndex)){Retire(Slot.Comp);Retire(Slot.OutlineComp);MouthSlots.RemoveAt(Index);continue;}
+  if(Slot.PartArrayIndex!=INDEX_NONE)Slot.PartArrayIndex=ArrayMap.IsValidIndex(Slot.PartArrayIndex)?ArrayMap[Slot.PartArrayIndex]:INDEX_NONE;
+ }
+ TInlineComponentArray<UMeshComponent*> Left(this);	// an outline is no part of its own
+ for(UMeshComponent* Mesh:Left)if(Gone.Contains(OKSessionPartTag(Mesh))&&!Mesh->IsBeingDestroyed())Retire(Mesh);
+ for(int32 Index:Numbers){PartMorphWeights.Remove(Index);SceneMorphOverrideKeys.Remove(Index);}
+ if(!CookedRoleMaterials.IsEmpty()||!W.Cooked.IsEmpty()){
+  CookedRoleMaterials.SetNum(First);CookedRoleOutlines.SetNum(First);
+  for(int32 Index:Numbers){ToonShadowMaterials.Remove(CookedRoleMaterials[Index]);CookedRoleMaterials[Index]=nullptr;CookedRoleOutlines[Index]=nullptr;}
+  W.Cooked.SetNum(Session.PartCount()-First);W.Outlines.SetNum(Session.PartCount()-First);
+  CookedRoleMaterials.Append(W.Cooked);CookedRoleOutlines.Append(W.Outlines);
+ }
+ const double AfterRetire=FPlatformTime::Seconds();
+ const int32 BaseArray=Kept.Num();
+ for(FOkMouthSlot& Slot:W.Mouth)if(Slot.PartArrayIndex!=INDEX_NONE)Slot.PartArrayIndex+=BaseArray;
+ const int32 Added=W.Parts.Num();
+ Kept.Append(MoveTemp(W.Parts));Parts=MoveTemp(Kept);
+ for(UActorComponent* Component:W.Staged)if(Component&&!Component->IsRegistered())Component->RegisterComponent();
+ for(const auto& Socket:W.Sockets)if(Socket.Key)Socket.Key->AttachToComponent(BodySkel,FAttachmentTransformRules::SnapToTargetNotIncludingScale,Socket.Value);
+ SkelFollowers.Append(W.Followers);
+ for(UPoseableMeshComponent* Follower:W.Followers)if(Follower&&Follower->GetSkinnedAsset())Follower->AllocateTransformData();
+ for(const FOkMouthSlot& Slot:W.Mouth)for(USkeletalMeshComponent* Mesh:{Slot.Comp,Slot.OutlineComp})if(Mesh&&Mesh->GetSkinnedAsset())Mesh->InitAnim(true);
+ MouthSlots.Append(MoveTemp(W.Mouth));
+ for(UTexture2D* Texture:W.Textures)LoadedTextures.AddUnique(Texture);
+ ToonShadowMaterials.Append(W.ShadowMaterials);if(!ToonRampTex&&W.Ramp)ToonRampTex=W.Ramp;
+ SessionLoadSeenHead=W.SeenHead;SessionLoadExtra=W.Extra;SessionLoadNextPart=Session.PartCount();
+ if(ToonShadowCapture)for(UActorComponent* Component:W.Staged)if(auto* Primitive=Cast<UPrimitiveComponent>(Component))
+  if(Primitive->IsVisible()&&Primitive->bRenderInMainPass&&!Primitive->ComponentHasTag(TEXT("KKPreviewOutline")))ToonShadowCapture->ShowOnlyComponent(Primitive);
+ if(bCharacterDisplayShadows){ToonShadowBoundIndex=INDEX_NONE;if(ToonShadowTargets.IsValidIndex(ToonShadowReadIndex))BindToonShadowTarget(ToonShadowReadIndex);UpdateToonShadowProjection();}
+ if(SuspendedDisplayTicks.Num()>0)SuspendDisplayTicks(true);
+ ForegroundFaceMaterials.RemoveAll([](const auto& M){return !M.IsValid();});ForegroundSeenComponents=-1;
+ LiveFace.Reset();EyeHighlightBase.Reset();EyeIrisBase.Reset();EyeTilingBase.Reset();
+ const double AfterInstall=FPlatformTime::Seconds();
+ // The new head on her shape and in her pose; her hair and what else is fixed to a bone goes where that bone now is.
+ const TArray<float> Face=Session.ShapeFace(),Body=Session.ShapeBody();
+ Session.ApplyShape(Body,Face);
+ SyncMouthPose();RefreshSkinnedDisplay();
+ SetEyeGaze(EyeGazeAsked[0],EyeGazeAsked[1],EyeGazeAsked[2]);
+ ApplyMouth();ApplyGenitalVisibility();ApplyTears();
+ if(!MaterialOverrides.IsEmpty())ApplyMaterialOverrides();
+ LetGoTextures(Were);
+ UE_LOG(LogTemp,Display,TEXT("OK head taken: gone=%d added=%d components=%d ms=%.1f (session %.1f, old head away %.1f, new head on %.1f, shape and pose %.1f)"),Numbers.Num(),Added,W.Staged.Num(),
+  (FPlatformTime::Seconds()-Begin)*1000.,(AfterSession-Begin)*1000.,(AfterRetire-AfterSession)*1000.,(AfterInstall-AfterRetire)*1000.,(FPlatformTime::Seconds()-AfterInstall)*1000.);
+ WardrobeStage.Reset();WardrobeStaged.Reset();	// what was staged is hers now: CancelLooks has nothing to throw away
+ return true;
+}
 bool AKKPreviewActor::TakeStagedLooks(FString& Error)
 {
+ // Until its shaders are compiled a surface shows a stand-in; its own material waits in PendingPreviewMaterials (KKPreviewLoading.cpp).
+ const auto WaitingFor=[this](const UMeshComponent* Mesh,int32 Slot){return PendingPreviewMaterials.FindByPredicate([&](const FKKPreviewMaterialSlot& E){return E.Component==Mesh&&E.Slot==Slot;});};
  FWardrobeStage& W=*WardrobeStage;
  TMap<int32,TMap<FString,UMaterialInterface*>> Staged;TMap<int32,TSet<FString>> Unplaced;
  for(UActorComponent* Component:W.Staged)if(auto* Mesh=Cast<UMeshComponent>(Component))
   for(int32 Slot=0;Slot<Mesh->GetNumMaterials();++Slot)
   {
-   int32 Part;const FString Where=OKLookSlot(Mesh,Slot,Part);
+   int32 Part;const FString Where=OKLookSlot(Mesh,Slot,W.Parts,Part);
    if(LooksIndices.IsValidIndex(Part)){
     Staged.FindOrAdd(LooksIndices[Part]).Add(Where,Mesh->GetMaterial(Slot));
     if(Mesh->IsVisible()&&Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(Slot)))Unplaced.FindOrAdd(LooksIndices[Part]).Add(Where.Mid(1));
@@ -8268,13 +8388,14 @@ bool AKKPreviewActor::TakeStagedLooks(FString& Error)
   if(W.Staged.Contains(Mesh))continue;
   for(int32 Slot=0;Slot<Mesh->GetNumMaterials();++Slot)
   {
-   int32 Part;const FString Where=OKLookSlot(Mesh,Slot,Part);
+   int32 Part;const FString Where=OKLookSlot(Mesh,Slot,Parts,Part);
    const auto* Mine=Staged.Find(Part);if(!Mine)continue;
    Shown.Add(Part);
    UMaterialInterface* const* Found=Mine->Find(Where);
    // Her body bulges (belly_bulge.rs) and the staged one, which nobody poses, does not: the same surface on another kind of component.
    if(!Found)Found=Mine->Find((Where[0]==TCHAR('1')?TEXT("0"):TEXT("1"))+Where.Mid(1));
-   auto* From=Found?Cast<UMaterialInstanceDynamic>(*Found):nullptr;auto* To=Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(Slot));
+   auto* From=Found?Cast<UMaterialInstanceDynamic>(*Found):nullptr;const auto* Waiting=WaitingFor(Mesh,Slot);
+   auto* To=Cast<UMaterialInstanceDynamic>(Waiting?Waiting->FinalMaterial.Get():Mesh->GetMaterial(Slot));
    if(!From&&!To)continue;
    if((!From||!To)&&!Mesh->IsVisible())continue;	// the follower under one that is drawn
    if(!From||!To){Error=FString::Printf(TEXT("part %d %s is drawn with another kind of material (hers %s, new %s)"),Part,*Where,*GetNameSafe(Mesh->GetMaterial(Slot)),Found?*GetNameSafe(*Found):TEXT("none"));return false;}
@@ -8284,32 +8405,35 @@ bool AKKPreviewActor::TakeStagedLooks(FString& Error)
  }
  for(const auto& One:Staged)if(!Shown.Contains(One.Key)){Error=FString::Printf(TEXT("part %d is not in her model"),One.Key);return false;}
  for(const auto& One:Unplaced)for(const FString& Where:One.Value){Error=FString::Printf(TEXT("part %d has no %s in her model"),One.Key,*Where);return false;}
- int32 Values=0,Replaced=0;
+ if(Moves.IsEmpty()&&W.Parts.Num()){Error=TEXT("none of her surfaces takes the new looks");return false;}
+ int32 Values=0,Replaced=0;TSet<UTexture2D*> Were;
  for(FMove& Move:Moves)
  {
-  if(Move.To->Parent==Move.From->Parent){Values+=OKCopyLooks(Move.To,Move.From);continue;}
+  if(Move.To->Parent==Move.From->Parent){Values+=OKCopyLooks(Move.To,Move.From,Were);continue;}
   // Another program (a kind that draws with its own): the material itself, where hers was.
   for(FKKLoadedPart& Part:Parts)if(Part.SurfaceMat==Move.To)Part.SurfaceMat=Move.From;
   for(auto* List:{&ToonShadowMaterials,&CookedRoleMaterials,&CookedRoleOutlines})for(auto& M:*List)if(M==Move.To)M=Move.From;
-  Move.Mesh->SetMaterial(Move.Slot,Move.From);++Replaced;
+  OKTexturesOf(Move.To,Were);++Replaced;
+  if(auto* Waiting=WaitingFor(Move.Mesh,Move.Slot))Waiting->FinalMaterial=Move.From;else Move.Mesh->SetMaterial(Move.Slot,Move.From);
  }
  for(int32 K=0;K<LooksIndices.Num();++K)
  {
   const int32 Index=LooksIndices[K];
-  if(W.Cooked.IsValidIndex(K)&&CookedRoleMaterials.IsValidIndex(Index)&&W.Cooked[K]&&CookedRoleMaterials[Index]&&W.Cooked[K]->Parent==CookedRoleMaterials[Index]->Parent)OKCopyLooks(CookedRoleMaterials[Index],W.Cooked[K]);
-  if(W.Outlines.IsValidIndex(K)&&CookedRoleOutlines.IsValidIndex(Index)&&W.Outlines[K]&&CookedRoleOutlines[Index]&&W.Outlines[K]->Parent==CookedRoleOutlines[Index]->Parent)OKCopyLooks(CookedRoleOutlines[Index],W.Outlines[K]);
+  if(W.Cooked.IsValidIndex(K)&&CookedRoleMaterials.IsValidIndex(Index)&&W.Cooked[K]&&CookedRoleMaterials[Index]&&W.Cooked[K]->Parent==CookedRoleMaterials[Index]->Parent)OKCopyLooks(CookedRoleMaterials[Index],W.Cooked[K],Were);
+  if(W.Outlines.IsValidIndex(K)&&CookedRoleOutlines.IsValidIndex(Index)&&W.Outlines[K]&&CookedRoleOutlines[Index]&&W.Outlines[K]->Parent==CookedRoleOutlines[Index]->Parent)OKCopyLooks(CookedRoleOutlines[Index],W.Outlines[K],Were);
   FKKLoadedPart* Mine=Parts.FindByPredicate([Index](const auto& P){return P.SessionIndex==Index;});
   const FKKLoadedPart* New=W.Parts.FindByPredicate([K](const auto& P){return P.SessionIndex==K;});
-  if(Mine&&New){Mine->Texture=New->Texture;Mine->Overtex=New->Overtex;Mine->Overtex2=New->Overtex2;Mine->OverColor=New->OverColor;Mine->LineColor=New->LineColor;Mine->ShadowColor=New->ShadowColor;}
+  if(Mine&&New){Were.Append({Mine->Texture,Mine->Overtex,Mine->Overtex2});Mine->Texture=New->Texture;Mine->Overtex=New->Overtex;Mine->Overtex2=New->Overtex2;Mine->OverColor=New->OverColor;Mine->LineColor=New->LineColor;Mine->ShadowColor=New->ShadowColor;}
  }
  for(UTexture2D* Texture:W.Textures)if(Texture)LoadedTextures.AddUnique(Texture);
- ForegroundFaceMaterials.RemoveAll([](const auto& M){return !M.IsValid();});
+ ForegroundFaceMaterials.RemoveAll([](const auto& M){return !M.IsValid();});ForegroundSeenComponents=-1;
  Session.TakeLooks(*LooksNow,LooksIndices);
  // The makeup sliders go on from the new card; what her eyes were before a scene dulled them is hers no more.
  LiveFace.Reset();EyeHighlightBase.Reset();EyeIrisBase.Reset();
  SetEyeGaze(EyeGazeAsked[0],EyeGazeAsked[1],EyeGazeAsked[2]);
  ApplyTears();ApplyMouth();
  if(!MaterialOverrides.IsEmpty())ApplyMaterialOverrides();
+ LetGoTextures(Were);
  UE_LOG(LogTemp,Display,TEXT("OK looks taken: parts=%d materials=%d values=%d replaced=%d geometry_rebuilt=0"),LooksIndices.Num(),Moves.Num(),Values,Replaced);
  return true;
 }

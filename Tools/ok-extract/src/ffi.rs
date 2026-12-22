@@ -2040,23 +2040,25 @@ pub unsafe extern "C" fn ok_session_open_clothes(game:*const c_char,card:*const 
 #[no_mangle]
 pub extern "C" fn ok_live_face_keeping()->i32 {i32::from(crate::live_face::keeping())}
 /// Her head and body of a card, as `ok_session_open_clothes` opens them, without hair, accessories and clothes (looks.rs).
+/// `scope` 2: with her hair and accessories.
 #[no_mangle]
-pub unsafe extern "C" fn ok_session_open_looks(game:*const c_char,card:*const c_char,outfit:i32,states:*const u8,out:*mut *mut OkSession,err:*mut c_char,cap:i32)->i32 {
-    let _looks=crate::looks::Scope::begin();
+pub unsafe extern "C" fn ok_session_open_looks(game:*const c_char,card:*const c_char,outfit:i32,states:*const u8,scope:i32,out:*mut *mut OkSession,err:*mut c_char,cap:i32)->i32 {
+    let _looks=crate::looks::Scope::begin(crate::looks::Asked::of(scope)==crate::looks::Asked::WithHair);
     ok_session_open_clothes(game,card,outfit,states,out,err,cap)
 }
 /// Leaves in `now` (from `ok_session_open_looks`) only the parts `live` draws differently; `indices[k]` is the live index
-/// of its part k. The count, or -1 with the reason in `err`: she has to be loaded.
+/// of its part k. `scope`: 0 her head and body, 1 her head, 2 her hair and accessories too. The count, or -1 with the reason in `err`: she has to be loaded.
 #[no_mangle]
-pub unsafe extern "C" fn ok_session_look_changes(live:*const OkSession,now:*mut OkSession,face_only:i32,indices:*mut i32,capacity:i32,err:*mut c_char,cap:i32)->i32 {
+pub unsafe extern "C" fn ok_session_look_changes(live:*const OkSession,now:*mut OkSession,scope:i32,indices:*mut i32,capacity:i32,err:*mut c_char,cap:i32)->i32 {
     let (Some(live),Some(now))=(live.as_ref(),now.as_mut()) else {write_err(err,cap,"no session");return -1;};
-    match crate::looks::changes(live,now,face_only!=0) {
+    match crate::looks::changes(live,now,crate::looks::Asked::of(scope)) {
         Ok(found) if found.len()<=capacity.max(0) as usize => {
             let mut at=0;
             now.parts.retain(|_|{let keep=found.iter().any(|(_,n)|*n==at);at+=1;keep});
             let mut order=found;order.sort_by_key(|(_,n)|*n);
             for (k,(l,_)) in order.iter().enumerate(){*indices.add(k)=*l as i32;}
             now.skel_export=None;
+            now.rig_of=crate::looks::rig(live);
             order.len() as i32
         }
         Ok(_) => {write_err(err,cap,"more parts than asked for");-1}
@@ -2070,6 +2072,29 @@ pub unsafe extern "C" fn ok_session_take_looks(live:*mut OkSession,now:*const Ok
     if indices.is_null()||count<0||count as usize!=now.parts.len(){return;}
     let changed:Vec<_>=std::slice::from_raw_parts(indices,count as usize).iter().enumerate().map(|(k,l)|(*l as usize,k)).collect();
     if changed.iter().all(|(l,_)|*l<live.parts.len()){crate::looks::take(live,now,&changed);}
+}
+
+/// When `ok_session_look_changes` says no: whether only her head is another. 0: it can be put on her (`ok_session_head_keep` on
+/// any thread, then `ok_session_head_take`).
+#[no_mangle]
+pub unsafe extern "C" fn ok_session_head_fits(live:*const OkSession,now:*mut OkSession,face_only:i32,err:*mut c_char,cap:i32)->i32 {
+    let (Some(live),Some(now))=(live.as_ref(),now.as_mut()) else {write_err(err,cap,"no session");return -1;};
+    match crate::looks::head_fits(live,now,face_only!=0) {Ok(())=>0,Err(e)=>{write_err(err,cap,&e);-1}}
+}
+#[no_mangle]
+pub unsafe extern "C" fn ok_session_head_keep(now:*mut OkSession,err:*mut c_char,cap:i32)->i32 {
+    let Some(now)=now.as_mut() else {write_err(err,cap,"no session");return -1;};
+    match crate::looks::head_keep(now) {Ok(())=>0,Err(e)=>{write_err(err,cap,&e);-1}}
+}
+/// `now`'s head on `live`: the new parts come last, `gone` are the numbers of those that are no more. Their count, or -1.
+#[no_mangle]
+pub unsafe extern "C" fn ok_session_head_take(live:*mut OkSession,now:*mut OkSession,gone:*mut i32,capacity:i32,err:*mut c_char,cap:i32)->i32 {
+    let (Some(live),Some(now))=(live.as_mut(),now.as_mut()) else {write_err(err,cap,"no session");return -1;};
+    if gone.is_null()||(capacity.max(0) as usize)<live.parts.len() {write_err(err,cap,"no room for the parts");return -1;}
+    match crate::looks::head_take(live,now) {
+        Ok(found)=>{for (k,i) in found.iter().enumerate(){*gone.add(k)=*i as i32;}found.len() as i32}
+        Err(e)=>{write_err(err,cap,&e);-1}
+    }
 }
 
 /// `session_open` for an OK Studio character: `status_json` is a `studio_status::StatusOverride` (tears, blush,
