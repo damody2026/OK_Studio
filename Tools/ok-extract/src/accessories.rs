@@ -223,7 +223,30 @@ pub(crate) const CLOTHES_PROP: [&str; 9] = [
 pub(crate) type SelectedClothes = Option<(ListEntry, String, Option<PathBuf>)>;
 pub(crate) type SelectedTopSubpart = Option<(i32, ListEntry, String, Option<PathBuf>)>;
 
+/// **KKS_ClothingUnlocker**: on an unlocked outfit the game answers a clothes row's `Coordinate`, `NotBra` and
+/// `HideShorts` with "0" (`ClothingUnlocker.Hooks.CheckOverride`, a Harmony postfix on `ListInfoBase.GetInfo`/
+/// `GetInfoInt` for KeyType 8/46/106 while that character's clothes load). The rows are this open's own copies, so
+/// answering here gives every reader of them (shorts and bra hiding, the bra's texture scale) the game's answer.
+/// `OK_CLOTHING_UNLOCKER=0` turns it off.
+pub(crate) fn apply_clothing_unlocker(card: &CardInfo, entry: &mut ListEntry) {
+    if !card.clothing_unlocked || crate::profile::var("OK_CLOTHING_UNLOCKER").as_deref() == Ok("0") { return; }
+    for key in ["Coordinate", "NotBra", "HideShorts"] {
+        // Replace the key however the list spelled it, so `info` (case-insensitive) cannot find the old value first.
+        entry.extra.retain(|k, _| !k.eq_ignore_ascii_case(key));
+        entry.extra.insert(key.to_owned(), "0".to_owned());
+    }
+}
+
 pub(crate) fn select_card_clothes(
+    card: &CardInfo, outfit: i32, vanilla: &ChaListCatalog,
+    mod_catalog: &ChaListCatalog, index: &std::collections::HashMap<String, PathBuf>,
+) -> Vec<SelectedClothes> {
+    let mut v = select_card_clothes_as_listed(card, outfit, vanilla, mod_catalog, index);
+    for (entry, _, _) in v.iter_mut().flatten() { apply_clothing_unlocker(card, entry); }
+    v
+}
+
+fn select_card_clothes_as_listed(
     card: &CardInfo, outfit: i32, vanilla: &ChaListCatalog,
     mod_catalog: &ChaListCatalog, index: &std::collections::HashMap<String, PathBuf>,
 ) -> Vec<SelectedClothes> {
@@ -257,6 +280,16 @@ pub(crate) fn select_card_clothes(
 }
 
 pub(crate) fn select_card_top_subparts(
+    card: &CardInfo, outfit: i32, top_type: i32,
+    vanilla: &ChaListCatalog, mod_catalog: &ChaListCatalog,
+    index: &std::collections::HashMap<String, PathBuf>,
+) -> Vec<SelectedTopSubpart> {
+    let mut v = select_card_top_subparts_as_listed(card, outfit, top_type, vanilla, mod_catalog, index);
+    for (_, entry, _, _) in v.iter_mut().flatten() { apply_clothing_unlocker(card, entry); }
+    v
+}
+
+fn select_card_top_subparts_as_listed(
     card: &CardInfo, outfit: i32, top_type: i32,
     vanilla: &ChaListCatalog, mod_catalog: &ChaListCatalog,
     index: &std::collections::HashMap<String, PathBuf>,
@@ -2447,5 +2480,36 @@ mod me_shader_game_dimension_tests {
 
         let _ = std::fs::remove_dir_all(&kk_root);
         let _ = std::fs::remove_dir_all(&kks_root);
+    }
+}
+
+#[cfg(test)]
+mod clothing_unlocker_rows {
+    use super::*;
+
+    fn row() -> ListEntry {
+        let mut e = ListEntry { category_no: 107, id: 300, name: "x".into(), ..Default::default() };
+        e.extra.insert("Coordinate".into(), "2".into());
+        e.extra.insert("notbra".into(), "1".into());
+        e.extra.insert("HideShorts".into(), "1".into());
+        e.extra.insert("Kind".into(), "2".into());
+        e
+    }
+
+    /// **An unlocked outfit's rows answer `Coordinate`, `NotBra` and `HideShorts` with "0"**, as the plugin's
+    /// `GetInfo` postfix does (KeyType 8/46/106), whatever case the list spelled the key in; nothing else changes, and
+    /// a locked outfit keeps its row. Klukai's `スカートワンピース` (`Coordinate` 2) then no longer hides her shorts.
+    /// Reverse: drop the `insert` in `apply_clothing_unlocker` -- `Coordinate` reads "" and the test goes red.
+    #[test]
+    fn an_unlocked_outfit_reads_zero_for_the_three_keys() {
+        let mut card = CardInfo::default();
+        let mut e = row();
+        apply_clothing_unlocker(&card, &mut e);
+        assert_eq!((e.info("Coordinate"), e.info("NotBra"), e.info("HideShorts")), ("2".into(), "1".into(), "1".into()),
+            "a locked outfit keeps its row");
+        card.clothing_unlocked = true;
+        apply_clothing_unlocker(&card, &mut e);
+        assert_eq!((e.info("Coordinate"), e.info("NotBra"), e.info("HideShorts")), ("0".into(), "0".into(), "0".into()));
+        assert_eq!(e.info("Kind"), "2", "other keys are untouched");
     }
 }

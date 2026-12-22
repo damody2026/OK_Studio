@@ -92,6 +92,9 @@ pub(crate) fn migration_entries_from_zipmod(path:&Path)->Vec<MigrationEntry> {
         let Ok(doc)=roxmltree::Document::parse(xml) else{continue};
         let root=doc.root_element();
         if root.tag_name().name()!="manifest" {continue;}
+        // The manifest's own GUID: a blank `guidNew` means THIS mod (`Manifest.cs` LoadMigrationInfo:
+        // `if (NullCheck.IsNullOrWhiteSpace(text2)) text2 = GUID;`).
+        let own_guid=root.children().find(|n|n.has_tag_name("guid")).and_then(|n|n.text()).map(str::trim).unwrap_or("").to_owned();
         for info in root.children().filter(|n|n.has_tag_name("migrationInfo")).flat_map(|n|n.children())
             .filter(|n|n.has_tag_name("info")) {
             let Some(old)=info.attribute("guidOld") else{continue};
@@ -117,7 +120,11 @@ pub(crate) fn migration_entries_from_zipmod(path:&Path)->Vec<MigrationEntry> {
                 // Sideloader's default when the attribute is missing (`Manifest.cs`).
                 kind:info.attribute("migrationType").map(|k|k.trim().to_owned()).unwrap_or_else(||"Migrate".to_owned()),
                 guid_old:old.to_owned(),
-                guid_new:info.attribute("guidNew").map(|g|g.trim().to_owned()).unwrap_or_default(),
+                // **A blank `guidNew` is the manifest's own GUID, not "nothing"** (`Manifest.cs:162-165`). We read it as
+                // "migrates nothing" until 2026-12-22, and `com.DeathWeasel.AccessoryHairBack`'s
+                // `<info category="ao_head" guidOld=".." idOld="498" idNew="1"/>` -- no guidNew -- never moved
+                // KK_103523's back-hair accessory, which the game draws (`Migrating 498 -> com.DeathWeasel.AccessoryHairBack:1`).
+                guid_new:info.attribute("guidNew").map(str::trim).filter(|g|!g.is_empty()).unwrap_or(&own_guid).to_owned(),
                 category,
                 id_old:num("idOld"),
                 id_new:num("idNew"),
@@ -358,9 +365,10 @@ pub(crate) fn compatibility_resolves(game:&Path,card:&crate::card::CardInfo)
 ///   ② a `Migrate` whose `category` and `idOld` match this slot rewrites **both** GUID and id, and returns;
 ///   ③ otherwise the first `MigrateAll` rewrites the GUID alone.
 /// Both ② and ③ only fire when the NEW GUID is itself installed -- Sideloader guards each with
-/// `if (Sideloader.GetManifest(item.GUIDNew) != null)`, so an empty `guidNew` (legal for everything but `Migrate`,
-/// and common: `kks.backport.clothes` has 78 of them) migrates nothing at all. Measured 2026-12-17: of 871 entries
-/// in this installation, 780 are of these two kinds, and 2 of them actually move an id a card in the sweep asks for.
+/// `if (Sideloader.GetManifest(item.GUIDNew) != null)`. **A blank `guidNew` in the manifest is that mod's own GUID**
+/// (`Manifest.cs:162-165`), filled in where the entries are read (`migration_entries_from_zipmod`, and the index query
+/// for an index written before 2026-12-22): `kks.backport.clothes`'s 78 blank rows move their GUIDs to
+/// `kks.backport.clothes` itself. Until 2026-12-22 we read them as "migrates nothing", which was wrong.
 pub(crate) fn apply_guid_migrations(game:&Path,card:&mut crate::card::CardInfo) {
     // An OK card's open migrates too, as the game does. It looked for a while as if it must not: once the shared
     // mods' listings became readable (`okstrict::library_listing`) the open could see
@@ -732,8 +740,10 @@ mod migration_tests {
         assert_eq!((got[0].kind.as_str(),got[0].guid_old.as_str(),got[0].guid_new.as_str()),("Migrate","old.one","new.one"),
             "ends trimmed like Sideloader's MigrationInfo.cs");
         assert_eq!((got[0].category,got[0].id_old,got[0].id_new),(106,5199471,792));
-        // The shape that fills most of this installation: no guidNew, no ids.
-        assert_eq!((got[1].kind.as_str(),got[1].guid_new.as_str(),got[1].id_old),("MigrateAll","",-1));
+        // The shape that fills most of this installation: no guidNew, no ids. **No guidNew is this manifest's own GUID**
+        // (`Manifest.cs:162-165`), not "nothing" -- read as "" until 2026-12-22, which is what left KK_103523's
+        // `ao_head` 498/562 (migrated to `com.DeathWeasel.AccessoryHairBack`) undrawn.
+        assert_eq!((got[1].kind.as_str(),got[1].guid_new.as_str(),got[1].id_old),("MigrateAll","a.b",-1));
         // No migrationType at all means `Migrate` (Manifest.cs's default), not "ignore it".
         assert_eq!(got[2].kind,"Migrate");
         // By name, not by index: entries added to the fixture must not silently renumber these.

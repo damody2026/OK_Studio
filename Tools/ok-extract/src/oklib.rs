@@ -3329,8 +3329,8 @@ fn migration_targets(
     for guid in wanted.iter() {
         for m in entries_for(guid) {
             let target = m.guid_new.trim();
-            // An empty `guidNew` migrates nothing (there is no manifest with an empty GUID), so it must not widen
-            // the view either -- 78 of this installation's entries are of that shape.
+            // A blank `guidNew` in a manifest already reads as that manifest's own GUID (`Manifest.cs:162-165`,
+            // `mods::migration_entries_from_zipmod`); one still empty here has no manifest GUID and migrates nothing.
             if !target.is_empty() && !wanted.contains(target) { out.insert(target.to_owned()); }
         }
     }

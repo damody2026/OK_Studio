@@ -551,7 +551,12 @@ impl Db {
     fn migration_details(&self, guid: &str) -> Vec<crate::mods::MigrationEntry> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let Ok(mut st) = conn.prepare_cached(
-            "SELECT m.kind, m.guid_old, m.guid_new, m.category, m.id_old, m.id_new
+            // A blank `guid_new` is the declaring manifest's own GUID (`Manifest.cs:162-165`); an index written before
+            // 2026-12-22 stored it blank, so the substitution is made here too (`mods::migration_entries_from_zipmod`).
+            "SELECT m.kind, m.guid_old,
+                    CASE WHEN trim(m.guid_new) = '' THEN COALESCE((SELECT MIN(g.guid) FROM guid g WHERE g.archive = m.archive), '')
+                         ELSE m.guid_new END,
+                    m.category, m.id_old, m.id_new
              FROM migration_detail m JOIN archive a ON a.id = m.archive WHERE m.guid_old IN (?1, ?2) ORDER BY a.id")
         else { return Vec::new() };
         let stored = crate::mods::xml_escaped_form(guid).unwrap_or_else(|| guid.to_string());
@@ -568,7 +573,10 @@ impl Db {
     fn migration_rows_by_old_id(&self, category: i32, id_old: i32) -> Vec<(crate::mods::MigrationEntry, String)> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let Ok(mut st) = conn.prepare_cached(
-            "SELECT m.kind, m.guid_old, m.guid_new, m.category, m.id_old, m.id_new,
+            "SELECT m.kind, m.guid_old,
+                    CASE WHEN trim(m.guid_new) = '' THEN COALESCE((SELECT MIN(g.guid) FROM guid g WHERE g.archive = m.archive), '')
+                         ELSE m.guid_new END,
+                    m.category, m.id_old, m.id_new,
                     COALESCE((SELECT MIN(g.guid) FROM guid g WHERE g.archive = m.archive), '')
              FROM migration_detail m WHERE m.category = ?1 AND m.id_old = ?2 ORDER BY m.archive")
         else { return Vec::new() };
@@ -635,6 +643,13 @@ impl Db {
     }
 
     /// Every GUID the installation declares. Only `find_guids(None)` and the reader's start ask for this.
+    /// Every archive path the index holds, relative to `mods/`, in index order.
+    fn archive_paths(&self) -> Vec<String> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(mut st) = conn.prepare("SELECT path FROM archive ORDER BY id") else { return Vec::new() };
+        st.query_map([], |r| r.get::<_, String>(0)).map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
+    }
+
     pub fn all_guids(&self) -> Vec<String> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let Ok(mut st) = conn.prepare("SELECT DISTINCT guid FROM guid ORDER BY guid") else { return Vec::new() };
@@ -1255,6 +1270,34 @@ pub fn indexed_names_for(mods_dir: &Path, wanted: &std::collections::HashSet<Str
     out
 }
 
+/// **The archives of an installation, by file name, from its index instead of a walk of its tree.** `(file name lower
+/// case, absolute path)`, for `gamefs::resolve_mod_archive`, which has to find `mods/<file name>` (how the library
+/// records a card's zipmod) somewhere under the installation's `mods/`. It walked the whole tree for that, once per
+/// process: 0.4 s of every reader's first card (2026-12-22, `fallback_source` 414 ms x156 in ai_内衣's open, 9 ms on
+/// the next card). Only an index **built from this very tree** answers (`built_from`); any other gets `None` and the
+/// caller keeps its walk.
+pub fn archive_files_of(mods_dir: &Path) -> Option<Arc<Vec<(String, PathBuf)>>> {
+    static MEMO: OnceLock<RwLock<Vec<(String, Arc<Vec<(String, PathBuf)>>)>>> = OnceLock::new();
+    let key = tree_key(mods_dir);
+    let memo = MEMO.get_or_init(Default::default);
+    if let Some((_, hit)) = memo.read().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, _)| *k == key) { return Some(hit.clone()); }
+    let db = for_tree(mods_dir)?;
+    if db.built_from.is_empty() || db.built_from != key { return None; }
+    let list = Arc::new(archive_files_in(&db, mods_dir));
+    let mut memo = memo.write().unwrap_or_else(|e| e.into_inner());
+    if memo.len() >= 4 { memo.remove(0); }
+    memo.push((key, list.clone()));
+    Some(list)
+}
+
+/// `(file name lower case, mods_dir/<path>)` for every archive of `db`, in index (walk) order.
+fn archive_files_in(db: &Db, mods_dir: &Path) -> Vec<(String, PathBuf)> {
+    db.archive_paths().into_iter().filter_map(|rel| {
+        let name = rel.rsplit('/').next()?.to_ascii_lowercase();
+        Some((name, mods_dir.join(&rel)))
+    }).collect()
+}
+
 /// Every GUID the active library's installation declares, for the one caller that wants them all.
 pub fn all_guids(mods_dir: &Path) -> Vec<String> {
     for_tree(mods_dir).map(|db| db.all_guids()).unwrap_or_default()
@@ -1564,6 +1607,29 @@ mod reindex_tests {
             installed_indexes().write().unwrap().remove(&tree_key(dir));
         }
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// **The index lists every archive of the tree by file name, nested ones included** -- what
+    /// `gamefs::resolve_mod_archive` used to walk the whole `mods/` for on a reader's first card (0.4 s). Compared with
+    /// the walk itself (`build(&mods).archives`), not with a list written down here. Reverse: make `archive_files_in`
+    /// keep only top-level paths (`filter(|r| !r.contains('/'))`) -- the nested archive is missing and it goes red.
+    #[test]
+    fn the_index_lists_the_archives_the_walk_finds() {
+        let (root, lib, mods) = fixture("files");
+        std::fs::create_dir_all(mods.join("Pack/Sub")).unwrap();
+        package(&mods.join("top.zipmod"), "test.top");
+        package(&mods.join("Pack/Sub/Deep.ZIPMOD"), "test.deep");
+        reindex(&lib, &mods).expect("built");
+        let db = open(&lib).expect("opened");
+        let listed = archive_files_in(&db, &mods);
+        let mut names: Vec<&str> = listed.iter().map(|(n, _)| n.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["deep.zipmod", "top.zipmod"], "both, by lower-case file name");
+        let deep = listed.iter().find(|(n, _)| n == "deep.zipmod").map(|(_, p)| p.clone()).unwrap();
+        assert!(deep.is_file(), "and the path it gives is the real file: {}", deep.display());
+        assert_eq!(listed.len(), build(&mods).archives.len(), "as many as the walk finds");
+        drop(db);
+        std::fs::remove_dir_all(&root).ok();
     }
 
     fn finds(lib: &Path, guid: &str) -> bool {

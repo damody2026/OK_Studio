@@ -82,6 +82,7 @@ public sealed partial class GamePoseProbe {
                 WriteAllMaterialProperties(cha, ".material-props.tsv");
                 WriteCollidersAndBones(cha, ".colliders.tsv");
                 WriteWorldTransforms(cha, ".world.tsv");
+                WriteClothesSlots(cha, ".clothes.tsv");
                 if (Environment.GetEnvironmentVariable("OK_PROBE_SHOT") == "1") ShootFront(cha);
             } catch (Exception ex) { error = ex.ToString(); }
             if (tpose && error == null) {
@@ -131,6 +132,23 @@ public sealed partial class GamePoseProbe {
     }
 
     private static string R(float v) { return v.ToString("R", CultureInfo.InvariantCulture); }
+
+    // Which list row each clothes slot really loaded, and the flags ChaControl derived from them (notShorts comes from
+    // the bra row's Coordinate, ChaControl.ChangeClothesBra): what the reader's clothes rules must agree with.
+    private static void WriteClothesSlots(ChaControl cha, string suffix) {
+        using (var w = new StreamWriter(Environment.GetEnvironmentVariable("OK_GAME_POSE_OUTPUT") + suffix)) {
+            w.WriteLine("flags\tnotBra=" + cha.notBra + "\tnotBot=" + cha.notBot + "\tnotShorts=" + cha.notShorts);
+            w.WriteLine("kind\tcard_id\tinfo_id\tinfo_name\tcoordinate\tmain_ab\tmain_data\tobj_active\tstate");
+            for (int k = 0; k < cha.objClothes.Length; ++k) {
+                var info = k < cha.infoClothes.Length ? cha.infoClothes[k] : null;
+                var obj = cha.objClothes[k];
+                w.WriteLine(k + "\t" + cha.nowCoordinate.clothes.parts[k].id + "\t" + (info == null ? "" : info.Id.ToString()) + "\t" + (info == null ? "" : info.Name)
+                    + "\t" + (info == null ? "" : info.GetInfo(ChaListDefine.KeyType.Coordinate)) + "\t" + (info == null ? "" : info.GetInfo(ChaListDefine.KeyType.MainAB))
+                    + "\t" + (info == null ? "" : info.GetInfo(ChaListDefine.KeyType.MainData)) + "\t" + (obj == null ? "null" : obj.activeSelf.ToString())
+                    + "\t" + (k < cha.fileStatus.clothesState.Length ? cha.fileStatus.clothesState[k].ToString() : ""));
+            }
+        }
+    }
 
     private static void WriteWorldTransforms(ChaControl cha, string suffix) {
         using (var w = new StreamWriter(Environment.GetEnvironmentVariable("OK_GAME_POSE_OUTPUT") + suffix)) {

@@ -421,6 +421,12 @@ pub struct CardInfo {
     /// and a resolve for one of them is stored under an `outfit<N>.` property, so the number has to travel with
     /// the parsed card (`id_slots_all`); `coordinate_count` says how many there are, not which one this is.
     pub outfit_index: i32,
+    /// **KKS_ClothingUnlocker** (`com.deathweasel.bepinex.clothingunlocker`, `ClothingUnlocked`: `Dictionary<int,bool>`
+    /// keyed by outfit) says this outfit is unlocked: while its clothes load, the plugin answers every list row's
+    /// `Coordinate`, `NotBra` and `HideShorts` with "0" (`ClothingUnlocker.Hooks.CheckOverride`, KeyType 8/46/106). A
+    /// one-piece bra (`Coordinate` 2) then no longer hides the shorts: Klukai's `スカートワンピース` with `ショーツ6`
+    /// in the game (2026-12-22, `Saved/Tests/Mig1222b/Card0.json.clothes.tsv`: `notShorts=False`).
+    pub clothing_unlocked: bool,
     /// Material Editor `RendererProperties.Enabled == 0`.
     /// `(object_type, coordinate, slot, renderer name lowercased)`.
     /// ObjectType: 1 clothing, 2 accessory, 3 hair, 4 character.
@@ -981,6 +987,19 @@ fn parse_dynamic_bone_editor(data: &Value) -> Vec<crate::dbone::DynamicBoneEdit>
 /// wrote `true` too).
 fn invisible_body(plugin: &Value) -> bool {
     me_plugin_data(plugin).and_then(|d| map_get(d, "Visible")).and_then(Value::as_bool) == Some(false)
+}
+
+/// KKS_ClothingUnlocker's `ClothingUnlocked` for one outfit: the PluginData holds a MessagePack `Dictionary<int,bool>`
+/// (as bytes) keyed by coordinate index; an outfit not in it is locked (`ClothingUnlockerController.GetClothingUnlocked`).
+fn clothing_unlocked_for(plugin: &Value, outfit: i32) -> bool {
+    let Some(data) = me_plugin_data(plugin) else { return false };
+    let Some(raw) = map_get(data, "ClothingUnlocked") else { return false };
+    let decoded;
+    let dict = match raw.as_slice() {
+        Some(bytes) => { let Some(v) = read_msgpack(bytes) else { return false }; decoded = v; &decoded }
+        None => raw,
+    };
+    dict.as_map().is_some_and(|m| m.iter().any(|(k, v)| k.as_i64() == Some(outfit as i64) && v.as_bool() == Some(true)))
 }
 
 pub(crate) fn me_plugin_data<'a>(plugin: &'a Value) -> Option<&'a Value> {
@@ -3026,6 +3045,7 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
     let card_is_koikatsu_1 = marker.trim() == "【KoiKatuChara】";
     let mut info = CardInfo {
         head_mod_not_drawn: false,
+        clothing_unlocked: false,
         source_digest,
         marker,
         lastname: String::new(),
@@ -3356,6 +3376,9 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
                         }
                         if k.as_str() == Some("KK_InvisibleBody") {
                             info.invisible_body = invisible_body(kv);
+                        }
+                        if k.as_str() == Some("com.deathweasel.bepinex.clothingunlocker") {
+                            info.clothing_unlocked = clothing_unlocked_for(kv, info.outfit_index);
                         }
                         if k.as_str() == Some("com.deathweasel.bepinex.dynamicboneeditor") {
                             if let Some(data) = me_plugin_data(kv) {
@@ -4514,5 +4537,29 @@ mod clothes_mask_tests {
         for axis in ["x","y"] {
             assert_eq!(info.me_float.get(&(4,0,0,"cf_m_body".into(),format!("normalmap_st_{axis}"))),Some(&5.));
         }
+    }
+}
+
+#[cfg(test)]
+mod clothing_unlocker_tests {
+    use rmpv::Value;
+
+    fn plugin(dict: &[(i64, bool)]) -> Value {
+        let inner = Value::Map(dict.iter().map(|(k, v)| (Value::from(*k), Value::from(*v))).collect());
+        let mut bytes = Vec::new();
+        rmpv::encode::write_value(&mut bytes, &inner).unwrap();
+        Value::Map(vec![(Value::from("data"), Value::Map(vec![(Value::from("ClothingUnlocked"), Value::Binary(bytes))]))])
+    }
+
+    /// **KKS_ClothingUnlocker's `ClothingUnlocked` is per outfit** (`Dictionary<int,bool>` serialized as bytes): outfit 0
+    /// unlocked, 2 explicitly locked, 1 absent (locked). Reverse: make `clothing_unlocked_for` return `false` -- the first
+    /// assertion goes red.
+    #[test]
+    fn an_outfit_is_unlocked_only_where_the_card_says_so() {
+        let p = plugin(&[(0, true), (2, false)]);
+        assert!(super::clothing_unlocked_for(&p, 0), "outfit 0 is unlocked");
+        assert!(!super::clothing_unlocked_for(&p, 1), "an outfit the dictionary does not name is locked");
+        assert!(!super::clothing_unlocked_for(&p, 2), "false is locked");
+        assert!(!super::clothing_unlocked_for(&Value::Map(vec![]), 0), "no data, locked");
     }
 }

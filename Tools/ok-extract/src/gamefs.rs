@@ -714,6 +714,14 @@ pub fn resolve_mod_archive(root: &Path, key: &str) -> Option<PathBuf> {
     let want = key.rsplit('/').next()?;
     let want_lower = want.to_ascii_lowercase();
     if !want_lower.ends_with(".zipmod") && !want_lower.ends_with(".zip") { return None; }
+    // The installation's own index knows every archive's path: no walk (`modsindex::archive_files_of`).
+    // `OK_RESOLVE_ARCHIVE_WALK=1` walks as before.
+    if std::env::var_os("OK_RESOLVE_ARCHIVE_WALK").is_none() {
+        if let Some(files) = crate::modsindex::archive_files_of(&root.join("mods")) {
+            if let Some((_, p)) = files.iter().find(|(l, _)| *l == want_lower) { return Some(p.clone()); }
+            return files.iter().find(|(l, _)| same_archive_name(l, &want_lower)).map(|(_, p)| p.clone());
+        }
+    }
     static INDEX: std::sync::OnceLock<Mutex<std::collections::HashMap<PathBuf, Vec<(String, PathBuf)>>>> = std::sync::OnceLock::new();
     let map = INDEX.get_or_init(Default::default);
     let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());

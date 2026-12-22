@@ -1,3 +1,37 @@
+## 2026-12-22 manifest 里空白的 `guidNew` 是那个 mod 自己的 GUID，不是「不迁移」；补上 ClothingUnlocker（e-painpoints）
+
+**症状**：
+- 配件 bug B 修好之后，`KK_103523` 还少两片后发配件（cat 122 id 498／562），原作有画。
+- 继续查同一件事时发现 9 张卡的部件跟原作不一样（伊莉雅的鞋、Buling 的上衣和裤子、七海千秋3 的浴衣、雾切响子的后发配件，以及 4 张 Skoneri 卡的胸罩）。
+
+**原因一：空白 `guidNew` 读错了。**
+- 原作 `Manifest.cs` 162–165 行：`guidNew` 空白时，补成这个 manifest 自己的 GUID。
+- 我们读成空字串，当成「什么都不迁移」，程式里的注解也是这样写的（`kks.backport.clothes` 有 78 条这种写法）。
+- 所以 `com.DeathWeasel.AccessoryHairBack` 的 `<info category="ao_head" idOld="498" idNew="1"/>` 从来没生效。原作 log 写着 `Migrating 498 -> com.DeathWeasel.AccessoryHairBack:1`。
+- `kks.backport.clothes` 的 MigrateAll 也一样：它的档案没被放进 view，这几张卡要的原版 id 就找不到列。
+
+**原因二：没照 `KKS_ClothingUnlocker` 做。**
+- 修好迁移之后，4 张 Skoneri 卡的胸罩出来了，可是 3 张的短裤不见了，原作有画。
+- 原作装了 `KKS_ClothingUnlocker`。卡片在 `ClothingUnlocked` 里标记某套服装解锁时，它用 Harmony 把列表那一列的 `Coordinate`／`NotBra`／`HideShorts` 一律回答成 "0"。
+- 所以连身裙胸罩（`Coordinate` 2）就不会再藏短裤。原作探针 `Saved/Tests/Mig1222b/Card0.json.clothes.tsv` 印出 `notShorts=False`、胸罩那一列 `Coordinate` 0。
+- 第 4 张（Gilberta）那套服装没有解锁，原作也没画短裤，现在两边一致。
+- female 资料夹有 121 张卡带这个外挂的资料。
+
+**修法**：
+- `mods::migration_entries_from_zipmod` 遇到空白 `guidNew` 时补成 manifest 的 `<guid>`；`modsindex` 查迁移时对旧索引也照样补。
+- `card.rs` 读 `com.deathweasel.bepinex.clothingunlocker`，得到 `CardInfo::clothing_unlocked`（只看这次开的服装）。
+- `accessories::select_card_clothes`／`select_card_top_subparts` 对已解锁的服装，把这三个键改成 "0"。挑出来的列是这次开卡自己的复本，所有读这三个键的地方（藏短裤、藏胸罩、胸罩贴图比例）因此一起照原作。
+- 关闭开关：`OK_CLOTHING_UNLOCKER=0`。
+
+**验证**：
+- 原作 CharaStudio 开这 9 张卡（`Saved/Tests/Mig1222/`、`Mig1222b/`）。我们多画的 16 个部件，原作同一个槽都有；少掉的 1 个（Gilberta 的短裤）原作也没有。
+- 154 张部件清单对修前：只有这 9 张变动。CrowdAPNG 101 张 0 变动。
+- 测试：`migration_entries_read_every_field_the_original_reads` 改成原作的规则，`an_outfit_is_unlocked_only_where_the_card_says_so`、`an_unlocked_outfit_reads_zero_for_the_three_keys` 是新加的。三个都做过反面测试：把修正拿掉就红。
+
+**教训**：
+- 读原作的 manifest 规则时，「这个属性空白是什么意思」要看 `Manifest.cs` 怎么载入，不能凭直觉。
+- 原作画出来的样子还受外挂影响（这次是 ClothingUnlocker）。和原作对照时，先让探针印出原作实际载入的列和旗标（`CardSweep.cs` 的 `.clothes.tsv`），再推论。
+
 ## 2026-12-22 配件只存 id 不存 GUID 时没照原作补 mod：12-18 不是规则错，是我们抄错了规则（e-painpoints）
 
 **症状**：KK1 阿狸卡 `KK_103523` 的深蓝配件头发（cat 123 id 610／616／623）和 cat 122 id 514 的配件没画；2026-12-18 那时试过对配件也做 CompatibilityResolve，结果几张不相干的卡多戴了同一顶侦探帽、同一副眼镜，于是决定配件不做。
