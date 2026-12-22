@@ -441,7 +441,7 @@ void UOKCharacterController::RebuildAppearancePage(){
   const FString Text=OKReaderT(Item->GetStringField(TEXT("source")).IsEmpty()?TEXT("reader.appearance.stock"):TEXT("reader.appearance.mod"))+TEXT(" ")+OKReaderT(TEXT("reader.appearance.type_word"))+TEXT(" ")+E->GetStringField(TEXT("name"))+TEXT(" ")+FString::FromInt(E->GetIntegerField(TEXT("id")))+TEXT(" ")+Item->GetStringField(TEXT("source"));if(!Search.IsEmpty()&&!Text.Contains(Search))continue;AppearanceFiltered.Add(I);}
  // A target just chosen opens on the page of what the card has.
  if(bAppearanceJumpToChosen){bAppearanceJumpToChosen=false;const FString Chosen=AppearanceSelectedKeys.FindRef(AppearanceTargetKey);if(!Chosen.IsEmpty())for(int32 I=0;I<AppearanceFiltered.Num();++I)if(AppearanceItems[AppearanceFiltered[I]]->GetStringField(TEXT("key"))==Chosen){AppearancePage=I/32;break;}}
- AppearancePage=FMath::Clamp(AppearancePage,0,FMath::Max(0,(AppearanceFiltered.Num()-1)/32));++AppearancePageGeneration;AppearanceGrid->ClearChildren();AppearanceButtons.Reset();AppearanceTextures.Reset();
+ AppearancePage=FMath::Clamp(AppearancePage,0,FMath::Max(0,(AppearanceFiltered.Num()-1)/32));++AppearancePageGeneration;AppearanceThumbNext=0;AppearanceGrid->ClearChildren();AppearanceButtons.Reset();AppearanceTextures.Reset();
  for(int32 At=AppearancePage*32;At<FMath::Min((AppearancePage+1)*32,AppearanceFiltered.Num());++At){auto Item=AppearanceItems[AppearanceFiltered[At]];auto E=Item->GetObjectField(TEXT("entry"));auto* B=WidgetTree->ConstructWidget<UOKAppearanceButton>();B->Owner=this;B->ItemKey=Item->GetStringField(TEXT("key"));B->OnClicked.AddDynamic(B,&UOKAppearanceButton::SelectItem);B->SetToolTipText(FText::FromString(E->GetStringField(TEXT("name"))+TEXT("\n")+Item->GetStringField(TEXT("source"))));
   B->bChosen=AppearanceSelectedKeys.FindRef(AppearanceTargetKey)==B->ItemKey;if(B->bChosen)B->SetBackgroundColor(FLinearColor(.95,.45,.25));auto* Box=WidgetTree->ConstructWidget<USizeBox>();Box->SetWidthOverride(124);auto* Col=WidgetTree->ConstructWidget<UVerticalBox>();Box->SetContent(Col);B->SetContent(Box);
   B->Thumbnail=WidgetTree->ConstructWidget<UImage>();B->Thumbnail->SetDesiredSizeOverride(FVector2D(104,104));auto* ThumbBox=WidgetTree->ConstructWidget<USizeBox>();ThumbBox->SetWidthOverride(104);ThumbBox->SetHeightOverride(104);ThumbBox->SetContent(B->Thumbnail);Col->AddChild(ThumbBox);B->ThumbnailStatus=WidgetTree->ConstructWidget<UTextBlock>();B->ThumbnailStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.thumb_loading"))));B->ThumbnailStatus->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",12));Col->AddChild(B->ThumbnailStatus);auto* Text=WidgetTree->ConstructWidget<UTextBlock>();{auto A=MakeShared<FJsonObject>();A->SetNumberField(TEXT("id"),E->GetIntegerField(TEXT("id")));A->SetStringField(TEXT("source"),OKReaderT(Item->GetStringField(TEXT("source")).IsEmpty()?TEXT("reader.appearance.stock"):TEXT("reader.appearance.mod")));
@@ -455,9 +455,29 @@ void UOKCharacterController::RebuildAppearancePage(){
  LoadAppearanceThumbnails();
 }
 void UOKCharacterController::LoadAppearanceThumbnails(){
- if(bAppearanceThumbBusy||AppearanceButtons.IsEmpty())return;const int32 Generation=AppearancePageGeneration;bAppearanceThumbBusy=true;auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),TEXT("thumbnails"));TArray<TSharedPtr<FJsonValue>> Keys;for(UOKAppearanceButton* B:AppearanceButtons)Keys.Add(MakeShared<FJsonValueString>(B->ItemKey));R->SetArrayField(TEXT("keys"),Keys);
- RunAppearanceRequest(R,[Generation](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Error){G->bAppearanceThumbBusy=false;if(Generation!=G->AppearancePageGeneration){G->LoadAppearanceThumbnails();return;}if(!Data){G->AppearanceStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.thumb_failed"))+Error));return;}
-  for(auto V:Data->GetArrayField(TEXT("thumbnails"))){auto Row=V->AsObject();FString Path;Row->TryGetStringField(TEXT("path"),Path);for(UOKAppearanceButton* B:G->AppearanceButtons)if(B->ItemKey==Row->GetStringField(TEXT("key"))){UTexture2D* T=nullptr;T=G->CachedThumb(Path);if(T){G->AppearanceTextures.Add(T);B->Thumbnail->SetBrushFromTexture(T);B->ThumbnailStatus->SetVisibility(ESlateVisibility::Collapsed);}else B->ThumbnailStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.no_thumb"))));}}
+ // Eight at a time, shown as they come: a page of 32 used to stay blank until the slowest of its archives was read.
+ constexpr int32 Batch=8;
+ if(bAppearanceThumbBusy||AppearanceThumbNext>=AppearanceButtons.Num())return;
+ const int32 Generation=AppearancePageGeneration,First=AppearanceThumbNext;
+ AppearanceThumbNext=FMath::Min(First+Batch,AppearanceButtons.Num());
+ bAppearanceThumbBusy=true;
+ auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),TEXT("thumbnails"));
+ TArray<TSharedPtr<FJsonValue>> Keys;TArray<FString> Asked;
+ for(int32 At=First;At<AppearanceThumbNext;++At){Asked.Add(AppearanceButtons[At]->ItemKey);Keys.Add(MakeShared<FJsonValueString>(Asked.Last()));}
+ R->SetArrayField(TEXT("keys"),Keys);
+ RunAppearanceRequest(R,[Generation,Asked](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Error){
+  G->bAppearanceThumbBusy=false;
+  // The page was turned meanwhile: this answer belongs to tiles that are gone.
+  if(Generation!=G->AppearancePageGeneration){G->LoadAppearanceThumbnails();return;}
+  if(!Data)G->AppearanceStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.thumb_failed"))+Error));
+  TMap<FString,FString> Paths;
+  if(Data)for(auto V:Data->GetArrayField(TEXT("thumbnails"))){auto Row=V->AsObject();FString Path;Row->TryGetStringField(TEXT("path"),Path);Paths.Add(Row->GetStringField(TEXT("key")),Path);}
+  for(UOKAppearanceButton* B:G->AppearanceButtons){
+   if(!B||!Asked.Contains(B->ItemKey))continue;
+   if(UTexture2D* T=G->CachedThumb(Paths.FindRef(B->ItemKey))){G->AppearanceTextures.Add(T);B->Thumbnail->SetBrushFromTexture(T);B->ThumbnailStatus->SetText(FText::GetEmpty());B->ThumbnailStatus->SetVisibility(ESlateVisibility::Collapsed);}
+   else B->ThumbnailStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.no_thumb"))));
+  }
+  G->LoadAppearanceThumbnails();
  });
 }
 bool UOKCharacterController::MaterializeAppearance(TFunction<void(UOKCharacterController*)> Complete){
@@ -609,10 +629,15 @@ bool UOKCharacterController::ApplyPreparedGeometry(const FString& Key){
  });
  return true;
 }
+FString UOKCharacterController::ShownAppearanceKey(const FString& Target){
+ if(!bAppearanceBusy)AppearancePending={};
+ return !AppearancePending.Key.IsEmpty()&&AppearancePending.Key==Target?AppearancePending.Value:AppearanceSelectedKeys.FindRef(Target);
+}
 void UOKCharacterController::ApplyAppearanceItem(const FString& Key){
  const bool bAddSlot=Key==TEXT("__add_accessory_slot");
  const bool bFacePreset=Key==TEXT("__reset_face_preset");
  if(bAppearanceBusy||bPropertyBusy||bLoadInFlight||bAnimationPreparing||PendingAnimationKind>=0||!Entries.IsValidIndex(SelectedIndex)||(!bAddSlot&&!bFacePreset&&AppearanceTargetKey.IsEmpty()))return;
+ if(!bAddSlot&&!bFacePreset)AppearancePending={AppearanceTargetKey,Key};
  const bool bAccessoryReplacement=OKReaderUi::Active().Style.bMakerLayout&&AppearanceTargetKey.StartsWith(TEXT("accessory"))&&!bAddSlot&&!Key.IsEmpty();
  const bool bLinkEyes=!MakerLinkedEyeAsset.IsEmpty()&&MakerLinkedEyeAsset==AppearanceTargetKey;
  const bool bKeepParent=!bAccessoryReplacement||OKReaderAccessoryOps::KeepParent();

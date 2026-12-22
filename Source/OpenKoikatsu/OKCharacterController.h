@@ -290,6 +290,8 @@ public:
  void BuildAppearancePanel();
  void RebuildAppearancePage();
  void LoadAppearanceThumbnails();
+ // The first tile of the page whose picture has not been asked for (they are asked for a few at a time).
+ int32 AppearanceThumbNext=0;
  void ApplyAppearanceItem(const FString& Key);
  FString MakerLinkedEyeAsset;
  // The pupil overlay page (eye_overlays / eye_overlay_set): what the card has, read on request; set writes a new work card.
@@ -347,6 +349,10 @@ public:
  TSharedPtr<FJsonObject> AppearanceLastTiming;
  TArray<int32> AppearanceFiltered;
  TMap<FString,FString> AppearanceSelectedKeys;
+ // The item pressed for a target while it is being put on (seconds, on some cards): a kind row's frame shows it at once
+ // and goes back to the selected one if it fails.
+ TPair<FString,FString> AppearancePending;
+ FString ShownAppearanceKey(const FString& Target);
  FString AppearanceRoot,AppearanceTargetKey;
  TSharedPtr<FOkAppearanceContext,ESPMode::ThreadSafe> AppearanceContext;
  FString AppearanceContextPath;

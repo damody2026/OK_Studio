@@ -474,11 +474,11 @@ pub(crate) fn exact_png_from_ref(bundle_bytes: &[u8], name: &str) -> Option<Vec<
 }
 
 /// Unity maker thumbnails are usually Sprite rectangles inside Texture2D atlases.
-pub fn sprite_png_from_bytes(bytes: Vec<u8>, name: &str) -> Option<Vec<u8>> {
- crate::oklib::memo_bytes(&bytes.clone(), "sprite_png", name, || sprite_png_from_bytes_unity(bytes, name))
+pub(crate) fn sprite_png_from_ref(bytes: &[u8], name: &str) -> Option<Vec<u8>> {
+ crate::oklib::memo_bytes(bytes, "sprite_png", name, || sprite_png_from_bytes_unity(bytes, name))
 }
-pub(crate) fn sprite_png_from_bytes_unity(bytes: Vec<u8>, name: &str) -> Option<Vec<u8>> {
- let parsed=parse_bundle_cached(bytes);
+fn sprite_png_from_bytes_unity(bytes: &[u8], name: &str) -> Option<Vec<u8>> {
+ let parsed=parse_bundle_ref(bytes);
  parsed.with_serialized(|files| {for file in files {for info in file.objects_of_type(213) {
   let Ok(sprite)=UnityObject::from_serialized_file(file,info) else {continue;};
   if !sprite.name().unwrap_or_default().eq_ignore_ascii_case(name){continue;}

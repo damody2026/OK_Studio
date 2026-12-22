@@ -242,6 +242,23 @@ void UOKDreamControl::ShowChosen(bool bChosen)
 	Rect->SetBorderColor(bChosen?Frame:QuietFrame->Value);
 }
 
+void UOKDreamControl::ShowPicture(UTexture* Texture,const FString& Note)
+{
+	if(!OKReaderPicturesShown())Texture=nullptr;
+	if(Picture&&(Texture!=ShownTexture.Get()||Picture->GetShown()!=(Texture!=nullptr)))
+	{
+		ShownTexture=Texture;
+		if(auto* Image=Cast<UDreamImage>(Picture->GetVisual())){FDreamUIImageBrush Brush=Image->GetBrush();Brush.SetResourceObject(Texture);Image->SetBrush(Brush);}
+		Picture->SetShown(Texture!=nullptr);
+	}
+	if(UOKDreamControl* Words=PictureNote.Get())
+	{
+		const FString Say=Texture?FString():Note;
+		if(Words->FixedText!=Say){Words->FixedText=Say;Words->SetText(Say);}
+		if(Words->GetShown()!=!Say.IsEmpty())Words->SetShown(!Say.IsEmpty());
+	}
+}
+
 void UOKDreamControl::Sync()
 {
 	UWidget* S=Source.Get();
@@ -292,13 +309,8 @@ void UOKDreamControl::Sync()
 		SetText((A->bChosen?TEXT("▶ "):TEXT(""))+TextIn(A->Caption));
 		if(Button)Button->SetIsEnabled(A->GetIsEnabled());
 		ShowChosen(A->bChosen);
-		UTexture* Texture=A->Thumbnail&&OKReaderPicturesShown()?Cast<UTexture>(A->Thumbnail->GetBrush().GetResourceObject()):nullptr;
-		if(Picture&&Texture!=ShownTexture.Get())
-		{
-			ShownTexture=Texture;
-			if(auto* Image=Cast<UDreamImage>(Picture->GetVisual())){FDreamUIImageBrush Brush=Image->GetBrush();Brush.SetResourceObject(Texture);Image->SetBrush(Brush);}
-			Picture->SetShown(Texture!=nullptr);
-		}
+		UTexture* Texture=A->Thumbnail?Cast<UTexture>(A->Thumbnail->GetBrush().GetResourceObject()):nullptr;
+		ShowPicture(Texture,TextIn(A->ThumbnailStatus));
 		return;
 	}
 	if(Button)
@@ -949,7 +961,10 @@ void UOKReaderScreen::AddToHost(UDreamWidget* Host,UDreamWidget* Child,bool bFil
 	}
 }
 
-void UOKReaderScreen::LoadMakerFaceThumbs(bool bEyes)
+// A path of "" is "no picture", this one "asked for".
+static const TCHAR* const KindPictureAsked=TEXT("?");
+
+void UOKReaderScreen::LoadMakerFaceThumbs(const TArray<FString>& Targets)
 {
 	UOKCharacterController* Owner=Controller.Get();
 	if(!Owner||!Owner->bModelLayout||Owner->bAppearanceBusy)return;
@@ -961,23 +976,13 @@ void UOKReaderScreen::LoadMakerFaceThumbs(bool bEyes)
 		MakerFaceThumbPaths.Reset();
 	}
 	TArray<TSharedPtr<FJsonValue>> Keys;
-	const TArray<FString> Targets=bEyes?TArray<FString>{TEXT("eye_white"),TEXT("eye_hi_up"),TEXT("eye_hi_down"),
-		TEXT("pupil0"),TEXT("pupil1"),TEXT("gradation0"),TEXT("gradation1")}:TArray<FString>{TEXT("head"),TEXT("face_detail")};
+	TArray<FString> Asked;
 	for(const FString& Target:Targets)
 	{
-		const TSharedPtr<FJsonObject> Item=Owner->AppearanceCurrent.FindRef(Target);
-		FString Key;
-		if(!Item||!Item->TryGetStringField(TEXT("item"),Key)||Key.IsEmpty()||MakerFaceThumbPaths.Contains(Key))continue;
-		if(Key.Len()==64&&Algo::AllOf(Key,[](TCHAR Ch){return FChar::IsHexDigit(Ch);}))
-		{
-			const FString Cached=FPaths::ProjectSavedDir()/TEXT("AppearanceEditor/cache/thumbnails")/(Key+TEXT(".png"));
-			if(FPaths::FileExists(Cached))
-			{
-				MakerFaceThumbPaths.Add(Key,Cached);
-				continue;
-			}
-		}
-		MakerFaceThumbPaths.Add(Key,FString());
+		const FString Key=Owner->AppearanceSelectedKeys.FindRef(Target);
+		if(Key.IsEmpty()||MakerFaceThumbPaths.Contains(Key))continue;
+		MakerFaceThumbPaths.Add(Key,KindPictureAsked);
+		Asked.Add(Key);
 		Keys.Add(MakeShared<FJsonValueString>(Key));
 	}
 	if(Keys.IsEmpty())return;
@@ -985,14 +990,159 @@ void UOKReaderScreen::LoadMakerFaceThumbs(bool bEyes)
 	Request->SetStringField(TEXT("action"),TEXT("thumbnails"));
 	Request->SetStringField(TEXT("thumbnail_game_root"),Root);
 	Request->SetArrayField(TEXT("keys"),Keys);
-	Owner->RunAppearanceRequest(Request,[Weak=TWeakObjectPtr<UOKReaderScreen>(this),Root](UOKCharacterController* Active,TSharedPtr<FJsonObject> Result,const FString&)
+	Owner->RunAppearanceRequest(Request,[Weak=TWeakObjectPtr<UOKReaderScreen>(this),Root,Asked](UOKCharacterController*,TSharedPtr<FJsonObject> Result,const FString& Error)
 	{
-		const FString& ActiveRoot=Active->OpenedGameRoot.IsEmpty()?Active->AppearanceRoot:Active->OpenedGameRoot;
-		if(!Weak.IsValid()||!Result||ActiveRoot!=Root||Weak->MakerFaceThumbRoot!=Root)return;
+		if(!Weak.IsValid()||Weak->MakerFaceThumbRoot!=Root)return;
+		// A key the answer leaves out (or no answer at all) has no picture: asked once, not at every sync.
+		for(const FString& Key:Asked)Weak->MakerFaceThumbPaths.Add(Key,FString());
+		if(!Result){UE_LOG(LogTemp,Warning,TEXT("OK reader kind pictures: %s"),*Error);return;}
 		for(const TSharedPtr<FJsonValue>& Thumb:Result->GetArrayField(TEXT("thumbnails")))
 			if(const TSharedPtr<FJsonObject> Row=Thumb->AsObject())
-				Weak->MakerFaceThumbPaths.Add(Row->GetStringField(TEXT("key")),Row->GetStringField(TEXT("path")));
+			{
+				FString Path;Row->TryGetStringField(TEXT("path"),Path);
+				Weak->MakerFaceThumbPaths.Add(Row->GetStringField(TEXT("key")),Path);
+			}
 	});
+}
+
+void UOKReaderScreen::AddPictureNote(UOKDreamControl* Tile)
+{
+	UDreamWidget* Root=Tile&&Tile->Picture?Tile->Picture->GetParent():nullptr;
+	if(!Root)return;
+	UOKDreamControl* Note=MakeControl(TEXT("Label"),Root);
+	if(!Note)return;
+	const UDreamPanelSlot* At=Tile->Picture->GetPanelSlot();
+	const float Side=At?At->MinDesiredSize.X:78.f;
+	if(UDreamPanelSlot* Slot=Note->GetPanelSlot())
+	{
+		Slot->SetHorizontalAlignment(EDreamPanelHorizontalAlignment::Center);
+		Slot->SetVerticalAlignment(EDreamPanelVerticalAlignment::Top);
+		Slot->SetPadding(FMargin(0.f,At?At->Padding.Top:3.f,0.f,0.f));
+		Slot->SetMinDesiredSize(FVector2D(Side,Side));Slot->SetMaxDesiredSize(FVector2D(Side,Side));
+	}
+	if(UDreamText* Text=Note->Label?Cast<UDreamText>(Note->Label->GetVisual()):nullptr)
+	{
+		Text->SetAutoWrapText(true);
+		Text->SetParagraphHorizontalAlignment(EDreamUITextParagraphHorizontalAlign::Center);
+		Text->SetParagraphVerticalAlignment(EDreamUITextParagraphVerticalAlign::Middle);
+		Text->SetFontSize(12.f);
+	}
+	Note->SetShown(false);
+	Tile->PictureNote=Note;
+}
+
+UOKDreamControl* UOKReaderScreen::MakeKindPreview(UDreamWidget* Into,TFunction<FString()> TargetNow,TFunction<void()> Press)
+{
+	// The picker's own tile without its caption: the same plate, and the whole of it takes the click.
+	UOKDreamControl* Frame=MakeControl(TEXT("PickTile"),Into);
+	if(!Frame)return nullptr;
+	constexpr float Side=60.f,Inside=52.f;
+	Frame->SetSizeDelta(FVector2D(Side,Side));
+	if(UDreamPanelSlot* Slot=Frame->GetPanelSlot())
+	{
+		Slot->SetHorizontalAlignment(EDreamPanelHorizontalAlignment::Left);
+		Slot->SetMinDesiredSize(FVector2D(Side,Side));Slot->SetMaxDesiredSize(FVector2D(Side,Side));
+	}
+	if(UDreamPanelSlot* Slot=Frame->Picture?Frame->Picture->GetPanelSlot():nullptr)
+	{
+		Slot->SetPadding(FMargin((Side-Inside)*.5f,(Side-Inside)*.5f,(Side-Inside)*.5f,0.f));
+		Slot->SetMinDesiredSize(FVector2D(Inside,Inside));Slot->SetMaxDesiredSize(FVector2D(Inside,Inside));
+		Frame->Picture->SetShown(false);
+	}
+	if(Frame->Label)Frame->Label->SetShown(false);
+	AddPictureNote(Frame);
+	Frame->OnPressed=MoveTemp(Press);
+	const auto Shown=MakeShared<FString>(TEXT("-"));
+	Frame->Pull=[Weak=TWeakObjectPtr<UOKReaderScreen>(this),TargetNow=MoveTemp(TargetNow),Shown](UOKDreamControl& Tile)
+	{
+		UOKReaderScreen* Screen=Weak.Get();
+		UOKCharacterController* Owner=Screen?Screen->Controller.Get():nullptr;
+		if(!Owner)return;
+		const FString Target=TargetNow(),Key=Owner->ShownAppearanceKey(Target);
+		if(!Key.IsEmpty()&&Key!=Owner->AppearanceSelectedKeys.FindRef(Target))
+		{
+			// Just pressed and not on her yet: the picture its tile already has.
+			const FString Want=TEXT("pressed|")+Key;
+			if(*Shown==Want)return;
+			const TObjectPtr<UOKAppearanceButton>* Pressed=Owner->AppearanceButtons.FindByPredicate([&](const auto& B){return B&&B->ItemKey==Key;});
+			UTexture* Texture=Pressed&&(*Pressed)->Thumbnail?Cast<UTexture>((*Pressed)->Thumbnail->GetBrush().GetResourceObject()):nullptr;
+			*Shown=Want;
+			Tile.ShowPicture(Texture,OKReaderT(TEXT("reader.appearance.no_thumb")));
+			return;
+		}
+		if(!Key.IsEmpty())Screen->LoadMakerFaceThumbs({Target});
+		const FString* Path=Key.IsEmpty()?nullptr:Screen->MakerFaceThumbPaths.Find(Key);
+		// The texture is asked of the cache only when what is shown changes: this runs at every sync.
+		const FString Want=Key+TEXT("|")+(Path?*Path:FString(TEXT("-")))+(OKReaderPicturesShown()?TEXT("|1"):TEXT("|0"));
+		if(*Shown==Want)return;
+		*Shown=Want;
+		const bool bAsked=!Key.IsEmpty()&&(!Path||*Path==KindPictureAsked);
+		UTexture2D* Texture=Path&&!bAsked?Owner->EyeOverlayThumb(*Path):nullptr;
+		Tile.ShowPicture(Texture,Key.IsEmpty()?FString():OKReaderT(bAsked?TEXT("reader.appearance.thumb_loading"):TEXT("reader.appearance.no_thumb")));
+	};
+	Frame->PullNow();
+	return Frame;
+}
+
+FString UOKReaderScreen::DescribePictures() const
+{
+	int32 Pictures=0,None=0,Reading=0,Blank=0;
+	FString Frames;
+	const FString NoPicture=OKReaderT(TEXT("reader.appearance.no_thumb"));
+	for(const auto& C:Controls)
+	{
+		if(!IsValid(C)||!C->PictureNote.IsValid()||!C->GetParent()||!C->GetShown())continue;
+		const bool bPicture=C->Picture&&C->Picture->GetShown();
+		const FString Note=C->PictureNote->GetShown()?C->PictureNote->FixedText:FString();
+		if(C->Source.IsValid()){++(bPicture?Pictures:Note==NoPicture?None:Note.IsEmpty()?Blank:Reading);continue;}
+		Frames+=FString::Printf(TEXT("\nframe %s picture=%d note=%s"),*C->PathName,bPicture,*Note);
+	}
+	return FString::Printf(TEXT("tiles picture=%d none=%d reading=%d blank=%d"),Pictures,None,Reading,Blank)+Frames;
+}
+
+FString UOKReaderScreen::KindCaption(const FString& Label,const FString& Target) const
+{
+	UOKCharacterController* Owner=Controller.Get();
+	if(!Owner)return Label;
+	FString Name,Item;
+	if(const auto Current=Owner->AppearanceCurrent.FindRef(Target))
+	{
+		Current->TryGetStringField(TEXT("name"),Name);
+		Current->TryGetStringField(TEXT("item"),Item);
+	}
+	// Chosen since the catalogue was read: AppearanceCurrent still names what the card had before.
+	if(const FString Chosen=Owner->ShownAppearanceKey(Target);Chosen!=Item&&(!Chosen.IsEmpty()||Owner->AppearanceSelectedKeys.Contains(Target)))
+	{
+		Name.Reset();
+		if(!Chosen.IsEmpty())
+			for(const TSharedPtr<FJsonObject>& Row:Owner->AppearanceItems)
+				if(Row->GetStringField(TEXT("key"))==Chosen){Row->GetObjectField(TEXT("entry"))->TryGetStringField(TEXT("name"),Name);break;}
+	}
+	return Name.IsEmpty()?Label:Label+TEXT(" — ")+Name;
+}
+
+UOKDreamControl* UOKReaderScreen::MakeKindRow(UDreamWidget* Page,const FString& Target,const FString& Label,TFunction<void()> Press)
+{
+	UDreamWidget* Row=MakePanel(Page,true,4.f);
+	if(!Row)return nullptr;
+	if(UOKDreamControl* Frame=MakeKindPreview(Row,[Target](){return Target;},Press))Frame->PathName=TEXT("maker.preview.")+Target;
+	UOKDreamControl* Button=MakeOwnButton(Row,KindCaption(Label,Target),MoveTemp(Press));
+	if(!Button)return nullptr;
+	if(auto* Slot=Button->GetPanelSlot())Slot->SetSizeRule(EDreamPanelSizeRule::Fill);
+	// The name goes with the picture: both name the pressed item at once, not when she has it.
+	const auto Named=MakeShared<FString>(Controller.IsValid()?Controller->ShownAppearanceKey(Target):FString());
+	Button->Pull=[Weak=TWeakObjectPtr<UOKReaderScreen>(this),Target,Label,Named](UOKDreamControl& Row)
+	{
+		const UOKReaderScreen* Screen=Weak.Get();
+		UOKCharacterController* Owner=Screen?Screen->Controller.Get():nullptr;
+		if(!Owner)return;
+		const FString Key=Owner->ShownAppearanceKey(Target);
+		if(*Named==Key)return;
+		*Named=Key;
+		Row.FixedText=Screen->KindCaption(Label,Target);
+		Row.SetText(Row.FixedText);
+	};
+	return Button;
 }
 
 // Whether a UMG widget sits in the property editor (配件／屬性).
@@ -1184,6 +1334,16 @@ void UOKReaderScreen::Mirror(UWidget* Source,UDreamWidget* Into,bool bInRow)
 	// The picker's 關閉 would fold the picker away out of the page it is part of.
 	if(Owner&&Source==Owner->AppearanceCloseButton)return;
 	if(Source->IsA<UListView>())return;	// the card list has a page of its own
+	// The picker's kind list: what the card has of that kind in a frame above it, as every kind row of the original has.
+	// (Not where a kind row opened the picker: its own frame is right above.)
+	const auto OpenedByRow=[this,Owner]()
+	{
+		const FString Name=TEXT("maker.preview.")+Owner->AppearanceTargetKey;
+		return Controls.ContainsByPredicate([&](const auto& C){return IsValid(C)&&C->PathName==Name&&C->GetParent();});
+	};
+	if(Owner&&!bInRow&&Source==Owner->AppearanceTarget.Get()&&!OpenedByRow())
+		if(UOKDreamControl* Frame=MakeKindPreview(Into,[Weak=TWeakObjectPtr<UOKCharacterController>(Owner)](){return Weak.IsValid()?Weak->AppearanceTargetKey:FString();},nullptr))
+			Frame->PathName=TEXT("picker.preview");
 	auto Place=[&](UOKDreamControl* C,float RowWidth,bool bFill)
 	{
 		if(!C)return;C->Source=Source;C->Sync();
@@ -1191,7 +1351,7 @@ void UOKReaderScreen::Mirror(UWidget* Source,UDreamWidget* Into,bool bInRow)
 	};
 	// The picture picker's items: a tile with the item's thumbnail (the button's own label is only its caption).
 	// Every tile the same size (a long caption such as 類型 1806 · 模組 widened its tile, so rows held two or three).
-	if(Source->IsA<UOKAppearanceButton>()){if(UOKDreamControl* C=MakeControl(TEXT("PickTile"),Into)){C->Source=Source;if(C->Picture)C->Picture->SetShown(false);if(UDreamPanelSlot* Slot=C->GetPanelSlot()){const FVector2D Tile=OKReaderUi::Active().Style.PickTile;Slot->SetMinDesiredSize(Tile);Slot->SetMaxDesiredSize(Tile);}C->Sync();}return;}
+	if(Source->IsA<UOKAppearanceButton>()){if(UOKDreamControl* C=MakeControl(TEXT("PickTile"),Into)){C->Source=Source;if(C->Picture)C->Picture->SetShown(false);AddPictureNote(C);if(UDreamPanelSlot* Slot=C->GetPanelSlot()){const FVector2D Tile=OKReaderUi::Active().Style.PickTile;Slot->SetMinDesiredSize(Tile);Slot->SetMaxDesiredSize(Tile);}C->Sync();}return;}
 	if(const UOKPropertySwatch* Swatch=Cast<UOKPropertySwatch>(Source))
 	{
 		UOKDreamControl* C=MakeControl(TEXT("Button"),Into);
@@ -1928,13 +2088,8 @@ void UOKReaderScreen::BuildBaseCategories()
 									{TEXT("lipline"),TEXT("reader.appearance.lipline")}};
 								for(const FString& Target:Targets)
 								{
-									FString Caption=OKReaderT(Labels.FindChecked(Target));
-									if(const auto Current=Weak->AppearanceCurrent.FindRef(Target))
-									{
-										FString Name;
-										if(Current->TryGetStringField(TEXT("name"),Name)&&!Name.IsEmpty())Caption+=TEXT(" — ")+Name;
-									}
-									if(auto* Button=MakeOwnButton(Page,Caption,[this,Target]()
+									const FString Caption=KindCaption(OKReaderT(Labels.FindChecked(Target)),Target);
+									if(auto* Button=MakeKindRow(Page,Target,OKReaderT(Labels.FindChecked(Target)),[this,Target]()
 									{
 										MakerFacePicker=MakerFacePicker==Target?FString():Target;
 										ShowCategory(Category,Sub);
@@ -2015,10 +2170,8 @@ void UOKReaderScreen::BuildBaseCategories()
 									const FString Number=FString::FromInt(Layer);
 									const auto Picker=[this,Page,Weak,Layer](const FString& Target,const TCHAR* LabelId)
 									{
-										FString Caption=OKReaderMsg(LabelId,OKReaderArgs(TEXT("n"),FString::FromInt(Layer+1)));
-										if(const auto Current=Weak->AppearanceCurrent.FindRef(Target))
-											if(FString Name;Current->TryGetStringField(TEXT("name"),Name)&&!Name.IsEmpty())Caption+=TEXT(" — ")+Name;
-										if(auto* Button=MakeOwnButton(Page,Caption,[this,Target]()
+										const FString Caption=KindCaption(OKReaderMsg(LabelId,OKReaderArgs(TEXT("n"),FString::FromInt(Layer+1))),Target);
+										if(auto* Button=MakeKindRow(Page,Target,OKReaderMsg(LabelId,OKReaderArgs(TEXT("n"),FString::FromInt(Layer+1))),[this,Target]()
 										{
 											MakerFacePicker=MakerFacePicker==Target?FString():Target;
 											ShowCategory(Category,Sub);
@@ -2079,13 +2232,8 @@ void UOKReaderScreen::BuildBaseCategories()
 								if(!Weak.IsValid()||!Weak->bModelLayout)return;
 								const auto Picker=[this,Page,Weak](const FString& Target,const FString& LabelId)
 								{
-									FString Caption=OKReaderT(LabelId);
-									if(const auto Current=Weak->AppearanceCurrent.FindRef(Target))
-									{
-										FString Name;
-										if(Current->TryGetStringField(TEXT("name"),Name)&&!Name.IsEmpty())Caption+=TEXT(" — ")+Name;
-									}
-									if(auto* Button=MakeOwnButton(Page,Caption,[this,Target]()
+									const FString Caption=KindCaption(OKReaderT(LabelId),Target);
+									if(auto* Button=MakeKindRow(Page,Target,OKReaderT(LabelId),[this,Target]()
 									{
 										MakerFacePicker=MakerFacePicker==Target?FString():Target;
 										ShowCategory(Category,Sub);
@@ -2219,19 +2367,12 @@ void UOKReaderScreen::BuildBaseCategories()
 							{
 								UOKCharacterController* Owner=Weak.Get();
 								if(!Owner)return;
-								LoadMakerFaceThumbs();
+								LoadMakerFaceThumbs({TEXT("head"),TEXT("face_detail")});
 								const bool bEditable=Owner->bModelLayout;
 								auto Picker=[&](const TCHAR* Key,const TCHAR* LabelId)
 								{
-									FString Label=OKReaderT(LabelId),ItemKey;
-									if(const TSharedPtr<FJsonObject>* Current=Owner->AppearanceCurrent.Find(Key);Current&&Current->IsValid())
-									{
-										FString Name;
-										if((*Current)->TryGetStringField(TEXT("name"),Name)&&!Name.IsEmpty())Label+=TEXT(" — ")+Name;
-										(*Current)->TryGetStringField(TEXT("item"),ItemKey);
-									}
-									UDreamWidget* Row=MakePanel(Page,true,4.f);
-									if(UOKDreamControl* Button=MakeOwnButton(Row,Label,[this,Key]()
+									const FString Label=KindCaption(OKReaderT(LabelId),Key);
+									if(UOKDreamControl* Button=MakeKindRow(Page,Key,OKReaderT(LabelId),[this,Key]()
 									{
 										if(!Controller.IsValid()||!Controller->bModelLayout)return;
 										MakerFacePicker=MakerFacePicker==Key?FString():FString(Key);
@@ -2240,20 +2381,7 @@ void UOKReaderScreen::BuildBaseCategories()
 									{
 										Button->PathName=FString(TEXT("maker.face."))+Key;
 										if(Button->Button)Button->Button->SetIsEnabled(bEditable);
-										if(auto* Slot=Button->GetPanelSlot())Slot->SetSizeRule(EDreamPanelSizeRule::Fill);
 									}
-									if(UTexture2D* Texture=Owner->EyeOverlayThumb(MakerFaceThumbPaths.FindRef(ItemKey)))
-										if(UOKDreamControl* Icon=MakeControl(TEXT("Image"),Row))
-										{
-											Icon->SetSizeDelta(FVector2D(34.f,34.f));
-											if(auto* Slot=Icon->GetPanelSlot()){Slot->SetMinDesiredSize(FVector2D(34.f,34.f));Slot->SetMaxDesiredSize(FVector2D(34.f,34.f));}
-											if(Icon->Picture)if(UDreamImage* Image=Cast<UDreamImage>(Icon->Picture->GetVisual()))
-											{
-												FDreamUIImageBrush Brush=Image->GetBrush();
-												Brush.SetResourceObject(Texture);
-												Image->SetBrush(Brush);
-											}
-										}
 									if(MakerFacePicker==Key)Mirror(Owner->AppearancePanel,KindRowsInto(Page,Label),false);
 								};
 								Picker(TEXT("head"),TEXT("reader.sub.maker_head_kind"));
@@ -2305,7 +2433,7 @@ void UOKReaderScreen::BuildBaseCategories()
 										if((*Current)->TryGetStringField(TEXT("name"),Name))Signature+=TEXT("|")+Name;
 										FString Item;
 										if((*Current)->TryGetStringField(TEXT("item"),Item))
-											Signature+=TEXT("|")+Item+TEXT("|")+MakerFaceThumbPaths.FindRef(Item);
+											Signature+=TEXT("|")+Item;
 									}
 								if(!MakerFaceMaterialScope.IsEmpty())Signature+=TEXT("|")+TexturesSignature()+TEXT("|")+MakerMaterialName+
 									FString::Printf(TEXT("|%d|%d|%d|%d"),Owner->LoadGeneration,Owner->bAppearanceBusy,Owner->bPropertyBusy,Owner->bLoadInFlight);
@@ -5404,6 +5532,7 @@ static FAutoConsoleCommand GReaderScreenCommand(TEXT("ok.ReaderScreen"),
 			if(Value.IsEmpty())return;
 		}
 		else if(Verb==TEXT("pagefit"))Out.Log(S->PageFit());
+		else if(Verb==TEXT("pictures"))Out.Log(S->DescribePictures());
 		else if(Verb==TEXT("makerpreview"))Out.Log(S->DescribeMakerPreview());
 		else if(Verb==TEXT("scroll")){Done=Value.IsNumeric();if(Done)S->ScrollLeftPage(FCString::Atof(*Value));}
 		else if(Verb==TEXT("width")){Done=Value.IsNumeric();if(Done)S->SetLeftWidth(FCString::Atof(*Value));}

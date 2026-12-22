@@ -3512,6 +3512,53 @@ fn collect_zipmod_bundle(path: &Path, want: &str, file_name: &str) -> Option<cra
     None
 }
 
+/// The zipmod's bundle that holds a list row's picker thumbnail. `zipmod_bundle_named` passes over everything under a
+/// `thumb/` folder -- right for a part's own bundle, which it also finds by file name alone, and a thumbnail bundle may
+/// carry the same one -- but that is where most mods keep their thumbnails, so the picker drew those tiles blank
+/// (2026-12-22). Here the row's own path decides: the entry of that path first, then one of that file name.
+pub(crate) fn zipmod_thumb_bundle(path: &Path, thumb_ab: &str) -> Option<crate::unity::SourceBytes> {
+    let want = thumb_ab.replace('\\', "/").trim_matches('/').to_ascii_lowercase();
+    if want.is_empty() { return None; }
+    let key = zip_ab_key(path, &format!("thumb\n{want}"), true);
+    if let Some(hit) = ZIP_AB_CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|c| c.0.get(&key).cloned()) {
+        return hit.map(|h| h.1.clone());
+    }
+    let found = read_thumb_bundle(path, &want).map(|b| Arc::new((String::new(), b)));
+    zip_ab_cache_put(key, found).map(|h| h.1.clone())
+}
+fn read_thumb_bundle(path: &Path, want: &str) -> Option<crate::unity::SourceBytes> {
+    let mut zip = crate::gamefs::open_zip(path)?;
+    let index = thumb_entry(zip.file_names().iter().map(String::as_str), want)
+        .and_then(|name| zip.index_for_name(&name))?;
+    if zip.by_index(index).ok()?.size() <= 16 { return None; }
+    zip_entry_source(&mut zip, path, index)
+}
+/// Which entry of an archive a list row's `ThumbAB` (lower case, `/`) names.
+fn thumb_entry<'a>(names: impl Iterator<Item = &'a str>, want: &str) -> Option<String> {
+    let file = want.rsplit('/').next().unwrap_or(want);
+    let mut by_name = None;
+    for name in names {
+        let lower = name.replace('\\', "/").to_ascii_lowercase();
+        if lower == want || lower.strip_suffix(want).is_some_and(|head| head.ends_with('/')) { return Some(name.to_string()); }
+        if by_name.is_none() && lower.rsplit('/').next() == Some(file) { by_name = Some(name.to_string()); }
+    }
+    by_name
+}
+#[cfg(test)]
+#[test]
+fn a_thumbnail_bundle_is_found_where_the_row_says() {
+    let entries = ["manifest.xml", "abdata/chara/hana/shoes.unity3d", "abdata/chara/thumb/hana/shoes.unity3d", "abdata/chara/thumb/Other.unity3d"];
+    let find = |want: &str| thumb_entry(entries.iter().copied(), want);
+    // Under thumb/, and never the part's own bundle of the same file name.
+    assert_eq!(find("chara/thumb/hana/shoes.unity3d").as_deref(), Some(entries[2]));
+    assert_eq!(find("chara/hana/shoes.unity3d").as_deref(), Some(entries[1]));
+    // A row whose folder is not the archive's: by file name.
+    assert_eq!(find("chara/thumb/elsewhere/other.unity3d").as_deref(), Some(entries[3]));
+    assert_eq!(find("chara/thumb/none.unity3d"), None);
+    // A path is matched by whole folder names.
+    assert_eq!(find("umb/other.unity3d").as_deref(), Some(entries[3]));
+}
+
 fn zipmod_files(path: &Path, keep: impl Fn(&str) -> bool) -> Vec<(String, Vec<u8>)> {let _spot=crate::profile::spot("zipmod_files");
     let mut out = Vec::new();
     let Some(mut zip) = crate::gamefs::open_zip(path) else {
