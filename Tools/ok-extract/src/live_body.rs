@@ -127,7 +127,10 @@ impl Recipe {
 static KEEP: AtomicBool = AtomicBool::new(false);
 /// Whether the opens of this process leave their body composite for live edits (the card reader; never the street).
 pub(crate) fn set_keep(on: bool) { KEEP.store(on, Ordering::Relaxed); }
-pub(crate) fn keeping() -> bool { KEEP.load(Ordering::Relaxed) }
+/// `OK_LIVE_BODY=1` / `0`: on or off whatever the opener asked, for measuring what keeping costs an open.
+pub(crate) fn keeping() -> bool {
+    match std::env::var("OK_LIVE_BODY").as_deref() { Ok("1") => true, Ok("0") => false, _ => KEEP.load(Ordering::Relaxed) }
+}
 
 /// How a skin part's texture answers the colours.
 #[derive(Clone)]

@@ -84,7 +84,8 @@ void OKKeepLiveBodies(bool bKeep){ok_live_body_keep(bKeep?1:0);}
 
 static void SendShown(FOKLiveBody& Live,uint32 Asked,double AskedAt,const TCHAR* What)
 {
-	FShownBody Shown;Shown.Serial=++Live.Serial;Shown.Asked=Asked;Shown.AskedAt=AskedAt;Shown.What=What;
+	static uint32 Edits=0;	// over every character: the next one's first edit must not be numbered as the last one's
+	++Live.Serial;FShownBody Shown;Shown.Serial=++Edits;Shown.Asked=Asked;Shown.AskedAt=AskedAt;Shown.What=What;
 	ENQUEUE_RENDER_COMMAND(OKLiveBodyShown)([Shown](FRHICommandListImmediate&){GBodySent=Shown;});
 }
 

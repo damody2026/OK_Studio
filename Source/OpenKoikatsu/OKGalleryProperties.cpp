@@ -288,7 +288,7 @@ void UOKCharacterController::ResetEditorColour(const FString& Prefix){
   double Default;
   const TSharedPtr<FJsonObject>* Row=bMakerClothes?EditorProperties.FindByPredicate([&Key](const auto& P){return P->GetStringField(TEXT("key"))==Key;}):nullptr;
   if(Row&&(*Row)->TryGetNumberField(TEXT("maker_default"),Default))SetEditorProperty(Key,MakeShared<FJsonValueNumber>(Default));
-  else PendingProperties.Remove(Key);
+  else{PendingProperties.Remove(Key);if(const auto Was=LiveRowStart.FindRef(Key))LiveBodyRow(Key,Was);}
  }
  RebuildPropertyControls();
 }
