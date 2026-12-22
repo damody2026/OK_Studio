@@ -443,6 +443,26 @@ pub(crate) fn srgb_channel_to_linear(value:f32)->f32 {
 pub(crate) fn linear_channel_to_srgb(value:f32)->f32 {
     if value<=0.0031308 {value*12.92}else{1.055*value.max(0.0).powf(1.0/2.4)-0.055}
 }
+/// `(linear_channel_to_srgb(value) * 255).clamp(0, 255).round() as u8` without the powf: the smallest value of every byte,
+/// found once with that expression, and the first candidate of each 4096th (the curve is steepest at 0, where a step of
+/// it is still wider than that).
+pub(crate) fn linear_to_srgb_unorm8(value:f32)->u8 {
+    static TABLE:std::sync::OnceLock<([f32;257],Vec<u8>)>=std::sync::OnceLock::new();
+    let (from,start)=TABLE.get_or_init(||{
+        let byte=|v:f32|(linear_channel_to_srgb(v)*255.).clamp(0.,255.).round() as u8;
+        let mut from=[f32::INFINITY;257];from[0]=f32::NEG_INFINITY;
+        for level in 1..=255u32 {
+            let (mut low,mut high)=(0f32.to_bits(),2f32.to_bits());
+            while high-low>1 {let mid=(low+high)/2;if u32::from(byte(f32::from_bits(mid)))>=level {high=mid}else{low=mid}}
+            from[level as usize]=f32::from_bits(high);
+        }
+        (from,(0..=4096).map(|i|byte(i as f32/4096.)).collect())
+    });
+    if value.is_nan() {return 0;}
+    let mut level=start[(value.clamp(0.,1.)*4096.) as usize] as usize;
+    while level<255 && value>=from[level+1] {level+=1;}
+    level as u8
+}
 pub(crate) fn to_unorm8(value:f32)->u8 {(value.clamp(0.0,1.0)*255.0).round() as u8}
 /// The 8-bit sRGB -> linear and linear -> sRGB conversions of the texture passes, as tables: the same expressions
 /// per byte value, without a powf per channel (a 4K normal map spent ~0.3 s in them).

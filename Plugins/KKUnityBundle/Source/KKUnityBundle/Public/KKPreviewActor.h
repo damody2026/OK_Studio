@@ -296,6 +296,18 @@ public:
   *  moved Amount (0..1) of the way to SizeTo and its nipple colour (_overcolor1) to ColorTo, from the values it was
   *  built with (kept the first time). Returns the materials written. */
  int32 SetNippleChange(float Amount, float SizeTo, const FLinearColor& ColorTo);
+	// Live body edits (KKPreviewLiveBody.cpp, Docs/READER_LIVE_EDIT_BODY.md). SetLiveBody: a body.* property key and value
+	// shown on her as she stands; -1 when it cannot be (the caller writes the card and opens it as before), 0 when this card
+	// shows no difference, bit 2 when her bones moved (mark her shape dirty). PrepareLiveBody ahead of the first drag.
+	bool PrepareLiveBody();
+	int32 SetLiveBody(const FString& Key,float Value);
+	bool LiveBodyFailed() const;
+	void TickLiveBody();
+	void ShowLiveBodyValues();
+	bool ShowLiveBodyTexture(int32 Which,struct FOKLiveBodyDraw& Draw);
+	void ForLiveBodyMaterials(TFunctionRef<void(class UMaterialInstanceDynamic*,int32)> Visit);
+	bool ReadLiveBody(struct FOKLiveBodyRead& Out);	// tests
+	TSharedPtr<struct FOKLiveBody> LiveBody;
  TMap<TWeakObjectPtr<UMaterialInstanceDynamic>, TPair<float, FLinearColor>> NippleBase;
  /** Parameter names the overrides name for one part (the editor graphs expose these as parameters). */
  TSet<FString> MaterialOverrideNames(int32 SessionIndex, const FString& PartRole, const FString& Material, const FString& SourceProperty) const;

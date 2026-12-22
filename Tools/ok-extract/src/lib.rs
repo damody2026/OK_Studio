@@ -25,6 +25,7 @@ pub mod card_plugins;
 pub mod studio_scene_plugins;
 mod face_create;
 mod body_paint;
+pub mod live_body;
 mod face_create_source;
 mod early_pictures;
 mod face_create_gpu;

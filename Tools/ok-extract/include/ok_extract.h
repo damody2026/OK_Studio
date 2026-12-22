@@ -811,6 +811,19 @@ int32_t ok_okmodel_texture_png(const char* library, const char* id_hex, const ch
 /* 1 when the session reads the game installation, 0 when it is self-contained (portable pack, OK base library). */
 int32_t ok_session_has_game_root(OkSession* s);
 int32_t ok_session_set_blush(OkSession* s, float rate);
+/* The body page's live edits (src/live_body.rs, Docs/READER_LIVE_EDIT_BODY.md). A live body is freed by its taker and may be
+ * drawn on any thread; ok_live_body_set answers bit 0 texture, bit 1 values, bit 2 bones, 0 nothing to see, -1 not live. */
+void ok_live_body_keep(int32_t on);
+void* ok_session_live_body(const OkSession* s);
+void ok_live_body_free(void* body);
+int32_t ok_live_body_set(const void* body, const char* key, float value);
+int32_t ok_live_body_textures(const void* body);
+int32_t ok_live_body_draw(const void* body, int32_t texture, int32_t png,
+    void (*take)(void* user, const uint8_t* bytes, int64_t length, int32_t width, int32_t height), void* user);
+int32_t ok_live_body_part(const void* body, int32_t i, int32_t* texture);
+int32_t ok_live_body_material(const void* body, int32_t part, int32_t i, char* name, float* value);
+int32_t ok_session_store_live_body(OkSession* s, const void* body, int32_t texture, const uint8_t* png, int64_t length);
+int32_t ok_session_live_type_bone(OkSession* s, const void* body);
 int32_t ok_session_set_iris_small(OkSession* s, float rate);
 int32_t ok_session_set_pupil_scale(OkSession* s, float scale);
 int32_t ok_session_set_pupil_offset(OkSession* s, float x, float y);

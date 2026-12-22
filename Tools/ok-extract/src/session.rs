@@ -790,6 +790,8 @@ impl AccessoryRuntime {
     }
 
     fn reset(&mut self) { self.state = None; }
+    #[cfg(test)]
+    pub(crate) fn reset_swing(&mut self) { self.reset(); }
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -1613,6 +1615,8 @@ pub struct OkSession {
     /// The cover field built beside her clothes chains this frame (finish_paired_dynamics_filtered), for the accessories
     /// that follow; None: built there as before.
     pub(crate) cover_ready: Option<Option<crate::belly_bulge::CoverField>>,
+    /// What the body page's live edits redraw from; only an open asked to leaves one (`live_body`).
+    pub(crate) live_body: Option<std::sync::Arc<crate::live_body::LiveBody>>,
     /// What the accessory pass works out from her parts alone, kept while they stay the same (AccCache).
     pub(crate) acc_cache: AccCache,
     /// 卡片 `okAp` 区段里的「挂到别的饰品的骨」。**今天永远是空的** ——
@@ -5017,7 +5021,7 @@ impl SessionBlob {
             wardrobe_body_mask: None,
             wardrobe_quick_settle: false,
             hidden_parts: Vec::new(),
-            cover_ready: None,
+            cover_ready: None, live_body: None,
             acc_cache: Default::default(),
             face_runtime: Default::default(),
             body_shaped: self.body_shaped,

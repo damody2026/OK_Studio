@@ -5469,7 +5469,7 @@ mod tests {
             wardrobe_body_mask: None,
             wardrobe_quick_settle: false,
             hidden_parts: Vec::new(),
-            cover_ready: None,
+            cover_ready: None, live_body: None,
             acc_cache: Default::default(),
             face_runtime: Default::default(),
             anim_parameters: HashMap::new(),

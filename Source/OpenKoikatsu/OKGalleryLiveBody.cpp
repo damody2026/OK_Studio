@@ -1,10 +1,135 @@
 // 即時編輯的身體（`body.*`），E 組實作。入口與存檔在 OKGalleryLiveEdit.cpp：這裡只把值套到畫面上的人物
-// （`PreviewActor`），同一幀可能被呼叫好幾次（一個顏色是三個通道，各一次），昂貴的重算請合併到一幀一次。
+// （`PreviewActor`），同一幀可能被呼叫好幾次（一個顏色是三個通道，各一次），貼圖的重畫由 KKPreviewLiveBody.cpp 合併到一幀一次。
 // bFinal 只在放開滑桿、輸入數字、按重設時為 true。值不必存，回傳 true 的都會由入口寫回工作卡。
 // 回傳 false＝這個鍵不能即時處理，呼叫端走原來的 properties_apply；要回傳 false 就別先改畫面。
+// 哪些鍵即時、哪些還要重開卡與原因：Docs/READER_LIVE_EDIT_BODY.md。
 #include "OKCharacterController.h"
+#include "KKPreviewActor.h"
+#include "KKPreviewLiveBody.h"
+#if __has_include("KKPreviewLiveFace.h")
+#include "KKPreviewLiveFace.h"
+#define OK_LIVE_SKIN_FACE 1
+#else
+#define OK_LIVE_SKIN_FACE 0
+#endif
+#include "Containers/Ticker.h"
+#include "Dom/JsonObject.h"
+#include "HAL/IConsoleManager.h"
+#include "UObject/UObjectIterator.h"
 
 bool UOKCharacterController::LiveBodyEdit(const FString& Key,double Value,bool bFinal)
 {
-	return false;
+	// The skin's colour is on her face too, and the two meet at her neck: both follow, or she is opened again.
+	const bool bSkin=Key.StartsWith(TEXT("body.skinMainColor"))||Key.StartsWith(TEXT("body.skinSubColor"));
+	if(bSkin&&!OK_LIVE_SKIN_FACE)return false;	// until the live face (KKPreviewLiveFace.h) is in this tree
+	const int32 Moved=PreviewActor->SetLiveBody(Key,static_cast<float>(Value));
+	if(Moved<0)return false;
+#if OK_LIVE_SKIN_FACE
+	if(bSkin&&PreviewActor->SetLiveFace(Key,static_cast<float>(Value))<0)return false;
+#endif
+	// Bones: the session has the new type; the shape as it stands is posed and drawn with it this frame.
+	if(Moved&4)PreviewActor->MarkShapeDirty(Selected.Face.ShapeValueFace,Selected.Body.ShapeValueBody);
+	return true;
 }
+
+bool UOKCharacterController::LiveBodyRow(const FString& Key,const TSharedPtr<FJsonValue>& Value)
+{
+	if(LiveRowSelection!=SelectedIndex){LiveRowStart.Reset();LiveRowSelection=SelectedIndex;}
+	if(!Key.StartsWith(TEXT("body."))||!Value.IsValid()||(Value->Type!=EJson::Number&&Value->Type!=EJson::Boolean))return false;
+	const TSharedPtr<FJsonObject>* Row=EditorProperties.FindByPredicate([&Key](const auto& P){return P->GetStringField(TEXT("key"))==Key;});
+	if(!Row)return false;
+	const TSharedPtr<FJsonValue> Was=(*Row)->TryGetField(TEXT("value"));
+	if(!TryLiveEdit(Key,Value->Type==EJson::Boolean?double(Value->AsBool()):Value->AsNumber(),true))return false;
+	(*Row)->SetField(TEXT("value"),Value);	// a switch stays a switch
+	if(Was.IsValid()&&!LiveRowStart.Contains(Key))LiveRowStart.Add(Key,Was);
+	return true;
+}
+
+// 量測與守門用（Tools/tests/reader_live_body_smoke.lua）：
+//   ok.LiveBody drag <key> <from> <to> <frames>   每一幀改一次值，最後一幀放開；先量同樣幀數的閒置幀時間
+//   ok.LiveBody set <key> <value>                 改一次並放開（開關、骨架種類）
+//   ok.LiveBody keep | diff                       記下身體材質的所有數值與貼圖像素；之後（重新開卡後）再讀一次比最大誤差
+//   ok.LiveBody reopen                            重新開現在的工作卡
+static FAutoConsoleCommand LiveBodyCmd(TEXT("ok.LiveBody"),
+	TEXT("ok.LiveBody drag <key> <from> <to> <frames> | set <key> <value> | keep | diff | reopen: tests of the reader's live body edits"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		static FOKLiveBodyRead Kept;
+		UOKCharacterController* G=nullptr;
+		for(TObjectIterator<UOKCharacterController> It;It;++It)if(It->HasPreviewCharacter()){G=*It;break;}
+		if(!G||Args.IsEmpty()){UE_LOG(LogTemp,Display,TEXT("OK live body test: no character"));return;}
+		if(Args[0]==TEXT("keep")){const bool bOk=G->PreviewActor->ReadLiveBody(Kept);UE_LOG(LogTemp,Display,TEXT("OK live body keep: ok=%d values=%d textures=%d"),bOk,Kept.Values.Num(),Kept.Pixels.Num());return;}
+		if(Args[0]==TEXT("diff"))
+		{
+			FOKLiveBodyRead Now;
+			if(!G->PreviewActor->ReadLiveBody(Now)||Now.Values.Num()!=Kept.Values.Num()||Now.Pixels.Num()!=Kept.Pixels.Num())
+			{UE_LOG(LogTemp,Display,TEXT("OK live body diff: not comparable (values %d/%d textures %d/%d)"),Now.Values.Num(),Kept.Values.Num(),Now.Pixels.Num(),Kept.Pixels.Num());return;}
+			int32 Worst=0,Pixels=0,Total=0,Moved=0,Lacking=0;float Apart=0;
+			for(const auto& Of:Now.Pixels)
+			{
+				const TArray<FColor>* Was=Kept.Pixels.Find(Of.Key);
+				if(!Was||Was->Num()!=Of.Value.Num()){++Lacking;continue;}
+				for(int32 I=0;I<Of.Value.Num();++I)
+				{
+					const FColor A=Of.Value[I],B=(*Was)[I];
+					const int32 D=FMath::Max(FMath::Max(FMath::Abs(A.R-B.R),FMath::Abs(A.G-B.G)),FMath::Max(FMath::Abs(A.B-B.B),FMath::Abs(A.A-B.A)));
+					Worst=FMath::Max(Worst,D);Pixels+=D>0;++Total;
+				}
+			}
+			for(const auto& Of:Now.Values)
+			{
+				const FLinearColor* Was=Kept.Values.Find(Of.Key);
+				if(!Was){++Lacking;continue;}
+				const FLinearColor D=Of.Value-*Was;const float By=FMath::Max(FMath::Max(FMath::Abs(D.R),FMath::Abs(D.G)),FMath::Max(FMath::Abs(D.B),FMath::Abs(D.A)));
+				if(By>1e-6f){++Moved;UE_LOG(LogTemp,Display,TEXT("OK live body value: %s was %s now %s"),*Of.Key,*Was->ToString(),*Of.Value.ToString());}
+				Apart=FMath::Max(Apart,By);
+			}
+			UE_LOG(LogTemp,Display,TEXT("OK live body diff: max_error=%d pixels=%d of %d values=%d of %d value_error=%g lacking=%d"),Worst,Pixels,Total,Moved,Now.Values.Num(),Apart,Lacking);
+			return;
+		}
+		if(Args[0]==TEXT("reopen"))
+		{
+			G->OnLoad3D();
+			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Weak=TWeakObjectPtr<UOKCharacterController>(G),Seen=false](float) mutable
+			{
+				if(!Weak.IsValid())return false;
+				if(Weak->bLoadInFlight){Seen=true;return true;}
+				if(!Seen||!IsValid(Weak->PreviewActor))return true;
+				UE_LOG(LogTemp,Display,TEXT("OK live body reopen: done"));
+				return false;
+			}),.5f);
+			return;
+		}
+		if(Args[0]==TEXT("set")&&Args.Num()>2)
+		{
+			const bool bTaken=G->TryLiveEdit(Args[1],FCString::Atod(*Args[2]),true);
+			UE_LOG(LogTemp,Display,TEXT("OK live body set: key=%s taken=%d busy=%d"),*Args[1],bTaken,G->bLoadInFlight||G->bAppearanceBusy);
+			return;
+		}
+		if(Args[0]!=TEXT("drag")||Args.Num()<5)return;
+		struct FDrag{FString Key;double From=0,To=0;int32 Frames=0,At=0,Taken=0,Busy=0;TArray<double> Idle,Moving;double Last=0;};
+		const auto D=MakeShared<FDrag>();
+		D->Key=Args[1];D->From=FCString::Atod(*Args[2]);D->To=FCString::Atod(*Args[3]);D->Frames=FMath::Clamp(FCString::Atoi(*Args[4]),2,600);
+		G->PreviewActor->PrepareLiveBody();	// as the page with this slider does when it is built
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([D,Weak=TWeakObjectPtr<UOKCharacterController>(G)](float)
+		{
+			if(!Weak.IsValid())return false;
+			const double Now=FPlatformTime::Seconds(),Ms=D->Last>0?(Now-D->Last)*1000.:0;D->Last=Now;
+			const int32 I=D->At++;
+			if(I>0&&I<=D->Frames)D->Idle.Add(Ms);
+			if(I>D->Frames+1&&I<=2*D->Frames+1)D->Moving.Add(Ms);
+			if(I<=D->Frames)return true;
+			const int32 Step=I-D->Frames-1;
+			if(Step<D->Frames)
+			{
+				D->Taken+=Weak->TryLiveEdit(D->Key,FMath::Lerp(D->From,D->To,double(Step)/(D->Frames-1)),Step==D->Frames-1);
+				D->Busy+=Weak->bLoadInFlight||Weak->bAppearanceBusy;
+				return true;
+			}
+			D->Idle.Sort();D->Moving.Sort();
+			const auto At=[](const TArray<double>& V,double P){return V.IsEmpty()?0.:V[FMath::Min(V.Num()-1,int32(V.Num()*P))];};
+			UE_LOG(LogTemp,Display,TEXT("OK live body drag: key=%s frames=%d taken=%d busy=%d idle_ms p50=%.1f p95=%.1f moving_ms p50=%.1f p95=%.1f max=%.1f"),
+				*D->Key,D->Frames,D->Taken,D->Busy,At(D->Idle,.5),At(D->Idle,.95),At(D->Moving,.5),At(D->Moving,.95),At(D->Moving,1.));
+			return false;
+		}));
+	}));

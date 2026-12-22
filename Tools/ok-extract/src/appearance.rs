@@ -759,7 +759,12 @@ fn export_edited(root:&Path,r:&J,raw:&[u8],output:&Path)->Result<J,String>{
    // (only a legacy `okPv` snapshot is dropped), so an OK card stays one -- pack, tree answers and `okId` included.
    // Its recorded session digest (`okLb`) goes stale by construction, and nothing on the open path reads it (only
    // `--oklib okcard-check` and a test do), so a work card must never be saved as the person's card.
-   if r["raw_card"]==true {
+   // A working card an edit already stripped (the branch below) holds no preview snapshot to keep right: every later edit
+   // writes it as it came too. Given a new snapshot of every outfit instead (4-15 s a time), she would open from finished
+   // textures, and neither the face's nor the body's sliders could draw her again (live_body.rs, measured 2026-12-22 on C033).
+   let stripped=crate::oklib::configured_library().is_some()
+       &&!crate::oklib::png_has_chunk(raw,crate::oklib::CARD_CHUNK)&&!crate::oklib::png_has_chunk(raw,b"okPv");
+   if r["raw_card"]==true||stripped {
        fs::write(output,raw).map_err(|e|e.to_string())?;
        return Ok(json!({"valid":true,"output":output,"raw_card":true,"bytes":raw.len(),
            "ok_card":crate::oklib::png_has_chunk(raw,crate::oklib::CARD_CHUNK)}));

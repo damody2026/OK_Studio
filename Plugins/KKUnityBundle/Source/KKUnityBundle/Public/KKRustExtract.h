@@ -494,6 +494,8 @@ public:
 	bool SetEyeGaze(float LeftH, float RightH, float Vertical);
 	bool SetBlush(float Rate);
 	bool SetIrisSmall(float Rate);
+	// For AKKPreviewActor's live body (KKPreviewLiveBody.cpp), on the game thread.
+	OkSession* RawForLiveBody() const { return Handle.Get(); }
 	/** Her pupils drawn Scale times as large; 1 is as on her card. */
 	bool SetPupilScale(float Scale);
 	/** Her pupils drawn off their place, in iris texture units. */

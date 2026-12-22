@@ -2137,22 +2137,27 @@ void UOKReaderScreen::BuildBaseCategories()
 										Label->FixedText=OKReaderT(TEXT("reader.sub.maker_bone_type"));
 										Label->SetText(Label->FixedText);Label->SetWidth(124.f);
 									}
-									const int32 Current=(*BoneType)->GetIntegerField(TEXT("value"));
+									// The row holds the type she has now: it changes without this page being built again.
+									const auto Current=[Weak,Held=TWeakPtr<FJsonObject>(*BoneType)]()
+									{
+										const auto Row=Held.Pin();
+										return Row?static_cast<int32>(Row->GetNumberField(TEXT("value"))):INDEX_NONE;
+									};
 									const TCHAR* Labels[]={TEXT("reader.sub.maker_bone_type1"),TEXT("reader.sub.maker_bone_type2")};
 									for(int32 I=0;I<2;++I)if(auto* Radio=MakeControl(TEXT("Radio"),Line);Radio&&Radio->Radio)
 									{
 										Radio->FixedText=OKReaderT(Labels[I]);Radio->SetText(Radio->FixedText);
 										Radio->PathName=FString::Printf(TEXT("body.typeBone.%d"),I);
 										Radio->SetWidth(82.f);
-										Radio->Radio->SetIsOn(I==Current);
+										Radio->Radio->SetIsOn(I==Current());
 										Radio->Pull=[I,Current](UOKDreamControl& Control)
 										{
-											if(Control.Radio->GetIsOn()!=(I==Current))Control.Radio->SetIsOn(I==Current);
+											if(Control.Radio->GetIsOn()!=(I==Current()))Control.Radio->SetIsOn(I==Current());
 										};
 										Radio->Push=[Weak,I,Current](const FString&,FString& Error)
 										{
 											if(!Weak.IsValid())return false;
-											if(I==Current)return true;
+											if(I==Current()||Weak->TryLiveEdit(TEXT("body.typeBone"),I,true))return true;
 											auto Edit=MakeShared<FJsonObject>();
 											Edit->SetStringField(TEXT("key"),TEXT("body.typeBone"));
 											Edit->SetNumberField(TEXT("value"),I);
@@ -2184,7 +2189,7 @@ void UOKReaderScreen::BuildBaseCategories()
 								if(DrawLine)
 									if(auto* Button=MakeOwnToggle(Page,OKReaderT(TEXT("reader.prop.drawAddLine")),(*DrawLine)->GetBoolField(TEXT("value")),[Weak](bool bOn)
 									{
-										if(!Weak.IsValid())return;
+										if(!Weak.IsValid()||Weak->LiveBodyRow(TEXT("body.drawAddLine"),MakeShared<FJsonValueBoolean>(bOn)))return;
 										auto Edit=MakeShared<FJsonObject>();
 										Edit->SetStringField(TEXT("key"),TEXT("body.drawAddLine"));Edit->SetBoolField(TEXT("value"),bOn);
 										const TArray<TSharedPtr<FJsonValue>> Edits={MakeShared<FJsonValueObject>(Edit)};

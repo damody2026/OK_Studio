@@ -109,7 +109,7 @@ void UOKCharacterController::OnOpenProperties(){
  if(bPropertyBusy||bAppearanceBusy||bLoadInFlight||!Entries.IsValidIndex(SelectedIndex))return;
  if(PropertyPanel->GetVisibility()!=ESlateVisibility::Collapsed&&!EditorProperties.IsEmpty()){++PropertyGeneration;PropertyPanel->SetVisibility(ESlateVisibility::Collapsed);return;}
  if(!EditorProperties.IsEmpty()&&PropertySource==Entries[SelectedIndex].Path&&PropertyOutfit==OutfitIndex){PropertyPanel->SetVisibility(ESlateVisibility::Visible);RebuildPropertyControls();return;}
- PropertyPanel->SetVisibility(ESlateVisibility::Visible);++PropertyGeneration;PendingProperties.Reset();EditorProperties.Reset();bAccessoryMakerAdditions=false;PropertyRows->ClearChildren();PropertySource=Entries[SelectedIndex].Path;PropertyOutfit=OutfitIndex;
+ PropertyPanel->SetVisibility(ESlateVisibility::Visible);++PropertyGeneration;PendingProperties.Reset();LiveRowStart.Reset();EditorProperties.Reset();bAccessoryMakerAdditions=false;PropertyRows->ClearChildren();PropertySource=Entries[SelectedIndex].Path;PropertyOutfit=OutfitIndex;
  const FString Folder=AppearanceWorkFolder(Entries[SelectedIndex].Path),Input=Folder/(FGuid::NewGuid().ToString(EGuidFormats::Digits)+TEXT(".properties.png"));IFileManager::Get().MakeDirectory(*Folder,true);
  auto CardJob=MakeShared<FOKAppearanceCardJob,ESPMode::ThreadSafe>(Selected);
  if(!OpenedGameRoot.IsEmpty())AppearanceRoot=OpenedGameRoot;
@@ -147,8 +147,10 @@ void UOKCharacterController::SetEditorProperty(const FString& Key,TSharedPtr<FJs
  TSharedPtr<FJsonValue> BaseValue;for(auto P:EditorProperties)if(P->GetStringField(TEXT("key"))==Key){BaseValue=P->Values[TEXT("value")];break;}
  // reader.property_change only for a value that changed: the page writes every row's value back when it is built.
  {const TSharedPtr<FJsonValue>* Was=PendingProperties.Find(Key);if(!Equal(Was?*Was:BaseValue,Value))OKReaderMods::PropertyChanged(this,Key);}
- const bool Same=Equal(BaseValue,Value);if(Same)PendingProperties.Remove(Key);else PendingProperties.Add(Key,Value);RefreshPropertyColor();PropertyStatus->SetText(FText::FromString(OKReaderMsg(TEXT("reader.props.changed"),OKReaderArgs(TEXT("count"),PendingProperties.Num()))));}
-void UOKCharacterController::OnResetProperties(){if(bPropertyBusy)return;PendingProperties.Reset();RebuildPropertyControls();}
+ const bool Same=Equal(BaseValue,Value);
+ if(!Same&&LiveBodyRow(Key,Value)){RefreshPropertyColor();return;}	// on her already, and saved behind it
+ if(Same)PendingProperties.Remove(Key);else PendingProperties.Add(Key,Value);RefreshPropertyColor();PropertyStatus->SetText(FText::FromString(OKReaderMsg(TEXT("reader.props.changed"),OKReaderArgs(TEXT("count"),PendingProperties.Num()))));}
+void UOKCharacterController::OnResetProperties(){if(bPropertyBusy)return;PendingProperties.Reset();for(const auto& Was:TMap<FString,TSharedPtr<FJsonValue>>(LiveRowStart))LiveBodyRow(Was.Key,Was.Value);RebuildPropertyControls();}
 FString UOKCharacterController::RevertToLoaded(){
  if(bPropertyBusy||bAppearanceBusy||bLoadInFlight||bAnimationPreparing)return OKReaderT(TEXT("reader.props.busy_retry"));
  if(!Entries.IsValidIndex(SelectedIndex))return OKReaderT(TEXT("reader.props.no_card"));
@@ -166,7 +168,7 @@ FString UOKCharacterController::RevertToLoaded(){
  return FString();
 }
 
-void UOKCharacterController::ResetEditorProperty(const FString& Key){if(bPropertyBusy)return;PendingProperties.Remove(Key);RebuildPropertyControls();}
+void UOKCharacterController::ResetEditorProperty(const FString& Key){if(bPropertyBusy)return;PendingProperties.Remove(Key);if(const auto Was=LiveRowStart.FindRef(Key))LiveBodyRow(Key,Was);RebuildPropertyControls();}
 
 void UOKCharacterController::OnPropertySlot(FString Option,ESelectInfo::Type SelectionType){
  if(SelectionType==ESelectInfo::Direct)return;

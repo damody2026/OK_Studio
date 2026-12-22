@@ -121,46 +121,77 @@ pub(crate) fn apply_body_create_colors_and_paint(
     main_srgb: bool, paint: Option<&crate::body_paint::BodyPaint>,
 ) -> Option<()> {
     let (w, h) = out.dimensions();
+    body_create_rows(out, w, h, None, mask, skin, sub, nail, main_srgb, paint)
+}
+
+/// The body's create pass over `out` (w x h RGBA). `from`: its input when that is not `out` itself, in which case `out`
+/// gets the rows bottom up (the Blit's V reversal that follows the pass): a live edit draws the kept input again and
+/// again (`live_body`), and copying 16 MB first and turning it over after cost as much as the pass.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn body_create_rows(
+    out: &mut [u8], w: u32, h: u32, from: Option<&[u8]>, mask: &image::RgbaImage, skin: [f32; 4], sub: [f32; 4], nail: [f32; 4],
+    main_srgb: bool, paint: Option<&crate::body_paint::BodyPaint>,
+) -> Option<()> {
     let (mw, mh) = mask.dimensions();
-    if w == 0 || h == 0 || mw == 0 || mh == 0 {
+    let row=w as usize*4;
+    if w == 0 || h == 0 || mw == 0 || mh == 0 || out.len() != row * h as usize || from.is_some_and(|f| f.len() != out.len()) {
         return None;
     }
     // Same arithmetic per texel as before, without recomputing the card colours' and the u8 texels' transfer
-    // functions for every channel of every texel, and with the rows in parallel (~0.3 s for a 2048 body).
+    // functions for every channel of every texel, and with the rows in parallel (~0.3 s for a 2048 body). The mask's
+    // columns and rows are `sample_rgba_clamped`'s at the texel centres, worked out once; the way back to a byte is a
+    // table (`linear_to_srgb_unorm8`).
     let linear=|v:f32,c:usize| if c<3 {crate::srgb_channel_to_linear(v)} else {v};
     let (sub_l,nail_l,skin_l):([f32;4],[f32;4],[f32;4])=(std::array::from_fn(|c|linear(sub[c],c)),std::array::from_fn(|c|linear(nail[c],c)),std::array::from_fn(|c|linear(skin[c],c)));
     let base_lut:[f32;256]=std::array::from_fn(|i|{let base=i as f32/255.;if main_srgb {crate::srgb_channel_to_linear(base)} else {base}});
     let raw_lut:[f32;256]=std::array::from_fn(|i|i as f32/255.);
+    let taps=|n:u32,size:u32|->Vec<(usize,usize,f32)>{(0..n).map(|i|{
+        let at=(i as f32+0.5)/n as f32*size as f32-0.5;let low=at.floor();
+        let texel=|v:f32|v.clamp(0.,(size-1) as f32) as usize;
+        (texel(low)*4,texel(low+1.)*4,at-low)
+    }).collect()};
+    let (columns,mask_rows)=(taps(w,mw),taps(h,mh));
+    let mask_raw=mask.as_raw();
+    // Without a paint or a nail a texel is a function of its own byte and the mask's: every pair once. A mask of the
+    // texture's own size is read exactly at its texels (weights 0), which is every body of the game.
+    let shade=|c:usize,base:u8,sub_weight:f32|{let base=if c<3 {base_lut[base as usize]} else {raw_lut[base as usize]};
+        base * skin_l[c] * (1.0 + sub_weight * (sub_l[c] - 1.0))};
+    let byte=|c:usize,value:f32|if c<3 {crate::linear_to_srgb_unorm8(value)}else{(value*255.).clamp(0.,255.).round() as u8};
+    let plain:Vec<[[u8;4];256]>=(0..256usize).map(|m|std::array::from_fn(|base|std::array::from_fn(|c|
+        byte(c,shade(c,base as u8,raw_lut[m]*sub[3]))))).collect();
     {
         use rayon::prelude::*;
-        let row=w as usize*4;
-        out.as_mut().par_chunks_mut(row).enumerate().for_each(|(y,line)|{
+        out.par_chunks_mut(row).enumerate().for_each(|(line_at,line)|{
+            let y=if let Some(from)=from {let y=h as usize-1-line_at;line.copy_from_slice(&from[y*row..(y+1)*row]);y}else{line_at};
+            let (up,down,fy)=mask_rows[y];let (up,down)=(up*mw as usize,down*mw as usize);
             for x in 0..w as usize {
-                let m=crate::sample_rgba_clamped(&mask,(x as f32+0.5)/w as f32,(y as f32+0.5)/h as f32);
-                let sub_weight=m[1]*sub[3];
-                let nail_weight=m[2];
+                let (left,right,fx)=columns[x];
                 let p=&mut line[x*4..x*4+4];
-                let mut color: [f32; 4] = std::array::from_fn(|c| {
-                    let sub_tint = 1.0 + sub_weight * (sub_l[c] - 1.0);
-                    let base=if c<3 {base_lut[p[c] as usize]} else {raw_lut[p[c] as usize]};
-                    base * skin_l[c] * sub_tint
-                });
-                if let Some(paint) = paint {
+                let paint_at=|start:&dyn Fn()->[f32;4]|paint.and_then(|paint|
                     // The base bundle decoder's row zero is Unity v=0 here. The final body Blit reverses it.
-                    paint.colors_at([(x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32], &mut color);
+                    paint.colors_at([(x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32], start));
+                let m=|c:usize|{let v=|at:usize|raw_lut[mask_raw[at+c] as usize];
+                    crate::lerp_f(crate::lerp_f(v(up+left),v(up+right),fx),crate::lerp_f(v(down+left),v(down+right),fx),fy)};
+                let sub_weight=m(1)*sub[3];
+                let nail_weight=m(2);
+                let own=[p[0],p[1],p[2],p[3]];
+                let base=||std::array::from_fn(|c|shade(c,own[c],sub_weight));
+                let painted=paint_at(&base);
+                if painted.is_none()&&nail_weight==0.&&fx==0.&&fy==0. {
+                    let shades=&plain[mask_raw[up+left+1] as usize];
+                    for c in 0..4 {p[c]=shades[own[c] as usize][c];}
+                    continue;
                 }
+                let color:[f32;4]=painted.unwrap_or_else(base);
                 for c in 0..4 {
                     let nail_tint = 1.0 + nail_weight * (nail_l[c] - 1.0);
-                    let value = color[c] * nail_tint;
-                    let value=if c<3 {crate::linear_channel_to_srgb(value)}else{value};
-                    p[c]=(value*255.).clamp(0.,255.).round() as u8;
+                    p[c]=byte(c,color[c] * nail_tint);
                 }
             }
         });
     }
     Some(())
 }
-
 /// `Koikano/main_skin` `_LINETEXON_ON`: multiply `_DetailMask` (black lines on white).
 pub fn multiply_line_tex(base: &[u8], line: &[u8]) -> Option<Vec<u8>> {
     let mut dst = crate::teximg::load_from_memory(base).ok()?.into_rgba8();

@@ -349,7 +349,8 @@ pub(super) fn patch_properties_with_maker_additions(original:&[u8],outfit:usize,
  for edit in edits {let key=text(edit,"key")?;let p=allowed.iter().find(|p|p["key"]==key).ok_or("找不到可編輯欄位")?;
   if changes.contains_key(key){return Err("修改清單含重複欄位".into());}
   let value=match p["kind"].as_str().unwrap_or("") {
-   "bool"=>Value::Boolean(edit["value"].as_bool().ok_or("布林值格式錯誤")?),
+   // The reader's live edits are all numbers (OKGalleryLiveEdit.cpp): 0 is off.
+   "bool"=>Value::Boolean(edit["value"].as_bool().or_else(||edit["value"].as_f64().map(|n|n!=0.)).ok_or("布林值格式錯誤")?),
    "parent"=>{let s=edit["value"].as_str().ok_or("骨架名稱格式錯誤")?;if s.len()>256||s.chars().any(char::is_control){return Err("骨架名稱不合法".into());}s.into()},
    _ if p["integer"]==true=>{let n=edit["value"].as_f64().ok_or("數值格式錯誤")?;let (lo,hi)=(p["min"].as_f64().unwrap_or(0.0),p["max"].as_f64().unwrap_or(0.0));
     if !n.is_finite()||n.fract()!=0.0||n<lo||n>hi{return Err("數值超出可用範圍".into());}Value::from(n as i64)},

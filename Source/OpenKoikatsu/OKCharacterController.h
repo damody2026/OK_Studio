@@ -171,6 +171,9 @@ public:
  void RefreshPropertyFixedLabels();
  void SetEditorProperty(const FString& Key,TSharedPtr<FJsonValue> Value);
  void ResetEditorProperty(const FString& Key);
+	// A body row of the property list shown live (OKGalleryLiveBody.cpp) is not staged: what each held before, for 還原.
+	bool LiveBodyRow(const FString& Key,const TSharedPtr<FJsonValue>& Value);
+	TMap<FString,TSharedPtr<FJsonValue>> LiveRowStart;int32 LiveRowSelection=INDEX_NONE;
  /** 一整組顏色（`<prefix>.0..3`）：四個通道一起丟掉暫存的編輯。 */
  void ResetEditorColour(const FString& Prefix);
  /** 一整組顏色：`#RRGGBB`／`#RRGGBBAA` 寫回四個通道；格式不對時在狀態列說為什麼，不寫。 */
@@ -219,6 +222,8 @@ public:
  bool DeferForLiveEdits(TFunction<void(UOKCharacterController*,const FString&)> Then);
  void DropLiveEdits();	// 還原到載入時的狀態
  void TickLiveEdit();
+	void PrepareLiveEdit(const FString& Key);	// a page with this slider is up: what a drag needs is made ready
+	TWeakObjectPtr<AKKPreviewActor> LiveFailedOn;
  void StartLiveSave();
  void FinishLiveSave(const FString& Error);
  TMap<FString,double> LiveUnsaved,LiveSaving;

@@ -74,8 +74,21 @@ void UOKCharacterController::DropLiveEdits()
 	LiveSaveAt=0;
 }
 
+void UOKCharacterController::PrepareLiveEdit(const FString& Key)
+{
+	if(Key.StartsWith(TEXT("body."))&&CanLiveEdit())PreviewActor->PrepareLiveBody();
+}
+
 void UOKCharacterController::TickLiveEdit()
 {
+	// A texture that could not be drawn: what was moved is saved, and she is opened again as before.
+	if(IsValid(PreviewActor)&&PreviewActor->LiveBodyFailed()&&LiveFailedOn.Get()!=PreviewActor)
+	{
+		LiveFailedOn=PreviewActor;
+		const auto Again=[](UOKCharacterController* G,const FString&){G->OnLoad3D();};
+		if(!DeferForLiveEdits(Again))Again(this,FString());
+		return;
+	}
 	if(LiveSaveAt>0&&!bLiveSaving&&!LiveUnsaved.IsEmpty()&&FPlatformTime::Seconds()>=LiveSaveAt
 		&&!bLoadInFlight&&!bAppearanceBusy&&!bPropertyBusy)StartLiveSave();
 }

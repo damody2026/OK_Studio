@@ -115,6 +115,7 @@ void UOKReaderScreen::BuildMakerRgb(UDreamWidget* Page,const FString& Key,const 
 	const TWeakObjectPtr<UOKCharacterController> Weak(Owner);
 	const int32 Selection=Owner->SelectedIndex;	// not the path: a live edit's save gives the same card a new one
 	const TSharedRef<TWeakObjectPtr<UDreamRectBlock>> Swatch=MakeShared<TWeakObjectPtr<UDreamRectBlock>>();
+	Owner->PrepareLiveEdit(Primary[0]);
 	// bFinal false: the colour while it is being dragged, shown live when it can be and otherwise left for the release.
 	const auto Submit=[Weak,Selection,Primary,OtherKey,Swatch](const FLinearColor& New,FString& Error,bool bFinal)
 	{
@@ -686,6 +687,7 @@ void UOKReaderScreen::BuildMakerRate(UDreamWidget* Page,const FString& Key,const
 	UOKDreamControl* Number=MakeControl(TEXT("Input"),Row);
 	if(!Slider||!Slider->Slider||!Number||!Number->Input)return;
 	const auto Draft=MakeShared<int32>(FMath::RoundToInt32(Rate*100.0));
+	Owner->PrepareLiveEdit(Key);
 	const auto Dragging=MakeShared<bool>(false);
 	const TWeakObjectPtr<UOKCharacterController> Weak(Owner);
 	const int32 Selection=Owner->SelectedIndex;	// not the path: a live edit's save gives the same card a new one
