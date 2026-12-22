@@ -643,6 +643,7 @@ private:
 	TWeakObjectPtr<AKKPreviewActor> MakerSceneActor;
 	void BuildMakerBackground(UDreamWidget* Panel);
 	void RefreshMakerBackgroundFiles();
+	void RefreshMakerBackgroundLabels();
 	void ApplyMakerBackground();
 	void PlaceMakerBackground();
 	void BuildMakerFrame(UDreamWidget* Panel, int32 Index);
@@ -669,6 +670,7 @@ private:
 	int32 MakerBackgroundIndex = 0;
 	TWeakObjectPtr<class UProceduralMeshComponent> MakerBackdropPlane;
 	TWeakObjectPtr<UOKDreamControl> MakerBackdropPicker;
+	TWeakObjectPtr<UOKDreamControl> MakerBackdropMode;
 	struct FMakerFrame
 	{
 		TArray<FString> Files;

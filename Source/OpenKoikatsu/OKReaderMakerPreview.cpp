@@ -748,10 +748,8 @@ void UOKReaderScreen::BuildMakerBackground(UDreamWidget* Panel)
 	if (Mode && Mode->Choice)
 	{
 		Mode->PathName = TEXT("maker.preview.background.mode");
-		Mode->BoundOptions = {OKReaderT(TEXT("reader.page.maker_backdrop_image")),
-			OKReaderT(TEXT("reader.page.maker_backdrop_color"))};
-		Mode->Choice->SetOptions({FText::FromString(Mode->BoundOptions[0]), FText::FromString(Mode->BoundOptions[1])});
-		Mode->Choice->SetSelectedIndex(bMakerImageBackdrop ? 0 : 1);
+		MakerBackdropMode = Mode;
+		RefreshMakerBackgroundLabels();
 		Mode->Pull = [this](UOKDreamControl& Control)
 		{
 			const int32 Index = bMakerImageBackdrop ? 0 : 1;
@@ -878,6 +876,26 @@ void UOKReaderScreen::BuildMakerBackground(UDreamWidget* Panel)
 		}
 	}
 	RefreshMakerBackgroundFiles();
+}
+
+// The words of the background rows that are written once when they are built: again on a language or 中文／原文 change
+// (RefreshChromeLabels). The image / colour list kept 「画像」 after 原文 was switched back to 中文 (2026-12-22).
+void UOKReaderScreen::RefreshMakerBackgroundLabels()
+{
+	if (UOKDreamControl* Mode = MakerBackdropMode.Get(); Mode && Mode->Choice)
+	{
+		// Naming the rows again is not a choice.
+		TFunction<bool(const FString&, FString&)> Push = MoveTemp(Mode->Push);
+		Mode->Push = nullptr;
+		Mode->BoundOptions = {OKReaderT(TEXT("reader.page.maker_backdrop_image")),
+			OKReaderT(TEXT("reader.page.maker_backdrop_color"))};
+		Mode->Choice->SetOptions({FText::FromString(Mode->BoundOptions[0]), FText::FromString(Mode->BoundOptions[1])});
+		Mode->Choice->SetSelectedIndex(bMakerImageBackdrop ? 0 : 1);
+		Mode->Push = MoveTemp(Push);
+	}
+	for (FMakerFrame& Frame : MakerFrames)
+		if (UOKDreamControl* Position = Frame.Position.Get()) Position->PullNow();
+	if (MakerBackgroundFiles.IsEmpty() && MakerBackdropPicker.IsValid()) RefreshMakerBackgroundFiles();
 }
 
 void UOKReaderScreen::RefreshMakerBackgroundFiles()

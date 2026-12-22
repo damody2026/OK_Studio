@@ -214,3 +214,19 @@
 - **按住左键转视角时背景不抖（bc6bcaeb6）**：拖曳中截到镜头正在转的画面（`92104-0006`～`0010`，拖完 yaw −158°）。拿背景区域（右侧 x 0.74–0.87、y 0.30–0.92，以及左下 x 0–0.31、y 0.77–0.94）和静止参考 `92104-0005.png` 用 `image_diff` 比对，变化像素都是 0、平均差 ≤0.02，背景图在画面上没有位移。程式时序也对得上：`LevelTick.cpp` 先在第 1847 行 `UpdateCameraManager`，第 1906 行才广播 `OnWorldPostActorTick`，平面用的是这一帧更新过的镜头。**两点没做到**：截图都是在一次移动之后才拍，不能保证拍到的那一帧镜头正在动；也没有在修正前的版本跑同一个比对做反面测试。
   之前写的「`ui_mouse` 转不动镜头」原因找到了：`AOpenKoikatsuPlayerController::PlayerTick` 只在 `FSlateApplication::IsActive()`（游戏窗口在前景）时才让拖曳接管镜头，窗口在后面时 `ui_mouse` 送的按键与移动都会被忽略。先把读卡器窗口切到前景再拖就会转。这台机器上 `WScript.Shell.AppActivate` 有时会被 `ShellExperienceHost` 挡住（回传 True 但没切过去），连续拖曳的几次因此都没转成。
 - **KK／KKS 介面用原作物理（7a1fd8d3f）**：通过。旗袍卡 `19重绘爱莉希雅女仆v1.1.png` 第 1 套，T 字站姿正面／腿部，以及「立ち０１」腿部、半身，腰到大腿都没有锯齿深色块。日志：`OK reader UI set kks: enters the original maker profile (cloth 1->0 …)`。截图 `69872-0002.png`、`69872-0003.png`、`69872-0004.png`。
+
+## F 树验证 bd13f9972（2026-12-22，e-120fps，F:\UE5.8）
+
+`OpenKoikatsuEditor`、`OpenKoikatsu` 两个目标都建成。第一次建编辑器时 UBT 在排完工作后以 -1 退出，没有错误讯息，原样重跑就过，原因不明。读卡器 1920×1080，`-OKLane=f-verify1222`。验证中途依使用者要求停止，所以有没验到的项。截图在 `F:\OpenKoikatsu\Saved\Verify1222\`（本机）。
+
+| 项 | 结果 | 说明 |
+|---|---|---|
+| 1 胸部穿模修正（KK_388415） | **没验到** | 只开了卡，没有拍照也没有对照 cover13；半脱、全脱都没做 |
+| 2 KK／KKS「中文／原文」 | 起初**不通过**，修后通过 | 起初原文显示繁中（`kk_original.png`、`kks_original.png`），切换还会让肚子变大；修后见 `kk_original_reopened.png`（重开后仍是原文）、`kks_original_fixed.png`。下拉有值；classic／swiss／swisseditor 维持中文（`words_*.png`） |
+| 3 KK1 配件（KK_103523） | **通过** | 狐耳、深蓝配件头发、军官帽都在，帽子盖住脸的位置和原作截图一致（`kk103523_ui.png`、`kk103523_side.png`） |
+| 4 字形预热 | **通过** | 开／关各一轮，KK／KKS／classic 左右栏像素相同，没有缺字（`glyph_on_*.png`、`glyph_off_*.png`）；唯一不同的 85 px 是背景下拉留旧字，与预热无关，已修 |
+| 5 街区 | **没验到** | 还没启动就停了；「原作物理与渲染设定没带进街区」也没验 |
+
+修正三处，经过见 `Docs/ERROR_LOG.md` 2026-12-22：怀孕预设下拉、读卡器启动器带建 ok-rules、背景下拉的字（KKS 与再次重开没验）。
+
+看到没修：面板字级 7（F 树这台的设定）时，KK 中文右栏「灯光」标题和折成两行的「主光水平角（0 镜头方向、正值往右）」叠在一起（`final_backdrop.png`）。

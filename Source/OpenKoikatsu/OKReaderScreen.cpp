@@ -837,6 +837,7 @@ void UOKReaderScreen::RefreshChromeLabels()
 	// PluginTitle is left to its .dui: written from here the CjkOverline heading keeps the width it was
 	// measured at and clips to one glyph. It needs the dui side to re-measure; not in this batch.
 	RefreshEditorShellLabels();
+	RefreshMakerBackgroundLabels();
 }
 
 void UOKReaderScreen::HandleBackToLauncher()
