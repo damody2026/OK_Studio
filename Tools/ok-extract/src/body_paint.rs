@@ -19,7 +19,9 @@ fn number(entry: &ListEntry, column: &str) -> Option<f32> {
         .filter(|n| n.is_finite())
 }
 
-fn limits(entry: &ListEntry) -> Option<[[f32; 2]; 4]> {
+/// How far a position preset lets each of the four sliders go.
+pub(crate) type Bounds = [[f32; 2]; 4];
+pub(crate) fn limits(entry: &ListEntry) -> Option<Bounds> {
     let span = |middle, size| {
         let center = number(entry, middle)?;
         let delta = number(entry, size)?;
@@ -52,7 +54,7 @@ pub(crate) fn default_rates(entry: &ListEntry) -> Option<[f32; 4]> {
     }))
 }
 
-struct PaintTexture {
+pub(crate) struct PaintTexture {
     image: image::RgbaImage,
     sampling: TextureSampling,
     st: [f32; 4],
@@ -79,6 +81,7 @@ impl PaintTexture {
             && (0..w).all(|x| clear(x, 0) && clear(x, h - 1)) && (0..h).all(|y| clear(0, y) && clear(w - 1, y));
         PaintTexture { image, sampling, st, lut: [raw, colour], clear_outside }
     }
+    pub(crate) fn bytes(&self) -> usize { self.image.as_raw().len() }
     /// `face_create::Texture::sample` in two steps (the arithmetic and its order are `sample_clothes_mask`'s): a texel the
     /// paint leaves alone is known from its alpha, and most of a body is that.
     fn taps(&self, uv: [f32; 2]) -> Taps {
@@ -181,8 +184,13 @@ impl BodyPaint {
         }
         painted
     }
-    /// Whether this layer's texture is here: an open does not read a paint of no opacity.
-    pub(crate) fn has(&self, layer: usize) -> bool { self.layers.get(layer).is_some_and(Option::is_some) }
+    /// The textures and how far they go, and what covers the skin that takes no paint.
+    pub(crate) fn inputs(&self) -> ([Option<(Arc<PaintTexture>, Bounds)>; 2], Option<Arc<PaintTexture>>) {
+        (std::array::from_fn(|i| self.layers[i].as_ref().map(|l| (l.texture.clone(), l.bounds))), self.mask.clone())
+    }
+    pub(crate) fn of(layers: [Option<(Arc<PaintTexture>, Bounds)>; 2], mask: Option<Arc<PaintTexture>>) -> Self {
+        BodyPaint { layers: layers.map(|l| l.map(|(texture, bounds)| Layer { texture, bounds, place: Place::new(&bounds, [0.; 4], [0.; 4]) })), mask }
+    }
     /// The same paints elsewhere, or in another colour (a card's layout rates and sRGB colours).
     pub(crate) fn placed(&self, layouts: &[[f32; 4]; 2], colors: &[[f32; 4]; 2]) -> Self {
         let mut out = self.clone();
@@ -213,7 +221,6 @@ pub(crate) fn resolve(
     }
     let bundle = bundle?;
     let material = bundle.material_named("cf_m_body_create")?;
-    let kk = material.shader == "Shader Forge/create_body";
     let layers = std::array::from_fn(|i| {
         if !enabled(i) {
             return None;
@@ -240,26 +247,8 @@ pub(crate) fn resolve(
             ["ChaFileBody.PaintLayoutID1", "ChaFileBody.PaintLayoutID2"][i],
         )?;
         let bounds = limits(&layout)?;
-        let ab = paint.info("MainAB");
-        let name = paint.info("PaintTex");
-        if ab.is_empty() || name.is_empty() || name == "0" {
-            return None;
-        }
-        let name = if crate::character_hi_poly() {
-            name
-        } else {
-            format!("{name}_low")
-        };
-        let png = crate::png_in_runtime_row_order(game, &paint, &ab, &[&name])?;
-        let sampling = crate::named_texture_sampling(game, &paint, &ab, &[&name])?;
-        let st = if kk {
-            texture_transform(&material, ["_Texture3", "_Texture6"][i])
-        } else {
-            [1., 1., 0., 0.]
-        };
-        let image = crate::teximg::load_from_memory(&png).ok()?.into_rgba8();
         Some(Layer {
-            texture: Arc::new(PaintTexture::new(image, sampling, st)),
+            texture: Arc::new(texture(game, &paint, &material, i, true)?),
             bounds,
             place: Place::new(&bounds, card.body_paint_layouts[i], card.body_paint_colors[i]),
         })
@@ -267,12 +256,39 @@ pub(crate) fn resolve(
     if layers.iter().all(Option::is_none) {
         return None;
     }
-    let mask = material.slot("_paintmask").and_then(|name| {
-        let png = crate::flip_runtime_blit_v(bundle.texture_png_named(name)?);
-        Some(Arc::new(PaintTexture::new(crate::teximg::load_from_memory(&png).ok()?.into_rgba8(),
-            bundle.texture_sampling_named(name)?, texture_transform(&material, "_paintmask"))))
-    });
-    Some(BodyPaint { layers, mask })
+    Some(BodyPaint { layers, mask: mask(bundle, &material) })
+}
+
+/// The picture of paint row `paint` as layer `i` draws it. `material`: `cf_m_body_create`; `overrides`: see
+/// `clothes_texture::named_texture_sampling`.
+pub(crate) fn texture(game: &Path, paint: &ListEntry, material: &MeshMaterial, i: usize, overrides: bool) -> Option<PaintTexture> {
+    let ab = paint.info("MainAB");
+    let name = paint.info("PaintTex");
+    if ab.is_empty() || name.is_empty() || name == "0" {
+        return None;
+    }
+    let name = if crate::character_hi_poly() {
+        name
+    } else {
+        format!("{name}_low")
+    };
+    let png = crate::png_in_runtime_row_order(game, paint, &ab, &[&name])?;
+    let sampling = if overrides { crate::named_texture_sampling(game, paint, &ab, &[&name]) }
+        else { crate::clothes_texture::own_texture_sampling(game, paint, &ab, &[&name]) }?;
+    let st = if material.shader == "Shader Forge/create_body" {
+        texture_transform(material, ["_Texture3", "_Texture6"][i])
+    } else {
+        [1., 1., 0., 0.]
+    };
+    let image = crate::teximg::load_from_memory(&png).ok()?.into_rgba8();
+    Some(PaintTexture::new(image, sampling, st))
+}
+/// Where the create pass takes no paint.
+pub(crate) fn mask(bundle: &ParsedBundle, material: &MeshMaterial) -> Option<Arc<PaintTexture>> {
+    let name = material.slot("_paintmask")?;
+    let png = crate::flip_runtime_blit_v(bundle.texture_png_named(name)?);
+    Some(Arc::new(PaintTexture::new(crate::teximg::load_from_memory(&png).ok()?.into_rgba8(),
+        bundle.texture_sampling_named(name)?, texture_transform(material, "_paintmask"))))
 }
 
 #[cfg(test)]

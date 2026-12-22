@@ -699,7 +699,9 @@ bool UOKCharacterController::SetEyeOverlay(const FString& Material,const FString
  const bool bKsox=SkinType!=INDEX_NONE||PerOutfit.IsSet();
  if(bEyeOverlayBusy||bAppearanceBusy||bPropertyBusy||bLoadInFlight||!Entries.IsValidIndex(SelectedIndex)||(!bKsox&&(Material.IsEmpty()||Property.IsEmpty())))return false;
  if(!PendingProperties.IsEmpty()){ScreenNote(72,6.f,FColor::Orange,OKReaderT(TEXT("reader.eyeover.pending_edits")));return false;}
- const FString CardPath=Entries[SelectedIndex].Path;
+ // Live values not on the card yet move the working card on when they are written: this waits, or its answer would be for a card gone by.
+ if(DeferForLiveEdits([=](UOKCharacterController* G,const FString& Error){if(Error.IsEmpty())G->SetEyeOverlay(Material,Property,Candidate,SkinType,PerOutfit,Destinations,bWatched);}))return true;
+ const FString CardPath=Entries[SelectedIndex].Path;LiveOverlaysOf=CardPath;
  const FString Folder=AppearanceWorkFolder(Entries[SelectedIndex].Path),Id=FGuid::NewGuid().ToString(EGuidFormats::Digits),Input=Folder/(Id+TEXT(".input.png")),Output=Folder/(Id+TEXT(".png"));IFileManager::Get().MakeDirectory(*Folder,true);
  auto CardJob=MakeShared<FOKAppearanceCardJob,ESPMode::ThreadSafe>(Selected);
  auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),bKsox?TEXT("overlays_apply"):TEXT("eye_overlay_set"));R->SetStringField(TEXT("card"),Input);R->SetStringField(TEXT("output"),Output);
@@ -767,7 +769,7 @@ bool UOKCharacterController::SetEyeOverlay(const FString& Material,const FString
   G->Selected=MoveTemp(CardJob->Card);G->SetWorkingCardPath(Output);if(!bRawCard)G->bIndependentCards=true;
   FString UpdateError;const bool Incremental=CardJob->AppearanceSession&&IsValid(G->PreviewActor.Get())&&G->PreviewActor->ApplyHeadTextureSession(*CardJob->AppearanceSession,UpdateError);
   G->PreviewResourceSignature.Empty();
-  if(Incremental)G->PreviewCardPath=Output;else G->StartLoad3D(false);
+  if(Incremental)G->PreviewCardPath=Output;else if(!G->TryLiveOverlays(Output))G->StartLoad3D(false);
   // Read again from the new card: the page asks once the reload is done (it waits while a load is in flight).
   G->EyeOverlayStatus.Reset();G->EyeOverlayData.Reset();G->EyeOverlayCard.Reset();
  },CardJob);

@@ -301,7 +301,16 @@ public:
 	// shows no difference, bit 2 when her bones moved (mark her shape dirty). PrepareLiveBody ahead of the first drag.
 	bool PrepareLiveBody();
 	int32 SetLiveBody(const FString& Key,float Value);
+	// Another kind of the body page (detail, tan, nipples, under-hair, body paint, a paint's position preset), as PickLiveFace
+	// takes the face's: Done is called before this returns when the kind has been read already. Item "=": the card's own row.
+	bool PickLiveBody(const FString& Root,const FString& Cache,const FString& Target,const FString& Item,TFunction<void(AKKPreviewActor&,bool)> Done);
+	bool LiveBodyValue(const FString& Key,float& Value) const;	// what a live key stands at (a preset moved four)
+	bool LiveBodyKindsReading() const;
 	bool LiveBodyFailed() const;
+	void TakeLiveBodyKinds();
+	bool WearLiveBodyKind(void* Kind,uint32 AskedFrame,double AskedAt);
+	void StartLiveBodyOvers();
+	bool ShowLiveBodyOvers(struct FOKLiveBodyOvers& Overs);
 	void TickLiveBody();
 	void StartLiveBody();
 	void ShowLiveBodyValues();

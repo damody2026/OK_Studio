@@ -1425,7 +1425,7 @@ pub(crate) fn uncensor_genital_inputs(game_root: &Path, card: &CardInfo, mesh: &
     if part.main_tex != mesh.texture_name { return None; }
     let bundle = crate::unity::parse_bundle_cached(bytes);
     Some(crate::live_body::Inputs { base: bundle.texture_png_named(&part.main_tex)?, mask: Some(bundle.texture_png_named(&part.color_mask)?),
-        under: None, over: None, paint: None })
+        under: None, over: None, painted: false, paint: None })
 }
 
 pub(crate) fn adopt_uncensor_genitals(

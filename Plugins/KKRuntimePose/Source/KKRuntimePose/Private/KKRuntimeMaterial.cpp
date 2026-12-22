@@ -1000,6 +1000,12 @@ static void OKLogRuntimeMaterialSampler(const UTexture2D* Tex,const FString& Ide
         OKRuntimeTextureCVar(TEXT("r.MaxAnisotropy")),*Identity.Left(24));
 }
 
+bool OKPrepareRuntimeTexture(const TArray<uint8>& Bytes,const FKKRuntimeTextureSettings& S,FKKRuntimePreparedTexture& Out,FString& Error){
+ if(S.Filter<0||S.Filter>2||S.WrapU<0||S.WrapU>2||S.WrapV<0||S.WrapV>2){Error=TEXT("Runtime texture settings unsupported");return false;}
+ const FString Hash=FSHA1::HashBuffer(Bytes.GetData(),Bytes.Num()).ToString();
+ return PrepareSharedRuntimeTexture(PreparedTextureKey(Hash,S),Hash,Bytes.GetData(),Bytes.Num(),S,Out,Error);
+}
+
 UTexture2D* OKCreateRuntimePreparedTexture(const FKKRuntimePreparedTexture& T,FString& Error){
  check(IsInGameThread());if(T.Settings.Filter<0||T.Settings.Filter>2||T.Settings.WrapU<0||T.Settings.WrapU>2||T.Settings.WrapV<0||T.Settings.WrapV>2){Error=TEXT("Runtime texture sampler invalid");return nullptr;}if(T.Mips.IsEmpty()){Error=TEXT("Runtime texture mips absent");return nullptr;}
  int32 Width=T.Mips[0].Width,Height=T.Mips[0].Height;

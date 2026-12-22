@@ -13,7 +13,16 @@ pub(crate) struct ClothesPatternSrc {
     pub(crate) sampling: crate::unity::TextureSampling,
 }
 
+/// `overrides`: whether another mod's replacement of the game's own bundle is asked too. An open asks -- among the mods its
+/// card names, which is none of them for most; a list the whole installation stands behind must not (`own_texture_sampling`:
+/// the picture comes from the row's own source, and its sampling with it).
 pub(crate) fn named_texture_sampling(game:&Path,entry:&ListEntry,ab:&str,names:&[&str])->Option<crate::unity::TextureSampling> {
+    texture_sampling(game,entry,ab,names,true)
+}
+pub(crate) fn own_texture_sampling(game:&Path,entry:&ListEntry,ab:&str,names:&[&str])->Option<crate::unity::TextureSampling> {
+    texture_sampling(game,entry,ab,names,false)
+}
+fn texture_sampling(game:&Path,entry:&ListEntry,ab:&str,names:&[&str],overrides:bool)->Option<crate::unity::TextureSampling> {
     let zip=entry.extra.get("__zip").map(Path::new);
     for name in names {
         if sideloader_png(entry.extra.get("__zip").map(String::as_str),game,ab,&[name]).is_some(){
@@ -32,7 +41,7 @@ pub(crate) fn named_texture_sampling(game:&Path,entry:&ListEntry,ab:&str,names:&
         None
     };
     zip.and_then(|z|crate::unity::parse_bundle_zip_cached(z,ab)).and_then(read)
-        .or_else(||crate::mods::override_bundle_source(&game.join("mods"),ab)
+        .or_else(||overrides.then(||crate::mods::override_bundle_source(&game.join("mods"),ab)).flatten()
             .and_then(|p|crate::unity::parse_bundle_zip_cached(&p,ab)).and_then(read))
         .or_else(||crate::unity::parse_bundle_path_cached(&game.join("abdata").join(ab)).and_then(read))
 }

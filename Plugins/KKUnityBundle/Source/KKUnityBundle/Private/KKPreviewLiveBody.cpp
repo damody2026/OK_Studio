@@ -5,8 +5,10 @@
 #include "KKPreviewLiveBody.h"
 #include "KKPreviewActor.h"
 #include "KKTextureRuntime.h"
+#include "KKRuntimeMaterial.h"
 #include "ok_extract.h"
 #include "Async/Async.h"
+#include "Tasks/Task.h"
 #include "Components/MeshComponent.h"
 #include "Engine/Texture2D.h"
 #include "Misc/CoreDelegates.h"
@@ -23,6 +25,7 @@ namespace
 {
 // Test only: a live edit is taken and never drawn, so every check of "the change shows within two frames" must fail.
 TAutoConsoleVariable<int32> CVarLiveBodyHold(TEXT("ok.LiveBody.Hold"),0,TEXT("Tests only: 1 takes live body edits without drawing them."));
+TAutoConsoleVariable<int32> CVarLiveBodyOff(TEXT("ok.LiveBody.Off"),0,TEXT("Tests only: 1 refuses live body edits, so each opens her again as it did before there were any."));
 
 // Which edit the scene is drawn with, on the render thread: written by the edit's own command, read when a view family
 // starts to render, so "shown" is a scene that was really drawn after the new pixels or values arrived.
@@ -50,6 +53,8 @@ TSharedPtr<FLiveBodyView,ESPMode::ThreadSafe> GLiveBodyView;
 
 float LinearOf(float V){return V<=.04045f?V/12.92f:FMath::Pow((V+.055f)/1.055f,2.4f);}
 const FName BodyMainNames[]={TEXT("_MainTex"),TEXT("KKAppearanceMain")};
+// The pictures a picked kind brings (ok_live_body_over), by bit 3 + their place of what ok_live_body_pick answers.
+const FName BodyOverNames[]={TEXT("_overtex1"),TEXT("_overtex2"),TEXT("_NormalMapDetail"),TEXT("_DetailMask")};
 constexpr double StoreDelay=1.;	// after the last edit: the session's own copy of the texture is a PNG (~0.2 s of a worker)
 }
 
@@ -62,8 +67,21 @@ struct FOKLiveBodyHandle
 struct FOKLiveBodyDraw
 {
 	TArray<FOKEncodedMip> Mips;TArray<uint8> Png;
-	bool bOk=false;double DrawMs=0,MipMs=0;std::atomic<bool> bDone{false};
+	bool bOk=false,bCovered=false;double DrawMs=0,MipMs=0;std::atomic<bool> bDone{false};	// covered: Material Editor's texture is drawn
 	FEventRef Done{EEventMode::ManualReset};
+};
+// A kind the person picked, being read, and the pictures it brings, being decoded.
+struct FOKLiveBodyKind
+{
+	FString Target;TFunction<void(AKKPreviewActor&,bool)> Done;
+	void* Kind=nullptr;FString Error;uint32 Asked=0;double AskedAt=0,ReadMs=0;
+	std::atomic<bool> bRead{false};
+	~FOKLiveBodyKind(){ok_live_body_kind_free(Kind);}
+};
+struct FOKLiveBodyOvers
+{
+	struct FOne{int32 Part=0,At=0;bool bNone=false,bOk=false;FKKRuntimePreparedTexture Texture;};
+	TArray<FOne> Each;uint32 Asked=0;double AskedAt=0;std::atomic<bool> bDone{false};
 };
 struct FOKLiveBodyTexture
 {
@@ -79,6 +97,10 @@ struct FOKLiveBody
 	OkSession* Of=nullptr;
 	TArray<TPair<int32,int32>> Parts;			// session part, its texture (-1: none that follows)
 	TArray<FOKLiveBodyTexture> Textures;
+	TArray<TSharedPtr<FOKLiveBodyKind,ESPMode::ThreadSafe>> Kinds;
+	TSharedPtr<FOKLiveBodyOvers,ESPMode::ThreadSafe> Overs;
+	TMap<TPair<int32,int32>,TStrongObjectPtr<UTexture2D>> Worn;	// (session part, picture)
+	int32 OversDirty=0;uint32 OversAsked=0;double OversAskedAt=0;	// the bits picked since the last decoding started
 	bool bFailed=false,bStoreValues=false;
 	uint32 Serial=0;double StoreAt=0;
 	FDelegateHandle FrameEnd;
@@ -108,6 +130,7 @@ static TSharedPtr<FOKLiveBodyDraw,ESPMode::ThreadSafe> StartBodyDraw(const TShar
 		},&Taken);
 		const double Drawn=FPlatformTime::Seconds();
 		Draw->DrawMs=(Drawn-Begin)*1000.;
+		Draw->bCovered=State==-2;
 		if(State==0&&bPng){Draw->Png=MoveTemp(Taken.Bytes);Draw->bOk=Draw->Png.Num()>0;}
 		else if(State==0){Draw->Mips=OKBuildEncodedMipChain(Taken.Bytes,Taken.Width,Taken.Height,true);Draw->bOk=Draw->Mips.Num()>0;}
 		Draw->MipMs=(FPlatformTime::Seconds()-Drawn)*1000.;
@@ -162,6 +185,7 @@ void AKKPreviewActor::ForLiveBodyMaterials(TFunctionRef<void(UMaterialInstanceDy
 bool AKKPreviewActor::PrepareLiveBody()
 {
 	check(IsInGameThread());
+	if(CVarLiveBodyOff.GetValueOnGameThread()!=0)return false;
 	OkSession* Raw=Session.RawForLiveBody();
 	if(LiveBody&&LiveBody->Of==Raw)return !LiveBody->bFailed;
 	LiveBody.Reset();
@@ -248,6 +272,129 @@ void AKKPreviewActor::ShowLiveBodyValues()
 	});
 }
 
+bool AKKPreviewActor::PickLiveBody(const FString& Root,const FString& Cache,const FString& Target,const FString& Item,TFunction<void(AKKPreviewActor&,bool)> Done)
+{
+	if(!PrepareLiveBody())return false;
+	FOKLiveBody& Live=*LiveBody;
+	const uint32 Asked=GBodyFrames;const double AskedAt=FPlatformTime::Seconds();
+	// Another click on the same target: only the last one counts, however long the earlier one takes to read.
+	for(auto& Earlier:Live.Kinds)if(Earlier->Target==Target)Earlier->Done=nullptr;
+	if(void* Kind=ok_live_body_kind_read(Live.Handle->Raw,TCHAR_TO_UTF8(*Root),TCHAR_TO_UTF8(*Cache),TCHAR_TO_UTF8(*Target),TCHAR_TO_UTF8(*Item),0,nullptr,0))
+	{
+		const bool bWorn=WearLiveBodyKind(Kind,Asked,AskedAt);
+		ok_live_body_kind_free(Kind);
+		Done(*this,bWorn);
+		return true;
+	}
+	auto Read=MakeShared<FOKLiveBodyKind,ESPMode::ThreadSafe>();
+	Read->Target=Target;Read->Done=MoveTemp(Done);Read->Asked=Asked;Read->AskedAt=AskedAt;
+	Live.Kinds.Add(Read);
+	UE::Tasks::Launch(TEXT("OKLiveBodyKind"),[Read,Handle=Live.Handle,Root,Cache,Target,Item]()
+	{
+		char Error[512]={};
+		Read->Kind=ok_live_body_kind_read(Handle->Raw,TCHAR_TO_UTF8(*Root),TCHAR_TO_UTF8(*Cache),TCHAR_TO_UTF8(*Target),TCHAR_TO_UTF8(*Item),1,Error,sizeof(Error));
+		Read->Error=UTF8_TO_TCHAR(Error);Read->ReadMs=(FPlatformTime::Seconds()-Read->AskedAt)*1000.;
+		Read->bRead.store(true,std::memory_order_release);
+	},UE::Tasks::ETaskPriority::High);
+	return true;
+}
+
+bool AKKPreviewActor::LiveBodyKindsReading() const{return LiveBody&&LiveBody->Kinds.ContainsByPredicate([](const auto& K){return bool(K->Done);});}
+bool AKKPreviewActor::LiveBodyValue(const FString& Key,float& Value) const
+{
+	return LiveBody&&LiveBody->Handle&&ok_live_body_value(LiveBody->Handle->Raw,TCHAR_TO_UTF8(*Key),&Value)!=0;
+}
+
+void AKKPreviewActor::TakeLiveBodyKinds()
+{
+	const TSharedPtr<FOKLiveBody> Keep=LiveBody;	// a Done may open another card
+	for(int32 I=0;I<Keep->Kinds.Num();)
+	{
+		const auto Read=Keep->Kinds[I];
+		if(!Read->bRead.load(std::memory_order_acquire)){++I;continue;}
+		Keep->Kinds.RemoveAt(I);
+		if(!Read->Done)continue;
+		// Counted from here: what is asked of the drawing is the frames after the kind is read (`read` says how long that took).
+		const bool bWorn=Read->Kind&&WearLiveBodyKind(Read->Kind,GBodyFrames,FPlatformTime::Seconds());
+		UE_LOG(LogTemp,Display,TEXT("OK live body kind: target=%s read %.1f ms worn=%d %s"),*Read->Target,Read->ReadMs,bWorn,*Read->Error);
+		const auto Done=MoveTemp(Read->Done);
+		Done(*this,bWorn);
+		if(LiveBody!=Keep)return;
+	}
+}
+
+bool AKKPreviewActor::WearLiveBodyKind(void* Kind,uint32 AskedFrame,double AskedAt)
+{
+	FOKLiveBody& Live=*LiveBody;
+	const int32 Moved=ok_live_body_pick(Live.Handle->Raw,Kind);
+	if(Moved<0)return false;
+	const int32 Overs=(Moved>>3)&15;
+	for(int32 At=0;At<UE_ARRAY_COUNT(BodyOverNames);++At)if(Overs&(1<<At))
+	{
+		// Some material of her body has to take the picture as a parameter.
+		bool bAny=false;
+		ForLiveBodyMaterials([&](UMaterialInstanceDynamic* M,int32){UTexture* Now=nullptr;bAny|=M->GetTextureParameterValue(FMaterialParameterInfo(BodyOverNames[At]),Now);});
+		if(!bAny){UE_LOG(LogTemp,Display,TEXT("OK live body: her material takes no %s"),*BodyOverNames[At].ToString());return false;}
+	}
+	if(!Moved||CVarLiveBodyHold.GetValueOnGameThread()!=0)return true;
+	Live.StoreAt=FPlatformTime::Seconds()+StoreDelay;Live.bStoreValues=true;
+	if(Moved&1)for(auto& T:Live.Textures){if(!T.bDirty){T.Asked=AskedFrame;T.AskedAt=AskedAt;}T.bDirty=T.bStore=true;}
+	if(Moved&2)ShowLiveBodyValues();
+	if(Overs)
+	{
+		if(!Live.OversDirty){Live.OversAsked=AskedFrame;Live.OversAskedAt=AskedAt;}
+		Live.OversDirty|=Overs;
+	}
+	return true;
+}
+
+void AKKPreviewActor::StartLiveBodyOvers()
+{
+	FOKLiveBody& Live=*LiveBody;
+	auto Overs=MakeShared<FOKLiveBodyOvers,ESPMode::ThreadSafe>();
+	Overs->Asked=Live.OversAsked;Overs->AskedAt=Live.OversAskedAt;
+	for(int32 Part=0;Part<Live.Parts.Num();++Part)for(int32 At=0;At<UE_ARRAY_COUNT(BodyOverNames);++At)
+		if(Live.OversDirty&(1<<At)){auto& One=Overs->Each.AddDefaulted_GetRef();One.Part=Part;One.At=At;}
+	Live.OversDirty=0;Live.Overs=Overs;
+	UE::Tasks::Launch(TEXT("OKLiveBodyOvers"),[Handle=Live.Handle,Overs]()
+	{
+		for(auto& One:Overs->Each)
+		{
+			TArray<uint8> Png;int32 S[5]={};FString Error;
+			const int32 Has=ok_live_body_over(Handle->Raw,One.Part,One.At,S,[](void* User,const uint8_t* Bytes,int64_t Length,int32_t,int32_t){static_cast<TArray<uint8>*>(User)->Append(Bytes,Length);},&Png);
+			if(Has<0){One.Part=INDEX_NONE;One.bOk=true;continue;}	// not a picture of this part
+			FKKRuntimeTextureSettings Settings;Settings.Filter=S[0];Settings.WrapU=S[1];Settings.WrapV=S[2];Settings.SRGB=S[3]!=0;Settings.EncodedMips=S[4]==1;
+			One.bNone=Has==0;One.bOk=One.bNone||OKPrepareRuntimeTexture(Png,Settings,One.Texture,Error);
+		}
+		Overs->bDone.store(true,std::memory_order_release);
+	},UE::Tasks::ETaskPriority::High);
+}
+
+bool AKKPreviewActor::ShowLiveBodyOvers(FOKLiveBodyOvers& Overs)
+{
+	FOKLiveBody& Live=*LiveBody;
+	for(auto& One:Overs.Each)
+	{
+		if(!One.bOk)return false;
+		if(One.Part==INDEX_NONE)continue;
+		// As an open binds it: the texture from the shared cache, or without one the material's own default.
+		FString Error;UTexture2D* Texture=One.bNone?nullptr:OKCreateRuntimePreparedTexture(One.Texture,Error);
+		if(!Texture&&!One.bNone)return false;
+		const int32 Index=Live.Parts[One.Part].Key;
+		Live.Worn.FindOrAdd({Index,One.At}).Reset(Texture);
+		const FMaterialParameterInfo Name(BodyOverNames[One.At]);
+		ForLiveBodyMaterials([&](UMaterialInstanceDynamic* M,int32 Of)
+		{
+			UTexture* Now=nullptr;UTexture* To=Texture;
+			if(Of!=Index||!M->GetTextureParameterValue(Name,Now))return;
+			if(!To&&(!M->Parent||!M->Parent->GetTextureParameterValue(Name,To)))return;
+			M->SetTextureParameterValue(Name.Name,To);
+		});
+	}
+	SendShown(Live,Overs.Asked,Overs.AskedAt,TEXT("kind"));
+	return true;
+}
+
 bool AKKPreviewActor::LiveBodyFailed() const{return LiveBody&&LiveBody->Handle&&LiveBody->bFailed&&LiveBody->Serial>0;}
 
 void AKKPreviewActor::TickLiveBody()
@@ -255,6 +402,22 @@ void AKKPreviewActor::TickLiveBody()
 	if(!LiveBody||LiveBody->bFailed)return;
 	FOKLiveBody& Live=*LiveBody;
 	if(Live.Of!=Session.RawForLiveBody()){LiveBody.Reset();return;}
+	if(Live.Kinds.Num())
+	{
+		const TSharedPtr<FOKLiveBody> Keep=LiveBody;
+		TakeLiveBodyKinds();
+		if(LiveBody!=Keep||Live.bFailed)return;
+	}
+	if(Live.Overs&&Live.Overs->bDone.load(std::memory_order_acquire))
+	{
+		const auto Overs=MoveTemp(Live.Overs);Live.Overs.Reset();
+		if(!ShowLiveBodyOvers(*Overs))
+		{
+			Live.bFailed=true;++Live.Serial;
+			UE_LOG(LogTemp,Warning,TEXT("OK live body: a picked kind's picture could not be made; this card's skin is written and opened as before"));
+			return;
+		}
+	}
 	const bool bStore=Live.StoreAt>0&&FPlatformTime::Seconds()>=Live.StoreAt;
 	for(int32 I=0;I<Live.Textures.Num();++I)
 	{
@@ -267,7 +430,8 @@ void AKKPreviewActor::TickLiveBody()
 		if(T.Drawing&&T.Drawing->bDone.load(std::memory_order_acquire))
 		{
 			const auto Draw=MoveTemp(T.Drawing);T.Drawing.Reset();
-			if(!Draw->bOk||!ShowLiveBodyTexture(I,*Draw))
+			if(Draw->bCovered)T.bWarm=false;
+			else if(!Draw->bOk||!ShowLiveBodyTexture(I,*Draw))
 			{
 				Live.bFailed=true;++Live.Serial;
 				UE_LOG(LogTemp,Warning,TEXT("OK live body: the texture could not be drawn; this card's skin is written and opened as before"));
@@ -296,6 +460,7 @@ void AKKPreviewActor::StartLiveBody()
 {
 	FOKLiveBody& Live=*LiveBody;
 	if(Live.bFailed||Live.Of!=Session.RawForLiveBody())return;
+	if(Live.OversDirty&&!Live.Overs)StartLiveBodyOvers();
 	for(int32 I=0;I<Live.Textures.Num();++I)
 	{
 		FOKLiveBodyTexture& T=Live.Textures[I];
@@ -382,15 +547,21 @@ bool AKKPreviewActor::ReadLiveBody(FOKLiveBodyRead& Out)
 		for(const auto& Info:Infos){FLinearColor V;if(M->GetVectorParameterValue(Info,V))Out.Values.Add(Part+TEXT(" ")+Info.Name.ToString(),V);}
 		UTexture* Main=nullptr;
 		for(const FName& Name:BodyMainNames)if(M->GetTextureParameterValue(FMaterialParameterInfo(Name),Main)&&Cast<UTexture2D>(Main))break;
-		auto* Texture=Cast<UTexture2D>(Main);FTextureResource* Resource=Texture?Texture->GetResource():nullptr;
-		const FString Key=FString::Printf(TEXT("part %d"),Index);
-		if(!Resource||Out.Pixels.Contains(Key))return;
+		TArray<TPair<FString,UTexture*>> All={{FString::Printf(TEXT("part %d"),Index),Main}};
+		for(const FName& Slot:BodyOverNames){UTexture* Now=nullptr;if(M->GetTextureParameterValue(FMaterialParameterInfo(Slot),Now))All.Emplace(FString::Printf(TEXT("part %d %s"),Index,*Slot.ToString()),Now);}
+		for(const auto& One:All)
+		{
+		auto* Texture=Cast<UTexture2D>(One.Value);FTextureResource* Resource=Texture?Texture->GetResource():nullptr;
+		const FString& Key=One.Key;
+		if(!Resource||Out.Pixels.Contains(Key))continue;
+		Out.Values.Add(Key+TEXT(" sampling"),FLinearColor(Texture->GetNumMips(),Texture->SRGB,int32(Texture->Filter),int32(Texture->AddressX)*8+int32(Texture->AddressY)));
 		TArray<FColor> Pixels;
 		const FIntPoint Size(Texture->GetSizeX(),Texture->GetSizeY());
 		ENQUEUE_RENDER_COMMAND(OKReadLiveBody)([Resource,Size,&Pixels](FRHICommandListImmediate& Commands)
 		{if(FRHITexture* RHI=Resource->GetTexture2DRHI())Commands.ReadSurfaceData(RHI,FIntRect(FIntPoint::ZeroValue,Size),Pixels,FReadSurfaceDataFlags(RCM_UNorm));});
 		FlushRenderingCommands();
 		Out.Pixels.Add(Key,MoveTemp(Pixels));
+		}
 	},true);
 	return Out.Values.Num()>0;
 }

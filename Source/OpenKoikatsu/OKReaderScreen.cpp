@@ -5237,6 +5237,24 @@ bool UOKReaderScreen::SelectSub(const FString& Name)
 	return false;
 }
 
+TArray<FString> UOKReaderScreen::SubsOf(const FString& Name) const
+{
+	TArray<FString> Out;
+	for(const auto& C:Categories)if(C.Name==Name)for(const auto& G:C.Groups)Out.Add(G.Name);
+	return Out;
+}
+void UOKReaderScreen::PageControls(TArray<UOKDreamControl*>& Out,TArray<FString>& Paths) const
+{
+	TArray<UOKDreamControl*> All;TArray<FString> Of;
+	OKReaderAllControls(this,All,Of,Controls,SubButtons,RailButtons,Drawers,CardButtons);
+	for(int32 I=0;I<All.Num();++I)
+	{
+		if(SubButtons.Contains(All[I])||RailButtons.Contains(All[I])||CardButtons.Contains(All[I])||!All[I]->IsOnScreen()||!All[I]->IsOperable())continue;
+		for(const UDreamWidget* P=All[I]->GetParent();P;P=P->GetParent())
+			if(P==LeftScroll||P==PageWindow||P==ColourWindow||P==KindWindow){Out.Add(All[I]);Paths.Add(Of[I]);break;}
+	}
+}
+
 // For the player controller: whether the pointer is over this screen's panels rather than the 3D view.
 bool OKReaderScreenUnderCursor()
 {

@@ -5,6 +5,7 @@
 // 哪些鍵即時、哪些還要重開卡與原因：Docs/READER_LIVE_EDIT_BODY.md。
 #include "OKCharacterController.h"
 #include "KKPreviewActor.h"
+#include "KKGameRoot.h"
 #include "KKPreviewLiveBody.h"
 #if __has_include("KKPreviewLiveFace.h")
 #include "KKPreviewLiveFace.h"
@@ -23,12 +24,85 @@ bool UOKCharacterController::LiveBodyEdit(const FString& Key,double Value,bool b
 	const bool bSkin=Key.StartsWith(TEXT("body.skinMainColor"))||Key.StartsWith(TEXT("body.skinSubColor"));
 	if(bSkin&&!OK_LIVE_SKIN_FACE)return false;	// until the live face (KKPreviewLiveFace.h) is in this tree
 	const int32 Moved=PreviewActor->SetLiveBody(Key,static_cast<float>(Value));
-	if(Moved<0)return false;
+	if(Moved<0)return WakeLivePaint(Key,Value);
 #if OK_LIVE_SKIN_FACE
 	if(bSkin&&PreviewActor->SetLiveFace(Key,static_cast<float>(Value))<0)return false;
 #endif
 	// Bones: the session has the new type; the shape as it stands is posed and drawn with it this frame.
 	if(Moved&4)PreviewActor->MarkShapeDirty(Selected.Face.ShapeValueFace,Selected.Body.ShapeValueBody);
+	return true;
+}
+
+bool UOKCharacterController::WakeLivePaint(const FString& Key,double Value)
+{
+	int32 Layer=INDEX_NONE;
+	for(int32 I=0;I<2;++I)if(Key==FString::Printf(TEXT("body.paintColor.%d.3"),I))Layer=I;
+	if(Layer==INDEX_NONE)return false;
+	if(double* Waking=LivePaintsWaking.Find(Key);Waking&&PreviewActor->LiveBodyKindsReading()){*Waking=Value;return true;}
+	LivePaintsWaking.Add(Key,Value);
+	// An OK card was opened from no game: the lists are the set game folder's.
+	const FString Root=!OpenedGameRoot.IsEmpty()?OpenedGameRoot:UKKGameRoot::Get()?UKKGameRoot::Get()->Root:FString();
+	const int32 Selection=SelectedIndex,Generation=LoadGeneration;
+	bool bRefused=false;
+	const bool bStarted=PreviewActor->PickLiveBody(Root,FPaths::ProjectSavedDir()/TEXT("AppearanceEditor/cache"),FString::Printf(TEXT("bodypaint%d"),Layer),TEXT("="),
+		[Weak=TWeakObjectPtr<UOKCharacterController>(this),Selection,Generation,Key,&bRefused,Began=GFrameCounter](AKKPreviewActor& Actor,bool bWorn)
+	{
+		UOKCharacterController* G=Weak.Get();double Now=0;
+		if(!G||G->PreviewActor!=&Actor||!G->LivePaintsWaking.RemoveAndCopyValue(Key,Now)||Selection!=G->SelectedIndex||Generation!=G->LoadGeneration)return;
+		if(bWorn&&Actor.SetLiveBody(Key,static_cast<float>(Now))>=0)return;
+		// The picture is not to be had here: the value is written already, and only an open shows what it draws.
+		UE_LOG(LogTemp,Display,TEXT("OK live body: %s needs the card opened again"),*Key);
+		if(Began==GFrameCounter)bRefused=true;	// still inside the call below
+		else if(!G->DeferForLiveEdits([](UOKCharacterController* Then,const FString& Error){if(Error.IsEmpty())Then->OnLoad3D();}))G->OnLoad3D();
+	});
+	return bStarted&&!bRefused;
+}
+
+bool UOKCharacterController::TryLiveOverlays(const FString& Card)
+{
+	// As CanLiveEdit, but the working card has moved on to Card already: what she wears is the one before it.
+	if(!bModelLayout||bLoadInFlight||bAppearanceBusy||bPropertyBusy||!PendingProperties.IsEmpty()||!IsValid(PreviewActor)||!PreviewActor->Session.IsOpen()
+		||Selected.DeferredPreview||PreviewOutfitIndex!=OutfitIndex||LiveOverlaysOf!=PreviewCardPath)return false;
+	const int32 Selection=SelectedIndex,Generation=LoadGeneration;
+	bool bRefused=false;
+	const bool bStarted=PreviewActor->PickLiveBody(OpenedGameRoot,FString(TEXT("-")),FString::Printf(TEXT("overlays:%d"),OutfitIndex),Card,
+		[Weak=TWeakObjectPtr<UOKCharacterController>(this),Selection,Generation,&bRefused,Began=GFrameCounter](AKKPreviewActor& Actor,bool bWorn)
+	{
+		UOKCharacterController* G=Weak.Get();
+		if(!G||G->PreviewActor!=&Actor||Selection!=G->SelectedIndex||Generation!=G->LoadGeneration||bWorn)return;
+		if(Began==GFrameCounter)bRefused=true;
+		else if(!G->bLoadInFlight)G->StartLoad3D(false);
+	});
+	if(!bStarted||bRefused)return false;
+	// The card differs from hers in its overlays only: its rows stand, and she is that card from here on.
+	const FString Before=PreviewCardPath;
+	for(FString* Of:{&PreviewCardPath,&PropertySource,&AppearanceCatalogPath,&TextureSource,&MaterialCatalogCard,&EditorUnknownPluginSectionsCard})if(*Of==Before)*Of=Card;
+	return true;
+}
+bool UOKCharacterController::TryLiveColourCopy(const FString& Action)
+{
+	static const TMap<FString,TPair<const TCHAR*,const TCHAR*>> Copies={
+		{TEXT("underhair_from_eyebrow"),{TEXT("face.eyebrowColor"),TEXT("body.underhairColor")}},{TEXT("underhair_from_hair"),{TEXT("hair.parts.0.baseColor"),TEXT("body.underhairColor")}},
+		{TEXT("eyebrow_from_underhair"),{TEXT("body.underhairColor"),TEXT("face.eyebrowColor")}},{TEXT("eyebrow_from_hair"),{TEXT("hair.parts.0.baseColor"),TEXT("face.eyebrowColor")}}};
+	const auto* Copy=Copies.Find(Action);
+	if(!Copy||!CanLiveEdit())return false;
+	// As ok-extract's `ops.rs` writes it: the colour and its opacity, where the card has them. The rows hold what she wears now.
+	const auto Row=[this](const FString& Key){return EditorProperties.FindByPredicate([&Key](const auto& P){return P->GetStringField(TEXT("key"))==Key;});};
+	TArray<TPair<FString,double>> Edits;
+	for(int32 Channel=0;Channel<4;++Channel)
+	{
+		const FString From=FString::Printf(TEXT("%s.%d"),Copy->Key,Channel),To=FString::Printf(TEXT("%s.%d"),Copy->Value,Channel);
+		const auto* Source=Row(From);
+		if(!Row(To)){if(Channel<3)return false;continue;}
+		if(!Source&&Channel<3)return false;
+		double Value=Source?(*Source)->GetNumberField(TEXT("value")):1.;
+		if(float Live=0;PreviewActor->LiveBodyValue(From,Live))Value=Live;
+		if(const double* Unsaved=LiveUnsaved.Find(From))Value=*Unsaved;
+		Edits.Emplace(To,Value);
+	}
+	if(!TryLiveEdits(Edits,true))return false;
+	for(const auto& Edit:Edits)if(const auto* To=Row(Edit.Key))(*To)->SetNumberField(TEXT("value"),Edit.Value);
+	RebuildPropertyControls();	// the page shows the colour it has now
 	return true;
 }
 
@@ -49,6 +123,7 @@ bool UOKCharacterController::LiveBodyRow(const FString& Key,const TSharedPtr<FJs
 //   ok.LiveBody drag <key> <from> <to> <frames>   每一幀改一次值，最後一幀放開；先量同樣幀數的閒置幀時間
 //   ok.LiveBody set <key> <value>                 改一次並放開（開關、骨架種類）
 //   ok.LiveBody keep | diff                       記下身體材質的所有數值與貼圖像素；之後（重新開卡後）再讀一次比最大誤差
+//   ok.LiveBody pick <n> | open <n>               目前這個選單的第 n 項：即時穿上，或走重開卡的舊路（給前者對照）
 //   ok.LiveBody reopen                            重新開現在的工作卡
 static FAutoConsoleCommand LiveBodyCmd(TEXT("ok.LiveBody"),
 	TEXT("ok.LiveBody drag <key> <from> <to> <frames> | set <key> <value> | keep | diff | reopen: tests of the reader's live body edits"),
@@ -89,15 +164,27 @@ static FAutoConsoleCommand LiveBodyCmd(TEXT("ok.LiveBody"),
 		}
 		if(Args[0]==TEXT("reopen"))
 		{
+			const int32 Before=G->LoadGeneration;
 			G->OnLoad3D();
-			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Weak=TWeakObjectPtr<UOKCharacterController>(G),Seen=false](float) mutable
+			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Weak=TWeakObjectPtr<UOKCharacterController>(G),Before](float)
 			{
 				if(!Weak.IsValid())return false;
-				if(Weak->bLoadInFlight){Seen=true;return true;}
-				if(!Seen||!IsValid(Weak->PreviewActor))return true;
+				if(Weak->bLoadInFlight||Weak->LoadGeneration==Before||!IsValid(Weak->PreviewActor))return true;
 				UE_LOG(LogTemp,Display,TEXT("OK live body reopen: done"));
 				return false;
 			}),.5f);
+			return;
+		}
+		if((Args[0]==TEXT("pick")||Args[0]==TEXT("open"))&&Args.Num()>1)
+		{
+			// Item n of the picker up now: worn live, or the way that opens her again (what the first is compared with).
+			const int32 N=FCString::Atoi(*Args[1]);
+			if(G->bAppearanceBusy||!G->AppearanceItems.IsValidIndex(N)){UE_LOG(LogTemp,Display,TEXT("OK live body pick: no item %d of %d"),N,G->AppearanceItems.Num());return;}
+			const FString Item=G->AppearanceItems[N]->GetStringField(TEXT("key")),Target=G->AppearanceTargetKey;
+			if(Args[0]==TEXT("open")){G->ApplyAppearanceItem(Item);return;}
+			const bool bStarted=G->PreviewActor->PickLiveBody(UKKGameRoot::Get()->Root,FPaths::ProjectSavedDir()/TEXT("AppearanceEditor/cache"),Target,Item,
+				[Target,Item](AKKPreviewActor&,bool bWorn){UE_LOG(LogTemp,Display,TEXT("OK live body pick: %s %s worn=%d"),*Target,*Item,bWorn);});
+			if(!bStarted)UE_LOG(LogTemp,Display,TEXT("OK live body pick: %s %s not started"),*Target,*Item);
 			return;
 		}
 		if(Args[0]==TEXT("set")&&Args.Num()>2)

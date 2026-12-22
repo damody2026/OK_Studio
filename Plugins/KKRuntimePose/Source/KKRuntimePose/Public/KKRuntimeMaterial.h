@@ -40,6 +40,8 @@ KKRUNTIMEPOSE_API bool OKCaptureRuntimeMaterialsParallel(OkSession*,TConstArrayV
 // One part's description (source metadata and card-resolved values) without decoding its textures: what an own-graph
 // material needs to run the part's installed programs (OKMakeRuntimeOutlineVertexOffset).
 KKRUNTIMEPOSE_API bool OKDescribeRuntimeMaterialPart(OkSession*,int32 NativePart,FKKRuntimeMaterialPart&,FString& Error);
+// One picture (PNG) decoded and mipped as the parts' textures are, for OKCreateRuntimePreparedTexture. Any thread.
+KKRUNTIMEPOSE_API bool OKPrepareRuntimeTexture(const TArray<uint8>& Bytes,const FKKRuntimeTextureSettings&,FKKRuntimePreparedTexture&,FString& Error);
 // Game thread, no image decoding or material compilation. Caller retains UObject.
 // Returned textures are immutable and may be shared across characters. A caller
 // needing editable pixels must create a private texture rather than mutate these.

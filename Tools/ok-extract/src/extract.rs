@@ -1101,7 +1101,7 @@ pub(crate) fn extract_session_from_info(
             }
         }
         let live_drawn = live_base.is_some().then(|| mesh.texture_png.clone()).flatten();
-        let mut live_fixed = false;
+        let (mut live_fixed, mut live_detail_fixed, mut live_mask) = (false, false, None);
         // Material Editor applies material texture overrides after ChaControl
         // creates the draw material. Body bypasses the generic clothing/hair
         // path, so apply the same renderer/material lookup explicitly here.
@@ -1157,7 +1157,13 @@ pub(crate) fn extract_session_from_info(
                 if let Some(png) = me_texture(Some(&card.me_tex), outfit, "body", None, mesh, slot) {
                     eprintln!("ok-extract: ME body {slot} bytes={}", png.len());
                     match setter {
-                        0 => apply_me_body_detail_mask(mesh, png.to_vec()),
+                        0 => {
+                            if crate::live_body::keeping() {
+                                let settings = mesh.runtime_textures.get("_DetailMask").copied().unwrap_or([1, 0, 0, 0, 0]);
+                                live_mask = mesh.detail_mask_png.clone().map(|png| std::sync::Arc::new(crate::live_body::Over { png, settings }));
+                            }
+                            apply_me_body_detail_mask(mesh, png.to_vec())
+                        }
                         1 => mesh.line_mask_png = Some(png.to_vec()),
                         // `OK_NO_ME_BODY_NORMAL` takes the override away here too, or the body would get it back
                         // after `start_normal_job` left it out and the conversion arm would be shot by mistake.
@@ -1187,6 +1193,7 @@ pub(crate) fn extract_session_from_info(
             if std::env::var_os("OK_NO_ME_BODY_NORMAL_DETAIL").is_none() {
                 if let Some(png) = me_texture(Some(&card.me_tex), outfit, "body", None, mesh, "normalmapdetail") {
                     let flip_restored = body_normal_flip_rows(true);
+                    live_detail_fixed = true;
                     // The values the shader must read; encoded for the sRGB slot where the record is written below
                     // (2026-12-09, ledger 264-87/88/90).
                     body_normal_detail_png = Some(
@@ -1254,18 +1261,23 @@ pub(crate) fn extract_session_from_info(
         if let (true, Some(part)) = (crate::live_body::keeping(), session_parts.len().checked_sub(1)) {
             use crate::live_body::{Inputs, Left, Recipe, Texture};
             let texture = match live_base {
-                _ if live_fixed => Texture::Fixed,
                 // The part draws these very bytes: nothing (a mod's post-processing) came after them.
-                Some(base) if live_drawn.is_some() && session_parts[part].png == live_drawn => {
+                Some(base) if live_drawn.is_some() && (live_fixed || session_parts[part].png == live_drawn) => {
                     let card = parsed_card.as_ref();
-                    Texture::Composited(std::sync::Arc::new(Recipe::new(Inputs { base,
+                    let recipe = std::sync::Arc::new(Recipe::new(Inputs { base,
                         mask: pick_named_png(&body_texs, &[if body_sex == 0 { "cm_body_00_mc" } else { "cf_body_00_mc" }]).map(|(_, png)| png),
                         under: card.and_then(|c| ksox_overlay_png(c, outfit, 3)), over: card.and_then(|c| ksox_overlay_png(c, outfit, 1)),
-                        paint: body_paint })))
+                        painted: true, paint: body_paint }));
+                    if live_fixed { Texture::Covered(Some(recipe)) } else { Texture::Composited(recipe) }
                 }
+                _ if live_fixed => Texture::Covered(None),
                 _ => Texture::Unknown,
             };
-            live_skin.push(Left { part, texture });
+            // As `body_normal_detail_png` is delivered above: recorded and encoded where the shader reads it so.
+            let encoded = mesh.mat.as_ref().is_some_and(|m| crate::is_kkuss_shader(&m.shader) || crate::is_kkuts_shader(&m.shader));
+            let wrap = crate::clothes_texture::runtime_texture_wrap(mesh, "_NormalMapDetail");
+            let detail = (!live_detail_fixed).then_some((if encoded { [1, wrap, wrap, 1, 1] } else { [1, wrap, wrap, 0, 0] }, encoded));
+            live_skin.push(Left { part, texture, skin: Some(crate::live_body::Skin { detail, mask: live_mask }) });
         }
         crate::material_editor::apply_me_shadow_color(parsed_card.as_ref(), outfit, "body", mesh, &mut session_parts);
         crate::material_editor::report_skin_shade("body", mesh);
@@ -1398,7 +1410,7 @@ pub(crate) fn extract_session_from_info(
             use crate::live_body::{Left, Recipe, Texture};
             let texture = crate::head_body::uncensor_genital_inputs(game_root, card, &mesh)
                 .map_or(Texture::Unknown, |inputs| Texture::Composited(std::sync::Arc::new(Recipe::new(inputs))));
-            live_skin.push(Left { part, texture });
+            live_skin.push(Left { part, texture, skin: None });
         }
         eprintln!("ok-extract: genital mesh {} verts={} tex={}",
             mesh.name, mesh.positions.len(), mesh.texture_png.as_ref().map_or(0, Vec::len));
@@ -3692,7 +3704,7 @@ pub(crate) fn extract_session_from_info(
     // Skin that comes out through her top is cut by her body's _AlphaMask (body_cover; 2026-12-22).
     let mut session = session;
     crate::body_cover::apply(&mut session, manifest.clothes_states[0]);
-    if let Some(card) = parsed_card.as_ref() { crate::live_body::attach(&mut session, card, live_skin); }
+    if let Some(card) = parsed_card.as_ref() { crate::live_body::attach(&mut session, game_root, card, outfit, live_skin); }
     let session = session;
     // The premises of the Pregnancy+ filters, on every open: `moved=0` has many causes, a bone count
     // of 0 has one (crate::pregnancy::log_eligibility). The CLI never runs `pregnancy::apply`, so

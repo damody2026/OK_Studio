@@ -835,6 +835,15 @@ int32_t ok_live_body_part(const void* body, int32_t i, int32_t* texture);
 int32_t ok_live_body_material(const void* body, int32_t part, int32_t i, char* name, float* value);
 int32_t ok_session_store_live_body(OkSession* s, const void* body, int32_t texture, const uint8_t* png, int64_t length);
 int32_t ok_session_live_type_bone(OkSession* s, const void* body);
+/* Another kind of the body page (appearance/live_body_kind.rs). read: worker (wait 1) or, for one read already, anywhere
+   (wait 0); null: the card has to be opened to see it. pick: -1 the same, else bits as set, 8 nipples, 16 under-hair,
+   32 detail, 64 detail mask. over: picture `at` (0 to 3 of those) of live part `part`: 1 and its PNG, 0 none, -1 not picked. */
+void* ok_live_body_kind_read(const void* body, const char* root, const char* cache, const char* target, const char* key, int32_t wait, char* err, int32_t cap);
+void ok_live_body_kind_free(void* kind);
+int32_t ok_live_body_pick(const void* body, const void* kind);
+int32_t ok_live_body_value(const void* body, const char* key, float* out);
+int32_t ok_live_body_over(const void* body, int32_t part, int32_t at, int32_t* settings5,
+    void (*take)(void* user, const uint8_t* bytes, int64_t length, int32_t width, int32_t height), void* user);
 int32_t ok_session_set_iris_small(OkSession* s, float rate);
 int32_t ok_session_set_pupil_scale(OkSession* s, float scale);
 int32_t ok_session_set_pupil_offset(OkSession* s, float x, float y);

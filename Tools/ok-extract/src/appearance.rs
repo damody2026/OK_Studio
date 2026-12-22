@@ -21,6 +21,7 @@ mod textures;
 mod overlays;
 mod model_flags;
 pub(crate) mod live_head;
+pub(crate) mod live_body_kind;
 pub(crate) mod timings;
 mod live_head_ffi;
 pub(crate) mod catalog_watch;
@@ -135,7 +136,10 @@ pub fn targets()->Vec<Target>{
    else if parts[0]=="baseMakeup"{if parts[1]=="paintId"{format!("ChaFileMakeup.PaintID{}",parts[2].parse::<usize>().unwrap()+1)}else{format!("ChaFileMakeup.{}",parts[1])}}
    else{format!("ChaFileFace.{}",v.path)}
   }else if v.section=="body" {
-   if parts[0]=="paintId"{format!("ChaFileBody.PaintID{}",parts[1].parse::<usize>().unwrap()+1)}else{format!("ChaFileBody.{}",v.path)}
+   // As Sideloader names them (and `body_paint::resolve` asks): a preset saved as "paintLayoutId.1" left the old row in
+   // force, and a mod's preset was drawn with the old one's reach (C090, 2026-12-23).
+   match parts[0]{"paintId"=>format!("ChaFileBody.PaintID{}",parts[1].parse::<usize>().unwrap()+1),
+    "paintLayoutId"=>format!("ChaFileBody.PaintLayoutID{}",parts[1].parse::<usize>().unwrap()+1),_=>format!("ChaFileBody.{}",v.path)}
   }else if v.section=="hair"{if parts[0]=="parts"{format!("ChaFileHair.{}",["HairBack","HairFront","HairSide","HairOption"][parts[1].parse::<usize>().unwrap()])}else{format!("ChaFileHair.{}",v.path)}}
   else if v.section=="accessory"{format!("accessory{}.ChaFileAccessory.PartsInfo.id",parts[1])}
   else if parts[0]=="subPartsId"{format!("ChaFileClothes.Clothes{}Sub{}",if v.category<210{"Sailor"}else{"Jacket"},["A","B","C"][parts[1].parse::<usize>().unwrap()])}
