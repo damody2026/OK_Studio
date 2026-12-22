@@ -23,6 +23,7 @@
 #include "OKMotionLabelZh.h"
 #include "Brushes/SlateColorBrush.h"
 #include "KKPreviewActor.h"
+#include "KKPreviewLiveFace.h"
 #include "KKSpeech.h"
 #include "KKPairedPlayback.h"
 #include "KKRustExtract.h"
@@ -2391,6 +2392,7 @@ void UOKCharacterController::OnLoad3D()
 static FString OKCardOfAnotherGame(const FString& Root,const FString& Card);
 void UOKCharacterController::StartLoad3D(bool bAppearanceGeometryOnly)
 {
+	OKKeepLiveFaces(true);	// her makeup sliders draw her face again from what this open composited it from
  if(bAppearanceBusy)return;
  if(MaterializeAppearance([bAppearanceGeometryOnly](UOKCharacterController* G){G->StartLoad3D(bAppearanceGeometryOnly);}))return;
 	if (bIndependentCards && (!Entries.IsValidIndex(SelectedIndex) ||

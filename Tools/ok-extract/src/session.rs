@@ -1461,6 +1461,8 @@ fn acc_parallel_min() -> usize {
 fn acc_cache_on() -> bool { std::env::var("OK_ACC_CACHE").ok().as_deref() != Some("0") }
 
 pub struct OkSession {
+    /// What her face was composited from, for the reader's makeup sliders (live_face.rs); None unless the opener keeps it.
+    pub(crate) live_face:Option<std::sync::Arc<crate::live_face::LiveFace>>,
     /// On the female of a pair: the second heroine solved in the same frame (3P).
     pub(crate) pair_third:Option<crate::h_playback::PairThird>,
     pub(crate) accessory_context:Option<std::sync::Arc<crate::accessory_extract::Context>>,
@@ -5014,6 +5016,7 @@ impl SessionBlob {
             active_shoe_meta: None,
             shoe_meta_known: false,
             card_path: None,
+            live_face: None,
             wardrobe_body_mask: None,
             wardrobe_quick_settle: false,
             hidden_parts: Vec::new(),

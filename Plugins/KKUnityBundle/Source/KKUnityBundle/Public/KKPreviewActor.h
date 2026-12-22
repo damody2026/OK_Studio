@@ -521,6 +521,20 @@ public:
 	void ResetTransientFaceOverrides(bool bRefreshDisplay = true);
 	UFUNCTION(BlueprintCallable, Category="Koikatsu|Expression")
 	bool SetBlush(float Rate01);
+	// Live makeup edits (KKPreviewLiveFace.cpp, Docs/READER_LIVE_EDIT.md). SetLiveFace: a property key and value shown on
+	// her as she stands; -1 when it cannot be (the caller writes the card and opens it as before), 0 when this card shows
+	// no difference. PrepareLiveFace ahead of the first drag; StoreLiveFace once the values are final.
+	bool PrepareLiveFace();
+	int32 SetLiveFace(const FString& Key,float Value);
+	void StoreLiveFace();
+	bool LiveFaceFailed() const;
+	bool LiveFaceBusy() const;
+	bool ReadLiveFace(TArray<FColor>& Pixels,FIntPoint& Size);	// tests: the texture her face draws with
+	void TickLiveFace();
+	void StartLiveFace();
+	bool ShowLiveFace(struct FOKLiveFaceDraw& Draw);
+	void ForLiveFaceMaterials(TFunctionRef<void(class UMaterialInstanceDynamic*,int32)> Visit);
+	TSharedPtr<struct FOKLiveFace> LiveFace;
 	UFUNCTION(BlueprintCallable, Category="Koikatsu|Expression")
 	bool SetIrisSmall(float Rate);
 	bool bAsymmetricEyes = false;

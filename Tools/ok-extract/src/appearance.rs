@@ -72,6 +72,8 @@ pub(crate) const ACCESSORY_CATEGORY_IDS:[(i32,&str,&str);10]=[
  (125,"reader.appearance.acs_body","身體配件"),(126,"reader.appearance.acs_waist","腰部配件"),
  (127,"reader.appearance.acs_leg","腿部配件"),(128,"reader.appearance.acs_arm","手臂配件"),
  (129,"reader.appearance.acs_hand","手部配件"),(130,"reader.appearance.acs_private","私密部位配件")];
+#[cfg(test)]
+pub(crate) fn live_test_apply(card:&[u8],edits:&[J])->Result<Vec<u8>,String>{properties::patch_properties(card,0,edits)}
 pub fn targets()->Vec<Target>{
  let mut t=Vec::new();
  for (key,label,cat,section,path) in [
@@ -759,7 +761,12 @@ fn export_edited(root:&Path,r:&J,raw:&[u8],output:&Path)->Result<J,String>{
    // (only a legacy `okPv` snapshot is dropped), so an OK card stays one -- pack, tree answers and `okId` included.
    // Its recorded session digest (`okLb`) goes stale by construction, and nothing on the open path reads it (only
    // `--oklib okcard-check` and a test do), so a work card must never be saved as the person's card.
-   if r["raw_card"]==true {
+   // A working card an edit already stripped (the branch below) holds no preview snapshot to keep right, and gets none: it is
+   // written as it came. Building one cost 15 s an edit (2026-12-22, C050), and the card then opened from finished
+   // textures, which no slider can move live (live_face.rs, live_body.rs).
+   let stripped=crate::oklib::configured_library().is_some()
+       &&!crate::oklib::png_has_chunk(raw,crate::oklib::CARD_CHUNK)&&!crate::oklib::png_has_chunk(raw,b"okPv");
+   if r["raw_card"]==true||stripped {
        fs::write(output,raw).map_err(|e|e.to_string())?;
        return Ok(json!({"valid":true,"output":output,"raw_card":true,"bytes":raw.len(),
            "ok_card":crate::oklib::png_has_chunk(raw,crate::oklib::CARD_CHUNK)}));

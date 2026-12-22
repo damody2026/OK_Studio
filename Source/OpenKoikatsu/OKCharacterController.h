@@ -219,6 +219,8 @@ public:
  bool DeferForLiveEdits(TFunction<void(UOKCharacterController*,const FString&)> Then);
  void DropLiveEdits();	// 還原到載入時的狀態
  void TickLiveEdit();
+	void PrepareLiveEdit(const FString& Key);	// a page with this slider is up: what a drag needs is made ready
+	TWeakObjectPtr<AKKPreviewActor> LiveFailedOn;
  void StartLiveSave();
  void FinishLiveSave(const FString& Error);
  TMap<FString,double> LiveUnsaved,LiveSaving;

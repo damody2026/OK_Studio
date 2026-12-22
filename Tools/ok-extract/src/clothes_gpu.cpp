@@ -28,6 +28,8 @@ static SharedGpu& SharedDevice(){
  if(Gpu.device){HRESULT r=Gpu.device->GetDeviceRemovedReason();if(SUCCEEDED(r))return Gpu;Gpu=SharedGpu{};}
  SharedGpu g;D3D_FEATURE_LEVEL fl;
  Check(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&g.device,&fl,&g.ctx));
+ // A composite is a millisecond of work that waits for the renderer's frame otherwise (live makeup edits show the difference).
+ {ComPtr<IDXGIDevice> dxgi;if(SUCCEEDED(g.device.As(&dxgi)))dxgi->SetGPUThreadPriority(7);}
  const auto create_vertex_shader=[&g](const char* semantic,ComPtr<ID3D11VertexShader>& vertex){
   const std::string source=std::string("struct O{float4 p:SV_POSITION;float2 uv:")+semantic+
       ";};O main(uint id:SV_VertexID){O o;float2 p=id==0?float2(-1,-1):id==1?float2(-1,3):float2(3,-1);o.p=float4(p,0,1);o.uv=p*.5+.5;return o;}";
@@ -40,23 +42,25 @@ static SharedGpu& SharedDevice(){
  D3D11_RASTERIZER_DESC rd={};rd.FillMode=D3D11_FILL_SOLID;rd.CullMode=D3D11_CULL_NONE;rd.DepthClipEnable=TRUE;Check(g.device->CreateRasterizerState(&rd,&g.raster));
  Gpu=g;return Gpu;
 }
-static int bake_impl(const unsigned char*ps,size_t ps_size,const OKClothesTexture*input,const float*constants,unsigned width,unsigned height,unsigned quality,bool srgb_output,unsigned char*output,size_t output_size,char*error,size_t error_size,unsigned count=5,unsigned constant_bytes=256,const unsigned*sampler_bindings=nullptr,bool forge_head=false) noexcept {
- try {if(!ps||!input||!constants||!output||!width||!height||width>16384||height>16384||!count||count>8||!constant_bytes||constant_bytes%16||output_size!=(size_t)width*height*4)throw std::runtime_error("invalid bake arguments");
- std::lock_guard<std::mutex> hold(GpuLock);
- SharedGpu& shared=SharedDevice();ComPtr<ID3D11Device> device=shared.device;ComPtr<ID3D11DeviceContext> ctx=shared.ctx;ComPtr<ID3D11VertexShader> vertex=forge_head?shared.forge_face_vertex:shared.vertex;
- // Nothing from an earlier bake stays bound (its textures and targets are released with it).
- struct Clear{ID3D11DeviceContext*c;~Clear(){c->ClearState();}} clear{ctx.Get()};
- ComPtr<ID3D11PixelShader> pixel;Check(device->CreatePixelShader(ps,ps_size,nullptr,&pixel));
-
- std::vector<ComPtr<ID3D11Texture2D>> textures;std::vector<ComPtr<ID3D11ShaderResourceView>> views;std::vector<ID3D11ShaderResourceView*> raw;
+// Everything a composite needs but its constants, on the device. One bake makes it, draws once and lets it go; the live
+// face edit (ok_face_live_prepare) keeps it and draws again for every new value: the same draw, so the same pixels.
+struct BakeSet {
+ ComPtr<ID3D11Device> device;ComPtr<ID3D11VertexShader> vertex;ComPtr<ID3D11PixelShader> pixel;
+ std::vector<ComPtr<ID3D11ShaderResourceView>> views;std::vector<ComPtr<ID3D11SamplerState>> states;
+ ComPtr<ID3D11Texture2D> target,stage;ComPtr<ID3D11RenderTargetView> rt;
+ unsigned width=0,height=0,constant_bytes=0;
+};
+// GpuLock is held by the caller.
+static BakeSet make_set(const unsigned char*ps,size_t ps_size,const OKClothesTexture*input,unsigned width,unsigned height,unsigned quality,bool srgb_output,unsigned count,unsigned constant_bytes,const unsigned*sampler_bindings,bool forge_head) {
+ SharedGpu& shared=SharedDevice();ComPtr<ID3D11Device> device=shared.device;
+ BakeSet set;set.device=device;set.vertex=forge_head?shared.forge_face_vertex:shared.vertex;set.width=width;set.height=height;set.constant_bytes=constant_bytes;
+ Check(device->CreatePixelShader(ps,ps_size,nullptr,&set.pixel));
  for(unsigned i=0;i<count;++i){unsigned w=input[i].width,h=input[i].height,fmt=input[i].format,mips=input[i].mips;if(!w||!h||!mips||mips>16)throw std::runtime_error("invalid texture input");
   D3D11_TEXTURE2D_DESC d={};d.Width=w;d.Height=h;d.MipLevels=mips;d.ArraySize=1;d.Format=(DXGI_FORMAT)fmt;d.SampleDesc.Count=1;d.BindFlags=D3D11_BIND_SHADER_RESOURCE;
   std::vector<D3D11_SUBRESOURCE_DATA> init(mips);size_t offset=0;
   for(unsigned m=0;m<mips;++m){bool bc=fmt==71||fmt==72||fmt==77||fmt==78||fmt==98||fmt==99;unsigned pitch=bc?((w+3)/4)*(fmt==71||fmt==72?8:16):w*4;unsigned rows=bc?(h+3)/4:h;size_t size=(size_t)pitch*rows;if(offset+size>input[i].size)throw std::runtime_error("short mip payload");init[m].pSysMem=input[i].data+offset;init[m].SysMemPitch=pitch;offset+=size;w=std::max(1u,w/2);h=std::max(1u,h/2);}
-  ComPtr<ID3D11Texture2D> tex;Check(device->CreateTexture2D(&d,init.data(),&tex));ComPtr<ID3D11ShaderResourceView> view;Check(device->CreateShaderResourceView(tex.Get(),nullptr,&view));raw.push_back(view.Get());textures.push_back(tex);views.push_back(view);
+  ComPtr<ID3D11Texture2D> tex;Check(device->CreateTexture2D(&d,init.data(),&tex));ComPtr<ID3D11ShaderResourceView> view;Check(device->CreateShaderResourceView(tex.Get(),nullptr,&view));set.views.push_back(view);
  }
- D3D11_BUFFER_DESC bd={};bd.ByteWidth=constant_bytes;bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;D3D11_SUBRESOURCE_DATA ci={constants,0,0};ComPtr<ID3D11Buffer> cb;Check(device->CreateBuffer(&bd,&ci,&cb));auto cr=cb.Get();ctx->PSSetConstantBuffers(0,1,&cr);
- std::vector<ComPtr<ID3D11SamplerState>> states;std::vector<ID3D11SamplerState*> samplers(count,nullptr);
  // Unity texture-to-sampler bindings: Main=0, Pattern1=1, Mask=2, Pattern2=3, Pattern3=4.
  const unsigned clothes_bindings[5]={4,0,1,2,3};
  const unsigned*bindings=sampler_bindings?sampler_bindings:clothes_bindings;
@@ -66,23 +70,53 @@ static int bake_impl(const unsigned char*ps,size_t ps_size,const OKClothesTextur
   sd.MaxAnisotropy=aniso;sd.MipLODBias=t.bias;sd.MaxLOD=D3D11_FLOAT32_MAX;
   auto address=[](unsigned mode){return mode==0?D3D11_TEXTURE_ADDRESS_WRAP:mode==2?D3D11_TEXTURE_ADDRESS_MIRROR:mode==3?D3D11_TEXTURE_ADDRESS_MIRROR_ONCE:D3D11_TEXTURE_ADDRESS_CLAMP;};
   sd.AddressU=address(t.wrap_u);sd.AddressV=address(t.wrap_v);sd.AddressW=D3D11_TEXTURE_ADDRESS_WRAP;
-  ComPtr<ID3D11SamplerState> state;Check(device->CreateSamplerState(&sd,&state));samplers[s]=state.Get();states.push_back(state);
- }ctx->PSSetSamplers(0,count,samplers.data());
- D3D11_TEXTURE2D_DESC td={};td.Width=width;td.Height=height;td.MipLevels=td.ArraySize=1;td.Format=srgb_output?DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:DXGI_FORMAT_R8G8B8A8_UNORM;td.SampleDesc.Count=1;td.BindFlags=D3D11_BIND_RENDER_TARGET;ComPtr<ID3D11Texture2D> target,stage;Check(device->CreateTexture2D(&td,nullptr,&target));ComPtr<ID3D11RenderTargetView> rt;Check(device->CreateRenderTargetView(target.Get(),nullptr,&rt));td.BindFlags=0;td.Usage=D3D11_USAGE_STAGING;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;Check(device->CreateTexture2D(&td,nullptr,&stage));
- ctx->RSSetState(shared.raster.Get());D3D11_VIEWPORT vp={0,0,(float)width,(float)height,0,1};ctx->RSSetViewports(1,&vp);auto rr=rt.Get();ctx->OMSetRenderTargets(1,&rr,nullptr);ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);ctx->VSSetShader(vertex.Get(),nullptr,0);ctx->PSSetShader(pixel.Get(),nullptr,0);ctx->PSSetShaderResources(0,count,raw.data());ctx->Draw(3,0);ctx->CopyResource(stage.Get(),target.Get());D3D11_MAPPED_SUBRESOURCE mapped;Check(ctx->Map(stage.Get(),0,D3D11_MAP_READ,0,&mapped));for(unsigned y=0;y<height;++y)memcpy(output+(size_t)y*width*4,(char*)mapped.pData+y*mapped.RowPitch,width*4);ctx->Unmap(stage.Get(),0);
+  ComPtr<ID3D11SamplerState> state;Check(device->CreateSamplerState(&sd,&state));set.states.push_back(state);
+ }
+ D3D11_TEXTURE2D_DESC td={};td.Width=width;td.Height=height;td.MipLevels=td.ArraySize=1;td.Format=srgb_output?DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:DXGI_FORMAT_R8G8B8A8_UNORM;td.SampleDesc.Count=1;td.BindFlags=D3D11_BIND_RENDER_TARGET;Check(device->CreateTexture2D(&td,nullptr,&set.target));Check(device->CreateRenderTargetView(set.target.Get(),nullptr,&set.rt));td.BindFlags=0;td.Usage=D3D11_USAGE_STAGING;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;Check(device->CreateTexture2D(&td,nullptr,&set.stage));
+ return set;
+}
+// GpuLock is held by the caller. `output`: width*height RGBA, tight rows.
+static void draw_set(const BakeSet&set,const float*constants,unsigned char*output) {
+ SharedGpu& shared=SharedDevice();if(shared.device!=set.device)throw std::runtime_error("the device was made again");
+ ComPtr<ID3D11Device> device=shared.device;ComPtr<ID3D11DeviceContext> ctx=shared.ctx;const unsigned width=set.width,height=set.height;
+ // Nothing stays bound (a bake's textures and targets are released with it).
+ struct Clear{ID3D11DeviceContext*c;~Clear(){c->ClearState();}} clear{ctx.Get()};
+ D3D11_BUFFER_DESC bd={};bd.ByteWidth=set.constant_bytes;bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;D3D11_SUBRESOURCE_DATA ci={constants,0,0};ComPtr<ID3D11Buffer> cb;Check(device->CreateBuffer(&bd,&ci,&cb));auto cr=cb.Get();ctx->PSSetConstantBuffers(0,1,&cr);
+ std::vector<ID3D11SamplerState*> samplers;for(const auto&s:set.states)samplers.push_back(s.Get());
+ std::vector<ID3D11ShaderResourceView*> raw;for(const auto&v:set.views)raw.push_back(v.Get());
+ ctx->PSSetSamplers(0,(unsigned)samplers.size(),samplers.data());
+ ctx->RSSetState(shared.raster.Get());D3D11_VIEWPORT vp={0,0,(float)width,(float)height,0,1};ctx->RSSetViewports(1,&vp);auto rr=set.rt.Get();ctx->OMSetRenderTargets(1,&rr,nullptr);ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);ctx->VSSetShader(set.vertex.Get(),nullptr,0);ctx->PSSetShader(set.pixel.Get(),nullptr,0);ctx->PSSetShaderResources(0,(unsigned)raw.size(),raw.data());ctx->Draw(3,0);ctx->CopyResource(set.stage.Get(),set.target.Get());D3D11_MAPPED_SUBRESOURCE mapped;Check(ctx->Map(set.stage.Get(),0,D3D11_MAP_READ,0,&mapped));for(unsigned y=0;y<height;++y)memcpy(output+(size_t)y*width*4,(char*)mapped.pData+y*mapped.RowPitch,width*4);ctx->Unmap(set.stage.Get(),0);
+}
+static int bake_impl(const unsigned char*ps,size_t ps_size,const OKClothesTexture*input,const float*constants,unsigned width,unsigned height,unsigned quality,bool srgb_output,unsigned char*output,size_t output_size,char*error,size_t error_size,unsigned count=5,unsigned constant_bytes=256,const unsigned*sampler_bindings=nullptr,bool forge_head=false) noexcept {
+ try {if(!ps||!input||!constants||!output||!width||!height||width>16384||height>16384||!count||count>8||!constant_bytes||constant_bytes%16||output_size!=(size_t)width*height*4)throw std::runtime_error("invalid bake arguments");
+ std::lock_guard<std::mutex> hold(GpuLock);
+ {const BakeSet set=make_set(ps,ps_size,input,width,height,quality,srgb_output,count,constant_bytes,sampler_bindings,forge_head);draw_set(set,constants,output);}
  // Unbind and flush: the driver frees released resources only after a flush (a batch of cards kept every bake's textures).
- ctx->ClearState();ctx->Flush();
+ Gpu.ctx->ClearState();Gpu.ctx->Flush();
 return 0;}catch(const std::exception&e){if(error&&error_size)snprintf(error,error_size,"%s",e.what());return -1;}catch(...){return -2;}
 }
 extern "C" int ok_clothes_gpu_bake(const unsigned char*ps,size_t ps_size,const OKClothesTexture*input,const float*constants,unsigned width,unsigned height,unsigned quality,unsigned char*output,size_t output_size,char*error,size_t error_size) noexcept {
  return bake_impl(ps,ps_size,input,constants,width,height,quality,true,output,output_size,error,error_size);
 }
+static const unsigned sunshine_samplers[8]={0,2,1,3,4,5,6,7};
+static const unsigned forge_samplers[8]={0,4,1,2,3,7,6,5};
 extern "C" int ok_face_create_gpu_bake(const unsigned char*ps,size_t ps_size,const OKClothesTexture*input,const float*constants,unsigned width,unsigned height,unsigned quality,int forge_head,unsigned char*output,size_t output_size,char*error,size_t error_size) noexcept {
- const unsigned sunshine_samplers[8]={0,2,1,3,4,5,6,7};
- const unsigned forge_samplers[8]={0,4,1,2,3,7,6,5};
  return bake_impl(ps,ps_size,input,constants,width,height,quality,true,output,output_size,error,error_size,
      8,forge_head?22*16:17*16,forge_head?forge_samplers:sunshine_samplers,forge_head!=0);
 }
+// The face composite kept on the device for live edits (live_face.rs): prepared once, drawn for every new set of constants.
+extern "C" void* ok_face_live_prepare(const unsigned char*ps,size_t ps_size,const OKClothesTexture*input,unsigned width,unsigned height,unsigned quality,int forge_head,char*error,size_t error_size) noexcept {
+ try{if(!ps||!input||!width||!height||width>16384||height>16384)throw std::runtime_error("invalid live face arguments");
+ std::lock_guard<std::mutex> hold(GpuLock);
+ return new BakeSet(make_set(ps,ps_size,input,width,height,quality,true,8,forge_head?22*16:17*16,forge_head?forge_samplers:sunshine_samplers,forge_head!=0));
+ }catch(const std::exception&e){if(error&&error_size)snprintf(error,error_size,"%s",e.what());return nullptr;}catch(...){return nullptr;}
+}
+extern "C" int ok_face_live_draw(const void*set,const float*constants,unsigned char*output,size_t output_size,char*error,size_t error_size) noexcept {
+ try{const BakeSet*s=(const BakeSet*)set;if(!s||!constants||!output||output_size!=(size_t)s->width*s->height*4)throw std::runtime_error("invalid live face draw arguments");
+ std::lock_guard<std::mutex> hold(GpuLock);draw_set(*s,constants,output);return 0;
+ }catch(const std::exception&e){if(error&&error_size)snprintf(error,error_size,"%s",e.what());return -1;}catch(...){return -2;}
+}
+extern "C" void ok_face_live_free(void*set) noexcept {std::lock_guard<std::mutex> hold(GpuLock);delete (BakeSet*)set;if(Gpu.ctx)Gpu.ctx->Flush();}
 extern "C" int ok_clothes_gpu_identity(char*out,size_t size) noexcept {try {
  std::lock_guard<std::mutex> hold(GpuLock);ComPtr<ID3D11Device>d=SharedDevice().device;
  ComPtr<IDXGIDevice>gd;Check(d.As(&gd));ComPtr<IDXGIAdapter>a;Check(gd->GetAdapter(&a));DXGI_ADAPTER_DESC desc;Check(a->GetDesc(&desc));LARGE_INTEGER driver={};Check(a->CheckInterfaceSupport(__uuidof(IDXGIDevice),&driver));
