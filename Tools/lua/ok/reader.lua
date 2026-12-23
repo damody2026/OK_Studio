@@ -54,4 +54,13 @@ function reader.texts(id)
   return out
 end
 
+-- A script that works the reader with ui_mouse moves the computer's own cursor (OKSlateInput.cpp, SetCursorPos) and takes it
+-- from whoever sits there. The user, 2026-12-24: do not move my mouse. So such a script stops here, before it starts a reader,
+-- unless the user himself asked for this run: --take-my-mouse. An agent never adds that on its own.
+function reader.takes_the_mouse(args)
+  for _, a in ipairs(args) do if a == "--take-my-mouse" then return end end
+  io.stderr:write("NOT RUN: this script moves the computer's own mouse. Only when the user asks for it: --take-my-mouse\n")
+  os.exit(2)
+end
+
 return reader

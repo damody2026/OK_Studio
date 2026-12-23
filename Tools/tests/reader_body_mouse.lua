@@ -12,6 +12,7 @@
 local ok = require "ok"
 local proc, path, json = require "ok.proc", require "ok.path", ok.json
 local fs = require "okfs"
+require("ok.reader").takes_the_mouse(arg)
 local card = path.abs(ok.args.value(arg, "--card", "Content/CharacterCards/CrowdAPNG/C033.png"))
 local sets, lane = ok.args.value(arg, "--sets", "kk,kks,classic"), ok.args.value(arg, "--lane", "bodymouse")
 local out, only = ok.args.value(arg, "--out", "Saved/Reports/reader-body-mouse.md"), ok.args.value(arg, "--pages", "")
