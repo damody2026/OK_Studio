@@ -19,6 +19,19 @@ bool OKHeldNear(float A,float B){return FMath::Abs(A-B)<=1.e-4f*FMath::Max(1.f,F
 bool OKHeldNear3(const FLinearColor& A,const FLinearColor& B){return OKHeldNear(A.R,B.R)&&OKHeldNear(A.G,B.G)&&OKHeldNear(A.B,B.B);}
 }
 
+int32 AKKPreviewActor::LogMaterialLook(const FString& Property)
+{
+	const FString Full=Property.StartsWith(TEXT("_"))?Property:TEXT("_")+Property;const auto ByName=StringCast<ANSICHAR>(*Full);int32 Rows=0;
+	ForPartMaterials([](int32){return true;},[&](UMaterialInstanceDynamic* M,int32 Index)
+	{
+		FLinearColor Has,Card(-1,-1,-1,-1);OkMeshView View{};
+		if(!M->GetVectorParameterValue(FMaterialParameterInfo(FName(*Full)),Has)||!Session.PartAt(Index,View))return;
+		Session.MaterialValue(Index,ByName.Get(),Card);++Rows;
+		UE_LOG(LogTemp,Display,TEXT("OK material look: part=%d role=%s name=%s has=%.4f,%.4f,%.4f card=%.4f,%.4f,%.4f"),Index,UTF8_TO_TCHAR(View.role),UTF8_TO_TCHAR(View.name),Has.R,Has.G,Has.B,Card.R,Card.G,Card.B);
+	});
+	return Rows;
+}
+
 int32 AKKPreviewActor::SetLiveMaterial(const FString& Material,const FString& Property,const FLinearColor& Value,bool bColor)
 {
 	check(IsInGameThread());

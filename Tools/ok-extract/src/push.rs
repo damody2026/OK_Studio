@@ -487,17 +487,24 @@ impl<'a, 's> PushCtx<'a, 's> {
             // `cf_m_panst_02.MECopy1` kept the clothes colour 0.31 with alpha 1 where the card says (1,1,1,0.0947): an opaque
             // black layer over sheer tights, the skin showing only at the silhouette as a burnt-orange rim (B2, 2026-12-21).
             let me_ibl = mesh.mat.as_ref().is_some_and(|m| m.shader.eq_ignore_ascii_case("IBL_Shader_alpha") || m.shader.eq_ignore_ascii_case("IBL_Shader"));
-            if source_program || is_kkuts || allow_me_color || native_hair_color || is_glasses || me_studio_item || me_ibl {
+            // The game's own programs too: `MaterialAPI.SetColor` writes whatever property the material has. Only what is drawn
+            // from somewhere else stays out: `_Color`.. are in the picture, the shade and line colours are the part's own fields
+            // (below). Until 2026-12-24 all of them stayed out, and the colour of a garment's shine was the prefab's whatever
+            // the card said. `OK_ME_NATIVE_COLORS=0`: as before.
+            let whole = source_program || is_kkuts || allow_me_color || native_hair_color || is_glasses || me_studio_item || me_ibl;
+            if whole || crate::profile::var("OK_ME_NATIVE_COLORS").as_deref() != Ok("0") {
                 if let Some(overrides)=me_color {
                     if let (Some(ot),Some(s),Some(mat))=(me_object_type(role),me_slot(role,property.as_deref()),mesh.mat.as_mut()) {
                         let material=crate::card::me_mat_key(&mat.name);
                         for ((t,coord,slot,name,prop),value) in overrides {
                             if *t==ot && *coord==(if ot==4 {0}else{outfit}) && *slot==s && *name==material {
+                                if !whole && !own_colour_of_native_program(&mat.shader,prop,|key|mat.colors.keys().any(|k|k.trim_start_matches('_').eq_ignore_ascii_case(key))) {continue;}
                                 let requested=if prop.starts_with('_'){prop.clone()}else{format!("_{prop}")};
                                 // MeColorMap intentionally normalizes names. Replace
                                 // the authored canonical key so exact-case lookup
                                 // cannot keep the pre-ME value instead.
                                 let key=mat.colors.keys().filter(|k|k.eq_ignore_ascii_case(&requested)).min().cloned().unwrap_or(requested);
+                                if !whole && std::env::var_os("OK_ME_NATIVE_LOG").is_some() {eprintln!("OKMENATIVE\t{role}\t{}\t{}\t{key}\t{:?}\t{value:?}",mat.name,mat.shader,mat.colors.get(&key));}
                                 mat.colors.insert(key,*value);
                             }
                         }
@@ -1031,4 +1038,26 @@ pub(crate) fn lookup_entry(
 
 pub(crate) fn outfit_prefix(outfit: i32) -> String {
     format!("outfit{outfit}.")
+}
+
+/// Of the colours Material Editor may set on one of the game's own garment and item programs, those the program reads from the
+/// material itself: not the ones painted into its picture, nor the shade and line colours, which are fields of the part. One
+/// left from another program (`BaseColor` on `Koikano/main_clothes_alpha`) is no property of it, and `SetColor` skips it.
+fn own_colour_of_native_program(shader: &str, prop: &str, has: impl Fn(&str) -> bool) -> bool {
+    let (shader, prop) = (shader.to_ascii_lowercase(), prop.trim_start_matches('_').to_ascii_lowercase());
+    if prop.starts_with("color") || matches!(prop.as_str(), "shadowcolor" | "linecolor" | "glosscolor") { return false; }
+    let games = shader.starts_with("koikano/") || shader.starts_with("shader forge/");
+    !games || matches!(prop.as_str(), "specularcolor" | "liquidtiling") || has(&prop)
+}
+
+#[cfg(test)]
+mod native_colour_tests {
+    #[test]
+    fn a_garments_shine_is_the_cards_and_its_painted_colours_stay_in_the_picture() {
+        let own = |shader: &str, prop: &str| super::own_colour_of_native_program(shader, prop, |key| key == "clock");
+        let game = "Koikano/main_clothes_opaque";
+        for yes in ["SpecularColor", "_specularcolor", "LiquidTiling", "Clock"] { assert!(own(game, yes), "{yes}"); }
+        for not in ["Color", "_Color2", "color1_2", "ShadowColor", "linecolor", "BaseColor"] { assert!(!own(game, not), "{not}"); }
+        assert!(own("Goo", "Albedo"), "a mod's program: its properties are not known here, and nothing else draws them");
+    }
 }

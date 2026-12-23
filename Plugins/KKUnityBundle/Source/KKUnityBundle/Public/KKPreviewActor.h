@@ -334,6 +334,8 @@ public:
 	// A number or colour of her Material Editor page (KKPreviewLiveMaterial.cpp): in how many of her materials it is now; 0: none
 	// uses it; -1: only an open says how it looks.
 	int32 SetLiveMaterial(const FString& Material,const FString& Property,const FLinearColor& Value,bool bColor);
+	// Tests (ok.MaterialEdit look): what each material that is drawn has of a colour, and what the open read for its part.
+	int32 LogMaterialLook(const FString& Property);
 	// KKPreviewPlainLooks.cpp. What her materials hold with none of the card's Material Editor rows of hers: her looks opened
 	// without them are staged as an edit's are, but noted instead of put on (ContinueLooks). Then a reset, or a picture cleared, is
 	// that value put back (as SetLiveMaterial answers). SetLiveRenderer: Mode as Material Editor's renderer property.
