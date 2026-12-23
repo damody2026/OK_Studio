@@ -585,7 +585,11 @@ FString UOKCharacterController::ApplyCardAction(const FString& Action,const TArr
  RunAppearanceRequest(R,[Selection,Generation,Outfit,Output,CardJob,Ops,bRawCard,bLooks,Scope,Before,bMaterials=Action==TEXT("material_ui_apply")](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){
   G->bLooksWriting=false;G->bPropertyBusy=false;G->bAppearanceBusy=false;if(G->PropertyPanel)G->PropertyPanel->SetIsEnabled(true);if(G->ShapePanel)G->ShapePanel->SetIsEnabled(true);
   if(Selection!=G->SelectedIndex||Generation!=G->LoadGeneration||Outfit!=G->OutfitIndex)return;
-  if(!Data){if(bMaterials)++G->TextureGeneration;if(G->PropertyStatus)G->PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.act_failed"))+Failure));return;}	// the page says what the card has
+  if(!Data){
+   // Not in the card: what was put on her at once goes back to what the card has.
+   if(bMaterials){++G->TextureGeneration;G->MaterialWriting.RemoveAll([](const FMaterialWriting& One){return One.Serial==INDEX_NONE;});if(bLooks)G->ShowEditedLooks(G->PreviewCardPath,Scope,true);}
+   if(G->PropertyStatus)G->PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.act_failed"))+Failure));return;}	// the page says what the card has
+  FString Refused;if(bMaterials&&Data->TryGetStringField(TEXT("refused"),Refused))G->ScreenNote(72,6.f,FColor::Orange,Refused);
   OKReaderMods::AccessoriesMoved(G,Ops);	// reader.accessory_copy／accessory_transfer (other ops are ignored there)
   // The rows are stale in a way we cannot repair from here, so they are re-read rather than guessed.
   if(!bLooks)G->EditorProperties.Reset();

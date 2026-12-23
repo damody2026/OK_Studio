@@ -331,6 +331,10 @@ public:
 	// Her hair's colours (KKPreviewLiveHair.cpp): any hair.parts.<slot>.<colour>.<channel>, shown at once where the material has
 	// them, a few frames later where a texture does. False, and nothing changed: only an open shows these on this hair.
 	bool SetLiveHair(const TArray<TPair<FString,float>>& Edits);
+	// A number or colour of her Material Editor page (KKPreviewLiveMaterial.cpp): in how many of her materials it is now; 0: none
+	// uses it; -1: only an open says how it looks.
+	int32 SetLiveMaterial(const FString& Material,const FString& Property,const FLinearColor& Value,bool bColor);
+	TMap<TPair<TWeakObjectPtr<UMaterialInstanceDynamic>,FName>,uint8> LiveMaterialHeld;	// how each keeps its value; found out anew after her looks were taken
 	bool LiveHairFailed() const;
 	void TickLiveHair();
 	TSharedPtr<struct FOKLiveHair> LiveHair;

@@ -949,6 +949,14 @@ void UOKReaderScreen::BuildMakerMaterialPage(UDreamWidget* Page,const FString& S
 		const int32 RendererMode=Kind==TEXT("renderer_state")?Field->GetIntegerField(TEXT("renderer_property")):0;
 		if(RendererMode==4&&OKReaderUi::Active().Name!=TEXT("kks"))continue;
 		const auto Current=Field->TryGetField(TEXT("value"));
+		if(Kind==TEXT("float")||Kind==TEXT("color"))G->NoteMaterialBase(Material->GetStringField(TEXT("name")),Field);
+		auto Drag=[Field,Material,Weak](const TSharedPtr<FJsonValue>& New)
+		{
+			if(!Weak.IsValid())return;
+			auto Edit=MakeShared<FJsonObject>(*Field);Edit->SetStringField(TEXT("material"),Material->GetStringField(TEXT("name")));
+			for(const TCHAR* Key:{TEXT("object"),TEXT("coordinate"),TEXT("slot")})Edit->SetNumberField(Key,Material->GetNumberField(Key));
+			Edit->SetField(TEXT("value"),New);Weak->DragMaterialEdit(Edit);
+		};
 		auto Send=[Submit,Field,Material,Weak](const TSharedPtr<FJsonValue>& New,bool bReset)
 		{
 			auto Edit=MakeShared<FJsonObject>(*Field);Edit->SetStringField(TEXT("material"),Material->GetStringField(TEXT("name")));
@@ -1076,13 +1084,13 @@ void UOKReaderScreen::BuildMakerMaterialPage(UDreamWidget* Page,const FString& S
 							const double Value=FMath::Clamp(FCString::Atod(**Held),Min,Max);
 							if(!FMath::IsNearlyEqual(Self.Slider->GetValue(),Value,1.e-5))Self.Slider->SetValue(Value);
 						};
-						Slider->Push=[Held,Dragging,Send,Min,Max](const FString& Text,FString& Error)
+						Slider->Push=[Held,Dragging,Send,Drag,Min,Max](const FString& Text,FString& Error)
 						{
 							double Value;
 							if(!LexTryParseString(Value,*Text)||!FMath::IsFinite(Value)||Value<Min||Value>Max)
 							{Error=OKReaderT(TEXT("reader.material.invalid_value"));return false;}
 							*Held=FString::SanitizeFloat(Value);
-							if(!*Dragging)Send(MakeShared<FJsonValueNumber>(Value),false);
+							if(*Dragging)Drag(MakeShared<FJsonValueNumber>(Value));else Send(MakeShared<FJsonValueNumber>(Value),false);
 							return true;
 						};
 					}
@@ -1149,13 +1157,24 @@ void UOKReaderScreen::BuildMakerMaterialPage(UDreamWidget* Page,const FString& S
 								const float Value=FMath::Clamp(Channel==0?Hsv.R/360.f:Channel==1?Hsv.G:Hsv.B,0.f,1.f);
 								if(!FMath::IsNearlyEqual(Self.Slider->GetValue(),Value,1.e-5f))Self.Slider->SetValue(Value);
 							};
-							Slider->Push=[ReadColor,Held,Channel](const FString& Text,FString& Error)
+							// Let go, the colour is applied, as every other slider's value is.
+							const auto Dragging=MakeShared<bool>(false);const auto Before=MakeShared<FString>();
+							const auto Values=[Held]()
+							{
+								TArray<FString> Channels;Held->ParseIntoArray(Channels,TEXT(","),false);
+								TArray<TSharedPtr<FJsonValue>> All;for(const FString& One:Channels)All.Add(MakeShared<FJsonValueNumber>(FCString::Atod(*One)));
+								return MakeShared<FJsonValueArray>(All);
+							};
+							Slider->Slider->GetOnMouseCaptureBeginEvent().AddWeakLambda(this,[Dragging,Before,Held](){*Dragging=true;*Before=*Held;});
+							Slider->Slider->GetOnMouseCaptureEndEvent().AddWeakLambda(this,[Dragging,Before,Held,Values,Send,Weak](){*Dragging=false;if(*Held!=*Before)Send(Values(),false);else if(Weak.IsValid())Weak->MaterialDragging.Reset();});
+							Slider->Push=[ReadColor,Held,Channel,Dragging,Values,Drag](const FString& Text,FString& Error)
 							{
 								const auto Color=ReadColor();if(!Color.IsSet()){Error=TEXT("Invalid colour");return false;}
 								auto Hsv=Color->LinearRGBToHSV();const float V=FCString::Atof(*Text);
 								if(Channel==0)Hsv.R=V*360.f;else if(Channel==1)Hsv.G=V;else Hsv.B=V;
 								const auto Rgb=Hsv.HSVToLinearRGB();
 								*Held=FString::Printf(TEXT("%.9g,%.9g,%.9g,%.9g"),Rgb.R,Rgb.G,Rgb.B,Color->A);
+								if(*Dragging)Drag(Values());
 								return true;
 							};
 							Slider->PullNow();

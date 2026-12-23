@@ -239,6 +239,19 @@ public:
 	// One setting of the Material Editor page. While the one before it is still being written or loaded it waits (the newest
 	// value of each setting) instead of being refused.
 	FString ApplyMaterialEdit(const TSharedPtr<FJsonObject>& Edit);
+	// A slider of the material page still being dragged: on her at once, in the card when it is let go (ApplyMaterialEdit).
+	void DragMaterialEdit(const TSharedPtr<FJsonObject>& Edit);
+	bool ShowMaterialEdit(const TSharedPtr<FJsonObject>& Edit);
+	void ShowMaterialEditsAgain();	// over looks made from a card that does not have them yet
+	TSharedPtr<FJsonObject> MaterialDragging;
+	// What a number or colour is with no row of the card's for it, as the page last listed it unchanged. (A row that came with the
+	// card names an "original" too: her maker's, which an open here need not come to.)
+	void NoteMaterialBase(const FString& Material,const TSharedPtr<FJsonObject>& Field);
+	TMap<FString,TSharedPtr<FJsonValue>> MaterialBase;int32 MaterialBaseLoad=INDEX_NONE;
+	FString WriteMaterialEdits(const TArray<TSharedPtr<FJsonObject>>& Edits);
+	// Being written, or written and her looks with them (Serial) not on her yet.
+	struct FMaterialWriting{TSharedPtr<FJsonObject> Edit;int32 Serial=INDEX_NONE,Load=0;};
+	TArray<FMaterialWriting> MaterialWriting;
 	void TickMaterialEdits();
 	double LooksTicked=0;	// nothing goes on her while the window is not drawn (minimized)
 	FString LooksState() const;

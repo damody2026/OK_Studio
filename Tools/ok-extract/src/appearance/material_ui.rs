@@ -210,7 +210,7 @@ pub(super) fn catalog(root:&Path,card:&Path,outfit:usize,blocks:&BTreeMap<String
             let property=property.trim_start_matches('_');
             let saved=floats.iter().find(|v|from_material(v)&&mget(v,"Property").and_then(Value::as_str)==Some(property));
             let read=|key|saved.and_then(|v|mget(v,key)).and_then(|v|v.as_f64().or_else(||v.as_str()?.parse().ok())).unwrap_or(f64::from(*original));
-            fields.push(json!({"kind":"float","property":property,"original":read("ValueOriginal"),"value":read("Value")}));
+            fields.push(json!({"kind":"float","property":property,"original":read("ValueOriginal"),"value":read("Value"),"saved":saved.is_some()}));
         }
         let mut color_props:Vec<_>=material.colors.iter().collect();color_props.sort_by_key(|(k,_)|*k);
         for (property,original) in color_props{
@@ -218,7 +218,7 @@ pub(super) fn catalog(root:&Path,card:&Path,outfit:usize,blocks:&BTreeMap<String
             let saved=colors.iter().find(|v|from_material(v)&&mget(v,"Property").and_then(Value::as_str)==Some(property));
             let read=|key|saved.and_then(|v|mget(v,key)).and_then(Value::as_array).filter(|a|a.len()==4)
                 .and_then(|a|a.iter().map(Value::as_f64).collect::<Option<Vec<_>>>()).map_or(json!(original),|v|json!(v));
-            fields.push(json!({"kind":"color","property":property,"original":read("ColorOriginal"),"value":read("Color")}));
+            fields.push(json!({"kind":"color","property":property,"original":read("ColorOriginal"),"value":read("Color"),"saved":saved.is_some()}));
         }
         for (property,_) in &material.tex_slots{
             fields.push(json!({"kind":"texture","property":property.trim_start_matches('_')}));
@@ -416,6 +416,20 @@ fn every_mod_shader_is_listed_whichever_card_is_open(){
     assert!(narrowed<whole,"the view hides nothing: this test cannot tell");
     assert_eq!(listed,whole);
 }
+/// `change`, or `changes` one after the other into one card. One that cannot be made does not lose the others: what was wrong
+/// with it comes back beside the card.
+pub(super) fn apply_all(original:&[u8],blocks:BTreeMap<String,Vec<u8>>,outfit:usize,request:&J)->Result<(Vec<u8>,Option<String>),String>{
+    let Some(changes)=request["changes"].as_array() else{return apply(original,blocks,outfit,&request["change"]).map(|card|(card,None));};
+    let (mut card,mut blocks,mut made,mut refused)=(original.to_vec(),blocks,false,None);
+    for change in changes{
+        match apply(&card,blocks.clone(),outfit,change){
+            Ok(next)=>{blocks=super::blocks_from_card(&next)?;card=next;made=true;}
+            Err(why)=>refused=Some(why),
+        }
+    }
+    if made{Ok((card,refused))}else{Err(refused.unwrap_or_else(||"没有材质改动".into()))}
+}
+
 pub(super) fn apply(original:&[u8],mut blocks:BTreeMap<String,Vec<u8>>,outfit:usize,edit:&J)->Result<Vec<u8>,String>{
     let property=text(edit,"property")?;
     let kind=text(edit,"kind")?;
@@ -612,6 +626,16 @@ mod tests{
         let queue=packed(section_data(&mut kkex).unwrap(),"MaterialShaderList");
         assert_eq!(mget(&queue[0],"RenderQueue").and_then(Value::as_i64),Some(3001));
         assert_eq!(mget(&kkex,"KSOX"),Some(&other));
+        // Several at once are the card they make one after the other; one that cannot be made does not take the others with it.
+        let gloss=json!({"material":"cf_m_body","property":"Gloss","kind":"float","value":0.25,"original":0.0});
+        let wrong=json!({"material":"cf_m_body","property":"","kind":"float","value":0.25});
+        let singly=apply(&edited,blocks.clone(),0,&gloss).unwrap();
+        let mut first=blocks_from_card(&original).unwrap();
+        first.insert("KKEx".into(),encode(&Value::Map(vec![("KSOX".into(),other.clone())])).unwrap());
+        let (together,refused)=apply_all(&original,first.clone(),0,&json!({"changes":[edit,wrong,gloss]})).unwrap();
+        assert_eq!(blocks_from_card(&together).unwrap(),blocks_from_card(&singly).unwrap());
+        assert!(refused.is_some());
+        assert!(apply_all(&original,first.clone(),0,&json!({"changes":[wrong]})).is_err());
         let mut reset=edit;reset["reset"]=json!(true);
         let out=apply(&edited,blocks,0,&reset).unwrap();
         let mut data=decode(&blocks_from_card(&out).unwrap()["KKEx"]).unwrap();

@@ -8230,6 +8230,7 @@ static FString OKLookSlot(const UMeshComponent* Mesh,int32 Slot,const TArray<FKK
  return FString::Printf(TEXT("%d%d%d/%d"),bMorph,bOutline,bDepth,Slot);
 }
 // The values of `From` where they differ, in `To` (one parent for both). Not what follows the scene, her gaze or her clothes.
+static FString GOKLooksMoved,GOKLooksPictures;	// the last take's: which properties (the first few), and which pictures
 static int32 OKCopyLooks(UMaterialInstanceDynamic* To,UMaterialInstanceDynamic* From,TSet<UTexture2D*>& Were)
 {
  if(!To||!From||To==From)return 0;
@@ -8240,27 +8241,29 @@ static int32 OKCopyLooks(UMaterialInstanceDynamic* To,UMaterialInstanceDynamic* 
    &&!N.StartsWith(TEXT("_World"))&&!N.StartsWith(TEXT("_Light"))&&!N.StartsWith(TEXT("__"))&&!N.Contains(TEXT("Shadow"))&&N!=TEXT("_RampG");
  };
  int32 Moved=0;TArray<FMaterialParameterInfo> Infos;TArray<FGuid> Ids;
+ const auto Say=[](const FName& Name,const FString& Was,const FString& Now){if(GOKLooksMoved.Len()<300)GOKLooksMoved+=FString::Printf(TEXT(" %s=%s->%s"),*Name.ToString(),*Was,*Now);};
+ const auto Short=[](const FLinearColor& C){return FString::Printf(TEXT("%.4g,%.4g,%.4g,%.4g"),C.R,C.G,C.B,C.A);};
  To->GetAllTextureParameterInfo(Infos,Ids);
  for(const auto& Info:Infos)
  {
   UTexture *A=nullptr,*B=nullptr;
   if(!Hers(Info.Name)||!From->GetTextureParameterValue(Info,B)||!To->GetTextureParameterValue(Info,A)||A==B||!Cast<UTexture2D>(B))continue;
   if(auto* Old=Cast<UTexture2D>(A))Were.Add(Old);
-  To->SetTextureParameterValueByInfo(Info,B);++Moved;
+  To->SetTextureParameterValueByInfo(Info,B);++Moved;if(GOKLooksPictures.Len()<100)GOKLooksPictures+=TEXT(" ")+Info.Name.ToString();
  }
  Infos.Reset();Ids.Reset();To->GetAllVectorParameterInfo(Infos,Ids);
  for(const auto& Info:Infos)
  {
   FLinearColor A,B;
   if(!Hers(Info.Name)||!From->GetVectorParameterValue(Info,B)||!To->GetVectorParameterValue(Info,A)||A==B)continue;
-  To->SetVectorParameterValueByInfo(Info,B);++Moved;
+  To->SetVectorParameterValueByInfo(Info,B);++Moved;Say(Info.Name,Short(A),Short(B));
  }
  Infos.Reset();Ids.Reset();To->GetAllScalarParameterInfo(Infos,Ids);
  for(const auto& Info:Infos)
  {
   float A=0,B=0;
   if(!Hers(Info.Name)||!From->GetScalarParameterValue(Info,B)||!To->GetScalarParameterValue(Info,A)||A==B)continue;
-  To->SetScalarParameterValueByInfo(Info,B);++Moved;
+  To->SetScalarParameterValueByInfo(Info,B);++Moved;Say(Info.Name,FString::SanitizeFloat(A),FString::SanitizeFloat(B));
  }
  return Moved;
 }
@@ -8349,7 +8352,7 @@ bool AKKPreviewActor::TakeStagedHead(FString& Error)
  if(bCharacterDisplayShadows){ToonShadowBoundIndex=INDEX_NONE;if(ToonShadowTargets.IsValidIndex(ToonShadowReadIndex))BindToonShadowTarget(ToonShadowReadIndex);UpdateToonShadowProjection();}
  if(SuspendedDisplayTicks.Num()>0)SuspendDisplayTicks(true);
  ForegroundFaceMaterials.RemoveAll([](const auto& M){return !M.IsValid();});ForegroundSeenComponents=-1;
- LiveFace.Reset();EyeHighlightBase.Reset();EyeIrisBase.Reset();EyeTilingBase.Reset();
+ LiveFace.Reset();EyeHighlightBase.Reset();EyeIrisBase.Reset();EyeTilingBase.Reset();LiveMaterialHeld.Reset();
  const double AfterInstall=FPlatformTime::Seconds();
  // The new head on her shape and in her pose; her hair and what else is fixed to a bone goes where that bone now is.
  const TArray<float> Face=Session.ShapeFace(),Body=Session.ShapeBody();
@@ -8419,7 +8422,9 @@ bool AKKPreviewActor::TakeStagedLooks(FString& Error)
  for(const auto& One:Staged)if(!Shown.Contains(One.Key)){Error=FString::Printf(TEXT("part %d is not in her model"),One.Key);return false;}
  for(const auto& One:Unplaced)for(const FString& Where:One.Value){Error=FString::Printf(TEXT("part %d has no %s in her model"),One.Key,*Where);return false;}
  if(Moves.IsEmpty()&&W.Parts.Num()){Error=TEXT("none of her surfaces takes the new looks");return false;}
- int32 Values=0,Replaced=0;TSet<UTexture2D*> Were;
+ int32 Values=0,Replaced=0;TSet<UTexture2D*> Were;GOKLooksMoved.Reset();GOKLooksPictures.Reset();
+ // How a material keeps a value is its program's; what could not be told may be told now.
+ for(auto It=LiveMaterialHeld.CreateIterator();It;++It)if(!It.Value()||!It.Key().Key.IsValid())It.RemoveCurrent();
  for(const auto& One:Outlines)
  {
   const bool bNow=Outlined.Contains(One.Key),bWas=One.Value.ContainsByPredicate([](const UMeshComponent* Mesh){return Mesh->IsVisible();});
@@ -8458,7 +8463,7 @@ bool AKKPreviewActor::TakeStagedLooks(FString& Error)
  ApplyTears();ApplyMouth();
  if(!MaterialOverrides.IsEmpty())ApplyMaterialOverrides();
  LetGoTextures(Were);
- UE_LOG(LogTemp,Display,TEXT("OK looks taken: parts=%d materials=%d values=%d replaced=%d geometry_rebuilt=0"),LooksIndices.Num(),Moves.Num(),Values,Replaced);
+ UE_LOG(LogTemp,Display,TEXT("OK looks taken: parts=%d materials=%d values=%d replaced=%d geometry_rebuilt=0 pictures:%s moved:%s"),LooksIndices.Num(),Moves.Num(),Values,Replaced,*GOKLooksPictures,*GOKLooksMoved);
  return true;
 }
 

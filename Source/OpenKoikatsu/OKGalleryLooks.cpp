@@ -49,7 +49,7 @@ bool SameButValues(const TSharedPtr<FJsonValue>& A,const TSharedPtr<FJsonValue>&
 		for(const auto& One:X)
 		{
 			const auto* Other=Y.Find(One.Key);
-			if(!Other||(One.Key!=TEXT("value")&&!SameButValues(One.Value,*Other)))return false;
+			if(!Other||(One.Key!=TEXT("value")&&One.Key!=TEXT("saved")&&!SameButValues(One.Value,*Other)))return false;
 		}
 		return true;
 	}
@@ -67,8 +67,8 @@ bool UOKCharacterController::IsLooksEdit(const TSharedRef<FJsonObject>& Request,
 	const auto Hers=[](const TSharedPtr<FJsonObject>& Row){double Object=0;return Row&&Row->TryGetNumberField(TEXT("object"),Object)&&int32(Object)==4;};
 	if(Action==TEXT("material_ui_apply"))
 	{
-		const TSharedPtr<FJsonObject>* Change=nullptr;
-		return Request->TryGetObjectField(TEXT("change"),Change)&&Hers(*Change);
+		if(Request->TryGetArrayField(TEXT("changes"),List))for(const auto& Value:*List){if(!Hers(Value->AsObject()))return false;++Known;}
+		return Known>0;
 	}
 	if(Action==TEXT("textures_apply"))
 	{
@@ -116,6 +116,7 @@ void UOKCharacterController::ShowEditedLooks(const FString& Before,int32 Scope,b
 	const auto Looks=MakeShared<FLooks,ESPMode::ThreadSafe>();
 	Looks->bMaterials=bMaterials;
 	Looks->Actor=PreviewActor;Looks->Serial=++LooksSerial;Looks->Load=LoadGeneration;Looks->Begin=FPlatformTime::Seconds();
+	if(bMaterials)for(auto& One:MaterialWriting)One.Serial=Looks->Serial;	// (one card is written at a time)
 	GLooks.Add(this,nullptr);
 	// A pick still being made is in this card too.
 	LooksScope=!bLooksBusy||LooksScope==Scope?Scope:FMath::Max(LooksScope,Scope)==2?2:0;
@@ -190,6 +191,8 @@ void UOKCharacterController::TickLooks()
 		OnLoad3D();return;
 	}
 	if(!Looks->bHead&&Looks->Indices.IsEmpty())Her->ForgetLiveFace();
+	MaterialWriting.RemoveAll([&](const FMaterialWriting& One){return One.Load!=LoadGeneration||(One.Serial!=INDEX_NONE&&One.Serial<=Looks->Serial);});
+	ShowMaterialEditsAgain();
 	// Numbers the same edit can hold that are not looks: her shape and how her body moves.
 	Her->Session.ApplyBodyPhysics(Selected.Body.BustSoftness,Selected.Body.BustWeight);
 	if(Selected.Face.ShapeValueFace!=Her->Session.ShapeFace()||Selected.Body.ShapeValueBody!=Her->Session.ShapeBody())Her->ApplyShapes(Selected.Face.ShapeValueFace,Selected.Body.ShapeValueBody);
@@ -213,14 +216,47 @@ void UOKCharacterController::ReadMaterialCatalogAgain()
 	},nullptr,true);
 }
 
+static TAutoConsoleVariable<int32> CVarLiveMaterial(TEXT("ok.LiveMaterial"),1,TEXT("1: numbers and colours of her material page are put on her at once; 0: when her looks are made again (tests)"));
+void UOKCharacterController::NoteMaterialBase(const FString& Material,const TSharedPtr<FJsonObject>& Field)
+{
+	if(MaterialBaseLoad!=LoadGeneration){MaterialBase.Reset();MaterialBaseLoad=LoadGeneration;}
+	// (Not told by its value: a row can say just what its "original" is.)
+	const auto Now=Field->TryGetField(TEXT("value"));bool bSaved=true;
+	if(Now&&Field->TryGetBoolField(TEXT("saved"),bSaved)&&!bSaved)MaterialBase.Add(Material+TEXT("/")+Field->GetStringField(TEXT("property")),Now);
+}
+
+bool UOKCharacterController::ShowMaterialEdit(const TSharedPtr<FJsonObject>& Edit)
+{
+	FString Kind,Material,Property;double Object=0;
+	if(!Edit||!CVarLiveMaterial.GetValueOnGameThread()||!IsValid(PreviewActor)||!PreviewActor->IsSessionLoadComplete()||!Edit->TryGetStringField(TEXT("kind"),Kind)
+		||!Edit->TryGetStringField(TEXT("material"),Material)||!Edit->TryGetStringField(TEXT("property"),Property)||!Edit->TryGetNumberField(TEXT("object"),Object)||Object!=4)return false;
+	const auto Value=!Edit->HasField(TEXT("reset"))?Edit->TryGetField(TEXT("value")):MaterialBaseLoad==LoadGeneration?MaterialBase.FindRef(Material+TEXT("/")+Property):nullptr;
+	if(!Value)return false;	// (a reset to what only an open knows)
+	if(Kind==TEXT("float")&&Value->Type==EJson::Number)return PreviewActor->SetLiveMaterial(Material,Property,FLinearColor(Value->AsNumber(),0,0,0),false)>=0;
+	if(Kind!=TEXT("color")||Value->Type!=EJson::Array||Value->AsArray().Num()!=4)return false;
+	const auto& C=Value->AsArray();
+	return PreviewActor->SetLiveMaterial(Material,Property,FLinearColor(C[0]->AsNumber(),C[1]->AsNumber(),C[2]->AsNumber(),C[3]->AsNumber()),true)>=0;
+}
+
+void UOKCharacterController::DragMaterialEdit(const TSharedPtr<FJsonObject>& Edit){MaterialDragging=Edit;ShowMaterialEdit(Edit);}
+
+void UOKCharacterController::ShowMaterialEditsAgain()
+{
+	for(const auto& One:MaterialWriting)if(One.Load==LoadGeneration)ShowMaterialEdit(One.Edit);
+	for(const auto& Edit:MaterialEdits)ShowMaterialEdit(Edit);
+	if(MaterialDragging)ShowMaterialEdit(MaterialDragging);
+}
+
 FString UOKCharacterController::ApplyMaterialEdit(const TSharedPtr<FJsonObject>& Edit)
 {
 	if(!Edit)return FString();
+	MaterialDragging.Reset();
+	ShowMaterialEdit(Edit);
 	// Only a value put into its own control is on the page already.
 	const FString Kind=Edit->GetStringField(TEXT("kind"));
 	bMaterialPageOld|=Edit->HasField(TEXT("reset"))||(Kind!=TEXT("float")&&Kind!=TEXT("color")&&Kind!=TEXT("queue")&&Kind!=TEXT("keyword")&&Kind!=TEXT("renderer_state"));
 	if(MaterialEdits.IsEmpty()&&!bPropertyBusy&&!bAppearanceBusy&&!bLoadInFlight&&!bAnimationPreparing)
-		return ApplyCardAction(TEXT("material_ui_apply"),{},{{TEXT("change"),MakeShared<FJsonValueObject>(Edit)},{TEXT("raw_card"),MakeShared<FJsonValueBoolean>(!bIndependentCards)}});
+		return WriteMaterialEdits({Edit});
 	if(MaterialEditsOf!=SelectedIndex||MaterialEditsOutfit!=OutfitIndex)MaterialEdits.Reset();
 	MaterialEditsOf=SelectedIndex;MaterialEditsOutfit=OutfitIndex;
 	const auto Same=[&Edit](const TSharedPtr<FJsonObject>& Other)
@@ -240,6 +276,15 @@ FString UOKCharacterController::LooksState() const
 	return FString::Printf(TEXT("1 (writing %d, making %d, waiting %d, last tick %.1f s ago)"),bLooksWriting,bLooksBusy,MaterialEdits.Num(),FPlatformTime::Seconds()-LooksTicked);
 }
 
+FString UOKCharacterController::WriteMaterialEdits(const TArray<TSharedPtr<FJsonObject>>& Edits)
+{
+	TArray<TSharedPtr<FJsonValue>> Changes;
+	for(const auto& Edit:Edits){Changes.Add(MakeShared<FJsonValueObject>(Edit));MaterialWriting.Add({Edit,INDEX_NONE,LoadGeneration});}
+	const FString Error=ApplyCardAction(TEXT("material_ui_apply"),{},{{TEXT("changes"),MakeShared<FJsonValueArray>(Changes)},{TEXT("raw_card"),MakeShared<FJsonValueBoolean>(!bIndependentCards)}});
+	if(!Error.IsEmpty())MaterialWriting.RemoveAll([&](const FMaterialWriting& One){return Edits.Contains(One.Edit);});
+	return Error;
+}
+
 void UOKCharacterController::TickMaterialEdits()
 {
 	// The page is built again with what was read: never under a slider being dragged.
@@ -253,8 +298,11 @@ void UOKCharacterController::TickMaterialEdits()
 	if(MaterialEdits.IsEmpty())return;
 	if(MaterialEditsOf!=SelectedIndex||MaterialEditsOutfit!=OutfitIndex){MaterialEdits.Reset();return;}
 	if(bPropertyBusy||bAppearanceBusy||bLoadInFlight||bAnimationPreparing)return;
-	const auto Edit=MaterialEdits[0];MaterialEdits.RemoveAt(0);
-	const FString Error=ApplyCardAction(TEXT("material_ui_apply"),{},{{TEXT("change"),MakeShared<FJsonValueObject>(Edit)},{TEXT("raw_card"),MakeShared<FJsonValueBoolean>(!bIndependentCards)}});
+	// What gathered while the last card was written goes into one card: hers together, a garment's (a load) by itself.
+	const auto Hers=[](const TSharedPtr<FJsonObject>& Edit){double Object=0;return Edit->TryGetNumberField(TEXT("object"),Object)&&int32(Object)==4;};
+	int32 Count=1;if(Hers(MaterialEdits[0]))while(Count<MaterialEdits.Num()&&Hers(MaterialEdits[Count]))++Count;
+	const TArray<TSharedPtr<FJsonObject>> Now(MaterialEdits.GetData(),Count);MaterialEdits.RemoveAt(0,Count);
+	const FString Error=WriteMaterialEdits(Now);
 	if(!Error.IsEmpty())ScreenNote(72,6.f,FColor::Orange,Error);
 }
 

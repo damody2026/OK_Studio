@@ -991,10 +991,12 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
   if let Some(metadata)=original_metadata(root,Path::new(text(&r,"cache")?),&bytes)?{blocks.insert("KKEx".into(),metadata);}
   if r["action"]=="material_ui"{return material_ui::catalog(root,card,outfit,&blocks);}
   if r["action"]=="material_ui_copy"{return material_ops::copy_snapshot(&blocks,outfit,&r["material"]);}
-  let patch=material_ui::apply(&bytes,blocks,outfit,&r["change"])?;
+  let (patch,refused)=material_ui::apply_all(&bytes,blocks,outfit,&r)?;
   let output=Path::new(text(&r,"output")?);
   if output.ok_exists(){return Err("材质输出已存在".into());}
-  return export_edited(root,&r,&patch,output);
+  let mut written=export_edited(root,&r,&patch,output)?;
+  if let Some(why)=refused{written["refused"]=json!(why);}
+  return Ok(written);
  }
  if text(&r,"action")?=="reset_face_preset"{
   let original=crate::gamefs::read(text(&r,"card")?).map_err(|e|e.to_string())?;

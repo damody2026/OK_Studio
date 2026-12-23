@@ -835,6 +835,8 @@ void ok_session_take_looks(OkSession* live, const OkSession* now, const int32_t*
 // off it; 1: the same, and her other looks are to be asked for once more after it.
 int32_t ok_session_head_fits(const OkSession* live, OkSession* now, int32_t face_only, char* err, int32_t err_cap);
 int32_t ok_session_head_keep(OkSession* now, char* err, int32_t err_cap);
+// The parts of her face and body drawn with the material Material Editor calls `name` (live_material.rs); how many there are.
+int32_t ok_session_live_material_parts(const OkSession* s, const char* name, int32_t* out, int32_t cap);
 int32_t ok_session_head_take(OkSession* live, OkSession* now, int32_t* gone, int32_t capacity, char* err, int32_t err_cap);
 int32_t ok_session_store_live_face(OkSession* s, const void* face, int32_t part, const uint8_t* png, int64_t length);
 /* The body page's live edits (src/live_body.rs, Docs/READER_LIVE_EDIT_BODY.md). A live body is freed by its taker and may be
