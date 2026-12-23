@@ -1,4 +1,4 @@
--- The body pages by hand: on every page a slider, a colour, a tile and a button, each with the real mouse. No load, no bar.
+-- The body pages by hand: on every page a slider, a colour, a tile and a button, each with the mouse inside the game (ui_mouse: the OS cursor is never moved). No load, no bar.
 --
 --   Tools\lua\lua.exe Tools\tests\reader_body_mouse.lua [--card <png>] [--sets kk,kks,classic] [--pages 體毛,指甲]
 --                                                       [--lane bodymouse] [--out <report.md>] [--reverse] [--keep]

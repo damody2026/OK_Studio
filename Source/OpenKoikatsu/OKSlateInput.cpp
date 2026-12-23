@@ -5,6 +5,8 @@
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Framework/Application/SlateUser.h"
+#include "GenericPlatform/ICursor.h"
 // winnls.h defines these as macros; in a unity file after a source that included the Windows headers they replaced
 // DreamGUI's constants of the same names (DreamUITextData.h: C2059). Hidden for its headers only.
 #pragma push_macro("HIGH_SURROGATE_START")
@@ -88,6 +90,47 @@ bool ToAbsolute(const FVector2D& Pixel,FVector2D& Out)
 TSet<FKey> GPressed;
 FVector2D GLastAbsolute=FVector2D::ZeroVector;
 
+// The cursor of this game alone. The operator's own mouse is never moved, shown, hidden or fenced in by a control channel
+// (2026-12-24: "stop moving my mouse"); Slate asks its user's cursor for all of that, so ours stands there meanwhile.
+class FGameCursor:public ICursor
+{
+public:
+	virtual FVector2D GetPosition()const override{return Position;}
+	virtual void SetPosition(const int32 X,const int32 Y)override{Position=FVector2D(X,Y);}
+	virtual void SetType(const EMouseCursor::Type InType)override{Type=InType;}
+	virtual EMouseCursor::Type GetType()const override{return Type;}
+	virtual void GetSize(int32& Width,int32& Height)const override{Width=Height=32;}
+	virtual void Show(bool)override{}
+	virtual void Lock(const RECT* const)override{}
+	virtual void SetTypeShape(EMouseCursor::Type,void*)override{}
+private:
+	FVector2D Position=FVector2D::ZeroVector;EMouseCursor::Type Type=EMouseCursor::Default;
+};
+// The user's cursor is protected: a derived class may name the two, and a pointer to them is one of FSlateUser's.
+struct FCursorOf:FSlateUser
+{
+	static TSharedPtr<ICursor> Get(const FSlateUser& User){return (User.*&FCursorOf::GetCursor)();}
+	static void Set(FSlateUser& User,const TSharedPtr<ICursor>& Cursor){(User.*&FCursorOf::OverrideCursor)(Cursor);}
+};
+double GLastUse=0;
+// Until ten seconds after the last of these events; then the window is the operator's mouse's again.
+void UseGameCursor()
+{
+	GLastUse=FPlatformTime::Seconds();
+	const TSharedPtr<FSlateUser> User=FSlateApplication::Get().GetCursorUser();
+	static TWeakPtr<ICursor> Ours;
+	if(!User||(Ours.IsValid()&&FCursorOf::Get(*User)==Ours.Pin()))return;
+	const TSharedPtr<ICursor> Own=FCursorOf::Get(*User);
+	const TSharedRef<FGameCursor> Mine=MakeShared<FGameCursor>();
+	Ours=Mine;FCursorOf::Set(*User,Mine);
+	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Own,Mine,Weak=TWeakPtr<FSlateUser>(User)](float)
+	{
+		if(!FSlateApplication::IsInitialized())return false;
+		if(!GPressed.IsEmpty()||FPlatformTime::Seconds()-GLastUse<10.)return true;
+		if(const auto At=Weak.Pin())if(FCursorOf::Get(*At)==Mine)FCursorOf::Set(*At,Own);
+		return false;
+	}),0.5f);
+}
 FPointerEvent Pointer(const FVector2D& Absolute,const FKey& Effecting,float Wheel=0.f)
 {
 	FSlateApplication& App=FSlateApplication::Get();
@@ -97,7 +140,7 @@ bool Move(const FVector2D& Pixel)
 {
 	FVector2D Absolute;if(!FSlateApplication::IsInitialized()||!ToAbsolute(Pixel,Absolute))return false;
 	FSlateApplication& App=FSlateApplication::Get();
-	App.SetCursorPos(Absolute);
+	UseGameCursor();App.SetCursorPos(Absolute);
 	const FPointerEvent Event=Pointer(Absolute,EKeys::Invalid);
 	App.ProcessMouseMoveEvent(Event);GLastAbsolute=Absolute;
 	return true;

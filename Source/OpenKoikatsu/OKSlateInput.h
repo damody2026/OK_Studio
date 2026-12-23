@@ -28,8 +28,8 @@ namespace OKSlateInput
 	// character. Off: the characters only (an IME's text, which has no keys).
 	void TypeText(const FString& Text,bool bKeyEvents);
 
-	// Pointer events at a point of the game viewport in its own pixels (a screenshot's pixels), moving the OS cursor there
-	// too. Button: EKeys::LeftMouseButton / RightMouseButton / MiddleMouseButton.
+	// Pointer events at a point of the game viewport in its own pixels (a screenshot's pixels). The OS cursor stays
+	// where the operator has it: the game has a cursor of its own meanwhile. Button: EKeys::LeftMouseButton / RightMouseButton / MiddleMouseButton.
 	bool MouseMove(const FVector2D& ViewportPixel);
 	bool MouseDown(const FVector2D& ViewportPixel,const FKey& Button);
 	bool MouseUp(const FVector2D& ViewportPixel,const FKey& Button);
