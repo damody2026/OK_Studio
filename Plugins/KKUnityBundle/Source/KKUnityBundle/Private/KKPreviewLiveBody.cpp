@@ -581,7 +581,7 @@ bool AKKPreviewActor::ReadLiveBody(FOKLiveBodyRead& Out)
 		for(const auto& Info:Infos){FLinearColor V;if(!Info.Name.ToString().StartsWith(TEXT("__OK_FaceFlat"))&&M->GetVectorParameterValue(Info,V))Out.Values.Add(Part+TEXT(" ")+Info.Name.ToString(),V);}
 		UTexture* Main=nullptr;
 		for(const FName& Name:BodyMainNames)if(M->GetTextureParameterValue(FMaterialParameterInfo(Name),Main)&&Cast<UTexture2D>(Main))break;
-		TArray<TPair<FString,UTexture*>> All={{FString::Printf(TEXT("part %d"),Index),Main}};
+		TArray<TPair<FString,UTexture*>> All={{FString::Printf(TEXT("part %d %s"),Index,View.name?UTF8_TO_TCHAR(View.name):TEXT("?")),Main}};
 		for(const FName& Slot:BodyOverNames){UTexture* Now=nullptr;if(M->GetTextureParameterValue(FMaterialParameterInfo(Slot),Now))All.Emplace(FString::Printf(TEXT("part %d %s"),Index,*Slot.ToString()),Now);}
 		for(const auto& One:All)
 		{

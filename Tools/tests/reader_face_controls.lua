@@ -57,6 +57,7 @@ local log = started:match('"log"%s*:%s*"([^"]+)"')
 pid = started:match('"pid"%s*:%s*(%d+)')
 if not log then io.write("the reader did not start:\n" .. started .. "\n"); os.exit(1) end
 log = log:gsub("\\\\", "/"); if not path.is_file(log) then log = path.abs(log) end
+log = require("ok.reader").own(log, call)
 io.write("log " .. log .. "\n")
 -- Only what was written since: a long run's log is tens of megabytes.
 local function size() local f = assert(io.open(log, "rb")); local n = f:seek("end"); f:close(); return n end

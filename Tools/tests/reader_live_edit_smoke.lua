@@ -57,6 +57,7 @@ pid = started:match('"pid"%s*:%s*(%d+)')
 if not log then io.write("the reader did not start:\n" .. started .. "\n"); os.exit(1) end
 log = log:gsub("\\\\", "/")
 if not path.is_file(log) then log = path.abs(log) end
+log = require("ok.reader").own(log, call)
 io.write("log " .. log .. "\n")
 
 local function read() local f = assert(io.open(log, "rb"), log); local s = f:read("a"); f:close(); return s end
