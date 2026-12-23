@@ -126,7 +126,7 @@ fn stage334_pattern_resolve_provenance() {
 }
 
 #[test]fn pattern_resolve_requires_coordinate_part_and_channel() {
-    let r=crate::card::ResolveInfo{mod_id:"mod".into(),slot:313,local_slot:100000001,property:"outfit2.ChaFileClothes.ClothesTopPattern3".into(),category_no:430,name:String::new(),migrated_from:None,slot_before_migration:None};
+    let r=crate::card::ResolveInfo{mod_id:"mod".into(),slot:313,local_slot:100000001,property:"outfit2.ChaFileClothes.ClothesTopPattern3".into(),category_no:430,name:String::new(),migrated_from:None,slot_before_migration:None, by_number: false};
     assert!(pattern_resolve_matches(&r,2,0,3,313));assert!(pattern_resolve_matches(&r,2,0,3,100000001));
     for (outfit,part,channel,id) in [(0,0,3,313),(2,1,3,313),(2,0,0,313),(2,0,3,32)] {assert!(!pattern_resolve_matches(&r,outfit,part,channel,id));}
 }
@@ -9703,6 +9703,11 @@ fn every_group_of_ids_is_in_one_list_with_the_property_a_card_stores() {
     // resolve stays on the one path that can do it. The reader's own entry does give `RWBY - YangXiaoLong` her
     // `cf_hair_b_113_00..03` instead of the default back hair -- that is measured end to end, not here.
     assert!(!bare.contains(&(101, 11)), "with no original card open, hair is not resolved");
+    // A conversion resolves it since 2026-12-23: the answer is recorded in the card (`okLt` "compat") and the replay takes it from there.
+    crate::oklib::while_converting(|| {
+        let bare: Vec<(i32, i32)> = card.bare_texture_slots().into_iter().map(|(c, id, _)| (c, id)).collect();
+        assert!(bare.contains(&(101, 11)) && bare.contains(&(123, 61)), "a conversion resolves hair and accessories: {bare:?}");
+    });
     {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/card.rs");
         let text = std::fs::read_to_string(&path).expect("card.rs");

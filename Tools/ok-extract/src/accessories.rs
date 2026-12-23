@@ -2542,7 +2542,7 @@ mod clothing_unlocker_rows {
         index.insert("kks.trial.clothes".to_string(), trial.clone());
         let resolve = |from: Option<&str>| crate::card::ResolveInfo { mod_id: "kks.backport.clothes".into(), slot: 307,
             local_slot: 0, property: "outfit0.ChaFileClothes.ClothesTop".into(), category_no: 105, name: String::new(),
-            migrated_from: from.map(str::to_owned), slot_before_migration: from.map(|_| 307) };
+            migrated_from: from.map(str::to_owned), slot_before_migration: from.map(|_| 307), by_number: false };
         let r = resolve(Some("kks.trial.clothes"));
         assert_eq!(unmigrated_placement(&r, &index), Some(("kks.trial.clothes".into(), 307, trial.clone())));
         let plain = resolve(None);

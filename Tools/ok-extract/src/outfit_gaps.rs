@@ -545,6 +545,8 @@ fn outfits_in(root: &Path, card: &Path, original: bool) -> Result<Vec<OutfitGaps
         // (extract_session_from_info): asked with those GUIDs too, an OK card has no answer and every mod item reads as
         // missing (拾光.png: kks.co_bra_00 in outfit 3).
         crate::mods::apply_strip_all_migrations(root, &mut info);
+        // As the open does: an id without a GUID is what the card's record (or the installation) says it is.
+        crate::mods::apply_compatibility_resolve(root, &mut info);
         let wanted: HashSet<String> = info.resolves.iter().map(|r| r.mod_id.clone()).collect();
         let index = if wanted.is_empty() { HashMap::new() } else { crate::mods::find_guids(&mods_dir, Some(&wanted)) };
         let mods = mod_lists(&mods_dir, &index, original);
@@ -687,7 +689,7 @@ mod tests {
             main_ab: "chara/etc.unity3d".into(), ..Default::default() });
         let resolve = crate::card::ResolveInfo { mod_id: "yamadamod.nohairB".into(), name: "nohairB".into(),
             property: "ChaFileHair.HairBack".into(), slot: 500, local_slot: 100029432, category_no: 101,
-            migrated_from: Some("enimaroah.TwilekHead".into()), slot_before_migration: Some(990) };
+            migrated_from: Some("enimaroah.TwilekHead".into()), slot_before_migration: Some(990), by_number: false };
         let card = CardInfo { hair_ids: [990, 0, 0, 0], resolves: vec![resolve], ..Default::default() };
         begin_card(0x5eed_0990);
         let found = of_outfit(&card, 0, &vanilla, &ChaListCatalog::default(), &HashMap::new());

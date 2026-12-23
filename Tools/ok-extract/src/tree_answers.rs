@@ -96,6 +96,12 @@ pub fn parse(card: &[u8]) -> Option<Arc<Table>> {
     parse_payload(crate::oklib::png_chunk(card, CHUNK)?).map(Arc::new)
 }
 
+/// An `okLt` payload of the card's answers of one kind alone; None when it has none.
+pub(crate) fn only(card: &[u8], kind: &str) -> Option<Vec<u8>> {
+    let table: Table = parse(card)?.iter().filter(|((k, _), _)| k == kind).map(|(k, v)| (k.clone(), v.clone())).collect();
+    if table.is_empty() { None } else { encode(table).ok() }
+}
+
 /// The answers in an `okLt` payload (what `end` returns, and what the chunk holds).
 pub(crate) fn parse_payload(chunk: &[u8]) -> Option<Table> {
     let raw = zstd::stream::decode_all(chunk).ok()?;

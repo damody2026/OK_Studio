@@ -1068,7 +1068,7 @@ mod taken_off_tests {
         vanilla.by_id.insert((412, 6), row(412, 6, "some/mod/pack_eyeline.unity3d"));    // a mod's own row
         let mods = ChaListCatalog::default();
         let card = |id: i32| CardInfo { resolves: vec![crate::card::ResolveInfo { mod_id: "8246asdf.GS_UpperEye".into(),
-            slot: id, local_slot: id, property: "ChaFileFace.eyelineUpId".into(), category_no: 412, name: "x".into(), migrated_from: None, slot_before_migration: None }],
+            slot: id, local_slot: id, property: "ChaFileFace.eyelineUpId".into(), category_no: 412, name: "x".into(), migrated_from: None, slot_before_migration: None, by_number: false }],
             ..Default::default() };
         let absent = std::collections::HashMap::new();
         // `guid_path` only counts an archive that is really there, so the "installed" case needs an existing file.

@@ -2473,7 +2473,7 @@ pub(crate) fn extract_session_from_info(
                     eprintln!("ok-extract: skip dummy accessory cat={} id={} guid={} {}", resolve.category_no, resolve.slot, resolve.mod_id, entry.name);
                     continue;
                 }
-                let source=crate::accessory_extract::Source {entry:entry.clone(),zip:zip_path.cloned(),
+                let source=crate::accessory_extract::Source {entry:if resolve.by_number {crate::accessory_extract::by_number(entry.clone())} else {entry.clone()},zip:zip_path.cloned(),
                     guid:Some(resolve.mod_id.clone()),category:resolve.category_no,id:resolve.slot,
                     property:resolve.property.clone(),display:if resolve.name.is_empty(){entry.name.clone()}else{resolve.name.clone()},missing_entry:false};
                 crate::accessory_extract::emit(game_root,card,outfit,&source,&context,out_dir,&mut parts,&mut session_parts,&mut seen_meshes,Some(&mut push_batch))?;

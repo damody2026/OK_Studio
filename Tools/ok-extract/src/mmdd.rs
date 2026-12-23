@@ -7089,7 +7089,7 @@ mod tests {
             card.resolves.push(crate::card::ResolveInfo {
                 mod_id: guid.into(), slot: id, local_slot: id,
                 property: format!("outfit0.ChaFileClothes.{}", crate::accessories::CLOTHES_PROP[7]),
-                category_no: 112, name: String::new(), migrated_from: None, slot_before_migration: None,
+                category_no: 112, name: String::new(), migrated_from: None, slot_before_migration: None, by_number: false
             });
         }
         card
