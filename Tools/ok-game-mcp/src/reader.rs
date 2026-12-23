@@ -15,7 +15,7 @@ pub fn tools() -> Vec<Value> {
     vec![
         t("reader_launch", "Start the card reader (Tools/run_card_reader_development.lua, what CardReaderDevelopment.cmd runs) and wait until its control channels answer (its UI channel and card reader mailbox in Saved/OKControl), then make it the game the tools act on. root: a package directory to run its staged OpenKoikatsu.exe (default this checkout: the editor build, rebuilt first when stale unless no_build). A package's reader registers its channels under THAT root, so set OK_ROOT to it -- for this launch and for every ui_*/reader_call that follows -- or they will look in the checkout and find nothing. card: a PNG to open; card_directory: the cards listed. lane: put -OKLane=<lane> on its command line (reader_stop finds it by that). extra: more arguments for the game itself (after --), e.g. [\"-LegacyReader\"] (the old UMG gallery; the DreamGUI screen is the default). env: environment variables for it. Returns pid, log, lane, seconds waited.",
           json!({"root": {"type": "string"}, "card": {"type": "string"}, "card_directory": {"type": "string"}, "lane": {"type": "string"}, "extra": {"type": "array", "items": {"type": "string"}}, "env": {"type": "object", "additionalProperties": {"type": "string"}}, "no_build": {"type": "boolean"}, "width": {"type": "integer"}, "height": {"type": "integer"}, "timeout_s": {"type": "number"}}), &[]),
-        t("reader_stop", "Stop card readers: by pid, or by lane (every game process whose command line has -OKLane=<lane>). Ends each process with Win32_Process.Terminate (taskkill can report success and leave it running) and waits until it is gone. Only game processes (UnrealEditor, OpenKoikatsu) are stopped.",
+        t("reader_stop", "Stop card readers: by pid, or by lane (every reader of this tree whose command line has -OKLane=<lane>). Another checkout's reader is never stopped: a pid of one is refused, one with the same lane is left running and listed in other_trees (a package's reader: call with OK_ROOT=<package>, as for reader_launch). Ends each process with Win32_Process.Terminate (taskkill can report success and leave it running) and waits until it is gone. Only game processes (UnrealEditor, OpenKoikatsu) are stopped.",
           json!({"pid": {"type": "integer"}, "lane": {"type": "string"}, "timeout_s": {"type": "number"}}), &[]),
     ]
 }
@@ -30,25 +30,6 @@ fn rand_tag() -> u64 {
 pub(crate) fn powershell(script: &str) -> Result<String> {
     let out = Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", script]).output().context("could not run powershell")?;
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
-}
-
-/// Game processes (pid, command line) whose command line carries -OKLane=<lane> as a whole argument.
-fn lane_pids(lane: &str) -> Result<Vec<u32>> {
-    let script = "Get-CimInstance Win32_Process | Where-Object { ($_.Name -like 'UnrealEditor*' -or $_.Name -like 'OpenKoikatsu*') -and $_.CommandLine } | ForEach-Object { [string]$_.ProcessId + \"`t\" + $_.CommandLine }";
-    let marker = format!("-OKLane={lane}");
-    Ok(powershell(script)?
-        .lines()
-        .filter_map(|l| {
-            let (pid, cmd) = l.split_once('\t')?;
-            cmd.split_whitespace().any(|a| a.trim_matches('"') == marker).then(|| pid.trim().parse().ok())?
-        })
-        .collect())
-}
-
-/// Whether the pid is a running game process (and not whatever Windows gave a dead game's pid to).
-fn is_game(pid: u32) -> Result<bool> {
-    let name = powershell(&format!("(Get-CimInstance Win32_Process -Filter \"ProcessId={pid}\").Name"))?.to_ascii_lowercase();
-    Ok(name.starts_with("unrealeditor") || name.starts_with("openkoikatsu"))
 }
 
 pub(crate) fn alive(pid: u32) -> bool {
@@ -70,7 +51,7 @@ pub fn launch(checkout: &Path, a: &Value) -> Result<Value> {
         if l.chars().any(|c| c.is_whitespace() || c == '"') {
             bail!("lane must be one word");
         }
-        let running = lane_pids(l)?;
+        let running = crate::tree::named(&root, &crate::tree::processes()?, None, Some(l))?.0;
         if !running.is_empty() {
             bail!("a reader with lane {l} already runs (pid {running:?}); reader_stop it first or pick another lane");
         }
@@ -156,26 +137,20 @@ pub fn launch(checkout: &Path, a: &Value) -> Result<Value> {
     }
 }
 
-pub fn stop(a: &Value) -> Result<Value> {
-    let mut pids: Vec<u32> = Vec::new();
-    if let Some(pid) = a["pid"].as_u64() {
-        let pid = pid as u32;
-        if !is_game(pid)? {
-            bail!("pid {pid} is not a running game process (UnrealEditor / OpenKoikatsu)");
-        }
-        pids.push(pid);
+/// Only readers of the tree at `root` (tree.rs): the other checkouts' have the same lanes.
+pub fn stop(root: &Path, a: &Value) -> Result<Value> {
+    let lane = a["lane"].as_str().filter(|s| !s.is_empty());
+    let pid = match &a["pid"] {
+        Value::Null => None,
+        v => Some(v.as_u64().and_then(|n| u32::try_from(n).ok()).with_context(|| format!("pid must be a number, got {v}"))?),
+    };
+    if pid.is_none() && lane.is_none() {
+        bail!("pid or lane is required");
     }
-    if let Some(lane) = a["lane"].as_str().filter(|s| !s.is_empty()) {
-        pids.extend(lane_pids(lane)?);
-    }
+    let (pids, others) = crate::tree::named(root, &crate::tree::processes()?, pid, lane)?;
     if pids.is_empty() {
-        if a["pid"].is_null() && a["lane"].is_null() {
-            bail!("pid or lane is required");
-        }
-        return Ok(json!({"stopped": [], "note": "no reader with that lane runs"}));
+        return Ok(json!({"stopped": [], "note": "no reader with that lane runs in this tree", "other_trees": others}));
     }
-    pids.sort_unstable();
-    pids.dedup();
     let list = pids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
     powershell(&format!(
         "foreach ($p in @({list})) {{ Get-CimInstance Win32_Process -Filter \"ProcessId=$p\" | Invoke-CimMethod -MethodName Terminate | Out-Null }}"
@@ -185,7 +160,7 @@ pub fn stop(a: &Value) -> Result<Value> {
     loop {
         let left: Vec<u32> = pids.iter().copied().filter(|p| alive(*p)).collect();
         if left.is_empty() {
-            return Ok(json!({"stopped": pids, "seconds": start.elapsed().as_secs_f64()}));
+            return Ok(json!({"stopped": pids, "other_trees": others, "seconds": start.elapsed().as_secs_f64()}));
         }
         if start.elapsed() > timeout {
             bail!("still running after Terminate: {left:?}");
