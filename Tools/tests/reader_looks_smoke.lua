@@ -150,7 +150,20 @@ local function run()
     check(noted ~= nil and noted:find("ready", 1, true) ~= nil, "what she goes back to is ready behind the page", (text:match("OK plain looks: [^\r\n]+") or "nothing said") .. "; " .. (text:match("OK plain looks: made in [^\r\n]+") or ""))
     -- One edit: on her within two frames (`now`), and her looks made behind it find nothing to put right.
     local tally = { sent = 0, once = 0, late = 0, right = 0, unused = 0 }
+    -- What every picture of her face holds, by its contents ("cf_o_face _MainTex 1024x1024 ... crc crc crc").
+    local function digest()
+      local at = #read(); exec("ok.LiveEdit digest")
+      local s = wait_for(at, { "OK live edit digest: same=%d lines=%d+[^\n]*\n.-\n%[%d%d%d%d" }, 10)
+      local lines = {}
+      for line in (s:match("OK live edit digest: same=%d lines=%d+[^\n]*\n(.*)") or ""):gmatch("[^\r\n]+") do
+        local name = line:match("^(cf_%S+ %S+) %d+x%d+ "); if not name then break end
+        lines[name] = (lines[name] or "") .. line:match("^%S+ %S+ (.*)") .. ";"
+      end
+      return lines
+    end
     local function edit(row, value, now, optional)
+      local of_face = row:match("^texture|cf_m_face_00|(%w+)|")
+      local before = now and of_face and digest()
       local at = #read()
       exec("ok.MaterialEdit " .. row .. "|" .. value)
       local s = wait_for(at, { "OK looks shown: [^\n]*\n", "OK load3d card=", "OK material edit: no such row" }, 30)
@@ -159,7 +172,13 @@ local function run()
       local moved, pictures = s:match("moved:([^\r\n]*)") or "", s:match("pictures:(.-) moved:") or ""
       -- The first edit of an OK card's material reads her base picture from the installation instead of the card's pack: another
       -- object of the same picture, whatever was edited. A row that is a picture is asked about pictures; those come after the others.
-      if row:find("^texture") then moved = moved .. pictures elseif pictures:find("%S") then io.write("      " .. row .. ": read anew:" .. pictures .. "\n") end
+      if before and pictures:find("%S") then
+        -- Another object of a picture is the same picture when it holds the same: only the row's own may hold something else.
+        local after, others, seen = digest(), "", 0
+        for name, was in pairs(before) do seen = seen + 1; if after[name] ~= was and not name:lower():find(" _" .. of_face:lower(), 1, true) then others = others .. " " .. name end end
+        check(seen > 3 and others == "", row .. ": no other picture of her face holds anything else", seen .. " looked at, changed:" .. (others == "" and " none" or others))
+        moved = moved .. (" " .. pictures .. " "):gsub(" _MainTex%f[ ]", "")
+      elseif row:find("^texture") then moved = moved .. pictures elseif pictures:find("%S") then io.write("      " .. row .. ": read anew:" .. pictures .. "\n") end
       tally.sent = tally.sent + 1
       if s:find("OK load3d card=", 1, true) or not s:find("OK looks shown", 1, true) then check(false, row .. " = " .. value .. ": no load", s:match("she is loaded instead ([^\r\n]+)") or s:match("no such row") or "no answer"); wait_for(at, { "OK load3d result" }, 60); return end
       if not now then io.write(("      %s = %s: %s ms\n"):format(row, path.name(value), s:match("total=(%d+) ms") or "?")); return s end
@@ -175,6 +194,22 @@ local function run()
     end
     check(tally.once > 0 and tally.late == 0, "a reset is on her at once", ("%d rows, %d at once, %d late, %d her program does not use"):format(tally.sent, tally.once, tally.late, tally.unused))
     if not reverse then
+      -- A keyword her program has no variant for: the card keeps it, nothing is read again (the full open at the end is the same).
+      local asked = 0
+      for _, material in ipairs { "cf_m_face_00", "cf_m_body" } do
+        for _, name in ipairs { "ALPHA_A_ON", "ALPHA_B_ON", "LINETEXON_ON", "NIP_ON", "USELIGHTCOLORSPECULAR_ON" } do
+          local at = #read()
+          exec("ok.MaterialEdit keyword|" .. material .. "|" .. name .. "|0|1")
+          local s = wait_for(at, { "OK looks shown: [^\n]*\n", "OK load3d card=", "OK material edit: no such row", "OK material edit: being read" }, 30)
+          if not s:find("no such row", 1, true) then
+            asked = asked + 1
+            fs.sleep(1.5); s = read():sub(at + 1)
+            check(s:find("in the card only", 1, true) ~= nil and not s:find("LOOKS open steps", 1, true) and not s:find("OK load3d card=", 1, true), "keyword " .. material .. " " .. name .. ": in the card only", s:match("OK looks shown: ([^\r\n]+)") or "nothing said")
+          end
+          fs.sleep(0.5)
+        end
+      end
+      check(asked > 0, "a keyword was there to be asked", tostring(asked))
       -- A picture put on, and off again.
       local png = path.abs("Saved/Reports/reset-smoke.png")
       if not path.is_file(png) then call("ui_screenshot", { ui = false }); local shot = call("ui_screenshot", { ui = false }):match('[A-Za-z]:[^"%c]+%.png'); local f = assert(io.open((shot:gsub("\\\\", "/")), "rb")); local b = f:read("a"); f:close(); f = assert(io.open(png, "wb")); f:write(b); f:close() end
