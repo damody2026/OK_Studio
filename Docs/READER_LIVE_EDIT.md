@@ -80,11 +80,19 @@
 
 - 臉與身體的數值、顏色：當幀直接寫到她身上的材質，卡片在背景存（`ShowMaterialEdit` → `AKKPreviewActor::SetLiveMaterial` → `live_material.rs` 找部件）。拖滑桿、拖調色盤途中也跟著變，放開才存。存好後照舊讀一次外觀，以它為準；`OK looks taken: … moved:` 列出它還更正了什麼，正常是空的。
 - 一個參數存的是原值還是線性顏色，由現在的值和卡片的值對出來；兩者都對不上（開卡時另外算過）就不猜，等外觀讀好才變，log 有 `OK live material: … waits for an open`。著色程式不用的參數本來就不會變。`_liquidftop`、`_liquidfbot`、`_liquidbtop`、`_liquidbbot`、`_liquidface` 是當下的狀態，卡片的值從不顯示。
-- 重設：當幀回到「卡片沒有這條記錄時」的值，也就是頁面上次列出它時的值，欄位的 `saved` 為 false 才算（`NoteMaterialBase`；記錄的值可以剛好等於原值，不能用相等來判斷）。記錄是卡片自帶的就不知道，等外觀讀好才變；不能拿記錄裡的 `ValueOriginal` 頂替，那是製作者當時的值（`C050` 的 `SpecularPower` 記著 0.458，這裡開卡是 0.094）。
+- 重設：當幀回到「卡片沒有這條記錄時」的值，也就是頁面上次列出它時的值，欄位的 `saved` 為 false 才算（`NoteMaterialBase`；記錄的值可以剛好等於原值，不能用相等來判斷）。記錄是卡片自帶的，用下一條那份底稿；不能拿記錄裡的 `ValueOriginal` 頂替，那是製作者當時的值（`C050` 的 `SpecularPower` 記著 0.458，這裡開卡是 0.094）。
+- **沒有記錄的她**（`KKPreviewPlainLooks.cpp`）：打開材質頁後，背景把卡片裡她自己的 Material Editor 記錄全部拿掉，讀一次外觀（約 1.4 秒），記下她每個材質的數值與貼圖，不換上去。之後重設一列、清除一張貼圖，就是把那一個值換回來，當幀到位。log：`OK plain looks: ready` 或 `none (原因)`。
+  - 透明遮罩（`_AlphaMask`、`_alpha_a`、`_alpha_b`、`_Alpha`）的記錄留著不拿掉：拿掉後臉的混合方式會變（`C050`），整份就比不了。這幾列的重設等外觀讀好才變。
+  - 多留的貼圖有上限：低記憶體 48 MB，平常 256 MB；超過的不留，那幾張等外觀。
+  - 換膚色、換款式、換著色程式、複製材質層之後，底稿作廢，閒下來再做一次。還沒做好就按，走原來的背景路。
 - 正在寫的、寫好但外觀還沒換上的改動記在 `MaterialWriting`，較早的外觀換上時再蓋回去，畫面不會跳回舊值。
 - 排隊的改動一次寫進一張卡（`material_ui_apply` 的 `changes`），其中一項寫不進去不影響其他項。寫卡失敗時，畫面退回卡片的樣子。
 - `_alpha_a`、`_alpha_b`、`_MainTex_ST`、名字有 `Shadow` 的參數，換外觀不帶過去（由穿脫狀態與場景掌管），`moved:` 看不到它們，要靠完整重開比對。
-- 貼圖、關鍵字、渲染佇列、渲染器狀態、著色程式、混合方式、複製材質層：背景讀好再換上。
+- 渲染設定（`SetLiveRenderer`）：顯示、只投影、重算法線、畫面外更新都是元件或形變層的事，當幀改。接收陰影對皮膚沒有作用。開卡時就帶著重算法線的部件，網格是照它做的，關掉要等外觀。
+  - 臉與身體的「關掉顯示」「只投影」以前完整開卡也沒讀（衣服、頭髮、配件有），2026-12-23 補上。原作（`KKS_MaterialEditor` 3.4.3）直接寫 `renderer.enabled`，只碰 `BodyParts` 名單。280 個卡片檔裡 20 個受影響，都是卡片自己關的（鼻線、眼線、眼白、牙齒、舌頭；自訂頭有自己的），沒有「只投影」。掃描：`parts_the_cards_put_away`。
+- 關鍵字：沒有東西照它畫的，只存卡，不重讀外觀（`OKKeywordsUnseen`；log `in the card only`）。查過編譯變體：原作 `Koikano/main_skin`、`Shader Forge/main_skin`、`toon_eyew_lod0`，xukmi `SkinPlus`、`SkinPlusTess`、`EyePlus`、`EyeWPlus`、`MainAlphaPlus`，KKUSSalpha 都沒有對應的變體。`Koikano/main_eye`、`Koikano/main_eyew` 不在查過的兩個資源包裡，沒查到。
+  - KKUTS 有兩種變體沒移植：`EMISSIVE_ANIMATION`（會動的自發光）與 `OUTLINE_POS`（沿位置描邊）。找不到用它的卡：280 張完整開過第 0 套，24 張有 KKUTS 材質，沒有一張開著；遊戲 `chara`、`coordinate` 約一萬個檔只看卡片記錄，也沒有。所以不移植；掃描：`cards_drawn_with_the_other_kkuts_variants`（`OK_OPEN=1` 連模組材質自帶的一起看）。
+- 指派新貼圖、渲染佇列、著色程式、混合方式、複製材質層：背景讀好再換上，畫面不停。
 - 換著色程式、換混合方式也不載入：身體直接換材質，臉走換頭型。上衣裁過身體時（`body_cut`），不論什麼程式都畫成遮罩，和完整開卡相同。
 - 新程式不畫描邊時把她那層收起來，要畫時再顯示。透明排序在元件上，跟著材質一起帶過去。
 - 前一項還沒寫完就改下一項：排隊，同一項只留最新的值（`ApplyMaterialEdit`）。以前直接丟掉，只閃一行「Busy」。
