@@ -143,6 +143,13 @@ namespace
 
 	bool UnpackArray(FCursor& C, uint32 Count, FKKMsgValue& Out, FString& Err)
 	{
+		// Every item takes a byte at least. A length prefix tried as a value (UnpackMapish) can read as an array of hundreds of
+		// millions: one card reserved 4.6 GB here for a moment each time it was opened (2026-12-23).
+		if (Count > static_cast<uint64>(C.End - C.Ptr))
+		{
+			Err = TEXT("msgpack array count exceeds remaining data");
+			return false;
+		}
 		Out.Kind = EKKMsgKind::Array;
 		Out.Array.Reserve(static_cast<int32>(Count));
 		for (uint32 i = 0; i < Count; ++i)

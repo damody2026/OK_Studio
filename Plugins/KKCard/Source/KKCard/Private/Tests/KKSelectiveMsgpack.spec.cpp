@@ -35,6 +35,10 @@ bool FKKSelectiveMsgpackTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("deep skipped arrays are iterative"),UnpackMsgpackSelectedMap(Deep.GetData(),Deep.Num(),Keys,Result,Error));
     TArray<uint8> Overflow=Prefix;Overflow.Append({0xdd,255,255,255,255});
     TestFalse(TEXT("oversized array count rejected"),UnpackMsgpackSelectedMap(Overflow.GetData(),Overflow.Num(),Keys,Result,Error));
+    // The full parser too, and before it sets anything aside: a length prefix tried as a value reads like this (UnpackMapish).
+    const TArray<uint8> Claims={0xdd,0,0x10,0,0,1,2,3};FKKMsgValue Claimed;
+    TestFalse(TEXT("an array larger than the data rejected"),UnpackMsgpack(Claims.GetData(),Claims.Num(),Claimed,Error));
+    TestEqual(TEXT("nothing set aside for it"),int64(Claimed.Array.GetAllocatedSize()),int64(0));
     TArray<uint8> Trailing=Prefix;Trailing.Append({0,0});
     TestFalse(TEXT("trailing data rejected"),UnpackMsgpackSelectedMap(Trailing.GetData(),Trailing.Num(),Keys,Result,Error));
     const TArray<uint8> Duplicate={0x82,0xa4,'k','e','e','p',42,0xa4,'k','e','e','p',43};

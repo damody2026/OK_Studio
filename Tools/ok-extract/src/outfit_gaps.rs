@@ -545,6 +545,9 @@ fn outfits_in(root: &Path, card: &Path, original: bool) -> Result<Vec<OutfitGaps
         // (extract_session_from_info): asked with those GUIDs too, an OK card has no answer and every mod item reads as
         // missing (拾光.png: kks.co_bra_00 in outfit 3).
         crate::mods::apply_strip_all_migrations(root, &mut info);
+        // And it finds the mod of an item stored as a bare id: without it nine worn items of KK_103523's outfit 4 read as
+        // missing.
+        if original { crate::mods::apply_compatibility_resolve(root, &mut info); }
         let wanted: HashSet<String> = info.resolves.iter().map(|r| r.mod_id.clone()).collect();
         let index = if wanted.is_empty() { HashMap::new() } else { crate::mods::find_guids(&mods_dir, Some(&wanted)) };
         let mods = mod_lists(&mods_dir, &index, original);
@@ -607,6 +610,7 @@ mod tests {
         use std::sync::atomic::Ordering::Relaxed;
         let game = crate::test_support::game();
         let cards = listed(usize::MAX);
+        crate::modsindex::prepare_installation(&game.join("mods"), false).expect("the installation's index");
         let (mut walks, mut other, mut lacking, mut compared, mut ms) = (0, Vec::new(), 0, 0, 0u128);
         for (n, card) in cards.iter().enumerate() {
             let (before, t) = (crate::mods::INSTALLATION_WALKS.load(Relaxed), std::time::Instant::now());
