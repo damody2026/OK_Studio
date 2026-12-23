@@ -2527,6 +2527,12 @@ pub(crate) fn open_test_card(card: &Path, outfit: i32) -> Result<crate::session:
         std::env::set_var("OK_BASE_LIBRARY", Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/IndependentResources/base_v1"));
     }
     if crate::portable::png_snapshot(&std::fs::read(card).map_err(|e| e.to_string())?)?.1.is_some() { return crate::portable::load_outfit(card, outfit); }
+    // Tests run beside each other: an original card's open (or a test standing in for one) puts a view of the mods up for
+    // the whole process, and an OK card opening under it is refused the archives of its own pack -- her hair was gone and
+    // the dye test red, once in many full runs (2026-12-23). So the two take turns here.
+    #[cfg(test)]
+    let _turn = (std::env::var_os("OK_TEST_NO_TURNS").is_none() && !holds_original_open() && !holds_library()
+        && std::fs::read(card).is_ok_and(|b| png_has_chunk(&b, CARD_CHUNK))).then(lock_original_open);
     let mut session = crate::session::open(&root_for_card(Path::new(""), Some(card)), Some(card), outfit)?;
     // The game shapes a session after opening it (portable::load does so itself).
     if session.body_shaped.is_none() { let body = session.shape_body.clone(); let face = session.shape_face.clone(); session.apply_shape(&body, &face); }

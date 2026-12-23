@@ -82,7 +82,7 @@ fn overlays(path: &str, outfit: i32, worn: &[(i32, usize, u32)]) -> Result<Kind,
     let card = crate::card::parse_card_bytes(&crate::gamefs::read(path).map_err(|e| e.to_string())?, outfit).map_err(|e| e.to_string())?;
     let now = crate::live_body::overlay_marks(&card, outfit);
     let changed: Vec<i32> = now.iter().filter(|m| !worn.contains(m)).chain(worn.iter().filter(|m| !now.contains(m))).map(|m| m.0).collect();
-    if changed.iter().any(|kind| *kind > 4) { return Err(format!("overlays of the eyes changed: {changed:?}")); }	// 2 and 4: her face's, live_kind.rs
+    // 2, 4 and those of the eyes are her face's (live_kind.rs).
     let layer = |kind| crate::clothes_texture::ksox_overlay_png(&card, outfit, kind);
     let what = if !changed.iter().any(|kind| matches!(kind, 1 | 3)) { What::Nothing } else { What::Overlays([layer(3), layer(1)]) };
     Ok(Kind { overlays: now, uncovers: [false; 2], what: Arc::new(what), bounds: None, mask: None })

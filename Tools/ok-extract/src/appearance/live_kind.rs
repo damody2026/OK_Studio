@@ -28,10 +28,11 @@ pub(crate) fn read(root: &Path, cache: &Path, target: &str, key: &str, from: &Fr
     if let Some(outfit) = target.strip_prefix("overlays:") {
         let outfit = outfit.parse().map_err(|_| "no such outfit")?;
         let card = crate::card::parse_card_bytes(&crate::gamefs::read(key).map_err(|e| e.to_string())?, outfit).map_err(|e| e.to_string())?;
-        return Ok(Arc::new(Kind { target: target.into(), what: What::Overlays([4, 2].map(|kind| crate::clothes_texture::ksox_overlay_png(&card, outfit, kind))) }));
+        return Ok(Arc::new(Kind { target: target.into(), what: What::Overlays([4, 2].map(|kind| crate::clothes_texture::ksox_overlay_png(&card, outfit, kind)),
+            [[7, 8], [9, 10]].map(|eye| eye.map(|kind| crate::clothes_texture::ksox_overlay_png(&card, outfit, kind).map(Arc::new)))) }));
     }
     let t = targets().into_iter().find(|t| t.key == target).ok_or("unknown appearance target")?;
-    if !matches!(t.category, 7 | 8 | 401..=406 | 412 | 413 | 415) || t.section != "face" { return Err(format!("{target} is not a kind the face can show live")); }
+    if !matches!(t.category, 7 | 8 | 401..=415) || t.section != "face" { return Err(format!("{target} is not a kind the face can show live")); }
     let began = std::time::Instant::now();
     // Reading for no open: an original card's open beside this one must not decide what the library answers.
     let _no_open = crate::oklib::library_reads_of_no_open();
@@ -93,10 +94,40 @@ fn what(root: &Path, t: &Target, entry: Option<&ListEntry>, head: i32) -> Result
             What::Over(at, match entry.filter(|e| named(e, column)) {
                 Some(entry) => {
                     let (png, settings) = crate::catalog_textures::display_texture(root, entry, column).ok_or("the kind's texture does not read")?;
-                    Some(Arc::new(Over { png, settings: settings.ok_or("the kind's texture has no sampling of its own")? }))
+                    Some(Arc::new(Over::new(png, settings.ok_or("the kind's texture has no sampling of its own")?)))
                 }
                 None => None,
             })
+        }
+        // As `head_body.rs` reads each of them for an open.
+        407 | 408 => {
+            let entry = entry.ok_or("no such row")?;
+            let names = crate::head_body::detail_names(entry, &[if t.category == 407 { "EyeWhiteTex" } else { "EyeTex" }], false, head);
+            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            if refs.is_empty() { return Err("the row names no texture".into()); }
+            let (png, flip, space) = crate::catalog_textures::runtime_row_source_with_color_space(root, entry, &entry.main_ab, &refs)
+                .or_else(|| crate::png_from_list_entry(root, entry, &refs, &[], &[]).map(|png| { let space = crate::face_texture::face_base_color_space(root, Some(entry), &names[0], &png); (png, false, space) }))
+                .ok_or("the row names no texture that reads")?;
+            let linear = space == Some(0);
+            if t.category == 407 { What::Thin(vec![Some(Arc::new(Thin::white(png, linear, flip)))]) }
+            else { What::Pupil(usize::from(t.key.ends_with('1')), Arc::new(if flip { crate::flip_runtime_blit_v(png) } else { png }), linear) }
+        }
+        409 => What::Gradient(usize::from(t.key.ends_with('1')), entry.filter(|e| e.id != 0).and_then(|e| crate::catalog_textures::gradient_of(root, e)).map(Arc::new)),
+        410 | 411 => {
+            let (at, column) = if t.category == 410 { (0, "EyeHiUpTex") } else { (1, "EyeHiDownTex") };
+            let name = entry.map(|e| e.info(column)).filter(|n| !n.is_empty() && n != "0");
+            let png = match (entry, &name) { (Some(entry), Some(name)) => Some(crate::png_from_list_entry(root, entry, &[name], &[], &[]).as_deref().and_then(crate::flip_png_v)
+                .ok_or("the kind's texture does not read")?), _ => None };
+            What::Highlight(at, png.map(|png| Arc::new(Over { png, settings: [1, 1, 1, 1, 0], said: None })))
+        }
+        414 => {
+            let entry = entry.ok_or("no such row")?;
+            let names = crate::head_body::detail_names(entry, &["NoseTex"], false, head);
+            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            // The list's explicit "none" draws nothing.
+            let png = if refs.is_empty() || entry.main_ab.is_empty() || entry.main_ab == "0" { crate::unity::solid_png([0.; 4], 8, 8) }
+                else { crate::png_from_list_entry(root, entry, &refs, &[], &[]).map(|png| crate::flip_png_v(&png).unwrap_or(png)) };
+            What::Thin(vec![Some(Arc::new(Thin::picture(png.ok_or("the row names no texture that reads")?)))])
         }
         _ => {
             let entry = entry.ok_or("no such row")?;

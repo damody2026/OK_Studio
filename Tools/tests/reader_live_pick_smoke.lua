@@ -9,8 +9,8 @@
 -- one, and n again -- read already, so on screen within 2 frames. "None" too where the list has it. Then every texture of
 -- her face and thin parts (main, lip, eyeshadow: size, mips, sampling, pixels of three mips) must be the same after the
 -- working card is opened again; the comparison is asked to tell two faces apart first.
--- A target the card cannot show live (Material Editor holds the picture: the pick takes it off) goes to the looks path
--- (OKGalleryLooks.cpp) once and is live from there on. Her model is never loaded again by any of them. --reverse: ok.LiveFace.Hold 1 draws nothing; right only when the checks FAIL.
+-- A place Material Editor's texture lies over is live too: what is under it is read behind the picture. Then what has no tile:
+-- the eyes' overlays laid on and taken off, one eye copied to the other, her double teeth. Her model is never loaded again. --reverse: ok.LiveFace.Hold 1 draws nothing; right only when the checks FAIL.
 local ok = require "ok"
 local proc, path, json = require "ok.proc", require "ok.path", ok.json
 local fs = require "okfs"
@@ -23,8 +23,13 @@ for _, a in ipairs(arg) do if a == "--reverse" then reverse = true elseif a == "
 local TARGETS = {
   { "cheek", true, true }, { "facepaint0", true, true }, { "facepaint1", true, true }, { "mole", true, true }, { "lipline", true, true },
   { "lip", true, true }, { "eyeshadow", true, true }, { "facepaint_layout0", true }, { "facepaint_layout1", true }, { "mole_layout", true },
-  { "eyebrow", false }, { "eyeline_up", false }, { "eyeline_down", false },
+  { "eyebrow", true }, { "eyeline_up", true }, { "eyeline_down", true }, { "eye_white", true }, { "pupil0", true }, { "pupil1", true },
+  { "gradation0", true }, { "gradation1", true }, { "eye_hi_up", true }, { "eye_hi_down", true },
+  { "nose", false },  -- its line's material follows how opaque the picture is: another sort goes through her looks once
 }
+local only = ok.args.value(arg, "--only", "")  -- some of them, comma separated
+if only ~= "" then local some = {}; for _, t in ipairs(TARGETS) do if ("," .. only .. ","):find("," .. t[1] .. ",", 1, true) then some[#some + 1] = t end end; TARGETS = some end
+local overlay = path.abs(ok.args.value(arg, "--overlay", "Saved/Reports/reader-face-overlay.png"))
 local MCP = path.abs("Tools/ok-game-mcp/target/release/ok-game-mcp.exe"):gsub("/", "\\")
 local pid  -- the reader's: said to every call, which otherwise looks for the game first (seconds each)
 local function call(tool, payload)
@@ -76,25 +81,27 @@ local function settle(at)  -- a pick the face could not show itself: until her l
 end
 -- A layer whose colour is clear shows no kind at all: its colour is made opaque first, live.
 local OPAQUE = { cheek = "face.baseMakeup.cheekColor.3", facepaint0 = "face.baseMakeup.paintColor.0.3", facepaint1 = "face.baseMakeup.paintColor.1.3",
+  gradation0 = "face.pupil.0.gradBlend", gradation1 = "face.pupil.1.gradBlend",
   mole = "face.moleColor.3", lipline = "face.lipLineColor.3" }
 -- The digest's own lines (wait_for: until they are all there).
-local LINES = "digest[^\n]*\n" .. ("cf_o_[^\n]*\n"):rep(4)
+local LINES = "digest[^\n]*\n" .. ("cf_o[^\n]*\n"):rep(8)
 local function digest()
   local at = mark(); exec("ok.LiveEdit digest")
   local text = wait_for(at, LINES, 20)
   local rows = {}
-  for row in text:gmatch("cf_o_[^\r\n]+") do rows[#rows + 1] = row end
+  for row in text:gmatch("cf_o[^\r\n]+") do rows[#rows + 1] = row end
   return table.concat(rows, "\n")
 end
 local function run()
   local loaded = ""
   for _ = 1, 240 do
     loaded = call("reader_call", { action = "load", path = card })
-    if loaded:find('"card"', 1, true) or not loaded:find("busy", 1, true) then break end
+    if loaded:find('"card"', 1, true) or not (loaded:find("busy", 1, true) or loaded:find("stale", 1, true)) then break end
     fs.sleep(0.5)
   end
   check(loaded:find('"card"', 1, true) ~= nil, "the card opens", loaded:sub(1, 160))
   exec("t.MaxFPS 60")
+  exec("log LogOkExtract Warning")  -- every line of it is written at once here (10 ms each): frames would be the log's
   exec("ok.LiveFace.Hold " .. (reverse and 1 or 0))
   local listed = false
   for _ = 1, 60 do
@@ -128,18 +135,44 @@ local function run()
         local before = digest()
         local list = t[3] and { second, 3, 0, second, 3 } or { second, 3, second, 3 }
         for i, n in ipairs(list) do
+          local from_here = mark()
           local h, f, _, again = pick(target, n)
+          if h == "old" and not must and settle(from_here) then h, f = "live", 0 end  -- the nose line's other material
           if again then firsts[#firsts + 1] = select(3, h, f, _) or 0 else repeats = repeats + 1; worst = math.max(worst, f or 99) end
           all = all and h == "live"
           if i == 1 then changed = digest() ~= before end
         end
-        check(changed, target .. ": the other kind is another picture on her face")
+        -- Under an overlay that hides it (C003) another kind is no other picture; then the reopened card has the word.
+        if changed or card:find("C050.png", 1, true) then check(changed, target .. ": the other kind is another picture on her face")
+        else io.write("--    " .. target .. ": the other kind looks the same on this card\n") end
         check(all and worst <= 2, target .. ": a kind read already is on screen within 2 frames", "worst " .. worst)
       elseif reverse then return end
     end
   end
   table.sort(firsts)
   if #firsts > 0 then io.write(("      first clicks: %d, median %.0f ms, longest %.0f ms; repeats: %d\n"):format(#firsts, firsts[(#firsts + 1) // 2], firsts[#firsts], repeats)) end
+  -- What has no tile of its own. Each has to be another picture (the teeth: another part) and within two frames of being known.
+  local function act(what, command, write)
+    fs.sleep(1.5)
+    local before, at = digest(), nil
+    at = mark(); exec("ok.LiveEdit " .. command)
+    local text = wait_for(at, SHOWN, 15)
+    local frames, ms = text:match(SHOWN)
+    check(frames and not text:find("OK looks", 1, true) and not text:find("live=0", 1, true) and (write or tonumber(frames) <= 2), what .. ": on her without her looks made again",
+      ("%s frames, %s ms"):format(frames or "?", ms or "?"))
+    if not command:find("tooth", 1, true) then check(digest() ~= before, what .. ": another picture") end
+    wait_for(at, write and "Eye overlay" or "values saved to the working card", 15)
+  end
+  if only == "" or only:find("overlay", 1, true) then
+    if path.is_file(overlay) then
+      for _, n in ipairs({ 7, 10, 2 }) do act("overlay " .. n .. " laid on", ("overlay %d %s"):format(n, overlay), true) end
+      act("overlay 7 taken off", "overlay 7 -", true)
+    else check(false, "an overlay picture to lay on (--overlay)", overlay) end
+    exec("ok.LiveEdit pick pupil1 9"); fs.sleep(2)
+    act("the left eye copied to the right", "copy 0")
+    act("her double teeth shown", "tooth 1")
+    fs.sleep(2)
+  end
   -- Three clicks before the first is read: only the last is worn, and nothing waits for the ones it replaced.
   fs.sleep(2); from = mark()
   exec("ok.LiveEdit pick eyeshadow 7 8 9")
@@ -157,6 +190,7 @@ local function run()
   check(not read():find("not saved to the working card", 1, true), "no save failed")
   check(not read():sub(from0 + 1):find("OK load3d card=", 1, true), "her model was never loaded again")
   at = mark(); exec("ok.LiveEdit digest keep"); local kept = wait_for(at, LINES, 20)
+  at = mark(); exec("ok.LiveEdit keep"); wait_for(at, "OK live edit keep: ", 30)
   at = mark(); exec("ok.LiveEdit reopen")
   local _, opened = wait_for(at, "OK live edit reopen: done", 120)
   check(opened, "the working card opens again")
@@ -164,6 +198,10 @@ local function run()
   local text = wait_for(at, LINES, 20)
   local same = text:find("digest: same=1", 1, true) ~= nil
   check(same, "opened again, every texture of her face is the live one's", text:match("lines=%d+"))
+  at = mark(); exec("ok.LiveEdit diff")
+  local diff = wait_for(at, "OK live edit diff: [^\n]*\n", 40)
+  check(diff:find("diff: max_error=0 [^\n]-values=0 of %d+ unmatched=0") ~= nil, "and so is every picture and value of her head and body", diff:match("OK live edit diff: ([^\r\n]*)"))
+  if not diff:find("max_error=0", 1, true) or not diff:find("values=0 of", 1, true) or not diff:find("unmatched=0", 1, true) then io.write(diff) end
   if not same then io.write("live:\n" .. kept .. "\nopened again:\n" .. text .. "\n") end
 end
 local good, why = xpcall(run, debug.traceback)

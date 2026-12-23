@@ -45,7 +45,7 @@ void UOKReaderScreen::BuildPupilCopyButtons(UDreamWidget* Page)
 	{
 		MakeOwnButton(Into,Text,[Weak,From]()
 		{
-			if(!Weak.IsValid())return;
+			if(!Weak.IsValid()||Weak->TryLiveEyeCopy(From))return;
 			auto Entry=MakeShared<FJsonObject>();Entry->SetStringField(TEXT("op"),TEXT("eye_copy"));Entry->SetNumberField(TEXT("from"),From);
 			const TArray<TSharedPtr<FJsonValue>> Ops={MakeShared<FJsonValueObject>(Entry)};
 			const FString Refused=OKReaderUi::Active().Style.MakerFace()
@@ -408,7 +408,7 @@ void UOKReaderScreen::BuildMakerDoubleTooth(UDreamWidget* Page)
 	const TWeakObjectPtr<UOKCharacterController> Weak(Owner);
 	if(auto* Toggle=MakeOwnToggle(Page,OKReaderT(TEXT("reader.prop.doubleTooth")),bValue,[Weak,Key](bool bOn)
 	{
-		if(!Weak.IsValid())return;
+		if(!Weak.IsValid()||Weak->LiveBodyRow(Key,MakeShared<FJsonValueBoolean>(bOn)))return;
 		auto Edit=MakeShared<FJsonObject>();
 		Edit->SetStringField(TEXT("key"),Key);
 		Edit->SetBoolField(TEXT("value"),bOn);
@@ -495,7 +495,7 @@ void UOKReaderScreen::BuildMakerEyePage(UDreamWidget* Page)
 						if(L&&R&&(L->GetStringField(TEXT("guid"))!=R->GetStringField(TEXT("guid"))||
 							L->GetIntegerField(TEXT("stored_id"))!=R->GetIntegerField(TEXT("stored_id"))))bDifferent=true;
 					}
-					if(bDifferent)
+					if(bDifferent&&!Weak->TryLiveEyeCopy(0))
 					{
 						auto Op=MakeShared<FJsonObject>();Op->SetStringField(TEXT("op"),TEXT("eye_copy"));Op->SetNumberField(TEXT("from"),0);
 						Error=Weak->ApplyCardAction(TEXT("properties_apply"),{MakeShared<FJsonValueObject>(Op)},

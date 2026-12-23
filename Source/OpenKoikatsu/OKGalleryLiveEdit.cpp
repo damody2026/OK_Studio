@@ -12,6 +12,7 @@
 #include "OKAppearanceCardJob.h"
 #include "OKReaderText.h"
 #include "KKGameRoot.h"
+#include "KKCardWorkspace.h"
 #include "KKPreviewActor.h"
 #include "Dom/JsonObject.h"
 #include "HAL/FileManager.h"
@@ -100,6 +101,7 @@ void UOKCharacterController::DropLiveEdits()
 {
 	LiveUnsaved.Reset();
 	LivePicks.Reset();
+	LiveCopies.Reset();
 	LiveSaveAt=0;
 	LooksReplay.Reset();
 }
@@ -109,12 +111,17 @@ bool UOKCharacterController::LivePicking() const{return IsValid(PreviewActor)&&(
 bool UOKCharacterController::TryLivePick(const FString& Target,const FString& Item)
 {
 	static const TSet<FString> Live={TEXT("cheek"),TEXT("lip"),TEXT("eyeshadow"),TEXT("facepaint0"),TEXT("facepaint1"),TEXT("mole"),TEXT("lipline"),
-		TEXT("facepaint_layout0"),TEXT("facepaint_layout1"),TEXT("mole_layout"),TEXT("eyebrow"),TEXT("eyeline_up"),TEXT("eyeline_down")};
+		TEXT("facepaint_layout0"),TEXT("facepaint_layout1"),TEXT("mole_layout"),TEXT("eyebrow"),TEXT("eyeline_up"),TEXT("eyeline_down"),
+		TEXT("nose"),TEXT("eye_white"),TEXT("pupil0"),TEXT("pupil1"),TEXT("gradation0"),TEXT("gradation1"),TEXT("eye_hi_up"),TEXT("eye_hi_down")};
 	static const TSet<FString> LiveOnBody={TEXT("body_detail"),TEXT("sunburn"),TEXT("nipple"),TEXT("underhair"),TEXT("bodypaint0"),TEXT("bodypaint1"),
 		TEXT("bodypaint_layout0"),TEXT("bodypaint_layout1")};	// OKGalleryLiveBody.cpp, Docs/READER_LIVE_EDIT_BODY.md
 	const bool bBody=LiveOnBody.Contains(Target);
 	// While her looks are made again for another pick, this one joins it (ShowEditedLooks): what is worn now is about to go.
 	if(bPickOldWay||bLooksBusy||bLooksWriting||(!bBody&&!Live.Contains(Target))||!CanLiveEdit())return false;
+	// One eye was copied to the other and is not on the card yet: a kind of either comes after it there too.
+	if(LiveCopies.Num()&&(Target.StartsWith(TEXT("pupil"))||Target.StartsWith(TEXT("gradation"))))return DeferForLiveEdits([Target,Item](UOKCharacterController* G,const FString& Error)
+		{if(Error.IsEmpty()){const TGuardValue<FString> Of(G->AppearanceTargetKey,Target);G->ApplyAppearanceItem(Item);}});
+	if(!bBody)SayLiveFaceCard();
 	// The preset she has: choosing it again writes nothing into the card, so the place the person has moved it to stands.
 	if(bBody&&!LivePresetKeys(Target).IsEmpty()&&AppearanceSelectedKeys.Contains(Target)&&AppearanceSelectedKeys.FindRef(Target)==Item)return true;
 	// The list and its keys are the set game folder's (RefreshAppearanceCatalog), wherever the card itself was opened from.
@@ -184,9 +191,15 @@ bool UOKCharacterController::TryLivePick(const FString& Target,const FString& It
 	return true;
 }
 
+void UOKCharacterController::SayLiveFaceCard()
+{
+	if(IsValid(PreviewActor))PreviewActor->SetLiveFaceCard(bIndependentCards?FString():OpenedGameRoot,FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/TEXT("AppearanceEditor/cache")),
+		FPaths::ConvertRelativePathToFull(bIndependentCards?UKKCardWorkspace::LoadableSourcePath(PreviewCardPath):PreviewCardPath),OutfitIndex);
+}
+
 void UOKCharacterController::PrepareLiveEdit(const FString& Key)
 {
-	if((Key.StartsWith(TEXT("face."))||Key.StartsWith(TEXT("body.skin")))&&CanLiveEdit())PreviewActor->PrepareLiveFace();	// the skin's colour is on both
+	if((Key.StartsWith(TEXT("face."))||Key.StartsWith(TEXT("body.skin")))&&CanLiveEdit()){PreviewActor->PrepareLiveFace();if(Key.StartsWith(TEXT("face."))){SayLiveFaceCard();PreviewActor->WarmLiveFaceUnder();}}	// the skin's colour is on both
 	if(Key.StartsWith(TEXT("body."))&&CanLiveEdit())PreviewActor->PrepareLiveBody();
 }
 
@@ -218,6 +231,7 @@ void UOKCharacterController::FinishLiveSave(const FString& Error)
 	bLiveSaving=false;
 	LiveSaving.Reset();
 	LivePicksSaving.Reset();
+	LiveCopiesSaving.Reset();
 	if(!Error.IsEmpty())
 	{
 		UE_LOG(LogTemp,Warning,TEXT("OK live edit: not saved to the working card: %s"),*Error);
@@ -242,6 +256,8 @@ void UOKCharacterController::StartLiveSave()
 	LiveUnsaved.Reset();
 	LivePicksSaving=MoveTemp(LivePicks);
 	LivePicks.Reset();
+	LiveCopiesSaving=MoveTemp(LiveCopies);
+	LiveCopies.Reset();
 	bLiveSaving=true;
 	const FString Before=Entries[SelectedIndex].Path,Folder=AppearanceWorkFolder(Before),Id=FGuid::NewGuid().ToString(EGuidFormats::Digits);
 	const FString Input=Folder/(Id+TEXT(".input.png")),Output=Folder/(Id+TEXT(".png"));
@@ -272,6 +288,15 @@ void UOKCharacterController::StartLiveSave()
 		Picks.Add(MakeShared<FJsonValueObject>(Row));
 	}
 	if(Picks.Num())Request->SetArrayField(TEXT("picks"),Picks);
+	TArray<TSharedPtr<FJsonValue>> Ops;
+	for(const int32 From:LiveCopiesSaving)
+	{
+		auto Op=MakeShared<FJsonObject>();
+		Op->SetStringField(TEXT("op"),TEXT("eye_copy"));
+		Op->SetNumberField(TEXT("from"),From);
+		Ops.Add(MakeShared<FJsonValueObject>(Op));
+	}
+	if(Ops.Num())Request->SetArrayField(TEXT("ops"),Ops);
 	if(!bIndependentCards)Request->SetBoolField(TEXT("raw_card"),true);
 	if(!OpenedGameRoot.IsEmpty())AppearanceRoot=OpenedGameRoot;
 	if(LivePicksSaving.Num()&&UKKGameRoot::Get())AppearanceRoot=UKKGameRoot::Get()->Root;	// the picked keys are of that folder's list
@@ -292,6 +317,7 @@ void UOKCharacterController::StartLiveSave()
 			TArray<TPair<FString,FString>> All;
 			for(const auto& Pick:G->LivePicksSaving)if(!G->LivePicks.ContainsByPredicate([&](const auto& P){return P.Key==Pick.Key;}))All.Add(Pick);
 			All.Append(G->LivePicks);G->LivePicks=MoveTemp(All);
+			if(G->LiveCopies.IsEmpty())G->LiveCopies=G->LiveCopiesSaving;	// a later one stands over it
 		};
 		if(!Data){TakeBack();G->FinishLiveSave(Error.IsEmpty()?FString(TEXT("no answer")):Error);return;}
 		if(G->Selected.RawBlocks.FindRef(TEXT("KKEx"))!=*Extended)
@@ -335,7 +361,7 @@ void UOKCharacterController::StartLiveSave()
 //   ok.LiveEdit drag <key> <from> <to> <frames>   每一幀改一次值，最後一幀放開；先量同樣幀數的閒置幀時間
 //   ok.LiveEdit keep | diff                       記下她臉、眉、眼線、眼睛的貼圖像素與材質數值；之後（重新開卡後）再讀一次比
 static FAutoConsoleCommand LiveEditCmd(TEXT("ok.LiveEdit"),
-	TEXT("ok.LiveEdit drag <key> <from> <to> <frames> | keep | diff | reopen | digest [keep] | pick <target> <n>: tests of the reader's live edits"),
+	TEXT("ok.LiveEdit drag <key> <from> <to> <frames> | keep | diff | reopen | digest [keep] | pick <target> <n> | copy <eye> | tooth <0|1> | overlay <kind> <png|->: tests of the reader's live edits"),
 	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
 	{
 		static TMap<FString,TArray<FColor>> Kept;static TMap<FString,FLinearColor> KeptValues;
@@ -398,6 +424,14 @@ static FAutoConsoleCommand LiveEditCmd(TEXT("ok.LiveEdit"),
 			G->ApplyAppearanceItem(Key);
 			UE_LOG(LogTemp,Display,TEXT("OK live edit pick: target=%s item=%s old_way=%d game thread %.1f ms"),*Args[1],*Key,G->bAppearanceBusy||G->bLoadInFlight,(FPlatformTime::Seconds()-Began)*1000.);
 			if(Click+1==Args.Num())return;
+		}
+		// What has no tile of its own: one eye copied to the other, her double teeth, an overlay laid on or taken off (-).
+		if(Args[0]==TEXT("copy")&&Args.Num()>1){UE_LOG(LogTemp,Display,TEXT("OK live edit copy: live=%d"),G->TryLiveEyeCopy(FCString::Atoi(*Args[1])));return;}
+		if(Args[0]==TEXT("tooth")&&Args.Num()>1){UE_LOG(LogTemp,Display,TEXT("OK live edit tooth: live=%d"),G->LiveBodyRow(TEXT("face.doubleTooth"),MakeShared<FJsonValueBoolean>(Args[1]!=TEXT("0"))));return;}
+		if(Args[0]==TEXT("overlay")&&Args.Num()>2)
+		{
+			const bool bAsked=G->SetEyeOverlay(FString(),FString(),Args[2]==TEXT("-")?FString():Args[2],FCString::Atoi(*Args[1]),{},{},false);
+			UE_LOG(LogTemp,Display,TEXT("OK live edit overlay: asked=%d"),bAsked);return;
 		}
 		if(Args[0]==TEXT("reopen"))
 		{

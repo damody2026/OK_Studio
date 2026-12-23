@@ -561,6 +561,18 @@ fn copy_pupil_resolver(original:&[u8],patched:&[u8],ops:&[J])->Result<Vec<u8>,St
 fn clear_material_conflicts(bytes:&[u8],t:&Target,outfit:usize)->Result<Vec<u8>,String>{
  let mut root=decode(bytes)?;clear_material_conflicts_value(&mut root,t,outfit)?;encode(&root)
 }
+/// The card without the textures of Material Editor's that picking one of these kinds takes off it (live_face.rs `read_bare`).
+pub(crate) fn without_face_textures(card:&[u8],outfit:usize,kinds:&[&str])->Result<Vec<u8>,String>{
+ // As an edited OK card is: opened from the library and the installation, whose answers its own pack need not hold.
+ let stripped;let card=if crate::oklib::png_has_chunk(card,crate::oklib::CARD_CHUNK)&&crate::oklib::configured_library().is_some(){stripped=crate::oklib::strip_ok_chunks(card)?;&stripped[..]}else{card};
+ let mut blocks=blocks_from_card(card)?;
+ if let Some(bytes)=blocks.get("KKEx"){
+  let mut root=decode(bytes)?;
+  for t in targets().iter().filter(|t|kinds.contains(&t.key.as_str())){clear_material_conflicts_value(&mut root,t,outfit)?;}
+  let bytes=encode(&root)?;blocks.insert("KKEx".into(),bytes);
+ }
+ write_blocks(card,blocks)
+}
 fn clear_material_conflicts_value(root:&mut Value,t:&Target,outfit:usize)->Result<(),String>{
  let Value::Map(map)=root else{return Err("模組資料格式錯誤".into());};
  for(key,plugin)in map{if !key.as_str().is_some_and(|k|k.to_ascii_lowercase().contains("materialeditor")){continue;}
@@ -702,6 +714,23 @@ fn apply_picks(root:&Path,cache:&Path,mut raw:Vec<u8>,outfit:usize,picks:&[(Stri
   raw=apply_item(&raw,&t,item,outfit,None,&items)?;
  }
  Ok(raw)
+}
+/// The working card the reader writes of this one: without the pack an OK card opens from.
+#[cfg(test)]
+pub(crate) fn live_test_working(card:&[u8],output:&Path)->Result<(),String>{
+ fs::write(output,if crate::oklib::png_has_chunk(card,crate::oklib::CARD_CHUNK){crate::oklib::strip_ok_chunks(card)?}else{card.to_vec()}).map_err(|e|e.to_string())
+}
+/// The card with one eye copied to the other, as the pupil page's button writes it.
+#[cfg(test)]
+pub(crate) fn live_test_eye_copy(card:&[u8],from:usize)->Result<Vec<u8>,String>{
+ let list=[json!({"op":"eye_copy","from":from})];
+ let (rows,paths)=ops::expand_with_edits(card,0,&list,&[])?;
+ copy_pupil_resolver(card,&properties::patch_properties(&properties::patch_paths(card,0,&paths)?,0,&rows)?,&list)
+}
+/// The card with a skin or eye overlay of KSOX's (`kind`) laid on, or taken off.
+#[cfg(test)]
+pub(crate) fn live_test_overlay(card:&[u8],kind:i64,png:Option<&Path>)->Result<Vec<u8>,String>{
+ overlays::apply(card,0,&[match png{Some(png)=>json!({"plugin":"KSOX","type":kind,"png":png}),None=>json!({"plugin":"KSOX","type":kind,"clear":true})}])
 }
 #[cfg(test)]
 pub(crate) fn live_test_picks(root:&Path,cache:&Path,card:&[u8],picks:&[(String,String)])->Result<Vec<u8>,String>{

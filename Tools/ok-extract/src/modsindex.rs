@@ -1606,6 +1606,7 @@ mod reindex_tests {
         package(&second, "New.Mod");
         std::fs::write(mods.join("broken.zipmod"), b"not a zip").unwrap();
         let cache = lib.join("user-index");
+        let _as_an_open = crate::oklib::hold_original_open();	// the view is the whole process's: no card opens under it
         crate::gamefs::set_narrow_mods(Some(crate::gamefs::NarrowMods::new(
             &root, std::slice::from_ref(&first), &[])));
         let result = prepare_installation_at(&mods, &cache, false);

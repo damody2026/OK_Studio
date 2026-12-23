@@ -8,7 +8,7 @@
 //! the same functions the open used (`face_create_source::card_constants`, `clothes_gpu.cpp` `draw_set`). There is no
 //! second description of the face to drift away from the first; `Docs/READER_LIVE_EDIT.md`.
 use crate::{card::CardInfo, face_create_gpu::Constants, session::OkSession};
-use std::{collections::VecDeque, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex}};
+use std::{collections::VecDeque, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex, RwLock}};
 
 /// Everything of a card that a live face edit can change.
 #[derive(Clone, Debug, PartialEq)]
@@ -110,13 +110,19 @@ pub(crate) enum What {
     Layer(usize, Arc<Option<crate::clothes_gpu::Texture>>),
     /// A texture of the face's draw material: 0 the lip (`_overtex1`), 1 the eyeshadow (`_overtex3`).
     Over(usize, Option<Arc<Over>>),
-    /// The eyebrow, the lower eye line, or the upper one and its shadow.
+    /// The eyebrow, the lower eye line, the upper one and its shadow, the nose, or the eye white.
     Thin(Vec<Option<Arc<Thin>>>),
+    /// The pupil of one side (`target` says which): its picture and whether that is linear; or its gradient.
+    Pupil(usize, Arc<Vec<u8>>, bool),
+    Gradient(usize, Option<Arc<Vec<u8>>>),
+    /// The upper (0) or lower (1) highlight of both eyes.
+    Highlight(usize, Option<Arc<Over>>),
     /// A position preset: horizontal, vertical, turn, size.
     Place([f32; 4]),
-    /// The skin overlays of the card and outfit now: under the composite (KSOX kind 4) and over it (2).
-    Overlays([Option<Vec<u8>>; 2]),
+    /// The overlays of the card and outfit now: under the composite (KSOX kind 4) and over it (2); under and over each iris.
+    Overlays([Option<Vec<u8>>; 2], [[Layer; 2]; 2]),
 }
+type Layer = Option<Arc<Vec<u8>>>;
 type Mark = Option<(usize, u32)>;
 fn mark(png: Option<&[u8]>) -> Mark { png.map(|p| (p.len(), crc32fast::hash(p))) }
 /// `cell`'s value, made here when it has none. Not `get_or_init`: a pool thread that waits inside the making (it is parallel)
@@ -127,19 +133,26 @@ fn once<T>(cell: &std::sync::OnceLock<T>, make: impl FnOnce() -> T) -> &T {
 }
 /// Overlays changed since the open, decoded by the first drawing with them. `main`: the main texture over the lower one.
 struct Overlays { png: [Option<Vec<u8>>; 2], main: std::sync::OnceLock<Option<crate::clothes_gpu::Texture>>, over: std::sync::OnceLock<Option<image::RgbaImage>>, samples: std::sync::OnceLock<Option<crate::clothes_texture::OverlaySamples>> }
-pub(crate) struct Over { pub png: Vec<u8>, pub settings: [i32; 5] }
+/// `said`: what the session says of its sampling, when that is less than `settings`.
+pub(crate) struct Over { pub png: Vec<u8>, pub settings: [i32; 5], pub said: Option<[i32; 5]> }
+impl Over { pub fn new(png: Vec<u8>, settings: [i32; 5]) -> Self { Over { png, settings, said: Some(settings) } } }
 impl Kind {
     pub fn bytes(&self) -> usize {
         1024 + match &self.what {
             What::Layer(_, t) => t.as_ref().as_ref().map_or(0, |t| t.data.len()),
             What::Over(_, o) => o.as_ref().map_or(0, |o| o.png.len()),
-            What::Thin(all) => all.iter().flatten().map(|t| t.source().map_or(0, <[u8]>::len) * 8).sum(),
+            What::Thin(all) => all.iter().flatten().map(|t| match &t.picture { Picture::Tinted { source, .. } | Picture::White { source, .. } => source.len(), _ => 0 } * 8).sum(),
+            What::Pupil(_, source, _) => source.len(),
+            What::Gradient(_, picture) => picture.as_ref().map_or(0, |p| p.len()),
+            What::Highlight(_, o) => o.as_ref().map_or(0, |o| o.png.len()),
             What::Place(_) => 0,
-            What::Overlays(all) => all.iter().flatten().map(Vec::len).sum(),
+            What::Overlays(all, _) => all.iter().flatten().map(Vec::len).sum(),
         }
     }
 }
 const OVER: [&str; 2] = ["_overtex1", "_overtex3"];
+/// The highlights' textures on an iris's draw material.
+const HIGHLIGHT: [&str; 2] = ["_overtex1", "_overtex2"];
 /// The composite's textures a kind stands in for -- cheek, lip line, paint 1 and 2, mole: the place in
 /// `compose`'s texture list and the KK shader's transform constant, (KKS, KK).
 const LAYERS: [([usize; 2], usize); 5] = [([1, 2], 9), ([3, 3], 11), ([4, 4], 5), ([6, 6], 16), ([7, 7], 13)];
@@ -162,6 +175,8 @@ pub(crate) struct Recipe {
     over_samples: std::sync::OnceLock<Option<crate::clothes_texture::OverlaySamples>>,
     /// The card's skin colour is painted into the source texture (a head row the shader cannot tint): it cannot follow.
     skin_in_source: bool,
+    /// KSOX's size limit as the open read it (`clothes_texture::with_size_limit`).
+    limit: u32,
     /// The KK shader's transform of each `LAYERS` texture.
     layer_st: [[f32; 4]; 5],
     /// The main texture without an overlay, and which two the open put on.
@@ -184,7 +199,7 @@ impl Recipe {
     pub fn new(shader: Vec<u8>, textures: [crate::clothes_gpu::Texture; 8], constants: Constants, forge_head: bool,
         size: u32, quality: u32, over: Option<&[u8]>, skin_in_source: bool, layer_st: [[f32; 4]; 5]) -> Option<Self> {
         let over = match over { Some(png) => Some(crate::teximg::load_from_memory(png).ok()?.into_rgba8()), None => None };
-        Some(Recipe { inputs: Mutex::new(Inputs::Read { shader, textures: Box::new(textures) }), constants, forge_head, size, quality, over, over_samples: Default::default(), skin_in_source, layer_st, bare: None, marks: [None; 2] })
+        Some(Recipe { inputs: Mutex::new(Inputs::Read { shader, textures: Box::new(textures) }), constants, forge_head, size, quality, over, over_samples: Default::default(), skin_in_source, limit: crate::clothes_texture::ksox_size_limit_mult_active(), layer_st, bare: None, marks: [None; 2] })
     }
     pub fn overlaid(self, bare: Option<crate::face_create_source::Bare>, overlays: [Option<&[u8]>; 2]) -> Self { Recipe { bare, marks: overlays.map(mark), ..self } }
     fn draw(&self, values: &Values, layers: &Layers, overlays: Option<&Arc<Overlays>>) -> Result<image::RgbaImage, String> {
@@ -240,14 +255,14 @@ impl Recipe {
                 }, &o.samples),
                 None => (self.over.as_ref(), &self.over_samples),
             };
-            let sampled = over.and_then(|over| once(samples, || step(|| crate::clothes_texture::OverlaySamples::new(over, image.dimensions()))).as_ref());
-            let sampled = sampled.is_some_and(|s| step(|| s.over(&mut image)));
+            let sampled = over.and_then(|over| once(samples, || step(|| crate::clothes_texture::with_size_limit(self.limit, || crate::clothes_texture::OverlaySamples::new(over, image.dimensions())))).as_ref());
+            let sampled = sampled.is_some_and(|s| step(|| crate::clothes_texture::with_size_limit(self.limit, || s.over(&mut image))));
             if std::env::var_os("OK_LIVE_FACE_PROFILE").is_some() {
                 let line = format!("ok-extract: LIVEFACE draw gpu={gpu:.2} ms overlay={:.2} ms sampled={sampled}", began.elapsed().as_secs_f64() * 1000. - gpu);
                 crate::ok_log!("{line}"); println!("{line}");
             }
             if sampled { return Ok(image); }
-            if let Some(over) = over { step(|| crate::clothes_texture::composite_overlay_rgba(&mut image, over, true, true)).ok_or("the face overlay is empty")?; }
+            if let Some(over) = over { step(|| crate::clothes_texture::with_size_limit(self.limit, || crate::clothes_texture::composite_overlay_rgba(&mut image, over, true, true))).ok_or("the face overlay is empty")?; }
             Ok(image)
         }
     }
@@ -295,7 +310,7 @@ pub(crate) fn leave(png: &[u8], game: &std::path::Path, card: &CardInfo, recipe:
 /// skin's (each one card colour, `head_body.rs` `head_detail_source_spec`); the eye whites; the iris of one side (0 left,
 /// 1 right, as the card counts them), whose material holds the highlights.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Tint { Eyebrow, Eyeline, Skin, White, Iris(usize) }
+enum Tint { Eyebrow, Eyeline, Skin, Nose, White, Iris(usize) }
 /// What a key moves of such a part (`Part::moved`).
 #[derive(Clone, Copy, PartialEq)]
 enum Change { Tinted, Texture, Highlight(usize), HighlightPlace(usize, usize), Place }
@@ -303,6 +318,7 @@ impl Tint {
     fn of(name: &str) -> Option<Self> {
         let name = name.to_ascii_lowercase();
         if name.contains("hitomi") { return Some(if !name.contains("02") { Tint::White } else { Tint::Iris(usize::from(name.contains("_r"))) }); }
+        if name.contains("nose") { return Some(Tint::Nose); }
         if name.contains("mayuge") { Some(Tint::Eyebrow) } else if !name.contains("eyeline") { None }
         else if name.ends_with("_kage") { Some(Tint::Skin) } else { Some(Tint::Eyeline) }
     }
@@ -312,6 +328,7 @@ impl Tint {
             Tint::Eyebrow => name.starts_with("eyebrowColor.").then_some(Change::Tinted),
             Tint::Eyeline => name.starts_with("eyelineColor.").then_some(Change::Tinted),
             Tint::Skin => key.starts_with("body.skinMainColor.").then_some(Change::Tinted),
+            Tint::Nose => None,
             Tint::White => (name.starts_with("whiteBaseColor.") || name.starts_with("whiteSubColor.")).then_some(Change::Texture),
             Tint::Iris(side) => Some(match name.split('.').next()? {
                 "pupil" if name.strip_prefix("pupil.")?.split('.').next()?.parse() == Ok(side) => Change::Texture,
@@ -325,7 +342,7 @@ impl Tint {
     }
     /// As the open writes it: the alpha is the texture's, never the colour's.
     fn color(self, values: &Values) -> [f32; 4] {
-        let c = match self { Tint::Eyebrow => values.eyebrow, Tint::Eyeline => values.eyeline, Tint::Skin => values.skin, Tint::White | Tint::Iris(_) => [1.; 4] };
+        let c = match self { Tint::Eyebrow => values.eyebrow, Tint::Eyeline => values.eyeline, Tint::Skin => values.skin, Tint::Nose | Tint::White | Tint::Iris(_) => [1.; 4] };
         [c[0], c[1], c[2], 1.]
     }
 }
@@ -335,17 +352,42 @@ enum Picture {
     White { source: Vec<u8>, linear: bool, flip: bool, size: u32, made: std::sync::OnceLock<Option<crate::WhiteBake>> },
     Iris(Box<IrisPicture>),
 }
-struct IrisPicture { source: Vec<u8>, gradient: Option<Vec<u8>>, highlights: [Option<Vec<u8>>; 2], linear: bool,
-    /// KSOX's overlay over the drawn iris.
-    over: Option<Vec<u8>>, made: std::sync::OnceLock<Option<(crate::IrisBake, Option<image::RgbaImage>)>> }
+/// What an iris is made of, and what it made. Whatever of it another kind, an overlay or the other eye replaces is replaced
+/// here (`LiveFace::recompose`).
+#[derive(Clone)]
+struct IrisPicture { source: Arc<Vec<u8>>, linear: bool, gradient: Layer, highlights: [Layer; 2],
+    /// KSOX's overlays: under the drawing, and over the drawn iris.
+    under: Layer, over: Layer, limit: u32,
+    /// The upper overlay decoded, kept from one pupil to the next: it can be far larger than the iris (2134 x 2134 on C012).
+    laid: Arc<std::sync::OnceLock<Option<image::RgbaImage>>>, made: Arc<std::sync::OnceLock<Option<crate::IrisBake>>> }
+impl IrisPicture {
+    fn bake(&self) -> Option<crate::IrisBake> {
+        let of = |l: &Layer| l.clone();
+        let (gradient, up, down) = (of(&self.gradient), of(&self.highlights[0]), of(&self.highlights[1]));
+        let under = self.under.as_ref().map(|u| crate::clothes_texture::with_size_limit(self.limit, || crate::head_body::iris_over_its_underlay(self.source.to_vec(), self.linear, Some(u))));
+        let (source, linear) = under.as_ref().map_or((self.source.as_slice(), self.linear), |(png, linear)| (png.as_slice(), *linear));
+        step(|| crate::IrisBake::new(source, gradient.as_deref().map(Vec::as_slice), up.as_deref().map(Vec::as_slice), down.as_deref().map(Vec::as_slice), linear))
+    }
+    fn laid(&self) -> Result<Option<&image::RgbaImage>, String> {
+        let Some(png) = &self.over else { return Ok(None) };
+        once(&self.laid, || Some(crate::teximg::load_from_memory(png).ok()?.into_rgba8())).as_ref().map(Some).ok_or_else(|| "the iris overlay does not decode".into())
+    }
+}
 pub(crate) struct Thin { picture: Picture, tint: Tint,
     /// Which of the two the card's colour is in: the texture, the material's `_Color`, both, or (Material Editor's) neither.
     texture: bool, color: bool,
     /// Material Editor's picture: picking another kind takes that away, and what is under it only an open knows.
-    edited: bool }
+    edited: bool,
+    /// The colour laid into the texture where it is Material Editor's own, not the card's.
+    by: Option<[f32; 4]> }
 impl Thin {
     /// A picked kind's picture; where the colour goes is the part's own (`LiveFace::pick`).
-    pub fn picture(source: Vec<u8>) -> Self { Thin { picture: Picture::Tinted { source, decoded: Default::default() }, tint: Tint::Skin, texture: false, color: false, edited: false } }
+    pub fn picture(source: Vec<u8>) -> Self { Thin { picture: Picture::Tinted { source, decoded: Default::default() }, tint: Tint::Skin, texture: false, color: false, edited: false, by: None } }
+    pub fn white(source: Vec<u8>, linear: bool, flip: bool) -> Self {
+        let size = if crate::character_hi_poly() { 512 } else { 256 };
+        Thin { picture: Picture::White { source, linear, flip, size, made: Default::default() }, tint: Tint::White, texture: true, color: false, edited: false, by: None }
+    }
+    fn iris(&self) -> Option<&IrisPicture> { match &self.picture { Picture::Iris(iris) if !self.edited => Some(iris), _ => None } }
     /// The bytes of a picture one colour is laid over; None: an eye's, made of several.
     fn source(&self) -> Option<&[u8]> { match &self.picture { Picture::Tinted { source, .. } => Some(source), _ => None } }
     fn draw(&self, values: &Values, picked: Option<&Thin>) -> Result<image::RgbaImage, String> {
@@ -353,20 +395,16 @@ impl Thin {
         Ok(match &picked.unwrap_or(self).picture {
             Picture::Tinted { source, decoded } => {
                 let mut image = once(decoded, || Some(crate::teximg::load_from_memory(source).ok()?.into_rgba8())).clone().ok_or(broken)?;
-                if let Some(factors) = self.texture.then(|| crate::unity::tint_factors(self.tint.color(values))).flatten() { step(|| crate::unity::tint_rgba(&mut image, factors)); }
+                if let Some(factors) = self.texture.then(|| self.tint.color(values)).or(self.by).and_then(crate::unity::tint_factors) { step(|| crate::unity::tint_rgba(&mut image, factors)); }
                 image
             }
             Picture::White { source, linear, flip, size, made } =>
                 once(made, || crate::WhiteBake::new(source, *linear, *size, *flip)).as_ref().ok_or(broken)?.draw(values.white, values.white_sub),
             Picture::Iris(iris) => {
                 let Tint::Iris(side) = self.tint else { return Err("an iris of no side".into()) };
-                let (bake, over) = once(&iris.made, || {
-                    let bake = step(|| crate::IrisBake::new(&iris.source, iris.gradient.as_deref(), iris.highlights[0].as_deref(), iris.highlights[1].as_deref(), iris.linear))?;
-                    let over = match &iris.over { Some(png) => Some(crate::teximg::load_from_memory(png).ok()?.into_rgba8()), None => None };
-                    Some((bake, over))
-                }).as_ref().ok_or(broken)?;
+                let (bake, over) = (once(&iris.made, || iris.bake()).as_ref().ok_or(broken)?, iris.laid()?);
                 let mut image = step(|| bake.draw(&values.pupils[side], values.highlights, values.highlight_places.map(|p| p[1])));
-                if let Some(over) = over { step(|| crate::clothes_texture::composite_overlay_rgba(&mut image, over, true, true)).ok_or("the iris overlay is empty")?; }
+                if let Some(over) = over { step(|| crate::clothes_texture::with_size_limit(iris.limit, || crate::clothes_texture::composite_overlay_rgba(&mut image, over, true, true))).ok_or("the iris overlay is empty")?; }
                 image
             }
         })
@@ -375,22 +413,21 @@ impl Thin {
 }
 static LEFT_THIN: Mutex<VecDeque<((usize, u32, u32), Arc<Thin>)>> = Mutex::new(VecDeque::new());
 /// `drawn`: the picture an open gave part `name`, made from `source`.
-pub(crate) fn leave_thin(drawn: &[u8], source: &[u8], name: &str, texture: bool, color: bool, edited: bool) {
+pub(crate) fn leave_thin(drawn: &[u8], source: &[u8], name: &str, texture: bool, color: bool, edited: bool, by: Option<[f32; 4]>) {
     let Some(tint) = Tint::of(name).filter(|_| keeping()) else { return };
-    leave_part(drawn, Thin { picture: Picture::Tinted { source: source.to_vec(), decoded: Default::default() }, tint, texture, color, edited });
+    leave_part(drawn, Thin { picture: Picture::Tinted { source: source.to_vec(), decoded: Default::default() }, tint, texture, color, edited, by });
 }
 /// The eye white `drawn` from `source` (`bake_eye_white_create_rt`).
 pub(crate) fn leave_white(drawn: &[u8], source: &[u8], name: &str, linear: bool, flip: bool) {
-    let Some(tint) = Tint::of(name).filter(|t| keeping() && *t == Tint::White) else { return };
-    let size = if crate::character_hi_poly() { 512 } else { 256 };
-    leave_part(drawn, Thin { picture: Picture::White { source: source.to_vec(), linear, flip, size, made: Default::default() }, tint, texture: true, color: false, edited: false });
+    if keeping() && Tint::of(name) == Some(Tint::White) { leave_part(drawn, Thin::white(source.to_vec(), linear, flip)); }
 }
-/// The iris `drawn` from `source` (`bake_iris_with_space`), `over` laid on it.
-pub(crate) fn leave_iris(drawn: &[u8], source: &[u8], name: &str, gradient: Option<&[u8]>, highlights: [Option<&[u8]>; 2], linear: bool, over: Option<&[u8]>) {
+/// The iris `drawn` from `source` (`bake_iris_with_space`), with KSOX's overlays under and over it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn leave_iris(drawn: &[u8], source: &[u8], name: &str, gradient: Option<&[u8]>, highlights: [Option<&[u8]>; 2], linear: bool, under: Option<&[u8]>, over: Option<&[u8]>) {
     let Some(tint) = Tint::of(name).filter(|t| keeping() && matches!(t, Tint::Iris(_))) else { return };
-    let own = |b: Option<&[u8]>| b.map(<[u8]>::to_vec);
-    leave_part(drawn, Thin { picture: Picture::Iris(Box::new(IrisPicture { source: source.to_vec(), gradient: own(gradient), highlights: highlights.map(own),
-        linear, over: own(over), made: Default::default() })), tint, texture: true, color: false, edited: false });
+    let own = |b: Option<&[u8]>| b.map(|b| Arc::new(b.to_vec()));
+    leave_part(drawn, Thin { picture: Picture::Iris(Box::new(IrisPicture { source: Arc::new(source.to_vec()), gradient: own(gradient), highlights: highlights.map(own),
+        linear, under: own(under), over: own(over), limit: crate::clothes_texture::ksox_size_limit_mult_active(), laid: Default::default(), made: Default::default() })), tint, texture: true, color: false, edited: false, by: None });
 }
 /// Which of an iris material's two highlight colours are the card's (`source_eye_draw`), by card and part.
 static LEFT_HIGHLIGHTS: Mutex<VecDeque<((u64, String), [bool; 2])>> = Mutex::new(VecDeque::new());
@@ -410,11 +447,15 @@ fn leave_part(drawn: &[u8], thin: Thin) {
     while all.len() >= KEPT_OPENS * 40 { all.pop_front(); }
     all.push_back((picture, Arc::new(thin)));
 }
-struct Part { index: usize, name: String, texture: bool, tint: Option<Tint>, thin: Option<Arc<Thin>>, flows: [bool; 5],
+#[derive(Clone)]
+struct Part { index: usize, name: String, material: String, texture: bool, tint: Option<Tint>, thin: Option<Arc<Thin>>, flows: [bool; 5],
     /// An iris the look moves (`IrisRuntime`), and one whose material draws the highlights (`EyeDraw`).
     looks: bool, highlights: bool,
     /// Its texture waits to be drawn again (`take_moved`).
-    moved: AtomicBool }
+    moved: Arc<AtomicBool>,
+    /// What draws it (`drawn_as`), its material as opened; and, once Material Editor's texture was taken off it, the sampling
+    /// of its texture and the values of its material that are others without it (`LiveFace::uncover`).
+    drawn: (i32, String), alpha: Option<Arc<Alpha>>, own: Option<crate::unity::MeshMaterial>, main: Sampling, sampling: Option<Sampling>, fixed: Vec<(String, [f32; 4], bool)> }
 impl Part {
     /// What `key` moves of this part, in the bits of `LiveFace::set`; Err: only an open can say what it becomes.
     fn moved(&self, key: &str) -> Result<i32, ()> {
@@ -433,27 +474,67 @@ impl Part {
         })
     }
     /// The material values this part has from the card: name, value, whether a colour, whether a slider reaches it here.
-    fn values(&self, values: &Values) -> Vec<(&'static str, [f32; 4], bool, bool)> {
+    fn values(&self, values: &Values) -> Vec<(std::borrow::Cow<'static, str>, [f32; 4], bool, bool)> {
+        let mut fixed: Vec<_> = self.fixed.iter().map(|(name, value, colour)| (name.clone().into(), *value, *colour, true)).collect();
         match self.tint {
-            Some(Tint::Iris(_)) => return vec![("_overcolor1", values.highlights[0], true, self.flows[0]), ("_overcolor2", values.highlights[1], true, self.flows[1])],
-            Some(Tint::White) => return Vec::new(),
-            Some(tint) => return vec![("_Color", tint.color(values), true, self.flows[0])],
-            None => {}
+            Some(Tint::Iris(_)) => fixed.extend([("_overcolor1".into(), values.highlights[0], true, self.flows[0]), ("_overcolor2".into(), values.highlights[1], true, self.flows[1])]),
+            Some(Tint::White | Tint::Nose) => return fixed,
+            Some(tint) => fixed.push(("_Color".into(), tint.color(values), true, self.flows[0])),
+            None => fixed.extend(values.material().into_iter().zip(self.flows).map(|((name, value, colour), flows)| (name.into(), value, colour, flows))),
         }
-        values.material().into_iter().zip(self.flows).map(|((name, value, colour), flows)| (name, value, colour, flows)).collect()
+        fixed
     }
 }
 /// One shown character's face, as the sliders have it.
-pub struct LiveFace { values: Mutex<Values>, opened: Values, recipe: Option<Arc<Recipe>>, parts: Vec<Part>, outfit_makeup: bool,
-    picked: Mutex<Picked>, pub from: From, edited: Vec<(String, String)> }
+pub struct LiveFace { values: Mutex<Values>, opened: Values, recipe: RwLock<Option<Arc<Recipe>>>, parts: RwLock<Vec<Arc<Part>>>, outfit_makeup: bool,
+    picked: Mutex<Picked>, pub from: From, edited: RwLock<Vec<(String, String)>>,
+    /// Her head without Material Editor's textures (`bare`), and the textures of materials that are others than the open gave.
+    bare: Mutex<Option<Arc<Vec<BarePart>>>>, slots: Mutex<Vec<Slot>>,
+    /// The materials of her head's other parts.
+    unseen: Vec<String> }
+/// `Shader Forge/main_alpha` (the nose line): how opaque the picture is where the mesh samples it says which material draws the
+/// part (`native_alpha_verdict`), and that is the opened picture's for good here.
+struct Alpha { mesh: crate::unity::ExtractedMesh, material: [bool; 2] }
+impl Alpha {
+    fn of(part: &crate::session::SessionPart) -> Option<Arc<Alpha>> {
+        let mat = part.source_material.as_ref().filter(|m| m.shader.eq_ignore_ascii_case("Shader Forge/main_alpha"))?;
+        let on = |key: &str| mat.float(key) == Some(1.);
+        Some(Arc::new(Alpha { material: [on("_OKNativeAlphaOpaque"), on("_OKNativeAlphaDepth")], mesh: crate::unity::ExtractedMesh { name: part.name.clone(), mat: Some(mat.clone()),
+            uvs: part.uvs.clone(), indices: part.indices.clone(), alpha_mask_png: part.shader_textures.get("_AlphaMask").cloned(), ..Default::default() } }))
+    }
+    fn takes(&self, thin: &Thin) -> bool {
+        let Some(source) = thin.source() else { return true };
+        let mesh = crate::unity::ExtractedMesh { texture_png: Some(source.to_vec()), ..self.mesh.clone() };
+        crate::session::native_alpha_verdict(&mesh).is_some_and(|v| v == self.material.map(u8::from))
+    }
+}
+/// A texture parameter of these parts (places in `LiveFace::parts`) as it is now; None: the program's own default.
+struct Slot { parts: Vec<usize>, name: &'static str, over: Option<Arc<Over>>, moved: bool }
+/// A part of `LiveFace::parts` as it is without Material Editor's textures.
+struct BarePart { part: Part, recipe: Option<Arc<Recipe>>, slots: Vec<(&'static str, Option<Arc<Over>>)>,
+    /// It draws no picture of its own.
+    empty: bool }
 /// The kinds picked since the open.
 #[derive(Clone, Default)]
-struct Picked { layers: Layers, over: [Option<Option<Arc<Over>>>; 2], thin: std::collections::BTreeMap<usize, Arc<Thin>>, overlays: Option<Arc<Overlays>> }
+struct Picked { layers: Layers, thin: std::collections::BTreeMap<usize, Arc<Thin>>, overlays: Option<Arc<Overlays>>, eyes: [Eye; 2] }
+/// What is another of one eye since the open.
+#[derive(Clone, Default)]
+struct Eye { source: Option<(Arc<Vec<u8>>, bool)>, gradient: Option<Layer>, overlays: Option<[Layer; 2]>, laid: Arc<std::sync::OnceLock<Option<image::RgbaImage>>> }
 
 fn is_face(part: &crate::session::SessionPart) -> bool {
     let name = part.name.to_ascii_lowercase();
     part.role == "head" && (name == "cf_o_face" || name.starts_with("cf_o_face_material_layer_"))
 }
+/// How a texture is sampled: what the session says of it (`runtime_textures`), and what the renderer makes of that.
+type Sampling = (Option<[i32; 5]>, [i32; 5]);
+/// As KKRuntimeMaterial.cpp binds it: the replaced texture's settings, or the material's own wrapping.
+fn sampling_of(part: &crate::session::SessionPart, name: &str, linear: bool) -> Sampling {
+    let said = part.runtime_textures.get(name).copied();
+    let wrap = part.source_material.as_ref().and_then(|m| m.tex_wraps.get(name).copied()).unwrap_or(0);
+    (said, said.unwrap_or([1, wrap, wrap, i32::from(!linear), 0]))
+}
+fn material_of(part: &crate::session::SessionPart) -> String { part.source_material.as_ref().map(|m| crate::card::me_mat_key(&m.name).to_ascii_lowercase()).unwrap_or_default() }
+fn drawn_as(part: &crate::session::SessionPart) -> (i32, String) { (part.shader_kind as i32, part.blend.clone()) }
 /// The open's end: the session takes the composite its face came from.
 pub(crate) fn attach(session: &mut OkSession) {
     session.live_face = None;
@@ -472,7 +553,8 @@ pub(crate) fn attach(session: &mut OkSession) {
         // move with the slider: what the open delivered is the evidence, not a second reading of the override rules.
         let flows = left.values.material().map(|(name, value, colour)| if colour { mat.and_then(|m| m.color(name)) == Some(value) }
             else { mat.and_then(|m| m.float(name)) == Some(value[0]) });
-        Part { index: *index, name: part.name.to_ascii_lowercase(), texture: part.png.as_deref().map(picture) == Some(left.picture), tint: None, thin: None, flows, looks: false, highlights: false, moved: AtomicBool::new(false) }
+        Part { material: material_of(part), drawn: drawn_as(part), alpha: Alpha::of(part), own: part.source_material.clone(), main: sampling_of(part, "_MainTex", false), sampling: None, fixed: Vec::new(),
+            index: *index, name: part.name.to_ascii_lowercase(), texture: part.png.as_deref().map(picture) == Some(left.picture), tint: None, thin: None, flows, looks: false, highlights: false, moved: Default::default() }
     }).chain(session.parts.iter().enumerate().filter(|(_, p)| p.role == "head").filter_map(|(index, part)| {
         let tint = Tint::of(&part.name)?;
         let thin = part.png.as_deref().map(picture).and_then(|mine| LEFT_THIN.lock().unwrap_or_else(|e| e.into_inner()).iter()
@@ -480,8 +562,8 @@ pub(crate) fn attach(session: &mut OkSession) {
         // The eye line's shadow mostly has no texture at all: its colour is the material's, and only that.
         let thin = thin.or_else(|| {
             let color = tint.color(&left.values);
-            (part.png.is_none() && !matches!(tint, Tint::White | Tint::Iris(_)) && color != [1.; 4] && part.source_material.as_ref().and_then(|m| m.color("_Color")) == Some(color))
-                .then(|| Arc::new(Thin { picture: Picture::Tinted { source: Vec::new(), decoded: Default::default() }, tint, texture: false, color: true, edited: false }))
+            (part.png.is_none() && !matches!(tint, Tint::White | Tint::Nose | Tint::Iris(_)) && color != [1.; 4] && part.source_material.as_ref().and_then(|m| m.color("_Color")) == Some(color))
+                .then(|| Arc::new(Thin { picture: Picture::Tinted { source: Vec::new(), decoded: Default::default() }, tint, texture: false, color: true, edited: false, by: None }))
         });
         let flows = thin.as_ref().is_some_and(|t| t.color) && part.source_material.as_ref().and_then(|m| m.color("_Color")) == Some(tint.color(&left.values));
         let mut flows = [flows; 5];
@@ -491,29 +573,60 @@ pub(crate) fn attach(session: &mut OkSession) {
             for at in 0..2 { flows[at] = mine[at] && eye.colors[at] == left.values.highlights[at]; }
             if !(flows[0] && flows[1]) { crate::ok_log!("ok-extract: LIVEFACE highlights of {} are not all the card's: {mine:?} drawn={:?} card={:?}", part.name, eye.colors, left.values.highlights); }
         }
-        Some(Part { index, name: part.name.to_ascii_lowercase(), texture: false, tint: Some(tint), thin, flows, looks: part.iris_runtime.is_some(), highlights: part.eye_draw.is_some(), moved: AtomicBool::new(false) })
+        Some(Part { material: material_of(part), drawn: drawn_as(part), alpha: Alpha::of(part), own: part.source_material.clone(), main: sampling_of(part, "_MainTex", false), sampling: None, fixed: Vec::new(), index, name: part.name.to_ascii_lowercase(), texture: false, tint: Some(tint), thin, flows, looks: part.iris_runtime.is_some(), highlights: part.eye_draw.is_some(), moved: Default::default() })
     })).collect::<Vec<_>>();
+    let unseen = session.parts.iter().enumerate().filter(|(i, p)| p.role == "head" && !parts.iter().any(|own| own.index == *i)).map(|(_, p)| material_of(p)).collect();
     // Which part's own texture is known (its number), and which could not be: the sliders of those open the card again.
-    crate::ok_log!("ok-extract: LIVEFACE parts {}", parts.iter().map(|p| format!("{}:{}{}", p.index, session.parts[p.index].name.trim_start_matches("cf_O"),
+    crate::ok_log!("ok-extract: LIVEFACE {} {}", if crate::looks::only() { "looks" } else { "parts" }, parts.iter().map(|p| format!("{}:{}{}", p.index, session.parts[p.index].name.trim_start_matches("cf_O"),
         if p.texture { "=face" } else { match &p.thin { None => "=unknown", Some(t) if t.texture => "=own", _ => "=colour" } })).collect::<Vec<_>>().join(" "));
     crate::ok_log!("ok-extract: LIVEFACE kept parts={} texture={} flows={:?} outfit_makeup={}", parts.len(),
         if left.recipe.is_some() { "composited" } else { "material editor" }, parts.first().map(|p| p.flows), left.outfit_makeup);
-    session.live_face = Some(Arc::new(LiveFace { values: Mutex::new(left.values.clone()), opened: left.values, recipe: left.recipe, parts,
-        outfit_makeup: left.outfit_makeup, picked: Default::default(), from: left.from, edited: left.edited }));
+    session.live_face = Some(Arc::new(LiveFace { values: Mutex::new(left.values.clone()), opened: left.values, recipe: RwLock::new(left.recipe),
+        parts: RwLock::new(parts.into_iter().map(Arc::new).collect()), outfit_makeup: left.outfit_makeup, picked: Default::default(), from: left.from,
+        edited: RwLock::new(left.edited), bare: Default::default(), slots: Default::default(), unseen }));
+}
+
+/// Whether picking `target` takes Material Editor's texture `property` off `material`: the rows of `appearance.rs`
+/// `clear_material_conflicts_value`, which writes the card.
+fn clears(target: &str, material: &str, property: &str) -> bool {
+    let low = material.contains("down") || material.contains("_low");
+    match target {
+        "eyebrow" => (material.contains("mayuge") || material.contains("eyebrow")) && matches!(property, "maintex" | "overtex" | "overtex2"),
+        "eyeline_up" => material.contains("eyeline") && !low && matches!(property, "maintex" | "overtex" | "overtex2"),
+        "eyeline_down" => material.contains("eyeline") && low && matches!(property, "maintex" | "overtex" | "overtex2"),
+        "eye_white" => (material.contains("sirome") || material.contains("white")) && matches!(property, "maintex" | "overtex" | "overtex2"),
+        "pupil0" | "pupil1" | "gradation0" | "gradation1" => (material.contains("hitomi") || material.contains("pupil")) && matches!(property, "maintex" | "gradmask" | "gradationmask"),
+        "eye_hi_up" => (material.contains("hitomi") || material.contains("pupil")) && matches!(property, "overtex" | "overtex1" | "eyehighlight" | "eyehiuptex"),
+        "eye_hi_down" => (material.contains("hitomi") || material.contains("pupil")) && matches!(property, "overtex2" | "eyehighlight2" | "eyehidowntex"),
+        "nose" => (material.contains("nose") || material.contains("face")) && matches!(property, "maintex" | "detailmask" | "normalmap"),
+        _ => (material.contains("face") || target == "mole" && material.contains("mole")) && matches!(property, "maintex" | "overtex" | "overtex2"),
+    }
+}
+/// The kinds whose picking can show what Material Editor's textures cover.
+const COVERED: [&str; 11] = ["eyebrow", "eyeline_up", "eyeline_down", "eye_white", "pupil0", "pupil1", "gradation0", "gradation1", "nose", "cheek", "mole"];
+/// The textures besides the main one that `clears` can uncover, and whether they are sampled as numbers.
+const UNDER: [(&str, &str, bool); 3] = [("overtex2", "_overtex2", false), ("detailmask", "_DetailMask", true), ("normalmap", "_NormalMap", true)];
+fn slot_png<'a>(part: &'a crate::session::SessionPart, name: &str) -> Option<&'a Vec<u8>> {
+    match name { "_DetailMask" => part.detail_mask.as_ref(), "_NormalMap" => part.normal_map.as_ref(), _ => part.shader_textures.get(name) }
 }
 
 impl LiveFace {
+    fn parts(&self) -> Vec<Arc<Part>> { self.parts.read().unwrap_or_else(|e| e.into_inner()).clone() }
+    fn part(&self, at: usize) -> Option<Arc<Part>> { self.parts.read().unwrap_or_else(|e| e.into_inner()).get(at).cloned() }
+    fn put_part(&self, at: usize, part: Part) { self.parts.write().unwrap_or_else(|e| e.into_inner())[at] = Arc::new(part); }
+    fn recipe(&self) -> Option<Arc<Recipe>> { self.recipe.read().unwrap_or_else(|e| e.into_inner()).clone() }
     /// Bit 0: the face's texture is to be drawn again, bit 1: the materials' values moved, bit 2: textures of single parts (`take_moved` says which),
     /// bit 3: the irises' or highlights' places (`place_eyes`), 0: this card shows no difference
     /// (opened again it would look the same). None: not a value this can show.
     pub fn set(&self, key: &str, value: f32) -> Option<i32> {
         if !value.is_finite() { return None; }
+        let (parts, recipe) = (self.parts(), self.recipe());
         let mut values = self.values.lock().unwrap_or_else(|e| e.into_inner());
         let (field, moves) = values.field(key)?;
-        if key.starts_with("body.") && self.recipe.as_ref().is_some_and(|r| r.skin_in_source) { return None; }
-        let own = self.parts.iter().try_fold(0, |bits, p| Some(bits | p.moved(key).ok()?))?;
+        if key.starts_with("body.") && recipe.as_ref().is_some_and(|r| r.skin_in_source) { return None; }
+        let own = parts.iter().try_fold(0, |bits, p| Some(bits | p.moved(key).ok()?))?;
         // Eyes this open knows nothing of (a head without them, or with parts named otherwise).
-        if moves == Moves::Parts && !self.parts.iter().any(|p| p.tint.is_some_and(|t| t.change(key).is_some())) { return None; }
+        if moves == Moves::Parts && !parts.iter().any(|p| p.tint.is_some_and(|t| t.change(key).is_some())) { return None; }
         *field = value;
         // The outfit wears a makeup of its own: the base makeup is written to the card and not seen in these clothes.
         if self.outfit_makeup && key.starts_with("face.baseMakeup.") {
@@ -522,15 +635,15 @@ impl LiveFace {
                 (opened.paint_colors, opened.paint_layouts, opened.cheek, opened.lip, opened.eyeshadow);
             return Some(0);
         }
-        Some(own | match moves { Moves::Texture => i32::from(self.recipe.is_some()), Moves::Material => 2, Moves::Parts => 0 })
+        Some(own | match moves { Moves::Texture => i32::from(recipe.is_some()), Moves::Material => 2, Moves::Parts => 0 })
     }
     /// Whether part `at`'s own texture is to be drawn again since this was last asked.
-    fn take_moved(&self, at: usize) -> bool { self.parts.get(at).is_some_and(|p| p.moved.swap(false, Ordering::Relaxed)) }
+    fn take_moved(&self, at: usize) -> bool { self.part(at).is_some_and(|p| p.moved.swap(false, Ordering::Relaxed)) }
     /// The irises' place and size and the highlights' places, into the session: its next look draws them (the look itself
     /// stays where it is).
     pub fn place_eyes(&self, session: &mut OkSession) {
         let values = self.values.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        for at in self.parts.iter().filter(|p| matches!(p.tint, Some(Tint::Iris(_)))) {
+        for at in self.parts().iter().filter(|p| matches!(p.tint, Some(Tint::Iris(_)))) {
             let Some(part) = session.parts.get_mut(at.index) else { continue };
             if let Some(eye) = part.eye_draw.as_mut() { eye.offsets = crate::eye_gaze::highlight_offsets(values.highlight_places); }
             if let Some(iris) = part.iris_runtime.as_mut() {
@@ -540,69 +653,248 @@ impl LiveFace {
             }
         }
     }
-    /// Whether picking `target` would also take something of Material Editor's off the head: the same rows as
-    /// `appearance.rs` `clear_material_conflicts_value`. What is under it, only an open knows.
-    fn clears_an_edit(&self, target: &str) -> bool {
-        let on = |material: &str| match target {
-            "eyebrow" => material.contains("mayuge") || material.contains("eyebrow"),
-            "eyeline_up" => material.contains("eyeline") && !material.contains("down") && !material.contains("_low"),
-            "eyeline_down" => material.contains("eyeline") && (material.contains("down") || material.contains("_low")),
-            _ => material.contains("face") || target == "mole" && material.contains("mole"),
+    fn covered(&self) -> Vec<(String, String)> { self.edited.read().unwrap_or_else(|e| e.into_inner()).clone() }
+    /// Whether the materials her parts are drawn with draw this kind too; worked out once a picture, on the thread that read it.
+    fn weigh(&self, kind: &Kind) -> bool {
+        let What::Thin(pictures) = &kind.what else { return true };
+        kind.target != "nose" || self.parts().iter().filter_map(|p| p.alpha.as_ref().filter(|_| p.tint == Some(Tint::Nose))).all(|alpha| pictures.iter().flatten().all(|p| alpha.takes(p)))
+    }
+    /// Whether picking `target` shows what a texture of Material Editor's covers, and that is not known yet (`read_bare`).
+    /// The highlights' own pictures are the covered ones, so theirs is always known.
+    pub fn needs_bare(&self, target: &str) -> bool {
+        !target.starts_with("eye_hi") && self.bare.lock().unwrap_or_else(|e| e.into_inner()).is_none() && self.covered().iter().any(|(m, p)| clears(target, m, p))
+    }
+    /// Her head as the card has it without those textures: the card opened once more for its looks, in the background, after
+    /// she is shown. What was picked or moved since her open is not asked of it: that lies in here, over whatever is under it.
+    pub fn read_bare(&self, root: &std::path::Path, cache: &std::path::Path, card: &std::path::Path, outfit: i32) -> Result<(), String> {
+        // First of all: the next save takes this card away.
+        let bytes = std::fs::read(card).map_err(|e| e.to_string())?;
+        static ONE: Mutex<u32> = Mutex::new(0);
+        let mut one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        if !COVERED.iter().any(|t| self.needs_bare(t)) { return Ok(()); }
+        *one += 1;
+        let bytes = crate::appearance::without_face_textures(&bytes, outfit.max(0) as usize, &COVERED)?;
+        std::fs::create_dir_all(cache).map_err(|e| e.to_string())?;
+        let bare = cache.join(format!("bare-{}-{one}.png", std::process::id()));
+        std::fs::write(&bare, bytes).map_err(|e| e.to_string())?;
+        let session = {
+            let _looks = crate::looks::Scope::begin(false);
+            let text = |p: &std::path::Path| std::ffi::CString::new(p.to_string_lossy().as_ref()).map_err(|e| e.to_string());
+            let (mut out, mut err) = (std::ptr::null_mut(), vec![0; 1024]);
+            let state = unsafe { crate::ffi::session_open(text(root)?.as_ptr(), text(&bare)?.as_ptr(), outfit, &mut out, err.as_mut_ptr(), err.len() as i32) };
+            let _ = std::fs::remove_file(&bare);
+            if state != 0 || out.is_null() { return Err(unsafe { std::ffi::CStr::from_ptr(err.as_ptr()) }.to_string_lossy().into_owned()); }
+            unsafe { Box::from_raw(out) }
         };
-        self.edited.iter().any(|(material, property)| on(material) && matches!(property.as_str(), "maintex" | "overtex" | "overtex2"))
+        let live = session.live_face.as_ref().ok_or("her face without them is not one this composited")?;
+        let mut left: Vec<Option<Arc<Part>>> = live.parts().into_iter().map(Some).collect();
+        let parts = self.parts().iter().map(|part| {
+            let mine = left.iter_mut().find(|p| p.as_ref().is_some_and(|p| p.name == part.name && p.material == part.material)).and_then(Option::take)
+                .ok_or_else(|| format!("{} is not there without them", part.name))?;
+            let shown = &session.parts[mine.index];
+            let slots = UNDER.iter().map(|&(_, name, linear)| (name, slot_png(shown, name)
+                .map(|png| Arc::new(Over { png: png.clone(), settings: sampling_of(shown, name, linear).1, said: shown.runtime_textures.get(name).copied() })))).collect();
+            Ok(BarePart { recipe: live.recipe().filter(|_| mine.texture), slots, part: Part { index: part.index, ..(*mine).clone() }, empty: shown.png.is_none() })
+        }).collect::<Result<Vec<_>, String>>()?;
+        *self.bare.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(parts));
+        Ok(())
+    }
+    /// Takes off what picking `target` takes off the card. As `set` answers, and bit 7: a slot; None: what is under it is not known.
+    fn uncover(&self, target: &str) -> Option<i32> {
+        let gone: Vec<_> = self.covered().into_iter().filter(|(m, p)| clears(target, m, p)).collect();
+        if gone.is_empty() { return Some(0); }
+        let mut bits = 0;
+        if !target.starts_with("eye_hi") {
+            let bare = self.bare.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+            if gone.iter().any(|(m, _)| self.unseen.contains(m)) { return None; }
+            let parts = self.parts();
+            let of = |part: &Part| gone.iter().filter(|(m, _)| *m == part.material).map(|(_, p)| p.as_str()).collect::<Vec<_>>();
+            if parts.iter().zip(bare.iter()).any(|(part, bare)| !of(part).is_empty() && part.drawn != bare.part.drawn) { return None; }
+            for (at, (part, bare)) in parts.iter().zip(bare.iter()).enumerate() {
+                let off = of(part);
+                for (_, name, _) in UNDER.iter().filter(|(property, ..)| off.contains(property)) {
+                    self.put_slot(vec![at], name, bare.slots.iter().find(|(n, _)| n == name).and_then(|(_, over)| over.clone()));
+                    bits |= 128;
+                }
+                if !off.contains(&"maintex") { continue; }
+                if target != "nose" && part.alpha.as_ref().map(|a| a.material) != bare.part.alpha.as_ref().map(|a| a.material) { return None; }
+                let mut now = Part { alpha: part.alpha.clone(), ..bare.part.clone() };
+                if now.tint.is_some() && now.thin.is_none() && !bare.empty { return None; }
+                now.moved = part.moved.clone();
+                now.sampling = Some(now.main);
+                // Material Editor's own values stay on; what the texture's own way of drawing set otherwise is as without it.
+                if let (Some(was), Some(is)) = (&part.own, &now.own) {
+                    now.fixed = is.colors.iter().filter(|(k, v)| was.colors.get(*k) != Some(v)).map(|(k, v)| (k.clone(), *v, true))
+                        .chain(is.floats.iter().filter(|(k, v)| was.floats.get(*k) != Some(v)).map(|(k, v)| (k.clone(), [*v, 0., 0., 0.], false)))
+                        .filter(|(k, ..)| k.len() < 32 && !k.starts_with("_OKNative") && !(now.tint.is_some() && k == "_Color" && now.flows[0])).collect();
+                }
+                bits |= 2;
+                if now.tint.is_none() {
+                    if let Some(recipe) = &bare.recipe { *self.recipe.write().unwrap_or_else(|e| e.into_inner()) = Some(recipe.clone()); bits |= 1; }
+                    else { return None; }
+                } else if bare.empty { self.put_slot(vec![at], "_MainTex", None); bits |= 128; }
+                else { now.moved.store(true, Ordering::Relaxed); bits |= 4; }
+                self.put_part(at, now);
+            }
+        }
+        self.edited.write().unwrap_or_else(|e| e.into_inner()).retain(|e| !gone.contains(e));
+        Some(bits)
+    }
+    fn put_slot(&self, parts: Vec<usize>, name: &'static str, over: Option<Arc<Over>>) {
+        let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(slot) = slots.iter_mut().find(|s| s.name == name && s.parts == parts) { (slot.over, slot.moved) = (over, true); return; }
+        for slot in slots.iter_mut().filter(|s| s.name == name) { slot.parts.retain(|p| !parts.contains(p)); }
+        slots.push(Slot { parts, name, over, moved: true });
     }
     /// The number a live key stands at.
     pub fn value(&self, key: &str) -> Option<f32> { self.values.lock().unwrap_or_else(|e| e.into_inner()).field(key).map(|(v, _)| *v) }
-    /// Another kind picked. As `set` answers, and bit 4: the lip's texture, bit 5: the eyeshadow's, bit 6: the thin parts'
-    /// textures even where no colour is in them. None: opened again is the only way to see it.
+    /// The irises of `side` from what the open made them of and what was picked for that eye since. None: this open left nothing about one.
+    fn recompose(&self, picked: &mut Picked, side: usize) -> Option<i32> {
+        let (eye, mut made, mut bits) = (picked.eyes[side].clone(), Vec::<(*const Thin, Arc<Thin>)>::new(), 0);
+        for (at, part) in self.parts().iter().enumerate().filter(|(_, p)| p.tint == Some(Tint::Iris(side))) {
+            let thin = part.thin.as_ref()?;
+            if thin.edited { continue; }	// Material Editor's picture stays over it
+            let iris = thin.iris()?;
+            let own = made.iter().find(|(of, _)| *of == Arc::as_ptr(thin)).map(|(_, t)| t.clone()).unwrap_or_else(|| {
+                let mut iris = IrisPicture { made: Default::default(), ..iris.clone() };
+                if let Some((source, linear)) = &eye.source { (iris.source, iris.linear) = (source.clone(), *linear); }
+                if let Some(gradient) = &eye.gradient { iris.gradient = gradient.clone(); }
+                if let Some([under, over]) = &eye.overlays { 
+                    if iris.over != *over { iris.laid = eye.laid.clone(); }
+                    (iris.under, iris.over) = (under.clone(), over.clone());
+                }
+                let own = Arc::new(Thin { picture: Picture::Iris(Box::new(iris)), tint: thin.tint, texture: true, color: false, edited: false, by: None });
+                made.push((Arc::as_ptr(thin), own.clone()));
+                own
+            });
+            picked.thin.insert(at, own);
+            part.moved.store(true, Ordering::Relaxed);
+            bits |= 4;
+        }
+        Some(bits)
+    }
+    /// What eye `side` is made of now: the picture and its colour space, the gradient.
+    fn eye_of(&self, picked: &Picked, side: usize) -> Option<(Arc<Vec<u8>>, bool, Layer)> {
+        let parts = self.parts();
+        let iris = parts.iter().filter(|p| p.tint == Some(Tint::Iris(side))).find_map(|p| p.thin.as_ref()?.iris().cloned())?;
+        let eye = &picked.eyes[side];
+        let (source, linear) = eye.source.clone().unwrap_or_else(|| (iris.source.clone(), iris.linear));
+        Some((source, linear, eye.gradient.clone().unwrap_or_else(|| iris.gradient.clone())))
+    }
+    /// One eye's pupil copied to the other (`ops.rs` `eye_copy`): its picture, gradient and colours.
+    pub fn copy_eye(&self, from: usize) -> Option<i32> {
+        if from > 1 { return None; }
+        let mut picked = self.picked.lock().unwrap_or_else(|e| e.into_inner());
+        let (source, linear, gradient) = self.eye_of(&picked, from)?;
+        picked.eyes[1 - from].source = Some((source, linear));
+        picked.eyes[1 - from].gradient = Some(gradient);
+        let mut values = self.values.lock().unwrap_or_else(|e| e.into_inner());
+        values.pupils[1 - from] = values.pupils[from].clone();
+        drop(values);
+        self.recompose(&mut picked, 1 - from)
+    }
+    /// Another kind picked. As `set` answers, and bit 7: textures of the materials (`slots`). None: opened again is the only way to see it.
     pub fn pick(&self, kind: &Kind) -> Option<i32> {
         if let What::Place(values) = &kind.what {
             let prefix = match kind.target.as_str() { "mole_layout" => "face.moleLayout".to_string(),
                 other => format!("face.baseMakeup.paintLayout.{}", other.strip_prefix("facepaint_layout")?) };
             return values.iter().enumerate().try_fold(0, |all, (axis, v)| Some(all | self.set(&format!("{prefix}.{axis}"), *v)?));
         }
-        if !matches!(kind.what, What::Overlays(_)) && self.clears_an_edit(&kind.target) { return None; }
+        if !self.weigh(kind) { return None; }
+        let mut bits = if matches!(kind.what, What::Overlays(..)) { 0 } else { self.uncover(&kind.target)? };
+        let parts = self.parts();
+        let with = |which: &dyn Fn(&Part) -> bool| parts.iter().enumerate().filter(|(_, p)| which(p)).map(|(at, _)| at).collect::<Vec<_>>();
         let mut picked = self.picked.lock().unwrap_or_else(|e| e.into_inner());
         match &kind.what {
-            What::Layer(at, layer) => { self.recipe.as_ref()?; picked.layers[*at] = Some(layer.clone()); Some(1) }
+            What::Layer(at, layer) => { self.recipe()?; picked.layers[*at] = Some(layer.clone()); bits |= 1; }
             What::Over(at, over) => {
                 // Material Editor's own texture stays over whatever the card picks.
                 let name = OVER[*at].trim_start_matches('_');
-                if self.edited.iter().any(|(material, property)| material.contains("face") && property == name) { return Some(0); }
-                picked.over[*at] = Some(over.clone());
-                Some(16 << at)
+                if self.covered().iter().any(|(material, property)| material.contains("face") && property == name) { return Some(bits); }
+                self.put_slot(with(&|p| p.tint.is_none()), OVER[*at], over.clone());
+                bits |= 128;
+            }
+            What::Highlight(at, over) => {
+                let irises = with(&|p| matches!(p.tint, Some(Tint::Iris(_))));
+                // An iris of an unknown program has them drawn into its own picture.
+                if irises.is_empty() || irises.iter().any(|i| !parts[*i].highlights) { return None; }
+                self.put_slot(irises, HIGHLIGHT[*at], over.clone());
+                bits |= 128;
+            }
+            What::Pupil(side, source, linear) => {
+                picked.eyes[*side].source = Some((source.clone(), *linear));
+                for side in 0..2 { bits |= self.recompose(&mut picked, side)?; }
+            }
+            What::Gradient(side, gradient) => {
+                picked.eyes[*side].gradient = Some(gradient.clone());
+                for side in 0..2 { bits |= self.recompose(&mut picked, side)?; }
             }
             What::Thin(pictures) => {
-                let mut next = Vec::new();
-                for (at, part) in self.parts.iter().enumerate() {
+                let mut any = false;
+                for (at, part) in parts.iter().enumerate() {
                     let (Some(tint), low) = (part.tint, part.name.contains("low")) else { continue };
                     let picture = match (kind.target.as_str(), tint, low) {
-                        ("eyebrow", Tint::Eyebrow, _) | ("eyeline_down", Tint::Eyeline, true) | ("eyeline_up", Tint::Eyeline, false) => pictures.first()?,
+                        ("eyebrow", Tint::Eyebrow, _) | ("eyeline_down", Tint::Eyeline, true) | ("eyeline_up", Tint::Eyeline, false)
+                            | ("nose", Tint::Nose, _) | ("eye_white", Tint::White, _) => pictures.first()?,
                         ("eyeline_up", Tint::Skin, false) => pictures.get(1)?,
                         _ => continue,
                     };
-                    let thin = part.thin.as_ref()?;
-                    if thin.edited { return None; }
+                    any = true;
+                    let had = part.thin.as_ref().map(|t| t.source().is_none_or(|s| !s.is_empty()));
+                    if part.thin.as_ref().is_some_and(|t| t.edited) || had.is_none() && picture.is_some() { return None; }
                     match picture {
-                        Some(picture) if thin.source().is_some_and(|s| !s.is_empty()) => next.push((at, picture.clone())),
-                        None if thin.source().is_some_and(<[u8]>::is_empty) => {}
-                        _ => return None,
+                        Some(picture) => {
+                            if had == Some(false) {
+                                // A part that had no picture takes one: tinted with the card's colour, unless that is not the card's.
+                                if !part.flows[0] { return None; }
+                                let mut now = (**part).clone();
+                                now.sampling = Some(now.main);
+                                now.thin = Some(Arc::new(Thin { picture: Picture::Tinted { source: vec![0], decoded: Default::default() }, tint, texture: true, color: true, edited: false, by: None }));
+                                self.put_part(at, now);
+                                for slot in self.slots.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().filter(|s| s.name == "_MainTex") { slot.parts.retain(|p| *p != at); }
+                            }
+                            picked.thin.insert(at, picture.clone());
+                            part.moved.store(true, Ordering::Relaxed);
+                            bits |= 4;
+                        }
+                        None if had == Some(true) => {
+                            let mut now = (**part).clone();
+                            now.thin = Some(Arc::new(Thin { picture: Picture::Tinted { source: Vec::new(), decoded: Default::default() }, tint, texture: false, color: part.flows[0], edited: false, by: None }));
+                            now.moved.store(false, Ordering::Relaxed);
+                            self.put_part(at, now);
+                            picked.thin.remove(&at);
+                            self.put_slot(vec![at], "_MainTex", None);
+                            bits |= 128;
+                        }
+                        None => {}
                     }
                 }
-                if next.is_empty() { return None; }
-                picked.thin.extend(next);
-                Some(64)
+                if !any { return None; }
             }
-            What::Place(_) => None,
-            What::Overlays(png) => {
-                let Some(recipe) = &self.recipe else { return Some(0) };	// Material Editor's picture is drawn over the whole of it
+            What::Place(_) => return None,
+            What::Overlays(png, eyes) => {
                 let marks = png.each_ref().map(|p| mark(p.as_deref()));
-                if marks == picked.overlays.as_ref().map_or(recipe.marks, |o| o.png.each_ref().map(|p| mark(p.as_deref()))) { return Some(0); }
-                if recipe.bare.is_none() || recipe.skin_in_source { return None; }
-                picked.overlays = Some(Arc::new(Overlays { png: png.clone(), main: Default::default(), over: Default::default(), samples: Default::default() }));
-                Some(1)
+                let laid = Arc::new(Overlays { png: png.clone(), main: Default::default(), over: Default::default(), samples: Default::default() });
+                match self.recipe() {
+                    None => picked.overlays = Some(laid),	// Material Editor's picture is drawn over the whole of it
+                    Some(recipe) if marks == picked.overlays.as_ref().map_or(recipe.marks, |o| o.png.each_ref().map(|p| mark(p.as_deref()))) => {}
+                    Some(recipe) => {
+                        if recipe.bare.is_none() || recipe.skin_in_source { return None; }
+                        picked.overlays = Some(laid);
+                        bits |= 1;
+                    }
+                }
+                for side in 0..2 {
+                    let was = picked.eyes[side].overlays.clone().or_else(|| parts.iter().filter(|p| p.tint == Some(Tint::Iris(side)))
+                        .find_map(|p| p.thin.as_ref()?.iris().map(|i| [i.under.clone(), i.over.clone()])));
+                    if was.as_ref() == Some(&eyes[side]) || was.is_none() && eyes[side].iter().all(Option::is_none) { continue; }
+                    picked.eyes[side].overlays = Some(eyes[side].clone());
+                    picked.eyes[side].laid = Default::default();
+                    bits |= self.recompose(&mut picked, side)?;
+                }
             }
         }
+        Some(bits)
     }
     /// The texture of face part `at` alone (an eyebrow, an eye line).
     fn draw_thin(&self, at: usize) -> Result<image::RgbaImage, String> {
@@ -610,33 +902,42 @@ impl LiveFace {
         // Taken out first: a guard among the arguments lives until the drawing ends, and a pool thread that waits inside it
         // (the tint is parallel) takes up the next part's drawing, which then waits for the guard this same thread holds.
         let picked = self.picked.lock().unwrap_or_else(|e| e.into_inner()).thin.get(&at).cloned();
-        self.parts.get(at).and_then(|p| p.thin.as_ref()).ok_or("this part has no texture of its own")?.draw(&values, picked.as_deref())
+        self.part(at).and_then(|p| p.thin.clone()).ok_or("this part has no texture of its own")?.draw(&values, picked.as_deref())
     }
     fn store_thin(&self, session: &mut OkSession, at: usize, png: &[u8]) {
-        let Some(part) = self.parts.get(at).and_then(|p| session.parts.get_mut(p.index)) else { return };
-        if let Some(main) = part.shader_textures.get_mut("_MainTex") { *main = png.to_vec(); }
-        part.png = Some(png.to_vec());
+        let Some(part) = self.part(at) else { return };
+        let Some(own) = session.parts.get_mut(part.index) else { return };
+        if let Some(main) = own.shader_textures.get_mut("_MainTex") { *main = png.to_vec(); }
+        own.png = Some(png.to_vec());
     }
     pub fn draw(&self) -> Result<image::RgbaImage, String> {
         let values = self.values.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let (layers, overlays) = { let picked = self.picked.lock().unwrap_or_else(|e| e.into_inner()); (picked.layers.clone(), picked.overlays.clone()) };
-        self.recipe.as_ref().ok_or("this face is not composited")?.draw(&values, &layers, overlays.as_ref())
+        self.recipe().ok_or("this face is not composited")?.draw(&values, &layers, overlays.as_ref())
     }
-    /// The lip's (0) or the eyeshadow's (1) picked texture. None: not picked; Some(None): one that draws nothing.
-    fn over(&self, at: usize) -> Option<Option<Arc<Over>>> { self.picked.lock().unwrap_or_else(|e| e.into_inner()).over.get(at)?.clone() }
     /// The session keeps what is shown, for whatever is built from it later.
     pub fn store(&self, session: &mut OkSession, png: Option<&[u8]>) {
         let values = self.values.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        for face in &self.parts {
-            let Some(part) = session.parts.get_mut(face.index) else { continue };
-            for at in 0..OVER.len() {
-                let (false, Some(over)) = (face.tint.is_some(), self.over(at)) else { continue };
-                part.shader_textures.remove(OVER[at]);
-                part.runtime_textures.remove(OVER[at]);
-                if let Some(over) = over {
-                    part.shader_textures.insert(OVER[at].into(), over.png.clone());
-                    part.runtime_textures.insert(OVER[at].into(), over.settings);
+        let parts = self.parts();
+        for slot in self.slots.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+            for part in slot.parts.iter().filter_map(|at| parts.get(*at)) {
+                let Some(own) = session.parts.get_mut(part.index) else { continue };
+                let picture = slot.over.as_ref().map(|o| o.png.clone());
+                if let (Some(Tint::Iris(_)), Some(at), Some(eye)) = (part.tint, HIGHLIGHT.iter().position(|n| *n == slot.name), own.eye_draw.as_mut()) { eye.textures[at] = picture; continue; }
+                match slot.over.as_ref().and_then(|o| o.said) { Some(said) => { own.runtime_textures.insert(slot.name.into(), said); } None => { own.runtime_textures.remove(slot.name); } }
+                match slot.name {
+                    "_DetailMask" => own.detail_mask = picture, "_NormalMap" => own.normal_map = picture,
+                    name => {
+                        match &picture { Some(p) => { own.shader_textures.insert(name.into(), p.clone()); } None => { own.shader_textures.remove(name); } }
+                        if name == "_MainTex" { own.png = picture; }
+                    }
                 }
+            }
+        }
+        for face in &parts {
+            let Some(part) = session.parts.get_mut(face.index) else { continue };
+            if let Some((said, _)) = face.sampling {
+                match said { Some(said) => { part.runtime_textures.insert("_MainTex".into(), said); } None => { part.runtime_textures.remove("_MainTex"); } }
             }
             if let Some(Tint::Iris(_)) = face.tint {
                 if let Some(eye) = part.eye_draw.as_mut() { for at in 0..2 { if face.flows[at] { eye.colors[at] = values.highlights[at]; } } }
@@ -644,8 +945,8 @@ impl LiveFace {
             }
             if let Some(mat) = part.source_material.as_mut() {
                 for (name, value, colour, _) in face.values(&values).into_iter().filter(|v| v.3) {
-                    if colour { mat.colors.retain(|k, _| !k.eq_ignore_ascii_case(name)); mat.colors.insert(name.into(), value); }
-                    else { mat.floats.retain(|k, _| !k.eq_ignore_ascii_case(name)); mat.floats.insert(name.into(), value[0]); }
+                    if colour { mat.colors.retain(|k, _| !k.eq_ignore_ascii_case(&name)); mat.colors.insert(name.into(), value); }
+                    else { mat.floats.retain(|k, _| !k.eq_ignore_ascii_case(&name)); mat.floats.insert(name.into(), value[0]); }
                 }
             }
             if let Some(png) = png.filter(|_| face.texture) {
@@ -653,6 +954,15 @@ impl LiveFace {
                 part.png = Some(png.to_vec());
             }
         }
+    }
+    /// Whether part `at` draws a texture of its own, and of what sort (`ok_live_face_part`).
+    fn sort(&self, at: usize) -> i32 {
+        let Some(part) = self.part(at) else { return 0 };
+        let thin = part.thin.as_ref();
+        if part.texture { 1 }
+        else if thin.is_some_and(|t| t.texture) { if matches!(part.tint, Some(Tint::White | Tint::Iris(_))) && !thin.is_some_and(|t| t.edited) { 5 } else { 2 } }
+        else if thin.is_some_and(|t| t.source().is_some_and(|s| !s.is_empty())) { 3 }
+        else if part.tint.is_some() { 4 } else { 0 }
     }
 }
 
@@ -674,7 +984,7 @@ mod abi {
     }
     /// The side of the composited texture; 0: none (Material Editor's texture is drawn).
     #[no_mangle] pub unsafe extern "C" fn ok_live_face_size(h: *const c_void) -> i32 {
-        face(h).and_then(|f| f.recipe.as_ref()).map_or(0, |r| r.size as i32)
+        face(h).and_then(|f| f.recipe()).map_or(0, |r| r.size as i32)
     }
     /// The face texture with the values as they are: BGRA, top row first, as the open's PNG decodes. `width`/`height`
     /// `part`: -1 the face's, else the one of that face part alone (`ok_live_face_part` says which have one).
@@ -699,16 +1009,16 @@ mod abi {
     /// texture of its own that a colour is in, 3 one of its own no colour is in (only another kind changes it), 4 a thin part with neither, 0 the face
     /// without the composite, 5 as 2 for an eye's white or iris (mipped as the game's render targets are).
     #[no_mangle] pub unsafe extern "C" fn ok_live_face_part(h: *const c_void, i: i32, texture: *mut i32) -> i32 {
-        let Some(part) = face(h).and_then(|f| f.parts.get(usize::try_from(i).ok()?)) else { return -1 };
-        if let Some(t) = texture.as_mut() { let thin = part.thin.as_ref();
-            *t = if part.texture { 1 } else if thin.is_some_and(|t| t.texture) { if matches!(part.tint, Some(Tint::White | Tint::Iris(_))) { 5 } else { 2 } } else if thin.is_some_and(|t| t.source().is_some_and(|s| !s.is_empty())) { 3 } else if part.tint.is_some() { 4 } else { 0 }; }
+        let Some((live, at)) = face(h).zip(usize::try_from(i).ok()) else { return -1 };
+        let Some(part) = live.part(at) else { return -1 };
+        if let Some(t) = texture.as_mut() { *t = live.sort(at); }
         part.index as i32
     }
     /// The `value`th material value of face part `i` (`name`: 32 bytes): 1 a colour as authored (sRGB), 0 a number,
     /// -1 past the last, -2 one this card's slider does not reach.
     #[no_mangle] pub unsafe extern "C" fn ok_live_face_material(h: *const c_void, i: i32, value: i32, name: *mut c_char, out: *mut f32) -> i32 {
         let Some(live) = face(h) else { return -1 };
-        let (Some(part), Ok(at)) = (usize::try_from(i).ok().and_then(|i| live.parts.get(i)), usize::try_from(value)) else { return -1 };
+        let (Some(part), Ok(at)) = (usize::try_from(i).ok().and_then(|i| live.part(i)), usize::try_from(value)) else { return -1 };
         let values = part.values(&live.values.lock().unwrap_or_else(|e| e.into_inner()));
         let Some((key, v, colour, flows)) = values.get(at) else { return -1 };
         if !flows { return -2; }
@@ -728,7 +1038,7 @@ mod abi {
         if wait == 0 { return crate::appearance::live_kind::read_already(root, &target, &key, &live.from).map_or(std::ptr::null_mut(), |k| Arc::into_raw(k) as *mut c_void); }
         let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::appearance::live_kind::read(root, cache, &target, &key, &live.from)))
             .unwrap_or_else(|_| Err("reading the kind panicked".into()));
-        match read { Ok(kind) => Arc::into_raw(kind) as *mut c_void, Err(error) => { crate::ffi::write_err(err, cap, &error); std::ptr::null_mut() } }
+        match read { Ok(kind) => { live.weigh(&kind); Arc::into_raw(kind) as *mut c_void } Err(error) => { crate::ffi::write_err(err, cap, &error); std::ptr::null_mut() } }
     }
     #[no_mangle] pub unsafe extern "C" fn ok_live_kind_free(kind: *mut c_void) { if !kind.is_null() { drop(Arc::from_raw(kind as *const Kind)); } }
     /// See `LiveFace::pick`; -1: opened again is the only way to see it.
@@ -741,12 +1051,57 @@ mod abi {
         let (Some(live), Some(key), Some(out)) = (face(h), crate::ffi::cstr_opt(key), out.as_mut()) else { return 0 };
         live.value(&key).map_or(0, |v| { *out = v; 1 })
     }
-    /// The picked lip (0) or eyeshadow (1) texture: its PNG to `take` and its sampling (filter, wrap u, wrap v, sRGB, mip
-    /// policy); 1, or 0 when the picked one draws nothing, or -1 when none was picked.
+    /// Slot `at` (a texture parameter that is another since the open): its name (32 bytes) and whether it moved since this was
+    /// last asked; the number of its parts, or -1 past the last. `ok_live_face_slot_part`: the session part of the `k`th.
+    #[no_mangle] pub unsafe extern "C" fn ok_live_face_slot(h: *const c_void, at: i32, name: *mut c_char, moved: *mut i32) -> i32 {
+        let Some(live) = face(h) else { return -1 };
+        let mut slots = live.slots.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(slot) = usize::try_from(at).ok().and_then(|at| slots.get_mut(at)) else { return -1 };
+        std::ptr::copy_nonoverlapping(slot.name.as_ptr().cast(), name, slot.name.len());
+        *name.add(slot.name.len()) = 0;
+        *moved = i32::from(std::mem::take(&mut slot.moved));
+        slot.parts.len() as i32
+    }
+    #[no_mangle] pub unsafe extern "C" fn ok_live_face_slot_part(h: *const c_void, at: i32, k: i32) -> i32 {
+        let Some(live) = face(h) else { return -1 };
+        let part = live.slots.lock().unwrap_or_else(|e| e.into_inner()).get(at as usize).and_then(|s| s.parts.get(k as usize).copied());
+        part.and_then(|p| live.part(p)).map_or(-1, |p| p.index as i32)
+    }
+    /// The sampling of part `i`'s main texture (-1: the composite's); 1 when it is another than the opened texture's, else 2.
+    #[no_mangle] pub unsafe extern "C" fn ok_live_face_sampling(h: *const c_void, i: i32, out: *mut i32) -> i32 {
+        let Some(live) = face(h) else { return 0 };
+        let part = if i < 0 { live.parts().into_iter().find(|p| p.texture) } else { live.part(i as usize) };
+        part.map_or(0, |p| { std::ptr::copy_nonoverlapping(p.sampling.unwrap_or(p.main).1.as_ptr(), out, 5); if p.sampling.is_some() { 1 } else { 2 } })
+    }
+    /// 1: picking `target` needs `ok_live_face_bare` first (null: whether any kind does).
+    #[no_mangle] pub unsafe extern "C" fn ok_live_face_covered(h: *const c_void, target: *const c_char) -> i32 {
+        let Some(live) = face(h) else { return 0 };
+        i32::from(match crate::ffi::cstr_opt(target) { Some(target) => live.needs_bare(&target), None => COVERED.iter().any(|t| live.needs_bare(t)) })
+    }
+    /// See `LiveFace::read_bare`; a worker. 0, or -1 and why.
+    #[no_mangle] pub unsafe extern "C" fn ok_live_face_bare(h: *const c_void, root: *const c_char, cache: *const c_char, card: *const c_char, outfit: i32, err: *mut c_char, cap: i32) -> i32 {
+        let (Some(live), Some(cache), Some(card)) = (face(h), crate::ffi::cstr_opt(cache), crate::ffi::cstr_opt(card)) else { return -1 };
+        let root = crate::ffi::cstr_opt(root).unwrap_or_default();
+        let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| live.read_bare(root.as_ref(), cache.as_ref(), card.as_ref(), outfit)))
+            .unwrap_or_else(|_| Err("reading what is under it panicked".into()));
+        match read { Ok(()) => 0, Err(error) => { crate::ffi::write_err(err, cap, &error); -1 } }
+    }
+    /// See `LiveFace::copy_eye`; -1: opened again is the only way to see it.
+    #[no_mangle] pub unsafe extern "C" fn ok_live_face_copy_eye(h: *const c_void, from: i32) -> i32 {
+        face(h).zip(usize::try_from(from).ok()).and_then(|(f, from)| f.copy_eye(from)).unwrap_or(-1)
+    }
+    /// Her double teeth shown or not, in the session; the number of parts that are them.
+    #[no_mangle] pub unsafe extern "C" fn ok_session_show_double_teeth(s: *mut OkSession, on: i32) -> i32 {
+        let Some(session) = s.as_mut() else { return -1 };
+        session.parts.iter_mut().filter(|p| p.role == "head" && p.name.eq_ignore_ascii_case("cf_O_canine")).map(|p| p.render_visible = on != 0).count() as i32
+    }
+    /// The texture of slot `at`: its PNG to `take` and its sampling (filter, wrap u, wrap v, sRGB, mip policy); 1, or 0 when it
+    /// draws nothing, or -1 when there is no such slot.
     #[no_mangle] pub unsafe extern "C" fn ok_live_face_over(h: *const c_void, at: i32, settings: *mut i32,
         take: Option<unsafe extern "C" fn(*mut c_void, *const u8, i64, i32, i32)>, user: *mut c_void) -> i32 {
         let (Some(live), Some(take)) = (face(h), take) else { return -1 };
-        match live.over(at as usize) {
+        let over = live.slots.lock().unwrap_or_else(|e| e.into_inner()).get(at as usize).map(|s| s.over.clone());
+        match over {
             None => -1,
             Some(None) => 0,
             Some(Some(over)) => {
@@ -864,7 +1219,7 @@ mod tests {
                 let (png, material) = face(&again);
                 let want = crate::teximg::load_from_memory(&png).unwrap().into_rgba8();
                 let mut shown = open_like(&session);
-                let drawn = live.recipe.as_ref().map(|_| live.draw().unwrap());
+                let drawn = live.recipe().map(|_| live.draw().unwrap());
                 if let Some(drawn) = &drawn {
                     assert_eq!(drawn.dimensions(), want.dimensions(), "{card} {key}");
                     let worst = drawn.as_raw().iter().zip(want.as_raw()).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0);
@@ -873,8 +1228,8 @@ mod tests {
                     worst_all = worst_all.max(worst); differing += pixels;
                 }
                 live.store(&mut shown, None);
-                for at in 0..live.parts.len() {
-                    if live.parts[at].thin.as_ref().is_some_and(|t| t.texture) { let png = crate::encode_png(&live.draw_thin(at).unwrap()).unwrap(); live.store_thin(&mut shown, at, &png); }
+                for at in 0..live.parts().len() {
+                    if live.part(at).unwrap().thin.as_ref().is_some_and(|t| t.texture) { let png = crate::encode_png(&live.draw_thin(at).unwrap()).unwrap(); live.store_thin(&mut shown, at, &png); }
                 }
                 let mine = shown.parts.iter().find(|p| is_face(p)).unwrap().source_material.clone().unwrap();
                 for (name, _, colour) in live.values.lock().unwrap().material() {
@@ -903,7 +1258,7 @@ mod tests {
                     let texture = pixels(a) == pixels(b);
                     let same = a.name == b.name && texture && colour(a) == colour(b);
                     println!("LIVE {card} {} {}: colour {:?} opened again {:?}, same texture {}", a.name, if same { "same" } else { "DIFFERS" }, colour(a), colour(b), texture);
-                    let refused = live.parts.iter().any(|p| p.tint == Tint::of(&a.name) && p.thin.is_none());
+                    let refused = live.parts().iter().any(|p| p.tint == Tint::of(&a.name) && p.thin.is_none());
                     if !reverse && !same && !refused { thin_wrong += 1; }
                     if reverse && !same { thin_wrong += 1; }
                 }
@@ -923,10 +1278,10 @@ mod tests {
         let values = Values { eyebrow: c, eyeline: c, ..Values::of(&CardInfo::default()) };
         let source = crate::encode_png(&image::RgbaImage::from_pixel(1024, 1024, image::Rgba([200, 100, 50, 255]))).unwrap();
         // More pictures than the pool has threads, as when one is drawn for the screen and one for the session.
-        let parts = (0..10).map(|i| Part { index: i, name: "cf_o_eyeline".into(), texture: false, tint: Some(Tint::Eyeline), flows: [true; 5], looks: false, highlights: false, moved: AtomicBool::new(false),
-            thin: Some(Arc::new(Thin { picture: Picture::Tinted { source: source.clone(), decoded: Default::default() }, tint: Tint::Eyeline, texture: true, color: false, edited: false })) }).collect();
-        let live = Arc::new(LiveFace { values: Mutex::new(values.clone()), opened: values, recipe: None, parts, outfit_makeup: false, picked: Default::default(),
-            from: From { head: 0, kk: None }, edited: Vec::new() });
+        let parts = (0..10).map(|i| Part { material: String::new(), drawn: Default::default(), alpha: None, own: None, main: Default::default(), sampling: None, fixed: Vec::new(), index: i, name: "cf_o_eyeline".into(), texture: false, tint: Some(Tint::Eyeline), flows: [true; 5], looks: false, highlights: false, moved: Default::default(),
+            thin: Some(Arc::new(Thin { picture: Picture::Tinted { source: source.clone(), decoded: Default::default() }, tint: Tint::Eyeline, texture: true, color: false, edited: false, by: None })) }).map(Arc::new).collect();
+        let live = Arc::new(LiveFace { values: Mutex::new(values.clone()), opened: values, recipe: Default::default(), parts: RwLock::new(parts), outfit_makeup: false, picked: Default::default(),
+            from: From { head: 0, kk: None }, edited: Default::default(), bare: Default::default(), slots: Default::default(), unseen: Vec::new() });
         let (told, back) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             unsafe extern "C" fn take(_: *mut std::ffi::c_void, _: *const u8, _: i64, _: i32, _: i32) {}
@@ -947,8 +1302,9 @@ mod tests {
     #[test]
     #[ignore = "opens local character cards (OK_LIVE_CARDS, OK_TEST_GAME_ROOT)"]
     fn a_live_pick_is_the_card_opened_again() {
-        const TARGETS: [(&str, i32); 13] = [("cheek", 402), ("facepaint0", 405), ("facepaint1", 405), ("mole", 415), ("lipline", 404), ("lip", 403),
-            ("eyeshadow", 401), ("facepaint_layout0", 7), ("facepaint_layout1", 7), ("mole_layout", 8), ("eyebrow", 406), ("eyeline_up", 412), ("eyeline_down", 413)];
+        const TARGETS: [(&str, i32); 21] = [("cheek", 402), ("facepaint0", 405), ("facepaint1", 405), ("mole", 415), ("lipline", 404), ("lip", 403),
+            ("eyeshadow", 401), ("facepaint_layout0", 7), ("facepaint_layout1", 7), ("mole_layout", 8), ("eyebrow", 406), ("eyeline_up", 412), ("eyeline_down", 413),
+            ("nose", 414), ("eye_white", 407), ("pupil0", 408), ("pupil1", 408), ("gradation0", 409), ("gradation1", 409), ("eye_hi_up", 410), ("eye_hi_down", 411)];
         let list = std::env::var("OK_LIVE_CARDS").expect("OK_LIVE_CARDS=<list file>");
         if std::env::var("OK_BASE_LIBRARY").is_err() { std::env::set_var("OK_BASE_LIBRARY", crate::repo_root().join("Content/IndependentResources/base_v1").to_string_lossy().into_owned()); }
         std::env::set_var("OK_NO_VIEW_MEMO", "1"); std::env::set_var("OK_NOCACHE", "1");
@@ -960,8 +1316,10 @@ mod tests {
         let (mut compared, mut shown_live, mut refused, mut wrong) = (0, 0, 0, Vec::new());
         let (mut first_ms, mut again_ms) = (Vec::new(), Vec::new());
         for card in std::fs::read_to_string(&list).unwrap().lines().map(|l| l.trim_start_matches('\u{feff}').trim()).filter(|l| !l.is_empty()) {
-            let bytes = std::fs::read(card).unwrap();
-            let session = open(std::path::Path::new(card));
+            let work = std::env::temp_dir().join(format!("ok-live-pick-of-{}.png", std::process::id()));
+            crate::appearance::live_test_working(&std::fs::read(card).unwrap(), &work).unwrap();
+            let bytes = std::fs::read(&work).unwrap();
+            let session = open(&work);
             let Some(live) = session.live_face.clone() else { println!("PICK {card}: no live face"); continue };
             let mut picks: Vec<(String, String)> = Vec::new();
             let only = std::env::var("OK_LIVE_TARGETS").unwrap_or_default();
@@ -978,8 +1336,13 @@ mod tests {
                     let began = std::time::Instant::now();
                     if kind.is_ok() { assert!(crate::appearance::live_kind::read_already(&root, target, key, &live.from).is_some()); }
                     again_ms.push(began.elapsed().as_secs_f64() * 1000.);
+                    if live.needs_bare(target) {
+                        let began = std::time::Instant::now();
+                        let read = live.read_bare(&root, &cache, &work, 0);
+                        println!("PICK {card} {target}: under Material Editor's read in {:.0} ms {read:?}", began.elapsed().as_secs_f64() * 1000.);
+                    }
                     let said = kind.as_ref().map_err(|e| e.clone()).and_then(|k| if reverse { Ok(1) } else { live.pick(k).ok_or("this face does not take it".into()) });
-                    if said.is_err() { println!("PICK   edited {:?} thin {:?}", live.edited, live.parts.iter().filter(|p| p.tint.is_some()).map(|p| (p.name.as_str(), p.thin.as_ref().map(|t| (t.source().map_or(0, <[u8]>::len), t.texture, t.color, t.edited)))).collect::<Vec<_>>()); }
+                    if said.is_err() { println!("PICK   edited {:?} thin {:?}", live.covered(), live.parts().iter().filter(|p| p.tint.is_some()).map(|p| (p.name.as_str(), p.thin.as_ref().map(|t| (t.source().map_or(0, <[u8]>::len), t.texture, t.color, t.edited)))).collect::<Vec<_>>()); }
                     let Ok(_) = said else { refused += 1; println!("PICK {card} {target} {key}: opened again ({})", said.unwrap_err()); continue };
                     shown_live += 1;
                     picks.retain(|(t, _)| t != target);
@@ -988,13 +1351,19 @@ mod tests {
                     std::fs::write(&scratch, crate::appearance::live_test_picks(&root, &cache, &bytes, &picks).unwrap()).unwrap();
                     let again = open(&scratch);
                     let mut mine = open_like(&session);
-                    let composed = live.recipe.as_ref().map(|_| crate::encode_png(&live.draw().unwrap()).unwrap());
+                    let composed = live.recipe().map(|_| crate::encode_png(&live.draw().unwrap()).unwrap());
                     live.store(&mut mine, composed.as_deref());
-                    for at in 0..live.parts.len() {
-                        if live.parts[at].thin.as_ref().is_some_and(|t| t.source().is_some_and(|s| !s.is_empty())) { let png = crate::encode_png(&live.draw_thin(at).unwrap()).unwrap(); live.store_thin(&mut mine, at, &png); }
+                    for at in 0..live.parts().len() {
+                        if matches!(live.sort(at), 2 | 3 | 5) { let png = crate::encode_png(&live.draw_thin(at).unwrap()).unwrap(); live.store_thin(&mut mine, at, &png); }
                     }
                     let pixels = |b: Option<&[u8]>| b.and_then(|b| crate::teximg::load_from_memory(b).ok()).map(|i| i.into_rgba8());
-                    for (a, b) in mine.parts.iter().zip(&again.parts).filter(|(a, _)| is_face(a) || a.role == "head" && Tint::of(&a.name).is_some()) {
+                    let of = |s: &OkSession| -> Vec<crate::session::SessionPart> { s.parts.iter().filter(|a| is_face(a) || a.role == "head" && Tint::of(&a.name).is_some()).cloned().collect() };
+                    let (hers, mut theirs) = (of(&mine), of(&again));
+                    let pairs: Vec<_> = hers.iter().filter_map(|a| { let at = theirs.iter().position(|b| a.name == b.name);
+                        if at.is_none() { println!("PICK {card} {target} {key}: {} is GONE", a.name); wrong.push(format!("{target} {} is gone", a.name)); }
+                        at.map(|at| (a, theirs.remove(at))) }).collect();
+                    for b in &theirs { println!("PICK {card} {target} {key}: {} is NEW", b.name); wrong.push(format!("{target} {} is new", b.name)); }
+                    for (a, b) in pairs.iter().map(|(a, b)| (*a, b)) {
                         let mut say = |what: &str| { println!("PICK {card} {target} {key}: {} {what} DIFFERS", a.name); wrong.push(format!("{target} {} {what}", a.name)); };
                         if a.name != b.name { say("name"); }
                         if pixels(a.png.as_deref()) != pixels(b.png.as_deref()) {
@@ -1011,6 +1380,22 @@ mod tests {
                             if slot != "_MainTex" && pixels(a.shader_textures.get(slot).map(Vec::as_slice)) != pixels(b.shader_textures.get(slot).map(Vec::as_slice)) { say(slot); }
                             if a.runtime_textures.get(slot) != b.runtime_textures.get(slot) { say(&format!("{slot} sampling")); }
                         }
+                        // And everything else a renderer draws it with, once the pictures of both are known to be the same.
+                        let (mut x, mut y) = (a.clone(), b.clone());
+                        for p in [&mut x, &mut y] {
+                            p.png = p.png.take().map(|_| Vec::new());
+                            for slot in OVER.into_iter().chain(HIGHLIGHT).chain(["_MainTex"]) { if let Some(t) = p.shader_textures.get_mut(slot) { t.clear(); } }
+                        }
+                        if let Some(what) = crate::looks::same_fields(&x, &y).or_else(|| crate::looks::eyes_differ(a, b)) { 
+                            if let (Some(p), Some(q)) = (&a.source_material, &b.source_material) {
+                                println!("PICK   materials: {} {:?} {:?} | {} {:?} {:?}", p.shader, p.render_queue, p.keywords, q.shader, q.render_queue, q.keywords);
+                                let near = |x: &[f32], y: &[f32]| x.iter().zip(y).all(|(x, y)| x == y);
+                                for k in p.colors.keys().chain(q.colors.keys()) { let (x, y) = (p.colors.get(k), q.colors.get(k)); if !matches!((x, y), (Some(x), Some(y)) if near(x, y)) { println!("PICK   {k}: {x:?} {y:?}"); } }
+                                for k in p.floats.keys().chain(q.floats.keys()) { let (x, y) = (p.floats.get(k), q.floats.get(k)); if x != y { println!("PICK   {k}: {x:?} {y:?}"); } }
+                                if p.tex_slots != q.tex_slots || p.tex_wraps != q.tex_wraps { println!("PICK   slots {:?} {:?} | {:?} {:?}", p.tex_slots, p.tex_wraps, q.tex_slots, q.tex_wraps); }
+                            }
+                            say(&format!("[{what}]"));
+                        }
                         for (name, v) in a.source_material.iter().flat_map(|m| m.colors.iter()) { if b.source_material.as_ref().and_then(|m| m.color(name)) != Some(*v) { say(name); } }
                     }
                     compared += 1;
@@ -1025,6 +1410,69 @@ mod tests {
         assert!(compared > 0 && shown_live > 0, "nothing was compared");
         if reverse { assert!(!wrong.is_empty(), "the comparison cannot tell a kind from another"); } else { assert!(wrong.is_empty(), "{wrong:?}"); }
     }
+    /// **An eye overlay, and one eye copied to the other, are the card opened again**: each of KSOX's eye layers laid on and
+    /// taken off, then both copies, after another pupil on one side. `OK_LIVE_CARDS`, `OK_TEST_GAME_ROOT`, `OK_LIVE_PNG` (an
+    /// overlay). Reverse: `OK_LIVE_REVERSE=1` shows nothing.
+    #[test]
+    #[ignore = "opens local character cards (OK_LIVE_CARDS, OK_TEST_GAME_ROOT, OK_LIVE_PNG)"]
+    fn eye_layers_and_copies_are_the_card_opened_again() {
+        if std::env::var("OK_BASE_LIBRARY").is_err() { std::env::set_var("OK_BASE_LIBRARY", crate::repo_root().join("Content/IndependentResources/base_v1").to_string_lossy().into_owned()); }
+        std::env::set_var("OK_NO_VIEW_MEMO", "1"); std::env::set_var("OK_NOCACHE", "1");
+        set_keep(true);
+        let reverse = std::env::var_os("OK_LIVE_REVERSE").is_some();
+        let png = std::path::PathBuf::from(std::env::var("OK_LIVE_PNG").expect("OK_LIVE_PNG"));
+        let (root, cache) = (crate::test_support::game_path(""), crate::repo_root().join("Saved/AppearanceEditor/cache"));
+        let (work, scratch) = (std::env::temp_dir().join(format!("ok-live-eyes-of-{}.png", std::process::id())), std::env::temp_dir().join(format!("ok-live-eyes-{}.png", std::process::id())));
+        let (mut compared, mut wrong, mut moved) = (0, Vec::new(), 0);
+        for card in std::fs::read_to_string(std::env::var("OK_LIVE_CARDS").unwrap()).unwrap().lines().map(|l| l.trim_start_matches('\u{feff}').trim()).filter(|l| !l.is_empty()) {
+            crate::appearance::live_test_working(&std::fs::read(card).unwrap(), &work).unwrap();
+            let session = open(&work);
+            let Some(live) = session.live_face.clone() else { println!("EYES {card}: no live face"); continue };
+            let mut bytes = std::fs::read(&work).unwrap();
+            let pupils = crate::appearance::live_test_items(&root, &cache, 408);
+            let mut steps: Vec<(String, i64, i32)> = Vec::new();
+            for kind in [7, 10, 5] { steps.push(("overlay".into(), kind, 1)); }
+            steps.push((format!("pupil0:{}", pupils[pupils.len() / 3].0), 0, 0));
+            steps.extend([("copy".into(), 0, 0), ("overlay".into(), 6, 1), ("overlay".into(), 5, 0), (format!("pupil1:{}", pupils[pupils.len() / 2].0), 0, 0), ("copy".into(), 1, 0), ("overlay".into(), 4, 1), ("overlay".into(), 6, 0)]);
+            for (step, n, on) in steps {
+                let said = if let Some((target, key)) = step.split_once(':') {
+                    bytes = crate::appearance::live_test_picks(&root, &cache, &bytes, &[(target.into(), key.into())]).unwrap();
+                    if live.needs_bare(target) { live.read_bare(&root, &cache, &work, 0).unwrap(); }
+                    let kind = crate::appearance::live_kind::read(&root, &cache, target, key, &live.from).unwrap();
+                    if reverse { Some(0) } else { live.pick(&kind) }
+                } else if step == "copy" {
+                    bytes = crate::appearance::live_test_eye_copy(&bytes, n as usize).unwrap();
+                    if reverse { Some(0) } else { live.copy_eye(n as usize) }
+                } else {
+                    bytes = crate::appearance::live_test_overlay(&bytes, n, (on == 1).then_some(png.as_path())).unwrap();
+                    std::fs::write(&scratch, &bytes).unwrap();
+                    let kind = crate::appearance::live_kind::read(&root, &cache, "overlays:0", &scratch.to_string_lossy(), &live.from).unwrap();
+                    if reverse { Some(0) } else { live.pick(&kind) }
+                };
+                let Some(bits) = said else { wrong.push(format!("{step} {n}: not live")); println!("EYES {card} {step} {n}: opened again"); continue };
+                moved += i32::from(bits != 0);
+                std::fs::write(&scratch, &bytes).unwrap();
+                let again = open(&scratch);
+                let mut mine = open_like(&session);
+                let composed = live.recipe().map(|_| crate::encode_png(&live.draw().unwrap()).unwrap());
+                live.store(&mut mine, composed.as_deref());
+                for at in 0..live.parts().len() { if matches!(live.sort(at), 2 | 3 | 5) { let t = std::time::Instant::now(); let drawn = live.draw_thin(at).unwrap(); println!("EYES draw {} {:.1} ms", live.part(at).unwrap().name, t.elapsed().as_secs_f64() * 1000.); let png = crate::encode_png(&drawn).unwrap(); live.store_thin(&mut mine, at, &png); } }
+                let pixels = |b: Option<&[u8]>| b.and_then(|b| crate::teximg::load_from_memory(b).ok()).map(|i| i.into_rgba8());
+                for (a, b) in mine.parts.iter().zip(&again.parts).filter(|(a, _)| is_face(a) || a.role == "head" && Tint::of(&a.name).is_some()) {
+                    if a.name != b.name || pixels(a.png.as_deref()) != pixels(b.png.as_deref()) || crate::looks::eyes_differ(a, b).is_some() {
+                        let at = pixels(a.png.as_deref()).zip(pixels(b.png.as_deref())).map(|(x, y)| (x.dimensions(), y.dimensions(), x.pixels().zip(y.pixels()).filter(|(p, q)| p != q).count(), x.pixels().zip(y.pixels()).find(|(p, q)| p != q).map(|(p, q)| (p.0, q.0))));
+                        println!("EYES {card} {step} {n} {on}: {} DIFFERS (bits {bits}) {at:?} {:?} name {}", a.name, crate::looks::eyes_differ(a, b), b.name);
+                        wrong.push(format!("{step} {n} {}", a.name));
+                    }
+                }
+                compared += 1;
+            }
+        }
+        for f in [&work, &scratch] { let _ = std::fs::remove_file(f); }
+        println!("EYES compared={compared} moved={moved} wrong={}", wrong.len());
+        assert!(compared > 0);
+        if reverse { assert!(!wrong.is_empty(), "the comparison cannot tell one eye from another"); } else { assert!(moved > 0 && wrong.is_empty(), "{wrong:?}"); }
+    }
     /// Material Editor's copies of an iris are parts with one picture between them, all drawn at once the first time. With
     /// `OK_LIVE_REVERSE` each whole drawing is work of the pool, as it was: then they wait for each other for ever.
     #[test]
@@ -1034,12 +1482,12 @@ mod tests {
         let values = Arc::new(Values::of(&CardInfo::default()));
         let (say, hear) = std::sync::mpsc::channel();
         for _ in 0..400 {
-            let iris = Arc::new(Thin { picture: Picture::Iris(Box::new(IrisPicture { source: source.clone(), gradient: None, highlights: [None, None], linear: false, over: None, made: Default::default() })),
-                tint: Tint::Iris(0), texture: true, color: false, edited: false });
+            let iris = Arc::new(Thin { picture: Picture::Iris(Box::new(IrisPicture { source: Arc::new(source.clone()), gradient: None, highlights: [None, None], linear: false, under: None, over: None, limit: 2, laid: Default::default(), made: Default::default() })),
+                tint: Tint::Iris(0), texture: true, color: false, edited: false, by: None });
             // Between them parts of one colour: their threads are free to take pieces of the iris being made, which is when
             // its own thread has to wait.
             for at in 0..12 {
-                let brow = Thin { picture: Picture::Tinted { source: source.clone(), decoded: Default::default() }, tint: Tint::Eyebrow, texture: true, color: false, edited: false };
+                let brow = Thin { picture: Picture::Tinted { source: source.clone(), decoded: Default::default() }, tint: Tint::Eyebrow, texture: true, color: false, edited: false, by: None };
                 let (iris, values, say) = (if at % 3 == 0 { iris.clone() } else { Arc::new(brow) }, values.clone(), say.clone());
                 std::thread::spawn(move || {
                     let draw = || iris.draw(&values, None).map(|_| ());

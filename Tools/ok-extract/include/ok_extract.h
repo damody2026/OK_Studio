@@ -880,6 +880,18 @@ void* ok_live_kind_read(const void* face, const char* root, const char* cache, c
 void ok_live_kind_free(void* kind);
 int32_t ok_live_face_pick(const void* face, const void* kind);
 int32_t ok_live_face_value(const void* face, const char* key, float* out);
+/* The texture parameters of her head's materials that are others since the open (live_face.rs): _slot: name (32 bytes), whether it
+   moved since last asked, the number of parts (-1 past the last); _slot_part: the kth's session part; _over: its texture.
+   _sampling: 1 and part i's (-1: the composite's) when it is not the opened texture's, 2 and the opened one's, 0 no such part.
+   _covered: 1 when picking target needs _bare first (null: any); _bare: a worker reads her head without Material Editor's
+   textures, 0 or -1 and why. _copy_eye: one pupil to the other, answers as _pick. */
+int32_t ok_live_face_slot(const void* face, int32_t at, char* name32, int32_t* moved);
+int32_t ok_live_face_slot_part(const void* face, int32_t at, int32_t k);
+int32_t ok_live_face_sampling(const void* face, int32_t i, int32_t* settings5);
+int32_t ok_live_face_covered(const void* face, const char* target);
+int32_t ok_live_face_bare(const void* face, const char* root, const char* cache, const char* card, int32_t outfit, char* err, int32_t cap);
+int32_t ok_live_face_copy_eye(const void* face, int32_t from);
+int32_t ok_session_show_double_teeth(OkSession* s, int32_t on);
 int32_t ok_live_face_over(const void* face, int32_t at, int32_t* settings5, void (*take)(void* user, const uint8_t* bytes, int64_t length, int32_t width, int32_t height), void* user);
 int32_t ok_session_set_iris_small(OkSession* s, float rate);
 int32_t ok_session_set_pupil_scale(OkSession* s, float scale);

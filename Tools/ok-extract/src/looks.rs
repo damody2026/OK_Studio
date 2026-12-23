@@ -41,7 +41,7 @@ fn of_her(part: &SessionPart) -> bool { !["clothes", "acc", "hair", RETIRED].ite
 /// `every_field_is_a_look_or_a_shape` keeps the two lists complete.
 macro_rules! looks { ($($field:ident)*) => {
     #[cfg(test)] const LOOKS: &[&str] = &[$(stringify!($field)),*];
-    fn same_fields(a: &SessionPart, b: &SessionPart) -> Option<&'static str> { $(if a.$field != b.$field { return Some(stringify!($field)); })* None }
+    pub(crate) fn same_fields(a: &SessionPart, b: &SessionPart) -> Option<&'static str> { $(if a.$field != b.$field { return Some(stringify!($field)); })* None }
     fn take_fields(to: &mut SessionPart, from: &SessionPart) { $(to.$field.clone_from(&from.$field);)* }
 } }
 looks! { runtime_textures source_material shader_textures render_visible item_draw overtex_png overcolor overtex2_png overcolor2
@@ -60,7 +60,7 @@ const SHAPE: &[&str] = &["draws_body", "dye", "source_property", "source_rendere
     "eyebrow_patterns", "face_baseline_weights", "face_default_rates", "face_runtime_settings", "skel_kind", "role_c", "name_c",
     "parent_c", "rigid_follow_c", "blend_shapes", "morph_idx", "morph_dxyz"];
 
-fn eyes_differ(a: &SessionPart, b: &SessionPart) -> Option<&'static str> {
+pub(crate) fn eyes_differ(a: &SessionPart, b: &SessionPart) -> Option<&'static str> {
     let draw = |p: &SessionPart| p.eye_draw.as_ref().map(|e| (e.kind, e.textures.clone(), e.colors, e.offsets, e.rotations, e.color, e.enabled, e.texcoord_st, e.main_texcoord_st));
     if draw(a) != draw(b) { return Some("eye_draw"); }
     (a.iris_runtime.as_ref().map(|i| i.settings) != b.iris_runtime.as_ref().map(|i| i.settings)).then_some("iris_runtime")

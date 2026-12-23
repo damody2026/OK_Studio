@@ -131,7 +131,7 @@ bool UOKCharacterController::TryLiveColourCopy(const FString& Action)
 bool UOKCharacterController::LiveBodyRow(const FString& Key,const TSharedPtr<FJsonValue>& Value)
 {
 	if(LiveRowSelection!=SelectedIndex){LiveRowStart.Reset();LiveRowSelection=SelectedIndex;}
-	if(!Key.StartsWith(TEXT("body."))||!Value.IsValid()||(Value->Type!=EJson::Number&&Value->Type!=EJson::Boolean))return false;
+	if((!Key.StartsWith(TEXT("body."))&&Key!=TEXT("face.doubleTooth"))||!Value.IsValid()||(Value->Type!=EJson::Number&&Value->Type!=EJson::Boolean))return false;
 	const TSharedPtr<FJsonObject>* Row=EditorProperties.FindByPredicate([&Key](const auto& P){return P->GetStringField(TEXT("key"))==Key;});
 	if(!Row)return false;
 	const TSharedPtr<FJsonValue> Was=(*Row)->TryGetField(TEXT("value"));
