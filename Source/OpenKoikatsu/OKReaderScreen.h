@@ -336,6 +336,9 @@ public:
 	FString CurrentCategory() const;
 	bool SelectCategory(const FString& Name);
 	bool SelectSub(const FString& Name);
+	// For ok.ReaderSweep (OKReaderSweep.cpp): a category's pages, and what is on the page up now or in the windows it opens.
+	TArray<FString> SubsOf(const FString& Name) const;
+	void PageControls(TArray<UOKDreamControl*>& Out,TArray<FString>& Paths) const;
 	// Press the shown control named by Text: its path ("動作與表情›眼睛：面向前方", ControlPath) or its text. A text
 	// several shown controls have (exactly, or failing that, containing it) is ambiguous: nothing is pressed unless
 	// Index (>=0, "#N") picks one, and OutNote lists the candidates' paths.

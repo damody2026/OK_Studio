@@ -54,7 +54,7 @@ looks! { runtime_textures source_material shader_textures render_visible item_dr
 #[cfg(test)]
 const EYES: &[&str] = &["eye_draw", "iris_runtime"];
 #[cfg(test)]
-const SHAPE: &[&str] = &["source_property", "source_renderer_names", "role", "name", "draw_layer", "rest_positions", "positions",
+const SHAPE: &[&str] = &["draws_body", "source_property", "source_renderer_names", "role", "name", "draw_layer", "rest_positions", "positions",
     "rest_normals", "rest_tangents", "normals", "uvs", "uv2", "uv3", "uv4", "vertex_colors", "indices", "weights", "bone_idx",
     "bind_poses", "parent_bone", "rigid_follow_bone", "rigid_follow_orig", "runtime_accessory", "mouth_patterns", "eye_patterns",
     "eyebrow_patterns", "face_baseline_weights", "face_default_rates", "face_runtime_settings", "skel_kind", "role_c", "name_c",
@@ -149,6 +149,7 @@ pub(crate) fn take(live: &mut OkSession, now: &OkSession, changed: &[(usize, usi
         }
         if let (Some(a), Some(b)) = (&mut to.iris_runtime, &from.iris_runtime) { a.settings = b.settings; }
     }
+    if changed.iter().any(|&(to, _)| live.parts[to].role == "body") { crate::live_body::go_on_from(live, now); }
     crate::live_face::attach(live);
 }
 
@@ -192,12 +193,19 @@ pub(crate) fn head_fits(live: &OkSession, now: &mut OkSession, face_only: bool) 
     if !now.parts.iter().any(|p| p.role == "head") { return Err("the card has no head".into()); }
     now.rig_of = rig(live);
     if face_only { return Ok(()); }
-    for part in now.parts.iter_mut().filter(|p| of_her(p) && p.role != "head") {
-        let Some(was) = live.parts.iter().find(|p| p.role == part.role && p.name == part.name) else { return Err(format!("{} {} is new", part.role, part.name)); };
+    others_same(&live.parts, &mut now.parts)
+}
+/// Whether her body is drawn as it was. A material copied on it is another part of the same name: the n-th is compared with the
+/// n-th (every one with the first, a body that had a copy was never the same, and a head part added then loaded her, 2026-12-23).
+fn others_same(live: &[SessionPart], now: &mut [SessionPart]) -> Result<(), String> {
+    let mut left: Vec<&SessionPart> = live.iter().filter(|p| of_her(p) && p.role != "head").collect();
+    for part in now.iter_mut().filter(|p| of_her(p) && p.role != "head") {
+        let Some(at) = left.iter().position(|p| p.role == part.role && p.name == part.name) else { return Err(format!("{} {} is new", part.role, part.name)); };
+        let was = left.remove(at);
         if part.role == "body" { keep_clothes_mask(part, was); }
         if let Some(what) = same_fields(was, part) { return Err(format!("her head and {} {} ({what}) are both others", part.role, part.name)); }
     }
-    Ok(())
+    left.first().map_or(Ok(()), |p| Err(format!("{} {} is gone", p.role, p.name)))
 }
 /// `now` cut down to its head, with what a renderer needs of it. No other session is read: any thread.
 pub(crate) fn head_keep(now: &mut OkSession) -> Result<(), String> {
@@ -264,6 +272,17 @@ pub(crate) fn head_take(live: &mut OkSession, now: &mut OkSession) -> Result<Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A body with a material copied on it is two parts of one name, drawn differently.
+    #[test]
+    fn a_copied_body_material_is_compared_with_itself() {
+        let body = |v: f32| { let mut p = SessionPart::from_mesh("body", &crate::unity::ExtractedMesh::default(), "opaque", true); p.name = "o_body_a".into(); p.metallic = v; p };
+        let live = [body(0.), body(1.)];
+        assert_eq!(others_same(&live, &mut [body(0.), body(1.)]), Ok(()));
+        assert!(others_same(&live, &mut [body(0.), body(0.5)]).unwrap_err().contains("both others"));
+        assert!(others_same(&live, &mut [body(0.)]).unwrap_err().contains("gone"));
+        assert!(others_same(&live[..1], &mut [body(0.), body(1.)]).unwrap_err().contains("new"));
+    }
 
     /// Reverse: take a name out of `looks!` -- it is in neither list.
     #[test]

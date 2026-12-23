@@ -168,13 +168,22 @@ void AKKPreviewActor::ForLiveFaceMaterials(TFunctionRef<void(UMaterialInstanceDy
 	for(const auto* List:{&CookedRoleMaterials,&CookedRoleOutlines})for(int32 I=0;I<List->Num();++I)One((*List)[I].Get(),I);
 	for(const FKKLoadedPart& Part:Parts)One(Part.SurfaceMat.Get(),Part.SessionIndex);
 	TInlineComponentArray<UMeshComponent*> Meshes(this);
+	TMap<const UActorComponent*,int32> Of;
 	for(UMeshComponent* Mesh:Meshes)
 	{
 		int32 Index=INDEX_NONE;
-		for(const FName& Tag:Mesh->ComponentTags){const FString Name=Tag.ToString();if(Name.StartsWith(TEXT("KKSessionPart_"))){Index=FCString::Atoi(*Name.Mid(14));break;}}
+		for(const FName& Tag:Mesh->ComponentTags)
+		{
+			const FString Name=Tag.ToString();
+			if(Name.StartsWith(TEXT("KKSessionPart_"))){Index=FCString::Atoi(*Name.Mid(14));break;}
+			if(Name.StartsWith(TEXT("KKMorphPart_"))){Index=FCString::Atoi(*Name.Mid(12));break;}
+		}
+		Of.Add(Mesh,Index);
 		for(int32 Slot=0;Slot<Mesh->GetNumMaterials();++Slot)One(Mesh->GetMaterial(Slot),Index);
 	}
-	for(const FKKPreviewMaterialSlot& Slot:PendingPreviewMaterials)One(Slot.FinalMaterial.Get(),INDEX_NONE);
+	// A slot still showing its stand-in while shaders compile: the final material it will swap to, by its part's number. Those of
+	// C050.png are all in the lists above already (measured 2026-12-23); one that is in none of them is numbered here.
+	for(const FKKPreviewMaterialSlot& Slot:PendingPreviewMaterials){const int32* Index=Of.Find(Slot.Component);One(Slot.FinalMaterial.Get(),Index?*Index:INDEX_NONE);}
 }
 
 bool AKKPreviewActor::PrepareLiveFace()

@@ -79,6 +79,24 @@ pub(crate) fn layer(game: &Path, entry: &ListEntry, column: &str) -> Option<crat
 }
 pub(crate) fn no_layer() -> crate::clothes_gpu::Texture { let mut t = crate::clothes_gpu::Texture::white(); t.data = vec![0; 4]; t }
 
+/// The head row's own texture before any overlay: the reader's overlay page puts another under the composite.
+pub(crate) struct Bare { image: image::RgbaImage, sampling: TextureSampling, gpu: crate::clothes_gpu::Texture }
+impl Bare {
+    pub fn under(&self, overlay: Option<&[u8]>) -> Option<crate::clothes_gpu::Texture> {
+        match overlay { Some(overlay) => Some(underlaid(&self.image, self.sampling, overlay)?.2), None => Some(self.gpu.clone()) }
+    }
+}
+fn underlaid(image: &image::RgbaImage, mut sampling: TextureSampling, overlay: &[u8]) -> Option<(image::RgbaImage, TextureSampling, crate::clothes_gpu::Texture)> {
+    let png = super::encode_png(image)?;
+    let png = if sampling.srgb { png } else { super::linear_texture_to_srgb_png(&png)? };
+    let png = super::composite_overlay(&png, overlay)?;
+    let image = crate::teximg::load_from_memory(&png).ok()?.into_rgba8();
+    sampling.srgb = true;
+    let mut authored=image.clone();image::imageops::flip_vertical_in_place(&mut authored);
+    let gpu=crate::clothes_gpu::Texture{data:authored.into_raw(),width:image.width(),height:image.height(),format:29,mips:1,sampling,aniso:0,bias:0.};
+    Some((image, sampling, gpu))
+}
+
 pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatalog,
     card: &CardInfo, skin: [f32; 4], skin_sub: [f32; 4], outfit: i32,
     guids: &HashMap<String, PathBuf>) -> Option<Vec<u8>> {
@@ -124,16 +142,9 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
     };
     // Hooks.OverlayBlitImpl creates a temporary sRGB RT only for underlays.
     // Linear source bytes must first undergo that Blit before its overlay.
-    if let Some(overlay) = super::ksox_overlay_png(card, outfit, 4) {
-        let png = super::encode_png(&main.image)?;
-        let png = if main.sampling.srgb { png } else { super::linear_texture_to_srgb_png(&png)? };
-        let png = super::composite_overlay(&png, &overlay)?;
-        main.image = crate::teximg::load_from_memory(&png).ok()?.into_rgba8();
-        main.sampling.srgb = true;
-        let mut authored=main.image.clone();image::imageops::flip_vertical_in_place(&mut authored);
-        main.gpu=crate::clothes_gpu::Texture{data:authored.into_raw(),width:main.image.width(),height:main.image.height(),
-            format:29,mips:1,sampling:main.sampling,aniso:0,bias:0.};
-    }
+    let bare = crate::live_face::keeping().then(|| Bare { image: main.image.clone(), sampling: main.sampling, gpu: main.gpu.clone() });
+    let under = super::ksox_overlay_png(card, outfit, 4);
+    if let Some(overlay) = &under { (main.image, main.sampling, main.gpu) = underlaid(&main.image, main.sampling, overlay)?; }
     let mask_name = entry.info("ColorMaskTex");
     let mask_ab = entry_ab(&entry, "ColorMaskAB");
     let mask = resolve_source(&entry, &mask_ab, &mask_name)
@@ -311,7 +322,8 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
     // than the card's own, or while a conversion only records its questions, is nobody's shown face.
     if skin == card.skin_color && skin_sub == card.skin_sub_color && crate::okstrict::assembling() {
         crate::live_face::leave(&png, game, card, || crate::live_face::Recipe::new(shader, textures, constants, forge_head, size, quality,
-            overlay.as_deref(), skin_in_source, ["_Texture4", "_Texture5", "_Texture3", "_Texture7", "_Texture6"].map(overlay_st)).map(Some));
+            overlay.as_deref(), skin_in_source, ["_Texture4", "_Texture5", "_Texture3", "_Texture7", "_Texture6"].map(overlay_st))
+            .map(|recipe| Some(recipe.overlaid(bare, [under.as_deref(), overlay.as_deref()]))));
     }
     Some(png)
 }

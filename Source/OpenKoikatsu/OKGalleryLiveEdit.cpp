@@ -28,6 +28,7 @@ constexpr double LiveSaveDelay=.3;	// after the last release: a burst of drags i
 FString LivePresetKeys(const FString& Target)
 {
 	if(Target==TEXT("mole_layout"))return TEXT("face.moleLayout.");
+	if(Target.StartsWith(TEXT("bodypaint_layout")))return FString::Printf(TEXT("body.paintLayout.%s."),*Target.Mid(16));
 	return Target.StartsWith(TEXT("facepaint_layout"))?FString::Printf(TEXT("face.baseMakeup.paintLayout.%s."),*Target.Mid(16)):FString();
 }
 }
@@ -95,14 +96,19 @@ void UOKCharacterController::DropLiveEdits()
 	LooksReplay.Reset();
 }
 
-bool UOKCharacterController::LivePicking() const{return IsValid(PreviewActor)&&PreviewActor->LiveKindsReading();}
+bool UOKCharacterController::LivePicking() const{return IsValid(PreviewActor)&&(PreviewActor->LiveKindsReading()||PreviewActor->LiveBodyKindsReading());}
 
 bool UOKCharacterController::TryLivePick(const FString& Target,const FString& Item)
 {
 	static const TSet<FString> Live={TEXT("cheek"),TEXT("lip"),TEXT("eyeshadow"),TEXT("facepaint0"),TEXT("facepaint1"),TEXT("mole"),TEXT("lipline"),
 		TEXT("facepaint_layout0"),TEXT("facepaint_layout1"),TEXT("mole_layout"),TEXT("eyebrow"),TEXT("eyeline_up"),TEXT("eyeline_down")};
+	static const TSet<FString> LiveOnBody={TEXT("body_detail"),TEXT("sunburn"),TEXT("nipple"),TEXT("underhair"),TEXT("bodypaint0"),TEXT("bodypaint1"),
+		TEXT("bodypaint_layout0"),TEXT("bodypaint_layout1")};	// OKGalleryLiveBody.cpp, Docs/READER_LIVE_EDIT_BODY.md
+	const bool bBody=LiveOnBody.Contains(Target);
 	// While her looks are made again for another pick, this one joins it (ShowEditedLooks): what is worn now is about to go.
-	if(bPickOldWay||bLooksBusy||bLooksWriting||!Live.Contains(Target)||!CanLiveEdit())return false;
+	if(bPickOldWay||bLooksBusy||bLooksWriting||(!bBody&&!Live.Contains(Target))||!CanLiveEdit())return false;
+	// The preset she has: choosing it again writes nothing into the card, so the place the person has moved it to stands.
+	if(bBody&&!LivePresetKeys(Target).IsEmpty()&&AppearanceSelectedKeys.Contains(Target)&&AppearanceSelectedKeys.FindRef(Target)==Item)return true;
 	// The list and its keys are the set game folder's (RefreshAppearanceCatalog), wherever the card itself was opened from.
 	// Opened from another game's folder she has only that one's mods: what a mod of the list would leave her with, an open shows.
 	const FString ListRoot=UKKGameRoot::Get()?UKKGameRoot::Get()->Root:FString();
@@ -123,8 +129,9 @@ bool UOKCharacterController::TryLivePick(const FString& Target,const FString& It
 		for(UOKAppearanceButton* B:G->AppearanceButtons)if(B){B->bChosen=B->ItemKey==Key;B->SetBackgroundColor(B->bChosen?FLinearColor(.95f,.45f,.25f):FLinearColor::White);}
 	};
 	const int32 Selection=SelectedIndex,Generation=LoadGeneration;
-	const bool bStarted=PreviewActor->PickLiveFace(ListRoot,FPaths::ProjectSavedDir()/TEXT("AppearanceEditor/cache"),Target,Item,
-		[Weak=TWeakObjectPtr<UOKCharacterController>(this),Selection,Generation,Target,Item,Had,bHad,HadRow,Mark](AKKPreviewActor& Actor,bool bWorn)
+	const auto Pick=bBody?&AKKPreviewActor::PickLiveBody:&AKKPreviewActor::PickLiveFace;
+	const bool bStarted=(PreviewActor->*Pick)(ListRoot,FPaths::ProjectSavedDir()/TEXT("AppearanceEditor/cache"),Target,Item,
+		[bBody,Weak=TWeakObjectPtr<UOKCharacterController>(this),Selection,Generation,Target,Item,Had,bHad,HadRow,Mark](AKKPreviewActor& Actor,bool bWorn)
 	{
 		UOKCharacterController* G=Weak.Get();
 		if(!G||G->PreviewActor!=&Actor)return;
@@ -148,8 +155,9 @@ bool UOKCharacterController::TryLivePick(const FString& Target,const FString& It
 			for(int32 Axis=0;Axis<4;++Axis)
 			{
 				const FString Key=Place+FString::FromInt(Axis);float Value=0;
-				if(!Actor.LiveFaceValue(Key,Value))continue;
-				G->LiveUnsaved.Remove(Key);
+				if(!(bBody?Actor.LiveBodyValue(Key,Value):Actor.LiveFaceValue(Key,Value)))continue;
+				// The game's own preset, chosen again after another in between, writes no numbers of its own: these are said.
+				if(bBody)G->LiveUnsaved.Add(Key,Value);else G->LiveUnsaved.Remove(Key);
 				G->LivePlaced.Add(Key,Value);
 				for(const TSharedPtr<FJsonObject>& Row:G->EditorProperties)if(Row->GetStringField(TEXT("key"))==Key){Row->SetNumberField(TEXT("value"),Value);break;}
 			}
@@ -170,14 +178,15 @@ bool UOKCharacterController::TryLivePick(const FString& Target,const FString& It
 
 void UOKCharacterController::PrepareLiveEdit(const FString& Key)
 {
-	if(Key.StartsWith(TEXT("face."))&&CanLiveEdit())PreviewActor->PrepareLiveFace();
+	if((Key.StartsWith(TEXT("face."))||Key.StartsWith(TEXT("body.skin")))&&CanLiveEdit())PreviewActor->PrepareLiveFace();	// the skin's colour is on both
+	if(Key.StartsWith(TEXT("body."))&&CanLiveEdit())PreviewActor->PrepareLiveBody();
 }
 
 void UOKCharacterController::TickLiveEdit()
 {
 	TickLooks();
 	// A texture that could not be drawn (the GPU was lost): what was moved is saved, and she is opened again as before.
-	if(IsValid(PreviewActor)&&PreviewActor->LiveFaceFailed()&&LiveFailedOn.Get()!=PreviewActor)
+	if(IsValid(PreviewActor)&&(PreviewActor->LiveFaceFailed()||PreviewActor->LiveBodyFailed())&&LiveFailedOn.Get()!=PreviewActor)
 	{
 		LiveFailedOn=PreviewActor;
 		const auto Again=[](UOKCharacterController* G,const FString&){G->OnLoad3D();};

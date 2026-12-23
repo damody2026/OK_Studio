@@ -667,6 +667,14 @@ pub(crate) fn png_from_bundle(
     got
 }
 
+/// One row's picture as `load_catalog_png` reads it (its column, then its `MainTex`), from the row's own source.
+pub(crate) fn row_png(game: &Path, entry: &ListEntry, column: &str) -> Option<Vec<u8>> {
+    let named = [entry.info(column), entry.main_tex.clone()];
+    let names: Vec<&str> = named.iter().map(String::as_str).filter(|n| !n.is_empty() && *n != "0").collect();
+    if names.is_empty() { return None; }
+    png_from_bundle(game, &entry.main_ab, entry.extra.get("__zip").map(String::as_str), &names, &[], &[])
+}
+
 /// Runtime sampling/upload uses PNG row order, like native ReadPixels PNGs.
 /// Sideloader images already have that order; decoded Unity Texture2D rows
 /// need conversion. Resolve from the selected bundle, not a shared name pool.
@@ -1210,7 +1218,7 @@ pub(crate) fn load_catalog_display_texture(
     note_catalog_texture(category,id,key,entry,&[&asset],png.len());
     Some((png,sampling))
 }
-fn display_asset(name:&str)->String{if character_hi_poly() {name.into()} else {format!("{name}_low")}}
+pub(crate) fn display_asset(name:&str)->String{if character_hi_poly() {name.into()} else {format!("{name}_low")}}
 /// The picture a list row names in `key` and how it is sampled (also what a makeup kind picked in the reader shows,
 /// `appearance/live_kind.rs`).
 pub(crate) fn display_texture(game:&Path,entry:&ListEntry,key:&str)->Option<(Vec<u8>,Option<[i32;5]>)>{

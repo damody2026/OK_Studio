@@ -836,6 +836,31 @@ int32_t ok_session_head_fits(const OkSession* live, OkSession* now, int32_t face
 int32_t ok_session_head_keep(OkSession* now, char* err, int32_t err_cap);
 int32_t ok_session_head_take(OkSession* live, OkSession* now, int32_t* gone, int32_t capacity, char* err, int32_t err_cap);
 int32_t ok_session_store_live_face(OkSession* s, const void* face, int32_t part, const uint8_t* png, int64_t length);
+/* The body page's live edits (src/live_body.rs, Docs/READER_LIVE_EDIT_BODY.md). A live body is freed by its taker and may be
+ * drawn on any thread; ok_live_body_set answers bit 0 texture, bit 1 values, bit 2 bones, 0 nothing to see, -1 not live. */
+void ok_live_body_keep(int32_t on);
+void* ok_session_live_body(const OkSession* s);
+void ok_live_body_free(void* body);
+int32_t ok_live_body_set(const void* body, const char* key, float value);
+int32_t ok_live_body_textures(const void* body);
+int32_t ok_live_body_draw(const void* body, int32_t texture, int32_t png,
+    void (*take)(void* user, const uint8_t* bytes, int64_t length, int32_t width, int32_t height), void* user);
+int32_t ok_live_body_part(const void* body, int32_t i, int32_t* texture);
+/* The session part of garment i that is drawn with the body's own material (as part 0 of the above); -1 past the last.
+   Changes with her clothes. */
+int32_t ok_session_live_body_copy(const OkSession* s, int32_t i);
+int32_t ok_live_body_material(const void* body, int32_t part, int32_t i, char* name, float* value);
+int32_t ok_session_store_live_body(OkSession* s, const void* body, int32_t texture, const uint8_t* png, int64_t length);
+int32_t ok_session_live_type_bone(OkSession* s, const void* body);
+/* Another kind of the body page (appearance/live_body_kind.rs). read: worker (wait 1) or, for one read already, anywhere
+   (wait 0); null: the card has to be opened to see it. pick: -1 the same, else bits as set, 8 nipples, 16 under-hair,
+   32 detail, 64 detail mask. over: picture `at` (0 to 3 of those) of live part `part`: 1 and its PNG, 0 none, -1 not picked. */
+void* ok_live_body_kind_read(const void* body, const char* root, const char* cache, const char* target, const char* key, int32_t wait, char* err, int32_t cap);
+void ok_live_body_kind_free(void* kind);
+int32_t ok_live_body_pick(const void* body, const void* kind);
+int32_t ok_live_body_value(const void* body, const char* key, float* out);
+int32_t ok_live_body_over(const void* body, int32_t part, int32_t at, int32_t* settings5,
+    void (*take)(void* user, const uint8_t* bytes, int64_t length, int32_t width, int32_t height), void* user);
 /* Another kind of makeup (appearance/live_kind.rs). read: worker (wait 1) or, for one read already, anywhere (wait 0); null:
    the card has to be opened to see it. pick: -1 the same, else bits as set, 16 lip, 32 eyeshadow, 64 thin parts. */
 void* ok_live_kind_read(const void* face, const char* root, const char* cache, const char* target, const char* key, int32_t wait, char* err, int32_t cap);

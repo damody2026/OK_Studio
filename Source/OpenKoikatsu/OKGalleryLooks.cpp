@@ -167,7 +167,7 @@ void UOKCharacterController::TickLooks()
 	// Numbers the same edit can hold that are not looks: her shape and how her body moves.
 	Her->Session.ApplyBodyPhysics(Selected.Body.BustSoftness,Selected.Body.BustWeight);
 	if(Selected.Face.ShapeValueFace!=Her->Session.ShapeFace()||Selected.Body.ShapeValueBody!=Her->Session.ShapeBody())Her->ApplyShapes(Selected.Face.ShapeValueFace,Selected.Body.ShapeValueBody);
-	for(const auto& Edit:Replay)Her->SetLiveFace(Edit.Key,Edit.Value);
+	for(const auto& Edit:Replay)if(Edit.Key.StartsWith(TEXT("body.")))Her->SetLiveBody(Edit.Key,Edit.Value);else Her->SetLiveFace(Edit.Key,Edit.Value);
 	UE_LOG(LogTemp,Display,TEXT("OK looks shown: parts=%d open=%.0f textures=%.0f staged=%.1f most=%.1f total=%.0f ms replayed=%d"),Looks->Indices.Num(),
 		Looks->OpenMs,Looks->TextureMs,Looks->StageMs,Looks->StageMost,(FPlatformTime::Seconds()-Looks->Begin)*1000.,Replay.Num());
 }

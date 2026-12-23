@@ -13,7 +13,16 @@ pub(crate) struct ClothesPatternSrc {
     pub(crate) sampling: crate::unity::TextureSampling,
 }
 
+/// `overrides`: whether another mod's replacement of the game's own bundle is asked too. An open asks -- among the mods its
+/// card names, which is none of them for most; a list the whole installation stands behind must not (`own_texture_sampling`:
+/// the picture comes from the row's own source, and its sampling with it).
 pub(crate) fn named_texture_sampling(game:&Path,entry:&ListEntry,ab:&str,names:&[&str])->Option<crate::unity::TextureSampling> {
+    texture_sampling(game,entry,ab,names,true)
+}
+pub(crate) fn own_texture_sampling(game:&Path,entry:&ListEntry,ab:&str,names:&[&str])->Option<crate::unity::TextureSampling> {
+    texture_sampling(game,entry,ab,names,false)
+}
+fn texture_sampling(game:&Path,entry:&ListEntry,ab:&str,names:&[&str],overrides:bool)->Option<crate::unity::TextureSampling> {
     let zip=entry.extra.get("__zip").map(Path::new);
     for name in names {
         if sideloader_png(entry.extra.get("__zip").map(String::as_str),game,ab,&[name]).is_some(){
@@ -32,7 +41,7 @@ pub(crate) fn named_texture_sampling(game:&Path,entry:&ListEntry,ab:&str,names:&
         None
     };
     zip.and_then(|z|crate::unity::parse_bundle_zip_cached(z,ab)).and_then(read)
-        .or_else(||crate::mods::override_bundle_source(&game.join("mods"),ab)
+        .or_else(||overrides.then(||crate::mods::override_bundle_source(&game.join("mods"),ab)).flatten()
             .and_then(|p|crate::unity::parse_bundle_zip_cached(&p,ab)).and_then(read))
         .or_else(||crate::unity::parse_bundle_path_cached(&game.join("abdata").join(ab)).and_then(read))
 }
@@ -2035,23 +2044,35 @@ pub(crate) fn composite_overlay_rgba(dst:&mut image::RgbaImage,over:&image::Rgba
     // one thread). The bytes are the ones the texel-by-texel loop produced.
     use rayon::prelude::*;
     let row=w as usize*4;
+    // The arithmetic is `sample_rgba_linear`'s and the same expressions per texel, with what repeats worked out once: the
+    // columns' and rows' texels and weights, the transfer functions per byte, and what a texel under nothing of the
+    // overlay becomes (most of a body: ~120 ms of a 2048 one went into texels that did not change).
+    let raw:[f32;256]=std::array::from_fn(|i|i as f32/255.);
+    let linear:[f32;256]=raw.map(srgb_channel_to_linear);
+    let base_lut=if base_srgb {linear}else{raw};
+    let out=|v:f32|if output_srgb {linear_to_srgb_unorm8(v)}else{to_unorm8(v)};
+    let bare:[u8;256]=base_lut.map(out);
+    let taps=|n:u32,size:u32|->Vec<(usize,usize,f32)>{(0..n).map(|i|{
+        let at=(i as f32+0.5)/n as f32*size as f32-0.5;let low=at.floor();
+        let texel=|v:f32|v.clamp(0.,(size-1) as f32) as usize;
+        (texel(low)*4,texel(low+1.)*4,at-low)
+    }).collect()};
+    let (columns,rows)=(taps(w,over.width()),taps(h,over.height()));
+    let (over_raw,over_row)=(over.as_raw(),over.width() as usize);
     dst.as_mut().par_chunks_mut(row).enumerate().for_each(|(y,line)|{
-        for x in 0..w {
-            let p=sample_rgba_linear(over,(x as f32+0.5)/w as f32,(y as f32+0.5)/h as f32);
-            overlay_texel(&mut line[x as usize*4..x as usize*4+4],p,base_srgb,output_srgb);
+        let (up,down,fy)=rows[y];let (up,down)=(up*over_row,down*over_row);
+        for (d,&(left,right,fx)) in line.chunks_exact_mut(4).zip(&columns) {
+            let at=[up+left,up+right,down+left,down+right];
+            if at.iter().all(|a|over_raw[a+3]==0) {for c in 0..3 {d[c]=bare[d[c] as usize];}continue;}
+            let sample=|c:usize,lut:&[f32;256]|{let [a,b,e,f]=at.map(|a|lut[over_raw[a+c] as usize]);lerp_f(lerp_f(a,b,fx),lerp_f(e,f,fx),fy)};
+            let over_alpha=sample(3,&raw);let alpha=raw[d[3] as usize];let source_alpha=alpha.max(over_alpha);
+            for c in 0..3 {
+                d[c]=out(lerp_f(base_lut[d[c] as usize],sample(c,&linear),over_alpha*source_alpha));
+            }
+            d[3]=to_unorm8(lerp_f(alpha,source_alpha,source_alpha));
         }
     });
     Some(())
-}
-/// One texel of `composite_overlay_rgba`: `p` the overlay's sample over the base's `d`.
-fn overlay_texel(d:&mut [u8],p:[f32;4],base_srgb:bool,output_srgb:bool) {
-    let alpha=d[3] as f32/255.0;let source_alpha=alpha.max(p[3]);
-    for c in 0..3 {
-        let base=d[c] as f32/255.;let base=if base_srgb {srgb_channel_to_linear(base)}else{base};
-        let value=lerp_f(base,p[c],p[3]*source_alpha);
-        d[c]=to_unorm8(if output_srgb {linear_channel_to_srgb(value)}else{value});
-    }
-    d[3]=to_unorm8(lerp_f(alpha,source_alpha,source_alpha));
 }
 /// `srgb_channel_to_linear` of every byte, and `to_unorm8(linear_channel_to_srgb(v))` as where each byte begins: the same
 /// bytes without a power per channel (a face under a full overlay: 11 ms of a live edit's 16, 2026-12-22).
@@ -2104,7 +2125,7 @@ impl OverlaySamples {
         if dst.dimensions()!=self.size{return false;}
         use rayon::prelude::*;
         dst.as_mut().par_chunks_mut(self.size.0 as usize*4).zip(&self.rows).for_each(|(line,row)|{
-            // `overlay_texel` for an sRGB base and result, its two powers per channel read from tables.
+            // `composite_overlay_rgba`'s arithmetic for an sRGB base and result, its two powers per channel read from tables.
             let tables=srgb_tables();
             for &(x,p) in row {
                 let d=&mut line[x as usize*4..x as usize*4+4];let alpha=d[3] as f32/255.0;let source_alpha=alpha.max(p[3]);

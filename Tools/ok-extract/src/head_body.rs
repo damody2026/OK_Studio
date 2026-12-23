@@ -1424,6 +1424,21 @@ pub(crate) fn paint_uncensor_genital_mesh(
     true
 }
 
+/// What `paint_uncensor_genital_mesh` painted this part from, for the reader's live edits (`live_body`). None: it is not
+/// an uncensor's, or was not painted.
+pub(crate) fn uncensor_genital_inputs(game_root: &Path, card: &CardInfo, mesh: &ExtractedMesh) -> Option<crate::live_body::Inputs> {
+    let (kind, explicit) = if is_penis_mesh(&mesh.name) { (crate::mods::UncensorGenitalKind::Penis, card.penis_guid.as_deref()) }
+        else { (crate::mods::UncensorGenitalKind::Balls, card.balls_guid.as_deref()) };
+    let seed = card.birth_day.wrapping_add(card.personality).wrapping_add((card.voice_pitch * 100.0) as i32);
+    let (source, bytes) = crate::mods::uncensor_genital_for_card(game_root, kind, explicit, card.sex, seed)?;
+    let matches = &source.color_matches;
+    let part = matches.iter().find(|item| item.object.eq_ignore_ascii_case(&mesh.name)).or_else(|| (matches.len() == 1).then(|| &matches[0]))?;
+    if part.main_tex != mesh.texture_name { return None; }
+    let bundle = crate::unity::parse_bundle_cached(bytes);
+    Some(crate::live_body::Inputs { base: bundle.texture_png_named(&part.main_tex)?, mask: Some(bundle.texture_png_named(&part.color_mask)?),
+        under: None, over: None, painted: false, paint: None })
+}
+
 pub(crate) fn adopt_uncensor_genitals(
     sources: &mut Vec<ExtractedMesh>,
     game_root: &Path,

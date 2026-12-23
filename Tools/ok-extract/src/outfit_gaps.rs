@@ -508,7 +508,8 @@ pub(crate) fn log(card: &str, outfit: i32, gaps: &[Gap]) {
 /// that folder's mods. An original card under a base library names zipmods this cannot see: nothing is reported for it.
 pub fn scan(game: &Path, card: &Path) -> Result<Vec<OutfitGaps>, String> {
     let root = crate::oklib::root_for_card(game, Some(card));
-    let library = crate::oklib::ensure_library(&root)?;
+    let held = crate::oklib::hold_library(&root)?;
+    let library = held.is_some();
     if library && !crate::oklib::is_library_card(card) { return Ok(Vec::new()); }
     let _pack = if library { crate::oklib::mount_card_pack(card)? } else { None };
     let bytes = crate::card::card_file_bytes(card).map_err(|e| format!("{}: {e}", card.display()))?;
@@ -540,7 +541,8 @@ pub fn scan(game: &Path, card: &Path) -> Result<Vec<OutfitGaps>, String> {
 /// An original card under a base library (whose zipmods this cannot see) reports none, as `scan` does.
 pub fn hairstyle_gaps(game: &Path, card: &Path) -> Result<Vec<Gap>, String> {
     let root = crate::oklib::root_for_card(game, Some(card));
-    let library = crate::oklib::ensure_library(&root)?;
+    let held = crate::oklib::hold_library(&root)?;
+    let library = held.is_some();
     if library && !crate::oklib::is_library_card(card) { return Ok(Vec::new()); }
     let _pack = if library { crate::oklib::mount_card_pack(card)? } else { None };
     let bytes = crate::card::card_file_bytes(card).map_err(|e| format!("{}: {e}", card.display()))?;

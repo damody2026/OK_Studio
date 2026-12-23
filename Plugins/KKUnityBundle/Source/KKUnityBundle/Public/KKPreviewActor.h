@@ -305,6 +305,29 @@ public:
   *  moved Amount (0..1) of the way to SizeTo and its nipple colour (_overcolor1) to ColorTo, from the values it was
   *  built with (kept the first time). Returns the materials written. */
  int32 SetNippleChange(float Amount, float SizeTo, const FLinearColor& ColorTo);
+	// Live body edits (KKPreviewLiveBody.cpp, Docs/READER_LIVE_EDIT_BODY.md). SetLiveBody: a body.* property key and value
+	// shown on her as she stands; -1 when it cannot be (the caller writes the card and opens it as before), 0 when this card
+	// shows no difference, bit 2 when her bones moved (mark her shape dirty). PrepareLiveBody ahead of the first drag.
+	bool PrepareLiveBody();
+	int32 SetLiveBody(const FString& Key,float Value);
+	// Another kind of the body page (detail, tan, nipples, under-hair, body paint, a paint's position preset), as PickLiveFace
+	// takes the face's: Done is called before this returns when the kind has been read already. Item "=": the card's own row.
+	bool PickLiveBody(const FString& Root,const FString& Cache,const FString& Target,const FString& Item,TFunction<void(AKKPreviewActor&,bool)> Done);
+	bool LiveBodyValue(const FString& Key,float& Value) const;	// what a live key stands at (a preset moved four)
+	bool LiveBodyKindsReading() const;
+	bool LiveBodyFailed() const;
+	int32 MaterialsStillQueued() const {return PendingPreviewMaterials.Num();}	// slots that show a stand-in
+	void TakeLiveBodyKinds();
+	bool WearLiveBodyKind(void* Kind,uint32 AskedFrame,double AskedAt);
+	void StartLiveBodyOvers();
+	bool ShowLiveBodyOvers(struct FOKLiveBodyOvers& Overs);
+	void TickLiveBody();
+	void StartLiveBody();
+	void ShowLiveBodyValues();
+	bool ShowLiveBodyTexture(int32 Which,struct FOKLiveBodyDraw& Draw);
+	void ForLiveBodyMaterials(TFunctionRef<void(class UMaterialInstanceDynamic*,int32)> Visit,bool bHead=false);
+	bool ReadLiveBody(struct FOKLiveBodyRead& Out);	// tests
+	TSharedPtr<struct FOKLiveBody> LiveBody;
  TMap<TWeakObjectPtr<UMaterialInstanceDynamic>, TPair<float, FLinearColor>> NippleBase;
  /** Parameter names the overrides name for one part (the editor graphs expose these as parameters). */
  TSet<FString> MaterialOverrideNames(int32 SessionIndex, const FString& PartRole, const FString& Material, const FString& SourceProperty) const;
@@ -545,6 +568,7 @@ public:
 	bool LiveKindsReading() const;	// a picked kind that still counts is being read
 	FString LiveFaceDigest();	// tests: every texture of her face and its thin parts, by size, sampling and pixels
 	void ForgetLiveFace();	// her session was given another recipe (FOkSession::TakeLooks)
+	void ForgetOtherLiveBody();	// her looks were taken from another open: the body's live state goes on from that one
 	bool LiveFaceFailed() const;
 	bool LiveFaceBusy() const;
 	// tests: what her face, brows, lines and eyes draw with, by part: the main texture's pixels, the materials' values

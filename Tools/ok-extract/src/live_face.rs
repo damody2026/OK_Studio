@@ -114,7 +114,19 @@ pub(crate) enum What {
     Thin(Vec<Option<Arc<Thin>>>),
     /// A position preset: horizontal, vertical, turn, size.
     Place([f32; 4]),
+    /// The skin overlays of the card and outfit now: under the composite (KSOX kind 4) and over it (2).
+    Overlays([Option<Vec<u8>>; 2]),
 }
+type Mark = Option<(usize, u32)>;
+fn mark(png: Option<&[u8]>) -> Mark { png.map(|p| (p.len(), crc32fast::hash(p))) }
+/// `cell`'s value, made here when it has none. Not `get_or_init`: a pool thread that waits inside the making (it is parallel)
+/// can take up another drawing that wants the same cell, and would then wait for itself. Two may make it; one is kept.
+fn once<T>(cell: &std::sync::OnceLock<T>, make: impl FnOnce() -> T) -> &T {
+    if cell.get().is_none() { let made = make(); let _ = cell.set(made); }
+    cell.get().expect("set above")
+}
+/// Overlays changed since the open, decoded by the first drawing with them. `main`: the main texture over the lower one.
+struct Overlays { png: [Option<Vec<u8>>; 2], main: std::sync::OnceLock<Option<crate::clothes_gpu::Texture>>, over: std::sync::OnceLock<Option<image::RgbaImage>>, samples: std::sync::OnceLock<Option<crate::clothes_texture::OverlaySamples>> }
 pub(crate) struct Over { pub png: Vec<u8>, pub settings: [i32; 5] }
 impl Kind {
     pub fn bytes(&self) -> usize {
@@ -123,6 +135,7 @@ impl Kind {
             What::Over(_, o) => o.as_ref().map_or(0, |o| o.png.len()),
             What::Thin(all) => all.iter().flatten().map(|t| t.source().map_or(0, <[u8]>::len) * 8).sum(),
             What::Place(_) => 0,
+            What::Overlays(all) => all.iter().flatten().map(Vec::len).sum(),
         }
     }
 }
@@ -136,7 +149,9 @@ enum Inputs {
     /// As the open left them: main memory only, until somebody edits.
     Read { shader: Vec<u8>, textures: Box<[crate::clothes_gpu::Texture; 8]> },
     #[cfg(windows)]
-    OnDevice { kept: crate::face_create_gpu::Kept, own: Box<[crate::clothes_gpu::Texture; 5]>, shown: Layers },
+    OnDevice { kept: crate::face_create_gpu::Kept, own: Box<[crate::clothes_gpu::Texture; 5]>, shown: Layers,
+        /// The overlays the main texture has under it; None: as the open made it, `main`.
+        under: Option<Arc<Overlays>>, main: Box<crate::clothes_gpu::Texture> },
     Failed,
 }
 /// The face composite of one open, ready to be drawn with other constants.
@@ -149,6 +164,8 @@ pub(crate) struct Recipe {
     skin_in_source: bool,
     /// The KK shader's transform of each `LAYERS` texture.
     layer_st: [[f32; 4]; 5],
+    /// The main texture without an overlay, and which two the open put on.
+    bare: Option<crate::face_create_source::Bare>, marks: [Mark; 2],
 }
 /// One parallel step of a live drawing on the drawings' own threads: the common ones may be reading a whole mod catalogue
 /// (the maker's pages do, for seconds after they open), and a drawing queued behind that is on screen frames late.
@@ -167,9 +184,10 @@ impl Recipe {
     pub fn new(shader: Vec<u8>, textures: [crate::clothes_gpu::Texture; 8], constants: Constants, forge_head: bool,
         size: u32, quality: u32, over: Option<&[u8]>, skin_in_source: bool, layer_st: [[f32; 4]; 5]) -> Option<Self> {
         let over = match over { Some(png) => Some(crate::teximg::load_from_memory(png).ok()?.into_rgba8()), None => None };
-        Some(Recipe { inputs: Mutex::new(Inputs::Read { shader, textures: Box::new(textures) }), constants, forge_head, size, quality, over, over_samples: Default::default(), skin_in_source, layer_st })
+        Some(Recipe { inputs: Mutex::new(Inputs::Read { shader, textures: Box::new(textures) }), constants, forge_head, size, quality, over, over_samples: Default::default(), skin_in_source, layer_st, bare: None, marks: [None; 2] })
     }
-    fn draw(&self, values: &Values, layers: &Layers) -> Result<image::RgbaImage, String> {
+    pub fn overlaid(self, bare: Option<crate::face_create_source::Bare>, overlays: [Option<&[u8]>; 2]) -> Self { Recipe { bare, marks: overlays.map(mark), ..self } }
+    fn draw(&self, values: &Values, layers: &Layers, overlays: Option<&Arc<Overlays>>) -> Result<image::RgbaImage, String> {
         let mut constants = self.constants;
         if self.forge_head {
             for ((layer, (_, at)), st) in layers.iter().zip(LAYERS).zip(self.layer_st) {
@@ -179,16 +197,19 @@ impl Recipe {
         crate::face_create_source::card_constants(&mut constants, self.forge_head, values);
         #[cfg(not(windows))] { let _ = constants; return Err("D3D11 unavailable".into()); }
         #[cfg(windows)] {
+            // Before the lock: it is laid over in parallel (`once`).
+            let laid = overlays.and_then(|o| once(&o.main, || self.bare.as_ref()?.under(o.png[0].as_deref())).as_ref());
             let mut inputs = self.inputs.lock().unwrap_or_else(|e| e.into_inner());
             if let Inputs::Read { shader, textures } = &*inputs {
                 let made = crate::face_create_gpu::Kept::new(shader, textures, self.size, self.size, self.quality, self.forge_head);
                 let own = Box::new(LAYERS.map(|(at, _)| textures[at[usize::from(self.forge_head)]].clone()));
+                let main = Box::new(textures[self.main_at()].clone());
                 *inputs = match made {
-                    Ok(kept) => Inputs::OnDevice { kept, own, shown: Default::default() },
+                    Ok(kept) => Inputs::OnDevice { kept, own, shown: Default::default(), under: None, main },
                     Err(error) => { *inputs = Inputs::Failed; return Err(error); }
                 };
             }
-            let Inputs::OnDevice { kept, own, shown } = &mut *inputs else { return Err("the face composite could not be kept on the GPU".into()) };
+            let Inputs::OnDevice { kept, own, shown, under, main } = &mut *inputs else { return Err("the face composite could not be kept on the GPU".into()) };
             let began = std::time::Instant::now();
             // This composite can be another shown card's too: each drawing puts its own layers in first.
             let mut placed = Ok(());
@@ -199,22 +220,39 @@ impl Recipe {
                 if placed.is_err() { break; }
                 shown[i] = layers[i].clone();
             }
+            if match (overlays, &*under) { (Some(a), Some(b)) => !Arc::ptr_eq(a, b), (None, None) => false, _ => true } {
+                let texture = match overlays {
+                    Some(_) => laid.ok_or("the face's texture takes no such overlay")?,
+                    None => &**main,
+                };
+                placed = placed.and_then(|()| kept.replace(self.main_at(), texture));
+                *under = overlays.cloned();
+            }
             let drawn = placed.and_then(|()| kept.draw(&constants));
             let gpu = began.elapsed().as_secs_f64() * 1000.;
             if drawn.is_err() { *inputs = Inputs::Failed; }
             drop(inputs);
             let mut image = drawn?;
-            let sampled = self.over.as_ref().and_then(|over| self.over_samples.get_or_init(|| step(|| crate::clothes_texture::OverlaySamples::new(over, image.dimensions()))).as_ref());
+            let (over, samples) = match overlays {
+                Some(o) => (match &o.png[1] {
+                    Some(png) => Some(once(&o.over, || Some(crate::teximg::load_from_memory(png).ok()?.into_rgba8())).as_ref().ok_or("the face overlay does not decode")?),
+                    None => None,
+                }, &o.samples),
+                None => (self.over.as_ref(), &self.over_samples),
+            };
+            let sampled = over.and_then(|over| once(samples, || step(|| crate::clothes_texture::OverlaySamples::new(over, image.dimensions()))).as_ref());
             let sampled = sampled.is_some_and(|s| step(|| s.over(&mut image)));
             if std::env::var_os("OK_LIVE_FACE_PROFILE").is_some() {
                 let line = format!("ok-extract: LIVEFACE draw gpu={gpu:.2} ms overlay={:.2} ms sampled={sampled}", began.elapsed().as_secs_f64() * 1000. - gpu);
                 crate::ok_log!("{line}"); println!("{line}");
             }
             if sampled { return Ok(image); }
-            if let Some(over) = &self.over { step(|| crate::clothes_texture::composite_overlay_rgba(&mut image, over, true, true)).ok_or("the face overlay is empty")?; }
+            if let Some(over) = over { step(|| crate::clothes_texture::composite_overlay_rgba(&mut image, over, true, true)).ok_or("the face overlay is empty")?; }
             Ok(image)
         }
     }
+    /// Where the main texture is among the composite's (KK t0, KKS t2).
+    fn main_at(&self) -> usize { if self.forge_head { 0 } else { 2 } }
 }
 
 static KEEP: AtomicBool = AtomicBool::new(false);
@@ -314,15 +352,15 @@ impl Thin {
         let broken = "the part's texture does not decode";
         Ok(match &picked.unwrap_or(self).picture {
             Picture::Tinted { source, decoded } => {
-                let mut image = decoded.get_or_init(|| Some(crate::teximg::load_from_memory(source).ok()?.into_rgba8())).clone().ok_or(broken)?;
+                let mut image = once(decoded, || Some(crate::teximg::load_from_memory(source).ok()?.into_rgba8())).clone().ok_or(broken)?;
                 if let Some(factors) = self.texture.then(|| crate::unity::tint_factors(self.tint.color(values))).flatten() { step(|| crate::unity::tint_rgba(&mut image, factors)); }
                 image
             }
             Picture::White { source, linear, flip, size, made } =>
-                made.get_or_init(|| crate::WhiteBake::new(source, *linear, *size, *flip)).as_ref().ok_or(broken)?.draw(values.white, values.white_sub),
+                once(made, || crate::WhiteBake::new(source, *linear, *size, *flip)).as_ref().ok_or(broken)?.draw(values.white, values.white_sub),
             Picture::Iris(iris) => {
                 let Tint::Iris(side) = self.tint else { return Err("an iris of no side".into()) };
-                let (bake, over) = iris.made.get_or_init(|| {
+                let (bake, over) = once(&iris.made, || {
                     let bake = step(|| crate::IrisBake::new(&iris.source, iris.gradient.as_deref(), iris.highlights[0].as_deref(), iris.highlights[1].as_deref(), iris.linear))?;
                     let over = match &iris.over { Some(png) => Some(crate::teximg::load_from_memory(png).ok()?.into_rgba8()), None => None };
                     Some((bake, over))
@@ -410,7 +448,7 @@ pub struct LiveFace { values: Mutex<Values>, opened: Values, recipe: Option<Arc<
     picked: Mutex<Picked>, pub from: From, edited: Vec<(String, String)> }
 /// The kinds picked since the open.
 #[derive(Clone, Default)]
-struct Picked { layers: Layers, over: [Option<Option<Arc<Over>>>; 2], thin: std::collections::BTreeMap<usize, Arc<Thin>> }
+struct Picked { layers: Layers, over: [Option<Option<Arc<Over>>>; 2], thin: std::collections::BTreeMap<usize, Arc<Thin>>, overlays: Option<Arc<Overlays>> }
 
 fn is_face(part: &crate::session::SessionPart) -> bool {
     let name = part.name.to_ascii_lowercase();
@@ -523,7 +561,7 @@ impl LiveFace {
                 other => format!("face.baseMakeup.paintLayout.{}", other.strip_prefix("facepaint_layout")?) };
             return values.iter().enumerate().try_fold(0, |all, (axis, v)| Some(all | self.set(&format!("{prefix}.{axis}"), *v)?));
         }
-        if self.clears_an_edit(&kind.target) { return None; }
+        if !matches!(kind.what, What::Overlays(_)) && self.clears_an_edit(&kind.target) { return None; }
         let mut picked = self.picked.lock().unwrap_or_else(|e| e.into_inner());
         match &kind.what {
             What::Layer(at, layer) => { self.recipe.as_ref()?; picked.layers[*at] = Some(layer.clone()); Some(1) }
@@ -556,12 +594,23 @@ impl LiveFace {
                 Some(64)
             }
             What::Place(_) => None,
+            What::Overlays(png) => {
+                let Some(recipe) = &self.recipe else { return Some(0) };	// Material Editor's picture is drawn over the whole of it
+                let marks = png.each_ref().map(|p| mark(p.as_deref()));
+                if marks == picked.overlays.as_ref().map_or(recipe.marks, |o| o.png.each_ref().map(|p| mark(p.as_deref()))) { return Some(0); }
+                if recipe.bare.is_none() || recipe.skin_in_source { return None; }
+                picked.overlays = Some(Arc::new(Overlays { png: png.clone(), main: Default::default(), over: Default::default(), samples: Default::default() }));
+                Some(1)
+            }
         }
     }
     /// The texture of face part `at` alone (an eyebrow, an eye line).
     fn draw_thin(&self, at: usize) -> Result<image::RgbaImage, String> {
         let values = self.values.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        self.parts.get(at).and_then(|p| p.thin.as_ref()).ok_or("this part has no texture of its own")?.draw(&values, self.picked.lock().unwrap_or_else(|e| e.into_inner()).thin.get(&at).cloned().as_deref())
+        // Taken out first: a guard among the arguments lives until the drawing ends, and a pool thread that waits inside it
+        // (the tint is parallel) takes up the next part's drawing, which then waits for the guard this same thread holds.
+        let picked = self.picked.lock().unwrap_or_else(|e| e.into_inner()).thin.get(&at).cloned();
+        self.parts.get(at).and_then(|p| p.thin.as_ref()).ok_or("this part has no texture of its own")?.draw(&values, picked.as_deref())
     }
     fn store_thin(&self, session: &mut OkSession, at: usize, png: &[u8]) {
         let Some(part) = self.parts.get(at).and_then(|p| session.parts.get_mut(p.index)) else { return };
@@ -570,8 +619,8 @@ impl LiveFace {
     }
     pub fn draw(&self) -> Result<image::RgbaImage, String> {
         let values = self.values.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let layers = self.picked.lock().unwrap_or_else(|e| e.into_inner()).layers.clone();
-        self.recipe.as_ref().ok_or("this face is not composited")?.draw(&values, &layers)
+        let (layers, overlays) = { let picked = self.picked.lock().unwrap_or_else(|e| e.into_inner()); (picked.layers.clone(), picked.overlays.clone()) };
+        self.recipe.as_ref().ok_or("this face is not composited")?.draw(&values, &layers, overlays.as_ref())
     }
     /// The lip's (0) or the eyeshadow's (1) picked texture. None: not picked; Some(None): one that draws nothing.
     fn over(&self, at: usize) -> Option<Option<Arc<Over>>> { self.picked.lock().unwrap_or_else(|e| e.into_inner()).over.get(at)?.clone() }
@@ -866,6 +915,31 @@ mod tests {
         assert!(compared > 0, "nothing was compared");
         if reverse { assert!(differing > 0 && thin_wrong > 0 && eyes_wrong > 0, "the comparison cannot tell a face from another"); } else { assert!(eyes_same > 0); assert_eq!((worst_all, thin_wrong, eyes_wrong), (0, 0, 0)); }
     }
+    /// Several of her face's pictures drawn at once, over and over, as the reader draws them. Reverse: the picked kind's guard
+    /// left among `draw_thin`'s arguments -- a drawing never comes back within a few rounds.
+    #[test]
+    fn drawings_at_once_all_come_back() {
+        let c = [0.5f32, 0.7, 0.9, 1.];
+        let values = Values { eyebrow: c, eyeline: c, ..Values::of(&CardInfo::default()) };
+        let source = crate::encode_png(&image::RgbaImage::from_pixel(1024, 1024, image::Rgba([200, 100, 50, 255]))).unwrap();
+        // More pictures than the pool has threads, as when one is drawn for the screen and one for the session.
+        let parts = (0..10).map(|i| Part { index: i, name: "cf_o_eyeline".into(), texture: false, tint: Some(Tint::Eyeline), flows: [true; 5], looks: false, highlights: false, moved: AtomicBool::new(false),
+            thin: Some(Arc::new(Thin { picture: Picture::Tinted { source: source.clone(), decoded: Default::default() }, tint: Tint::Eyeline, texture: true, color: false, edited: false })) }).collect();
+        let live = Arc::new(LiveFace { values: Mutex::new(values.clone()), opened: values, recipe: None, parts, outfit_makeup: false, picked: Default::default(),
+            from: From { head: 0, kk: None }, edited: Vec::new() });
+        let (told, back) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            unsafe extern "C" fn take(_: *mut std::ffi::c_void, _: *const u8, _: i64, _: i32, _: i32) {}
+            // One after another within a drawing's length: some thread is free to take half of it, so the first has to wait.
+            for round in 0..400u64 { std::thread::scope(|s| for part in 0..10 { let live = &live; s.spawn(move || {
+                std::thread::sleep(std::time::Duration::from_micros(part as u64 * (round * 37 % 900)));
+                assert_eq!(unsafe { abi::ok_live_face_draw(Arc::as_ptr(live) as *const _, part, 0, Some(take), std::ptr::null_mut()) }, 0);
+            }); }); }
+            let _ = told.send(());
+        });
+        back.recv_timeout(std::time::Duration::from_secs(60)).expect("a drawing did not come back");
+    }
+
     /// **A picked kind is the card opened again with it**: every target the face shows live, a few of the game's items, a
     /// few mods' and "none", each on top of the ones before, then a colour or place moved. Compared: the composite, every
     /// thin part's picture, the lip's and eyeshadow's textures with their sampling. `OK_LIVE_CARDS`, `OK_TEST_GAME_ROOT`;

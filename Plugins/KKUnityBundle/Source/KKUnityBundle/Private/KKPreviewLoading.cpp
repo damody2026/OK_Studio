@@ -182,7 +182,11 @@ bool AKKPreviewActor::BeginProgressiveMaterials(){
 #endif
 }
 
+// Her stand-ins stay on while it is 1: a test then edits her as she is where the shaders take minutes (reader_live_early_smoke.lua).
+static TAutoConsoleVariable<int32> CVarHoldStandIns(TEXT("ok.HoldStandIns"),0,TEXT("Tests only: 1 keeps the stand-in materials of a card just opened."));
+
 bool AKKPreviewActor::TickProgressiveMaterials(){
+ if(CVarHoldStandIns.GetValueOnGameThread()!=0&&!PendingPreviewMaterials.IsEmpty())return false;
  // OK_FIRSTLOAD=C3: the deferred compile submissions, ~3 ms of them per frame (at least one).
  const bool Defer=FirstLoadOption(TEXT("C3"));
  if(!DeferredCompileSubmits.IsEmpty()){

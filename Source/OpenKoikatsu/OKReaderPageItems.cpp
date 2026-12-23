@@ -126,6 +126,7 @@ bool OKReaderPageItems::RunAction(UOKCharacterController* G,const FString& Actio
 	else if(Action==TEXT("maker_voice_play"))return G->ReaderScreen&&G->ReaderScreen->PlayMakerVoiceSample(Error);
 	else if((Action.StartsWith(TEXT("eyebrow_"))||Action.StartsWith(TEXT("underhair_")))&&IsKnownAction(Action))
 	{
+		if(G->TryLiveColourCopy(Action))return true;
 		const auto Operation=MakeShared<FJsonObject>();
 		Operation->SetStringField(TEXT("op"),Action);
 		Error=G->ApplyCardAction(TEXT("properties_apply"),{MakeShared<FJsonValueObject>(Operation)},

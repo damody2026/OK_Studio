@@ -171,6 +171,9 @@ public:
  void RefreshPropertyFixedLabels();
  void SetEditorProperty(const FString& Key,TSharedPtr<FJsonValue> Value);
  void ResetEditorProperty(const FString& Key);
+	// A body row of the property list shown live (OKGalleryLiveBody.cpp) is not staged: what each held before, for 還原.
+	bool LiveBodyRow(const FString& Key,const TSharedPtr<FJsonValue>& Value);
+	TMap<FString,TSharedPtr<FJsonValue>> LiveRowStart;int32 LiveRowSelection=INDEX_NONE;
  /** 一整組顏色（`<prefix>.0..3`）：四個通道一起丟掉暫存的編輯。 */
  void ResetEditorColour(const FString& Prefix);
  /** 一整組顏色：`#RRGGBB`／`#RRGGBBAA` 寫回四個通道；格式不對時在狀態列說為什麼，不寫。 */
@@ -213,6 +216,15 @@ public:
  bool TryLiveEdits(const TArray<TPair<FString,double>>& Edits,bool bFinal);	// one edit of several fields: all or nothing
  bool LiveFaceEdit(const FString& Key,double Value,bool bFinal);	// OKGalleryLiveFace.cpp
  bool LiveBodyEdit(const FString& Key,double Value,bool bFinal);	// OKGalleryLiveBody.cpp
+	// A paint worn at no opacity was not read when she was opened: raising it reads the picture first (false: not that case).
+	bool WakeLivePaint(const FString& Key,double Value);
+	TMap<FString,double> LivePaintsWaking;
+	// The skin overlay page wrote Card (the working card already): what it changed on her body is drawn without an open. False,
+	// or later from the reading (then she is opened): the overlays of her head changed too.
+	bool TryLiveOverlays(const FString& Card);
+	FString LiveOverlaysOf;	// the working card that page read before it wrote the new one
+	// 「使用眉毛顏色」這類把一個顏色抄到另一處的按鈕。false＝要重開卡才看得到（頭髮也跟著變的那幾顆）。
+	bool TryLiveColourCopy(const FString& Action);
  bool CanLiveEdit() const;
  TSharedPtr<FJsonValue> LiveLoadedValue(const FString& Key) const;	// what the row was read with, once a live edit moved it
  // Before anything that reads or replaces the card: true when live values are not on it yet, and Then runs once they

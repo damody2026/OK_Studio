@@ -104,3 +104,15 @@ pub(crate) fn rust_sources() -> Vec<(std::path::PathBuf, String)> {
         dirs.len(), dirs);
     out
 }
+
+/// What an open handed over, part by part: the mesh, its textures' bytes and its material's numbers.
+pub(crate) fn parts_digest(session: &crate::session::OkSession) -> Vec<String> {
+    let crc = |b: Option<&[u8]>| b.map(|b| (b.len(), crc32fast::hash(b)));
+    session.parts.iter().map(|p| {
+        let mut tex: Vec<_> = p.shader_textures.iter().map(|(k, v)| (k.clone(), v.len(), crc32fast::hash(v))).collect();
+        tex.sort();
+        let at = p.positions.iter().flatten().fold(0u32, |h, v| h.rotate_left(5) ^ v.to_bits());
+        format!("{} {} verts={} at={at:08x} main={:?} alpha={:?} {tex:?}", p.role, p.name, p.positions.len(),
+            crc(p.png.as_ref().map(|v| &**v)), crc(p.alpha_mask.as_ref().map(|v| &**v)))
+    }).collect()
+}

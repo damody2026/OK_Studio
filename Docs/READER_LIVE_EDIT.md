@@ -69,8 +69,9 @@
 
 | 設定 | 原因 |
 |---|---|
-| 改皮膚時，身上的衣服照抄身體材質（`ChaCopyBodyMaterial`） | 衣服也要跟著變 |
+| 身體的改動即時換不上、退到換外觀，而身上的衣服照抄身體材質（`ChaCopyBodyMaterial`） | 衣服也要跟著變；即時那條路會連衣服一起換，不受影響 |
 | 材質頁把臉或身體換成另一種混合方式 | 要另一種材質 |
+| 材質頁給身體加一份材質副本 | 多一個身體部件，換外觀與換頭都不會加 |
 | 眉色染頭髮，而 OK 卡製作時缺了頭髮的 mod（例 `klara.png`：卡內用預設長髮代替，安裝目錄有那個「無後髮」mod） | 兩邊的頭髮不是同一個；載入過一次之後就不再載入 |
 
 ## 換妝容款式與位置預設（2026-12-23）
@@ -83,7 +84,8 @@
 - KK 卡用 KK1 基礎庫的列表與貼圖讀，和它開卡時一樣：兩個遊戲同名的貼圖像素不同（下眼線差過 7 個像素）。
 - 存檔：`properties_apply` 的 `picks`（`{target, item}`）先寫，`edits` 後寫。選了位置預設，那一層先前沒存的四個數字作廢，之後再拖的才算。
 - 接不住的改走「換外觀」（約 1 秒，不重新載入模型、不讀條），不再重開卡。這些情況：Material Editor 蓋著這個部位的貼圖（原作選款式會把那張清掉，底下是什麼只有開卡知道）；那一列沒有貼圖可讀；材質沒有那個貼圖參數。卡片放在另一個遊戲的目錄、點的又是模組款式（重開後她未必有那個模組）。瞳孔、眼白、高光、鼻子與頭型不在範圍內。Material Editor 蓋著的部位，第一次點走一次換外觀、蓋的貼圖被清掉，之後就是即時的。
-- `ApplyAppearanceItem` 的順序：先 `TryLivePick`，它回 false（或讀完才發現換不上）就往下走 `ShowEditedLooks`。前一款還在換外觀時，後面點的也併進換外觀，不搶著畫。
+- `ApplyAppearanceItem` 的順序：先 `TryLivePick`，它回 false（或讀完才發現換不上）就往下走 `ShowEditedLooks`。前一款還在換外觀時，後面點的也併進換外觀，不搶著畫。整張卡重新載入是最後一步，只在換外觀也做不到時。身體的種類（`PickLiveBody`，[READER_LIVE_EDIT_BODY.md](READER_LIVE_EDIT_BODY.md)）與疊加圖（`TryLiveOverlays`）同一個順序。
+- 換外觀換到身體時，身體的即時資料一起換成新的（`live_body::go_on_from`），之後拖滑桿從新的樣子接著畫。
 - 接身體的種類：`TryLivePick` 的 `Live` 集合加上目標鍵；`appearance/live_kind.rs` 加讀法；`LiveFace::pick`／`WearLiveKind` 加「換上」。做不到的回 false，不用另寫退路。
 - 頁面不重建：種類那一列的名稱與小圖自己更新（`MakeKindRow`）。換一款就重建整頁要 200～500 ms，兩幀內就看不到了。
 - 繪圖的平行迴圈只能放在 `live_face.rs` 的 `step` 裡，裡面不可以拿鎖；整次繪圖放進 rayon 池會死結。
@@ -99,7 +101,8 @@
 - 畫面訊號：`OK live face shown: edit=… asked_frame=… shown_frame=… frames=…`。`shown_frame` 是像素上傳之後真正開始繪製的那個畫面的幀號，由 view extension 在繪製執行緒記下。
 - 和重新開卡比對：`cargo test --release --lib a_live_edit_is_the_card_opened_again -- --ignored`（`OK_LIVE_CARDS`＝卡片清單檔、`OK_TEST_GAME_ROOT`）。反面：`OK_LIVE_REVERSE=1` 時每張卡都必須比出差異。
 - 換款式：`Tools\lua\lua.exe Tools\tests\reader_live_pick_smoke.lua`（第一次點的時間、讀過的 2 幀內、重開後每張貼圖的尺寸／取樣／三層 mip 像素相同；`--reverse` 是反面）。資料層：`cargo test --release --lib a_live_pick_is_the_card_opened_again -- --ignored`（同樣兩個環境變數，`OK_LIVE_EACH` 每類取幾款、`OK_LIVE_TARGETS` 只跑哪些）。
-- 真實滑鼠：`Tools\lua\lua.exe Tools\tests\reader_kind_clicks.lua [--sets kk,kks,classic]`（逐頁、逐類用滑鼠點款式，含「なし」、隨機、重置類型；沒有重新載入、沒有讀條）。座標來自 `ok.ReaderScreen where <文字>`。`--head` 換頭型是反面。
+- 真實滑鼠：`Tools\lua\lua.exe Tools\tests\reader_kind_clicks.lua [--sets kk,kks,classic]`（逐頁、逐類用滑鼠點款式，含「なし」、隨機、重置類型；沒有重新載入、沒有讀條）。座標來自 `ok.ReaderScreen where <文字>`。`--head` 另外換頭型，`--reverse` 是反面（`ok.Looks 0`，換頭必須載入）。
+- 剛開好卡就點：`Tools\lua\lua.exe Tools\tests\reader_live_pick_early_smoke.lua`（把最終材質按在佇列裡，點款式、拖材質數值，放行後和重開的卡比；`--reverse` 是反面）。身體的同類守門是 `reader_live_early_smoke.lua`。
 - 反面開關：`ok.LiveFace.Hold 1` 收下改動但不畫，「兩幀內看得到」的檢查必須失敗。
 
 ### 逐控件結果（2026-12-23，真實滑鼠，`C050.png`）

@@ -109,7 +109,7 @@ void UOKCharacterController::OnOpenProperties(){
  if(bPropertyBusy||bAppearanceBusy||bLoadInFlight||!Entries.IsValidIndex(SelectedIndex))return;
  if(PropertyPanel->GetVisibility()!=ESlateVisibility::Collapsed&&!EditorProperties.IsEmpty()){++PropertyGeneration;PropertyPanel->SetVisibility(ESlateVisibility::Collapsed);return;}
  if(!EditorProperties.IsEmpty()&&PropertySource==Entries[SelectedIndex].Path&&PropertyOutfit==OutfitIndex){PropertyPanel->SetVisibility(ESlateVisibility::Visible);RebuildPropertyControls();return;}
- PropertyPanel->SetVisibility(ESlateVisibility::Visible);++PropertyGeneration;PendingProperties.Reset();EditorProperties.Reset();bAccessoryMakerAdditions=false;PropertyRows->ClearChildren();PropertySource=Entries[SelectedIndex].Path;PropertyOutfit=OutfitIndex;
+ PropertyPanel->SetVisibility(ESlateVisibility::Visible);++PropertyGeneration;PendingProperties.Reset();LiveRowStart.Reset();EditorProperties.Reset();bAccessoryMakerAdditions=false;PropertyRows->ClearChildren();PropertySource=Entries[SelectedIndex].Path;PropertyOutfit=OutfitIndex;
  const FString Folder=AppearanceWorkFolder(Entries[SelectedIndex].Path),Input=Folder/(FGuid::NewGuid().ToString(EGuidFormats::Digits)+TEXT(".properties.png"));IFileManager::Get().MakeDirectory(*Folder,true);
  auto CardJob=MakeShared<FOKAppearanceCardJob,ESPMode::ThreadSafe>(Selected);
  if(!OpenedGameRoot.IsEmpty())AppearanceRoot=OpenedGameRoot;
@@ -152,14 +152,16 @@ void UOKCharacterController::SetEditorProperty(const FString& Key,TSharedPtr<FJs
  // opens the card again.
  if(!Same&&BaseValue.IsValid()&&BaseValue->Type==EJson::Number&&Value->Type==EJson::Number&&!PendingProperties.Contains(Key)&&TryLiveEdit(Key,Value->AsNumber(),true)){
   RefreshPropertyColor();PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.applied"))));return;}
+ if(!Same&&LiveBodyRow(Key,Value)){RefreshPropertyColor();return;}	// a switch of her body: on her already, and saved behind it
  if(Same)PendingProperties.Remove(Key);else PendingProperties.Add(Key,Value);RefreshPropertyColor();PropertyStatus->SetText(FText::FromString(OKReaderMsg(TEXT("reader.props.changed"),OKReaderArgs(TEXT("count"),PendingProperties.Num()))));}
 TSharedPtr<FJsonValue> UOKCharacterController::LiveLoadedValue(const FString& Key) const{
- for(const auto& P:EditorProperties)if(P->GetStringField(TEXT("key"))==Key)return P->Values.FindRef(TEXT("live_loaded"));
- return nullptr;
+ for(const auto& P:EditorProperties)if(P->GetStringField(TEXT("key"))==Key){if(const auto Loaded=P->Values.FindRef(TEXT("live_loaded")))return Loaded;break;}
+ return LiveRowStart.FindRef(Key);
 }
 void UOKCharacterController::OnResetProperties(){if(bPropertyBusy)return;PendingProperties.Reset();
  TArray<TPair<FString,TSharedPtr<FJsonValue>>> Back;
  for(const auto& P:EditorProperties)if(const TSharedPtr<FJsonValue> Loaded=P->Values.FindRef(TEXT("live_loaded")))Back.Emplace(P->GetStringField(TEXT("key")),Loaded);
+ for(const auto& Was:TMap<FString,TSharedPtr<FJsonValue>>(LiveRowStart))if(!Back.ContainsByPredicate([&](const auto& One){return One.Key==Was.Key;}))Back.Emplace(Was.Key,Was.Value);
  for(const auto& One:Back)SetEditorProperty(One.Key,One.Value);
  RebuildPropertyControls();}
 FString UOKCharacterController::RevertToLoaded(){

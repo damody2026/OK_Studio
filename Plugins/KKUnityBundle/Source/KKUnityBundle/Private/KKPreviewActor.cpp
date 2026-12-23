@@ -8429,7 +8429,7 @@ bool AKKPreviewActor::TakeStagedLooks(FString& Error)
  ForegroundFaceMaterials.RemoveAll([](const auto& M){return !M.IsValid();});ForegroundSeenComponents=-1;
  Session.TakeLooks(*LooksNow,LooksIndices);
  // The makeup sliders go on from the new card; what her eyes were before a scene dulled them is hers no more.
- LiveFace.Reset();EyeHighlightBase.Reset();EyeIrisBase.Reset();
+ LiveFace.Reset();ForgetOtherLiveBody();EyeHighlightBase.Reset();EyeIrisBase.Reset();
  SetEyeGaze(EyeGazeAsked[0],EyeGazeAsked[1],EyeGazeAsked[2]);
  ApplyTears();ApplyMouth();
  if(!MaterialOverrides.IsEmpty())ApplyMaterialOverrides();
@@ -13185,6 +13185,7 @@ void AKKPreviewActor::Tick(float DeltaSeconds)
 	PublishPhysicsFrame();
 	PublishFlexScene();
 	if(LiveFace)TickLiveFace();
+	if(LiveBody)TickLiveBody();
 	// The face pressed flat along the view (ok.FaceFlatten): the head and the player camera.
 	if (!FlatFaceMaterials.IsEmpty() && BodySkel)
 	{

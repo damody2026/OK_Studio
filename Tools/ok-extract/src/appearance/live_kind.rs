@@ -24,6 +24,12 @@ pub(crate) fn read_already(root: &Path, target: &str, key: &str, from: &From) ->
 /// the card again, as it always did.
 pub(crate) fn read(root: &Path, cache: &Path, target: &str, key: &str, from: &From) -> Result<Arc<Kind>, String> {
     if let Some(kind) = read_already(root, target, key, from) { return Ok(kind); }
+    // The card the skin overlay page wrote; its body's half is live_body_kind.rs.
+    if let Some(outfit) = target.strip_prefix("overlays:") {
+        let outfit = outfit.parse().map_err(|_| "no such outfit")?;
+        let card = crate::card::parse_card_bytes(&crate::gamefs::read(key).map_err(|e| e.to_string())?, outfit).map_err(|e| e.to_string())?;
+        return Ok(Arc::new(Kind { target: target.into(), what: What::Overlays([4, 2].map(|kind| crate::clothes_texture::ksox_overlay_png(&card, outfit, kind))) }));
+    }
     let t = targets().into_iter().find(|t| t.key == target).ok_or("unknown appearance target")?;
     if !matches!(t.category, 7 | 8 | 401..=406 | 412 | 413 | 415) || t.section != "face" { return Err(format!("{target} is not a kind the face can show live")); }
     let began = std::time::Instant::now();
@@ -59,7 +65,7 @@ pub(crate) fn read(root: &Path, cache: &Path, target: &str, key: &str, from: &Fr
     while all.len() > 1 && all.iter().map(|(_, k)| k.bytes()).sum::<usize>() > KEPT_BYTES { all.remove(0); }
     Ok(kind)
 }
-fn own_row(own: &Path, category: i32, id: i32) -> Option<ListEntry> {
+pub(super) fn own_row(own: &Path, category: i32, id: i32) -> Option<ListEntry> {
     static ROWS: Mutex<Option<(PathBuf, crate::list::ChaListCatalog)>> = Mutex::new(None);
     let mut rows = ROWS.lock().unwrap_or_else(|e| e.into_inner());
     if rows.as_ref().is_none_or(|(of, _)| of != own) { *rows = Some((own.to_owned(), crate::list::load_characustom_dir(&own.join("abdata/list/characustom")))); }

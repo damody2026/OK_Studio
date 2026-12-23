@@ -5,14 +5,15 @@
 -- The operator's own way: the page's tab, the kind's row, a tile, each clicked with the mouse (ui_mouse, through Slate) where
 -- `ok.ReaderScreen where` says it is drawn. Per kind: something of hers changed on screen ("OK live face shown": her face
 -- itself; "OK looks shown": her looks made again), nothing was loaded ("OK load3d card=") and no bar was up. Then "none", a
--- random one and the reset of the kind. Reverse: `--head` picks another head, which is another mesh: that one must load.
+-- random one and the reset of the kind. `--head` picks her head's shape instead; with `--reverse` her looks are off (ok.Looks 0),
+-- and another head must then load her.
 local ok = require "ok"
 local proc, path, json = require "ok.proc", require "ok.path", ok.json
 local fs = require "okfs"
 local card = path.abs(ok.args.value(arg, "--card", "Content/CharacterCards/CrowdAPNG/C050.png"))
 local sets, lane = ok.args.value(arg, "--sets", "kk,kks,classic"), ok.args.value(arg, "--lane", "kindclicks")
-local keep, head = false, false
-for _, a in ipairs(arg) do if a == "--keep" then keep = true elseif a == "--head" then head = true end end
+local keep, head, reverse = false, false, false
+for _, a in ipairs(arg) do if a == "--keep" then keep = true elseif a == "--head" then head = true elseif a == "--reverse" then head, reverse = true, true end end
 local KINDS = { eyeshadow = 1, cheek = 1, lip = 1, facepaint0 = 1, facepaint_layout0 = 1, facepaint1 = 1, facepaint_layout1 = 1, mole = 1, mole_layout = 1,
   lipline = 1, nose = 1, face_detail = 1, eyebrow = 1, eyeline_up = 1, eyeline_down = 1, eye_white = 1, eye_hi_up = 1, eye_hi_down = 1, pupil0 = 1,
   pupil1 = 1, gradation0 = 1, gradation1 = 1, pupil = 1, gradation = 1 }
@@ -129,6 +130,7 @@ local function run()
   check(loaded:find('"card"', 1, true) ~= nil, "the card opens")
   for set in sets:gmatch("[^,]+") do
     exec("ok.ReaderUI use " .. set); fs.sleep(3)
+    if reverse then exec("ok.Looks 0") end
     local face = bring("分類›脸", named("分類›脸")); if face then click(face); fs.sleep(3) end
     local tabs = {}
     for _, c in ipairs(where("臉›")) do local tab = c[1]:match("^臉›([^›]+)$"); 
@@ -177,4 +179,5 @@ local good, why = xpcall(run, debug.traceback)
 if not good then check(false, "the walk ran to its end", why) end
 if not keep then exec("ok.ReaderUI use classic"); fs.sleep(1); call("reader_stop", { lane = lane }) end
 io.write(("%d checks, %d failed\n"):format(checks, failed))
+if reverse then print("reverse: " .. failed .. " checks failed") os.exit(failed > 0 and 0 or 1) end
 os.exit(failed == 0 and 0 or 1)

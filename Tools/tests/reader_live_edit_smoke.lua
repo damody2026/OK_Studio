@@ -85,6 +85,14 @@ local function run()
   for set in sets:gmatch("[^,]+") do
     exec("ok.ReaderUI use " .. set); fs.sleep(2)
     check(exec("ok.ReaderUI state"):find("ui=" .. set, 1, true) ~= nil, set .. ": the interface is up")
+    -- Glyphs the pages show for the first time grow the font atlas: one frame of 50 to 150 ms each time, whatever is dragged then
+    -- (2026-12-23). Not what is measured here: it is left to end first, and said how often it came.
+    do
+      local grown = function() return select(2, read():gsub("AddAtlasSlice", "")) end
+      local n, quiet = grown(), 0
+      for _ = 1, 30 do fs.sleep(1); local now = grown(); quiet = now == n and quiet + 1 or 0; n = now; if quiet >= 6 then break end end
+      print("      the font atlas grew " .. n .. " times so far")
+    end
     local save_from = mark()
     for _, k in ipairs(KEYS) do
       -- The other way round every second set: a drag that ends where the card already is would show nothing.

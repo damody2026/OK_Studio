@@ -790,6 +790,8 @@ impl AccessoryRuntime {
     }
 
     fn reset(&mut self) { self.state = None; }
+    #[cfg(test)]
+    pub(crate) fn reset_swing(&mut self) { self.reset(); }
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -819,6 +821,8 @@ pub struct SessionPart {
     pub name: String,
     /// Source GameObject visibility; inactive targets retain their FBS data.
     pub render_visible: bool,
+    /// A garment that draws the body's own material (`copy_body_material`): the body's live edits are its too.
+    pub(crate) draws_body: bool,
     /// Draw order among parts drawing the very same surface (0 first), from `assign_draw_layers`; not stored in
     /// snapshots: recomputed whenever a session is built or its parts change.
     pub draw_layer: u16,
@@ -954,6 +958,7 @@ impl SessionPart {
             if (0..=5000).contains(&custom_render_queue) { m.render_queue = custom_render_queue as _; }
         }
         self.source_material = mat;
+        self.draws_body = true;
         self.runtime_textures = body.runtime_textures.clone();
         self.shader_textures = body.shader_textures.clone();
         self.shader_textures.remove("_AlphaMask");
@@ -1170,7 +1175,7 @@ impl SessionPart {
             },
             role: role.to_string(),
             name: crate::unity::head_part_name(role, mesh),
-            render_visible: true,
+            render_visible: true, draws_body: false,
             eye_draw: None,
             item_draw: (role == "head" && crate::head_uses_item_draw(mesh)
                 || is_hair_shader || is_studio_item || live_item_colors).then(|| ItemDrawMaterial {
@@ -1619,6 +1624,8 @@ pub struct OkSession {
     /// The cover field built beside her clothes chains this frame (finish_paired_dynamics_filtered), for the accessories
     /// that follow; None: built there as before.
     pub(crate) cover_ready: Option<Option<crate::belly_bulge::CoverField>>,
+    /// What the body page's live edits redraw from; only an open asked to leaves one (`live_body`).
+    pub(crate) live_body: Option<std::sync::Arc<crate::live_body::LiveBody>>,
     /// What the accessory pass works out from her parts alone, kept while they stay the same (AccCache).
     pub(crate) acc_cache: AccCache,
     /// 卡片 `okAp` 区段里的「挂到别的饰品的骨」。**今天永远是空的** ——
@@ -5044,7 +5051,7 @@ impl SessionBlob {
             wardrobe_body_mask: None,
             wardrobe_quick_settle: false,
             hidden_parts: Vec::new(),
-            cover_ready: None,
+            cover_ready: None, live_body: None,
             acc_cache: Default::default(),
             face_runtime: Default::default(),
             body_shaped: self.body_shaped,
@@ -5173,7 +5180,7 @@ impl PartBlob {
                 .unwrap_or_default(),
             role: self.role,
             name: self.name,
-            render_visible: self.render_visible,
+            render_visible: self.render_visible, draws_body: false,
             item_draw: self.item_draw,
             eye_draw: self.eye_draw,
             rest_positions: self.rest_positions,
@@ -5327,7 +5334,8 @@ fn open_unconfigured(game: &Path, card: Option<&Path>, outfit: i32) -> Result<Ok
     // A game root that is an OK base library needs no installation. The
     // session it builds is a portable one: no game root afterwards, so every
     // later feature (animation, pairing) treats it like an okPv card.
-    if crate::oklib::ensure_library(game)? {
+    let library = crate::oklib::hold_library(game)?;
+    if library.is_some() {
         crate::gamefs::reset_fallback_used();
         // Recording a card pack must visit source models/queries, including an explicitly
         // selected nonzero outfit. A cached final session cannot record those dependencies.

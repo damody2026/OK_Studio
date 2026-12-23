@@ -25,6 +25,7 @@ pub mod card_plugins;
 pub mod studio_scene_plugins;
 mod face_create;
 mod body_paint;
+pub mod live_body;
 mod face_create_source;
 mod early_pictures;
 mod live_face;
@@ -657,7 +658,7 @@ pub(crate) fn prewarm_skips_the_tree(game_root: &Path) -> bool {
 
 pub fn prewarm(game_root: &Path) -> Result<(), String> {
     let t = Instant::now();
-    crate::oklib::ensure_library(game_root)?;
+    let _library = crate::oklib::hold_library(game_root)?;
     let mods_dir = game_root.join("mods");
     static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
     let pool = POOL.get_or_init(|| rayon::ThreadPoolBuilder::new()
