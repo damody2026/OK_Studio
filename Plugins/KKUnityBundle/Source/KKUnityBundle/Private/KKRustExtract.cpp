@@ -460,6 +460,44 @@ bool FOkSession::ThighJiggle(float DeltaSeconds,float Gain,int32& OutPart,TArray
 	OutPart=Part;OutIndices.Append(Idx.GetData(),N);OutDeltas.Reserve(N);
 	for(int32 I=0;I<N;++I)OutDeltas.Add(FVector3f(D[I*3],D[I*3+1],D[I*3+2]));
 	return true; }
+bool FOkSession::SqueezeSet(const TArray<FOkSqueezeCollider>& Colliders,const FOkSqueezeParams& Params)
+{
+	if(!Handle)return false;
+	TArray<OkSqueezeCollider> List;List.Reserve(Colliders.Num());
+	for(const FOkSqueezeCollider& C:Colliders)
+	{
+		OkSqueezeCollider& O=List.AddZeroed_GetRef();O.kind=C.Kind;O.id=C.Id;O.radius=C.Radius;
+		for(int32 I=0;I<3;++I){O.center[I]=C.Center[I];O.half[I]=C.Half[I];}
+		O.rot[0]=C.Rotation.X;O.rot[1]=C.Rotation.Y;O.rot[2]=C.Rotation.Z;O.rot[3]=C.Rotation.W;
+	}
+	OkSqueezeParams P={};P.volume_keep=Params.VolumeKeep;P.softness=Params.Softness;P.friction=Params.Friction;
+	return ok_squeeze_set(Handle,List.GetData(),uint32(List.Num()),&P)>=0;
+}
+int32 FOkSession::SqueezeSolve(float DeltaSeconds,int32& OutPart,TArray<uint32>& OutIndices,TArray<FVector3f>& OutDeltas,TArray<FVector3f>& OutNormalDeltas,uint32& OutRevision)
+{
+	OutPart=INDEX_NONE;OutIndices.Reset();OutDeltas.Reset();OutNormalDeltas.Reset();if(!Handle)return -1;
+	// Kept between frames, and larger than any body's vertices.
+	static constexpr int32 Most=65536;static thread_local TArray<uint32> Idx;static thread_local TArray<float> D;
+	if(Idx.Num()!=Most){Idx.SetNumUninitialized(Most);D.SetNumUninitialized(Most*6);}
+	const int32 N=ok_squeeze_solve(Handle,DeltaSeconds,&OutPart,Idx.GetData(),D.GetData(),uint32(Most),&OutRevision);
+	if(N<=0)return N;
+	OutIndices.Append(Idx.GetData(),N);OutDeltas.Reserve(N);OutNormalDeltas.Reserve(N);
+	for(int32 I=0;I<N;++I){OutDeltas.Add(FVector3f(D[I*6],D[I*6+1],D[I*6+2]));OutNormalDeltas.Add(FVector3f(D[I*6+3],D[I*6+4],D[I*6+5]));}
+	return N;
+}
+bool FOkSession::SqueezeStats(FOkSqueezeStats& Out) const
+{
+	OkSqueezeStats S={};S.struct_size=sizeof(S);if(!Handle||ok_squeeze_stats(Handle,&S)!=1)return false;
+	Out.BodyPart=S.body_part;Out.BodyVerts=S.body_verts;Out.Colliders=S.colliders;Out.Solves=S.solves;Out.Revision=S.revision;Out.ContactVerts=S.contact_verts;Out.MovedVerts=S.moved_verts;
+	Out.MaxDepth=S.max_depth_m;Out.MaxMove=S.max_move_m;Out.ResidualDepth=S.residual_depth_m;Out.Cap=S.cap_m;Out.DentVolume=S.dent_volume_m3;Out.BulgeVolume=S.bulge_volume_m3;
+	for(int32 I=0;I<8;++I){Out.RegionVerts[I]=S.region_verts[I];Out.RegionMoved[I]=S.region_moved[I];Out.RegionVolume[I]=S.region_volume_m3[I];Out.RegionRest[I]=S.region_rest_m3[I];}
+	Out.PrepareMs=S.prepare_ms;Out.SolveMs=S.solve_ms;return true;
+}
+bool FOkSession::SqueezeProbe(int32 Region,FVector& OutApex,FVector& OutAxis,float& OutRadius,float& OutDepth) const
+{
+	float O[9]={};if(!Handle||ok_squeeze_probe(Handle,Region,O)!=1)return false;
+	OutApex=FVector(O[0],O[1],O[2]);OutAxis=FVector(O[3],O[4],O[5]);OutRadius=O[6];OutDepth=O[7];return true;
+}
 bool FOkSession::ThighJiggleCloth(TArray<int32>& OutCpuParts,TArray<int32>& OutParts,TArray<uint32>& OutIndices,TArray<FVector3f>& OutDeltas) const {
 	OutCpuParts.Reset();OutParts.Reset();OutIndices.Reset();OutDeltas.Reset();if(!Handle)return false;
 	TArray<uint32> Part,Idx;TArray<float> D;Part.SetNumUninitialized(8192);Idx.SetNumUninitialized(8192);D.SetNumUninitialized(8192*3);

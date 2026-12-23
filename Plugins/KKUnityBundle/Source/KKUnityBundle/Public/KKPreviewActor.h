@@ -999,6 +999,21 @@ public:
 	void UpdateThighJiggleCloth();
 	// Her soft tissue pressed by rigid colliders, each frame after her pose (Docs/SOFT_BODY_SQUEEZE_PLAN.md).
 	void UpdateSqueeze(float DeltaSeconds);
+	// Her colliders from now on (none: an empty list), solved at the next UpdateSqueeze under ok.Squeeze 1 and drawn
+	// (ok.Squeeze.Show). SqueezeTicks counts the UpdateSqueeze calls: a caller waits for one more to read what it did.
+	void SetSqueezeColliders(const TArray<struct FOkSqueezeCollider>& Colliders,const struct FOkSqueezeParams& Params);
+	bool GetSqueezeStats(struct FOkSqueezeStats& Out) const;
+	uint64 SqueezeTicks=0;
+	TArray<struct FOkSqueezeCollider> SqueezeColliders;
+	int32 SqueezePart=INDEX_NONE,SqueezeUploads=0;
+	float SqueezeUploadMs=0.f;
+	uint32 SqueezeRevision=0;
+	bool bSqueezeAsk=false,bSqueezeNoBody=false,bSqueezeShapesStale=false;
+	TArray<TWeakObjectPtr<class UStaticMeshComponent>> SqueezeShapes;
+	void DrawSqueezeColliders();
+	void ClearSqueeze();
+	bool SqueezeSetShown() const;
+	void UpdateSqueezeFake(int32 Fake);
 	int32 ThighJigglePart=INDEX_NONE;
 	// The external morph sets a renderer draws now (SetPartWrapDeltas, by set id: the belly wrap, the thighs' jiggle; each
 	// at weight 1, mesh-local), for code that skins it on the CPU

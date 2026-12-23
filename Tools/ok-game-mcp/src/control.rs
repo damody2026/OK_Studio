@@ -91,7 +91,7 @@ pub fn mutates(name: &str, a: &Value) -> bool {
         "game_instances" | "game_select" | "game_launch" | "game_stop" | "image_stats" | "image_diff" => false,
         "game_state" | "game_buttons" | "game_screenshot" | "game_log" => false,
         "ui_state" | "ui_widgets" | "ui_screenshot" | "ui_focus" => false,
-        "reader_call" => !matches!(a["action"].as_str().unwrap_or(""), "state" | "cards" | "parameters" | "get" | "controls" | "views" | "measure" | "catalog" | "screenshot" | "snapshot" | "eye_page" | "appearance_page" | "thumbnails"),
+        "reader_call" => !matches!(a["action"].as_str().unwrap_or(""), "state" | "cards" | "parameters" | "get" | "controls" | "views" | "measure" | "catalog" | "screenshot" | "snapshot" | "eye_page" | "appearance_page" | "thumbnails" | "squeeze_stats"),
         "pair_call" => !a["path"].as_str().is_some_and(|p| p.starts_with("/stats") || p.starts_with("/pose")),
         "studio_launch" => false,
         "reader_launch" | "reader_stop" => false,

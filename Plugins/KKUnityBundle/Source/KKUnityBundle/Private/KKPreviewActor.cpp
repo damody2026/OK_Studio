@@ -12293,12 +12293,95 @@ void AKKPreviewActor::UpdateThighJiggle(float DeltaSeconds)
     ThighJigglePart=bEmpty?INDEX_NONE:Part;
 }
 
-// Her soft tissue pressed by rigid colliders (Docs/SOFT_BODY_SQUEEZE_PLAN.md, section 11). Only the cost of drawing it so far.
+// Her soft tissue pressed by rigid colliders (Docs/SOFT_BODY_SQUEEZE_PLAN.md, section 11).
 static TAutoConsoleVariable<int32> CVarOkSqueezeFake(TEXT("ok.Squeeze.Fake"),0,TEXT("N > 0: every frame N of her body's vertices are moved by a made-up amount, to measure what redrawing them costs (logged every 240 frames as medians). Below 0: nothing is moved, the same numbers logged for comparison. 0 off"));
+static TAutoConsoleVariable<int32> CVarOkSqueeze(TEXT("ok.Squeeze"),0,TEXT("1: her soft tissue is pressed by the colliders set on her (squeeze_set), 0: not"));
+static TAutoConsoleVariable<int32> CVarOkSqueezeShow(TEXT("ok.Squeeze.Show"),1,TEXT("1: draw the squeeze's colliders, 0: hide them"));
+static int32 GOkSqueezeFakeShown=0;
+void AKKPreviewActor::SetSqueezeColliders(const TArray<FOkSqueezeCollider>& Colliders,const FOkSqueezeParams& Params)
+{
+    SqueezeColliders=Colliders;Session.SqueezeSet(Colliders,Params);bSqueezeAsk=true;bSqueezeShapesStale=true;
+}
+bool AKKPreviewActor::SqueezeSetShown() const
+{
+    if(SqueezePart==INDEX_NONE)return false;
+    const FOkMouthSlot* Slot=MouthSlots.FindByPredicate([this](const FOkMouthSlot& S){return S.SessionPartIndex==SqueezePart;});
+    return Slot&&Slot->Comp&&Slot->Comp->HasExternalMorphSet(0,GOkSqueezeSet);
+}
+bool AKKPreviewActor::GetSqueezeStats(FOkSqueezeStats& Out) const
+{
+    Out=FOkSqueezeStats();Out.bNoBody=bSqueezeNoBody;
+    // Off: nothing was solved, whatever the last solve before left in the session.
+    if(CVarOkSqueeze.GetValueOnGameThread()!=0&&!Session.SqueezeStats(Out))return false;
+    Out.Colliders=uint32(SqueezeColliders.Num());Out.UploadMs=SqueezeUploadMs;Out.Uploads=SqueezeUploads;Out.bSetShown=SqueezeSetShown();return true;
+}
+void AKKPreviewActor::ClearSqueeze()
+{
+    if(SqueezePart!=INDEX_NONE)SetPartWrapDeltas(SqueezePart,{},{},{},GOkSqueezeSet);
+    SqueezePart=INDEX_NONE;
+}
 void AKKPreviewActor::UpdateSqueeze(float DeltaSeconds)
 {
-    static int32 Shown=0;static TWeakObjectPtr<AKKPreviewActor> ShownOn;static TArray<float> Times[6];
+    TRACE_CPUPROFILER_EVENT_SCOPE(KK_Squeeze);
+    ++SqueezeTicks;DrawSqueezeColliders();
     const int32 Fake=CVarOkSqueezeFake.GetValueOnGameThread();
+    if(Fake||GOkSqueezeFakeShown){UpdateSqueezeFake(Fake);return;}
+    if(CVarOkSqueeze.GetValueOnGameThread()==0||!Session.IsOpen()){ClearSqueeze();bSqueezeAsk=true;return;} // solved again once it is on
+    // A change is solved once even with no collider left: that takes the moves away and says so in the numbers.
+    if(SqueezeColliders.IsEmpty()&&!bSqueezeAsk&&SqueezePart==INDEX_NONE)return;
+    bSqueezeAsk=false;
+    int32 Part=INDEX_NONE;uint32 Revision=0;TArray<uint32> Indices;TArray<FVector3f> Moves,Turns;
+    const int32 Num=Session.SqueezeSolve(FMath::Max(0.f,DeltaSeconds),Part,Indices,Moves,Turns,Revision);
+    bSqueezeNoBody=Num==-2;
+    if(Num<=0||Part==INDEX_NONE){ClearSqueeze();SqueezeRevision=Revision;return;}
+    // The same moves are drawn already. Her body's renderers may have been made again since: then they are not.
+    if(Revision==SqueezeRevision&&Part==SqueezePart&&SqueezeSetShown())return;
+    if(Part!=SqueezePart)ClearSqueeze();
+    const double Begin=FPlatformTime::Seconds();
+    if(SetPartWrapDeltas(Part,Indices,Moves,Turns,GOkSqueezeSet)){SqueezePart=Part;++SqueezeUploads;}
+    SqueezeUploadMs=float((FPlatformTime::Seconds()-Begin)*1000.);SqueezeRevision=Revision;
+}
+// Where the colliders are, see-through: a box as its outer extents, a capsule as a cylinder with two balls. Only a picture.
+void AKKPreviewActor::DrawSqueezeColliders()
+{
+    const bool bShow=CVarOkSqueezeShow.GetValueOnGameThread()!=0;
+    for(const auto& C:SqueezeShapes)if(C.IsValid()&&C->IsVisible()!=bShow)C->SetVisibility(bShow);
+    if(!bSqueezeShapesStale)return;
+    bSqueezeShapesStale=false;int32 Used=0;
+    UMaterialInterface* Parent=nullptr;
+    auto Shape=[&](const TCHAR* Mesh,const FOkSqueezeCollider& Of,const FVector3f& At,const FVector3f& Size)
+    {
+        UStaticMeshComponent* C=SqueezeShapes.IsValidIndex(Used)?SqueezeShapes[Used].Get():nullptr;
+        if(!C)
+        {
+            if(!Parent)Parent=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/IndependentResources/PreviewMaterials/M_PreviewTranslucent.M_PreviewTranslucent"));
+            C=NewObject<UStaticMeshComponent>(this);C->SetMobility(EComponentMobility::Movable);C->SetupAttachment(RootComponent);
+            C->SetCollisionEnabled(ECollisionEnabled::NoCollision);C->SetCastShadow(false);C->SetHiddenInSceneCapture(true);C->SetTranslucentSortPriority(2);C->SetVisibility(bShow);
+            if(Parent){auto* M=UMaterialInstanceDynamic::Create(Parent,C);M->SetVectorParameterValue(TEXT("PreviewTint"),FLinearColor(.25f,.6f,1.f,.3f));C->OverrideMaterials={M};}
+            C->RegisterComponent();
+            if(SqueezeShapes.IsValidIndex(Used))SqueezeShapes[Used]=C;else SqueezeShapes.Add(C);
+        }
+        C->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,Mesh));
+        // The mesh's z is the shape's own y (a capsule's length). Her space to the actor's keeps handedness, (-x, z, y), so
+        // swapping two axes needs one turned round: these shapes are the same on both sides. The meshes are 100 across.
+        const FVector3f Local=Of.Center+Of.Rotation.RotateVector(At),AX=Of.Rotation.RotateVector(FVector3f(1,0,0)),AY=Of.Rotation.RotateVector(FVector3f(0,1,0)),AZ=Of.Rotation.RotateVector(FVector3f(0,0,1));
+        const FMatrix Turn(OkToUeDir(AX.X,AX.Y,AX.Z),-OkToUeDir(AZ.X,AZ.Y,AZ.Z),OkToUeDir(AY.X,AY.Y,AY.Z),FVector::ZeroVector);
+        C->SetRelativeTransform(FTransform(Turn.ToQuat(),OkToUe(Local.X,Local.Y,Local.Z),FVector(Size.X,Size.Z,Size.Y)*2.));
+        ++Used;
+    };
+    for(const FOkSqueezeCollider& K:SqueezeColliders)
+    {
+        if(K.Kind==1)Shape(TEXT("/Engine/BasicShapes/Cube.Cube"),K,FVector3f::ZeroVector,K.Half);
+        if(K.Kind!=2)continue;
+        Shape(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"),K,FVector3f::ZeroVector,FVector3f(K.Radius,K.Half.Y,K.Radius));
+        for(const float Side:{-1.f,1.f})Shape(TEXT("/Engine/BasicShapes/Sphere.Sphere"),K,FVector3f(0,Side*K.Half.Y,0),FVector3f(K.Radius));
+    }
+    for(int32 I=Used;I<SqueezeShapes.Num();++I)if(SqueezeShapes[I].IsValid())SqueezeShapes[I]->DestroyComponent();
+    SqueezeShapes.SetNum(Used);
+}
+void AKKPreviewActor::UpdateSqueezeFake(int32 Fake)
+{
+    int32& Shown=GOkSqueezeFakeShown;static TWeakObjectPtr<AKKPreviewActor> ShownOn;static TArray<float> Times[6];
     if(!Fake&&!Shown)return;
     int32 Part=INDEX_NONE,Most=0;
     for(const FOkMouthSlot& Slot:MouthSlots)if(Slot.Comp&&Slot.Comp->GetSkinnedAsset())if(const auto* Render=Slot.Comp->GetSkinnedAsset()->GetResourceForRendering();Render&&!Render->LODRenderData.IsEmpty())

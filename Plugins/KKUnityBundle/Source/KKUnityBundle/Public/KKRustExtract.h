@@ -78,6 +78,31 @@ struct KKUNITYBUNDLE_API FOkSessionHandle
 	void Sync() const;
 };
 
+// One rigid collider of the squeeze (OkSqueezeCollider): her skeleton space, Unity metres. Kind 1 a box with rounded
+// edges (Half its outer half extents), 2 a capsule along its own y (Half.Y its half length).
+struct FOkSqueezeCollider
+{
+	int32 Kind=0,Id=0;
+	FVector3f Center=FVector3f::ZeroVector;
+	FQuat4f Rotation=FQuat4f::Identity;
+	FVector3f Half=FVector3f::ZeroVector;
+	float Radius=0.f;
+};
+struct FOkSqueezeParams { float VolumeKeep=.9f,Softness=-1.f,Friction=0.f; };
+// OkSqueezeStats, and what drawing the moves cost here.
+struct FOkSqueezeStats
+{
+	int32 BodyPart=-1;
+	uint32 BodyVerts=0,Colliders=0,Solves=0,Revision=0,ContactVerts=0,MovedVerts=0;
+	uint32 RegionVerts[8]={},RegionMoved[8]={};
+	float MaxDepth=0.f,MaxMove=0.f,ResidualDepth=0.f,Cap=0.f,DentVolume=0.f,BulgeVolume=0.f;
+	float RegionVolume[8]={},RegionRest[8]={};
+	float PrepareMs=0.f,SolveMs=0.f;
+	float UploadMs=0.f;
+	int32 Uploads=0;
+	bool bSetShown=false,bNoBody=false;
+};
+
 /** Around the work of a shared solve: this thread is the one using the sessions. */
 struct KKUNITYBUNDLE_API FOkSharedSolveScope
 {
@@ -424,6 +449,13 @@ public:
 	// Her thighs' and buttocks' jiggle DeltaSeconds on (ok_thigh_jiggle; Gain scales the swing limits, 0 off): her body's
 	// session part index and its vertices' moves (the mesh's own space, Unity metres). False: none (no female body).
 	bool ThighJiggle(float DeltaSeconds,float Gain,int32& OutPart,TArray<uint32>& OutIndices,TArray<FVector3f>& OutDeltas) const;
+	// Her soft tissue pressed by rigid colliders (ok_squeeze_*, Docs/SOFT_BODY_SQUEEZE_PLAN.md section 11), her skeleton
+	// space, Unity metres. SqueezeSolve gives her body's part and its vertices' moves and normals' turns: their count, 0
+	// none, -2 no female body. SqueezeProbe: a region's apex and outward axis, its radius across and depth along it.
+	bool SqueezeSet(const TArray<struct FOkSqueezeCollider>& Colliders,const struct FOkSqueezeParams& Params);
+	int32 SqueezeSolve(float DeltaSeconds,int32& OutPart,TArray<uint32>& OutIndices,TArray<FVector3f>& OutDeltas,TArray<FVector3f>& OutNormalDeltas,uint32& OutRevision);
+	bool SqueezeStats(struct FOkSqueezeStats& Out) const;
+	bool SqueezeProbe(int32 Region,FVector& OutApex,FVector& OutAxis,float& OutRadius,float& OutDepth) const;
 	// Her clothes' share of the jiggle now (ok_thigh_jiggle_cloth): the garments with their own rig to draw from their CPU
 	// vertices, and per vertex of her garments on her body skeleton (part, vertex, move in the mesh's own space).
 	bool ThighJiggleCloth(TArray<int32>& OutCpuParts,TArray<int32>& OutParts,TArray<uint32>& OutIndices,TArray<FVector3f>& OutDeltas) const;

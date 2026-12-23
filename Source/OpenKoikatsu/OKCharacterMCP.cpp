@@ -143,6 +143,14 @@ struct FOKCharacterMCPState
  double ShapeRampOrigin=0;
  int32 ShapeRampIndex=-1, ShapeRampHoldIndex=-1;
  float ShapeRampHoldValue=0;
+ // squeeze_set / squeeze_stats: the character's UpdateSqueeze count the answer waits past, and where each region was
+ // when a plate was first placed on it (kept, or the plate would follow the flesh it presses).
+ struct FSqueezePlace { FVector Apex=FVector::ZeroVector,Axis=FVector::ZeroVector;float Radius=0,Depth=0; };
+ TWeakObjectPtr<AKKPreviewActor> SqueezeActor;
+ TMap<int32,FSqueezePlace> SqueezePlaces;
+ int32 SqueezeRegion=INDEX_NONE;
+ float SqueezeSoftness=-1;
+ uint64 SqueezeAfter=0;
 };
 namespace OKCharacterMCP
 {
@@ -178,6 +186,80 @@ static void Finish(FOKCharacterMCPState& S,FMCPObject Result,const FString& Erro
 // bFingerprint is for a claimed request. The 0.5 s heartbeat must not take it:
 // Refresh decodes the whole KKEx blob and serializes every control, including
 // combo option lists, which stalls the game thread and steps stat unitgraph.
+static const TCHAR* SqueezeRegions[]={TEXT("bust_L"),TEXT("bust_R"),TEXT("hip_L"),TEXT("hip_R"),TEXT("belly"),TEXT("thigh_L"),TEXT("thigh_R")};
+static bool SqueezeNumbers(const FMCPObject& From,const TCHAR* Field,float* Out,int32 Num,bool bNeeded,FString& Error)
+{
+ const FMCPRows* Row=nullptr;if(!From->HasField(Field)){if(bNeeded)Error=FString::Printf(TEXT("%s is required"),Field);return !bNeeded;}
+ bool Good=From->TryGetArrayField(Field,Row)&&Row->Num()==Num;double V=0;
+ for(int32 I=0;Good&&I<Num;++I){Good=(*Row)[I]->TryGetNumber(V)&&FMath::IsFinite(V)&&FMath::Abs(V)<1000;if(Good)Out[I]=float(V);}
+ if(!Good)Error=FString::Printf(TEXT("%s requires %d numbers"),Field,Num);return Good;
+}
+static bool SqueezeNumber(const FMCPObject& From,const TCHAR* Field,float& Out,FString& Error)
+{
+ double V=0;if(!From->HasField(Field))return true;
+ if(!From->TryGetNumberField(Field,V)||!FMath::IsFinite(V)||FMath::Abs(V)>=1000){Error=FString::Printf(TEXT("%s must be a number"),Field);return false;}Out=float(V);return true;
+}
+// Docs/SOFT_BODY_SQUEEZE_PLAN.md 11.3: the colliders themselves, or a plate placed on a region of her body.
+static bool SqueezeSet(FOKCharacterMCPState& S,AKKPreviewActor* A,FString& Error)
+{
+ if(S.SqueezeActor.Get()!=A){S.SqueezeActor=A;S.SqueezePlaces.Reset();S.SqueezeRegion=INDEX_NONE;}
+ TArray<FOkSqueezeCollider> List;FOkSqueezeParams Params;int32 Region=INDEX_NONE;
+ const FMCPObject* P=nullptr;const FMCPRows* Rows=nullptr;bool Clear=false;S.Request->TryGetBoolField(TEXT("clear"),Clear);
+ if(S.Request->TryGetObjectField(TEXT("params"),P)&&!(SqueezeNumber(*P,TEXT("volume_keep"),Params.VolumeKeep,Error)&&SqueezeNumber(*P,TEXT("softness"),Params.Softness,Error)&&SqueezeNumber(*P,TEXT("friction"),Params.Friction,Error)))return false;
+ if(Clear){}
+ else if(S.Request->TryGetObjectField(TEXT("place"),P))
+ {
+  FString Name;(*P)->TryGetStringField(TEXT("region"),Name);
+  for(int32 I=0;I<UE_ARRAY_COUNT(SqueezeRegions);++I)if(Name==SqueezeRegions[I])Region=I;
+  if(Region==INDEX_NONE){Error=TEXT("region must be bust_L or bust_R");return false;}if(Region>1){Error=TEXT("region not built");return false;}
+  float Depth=0,Tilt[2]={},Slide[2]={};FOkSqueezeCollider C;C.Kind=1;C.Id=1;C.Half=FVector3f(.06f,.06f,.005f);C.Radius=.003f;bool Again=false;(*P)->TryGetBoolField(TEXT("reprobe"),Again);
+  if(!SqueezeNumber(*P,TEXT("depth_m"),Depth,Error)||!SqueezeNumber(*P,TEXT("radius"),C.Radius,Error)||!SqueezeNumbers(*P,TEXT("tilt_deg"),Tilt,2,false,Error)||!SqueezeNumbers(*P,TEXT("slide_m"),Slide,2,false,Error)||!SqueezeNumbers(*P,TEXT("half"),&C.Half.X,3,false,Error))return false;
+  if(Again||!S.SqueezePlaces.Contains(Region)){FOKCharacterMCPState::FSqueezePlace At;
+   if(!A->Session.SqueezeProbe(Region,At.Apex,At.Axis,At.Radius,At.Depth)||!At.Axis.Normalize()){Error=TEXT("region not found on her body");return false;}S.SqueezePlaces.Add(Region,At);}
+  const auto& At=S.SqueezePlaces[Region];
+  // Its face looks along the axis, its own x level, its own y up; tilted about the middle of the face, then slid along itself.
+  const FVector X=(FVector(0,1,0)^At.Axis).GetSafeNormal(UE_SMALL_NUMBER,FVector(1,0,0)),Y=At.Axis^X;
+  const FQuat Turn=FQuat(FMatrix(X,Y,At.Axis,FVector::ZeroVector))*FQuat(FVector(1,0,0),FMath::DegreesToRadians(Tilt[0]))*FQuat(FVector(0,1,0),FMath::DegreesToRadians(Tilt[1]));
+  C.Rotation=FQuat4f(Turn.GetNormalized());C.Center=FVector3f(At.Apex-At.Axis*Depth+Turn.RotateVector(FVector(Slide[0],Slide[1],C.Half.Z)));List.Add(C);
+ }
+ else if(S.Request->TryGetArrayField(TEXT("colliders"),Rows))
+ {
+  if(Rows->Num()>64){Error=TEXT("At most 64 colliders");return false;}
+  for(const auto& V:*Rows)
+  {
+   const FMCPObject* O=nullptr;FString Kind;double Id=0;float Rot[4]={0,0,0,1};FOkSqueezeCollider C;
+   if(!V->TryGetObject(O)||!(*O)->TryGetStringField(TEXT("kind"),Kind)||(Kind!=TEXT("box")&&Kind!=TEXT("capsule"))){Error=TEXT("A collider's kind must be box or capsule");return false;}
+   (*O)->TryGetNumberField(TEXT("id"),Id);C.Id=int32(FMath::Clamp(Id,-1e9,1e9));C.Kind=Kind==TEXT("box")?1:2;
+   if(!SqueezeNumbers(*O,TEXT("center"),&C.Center.X,3,true,Error)||!SqueezeNumbers(*O,TEXT("rot"),Rot,4,false,Error)||!SqueezeNumber(*O,TEXT("radius"),C.Radius,Error))return false;
+   if(C.Kind==1?!SqueezeNumbers(*O,TEXT("half"),&C.Half.X,3,true,Error):!SqueezeNumber(*O,TEXT("half_length"),C.Half.Y,Error))return false;
+   C.Rotation=FQuat4f(Rot[0],Rot[1],Rot[2],Rot[3]);if(C.Rotation.SizeSquared()<1e-6f){Error=TEXT("rot is not a rotation");return false;}C.Rotation.Normalize();List.Add(C);
+  }
+ }
+ else{Error=TEXT("squeeze_set requires colliders, place or clear");return false;}
+ for(const FOkSqueezeCollider& C:List)if(C.Radius<0||C.Half.GetMin()<0||(C.Kind==1&&C.Half.GetMin()<=0)||(C.Kind==2&&C.Radius<=0)){Error=TEXT("A collider's sizes must be above 0");return false;}
+ S.SqueezeRegion=Region;S.SqueezeSoftness=Params.Softness;A->SetSqueezeColliders(List,Params);return true;
+}
+static FMCPObject SqueezeStats(FOKCharacterMCPState& S,AKKPreviewActor* A,float CardSoftness)
+{
+ FOkSqueezeStats T;const bool Read=A->GetSqueezeStats(T);if(!Read||T.bNoBody)return nullptr;
+ static IConsoleVariable* On=IConsoleManager::Get().FindConsoleVariable(TEXT("ok.Squeeze"));
+ auto R=MakeShared<FJsonObject>();R->SetBoolField(TEXT("enabled"),On&&On->GetInt()!=0);
+ const auto N=[&](const TCHAR* Field,double V){R->SetNumberField(Field,V);};
+ const auto By=[&](const TCHAR* Field,auto&& Of){auto O=MakeShared<FJsonObject>();for(int32 I=0;I<2;++I)O->SetNumberField(SqueezeRegions[I],double(Of[I]));R->SetObjectField(Field,O);};
+ N(TEXT("colliders"),T.Colliders);N(TEXT("body_part"),T.BodyPart);N(TEXT("body_verts"),T.BodyVerts);N(TEXT("solves"),T.Solves);N(TEXT("revision"),T.Revision);
+ N(TEXT("contact_verts"),T.ContactVerts);N(TEXT("moved_verts"),T.MovedVerts);By(TEXT("region_verts"),T.RegionVerts);By(TEXT("region_moved"),T.RegionMoved);
+ N(TEXT("max_depth_m"),T.MaxDepth);N(TEXT("max_move_m"),T.MaxMove);N(TEXT("residual_depth_m"),T.ResidualDepth);N(TEXT("cap_m"),T.Cap);
+ N(TEXT("dent_volume_m3"),T.DentVolume);N(TEXT("bulge_volume_m3"),T.BulgeVolume);By(TEXT("region_volume_m3"),T.RegionVolume);By(TEXT("region_rest_m3"),T.RegionRest);
+ N(TEXT("prepare_ms"),T.PrepareMs);N(TEXT("solve_ms"),T.SolveMs);R->SetBoolField(TEXT("set_shown"),T.bSetShown);N(TEXT("uploads"),T.Uploads);N(TEXT("upload_ms"),T.UploadMs);
+ N(TEXT("softness"),S.SqueezeActor.Get()==A&&S.SqueezeSoftness>=0?S.SqueezeSoftness:CardSoftness);
+ if(const auto* At=S.SqueezeActor.Get()==A?S.SqueezePlaces.Find(S.SqueezeRegion):nullptr)
+ {
+  auto O=MakeShared<FJsonObject>();O->SetStringField(TEXT("region"),SqueezeRegions[S.SqueezeRegion]);
+  const auto Three=[](const FVector& V){return FMCPRows{MakeShared<FJsonValueNumber>(V.X),MakeShared<FJsonValueNumber>(V.Y),MakeShared<FJsonValueNumber>(V.Z)};};
+  O->SetArrayField(TEXT("apex"),Three(At->Apex));O->SetArrayField(TEXT("axis"),Three(At->Axis));O->SetNumberField(TEXT("radius_m"),At->Radius);O->SetNumberField(TEXT("depth_extent_m"),At->Depth);R->SetObjectField(TEXT("place"),O);
+ }
+ return R;
+}
 static FMCPObject State(UOKCharacterController* G,FOKCharacterMCPState& S,bool bFingerprint=true)
 {
  if(bFingerprint)Refresh(G,S);auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("session"),S.Session);R->SetNumberField(TEXT("revision"),S.Revision);R->SetStringField(TEXT("screen"),G->bOkStudioOpen?TEXT("studio"):G->InteractionWidget||G->bInteractionOnly||G->GetVisibility()==ESlateVisibility::Collapsed?TEXT("interaction"):G->bModelLayout?TEXT("edit"):TEXT("cards"));R->SetNumberField(TEXT("cards_total"),G->Entries.Num());R->SetNumberField(TEXT("selected_index"),G->SelectedIndex);R->SetStringField(TEXT("card"),G->Entries.IsValidIndex(G->SelectedIndex)?G->Entries[G->SelectedIndex].Path:FString());R->SetNumberField(TEXT("outfit"),G->OutfitIndex);R->SetBoolField(TEXT("busy"),Busy(G));R->SetNumberField(TEXT("pending_properties"),G->PendingProperties.Num());R->SetStringField(TEXT("status"),Busy(G)?TEXT("busy"):G->PendingProperties.IsEmpty()?TEXT("applied"):TEXT("staged"));
@@ -746,6 +828,8 @@ void UOKCharacterController::TickCharacterMCP()
  if(S.Phase==4){if(!Settled(this,S))return;auto R=State(this,S);if(S.Action==TEXT("open")||S.Action==TEXT("load")){R->SetNumberField(TEXT("ready_ms"),FMath::RoundToDouble((S.ReadyAt-S.LastRequestAt)*1000.));
   R->SetNumberField(TEXT("drawn_ms"),FMath::RoundToDouble(((S.DrawnAt>0?S.DrawnAt:S.ReadyAt)-S.LastRequestAt)*1000.));}Finish(S,R);return;}
  if(S.Phase==5){Capture(this,S);return;}
+ // The numbers of her next UpdateSqueeze: what was just set is in them.
+ if(S.Phase==7){if(PreviewActor->SqueezeTicks<=S.SqueezeAfter)return;auto R=SqueezeStats(S,PreviewActor,Selected.Body.BustSoftness);Finish(S,R,R?FString():FString(TEXT("no female body")));return;}
  if(S.Phase==3){if(!Settled(this,S))return;FString Target,Item;S.Request->TryGetStringField(TEXT("target"),Target);S.Request->TryGetStringField(TEXT("item"),Item);if((S.Action==TEXT("apply")&&!PendingProperties.IsEmpty())||(S.Action==TEXT("appearance")&&AppearanceSelectedKeys.FindRef(Target)!=Item)||(S.Action==TEXT("add_accessory")&&Entries[SelectedIndex].Path==S.BeforePath)||(S.Action==TEXT("ops")&&Entries[SelectedIndex].Path==S.BeforePath)||(S.Action==TEXT("textures_apply")&&Entries[SelectedIndex].Path==S.BeforePath)){Finish(S,nullptr,TEXT("Operation failed; inspect editor status"));return;}Finish(S,State(this,S));return;}
  if(S.Phase==2){if(!Settled(this,S))return;if(S.Action==TEXT("views")&&!S.CaptureActor.IsValid()){Refresh(this,S);S.CaptureRevision=S.Revision;S.CaptureActor=PreviewActor;S.WasTicking=PreviewActor->IsActorTickEnabled();S.SavedYaw=PreviewActor->OrbitYaw;S.SavedPitch=PreviewActor->OrbitPitch;PreviewActor->SetActorTickEnabled(false);PreviewActor->OrbitYaw=0;PreviewActor->OrbitPitch=0;PreviewActor->ApplyOrbitCamera();S.View=0;S.ReadyAt=0;return;}Capture(this,S);return;}
  // Video motion panel / partner (Docs/VIDEO_MOTION.md): the same paths as clicks.
@@ -890,6 +974,9 @@ void UOKCharacterController::TickCharacterMCP()
  if(S.Action==TEXT("measure")||S.Action==TEXT("geometry")){if(!Settled(this,S))return;FString Error;auto Geometry=OKCharacterMCPGeometry(PreviewActor,Error);if(!Geometry){Finish(S,nullptr,Error);return;}auto R=State(this,S);Geometry->SetStringField(TEXT("session"),S.Session);Geometry->SetNumberField(TEXT("revision"),S.Revision);for(auto E:Geometry->Values)if(E.Key!=TEXT("meshes"))R->SetField(FString(*E.Key),E.Value);if(S.Action==TEXT("geometry")){const FString Directory=S.Root/TEXT("geometry");IFileManager::Get().MakeDirectory(*Directory,true);const FString Path=Directory/(S.RequestId+TEXT(".json"));if(!FFileHelper::SaveStringToFile(Encode(Geometry.ToSharedRef()),*(Path+TEXT(".tmp")),FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)||!IFileManager::Get().Move(*Path,*(Path+TEXT(".tmp")),true)){Finish(S,nullptr,TEXT("Cannot save geometry"));return;}R->SetStringField(TEXT("geometry"),Path);}Finish(S,R);return;}
  if(S.Action==TEXT("save")){if(!PendingProperties.IsEmpty()){Finish(S,nullptr,TEXT("Apply staged properties before saving"));return;}FString Name;S.Request->TryGetStringField(TEXT("name"),Name);if(Name.IsEmpty()||Name.Len()>80){Finish(S,nullptr,TEXT("Invalid card name"));return;}for(TCHAR C:Name)if(!FChar::IsAlnum(C)&&C!=TEXT('_')&&C!=TEXT('-')&&C!=TEXT(' ')){Finish(S,nullptr,TEXT("Use letters, numbers, spaces, dash or underscore for card name"));return;}
   const FString Path=S.Root/TEXT("cards")/(Name+TEXT("_")+FGuid::NewGuid().ToString(EGuidFormats::Digits)+TEXT(".png"));FString Error;const FString Pack=UKKCardWorkspace::PortableSourcePath(Entries[SelectedIndex].Path);if(Pack.EndsWith(TEXT(".okpreview"))&&IFileManager::Get().Copy(*FPaths::ChangeExtension(Path,TEXT("okpreview")),*Pack,false)!=COPY_OK){Finish(S,nullptr,TEXT("Failed copying portable resources"));return;}if(NicknameBox)Selected.Nickname=NicknameBox->GetText().ToString();if(!UKKCardWriter::SaveWithEdits(Selected,Path,Error)){Finish(S,nullptr,Error);return;}OKReaderMods::Saved(this,Path);auto R=State(this,S);R->SetStringField(TEXT("saved_card"),Path);Finish(S,R);return;}
+ if(S.Action==TEXT("squeeze_set")||S.Action==TEXT("squeeze_stats")){FString Error;
+  if(S.Action==TEXT("squeeze_set")&&!SqueezeSet(S,PreviewActor,Error)){Finish(S,nullptr,Error,TEXT("bad_request"));return;}
+  S.SqueezeAfter=PreviewActor->SqueezeTicks;S.Phase=7;return;}
  Finish(S,nullptr,TEXT("Unknown action"));
 }
 
