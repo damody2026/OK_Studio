@@ -5,7 +5,7 @@
 --                                                          [--material body,face] [--game <installation>]
 --
 -- Starts its own reader (stopped at the end). On every page of 臉, everything a mouse reaches (`ok.ReaderScreen places`) is
--- worked with the real mouse (ui_mouse, through Slate): a slider is dragged, anything else clicked, the page scrolled down as it
+-- worked with the mouse inside the game (ui_mouse: the OS cursor is never moved): a slider is dragged, anything else clicked, the page scrolled down as it
 -- goes; a grid's first tiles are picked. What the reader's log says decides:
 --   load    "OK load3d card=": the model was loaded again -- a failure
 --   looks   "OK looks shown": her materials or her head changed, the model stayed

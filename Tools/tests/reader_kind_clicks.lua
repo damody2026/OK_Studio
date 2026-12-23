@@ -1,4 +1,4 @@
--- Every kind of her face in the card reader, picked with a real mouse: is her model left alone and is there no bar?
+-- Every kind of her face in the card reader, picked with the mouse inside the game (ui_mouse: the OS cursor is never moved): is her model left alone and is there no bar?
 --
 --   Tools\lua\lua.exe Tools\tests\reader_kind_clicks.lua [--card <png>] [--sets kk,kks,classic] [--only <kind>] [--lane kindclicks] [--keep]
 --
@@ -84,7 +84,7 @@ local slow, quick = 0, 0
 local function step(what, c, ahead)
   local from = #read()
   click(c)
-  -- Another reader's test may take the cursor (there is one on the machine): a click that no page saw is made once more
+  -- A click that no page saw is made once more
   -- and said. One the page took and did nothing with stays a failure.
   fs.sleep(0.7)
   local seen = read():sub(from + 1)

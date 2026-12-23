@@ -14,7 +14,7 @@ pub fn tools() -> Vec<Value> {
     };
     vec![
         t("reader_launch", "Start the card reader (Tools/run_card_reader_development.lua, what CardReaderDevelopment.cmd runs) and wait until its control channels answer (its UI channel and card reader mailbox in Saved/OKControl), then make it the game the tools act on. root: a package directory to run its staged OpenKoikatsu.exe (default this checkout: the editor build, rebuilt first when stale unless no_build). A package's reader registers its channels under THAT root, so set OK_ROOT to it -- for this launch and for every ui_*/reader_call that follows -- or they will look in the checkout and find nothing. card: a PNG to open; card_directory: the cards listed. lane: put -OKLane=<lane> on its command line (reader_stop finds it by that). extra: more arguments for the game itself (after --), e.g. [\"-LegacyReader\"] (the old UMG gallery; the DreamGUI screen is the default). env: environment variables for it. Returns pid, log, lane, seconds waited.",
-          json!({"root": {"type": "string"}, "card": {"type": "string"}, "card_directory": {"type": "string"}, "lane": {"type": "string"}, "extra": {"type": "array", "items": {"type": "string"}}, "env": {"type": "object", "additionalProperties": {"type": "string"}}, "no_build": {"type": "boolean"}, "width": {"type": "integer"}, "height": {"type": "integer"}, "timeout_s": {"type": "number"}}), &[]),
+          json!({"root": {"type": "string"}, "card": {"type": "string"}, "card_directory": {"type": "string"}, "lane": {"type": "string"}, "extra": {"type": "array", "items": {"type": "string"}}, "env": {"type": "object", "additionalProperties": {"type": "string"}}, "no_build": {"type": "boolean"}, "window": {"type": "boolean", "description": "true: a window on the operator's desktop, only when they asked to see it. Default: none (-RenderOffScreen), so nothing comes to the front; ui_screenshot, ui_mouse and the rest work the same"}, "width": {"type": "integer"}, "height": {"type": "integer"}, "timeout_s": {"type": "number"}}), &[]),
         t("reader_stop", "Stop card readers: by pid, or by lane (every reader of this tree whose command line has -OKLane=<lane>). Another checkout's reader is never stopped: a pid of one is refused, one with the same lane is left running and listed in other_trees (a package's reader: call with OK_ROOT=<package>, as for reader_launch). Ends each process with Win32_Process.Terminate (taskkill can report success and leave it running) and waits until it is gone. Only game processes (UnrealEditor, OpenKoikatsu) are stopped.",
           json!({"pid": {"type": "integer"}, "lane": {"type": "string"}, "timeout_s": {"type": "number"}}), &[]),
     ]
@@ -74,6 +74,11 @@ pub fn launch(checkout: &Path, a: &Value) -> Result<Value> {
         cmd.args(["-WindowHeight", &h.to_string()]);
     }
     let extra: Vec<String> = a["extra"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect();
+    let mut extra = extra;
+    if a["window"] != true && !extra.iter().any(|x| x.eq_ignore_ascii_case("-RenderOffScreen")) {
+        // (Without -ForceRes the size is cut down to a screen there is not: 888x500 for 1600x900.)
+        extra.extend(["-RenderOffScreen".into(), "-ForceRes".into()]);
+    }
     if lane.is_some() || !extra.is_empty() {
         cmd.arg("--");
         if let Some(l) = &lane {
