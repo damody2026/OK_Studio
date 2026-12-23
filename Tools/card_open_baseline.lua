@@ -282,11 +282,15 @@ if not out then
   out = dir .. "/" .. os.date("!%Y%m%d-%H%M%S") .. ".json"
 end
 path.write_bytes(out, json.encode(result, { indent = 2, sort_keys = true }))
-path.mkdir(path.parent(latest), true)
-path.write_bytes(latest, json.encode(result, { indent = 2, sort_keys = true }))
+-- A run with a file of its own (-Out) is a side run: the baseline the next -Compare latest reads stays (2026-12-23: a run on a
+-- machine half busy had replaced it).
+if not o.out then
+  path.mkdir(path.parent(latest), true)
+  path.write_bytes(latest, json.encode(result, { indent = 2, sort_keys = true }))
+end
 print("")
 print("written: " .. out)
-print("latest:  " .. latest)
+if not o.out then print("latest:  " .. latest) end
 
 if before then
   print("")
