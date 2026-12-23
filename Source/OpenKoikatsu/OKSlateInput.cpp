@@ -5,6 +5,7 @@
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Framework/Application/IInputProcessor.h"
 #include "Framework/Application/SlateUser.h"
 #include "GenericPlatform/ICursor.h"
 // winnls.h defines these as macros; in a unity file after a source that included the Windows headers they replaced
@@ -112,24 +113,55 @@ struct FCursorOf:FSlateUser
 	static TSharedPtr<ICursor> Get(const FSlateUser& User){return (User.*&FCursorOf::GetCursor)();}
 	static void Set(FSlateUser& User,const TSharedPtr<ICursor>& Cursor){(User.*&FCursorOf::OverrideCursor)(Cursor);}
 };
-double GLastUse=0;
-// Until ten seconds after the last of these events; then the window is the operator's mouse's again.
+double GHeldUntil=0;	// the game's cursor stands in for the operator's until then
+FVector2D GPointedAt=FVector2D::ZeroVector;
+TWeakPtr<ICursor> GOperatorCursor;	// what the operator's mouse moves (the guard reads it: DescribeCursor)
+bool IsOurs(const FVector2D& At){return FMath::Abs(At.X-GPointedAt.X)<=1.&&FMath::Abs(At.Y-GPointedAt.Y)<=1.;}
+// The operator's mouse passing over this window meanwhile moves, presses and scrolls nothing in it: it would tear the
+// control channel's drag off what it holds. A release goes through, so that no button of theirs is left down.
+class FOperatorMouse:public IInputProcessor
+{
+public:
+	virtual void Tick(const float,FSlateApplication&,TSharedRef<ICursor>)override{}
+	virtual bool HandleMouseMoveEvent(FSlateApplication&,const FPointerEvent& E)override{return Theirs(E);}
+	virtual bool HandleMouseButtonDownEvent(FSlateApplication&,const FPointerEvent& E)override{return Theirs(E);}
+	virtual bool HandleMouseButtonDoubleClickEvent(FSlateApplication&,const FPointerEvent& E)override{return Theirs(E);}
+	virtual bool HandleMouseWheelOrGestureEvent(FSlateApplication&,const FPointerEvent& E,const FPointerEvent*)override{return Theirs(E);}
+	virtual const TCHAR* GetDebugName()const override{return TEXT("OKOperatorMouse");}
+private:
+	static bool Theirs(const FPointerEvent& E){return !E.IsTouchEvent()&&!IsOurs(FVector2D(E.GetScreenSpacePosition()));}
+};
 void UseGameCursor()
 {
-	GLastUse=FPlatformTime::Seconds();
 	const TSharedPtr<FSlateUser> User=FSlateApplication::Get().GetCursorUser();
 	static TWeakPtr<ICursor> Ours;
 	if(!User||(Ours.IsValid()&&FCursorOf::Get(*User)==Ours.Pin()))return;
 	const TSharedPtr<ICursor> Own=FCursorOf::Get(*User);
 	const TSharedRef<FGameCursor> Mine=MakeShared<FGameCursor>();
+	// OK_UI_MOUSE_REVERSE=1 (the guard's reverse): the cursor is moved as it was before 2026-12-24. What it moves is a stand-in
+	// that passes for the operator's, so that proving it moves nobody's.
+	static const bool bReverse=!FPlatformMisc::GetEnvironmentVariable(TEXT("OK_UI_MOUSE_REVERSE")).IsEmpty();
+	if(bReverse&&Own){const FVector2D At=Own->GetPosition();Mine->SetPosition(int32(At.X),int32(At.Y));}
+	GOperatorCursor=bReverse?TSharedPtr<ICursor>(Mine):Own;
 	Ours=Mine;FCursorOf::Set(*User,Mine);
-	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Own,Mine,Weak=TWeakPtr<FSlateUser>(User)](float)
+	const TSharedRef<FOperatorMouse> Filter=MakeShared<FOperatorMouse>();
+	FSlateApplication::Get().RegisterInputPreProcessor(Filter,0);
+	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Own,Mine,Filter,Weak=TWeakPtr<FSlateUser>(User)](float)
 	{
 		if(!FSlateApplication::IsInitialized())return false;
-		if(!GPressed.IsEmpty()||FPlatformTime::Seconds()-GLastUse<10.)return true;
+		if(FPlatformTime::Seconds()<GHeldUntil||bReverse)return true;
+		FSlateApplication::Get().UnregisterInputPreProcessor(Filter);
 		if(const auto At=Weak.Pin())if(FCursorOf::Get(*At)==Mine)FCursorOf::Set(*At,Own);
 		return false;
-	}),0.5f);
+	}),0.1f);
+}
+// `Hold`: seconds the pointer stays there for the game. Without a window there is no other mouse to give it back to.
+void PointTo(const FVector2D& Absolute,double Hold)
+{
+	FSlateApplication& App=FSlateApplication::Get();
+	UseGameCursor();
+	GHeldUntil=FPlatformTime::Seconds()+(App.IsRenderingOffScreen()?600.:Hold);GPointedAt=Absolute;
+	App.SetCursorPos(Absolute);
 }
 FPointerEvent Pointer(const FVector2D& Absolute,const FKey& Effecting,float Wheel=0.f)
 {
@@ -140,7 +172,7 @@ bool Move(const FVector2D& Pixel)
 {
 	FVector2D Absolute;if(!FSlateApplication::IsInitialized()||!ToAbsolute(Pixel,Absolute))return false;
 	FSlateApplication& App=FSlateApplication::Get();
-	UseGameCursor();App.SetCursorPos(Absolute);
+	PointTo(Absolute,GPressed.IsEmpty()?1.:30.);
 	const FPointerEvent Event=Pointer(Absolute,EKeys::Invalid);
 	App.ProcessMouseMoveEvent(Event);GLastAbsolute=Absolute;
 	return true;
@@ -150,6 +182,7 @@ bool Button(const FVector2D& Pixel,const FKey& Key,bool bDown,bool bDouble=false
 	FVector2D Absolute;if(!FSlateApplication::IsInitialized()||!ToAbsolute(Pixel,Absolute))return false;
 	FSlateApplication& App=FSlateApplication::Get();
 	if(bDown)GPressed.Add(Key);else GPressed.Remove(Key);
+	PointTo(Absolute,GPressed.IsEmpty()?1.:30.);
 	const FPointerEvent Event=Pointer(Absolute,Key);
 	if(!bDown)return App.ProcessMouseButtonUpEvent(Event);
 	return bDouble?App.ProcessMouseButtonDoubleClickEvent(nullptr,Event):App.ProcessMouseButtonDownEvent(nullptr,Event);
@@ -233,6 +266,7 @@ void TypeText(const FString& Text,bool bKeyEvents)
 	}
 }
 
+void PointAt(const FVector2D& Absolute,double HoldSeconds){if(FSlateApplication::IsInitialized())PointTo(Absolute,HoldSeconds);}
 bool MouseMove(const FVector2D& Pixel){return Move(Pixel);}
 bool MouseDown(const FVector2D& Pixel,const FKey& B){return Move(Pixel)&&(Button(Pixel,B,true),true);}
 bool MouseUp(const FVector2D& Pixel,const FKey& B){return Move(Pixel)&&(Button(Pixel,B,false),true);}
@@ -285,6 +319,10 @@ TSharedRef<FJsonObject> DescribeFocus()
 		O->SetBoolField(TEXT("game_viewport_has_focus"),bViewport);
 		TArray<TSharedPtr<FJsonValue>> Mouse;for(const FKey& K:App.GetPressedMouseButtons())Mouse.Add(MakeShared<FJsonValueString>(K.ToString()));
 		O->SetArrayField(TEXT("mouse_buttons_down"),Mouse);
+		// Desktop pixels: where ui_mouse last pointed, and where the operator's own cursor is.
+		const auto Place=[](const FVector2D& P){TArray<TSharedPtr<FJsonValue>> A;A.Add(MakeShared<FJsonValueNumber>(P.X));A.Add(MakeShared<FJsonValueNumber>(P.Y));return A;};
+		O->SetArrayField(TEXT("game_cursor"),Place(GPointedAt));
+		if(const auto Theirs=GOperatorCursor.Pin())O->SetArrayField(TEXT("operator_cursor"),Place(Theirs->GetPosition()));
 	}
 	// DreamGUI's fields take keys from its own Slate input source, not from Slate's focus: the ones being edited now.
 	TArray<TSharedPtr<FJsonValue>> Editing;
