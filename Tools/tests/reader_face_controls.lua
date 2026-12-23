@@ -17,7 +17,7 @@
 local ok = require "ok"
 local proc, path, json = require "ok.proc", require "ok.path", ok.json
 local fs = require "okfs"
-require("ok.reader").takes_the_mouse(arg)
+require("ok.reader").mouse_in_game()
 local sets = ok.args.value(arg, "--sets", "classic,kk,kks")
 local card = path.abs(ok.args.value(arg, "--card", "Content/CharacterCards/CrowdAPNG/C050.png"))
 local lane = ok.args.value(arg, "--lane", "faceui")
