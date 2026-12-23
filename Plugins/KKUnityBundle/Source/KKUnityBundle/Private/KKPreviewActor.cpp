@@ -8260,10 +8260,12 @@ static bool OKLookIsHers(const FName& Name)
 }
 // The values of `From` where they differ, in `To` (one parent for both).
 static FString GOKLooksMoved,GOKLooksPictures;	// the last take's: which properties (the first few), and which pictures
-static int32 OKCopyLooks(UMaterialInstanceDynamic* To,UMaterialInstanceDynamic* From,TSet<UTexture2D*>& Were)
+static int32 OKCopyLooks(UMaterialInstanceDynamic* To,UMaterialInstanceDynamic* From,TSet<UTexture2D*>& Were,bool bGaze)
 {
  if(!To||!From||To==From)return 0;
- const auto& Hers=OKLookIsHers;
+ // Where the main texture is sampled is her gaze's on an iris that it moves; anywhere else it is the card's (C003's nose line,
+ // which Material Editor had moved, stayed 3% off after another kind was picked).
+ const auto Hers=[bGaze](const FName& Name){return OKLookIsHers(Name)||(!bGaze&&Name.ToString().StartsWith(TEXT("_MainTex_ST")));};
  int32 Moved=0;TArray<FMaterialParameterInfo> Infos;TArray<FGuid> Ids;
  const auto Say=[](const FName& Name,const FString& Was,const FString& Now){if(GOKLooksMoved.Len()<300)GOKLooksMoved+=FString::Printf(TEXT(" %s=%s->%s"),*Name.ToString(),*Was,*Now);};
  const auto Short=[](const FLinearColor& C){return FString::Printf(TEXT("%.4g,%.4g,%.4g,%.4g"),C.R,C.G,C.B,C.A);};
@@ -8488,7 +8490,7 @@ bool AKKPreviewActor::TakeStagedLooks(FString& Error)
  {
   // Where it stands among what is transparent is the component's (its render queue, its way of blending).
   if(Move.Mesh->TranslucencySortPriority!=Move.Like->TranslucencySortPriority)Move.Mesh->SetTranslucentSortPriority(Move.Like->TranslucencySortPriority);
-  if(Move.To->Parent==Move.From->Parent){Values+=OKCopyLooks(Move.To,Move.From,Were);continue;}
+  if(Move.To->Parent==Move.From->Parent){Values+=OKCopyLooks(Move.To,Move.From,Were,EyeTilingBase.Contains(Move.To));continue;}
   // Another program (a kind that draws with its own): the material itself, where hers was.
   for(FKKLoadedPart& Part:Parts)if(Part.SurfaceMat==Move.To)Part.SurfaceMat=Move.From;
   for(auto* List:{&ToonShadowMaterials,&CookedRoleMaterials,&CookedRoleOutlines})for(auto& M:*List)if(M==Move.To)M=Move.From;
@@ -8498,8 +8500,8 @@ bool AKKPreviewActor::TakeStagedLooks(FString& Error)
  for(int32 K=0;K<LooksIndices.Num();++K)
  {
   const int32 Index=LooksIndices[K];
-  if(W.Cooked.IsValidIndex(K)&&CookedRoleMaterials.IsValidIndex(Index)&&W.Cooked[K]&&CookedRoleMaterials[Index]&&W.Cooked[K]->Parent==CookedRoleMaterials[Index]->Parent)OKCopyLooks(CookedRoleMaterials[Index],W.Cooked[K],Were);
-  if(W.Outlines.IsValidIndex(K)&&CookedRoleOutlines.IsValidIndex(Index)&&W.Outlines[K]&&CookedRoleOutlines[Index]&&W.Outlines[K]->Parent==CookedRoleOutlines[Index]->Parent)OKCopyLooks(CookedRoleOutlines[Index],W.Outlines[K],Were);
+  if(W.Cooked.IsValidIndex(K)&&CookedRoleMaterials.IsValidIndex(Index)&&W.Cooked[K]&&CookedRoleMaterials[Index]&&W.Cooked[K]->Parent==CookedRoleMaterials[Index]->Parent)OKCopyLooks(CookedRoleMaterials[Index],W.Cooked[K],Were,EyeTilingBase.Contains(CookedRoleMaterials[Index]));
+  if(W.Outlines.IsValidIndex(K)&&CookedRoleOutlines.IsValidIndex(Index)&&W.Outlines[K]&&CookedRoleOutlines[Index]&&W.Outlines[K]->Parent==CookedRoleOutlines[Index]->Parent)OKCopyLooks(CookedRoleOutlines[Index],W.Outlines[K],Were,EyeTilingBase.Contains(CookedRoleOutlines[Index]));
   FKKLoadedPart* Mine=Parts.FindByPredicate([Index](const auto& P){return P.SessionIndex==Index;});
   const FKKLoadedPart* New=W.Parts.FindByPredicate([K](const auto& P){return P.SessionIndex==K;});
   if(Mine&&New){Were.Append({Mine->Texture,Mine->Overtex,Mine->Overtex2});Mine->Texture=New->Texture;Mine->Overtex=New->Overtex;Mine->Overtex2=New->Overtex2;Mine->OverColor=New->OverColor;Mine->LineColor=New->LineColor;Mine->ShadowColor=New->ShadowColor;Mine->Blend=New->Blend;Mine->ShaderKind=New->ShaderKind;}

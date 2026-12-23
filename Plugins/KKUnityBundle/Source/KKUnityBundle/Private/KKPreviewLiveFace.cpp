@@ -798,7 +798,8 @@ bool AKKPreviewActor::ReadLiveFace(TMap<FString,TArray<FColor>>& Pixels,TMap<FSt
 			else Values.Add(Slot,FLinearColor(float(GetTypeHash(Picture->GetPathName())&0xffffff),0,0,0));
 		}
 		// The source's own properties; where an iris is sampled follows her look, which never stands still (compared in Rust).
-		const auto Own=[](const FName& Name){const FString Text=Name.ToString();return Text.StartsWith(TEXT("_"))&&!Text.StartsWith(TEXT("__"))&&!Text.StartsWith(TEXT("_MainTex_ST"))&&!Text.Contains(TEXT("Shadow"))&&!Text.StartsWith(TEXT("_World"))&&!Text.StartsWith(TEXT("_Light"));};
+		const bool bIris=Part.Contains(TEXT("hitomi"));
+		const auto Own=[bIris](const FName& Name){const FString Text=Name.ToString();return Text.StartsWith(TEXT("_"))&&!Text.StartsWith(TEXT("__"))&&!(bIris&&Text.StartsWith(TEXT("_MainTex_ST")))&&!Text.Contains(TEXT("Shadow"))&&!Text.StartsWith(TEXT("_World"))&&!Text.StartsWith(TEXT("_Light"));};
 		TArray<FMaterialParameterInfo> Infos;TArray<FGuid> Ids;
 		M->GetAllVectorParameterInfo(Infos,Ids);
 		for(const auto& Info:Infos){FLinearColor V;if(Own(Info.Name)&&M->GetVectorParameterValue(Info,V))Values.Add(Part+TEXT("/")+M->GetMaterial()->GetName()+TEXT("/")+Info.Name.ToString(),V);}

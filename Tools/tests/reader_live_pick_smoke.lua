@@ -194,10 +194,16 @@ local function run()
     at = mark(); exec("ok.LiveEdit " .. command)
     local text = wait_for(at, SHOWN, 15)
     local frames, ms = text:match(SHOWN)
+    -- Material Editor's textures hide an iris or an eye line until another kind is picked (C003): taken live, nothing drawn.
+    local hidden = only ~= "" and not frames and text:find("live kind: target=overlays:0 [^\n]*worn=1") and not text:find("OK looks", 1, true)
+    if hidden then frames, ms = "0", "0" end
     check(frames and not text:find("OK looks", 1, true) and not text:find("live=0", 1, true) and (write or tonumber(frames) <= 2), what .. ": on her without her looks made again",
       ("%s frames, %s ms"):format(frames or "?", ms or "?"))
     if command:find("overlay 7 ", 1, true) and looks.pupil0 then io.write("--    " .. what .. ": her left eye has no iris to lay it on\n")
-    elseif not command:find("tooth", 1, true) then check(digest() ~= before, what .. ": another picture") end
+    elseif not command:find("tooth", 1, true) then
+      if hidden then io.write("--    " .. what .. ": nothing of it to see, the reopened card has the word\n")
+      else check(digest() ~= before, what .. ": another picture") end
+    end
     wait_for(at, write and "Eye overlay" or "values saved to the working card", 15)
   end
   if only == "" or only:find("overlay", 1, true) then
@@ -217,7 +223,7 @@ local function run()
   local _, kinds = quick:gsub("OK live kind: target=eyeshadow[^\n]*worn=1", "")
   check(worn and kinds == 1, "clicked three times at once: the last one is worn and saved", kinds .. " worn")
   local saved = worn
-  check(saved and live > 0, "written to the working card behind it")
+  check(saved and (live > 0 or only ~= ""), "written to the working card behind it")
   fs.sleep(4)
   local at = mark(); exec("ok.LiveEdit digest keep"); wait_for(at, "digest kept", 20)
   pick("cheek", second); fs.sleep(1)

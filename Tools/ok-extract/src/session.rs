@@ -5480,8 +5480,7 @@ fn log_shader_inputs(sess: &OkSession) {
 /// part stays translucent only. `push::PushBatch::emit` asks it for a batch's parts on the pool first, so the
 /// sequential output finds every answer kept (2026-12-22: 8 such parts were 6.9 s of Loreley's open, one after another).
 pub(crate) fn native_alpha_verdict(mesh:&crate::unity::ExtractedMesh)->Option<Vec<u8>> {
-    let mat=mesh.mat.as_ref().filter(|m|m.shader.eq_ignore_ascii_case("Shader Forge/main_alpha"))?;
-    let (use_a,use_b)=(mat.float("_alpha_a").unwrap_or(1.)!=0.,mat.float("_alpha_b").unwrap_or(1.)!=0.);
+    let [use_a,use_b]=native_alpha_masks(mesh)?;
     let main_png=mesh.texture_png.as_ref()?;
     let mut parameters=vec![use_a as u8,use_b as u8,mesh.alpha_mask_png.is_some() as u8];
     parameters.extend_from_slice(&(mesh.alpha_mask_png.as_ref().map_or(0,|p|p.len()) as u64).to_le_bytes());
@@ -5492,6 +5491,16 @@ pub(crate) fn native_alpha_verdict(mesh:&crate::unity::ExtractedMesh)->Option<Ve
     crate::png_transform_cache::transform("native_alpha_opaque_v3",main_png,&parameters,||{
         let _spot=crate::profile::spot("emit_part: native alpha verdict");
         let main=crate::teximg::load_from_memory(main_png).ok().map(|p|p.to_rgba8());
+        native_alpha_answer(mesh,main.as_ref()).map(|v|v.map(u8::from).to_vec())
+    })
+}
+fn native_alpha_masks(mesh:&crate::unity::ExtractedMesh)->Option<[bool;2]> {
+    let mat=mesh.mat.as_ref().filter(|m|m.shader.eq_ignore_ascii_case("Shader Forge/main_alpha"))?;
+    Some(["_alpha_a","_alpha_b"].map(|n|mat.float(n).unwrap_or(1.)!=0.))
+}
+/// `native_alpha_verdict` of a main texture that is pixels already (a live edit's): nothing kept.
+pub(crate) fn native_alpha_answer(mesh:&crate::unity::ExtractedMesh,main:Option<&image::RgbaImage>)->Option<[bool;2]> {
+        let [use_a,use_b]=native_alpha_masks(mesh)?;
         let mask=mesh.alpha_mask_png.as_ref().and_then(|p|crate::teximg::load_from_memory(p).ok()).map(|p|p.to_rgba8());
         let mask_ok=|v:&image::Rgba<u8>|(!use_a || v[0]==255) && (!use_b || v[1]==255);
         // One coverage per texture size, shared by the (up to) four questions below (`native_alpha_coverage`); main
@@ -5516,8 +5525,7 @@ pub(crate) fn native_alpha_verdict(mesh:&crate::unity::ExtractedMesh)->Option<Ve
         let some=|w:u32,h:u32,pass:&dyn Fn(u32,u32)->bool|!all(w,h,&|x,y|!pass(x,y));
         let mixed=!opaque && main.as_ref().is_some_and(|p|some(p.width(),p.height(),&|x,y|p.get_pixel(x,y)[3]==255)) &&
             mask.as_ref().is_none_or(|p|some(p.width(),p.height(),&|x,y|mask_ok(p.get_pixel(x,y))));
-        Some(vec![opaque as u8,mixed as u8])
-    })
+        Some([opaque,mixed])
 }
 
 /// **The texels `native_alpha_sampled_all` looks at, computed once** (2026-12-22): the verdict asks up to four
