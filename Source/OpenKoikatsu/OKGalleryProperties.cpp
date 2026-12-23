@@ -583,7 +583,7 @@ FString UOKCharacterController::ApplyCardAction(const FString& Action,const TArr
  RunAppearanceRequest(R,[Selection,Generation,Outfit,Output,CardJob,Ops,bRawCard,bLooks,Scope,Before,bMaterials=Action==TEXT("material_ui_apply")](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){
   G->bLooksWriting=false;G->bPropertyBusy=false;G->bAppearanceBusy=false;if(G->PropertyPanel)G->PropertyPanel->SetIsEnabled(true);if(G->ShapePanel)G->ShapePanel->SetIsEnabled(true);
   if(Selection!=G->SelectedIndex||Generation!=G->LoadGeneration||Outfit!=G->OutfitIndex)return;
-  if(!Data){if(G->PropertyStatus)G->PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.act_failed"))+Failure));return;}
+  if(!Data){if(bMaterials)++G->TextureGeneration;if(G->PropertyStatus)G->PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.act_failed"))+Failure));return;}	// the page says what the card has
   OKReaderMods::AccessoriesMoved(G,Ops);	// reader.accessory_copy／accessory_transfer (other ops are ignored there)
   // The rows are stale in a way we cannot repair from here, so they are re-read rather than guessed.
   if(!bLooks)G->EditorProperties.Reset();
@@ -593,7 +593,8 @@ FString UOKCharacterController::ApplyCardAction(const FString& Action,const TArr
    for(const TCHAR* Kind:{TEXT("pupil"),TEXT("gradation")})if(const auto Eye=G->AppearanceCurrent.FindRef(FString::Printf(TEXT("%s%d"),Kind,From))){
     FString Item;Eye->TryGetStringField(TEXT("item"),Item);G->PickedAppearance(FString::Printf(TEXT("%s%d"),Kind,1-From),Item);}}
   if(bLooks)G->ShowEditedLooks(Before,Scope,bMaterials);else G->OnLoad3D();
-  ++G->TextureGeneration;
+  // (Her material page is built again when it has been read again: with the old rows its sliders jumped back meanwhile.)
+  if(!bLooks||!bMaterials)++G->TextureGeneration;
   if(G->PropertyStatus)G->PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.act_applied"))));
  },CardJob,bLooks);
  return FString();

@@ -76,7 +76,7 @@ fn shape_differs(a: &SessionPart, b: &SessionPart) -> Option<&'static str> {
 }
 /// What `shape_differs` calls the mesh itself.
 const MESH: [&str; 3] = ["indices", "vertices", "uvs"];
-/// Another program or blend is another material, which only a load builds.
+/// Another program or blend is another material.
 fn material_differs(a: &SessionPart, b: &SessionPart) -> Option<&'static str> {
     if a.shader_kind != b.shader_kind { return Some("shader_kind"); }
     (a.blend != b.blend).then_some("blend")
@@ -84,11 +84,15 @@ fn material_differs(a: &SessionPart, b: &SessionPart) -> Option<&'static str> {
 
 /// Where her body is cut away is her clothes' doing (their list masks and what they cover, body_cover.rs), which a looks open
 /// does not have: her body keeps the mask she is shown with.
-fn keep_clothes_mask(now: &mut SessionPart, live: &SessionPart) {
+/// How she is drawn follows from it as in a full open (extract.rs): masked where her top cuts her; else masked by her clothes'
+/// mask, unless her own program is a transparent one.
+fn keep_clothes_mask(now: &mut SessionPart, live: &SessionPart, cut: bool) {
     now.alpha_mask.clone_from(&live.alpha_mask);
     now.alpha_mask_st = live.alpha_mask_st;
-    now.blend.clone_from(&live.blend);
-    now.blend_c.clone_from(&live.blend_c);
+    if cut || (live.alpha_mask.is_some() && now.blend == "opaque") {
+        now.blend = "masked".into();
+        now.blend_c = std::ffi::CString::new("masked").unwrap_or_default();
+    }
     let of_mask = |name: &str| name.to_ascii_lowercase().starts_with("_alphamask") || matches!(name, "_alpha_a" | "_alpha_b");
     now.shader_textures.retain(|k, _| !of_mask(k));
     now.shader_textures.extend(live.shader_textures.iter().filter(|(k, _)| of_mask(k)).map(|(k, v)| (k.clone(), v.clone())));
@@ -115,20 +119,21 @@ pub(crate) fn changes(live: &OkSession, now: &mut OkSession, asked: Asked) -> Re
         };
         let mine = left.remove(at);
         let was = &live.parts[mine];
-        if part.role == "body" { keep_clothes_mask(part, was); }
+        if part.role == "body" { keep_clothes_mask(part, was, live.body_cut); }
         let part = &*part;
         // Her body can be another mesh although no setting changes it: an OK card is shown with the one its own pack holds, and
         // the edited card opens with the installation's (klara.png). The pictures lie on it the same way: hers stays, drawn as
         // the edited card says (the reader puts another program's material in the place of hers).
-        // Another program is another material in the place of hers, for her hair and accessories too (C050.png: a pigtail of the
+        // Another program or way of blending is another material in the place of hers, for her hair and accessories too (C050.png: a pigtail of the
         // pack is drawn by another one than the installation's). A head goes the way of another head (`head_fits`).
         let shape = shape_differs(was, part).unwrap_or("");
         let other_mesh = part.role == "body" && MESH.contains(&shape);
-        let other_program = shape == "shader_kind" && (part.role == "body" || of_hair(part));
+        let other_program = matches!(shape, "shader_kind" | "blend") && (part.role == "body" || of_hair(part));
         if other_mesh { crate::ok_log!("ok-extract: LOOKS her body mesh is kept ({} vertices, program {:?}; the edited card opens with {}, {:?})", was.rest_positions.len(), was.shader_kind, part.rest_positions.len(), part.shader_kind); }
-        if let Some(what) = if other_mesh || other_program { (was.blend != part.blend).then_some("blend") } else { shape_differs(was, part) } { return Err(format!("{} {}: other {what}", part.role, part.name)); }
+        if !shape.is_empty() && !other_mesh && !other_program { return Err(format!("{} {}: other {shape}", part.role, part.name)); }
         let Some(what) = same_fields(was, part).or_else(|| eyes_differ(was, part)) else { continue };
         crate::ok_log!("ok-extract: LOOKS {} {} differs from {what}", part.role, part.name);
+        if was.blend != part.blend { crate::ok_log!("ok-extract: LOOKS drawn otherwise: {} {} -> {}", part.name, was.blend, part.blend); }
         found.push((mine, index));
     }
     if let Some(gone) = left.first() { return Err(format!("{} {} is gone", live.parts[*gone].role, live.parts[*gone].name)); }
@@ -194,7 +199,7 @@ pub(crate) fn head_fits(live: &OkSession, now: &mut OkSession, face_only: bool) 
     if face_only { return Ok(()); }
     for part in now.parts.iter_mut().filter(|p| of_her(p) && p.role != "head") {
         let Some(was) = live.parts.iter().find(|p| p.role == part.role && p.name == part.name) else { return Err(format!("{} {} is new", part.role, part.name)); };
-        if part.role == "body" { keep_clothes_mask(part, was); }
+        if part.role == "body" { keep_clothes_mask(part, was, live.body_cut); }
         if let Some(what) = same_fields(was, part) { return Err(format!("her head and {} {} ({what}) are both others", part.role, part.name)); }
     }
     Ok(())
@@ -249,7 +254,7 @@ pub(crate) fn head_take(live: &mut OkSession, now: &mut OkSession) -> Result<Vec
     live.head_rest = now.head_rest.take();
     live.head_skel = now.head_skel.take();
     live.head_keys = std::mem::take(&mut now.head_keys);
-    live.head_shaped = now.head_shaped.take();
+    live.head_shaped = None;	// shaped by the caller (apply_shape_live), with the sliders as they stand on her
     live.head_full_rest = now.head_full_rest.take();
     live.head_full_posed = now.head_full_posed.take();
     live.eye_look_config = now.eye_look_config.take();
@@ -340,6 +345,78 @@ mod tests {
         if reverse { assert!(wrong > 0, "the comparison cannot tell"); } else { assert_eq!(wrong, 0); }
     }
 
+    /// **A setting of the Material Editor page (body, face) is her opened with it.**    /// **A setting of the Material Editor page (body, face) is her opened with it.** Every kind of setting on every material of
+    /// her own, and the skin programs that blend otherwise. What goes the way of another head (`head_fits`) is counted apart: its
+    /// parts are compared by the test below. A body cut under its top is drawn masked whatever its program: with `OK_NO_BODY_COVER=1`
+    /// it can blend otherwise. `OK_LOOKS_ONLY=cf_m_body`: one material. `OK_LIVE_CARDS`, `OK_TEST_GAME_ROOT`. Reverse: `OK_LOOKS_REVERSE=1`.
+    #[test]
+    #[ignore = "opens local character cards (OK_LIVE_CARDS, OK_TEST_GAME_ROOT)"]
+    fn material_settings_are_the_card_opened_with_them() {
+        crate::live_face::set_keep(true);
+        std::env::set_var("OK_NO_VIEW_MEMO", "1"); std::env::set_var("OK_NOCACHE", "1");
+        let game = std::env::var("OK_TEST_GAME_ROOT").expect("OK_TEST_GAME_ROOT");
+        let reverse = std::env::var_os("OK_LOOKS_REVERSE").is_some();
+        let scratch = std::env::temp_dir().join(format!("ok-material-{}.png", std::process::id()));
+        let (mut wrong, mut moved, mut heads, mut blends, mut loads) = (0, 0, 0, 0, Vec::new());
+        for card in std::fs::read_to_string(std::env::var("OK_LIVE_CARDS").unwrap()).unwrap().lines().map(str::trim).filter(|l| !l.is_empty()) {
+            let bytes = crate::oklib::strip_ok_chunks(&std::fs::read(card).unwrap()).unwrap();
+            std::fs::write(&scratch, &bytes).unwrap();
+            let mut live = open(&scratch, false);
+            live.ensure_skel_export();
+            let page = crate::appearance::live_test_materials(std::path::Path::new(&game), &scratch).unwrap();
+            for material in page["materials"].as_array().unwrap().iter().filter(|m| m["object"] == 4 && std::env::var("OK_LOOKS_ONLY").map_or(true, |n| m["name"] == n.as_str())) {
+                let name = material["name"].as_str().unwrap();
+                let mut seen = std::collections::HashSet::new();
+                let mut edits = Vec::new();
+                for field in material["fields"].as_array().unwrap() {
+                    let kind = field["kind"].as_str().unwrap_or("");
+                    if !seen.insert(format!("{kind}{}", field["renderer_property"])) { continue; }
+                    let was = &field["value"];
+                    let values = match kind {
+                        "shader" => ["KKUSSalpha", "KKUSS", "Koikano/main_skin"].iter().filter(|_| name.contains("body") || name.contains("face")).map(|s| serde_json::json!(s)).collect(),
+                        "queue" => vec![serde_json::json!(3100)],
+                        "float" => vec![serde_json::json!(was.as_f64().unwrap_or(0.) + 0.3)],
+                        "color" => vec![serde_json::json!([0.9, 0.2, 0.3, 1.0])],
+                        "keyword" | "renderer" => vec![serde_json::json!(!was.as_bool().unwrap_or(false))],
+                        "renderer_state" => vec![serde_json::json!(if was.as_i64() == Some(0) { 1 } else { 0 })],
+                        "rename" => vec![serde_json::json!("zz_other_name")],
+                        "copy" => vec![serde_json::json!(true)],
+                        _ => vec![],
+                    };
+                    for value in values {
+                        let mut edit = field.clone();
+                        for key in ["object", "coordinate", "slot"] { edit[key] = material[key].clone(); }
+                        edit["material"] = serde_json::json!(name); edit["value"] = value;
+                        edits.push(edit);
+                    }
+                }
+                for edit in edits {
+                    let what = format!("{name} {} {} = {}", edit["kind"], edit["property"], edit["value"]);
+                    let written = match crate::appearance::live_test_material(&bytes, &edit) { Ok(b) => b, Err(e) => { println!("MATERIAL {what}: not written: {e}"); continue } };
+                    std::fs::write(&scratch, written).unwrap();
+                    let mut now = open(&scratch, true);
+                    let found = match changes(&live, &mut now, Asked::Her) { Ok(f) => f, Err(e) => {
+                        let head = head_fits(&live, &mut open(&scratch, true), false);
+                        println!("MATERIAL {what}: {e}; as another head: {head:?}");
+                        if head.is_ok() { heads += 1 } else { loads.push(what) }
+                        continue
+                    } };
+                    let blend = found.iter().any(|(a, b)| live.parts[*a].blend != now.parts[*b].blend);
+                    let names: Vec<_> = found.iter().map(|(i, _)| live.parts[*i].name.clone()).collect();
+                    if !reverse { take(&mut live, &now, &found); }
+                    let left = changes(&live, &mut open(&scratch, false), Asked::Her);
+                    println!("MATERIAL {what}: {names:?} blend {blend}, left {left:?}");
+                    blends += usize::from(blend); moved += usize::from(!found.is_empty()); wrong += usize::from(left != Ok(Vec::new()));
+                }
+            }
+        }
+        let _ = std::fs::remove_file(&scratch);
+        println!("MATERIAL moved={moved} blends={blends} heads={heads} wrong={wrong} loads={loads:?}");
+        assert!(moved > 0, "no setting moved anything");
+        if std::env::var_os("OK_NO_BODY_COVER").is_some() { assert!(blends > 0, "nothing blended otherwise"); }
+        if reverse { assert!(wrong > 0, "the comparison cannot tell"); } else { assert_eq!(wrong, 0); }
+    }
+
     /// **Her with another head put on is her opened with that head.** Three heads of the installation's mods and the stock one after
     /// another on each card of `OK_LIVE_CARDS`: every part (what it is drawn with, its mesh, where it stands) and every bone against
     /// a full open. Reverse: `OK_LOOKS_REVERSE=1` puts none on -- every head must differ.
@@ -378,7 +455,9 @@ mod tests {
                 if !reverse { if let Err(e) = head_take(&mut live, &mut now) { println!("HEAD {card} #{nth}: to be loaded: {e}"); wrong += 1; continue; } }
                 let mut full = open(&scratch, false);
                 full.ensure_skel_export();
-                for s in [&mut live, &mut full] { s.head_shaped = None; s.body_shaped = None; s.apply_shape(&body, &face); }
+                // As the reader puts it on: her body's and hair's physics go on (they hang on her body's bones), nothing is settled anew.
+                live.apply_shape_live(&body, &face);
+                full.head_shaped = None; full.body_shaped = None; full.apply_shape(&body, &face);
                 let (mut differ, mut left) = (Vec::new(), live.parts.iter().enumerate().filter(|(_, p)| p.role != RETIRED).collect::<Vec<_>>());
                 for (at, n) in full.parts.iter().enumerate() {
                     let Some(k) = left.iter().position(|(_, p)| p.role == n.role && p.name == n.name && p.indices == n.indices) else { differ.push(format!("{} {} is missing", n.role, n.name)); continue };
@@ -397,7 +476,8 @@ mod tests {
                     let (a, b) = (live.skel_export.as_ref().unwrap(), full.skel_export.as_ref().unwrap());
                     // (What a renderer was built from is only asked of the new head: the others keep theirs, which goes with the rig they were built on.)
                     let drawn = if of_her(p) { far(&a.part_rest[i], &b.part_rest[at]) } else { 0. };
-                    if looks.is_some() || off > 2e-5 || drawn > 2e-5 || p.weights != n.weights || p.bone_idx != n.bone_idx || a.part_bone_idx[i].iter().flatten().map(|b| &a.bones[*b as usize].name).ne(b.part_bone_idx[at].iter().flatten().map(|k| &b.bones[*k as usize].name)) || p.mouth_patterns != n.mouth_patterns || p.eye_patterns != n.eye_patterns {
+                    // A strand with physics of its own goes on swinging where the full open has settled it (0.07 mm).
+                    if looks.is_some() || off > if p.runtime_accessory.is_some() { 2e-4 } else { 2e-5 } || drawn > 2e-5 || p.weights != n.weights || p.bone_idx != n.bone_idx || a.part_bone_idx[i].iter().flatten().map(|b| &a.bones[*b as usize].name).ne(b.part_bone_idx[at].iter().flatten().map(|k| &b.bones[*k as usize].name)) || p.mouth_patterns != n.mouth_patterns || p.eye_patterns != n.eye_patterns {
                         differ.push(format!("{} {}: {looks:?} moved {off} drawn {drawn}", p.role, p.name));
                     }
                 }

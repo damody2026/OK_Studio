@@ -65,12 +65,22 @@
 
 換完要讓「透過頭髮看見眉眼」重新接上（`ForegroundSeenComponents`、`ForegroundSeenOcclusionOn`）。
 
+套體型用滑桿那條 `ApplyShapeLive`：衣服與頭髮的物理掛在身體骨頭上，換頭不必重新靜置。原本每次都重新靜置，那一幀 126–150 毫秒；現在 34–46 毫秒。
+
+### 材質頁（Material Editor）
+
+- 換著色程式、換混合方式也不載入：身體直接換材質，臉走換頭型。上衣裁過身體時（`body_cut`），不論什麼程式都畫成遮罩，和完整開卡相同。
+- 新程式不畫描邊時把她那層收起來，要畫時再顯示。透明排序在元件上，跟著材質一起帶過去。
+- 前一項還沒寫完就改下一項：排隊，同一項只留最新的值（`ApplyMaterialEdit`）。以前直接丟掉，只閃一行「Busy」。
+- 重讀材質頁後，只有數值不同就不重建頁面；滑鼠還按著也不重建。整頁重建約 0.7 秒。
+- 模組的著色器清單要在開卡的視圖之外讀（`installed_shader_sections`），否則改過一次之後每個模組都被拒絕。
+
 仍要載入的：
 
 | 設定 | 原因 |
 |---|---|
 | 改皮膚時，身上的衣服照抄身體材質（`ChaCopyBodyMaterial`） | 衣服也要跟著變 |
-| 材質頁把臉或身體換成另一種混合方式 | 要另一種材質 |
+| 材質頁「複製材質層」用在身體上 | 身體要多一個表面，得重新搭建（臉部的走換頭型，不載入） |
 | 眉色染頭髮，而 OK 卡製作時缺了頭髮的 mod（例 `klara.png`：卡內用預設長髮代替，安裝目錄有那個「無後髮」mod） | 兩邊的頭髮不是同一個；載入過一次之後就不再載入 |
 
 ## 量測與測試
@@ -78,6 +88,10 @@
 - 換外觀：`Tools\lua\lua.exe Tools\tests\reader_looks_smoke.lua`（種類、預設、頭型、雙齒、前景、複製左右眼；最後完整重開，臉與身體的每張貼圖、每個材質數值都要一樣）。`--reverse` 用 `ok.Looks 0`，「沒有載入」必須失敗。
 - 臉部頁面的每個控件：`Tools\lua\lua.exe Tools\tests\reader_face_controls.lua --sets classic,kk,kks`。用真的滑鼠逐個點、逐個拖，從 log 判斷有沒有載入，寫成一張表；滑桿拖了數值沒動算失敗（滑鼠沒碰到）。`--reverse` 用 `ok.Looks 0`，必須抓到載入。控件的位置與滑桿數值來自 `ok.ReaderScreen places [篩選]`。
 - 換外觀、換頭、眉色染頭髮的 Rust 比對：`cargo test --release --lib looks:: -- --include-ignored`（`OK_LIVE_CARDS`、`OK_TEST_GAME_ROOT`、`OK_BASE_LIBRARY`；`OK_LOOKS_PACK=1` 從卡內資源包開）。反面：`OK_LOOKS_REVERSE=1`。染頭髮的比對要用頭髮沒被 Material Editor 蓋色的卡，否則什麼都不會變。
+
+- 材質頁：`reader_face_controls.lua --sets kk --material body,face --game <遊戲目錄>`；換混合方式：`reader_looks_smoke.lua --only blend --game <遊戲目錄>`；Rust 比對 `material_settings_are_the_card_opened_with_them`（`OK_NO_BODY_COVER=1` 才測得到身體的混合方式）。遊戲目錄要有 BepInEx，否則認不出原版著色器的屬性，頁面會列出所有模組屬性的總和。
+- 低記憶體：兩支腳本都可加 `--low`（`-OKLowMemory`）。
+- 視窗最小化時介面不 Tick，換外觀不會換上；`ok.ReaderScreen places` 的 `looks=1 (… last tick N s ago)` 看得出來。
 
 - 整套守門：`Tools\lua\lua.exe Tools\tests\reader_live_edit_smoke.lua`（自己開讀卡器、量完關掉；先領 slot）。`--reverse` 是反面，`--fps 0` 不限幀。
 - 畫面訊號：`OK live face shown: edit=… asked_frame=… shown_frame=… frames=…`。`shown_frame` 是像素上傳之後真正開始繪製的那個畫面的幀號，由 view extension 在繪製執行緒記下。

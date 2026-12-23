@@ -9,6 +9,7 @@
 #include "KKCardWorkspace.h"
 #include "Async/Async.h"
 #include "Dom/JsonObject.h"
+#include "Framework/Application/SlateApplication.h"
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformTime.h"
@@ -30,6 +31,30 @@ struct FLooks
 	double Begin=0,OpenMs=0,TextureMs=0,StageMs=0,StageMost=0;
 };
 TMap<TWeakObjectPtr<UOKCharacterController>,TSharedPtr<FLooks,ESPMode::ThreadSafe>> GLooks;
+// Two readings of the Material Editor page that differ in nothing but the values of its fields (whose controls show them already).
+bool SameButValues(const TSharedPtr<FJsonValue>& A,const TSharedPtr<FJsonValue>& B)
+{
+	if(!A||!B||A->Type!=B->Type)return false;
+	if(A->Type==EJson::Array)
+	{
+		const auto &X=A->AsArray(),&Y=B->AsArray();
+		if(X.Num()!=Y.Num())return false;
+		for(int32 I=0;I<X.Num();++I)if(!SameButValues(X[I],Y[I]))return false;
+		return true;
+	}
+	if(A->Type==EJson::Object)
+	{
+		const auto &X=A->AsObject()->Values,&Y=B->AsObject()->Values;
+		if(X.Num()!=Y.Num())return false;
+		for(const auto& One:X)
+		{
+			const auto* Other=Y.Find(One.Key);
+			if(!Other||(One.Key!=TEXT("value")&&!SameButValues(One.Value,*Other)))return false;
+		}
+		return true;
+	}
+	return FJsonValue::CompareEqual(*A,*B);
+}
 }
 
 bool UOKCharacterController::IsLooksEdit(const TSharedRef<FJsonObject>& Request,int32& Scope)
@@ -180,9 +205,54 @@ void UOKCharacterController::ReadMaterialCatalogAgain()
 	RunAppearanceRequest(Request,[Serial=LooksSerial,Load=LoadGeneration](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Error)
 	{
 		if(Serial!=G->LooksSerial||Load!=G->LoadGeneration)return;
-		if(Data)G->EditorMaterialCatalog=Data;else G->MaterialCatalogCard.Reset();
-		++G->TextureGeneration;
+		if(Data){G->MaterialCatalogRead=Data;G->MaterialCatalogReadLoad=Load;return;}	// TickMaterialEdits
+		G->MaterialCatalogCard.Reset();++G->TextureGeneration;
 	},nullptr,true);
+}
+
+FString UOKCharacterController::ApplyMaterialEdit(const TSharedPtr<FJsonObject>& Edit)
+{
+	if(!Edit)return FString();
+	// Only a value put into its own control is on the page already.
+	const FString Kind=Edit->GetStringField(TEXT("kind"));
+	bMaterialPageOld|=Edit->HasField(TEXT("reset"))||(Kind!=TEXT("float")&&Kind!=TEXT("color")&&Kind!=TEXT("queue")&&Kind!=TEXT("keyword")&&Kind!=TEXT("renderer_state"));
+	if(MaterialEdits.IsEmpty()&&!bPropertyBusy&&!bAppearanceBusy&&!bLoadInFlight&&!bAnimationPreparing)
+		return ApplyCardAction(TEXT("material_ui_apply"),{},{{TEXT("change"),MakeShared<FJsonValueObject>(Edit)},{TEXT("raw_card"),MakeShared<FJsonValueBoolean>(!bIndependentCards)}});
+	if(MaterialEditsOf!=SelectedIndex||MaterialEditsOutfit!=OutfitIndex)MaterialEdits.Reset();
+	MaterialEditsOf=SelectedIndex;MaterialEditsOutfit=OutfitIndex;
+	const auto Same=[&Edit](const TSharedPtr<FJsonObject>& Other)
+	{
+		for(const TCHAR* Key:{TEXT("kind"),TEXT("material"),TEXT("property")}){FString A,B;Edit->TryGetStringField(Key,A);Other->TryGetStringField(Key,B);if(A!=B)return false;}
+		for(const TCHAR* Key:{TEXT("object"),TEXT("coordinate"),TEXT("slot"),TEXT("renderer_property")}){double A=0,B=0;Edit->TryGetNumberField(Key,A);Other->TryGetNumberField(Key,B);if(A!=B)return false;}
+		return true;
+	};
+	MaterialEdits.RemoveAll(Same);
+	MaterialEdits.Add(Edit);
+	return FString();
+}
+
+FString UOKCharacterController::LooksState() const
+{
+	if(!IsMakingLooks())return TEXT("0");
+	return FString::Printf(TEXT("1 (writing %d, making %d, waiting %d, last tick %.1f s ago)"),bLooksWriting,bLooksBusy,MaterialEdits.Num(),FPlatformTime::Seconds()-LooksTicked);
+}
+
+void UOKCharacterController::TickMaterialEdits()
+{
+	// The page is built again with what was read: never under a slider being dragged.
+	if(MaterialCatalogRead&&(MaterialCatalogReadLoad!=LoadGeneration||!MaterialEdits.IsEmpty()))MaterialCatalogRead.Reset();	// the next one says it
+	if(MaterialCatalogRead&&(!FSlateApplication::IsInitialized()||FSlateApplication::Get().GetPressedMouseButtons().IsEmpty()))
+	{
+		const bool bSame=!bMaterialPageOld&&EditorMaterialCatalog&&SameButValues(MakeShared<FJsonValueObject>(EditorMaterialCatalog),MakeShared<FJsonValueObject>(MaterialCatalogRead));
+		EditorMaterialCatalog=MoveTemp(MaterialCatalogRead);MaterialCatalogRead.Reset();bMaterialPageOld=false;
+		if(!bSame)++TextureGeneration;	// building it takes most of a second
+	}
+	if(MaterialEdits.IsEmpty())return;
+	if(MaterialEditsOf!=SelectedIndex||MaterialEditsOutfit!=OutfitIndex){MaterialEdits.Reset();return;}
+	if(bPropertyBusy||bAppearanceBusy||bLoadInFlight||bAnimationPreparing)return;
+	const auto Edit=MaterialEdits[0];MaterialEdits.RemoveAt(0);
+	const FString Error=ApplyCardAction(TEXT("material_ui_apply"),{},{{TEXT("change"),MakeShared<FJsonValueObject>(Edit)},{TEXT("raw_card"),MakeShared<FJsonValueBoolean>(!bIndependentCards)}});
+	if(!Error.IsEmpty())ScreenNote(72,6.f,FColor::Orange,Error);
 }
 
 void UOKCharacterController::ReadPropertyRowsAgain()

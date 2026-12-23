@@ -437,6 +437,7 @@ fn body_cover_cuts_the_nipples_out_of_her_jacket() {
 /// As she opens: her body's `_AlphaMask` also cuts the skin that comes out through her top. Logs what it cut.
 pub(crate) fn apply(session: &mut OkSession, top_state: u8) {
     if std::env::var_os("OK_NO_BODY_COVER").is_some() { return; }
+    session.body_cut = false;
     let started = std::time::Instant::now();
     let Some(body) = session.parts.iter().enumerate().filter(|(_, p)| p.role == "body" && p.skel_kind == 1 && p.runtime_accessory.is_none())
         .max_by_key(|(_, p)| p.rest_positions.len()).map(|(i, _)| i) else { return };
@@ -508,4 +509,5 @@ pub(crate) fn apply(session: &mut OkSession, top_state: u8) {
         part.blend = "masked".into();
         part.blend_c = std::ffi::CString::new("masked").unwrap_or_default();
     }
+    session.body_cut = true;
 }

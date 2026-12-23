@@ -224,6 +224,17 @@ public:
 	// changes of her is made and put on, behind the picture (OKGalleryLooks.cpp). Where that cannot be, she is loaded.
 	void ShowEditedLooks(const FString& Before,int32 Scope,bool bMaterials=false);	// bMaterials: what the material page lists changed too
 	void ReadMaterialCatalogAgain();
+	// One setting of the Material Editor page. While the one before it is still being written or loaded it waits (the newest
+	// value of each setting) instead of being refused.
+	FString ApplyMaterialEdit(const TSharedPtr<FJsonObject>& Edit);
+	void TickMaterialEdits();
+	double LooksTicked=0;	// nothing goes on her while the window is not drawn (minimized)
+	FString LooksState() const;
+	TArray<TSharedPtr<FJsonObject>> MaterialEdits;
+	int32 MaterialEditsOf=INDEX_NONE,MaterialEditsOutfit=INDEX_NONE;
+	TSharedPtr<FJsonObject> MaterialCatalogRead;	// read again, put on the page once no mouse button is down
+	int32 MaterialCatalogReadLoad=0;
+	bool bMaterialPageOld=false;	// a reset, a rename...: the page does not say yet what the card has
 	void TickLooks();
 	void ReadPropertyRowsAgain();	// the page keeps the rows it has until the new ones are there
 	static bool IsLooksEdit(const TSharedRef<class FJsonObject>& Request,int32& Scope);	// Scope: 0 her face and body, 1 her face alone, 2 her hair and accessories too
@@ -232,7 +243,7 @@ public:
 	int32 LooksScope=0;	// of the edit being shown (IsLooksEdit)
 	bool bLooksWriting=false;	// the card is being written for ShowEditedLooks: her sliders go on, their values are put on again after
 	bool bLooksBusy=false;
-	bool IsMakingLooks() const{return bLooksWriting||bLooksBusy;}	// her new looks are not on her yet (scripts wait for it)
+	bool IsMakingLooks() const{return bLooksWriting||bLooksBusy||MaterialEdits.Num()>0;}	// her new looks are not on her yet (scripts wait for it)
 	int32 LooksSerial=0;
 	TMap<FString,double> LooksReplay;	// live values moved meanwhile: the new looks do not have them
 	void PrepareLiveEdit(const FString& Key);	// a page with this slider is up: what a drag needs is made ready

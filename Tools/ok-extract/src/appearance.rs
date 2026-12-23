@@ -79,6 +79,11 @@ pub(crate) fn live_test_op(card:&[u8],op:&str)->Result<Vec<u8>,String>{
   if !paths.is_empty(){return Err(format!("{op} writes more than properties"));}
   properties::patch_properties(card,0,&rows)
 }
+/// The materials of the Material Editor page, and one change of theirs written as the page writes it.
+#[cfg(test)]
+pub(crate) fn live_test_materials(root:&Path,card:&Path)->Result<J,String>{let b=fs::read(card).map_err(|e|e.to_string())?;material_ui::catalog(root,card,0,&blocks_from_card(&b)?)}
+#[cfg(test)]
+pub(crate) fn live_test_material(card:&[u8],change:&J)->Result<Vec<u8>,String>{material_ui::apply(card,blocks_from_card(card)?,0,change)}
 #[cfg(test)]
 pub(crate) fn live_test_apply(card:&[u8],edits:&[J])->Result<Vec<u8>,String>{properties::patch_properties(card,0,edits)}
 /// A kind picked as the grid picks it: the `nth` stock item of `target`'s own category, not the one worn.
