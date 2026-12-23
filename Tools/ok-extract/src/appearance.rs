@@ -86,6 +86,8 @@ pub(crate) fn live_test_op(card:&[u8],op:&str)->Result<Vec<u8>,String>{
 #[cfg(test)]
 pub(crate) fn live_test_materials(root:&Path,card:&Path)->Result<J,String>{let b=fs::read(card).map_err(|e|e.to_string())?;material_ui::catalog(root,card,0,&blocks_from_card(&b)?)}
 #[cfg(test)]
+pub(crate) fn live_test_renderer_rows(card:&[u8])->Result<Vec<(i64,String,i64,String)>,String>{material_ui::renderer_rows(blocks_from_card(card)?)}
+#[cfg(test)]
 pub(crate) fn live_test_plain(card:&[u8])->Result<Option<Vec<u8>>,String>{material_ui::plain(card,blocks_from_card(card)?)}
 #[cfg(test)]
 pub(crate) fn live_test_material(card:&[u8],change:&J)->Result<Vec<u8>,String>{material_ui::apply(card,blocks_from_card(card)?,0,change)}

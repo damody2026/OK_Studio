@@ -460,6 +460,16 @@ pub(super) fn plain(original:&[u8],mut blocks:BTreeMap<String,Vec<u8>>)->Result<
     write_blocks(original,blocks).map(Some)
 }
 
+/// What the card says of the renderers of her face and body (object 4), as written: (coordinate, renderer, property, value).
+#[cfg(test)]
+pub(super) fn renderer_rows(blocks:BTreeMap<String,Vec<u8>>)->Result<Vec<(i64,String,i64,String)>,String>{
+    let Some(mut kkex)=blocks.get("KKEx").map(|b|decode(b)).transpose()? else{return Ok(Vec::new());};
+    let Ok(data)=section_data(&mut kkex) else{return Ok(Vec::new());};
+    let text=|row:&Value,key|mget(row,key).map(|v|v.as_str().map_or_else(||v.to_string(),str::to_owned)).unwrap_or_default();
+    Ok(read_rows(data,"RendererPropertyList")?.iter().filter(|r|material_ops::identity(r,false).0==4)
+        .map(|r|(material_ops::identity(r,false).1,text(r,"RendererName"),mget(r,"Property").and_then(Value::as_i64).unwrap_or(-1),text(r,"Value"))).collect())
+}
+
 pub(super) fn apply(original:&[u8],mut blocks:BTreeMap<String,Vec<u8>>,outfit:usize,edit:&J)->Result<Vec<u8>,String>{
     let property=text(edit,"property")?;
     let kind=text(edit,"kind")?;
