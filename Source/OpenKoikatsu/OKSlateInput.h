@@ -31,6 +31,9 @@ namespace OKSlateInput
 	// Pointer events at a point of the game viewport in its own pixels (a screenshot's pixels). The OS cursor stays
 	// where the operator has it: the game has a cursor of its own meanwhile. Button: EKeys::LeftMouseButton / RightMouseButton / MiddleMouseButton.
 	bool MouseMove(const FVector2D& ViewportPixel);
+	// The game's own cursor at a point of the desktop, before pointer events a caller sends itself. Never FSlateApplication::
+	// SetCursorPos: that is the operator's mouse.
+	void PointAt(const FVector2D& Absolute,double HoldSeconds=1.);
 	bool MouseDown(const FVector2D& ViewportPixel,const FKey& Button);
 	bool MouseUp(const FVector2D& ViewportPixel,const FKey& Button);
 	bool MouseClick(const FVector2D& ViewportPixel,const FKey& Button,bool bDouble=false);

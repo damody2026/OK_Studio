@@ -103,8 +103,10 @@ UTexture2D* OKLoadRenderRamp(const FString& Key,FString& Error){
  Texture->AddToRoot();GRampTextures.Add(Key,Texture);Error.Reset();return Texture;
 }
 
+void OKInstallNoActivate(); // OKNoActivate.cpp
 class FOKHGShadingModule:public IModuleInterface{
  void StartupModule() override{
+  OKInstallNoActivate();
   const FString Dir=OKHGShaderDir();if(!Dir.IsEmpty())AddShaderSourceDirectoryMapping(TEXT("/Plugin/OKHGShading"),Dir);
  }
 };

@@ -164,6 +164,7 @@ impl Studio {
         std::fs::create_dir_all(&logs)?;
         let log = std::fs::File::create(self.log_file())?;
         let mut cmd = Command::new(self.root.join("Tools/lua/lua.exe"));
+        cmd.env("OK_NO_ACTIVATE", "1"); // opens behind the operator's windows and leaves them the keyboard
         cmd.arg("Tools/run_scene_editor.lua");
         if let Some(scene) = a["scene"].as_str().filter(|s| !s.is_empty()) {
             cmd.arg(scene);

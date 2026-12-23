@@ -207,6 +207,7 @@ impl Game {
         std::fs::create_dir_all(&logs)?;
         let log = std::fs::File::create(self.launch_log())?;
         let mut cmd = Command::new(lua);
+        cmd.env("OK_NO_ACTIVATE", "1"); // opens behind the operator's windows and leaves them the keyboard
         cmd.arg(script).args(["-Control", "-Window", window]).args(extra).current_dir(&self.root);
         cmd.stdout(Stdio::from(log.try_clone()?)).stderr(Stdio::from(log)).stdin(Stdio::null());
         let mut child = cmd.spawn().context("could not start the launcher")?;
