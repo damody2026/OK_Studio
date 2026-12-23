@@ -420,6 +420,23 @@ pub(crate) fn migrate_one_resolve(r:&mut crate::card::ResolveInfo,chosen:Option<
     }
 }
 
+/// **A migration whose new GUID this open cannot place is not made**, when the GUID the card wrote is placed. Sideloader migrates only
+/// to a GUID whose manifest is loaded (UniversalAutoResolver.cs 1322/1332); an OK card made before a migration was known holds the part
+/// under the GUID it wrote and has no answer for the new one. Clothes went back on their own since 2026-12-22 (C048/C049,
+/// `unmigrated_placement`); hair did not: 拾光, klara, lan and others, whose back hair is `enimaroah.TwilekHead:990` (none at all),
+/// got the game's default back hair instead, a brown cap above their own (2026-12-23). Done once here, for every kind of part and for
+/// the list of what is missing. `OK_KEEP_UNPLACED_MIGRATIONS=1`: as before.
+pub(crate) fn unmake_unplaced_migrations(card:&mut crate::card::CardInfo,index:&std::collections::HashMap<String,PathBuf>) {
+    if crate::profile::var("OK_KEEP_UNPLACED_MIGRATIONS").as_deref()==Ok("1") {return;}
+    for r in card.resolves.iter_mut() {
+        let Some(old)=r.migrated_from.as_deref().filter(|g|!g.trim().is_empty()) else {continue;};
+        if crate::guid_path(index,&r.mod_id).is_some()||crate::guid_path(index,old).is_none() {continue;}
+        eprintln!("ok-extract: migration undone, {} is not in this open: {}:{} property={}",r.mod_id,old,r.slot_before_migration.unwrap_or(r.slot),r.property);
+        r.mod_id=r.migrated_from.take().unwrap_or_default();
+        if let Some(slot)=r.slot_before_migration.take() {r.slot=slot;}
+    }
+}
+
 /// Which entry applies to one slot, and whether it moves the id too (`true` for `Migrate`). Split out so the rule
 /// can be tested without an installation: the index lookup around it is plain SQL, the decision is the part that has
 /// to match `UniversalAutoResolver.cs`.
@@ -728,6 +745,27 @@ mod migration_tests {
         let bra=vec![e("Migrate","new.guid",107,71,71)];
         assert!(super::choose_migration(&bra,71,109,have).is_none(),"co_bra (107) is not co_gloves (109)");
         assert!(super::choose_migration(&bra,71,107,have).is_some(),"on its own category it still applies");
+    }
+
+    /// **A migration to a GUID this open cannot place is taken back**, for hair as for clothes, when what the card wrote is placed;
+    /// left alone when the new one is placed, or neither is. Reverse: return at once from `unmake_unplaced_migrations`.
+    #[test]fn a_migration_to_a_mod_not_in_this_open_is_taken_back() {
+        use std::{collections::HashMap,path::PathBuf};
+        let dir=std::env::temp_dir().join(format!("ok-unmake-{}",std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let archive=|n:&str|{let p=dir.join(n);std::fs::write(&p,b"x").unwrap();p};
+        let hair=crate::card::ResolveInfo{mod_id:"yamadamod.nohairB".into(),name:String::new(),property:"ChaFileHair.HairBack".into(),
+            slot:500,local_slot:100022281,category_no:101,migrated_from:Some("enimaroah.TwilekHead".into()),slot_before_migration:Some(990)};
+        let after=|names:&[&str]|{
+            let index:HashMap<String,PathBuf>=names.iter().map(|n|(n.to_string(),archive(n))).collect();
+            let mut card=crate::card::CardInfo{resolves:vec![hair.clone()],..Default::default()};
+            super::unmake_unplaced_migrations(&mut card,&index);
+            let r=card.resolves.remove(0);(r.mod_id,r.slot,r.migrated_from.is_some())
+        };
+        assert_eq!(after(&["enimaroah.TwilekHead"]),("enimaroah.TwilekHead".to_string(),990,false));
+        assert_eq!(after(&["enimaroah.TwilekHead","yamadamod.nohairB"]),("yamadamod.nohairB".to_string(),500,true));
+        assert_eq!(after(&[]),("yamadamod.nohairB".to_string(),500,true));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// A migration moves the slot as well as the GUID, and the card's own blocks keep the id they were saved with --

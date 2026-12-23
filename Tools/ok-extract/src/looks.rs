@@ -481,6 +481,7 @@ mod tests {
         if std::env::var_os("OK_OPEN").is_none() { return; }
         let (mut kkuts, mut drawn) = (0, 0);
         for card in cards {
+            println!("KKUTS open {card}");
             let her = open(std::path::Path::new(card), false);
             let of: Vec<_> = her.parts.iter().filter_map(|p| p.source_material.as_ref().map(|m| (p, m))).filter(|(_, m)| crate::is_kkuts_shader(&m.shader)).collect();
             kkuts += usize::from(!of.is_empty());

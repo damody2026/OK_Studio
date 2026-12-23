@@ -50,6 +50,15 @@
 
 - **关掉了别组的读卡器**（F 组 15:14:10 与 15:24:29 各一次）：我的执行脚本每段收尾照 lane 名关 `faceui`、`looks`、`livehair`、`liveface` 四个，`ok-game-mcp` 的 `reader_stop {lane}` 比的是整台机器的命令列，不分哪棵树；三棵树的测试脚本预设 lane 名又都一样，F 正在跑的 `liveface` 就被我关了。那时我自己根本没有开 `liveface`。违反的是「只停自己启动的程式」。改成照自己这次启动的 PID 关，而且先核对它的命令列写的是自己这一次的 log；`reader_face_controls.lua`、`reader_looks_smoke.lua` 也改成照 PID。根治在 `ok-game-mcp`（`tree.rs`）：`reader_stop` 照 lane 或 PID 都只关本树的（命令列的 `.uproject` 是本树的；打包版看 exe 在不在自己的文件夹里），别棵树同 lane 的列在 `other_trees`、不关；`studio_stop` 与 Studio 启动超时的强制结束也先核对。`game_stop` 本来就有核对。
 
+## 2026-12-23 OK 卡头顶多出一圈棕色后发：迁移到卡内没有的模组（c-lowspec）
+
+- **症状**：klara、lan、luo_tianyi_sg 等 OK 卡头顶露出棕色，是游戏的预设后发。
+- **原因**：卡片写的后发是 `enimaroah.TwilekHead:990`（空后发），迁移规则把它改成 `yamadamod.nohairB:500`（也是空的）。这些 OK 卡做得早，卡内只有旧 GUID 的答案，新的查不到，就当成缺模组换上预设后发。衣服从 2026-12-22 起有同样的补救（`unmigrated_placement`，C048／C049），头发没有。
+- **修正**：建好模组索引后，新 GUID 找不到、卡片原写的找得到，就把迁移还原（`mods::unmake_unplaced_migrations`），所有种类与缺件清单用同一份。原作也只在新 GUID 有装时才迁移。`OK_KEEP_UNPLACED_MIGRATIONS=1` 回到旧做法。
+- **模组真的没装时，显示预设发型是原作行为**，保留：Sideloader 把编号改成 99999999（`UniversalAutoResolver.ResolveStructure`），`ChaControl.LoadCharaFbxDataAsync` 查不到就用该槽位的预设（`ChangeHairAsync`：后发 0、前发 1、其余 0）。缺件清单照列。
+- **做错的事**：看到 log 写「no archive here declares its GUID」，就向协调者说「游戏没装这个模组」。那句话说的是这次开卡看得到的范围；OK 卡只看卡内资料与基础库。模组有没有装要查 `mods_index.db`。
+- **同一个补救只加在一个种类上**：修 C048 时只改了衣服的选取，没问头发、饰品会不会一样。
+
 ## 2026-12-23 材质页的重设、贴图清除、渲染设定改成当帧途中的错（c-lowspec）
 
 - **匿名命名空间的名字重名，增量编译看不出来**：`c8e1ddcc7` 新档的 `Linear`、`Near` 与同模组另一个档相同。改过的档会单独编，所以当时通过；两档并进同一个编译单元就是 C2365。共用模组里新档的名字要带前缀（`d7ef1e5f9`）。
