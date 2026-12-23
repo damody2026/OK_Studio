@@ -980,8 +980,31 @@ fn catalog_texture_rows_in(
         }
         }
     }
-    rows.extend([mod_catalog.get(cat, id), vanilla.get(cat, id)].into_iter().flatten().cloned());
+    let (modded, original) = (mod_catalog.get(cat, id), vanilla.get(cat, id));
+    // **A card that names no mod for this id means the game's own item.** Every mod numbers its rows from its own 1 up,
+    // so the mod list holds small ids too, and asked first it gave C033's lip 2 the `[ConQ] Lips 2` of a mod she never
+    // named (2026-12-24; `face_detail_entry_for_property` already read it this way round).
+    if resolve.is_none() {
+        if let (Some(m), Some(v)) = (modded, original) {
+            crate::profile::line(format!("ok-extract: catalog id shared cat={cat} id={id}: the card names no mod, so the \
+                game's own {} ({}), not {} ({})", v.name, v.main_ab, m.name, m.main_ab));
+        }
+        rows.extend([original, modded].into_iter().flatten().cloned());
+        // Cards made while the mod's row came first recorded nothing about the game's: see `read_row`.
+        if rows.len() == 2 { rows[0].extra.insert(SHARED_ID.into(), "1".into()); }
+    } else {
+        rows.extend([modded, original].into_iter().flatten().cloned());
+    }
     rows
+}
+
+/// Marks the game's own row taken before a mod's row of the same id.
+const SHARED_ID: &str = "__shared_id";
+
+/// Reads a row's texture. A card made before the game's own row was taken first never asked whether a mod overrides that
+/// row's bundle: it is drawn as if none did, and is not refused for the question (`okstrict::late`).
+pub(crate) fn read_row<R>(entry: &ListEntry, read: impl FnOnce() -> R) -> R {
+    if entry.extra.contains_key(SHARED_ID) { crate::okstrict::late(read) } else { read() }
 }
 
 /// Why a catalogue texture lookup came back empty, **with the denominator that makes the zero mean
@@ -1096,14 +1119,14 @@ pub(crate) fn load_catalog_png_ab(
             e.info(ab_key)
         };
         let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
-        if let Some(png) = png_from_bundle(
+        if let Some(png) = read_row(e, || png_from_bundle(
             game_root,
             &ab,
             e.extra.get("__zip").map(|s| s.as_str()),
             &refs,
             head_texs,
             body_texs,
-        ) {
+        )) {
             note_catalog_texture(cat, id, tex_key, e, &refs, png.len());
             return Some(png);
         }
@@ -1166,14 +1189,14 @@ pub(crate) fn load_catalog_png_allow0(
         }
         why = "a row named assets but the bundle did not decode";
         let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
-        if let Some(png) = png_from_bundle(
+        if let Some(png) = read_row(e, || png_from_bundle(
             game_root,
             &e.main_ab,
             e.extra.get("__zip").map(|s| s.as_str()),
             &refs,
             head_texs,
             body_texs,
-        ) {
+        )) {
             note_catalog_texture(cat, id, tex_key, e, &refs, png.len());
             return Some(png);
         }
@@ -1213,7 +1236,9 @@ pub(crate) fn load_catalog_display_texture(
             "the first row's texture column is empty: ChangeTexture(null) is authoritative");
         return None;
     }
-    let Some((png,sampling))=display_texture(game,entry,key) else {
+    // The game's own row, on a card that cannot give it: the row it was drawn with before.
+    let read = |entry: &ListEntry| read_row(entry, || display_texture(game, entry, key));
+    let Some((png,sampling))=read(entry).or_else(|| if entry.extra.contains_key(SHARED_ID) { read(rows.get(1)?) } else { None }) else {
         note_catalog_miss(vanilla, mods, category, id, key, rows.len(),
             "a row named an asset but the bundle did not decode");
         return None;
@@ -1557,6 +1582,24 @@ mod catalogue_resolve_tests {
         let bare = CardInfo::default();
         assert!(catalog_texture_rows_in(&vanilla, &mods, Some(&bare), &empty, 420, 400, None, false).is_empty());
         assert!(catalog_texture_rows_in(&vanilla, &mods, None, &empty, 420, 400, None, false).is_empty());
+    }
+
+    /// C033's lip (2026-12-24): id 2, no resolve, and a mod's own row 2 beside the game's.
+    #[test]
+    fn an_id_the_card_names_no_mod_for_is_the_games_own() {
+        let row = |name: &str| ListEntry { category_no: 403, id: 2, name: name.into(), ..Default::default() };
+        let (mut vanilla, mut mods) = (ChaListCatalog::default(), ChaListCatalog::default());
+        vanilla.by_id.insert((403, 2), row("game"));
+        mods.by_id.insert((403, 2), row("mod"));
+        let first = |card: &CardInfo| catalog_texture_rows_in(&vanilla, &mods, Some(card), &Default::default(), 403, 2, None, true)[0].name.clone();
+        assert_eq!(first(&CardInfo::default()), "game");
+        // Another item's resolve in the category says nothing about this id.
+        let mut card = CardInfo::default();
+        card.resolves.push(resolve(403, 9000, 7, "some.lips", "ChaFileMakeup.lipId"));
+        assert_eq!(first(&card), "game");
+        // Named, though its answer is not to be had: the mod's stays first.
+        card.resolves.push(resolve(403, 2, 2, "some.lips", "ChaFileMakeup.lipId"));
+        assert_eq!(first(&card), "mod");
     }
 
     /// **The wiring: no call site may pass `None` for the card except the ones named here.**

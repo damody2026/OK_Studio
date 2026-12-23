@@ -380,7 +380,9 @@ pub(crate) fn selected_hair_gloss_texture(
             return Some(result);
         }
     }
-    for entry in [mods.get(433, card.hair_gloss_id), vanilla.get(433, card.hair_gloss_id)]
+    // No mod named: the game's own row, as `catalog_texture_rows` takes it.
+    let (modded, original) = (mods.get(433, card.hair_gloss_id), vanilla.get(433, card.hair_gloss_id));
+    for entry in (if gloss_resolve.is_some() { [modded, original] } else { [original, modded] })
         .into_iter().flatten()
     {
         // 433 is a texture category, so the rule needs the key from the table that has it.
@@ -394,7 +396,9 @@ pub(crate) fn selected_hair_gloss_texture(
                 return None;
             }
         }
-        if let Some(result) = load(entry, None) {
+        let read = || load(entry, None);
+        // As `catalog_textures::read_row`: an older card never asked about the game's own row.
+        if let Some(result) = if gloss_resolve.is_none() { crate::okstrict::late(read) } else { read() } {
             if let Some(absent) = absent_gloss_guid {
                 eprintln!("ok-extract: hair gloss id={} guid={} is not installed, and the row that id \
                     lands on is not a plain vanilla one ({}): matching ID found, the mask is worn",

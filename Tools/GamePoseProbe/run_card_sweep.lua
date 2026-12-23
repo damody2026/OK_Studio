@@ -39,6 +39,7 @@ local function main()
   p:opt("--dump-tex", { help = "regex on material names whose textures are written as PNG (OK_PROBE_DUMP_TEX)" })
   p:opt("--coord", { type = "int", help = "outfit index instead of 0 (OK_PROBE_COORD)" })
   p:flag("--tpose-shot", { help = "with --tpose-names and a shot flag: shoot the same views again on the held T-pose, <prefix>.tpose.shot-*.png (OK_PROBE_TPOSE_SHOT)" })
+  p:flag("--no-window", { help = "run the game with Unity's -batchmode: no window, so the front stays with whoever has it" })
   local a = p:parse(arg)
   if not a.tag:match("^[A-Za-z0-9_%-]+$") then p:fail("--tag: expected ^[A-Za-z0-9_-]+$") end
   local here = win(ok.script_dir)
@@ -85,7 +86,7 @@ local function main()
   local owned
   path.copy(here .. "\\OpenKoikatsu.GamePoseProbe.dll", installed)
   local okv, err = xpcall(function()
-    owned = ok.proc.popen('"' .. exe .. '"', { shell = false, cwd = game, hide = true, stdout = "NUL", stderr = "NUL" })
+    owned = ok.proc.popen('"' .. exe .. '"' .. (a.no_window and " -batchmode" or ""), { shell = false, cwd = game, hide = true, stdout = "NUL", stderr = "NUL" })
     print(("CharaStudio PID=%d cards=%d"):format(owned:pid(), #lines))
     local deadline = ok.time.time() + a.minutes * 60
     while not path.exists(list .. ".done") do
