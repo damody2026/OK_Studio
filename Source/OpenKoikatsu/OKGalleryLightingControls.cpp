@@ -259,6 +259,7 @@ void UOKCharacterController::BuildLightingControls(UVerticalBox* Parent)
 	LightingFilterCustomPath = (Filter != FilterNoneKey && Filter != FilterDefaultKey && StudioFilterNoForKey(Filter) == INDEX_NONE) ? Filter : FString();
 	const int32 FilterRow = FMath::Max(0, LightingFilterKeys.IndexOfByKey(LightingFilterCustomPath.IsEmpty() ? Filter : FString(FilterCustomKey)));
 	LightingFilterCombo->SetSelectedIndex(FilterRow);
+	LightingFilterRowKey = LightingFilterKeys[FilterRow];
 	LightingFilterCombo->OnSelectionChanged.AddDynamic(this, &UOKCharacterController::OnLightingFilter);
 	Labeled(OKReaderT(TEXT("reader.light.filter")), LightingFilterCombo, nullptr, TEXT("reader.light.filter"));
 	// What it does NOT reach is product-visible, so it is a sentence on screen, not only a comment
@@ -499,6 +500,18 @@ FString UOKCharacterController::LightingFilterPath(const FString& Key) const
 	return Key;	// a custom PNG's absolute path
 }
 
+// What answers in the file dialog's place (empty: the dialog itself), for a test that must not wait for a person.
+static TFunction<FString()> FilterFilePick;
+static FAutoConsoleCommand LightingFilterPickCmd(TEXT("ok.LightingFilterPick"),
+	TEXT("ok.LightingFilterPick dialog | cancel | <png>: what the card reader's filter row 自訂 PNG… is answered with instead of the file dialog"),
+	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, UWorld*, FOutputDevice& Out)
+	{
+		const FString Answer = FString::Join(Args, TEXT(" "));
+		if (Answer == TEXT("dialog")) FilterFilePick = nullptr;
+		else if (!Answer.IsEmpty()) FilterFilePick = [Path = Answer == TEXT("cancel") ? FString() : Answer] { return Path; };
+		Out.Logf(TEXT("OK lighting filter pick: %s"), FilterFilePick ? TEXT("answered by the test") : TEXT("the file dialog"));
+	}));
+
 void UOKCharacterController::OnLightingFilter(FString Value, ESelectInfo::Type Type)
 {
 	const int32 Row = LightingFilterCombo ? LightingFilterCombo->GetSelectedIndex() : INDEX_NONE;
@@ -508,13 +521,14 @@ void UOKCharacterController::OnLightingFilter(FString Value, ESelectInfo::Type T
 		// so the dialog does not reopen every time the row is touched.
 		if (LightingFilterCustomPath.IsEmpty())
 		{
-			const FString Chosen = UOKReaderScreen::PickFile(OKReaderT(TEXT("reader.light.filter_pick")), LightingFilterCustomPath);
+			const FString Chosen = FilterFilePick ? FilterFilePick() : UOKReaderScreen::PickFile(OKReaderT(TEXT("reader.light.filter_pick")), LightingFilterCustomPath);
 			if (Chosen.IsEmpty())
 			{
-				// Cancelled: go back to the row that was on before, quietly (this callback must not re-enter).
+				// Cancelled: go back to the row that was on before, quietly (this callback must not re-enter). By key: the
+				// next tick puts on whatever row is chosen here, so any other row changes her picture, and then the ini.
 				auto Changed = LightingFilterCombo->OnSelectionChanged;
 				LightingFilterCombo->OnSelectionChanged.Clear();
-				LightingFilterCombo->SetSelectedIndex(0);
+				LightingFilterCombo->SetSelectedIndex(FMath::Max(0, LightingFilterKeys.IndexOfByKey(LightingFilterRowKey)));
 				LightingFilterCombo->OnSelectionChanged = Changed;
 				return;
 			}
@@ -531,6 +545,7 @@ void UOKCharacterController::OnLightingFilter(FString Value, ESelectInfo::Type T
 				LightingFilterCombo->OnSelectionChanged.Clear();
 				LightingFilterCombo->SetSelectedIndex(1);	// 原作預設, not 無
 				LightingFilterCombo->OnSelectionChanged = Changed;
+				LightingFilterRowKey = FilterDefaultKey;
 				RefreshLightingFilterStatus();
 				ApplyLighting(true);
 				SyncLightingWidgets();
@@ -539,6 +554,7 @@ void UOKCharacterController::OnLightingFilter(FString Value, ESelectInfo::Type T
 			LightingFilterCustomPath = Chosen;
 		}
 	}
+	if (LightingFilterKeys.IsValidIndex(Row)) LightingFilterRowKey = LightingFilterKeys[Row];
 	// Picking any row the panel can honour clears the notice.
 	LightingFilterDropped.Empty();
 	LightingFilterDroppedSize = FIntPoint::ZeroValue;

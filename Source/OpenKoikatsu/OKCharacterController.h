@@ -618,6 +618,7 @@ public:
  // The PNG behind the 自訂 row. Kept even while another row is picked, so going back to 自訂 does not reopen
  // the file dialog; the ini keeps it as the Filter value whenever that row is the chosen one.
  FString LightingFilterCustomPath;
+ FString LightingFilterRowKey;	// the key of the row last put on: where a cancelled file dialog goes back to
  // Shown only when a key from the ini had to be dropped (a Studio filter that is not in this library, a custom
  // PNG that is gone or is not 256x16): the row falls back to 原作預設 and this says which one and why. Empty
  // otherwise. Read back by reader_call as filter_status, which is how the fallback is measured.
