@@ -54,7 +54,7 @@ looks! { runtime_textures source_material shader_textures render_visible item_dr
 #[cfg(test)]
 const EYES: &[&str] = &["eye_draw", "iris_runtime"];
 #[cfg(test)]
-const SHAPE: &[&str] = &["draws_body", "source_property", "source_renderer_names", "role", "name", "draw_layer", "rest_positions", "positions",
+const SHAPE: &[&str] = &["draws_body", "dye", "source_property", "source_renderer_names", "role", "name", "draw_layer", "rest_positions", "positions",
     "rest_normals", "rest_tangents", "normals", "uvs", "uv2", "uv3", "uv4", "vertex_colors", "indices", "weights", "bone_idx",
     "bind_poses", "parent_bone", "rigid_follow_bone", "rigid_follow_orig", "runtime_accessory", "mouth_patterns", "eye_patterns",
     "eyebrow_patterns", "face_baseline_weights", "face_default_rates", "face_runtime_settings", "skel_kind", "role_c", "name_c",
@@ -155,6 +155,12 @@ pub(crate) fn take(live: &mut OkSession, now: &OkSession, changed: &[(usize, usi
         if let (Some(a), Some(b)) = (&mut to.iris_runtime, &from.iris_runtime) { a.settings = b.settings; }
     }
     if changed.iter().any(|&(to, _)| live.parts[to].role == "body") { crate::live_body::go_on_from(live, now); }
+    // Her hair's sliders go on from the colours it has now, and from where that open put them.
+    let hair: Vec<_> = changed.iter().filter(|&&(to, _)| of_hair(&live.parts[to])).collect();
+    if !hair.is_empty() {
+        for &&(to, from) in &hair { live.parts[to].dye = now.parts[from].dye.clone(); }
+        live.live_hair = now.live_hair.clone();
+    }
     crate::live_face::attach(live);
 }
 
@@ -353,6 +359,9 @@ mod tests {
                 let names: Vec<_> = found.iter().map(|(i, _)| format!("{} {}", live.parts[*i].role, live.parts[*i].name)).collect();
                 if !reverse { take(&mut live, &now, &found); }
                 let left = changes(&live, &mut open(&scratch, false), Asked::WithHair);
+                // What her hair's sliders go on from: the colours of the card just taken over.
+                let has = |s: &OkSession| s.live_hair.as_ref().map(|h| h.colours());
+                if !reverse && has(&live) != has(&now) { println!("HAIR {card} {op}: the sliders kept the hair before"); wrong += 1; }
                 println!("HAIR {card} {op}: {took:.0} ms, {names:?}, left {left:?}");
                 moved += usize::from(!found.is_empty()); wrong += usize::from(left != Ok(Vec::new()));
                 coloured += found.iter().filter(|(i, _)| of_hair(&live.parts[*i])).count();

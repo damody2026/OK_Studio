@@ -113,6 +113,12 @@ local function places(prefix)
   end
   return list, seen
 end
+-- Whether the brightness slider beside this saturation slider stands at 0.
+local function dark(path)
+  local own = path:match("([^›]+)%.reader%.props%.saturation$")
+  for p, c in pairs(own and select(2, places("臉›")) or {}) do if p:find(own .. ".reader.props.value", 1, true) then return c.at == 0 end end
+  return false
+end
 local function walk(ui)
   exec("ok.ReaderUI use " .. ui); fs.sleep(3)
   exec("ok.Looks " .. (reverse and 0 or 1))
@@ -189,6 +195,8 @@ local function walk(ui)
               end
               -- A grey has no hue to turn.
               if now and now.at == c.at and c.path:find("props.hue", 1, true) then how, detail = "nothing loaded", "a grey"
+              -- Nor a black (the colour's own brightness is 0) a saturation.
+              elseif now and now.at == c.at and c.at == 0 and c.path:find("props.saturation", 1, true) and dark(c.path) then how, detail = "nothing loaded", "a black"
               elseif now and now.at == c.at then how, detail = "untouched", "the drag did not move it from " .. c.at end
             elseif how == "live" then
               how = "nothing loaded"

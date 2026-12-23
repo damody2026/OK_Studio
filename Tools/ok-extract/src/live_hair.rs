@@ -142,6 +142,8 @@ fn put(values: &mut [HairPart; 4], key: &str, value: f32) -> Option<()> {
 }
 
 impl LiveHair {
+    #[cfg(test)]
+    pub(crate) fn colours(&self) -> Vec<[f32; 4]> { let now = self.now(); (0..4).flat_map(|slot| (0..5).map(|f| of(&now[slot], f)).collect::<Vec<_>>()).collect() }
     fn now(&self) -> [HairPart; 4] { self.values.lock().unwrap_or_else(|e| e.into_inner()).clone() }
     /// Whether these can be shown on this session; then they are what `values`, `draw` and `store` give.
     pub(crate) fn set(&self, edits: &[(&str, f32)]) -> Result<(), String> {

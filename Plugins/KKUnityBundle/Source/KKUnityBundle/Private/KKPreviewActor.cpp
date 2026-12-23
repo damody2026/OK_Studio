@@ -8453,6 +8453,8 @@ bool AKKPreviewActor::TakeStagedLooks(FString& Error)
  ForegroundFaceMaterials.RemoveAll([](const auto& M){return !M.IsValid();});ForegroundSeenComponents=-1;
  Session.TakeLooks(*LooksNow,LooksIndices);
  // The makeup sliders go on from the new card; what her eyes were before a scene dulled them is hers no more.
+ // Her hair was drawn anew: a colour still being baked for the hair before must not land on it.
+ if(LiveHair)for(int32 Index:LooksIndices){OkMeshView View{};if(Session.PartAt(Index,View)&&View.role&&(FCStringAnsi::Strncmp(View.role,"hair",4)==0||FCStringAnsi::Strncmp(View.role,"acc",3)==0)){LiveHair.Reset();break;}}
  LiveFace.Reset();ForgetOtherLiveBody();EyeHighlightBase.Reset();EyeIrisBase.Reset();
  SetEyeGaze(EyeGazeAsked[0],EyeGazeAsked[1],EyeGazeAsked[2]);
  ApplyTears();ApplyMouth();
