@@ -99,9 +99,26 @@ pub(super) fn section_data(kkex: &mut Value) -> Result<&mut Value, String> {
 /// 清单与字典都是「再包一层 msgpack bytes」。读不出来就当空的，不要把整张卡当坏卡：
 /// 一张没有任何贴图覆写的卡，这两个键可能根本不在，或是 nil。
 pub(super) fn packed(data: &Value, name: &str) -> Vec<Value> {
-    mget(data, name).and_then(Value::as_slice)
+    let mut rows = mget(data, name).and_then(Value::as_slice)
         .and_then(|b| rmpv::decode::read_value(&mut Cursor::new(b)).ok())
-        .and_then(|v| v.as_array().map(|a| a.to_vec())).unwrap_or_default()
+        .and_then(|v| v.as_array().map(|a| a.to_vec())).unwrap_or_default();
+    if name == "MaterialColorPropertyList" { rows.iter_mut().for_each(colour_keys); }
+    rows
+}
+/// A colour row under the original's own keys, `Value`/`ValueOriginal` (`MaterialEditorCharaController.MaterialColorProperty`).
+/// Until 2026-12-24 this editor wrote `Color`/`ColorOriginal`: no open read them, so the colour went back at the next one,
+/// and the original finds no `Value` and draws (0,0,0,0). Only this editor ever wrote `Color`: it is what the user picked,
+/// and wins over the `Value` it was put beside.
+pub(super) fn colour_keys(row: &mut Value) {
+    let Value::Map(m) = row else { return };
+    for (ours, theirs, wins) in [("Color", "Value", true), ("ColorOriginal", "ValueOriginal", false)] {
+        let Some(i) = m.iter().position(|(k, _)| k.as_str() == Some(ours)) else { continue };
+        let value = m.remove(i).1;
+        match m.iter_mut().find(|(k, _)| k.as_str() == Some(theirs)) {
+            Some((_, old)) => if (wins && !value.is_nil()) || old.is_nil() { *old = value; },
+            None => m.insert(i, (theirs.into(), value)),
+        }
+    }
 }
 pub(super) fn packed_map(data: &Value, name: &str) -> Vec<(i64, Vec<u8>)> {
     mget(data, name).and_then(Value::as_slice)

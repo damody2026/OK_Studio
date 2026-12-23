@@ -1345,7 +1345,8 @@ fn parse_material_editor_colors(plugin: &Value, out: &mut MeColorMap) {
         if mat.is_empty() || prop.is_empty() {
             continue;
         }
-        let Some(val) = map_get(item, "Value") else {
+        // (`Color`: what our own editor wrote until 2026-12-24, `appearance::textures::colour_keys`)
+        let Some(val) = map_get(item, "Color").filter(|v| !v.is_nil()).or_else(|| map_get(item, "Value")) else {
             continue;
         };
         let ot = map_get(item, "ObjectType").and_then(|x| x.as_i64()).unwrap_or(0) as i32;

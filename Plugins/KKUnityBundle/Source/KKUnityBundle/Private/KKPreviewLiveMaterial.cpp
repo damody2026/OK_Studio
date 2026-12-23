@@ -34,6 +34,8 @@ int32 AKKPreviewActor::SetLiveMaterial(const FString& Material,const FString& Pr
 	// A tiling is four numbers of one property.
 	int32 Axis=INDEX_NONE;
 	if(!bColor&&Full.Len()>5&&Full.Mid(Full.Len()-5,4).Equals(TEXT("_ST_"),ESearchCase::IgnoreCase)&&FString(TEXT("xyzw")).FindChar(FChar::ToLower(Full[Full.Len()-1]),Axis))Full.LeftChopInline(2);
+	// Material Editor lists it as a colour; it is four numbers, and every shader takes them as they are (`*Bindings.inl`).
+	const bool bHue=bColor&&!Full.Equals(TEXT("_LiquidTiling"),ESearchCase::IgnoreCase);
 	const FName Name(*Full),Alpha(*(Full+TEXT("__A")));const FMaterialParameterInfo Info(Name),AlphaInfo(Alpha);
 	const auto ByName=StringCast<ANSICHAR>(*Full);
 	int32 Set=0,Unsure=0;
@@ -50,7 +52,7 @@ int32 AKKPreviewActor::SetLiveMaterial(const FString& Material,const FString& Pr
 			{
 				if(bScalar)Is=OKHeldNear(Scalar,Card.R)?OKHeldAuthored:OKHeldNear(Scalar,OKHeldLinearOf(Card.R))?OKHeldLinear:OKHeldNot;
 				// Black and white are the same either way: a colour is kept linear, a tiling is not.
-				else{const bool bAs=OKHeldNear3(Vector,Card),bLin=OKHeldNear3(Vector,OKHeldLinearOf(Card));Is=bColor?(bLin?OKHeldLinear:bAs?OKHeldAuthored:OKHeldNot):(bAs?OKHeldAuthored:bLin?OKHeldLinear:OKHeldNot);}
+				else{const bool bAs=OKHeldNear3(Vector,Card),bLin=OKHeldNear3(Vector,OKHeldLinearOf(Card));Is=bHue?(bLin?OKHeldLinear:bAs?OKHeldAuthored:OKHeldNot):(bAs?OKHeldAuthored:bLin?OKHeldLinear:OKHeldNot);}
 			}
 			// With shadows off a shade colour is drawn white whatever the card says: white in both tells nothing.
 			if(Full.Equals(TEXT("_ShadowColor"),ESearchCase::IgnoreCase)&&OKHeldNear3(Vector,FLinearColor::White))Is=OKHeldNot;
