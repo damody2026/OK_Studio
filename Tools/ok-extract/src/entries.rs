@@ -138,24 +138,51 @@ mod shared_memo_key_tests {
     }
 }
 
+type PackMemo = std::sync::Arc<dyn std::any::Any + Send + Sync>;
+/// `pack_memo`'s values by card (the scope: its pack, its answers, the fallback's generation), the last card used at the end.
+struct PackMemos(Vec<(String, std::collections::HashMap<String, PackMemo>)>);
+static PACK_MEMOS: std::sync::Mutex<PackMemos> = std::sync::Mutex::new(PackMemos(Vec::new()));
+/// Each value is one card's, of no use to the next: without a limit every card opened left its own (its mods' lists alone
+/// ~0.5 MB) until the program closed.
+const PACK_MEMO_CARDS: usize = 16;
+impl PackMemos {
+    fn of(&mut self, scope: String) -> &mut std::collections::HashMap<String, PackMemo> {
+        let slot = match self.0.iter().position(|(s, _)| *s == scope) { Some(i) => self.0.remove(i), None => (scope, Default::default()) };
+        if self.0.len() >= PACK_MEMO_CARDS { self.0.remove(0); }
+        self.0.push(slot);
+        &mut self.0.last_mut().unwrap().1
+    }
+}
+/// Lets go of every `pack_memo` (`ok_release_source_caches`).
+pub(crate) fn forget_pack_memos() { let old = std::mem::take(&mut PACK_MEMOS.lock().unwrap_or_else(|e| e.into_inner()).0); drop(old); }
+
+#[cfg(test)]
+mod pack_memo_tests {
+    /// Reverse: drop the length check in `PackMemos::of` -- every card's stays.
+    #[test]
+    fn the_last_cards_memos_are_kept_and_no_more() {
+        let mut m = super::PackMemos(Vec::new());
+        for i in 0..40 { m.of(format!("card{i}")).insert("k".into(), std::sync::Arc::new(i)); m.of("card0".into()).insert("n".into(), std::sync::Arc::new(i)); }
+        assert_eq!(m.0.len(), super::PACK_MEMO_CARDS);
+        assert_eq!(m.of("card0".into()).len(), 2, "one used all along stays");
+        assert_eq!(m.of("card39".into()).len(), 1);
+        assert!(m.of("card1".into()).is_empty(), "one not used for long is gone");
+    }
+}
 /// `make()` once per mounted card pack's tree (its identity and the fallback's generation) and key, for every thread
 /// of its opens (the open's own, the entry prefetch helpers, pool work): a view_memo that the helpers share. Without a
 /// pack (a game folder): view_memo.
 pub(crate) fn pack_memo<T: Clone + Send + Sync + 'static>(key: String, make: impl FnOnce() -> T) -> T {
     let pack = crate::oklib::mounted_pack_identity();
     if pack.is_empty() || std::env::var_os("OK_NO_VIEW_MEMO").is_some() { return view_memo(key, make); }
-    type Slot = std::sync::Arc<dyn std::any::Any + Send + Sync>;
-    static SHARED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, Slot>>> = std::sync::LazyLock::new(Default::default);
-    let shared_key = shared_memo_key(&pack, &crate::oklib::mounted_answers_identity(),
-        crate::gamefs::fallback_generation(), &key);
-    if let Some(hit) = SHARED.lock().unwrap_or_else(|e| e.into_inner()).get(&shared_key).and_then(|v| v.downcast_ref::<T>().cloned()) { return hit; }
+    let scope = shared_memo_key(&pack, &crate::oklib::mounted_answers_identity(), crate::gamefs::fallback_generation(), "");
+    let kept = PACK_MEMOS.lock().unwrap_or_else(|e| e.into_inner()).of(scope.clone()).get(&key).and_then(|v| v.downcast_ref::<T>().cloned());
+    if let Some(hit) = kept { return hit; }
     let gaps = crate::okstrict::gaps_on_thread();
     let made = make();
     // A value made while the strict open met a gap is a stand-in: keeping it let the next open skip the gap.
     if crate::okstrict::gaps_on_thread() != gaps { return made; }
-    let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
-    if shared.len() > 100_000 { shared.clear(); }
-    shared.insert(shared_key, std::sync::Arc::new(made.clone()));
+    PACK_MEMOS.lock().unwrap_or_else(|e| e.into_inner()).of(scope).insert(key, std::sync::Arc::new(made.clone()));
     made
 }
 

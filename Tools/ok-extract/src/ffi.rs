@@ -207,6 +207,17 @@ pub unsafe extern "C" fn ok_okcard_make(game:*const c_char,card:*const c_char,ou
 pub unsafe extern "C" fn ok_okcard_make_outfit(game:*const c_char,card:*const c_char,out:*const c_char,outfit:i32,msg:*mut c_char,cap:i32)->i32 {
     okcard_make_impl(game,card,out,Some(outfit),msg,cap)
 }
+/// The OK card at `card`, opened from itself alone in another process (okcard_check.rs): its report as JSON in `out`.
+/// Returns its length, -1 when it does not fit. Takes as long as opening every outfit does: call it off the game thread.
+#[no_mangle]
+pub unsafe extern "C" fn ok_okcard_check(card:*const c_char,out:*mut c_char,cap:i32)->i32 {
+    let text=std::panic::catch_unwind(||{
+        let Some(card)=cstr_opt(card) else{return String::new();};
+        serde_json::to_string(&crate::okcard_check::check(std::path::Path::new(&card))).unwrap_or_default()
+    }).unwrap_or_default();
+    if text.len() as i64>=cap as i64 {return -1;}
+    write_err(out,cap,&text);text.len() as i32
+}
 unsafe fn okcard_make_impl(game:*const c_char,card:*const c_char,out:*const c_char,outfit:Option<i32>,msg:*mut c_char,cap:i32)->i32 {
     let result=std::panic::catch_unwind(||{
         let (Some(card),Some(out))=(cstr_opt(card),cstr_opt(out)) else{return Err("okcard: path missing".to_string());};
@@ -1726,8 +1737,10 @@ pub unsafe extern "C" fn ok_session_cache_ready(card:*const c_char,outfit:i32,cl
 #[no_mangle]
 pub extern "C" fn ok_release_source_caches() {
     crate::png_transform_cache::release();
-    crate::unity::release_bundle_caches();
+    crate::entries::forget_pack_memos();
     if let Some(store) = crate::oklib::active() { store.forget_models(); }
+    // Last: it gives the heap's free blocks back, those of the others too.
+    crate::unity::release_bundle_caches();
 }
 
 /// 1: this thread's opens are background work that gives way to foreground opens (stops at a stage boundary with an

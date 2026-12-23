@@ -161,6 +161,21 @@ bool FOKReaderViewLensTest::RunTest(const FString&){
  TestTrue(TEXT("State readback lens is the rendered one"),OKReaderViewLens(Actor)==Actor->StudioCam->GetCameraComponent());
  World->DestroyWorld(false);GEngine->DestroyWorldContext(World);return !HasAnyErrors();
 }
+// Her camera goes with her, or every card opened leaves one behind (125 after 120 cards, 2026-12-23); one another
+// character uses too stays. Reverse: take the block out of AKKPreviewActor::EndPlay and the first check fails.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKCameraGoesWithHerTest,"OpenKoikatsu.Camera.GoesWithHer",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FOKCameraGoesWithHerTest::RunTest(const FString&){
+ const auto Values=UWorld::InitializationValues().AllowAudioPlayback(false).CreateNavigation(false).CreateAISystem(false);
+ auto* World=UWorld::CreateWorld(EWorldType::Game,false,NAME_None,nullptr,true,ERHIFeatureLevel::Num,&Values);GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+ World->InitializeActorsForPlay(FURL());World->BeginPlay();
+ const auto Her=[World](ACameraActor* Camera){auto* A=World->SpawnActor<AKKPreviewActor>();A->StudioCam=Camera;if(!A->HasActorBegunPlay())A->DispatchBeginPlay();return A;};
+ auto* Own=World->SpawnActor<ACameraActor>();auto* Alone=Her(Own);
+ auto* Shared=World->SpawnActor<ACameraActor>();auto* One=Her(Shared);auto* Two=Her(Shared);
+ Alone->Destroy();TestFalse(TEXT("Her own camera goes with her"),IsValid(Own));
+ One->Destroy();TestTrue(TEXT("A camera another character uses stays"),IsValid(Shared));
+ Two->Destroy();TestFalse(TEXT("And goes with the last of them"),IsValid(Shared));
+ World->DestroyWorld(false);GEngine->DestroyWorldContext(World);return !HasAnyErrors();
+}
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKCameraNativeTest,"OpenKoikatsu.Camera.NativePlayback",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FOKCameraNativeTest::RunTest(const FString&){
  const FString Root=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_TEST_WARM_ROOT")),Card=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_TEST_WARM_CARD"));

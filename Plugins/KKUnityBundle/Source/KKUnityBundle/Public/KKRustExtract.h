@@ -151,6 +151,9 @@ public:
  /** OK card at Out from an original KKS card (zipmods from the KKS installation) or an edited OK card (made again so
   *  its models list and pack match the card data). Summary gets "digest parts pack" or the error. */
  static bool MakeOkCard(const FString& Card,const FString& Out,FString& Summary);
+ /** An OK card just written, opened from itself alone in another program that gives way to this one (a minute or more):
+  *  what it lacks, as JSON (ok_okcard_check). Empty on failure. Off the game thread. */
+ static FString CheckOkCard(const FString& Card);
  // The game's mod host for this module's ok-extract (ok_set_mod_dispatch): in a modular (editor) build each module links
  // its own copy, so the opens and conversions run from here need it set here too (Docs/OK_MOD_S7_READER_API.md).
  static void SetModDispatch(const char*(*Dispatch)(const char*),void(*Free)(const char*));

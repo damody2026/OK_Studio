@@ -2000,6 +2000,10 @@ bool FOkSession::MakeOkCard(const FString& Card,const FString& Out,FString& Summ
  const int32 Result=ok_okcard_make(nullptr,TCHAR_TO_UTF8(*FPaths::ConvertRelativePathToFull(Card)),TCHAR_TO_UTF8(*FPaths::ConvertRelativePathToFull(Out)),Buffer,UE_ARRAY_COUNT(Buffer));
  Summary=UTF8_TO_TCHAR(Buffer);return Result==0;
 }
+FString FOkSession::CheckOkCard(const FString& Card){
+ OKPrepareCardEnvironment();TArray<char> Buffer;Buffer.SetNumZeroed(65536);
+ return ok_okcard_check(TCHAR_TO_UTF8(*FPaths::ConvertRelativePathToFull(Card)),Buffer.GetData(),Buffer.Num())<0?FString():FString(UTF8_TO_TCHAR(Buffer.GetData()));
+}
 bool FOkSession::MakeOkCardForOutfit(const FString& Card,const FString& Out,int32 Outfit,FString& Summary,const FString& GameRoot){
  OKPrepareCardEnvironment();char Buffer[2048]{};
  const FTCHARToUTF8 GameUtf8(*GameRoot);
