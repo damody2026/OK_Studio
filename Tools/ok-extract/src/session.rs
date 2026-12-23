@@ -1470,6 +1470,8 @@ pub struct OkSession {
     pub(crate) live_face:Option<std::sync::Arc<crate::live_face::LiveFace>>,
     /// A garment draws the body's own material (ChaCopyBodyMaterial): the body's looks are not hers alone (looks.rs).
     pub(crate) copies_body:bool,
+    /// Her skin is cut under her top (body_cover.rs), which draws her body masked whatever its program.
+    pub(crate) body_cut:bool,
     /// The rig its parts are to be built for, another session's (looks.rs `on_rig`); none: its own.
     pub(crate) rig_of:Option<std::sync::Arc<Vec<crate::skel_export::ExportBone>>>,
     /// On the female of a pair: the second heroine solved in the same frame (3P).
@@ -5047,6 +5049,7 @@ impl SessionBlob {
             card_path: None,
             live_face: None,
             copies_body: false,
+            body_cut: false,
             rig_of: None,
             wardrobe_body_mask: None,
             wardrobe_quick_settle: false,

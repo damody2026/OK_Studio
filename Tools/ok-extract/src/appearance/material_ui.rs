@@ -155,7 +155,7 @@ pub(super) fn catalog(root:&Path,card:&Path,outfit:usize,blocks:&BTreeMap<String
         }
     }
     if !installation.as_os_str().is_empty() {
-        for section in crate::accessories::me_maker_manifest_sections(installation) {
+        for section in installed_shader_sections(installation) {
             register_shader_properties(&format!("<MaterialEditor>{section}</MaterialEditor>"),sort_categories,false,&mut declarations,&mut defaults);
         }
     }
@@ -396,6 +396,26 @@ fn edit_material_layout(data: &mut Value, scope: (i64, i64, i64), name: &str, pr
     Ok(())
 }
 
+/// Every mod's own shaders, whichever card is open: an edited card opened just before leaves the view of its own mods behind, in
+/// which each of some 7000 archives was refused, with a stack said for each (two minutes, and the properties of every mod's shader
+/// missing from the page, 2026-12-23).
+fn installed_shader_sections(installation:&Path)->Vec<String>{
+    let _outside=crate::oklib::outside_opens_scope();
+    crate::accessories::me_maker_manifest_sections(installation)
+}
+/// Reverse: without `outside_opens_scope` there are none.
+#[test]
+#[ignore = "reads the installation (OK_TEST_GAME_ROOT)"]
+fn every_mod_shader_is_listed_whichever_card_is_open(){
+    let game=std::env::var("OK_TEST_GAME_ROOT").expect("OK_TEST_GAME_ROOT");let game=Path::new(&game);
+    crate::gamefs::set_narrow_mods(Some(crate::gamefs::NarrowMods::new(game,&[],&[])));
+    let (narrowed,listed)=(crate::accessories::me_maker_manifest_sections(game).len(),installed_shader_sections(game).len());
+    crate::gamefs::set_narrow_mods(None);
+    let whole=crate::accessories::me_maker_manifest_sections(game).len();
+    println!("SECTIONS whole={whole} listed={listed} narrowed={narrowed}");
+    assert!(narrowed<whole,"the view hides nothing: this test cannot tell");
+    assert_eq!(listed,whole);
+}
 pub(super) fn apply(original:&[u8],mut blocks:BTreeMap<String,Vec<u8>>,outfit:usize,edit:&J)->Result<Vec<u8>,String>{
     let property=text(edit,"property")?;
     let kind=text(edit,"kind")?;

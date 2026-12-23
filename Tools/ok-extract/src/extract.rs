@@ -3683,6 +3683,7 @@ pub(crate) fn extract_session_from_info(
         shoe_meta_known: true,
         live_face: None,
         copies_body: !copy_body_targets.is_empty(),
+        body_cut: false,
         rig_of: None,
         card_path: None,
         wardrobe_body_mask: None,

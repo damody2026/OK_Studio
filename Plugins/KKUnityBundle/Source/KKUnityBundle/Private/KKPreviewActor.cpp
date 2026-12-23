@@ -8353,14 +8353,20 @@ bool AKKPreviewActor::TakeStagedHead(FString& Error)
  const double AfterInstall=FPlatformTime::Seconds();
  // The new head on her shape and in her pose; her hair and what else is fixed to a bone goes where that bone now is.
  const TArray<float> Face=Session.ShapeFace(),Body=Session.ShapeBody();
- Session.ApplyShape(Body,Face);
- SyncMouthPose();RefreshSkinnedDisplay();
+ // (As a slider does: her physics hang on her body's bones and go on. Settling them anew took 100 ms of this frame.)
+ Session.ApplyShapeLive(Body,Face,false);
+ const double AfterShape=FPlatformTime::Seconds();
+ SyncMouthPose();
+ const double AfterSync=FPlatformTime::Seconds();
+ RefreshSkinnedDisplay();
+ const double AfterDisplay=FPlatformTime::Seconds();
  SetEyeGaze(EyeGazeAsked[0],EyeGazeAsked[1],EyeGazeAsked[2]);
  ApplyMouth();ApplyGenitalVisibility();ApplyTears();
  if(!MaterialOverrides.IsEmpty())ApplyMaterialOverrides();
  LetGoTextures(Were);
- UE_LOG(LogTemp,Display,TEXT("OK head taken: gone=%d added=%d components=%d ms=%.1f (session %.1f, old head away %.1f, new head on %.1f, shape and pose %.1f)"),Numbers.Num(),Added,W.Staged.Num(),
-  (FPlatformTime::Seconds()-Begin)*1000.,(AfterSession-Begin)*1000.,(AfterRetire-AfterSession)*1000.,(AfterInstall-AfterRetire)*1000.,(FPlatformTime::Seconds()-AfterInstall)*1000.);
+ UE_LOG(LogTemp,Display,TEXT("OK head taken: gone=%d added=%d components=%d ms=%.1f (session %.1f, old head away %.1f, new head on %.1f, shape %.1f, mouth pose %.1f, display %.1f, rest %.1f)"),Numbers.Num(),Added,W.Staged.Num(),
+  (FPlatformTime::Seconds()-Begin)*1000.,(AfterSession-Begin)*1000.,(AfterRetire-AfterSession)*1000.,(AfterInstall-AfterRetire)*1000.,
+  (AfterShape-AfterInstall)*1000.,(AfterSync-AfterShape)*1000.,(AfterDisplay-AfterSync)*1000.,(FPlatformTime::Seconds()-AfterDisplay)*1000.);
  WardrobeStage.Reset();WardrobeStaged.Reset();	// what was staged is hers now: CancelLooks has nothing to throw away
  return true;
 }
@@ -8369,18 +8375,23 @@ bool AKKPreviewActor::TakeStagedLooks(FString& Error)
  // Until its shaders are compiled a surface shows a stand-in; its own material waits in PendingPreviewMaterials (KKPreviewLoading.cpp).
  const auto WaitingFor=[this](const UMeshComponent* Mesh,int32 Slot){return PendingPreviewMaterials.FindByPredicate([&](const FKKPreviewMaterialSlot& E){return E.Component==Mesh&&E.Slot==Slot;});};
  FWardrobeStage& W=*WardrobeStage;
- TMap<int32,TMap<FString,UMaterialInterface*>> Staged;TMap<int32,TSet<FString>> Unplaced;
+ struct FLook{UMeshComponent* Mesh;UMaterialInterface* Material;};
+ TMap<int32,TMap<FString,FLook>> Staged;TMap<int32,TSet<FString>> Unplaced;
+ // A program can draw no outline where hers has one, or the other way round: that shell of hers is put away, or shown.
+ const auto IsOutline=[](const UMeshComponent* Mesh){return Mesh->ComponentHasTag(TEXT("KKPreviewOutline"))&&Mesh->bRenderInMainPass;};
+ TSet<int32> Outlined;TMap<int32,TArray<UMeshComponent*>> Outlines;
  for(UActorComponent* Component:W.Staged)if(auto* Mesh=Cast<UMeshComponent>(Component))
   for(int32 Slot=0;Slot<Mesh->GetNumMaterials();++Slot)
   {
    int32 Part;const FString Where=OKLookSlot(Mesh,Slot,W.Parts,Part);
    if(LooksIndices.IsValidIndex(Part)){
-    Staged.FindOrAdd(LooksIndices[Part]).Add(Where,Mesh->GetMaterial(Slot));
+    Staged.FindOrAdd(LooksIndices[Part]).Add(Where,{Mesh,Mesh->GetMaterial(Slot)});
+    if(Mesh->IsVisible()&&IsOutline(Mesh)&&Mesh->GetMaterial(Slot))Outlined.Add(LooksIndices[Part]);
     if(Mesh->IsVisible()&&Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(Slot)))Unplaced.FindOrAdd(LooksIndices[Part]).Add(Where.Mid(1));
    }
   }
  // Everything has its place in her before anything is changed.
- struct FMove{UMeshComponent* Mesh;int32 Slot;UMaterialInstanceDynamic *To,*From;};
+ struct FMove{UMeshComponent* Mesh;int32 Slot;UMaterialInstanceDynamic *To,*From;UMeshComponent* Like;};
  TArray<FMove> Moves;TSet<int32> Shown;
  TInlineComponentArray<UMeshComponent*> Meshes(this);
  for(UMeshComponent* Mesh:Meshes)
@@ -8391,15 +8402,17 @@ bool AKKPreviewActor::TakeStagedLooks(FString& Error)
    int32 Part;const FString Where=OKLookSlot(Mesh,Slot,Parts,Part);
    const auto* Mine=Staged.Find(Part);if(!Mine)continue;
    Shown.Add(Part);
-   UMaterialInterface* const* Found=Mine->Find(Where);
+   if(IsOutline(Mesh))Outlines.FindOrAdd(Part).AddUnique(Mesh);
+   const FLook* Found=Mine->Find(Where);
    // Her body bulges (belly_bulge.rs) and the staged one, which nobody poses, does not: the same surface on another kind of component.
    if(!Found)Found=Mine->Find((Where[0]==TCHAR('1')?TEXT("0"):TEXT("1"))+Where.Mid(1));
-   auto* From=Found?Cast<UMaterialInstanceDynamic>(*Found):nullptr;const auto* Waiting=WaitingFor(Mesh,Slot);
+   auto* From=Found?Cast<UMaterialInstanceDynamic>(Found->Material):nullptr;const auto* Waiting=WaitingFor(Mesh,Slot);
    auto* To=Cast<UMaterialInstanceDynamic>(Waiting?Waiting->FinalMaterial.Get():Mesh->GetMaterial(Slot));
    if(!From&&!To)continue;
    if((!From||!To)&&!Mesh->IsVisible())continue;	// the follower under one that is drawn
-   if(!From||!To){Error=FString::Printf(TEXT("part %d %s is drawn with another kind of material (hers %s, new %s)"),Part,*Where,*GetNameSafe(Mesh->GetMaterial(Slot)),Found?*GetNameSafe(*Found):TEXT("none"));return false;}
-   Moves.Add({Mesh,Slot,To,From});
+   if(!From&&IsOutline(Mesh)&&!Outlined.Contains(Part))continue;	// put away below
+   if(!From||!To){Error=FString::Printf(TEXT("part %d %s is drawn with another kind of material (hers %s, new %s)"),Part,*Where,*GetNameSafe(Mesh->GetMaterial(Slot)),Found?*GetNameSafe(Found->Material):TEXT("none"));return false;}
+   Moves.Add({Mesh,Slot,To,From,Found->Mesh});
    if(auto* Rest=Unplaced.Find(Part))Rest->Remove(Where.Mid(1));
   }
  }
@@ -8407,8 +8420,19 @@ bool AKKPreviewActor::TakeStagedLooks(FString& Error)
  for(const auto& One:Unplaced)for(const FString& Where:One.Value){Error=FString::Printf(TEXT("part %d has no %s in her model"),One.Key,*Where);return false;}
  if(Moves.IsEmpty()&&W.Parts.Num()){Error=TEXT("none of her surfaces takes the new looks");return false;}
  int32 Values=0,Replaced=0;TSet<UTexture2D*> Were;
+ for(const auto& One:Outlines)
+ {
+  const bool bNow=Outlined.Contains(One.Key),bWas=One.Value.ContainsByPredicate([](const UMeshComponent* Mesh){return Mesh->IsVisible();});
+  if(bNow==bWas)continue;
+  UE_LOG(LogTemp,Display,TEXT("OK looks: the outline of part %d is %s"),One.Key,bNow?TEXT("shown"):TEXT("put away"));
+  if(!bNow){for(UMeshComponent* Mesh:One.Value)Mesh->SetVisibility(false);continue;}
+  // One of them has the new material: the one that is drawn when two stand for the same shell (a bulging body's).
+  for(const FMove& Move:Moves)if(One.Value.Contains(Move.Mesh)){Move.Mesh->SetVisibility(true);break;}
+ }
  for(FMove& Move:Moves)
  {
+  // Where it stands among what is transparent is the component's (its render queue, its way of blending).
+  if(Move.Mesh->TranslucencySortPriority!=Move.Like->TranslucencySortPriority)Move.Mesh->SetTranslucentSortPriority(Move.Like->TranslucencySortPriority);
   if(Move.To->Parent==Move.From->Parent){Values+=OKCopyLooks(Move.To,Move.From,Were);continue;}
   // Another program (a kind that draws with its own): the material itself, where hers was.
   for(FKKLoadedPart& Part:Parts)if(Part.SurfaceMat==Move.To)Part.SurfaceMat=Move.From;
@@ -8423,7 +8447,7 @@ bool AKKPreviewActor::TakeStagedLooks(FString& Error)
   if(W.Outlines.IsValidIndex(K)&&CookedRoleOutlines.IsValidIndex(Index)&&W.Outlines[K]&&CookedRoleOutlines[Index]&&W.Outlines[K]->Parent==CookedRoleOutlines[Index]->Parent)OKCopyLooks(CookedRoleOutlines[Index],W.Outlines[K],Were);
   FKKLoadedPart* Mine=Parts.FindByPredicate([Index](const auto& P){return P.SessionIndex==Index;});
   const FKKLoadedPart* New=W.Parts.FindByPredicate([K](const auto& P){return P.SessionIndex==K;});
-  if(Mine&&New){Were.Append({Mine->Texture,Mine->Overtex,Mine->Overtex2});Mine->Texture=New->Texture;Mine->Overtex=New->Overtex;Mine->Overtex2=New->Overtex2;Mine->OverColor=New->OverColor;Mine->LineColor=New->LineColor;Mine->ShadowColor=New->ShadowColor;}
+  if(Mine&&New){Were.Append({Mine->Texture,Mine->Overtex,Mine->Overtex2});Mine->Texture=New->Texture;Mine->Overtex=New->Overtex;Mine->Overtex2=New->Overtex2;Mine->OverColor=New->OverColor;Mine->LineColor=New->LineColor;Mine->ShadowColor=New->ShadowColor;Mine->Blend=New->Blend;Mine->ShaderKind=New->ShaderKind;}
  }
  for(UTexture2D* Texture:W.Textures)if(Texture)LoadedTextures.AddUnique(Texture);
  ForegroundFaceMaterials.RemoveAll([](const auto& M){return !M.IsValid();});ForegroundSeenComponents=-1;

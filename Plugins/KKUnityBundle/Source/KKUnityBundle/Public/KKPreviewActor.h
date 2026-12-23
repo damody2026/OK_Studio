@@ -578,7 +578,8 @@ public:
 	void TakeLiveKinds();
 	bool WearLiveKind(void* Kind,uint32 AskedFrame,double AskedAt);
 	bool ShowLiveFace(struct FOKLiveFaceDraw& Draw);
-	void ForLiveFaceMaterials(TFunctionRef<void(class UMaterialInstanceDynamic*,int32)> Visit);
+	// bNoHiddenOutlines: without the outlines she has but is not drawn with (another program draws none).
+	void ForLiveFaceMaterials(TFunctionRef<void(class UMaterialInstanceDynamic*,int32)> Visit,bool bNoHiddenOutlines=false);
 	TSharedPtr<struct FOKLiveFace> LiveFace;
 	UFUNCTION(BlueprintCallable, Category="Koikatsu|Expression")
 	bool SetIrisSmall(float Rate);

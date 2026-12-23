@@ -2422,7 +2422,9 @@ void UOKReaderScreen::BuildBaseCategories()
 								if(!Owner)return FString();
 								FString Signature=Owner->bModelLayout?TEXT("3d"):TEXT("none");
 								Signature+=TEXT("|")+(Owner->OpenedGameRoot.IsEmpty()?Owner->AppearanceRoot:Owner->OpenedGameRoot)
-									+FString::Printf(TEXT("|%d"),Owner->bAppearanceBusy);
+									// (Not while a look is only being written: nothing on the page follows it, and a page with a material open takes
+									// 0.7 s to build -- it was built three times for every setting, 2026-12-23.)
+									+FString::Printf(TEXT("|%d"),(Owner->bAppearanceBusy&&!Owner->bLooksWriting));
 								for(const TCHAR* Key:{TEXT("head"),TEXT("face_detail")})
 									if(const TSharedPtr<FJsonObject>* Current=Owner->AppearanceCurrent.Find(Key);Current&&Current->IsValid())
 									{
@@ -2433,8 +2435,8 @@ void UOKReaderScreen::BuildBaseCategories()
 											Signature+=TEXT("|")+Item;
 									}
 								if(!MakerFaceMaterialScope.IsEmpty())Signature+=TEXT("|")+TexturesSignature()+TEXT("|")+MakerMaterialName+
-									FString::Printf(TEXT("|%d|%d|%d|%d"),Owner->LoadGeneration,Owner->bAppearanceBusy,Owner->bPropertyBusy,Owner->bLoadInFlight);
-								Signature+=FString::Printf(TEXT("|p%d:%d:%d"),Owner->PropertyGeneration,Owner->EditorProperties.Num(),Owner->bPropertyBusy?1:0);
+									FString::Printf(TEXT("|%d|%d|%d|%d"),Owner->LoadGeneration,(Owner->bAppearanceBusy&&!Owner->bLooksWriting),(Owner->bPropertyBusy&&!Owner->bLooksWriting),Owner->bLoadInFlight);
+								Signature+=FString::Printf(TEXT("|p%d:%d:%d"),Owner->PropertyGeneration,Owner->EditorProperties.Num(),(Owner->bPropertyBusy&&!Owner->bLooksWriting)?1:0);
 								return Signature;
 							};
 						}
@@ -2449,7 +2451,7 @@ void UOKReaderScreen::BuildBaseCategories()
 							const FString Scope=Value.RightChop(15);
 							Out.Build=[this,Scope](UDreamWidget* Page){BuildMakerMaterialPage(Page,Scope);};
 							Out.Signature=[this,G](){return TexturesSignature()+MakerMaterialName+
-								FString::Printf(TEXT("|%d|%d|%d|%d"),G->LoadGeneration,G->bAppearanceBusy,G->bPropertyBusy,G->bLoadInFlight);};
+								FString::Printf(TEXT("|%d|%d|%d|%d"),G->LoadGeneration,(G->bAppearanceBusy&&!G->bLooksWriting),(G->bPropertyBusy&&!G->bLooksWriting),G->bLoadInFlight);};
 						}
 						else if(Value==TEXT("textures"))
 						{
@@ -2530,7 +2532,7 @@ void UOKReaderScreen::BuildBaseCategories()
 							FString Base=Signature?Signature():FString();
 							if(MakerFaceMaterialScope!=MaterialScope)return Base;
 							return Base+TEXT("|")+TexturesSignature()+TEXT("|")+MakerMaterialName+
-								FString::Printf(TEXT("|%d|%d|%d|%d|%d"),G->LoadGeneration,G->bAppearanceBusy,G->bPropertyBusy,G->bLoadInFlight,G->AccessorySlot);
+								FString::Printf(TEXT("|%d|%d|%d|%d|%d"),G->LoadGeneration,(G->bAppearanceBusy&&!G->bLooksWriting),(G->bPropertyBusy&&!G->bLooksWriting),G->bLoadInFlight,G->AccessorySlot);
 						};
 					}
 					bool bSkip=false;
@@ -5698,5 +5700,5 @@ static FAutoConsoleCommand GReaderScreenCommand(TEXT("ok.ReaderScreen"),
 			};
 			Walk(S,0);
 		}
-		Out.Logf(TEXT("%s tab=%s category=%s left_width=%.0f thumbs=%s busy=%s looks=%d notice=%s"),Done?TEXT("ok"):TEXT("failed"),*S->CurrentTab(),*S->CurrentCategory(),S->GetLeftWidth(),*S->ThumbState(),*S->BusyState(),S->GetController()&&S->GetController()->IsMakingLooks(),*S->NoticeState().Replace(TEXT("\n"),TEXT(" | ")));
+		Out.Logf(TEXT("%s tab=%s category=%s left_width=%.0f thumbs=%s busy=%s looks=%s notice=%s"),Done?TEXT("ok"):TEXT("failed"),*S->CurrentTab(),*S->CurrentCategory(),S->GetLeftWidth(),*S->ThumbState(),*S->BusyState(),S->GetController()?*S->GetController()->LooksState():TEXT("0"),*S->NoticeState().Replace(TEXT("\n"),TEXT(" | ")));
 	}));

@@ -1,7 +1,8 @@
 -- Which controls of the face pages load the character again?  Goal: none.
 --
 --   Tools\lua\lua.exe Tools\tests\reader_face_controls.lua [--sets classic,kk,kks] [--card <png>] [--lane faceui] [--out <report.md>]
---                                                          [--pages 痣,眉毛] [--reverse]
+--                                                          [--pages 痣,眉毛] [--reverse] [--low]
+--                                                          [--material body,face] [--game <installation>]
 --
 -- Starts its own reader (stopped at the end). On every page of 臉, everything a mouse reaches (`ok.ReaderScreen places`) is
 -- worked with the real mouse (ui_mouse, through Slate): a slider is dragged, anything else clicked, the page scrolled down as it
@@ -10,6 +11,8 @@
 --   looks   "OK looks shown": her materials or her head changed, the model stayed
 --   live    her face was drawn again in the frame of the drag, or her shape moved: nothing is logged
 -- Controls that open a file dialog or leave the page are named in the report as not worked, never counted as good.
+-- --material: the Material Editor pages of her body or face instead (opened from 臉 › 全体, in kk or kks), each program of the skin too.
+-- --low: as a PC with little memory (-OKLowMemory).
 -- --reverse: with `ok.Looks 0` the kinds and switches load: the run is right only when some do.
 local ok = require "ok"
 local proc, path, json = require "ok.proc", require "ok.path", ok.json
@@ -19,8 +22,9 @@ local card = path.abs(ok.args.value(arg, "--card", "Content/CharacterCards/Crowd
 local lane = ok.args.value(arg, "--lane", "faceui")
 local out = ok.args.value(arg, "--out", "Saved/Reports/reader-face-controls.md")
 local only = ok.args.value(arg, "--pages", "")
-local reverse = false
-for _, a in ipairs(arg) do if a == "--reverse" then reverse = true end end
+local material = ok.args.value(arg, "--material", "")
+local reverse, low = false, false
+for _, a in ipairs(arg) do if a == "--reverse" then reverse = true elseif a == "--low" then low = true end end
 
 local MCP = path.abs(ok.args.value(arg, "--mcp", "Tools/ok-game-mcp/target/release/ok-game-mcp.exe")):gsub("/", "\\")
 -- A half-transparent blue square, for the overlays.
@@ -41,12 +45,14 @@ do
   f:write("\137PNG\r\n\26\n" .. chunk("IHDR", (">I4I4BBBBB"):pack(side, side, 8, 6, 0, 0, 0)) .. chunk("IDAT", table.concat(body)) .. chunk("IEND", "")); f:close()
 end
 local pid
+local extra, game = low and { "-OKLowMemory" } or {}, ok.args.value(arg, "--game", "")
+if game ~= "" then extra[#extra + 1] = "-GameRoot=" .. game end  -- this start only, not the reader's setting
 local function call(tool, payload)
   local r = proc.run({ MCP, "call", tool, json.encode(payload) }, { capture = true, env = pid and { OK_GAME_PID = pid } or nil })
   return (r.stdout or "") .. (r.stderr or "")
 end
 local function exec(command) return (call("ui_exec", { command = command }):gsub("\\r", ""):gsub("\\n", "\n")) end
-local started = call("reader_launch", { lane = lane, no_build = true, card = card, card_directory = path.parent(card), width = 1600, height = 900 })
+local started = call("reader_launch", { lane = lane, no_build = true, card = card, card_directory = path.parent(card), width = 1600, height = 900, extra = extra })
 local log = started:match('"log"%s*:%s*"([^"]+)"')
 pid = started:match('"pid"%s*:%s*(%d+)')
 if not log then io.write("the reader did not start:\n" .. started .. "\n"); os.exit(1) end
@@ -57,7 +63,15 @@ local function size() local f = assert(io.open(log, "rb")); local n = f:seek("en
 local function since(at) local f = assert(io.open(log, "rb")); f:seek("set", at); local s = f:read("a") or ""; f:close(); return s end
 
 -- A file dialog holds the game until a person answers it; the others leave the page.
-local DIALOG = { "%.export$", "匯出", "汇出", "导出", "導出", "選擇圖", "选择图", "浏览", "瀏覽", "載入貼圖", "载入贴图" }
+local DIALOG = { "%.export$", "匯出", "汇出", "导出", "導出", "選擇圖", "选择图", "浏览", "瀏覽", "載入貼圖", "载入贴图", "指派" }
+-- Material Editor's page: what is put into a field before its 应用 is clicked (an unchanged value would show nothing).
+local function other_value(field)
+  if field:find("material.shader.", 1, true) then return "KKUSSalpha" end
+  if field:find("material.queue.", 1, true) then return "3100" end
+  if field:find("material.color.", 1, true) then return "0.9,0.3,0.4,1" end
+  if field:find("material.float.", 1, true) then return "0.35" end
+  if field:find("material.rename.", 1, true) then return "zz_other_name" end
+end
 local rows, failed, worked, skipped = {}, 0, 0, 0
 -- Written after every page: a run cut short still says what it saw.
 local function report()
@@ -82,12 +96,13 @@ local function settle(at)
       -- A write of the card that has not reached the log yet says so on the page.
       local state = exec("ok.ReaderScreen places __none__")
       if not state:find("busy=", 1, true) then error("the reader does not answer: a dialog, or it stopped") end
+      if (tonumber(state:match("last tick ([%d%.]+) s ago")) or 0) > 5 then error("the reader's window is not drawn (minimized, or covered by a full-screen one): nothing can be put on her") end
       if state:find("busy=%- looks=0") then
         -- What finished between the log read above and this answer.
         if not since(at):find("OK looks shown", 1, true) and not since(at):find("OK load3d card=", 1, true) then return "live", "" end
       end
     end
-    if began > 0 and i - began > 150 then return "stuck", text:sub(-200) end
+    if began > 0 and i - began > 150 then return "stuck", (exec("ok.ReaderScreen places __none__"):match("busy=.*looks=[^\n]*") or "") end
   end
   return "stuck", ""
 end
@@ -106,11 +121,23 @@ local function walk(ui)
   local pages = {}
   for _, c in ipairs((places("臉›"))) do local name = c.path:match("^臉›(.+)$"); if not name:find("›", 1, true) then pages[#pages + 1] = name end end
   io.write(("== %s: %d pages\n"):format(ui, #pages))
+  if material ~= "" then pages = {}; for m in material:gmatch("[^,]+") do pages[#pages + 1] = m end end
   for _, page in ipairs(pages) do if only == "" or ("," .. only .. ","):find("," .. page .. ",", 1, true) then
-    exec("ok.ReaderScreen sub " .. page); fs.sleep(1.5)
+    exec("ok.ReaderScreen sub " .. (material ~= "" and "全体" or page)); fs.sleep(1.5)
     -- (A page's group can be written another way than its button: 脸型, 臉型.)
     local prefix, done, tiles, before = "臉›", {}, 0, worked
-    for _, scroll in ipairs { 0, 0.25, 0.5, 0.75, 1 } do
+    local stops = { 0, 0.25, 0.5, 0.75, 1 }
+    if material ~= "" then
+      -- What the page has without the editor is the ordinary walk's.
+      for _, scroll in ipairs(stops) do exec("ok.ReaderScreen scroll " .. scroll); fs.sleep(0.3); for _, c in ipairs((places(prefix))) do done[c.path] = true end end
+      exec("ok.ReaderScreen press 臉›全体›maker.face.material." .. page); fs.sleep(3)
+      if page == "face" then
+        -- Her face itself, not the first of its list.
+        for i = 0, 40 do exec("ok.ReaderScreen set 臉›全体›material.active=" .. i); fs.sleep(0.7); if #places("臉›全体›material.renderer_state.cf_O_face.") > 0 then break end end
+      end
+      stops = {}; for i = 0, 40 do stops[#stops + 1] = i / 40 end
+    end
+    for _, scroll in ipairs(stops) do
       exec("ok.ReaderScreen scroll " .. scroll); fs.sleep(0.3)
       local again, last = true, ""
       while again do
@@ -135,7 +162,12 @@ local function walk(ui)
           for _, d in ipairs(DIALOG) do dialog = dialog or name:find(d) ~= nil end
           -- With a file named, an overlay's import asks no dialog.
           if name:find("^ksox%.%d+%.import$") then dialog = not exec("ok.ReaderScreen set " .. prefix .. group .. "›ksox.import_path=" .. overlay):find("^%s*{?.-ok tab=") end
-          if dialog then skipped = skipped + 1; note(ui, page, name, "-", "not worked: opens a file dialog")
+          local field = material ~= "" and name:match("^(.+)›应用$")
+          if field then for _, o in ipairs(list) do if o.path:find(prefix .. group .. "›" .. field .. "›", 1, true) and other_value(o.path) then exec("ok.ReaderScreen set " .. o.path .. "=" .. other_value(o.path)) end end
+          elseif name:find("^material%.rename.+%.apply$") or name:find("›material%.rename.+%.apply$") then exec("ok.ReaderScreen set " .. c.path:gsub("%.apply$", "") .. "=zz_other_name") end
+          if page == "body" and name:find("material.copy.", 1, true) then skipped = skipped + 1; note(ui, page, name, "-", "loads the model: a second surface over her body has to be built")
+          elseif name == "material.active" then -- another material of the page: not a setting
+          elseif dialog then skipped = skipped + 1; note(ui, page, name, "-", "not worked: opens a file dialog")
           elseif seen[c.path .. "›Slider"] or name:find("Input") or name:find("%.value$") then -- a caption, or the number beside a slider (the slider is worked)
           elseif tile and tiles >= 3 then
           else
@@ -155,7 +187,9 @@ local function walk(ui)
                 call("ui_mouse", { action = "drag", x = now.x - now.w // 6, y = now.y, to_x = now.x + now.w // 5, to_y = now.y })
                 how, detail = settle(at); now = select(2, places(c.path))[c.path]
               end
-              if now and now.at == c.at then how, detail = "untouched", "the drag did not move it from " .. c.at end
+              -- A grey has no hue to turn.
+              if now and now.at == c.at and c.path:find("props.hue", 1, true) then how, detail = "nothing loaded", "a grey"
+              elseif now and now.at == c.at then how, detail = "untouched", "the drag did not move it from " .. c.at end
             elseif how == "live" then
               how = "nothing loaded"
               -- A reset right after its slider was dragged has to move the slider back.

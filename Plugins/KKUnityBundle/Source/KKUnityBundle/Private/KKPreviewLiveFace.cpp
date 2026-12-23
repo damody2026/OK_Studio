@@ -161,15 +161,16 @@ static TSharedPtr<FOKLiveFaceDraw,ESPMode::ThreadSafe> StartDraw(FOKLiveFace& Li
 	return Draw;
 }
 
-void AKKPreviewActor::ForLiveFaceMaterials(TFunctionRef<void(UMaterialInstanceDynamic*,int32)> Visit)
+void AKKPreviewActor::ForLiveFaceMaterials(TFunctionRef<void(UMaterialInstanceDynamic*,int32)> Visit,bool bNoHiddenOutlines)
 {
+	const auto Hidden=[bNoHiddenOutlines](const UPrimitiveComponent* Mesh){return bNoHiddenOutlines&&Mesh&&!Mesh->IsVisible()&&Mesh->ComponentHasTag(TEXT("KKPreviewOutline"));};
 	TSet<UMaterialInstanceDynamic*> Seen;
 	auto One=[&](UMaterialInterface* Material,int32 Index){if(auto* M=Cast<UMaterialInstanceDynamic>(Material))if(!Seen.Contains(M)){Seen.Add(M);Visit(M,Index);}};
-	for(const auto* List:{&CookedRoleMaterials,&CookedRoleOutlines})for(int32 I=0;I<List->Num();++I)One((*List)[I].Get(),I);
+	for(const auto* List:{&CookedRoleMaterials,&CookedRoleOutlines})if(List==&CookedRoleMaterials||!bNoHiddenOutlines)for(int32 I=0;I<List->Num();++I)One((*List)[I].Get(),I);
 	for(const FKKLoadedPart& Part:Parts)One(Part.SurfaceMat.Get(),Part.SessionIndex);
 	TInlineComponentArray<UMeshComponent*> Meshes(this);
 	TMap<const UActorComponent*,int32> Of;
-	for(UMeshComponent* Mesh:Meshes)
+	for(UMeshComponent* Mesh:Meshes)if(!Hidden(Mesh))
 	{
 		int32 Index=INDEX_NONE;
 		for(const FName& Tag:Mesh->ComponentTags)
@@ -183,7 +184,7 @@ void AKKPreviewActor::ForLiveFaceMaterials(TFunctionRef<void(UMaterialInstanceDy
 	}
 	// A slot still showing its stand-in while shaders compile: the final material it will swap to, by its part's number. Those of
 	// C050.png are all in the lists above already (measured 2026-12-23); one that is in none of them is numbered here.
-	for(const FKKPreviewMaterialSlot& Slot:PendingPreviewMaterials){const int32* Index=Of.Find(Slot.Component);One(Slot.FinalMaterial.Get(),Index?*Index:INDEX_NONE);}
+	for(const FKKPreviewMaterialSlot& Slot:PendingPreviewMaterials)if(!Hidden(Slot.Component.Get())){const int32* Index=Of.Find(Slot.Component);One(Slot.FinalMaterial.Get(),Index?*Index:INDEX_NONE);}
 }
 
 bool AKKPreviewActor::PrepareLiveFace()
@@ -615,7 +616,7 @@ bool AKKPreviewActor::ReadLiveFace(TMap<FString,TArray<FColor>>& Pixels,TMap<FSt
 		for(const auto& Info:Infos){FLinearColor V;if(Own(Info.Name)&&M->GetVectorParameterValue(Info,V))Values.Add(Part+TEXT("/")+M->GetMaterial()->GetName()+TEXT("/")+Info.Name.ToString(),V);}
 		Infos.Reset();Ids.Reset();M->GetAllScalarParameterInfo(Infos,Ids);
 		for(const auto& Info:Infos){float V=0;if(Own(Info.Name)&&M->GetScalarParameterValue(Info,V))Values.Add(Part+TEXT("/")+M->GetMaterial()->GetName()+TEXT("/")+Info.Name.ToString(),FLinearColor(V,V,V,V));}
-	});
+	},true);
 	FlushRenderingCommands();
 	int32 Ours=0;
 	Pixels.Reserve(Textures.Num());

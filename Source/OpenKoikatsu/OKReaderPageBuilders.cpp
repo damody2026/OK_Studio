@@ -823,8 +823,7 @@ void UOKReaderScreen::BuildMakerMaterialPage(UDreamWidget* Page,const FString& S
 	auto Submit=[Weak,Selection,Outfit](TSharedPtr<FJsonObject> Edit)
 	{
 		if(!Weak.IsValid()||Weak->OutfitIndex!=Outfit||!Weak->Entries.IsValidIndex(Weak->SelectedIndex)||Weak->SelectedIndex!=Selection)return;
-		const FString Error=Weak->ApplyCardAction(TEXT("material_ui_apply"),{},
-			{{TEXT("change"),MakeShared<FJsonValueObject>(Edit)},{TEXT("raw_card"),MakeShared<FJsonValueBoolean>(!Weak->bIndependentCards)}});
+		const FString Error=Weak->ApplyMaterialEdit(Edit);
 		if(!Error.IsEmpty())Weak->ScreenNote(72,6.f,FColor::Orange,Error);
 	};
 	if(const TArray<TSharedPtr<FJsonValue>>* Disabled=nullptr;G->EditorMaterialCatalog->TryGetArrayField(TEXT("hidden_renderers"),Disabled))
