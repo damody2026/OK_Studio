@@ -412,6 +412,30 @@ pub unsafe extern "C" fn ok_thigh_jiggle(s:*mut OkSession,dt:f32,gain:f32,out_pa
     moves.len() as i32
 }
 #[no_mangle]
+pub unsafe extern "C" fn ok_squeeze_set(s:*mut OkSession,colliders:*const crate::squeeze::OkSqueezeCollider,n:u32,_params:*const crate::squeeze::OkSqueezeParams)->i32 {
+    // The header's contract; the solver is not in yet (Docs/SOFT_BODY_SQUEEZE_PLAN.md 11.5): nothing moves.
+    if sess_ref(s).is_none()||(n>0&&colliders.is_null()) {return -1;}
+    n as i32
+}
+#[no_mangle]
+pub unsafe extern "C" fn ok_squeeze_solve(s:*mut OkSession,dt:f32,out_part:*mut i32,out_idx:*mut u32,out_d:*mut f32,_max:u32,out_revision:*mut u32)->i32 {
+    if sess_ref(s).is_none()||out_part.is_null()||out_idx.is_null()||out_d.is_null()||out_revision.is_null()||!dt.is_finite() {return -1;}
+    *out_part=-1;*out_revision=0;
+    0
+}
+#[no_mangle]
+pub unsafe extern "C" fn ok_squeeze_stats(s:*mut OkSession,out:*mut crate::squeeze::OkSqueezeStats)->i32 {
+    let size=std::mem::size_of::<crate::squeeze::OkSqueezeStats>() as u32;
+    if sess_ref(s).is_none()||out.is_null()||(*out).struct_size<size {return -1;}
+    *out=crate::squeeze::OkSqueezeStats{struct_size:size,body_part:-1,..Default::default()};
+    1
+}
+#[no_mangle]
+pub unsafe extern "C" fn ok_squeeze_probe(s:*mut OkSession,region:i32,out9:*mut f32)->i32 {
+    if sess_ref(s).is_none()||out9.is_null()||!(0..crate::squeeze::REGIONS as i32).contains(&region) {return -1;}
+    0
+}
+#[no_mangle]
 pub unsafe extern "C" fn ok_thigh_jiggle_cloth(s:*mut OkSession,out_part:*mut u32,out_idx:*mut u32,out_d:*mut f32,max:u32)->i32 {
     // Her clothes' share of the jiggle (thigh_jiggle::cloth_moves): (part, vertex, move in the mesh's own space) for her
     // garments on her body skeleton; vertex u32::MAX marks a garment with its own rig to draw from its CPU vertices.

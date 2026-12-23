@@ -926,6 +926,74 @@ int32_t ok_mods_reindex(const char* library, const char* mods_dir, char* out, in
 /* When that index was built (meta.built_at_unix, seconds); 0 when it does not say, -1 when there is no database. */
 int64_t ok_mods_index_built_at(const char* library);
 
+/* ---- Squeeze: her soft tissue pressed by rigid colliders (Docs/SOFT_BODY_SQUEEZE_PLAN.md) ---- */
+
+/* The regions her body is cut into at open, from its bone weights. Phase 1 solves 0 and 1 only. */
+enum { OK_SQUEEZE_BUST_L=0, OK_SQUEEZE_BUST_R=1, OK_SQUEEZE_HIP_L=2, OK_SQUEEZE_HIP_R=3,
+       OK_SQUEEZE_BELLY=4, OK_SQUEEZE_THIGH_L=5, OK_SQUEEZE_THIGH_R=6, OK_SQUEEZE_REGIONS=8 };
+
+/* One rigid collider, kinematic: where the caller says it is, this frame. Her skeleton space, Unity metres.
+   kind 1, a rounded box: half = its half extents along its own x, y, z (its faces before rounding), radius the rounding
+   of its edges and corners (0 sharp). kind 2, a capsule: its segment runs along its own y, half[1] its half length,
+   radius its radius; half[0], half[2] unused. kind 0: skipped. */
+typedef struct OkSqueezeCollider {
+    int32_t kind;
+    int32_t id;          /* the caller's own tag */
+    float   center[3];
+    float   rot[4];      /* unit quaternion x, y, z, w: its own axes in her skeleton space */
+    float   half[3];
+    float   radius;
+} OkSqueezeCollider;     /* 52 bytes, no padding */
+
+/* volume_keep: the share of the dented volume that bulges out round the contact, 0..1 (0.9 when out of range).
+   softness: below 0, read off her card (bust softness, as ok_editor_body_physics sets it live); else 0..1.5.
+   friction: phase 2 (how far her skin is dragged along a sliding collider, 0..1); phase 1 ignores it. */
+typedef struct OkSqueezeParams {
+    float volume_keep;
+    float softness;
+    float friction;
+    float reserved[5];   /* zero */
+} OkSqueezeParams;       /* 32 bytes */
+
+/* What the last ok_squeeze_solve did. Lengths in metres, volumes in cubic metres, times in milliseconds. */
+typedef struct OkSqueezeStats {
+    uint32_t struct_size;            /* in: sizeof(OkSqueezeStats) of the caller; out: bytes written */
+    int32_t  body_part;              /* her body's session part index, -1 none */
+    uint32_t body_verts;             /* vertices of that part */
+    uint32_t colliders;              /* colliders set (kind != 0) */
+    uint32_t solves;                 /* ok_squeeze_solve calls that ran the solver, since open */
+    uint32_t revision;               /* goes up each time the moves handed out differ from the last ones */
+    uint32_t contact_verts;          /* skin vertices held on a collider's surface */
+    uint32_t moved_verts;            /* vertices in the moves handed out (each moved 50 micrometres or more) */
+    uint32_t region_verts[8];        /* vertices of each region (OK_SQUEEZE_*), 0 a region she has none of */
+    uint32_t region_moved[8];        /* of moved_verts, by region */
+    float    max_depth_m;            /* how deep the colliders reach under her posed skin before the solve */
+    float    max_move_m;             /* the longest move handed out */
+    float    residual_depth_m;       /* how deep they still reach after it (over cap_m only) */
+    float    cap_m;                  /* the thickest flesh of the regions in contact: no move is longer */
+    float    dent_volume_m3;         /* volume pressed in */
+    float    bulge_volume_m3;        /* volume pushed out round it */
+    float    region_volume_m3[8];    /* each region's volume now (cones from its anchor to its triangles) */
+    float    region_rest_m3[8];      /* the same with no moves, this pose */
+    float    prepare_ms;             /* cutting the regions, once per body */
+    float    solve_ms;               /* the last solve */
+} OkSqueezeStats;
+
+/* Her colliders from now on: replaces the whole list (copied; n 0 none), params NULL the defaults. Returns n, -1 bad input. */
+int32_t ok_squeeze_set(OkSession* s,const OkSqueezeCollider* colliders,uint32_t n,const OkSqueezeParams* params);
+/* Her skin's moves for the pose the session holds now, dt seconds on (phase 1 has no state: dt unused). Her body's
+   session part index in out_part; up to max (vertex index, then 6 floats: the move in the mesh's own space, Unity metres,
+   and the turn of its normal there), as ok_belly_wrap_deltas. Returns the count: 0 nothing moves (clear the set);
+   -2 no female body; -1 bad input. out_revision as OkSqueezeStats.revision: the same value as last time means the
+   same moves, nothing to draw again. By the thread that owns the session, the session idle (as ok_thigh_jiggle). */
+int32_t ok_squeeze_solve(OkSession* s,float dt,int32_t* out_part,uint32_t* out_idx,float* out_d,uint32_t max,uint32_t* out_revision);
+/* The last solve's numbers. Returns 1, -1 bad input (struct_size too small). */
+int32_t ok_squeeze_stats(OkSession* s,OkSqueezeStats* out);
+/* Where a region is in the pose the session holds now, no colliders needed: out9 = its apex (the vertex furthest out
+   along its own outward axis), that axis (unit), then its radius across the axis, its depth along it, and 0.
+   Her skeleton space, metres. Returns 1, 0 she has no such region, -1 bad input. */
+int32_t ok_squeeze_probe(OkSession* s,int32_t region,float* out9);
+
 #ifdef __cplusplus
 }
 #endif
