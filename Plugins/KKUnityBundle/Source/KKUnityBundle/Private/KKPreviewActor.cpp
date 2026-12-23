@@ -5390,15 +5390,17 @@ bool AKKPreviewActor::LoadDirectory(const FString& Dir, FString& OutError)
 void AKKPreviewActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	SetActorTickEnabled(false);StopWarmingKinds();
-    if(bPreserveSourceWorld&&StudioCam){StudioCam->Destroy();StudioCam=nullptr;}
     // Her camera goes with her: every card opened left one behind (125 after 120 cards, 2026-12-23). Not one another character
     // uses too (a pair shares one, a reload hands its on), nor the one being looked through: the next character's takes over
-    // before her old self goes, so that is the last one of all.
-    if(EndPlayReason==EEndPlayReason::Destroyed&&IsValid(StudioCam)&&GetWorld()){
+    // before her old self goes, so that is the last one of all. In the one-on-one (bPreserveSourceWorld) it goes even then: the
+    // scene ends her first and gives the view back after. Its pair's shared one stayed with neither before: the partner changed,
+    // and she was left without the camera she was seen through.
+    if(IsValid(StudioCam)&&GetWorld()&&(bPreserveSourceWorld||EndPlayReason==EEndPlayReason::Destroyed)){
         bool Wanted=false;
-        for(TActorIterator<AKKPreviewActor> It(GetWorld());It&&!Wanted;++It)Wanted=*It!=this&&It->StudioCam==StudioCam;
-        for(FConstPlayerControllerIterator It=GetWorld()->GetPlayerControllerIterator();It&&!Wanted;++It)Wanted=It->IsValid()&&(*It)->GetViewTarget()==StudioCam;
-        if(!Wanted){StudioCam->Destroy();StudioCam=nullptr;}
+        for(TActorIterator<AKKPreviewActor> It(GetWorld());It&&!Wanted;++It)Wanted=*It!=this&&!It->IsActorBeingDestroyed()&&It->StudioCam==StudioCam;
+        if(!bPreserveSourceWorld)for(FConstPlayerControllerIterator It=GetWorld()->GetPlayerControllerIterator();It&&!Wanted;++It)Wanted=It->IsValid()&&(*It)->GetViewTarget()==StudioCam;
+        if(!Wanted)StudioCam->Destroy();
+        StudioCam=nullptr;
     }
 	{TRACE_CPUPROFILER_EVENT_SCOPE(KK_PreviewDestroyParts);DestroyAllParts();}
 	{TRACE_CPUPROFILER_EVENT_SCOPE(KK_PreviewSessionClose);Session.Close();}

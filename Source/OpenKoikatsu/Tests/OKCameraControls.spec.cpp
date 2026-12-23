@@ -174,6 +174,10 @@ bool FOKCameraGoesWithHerTest::RunTest(const FString&){
  Alone->Destroy();TestFalse(TEXT("Her own camera goes with her"),IsValid(Own));
  One->Destroy();TestTrue(TEXT("A camera another character uses stays"),IsValid(Shared));
  Two->Destroy();TestFalse(TEXT("And goes with the last of them"),IsValid(Shared));
+ // The one-on-one's two (bPreserveSourceWorld). Reverse: end theirs whoever else uses it, as before.
+ auto* Pair=World->SpawnActor<ACameraActor>();auto* Girl=Her(Pair);auto* Partner=Her(Pair);Girl->bPreserveSourceWorld=Partner->bPreserveSourceWorld=true;
+ Partner->Destroy();TestTrue(TEXT("The one-on-one's partner goes, her camera stays"),IsValid(Pair));
+ Girl->Destroy();TestFalse(TEXT("And goes with her"),IsValid(Pair));
  World->DestroyWorld(false);GEngine->DestroyWorldContext(World);return !HasAnyErrors();
 }
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKCameraNativeTest,"OpenKoikatsu.Camera.NativePlayback",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)

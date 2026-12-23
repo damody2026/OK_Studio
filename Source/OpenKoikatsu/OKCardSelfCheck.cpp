@@ -87,7 +87,8 @@ void OKCardSelfCheck::Begin(UOKCharacterController* Reader,const FString& Card,c
 			const FString Before=Saved+OKReaderT(TEXT("reader.save.checking"));
 			if(Reader->InspectorText&&Reader->InspectorText->GetText().ToString().StartsWith(Before))
 				Reader->InspectorText->SetText(FText::FromString(Saved+(Outcome.IsEmpty()?FString():TEXT("\n")+Outcome)+Reader->InspectorText->GetText().ToString().Mid(Before.Len())));
-			if(Outcome.IsEmpty())return;
+			// Not looked at after all (a child who depends on her parents): the notice stops saying it is.
+			if(Outcome.IsEmpty()){if(!Saved.IsEmpty())Reader->ScreenNote(1,8.f,FColor::Green,Saved);return;}
 			// A notice of its own: the next save must not write over what this card lacks.
 			Reader->ScreenNote(bLacks?7101:7100,bLacks?60.f:6.f,bLacks?FColor::Red:Report.Contains(TEXT("\"opens\""))?FColor::Green:FColor::Yellow,Outcome);
 		});
