@@ -45,7 +45,7 @@ pub(crate) fn apply_clothes_emblems(
             got[i] = if textures[i].is_some() { "loaded" } else { "missing" };
         }
     }
-    let mut dropped = 0usize;
+    let (mut dropped, mut drawn) = (0usize, 0usize);
     meshes.retain_mut(|mesh| {
         let emblem = mesh.mat.as_ref().is_some_and(|mat| {
             mat.shader.to_ascii_lowercase().contains("main_clothes_emblem")
@@ -55,6 +55,7 @@ pub(crate) fn apply_clothes_emblems(
         let slot = usize::from(mesh.name.to_ascii_lowercase().contains("emblem_02"));
         if let Some(png) = textures[slot].as_ref() {
             mesh.texture_png = Some(png.clone());
+            drawn += 1;
             true
         } else {
             // The part goes away here, so the count belongs on the same line as the ids:
@@ -65,7 +66,7 @@ pub(crate) fn apply_clothes_emblems(
         }
     });
     crate::profile::line(format!(
-        "ok-extract: clothes emblem kind={clothes_kind} id1={} id2={} got1={} got2={} dropped={dropped}",
+        "ok-extract: clothes emblem kind={clothes_kind} id1={} id2={} got1={} got2={} dropped={dropped} drawn={drawn}",
         ids[0], ids[1], got[0], got[1]
     ));
 }
@@ -984,7 +985,8 @@ fn catalog_texture_rows_in(
     // **A card that names no mod for this id means the game's own item.** Every mod numbers its rows from its own 1 up,
     // so the mod list holds small ids too, and asked first it gave C033's lip 2 the `[ConQ] Lips 2` of a mod she never
     // named (2026-12-24; `face_detail_entry_for_property` already read it this way round).
-    if resolve.is_none() {
+    // `OK_MOD_ID_FIRST=1`: the order before 2026-12-24, for a comparison.
+    if resolve.is_none() && std::env::var_os("OK_MOD_ID_FIRST").is_none() {
         if let (Some(m), Some(v)) = (modded, original) {
             crate::profile::line(format!("ok-extract: catalog id shared cat={cat} id={id}: the card names no mod, so the \
                 game's own {} ({}), not {} ({})", v.name, v.main_ab, m.name, m.main_ab));
