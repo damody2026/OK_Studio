@@ -261,6 +261,7 @@ public:
 	int32 ColourDrag=0;	// 0 none, 1 the square, 2 the hue bar
 	bool bColourMouseWasDown=false;
 	void RefreshColourWindow();
+	void ListColourWindow(FOutputDevice& Out) const;	// ok.ReaderScreen colourwindow
 	void TickColourWindow();
 	// Where a page puts what belongs in the colour window (a colour's transparency): the window while it is open, else Page.
 	UDreamWidget* ColourRowsInto(UDreamWidget* Page) const{return ColourHost&&ColourWindow&&ColourWindow->GetShown()?ColourHost.Get():Page;}

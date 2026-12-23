@@ -328,6 +328,14 @@ public:
 	void ForLiveBodyMaterials(TFunctionRef<void(class UMaterialInstanceDynamic*,int32)> Visit,bool bHead=false);
 	bool ReadLiveBody(struct FOKLiveBodyRead& Out);	// tests
 	TSharedPtr<struct FOKLiveBody> LiveBody;
+	// Her hair's colours (KKPreviewLiveHair.cpp): any hair.parts.<slot>.<colour>.<channel>, shown at once where the material has
+	// them, a few frames later where a texture does. False, and nothing changed: only an open shows these on this hair.
+	bool SetLiveHair(const TArray<TPair<FString,float>>& Edits);
+	bool LiveHairFailed() const;
+	void TickLiveHair();
+	TSharedPtr<struct FOKLiveHair> LiveHair;
+	// Every material her wanted session parts are drawn with, or will be once their shaders are there; each once.
+	void ForPartMaterials(TFunctionRef<bool(int32)> Wanted,TFunctionRef<void(class UMaterialInstanceDynamic*,int32)> Visit);
  TMap<TWeakObjectPtr<UMaterialInstanceDynamic>, TPair<float, FLinearColor>> NippleBase;
  /** Parameter names the overrides name for one part (the editor graphs expose these as parameters). */
  TSet<FString> MaterialOverrideNames(int32 SessionIndex, const FString& PartRole, const FString& Material, const FString& SourceProperty) const;

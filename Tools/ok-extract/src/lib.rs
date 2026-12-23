@@ -30,6 +30,7 @@ mod face_create_source;
 mod early_pictures;
 mod live_face;
 mod looks;
+pub mod live_hair;
 mod face_create_gpu;
 mod dbone;
 pub mod px;

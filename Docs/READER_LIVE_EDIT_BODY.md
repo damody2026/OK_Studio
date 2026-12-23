@@ -23,14 +23,13 @@
 | 選單的「無」「隨機」「重置類型」 | 重開卡 | 即時（和點格子同一個入口） | 同上 |
 | 胸部柔軟度、重量的數字格 | 暫存，按「套用」後重開卡 | 即時，和上面兩條滑桿同步 | 物理 |
 | 「使用眉色」「使用髮色」 | 重開卡 | 即時 | 體毛顏色 |
-| 「將體毛顏色套用到頭髮及眉毛」（KK、KKS） | 重開卡 | **仍然重開卡**，約 0.9 秒 | 見下 |
+| 「將體毛顏色套用到頭髮及眉毛」（KK、KKS）；眉毛頁的「將眉色套用到頭髮及體毛」 | 重開卡 | 即時 | 頭髮的材質數值；烤進貼圖的那幾件重畫那一張（見「頭髮顏色」） |
 | Skin Overlays 頁：臉與身體的上層、下層，匯入與清除 | 重開卡 | 寫卡後重畫那一張，不重開 | 臉部或身體貼圖 |
 
 身體頁沒有「身體替換」（UncensorSelector）的控制，所以沒有會換身體網格的項目。
 
 ### 還要重開卡的，與原因
 
-- **將體毛顏色套用到頭髮及眉毛**：它改的是全部頭髮的底色、漸層。頭髮（和跟著髮色的髮飾）有的把顏色放在材質，有的開卡時就烤進貼圖，現在沒有留下「哪個部件用哪個髮色」的記錄，改顏色只能重開。要即時得先做頭髮顏色的即時編輯，那是頭髮頁的事。
 - **mod 改過身體貼圖（`material.post_texture`）的卡**：貼圖類走重開卡，因為要讓那個 mod 再處理一次。
 - **帶 `okPv` 快照的舊式獨立卡**：開出來的貼圖已經是成品，沒有合成的輸入。
 - **卡片在另一個遊戲目錄、點的又是模組款式**：同臉部，重開後她未必有那個模組。
@@ -42,6 +41,15 @@
 - `UOKCharacterController::TryLivePick`（和臉部共用）→ `AKKPreviewActor::PickLiveBody` → `appearance/live_body_kind.rs`（讀這一款）→ `LiveBody::pick`（換上）。存檔是同一個請求的 `picks`；位置預設另外把四個數字寫成明確的值，因為再選回卡片原本的預設時，寫卡那段不會寫數字。
 - 彩繪在開卡時透明度是 0：開卡不讀看不見的彩繪。第一次拉起來時先讀圖（`WakeLivePaint`），不重開。
 - 覆蓋圖：`TryLiveOverlays`。新卡寫好後，身體與臉各自比對覆蓋圖的長度和檢查碼，變了的重畫。臉的下層要從沒有覆蓋的底圖重疊，所以開卡時多留一份（`face_create_source::Bare`）。眼睛類（5～10、20、30）不在這裡。
+## 頭髮顏色
+
+`AKKPreviewActor::SetLiveHair`（`KKPreviewLiveHair.cpp`）收任何 `hair.parts.<0～3>.<底色|根部|髮梢|輪廓|光澤>.<通道>`，誰都可以叫；現在只有體毛與眉毛頁的按鈕在用，頭髮頁還沒接。
+
+- 髮色有兩種去處：寫進材質（`_Color`～`_Color3`、`_LineColor`、`_GlossColor`），或開卡時烤進貼圖。**上色的那段程式自己記下來**（`live_hair.rs` 的 `mark`、`baked`），開卡最後收到部件上（`SessionPart::dye`）；不從結果反推，因為兩個顏色剛好一樣時分不出來。
+- 烤進貼圖的，用留下的原圖與遮罩、同一支函式重畫，在背景畫，畫好就換。
+- Material Editor 蓋過的顏色不跟著動，和重新開卡一樣。全部髮件都被蓋過的卡（C000、C090、`KK_384915`），按了畫面不變，也不重開。
+- 說不出顏色來源的髮件、染過或用 HairDeck 的頭髮、顏色寫死在材質圖裡的髮件：整組照舊重開卡，log 寫 `OK live hair: opened again (原因)`。最後一種目前只有輪廓與光澤色會遇到，上面兩個按鈕不改這兩色。
+
 ## 怎麼做到和重新開卡一樣
 
 身體貼圖是開卡時我們自己合成的：底圖 → 皮膚覆蓋層（KSOX）→ 膚色／副色／彩繪／指甲 → 上層覆蓋層。
@@ -63,6 +71,10 @@
 - `cargo test --release --lib a_kind_picked_live_is_the_card_opened_again -- --ignored`：每種款式選幾個，和寫好再開的卡比貼圖、取樣、數值；`OK_LIVE_REVERSE=1` 是反面。`a_skin_overlay_changed_live_is_the_card_opened_again` 比四種覆蓋圖的放上與清除。
 - `Tools\lua\lua.exe Tools\tests\reader_body_sweep.lua --card <png> --png <圖>`：用 `ok.ReaderSweep` 把身體每一頁的**真實控制**逐項操作一次，列出哪些重開卡、哪些只是暫存或被拒絕，最後重開卡比貼圖與數值；`--out` 輸出表格。每個選單只點前 3 格，其餘計數。`--reverse`（`ok.LiveBody.Off 1`）必須抓到重開。
 
+- `cargo test --release --lib hair_coloured_live_is_the_card_opened_with_it -- --ignored`：每一頂頭髮的五個顏色都改，和寫好再開的卡比材質、貼圖與畫出來的值；`OK_LIVE_REVERSE=1` 是反面。
+- `Tools\lua\lua.exe Tools\tests\reader_live_hair_smoke.lua --cards <png,…> [--sets kk,kks,classic]`：按體毛、眉毛頁的兩個按鈕，再單改幾個髮色，和重新開卡比；`--reverse` 必須失敗。
+- `Tools\lua\lua.exe Tools\tests\reader_live_clothes_smoke.lua --card <png>`：換服裝套、換一件衣服之後再改皮膚，和重新開卡比；`--reverse` 必須失敗。
+- `Tools\lua\lua.exe Tools\tests\reader_body_mouse.lua [--sets …] [--pages …]`：真實滑鼠，每頁滑桿、顏色、格子、按鈕各一；位置來自 `ok.ReaderScreen places` 與 `colourwindow`。
 - `Tools\lua\lua.exe Tools\tests\reader_live_early_smoke.lua --card <png>`：角色剛開出來、材質還是替身時就改值，材質到齊後和重新開卡比（`ok.HoldStandIns`、`ok.LiveBody early`）；`--reverse` 必須失敗。
 - 照抄身體材質的衣服（`ChaCopyBodyMaterial`，過膝襪口的皮膚）跟著身體一起換：`SessionPart::draws_body`。對照用 `KK_384915`、`Faelynn`。
 
@@ -96,7 +108,7 @@
 | Skin Overlays | — | 15 即時 | 15 即時 |
 | 身體全部形狀 | — | 132 即時 | 132 即時 |
 
-KK 與 KKS 的 3 項都在體毛頁：「將體毛顏色套用到頭髮及眉毛」要重開，之後同一頁的「使用眉色」「使用髮色」因為屬性列沒重讀也跟著重開（單獨按都是即時）。三套最後重新開卡，貼圖差 0、材質數值差 0。沒算進去：匯出檔案的按鈕、搜尋欄、Material Editor 視窗；選單每種點 3 格，其餘同一種控制只計數。
+KK 與 KKS 的 3 項都在體毛頁（同一天稍後已改成即時，見下一節）：「將體毛顏色套用到頭髮及眉毛」要重開，之後同一頁的「使用眉色」「使用髮色」因為屬性列沒重讀也跟著重開（單獨按都是即時）。三套最後重新開卡，貼圖差 0、材質數值差 0。沒算進去：匯出檔案的按鈕、搜尋欄、Material Editor 視窗；選單每種點 3 格，其餘同一種控制只計數。
 ### 2026-12-22 的結果
 
 | 量什麼 | 結果 |

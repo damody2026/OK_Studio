@@ -7,6 +7,7 @@
 // （2026-12-18 查出來）。現在兩條路都呼叫這裡的同一份，就不會再有一條路上有、另一條沒有。
 // 守門：`Tools/tests/test_reader_builtin_pages_described.lua`（手寫那條有的頁，兩份頁面檔要描述得出來）。
 #include "OKReaderScreen.h"
+#include "Core/Components/DreamCanvas.h"
 #include "OKReaderText.h"
 #include "Dom/JsonObject.h"
 #include "OKCharacterController.h"
@@ -308,6 +309,20 @@ void UOKReaderScreen::RefreshColourWindow()
 		ColourHueMark->SetAnchoredPosition(FVector2D(At.X+ColourHue->GetWidth()*.5f,At.Y-Hsv.R/360.f*ColourHue->GetHeight()));
 	}
 	if(UOKDreamControl* Hex=ColourHexInput.Get();Hex&&Hex->Input)Hex->Input->SetText(TEXT("#")+Now.ToHex().Left(6));
+}
+
+void UOKReaderScreen::ListColourWindow(FOutputDevice& Out) const
+{
+	UDreamCanvas* Canvas=GetRootCanvas();
+	if(!Canvas||!ColourWindow||!ColourWindow->GetShown()||!ColourSquare||!ColourHue)return;
+	const FMatrix View=Canvas->GetViewProjectionMatrix();const FVector2D Size(Canvas->GetViewportSize());
+	for(const UDreamWidget* W:{ColourSquare.Get(),ColourHue.Get()})
+	{
+		FBox2D Box(ForceInit);
+		for(const FVector2D& P:{W->GetLocalSpaceLeftBottomPoint(),W->GetLocalSpaceRightTopPoint()})
+		{FVector2D At;if(UDreamCanvas::ProjectWorldToScreenWithViewProjectionMatrix(View,Size,W->GetWorldTransform().TransformPosition(FVector(0,P.X,P.Y)),At))Box+=FVector2D(At.X,Size.Y-At.Y);}
+		if(Box.bIsValid)Out.Logf(TEXT("%s %.0f %.0f %.0f %.0f"),W==ColourSquare?TEXT("SQUARE"):TEXT("HUE"),Box.GetCenter().X,Box.GetCenter().Y,Box.GetSize().X,Box.GetSize().Y);
+	}
 }
 
 // Pressing the square or the hue bar and dragging picks the colour, as the original's do: the marks follow the pointer, and

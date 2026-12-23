@@ -1867,6 +1867,8 @@ pub(crate) fn color_accessory_meshes(
             }
             _ => {}
         }
+        // Which of these are her hair's (live_hair.rs): `_Color`.. `_Color3`, the outline, the gloss.
+        let mut hairs: [Option<usize>; 5] = if role == 3 { [Some(1), Some(1), Some(1), None, None] } else { [None; 5] };
         // 2. HairAccessoryCustomizer.UpdateAccessory (postfix, so it wins).
         if let Some(info) = hac {
             if in_custom_hair {
@@ -1874,6 +1876,7 @@ pub(crate) fn color_accessory_meshes(
                     cols[0] = hair0.color;
                     cols[1] = hair0.start_color;
                     cols[2] = hair0.end_color;
+                    hairs = [Some(0), Some(1), Some(2), Some(3), Some(4)];
                 }
                 // HairAccessoryCustomizer.UpdateAccessory writes the hair
                 // outline colour after ChangeAccessoryColor. The authored
@@ -1889,6 +1892,7 @@ pub(crate) fn color_accessory_meshes(
                 cols[0] = info.accessory_color;
                 cols[1] = info.accessory_color;
                 cols[2] = info.accessory_color;
+                hairs[..3].fill(None);
             }
         }
         // **Where a hair accessory's colour actually comes from** (2026-12-17): the card writes one colour, the
@@ -1911,8 +1915,10 @@ pub(crate) fn color_accessory_meshes(
         for (i, key) in color_key.iter().enumerate() {
             if let Some(c) = me_shader_color(card, outfit, property, &m, key) {
                 cols[i] = c;
+                hairs[i] = None;
             }
         }
+        crate::live_hair::mark(&mut m, 0, hairs);
         if let Some(c) = me_shader_color(card, outfit, property, &m, "_LineColor") {
             set_material_color(&mut m, "_LineColor", c);
         }
@@ -2037,6 +2043,8 @@ pub(crate) fn color_accessory_meshes(
             m.texture_png = bake_accessory_glass_color(png, cols[3]);
             return Some(m);
         }
+        // From here on the colours are in the texture, or nowhere: not in the material.
+        crate::live_hair::mark(&mut m, 0, [None, None, None, hairs[3], hairs[4]]);
         let Some(png) = m.texture_png.clone() else {
             return Some(m);
         };
@@ -2080,6 +2088,11 @@ pub(crate) fn color_accessory_meshes(
             );
         }
         if let Some(t) = tinted {
+            // (rendAlpha's is its own colour)
+            if role != 2 && hairs[..3].iter().any(Option::is_some) {
+                let by_hair = is_native_hair_shader(&shader) || m.hair_shader_hint;
+                crate::live_hair::baked(&mut m, &t, &png, bake_mask, std::array::from_fn(|i| hairs[i].map(|f| (0, f)).ok_or(cols[i])), by_hair);
+            }
             m.texture_png = Some(t);
         }
         scale_studio_item_alpha(&mut m,&shader);

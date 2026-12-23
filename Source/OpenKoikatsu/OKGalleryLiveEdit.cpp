@@ -50,10 +50,18 @@ bool UOKCharacterController::TryLiveEdit(const FString& Key,double Value,bool bF
 bool UOKCharacterController::TryLiveEdits(const TArray<TPair<FString,double>>& Edits,bool bFinal)
 {
 	if(Edits.IsEmpty()||!CanLiveEdit())return false;
+	// Her hair first and at once: all of its colours are one look at her materials, and it says no before anything is changed.
+	TArray<TPair<FString,float>> Hair;
+	for(const auto& Edit:Edits)if(Edit.Key.StartsWith(TEXT("hair.")))Hair.Emplace(Edit.Key,static_cast<float>(Edit.Value));
+	if(Hair.Num()&&!PreviewActor->SetLiveHair(Hair))
+	{
+		for(const auto& Taken:Edits)LiveUnsaved.Remove(Taken.Key);
+		return false;
+	}
 	for(const auto& Edit:Edits)
 	{
 		const bool bShown=Edit.Key.StartsWith(TEXT("face."))?LiveFaceEdit(Edit.Key,Edit.Value,bFinal)
-			:Edit.Key.StartsWith(TEXT("body."))?LiveBodyEdit(Edit.Key,Edit.Value,bFinal):false;
+			:Edit.Key.StartsWith(TEXT("body."))?LiveBodyEdit(Edit.Key,Edit.Value,bFinal):Edit.Key.StartsWith(TEXT("hair."));
 		if(!bShown)
 		{
 			// The caller writes the whole edit the old way: what this call took is in it, so it is not saved twice.
@@ -188,7 +196,7 @@ void UOKCharacterController::TickLiveEdit()
 	TickLooks();
 	TickMaterialEdits();
 	// A texture that could not be drawn (the GPU was lost): what was moved is saved, and she is opened again as before.
-	if(IsValid(PreviewActor)&&(PreviewActor->LiveFaceFailed()||PreviewActor->LiveBodyFailed())&&LiveFailedOn.Get()!=PreviewActor)
+	if(IsValid(PreviewActor)&&(PreviewActor->LiveFaceFailed()||PreviewActor->LiveBodyFailed()||PreviewActor->LiveHairFailed())&&LiveFailedOn.Get()!=PreviewActor)
 	{
 		LiveFailedOn=PreviewActor;
 		const auto Again=[](UOKCharacterController* G,const FString&){G->OnLoad3D();};

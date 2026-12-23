@@ -111,12 +111,28 @@ struct FOKLiveBody
 
 void OKKeepLiveBodies(bool bKeep){ok_live_body_keep(bKeep?1:0);}
 
+void OKSendLiveShown(uint32 Asked,double AskedAt,const TCHAR* What);
 static void SendShown(FOKLiveBody& Live,uint32 Asked,double AskedAt,const TCHAR* What)
 {
+	++Live.Serial;OKSendLiveShown(Asked,AskedAt,What);
+}
+void OKSendLiveShown(uint32 Asked,double AskedAt,const TCHAR* What)
+{
 	static uint32 Edits=0;	// over every character: the next one's first edit must not be numbered as the last one's
-	++Live.Serial;FShownBody Shown;Shown.Serial=++Edits;Shown.Asked=Asked;Shown.AskedAt=AskedAt;Shown.What=What;
+	FShownBody Shown;Shown.Serial=++Edits;Shown.Asked=Asked;Shown.AskedAt=AskedAt;Shown.What=What;
 	ENQUEUE_RENDER_COMMAND(OKLiveBodyShown)([Shown](FRHICommandListImmediate&){GBodySent=Shown;});
 }
+
+static void WatchLiveFrames()
+{
+	if(GLiveBodyView)return;
+	GLiveBodyView=FSceneViewExtensions::NewExtension<FLiveBodyView>();
+	FCoreDelegates::OnEndFrame.AddLambda([](){++GBodyFrames;});
+}
+// For her hair (KKPreviewLiveHair.cpp): the same switches, the same report of the frame an edit is seen in.
+bool OKLiveBodyOff(){return CVarLiveBodyOff.GetValueOnGameThread()!=0;}
+bool OKLiveBodyHold(){return CVarLiveBodyHold.GetValueOnGameThread()!=0;}
+uint32 OKLiveFrame(){WatchLiveFrames();return GBodyFrames;}
 
 static TSharedPtr<FOKLiveBodyDraw,ESPMode::ThreadSafe> StartBodyDraw(const TSharedPtr<FOKLiveBodyHandle,ESPMode::ThreadSafe>& Handle,int32 Texture,bool bPng)
 {
@@ -150,11 +166,18 @@ void AKKPreviewActor::ForLiveBodyMaterials(TFunctionRef<void(UMaterialInstanceDy
 	{
 		if(LiveBody->PartAt(Index)!=INDEX_NONE)return true;
 		if(!bHead)return false;
+		if(char Name[32];true){float V[4];if(ok_session_live_hair_value(LiveBody->Of,Index,0,Name,V))return true;}	// (bHead: the tests' reading, all of her that edits reach)
+		if(void* Texture=ok_session_live_hair_texture(LiveBody->Of,Index)){ok_live_hair_free(Texture);return true;}
 		if(const bool* Known=Head.Find(Index))return *Known;
 		OkMeshView View{};bool bIs=false;
 		if(Session.PartAt(Index,View)&&View.name)for(const char* Name:{"cf_O_face","cf_O_eyeline_kage","cf_O_eyeline","cf_O_mayuge"})bIs|=FCStringAnsi::Stricmp(View.name,Name)==0;
 		return Head.Add(Index,bIs);
 	};
+	ForPartMaterials([&](int32 Index){return Wanted(Index);},Visit);
+}
+
+void AKKPreviewActor::ForPartMaterials(TFunctionRef<bool(int32)> Wanted,TFunctionRef<void(UMaterialInstanceDynamic*,int32)> Visit)
+{
 	TSet<UMaterialInstanceDynamic*> Seen;
 	auto One=[&](UMaterialInterface* Material,int32 Index)
 	{
@@ -174,6 +197,8 @@ void AKKPreviewActor::ForLiveBodyMaterials(TFunctionRef<void(UMaterialInstanceDy
 			if(Name.StartsWith(TEXT("KKSessionPart_"))){Index=FCString::Atoi(*Name.Mid(14));break;}
 			if(Name.StartsWith(TEXT("KKMorphPart_"))){Index=FCString::Atoi(*Name.Mid(12));break;}
 		}
+		// Hair drawn as a plain mesh has no tag: whose it is stands in the list of parts.
+		if(Index==INDEX_NONE)for(const FKKLoadedPart& Part:Parts)if(Part.Comp==Mesh){Index=Part.SessionIndex;break;}
 		Of.Add(Mesh,Index);
 		for(int32 Slot=0;Slot<Mesh->GetNumMaterials();++Slot)One(Mesh->GetMaterial(Slot),Index);
 	}
@@ -224,11 +249,7 @@ bool AKKPreviewActor::PrepareLiveBody()
 		return false;
 	}
 	LiveBody->bFailed=false;
-	if(!GLiveBodyView)
-	{
-		GLiveBodyView=FSceneViewExtensions::NewExtension<FLiveBodyView>();
-		FCoreDelegates::OnEndFrame.AddLambda([](){++GBodyFrames;});
-	}
+	WatchLiveFrames();
 	LiveBody->FrameEnd=FCoreDelegates::OnEndFrame.AddWeakLambda(this,[this](){if(LiveBody)StartLiveBody();});
 	// Drawn once as it is: the inputs are decoded and our texture is in the materials before the first drag.
 	for(int32 I=0;I<LiveBody->Textures.Num();++I){LiveBody->Textures[I].bWarm=true;LiveBody->Textures[I].Drawing=StartBodyDraw(LiveBody->Handle,I,false);}
@@ -548,13 +569,15 @@ bool AKKPreviewActor::ReadLiveBody(FOKLiveBodyRead& Out)
 	ForLiveBodyMaterials([&](UMaterialInstanceDynamic* M,int32 Index)
 	{
 		OkMeshView View{};
-		const FString Part=FString::Printf(TEXT("%s#%d/%s"),Session.PartAt(Index,View)&&View.name?UTF8_TO_TCHAR(View.name):TEXT("?"),Index,*GetNameSafe(M->Parent));
+		const FString Part=FString::Printf(TEXT("%s#%d/%s"),Session.PartAt(Index,View)&&View.name?UTF8_TO_TCHAR(View.name):TEXT("?"),Index,
+			// (A graph made for this open is numbered: another number the next time.)
+			M->Parent&&M->Parent->GetOutermost()==GetTransientPackage()?TEXT("made"):*GetNameSafe(M->Parent));
 		TArray<FMaterialParameterInfo> Infos;TArray<FGuid> Ids;
 		M->GetAllScalarParameterInfo(Infos,Ids);
 		// (Not the stencil number: every actor is given the next one.)
 		for(const auto& Info:Infos){float V=0;if(Info.Name!=TEXT("__OK_ForegroundStencil")&&M->GetScalarParameterValue(Info,V))Out.Values.Add(Part+TEXT(" ")+Info.Name.ToString(),FLinearColor(V,0,0,0));}
 		Infos.Reset();Ids.Reset();M->GetAllVectorParameterInfo(Infos,Ids);
-		// (Nor where her head is and looks this instant: that is the pose's.)
+		// (Nor where her head is and looks this instant, that is the pose's.)
 		for(const auto& Info:Infos){FLinearColor V;if(!Info.Name.ToString().StartsWith(TEXT("__OK_FaceFlat"))&&M->GetVectorParameterValue(Info,V))Out.Values.Add(Part+TEXT(" ")+Info.Name.ToString(),V);}
 		UTexture* Main=nullptr;
 		for(const FName& Name:BodyMainNames)if(M->GetTextureParameterValue(FMaterialParameterInfo(Name),Main)&&Cast<UTexture2D>(Main))break;

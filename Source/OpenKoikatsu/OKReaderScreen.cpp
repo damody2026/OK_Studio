@@ -5605,6 +5605,8 @@ static FAutoConsoleCommand GReaderScreenCommand(TEXT("ok.ReaderScreen"),
 			if(Value.IsEmpty())return;
 		}
 		else if(Verb==TEXT("pagefit"))Out.Log(S->PageFit());
+		// "colourwindow": where the colour window's square and hue bar are, as "places" says of controls; neither is one.
+		else if(Verb==TEXT("colourwindow"))S->ListColourWindow(Out);
 		else if(Verb==TEXT("pictures"))Out.Log(S->DescribePictures());
 		else if(Verb==TEXT("makerpreview"))Out.Log(S->DescribeMakerPreview());
 		// "flick <frames> <page every>": frame times with the picker left alone, scrolled up and down as fast as a hand does,

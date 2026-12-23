@@ -846,6 +846,19 @@ int32_t ok_live_body_textures(const void* body);
 int32_t ok_live_body_draw(const void* body, int32_t texture, int32_t png,
     void (*take)(void* user, const uint8_t* bytes, int64_t length, int32_t width, int32_t height), void* user);
 int32_t ok_live_body_part(const void* body, int32_t i, int32_t* texture);
+/* Her hair's colours shown without an open (live_hair.rs). _set: count keys hair.parts.<slot>.<baseColor|startColor|endColor|
+   outlineColor|glossColor>.<channel>, 0, or -1 with nothing changed (err: why). _value: material colour i of a session part that
+   is a colour of her hair, 1 or 0 past the last (name 32 bytes, value 4 floats). _texture: a part's texture that has the colours
+   in it (null: none), drawn on any thread with ok_live_hair_draw (PNG), freed with ok_live_hair_free. ok_session_store_live_hair:
+   the session keeps the values (png null) or the drawn texture of a part. ok_live_colour_shift: the HSV value moved by by. */
+int32_t ok_session_live_hair_set(const OkSession* s, const char* const* keys, const float* values, int32_t count, char* err, int32_t cap);
+void ok_session_live_hair_undo(const OkSession* s);	/* the last _set, before anything was shown of it */
+int32_t ok_session_live_hair_value(const OkSession* s, int32_t part, int32_t i, char* name, float* value);
+void* ok_session_live_hair_texture(const OkSession* s, int32_t part);
+int32_t ok_live_hair_draw(const void* texture, void (*take)(void* user, const uint8_t* bytes, int64_t length), void* user);
+void ok_live_hair_free(void* texture);
+void ok_session_store_live_hair(OkSession* s, int32_t part, const uint8_t* png, int64_t length);
+void ok_live_colour_shift(double* rgb, double by);
 /* The session part of garment i that is drawn with the body's own material (as part 0 of the above); -1 past the last.
    Changes with her clothes. */
 int32_t ok_session_live_body_copy(const OkSession* s, int32_t i);

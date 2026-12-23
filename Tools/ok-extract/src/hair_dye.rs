@@ -54,6 +54,7 @@ fn recolor(png: &[u8], target: [f32; 3]) -> Option<Vec<u8>> {
 /// The colour a dyed card carries, on its hair (nothing for any other card).
 pub fn apply(s: &mut OkSession, card: &[u8]) {
     let Some(&[r, g, b]) = crate::oklib::png_chunk(card, CHUNK).and_then(|c| <&[u8; 3]>::try_from(c).ok()) else { return };
+    crate::live_hair::other_hair(s);
     let target = [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0];
     let srgb_close = |c: [f32; 4]| (0..3).all(|i| (c[i] - target[i]).abs() < 0.02);
     // Hair the game tints (its `_Color` is the dye already): the texture only loses the colour painted into it.

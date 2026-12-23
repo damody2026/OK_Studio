@@ -331,6 +331,8 @@ impl<'a, 's> PushCtx<'a, 's> {
                 // left the prefab's own `_Color` (C095 / 023 outfit 7 `U_Char4`: brown) for that program to draw.
                 crate::profile::line(format!("ok-extract: hair colours into the material of an ME main_item_studio hair part={} cols={hair_color:?}", mesh.name));
             }
+            // Her own hair, not an ornament: which of the four (its colours go on being hers, live_hair.rs).
+            let own_hair = self.category_no.filter(|c| hair_like && (101..=104).contains(c)).map(|c| (c - 101) as usize);
             if source_program || is_kkuts || allow_me_color || native_hair_color || is_glasses || (me_studio_hair && hair_like) {
                 // Both shader families sample the original full-resolution mask;
                 // glasses shaders likewise consume raw _Color.._Color4 directly.
@@ -339,6 +341,7 @@ impl<'a, 's> PushCtx<'a, 's> {
                         for (key, color) in ["_Color", "_Color2", "_Color3"].iter().zip(cols.iter()) {
                             set_material_color(&mut mesh, key, *color);
                         }
+                        if let Some(slot) = own_hair { crate::live_hair::mark(&mut mesh, slot, [Some(0), Some(1), Some(2), Some(3), Some(4)]); }
                     }
                     if mesh.texture_png.is_none() && !is_glasses {
                         mesh.texture_png = crate::unity::solid_png([1.0; 4], 8, 8);
@@ -362,6 +365,11 @@ impl<'a, 's> PushCtx<'a, 's> {
                             cols[1],
                             cols[2],
                         ) {
+                            if let Some(slot) = own_hair {
+                                let (main, mask) = (png.to_vec(), mesh.color_mask_png.clone());
+                                crate::live_hair::baked(&mut mesh, &tinted, &main, mask.as_deref(), std::array::from_fn(|f| Ok((slot, f))), true);
+                                crate::live_hair::mark(&mut mesh, slot, [None, None, None, Some(3), Some(4)]);
+                            }
                             mesh.texture_png = Some(tinted);
                         }
                     } else {
@@ -443,7 +451,7 @@ impl<'a, 's> PushCtx<'a, 's> {
                 // because UE sends (u,1-v) for the native mesh UVs.
                 if me_maintex(me_tex, outfit, role, property.as_deref(), &mesh).is_none() {
                     if let Some(png) = mesh.texture_png.take() {
-                        mesh.texture_png = Some(flip_png_v(&png).unwrap_or(png));
+                        mesh.texture_png = Some(match flip_png_v(&png) { Some(out) => { crate::live_hair::turned(&mut mesh); out } None => png });
                     }
                 }
                 let flip: [bool; 4] = ["detailmask", "linemask", "alphamask", "normalmap"]

@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 /// Unity's `Color.RGBToHSV` / `Color.HSVToRGB` for the one thing the editor does with them: keep hue and saturation,
 /// move value. Writing it as "scale the channels" (what `properties::restyle` does for the street's salon) gives a
 /// different colour as soon as the hue is not grey, which is why this is here rather than reusing that.
-fn shift_value(rgb: [f64; 3], by: f64) -> [f64; 3] {
+pub(crate) fn shift_value(rgb: [f64; 3], by: f64) -> [f64; 3] {
     let (r, g, b) = (rgb[0], rgb[1], rgb[2]);
     let max = r.max(g).max(b);
     let min = r.min(g).min(b);
