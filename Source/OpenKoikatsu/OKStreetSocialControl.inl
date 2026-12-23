@@ -228,8 +228,8 @@ void AOKStreetSocialScene::StartControlServer(){
   if(Label.IsEmpty()||Label.StartsWith(TEXT("@"))){OKControlReply(Done,OKControlResult(false,TEXT("a plain button label is required")));return;}
   if(!S.MouseUI){GControlRestoreMouse=true;S.MouseUI=true;ApplyMouseMode(true);}
   GControlRestoreMouseAt=FPlatformTime::Seconds()+0.5;
-  // Slate drops synthetic mouse input while the game window is not the foreground window.
-  if(GEngine&&GEngine->GameViewport){if(TSharedPtr<SWindow> Win=GEngine->GameViewport->GetWindow())Win->BringToFront(true);FSlateApplication::Get().SetAllUserFocusToGameViewport();}
+  // The window stays where the operator has it (a press needs no foreground window: OKSlateInput::PointAt).
+  FSlateApplication::Get().SetAllUserFocusToGameViewport();
   FString Why;const bool Ok=ProbePress(Label,Why,int32(Nth));OKControlReply(Done,OKControlResult(Ok,Why));
  });
 
@@ -240,12 +240,11 @@ void AOKStreetSocialScene::StartControlServer(){
   if(!Widget){OKControlReply(Done,OKControlResult(false,TEXT("no viewport")));return;}
   if(!S.MouseUI){GControlRestoreMouse=true;S.MouseUI=true;ApplyMouseMode(true);}
   GControlRestoreMouseAt=FPlatformTime::Seconds()+5.0;
-  if(TSharedPtr<SWindow> Win=Client->GetWindow())Win->BringToFront(true);
   FVector2D Size;Client->GetViewportSize(Size);const FGeometry Geo=Widget->GetCachedGeometry();const FVector2D P=Geo.LocalToAbsolute(FVector2D(X,Y)*Geo.GetLocalSize()/Size);
   FSlateApplication& App=FSlateApplication::Get();TSet<FKey> Pressed;Pressed.Add(EKeys::LeftMouseButton);
   // "phase": down | move | up drags over several frames as a held button does (a click when absent).
   FString Phase;B->TryGetStringField(TEXT("phase"),Phase);static FVector2D Last=FVector2D::ZeroVector;
-  const FVector2D From=Phase==TEXT("move")||Phase==TEXT("up")?Last:P;Last=P;App.SetCursorPos(P);
+  const FVector2D From=Phase==TEXT("move")||Phase==TEXT("up")?Last:P;Last=P;OKSlateInput::PointAt(P,Phase==TEXT("down")||Phase==TEXT("move")?30.:1.);
   const TSet<FKey>& Held=Phase==TEXT("move")?Pressed:TSet<FKey>();
   App.ProcessMouseMoveEvent(FPointerEvent(App.CursorPointerIndex,P,From,Held,FKey(),0,FModifierKeysState()));
   if(Phase.IsEmpty()||Phase==TEXT("down"))App.ProcessMouseButtonDownEvent(nullptr,FPointerEvent(App.CursorPointerIndex,P,P,Pressed,EKeys::LeftMouseButton,0,FModifierKeysState()));

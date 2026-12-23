@@ -57,6 +57,7 @@ pub fn launch(checkout: &Path, a: &Value) -> Result<Value> {
         }
     }
     let mut cmd = Command::new(&lua);
+    cmd.env("OK_NO_ACTIVATE", "1"); // a window, where one is asked for, opens behind the operator's and leaves them the keyboard
     cmd.arg(&script);
     if let Some(card) = a["card"].as_str().filter(|s| !s.is_empty()) {
         cmd.arg(card);

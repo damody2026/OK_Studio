@@ -129,7 +129,7 @@ bool AOKStreetSocialScene::ProbePress(const FString& Label,FString& Why,int32 Nt
  const FVector2D P=G.GetAbsolutePositionAtCoordinates(FVector2D(.5f,.5f));
  FSlateApplication& App=FSlateApplication::Get();
  UE_LOG(LogTemp,Display,TEXT("Street control press: %s at (%.0f,%.0f) enabled=%d"),*Label,P.X,P.Y,Hit->Value->IsEnabled()?1:0);
- App.SetCursorPos(P);
+ OKSlateInput::PointAt(P);
  TSet<FKey> Pressed;Pressed.Add(EKeys::LeftMouseButton);
  FPointerEvent Move(App.CursorPointerIndex,P,P,TSet<FKey>(),FKey(),0,FModifierKeysState());App.ProcessMouseMoveEvent(Move);
  FPointerEvent Down(App.CursorPointerIndex,P,P,Pressed,EKeys::LeftMouseButton,0,FModifierKeysState());App.ProcessMouseButtonDownEvent(nullptr,Down);
