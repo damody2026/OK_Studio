@@ -460,6 +460,20 @@ pub(super) fn plain(original:&[u8],mut blocks:BTreeMap<String,Vec<u8>>)->Result<
     write_blocks(original,blocks).map(Some)
 }
 
+/// The keywords the card turns on: (object, coordinate, slot, material, keyword, the program the card gives that material or "").
+#[cfg(test)]
+pub(super) fn keyword_rows(blocks:BTreeMap<String,Vec<u8>>)->Result<Vec<(i64,i64,i64,String,String,String)>,String>{
+    let Some(mut kkex)=blocks.get("KKEx").map(|b|decode(b)).transpose()? else{return Ok(Vec::new());};
+    let Ok(data)=section_data(&mut kkex) else{return Ok(Vec::new());};
+    let shaders=read_rows(data,"MaterialShaderList")?;
+    Ok(read_rows(data,"MaterialKeywordPropertyList")?.iter().filter(|r|mget(r,"Value").and_then(Value::as_bool)==Some(true)).map(|r|{
+        let (o,c,s,material,keyword)=material_ops::identity(r,true);
+        let program=shaders.iter().find(|v|{let i=material_ops::identity(v,false);(i.0,i.1,i.2)==(o,c,s)&&same_name(&i.3,&material)})
+            .and_then(|v|mget(v,"ShaderName")).and_then(Value::as_str).unwrap_or("").to_owned();
+        (o,c,s,material,keyword,program)
+    }).collect())
+}
+
 /// What the card says of the renderers of her face and body (object 4), as written: (coordinate, renderer, property, value).
 #[cfg(test)]
 pub(super) fn renderer_rows(blocks:BTreeMap<String,Vec<u8>>)->Result<Vec<(i64,String,i64,String)>,String>{

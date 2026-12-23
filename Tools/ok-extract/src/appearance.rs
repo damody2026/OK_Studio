@@ -88,6 +88,8 @@ pub(crate) fn live_test_materials(root:&Path,card:&Path)->Result<J,String>{let b
 #[cfg(test)]
 pub(crate) fn live_test_renderer_rows(card:&[u8])->Result<Vec<(i64,String,i64,String)>,String>{material_ui::renderer_rows(blocks_from_card(card)?)}
 #[cfg(test)]
+pub(crate) fn live_test_keyword_rows(card:&[u8])->Result<Vec<(i64,i64,i64,String,String,String)>,String>{material_ui::keyword_rows(blocks_from_card(card)?)}
+#[cfg(test)]
 pub(crate) fn live_test_plain(card:&[u8])->Result<Option<Vec<u8>>,String>{material_ui::plain(card,blocks_from_card(card)?)}
 #[cfg(test)]
 pub(crate) fn live_test_material(card:&[u8],change:&J)->Result<Vec<u8>,String>{material_ui::apply(card,blocks_from_card(card)?,0,change)}
