@@ -133,6 +133,17 @@ pub fn for_key<R>(ask: impl FnOnce() -> R) -> R {
 /// This thread is inside `for_key`: the answer being computed goes into a key, not into the image.
 pub fn keying() -> bool { KEYING.with(std::cell::Cell::get) }
 
+thread_local! { static LATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+/// A question the opens began to ask after cards had been converted, whose answer only adds to the picture (her face
+/// detail, 2026-12-23): a card that recorded none is drawn as it was before, and is not refused for it. Its conversion,
+/// a card made from now on, asks and records it like any other.
+pub fn late<R>(ask: impl FnOnce() -> R) -> R {
+    struct Back(bool);
+    impl Drop for Back { fn drop(&mut self) { LATE.with(|l| l.set(self.0)); } }
+    let _back = Back(LATE.with(|l| l.replace(true)));
+    ask()
+}
+
 /// How many gaps this thread has met: a memo (entries.rs `pack_memo`) keeps nothing made while one was met, or the
 /// next open of the card reused the stand-in answer and opened without the gap (C050..C060 2026-11-15).
 pub fn gaps_on_thread() -> u64 { GAPS_ON_THREAD.with(std::cell::Cell::get) }
@@ -142,6 +153,7 @@ pub fn gap(what: impl FnOnce() -> String) {
     let Some(s) = active() else { return };
     GAPS_ON_THREAD.with(|n| n.set(n.get() + 1));
     let what = what();
+    if LATE.with(std::cell::Cell::get) { crate::ok_log!("ok-extract: this card was made before {what} was asked: without it"); return; }
     // OK_STRICT_TRACE=<text>: where a gap containing it comes from.
     // In the game the trace goes to its log too (no console there): which thread, its own open or the fallback.
     if std::env::var("OK_STRICT_TRACE").is_ok_and(|t| what.contains(&t)) {

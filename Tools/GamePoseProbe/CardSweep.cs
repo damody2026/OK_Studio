@@ -343,6 +343,24 @@ public sealed partial class GamePoseProbe {
             views.Add(new ShotView("torso-left", torso.center, torso.size, 0f, 90f));
             views.Add(new ShotView("torso-right", torso.center, torso.size, 0f, 270f));
         }
+        // OK_PROBE_FACE=1: the head alone, from the front, turned 35 degrees, from 15 degrees below, and from the front with every directional light turned 70 degrees, then the same four
+        // with the face's _LineMask and _NormalMapDetail taken off (.shot-face*-nodetail): what differs between the two is
+        // what the card's face detail draws. The cameras go to .face-views.tsv (Unity metres, half the visible height).
+        Dictionary<Transform, Quaternion> turned = null;
+        Material faceMaterial = null; Texture faceLine = null, faceNormal = null;
+        if (Environment.GetEnvironmentVariable("OK_PROBE_FACE") == "1" && cha.rendFace != null) {
+            faceMaterial = cha.rendFace.material; faceLine = faceMaterial.GetTexture("_LineMask"); faceNormal = faceMaterial.GetTexture("_NormalMapDetail");
+            // The skinned face's bounds are the whole figure's (its centre is at the hips): the head's own joint.
+            Vector3 head = Vector3.zero; bool found = false;
+            foreach (Transform t in cha.GetComponentsInChildren<Transform>(true)) if (t.name == "cf_J_FaceBase") { head = t.position; found = true; break; }
+            if (!found) throw new Exception("no cf_J_FaceBase to aim the face views at");
+            using (var w = new StreamWriter(Environment.GetEnvironmentVariable("OK_GAME_POSE_OUTPUT") + ".face-views.tsv"))
+                foreach (string bare in new[] { "", "-nodetail" })
+                    foreach (var turn in new[] { new { name = "face", pitch = 0f, yaw = 0f }, new { name = "face-side", pitch = 0f, yaw = 35f }, new { name = "face-low", pitch = -15f, yaw = 0f }, new { name = "face-lit", pitch = 0f, yaw = 0f } }) {
+                        views.Add(new ShotView(turn.name + bare, head, 0.17f, turn.pitch, turn.yaw));
+                        w.WriteLine("view\t" + turn.name + bare + "\t" + R(head.x) + "," + R(head.y) + "," + R(head.z) + "\t" + R(0.17f) + "\t" + R(turn.pitch) + "\t" + R(turn.yaw));
+                    }
+        }
         // OK_PROBE_BAKE=<renderer name>[;...]: each such SkinnedMeshRenderer's BakeMesh (blend shapes + skinning) as
         // world points, .baked-<name>.tsv (header: shared mesh name and vertex count). The numeric side of the shots:
         // which mesh's vertices differ when two renders do (2026-12-21, the jacket and the body under it).
@@ -393,6 +411,13 @@ public sealed partial class GamePoseProbe {
         var render = typeof(AmplifyColorBase).GetMethod("OnRenderImage", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
         foreach (var v in views) {
             camera.orthographicSize = v.size;
+            if (faceMaterial != null) {
+                bool lit = v.name.StartsWith("face-lit", StringComparison.Ordinal);
+                if (turned == null) { turned = new Dictionary<Transform, Quaternion>(); foreach (var l in UnityEngine.Object.FindObjectsOfType<Light>()) if (l.type == LightType.Directional) turned[l.transform] = l.transform.rotation; }
+                foreach (var l in turned) l.Key.rotation = lit ? Quaternion.AngleAxis(70f, Vector3.up) * l.Value : l.Value;
+                bool bare = v.name.EndsWith("-nodetail", StringComparison.Ordinal);
+                faceMaterial.SetTexture("_LineMask", bare ? null : faceLine); faceMaterial.SetTexture("_NormalMapDetail", bare ? null : faceNormal);
+            }
             float pitch = v.pitch * Mathf.Deg2Rad;
             float yaw = v.yaw * Mathf.Deg2Rad;
             camera.transform.position = v.center + new Vector3(3f * Mathf.Cos(pitch) * Mathf.Sin(yaw), 3f * Mathf.Sin(pitch), 3f * Mathf.Cos(pitch) * Mathf.Cos(yaw)); camera.transform.LookAt(v.center);
@@ -408,6 +433,8 @@ public sealed partial class GamePoseProbe {
                 RenderTexture.active = target; RenderTexture.ReleaseTemporary(graded);
             }
         }
+        if (turned != null) foreach (var l in turned) l.Key.rotation = l.Value;
+        if (faceMaterial != null) { faceMaterial.SetTexture("_LineMask", faceLine); faceMaterial.SetTexture("_NormalMapDetail", faceNormal); }
         RenderTexture.active = previous; camera.targetTexture = null;
         UnityEngine.Object.Destroy(capture); UnityEngine.Object.Destroy(target); UnityEngine.Object.Destroy(cameraObject);
     }

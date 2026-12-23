@@ -112,6 +112,8 @@ pub(crate) enum What {
     Layer(usize, Arc<Option<crate::clothes_gpu::Texture>>),
     /// A texture of the face's draw material: 0 the lip (`_overtex1`), 1 the eyeshadow (`_overtex3`).
     Over(usize, Option<Arc<Over>>),
+    /// The skin's detail: its line mask and its normal (as numbers).
+    Detail([Layer; 2]),
     /// The eyebrow, the lower eye line, the upper one and its shadow, the nose, or the eye white.
     Thin(Vec<Option<Arc<Thin>>>),
     /// The pupil of one side (`target` says which): its picture and whether that is linear; or its gradient.
@@ -144,6 +146,7 @@ impl Kind {
         1024 + match &self.what {
             What::Layer(_, t) => t.as_ref().as_ref().map_or(0, |t| t.data.len()),
             What::Over(_, o) => o.as_ref().map_or(0, |o| o.png.len()),
+            What::Detail(both) => both.iter().flatten().map(|p| p.len()).sum(),
             What::Thin(all) => all.iter().flatten().map(|t| match &t.picture {
                 Picture::Tinted { source, decoded } => source.len() + decoded.get().and_then(Option::as_ref).map_or(0, |i| i.as_raw().len()),
                 Picture::White { source, size, made, .. } => source.len() + made.get().map_or(0, |_| (size * size * 16) as usize), _ => 0 }).sum(),
@@ -682,16 +685,17 @@ fn clears(target: &str, material: &str, property: &str) -> bool {
         "pupil0" | "pupil1" | "gradation0" | "gradation1" => (material.contains("hitomi") || material.contains("pupil")) && matches!(property, "maintex" | "gradmask" | "gradationmask"),
         "eye_hi_up" => (material.contains("hitomi") || material.contains("pupil")) && matches!(property, "overtex" | "overtex1" | "eyehighlight" | "eyehiuptex"),
         "eye_hi_down" => (material.contains("hitomi") || material.contains("pupil")) && matches!(property, "overtex2" | "eyehighlight2" | "eyehidowntex"),
+        "face_detail" => material.contains("face") && matches!(property, "maintex" | "detailmask" | "normalmask"),
         "nose" => (material.contains("nose") || material.contains("face")) && matches!(property, "maintex" | "detailmask" | "normalmap"),
         _ => (material.contains("face") || target == "mole" && material.contains("mole")) && matches!(property, "maintex" | "overtex" | "overtex2"),
     }
 }
 /// The kinds whose picking can show what Material Editor's textures cover.
-const COVERED: [&str; 11] = ["eyebrow", "eyeline_up", "eyeline_down", "eye_white", "pupil0", "pupil1", "gradation0", "gradation1", "nose", "cheek", "mole"];
+const COVERED: [&str; 12] = ["face_detail", "eyebrow", "eyeline_up", "eyeline_down", "eye_white", "pupil0", "pupil1", "gradation0", "gradation1", "nose", "cheek", "mole"];
 /// The textures besides the main one that `clears` can uncover, and whether they are sampled as numbers.
-const UNDER: [(&str, &str, bool); 3] = [("overtex2", "_overtex2", false), ("detailmask", "_DetailMask", true), ("normalmap", "_NormalMap", true)];
+const UNDER: [(&str, &str, bool); 4] = [("normalmask", "_NormalMask", true), ("overtex2", "_overtex2", false), ("detailmask", "_DetailMask", true), ("normalmap", "_NormalMap", true)];
 fn slot_png<'a>(part: &'a crate::session::SessionPart, name: &str) -> Option<&'a Vec<u8>> {
-    match name { "_DetailMask" => part.detail_mask.as_ref(), "_NormalMap" => part.normal_map.as_ref(), _ => part.shader_textures.get(name) }
+    match name { "_DetailMask" => part.detail_mask.as_ref(), "_NormalMap" => part.normal_map.as_ref(), "_NormalMask" => part.normal_mask.as_ref(), _ => part.shader_textures.get(name) }
 }
 
 impl LiveFace {
@@ -908,6 +912,24 @@ impl LiveFace {
                 self.put_slot(with(&|p| p.tint.is_none()), OVER[*at], over.clone());
                 bits |= 128;
             }
+            What::Detail([line, normal]) => {
+                let covered = self.covered();
+                for at in with(&|p| p.tint.is_none()) {
+                    let part = &parts[at];
+                    let wrap = |name: &str| part.own.as_ref().and_then(|m| m.tex_wraps.get(name).copied()).unwrap_or(0);
+                    // Material Editor's own line mask stays over whatever the card picks.
+                    if !covered.iter().any(|(m, p)| *m == part.material && p == "linemask") {
+                        let wrap = wrap("_LineMask");
+                        self.put_slot(vec![at], "_LineMask", line.as_ref().map(|png| Arc::new(Over { png: png.to_vec(), settings: [1, wrap, wrap, 0, 0], said: None })));
+                    }
+                    self.put_slot(vec![at], "_NormalMapDetail", normal.as_ref().map(|values| {
+                        let (png, said) = crate::head_body::face_detail_normal(part.own.as_ref(), values.to_vec());
+                        let wrap = wrap("_NormalMapDetail");
+                        Arc::new(Over { png, settings: said.unwrap_or([1, wrap, wrap, 0, 0]), said })
+                    }));
+                }
+                bits |= 128;
+            }
             What::Highlight(at, over) => {
                 let irises = with(&|p| matches!(p.tint, Some(Tint::Iris(_))));
                 // An iris of an unknown program has them drawn into its own picture.
@@ -1041,7 +1063,8 @@ impl LiveFace {
                 if let (Some(Tint::Iris(_)), Some(at), Some(eye)) = (part.tint, HIGHLIGHT.iter().position(|n| *n == slot.name), own.eye_draw.as_mut()) { eye.textures[at] = picture; continue; }
                 match slot.over.as_ref().and_then(|o| o.said) { Some(said) => { own.runtime_textures.insert(slot.name.into(), said); } None => { own.runtime_textures.remove(slot.name); } }
                 match slot.name {
-                    "_DetailMask" => own.detail_mask = picture, "_NormalMap" => own.normal_map = picture,
+                    "_DetailMask" => own.detail_mask = picture, "_NormalMap" => own.normal_map = picture, "_NormalMask" => own.normal_mask = picture,
+                    "_LineMask" => own.line_mask = picture, "_NormalMapDetail" => own.normal_detail = picture,
                     name => {
                         match &picture { Some(p) => { own.shader_textures.insert(name.into(), p.clone()); } None => { own.shader_textures.remove(name); } }
                         if name == "_MainTex" { own.png = picture; }
@@ -1436,7 +1459,7 @@ mod tests {
     #[test]
     #[ignore = "opens local character cards (OK_LIVE_CARDS, OK_TEST_GAME_ROOT)"]
     fn a_live_pick_is_the_card_opened_again() {
-        const TARGETS: [(&str, i32); 21] = [("cheek", 402), ("facepaint0", 405), ("facepaint1", 405), ("mole", 415), ("lipline", 404), ("lip", 403),
+        const TARGETS: [(&str, i32); 22] = [("face_detail", 400), ("cheek", 402), ("facepaint0", 405), ("facepaint1", 405), ("mole", 415), ("lipline", 404), ("lip", 403),
             ("eyeshadow", 401), ("facepaint_layout0", 7), ("facepaint_layout1", 7), ("mole_layout", 8), ("eyebrow", 406), ("eyeline_up", 412), ("eyeline_down", 413),
             ("nose", 414), ("eye_white", 407), ("pupil0", 408), ("pupil1", 408), ("gradation0", 409), ("gradation1", 409), ("eye_hi_up", 410), ("eye_hi_down", 411)];
         let list = std::env::var("OK_LIVE_CARDS").expect("OK_LIVE_CARDS=<list file>");

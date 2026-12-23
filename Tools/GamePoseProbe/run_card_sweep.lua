@@ -24,6 +24,7 @@ local function main()
   p:opt("--tag", { required = true })
   p:opt("--minutes", { type = "int", default = 15 })
   p:flag("--shot", { help = "front views .shot-full.png/.shot-torso.png (OK_PROBE_SHOT)" })
+  p:flag("--face", { help = "with the front views, the head from three sides with and without the card's face detail: .shot-face*.png, .face-views.tsv (OK_PROBE_FACE)" })
   p:flag("--shin", { help = "with the front views, the shins level and from 55 degrees above: .shot-shin-front/-oblique.png (OK_PROBE_SHIN)" })
   p:opt("--bake", { help = "renderer names (;-separated): their BakeMesh as world points, .baked-<name>.tsv (OK_PROBE_BAKE)" })
   p:flag("--back", { help = "with the front views, the torso from behind and both sides: .shot-torso-back/-left/-right.png (OK_PROBE_BACK)" })
@@ -66,6 +67,7 @@ local function main()
   end
   fs.setenv("OK_PROBE_CARD_LIST", list)
   if a.shot then fs.setenv("OK_PROBE_SHOT", "1") end
+  if a.face then fs.setenv("OK_PROBE_SHOT", "1"); fs.setenv("OK_PROBE_FACE", "1") end
   if a.shin then fs.setenv("OK_PROBE_SHOT", "1"); fs.setenv("OK_PROBE_SHIN", "1") end
   if a.back then fs.setenv("OK_PROBE_SHOT", "1"); fs.setenv("OK_PROBE_BACK", "1") end
   if a.bake then fs.setenv("OK_PROBE_SHOT", "1"); fs.setenv("OK_PROBE_BAKE", a.bake) end

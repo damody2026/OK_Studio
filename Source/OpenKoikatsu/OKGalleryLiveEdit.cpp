@@ -35,7 +35,7 @@ FString LivePresetKeys(const FString& Target)
 // The targets whose kinds are put on her as she stands.
 const TSet<FString>& LiveKinds(bool bBody)
 {
-	static const TSet<FString> Face={TEXT("cheek"),TEXT("lip"),TEXT("eyeshadow"),TEXT("facepaint0"),TEXT("facepaint1"),TEXT("mole"),TEXT("lipline"),
+	static const TSet<FString> Face={TEXT("face_detail"),TEXT("cheek"),TEXT("lip"),TEXT("eyeshadow"),TEXT("facepaint0"),TEXT("facepaint1"),TEXT("mole"),TEXT("lipline"),
 		TEXT("facepaint_layout0"),TEXT("facepaint_layout1"),TEXT("mole_layout"),TEXT("eyebrow"),TEXT("eyeline_up"),TEXT("eyeline_down"),
 		TEXT("nose"),TEXT("eye_white"),TEXT("pupil0"),TEXT("pupil1"),TEXT("gradation0"),TEXT("gradation1"),TEXT("eye_hi_up"),TEXT("eye_hi_down")};
 	static const TSet<FString> Body={TEXT("body_detail"),TEXT("sunburn"),TEXT("nipple"),TEXT("underhair"),TEXT("bodypaint0"),TEXT("bodypaint1"),

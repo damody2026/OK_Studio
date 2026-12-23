@@ -63,7 +63,7 @@ pub(crate) fn read(root: &Path, cache: &Path, target: &str, key: &str, from: &Fr
             [20, 30].map(|kind| crate::clothes_texture::ksox_overlay_png(&card, outfit, kind).map(Arc::new))) }));
     }
     let t = targets().into_iter().find(|t| t.key == target).ok_or("unknown appearance target")?;
-    if !matches!(t.category, 7 | 8 | 401..=415) || t.section != "face" { return Err(format!("{target} is not a kind the face can show live")); }
+    if !matches!(t.category, 7 | 8 | 400..=415) || t.section != "face" { return Err(format!("{target} is not a kind the face can show live")); }
     let began = std::time::Instant::now();
     // Reading for no open: an original card's open beside this one must not decide what the library answers.
     let _no_open = crate::oklib::library_reads_of_no_open();
@@ -110,6 +110,11 @@ fn what(root: &Path, t: &Target, entry: Option<&ListEntry>, head: i32) -> Result
             let entry = entry.ok_or("a preset has to be chosen")?;
             let number = |column: &str| entry.info(column).trim().parse::<f64>().ok().map(|v| v as f32).filter(|v| v.is_finite()).ok_or_else(|| format!("the preset has no {column}"));
             What::Place([number("PosX")?, number("PosY")?, if t.category == 8 { 0. } else { number("Rot")? }, number("Scale")?])
+        }
+        // As `extract.rs` puts it on the face's draw material.
+        400 => {
+            let read = |column: &str| entry.filter(|e| e.id != 0 && named(e, column)).and_then(|e| crate::catalog_textures::row_png(root, e, column));
+            What::Detail([read("LineMask").map(crate::face_texture::orient_raw_mask), read("NormallMapDetail").map(crate::clothes_texture::convert_runtime_normal_map)].map(|p| p.map(Arc::new)))
         }
         402 | 404 | 405 | 415 => {
             let (at, column) = match t.key.as_str() { "cheek" => (0, "CheekTex"), "lipline" => (1, "LiplineTex"), "facepaint0" => (2, "PaintTex"),

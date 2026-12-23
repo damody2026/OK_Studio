@@ -1563,6 +1563,13 @@ pub(crate) fn extract_session_from_info(
             detail_layers.push(layer);
         }
     }
+    // ChaControl.ChangeSettingFaceDetail: the list's line mask and its detail normal, or none of either, on the draw
+    // material. Its red draws lines (KK_382912's strokes under the eyes: 738 pixels of the original's face, none of ours
+    // before 2026-12-23); its blue, the shade under the chin, moves next to nothing in the original in any light tried.
+    let face_detail: Option<[Option<Vec<u8>>; 2]> = parsed_card.as_ref().filter(|_| std::env::var_os("OK_NO_FACE_DETAIL").is_none()).map(|card| {
+        let read = |key: &str| load_catalog_png(game_root, &vanilla, &mod_catalog, Some(card), &guid_index, 400, card.detail_id, key, &[], &[]);
+        crate::okstrict::late(|| [read("LineMask").map(orient_raw_mask), read("NormallMapDetail").map(convert_runtime_normal_map)])
+    });
     for (layer, mut mesh) in face_mesh.into_iter().chain(face_layers).enumerate() {
         if let Some(card)=parsed_card.as_ref() { apply_me_material_identity(&mut mesh,card,outfit,"head",None); }
         if let Some(mat) = mesh.mat.as_ref() {
@@ -1758,6 +1765,7 @@ pub(crate) fn extract_session_from_info(
             // Sub-timings of `face overlays+emit`, the biggest piece of its own serial work in an original card's
             // chain (148 ms of 1264, 2026-11-25). Read them at `RAYON_NUM_THREADS=1` (第三节).
             let _seg_me = crate::unity::segment("face/me masks");
+            if let Some([line, _]) = &face_detail { mesh.line_mask_png = line.clone(); mesh.runtime_textures.remove("_LineMask"); }
             if let Some(png) = me_texture(Some(&card.me_tex), outfit, "head", None, &mesh, "detailmask") {
                 mesh.detail_mask_png = Some(png.to_vec());
                 // Dropping the bundle's sampling record is right -- it described the bundle's texture, and this one
@@ -1809,6 +1817,7 @@ pub(crate) fn extract_session_from_info(
             mark_face_normal_srgb(&mut mesh);
         }
         crate::mod_forward::post_texture("head", &mesh.name, outfit, &mut mesh.texture_png);
+        let detail_normal = face_detail.as_ref().and_then(|[_, normal]| normal.clone()).map(|values| crate::head_body::face_detail_normal(mesh.mat.as_ref(), values));
         let _seg_emit = crate::unity::segment("face/emit");
         // **The source end of the forehead question** (`OK_FACE_NORMALS=1`). This is the face as we assembled
         // it, before anything crosses the ABI; `ffi.rs` prints the same two regions on the delivered side, so
@@ -1824,6 +1833,10 @@ pub(crate) fn extract_session_from_info(
         let stem = if layer==0 { "head".into() } else { format!("head_material_layer_{layer}") };
         let (p, tex) =
             emit_part(out_dir, &mut session_parts, &stem, "head", &mesh, face_blend, false)?;
+        if let (Some((png, said)), Some(part)) = (detail_normal, session_parts.last_mut()) {
+            part.normal_detail = Some(png);
+            if let Some(said) = said { part.runtime_textures.insert("_NormalMapDetail".into(), said); }
+        }
         crate::material_editor::apply_me_shadow_color(parsed_card.as_ref(), outfit, "head", &mesh, &mut session_parts);
         crate::material_editor::report_skin_shade("head", &mesh);
         seen_meshes.insert(mesh.name.to_ascii_lowercase());

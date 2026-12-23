@@ -117,9 +117,10 @@ local function kind(set, what, extra, open, target)
   if not c then check(false, set .. " " .. what .. ": a tile to click"); return end
   local name, ahead = target or what, false
   if name == "pupil" or name == "gradation" then name = name .. "0" end  -- the left eye's
-  -- The one picker of a page with one kind (a tab's name, not a kind's): whichever was read last. face_detail is the head's own picture: her looks.
+  -- The one picker of a page with one kind (a tab's name, not a kind's): whichever was read last.
   if not name:find("^[%w_]+$") then name = "[%w_]+" end
-  if name ~= "face_detail" and not what:find("頭型與膚質", 1, true) then
+  -- The classic page's one picker is the head itself, another mesh: through her looks (`--head`).
+  if not what:find("頭型與膚質", 1, true) then
     for _ = 1, 100 do if read():find("OK live kinds ready: target=" .. name .. " [1-9]%d* of") then ahead = true; break end; fs.sleep(0.1) end
     if not head then check(ahead, set .. " " .. what .. ": its page was read ahead") end
   end

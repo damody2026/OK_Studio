@@ -211,6 +211,14 @@ pub(crate) fn eyeline_shadow_mesh(source:&crate::unity::ParsedBundle,stroke:&Ext
 /// So the acceptance for this change is "the ring is there", never "the ring is lilac".
 pub(crate) fn kage_is_a_part(kage:&ExtractedMesh)->bool { kage.mat.is_some() }
 
+/// The face's `_NormalMapDetail` as its shader samples it, and what is said of the sampling: a KKUTS or KKUSS skin through an
+/// sRGB slot, as the body's (`body_detail_normal_for_srgb_slot`), every other one as numbers.
+pub(crate) fn face_detail_normal(mat: Option<&crate::unity::MeshMaterial>, values: Vec<u8>) -> (Vec<u8>, Option<[i32; 5]>) {
+    if !mat.is_some_and(|m| crate::is_kkuss_shader(&m.shader) || crate::is_kkuts_shader(&m.shader)) { return (values, None); }
+    let wrap = mat.and_then(|m| m.tex_wraps.get("_NormalMapDetail").copied()).unwrap_or(0);
+    (crate::clothes_texture::body_detail_normal_for_srgb_slot(values), Some([1, wrap, wrap, 1, 1]))
+}
+
 /// **The body's render material carries no line pass**, because in the original it does not either.
 ///
 /// KK hands both halves of that pass to the *composite*: `_LineMask` and `_linetexon` go to `matDraw`, the

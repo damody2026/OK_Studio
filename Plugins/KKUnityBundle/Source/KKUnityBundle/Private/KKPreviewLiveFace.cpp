@@ -753,7 +753,7 @@ FString AKKPreviewActor::LiveFaceDigest()
 		const bool bFace=Name.StartsWith(TEXT("cf_o_face"));
 		const bool bEye=Name.Contains(TEXT("hitomi"));
 		if(!bFace&&!bEye&&!Name.Contains(TEXT("mayuge"))&&!Name.Contains(TEXT("eyeline"))&&!Name.Contains(TEXT("noseline"))&&!Name.Contains(TEXT("sirome")))return;
-		for(const FName& Slot:{MainNames[0],MainNames[1],OverNames[0],OverNames[1],FName(TEXT("_overtex2")),FName(TEXT("KKAppearanceEyeUp")),FName(TEXT("KKAppearanceEyeDown")),FName(TEXT("_DetailMask")),FName(TEXT("_NormalMap"))})
+		for(const FName& Slot:{MainNames[0],MainNames[1],OverNames[0],OverNames[1],FName(TEXT("_overtex2")),FName(TEXT("KKAppearanceEyeUp")),FName(TEXT("KKAppearanceEyeDown")),FName(TEXT("_DetailMask")),FName(TEXT("_NormalMap")),FName(TEXT("_LineMask")),FName(TEXT("_NormalMapDetail"))})
 		{
 			UTexture* Now=nullptr;UTexture2D* Texture=nullptr;
 			if((!bFace&&!bEye&&(Slot==OverNames[0]||Slot==OverNames[1]))||!M->GetTextureParameterValue(FMaterialParameterInfo(Slot),Now)||!(Texture=Cast<UTexture2D>(Now))||!Texture->GetResource())continue;
