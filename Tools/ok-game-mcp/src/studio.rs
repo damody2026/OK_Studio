@@ -67,7 +67,8 @@ impl Studio {
     /// launcher started (`Tools/lua/lua.exe` spawns it, so it is a descendant). Without this the launch wait only knew
     /// the launcher's pid and a hung OK Studio had no deadline at all (2026-11-19).
     fn game_pid(&self, launcher: u32) -> Option<u32> {
-        if let Some(pid) = self.owner() {
+        // (The port can be another checkout's studio's: a launch that ran out of time must not end that one.)
+        if let Some(pid) = self.owner().filter(|pid| crate::tree::ours(&self.root, *pid)) {
             return Some(pid);
         }
         let script = format!(
@@ -104,6 +105,10 @@ impl Studio {
         let discard = a["discard"].as_bool().unwrap_or(false);
         let force = a["force"].as_bool().unwrap_or(false);
         let pid = self.owner();
+        // The port is machine-wide: with the same one in two checkouts the quit went to whoever listens.
+        if let Some(pid) = pid.filter(|pid| !crate::tree::ours(&self.root, *pid)) {
+            bail!("the OK Studio on port {} (pid {pid}) is not one of {}; not stopped", self.port, self.root.display());
+        }
         let asked = if discard { self.call("leave", &json!({})) } else { self.call("cmd", &json!({"id": "app.quit"})) };
         let text = |v: Value, err: bool| json!({"content": [{"type": "text", "text": serde_json::to_string_pretty(&v).unwrap_or_default()}], "isError": err});
         // What the studio answered to the quit request: {"ok": true} when it took it, {"busy": ...} when it refused it.
@@ -249,7 +254,7 @@ pub fn tools() -> Vec<Value> {
                  "no_build": {"type": "boolean", "description": "skip the editor rebuild check (-NoBuild)"},
                  "options": {"type": "array", "items": {"type": "string"}, "description": "more Unreal arguments after --"},
                  "timeout_s": {"type": "number"}}), &[]),
-        t("studio_stop", "Quit OK Studio and wait until its process has really ended (up to 20 s). Returns {stopped, pid, how}. By default it quits like the menu (app.quit), which waits on the unsaved-changes dialog when the scene has unsaved edits (an imported scene always has): then the reply is an error saying the process still runs. discard=true quits without that dialog (unsaved edits are lost); force=true also ends the process if it is still there after the wait (CIM Terminate of the process listening on this studio's port only, never another one).",
+        t("studio_stop", "Quit OK Studio and wait until its process has really ended (up to 20 s). Returns {stopped, pid, how}. By default it quits like the menu (app.quit), which waits on the unsaved-changes dialog when the scene has unsaved edits (an imported scene always has): then the reply is an error saying the process still runs. discard=true quits without that dialog (unsaved edits are lost); force=true also ends the process if it is still there after the wait (CIM Terminate of the process listening on this studio's port only, never another one). A studio of another checkout on that port is refused.",
           json!({"discard": {"type": "boolean", "description": "quit without asking about unsaved changes (they are lost)"},
                  "force": {"type": "boolean", "description": "end the process if it is still running after the wait"}}), &[]),
         t("studio_state", "The scene: scene_file, dirty, selection ids, primary, objects [{id, parent, name, kind, visible, attach_bone, location, rotation, scale, error?}], ui (ui.commands: the command ids for studio_cmd), busy, timeline {time, duration, playing}, loading {shown, scene, step, text, done, total} (the loading box: step is a text id such as load.stage_cards, or build while objects build). studio_state needs the game thread: it answers while objects build (step build), not while a scene file is read or imported (that blocks the game thread, so the call waits until it ends); the steps of that part are seen only in the window or as pictures with OK_STUDIO_STAGE_SHOT=<dir>.",

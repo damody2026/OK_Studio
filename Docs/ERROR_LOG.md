@@ -1,3 +1,6 @@
+## 2026-12-23 收尾时关掉了别组的读卡器（c-lowspec）
+
+- **关掉了别组的读卡器**（F 组 15:14:10 与 15:24:29 各一次）：我的执行脚本每段收尾照 lane 名关 `faceui`、`looks`、`livehair`、`liveface` 四个，`ok-game-mcp` 的 `reader_stop {lane}` 比的是整台机器的命令列，不分哪棵树；三棵树的测试脚本预设 lane 名又都一样，F 正在跑的 `liveface` 就被我关了。那时我自己根本没有开 `liveface`。违反的是「只停自己启动的程式」。改成照自己这次启动的 PID 关，而且先核对它的命令列写的是自己这一次的 log；`reader_face_controls.lua`、`reader_looks_smoke.lua` 也改成照 PID。根治在 `ok-game-mcp`（`tree.rs`）：`reader_stop` 照 lane 或 PID 都只关本树的（命令列的 `.uproject` 是本树的；打包版看 exe 在不在自己的文件夹里），别棵树同 lane 的列在 `other_trees`、不关；`studio_stop` 与 Studio 启动超时的强制结束也先核对。`game_stop` 本来就有核对。
 ## 2026-12-23 头发颜色改成即时途中的错（e-painpoints）
 
 - **用贴图内容当编号会认错**：开卡时把「这张贴图是用哪几个发色烤的」记成贴图的检查码。白头发时，不同遮罩烤出来的图一模一样，两件就认成同一件：100 张卡报了 148 张烤色贴图，其实只有 6 张。改成把编号写在部件自己的材质上，编号来自原图、遮罩与颜色来源。
