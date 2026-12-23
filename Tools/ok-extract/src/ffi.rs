@@ -412,28 +412,41 @@ pub unsafe extern "C" fn ok_thigh_jiggle(s:*mut OkSession,dt:f32,gain:f32,out_pa
     moves.len() as i32
 }
 #[no_mangle]
-pub unsafe extern "C" fn ok_squeeze_set(s:*mut OkSession,colliders:*const crate::squeeze::OkSqueezeCollider,n:u32,_params:*const crate::squeeze::OkSqueezeParams)->i32 {
-    // The header's contract; the solver is not in yet (Docs/SOFT_BODY_SQUEEZE_PLAN.md 11.5): nothing moves.
-    if sess_ref(s).is_none()||(n>0&&colliders.is_null()) {return -1;}
-    n as i32
+pub unsafe extern "C" fn ok_squeeze_set(s:*mut OkSession,colliders:*const crate::squeeze::OkSqueezeCollider,n:u32,params:*const crate::squeeze::OkSqueezeParams)->i32 {
+    // Her soft tissue pressed by rigid colliders (squeeze; Docs/SOFT_BODY_SQUEEZE_PLAN.md 11.1): the header says what each
+    // of these four promises.
+    let Some(s)=sess_ref(s) else{return -1;};
+    if (n>0&&colliders.is_null())||n>4096 {return -1;}
+    let list=if n==0{&[][..]}else{std::slice::from_raw_parts(colliders,n as usize)};
+    crate::squeeze::set(s,list,if params.is_null(){Default::default()}else{*params})
 }
 #[no_mangle]
-pub unsafe extern "C" fn ok_squeeze_solve(s:*mut OkSession,dt:f32,out_part:*mut i32,out_idx:*mut u32,out_d:*mut f32,_max:u32,out_revision:*mut u32)->i32 {
-    if sess_ref(s).is_none()||out_part.is_null()||out_idx.is_null()||out_d.is_null()||out_revision.is_null()||!dt.is_finite() {return -1;}
+pub unsafe extern "C" fn ok_squeeze_solve(s:*mut OkSession,dt:f32,out_part:*mut i32,out_idx:*mut u32,out_d:*mut f32,max:u32,out_revision:*mut u32)->i32 {
+    let Some(s)=sess_ref(s) else{return -1;};
+    if out_part.is_null()||out_idx.is_null()||out_d.is_null()||out_revision.is_null()||!dt.is_finite() {return -1;}
     *out_part=-1;*out_revision=0;
-    0
+    crate::squeeze::solve(s,|part,moves,revision|{
+        *out_part=part as i32;*out_revision=revision;
+        let n=moves.len().min(max as usize);
+        for (k,(j,d)) in moves[..n].iter().enumerate(){*out_idx.add(k)=*j;for a in 0..6{*out_d.add(k*6+a)=d[a];}}
+        n as i32
+    }).unwrap_or(-2)
 }
 #[no_mangle]
 pub unsafe extern "C" fn ok_squeeze_stats(s:*mut OkSession,out:*mut crate::squeeze::OkSqueezeStats)->i32 {
     let size=std::mem::size_of::<crate::squeeze::OkSqueezeStats>() as u32;
-    if sess_ref(s).is_none()||out.is_null()||(*out).struct_size<size {return -1;}
-    *out=crate::squeeze::OkSqueezeStats{struct_size:size,body_part:-1,..Default::default()};
+    let Some(s)=sess_ref(s) else{return -1;};
+    if out.is_null()||(*out).struct_size<size {return -1;}
+    *out=crate::squeeze::OkSqueezeStats{struct_size:size,..crate::squeeze::stats(s)};
     1
 }
 #[no_mangle]
 pub unsafe extern "C" fn ok_squeeze_probe(s:*mut OkSession,region:i32,out9:*mut f32)->i32 {
-    if sess_ref(s).is_none()||out9.is_null()||!(0..crate::squeeze::REGIONS as i32).contains(&region) {return -1;}
-    0
+    let Some(s)=sess_ref(s) else{return -1;};
+    if out9.is_null()||!(0..crate::squeeze::REGIONS as i32).contains(&region) {return -1;}
+    let Some(at)=crate::squeeze::probe(s,region as usize) else{return 0;};
+    std::ptr::copy_nonoverlapping(at.as_ptr(),out9,9);
+    1
 }
 #[no_mangle]
 pub unsafe extern "C" fn ok_thigh_jiggle_cloth(s:*mut OkSession,out_part:*mut u32,out_idx:*mut u32,out_d:*mut f32,max:u32)->i32 {
@@ -2220,6 +2233,7 @@ pub unsafe extern "C" fn ok_session_has_game_root(s: *mut OkSession) -> i32 {
 
 pub(crate) unsafe extern "C" fn session_free(s: *mut OkSession) {
     if !s.is_null() {
+        crate::squeeze::forget(s as usize);
         drop(Box::from_raw(s));
     }
 }

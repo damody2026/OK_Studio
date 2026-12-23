@@ -56,6 +56,457 @@ pub struct OkSqueezeStats {
     pub solve_ms: f32,
 }
 
+use crate::pose::{mat_inv_pub, mat_mul_pub, Mat4};
+use crate::session::{OkSession, SessionPart};
+
+type V3 = [f32; 3];
+fn sub(a: V3, b: V3) -> V3 { [a[0] - b[0], a[1] - b[1], a[2] - b[2]] }
+fn add(a: V3, b: V3) -> V3 { [a[0] + b[0], a[1] + b[1], a[2] + b[2]] }
+fn scale(a: V3, s: f32) -> V3 { [a[0] * s, a[1] * s, a[2] * s] }
+fn dot(a: V3, b: V3) -> f32 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
+fn cross(a: V3, b: V3) -> V3 { [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]] }
+fn len(a: V3) -> f32 { dot(a, a).sqrt() }
+fn unit(a: V3) -> V3 { let l = len(a); if l > 1e-12 { scale(a, 1. / l) } else { [0.; 3] } }
+fn point(m: &Mat4, p: V3) -> V3 { std::array::from_fn(|i| m[i][0] * p[0] + m[i][1] * p[1] + m[i][2] * p[2] + m[i][3]) }
+fn vector(m: &Mat4, p: V3) -> V3 { std::array::from_fn(|i| m[i][0] * p[0] + m[i][1] * p[1] + m[i][2] * p[2]) }
+fn smooth(e0: f32, e1: f32, x: f32) -> f32 { let t = ((x - e0) / (e1 - e0)).clamp(0., 1.); t * t * (3. - 2. * t) }
+fn turned(q: [f32; 4], v: V3) -> V3 {
+    let u = [q[0], q[1], q[2]];
+    let t = scale(cross(u, v), 2.);
+    add(add(v, scale(t, q[3])), cross(u, t))
+}
+
+/// Moves shorter than this are not handed out: a morph whose every move is under Unreal's tolerance (20 micrometres) has no
+/// batch, and the render thread asserts (plan 11.1).
+const LEAST_MOVE_M: f32 = 50e-6;
+/// A vertex is the breast's from this much of its weight on her breast's bones; it gives way fully from `MASK_FULL`.
+const MASK_FROM: f32 = 0.02;
+const MASK_FULL: f32 = 0.35;
+/// How much of the flesh over her chest wall may be pressed away.
+const FLESH_SHARE: f32 = 0.9;
+
+/// The mesh the solver cuts its regions from: her body part, or a test's.
+struct Mesh<'a> { rest: &'a [V3], normals: &'a [V3], indices: &'a [u32], bones: &'a [[u16; 4]], weights: &'a [[f32; 4]] }
+impl<'a> Mesh<'a> {
+    fn of(p: &'a SessionPart) -> Self { Mesh { rest: &p.rest_positions, normals: &p.rest_normals, indices: &p.indices, bones: &p.bone_idx, weights: &p.weights } }
+}
+
+/// One region: its skin as nodes (the vertices of one place, split along a UV seam, are one node), and the ring of still skin
+/// round it, so its border does not open.
+struct Region {
+    id: usize,
+    /// Each node's vertices.
+    verts: Vec<Vec<u32>>,
+    /// How far each node gives way (0 on the ring).
+    mask: Vec<f32>,
+    tris: Vec<[u32; 3]>,
+    near: Vec<Vec<u32>>,
+    /// Vertices of the region itself.
+    count: u32,
+}
+
+/// Her regions as cut at open, and what was handed out last.
+struct Body { part: usize, place: (usize, usize), verts: usize, regions: Vec<Region>, prepare_ms: f32 }
+
+#[derive(Default)]
+struct State { colliders: Vec<OkSqueezeCollider>, params: OkSqueezeParams, body: Option<Body>, moves: Vec<(u32, [f32; 6])>, stats: OkSqueezeStats }
+
+/// By session: gone with it (`forget`, ok_session_close).
+static ALL: std::sync::Mutex<Vec<(usize, State)>> = std::sync::Mutex::new(Vec::new());
+fn with<R>(session: usize, f: impl FnOnce(&mut State) -> R) -> R {
+    let mut all = ALL.lock().unwrap_or_else(|e| e.into_inner());
+    let at = match all.iter().position(|(k, _)| *k == session) {
+        Some(at) => at,
+        None => { all.push((session, State { stats: OkSqueezeStats { body_part: -1, ..Default::default() }, ..Default::default() })); all.len() - 1 }
+    };
+    f(&mut all[at].1)
+}
+pub fn forget(session: usize) { ALL.lock().unwrap_or_else(|e| e.into_inner()).retain(|(k, _)| *k != session); }
+
+/// The breast's own bones: `cf_j_bust01_L`, `cf_s_bust02_L`, `cf_s_bnip01_L`.. (not `cf_d_bust00`, her whole chest's).
+fn breast_side(name: &str) -> Option<usize> {
+    let n = name.to_ascii_lowercase();
+    if !n.contains("bust") && !n.contains("bnip") { return None; }
+    if n.contains("hit") { return None; }
+    if n.ends_with("_l") { Some(BUST_L) } else if n.ends_with("_r") { Some(BUST_R) } else { None }
+}
+pub const BUST_L: usize = 0;
+pub const BUST_R: usize = 1;
+
+fn cut(mesh: &Mesh, side_of: &[Option<usize>]) -> Vec<Region> {
+    let n = mesh.rest.len();
+    if mesh.bones.len() != n || mesh.weights.len() != n { return Vec::new(); }
+    // One node a place.
+    let mut places: std::collections::HashMap<[i64; 3], u32> = std::collections::HashMap::with_capacity(n);
+    let mut node = vec![0u32; n];
+    let mut of: Vec<Vec<u32>> = Vec::new();
+    for (j, p) in mesh.rest.iter().enumerate() {
+        let k = *places.entry(p.map(|v| (v as f64 * 100_000.).round() as i64)).or_insert_with(|| { of.push(Vec::new()); of.len() as u32 - 1 });
+        node[j] = k; of[k as usize].push(j as u32);
+    }
+    let mut on = vec![[0f32; 2]; of.len()];
+    for (k, vs) in of.iter().enumerate() {
+        for &j in vs {
+            let mut w = [0f32; 2];
+            for (b, x) in mesh.bones[j as usize].iter().zip(&mesh.weights[j as usize]) {
+                if let Some(side) = side_of.get(*b as usize).copied().flatten() { w[side] += x.max(0.); }
+            }
+            // Seam vertices weighed apart by a hair stay together.
+            for s in 0..2 { on[k][s] = on[k][s].max(w[s]); }
+        }
+    }
+    let mut out = Vec::new();
+    for side in [BUST_L, BUST_R] {
+        let mine = |k: usize| on[k][side] >= MASK_FROM && on[k][side] > on[k][1 - side];
+        let mut slot = vec![u32::MAX; of.len()];
+        let mut r = Region { id: side, verts: Vec::new(), mask: Vec::new(), tris: Vec::new(), near: Vec::new(), count: 0 };
+        for t in mesh.indices.chunks_exact(3) {
+            let ks = [node[t[0] as usize] as usize, node[t[1] as usize] as usize, node[t[2] as usize] as usize];
+            if ks[0] == ks[1] || ks[1] == ks[2] || ks[2] == ks[0] || !ks.iter().any(|&k| mine(k)) { continue; }
+            r.tris.push(ks.map(|k| {
+                if slot[k] == u32::MAX {
+                    slot[k] = r.verts.len() as u32;
+                    r.verts.push(of[k].clone());
+                    r.mask.push(if mine(k) { smooth(MASK_FROM, MASK_FULL, on[k][side]) } else { 0. });
+                    if mine(k) { r.count += of[k].len() as u32; }
+                }
+                slot[k]
+            }));
+        }
+        if r.count < 32 { continue; }
+        r.near = vec![Vec::new(); r.verts.len()];
+        for t in &r.tris { for a in 0..3 { for b in 0..3 { if a != b && !r.near[t[a] as usize].contains(&t[b]) { r.near[t[a] as usize].push(t[b]); } } } }
+        out.push(r);
+    }
+    out
+}
+
+/// A region as she stands now.
+struct Posed { at: Vec<V3>, normal: Vec<V3>, skin: Vec<Mat4>, axis: V3, base: V3, apex: V3, flesh: Vec<f32>, cap: f32, across: f32 }
+
+fn normals_of(tris: &[[u32; 3]], at: &[V3]) -> (Vec<V3>, Vec<f32>) {
+    let mut sum = vec![[0f32; 3]; at.len()];
+    for t in tris {
+        let [a, b, c] = t.map(|k| at[k as usize]);
+        let n = cross(sub(b, a), sub(c, a));
+        for k in t { sum[*k as usize] = add(sum[*k as usize], n); }
+    }
+    // Twice each triangle's area, a third of it a corner.
+    (sum.iter().map(|n| unit(*n)).collect(), sum.iter().map(|n| len(*n) / 6.).collect())
+}
+
+fn pose(mesh: &Mesh, r: &Region, skins: &[Mat4]) -> Option<Posed> {
+    let mut skin = Vec::with_capacity(r.verts.len());
+    let mut at = Vec::with_capacity(r.verts.len());
+    for vs in &r.verts {
+        let j = vs[0] as usize;
+        let mut m = [[0f32; 4]; 4];
+        for (b, w) in mesh.bones[j].iter().zip(&mesh.weights[j]) {
+            let Some(s) = skins.get(*b as usize).filter(|_| *w > 0.) else { continue; };
+            for a in 0..4 { for c in 0..4 { m[a][c] += s[a][c] * w; } }
+        }
+        at.push(point(&m, mesh.rest[j])); skin.push(m);
+    }
+    if at.iter().any(|p| p.iter().any(|v| !v.is_finite())) { return None; }
+    let (mut normal, area) = normals_of(&r.tris, &at);
+    // Outward as the mesh's own normals say, whichever way its triangles are wound.
+    let agree: f32 = r.verts.iter().zip(&normal).zip(&skin).filter_map(|((vs, n), m)| mesh.normals.get(vs[0] as usize).map(|own| dot(*n, unit(vector(m, *own))))).sum();
+    if agree < 0. { for n in &mut normal { *n = scale(*n, -1.); } }
+    let mut axis = [0f32; 3];
+    for k in 0..at.len() { axis = add(axis, scale(normal[k], area[k] * r.mask[k])); }
+    let axis = unit(axis);
+    if axis == [0.; 3] { return None; }
+    // Her chest wall under it: the plane through the ring.
+    let ring: Vec<V3> = (0..at.len()).filter(|&k| r.mask[k] <= 0.).map(|k| at[k]).collect();
+    if ring.is_empty() { return None; }
+    let base = scale(ring.iter().fold([0.; 3], |s, p| add(s, *p)), 1. / ring.len() as f32);
+    let apex = *(0..at.len()).filter(|&k| r.mask[k] > 0.).map(|k| &at[k]).max_by(|a, b| dot(**a, axis).total_cmp(&dot(**b, axis)))?;
+    let flesh: Vec<f32> = at.iter().map(|p| (dot(sub(*p, base), axis) * FLESH_SHARE).max(0.)).collect();
+    let cap = flesh.iter().zip(&r.mask).filter(|(_, m)| **m > 0.).map(|(f, _)| *f).fold(0f32, f32::max);
+    let mut wide: Vec<f32> = (0..at.len()).filter(|&k| r.mask[k] >= 1.).map(|k| { let d = sub(at[k], apex); len(sub(d, scale(axis, dot(d, axis)))) }).collect();
+    wide.sort_by(f32::total_cmp);
+    let across = wide.get(wide.len() * 9 / 10).copied().unwrap_or(0.);
+    Some(Posed { at, normal, skin, axis, base, apex, flesh, cap, across })
+}
+
+/// A collider as this region meets it: which way it presses, and its shape seen that way. A box presses with the face her flesh is
+/// in front of, a capsule with its side (or its end) towards the flesh. Whatever stands beyond it along that way has been gone
+/// through: a plate is thinner than it presses deep, so asking only for what lies inside it would let her come out behind it.
+struct Press { way: V3, across: [V3; 2], half: [f32; 2], deep: f32, round: f32, center: V3 }
+impl Press {
+    fn of(c: &OkSqueezeCollider, core: V3) -> Option<Press> {
+        let l = len([c.rot[0], c.rot[1], c.rot[2]]).hypot(c.rot[3]);
+        let q = if l > 1e-6 { c.rot.map(|v| v / l) } else { [0., 0., 0., 1.] };
+        let e = [turned(q, [1., 0., 0.]), turned(q, [0., 1., 0.]), turned(q, [0., 0., 1.])];
+        let to = sub(core, c.center);
+        let at = e.map(|a| dot(to, a));
+        match c.kind {
+            1 => {
+                let half = c.half.map(|h| h.max(0.));
+                let round = c.radius.max(0.).min(half[0]).min(half[1]).min(half[2]);
+                let f = (0..3).max_by(|&a, &b| (at[a].abs() - half[a]).total_cmp(&(at[b].abs() - half[b])))?;
+                let (a, b) = ((f + 1) % 3, (f + 2) % 3);
+                Some(Press { way: scale(e[f], if at[f] < 0. { -1. } else { 1. }), across: [e[a], e[b]], half: [half[a] - round, half[b] - round], deep: half[f] - round, round, center: c.center })
+            }
+            2 => {
+                let (hl, r) = (c.half[1].max(0.), c.radius.max(0.));
+                if r <= 0. { return None; }
+                let side = sub(to, scale(e[1], at[1]));
+                if at[1].abs() - hl > len(side) {
+                    return Some(Press { way: scale(e[1], at[1].signum()), across: [e[0], e[2]], half: [0., 0.], deep: hl, round: r, center: c.center });
+                }
+                let way = if len(side) > 1e-6 { unit(side) } else { e[2] };
+                Some(Press { way, across: [e[1], cross(way, e[1])], half: [hl, 0.], deep: 0., round: r, center: c.center })
+            }
+            _ => None,
+        }
+    }
+    /// How far `p` has to go along `way` to be on the far face; None beside it. Negative: it is in front of it.
+    fn depth(&self, p: V3) -> Option<f32> {
+        let d = sub(p, self.center);
+        let over: [f32; 2] = std::array::from_fn(|i| (dot(d, self.across[i]).abs() - self.half[i]).max(0.));
+        let left = self.round * self.round - over[0] * over[0] - over[1] * over[1];
+        if left < 0. || (self.round == 0. && over != [0.; 2]) { return None; }
+        Some(self.deep + left.max(0.).sqrt() - dot(d, self.way))
+    }
+    /// Its thickness along `way`.
+    fn thick(&self) -> f32 { 2. * (self.deep + self.round) }
+}
+
+/// The volume each triangle sweeps going from `at` to `to`, pressed in and pushed out: together exactly what the region gains.
+fn swept(tris: &[[u32; 3]], at: &[V3], moves: &[V3], out: f32) -> (f32, f32) {
+    let (mut dent, mut bulge) = (0f64, 0f64);
+    for t in tris {
+        let [i, j, k] = t.map(|v| v as usize);
+        if moves[i] == [0.; 3] && moves[j] == [0.; 3] && moves[k] == [0.; 3] { continue; }
+        let area = |f: f32| { let p = |v: usize| add(at[v], scale(moves[v], f)); let a = p(i); cross(sub(p(j), a), sub(p(k), a)) };
+        // The area is quadratic over the way: Simpson is exact.
+        let n = scale(add(add(area(0.), scale(area(0.5), 4.)), area(1.)), 1. / 12.);
+        let v = (dot(add(add(moves[i], moves[j]), moves[k]), n) / 3. * out) as f64;
+        if v < 0. { dent -= v } else { bulge += v }
+    }
+    (dent as f32, bulge as f32)
+}
+
+/// How far along her skin each node is from the nearest held one, up to `reach`.
+fn along_skin(r: &Region, at: &[V3], held: &[bool], reach: f32) -> Vec<f32> {
+    #[derive(PartialEq)]
+    struct Far(f32, u32);
+    impl Eq for Far {}
+    impl PartialOrd for Far { fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> { Some(self.cmp(o)) } }
+    impl Ord for Far { fn cmp(&self, o: &Self) -> std::cmp::Ordering { o.0.total_cmp(&self.0).then(o.1.cmp(&self.1)) } }
+    let mut far = vec![f32::MAX; at.len()];
+    let mut heap = std::collections::BinaryHeap::new();
+    for k in 0..at.len() { if held[k] { far[k] = 0.; heap.push(Far(0., k as u32)); } }
+    while let Some(Far(d, k)) = heap.pop() {
+        if d > far[k as usize] { continue; }
+        for &m in &r.near[k as usize] {
+            let next = d + len(sub(at[k as usize], at[m as usize]));
+            if next < far[m as usize] && next <= reach { far[m as usize] = next; heap.push(Far(next, m)); }
+        }
+    }
+    far
+}
+
+struct Solved { moves: Vec<V3>, held: u32, depth: f32, residual: f32, dent: f32, bulge: f32 }
+
+fn solve_region(r: &Region, p: &Posed, colliders: &[OkSqueezeCollider], keep: f32, soft: f32) -> Option<Solved> {
+    let n = p.at.len();
+    // Her flesh's middle: what a collider presses towards.
+    let core = add(p.base, scale(p.axis, 0.3 * p.cap));
+    let presses: Vec<Press> = colliders.iter().filter_map(|c| Press::of(c, core)).collect();
+    // How far through each node each collider is. One that would have to come from further than her flesh is thick is not pressing
+    // on it: it is behind her, or inside her.
+    let into = |press: &Press, q: V3| press.depth(q).filter(|d| *d > 0. && *d <= press.thick() + p.cap);
+    let mut moves = vec![[0f32; 3]; n];
+    let mut held = vec![false; n];
+    let mut depth = 0f32;
+    let mut order: Vec<usize> = Vec::new();
+    for k in 0..n {
+        if r.mask[k] <= 0. { continue; }
+        let deepest = presses.iter().filter_map(|c| into(c, p.at[k])).fold(0f32, f32::max);
+        if deepest > 0. { depth = depth.max(deepest); held[k] = true; order.push(k); }
+    }
+    if order.is_empty() { return None; }
+    // A few rounds: pushed out of one finger it may be in the next.
+    let push = |k: usize, d: V3| -> V3 {
+        let mut q = add(p.at[k], d);
+        for _ in 0..3 {
+            let mut any = false;
+            for c in &presses { if let Some(t) = into(c, q) { if t > 1e-6 { q = add(q, scale(c.way, t)); any = true; } } }
+            if !any { break; }
+        }
+        let d = sub(q, p.at[k]);
+        let l = len(d);
+        // Only so much flesh is there to be pressed.
+        let most = p.flesh[k].min(p.cap);
+        if l > most { scale(d, most / l) } else { d }
+    };
+    for &k in &order { moves[k] = push(k, [0.; 3]); }
+    // The dent runs out into the skin round it.
+    let rounds = 6 + (soft * 10.) as usize;
+    let fade = 0.80 + 0.08 * soft.min(1.5);
+    let reach = 0.05 + 0.03 * soft;
+    let far = along_skin(r, &p.at, &held, reach * 2.);
+    let free: Vec<usize> = (0..n).filter(|&k| !held[k] && r.mask[k] > 0. && far[k] < f32::MAX).collect();
+    for _ in 0..rounds {
+        for &k in &free {
+            let s = r.near[k].iter().fold([0.; 3], |s, m| add(s, moves[*m as usize]));
+            moves[k] = scale(s, r.mask[k] * fade / r.near[k].len().max(1) as f32);
+        }
+    }
+    let dented = moves.clone();
+    // What was pressed away comes up round it: most next to the contact, none where it is held, less where her chest wall is near.
+    let lift: Vec<f32> = (0..n).map(|k| if held[k] || far[k] == f32::MAX { 0. } else { r.mask[k] * smooth(0., 0.012, far[k]) * (-(far[k] / reach) * (far[k] / reach)).exp() }).collect();
+    let most = depth.min(p.cap) * 0.9;
+    let shape = |amount: f32, moves: &mut Vec<V3>| {
+        moves.copy_from_slice(&dented);
+        for &k in &free {
+            if lift[k] <= 0. { continue; }
+            // Never further than the contact goes in: it levels off instead.
+            let up = most * (1. - (-amount * lift[k] / most.max(1e-6)).exp());
+            moves[k] = push(k, add(dented[k], scale(p.normal[k], up)));
+        }
+    };
+    // Outward as the triangles are wound.
+    let out = { let (n0, _) = normals_of(&r.tris, &p.at); if n0.iter().zip(&p.normal).map(|(a, b)| dot(*a, *b)).sum::<f32>() < 0. { -1. } else { 1. } };
+    let (mut low, mut high) = (0f32, None::<f32>);
+    let mut amount = depth.min(p.cap);
+    let mut found = (0f32, 0f32);
+    for _ in 0..12 {
+        shape(amount, &mut moves);
+        found = swept(&r.tris, &p.at, &moves, out);
+        let want = keep * found.0;
+        if (found.1 - want).abs() <= 0.01 * found.0 { break; }
+        if found.1 < want { low = amount; } else { high = Some(amount); }
+        amount = match high { Some(h) => (low + h) * 0.5, None => amount * 2. };
+        if amount > 1. { break; }
+    }
+    let residual = (0..n).filter(|&k| r.mask[k] > 0.).flat_map(|k| { let q = add(p.at[k], moves[k]); presses.iter().filter_map(move |c| c.depth(q).filter(|d| *d > 0. && *d <= c.thick() + p.cap)) }).fold(0f32, f32::max);
+    Some(Solved { moves, held: order.iter().map(|&k| r.verts[k].len() as u32).sum(), depth, residual, dent: found.0, bulge: found.1 })
+}
+
+/// The region's moves as the morph takes them: before the skin (the posed skin's inverse), and the turn of its normals.
+fn hand_out(mesh: &Mesh, r: &Region, p: &Posed, moves: &[V3], out: &mut Vec<(u32, [f32; 6])>) -> (u32, f32) {
+    let to: Vec<V3> = p.at.iter().zip(moves).map(|(a, d)| add(*a, *d)).collect();
+    let (before, _) = normals_of(&r.tris, &p.at);
+    let (after, _) = normals_of(&r.tris, &to);
+    let (mut count, mut most) = (0, 0f32);
+    for k in 0..to.len() {
+        let l = len(moves[k]);
+        if l < LEAST_MOVE_M { continue; }
+        most = most.max(l);
+        let inv = mat_inv_pub(&p.skin[k]);
+        let d = vector(&inv, moves[k]);
+        for &j in &r.verts[k] {
+            // The mesh's own normal, turned as her skin turned.
+            let own = mesh.normals.get(j as usize).copied().unwrap_or([0.; 3]);
+            let posed = unit(vector(&p.skin[k], own));
+            let (a, b) = (before[k], after[k]);
+            let axis = cross(a, b); let (s, c) = (len(axis), dot(a, b));
+            let turned = if s < 1e-7 { posed } else { let x = scale(axis, 1. / s); add(add(scale(posed, c), scale(cross(x, posed), s)), scale(x, dot(x, posed) * (1. - c))) };
+            let back = unit(vector(&inv, turned));
+            let turn = if back == [0.; 3] { [0.; 3] } else { sub(back, unit(own)) };
+            out.push((j, [d[0], d[1], d[2], turn[0], turn[1], turn[2]])); count += 1;
+        }
+    }
+    (count, most)
+}
+
+/// One solve of a mesh as `skins` stand it: the numbers and the moves.
+fn solve_mesh(mesh: &Mesh, regions: &[Region], skins: &[Mat4], colliders: &[OkSqueezeCollider], keep: f32, soft: f32, stats: &mut OkSqueezeStats) -> Vec<(u32, [f32; 6])> {
+    let mut all = Vec::new();
+    for r in regions {
+        let Some(p) = pose(mesh, r, skins) else { continue; };
+        let volume = |moves: Option<&[V3]>| -> f32 {
+            let q = |k: u32| sub(moves.map_or(p.at[k as usize], |m| add(p.at[k as usize], m[k as usize])), p.base);
+            (r.tris.iter().map(|t| dot(q(t[0]), cross(q(t[1]), q(t[2]))) as f64).sum::<f64>() / 6.).abs() as f32
+        };
+        stats.region_verts[r.id] = r.count;
+        stats.region_rest_m3[r.id] = volume(None);
+        stats.region_volume_m3[r.id] = stats.region_rest_m3[r.id];
+        let Some(s) = solve_region(r, &p, colliders, keep, soft) else { continue; };
+        let (count, most) = hand_out(mesh, r, &p, &s.moves, &mut all);
+        stats.region_volume_m3[r.id] = volume(Some(&s.moves));
+        stats.region_moved[r.id] = count;
+        stats.contact_verts += s.held;
+        stats.max_depth_m = stats.max_depth_m.max(s.depth);
+        stats.max_move_m = stats.max_move_m.max(most);
+        stats.residual_depth_m = stats.residual_depth_m.max(s.residual);
+        stats.cap_m = stats.cap_m.max(p.cap);
+        stats.dent_volume_m3 += s.dent;
+        stats.bulge_volume_m3 += s.bulge;
+    }
+    all.sort_unstable_by_key(|(j, _)| *j);
+    stats.moved_verts = all.len() as u32;
+    all
+}
+
+fn body_of(session: &OkSession) -> Option<(usize, &SessionPart)> {
+    if session.sex == 0 { return None; }
+    session.parts.iter().enumerate().filter(|(_, p)| p.role == "body" && p.skel_kind == 1 && p.runtime_accessory.is_none()).max_by_key(|(_, p)| p.rest_positions.len())
+}
+
+/// Her regions, cut once a body (another one when her body was built again).
+fn regions<'a>(state: &'a mut State, session: &OkSession) -> Option<&'a Body> {
+    let skel = session.body_skel.as_ref()?;
+    let (part, p) = body_of(session)?;
+    let place = (p.rest_positions.as_ptr() as usize, p.bone_idx.as_ptr() as usize);
+    if !state.body.as_ref().is_some_and(|b| b.part == part && b.place == place && b.verts == p.rest_positions.len()) {
+        let begin = std::time::Instant::now();
+        let sides: Vec<Option<usize>> = skel.names.iter().take(if p.bind_poses.is_empty() { usize::MAX } else { p.bind_poses.len() }).map(|n| breast_side(n)).collect();
+        let regions = cut(&Mesh::of(p), &sides);
+        let prepare_ms = begin.elapsed().as_secs_f32() * 1000.;
+        crate::ffi::ffi_log(0, &format!("squeeze: her body part={part} verts={} regions={:?} in {prepare_ms:.1} ms", p.rest_positions.len(), regions.iter().map(|r| (r.id, r.count)).collect::<Vec<_>>()));
+        state.body = Some(Body { part, place, verts: p.rest_positions.len(), regions, prepare_ms });
+    }
+    state.body.as_ref()
+}
+fn skins_of(session: &OkSession, p: &SessionPart) -> Option<Vec<Mat4>> {
+    let (worlds, binds) = crate::skel_export::palettes(session.body_skel.as_ref()?, p);
+    Some(worlds.iter().zip(&binds).map(|(w, b)| mat_mul_pub(w, b)).collect())
+}
+
+/// -1 a collider or a parameter that is no number.
+pub fn set(session: &OkSession, colliders: &[OkSqueezeCollider], params: OkSqueezeParams) -> i32 {
+    let fine = |c: &OkSqueezeCollider| (0..=2).contains(&c.kind) && c.center.iter().chain(&c.rot).chain(&c.half).chain([&c.radius]).all(|v| v.is_finite());
+    if !colliders.iter().all(fine) || params.softness.is_nan() || params.volume_keep.is_nan() { return -1; }
+    with(session as *const _ as usize, |s| { s.colliders = colliders.to_vec(); s.params = params; });
+    colliders.len() as i32
+}
+
+/// None: no female body. Her body's part, the moves, their revision.
+pub fn solve<R>(session: &OkSession, f: impl FnOnce(usize, &[(u32, [f32; 6])], u32) -> R) -> Option<R> {
+    with(session as *const _ as usize, |state| {
+        let begin = std::time::Instant::now();
+        let (part, prepare_ms) = { let b = regions(state, session)?; (b.part, b.prepare_ms) };
+        let p = &session.parts[part];
+        let live: Vec<OkSqueezeCollider> = state.colliders.iter().filter(|c| c.kind != 0).copied().collect();
+        let keep = if (0. ..=1.).contains(&state.params.volume_keep) { state.params.volume_keep } else { 0.9 };
+        let soft = (if state.params.softness < 0. { session.bust_softness } else { state.params.softness }).clamp(0., 1.5);
+        let mut stats = OkSqueezeStats { body_part: part as i32, body_verts: p.rest_positions.len() as u32, colliders: live.len() as u32,
+            solves: state.stats.solves + 1, revision: state.stats.revision, prepare_ms, ..Default::default() };
+        let skins = skins_of(session, p)?;
+        let moves = solve_mesh(&Mesh::of(p), &state.body.as_ref()?.regions, &skins, &live, keep, soft, &mut stats);
+        if moves != state.moves { stats.revision += 1; }
+        stats.solve_ms = begin.elapsed().as_secs_f32() * 1000.;
+        state.moves = moves; state.stats = stats;
+        Some(f(part, &state.moves, stats.revision))
+    })
+}
+pub fn stats(session: &OkSession) -> OkSqueezeStats { with(session as *const _ as usize, |s| s.stats) }
+
+/// Her region's apex, outward axis, radius and depth as she stands now. None: she has no such region.
+pub fn probe(session: &OkSession, region: usize) -> Option<[f32; 9]> {
+    with(session as *const _ as usize, |state| {
+        let b = regions(state, session)?;
+        let part = &session.parts[b.part];
+        let r = b.regions.iter().find(|r| r.id == region)?;
+        let p = pose(&Mesh::of(part), r, &skins_of(session, part)?)?;
+        Some([p.apex[0], p.apex[1], p.apex[2], p.axis[0], p.axis[1], p.axis[2], p.across, p.cap / FLESH_SHARE, 0.])
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -64,5 +515,161 @@ mod tests {
         assert_eq!(std::mem::size_of::<OkSqueezeCollider>(), 52);
         assert_eq!(std::mem::size_of::<OkSqueezeParams>(), 32);
         assert_eq!(std::mem::size_of::<OkSqueezeStats>(), 4 * (8 + 16 + 6 + 16 + 2));
+    }
+
+    /// Two half balls on a wall, 6 cm round, each split along a seam as a UV map splits it. Bone 0 the wall, 1 and 2 the balls.
+    struct Balls { rest: Vec<V3>, normals: Vec<V3>, indices: Vec<u32>, bones: Vec<[u16; 4]>, weights: Vec<[f32; 4]>, seam: Vec<(u32, u32)> }
+    const R: f32 = 0.06;
+    const ID: Mat4 = [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]];
+    fn balls(flip: bool) -> Balls {
+        let mut b = Balls { rest: vec![], normals: vec![], indices: vec![], bones: vec![], weights: vec![], seam: vec![] };
+        let (up, round) = (30usize, 72usize);
+        for side in 0..2 {
+            let cx = if side == 0 { 0.09 } else { -0.09 };
+            let first = b.rest.len() as u32;
+            // From the top down the ball, then out along the wall.
+            for i in 0..=up + 8 {
+                for k in 0..=round {
+                    let turn = (k % round) as f32 / round as f32 * std::f32::consts::TAU;
+                    let (r, z, nr, nz) = if i <= up { let a = i as f32 / up as f32 * std::f32::consts::FRAC_PI_2; (R * a.sin(), R * a.cos(), a.sin(), a.cos()) }
+                        else { (R + (i - up) as f32 * 0.003, 0., 0., 1.) };
+                    b.rest.push([cx + r * turn.cos(), r * turn.sin(), z]);
+                    b.normals.push([nr * turn.cos(), nr * turn.sin(), nz]);
+                    let w = 1. - smooth(R, R + 0.02, r);
+                    b.bones.push([1 + side as u16, 0, 0, 0]); b.weights.push([w, 1. - w, 0., 0.]);
+                }
+                b.seam.push((first + (i * (round + 1)) as u32, first + (i * (round + 1) + round) as u32));
+            }
+            for i in 0..up + 8 { for k in 0..round {
+                let v = |i: usize, k: usize| first + (i * (round + 1) + k) as u32;
+                for t in [[v(i, k), v(i + 1, k), v(i + 1, k + 1)], [v(i, k), v(i + 1, k + 1), v(i, k + 1)]] { b.indices.extend(if flip { [t[0], t[2], t[1]] } else { t }); }
+            } }
+        }
+        b
+    }
+    impl Balls {
+        fn mesh(&self) -> Mesh<'_> { Mesh { rest: &self.rest, normals: &self.normals, indices: &self.indices, bones: &self.bones, weights: &self.weights } }
+        fn press(&self, skins: &[Mat4], colliders: &[OkSqueezeCollider], soft: f32) -> (OkSqueezeStats, Vec<(u32, [f32; 6])>) {
+            let regions = cut(&self.mesh(), &[None, Some(BUST_L), Some(BUST_R)]);
+            assert_eq!(regions.len(), 2);
+            let mut s = OkSqueezeStats::default();
+            let moves = solve_mesh(&self.mesh(), &regions, skins, colliders, 0.9, soft, &mut s);
+            (s, moves)
+        }
+    }
+    /// A plate over the first ball, its face `d` under the top (the plan's plate: 12 x 12 x 1 cm).
+    fn plate(d: f32, slide: f32) -> OkSqueezeCollider {
+        OkSqueezeCollider { kind: 1, id: 1, center: [0.09 + slide, 0., R - d + 0.005], rot: [0., 0., 0., 1.], half: [0.06, 0.06, 0.005], radius: 0.003 }
+    }
+
+    #[test]
+    fn nothing_touching_nothing_moves() {
+        let b = balls(false);
+        for c in std::iter::once(vec![]).chain((-4..=4).map(|i| vec![plate(-0.02, i as f32 * 0.02)])).chain([vec![OkSqueezeCollider::default()]]) {
+            let (s, moves) = b.press(&[ID; 3], &c, 0.5);
+            assert!(moves.is_empty(), "{c:?}: {} moves", moves.len());
+            assert_eq!((s.contact_verts, s.moved_verts), (0, 0));
+            assert_eq!([s.max_move_m, s.max_depth_m, s.dent_volume_m3, s.bulge_volume_m3], [0.; 4]);
+        }
+        // Behind her, and far in front of her.
+        for z in [-0.20, 0.30] { let mut c = plate(0., 0.); c.center[2] = z; assert!(b.press(&[ID; 3], &[c], 0.5).1.is_empty(), "a plate at {z}"); }
+    }
+
+    #[test]
+    fn a_plate_presses_as_deep_as_it_goes_and_the_rest_comes_up_round_it() {
+        for flip in [false, true] { for soft in [0., 0.5, 1.5] {
+            let b = balls(flip);
+            let mut last = (0., 0.);
+            for d in [0.01f32, 0.02, 0.03] {
+                let (s, moves) = b.press(&[ID; 3], &[plate(d, 0.)], soft);
+                let what = format!("{d} soft {soft} flip {flip}: {s:?}");
+                assert!(s.contact_verts > 0, "{what}");
+                assert!((s.max_depth_m - d).abs() <= 0.001, "{what}");
+                assert!(s.max_move_m >= 0.9 * d - 0.001 && s.max_move_m <= d + 0.001 && s.max_move_m <= s.cap_m, "{what}");
+                assert!(s.residual_depth_m <= 0.0005, "{what}");
+                let ratio = s.bulge_volume_m3 / s.dent_volume_m3;
+                assert!((0.8..=1.0).contains(&ratio), "bulge {ratio}, {what}");
+                assert!((s.region_volume_m3[0] / s.region_rest_m3[0] - 1.).abs() <= 0.05, "{what}");
+                assert_eq!(s.region_moved[1], 0, "{what}");
+                assert!(s.max_move_m >= last.0 && s.dent_volume_m3 > last.1, "{what}");
+                last = (s.max_move_m, s.dent_volume_m3);
+                // The two sides of the seam go together, and nothing shorter than 50 micrometres is handed out.
+                let by: std::collections::HashMap<u32, [f32; 6]> = moves.iter().copied().collect();
+                for (x, y) in &b.seam { assert_eq!(by.get(x).map(|m| [m[0], m[1], m[2]]), by.get(y).map(|m| [m[0], m[1], m[2]])); }
+                assert!(moves.iter().all(|(_, m)| len([m[0], m[1], m[2]]) >= LEAST_MOVE_M * 0.999 && m.iter().all(|v| v.is_finite())));
+                // Really flat under the plate and really out of it.
+                for (j, m) in &moves { let q = add(b.rest[*j as usize], [m[0], m[1], m[2]]); assert!(q[2] <= R - d + 0.0006 || len([q[0] - 0.09, q[1], 0.]) > 0.0599, "{q:?} {what}"); }
+            }
+        } }
+    }
+
+    #[test]
+    fn the_moves_are_in_the_meshs_own_space() {
+        // Her skeleton turned a quarter about y and moved: the plate turns with it, and the moves handed out stay the same.
+        let b = balls(false);
+        let m: Mat4 = [[0., 0., 1., 0.3], [0., 1., 0., 1.2], [-1., 0., 0., 0.1], [0., 0., 0., 1.]];
+        let still = b.press(&[ID; 3], &[plate(0.02, 0.)], 0.5).1;
+        let mut c = plate(0.02, 0.); c.center = point(&m, c.center); c.rot = [0., std::f32::consts::FRAC_1_SQRT_2, 0., std::f32::consts::FRAC_1_SQRT_2];
+        let turned = b.press(&[m; 3], &[c], 0.5).1;
+        assert_eq!(still.len(), turned.len());
+        for (a, b) in still.iter().zip(&turned) { assert_eq!(a.0, b.0); for i in 0..6 { assert!((a.1[i] - b.1[i]).abs() < 2e-3, "{a:?} {b:?}"); } }
+    }
+
+    #[test]
+    fn fingers_press_and_her_flesh_stands_between_them() {
+        let b = balls(false);
+        let finger = |x: f32| OkSqueezeCollider { kind: 2, id: 0, center: [0.09 + x, 0., R - 0.012 + 0.008], rot: [0., 0., 0., 1.], half: [0., 0.03, 0.], radius: 0.008 };
+        let (s, moves) = b.press(&[ID; 3], &[finger(-0.016), finger(0.016)], 0.5);
+        assert!(s.contact_verts > 0 && s.residual_depth_m <= 0.0005, "{s:?}");
+        let height = |x: f32| moves.iter().map(|(j, m)| add(b.rest[*j as usize], [m[0], m[1], m[2]])).filter(|q| (q[0] - 0.09 - x).abs() < 0.003 && q[1].abs() < 0.004).map(|q| q[2]).fold(0f32, f32::max);
+        assert!(height(0.) > height(0.016) + 0.005, "between {} under {}", height(0.), height(0.016));
+    }
+
+    /// The cards the plan accepts it on, opened for real: `OK_SQUEEZE_CARDS=<card;card> cargo test --release --lib her_own_body -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "reads base_v1 and the cards of OK_SQUEEZE_CARDS"]
+    fn her_own_body_gives_way() {
+        let lib = std::path::PathBuf::from(crate::test_support::project_path!("Content/IndependentResources/base_v1"));
+        let cards = std::env::var("OK_SQUEEZE_CARDS").expect("OK_SQUEEZE_CARDS");
+        let mut wrong = Vec::new();
+        for card in cards.split(';') {
+            let s = crate::session::open(&lib, Some(std::path::Path::new(card)), 0).unwrap_or_else(|e| panic!("{card}: {e}"));
+            let name = std::path::Path::new(card).file_stem().unwrap().to_string_lossy().into_owned();
+            for side in [BUST_L, BUST_R] {
+                let at = probe(&s, side).expect("a breast");
+                let (apex, n) = ([at[0], at[1], at[2]], [at[3], at[4], at[5]]);
+                eprintln!("{name} side {side}: apex {apex:.3?} axis {n:.3?} across {:.3} deep {:.3} soft {:.2}", at[6], at[7], s.bust_softness);
+                // z onto the axis.
+                let k = cross([0., 0., 1.], n); let c = n[2]; let w = ((1. + c) * 0.5).sqrt(); let rot = [k[0] / (2. * w), k[1] / (2. * w), k[2] / (2. * w), w];
+                let mut last = 0.;
+                for d in [-0.02f32, 0.01, 0.02, 0.03] {
+                    let center = add(apex, scale(n, 0.005 - d));
+                    set(&s, &[OkSqueezeCollider { kind: 1, id: 1, center, rot, half: [0.06, 0.06, 0.005], radius: 0.003 }], OkSqueezeParams::default());
+                    let count = solve(&s, |_, m, _| m.len()).unwrap(); let t = stats(&s);
+                    let ratio = if t.dent_volume_m3 > 0. { t.bulge_volume_m3 / t.dent_volume_m3 } else { 0. };
+                    eprintln!("  d {d:>5}: verts {} region {} contact {} moved {} depth {:.4} most {:.4} left {:.4} cap {:.3} bulge/dent {ratio:.2} volume {:+.1}% other {} cut {:.1} ms solve {:.2} ms", t.body_verts, t.region_verts[side], t.contact_verts,
+                        t.moved_verts, t.max_depth_m, t.max_move_m, t.residual_depth_m, t.cap_m, (t.region_volume_m3[side] / t.region_rest_m3[side] - 1.) * 100., t.region_moved[1 - side], t.prepare_ms, t.solve_ms);
+                    let mut say = |good: bool, what: &str| if !good { wrong.push(format!("{name} side {side} d {d}: {what}")); };
+                    if d < 0. { say(count == 0 && t.contact_verts == 0, "moved without a touch"); continue; }
+                    let hope = d.min(t.cap_m);
+                    say((t.max_depth_m - d).abs() <= 0.001, "depth"); say(t.max_move_m >= 0.9 * hope - 0.001 && t.max_move_m <= hope + 0.001, "move");
+                    say(d > t.cap_m || t.residual_depth_m <= 0.0005, "left in"); say((0.8..=1.).contains(&ratio), "bulge"); say(t.region_moved[1 - side] == 0, "the other side");
+                    say((t.region_volume_m3[side] / t.region_rest_m3[side] - 1.).abs() <= 0.05, "volume"); say(t.max_move_m >= last, "less than before"); say(t.solve_ms <= 4., "slow"); last = t.max_move_m;
+                }
+                set(&s, &[], OkSqueezeParams::default()); let before = stats(&s).revision;
+                assert_eq!(solve(&s, |_, m, r| (m.len(), r)), Some((0, before + 1))); assert_eq!(solve(&s, |_, m, r| (m.len(), r)), Some((0, before + 1)));
+            }
+            forget(&s as *const _ as usize);
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn a_solve_is_quick() {
+        let b = balls(false);
+        let mut best = f32::MAX;
+        for _ in 0..8 { let t = std::time::Instant::now(); let regions = cut(&b.mesh(), &[None, Some(BUST_L), Some(BUST_R)]); let cutting = t.elapsed(); let t = std::time::Instant::now();
+            solve_mesh(&b.mesh(), &regions, &[ID; 3], &[plate(0.03, 0.)], 0.9, 1.5, &mut OkSqueezeStats::default()); best = best.min(t.elapsed().as_secs_f32() * 1000.); eprintln!("cut {:.2} ms, solve {best:.2} ms, {} vertices", cutting.as_secs_f64() * 1000., b.rest.len()); }
+        assert!(best <= 4., "{best} ms");
     }
 }
