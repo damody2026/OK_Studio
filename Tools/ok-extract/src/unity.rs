@@ -3241,8 +3241,13 @@ pub(crate) fn shader_property_declarations(&self, filter: &str) -> Vec<String> {
     pub(crate) fn body_colliders_for_skeleton(&self,skel:&crate::pose::Skeleton)->crate::dbone::BodyColliderSet {
         self.memo("skel:body_colliders",&(skeleton_topology(skel),self.script_context()),||self.body_colliders_for_skeleton_unity(skel))
     }
+    /// Whether this renderer's implants can be answered: they are recorded, or the garment's own bundle is here to work
+    /// them out from. An original card's clothes come from her zipmods, which no library records: asked of the records
+    /// only, every one of them read as unknown when all her garment states were opened together, and her private rigs lost
+    /// their implants and dynamic bones (the 1-on-1's skirt a straight tube, her belt's ornaments gone, 2026-12-23).
+    /// An OK card's strict open answers from her pack alone.
     pub(crate) fn bone_implants_known(&self,skel:&crate::pose::Skeleton)->bool {
-        crate::oklib::memo_known(self.lib.as_ref(),"skel:bone_implants",&(skeleton_topology(skel),self.script_context()))
+        self.source.is_some()&&crate::okstrict::active().is_none()||crate::oklib::memo_known(self.lib.as_ref(),"skel:bone_implants",&(skeleton_topology(skel),self.script_context()))
     }
     pub(crate) fn bone_implants_for_skeleton(&self,skel:&crate::pose::Skeleton)->Vec<crate::dbone::implant::Marker> {
         self.memo("skel:bone_implants",&(skeleton_topology(skel),self.script_context()),||self.bone_implants_for_skeleton_unity(skel))

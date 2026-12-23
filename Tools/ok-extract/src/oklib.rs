@@ -3073,6 +3073,20 @@ pub fn open_original_card_beside(game: &Path, card: &Path, dir: &Path, outfit: i
     open_original_card(game, card, outfit)
 }
 
+/// `f` over what `open_original_card` opens this card from, without opening it: the base library of its own game (what
+/// `f` is given), its zipmods and the narrow view, held as an open holds them. None where `open_original_card` is, and on
+/// a thread that already holds an original card's open.
+pub(crate) fn as_original_open<R>(game: &Path, card: &Path, f: impl FnOnce(&Path) -> Result<R, String>) -> Option<Result<R, String>> {
+    let lib = configured_library()?;
+    if is_library_card(card) || holds_library() || HOLDS_ORIGINAL_OPEN.with(|h| h.get()) > 0 { return None; }
+    let bytes = std::fs::read(card).ok()?;
+    if crate::portable::png_snapshot(&bytes).ok()?.1.is_some() { return None; }
+    let game = installation_for("open", game);
+    let own = card_is_foreign_to_library(&bytes, &lib)
+        .then(|| library_for_card_game(&lib, if crate::card::card_is_kk(&bytes) { "kk" } else { "kks" })).flatten().unwrap_or(lib);
+    Some(with_zipmods(&own, &game, card, || f(&own)))
+}
+
 /// `open_original_card` for an explicit library (tools).
 pub fn open_with_zipmods(lib: &Path, game: &Path, card: &Path, outfit: i32) -> Result<crate::session::OkSession, String> {
     with_zipmods(lib, game, card, || {

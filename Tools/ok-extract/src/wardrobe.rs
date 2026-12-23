@@ -183,6 +183,45 @@ mod tests {
         assert!(failed.is_empty(), "{}", failed.join("\n"));
     }
 
+    /// An original card's clothes opened with every garment state together (the 1-on-1's change of clothes) have the rigs
+    /// and dynamic bones they have in the state she wears. OK_RULE_CARDS: a file of card paths. Reverse:
+    /// `bone_implants_known` asking the records only.
+    ///   cargo test --release --lib -- --ignored --nocapture all_states_keep_the_private_rigs
+    #[test]
+    #[ignore = "reads the installation (OK_TEST_GAME_ROOT) and the cards listed in OK_RULE_CARDS"]
+    fn all_states_keep_the_private_rigs_of_an_original_card() {
+        let game = crate::test_support::game();
+        if std::env::var_os("OK_BASE_LIBRARY").is_none() { std::env::set_var("OK_BASE_LIBRARY", crate::repo_root().join("Content/IndependentResources/base_v1")); }
+        let list = std::fs::read_to_string(std::env::var("OK_RULE_CARDS").expect("OK_RULE_CARDS")).unwrap();
+        let (mut checked, mut with_bones, mut clothes_chains, mut bad) = (0, 0, 0, Vec::new());
+        for card in list.lines().map(|l| l.trim_start_matches('\u{feff}').trim()).filter(|l| !l.is_empty()) {
+            let rigs = |all: bool| {
+                let _all = crate::profile::scope(&[(crate::unity::ALL_STATES_SWITCH, all.then_some("1"))]);
+                let session = crate::oklib::open_original_card(&game, std::path::Path::new(card), 0).expect("an original card").unwrap_or_else(|e| panic!("{card}: {e}"));
+                let mut out = std::collections::BTreeMap::<String, Vec<(usize, usize)>>::new();
+                for p in session.parts.iter().filter(|p| p.role.starts_with("clothes")) {
+                    if let Some(r) = &p.runtime_accessory {
+                        out.entry(format!("{}/{}", p.role, p.name)).or_default()
+                            .push(r.rig_size());
+                    }
+                }
+                (out, session.clothes_dynamics.len())
+            };
+            let ((worn, chains), (all, all_chains)) = (rigs(false), rigs(true));
+            clothes_chains += chains;
+            if all_chains < chains { bad.push(format!("{card}: {chains} dynamic bones worn, {all_chains} with all states")); }
+            for (name, one) in &worn {
+                checked += one.len();
+                with_bones += one.iter().filter(|(implants, _)| *implants > 0).count();
+                let has = all.get(name).cloned().unwrap_or_default();
+                if one.iter().any(|v| !has.contains(v)) { bad.push(format!("{card} {name}: worn {one:?} all states {has:?}")); }
+            }
+        }
+        println!("\nALLSTATES private_parts={checked} with_implants={with_bones} clothes_dynamic_bones={clothes_chains} different={}", bad.len());
+        assert!(with_bones > 0 && clothes_chains > 0, "no part with implants or no dynamic bones, so this checks nothing");
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
     #[test]
     fn reorder_follows_the_order() {
         let mut values = vec!['a', 'b', 'c', 'd'];
