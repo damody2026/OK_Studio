@@ -20,8 +20,13 @@ impl Cache {
   self.bytes+=output.len();self.entries.push_back((key,output));
  }
 }
+static CACHE:OnceLock<Mutex<Cache>>=OnceLock::new();
+/// Lets go of every kept result (`ok_release_source_caches`); the bytes they were.
+pub(crate) fn release()->usize{
+ let Some(cache)=CACHE.get()else{return 0};
+ let old=std::mem::take(&mut *cache.lock().unwrap_or_else(|e|e.into_inner()));old.bytes
+}
 pub(crate) fn transform(operation:&str,source:&[u8],parameters:&[u8],compute:impl FnOnce()->Option<Vec<u8>>)->Option<Vec<u8>>{
- static CACHE:OnceLock<Mutex<Cache>>=OnceLock::new();
  let cache=CACHE.get_or_init(||Mutex::new(Cache::default()));
  let t_key=crate::profile::spot("transform: key");
  let mut hash=Sha256::new();
@@ -43,6 +48,11 @@ pub(crate) fn transform(operation:&str,source:&[u8],parameters:&[u8],compute:imp
 }
 #[cfg(test)]mod tests{
  use super::*;
+ #[test]fn a_released_cache_counts_from_nothing(){
+  let mut c=Cache::default();c.insert([7;32],vec![1;100]);assert_eq!(c.bytes,100);
+  let old=std::mem::take(&mut c);assert_eq!((old.bytes,c.bytes,c.entries.len()),(100,0,0));
+  c.insert([7;32],vec![1;40]);assert_eq!(c.bytes,40);
+ }
  #[test]fn pure_transform_keys_include_operation_source_and_parameters(){
   let tag="cache-test-key-coverage";
   assert_eq!(transform(tag,b"a",b"1",||Some(vec![10])),Some(vec![10]));
