@@ -997,6 +997,8 @@ public:
 	void UpdateThighJiggle(float DeltaSeconds);
 	void ClearThighJiggle();
 	void UpdateThighJiggleCloth();
+	// Her soft tissue pressed by rigid colliders, each frame after her pose (Docs/SOFT_BODY_SQUEEZE_PLAN.md).
+	void UpdateSqueeze(float DeltaSeconds);
 	int32 ThighJigglePart=INDEX_NONE;
 	// The external morph sets a renderer draws now (SetPartWrapDeltas, by set id: the belly wrap, the thighs' jiggle; each
 	// at weight 1, mesh-local), for code that skins it on the CPU

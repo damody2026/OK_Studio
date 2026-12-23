@@ -22,6 +22,9 @@
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "RenderingThread.h"
 #include "RHICommandList.h"
+#include "RenderTimer.h"
+#include "DynamicRHI.h"
+#include "Misc/App.h"
 #include "Tests/KKExternalBodyFixture.h"
 #include <limits>
 #include "KKObjLoader.h"
@@ -5509,6 +5512,7 @@ void AKKPreviewActor::Destroyed()
 	{TRACE_CPUPROFILER_EVENT_SCOPE(KK_PreviewSessionClose);Session.Close();}
 	Super::Destroyed();
 }
+static constexpr int32 GOkSqueezeSet=0x4F4B5351; // 'OKSQ', her soft tissue pressed (UpdateSqueeze)
 
 void AKKPreviewActor::DestroyAllParts()
 {
@@ -5517,7 +5521,7 @@ void AKKPreviewActor::DestroyAllParts()
 	WornBodyMasks.Reset();
 	StopRenderTextureCaptures();
 	// Wrap morph sets released before their renderers go (their GPU buffers must be released first).
-	for(const FOkMouthSlot& Slot:TArray<FOkMouthSlot>(MouthSlots))SetPartWrapDeltas(Slot.SessionPartIndex,{},{});
+	for(const FOkMouthSlot& Slot:TArray<FOkMouthSlot>(MouthSlots)){SetPartWrapDeltas(Slot.SessionPartIndex,{},{});SetPartWrapDeltas(Slot.SessionPartIndex,{},{},{},GOkSqueezeSet);}
 	if(!WrapReleases.IsEmpty()){for(auto& R:WrapReleases)if(!R->bReleased)BeginReleaseResource(&R->Set->MorphBuffers);FlushRenderingCommands();WrapReleases.Reset();}
 	{TArray<TSharedPtr<FExternalMorphSet>> Released;TInlineComponentArray<USkinnedMeshComponent*> All(this);
 	 for(USkinnedMeshComponent* C:All)OkReleaseExternalMorphSets(C,Released);
@@ -8322,7 +8326,7 @@ bool AKKPreviewActor::TakeStagedHead(FString& Error)
  for(const auto& Socket:W.Sockets)if(!BodySkel||BodySkel->GetBoneIndex(Socket.Value)==INDEX_NONE){Error=TEXT("the new head needs a socket she does not have");return false;}
  if(Session.PartCount()!=First){Error=TEXT("her parts changed meanwhile");return false;}
  TSet<int32> Old;for(const FKKLoadedPart& Part:Parts){OkMeshView View{};if(Session.PartAt(Part.SessionIndex,View)&&View.role&&!FCStringAnsi::Strcmp(View.role,"head"))Old.Add(Part.SessionIndex);}
- for(const FOkMouthSlot& Slot:TArray<FOkMouthSlot>(MouthSlots))if(Old.Contains(Slot.SessionPartIndex))SetPartWrapDeltas(Slot.SessionPartIndex,{},{});
+ for(const FOkMouthSlot& Slot:TArray<FOkMouthSlot>(MouthSlots))if(Old.Contains(Slot.SessionPartIndex)){SetPartWrapDeltas(Slot.SessionPartIndex,{},{});SetPartWrapDeltas(Slot.SessionPartIndex,{},{},{},GOkSqueezeSet);}
  if(!WrapReleases.IsEmpty()){for(auto& R:WrapReleases)if(!R->bReleased)BeginReleaseResource(&R->Set->MorphBuffers);FlushRenderingCommands();WrapReleases.Reset();}
  TArray<int32> Numbers;
  if(!Session.HeadTake(*LooksNow,Numbers,Error))return false;
@@ -8536,7 +8540,7 @@ bool AKKPreviewActor::CommitWardrobeStage(FString& Error)
  }
  for(const auto& Socket:W.Sockets)if(!BodySkel||BodySkel->GetBoneIndex(Socket.Value)==INDEX_NONE){Error=TEXT("New clothes need a socket she does not have");CancelWardrobeStage();return false;}
  // Wrap morph sets go before their renderers (DestroyAllParts).
- for(const FOkMouthSlot& Slot:TArray<FOkMouthSlot>(MouthSlots))if(Slot.SessionPartIndex>=Keep)SetPartWrapDeltas(Slot.SessionPartIndex,{},{});
+ for(const FOkMouthSlot& Slot:TArray<FOkMouthSlot>(MouthSlots))if(Slot.SessionPartIndex>=Keep){SetPartWrapDeltas(Slot.SessionPartIndex,{},{});SetPartWrapDeltas(Slot.SessionPartIndex,{},{},{},GOkSqueezeSet);}
  if(!WrapReleases.IsEmpty()){for(auto& R:WrapReleases)if(!R->bReleased)BeginReleaseResource(&R->Set->MorphBuffers);FlushRenderingCommands();WrapReleases.Reset();}
  if(!FOkSession::WardrobeSwap(Session,*W.Donor,Error)){CancelWardrobeStage();return false;}
  // Nothing below can fail: what she took off goes.
@@ -12289,6 +12293,42 @@ void AKKPreviewActor::UpdateThighJiggle(float DeltaSeconds)
     ThighJigglePart=bEmpty?INDEX_NONE:Part;
 }
 
+// Her soft tissue pressed by rigid colliders (Docs/SOFT_BODY_SQUEEZE_PLAN.md, section 11). Only the cost of drawing it so far.
+static TAutoConsoleVariable<int32> CVarOkSqueezeFake(TEXT("ok.Squeeze.Fake"),0,TEXT("N > 0: every frame N of her body's vertices are moved by a made-up amount, to measure what redrawing them costs (logged every 240 frames as medians). Below 0: nothing is moved, the same numbers logged for comparison. 0 off"));
+void AKKPreviewActor::UpdateSqueeze(float DeltaSeconds)
+{
+    static int32 Shown=0;static TWeakObjectPtr<AKKPreviewActor> ShownOn;static TArray<float> Times[6];
+    const int32 Fake=CVarOkSqueezeFake.GetValueOnGameThread();
+    if(!Fake&&!Shown)return;
+    int32 Part=INDEX_NONE,Most=0;
+    for(const FOkMouthSlot& Slot:MouthSlots)if(Slot.Comp&&Slot.Comp->GetSkinnedAsset())if(const auto* Render=Slot.Comp->GetSkinnedAsset()->GetResourceForRendering();Render&&!Render->LODRenderData.IsEmpty())
+    {
+        const bool bBody=GetPartMorphNames(Slot.SessionPartIndex).ContainsByPredicate([](const FName& N){return N.ToString().StartsWith(TEXT("belly.bulge."));});
+        if(bBody){Part=Slot.SessionPartIndex;Most=int32(Render->LODRenderData[0].GetNumVertices());break;}
+    }
+    if(Part==INDEX_NONE||(ShownOn.IsValid()&&ShownOn.Get()!=this&&Fake==Shown))return;
+    if(Fake!=Shown){for(auto& T:Times)T.Reset();if(Fake<=0)SetPartWrapDeltas(Part,{},{},{},GOkSqueezeSet);Shown=Fake;ShownOn=this;}
+    if(!Fake)return;
+    const int32 Num=FMath::Clamp(Fake,0,Most);double Upload=0;
+    if(Num)
+    {
+        TArray<uint32> Indices;TArray<FVector3f> Moves,Turns;Indices.Reserve(Num);Moves.Reserve(Num);Turns.Reserve(Num);
+        // Another amount each frame, never all under the morphs' tolerance: 5 mm times 0.2 to 1.
+        const float Now=.005f*(.6f+.4f*FMath::Sin(float(FPlatformTime::Seconds()-GStartTime)*6.f));
+        for(int32 I=0;I<Num;++I){Indices.Add(I);Moves.Add(FVector3f(0,0,Now*(1.f-.5f*float(I%7)/7.f)));Turns.Add(FVector3f(0,.1f*float(I%5)/5.f,0));}
+        const double Begin=FPlatformTime::Seconds();
+        SetPartWrapDeltas(Part,Indices,Moves,Turns,GOkSqueezeSet);
+        Upload=(FPlatformTime::Seconds()-Begin)*1000.;
+    }
+    const float Row[6]={float(Upload),float(FPlatformTime::ToMilliseconds(GGameThreadTime)),float(FPlatformTime::ToMilliseconds(GRenderThreadTime)),float(FPlatformTime::ToMilliseconds(GRHIThreadTime)),float(FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles())),float(FApp::GetDeltaTime()*1000.)};
+    for(int32 I=0;I<6;++I)Times[I].Add(Row[I]);
+    if(Times[0].Num()<300)return;
+    // The first sixty are the change settling.
+    FString Line;const TCHAR* Names[6]={TEXT("upload"),TEXT("game"),TEXT("render"),TEXT("rhi"),TEXT("gpu"),TEXT("frame")};
+    for(int32 I=0;I<6;++I){Times[I].RemoveAt(0,60);Times[I].Sort();Line+=FString::Printf(TEXT(" %s=%.3f/%.3f"),Names[I],Times[I][Times[I].Num()/2],Times[I][Times[I].Num()*95/100]);Times[I].Reset();}
+    UE_LOG(LogTemp,Display,TEXT("OK squeeze fake: asked=%d verts=%d of %d ms median/p95:%s"),Fake,Num,Most,*Line);
+}
+
 // Her clothes kept over her breasts and nipples in every mode, not only the H scene (user, 2026-11-09: however large her
 // breasts are made, her nipples never come through her clothes). The original binds her clothes to her body's bones, so
 // they follow the breast sliders, but the skin can still pass the cloth (a card's nipple sliders, a garment with no
@@ -13362,6 +13402,7 @@ void AKKPreviewActor::Tick(float DeltaSeconds)
 	// Her colliders, as the original's gizmo draws them (ok.Reader.ShowColliders). After the pose, so what is
 	// drawn is the frame the solver just collided against. Read-only.
 	KKTickColliderOverlay(*this);
+	UpdateSqueeze(DeltaSeconds);
  if(bLaunchAsyncPose){bLaunchAsyncPose=false;if(PoseMode==2&&Session.IsOpen())Session.LaunchAsyncAnimFrame(float(FMath::Min(double(AnimPhase)+double(AsyncPoseDelta)*double(AnimationPlaybackSpeed),double(MAX_flt))),AsyncPoseDelta);}
  const double TickMs=(FPlatformTime::Seconds()-Begin)*1000.;
  if(bNeedPose){AnimationTickTotalMs+=TickMs;++AnimationTickSamples;AnimationTickMaxMs=FMath::Max(AnimationTickMaxMs,TickMs);++AnimationTickHistogram[FMath::Clamp(int32(TickMs),0,255)];}
