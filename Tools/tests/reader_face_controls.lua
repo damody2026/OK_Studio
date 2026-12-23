@@ -87,7 +87,7 @@ local function note(ui, page, name, act, result) rows[#rows + 1] = { ui, page, n
 local once = { shown = 0, late = 0, exact = 0, wrong = {}, waited = {} }
 local function at_once(text)
   local most
-  for n in text:gmatch("OK live body shown: edit=%d+ what=material [^\r\n]*frames=(%d+)") do most = math.max(most or 0, tonumber(n)) end
+  for n in text:gmatch("OK live body shown: edit=%d+ what=%a+ [^\r\n]*frames=(%d+)") do most = math.max(most or 0, tonumber(n)) end
   local moved = ""
   for names in text:gmatch("OK looks taken: [^\r\n]*moved:([^\r\n]*)") do moved = names end
   -- (Not at once: a setting of another kind, or one her program does not use -- then nothing of her moves.)
@@ -145,7 +145,7 @@ local function walk(ui)
   for _, page in ipairs(pages) do if only == "" or ("," .. only .. ","):find("," .. page .. ",", 1, true) then
     exec("ok.ReaderScreen sub " .. (material ~= "" and "全体" or page)); fs.sleep(1.5)
     -- (A page's group can be written another way than its button: 脸型, 臉型.)
-    local prefix, done, tiles, before = "臉›", {}, 0, worked
+    local prefix, done, tiles, before, lost = "臉›", {}, 0, worked, {}
     local stops = { 0, 0.25, 0.5, 0.75, 1 }
     if material ~= "" then
       -- What the page has without the editor is the ordinary walk's.
@@ -192,6 +192,17 @@ local function walk(ui)
           else
             if tile then tiles = tiles + 1 elseif not slider then tiles = 0 end
             -- The slider a reset is for, where it stands now.
+            -- Where it is when it is pressed: a palette that closed above it, or a line of text less, moves the rows after the list
+            -- was read, and the row below was pressed under this one's name (2026-12-23).
+            local here = select(2, places(c.path))[c.path]
+            for _ = 1, 12 do
+              fs.sleep(0.1)
+              local next_ = select(2, places(c.path))[c.path]
+              if here and next_ and here.x == next_.x and here.y == next_.y then break end
+              here = next_
+            end
+            if not here then lost[c.path] = (lost[c.path] or 0) + 1; done[c.path] = lost[c.path] > 2 or nil; again = true; break end
+            c = here
             local own = c.path:match("^(.+)›重置$") or c.path:match("^(.+)%.reset$")
             own = own and (seen[own .. "›Slider"] or seen[own])
             local stood = own and own.at and select(2, places(own.path))[own.path]
