@@ -341,8 +341,9 @@ enum { OK_SQUEEZE_BUST_L=0, OK_SQUEEZE_BUST_R=1, OK_SQUEEZE_HIP_L=2, OK_SQUEEZE_
        OK_SQUEEZE_BELLY=4, OK_SQUEEZE_THIGH_L=5, OK_SQUEEZE_THIGH_R=6, OK_SQUEEZE_REGIONS=8 };
 
 /* One rigid collider, kinematic: where the caller says it is, this frame. Her skeleton space, Unity metres.
-   kind 1, a rounded box: half = its half extents along its own x, y, z (its faces before rounding), radius the rounding
-   of its edges and corners (0 sharp). kind 2, a capsule: its segment runs along its own y, half[1] its half length,
+   kind 1, a rounded box: half = its half extents along its own x, y, z (its flat faces lie at +-half: the box's outer size), radius the rounding
+   of its edges and corners, cut inwards: it never makes the box larger (0 sharp; clamped to the smallest of half).
+   Its distance is that of a box of half extents (half - radius), less radius. kind 2, a capsule: its segment runs along its own y, half[1] its half length,
    radius its radius; half[0], half[2] unused. kind 0: skipped. */
 typedef struct OkSqueezeCollider {
     int32_t kind;
@@ -472,7 +473,7 @@ C 组自己的验收（不需要 Unreal）：`squeeze.rs` 里的单元测试，�
  "params":{"volume_keep":0.9}}
 ```
 
-- `place` 的意思：用 `ok_squeeze_probe` 取这个区域的顶点 A 与朝外的轴 n，平板朝身体的那一面的中心放在 `A − n × depth_m`，面的法线是 n。`depth_m` 是「板面越过最初接触点多远」：负的＝还隔着空气，0＝刚碰到，正的＝压进去。`tilt_deg` 是板绕自己的 x、y 轴转的角度（左右倾斜、上下倾斜），`slide_m` 是板沿自己的 x、y 轴的平移（贴面滑动）。**顶点 A 与轴 n 在没有碰撞体的状态下取一次，之后同一个区域的 `place` 都用那一次的值**（不然板会追着被压扁的胸走）；`"reprobe":true` 重取。
+- `place` 的意思：用 `ok_squeeze_probe` 取这个区域的顶点 A 与朝外的轴 n，平板朝身体的那一面的中心放在 `A − n × depth_m`，面的法线是 n。盒子自己的 z 轴对着 n（`half[2]` 是板厚的一半），所以**盒子的中心是「那一面的中心 + n × half.z」，不再加 `radius`**：`half` 就是盒子的外缘，面就在 `half` 处，`radius` 只把边与角往内磨圆、不让盒子变大，大于最小的 `half` 时夹住（C 组 2026-12-24 实作时提出的读法，确认就是本意）。`depth_m` 是「板面越过最初接触点多远」：负的＝还隔着空气，0＝刚碰到，正的＝压进去。`tilt_deg` 是板绕自己的 x、y 轴转的角度（左右倾斜、上下倾斜），`slide_m` 是板沿自己的 x、y 轴的平移（贴面滑动）。倾斜以朝身体那一面的中心为轴心（板心因此跟着摆动，面中心的 `depth_m` 不变）；滑动沿没倾斜时的板面方向，先滑再倾。**顶点 A 与轴 n 在没有碰撞体的状态下取一次，之后同一个区域的 `place` 都用那一次的值**（不然板会追着被压扁的胸走）；`"reprobe":true` 重取。
 - `region` 的名字：`bust_L`、`bust_R`（第一阶段只有这两个；其余 `hip_L`、`hip_R`、`belly`、`thigh_L`、`thigh_R` 回错误 `"region not built"`）。
 - `"colliders":[]` 或 `"clear":true`：清掉全部碰撞体。
 - `params` 可省，省掉的栏位用预设（`volume_keep` 0.9、`softness` -1 读卡片、`friction` 0）。
