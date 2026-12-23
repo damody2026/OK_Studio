@@ -114,6 +114,8 @@ local function settle(at)
     else
       -- What lies under Material Editor's textures is read by an open for looks too, in the background, and shows nothing.
       local opens, under = select(2, text:gsub("LOOKS open steps", "")), select(2, text:gsub("OK live face: what lies under", ""))
+      -- So is what a reset on the material page goes back to.
+      under = under + select(2, text:gsub("OK plain looks: made", ""))
       if text:find("written in", 1, true) or opens > under then if began == 0 then began = i end else began = 0 end
     end
     if began == 0 and i >= 6 then

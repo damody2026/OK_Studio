@@ -161,6 +161,26 @@ local function run()
       end
       return lines
     end
+    -- The page's list is read again behind each edit and is another one when it comes (an OK card is listed from its own pack, her
+    -- working card beside the installation: not the same rows). Asked in between, a row was there one second and gone the next.
+    local function settled()
+      local was
+      for _ = 1, 12 do
+        local at = #read(); exec("ok.MaterialEdit list")
+        local s = wait_for(at, { "OK material edit: %d+ rows", "OK material edit: being read" }, 10)
+        local now = {}; for one in s:gmatch("OK material row: ([^\r\n]+)") do now[#now + 1] = one end
+        now = table.concat(now, "\n"); if now ~= "" and now == was then return end
+        was = now; fs.sleep(2)
+      end
+    end
+    -- A row that was there and is not: what the page lists of that material now, and whether it is back 3 s later.
+    local function missing_row(row, value)
+      local at = #read(); exec("ok.MaterialEdit list"); fs.sleep(0.5)
+      local kind, material = row:match("^([^|]+)|([^|]+)|"); local n = 0
+      for one in read():sub(at + 1):gmatch("OK material row: ([^\r\n]+)") do if one:find(kind .. "|" .. material .. "|", 1, true) then n = n + 1; io.write("      listed: " .. one .. "\n") end end
+      fs.sleep(3); at = #read(); exec("ok.MaterialEdit " .. row .. "|" .. value); fs.sleep(0.5)
+      io.write("      " .. row .. ": no such row (" .. n .. " of its kind listed); 3 s later " .. (read():sub(at + 1):find("no such row", 1, true) and "still none" or "it is there") .. "\n")
+    end
     local function edit(row, value, now, optional)
       local of_face = row:match("^texture|cf_m_face_00|(%w+)|")
       local before = now and of_face and digest()
@@ -168,6 +188,7 @@ local function run()
       exec("ok.MaterialEdit " .. row .. "|" .. value)
       local s = wait_for(at, { "OK looks shown: [^\n]*\n", "OK load3d card=", "OK material edit: no such row" }, 30)
       if optional and s:find("OK material edit: no such row", 1, true) then return "absent" end
+      if s:find("OK material edit: no such row", 1, true) then missing_row(row, value) end
       local frames = s:match("OK live body shown: edit=%d+ what=%a+ [^\r\n]*frames=(%d+)")
       local moved, pictures = s:match("moved:([^\r\n]*)") or "", s:match("pictures:(.-) moved:") or ""
       -- The first edit of an OK card's material reads her base picture from the installation instead of the card's pack: another
@@ -195,12 +216,13 @@ local function run()
     check(tally.once > 0 and tally.late == 0, "a reset is on her at once", ("%d rows, %d at once, %d late, %d her program does not use"):format(tally.sent, tally.once, tally.late, tally.unused))
     if not reverse then
       -- A keyword her program has no variant for: the card keeps it, nothing is read again (the full open at the end is the same).
-      local asked = 0
+      local asked = 0; settled()
       for _, material in ipairs { "cf_m_face_00", "cf_m_body" } do
         for _, name in ipairs { "ALPHA_A_ON", "ALPHA_B_ON", "LINETEXON_ON", "NIP_ON", "USELIGHTCOLORSPECULAR_ON" } do
           local at = #read()
           exec("ok.MaterialEdit keyword|" .. material .. "|" .. name .. "|0|1")
           local s = wait_for(at, { "OK looks shown: [^\n]*\n", "OK load3d card=", "OK material edit: no such row", "OK material edit: being read" }, 30)
+          if s:find("no such row", 1, true) and name:find("^ALPHA_[AB]_ON$") and material == "cf_m_face_00" then missing_row("keyword|" .. material .. "|" .. name .. "|0", 1) end
           if not s:find("no such row", 1, true) then
             asked = asked + 1
             fs.sleep(1.5); s = read():sub(at + 1)
@@ -222,9 +244,10 @@ local function run()
       for _, r in ipairs { { "cf_m_face_00|cf_O_face", "face" }, { "cf_m_body|o_body_a", "body" } } do
         edit("renderer_state|" .. r[1] .. "|3", 1, true); io.write("      picture, normals recalculated " .. (call("ui_screenshot", { ui = false }):match('[A-Za-z]:[^"%c]+%.png') or "none") .. "\n")
         edit("renderer_state|" .. r[1] .. "|3", "reset", true)
+        settled()
         if edit("renderer_state|" .. r[1] .. "|1", 3, true, true) == "absent" then absent = absent + 2
         else
-          io.write("      picture, shadow only " .. (call("ui_screenshot", { ui = false }):match('[A-Za-z]:[^"%c]+%.png') or "none") .. "\n")
+          settled(); io.write("      picture, shadow only " .. (call("ui_screenshot", { ui = false }):match('[A-Za-z]:[^"%c]+%.png') or "none") .. "\n")
           edit("renderer_state|" .. r[1] .. "|1", "reset", true)
         end
         edit("renderer|" .. r[1] .. "|0", 0, true); io.write("      picture, off " .. (call("ui_screenshot", { ui = false }):match('[A-Za-z]:[^"%c]+%.png') or "none") .. "\n")
@@ -325,6 +348,9 @@ local function run()
   exec("ok.LiveEdit keep"); at = #read(); exec("ok.LiveEdit reopen")
   local _, opened = wait_for(at, { "OK live edit reopen: done" }, 120)
   check(opened ~= nil, "the working card opens in full"); fs.sleep(1)
+  -- With the material page up, what a reset goes back to is built behind her, unregistered and over several frames. Read in the
+  -- middle of it there is a second body (klara.png, 2026-12-23: 14 pictures "there now only"), so it is waited for.
+  wait_for(at, { "OK plain looks: ready[^\r\n]*[\r\n]", "OK plain looks: none[^\r\n]*[\r\n]" }, 15)
   -- What waits for its shader is shown by a stand-in until then.
   for _ = 1, 60 do if (read():match(".*OK progressive material replace count=%d+ pending=(%d+)") or "0") == "0" then break end fs.sleep(0.5) end
   at = #read(); exec("ok.LiveEdit diff"); text = wait_for(at, { "OK live edit diff: [^\n]*\n" }, 20)
