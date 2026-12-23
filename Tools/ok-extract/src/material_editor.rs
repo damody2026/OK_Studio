@@ -73,8 +73,13 @@ pub(crate) fn maker_renderer_defaults_key(name: &str) -> String {
     format!("_OKMakerRendererDefaults/{name}")
 }
 
+/// On a part drawn with Material Editor's recalculated normals (renderer property 3): her looks say by it that they are others.
+pub(crate) const RECALCULATED: &str = "_OKRendererRecalculateNormals";
+/// On a part of her face or body whose renderer Material Editor turned off (`apply_character_renderer_modes`).
+pub(crate) const TURNED_OFF: &str = "_OKRendererEnabled";
+
 pub(crate) fn apply_character_renderer_modes(parts: &mut [crate::session::SessionPart], card: &crate::card::CardInfo, outfit: i32) {
-    if card.me_renderer_modes.is_empty() { return; }
+    if card.me_renderer_modes.is_empty() && card.me_renderer_off.is_empty() { return; }
     for part in parts {
         let Some(object) = me_object_type(&part.role) else { continue };
         let Some(slot) = me_slot(&part.role, part.source_property.as_deref()) else { continue };
@@ -82,9 +87,14 @@ pub(crate) fn apply_character_renderer_modes(parts: &mut [crate::session::Sessio
         let mode = |property| part.source_renderer_names.iter().find_map(|name|
             card.me_renderer_modes.get(&(object, coordinate, slot, name.to_ascii_lowercase(), property)).copied());
         let (shadow, receive, normals, offscreen) = (mode(1), mode(2), mode(3), mode(4));
+        // Her face and body: marked, and put away where she is shown (KKPreviewPlainLooks.cpp). A garment, hair or an accessory
+        // turned off is not built at all (`me_hides_mesh`).
+        let off = object == 4 && !part.source_renderer_names.is_empty() && part.source_renderer_names.iter().all(|name|
+            card.me_renderer_off.contains(&(object, coordinate, slot, name.to_ascii_lowercase())));
+        if let Some(material) = part.source_material.as_mut().filter(|_| off) { material.floats.insert(TURNED_OFF.into(), 0.); }
         if let Some(material) = part.source_material.as_mut() {
             for (name, value) in [("_OKRendererShadowMode", shadow), ("_OKRendererReceiveShadows", receive),
-                ("_OKRendererUpdateWhenOffscreen", offscreen)] {
+                ("_OKRendererUpdateWhenOffscreen", offscreen), (RECALCULATED, normals.filter(|v| *v == 1))] {
                 if let Some(value) = value { material.floats.insert(name.into(), value as f32); }
             }
         }

@@ -1,7 +1,7 @@
 -- Which controls of the face pages load the character again?  Goal: none.
 --
 --   Tools\lua\lua.exe Tools\tests\reader_face_controls.lua [--sets classic,kk,kks] [--card <png>] [--lane faceui] [--out <report.md>]
---                                                          [--pages 痣,眉毛] [--reverse] [--low]
+--                                                          [--pages 痣,眉毛] [--reverse] [--low] [--half 1|2]
 --                                                          [--material body,face] [--game <installation>]
 --
 -- Starts its own reader (stopped at the end). On every page of 臉, everything a mouse reaches (`ok.ReaderScreen places`) is
@@ -23,6 +23,7 @@ local lane = ok.args.value(arg, "--lane", "faceui")
 local out = ok.args.value(arg, "--out", "Saved/Reports/reader-face-controls.md")
 local only = ok.args.value(arg, "--pages", "")
 local material = ok.args.value(arg, "--material", "")
+local half = ok.args.value(arg, "--half", "")  -- 1 or 2: the upper or the lower half of a long material page, for a run that fits one slot
 local reverse, low = false, false
 for _, a in ipairs(arg) do if a == "--reverse" then reverse = true elseif a == "--low" then low = true end end
 
@@ -82,6 +83,24 @@ local function report()
   f:close()
 end
 local function note(ui, page, name, act, result) rows[#rows + 1] = { ui, page, name, act, result } end
+-- A number or a colour of the material page is on her at once (KKPreviewLiveMaterial.cpp); her looks, made again behind it, say in
+-- "moved:" what they still had to put right -- nothing, when what was put on her was what an open makes.
+local once = { shown = 0, late = 0, exact = 0, wrong = {}, waited = {} }
+local function at_once(text)
+  local most
+  for n in text:gmatch("OK live body shown: edit=%d+ what=%a+ [^\r\n]*frames=(%d+)") do most = math.max(most or 0, tonumber(n)) end
+  local moved = ""
+  for names in text:gmatch("OK looks taken: [^\r\n]*moved:([^\r\n]*)") do moved = names end
+  -- (Not at once: a setting of another kind, or one her program does not use -- then nothing of her moves.)
+  if not most then
+    if moved:find("%S") and text:find("OK live material:", 1, true) then once.waited[#once.waited + 1] = moved end
+    return moved:find("%S") and ("; when her looks were made:" .. moved) or ""
+  end
+  once.shown = once.shown + 1; if most > 2 then once.late = once.late + 1 end
+  if not moved:find("%S") then once.exact = once.exact + 1; return ("; at once, %d frames"):format(most) end
+  once.wrong[#once.wrong + 1] = moved
+  return ("; at once, %d frames; then put right:%s"):format(most, moved)
+end
 -- Waits until the change is on her (or 0.6 s pass without anything beginning), and says which way it went.
 local function settle(at)
   local began = 0
@@ -91,7 +110,7 @@ local function settle(at)
     if text:find("OK load3d card=", 1, true) then
       if text:find("OK load3d result", 1, true) then return "load", text:match("OK looks: she is loaded instead ([^\r\n]+)") or text:match("OK load3d card=[^\r\n]+") end
       began = i
-    elseif text:find("OK looks shown", 1, true) then return "looks", text:match("total=(%d+) ms") .. " ms"
+    elseif text:find("OK looks shown", 1, true) then return "looks", text:match("total=(%d+) ms") .. " ms" .. at_once(text)
     else
       -- What lies under Material Editor's textures is read by an open for looks too, in the background, and shows nothing.
       local opens, under = select(2, text:gsub("LOOKS open steps", "")), select(2, text:gsub("OK live face: what lies under", ""))
@@ -132,11 +151,12 @@ local function walk(ui)
   local pages = {}
   for _, c in ipairs((places("臉›"))) do local name = c.path:match("^臉›(.+)$"); if not name:find("›", 1, true) then pages[#pages + 1] = name end end
   io.write(("== %s: %d pages: %s\n"):format(ui, #pages, table.concat(pages, ",")))
+  if #pages == 0 then error("the reader does not answer, or shows no page of her face: " .. exec("ok.ReaderScreen places __none__"):sub(1, 200)) end
   if material ~= "" then pages = {}; for m in material:gmatch("[^,]+") do pages[#pages + 1] = m end end
   for _, page in ipairs(pages) do if only == "" or ("," .. only .. ","):find("," .. page .. ",", 1, true) then
     exec("ok.ReaderScreen sub " .. (material ~= "" and "全体" or page)); fs.sleep(1.5)
     -- (A page's group can be written another way than its button: 脸型, 臉型.)
-    local prefix, done, tiles, before = "臉›", {}, 0, worked
+    local prefix, done, tiles, before, lost = "臉›", {}, 0, worked, {}
     local stops = { 0, 0.25, 0.5, 0.75, 1 }
     if material ~= "" then
       -- What the page has without the editor is the ordinary walk's.
@@ -146,7 +166,7 @@ local function walk(ui)
         -- Her face itself, not the first of its list.
         for i = 0, 40 do exec("ok.ReaderScreen set 臉›全体›material.active=" .. i); fs.sleep(0.7); if #places("臉›全体›material.renderer_state.cf_O_face.") > 0 then break end end
       end
-      stops = {}; for i = 0, 40 do stops[#stops + 1] = i / 40 end
+      stops = {}; for i = 0, 40 do if half == "" or (half == "1") == (i <= 20) or i == 20 then stops[#stops + 1] = i / 40 end end
     end
     for _, scroll in ipairs(stops) do
       exec("ok.ReaderScreen scroll " .. scroll); fs.sleep(0.3)
@@ -176,14 +196,24 @@ local function walk(ui)
           local field = material ~= "" and name:match("^(.+)›应用$")
           if field then for _, o in ipairs(list) do if o.path:find(prefix .. group .. "›" .. field .. "›", 1, true) and other_value(o.path) then exec("ok.ReaderScreen set " .. o.path .. "=" .. other_value(o.path)) end end
           elseif name:find("^material%.rename.+%.apply$") or name:find("›material%.rename.+%.apply$") then exec("ok.ReaderScreen set " .. c.path:gsub("%.apply$", "") .. "=zz_other_name") end
-          if page == "body" and name:find("material.copy.", 1, true) then skipped = skipped + 1; note(ui, page, name, "-", "loads the model: a second surface over her body has to be built")
-          elseif name == "material.active" then -- another material of the page: not a setting
+          if name == "material.active" then -- another material of the page: not a setting
           elseif dialog then skipped = skipped + 1; note(ui, page, name, "-", "not worked: opens a file dialog")
           elseif seen[c.path .. "›Slider"] or name:find("Input") or name:find("%.value$") then -- a caption, or the number beside a slider (the slider is worked)
           elseif tile and tiles >= 3 then
           else
             if tile then tiles = tiles + 1 elseif not slider then tiles = 0 end
             -- The slider a reset is for, where it stands now.
+            -- Where it is when it is pressed: a palette that closed above it, or a line of text less, moves the rows after the list
+            -- was read, and the row below was pressed under this one's name (2026-12-23).
+            local here = select(2, places(c.path))[c.path]
+            for _ = 1, 12 do
+              fs.sleep(0.1)
+              local next_ = select(2, places(c.path))[c.path]
+              if here and next_ and here.x == next_.x and here.y == next_.y then break end
+              here = next_
+            end
+            if not here then lost[c.path] = (lost[c.path] or 0) + 1; done[c.path] = lost[c.path] > 2 or nil; again = true; break end
+            c = here
             local own = c.path:match("^(.+)›重置$") or c.path:match("^(.+)%.reset$")
             own = own and (seen[own .. "›Slider"] or seen[own])
             local stood = own and own.at and select(2, places(own.path))[own.path]
@@ -211,7 +241,7 @@ local function walk(ui)
             end
             worked = worked + 1; last = how
             if how == "load" or how == "stuck" or how == "untouched" then failed = failed + 1; io.write(("FAIL  %s › %s › %s: %s %s\n"):format(ui, page, name, how, (detail or ""):sub(1, 200))); io.flush() end
-            note(ui, page, name, slider and "drag" or "click", how .. (detail ~= "" and (" (" .. detail:gsub("[\r\n|]", " "):sub(1, 90) .. ")") or ""))
+            note(ui, page, name, slider and "drag" or "click", how .. (detail ~= "" and (" (" .. detail:gsub("[\r\n|]", " "):sub(1, 160) .. ")") or ""))
             -- A click can open a grid under itself or build the page again: where things are is asked again.
             again = true; break
           end
@@ -227,12 +257,21 @@ local function walk(ui)
   if now ~= loads then failed = failed + 1 end
 end
 local good, why = xpcall(function()
-  for _ = 1, 240 do if call("reader_call", { action = "load", path = card }):find('"card"', 1, true) then break end fs.sleep(0.5) end
+  -- A window that is covered or minimized answers nothing: a slot is not held for it.
+  local since_start, loaded = os.time(), false
+  while not loaded and os.time() - since_start < 120 do
+    loaded = call("reader_call", { action = "load", path = card, timeout_s = 30 }):find('"card"', 1, true) ~= nil
+    if not loaded then fs.sleep(0.5) end
+  end
+  if not loaded then error("the reader opened no card within two minutes: its window is covered or minimized, or it stopped") end
   for ui in sets:gmatch("[^,]+") do walk(ui) end
 end, debug.traceback)
-call("reader_stop", { lane = lane })
+call("reader_stop", { pid = tonumber(pid) })  -- by its pid: another checkout's reader can have the same lane
 report()
+if material ~= "" then io.write(("%d of them on her at once (%d after more than 2 frames), %d of those exactly as an open has it; %d numbers or colours waited for an open\n"):format(once.shown, once.late, once.exact, #once.waited)) end
 io.write(("%d controls worked with the mouse, %d not worked, %d loaded the model or never finished; %s\n"):format(worked, skipped, failed, path.abs(out)))
 if not good then io.write("the walk stopped: " .. tostring(why) .. "\n"); os.exit(1) end
+-- Put on her at once and then changed again: for most of a second she showed what the card is not.
+for _, names in ipairs(once.wrong) do failed = failed + 1; io.write("FAIL  put right after it was shown:" .. names .. "\n") end
 if reverse then io.write("reverse: " .. failed .. " loads\n"); os.exit(failed > 0 and 0 or 1) end
 os.exit(failed == 0 and worked > 0 and 0 or 1)

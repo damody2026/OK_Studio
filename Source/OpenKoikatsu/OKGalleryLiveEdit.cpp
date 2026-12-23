@@ -225,6 +225,7 @@ void UOKCharacterController::TickLiveEdit()
 	LooksTicked=FPlatformTime::Seconds();
 	TickLooks();
 	TickMaterialEdits();
+	TickPlainLooks();
 	// A texture that could not be drawn (the GPU was lost): what was moved is saved, and she is opened again as before.
 	if(IsValid(PreviewActor)&&(PreviewActor->LiveFaceFailed()||PreviewActor->LiveBodyFailed()||PreviewActor->LiveHairFailed())&&LiveFailedOn.Get()!=PreviewActor)
 	{

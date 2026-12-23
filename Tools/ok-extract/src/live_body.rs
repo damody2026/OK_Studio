@@ -244,7 +244,9 @@ enum Paint { #[default] None, Here, Unread }
 /// parts are numbered otherwise than hers -- it has no clothes -- so they are found by name.
 pub(crate) fn go_on_from(live: &mut OkSession, now: &OkSession) {
     live.live_body = now.live_body.as_ref().and_then(|b| {
-        let parts = b.parts.iter().map(|p| Some(Part { index: live.parts.iter().position(|l| (&l.role, &l.name) == (&p.named.0, &p.named.1))?, ..p.clone() })).collect::<Option<Vec<_>>>()?;
+        // (A material copied on her body is a part of the same name: the n-th is the n-th.)
+        let parts = b.parts.iter().enumerate().map(|(k, p)| Some(Part { index: live.parts.iter().enumerate().filter(|(_, l)| (&l.role, &l.name) == (&p.named.0, &p.named.1))
+            .nth(b.parts[..k].iter().filter(|q| q.named == p.named).count())?.0, ..p.clone() })).collect::<Option<Vec<_>>>()?;
         Some(Arc::new(LiveBody { values: Mutex::new(b.values()), worn: Mutex::new(b.worn().clone()), recipes: b.recipes.clone(), parts,
             unknown: b.unknown, unknown_body: b.unknown_body, bare: b.bare, from: b.from.clone() }))
     });

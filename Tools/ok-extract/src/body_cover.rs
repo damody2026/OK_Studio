@@ -509,5 +509,14 @@ pub(crate) fn apply(session: &mut OkSession, top_state: u8) {
         part.blend = "masked".into();
         part.blend_c = std::ffi::CString::new("masked").unwrap_or_default();
     }
+    // A material copied on her body is the same skin once more: cut in one and not in the other, it is still seen.
+    let (name, mask, st) = (part.name.clone(), part.alpha_mask.clone(), part.alpha_mask_st);
+    for (_, other) in session.parts.iter_mut().enumerate().filter(|(i, p)| *i != body && p.role == "body" && p.name == name) {
+        other.alpha_mask.clone_from(&mask);
+        other.alpha_mask_st = st;
+        if let (Some(slot), Some(png)) = (other.shader_textures.get_mut("_AlphaMask"), &mask) { slot.clone_from(png); }
+        other.blend = "masked".into();
+        other.blend_c = std::ffi::CString::new("masked").unwrap_or_default();
+    }
     session.body_cut = true;
 }

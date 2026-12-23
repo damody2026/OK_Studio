@@ -86,6 +86,8 @@ pub(crate) fn live_test_op(card:&[u8],op:&str)->Result<Vec<u8>,String>{
 #[cfg(test)]
 pub(crate) fn live_test_materials(root:&Path,card:&Path)->Result<J,String>{let b=fs::read(card).map_err(|e|e.to_string())?;material_ui::catalog(root,card,0,&blocks_from_card(&b)?)}
 #[cfg(test)]
+pub(crate) fn live_test_plain(card:&[u8])->Result<Option<Vec<u8>>,String>{material_ui::plain(card,blocks_from_card(card)?)}
+#[cfg(test)]
 pub(crate) fn live_test_material(card:&[u8],change:&J)->Result<Vec<u8>,String>{material_ui::apply(card,blocks_from_card(card)?,0,change)}
 #[cfg(test)]
 pub(crate) fn live_test_apply(card:&[u8],edits:&[J])->Result<Vec<u8>,String>{properties::patch_properties(card,0,edits)}
@@ -1017,18 +1019,27 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
  // not by a catalogue id, so they take neither the catalogue nor a target (appearance/eye_overlay.rs).
  if text(&r,"action")?=="eye_overlays"{return eye_overlay::list(root,&r);}
  if text(&r,"action")?=="eye_overlay_set"{return eye_overlay::apply(root,&r);}
- if matches!(r["action"].as_str(),Some("material_ui"|"material_ui_apply"|"material_ui_copy")){
+ if matches!(r["action"].as_str(),Some("material_ui"|"material_ui_apply"|"material_ui_copy"|"material_ui_plain")){
   let card=Path::new(text(&r,"card")?);
   let outfit=r["outfit"].as_u64().unwrap_or(0) as usize;
   let bytes=crate::gamefs::read(card).map_err(|e|e.to_string())?;
   let mut blocks=blocks_from_card(&bytes)?;
   if let Some(metadata)=original_metadata(root,Path::new(text(&r,"cache")?),&bytes)?{blocks.insert("KKEx".into(),metadata);}
+  if r["action"]=="material_ui_plain"{
+   // Opened once, for her looks, and thrown away: of an OK card only the original's data it carries, as the working card of an edit has.
+   let output=Path::new(text(&r,"output")?);
+   let Some(card)=material_ui::plain(&bytes,blocks)? else{return Ok(json!({"valid":true,"nothing":true}));};
+   fs::write(output,crate::oklib::strip_ok_chunks(&card)?).map_err(|e|e.to_string())?;
+   return Ok(json!({"valid":true,"output":output}));
+  }
   if r["action"]=="material_ui"{return material_ui::catalog(root,card,outfit,&blocks);}
   if r["action"]=="material_ui_copy"{return material_ops::copy_snapshot(&blocks,outfit,&r["material"]);}
-  let patch=material_ui::apply(&bytes,blocks,outfit,&r["change"])?;
+  let (patch,refused)=material_ui::apply_all(&bytes,blocks,outfit,&r)?;
   let output=Path::new(text(&r,"output")?);
   if output.ok_exists(){return Err("材质输出已存在".into());}
-  return export_edited(root,&r,&patch,output);
+  let mut written=export_edited(root,&r,&patch,output)?;
+  if let Some(why)=refused{written["refused"]=json!(why);}
+  return Ok(written);
  }
  if text(&r,"action")?=="reset_face_preset"{
   let original=crate::gamefs::read(text(&r,"card")?).map_err(|e|e.to_string())?;

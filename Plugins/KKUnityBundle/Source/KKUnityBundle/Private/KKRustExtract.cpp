@@ -2108,11 +2108,12 @@ void FOkSession::TakeLooks(const FOkSession& Now, const TArray<int32>& Indices)
 	const int32 None = 0;
 	ok_session_take_looks(Handle.Get(), Now.Handle.Get(), Indices.Num() ? Indices.GetData() : &None, Indices.Num());
 }
-bool FOkSession::HeadFits(FOkSession& Now, bool bFaceOnly, FString& Why) const
+bool FOkSession::HeadFits(FOkSession& Now, bool bFaceOnly, FString& Why, bool* bMore) const
 {
 	char Err[512] = {};
-	const bool bFits = ok_session_head_fits(Handle.Get(), Now.Handle.Get(), bFaceOnly ? 1 : 0, Err, 512) == 0;
-	Why = UTF8_TO_TCHAR(Err);return bFits;
+	const int32 Fits = ok_session_head_fits(Handle.Get(), Now.Handle.Get(), bFaceOnly ? 1 : 0, Err, 512);
+	if(bMore)*bMore = Fits == 1;
+	Why = UTF8_TO_TCHAR(Err);return Fits >= 0;
 }
 bool FOkSession::HeadKeep(FString& Why)
 {

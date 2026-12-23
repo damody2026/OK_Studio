@@ -120,6 +120,7 @@ pub(super) fn catalog(root:&Path,card:&Path,outfit:usize,blocks:&BTreeMap<String
     let floats=get("MaterialFloatPropertyList");
     let colors=get("MaterialColorPropertyList");
     let keywords=get("MaterialKeywordPropertyList");
+    let pictures=get("MaterialTexturePropertyList");
     let renames=get("MaterialNamePropertyList");
     let copies=get("MaterialCopyList");
     let outfit_index=outfit as i32;
@@ -210,7 +211,7 @@ pub(super) fn catalog(root:&Path,card:&Path,outfit:usize,blocks:&BTreeMap<String
             let property=property.trim_start_matches('_');
             let saved=floats.iter().find(|v|from_material(v)&&mget(v,"Property").and_then(Value::as_str)==Some(property));
             let read=|key|saved.and_then(|v|mget(v,key)).and_then(|v|v.as_f64().or_else(||v.as_str()?.parse().ok())).unwrap_or(f64::from(*original));
-            fields.push(json!({"kind":"float","property":property,"original":read("ValueOriginal"),"value":read("Value")}));
+            fields.push(json!({"kind":"float","property":property,"original":read("ValueOriginal"),"value":read("Value"),"saved":saved.is_some()}));
         }
         let mut color_props:Vec<_>=material.colors.iter().collect();color_props.sort_by_key(|(k,_)|*k);
         for (property,original) in color_props{
@@ -218,10 +219,12 @@ pub(super) fn catalog(root:&Path,card:&Path,outfit:usize,blocks:&BTreeMap<String
             let saved=colors.iter().find(|v|from_material(v)&&mget(v,"Property").and_then(Value::as_str)==Some(property));
             let read=|key|saved.and_then(|v|mget(v,key)).and_then(Value::as_array).filter(|a|a.len()==4)
                 .and_then(|a|a.iter().map(Value::as_f64).collect::<Option<Vec<_>>>()).map_or(json!(original),|v|json!(v));
-            fields.push(json!({"kind":"color","property":property,"original":read("ColorOriginal"),"value":read("Color")}));
+            fields.push(json!({"kind":"color","property":property,"original":read("ColorOriginal"),"value":read("Color"),"saved":saved.is_some()}));
         }
         for (property,_) in &material.tex_slots{
-            fields.push(json!({"kind":"texture","property":property.trim_start_matches('_')}));
+            let property=property.trim_start_matches('_');
+            let saved=pictures.iter().any(|v|from_material(v)&&mget(v,"Property").and_then(Value::as_str)==Some(property)&&mget(v,"TexID").is_some_and(|t|!t.is_nil()));
+            fields.push(json!({"kind":"texture","property":property,"saved":saved}));
         }
         let mut keyword_names: std::collections::BTreeSet<_> = material.keywords.iter()
             .filter_map(|name|name.strip_prefix('_')).filter(|name|!name.is_empty()).collect();
@@ -262,13 +265,13 @@ pub(super) fn catalog(root:&Path,card:&Path,outfit:usize,blocks:&BTreeMap<String
             let base=|field:usize|defaults.map(|v|i64::from(v[field])).filter(|v|*v>=0);
             let original=read(0,"ValueOriginal").or_else(||base(0)).unwrap_or(i64::from(part.render_visible))!=0;
             let enabled=read(0,"Value").map_or(original,|v|v!=0);
-            fields.push(json!({"kind":"renderer","property":renderer,"original":original,"value":enabled}));
+            fields.push(json!({"kind":"renderer","property":renderer,"original":original,"value":enabled,"saved":saved(0).is_some()}));
             // MaterialEditorUI orders the skinned-only Off-Screen option before Recalculate Normals.
             for (mode,initial) in [(1,base(1)),(2,base(2)),(4,base(3)),(3,Some(0))]{
                 if matches!(mode,3|4)&&!(skinned==Some(true)||skinned.is_none()&&saved(mode).is_some()){continue;}
                 let Some(original)=read(mode,"ValueOriginal").or(initial) else{continue;};
                 let value=read(mode,"Value").unwrap_or(original);
-                fields.push(json!({"kind":"renderer_state","property":renderer,"renderer_property":mode,"original":original,"value":value}));
+                fields.push(json!({"kind":"renderer_state","property":renderer,"renderer_property":mode,"original":original,"value":value,"saved":saved(mode).is_some()}));
             }
         }
         let (entry,renderer_names)=parts.entry((scope.to_string(),object,coordinate,slot,name.clone()))
@@ -416,6 +419,47 @@ fn every_mod_shader_is_listed_whichever_card_is_open(){
     assert!(narrowed<whole,"the view hides nothing: this test cannot tell");
     assert_eq!(listed,whole);
 }
+/// `change`, or `changes` one after the other into one card. One that cannot be made does not lose the others: what was wrong
+/// with it comes back beside the card.
+pub(super) fn apply_all(original:&[u8],blocks:BTreeMap<String,Vec<u8>>,outfit:usize,request:&J)->Result<(Vec<u8>,Option<String>),String>{
+    let Some(changes)=request["changes"].as_array() else{return apply(original,blocks,outfit,&request["change"]).map(|card|(card,None));};
+    let (mut card,mut blocks,mut made,mut refused)=(original.to_vec(),blocks,false,None);
+    for change in changes{
+        match apply(&card,blocks.clone(),outfit,change){
+            Ok(next)=>{blocks=super::blocks_from_card(&next)?;card=next;made=true;}
+            Err(why)=>refused=Some(why),
+        }
+    }
+    if made{Ok((card,refused))}else{Err(refused.unwrap_or_else(||"没有材质改动".into()))}
+}
+
+/// The card without what Material Editor's page says of herself (object 4): no number, colour, keyword, picture or renderer mode.
+/// What she is drawn with then is what a reset, or a picture cleared, goes back to (KKPreviewLiveMaterial.cpp). Which program,
+/// which material's name and copy, which renderer is off, and where a picture lies (its offset and scale) stay. None: it says nothing.
+pub(super) fn plain(original:&[u8],mut blocks:BTreeMap<String,Vec<u8>>)->Result<Option<Vec<u8>>,String>{
+    let Some(mut kkex)=blocks.get("KKEx").map(|b|decode(b)).transpose()? else{return Ok(None);};
+    let Ok(data)=section_data(&mut kkex) else{return Ok(None);};
+    // Where she is cut away decides how she is drawn (extract.rs face_alpha_blend): without those rows her face is another material
+    // and nothing of it could be compared. They stay; taking one of them off is seen when her looks are made again.
+    let of_mask=|row:&Value|mget(row,"Property").and_then(Value::as_str).is_some_and(|p|{let p=p.trim_start_matches('_').to_ascii_lowercase();p.starts_with("alphamask")||matches!(p.as_str(),"alpha_a"|"alpha_b"|"alpha")});
+    let hers=|row:&Value|material_ops::identity(row,false).0==4&&!of_mask(row);
+    let mut said=false;
+    for list in ["MaterialFloatPropertyList","MaterialColorPropertyList","MaterialKeywordPropertyList","RendererPropertyList","MaterialTexturePropertyList"]{
+        let mut rows=read_rows(data,list)?;let before=rows.len();
+        if list=="MaterialTexturePropertyList"{
+            for row in rows.iter_mut().filter(|r|hers(r)&&mget(r,"TexID").is_some_and(|v|!v.is_nil())){mset(row,"TexID",Value::Nil)?;said=true;}
+            rows.retain(|r|["TexID","Offset","Scale"].iter().any(|k|mget(r,k).is_some_and(|v|!v.is_nil())));
+        }else{
+            rows.retain(|r|!hers(r)||(list=="RendererPropertyList"&&mget(r,"Property").and_then(Value::as_i64)==Some(0)));
+            said|=rows.len()!=before;
+        }
+        if mget(data,list).is_some_and(|v|!v.is_nil()){write_rows(data,list,rows)?;}
+    }
+    if !said{return Ok(None);}
+    blocks.insert("KKEx".into(),encode(&kkex)?);
+    write_blocks(original,blocks).map(Some)
+}
+
 pub(super) fn apply(original:&[u8],mut blocks:BTreeMap<String,Vec<u8>>,outfit:usize,edit:&J)->Result<Vec<u8>,String>{
     let property=text(edit,"property")?;
     let kind=text(edit,"kind")?;
@@ -612,6 +656,16 @@ mod tests{
         let queue=packed(section_data(&mut kkex).unwrap(),"MaterialShaderList");
         assert_eq!(mget(&queue[0],"RenderQueue").and_then(Value::as_i64),Some(3001));
         assert_eq!(mget(&kkex,"KSOX"),Some(&other));
+        // Several at once are the card they make one after the other; one that cannot be made does not take the others with it.
+        let gloss=json!({"material":"cf_m_body","property":"Gloss","kind":"float","value":0.25,"original":0.0});
+        let wrong=json!({"material":"cf_m_body","property":"","kind":"float","value":0.25});
+        let singly=apply(&edited,blocks.clone(),0,&gloss).unwrap();
+        let mut first=blocks_from_card(&original).unwrap();
+        first.insert("KKEx".into(),encode(&Value::Map(vec![("KSOX".into(),other.clone())])).unwrap());
+        let (together,refused)=apply_all(&original,first.clone(),0,&json!({"changes":[edit,wrong,gloss]})).unwrap();
+        assert_eq!(blocks_from_card(&together).unwrap(),blocks_from_card(&singly).unwrap());
+        assert!(refused.is_some());
+        assert!(apply_all(&original,first.clone(),0,&json!({"changes":[wrong]})).is_err());
         let mut reset=edit;reset["reset"]=json!(true);
         let out=apply(&edited,blocks,0,&reset).unwrap();
         let mut data=decode(&blocks_from_card(&out).unwrap()["KKEx"]).unwrap();

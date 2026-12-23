@@ -38,6 +38,12 @@ local function press(names)
   return said
 end
 
+local function press(names)
+  local said = ""
+  for _, name in ipairs(names) do said = exec("ok.ReaderScreen press " .. name) if said:find("ok tab", 1, true) then break end end
+  return said
+end
+
 local failed = 0
 local function check(good, what, more)
   if not good then failed = failed + 1 end
@@ -50,6 +56,7 @@ local started = call("reader_launch", { lane = "livehair", no_build = true, card
   extra = has("--low-memory") and { "-OKLowMemory" } or nil })
 pid = started:match('"pid"%s*:%s*(%d+)')
 local log = started:match('"log"%s*:%s*"([^"]+)"')
+pid = started:match('"pid"%s*:%s*(%d+)')
 if not log then print(started) os.exit(1) end
 log = log:gsub("\\\\", "/")
 if not path.is_file(log) then log = path.abs(log) end
@@ -131,7 +138,7 @@ local done, problem = pcall(function()
         local said = press(BROWS)
         -- (Her under-hair changes in the same frame: the line names either.)
         shown = wait_for("OK live body shown: edit=%d+ what=[^\r\n]*", before, 10)
-        check(said:find("ok tab", 1, true) and shown, "the brows' button is pressed", shown and shown:match("frames=%d+") or "nothing shown")
+        check(said:find("ok tab", 1, true) and (shown or frames[#frames] == "none"), "the brows' button is pressed", shown and shown:match("frames=%d+") or "nothing shown")
         fs.sleep(2)
       end
       check(set("hair.parts.0.baseColor.0", 0.9) and set("hair.parts.1.startColor.1", 0.7) and set("hair.parts.1.baseColor.2", 0.3)

@@ -26,6 +26,7 @@ pub mod studio_scene_plugins;
 mod face_create;
 mod body_paint;
 pub mod live_body;
+pub mod live_material;
 mod face_create_source;
 mod early_pictures;
 mod live_face;
