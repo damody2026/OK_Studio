@@ -10,6 +10,8 @@
 #include "Tasks/Task.h"
 #include "Async/ParallelFor.h"
 #include "HAL/Event.h"
+#include "KKRuntimeSharedMaterial.h"
+#include "Misc/ScopeExit.h"
 #include "Components/MeshComponent.h"
 #include "Engine/Texture2D.h"
 #include "HAL/IConsoleManager.h"
@@ -51,6 +53,15 @@ public:
 };
 TSharedPtr<FLiveFaceView,ESPMode::ThreadSafe> GLiveFaceView;
 
+// Her eyes as the card has them for as long as this stands, and then as a scene (or her own nature) left them: what is drawn
+// anew is drawn over the card's, and what a scene lays over that is made of it again in the same frame.
+struct FEyesOfTheCard
+{
+	AKKPreviewActor& Of;const bool bOtherwise;
+	explicit FEyesOfTheCard(AKKPreviewActor& In):Of(In),bOtherwise(In.EyesPutBack==0&&In.EyesAreShownOtherwise()){++Of.EyesPutBack;if(bOtherwise)Of.PutBackEyes();}
+	~FEyesOfTheCard(){--Of.EyesPutBack;if(bOtherwise)Of.SetEyeDull(Of.EyePupilScale>0.f?Of.EyePupilScale:1.f,Of.bEyeHighlightHidden);}
+};
+
 float Linear(float V){return V<=.04045f?V/12.92f:FMath::Pow((V+.055f)/1.055f,2.4f);}
 const FName MainNames[]={TEXT("_MainTex"),TEXT("KKAppearanceMain")};
 const FName OverNames[]={TEXT("_overtex1"),TEXT("_overtex3")};	// the lip's texture and the eyeshadow's
@@ -59,6 +70,8 @@ FName OtherName(const FName& Name){return Name==MainNames[0]?MainNames[1]:Name==
 FKKRuntimeTextureSettings SettingsOf(const int32* S){FKKRuntimeTextureSettings To;To.Filter=S[0];To.WrapU=S[1];To.WrapV=S[2];To.SRGB=S[3]!=0;To.EncodedMips=S[4]==1;return To;}
 }
 
+// Clicked kinds being read: a page read ahead stands back for them.
+std::atomic<int32>& OKKindsClicked(){static std::atomic<int32> Count{0};return Count;}
 struct FOKLiveFaceHandle
 {
 	void* Raw=nullptr;
@@ -97,6 +110,7 @@ struct FOKLiveFaceDraw
 	bool bOk=false;double DrawMs=0,MipMs=0;std::atomic<bool> bDone{false};
 	FEventRef Done{EEventMode::ManualReset};
 };
+struct FOKKindWarming{std::atomic<bool> bStop{false};};
 struct FOKLiveFace
 {
 	TSharedPtr<FOKLiveFaceHandle,ESPMode::ThreadSafe> Handle;
@@ -205,6 +219,8 @@ bool AKKPreviewActor::PrepareLiveFace()
 	if(LiveFace&&LiveFace->Of==Raw)return !LiveFace->bFailed;
 	LiveFace.Reset();
 	if(!Raw)return false;
+	const FEyesOfTheCard Eyes(*this);	// what the open gave them, not what a scene made of it
+	ok_live_kind_budget(OKRuntimeLowMemory()?48ll<<20:192ll<<20);
 	LiveFace=MakeShared<FOKLiveFace>();LiveFace->Of=Raw;LiveFace->bFailed=true;
 	void* Handle=ok_session_live_face(Raw);
 	if(!Handle)return false;
@@ -262,19 +278,13 @@ bool AKKPreviewActor::PrepareLiveFace()
 	return true;
 }
 
-static bool IsEyeKey(const FString& Key){return Key.StartsWith(TEXT("face.pupil"))||Key.StartsWith(TEXT("face.hl"));}
-
 int32 AKKPreviewActor::SetLiveFace(const FString& Key,float Value)
 {
 	if(!PrepareLiveFace())return -1;
 	FOKLiveFace& Live=*LiveFace;
 	if(Live.bThinMissing&&(Key.StartsWith(TEXT("face.eyebrowColor."))||Key.StartsWith(TEXT("face.eyelineColor."))||Key.StartsWith(TEXT("body.skinMainColor."))))return -1;
-	// Eyes shown dulled, recoloured or marked (a scene's) are not the card's: the open lays the card's under them.
-	if(IsEyeKey(Key)&&(bEyeHighlightHidden||EyeIrisHsv!=FVector3f(0.f,1.f,1.f)||EyePupilMarks.Any()))return -1;
 	const int32 Moved=ok_live_face_set(Live.Handle->Raw,TCHAR_TO_UTF8(*Key),Value);
 	if(Moved<=0||CVarLiveFaceHold.GetValueOnGameThread()==1)return Moved;
-	// What her dulled eyes would be put back to is the card's own look, which this changes: read again when next needed.
-	if(IsEyeKey(Key)){EyeHighlightBase.Reset();EyeIrisBase.Reset();}
 	return ShowLiveMoved(Moved,GFrames,FPlatformTime::Seconds())?Moved:-1;
 }
 
@@ -305,6 +315,8 @@ void AKKPreviewActor::AddLiveFaceTextures()
 bool AKKPreviewActor::ShowLiveMoved(int32 Moved,uint32 AskedFrame,double AskedAt)
 {
 	FOKLiveFace& Live=*LiveFace;
+	TOptional<FEyesOfTheCard> Eyes;if(Moved&(2|8))Eyes.Emplace(*this);
+	if((Moved&16)&&!LiveAlphaFits()){UE_LOG(LogTemp,Display,TEXT("OK live face: a part asks for another material"));return false;}
 	if(Moved&5)
 	{
 		// Which part's own texture a value is in is Rust's to know (one eye, both, an eyebrow).
@@ -373,10 +385,9 @@ bool AKKPreviewActor::ShowLiveMoved(int32 Moved,uint32 AskedFrame,double AskedAt
 
 int32 AKKPreviewActor::CopyLiveEye(int32 From)
 {
-	if(!PrepareLiveFace()||bEyeHighlightHidden||EyeIrisHsv!=FVector3f(0.f,1.f,1.f)||EyePupilMarks.Any())return -1;
+	if(!PrepareLiveFace())return -1;
 	const int32 Moved=ok_live_face_copy_eye(LiveFace->Handle->Raw,From);
 	if(Moved<=0||CVarLiveFaceHold.GetValueOnGameThread()==1)return Moved;
-	EyeHighlightBase.Reset();EyeIrisBase.Reset();
 	return ShowLiveMoved(Moved,GFrames,FPlatformTime::Seconds())?Moved:-1;
 }
 
@@ -412,7 +423,78 @@ bool AKKPreviewActor::LiveFaceValue(const FString& Key,float& Value) const
 	return LiveFace&&LiveFace->Handle&&ok_live_face_value(LiveFace->Handle->Raw,TCHAR_TO_UTF8(*Key),&Value)!=0;
 }
 
-bool AKKPreviewActor::PickLiveFace(const FString& Root,const FString& Cache,const FString& Target,const FString& Item,TFunction<void(AKKPreviewActor&,bool)> Done)
+bool AKKPreviewActor::EyesAreShownOtherwise() const{return bEyeHighlightHidden||EyeIrisHsv!=FVector3f(0.f,1.f,1.f)||EyePupilMarks.Any();}
+// What SetEyeDull kept of each eye material goes back, and is kept anew the next time.
+void AKKPreviewActor::PutBackEyes()
+{
+	for(const auto& Kept:EyeHighlightBase)if(auto* M=Kept.Key.Get())
+	{
+		M->SetScalarParameterValue(TEXT("_isHighLight"),Kept.Value.X);
+		if(const auto* Iris=EyeIrisBase.Find(M))if(UTexture* Own=Iris->Get())M->SetTextureParameterValue(TEXT("_MainTex"),Own);
+		static const TCHAR* const Shines[]={TEXT("_overcolor1"),TEXT("_overcolor2"),TEXT("_overcolor3")};
+		for(int32 I=0;I<3;++I)
+		{
+			FLinearColor V;
+			if(!M->GetVectorParameterValue(FHashedMaterialParameterInfo(Shines[I]),V))continue;
+			V.A=Kept.Value[I+1];M->SetVectorParameterValue(Shines[I],V);M->SetScalarParameterValue(*(FString(Shines[I])+TEXT("__A")),V.A);
+		}
+	}
+	EyeHighlightBase.Reset();EyeIrisBase.Reset();
+}
+
+bool AKKPreviewActor::LiveAlphaFits()
+{
+	bool bAll=true;
+	for(int32 I=0;I<LiveFace->Parts.Num();++I)
+	{
+		const int32 Asks=ok_live_face_alpha(LiveFace->Handle->Raw,I);
+		if(Asks<0)continue;
+		ForLiveFaceMaterials([&](UMaterialInstanceDynamic* M,int32 Index)
+		{
+			if(Index!=LiveFace->Parts[I]||!M->Parent)return;
+			const FString Name=M->Parent->GetName();
+			const bool bOpaque=Name.StartsWith(TEXT("M_ForgeAlphaMasked"));
+			// The head's flat parents have no depth pass; where there is one (KKPreviewRuntimeMaterials.inl) an open builds it.
+			bAll&=(bOpaque||Name.StartsWith(TEXT("M_ForgeAlphaTranslucent")))&&bOpaque==((Asks&1)!=0)&&(Name.Contains(TEXT("_Flat"))||!((Asks&2)||OKForgeAlphaDepthPassFor(M)));
+		});
+	}
+	return bAll;
+}
+
+TSharedPtr<void,ESPMode::ThreadSafe> AKKPreviewActor::LiveKindHandle(bool bBody) const
+{
+	if(bBody)return LiveBodyHandle();
+	return TSharedPtr<void,ESPMode::ThreadSafe>(LiveFace->Handle->Raw,[Held=LiveFace->Handle](void*){});
+}
+void AKKPreviewActor::StopWarmingKinds(){if(KindWarming){KindWarming->bStop=true;KindWarming.Reset();}}
+void AKKPreviewActor::WarmLiveKinds(bool bBody,const FString& Root,const FString& Opened,const FString& Cache,const FString& Target,const TArray<FString>& Items)
+{
+	StopWarmingKinds();
+	if(Items.IsEmpty()||!(bBody?PrepareLiveBody():PrepareLiveFace()))return;
+	KindWarming=MakeShared<FOKKindWarming,ESPMode::ThreadSafe>();
+	// What it may keep: less than all of the budget, so the start of the page is still there at its end.
+	const int64 Room=(OKRuntimeLowMemory()?48ll<<20:192ll<<20)*6/10;
+	UE::Tasks::Launch(TEXT("OKLiveKindsAhead"),[Warm=KindWarming,Handle=LiveKindHandle(bBody),bBody,Root,Opened,Cache,Target,Items,Room]()
+	{
+		const double Begin=FPlatformTime::Seconds();int64 Bytes=0;int32 Read=0,Refused=0;
+		const FTCHARToUTF8 A(*Root),B(*Opened),C(*Cache),D(*Target);
+		for(const FString& Item:Items)
+		{
+			// One at a time and never in a click's way: both read under the lock an original card is opened with.
+			while(OKKindsClicked().load()>0&&!Warm->bStop.load())FPlatformProcess::Sleep(.004f);
+			if(Warm->bStop.load()||Bytes>=Room)break;
+			char Error[256]={};
+			void* Kind=bBody?ok_live_body_kind_read(Handle.Get(),A.Get(),B.Get(),C.Get(),D.Get(),TCHAR_TO_UTF8(*Item),1,Error,sizeof(Error))
+				:ok_live_kind_read(Handle.Get(),A.Get(),B.Get(),C.Get(),D.Get(),TCHAR_TO_UTF8(*Item),1,Error,sizeof(Error));
+			if(!Kind){++Refused;continue;}
+			++Read;Bytes+=bBody?ok_live_body_kind_bytes(Kind):ok_live_kind_bytes(Kind);
+			if(bBody)ok_live_body_kind_free(Kind);else ok_live_kind_free(Kind);
+		}
+		UE_LOG(LogTemp,Display,TEXT("OK live kinds ready: target=%s %d of %d (%d only an open shows) %.1f MB in %.0f ms%s"),*Target,Read,Items.Num(),Refused,Bytes/1048576.,(FPlatformTime::Seconds()-Begin)*1000.,Warm->bStop.load()?TEXT(", stopped"):TEXT(""));
+	},UE::Tasks::ETaskPriority::BackgroundNormal);
+}
+
+bool AKKPreviewActor::PickLiveFace(const FString& Root,const FString& Opened,const FString& Cache,const FString& Target,const FString& Item,TFunction<void(AKKPreviewActor&,bool)> Done)
 {
 	if(!PrepareLiveFace())return false;
 	FOKLiveFace& Live=*LiveFace;
@@ -421,21 +503,23 @@ bool AKKPreviewActor::PickLiveFace(const FString& Root,const FString& Cache,cons
 	if(bUnder&&LiveFaceCard.Card.IsEmpty())return false;
 	// Another click on the same target: only the last one counts, however long the earlier one takes to read.
 	for(auto& Earlier:Live.Kinds)if(Earlier->Target==Target)Earlier->Done=nullptr;
-	if(void* Kind=bUnder?nullptr:ok_live_kind_read(Live.Handle->Raw,TCHAR_TO_UTF8(*Root),TCHAR_TO_UTF8(*Cache),TCHAR_TO_UTF8(*Target),TCHAR_TO_UTF8(*Item),0,nullptr,0))
+	if(void* Kind=bUnder?nullptr:ok_live_kind_read(Live.Handle->Raw,TCHAR_TO_UTF8(*Root),TCHAR_TO_UTF8(*Opened),TCHAR_TO_UTF8(*Cache),TCHAR_TO_UTF8(*Target),TCHAR_TO_UTF8(*Item),0,nullptr,0))
 	{
 		const bool bWorn=WearLiveKind(Kind,Asked,AskedAt);
 		ok_live_kind_free(Kind);
+		UE_LOG(LogTemp,Display,TEXT("OK live kind: target=%s read already worn=%d"),*Target,bWorn);
 		Done(*this,bWorn);
 		return true;
 	}
 	auto Read=MakeShared<FOKLiveKind,ESPMode::ThreadSafe>();
 	Read->Target=Target;Read->Done=MoveTemp(Done);Read->Asked=Asked;Read->AskedAt=AskedAt;
 	Live.Kinds.Add(Read);
-	UE::Tasks::Launch(TEXT("OKLiveKind"),[Read,Handle=Live.Handle,Root,Cache,Target,Item,bUnder,Of=LiveFaceCard]()
+	UE::Tasks::Launch(TEXT("OKLiveKind"),[Read,Handle=Live.Handle,Root,Opened,Cache,Target,Item,bUnder,Of=LiveFaceCard]()
 	{
+		++OKKindsClicked();ON_SCOPE_EXIT{--OKKindsClicked();};
 		if(bUnder)ReadUnder(Handle,Of.Root,Of.Cache,Of.Card,Of.Outfit);	// waits for the one a page asked for
 		char Error[512]={};
-		Read->Kind=ok_live_kind_read(Handle->Raw,TCHAR_TO_UTF8(*Root),TCHAR_TO_UTF8(*Cache),TCHAR_TO_UTF8(*Target),TCHAR_TO_UTF8(*Item),1,Error,sizeof(Error));
+		Read->Kind=ok_live_kind_read(Handle->Raw,TCHAR_TO_UTF8(*Root),TCHAR_TO_UTF8(*Opened),TCHAR_TO_UTF8(*Cache),TCHAR_TO_UTF8(*Target),TCHAR_TO_UTF8(*Item),1,Error,sizeof(Error));
 		Read->Error=UTF8_TO_TCHAR(Error);Read->ReadMs=(FPlatformTime::Seconds()-Read->AskedAt)*1000.;
 		Read->bRead.store(true,std::memory_order_release);
 	},UE::Tasks::ETaskPriority::High);
@@ -466,10 +550,6 @@ bool AKKPreviewActor::WearLiveKind(void* Kind,uint32 AskedFrame,double AskedAt)
 	if(Moved<0)return false;
 	if(!Moved||CVarLiveFaceHold.GetValueOnGameThread()==1)return true;
 	AddLiveFaceTextures();
-	const bool bEyes=(Moved&(4|128))!=0;
-	// Eyes shown dulled, recoloured or marked are not the card's (SetLiveFace); a brow does not care, but this cannot tell.
-	if(bEyes&&(bEyeHighlightHidden||EyeIrisHsv!=FVector3f(0.f,1.f,1.f)||EyePupilMarks.Any()))return false;
-	if(bEyes){EyeHighlightBase.Reset();EyeIrisBase.Reset();}
 	return ShowLiveMoved(Moved,AskedFrame,AskedAt);
 }
 
@@ -602,15 +682,19 @@ static bool ShowTexture(FOKLiveFaceTexture& Own,TArray<FOKEncodedMip>& Mips)
 bool AKKPreviewActor::ShowLiveFace(FOKLiveFaceDraw& Draw)
 {
 	FOKLiveFace& Live=*LiveFace;const double Begin=FPlatformTime::Seconds();
+	const FEyesOfTheCard Eyes(*this);
 	for(auto& One:Draw.Each)
 	{
 		FOKLiveFaceTexture& Own=Live.Textures[One.Texture];
 		if(Own.Shown)OKForgetIris(Own.Shown.Get());
+		TArray<TArray<uint8>> Iris;	// what she is dulled from below; uploading takes the mips away
+		if(Eyes.bOtherwise&&Own.bRendered)for(int32 I=0;I<FMath::Min(One.Mips.Num(),3);++I)Iris.Add(One.Mips[I].Bytes);
 		if(!ShowTexture(Own,One.Mips))
 		{
 			UE_LOG(LogTemp,Warning,TEXT("OK live face: no texture could be made for part %d (%d mips); this card's makeup is written and opened as before"),Own.Part,One.Mips.Num());
 			return false;
 		}
+		for(const TArray<uint8>& Bytes:Iris)if(Bytes.Num()==Own.Shown->GetSizeX()*Own.Shown->GetSizeY()*4){OKGiveIrisPixels(Own.Shown.Get(),Bytes);break;}
 	}
 	ForLiveFaceMaterials([&](UMaterialInstanceDynamic* M,int32 Index)
 	{

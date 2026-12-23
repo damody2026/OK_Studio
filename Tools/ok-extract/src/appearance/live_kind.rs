@@ -8,9 +8,39 @@ use std::sync::{Arc, Mutex};
 
 /// Read kinds, newest last: textures of the installation, whoever wears them. Never anything of a card.
 static READ: Mutex<Vec<(String, Arc<Kind>)>> = Mutex::new(Vec::new());
-const KEPT_BYTES: usize = 192 << 20;
 
 fn named(root: &Path, target: &str, key: &str, from: &From) -> String { format!("{}|{target}|{key}|{from:?}", root.display()) }
+/// Where a card opened from the game folder `opened` finds what the list of `root` calls `key`: the root to read and the key
+/// there. A mod's row is the same row of the same mod in that folder -- its own copy of it, as an open there takes it; what
+/// both games have, and no item, is read as listed. Err: that folder has no such row (what she would wear then, only an open
+/// shows), or, without `wait`, it is not known yet.
+pub(crate) fn where_opened(root: &Path, opened: Option<&str>, cache: &Path, target: &str, key: &str, wait: bool) -> Result<(PathBuf, String), String> {
+    let as_listed = || Ok((root.to_owned(), key.to_owned()));
+    let Some(opened) = opened.filter(|o| !o.is_empty()).map(Path::new).filter(|_| !key.is_empty() && key != "=" && !target.starts_with("overlays:")) else { return as_listed() };
+    if opened.canonicalize().ok() == root.canonicalize().ok() { return as_listed(); }
+    static KNOWN: Mutex<BTreeMap<(PathBuf, PathBuf, String), Result<Option<String>, String>>> = Mutex::new(BTreeMap::new());
+    let place = (root.to_owned(), opened.to_owned(), key.to_owned());
+    let known = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).get(&place).cloned();
+    let known = match known {
+        Some(known) => known,
+        None if !wait => return Err("not read yet".into()),
+        None => {
+            let listed = catalog(root, cache)?;
+            let item = listed.iter().find(|i| i.key == key).ok_or("no such item")?;
+            let there = if item.source.is_empty() { Ok(None) } else if crate::modsindex::guid_archive(&opened.join("mods"), &item.guid).is_none() {
+                // Its copy lies there and no index says so: an open there goes without it (it never walks the mods).
+                Err(format!("an open of her card's folder finds no mod {}", item.guid))
+            } else {
+                catalog(opened, cache)?.iter().find(|i| i.entry.category_no == item.entry.category_no && i.entry.id == item.entry.id && !i.guid.is_empty() && i.guid.eq_ignore_ascii_case(&item.guid))
+                    .map(|i| Some(i.key.clone())).ok_or(format!("the folder her card is opened from has no {} {}", item.guid, item.entry.id))
+            };
+            // Not a refusal: that folder's index can still be on its way.
+            if there.is_ok() { KNOWN.lock().unwrap_or_else(|e| e.into_inner()).insert(place, there.clone()); }
+            there
+        }
+    };
+    match known? { Some(key) => Ok((opened.to_owned(), key)), None => as_listed() }
+}
 /// The kind if this process has read it already: a click on it draws the same frame.
 pub(crate) fn read_already(root: &Path, target: &str, key: &str, from: &From) -> Option<Arc<Kind>> {
     let name = named(root, target, key, from);
@@ -64,7 +94,7 @@ pub(crate) fn read(root: &Path, cache: &Path, target: &str, key: &str, from: &Fr
     let kind = Arc::new(Kind { target: target.into(), what });
     let mut all = READ.lock().unwrap_or_else(|e| e.into_inner());
     all.push((named(root, target, key, from), kind.clone()));
-    while all.len() > 1 && all.iter().map(|(_, k)| k.bytes()).sum::<usize>() > KEPT_BYTES { all.remove(0); }
+    while all.len() > 1 && all.iter().map(|(_, k)| k.bytes()).sum::<usize>() > crate::live_face::KIND_BUDGET.load(std::sync::atomic::Ordering::Relaxed) { all.remove(0); }
     Ok(kind)
 }
 pub(super) fn own_row(own: &Path, category: i32, id: i32) -> Option<ListEntry> {

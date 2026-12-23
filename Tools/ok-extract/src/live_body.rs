@@ -558,17 +558,22 @@ mod abi {
         i32::from(*colour)
     }
     /// The kind `key` of `target` ("" for none, "=" for the card's own), read for this body: null when it has to be opened
-    /// again to be seen (`err` says why). `wait` 0: only what this process has read already. `cache`: the appearance
+    /// again to be seen (`err` says why). `opened`: as `ok_live_kind_read`. `wait` 0: only what this process has read already. `cache`: the appearance
     /// requests' folder. Free with `ok_live_body_kind_free`.
-    #[no_mangle] pub unsafe extern "C" fn ok_live_body_kind_read(h: *const c_void, root: *const c_char, cache: *const c_char, target: *const c_char, key: *const c_char,
+    #[no_mangle] pub unsafe extern "C" fn ok_live_body_kind_read(h: *const c_void, root: *const c_char, opened: *const c_char, cache: *const c_char, target: *const c_char, key: *const c_char,
         wait: i32, err: *mut c_char, cap: i32) -> *mut c_void {
         let (Some(live), Some(root), Some(cache), Some(target), Some(key)) = (body(h), crate::ffi::cstr_opt(root), crate::ffi::cstr_opt(cache), crate::ffi::cstr_opt(target),
             (!key.is_null()).then(|| std::ffi::CStr::from_ptr(key).to_string_lossy().into_owned())) else { return std::ptr::null_mut() };
-        let (root, cache) = (std::path::Path::new(&root), std::path::Path::new(&cache));
+        let cache = std::path::Path::new(&cache);
+        let (root, key) = match crate::appearance::live_kind::where_opened(std::path::Path::new(&root), crate::ffi::cstr_opt(opened).as_deref(), cache, &target, &key, wait != 0) {
+            Ok(found) => found, Err(error) => { crate::ffi::write_err(err, cap, &error); return std::ptr::null_mut(); }
+        };
+        let root = root.as_path();
         let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::appearance::live_body_kind::read(root, cache, &target, &key, &live.from, &live.overlays(), wait != 0)))
             .unwrap_or_else(|_| Err("reading the kind panicked".into()));
         match read { Ok(kind) => Box::into_raw(Box::new(kind)) as *mut c_void, Err(error) => { crate::ffi::write_err(err, cap, &error); std::ptr::null_mut() } }
     }
+    #[no_mangle] pub unsafe extern "C" fn ok_live_body_kind_bytes(kind: *const c_void) -> i64 { (kind as *const Kind).as_ref().map_or(0, |k| k.what.bytes() as i64) }
     #[no_mangle] pub unsafe extern "C" fn ok_live_body_kind_free(kind: *mut c_void) { if !kind.is_null() { drop(Box::from_raw(kind as *mut Kind)); } }
     /// See `LiveBody::pick`; -1: opened again is the only way to see it.
     #[no_mangle] pub unsafe extern "C" fn ok_live_body_pick(h: *const c_void, kind: *const c_void) -> i32 {

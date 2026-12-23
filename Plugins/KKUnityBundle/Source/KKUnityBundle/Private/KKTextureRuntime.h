@@ -8,6 +8,8 @@ struct FOKEncodedMip {
 };
 // Unity/D3D runtime GenerateMips samples encoded channels, including alpha.
 TArray<FOKEncodedMip> OKBuildEncodedMipChain(const TArray<uint8>& BGRA, int32 Width, int32 Height, bool bParallel = false);
+// The pixels of an iris just made, for whoever dulls or recolours it next: reading them back stops the frame twice.
+void OKGiveIrisPixels(class UTexture* Iris, const TArray<uint8>& BGRA);
 UTexture2D* OKCreateRuntimeTexture(const TArray<uint8>& BGRA, int32 Width, int32 Height,
     const OkTextureSettings* Settings, bool bFallbackClamp);
 

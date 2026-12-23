@@ -2,6 +2,8 @@
 --
 --   Tools\lua\lua.exe Tools\tests\reader_live_pick_smoke.lua --card <png> [--second 5] [--lane livepick] [--reverse] [--keep]
 --
+-- --eyes "<scale> <hide> <hue> <saturation> <value> [<mark>]": the same with her eyes dulled, recoloured or marked, as a scene
+-- leaves them (ok.LiveEdit eyes); the card opened again gets them too before it is compared.
 -- --second: the other item picked (one of the game's own for a card kept in the other game's folder: there a mod's item is
 -- opened as before).
 -- Starts its own reader (stopped at the end, by its lane) and picks with `ok.LiveEdit pick <target> <n>`, the call a tile
@@ -16,6 +18,7 @@ local proc, path, json = require "ok.proc", require "ok.path", ok.json
 local fs = require "okfs"
 local card = path.abs(ok.args.value(arg, "--card", "Content/CharacterCards/CrowdAPNG/C050.png"))
 local memory = {}; for _, a in ipairs(arg) do if a == "--low" then memory = { "-OKLowMemory" } end end  -- --low: on a machine of little memory
+local eyes = ok.args.value(arg, "--eyes", "")
 local lane = ok.args.value(arg, "--lane", "livepick")
 local second = tonumber(ok.args.value(arg, "--second", "5"))
 local reverse, keep = false, false
@@ -26,7 +29,7 @@ local TARGETS = {
   { "lip", true, true }, { "eyeshadow", true, true }, { "facepaint_layout0", true }, { "facepaint_layout1", true }, { "mole_layout", true },
   { "eyebrow", true }, { "eyeline_up", true }, { "eyeline_down", true }, { "eye_white", true }, { "pupil0", true }, { "pupil1", true },
   { "gradation0", true }, { "gradation1", true }, { "eye_hi_up", true }, { "eye_hi_down", true },
-  { "nose", false },  -- its line's material follows how opaque the picture is: another sort goes through her looks once
+  { "nose", true },
 }
 local only = ok.args.value(arg, "--only", "")  -- some of them, comma separated
 if only ~= "" then local some = {}; for _, t in ipairs(TARGETS) do if ("," .. only .. ","):find("," .. t[1] .. ",", 1, true) then some[#some + 1] = t end end; TARGETS = some end
@@ -113,6 +116,7 @@ local function run()
   end
   check(listed, "the kinds are listed")
   fs.sleep(2)
+  if eyes ~= "" then local at = mark(); exec("ok.LiveEdit eyes " .. eyes); wait_for(at, "OK live edit eyes: 1", 10); fs.sleep(1) end
   local from, live, firsts, repeats = mark(), 0, {}, 0
   local from0 = from
   for _, t in ipairs(TARGETS) do
@@ -149,6 +153,14 @@ local function run()
         check(all and worst <= 2, target .. ": a kind read already is on screen within 2 frames", "worst " .. worst)
       elseif reverse then return end
     end
+  end
+  -- Twenty nose lines, some opaque in places and some nowhere: her line's material is the same for both (LiveAlphaFits).
+  if not reverse and (only == "" or only:find("nose", 1, true)) then
+    local at, all, worst = mark(), 0, 0
+    for n = 1, 20 do local how, frames, _, again = pick("nose", n); if how == "live" then all = all + 1 end; if not again then worst = math.max(worst, frames or 99) end; fs.sleep(.2) end
+    local text = read():sub(at + 1)
+    check(all == 20 and not text:find("OK looks shown", 1, true) and worst <= 2, "twenty nose lines, none through her looks", ("%d live, worst repeat %d frames"):format(all, worst))
+    pick("nose", 3)
   end
   table.sort(firsts)
   if #firsts > 0 then io.write(("      first clicks: %d, median %.0f ms, longest %.0f ms; repeats: %d\n"):format(#firsts, firsts[(#firsts + 1) // 2], firsts[#firsts], repeats)) end
@@ -195,6 +207,7 @@ local function run()
   at = mark(); exec("ok.LiveEdit reopen")
   local _, opened = wait_for(at, "OK live edit reopen: done", 120)
   check(opened, "the working card opens again")
+  if eyes ~= "" then at = mark(); exec("ok.LiveEdit eyes " .. eyes); wait_for(at, "OK live edit eyes: 1", 10); fs.sleep(1) end
   at = mark(); exec("ok.LiveEdit digest")
   local text = wait_for(at, LINES, 20)
   local same = text:find("digest: same=1", 1, true) ~= nil

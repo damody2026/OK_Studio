@@ -83,13 +83,8 @@ FString UOKReaderScreen::MakerEyeSignature() const
 	FString Signature=FString::Printf(TEXT("eye:%d:%d:%d:%d:%d:%d|"),Owner->LoadGeneration,Owner->PropertyGeneration,
 		Owner->bPropertyBusy,Owner->bAppearanceBusy,Owner->AppearanceListGeneration,MakerEyeSide)+MakerEyePicker;
 	Signature+=TEXT("|")+(Owner->OpenedGameRoot.IsEmpty()?Owner->AppearanceRoot:Owner->OpenedGameRoot);
-	for(const TCHAR* Key:{TEXT("eye_white"),TEXT("eye_hi_up"),TEXT("eye_hi_down"),TEXT("pupil0"),TEXT("pupil1"),TEXT("gradation0"),TEXT("gradation1")})
-		if(const auto Item=Owner->AppearanceCurrent.FindRef(Key))
-		{
-			FString Id;
-			Item->TryGetStringField(TEXT("item"),Id);
-			Signature+=TEXT("|")+Id;
-		}
+	// Not which items she has: the rows show those by themselves (MakeKindRow). Named here, every click built the page again,
+	// 200-350 ms of the very frame the new eyes were to be seen in.
 	return Signature;
 }
 

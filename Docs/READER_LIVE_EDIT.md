@@ -89,20 +89,24 @@
 
 - 範圍：腮紅、口紅線、臉繪 1／2、痣（合成圖的一層）；唇、眼影（材質的 `_overtex1`／`_overtex3`）；眉、上眼線與陰影、下眼線（自己的貼圖）；臉繪 1／2 與痣的位置預設（等於同時動四個滑桿）。
 - `UOKCharacterController::TryLivePick` → `AKKPreviewActor::PickLiveFace` → `appearance/live_kind.rs`（讀這一款）→ `LiveFace::pick`（換上）。讀貼圖用的是開卡時同一組函式；換層只重傳那一張貼圖，再用同一個 `draw` 畫。
-- 第一次點某一款要讀它的貼圖，在背景讀，畫面不停、沒有讀條；讀過的留在程序裡（共用資源，不是某張卡的快取，上限 192 MB）。連點只算最後一下。
+- 第一次點某一款要讀它的貼圖，在背景讀，畫面不停、沒有讀條；讀過的留在程序裡（共用資源，不是某張卡的快取，上限 192 MB，低記憶體 48 MB）。連點只算最後一下。
 - KK 卡用 KK1 基礎庫的列表與貼圖讀，和它開卡時一樣：兩個遊戲同名的貼圖像素不同（下眼線差過 7 個像素）。
 - 存檔：`properties_apply` 的 `picks`（`{target, item}`）先寫，`edits` 後寫。選了位置預設，那一層先前沒存的四個數字作廢，之後再拖的才算。
 - 範圍（續，2026-12-23 下午）：鼻子、眼白、瞳孔與漸層（左右眼分開或一起）、上下高光；皮膚與眼睛的疊加圖（KSOX 1～4、7～10，5／6 是「兩眼」的捷徑）；左右眼複製；雙齒。
 - 眼睛的圖由零件重組（`IrisPicture`：原圖、漸層、底下與上面的疊加圖），換哪一樣就只換那一樣；高光是材質的 `_overtex1`／`_overtex2`，直接換貼圖。
 - **Material Editor 蓋著的部位**：選款式時原作會把蓋著的貼圖清掉，露出底下的東西。底下是什麼由 `LiveFace::read_bare` 在背景另開一次外觀得知（同一張工作卡，去掉臉上會被清掉的那幾張貼圖，約 0.4～1.2 秒）。進到有臉部款式的頁面就先讀；沒讀完就點，那一下等它，畫面不停。`uncover` 只露出這一類會清掉的那幾樣（`clears`，與 `clear_material_conflicts_value` 同一張表）。
 - 左右眼複製：畫面上直接抄，存檔用原本的 `eye_copy` 動作，前面還沒存的顏色與款式先寫、再抄；還沒寫完又點眼睛的款式，等寫完再換，次序不會反。
-- 接不住的改走「換外觀」（約 1 秒，不重新載入模型、不讀條）：①**鼻線**的材質（`Shader Forge/main_alpha`）分「全不透明／有不透明的地方／全半透明」三種，換到另一種要換材質本身；換過一次之後同一種的就即時。②眼睛被場景弄暗、改色或加標記時。③那一列沒有貼圖可讀、材質沒有那個貼圖參數。④卡片放在另一個遊戲的目錄、點的又是模組款式。頭型是另一個模型，走換頭。
+- 接不住的改走「換外觀」（約 0.6 秒，不重新載入模型、不讀條）：①那一列沒有貼圖可讀、材質沒有那個貼圖參數。②卡片從另一個遊戲目錄開、那個目錄沒有這個模組（見下）。③臉部細節（`face_detail`，類別 400）：**開卡目前根本沒有讀這一類的貼圖**（原作 `ChaControl.cs:4146` 設 `_NormalMapDetail` 與 `_LineMask`），選了只會清掉 Material Editor 的貼圖。先補開卡，再接即時。④鼻線的新圖全不透明（見下）。頭型是另一個模型，走換頭。
+- **鼻線換到另一種透明度**：`Shader Forge/main_alpha` 依貼圖分「全不透明」「有不透明的地方」「都半透明」。只有第一種用另一個父材質（`M_ForgeAlphaMasked*`），後兩種差在深度層，而頭部的 `_Flat` 父材質沒有深度層。所以後兩種之間換款式不必動材質；之前一律拒絕，是白拒絕的。`LiveFace::pick` 用開卡同一支 `native_alpha_verdict` 算新圖屬於哪種，變了就回報 bit 16，`AKKPreviewActor::LiveAlphaFits` 看現在的材質還對不對。清單裡 85 款鼻線沒有一款是全不透明的；真有模組做出來，走換外觀。
+- **弄暗、改色、加標記的眼睛**：`FEyesOfTheCard` 先把眼睛材質放回卡片的樣子，照常畫，再用 `SetEyeDull` 從新的眼睛做一次，都在同一幀。新瞳孔的像素由 `OKGiveIrisPixels` 直接交過去，不從 GPU 讀回（讀回要停兩次 render thread）。
+- **另一個遊戲目錄**：清單是設定的那個目錄的，卡片可以從別的目錄開。`live_kind.rs` 的 `where_opened` 在卡片那個目錄找同一個模組（GUID、類別、id 都相同），讀**那裡的檔案**，因為重新開卡讀的就是它。那個目錄沒有這個模組、或沒有它的索引時不硬做：重新開卡會顯示什麼只有開卡知道（通常是沒有這個部件），走換外觀。
+- **一頁先讀好**：列出一頁款式（最多 32 個）後，`WarmPageOfKinds` 在背景一個一個讀，第一次點也在 2 幀內。換頁、換類別就停；有人點了就先讓點的那一個。讀過的總量上限 `ok_live_kind_budget`：平常 192 MB，低記憶體 48 MB（那時也不先解碼）；一頁最多用掉六成。log：`OK live kinds ready: target=… N of M`。
 - 眉毛、上眼線的疊加圖（KSOX 20、30）：開卡與即時都畫（2026-12-23 起，之前存得進卡、開卡不畫）。原作的做法是**取代**清單的貼圖：在透明畫布上畫疊加圖，畫布大小照原貼圖（沒有就 512）再依 `Texture size limit` 放大，之後才上色；30 只換上眼線本體，不含陰影，下眼線沒有這一種。Material Editor 蓋著時看不到，和原作的先後一樣。程式是 `clothes_texture.rs` 的 `ksox_line_kind`／`ksox_line_picture`，即時那邊是 `LiveFace` 的 `Cover`。清單那一款沒有貼圖時，放上或拿掉走換外觀。
 - **工作卡帶著 OK 卡的設定**：OK 卡剝成工作卡時（`oklib::working_card`），把它包裡錄的設定（陰影、UncensorSelector、KSOX）寫進 `okSt`；沒錄的不寫，開卡時就用 OK 卡會用的預設，不讀遊戲目錄。KKS_Colliders 也同樣不看遊戲目錄。之後新增「讀遊戲目錄設定」的地方，一律問 `gamefs::settings_installation()`，不要問 `fallback_installation()`。從沒當過 OK 卡的原作卡不受影響。
 - `ApplyAppearanceItem` 的順序：先 `TryLivePick`，它回 false（或讀完才發現換不上）就往下走 `ShowEditedLooks`。前一款還在換外觀時，後面點的也併進換外觀，不搶著畫。整張卡重新載入是最後一步，只在換外觀也做不到時。身體的種類（`PickLiveBody`，[READER_LIVE_EDIT_BODY.md](READER_LIVE_EDIT_BODY.md)）與疊加圖（`TryLiveOverlays`）同一個順序。
 - 換外觀換到身體時，身體的即時資料一起換成新的（`live_body::go_on_from`），之後拖滑桿從新的樣子接著畫。
 - 接身體的種類：`TryLivePick` 的 `Live` 集合加上目標鍵；`appearance/live_kind.rs` 加讀法；`LiveFace::pick`／`WearLiveKind` 加「換上」。做不到的回 false，不用另寫退路。
-- 頁面不重建：種類那一列的名稱與小圖自己更新（`MakeKindRow`）。換一款就重建整頁要 200～500 ms，兩幀內就看不到了。
+- 頁面不重建：種類那一列的名稱與小圖自己更新（`MakeKindRow`）。換一款就重建整頁要 200～500 ms，兩幀內就看不到了。頁面的 `Signature` 裡也不可以放「選了哪一款」，那等於每點一次就重建（眼睛頁曾經如此，2026-12-23）。
 - 繪圖的平行迴圈只能放在 `live_face.rs` 的 `step` 裡，裡面不可以拿鎖；整次繪圖放進 rayon 池會死結。
 - 繪圖超過 5 秒沒回來：寫警報、存檔、重開卡（`ok.LiveFace.Hold 2` 演練）。
 
@@ -119,8 +123,8 @@
 - 整套守門：`Tools\lua\lua.exe Tools\tests\reader_live_edit_smoke.lua`（自己開讀卡器、量完關掉；先領 slot）。`--reverse` 是反面，`--fps 0` 不限幀。
 - 畫面訊號：`OK live face shown: edit=… asked_frame=… shown_frame=… frames=…`。`shown_frame` 是像素上傳之後真正開始繪製的那個畫面的幀號，由 view extension 在繪製執行緒記下。
 - 和重新開卡比對：`cargo test --release --lib a_live_edit_is_the_card_opened_again -- --ignored`（`OK_LIVE_CARDS`＝卡片清單檔、`OK_TEST_GAME_ROOT`）。反面：`OK_LIVE_REVERSE=1` 時每張卡都必須比出差異。
-- 換款式：`Tools\lua\lua.exe Tools\tests\reader_live_pick_smoke.lua`（第一次點的時間、讀過的 2 幀內、疊加圖、左右眼複製、雙齒、重開後每張貼圖的尺寸／取樣／三層 mip 像素相同，頭與身體的每張圖與每個數值也相同；`--only` 只跑哪些，`--overlay` 疊加圖用哪一張；`--reverse` 是反面）。資料層：`cargo test --release --lib a_live_pick_is_the_card_opened_again -- --ignored`（同樣兩個環境變數，`OK_LIVE_EACH` 每類取幾款、`OK_LIVE_TARGETS` 只跑哪些）；疊加圖與左右眼複製是 `eye_layers_and_copies_are_the_card_opened_again`（多一個 `OK_LIVE_PNG`）。兩支的反面都是 `OK_LIVE_REVERSE=1`。
-- 真實滑鼠：`Tools\lua\lua.exe Tools\tests\reader_kind_clicks.lua [--sets kk,kks,classic]`（逐頁、逐類用滑鼠點款式，含「なし」、隨機、重置類型；沒有重新載入、沒有讀條）。座標來自 `ok.ReaderScreen where <文字>`。`--head` 另外換頭型，`--reverse` 是反面（`ok.Looks 0`，換頭必須載入）。
+- 換款式：`Tools\lua\lua.exe Tools\tests\reader_live_pick_smoke.lua`（第一次點的時間、讀過的 2 幀內、疊加圖、左右眼複製、雙齒、重開後每張貼圖的尺寸／取樣／三層 mip 像素相同，頭與身體的每張圖與每個數值也相同；`--only` 只跑哪些，`--overlay` 疊加圖用哪一張；`--eyes "<縮放> <藏高光> <色相> <飽和> <亮度> [<標記>]"` 用弄暗、改色、加標記的眼睛跑同一套；`--reverse` 是反面）。另一個遊戲目錄：`a_mod_kind_of_another_game_folder_is_the_card_opened_there`。資料層：`cargo test --release --lib a_live_pick_is_the_card_opened_again -- --ignored`（同樣兩個環境變數，`OK_LIVE_EACH` 每類取幾款、`OK_LIVE_TARGETS` 只跑哪些）；疊加圖與左右眼複製是 `eye_layers_and_copies_are_the_card_opened_again`（多一個 `OK_LIVE_PNG`）。兩支的反面都是 `OK_LIVE_REVERSE=1`。
+- 真實滑鼠：`Tools\lua\lua.exe Tools\tests\reader_kind_clicks.lua [--sets kk,kks,classic]`（逐頁、逐類用滑鼠點款式，含「なし」、隨機、重置類型；沒有重新載入、沒有讀條、那一頁先讀好、第一次點也在 2 幀內）。座標來自 `ok.ReaderScreen where <文字>`。`--head` 另外換頭型，`--reverse` 是反面（`ok.Looks 0`，換頭必須載入）。
 - 剛開好卡就點：`Tools\lua\lua.exe Tools\tests\reader_live_pick_early_smoke.lua`（把最終材質按在佇列裡，點款式、拖材質數值，放行後和重開的卡比；`--reverse` 是反面）。身體的同類守門是 `reader_live_early_smoke.lua`。
 - 反面開關：`ok.LiveFace.Hold 1` 收下改動但不畫，「兩幀內看得到」的檢查必須失敗。
 

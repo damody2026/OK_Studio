@@ -274,6 +274,7 @@ public:
  TArray<TPair<FString,FString>> LivePicks,LivePicksSaving;	// target, item ("" for none)
  // Numbers a position preset moved, for sliders already on the page (they hold a draft of their own).
  TMap<FString,double> LivePlaced;
+ void WarmPageOfKinds();int32 LiveWarmedPage=INDEX_NONE;TWeakObjectPtr<AKKPreviewActor> LiveWarmedOn;	// the page of kinds read ahead (OKGalleryLiveEdit.cpp)
  int32 LivePlacedSerial=0;
  bool bPickOldWay=false;	// this apply is a pick her face could not show live
  TArray<TFunction<void(UOKCharacterController*,const FString&)>> LiveDeferred;

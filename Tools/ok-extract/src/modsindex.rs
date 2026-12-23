@@ -231,7 +231,7 @@ pub(crate) fn installation_managed(mods_dir: &Path) -> bool {
     MANAGED.get().is_some_and(|trees| trees.read().unwrap_or_else(|e| e.into_inner()).contains(&tree_key(mods_dir)))
 }
 
-fn installed_cache(mods_dir: &Path) -> Option<PathBuf> {
+pub(crate) fn installed_cache(mods_dir: &Path) -> Option<PathBuf> {
     use sha2::{Digest, Sha256};
     let base = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("XDG_CACHE_HOME"))
         .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".cache").into_os_string()))?;

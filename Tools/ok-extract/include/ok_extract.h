@@ -868,7 +868,7 @@ int32_t ok_session_live_type_bone(OkSession* s, const void* body);
 /* Another kind of the body page (appearance/live_body_kind.rs). read: worker (wait 1) or, for one read already, anywhere
    (wait 0); null: the card has to be opened to see it. pick: -1 the same, else bits as set, 8 nipples, 16 under-hair,
    32 detail, 64 detail mask. over: picture `at` (0 to 3 of those) of live part `part`: 1 and its PNG, 0 none, -1 not picked. */
-void* ok_live_body_kind_read(const void* body, const char* root, const char* cache, const char* target, const char* key, int32_t wait, char* err, int32_t cap);
+void* ok_live_body_kind_read(const void* body, const char* root, const char* opened, const char* cache, const char* target, const char* key, int32_t wait, char* err, int32_t cap);
 void ok_live_body_kind_free(void* kind);
 int32_t ok_live_body_pick(const void* body, const void* kind);
 int32_t ok_live_body_value(const void* body, const char* key, float* out);
@@ -876,8 +876,12 @@ int32_t ok_live_body_over(const void* body, int32_t part, int32_t at, int32_t* s
     void (*take)(void* user, const uint8_t* bytes, int64_t length, int32_t width, int32_t height), void* user);
 /* Another kind of makeup (appearance/live_kind.rs). read: worker (wait 1) or, for one read already, anywhere (wait 0); null:
    the card has to be opened to see it. pick: -1 the same, else bits as set, 16 lip, 32 eyeshadow, 64 thin parts. */
-void* ok_live_kind_read(const void* face, const char* root, const char* cache, const char* target, const char* key, int32_t wait, char* err, int32_t cap);
+void* ok_live_kind_read(const void* face, const char* root, const char* opened, const char* cache, const char* target, const char* key, int32_t wait, char* err, int32_t cap);
 void ok_live_kind_free(void* kind);
+int64_t ok_live_kind_bytes(const void* kind);
+int64_t ok_live_body_kind_bytes(const void* kind);
+void ok_live_kind_budget(int64_t bytes);
+int32_t ok_live_face_alpha(const void* face, int32_t i);
 int32_t ok_live_face_pick(const void* face, const void* kind);
 int32_t ok_live_face_value(const void* face, const char* key, float* out);
 /* The texture parameters of her head's materials that are others since the open (live_face.rs): _slot: name (32 bytes), whether it

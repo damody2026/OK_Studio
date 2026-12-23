@@ -192,8 +192,9 @@ void UOKCharacterController::RunAppearanceRequest(TSharedRef<FJsonObject> Reques
  // the previews): seconds for an apply, so it owes the person a bar (Docs/READER_BUSY_PROGRESS.md). The scope is bound
  // into both lambdas, so it is released whether the request succeeds, fails, or the window is gone by then; the quick
  // ones (the catalog) finish inside the half second the bar waits before showing, so nothing flashes.
+ // A kind of her face or body has none: it is written behind the picture (ApplyAppearanceItem).
  // ok-extract reports no steps inside this action, so the bar sweeps and the step name says what it is doing.
- const TSharedPtr<OKBusy::FScope,ESPMode::ThreadSafe> Busy=bQuiet?nullptr:MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(bCatalog?TEXT("reader.appearance.busy_catalog"):TEXT("reader.appearance.busy_apply"))).ToSharedPtr();
+ const TSharedPtr<OKBusy::FScope,ESPMode::ThreadSafe> Busy=bQuiet||(CardJob&&bLooksWriting)?nullptr:MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(bCatalog?TEXT("reader.appearance.busy_catalog"):TEXT("reader.appearance.busy_apply"))).ToSharedPtr();
  // The catalogue's store (ok-extract appearance/catalog_cache.rs) is made once per installation: the first time it
  // reads every zipmod (about a minute), every later start only lists them. Said, so the first wait is not a mystery.
  const bool bFirstCatalog=bCatalog&&!FPaths::FileExists(Folder/TEXT("cache")/TEXT("catalog-v2.json"));

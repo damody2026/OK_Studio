@@ -5359,7 +5359,7 @@ bool AKKPreviewActor::LoadDirectory(const FString& Dir, FString& OutError)
 
 void AKKPreviewActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	SetActorTickEnabled(false);
+	SetActorTickEnabled(false);StopWarmingKinds();
     if(bPreserveSourceWorld&&StudioCam){StudioCam->Destroy();StudioCam=nullptr;}
 	{TRACE_CPUPROFILER_EVENT_SCOPE(KK_PreviewDestroyParts);DestroyAllParts();}
 	{TRACE_CPUPROFILER_EVENT_SCOPE(KK_PreviewSessionClose);Session.Close();}

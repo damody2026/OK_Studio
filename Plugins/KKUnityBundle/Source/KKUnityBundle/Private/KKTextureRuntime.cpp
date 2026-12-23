@@ -200,12 +200,25 @@ static UTexture2D* CreatePreparedTexture(const TArray<FOKEncodedMip>& Mips,
     OKApplyRuntimeTextureSettings(Tex,Settings,bFallbackClamp);OKDropRuntimeTexturePixelsAfterFrame(Tex);return Tex;
 }
 
+namespace {TArray<TPair<TObjectKey<UTexture>,TArray<FColor>>> GIrisGiven;}	// the last few, each read once
+void OKGiveIrisPixels(UTexture* Iris,const TArray<uint8>& BGRA)
+{
+    check(IsInGameThread());
+    GIrisGiven.RemoveAll([Iris](const auto& G){return G.Key==TObjectKey<UTexture>(Iris);});
+    if(GIrisGiven.Num()>=4)GIrisGiven.RemoveAt(0);
+    GIrisGiven.Emplace(Iris,TArray<FColor>(reinterpret_cast<const FColor*>(BGRA.GetData()),BGRA.Num()/sizeof(FColor)));
+}
 // The pixels come back from the GPU: a runtime texture keeps none here, on the street nothing else holds them either.
 static bool OKReadIris(UTexture2D* Source,TArray<FColor>& Pixels)
 {
     FTextureResource* Resource=Source?Source->GetResource():nullptr;
     if(!Resource)return false;
     const int32 Width=Source->GetSizeX(),Height=Source->GetSizeY();
+    if(const int32 At=GIrisGiven.IndexOfByPredicate([Source](const auto& G){return G.Key==TObjectKey<UTexture>(Source);});At!=INDEX_NONE)
+    {
+        Pixels=MoveTemp(GIrisGiven[At].Value);GIrisGiven.RemoveAt(At);
+        if(Pixels.Num()==Width*Height)return true;
+    }
     FlushRenderingCommands();
     ENQUEUE_RENDER_COMMAND(OKReadIris)([Resource,Width,Height,&Pixels](FRHICommandListImmediate& Commands){
         if(FRHITexture* Texture=Resource->GetTexture2DRHI())Commands.ReadSurfaceData(Texture,FIntRect(0,0,Width,Height),Pixels,FReadSurfaceDataFlags(RCM_UNorm));});
@@ -218,7 +231,7 @@ static UTexture* OKIrisLike(UTexture2D* Source,const TArray<FColor>& Pixels)
     TArray<uint8> BGRA;BGRA.Append(reinterpret_cast<const uint8*>(Pixels.GetData()),Pixels.Num()*sizeof(FColor));
     const TArray<FOKEncodedMip> Mips=OKBuildEncodedMipChain(BGRA,Source->GetSizeX(),Source->GetSizeY());
     UTexture2D* Made=CreatePreparedTexture(Mips,nullptr,true);
-    if(Made){Made->SRGB=Source->SRGB;Made->Filter=Source->Filter;Made->AddressX=Source->AddressX;Made->AddressY=Source->AddressY;Made->UpdateResource();}
+    if(Made){Made->SRGB=Source->SRGB;Made->Filter=Source->Filter;Made->AddressX=Source->AddressX;Made->AddressY=Source->AddressY;Made->UpdateResource();OKGiveIrisPixels(Made,BGRA);}
     return Made;
 }
 namespace {struct FRecolored{TArray<FColor> Pixels;FVector3f Asked=FVector3f(0.f,1.f,1.f);FOKIrisMarks Marked;TStrongObjectPtr<UTexture> Shown;};TMap<TObjectKey<UTexture>,FRecolored> GIrisRecolored;}
@@ -241,7 +254,7 @@ UTexture* OKIrisRecolored(UTexture* Iris,float Hue,float Saturation,float Value,
 // Each iris's own without its highlights, once (OKIrisWithoutHighlights, or OKPrepareIrisWithoutHighlights ahead).
 static TMap<TObjectKey<UTexture>,TStrongObjectPtr<UTexture>> GIrisWithoutHighlights;
 static TSet<TObjectKey<UTexture>> GIrisPreparing;
-void OKForgetIris(UTexture* Iris){check(IsInGameThread());GIrisWithoutHighlights.Remove(Iris);GIrisRecolored.Remove(Iris);}
+void OKForgetIris(UTexture* Iris){check(IsInGameThread());GIrisWithoutHighlights.Remove(Iris);GIrisRecolored.Remove(Iris);GIrisGiven.RemoveAll([Iris](const auto& G){return G.Key==TObjectKey<UTexture>(Iris);});}
 // Every iris made again on its next ask (to measure the irises' first making, ahead or not).
 static FAutoConsoleCommand GIrisCacheClear(TEXT("ok.IrisCacheClear"),TEXT("Forget the irises made without highlights"),
     FConsoleCommandDelegate::CreateLambda([](){UE_LOG(LogTemp,Display,TEXT("Iris cache cleared: %d"),GIrisWithoutHighlights.Num());GIrisWithoutHighlights.Reset();}));

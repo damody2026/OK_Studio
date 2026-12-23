@@ -312,7 +312,7 @@ public:
 	int32 SetLiveBody(const FString& Key,float Value);
 	// Another kind of the body page (detail, tan, nipples, under-hair, body paint, a paint's position preset), as PickLiveFace
 	// takes the face's: Done is called before this returns when the kind has been read already. Item "=": the card's own row.
-	bool PickLiveBody(const FString& Root,const FString& Cache,const FString& Target,const FString& Item,TFunction<void(AKKPreviewActor&,bool)> Done);
+	bool PickLiveBody(const FString& Root,const FString& Opened,const FString& Cache,const FString& Target,const FString& Item,TFunction<void(AKKPreviewActor&,bool)> Done);
 	bool LiveBodyValue(const FString& Key,float& Value) const;	// what a live key stands at (a preset moved four)
 	bool LiveBodyKindsReading() const;
 	bool LiveBodyFailed() const;
@@ -571,7 +571,21 @@ public:
 	// put on her as she stands. Root and Cache: the picker's game folder and the appearance requests' cache. Done: whether
 	// she wears it; false, and only opening the card shows it. Called before this returns when the kind has been read
 	// already, else once it has (its texture is read on a worker). False: she has no live face, Done is not called.
-	bool PickLiveFace(const FString& Root,const FString& Cache,const FString& Target,const FString& Item,TFunction<void(AKKPreviewActor&,bool)> Done);
+	// Opened: the folder her card is opened from, where the list is another one's (else empty): a mod's kind is that folder's own.
+	bool PickLiveFace(const FString& Root,const FString& Opened,const FString& Cache,const FString& Target,const FString& Item,TFunction<void(AKKPreviewActor&,bool)> Done);
+	// The kinds of a page of the list, read behind it one after another, so that the first click on one shows as fast as the next.
+	void WarmLiveKinds(bool bBody,const FString& Root,const FString& Opened,const FString& Cache,const FString& Target,const TArray<FString>& Items);
+	void StopWarmingKinds();
+	TSharedPtr<void,ESPMode::ThreadSafe> LiveKindHandle(bool bBody) const;
+	TSharedPtr<void,ESPMode::ThreadSafe> LiveBodyHandle() const;
+	TSharedPtr<struct FOKKindWarming,ESPMode::ThreadSafe> KindWarming;
+	// Her nose line's shader has a material for what is wholly opaque and one for all else: whether each part still has the right
+	// one. No nose line of the lists is wholly opaque (85 of them, 2026-12-23); one of a mod's would be left to an open.
+	bool LiveAlphaFits();
+	// Her eyes as the card has them while bOwn, then dulled, recoloured or marked again as a scene left them (SetEyeDull).
+	bool EyesAreShownOtherwise() const;
+	void PutBackEyes();
+	int32 EyesPutBack=0;
 	// The card she is shown from and how to open it: what Material Editor's textures cover on her face is read from it, on a
 	// worker, the first time a pick (or WarmLiveFaceUnder, when a page of her face is opened) needs it.
 	void SetLiveFaceCard(const FString& Root,const FString& Cache,const FString& Card,int32 Outfit);

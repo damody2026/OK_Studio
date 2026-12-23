@@ -72,13 +72,15 @@ local function wait_shown(from, seconds)
   for _ = 1, seconds * 10 do
     local s = read():sub(from + 1)
     if s:find("OK load3d card=", 1, true) then return s, "loaded" end
-    local ms = s:match("OK live face shown: [^\n]-ms=([%d.]+)"); if ms then return s, "face", ms end
+    local frames, ms = s:match("OK live face shown: [^\n]-frames=(%-?%d+) ms=([%d.]+)"); if ms then return s, "face", ms, tonumber(frames) end
     local total = s:match("OK looks shown: [^\n]-total=(%d+)"); if total then return s, "looks", total end
     fs.sleep(0.1)
   end
   return read():sub(from + 1), "nothing"
 end
-local function step(what, c)
+-- ahead: the page of the kinds was read before the click (WarmPageOfKinds): then it is on her within two frames, the first too.
+local slow, quick = 0, 0
+local function step(what, c, ahead)
   local from = #read()
   click(c)
   -- Another reader's test may take the cursor (there is one on the machine): a click that no page saw is made once more
@@ -88,12 +90,15 @@ local function step(what, c)
   if not (seen:find("OK live", 1, true) or seen:find("appearance", 1, true) or seen:find("OK load3d", 1, true)) then
     io.write("--    " .. what .. ": the click reached nothing, once more\n"); click(c)
   end
-  local busy = exec("ok.ReaderScreen pagefit"):match("busy=(%S*)")
-  local text, how, ms = wait_shown(from, 20)
+  local busy = exec("ok.ReaderScreen pagefit"):match("busy=(.-) looks=")
+  -- One that ran before the click is not the click's (the list of poses, read when the set is shown).
+  if (tonumber((busy or ""):match("([%d.]+)s ")) or 0) > 2 then io.write("--    " .. what .. ": a bar from before it, " .. busy .. "\n"); busy = "-" end
+  local text, how, ms, frames = wait_shown(from, 20)
   fs.sleep(0.3)
   text = read():sub(from + 1)
   check((how == "face" or how == "looks") and not text:find("OK load3d card=", 1, true) and (busy == "-" or busy == "" or busy == nil), what,
-    ("%s %s ms, bar %s"):format(how, ms or "-", busy or "?"))
+    ("%s %s ms, %s frames, bar %s"):format(how, ms or "-", frames or "-", busy or "?"))
+  if ahead then if how == "face" and frames and frames <= 2 then quick = quick + 1 else slow = slow + 1; io.write("--    " .. what .. ": later than two frames\n") end end
   return how
 end
 local function tiles() return where(" · ") end
@@ -109,14 +114,22 @@ local function kind(set, what, extra, open, target)
   if not c and #tiles() > 0 then bring(" · ", function(all) return all[math.min(3, #all)] end); c = tile(3) end  -- opened below the view
   if not c and open then io.write("--    " .. what .. ": its list did not open, once more\n"); click(open); for _ = 1, 40 do c = tile(3); if c then break end; fs.sleep(0.25) end end
   if not c then check(false, set .. " " .. what .. ": a tile to click"); return end
+  local name, ahead = target or what, false
+  if name == "pupil" or name == "gradation" then name = name .. "0" end  -- the left eye's
+  -- The one picker of a page with one kind (a tab's name, not a kind's): whichever was read last. face_detail is the head's own picture: her looks.
+  if not name:find("^[%w_]+$") then name = "[%w_]+" end
+  if name ~= "face_detail" and not what:find("頭型與膚質", 1, true) then
+    for _ = 1, 100 do if read():find("OK live kinds ready: target=" .. name .. " [1-9]%d* of") then ahead = true; break end; fs.sleep(0.1) end
+    if not head then check(ahead, set .. " " .. what .. ": its page was read ahead") end
+  end
   local from = #read()
-  local how = step(set .. " " .. what .. ": a tile", c)
+  local how = step(set .. " " .. what .. ": a tile", c, ahead)
   if target then
     local text = read():sub(from + 1)
     local got = text:match("OK live kind: target=(%S+)") or text:match("appearance apply (%S+) read=")
     check(got == target, set .. " " .. what .. ": it is this kind that changed", tostring(got))
   end
-  if how == "looks" or how == "face" then local d = tile(4); if d then step(set .. " " .. what .. ": another tile", d) end end
+  if how == "looks" or how == "face" then local d = tile(4); if d then step(set .. " " .. what .. ": another tile", d, ahead) end end
   if not extra then return end
   for _, n in ipairs(tiles()) do if n[1]:find("なし", 1, true) and n[3] > TOP and n[3] < BOTTOM then step(set .. " " .. what .. ": none", n); break end end
   for _, b in ipairs({ "随机", "重置类型" }) do local r = bring(b, named(b)); if r then step(set .. " " .. what .. ": " .. b, r); fs.sleep(1) end end
@@ -130,6 +143,7 @@ local function run()
   end
   check(loaded:find('"card"', 1, true) ~= nil, "the card opens")
   for set in sets:gmatch("[^,]+") do
+    exec("t.MaxFPS 60"); exec("log LogOkExtract Warning")  -- every line of it is written at once here: frames would be the log's
     exec("ok.ReaderUI use " .. set); fs.sleep(3)
     if reverse then exec("ok.Looks 0") end
     local face = bring("分類›脸", named("分類›脸")); if face then click(face); fs.sleep(3) end
@@ -187,6 +201,10 @@ end
 local good, why = xpcall(run, debug.traceback)
 if not good then check(false, "the walk ran to its end", why) end
 if not keep then exec("ok.ReaderUI use classic"); fs.sleep(1); call("reader_stop", { lane = lane }) end
+if not head and not reverse then
+  -- A machine at work misses one now and then; a page that is not read ahead misses most.
+  check(quick > 0 and slow <= (quick + slow) * 0.05, "clicks on her within two frames, first ones too", ("%d of %d"):format(quick, quick + slow))
+end
 io.write(("%d checks, %d failed\n"):format(checks, failed))
 if reverse then print("reverse: " .. failed .. " checks failed") os.exit(failed > 0 and 0 or 1) end
 os.exit(failed == 0 and 0 or 1)

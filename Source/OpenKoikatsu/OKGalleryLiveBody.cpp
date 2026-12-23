@@ -53,7 +53,7 @@ bool UOKCharacterController::WakeLivePaint(const FString& Key,double Value)
 	const FString Root=!OpenedGameRoot.IsEmpty()?OpenedGameRoot:UKKGameRoot::Get()?UKKGameRoot::Get()->Root:FString();
 	const int32 Selection=SelectedIndex,Generation=LoadGeneration;
 	bool bRefused=false;
-	const bool bStarted=PreviewActor->PickLiveBody(Root,FPaths::ProjectSavedDir()/TEXT("AppearanceEditor/cache"),FString::Printf(TEXT("bodypaint%d"),Layer),TEXT("="),
+	const bool bStarted=PreviewActor->PickLiveBody(Root,FString(),FPaths::ProjectSavedDir()/TEXT("AppearanceEditor/cache"),FString::Printf(TEXT("bodypaint%d"),Layer),TEXT("="),
 		[Weak=TWeakObjectPtr<UOKCharacterController>(this),Selection,Generation,Key,&bRefused,Began=GFrameCounter](AKKPreviewActor& Actor,bool bWorn)
 	{
 		UOKCharacterController* G=Weak.Get();double Now=0;
@@ -81,7 +81,7 @@ bool UOKCharacterController::TryLiveOverlays(const FString& Card)
 		if(!G->DeferForLiveEdits([](UOKCharacterController* Then,const FString& Error){if(Error.IsEmpty())Then->ShowEditedLooks(Then->PreviewCardPath,0);}))G->ShowEditedLooks(G->PreviewCardPath,0);
 	};
 	const FString Target=FString::Printf(TEXT("overlays:%d"),OutfitIndex),NoCache=TEXT("-");
-	if(!PreviewActor->PickLiveBody(OpenedGameRoot,NoCache,Target,Card,Done)||!PreviewActor->PickLiveFace(OpenedGameRoot,NoCache,Target,Card,Done))return false;
+	if(!PreviewActor->PickLiveBody(OpenedGameRoot,FString(),NoCache,Target,Card,Done)||!PreviewActor->PickLiveFace(OpenedGameRoot,FString(),NoCache,Target,Card,Done))return false;
 	// The card differs from hers in its overlays only: its rows stand, and she is that card from here on.
 	const FString Before=PreviewCardPath;
 	for(FString* Of:{&PreviewCardPath,&PropertySource,&AppearanceCatalogPath,&TextureSource,&MaterialCatalogCard,&EditorUnknownPluginSectionsCard})if(*Of==Before)*Of=Card;

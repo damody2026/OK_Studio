@@ -742,6 +742,11 @@ pub(crate) fn live_test_picks(root:&Path,cache:&Path,card:&[u8],picks:&[(String,
 pub(crate) fn live_test_items(root:&Path,cache:&Path,category:i32)->Vec<(String,bool)>{
  catalog(root,cache).unwrap().iter().filter(|i|i.entry.category_no==category&&(i.source.is_empty()||!i.guid.is_empty())).map(|i|(i.key.clone(),!i.source.is_empty())).collect()
 }
+/// The keys of a category's mod items and their zipmods (0: of all).
+#[cfg(test)]
+pub(crate) fn live_test_sources(root:&Path,cache:&Path,category:i32)->Vec<(String,String)>{
+ catalog(root,cache).unwrap().iter().filter(|i|(category==0||i.entry.category_no==category)&&!i.source.is_empty()&&!i.guid.is_empty()).map(|i|(i.key.clone(),i.source.clone())).collect()
+}
 fn reset_replacement_accessory(root:&Path,raw:Vec<u8>,t:&Target,item:&Item,outfit:usize,reset_parent:bool,reset_color:bool)->Result<Vec<u8>,String>{
  let slot=t.path.split('.').nth(1).and_then(|s|s.parse::<usize>().ok()).ok_or("配件欄位缺少索引")?;
  let colors=if reset_color{

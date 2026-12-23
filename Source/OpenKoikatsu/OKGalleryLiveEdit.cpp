@@ -32,6 +32,18 @@ FString LivePresetKeys(const FString& Target)
 	if(Target.StartsWith(TEXT("bodypaint_layout")))return FString::Printf(TEXT("body.paintLayout.%s."),*Target.Mid(16));
 	return Target.StartsWith(TEXT("facepaint_layout"))?FString::Printf(TEXT("face.baseMakeup.paintLayout.%s."),*Target.Mid(16)):FString();
 }
+// The targets whose kinds are put on her as she stands.
+const TSet<FString>& LiveKinds(bool bBody)
+{
+	static const TSet<FString> Face={TEXT("cheek"),TEXT("lip"),TEXT("eyeshadow"),TEXT("facepaint0"),TEXT("facepaint1"),TEXT("mole"),TEXT("lipline"),
+		TEXT("facepaint_layout0"),TEXT("facepaint_layout1"),TEXT("mole_layout"),TEXT("eyebrow"),TEXT("eyeline_up"),TEXT("eyeline_down"),
+		TEXT("nose"),TEXT("eye_white"),TEXT("pupil0"),TEXT("pupil1"),TEXT("gradation0"),TEXT("gradation1"),TEXT("eye_hi_up"),TEXT("eye_hi_down")};
+	static const TSet<FString> Body={TEXT("body_detail"),TEXT("sunburn"),TEXT("nipple"),TEXT("underhair"),TEXT("bodypaint0"),TEXT("bodypaint1"),
+		TEXT("bodypaint_layout0"),TEXT("bodypaint_layout1")};	// OKGalleryLiveBody.cpp, Docs/READER_LIVE_EDIT_BODY.md
+	return bBody?Body:Face;
+}
+// The folder her card was opened from, where the list is another one's.
+FString OpenedElsewhere(const FString& Opened,const FString& List){return Opened.IsEmpty()||FPaths::IsSamePath(Opened,List)?FString():Opened;}
 }
 
 bool UOKCharacterController::CanLiveEdit() const
@@ -110,14 +122,9 @@ bool UOKCharacterController::LivePicking() const{return IsValid(PreviewActor)&&(
 
 bool UOKCharacterController::TryLivePick(const FString& Target,const FString& Item)
 {
-	static const TSet<FString> Live={TEXT("cheek"),TEXT("lip"),TEXT("eyeshadow"),TEXT("facepaint0"),TEXT("facepaint1"),TEXT("mole"),TEXT("lipline"),
-		TEXT("facepaint_layout0"),TEXT("facepaint_layout1"),TEXT("mole_layout"),TEXT("eyebrow"),TEXT("eyeline_up"),TEXT("eyeline_down"),
-		TEXT("nose"),TEXT("eye_white"),TEXT("pupil0"),TEXT("pupil1"),TEXT("gradation0"),TEXT("gradation1"),TEXT("eye_hi_up"),TEXT("eye_hi_down")};
-	static const TSet<FString> LiveOnBody={TEXT("body_detail"),TEXT("sunburn"),TEXT("nipple"),TEXT("underhair"),TEXT("bodypaint0"),TEXT("bodypaint1"),
-		TEXT("bodypaint_layout0"),TEXT("bodypaint_layout1")};	// OKGalleryLiveBody.cpp, Docs/READER_LIVE_EDIT_BODY.md
-	const bool bBody=LiveOnBody.Contains(Target);
+	const bool bBody=LiveKinds(true).Contains(Target);
 	// While her looks are made again for another pick, this one joins it (ShowEditedLooks): what is worn now is about to go.
-	if(bPickOldWay||bLooksBusy||bLooksWriting||(!bBody&&!Live.Contains(Target))||!CanLiveEdit())return false;
+	if(bPickOldWay||bLooksBusy||bLooksWriting||(!bBody&&!LiveKinds(false).Contains(Target))||!CanLiveEdit())return false;
 	// One eye was copied to the other and is not on the card yet: a kind of either comes after it there too.
 	if(LiveCopies.Num()&&(Target.StartsWith(TEXT("pupil"))||Target.StartsWith(TEXT("gradation"))))return DeferForLiveEdits([Target,Item](UOKCharacterController* G,const FString& Error)
 		{if(Error.IsEmpty()){const TGuardValue<FString> Of(G->AppearanceTargetKey,Target);G->ApplyAppearanceItem(Item);}});
@@ -125,17 +132,9 @@ bool UOKCharacterController::TryLivePick(const FString& Target,const FString& It
 	// The preset she has: choosing it again writes nothing into the card, so the place the person has moved it to stands.
 	if(bBody&&!LivePresetKeys(Target).IsEmpty()&&AppearanceSelectedKeys.Contains(Target)&&AppearanceSelectedKeys.FindRef(Target)==Item)return true;
 	// The list and its keys are the set game folder's (RefreshAppearanceCatalog), wherever the card itself was opened from.
-	// Opened from another game's folder she has only that one's mods: what a mod of the list would leave her with, an open shows.
+	// Opened from another game's folder she has only that one's mods: a mod's kind is read there (live_kind.rs, where_opened).
 	const FString ListRoot=UKKGameRoot::Get()?UKKGameRoot::Get()->Root:FString();
-	if(!OpenedGameRoot.IsEmpty()&&!FPaths::IsSamePath(OpenedGameRoot,ListRoot)&&!Item.IsEmpty())
-	{
-		// The shown list first: the whole one is 39,000 rows, a frame's time to walk.
-		const auto Is=[&](const TSharedPtr<FJsonObject>& I){return I->GetStringField(TEXT("key"))==Item;};
-		const TSharedPtr<FJsonObject>* Row=nullptr;
-		for(const int32 I:AppearanceFiltered)if(AppearanceItems.IsValidIndex(I)&&Is(AppearanceItems[I])){Row=&AppearanceItems[I];break;}
-		if(!Row)Row=AppearanceItems.FindByPredicate(Is);
-		if(!Row||!(*Row)->GetStringField(TEXT("source")).IsEmpty())return false;
-	}
+	const FString Opened=OpenedElsewhere(OpenedGameRoot,ListRoot);
 	const FString Had=AppearanceSelectedKeys.FindRef(Target);const bool bHad=AppearanceSelectedKeys.Contains(Target);
 	const TSharedPtr<FJsonObject> HadRow=AppearanceCurrent.FindRef(Target);
 	const auto Mark=[Target](UOKCharacterController* G,const FString& Key)
@@ -145,7 +144,7 @@ bool UOKCharacterController::TryLivePick(const FString& Target,const FString& It
 	};
 	const int32 Selection=SelectedIndex,Generation=LoadGeneration;
 	const auto Pick=bBody?&AKKPreviewActor::PickLiveBody:&AKKPreviewActor::PickLiveFace;
-	const bool bStarted=(PreviewActor->*Pick)(ListRoot,FPaths::ProjectSavedDir()/TEXT("AppearanceEditor/cache"),Target,Item,
+	const bool bStarted=(PreviewActor->*Pick)(ListRoot,Opened,FPaths::ProjectSavedDir()/TEXT("AppearanceEditor/cache"),Target,Item,
 		[bBody,Weak=TWeakObjectPtr<UOKCharacterController>(this),Selection,Generation,Target,Item,Had,bHad,HadRow,Mark](AKKPreviewActor& Actor,bool bWorn)
 	{
 		UOKCharacterController* G=Weak.Get();
@@ -203,8 +202,22 @@ void UOKCharacterController::PrepareLiveEdit(const FString& Key)
 	if(Key.StartsWith(TEXT("body."))&&CanLiveEdit())PreviewActor->PrepareLiveBody();
 }
 
+// The page of the list in view, read ahead: its first click then shows as fast as every later one.
+void UOKCharacterController::WarmPageOfKinds()
+{
+	if((LiveWarmedPage==AppearancePageGeneration&&LiveWarmedOn==PreviewActor)||bAppearanceBusy||AppearanceButtons.IsEmpty()||!CanLiveEdit())return;
+	LiveWarmedPage=AppearancePageGeneration;LiveWarmedOn=PreviewActor;
+	const bool bBody=LiveKinds(true).Contains(AppearanceTargetKey);
+	if(!bBody&&!LiveKinds(false).Contains(AppearanceTargetKey)){PreviewActor->StopWarmingKinds();return;}
+	TArray<FString> Items;
+	for(const UOKAppearanceButton* B:AppearanceButtons)if(B&&!B->ItemKey.IsEmpty())Items.Add(B->ItemKey);
+	const FString ListRoot=UKKGameRoot::Get()?UKKGameRoot::Get()->Root:FString();
+	PreviewActor->WarmLiveKinds(bBody,ListRoot,OpenedElsewhere(OpenedGameRoot,ListRoot),FPaths::ProjectSavedDir()/TEXT("AppearanceEditor/cache"),AppearanceTargetKey,Items);
+}
+
 void UOKCharacterController::TickLiveEdit()
 {
+	WarmPageOfKinds();
 	LooksTicked=FPlatformTime::Seconds();
 	TickLooks();
 	TickMaterialEdits();
@@ -426,6 +439,13 @@ static FAutoConsoleCommand LiveEditCmd(TEXT("ok.LiveEdit"),
 			if(Click+1==Args.Num())return;
 		}
 		// What has no tile of its own: one eye copied to the other, her double teeth, an overlay laid on or taken off (-).
+			// eyes <scale> <hide> <hue> <saturation> <value> [<mark>]: hers as a scene leaves them (SetEyeDull, SetIrisHsv, SetPupilMarks).
+			if(Args[0]==TEXT("eyes")&&Args.Num()>5)
+			{
+				FOKIrisMarks Marks;if(Args.Num()>6&&FCString::Atoi(*Args[6])>0){Marks.Shape[0]=FVector4f(FCString::Atof(*Args[6]),.5f,.5f,.8f);Marks.Colour[0]=FVector3f(.9f,.8f,1.f);}
+				AKKPreviewActor* A=G->PreviewActor;A->EyePupilMarks=Marks;A->EyeIrisHsv=FVector3f(FCString::Atof(*Args[3]),FCString::Atof(*Args[4]),FCString::Atof(*Args[5]));
+				UE_LOG(LogTemp,Display,TEXT("OK live edit eyes: %d"),A->SetEyeDull(FCString::Atof(*Args[1]),FCString::Atoi(*Args[2])!=0));return;
+			}
 		if(Args[0]==TEXT("copy")&&Args.Num()>1){UE_LOG(LogTemp,Display,TEXT("OK live edit copy: live=%d"),G->TryLiveEyeCopy(FCString::Atoi(*Args[1])));return;}
 		if(Args[0]==TEXT("tooth")&&Args.Num()>1){UE_LOG(LogTemp,Display,TEXT("OK live edit tooth: live=%d"),G->LiveBodyRow(TEXT("face.doubleTooth"),MakeShared<FJsonValueBoolean>(Args[1]!=TEXT("0"))));return;}
 		if(Args[0]==TEXT("overlay")&&Args.Num()>2)

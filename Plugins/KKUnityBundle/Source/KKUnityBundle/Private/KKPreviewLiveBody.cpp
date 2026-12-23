@@ -8,6 +8,7 @@
 #include "KKRuntimeMaterial.h"
 #include "ok_extract.h"
 #include "Async/Async.h"
+#include "Misc/ScopeExit.h"
 #include "Tasks/Task.h"
 #include "Components/MeshComponent.h"
 #include "Engine/Texture2D.h"
@@ -303,14 +304,16 @@ void AKKPreviewActor::ShowLiveBodyValues()
 	});
 }
 
-bool AKKPreviewActor::PickLiveBody(const FString& Root,const FString& Cache,const FString& Target,const FString& Item,TFunction<void(AKKPreviewActor&,bool)> Done)
+std::atomic<int32>& OKKindsClicked();	// KKPreviewLiveFace.cpp
+TSharedPtr<void,ESPMode::ThreadSafe> AKKPreviewActor::LiveBodyHandle() const{return TSharedPtr<void,ESPMode::ThreadSafe>(LiveBody->Handle->Raw,[Held=LiveBody->Handle](void*){});}
+bool AKKPreviewActor::PickLiveBody(const FString& Root,const FString& Opened,const FString& Cache,const FString& Target,const FString& Item,TFunction<void(AKKPreviewActor&,bool)> Done)
 {
 	if(!PrepareLiveBody())return false;
 	FOKLiveBody& Live=*LiveBody;
 	const uint32 Asked=GBodyFrames;const double AskedAt=FPlatformTime::Seconds();
 	// Another click on the same target: only the last one counts, however long the earlier one takes to read.
 	for(auto& Earlier:Live.Kinds)if(Earlier->Target==Target)Earlier->Done=nullptr;
-	if(void* Kind=ok_live_body_kind_read(Live.Handle->Raw,TCHAR_TO_UTF8(*Root),TCHAR_TO_UTF8(*Cache),TCHAR_TO_UTF8(*Target),TCHAR_TO_UTF8(*Item),0,nullptr,0))
+	if(void* Kind=ok_live_body_kind_read(Live.Handle->Raw,TCHAR_TO_UTF8(*Root),TCHAR_TO_UTF8(*Opened),TCHAR_TO_UTF8(*Cache),TCHAR_TO_UTF8(*Target),TCHAR_TO_UTF8(*Item),0,nullptr,0))
 	{
 		const bool bWorn=WearLiveBodyKind(Kind,Asked,AskedAt);
 		ok_live_body_kind_free(Kind);
@@ -320,10 +323,11 @@ bool AKKPreviewActor::PickLiveBody(const FString& Root,const FString& Cache,cons
 	auto Read=MakeShared<FOKLiveBodyKind,ESPMode::ThreadSafe>();
 	Read->Target=Target;Read->Done=MoveTemp(Done);Read->Asked=Asked;Read->AskedAt=AskedAt;
 	Live.Kinds.Add(Read);
-	UE::Tasks::Launch(TEXT("OKLiveBodyKind"),[Read,Handle=Live.Handle,Root,Cache,Target,Item]()
+	UE::Tasks::Launch(TEXT("OKLiveBodyKind"),[Read,Handle=Live.Handle,Root,Opened,Cache,Target,Item]()
 	{
+		++OKKindsClicked();ON_SCOPE_EXIT{--OKKindsClicked();};
 		char Error[512]={};
-		Read->Kind=ok_live_body_kind_read(Handle->Raw,TCHAR_TO_UTF8(*Root),TCHAR_TO_UTF8(*Cache),TCHAR_TO_UTF8(*Target),TCHAR_TO_UTF8(*Item),1,Error,sizeof(Error));
+		Read->Kind=ok_live_body_kind_read(Handle->Raw,TCHAR_TO_UTF8(*Root),TCHAR_TO_UTF8(*Opened),TCHAR_TO_UTF8(*Cache),TCHAR_TO_UTF8(*Target),TCHAR_TO_UTF8(*Item),1,Error,sizeof(Error));
 		Read->Error=UTF8_TO_TCHAR(Error);Read->ReadMs=(FPlatformTime::Seconds()-Read->AskedAt)*1000.;
 		Read->bRead.store(true,std::memory_order_release);
 	},UE::Tasks::ETaskPriority::High);

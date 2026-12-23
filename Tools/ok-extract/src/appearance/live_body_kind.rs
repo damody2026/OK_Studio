@@ -8,7 +8,6 @@ use std::sync::{Arc, Mutex};
 
 /// Read kinds, newest last: textures of the installation, whoever wears them. Never anything of a card.
 static READ: Mutex<Vec<(String, Arc<What>)>> = Mutex::new(Vec::new());
-const KEPT_BYTES: usize = 192 << 20;
 /// The position presets met, by the row naming them, and each root's paint mask.
 static PLACES: Mutex<BTreeMap<String, Option<Bounds>>> = Mutex::new(BTreeMap::new());
 static MASKS: Mutex<BTreeMap<PathBuf, Option<Arc<PaintTexture>>>> = Mutex::new(BTreeMap::new());
@@ -74,7 +73,7 @@ pub(crate) fn read(root: &Path, cache: &Path, target: &str, key: &str, from: &Fr
     }
     let mut all = READ.lock().unwrap_or_else(|e| e.into_inner());
     all.push((name, what.clone()));
-    while all.len() > 1 && all.iter().map(|(_, w)| w.bytes()).sum::<usize>() > KEPT_BYTES { all.remove(0); }
+    while all.len() > 1 && all.iter().map(|(_, w)| w.bytes()).sum::<usize>() > crate::live_face::KIND_BUDGET.load(std::sync::atomic::Ordering::Relaxed) { all.remove(0); }
     Ok(Kind { overlays: Vec::new(), uncovers, what, bounds, mask })
 }
 /// What the skin overlay page changed: the card it wrote (`path`) against what she wears. `overlays:<outfit>`.
