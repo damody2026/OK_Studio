@@ -94,6 +94,20 @@ void AKKPreviewActor::ReleaseSceneCaches()
     OKClearRuntimePngCache();
     FOkSession::ReleaseSourceCaches();
 }
+// What the opens so far left in memory: decoded pictures (UE) and parsed sources (Rust). `release` lets each go and says
+// what the process gave back. Not while a card opens.
+static FAutoConsoleCommand GOKSourceCaches(TEXT("ok.SourceCaches"),TEXT("ok.SourceCaches [release]: what card opens left cached, and letting it go (not while a card opens)"),
+    FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+    {
+        const auto Commit=[]{return double(FPlatformMemory::GetStats().UsedVirtual)/1073741824.;};
+        const double Before=Commit();const auto Png=OKRuntimePngCacheStats();
+        UE_LOG(LogTemp,Display,TEXT("OK source caches: commit %.2f GB, decoded pictures %d of %.2f GB"),Before,Png.Entries,double(Png.Bytes)/1073741824.);
+        if(!Args.Num()||Args[0]!=TEXT("release"))return;
+        double T=FPlatformTime::Seconds();OKClearRuntimePngCache();const double Pictures=Commit(),PicturesMs=(FPlatformTime::Seconds()-T)*1000.;
+        T=FPlatformTime::Seconds();FOkSession::ReleaseSourceCaches();const double Sources=Commit(),SourcesMs=(FPlatformTime::Seconds()-T)*1000.;
+        UE_LOG(LogTemp,Display,TEXT("OK source caches released: pictures %.2f GB in %.0f ms, sources %.2f GB in %.0f ms, commit %.2f GB"),
+            Before-Pictures,PicturesMs,Pictures-Sources,SourcesMs,Sources);
+    }));
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialExpressionVectorParameter.h"
 #if WITH_DEV_AUTOMATION_TESTS

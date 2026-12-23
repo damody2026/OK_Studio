@@ -7,7 +7,7 @@
 -- the page's real controls: sliders, number boxes, switches, choices, the pickers' tiles, 無／隨機／重設, the copy buttons, the
 -- overlay page (its imports with --png). Right when no control reloads her, and when the card opened again at the end draws
 -- the same body, pixel for pixel and value for value.
--- --reverse: ok.LiveBody.Off 1, the way it was before; the run is right only when some control does reload her.
+-- --reverse: ok.LiveBody.Off 1 and ok.Looks 0, the way it was before; the run is right only when some control does reload her.
 local ok = require "ok"
 local proc, path, json = require "ok.proc", require "ok.path", ok.json
 local fs = require "okfs"
@@ -31,6 +31,7 @@ local log = started:match('"log"%s*:%s*"([^"]+)"')
 if not log then io.write("the reader did not start:\n" .. started .. "\n"); os.exit(1) end
 log = log:gsub("\\\\", "/")
 if not path.is_file(log) then log = path.abs(log) end
+log = require("ok.reader").own(log, call)
 io.write("log " .. log .. "\n")
 local function read() local f = assert(io.open(log, "rb"), log); local s = f:read("a"); f:close(); return s end
 local function wait_for(from, pattern, seconds)
@@ -57,7 +58,7 @@ local function run()
   end
   check(loaded:find('"card"', 1, true) ~= nil, "the card opens", loaded:sub(1, 160))
   exec("t.MaxFPS 60")
-  if reverse then exec("ok.LiveBody.Off 1") end
+  if reverse then exec("ok.LiveBody.Off 1") exec("ok.Looks 0") end
   for set in sets:gmatch("[^,]+") do
     exec("ok.ReaderUI use " .. set); fs.sleep(2)
     check(exec("ok.ReaderUI state"):find("ui=" .. set, 1, true) ~= nil, set .. ": the interface is up")

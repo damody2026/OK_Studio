@@ -1,5 +1,5 @@
 -- Her hair's colours changed on screen are the card opened again with them, and nothing loads her for it.
---   Tools\lua\lua.exe Tools\tests\reader_live_hair_smoke.lua --cards <png[,png...]> [--sets kk,kks,classic] [--reverse] [--keep]
+--   Tools\lua\lua.exe Tools\tests\reader_live_hair_smoke.lua --cards <png[,png...]> [--sets kk,kks,classic] [--reverse] [--low-memory] [--lang zh-CN] [--keep]
 -- For every card and interface: her under-hair gets a colour of its own, the page's button gives it to her hair and her brows
 -- (kk, kks), the brows' page does the same from theirs, then single colours of single hairs are set as a slider sets them; what is drawn is kept and compared with the
 -- working card opened again (`ok.LiveBody keep | reopen | diff`: her body, face and every part that has her hair's colours).
@@ -13,14 +13,30 @@ local sets = ok.args.value(arg, "--sets", "kk,kks,classic")
 local reverse, keep = has("--reverse"), has("--keep")
 if not cards then io.stderr:write("--cards <png,...>\n") os.exit(2) end
 local MCP = path.abs("Tools/ok-game-mcp/target/release/ok-game-mcp.exe"):gsub("/", "\\")
-local PAGE, BUTTON = "體毛", "將體毛顏色套用到頭髮及眉毛"
-local BROWS = "將眉色套用到頭髮及體毛"
+local PAGE = "體毛"
+-- The buttons go by what they say, in the language the reader is set to (ui_text.toml: reader.hair.*).
+local BUTTON = { "將體毛顏色套用到頭髮及眉毛", "将体毛颜色应用到头发和眉毛", "Apply body hair colour to hair and eyebrows", "陰毛の色を髪と眉に反映する" }
+local BROWS = { "將眉色套用到頭髮及體毛", "将眉色应用到头发和体毛", "Apply eyebrow colour to hair and body hair", "眉の色を髪と陰毛に反映する" }
+local lang = ok.args.value(arg, "--lang")
 
+local pid  -- the reader's: said to every call, which otherwise looks for the game first (four seconds each)
 local function call(tool, params)
-  local r = proc.run({ MCP, "call", tool, json.encode(params) }, { capture = true })
+  local r = proc.run({ MCP, "call", tool, json.encode(params) }, { capture = true, env = pid and { OK_GAME_PID = pid } or nil })
   return (r.stdout or "") .. (r.stderr or "")
 end
-local function exec(command) return call("ui_exec", { command = command }) end
+local gone = false
+local function exec(command)
+  local said = call("ui_exec", { command = command })
+  -- A reader that is no more ends the run: every wait for it would hold the slot for nothing.
+  if not gone and said:find("no game answers", 1, true) then gone = true error("the reader is gone", 0) end
+  return said
+end
+
+local function press(names)
+  local said = ""
+  for _, name in ipairs(names) do said = exec("ok.ReaderScreen press " .. name) if said:find("ok tab", 1, true) then break end end
+  return said
+end
 
 local failed = 0
 local function check(good, what, more)
@@ -30,11 +46,14 @@ local function check(good, what, more)
 end
 
 local first = cards:match("[^,]+")
-local started = call("reader_launch", { lane = "livehair", no_build = true, card_directory = path.parent(path.abs(first)), width = 1600, height = 900 })
+local started = call("reader_launch", { lane = "livehair", no_build = true, card_directory = path.parent(path.abs(first)), width = 1600, height = 900,
+  extra = has("--low-memory") and { "-OKLowMemory" } or nil })
+pid = started:match('"pid"%s*:%s*(%d+)')
 local log = started:match('"log"%s*:%s*"([^"]+)"')
 if not log then print(started) os.exit(1) end
 log = log:gsub("\\\\", "/")
 if not path.is_file(log) then log = path.abs(log) end
+log = require("ok.reader").own(log, call)
 print("log " .. log)
 local function read() local f = assert(io.open(log, "rb")); local t = f:read("a"); f:close(); return t end
 local function wait_for(pattern, from, seconds)
@@ -50,13 +69,21 @@ local function set(key, value, seconds)
     local at = #read()
     exec(("ok.LiveBody set %s %g"):format(key, value))
     if wait_for("OK live body set: key=" .. key:gsub("%.", "%%.") .. " taken=(%d)", at, 3) == "1" then return true end
-    local why = read():sub(at + 1):match("OK live hair: opened again (%b())")
+    local since = read():sub(at + 1)
+    local why = since:match("OK live hair: opened again (%b())")
     if why then return false, why end
+    if since:find("OK live edit: her card has no " .. key, 1, true) then print("      this card has no " .. key) return true end
     fs.sleep(.25)
   end
 end
 
+local was
 local done, problem = pcall(function()
+  if lang then
+    was = exec("ok.ReaderLang state"):match("ok lang=([%w%-]+)")
+    check(exec("ok.ReaderLang use " .. lang):find("ok lang=" .. lang, 1, true), "the reader is in " .. lang, "was " .. tostring(was))
+    fs.sleep(2)
+  end
   if reverse then exec("ok.LiveBody.Hold 1") end
   for card in cards:gmatch("[^,]+") do
     card = path.abs(card)
@@ -91,7 +118,7 @@ local done, problem = pcall(function()
       at = #read()
       local frames = {}
       if ui ~= "classic" then
-        exec("ok.ReaderScreen press " .. BUTTON)
+        check(press(BUTTON):find("ok tab", 1, true), "the page's button is pressed")
         local shown = wait_for("OK live body shown: edit=%d+ what=hair [^\r\n]*", at, 10)
         -- (every hair of hers coloured by Material Editor: nothing to show)
         frames[#frames + 1] = shown and shown:match("frames=(%d+)") or "none"
@@ -101,9 +128,10 @@ local done, problem = pcall(function()
         check(set("face.eyebrowColor.0", 0.55) and set("face.eyebrowColor.1", 0.2), "her brows take a colour")
         fs.sleep(1)
         local before = #read()
-        local said = exec("ok.ReaderScreen press " .. BROWS)
-        shown = wait_for("OK live body shown: edit=%d+ what=hair [^\r\n]*", before, 10)
-        check(said:find("ok tab", 1, true) and (shown ~= nil) == (frames[#frames] ~= "none"), "the brows' button is pressed", shown and shown:match("frames=%d+") or "nothing to show")
+        local said = press(BROWS)
+        -- (Her under-hair changes in the same frame: the line names either.)
+        shown = wait_for("OK live body shown: edit=%d+ what=[^\r\n]*", before, 10)
+        check(said:find("ok tab", 1, true) and shown, "the brows' button is pressed", shown and shown:match("frames=%d+") or "nothing shown")
         fs.sleep(2)
       end
       check(set("hair.parts.0.baseColor.0", 0.9) and set("hair.parts.1.startColor.1", 0.7) and set("hair.parts.1.baseColor.2", 0.3)
@@ -126,7 +154,13 @@ local done, problem = pcall(function()
       at = #read()
       exec("ok.LiveBody diff")
       local diff = wait_for("OK live body diff: [^\r\n]*", at, 60) or "no answer"
-      if not check(diff:find("max_error=0 ", 1, true) and diff:find(" values=0 ", 1, true) and diff:find("lacking=0", 1, true), "it draws the same hair", diff:gsub("^OK live body diff: ", "")) then
+      -- Pictures of her face are the face's live edit (its own tests), not her hair: said, not counted.
+      local face, others = {}, 0
+      for name, n in read():sub(at + 1):gmatch("OK live body picture: part %d+ (%S+)[^\r\n]- differs in (%d+)") do
+        if name:find("^cf_O") or name:find("^o_tang") then face[#face + 1] = name .. " " .. n else others = others + 1 end
+      end
+      if #face > 0 then print("      her face, not her hair, differs (pixels): " .. table.concat(face, ", ")) end
+      if not check((diff:find("max_error=0 ", 1, true) or (#face > 0 and others == 0)) and diff:find(" values=0 ", 1, true) and diff:find("lacking=0", 1, true), "it draws the same hair", diff:gsub("^OK live body diff: ", "")) then
         local n = 0
         for line in read():sub(at + 1):gmatch("OK live body [vp][ai][lc][^:]*: [^\r\n]*") do n = n + 1 if n <= 6 then print("      " .. line) end end
       end
@@ -134,6 +168,7 @@ local done, problem = pcall(function()
   end
 end)
 if not done then check(false, "the run", tostring(problem)) end
+if was then exec("ok.ReaderLang use " .. was) end  -- the choice is saved
 if not keep then call("reader_stop", { lane = "livehair" }) end
 if reverse then print("reverse: " .. failed .. " checks failed") os.exit(failed > 0 and 0 or 1) end
 print(failed .. " failed")

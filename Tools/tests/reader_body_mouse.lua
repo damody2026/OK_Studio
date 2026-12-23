@@ -7,7 +7,7 @@
 -- colour window's square from `ok.ReaderScreen colourwindow`; the mouse is ui_mouse (through Slate). A thing worked is right when
 -- the reader took it ("OK live body shown", "OK live edit: N values saved"), nothing was loaded ("OK load3d card=") and no
 -- bar was up at any look taken meanwhile. A page without one of the four says "-" in the report; it is not counted as good.
--- --reverse: with `ok.LiveBody.Off 1` the skin's controls load as they used to: the run is right only when some do.
+-- --reverse: with `ok.LiveBody.Off 1` and `ok.Looks 0` the skin's controls load as they used to: the run is right only when some do.
 -- `reader_body_sweep.lua` goes through every control of these pages, without the mouse.
 local ok = require "ok"
 local proc, path, json = require "ok.proc", require "ok.path", ok.json
@@ -30,11 +30,8 @@ local log = started:match('"log"%s*:%s*"([^"]+)"')
 pid = started:match('"pid"%s*:%s*(%d+)')
 if not log then io.write("the reader did not start:\n" .. started .. "\n"); os.exit(1) end
 log = log:gsub("\\\\", "/"); if not path.is_file(log) then log = path.abs(log) end
+log = require("ok.reader").own(log, call)
 io.write("log " .. log .. "\n")
--- (--mcp of another tree starts that tree's reader: not the one to be tested.)
-if log:gsub("\\", "/"):lower():sub(1, #ok.root) ~= ok.root:gsub("\\", "/"):lower() then
-  call("reader_stop", { lane = lane }); io.write("that is not this tree's reader\n"); os.exit(1)
-end
 local function size() local f = assert(io.open(log, "rb")); local n = f:seek("end"); f:close(); return n end
 local function since(at) local f = assert(io.open(log, "rb")); f:seek("set", at); local s = f:read("a") or ""; f:close(); return s end
 
@@ -67,8 +64,9 @@ local function work(ui, page, kind, name, act, moved)
   act()
   for i = 1, 60 do
     local state = exec("ok.ReaderScreen places __none__")
-    local busy = state:match("busy=(%S+)")
-    if busy and busy ~= "-" then bar = busy end
+    -- (OKBusyProgress.h: what is done within half a second shows no bar.)
+    local busy, seconds = state:match("busy=(%S+) ([%d.]+)s")
+    if busy and tonumber(seconds) >= .5 then bar = ("%s %s s"):format(busy, seconds) end
     local text = since(at)
     if text:find("OK load3d card=", 1, true) then
       how = "load"
@@ -98,7 +96,10 @@ local function parts(p)
     from = b + 1
   end
 end
-local BUTTONS = { "隨機", "随机", "重置", "%.reset$", "套用到", "使用眉色", "使用髮色" }
+local BUTTONS = { "%.reset$" }
+for _, id in ipairs { "appearance.random", "ctl.reset", "hair.underhair_to_hair_eyebrow", "hair.use_eyebrow_color", "hair.use_hair_color" } do
+  for _, text in ipairs(require("ok.reader").texts("reader." .. id)) do BUTTONS[#BUTTONS + 1] = (text:gsub("%p", "%%%0")) end
+end
 local function short(p) local all = parts(p) return all[1] == "身子" and #all > 2 and table.concat(all, "›", 3) or p end
 local function page_walk(ui, page)
   local have = {}
@@ -176,6 +177,22 @@ local function page_walk(ui, page)
       break
     end
   end
+  -- The overlay page has none of these: a picture is put on her skin and taken off again (with a file named no dialog comes).
+  local import = look(function(c) return c.path:find("ksox%.1%.import$") end)
+  if import then
+    local file = path.abs("Saved/Reports/reader-body-overlay.png")
+    require("ok.image").new(256, 256, "RGBA", { 40, 80, 220, 128 }):save(file)
+    exec("ok.ReaderScreen set " .. import.path:gsub("ksox%.1%.import$", "ksox.import_path") .. "=" .. file); fs.sleep(.5)
+    for _, name in ipairs { "ksox%.1%.import$", "ksox%.1%.clear$" } do
+      -- (The page is laid out again after the import.)
+      local c
+      for _ = 1, 20 do c = look(function(o) return o.path:find(name) end) if c then break end fs.sleep(.5) end
+      if not c then failed = failed + 1; io.write(("FAIL  %s › %s › %s is not on the page\n"):format(ui, page, name)) end
+      local good = c and work(ui, page, "button", short(c.path), function() call("ui_mouse", { action = "click", x = c.x, y = c.y }) end)
+      have.button = (have.button ~= false and good) or false
+      fs.sleep(1)
+    end
+  end
   local said = {}
   for _, kind in ipairs { "slider", "colour", "tile", "button" } do said[#said + 1] = kind .. "=" .. (have[kind] == nil and "-" or have[kind] and "ok" or "FAIL") end
   io.write(("   %s %s › %s: %s\n"):format(os.date("%H:%M:%S"), ui, page, table.concat(said, " "))); io.flush()
@@ -185,7 +202,7 @@ local good, why = xpcall(function()
   local loaded = ""
   for _ = 1, 240 do loaded = call("reader_call", { action = "load", path = card }); if loaded:find('"card"', 1, true) then break end fs.sleep(.5) end
   assert(loaded:find('"card"', 1, true), "the card did not open")
-  if reverse then exec("ok.LiveBody.Off 1") end
+  if reverse then exec("ok.LiveBody.Off 1") exec("ok.Looks 0") end
   for ui in sets:gmatch("[^,]+") do
     exec("ok.ReaderUI use " .. ui); fs.sleep(3)
     exec("ok.ReaderScreen category 身子"); fs.sleep(2)

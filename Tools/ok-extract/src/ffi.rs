@@ -1725,6 +1725,7 @@ pub unsafe extern "C" fn ok_session_cache_ready(card:*const c_char,outfit:i32,cl
 /// Called between independent scene loads, outside open/prepare jobs.
 #[no_mangle]
 pub extern "C" fn ok_release_source_caches() {
+    crate::png_transform_cache::release();
     crate::unity::release_bundle_caches();
     if let Some(store) = crate::oklib::active() { store.forget_models(); }
 }

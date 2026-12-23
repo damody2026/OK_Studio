@@ -90,6 +90,7 @@
 #include "Misc/Parse.h"
 #include "Misc/CommandLine.h"
 #include "Containers/Ticker.h"
+#include "KKRuntimeMaterial.h"
 #include "KKRuntimeSharedMaterial.h"
 
 namespace
@@ -2384,6 +2385,10 @@ FString UOKCharacterController::PortableGallerySignature(const FString& CardPath
  return FString::Printf(TEXT("%s|%lld|%lld|%lld|%lld"),*Canonical,Card.FileSize,Card.ModificationTime.GetTicks(),Pack.FileSize,Pack.ModificationTime.GetTicks());
 }
 
+static TAutoConsoleVariable<int32> CVarOKReaderReleaseSources(TEXT("ok.Reader.ReleaseSources"),-1,
+	TEXT("What a card's open left parsed is let go when another card opens. -1: on a low-memory PC (OKRuntimeLowMemory), 0: never, 1: always."));
+static bool OKReleaseSourcesOnCardChange(){const int32 V=CVarOKReaderReleaseSources.GetValueOnGameThread();return V<0?OKRuntimeLowMemory():V!=0;}
+
 void UOKCharacterController::OnLoad3D()
 {
  TRACE_CPUPROFILER_EVENT_SCOPE(KK_GalleryLoad3D);
@@ -2610,12 +2615,21 @@ void UOKCharacterController::StartLoad3D(bool bAppearanceGeometryOnly)
 	// SetLoadBusy(true) above opened this load's entry on the progress bar; the worker names the step it is on.
 	const int64 BusyId=LoadBusyId;
 	const FString OpenProgressText=OKReaderT(TEXT("reader.load.busy_open"));
-	Async(EAsyncExecution::Thread, [Weak, Gen, GameRoot, CardPath, Outfit, Job, MenuSource, MenuClip, RequestedClothes, PrepareSkeleton, BusyId, OpenProgressText]()
+	// Another card: what opening the last one left parsed is let go first, or it piles up from card to card. The same card
+	// again (an outfit, an appearance change) still finds its own.
+	static FString LastOpenedCard;
+	const bool bLetGo=OKReleaseSourcesOnCardChange()&&!LastOpenedCard.IsEmpty()&&LastOpenedCard!=CardPath;
+	LastOpenedCard=CardPath;
+	Async(EAsyncExecution::Thread, [Weak, Gen, GameRoot, CardPath, Outfit, Job, MenuSource, MenuClip, RequestedClothes, PrepareSkeleton, BusyId, OpenProgressText, bLetGo]()
 	{
 		OKBackgroundWorkerPriority();
 		FOkSession::InitBindings();
 		const double WorkerStart=FPlatformTime::Seconds();
 		OKBusy::Progress(BusyId,-1.f,OpenProgressText);
+		if(bLetGo){
+			FOkSession::ReleaseSourceCaches();
+			UE_LOG(LogTemp,Display,TEXT("OK load3d: the last card's sources let go in %.0f ms"),(FPlatformTime::Seconds()-WorkerStart)*1000.);
+		}
 		Job->bOk = Job->Session.Open(GameRoot, CardPath, Outfit, Job->Err,RequestedClothes.GetData());
 		const double OpenDone=FPlatformTime::Seconds();
 		if(Job->bOk){

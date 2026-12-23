@@ -63,6 +63,10 @@ bool UOKCharacterController::TryLiveEdit(const FString& Key,double Value,bool bF
 bool UOKCharacterController::TryLiveEdits(const TArray<TPair<FString,double>>& Edits,bool bFinal)
 {
 	if(Edits.IsEmpty()||!CanLiveEdit())return false;
+	// A setting her card does not have (a KK card's hair has no gloss colour) could be shown and never saved, and with it nothing
+	// changed after it (klara.png, 2026-12-23).
+	if(EditorProperties.Num())for(const auto& Edit:Edits)
+		if(!EditorProperties.ContainsByPredicate([&Edit](const auto& P){return P->GetStringField(TEXT("key"))==Edit.Key;})){UE_LOG(LogTemp,Display,TEXT("OK live edit: her card has no %s"),*Edit.Key);return false;}
 	// Her hair first and at once: all of its colours are one look at her materials, and it says no before anything is changed.
 	TArray<TPair<FString,float>> Hair;
 	for(const auto& Edit:Edits)if(Edit.Key.StartsWith(TEXT("hair.")))Hair.Emplace(Edit.Key,static_cast<float>(Edit.Value));

@@ -31,6 +31,7 @@ local log = started:match('"log"%s*:%s*"([^"]+)"')
 if not log then print(started) os.exit(1) end
 log = log:gsub("\\\\", "/")
 if not path.is_file(log) then log = path.abs(log) end
+log = require("ok.reader").own(log, call)
 print("log " .. log)
 local function read() local f = assert(io.open(log, "rb")); local t = f:read("a"); f:close(); return t end
 local function wait_for(pattern, from, seconds)

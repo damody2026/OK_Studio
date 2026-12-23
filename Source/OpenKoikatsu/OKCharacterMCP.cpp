@@ -61,7 +61,12 @@ struct FOKCharacterMCPBox
   FMCPObject Now;{FScopeLock Lock(&Guard);Now=MoveTemp(Status);Status.Reset();}
   if(Now){FString Text;FJsonSerializer::Serialize(Now.ToSharedRef(),TJsonWriterFactory<>::Create(&Text));Write(Root/TEXT("status.json"),Text);}
   TArray<FString> Files;IFileManager::Get().FindFiles(Files,*(Root/TEXT("requests")/TEXT("*.json")),true,false);Files.Sort();
-  for(const FString& File:Files){const FString Id=FPaths::GetBaseFilename(File);FGuid Guid;if(Id.Len()!=32||!FGuid::ParseExact(Id,EGuidFormats::Digits,Guid))continue;const FString Path=Root/TEXT("requests")/File,Claim=Path+TEXT(".claimed");if(!IFileManager::Get().Move(*Claim,*Path,false))continue;FString Text;if(IFileManager::Get().FileSize(*Claim)>1048576||!FFileHelper::LoadFileToString(Text,*Claim))Text.Empty();IFileManager::Get().Delete(*Claim);Incoming.Enqueue({Id,Text});}
+  for(const FString& File:Files){const FString Id=FPaths::GetBaseFilename(File);FGuid Guid;if(Id.Len()!=32||!FGuid::ParseExact(Id,EGuidFormats::Digits,Guid))continue;const FString Path=Root/TEXT("requests")/File,Claim=Path+TEXT(".claimed");if(!IFileManager::Get().Move(*Claim,*Path,false))continue;FString Text;
+   // A file just written can be renamed and still not be read for a moment (a virus scanner has it open): read as empty it
+   // was answered "Invalid request JSON" (2026-12-23). A second of tries, then it is what it says.
+   if(IFileManager::Get().FileSize(*Claim)<=1048576){int32 Tries=0;while(!FFileHelper::LoadFileToString(Text,*Claim,FFileHelper::EHashOptions::None,FILEREAD_Silent)&&++Tries<50){Text.Empty();FPlatformProcess::Sleep(.02f);}
+    if(Tries)UE_LOG(LogTemp,Display,TEXT("Character MCP request %s %s after %d tries"),*Id,Tries<50?TEXT("read"):TEXT("not read"),Tries);}
+   IFileManager::Get().Delete(*Claim);Incoming.Enqueue({Id,Text});}
  }
 };
 // The checkout's mailbox (Saved/CharacterMCP) goes to one game at a time: the first takes it with owner.lock, made by

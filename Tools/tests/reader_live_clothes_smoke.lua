@@ -1,5 +1,5 @@
 -- Her skin changed after her clothes were: what is drawn is the card opened again.
---   Tools\lua\lua.exe Tools\tests\reader_live_clothes_smoke.lua --card <png> [--set kk] [--reverse] [--keep]
+--   Tools\lua\lua.exe Tools\tests\reader_live_clothes_smoke.lua --card <png> [--set kk] [--reverse] [--low-memory] [--keep]
 -- She is put in the next outfit, then in another garment, then in the next outfit again; after each the skin's colour, its gloss
 -- and a kind are changed as the page does, and compared with the working card opened again (`ok.LiveBody keep | reopen | diff`).
 -- A card whose stockings show skin (KK_384915, Faelynn) also has garments drawn with the body's own material.
@@ -14,8 +14,9 @@ local reverse, keep = has("--reverse"), has("--keep")
 if not card then io.stderr:write("--card <png>\n") os.exit(2) end
 card = path.abs(card)
 local MCP = path.abs("Tools/ok-game-mcp/target/release/ok-game-mcp.exe"):gsub("/", "\\")
+local pid  -- named, a call does not look for the game first (1.2 s to 0.05 s)
 local function call(tool, params)
-  local r = proc.run({ MCP, "call", tool, json.encode(params) }, { capture = true })
+  local r = proc.run({ MCP, "call", tool, json.encode(params) }, { capture = true, env = pid and { OK_GAME_PID = pid } or nil })
   return (r.stdout or "") .. (r.stderr or "")
 end
 local function exec(command) return call("ui_exec", { command = command }) end
@@ -26,11 +27,14 @@ local function check(good, what, more)
   return good
 end
 
-local started = call("reader_launch", { lane = "liveclothes", no_build = true, card_directory = path.parent(card), width = 1600, height = 900 })
+local started = call("reader_launch", { lane = "liveclothes", no_build = true, card_directory = path.parent(card), width = 1600, height = 900,
+  extra = has("--low-memory") and { "-OKLowMemory" } or nil })
+pid = started:match('"pid"%s*:%s*(%d+)')
 local log = started:match('"log"%s*:%s*"([^"]+)"')
 if not log then print(started) os.exit(1) end
 log = log:gsub("\\\\", "/")
 if not path.is_file(log) then log = path.abs(log) end
+log = require("ok.reader").own(log, call)
 print("log " .. log)
 local function read() local f = assert(io.open(log, "rb")); local t = f:read("a"); f:close(); return t end
 local function wait_for(pattern, from, seconds)

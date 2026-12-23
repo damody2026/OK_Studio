@@ -213,6 +213,9 @@ fn acc_none(mesh: &str, why: &str) {
     eprintln!("ok-extract: accNone mesh={mesh} why={why}");
 }
 impl AccessoryRuntime {
+    /// The part's own rig: bones implanted on hers, its DynamicBone components.
+    #[cfg(test)]
+    pub(crate) fn rig_size(&self)->(usize,usize){(if self.implants_active{self.implanted_bones.len()}else{0},self.dynamic_probe().0)}
     /// Diagnostics: (deferred DynamicBone components on the source, live particles (pos, prev)) when simulated.
     #[cfg(test)]
     pub(crate) fn dynamic_probe(&self)->(usize,Option<Vec<([f32;3],[f32;3])>>){

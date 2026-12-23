@@ -474,9 +474,15 @@ pub fn empty_slots() -> Vec<String> { EMPTY_SLOTS.lock().unwrap_or_else(|e| e.in
 /// Clears them (one conversion's rows must not be another card's).
 pub fn clear_empty_slots() { EMPTY_SLOTS.lock().unwrap_or_else(|e| e.into_inner()).clear(); *EMPTY_SLOTS_CARD.lock().unwrap_or_else(|e| e.into_inner()) = 0; }
 
+/// What the last open said its outfit lacks (tests).
+#[cfg(test)]
+static OPENING: Mutex<Option<Vec<Gap>>> = Mutex::new(None);
+
 /// One line per gap: what `lookup_entry` says for an item a zipmod lacks, for all the ways a slot stays empty. To stderr
 /// and to the game's log, which stderr does not reach.
 pub(crate) fn log(card: &str, outfit: i32, gaps: &[Gap]) {
+    #[cfg(test)]
+    if card == "opening" { *OPENING.lock().unwrap_or_else(|e| e.into_inner()) = Some(gaps.to_vec()); }
     for g in gaps {
         // `pass=catalogue`: this pass knows the slot resolved to `None`. `reason=` says why, when
         // `classify_reasons` has run (a caller with no mods tree leaves it `unknown`). The text head stays
@@ -504,27 +510,44 @@ pub(crate) fn log(card: &str, outfit: i32, gaps: &[Gap]) {
     }
 }
 
-/// Every outfit of a card, opened as the reader opens it: an OK card over its own pack, a card under a game folder with
-/// that folder's mods. An original card under a base library names zipmods this cannot see: nothing is reported for it.
+/// The lists a card's items are looked up in. `original`: as an original card's open merges them, the archives she names
+/// first and then the shared mods of its narrow view (extract_session_from_info).
+fn mod_lists(mods_dir: &Path, index: &HashMap<String, PathBuf>, original: bool) -> std::sync::Arc<ChaListCatalog> {
+    if !original { return crate::list::load_mods_catalog_shared(mods_dir); }
+    let mut zips: Vec<_> = index.values().cloned().collect();
+    zips.sort();
+    zips.dedup();
+    crate::list::card_mods_catalog(mods_dir, &zips)
+}
+
+/// Every outfit of a card, opened as the reader opens it: an OK card over its own pack, an original card over its game's
+/// base library and its zipmods, a card under a game folder with no library with that folder's mods.
+/// An original card used to be asked of the installation itself: it read all ~7300 archives, looked a Koikatsu 1 card's
+/// items up in Sunshine's lists, took any mod's item of the same bare id for hers, and an open beside it on another
+/// thread hid archives from it (2026-12-23, the 1-on-1's clothes tab).
 pub fn scan(game: &Path, card: &Path) -> Result<Vec<OutfitGaps>, String> {
+    if let Some(found) = crate::oklib::as_original_open(game, card, |lib| outfits_in(lib, card, true)) { return found; }
     let root = crate::oklib::root_for_card(game, Some(card));
     let held = crate::oklib::hold_library(&root)?;
     let library = held.is_some();
     if library && !crate::oklib::is_library_card(card) { return Ok(Vec::new()); }
     let _pack = if library { crate::oklib::mount_card_pack(card)? } else { None };
+    outfits_in(&root, card, false)
+}
+fn outfits_in(root: &Path, card: &Path, original: bool) -> Result<Vec<OutfitGaps>, String> {
     let bytes = crate::card::card_file_bytes(card).map_err(|e| format!("{}: {e}", card.display()))?;
     let vanilla = crate::list::load_characustom_dir_shared(&root.join("abdata/list/characustom"));
     let mods_dir = root.join("mods");
-    let mods = crate::list::load_mods_catalog_shared(&mods_dir);
     let mut outfits = Vec::new();
     for outfit in 0..7 {
         let Ok(mut info) = crate::card::parse_card_bytes_mode(&bytes, outfit, false) else { break };
         // The open drops what a StripAll migration removes before it asks which archives hold the card's GUIDs
         // (extract_session_from_info): asked with those GUIDs too, an OK card has no answer and every mod item reads as
         // missing (拾光.png: kks.co_bra_00 in outfit 3).
-        crate::mods::apply_strip_all_migrations(&root, &mut info);
+        crate::mods::apply_strip_all_migrations(root, &mut info);
         let wanted: HashSet<String> = info.resolves.iter().map(|r| r.mod_id.clone()).collect();
         let index = if wanted.is_empty() { HashMap::new() } else { crate::mods::find_guids(&mods_dir, Some(&wanted)) };
+        let mods = mod_lists(&mods_dir, &index, original);
         let gaps = of_outfit(&info, outfit, &vanilla, &mods, &index);
         log(&card.display().to_string(), outfit, &gaps);
         let prop = format!("outfit{outfit}.ChaFileClothes.{}", crate::CLOTHES_PROP[1]);
@@ -562,6 +585,67 @@ pub fn hairstyle_gaps(game: &Path, card: &Path) -> Result<Vec<Gap>, String> {
 mod tests {
     use super::*;
     fn gaps(parts: &[&str]) -> Vec<Gap> { parts.iter().map(|p| gap(p, 0, 1, "")).collect() }
+
+    /// The cards of OK_RULE_CARDS (a file of paths), at most `most`.
+    fn listed(most: usize) -> Vec<PathBuf> {
+        let list = std::fs::read_to_string(std::env::var("OK_RULE_CARDS").expect("OK_RULE_CARDS")).unwrap();
+        if std::env::var_os("OK_BASE_LIBRARY").is_none() { std::env::set_var("OK_BASE_LIBRARY", crate::repo_root().join("Content/IndependentResources/base_v1")); }
+        list.lines().map(|l| l.trim_start_matches('\u{feff}').trim()).filter(|l| !l.is_empty()).take(most).map(PathBuf::from).collect()
+    }
+    fn items(gaps: &[Gap]) -> Vec<String> {
+        let mut v: Vec<_> = gaps.iter().map(|g| format!("{} {} {} {}", g.part, g.category, g.id, g.guid)).collect();
+        v.sort();
+        v
+    }
+    fn said(r: &Result<Vec<OutfitGaps>, String>) -> String { serde_json::to_string(r).unwrap() }
+    /// What a card's outfits lack is what opening that outfit says it lacks (one outfit of each card, a different one
+    /// from card to card), and nothing walks the installation's `mods/`.
+    ///   cargo test --release --lib -- --ignored --nocapture gaps_are_the_opens
+    #[test]
+    #[ignore = "reads the installation (OK_TEST_GAME_ROOT) and the cards listed in OK_RULE_CARDS"]
+    fn gaps_are_the_opens_own() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let game = crate::test_support::game();
+        let cards = listed(usize::MAX);
+        let (mut walks, mut other, mut lacking, mut compared, mut ms) = (0, Vec::new(), 0, 0, 0u128);
+        for (n, card) in cards.iter().enumerate() {
+            let (before, t) = (crate::mods::INSTALLATION_WALKS.load(Relaxed), std::time::Instant::now());
+            let found = scan(&game, card).unwrap_or_else(|e| panic!("{}: {e}", card.display()));
+            ms += t.elapsed().as_millis();
+            walks += crate::mods::INSTALLATION_WALKS.load(Relaxed) - before;
+            let Some(one) = (!found.is_empty()).then(|| &found[n % found.len()]) else { continue };
+            *OPENING.lock().unwrap() = None;
+            let opened = crate::oklib::open_original_card(&game, card, one.outfit);
+            let Some(Ok(_)) = opened else { println!("GAPS not opened {} outfit {}", card.display(), one.outfit); continue };
+            let Some(open) = OPENING.lock().unwrap().take() else { continue };
+            compared += 1;
+            lacking += !open.is_empty() as usize;
+            let (a, b) = (items(&one.gaps), items(&open));
+            if a != b { println!("GAPS {} outfit {}\n  scan {a:?}\n  open {b:?}", card.display(), one.outfit); other.push(card.clone()); }
+        }
+        println!("\nGAPS cards={} compared={compared} lacking={lacking} different={} walks={walks} mean_ms={}", cards.len(), other.len(), ms / cards.len().max(1) as u128);
+        assert!(compared > 0 && lacking > 0);
+        assert_eq!(walks, 0);
+        assert!(other.is_empty(), "{other:#?}");
+    }
+    /// An original card opening on another thread does not decide what this one lacks. Reverse: `scan` without
+    /// `as_original_open`.
+    #[test]
+    #[ignore = "sets the process-wide narrow view (a stand-in original open), needs OK_RULE_CARDS and the installation: run alone"]
+    fn gaps_ignore_another_original_card_opening_beside_them() {
+        let game = crate::test_support::game();
+        let cards = listed(12);
+        let alone: Vec<String> = cards.iter().map(|c| said(&scan(&game, c))).collect();
+        let install = crate::repo_root().join("Saved/Tests/GapsBesideAnOpen");
+        std::fs::create_dir_all(install.join("mods")).unwrap();
+        let (g, cs) = (game.clone(), cards.clone());
+        let beside = crate::oklib::beside_a_stand_in_original_open(&install, std::time::Duration::from_secs(20),
+            move || cs.iter().map(|c| said(&scan(&g, c))).collect::<Vec<_>>());
+        let differ = alone.iter().zip(&beside).filter(|(a, b)| a != b).count();
+        println!("\nGAPSBESIDE cards={} differ={differ}", cards.len());
+        assert!(!cards.is_empty());
+        assert_eq!(differ, 0);
+    }
 
     /// **A slot the card itself records as stripped is not a gap, and one pair of shoes is one item.**
     ///
