@@ -823,6 +823,8 @@ pub struct SessionPart {
     pub render_visible: bool,
     /// A garment that draws the body's own material (`copy_body_material`): the body's live edits are its too.
     pub(crate) draws_body: bool,
+    /// Where it has her hair's colours (`live_hair`).
+    pub(crate) dye: Option<crate::live_hair::Dye>,
     /// Draw order among parts drawing the very same surface (0 first), from `assign_draw_layers`; not stored in
     /// snapshots: recomputed whenever a session is built or its parts change.
     pub draw_layer: u16,
@@ -1175,7 +1177,7 @@ impl SessionPart {
             },
             role: role.to_string(),
             name: crate::unity::head_part_name(role, mesh),
-            render_visible: true, draws_body: false,
+            render_visible: true, draws_body: false, dye: None,
             eye_draw: None,
             item_draw: (role == "head" && crate::head_uses_item_draw(mesh)
                 || is_hair_shader || is_studio_item || live_item_colors).then(|| ItemDrawMaterial {
@@ -1622,6 +1624,8 @@ pub struct OkSession {
     pub(crate) cover_ready: Option<Option<crate::belly_bulge::CoverField>>,
     /// What the body page's live edits redraw from; only an open asked to leaves one (`live_body`).
     pub(crate) live_body: Option<std::sync::Arc<crate::live_body::LiveBody>>,
+    /// The same for her hair's colours.
+    pub(crate) live_hair: Option<std::sync::Arc<crate::live_hair::LiveHair>>,
     /// What the accessory pass works out from her parts alone, kept while they stay the same (AccCache).
     pub(crate) acc_cache: AccCache,
     /// 卡片 `okAp` 区段里的「挂到别的饰品的骨」。**今天永远是空的** ——
@@ -5044,7 +5048,7 @@ impl SessionBlob {
             wardrobe_body_mask: None,
             wardrobe_quick_settle: false,
             hidden_parts: Vec::new(),
-            cover_ready: None, live_body: None,
+            cover_ready: None, live_body: None, live_hair: None,
             acc_cache: Default::default(),
             face_runtime: Default::default(),
             body_shaped: self.body_shaped,
@@ -5173,7 +5177,7 @@ impl PartBlob {
                 .unwrap_or_default(),
             role: self.role,
             name: self.name,
-            render_visible: self.render_visible, draws_body: false,
+            render_visible: self.render_visible, draws_body: false, dye: None,
             item_draw: self.item_draw,
             eye_draw: self.eye_draw,
             rest_positions: self.rest_positions,

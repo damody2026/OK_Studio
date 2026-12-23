@@ -2976,6 +2976,8 @@ void UOKCharacterController::FinishPreparedPreview(AKKPreviewActor* Actor,bool b
    if(GeometryOnly){
     Actor->SetActorTransform(StalePreview->GetActorTransform());
     Actor->StudioCam=StalePreview->StudioCam;StalePreview->StudioCam=nullptr;
+    // And the light that follows it: without these the new materials stay lit from their own default (40 degrees above).
+    Actor->bCameraKeyLight=StalePreview->bCameraKeyLight;Actor->StudioKeyLight=StalePreview->StudioKeyLight;
     Actor->OrbitFocus=StalePreview->OrbitFocus;Actor->OrbitYaw=StalePreview->OrbitYaw;Actor->OrbitPitch=StalePreview->OrbitPitch;Actor->OrbitDistance=StalePreview->OrbitDistance;
    }
 			CacheClothingPreview(StalePreview,PreviewResourceSignature);

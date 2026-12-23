@@ -565,6 +565,7 @@ fn card_hair_category_slots(s: &OkSession) -> Vec<String> {
 
 /// `apply` from files: `cards_seed<s>.json`, and `chains_seed<s>.json` beside it when it exists.
 pub fn apply_files(s: &mut OkSession, cards: &Path, opts: &HairDeckOpts) -> Result<serde_json::Value, String> {
+    crate::live_hair::other_hair(s);
     let c = crate::gamefs::read(cards).map_err(|e| format!("{}: {e}", cards.display()))?;
     let name = cards.file_name().and_then(|n| n.to_str()).unwrap_or("");
     let chains = cards.with_file_name(name.replacen("cards_", "chains_", 1));
@@ -737,6 +738,7 @@ fn shifted_cards(cards: &serde_json::Value, shift: [f32; 3]) -> serde_json::Valu
 /// The HairDeck hair kept in the card `bytes` (`okHk`) put on her session: Ok(None) when the card has none.
 pub fn apply_card(s: &mut OkSession, card: &Path, bytes: &[u8]) -> Result<Option<serde_json::Value>, String> {
     let Some(payload) = card_payload(bytes) else { return Ok(None) };
+    crate::live_hair::other_hair(s);
     let saved = read_saved(payload)?;
     let shift = match (saved.hair_color, card_hair_color(bytes)) {
         (Some(was), Some(now)) => [now[0] - was[0], now[1] - was[1], now[2] - was[2]],

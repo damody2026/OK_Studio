@@ -555,6 +555,26 @@ pub struct HairPart {
     pub outline_color: [f32; 4],
     /// ChaFileHair.parts.glossColor → `_GlossColor`.
     pub gloss_color: [f32; 4],
+    /// Base, start and end colour as the card has them; what is drawn follows from them (`settle`).
+    pub(crate) raw: [Option<[f32; 4]>; 3],
+    /// What a card without a usable one of those names instead (older keys).
+    pub(crate) other: Option<[f32; 4]>,
+}
+impl HairPart {
+    /// `color`, `start_color` and `end_color` from what the card has; the colour it is known by.
+    pub(crate) fn settle(&mut self) -> Option<[f32; 4]> {
+        let white = [1.0; 4];
+        (self.color, self.start_color, self.end_color) = (self.raw[0].unwrap_or(white), self.raw[1].unwrap_or(white), self.raw[2].unwrap_or(white));
+        let sum = |c: [f32; 4]| c[0] + c[1] + c[2];
+        let picked = pick_hair_color(&self.raw, self.other);
+        if let Some(col) = picked {
+            for c in [&mut self.color, &mut self.start_color, &mut self.end_color] { if sum(*c) < 0.04 { *c = col; } }
+        }
+        // ChangeSettingHairColor always writes all three; missing channels
+        // copy baseColor so GetDiffuse does not lerp toward default white.
+        for c in [&mut self.start_color, &mut self.end_color] { if sum(*c) > 2.94 { *c = self.color; } }
+        picked
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -596,6 +616,8 @@ impl Default for HairPart {
             end_color: [1.0, 1.0, 1.0, 1.0],
             outline_color: [0.0, 0.0, 0.0, 1.0],
             gloss_color: [217.0 / 255.0, 217.0 / 255.0, 217.0 / 255.0, 1.0],
+            raw: [None; 3],
+            other: None,
         }
     }
 }
@@ -2397,7 +2419,7 @@ pub(crate) fn parse_color(v: &Value) -> [f32; 4] {
     c
 }
 
-fn pick_hair_color(part: &Value) -> Option<[f32; 4]> {
+fn pick_hair_color(raw: &[Option<[f32; 4]>; 3], other: Option<[f32; 4]>) -> Option<[f32; 4]> {
     // ChaControl.ChangeSettingHairColor: _Color = baseColor.
     //
     // **And the original means that literally.** `ChaControl.cs:4396` is
@@ -2415,9 +2437,8 @@ fn pick_hair_color(part: &Value) -> Option<[f32; 4]> {
     // all. It stays off because it changes every card's hair -- the floor was presumably put there for
     // cards that store no usable `baseColor`, and which cards those are has not been counted (2026-12-12).
     let strict = std::env::var("OK_HAIR_BASECOLOR").ok().as_deref() == Some("1");
-    for key in ["baseColor", "startColor", "endColor", "color"] {
-        if let Some(col) = map_get(part, key) {
-            let c = parse_color(col);
+    for (key, col) in ["baseColor", "startColor", "endColor"].into_iter().zip(raw) {
+        if let Some(c) = *col {
             if strict && key == "baseColor" {
                 crate::profile::line(format!(
                     "ok-extract: HAIRCOLOR picked=baseColor(strict) value={c:?} sum={} \
@@ -2437,6 +2458,12 @@ fn pick_hair_color(part: &Value) -> Option<[f32; 4]> {
                 c[0] + c[1] + c[2]));
         }
     }
+    other
+}
+
+/// The colour of a hair by the keys older cards have: `color` where it is one, then the first of `colorInfo`.
+fn other_hair_color(part: &Value) -> Option<[f32; 4]> {
+    if let Some(c) = map_get(part, "color").map(parse_color).filter(|c| c[0] + c[1] + c[2] > 0.04) { return Some(c); }
     if let Some(info) = map_get(part, "colorInfo")
         .or_else(|| map_get(part, "acsColorParts"))
         .and_then(|v| v.as_array())
@@ -2507,15 +2534,9 @@ fn apply_hair(hair: &Value, info: &mut CardInfo) {
             if let Some(v) = map_get(part, "scl") {
                 info.hair_parts[i].scl = vec3(v);
             }
-            if let Some(c) = map_get(part, "baseColor") {
-                info.hair_parts[i].color = parse_color(c);
-            }
-            if let Some(c) = map_get(part, "startColor") {
-                info.hair_parts[i].start_color = parse_color(c);
-            }
-            if let Some(c) = map_get(part, "endColor") {
-                info.hair_parts[i].end_color = parse_color(c);
-            }
+            info.hair_parts[i].raw = ["baseColor", "startColor", "endColor"].map(|key| map_get(part, key).map(parse_color));
+            info.hair_parts[i].other = other_hair_color(part);
+            let picked = info.hair_parts[i].settle();
             if let Some(c) = map_get(part, "outlineColor") {
                 info.hair_parts[i].outline_color = parse_color(c);
             }
@@ -2536,26 +2557,7 @@ fn apply_hair(hair: &Value, info: &mut CardInfo) {
                     }
                 }
             }
-            if let Some(col) = pick_hair_color(part) {
-                if info.hair_parts[i].color[0] + info.hair_parts[i].color[1] + info.hair_parts[i].color[2]
-                    < 0.04
-                {
-                    info.hair_parts[i].color = col;
-                }
-                if info.hair_parts[i].start_color[0]
-                    + info.hair_parts[i].start_color[1]
-                    + info.hair_parts[i].start_color[2]
-                    < 0.04
-                {
-                    info.hair_parts[i].start_color = col;
-                }
-                if info.hair_parts[i].end_color[0]
-                    + info.hair_parts[i].end_color[1]
-                    + info.hair_parts[i].end_color[2]
-                    < 0.04
-                {
-                    info.hair_parts[i].end_color = col;
-                }
+            if let Some(col) = picked {
                 let mx = col[0].max(col[1]).max(col[2]);
                 let mn = col[0].min(col[1]).min(col[2]);
                 let chroma = mx - mn;
@@ -2563,22 +2565,6 @@ fn apply_hair(hair: &Value, info: &mut CardInfo) {
                     best = col;
                     best_chroma = chroma;
                 }
-            }
-            // ChangeSettingHairColor always writes all three; missing channels
-            // copy baseColor so GetDiffuse does not lerp toward default white.
-            if info.hair_parts[i].start_color[0]
-                + info.hair_parts[i].start_color[1]
-                + info.hair_parts[i].start_color[2]
-                > 2.94
-            {
-                info.hair_parts[i].start_color = info.hair_parts[i].color;
-            }
-            if info.hair_parts[i].end_color[0]
-                + info.hair_parts[i].end_color[1]
-                + info.hair_parts[i].end_color[2]
-                > 2.94
-            {
-                info.hair_parts[i].end_color = info.hair_parts[i].color;
             }
         }
         info.hair_color = best;

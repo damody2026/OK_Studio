@@ -91,7 +91,8 @@ bool UOKCharacterController::TryLiveColourCopy(const FString& Action)
 {
 	static const TMap<FString,TPair<const TCHAR*,const TCHAR*>> Copies={
 		{TEXT("underhair_from_eyebrow"),{TEXT("face.eyebrowColor"),TEXT("body.underhairColor")}},{TEXT("underhair_from_hair"),{TEXT("hair.parts.0.baseColor"),TEXT("body.underhairColor")}},
-		{TEXT("eyebrow_from_underhair"),{TEXT("body.underhairColor"),TEXT("face.eyebrowColor")}},{TEXT("eyebrow_from_hair"),{TEXT("hair.parts.0.baseColor"),TEXT("face.eyebrowColor")}}};
+		{TEXT("eyebrow_from_underhair"),{TEXT("body.underhairColor"),TEXT("face.eyebrowColor")}},{TEXT("eyebrow_from_hair"),{TEXT("hair.parts.0.baseColor"),TEXT("face.eyebrowColor")}},
+		{TEXT("underhair_to_hair_and_eyebrow"),{TEXT("body.underhairColor"),TEXT("face.eyebrowColor")}},{TEXT("eyebrow_to_hair_and_underhair"),{TEXT("face.eyebrowColor"),TEXT("body.underhairColor")}}};
 	const auto* Copy=Copies.Find(Action);
 	if(!Copy||!CanLiveEdit())return false;
 	// As ok-extract's `ops.rs` writes it: the colour and its opacity, where the card has them. The rows hold what she wears now.
@@ -107,6 +108,19 @@ bool UOKCharacterController::TryLiveColourCopy(const FString& Action)
 		if(float Live=0;PreviewActor->LiveBodyValue(From,Live))Value=Live;
 		if(const double* Unsaved=LiveUnsaved.Find(From))Value=*Unsaved;
 		Edits.Emplace(To,Value);
+	}
+	if(Action.Contains(TEXT("_to_hair_and_")))
+	{
+		// And every hair she has: the colour, its start a step darker and its end a step lighter.
+		const double Alpha=Edits.Num()>3?Edits[3].Value:1.;
+		for(int32 Which=0;Row(FString::Printf(TEXT("hair.parts.%d.baseColor.0"),Which));++Which)
+			for(const auto& [Field,By]:{TPair<const TCHAR*,double>(TEXT("baseColor"),0.),TPair<const TCHAR*,double>(TEXT("startColor"),-.2),TPair<const TCHAR*,double>(TEXT("endColor"),.1)})
+			{
+				double Colour[4]={Edits[0].Value,Edits[1].Value,Edits[2].Value,By==0.?Alpha:1.};
+				if(By!=0.)OKLiveColourShift(Colour,By);
+				for(int32 Channel=0;Channel<4;++Channel)
+					if(const FString Key=FString::Printf(TEXT("hair.parts.%d.%s.%d"),Which,Field,Channel);Row(Key))Edits.Emplace(Key,Colour[Channel]);
+			}
 	}
 	if(!TryLiveEdits(Edits,true))return false;
 	for(const auto& Edit:Edits)if(const auto* To=Row(Edit.Key))(*To)->SetNumberField(TEXT("value"),Edit.Value);
@@ -132,6 +146,7 @@ bool UOKCharacterController::LiveBodyRow(const FString& Key,const TSharedPtr<FJs
 //   ok.LiveBody set <key> <value>                 改一次並放開（開關、骨架種類）
 //   ok.LiveBody keep | diff                       記下身體材質的所有數值與貼圖像素；之後（重新開卡後）再讀一次比最大誤差
 //   ok.LiveBody reopen                            重新開現在的工作卡
+//   ok.LiveBody outfit                            換下一套服裝，和介面的「下一套」同一個函式
 //   ok.LiveBody early <key> <value> [<key> <value>…]  下一個開出來的角色一能改就改（reader_live_early_smoke.lua）
 static FAutoConsoleCommand LiveBodyCmd(TEXT("ok.LiveBody"),
 	TEXT("ok.LiveBody drag <key> <from> <to> <frames> | set <key> <value> | keep | diff | reopen: tests of the reader's live body edits"),
@@ -167,17 +182,19 @@ static FAutoConsoleCommand LiveBodyCmd(TEXT("ok.LiveBody"),
 			{
 				const TArray<FColor>* Was=Kept.Pixels.Find(Of.Key);
 				if(!Was||Was->Num()!=Of.Value.Num()){++Lacking;continue;}
+				int32 Here=0;
 				for(int32 I=0;I<Of.Value.Num();++I)
 				{
 					const FColor A=Of.Value[I],B=(*Was)[I];
 					const int32 D=FMath::Max(FMath::Max(FMath::Abs(A.R-B.R),FMath::Abs(A.G-B.G)),FMath::Max(FMath::Abs(A.B-B.B),FMath::Abs(A.A-B.A)));
-					Worst=FMath::Max(Worst,D);Pixels+=D>0;++Total;
+					Worst=FMath::Max(Worst,D);Pixels+=D>0;Here+=D>0;++Total;
 				}
+				if(Here)UE_LOG(LogTemp,Display,TEXT("OK live body picture: %s differs in %d of %d pixels"),*Of.Key,Here,Of.Value.Num());
 			}
 			for(const auto& Of:Now.Values)
 			{
 				const FLinearColor* Was=Kept.Values.Find(Of.Key);
-				if(!Was){++Lacking;continue;}
+				if(!Was){++Lacking;UE_LOG(LogTemp,Display,TEXT("OK live body value: %s was not there, now %s"),*Of.Key,*Of.Value.ToString());continue;}
 				const FLinearColor D=Of.Value-*Was;const float By=FMath::Max(FMath::Max(FMath::Abs(D.R),FMath::Abs(D.G)),FMath::Max(FMath::Abs(D.B),FMath::Abs(D.A)));
 				if(By>1e-6f){++Moved;UE_LOG(LogTemp,Display,TEXT("OK live body value: %s was %s now %s"),*Of.Key,*Was->ToString(),*Of.Value.ToString());}
 				Apart=FMath::Max(Apart,By);
@@ -198,6 +215,7 @@ static FAutoConsoleCommand LiveBodyCmd(TEXT("ok.LiveBody"),
 			}),.5f);
 			return;
 		}
+		if(Args[0]==TEXT("outfit")){G->OnOutfitNext();UE_LOG(LogTemp,Display,TEXT("OK live body outfit: now %d"),G->OutfitIndex);return;}
 		if(Args[0]==TEXT("set")&&Args.Num()>2)
 		{
 			const bool bTaken=G->TryLiveEdit(Args[1],FCString::Atod(*Args[2]),true);

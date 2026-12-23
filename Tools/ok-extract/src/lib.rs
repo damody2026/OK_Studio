@@ -29,6 +29,7 @@ pub mod live_body;
 mod face_create_source;
 mod early_pictures;
 mod live_face;
+pub mod live_hair;
 mod face_create_gpu;
 mod dbone;
 pub mod px;

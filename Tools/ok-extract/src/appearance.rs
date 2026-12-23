@@ -10,6 +10,7 @@ pub(crate) use properties::{patch_paths,list_paths};
 mod extra;
 mod eye_overlay;
 mod ops;
+pub(crate) use ops::shift_value;
 mod accessory_ops;
 mod coordinate_ops;
 mod character_load;

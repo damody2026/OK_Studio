@@ -3689,7 +3689,7 @@ pub(crate) fn extract_session_from_info(
         wardrobe_body_mask: None,
         wardrobe_quick_settle: false,
         hidden_parts: Vec::new(),
-        cover_ready: None, live_body: None,
+        cover_ready: None, live_body: None, live_hair: None,
         acc_cache: Default::default(),
         acc_parents: Vec::new(),
         face_runtime: Default::default(),
@@ -3704,7 +3704,10 @@ pub(crate) fn extract_session_from_info(
     // Skin that comes out through her top is cut by her body's _AlphaMask (body_cover; 2026-12-22).
     let mut session = session;
     crate::body_cover::apply(&mut session, manifest.clothes_states[0]);
-    if let Some(card) = parsed_card.as_ref() { crate::live_body::attach(&mut session, game_root, card, outfit, live_skin); }
+    if let Some(card) = parsed_card.as_ref() {
+        crate::live_body::attach(&mut session, game_root, card, outfit, live_skin);
+        crate::live_hair::attach(&mut session, card, outfit);
+    }
     let session = session;
     // The premises of the Pregnancy+ filters, on every open: `moved=0` has many causes, a bone count
     // of 0 has one (crate::pregnancy::log_eligibility). The CLI never runs `pregnancy::apply`, so
