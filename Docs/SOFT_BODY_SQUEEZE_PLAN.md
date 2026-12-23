@@ -17,7 +17,7 @@
 
 **第一阶段（一到两天）**：读卡器里用指令摆一块平板压左胸，看得到压扁与四周鼓出，MCP 读回压入深度与体积变化。内容见第 7 节。
 
-**需要使用者决定的事**在第 8 节，共八条。
+**使用者已经决定的事**在第 8 节（2026-12-24）；三张验收卡在第 10 节；第一阶段三组各自照着做的接口约定在第 11 节。
 
 ## 1. 现况：谁在算顶点，哪里可以挂
 
@@ -196,7 +196,7 @@ UE 自带的形变技术在这个分支都没被动过，编辑器 DLL 都在，
 - 每帧：胸部区域约两千顶点 × 十几个碰撞体的距离计算，加十轮邻接平滑，量级远小于 1 ms，**未量测**。已知的对照：小腹包覆动约 1300 个顶点、一条 worker 上 5～9 ms（`Docs/H_SCENE_120FPS_PLAN.md:31, 759`），但那个算法重得多。
 - **真正的未知数是画的那一半**：`SetPartWrapDeltas` 每次重建 morph 缓冲的成本没人量过。若它在 120 FPS 下吃不消，对策依序是：只在位移变化超过阈值时才重送；改走材质 WPO 读位移贴图（`ok.HScene.Wrap 2` 的先例）；最后才是自订 `UMeshDeformer`。
 - 显存：每个 set 一个按顶点的缓冲，几十 KB，可以忽略。
-- 它不是物理模拟：没有惯性波、没有真正的摩擦。贴面滑动时凹痕跟着板走，皮肤不会被「带着走」；要这个效果得加接触锚点与摩擦锥（有状态，但仍然简单），放在第二阶段的选做。
+- 它不是物理模拟：没有惯性波、没有真正的摩擦。贴面滑动时凹痕跟着板走，皮肤不会被「带着走」；要这个效果得加接触锚点与摩擦锥（有状态，但仍然简单）。使用者已决定要做，排在第二阶段的必做项，带一个可调的摩擦参数（第 8 节第 6 条）。
 - 和 Kelvinlets 的关系：这里用的是 mesh 上的扩散与体积重分配，不用 Kelvinlet 的闭式解，避开那条专利（这是我的判断，不是法律意见）。
 
 ### E. 神经网络
@@ -263,8 +263,9 @@ UE 自带的形变技术在这个分支都没被动过，编辑器 DLL 都在，
 ### 第二阶段：整张矩阵（三到五天）
 
 - 时间滤波（回弹与蠕变）；胶囊、球、环形碰撞体；多碰撞体；臀、小腹、大腿区域；法线重算；包围盒余量；接触时停住动态骨链。
-- 可选：接触锚点与摩擦（贴面滑动的拖拽感）；手／板碰撞体进 Ver02 链（预设关）。
-- 验收：把使用者那份矩阵逐格写成 `Tools/tests/squeeze_matrix.lua`，每格一段指令化的碰撞体轨迹＋截图＋统计断言。P3 断言的是「放开后凹痕深度随时间的曲线」：短按 0.2 秒内回到 5% 以下，久按 5 秒后放开在 0.5 秒时仍留有可量的残余。
+- **必做：贴面滑动的摩擦**（使用者 2026-12-24 决定）。被压住的顶点记住上一帧在碰撞体表面上的接触点（锚点）；碰撞体沿切向移动时，锚点带着顶点走，切向位移超过「摩擦系数 × 压入深度」就滑开。切向位移和法向凹陷一样经过表面扩散，所以周围的皮肤被一起带着走。参数是 `OkSqueezeParams.friction`（0＝现在的无摩擦，1＝几乎不滑），第一阶段的结构里已经留了位置；读卡器从 `squeeze_set` 的 `params.friction` 给，另有 CVar `ok.Squeeze.Friction`（预设 0.5）。
+- 可选：手／板碰撞体进 Ver02 链（预设关）。
+- 验收：把使用者那份矩阵逐格写成 `Tools/tests/squeeze_matrix.lua`，每格一段指令化的碰撞体轨迹＋截图＋统计断言。P3 断言的是「放开后凹痕深度随时间的曲线」：短按 0.2 秒内回到 5% 以下，久按 5 秒后放开在 0.5 秒时仍留有可量的残余。P7／P17 断言的是「接触顶点的切向位移」：`friction` 0.5 时板滑 2 cm，接触顶点的平均切向位移要大于 2 mm 且小于 2 cm（被带着走、但会滑开）；`friction` 0 时必须是 0（这同时是 P7 的反面测试）。
 - 这一阶段结束时决定：主方案过关就继续；指缝鼓出或滑动过不了使用者的眼，就在同一个模组里换成方案 C 的求解器。
 
 ### 第三阶段：衣服跟着变形（两到三天）
@@ -284,16 +285,17 @@ UE 自带的形变技术在这个分支都没被动过，编辑器 DLL 都在，
 - 街区用的是另一条姿势路径（`Plugins/KKRuntimePose`，`Docs/CLOTH_PHYSX_HANDOFF_20261121.md:423`），`AKKPreviewActor` 上的这层只涵盖读卡器、1 对 1 与 Studio；街区要不要，另议。
 - 神经网络残差：只有使用者明确要才开工。
 
-## 8. 需要使用者决定的事
+## 8. 已决定的事（使用者，2026-12-24）
 
-1. **接受主方案是「几何形变＋时间滤波」而不是真物理模拟或神经网络吗？** 我的建议是接受，先看第一、二阶段的画面再说。
-2. **能不能接受某些效果只有 NVIDIA 显卡有？** 若不能（我的建议），PhysX FEM 软体就不进游戏。
-3. **范围先做读卡器、1 对 1、Studio，街区以后再说，可以吗？**
-4. **1 对 1 爱抚现有的 `front.body` 动画层**：挤压做进去之后是保留并叠加、调低，还是关掉改由挤压全权负责？我的建议是先保留、把挤压当作它上面的细节，实测后再定。
-5. **柔软度从哪来**：建议直接吃卡片上的胸部柔软度滑杆（已经是即时生效的设定），臀、腹、大腿各给一个全域预设；还是要在读卡器里各自多一组滑杆？
-6. **贴面滑动要不要「皮肤被带着走」的摩擦感**（第二阶段的可选项）。
-7. **神经网络那条路要不要排进去。** 我的建议是不排，参考展示的做法查不到，而且它的前提是先有主方案。
-8. **验收矩阵里截图上没有的 P9～P11 与 P19 是什么**，以及验收用哪一张卡当标准。
+使用者的原话：「1 接受 2 接受 3 可以 4 保留 5 用卡片的胸部柔軟度 6 要，多一個參數調 7 缺的就不管了，你依需求選 3張卡」。
+
+1. **主方案用几何形变＋时间滤波。** 接受。
+2. **某些效果只有 NVIDIA 显卡有：接受。** 主方案仍然是所有显卡都能跑的几何法。NVIDIA 限定的加强（例如 `PxDeformableVolume`）以后可以当选配，不排进第一到第四阶段。
+3. **范围先读卡器、1 对 1、Studio。** 街区以后再说。
+4. **1 对 1 爱抚的 `front.body` 动画层保留。** 挤压叠在它上面当表面细节；第四阶段实测时只调挤压这一侧的量，不动动画层。
+5. **柔软度用卡片的胸部柔软度**（`body.bustSoftness`，Rust 里是 `bust_softness`，`Tools/ok-extract/src/card.rs:236, 2350`；读卡器改它已经是即时的，`ffi.rs:3781-3782`）。不另加滑杆。臀、腹、大腿没有对应的卡片栏位，各用一个写在程式里的预设值。实际卡片上这个值的范围是 0.258～1.534（第 10 节的资料），求解器夹到 0～1.5 再用。
+6. **贴面滑动要有「皮肤被带着走」的摩擦感，多一个参数可调。** 排进第二阶段的必做项（第 7 节）；参数 `friction` 在第一阶段的结构里先留位置（第 11.1 节），第一阶段不读它。
+7. **神经网络不排。** 验收矩阵里截图上没有的 P9～P11 与 P19 不管。验收卡三张，见第 10 节。
 
 ## 9. 风险
 
@@ -302,3 +304,241 @@ UE 自带的形变技术在这个分支都没被动过，编辑器 DLL 都在，
 - **这是「像」不是「对」。** 没有内部应力，极端深压（超过肉厚）只能封顶，碰撞体会穿进去。1 对 1 的手是动画驱动的，这种情况本来就会发生，要在统计里报出来而不是藏住。
 - **两个系统叠加。** 动态骨、`front.body` 动画层、挤压都会动胸部，调不好就是重复下压或互相抵消；对照原作的画面定预设值。
 - **验收靠求解器自己报数。** 现成的几何读回看不到 morph（第 1.5 节），所以数字来自求解器内部；截图比对是独立的第二条证据，两者都要过。
+
+## 10. 验收卡（三张）
+
+只看资料挑的，没有开卡。资料来源：`Tools/ok-extract/target/release/ok-chara.exe fields <卡>` 读出的 `body.shapeValueBody.4`（胸围滑杆）、`body.bustSoftness`、`body.bustWeight`，对 `Content/CharacterCards/` 下 CrowdAPNG、StreetHeroines、Demo 共 120 张女角卡各跑一次；胸围滑杆最小 0.166、中位数 0.602、最大 1.000。身体顶点数来自既有文档，不是这次量的。
+
+| 档 | 卡 | 胸围滑杆 | 柔软度 | 重量 | 身体 | 理由 |
+|---|---|---|---|---|---|---|
+| 小 | `Content/CharacterCards/CrowdAPNG/C002.png` | 0.190 | 0.450 | 0.450 | 未确认 | 接近最小值。肉最薄，最先碰到「压入量以肉厚封顶」那条路，也是最容易把鼓出算过头的情形。 |
+| 中 | `Content/CharacterCards/CrowdAPNG/C045.png` | 0.540 | 0.500 | 0.390 | UncensorSelector 换过的身体，9437 顶点（`Docs/CHARACTER_EDITOR_ERRORS.md:685`） | 接近中位数，而且身体不是原版拓扑：遮罩、邻接、肉厚都得从这张卡自己的 mesh 算出来，以顶点编号写死的东西在这张卡上会错。 |
+| 大 | `Content/CharacterCards/CrowdAPNG/C023.png` | 1.000 | 0.665 | 0.234 | 未确认 | 滑杆最大值。区域顶点跨度最大、鼓出最明显，体积比值的断言在这张卡上最有鉴别力。 |
+
+备用（三张里有打不开或不合用的再换）：
+
+- `Content/CharacterCards/CrowdAPNG/C019.png`：胸围 0.800，柔软度 0.814，BP Profundis 身体 9823 顶点（`Docs/CHARACTER_EDITOR_ERRORS.md:680`），第三种拓扑。
+- `Content/CharacterCards/CrowdAPNG/C026.png`：胸围 0.720，柔软度 1.250（超过 1），9437 顶点身体；用来看柔软度夹值。
+
+E 组第一步要做的两件确认：
+
+1. 三棵树的 `Content/CharacterCards/CrowdAPNG/` 都有这三张（角色卡只在本机，不进版控）。
+2. 用 `squeeze_stats` 回传的 `body_verts` 把三张卡的身体顶点数记进测试的输出；C045 若不是 9437，或三张卡的顶点数全部相同，就把大的那张换成 C019，保证至少两种拓扑。
+
+## 11. 第一阶段接口约定
+
+三组照这一节各做各的，不必等对方。任何一组要改这一节的东西，先改这份文档再改程式。空间与单位全部沿用现有的约定：**她的骨架空间、Unity 米**（和 `ok_belly_wrap_deltas` 的 `at` 相同，`Tools/ok-extract/include/ok_extract.h:177-180`）；输出的位移是 **mesh 本地、蒙皮之前、Unity 米**。
+
+### 11.1 Rust 的 C ABI（C 组）
+
+下面这一段可以直接贴进 `Tools/ok-extract/include/ok_extract.h`：
+
+```c
+/* ---- Squeeze: her soft tissue pressed by rigid colliders (Docs/SOFT_BODY_SQUEEZE_PLAN.md) ---- */
+
+/* The regions her body is cut into at open, from its bone weights. Phase 1 solves 0 and 1 only. */
+enum { OK_SQUEEZE_BUST_L=0, OK_SQUEEZE_BUST_R=1, OK_SQUEEZE_HIP_L=2, OK_SQUEEZE_HIP_R=3,
+       OK_SQUEEZE_BELLY=4, OK_SQUEEZE_THIGH_L=5, OK_SQUEEZE_THIGH_R=6, OK_SQUEEZE_REGIONS=8 };
+
+/* One rigid collider, kinematic: where the caller says it is, this frame. Her skeleton space, Unity metres.
+   kind 1, a rounded box: half = its half extents along its own x, y, z (its faces before rounding), radius the rounding
+   of its edges and corners (0 sharp). kind 2, a capsule: its segment runs along its own y, half[1] its half length,
+   radius its radius; half[0], half[2] unused. kind 0: skipped. */
+typedef struct OkSqueezeCollider {
+    int32_t kind;
+    int32_t id;          /* the caller's own tag */
+    float   center[3];
+    float   rot[4];      /* unit quaternion x, y, z, w: its own axes in her skeleton space */
+    float   half[3];
+    float   radius;
+} OkSqueezeCollider;     /* 52 bytes, no padding */
+
+/* volume_keep: the share of the dented volume that bulges out round the contact, 0..1 (0.9 when out of range).
+   softness: below 0, read off her card (bust softness, as ok_editor_body_physics sets it live); else 0..1.5.
+   friction: phase 2 (how far her skin is dragged along a sliding collider, 0..1); phase 1 ignores it. */
+typedef struct OkSqueezeParams {
+    float volume_keep;
+    float softness;
+    float friction;
+    float reserved[5];   /* zero */
+} OkSqueezeParams;       /* 32 bytes */
+
+/* What the last ok_squeeze_solve did. Lengths in metres, volumes in cubic metres, times in milliseconds. */
+typedef struct OkSqueezeStats {
+    uint32_t struct_size;            /* in: sizeof(OkSqueezeStats) of the caller; out: bytes written */
+    int32_t  body_part;              /* her body's session part index, -1 none */
+    uint32_t body_verts;             /* vertices of that part */
+    uint32_t colliders;              /* colliders set (kind != 0) */
+    uint32_t solves;                 /* ok_squeeze_solve calls that ran the solver, since open */
+    uint32_t revision;               /* goes up each time the moves handed out differ from the last ones */
+    uint32_t contact_verts;          /* skin vertices held on a collider's surface */
+    uint32_t moved_verts;            /* vertices in the moves handed out (each moved 50 micrometres or more) */
+    uint32_t region_verts[8];        /* vertices of each region (OK_SQUEEZE_*), 0 a region she has none of */
+    uint32_t region_moved[8];        /* of moved_verts, by region */
+    float    max_depth_m;            /* how deep the colliders reach under her posed skin before the solve */
+    float    max_move_m;             /* the longest move handed out */
+    float    residual_depth_m;       /* how deep they still reach after it (over cap_m only) */
+    float    cap_m;                  /* the thickest flesh of the regions in contact: no move is longer */
+    float    dent_volume_m3;         /* volume pressed in */
+    float    bulge_volume_m3;        /* volume pushed out round it */
+    float    region_volume_m3[8];    /* each region's volume now (cones from its anchor to its triangles) */
+    float    region_rest_m3[8];      /* the same with no moves, this pose */
+    float    prepare_ms;             /* cutting the regions, once per body */
+    float    solve_ms;               /* the last solve */
+} OkSqueezeStats;
+
+/* Her colliders from now on: replaces the whole list (copied; n 0 none), params NULL the defaults. Returns n, -1 bad input. */
+int32_t ok_squeeze_set(OkSession* s,const OkSqueezeCollider* colliders,uint32_t n,const OkSqueezeParams* params);
+/* Her skin's moves for the pose the session holds now, dt seconds on (phase 1 has no state: dt unused). Her body's
+   session part index in out_part; up to max (vertex index, then 6 floats: the move in the mesh's own space, Unity metres,
+   and the turn of its normal there), as ok_belly_wrap_deltas. Returns the count: 0 nothing moves (clear the set);
+   -2 no female body; -1 bad input. out_revision as OkSqueezeStats.revision: the same value as last time means the
+   same moves, nothing to draw again. By the thread that owns the session, the session idle (as ok_thigh_jiggle). */
+int32_t ok_squeeze_solve(OkSession* s,float dt,int32_t* out_part,uint32_t* out_idx,float* out_d,uint32_t max,uint32_t* out_revision);
+/* The last solve's numbers. Returns 1, -1 bad input (struct_size too small). */
+int32_t ok_squeeze_stats(OkSession* s,OkSqueezeStats* out);
+/* Where a region is in the pose the session holds now, no colliders needed: out9 = its apex (the vertex furthest out
+   along its own outward axis), that axis (unit), then its radius across the axis, its depth along it, and 0.
+   Her skeleton space, metres. Returns 1, 0 she has no such region, -1 bad input. */
+int32_t ok_squeeze_probe(OkSession* s,int32_t region,float* out9);
+```
+
+内存与生命期：
+
+- 所有缓冲都是呼叫者的。`ok_squeeze_set` 把碰撞体与参数复制一份，回来之后呼叫者的阵列可以立刻释放。没有任何函式回传指向 Rust 内存的指标，所以没有「何时失效」的问题。
+- `out_idx` 给 `max` 个 `uint32_t`，`out_d` 给 `max × 6` 个 `float`。`max` 给身体顶点数（`body_verts`）就一定够；不够时只写前 `max` 个，回传值也是写了几个。
+- 状态跟着 session：`ok_session_close` 时释放。身体部件被换掉（换衣服时身体重建、重新开卡）之后，Rust 在下一次 `ok_squeeze_solve` 自己重切区域（`prepare_ms` 会再出现一次），回传的顶点编号永远对着 `out_part` 那个部件当下的 mesh。
+- 不存任何每张卡的快取（开卡的硬规定）。
+- 三个结构都只在尾端加栏位。`OkSqueezeStats` 用 `struct_size` 对版本；`OkSqueezeParams` 用 `reserved`。
+
+行为上的约定（F、E 两组靠这些写程式与断言）：
+
+- 没有碰撞体、或没有任何顶点在碰撞体里：回传 0，`contact_verts`、`moved_verts`、`max_move_m`、`dent_volume_m3`、`bulge_volume_m3` 全是 0，`revision` 不变（若上一次有位移，则加一，让 UE 清掉）。**距离大于 0 就是 0**，没有碰撞余量。
+- 短于 50 微米的位移不交出来（外部 morph 的容许量是 20 微米，整组都低于它会让 render thread 断言，`KKPreviewActor.cpp:12245-12248`）。
+- UV 接缝上位置相同的顶点交出相同的位移。
+- 每个位移的长度不超过 `cap_m`。
+- 第一阶段只切、只解 `OK_SQUEEZE_BUST_L` 与 `OK_SQUEEZE_BUST_R`；其余区域的 `region_verts` 是 0。
+- 诊断讯息用 `crate::ffi::ffi_log`，不用 `eprintln!`（AGENTS.md 的规定）。
+
+C 组自己的验收（不需要 Unreal）：`squeeze.rs` 里的单元测试，用一颗程式生成的球面 mesh 当区域，断言上面每一条行为约定，外加第 11.4 节 P2 的数字；`cargo test --release -j 8 --lib squeeze`、`cargo check -j 8` 与 `cargo check -j 8 --no-default-features` 都过。
+
+### 11.2 UE 侧（F 组）
+
+- `KKRustExtract.h/.cpp`：`FOkSession` 加 `SqueezeSet`、`SqueezeSolve`、`SqueezeStats`、`SqueezeProbe` 四个薄包装，对应上面四个函式。
+- `KKPreviewActor.h/.cpp`：
+  - `void AKKPreviewActor::SetSqueezeColliders(const TArray<FOkSqueezeCollider>&, const FOkSqueezeParams&)`：存下来并呼叫 `SqueezeSet`。
+  - `void AKKPreviewActor::UpdateSqueeze(float DeltaSeconds)`。
+  - `bool AKKPreviewActor::GetSqueezeStats(FOkSqueezeStats&) const`，另带 UE 这边的三个数：上一次上传花的毫秒、上传次数、set 目前在不在。
+- **set id：`0x4F4B5351`（'OKSQ'）。** 现有的是 'OKWR' `0x4F4B5752`（小腹，`KKPreviewActor.h:993`）、'OKTJ' `0x4F4B544A`（大腿，`KKPreviewActor.cpp:12263`）、'OKRN' `0x4F4B524E`（法线，`KKPreviewPlainLooks.cpp:19`）。
+- **`UpdateSqueeze` 在一帧里的位置**：`AKKPreviewActor::Tick` 里，这一帧的姿势已经套上之后（`RefreshSkinnedDisplay`，`KKPreviewActor.cpp:9073` 之后），**每一帧都呼叫，不管这一帧有没有重解姿势**：静止不播动画时读卡器不会重解姿势，但碰撞体可能被指令移动了。配对播放接管 tick 时（`KKPairedPlayback.cpp:182` 那一段），在 `UpdateThighJiggle` 之后呼叫；这一处第一阶段可以先不接。
+- `UpdateSqueeze` 的流程：
+  1. `ok.Squeeze` 是 0、没有 session、或没有碰撞体且 set 不在：直接回。
+  2. `SqueezeSolve`。回传的 `revision` 和上次相同：什么都不做（**静止的平板不会每帧重建 morph**）。
+  3. 回传 0 或负数：`SetPartWrapDeltas(Part,{},{},{},0x4F4B5351)` 清掉，记下 set 不在。
+  4. 否则把 `out_d` 拆成位移与法线变化，`SetPartWrapDeltas(Part,Idx,Deltas,Normals,0x4F4B5351)`，量这一次呼叫的毫秒。
+- 身体部件被重建的三个地方（`KKPreviewActor.cpp:5544, 8347, 8561`，现在只清预设的 set id）要一并清 'OKSQ'。
+- 关掉 `ok.Squeeze` 的那一帧清掉 set。
+- 可见的平板：一个半透明的盒子（胶囊同理），照 `SetSqueezeColliders` 给的位置画，`ok.Squeeze.Show 0` 关掉。它只是画出来的，不参与任何 UE 碰撞。
+- 鼓出超过 1 cm 时身体包围盒的余量不够（`KKRuntimeSkinBounds.cpp:180-195`）；第一阶段先记在回报里，不改。
+
+**F 组先做的事：用假位移量「每帧重建 morph」的成本**，不需要 Rust：
+
+- CVar `ok.Squeeze.Fake N`（N > 0）时 `UpdateSqueeze` 不叫 Rust，自己造 N 个身体顶点的位移（顶点编号 0..N-1，沿固定方向 5 mm × sin(时间)，每帧都不同），照样走 `SetPartWrapDeltas(…,0x4F4B5351)`。
+- 量 N = 500、2000、全部身体顶点三档，各量：这一次呼叫的 game thread 毫秒（现成的 trace scope `KK_SetPartWrapDeltas`，`KKPreviewActor.cpp:12199`）、render thread 多出来的毫秒、开关前后的帧时间。读卡器里量，照 `Docs/MEASUREMENT_RULES.md`。
+- 回报这三档的数字。**2000 顶点那一档的 game thread 加 render thread 超过 1.0 ms（120 FPS 一帧 8.33 ms 的 12%）就先停下来问**，因为那代表要换画法（第 4 节 D 的三层对策），接口的 UE 这一半会变。
+
+### 11.3 读卡器指令与 CVar（F 组实作，E 组使用）
+
+加在 `Source/OpenKoikatsu/OKCharacterMCP.cpp:893` 的「Unknown action」之前；`squeeze_stats` 加进 `Tools/ok-game-mcp/src/control.rs:94` 的只读清单（这一行由 F 组改，C 组不碰 `ok-game-mcp`）。两个指令都在游戏执行绪上、下一帧的 `UpdateSqueeze` 之后才回覆，所以回覆里的数字就是这次设定的结果。
+
+**`squeeze_set`**（`reader_call {"action":"squeeze_set", ...}`）。两种给法，二选一：
+
+直接给碰撞体（她的骨架空间、米）：
+
+```json
+{"action":"squeeze_set",
+ "colliders":[
+   {"id":1,"kind":"box","center":[0.08,1.25,0.12],"rot":[0,0,0,1],"half":[0.06,0.06,0.005],"radius":0.003},
+   {"id":2,"kind":"capsule","center":[0.08,1.25,0.12],"rot":[0,0,0,1],"half_length":0.02,"radius":0.008}],
+ "params":{"volume_keep":0.9,"softness":-1,"friction":0}}
+```
+
+照区域摆一块平板（测试用这个，不必知道这张卡的胸在哪）：
+
+```json
+{"action":"squeeze_set",
+ "place":{"region":"bust_L","depth_m":0.02,"tilt_deg":[0,0],"slide_m":[0,0],
+          "half":[0.06,0.06,0.005],"radius":0.003},
+ "params":{"volume_keep":0.9}}
+```
+
+- `place` 的意思：用 `ok_squeeze_probe` 取这个区域的顶点 A 与朝外的轴 n，平板朝身体的那一面的中心放在 `A − n × depth_m`，面的法线是 n。`depth_m` 是「板面越过最初接触点多远」：负的＝还隔着空气，0＝刚碰到，正的＝压进去。`tilt_deg` 是板绕自己的 x、y 轴转的角度（左右倾斜、上下倾斜），`slide_m` 是板沿自己的 x、y 轴的平移（贴面滑动）。**顶点 A 与轴 n 在没有碰撞体的状态下取一次，之后同一个区域的 `place` 都用那一次的值**（不然板会追着被压扁的胸走）；`"reprobe":true` 重取。
+- `region` 的名字：`bust_L`、`bust_R`（第一阶段只有这两个；其余 `hip_L`、`hip_R`、`belly`、`thigh_L`、`thigh_R` 回错误 `"region not built"`）。
+- `"colliders":[]` 或 `"clear":true`：清掉全部碰撞体。
+- `params` 可省，省掉的栏位用预设（`volume_keep` 0.9、`softness` -1 读卡片、`friction` 0）。
+
+回覆（两个指令相同）：
+
+```json
+{"ok":true,"enabled":true,"colliders":1,
+ "body_part":0,"body_verts":9437,"solves":12,"revision":3,
+ "contact_verts":214,"moved_verts":1380,
+ "region_verts":{"bust_L":1650,"bust_R":1650},
+ "region_moved":{"bust_L":1380,"bust_R":0},
+ "max_depth_m":0.02,"max_move_m":0.0199,"residual_depth_m":0.0,"cap_m":0.071,
+ "dent_volume_m3":3.1e-5,"bulge_volume_m3":2.8e-5,
+ "region_volume_m3":{"bust_L":4.97e-4,"bust_R":5.0e-4},
+ "region_rest_m3":{"bust_L":5.0e-4,"bust_R":5.0e-4},
+ "prepare_ms":3.2,"solve_ms":0.4,
+ "set_shown":true,"uploads":3,"upload_ms":0.3,
+ "softness":0.5,
+ "place":{"region":"bust_L","apex":[0.08,1.25,0.13],"axis":[0,0,1],"radius_m":0.06,"depth_extent_m":0.07}}
+```
+
+（上面的数值只是示意格式，不是量出来的。）`ok.Squeeze` 是 0 时 `enabled` 为 false，其余求解栏位全 0、`set_shown` false。没有女角身体：`{"ok":false,"error":"no female body"}`。
+
+**`squeeze_stats`**：不带栏位，只读，回覆同上（不改任何状态、不触发求解）。
+
+**CVar**：
+
+| 名称 | 预设 | 意思 |
+|---|---|---|
+| `ok.Squeeze` | 0（第一阶段） | 1：求解并画出来。0：不求解，清掉 set。 |
+| `ok.Squeeze.Show` | 1 | 画出碰撞体。 |
+| `ok.Squeeze.Fake` | 0 | N > 0：不叫 Rust，每帧送 N 个假位移（量成本用）。 |
+| `ok.Squeeze.Friction` | 0.5 | 第二阶段才有作用；第一阶段先不加这个 CVar。 |
+
+### 11.4 `Tools/tests/squeeze_smoke.lua` 的通过条件（E 组）
+
+用法照其他 smoke 测：`Tools\lua\lua.exe Tools\tests\squeeze_smoke.lua`，经 `Tools/ok-game-mcp/target/release/ok-game-mcp.exe call …` 操作读卡器（`reader_launch`、`reader_call`、`ui_exec` 下 CVar、`ui_screenshot`、`image_diff`），全程不碰真实滑鼠。对第 10 节的三张卡各跑一遍；每张卡：开卡、停在预设站姿、不播动画、等开卡稳定，再开始。
+
+平板固定为 `half` [0.06, 0.06, 0.005]、`radius` 0.003，区域 `bust_L`，`volume_keep` 0.9。下面的 d 是 `depth_m`，`期望位移 = min(d, cap_m)`。
+
+| 格 | 做法 | 通过条件（全部要成立） |
+|---|---|---|
+| 基准 | `ok.Squeeze 0`，没有碰撞体，同一视角连拍两张 | 两张的 `image_diff` 记为噪声底 N（给后面用）；`squeeze_stats.enabled` 为 false |
+| P0 静止基准 | `ok.Squeeze 1`，没有碰撞体，等 30 帧 | `contact_verts` = 0；`moved_verts` = 0；`max_move_m` = 0（恰好 0，不是很小）；`set_shown` = false；截图与基准的差 ≤ 2N |
+| P1 隔空掠过 | d = −0.02（板离胸 2 cm），`slide_m` 的 x 从 −0.08 到 +0.08 走 9 步 | 每一步：`contact_verts` = 0；`moved_verts` = 0；`max_move_m` = 0；`set_shown` = false。走完的截图（板藏起来，`ok.Squeeze.Show 0`）与基准的差 ≤ 2N |
+| P2 三阶慢压 | d = 0.01、0.02、0.03，各等 10 帧 | 每一阶：`contact_verts` > 0；`max_depth_m` 与 d 相差 ≤ 0.001；`max_move_m` 在 [0.9 × 期望位移 − 0.001, 期望位移 + 0.001]；d ≤ `cap_m` 时 `residual_depth_m` ≤ 0.0005；`bulge_volume_m3 / dent_volume_m3` 在 [0.8, 1.0]；`bust_L` 的体积变化 \|现在 ÷ 静止 − 1\| ≤ 5%；`region_moved.bust_R` = 0；`solve_ms` ≤ 4.0。三阶之间：`max_move_m` 与 `dent_volume_m3` 逐阶不减，且第三阶大于第一阶。第三阶的截图（板藏起来）与基准的差 ≥ 5N |
+| 放开 | 接在 P2 之后 `clear`，等 10 帧 | 同 P0 的全部条件（第一阶段没有时间滤波，放开就回原样） |
+| 反面测试 | `ok.Squeeze 0`，d = 0.02 | 把 P2 的条件原样套上去，**必须 FAIL**（`contact_verts` = 0、截图差 ≤ 2N）。这一格 PASS 了，代表这支测试测不出功能有没有开 |
+
+每张卡另外记下、不设门槛的数：`body_verts`、`region_verts.bust_L`、`cap_m`、`prepare_ms`、`solve_ms`、`upload_ms`、开关前后的帧时间。小胸的那张卡 d = 0.03 可能超过 `cap_m`，那一阶 `residual_depth_m` 会大于 0，这是预期的，照上表用期望位移判。
+
+门槛里两个数的来由：体积变化 5% 是因为 6 cm 半径的胸被平板压进 3 cm，凹入的体积约是整个区域的两成多，守恒比例 0.9 时净损失约 3%，留一点余量；`bulge ÷ dent` 的下限 0.8 是 0.9 减去「鼓出后又被板推回去」的那一部分。三张卡跑完若这两个数明显不合，先回来改这份文档的门槛并写明原因，不要在脚本里悄悄放宽。
+
+C、F 两组的程式还没合进来之前，E 组先做：脚本骨架、基准与噪声底那一格、反面测试那一格（功能不存在时它本来就该是 FAIL 的样子），以及第 10 节的两件确认。
+
+### 11.5 分工与不相撞的规矩
+
+| 组 | 树 | 只动这些档 | 交付 |
+|---|---|---|---|
+| C | `C:\portable\OpenKoikatsu` | `Tools/ok-extract/src/squeeze.rs`（新）、`src/ffi.rs`、`src/lib.rs`、`include/ok_extract.h` | 四个 C 函式＋单元测试 |
+| F | F 的树 | `Plugins/KKUnityBundle` 的 `KKRustExtract.h/.cpp`、`KKPreviewActor.h/.cpp`；`Source/OpenKoikatsu/OKCharacterMCP.cpp`；`Tools/ok-game-mcp/src/control.rs` 的只读清单一行 | `UpdateSqueeze`、两个指令、三个 CVar、可见的平板、假位移的成本数字 |
+| E | `E:\OpenKoikatsu` | `Tools/tests/squeeze_smoke.lua`（新） | 测试脚本＋三张卡的结果 |
+
+- **C 组第一个提交只放接口**：标头里的宣告与 `ffi.rs` 里四个函式的空实作（`ok_squeeze_set` 回 n、`ok_squeeze_solve` 回 0、`ok_squeeze_stats` 填零回 1、`ok_squeeze_probe` 回 0）。这样 F 组的 C++ 从一开始就连结得过，不必等求解器写完。之后的提交再填内容，签名不变。
+- F 组在拿到 C 组那个空实作之前，先做假位移的量测（不需要 Rust 的任何符号）。
+- 三组都照 AGENTS.md：`git commit -o <自己的档> -F <讯息档>`，别人有未提交改动的档先不碰；改到共用程式码的提交要建 `OpenKoikatsu` 与 `OpenKoikatsuEditor` 两个目标；建置与工具最多 8 条执行绪；建置前问 `may-build`。
+- E 这棵树此刻 `ffi.rs`、`lib.rs`、`KKPreviewActor.cpp` 都有别的对话未提交的改动（2026-12-24 的 `git status`）；这正是 Rust 与 C++ 的部分分给 C、F 两棵树、E 只写一个新 Lua 档的原因。
+- 设计上的问题（门槛、结构栏位、`place` 的语意）回来问写这份文档的对话，改了就先改这一节。
