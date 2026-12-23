@@ -173,9 +173,11 @@ void UOKCharacterController::RunAppearanceRequest(TSharedRef<FJsonObject> Reques
   CardJob->Card=G->Selected;
   G->RunAppearanceRequest(Request,Complete,CardJob);
  }))return;
- // The page's own reading after an edit that is on screen already: no bar (the page says it is reading).
- const bool bNoBar=Request->HasField(TEXT("no_bar"));Request->RemoveField(TEXT("no_bar"));
+ // A reading has no bar: she is on screen, nothing she wears waits for it, and the page it fills says itself that it is
+ // reading (the parts list with the seconds so far). It used to say 「套用外觀」 over her for as long as it took, after
+ // an open nobody had asked anything more of (28 s for the draw panel's lists, 2026-12-23).
  const FString Action=Request->GetStringField(TEXT("action"));
+ const bool bReading=Action==TEXT("catalog")||Action==TEXT("properties")||Action==TEXT("maker_preview_catalog")||Action==TEXT("eye_overlays");
  if(Action==TEXT("properties")||Action==TEXT("properties_apply"))Request->SetStringField(TEXT("maker_ui"),OKReaderUi::Active().Name);
  const FString Folder=FPaths::ProjectSavedDir()/TEXT("AppearanceEditor");IFileManager::Get().MakeDirectory(*Folder,true);const FString Id=FGuid::NewGuid().ToString(EGuidFormats::Digits),Input=Folder/(Id+TEXT(".request.json")),Output=Folder/(Id+TEXT(".report.json"));
  Request->SetStringField(TEXT("cache"),Folder/TEXT("cache"));FString Text;FJsonSerializer::Serialize(Request,TJsonWriterFactory<>::Create(&Text));
@@ -193,17 +195,14 @@ void UOKCharacterController::RunAppearanceRequest(TSharedRef<FJsonObject> Reques
  // Every caller of this waits on one ok-extract appearance request (the detail editor's apply, the appearance search,
  // the previews): seconds for an apply, so it owes the person a bar (Docs/READER_BUSY_PROGRESS.md). The scope is bound
  // into both lambdas, so it is released whether the request succeeds, fails, or the window is gone by then; the quick
- // ones (the catalog) finish inside the half second the bar waits before showing, so nothing flashes.
+ // ones finish inside the half second the bar waits before showing, so nothing flashes.
  // A kind of her face or body has none: it is written behind the picture (ApplyAppearanceItem).
  // ok-extract reports no steps inside this action, so the bar sweeps and the step name says what it is doing.
- const TSharedPtr<OKBusy::FScope,ESPMode::ThreadSafe> Busy=bQuiet||bNoBar||(CardJob&&bLooksWriting)?nullptr:MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(bCatalog?TEXT("reader.appearance.busy_catalog"):TEXT("reader.appearance.busy_apply"))).ToSharedPtr();
- // The catalogue's store (ok-extract appearance/catalog_cache.rs) is made once per installation: the first time it
- // reads every zipmod (about a minute), every later start only lists them. Said, so the first wait is not a mystery.
- const bool bFirstCatalog=bCatalog&&!FPaths::FileExists(Folder/TEXT("cache")/TEXT("catalog-v2.json"));
- if(Busy)Busy->Report(-1.f,OKReaderT(bFirstCatalog?TEXT("reader.appearance.busy_catalog_first_step"):bCatalog?TEXT("reader.appearance.busy_catalog_step"):TEXT("reader.appearance.busy_apply_step")));
+ const TSharedPtr<OKBusy::FScope,ESPMode::ThreadSafe> Busy=bQuiet||bReading||(CardJob&&bLooksWriting)?nullptr:MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(TEXT("reader.appearance.busy_apply"))).ToSharedPtr();
+ if(Busy)Busy->Report(-1.f,OKReaderT(TEXT("reader.appearance.busy_apply_step")));
  double RequestOutfit=0;Request->TryGetNumberField(TEXT("outfit"),RequestOutfit);TArray<uint8> RequestClothes;RequestClothes.Append(ClothesStates,9);
  const double Queued=FPlatformTime::Seconds();
- Async(EAsyncExecution::ThreadPool,[Weak,Input,Output,RequestText=MoveTemp(Text),Root,CardInput,CardOutput,RequestTarget,RequestOutfit,RequestClothes,CardJob,Queued,bCatalog,bQuiet,ContextSelection,ContextGeneration,Busy,Complete=MoveTemp(Complete)]() mutable {
+ Async(EAsyncExecution::ThreadPool,[Weak,Input,Output,RequestText=MoveTemp(Text),Root,CardInput,CardOutput,RequestTarget,ActionName=Action,RequestOutfit,RequestClothes,CardJob,Queued,bCatalog,bQuiet,ContextSelection,ContextGeneration,Busy,Complete=MoveTemp(Complete)]() mutable {
   if(CardJob)CardJob->QueueMs=(FPlatformTime::Seconds()-Queued)*1000.;
   FString Error;TSharedPtr<FJsonObject> Result;
   auto Execute=[&](FString& Failure){
@@ -212,6 +211,7 @@ void UOKCharacterController::RunAppearanceRequest(TSharedRef<FJsonObject> Reques
    if(!FOkSession::AppearanceRequest(Root,Input,Output,Failure))return false;
    FString Text;if(!FFileHelper::LoadFileToString(Text,*Output)||!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),Result)||!Result){Failure=OKReaderT(TEXT("reader.appearance.result_read_failed"));return false;}bool Valid=true;if(Result->TryGetBoolField(TEXT("valid"),Valid)&&!Valid){Failure=OKReaderT(TEXT("reader.appearance.result_invalid"));return false;}return true;};
   const bool Succeeded=CardJob?CardJob->Run(CardInput,CardOutput,Execute,Error):Execute(Error);
+  if(const double Took=FPlatformTime::Seconds()-Queued;Took>.5)UE_LOG(LogTemp,Display,TEXT("OK appearance request: action=%s target=%s %.1f s bar=%d"),*ActionName,*RequestTarget,Took,bool(Busy));
   if(!Succeeded)Result.Reset();
   TSharedPtr<FOkAppearanceContext,ESPMode::ThreadSafe> PreparedContext;
   // A quiet one is shown by its looks (OKGalleryLooks.cpp): it needs no second session and no prepared appearance.
@@ -853,8 +853,6 @@ void UOKCharacterController::RequestEyeOverlays(){
  auto CardJob=MakeShared<FOKAppearanceCardJob,ESPMode::ThreadSafe>(Selected);
  auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),TEXT("eye_overlays"));R->SetStringField(TEXT("card"),Input);R->SetNumberField(TEXT("outfit"),OutfitIndex);
  if(auto* GameRoot=UKKGameRoot::Get())AppearanceRoot=GameRoot->Root;	// as the catalog: the request reads the game's abdata
- if(bEyeOverlayReread)R->SetBoolField(TEXT("no_bar"),true);
- bEyeOverlayReread=false;
  bEyeOverlayBusy=true;EyeOverlayStatus=OKReaderT(TEXT("reader.appearance.pupil_reading"));++EyeOverlayGeneration;
  const int32 Selection=SelectedIndex,Outfit=OutfitIndex;
  RunAppearanceRequest(R,[Selection,Outfit](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){
@@ -943,7 +941,7 @@ bool UOKCharacterController::SetEyeOverlay(const FString& Material,const FString
   G->PreviewResourceSignature.Empty();
   if(Incremental)G->PreviewCardPath=Output;else if(!bKsox||!G->TryLiveOverlays(Output))G->ShowEditedLooks(CardPath,bOnBody?0:1);	// KSOX 1 and 3 lie on her body
   // Read again from the new card: the page asks once the reload is done (it waits while a load is in flight).
-  G->EyeOverlayStatus.Reset();G->EyeOverlayData.Reset();G->EyeOverlayCard.Reset();G->bEyeOverlayReread=true;
+  G->EyeOverlayStatus.Reset();G->EyeOverlayData.Reset();G->EyeOverlayCard.Reset();
  },CardJob);
  return true;
 }

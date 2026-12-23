@@ -392,7 +392,7 @@ public:
  void ApplyAppearanceItem(const FString& Key);
  FString MakerLinkedEyeAsset;
  // The pupil overlay page (eye_overlays / eye_overlay_set): what the card has, read on request; set writes a new work card.
- TSharedPtr<class FJsonObject> EyeOverlayData; FString EyeOverlayStatus,EyeOverlayCard; int32 EyeOverlayGeneration=0; bool bEyeOverlayBusy=false; bool bEyeOverlayReread=false;
+ TSharedPtr<class FJsonObject> EyeOverlayData; FString EyeOverlayStatus,EyeOverlayCard; int32 EyeOverlayGeneration=0; bool bEyeOverlayBusy=false;
  int32 EyeOverlayOutfit=INDEX_NONE, EyeOverlayScopeSelection=INDEX_NONE;
  TOptional<bool> EyeOverlayOutfitScope;
  bool bWatchEyeOverlayFiles=false;

@@ -204,6 +204,40 @@ fn parameter_choices(
         .collect()
 }
 
+/// The files the lists are read from, as they lie in the game folder: (path, size and write time; none: served by the library).
+fn stamp(path: &Path) -> Value {
+    let time = |m: &std::fs::Metadata| m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|t| t.as_nanos().to_string());
+    json!([path, std::fs::metadata(path).ok().map(|m| json!([m.len(), time(&m)]))])
+}
+fn sources(root: &Path, variant: &Value, sex: &Value) -> Value {
+    let mut files = Vec::new();
+    for folder in ["abdata/custom/customscenelist", "abdata/action/list/clubinfo", "abdata/etcetra/list/config"] { sunshine_bundles(&root.join(folder), &mut files); }
+    let custom = root.join("abdata/custom");
+    files.push(custom.join("customscenelist.unity3d"));
+    files.extend((14..99).map(|index| custom.join(format!("customscenelist_{index:02}.unity3d"))).filter(|f| f.is_file()));
+    if let Some(library) = crate::oklib::active_dir() { files.push(library.join("oklib.json")); files.push(library.join("sources.okidx")); }
+    files.sort();
+    json!({"version": 1, "variant": variant, "sex": sex, "files": files.iter().map(|f| stamp(f)).collect::<Vec<_>>()})
+}
+/// `catalog`, kept in `cache` for the next start: it opens every bundle of poses to name their clips, 7-25 s, and gives the
+/// same for every card of a game folder. Read again once a file it was read from is another.
+pub(super) fn kept_catalog(root: &Path, request: &Value) -> Result<Value, String> {
+    let Some(cache) = request["cache"].as_str().filter(|_| request["probe_pose"].is_null()) else { return catalog(root, request) };
+    let sources = sources(root, &request["variant"], &request["sex"]);
+    let name = format!("{}|{}|{}", root.display(), request["variant"], request["sex"]).to_lowercase();
+    let store = Path::new(cache).join(format!("maker-preview-{:08x}.json", crc32fast::hash(name.as_bytes())));
+    let poses = |result: &Value| result["pose"].as_array().into_iter().flatten().filter_map(|p| p["animation_bundle"].as_str())
+        .collect::<BTreeSet<_>>().into_iter().map(|b| stamp(&root.join("abdata").join(b))).collect::<Vec<_>>();
+    let kept = std::fs::read(&store).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    if let Some(mut kept) = kept.filter(|k| k["sources"] == sources && k["poses"] == json!(poses(&k["result"]))) { return Ok(kept["result"].take()); }
+    let result = catalog(root, request)?;
+    let _ = std::fs::create_dir_all(cache);
+    // Beside it first: a reader closed in the middle leaves no half of one.
+    let part = store.with_extension(format!("{}.part", std::process::id()));
+    if std::fs::write(&part, json!({"sources": sources, "poses": poses(&result), "result": result}).to_string()).and_then(|_| std::fs::rename(&part, &store)).is_err() { let _ = std::fs::remove_file(&part); }
+    Ok(result)
+}
+
 pub(super) fn catalog(root: &Path, request: &Value) -> Result<Value, String> {
     let sex = request["sex"].as_u64().filter(|sex| *sex < 2).unwrap_or(1) as usize;
     let custom = root.join("abdata/custom");
@@ -322,4 +356,40 @@ pub(super) fn catalog(root: &Path, request: &Value) -> Result<Value, String> {
     result.insert("personalities".into(),json!(parameter_choices(root,"abdata/etcetra/list/config","No","Personality",true)));
     result.insert("valid".into(), true.into());
     Ok(Value::Object(result))
+}
+
+#[cfg(test)]
+mod kept_tests {
+    /// The lists kept from the last start are the lists read again, and a bundle written since is read. Reverse: leave
+    /// `sources` out of the comparison -- the changed bundle is not noticed.
+    fn same(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+        use serde_json::Value::*;
+        match (a, b) {
+            (Object(a), Object(b)) => a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|w| same(v, w))),
+            (Array(a), Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(v, w)| same(v, w)),
+            // The shapes are f32 on the card; as text and back an f64 can lose its last bit.
+            (Number(a), Number(b)) => a.as_f64().map(|v| v as f32) == b.as_f64().map(|v| v as f32),
+            _ => a == b,
+        }
+    }
+    #[test]
+    #[ignore = "reads the original installation (OK_TEST_GAME_ROOT)"]
+    fn the_kept_lists_are_the_lists_read_again() {
+        let (root, dir) = (crate::test_support::game_path(""), std::env::temp_dir().join(format!("ok-maker-lists-{}", std::process::id())));
+        for variant in ["kk", "kks"] {
+            let request = serde_json::json!({"variant": variant, "sex": 1, "cache": dir});
+            let timed = |request: &serde_json::Value| { let began = std::time::Instant::now(); (super::kept_catalog(&root, request).unwrap(), began.elapsed().as_millis()) };
+            let ((first, read), (second, again)) = (timed(&request), timed(&request));
+            println!("MAKER {variant} read {read} ms, kept {again} ms, poses {}", first["pose"].as_array().unwrap().len());
+            assert!(same(&first, &second) && same(&second, &super::catalog(&root, &request).unwrap()), "{variant}");
+            for file in std::fs::read_dir(&dir).unwrap().flatten() {
+                let mut kept: serde_json::Value = serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+                kept["sources"]["files"][0][1] = serde_json::json!([1, "1"]);
+                kept["result"]["clubs"] = serde_json::json!("old");
+                std::fs::write(file.path(), kept.to_string()).unwrap();
+            }
+            assert!(same(&super::kept_catalog(&root, &request).unwrap(), &first), "a bundle written since is read");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

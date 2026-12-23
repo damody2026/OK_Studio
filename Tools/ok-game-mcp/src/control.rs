@@ -277,6 +277,24 @@ fn reader(root: &Path, a: &Value) -> Result<Value> {
 
 /// `checkout` is the tree the game runs from (for the watchdog); `root` is that reader's mailbox folder.
 fn mailbox_call(checkout: &Path, root: &Path, body: &Value, timeout: f64) -> Result<Value> {
+    // The mailbox is there before the reader can answer it: a reader still loading its modules on a busy machine was ended
+    // as a hung one after 10 s (2026-12-23). Asked again once it answers at all.
+    match mailbox_once(root, body, timeout) {
+        Err(e) if e.to_string().starts_with("no_answer:") => {
+            let pid = acting_pid();
+            if crate::watchdog::wait_started(checkout, pid) { return mailbox_once(root, body, timeout).map_err(|e| ended(checkout, pid, timeout, e)); }
+            Err(ended(checkout, pid, timeout, e))
+        }
+        other => other,
+    }
+}
+fn ended(checkout: &Path, pid: u32, timeout: f64, e: anyhow::Error) -> anyhow::Error {
+    // The mailbox is answered from the reader's own tick: a hung game (GPU device hang) never gets back to it. End it
+    // rather than leave it stuck for ever -- only if it is this session's and answers nothing (watchdog.rs).
+    if !e.to_string().starts_with("no_answer:") { return e; }
+    anyhow::anyhow!("the card reader did not answer in {timeout} s\n{}", crate::watchdog::timed_out(checkout, pid, timeout, "the card reader mailbox"))
+}
+fn mailbox_once(root: &Path, body: &Value, timeout: f64) -> Result<Value> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?;
     let id = format!("{:032x}", now.as_nanos() + u128::from(LAST_ID.fetch_add(1, Ordering::Relaxed)));
     let name = format!("{id}.json");
@@ -309,13 +327,7 @@ fn mailbox_call(checkout: &Path, root: &Path, body: &Value, timeout: f64) -> Res
         std::thread::sleep(Duration::from_millis(25));
     }
     let _ = std::fs::remove_file(&request);
-    // The mailbox is answered from the reader's own tick: a hung game (GPU device hang) never gets back to it. End it
-    // rather than leave it stuck for ever -- only if it is this session's and answers nothing (watchdog.rs).
-    let pid = acting_pid();
-    bail!(
-        "the card reader did not answer in {timeout} s\n{}",
-        crate::watchdog::timed_out(checkout, pid, timeout, "the card reader mailbox")
-    )
+    bail!("no_answer: nothing in {timeout} s")
 }
 
 pub fn tools() -> Vec<Value> {

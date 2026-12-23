@@ -563,7 +563,7 @@ struct Slot { parts: Vec<usize>, name: &'static str, over: Option<Arc<Over>>, mo
 /// A part of `LiveFace::parts` as it is without Material Editor's textures.
 struct BarePart { part: Part, recipe: Option<Arc<Recipe>>, slots: Vec<(&'static str, Option<Arc<Over>>)>,
     /// It draws no picture of its own.
-    empty: bool }
+    empty: bool, gone: bool }
 /// The kinds picked since the open.
 #[derive(Clone, Default)]
 struct Picked { layers: Layers, thin: std::collections::BTreeMap<usize, Arc<Thin>>, overlays: Option<Arc<Overlays>>, eyes: [Eye; 2],
@@ -767,12 +767,14 @@ impl LiveFace {
         let live = session.live_face.as_ref().ok_or("her face without them is not one this composited")?;
         let mut left: Vec<Option<Arc<Part>>> = live.parts().into_iter().map(Some).collect();
         let parts = self.parts().iter().map(|part| {
-            let mine = left.iter_mut().find(|p| p.as_ref().is_some_and(|p| p.name == part.name && p.material == part.material)).and_then(Option::take)
-                .ok_or_else(|| format!("{} is not there without them", part.name))?;
+            // A part there is only because of the texture (the shadow of an eye line whose mod her folder has not): what takes
+            // that one off is hers to see through an open, and the rest of her face is not kept from showing for it.
+            let Some(mine) = left.iter_mut().find(|p| p.as_ref().is_some_and(|p| p.name == part.name && p.material == part.material)).and_then(Option::take)
+                else { return Ok(BarePart { recipe: None, slots: Vec::new(), part: (**part).clone(), empty: false, gone: true }) };
             let shown = &session.parts[mine.index];
             let slots = UNDER.iter().map(|&(_, name, linear)| (name, slot_png(shown, name)
                 .map(|png| Arc::new(Over { png: png.clone(), settings: sampling_of(shown, name, linear).1, said: shown.runtime_textures.get(name).copied() })))).collect();
-            Ok(BarePart { recipe: live.recipe().filter(|_| mine.texture), slots, part: Part { index: part.index, ..(*mine).clone() }, empty: shown.png.is_none() })
+            Ok(BarePart { recipe: live.recipe().filter(|_| mine.texture), slots, part: Part { index: part.index, ..(*mine).clone() }, empty: shown.png.is_none(), gone: false })
         }).collect::<Result<Vec<_>, String>>()?;
         *self.bare.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(parts));
         Ok(())
@@ -787,7 +789,7 @@ impl LiveFace {
             if gone.iter().any(|(m, _)| self.unseen.contains(m)) { return None; }
             let parts = self.parts();
             let of = |part: &Part| gone.iter().filter(|(m, _)| *m == part.material).map(|(_, p)| p.as_str()).collect::<Vec<_>>();
-            if parts.iter().zip(bare.iter()).any(|(part, bare)| !of(part).is_empty() && part.drawn != bare.part.drawn) { return None; }
+            if parts.iter().zip(bare.iter()).any(|(part, bare)| !of(part).is_empty() && (bare.gone || part.drawn != bare.part.drawn)) { return None; }
             for (at, (part, bare)) in parts.iter().zip(bare.iter()).enumerate() {
                 let off = of(part);
                 for (_, name, _) in UNDER.iter().filter(|(property, ..)| off.contains(property)) {

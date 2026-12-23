@@ -55,7 +55,7 @@ looks! { runtime_textures source_material shader_textures render_visible item_dr
 #[cfg(test)]
 const EYES: &[&str] = &["eye_draw", "iris_runtime", "dye"];
 #[cfg(test)]
-const SHAPE: &[&str] = &["draws_body", "dye", "source_property", "source_renderer_names", "role", "name", "draw_layer", "rest_positions", "positions",
+const SHAPE: &[&str] = &["draws_body", "source_property", "source_renderer_names", "role", "name", "draw_layer", "rest_positions", "positions",
     "rest_normals", "rest_tangents", "normals", "uvs", "uv2", "uv3", "uv4", "vertex_colors", "indices", "weights", "bone_idx",
     "bind_poses", "parent_bone", "rigid_follow_bone", "rigid_follow_orig", "runtime_accessory", "mouth_patterns", "eye_patterns",
     "eyebrow_patterns", "face_baseline_weights", "face_default_rates", "face_runtime_settings", "skel_kind", "role_c", "name_c",

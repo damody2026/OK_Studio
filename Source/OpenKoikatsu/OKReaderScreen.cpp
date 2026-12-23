@@ -2313,17 +2313,23 @@ void UOKReaderScreen::BuildBaseCategories()
 										};
 									}
 								}
-								FString Caption=OKReaderT(TEXT("reader.appearance.body_detail"));
-								if(const auto Current=Weak->AppearanceCurrent.FindRef(TEXT("body_detail")))
-								{
-									FString Name;
-									if(Current->TryGetStringField(TEXT("name"),Name)&&!Name.IsEmpty())Caption+=TEXT(" — ")+Name;
-								}
+								const FString Label=OKReaderT(TEXT("reader.appearance.body_detail")),Caption=KindCaption(Label,TEXT("body_detail"));
 								if(auto* Button=MakeOwnButton(Page,Caption,[this]()
 								{
 									MakerFacePicker=MakerFacePicker==TEXT("body_detail")?FString():TEXT("body_detail");
 									ShowCategory(Category,Sub);
-								}))Button->PathName=TEXT("maker.body.detail_kind");
+								}))
+								{
+									Button->PathName=TEXT("maker.body.detail_kind");
+									// It names the pressed one by itself, as MakeKindRow's do: the page is not built again for it.
+									Button->Pull=[this,Weak,Label,Named=MakeShared<FString>(Weak->ShownAppearanceKey(TEXT("body_detail")))](UOKDreamControl& Row)
+									{
+										if(!Weak.IsValid())return;
+										const FString Key=Weak->ShownAppearanceKey(TEXT("body_detail"));
+										if(*Named==Key)return;
+										*Named=Key;Row.FixedText=KindCaption(Label,TEXT("body_detail"));Row.SetText(Row.FixedText);
+									};
+								}
 								if(MakerFacePicker==TEXT("body_detail"))Mirror(Weak->AppearancePanel.Get(),KindRowsInto(Page,Caption),false);
 								BuildMakerRate(Page,TEXT("body.detailPower"),TEXT("reader.prop.detailPower"));
 								BuildMakerRgb(Page,TEXT("body.skinMainColor"),{},TEXT("reader.prop.skinMainColor"));
@@ -2357,10 +2363,7 @@ void UOKReaderScreen::BuildBaseCategories()
 							{
 								FString Signature=BodyBoneSignature?BodyBoneSignature():FString();
 								if(!Weak.IsValid())return Signature;
-								const auto Current=Weak->AppearanceCurrent.FindRef(TEXT("body_detail"));
-								FString Item;
-								if(Current)Current->TryGetStringField(TEXT("item"),Item);
-								return Signature+TEXT("|")+Item+FString::Printf(TEXT("|%d:%d"),Weak->bAppearanceBusy,Weak->AppearanceListGeneration);
+								return Signature+FString::Printf(TEXT("|%d:%d"),Weak->bAppearanceBusy,Weak->AppearanceListGeneration);
 							};
 						}
 						else if(Value==TEXT("maker_face_all"))
@@ -2430,15 +2433,8 @@ void UOKReaderScreen::BuildBaseCategories()
 									// (Not while a look is only being written: nothing on the page follows it, and a page with a material open takes
 									// 0.7 s to build -- it was built three times for every setting, 2026-12-23.)
 									+FString::Printf(TEXT("|%d"),(Owner->bAppearanceBusy&&!Owner->bLooksWriting));
-								for(const TCHAR* Key:{TEXT("head"),TEXT("face_detail")})
-									if(const TSharedPtr<FJsonObject>* Current=Owner->AppearanceCurrent.Find(Key);Current&&Current->IsValid())
-									{
-										FString Name;
-										if((*Current)->TryGetStringField(TEXT("name"),Name))Signature+=TEXT("|")+Name;
-										FString Item;
-										if((*Current)->TryGetStringField(TEXT("item"),Item))
-											Signature+=TEXT("|")+Item;
-									}
+								// Not which head or detail she has: their rows show it by themselves (MakeKindRow), and the whole page
+								// was built again for a click on one, 230 ms in the frame of the click.
 								if(!MakerFaceMaterialScope.IsEmpty())Signature+=TEXT("|")+TexturesSignature()+TEXT("|")+MakerMaterialName+
 									FString::Printf(TEXT("|%d|%d|%d|%d"),Owner->LoadGeneration,(Owner->bAppearanceBusy&&!Owner->bLooksWriting),(Owner->bPropertyBusy&&!Owner->bLooksWriting),Owner->bLoadInFlight);
 								Signature+=FString::Printf(TEXT("|p%d:%d:%d"),Owner->PropertyGeneration,Owner->EditorProperties.Num(),(Owner->bPropertyBusy&&!Owner->bLooksWriting)?1:0);

@@ -160,6 +160,11 @@ Studio 本來就有載入框（`SOKStudioLoadOverlay`）：開場景的每一步
 補上那條的收尾：`FScope` 用 `MakeShared` 綁進背景與回遊戲執行緒的兩個 lambda，所以成功、失敗、視窗已經不在了都會收掉；
 快的那種（`catalog`）在條子等的那半秒內就做完，不會閃一下。
 
+**2026-12-23：只讀的請求不再上條。** 開卡後畫面上會掛「套用外觀·產生外觀與可保存資源」十幾到三十秒。那不是在套用什麼，是捏人介面（kk／kks）在讀姿勢、視線、社團、性格的下拉清單（`maker_preview_catalog`），而且**每次啟動、每換一套介面、每換一種性別都重讀**。
+- `RunAppearanceRequest` 裡 `catalog`（款式目錄）、`properties`（屬性頁的數值）、`maker_preview_catalog`、`eye_overlays`（瞳孔頁的疊加圖清單）四種只讀的請求一律不上條：人已經畫好，沒有東西在等它們，而且它們填的面板自己會寫「讀取中」與秒數。真正會改卡的動作照舊。
+- 清單讀過一次就留在 `Saved/AppearanceEditor/cache/maker-preview-*.json`（這是安裝共用的資料，不是每張卡的），來源檔的大小或時間變了才重讀：13～30 秒變成幾毫秒。
+- 超過 0.5 秒的請求在 log 寫 `OK appearance request: action=… N s bar=0|1`，之後再看到不明的條先查這一行。
+
 ## 2026-11-28 的第三輪：真的把一個長動作搬開了（e-cardload）
 
 第二輪留下的那一條待辦是「**在遊戲執行緒上跑完的長動作畫不出會動的條子，要先搬執行緒，不是加一行

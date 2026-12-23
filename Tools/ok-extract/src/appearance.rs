@@ -967,7 +967,7 @@ fn export_edited(root:&Path,r:&J,raw:&[u8],output:&Path)->Result<J,String>{
 }
 pub fn request(root:&Path,path:&Path)->Result<J,String>{
  let r:J=serde_json::from_slice(&crate::gamefs::read(path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
- if text(&r,"action")?=="maker_preview_catalog" { return maker_preview::catalog(root,&r); }
+ if text(&r,"action")?=="maker_preview_catalog" { return maker_preview::kept_catalog(root,&r); }
  if text(&r,"action")?=="maker_voice_sample" { return maker_preview::voice_sample(root,path,&r); }
  if text(&r,"action")?=="maker_character_load" { return character_load::request(root,&r); }
  // **`in_place` 的白名单，由码强制。**

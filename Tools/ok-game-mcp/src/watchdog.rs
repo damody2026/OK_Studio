@@ -67,6 +67,17 @@ fn answers(root: &Path, pid: u32) -> bool {
     crate::game::http(port, "/health", None, Duration::from_secs_f64(secs("health", 3.0)), String::new).is_ok()
 }
 
+/// A game started less than three minutes ago that answers nothing is still starting: waits until it answers. False: it is
+/// older than that, or gone, or never did.
+pub fn wait_started(root: &Path, pid: u32) -> bool {
+    let age = || powershell(&format!("[int]((Get-Date)-(Get-Process -Id {pid} -ErrorAction Stop).StartTime).TotalSeconds")).ok().and_then(|s| s.parse::<u64>().ok());
+    while pid != 0 && age().is_some_and(|s| s < 180) {
+        if answers(root, pid) { return true; }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    false
+}
+
 /// What to do when a wait ran out. Returns the sentence to put in the error: whether the game was ended, and where its
 /// log and crash dump are. `pid` is the game the call was acting on, 0 when it could not be told.
 pub fn timed_out(root: &Path, pid: u32, waited: f64, what: &str) -> String {

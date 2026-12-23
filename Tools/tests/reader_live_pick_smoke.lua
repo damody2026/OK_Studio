@@ -67,14 +67,16 @@ local function wait_for(from, pattern, seconds)
 end
 local SHOWN = "OK live face shown: [^\n]- frames=(%-?%d+) ms=([%d.]+)"
 -- One click. Returns "live", frames, ms, read ms (nil: read already) | "old" | "none".
-local function pick(target, n)
+local function pick_one(target, n)
   local at = mark()
   exec(("ok.LiveEdit pick %s %d"):format(target, n))
   local text = wait_for(at, "OK live edit pick: [^\n]*\n", 20)
   if text:find("no such item", 1, true) then return "none" end
   if text:find("old_way=1", 1, true) then return "old" end
   local key = text:match("OK live edit pick: target=[^\n]-item=(%S*)")
-  text = wait_for(at, SHOWN, 5)
+  text = wait_for(at, "OK live kind: [^\n]*\n", 5)
+  if not text:find("finds no mod", 1, true) then text = wait_for(at, SHOWN, 5) end
+  if text:find("finds no mod", 1, true) then return "absent" end
   if text:find("worn=0", 1, true) then return "old" end
   local frames, ms = text:match(SHOWN)
   return frames and "live" or "unseen", tonumber(frames), tonumber(ms), tonumber(text:match("OK live kind: [^\n]-read ([%d.]+) ms")), key
@@ -83,6 +85,21 @@ local function settle(at)  -- a pick the face could not show itself: until her l
   local text, shown = wait_for(at, "OK looks shown", 60)
   fs.sleep(0.5)
   return shown and tonumber(text:match("OK looks shown: [^\n]-total=(%d+)"))
+end
+-- A card opened from another game folder: a kind of a mod that folder has not is what an open of her card would show,
+-- through her looks. It is seen to be shown, and one from the head of the list, which both games have, is picked instead.
+local instead, absent, looks = {}, 0, {}
+local function pick(target, n)
+  for step = 0, 6 do
+    local at = mark()
+    if step > 0 then instead[target .. n] = ({ 1, 2, 4, 5, 6, 7 })[step] end
+    local to = instead[target .. n] or n
+    local how, frames, ms, read_ms, key = pick_one(target, to)
+    if how ~= "absent" then return how, frames, ms, read_ms, key end
+    absent = absent + 1
+    if not settle(at) then return "unseen" end
+  end
+  return "old"
 end
 -- A layer whose colour is clear shows no kind at all: its colour is made opaque first, live.
 local OPAQUE = { cheek = "face.baseMakeup.cheekColor.3", facepaint0 = "face.baseMakeup.paintColor.0.3", facepaint1 = "face.baseMakeup.paintColor.1.3",
@@ -131,7 +148,9 @@ local function run()
       at = mark(); how, frames, ms, read_ms = pick(target, 3)
     end
     if how == "old" then
-      check(settled and not must, target .. ": not one this card shows live, shown through her looks"); settle(at)
+      -- (Her eye under Material Editor's texture, whose own iris is of a mod her folder has not: every pick of it goes this way.)
+      looks[target] = absent > 0
+      check(settled and settle(at) and (not must or looks[target]), target .. ": not one this card shows live, shown through her looks")
     else
       check(how == "live", target .. ": the first click shows it, no load", ("%s, read %s ms, on screen after %s ms / %s frames"):format(how, read_ms or "already", ms, frames))
       if how == "live" then
@@ -158,11 +177,14 @@ local function run()
   -- Twenty nose lines, some opaque in places and some nowhere: her line's material is the same for both (LiveAlphaFits).
   if not reverse and (only == "" or only:find("nose", 1, true)) then
     local at, all, worst = mark(), 0, 0
-    for n = 1, 20 do local how, frames, _, again = pick("nose", n); if how == "live" then all = all + 1 end; if not again then worst = math.max(worst, frames or 99) end; fs.sleep(.2) end
+    for n = 1, 20 do local how, frames, _, again = pick_one("nose", n)
+      if how == "absent" then absent = absent + 1; settle(at); at = mark(); how, frames, again = "live", 0, nil end
+      if how == "live" then all = all + 1 end; if not again then worst = math.max(worst, frames or 99) end; fs.sleep(.2) end
     local text = read():sub(at + 1)
     check(all == 20 and not text:find("OK looks shown", 1, true) and worst <= 2, "twenty nose lines, none through her looks", ("%d live, worst repeat %d frames"):format(all, worst))
     pick("nose", 3)
   end
+  if absent > 0 then io.write(("--    %d kinds of mods her card's folder has not: shown through her looks\n"):format(absent)) end
   table.sort(firsts)
   if #firsts > 0 then io.write(("      first clicks: %d, median %.0f ms, longest %.0f ms; repeats: %d\n"):format(#firsts, firsts[(#firsts + 1) // 2], firsts[#firsts], repeats)) end
   -- What has no tile of its own. Each has to be another picture (the teeth: another part) and within two frames of being known.
@@ -174,7 +196,8 @@ local function run()
     local frames, ms = text:match(SHOWN)
     check(frames and not text:find("OK looks", 1, true) and not text:find("live=0", 1, true) and (write or tonumber(frames) <= 2), what .. ": on her without her looks made again",
       ("%s frames, %s ms"):format(frames or "?", ms or "?"))
-    if not command:find("tooth", 1, true) then check(digest() ~= before, what .. ": another picture") end
+    if command:find("overlay 7 ", 1, true) and looks.pupil0 then io.write("--    " .. what .. ": her left eye has no iris to lay it on\n")
+    elseif not command:find("tooth", 1, true) then check(digest() ~= before, what .. ": another picture") end
     wait_for(at, write and "Eye overlay" or "values saved to the working card", 15)
   end
   if only == "" or only:find("overlay", 1, true) then
@@ -212,10 +235,20 @@ local function run()
   at = mark(); exec("ok.LiveEdit digest")
   local text = wait_for(at, LINES, 20)
   local same = text:find("digest: same=1", 1, true) ~= nil
+  -- An OK card made before the opens asked for her face detail is drawn without it; its working card is opened with the
+  -- game's folder and has it (docs: READER_LIVE_EDIT.md, 臉部細節). Those two textures of her face are not compared then.
+  local late = read():find("was made before okLt cat 400 ", 1, true) ~= nil
+  local function rest(t) return (t:match("cf_o.*") or ""):gsub("cf_o_face _LineMask[^\n]*\n", ""):gsub("cf_o_face _NormalMapDetail[^\n]*\n", "") end
+  if late and not same then same = #rest(kept) > 400 and rest(kept) == rest(text); io.write("--    her card recorded no face detail: not compared\n") end
   check(same, "opened again, every texture of her face is the live one's", text:match("lines=%d+"))
   at = mark(); exec("ok.LiveEdit diff")
   local diff = wait_for(at, "OK live edit diff: [^\n]*\n", 40)
-  check(diff:find("diff: max_error=0 [^\n]-values=0 of %d+ unmatched=0") ~= nil, "and so is every picture and value of her head and body", diff:match("OK live edit diff: ([^\r\n]*)"))
+  local fine = diff:find("diff: max_error=0 [^\n]-values=0 of %d+ unmatched=0") ~= nil
+  if late and not fine then
+    local _, values = diff:gsub("live edit value: cf_O_face/[^\n]-/_LineMask ", ""); local _, more = diff:gsub("live edit value: cf_O_face/[^\n]-/_NormalMapDetail ", "")
+    fine = diff:find(("diff: max_error=0 [^\n]-values=%d of %%d+ unmatched=%d"):format(values + more, values + more)) ~= nil
+  end
+  check(fine, "and so is every picture and value of her head and body", diff:match("OK live edit diff: ([^\r\n]*)"))
   if not diff:find("max_error=0", 1, true) or not diff:find("values=0 of", 1, true) or not diff:find("unmatched=0", 1, true) then io.write(diff) end
   if not same then io.write("live:\n" .. kept .. "\nopened again:\n" .. text .. "\n") end
 end

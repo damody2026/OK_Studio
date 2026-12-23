@@ -169,7 +169,7 @@ local function main()
   -- `reader_call state` already said busy:false, so that flag is not enough to know when to press the shutter.
   local function screen_busy()
     local t = call("ui_exec", { command = "ok.ReaderScreen state" })
-    local b = t:match("busy=(.-) notice=")
+    local b = t:match("busy=(.-) looks=%d+ notice=") or t:match("busy=(.-) notice=") -- `looks=` stands between since 2026-12-23
     if not b then return "unreadable: " .. t:gsub("%s+", " "):sub(1, 120) end -- never read as idle
     if b == "-" then return nil end
     return b
