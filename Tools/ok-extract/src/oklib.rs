@@ -4077,6 +4077,13 @@ fn make_ok_card_for_outfit(lib: &Path, game: &Path, card: &Path, outfit: i32) ->
             store: store.pack.read().unwrap().clone(), identity: view.clone(), mods_identity: view,
             fallback_used: AtomicBool::new(false), pool: std::sync::OnceLock::new(), tree: None, tree_identity: String::new(), strict: Some(strict.clone()) };
         let mount = mount_scope(scope);
+        // OK_GUID_DOUBLES=1: every GUID two or more archives declare, for which this conversion would take another archive than
+        // the installation has it (`modsindex::guid_doubles`), whether this card names it or not.
+        if std::env::var_os("OK_GUID_DOUBLES").is_some() {
+            for (guid, right, taken, now) in crate::modsindex::guid_doubles(&lib.join("mods")) {
+                eprintln!("OKDOUBLE\t{guid}\t{}\t{}\t{}", right.display(), taken.map_or("-".into(), |p| p.display().to_string()), now.map_or("-".into(), |p| p.display().to_string()));
+            }
+        }
         let mut first = None;
         let mut failed = Vec::new();
         let read_only = std::env::var("OK_CONVERT_READ_ONLY").as_deref() == Ok("1");

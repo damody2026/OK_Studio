@@ -97,11 +97,15 @@ pub struct Gap {
 /// without asking). An archive **on this machine** declares the slot and the part is still not drawn: ours
 /// (`OurBug`). One declares it but is not here: the mod is missing. None declares it: a version difference for
 /// a named mod, a bare number nobody answers otherwise. No index at all: still `Unknown`, never a guess.
-fn reason_from_index(mods: &Path, category: i32, id: i32, named: bool) -> GapReason {
+///
+/// A named mod is asked for by its own name: authors reuse each other's numbers, and `Jeanne_Alter_Cetol`'s 1.1.0 lacking
+/// seven items of a card made for 1.2 was called our bug, because six other mods carry the same number (2026-12-24).
+fn reason_from_index(mods: &Path, category: i32, id: i32, guid: &str) -> GapReason {
+    let named = !guid.trim().is_empty();
     let Some(db) = crate::modsindex::for_tree(mods).or_else(crate::modsindex::active) else {
         return GapReason::Unknown;
     };
-    match db.slot_archive(category, id) {
+    match db.slot_archive(category, id, guid.trim()) {
         Some((_, rel)) => {
             // **Anchor `rel` on the folder the index was built from**, not on the `game` this was called with:
             // the reader's own open hands the *library* in there, so `mods` was `base_v1/mods` while the index had
@@ -157,7 +161,7 @@ pub fn classify_reasons(game: &Path, gaps: &mut [Gap], mods_catalog: &ChaListCat
             // line. The index (`mods_index.db`, the installation's or the library's) is not the card's recorded
             // answers, so asking it adds no question to an OK card -- that is the rule this whole function is
             // built around. It changes only the sentence, never which parts are drawn.
-            g.reason = reason_from_index(&mods, g.category, g.id, named);
+            g.reason = reason_from_index(&mods, g.category, g.id, &g.guid);
             continue;
         };
         g.reason = if row.is_none() {
