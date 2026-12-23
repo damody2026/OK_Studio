@@ -530,6 +530,12 @@ mod tests {
                     let blend = found.iter().any(|(a, b)| live.parts[*a].blend != now.parts[*b].blend);
                     let names: Vec<_> = found.iter().map(|(i, _)| live.parts[*i].name.clone()).collect();
                     if !reverse { take(&mut live, &now, &found); }
+                    // A renderer of hers that is turned off stays, marked, and the reader puts it away (KKPreviewPlainLooks.cpp).
+                    let off = edit["kind"] == "renderer" && edit["value"] == false;
+                    if off && !reverse {
+                        let marked = live.parts.iter().filter(|p| p.source_material.as_ref().and_then(|m| m.float(crate::material_editor::TURNED_OFF)) == Some(0.)).count();
+                        assert!(marked > 0, "{what}: nothing is marked as turned off");
+                    }
                     let left = changes(&live, &mut open(&scratch, false), Asked::Her);
                     println!("MATERIAL {what}: {names:?} blend {blend}, left {left:?}");
                     blends += usize::from(blend); moved += usize::from(!found.is_empty()); wrong += usize::from(left != Ok(Vec::new()));

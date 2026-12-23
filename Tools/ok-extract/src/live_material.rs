@@ -30,6 +30,39 @@ pub unsafe extern "C" fn ok_session_live_material_parts(s: *const OkSession, nam
     found.len() as i32
 }
 
+/// The parts of her drawn by the renderer the page calls `name`.
+fn drawn_by(all: &[crate::session::SessionPart], name: &str) -> Vec<usize> {
+    all.iter().enumerate().filter(|(_, p)| crate::material_editor::me_object_type(&p.role) == Some(4) && p.source_renderer_names.iter().any(|n| n.eq_ignore_ascii_case(name))).map(|(i, _)| i).collect()
+}
+/// As `ok_session_live_material_parts`, by renderer.
+#[no_mangle]
+pub unsafe extern "C" fn ok_session_live_renderer_parts(s: *const OkSession, name: *const std::ffi::c_char, out: *mut i32, cap: i32) -> i32 {
+    let Some(s) = s.as_ref() else { return 0 };
+    if name.is_null() || out.is_null() { return 0; }
+    let found = drawn_by(&s.parts, &std::ffi::CStr::from_ptr(name).to_string_lossy());
+    for (k, i) in found.iter().take(cap.max(0) as usize).enumerate() { *out.add(k) = *i as i32; }
+    found.len() as i32
+}
+
+/// What each normal of `part` moves by from how its mesh was built to `to`.
+fn turned(part: &crate::session::SessionPart, to: &[[f32; 3]]) -> Option<Vec<[f32; 3]>> {
+    (to.len() == part.rest_normals.len()).then(|| to.iter().zip(&part.rest_normals).map(|(a, b)| [a[0] - b[0], a[1] - b[1], a[2] - b[2]]).collect())
+}
+/// Her part's normals with Material Editor's "recalculate normals", as moves of the mesh it was built with: worked out here
+/// (`now` null) or taken from the part `at` of her looks as the card has them now. `out`: 3 floats a vertex. How many vertices;
+/// 0: they do not fit.
+#[no_mangle]
+pub unsafe extern "C" fn ok_session_live_normals(live: *const OkSession, part: i32, now: *const OkSession, at: i32, out: *mut f32, cap: i32) -> i32 {
+    let Some(p) = live.as_ref().and_then(|s| s.parts.get(part as usize)) else { return 0 };
+    let moves = match now.as_ref() {
+        Some(now) => now.parts.get(at as usize).and_then(|n| turned(p, &n.rest_normals)),
+        None => turned(p, &crate::pregnancy::recalculate_normals(&p.rest_positions, &p.indices, &p.rest_normals)),
+    };
+    let Some(moves) = moves else { return 0 };
+    if !out.is_null() && cap as usize >= moves.len() * 3 { for (k, v) in moves.iter().flatten().enumerate() { *out.add(k) = *v; } }
+    moves.len() as i32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

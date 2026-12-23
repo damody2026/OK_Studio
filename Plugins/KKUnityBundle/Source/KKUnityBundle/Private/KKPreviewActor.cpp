@@ -5848,6 +5848,7 @@ void AKKPreviewActor::ApplyTears(){
   OkMeshView V{};if(!Session.PartAt(Index,V))break;const int32 Level=OKTearLevel(V.name);if(Level==0&&!OKDoubleTooth(V.name))break;
   const bool bShown=TearsLevel<0||Level==0?bool(V.render_visible):Level==TearsLevel;
   if(C->bHiddenInGame==bShown)C->SetHiddenInGame(!bShown);break;}
+ KeepPutAway();
 }
 
 bool AKKPreviewActor::ApplyHairDeckToSession(FString* OutReport)
@@ -8141,6 +8142,7 @@ UTexture* AKKPreviewActor::WornBodyMask(int32 TopState)
 bool AKKPreviewActor::BeginWardrobeStage(FOkSession& Donor,FString& Error)
 {
  check(IsInGameThread());
+ if(bLooksPlain)CancelLooks();
  if(WardrobeStage){Error=TEXT("Clothes are already changing");return false;}
  if(!bSessionLoadComplete||!SessionLoadState||!Session.IsOpen()||!Donor.IsOpen()){Error=TEXT("Preview is not ready for a change of clothes");return false;}
  auto W=MakeShared<FWardrobeStage>();W->Donor=&Donor;W->Offset=Session.WardrobeFirst();W->Ramp=ToonRampTex;W->SeenHead=SessionLoadSeenHead;
@@ -8203,7 +8205,13 @@ bool AKKPreviewActor::BeginHead(TSharedPtr<FOkSession,ESPMode::ThreadSafe> Now,F
  WardrobeStage->Offset=Session.PartCount();WardrobeStage->SeenHead.Reset();WardrobeStage->Depth.Reset();
  LooksNow=Now;bLooksHead=true;return true;
 }
-void AKKPreviewActor::CancelLooks(){if(LooksNow){CancelWardrobeStage();LooksNow.Reset();LooksIndices.Reset();bLooksHead=false;}}
+bool AKKPreviewActor::BeginPlainLooks(TSharedPtr<FOkSession,ESPMode::ThreadSafe> Now,const TArray<int32>& Indices,FString& Error)
+{
+ if(WardrobeStage){Error=TEXT("something else is being staged");return false;}
+ if(!BeginLooks(Now,Indices,Error))return false;
+ bLooksPlain=true;return true;
+}
+void AKKPreviewActor::CancelLooks(){if(LooksNow){CancelWardrobeStage();LooksNow.Reset();LooksIndices.Reset();bLooksHead=false;}bLooksPlain=false;}
 int32 AKKPreviewActor::ContinueLooks(FString& Error,double Budget)
 {
  if(!LooksNow||!WardrobeStage){Error=TEXT("No looks are staged");return -1;}
@@ -8229,17 +8237,19 @@ static FString OKLookSlot(const UMeshComponent* Mesh,int32 Slot,const TArray<FKK
  const bool bDepth=Mesh->bRenderInDepthPass&&!Mesh->bRenderInMainPass;
  return FString::Printf(TEXT("%d%d%d/%d"),bMorph,bOutline,bDepth,Slot);
 }
-// The values of `From` where they differ, in `To` (one parent for both). Not what follows the scene, her gaze or her clothes.
+// Not what follows the scene, her gaze or her clothes.
+static bool OKLookIsHers(const FName& Name)
+{
+ const FString N=Name.ToString();
+ return !N.StartsWith(TEXT("_AlphaMask"))&&!N.StartsWith(TEXT("_alpha_a"))&&!N.StartsWith(TEXT("_alpha_b"))&&!N.StartsWith(TEXT("_MainTex_ST"))
+  &&!N.StartsWith(TEXT("_World"))&&!N.StartsWith(TEXT("_Light"))&&!N.StartsWith(TEXT("__"))&&!N.Contains(TEXT("Shadow"))&&N!=TEXT("_RampG");
+}
+// The values of `From` where they differ, in `To` (one parent for both).
 static FString GOKLooksMoved,GOKLooksPictures;	// the last take's: which properties (the first few), and which pictures
 static int32 OKCopyLooks(UMaterialInstanceDynamic* To,UMaterialInstanceDynamic* From,TSet<UTexture2D*>& Were)
 {
  if(!To||!From||To==From)return 0;
- const auto Hers=[](const FName& Name)
- {
-  const FString N=Name.ToString();
-  return !N.StartsWith(TEXT("_AlphaMask"))&&!N.StartsWith(TEXT("_alpha_a"))&&!N.StartsWith(TEXT("_alpha_b"))&&!N.StartsWith(TEXT("_MainTex_ST"))
-   &&!N.StartsWith(TEXT("_World"))&&!N.StartsWith(TEXT("_Light"))&&!N.StartsWith(TEXT("__"))&&!N.Contains(TEXT("Shadow"))&&N!=TEXT("_RampG");
- };
+ const auto& Hers=OKLookIsHers;
  int32 Moved=0;TArray<FMaterialParameterInfo> Infos;TArray<FGuid> Ids;
  const auto Say=[](const FName& Name,const FString& Was,const FString& Now){if(GOKLooksMoved.Len()<300)GOKLooksMoved+=FString::Printf(TEXT(" %s=%s->%s"),*Name.ToString(),*Was,*Now);};
  const auto Short=[](const FLinearColor& C){return FString::Printf(TEXT("%.4g,%.4g,%.4g,%.4g"),C.R,C.G,C.B,C.A);};
@@ -8283,6 +8293,7 @@ void AKKPreviewActor::LetGoTextures(TSet<UTexture2D*>& Were)
  for(const FKKLoadedPart& Part:Parts){OKTexturesOf(Part.SurfaceMat,Used);Used.Add(Part.Texture);Used.Add(Part.Overtex);Used.Add(Part.Overtex2);}
  for(UTexture2D* T:WornTextures)Used.Add(T);
  for(const auto& Mask:WornBodyMasks)Used.Add(Mask.Value);
+ for(UTexture* T:PlainPictures)if(auto* Own=Cast<UTexture2D>(T))Used.Add(Own);
  int32 Gone=0;
  for(UTexture2D* T:Were)if(T&&T!=ToonRampTex&&!Used.Contains(T)&&LoadedTextures.Remove(T)>0){T->RemoveFromRoot();++Gone;}
  if(Gone)UE_LOG(LogTemp,Verbose,TEXT("OK looks: %d textures let go"),Gone);
@@ -8366,6 +8377,8 @@ bool AKKPreviewActor::TakeStagedHead(FString& Error)
  SetEyeGaze(EyeGazeAsked[0],EyeGazeAsked[1],EyeGazeAsked[2]);
  ApplyMouth();ApplyGenitalVisibility();ApplyTears();
  if(!MaterialOverrides.IsEmpty())ApplyMaterialOverrides();
+ ReadRendererModes(nullptr,First,0);
+ ForgetPlainLooks();	// hers are other materials now
  LetGoTextures(Were);
  UE_LOG(LogTemp,Display,TEXT("OK head taken: gone=%d added=%d components=%d ms=%.1f (session %.1f, old head away %.1f, new head on %.1f, shape %.1f, mouth pose %.1f, display %.1f, rest %.1f)"),Numbers.Num(),Added,W.Staged.Num(),
   (FPlatformTime::Seconds()-Begin)*1000.,(AfterSession-Begin)*1000.,(AfterRetire-AfterSession)*1000.,(AfterInstall-AfterRetire)*1000.,
@@ -8422,6 +8435,29 @@ bool AKKPreviewActor::TakeStagedLooks(FString& Error)
  for(const auto& One:Staged)if(!Shown.Contains(One.Key)){Error=FString::Printf(TEXT("part %d is not in her model"),One.Key);return false;}
  for(const auto& One:Unplaced)for(const FString& Where:One.Value){Error=FString::Printf(TEXT("part %d has no %s in her model"),One.Key,*Where);return false;}
  if(Moves.IsEmpty()&&W.Parts.Num()){Error=TEXT("none of her surfaces takes the new looks");return false;}
+ if(bLooksPlain)
+ {
+  const double Begin=FPlatformTime::Seconds();
+  ForgetPlainLooks();NotePlainAsShown();
+  const auto Not=[](const FName& Name){return !OKLookIsHers(Name);};
+  for(const FMove& Move:Moves)if(Move.To->Parent==Move.From->Parent)NotePlain(Move.To,Move.From,Not);else PlainLooks.Remove(Move.To);
+  for(int32 K=0;K<LooksIndices.Num();++K)
+  {
+   const int32 Index=LooksIndices[K];
+   if(W.Cooked.IsValidIndex(K)&&CookedRoleMaterials.IsValidIndex(Index)&&W.Cooked[K]&&CookedRoleMaterials[Index]&&W.Cooked[K]->Parent==CookedRoleMaterials[Index]->Parent)NotePlain(CookedRoleMaterials[Index],W.Cooked[K],Not);
+   if(W.Outlines.IsValidIndex(K)&&CookedRoleOutlines.IsValidIndex(Index)&&W.Outlines[K]&&CookedRoleOutlines[Index]&&W.Outlines[K]->Parent==CookedRoleOutlines[Index]->Parent)NotePlain(CookedRoleOutlines[Index],W.Outlines[K],Not);
+  }
+  // Hers are in PlainPictures too; only what would be thrown away with the stage costs anything.
+  int64 Bytes=0;int32 Kept=0;const int64 Most=OKRuntimeLowMemory()?48ll<<20:256ll<<20;
+  for(UTexture2D* T:W.Textures)if(T&&PlainPictures.Contains(T)&&!LoadedTextures.Contains(T))
+  {
+   const int64 Own=int64(T->CalcTextureMemorySizeEnum(TMC_AllMips));
+   if(Bytes+Own>Most){PlainPictures.Remove(T);for(auto& Look:PlainLooks)for(auto It=Look.Value.Pictures.CreateIterator();It;++It)if(It.Value()==T)It.RemoveCurrent();continue;}
+   Bytes+=Own;++Kept;LoadedTextures.Add(T);
+  }
+  UE_LOG(LogTemp,Display,TEXT("OK plain looks: ready parts=%d materials=%d pictures=%d kept=%d (%.1f MB) ms=%.1f"),LooksIndices.Num(),PlainLooks.Num(),PlainPictures.Num(),Kept,Bytes/1048576.,(FPlatformTime::Seconds()-Begin)*1000.);
+  return true;
+ }
  int32 Values=0,Replaced=0;TSet<UTexture2D*> Were;GOKLooksMoved.Reset();GOKLooksPictures.Reset();
  // How a material keeps a value is its program's; what could not be told may be told now.
  for(auto It=LiveMaterialHeld.CreateIterator();It;++It)if(!It.Value()||!It.Key().Key.IsValid())It.RemoveCurrent();
@@ -8456,12 +8492,14 @@ bool AKKPreviewActor::TakeStagedLooks(FString& Error)
  }
  for(UTexture2D* Texture:W.Textures)if(Texture)LoadedTextures.AddUnique(Texture);
  ForegroundFaceMaterials.RemoveAll([](const auto& M){return !M.IsValid();});ForegroundSeenComponents=-1;
+ for(int32 K=0;K<LooksIndices.Num();++K)ReadRendererModes(LooksNow.Get(),LooksIndices[K],K);
  Session.TakeLooks(*LooksNow,LooksIndices);
  // The makeup sliders go on from the new card; what her eyes were before a scene dulled them is hers no more.
  LiveFace.Reset();ForgetOtherLiveBody();EyeHighlightBase.Reset();EyeIrisBase.Reset();
  SetEyeGaze(EyeGazeAsked[0],EyeGazeAsked[1],EyeGazeAsked[2]);
  ApplyTears();ApplyMouth();
  if(!MaterialOverrides.IsEmpty())ApplyMaterialOverrides();
+ if(Replaced)ForgetPlainLooks();
  LetGoTextures(Were);
  UE_LOG(LogTemp,Display,TEXT("OK looks taken: parts=%d materials=%d values=%d replaced=%d geometry_rebuilt=0 pictures:%s moved:%s"),LooksIndices.Num(),Moves.Num(),Values,Replaced,*GOKLooksPictures,*GOKLooksMoved);
  return true;
@@ -8877,6 +8915,8 @@ bool AKKPreviewActor::LoadSessionBatch(FString& OutError, int32 PartLimit, bool 
 		OKSetPreviewLoadProfiling(false);
 	}
 	bSessionLoadComplete = true;
+	PlainLooks.Reset();PlainPictures.Reset();PutAwayComponents.Reset();
+	ReadRendererModes(nullptr,0,0);
 	{
 		int64 ReleasedBytes = 0;
 		const int32 Released = OKReleaseStaleRecentRuntimeTextures(&ReleasedBytes);
@@ -11635,6 +11675,7 @@ void AKKPreviewActor::ApplyGenitalVisibility()
 		Prim->SetVisibility(bGenitalVisible, true);
 		Prim->SetHiddenInGame(!bGenitalVisible);
 	}
+	KeepPutAway();
 }
 
 void AKKPreviewActor::CloseVaginaOpening()
@@ -11899,6 +11940,7 @@ void AKKPreviewActor::ApplyMouth()
             if (Slot.Comp) { Slot.Comp->SetVisibility(bShow, true); Slot.Comp->SetHiddenInGame(!bShow); }
         }
     }
+    KeepPutAway();
 }
 
 

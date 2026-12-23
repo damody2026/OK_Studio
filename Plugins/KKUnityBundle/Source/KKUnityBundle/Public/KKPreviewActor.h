@@ -244,7 +244,7 @@ public:
  int32 ContinueWardrobeStage(FString& Error,double Budget);
  bool CommitWardrobeStage(FString& Error);
  void CancelWardrobeStage();
- bool IsWardrobeStaging() const {return WardrobeStage.IsValid();}
+ bool IsWardrobeStaging() const {return WardrobeStage.IsValid()&&!bLooksPlain;}	// (what is only noted gives way)
  // A face or body setting without the model loaded again (Docs/READER_LIVE_EDIT.md): `Now` is her changed parts alone
  // (FOkSession::OpenLooks, LookChanges). Their materials are built as a load builds them, beside her and a few
  // milliseconds a frame; what differs goes into the materials she is drawn with. 1 done, 0 later, -1 she has to be loaded.
@@ -334,6 +334,28 @@ public:
 	// A number or colour of her Material Editor page (KKPreviewLiveMaterial.cpp): in how many of her materials it is now; 0: none
 	// uses it; -1: only an open says how it looks.
 	int32 SetLiveMaterial(const FString& Material,const FString& Property,const FLinearColor& Value,bool bColor);
+	// KKPreviewPlainLooks.cpp. What her materials hold with none of the card's Material Editor rows of hers: her looks opened
+	// without them are staged as an edit's are, but noted instead of put on (ContinueLooks). Then a reset, or a picture cleared, is
+	// that value put back (as SetLiveMaterial answers). SetLiveRenderer: Mode as Material Editor's renderer property.
+	bool BeginPlainLooks(TSharedPtr<FOkSession,ESPMode::ThreadSafe> Now,const TArray<int32>& Indices,FString& Error);
+	void NotePlainAsShown();
+	void ForgetPlainLooks();
+	bool HasPlainLooks() const {return !PlainLooks.IsEmpty();}
+	bool IsNotingPlain() const {return bLooksPlain;}
+	int32 ResetLiveMaterial(const FString& Material,const FString& Property);
+	int32 SetLiveRenderer(const FString& Renderer,int32 Mode,int32 Value);
+private:
+	struct FPlainLook{TMap<FName,FLinearColor> Vectors;TMap<FName,float> Scalars;TMap<FName,TWeakObjectPtr<UTexture>> Pictures;TWeakObjectPtr<UMaterialInterface> Parent;};
+	TMap<TWeakObjectPtr<UMaterialInstanceDynamic>,FPlainLook> PlainLooks;
+	UPROPERTY() TArray<TObjectPtr<UTexture>> PlainPictures;
+	bool bLooksPlain=false;
+	void NotePlain(UMaterialInstanceDynamic* Hers,const UMaterialInstanceDynamic* From,TFunctionRef<bool(const FName&)> Not);
+	TSet<int32> PutAwayParts,TurnedParts,BuiltTurned;TSet<TWeakObjectPtr<UPrimitiveComponent>> PutAwayComponents;
+	void PutAway(int32 Part,bool bAway);
+	void KeepPutAway();
+	bool TurnNormals(int32 Part,const FOkSession* Now,int32 At);
+	void ReadRendererModes(const FOkSession* Now,int32 Part,int32 At);
+public:
 	TMap<TPair<TWeakObjectPtr<UMaterialInstanceDynamic>,FName>,uint8> LiveMaterialHeld;	// how each keeps its value; found out anew after her looks were taken
 	bool LiveHairFailed() const;
 	void TickLiveHair();

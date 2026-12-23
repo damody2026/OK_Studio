@@ -14,6 +14,7 @@
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/Paths.h"
+#include "UObject/UObjectIterator.h"
 
 void OKBackgroundWorkerPriority();
 static TAutoConsoleVariable<int32> CVarLooks(TEXT("ok.Looks"),1,TEXT("0: a kind, preset or switch of her face or body loads the model again (what the smoke test must notice)"));
@@ -95,7 +96,23 @@ bool UOKCharacterController::IsLooksEdit(const TSharedRef<FJsonObject>& Request,
 	return Known>0;
 }
 
-void UOKCharacterController::ShowEditedLooks(const FString& Before,int32 Scope,bool bMaterials)
+// Shader keywords nothing of her is drawn by. The skin, eye and lash programs of the game and of xukmi's Vanilla Plus are one
+// compiled program each, whatever these say (Docs/READER_LIVE_EDIT.md lists what was looked at): the card keeps them, the picture
+// does not follow. The ones below are read by the open.
+bool OKKeywordsUnseen(const TArray<TSharedPtr<FJsonValue>>& Changes)
+{
+	static const TSet<FString> Seen={TEXT("OUTLINE_ON"),TEXT("ALPHABLEND_ON"),TEXT("ALPHAPREMULTIPLY_ON"),TEXT("ALPHATEST_ON"),TEXT("EMISSION"),TEXT("NORMALMAP"),TEXT("METALLICGLOSSMAP"),TEXT("DETAIL_MULX2"),TEXT("OLDHAIR_ON"),TEXT("REVERSECOLOR01_ON")};
+	for(const auto& Value:Changes)
+	{
+		const auto Edit=Value->AsObject();FString Kind,Property;
+		if(!Edit||!Edit->TryGetStringField(TEXT("kind"),Kind)||Kind!=TEXT("keyword")||!Edit->TryGetStringField(TEXT("property"),Property))return false;
+		Property=Property.ToUpper();while(Property.RemoveFromStart(TEXT("_"))){}
+		if(Seen.Contains(Property)||Property.StartsWith(TEXT("COLORMASKUSE")))return false;
+	}
+	return Changes.Num()>0;
+}
+
+void UOKCharacterController::ShowEditedLooks(const FString& Before,int32 Scope,bool bMaterials,bool bUnseen)
 {
 	check(IsInGameThread());
 	const bool bHers=Entries.IsValidIndex(SelectedIndex)&&IsValid(PreviewActor)&&PreviewActor->Session.IsOpen()&&PreviewActor->IsSessionLoadComplete()
@@ -111,8 +128,17 @@ void UOKCharacterController::ShowEditedLooks(const FString& Before,int32 Scope,b
 	for(FString* Of:{&PreviewCardPath,&PropertySource,&AppearanceCatalogPath,&TextureSource,&MaterialCatalogCard,&EyeOverlayCard,
 		&EditorUnknownPluginSectionsCard})if(*Of==Before)*Of=Output;
 	PreviewResourceSignature.Empty();
+	if(bUnseen)
+	{
+		// She is as she was. (Looks still being made are of the card before, which differs in nothing drawn: they come as they would.)
+		MaterialWriting.RemoveAll([](const FMaterialWriting& One){return One.Serial==INDEX_NONE;});
+		UE_LOG(LogTemp,Display,TEXT("OK looks shown: parts=0 total=0 ms, a keyword nothing is drawn by: in the card only"));
+		if(bMaterials)ReadMaterialCatalogAgain();
+		return;
+	}
 	ResetClothingPreviews();	// the outfits warmed ahead have her old face
 	PreviewActor->CancelLooks();
+	if(!bMaterials)ForgetPlainLooks(false);
 	const auto Looks=MakeShared<FLooks,ESPMode::ThreadSafe>();
 	Looks->bMaterials=bMaterials;
 	Looks->Actor=PreviewActor;Looks->Serial=++LooksSerial;Looks->Load=LoadGeneration;Looks->Begin=FPlatformTime::Seconds();
@@ -222,6 +248,7 @@ void UOKCharacterController::NoteMaterialBase(const FString& Material,const TSha
 	if(MaterialBaseLoad!=LoadGeneration){MaterialBase.Reset();MaterialBaseLoad=LoadGeneration;}
 	// (Not told by its value: a row can say just what its "original" is.)
 	const auto Now=Field->TryGetField(TEXT("value"));bool bSaved=true;
+	bPlainWanted=true;
 	if(Now&&Field->TryGetBoolField(TEXT("saved"),bSaved)&&!bSaved)MaterialBase.Add(Material+TEXT("/")+Field->GetStringField(TEXT("property")),Now);
 }
 
@@ -229,7 +256,17 @@ bool UOKCharacterController::ShowMaterialEdit(const TSharedPtr<FJsonObject>& Edi
 {
 	FString Kind,Material,Property;double Object=0;
 	if(!Edit||!CVarLiveMaterial.GetValueOnGameThread()||!IsValid(PreviewActor)||!PreviewActor->IsSessionLoadComplete()||!Edit->TryGetStringField(TEXT("kind"),Kind)
-		||!Edit->TryGetStringField(TEXT("material"),Material)||!Edit->TryGetStringField(TEXT("property"),Property)||!Edit->TryGetNumberField(TEXT("object"),Object)||Object!=4)return false;
+		||!Edit->TryGetStringField(TEXT("property"),Property)||!Edit->TryGetNumberField(TEXT("object"),Object)||Object!=4)return false;
+	const bool bReset=Edit->HasField(TEXT("reset"));
+	if(Kind==TEXT("renderer")||Kind==TEXT("renderer_state"))
+	{
+		const auto To=Edit->TryGetField(bReset?TEXT("original"):TEXT("value"));double Mode=0;Edit->TryGetNumberField(TEXT("renderer_property"),Mode);
+		const int32 Value=!To?1:To->Type==EJson::Boolean?int32(To->AsBool()):FMath::RoundToInt(To->AsNumber());	// (one that is only listed as off has no original: on)
+		return PreviewActor->SetLiveRenderer(Property,FMath::RoundToInt(Mode),Value)>=0;
+	}
+	if(!Edit->TryGetStringField(TEXT("material"),Material))return false;
+	if(Kind==TEXT("texture"))return (bReset||Edit->HasField(TEXT("clear")))&&PreviewActor->ResetLiveMaterial(Material,Property)>=0;	// (a new picture is read behind her)
+	if(bReset&&(Kind==TEXT("float")||Kind==TEXT("color"))&&PreviewActor->ResetLiveMaterial(Material,Property)>=0)return true;
 	const auto Value=!Edit->HasField(TEXT("reset"))?Edit->TryGetField(TEXT("value")):MaterialBaseLoad==LoadGeneration?MaterialBase.FindRef(Material+TEXT("/")+Property):nullptr;
 	if(!Value)return false;	// (a reset to what only an open knows)
 	if(Kind==TEXT("float")&&Value->Type==EJson::Number)return PreviewActor->SetLiveMaterial(Material,Property,FLinearColor(Value->AsNumber(),0,0,0),false)>=0;
@@ -254,6 +291,7 @@ FString UOKCharacterController::ApplyMaterialEdit(const TSharedPtr<FJsonObject>&
 	ShowMaterialEdit(Edit);
 	// Only a value put into its own control is on the page already.
 	const FString Kind=Edit->GetStringField(TEXT("kind"));
+	if(Kind==TEXT("shader")||Kind==TEXT("rename")||Kind==TEXT("copy"))ForgetPlainLooks(true);
 	bMaterialPageOld|=Edit->HasField(TEXT("reset"))||(Kind!=TEXT("float")&&Kind!=TEXT("color")&&Kind!=TEXT("queue")&&Kind!=TEXT("keyword")&&Kind!=TEXT("renderer_state"));
 	if(MaterialEdits.IsEmpty()&&!bPropertyBusy&&!bAppearanceBusy&&!bLoadInFlight&&!bAnimationPreparing)
 		return WriteMaterialEdits({Edit});
@@ -269,6 +307,128 @@ FString UOKCharacterController::ApplyMaterialEdit(const TSharedPtr<FJsonObject>&
 	MaterialEdits.Add(Edit);
 	return FString();
 }
+
+void UOKCharacterController::ForgetPlainLooks(bool bWanted)
+{
+	bPlainWanted=bWanted;
+	if(IsValid(PreviewActor)&&(PreviewActor->HasPlainLooks()||PreviewActor->IsNotingPlain())){if(PreviewActor->IsNotingPlain())PreviewActor->CancelLooks();PreviewActor->ForgetPlainLooks();}
+}
+
+void UOKCharacterController::TickPlainLooks()
+{
+	if(!bPlainWanted||!IsValid(PreviewActor))return;
+	const double Now=FPlatformTime::Seconds();
+	if(PreviewActor->IsNotingPlain())
+	{
+		FString Error;
+		if(PreviewActor->ContinueLooks(Error,.003)<0){PlainRefused=LoadGeneration;UE_LOG(LogTemp,Display,TEXT("OK plain looks: none (%s)"),*Error);}
+		return;
+	}
+	// A skin colour moved, a kind picked: what she goes back to is other than was noted.
+	if(HasLiveUnsaved()||bLiveSaving){if(PreviewActor->HasPlainLooks())ForgetPlainLooks(true);PlainAt=Now+.5;return;}
+	if(PreviewActor->HasPlainLooks()||bPlainReading||PlainRefused==LoadGeneration)return;
+	if(bLooksBusy||bLooksWriting||!MaterialEdits.IsEmpty()||MaterialDragging||bPropertyBusy||bAppearanceBusy||bTextureBusy||bLoadInFlight||bAnimationPreparing||bMaterialCatalogBusy
+		||!PreviewActor->IsSessionLoadComplete()||PreviewActor->IsWardrobeStaging()||!Entries.IsValidIndex(SelectedIndex)||PreviewOutfitIndex!=OutfitIndex||!CVarLiveMaterial.GetValueOnGameThread()){PlainAt=Now+.3;return;}
+	if(Now<PlainAt)return;
+	bPlainReading=true;
+	const FString Card=Entries[SelectedIndex].Path,Plain=AppearanceWorkFolder(Card)/(FGuid::NewGuid().ToString(EGuidFormats::Digits)+TEXT(".plain.png"));
+	auto Request=MakeShared<FJsonObject>();
+	Request->SetStringField(TEXT("action"),TEXT("material_ui_plain"));Request->SetStringField(TEXT("card"),Card);Request->SetStringField(TEXT("output"),Plain);Request->SetNumberField(TEXT("outfit"),OutfitIndex);
+	RunAppearanceRequest(Request,[Plain,Serial=LooksSerial,Load=LoadGeneration,Begin=Now](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Error)
+	{
+		// An edit made meanwhile is on her: noted as she is shown, it would be taken for what she goes back to. Once more, later.
+		const auto Still=[Serial,Load](UOKCharacterController* C){return Serial==C->LooksSerial&&Load==C->LoadGeneration&&C->bPlainWanted&&IsValid(C->PreviewActor)&&!C->bLooksBusy&&!C->bLooksWriting&&C->MaterialEdits.IsEmpty()
+			&&!C->MaterialDragging&&!C->HasLiveUnsaved()&&!C->bLiveSaving&&!C->bLoadInFlight&&C->PreviewActor->Session.IsOpen()&&!C->PreviewActor->IsWardrobeStaging();};
+		if(!Data){G->bPlainReading=false;G->PlainRefused=Load;UE_LOG(LogTemp,Display,TEXT("OK plain looks: none (%s)"),*Error);return;}
+		if(Data->HasField(TEXT("nothing"))||!Still(G))
+		{
+			G->bPlainReading=false;
+			if(Data->HasField(TEXT("nothing"))){if(Still(G)){G->PreviewActor->NotePlainAsShown();UE_LOG(LogTemp,Display,TEXT("OK plain looks: ready, the card has none of its own"));}}
+			else IFileManager::Get().Delete(*Plain,false,true,true);
+			return;
+		}
+		const FString Root=G->bIndependentCards?FString():G->OpenedGameRoot;TArray<uint8> Clothes;Clothes.Append(G->LoadedClothesStates,9);
+		Async(EAsyncExecution::Thread,[Weak=TWeakObjectPtr<UOKCharacterController>(G),Plain,Root,Outfit=G->OutfitIndex,Clothes,Still,Load,Begin]()
+		{
+			OKBackgroundWorkerPriority();FOkSession::InitBindings();
+			const auto Made=MakeShared<FOkSession,ESPMode::ThreadSafe>();
+			FString Error;const bool bOpen=Made->OpenLooks(Root,Plain,Outfit,Error,Clothes.GetData(),0);
+			IFileManager::Get().Delete(*Plain,false,true,true);
+			AsyncTask(ENamedThreads::GameThread,[Weak,Made,bOpen,Error,Still,Load,Begin]()
+			{
+				auto* G=Weak.Get();if(!G)return;
+				if(!Still(G)){G->bPlainReading=false;return;}
+				FString Why=Error;TArray<int32> Indices;
+				if(!bOpen||!G->PreviewActor->Session.LookChanges(*Made,0,Indices,Why))
+				{
+					G->bPlainReading=false;
+					if(bOpen&&Why.IsEmpty()){G->PreviewActor->NotePlainAsShown();UE_LOG(LogTemp,Display,TEXT("OK plain looks: ready, nothing of hers differs"));return;}
+					G->PlainRefused=Load;UE_LOG(LogTemp,Display,TEXT("OK plain looks: none (%s)"),*Why);return;
+				}
+				Async(EAsyncExecution::Thread,[Weak,Made,Indices,Still,Load,Begin]()
+				{
+					OKBackgroundWorkerPriority();
+					if(Indices.Num())AKKPreviewActor::PrecacheSessionTextures(*Made,true,true);
+					AsyncTask(ENamedThreads::GameThread,[Weak,Made,Indices,Still,Load,Begin]()
+					{
+						auto* G=Weak.Get();if(!G)return;
+						G->bPlainReading=false;
+						if(!Still(G))return;
+						FString Error;
+						if(Indices.IsEmpty()){G->PreviewActor->NotePlainAsShown();UE_LOG(LogTemp,Display,TEXT("OK plain looks: ready, nothing of hers differs"));}
+						else if(!G->PreviewActor->BeginPlainLooks(Made,Indices,Error)){G->PlainRefused=Load;UE_LOG(LogTemp,Display,TEXT("OK plain looks: none (%s)"),*Error);}
+						UE_LOG(LogTemp,Display,TEXT("OK plain looks: made in %.0f ms"),(FPlatformTime::Seconds()-Begin)*1000.);
+					});
+				});
+			});
+		});
+	},nullptr,true);
+}
+
+// Tests (Tools/tests/reader_looks_smoke.lua --only resets): the page's own way without looking for its controls.
+//   ok.MaterialEdit list                                              her rows, the card's own ones marked
+//   ok.MaterialEdit <kind>|<material>|<property>|<mode>|<value>       value: a number, r,g,b,a, a PNG, or reset
+static FAutoConsoleCommand MaterialEditCmd(TEXT("ok.MaterialEdit"),TEXT("list, or <kind>|<material>|<property>|<renderer mode>|<value or reset>: one setting of the Material Editor page of her face and body (tests)"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+{
+	UOKCharacterController* G=nullptr;
+	for(TObjectIterator<UOKCharacterController> It;It;++It)if(It->HasPreviewCharacter()){G=*It;break;}
+	if(!G||Args.IsEmpty()){UE_LOG(LogTemp,Display,TEXT("OK material edit: no character"));return;}
+	G->LoadMaterialCatalog();
+	const TArray<TSharedPtr<FJsonValue>>* Materials=nullptr;
+	if(!G->EditorMaterialCatalog||!G->EditorMaterialCatalog->TryGetArrayField(TEXT("materials"),Materials)){UE_LOG(LogTemp,Display,TEXT("OK material edit: being read"));return;}
+	TArray<FString> Want;FString::Join(Args,TEXT(" ")).ParseIntoArray(Want,TEXT("|"),false);
+	int32 Rows=0;
+	for(const auto& Value:*Materials)
+	{
+		const auto Material=Value->AsObject();
+		if(!Material||Material->GetIntegerField(TEXT("object"))!=4||Material->GetBoolField(TEXT("shared")))continue;
+		const FString Name=Material->GetStringField(TEXT("name"));
+		for(const auto& Item:Material->GetArrayField(TEXT("fields")))
+		{
+			const auto Field=Item->AsObject();const FString Kind=Field->GetStringField(TEXT("kind")),Property=Field->GetStringField(TEXT("property"));
+			int32 Mode=0;Field->TryGetNumberField(TEXT("renderer_property"),Mode);bool bSaved=false;Field->TryGetBoolField(TEXT("saved"),bSaved);
+			if(Args[0]==TEXT("list"))
+			{
+				if(Kind==TEXT("float")||Kind==TEXT("color"))G->NoteMaterialBase(Name,Field);
+				if(bSaved||Kind.StartsWith(TEXT("renderer"))){++Rows;UE_LOG(LogTemp,Display,TEXT("OK material row: %s|%s|%s|%d saved=%d"),*Kind,*Name,*Property,Mode,bSaved);}
+				continue;
+			}
+			if(Want.Num()!=5||Kind!=Want[0]||Name!=Want[1]||Property!=Want[2]||Mode!=FCString::Atoi(*Want[3]))continue;
+			auto Edit=MakeShared<FJsonObject>(*Field);Edit->SetStringField(TEXT("material"),Name);
+			for(const TCHAR* Key:{TEXT("object"),TEXT("coordinate"),TEXT("slot")})Edit->SetNumberField(Key,Material->GetNumberField(Key));
+			if(Want[4]==TEXT("reset")){Edit->SetBoolField(TEXT("reset"),true);if(Kind==TEXT("texture"))Edit->SetBoolField(TEXT("clear"),true);}
+			else if(Kind==TEXT("texture"))Edit->SetStringField(TEXT("png"),Want[4]);
+			else if(Kind==TEXT("renderer")||Kind==TEXT("keyword"))Edit->SetBoolField(TEXT("value"),Want[4]==TEXT("1"));
+			else if(Kind==TEXT("color")){TArray<FString> C;Want[4].ParseIntoArray(C,TEXT(","));TArray<TSharedPtr<FJsonValue>> All;for(const FString& One:C)All.Add(MakeShared<FJsonValueNumber>(FCString::Atod(*One)));Edit->SetArrayField(TEXT("value"),All);}
+			else Edit->SetNumberField(TEXT("value"),FCString::Atod(*Want[4]));
+			const FString Error=G->ApplyMaterialEdit(Edit);
+			UE_LOG(LogTemp,Display,TEXT("OK material edit: sent %s"),*Error);
+			return;
+		}
+	}
+	UE_LOG(LogTemp,Display,TEXT("OK material edit: %s"),Args[0]==TEXT("list")?*FString::Printf(TEXT("%d rows"),Rows):TEXT("no such row"));
+}));
 
 FString UOKCharacterController::LooksState() const
 {

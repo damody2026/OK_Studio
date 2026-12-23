@@ -234,7 +234,7 @@ public:
  void TickLiveEdit();
 	// The card was written again with a setting of her face or body (`Before`: the card she is shown from): only what it
 	// changes of her is made and put on, behind the picture (OKGalleryLooks.cpp). Where that cannot be, she is loaded.
-	void ShowEditedLooks(const FString& Before,int32 Scope,bool bMaterials=false);	// bMaterials: what the material page lists changed too
+	void ShowEditedLooks(const FString& Before,int32 Scope,bool bMaterials=false,bool bUnseen=false);	// bMaterials: what the material page lists changed too; bUnseen: nothing that is drawn
 	void ReadMaterialCatalogAgain();
 	// One setting of the Material Editor page. While the one before it is still being written or loaded it waits (the newest
 	// value of each setting) instead of being refused.
@@ -249,6 +249,11 @@ public:
 	void NoteMaterialBase(const FString& Material,const TSharedPtr<FJsonObject>& Field);
 	TMap<FString,TSharedPtr<FJsonValue>> MaterialBase;int32 MaterialBaseLoad=INDEX_NONE;
 	FString WriteMaterialEdits(const TArray<TSharedPtr<FJsonObject>>& Edits);
+	// Behind the material page, once: her looks without any Material Editor row of hers, for a reset or a cleared picture to go
+	// back to at once (KKPreviewPlainLooks.cpp). Wanted from the page's building until something else of her is edited.
+	void TickPlainLooks();
+	void ForgetPlainLooks(bool bWanted);
+	bool bPlainWanted=false,bPlainReading=false;double PlainAt=0;int32 PlainRefused=INDEX_NONE;
 	// Being written, or written and her looks with them (Serial) not on her yet.
 	struct FMaterialWriting{TSharedPtr<FJsonObject> Edit;int32 Serial=INDEX_NONE,Load=0;};
 	TArray<FMaterialWriting> MaterialWriting;

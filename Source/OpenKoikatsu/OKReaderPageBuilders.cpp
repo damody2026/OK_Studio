@@ -1251,6 +1251,7 @@ void UOKReaderScreen::BuildTexturesPage(UDreamWidget* Into,const FString& Charac
 		return C;
 	};
 	int32 Shown=0;
+	if(!CharacterScope.IsEmpty())Weak->bPlainWanted=true;
 	for(const TSharedPtr<FJsonObject>& Row:Weak->EditorTextures)
 	{
 		const FString Kind=Row->GetStringField(TEXT("kind")),Material=Row->GetStringField(TEXT("material")),Property=Row->GetStringField(TEXT("property"));

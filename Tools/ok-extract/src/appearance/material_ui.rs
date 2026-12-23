@@ -120,6 +120,7 @@ pub(super) fn catalog(root:&Path,card:&Path,outfit:usize,blocks:&BTreeMap<String
     let floats=get("MaterialFloatPropertyList");
     let colors=get("MaterialColorPropertyList");
     let keywords=get("MaterialKeywordPropertyList");
+    let pictures=get("MaterialTexturePropertyList");
     let renames=get("MaterialNamePropertyList");
     let copies=get("MaterialCopyList");
     let outfit_index=outfit as i32;
@@ -221,7 +222,9 @@ pub(super) fn catalog(root:&Path,card:&Path,outfit:usize,blocks:&BTreeMap<String
             fields.push(json!({"kind":"color","property":property,"original":read("ColorOriginal"),"value":read("Color"),"saved":saved.is_some()}));
         }
         for (property,_) in &material.tex_slots{
-            fields.push(json!({"kind":"texture","property":property.trim_start_matches('_')}));
+            let property=property.trim_start_matches('_');
+            let saved=pictures.iter().any(|v|from_material(v)&&mget(v,"Property").and_then(Value::as_str)==Some(property)&&mget(v,"TexID").is_some_and(|t|!t.is_nil()));
+            fields.push(json!({"kind":"texture","property":property,"saved":saved}));
         }
         let mut keyword_names: std::collections::BTreeSet<_> = material.keywords.iter()
             .filter_map(|name|name.strip_prefix('_')).filter(|name|!name.is_empty()).collect();
@@ -262,13 +265,13 @@ pub(super) fn catalog(root:&Path,card:&Path,outfit:usize,blocks:&BTreeMap<String
             let base=|field:usize|defaults.map(|v|i64::from(v[field])).filter(|v|*v>=0);
             let original=read(0,"ValueOriginal").or_else(||base(0)).unwrap_or(i64::from(part.render_visible))!=0;
             let enabled=read(0,"Value").map_or(original,|v|v!=0);
-            fields.push(json!({"kind":"renderer","property":renderer,"original":original,"value":enabled}));
+            fields.push(json!({"kind":"renderer","property":renderer,"original":original,"value":enabled,"saved":saved(0).is_some()}));
             // MaterialEditorUI orders the skinned-only Off-Screen option before Recalculate Normals.
             for (mode,initial) in [(1,base(1)),(2,base(2)),(4,base(3)),(3,Some(0))]{
                 if matches!(mode,3|4)&&!(skinned==Some(true)||skinned.is_none()&&saved(mode).is_some()){continue;}
                 let Some(original)=read(mode,"ValueOriginal").or(initial) else{continue;};
                 let value=read(mode,"Value").unwrap_or(original);
-                fields.push(json!({"kind":"renderer_state","property":renderer,"renderer_property":mode,"original":original,"value":value}));
+                fields.push(json!({"kind":"renderer_state","property":renderer,"renderer_property":mode,"original":original,"value":value,"saved":saved(mode).is_some()}));
             }
         }
         let (entry,renderer_names)=parts.entry((scope.to_string(),object,coordinate,slot,name.clone()))
@@ -428,6 +431,33 @@ pub(super) fn apply_all(original:&[u8],blocks:BTreeMap<String,Vec<u8>>,outfit:us
         }
     }
     if made{Ok((card,refused))}else{Err(refused.unwrap_or_else(||"没有材质改动".into()))}
+}
+
+/// The card without what Material Editor's page says of herself (object 4): no number, colour, keyword, picture or renderer mode.
+/// What she is drawn with then is what a reset, or a picture cleared, goes back to (KKPreviewLiveMaterial.cpp). Which program,
+/// which material's name and copy, which renderer is off, and where a picture lies (its offset and scale) stay. None: it says nothing.
+pub(super) fn plain(original:&[u8],mut blocks:BTreeMap<String,Vec<u8>>)->Result<Option<Vec<u8>>,String>{
+    let Some(mut kkex)=blocks.get("KKEx").map(|b|decode(b)).transpose()? else{return Ok(None);};
+    let Ok(data)=section_data(&mut kkex) else{return Ok(None);};
+    // Where she is cut away decides how she is drawn (extract.rs face_alpha_blend): without those rows her face is another material
+    // and nothing of it could be compared. They stay; taking one of them off is seen when her looks are made again.
+    let of_mask=|row:&Value|mget(row,"Property").and_then(Value::as_str).is_some_and(|p|{let p=p.trim_start_matches('_').to_ascii_lowercase();p.starts_with("alphamask")||matches!(p.as_str(),"alpha_a"|"alpha_b"|"alpha")});
+    let hers=|row:&Value|material_ops::identity(row,false).0==4&&!of_mask(row);
+    let mut said=false;
+    for list in ["MaterialFloatPropertyList","MaterialColorPropertyList","MaterialKeywordPropertyList","RendererPropertyList","MaterialTexturePropertyList"]{
+        let mut rows=read_rows(data,list)?;let before=rows.len();
+        if list=="MaterialTexturePropertyList"{
+            for row in rows.iter_mut().filter(|r|hers(r)&&mget(r,"TexID").is_some_and(|v|!v.is_nil())){mset(row,"TexID",Value::Nil)?;said=true;}
+            rows.retain(|r|["TexID","Offset","Scale"].iter().any(|k|mget(r,k).is_some_and(|v|!v.is_nil())));
+        }else{
+            rows.retain(|r|!hers(r)||(list=="RendererPropertyList"&&mget(r,"Property").and_then(Value::as_i64)==Some(0)));
+            said|=rows.len()!=before;
+        }
+        if mget(data,list).is_some_and(|v|!v.is_nil()){write_rows(data,list,rows)?;}
+    }
+    if !said{return Ok(None);}
+    blocks.insert("KKEx".into(),encode(&kkex)?);
+    write_blocks(original,blocks).map(Some)
 }
 
 pub(super) fn apply(original:&[u8],mut blocks:BTreeMap<String,Vec<u8>>,outfit:usize,edit:&J)->Result<Vec<u8>,String>{

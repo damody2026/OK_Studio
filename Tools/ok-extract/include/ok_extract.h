@@ -837,6 +837,10 @@ int32_t ok_session_head_fits(const OkSession* live, OkSession* now, int32_t face
 int32_t ok_session_head_keep(OkSession* now, char* err, int32_t err_cap);
 // The parts of her face and body drawn with the material Material Editor calls `name` (live_material.rs); how many there are.
 int32_t ok_session_live_material_parts(const OkSession* s, const char* name, int32_t* out, int32_t cap);
+// Those drawn by the renderer it calls `name`; and a part's normals recalculated (Material Editor's renderer property 3) as moves
+// of the mesh it was built with, 3 floats a vertex: worked out (`now` null), or as part `at` of `now` has them. The vertices; 0: another mesh.
+int32_t ok_session_live_renderer_parts(const OkSession* s, const char* name, int32_t* out, int32_t cap);
+int32_t ok_session_live_normals(const OkSession* live, int32_t part, const OkSession* now, int32_t at, float* out, int32_t cap);
 int32_t ok_session_head_take(OkSession* live, OkSession* now, int32_t* gone, int32_t capacity, char* err, int32_t err_cap);
 int32_t ok_session_store_live_face(OkSession* s, const void* face, int32_t part, const uint8_t* png, int64_t length);
 /* The body page's live edits (src/live_body.rs, Docs/READER_LIVE_EDIT_BODY.md). A live body is freed by its taker and may be
