@@ -24,6 +24,7 @@ local PAGES = { ["眼睛"] = { "eyeline_up", "eyeline_down", "eyeshadow" }, ["�
   ["头型与肤质"] = { "face_detail", "facepaint0", "facepaint_layout0", "facepaint1", "facepaint_layout1" } }
 local only = ok.args.value(arg, "--only", "")
 if only ~= "" then KINDS = { [only] = 1 } end
+local memory = {}; for _, a in ipairs(arg) do if a == "--low" then memory = { "-OKLowMemory" } end end  -- --low: on a machine of little memory
 local MCP = path.abs("Tools/ok-game-mcp/target/release/ok-game-mcp.exe"):gsub("/", "\\")
 local pid
 local function call(tool, payload)
@@ -40,7 +41,7 @@ local function check(good, what, detail)
   if not good then failed = failed + 1 end
   io.write(("%s  %s%s\n"):format(good and "ok  " or "FAIL", what, detail and ("  (" .. detail .. ")") or "")); io.flush()
 end
-local started = call("reader_launch", { lane = lane, no_build = true, card = card, card_directory = path.parent(card), width = 1600, height = 900, extra = { "-FORCELOGFLUSH" } })
+local started = call("reader_launch", { lane = lane, no_build = true, card = card, card_directory = path.parent(card), width = 1600, height = 900, extra = { "-FORCELOGFLUSH", table.unpack(memory) } })
 local log = started:match('"log"%s*:%s*"([^"]+)"')
 pid = started:match('"pid"%s*:%s*(%d+)')
 if not log then io.write("the reader did not start:\n" .. started .. "\n"); os.exit(1) end
@@ -160,7 +161,15 @@ local function run()
         -- One picker for all the kinds of the page: each of its list, then the mouse on a tile.
         for _, k in ipairs(PAGES[tab[1]:match("[^›]+$")] or { false }) do
           if k then
-            local label = call("reader_call", { action = "catalog", target = k, limit = 1 }):match('"key"%s*:%s*"' .. k .. '"%s*,%s*"label"%s*:%s*"([^"]+)"')
+            -- (asked again: while she is written the reader answers "busy")
+            local label, answer
+            for _ = 1, 10 do
+              answer = call("reader_call", { action = "catalog", target = k, limit = 1 })
+              label = answer:match('"key"%s*:%s*"' .. k .. '"%s*,%s*"label"%s*:%s*"([^"]+)"')
+              if label then break end
+              fs.sleep(0.5)
+            end
+            if not label then io.write("--    " .. k .. ": its name was not answered: " .. answer:sub(1, 200) .. "\n") end
             local list
             for _, c in ipairs(where("›Choice")) do if c[1]:match("^臉›[^›]+›Choice$") then list = c[1]; break end end
             local said = list and label and exec("ok.ReaderScreen set " .. list .. " = " .. label) or "no list"

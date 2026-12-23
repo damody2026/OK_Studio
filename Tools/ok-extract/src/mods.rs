@@ -2056,8 +2056,9 @@ const UNCENSOR_CONFIG: &str = "BepInEx/config/com.deathweasel.bepinex.uncensorse
 /// overrides it). Neither the library's recorded copy (one machine's settings) nor anything else is used.
 pub(crate) fn uncensor_config_candidates() -> Vec<PathBuf> {
     let mut out = Vec::new();
-    if let Some(game) = crate::gamefs::fallback_installation() { out.push(game.join(UNCENSOR_CONFIG)); }
-    if let Some(dir) = crate::gamefs::fallback_card_dir() {
+    if let Some(game) = crate::gamefs::settings_installation() { out.push(game.join(UNCENSOR_CONFIG)); }
+    // (nor from where the card lies, when it says what its settings were)
+    if let Some(dir) = crate::gamefs::fallback_card_dir().filter(|_| crate::gamefs::card_settings().is_none()) {
         out.push(dir.join("com.deathweasel.bepinex.uncensorselector.cfg"));
         out.push(dir.join("UncensorSelector.cfg"));
     }
@@ -2102,7 +2103,10 @@ fn uncensor_config_text(game_root: &Path) -> Option<String> {let _spot=crate::pr
         return crate::gamefs::read_to_string(path).ok();
     }
     // An OK card carries the configuration it was made with.
-    if let Some(bytes) = crate::gamefs::overlay_bytes(&path) { return String::from_utf8(bytes).ok(); }
+    if let Some(bytes) = crate::gamefs::overlay_bytes(&path) {
+        crate::gamefs::record_overlay_bytes(&path, &bytes);
+        return String::from_utf8(bytes).ok();
+    }
     // An original card: the configuration of where it is opened from; recorded into the card being made.
     let candidates = uncensor_config_candidates();
     let Some((from, text)) = candidates.iter().find_map(|p| std::fs::read_to_string(p).ok().map(|t| (p.clone(), t))) else {

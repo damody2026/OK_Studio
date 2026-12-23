@@ -178,7 +178,9 @@ pub(super) fn expand(original: &[u8], outfit: usize, ops: &[J]) -> Result<(Vec<J
                 for field in ["gradBlend", "gradOffsetY", "gradScale"] {
                     let key = format!("face.pupil.{from}.{field}");
                     let v = *now.0.get(&key).ok_or("卡片沒有瞳孔欄位")?;
-                    out.insert(format!("face.pupil.{to}.{field}"), v);
+                    // As the card has it: the editable list's way of writing rounds these to what their sliders show, and the
+                    // copy was then a shade off the eye it came from (2026-12-23).
+                    paths.push((format!("face.pupil.{to}.{field}"), json!(v)));
                 }
                 // 圖樣與漸層遮罩是整數，可編輯清單裡沒有它們（見 `Now::read`）。原作的 `PupilInfo.Copy`
                 // 連它們一起複製，所以這裡照樣複製，只是走按路徑寫的那條路。
@@ -345,7 +347,7 @@ mod merge_tests {
         assert!(path_at("face.pupil.1.gradMaskId").is_some(), "漸層遮罩沒有跟著複製");
         // 顏色與三個漸層數值照舊走可編輯清單那條路，而且寫的是**右眼**。
         assert!(rows.iter().any(|r| r["key"] == "face.pupil.1.baseColor.0"));
-        assert!(rows.iter().any(|r| r["key"] == "face.pupil.1.gradScale"));
+        assert!(paths.iter().any(|(k, _)| k == "face.pupil.1.gradScale"));
         assert!(!rows.iter().any(|r| r["key"] == "face.pupil.0.baseColor.0"), "來源那一眼不該被改");
         // 寫回去真的成立（整數欄位在 patch_paths 那條路上還是整數）。
         let after = properties::patch_paths(&two, 0, &paths).unwrap();

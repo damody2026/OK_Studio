@@ -369,6 +369,13 @@ pub(crate) fn detail_names(entry: &ListEntry, keys: &[&str], head_suffix: bool, 
     names
 }
 
+/// The iris's picture with KSOX's overlay for under the drawing laid on it, and whether it is linear then.
+pub(crate) fn iris_over_its_underlay(png: Vec<u8>, linear: bool, under: Option<&[u8]>, limit: u32) -> (Vec<u8>, bool) {
+    let Some(overlay) = under else { return (png, linear) };
+    let encoded = if linear { linear_texture_to_srgb_png(&png).unwrap_or(png) } else { png };
+    (crate::clothes_texture::composite_overlay_space_at(&encoded, overlay, true, true, limit).unwrap_or(encoded), false)
+}
+
 pub(crate) fn resolve_head_detail_texture(
     game_root: &Path,
     vanilla: &ChaListCatalog,
@@ -617,7 +624,7 @@ pub(crate) fn resolve_head_detail_texture(
         let drawn = tinted.unwrap_or_else(|| png.to_vec());
         // Material Editor's own `_Color` stands over the card's: nothing a slider moves is in this texture then.
         let mine = base_color.is_some() && me_material_color(Some(&card.me_color), 0, "head", None, mesh, "color").is_none();
-        crate::live_face::leave_thin(&drawn, png, &mesh.name, mine, false, true);
+        crate::live_face::leave_thin(&drawn, png, &mesh.name, mine, false, true, draw_color.filter(|_| !mine));
         mesh.texture_png = Some(drawn);
         // CreateEyeTexture/CreateEyeWhiteTexture have installed their RT on
         // these same targets before ME runs, even when the CPU bake is skipped.
@@ -740,6 +747,30 @@ pub(crate) fn resolve_head_detail_texture(
         card.eyeshadow_color));
     let pupil_property=if ln.contains("_r") {"ChaFileFace.Pupil2"}else{"ChaFileFace.Pupil1"};
     let property = (cat==408).then_some(pupil_property);
+    // KSOX's own picture instead of the list's: whatever the list has, nothing (a mod not installed) included.
+    if let Some(over)=crate::clothes_texture::ksox_line_kind(&ln).and_then(|kind|ksox_overlay_png(card,outfit,kind)) {
+        let listed=(!crate::face_texture::texture_id_taken_off(vanilla, mod_catalog, card, guid_index, cat, id, property))
+            .then(||face_detail_entry_for_property(vanilla, mod_catalog, card, guid_index, cat, id, property)).flatten().and_then(|entry|{
+                let names=detail_names(&entry,&keys,ln.contains("eyeline"),card.head_id);
+                let names:Vec<&str>=names.iter().map(String::as_str).collect();
+                (!names.is_empty()).then(||direct_catalog_png(game_root,&entry,&names)).flatten()
+            });
+        let size=listed.as_deref().and_then(|png|crate::teximg::load_from_memory(png).ok()).map(|i|(i.width(),i.height()));
+        let limit=crate::clothes_texture::ksox_size_limit_mult_active();
+        let laid=crate::teximg::load_from_memory(&over).ok().and_then(|o|crate::clothes_texture::ksox_line_picture(&o.into_rgba8(),size,limit)).and_then(|i|crate::encode_png(&i));
+        if let Some(png)=laid {
+            // The colour goes where it goes for the list's texture (below).
+            let in_material=ln.contains("eyeline")&&mesh.mat.as_ref().is_some_and(|m|m.shader.eq_ignore_ascii_case("Shader Forge/toon_eyew_lod0"));
+            let color=if is_kkuts{me_material_color(Some(&card.me_color),0,"head",None,mesh,"color").unwrap_or(tint)}else{tint};
+            let drawn=if in_material{png}else{crate::unity::tint_png(&png,color).unwrap_or(png)};
+            let texture=!in_material&&!(is_kkuts&&me_color.is_some());
+            crate::live_face::leave_line(&drawn,listed.as_deref(),&mesh.name,texture,ln.contains("eyeline")&&me_color.is_none(),me_color.filter(|_|!texture&&!in_material),
+                over,limit,mesh.runtime_textures.get("_MainTex").copied());
+            mesh.texture_png=Some(drawn);
+            mark_runtime_main_texture(mesh);
+            return;
+        }
+    }
     // **Said, and done for one of the two consumers; the head's own slots are still not acted on.** This
     // branch covers two of them and their state differs, so it is written per consumer: the **body nip**
     // (`body nip id=...: ... we draw none either`) is aligned -- we draw nothing where the original draws
@@ -911,6 +942,7 @@ pub(crate) fn resolve_head_detail_texture(
         // main_nose / toon_nose_lod0 default MainTex is black; its coverage
         // is zero. Keep that result instead of the prefab's grey placeholder.
         mesh.texture_png=crate::unity::solid_png([0.;4],8,8);
+        if let Some(png)=&mesh.texture_png {crate::live_face::leave_thin(png,png,&mesh.name,false,false,false,None);}
         return;
     }
     if names.is_empty() {
@@ -948,7 +980,7 @@ pub(crate) fn resolve_head_detail_texture(
             // readback alone cannot identify the original texture provenance.
             let uses_eyeline_color = ln.contains("eyeline") && !ln.ends_with("_kage")
                 && mesh.mat.as_ref().is_some_and(|m| m.shader.eq_ignore_ascii_case("Shader Forge/toon_eyew_lod0"));
-            let source = crate::live_face::keeping().then(|| png.clone());
+            let source = crate::live_face::keeping().then(|| if direct { png.clone() } else { Vec::new() });
             let tinted = if uses_eyeline_color {
                 // ChaControl assigns the catalog texture and sets _Color on the stroke material.
                 // This shader already multiplies by _Color, so pass through the authored texels.
@@ -964,13 +996,17 @@ pub(crate) fn resolve_head_detail_texture(
             };
             if let (Some(source), true) = (source, direct) {
                 let texture = !uses_eyeline_color && !(is_kkuts && me_color.is_some());
-                crate::live_face::leave_thin(&tinted, &source, &mesh.name, texture, ln.contains("eyeline") && me_color.is_none(), false);
+                crate::live_face::leave_thin(&tinted, &source, &mesh.name, texture, ln.contains("eyeline") && me_color.is_none(), false, me_color.filter(|_| !texture && !uses_eyeline_color));
             }
             mesh.texture_png = if flip {
                 flip_png_v(&tinted).or(Some(tinted))
             } else {
                 Some(tinted)
             };
+            // The nose: no colour of the card's in it (Material Editor's can be, on one of its own programs).
+            if let (true, Some(drawn), false) = (ln.contains("nose"), &mesh.texture_png, is_kkuts && me_color.is_some()) {
+                crate::live_face::leave_thin(drawn, drawn, &mesh.name, false, false, false, None);
+            }
         } else if ln.contains("hitomi") && !ln.contains("02") {
             // `ctCreateEyeW` is `cf_m_eyewhite_create` and `RebuildTextureAndSetMaterial`
             // Blits into the RT (ChaControl.cs:10758 / CustomTextureCreate.cs:186).
@@ -1072,10 +1108,11 @@ pub(crate) fn resolve_head_detail_texture(
             let mut source_linear=source_color_space==Some(0);
             let png=if source_flip {flip_runtime_blit_v(png)} else {png};
             if std::env::var_os("OK_APPEARANCE_PROFILE").is_some(){eprintln!("APPEARANCE_PROFILE phase=iris_color_space part={} ms={:.3}",mesh.name,color_started.elapsed().as_secs_f64()*1000.);}
-            let png=if let Some(overlay)=ksox_overlay_png(card,outfit,if right {9}else{7}) {
-                let encoded=if source_linear {linear_texture_to_srgb_png(&png).unwrap_or(png)}else{png};
-                source_linear=false;composite_overlay(&encoded,&overlay).unwrap_or(encoded)
-            }else{png};
+            let under=ksox_overlay_png(card,outfit,if right {9}else{7});
+            let plain=(under.is_some()&&crate::live_face::keeping()).then(||png.clone());
+            let (png,plain_linear)=(png,source_linear);
+            let (png,now_linear)=iris_over_its_underlay(png,source_linear,under.as_deref(),crate::clothes_texture::ksox_size_limit_mult_active());
+            source_linear=now_linear;
             let bake_started=Instant::now();
             let baked_highlights = if head_uses_eye_draw(mesh) { [None, None] } else { [hl_up.as_deref(), hl_down.as_deref()] };
             mesh.texture_png = bake_iris_with_space(
@@ -1099,7 +1136,7 @@ pub(crate) fn resolve_head_detail_texture(
                 let over=over.filter(|_|laid.is_some());
                 let drawn=laid.unwrap_or(base);
                 if baked {
-                    crate::live_face::leave_iris(&drawn,&png,&mesh.name,grad.as_deref(),baked_highlights,source_linear,over.as_deref());
+                    crate::live_face::leave_iris(&drawn,plain.as_deref().unwrap_or(&png),&mesh.name,grad.as_deref(),baked_highlights,plain_linear,under.as_deref(),over.as_deref());
                 }
                 mesh.texture_png=Some(drawn);
                 mark_runtime_main_texture(mesh);

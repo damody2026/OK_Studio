@@ -92,7 +92,11 @@ local function settle(at)
       if text:find("OK load3d result", 1, true) then return "load", text:match("OK looks: she is loaded instead ([^\r\n]+)") or text:match("OK load3d card=[^\r\n]+") end
       began = i
     elseif text:find("OK looks shown", 1, true) then return "looks", text:match("total=(%d+) ms") .. " ms"
-    elseif began == 0 and (text:find("written in", 1, true) or text:find("LOOKS open steps", 1, true)) then began = i end
+    else
+      -- What lies under Material Editor's textures is read by an open for looks too, in the background, and shows nothing.
+      local opens, under = select(2, text:gsub("LOOKS open steps", "")), select(2, text:gsub("OK live face: what lies under", ""))
+      if text:find("written in", 1, true) or opens > under then if began == 0 then began = i end else began = 0 end
+    end
     if began == 0 and i >= 6 then
       -- A write of the card that has not reached the log yet says so on the page.
       local state = exec("ok.ReaderScreen places __none__")
@@ -114,6 +118,12 @@ local function places(prefix)
   end
   return list, seen
 end
+-- Whether the brightness slider beside this saturation slider stands at 0.
+local function dark(path)
+  local own = path:match("([^›]+)%.reader%.props%.saturation$")
+  for p, c in pairs(own and select(2, places("臉›")) or {}) do if p:find(own .. ".reader.props.value", 1, true) then return c.at == 0 end end
+  return false
+end
 local function walk(ui)
   exec("ok.ReaderUI use " .. ui); fs.sleep(3)
   exec("ok.Looks " .. (reverse and 0 or 1))
@@ -121,7 +131,7 @@ local function walk(ui)
   local loads = select(2, since(0):gsub("OK load3d card=", ""))
   local pages = {}
   for _, c in ipairs((places("臉›"))) do local name = c.path:match("^臉›(.+)$"); if not name:find("›", 1, true) then pages[#pages + 1] = name end end
-  io.write(("== %s: %d pages\n"):format(ui, #pages))
+  io.write(("== %s: %d pages: %s\n"):format(ui, #pages, table.concat(pages, ",")))
   if material ~= "" then pages = {}; for m in material:gmatch("[^,]+") do pages[#pages + 1] = m end end
   for _, page in ipairs(pages) do if only == "" or ("," .. only .. ","):find("," .. page .. ",", 1, true) then
     exec("ok.ReaderScreen sub " .. (material ~= "" and "全体" or page)); fs.sleep(1.5)
@@ -190,6 +200,8 @@ local function walk(ui)
               end
               -- A grey has no hue to turn.
               if now and now.at == c.at and c.path:find("props.hue", 1, true) then how, detail = "nothing loaded", "a grey"
+              -- Nor a black (the colour's own brightness is 0) a saturation.
+              elseif now and now.at == c.at and c.at == 0 and c.path:find("props.saturation", 1, true) and dark(c.path) then how, detail = "nothing loaded", "a black"
               elseif now and now.at == c.at then how, detail = "untouched", "the drag did not move it from " .. c.at end
             elseif how == "live" then
               how = "nothing loaded"

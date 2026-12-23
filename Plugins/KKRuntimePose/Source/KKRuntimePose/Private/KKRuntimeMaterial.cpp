@@ -973,7 +973,7 @@ static int32 OKRuntimeTextureCVar(const TCHAR* Name,int32 Fallback=0)
     const IConsoleVariable* Var=IConsoleManager::Get().FindConsoleVariable(Name);
     return Var?Var->GetInt():Fallback;
 }
-static TextureFilter OKRuntimeSourceFilter(int32 SourceFilter)
+TextureFilter OKRuntimeSourceFilter(int32 SourceFilter)
 {
     return TOKTextureFilterTable<TextureFilter>::Resolve(SourceFilter,
         OKRuntimeTextureCVar(TEXT("ok.Texture.ForceAniso"),1)!=0,

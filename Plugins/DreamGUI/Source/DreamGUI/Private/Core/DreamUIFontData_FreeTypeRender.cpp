@@ -515,8 +515,9 @@ void UDreamUIFontData_FreeTypeRender::FlushGlyphAtlas()
 	const int32 TextureSize = UDreamUISettings::ConvertAtlasTextureSizeTypeToSize(TextureSizeType);
 	// RenewFontTexture tells every text using this font that its atlas changed, which is what makes
 	// them re-lay-out: a display list caches each glyph's UVs, and those all just moved.
-	RenewFontTexture();
+	RenewFontTexture(FMath::Max(1, ReservedAtlasSlices));
 	AddAtlasSliceCells(0);
+	AtlasSlicesInUse = 1;
 	OneDivideTextureSize = 1.0f / TextureSize;
 
 	// The coverage glyphs go with the rest: the texts laying out again paint again, and ask for them anew.
@@ -567,12 +568,28 @@ void UDreamUIFontData_FreeTypeRender::AddAtlasSliceCells(int32 Slice)
 
 void UDreamUIFontData_FreeTypeRender::AddAtlasSlice()
 {
-	const int32 NewSlice = Texture != nullptr ? Texture->GetArraySize() : 0;
+	const int32 NewSlice = AtlasSlicesInUse;
 	// The slice count the atlas is about to have.
 	UE_LOG(DreamGUI, Log, TEXT("[%s].%d Expend Texture2DArray slice to: %d"), ANSI_TO_TCHAR(__FUNCTION__), __LINE__, NewSlice + 1);
-	RenewFontTexture();
+	const int32 HeldSlices = Texture != nullptr ? Texture->GetArraySize() : 0;
+	if (NewSlice >= HeldSlices)
+	{
+		RenewFontTexture(FMath::Max(NewSlice + 1, ReservedAtlasSlices));
+	}
 	AddAtlasSliceCells(NewSlice);
+	AtlasSlicesInUse = NewSlice + 1;
 	OneDivideTextureSize = 1.0f / UDreamUISettings::ConvertAtlasTextureSizeTypeToSize(TextureSizeType);
+}
+
+void UDreamUIFontData_FreeTypeRender::ReserveAtlasSlices(int32 SliceCount)
+{
+	check(IsInGameThread());
+	ReservedAtlasSlices = FMath::Clamp(SliceCount, 0, UDreamUISettings::GetMaxFontAtlasSlices());
+	// An atlas that is there already grows now, not when it is full. One that is not is made this large with its first glyph.
+	if (Texture != nullptr && Texture->GetArraySize() < ReservedAtlasSlices)
+	{
+		RenewFontTexture(ReservedAtlasSlices);
+	}
 }
 
 void UDreamUIFontData_FreeTypeRender::TakeAtlasCell(FAtlasPacker& InOutPacker, bool bCoverage)
@@ -659,7 +676,7 @@ bool UDreamUIFontData_FreeTypeRender::PackAtlasRect(bool bCoverage, int32 InWidt
 			continue;
 		}
 		// No cell left anywhere: the atlas grows by a slice.
-		const int32 SliceCount = Texture != nullptr ? Texture->GetArraySize() : 0;
+		const int32 SliceCount = AtlasSlicesInUse;
 		const int32 RHILimit = FMath::Max((int32)GMaxTextureArrayLayers, 1);
 		if (SliceCount >= RHILimit)
 		{
@@ -2814,7 +2831,7 @@ void UDreamUIFontData_FreeTypeRender::GetMemoryInfo(FDreamUIFontMemoryInfo& OutI
 		OutInfo.AtlasSliceSize = SliceSize;
 		OutInfo.AtlasBytesPerTexel = GPixelFormats[Texture->GetPixelFormat()].BlockBytes;
 		OutInfo.AtlasGPUBytes = DreamFreeTypeRenderLocal::GetAtlasTextureBytes(Texture);
-		OutInfo.CellsTotal = OutInfo.AtlasSlices * CellsPerSide * CellsPerSide;
+		OutInfo.CellsTotal = AtlasSlicesInUse * CellsPerSide * CellsPerSide;
 	}
 	OutInfo.AtlasCPUBytes = (int64)FontTextureAtlasData.GetAllocatedSize();
 	// Every cell is the field packer's (taken by it for good, until the atlas is started again), a live coverage cell, a
@@ -3453,6 +3470,7 @@ void UDreamUIFontData_FreeTypeRender::ReleaseFontTexture()
 	FontTextureBytesPerPixel = 0;
 	// No atlas, no cells: the packers and the coverage cells start again with the next one.
 	ResetAtlasPacking();
+	AtlasSlicesInUse = 0;
 	if (IsValid(Texture) && Texture->IsRooted())
 	{
 		Texture->RemoveFromRoot();
@@ -3467,12 +3485,11 @@ void UDreamUIFontData_FreeTypeRender::ReleaseFontTexture()
 	}
 	RetiredTextures.Reset();
 }
-void UDreamUIFontData_FreeTypeRender::RenewFontTexture()
+void UDreamUIFontData_FreeTypeRender::RenewFontTexture(int32 NewSliceCount)
 {
 	check(IsInGameThread());
 	UTexture2DArray* OldTexture = Texture;
 	const int32 TextureSize = UDreamUISettings::ConvertAtlasTextureSizeTypeToSize(TextureSizeType);
-	const int32 NewSliceCount = OldTexture ? OldTexture->GetArraySize() + 1 : 1;
 	if (FontTextureBytesPerPixel > 0)
 	{
 		verify(EnsureFontTextureAtlasData(NewSliceCount, FontTextureBytesPerPixel));

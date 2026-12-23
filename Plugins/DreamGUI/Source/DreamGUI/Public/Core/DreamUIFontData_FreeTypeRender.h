@@ -538,8 +538,19 @@ protected:
 	bool FlushFontTexture();
 	bool EnsureFontTextureAtlasData(int32 SliceCount, int32 BytesPerPixel);
 	void ReleaseFontTexture();
-	void RenewFontTexture();
+	/** A new texture of that many slices with what the atlas holds, handed to every text of the font. */
+	void RenewFontTexture(int32 NewSliceCount);
+	/** Slices whose cells are in the pool. The texture can have more: the next ones to be used (ReserveAtlasSlices). */
+	int32 AtlasSlicesInUse = 0;
+	int32 ReservedAtlasSlices = 0;
 public:
+	/**
+	 * Holds that many slices from the start (never more than the budget, UDreamUISettings::MaxFontAtlasSlices). Growing the atlas
+	 * makes a new texture, uploads all of it and lays out every text of the font again: a frame of 50 to 150 ms on a page of
+	 * Chinese text. For a screen known to need several. The textures before stay in memory a while each time it grows, so one
+	 * that grew to five slices holds more than one that started with six.
+	 */
+	void ReserveAtlasSlices(int32 SliceCount);
 	/**
 	 * Throws the glyph atlas away and starts it again at one slice: the cache is cleared, the packer is
 	 * reset, and every text using this font is told its atlas changed so it re-lays-out. This is how

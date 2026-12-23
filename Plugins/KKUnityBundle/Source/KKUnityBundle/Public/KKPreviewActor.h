@@ -572,6 +572,12 @@ public:
 	// she wears it; false, and only opening the card shows it. Called before this returns when the kind has been read
 	// already, else once it has (its texture is read on a worker). False: she has no live face, Done is not called.
 	bool PickLiveFace(const FString& Root,const FString& Cache,const FString& Target,const FString& Item,TFunction<void(AKKPreviewActor&,bool)> Done);
+	// The card she is shown from and how to open it: what Material Editor's textures cover on her face is read from it, on a
+	// worker, the first time a pick (or WarmLiveFaceUnder, when a page of her face is opened) needs it.
+	void SetLiveFaceCard(const FString& Root,const FString& Cache,const FString& Card,int32 Outfit);
+	void WarmLiveFaceUnder();
+	int32 CopyLiveEye(int32 From);	// one pupil's kind, gradient and colours to the other; as SetLiveFace answers
+	bool ShowDoubleTeeth(bool bShow);
 	bool LiveFaceValue(const FString& Key,float& Value) const;	// what a live key stands at (a preset moved four)
 	bool LiveKindsReading() const;	// a picked kind that still counts is being read
 	FString LiveFaceDigest();	// tests: every texture of her face and its thin parts, by size, sampling and pixels
@@ -585,10 +591,13 @@ public:
 	void StartLiveFace();
 	void TakeLiveKinds();
 	bool WearLiveKind(void* Kind,uint32 AskedFrame,double AskedAt);
+	bool ShowLiveMoved(int32 Moved,uint32 AskedFrame,double AskedAt);
+	void AddLiveFaceTextures();
 	bool ShowLiveFace(struct FOKLiveFaceDraw& Draw);
 	// bNoHiddenOutlines: without the outlines she has but is not drawn with (another program draws none).
 	void ForLiveFaceMaterials(TFunctionRef<void(class UMaterialInstanceDynamic*,int32)> Visit,bool bNoHiddenOutlines=false);
 	TSharedPtr<struct FOKLiveFace> LiveFace;
+	struct FLiveFaceCard{FString Root,Cache,Card;int32 Outfit=0;} LiveFaceCard;
 	UFUNCTION(BlueprintCallable, Category="Koikatsu|Expression")
 	bool SetIrisSmall(float Rate);
 	bool bAsymmetricEyes = false;

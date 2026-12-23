@@ -485,6 +485,8 @@ void UOKCharacterController::PickedAppearance(const FString& Target,const FStrin
  AppearanceCurrent.Add(Target,Now);AppearanceSelectedKeys.Add(Target,Item);
 }
 void UOKCharacterController::RebuildAppearancePage(bool bTurned){
+ // The kinds of her face are on the page: what the first click needs is made ready.
+ for(const auto& T:AppearanceTargets)if(FString Section;T->GetStringField(TEXT("key"))==AppearanceTargetKey&&T->TryGetStringField(TEXT("section"),Section)&&Section==TEXT("face")){PrepareLiveEdit(TEXT("face."));break;}
  const double T0=FPlatformTime::Seconds();
  if(!AppearanceGrid||bAppearanceBusy)return;int32 Category=-1;bool bPreset=false;
  for(auto T:AppearanceTargets)if(T->GetStringField(TEXT("key"))==AppearanceTargetKey){
@@ -772,7 +774,12 @@ void UOKCharacterController::ApplyAppearanceItem(const FString& Key){
  const bool bKeepColor=!bAccessoryReplacement||OKReaderAccessoryOps::KeepColor();
  // Shown in the next frame where the face can (OKGalleryLiveEdit.cpp); what it cannot goes on below, and no kind of her
  // face or body loads her model again.
- if(!bAddSlot&&!bFacePreset&&!bLinkEyes&&TryLivePick(AppearanceTargetKey,Key))return;
+ if(!bAddSlot&&!bFacePreset&&TryLivePick(AppearanceTargetKey,Key))
+ {
+  // Both eyes at once: the other one's is the same row of the same list. One that cannot goes on below by itself.
+  if(bLinkEyes){const TGuardValue<FString> Of(AppearanceTargetKey,AppearanceTargetKey.LeftChop(1)+(AppearanceTargetKey.EndsWith(TEXT("0"))?TEXT("1"):TEXT("0")));if(!TryLivePick(AppearanceTargetKey,Key)){const TGuardValue<bool> OldWay(bPickOldWay,true);ApplyAppearanceItem(Key);}}
+  return;
+ }
  // A kind of her face or body changes how she looks, not her model: written and shown behind the picture, with no bar.
  bool bLooks=bFacePreset;int32 Scope=bFacePreset;
  for(const auto& T:AppearanceTargets)if(!bAddSlot&&!bFacePreset&&T->GetStringField(TEXT("key"))==AppearanceTargetKey){
@@ -914,7 +921,7 @@ bool UOKCharacterController::SetEyeOverlay(const FString& Material,const FString
  const FDateTime WatchedTime=EyeOverlayWatch.PendingTime;
  const int64 WatchedSize=EyeOverlayWatch.PendingSize;
  const bool bRawCard=bKsox&&!bIndependentCards;
- RunAppearanceRequest(R,[Selection,Generation,Outfit,CardPath,Output,CardJob,bRawCard,bWatched,Candidate,WatchedFile,WatchedTime,WatchedSize,bShapeEnabled,bPropertyEnabled,bOnBody=SkinType==1||SkinType==3](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){
+ RunAppearanceRequest(R,[Selection,Generation,Outfit,CardPath,Output,CardJob,bRawCard,bWatched,Candidate,WatchedFile,WatchedTime,WatchedSize,bShapeEnabled,bPropertyEnabled,bKsox,bOnBody=SkinType==1||SkinType==3](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){
   if(bWatched)IFileManager::Get().Delete(*Candidate);
   G->bEyeOverlayBusy=false;G->bAppearanceBusy=false;++G->EyeOverlayGeneration;
   if(G->ShapePanel)G->ShapePanel->SetIsEnabled(bShapeEnabled);
@@ -933,7 +940,7 @@ bool UOKCharacterController::SetEyeOverlay(const FString& Material,const FString
   G->Selected=MoveTemp(CardJob->Card);G->SetWorkingCardPath(Output);if(!bRawCard)G->bIndependentCards=true;
   FString UpdateError;const bool Incremental=CardJob->AppearanceSession&&IsValid(G->PreviewActor.Get())&&G->PreviewActor->ApplyHeadTextureSession(*CardJob->AppearanceSession,UpdateError);
   G->PreviewResourceSignature.Empty();
-  if(Incremental)G->PreviewCardPath=Output;else if(!G->TryLiveOverlays(Output))G->ShowEditedLooks(CardPath,bOnBody?0:1);	// KSOX 1 and 3 lie on her body
+  if(Incremental)G->PreviewCardPath=Output;else if(!bKsox||!G->TryLiveOverlays(Output))G->ShowEditedLooks(CardPath,bOnBody?0:1);	// KSOX 1 and 3 lie on her body
   // Read again from the new card: the page asks once the reload is done (it waits while a load is in flight).
   G->EyeOverlayStatus.Reset();G->EyeOverlayData.Reset();G->EyeOverlayCard.Reset();G->bEyeOverlayReread=true;
  },CardJob);

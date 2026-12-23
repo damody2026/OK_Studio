@@ -213,6 +213,7 @@ public:
  // rewrite, no reopen, no progress bar. True when it is shown; false and the caller goes through ApplyCardAction.
  // bFinal is the release (or a typed number, a reset): the values are then written to the working card in the background.
  bool TryLiveEdit(const FString& Key,double Value,bool bFinal);
+ void SayLiveFaceCard();	// the card her face is read from again when a pick needs what Material Editor covers
  bool TryLiveEdits(const TArray<TPair<FString,double>>& Edits,bool bFinal);	// one edit of several fields: all or nothing
  bool LiveFaceEdit(const FString& Key,double Value,bool bFinal);	// OKGalleryLiveFace.cpp
  bool LiveBodyEdit(const FString& Key,double Value,bool bFinal);	// OKGalleryLiveBody.cpp
@@ -225,6 +226,8 @@ public:
 	FString LiveOverlaysOf;	// the working card that page read before it wrote the new one
 	// 「使用眉毛顏色」這類把一個顏色抄到另一處的按鈕。false＝要重開卡才看得到（頭髮也跟著變的那幾顆）。
 	bool TryLiveColourCopy(const FString& Action);
+	bool TryLiveEyeCopy(int32 From);	// one eye's pupil to the other, on her at once and saved behind it (OKGalleryLiveFace.cpp)
+	TArray<int32> LiveCopies,LiveCopiesSaving;
  bool CanLiveEdit() const;
  TSharedPtr<FJsonValue> LiveLoadedValue(const FString& Key) const;	// what the row was read with, once a live edit moved it
  // Before anything that reads or replaces the card: true when live values are not on it yet, and Then runs once they
@@ -266,7 +269,7 @@ public:
  // worn at once, saved behind like a slider's value. False: nothing was started, apply it the old way.
  bool TryLivePick(const FString& Target,const FString& Item);
  bool LivePicking() const;	// one is still being read
- bool HasLiveUnsaved() const {return !LiveUnsaved.IsEmpty()||!LivePicks.IsEmpty();}
+ bool HasLiveUnsaved() const {return !LiveUnsaved.IsEmpty()||!LivePicks.IsEmpty()||!LiveCopies.IsEmpty();}
  TMap<FString,double> LiveUnsaved,LiveSaving;
  TArray<TPair<FString,FString>> LivePicks,LivePicksSaving;	// target, item ("" for none)
  // Numbers a position preset moved, for sliders already on the page (they hold a draft of their own).

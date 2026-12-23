@@ -650,6 +650,17 @@ pub(crate) fn list_paths(original:&[u8],outfit:usize)->Result<Vec<(String,String
    let s=crate::oklib::open_test_card(&tmp,0).unwrap();let _=fs::remove_file(&tmp);assert!(crate::hair_dye::dyeable(&s),"{path:?}");
    for i in crate::hair_dye::hair_parts(&s){let p=&s.parts[i];assert!(p.png.as_ref().is_none_or(|p|green(p)),"{path:?} {}",p.name);}}
  }
+ /// The dye test beside an original card's open: her hair comes from her own pack all the same (`oklib::open_test_card` waits).
+ /// Reverse: `OK_TEST_NO_TURNS=1` opens her under the other open's view, and she has none.
+ #[test]#[ignore="sets process-wide state: run alone"]fn a_heroine_keeps_her_hair_beside_an_original_cards_open(){
+  let card=crate::repo_root().join("Content/CharacterCards/StreetHeroines/luo_tianyi_2024.png");if !card.exists(){return;}
+  let _=crate::oklib::open_test_card(&card,0).unwrap();	// the library is up, as it is by then in a full run
+  let install=std::env::temp_dir().join(format!("ok-turns-{}",std::process::id()));fs::create_dir_all(&install).unwrap();
+  let s=crate::oklib::beside_a_stand_in_original_open(&install,std::time::Duration::from_secs(8),move||crate::oklib::open_test_card(&card,0).unwrap());
+  let _=fs::remove_dir_all(&install);
+  let gaps=crate::okstrict::take_open_gaps();
+  assert!(crate::hair_dye::dyeable(&s)&&!gaps.iter().any(|g|g.contains("okLt override")),"her own pack did not answer: {gaps:?}");
+ }
  #[test]fn dress_takes_off_what_she_wears_as_accessories(){
   let dir=crate::repo_root().join("Content/CharacterCards/StreetHeroines").to_string_lossy().into_owned();if !Path::new(&dir).exists(){return;}
   let stays=|parent:&str|super::KEEPS.iter().any(|k|parent.starts_with(k));

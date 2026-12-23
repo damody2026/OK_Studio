@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+enum TextureFilter : int;
 class UTexture2D;
 inline constexpr int32 OKRuntimeTextureMaxDimension=1024;
 struct FKKRuntimeTextureSettings {
@@ -46,6 +47,8 @@ KKRUNTIMEPOSE_API bool OKPrepareRuntimeTexture(const TArray<uint8>& Bytes,const 
 // Returned textures are immutable and may be shared across characters. A caller
 // needing editable pixels must create a private texture rather than mutate these.
 KKRUNTIMEPOSE_API UTexture2D* OKCreateRuntimePreparedTexture(const FKKRuntimePreparedTexture&,FString& Error);
+/// The filter a runtime texture is made with, for one made elsewhere that has to be sampled alike (the reader's live face).
+KKRUNTIMEPOSE_API TextureFilter OKRuntimeSourceFilter(int32 SourceFilter);
 
 /// **Which source texels one output texel of a resize covers**, counted in integers: `[Begin, End)` along one axis,
 /// for output `Index` of `TargetSide`, over a source of `SourceSide`. `End` can never exceed `SourceSide` -- which is

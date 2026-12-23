@@ -92,7 +92,13 @@
 - 第一次點某一款要讀它的貼圖，在背景讀，畫面不停、沒有讀條；讀過的留在程序裡（共用資源，不是某張卡的快取，上限 192 MB）。連點只算最後一下。
 - KK 卡用 KK1 基礎庫的列表與貼圖讀，和它開卡時一樣：兩個遊戲同名的貼圖像素不同（下眼線差過 7 個像素）。
 - 存檔：`properties_apply` 的 `picks`（`{target, item}`）先寫，`edits` 後寫。選了位置預設，那一層先前沒存的四個數字作廢，之後再拖的才算。
-- 接不住的改走「換外觀」（約 1 秒，不重新載入模型、不讀條），不再重開卡。這些情況：Material Editor 蓋著這個部位的貼圖（原作選款式會把那張清掉，底下是什麼只有開卡知道）；那一列沒有貼圖可讀；材質沒有那個貼圖參數。卡片放在另一個遊戲的目錄、點的又是模組款式（重開後她未必有那個模組）。瞳孔、眼白、高光、鼻子與頭型不在範圍內。Material Editor 蓋著的部位，第一次點走一次換外觀、蓋的貼圖被清掉，之後就是即時的。
+- 範圍（續，2026-12-23 下午）：鼻子、眼白、瞳孔與漸層（左右眼分開或一起）、上下高光；皮膚與眼睛的疊加圖（KSOX 1～4、7～10，5／6 是「兩眼」的捷徑）；左右眼複製；雙齒。
+- 眼睛的圖由零件重組（`IrisPicture`：原圖、漸層、底下與上面的疊加圖），換哪一樣就只換那一樣；高光是材質的 `_overtex1`／`_overtex2`，直接換貼圖。
+- **Material Editor 蓋著的部位**：選款式時原作會把蓋著的貼圖清掉，露出底下的東西。底下是什麼由 `LiveFace::read_bare` 在背景另開一次外觀得知（同一張工作卡，去掉臉上會被清掉的那幾張貼圖，約 0.4～1.2 秒）。進到有臉部款式的頁面就先讀；沒讀完就點，那一下等它，畫面不停。`uncover` 只露出這一類會清掉的那幾樣（`clears`，與 `clear_material_conflicts_value` 同一張表）。
+- 左右眼複製：畫面上直接抄，存檔用原本的 `eye_copy` 動作，前面還沒存的顏色與款式先寫、再抄；還沒寫完又點眼睛的款式，等寫完再換，次序不會反。
+- 接不住的改走「換外觀」（約 1 秒，不重新載入模型、不讀條）：①**鼻線**的材質（`Shader Forge/main_alpha`）分「全不透明／有不透明的地方／全半透明」三種，換到另一種要換材質本身；換過一次之後同一種的就即時。②眼睛被場景弄暗、改色或加標記時。③那一列沒有貼圖可讀、材質沒有那個貼圖參數。④卡片放在另一個遊戲的目錄、點的又是模組款式。頭型是另一個模型，走換頭。
+- 眉毛、上眼線的疊加圖（KSOX 20、30）：開卡與即時都畫（2026-12-23 起，之前存得進卡、開卡不畫）。原作的做法是**取代**清單的貼圖：在透明畫布上畫疊加圖，畫布大小照原貼圖（沒有就 512）再依 `Texture size limit` 放大，之後才上色；30 只換上眼線本體，不含陰影，下眼線沒有這一種。Material Editor 蓋著時看不到，和原作的先後一樣。程式是 `clothes_texture.rs` 的 `ksox_line_kind`／`ksox_line_picture`，即時那邊是 `LiveFace` 的 `Cover`。清單那一款沒有貼圖時，放上或拿掉走換外觀。
+- **工作卡帶著 OK 卡的設定**：OK 卡剝成工作卡時（`oklib::working_card`），把它包裡錄的設定（陰影、UncensorSelector、KSOX）寫進 `okSt`；沒錄的不寫，開卡時就用 OK 卡會用的預設，不讀遊戲目錄。KKS_Colliders 也同樣不看遊戲目錄。之後新增「讀遊戲目錄設定」的地方，一律問 `gamefs::settings_installation()`，不要問 `fallback_installation()`。從沒當過 OK 卡的原作卡不受影響。
 - `ApplyAppearanceItem` 的順序：先 `TryLivePick`，它回 false（或讀完才發現換不上）就往下走 `ShowEditedLooks`。前一款還在換外觀時，後面點的也併進換外觀，不搶著畫。整張卡重新載入是最後一步，只在換外觀也做不到時。身體的種類（`PickLiveBody`，[READER_LIVE_EDIT_BODY.md](READER_LIVE_EDIT_BODY.md)）與疊加圖（`TryLiveOverlays`）同一個順序。
 - 換外觀換到身體時，身體的即時資料一起換成新的（`live_body::go_on_from`），之後拖滑桿從新的樣子接著畫。
 - 接身體的種類：`TryLivePick` 的 `Live` 集合加上目標鍵；`appearance/live_kind.rs` 加讀法；`LiveFace::pick`／`WearLiveKind` 加「換上」。做不到的回 false，不用另寫退路。
@@ -113,7 +119,7 @@
 - 整套守門：`Tools\lua\lua.exe Tools\tests\reader_live_edit_smoke.lua`（自己開讀卡器、量完關掉；先領 slot）。`--reverse` 是反面，`--fps 0` 不限幀。
 - 畫面訊號：`OK live face shown: edit=… asked_frame=… shown_frame=… frames=…`。`shown_frame` 是像素上傳之後真正開始繪製的那個畫面的幀號，由 view extension 在繪製執行緒記下。
 - 和重新開卡比對：`cargo test --release --lib a_live_edit_is_the_card_opened_again -- --ignored`（`OK_LIVE_CARDS`＝卡片清單檔、`OK_TEST_GAME_ROOT`）。反面：`OK_LIVE_REVERSE=1` 時每張卡都必須比出差異。
-- 換款式：`Tools\lua\lua.exe Tools\tests\reader_live_pick_smoke.lua`（第一次點的時間、讀過的 2 幀內、重開後每張貼圖的尺寸／取樣／三層 mip 像素相同；`--reverse` 是反面）。資料層：`cargo test --release --lib a_live_pick_is_the_card_opened_again -- --ignored`（同樣兩個環境變數，`OK_LIVE_EACH` 每類取幾款、`OK_LIVE_TARGETS` 只跑哪些）。
+- 換款式：`Tools\lua\lua.exe Tools\tests\reader_live_pick_smoke.lua`（第一次點的時間、讀過的 2 幀內、疊加圖、左右眼複製、雙齒、重開後每張貼圖的尺寸／取樣／三層 mip 像素相同，頭與身體的每張圖與每個數值也相同；`--only` 只跑哪些，`--overlay` 疊加圖用哪一張；`--reverse` 是反面）。資料層：`cargo test --release --lib a_live_pick_is_the_card_opened_again -- --ignored`（同樣兩個環境變數，`OK_LIVE_EACH` 每類取幾款、`OK_LIVE_TARGETS` 只跑哪些）；疊加圖與左右眼複製是 `eye_layers_and_copies_are_the_card_opened_again`（多一個 `OK_LIVE_PNG`）。兩支的反面都是 `OK_LIVE_REVERSE=1`。
 - 真實滑鼠：`Tools\lua\lua.exe Tools\tests\reader_kind_clicks.lua [--sets kk,kks,classic]`（逐頁、逐類用滑鼠點款式，含「なし」、隨機、重置類型；沒有重新載入、沒有讀條）。座標來自 `ok.ReaderScreen where <文字>`。`--head` 另外換頭型，`--reverse` 是反面（`ok.Looks 0`，換頭必須載入）。
 - 剛開好卡就點：`Tools\lua\lua.exe Tools\tests\reader_live_pick_early_smoke.lua`（把最終材質按在佇列裡，點款式、拖材質數值，放行後和重開的卡比；`--reverse` 是反面）。身體的同類守門是 `reader_live_early_smoke.lua`。
 - 反面開關：`ok.LiveFace.Hold 1` 收下改動但不畫，「兩幀內看得到」的檢查必須失敗。
@@ -125,5 +131,14 @@
 | kks | 18 | 456 | 202 | 410 | 3 | 0 |
 | classic | 12 | 137 | 57 | 319 | 0 | 0 |
 | kk | 18 | 460 | 117 | 327 | 2 | 0 |
+
+三組合併之後（同一天，`C050.png`；材質頁的那些列這次才掃到，所以總數不能和上表直接比）：
+
+| 介面 | 控件 | 重新載入 | 走換外觀的款式（合併前 → 後） | 其餘走換外觀的 |
+|---|---:|---:|---:|---|
+| kk | 1042 | 0 | 112 → 16 | 材質編輯 143、疊加圖 16、雙齒 1、左右眼複製 1 |
+| kks | 992 | 0 | 194 → 10 | 材質編輯 90、疊加圖 14、左右眼複製 2、雙齒 1 |
+
+（這張表是當天下午鼻子、眼睛與眼睛疊加圖改成即時之前的。之後款式、疊加圖、左右眼複製與雙齒都走即時，剩下的見上面「接不住的」；材質編輯每一項仍要重開外觀才知道畫法。）
 
 換外觀從點下到畫面更新：中位 0.63 秒、九成在 0.85 秒內、最久 2.0 秒；格子當下就標記。眉色染頭髮約 1.6 秒。換頭裝上的那一幀約 0.13 秒，會看到一下停頓。同樣的格子每種控件只點三格，不是每個項目都點。

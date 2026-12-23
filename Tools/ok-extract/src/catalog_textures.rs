@@ -735,9 +735,13 @@ pub(crate) fn eye_gradient_png(game: &Path, vanilla: &ChaListCatalog, mods: &Cha
     if id == 0 { return None; }
     let property=if right{"ChaFileFace.PupilGradient2"}else{"ChaFileFace.PupilGradient1"};
     let entry = face_detail_entry_for_property(vanilla, mods, card, guid_index, 409, id,Some(property))?;
+    gradient_of(game, &entry)
+}
+/// The gradient a row names.
+pub(crate) fn gradient_of(game: &Path, entry: &ListEntry) -> Option<Vec<u8>> {
     let name = entry.info("ColorMaskTex");
     let ab = entry.info("ColorMaskAB");
-    png_in_runtime_row_order(game, &entry, if ab.is_empty() || ab=="0" { &entry.main_ab } else { &ab }, &[&name])
+    png_in_runtime_row_order(game, entry, if ab.is_empty() || ab=="0" { &entry.main_ab } else { &ab }, &[&name])
 }
 
 /// **The rows a catalogue texture lookup may take, in the order the original takes them.**

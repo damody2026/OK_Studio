@@ -38,6 +38,7 @@ bool OKReaderPicturesShown();	// ok.ReaderPictures (below)
 #include "Core/Components/DreamPanelSlot.h"
 #include "Core/Components/DreamLayout.h"
 #include "Core/DreamScreenUISubsystem.h"
+#include "Core/DreamUIFontData_FreeTypeRender.h"
 #include "DreamUIBPLibrary.h"
 #include "Controls/DreamButton.h"
 #include "Controls/DreamSlider.h"
@@ -686,6 +687,10 @@ UOKReaderScreen* UOKReaderScreen::Open(UOKCharacterController* Controller)
 	{
 		Canvas->SetScaleMode(EDreamCanvasScaleMode::ScaleWithScreenSize);Canvas->SetReferenceResolution(FVector2D(1920,1080)/UiScaleOf(Controller));Canvas->SetMatchFromWidthToHeight(1.f);
 	}
+	// The reader's pages fill five slices of these two fonts' atlases in the ten seconds after its first card, each a frame of 50
+	// to 150 ms, often under the first slider dragged (2026-12-23). They are made that large here, before anything is shown.
+	for(const TCHAR* Font:{TEXT("/DreamGUI/DefaultFont_DistanceField.DefaultFont_DistanceField"),TEXT("/DreamGUI/DefaultFont_DistanceField_CJK.DefaultFont_DistanceField_CJK")})
+		if(auto* Atlas=LoadObject<UDreamUIFontData_FreeTypeRender>(nullptr,Font))Atlas->ReserveAtlasSlices(6);
 	GTabOnStyle.Reset();
 	GTabOffStyle.Reset();
 	GEntryStyle.Reset();

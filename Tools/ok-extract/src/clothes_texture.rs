@@ -1885,6 +1885,24 @@ pub(crate) fn composite_overlay(base:&[u8],overlay:&[u8])->Option<Vec<u8>> {
 /// KSOX's own configuration file, which states the canvas rule this module follows.
 pub(crate) const KSOX_CONFIG: &str = "BepInEx/config/KSOX.cfg";
 
+/// Which of KSOX's overlays takes the place of a line's own texture: 20 the eyebrow's, 30 the upper eye line's (its first
+/// material, not the shadow). The other lines have none (`KoiSkinOverlayX.Hooks.ChangeTextureHook`).
+pub(crate) fn ksox_line_kind(part: &str) -> Option<i32> {
+    let name = part.to_ascii_lowercase();
+    if name.contains("mayuge") { Some(20) }
+    else if name.contains("eyeline") && !name.contains("low") && !name.contains("down") && !name.ends_with("_kage") { Some(30) } else { None }
+}
+/// Such an overlay as it is drawn: on an empty picture of the size of the texture it replaces (None: 512), larger if the
+/// setting lets it (`ApplyEyeUnderlays`, `GetOutputSize`: both sides by the same factor). The card's colour comes after.
+pub(crate) fn ksox_line_picture(over: &image::RgbaImage, replaces: Option<(u32, u32)>, limit: u32) -> Option<image::RgbaImage> {
+    let (w, h) = replaces.filter(|(w, h)| *w > 0 && *h > 0).unwrap_or((512, 512));
+    let grow = (over.width() as f32 / w as f32).max(over.height() as f32 / h as f32).clamp(1., limit as f32)
+        .min((our_canvas_cap() as f32 / w.max(h) as f32).max(1.));
+    let mut drawn = image::RgbaImage::new((w as f32 * grow).round() as u32, (h as f32 * grow).round() as u32);
+    composite_overlay_rgba_at(&mut drawn, over, true, true, 1)?;
+    Some(drawn)
+}
+
 /// **How much larger than the base the composite may get, in the plugin's own words.**
 ///
 /// `KSOX.cfg` documents `Texture size limit` itself: "If an overlay has a higher resolution than the base
@@ -1924,13 +1942,13 @@ pub(crate) fn ksox_size_limit_mult(text: Option<&str>) -> u32 {
 /// last step is why `KSOX_CONFIG` has to be in `gamefs::INSTALLATION_SETTINGS`: a setting that decides the
 /// canvas but does not travel with the card would make the same card render at two sizes on two machines.
 fn ksox_config_text() -> Option<String> {
-    let game_root = crate::gamefs::fallback_installation()?;
-    let path = game_root.join(KSOX_CONFIG);
-    if !crate::gamefs::serves_from_library(&game_root) { return crate::gamefs::read_to_string(path).ok() }
-    if let Some(bytes) = crate::gamefs::overlay_bytes(&path) { return String::from_utf8(bytes).ok() }
-    let text = std::fs::read_to_string(&path).ok()?;
-    crate::gamefs::record_overlay_bytes(&path, text.as_bytes());
-    Some(text)
+    // (Asked of the library's root, which is what a card's records are keyed by: asked of the installation's, nothing was
+    // ever recorded, nor what a card had recorded read: every OK card opened at the default, 2026-12-23.)
+    let own = crate::oklib::active_dir().map(|dir| dir.join(KSOX_CONFIG));
+    let bytes = own.as_ref().and_then(|own| crate::gamefs::overlay_bytes(own))
+        .or_else(|| std::fs::read(crate::gamefs::settings_installation()?.join(KSOX_CONFIG)).ok())?;
+    if let Some(own) = &own { crate::gamefs::record_overlay_bytes(own, &bytes); }
+    String::from_utf8(bytes).ok()
 }
 
 /// Our own ceiling on the canvas, which is not the game's rule and is reported when it bites.
@@ -1964,6 +1982,10 @@ fn our_canvas_cap() -> u32 {
 /// them. Every layer that remembers a composed texture needs both: the OK card's settings list, the transform
 /// cache's key, and any in-process memo (2026-12-12 -- the third was missed until it was asked for by name).
 pub(crate) fn canvas_cap_active() -> u32 { our_canvas_cap() }
+/// The setting is the installation's, or the card's own, which only an open sees: what is composed again after it
+/// (live_face.rs) hands the one that open had to the `_at` functions below. **An argument, not a value left on the thread**:
+/// a thread that waits in a parallel loop takes up another's work, and an open's iris was drawn with the limit of the
+/// overlay whose loop it was waiting in (C012, once in 72 opens, 2026-12-23).
 pub(crate) fn ksox_size_limit_mult_active() -> u32 { ksox_size_limit_mult(ksox_config_text().as_deref()) }
 
 /// **The canvas the composite runs on: the game's rule first, then our ceiling.**
@@ -1985,25 +2007,75 @@ pub(crate) fn overlay_canvas(base: (u32, u32), over: (u32, u32), mult: u32, cap:
 }
 
 pub(crate) fn composite_overlay_space(base:&[u8],overlay:&[u8],base_srgb:bool,output_srgb:bool)->Option<Vec<u8>> {
+    composite_overlay_space_at(base,overlay,base_srgb,output_srgb,ksox_size_limit_mult_active())
+}
+pub(crate) fn composite_overlay_space_at(base:&[u8],overlay:&[u8],base_srgb:bool,output_srgb:bool,limit:u32)->Option<Vec<u8>> {
     if !crate::okstrict::assembling() { return Some(base.to_vec()); }
     let mut parameters=Vec::with_capacity(overlay.len()+10);parameters.extend([base_srgb as u8,output_srgb as u8]);
     // The canvas now depends on the machine's KSOX setting and on our cap, so both belong in the cache key:
     // without them one machine's 2048 result would be served to a machine set to `Original` (2026-12-12).
-    parameters.extend_from_slice(&ksox_size_limit_mult(ksox_config_text().as_deref()).to_le_bytes());
+    parameters.extend_from_slice(&limit.to_le_bytes());
     parameters.extend_from_slice(&our_canvas_cap().to_le_bytes());
     parameters.extend_from_slice(overlay);
-    png_transform_cache::transform("composite_overlay_v2",base,&parameters,||composite_overlay_space_uncached(base,overlay,base_srgb,output_srgb))
+    png_transform_cache::transform("composite_overlay_v2",base,&parameters,||composite_overlay_space_uncached(base,overlay,base_srgb,output_srgb,limit))
 }
-pub(crate) fn composite_overlay_space_uncached(base:&[u8],overlay:&[u8],base_srgb:bool,output_srgb:bool)->Option<Vec<u8>> {
+pub(crate) fn composite_overlay_space_uncached(base:&[u8],overlay:&[u8],base_srgb:bool,output_srgb:bool,limit:u32)->Option<Vec<u8>> {
     let mut dst=crate::teximg::load_from_memory(base).ok()?.into_rgba8();let over=crate::teximg::load_from_memory(overlay).ok()?.into_rgba8();
-    composite_overlay_rgba(&mut dst,&over,base_srgb,output_srgb)?;
+    composite_overlay_rgba_at(&mut dst,&over,base_srgb,output_srgb,limit)?;
     encode_png(&dst)
+}
+
+/// `image`'s Triangle resize to twice the size, byte for byte, in parallel (its own takes tens of ms for a 512 iris): the
+/// weights are quarters, so the sixteenths below are the exact value it rounds.
+fn doubled(from: &image::RgbaImage) -> image::RgbaImage {
+    use rayon::prelude::*;
+    let (w, h) = (from.width() as usize, from.height() as usize);
+    let raw = from.as_raw();
+    // Texel `i` of the doubled side takes three quarters of its own texel and one of the neighbour on its side.
+    let pair = |i: usize, n: usize| (i / 2, if i % 2 == 0 { (i / 2).saturating_sub(1) } else { (i / 2 + 1).min(n - 1) });
+    let mut out = image::RgbaImage::new(w as u32 * 2, h as u32 * 2);
+    out.as_mut().par_chunks_mut(w * 8).enumerate().for_each(|(y, line)| {
+        let (near, far) = pair(y, h);
+        let (near, far) = (&raw[near * w * 4..][..w * 4], &raw[far * w * 4..][..w * 4]);
+        for (x, d) in line.chunks_exact_mut(4).enumerate() {
+            let (a, b) = pair(x, w);
+            for c in 0..4 {
+                let column = |x: usize| 3 * near[x * 4 + c] as u32 + far[x * 4 + c] as u32;
+                d[c] = ((3 * column(a) + column(b) + 8) / 16) as u8;
+            }
+        }
+    });
+    out
+}
+#[cfg(test)]
+mod doubled_tests {
+    #[test]
+    fn a_doubled_picture_is_the_librarys_own() {
+        for (w, h) in [(1, 1), (2, 3), (7, 5), (512, 512)] {
+            let mut seed = 7u32;
+            let from = image::RgbaImage::from_fn(w, h, |_, _| { seed = seed.wrapping_mul(1664525).wrapping_add(1013904223); image::Rgba(seed.to_le_bytes()) });
+            let t = std::time::Instant::now();
+            let theirs = image::imageops::resize(&from, w * 2, h * 2, image::imageops::FilterType::Triangle);
+            let (one, t) = (t.elapsed(), std::time::Instant::now());
+            let ours = super::doubled(&from);
+            println!("DOUBLED {w}x{h} image {one:?} ours {:?}", t.elapsed());
+            assert!(ours == theirs, "{w}x{h}");
+        }
+        let over = image::RgbaImage::from_pixel(2134, 2134, image::Rgba([9, 8, 7, 6]));
+        let mut iris = image::RgbaImage::from_pixel(512, 512, image::Rgba([1, 2, 3, 255]));
+        let t = std::time::Instant::now();
+        super::composite_overlay_rgba_at(&mut iris, &over, true, true, 2).unwrap();
+        println!("DOUBLED composite {:?} {:?}", iris.dimensions(), t.elapsed());
+    }
 }
 
 /// `composite_overlay_space` on images already decoded: the body composite chains its steps without a PNG between
 /// them (head_body::compose_body_texture_uncached), so the arithmetic lives here and the PNG wrapper calls it.
 /// None: an empty image, which the wrapper reports as before.
 pub(crate) fn composite_overlay_rgba(dst:&mut image::RgbaImage,over:&image::RgbaImage,base_srgb:bool,output_srgb:bool)->Option<()> {
+    composite_overlay_rgba_at(dst,over,base_srgb,output_srgb,ksox_size_limit_mult_active())
+}
+pub(crate) fn composite_overlay_rgba_at(dst:&mut image::RgbaImage,over:&image::RgbaImage,base_srgb:bool,output_srgb:bool,mult:u32)->Option<()> {
     let (w,h)=dst.dimensions();if w==0||h==0||over.width()==0||over.height()==0{return None;}
     // **The rate the composite ran at, which is the other half of the overlay story.** The loop below walks
     // the *base*'s texels and samples the overlay, so the output is the base's size: a 2048 overlay on a 1024
@@ -2018,14 +2090,13 @@ pub(crate) fn composite_overlay_rgba(dst:&mut image::RgbaImage,over:&image::Rgba
     // installations are on 2). Growing the base here with a bilinear resize is what `Graphics.Blit` into the
     // larger RT does on their side; the loop below then walks the canvas, so the overlay is sampled at its own
     // rate rather than one texel in sixteen.
-    let mult = ksox_size_limit_mult(ksox_config_text().as_deref());
     let ((cw, ch), capped) = overlay_canvas((w, h), over.dimensions(), mult, our_canvas_cap());
     if (cw, ch) != (w, h) {
         crate::profile::line(format!(
             "ok-extract: OVERLAY-CANVAS base={w}x{h} overlay={}x{} canvas={cw}x{ch} limit=x{} (KSOX \
              `Texture size limit`)", over.width(), over.height(),
             if mult == u32::MAX { "unlimited".to_owned() } else { mult.to_string() }));
-        *dst = image::imageops::resize(dst, cw, ch, image::imageops::FilterType::Triangle);
+        *dst = if (cw, ch) == (w * 2, h * 2) { doubled(dst) } else { image::imageops::resize(dst, cw, ch, image::imageops::FilterType::Triangle) };
     }
     if capped {
         // Ours, not the game's: the one line that keeps this from being a silent downgrade.
@@ -2112,9 +2183,9 @@ fn srgb_tables_give_the_same_bytes() {
 /// texels it covers, a clear one leaves the base's bytes as they are. None: the canvas would outgrow the base.
 pub(crate) struct OverlaySamples { size:(u32,u32), rows:Vec<Vec<(u32,[f32;4])>> }
 impl OverlaySamples {
-    pub fn new(over:&image::RgbaImage,(w,h):(u32,u32))->Option<Self> {
+    pub fn new(over:&image::RgbaImage,(w,h):(u32,u32),limit:u32)->Option<Self> {
         if w==0||h==0||over.width()==0||over.height()==0{return None;}
-        if overlay_canvas((w,h),over.dimensions(),ksox_size_limit_mult(ksox_config_text().as_deref()),our_canvas_cap()).0!=(w,h){return None;}
+        if overlay_canvas((w,h),over.dimensions(),limit,our_canvas_cap()).0!=(w,h){return None;}
         use rayon::prelude::*;
         let rows=(0..h).into_par_iter().map(|y|(0..w).filter_map(|x|{
             let p=sample_rgba_linear(over,(x as f32+0.5)/w as f32,(y as f32+0.5)/h as f32);(p[3]>0.).then_some((x,p))

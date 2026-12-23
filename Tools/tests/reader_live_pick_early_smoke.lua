@@ -55,8 +55,12 @@ local done, problem = pcall(function()
   for _, pick in ipairs { { "cheek", 3 }, { "lip", 3 }, { "eyeshadow", 3 }, { "eyeline_down", 3 }, { "nose", 3 }, { "eyebrow", 3 }, { "eyebrow", 4 }, { "mole", 3 } } do
     local target = pick[1]
     call("reader_call", { action = "catalog", target = target, limit = 1 })
-    local from = #read()
-    exec("ok.LiveEdit pick " .. target .. " " .. pick[2])
+    local from
+    for _ = 1, 40 do  -- (the kind's list can still be on its way)
+      from = #read()
+      exec("ok.LiveEdit pick " .. target .. " " .. pick[2])
+      if not wait_for("OK live edit pick: the list is being read", from, 1) then break end
+    end
     local how = wait_for("OK (l%S+ [^\r\n]*shown): ", from, 20) or wait_for("OK (live edit: %d+ values saved)", from, 5)
     check(how or reverse, target .. ": picked while she wears stand-ins", (how or "nothing") .. ", " .. pending(at) .. " slots queued")
   end

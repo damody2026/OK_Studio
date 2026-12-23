@@ -41,7 +41,7 @@ fn of_her(part: &SessionPart) -> bool { !["clothes", "acc", "hair", RETIRED].ite
 /// `every_field_is_a_look_or_a_shape` keeps the two lists complete.
 macro_rules! looks { ($($field:ident)*) => {
     #[cfg(test)] const LOOKS: &[&str] = &[$(stringify!($field)),*];
-    fn same_fields(a: &SessionPart, b: &SessionPart) -> Option<&'static str> { $(if a.$field != b.$field { return Some(stringify!($field)); })* None }
+    pub(crate) fn same_fields(a: &SessionPart, b: &SessionPart) -> Option<&'static str> { $(if a.$field != b.$field { return Some(stringify!($field)); })* None }
     fn take_fields(to: &mut SessionPart, from: &SessionPart) { $(to.$field.clone_from(&from.$field);)* }
 } }
 looks! { runtime_textures source_material shader_textures render_visible item_draw overtex_png overcolor overtex2_png overcolor2
@@ -54,13 +54,13 @@ looks! { runtime_textures source_material shader_textures render_visible item_dr
 #[cfg(test)]
 const EYES: &[&str] = &["eye_draw", "iris_runtime"];
 #[cfg(test)]
-const SHAPE: &[&str] = &["draws_body", "source_property", "source_renderer_names", "role", "name", "draw_layer", "rest_positions", "positions",
+const SHAPE: &[&str] = &["draws_body", "dye", "source_property", "source_renderer_names", "role", "name", "draw_layer", "rest_positions", "positions",
     "rest_normals", "rest_tangents", "normals", "uvs", "uv2", "uv3", "uv4", "vertex_colors", "indices", "weights", "bone_idx",
     "bind_poses", "parent_bone", "rigid_follow_bone", "rigid_follow_orig", "runtime_accessory", "mouth_patterns", "eye_patterns",
     "eyebrow_patterns", "face_baseline_weights", "face_default_rates", "face_runtime_settings", "skel_kind", "role_c", "name_c",
     "parent_c", "rigid_follow_c", "blend_shapes", "morph_idx", "morph_dxyz"];
 
-fn eyes_differ(a: &SessionPart, b: &SessionPart) -> Option<&'static str> {
+pub(crate) fn eyes_differ(a: &SessionPart, b: &SessionPart) -> Option<&'static str> {
     let draw = |p: &SessionPart| p.eye_draw.as_ref().map(|e| (e.kind, e.textures.clone(), e.colors, e.offsets, e.rotations, e.color, e.enabled, e.texcoord_st, e.main_texcoord_st));
     if draw(a) != draw(b) { return Some("eye_draw"); }
     (a.iris_runtime.as_ref().map(|i| i.settings) != b.iris_runtime.as_ref().map(|i| i.settings)).then_some("iris_runtime")
@@ -155,6 +155,12 @@ pub(crate) fn take(live: &mut OkSession, now: &OkSession, changed: &[(usize, usi
         if let (Some(a), Some(b)) = (&mut to.iris_runtime, &from.iris_runtime) { a.settings = b.settings; }
     }
     if changed.iter().any(|&(to, _)| live.parts[to].role == "body") { crate::live_body::go_on_from(live, now); }
+    // Her hair's sliders go on from the colours it has now, and from where that open put them.
+    let hair: Vec<_> = changed.iter().filter(|&&(to, _)| of_hair(&live.parts[to])).collect();
+    if !hair.is_empty() {
+        for &&(to, from) in &hair { live.parts[to].dye = now.parts[from].dye.clone(); }
+        live.live_hair = now.live_hair.clone();
+    }
     crate::live_face::attach(live);
 }
 
@@ -333,7 +339,7 @@ mod tests {
         let (mut wrong, mut moved, mut coloured) = (0, 0, 0);
         for card in std::fs::read_to_string(std::env::var("OK_LIVE_CARDS").unwrap()).unwrap().lines().map(str::trim).filter(|l| !l.is_empty()) {
             // As the reader has her after any edit: opened from the installation.
-            std::fs::write(&scratch, crate::oklib::strip_ok_chunks(&std::fs::read(card).unwrap()).unwrap()).unwrap();
+            std::fs::write(&scratch, crate::oklib::working_card(&std::fs::read(card).unwrap()).unwrap()).unwrap();
             // (OK_LOOKS_PACK=1: as the card's own pack shows her, before any edit.)
             let pack = std::env::var_os("OK_LOOKS_PACK").is_some();
             let mut live = open(if pack { std::path::Path::new(card) } else { &scratch }, false);
@@ -353,6 +359,9 @@ mod tests {
                 let names: Vec<_> = found.iter().map(|(i, _)| format!("{} {}", live.parts[*i].role, live.parts[*i].name)).collect();
                 if !reverse { take(&mut live, &now, &found); }
                 let left = changes(&live, &mut open(&scratch, false), Asked::WithHair);
+                // What her hair's sliders go on from: the colours of the card just taken over.
+                let has = |s: &OkSession| s.live_hair.as_ref().map(|h| h.colours());
+                if !reverse && has(&live) != has(&now) { println!("HAIR {card} {op}: the sliders kept the hair before"); wrong += 1; }
                 println!("HAIR {card} {op}: {took:.0} ms, {names:?}, left {left:?}");
                 moved += usize::from(!found.is_empty()); wrong += usize::from(left != Ok(Vec::new()));
                 coloured += found.iter().filter(|(i, _)| of_hair(&live.parts[*i])).count();
@@ -378,7 +387,7 @@ mod tests {
         let scratch = std::env::temp_dir().join(format!("ok-material-{}.png", std::process::id()));
         let (mut wrong, mut moved, mut heads, mut blends, mut loads) = (0, 0, 0, 0, Vec::new());
         for card in std::fs::read_to_string(std::env::var("OK_LIVE_CARDS").unwrap()).unwrap().lines().map(str::trim).filter(|l| !l.is_empty()) {
-            let bytes = crate::oklib::strip_ok_chunks(&std::fs::read(card).unwrap()).unwrap();
+            let bytes = crate::oklib::working_card(&std::fs::read(card).unwrap()).unwrap();
             std::fs::write(&scratch, &bytes).unwrap();
             let mut live = open(&scratch, false);
             live.ensure_skel_export();
@@ -452,7 +461,7 @@ mod tests {
         let (mut wrong, mut compared) = (0, 0);
         for card in std::fs::read_to_string(std::env::var("OK_LIVE_CARDS").unwrap()).unwrap().lines().map(str::trim).filter(|l| !l.is_empty()) {
             let bytes = std::fs::read(card).unwrap();
-            let write = |b: &[u8]| std::fs::write(&scratch, crate::oklib::strip_ok_chunks(b).unwrap()).unwrap();
+            let write = |b: &[u8]| std::fs::write(&scratch, crate::oklib::working_card(b).unwrap()).unwrap();
             write(&bytes);
             // OK_LOOKS_PACK=1: she is on screen as the OK card's own pack makes her (another body, another list of bones): then only
             // her head is asked about.
@@ -550,7 +559,7 @@ mod tests {
                 let picked = match std::env::var("OK_LOOKS_MODS") { Ok(game) => crate::appearance::live_test_pick_mod(&bytes, std::path::Path::new(&game), key, nth), _ => crate::appearance::live_test_pick(&bytes, &library, key, nth) };
                 match picked { Ok(b) => bytes = b, Err(e) => { println!("LOOKS {card} {key}: not picked: {e}"); continue } };
                 // As the reader writes it: without the pack, opened from the library and the installation (OK_LOOKS_PACK=1: with it).
-                if std::env::var_os("OK_LOOKS_PACK").is_some() { std::fs::write(&scratch, &bytes) } else { std::fs::write(&scratch, crate::oklib::strip_ok_chunks(&bytes).unwrap()) }.unwrap();
+                if std::env::var_os("OK_LOOKS_PACK").is_some() { std::fs::write(&scratch, &bytes) } else { std::fs::write(&scratch, crate::oklib::working_card(&bytes).unwrap()) }.unwrap();
                 crate::okstrict::take_open_gaps();
                 let began = std::time::Instant::now();
                 let mut now = open(&scratch, true);
