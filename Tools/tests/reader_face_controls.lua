@@ -165,8 +165,7 @@ local function walk(ui)
           local field = material ~= "" and name:match("^(.+)›应用$")
           if field then for _, o in ipairs(list) do if o.path:find(prefix .. group .. "›" .. field .. "›", 1, true) and other_value(o.path) then exec("ok.ReaderScreen set " .. o.path .. "=" .. other_value(o.path)) end end
           elseif name:find("^material%.rename.+%.apply$") or name:find("›material%.rename.+%.apply$") then exec("ok.ReaderScreen set " .. c.path:gsub("%.apply$", "") .. "=zz_other_name") end
-          if page == "body" and name:find("material.copy.", 1, true) then skipped = skipped + 1; note(ui, page, name, "-", "loads the model: a second surface over her body has to be built")
-          elseif name == "material.active" then -- another material of the page: not a setting
+          if name == "material.active" then -- another material of the page: not a setting
           elseif dialog then skipped = skipped + 1; note(ui, page, name, "-", "not worked: opens a file dialog")
           elseif seen[c.path .. "›Slider"] or name:find("Input") or name:find("%.value$") then -- a caption, or the number beside a slider (the slider is worked)
           elseif tile and tiles >= 3 then

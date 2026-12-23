@@ -12,6 +12,9 @@
 -- The head is another mesh: its parts are put on her ("OK head taken"), and the picks after it act on the new head.
 -- --only blend: her body and her face drawn by programs that blend otherwise, set on the Material Editor page (kk). A body cut under
 -- her top is drawn masked whatever its program, so this start leaves her whole (OK_NO_BODY_COVER).
+-- --only copy: her body's material copied, the copy taken off, copied again (the page's own buttons): one more surface each time.
+-- --from-work: she is changed and opened in full once before the test starts. An OK card is shown from its own pack and opened
+-- again from the installation, whose body can be another with another program (klara.png): what differs then is not the picks'.
 -- --low: as a PC with little memory (-OKLowMemory: textures at 512, their copy in memory let go once uploaded).
 -- --reverse: with `ok.Looks 0` every setting loads the model: the run is right only when the no-load checks FAIL.
 local ok = require "ok"
@@ -19,14 +22,14 @@ local proc, path, json = require "ok.proc", require "ok.path", ok.json
 local fs = require "okfs"
 local card = path.abs(ok.args.value(arg, "--card", "Content/CharacterCards/CrowdAPNG/C050.png"))
 local ui, lane, only = ok.args.value(arg, "--ui", "kk"), ok.args.value(arg, "--lane", "looks"), ok.args.value(arg, "--only", "")
-local reverse, keep, low = false, false, false
-for _, a in ipairs(arg) do if a == "--reverse" then reverse = true elseif a == "--keep" then keep = true elseif a == "--low" then low = true end end
+local reverse, keep, low, from_work = false, false, false, false
+for _, a in ipairs(arg) do if a == "--reverse" then reverse = true elseif a == "--keep" then keep = true elseif a == "--low" then low = true elseif a == "--from-work" then from_work = true end end
 
 local TARGETS = { "eyeshadow", "cheek", "lip", "facepaint0", "facepaint_layout0", "mole", "mole_layout", "lipline", "nose", "face_detail",
   "eyebrow", "eyeline_up", "eyeline_down", "eye_white", "eye_hi_up", "eye_hi_down", "pupil0", "gradation1", "body_detail", "sunburn",
   "nipple", "underhair", "bodypaint0", "bodypaint_layout0", "head", "eyebrow", "lip", "pupil0", "head" }
 if reverse then TARGETS = { "eyeshadow", "head" } end
-if only ~= "" then TARGETS = {}; for t in only:gmatch("[^,]+") do if t ~= "switches" and t ~= "blend" then TARGETS[#TARGETS + 1] = t end end end
+if only ~= "" then TARGETS = {}; for t in only:gmatch("[^,]+") do if t ~= "switches" and t ~= "blend" and t ~= "copy" then TARGETS[#TARGETS + 1] = t end end end
 local MCP = path.abs("Tools/ok-game-mcp/target/release/ok-game-mcp.exe"):gsub("/", "\\")
 local pid  -- the reader's: said to every call, which otherwise looks for the game first (four seconds each)
 local extra, game = low and { "-OKLowMemory" } or {}, ok.args.value(arg, "--game", "")
@@ -79,6 +82,13 @@ local function run()
   if low then check(read():find("low-memory mode on", 1, true) ~= nil, "it runs as a PC with little memory", read():match("[^\r\n]*[Ll]ow%-memory[^\r\n]*")) end
   exec("ok.ReaderUI use " .. ui); fs.sleep(2)
   exec("ok.Looks " .. (reverse and 0 or 1))
+  if from_work then
+    local key = call("reader_call", { action = "catalog", target = "mole", limit = 3 }):match('"key"%s*:%s*"([^"]+)"')
+    change("mole (before the test)", function() return call("reader_call", { action = "appearance", target = "mole", item = key }) end)
+    fs.sleep(2); local at = #read(); exec("ok.LiveEdit reopen")
+    local _, opened = wait_for(at, { "OK live edit reopen: done" }, 120)
+    check(opened ~= nil, "she is opened from her working card"); fs.sleep(2)
+  end
   exec("ok.LiveEdit keep")
   local last = {}
   for _, target in ipairs(TARGETS) do
@@ -117,11 +127,45 @@ local function run()
     end
     check(#blends > 0, "her body blended otherwise", table.concat(blends, "; "))
   end
+  if only == "copy" then
+    exec("ok.ReaderScreen category 臉"); fs.sleep(2); exec("ok.ReaderScreen sub 全体"); fs.sleep(2)
+    exec("ok.ReaderScreen press 臉›全体›maker.face.material.body"); fs.sleep(6)
+    for _, step in ipairs { { "add", 1, 0 }, { "remove", 0, 1 }, { "add", 1, 0 } } do
+      local button
+      -- The page lists her body's materials only: the copy is the last of them.
+      -- (It is there once the page has been read again, a few seconds after she is drawn with it.)
+      for _ = 1, 3 do
+        for _ = 1, 40 do
+          if exec("ok.ReaderScreen set 臉›全体›material.active=" .. (step[1] == "remove" and 1 or 0)):find("ok tab", 1, true) then break end
+          fs.sleep(0.5)
+        end
+        fs.sleep(1.5)
+        -- (Listed only where the page is scrolled to it.)
+        for _, down in ipairs { 0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1 } do
+          exec("ok.ReaderScreen scroll " .. down); fs.sleep(0.2)
+          button = exec("ok.ReaderScreen places material.copy." .. step[1]):match('([^%s"]*material%.copy%.' .. step[1] .. ")")
+          if button then break end
+        end
+        if button then break end
+      end
+      check(button ~= nil, "copy: the page has its button to " .. step[1])
+      if not button then
+        exec("ok.ReaderScreen scroll 0"); fs.sleep(0.5)
+        io.write("      the page " .. (call("ui_screenshot", { ui = true }):match('[A-Za-z]:[^"%c]+%.png') or "none") .. "\n"); break
+      end
+      local at = #read()
+      change("copy " .. step[1], function() return exec("ok.ReaderScreen press " .. button) end)
+      local gone, added = read():sub(at + 1):match("OK head taken: gone=(%d+) added=(%d+)")
+      check(tonumber(added) == step[2] and tonumber(gone) == step[3], "copy " .. step[1] .. ": one surface", ("gone=%s added=%s"):format(gone, added))
+      fs.sleep(3)
+    end
+    io.write("      picture " .. (call("ui_screenshot", { ui = false }):match('[A-Za-z]:[^"%c]+%.png') or "none") .. "\n")
+  end
   fs.sleep(1)
   local at = #read(); exec("ok.LiveEdit diff")
   local text = wait_for(at, { "OK live edit diff: [^\n]*\n" }, 20)
   local before = text:match("OK live edit diff: ([^\r\n]+)") or "none"
-  check(tonumber(before:match("max_error=(%d+)") or "0") > 0 or (only == "blend" and tonumber(before:match("values=(%d+)") or "0") > 0), "the comparison tells her new looks from the old", before:sub(1, 200))
+  check(tonumber(before:match("max_error=(%d+)") or "0") > 0 or ((only == "blend" or only == "copy") and tonumber(before:match("values=(%d+)") or "0") + tonumber(before:match("unmatched=(%d+)") or "0") > 0), "the comparison tells her new looks from the old", before:sub(1, 200))
   exec("ok.LiveEdit keep"); at = #read(); exec("ok.LiveEdit reopen")
   local _, opened = wait_for(at, { "OK live edit reopen: done" }, 120)
   check(opened ~= nil, "the working card opens in full"); fs.sleep(1)
@@ -132,9 +176,13 @@ local function run()
   -- body has another (klara.png: 2694 pixels, on the surface and on the outline, with no edit at all). Nothing but the mask may differ.
   local where = text:match("unmatched=%d+ in ([^\r\n]*)") or ""
   local own_mask = where ~= "" and read():find("LOOKS her body mesh is kept", 1, true) ~= nil
-  for one in where:gmatch("%S+") do own_mask = own_mask and one:find("^o_body_a/.*/_AlphaMask$") ~= nil end
+  for one in where:gmatch("%S+") do own_mask = own_mask and one:find("^o_body_a/.*/_AlphaMask#?%d*$") ~= nil end
   if own_mask then io.write("      her own body's mask differs from the installation's: " .. text:match("pixels=%d+") .. "\n") end
-  check((own_mask or text:find("max_error=0 ", 1, true) ~= nil) and text:find("values=0 of", 1, true) ~= nil and text:find("unmatched=0 ", 1, true) ~= nil, "opened in full, she looks the same: every picture and value of her head and body",
+  -- Nor do her outlines' widths come from her: they are the settings of the PC her OK card was made on, then this one's.
+  local others, widths = 0, 0
+  for one in text:gmatch("OK live edit value: (%S+)") do if one:find("/_linewidthG$") then widths = widths + 1 else others = others + 1 end end
+  if widths > 0 then io.write("      her outlines' width is this PC's setting now: " .. widths .. " values\n") end
+  check((own_mask or text:find("max_error=0 ", 1, true) ~= nil) and (text:find("values=0 of", 1, true) ~= nil or (own_mask and widths > 0 and others == 0)) and text:find("unmatched=0 ", 1, true) ~= nil, "opened in full, she looks the same: every picture and value of her head and body",
     (text:match("OK live edit diff: ([^\r\n]+)") or "none"):sub(1, 400))
 end
 local good, why = xpcall(run, debug.traceback)

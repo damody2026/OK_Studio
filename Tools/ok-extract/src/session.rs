@@ -1476,6 +1476,8 @@ pub struct OkSession {
     pub(crate) body_cut:bool,
     /// The rig its parts are to be built for, another session's (looks.rs `on_rig`); none: its own.
     pub(crate) rig_of:Option<std::sync::Arc<Vec<crate::skel_export::ExportBone>>>,
+    /// Of an edited card opened for its looks: only the materials copied on her body are others (`looks::head_fits`).
+    pub(crate) layers:Option<crate::looks::Layers>,
     /// On the female of a pair: the second heroine solved in the same frame (3P).
     pub(crate) pair_third:Option<crate::h_playback::PairThird>,
     pub(crate) accessory_context:Option<std::sync::Arc<crate::accessory_extract::Context>>,
@@ -5054,7 +5056,7 @@ impl SessionBlob {
             live_face: None,
             copies_body: false,
             body_cut: false,
-            rig_of: None,
+            rig_of: None, layers: None,
             wardrobe_body_mask: None,
             wardrobe_quick_settle: false,
             hidden_parts: Vec::new(),

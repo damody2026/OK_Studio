@@ -50,9 +50,10 @@ looks! { runtime_textures source_material shader_textures render_visible item_dr
     line_mask_st normal_detail_scale face_normal face_shadow line_tex_on skin_line_width hair_gloss_st spec_height
     specular_power specular_power_nail specular_color no_tex_specular metallic smoothness shader_kind png alpha_mask
     hair_gloss detail_mask line_mask normal_map normal_detail normal_mask blend unlit blend_c }
-/// `eye_draw` and `iris_runtime` are looks too, less the part of them that follows her gaze.
+/// `eye_draw` and `iris_runtime` are looks too, less the part of them that follows her gaze; `dye` says where the part has her
+/// hair's colours, and is taken over with the colours (`take`).
 #[cfg(test)]
-const EYES: &[&str] = &["eye_draw", "iris_runtime"];
+const EYES: &[&str] = &["eye_draw", "iris_runtime", "dye"];
 #[cfg(test)]
 const SHAPE: &[&str] = &["draws_body", "source_property", "source_renderer_names", "role", "name", "draw_layer", "rest_positions", "positions",
     "rest_normals", "rest_tangents", "normals", "uvs", "uv2", "uv3", "uv4", "vertex_colors", "indices", "weights", "bone_idx",
@@ -147,6 +148,7 @@ pub(crate) fn take(live: &mut OkSession, now: &OkSession, changed: &[(usize, usi
     for &(to, from) in changed {
         let (to, from) = (&mut live.parts[to], &now.parts[from]);
         take_fields(to, from);
+        to.dye.clone_from(&from.dye);
         if let (Some(a), Some(b)) = (&mut to.eye_draw, &from.eye_draw) {
             let samples = std::mem::take(&mut a.sample_uvs);
             *a = b.clone();
@@ -154,6 +156,8 @@ pub(crate) fn take(live: &mut OkSession, now: &OkSession, changed: &[(usize, usi
         }
         if let (Some(a), Some(b)) = (&mut to.iris_runtime, &from.iris_runtime) { a.settings = b.settings; }
     }
+    // The hair colours' sliders go on from the edited card's.
+    if now.live_hair.is_some() && changed.iter().any(|&(to, _)| of_hair(&live.parts[to])) { live.live_hair.clone_from(&now.live_hair); }
     if changed.iter().any(|&(to, _)| live.parts[to].role == "body") { crate::live_body::go_on_from(live, now); }
     crate::live_face::attach(live);
 }
@@ -198,6 +202,8 @@ pub(crate) fn head_fits(live: &OkSession, now: &mut OkSession, face_only: bool) 
     if !now.parts.iter().any(|p| p.role == "head") { return Err("the card has no head".into()); }
     now.rig_of = rig(live);
     if face_only { return Ok(()); }
+    now.layers = body_layers(live, now);
+    if now.layers.is_some() { return Ok(()); }
     others_same(&live.parts, &mut now.parts, live.body_cut)
 }
 /// Whether her body is drawn as it was. A material copied on it is another part of the same name: the n-th is compared with the
@@ -212,8 +218,74 @@ fn others_same(live: &[SessionPart], now: &mut [SessionPart], body_cut: bool) ->
     }
     left.first().map_or(Ok(()), |p| Err(format!("{} {} is gone", p.role, p.name)))
 }
-/// `now` cut down to its head, with what a renderer needs of it. No other session is read: any thread.
+/// Materials copied on her body, or taken off it (Material Editor's copy): each is her body drawn once more, a part of the same
+/// name after the others. `gone`: their numbers in her; `new`: in the edited card; `export`: hers, for the new ones.
+pub(crate) struct Layers { gone: Vec<usize>, new: Vec<usize>, export: crate::skel_export::SkelExport,
+    /// Something else of her is drawn otherwise too (an OK card's own pack and the installation can differ in a value): her looks are to
+    /// be asked for once more when these are on her.
+    pub more: bool }
+/// What was copied or taken off, when every other part of her is one she has. The materials' names say which is which. The new ones get the mesh of the body she is shown with:
+/// the edited card's can be the installation's where hers is an OK card's own (klara.png), and two skins would show through each other.
+fn body_layers(live: &OkSession, now: &mut OkSession) -> Option<Layers> {
+    let rest = |s: &OkSession| -> Vec<usize> { (0..s.parts.len()).filter(|i| of_her(&s.parts[*i]) && s.parts[*i].role != "body").collect() };
+    let (hers, theirs) = (rest(live), rest(now));
+    if hers.len() != theirs.len() { return None; }
+    let mut more = false;
+    for (a, b) in hers.iter().zip(&theirs).map(|(a, b)| (&live.parts[*a], &now.parts[*b])) {
+        if (&a.role, &a.name) != (&b.role, &b.name) || shape_differs(a, b).is_some() { return None; }
+        more |= same_fields(a, b).is_some() || eyes_differ(a, b).is_some();
+    }
+    let named = |p: &SessionPart| p.source_material.as_ref().map(|m| crate::card::me_mat_key(&m.name));
+    let bodies: Vec<usize> = (0..live.parts.len()).filter(|i| live.parts[*i].role == "body").collect();
+    let (mut at, mut kept, mut new) = (0, Vec::new(), Vec::new());
+    for i in (0..now.parts.len()).filter(|i| now.parts[*i].role == "body").collect::<Vec<_>>() {
+        let part = &mut now.parts[i];
+        let same = (at..bodies.len()).find(|k| { let was = &live.parts[bodies[*k]];
+            was.name == part.name && named(was) == named(part) });
+        match same {
+            // One after a new one would change its place among them.
+            Some(k) if new.is_empty() => {
+                let was = &live.parts[bodies[k]];
+                keep_clothes_mask(part, was, live.body_cut);
+                more |= same_fields(was, part).is_some();
+                kept.push(bodies[k]); at = k + 1;
+            }
+            Some(_) => return None,
+            None => new.push(i),
+        }
+    }
+    // What it is copied on stays: the first of each name.
+    let first = |name: &str| bodies.iter().copied().find(|b| live.parts[*b].name == name);
+    let gone: Vec<usize> = bodies.iter().copied().filter(|b| !kept.contains(b)).collect();
+    if (gone.is_empty() && new.is_empty()) || gone.iter().any(|g| first(&live.parts[*g].name) == Some(*g)) { return None; }
+    let rig = live.skel_export.as_ref()?;
+    let mut export = crate::skel_export::SkelExport { bones: rig.bones.clone(), name_to_idx: rig.name_to_idx.clone(), part_morphs: vec![], part_rest: vec![],
+        part_ref_normals: vec![], part_ref_tangents: vec![], part_bone_idx: vec![] };
+    for &i in &new {
+        let base = first(&now.parts[i].name)?;
+        keep_clothes_mask(&mut now.parts[i], &live.parts[base], live.body_cut);
+        let mut part = live.parts[base].clone();
+        take_fields(&mut part, &now.parts[i]);
+        now.parts[i] = part;
+        export.part_morphs.push(rig.part_morphs.get(base)?.clone());
+        export.part_rest.push(rig.part_rest.get(base)?.clone());
+        export.part_ref_normals.push(rig.part_ref_normals.get(base)?.clone());
+        export.part_ref_tangents.push(rig.part_ref_tangents.get(base)?.clone());
+        export.part_bone_idx.push(rig.part_bone_idx.get(base)?.clone());
+    }
+    crate::ok_log!("ok-extract: LOOKS materials copied on her body: {} more, {} no more{}", new.len(), gone.len(), if more { "; other looks of hers follow" } else { "" });
+    Some(Layers { gone, new, export, more })
+}
+/// `now` cut down to its head (or to the materials copied on her body, `Layers`), with what a renderer needs of it. No other session is read: any thread.
 pub(crate) fn head_keep(now: &mut OkSession) -> Result<(), String> {
+    if let Some(layers) = now.layers.as_mut() {
+        let export = std::mem::replace(&mut layers.export, crate::skel_export::SkelExport { bones: vec![], name_to_idx: Default::default(), part_morphs: vec![],
+            part_rest: vec![], part_ref_normals: vec![], part_ref_tangents: vec![], part_bone_idx: vec![] });
+        now.skel_export = Some(export);
+        let mut at = 0;
+        now.parts.retain(|_| { at += 1; layers.new.contains(&(at - 1)) });
+        return Ok(());
+    }
     now.skel_export = None;
     now.ensure_skel_export();
     let mut next = 0;
@@ -242,8 +314,9 @@ pub(crate) fn head_take(live: &mut OkSession, now: &mut OkSession) -> Result<Vec
         return Err("the head has other bones".into());
     }
     let count = |e: &crate::skel_export::SkelExport| [e.part_morphs.len(), e.part_rest.len(), e.part_ref_normals.len(), e.part_ref_tangents.len(), e.part_bone_idx.len()];
-    if count(hers) != [live.parts.len(); 5] || count(other) != [now.parts.len(); 5] || now.parts.iter().any(|p| p.role != "head") { return Err("part exports do not match the parts".into()); }
-    let gone: Vec<usize> = (0..live.parts.len()).filter(|i| live.parts[*i].role == "head").collect();
+    if count(hers) != [live.parts.len(); 5] || count(other) != [now.parts.len(); 5] || now.parts.iter().any(|p| p.role != if now.layers.is_some() { "body" } else { "head" }) { return Err("part exports do not match the parts".into()); }
+    let layers = now.layers.take();
+    let gone: Vec<usize> = match &layers { Some(l) => l.gone.clone(), None => (0..live.parts.len()).filter(|i| live.parts[*i].role == "head").collect() };
     let mut other = now.skel_export.take().unwrap();
     let of_body: std::collections::HashSet<String> = live.body_rest.as_ref().map(|s| s.names.iter().map(|n| n.to_string()).collect()).unwrap_or_default();
     let hers = live.skel_export.as_mut().unwrap();
@@ -256,9 +329,14 @@ pub(crate) fn head_take(live: &mut OkSession, now: &mut OkSession) -> Result<Vec
     hers.part_ref_normals.append(&mut other.part_ref_normals);
     hers.part_ref_tangents.append(&mut other.part_ref_tangents);
     hers.part_bone_idx.append(&mut other.part_bone_idx);
-    for (to, from) in hers.bones.iter_mut().zip(other.bones) { if !of_body.contains(&from.name) { *to = from; } }
+    if layers.is_none() { for (to, from) in hers.bones.iter_mut().zip(other.bones) { if !of_body.contains(&from.name) { *to = from; } } }
     live.parts.append(&mut now.parts);
     crate::assign_draw_layers(&mut live.parts);
+    if layers.is_some() {
+        live.cover_ready = None;
+        crate::live_body::go_on_from(live, now);
+        return Ok(gone);
+    }
     live.head_rest = now.head_rest.take();
     live.head_skel = now.head_skel.take();
     live.head_keys = std::mem::take(&mut now.head_keys);
@@ -376,7 +454,7 @@ mod tests {
         let game = std::env::var("OK_TEST_GAME_ROOT").expect("OK_TEST_GAME_ROOT");
         let reverse = std::env::var_os("OK_LOOKS_REVERSE").is_some();
         let scratch = std::env::temp_dir().join(format!("ok-material-{}.png", std::process::id()));
-        let (mut wrong, mut moved, mut heads, mut blends, mut loads) = (0, 0, 0, 0, Vec::new());
+        let (mut wrong, mut moved, mut heads, mut blends, mut copies, mut loads) = (0, 0, 0, 0, 0, Vec::new());
         for card in std::fs::read_to_string(std::env::var("OK_LIVE_CARDS").unwrap()).unwrap().lines().map(str::trim).filter(|l| !l.is_empty()) {
             let bytes = crate::oklib::strip_ok_chunks(&std::fs::read(card).unwrap()).unwrap();
             std::fs::write(&scratch, &bytes).unwrap();
@@ -412,8 +490,37 @@ mod tests {
                 for edit in edits {
                     let what = format!("{name} {} {} = {}", edit["kind"], edit["property"], edit["value"]);
                     let written = match crate::appearance::live_test_material(&bytes, &edit) { Ok(b) => b, Err(e) => { println!("MATERIAL {what}: not written: {e}"); continue } };
+                    // The edits before were each made on the card as it was: she is still drawn with the last.
+                    if edit["kind"] == "copy" {
+                        // OK_LOOKS_PACK=1: she is on screen as the OK card's own pack makes her.
+                        std::fs::write(&scratch, &bytes).unwrap();
+                        live = open(if std::env::var_os("OK_LOOKS_PACK").is_some() { std::path::Path::new(card) } else { &scratch }, false);
+                        live.ensure_skel_export();
+                    }
                     std::fs::write(&scratch, written).unwrap();
                     let mut now = open(&scratch, true);
+                    // A material copied on her body and taken off again: her as the card opens.
+                    if edit["kind"] == "copy" && changes(&live, &mut now, Asked::Her).is_err() && head_fits(&live, &mut now, false).is_ok() && now.layers.is_some() {
+                        let mut put = |now: &mut OkSession, live: &mut OkSession| {
+                            head_keep(now).unwrap();
+                            let more = now.layers.as_ref().is_some_and(|l| l.more);
+                            if !reverse { head_take(live, now).unwrap(); }
+                            if more && !reverse { let mut again = open(&scratch, true); let found = changes(live, &mut again, Asked::Her).unwrap(); take(live, &again, &found); }
+                            let left = changes(live, &mut open(&scratch, false), Asked::Her);
+                            println!("MATERIAL {what}: {} bodies, left {left:?}", live.parts.iter().filter(|p| p.role == "body").count());
+                            copies += 1; wrong += usize::from(left != Ok(Vec::new()));
+                        };
+                        println!("MATERIAL {what}: other looks follow: {}", now.layers.as_ref().is_some_and(|l| l.more));
+                        put(&mut now, &mut live);
+                        std::fs::write(&scratch, &bytes).unwrap();
+                        let mut now = open(&scratch, true);
+                        if !reverse {
+                            assert!(changes(&live, &mut now, Asked::Her).is_err());
+                            head_fits(&live, &mut now, false).unwrap();
+                            put(&mut now, &mut live);
+                        }
+                        continue;
+                    }
                     let found = match changes(&live, &mut now, Asked::Her) { Ok(f) => f, Err(e) => {
                         let head = head_fits(&live, &mut open(&scratch, true), false);
                         println!("MATERIAL {what}: {e}; as another head: {head:?}");
@@ -430,7 +537,7 @@ mod tests {
             }
         }
         let _ = std::fs::remove_file(&scratch);
-        println!("MATERIAL moved={moved} blends={blends} heads={heads} wrong={wrong} loads={loads:?}");
+        println!("MATERIAL moved={moved} blends={blends} heads={heads} copies={copies} wrong={wrong} loads={loads:?}");
         assert!(moved > 0, "no setting moved anything");
         if std::env::var_os("OK_NO_BODY_COVER").is_some() { assert!(blends > 0, "nothing blended otherwise"); }
         if reverse { assert!(wrong > 0, "the comparison cannot tell"); } else { assert_eq!(wrong, 0); }
@@ -477,6 +584,7 @@ mod tests {
                 // As the reader puts it on: her body's and hair's physics go on (they hang on her body's bones), nothing is settled anew.
                 live.apply_shape_live(&body, &face);
                 full.head_shaped = None; full.body_shaped = None; full.apply_shape(&body, &face);
+                let mut swinging = Vec::new();
                 let (mut differ, mut left) = (Vec::new(), live.parts.iter().enumerate().filter(|(_, p)| p.role != RETIRED).collect::<Vec<_>>());
                 for (at, n) in full.parts.iter().enumerate() {
                     let Some(k) = left.iter().position(|(_, p)| p.role == n.role && p.name == n.name && p.indices == n.indices) else { differ.push(format!("{} {} is missing", n.role, n.name)); continue };
@@ -495,8 +603,11 @@ mod tests {
                     let (a, b) = (live.skel_export.as_ref().unwrap(), full.skel_export.as_ref().unwrap());
                     // (What a renderer was built from is only asked of the new head: the others keep theirs, which goes with the rig they were built on.)
                     let drawn = if of_her(p) { far(&a.part_rest[i], &b.part_rest[at]) } else { 0. };
-                    // A strand with physics of its own goes on swinging where the full open has settled it (0.07 mm).
-                    if looks.is_some() || off > if p.runtime_accessory.is_some() { 2e-4 } else { 2e-5 } || drawn > 2e-5 || p.weights != n.weights || p.bone_idx != n.bone_idx || a.part_bone_idx[i].iter().flatten().map(|b| &a.bones[*b as usize].name).ne(b.part_bone_idx[at].iter().flatten().map(|k| &b.bones[*k as usize].name)) || p.mouth_patterns != n.mouth_patterns || p.eye_patterns != n.eye_patterns {
+                    // A strand with physics of its own goes on swinging where the full open has settled it (C003: 0.6 mm): it has to be the
+                    // same once it is settled too (below).
+                    let swings = p.runtime_accessory.is_some() && off < 2e-3;
+                    if swings && off > 2e-5 { swinging.push((i, at, off)); }
+                    if looks.is_some() || (off > 2e-5 && !swings) || drawn > 2e-5 || p.weights != n.weights || p.bone_idx != n.bone_idx || a.part_bone_idx[i].iter().flatten().map(|b| &a.bones[*b as usize].name).ne(b.part_bone_idx[at].iter().flatten().map(|k| &b.bones[*k as usize].name)) || p.mouth_patterns != n.mouth_patterns || p.eye_patterns != n.eye_patterns {
                         differ.push(format!("{} {}: {looks:?} moved {off} drawn {drawn}", p.role, p.name));
                     }
                 }
@@ -508,6 +619,14 @@ mod tests {
                     let Some(a) = live.skel_export.as_ref().unwrap().bones.iter().find(|a| a.name == b.name) else { differ.push(format!("bone {} is missing", b.name)); continue };
                     let off = |a: &[f32], b: &[f32]| a.iter().zip(b).any(|(a, b)| (a - b).abs() > 1e-4);
                     if a.name != b.name || off(&a.pose_pos, &b.pose_pos) || off(&a.pose_rot, &b.pose_rot) || off(&a.pose_scl, &b.pose_scl) || off(&a.rest_pos, &b.rest_pos) { differ.push(format!("bone {}", b.name)); }
+                }
+                if !swinging.is_empty() {
+                    live.head_shaped = None; live.body_shaped = None; live.apply_shape(&body, &face);
+                    for &(i, at, was) in &swinging {
+                        let off = far(&live.parts[i].positions, &full.parts[at].positions);
+                        if off > 2e-5 { differ.push(format!("{} {}: moved {was}, settled {off}", full.parts[at].role, full.parts[at].name)); }
+                    }
+                    println!("HEAD {card} #{nth}: {} parts still swinging, {:.2} mm at most", swinging.len(), swinging.iter().map(|s| s.2).fold(0., f32::max) * 1e3);
                 }
                 println!("HEAD {card} #{nth}: {} parts, {} differ {:?}, sliders {}", full.parts.len(), differ.len(), &differ[..differ.len().min(8)], live.live_face.is_some());
                 compared += 1; wrong += usize::from(!differ.is_empty() || (!reverse && live.live_face.is_some() != full.live_face.is_some()));

@@ -2075,11 +2075,12 @@ pub unsafe extern "C" fn ok_session_take_looks(live:*mut OkSession,now:*const Ok
 }
 
 /// When `ok_session_look_changes` says no: whether only her head is another. 0: it can be put on her (`ok_session_head_keep` on
-/// any thread, then `ok_session_head_take`).
+/// any thread, then `ok_session_head_take`). So can a material copied on her body or taken off it. 1: it can, and her other looks
+/// are to be asked for once more after it.
 #[no_mangle]
 pub unsafe extern "C" fn ok_session_head_fits(live:*const OkSession,now:*mut OkSession,face_only:i32,err:*mut c_char,cap:i32)->i32 {
     let (Some(live),Some(now))=(live.as_ref(),now.as_mut()) else {write_err(err,cap,"no session");return -1;};
-    match crate::looks::head_fits(live,now,face_only!=0) {Ok(())=>0,Err(e)=>{write_err(err,cap,&e);-1}}
+    match crate::looks::head_fits(live,now,face_only!=0) {Ok(())=>i32::from(now.layers.as_ref().is_some_and(|l|l.more)),Err(e)=>{write_err(err,cap,&e);-1}}
 }
 #[no_mangle]
 pub unsafe extern "C" fn ok_session_head_keep(now:*mut OkSession,err:*mut c_char,cap:i32)->i32 {

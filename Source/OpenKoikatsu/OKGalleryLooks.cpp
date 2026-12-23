@@ -27,7 +27,7 @@ struct FLooks
 	int32 Serial=0,Load=0;
 	TSharedPtr<FOkSession,ESPMode::ThreadSafe> Now;
 	TArray<int32> Indices;
-	bool bStaged=false,bHead=false;
+	bool bStaged=false,bHead=false,bMore=false,bMaterials=false;	// bMore: her other looks follow (a material copied on her body)
 	double Begin=0,OpenMs=0,TextureMs=0,StageMs=0,StageMost=0;
 };
 TMap<TWeakObjectPtr<UOKCharacterController>,TSharedPtr<FLooks,ESPMode::ThreadSafe>> GLooks;
@@ -114,6 +114,7 @@ void UOKCharacterController::ShowEditedLooks(const FString& Before,int32 Scope,b
 	ResetClothingPreviews();	// the outfits warmed ahead have her old face
 	PreviewActor->CancelLooks();
 	const auto Looks=MakeShared<FLooks,ESPMode::ThreadSafe>();
+	Looks->bMaterials=bMaterials;
 	Looks->Actor=PreviewActor;Looks->Serial=++LooksSerial;Looks->Load=LoadGeneration;Looks->Begin=FPlatformTime::Seconds();
 	GLooks.Add(this,nullptr);
 	// A pick still being made is in this card too.
@@ -139,7 +140,7 @@ void UOKCharacterController::ShowEditedLooks(const FString& Before,int32 Scope,b
 			FString Why=Error,WhyHead;
 			const bool bChanges=bOpen&&Her->Session.LookChanges(*Looks->Now,G->LooksScope,Looks->Indices,Why);
 			// Another mesh or another program: another head, which can be put on her as she stands.
-			Looks->bHead=bOpen&&!bChanges&&Her->Session.HeadFits(*Looks->Now,G->LooksScope==1,WhyHead);
+			Looks->bHead=bOpen&&!bChanges&&Her->Session.HeadFits(*Looks->Now,G->LooksScope==1,WhyHead,&Looks->bMore);
 			if(Looks->bHead)UE_LOG(LogTemp,Display,TEXT("OK looks: her head is put on (%s)"),*Why);
 			if(!bChanges&&!Looks->bHead)
 			{
@@ -195,6 +196,8 @@ void UOKCharacterController::TickLooks()
 	for(const auto& Edit:Replay)if(Edit.Key.StartsWith(TEXT("body.")))Her->SetLiveBody(Edit.Key,Edit.Value);else Her->SetLiveFace(Edit.Key,Edit.Value);
 	UE_LOG(LogTemp,Display,TEXT("OK looks shown: parts=%d open=%.0f textures=%.0f staged=%.1f most=%.1f total=%.0f ms replayed=%d"),Looks->Indices.Num(),
 		Looks->OpenMs,Looks->TextureMs,Looks->StageMs,Looks->StageMost,(FPlatformTime::Seconds()-Looks->Begin)*1000.,Replay.Num());
+	// (The page's own reading goes with the looks it was started for: the next ones read it again.)
+	if(Looks->bMore)ShowEditedLooks(PreviewCardPath,LooksScope,Looks->bMaterials);
 }
 
 void UOKCharacterController::ReadMaterialCatalogAgain()

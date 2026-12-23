@@ -13,14 +13,23 @@ local sets = ok.args.value(arg, "--sets", "kk,kks,classic")
 local reverse, keep = has("--reverse"), has("--keep")
 if not cards then io.stderr:write("--cards <png,...>\n") os.exit(2) end
 local MCP = path.abs("Tools/ok-game-mcp/target/release/ok-game-mcp.exe"):gsub("/", "\\")
-local PAGE, BUTTON = "體毛", "將體毛顏色套用到頭髮及眉毛"
-local BROWS = "將眉色套用到頭髮及體毛"
+local PAGE = "體毛"
+-- The buttons go by what they say, in the language the reader is set to (ui_text.toml: reader.hair.*).
+local BUTTON = { "將體毛顏色套用到頭髮及眉毛", "将体毛颜色应用到头发和眉毛", "Apply body hair colour to hair and eyebrows", "陰毛の色を髪と眉に反映する" }
+local BROWS = { "將眉色套用到頭髮及體毛", "将眉色应用到头发和体毛", "Apply eyebrow colour to hair and body hair", "眉の色を髪と陰毛に反映する" }
 
+local pid  -- the reader's: said to every call, which otherwise looks for the game first (four seconds each)
 local function call(tool, params)
-  local r = proc.run({ MCP, "call", tool, json.encode(params) }, { capture = true })
+  local r = proc.run({ MCP, "call", tool, json.encode(params) }, { capture = true, env = pid and { OK_GAME_PID = pid } or nil })
   return (r.stdout or "") .. (r.stderr or "")
 end
 local function exec(command) return call("ui_exec", { command = command }) end
+
+local function press(names)
+  local said = ""
+  for _, name in ipairs(names) do said = exec("ok.ReaderScreen press " .. name) if said:find("ok tab", 1, true) then break end end
+  return said
+end
 
 local failed = 0
 local function check(good, what, more)
@@ -32,6 +41,7 @@ end
 local first = cards:match("[^,]+")
 local started = call("reader_launch", { lane = "livehair", no_build = true, card_directory = path.parent(path.abs(first)), width = 1600, height = 900 })
 local log = started:match('"log"%s*:%s*"([^"]+)"')
+pid = started:match('"pid"%s*:%s*(%d+)')
 if not log then print(started) os.exit(1) end
 log = log:gsub("\\\\", "/")
 if not path.is_file(log) then log = path.abs(log) end
@@ -91,7 +101,7 @@ local done, problem = pcall(function()
       at = #read()
       local frames = {}
       if ui ~= "classic" then
-        exec("ok.ReaderScreen press " .. BUTTON)
+        check(press(BUTTON):find("ok tab", 1, true), "the page's button is pressed")
         local shown = wait_for("OK live body shown: edit=%d+ what=hair [^\r\n]*", at, 10)
         -- (every hair of hers coloured by Material Editor: nothing to show)
         frames[#frames + 1] = shown and shown:match("frames=(%d+)") or "none"
@@ -101,7 +111,7 @@ local done, problem = pcall(function()
         check(set("face.eyebrowColor.0", 0.55) and set("face.eyebrowColor.1", 0.2), "her brows take a colour")
         fs.sleep(1)
         local before = #read()
-        local said = exec("ok.ReaderScreen press " .. BROWS)
+        local said = press(BROWS)
         shown = wait_for("OK live body shown: edit=%d+ what=hair [^\r\n]*", before, 10)
         check(said:find("ok tab", 1, true) and (shown ~= nil) == (frames[#frames] ~= "none"), "the brows' button is pressed", shown and shown:match("frames=%d+") or "nothing to show")
         fs.sleep(2)

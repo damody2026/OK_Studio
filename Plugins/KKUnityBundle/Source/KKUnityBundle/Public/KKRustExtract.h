@@ -504,7 +504,7 @@ public:
 	void TakeLooks(const FOkSession& Now, const TArray<int32>& Indices);
 	/** When LookChanges says no: whether only her head is another. HeadKeep cuts `this` down to its head (any thread), HeadTake
 	    puts it on `this`: its parts come last, Gone are the numbers of those that are no more. */
-	bool HeadFits(FOkSession& Now, bool bFaceOnly, FString& Why) const;
+	bool HeadFits(FOkSession& Now, bool bFaceOnly, FString& Why, bool* bMore = nullptr) const;	// bMore: her other looks are to be asked for once more after it
 	bool HeadKeep(FString& Why);
 	bool HeadTake(FOkSession& Now, TArray<int32>& Gone, FString& Why);
 	bool SetIrisSmall(float Rate);

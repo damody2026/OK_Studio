@@ -8323,7 +8323,7 @@ bool AKKPreviewActor::TakeStagedHead(FString& Error)
  }
  TInlineComponentArray<UMeshComponent*> Left(this);	// an outline is no part of its own
  for(UMeshComponent* Mesh:Left)if(Gone.Contains(OKSessionPartTag(Mesh))&&!Mesh->IsBeingDestroyed())Retire(Mesh);
- for(int32 Index:Numbers){PartMorphWeights.Remove(Index);SceneMorphOverrideKeys.Remove(Index);}
+ for(int32 Index:Numbers){PartMorphWeights.Remove(Index);SceneMorphOverrideKeys.Remove(Index);if(ThighJigglePart==Index)ThighJigglePart=INDEX_NONE;}
  if(!CookedRoleMaterials.IsEmpty()||!W.Cooked.IsEmpty()){
   CookedRoleMaterials.SetNum(First);CookedRoleOutlines.SetNum(First);
   for(int32 Index:Numbers){ToonShadowMaterials.Remove(CookedRoleMaterials[Index]);CookedRoleMaterials[Index]=nullptr;CookedRoleOutlines[Index]=nullptr;}
@@ -8337,7 +8337,7 @@ bool AKKPreviewActor::TakeStagedHead(FString& Error)
  Kept.Append(MoveTemp(W.Parts));Parts=MoveTemp(Kept);
  for(UActorComponent* Component:W.Staged)if(Component&&!Component->IsRegistered())Component->RegisterComponent();
  for(const auto& Socket:W.Sockets)if(Socket.Key)Socket.Key->AttachToComponent(BodySkel,FAttachmentTransformRules::SnapToTargetNotIncludingScale,Socket.Value);
- SkelFollowers.Append(W.Followers);
+ SkelFollowers.Append(W.Followers);GenitalPrimitives.Append(W.Genital);
  for(UPoseableMeshComponent* Follower:W.Followers)if(Follower&&Follower->GetSkinnedAsset())Follower->AllocateTransformData();
  for(const FOkMouthSlot& Slot:W.Mouth)for(USkeletalMeshComponent* Mesh:{Slot.Comp,Slot.OutlineComp})if(Mesh&&Mesh->GetSkinnedAsset())Mesh->InitAnim(true);
  MouthSlots.Append(MoveTemp(W.Mouth));

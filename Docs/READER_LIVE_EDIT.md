@@ -67,6 +67,15 @@
 
 套體型用滑桿那條 `ApplyShapeLive`：衣服與頭髮的物理掛在身體骨頭上，換頭不必重新靜置。原本每次都重新靜置，那一幀 126–150 毫秒；現在 34–46 毫秒。
 
+### 複製身體的材質層
+
+複製一層就是她的身體再畫一次，名字相同、材質名不同。走換頭型同一套（`HeadFits`→`HeadKeep`→`TakeStagedHead`），`looks::body_layers` 以材質名認出多了哪一層、少了哪一層：
+
+- 新的那層用她畫面上那個身體的網格，不用安裝目錄的：兩者可能不同（`klara.png`），兩層皮膚會互相穿出來。
+- 衣服裁身體的遮罩每一層都要有（`body_cover::apply`），否則一層裁了、另一層還露著。
+- 其他外觀也有差時（OK 卡自己的資源包與安裝目錄差一個數值），接好之後再換一次外觀（`Layers::more`）。
+- `live_body::go_on_from` 以「第 n 個對第 n 個」認同名的身體。
+
 ### 材質頁（Material Editor）
 
 - 換著色程式、換混合方式也不載入：身體直接換材質，臉走換頭型。上衣裁過身體時（`body_cut`），不論什麼程式都畫成遮罩，和完整開卡相同。
@@ -80,8 +89,7 @@
 | 設定 | 原因 |
 |---|---|
 | 身體的改動即時換不上、退到換外觀，而身上的衣服照抄身體材質（`ChaCopyBodyMaterial`） | 衣服也要跟著變；即時那條路會連衣服一起換，不受影響 |
-| 材質頁「複製材質層」用在身體上 | 身體要多一個表面，得重新搭建（臉部的走換頭型，不載入） |
-| 眉色染頭髮，而 OK 卡製作時缺了頭髮的 mod（例 `klara.png`：卡內用預設長髮代替，安裝目錄有那個「無後髮」mod） | 兩邊的頭髮不是同一個；載入過一次之後就不再載入 |
+| 眉色、體毛色染頭髮，而即時換色做不到（`AKKPreviewActor::SetLiveHair` 回 false：頭髮的材質沒有那個參數，或貼圖後來又改過），又遇上 OK 卡製作時缺了頭髮的 mod | 先試即時換色，再試換外觀，兩邊的頭髮不是同一個才載入。`klara.png` 的頭髮由 Material Editor 蓋色，按鈕只改卡、不載入 |
 
 ## 換妝容款式與位置預設（2026-12-23）
 
@@ -107,6 +115,8 @@
 - 換外觀、換頭、眉色染頭髮的 Rust 比對：`cargo test --release --lib looks:: -- --include-ignored`（`OK_LIVE_CARDS`、`OK_TEST_GAME_ROOT`、`OK_BASE_LIBRARY`；`OK_LOOKS_PACK=1` 從卡內資源包開）。反面：`OK_LOOKS_REVERSE=1`。染頭髮的比對要用頭髮沒被 Material Editor 蓋色的卡，否則什麼都不會變。
 
 - 材質頁：`reader_face_controls.lua --sets kk --material body,face --game <遊戲目錄>`；換混合方式：`reader_looks_smoke.lua --only blend --game <遊戲目錄>`；Rust 比對 `material_settings_are_the_card_opened_with_them`（`OK_NO_BODY_COVER=1` 才測得到身體的混合方式）。遊戲目錄要有 BepInEx，否則認不出原版著色器的屬性，頁面會列出所有模組屬性的總和。
+- OK 卡與安裝目錄的身體不同時（`klara.png`），全套要加 `--from-work`：先改一項、完整重開一次再開始，否則比到的是兩邊來源的差別。
+- 複製、取消、再複製身體的材質層：`reader_looks_smoke.lua --only copy`；Rust 同上，`OK_LOOKS_ONLY=cf_m_body`，`OK_LOOKS_PACK=1` 從 OK 卡自己的資源包開始。
 - 低記憶體：兩支腳本都可加 `--low`（`-OKLowMemory`）。
 - 視窗最小化時介面不 Tick，換外觀不會換上；`ok.ReaderScreen places` 的 `looks=1 (… last tick N s ago)` 看得出來。
 

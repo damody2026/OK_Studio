@@ -831,7 +831,8 @@ int32_t ok_session_open_looks(const char* game, const char* card, int32_t outfit
 int32_t ok_session_look_changes(const OkSession* live, OkSession* now, int32_t scope, int32_t* indices, int32_t capacity, char* err, int32_t err_cap);
 void ok_session_take_looks(OkSession* live, const OkSession* now, const int32_t* indices, int32_t count);
 // Another head on the character on screen: whether only it differs (0), `now` cut down to it (any thread), put on her (its
-// parts come last; gone[]: the numbers of those that are no more, their count returned, -1 not possible).
+// parts come last; gone[]: the numbers of those that are no more, their count returned, -1 not possible). Or a material copied on her body or taken
+// off it; 1: the same, and her other looks are to be asked for once more after it.
 int32_t ok_session_head_fits(const OkSession* live, OkSession* now, int32_t face_only, char* err, int32_t err_cap);
 int32_t ok_session_head_keep(OkSession* now, char* err, int32_t err_cap);
 int32_t ok_session_head_take(OkSession* live, OkSession* now, int32_t* gone, int32_t capacity, char* err, int32_t err_cap);
