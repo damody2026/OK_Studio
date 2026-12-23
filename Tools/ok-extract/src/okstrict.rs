@@ -104,6 +104,23 @@ pub fn scanning<R: Send>(scan: impl FnOnce() -> R + Send) -> R {
 thread_local! {
     static GAPS_ON_THREAD: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static KEYING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static AHEAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Work done **ahead of the open, in case it is wanted** (`entries::prefetch_garment_textures`): what it cannot answer is
+/// no gap of the card. The step that draws asks for itself, of the sources it really uses, and that question is charged as
+/// ever. A garment whose list names one of the body's pictures (`[moderchan]nailstep gloves`: `cf_body_00_t`) takes it from
+/// the body; looking ahead asked the glove's own bundle, a question no conversion asks (it does not look ahead) and so no
+/// card has an answer to: 13 of the 130 cards here failed their strict open over a picture nobody draws (2026-12-24).
+///
+/// The thread's gap count still goes up, so that no memo keeps the empty answer for the step that draws.
+/// `OK_AHEAD_GAPS=1` charges them again.
+pub fn ahead<R>(work: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore { fn drop(&mut self) { AHEAD.with(|a| a.set(self.0)); } }
+    let _restore = Restore(AHEAD.with(std::cell::Cell::get));
+    AHEAD.with(|a| a.set(crate::profile::var("OK_AHEAD_GAPS").as_deref() != Ok("1")));
+    work()
 }
 
 /// A question asked **only to build a cache or memo key** (`entries::entry_sql_key_view`): under a strict open it is
@@ -141,6 +158,7 @@ pub fn gaps_on_thread() -> u64 { GAPS_ON_THREAD.with(std::cell::Cell::get) }
 pub fn gap(what: impl FnOnce() -> String) {
     let Some(s) = active() else { return };
     GAPS_ON_THREAD.with(|n| n.set(n.get() + 1));
+    if AHEAD.with(std::cell::Cell::get) { return; }
     let what = what();
     // OK_STRICT_TRACE=<text>: where a gap containing it comes from.
     // In the game the trace goes to its log too (no console there): which thread, its own open or the fallback.

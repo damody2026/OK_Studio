@@ -1869,6 +1869,19 @@ pub fn pack_parallel<R: Send>(work: impl FnOnce() -> R + Send) -> R {
 #[cfg(test)]
 mod pack_scope_threads {
     use super::*;
+    /// Work ahead of an open charges nothing it could not answer, the step that draws does -- and the count still moves in
+    /// between, or a memo keeps the empty answer and that step never asks.
+    #[test]
+    fn work_ahead_of_an_open_charges_no_gap_and_the_step_that_draws_does() {
+        let strict = std::sync::Arc::new(crate::okstrict::Strict::default());
+        let _in = super::enter_pack_scope(Some(std::sync::Arc::new(PackScope { strict: Some(strict.clone()), ..scope() })));
+        let before = crate::okstrict::gaps_on_thread();
+        crate::okstrict::ahead(|| crate::okstrict::gap(|| "looked ahead".into()));
+        assert!(strict.gaps().is_empty(), "{:?}", strict.gaps());
+        assert_eq!(crate::okstrict::gaps_on_thread(), before + 1);
+        crate::okstrict::gap(|| "drawn".into());
+        assert_eq!(strict.gaps(), vec!["drawn".to_owned()]);
+    }
     fn scope() -> PackScope {
         PackScope { overlay: crate::gamefs::replay_overlay_of(Default::default()), store: None, identity: String::new(), mods_identity: String::new(),
             fallback_used: AtomicBool::new(false), pool: std::sync::OnceLock::new(), tree: None, tree_identity: String::new(), strict: None }

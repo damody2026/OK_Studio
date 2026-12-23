@@ -464,6 +464,7 @@ pub fn named_png_from_bytes(bundle_bytes: impl Into<SourceBytes>, names: &[&str]
 pub(crate) fn named_png_cached_fallback(parsed:&ParsedBundle,names:&[&str],source:impl FnOnce()->Option<Vec<u8>>)->Option<(String,Vec<u8>)>{
     let key=names.iter().map(|s|s.to_ascii_lowercase()).collect::<Vec<_>>();
     if parsed.missing_texture_queries.borrow().contains(&key){return None;}
+    let gaps=crate::okstrict::gaps_on_thread();
     let result=named_png_from_parsed(parsed,names);
     // A complete metadata directory proves an absent name. Re-reading and
     // eagerly decompressing the same bundle cannot discover another object.
@@ -471,7 +472,8 @@ pub(crate) fn named_png_cached_fallback(parsed:&ParsedBundle,names:&[&str],sourc
     let dir=parsed.texture_directory();
     let absent=dir.complete&&!dir.catalog.iter().any(|(have,_)|names.iter().any(|want|tex_name_rank(have,want)>0));
     let result=result.or_else(||if absent{None}else{named_png_from_bytes_legacy(source()?,names)});
-    if result.is_none(){let mut missing=parsed.missing_texture_queries.borrow_mut();if missing.len()>=128{missing.pop_front();}missing.push_back(key);}
+    // (not where the card lacks the answer: the next to ask must meet that gap itself, `okstrict::ahead`)
+    if result.is_none()&&crate::okstrict::gaps_on_thread()==gaps{let mut missing=parsed.missing_texture_queries.borrow_mut();if missing.len()>=128{missing.pop_front();}missing.push_back(key);}
     result
 }
 pub(crate) fn named_png_from_parsed(parsed:&ParsedBundle,names:&[&str])->Option<(String,Vec<u8>)> {
