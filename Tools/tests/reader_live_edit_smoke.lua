@@ -19,6 +19,7 @@ local fs = require "okfs"
 local card = path.abs(ok.args.value(arg, "--card", "Content/CharacterCards/CrowdAPNG/C050.png"))
 local sets = ok.args.value(arg, "--sets", "classic,kk,kks")
 local frames = tonumber(ok.args.value(arg, "--frames", "90"))
+local memory = {}; for _, a in ipairs(arg) do if a == "--low" then memory = { "-OKLowMemory" } end end  -- --low: on a machine of little memory
 local lane = ok.args.value(arg, "--lane", "liveface")
 local fps = tonumber(ok.args.value(arg, "--fps", "60"))  -- t.MaxFPS; 0: as fast as it runs
 -- Uncapped, a frame of the drag waits for its drawing (the two frames above are the point): it may take up to a 60 FPS frame.
@@ -51,7 +52,7 @@ local function check(good, what, detail)
   io.write(("%s  %s%s\n"):format(good and "ok  " or "FAIL", what, detail and ("  (" .. detail .. ")") or "")); io.flush()
 end
 
-local started = call("reader_launch", { lane = lane, no_build = true, card = card, card_directory = path.parent(card), width = 1600, height = 900, env = { OK_LIVE_FACE_PROFILE = "1" } })
+local started = call("reader_launch", { extra = memory, lane = lane, no_build = true, card = card, card_directory = path.parent(card), width = 1600, height = 900, env = { OK_LIVE_FACE_PROFILE = "1" } })
 local log = started:match('"log"%s*:%s*"([^"]+)"')
 pid = started:match('"pid"%s*:%s*(%d+)')
 if not log then io.write("the reader did not start:\n" .. started .. "\n"); os.exit(1) end

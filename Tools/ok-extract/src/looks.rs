@@ -339,7 +339,7 @@ mod tests {
         let (mut wrong, mut moved, mut coloured) = (0, 0, 0);
         for card in std::fs::read_to_string(std::env::var("OK_LIVE_CARDS").unwrap()).unwrap().lines().map(str::trim).filter(|l| !l.is_empty()) {
             // As the reader has her after any edit: opened from the installation.
-            std::fs::write(&scratch, crate::oklib::strip_ok_chunks(&std::fs::read(card).unwrap()).unwrap()).unwrap();
+            std::fs::write(&scratch, crate::oklib::working_card(&std::fs::read(card).unwrap()).unwrap()).unwrap();
             // (OK_LOOKS_PACK=1: as the card's own pack shows her, before any edit.)
             let pack = std::env::var_os("OK_LOOKS_PACK").is_some();
             let mut live = open(if pack { std::path::Path::new(card) } else { &scratch }, false);
@@ -387,7 +387,7 @@ mod tests {
         let scratch = std::env::temp_dir().join(format!("ok-material-{}.png", std::process::id()));
         let (mut wrong, mut moved, mut heads, mut blends, mut loads) = (0, 0, 0, 0, Vec::new());
         for card in std::fs::read_to_string(std::env::var("OK_LIVE_CARDS").unwrap()).unwrap().lines().map(str::trim).filter(|l| !l.is_empty()) {
-            let bytes = crate::oklib::strip_ok_chunks(&std::fs::read(card).unwrap()).unwrap();
+            let bytes = crate::oklib::working_card(&std::fs::read(card).unwrap()).unwrap();
             std::fs::write(&scratch, &bytes).unwrap();
             let mut live = open(&scratch, false);
             live.ensure_skel_export();
@@ -461,7 +461,7 @@ mod tests {
         let (mut wrong, mut compared) = (0, 0);
         for card in std::fs::read_to_string(std::env::var("OK_LIVE_CARDS").unwrap()).unwrap().lines().map(str::trim).filter(|l| !l.is_empty()) {
             let bytes = std::fs::read(card).unwrap();
-            let write = |b: &[u8]| std::fs::write(&scratch, crate::oklib::strip_ok_chunks(b).unwrap()).unwrap();
+            let write = |b: &[u8]| std::fs::write(&scratch, crate::oklib::working_card(b).unwrap()).unwrap();
             write(&bytes);
             // OK_LOOKS_PACK=1: she is on screen as the OK card's own pack makes her (another body, another list of bones): then only
             // her head is asked about.
@@ -559,7 +559,7 @@ mod tests {
                 let picked = match std::env::var("OK_LOOKS_MODS") { Ok(game) => crate::appearance::live_test_pick_mod(&bytes, std::path::Path::new(&game), key, nth), _ => crate::appearance::live_test_pick(&bytes, &library, key, nth) };
                 match picked { Ok(b) => bytes = b, Err(e) => { println!("LOOKS {card} {key}: not picked: {e}"); continue } };
                 // As the reader writes it: without the pack, opened from the library and the installation (OK_LOOKS_PACK=1: with it).
-                if std::env::var_os("OK_LOOKS_PACK").is_some() { std::fs::write(&scratch, &bytes) } else { std::fs::write(&scratch, crate::oklib::strip_ok_chunks(&bytes).unwrap()) }.unwrap();
+                if std::env::var_os("OK_LOOKS_PACK").is_some() { std::fs::write(&scratch, &bytes) } else { std::fs::write(&scratch, crate::oklib::working_card(&bytes).unwrap()) }.unwrap();
                 crate::okstrict::take_open_gaps();
                 let began = std::time::Instant::now();
                 let mut now = open(&scratch, true);

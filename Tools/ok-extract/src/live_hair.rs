@@ -277,7 +277,7 @@ mod tests {
         let (mut cards, mut values, mut textures, mut fixed, mut wrong) = (0, 0, 0, 0, Vec::new());
         let (mut shaders, mut refused) = (std::collections::BTreeMap::<String, usize>::new(), Vec::new());
         for card in std::fs::read_to_string(&list).unwrap().lines().map(|l| l.trim_start_matches('\u{feff}').trim()).filter(|l| !l.is_empty()) {
-            let bytes = crate::oklib::strip_ok_chunks(&std::fs::read(card).unwrap()).unwrap();
+            let bytes = crate::oklib::working_card(&std::fs::read(card).unwrap()).unwrap();
             std::fs::write(&scratch, &bytes).unwrap();
             let mut shown = open(&scratch);
             let Some(live) = shown.live_hair.clone() else { refused.push(format!("{card}: no live hair")); continue };
@@ -290,7 +290,7 @@ mod tests {
                 for part in &mut shown.parts { if let Some(bake) = part.dye.as_ref().and_then(|d| d.bake.clone()) { let png = live.draw(&bake).expect("no texture"); store_texture(part, &png); textures += 1; } }
             }
             let changed: Vec<_> = edits.iter().map(|(k, v)| (k.clone(), serde_json::json!(v))).collect();
-            std::fs::write(&scratch, crate::oklib::strip_ok_chunks(&crate::appearance::patch_paths(&bytes, 0, &changed).unwrap()).unwrap()).unwrap();
+            std::fs::write(&scratch, crate::oklib::working_card(&crate::appearance::patch_paths(&bytes, 0, &changed).unwrap()).unwrap()).unwrap();
             let again = open(&scratch);
             assert_eq!(shown.parts.len(), again.parts.len(), "{card}");
             println!("CARD {card} in the material={} in the texture={}", shown.parts.iter().filter(|p| p.dye.as_ref().is_some_and(|d| !d.values.is_empty())).count(), shown.parts.iter().filter(|p| p.dye.as_ref().is_some_and(|d| d.bake.is_some())).count());

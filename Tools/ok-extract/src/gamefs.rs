@@ -217,7 +217,14 @@ pub struct Fallback {
 }
 static FALLBACK: RwLock<Vec<Fallback>> = RwLock::new(Vec::new());
 fn fallback_roots() -> Option<std::sync::RwLockReadGuard<'static, Vec<Fallback>>> {
-    if crate::oklib::is_outside_opens() && !crate::oklib::sees_fallback() { None } else { Some(FALLBACK.read().unwrap()) }
+    if not_this_opens() { None } else { Some(FALLBACK.read().unwrap()) }
+}
+/// Whether the fallback and the narrow view that are up now (process-wide, the original card's that is opening) are
+/// another's than this thread's: it works for no open, or for an OK card's, which reads her own pack and the library only.
+/// Under the other's view her pack's archives were refused: C000 opened beside an original card had 18 of her 33 parts,
+/// every time (2026-12-23, `an_ok_card_beside_an_original_card_is_the_one_alone`).
+fn not_this_opens() -> bool {
+    (crate::oklib::is_outside_opens() && !crate::oklib::sees_fallback()) || crate::oklib::opens_from_its_own()
 }
 /// Whether a fallback is set (an original card open with its zipmods, see `oklib::pack_parallel`).
 pub fn fallback_active() -> bool { !FALLBACK.read().unwrap().is_empty() }
@@ -240,6 +247,19 @@ const INSTALLATION_SETTINGS: &[&str] = &["userdata/config/system.xml", "bepinex/
 pub fn fallback_installation() -> Option<PathBuf> {
     fallback_roots()?.iter().find(|f| f.installation && f.settings && !f.root.as_os_str().is_empty()).map(|f| f.root.clone())
 }
+/// The installation whose settings this open follows (shadow ramp, UncensorSelector, KKS_Colliders, KSOX): none for a card
+/// that says what its settings were (`card_settings`), as there is none for an OK card. A new reader of a setting asks here.
+pub fn settings_installation() -> Option<PathBuf> { if card_settings().is_some() { None } else { fallback_installation() } }
+/// The settings the card being opened says it was opened with (`oklib::working_card`): logical key -> contents. What is not
+/// in it was not recorded either, and gets the shared resources' answer. Process-wide like the fallback, put up beside it.
+pub type CardSettings = std::collections::BTreeMap<String, Vec<u8>>;
+static CARD_SETTINGS: RwLock<Option<Arc<CardSettings>>> = RwLock::new(None);
+pub fn set_card_settings(settings: Option<CardSettings>) { *CARD_SETTINGS.write().unwrap() = settings.map(Arc::new); }
+pub fn card_settings() -> Option<Arc<CardSettings>> { if not_this_opens() { None } else { CARD_SETTINGS.read().unwrap().clone() } }
+/// Those of a pack.
+pub(crate) fn settings_of(index: &Index) -> CardSettings {
+    INSTALLATION_SETTINGS.iter().filter_map(|k| Some((k.to_string(), index.files.get(*k).and_then(entry_bytes)?))).collect()
+}
 /// The game installation mounted as the current fallback, whether or not its settings are read: a Koikatsu 1 card
 /// opened beside a Sunshine installation mounts it for its mods only (`settings: false`), and it is still the place
 /// a Sunshine shader can come from (`clothes_texture::kks_installation_create_shader`).
@@ -254,6 +274,7 @@ pub fn fallback_card_dir() -> Option<PathBuf> {
 pub fn overlay_bytes(path: &Path) -> Option<Vec<u8>> {
     let st = state()?;
     let key = logical(&st, path)?;
+    if let Some(bytes) = card_settings().and_then(|s| s.get(&key).cloned()) { return Some(bytes); }
     replay_overlay()?.index.lock().unwrap().files.get(&key).and_then(entry_bytes)
 }
 /// Takes `bytes` as `path`'s content into the card being recorded (no effect otherwise).
@@ -448,7 +469,7 @@ pub fn set_narrow_mods(view: Option<NarrowMods>) {
 }
 /// The narrow view, on the threads of the open that set it (not the reader's prewarm, outside every open).
 fn narrow_mods() -> Option<Arc<NarrowMods>> {
-    if crate::oklib::is_outside_opens() && !crate::oklib::sees_fallback() { return None; }
+    if not_this_opens() { return None; }
     NARROW.read().unwrap().clone()
 }
 /// Whether an original card's narrow mods view is active on this thread (diagnostics, tests).
@@ -482,7 +503,10 @@ pub fn fallback_summary() -> (usize, usize) {
     (roots.iter().map(|f| f.files.len()).sum(), roots.iter().filter(|f| f.loose_mods).count())
 }
 /// Changes whenever the fallback or the overlay does (a key part of memos of the tree it serves).
-pub fn fallback_generation() -> u64 { FALLBACK_GENERATION.load(std::sync::atomic::Ordering::Relaxed) }
+/// Its own for a thread that does not see them (`not_this_opens`): what such a thread works out is not the open's.
+pub fn fallback_generation() -> u64 {
+    FALLBACK_GENERATION.load(std::sync::atomic::Ordering::Relaxed) | if not_this_opens() { 1 << 63 } else { 0 }
+}
 /// Declare that what the fallback can serve has changed, when nothing in this module changed it: the user installed
 /// a mod and asked for the index to be rebuilt (`modsindex::reindex`). Everything keyed on the generation -- the
 /// synthesized tree's walk memo (`mods::collect_zipmods`), `fallback_identity`, the library memos, the index's own
@@ -507,7 +531,7 @@ pub fn replay_serves(path: &Path) -> bool {
 /// memos key on it (MaterialEditor shader registrations, library memos), ~1000 times a card conversion at ~1 ms each
 /// (a stat of every archive and a listing of the card directory).
 pub fn fallback_identity() -> String {
-    if crate::oklib::is_outside_opens() && !crate::oklib::sees_fallback() { return String::new(); }
+    if not_this_opens() { return String::new(); }
     static LAST: Mutex<Option<(u64, String)>> = Mutex::new(None);
     let generation = FALLBACK_GENERATION.load(std::sync::atomic::Ordering::Relaxed);
     if let Some((g, identity)) = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref() { if *g == generation { return identity.clone(); } }
@@ -547,6 +571,7 @@ fn fallback_identity_now() -> String {
     }
     for r in roots_seen { out.push_str(&format!("root {r};")); }
     drop(roots);
+    if let Some(own) = card_settings() { out.push_str(&format!("settings {};", crate::oklib::hex(&crate::oklib::hash16(format!("{own:?}").as_bytes())))); }
     // The UncensorSelector configuration a library session would read (installation, card directory, project).
     for p in crate::mods::uncensor_config_candidates() {
         let m = std::fs::metadata(&p).ok();
@@ -852,6 +877,7 @@ fn coarse_zip_memo() -> bool {
 /// Which real file the fallback would serve `key` from, as (path, size, time), or "none". Unlike `fallback_source`
 /// it marks nothing as used: it only names what a `library_zip_memo` value was read from.
 fn fallback_serving_id(key: &str) -> Arc<String> {
+    if not_this_opens() { return Arc::new("none".into()); }
     // The three whole-tree walks of an open ask for the same archive, so it is worked out once per fallback
     // generation (the generation changes with the fallback, which is what the candidates are read from).
     static MEMO: std::sync::OnceLock<Mutex<(u64, std::collections::HashMap<String, Arc<String>>)>> = std::sync::OnceLock::new();
@@ -1275,7 +1301,7 @@ pub fn read<P: AsRef<Path>>(path: P) -> io::Result<Vec<u8>> {let _spot=crate::pr
             // The game's settings (shadow ramp, UncensorSelector) are the installation's when one is given, not the
             // ones the library recorded; a card being made carries them.
             if INSTALLATION_SETTINGS.contains(&key.as_str()) {
-                if let Some(bytes) = fallback_installation().and_then(|g| { let p = g.join(&key); note_real_open("read", &p); std::fs::read(p).ok() }) {
+                if let Some(bytes) = card_settings().and_then(|s| s.get(&key).cloned()).or_else(|| settings_installation().and_then(|g| { let p = g.join(&key); note_real_open("read", &p); std::fs::read(p).ok() })) {
                     overlay_file(&key, Entry::Data(bytes.clone()));
                     return Ok(bytes);
                 }
@@ -2104,7 +2130,7 @@ pub fn library_zip_memo<T: Clone + Send + Sync + 'static>(what: &str, zip: &Path
     // any. **So do not retry this**: sharing values between two strict opens is what the pack identity in the key
     // prevents (花火 2026-11-12, alice 2026-11-16), and there is no measured gain to pay for that risk.
     // OK_COARSE_ZIP_MEMO=1: the whole fallback generation in the key again (to compare with the per-archive one).
-    let generation = if own || coarse_zip_memo() || crate::okstrict::active().is_some() { format!("{}|{}", FALLBACK_GENERATION.load(std::sync::atomic::Ordering::Relaxed), crate::oklib::mounted_pack_identity()) }
+    let generation = if own || coarse_zip_memo() || crate::okstrict::active().is_some() { format!("{}|{}", fallback_generation(), crate::oklib::mounted_pack_identity()) }
         // The mounted pack only decides this archive when the overlay records it (open_zip completes the library's
         // entries with the overlay's); for an original card, whose "pack" identity is just its zipmod fallback, it
         // changed with every card and shared nothing.

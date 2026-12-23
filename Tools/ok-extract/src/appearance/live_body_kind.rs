@@ -170,7 +170,7 @@ mod tests {
         image::RgbaImage::from_fn(512, 512, |x, y| image::Rgba([(x / 2) as u8, (y / 2) as u8, 90, if (x / 32 + y / 32) % 2 == 0 { 180 } else { 0 }])).save(&picture).unwrap();
         let (mut compared, mut wrong) = (0, Vec::new());
         for card in std::fs::read_to_string(&list).unwrap().lines().map(|l| l.trim_start_matches('\u{feff}').trim()).filter(|l| !l.is_empty()) {
-            let mut bytes = crate::oklib::strip_ok_chunks(&written(&root, &cache, &std::fs::read(card).unwrap(), &[])).unwrap();
+            let mut bytes = crate::oklib::working_card(&written(&root, &cache, &std::fs::read(card).unwrap(), &[])).unwrap();
             std::fs::write(&scratch, &bytes).unwrap();
             let shown = open(&scratch);
             let Some(live) = shown.live_body.clone() else { wrong.push(format!("{card}: no live body")); continue };
@@ -224,7 +224,7 @@ mod tests {
             let bytes = std::fs::read(card).unwrap();
             // Both paints are given some opacity: most cards have it at none.
             let bytes = properties::patch_paths(&bytes, 0, &[("body.paintColor.0.3".into(), json!(0.8)), ("body.paintColor.1.3".into(), json!(0.6))]).unwrap();
-            let bytes = crate::oklib::strip_ok_chunks(&bytes).unwrap();
+            let bytes = crate::oklib::working_card(&bytes).unwrap();
             std::fs::write(&scratch, &bytes).unwrap();
             let mut shown = open(&scratch);
             let Some(live) = shown.live_body.clone() else { wrong.push(format!("{card}: no live body")); continue };
@@ -250,7 +250,7 @@ mod tests {
                 let places: Vec<_> = picks.iter().filter(|(t, _)| t.contains("layout")).flat_map(|(t, _)| { let i = layer(t).unwrap(); (0..4).map(move |axis| format!("body.paintLayout.{i}.{axis}")) })
                     .map(|key| { let v = live.value(&key).unwrap(); (key, json!(v)) }).collect();
                 let card_now = properties::patch_paths(&written(&root, &cache, &bytes, &picks), 0, &places).unwrap();
-                std::fs::write(&scratch, crate::oklib::strip_ok_chunks(&card_now).unwrap()).unwrap();
+                std::fs::write(&scratch, crate::oklib::working_card(&card_now).unwrap()).unwrap();
                 if std::env::var_os("OK_LIVE_ROWS").is_some() {
                     let c = crate::card::parse_card_bytes(&card_now, 0).unwrap();
                     for r in c.resolves.iter().filter(|r| r.category_no == 3) { println!("PAINTS row {r:?}"); }

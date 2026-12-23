@@ -33,7 +33,7 @@ impl Settings {
     /// it a skirt had no thigh colliders and the legs went through it.
     pub fn load(root: &Path) -> Self {
         if root.join("BepInEx").is_dir() { return Self::from_installation(root); }
-        if let Some(game) = crate::gamefs::fallback_installation() { return Self::from_installation(&game); }
+        if let Some(game) = crate::gamefs::settings_installation() { return Self::from_installation(&game); }
         match project_config() {
             Some(text) => Self::parse(true, &text),
             None => Self::from_installation(root),

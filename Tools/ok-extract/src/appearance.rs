@@ -564,7 +564,7 @@ fn clear_material_conflicts(bytes:&[u8],t:&Target,outfit:usize)->Result<Vec<u8>,
 /// The card without the textures of Material Editor's that picking one of these kinds takes off it (live_face.rs `read_bare`).
 pub(crate) fn without_face_textures(card:&[u8],outfit:usize,kinds:&[&str])->Result<Vec<u8>,String>{
  // As an edited OK card is: opened from the library and the installation, whose answers its own pack need not hold.
- let stripped;let card=if crate::oklib::png_has_chunk(card,crate::oklib::CARD_CHUNK)&&crate::oklib::configured_library().is_some(){stripped=crate::oklib::strip_ok_chunks(card)?;&stripped[..]}else{card};
+ let stripped;let card=if crate::oklib::png_has_chunk(card,crate::oklib::CARD_CHUNK)&&crate::oklib::configured_library().is_some(){stripped=crate::oklib::working_card(card)?;&stripped[..]}else{card};
  let mut blocks=blocks_from_card(card)?;
  if let Some(bytes)=blocks.get("KKEx"){
   let mut root=decode(bytes)?;
@@ -718,7 +718,7 @@ fn apply_picks(root:&Path,cache:&Path,mut raw:Vec<u8>,outfit:usize,picks:&[(Stri
 /// The working card the reader writes of this one: without the pack an OK card opens from.
 #[cfg(test)]
 pub(crate) fn live_test_working(card:&[u8],output:&Path)->Result<(),String>{
- fs::write(output,if crate::oklib::png_has_chunk(card,crate::oklib::CARD_CHUNK){crate::oklib::strip_ok_chunks(card)?}else{card.to_vec()}).map_err(|e|e.to_string())
+ fs::write(output,if crate::oklib::png_has_chunk(card,crate::oklib::CARD_CHUNK){crate::oklib::working_card(card)?}else{card.to_vec()}).map_err(|e|e.to_string())
 }
 /// The card with one eye copied to the other, as the pupil page's button writes it.
 #[cfg(test)]
@@ -894,7 +894,7 @@ fn export_edited(root:&Path,r:&J,raw:&[u8],output:&Path)->Result<J,String>{
    // An OK card is edited as the original card data it carries: the preview opens it from the OK base library plus the
    // installation's zipmods (no legacy okPv snapshot is built), and saving makes it an OK card again (ok_okcard_make).
    if crate::oklib::png_has_chunk(raw,crate::oklib::CARD_CHUNK)&&crate::oklib::configured_library().is_some(){
-       fs::write(output,crate::oklib::strip_ok_chunks(raw)?).map_err(|e|e.to_string())?;
+       fs::write(output,crate::oklib::working_card(raw)?).map_err(|e|e.to_string())?;
        return Ok(json!({"valid":true,"output":output,"ok_card_source":true}));
    }
    let started=std::time::Instant::now();

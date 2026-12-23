@@ -44,6 +44,8 @@ pub struct Additions {
 impl Strict {
     pub fn completing() -> Arc<Strict> { Arc::new(Strict { gaps: Mutex::default(), adds: Some(Mutex::default()), converting: false }) }
     pub fn converting() -> Arc<Strict> { Arc::new(Strict { gaps: Mutex::default(), adds: Some(Mutex::default()), converting: true }) }
+    /// A player's open: nothing is being completed or recorded.
+    pub fn only_reads(&self) -> bool { self.adds.is_none() }
     pub fn gaps(&self) -> Vec<String> { self.gaps.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect() }
     pub fn take_additions(&self) -> Additions {
         self.adds.as_ref().map(|a| std::mem::take(&mut *a.lock().unwrap_or_else(|e| e.into_inner()))).unwrap_or_default()

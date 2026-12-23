@@ -15,6 +15,7 @@ local ok = require "ok"
 local proc, path, json = require "ok.proc", require "ok.path", ok.json
 local fs = require "okfs"
 local card = path.abs(ok.args.value(arg, "--card", "Content/CharacterCards/CrowdAPNG/C050.png"))
+local memory = {}; for _, a in ipairs(arg) do if a == "--low" then memory = { "-OKLowMemory" } end end  -- --low: on a machine of little memory
 local lane = ok.args.value(arg, "--lane", "livepick")
 local second = tonumber(ok.args.value(arg, "--second", "5"))
 local reverse, keep = false, false
@@ -43,7 +44,7 @@ local function check(good, what, detail)
   if not good then failed = failed + 1 end
   io.write(("%s  %s%s\n"):format(good and "ok  " or "FAIL", what, detail and ("  (" .. detail .. ")") or "")); io.flush()
 end
-local started = call("reader_launch", { lane = lane, no_build = true, card = card, card_directory = path.parent(card), width = 1600, height = 900, extra = { "-FORCELOGFLUSH" } })  -- what is written can be read at once
+local started = call("reader_launch", { lane = lane, no_build = true, card = card, card_directory = path.parent(card), width = 1600, height = 900, extra = { "-FORCELOGFLUSH", table.unpack(memory) } })  -- what is written can be read at once
 pid = started:match('"pid"%s*:%s*(%d+)')
 local log = started:match('"log"%s*:%s*"([^"]+)"')
 if not log then io.write("the reader did not start:\n" .. started .. "\n"); os.exit(1) end
@@ -165,7 +166,7 @@ local function run()
   end
   if only == "" or only:find("overlay", 1, true) then
     if path.is_file(overlay) then
-      for _, n in ipairs({ 7, 10, 2 }) do act("overlay " .. n .. " laid on", ("overlay %d %s"):format(n, overlay), true) end
+      for _, n in ipairs({ 7, 10, 2, 20, 30 }) do act("overlay " .. n .. " laid on", ("overlay %d %s"):format(n, overlay), true) end
       act("overlay 7 taken off", "overlay 7 -", true)
     else check(false, "an overlay picture to lay on (--overlay)", overlay) end
     exec("ok.LiveEdit pick pupil1 9"); fs.sleep(2)

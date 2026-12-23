@@ -97,7 +97,8 @@
 - **Material Editor 蓋著的部位**：選款式時原作會把蓋著的貼圖清掉，露出底下的東西。底下是什麼由 `LiveFace::read_bare` 在背景另開一次外觀得知（同一張工作卡，去掉臉上會被清掉的那幾張貼圖，約 0.4～1.2 秒）。進到有臉部款式的頁面就先讀；沒讀完就點，那一下等它，畫面不停。`uncover` 只露出這一類會清掉的那幾樣（`clears`，與 `clear_material_conflicts_value` 同一張表）。
 - 左右眼複製：畫面上直接抄，存檔用原本的 `eye_copy` 動作，前面還沒存的顏色與款式先寫、再抄；還沒寫完又點眼睛的款式，等寫完再換，次序不會反。
 - 接不住的改走「換外觀」（約 1 秒，不重新載入模型、不讀條）：①**鼻線**的材質（`Shader Forge/main_alpha`）分「全不透明／有不透明的地方／全半透明」三種，換到另一種要換材質本身；換過一次之後同一種的就即時。②眼睛被場景弄暗、改色或加標記時。③那一列沒有貼圖可讀、材質沒有那個貼圖參數。④卡片放在另一個遊戲的目錄、點的又是模組款式。頭型是另一個模型，走換頭。
-- 眉毛、眼線的疊加圖（KSOX 20、30）存得進卡片，但開卡本來就不畫，所以畫面不會變。要畫得先在開卡那邊做。
+- 眉毛、上眼線的疊加圖（KSOX 20、30）：開卡與即時都畫（2026-12-23 起，之前存得進卡、開卡不畫）。原作的做法是**取代**清單的貼圖：在透明畫布上畫疊加圖，畫布大小照原貼圖（沒有就 512）再依 `Texture size limit` 放大，之後才上色；30 只換上眼線本體，不含陰影，下眼線沒有這一種。Material Editor 蓋著時看不到，和原作的先後一樣。程式是 `clothes_texture.rs` 的 `ksox_line_kind`／`ksox_line_picture`，即時那邊是 `LiveFace` 的 `Cover`。清單那一款沒有貼圖時，放上或拿掉走換外觀。
+- **工作卡帶著 OK 卡的設定**：OK 卡剝成工作卡時（`oklib::working_card`），把它包裡錄的設定（陰影、UncensorSelector、KSOX）寫進 `okSt`；沒錄的不寫，開卡時就用 OK 卡會用的預設，不讀遊戲目錄。KKS_Colliders 也同樣不看遊戲目錄。之後新增「讀遊戲目錄設定」的地方，一律問 `gamefs::settings_installation()`，不要問 `fallback_installation()`。從沒當過 OK 卡的原作卡不受影響。
 - `ApplyAppearanceItem` 的順序：先 `TryLivePick`，它回 false（或讀完才發現換不上）就往下走 `ShowEditedLooks`。前一款還在換外觀時，後面點的也併進換外觀，不搶著畫。整張卡重新載入是最後一步，只在換外觀也做不到時。身體的種類（`PickLiveBody`，[READER_LIVE_EDIT_BODY.md](READER_LIVE_EDIT_BODY.md)）與疊加圖（`TryLiveOverlays`）同一個順序。
 - 換外觀換到身體時，身體的即時資料一起換成新的（`live_body::go_on_from`），之後拖滑桿從新的樣子接著畫。
 - 接身體的種類：`TryLivePick` 的 `Live` 集合加上目標鍵；`appearance/live_kind.rs` 加讀法；`LiveFace::pick`／`WearLiveKind` 加「換上」。做不到的回 false，不用另寫退路。

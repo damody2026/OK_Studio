@@ -370,10 +370,10 @@ pub(crate) fn detail_names(entry: &ListEntry, keys: &[&str], head_suffix: bool, 
 }
 
 /// The iris's picture with KSOX's overlay for under the drawing laid on it, and whether it is linear then.
-pub(crate) fn iris_over_its_underlay(png: Vec<u8>, linear: bool, under: Option<&[u8]>) -> (Vec<u8>, bool) {
+pub(crate) fn iris_over_its_underlay(png: Vec<u8>, linear: bool, under: Option<&[u8]>, limit: u32) -> (Vec<u8>, bool) {
     let Some(overlay) = under else { return (png, linear) };
     let encoded = if linear { linear_texture_to_srgb_png(&png).unwrap_or(png) } else { png };
-    (composite_overlay(&encoded, overlay).unwrap_or(encoded), false)
+    (crate::clothes_texture::composite_overlay_space_at(&encoded, overlay, true, true, limit).unwrap_or(encoded), false)
 }
 
 pub(crate) fn resolve_head_detail_texture(
@@ -747,6 +747,30 @@ pub(crate) fn resolve_head_detail_texture(
         card.eyeshadow_color));
     let pupil_property=if ln.contains("_r") {"ChaFileFace.Pupil2"}else{"ChaFileFace.Pupil1"};
     let property = (cat==408).then_some(pupil_property);
+    // KSOX's own picture instead of the list's: whatever the list has, nothing (a mod not installed) included.
+    if let Some(over)=crate::clothes_texture::ksox_line_kind(&ln).and_then(|kind|ksox_overlay_png(card,outfit,kind)) {
+        let listed=(!crate::face_texture::texture_id_taken_off(vanilla, mod_catalog, card, guid_index, cat, id, property))
+            .then(||face_detail_entry_for_property(vanilla, mod_catalog, card, guid_index, cat, id, property)).flatten().and_then(|entry|{
+                let names=detail_names(&entry,&keys,ln.contains("eyeline"),card.head_id);
+                let names:Vec<&str>=names.iter().map(String::as_str).collect();
+                (!names.is_empty()).then(||direct_catalog_png(game_root,&entry,&names)).flatten()
+            });
+        let size=listed.as_deref().and_then(|png|crate::teximg::load_from_memory(png).ok()).map(|i|(i.width(),i.height()));
+        let limit=crate::clothes_texture::ksox_size_limit_mult_active();
+        let laid=crate::teximg::load_from_memory(&over).ok().and_then(|o|crate::clothes_texture::ksox_line_picture(&o.into_rgba8(),size,limit)).and_then(|i|crate::encode_png(&i));
+        if let Some(png)=laid {
+            // The colour goes where it goes for the list's texture (below).
+            let in_material=ln.contains("eyeline")&&mesh.mat.as_ref().is_some_and(|m|m.shader.eq_ignore_ascii_case("Shader Forge/toon_eyew_lod0"));
+            let color=if is_kkuts{me_material_color(Some(&card.me_color),0,"head",None,mesh,"color").unwrap_or(tint)}else{tint};
+            let drawn=if in_material{png}else{crate::unity::tint_png(&png,color).unwrap_or(png)};
+            let texture=!in_material&&!(is_kkuts&&me_color.is_some());
+            crate::live_face::leave_line(&drawn,listed.as_deref(),&mesh.name,texture,ln.contains("eyeline")&&me_color.is_none(),me_color.filter(|_|!texture&&!in_material),
+                over,limit,mesh.runtime_textures.get("_MainTex").copied());
+            mesh.texture_png=Some(drawn);
+            mark_runtime_main_texture(mesh);
+            return;
+        }
+    }
     // **Said, and done for one of the two consumers; the head's own slots are still not acted on.** This
     // branch covers two of them and their state differs, so it is written per consumer: the **body nip**
     // (`body nip id=...: ... we draw none either`) is aligned -- we draw nothing where the original draws
@@ -1087,7 +1111,7 @@ pub(crate) fn resolve_head_detail_texture(
             let under=ksox_overlay_png(card,outfit,if right {9}else{7});
             let plain=(under.is_some()&&crate::live_face::keeping()).then(||png.clone());
             let (png,plain_linear)=(png,source_linear);
-            let (png,now_linear)=iris_over_its_underlay(png,source_linear,under.as_deref());
+            let (png,now_linear)=iris_over_its_underlay(png,source_linear,under.as_deref(),crate::clothes_texture::ksox_size_limit_mult_active());
             source_linear=now_linear;
             let bake_started=Instant::now();
             let baked_highlights = if head_uses_eye_draw(mesh) { [None, None] } else { [hl_up.as_deref(), hl_down.as_deref()] };

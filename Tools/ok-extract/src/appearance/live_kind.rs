@@ -29,7 +29,8 @@ pub(crate) fn read(root: &Path, cache: &Path, target: &str, key: &str, from: &Fr
         let outfit = outfit.parse().map_err(|_| "no such outfit")?;
         let card = crate::card::parse_card_bytes(&crate::gamefs::read(key).map_err(|e| e.to_string())?, outfit).map_err(|e| e.to_string())?;
         return Ok(Arc::new(Kind { target: target.into(), what: What::Overlays([4, 2].map(|kind| crate::clothes_texture::ksox_overlay_png(&card, outfit, kind)),
-            [[7, 8], [9, 10]].map(|eye| eye.map(|kind| crate::clothes_texture::ksox_overlay_png(&card, outfit, kind).map(Arc::new)))) }));
+            [[7, 8], [9, 10]].map(|eye| eye.map(|kind| crate::clothes_texture::ksox_overlay_png(&card, outfit, kind).map(Arc::new))),
+            [20, 30].map(|kind| crate::clothes_texture::ksox_overlay_png(&card, outfit, kind).map(Arc::new))) }));
     }
     let t = targets().into_iter().find(|t| t.key == target).ok_or("unknown appearance target")?;
     if !matches!(t.category, 7 | 8 | 401..=415) || t.section != "face" { return Err(format!("{target} is not a kind the face can show live")); }

@@ -1401,6 +1401,7 @@ pub fn mount_card_pack(card: &Path) -> Result<Option<PackMount>, String> {
     if profile { crate::profile::line(format!("ok-extract: PROFILE pack decoded {:>8.1}ms ({} records)", t.elapsed().as_secs_f64() * 1e3, pack.records.len())); }
     let CardPackRef { index, records, .. } = pack;
     let index = crate::gamefs::pack_index(index, &raw);
+    remember_settings(pack_mark(&bytes), crate::gamefs::settings_of(&index));
     LAST_PACK_MODELS.store(records.iter().map(|r| r.0).collect::<std::collections::BTreeSet<_>>().len() as u64, Ordering::Relaxed);
     let base = raw.as_ptr() as usize;
     let records = records.into_iter().map(|PackRecordRef(id, query, args, value)| ((id, query, args), raw.sub(value.as_ptr() as usize - base, value.len())));
@@ -1466,6 +1467,12 @@ impl Drop for PackScopeGuard {
     fn drop(&mut self) { if let Some(previous) = self.0.take() { PACK_SCOPE.with(|c| *c.borrow_mut() = previous); } }
 }
 fn own_scope() -> Option<Arc<PackScope>> { PACK_SCOPE.with(|c| c.borrow().clone()).or_else(|| POOL_SCOPE.with(|c| c.borrow().upgrade())) }
+/// This thread opens an OK card from her own data (not one being sealed or converted, which reads the zipmods).
+pub(crate) fn opens_from_its_own() -> bool {
+    #[cfg(test)]
+    { static SHARED: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); if *SHARED.get_or_init(|| std::env::var_os("OK_TEST_SHARED_VIEW").is_some()) { return false; } }
+    own_scope().is_some_and(|s| s.strict.as_ref().is_some_and(|s| s.only_reads()))
+}
 // A thread that works for no open (the reader's startup prewarm, `prewarm`): never handed the only open's pack, which
 // made its scans of the whole tree that card's reads (an OK card's strict open counted them as its gaps).
 thread_local! { static OUTSIDE_OPENS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
@@ -1649,6 +1656,104 @@ mod library_gate_tests {
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
+
+    /// **The working card an OK card is edited as is drawn with the settings she opens with**, whatever the installation
+    /// beside it says: her pictures are as large, sampled alike, and her colliders the same. C012 has no record of KSOX's
+    /// size limit, and an installation that says `Original` halved her iris. OK_LIVE_CARDS: OK cards.
+    /// Reverse: OK_TEST_NO_SETTINGS=1 (red for a card that differs from this installation).
+    #[test]
+    #[ignore = "opens local cards (OK_LIVE_CARDS, OK_TEST_GAME_ROOT)"]
+    fn a_working_card_keeps_the_settings_of_the_ok_card() {
+        std::env::set_var("OK_BASE_LIBRARY", lib("base_v1"));
+        let game = crate::test_support::game_path("");
+        let work = std::env::temp_dir().join(format!("ok-settings-{}.png", std::process::id()));
+        let mut wrong = Vec::new();
+        for card in std::fs::read_to_string(std::env::var("OK_LIVE_CARDS").unwrap()).unwrap().lines().map(|l| l.trim()).filter(|l| !l.is_empty()) {
+            let bytes = std::fs::read(card).unwrap();
+            let made = working_card(&bytes).unwrap();
+            assert!(png_chunk(&made, CARD_CHUNK).is_none() && working_card(&made).unwrap() == made, "a working card is itself");
+            let said: BTreeMap<String, String> = serde_json::from_slice(png_chunk(&made, SETTINGS_CHUNK).unwrap()).unwrap();
+            println!("SETTINGS {card}: {:?}, KSOX {:?}", said.keys().collect::<Vec<_>>(), said.get("bepinex/config/ksox.cfg").and_then(|t| t.lines().find(|l| l.starts_with("Texture size limit"))));
+            std::fs::write(&work, &made).unwrap();
+            let open = |game: &Path, card: &Path| -> crate::session::OkSession {
+                let (g, p) = (std::ffi::CString::new(game.to_string_lossy().as_ref()).unwrap(), std::ffi::CString::new(card.to_string_lossy().as_ref()).unwrap());
+                let (mut out, mut err) = (std::ptr::null_mut(), vec![0i8; 2048]);
+                let st = unsafe { crate::ffi::session_open(g.as_ptr(), p.as_ptr(), 0, &mut out, err.as_mut_ptr(), err.len() as i32) };
+                assert!(st == 0 && !out.is_null(), "{}: {}", card.display(), unsafe { std::ffi::CStr::from_ptr(err.as_ptr()) }.to_string_lossy());
+                *unsafe { Box::from_raw(out) }
+            };
+            let (hers, edited) = (open(Path::new(""), Path::new(card)), open(&game, &work));
+            let size = |p: &crate::session::SessionPart| p.png.as_deref().and_then(|b| crate::teximg::load_from_memory(b).ok()).map(|i| (i.width(), i.height()));
+            let mut left: Vec<_> = edited.parts.iter().collect();
+            let mut seen = 0;
+            for p in hers.parts.iter().filter(|p| matches!(p.role.as_str(), "head" | "body")) {
+                let Some(i) = left.iter().position(|q| q.role == p.role && q.name == p.name) else { println!("SETTINGS   {} is not in the working card", p.name); continue };
+                let q = left.remove(i);
+                seen += 1;
+                if size(p) != size(q) || p.runtime_textures.get("_MainTex") != q.runtime_textures.get("_MainTex") { wrong.push(format!("{card} {}: {:?} {:?}", p.name, size(p), size(q))); }
+            }
+            if format!("{:?}", hers.collider_settings) != format!("{:?}", edited.collider_settings) { wrong.push(format!("{card}: colliders")); }
+            println!("SETTINGS   {seen} parts compared");
+            assert!(seen > 5);
+        }
+        let _ = std::fs::remove_file(&work);
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// **An OK card opening while an original card opens beside it (both of the same library) has every part and picture
+    /// she has alone, and so has the other**: the original's zipmod fallback and narrow view are process-wide, and are
+    /// not hers (`gamefs::not_this_opens`). OK_BESIDE_CARDS: a list of OK cards. Reverse: OK_TEST_SHARED_VIEW=1.
+    ///   OK_TEST_GAME_ROOT=.. cargo test --release --lib -- --ignored --nocapture an_ok_card_beside_an_original
+    #[test]
+    #[ignore = "opens local cards beside each other (OK_TEST_GAME_ROOT): run alone"]
+    fn an_ok_card_beside_an_original_card_is_the_one_alone() {
+        std::env::set_var("OK_BASE_LIBRARY", lib("base_v1"));
+        let game = crate::test_support::game_path("");
+        let cards = crate::repo_root().join("Content/CharacterCards/CrowdAPNG");
+        let list: Vec<PathBuf> = std::env::var_os("OK_BESIDE_CARDS").map(|f| std::fs::read_to_string(f).unwrap().lines().map(PathBuf::from).collect())
+            .unwrap_or_else(|| ["C000.png", "C012.png", "C025.png"].iter().map(|n| cards.join(n)).collect());
+        let dir = std::env::temp_dir().join(format!("ok-beside-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let original = dir.join("working.png");
+        std::fs::write(&original, working_card(&std::fs::read(cards.join("C050.png")).unwrap()).unwrap()).unwrap();
+        let open = |game: PathBuf, card: PathBuf| move || -> Vec<String> {
+            let (g, p) = (std::ffi::CString::new(game.to_string_lossy().as_ref()).unwrap(), std::ffi::CString::new(card.to_string_lossy().as_ref()).unwrap());
+            let (mut out, mut err) = (std::ptr::null_mut(), vec![0i8; 2048]);
+            let st = unsafe { crate::ffi::session_open(g.as_ptr(), p.as_ptr(), 0, &mut out, err.as_mut_ptr(), err.len() as i32) };
+            if st != 0 || out.is_null() { return vec![format!("not opened: {}", unsafe { std::ffi::CStr::from_ptr(err.as_ptr()) }.to_string_lossy())]; }
+            crate::test_support::parts_digest(&*unsafe { Box::from_raw(out) })
+        };
+        fn fresh() { crate::unity::release_bundle_caches(); crate::clear_entry_memo(); }
+        let beside = open(game.clone(), original);
+        beside(); fresh();
+        let t = Instant::now(); let beside_alone = beside(); let long = t.elapsed();
+        let mut wrong = Vec::new();
+        for card in &list {
+            let name = card.file_name().unwrap().to_string_lossy().into_owned();
+            let ok = open(PathBuf::new(), card.clone());
+            fresh(); let alone = ok();
+            fresh(); assert!(ok() == alone, "{name}: two opens alone are not the same");
+            for (first, wait) in [("original", 1), ("original", 3), ("original", 6), ("OK card", 1), ("OK card", 3)] {
+                fresh();
+                let wait = long * wait / 10;
+                let (a, b): (Vec<String>, Vec<String>) = if first == "original" {
+                    let other = { let o = beside.clone(); std::thread::spawn(move || o()) }; std::thread::sleep(wait);
+                    let mine = ok(); (mine, other.join().unwrap())
+                } else {
+                    let mine = { let o = ok.clone(); std::thread::spawn(move || o()) }; std::thread::sleep(wait);
+                    let other = beside(); (mine.join().unwrap(), other)
+                };
+                for (who, got, alone) in [("OK card", &a, &alone), ("original", &b, &beside_alone)] {
+                    let gone: Vec<_> = alone.iter().filter(|l| !got.contains(l)).collect();
+                    println!("BESIDE {name}, {first} first by {wait:?}: the {who} has {} of {}, {} not as alone {:?}", got.len(), alone.len(), gone.len(),
+                        gone.iter().take(3).map(|l| l.chars().take(90).collect::<String>()).collect::<Vec<_>>());
+                    if !gone.is_empty() || got.len() != alone.len() { wrong.push(format!("{name}: {who}, {first} first")); }
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
 }
 #[cfg(test)]
 pub(crate) fn holds_original_open() -> bool { HOLDS_ORIGINAL_OPEN.with(|h| h.get()) > 0 }
@@ -1697,6 +1802,8 @@ pub fn pack_scope() -> Option<Arc<PackScope>> {
     active.retain(|w| w.strong_count() > 0);
     match active.len() {
         0 => None,
+        // An original card opening beside it has workers on the shared pool too, and no pack to be told by.
+        1 if card_open_in_progress() => None,
         1 => active[0].upgrade(),
         _ => {
             static SAID: AtomicBool = AtomicBool::new(false);
@@ -2272,6 +2379,54 @@ pub fn strip_ok_chunks(bytes: &[u8]) -> Result<Vec<u8>, String> {
     Err("missing PNG IEND".into())
 }
 
+/// The settings a working card was opened with before it was one (`working_card`), JSON: logical key -> contents.
+pub const SETTINGS_CHUNK: &[u8; 4] = b"okSt";
+/// A card's pack told from another's without reading it: its length and the chunk's checksum.
+type PackMark = Option<(usize, [u8; 4])>;
+fn pack_mark(card: &[u8]) -> PackMark {
+    let pack = png_chunk(card, PACK_CHUNK)?;
+    let end = pack.as_ptr() as usize - card.as_ptr() as usize + pack.len();
+    Some((pack.len(), card.get(end..end + 4)?.try_into().ok()?))
+}
+/// The settings each pack read lately holds: an edit asks at every step, and decoding 60 MB for a few hundred bytes takes
+/// longer than the edit.
+static PACK_SETTINGS: Mutex<Vec<(PackMark, crate::gamefs::CardSettings)>> = Mutex::new(Vec::new());
+fn remember_settings(id: PackMark, settings: crate::gamefs::CardSettings) {
+    let mut held = PACK_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
+    held.retain(|(i, _)| *i != id);
+    if held.len() >= 16 { held.remove(0); }
+    held.push((id, settings));
+}
+fn pack_settings(card: &[u8]) -> Result<crate::gamefs::CardSettings, String> {
+    let Some(pack) = png_chunk(card, PACK_CHUNK) else { return Ok(Default::default()) };
+    let id = pack_mark(card);
+    if let Some((_, s)) = PACK_SETTINGS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(i, _)| *i == id) { return Ok(s.clone()); }
+    let raw = crate::unity::SourceBytes::from(decode_card_pack_bytes(pack)?);
+    let read: CardPackRef = bincode::deserialize(&raw).map_err(|e| format!("card pack: {e}"))?;
+    let settings = crate::gamefs::settings_of(&crate::gamefs::pack_index(read.index, &raw));
+    remember_settings(id, settings.clone());
+    Ok(settings)
+}
+/// The card an edit works on: the original card data an OK card carries, and with it the settings the OK card opens with, so
+/// that editing her changes what was edited and nothing else. It opens beside an installation as an original card does, and
+/// followed that one's settings instead: C012's iris was 1024 wide before any edit and 512 after one (2026-12-23). What she
+/// has no record of is not in the chunk, and is answered as it is for her. A card that is not an OK card comes back as it is.
+pub fn working_card(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let plain = strip_ok_chunks(bytes)?;
+    if png_chunk(bytes, CARD_CHUNK).is_none() { return Ok(plain); }
+    let settings = pack_settings(bytes)?;
+    let said: BTreeMap<&str, std::borrow::Cow<str>> = settings.iter().map(|(k, v)| (k.as_str(), String::from_utf8_lossy(v))).collect();
+    crate::cardbake::with_chunk(&plain, SETTINGS_CHUNK, &serde_json::to_vec(&said).map_err(|e| e.to_string())?)
+}
+fn card_settings_of(card: &Path) -> Option<crate::gamefs::CardSettings> {
+    #[cfg(test)]
+    if std::env::var_os("OK_TEST_NO_SETTINGS").is_some() { return None; }
+    let bytes = std::fs::read(card).ok()?;
+    if png_has_chunk(&bytes, CARD_CHUNK) { return None; }
+    let said: BTreeMap<String, String> = serde_json::from_slice(png_chunk(&bytes, SETTINGS_CHUNK)?).ok()?;
+    Some(said.into_iter().map(|(k, v)| (k, v.into_bytes())).collect())
+}
+
 /// An OK card made from any card: an original KKS card, an OK card whose card data was edited (appearance, clothes,
 /// parameters), or a legacy okPv card. OK chunks are dropped and the remaining original card data is converted again
 /// from the base library, the card's zipmods and the zipmods the game uses for it (`make_ok_card`), so the models
@@ -2454,7 +2609,13 @@ pub(crate) fn ok_card_with_answers(bytes: &[u8], touched: &[String], digest: &st
     // open. A card written before this carries no `parts`, which reads as "no such number" (never as zero), so
     // such a card simply has nothing to check against.
     let payload = serde_json::to_vec(&serde_json::json!({"format":"oklib-card","version":1,"digest":digest,"parts":parts,"models":models})).unwrap();
-    crate::tree_answers::with_chunk(bytes, CARD_CHUNK, &payload)
+    // (its settings are in its pack now)
+    crate::tree_answers::with_chunk(&without_chunk(bytes, SETTINGS_CHUNK), CARD_CHUNK, &payload)
+}
+fn without_chunk(card: &[u8], kind: &[u8; 4]) -> Vec<u8> {
+    let Some(held) = png_chunk(card, kind) else { return card.to_vec() };
+    let at = held.as_ptr() as usize - card.as_ptr() as usize;
+    [&card[..at - 8], &card[at + held.len() + 4..]].concat()
 }
 
 /// `remake_ok_card` from the card data alone: OK chunks dropped, converted again from the zipmods.
@@ -2502,7 +2663,7 @@ fn card_as_made(card: &Path) -> Result<Option<TempCard>, String> {
 }
 fn card_as_made_with_policy(card: &Path, choose_display_outfit: bool) -> Result<Option<TempCard>, String> {
     let bytes = std::fs::read(card).map_err(|e| format!("{}: {e}", card.display()))?;
-    let plain = strip_ok_chunks(&bytes)?;
+    let plain = working_card(&bytes)?;
     let shown = if choose_display_outfit {
         crate::okclothes::shown_outfit_first(&plain).map_err(|e| format!("{}: shown outfit: {e}", card.display()))?
     } else { None };
@@ -3344,6 +3505,7 @@ fn with_zipmods_view<R>(lib: &Path, game: &Path, card: &Path, extra: &[PathBuf],
         // UncensorSelector configuration), for what this checkout's library does not hold.
         roots.push(crate::gamefs::Fallback { root: game.to_owned(), loose_mods: false, files: Vec::new(), installation: true, settings });
     }
+    crate::gamefs::set_card_settings(card_settings_of(card));
     crate::gamefs::set_fallback(roots);
     crate::looks::step("fallback");
     struct FallbackGuard;
@@ -3351,6 +3513,7 @@ fn with_zipmods_view<R>(lib: &Path, game: &Path, card: &Path, extra: &[PathBuf],
         fn drop(&mut self) {
             *MOUNTED_PACK.lock().unwrap_or_else(|e| e.into_inner()) = String::new();
             *MOUNTED_PACK_MODS.lock().unwrap_or_else(|e| e.into_inner()) = String::new();
+            crate::gamefs::set_card_settings(None);
             crate::gamefs::set_fallback(Vec::new());
         }
     }
@@ -4554,7 +4717,7 @@ pub fn library_card(original: &[u8], payload: &[u8]) -> Result<Vec<u8>, String> 
     let mut pos = 8usize;
     while pos + 12 <= head.len() {
         let len = u32::from_be_bytes(head[pos..pos + 4].try_into().unwrap()) as usize;
-        if &head[pos + 4..pos + 8] == CARD_CHUNK || &head[pos + 4..pos + 8] == PACK_CHUNK { head.drain(pos..pos + 12 + len); continue; }
+        if &head[pos + 4..pos + 8] == CARD_CHUNK || &head[pos + 4..pos + 8] == PACK_CHUNK || &head[pos + 4..pos + 8] == SETTINGS_CHUNK { head.drain(pos..pos + 12 + len); continue; }
         pos += 12 + len;
     }
     out.extend_from_slice(&head);
