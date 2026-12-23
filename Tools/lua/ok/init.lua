@@ -42,6 +42,10 @@ local function script_dir()
   return s:match("^(.*)/[^/]*$") or "."
 end
 
+-- MSBuild otherwise leaves its worker nodes running after every build, cook and editor start (they check the SDKs with it):
+-- about 40 dotnet.exe and 4 GB each time (2026-12-23: 117 of them, and nobody could get an Unreal slot).
+fs.setenv("MSBUILDDISABLENODEREUSE", "1")
+
 local ok = {}
 ok.fs = fs
 ok.script_dir = fs.fullpath(script_dir()):gsub("\\", "/")
