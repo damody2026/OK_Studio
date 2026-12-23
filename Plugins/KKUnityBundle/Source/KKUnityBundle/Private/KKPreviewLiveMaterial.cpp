@@ -12,11 +12,11 @@ bool OKLiveBodyOff();bool OKLiveBodyHold();uint32 OKLiveFrame();void OKSendLiveS
 
 namespace
 {
-enum EHeld:uint8{Not,Authored,Linear};
-float LinearOf(float V){return V<=.04045f?V/12.92f:FMath::Pow((V+.055f)/1.055f,2.4f);}
-FLinearColor LinearOf(const FLinearColor& C){return FLinearColor(LinearOf(C.R),LinearOf(C.G),LinearOf(C.B),C.A);}
-bool Near(float A,float B){return FMath::Abs(A-B)<=1.e-4f*FMath::Max(1.f,FMath::Abs(B));}
-bool Near3(const FLinearColor& A,const FLinearColor& B){return Near(A.R,B.R)&&Near(A.G,B.G)&&Near(A.B,B.B);}
+enum EOKHeld:uint8{OKHeldNot,OKHeldAuthored,OKHeldLinear};
+float OKHeldLinearOf(float V){return V<=.04045f?V/12.92f:FMath::Pow((V+.055f)/1.055f,2.4f);}
+FLinearColor OKHeldLinearOf(const FLinearColor& C){return FLinearColor(OKHeldLinearOf(C.R),OKHeldLinearOf(C.G),OKHeldLinearOf(C.B),C.A);}
+bool OKHeldNear(float A,float B){return FMath::Abs(A-B)<=1.e-4f*FMath::Max(1.f,FMath::Abs(B));}
+bool OKHeldNear3(const FLinearColor& A,const FLinearColor& B){return OKHeldNear(A.R,B.R)&&OKHeldNear(A.G,B.G)&&OKHeldNear(A.B,B.B);}
 }
 
 int32 AKKPreviewActor::SetLiveMaterial(const FString& Material,const FString& Property,const FLinearColor& Value,bool bColor)
@@ -45,21 +45,21 @@ int32 AKKPreviewActor::SetLiveMaterial(const FString& Material,const FString& Pr
 		uint8* How=LiveMaterialHeld.Find({M,Name});
 		if(!How)
 		{
-			FLinearColor Card;uint8 Is=Not;
+			FLinearColor Card;uint8 Is=OKHeldNot;
 			if(Session.MaterialValue(Index,ByName.Get(),Card))
 			{
-				if(bScalar)Is=Near(Scalar,Card.R)?Authored:Near(Scalar,LinearOf(Card.R))?Linear:Not;
+				if(bScalar)Is=OKHeldNear(Scalar,Card.R)?OKHeldAuthored:OKHeldNear(Scalar,OKHeldLinearOf(Card.R))?OKHeldLinear:OKHeldNot;
 				// Black and white are the same either way: a colour is kept linear, a tiling is not.
-				else{const bool bAs=Near3(Vector,Card),bLin=Near3(Vector,LinearOf(Card));Is=bColor?(bLin?Linear:bAs?Authored:Not):(bAs?Authored:bLin?Linear:Not);}
+				else{const bool bAs=OKHeldNear3(Vector,Card),bLin=OKHeldNear3(Vector,OKHeldLinearOf(Card));Is=bColor?(bLin?OKHeldLinear:bAs?OKHeldAuthored:OKHeldNot):(bAs?OKHeldAuthored:bLin?OKHeldLinear:OKHeldNot);}
 			}
 			// With shadows off a shade colour is drawn white whatever the card says: white in both tells nothing.
-			if(Full.Equals(TEXT("_ShadowColor"),ESearchCase::IgnoreCase)&&Near3(Vector,FLinearColor::White))Is=Not;
+			if(Full.Equals(TEXT("_ShadowColor"),ESearchCase::IgnoreCase)&&OKHeldNear3(Vector,FLinearColor::White))Is=OKHeldNot;
 			How=&LiveMaterialHeld.Add({M,Name},Is);
-			if(Is==Not)UE_LOG(LogTemp,Display,TEXT("OK live material: %s %s waits for an open (part %d has %s, the card %s)"),*Material,*Full,Index,bVector?*Vector.ToString():*FString::SanitizeFloat(Scalar),*Card.ToString());
+			if(Is==OKHeldNot)UE_LOG(LogTemp,Display,TEXT("OK live material: %s %s waits for an open (part %d has %s, the card %s)"),*Material,*Full,Index,bVector?*Vector.ToString():*FString::SanitizeFloat(Scalar),*Card.ToString());
 		}
-		if(*How==Not){++Unsure;return;}
+		if(*How==OKHeldNot){++Unsure;return;}
 		if(OKLiveBodyHold()){++Set;return;}
-		if(bScalar)M->SetScalarParameterValue(Name,*How==Linear?LinearOf(Value.R):Value.R);
+		if(bScalar)M->SetScalarParameterValue(Name,*How==OKHeldLinear?OKHeldLinearOf(Value.R):Value.R);
 		else
 		{
 			FLinearColor To=Value;
@@ -69,7 +69,7 @@ int32 AKKPreviewActor::SetLiveMaterial(const FString& Material,const FString& Pr
 				To.Component(Axis)=Value.R;
 				if(float Was=0;Axis!=3&&M->GetScalarParameterValue(AlphaInfo,Was))To.A=Was;
 			}
-			else if(*How==Linear)To=LinearOf(Value);
+			else if(*How==OKHeldLinear)To=OKHeldLinearOf(Value);
 			M->SetVectorParameterValue(Name,To);
 			if(float Was=0;M->GetScalarParameterValue(AlphaInfo,Was))M->SetScalarParameterValue(Alpha,To.A);
 		}
