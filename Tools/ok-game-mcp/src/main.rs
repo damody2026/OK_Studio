@@ -9,6 +9,7 @@ mod guard;
 mod hscene;
 mod reader;
 mod studio;
+mod tree;
 mod watchdog;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -251,7 +252,7 @@ fn instances(game: &Game, a: &Value) -> Result<Value> {
 fn dispatch(game: &Game, name: &str, a: &Value) -> Result<Value> {
     match name {
         "reader_launch" => return Ok(json_text(reader::launch(&game.root, a)?)),
-        "reader_stop" => return Ok(json_text(reader::stop(a)?)),
+        "reader_stop" => return Ok(json_text(reader::stop(&game.root, a)?)),
         _ => {}
     }
     if name.starts_with("studio_") {
