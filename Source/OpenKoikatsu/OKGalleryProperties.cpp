@@ -720,9 +720,10 @@ FString UOKCharacterController::ApplyTextureChanges(const TArray<TSharedPtr<FJso
  int32 Scope=0;const bool bLooks=IsLooksEdit(R,Scope);const FString Before=Entries[SelectedIndex].Path;
  if(bLooks&&DeferForLiveEdits([Changes](UOKCharacterController* G,const FString& Error){const FString Refused=Error.IsEmpty()?G->ApplyTextureChanges(Changes):Error;if(!Refused.IsEmpty())G->TextureNote=Refused;}))return FString();
  bTextureBusy=true;bAppearanceBusy=true;if(PropertyPanel)PropertyPanel->SetIsEnabled(false);
+ UE_LOG(LogTemp,Display,TEXT("OK card pictures: %d changes sent looks=%d"),Changes.Num(),bLooks);
  TextureNote=OKReaderT(TEXT("reader.props.tex_writing"));++TextureGeneration;
- // A picture taken off is off her at once (and stays off when looks made before this come), the card behind it.
- if(bLooks)for(const auto& Value:Changes)if(Value->AsObject()->HasField(TEXT("clear"))){
+ // A picture put on or taken off is so at once (and stays so when looks made before this come), the card behind it.
+ if(bLooks)for(const auto& Value:Changes)if(Value->AsObject()->HasField(TEXT("clear"))||Value->AsObject()->HasField(TEXT("png"))){
   const auto Edit=MakeShared<FJsonObject>(*Value->AsObject());Edit->SetStringField(TEXT("kind"),TEXT("texture"));
   MaterialWriting.Add({Edit,INDEX_NONE,LoadGeneration});ShowMaterialEdit(Edit);}
  const int32 Selection=SelectedIndex,Generation=LoadGeneration,Outfit=OutfitIndex;
@@ -730,6 +731,7 @@ FString UOKCharacterController::ApplyTextureChanges(const TArray<TSharedPtr<FJso
  RunAppearanceRequest(R,[Selection,Generation,Outfit,Output,CardJob,bLooks,Scope,Before](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){
   G->bLooksWriting=false;G->bTextureBusy=false;G->bAppearanceBusy=false;++G->TextureGeneration;if(G->PropertyPanel)G->PropertyPanel->SetIsEnabled(true);
   if(Selection!=G->SelectedIndex||Generation!=G->LoadGeneration||Outfit!=G->OutfitIndex)return;
+  UE_LOG(LogTemp,Display,TEXT("OK card pictures: %s"),Data?TEXT("written"):*(TEXT("not written: ")+Failure));
   if(!Data){G->TextureNote=OKReaderT(TEXT("reader.props.tex_write_failed"))+Failure;
    if(bLooks&&G->MaterialWriting.RemoveAll([](const FMaterialWriting& One){return One.Serial==INDEX_NONE;}))G->ShowEditedLooks(G->PreviewCardPath,Scope,true);
    return;}

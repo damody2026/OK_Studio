@@ -87,12 +87,16 @@
   - 換膚色、換款式、換著色程式、複製材質層之後，底稿作廢，閒下來再做一次。還沒做好就按，走原來的背景路。
 - 正在寫的、寫好但外觀還沒換上的改動記在 `MaterialWriting`，較早的外觀換上時再蓋回去，畫面不會跳回舊值。
 - 排隊的改動一次寫進一張卡（`material_ui_apply` 的 `changes`），其中一項寫不進去不影響其他項。寫卡失敗時，畫面退回卡片的樣子。
-- `_alpha_a`、`_alpha_b`、`_MainTex_ST`、名字有 `Shadow` 的參數，換外觀不帶過去（由穿脫狀態與場景掌管），`moved:` 看不到它們，要靠完整重開比對。
+- 名字有 `Shadow` 的參數，換外觀不帶過去（由場景掌管），`moved:` 看不到它們，要靠完整重開比對。身體的 `_AlphaMask`、`_alpha_a`、`_alpha_b` 也不帶（由衣服與穿脫掌管）；臉、眉、睫毛的照帶。`_MainTex_ST` 只有虹膜另外處理：卡片的值當底，視線再從它算一次。
+  - 2026-12-24 以前這幾項一律不帶：臉的 `_AlphaMask` 指派後、主貼圖的偏移／縮放套用後，都要重開才看得到。比對（`ReadLiveFace`）當時也略過 `_MainTex_ST`，所以沒有發現；現在會比。
 - 渲染設定（`SetLiveRenderer`）：顯示、只投影、重算法線、畫面外更新都是元件或形變層的事，當幀改。接收陰影對皮膚沒有作用。開卡時就帶著重算法線的部件，網格是照它做的，關掉要等外觀。
   - 臉與身體的「關掉顯示」「只投影」以前完整開卡也沒讀（衣服、頭髮、配件有），2026-12-23 補上。原作（`KKS_MaterialEditor` 3.4.3）直接寫 `renderer.enabled`，只碰 `BodyParts` 名單。280 個卡片檔裡 20 個受影響，都是卡片自己關的（鼻線、眼線、眼白、牙齒、舌頭；自訂頭有自己的），沒有「只投影」。掃描：`parts_the_cards_put_away`。
 - 關鍵字：沒有東西照它畫的，只存卡，不重讀外觀（`OKKeywordsUnseen`；log `in the card only`）。查過編譯變體：原作 `Koikano/main_skin`、`Shader Forge/main_skin`、`toon_eyew_lod0`，xukmi `SkinPlus`、`SkinPlusTess`、`EyePlus`、`EyeWPlus`、`MainAlphaPlus`，KKUSSalpha 都沒有對應的變體。`Koikano/main_eye`、`Koikano/main_eyew` 不在查過的兩個資源包裡，沒查到。
   - KKUTS 有兩種變體沒移植：`EMISSIVE_ANIMATION`（會動的自發光）與 `OUTLINE_POS`（沿位置描邊）。找不到用它的卡：280 張完整開過第 0 套，24 張有 KKUTS 材質，沒有一張開著；遊戲 `chara`、`coordinate` 約一萬個檔只看卡片記錄，也沒有。所以不移植；掃描：`cards_drawn_with_the_other_kkuts_variants`（`OK_OPEN=1` 連模組材質自帶的一起看）。
-- 指派新貼圖、渲染佇列、著色程式、混合方式、複製材質層：背景讀好再換上，畫面不停。
+- 指派 `MainTex`（材質頁與「材質貼圖」頁）：解碼完就先換上，外觀照舊在背景讀，以它為準（`SetLivePicture`，log `OK live picture:`）。解碼在工作緒，做法與開卡同一支（`OKPrepareRuntimeTexture`，邊長最多 1024），所以和背景讀好的逐像素相同。實測（`C050`，身體）：64 px 1 幀、1024 px 2 幀（解碼 10 ms）、2048 px 4 幀（解碼 30 ms）；再大的圖更久，因為解碼本身就超過兩幀。虹膜的圖要另外合成，仍等外觀。
+  - 只等外觀的話是 0.9～1.4 秒，其中 0.8～0.9 秒是把卡片重開一次外觀，解碼 0.02 秒，換上 0.01～0.03 秒。
+- 指派其他貼圖（法線、遮罩、疊加圖等）、渲染佇列、著色程式、混合方式、複製材質層：背景讀好再換上，約 0.9 秒，畫面不停。這些圖開卡時要翻轉、換格式或合成，直接放上去會和重開不同。
+- 身體的 `liquidmask`：卡片存得進去，開卡不讀，畫面沒有變化。它只決定 H 場景液體顯示的範圍，平常看不到，所以不補。掃過 280 個卡片檔：5 個寫了它，只有兩個角色（身體 3 個檔、臉 2 個檔）。
 - 換著色程式、換混合方式也不載入：身體直接換材質，臉走換頭型。上衣裁過身體時（`body_cut`），不論什麼程式都畫成遮罩，和完整開卡相同。
 - 新程式不畫描邊時把她那層收起來，要畫時再顯示。透明排序在元件上，跟著材質一起帶過去。
 - 前一項還沒寫完就改下一項：排隊，同一項只留最新的值（`ApplyMaterialEdit`）。以前直接丟掉，只閃一行「Busy」。
@@ -140,6 +144,8 @@
 - 換外觀、換頭、眉色染頭髮的 Rust 比對：`cargo test --release --lib looks:: -- --include-ignored`（`OK_LIVE_CARDS`、`OK_TEST_GAME_ROOT`、`OK_BASE_LIBRARY`；`OK_LOOKS_PACK=1` 從卡內資源包開）。反面：`OK_LOOKS_REVERSE=1`。染頭髮的比對要用頭髮沒被 Material Editor 蓋色的卡，否則什麼都不會變。
 
 - 材質頁：`reader_face_controls.lua --sets kk --material body,face --game <遊戲目錄>`；換混合方式：`reader_looks_smoke.lua --only blend --game <遊戲目錄>`；Rust 比對 `material_settings_are_the_card_opened_with_them`（`OK_NO_BODY_COVER=1` 才測得到身體的混合方式）。遊戲目錄要有 BepInEx，否則認不出原版著色器的屬性，頁面會列出所有模組屬性的總和。
+- 指派貼圖：`Tools\lua\lua.exe Tools\tests\reader_assigned_pictures.lua`（不開檔案視窗：有沒有載入、幾幀換上、先換上的和背景讀好的是否逐像素相同、完整重開差 0）。`--page --ui classic|swiss` 用滑鼠走「材質貼圖」頁上臉與身體的每一張：指派、偏移／縮放、清除。反面 `--reverse`。
+  - `-FORCELOGFLUSH` 時 log 每行約 14 ms，開一次外觀的幾百行會讓 log 落後約四秒：時間戳不能拿來算耗時，要看行內的 `total=`；腳本也不能因為遊戲說閒著就當作沒有那一行。
 - OK 卡與安裝目錄的身體不同時（`klara.png`），全套要加 `--from-work`：先改一項、完整重開一次再開始，否則比到的是兩邊來源的差別。
 - 連續改數值：`reader_looks_smoke.lua --only values --ui kk|kks [--low]`（臉與身體能改的數值一口氣全改：兩幀內看到、換外觀不必更正、完整重開差 0）。反面加 `--reverse`（`ok.LiveBody.Hold 1`）。`reader_face_controls.lua --material` 的表也寫明每一項幾幀、有沒有被更正；身體頁很長，用 `--half 1`、`--half 2` 分兩次。
 - 複製、取消、再複製身體的材質層：`reader_looks_smoke.lua --only copy`；Rust 同上，`OK_LOOKS_ONLY=cf_m_body`，`OK_LOOKS_PACK=1` 從 OK 卡自己的資源包開始。
@@ -153,6 +159,18 @@
 - 真實滑鼠：`Tools\lua\lua.exe Tools\tests\reader_kind_clicks.lua [--sets kk,kks,classic]`（逐頁、逐類用滑鼠點款式，含「なし」、隨機、重置類型；沒有重新載入、沒有讀條、那一頁先讀好、第一次點也在 2 幀內）。座標來自 `ok.ReaderScreen where <文字>`。`--head` 另外換頭型，`--reverse` 是反面（`ok.Looks 0`，換頭必須載入）。
 - 剛開好卡就點：`Tools\lua\lua.exe Tools\tests\reader_live_pick_early_smoke.lua`（把最終材質按在佇列裡，點款式、拖材質數值，放行後和重開的卡比；`--reverse` 是反面）。身體的同類守門是 `reader_live_early_smoke.lua`。
 - 反面開關：`ok.LiveFace.Hold 1` 收下改動但不畫，「兩幀內看得到」的檢查必須失敗。
+
+### 材質頁逐控件結果（2026-12-24，遊戲內滑鼠、不開窗，`C050.png`）
+
+| 介面 | 頁 | 控件 | 重新載入 |
+|---|---|---:|---:|
+| kk | 臉後半 | 275 | 0 |
+| kk | 身體 | 525 | 0 |
+| kks | 臉 | 462 | 0 |
+| classic | 材質貼圖（14 張 × 3） | 42 | 0 |
+| swiss | 材質貼圖（14 張 × 3） | 42 | 0 |
+
+classic 與 swiss 沒有 Material Editor 頁，只有「材質貼圖」頁；`reader_face_controls.lua --material` 在它們身上掃到 0 個控件，那不是通過。kk 身體的兩個「指派」會開檔案視窗，由 `reader_assigned_pictures.lua` 代測。
 
 ### 逐控件結果（2026-12-23，真實滑鼠，`C050.png`）
 

@@ -345,6 +345,9 @@ public:
 	bool HasPlainLooks() const {return !PlainLooks.IsEmpty();}
 	bool IsNotingPlain() const {return bLooksPlain;}
 	int32 ResetLiveMaterial(const FString& Material,const FString& Property);
+	/** A picture picked for a material of her face or body, on her as soon as it is decoded; true: it is being put on. */
+	bool SetLivePicture(const FString& Material,const FString& Property,const FString& File);
+	void ForgetLivePicture(const FString& Material,const FString& Property){LivePictures.Remove(LivePictureKey(Material,Property));}
 	int32 SetLiveRenderer(const FString& Renderer,int32 Mode,int32 Value);
 private:
 	struct FPlainLook{TMap<FName,FLinearColor> Vectors;TMap<FName,float> Scalars;TMap<FName,TWeakObjectPtr<UTexture>> Pictures;TWeakObjectPtr<UMaterialInterface> Parent;};
@@ -358,6 +361,10 @@ private:
 	bool TurnNormals(int32 Part,const FOkSession* Now,int32 At);
 	void ReadRendererModes(const FOkSession* Now,int32 Part,int32 At);
 public:
+	struct FLivePicture{FString File;FDateTime Written;uint32 Serial=0;TWeakObjectPtr<UTexture2D> Shown;};
+	TMap<FString,FLivePicture> LivePictures;uint32 LivePictureSerial=0;
+	static FString LivePictureKey(const FString& Material,const FString& Property){return (Material+TEXT("/")+(Property.StartsWith(TEXT("_"))?Property.Mid(1):Property)).ToLower();}
+	int32 PutLivePicture(const FString& Material,UTexture2D* Picture);
 	TMap<TPair<TWeakObjectPtr<UMaterialInstanceDynamic>,FName>,uint8> LiveMaterialHeld;	// how each keeps its value; found out anew after her looks were taken
 	bool LiveHairFailed() const;
 	void TickLiveHair();

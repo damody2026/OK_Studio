@@ -270,7 +270,13 @@ bool UOKCharacterController::ShowMaterialEdit(const TSharedPtr<FJsonObject>& Edi
 		return PreviewActor->SetLiveRenderer(Property,FMath::RoundToInt(Mode),Value)>=0;
 	}
 	if(!Edit->TryGetStringField(TEXT("material"),Material))return false;
-	if(Kind==TEXT("texture"))return (bReset||Edit->HasField(TEXT("clear")))&&PreviewActor->ResetLiveMaterial(Material,Property)>=0;	// (a new picture is read behind her)
+	if(Kind==TEXT("texture"))
+	{
+		if(FString File;!bReset&&Edit->TryGetStringField(TEXT("png"),File))return PreviewActor->SetLivePicture(Material,Property,File);	// (what it cannot show is read behind her)
+		if(!bReset&&!Edit->HasField(TEXT("clear")))return false;
+		PreviewActor->ForgetLivePicture(Material,Property);
+		return PreviewActor->ResetLiveMaterial(Material,Property)>=0;
+	}
 	if(bReset&&(Kind==TEXT("float")||Kind==TEXT("color"))&&PreviewActor->ResetLiveMaterial(Material,Property)>=0)return true;
 	const auto Value=!Edit->HasField(TEXT("reset"))?Edit->TryGetField(TEXT("value")):MaterialBaseLoad==LoadGeneration?MaterialBase.FindRef(Material+TEXT("/")+Property):nullptr;
 	if(!Value)return false;	// (a reset to what only an open knows)

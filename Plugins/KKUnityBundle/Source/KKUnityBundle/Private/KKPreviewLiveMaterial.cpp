@@ -4,6 +4,11 @@
 // linear) -- and where neither fits (an open works something out from it), nothing is guessed. Her looks are opened behind it as
 // before and have the last word; "OK looks taken: values=" says how much they still had to put right.
 #include "KKPreviewLiveBody.h"
+#include "Async/Async.h"
+#include "Engine/Texture2D.h"
+#include "HAL/FileManager.h"
+#include "KKRuntimeMaterial.h"
+#include "Misc/FileHelper.h"
 #include "KKPreviewActor.h"
 #include "ok_extract.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -30,6 +35,66 @@ int32 AKKPreviewActor::LogMaterialLook(const FString& Property)
 		UE_LOG(LogTemp,Display,TEXT("OK material look: part=%d role=%s name=%s has=%.4f,%.4f,%.4f card=%.4f,%.4f,%.4f"),Index,UTF8_TO_TCHAR(View.role),UTF8_TO_TCHAR(View.name),Has.R,Has.G,Has.B,Card.R,Card.G,Card.B);
 	});
 	return Rows;
+}
+
+// The main texture an open draws the file with as it is (extract.rs, head_body.rs: me_maintex); what else a card can name is turned,
+// packed or baked on the way, and is waited for. An iris is drawn from a picture made of it. Decoding is a worker's: a 4096 picture
+// takes longer than a frame.
+bool AKKPreviewActor::SetLivePicture(const FString& Material,const FString& Property,const FString& File)
+{
+	check(IsInGameThread());
+	const FString Key=LivePictureKey(Material,Property);
+	if(!Session.RawForLiveBody()||OKLiveBodyOff()||!Key.EndsWith(TEXT("/maintex"))||File.IsEmpty())return false;
+	const FDateTime Written=IFileManager::Get().GetTimeStamp(*File);
+	FLivePicture& Picture=LivePictures.FindOrAdd(Key);
+	// Shown before, and looks made earlier came over it: the same again, in this frame.
+	const bool bSame=Picture.File==File&&Picture.Written==Written&&Picture.Serial;
+	if(bSame&&Picture.Shown.IsValid()){PutLivePicture(Material,Picture.Shown.Get());return true;}
+	if(bSame&&Picture.Shown.IsExplicitlyNull())return true;	// on its way
+	int32 First=INDEX_NONE;
+	if(ok_session_live_material_parts(Session.RawForLiveBody(),TCHAR_TO_UTF8(*Material),&First,1)<1){LivePictures.Remove(Key);return false;}
+	Picture={File,Written,++LivePictureSerial,{}};
+	const uint32 Asked=OKLiveFrame();const double AskedAt=FPlatformTime::Seconds();
+	// As mark_material_editor_texture (catalog_textures.rs) has it: bilinear, sRGB, mips of its own, repeated as what it replaces.
+	OkTextureSettings Was{};FKKRuntimeTextureSettings As;As.Filter=1;As.SRGB=true;As.EncodedMips=true;As.WrapU=As.WrapV=0;
+	if(Session.TextureSettings(First,"_MainTex",Was)){As.WrapU=Was.wrap_u;As.WrapV=Was.wrap_v;}
+	Async(EAsyncExecution::ThreadPool,[Weak=TWeakObjectPtr<AKKPreviewActor>(this),Key,Material,File,Serial=Picture.Serial,Asked,AskedAt,As]()
+	{
+		// Made as an open makes it (KKRuntimeMaterial.cpp), at most 1024 a side: a larger one came out sharper here than a second later.
+		TArray<uint8> Png;FString Error;auto Made=MakeShared<FKKRuntimePreparedTexture,ESPMode::ThreadSafe>();
+		const bool bRead=FFileHelper::LoadFileToArray(Png,*File,FILEREAD_Silent)&&OKPrepareRuntimeTexture(Png,As,*Made,Error);
+		const double ReadyAt=FPlatformTime::Seconds();
+		AsyncTask(ENamedThreads::GameThread,[Weak,Key,Material,Serial,Asked,AskedAt,ReadyAt,bRead,Made]()
+		{
+			auto* Her=Weak.Get();FLivePicture* Mine=Her?Her->LivePictures.Find(Key):nullptr;
+			if(!Mine||Mine->Serial!=Serial)return;	// another since, or taken off
+			const double At=FPlatformTime::Seconds();
+			FString Error;UTexture2D* T=bRead?OKCreateRuntimePreparedTexture(*Made,Error):nullptr;
+			const int32 Set=T?Her->PutLivePicture(Material,T):0;Mine->Shown=T;
+			if(!Set)Her->LivePictures.Remove(Key);
+			else if(!OKLiveBodyHold())OKSendLiveShown(Asked,AskedAt,TEXT("picture"));
+			UE_LOG(LogTemp,Display,TEXT("OK live picture: %s in %d materials, read and decoded in %.1f ms, put on in %.1f ms"),*Key,Set,(ReadyAt-AskedAt)*1000.,(FPlatformTime::Seconds()-At)*1000.);
+		});
+	});
+	return true;
+}
+
+int32 AKKPreviewActor::PutLivePicture(const FString& Material,UTexture2D* Picture)
+{
+	OkSession* Raw=Session.RawForLiveBody();if(!Raw)return 0;
+	int32 Found[64];const int32 Count=FMath::Min(64,ok_session_live_material_parts(Raw,TCHAR_TO_UTF8(*Material),Found,64));
+	const TArrayView<const int32> Hers(Found,Count);static const FName Main(TEXT("_MainTex"));
+	int32 Set=0;TSet<UTexture2D*> Were;
+	ForPartMaterials([&](int32 Index){return Hers.Contains(Index);},[&](UMaterialInstanceDynamic* M,int32 Index)
+	{
+		UTexture* Now=nullptr;OkMeshView View{};
+		if(EyeTilingBase.Contains(M)||!M->GetTextureParameterValue(FMaterialParameterInfo(Main),Now)||!Session.PartAt(Index,View)||View.eye_draw)return;
+		if(OKLiveBodyHold()){++Set;return;}
+		if(auto* Old=Cast<UTexture2D>(Now);Old&&Old!=Picture)Were.Add(Old);
+		M->SetTextureParameterValue(Main,Picture);++Set;	// (held by the material)
+	});
+	LetGoTextures(Were);
+	return Set;
 }
 
 int32 AKKPreviewActor::SetLiveMaterial(const FString& Material,const FString& Property,const FLinearColor& Value,bool bColor)

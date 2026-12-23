@@ -8251,19 +8251,19 @@ static FString OKLookSlot(const UMeshComponent* Mesh,int32 Slot,const TArray<FKK
  const bool bDepth=Mesh->bRenderInDepthPass&&!Mesh->bRenderInMainPass;
  return FString::Printf(TEXT("%d%d%d/%d"),bMorph,bOutline,bDepth,Slot);
 }
-// Not what follows the scene, her gaze or her clothes.
-static bool OKLookIsHers(const FName& Name)
+// Not what follows the scene, her gaze or her clothes. Her clothes cut only her body: any other part's mask is the card's.
+static bool OKLookIsHers(const FName& Name,bool bBody=true,bool bGazed=true)
 {
  const FString N=Name.ToString();
- return !N.StartsWith(TEXT("_AlphaMask"))&&!N.StartsWith(TEXT("_alpha_a"))&&!N.StartsWith(TEXT("_alpha_b"))&&!N.StartsWith(TEXT("_MainTex_ST"))
+ return (!bBody||(!N.StartsWith(TEXT("_AlphaMask"))&&!N.StartsWith(TEXT("_alpha_a"))&&!N.StartsWith(TEXT("_alpha_b"))))&&(!bGazed||!N.StartsWith(TEXT("_MainTex_ST")))
   &&!N.StartsWith(TEXT("_World"))&&!N.StartsWith(TEXT("_Light"))&&!N.StartsWith(TEXT("__"))&&!N.Contains(TEXT("Shadow"))&&N!=TEXT("_RampG");
 }
 // The values of `From` where they differ, in `To` (one parent for both).
 static FString GOKLooksMoved,GOKLooksPictures;	// the last take's: which properties (the first few), and which pictures
-static int32 OKCopyLooks(UMaterialInstanceDynamic* To,UMaterialInstanceDynamic* From,TSet<UTexture2D*>& Were)
+static int32 OKCopyLooks(UMaterialInstanceDynamic* To,UMaterialInstanceDynamic* From,TSet<UTexture2D*>& Were,bool bBody,bool bGazed)
 {
  if(!To||!From||To==From)return 0;
- const auto& Hers=OKLookIsHers;
+ const auto Hers=[bBody,bGazed](const FName& Name){return OKLookIsHers(Name,bBody,bGazed);};
  int32 Moved=0;TArray<FMaterialParameterInfo> Infos;TArray<FGuid> Ids;
  const auto Say=[](const FName& Name,const FString& Was,const FString& Now){if(GOKLooksMoved.Len()<300)GOKLooksMoved+=FString::Printf(TEXT(" %s=%s->%s"),*Name.ToString(),*Was,*Now);};
  const auto Short=[](const FLinearColor& C){return FString::Printf(TEXT("%.4g,%.4g,%.4g,%.4g"),C.R,C.G,C.B,C.A);};
@@ -8421,7 +8421,7 @@ bool AKKPreviewActor::TakeStagedLooks(FString& Error)
    }
   }
  // Everything has its place in her before anything is changed.
- struct FMove{UMeshComponent* Mesh;int32 Slot;UMaterialInstanceDynamic *To,*From;UMeshComponent* Like;};
+ struct FMove{UMeshComponent* Mesh;int32 Slot;UMaterialInstanceDynamic *To,*From;UMeshComponent* Like;int32 Part;};
  TArray<FMove> Moves;TSet<int32> Shown;
  TInlineComponentArray<UMeshComponent*> Meshes(this);
  for(UMeshComponent* Mesh:Meshes)
@@ -8442,7 +8442,7 @@ bool AKKPreviewActor::TakeStagedLooks(FString& Error)
    if((!From||!To)&&!Mesh->IsVisible())continue;	// the follower under one that is drawn
    if(!From&&IsOutline(Mesh)&&!Outlined.Contains(Part))continue;	// put away below
    if(!From||!To){Error=FString::Printf(TEXT("part %d %s is drawn with another kind of material (hers %s, new %s)"),Part,*Where,*GetNameSafe(Mesh->GetMaterial(Slot)),Found?*GetNameSafe(Found->Material):TEXT("none"));return false;}
-   Moves.Add({Mesh,Slot,To,From,Found->Mesh});
+   Moves.Add({Mesh,Slot,To,From,Found->Mesh,Part});
    if(auto* Rest=Unplaced.Find(Part))Rest->Remove(Where.Mid(1));
   }
  }
@@ -8484,11 +8484,20 @@ bool AKKPreviewActor::TakeStagedLooks(FString& Error)
   // One of them has the new material: the one that is drawn when two stand for the same shell (a bulging body's).
   for(const FMove& Move:Moves)if(One.Value.Contains(Move.Mesh)){Move.Mesh->SetVisibility(true);break;}
  }
+ const auto IsBody=[this](int32 Index){OkMeshView View{};return !Session.PartAt(Index,View)||!View.role||FCStringAnsi::Stricmp(View.role,"body")==0;};
+ // An iris' tiling is moved by her gaze from the card's: the card's is what changed, and her gaze is set again from it below.
+ const auto Copy=[&](UMaterialInstanceDynamic* To,UMaterialInstanceDynamic* From,int32 Index)
+ {
+  FLinearColor* Base=EyeTilingBase.Find(To);
+  if(Base&&To!=From){FLinearColor V;float A=0;const bool bHas=From->GetVectorParameterValue(FHashedMaterialParameterInfo(TEXT("_MainTex_ST")),V);
+   if(bHas){if(From->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("_MainTex_ST__A")),A))V.A=A;*Base=V;}}
+  return OKCopyLooks(To,From,Were,IsBody(Index),Base!=nullptr);
+ };
  for(FMove& Move:Moves)
  {
   // Where it stands among what is transparent is the component's (its render queue, its way of blending).
   if(Move.Mesh->TranslucencySortPriority!=Move.Like->TranslucencySortPriority)Move.Mesh->SetTranslucentSortPriority(Move.Like->TranslucencySortPriority);
-  if(Move.To->Parent==Move.From->Parent){Values+=OKCopyLooks(Move.To,Move.From,Were);continue;}
+  if(Move.To->Parent==Move.From->Parent){Values+=Copy(Move.To,Move.From,Move.Part);continue;}
   // Another program (a kind that draws with its own): the material itself, where hers was.
   for(FKKLoadedPart& Part:Parts)if(Part.SurfaceMat==Move.To)Part.SurfaceMat=Move.From;
   for(auto* List:{&ToonShadowMaterials,&CookedRoleMaterials,&CookedRoleOutlines})for(auto& M:*List)if(M==Move.To)M=Move.From;
@@ -8498,8 +8507,8 @@ bool AKKPreviewActor::TakeStagedLooks(FString& Error)
  for(int32 K=0;K<LooksIndices.Num();++K)
  {
   const int32 Index=LooksIndices[K];
-  if(W.Cooked.IsValidIndex(K)&&CookedRoleMaterials.IsValidIndex(Index)&&W.Cooked[K]&&CookedRoleMaterials[Index]&&W.Cooked[K]->Parent==CookedRoleMaterials[Index]->Parent)OKCopyLooks(CookedRoleMaterials[Index],W.Cooked[K],Were);
-  if(W.Outlines.IsValidIndex(K)&&CookedRoleOutlines.IsValidIndex(Index)&&W.Outlines[K]&&CookedRoleOutlines[Index]&&W.Outlines[K]->Parent==CookedRoleOutlines[Index]->Parent)OKCopyLooks(CookedRoleOutlines[Index],W.Outlines[K],Were);
+  if(W.Cooked.IsValidIndex(K)&&CookedRoleMaterials.IsValidIndex(Index)&&W.Cooked[K]&&CookedRoleMaterials[Index]&&W.Cooked[K]->Parent==CookedRoleMaterials[Index]->Parent)Copy(CookedRoleMaterials[Index],W.Cooked[K],Index);
+  if(W.Outlines.IsValidIndex(K)&&CookedRoleOutlines.IsValidIndex(Index)&&W.Outlines[K]&&CookedRoleOutlines[Index]&&W.Outlines[K]->Parent==CookedRoleOutlines[Index]->Parent)Copy(CookedRoleOutlines[Index],W.Outlines[K],Index);
   FKKLoadedPart* Mine=Parts.FindByPredicate([Index](const auto& P){return P.SessionIndex==Index;});
   const FKKLoadedPart* New=W.Parts.FindByPredicate([K](const auto& P){return P.SessionIndex==K;});
   if(Mine&&New){Were.Append({Mine->Texture,Mine->Overtex,Mine->Overtex2});Mine->Texture=New->Texture;Mine->Overtex=New->Overtex;Mine->Overtex2=New->Overtex2;Mine->OverColor=New->OverColor;Mine->LineColor=New->LineColor;Mine->ShadowColor=New->ShadowColor;Mine->Blend=New->Blend;Mine->ShaderKind=New->ShaderKind;}
