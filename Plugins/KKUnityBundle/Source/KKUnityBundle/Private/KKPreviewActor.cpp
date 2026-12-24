@@ -5393,6 +5393,9 @@ bool AKKPreviewActor::LoadDirectory(const FString& Dir, FString& OutError)
 void AKKPreviewActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	SetActorTickEnabled(false);StopWarmingKinds();
+    // The squeeze's plates are not her components (DrawSqueezeColliders): they do not go with her by themselves.
+    for(const auto& Shape:SqueezeShapes)if(Shape.IsValid())Shape->DestroyComponent();
+    SqueezeShapes.Reset();
     // Her camera goes with her: every card opened left one behind (125 after 120 cards, 2026-12-23). Not one another character
     // uses too (a pair shares one, a reload hands its on), nor the one being looked through: the next character's takes over
     // before her old self goes, so that is the last one of all. In the one-on-one (bPreserveSourceWorld) it goes even then: the
@@ -12389,10 +12392,14 @@ void AKKPreviewActor::DrawSqueezeColliders()
         if(!C)
         {
             if(!Parent)Parent=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/IndependentResources/PreviewMaterials/M_PreviewTranslucent.M_PreviewTranslucent"));
-            C=NewObject<UStaticMeshComponent>(this);C->SetMobility(EComponentMobility::Movable);C->SetupAttachment(RootComponent);
+            // Not a component of hers (its outer is the world, so GetComponents() does not list it): it follows her root
+            // and nothing that walks her components takes it for a part of her. Owned by her, each plate set or taken away
+            // changed her component count, UpdateForegroundHair ran again, and on C087 a garment at her hip drew
+            // differently from then on (Docs/SOFT_BODY_SQUEEZE_PLAN.md 11.6). Her root keeps it alive (AttachChildren).
+            C=NewObject<UStaticMeshComponent>(GetWorld());C->SetMobility(EComponentMobility::Movable);C->SetupAttachment(RootComponent);
             C->SetCollisionEnabled(ECollisionEnabled::NoCollision);C->SetCastShadow(false);C->SetHiddenInSceneCapture(true);C->SetTranslucentSortPriority(2);C->SetVisibility(bShow);
             if(Parent){auto* M=UMaterialInstanceDynamic::Create(Parent,C);M->SetVectorParameterValue(TEXT("PreviewTint"),FLinearColor(.25f,.6f,1.f,.3f));C->OverrideMaterials={M};}
-            C->RegisterComponent();
+            C->RegisterComponentWithWorld(GetWorld());
             if(SqueezeShapes.IsValidIndex(Used))SqueezeShapes[Used]=C;else SqueezeShapes.Add(C);
         }
         C->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,Mesh));
