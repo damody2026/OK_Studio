@@ -31,6 +31,8 @@
 #include "Materials/MaterialExpressionVertexNormalWS.h"
 #include "Materials/MaterialExpressionTextureObjectParameter.h"
 #include "Materials/MaterialExpressionScreenPosition.h"
+#include "Materials/MaterialExpressionVectorParameter.h"
+#include "Materials/MaterialExpressionWorldPosition.h"
 #include "Engine/Texture2D.h"
 #include "UObject/SavePackage.h"
 #include "UObject/StrongObjectPtr.h"
@@ -38,6 +40,31 @@
 #include "Misc/PackageName.h"
 #include "Json.h"
 #include "MaterialShared.h"
+
+// Two eyes, one photograph (VR): what an eye sees at a place of its own picture is not what a camera between the eyes sees
+// there, so the capture is read where the drawn point itself stands in it. __OK_ForegroundMidPos: where the photograph
+// was taken from (world cm); __OK_ForegroundMidForward: the way it looks, length 1; ...Right / ...Up: its axes, each
+// divided by the tangent of half its field of view. All zero (the default, every flat view): read by the screen, as ever.
+static const TCHAR* const ByScreen=TEXT("float own=On<0.5||Pixel<=Texture2DSampleLevel(Occ,OccSampler,Screen.xy,0).r+max(0.3,Pixel*0.002);");
+static const TCHAR* const ByPlace=TEXT("float own=1;"
+ "if(On>=0.5){if(dot(MidForward,MidForward)>0.5){float3 q=Place-MidPos;float z=dot(q,MidForward);"
+ "if(z>1){float2 uv=float2(0.5+0.5*dot(q,MidRight)/z,0.5-0.5*dot(q,MidUp)/z);"
+ "own=any(uv!=saturate(uv))||z<=Texture2DSampleLevel(Occ,OccSampler,uv,0).r+max(0.3,z*0.002);}}"
+ "else own=Pixel<=Texture2DSampleLevel(Occ,OccSampler,Screen.xy,0).r+max(0.3,Pixel*0.002);}");
+static void AddByPlace(UMaterial* Mat,UMaterialExpressionCustom* Test){
+ auto Input=[&](const TCHAR* N,UMaterialExpression* E){E->Material=Mat;Mat->GetExpressionCollection().AddExpression(E);auto& I=Test->Inputs.AddDefaulted_GetRef();I.InputName=N;I.Input.Expression=E;};
+ Input(TEXT("Place"),NewObject<UMaterialExpressionWorldPosition>(Mat));
+ for(const TCHAR* N:{TEXT("MidPos"),TEXT("MidForward"),TEXT("MidRight"),TEXT("MidUp")}){
+  auto* V=NewObject<UMaterialExpressionVectorParameter>(Mat);V->ParameterName=*(FString(TEXT("__OK_Foreground"))+N);V->DefaultValue=FLinearColor(0,0,0,0);Input(N,V);}
+ Test->Code.ReplaceInline(ByScreen,ByPlace,ESearchCase::CaseSensitive);
+}
+static bool SaveForeground(UMaterial* Mat,const FString& Name,const FString& File){
+ Mat->UpdateCachedExpressionData();Mat->PostEditChange();Mat->CacheShaders(EMaterialShaderPrecompileMode::Synchronous);
+ if(auto* Pending=Mat->GetMaterialResource(GMaxRHIShaderPlatform))Pending->FinishCompilation();
+ const FMaterialResource* Resource=Mat->GetMaterialResource(GMaxRHIShaderPlatform);
+ if(!Resource||!Resource->GetCompileErrors().IsEmpty()||!Resource->GetGameThreadShaderMap()){if(Resource)for(const FString& E:Resource->GetCompileErrors())UE_LOG(LogTemp,Error,TEXT("%s: %s"),*Name,*E);UE_LOG(LogTemp,Error,TEXT("%s did not compile"),*Name);return false;}
+ FSavePackageArgs Args;Args.TopLevelFlags=RF_Public|RF_Standalone;return UPackage::SavePackage(Mat->GetOutermost(),Mat,*File,Args);
+}
 
 bool PrepareForegroundMaterials(const FString& AssetRoot,const FString& Root,const FString& Output){
  if(!Root.StartsWith(TEXT("/Game/IndependentResources/RuntimeMaterials/"))||!FPackageName::IsValidLongPackageName(Root))return false;
@@ -49,7 +76,13 @@ bool PrepareForegroundMaterials(const FString& AssetRoot,const FString& Root,con
   // Kept when it already has the see-through amount; an older variant is made again.
   if(IFileManager::Get().FileExists(*File)){
    auto* Existing=LoadObject<UMaterial>(nullptr,*(Path+TEXT(".")+Name));float On=0;
-   if(Existing&&Existing->GetScalarParameterDefaultValue(FHashedMaterialParameterInfo(TEXT("__OK_ForegroundThrough")),On)){Skipped.Add(MakeShared<FJsonValueString>(Name+TEXT(": exists")));continue;}
+   if(Existing&&Existing->GetScalarParameterDefaultValue(FHashedMaterialParameterInfo(TEXT("__OK_ForegroundThrough")),On)){
+    // Made before the photograph could be read by place: that alone is put in, the rest of the graph stays as it is.
+    UMaterialExpressionCustom* Test=nullptr;for(UMaterialExpression* E:Existing->GetExpressions())if(auto* C=Cast<UMaterialExpressionCustom>(E))if(C->Description==TEXT("OK foreground eyes / eyebrows"))Test=C;
+    if(Test&&Test->Inputs.ContainsByPredicate([](const FCustomInput& I){return I.InputName==TEXT("MidForward");})){Skipped.Add(MakeShared<FJsonValueString>(Name+TEXT(": exists")));continue;}
+    if(!Test||!Test->Code.Contains(ByScreen,ESearchCase::CaseSensitive)){UE_LOG(LogTemp,Error,TEXT("%s: its see-through test is not the one this tool wrote"),*Name);return false;}
+    AddByPlace(Existing,Test);if(!SaveForeground(Existing,Name,File))return false;
+    Made.Add(MakeShared<FJsonValueString>(Name+TEXT(": by place")));UE_LOG(LogTemp,Display,TEXT("Foreground parent by place %s"),*File);continue;}
    if(Existing){Existing->ClearFlags(RF_Public|RF_Standalone);Existing->Rename(nullptr,GetTransientPackage(),REN_DontCreateRedirectors|REN_NonTransactional);}
   }
   auto* Parent=LoadObject<UMaterial>(nullptr,*(Root/Source+TEXT(".")+Source));
@@ -83,19 +116,16 @@ bool PrepareForegroundMaterials(const FString& AssetRoot,const FString& Root,con
   // Depths in cm. Scene depth vs custom depth: the same mesh, pose and material drew both, so only precision differs.
   // Occ: the capture's scene depth (cm) of her body without the front hair, from the same camera.
   Test->Code=FString(TEXT("float open=Pixel<=Depth.x+0.05;"
-   "float own=On<0.5||Pixel<=Texture2DSampleLevel(Occ,OccSampler,Screen.xy,0).r+max(0.3,Pixel*0.002);"
+   "@OWN@"
    "float hair=Id>0.5&&abs(Stencil.x-Id)<0.5&&abs(Custom.x-Depth.x)<=max(0.5,Depth.x*0.002)&&dot(normalize(Normal),Camera)>0&&own&&Pixel-Depth.x<Near;"
    "float shown=max(open,hair*Through);"))+(Premultiplied?TEXT("return Color*shown;"):TEXT("return float4(Color.rgb,Color.a*shown);"));
-  Register(Test);
+  Test->Code.ReplaceInline(TEXT("@OWN@"),ByScreen);
+  Register(Test);AddByPlace(Mat,Test);
   Ed->EmissiveColor.Expression=Test;Ed->EmissiveColor.OutputIndex=0;Ed->EmissiveColor.SetMask(1,1,1,1,0);
   Ed->Opacity.Expression=Test;Ed->Opacity.OutputIndex=0;Ed->Opacity.SetMask(1,0,0,0,1);
   if(Ed->OpacityMask.Expression==Program){Ed->OpacityMask.Expression=Test;Ed->OpacityMask.OutputIndex=0;Ed->OpacityMask.SetMask(1,0,0,0,1);}
   Mat->bDisableDepthTest=true;Mat->AllowTranslucentCustomDepthWrites=false;
-  Mat->UpdateCachedExpressionData();Mat->PostEditChange();Mat->CacheShaders(EMaterialShaderPrecompileMode::Synchronous);
-  if(auto* Pending=Mat->GetMaterialResource(GMaxRHIShaderPlatform))Pending->FinishCompilation();
-  const FMaterialResource* Resource=Mat->GetMaterialResource(GMaxRHIShaderPlatform);
-  if(!Resource||!Resource->GetCompileErrors().IsEmpty()||!Resource->GetGameThreadShaderMap()){if(Resource)for(const FString& E:Resource->GetCompileErrors())UE_LOG(LogTemp,Error,TEXT("%s: %s"),*Name,*E);UE_LOG(LogTemp,Error,TEXT("%s did not compile"),*Name);return false;}
-  FSavePackageArgs Args;Args.TopLevelFlags=RF_Public|RF_Standalone;if(!UPackage::SavePackage(Mat->GetOutermost(),Mat,*File,Args))return false;
+  if(!SaveForeground(Mat,Name,File))return false;
   Made.Add(MakeShared<FJsonValueString>(Name));UE_LOG(LogTemp,Display,TEXT("Foreground parent %s"),*File);
  }
  auto Report=MakeShared<FJsonObject>();Report->SetBoolField(TEXT("passed"),true);Report->SetStringField(TEXT("root"),Root);Report->SetArrayField(TEXT("made"),Made);Report->SetArrayField(TEXT("skipped"),Skipped);
