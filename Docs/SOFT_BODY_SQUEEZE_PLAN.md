@@ -839,7 +839,13 @@ C、F 两组的程式还没合进来之前，E 组先做：脚本骨架、基准
 - **`ok.Squeeze.Friction` 这个 CVar 还没有。** 它要动 `KKPreviewActor.cpp`，提交当时那个档有别人未提交的改动。摩擦现在只能从 `squeeze_set` 的 `params.friction` 给，预设 0（关）。
 - 三张验收卡量到的：摩擦 0.5、板滑 2 cm，平均切向位移 7.5–7.9 mm、最大 10.0 mm（正好是 0.5 × 2 cm），169–192 个顶点在滑；摩擦 1 是 13.5–14.8 mm；摩擦 0 恰好是 0；压入深度不变、板内没有残留。
 
-还没做的：`ok.Squeeze.Friction`、第 4 步（衣服跟随；核心已写成 `Tools/ok-extract/src/squeeze_cloth.rs`，还没接进建置，里面的测试一次都没跑过）、第 5 步（`squeeze_matrix.lua`；目前第 1–3 步的验收格先加在 `squeeze_smoke.lua` 里）。
+第 4 步只做了一半（`571ab49a4`），而且**做出来的那一半在三张验收卡上一件衣服都带不动**：
+
+- 做了的：`Tools/ok-extract/src/squeeze_cloth.rs`（衣服顶点绑到 4 cm 内最近的四个皮肤顶点、凹入鼓出都跟、数站到布外的皮肤）；求解器在时间滤波之后对「挂在身体骨架上的衣服」做跟随，经 `ok_squeeze_cloth` 交给 UE，每件衣服一个 'OKSQ' morph set；`params.cloth` < 0 关掉；统计 `cloth_parts`、`cloth_moved_verts`、`cloth_unfollowed_parts`、`cloth_poke_verts`、`cloth_poke_rest`、`cloth_ms`，读卡器另回 `cloth_shown`。Rust 15 过。顺便补上了 `ok.Squeeze.Friction`（预设 0.5；没给 `friction` 时用它，压着的时候改也立刻生效；smoke 三张卡 195 项全过）。
+- **12.5 的前提错了。** 那一节把「自带骨架的衣服」当成少数、留到以后。实际上 `C087`／`C091`／`C035` 的衣服**全部**是自带骨架的（`skel_kind` 4、`runtime_accessory` 有值；各 11／5／3 件，上衣与胸罩都是），没有一件挂在身体骨架上。它们画的时候不是能挂 morph set 的元件，所以这条路碰不到它们；UE 端 `UpdateSqueezeCloth` 的上传在真实的卡上还没有被跑到过，只编译过。smoke 的衣服那一格三张卡都印「没有可跟的衣服，不判」，那不是通过。
+- 要走的路（还没做）：自带骨架的衣服是在 `session.rs` 里它自己的求解中移动顶点的，就是 `thigh_jiggle::follow_own` 被呼叫的那四处；再由 `cloth_gpu` 决定这件衣服从 CPU 顶点画、还是留在 GPU 上加位移。挤压要在那四处旁边加自己的一步（那里的位置已经在骨架空间，`squeeze_cloth` 的结果可以直接用），并登记成第三种让衣服改走那条路的原因。那是 1 对 1 每帧都在跑的地方，也是布料 GPU 等价性守门盯着的地方，改动面比前三步大，做不做、何时做由协调者定。
+
+还没做的：第 4 步的后半（上一段）、第 5 步（`squeeze_matrix.lua`；目前第 1–4 步的验收格先加在 `squeeze_smoke.lua` 里）、12.8 记的「姿势与碰撞体没变就沿用上一帧」。
 
 ### 12.8 开关前后的帧时间（2026-12-24，E 树 `2bd1602ca`，独占量测）
 
