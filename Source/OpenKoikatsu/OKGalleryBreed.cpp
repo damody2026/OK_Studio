@@ -3,6 +3,7 @@
 #include "OKGalleryWidget.h"
 #include "OKReaderText.h"
 #include "OKBusyProgress.h"
+#include "OKCardSelfCheck.h"
 #include "KKPreviewActor.h"
 #include "KKCardWorkspace.h"
 #include "KKRustExtract.h"
@@ -217,6 +218,8 @@ void UOKCharacterController::ExportBredChild(const FString& PathIn,TFunction<voi
 			Self->bBreeding=false;
 			if(Ok){auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("path"),Output);Self->BreedStatus=OKReaderMsg(TEXT("reader.breed.exported"),Args);}
 			else Self->BreedStatus=OKReaderT(TEXT("reader.breed.export_failed"))+Summary;
+			// Exported to be taken away on her own: whether she opens on her own is looked into behind the player.
+			if(Ok)OKCardSelfCheck::Begin(Self,Output,FString());
 			Done(Ok,Ok?Output:Summary);
 		});
 	});

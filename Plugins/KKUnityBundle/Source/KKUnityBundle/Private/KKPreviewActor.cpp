@@ -97,6 +97,22 @@ void AKKPreviewActor::ReleaseSceneCaches()
     OKClearRuntimePngCache();
     FOkSession::ReleaseSourceCaches();
 }
+#if PLATFORM_WINDOWS
+#include "Windows/AllowWindowsPlatformTypes.h"
+#include <windows.h>
+#include "Windows/HideWindowsPlatformTypes.h"
+// The process heap is where the Rust side allocates; the other heaps are the drivers' and libraries' own. UE's own
+// allocator is in none of them but in the rest of the commit. It is another one in the editor's program (mimalloc, which
+// gives little back: ~2 GB more after 40 cards) than in the packaged one (Binned3): -binnedmalloc3 measures the latter.
+static FString OKHeaps()
+{
+    HANDLE Heaps[256];const DWORD Num=FMath::Min<DWORD>(::GetProcessHeaps(256,Heaps),256);double Used[2]={0,0},Held[2]={0,0};
+    for(DWORD I=0;I<Num;++I){HEAP_SUMMARY S{};S.cb=sizeof(S);if(!::HeapSummary(Heaps[I],0,&S))continue;const int32 K=Heaps[I]==::GetProcessHeap()?0:1;Used[K]+=double(S.cbAllocated);Held[K]+=double(S.cbCommitted);}
+    return FString::Printf(TEXT("process heap (Rust) %.2f in use of %.2f GB, %d other heaps %.2f of %.2f GB"),Used[0]/1073741824.,Held[0]/1073741824.,int32(Num)-1,Used[1]/1073741824.,Held[1]/1073741824.);
+}
+#else
+static FString OKHeaps(){return FString();}
+#endif
 // What the opens so far left in memory: decoded pictures (UE) and parsed sources (Rust). `release` lets each go and says
 // what the process gave back. Not while a card opens.
 static FAutoConsoleCommand GOKSourceCaches(TEXT("ok.SourceCaches"),TEXT("ok.SourceCaches [release]: what card opens left cached, and letting it go (not while a card opens)"),
@@ -104,12 +120,12 @@ static FAutoConsoleCommand GOKSourceCaches(TEXT("ok.SourceCaches"),TEXT("ok.Sour
     {
         const auto Commit=[]{return double(FPlatformMemory::GetStats().UsedVirtual)/1073741824.;};
         const double Before=Commit();const auto Png=OKRuntimePngCacheStats();
-        UE_LOG(LogTemp,Display,TEXT("OK source caches: commit %.2f GB, decoded pictures %d of %.2f GB"),Before,Png.Entries,double(Png.Bytes)/1073741824.);
+        UE_LOG(LogTemp,Display,TEXT("OK source caches: commit %.2f GB, decoded pictures %d of %.2f GB, %s"),Before,Png.Entries,double(Png.Bytes)/1073741824.,*OKHeaps());
         if(!Args.Num()||Args[0]!=TEXT("release"))return;
         double T=FPlatformTime::Seconds();OKClearRuntimePngCache();const double Pictures=Commit(),PicturesMs=(FPlatformTime::Seconds()-T)*1000.;
         T=FPlatformTime::Seconds();FOkSession::ReleaseSourceCaches();const double Sources=Commit(),SourcesMs=(FPlatformTime::Seconds()-T)*1000.;
-        UE_LOG(LogTemp,Display,TEXT("OK source caches released: pictures %.2f GB in %.0f ms, sources %.2f GB in %.0f ms, commit %.2f GB"),
-            Before-Pictures,PicturesMs,Pictures-Sources,SourcesMs,Sources);
+        UE_LOG(LogTemp,Display,TEXT("OK source caches released: pictures %.2f GB in %.0f ms, sources %.2f GB in %.0f ms, commit %.2f GB, %s"),
+            Before-Pictures,PicturesMs,Pictures-Sources,SourcesMs,Sources,*OKHeaps());
     }));
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialExpressionVectorParameter.h"
@@ -5377,7 +5393,18 @@ bool AKKPreviewActor::LoadDirectory(const FString& Dir, FString& OutError)
 void AKKPreviewActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	SetActorTickEnabled(false);StopWarmingKinds();
-    if(bPreserveSourceWorld&&StudioCam){StudioCam->Destroy();StudioCam=nullptr;}
+    // Her camera goes with her: every card opened left one behind (125 after 120 cards, 2026-12-23). Not one another character
+    // uses too (a pair shares one, a reload hands its on), nor the one being looked through: the next character's takes over
+    // before her old self goes, so that is the last one of all. In the one-on-one (bPreserveSourceWorld) it goes even then: the
+    // scene ends her first and gives the view back after. Its pair's shared one stayed with neither before: the partner changed,
+    // and she was left without the camera she was seen through.
+    if(IsValid(StudioCam)&&GetWorld()&&(bPreserveSourceWorld||EndPlayReason==EEndPlayReason::Destroyed)){
+        bool Wanted=false;
+        for(TActorIterator<AKKPreviewActor> It(GetWorld());It&&!Wanted;++It)Wanted=*It!=this&&!It->IsActorBeingDestroyed()&&It->StudioCam==StudioCam;
+        if(!bPreserveSourceWorld)for(FConstPlayerControllerIterator It=GetWorld()->GetPlayerControllerIterator();It&&!Wanted;++It)Wanted=It->IsValid()&&(*It)->GetViewTarget()==StudioCam;
+        if(!Wanted)StudioCam->Destroy();
+        StudioCam=nullptr;
+    }
 	{TRACE_CPUPROFILER_EVENT_SCOPE(KK_PreviewDestroyParts);DestroyAllParts();}
 	{TRACE_CPUPROFILER_EVENT_SCOPE(KK_PreviewSessionClose);Session.Close();}
 	{TRACE_CPUPROFILER_EVENT_SCOPE(KK_PreviewEndPlaySuper);Super::EndPlay(EndPlayReason);}

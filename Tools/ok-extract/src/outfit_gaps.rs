@@ -613,6 +613,7 @@ mod tests {
         use std::sync::atomic::Ordering::Relaxed;
         let game = crate::test_support::game();
         let cards = listed(usize::MAX);
+        crate::modsindex::prepare_installation(&game.join("mods"), false).expect("the installation's index");
         let (mut walks, mut other, mut lacking, mut compared, mut ms) = (0, Vec::new(), 0, 0, 0u128);
         for (n, card) in cards.iter().enumerate() {
             let (before, t) = (crate::mods::INSTALLATION_WALKS.load(Relaxed), std::time::Instant::now());

@@ -71,6 +71,9 @@ int32_t ok_card_mod_section_set(const char* card, const char* mod_id, uint32_t v
 int32_t ok_okcard_make(const char* game, const char* card, const char* out, char* msg, int32_t cap);
 /* Preserve coordinate numbering and record resources for the explicitly selected outfit. */
 int32_t ok_okcard_make_outfit(const char* game, const char* card, const char* out, int32_t outfit, char* msg, int32_t cap);
+/* The OK card opened from itself alone, in another process: {"state":"opens"|"lacks"|"other"|"unchecked","outfits":{"0":
+   {"parts":["top"],"other":1}},"why":""}. Returns the length, -1 when it does not fit. Off the game thread. */
+int32_t ok_okcard_check(const char* card, char* out, int32_t cap);
 /* Additive exact private-renderer palette. Matrices are row-major Unity
    world*bind transforms, including live sockets/implants/destroyed slots.
    Query with matrices=null, capacity=0 returns required matrix count.

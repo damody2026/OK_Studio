@@ -96,6 +96,7 @@ pub mod okchara;
 pub mod okphysics;
 pub mod gamefs;
 pub mod okclothes;
+pub mod okcard_check;
 pub mod breed;
 pub mod motion_catalogue;
 pub mod okmodel_view;

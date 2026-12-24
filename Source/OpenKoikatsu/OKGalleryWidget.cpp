@@ -3,6 +3,7 @@
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/ScopeExit.h"
 #include "OKBusyProgress.h"
+#include "OKCardSelfCheck.h"
 #include "OKReaderMods.h"
 #include "OKReaderText.h"
 #include "KKTextureLifetimeLog.h"
@@ -2078,11 +2079,15 @@ void UOKCharacterController::FinishOkCardSave(const FString& Output,const FStrin
   const bool Depends=Summary.Contains(TEXT("depends=parents"));
   const FString Note=Made?OKReaderT(Depends?TEXT("reader.save.made_ok_card_depends"):TEXT("reader.save.made_ok_card"))
    :OKReaderT(TEXT("reader.save.ok_convert_failed"))+Summary;
-  AsyncTask(ENamedThreads::GameThread,[Weak,Output,Message,Note,Made,Busy](){
+  AsyncTask(ENamedThreads::GameThread,[Weak,Output,Message,Note,Made,Depends,Busy](){
    // The mods' card data goes in last: the OK card is made again from the file above (okMx carried over).
    if(auto* Widget=Weak.Get())OKReaderMods::Saved(Widget,Output);
-   if(auto* Widget=Weak.Get()){Widget->bPortableSaveInFlight=false;if(Widget->InspectorText)Widget->InspectorText->SetText(FText::FromString(Message+Note));}
-   if(auto* Widget=Weak.Get())Widget->ScreenNote(1,10.f,Made?FColor::Green:FColor::Yellow,Message+Note);
+   // Made here is not yet known to open anywhere else: said so, and looked into behind the player (OKCardSelfCheck.h). A
+   // child who depends on her parents opens through their cards and is not looked at.
+   const bool Check=Made&&!Depends;const FString Shown=Message+Note+(Check?OKReaderT(TEXT("reader.save.checking")):FString());
+   if(auto* Widget=Weak.Get()){Widget->bPortableSaveInFlight=false;if(Widget->InspectorText)Widget->InspectorText->SetText(FText::FromString(Shown));}
+   if(auto* Widget=Weak.Get())Widget->ScreenNote(1,10.f,Made?FColor::Green:FColor::Yellow,Shown);
+   if(auto* Widget=Weak.Get();Widget&&Check)OKCardSelfCheck::Begin(Widget,Output,Message+Note);
   });
  });
 }
@@ -2099,10 +2104,15 @@ void UOKCharacterController::FinishPortableSave(const FString& Source,const FStr
   const bool Copied=FOkSession::CopyPortableClothingStates(Source,Output,Warning);
   if(!Copied)Warning=OKReaderT(TEXT("reader.save.clothes_failed"))+Warning;
   UE_LOG(LogTemp,Display,TEXT("Portable save resources copied=%d background_seconds=%.3f output=%s warning=%s"),Copied,FPlatformTime::Seconds()-Start,*Output,*Warning);
-  AsyncTask(ENamedThreads::GameThread,[Weak,Output,Message,Warning,Copied,Busy](){
+  // An OK card saved again carries on what it had: whether it opens on its own is looked into too (OKCardSelfCheck.h).
+  // The older format (okPv) opens another way and is not.
+  const bool Check=!OKPngHasChunk(Output,"okPv");
+  AsyncTask(ENamedThreads::GameThread,[Weak,Output,Message,Warning,Copied,Check,Busy](){
    if(auto* Widget=Weak.Get())OKReaderMods::Saved(Widget,Output);
-   if(auto* Widget=Weak.Get()){Widget->bPortableSaveInFlight=false;if(Widget->InspectorText)Widget->InspectorText->SetText(FText::FromString(Message+Warning));}
-   if(auto* Widget=Weak.Get())Widget->ScreenNote(1,10.f,Copied?FColor::Green:FColor::Yellow,Message+Warning);
+   const FString Shown=Message+Warning+(Check?OKReaderT(TEXT("reader.save.checking")):FString());
+   if(auto* Widget=Weak.Get()){Widget->bPortableSaveInFlight=false;if(Widget->InspectorText)Widget->InspectorText->SetText(FText::FromString(Shown));}
+   if(auto* Widget=Weak.Get())Widget->ScreenNote(1,10.f,Copied?FColor::Green:FColor::Yellow,Shown);
+   if(auto* Widget=Weak.Get();Widget&&Check)OKCardSelfCheck::Begin(Widget,Output,Message+Warning);
   });
  });
 }
