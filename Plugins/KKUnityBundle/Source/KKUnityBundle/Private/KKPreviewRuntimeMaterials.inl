@@ -24,6 +24,8 @@ static TAutoConsoleVariable<float> CVarOkForegroundNear(TEXT("ok.ForegroundNear"
 // more than it is worth.
 static TAutoConsoleVariable<int32> CVarOkForegroundOcclusion(TEXT("ok.ForegroundOcclusion"),1,
     TEXT("Card reader: 1 (default) the eyes show through hair only where nothing else of her own body is in front of them; 0 distance only (ok.ForegroundNear). Live."));
+static TAutoConsoleVariable<int32> CVarOkForegroundByPlace(TEXT("ok.ForegroundByPlace"),0,
+    TEXT("VR: 1 her occlusion photograph is one of her head from between the eyes, read by where the drawn point is (needs the _Fg parents made again by Tools/prepare_face_materials.lua); 0 (default until they are) the whole view's, read by the screen (each eye reads the wrong place). Live."));
 // Koikatsu's foreground parts (ChaForegroundComponent): the eyebrows and the eyes (eyelines, eyeballs, gag eyes).
 static bool OKPreviewForegroundFacePart(const FString& Name){
     static const TCHAR* Parts[]={TEXT("cf_O_mayuge"),TEXT("cf_O_eyeline"),TEXT("cf_O_eyeline_low"),TEXT("cf_Ohitomi_L"),TEXT("cf_Ohitomi_R"),TEXT("cf_Ohitomi_L02"),TEXT("cf_Ohitomi_R02"),TEXT("cf_O_gag_eye_00"),TEXT("cf_O_gag_eye_01"),TEXT("cf_O_gag_eye_02")};
@@ -130,10 +132,30 @@ void AKKPreviewActor::UpdateForegroundCapture(){
         Target->InitAutoFormat(64,64);ForegroundDepth=Target;ForegroundSeenOcclusionOn=-1;}
     if(Cap->TextureTarget!=ForegroundDepth.Get())Cap->TextureTarget=ForegroundDepth.Get();
     FVector2D Size(1280,720);if(GEngine&&GEngine->GameViewport)GEngine->GameViewport->GetViewportSize(Size);
-    const int32 W=FMath::Max(16,int32(Size.X)),H=FMath::Max(16,int32(Size.Y));
+    int32 W=FMath::Max(16,int32(Size.X)),H=FMath::Max(16,int32(Size.Y));
+    FVector From=PC->PlayerCameraManager->GetCameraLocation();FRotator Looks=PC->PlayerCameraManager->GetCameraRotation();float Fov=PC->PlayerCameraManager->GetFOVAngle();
+    // Two eyes: neither sees her where a camera between them does, so the parents read the photograph by the drawn point's
+    // place in the world (PrepareForegroundMaterial.cpp ByPlace). One photograph does for both, and as it need not be the
+    // view's own any more it is only of her head: ok.ForegroundByPlace 0 goes back (the negative test).
+    const bool bByPlace=OKVR::Active()&&CVarOkForegroundByPlace.GetValueOnGameThread()!=0&&BodySkel;
+    if(bByPlace){
+        const FName Head=BodySkel->GetBoneIndex(TEXT("cf_j_head"))!=INDEX_NONE?FName(TEXT("cf_j_head")):FName(TEXT("cf_s_head"));
+        const float Radius=26.f*GetActorScale3D().Z;const FVector Face=BodySkel->GetSocketLocation(Head)+FVector(0,0,Radius*.4f);
+        From=OKVR::Head().GetLocation();const float Away=FVector::Dist(From,Face);
+        if(Away>1.f)Looks=(Face-From).Rotation();
+        Fov=Away>Radius*1.1f?FMath::Clamp(2.f*FMath::RadiansToDegrees(FMath::Asin(Radius/Away)),2.f,130.f):130.f;W=H=1024;
+    }
+    if(OKVR::Wanted()){
+        const FRotationMatrix Axes(Looks);const double Over=1./FMath::Tan(FMath::DegreesToRadians(Fov*.5));
+        for(const auto& M:ForegroundFaceMaterials)if(auto* I=M.Get()){
+            I->SetVectorParameterValue(TEXT("__OK_ForegroundMidPos"),FLinearColor(From));
+            I->SetVectorParameterValue(TEXT("__OK_ForegroundMidForward"),bByPlace?FLinearColor(Axes.GetUnitAxis(EAxis::X)):FLinearColor(0,0,0,0));
+            I->SetVectorParameterValue(TEXT("__OK_ForegroundMidRight"),FLinearColor(Axes.GetUnitAxis(EAxis::Y)*Over));
+            I->SetVectorParameterValue(TEXT("__OK_ForegroundMidUp"),FLinearColor(Axes.GetUnitAxis(EAxis::Z)*Over));}
+    }
     if(ForegroundDepth->SizeX!=W||ForegroundDepth->SizeY!=H)ForegroundDepth->ResizeTarget(W,H);
-    Cap->SetWorldLocationAndRotation(PC->PlayerCameraManager->GetCameraLocation(),PC->PlayerCameraManager->GetCameraRotation());
-    Cap->FOVAngle=PC->PlayerCameraManager->GetFOVAngle();
+    Cap->SetWorldLocationAndRotation(From,Looks);
+    Cap->FOVAngle=Fov;
     if(ForegroundSeenOccluderEpoch!=ForegroundOccluderEpoch){ForegroundSeenOccluderEpoch=ForegroundOccluderEpoch;
         Cap->ShowOnlyComponents.Reset();
         for(const auto& C:ForegroundOccluders)if(C.IsValid())Cap->ShowOnlyComponents.Add(C.Get());}
