@@ -205,7 +205,7 @@ static bool SqueezeSet(FOKCharacterMCPState& S,AKKPreviewActor* A,FString& Error
  if(S.SqueezeActor.Get()!=A){S.SqueezeActor=A;S.SqueezePlaces.Reset();S.SqueezeRegion=INDEX_NONE;}
  TArray<FOkSqueezeCollider> List;FOkSqueezeParams Params;int32 Region=INDEX_NONE;
  const FMCPObject* P=nullptr;const FMCPRows* Rows=nullptr;bool Clear=false;S.Request->TryGetBoolField(TEXT("clear"),Clear);
- if(S.Request->TryGetObjectField(TEXT("params"),P)&&!(SqueezeNumber(*P,TEXT("volume_keep"),Params.VolumeKeep,Error)&&SqueezeNumber(*P,TEXT("softness"),Params.Softness,Error)&&SqueezeNumber(*P,TEXT("friction"),Params.Friction,Error)))return false;
+ if(S.Request->TryGetObjectField(TEXT("params"),P)&&!(SqueezeNumber(*P,TEXT("volume_keep"),Params.VolumeKeep,Error)&&SqueezeNumber(*P,TEXT("softness"),Params.Softness,Error)&&SqueezeNumber(*P,TEXT("friction"),Params.Friction,Error)&&SqueezeNumber(*P,TEXT("softness_scale"),Params.SoftnessScale,Error)))return false;
  if(Clear){}
  else if(S.Request->TryGetObjectField(TEXT("place"),P))
  {
@@ -252,6 +252,8 @@ static FMCPObject SqueezeStats(FOKCharacterMCPState& S,AKKPreviewActor* A,float 
  N(TEXT("dent_volume_m3"),T.DentVolume);N(TEXT("bulge_volume_m3"),T.BulgeVolume);By(TEXT("region_volume_m3"),T.RegionVolume);By(TEXT("region_rest_m3"),T.RegionRest);
  N(TEXT("prepare_ms"),T.PrepareMs);N(TEXT("solve_ms"),T.SolveMs);R->SetBoolField(TEXT("set_shown"),T.bSetShown);N(TEXT("uploads"),T.Uploads);N(TEXT("upload_ms"),T.UploadMs);
  N(TEXT("softness"),S.SqueezeActor.Get()==A&&S.SqueezeSoftness>=0?S.SqueezeSoftness:CardSoftness);
+ // What the last solve used: the one above times params.softness_scale, held to 0..1.5 (0 while nothing was solved).
+ N(TEXT("softness_used"),T.Softness);
  if(const auto* At=S.SqueezeActor.Get()==A?S.SqueezePlaces.Find(S.SqueezeRegion):nullptr)
  {
   auto O=MakeShared<FJsonObject>();O->SetStringField(TEXT("region"),SqueezeRegions[S.SqueezeRegion]);

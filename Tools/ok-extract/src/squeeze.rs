@@ -22,10 +22,18 @@ pub struct OkSqueezeParams {
     pub softness: f32,
     /// Phase 2.
     pub friction: f32,
-    pub reserved: [f32; 5],
+    /// Times her softness, the card's or the one given (0.25..3); 0: 1.
+    pub softness_scale: f32,
+    /// Phase 2, not read yet: press_tau_s, release_tau_s, creep, cloth.
+    pub reserved: [f32; 4],
 }
 impl Default for OkSqueezeParams {
-    fn default() -> Self { OkSqueezeParams { volume_keep: 0.9, softness: -1., friction: 0., reserved: [0.; 5] } }
+    fn default() -> Self { OkSqueezeParams { volume_keep: 0.9, softness: -1., friction: 0., softness_scale: 0., reserved: [0.; 4] } }
+}
+/// The softness a solve uses, 0..1.5: her card's (or the one given, 0 and above) times the scale (0: 1).
+pub fn softness_of(params: &OkSqueezeParams, card: f32) -> f32 {
+    let scale = if params.softness_scale > 0. { params.softness_scale.clamp(0.25, 3.) } else { 1. };
+    ((if params.softness < 0. { card } else { params.softness }) * scale).clamp(0., 1.5)
 }
 
 pub const REGIONS: usize = 8;
@@ -54,6 +62,8 @@ pub struct OkSqueezeStats {
     pub region_rest_m3: [f32; REGIONS],
     pub prepare_ms: f32,
     pub solve_ms: f32,
+    /// The softness the last solve used (softness_of).
+    pub softness: f32,
 }
 
 use crate::pose::{mat_inv_pub, mat_mul_pub, Mat4};
@@ -470,7 +480,7 @@ fn skins_of(session: &OkSession, p: &SessionPart) -> Option<Vec<Mat4>> {
 /// -1 a collider or a parameter that is no number.
 pub fn set(session: &OkSession, colliders: &[OkSqueezeCollider], params: OkSqueezeParams) -> i32 {
     let fine = |c: &OkSqueezeCollider| (0..=2).contains(&c.kind) && c.center.iter().chain(&c.rot).chain(&c.half).chain([&c.radius]).all(|v| v.is_finite());
-    if !colliders.iter().all(fine) || params.softness.is_nan() || params.volume_keep.is_nan() { return -1; }
+    if !colliders.iter().all(fine) || params.softness.is_nan() || params.softness_scale.is_nan() || params.volume_keep.is_nan() { return -1; }
     with(session as *const _ as usize, |s| { s.colliders = colliders.to_vec(); s.params = params; });
     colliders.len() as i32
 }
@@ -483,9 +493,9 @@ pub fn solve<R>(session: &OkSession, f: impl FnOnce(usize, &[(u32, [f32; 6])], u
         let p = &session.parts[part];
         let live: Vec<OkSqueezeCollider> = state.colliders.iter().filter(|c| c.kind != 0).copied().collect();
         let keep = if (0. ..=1.).contains(&state.params.volume_keep) { state.params.volume_keep } else { 0.9 };
-        let soft = (if state.params.softness < 0. { session.bust_softness } else { state.params.softness }).clamp(0., 1.5);
+        let soft = softness_of(&state.params, session.bust_softness);
         let mut stats = OkSqueezeStats { body_part: part as i32, body_verts: p.rest_positions.len() as u32, colliders: live.len() as u32,
-            solves: state.stats.solves + 1, revision: state.stats.revision, prepare_ms, ..Default::default() };
+            solves: state.stats.solves + 1, revision: state.stats.revision, prepare_ms, softness: soft, ..Default::default() };
         let skins = skins_of(session, p)?;
         let moves = solve_mesh(&Mesh::of(p), &state.body.as_ref()?.regions, &skins, &live, keep, soft, &mut stats);
         if moves != state.moves { stats.revision += 1; }
@@ -514,7 +524,21 @@ mod tests {
     fn the_structs_are_as_the_header_says() {
         assert_eq!(std::mem::size_of::<OkSqueezeCollider>(), 52);
         assert_eq!(std::mem::size_of::<OkSqueezeParams>(), 32);
-        assert_eq!(std::mem::size_of::<OkSqueezeStats>(), 4 * (8 + 16 + 6 + 16 + 2));
+        assert_eq!(std::mem::size_of::<OkSqueezeStats>(), 4 * (8 + 16 + 6 + 16 + 3));
+    }
+    #[test]
+    fn her_softness_is_the_cards_times_the_scale() {
+        let with = |softness: f32, scale: f32| OkSqueezeParams { softness, softness_scale: scale, ..Default::default() };
+        // No scale given is 1, not 0: the card's softness as it is.
+        assert_eq!(softness_of(&OkSqueezeParams::default(), 0.6), 0.6);
+        assert_eq!(softness_of(&with(-1., 1.), 0.6), 0.6);
+        assert_eq!(softness_of(&with(-1., 0.5), 0.6), 0.3);
+        assert_eq!(softness_of(&with(-1., 2.), 0.6), 1.2);
+        // One given outright is scaled as well, and both ends are held.
+        assert_eq!(softness_of(&with(0.4, 2.), 0.9), 0.8);
+        assert_eq!(softness_of(&with(-1., 100.), 0.6), softness_of(&with(1.5, 1.), 0.6));
+        assert_eq!(softness_of(&with(-1., 0.01), 1.), 0.25);
+        assert_eq!(softness_of(&with(-1., 3.), 1.), 1.5);
     }
 
     /// Two half balls on a wall, 6 cm round, each split along a seam as a UV map splits it. Bone 0 the wall, 1 and 2 the balls.

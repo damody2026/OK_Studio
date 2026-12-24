@@ -1014,6 +1014,9 @@ public:
 	bool GetSqueezeStats(struct FOkSqueezeStats& Out) const;
 	uint64 SqueezeTicks=0;
 	TArray<struct FOkSqueezeCollider> SqueezeColliders;
+	// As they were given, and the ok.Squeeze.Softness they were last sent with (it multiplies their SoftnessScale).
+	FOkSqueezeParams SqueezeParams;
+	float SqueezeSoftnessSent=1.f;
 	int32 SqueezePart=INDEX_NONE,SqueezeUploads=0;
 	float SqueezeUploadMs=0.f;
 	uint32 SqueezeRevision=0;

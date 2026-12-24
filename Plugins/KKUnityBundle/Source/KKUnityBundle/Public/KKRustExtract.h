@@ -88,7 +88,7 @@ struct FOkSqueezeCollider
 	FVector3f Half=FVector3f::ZeroVector;
 	float Radius=0.f;
 };
-struct FOkSqueezeParams { float VolumeKeep=.9f,Softness=-1.f,Friction=0.f; };
+struct FOkSqueezeParams { float VolumeKeep=.9f,Softness=-1.f,Friction=0.f,SoftnessScale=1.f; };
 // OkSqueezeStats, and what drawing the moves cost here.
 struct FOkSqueezeStats
 {
@@ -97,7 +97,7 @@ struct FOkSqueezeStats
 	uint32 RegionVerts[8]={},RegionMoved[8]={};
 	float MaxDepth=0.f,MaxMove=0.f,ResidualDepth=0.f,Cap=0.f,DentVolume=0.f,BulgeVolume=0.f;
 	float RegionVolume[8]={},RegionRest[8]={};
-	float PrepareMs=0.f,SolveMs=0.f;
+	float PrepareMs=0.f,SolveMs=0.f,Softness=0.f;
 	float UploadMs=0.f;
 	int32 Uploads=0;
 	bool bSetShown=false,bNoBody=false;

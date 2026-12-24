@@ -470,7 +470,7 @@ bool FOkSession::SqueezeSet(const TArray<FOkSqueezeCollider>& Colliders,const FO
 		for(int32 I=0;I<3;++I){O.center[I]=C.Center[I];O.half[I]=C.Half[I];}
 		O.rot[0]=C.Rotation.X;O.rot[1]=C.Rotation.Y;O.rot[2]=C.Rotation.Z;O.rot[3]=C.Rotation.W;
 	}
-	OkSqueezeParams P={};P.volume_keep=Params.VolumeKeep;P.softness=Params.Softness;P.friction=Params.Friction;
+	OkSqueezeParams P={};P.volume_keep=Params.VolumeKeep;P.softness=Params.Softness;P.friction=Params.Friction;P.softness_scale=Params.SoftnessScale;
 	return ok_squeeze_set(Handle,List.GetData(),uint32(List.Num()),&P)>=0;
 }
 int32 FOkSession::SqueezeSolve(float DeltaSeconds,int32& OutPart,TArray<uint32>& OutIndices,TArray<FVector3f>& OutDeltas,TArray<FVector3f>& OutNormalDeltas,uint32& OutRevision)
@@ -491,7 +491,7 @@ bool FOkSession::SqueezeStats(FOkSqueezeStats& Out) const
 	Out.BodyPart=S.body_part;Out.BodyVerts=S.body_verts;Out.Colliders=S.colliders;Out.Solves=S.solves;Out.Revision=S.revision;Out.ContactVerts=S.contact_verts;Out.MovedVerts=S.moved_verts;
 	Out.MaxDepth=S.max_depth_m;Out.MaxMove=S.max_move_m;Out.ResidualDepth=S.residual_depth_m;Out.Cap=S.cap_m;Out.DentVolume=S.dent_volume_m3;Out.BulgeVolume=S.bulge_volume_m3;
 	for(int32 I=0;I<8;++I){Out.RegionVerts[I]=S.region_verts[I];Out.RegionMoved[I]=S.region_moved[I];Out.RegionVolume[I]=S.region_volume_m3[I];Out.RegionRest[I]=S.region_rest_m3[I];}
-	Out.PrepareMs=S.prepare_ms;Out.SolveMs=S.solve_ms;return true;
+	Out.PrepareMs=S.prepare_ms;Out.SolveMs=S.solve_ms;Out.Softness=S.softness;return true;
 }
 bool FOkSession::SqueezeProbe(int32 Region,FVector& OutApex,FVector& OutAxis,float& OutRadius,float& OutDepth) const
 {

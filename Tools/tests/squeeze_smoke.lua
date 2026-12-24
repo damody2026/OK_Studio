@@ -79,8 +79,9 @@ game_pid = started:match('"pid"%s*:%s*(%d+)')
 io.write("log " .. log .. (game_pid and ("  pid " .. game_pid) or "") .. "\n")
 
 local function stats() return call("reader_call", { action = "squeeze_stats", timeout_s = 20 }) end
-local function place(depth, slide)
-  return call("reader_call", { action = "squeeze_set", timeout_s = 20, params = { volume_keep = KEEP },
+local function place(depth, slide, params)
+  params = params or {}; params.volume_keep = KEEP
+  return call("reader_call", { action = "squeeze_set", timeout_s = 20, params = params,
     place = { region = "bust_L", depth_m = depth, slide_m = { slide or 0, 0 }, half = HALF, radius = RADIUS } })
 end
 local function clear() return call("reader_call", { action = "squeeze_set", timeout_s = 20, clear = true }) end
@@ -209,6 +210,34 @@ local function one(card)
   if #seen >= 2 then
     check(rising and seen[#seen].move > seen[1].move and seen[#seen].dent > seen[1].dent, name .. " P2: deeper presses move and dent more")
     if pictures then note(("P2: the deepest press, dressed, differs from the base by %.1f (N = %.1f; no threshold while her clothes do not follow)"):format(diff(base, last_shot), N)) end
+  end
+
+  -- Her softness times a scale (section 12.2): it changes how far the press reaches, not how deep it goes.
+  do
+    local d, got = 0.02, {}
+    local function at(tag, params) place(d, 0, params); frames(6); local r = stats(); got[tag] = r; return r end
+    local plain = at("plain"); local card = plain and plain.softness_used
+    for _, k in ipairs { 0.5, 1, 2 } do
+      local r = at(k, { softness_scale = k })
+      local want = card and math.min(card * k, 1.5)
+      check(r and want and math.abs(r.softness_used - want) < 1e-4, ("%s scale %.1f: the softness used is the card's times it"):format(name, k), r and ("%.3f, card %.3f"):format(r.softness_used, card or -1))
+      check(r and r.max_move_m >= 0.9 * d - 0.001 and r.max_move_m <= d + 0.001, ("%s scale %.1f: the press is as deep"):format(name, k), r and ("%.4f m"):format(r.max_move_m))
+    end
+    local a, b, c = got[0.5], got[1], got[2]
+    if a and b and c then
+      check(a.moved_verts <= b.moved_verts and b.moved_verts <= c.moved_verts and (c.moved_verts > a.moved_verts or card * 0.5 >= 1.5), name .. " scale: a softer bust moves further round the press", ("%d, %d, %d vertices"):format(a.moved_verts, b.moved_verts, c.moved_verts))
+      check(b.moved_verts == plain.moved_verts and b.max_move_m == plain.max_move_m and b.bulge_volume_m3 == plain.bulge_volume_m3, name .. " scale: none given is 1")
+    end
+    local top, held = at("top", { softness = 1.5 }), at("held", { softness = 1, softness_scale = 100 })
+    -- ok.Squeeze.Softness turned while she is pressed: the same press, softer, with no new squeeze_set.
+    place(d, 0); frames(6)
+    exec("ok.Squeeze.Softness 2"); frames(10)
+    local live = stats()
+    exec("ok.Squeeze.Softness 1"); frames(10)
+    local back = stats()
+    check(live and card and math.abs(live.softness_used - math.min(card * 2, 1.5)) < 1e-4 and back and math.abs(back.softness_used - card) < 1e-4,
+      name .. " scale: ok.Squeeze.Softness 2 doubles it while she is pressed, 1 puts it back", live and back and ("%.3f then %.3f, card %.3f"):format(live.softness_used, back.softness_used, card))
+    check(top and held and held.softness_used == 1.5 and held.moved_verts == top.moved_verts and held.bulge_volume_m3 == top.bulge_volume_m3, name .. " scale: 100 is held at 1.5", held and ("%.3f"):format(held.softness_used))
   end
 
   -- Let go.

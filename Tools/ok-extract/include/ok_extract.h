@@ -955,7 +955,8 @@ typedef struct OkSqueezeParams {
     float volume_keep;
     float softness;
     float friction;
-    float reserved[5];   /* zero */
+    float softness_scale; /* times her softness, the card's or the one given: 0.25..3; 0 means 1 */
+    float reserved[4];   /* zero (phase 2: press_tau_s, release_tau_s, creep, cloth) */
 } OkSqueezeParams;       /* 32 bytes */
 
 /* What the last ok_squeeze_solve did. Lengths in metres, volumes in cubic metres, times in milliseconds. */
@@ -980,6 +981,7 @@ typedef struct OkSqueezeStats {
     float    region_rest_m3[8];      /* the same with no moves, this pose */
     float    prepare_ms;             /* cutting the regions, once per body */
     float    solve_ms;               /* the last solve */
+    float    softness;               /* the softness it used: the card's or the one given, times softness_scale; 0..1.5 */
 } OkSqueezeStats;
 
 /* Her colliders from now on: replaces the whole list (copied; n 0 none), params NULL the defaults. Returns n, -1 bad input. */

@@ -12334,10 +12334,14 @@ void AKKPreviewActor::UpdateThighJiggle(float DeltaSeconds)
 static TAutoConsoleVariable<int32> CVarOkSqueezeFake(TEXT("ok.Squeeze.Fake"),0,TEXT("N > 0: every frame N of her body's vertices are moved by a made-up amount, to measure what redrawing them costs (logged every 240 frames as medians). Below 0: nothing is moved, the same numbers logged for comparison. 0 off"));
 static TAutoConsoleVariable<int32> CVarOkSqueeze(TEXT("ok.Squeeze"),0,TEXT("1: her soft tissue is pressed by the colliders set on her (squeeze_set), 0: not"));
 static TAutoConsoleVariable<int32> CVarOkSqueezeShow(TEXT("ok.Squeeze.Show"),1,TEXT("1: draw the squeeze's colliders, 0: hide them"));
+static TAutoConsoleVariable<float> CVarOkSqueezeSoftness(TEXT("ok.Squeeze.Softness"),1.f,TEXT("Times her softness under a press (her card's bust softness, or the one squeeze_set gave): 1 as it is, below softer reaches less far, above further. The solver holds the product to 0..1.5"));
 static int32 GOkSqueezeFakeShown=0;
 void AKKPreviewActor::SetSqueezeColliders(const TArray<FOkSqueezeCollider>& Colliders,const FOkSqueezeParams& Params)
 {
-    SqueezeColliders=Colliders;Session.SqueezeSet(Colliders,Params);bSqueezeAsk=true;bSqueezeShapesStale=true;
+    SqueezeColliders=Colliders;SqueezeParams=Params;
+    SqueezeSoftnessSent=FMath::Max(CVarOkSqueezeSoftness.GetValueOnGameThread(),0.f);
+    FOkSqueezeParams Sent=Params;Sent.SoftnessScale=(Params.SoftnessScale>0.f?Params.SoftnessScale:1.f)*SqueezeSoftnessSent;
+    Session.SqueezeSet(Colliders,Sent);bSqueezeAsk=true;bSqueezeShapesStale=true;
 }
 bool AKKPreviewActor::SqueezeSetShown() const
 {
@@ -12364,6 +12368,8 @@ void AKKPreviewActor::UpdateSqueeze(float DeltaSeconds)
     const int32 Fake=CVarOkSqueezeFake.GetValueOnGameThread();
     if(Fake||GOkSqueezeFakeShown){UpdateSqueezeFake(Fake);return;}
     if(CVarOkSqueeze.GetValueOnGameThread()==0||!Session.IsOpen()){ClearSqueeze();bSqueezeAsk=true;return;} // solved again once it is on
+    // ok.Squeeze.Softness turned while she is pressed: the same colliders again, with it.
+    if(!SqueezeColliders.IsEmpty()&&FMath::Max(CVarOkSqueezeSoftness.GetValueOnGameThread(),0.f)!=SqueezeSoftnessSent)SetSqueezeColliders(TArray<FOkSqueezeCollider>(SqueezeColliders),FOkSqueezeParams(SqueezeParams));
     // A change is solved once even with no collider left: that takes the moves away and says so in the numbers.
     if(SqueezeColliders.IsEmpty()&&!bSqueezeAsk&&SqueezePart==INDEX_NONE)return;
     bSqueezeAsk=false;
