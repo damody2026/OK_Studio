@@ -1,7 +1,7 @@
 -- Does a plate pressed on her bust dent it and bulge it around, and does nothing move when nothing touches her?
 -- Docs/SOFT_BODY_SQUEEZE_PLAN.md 11.4 (the cells and their thresholds are that section's; change them there first).
 --
---   Tools\lua\lua.exe Tools\tests\squeeze_smoke.lua [--card <png>]... [--lane squeeze] [--yaw 55] [--keep]
+--   Tools\lua\lua.exe Tools\tests\squeeze_smoke.lua [--card <png>]... [--lane squeeze] [--yaw 55] [--keep] [--pictures]
 --
 -- Starts its own reader (stopped at the end, by its lane) and drives it through ok-game-mcp only: no real mouse, no
 -- focus. Without --card it runs the three cards of section 10A. The cards are adults, confirmed by who they are and
@@ -13,12 +13,15 @@
 -- (phase 2), so a pressed picture is not asked to differ; the pictures only say that nothing moved when nothing
 -- should (image_diff's worst tile: the mean |luma diff| of the 24 px tile that changed most), and the pressed one's
 -- difference is written down without a threshold.
+-- NO PICTURE IS TAKEN UNLESS --pictures IS GIVEN, and it may be given only for cards whose outfit shown has whole cloth
+-- over her chest and hips (looked at first; C035's outfit 0 has not, so it is judged by numbers alone). Without it
+-- every cell is judged by squeeze_stats and nothing is written to the disk.
 local ok = require "ok"
 local proc, path, json = require "ok.proc", require "ok.path", ok.json
 local fs = require "okfs"
 
 local DEFAULT = { "Content/CharacterCards/CrowdAPNG/C087.png", "Content/CharacterCards/CrowdAPNG/C091.png", "Content/CharacterCards/CrowdAPNG/C035.png" }
-local cards, lane, yaw, keep = {}, "squeeze", 55, false
+local cards, lane, yaw, keep, pictures = {}, "squeeze", 55, false, false
 do
   local i = 1
   while i <= #arg do
@@ -27,6 +30,7 @@ do
     elseif a == "--lane" then lane = arg[i + 1]; i = i + 1
     elseif a == "--yaw" then yaw = tonumber(arg[i + 1]); i = i + 1
     elseif a == "--keep" then keep = true
+    elseif a == "--pictures" then pictures = true
     else io.write("unknown argument " .. a .. "\n"); os.exit(2) end
     i = i + 1
   end
@@ -84,6 +88,7 @@ local function clear() return call("reader_call", { action = "squeeze_set", time
 -- A picture of her alone, the plate hidden; the file's path.
 local images
 local function shot()
+  if not pictures then return nil end
   exec("ok.Squeeze.Show 0"); frames(3)
   local r, text = call("reader_call", { action = "screenshot", target = "preview", timeout_s = 30 })
   exec("ok.Squeeze.Show 1")
@@ -101,6 +106,7 @@ local function shot()
   return images .. "/" .. r.image
 end
 local function diff(a, b)
+  if not (a and b) then return 0, 0 end
   local r, text = call("image_diff", { a = a, b = b })
   if not r or not r.tile then error("image_diff: " .. tostring(text):sub(1, 200)) end
   return r.tile, r.mean
@@ -157,7 +163,8 @@ local function one(card)
   local N, Nmean = diff(base, shot())
   frames(40)
   N = math.max(N, (diff(base, shot())), 0.1)
-  note(("noise floor N: worst tile %.1f (whole image mean %.2f)"):format(N, Nmean))
+  if pictures then note(("noise floor N: worst tile %.1f (whole image mean %.2f)"):format(N, Nmean)) else note("no pictures (--pictures not given): judged by the numbers alone") end
+  local function same(what, d) if pictures then check(d <= 2 * N, what, ("%.1f, 2N = %.1f"):format(d, 2 * N)) end end
 
   -- P0: on, nothing set.
   exec("ok.Squeeze 1"); frames(30)
@@ -165,7 +172,7 @@ local function one(card)
   check(s and s.enabled == true, name .. " P0: ok.Squeeze 1 reads as on")
   check(s and still(s), name .. " P0: nothing moves with no collider", s and still_text(s))
   local d0 = diff(base, shot())
-  check(d0 <= 2 * N, name .. " P0: the picture is the base", ("%.1f, 2N = %.1f"):format(d0, 2 * N))
+  same(name .. " P0: the picture is the base", d0)
   note(("body_verts %d  region_verts.bust_L %d  prepare_ms %.2f"):format(s.body_verts, s.region_verts.bust_L, s.prepare_ms))
 
   -- P1: the plate 2 cm off her, slid across.
@@ -177,7 +184,7 @@ local function one(card)
   end
   check(hover, name .. " P1: a plate 2 cm away moves nothing, in 9 places")
   local d1 = diff(base, shot())
-  check(d1 <= 2 * N, name .. " P1: the picture is the base", ("%.1f, 2N = %.1f"):format(d1, 2 * N))
+  same(name .. " P1: the picture is the base", d1)
 
   -- P2: three depths.
   local seen, last_shot, uploads = {}, nil, s.uploads or 0
@@ -201,7 +208,7 @@ local function one(card)
   for i = 2, #seen do if seen[i].move < seen[i - 1].move or seen[i].dent < seen[i - 1].dent then rising = false end end
   if #seen >= 2 then
     check(rising and seen[#seen].move > seen[1].move and seen[#seen].dent > seen[1].dent, name .. " P2: deeper presses move and dent more")
-    note(("P2: the deepest press, dressed, differs from the base by %.1f (N = %.1f; no threshold while her clothes do not follow)"):format(diff(base, last_shot), N))
+    if pictures then note(("P2: the deepest press, dressed, differs from the base by %.1f (N = %.1f; no threshold while her clothes do not follow)"):format(diff(base, last_shot), N)) end
   end
 
   -- Let go.
@@ -209,7 +216,7 @@ local function one(card)
   s = stats()
   check(s and still(s), name .. " let go: nothing is moved any more", s and still_text(s))
   local d3 = diff(base, shot())
-  check(d3 <= 2 * N, name .. " let go: the picture is the base again", ("%.1f, 2N = %.1f"):format(d3, 2 * N))
+  same(name .. " let go: the picture is the base again", d3)
 
   -- The other way round: off, the same press. P2's conditions must fail, or this test cannot tell on from off.
   exec("ok.Squeeze 0"); frames(5)
@@ -220,7 +227,7 @@ local function one(card)
     for _, c in ipairs(pressed(s, 0.02)) do if not c[1] then broken = broken + 1 end end
     check(broken > 0 and s.contact_verts == 0 and s.set_shown == false, name .. " off: the press's conditions fail with ok.Squeeze 0", ("%d fail, contact %d, set shown %s"):format(broken, s.contact_verts, tostring(s.set_shown)))
     local d4 = diff(base, shot())
-    check(d4 <= 2 * N, name .. " off: the picture is the base", ("%.1f, 2N = %.1f"):format(d4, 2 * N))
+    same(name .. " off: the picture is the base", d4)
   end
   clear()
 end
