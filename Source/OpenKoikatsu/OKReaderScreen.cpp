@@ -5062,8 +5062,11 @@ void UOKReaderScreen::ListPlaces(FOutputDevice& Out,const FString& Filter) const
 		// Scrolled out of the page: under its edge the mouse meets something else.
 		bool bInPage=false;for(const UDreamWidget* Up=All[I];Up&&!bInPage;Up=Up->GetParent())bInPage=Up==Scroll;
 		if(!FBox2D(FVector2D::ZeroVector,Size).IsInside(Box.GetCenter())||(bInPage&&!Page.IsInside(Box.GetCenter())))continue;
-		const FString Value=All[I]->Slider?FString::Printf(TEXT(" =%.5f"),All[I]->Slider->GetValue()):FString();	// a slider says where it stands: did the drag move it?
+		// A slider says where it stands (did the drag move it?), a list what it is on and, open, where its rows are; a box its text.
+		const UDreamDropdown* List=All[I]->Choice;
+		const FString Value=All[I]->Slider?FString::Printf(TEXT(" =%.5f"),All[I]->Slider->GetValue()):List?FString::Printf(TEXT(" #%d/%d%s"),List->GetSelectedIndex(),List->GetOptionCount(),List->IsOpen()?TEXT(" open"):TEXT("")):All[I]->Input?FString::Printf(TEXT(" \"%s\""),*All[I]->Input->GetText().Left(40)):FString();
 		Out.Logf(TEXT("PLACE %.0f %.0f %.0f %.0f%s  %s"),Box.GetCenter().X,Box.GetCenter().Y,Box.GetSize().X,Box.GetSize().Y,*Value,*Paths[I]);
+		if(List&&List->IsOpen()){const auto Rows=List->GetItemRows();for(int32 R=0;R<Rows.Num();++R){const FBox2D B=Place(Rows[R]);if(B.bIsValid)Out.Logf(TEXT("ROW %d %.0f %.0f %.0f %.0f"),R,B.GetCenter().X,B.GetCenter().Y,B.GetSize().X,B.GetSize().Y);}}
 	}
 }
 
@@ -5690,6 +5693,18 @@ static FAutoConsoleCommand GReaderScreenCommand(TEXT("ok.ReaderScreen"),
 			}
 			Out.Logf(TEXT("cardfolder=%s listed=%s cards=%d"),G->CurrentCardDirectory.IsEmpty()?TEXT("(game)"):*G->CurrentCardDirectory,
 				*G->ListedCardFolder(),G->Entries.Num());
+		}
+		else if(Verb==TEXT("under"))
+		{
+			// What the pointer is on, from the widget up, and where the pointer is taken to be.
+			const UDreamEventSystem* Events=UDreamEventSystem::GetDreamEventSystemInstance(S,0);
+			const UDreamPointerEventData* P=Events?Events->GetPointerEventData(DreamUIPointerIds::Mouse,false):nullptr;
+			if(!P)Out.Log(TEXT("no pointer"));
+			else
+			{
+				Out.Logf(TEXT("pointer %.0f %.0f"),P->PointerPosition.X,P->PointerPosition.Y);
+				for(const UDreamWidget* W=P->EnterWidget;W;W=W->GetParent())Out.Logf(TEXT("UNDER %s %s"),*W->GetDisplayName(),*W->GetPathName().Right(90));
+			}
 		}
 		else if(Verb==TEXT("dump"))
 		{

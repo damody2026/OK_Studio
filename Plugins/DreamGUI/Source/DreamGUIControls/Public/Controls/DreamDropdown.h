@@ -203,6 +203,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Dropdown")
 	bool IsOpen() const { return bIsListOpen; }
 
+	/** The rows the behaviour duplicated out of the template, which is everything in the column but it. */
+	TArray<UDreamWidget*> GetItemRows() const;
+
 	UFUNCTION(BlueprintCallable, Category = "Dropdown")
 	int32 GetMaxVisibleItems() const { return MaxVisibleItems; }
 
@@ -321,9 +324,6 @@ private:
 
 	/** The behaviour put a closed list away, home under the face: back to the resting scheme. */
 	void HandleListPutAway();
-
-	/** The rows the behaviour duplicated out of the template, which is everything in the column but it. */
-	TArray<UDreamWidget*> GetItemRows() const;
 
 	/**
 	 * One option row's whole look. The template and every live row go through it, so a restyle

@@ -10,6 +10,7 @@
 #include "OKStudioSky.h"
 #include "OKStudioPost.h"
 #include "Camera/CameraComponent.h"
+#include "Components/WidgetComponent.h"
 #include "UnrealClient.h"
 #include "Containers/Ticker.h"
 #include "Engine/Engine.h"
@@ -63,6 +64,7 @@ namespace
 		TArray<TSharedRef<SWindow>> Out;
 		TFunction<void(const TSharedRef<SWindow>&)> Add = [&](const TSharedRef<SWindow>& W) { Out.Add(W); for (const TSharedRef<SWindow>& C : W->GetChildWindows()) Add(C); };
 		for (const TSharedRef<SWindow>& W : FSlateApplication::Get().GetInteractiveTopLevelWindows()) Add(W);
+		if (const AOKVRPanel* Board = OKStudioGameInternal::GViewBoard.Get()) if (const TSharedPtr<SWindow> W = Board->Board()->GetSlateWindow()) Add(W.ToSharedRef());	// in VR
 		return Out;
 	}
 	int32 ReadId(const TSharedRef<FJsonObject>& J, const TCHAR* Name, int32 Default = -1)
