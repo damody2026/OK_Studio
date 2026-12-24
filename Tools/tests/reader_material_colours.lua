@@ -36,9 +36,14 @@ local fine, why = pcall(function()
   if not wait(0, { "OK load3d result" }, 180):find("OK load3d result") then error("she was not loaded") end
   for _ = 1, 60 do local at = #read(); call("ui_exec", { command = "ok.MaterialEdit list" }); if wait(at, { "OK material edit: [^\r\n]+" }, 5):find("%d+ rows") then break end; fs.sleep(1) end
   for i, name in ipairs(COLOURS) do for _, material in ipairs { "cf_m_body", "cf_m_face_00" } do
-    local at = #read()
-    call("ui_exec", { command = ("ok.MaterialEdit color|%s|%s|0|%.2f,0.3,0.4,0.9"):format(material, name, .5 + i / 50) })
-    local s = wait(at, { "OK looks shown: ", "OK load3d card=", "OK material edit: no such row" }, 40)
+    local at, s
+    for _ = 1, 20 do  -- the list of her rows is read again when the working card is made: "being read" is no answer
+      at = #read()
+      call("ui_exec", { command = ("ok.MaterialEdit color|%s|%s|0|%.2f,0.3,0.4,0.9"):format(material, name, .5 + i / 50) })
+      s = wait(at, { "OK looks shown: ", "OK load3d card=", "OK material edit: no such row", "OK material edit: being read" }, 40)
+      if not s:find("OK material edit: being read", 1, true) then break end
+      fs.sleep(1)
+    end
     if not s:find("no such row", 1, true) then
       local moved = s:match("OK looks taken: [^\r\n]*moved:([^\r\n]*)")
       -- Not on her at once and nothing moved later: her program does not draw it. Nothing is known of what the card kept.
