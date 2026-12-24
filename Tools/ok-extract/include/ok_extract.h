@@ -840,6 +840,8 @@ int32_t ok_session_head_fits(const OkSession* live, OkSession* now, int32_t face
 int32_t ok_session_head_keep(OkSession* now, char* err, int32_t err_cap);
 // The parts of her face and body drawn with the material Material Editor calls `name` (live_material.rs); how many there are.
 int32_t ok_session_live_material_parts(const OkSession* s, const char* name, int32_t* out, int32_t cap);
+// 1: the colour of head part `part` is laid into its texture, its material's `_Color` is white: a new one waits for an open.
+int32_t ok_session_live_colour_in_picture(const OkSession* s, int32_t part);
 // Those drawn by the renderer it calls `name`; and a part's normals recalculated (Material Editor's renderer property 3) as moves
 // of the mesh it was built with, 3 floats a vertex: worked out (`now` null), or as part `at` of `now` has them. The vertices; 0: another mesh.
 int32_t ok_session_live_renderer_parts(const OkSession* s, const char* name, int32_t* out, int32_t cap);

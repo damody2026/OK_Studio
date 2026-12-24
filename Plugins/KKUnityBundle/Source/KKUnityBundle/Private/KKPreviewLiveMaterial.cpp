@@ -134,6 +134,8 @@ int32 AKKPreviewActor::SetLiveMaterial(const FString& Material,const FString& Pr
 			}
 			// With shadows off a shade colour is drawn white whatever the card says: white in both tells nothing.
 			if(Full.Equals(TEXT("_ShadowColor"),ESearchCase::IgnoreCase)&&OKHeldNear3(Vector,FLinearColor::White))Is=OKHeldNot;
+			// A line whose texture has the colour before in it: this one would be laid over that until the open.
+			if(Is!=OKHeldNot&&Full.Equals(TEXT("_Color"),ESearchCase::IgnoreCase)&&ok_session_live_colour_in_picture(Raw,Index)!=0)Is=OKHeldNot;
 			How=&LiveMaterialHeld.Add({M,Name},Is);
 			if(Is==OKHeldNot)UE_LOG(LogTemp,Display,TEXT("OK live material: %s %s waits for an open (part %d has %s, the card %s)"),*Material,*Full,Index,bVector?*Vector.ToString():*FString::SanitizeFloat(Scalar),*Card.ToString());
 		}

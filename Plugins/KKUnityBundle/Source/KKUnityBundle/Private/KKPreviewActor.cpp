@@ -8505,8 +8505,9 @@ bool AKKPreviewActor::TakeStagedLooks(FString& Error)
   return true;
  }
  int32 Values=0,Replaced=0;TSet<UTexture2D*> Were;GOKLooksMoved.Reset();GOKLooksPictures.Reset();
- // How a material keeps a value is its program's; what could not be told may be told now.
- for(auto It=LiveMaterialHeld.CreateIterator();It;++It)if(!It.Value()||!It.Key().Key.IsValid())It.RemoveCurrent();
+ // How a material keeps a value is its program's; what could not be told may be told now. Its colour is asked again each time:
+ // these looks may have it in the texture (`ok_session_live_colour_in_picture`).
+ for(auto It=LiveMaterialHeld.CreateIterator();It;++It)if(!It.Value()||!It.Key().Key.IsValid()||It.Key().Value==FName(TEXT("_Color")))It.RemoveCurrent();
  for(const auto& One:Outlines)
  {
   const bool bNow=Outlined.Contains(One.Key),bWas=One.Value.ContainsByPredicate([](const UMeshComponent* Mesh){return Mesh->IsVisible();});
