@@ -11,6 +11,7 @@
   "IsBetaVersion": true,
   "SupportedTargetPlatforms": [ "Win64" ],
   "Plugins": [
+    { "Name": "OKVR", "Enabled": true },
     { "Name": "KKUnityBundle", "Enabled": true },
     { "Name": "KKCard", "Enabled": true },
     { "Name": "OKAnimation", "Enabled": true },

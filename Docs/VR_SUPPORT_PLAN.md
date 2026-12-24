@@ -82,7 +82,7 @@
 
 | 指令 | 作用 |
 |---|---|
-| `ok.VR` | 印出 JSON：头、手、按键、指到面板的哪个像素、运行时有没有被碰到（`openxr_reachable`） |
+| `ok.VR` | 印出 JSON：头、手、按键、指到面板的哪个像素、引擎还找不找得到 OpenXR（`openxr_reachable`）、运行时的加载器有没有进到进程里（`openxr_loaded`）、还有多少着色器没编完（`shaders_left`，编完之前拍的图没有面板、脸是灰的） |
 | `ok.VR head X Y Z [俯仰 偏航 翻滚]` | 头的姿势，房间坐标，cm |
 | `ok.VR hand left\|right X Y Z [...]`、`hand right lost` | 手的姿势、追踪不到 |
 | `ok.VR aim right X Y Z` | 手转向世界里的一点 |
@@ -90,6 +90,8 @@
 | `ok.VR button right trigger 1`、`ok.VR stick left 0 1` | 按键与摇杆 |
 | `ok.VR stand / follow / turn / recenter / fade / vignette` | 同接口 |
 | `ok.VR panel`、`ok.VR panel 0` | 开、关一块试验面板，印出按了几次、滑杆在哪 |
+
+自动测试：`Tools\lua\lua.exe Tools\tests\vr_fake_smoke.lua`（先验证没带 `-OKVR` 时什么都没变，再验证头、手、面板、读卡器介面）。
 
 左右眼图用 `ui_screenshot`，左半是左眼，右半是右眼。
 
@@ -116,11 +118,11 @@
 
 | 项目 | 说明 |
 |---|---|
-| 卡通光固定方向 | 接口 `LightForward` 已有，街区的显示光可以先用；八处材质还没接上 |
-| 读卡器、Studio 的面板 | DreamGUI 换画布模式，或画到贴图再放上面板 |
-| 补画 pass 的右眼 | 街区用假立体实跑 |
+| 卡通光固定方向 | 接口 `LightForward` 已有，街区的显示光可以先用；读卡器已在 `UpdateCameraKeyLight` 接上：执行时的共享材质本来就由参数喂光方向，上面八处多半只是编辑器里现生的备用材质 |
+| 读卡器、Studio 的面板 | 读卡器假立体跑过，用手点分页会换页：整张介面画到贴图、放在一块板上，手点到的像素经 `OKSlateInput` 送回原介面（`OKReaderVR.cpp`）；身高尺与右上角的介面选单还贴在画面上，没进板子。Studio 直接把面板装进 `AOKVRPanel`，编过、还没跑，场景里的点选与拖动轴还没接 |
+| 补画 pass 的右眼 | 已照引擎的做法改成主眼一次画两眼（`OKSourceMaterialMesh.cpp`），街区还没实跑 |
 | 立体的代价 | 见下 |
-| 头部延迟补偿 | 目前用 game thread 读到的姿势，没有在送画面前再修正一次 |
+| 头部延迟补偿 | 目前用 game thread 读到的姿势，没有在送画面前再修正一次；要有头显才验得了，先不写 |
 | 弹出式选单 | 面板里的下拉选单还没试 |
 
 ## 七、量到的数字

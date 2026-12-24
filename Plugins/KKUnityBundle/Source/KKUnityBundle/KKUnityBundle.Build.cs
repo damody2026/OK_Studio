@@ -25,7 +25,7 @@ public class KKUnityBundle : ModuleRules
 			"JsonUtilities",
 			"ImageWrapper"
 		});
-		PrivateDependencyModuleNames.AddRange(new string[]{"OKPhysXSecondary","VorbisAudioDecoder","AssetRegistry","KKCard","KKSideloader"});
+		PrivateDependencyModuleNames.AddRange(new string[]{"OKVR","OKPhysXSecondary","VorbisAudioDecoder","AssetRegistry","KKCard","KKSideloader"});
         PrivateIncludePathModuleNames.Add("TargetPlatform");
 		if (Target.bBuildEditor)
 		{

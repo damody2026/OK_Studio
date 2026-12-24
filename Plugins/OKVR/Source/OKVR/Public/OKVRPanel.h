@@ -18,8 +18,11 @@ public:
 	// Pixels: the size the widget is laid out at. WidthCm: how wide the board is.
 	static AOKVRPanel* Open(UWorld* World, const TSharedRef<SWidget>& Widget, const FIntPoint& Pixels, float WidthCm);
 
-	// Once, in front of the person and facing them; it stays where it was put (a menu that sticks to the head is sickening).
+	// Once, in front of the person and facing them; it does not go along with the head (sickening). It stays in the room: a
+	// person moved elsewhere (StandAt, TurnBy) finds it in the same place about them. StayInWorld: where it is in the world
+	// instead, a shop's board.
 	void PlaceInFront(float DistanceCm = 130.f, float BelowEyesCm = 15.f);
+	void StayInWorld() { bInRoom = false; }
 	// Put there again whenever they have turned more than this away from it; 0: never.
 	void FollowBeyond(float Degrees) { FollowDegrees = Degrees; }
 	// On a hand, like something held; Offset from the hand, X forward.
@@ -36,7 +39,8 @@ private:
 	UPROPERTY() TObjectPtr<UWidgetComponent> Widget;
 	FIntPoint Pixels = FIntPoint(100, 100);
 	float FollowDegrees = 0.f, Distance = 130.f, Below = 15.f;
-	bool bHeld = false, bPlaced = false;
+	bool bHeld = false, bPlaced = false, bInRoom = true;
+	FTransform InRoom;
 	OKVR::EHand HeldBy = OKVR::EHand::Left;
 	FTransform HeldAt;
 };

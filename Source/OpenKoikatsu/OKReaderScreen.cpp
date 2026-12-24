@@ -34,6 +34,7 @@ bool OKReaderPicturesShown();	// ok.ReaderPictures (below)
 #include "Extensions/Effects/DreamBackgroundBlur.h"
 #include "DreamTweener.h"
 #include "Core/Components/DreamCanvas.h"
+#include "OKReaderVR.h"
 #include "Core/Components/DreamPanelLayouts.h"
 #include "Core/Components/DreamPanelSlot.h"
 #include "Core/Components/DreamLayout.h"
@@ -3343,6 +3344,7 @@ void UOKReaderScreen::FollowController()
 	const UOKCharacterController* G=Controller.Get();
 	const bool bOtherMode=!G||G->GetVisibility()==ESlateVisibility::Collapsed;
 	const bool bShow=!bOtherMode||CVarReaderScreenUnderOtherModes.GetValueOnGameThread()!=0;
+	OKReaderVR::Tick(GetOwningPlayer(),bShow);
 	if(GetShown()==bShow)return;
 	SetShown(bShow);
 	if(OKReaderUi::Active().Style.bMakerLayout)

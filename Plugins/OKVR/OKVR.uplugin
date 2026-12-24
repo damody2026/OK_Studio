@@ -1,0 +1,18 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "1.0",
+  "FriendlyName": "OK VR",
+  "Description": "The shared base of the VR modes (-OKVR): the viewer, both hands, panels in the world. Without -OKVR it keeps the OpenXR runtime from being touched and does nothing else.",
+  "Category": "Virtual Reality",
+  "EnabledByDefault": false,
+  "CanContainContent": false,
+  "SupportedTargetPlatforms": [ "Win64" ],
+  "Plugins": [
+    { "Name": "OpenXR", "Enabled": true },
+    { "Name": "EnhancedInput", "Enabled": true }
+  ],
+  "Modules": [
+    { "Name": "OKVR", "Type": "Runtime", "LoadingPhase": "PostConfigInit" }
+  ]
+}
