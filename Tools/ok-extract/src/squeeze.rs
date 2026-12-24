@@ -75,6 +75,11 @@ pub struct OkSqueezeStats {
     pub filtered_move_m: f32,
     /// How much of a long press has built up, 0..1 (it goes up while she is touched, down after).
     pub creep_charge: f32,
+    /// How far the skin held on a collider is dragged along with it: the mean over the held vertices, and the most.
+    pub tangent_mean_m: f32,
+    pub tangent_max_m: f32,
+    /// Held vertices dragged as far as the friction holds them, the collider sliding on over them.
+    pub slipping_verts: u32,
 }
 
 use crate::pose::{mat_inv_pub, mat_mul_pub, Mat4};
@@ -130,7 +135,17 @@ struct Region {
 struct Body { part: usize, place: (usize, usize), verts: usize, regions: Vec<Region>, prepare_ms: f32 }
 
 #[derive(Default)]
-struct State { colliders: Vec<OkSqueezeCollider>, params: OkSqueezeParams, body: Option<Body>, moves: Vec<(u32, [f32; 6])>, stats: OkSqueezeStats, lag: Lag }
+struct State { colliders: Vec<OkSqueezeCollider>, params: OkSqueezeParams, body: Option<Body>, moves: Vec<(u32, [f32; 6])>, stats: OkSqueezeStats, lag: Lag, drags: Drags }
+
+/// Where the skin held on a collider first met it: by region, then by (node, the collider's id), in the collider's own space.
+/// The collider sliding on takes the node with it, as far as the friction holds.
+type Drags = Vec<(usize, std::collections::HashMap<(u32, i32), V3>)>;
+fn unit_rot(c: &OkSqueezeCollider) -> [f32; 4] {
+    let l = len([c.rot[0], c.rot[1], c.rot[2]]).hypot(c.rot[3]);
+    if l > 1e-6 { c.rot.map(|v| v / l) } else { [0., 0., 0., 1.] }
+}
+fn to_own(c: &OkSqueezeCollider, p: V3) -> V3 { let q = unit_rot(c); turned([-q[0], -q[1], -q[2], q[3]], sub(p, c.center)) }
+fn from_own(c: &OkSqueezeCollider, p: V3) -> V3 { add(c.center, turned(unit_rot(c), p)) }
 
 type Moves = Vec<(u32, [f32; 6])>;
 /// What is drawn follows what the press asks for: quickly in, slower out, and a long press leaves its dent a while.
@@ -323,7 +338,10 @@ impl Press {
             1 => {
                 let half = c.half.map(|h| h.max(0.));
                 let round = c.radius.max(0.).min(half[0]).min(half[1]).min(half[2]);
-                let f = (0..3).max_by(|&a, &b| (at[a].abs() - half[a]).total_cmp(&(at[b].abs() - half[b])))?;
+                // The face whose side of the box her flesh's middle is on: by how far out it is against the box's size that way, so a
+                // plate presses with its flat face until it is truly beside her. (By the distance past each face it turned to
+                // its edge once slid 8 cm, and what it pressed jumped.)
+                let f = (0..3).max_by(|&a, &b| (at[a].abs() / half[a].max(1e-4)).total_cmp(&(at[b].abs() / half[b].max(1e-4))))?;
                 let (a, b) = ((f + 1) % 3, (f + 2) % 3);
                 Some(Press { way: scale(e[f], if at[f] < 0. { -1. } else { 1. }), across: [e[a], e[b]], half: [half[a] - round, half[b] - round], deep: half[f] - round, round, center: c.center })
             }
@@ -387,13 +405,15 @@ fn along_skin(r: &Region, at: &[V3], held: &[bool], reach: f32) -> Vec<f32> {
     far
 }
 
-struct Solved { moves: Vec<V3>, held: u32, depth: f32, residual: f32, dent: f32, bulge: f32 }
+struct Solved { moves: Vec<V3>, held: u32, depth: f32, residual: f32, dent: f32, bulge: f32, tangent: f32, tangent_max: f32, slipping: u32 }
 
-fn solve_region(r: &Region, p: &Posed, colliders: &[OkSqueezeCollider], keep: f32, soft: f32) -> Option<Solved> {
+fn solve_region(r: &Region, p: &Posed, colliders: &[OkSqueezeCollider], keep: f32, soft: f32, drag: Option<(&mut std::collections::HashMap<(u32, i32), V3>, f32)>) -> Option<Solved> {
     let n = p.at.len();
     // Her flesh's middle: what a collider presses towards.
     let core = add(p.base, scale(p.axis, 0.3 * p.cap));
-    let presses: Vec<Press> = colliders.iter().filter_map(|c| Press::of(c, core)).collect();
+    let made: Vec<(usize, Press)> = colliders.iter().enumerate().filter_map(|(i, c)| Press::of(c, core).map(|p| (i, p))).collect();
+    let from: Vec<usize> = made.iter().map(|(i, _)| *i).collect();
+    let presses: Vec<Press> = made.into_iter().map(|(_, p)| p).collect();
     // How far through each node each collider is. One that would have to come from further than her flesh is thick is not pressing
     // on it: it is behind her, or inside her.
     let into = |press: &Press, q: V3| press.depth(q).filter(|d| *d > 0. && *d <= press.thick() + p.cap);
@@ -406,7 +426,7 @@ fn solve_region(r: &Region, p: &Posed, colliders: &[OkSqueezeCollider], keep: f3
         let deepest = presses.iter().filter_map(|c| into(c, p.at[k])).fold(0f32, f32::max);
         if deepest > 0. { depth = depth.max(deepest); held[k] = true; order.push(k); }
     }
-    if order.is_empty() { return None; }
+    if order.is_empty() { if let Some((anchors, _)) = drag { anchors.clear(); } return None; }
     // A few rounds: pushed out of one finger it may be in the next.
     let push = |k: usize, d: V3| -> V3 {
         let mut q = add(p.at[k], d);
@@ -422,6 +442,36 @@ fn solve_region(r: &Region, p: &Posed, colliders: &[OkSqueezeCollider], keep: f3
         if l > most { scale(d, most / l) } else { d }
     };
     for &k in &order { moves[k] = push(k, [0.; 3]); }
+    // Held skin goes along with a collider that slides: as far as it has moved since they met, up to what the friction
+    // holds at this depth; past that the collider slides on and the meeting place moves with it.
+    let (mut tangent, mut tangent_max, mut slipping) = (0f32, 0f32, 0u32);
+    if let Some((anchors, friction)) = drag {
+        let mut met = std::collections::HashSet::new();
+        for &k in &order {
+            let Some((i, deep)) = presses.iter().enumerate().filter_map(|(i, c)| into(c, p.at[k]).map(|d| (i, d))).max_by(|a, b| a.1.total_cmp(&b.1)) else { continue; };
+            let which = from[i];
+            let c = &colliders[which];
+            let key = (k as u32, c.id);
+            met.insert(key);
+            let first = *anchors.entry(key).or_insert_with(|| to_own(c, p.at[k]));
+            if friction <= 0. { continue; }
+            let way = presses[i].way;
+            let mut t = sub(from_own(c, first), p.at[k]);
+            t = sub(t, scale(way, dot(t, way)));
+            let (l, limit) = (len(t), (friction * deep).min(p.across * 0.25));
+            let count = r.verts[k].len() as u32;
+            if l > limit {
+                t = scale(t, limit / l);
+                anchors.insert(key, to_own(c, add(p.at[k], t)));
+                slipping += count;
+            }
+            // Out of the collider again where going along took it under another part of it (a plate's rounded edge).
+            moves[k] = push(k, add(moves[k], t));
+            tangent += len(t) * count as f32;
+            tangent_max = tangent_max.max(len(t));
+        }
+        anchors.retain(|key, _| met.contains(key));
+    }
     // The dent runs out into the skin round it.
     let rounds = 6 + (soft * 10.) as usize;
     let fade = 0.80 + 0.08 * soft.min(1.5);
@@ -462,7 +512,7 @@ fn solve_region(r: &Region, p: &Posed, colliders: &[OkSqueezeCollider], keep: f3
         if amount > 1. { break; }
     }
     let residual = (0..n).filter(|&k| r.mask[k] > 0.).flat_map(|k| { let q = add(p.at[k], moves[k]); presses.iter().filter_map(move |c| c.depth(q).filter(|d| *d > 0. && *d <= c.thick() + p.cap)) }).fold(0f32, f32::max);
-    Some(Solved { moves, held: order.iter().map(|&k| r.verts[k].len() as u32).sum(), depth, residual, dent: found.0, bulge: found.1 })
+    Some(Solved { moves, held: order.iter().map(|&k| r.verts[k].len() as u32).sum(), depth, residual, dent: found.0, bulge: found.1, tangent, tangent_max, slipping })
 }
 
 /// The region's moves as the morph takes them: before the skin (the posed skin's inverse), and the turn of its normals.
@@ -493,8 +543,9 @@ fn hand_out(mesh: &Mesh, r: &Region, p: &Posed, moves: &[V3], out: &mut Vec<(u32
 }
 
 /// One solve of a mesh as `skins` stand it: the numbers and the moves.
-fn solve_mesh(mesh: &Mesh, regions: &[Region], skins: &[Mat4], colliders: &[OkSqueezeCollider], keep: f32, soft: f32, stats: &mut OkSqueezeStats) -> Vec<(u32, [f32; 6])> {
+fn solve_mesh(mesh: &Mesh, regions: &[Region], skins: &[Mat4], colliders: &[OkSqueezeCollider], keep: f32, soft: f32, mut drag: Option<(&mut Drags, f32)>, stats: &mut OkSqueezeStats) -> Vec<(u32, [f32; 6])> {
     let mut all = Vec::new();
+    let mut dragged = 0f32;
     for r in regions {
         let Some(p) = pose(mesh, r, skins) else { continue; };
         let volume = |moves: Option<&[V3]>| -> f32 {
@@ -504,7 +555,14 @@ fn solve_mesh(mesh: &Mesh, regions: &[Region], skins: &[Mat4], colliders: &[OkSq
         stats.region_verts[r.id] = r.count;
         stats.region_rest_m3[r.id] = volume(None);
         stats.region_volume_m3[r.id] = stats.region_rest_m3[r.id];
-        let Some(s) = solve_region(r, &p, colliders, keep, soft) else { continue; };
+        let own = drag.as_mut().map(|(all, friction)| {
+            let at = match all.iter().position(|(id, _)| *id == r.id) { Some(at) => at, None => { all.push((r.id, Default::default())); all.len() - 1 } };
+            (&mut all[at].1, *friction)
+        });
+        let Some(s) = solve_region(r, &p, colliders, keep, soft, own) else { continue; };
+        dragged += s.tangent;
+        stats.tangent_max_m = stats.tangent_max_m.max(s.tangent_max);
+        stats.slipping_verts += s.slipping;
         let (count, most) = hand_out(mesh, r, &p, &s.moves, &mut all);
         stats.region_volume_m3[r.id] = volume(Some(&s.moves));
         stats.region_moved[r.id] = count;
@@ -517,6 +575,7 @@ fn solve_mesh(mesh: &Mesh, regions: &[Region], skins: &[Mat4], colliders: &[OkSq
         stats.bulge_volume_m3 += s.bulge;
     }
     all.sort_unstable_by_key(|(j, _)| *j);
+    stats.tangent_mean_m = if stats.contact_verts > 0 { dragged / stats.contact_verts as f32 } else { 0. };
     stats.moved_verts = all.len() as u32;
     all
 }
@@ -538,6 +597,7 @@ fn regions<'a>(state: &'a mut State, session: &OkSession) -> Option<&'a Body> {
         let prepare_ms = begin.elapsed().as_secs_f32() * 1000.;
         crate::ffi::ffi_log(0, &format!("squeeze: her body part={part} verts={} regions={:?} in {prepare_ms:.1} ms", p.rest_positions.len(), regions.iter().map(|r| (r.id, r.count)).collect::<Vec<_>>()));
         state.body = Some(Body { part, place, verts: p.rest_positions.len(), regions, prepare_ms });
+        state.drags.clear();
     }
     state.body.as_ref()
 }
@@ -549,7 +609,7 @@ fn skins_of(session: &OkSession, p: &SessionPart) -> Option<Vec<Mat4>> {
 /// -1 a collider or a parameter that is no number.
 pub fn set(session: &OkSession, colliders: &[OkSqueezeCollider], params: OkSqueezeParams) -> i32 {
     let fine = |c: &OkSqueezeCollider| (0..=2).contains(&c.kind) && c.center.iter().chain(&c.rot).chain(&c.half).chain([&c.radius]).all(|v| v.is_finite());
-    if !colliders.iter().all(fine) || params.softness.is_nan() || params.softness_scale.is_nan() || params.volume_keep.is_nan() || params.press_tau_s.is_nan() || params.release_tau_s.is_nan() || params.creep.is_nan() { return -1; }
+    if !colliders.iter().all(fine) || params.softness.is_nan() || params.friction.is_nan() || params.softness_scale.is_nan() || params.volume_keep.is_nan() || params.press_tau_s.is_nan() || params.release_tau_s.is_nan() || params.creep.is_nan() { return -1; }
     with(session as *const _ as usize, |s| { s.colliders = colliders.to_vec(); s.params = params; });
     colliders.len() as i32
 }
@@ -566,7 +626,8 @@ pub fn solve<R>(session: &OkSession, dt: f32, f: impl FnOnce(usize, &[(u32, [f32
         let mut stats = OkSqueezeStats { body_part: part as i32, body_verts: p.rest_positions.len() as u32, colliders: live.len() as u32,
             solves: state.stats.solves + 1, revision: state.stats.revision, prepare_ms, softness: soft, ..Default::default() };
         let skins = skins_of(session, p)?;
-        let target = solve_mesh(&Mesh::of(p), &state.body.as_ref()?.regions, &skins, &live, keep, soft, &mut stats);
+        let friction = if state.params.friction > 0. { state.params.friction.min(1.) } else { 0. };
+        let target = solve_mesh(&Mesh::of(p), &state.body.as_ref()?.regions, &skins, &live, keep, soft, Some((&mut state.drags, friction)), &mut stats);
         // What is handed out lags behind it; the numbers above stay the press's own, these three are what is drawn.
         let moves = lag_step(&mut state.lag, &target, stats.contact_verts > 0, dt, lag_of(&state.params, soft));
         stats.moved_verts = moves.len() as u32;
@@ -598,7 +659,7 @@ mod tests {
     fn the_structs_are_as_the_header_says() {
         assert_eq!(std::mem::size_of::<OkSqueezeCollider>(), 52);
         assert_eq!(std::mem::size_of::<OkSqueezeParams>(), 32);
-        assert_eq!(std::mem::size_of::<OkSqueezeStats>(), 4 * (8 + 16 + 6 + 16 + 5));
+        assert_eq!(std::mem::size_of::<OkSqueezeStats>(), 4 * (8 + 16 + 6 + 16 + 8));
     }
     #[test]
     fn her_softness_is_the_cards_times_the_scale() {
@@ -651,7 +712,7 @@ mod tests {
             let regions = cut(&self.mesh(), &[None, Some(BUST_L), Some(BUST_R)]);
             assert_eq!(regions.len(), 2);
             let mut s = OkSqueezeStats::default();
-            let moves = solve_mesh(&self.mesh(), &regions, skins, colliders, 0.9, soft, &mut s);
+            let moves = solve_mesh(&self.mesh(), &regions, skins, colliders, 0.9, soft, None, &mut s);
             (s, moves)
         }
     }
@@ -762,6 +823,67 @@ mod tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
+    #[test]
+    fn a_plate_sliding_away_lets_go_little_by_little() {
+        // Its flat face presses all the way: what it moves changes by steps, never by a jump (it used to turn to its edge
+        // once slid 8 cm, the plan's section 9).
+        let b = balls(false);
+        let mut last = None::<f32>;
+        let mut seen = Vec::new();
+        for step in 0..=160 {
+            let (s, _) = b.press(&[ID; 3], &[plate(0.02, 0.001 * step as f32)], 0.5);
+            if let Some(l) = last { assert!((s.max_move_m - l).abs() <= 0.002, "slide {} mm: {} then {}", step, l, s.max_move_m); }
+            last = Some(s.max_move_m); seen.push(s.max_move_m);
+        }
+        assert!((seen[0] - 0.02).abs() < 1e-3, "over her: {}", seen[0]);
+        assert_eq!(*seen.last().unwrap(), 0., "16 cm away: {:?}", seen);
+    }
+    /// The same press solved again and again as the plate slides: (slide, friction) by step, her skin's lag left out.
+    fn slide(b: &Balls, drags: &mut Drags, at: f32, friction: f32) -> OkSqueezeStats {
+        let regions = cut(&b.mesh(), &[None, Some(BUST_L), Some(BUST_R)]);
+        let mut s = OkSqueezeStats::default();
+        solve_mesh(&b.mesh(), &regions, &[ID; 3], &[plate(0.02, at)], 0.9, 0.5, Some((drags, friction)), &mut s);
+        s
+    }
+    #[test]
+    fn her_skin_goes_along_with_a_plate_that_slides() {
+        let b = balls(false);
+        // Met and not moved: nothing is dragged.
+        let mut drags = Drags::new();
+        let still = slide(&b, &mut drags, 0., 0.5);
+        assert!(still.contact_verts > 0 && still.tangent_mean_m == 0. && still.slipping_verts == 0, "{still:?}");
+        // A little way, within what the friction holds (0.5 x 2 cm at the deepest): all of it, and back again to nothing.
+        let near = slide(&b, &mut drags, 0.003, 0.5);
+        assert!(near.tangent_max_m > 0.0025 && near.tangent_max_m <= 0.003 + 1e-5, "{near:?}");
+        // (Not quite: at the rim of the contact the press is shallow, the skin there slid off on the way out and is now
+        // taken a little the other way. Well under a millimetre.)
+        let back = slide(&b, &mut drags, 0., 0.5);
+        assert!(back.tangent_mean_m < 0.0005 && back.tangent_mean_m < 0.2 * near.tangent_mean_m, "{} after {}", back.tangent_mean_m, near.tangent_mean_m);
+        // 2 cm in ten steps: taken along, and sliding off where it is past what the friction holds.
+        let mut s = still;
+        for step in 1..=10 { s = slide(&b, &mut drags, 0.002 * step as f32, 0.5); }
+        assert!(s.tangent_mean_m > 0.002 && s.tangent_mean_m < 0.02, "{s:?}");
+        assert!(s.tangent_max_m <= 0.5 * 0.02 + 1e-4 && s.slipping_verts > 0, "{s:?}");
+        // The press itself is as deep as without friction.
+        assert!((s.max_depth_m - 0.02).abs() < 1.5e-3 && s.residual_depth_m < 5e-4, "{s:?}");
+        // More friction, more of it.
+        let mut hard = Drags::new();
+        slide(&b, &mut hard, 0., 1.);
+        let mut h = s;
+        for step in 1..=10 { h = slide(&b, &mut hard, 0.002 * step as f32, 1.); }
+        assert!(h.tangent_mean_m > s.tangent_mean_m, "{} against {}", h.tangent_mean_m, s.tangent_mean_m);
+        // The other way round: with none, the same slide drags nothing at all.
+        let mut none = Drags::new();
+        slide(&b, &mut none, 0., 0.);
+        let mut z = s;
+        for step in 1..=10 { z = slide(&b, &mut none, 0.002 * step as f32, 0.); }
+        assert!(z.tangent_mean_m == 0. && z.tangent_max_m == 0. && z.slipping_verts == 0, "{z:?}");
+        // Lifted off and put back: it meets her anew.
+        slide(&b, &mut drags, 0.5, 0.5);
+        let again = slide(&b, &mut drags, 0.02, 0.5);
+        assert!(again.contact_verts > 0 && again.tangent_mean_m == 0., "{again:?}");
+    }
+
     /// A press of 2 cm on three vertices, and one of 0.1 mm on a fourth.
     fn asked() -> Moves { vec![(3, [0.02, 0., 0., 0.1, 0., 0.]), (7, [0., 0.012, 0.016, 0., 0., 0.]), (9, [0., 0., 0.02, 0., 0., 0.]), (40, [0.0001, 0., 0., 0., 0., 0.])] }
     fn most(m: &[(u32, [f32; 6])]) -> f32 { m.iter().map(|(_, d)| len([d[0], d[1], d[2]])).fold(0., f32::max) }
@@ -830,7 +952,7 @@ mod tests {
         let b = balls(false);
         let mut best = f32::MAX;
         for _ in 0..8 { let t = std::time::Instant::now(); let regions = cut(&b.mesh(), &[None, Some(BUST_L), Some(BUST_R)]); let cutting = t.elapsed(); let t = std::time::Instant::now();
-            solve_mesh(&b.mesh(), &regions, &[ID; 3], &[plate(0.03, 0.)], 0.9, 1.5, &mut OkSqueezeStats::default()); best = best.min(t.elapsed().as_secs_f32() * 1000.); eprintln!("cut {:.2} ms, solve {best:.2} ms, {} vertices", cutting.as_secs_f64() * 1000., b.rest.len()); }
+            solve_mesh(&b.mesh(), &regions, &[ID; 3], &[plate(0.03, 0.)], 0.9, 1.5, None, &mut OkSqueezeStats::default()); best = best.min(t.elapsed().as_secs_f32() * 1000.); eprintln!("cut {:.2} ms, solve {best:.2} ms, {} vertices", cutting.as_secs_f64() * 1000., b.rest.len()); }
         assert!(best <= 4., "{best} ms");
     }
 }

@@ -256,6 +256,8 @@ static FMCPObject SqueezeStats(FOKCharacterMCPState& S,AKKPreviewActor* A,float 
  N(TEXT("softness_used"),T.Softness);
  // What is drawn, behind max_move_m by the lag of her skin, and how much of a long press has built up (0..1).
  N(TEXT("filtered_move_m"),T.FilteredMove);N(TEXT("creep_charge"),T.CreepCharge);
+ // Friction (params.friction): how far the held skin goes along with a sliding collider, and how much of it slides off.
+ N(TEXT("tangent_mean_m"),T.TangentMean);N(TEXT("tangent_max_m"),T.TangentMax);N(TEXT("slipping_verts"),T.SlippingVerts);
  if(const auto* At=S.SqueezeActor.Get()==A?S.SqueezePlaces.Find(S.SqueezeRegion):nullptr)
  {
   auto O=MakeShared<FJsonObject>();O->SetStringField(TEXT("region"),SqueezeRegions[S.SqueezeRegion]);

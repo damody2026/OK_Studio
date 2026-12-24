@@ -491,7 +491,7 @@ bool FOkSession::SqueezeStats(FOkSqueezeStats& Out) const
 	Out.BodyPart=S.body_part;Out.BodyVerts=S.body_verts;Out.Colliders=S.colliders;Out.Solves=S.solves;Out.Revision=S.revision;Out.ContactVerts=S.contact_verts;Out.MovedVerts=S.moved_verts;
 	Out.MaxDepth=S.max_depth_m;Out.MaxMove=S.max_move_m;Out.ResidualDepth=S.residual_depth_m;Out.Cap=S.cap_m;Out.DentVolume=S.dent_volume_m3;Out.BulgeVolume=S.bulge_volume_m3;
 	for(int32 I=0;I<8;++I){Out.RegionVerts[I]=S.region_verts[I];Out.RegionMoved[I]=S.region_moved[I];Out.RegionVolume[I]=S.region_volume_m3[I];Out.RegionRest[I]=S.region_rest_m3[I];}
-	Out.PrepareMs=S.prepare_ms;Out.SolveMs=S.solve_ms;Out.Softness=S.softness;Out.FilteredMove=S.filtered_move_m;Out.CreepCharge=S.creep_charge;return true;
+	Out.PrepareMs=S.prepare_ms;Out.SolveMs=S.solve_ms;Out.Softness=S.softness;Out.FilteredMove=S.filtered_move_m;Out.CreepCharge=S.creep_charge;Out.TangentMean=S.tangent_mean_m;Out.TangentMax=S.tangent_max_m;Out.SlippingVerts=S.slipping_verts;return true;
 }
 bool FOkSession::SqueezeProbe(int32 Region,FVector& OutApex,FVector& OutAxis,float& OutRadius,float& OutDepth) const
 {

@@ -950,7 +950,8 @@ typedef struct OkSqueezeCollider {
 
 /* volume_keep: the share of the dented volume that bulges out round the contact, 0..1 (0.9 when out of range).
    softness: below 0, read off her card (bust softness, as ok_editor_body_physics sets it live); else 0..1.5.
-   friction: phase 2 (how far her skin is dragged along a sliding collider, 0..1); phase 1 ignores it. */
+   friction: how far her skin goes along with a collider sliding on it, 0..1: a held vertex is taken up to
+   friction x its depth under the collider, past that the collider slides on. 0 (and below) none. */
 typedef struct OkSqueezeParams {
     float volume_keep;
     float softness;
@@ -987,6 +988,9 @@ typedef struct OkSqueezeStats {
     float    softness;               /* the softness it used: the card's or the one given, times softness_scale; 0..1.5 */
     float    filtered_move_m;        /* the largest move handed out: what is drawn, behind max_move_m by the lag. moved_verts counts these */
     float    creep_charge;           /* how much of a long press has built up, 0..1 */
+    float    tangent_mean_m;         /* how far the held skin is dragged along with a sliding collider: the mean over contact_verts */
+    float    tangent_max_m;          /* and the most */
+    uint32_t slipping_verts;         /* held vertices dragged as far as the friction holds, the collider sliding on over them */
 } OkSqueezeStats;
 
 /* Her colliders from now on: replaces the whole list (copied; n 0 none), params NULL the defaults. Returns n, -1 bad input. */

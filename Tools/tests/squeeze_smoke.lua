@@ -280,6 +280,28 @@ local function one(card)
     exec("ok.Squeeze.Manual 0"); frames(3)
   end
 
+  -- Friction (section 12.4): her held skin goes along with a plate that slides, and slides off past what it holds.
+  do
+    local d = 0.02
+    local function run(friction, depth)
+      clear(); frames(4)
+      local r
+      for i = 0, 10 do place(depth or d, 0.002 * i, { friction = friction }); frames(3); r = stats() or r end
+      return r
+    end
+    local half = run(0.5)
+    check(half and half.tangent_mean_m > 0.002 and half.tangent_mean_m < 0.020, name .. " friction 0.5: a plate sliding 2 cm takes her skin along", half and ("mean %.4f m, most %.4f m, %d sliding off"):format(half.tangent_mean_m, half.tangent_max_m, half.slipping_verts))
+    check(half and half.tangent_max_m <= 0.5 * d + 0.001 and half.slipping_verts > 0, name .. " friction 0.5: no further than it holds, and past that it slides off")
+    check(half and math.abs(half.max_depth_m - d) <= 0.001 and half.residual_depth_m <= 0.0005, name .. " friction 0.5: the press is as deep", half and ("%.4f m, %.4f left"):format(half.max_depth_m, half.residual_depth_m))
+    local full = run(1)
+    check(full and half and full.tangent_mean_m > half.tangent_mean_m, name .. " friction 1: more of it", full and ("%.4f m"):format(full.tangent_mean_m))
+    local off = run(0.5, -0.02)
+    check(off and off.contact_verts == 0 and off.tangent_mean_m == 0, name .. " friction: a plate 2 cm away drags nothing")
+    -- The other way round: none, and the same slide drags nothing at all.
+    local none = run(0)
+    check(none and none.contact_verts > 0 and none.tangent_mean_m == 0 and none.tangent_max_m == 0 and none.slipping_verts == 0, name .. " friction 0: the same slide drags nothing", none and ("%.6f m"):format(none.tangent_mean_m))
+  end
+
   -- Let go.
   clear(); frames(10)
   s = stats()
