@@ -40,6 +40,9 @@ public:
 
 	// Where the ray meets the board: the widget's pixels, and how far.
 	bool Hit(const FVector& From, const FVector& Along, FVector2D& Pixel, float& Distance) const;
+	// The pixel of the board a place in the world is seen behind, from the head: what is drawn there lies over it, and a
+	// hand pointing there means it. False: not behind the board's plane. The pixel may be off the board.
+	bool SeenThrough(const FVector& World, FVector2D& Pixel) const;
 	const FIntPoint& PixelSize() const { return Pixels; }
 	UWidgetComponent* Board() const { return Widget; }
 

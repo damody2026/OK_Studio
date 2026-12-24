@@ -27,6 +27,8 @@
 #include "Widgets/Input/SSlider.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/SBoxPanel.h"
+#include "Widgets/SWindow.h"
+#include "Components/WidgetComponent.h"
 #include "Widgets/Text/STextBlock.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogOKVR,Log,All);
@@ -261,6 +263,28 @@ void Command(const TArray<FString>& Args,UWorld* World,FOutputDevice& Out)
 		if(Args.Num()>4)Panel->PlaceAt(Where,FRotator(0,Number(4),0));else Panel->PlaceAt(Where);
 		Out.Logf(TEXT("placed at %s turned %s"),*Panel->GetActorLocation().ToString(),*Panel->GetActorRotation().ToString());return;
 	}
+	else if(What==TEXT("seen")||What==TEXT("where")||What==TEXT("words")) // the newest board's pixels: of a place behind it, of the words on it
+	{
+		auto* Of=World?World->GetSubsystem<UOKVRWorld>():nullptr;if(!Of||Of->Panels.IsEmpty()||(Args.Num()<2&&What!=TEXT("words"))){Out.Log(TEXT("seen X Y Z | where TEXT (combo: a drop-down list) | words"));return;}
+		AOKVRPanel* Panel=Of->Panels.Last();
+		if(What==TEXT("seen")){FVector2D P;if(Panel->SeenThrough(FVector(Number(1),Number(2),Number(3)),P))Out.Logf(TEXT("at %.0f %.0f of %d %d"),P.X,P.Y,Panel->PixelSize().X,Panel->PixelSize().Y);else Out.Log(TEXT("not behind it"));return;}
+		TArray<FString> Rest=Args;Rest.RemoveAt(0);const FString Words=FString::Join(Rest,TEXT(" "));int32 Found=0,Shown=0;
+		TFunction<void(const TSharedRef<SWidget>&)> Walk=[&](const TSharedRef<SWidget>& W)
+		{
+			if(!W->GetVisibility().IsVisible())return;
+			const bool bText=W->GetType()==TEXT("STextBlock");Shown+=bText;
+			if(What==TEXT("where")&&(bText?StaticCastSharedRef<STextBlock>(W)->GetText().ToString().Equals(Words):Words==TEXT("combo")&&W->GetType().ToString().StartsWith(TEXT("SComboBox"))))
+			{
+				const FGeometry& G=W->GetTickSpaceGeometry();const FVector2D At(G.LocalToAbsolute(G.GetLocalSize()*.5f));
+				if(++Found<=12)Out.Logf(TEXT("at %.0f %.0f of %d %d"),At.X,At.Y,Panel->PixelSize().X,Panel->PixelSize().Y);
+			}
+			if(FChildren* Children=W->GetAllChildren())for(int32 I=0;I<Children->Num();++I)Walk(Children->GetChildAt(I));
+		};
+		if(const TSharedPtr<SWindow> Window=Panel->Board()->GetSlateWindow())Walk(Window.ToSharedRef());
+		if(What==TEXT("words"))Out.Logf(TEXT("words=%d"),Shown);
+		else if(!Found)Out.Log(TEXT("no such words on it"));
+		return;
+	}
 	else if(What==TEXT("pad"))
 	{
 		static FString Said=TEXT("nothing");
@@ -272,7 +296,7 @@ void Command(const TArray<FString>& Args,UWorld* World,FOutputDevice& Out)
 		}
 		Out.Logf(TEXT("pad: %s"),*Said);return;
 	}
-	else if(What!=TEXT("state")){Out.Log(TEXT("ok.VR state | head | hand | aim | point | button | stick | stand | follow | turn | recenter | fade | vignette | panel [0] | place | arc | pad"));return;}
+	else if(What!=TEXT("state")){Out.Log(TEXT("ok.VR state | head | hand | aim | point | button | stick | stand | follow | turn | recenter | fade | vignette | panel [0] | place | arc | seen | where | words | pad"));return;}
 	Out.Log(Say(World));
 }
 FAutoConsoleCommandWithWorldArgsAndOutputDevice GCommand(TEXT("ok.VR"),TEXT("The VR modes' shared base: state (JSON), and with -OKVR=fake the poses and buttons of a headset that is not there."),
@@ -298,6 +322,8 @@ public:
 		}
 		if(!GWanted)return;
 		if(GFake&&!FParse::Param(Line,TEXT("emulatestereo")))FCommandLine::Append(TEXT(" -emulatestereo"));
+		// A headset is found, but both eyes are drawn only when the engine was told to start in VR.
+		if(!GFake&&!FParse::Param(Line,TEXT("vr")))FCommandLine::Append(TEXT(" -vr"));
 		// Both eyes in one go: shaders are made for it, so it is decided here, before any of them is asked for.
 		if(auto* Instanced=IConsoleManager::Get().FindConsoleVariable(TEXT("vr.InstancedStereo")))Instanced->Set(FParse::Param(Line,TEXT("OKVREyesApart"))?0:1,ECVF_SetByCommandline);
 		FCoreDelegates::OnPostEngineInit.AddLambda([]

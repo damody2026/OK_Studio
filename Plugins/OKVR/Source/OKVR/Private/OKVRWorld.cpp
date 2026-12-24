@@ -51,7 +51,11 @@ void UOKVRWorld::Deinitialize(){FWorldDelegates::OnWorldTickStart.Remove(Started
 // Before anything of the world ticks: every scene sees the same poses, and a press in one frame, once.
 void UOKVRWorld::StartFrame(UWorld* World,ELevelTick,float DeltaTime)
 {
-	if(World!=GetWorld()||!OKVR::Active())return;
+	if(World!=GetWorld())return;
+	// Said once each way: the first thing to look for in the log when a headset stays dark.
+	static int32 Said=-1;const int32 Now=OKVR::Active();
+	if(Said!=Now){Said=Now;UE_LOG(LogTemp,Display,TEXT("OK VR: both eyes %s"),Now?TEXT("are drawn"):TEXT("are not drawn"));}
+	if(!Now)return;
 	for(auto& H:OKVR::State().Hands)
 	{
 		FMemory::Memcpy(H.Before,H.Down,sizeof(H.Before));
