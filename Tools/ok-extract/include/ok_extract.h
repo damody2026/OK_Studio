@@ -821,6 +821,7 @@ void* ok_session_live_face(const OkSession* s);
 void ok_live_face_free(void* face);
 int32_t ok_live_face_set(const void* face, const char* key, float value);
 int32_t ok_live_face_size(const void* face);
+/* `png`: 0 pixels, 1 a PNG, 2 pixels of a large thin part made small (1 is returned: draw it again with 0). */
 int32_t ok_live_face_draw(const void* face, int32_t part, int32_t png, void (*take)(void* user, const uint8_t* bytes, int64_t length, int32_t width, int32_t height), void* user);
 int32_t ok_live_face_part(const void* face, int32_t i, int32_t* texture);
 int32_t ok_live_face_material(const void* face, int32_t i, int32_t value, char* name, float* out4);

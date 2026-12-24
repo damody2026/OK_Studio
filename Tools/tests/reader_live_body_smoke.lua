@@ -146,7 +146,16 @@ local function run()
   fs.sleep(2)
   at = mark(); exec("ok.LiveBody diff")
   local text = wait_for(at, "OK live body diff: [^\n]*\n", 20)
-  check(text:find("max_error=0 pixels=0 of [1-9]") ~= nil and text:find(" values=0 of [1-9]%d* value_error=%S+ lacking=0") ~= nil,
+  local same = text:find("max_error=0 pixels=0 of [1-9]") ~= nil and text:find(" values=0 of [1-9]%d* value_error=%S+ lacking=0") ~= nil
+  -- An OK card made before the opens asked for her face detail is drawn without it; its working card has it (READER_LIVE_EDIT.md,
+  -- 臉部細節). Only those two of her face's are let off, and only on such a card.
+  if not same and read():find("was made before okLt cat 400 ", 1, true) then
+    local late, all = 0, 0
+    for line in text:gmatch("OK live body value: [^\r\n]*") do all = all + 1; if line:find(" _NormalMapDetail ", 1, true) or line:find(" _LineMask ", 1, true) then late = late + 1 end end
+    same = late > 0 and late == all and tonumber(text:match("lacking=(%d+)") or "9") <= 2 and text:find(("max_error=0 pixels=0 of [1-9]%%d* .-values=%d of "):format(late)) ~= nil
+    if same then io.write("--    her card recorded no face detail: not compared\n") end
+  end
+  check(same,
     "the card opened again draws the same body", text:match("OK live body diff: ([^\r\n]*)"))
   for line in text:gmatch("OK live body value: [^\r\n]*") do io.write("      " .. line .. "\n") end
 end

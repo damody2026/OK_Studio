@@ -642,7 +642,7 @@ public:
 	bool WearLiveKind(void* Kind,uint32 AskedFrame,double AskedAt);
 	bool ShowLiveMoved(int32 Moved,uint32 AskedFrame,double AskedAt);
 	void AddLiveFaceTextures();
-	bool ShowLiveFace(struct FOKLiveFaceDraw& Draw);
+	bool ShowLiveFace(struct FOKLiveFaceDraw& Draw,bool bWhole=false);
 	// bNoHiddenOutlines: without the outlines she has but is not drawn with (another program draws none).
 	void ForLiveFaceMaterials(TFunctionRef<void(class UMaterialInstanceDynamic*,int32)> Visit,bool bNoHiddenOutlines=false);
 	TSharedPtr<struct FOKLiveFace> LiveFace;

@@ -85,6 +85,10 @@ struct FOKLiveFaceTexture
 	TArray<int32> Indices;						// the session parts that draw it
 	TWeakObjectPtr<UTexture> Opened;			// the texture the open gave them
 	TStrongObjectPtr<UTexture2D> Shown;			// ours, once drawn
+	// A large one (a mod's eye line of 4096) is drawn small while the hand is on the slider, and whole once it rests.
+	bool bCoarse=false;
+	TStrongObjectPtr<UTexture2D> Other;			// the one of the two sizes that is not shown, to be drawn into again
+	uint32 Drawn=0;								// how often it was drawn: a whole one of an earlier value is not shown
 	bool bDirty=false,bStore=false;
 	bool bRendered=false;						// an eye white or iris: a render target of the game's, mipped as one
 	bool bPlain=false;							// no colour of the card is in it: only another kind draws it again
@@ -105,7 +109,7 @@ struct FOKLiveFaceDraw
 	double LaunchedAt=0;std::atomic<int32> Started{0},Drawn{0};	// how far it is, for the alarm in TickLiveFace
 	struct FOver{int32 At=0;FName Name;TArray<int32> Indices;bool bNone=false,bOk=false;FKKRuntimePreparedTexture Texture;};
 	TArray<FOver> Overs;
-	struct FOne{int32 Texture=0,Part=INDEX_NONE;bool bRendered=true;FKKRuntimeTextureSettings Settings;TArray<FOKEncodedMip> Mips;TArray<uint8> Png;bool bOk=false;};
+	struct FOne{int32 Texture=0,Part=INDEX_NONE;bool bRendered=true,bCoarse=false;uint32 Drawn=0;FKKRuntimeTextureSettings Settings;TArray<FOKEncodedMip> Mips;TArray<uint8> Png;bool bOk=false;};
 	TArray<FOne> Each;
 	bool bOk=false;double DrawMs=0,MipMs=0;std::atomic<bool> bDone{false};
 	FEventRef Done{EEventMode::ManualReset};
@@ -123,7 +127,7 @@ struct FOKLiveFace
 	TMap<int32,TStrongObjectPtr<UTexture2D>> Overs;
 	TArray<TSharedPtr<FOKLiveKind,ESPMode::ThreadSafe>> Kinds;
 	bool bThinMissing=false;					// a thin part shows a texture we do not know: its colours open the card again
-	TSharedPtr<FOKLiveFaceDraw,ESPMode::ThreadSafe> Drawing,Encoding;
+	TSharedPtr<FOKLiveFaceDraw,ESPMode::ThreadSafe> Drawing,Encoding,Whole;	// Whole: what was shown small, at its own size
 	bool bDirty=false,bWarm=false,bFailed=false,bStore=false;
 	uint32 Serial=0,Asked=0,DrawnAsked=0;double AskedAt=0,DrawnAskedAt=0;
 	FDelegateHandle FrameEnd;
@@ -133,11 +137,11 @@ struct FOKLiveFace
 void OKKeepLiveFaces(bool bKeep){ok_live_face_keep(bKeep?1:0);}
 
 // `Which`: the textures to draw, by their place in FOKLiveFace::Textures.
-static TSharedPtr<FOKLiveFaceDraw,ESPMode::ThreadSafe> StartDraw(FOKLiveFace& Live,const TArray<int32>& Which,bool bPng)
+static TSharedPtr<FOKLiveFaceDraw,ESPMode::ThreadSafe> StartDraw(FOKLiveFace& Live,const TArray<int32>& Which,bool bPng,bool bWhole=false)
 {
 	auto Draw=MakeShared<FOKLiveFaceDraw,ESPMode::ThreadSafe>();
-	for(int32 Index:Which){auto& One=Draw->Each.AddDefaulted_GetRef();One.Texture=Index;One.Part=Live.Textures[Index].Part;One.bRendered=One.Part==INDEX_NONE||Live.Textures[Index].bRendered;One.Settings=Live.Textures[Index].Settings;}
-	if(!bPng)for(int32 At=0;At<Live.SlotDirty.Num();++At)if(Live.SlotDirty[At])
+	for(int32 Index:Which){auto& One=Draw->Each.AddDefaulted_GetRef();One.Texture=Index;One.Part=Live.Textures[Index].Part;One.bRendered=One.Part==INDEX_NONE||Live.Textures[Index].bRendered;One.Settings=Live.Textures[Index].Settings;One.Drawn=bPng||bWhole?Live.Textures[Index].Drawn:++Live.Textures[Index].Drawn;}
+	if(!bPng&&!bWhole)for(int32 At=0;At<Live.SlotDirty.Num();++At)if(Live.SlotDirty[At])
 	{
 		Live.SlotDirty[At]=false;
 		char Name[32]={};int32 Moved=0;const int32 Count=ok_live_face_slot(Live.Handle->Raw,At,Name,&Moved);
@@ -147,7 +151,8 @@ static TSharedPtr<FOKLiveFaceDraw,ESPMode::ThreadSafe> StartDraw(FOKLiveFace& Li
 	}
 	Draw->LaunchedAt=FPlatformTime::Seconds();
 	// Ahead of the thread pool's work (a catalogue, a card being written) while the hand is on the slider.
-	UE::Tasks::Launch(TEXT("OKLiveFaceDraw"),[Handle=Live.Handle,Draw,bPng]()
+	const int32 As=bPng?1:bWhole||Live.bWarm?0:2;
+	UE::Tasks::Launch(TEXT("OKLiveFaceDraw"),[Handle=Live.Handle,Draw,bPng,As]()
 	{
 		Draw->Started.store(1,std::memory_order_release);
 		if(CVarLiveFaceHold.GetValueOnAnyThread()==2)return;	// tests: the drawing that never comes back
@@ -164,10 +169,12 @@ static TSharedPtr<FOKLiveFaceDraw,ESPMode::ThreadSafe> StartDraw(FOKLiveFace& Li
 				return;
 			}
 			FOKLiveFaceDraw::FOne& One=Draw->Each[I];FTaken Taken;
-			if(ok_live_face_draw(Handle->Raw,One.Part,bPng?1:0,[](void* User,const uint8_t* Bytes,int64_t Length,int32_t Width,int32_t Height)
+			const int32 Said=ok_live_face_draw(Handle->Raw,One.Part,As,[](void* User,const uint8_t* Bytes,int64_t Length,int32_t Width,int32_t Height)
 			{
 				auto& Out=*static_cast<FTaken*>(User);Out.Bytes.Append(Bytes,Length);Out.Width=Width;Out.Height=Height;
-			},&Taken)!=0)return;
+			},&Taken);
+			if(Said<0)return;
+			One.bCoarse=Said==1;
 			Draw->Drawn.fetch_add(1,std::memory_order_acq_rel);
 			if(bPng){One.Png=MoveTemp(Taken.Bytes);One.bOk=One.Png.Num()>0;return;}
 			if(I==0)Draw->DrawMs=(FPlatformTime::Seconds()-Begin)*1000.;
@@ -182,7 +189,7 @@ static TSharedPtr<FOKLiveFaceDraw,ESPMode::ThreadSafe> StartDraw(FOKLiveFace& Li
 		Draw->bOk=Jobs>0&&!Draw->Each.ContainsByPredicate([](const auto& One){return !One.bOk;})&&!Draw->Overs.ContainsByPredicate([](const auto& Over){return !Over.bOk;});
 		Draw->bDone.store(true,std::memory_order_release);
 		Draw->Done->Trigger();
-	},bPng?UE::Tasks::ETaskPriority::BackgroundNormal:UE::Tasks::ETaskPriority::High);
+	},bPng||bWhole?UE::Tasks::ETaskPriority::BackgroundNormal:UE::Tasks::ETaskPriority::High);
 	return Draw;
 }
 
@@ -303,7 +310,7 @@ void AKKPreviewActor::AddLiveFaceTextures()
 		}
 		Own->Indices.AddUnique(Index);
 		Own->bPlain=Kind==3;Own->bRendered=Kind==5;
-		if(Says==1&&(!Own->bSampled||!(Own->Settings==SettingsOf(S)))){Own->bSampled=true;Own->Settings=SettingsOf(S);Own->Shown.Reset();}
+		if(Says==1&&(!Own->bSampled||!(Own->Settings==SettingsOf(S)))){Own->bSampled=true;Own->Settings=SettingsOf(S);Own->Shown.Reset();Own->Other.Reset();Own->bCoarse=false;}
 	};
 	for(int32 I=0,Index,Kind=0;(Index=ok_live_face_part(Handle,I,&Kind))>=0;++I)
 		if(Kind==1){if(ok_live_face_size(Handle)>0)Take(INDEX_NONE,Index,Kind);}
@@ -557,7 +564,7 @@ void AKKPreviewActor::ForgetLiveFace(){LiveFace.Reset();}
 void AKKPreviewActor::StoreLiveFace(){if(LiveFace&&!LiveFace->bFailed)LiveFace->bStore=true;}
 bool AKKPreviewActor::LiveFaceFailed() const{return LiveFace&&LiveFace->Handle&&LiveFace->bFailed&&LiveFace->Serial>0;}
 bool AKKPreviewActor::LiveKindsReading() const{return LiveFace&&!LiveFace->bFailed&&LiveFace->Kinds.ContainsByPredicate([](const auto& Kind){return bool(Kind->Done);});}
-bool AKKPreviewActor::LiveFaceBusy() const{return LiveFace&&!LiveFace->bFailed&&(LiveFace->bDirty||LiveFace->Drawing||LiveFace->Kinds.Num());}
+bool AKKPreviewActor::LiveFaceBusy() const{return LiveFace&&!LiveFace->bFailed&&(LiveFace->bDirty||LiveFace->Drawing||LiveFace->Kinds.Num()||LiveFace->Whole||LiveFace->Textures.ContainsByPredicate([](const auto& T){return T.bCoarse;}));}
 
 void AKKPreviewActor::TickLiveFace()
 {
@@ -583,6 +590,20 @@ void AKKPreviewActor::TickLiveFace()
 		if(!ShowLiveFace(*Draw)){Live.bFailed=true;if(!Live.bWarm)++Live.Serial;return;}
 		// What an earlier frame said while this was drawn: its two frames are running.
 		if(Live.bDirty&&Live.Asked<GFrames)StartLiveFace();
+	}
+	// What was drawn small is drawn whole once no value has come for a moment; one a newer value has overtaken is thrown away.
+	if(Live.Whole&&Live.Whole->bDone.load(std::memory_order_acquire))
+	{
+		const auto Draw=MoveTemp(Live.Whole);Live.Whole.Reset();
+		if(!Draw->bOk){Live.bFailed=true;UE_LOG(LogTemp,Warning,TEXT("OK live face: the large texture could not be drawn; this card's makeup is written and opened as before"));return;}
+		Draw->Each.RemoveAll([&Live](const auto& One){const auto& Own=Live.Textures[One.Texture];return One.Drawn!=Own.Drawn||Own.bDirty;});
+		if(Draw->Each.Num()&&!ShowLiveFace(*Draw,true)){Live.bFailed=true;return;}
+	}
+	if(!Live.Whole&&!Live.bDirty&&!Live.Drawing&&FPlatformTime::Seconds()-Live.DrawnAskedAt>.15)
+	{
+		TArray<int32> Which;
+		for(int32 I=0;I<Live.Textures.Num();++I)if(Live.Textures[I].bCoarse)Which.Add(I);
+		if(Which.Num())Live.Whole=StartDraw(Live,Which,false,true);
 	}
 	// Seen once in many runs (2026-12-23), cause unknown: a drawing that never came back, and every edit after it taken with
 	// nothing on screen. Say where it is, and let the card be written and opened as before.
@@ -622,13 +643,16 @@ void AKKPreviewActor::StartLiveFace()
 	Live.Drawing=StartDraw(Live,Which,false);
 }
 
-static bool ShowTexture(FOKLiveFaceTexture& Own,TArray<FOKEncodedMip>& Mips)
+static bool ShowTexture(FOKLiveFaceTexture& Own,TArray<FOKEncodedMip>& Mips,bool bCoarse)
 {
+	if(Own.bCoarse!=bCoarse)Swap(Own.Shown,Own.Other);
+	else if(!bCoarse)Own.Other.Reset();	// another kind, or one that is never drawn small
+	Own.bCoarse=bCoarse;
 	UTexture2D* Texture=Own.Shown.Get();
 	// What an open gave this part, or ours after it: nothing holds the opened one once ours is in the materials, and it is
 	// gone with the next collection (the first lower eye line of another size then loaded her again, 2026-12-23).
 	auto* Opened=Cast<UTexture2D>(Own.Opened.Get());
-	if(!Opened)Opened=Texture;
+	if(!Opened)Opened=Texture?Texture:Own.Other.Get();
 	const auto Address=[](int32 Wrap){return Wrap==1?TA_Clamp:Wrap==2?TA_Mirror:TA_Wrap;};
 	// The mip to start at. The composite: the opened texture's size (a low-memory PC starts at a smaller one). A thin part's
 	// other kind can come in any size -- a lower eye line of none is 16x16 -- so there it is what an open makes of this one.
@@ -679,7 +703,7 @@ static bool ShowTexture(FOKLiveFaceTexture& Own,TArray<FOKEncodedMip>& Mips)
 	return true;
 }
 
-bool AKKPreviewActor::ShowLiveFace(FOKLiveFaceDraw& Draw)
+bool AKKPreviewActor::ShowLiveFace(FOKLiveFaceDraw& Draw,bool bWhole)
 {
 	FOKLiveFace& Live=*LiveFace;const double Begin=FPlatformTime::Seconds();
 	const FEyesOfTheCard Eyes(*this);
@@ -689,7 +713,7 @@ bool AKKPreviewActor::ShowLiveFace(FOKLiveFaceDraw& Draw)
 		if(Own.Shown)OKForgetIris(Own.Shown.Get());
 		TArray<TArray<uint8>> Iris;	// what she is dulled from below; uploading takes the mips away
 		if(Eyes.bOtherwise&&Own.bRendered)for(int32 I=0;I<FMath::Min(One.Mips.Num(),3);++I)Iris.Add(One.Mips[I].Bytes);
-		if(!ShowTexture(Own,One.Mips))
+		if(!ShowTexture(Own,One.Mips,One.bCoarse))
 		{
 			UE_LOG(LogTemp,Warning,TEXT("OK live face: no texture could be made for part %d (%d mips); this card's makeup is written and opened as before"),Own.Part,One.Mips.Num());
 			return false;
@@ -708,7 +732,7 @@ bool AKKPreviewActor::ShowLiveFace(FOKLiveFaceDraw& Draw)
 			for(const FName& Name:MainNames)
 			{
 				UTexture* Main=nullptr;
-				if(M->GetTextureParameterValue(FMaterialParameterInfo(Name),Main)&&Main!=Own.Shown.Get()&&(bMine||Main==Own.Opened.Get()))M->SetTextureParameterValue(Name,Own.Shown.Get());
+				if(M->GetTextureParameterValue(FMaterialParameterInfo(Name),Main)&&Main!=Own.Shown.Get()&&(bMine||Main==Own.Opened.Get()||(Main&&Main==Own.Other.Get())))M->SetTextureParameterValue(Name,Own.Shown.Get());
 			}
 		}
 	});
@@ -733,6 +757,7 @@ bool AKKPreviewActor::ShowLiveFace(FOKLiveFaceDraw& Draw)
 	}
 	for(FKKLoadedPart& Part:Parts)for(const auto& One:Draw.Each)if(Live.Textures[One.Texture].Indices.Contains(Part.SessionIndex))Part.Texture=Live.Textures[One.Texture].Shown.Get();
 	if(Live.bWarm){Live.bWarm=false;UE_LOG(LogTemp,Display,TEXT("OK live face ready: %d textures (%s), draw %.1f ms, mips %.1f ms"),Draw.Each.Num(),*FString::JoinBy(Live.Textures,TEXT(" "),[](const auto& T){return FString::FromInt(T.Indices.Num()?T.Indices[0]:-1);}),Draw.DrawMs,Draw.MipMs);return true;}
+	if(bWhole)return true;	// the same values, already said to be shown
 	++Live.Serial;
 	ENQUEUE_RENDER_COMMAND(OKLiveFaceShown)([Shown=FShown{Live.Serial,Live.DrawnAsked,Live.DrawnAskedAt}](FRHICommandListImmediate&){GUploaded=Shown;});
 	UE_LOG(LogTemp,Verbose,TEXT("OK live face drawn: edit=%u draw %.1f ms, mips %.1f ms, game thread %.2f ms"),Live.Serial,Draw.DrawMs,Draw.MipMs,(FPlatformTime::Seconds()-Begin)*1000.);

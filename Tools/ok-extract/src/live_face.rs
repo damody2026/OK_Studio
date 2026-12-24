@@ -368,9 +368,38 @@ impl Tint {
 }
 /// How an open made such a part's picture: what it was before the card's colours were laid in.
 enum Picture {
-    Tinted { source: Vec<u8>, decoded: std::sync::OnceLock<Option<image::RgbaImage>> },
+    Tinted { source: Vec<u8>, decoded: std::sync::OnceLock<Option<Pixels>> },
     White { source: Vec<u8>, linear: bool, flip: bool, size: u32, made: std::sync::OnceLock<Option<crate::WhiteBake>> },
     Iris(Box<IrisPicture>),
+}
+/// A picture's pixels, and the same made small, for while a hand is on the slider: a mod's eye line can be 4096 x 4096 (C003),
+/// 85 MB to tint, mip and upload again for every frame of a drag.
+struct Pixels { full: image::RgbaImage, small: std::sync::OnceLock<Option<image::RgbaImage>> }
+impl std::ops::Deref for Pixels { type Target = image::RgbaImage; fn deref(&self) -> &image::RgbaImage { &self.full } }
+impl Pixels {
+    /// The longest side of a small one.
+    const SMALL: u32 = 1024;
+    fn read(source: &[u8]) -> Option<Self> { Some(Pixels { full: crate::teximg::load_from_memory(source).ok()?.into_rgba8(), small: Default::default() }) }
+    /// None: it is no larger than that.
+    fn small(&self) -> Option<&image::RgbaImage> {
+        let (w, h) = self.full.dimensions();
+        let k = w.max(h).div_ceil(Self::SMALL).next_power_of_two();
+        if k < 2 { return None; }
+        once(&self.small, || {
+            use rayon::prelude::*;
+            let (to_w, to_h) = ((w / k).max(1), (h / k).max(1));
+            let mut out = image::RgbaImage::new(to_w, to_h);
+            step(|| out.as_mut().par_chunks_mut(to_w as usize * 4).enumerate().for_each(|(y, line)| for (x, p) in line.chunks_exact_mut(4).enumerate() {
+                let (mut sum, mut n) = ([0u32; 4], 0);
+                for v in (y as u32 * k)..((y as u32 + 1) * k).min(h) { for u in (x as u32 * k)..((x as u32 + 1) * k).min(w) {
+                    for (s, c) in sum.iter_mut().zip(self.full.get_pixel(u, v).0) { *s += u32::from(c); }
+                    n += 1;
+                } }
+                for (c, s) in p.iter_mut().zip(sum) { *c = ((s + n / 2) / n) as u8; }
+            }));
+            Some(out)
+        }).as_ref()
+    }
 }
 /// What an iris is made of, and what it made. Whatever of it another kind, an overlay or the other eye replaces is replaced
 /// here (`LiveFace::recompose`).
@@ -427,7 +456,7 @@ impl Thin {
     fn warm(&self) {
         if KIND_BUDGET.load(Ordering::Relaxed) < 100 << 20 { return; }
         match &self.picture {
-            Picture::Tinted { source, decoded } if !source.is_empty() => { once(decoded, || Some(crate::teximg::load_from_memory(source).ok()?.into_rgba8())); }
+            Picture::Tinted { source, decoded } if !source.is_empty() => { once(decoded, || Pixels::read(source)); }
             Picture::White { source, linear, flip, size, made } => { once(made, || crate::WhiteBake::new(source, *linear, *size, *flip)); }
             _ => {}
         }
@@ -437,13 +466,17 @@ impl Thin {
     fn source(&self) -> Option<&[u8]> { match &self.picture { Picture::Tinted { source, .. } => Some(source), _ => None } }
     fn size(&self) -> Option<(u32, u32)> {
         let Picture::Tinted { source, decoded } = &self.picture else { return None };
-        once(decoded, || Some(crate::teximg::load_from_memory(source).ok()?.into_rgba8())).as_ref().map(|i| i.dimensions())
+        once(decoded, || Pixels::read(source)).as_ref().map(|i| i.dimensions())
     }
-    fn draw(&self, values: &Values, picked: Option<&Thin>, cover: Option<&Cover>) -> Result<image::RgbaImage, String> {
+    /// `small`: a large one may come smaller (`Pixels::small`), to be drawn again whole.
+    fn draw(&self, values: &Values, picked: Option<&Thin>, cover: Option<&Cover>, small: bool) -> Result<image::RgbaImage, String> {
         let broken = "the part's texture does not decode";
         Ok(match &picked.unwrap_or(self).picture {
             Picture::Tinted { source, decoded } => {
-                let mut image = once(decoded, || Some(crate::teximg::load_from_memory(source).ok()?.into_rgba8())).clone().ok_or(broken)?;
+                let pixels = once(decoded, || Pixels::read(source)).as_ref().ok_or(broken)?;
+                // Made with the first whole one, which nobody waits for.
+                let less = if cover.is_none() { pixels.small() } else { None };
+                let mut image = less.filter(|_| small).unwrap_or(&pixels.full).clone();
                 if let Some(cover) = cover { image = cover.draw(image.dimensions()).ok_or("the overlay does not decode")?; }
                 if let Some(factors) = self.texture.then(|| self.tint.color(values)).or(self.by).and_then(crate::unity::tint_factors) { step(|| crate::unity::tint_rgba(&mut image, factors)); }
                 image
@@ -1033,13 +1066,20 @@ impl LiveFace {
         Some(bits)
     }
     /// The texture of face part `at` alone (an eyebrow, an eye line).
-    fn draw_thin(&self, at: usize) -> Result<image::RgbaImage, String> {
+    fn draw_thin(&self, at: usize, small: bool) -> Result<image::RgbaImage, String> {
         let values = self.values.lock().unwrap_or_else(|e| e.into_inner()).clone();
         // Taken out first: a guard among the arguments lives until the drawing ends, and a pool thread that waits inside it
         // (the tint is parallel) takes up the next part's drawing, which then waits for the guard this same thread holds.
         let part = self.part(at).ok_or("no such part")?;
         let (picked, cover) = { let picked = self.picked.lock().unwrap_or_else(|e| e.into_inner()); (picked.thin.get(&at).cloned(), picked.cover(&part)) };
-        part.thin.as_ref().ok_or("this part has no texture of its own")?.draw(&values, picked.as_deref(), cover.as_deref())
+        part.thin.as_ref().ok_or("this part has no texture of its own")?.draw(&values, picked.as_deref(), cover.as_deref(), small)
+    }
+    /// Whether `drawn` is thin part `at` made small.
+    fn full_width(&self, at: usize, drawn: &image::RgbaImage) -> Option<u32> {
+        let part = self.part(at)?;
+        let (picked, cover) = { let picked = self.picked.lock().unwrap_or_else(|e| e.into_inner()); (picked.thin.get(&at).cloned(), picked.cover(&part)) };
+        if cover.is_some() { return None; }
+        picked.as_deref().or(part.thin.as_deref())?.size().map(|(w, _)| w).filter(|w| *w > drawn.width())
     }
     fn store_thin(&self, session: &mut OkSession, at: usize, png: &[u8]) {
         let Some(part) = self.part(at) else { return };
@@ -1130,19 +1170,21 @@ mod abi {
     }
     /// The face texture with the values as they are: BGRA, top row first, as the open's PNG decodes. `width`/`height`
     /// `part`: -1 the face's, else the one of that face part alone (`ok_live_face_part` says which have one).
-    /// can exceed `ok_live_face_size` (an overlay finer than the base). `take` is called once with the pixels.
+    /// can exceed `ok_live_face_size` (an overlay finer than the base). `png`: 1 as a PNG, 2 as pixels, a large thin part's
+    /// smaller than it is (then drawn again with 0; 1 is returned). `take` is called once with the pixels.
     #[no_mangle] pub unsafe extern "C" fn ok_live_face_draw(h: *const c_void, part: i32, png: i32,
         take: Option<unsafe extern "C" fn(*mut c_void, *const u8, i64, i32, i32)>, user: *mut c_void) -> i32 {
         let (Some(live), Some(take)) = (face(h), take) else { return -1 };
-        let draw = || if part < 0 { live.draw() } else { live.draw_thin(part as usize) };
+        let draw = || if part < 0 { live.draw() } else { live.draw_thin(part as usize, png == 2) };
         let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(draw)).unwrap_or_else(|_| Err("the composite panicked".into()));
         match drawn {
             Ok(image) => {
                 let (w, h) = (image.width() as i32, image.height() as i32);
-                let bytes = if png != 0 { match step(|| crate::encode_png(&image)) { Some(b) => b, None => return -1 } }
+                let less = png == 2 && usize::try_from(part).ok().and_then(|at| live.full_width(at, &image)).is_some();
+                let bytes = if png == 1 { match step(|| crate::encode_png(&image)) { Some(b) => b, None => return -1 } }
                     else { let mut b = image.into_raw(); for p in b.chunks_exact_mut(4) { p.swap(0, 2); } b };
                 take(user, bytes.as_ptr(), bytes.len() as i64, w, h);
-                0
+                i32::from(less)
             }
             Err(error) => { crate::ok_log!("ok-extract: LIVEFACE draw failed: {error}"); -1 }
         }
@@ -1312,6 +1354,21 @@ mod tests {
         *unsafe { Box::from_raw(out) }
     }
 
+    /// While a colour is dragged a large line is drawn small: the same picture, a side of at most `SMALL`, and the full one is
+    /// what it always was. Reverse: `SMALL` 4096 -- nothing is smaller.
+    #[test]
+    fn a_large_line_is_dragged_small() {
+        let values = Values { skin: [0.5, 1., 1., 1.], ..Values::of(&CardInfo::default()) };
+        let thin = |side: u32| Thin { picture: Picture::Tinted { source: crate::encode_png(&image::RgbaImage::from_pixel(side, side / 2, image::Rgba([200, 100, 50, 80]))).unwrap(), decoded: Default::default() },
+            tint: Tint::Skin, texture: true, color: false, edited: false, by: None, cover: None };
+        let large = thin(4096);
+        let (full, small) = (large.draw(&values, None, None, false).unwrap(), large.draw(&values, None, None, true).unwrap());
+        assert_eq!((full.dimensions(), small.dimensions()), ((4096, 2048), (1024, 512)));
+        assert_eq!((full.get_pixel(9, 9), small.get_pixel(9, 9)), (small.get_pixel(0, 0), full.get_pixel(0, 0)));
+        assert_ne!(full.get_pixel(0, 0).0[0], 200);
+        assert_eq!(thin(1024).draw(&values, None, None, true).unwrap().dimensions(), (1024, 512));
+    }
+
     /// Every key names one field of its own. Reverse: read `paintLayout`'s layer as its axis -- two keys share a field.
     #[test]
     fn every_key_moves_its_own_value() {
@@ -1386,7 +1443,7 @@ mod tests {
                 }
                 live.store(&mut shown, None);
                 for at in 0..live.parts().len() {
-                    if live.part(at).unwrap().thin.as_ref().is_some_and(|t| t.texture) { let png = crate::encode_png(&live.draw_thin(at).unwrap()).unwrap(); live.store_thin(&mut shown, at, &png); }
+                    if live.part(at).unwrap().thin.as_ref().is_some_and(|t| t.texture) { let png = crate::encode_png(&live.draw_thin(at, false).unwrap()).unwrap(); live.store_thin(&mut shown, at, &png); }
                 }
                 let mine = shown.parts.iter().find(|p| is_face(p)).unwrap().source_material.clone().unwrap();
                 for (name, _, colour) in live.values.lock().unwrap().material() {
@@ -1516,7 +1573,7 @@ mod tests {
                     let composed = live.recipe().map(|_| crate::encode_png(&live.draw().unwrap()).unwrap());
                     live.store(&mut mine, composed.as_deref());
                     for at in 0..live.parts().len() {
-                        if matches!(live.sort(at), 2 | 3 | 5) { let png = crate::encode_png(&live.draw_thin(at).unwrap()).unwrap(); live.store_thin(&mut mine, at, &png); }
+                        if matches!(live.sort(at), 2 | 3 | 5) { let png = crate::encode_png(&live.draw_thin(at, false).unwrap()).unwrap(); live.store_thin(&mut mine, at, &png); }
                     }
                     let pixels = |b: Option<&[u8]>| b.and_then(|b| crate::teximg::load_from_memory(b).ok()).map(|i| i.into_rgba8());
                     let of = |s: &OkSession| -> Vec<crate::session::SessionPart> { s.parts.iter().filter(|a| is_face(a) || a.role == "head" && Tint::of(&a.name).is_some()).cloned().collect() };
@@ -1622,7 +1679,7 @@ mod tests {
                 let mut mine = open_like(&session);
                 let composed = live.recipe().map(|_| crate::encode_png(&live.draw().unwrap()).unwrap());
                 live.store(&mut mine, composed.as_deref());
-                for at in 0..live.parts().len() { if matches!(live.sort(at), 2 | 3 | 5) { let png = crate::encode_png(&live.draw_thin(at).unwrap()).unwrap(); live.store_thin(&mut mine, at, &png); } }
+                for at in 0..live.parts().len() { if matches!(live.sort(at), 2 | 3 | 5) { let png = crate::encode_png(&live.draw_thin(at, false).unwrap()).unwrap(); live.store_thin(&mut mine, at, &png); } }
                 let pixels = |b: Option<&[u8]>| b.and_then(|b| crate::teximg::load_from_memory(b).ok()).map(|i| i.into_rgba8());
                 for part in live.parts() {
                     let a = &mine.parts[part.index];
@@ -1695,7 +1752,7 @@ mod tests {
                 let mut mine = open_like(&session);
                 let composed = live.recipe().map(|_| crate::encode_png(&live.draw().unwrap()).unwrap());
                 live.store(&mut mine, composed.as_deref());
-                for at in 0..live.parts().len() { if matches!(live.sort(at), 2 | 3 | 5) { let t = std::time::Instant::now(); let drawn = live.draw_thin(at).unwrap(); println!("EYES draw {} {:.1} ms", live.part(at).unwrap().name, t.elapsed().as_secs_f64() * 1000.); let png = crate::encode_png(&drawn).unwrap(); live.store_thin(&mut mine, at, &png); } }
+                for at in 0..live.parts().len() { if matches!(live.sort(at), 2 | 3 | 5) { let t = std::time::Instant::now(); let drawn = live.draw_thin(at, false).unwrap(); println!("EYES draw {} {:.1} ms", live.part(at).unwrap().name, t.elapsed().as_secs_f64() * 1000.); let png = crate::encode_png(&drawn).unwrap(); live.store_thin(&mut mine, at, &png); } }
                 let pixels = |b: Option<&[u8]>| b.and_then(|b| crate::teximg::load_from_memory(b).ok()).map(|i| i.into_rgba8());
                 if let Some(dir) = std::env::var_os("OK_LIVE_DUMP") {
                     for p in again.parts.iter().filter(|p| crate::clothes_texture::ksox_line_kind(&p.name).is_some()) {
@@ -1740,7 +1797,7 @@ mod tests {
                 let brow = Thin { picture: Picture::Tinted { source: source.clone(), decoded: Default::default() }, tint: Tint::Eyebrow, texture: true, color: false, edited: false, by: None, cover: None };
                 let (iris, values, say) = (if at % 3 == 0 { iris.clone() } else { Arc::new(brow) }, values.clone(), say.clone());
                 std::thread::spawn(move || {
-                    let draw = || iris.draw(&values, None, None).map(|_| ());
+                    let draw = || iris.draw(&values, None, None, false).map(|_| ());
                     let _ = say.send(if reverse { step(draw) } else { draw() });
                 });
             }
