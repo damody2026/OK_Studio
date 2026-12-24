@@ -14,8 +14,8 @@ use std::sync::Mutex;
 static ON: AtomicBool = AtomicBool::new(false);
 /// ok.ClothGpu 2: the push and the jiggle worked out on the GPU too (ClothCover.usf); 1 only the moves added there.
 static GPU: AtomicBool = AtomicBool::new(false);
-/// Per session: the garments the cover and the jiggle would draw from CPU vertices ([cover, jiggle]).
-static WANTED: Mutex<Option<HashMap<usize, [Vec<usize>; 2]>>> = Mutex::new(None);
+/// Per session: the garments the cover, the jiggle and the squeeze would draw from CPU vertices ([cover, jiggle, squeeze]).
+static WANTED: Mutex<Option<HashMap<usize, [Vec<usize>; 3]>>> = Mutex::new(None);
 /// Per (session, part): this pose's moves.
 static MOVES: Mutex<Option<HashMap<(usize, usize), Vec<(u32, [f32; 3])>>>> = Mutex::new(None);
 
@@ -103,14 +103,14 @@ pub fn set_mode(mode: i32) { ON.store(mode >= 1, Ordering::Relaxed);GPU.store(mo
 pub fn on_gpu() -> bool { on() && GPU.load(Ordering::Relaxed) }
 pub fn on() -> bool { ON.load(Ordering::Relaxed) }
 
-/// The parts one of them (0 cover, 1 jiggle) would put on the CPU route now.
+/// The parts one of them (0 cover, 1 jiggle, 2 squeeze: her pressed skin's garments) would put on the CPU route now.
 pub fn note(session: usize, kind: usize, parts: &[usize]) {
     let mut w = WANTED.lock().unwrap();
     let e = w.get_or_insert_with(HashMap::new).entry(session).or_default();
     if e[kind] != parts { e[kind] = parts.to_vec(); }
 }
 pub fn wants(session: usize, part: usize) -> bool {
-    on() && WANTED.lock().unwrap().as_ref().and_then(|w| w.get(&session)).is_some_and(|e| e[0].contains(&part) || e[1].contains(&part))
+    on() && WANTED.lock().unwrap().as_ref().and_then(|w| w.get(&session)).is_some_and(|e| e[0].contains(&part) || e[1].contains(&part) || e[2].contains(&part))
 }
 pub fn put(session: usize, part: usize, moves: Vec<(u32, [f32; 3])>) {
     MOVES.lock().unwrap().get_or_insert_with(HashMap::new).insert((session, part), moves);
@@ -172,6 +172,8 @@ pub fn field(session: usize) -> Option<std::sync::Arc<Vec<u32>>> { FIELD.lock().
 /// Whether a garment can be done on the GPU this frame: the maps the field needs are found (else the CPU route this once,
 /// which finds them). Some(revision) when it can.
 pub fn gpu_ready(session: usize, index: usize, part: &crate::session::SessionPart, follows_any: bool) -> Option<u32> {
+    // Over her pressed skin (squeeze): the GPU's push and jiggle know nothing of the press, the CPU route does it.
+    if crate::squeeze::follows(session, index, part) { return None; }
     let cover_map = crate::belly_bulge::gpu_has_follow_map(part);
     // Asked every frame: only whether the jiggle map is there (writing it out cost ~1 ms a frame over her garments).
     let jiggle_map = crate::thigh_jiggle::gpu_has_map(session, index, part.rest_positions.len());
