@@ -991,11 +991,11 @@ typedef struct OkSqueezeStats {
     float    tangent_mean_m;         /* how far the held skin is dragged along with a sliding collider: the mean over contact_verts */
     float    tangent_max_m;          /* and the most */
     uint32_t slipping_verts;         /* held vertices dragged as far as the friction holds, the collider sliding on over them */
-    uint32_t cloth_parts;            /* her garments on her body skeleton lying over her pressed skin (looked at when she is first pressed) */
+    uint32_t cloth_parts;            /* her garments lying over her pressed skin, on her body skeleton or with a rig of their own (looked at when she is first pressed) */
     uint32_t cloth_moved_verts;      /* their vertices moved with her skin now (ok_squeeze_cloth hands them out) */
-    uint32_t cloth_unfollowed_parts; /* her garments that cannot follow yet: those with a rig of their own */
-    uint32_t cloth_poke_verts;       /* skin vertices standing out past the cloth lying on them, now */
-    uint32_t cloth_poke_rest;        /* the same with nothing pressed: cloth_poke_verts may not be above it */
+    uint32_t cloth_unfollowed_parts; /* her garments with a rig of their own not yet looked at (their solve has not run since she was pressed) */
+    uint32_t cloth_poke_verts;       /* skin vertices the press put through the cloth tied to them: 0.5 mm further out past it than unpressed. To be 0 */
+    uint32_t cloth_poke_rest;        /* skin vertices past the cloth tied to them with nothing pressed, a plain count (hundreds on a dressed card: not a fault) */
     float    cloth_ms;               /* the clothes' share of solve_ms */
 } OkSqueezeStats;
 
@@ -1011,6 +1011,10 @@ int32_t ok_squeeze_solve(OkSession* s,float dt,int32_t* out_part,uint32_t* out_i
    mesh's own space, 3 floats), for her garments on her body skeleton lying within 4 cm of her pressed skin. Each takes the
    moves of the skin under it, in or out. Returns the count (0: clear the garments' sets), -1 bad input. */
 int32_t ok_squeeze_cloth(OkSession* s,uint32_t* out_part,uint32_t* out_idx,float* out_d,uint32_t max);
+/* Her garments with their own rig that follow her pressed skin now: up to max session part indices. Their vertices are
+   moved in the session's own garment solve (the next pose frame after an ok_squeeze_solve), so they are to be drawn from
+   it, not from a palette alone. Returns the count (0 when nothing is pressed), -1 bad input. */
+int32_t ok_squeeze_cloth_own(OkSession* s,uint32_t* out_part,uint32_t max);
 /* The last solve's numbers. Returns 1, -1 bad input (struct_size too small). */
 int32_t ok_squeeze_stats(OkSession* s,OkSqueezeStats* out);
 /* Where a region is in the pose the session holds now, no colliders needed: out9 = its apex (the vertex furthest out

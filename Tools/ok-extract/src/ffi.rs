@@ -454,6 +454,17 @@ pub unsafe extern "C" fn ok_squeeze_cloth(s:*mut OkSession,out_part:*mut u32,out
     k as i32
 }
 #[no_mangle]
+pub unsafe extern "C" fn ok_squeeze_cloth_own(s:*mut OkSession,out_part:*mut u32,max:u32)->i32 {
+    // Her garments with their own rig that follow her pressed skin now (squeeze::own_parts): session parts, to be drawn
+    // from what the session's garment solve works out (as ok_thigh_jiggle_cloth's 0xFFFFFFFF rows). Writes up to max;
+    // returns how many there are, -1 bad input.
+    let Some(s)=sess_ref(s) else{return -1;};
+    if out_part.is_null() {return -1;}
+    let parts=crate::squeeze::own_parts(s);
+    for (k,p) in parts.iter().enumerate() {if k<max as usize{*out_part.add(k)=*p as u32;}}
+    parts.len() as i32
+}
+#[no_mangle]
 pub unsafe extern "C" fn ok_squeeze_stats(s:*mut OkSession,out:*mut crate::squeeze::OkSqueezeStats)->i32 {
     let size=std::mem::size_of::<crate::squeeze::OkSqueezeStats>() as u32;
     let Some(s)=sess_ref(s) else{return -1;};

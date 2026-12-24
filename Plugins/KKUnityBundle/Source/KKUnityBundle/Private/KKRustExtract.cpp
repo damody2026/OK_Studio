@@ -505,6 +505,12 @@ int32 FOkSession::SqueezeCloth(TArray<int32>& OutParts,TArray<uint32>& OutIndice
 	for(int32 I=0;I<N;++I){OutParts.Add(int32(Parts[I]));OutDeltas.Add(FVector3f(D[I*3],D[I*3+1],D[I*3+2]));}
 	return N;
 }
+void FOkSession::SqueezeClothOwn(TArray<int32>& OutParts) const
+{
+	OutParts.Reset();if(!Handle)return;
+	uint32 Parts[256];const int32 N=FMath::Min(ok_squeeze_cloth_own(Handle,Parts,256u),256);
+	for(int32 I=0;I<N;++I)OutParts.Add(int32(Parts[I]));
+}
 bool FOkSession::SqueezeProbe(int32 Region,FVector& OutApex,FVector& OutAxis,float& OutRadius,float& OutDepth) const
 {
 	float O[9]={};if(!Handle||ok_squeeze_probe(Handle,Region,O)!=1)return false;

@@ -317,10 +317,14 @@ local function one(card)
     clear(); frames(6)
     place(0.03, 0); frames(10)
     local on = stats()
-    if on then note(("clothes: %d over her bust on her body skeleton, %d with a rig of their own; %d vertices moved in %.2f ms; skin past its cloth %d (unpressed %d)"):format(on.cloth_parts, on.cloth_unfollowed_parts, on.cloth_moved_verts, on.cloth_ms, on.cloth_poke_verts, on.cloth_poke_rest)) end
+    if on then note(("clothes: %d over her bust, %d left out; %d vertices moved in %.2f ms; skin the press put through its cloth %d (plain count unpressed %d)"):format(on.cloth_parts, on.cloth_unfollowed_parts, on.cloth_moved_verts, on.cloth_ms, on.cloth_poke_verts, on.cloth_poke_rest)) end
+    check(on and on.cloth_parts > 0, name .. " clothes: some garment lies over her bust", on and ("%d"):format(on.cloth_parts))
     if on and on.cloth_parts > 0 then
       check(on.cloth_moved_verts > 0 and on.cloth_shown >= 1 and on.cloth_shown <= on.cloth_parts, name .. " clothes: they go along with her pressed skin, and are drawn", ("%d vertices, %d of %d garments"):format(on.cloth_moved_verts, on.cloth_shown, on.cloth_parts))
-      check(on.cloth_poke_verts <= on.cloth_poke_rest, name .. " clothes: no more of her skin stands out past its cloth than unpressed", ("%d, unpressed %d"):format(on.cloth_poke_verts, on.cloth_poke_rest))
+      check(on.cloth_unfollowed_parts == 0, name .. " clothes: none of her garments is left out", ("%d left out"):format(on.cloth_unfollowed_parts))
+      -- (Not the plain count of skin vertices past the cloth tied to them: that is in the hundreds with nothing pressed,
+      -- and was 493 -> 502 while 36 vertices really came through. What the press itself did: 0.5 mm further out than unpressed.)
+      check(on.cloth_poke_verts == 0, name .. " clothes: the press puts none of her skin through her cloth", ("%d vertices"):format(on.cloth_poke_verts))
       check(on.cloth_ms <= 1.0, name .. " clothes: within 1 ms", ("%.2f ms"):format(on.cloth_ms))
       check(math.abs(on.max_depth_m - 0.03) <= 0.001 and on.residual_depth_m <= 0.0005, name .. " clothes: the press on her skin is as it was")
       -- The other way round: told not to, the same press moves none of them.
@@ -331,8 +335,6 @@ local function one(card)
       clear(); frames(10)
       local gone = stats()
       check(gone and gone.cloth_moved_verts == 0 and gone.cloth_shown == 0, name .. " clothes: let go, none is moved or drawn any more")
-    else
-      note(name .. " clothes: no garment on her body skeleton lies over her bust in this outfit: nothing to follow, not judged")
     end
   end
 

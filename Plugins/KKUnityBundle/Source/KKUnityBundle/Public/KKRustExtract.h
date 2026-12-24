@@ -468,6 +468,8 @@ public:
 	bool SqueezeProbe(int32 Region,FVector& OutApex,FVector& OutAxis,float& OutRadius,float& OutDepth) const;
 	// Her clothes' share of the last SqueezeSolve: garment part, vertex, move in the garment mesh's own space. Their count.
 	int32 SqueezeCloth(TArray<int32>& OutParts,TArray<uint32>& OutIndices,TArray<FVector3f>& OutDeltas) const;
+	// Her garments with their own rig that follow her pressed skin now (moved in the session's garment solve).
+	void SqueezeClothOwn(TArray<int32>& OutParts) const;
 	// Her clothes' share of the jiggle now (ok_thigh_jiggle_cloth): the garments with their own rig to draw from their CPU
 	// vertices, and per vertex of her garments on her body skeleton (part, vertex, move in the mesh's own space).
 	bool ThighJiggleCloth(TArray<int32>& OutCpuParts,TArray<int32>& OutParts,TArray<uint32>& OutIndices,TArray<FVector3f>& OutDeltas) const;

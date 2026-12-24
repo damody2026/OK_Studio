@@ -9265,7 +9265,7 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOkPrivateGpuGates(TEXT("
     if(!C)Why.Add(TEXT("not affine"));if(P.bSlotAttached)Why.Add(TEXT("slot"));if(P.bFaceSphereNormals)Why.Add(TEXT("face normals"));
     if(P.SessionIndex==INDEX_NONE)Why.Add(TEXT("no session part"));else if(A->Session.MorphCount(P.SessionIndex)!=0)Why.Add(FString::Printf(TEXT("morphs %d"),A->Session.MorphCount(P.SessionIndex)));
     if(A->Session.ClothPxPart(P.SessionIndex))Why.Add(TEXT("physx cloth"));
-    if(A->CpuSkinnedParts.Contains(P.SessionIndex))Why.Add(TEXT("cpu skinned (cover)"));if(A->JiggleCpuParts.Contains(P.SessionIndex))Why.Add(TEXT("jiggle"));
+    if(A->CpuSkinnedParts.Contains(P.SessionIndex))Why.Add(TEXT("cpu skinned (cover)"));if(A->JiggleCpuParts.Contains(P.SessionIndex))Why.Add(TEXT("jiggle"));if(A->SqueezeCpuParts.Contains(P.SessionIndex))Why.Add(TEXT("squeeze"));
     if(C&&(!C->SceneProxy||!C->UsesAnimatedStreams()))Why.Add(TEXT("no proxy/streams"));if(C&&C->GetCollisionEnabled()!=ECollisionEnabled::NoCollision)Why.Add(TEXT("collision"));
     const bool bOn=P.PrivateGpuDisplay.IsValid();(bOn?Gpu:Cpu)++;
     Out.Logf(TEXT("  part %d %s %s verts=%d gpu=%d %s"),P.SessionIndex,*P.Role,*P.Comp->GetName(),C&&C->GetNumSections()?C->GetProcMeshSection(0)->ProcVertexBuffer.Num():0,bOn,*FString::Join(Why,TEXT(",")));}
@@ -9288,7 +9288,7 @@ bool AKKPreviewActor::UpdatePrivateGpuDisplay(FKKLoadedPart& Part,bool AllowPrep
  };
  bool bGated;{TRACE_CPUPROFILER_EVENT_SCOPE(KK_PrivateGpuGate);
  // ok.ClothGpu: the garments the push or the jiggle moves stay on this route, their moves added by the GPU (cloth_gpu).
- bGated=!CVarOkPrivateGpuStreams.GetValueOnGameThread()||!bUsePrivateGpuPlayback||!Component||!Part.bRuntimeAccessory||Part.bSlotAttached||Part.bFaceSphereNormals||Part.SessionIndex==INDEX_NONE||Session.MorphCount(Part.SessionIndex)!=0||(!OKClothGpuOn()&&(CpuSkinnedParts.Contains(Part.SessionIndex)||JiggleCpuParts.Contains(Part.SessionIndex)))||(OKClothPxMode()>0&&Session.ClothPxPart(Part.SessionIndex));}
+ bGated=!CVarOkPrivateGpuStreams.GetValueOnGameThread()||!bUsePrivateGpuPlayback||!Component||!Part.bRuntimeAccessory||Part.bSlotAttached||Part.bFaceSphereNormals||Part.SessionIndex==INDEX_NONE||Session.MorphCount(Part.SessionIndex)!=0||(!OKClothGpuOn()&&(CpuSkinnedParts.Contains(Part.SessionIndex)||JiggleCpuParts.Contains(Part.SessionIndex)||SqueezeCpuParts.Contains(Part.SessionIndex)))||(OKClothPxMode()>0&&Session.ClothPxPart(Part.SessionIndex));}
  if(bGated)return Restore(FString(),false);
  if(Part.PrivateGpuDisplay&&Part.PrivateGpuDisplay->Epoch!=Epoch)Restore(FString(),false);
  // No scene proxy (a hidden part: her hair ornament and top halves not shown in this pose): nothing to install, so no
@@ -12366,7 +12366,7 @@ bool AKKPreviewActor::GetSqueezeStats(FOkSqueezeStats& Out) const
     Out=FOkSqueezeStats();Out.bNoBody=bSqueezeNoBody;
     // Off: nothing was solved, whatever the last solve before left in the session.
     if(CVarOkSqueeze.GetValueOnGameThread()!=0&&!Session.SqueezeStats(Out))return false;
-    Out.Colliders=uint32(SqueezeColliders.Num());Out.UploadMs=SqueezeUploadMs;Out.Uploads=SqueezeUploads;Out.ClothShown=SqueezeClothShown.Num();Out.bSetShown=SqueezeSetShown();return true;
+    Out.Colliders=uint32(SqueezeColliders.Num());Out.UploadMs=SqueezeUploadMs;Out.Uploads=SqueezeUploads;Out.ClothShown=SqueezeClothShown.Num()+SqueezeCpuParts.Num();Out.bSetShown=SqueezeSetShown();return true;
 }
 void AKKPreviewActor::ClearSqueeze()
 {
@@ -12374,11 +12374,18 @@ void AKKPreviewActor::ClearSqueeze()
     SqueezePart=INDEX_NONE;
     for(int32 Garment:SqueezeClothShown)SetPartWrapDeltas(Garment,{},{},{},GOkSqueezeSet);
     SqueezeClothShown.Reset();
+    // Her garments with their own rig go back to where their solve puts them: one more pose.
+    if(!SqueezeCpuParts.IsEmpty()){SqueezeCpuParts.Reset();bHeadLookPoseDirty=true;}
 }
 // Her clothes over her pressed skin, as the last solve moved them: a set each garment, taken away from the ones it left.
 void AKKPreviewActor::UpdateSqueezeCloth()
 {
     TArray<int32> Garments;TArray<uint32> Indices;TArray<FVector3f> Moves;
+    // Those with their own rig are moved where they are worked out, in the session's garment solve: they are drawn from it
+    // (not from a palette alone), and a still pose is solved once more for each change of the press.
+    {TArray<int32> Own;Session.SqueezeClothOwn(Own);TSet<int32> Now(Own);
+     if(!Now.IsEmpty()||!SqueezeCpuParts.IsEmpty())bHeadLookPoseDirty=true;
+     SqueezeCpuParts=MoveTemp(Now);}
     Session.SqueezeCloth(Garments,Indices,Moves);
     TMap<int32,TPair<TArray<uint32>,TArray<FVector3f>>> ByPart;
     for(int32 I=0;I<Garments.Num();++I){auto& P=ByPart.FindOrAdd(Garments[I]);P.Key.Add(Indices[I]);P.Value.Add(Moves[I]);}
@@ -12414,7 +12421,10 @@ void AKKPreviewActor::SolveSqueeze(float DeltaSeconds,bool bDraw)
     if(!bDraw)return;
     if(Num<=0||Part==INDEX_NONE){ClearSqueeze();SqueezeRevision=Revision;return;}
     // The same moves are drawn already. Her body's renderers may have been made again since: then they are not.
-    if(Revision==SqueezeRevision&&Part==SqueezePart&&SqueezeSetShown())return;
+    // (Her garments first taken for following and found to lie nowhere near the press are let back to their own route.)
+    if(Revision==SqueezeRevision&&Part==SqueezePart&&SqueezeSetShown()){
+        if(!SqueezeCpuParts.IsEmpty()){TArray<int32> Own;Session.SqueezeClothOwn(Own);if(Own.Num()!=SqueezeCpuParts.Num())SqueezeCpuParts=TSet<int32>(Own);}
+        return;}
     if(Part!=SqueezePart)ClearSqueeze();
     const double Begin=FPlatformTime::Seconds();
     if(SetPartWrapDeltas(Part,Indices,Moves,Turns,GOkSqueezeSet)){SqueezePart=Part;++SqueezeUploads;}

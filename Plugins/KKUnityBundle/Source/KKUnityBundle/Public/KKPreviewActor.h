@@ -1023,6 +1023,8 @@ public:
 	float SqueezeSoftnessSent=1.f,SqueezeFrictionSent=0.f;
 	// Her garments whose moves under the press are drawn (UpdateSqueezeCloth).
 	TSet<int32> SqueezeClothShown;
+	// Her garments with their own rig over her pressed skin: drawn from the session's garment solve (as JiggleCpuParts).
+	TSet<int32> SqueezeCpuParts;
 	void UpdateSqueezeCloth();
 	int32 SqueezePart=INDEX_NONE,SqueezeUploads=0;
 	float SqueezeUploadMs=0.f;
