@@ -1,0 +1,128 @@
+# 游戏本体支持 VR：现况、接口与分工
+
+使用者 2026-12-24：「新增遊戲本體對vr的支援」。
+
+## 结论
+
+1. **可以做，走 OpenXR。** 三棵树用的引擎都已经编好 OpenXR 外挂，不必改引擎。
+2. **启用 OpenXR 外挂有一个陷阱。** 引擎选显卡时就会问 OpenXR，这会叫起机器上的头显运行时；没戴头显、加了 `-nohmd` 也一样。所以共用基础是一个很早加载的外挂 `OKVR`：没带 `-OKVR` 时，它在选显卡之前把 OpenXR 摘掉，其余什么都不做。
+3. **一次画两眼（instanced stereo）是必要条件。** 瓶颈在 render thread，逐眼画等于翻倍。它要换一套着色器，所以只在 `-OKVR` 时打开。打包版要在 cook 时就决定，见「打包」。
+4. **没有头显也能测。** `-OKVR=fake` 在窗口里并排画左右眼，头和手的姿势由 `ok.VR` 给，不碰任何运行时。
+5. **真头显还没试过。** 手柄按键、延迟、舒适度只能由使用者戴上去确认。
+
+## 一、现况（只读调查，原始码以 F 树与 `F:\UE5.8` 为准）
+
+### 引擎与机器
+
+| 项目 | 结果 |
+|---|---|
+| OpenXR 外挂 | `Engine/Plugins/Runtime/OpenXR`，编辑器版 DLL 已编好；预设不启用（`OpenXR.uplugin:13`）。D、E 盘的引擎也有 |
+| SteamVR 外挂 | 这版引擎没有。SteamVR 经它自己的 OpenXR 运行时使用 |
+| 叫起运行时的地方 | `WindowsD3D12Device.cpp:838` 问显卡 → `OpenXRHMDModule.cpp:170` → `InitInstance`（`:692`）。`-nohmd` 只挡 `LaunchEngineLoop.cpp:7073` 与 `UnrealEngine.cpp:4594`，挡不住这里 |
+| 假立体 | `-emulatestereo`（`UnrealEngine.cpp:4588`），固定瞳距与视角，自己不会动 |
+| 一次画两眼 | `vr.InstancedStereo`（`SceneRendering.cpp:371`、`StereoRenderUtils.cpp:64`），专案目前没开 |
+| 反锯齿 | TAA（`DefaultEngine.ini:25`）。VR 里转头会糊，换法还没查 |
+
+这台机器（只读登录表与档案，没有启动任何运行时）：装了 Pimax 与 SteamVR，OpenXR 目前指向 Pimax（`C:\Program Files\Pimax\Runtime\PiOpenXR_64.json`）；装置清单里没有接上的头显。
+
+### 各模式怎么决定视角
+
+读卡器、1 对 1、街区、Studio 都是 `-game` 的不同 GameMode，各自摆一台相机，再 `SetViewTarget`（`KKPreviewActor.cpp:13460`、`OKInteractionMode.cpp:653`、`OKStreetSocialScene.cpp:1100`、`OKStudioGame.cpp:199`）。读卡器还会每帧抢回视角。
+
+所以共用基础不加新相机、不抢视角，而是在引擎问「从哪里看」的最后一步（`LocalPlayer.cpp:730` 的 `SetupViewPoint`）换成头的位置。各场景的相机照旧运作。
+
+### UI
+
+| 种类 | 用在哪里 | VR 里 |
+|---|---|---|
+| Slate（贴在 viewport） | 街区整层、Studio 面板、1 对 1 的一部分 | 头显里看不到；直接装进 `AOKVRPanel` |
+| UMG | 读卡器旧介面、1 对 1 | `TakeWidget()` 后同上 |
+| DreamGUI | 读卡器 classic、swiss 等 | 自己的绘制，会分左右眼画（`DreamUIRenderer.cpp:1311`），但贴在画面上没有深度。它支持画到贴图与世界空间（`DreamCanvas.h:20`），要换画布模式 |
+
+### 角色与材质
+
+- **补画 pass**：着色器已分左右眼（`SourceMaterialMesh.usf:11`、`:31`），C++ 这边自己设单一画面范围（`OKSourceMaterialMesh.cpp` 的 `SetViewport`）。只有街区与人群走这条，读卡器不走。要实际跑假立体才知道右眼对不对。
+- **卡通光跟着头转**：`_WorldSpaceLightPos0` 取自 `ResolvedView.ViewForward`，共八处：`KKNativeSkin.cpp:72`、`KKForgeOpaque.cpp:176`、`KKForgeAlpha.cpp:199`、`KKForgeItem.cpp:174`、`KKMainItemPlus.cpp:176`、`KKMainOpaquePlus.cpp:188`、`KKPreviewActor.cpp:2009`、`KKPreviewActor.cpp:4342`。
+
+### 原作的 VR
+
+详见 C 组调查（`KoikatsuSunshine_VR_Data`）。它是独立的执行档，只有标题、自由模式选单与摆好的场景。可借用：大选单叫出时定位、之后不跟头；重新置中；手柄上的面板；拖动世界（适合摆好的场景）。`abdata/vr` 只有选角与场景资料，没有走路或对话的做法。
+
+## 二、共用接口（`Plugins/OKVR`）
+
+| 启动参数 | 作用 |
+|---|---|
+| 没有 | 和以前一样。OpenXR 从引擎的登记表摘掉，运行时不会被加载 |
+| `-OKVR` | 真头显 |
+| `-OKVR=fake` | 假立体，运行时同样不会被加载 |
+| `-OKVREyesApart` | 逐眼各画一次，只供量测对照 |
+
+`Plugins/OKVR/Source/OKVR/Public/OKVR.h` 与 `OKVRPanel.h` 的用法（模块名 `OKVR`，`OpenKoikatsu.Build.cs` 由 F 加好）：
+
+| 要什么 | 用哪个 |
+|---|---|
+| 现在是不是 VR | `OKVR::Active()` |
+| 窗口不在前面也收输入 | `OKVR::HasFocus(窗口在前面)` |
+| 人站在哪里 | `StandAt(地板, 朝向)`；没叫过就跟着场景的相机（`FollowCamera`） |
+| 分段转身、重新置中 | `TurnBy(度)`、`Recenter()` |
+| 头与手（世界坐标，cm） | `Head()`、`Hand(哪只, 输出)`；手的 X 轴是指的方向 |
+| 按键 | `Down`、`Pressed`、`Released`、`Squeeze`、`Stick`。左手的 A、B 是 X、Y |
+| 卡通光的方向 | `LightForward(相机朝向)`；平面时原样还回来，VR 时两眼同一个、慢慢跟 |
+| 淡出淡入、边缘变暗 | `Fade(到多少, 几秒)`、`Vignette(0..1)` |
+| 世界里的面板 | `AOKVRPanel::Open(世界, 任何 SWidget, 像素大小, 宽几 cm)`，再 `PlaceInFront`、`FollowBeyond(度)` 或 `HoldIn(手, 偏移)` |
+
+- **比例**：1 cm 对 1 cm，和角色一致；`StandAt` 之后，人的身高就是真实身高。
+- **面板的点击**：每只手是 Slate 的一个虚拟使用者（`UWidgetInteractionComponent`），扳机是左键，摇杆上下是滚轮。系统鼠标与键盘焦点都不动。没有用 `OKSlateInput::PointAt`，因为它点的是游戏窗口的像素，世界里的面板不在窗口上。
+- **帧序**：头与手在世界开始更新之前读入，所有场景同一帧看到同一份；「刚按下」只出现一帧。
+- **手柄对应**：先给 Touch 与 Index 两种，其他手柄靠运行时自己转换。**没有实机试过。**
+
+## 三、没有头显怎么测
+
+经 MCP 的 `ui_exec`：
+
+| 指令 | 作用 |
+|---|---|
+| `ok.VR` | 印出 JSON：头、手、按键、指到面板的哪个像素、运行时有没有被碰到（`openxr_reachable`） |
+| `ok.VR head X Y Z [俯仰 偏航 翻滚]` | 头的姿势，房间坐标，cm |
+| `ok.VR hand left\|right X Y Z [...]`、`hand right lost` | 手的姿势、追踪不到 |
+| `ok.VR aim right X Y Z` | 手转向世界里的一点 |
+| `ok.VR point right 像素X 像素Y` | 手指向最新那块面板的像素 |
+| `ok.VR button right trigger 1`、`ok.VR stick left 0 1` | 按键与摇杆 |
+| `ok.VR stand / follow / turn / recenter / fade / vignette` | 同接口 |
+| `ok.VR panel`、`ok.VR panel 0` | 开、关一块试验面板，印出按了几次、滑杆在哪 |
+
+左右眼图用 `ui_screenshot`，左半是左眼，右半是右眼。
+
+## 四、分工
+
+| 组 | 做什么 | 只改 |
+|---|---|---|
+| F | 共用基础、读卡器、Studio | `Plugins/OKVR`、`.uproject`、读卡器与 Studio |
+| C | 街区：第一人称、瞬移、舒适度、效能、手机与对话面板 | 街区自己的档 |
+| E | 1 对 1：视角、手柄当手、面板 | 1 对 1 自己的档 |
+
+共用基础缺什么请提出来，由 F 改；C、E 的场景以 `OKVR::Active()` 分支，没带 `-OKVR` 时行为不能变。
+
+## 五、打包
+
+开了一次画两眼，着色器要另一套，打包版只带 cook 当时的那一套。所以打包版的 `-OKVR` 有两个选择，还没定：
+
+- 整个专案改成 cook 时就开：一份包两用，平面模式的代价要先量。
+- 另外 cook 一份 VR 包：平面版完全不变，包多一份。
+
+在那之前，VR 只在开发版（编辑器执行档 `-game`）可用。
+
+## 六、还没做
+
+| 项目 | 说明 |
+|---|---|
+| 卡通光固定方向 | 接口 `LightForward` 已有，街区的显示光可以先用；八处材质还没接上 |
+| 读卡器、Studio 的面板 | DreamGUI 换画布模式，或画到贴图再放上面板 |
+| 补画 pass 的右眼 | 街区用假立体实跑 |
+| 立体的代价 | 见下 |
+| 头部延迟补偿 | 目前用 game thread 读到的姿势，没有在送画面前再修正一次 |
+| 弹出式选单 | 面板里的下拉选单还没试 |
+
+## 七、量到的数字
+
+（量测后补）
