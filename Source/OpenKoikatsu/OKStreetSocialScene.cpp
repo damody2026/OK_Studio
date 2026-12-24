@@ -45,6 +45,10 @@ extern "C" __declspec(dllimport) void __stdcall DisableProcessWindowsGhosting(vo
 #include "Policies/CondensedJsonPrintPolicy.h"
 #include "OKStreetSocialPlaces.h"
 #include "Components/PlanarReflectionComponent.h"
+#include "OKVR.h"
+#include "OKVRPanel.h"
+#include "OKStreetSocialVR.h"
+#include "Components/LineBatchComponent.h"
 #include "Engine/PlanarReflection.h"
 #include "Components/LocalLightComponent.h"
 #include "CityEnvironmentController.h"
@@ -3037,7 +3041,8 @@ void AOKStreetSocialScene::EndTalk(){
 }
 
 void AOKStreetSocialScene::ApplyMouseMode(bool Focused){
- if(!State||!GEngine||!GEngine->GameViewport)return;auto& S=*State;
+ if(!State||!GEngine||!GEngine->GameViewport||OKVR::Active())return; // in VR the hands point; the mouse stays the desktop's
+ auto& S=*State;
  auto* PC=GetWorld()->GetFirstPlayerController();if(!PC)return;
  // The mouse is only taken (captured, locked, centred) while the game window is the foreground window: launched behind
  // another window, alt-tabbed away, or driven through the control channel from elsewhere, it stays free.
@@ -3799,6 +3804,7 @@ static void OKStreetSubjectsInView(AOKStreetSocialScene* Scene,const FOKStreetSc
 #include "OKStreetSocialControl.inl"
 #include "OKStreetSocialClinic.inl"
 #include "OKStreetSocialWardrobe.inl"
+#include "OKStreetSocialVRScene.inl"
 void AOKStreetSocialScene::BeginPhoto(int32 Character){BeginPair(Character,false);}
 void AOKStreetSocialScene::BeginPair(int32 Character,int32 Kind){
  const bool PhoneUse=Kind==8,Watermelon=Kind==6||Kind==7,FemaleStrikes=Kind==7,Meal=Kind==5,Bath=Kind==9,Read=Kind==10,NoProps=Kind==11,Seated=Kind==1||Bath||NoProps,Drink=Kind==2,Splash=Kind==3||Kind==4,FemaleThrows=Kind==4;
@@ -5131,7 +5137,7 @@ void AOKStreetSocialScene::Tick(float Dt){
  {QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickProfileFrame);
  if((S.SelfTest||FParse::Param(FCommandLine::Get(),TEXT("StreetSocialProfile")))&&S.AllReady&&Now-S.ReadyAt>2&&S.Frame.Num()<10000){if(S.LastWall>0){S.Frame.Add((Now-S.LastWall)*1000);S.Game.Add(FPlatformTime::ToMilliseconds(GGameThreadTime));S.Render.Add(FPlatformTime::ToMilliseconds(GRenderThreadTime));S.Rhi.Add(FPlatformTime::ToMilliseconds(GRHIThreadTime));S.Gpu.Add(FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()));}S.LastWall=Now;}
  }
- const bool Focused=OKControlActive()||(GEngine&&GEngine->GameViewport&&GEngine->GameViewport->Viewport&&GEngine->GameViewport->Viewport->IsForegroundWindow());
+ const bool Focused=OKVR::HasFocus(OKControlActive()||(GEngine&&GEngine->GameViewport&&GEngine->GameViewport->Viewport&&GEngine->GameViewport->Viewport->IsForegroundWindow()));
  const bool FocusChanged=Focused!=S.ViewportFocused;
  // The window coming to the front (or going behind) re-applies the mouse mode too, also when the control channel keeps
  // the game input focused.
@@ -5141,7 +5147,8 @@ void AOKStreetSocialScene::Tick(float Dt){
  const bool Toggle=Focused&&S.MouseToggleRequested;S.MouseToggleRequested=false;
  if(Toggle){S.MouseUI=!S.MouseUI;ApplyMouseMode(true);RefreshUI();}
  const bool GameInput=Focused&&!S.MouseUI&&!S.SelfTest&&!S.RetargetSelfTest;
- if(GameInput&&!FocusChanged&&!Toggle){float X=0,Y=0;PC->GetInputMouseDelta(X,Y);S.Yaw+=X*OKStreetMouseYawSensitivity;S.Pitch=FMath::Clamp(S.Pitch+Y*OKStreetMousePitchSensitivity,-50.f,15.f);}
+ TickVR(Dt,GameInput);
+ if(GameInput&&!FocusChanged&&!Toggle&&!OKStreetVRView()){float X=0,Y=0;PC->GetInputMouseDelta(X,Y);S.Yaw+=X*OKStreetMouseYawSensitivity;S.Pitch=FMath::Clamp(S.Pitch+Y*OKStreetMousePitchSensitivity,-50.f,15.f);}
  // In a scene the wheel rolls the conversation back and forth (TickGalgame), not the street camera.
  if(GameInput&&!GalgameShowsDialogue()&&OKKeyPressed(PC,EKeys::MouseScrollUp))S.Distance=FMath::Max(180.f,S.Distance-35.f);
  if(GameInput&&!GalgameShowsDialogue()&&OKKeyPressed(PC,EKeys::MouseScrollDown))S.Distance=FMath::Min(800.f,S.Distance+35.f);
@@ -5385,7 +5392,7 @@ void AOKStreetSocialScene::Tick(float Dt){
  // while they sat over dessert, her voice went on with nobody in view, 2026-11-12): the view turns back to her.
  {QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickTalkView);
  {const int32 With=S.Target!=INDEX_NONE?S.Target:S.Pair.Partner;
-  if(With!=INDEX_NONE&&S.Agents.IsValidIndex(With-1)&&S.Camera.IsValid()&&S.InspectSlot==INDEX_NONE){
+  if(With!=INDEX_NONE&&S.Agents.IsValidIndex(With-1)&&S.Camera.IsValid()&&S.InspectSlot==INDEX_NONE&&!OKStreetVRView()){
    const FVector Lens=S.Camera->GetActorLocation(),Her=S.Agents[With-1].Position+FVector(0,0,110),To=(Her-Lens).GetSafeNormal2D();
    const FVector Ahead=S.Camera->GetActorForwardVector().GetSafeNormal2D();
    const bool Out=!To.IsNearlyZero()&&FVector::DotProduct(To,Ahead)<FMath::Cos(FMath::DegreesToRadians(35.f));
@@ -5396,7 +5403,8 @@ void AOKStreetSocialScene::Tick(float Dt){
   else S.TalkOutOfViewSince=0;}
  }
  {QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickCamera);
- if(S.Camera.IsValid()){FVector Focus=S.Target!=INDEX_NONE?S.Agents[S.Target-1].Position+FVector(0,0,135):S.Male+FVector(0,0,115);FVector Pivot=S.Target!=INDEX_NONE?(S.Male+S.Agents[S.Target-1].Position)*.5f+FVector(0,0,115):Focus;
+ if(S.Camera.IsValid()&&OKStreetVRView())VRCamera();
+ else if(S.Camera.IsValid()){FVector Focus=S.Target!=INDEX_NONE?S.Agents[S.Target-1].Position+FVector(0,0,135):S.Male+FVector(0,0,115);FVector Pivot=S.Target!=INDEX_NONE?(S.Male+S.Agents[S.Target-1].Position)*.5f+FVector(0,0,115):Focus;
   if((S.Pair.Conversation()||S.Pair.Splash)&&S.Pair.Phase==1){FVector A,B;if((OKGetCrowdRuntimeBonePosition(this,0,TEXT("cm_j_head"),A)||OKGetCrowdRuntimeBonePosition(this,0,TEXT("cf_j_head"),A))&&OKGetCrowdRuntimeBonePosition(this,S.Pair.Partner,TEXT("cf_j_head"),B)&&!A.ContainsNaN()&&!B.ContainsNaN()){Focus=(A+B)*.5f-FVector(0,0,25);Pivot=Focus;}}
   if(S.Pair.Watermelon&&S.Pair.Phase==1){Focus=(S.Male+S.Agents[S.Pair.Partner-1].Position)*.5f+FVector(0,35,80);Pivot=Focus;}
   GalgameWalkFocus(Focus,Pivot); // walking and talking: between him and her (OKStreetSocialGalgame.inl)
@@ -5498,7 +5506,7 @@ void AOKStreetSocialScene::Tick(float Dt){
  // cancelled the outing and she went back to her schedule, twice.
  if(Focused&&!AppEscape&&OKKeyPressed(PC,EKeys::Escape)){if(S.BigMapOpen)ToggleBigMap();else if(S.SleepNap&&S.SleepPhase==2)S.SleepWake=true;else if(S.OutingGirl!=INDEX_NONE&&S.FreeTalkOpen)FreeTalkClose();else if(S.OutingGirl!=INDEX_NONE)CancelOuting(OKT(TEXT("ui.scene.go_cancelled")));else if(S.PrivateGirl!=INDEX_NONE)FinishPrivate();else if((S.NavGirl!=INDEX_NONE||S.NavPointActive)&&S.Target==INDEX_NONE)StopNavigation(OKT(TEXT("ui.scene.nav_cancelled")));else if(S.Pair.Partner!=INDEX_NONE)FinishPhoto();else if(S.Companion!=INDEX_NONE)FarewellCompanion();else if(S.Facility!=INDEX_NONE)FinishFacility();else EndTalk();}
  if(Focused&&S.Pair.Partner!=INDEX_NONE&&OKKeyPressed(PC,EKeys::P))CapturePhoto();
- if(OKStreetWorldTouchAllowed(Focused,S.MouseUI,S.Target!=INDEX_NONE,S.TouchActive,S.WorldTouchPointerBlocked)&&OKKeyPressed(PC,EKeys::LeftMouseButton)){
+ if(!OKStreetVRView()&&OKStreetWorldTouchAllowed(Focused,S.MouseUI,S.Target!=INDEX_NONE,S.TouchActive,S.WorldTouchPointerBlocked)&&OKKeyPressed(PC,EKeys::LeftMouseButton)){
   float MX=0,MY=0;FVector Origin,Ray;
   if(PC->GetMousePosition(MX,MY)&&PC->DeprojectScreenPositionToWorld(MX,MY,Origin,Ray)){
    // A click that touches no part of her skips the scene's line (SkipGalgameLine).
@@ -5593,7 +5601,7 @@ void AOKStreetSocialScene::Tick(float Dt){
  {bool Shown=false;
   if(S.Target==INDEX_NONE&&S.Pair.Partner==INDEX_NONE&&S.Facility==INDEX_NONE&&S.Companion==INDEX_NONE&&!S.UserPaused&&!S.BigMapOpen&&S.App.IsEmpty()&&S.CandidateCount>1&&S.Candidate!=INDEX_NONE&&S.Overlay.IsValid()){
    FVector Head;FVector2D Px;int32 W=0,H=0;PC->GetViewportSize(W,H);const FVector2D Local=S.Overlay->GetCachedGeometry().GetLocalSize();
-   if(W>0&&Local.X>0&&OKGetCrowdRuntimeBonePosition(this,S.Candidate,TEXT("cf_j_head"),Head)&&!Head.ContainsNaN()&&PC->ProjectWorldLocationToScreen(Head+FVector(0,0,30),Px,true)){S.TalkMarkerAt=Px*(Local.X/W);Shown=true;}}
+   if(W>0&&Local.X>0&&OKGetCrowdRuntimeBonePosition(this,S.Candidate,TEXT("cf_j_head"),Head)&&!Head.ContainsNaN()&&!VRTalkMarker(Head)&&PC->ProjectWorldLocationToScreen(Head+FVector(0,0,30),Px,true)){S.TalkMarkerAt=Px*(Local.X/W);Shown=true;}}
   S.TalkMarkerShown=Shown;}
  }
  if(S.Target==INDEX_NONE&&S.Pair.Partner==INDEX_NONE&&NearestPickup!=INDEX_NONE){if(const auto* T=S.CollectedTopics.Find(S.PickupTopics[NearestPickup])){const FString Hint=OKT(TEXT("ui.scene.auto_pickup_topic_label"))+T->Name+OKT(TEXT("ui.scene.pickup_controls_hint"));if(S.Message!=Hint)S.Message=Hint;}} // bound to the message: no rebuild

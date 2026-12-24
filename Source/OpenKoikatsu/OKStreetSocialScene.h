@@ -51,6 +51,7 @@ private:
  // Conversations as galgame scenes (OKStreetSocialGalgame.inl).
  TSharedPtr<struct FOKStreetGalgame> Galgame;
  void TickGalgame(float Dt);
+ void TickVR(float Dt,bool bInput);void VRPanels();void VRCamera();bool VRTalkMarker(const FVector& Head);void EndVR(); // OKStreetSocialVRScene.inl: the street through a headset
  bool GalgameShowsDialogue() const; bool GalgameHidesDialogueBox() const; float GalgameDialogueLift() const;
  bool GalgameReplays() const; // replayed history lines become galgame scene lines (OKStreetSocialGalgame.inl)
  void SkipGalgameLine(); // a click, Enter or Space during a scene: the line on screen ends now (its voice stops)

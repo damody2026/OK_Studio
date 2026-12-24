@@ -19,6 +19,7 @@
 | D3D12：online view descriptor 區塊回收時清成 null 描述子（`D3D12.ClearRecycledOnlineDescriptors`，預設 1） | 讀卡器連續開卡的 `LogD3D12RHI: Error: PageFault`（DreamGUI `MainPS`）：online heap 沒被寫到的格子留著很久以前的 SRV 描述子，NVIDIA 硬體會讀綁定表附近、著色器不取樣的描述子，指到已交回的 pool heap 就是裝置移除。清空後 heap 裡沒有比區塊這次使用更舊的描述子（`ClearRecycledOnlineDescriptors.patch`，見 [查找紀錄](../../Docs/CARD_READER_GPU_PAGEFAULT_SLOTS_20261120.md) 第 10 節）。取代先前的止血 `RetainEmptyPoolHeaps.patch`（已撤回） | `ClearRecycledOnlineDescriptors` |
 | D3D12：可選的 SRV 槽位有效性檢查（`D3D12.OK.ValidateSRVSlots`，**預設 0**） | 讀卡器的 GPU 頁錯誤診斷與干預（`ValidateSRVSlots.patch`，見 [記錄](../../Docs/CARD_READER_DREAMGUI.md) 與 [排除清單](../../Docs/CARD_READER_PATH_EXCLUSIONS.md) 第二十八、二十九條）。**三棵樹共用同一個引擎 checkout，所以這個補丁三組都會拿到**；關著時只多一個 bool 測試，行為與未套用時相同 | — |
 | D3D12：回收 online descriptor 區塊時可選的下毒（`D3D12.OK.PoisonRecycledDescriptorBlocks`，**預設 0**） | 讀卡器 GPU 頁錯誤的「描述子副本」那一格（`PoisonRecycledDescriptorBlocks.patch`）：`Recycle` 把區塊推回 `FreeBlocks` 前填成 NullSRV，栅欄正確時看不出差別。**三棵樹共用同一個引擎 checkout** | — |
+| 分簇光照不再要求虛擬陰影（Nanite 關著也能用） | 街區所有不投影的燈一次畫完，不再一盞一個 pass、每隻眼重來（`ClusteredShadingWithoutVsm.patch`）。引擎原本要「平台支援虛擬陰影」，那又要 Nanite；2026-11-15 `r.Nanite.ProjectEnabled=False` 之後這支著色器沒編、也沒有任何訊息，`r.UseClusteredDeferredShading_ToBeRemoved 1` 形同沒開。著色器另改一行：沒有虛擬陰影的燈照樣乘環境遮蔽，與逐盞燈的畫面一致。**執行檔與全域著色器要一起更新**：新執行檔配舊的著色器補丁，開分簇時找不到著色器。檢查：`Tools/tests/street_clustered_lights.lua` | — |
 
 **`ValidateSRVSlots.patch`（2026-11-20，診斷用）**：SRV 狀態快取存的是裸、不持有的指標，建表時整個範圍一起重抄，
 而 `~FD3D12Texture` 完全沒碰狀態快取（`ConditionalClearShaderResource` 只在緩衝區、RT 設定與 UAV 的路上被呼叫）。

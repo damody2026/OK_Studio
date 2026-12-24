@@ -86,7 +86,7 @@ end
 local function note(ui, page, name, act, result) rows[#rows + 1] = { ui, page, name, act, result } end
 -- A number or a colour of the material page is on her at once (KKPreviewLiveMaterial.cpp); her looks, made again behind it, say in
 -- "moved:" what they still had to put right -- nothing, when what was put on her was what an open makes.
-local once = { shown = 0, late = 0, exact = 0, wrong = {}, waited = {} }
+local once = { shown = 0, late = 0, exact = 0, laid = 0, wrong = {}, waited = {} }
 local function at_once(text)
   local most
   for n in text:gmatch("OK live body shown: edit=%d+ what=%a+ [^\r\n]*frames=(%d+)") do most = math.max(most or 0, tonumber(n)) end
@@ -99,6 +99,12 @@ local function at_once(text)
   end
   once.shown = once.shown + 1; if most > 2 then once.late = once.late + 1 end
   if not moved:find("%S") then once.exact = once.exact + 1; return ("; at once, %d frames"):format(most) end
+  -- A line's first colour: on the material at once, and an open lays it into the picture and leaves the material white. The two
+  -- are some 7/255 apart at most, on the darkest of the line. A second colour over the first one is what must not be: this walk
+  -- gives each control one, reader_material_colours.lua gives three in a row.
+  if moved:find("^%s*_Color=[^>]*%->1,1,1,1%s*$") and text:find("OK looks taken: [^\r\n]*pictures:[^\r\n]*_MainTex[^\r\n]*moved:") then
+    once.laid = once.laid + 1; return ("; at once, %d frames; then the colour went into the picture"):format(most)
+  end
   once.wrong[#once.wrong + 1] = moved
   return ("; at once, %d frames; then put right:%s"):format(most, moved)
 end
@@ -271,7 +277,7 @@ local good, why = xpcall(function()
 end, debug.traceback)
 call("reader_stop", { pid = tonumber(pid) })  -- by its pid: another checkout's reader can have the same lane
 report()
-if material ~= "" then io.write(("%d of them on her at once (%d after more than 2 frames), %d of those exactly as an open has it; %d numbers or colours waited for an open\n"):format(once.shown, once.late, once.exact, #once.waited)) end
+if material ~= "" then io.write(("%d of them on her at once (%d after more than 2 frames), %d of those exactly as an open has it, %d first colours an open lays into the picture; %d numbers or colours waited for an open\n"):format(once.shown, once.late, once.exact, once.laid, #once.waited)) end
 io.write(("%d controls worked with the mouse, %d not worked, %d loaded the model or never finished; %s\n"):format(worked, skipped, failed, path.abs(out)))
 if not good then io.write("the walk stopped: " .. tostring(why) .. "\n"); os.exit(1) end
 -- Put on her at once and then changed again: for most of a second she showed what the card is not.

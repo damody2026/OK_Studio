@@ -12,14 +12,20 @@ struct FOKVirtualInput {
  TMap<FKey, double> DownUntil;
  TSet<FKey> Pending, Pressed; // Pending: asked since the last tick; Pressed: seen as "just pressed" during this tick
 };
+// The hands' buttons in VR as the keys they stand for, one tick's (OKStreetSocialVRScene.inl). Not in OKVirtualInput: that is a
+// test driver's and says somebody else plays.
+struct FOKStreetVRKeys { TSet<FKey> Down, Pressed; };
+inline FOKStreetVRKeys& OKStreetVRKeys() { static FOKStreetVRKeys Keys; return Keys; }
 inline FOKVirtualInput& OKVirtualInput() { static FOKVirtualInput Input; return Input; }
 inline bool OKControlActive() { return OKVirtualInput().Driven; }
 inline bool OKKeyDown(APlayerController* PC, const FKey& Key) {
  if (PC && PC->IsInputKeyDown(Key)) return true;
+ if (OKStreetVRKeys().Down.Contains(Key)) return true;
  const double* Until = OKVirtualInput().DownUntil.Find(Key);
  return Until && FPlatformTime::Seconds() < *Until;
 }
 inline bool OKKeyPressed(APlayerController* PC, const FKey& Key) {
  if (PC && PC->WasInputKeyJustPressed(Key)) return true;
+ if (OKStreetVRKeys().Pressed.Contains(Key)) return true;
  return OKVirtualInput().Pressed.Contains(Key);
 }

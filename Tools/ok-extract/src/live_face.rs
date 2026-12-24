@@ -500,6 +500,17 @@ pub(crate) fn leave_thin(drawn: &[u8], source: &[u8], name: &str, texture: bool,
     let Some(tint) = Tint::of(name).filter(|_| keeping()) else { return };
     leave_part(drawn, Thin { picture: Picture::Tinted { source: source.to_vec(), decoded: Default::default() }, tint, texture, color, edited, by, cover: None });
 }
+/// Whether the texture `drawn` of the head part `name` already has a colour other than white laid into it: Material Editor's own,
+/// or the card's. Its material's `_Color` is then white, and a colour put there would be laid over the other.
+pub(crate) fn has_colour_in_picture(name: &str, drawn: &[u8]) -> bool {
+    let Some(tint) = Tint::of(name) else { return false };
+    let mine = picture(drawn);
+    let thin = LEFT_THIN.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(p, t)| *p == mine && t.tint == tint).map(|(_, t)| t.clone());
+    let Some(thin) = thin else { return false };
+    if let Some(by) = thin.by { return crate::unity::tint_factors(by).is_some(); }
+    // The card's colour is not kept beside it: a white one hands the picture on as it was (`tint_png`).
+    thin.texture && thin.source().is_some_and(|source| !source.is_empty() && source != drawn)
+}
 /// A line drawn from KSOX's overlay `over` in the place of `source` (None: the list has nothing there).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn leave_line(drawn: &[u8], source: Option<&[u8]>, name: &str, texture: bool, color: bool, by: Option<[f32; 4]>, over: Vec<u8>, limit: u32, plain: Option<[i32; 5]>) {
@@ -1331,6 +1342,23 @@ mod abi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_with_a_colour_in_its_picture_takes_no_other_over_it() {
+        let was = keeping(); set_keep(true);
+        let plain = crate::unity::solid_png([0.5, 0.6, 0.7, 1.], 8, 8).unwrap();
+        let red = crate::unity::tint_png_uncached(&plain, [0.9, 0.3, 0.4]).unwrap();
+        let blue = crate::unity::tint_png_uncached(&plain, [0.2, 0.4, 0.9]).unwrap();
+        leave_thin(&red, &plain, "cf_O_eyeline", false, false, true, Some([0.9, 0.3, 0.4, 1.])); // Material Editor's own
+        leave_thin(&blue, &plain, "cf_O_mayuge", true, false, true, None); // the card's
+        leave_thin(&plain, &plain, "cf_O_noseline", true, false, true, None);
+        assert!(has_colour_in_picture("cf_O_eyeline", &red));
+        assert!(has_colour_in_picture("cf_O_mayuge", &blue));
+        assert!(!has_colour_in_picture("cf_O_noseline", &plain), "white leaves the picture as it was");
+        assert!(!has_colour_in_picture("cf_O_eyeline", &blue), "another picture of hers");
+        assert!(!has_colour_in_picture("cf_O_face", &red), "no line");
+        set_keep(was);
+    }
 
     const KEYS: [&str; 50] = ["face.pupil.0.baseColor.0", "face.pupil.1.baseColor.1", "face.pupil.0.subColor.2", "face.pupil.1.subColor.0", "face.pupil.0.gradBlend",
         "face.pupil.1.gradBlend", "face.pupil.0.gradOffsetY", "face.pupil.1.gradOffsetY", "face.pupil.0.gradScale", "face.pupil.1.gradScale",

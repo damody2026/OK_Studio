@@ -1,0 +1,73 @@
+From 882fbb2e32904a2a703e42ffc4c4ded4f9b5f0b4 Mon Sep 17 00:00:00 2001
+From: damody2026 <344874824+damody2026@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 15:00:28 +0800
+Subject: [PATCH] =?UTF-8?q?=E5=88=86=E7=B0=87=E5=85=89=E7=85=A7=E4=B8=8D?=
+ =?UTF-8?q?=E5=86=8D=E8=A6=81=E6=B1=82=E8=99=9B=E6=93=AC=E9=99=B0=E5=BD=B1?=
+ =?UTF-8?q?=EF=BC=9ANanite=20=E9=97=9C=E8=91=97=E7=9A=84=E5=B0=88=E6=A1=88?=
+ =?UTF-8?q?=E4=B9=9F=E8=83=BD=E6=8A=8A=E4=B8=8D=E6=8A=95=E5=BD=B1=E7=9A=84?=
+ =?UTF-8?q?=E7=87=88=E4=B8=80=E6=AC=A1=E7=95=AB=E5=AE=8C?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+引擎要「平台支援虛擬陰影」才編、才用分簇光照，而那又要 Nanite。專案把 r.Nanite.ProjectEnabled 關掉之後
+這支著色器沒有編，r.UseClusteredDeferredShading_ToBeRemoved 1 沒有作用也沒有訊息，退回一盞燈一個 pass、每隻眼重來。
+- ClusteredDeferredShadingPass.cpp：該不該用、該不該編譯兩處都不再看虛擬陰影（仍要 SM6 與專案開關）。
+- ClusteredDeferredShadingPixelShader.usf：沒有虛擬陰影的燈不再當成有投影，照樣乘環境遮蔽，和逐盞燈那條路一致
+  （原本會蓋掉遮蔽值，縫隙處偏亮，書架一塊紅、綠各亮 5.6/255）。
+
+驗證：OpenKoikatsu 街區晚上八點，三個地點十二個視角，開關前後三塊區域平均顏色差 ≤0.1/255（一個視角 0.5，
+該處同設定拍兩張本來就差 1.0）。立體 2000x2200 最慢視角 11.65 → 8.70 ms（同一次開機交替量）。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../Private/ClusteredDeferredShadingPixelShader.usf   |  3 ++-
+ .../Renderer/Private/ClusteredDeferredShadingPass.cpp | 11 ++++-------
+ 2 files changed, 6 insertions(+), 8 deletions(-)
+
+diff --git a/Engine/Shaders/Private/ClusteredDeferredShadingPixelShader.usf b/Engine/Shaders/Private/ClusteredDeferredShadingPixelShader.usf
+index d63b3f800ac8..e6f03d1e89ef 100644
+--- a/Engine/Shaders/Private/ClusteredDeferredShadingPixelShader.usf
++++ b/Engine/Shaders/Private/ClusteredDeferredShadingPixelShader.usf
+@@ -172,7 +172,8 @@ float4 GetLightGridLocalLighting(
+ 		}
+ 
+ 		FDeferredLightData LightData = ConvertToDeferredLight(LocalLight);
+-		LightData.ShadowedBits = 1;
++		// OK: a light without a virtual shadow map keeps the ambient occlusion, as in the pass of its own (GetShadowedBits).
++		LightData.ShadowedBits = LocalLight.Internal.VirtualShadowMapId != INDEX_NONE ? 1 : 0;
+ 		LightData.bRectLight = LightData.bRectLight && USE_RECT_LIGHT;
+ 		#if USE_IES_PROFILE
+ 		LightData.Color *= ComputeLightProfileMultiplier(TranslatedWorldPosition, LightData.TranslatedWorldPosition, -LightData.Direction, LightData.Tangent, LightData.IESAtlasIndex);
+diff --git a/Engine/Source/Runtime/Renderer/Private/ClusteredDeferredShadingPass.cpp b/Engine/Source/Runtime/Renderer/Private/ClusteredDeferredShadingPass.cpp
+index 4a81680e9906..168426a72952 100644
+--- a/Engine/Source/Runtime/Renderer/Private/ClusteredDeferredShadingPass.cpp
++++ b/Engine/Source/Runtime/Renderer/Private/ClusteredDeferredShadingPass.cpp
+@@ -61,7 +61,9 @@ bool FDeferredShadingSceneRenderer::ShouldUseClusteredDeferredShading(EShaderPla
+ 	// The feature level is the same as in the shader compile conditions below, maybe we don't need SM5?
+ 	// NOTE: should also take into account the conditions for building the light grid, since these 
+ 	//       shaders might have another feature level.
+-	return CVarClusteredDeferredShadingEnableForProject.GetValueOnAnyThread() > 0 && GUseClusteredDeferredShading != 0 && Scene->GetFeatureLevel() >= ERHIFeatureLevel::SM6 && DoesPlatformSupportVirtualShadowMaps(InPlatform);
++	// OK: not tied to virtual shadow maps. They need Nanite, and a project without it (r.Nanite.ProjectEnabled=False) fell back
++	// to one draw per light without a word. The shader reads the shadow mask only for a light with a virtual shadow map.
++	return CVarClusteredDeferredShadingEnableForProject.GetValueOnAnyThread() > 0 && GUseClusteredDeferredShading != 0 && Scene->GetFeatureLevel() >= ERHIFeatureLevel::SM6;
+ }
+ 
+ bool FDeferredShadingSceneRenderer::AreLightsInLightGrid() const
+@@ -142,12 +144,7 @@ class FClusteredShadingPS : public FGlobalShader
+ 			return false;
+ 		}
+ 
+-		// Cluster shading requires VSM support
+-		if (!DoesPlatformSupportVirtualShadowMaps(Parameters.Platform))
+-		{
+-			return false;
+-		}
+-
++		// OK: compiled without VSM support as well, see ShouldUseClusteredDeferredShading.
+ 		return IsFeatureLevelSupported(Parameters.Platform, ERHIFeatureLevel::SM6) && CVarClusteredDeferredShadingEnableForProject.GetValueOnAnyThread() > 0;
+ 	}
+ 
+-- 
+2.54.0.windows.1
+

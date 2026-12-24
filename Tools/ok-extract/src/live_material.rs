@@ -30,6 +30,15 @@ pub unsafe extern "C" fn ok_session_live_material_parts(s: *const OkSession, nam
     found.len() as i32
 }
 
+/// Whether the colour of head part `part` is in its texture and not in its material (`live_face::has_colour_in_picture`).
+/// OK_LINE_COLOUR_TWICE=1: never, as before 2026-12-24 (a second colour is laid over the first; what the smoke test must notice).
+#[no_mangle]
+pub unsafe extern "C" fn ok_session_live_colour_in_picture(s: *const OkSession, part: i32) -> i32 {
+    if std::env::var_os("OK_LINE_COLOUR_TWICE").is_some() { return 0; }
+    s.as_ref().and_then(|s| s.parts.get(part as usize)).filter(|p| p.role == "head")
+        .and_then(|p| p.png.as_deref().map(|png| crate::live_face::has_colour_in_picture(&p.name, png))).unwrap_or(false) as i32
+}
+
 /// The parts of her drawn by the renderer the page calls `name`.
 fn drawn_by(all: &[crate::session::SessionPart], name: &str) -> Vec<usize> {
     all.iter().enumerate().filter(|(_, p)| crate::material_editor::me_object_type(&p.role) == Some(4) && p.source_renderer_names.iter().any(|n| n.eq_ignore_ascii_case(name))).map(|(i, _)| i).collect()

@@ -12,7 +12,8 @@
 --
 -- Intermediates go under Saved/StreetSocial/PatchRebuild-<stamp>; the launcher runs this when the patch is missing.
 --
---   Tools\lua\lua.exe Tools\rebuild_street_social_patch.lua [--engine DIR] [--output DIR]
+--   Tools\lua\lua.exe Tools\rebuild_street_social_patch.lua [--engine DIR] [--output DIR] [--stereo]
+-- --stereo: for a stage made with it (rebuild_street_social_runtime.lua): the patch's shaders stand in for the base's.
 -- The last stdout line is the patch folder.
 local ok = require "ok"
 local json, path, proc, util = ok.json, ok.path, ok.proc, ok.util
@@ -38,6 +39,7 @@ local function main()
   local p = ok.args.parser("Rebuild the StreetSocial runtime patch from Content")
   p:opt("--engine", { default = ok.engine_root() })
   p:opt("--output", { default = "" })
+  p:flag("--stereo")
   local a = p:parse(arg)
   local engine = path.norm(a.engine)
   local root = ok.root
@@ -82,7 +84,8 @@ local function main()
   step("cook runtime materials " .. material_tag .. " (" .. #assets .. " assets)")
   local cooked = path.join(work, "material.cook")
   local cook_args = { '"' .. win(bake.project) .. '"', "-run=Cook", "-TargetPlatform=Windows", "-MAP=/Engine/Maps/Entry", "-NoDefaultMaps",
-    "-NoGameAlwaysCook", "-SkipZenStore", "-CustomConfig=CrowdCookSM6", "-unattended", "-nosound", "-NoSplash", "-corelimit=9",
+    "-NoGameAlwaysCook", "-SkipZenStore", "-CustomConfig=CrowdCookSM6", "-unattended", "-nosound", "-NoSplash", "-corelimit=8",
+    a.stereo and "-ini:Engine:[/Script/Engine.RendererSettings]:vr.InstancedStereo=True" or "",
     '-OutputDir="' .. win(cooked) .. '"', '-abslog="' .. win(path.join(work, "material.cook.log")) .. '"' }
   for _, each in ipairs(material_roots) do cook_args[#cook_args + 1] = '-COOKDIR="' .. win(path.join(bake.host, "Content/" .. each:sub(7))) .. '"' end
   -- Like Start-Process: the arguments are joined verbatim (they carry their own quotes), hidden window, output discarded.
@@ -128,7 +131,8 @@ local function main()
   step("cook global shaders")
   local shader_cooked = path.join(work, "global.cook")
   local shader_args = { '"' .. win(path.join(root, "OpenKoikatsu.uproject")) .. '"', "-run=Cook", "-TargetPlatform=Windows", "-MAP=/Engine/Maps/Entry",
-    "-NoDefaultMaps", "-NoGameAlwaysCook", "-SkipZenStore", "-CustomConfig=CrowdCookSM6", "-unattended", "-nosound", "-NoSplash", "-corelimit=9",
+    "-NoDefaultMaps", "-NoGameAlwaysCook", "-SkipZenStore", "-CustomConfig=CrowdCookSM6", "-unattended", "-nosound", "-NoSplash", "-corelimit=8",
+    a.stereo and "-ini:Engine:[/Script/Engine.RendererSettings]:vr.InstancedStereo=True" or "",
     '-OutputDir="' .. win(shader_cooked) .. '"', '-abslog="' .. win(path.join(work, "global.cook.log")) .. '"' }
   local shader_line = '"' .. win(path.join(engine, "Engine/Binaries/Win64/UnrealEditor-Cmd.exe")) .. '"' .. " " .. table.concat(shader_args, " ")
   local shader_cook = proc.run(shader_line, { shell = false, hide = true, quiet = true, timeout = 30 * 60 })
