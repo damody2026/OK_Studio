@@ -15,7 +15,9 @@
 -- roots (Launch/materials.json) come from the patch, which the launcher rebuilds when it is missing.
 --
 --   Tools\lua\lua.exe Tools\rebuild_street_social_runtime.lua --tag HeroineMind13
---     [--engine DIR] [--skip-exe] [--skip-cook] [--skip-base] [--skip-patch] [--base-dir Saved/StreetSocial/Base] [--studio]
+--     [--engine DIR] [--skip-exe] [--skip-cook] [--skip-base] [--skip-patch] [--base-dir Saved/StreetSocial/Base] [--studio] [--stereo]
+--     --stereo: shaders that draw both eyes of a headset in one go (vr.InstancedStereo). They are other shaders: with a base and a
+--     tag of their own, and the game has to be started with -OKVR or -OKVR=fake.
 -- --studio: the OK Studio-only build (Tools/package_street_social.lua --studio): the cook gets /Engine/Maps/Entry (the
 -- studio runs there with OKStudioGameMode, Tools/run_scene_editor.lua) and the always-cook directories, no street or city
 -- map; the tag must start with Studio, so StreetSocial.cmd never picks it (Tools/street_stage.lua).
@@ -68,6 +70,7 @@ local function main()
   p:opt("--base-dir", { default = "Saved/StreetSocial/Base" })
   p:flag("--studio")
   p:flag("--skip-patch")
+  p:flag("--stereo")
   local a = p:parse(arg)
   if not a.tag:match("^[%w_%-]+$") then error("--tag must match ^[A-Za-z0-9_-]+$", 0) end
   if a.studio ~= (a.tag:lower():match("^studio") ~= nil) then error("--studio and a tag starting with Studio go together", 0) end
@@ -102,6 +105,7 @@ local function main()
     local cook_args = { '"' .. win(root) .. '/OpenKoikatsu.uproject"', "-run=Cook", "-TargetPlatform=Windows",
       "-MAP=" .. maps, "-SkipZenStore", "-CustomConfig=CrowdCookSM6",
       "-DisablePlugins=BpGeneratorUltimate", "-unattended", "-nosound", "-NoSplash", "-corelimit=8", "-MaxParallelActions=8",
+      a.stereo and '-ini:Engine:[/Script/Engine.RendererSettings]:vr.InstancedStereo=True' or "",
       "-PACKAGE=/Engine/EngineMaterials/FastBlueNoise_scalar_128x128x64+/Engine/EngineMaterials/FastBlueNoise_vec2_128x128x64+/Engine/EngineMaterials/FastBlueNoise_scalar_128x128x8+/Engine/EngineMaterials/Hair/Hair_DualScattering+/Engine/EngineMaterials/Hair/Hair_DirectionalAlbedo+/Engine/EngineMaterials/Hair/Hair_Coverage",
       '-OutputDir="' .. win(cooked) .. '"', '-abslog="' .. win(path.join(logs, "cook.log")) .. '"' }
     -- Like Start-Process: the arguments are joined verbatim (they carry their own quotes), hidden window, output discarded.
@@ -158,7 +162,7 @@ local function main()
     -- launchers mount it instead of Launch/runtime.json's shared patch, whose global shader map would override the base's).
     step("runtime patch -> " .. a.tag .. ".stage/Patch")
     local patch = proc.lua(path.join(root, "Tools/rebuild_street_social_patch.lua"), { "--engine", engine,
-      "--output", path.join(root, "Saved/StreetSocial/Build/" .. a.tag .. ".stage/Patch") },
+      "--output", path.join(root, "Saved/StreetSocial/Build/" .. a.tag .. ".stage/Patch"), a.stereo and "--stereo" or nil },
       { stdout_file = path.join(logs, "patch.log"), merge = true })
     if not patch.ok then error("runtime patch failed: " .. win(path.join(logs, "patch.log")), 0) end
   end
