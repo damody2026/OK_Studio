@@ -58,6 +58,14 @@ bool AOKVRPanel::Hit(const FVector& From,const FVector& Along,FVector2D& Pixel,f
 	Pixel=FVector2D(Pixels.X*.5-L.Y,Pixels.Y*.5-L.Z);Out=D;
 	return Pixel.X>=0&&Pixel.Y>=0&&Pixel.X<Pixels.X&&Pixel.Y<Pixels.Y;
 }
+bool AOKVRPanel::SeenThrough(const FVector& World,FVector2D& Pixel) const
+{
+	const FTransform T=Widget->GetComponentTransform();const FVector Head=OKVR::Head().GetLocation(),Face=T.GetUnitAxis(EAxis::X),To=World-Head;
+	const double Toward=To|Face,Near=(T.GetLocation()-Head)|Face;
+	if(Near>-1e-3||Toward>-1e-3)return false;	// the head is not in front of it, or the place is not that way
+	const FVector L=T.InverseTransformPosition(Head+To*(Near/Toward));
+	Pixel=FVector2D(Pixels.X*.5-L.Y,Pixels.Y*.5-L.Z);return true;
+}
 void AOKVRPanel::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);

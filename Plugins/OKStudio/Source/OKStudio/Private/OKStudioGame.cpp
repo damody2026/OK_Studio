@@ -94,6 +94,14 @@ namespace
 	TWeakObjectPtr<UOKStudioGame> GRunning;
 }
 
+TWeakObjectPtr<AOKVRPanel> OKStudioGameInternal::GViewBoard;
+bool OKStudioGameInternal::ProjectToView(APlayerController* PC, const FVector& World, FVector2D& Out)
+{
+	if (const AOKVRPanel* Board = GViewBoard.Get()) return Board->SeenThrough(World, Out);
+	return PC && UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(PC, World, Out, true);
+}
+
+
 UOKStudioGame* UOKStudioGame::Get() { return GRunning.Get(); }
 
 FOKStudioVngeRuntime& UOKStudioGame::Vnge()
@@ -210,7 +218,7 @@ UOKStudioGame* UOKStudioGame::Start(UWorld* World, const FString& InFile, FStrin
 		if (!InFile.IsEmpty()) Game->Panel->ReportAfterLoad();
 		Game->PanelHost = Game->Panel;
 		// In VR nothing laid over the viewport is seen: the whole panel is on a board in front of the person instead.
-		if (AOKVRPanel* Board = OKVR::Active() ? AOKVRPanel::Open(World, Game->PanelHost.ToSharedRef(), GEngine->GameViewport->Viewport->GetSizeXY(), 160.f) : nullptr) { Board->PlaceInFront(120.f, 0.f); Game->VrBoard = Board; }
+		if (AOKVRPanel* Board = OKVR::Active() ? AOKVRPanel::Open(World, Game->PanelHost.ToSharedRef(), GEngine->GameViewport->Viewport->GetSizeXY(), 190.f) : nullptr) { Board->PlaceInFront(120.f, 0.f); Game->VrBoard = OKStudioGameInternal::GViewBoard = Board; }
 		else GEngine->GameViewport->AddViewportWidgetContent(Game->PanelHost.ToSharedRef(), 10);
 		// Studio mode shows only the studio's UI: along the path from the viewport down to the panel, every other branch
 		// (another mode's widgets and layers) is collapsed until Stop.
@@ -1037,7 +1045,7 @@ namespace
 		FVector2D RootPerCm[3];
 	};
 
-	bool Project(APlayerController* PC, const FVector& W, FVector2D& S) { return UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(PC, W, S, true); }
+	bool Project(APlayerController* PC, const FVector& W, FVector2D& S) { return OKStudioGameInternal::ProjectToView(PC, W, S); }
 
 	bool MakeGuideFrame(const UOKStudioGame& G, FGuideFrame& F)
 	{
