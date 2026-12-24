@@ -2,6 +2,7 @@
 #include "OKVRState.h"
 #include "Components/WidgetComponent.h"
 #include "Engine/World.h"
+#include "Containers/Ticker.h"
 
 AOKVRPanel::AOKVRPanel()
 {
@@ -45,6 +46,18 @@ void AOKVRPanel::PlaceAt(const FVector& Where)
 	PlaceAt(Where,FRotator(0,FMath::RadiansToDegrees(FMath::Atan2(To.Y,To.X)),0));
 }
 void AOKVRPanel::HoldIn(OKVR::EHand Hand,const FTransform& Offset){bHeld=true;HeldBy=Hand;HeldAt=Offset;}
+void AOKVRPanel::CarryTo(const FTransform& Where)
+{
+	const FRotator Turned=Where.Rotator();
+	SetActorTransform(FTransform(FRotator(Turned.Pitch,Turned.Yaw,0.f),Where.GetLocation(),Where.GetScale3D()));	// never tilted
+	FollowDegrees=0.f;bPlaced=bInRoom;	// one of the world's stays the world's
+	if(bInRoom)InRoom=FTransform(GetActorQuat(),GetActorLocation())*OKVR::State().Room().Inverse();
+}
+void AOKVRPanel::Leave()
+{
+	Show(false);
+	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Weak=TWeakObjectPtr<AOKVRPanel>(this)](float){if(Weak.IsValid())Weak->Destroy();return false;}));
+}
 bool AOKVRPanel::Hit(const FVector& From,const FVector& Along,FVector2D& Pixel,float& Out) const
 {
 	if(!bShown)return false;

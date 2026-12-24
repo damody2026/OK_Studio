@@ -32,6 +32,15 @@ public:
 	// On a hand, like something held; Offset from the hand, X forward.
 	void HoldIn(OKVR::EHand Hand, const FTransform& Offset);
 	void LetGo() { bHeld = false; }
+	// Taken by a hand's grip and carried (a person puts every board where they like it; not one that is held in a hand).
+	bool CanCarry() const { return !bHeld && bShown; }
+	void CarryTo(const FTransform& Where);
+	// Goes after this frame: safe from a button on the board itself.
+	void Leave();
+	// For a board that is a picture of another screen: whether a text box is being typed in there, and the keys for it
+	// ('\b' back, '\r' enter). A Slate text box on the board needs neither.
+	TFunction<bool()> WantsKeys;
+	TFunction<void(TCHAR)> OnKey;
 
 	// Shown or not. The scenes sweep the world when they start and hide every actor of it, so an actor's own hidden flag does
 	// not last on a board: this is what counts.

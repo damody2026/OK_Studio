@@ -7,6 +7,7 @@
 #include "OKSlateInput.h"
 #include "OKVR.h"
 #include "OKVRPanel.h"
+#include "OKVRSettings.h"
 #include "Async/Async.h"
 #include "Components/ComboBoxString.h"
 #include "Components/WidgetComponent.h"
@@ -146,7 +147,13 @@ void OKReaderVR::Tick(APlayerController* Player,bool bShown)
 		GFlat.Canvas=Canvas;
 		// The middle of the reader's screen is empty: she is seen through the board, as through a frame.
 		GFlat.Board=AOKVRPanel::Open(Player->GetWorld(),SNew(SFlatScreen).Picture(GFlat.Picture.Get()).Size(Size),Size,150.f);
-		if(GFlat.Board.IsValid())GFlat.Board->PlaceInFront(110.f,0.f);
+		OKVR::SetWords([](const FString& Id){return OKReaderT(Id);});
+		if(GFlat.Board.IsValid())
+		{
+			GFlat.Board->PlaceInFront(110.f,0.f);
+			GFlat.Board->WantsKeys=[]{return OKSlateInput::IsEditing();};
+			GFlat.Board->OnKey=[](TCHAR C){if(C==TEXT('\b'))OKSlateInput::TapKey(EKeys::BackSpace,{});else if(C==TEXT('\r'))OKSlateInput::TapKey(EKeys::Enter,{});else OKSlateInput::TypeText(FString::Chr(C),true);};
+		}
 		UE_LOG(LogTemp,Display,TEXT("OK VR reader: the screen is on a board, %dx%d, board=%d"),Size.X,Size.Y,GFlat.Board.IsValid());
 	}
 	if(GFlat.Board.IsValid())

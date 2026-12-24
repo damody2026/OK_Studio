@@ -30,6 +30,8 @@ namespace OKVR
 		FTransform Room() const;	// room to world
 	};
 	FState& State();
+	void ApplySettings();	// OKVRSettings.cpp: the engine's variables while VR draws
+	bool IsKeyboard(const AOKVRPanel* Panel);
 }
 
 // The hands in a world: a beam each, and the mouse of whatever board it points at.
@@ -45,11 +47,21 @@ public:
 	virtual bool IsTickableWhenPaused() const override{return true;}
 	virtual TStatId GetStatId() const override{RETURN_QUICK_DECLARE_CYCLE_STAT(UOKVRWorld,STATGROUP_Tickables);}
 	void ReadHeadset(APlayerController* Player);
+	UWidgetInteractionComponent* MouseOf(OKVR::EHand Hand) const{return Mice.IsValidIndex(int32(Hand))?Mice[int32(Hand)].Get():nullptr;}
 	bool HandsSeen() const;	// drawn in the last half second, not only asked for
 	UPROPERTY() TArray<TObjectPtr<AOKVRPanel>> Panels;
 	struct FAt{TWeakObjectPtr<AOKVRPanel> Panel;FVector2D Pixel=FVector2D::ZeroVector;float Distance=0.f;};
 	FAt At[2];
 private:
+	// A board taken by the grip: with one hand it goes along, with both it also grows and shrinks.
+	struct FGrab{TWeakObjectPtr<AOKVRPanel> Panel;FTransform Offset;};
+	FGrab Grab[2];
+	float GrabApart=0.f,GrabScale=1.f;
+	void Carry(float DeltaTime);void Keys(float DeltaTime);
+	float MenuHeld=0.f,KeysNext=0.f;
+	TWeakObjectPtr<AOKVRPanel> Typed;
+	int32 TypedBy=1;
+	bool bKeys=false;
 	void StartFrame(UWorld* World,ELevelTick,float DeltaTime);
 	FDelegateHandle Started;
 	void MakeHands();
