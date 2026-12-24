@@ -86,6 +86,10 @@ pub(crate) fn live_test_op(card:&[u8],op:&str)->Result<Vec<u8>,String>{
 #[cfg(test)]
 pub(crate) fn live_test_materials(root:&Path,card:&Path)->Result<J,String>{let b=fs::read(card).map_err(|e|e.to_string())?;material_ui::catalog(root,card,0,&blocks_from_card(&b)?)}
 #[cfg(test)]
+pub(crate) fn live_test_renderer_rows(card:&[u8])->Result<Vec<(i64,String,i64,String)>,String>{material_ui::renderer_rows(blocks_from_card(card)?)}
+#[cfg(test)]
+pub(crate) fn live_test_keyword_rows(card:&[u8])->Result<Vec<(i64,i64,i64,String,String,String)>,String>{material_ui::keyword_rows(blocks_from_card(card)?)}
+#[cfg(test)]
 pub(crate) fn live_test_plain(card:&[u8])->Result<Option<Vec<u8>>,String>{material_ui::plain(card,blocks_from_card(card)?)}
 #[cfg(test)]
 pub(crate) fn live_test_material(card:&[u8],change:&J)->Result<Vec<u8>,String>{material_ui::apply(card,blocks_from_card(card)?,0,change)}
@@ -1902,7 +1906,7 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
  fn eye_gradient_lookup_does_not_use_the_other_eyes_mod(){
   let path=c001();let path=path.as_path();if !path.ok_exists(){return;}
   let mut card=crate::card::parse_card_bytes_mode(&crate::gamefs::read(path).unwrap(),0,false).unwrap();
-  card.resolves=vec![crate::card::ResolveInfo{mod_id:"other.eye.mod".into(),slot:999,local_slot:1,property:"ChaFileFace.PupilGradient2".into(),category_no:409,name:"right only".into(),migrated_from:None,slot_before_migration:None}];
+  card.resolves=vec![crate::card::ResolveInfo{mod_id:"other.eye.mod".into(),slot:999,local_slot:1,property:"ChaFileFace.PupilGradient2".into(),category_no:409,name:"right only".into(),migrated_from:None,slot_before_migration:None, by_number: false}];
   let mut vanilla=crate::list::ChaListCatalog::default();vanilla.insert_all(vec![crate::list::ListEntry{category_no:409,id:1,name:"vanilla left".into(),..Default::default()}]);
   let resolved=crate::face_detail_entry_for_property(&vanilla,&Default::default(),&card,&Default::default(),409,1,Some("ChaFileFace.PupilGradient1")).unwrap();
   assert_eq!(resolved.name,"vanilla left");

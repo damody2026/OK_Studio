@@ -181,7 +181,7 @@ pub(crate) fn extract_session_from_info(
 
     let ListsStage { vanilla, ramp_png, mods_dir, mod_catalog, guid_index, selected_clothes,
         selected_top_subparts, selected_hair_gloss, clothes_scope: _clothes_scope, prefetch_guard: _prefetch_guard } =
-        lists_stage(game_root, &parsed_card, outfit, out_dir, &mut manifest)?;
+        lists_stage(game_root, &mut parsed_card, outfit, out_dir, &mut manifest)?;
     // The face composite and the masks her top cuts, on the pool while the body and head are read (early_pictures).
     let _early_pictures = crate::early_pictures::start(game_root, parsed_card.as_ref(), &vanilla, &mod_catalog, &guid_index, outfit);
     let mod_catalog = &*mod_catalog;
@@ -2486,7 +2486,7 @@ pub(crate) fn extract_session_from_info(
                     eprintln!("ok-extract: skip dummy accessory cat={} id={} guid={} {}", resolve.category_no, resolve.slot, resolve.mod_id, entry.name);
                     continue;
                 }
-                let source=crate::accessory_extract::Source {entry:entry.clone(),zip:zip_path.cloned(),
+                let source=crate::accessory_extract::Source {entry:if resolve.by_number {crate::accessory_extract::by_number(entry.clone())} else {entry.clone()},zip:zip_path.cloned(),
                     guid:Some(resolve.mod_id.clone()),category:resolve.category_no,id:resolve.slot,
                     property:resolve.property.clone(),display:if resolve.name.is_empty(){entry.name.clone()}else{resolve.name.clone()},missing_entry:false};
                 crate::accessory_extract::emit(game_root,card,outfit,&source,&context,out_dir,&mut parts,&mut session_parts,&mut seen_meshes,Some(&mut push_batch))?;
@@ -4420,7 +4420,7 @@ fn report_guid_generations(card: Option<&CardInfo>, guid_index: &std::collection
 }
 
 /// The lists, the mods catalogue and the card's GUIDs; the worn clothes and their states; the entry prefetch.
-fn lists_stage(game_root: &Path, parsed_card: &Option<CardInfo>, outfit: i32, out_dir: Option<&Path>,
+fn lists_stage(game_root: &Path, parsed_card: &mut Option<CardInfo>, outfit: i32, out_dir: Option<&Path>,
     manifest: &mut Manifest) -> Result<ListsStage, String> {
     let t_sub = Instant::now();
     let vanilla = crate::list::load_characustom_dir_shared(&game_root.join("abdata/list/characustom"));
@@ -4476,6 +4476,7 @@ fn lists_stage(game_root: &Path, parsed_card: &Option<CardInfo>, outfit: i32, ou
             }
         })
         .unwrap_or_default();
+    if let Some(card) = parsed_card.as_mut() { crate::mods::unmake_unplaced_migrations(card, &guid_index); }
     report_guid_generations(parsed_card.as_ref(), &guid_index);
     // Resolve the list entries before creating body masks or reading prefab
     // variants. The game derives state availability and linked clothing from

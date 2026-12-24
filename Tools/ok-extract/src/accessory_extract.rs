@@ -175,10 +175,10 @@ fn finish<'a>(game:&'a Path,card:&'a CardInfo,outfit:i32,source:&Source,context:
         .unwrap_or([crate::identity_move(),crate::identity_move()]);
     let _place=crate::begin_acc_place(moves);
     let local=crate::acc_local_for(card,&source.property);
-    let parent=if source.guid.is_none() {
+    let parent=if source.entry.extra.contains_key(BY_NUMBER)&&!source.entry.parent.is_empty() {Some(source.entry.parent.clone())}
+    else if source.guid.is_none() {
         crate::accessory_slot_from_property(&source.property).and_then(|i|card.accessory.get(i))
-            .map(|a|if source.entry.extra.contains_key(BY_NUMBER)&&!source.entry.parent.is_empty() {source.entry.parent.clone()}
-                else {crate::resolve_acc_parent(&a.parent_key,&source.entry.parent)})
+            .map(|a|crate::resolve_acc_parent(&a.parent_key,&source.entry.parent))
     }else{crate::parent_for_part(card,&source.property,&source.entry.parent,role)};
     let assignment=crate::appearance::timings::measure("slot.assignment",||crate::accessory_assignment(game,source.zip.as_deref(),&source.entry));
     crate::appearance::timings::measure("slot.push_meshes",||crate::push_meshes(manifest,parts,out,game,role,meshes,Some(source.id),Some(source.category),
@@ -210,6 +210,7 @@ pub(crate) fn source_for_slot(game:&Path,card:&CardInfo,outfit:i32,slot:usize)->
         if missing_entry&&zip.is_none(){return Err(format!("accessory source missing: {}",r.mod_id));}
         let entry=entry.unwrap_or_else(||ListEntry{category_no:r.category_no,id:r.slot,name:r.name.clone(),
             main_ab:String::new(),main_data:String::new(),main_tex:String::new(),parent:String::new(),extra:Default::default()});
+        let entry=if r.by_number {by_number(entry)} else {entry};
         return Ok(Some(Source{display:if r.name.is_empty(){entry.name.clone()}else{r.name.clone()},
             entry,zip,guid:Some(r.mod_id.clone()),category:r.category_no,id:r.slot,property:r.property.clone(),missing_entry}));
     }

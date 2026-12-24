@@ -223,7 +223,7 @@ pub(super) fn paste_snapshot(data:&mut Value,target:&Mat,edit:&J)->Result<(),Str
             let specs:&[(&str,&str,&str)]=match list {
                 "MaterialShaderList"=>&[("shader","ShaderName","ShaderNameOriginal"),("queue","RenderQueue","RenderQueueOriginal")],
                 "MaterialFloatPropertyList"=>&[("float","Value","ValueOriginal")],
-                "MaterialColorPropertyList"=>&[("color","Color","ColorOriginal")],
+                "MaterialColorPropertyList"=>&[("color","Value","ValueOriginal")],
                 "MaterialKeywordPropertyList"=>&[("keyword","Value","ValueOriginal")],
                 _=>&[],
             };

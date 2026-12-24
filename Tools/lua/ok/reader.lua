@@ -54,4 +54,22 @@ function reader.texts(id)
   return out
 end
 
+-- ui_mouse has a cursor of its own since 2026-12-24 (OKSlateInput.cpp). Before, it moved the computer's (SetCursorPos) and took it
+-- from whoever sat there; the user: do not move my mouse. So a script that works the reader with ui_mouse asks here first, before it
+-- starts one, and does not run where the program does not have that: neither with an older source, nor with a program not built
+-- since. (What it looks for is the name `ui_focus` gives the operator's cursor, kept apart from the game's.)
+function reader.why_no_mouse(root)
+  local function has(file, text)
+    local f = io.open(root .. "/" .. file, "rb"); if not f then return false end
+    local s = f:read("a"); f:close(); return s:find(text, 1, true) ~= nil
+  end
+  local name = "operator_cursor"
+  if not has("Source/OpenKoikatsu/OKSlateInput.cpp", name) then return "this tree's ui_mouse moves the computer's own mouse (19cad3942 is not in it)" end
+  if not has("Binaries/Win64/UnrealEditor-OpenKoikatsu.dll", (name:gsub(".", "%0\0"))) then return "the editor was not built since ui_mouse left the computer's own mouse alone" end
+end
+function reader.mouse_in_game()
+  local why = reader.why_no_mouse(ok.root); if not why then return end
+  io.stderr:write("NOT RUN: " .. why .. "\n"); os.exit(2)
+end
+
 return reader

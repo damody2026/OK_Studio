@@ -682,11 +682,12 @@ impl Db {
     /// catalogue: an OK card answers the catalogue only from what it recorded, and the ids a gap diagnostic asks
     /// about are the ones it recorded nothing for (`outfit_gaps::classify_reasons`, 2026-12-18). The index is the
     /// library's (or the installation's), never the card's, so asking it adds no question to any card.
-    pub fn slot_archive(&self, category: i32, slot: i32) -> Option<(String, String)> {
+    /// `of`: only the mod of this GUID; empty: whichever declares it.
+    pub fn slot_archive(&self, category: i32, slot: i32, of: &str) -> Option<(String, String)> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut st = conn.prepare("SELECT l.guid, a.path FROM list_slot l JOIN archive a ON a.id = l.archive \
-            WHERE l.category = ?1 AND l.slot = ?2").ok()?;
-        let mut rows: Vec<(String, String)> = st.query_map(rusqlite::params![category, slot],
+            WHERE l.category = ?1 AND l.slot = ?2 AND (?3 = '' OR l.guid = ?3)").ok()?;
+        let mut rows: Vec<(String, String)> = st.query_map(rusqlite::params![category, slot, of],
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).ok()?.flatten().collect();
         rows.sort_by(|a, b| guid_order(&a.0, &b.0).then_with(|| a.1.cmp(&b.1)));
         rows.into_iter().next()
@@ -851,6 +852,23 @@ pub fn guid_archive(mods_dir: &Path, guid: &str) -> Option<PathBuf> {
     debug_assert!(serves(mods_dir) || !available());
     let view = visible(mods_dir);
     guid_archive_with(mods_dir, &db, guid, view.as_deref())
+}
+
+/// The GUIDs two or more archives declare: the archive the installation takes (the highest version on disk), and those this open
+/// takes with the ranking before 2026-12-24 and now (`guid_archive_ranked`). Diagnostic only (`OK_GUID_DOUBLES`, oklib.rs).
+pub fn guid_doubles(mods_dir: &Path) -> Vec<(String, PathBuf, Option<PathBuf>, Option<PathBuf>)> {
+    let mods_dir = &effective_tree(mods_dir);
+    let Some(db) = for_tree(mods_dir) else { return Vec::new() };
+    let view = visible(mods_dir);
+    all_guids(mods_dir).into_iter().filter_map(|g| {
+        let rows = db.guid_rows_cased(&g.to_ascii_lowercase());
+        if rows.len() < 2 { return None; }
+        let right = rows.iter().map(|(_, rel, version)| (crate::mods::guid_rank_for(version), mods_dir.join(rel)))
+            .filter(|(_, p)| p.is_file()).reduce(|a, b| if b.0 > a.0 { b } else { a })?.1;
+        let take = |there| guid_archive_ranked(mods_dir, &db, &g, view.as_deref(), there);
+        let (before, now) = (take(false), take(true));
+        Some((g, right, before, now))
+    }).collect()
 }
 
 /// How many rows a table of the library's index holds; `None` when the table does not exist (an index written
@@ -1094,6 +1112,14 @@ fn compare_string_ex(a: &str, b: &str) -> Option<std::cmp::Ordering> {
 /// The choice itself, with the index handle given: `guid_archive` finds the handle, this picks the archive.
 fn guid_archive_with(mods_dir: &Path, db: &Db, guid: &str, view: Option<&std::collections::HashSet<String>>)
     -> Option<PathBuf> {
+    guid_archive_ranked(mods_dir, db, guid, view, crate::profile::var("OK_GUID_ABSENT_FIRST").as_deref() != Ok("1"))
+}
+/// `there_first`: an archive this open can read comes before one it cannot, whatever else speaks for that one. Two archives
+/// declare `Kafkamod_Cetol`; of the older, which no view of a conversion holds, nothing is recorded, so it ranked as a backed
+/// one over the newer the card had been given, and was then dropped as no file: C034 made again lost her hair (2026-12-24).
+/// `OK_GUID_ABSENT_FIRST=1` ranks as before.
+fn guid_archive_ranked(mods_dir: &Path, db: &Db, guid: &str, view: Option<&std::collections::HashSet<String>>, there_first: bool)
+    -> Option<PathBuf> {
     // **Exactly this guid first.** The original compares case-sensitively (`UniversalAutoResolver`:
     // `x.GUID == guid`), and two mods whose ids differ only in case are two different mods. The column compares
     // `COLLATE NOCASE`, so the query returns both, and the exact one wins; only when nothing matches exactly do the
@@ -1123,13 +1149,20 @@ fn guid_archive_with(mods_dir: &Path, db: &Db, guid: &str, view: Option<&std::co
     if candidates.is_empty() {
         return migrated_archive(mods_dir, db, guid, view);
     }
-    let mut best: Option<(crate::mods::GuidRank, String)> = None;
+    let mut best: Option<((bool, crate::mods::GuidRank), String)> = None;
+    let there_first = there_first && candidates.len() > 1;
     for (rel, version) in candidates {
-        if view.is_some_and(|v| !v.contains(&rel.to_ascii_lowercase())) { continue; }
+        let hidden = view.is_some_and(|v| !v.contains(&rel.to_ascii_lowercase()));
         let path = mods_dir.join(&rel);
+        // OK_GUID_TRACE=<guid>: which archives were there to choose from, and why one was not taken.
+        if std::env::var("OK_GUID_TRACE").is_ok_and(|g| g.eq_ignore_ascii_case(guid)) {
+            crate::profile::line(format!("OKMODS guid trace {guid} version={version} hidden={hidden} file={} view={:?} {}",
+                crate::gamefs::is_file(&path), view.map(|v| v.len()), path.display()));
+        }
+        if hidden { continue; }
         if installation_managed(mods_dir) && !path.is_file() { continue; }
         let unbacked = crate::gamefs::library_zips_unbacked(std::slice::from_ref(&path)).first().copied().unwrap_or(false);
-        let rank = crate::mods::guid_rank_with(unbacked, &version);
+        let rank = (!there_first || crate::gamefs::is_file(&path), crate::mods::guid_rank_with(unbacked, &version));
         if best.as_ref().is_none_or(|(cur, _)| rank > *cur) { best = Some((rank, rel)); }
     }
     best.map(|(_, rel)| mods_dir.join(rel))
@@ -1854,6 +1887,32 @@ mod migration_resolution_tests {
             "with no exact match the other spellings stand in");
         // Both rows are still reachable without the case, so an older program reading this index sees what it saw.
         assert_eq!(db.guid_rows("elysia_hair").len(), 2, "the column still compares COLLATE NOCASE");
+        drop(db);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// Two archives of one GUID: the one that is there is taken, whatever speaks for the other (C034, 2026-12-24). And a
+    /// number is looked up for the mod that was named, not for whichever mod uses it.
+    #[test]
+    fn of_two_archives_the_one_that_is_there_answers() {
+        let root = std::env::temp_dir().join(format!("ok-modsindex-there-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (lib, mods) = (root.join("lib"), root.join("mods"));
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::write(mods.join("here.zipmod"), b"x").unwrap();
+        let mut guids: std::collections::HashMap<String, Vec<(String, String)>> = Default::default();
+        guids.insert("Kafka".into(), vec![("gone.zipmod".into(), "2.0".into()), ("here.zipmod".into(), "1.0".into())]);
+        guids.insert("Gone".into(), vec![("gone.zipmod".into(), "2.0".into())]);
+        let index = Index { archives: vec!["gone.zipmod".to_string(), "here.zipmod".to_string()], guids,
+            list_slots: vec![("here.zipmod".into(), "Kafka".into(), 123, 14)], ..Default::default() };
+        write(&lib, &mods, &index).expect("index written");
+        let db = open(&lib).expect("index opened");
+        assert_eq!(guid_archive_ranked(&mods, &db, "Kafka", None, false), Some(mods.join("gone.zipmod")), "as it was: the test tells them apart");
+        assert_eq!(guid_archive_ranked(&mods, &db, "Kafka", None, true), Some(mods.join("here.zipmod")));
+        assert_eq!(guid_archive_ranked(&mods, &db, "Gone", None, true), Some(mods.join("gone.zipmod")), "a single one is answered as ever");
+        assert!(db.slot_archive(123, 14, "").is_some() && db.slot_archive(123, 14, "Kafka").is_some());
+        assert!(db.slot_archive(123, 14, "Gone").is_none(), "another mod's number is not this mod's");
         drop(db);
         std::fs::remove_dir_all(&root).ok();
     }

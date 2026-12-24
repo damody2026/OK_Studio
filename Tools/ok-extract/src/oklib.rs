@@ -162,6 +162,22 @@ pub fn replaying() -> bool { mode() == Some(Mode::Replay) }
 /// card's pack (`pack_scope_here`) is never treated as an original open whatever it inherits.
 thread_local! { static NARROW_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 pub fn opening_original_card() -> bool { NARROW_OPEN.with(|n| n.get()) && !pack_scope_here() }
+thread_local! {
+    static CONVERTING_CARD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static IDS_UNRESOLVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// This thread makes an OK card of a card: from the choice of its zipmods to its last open (`make_ok_card_for_outfit`).
+/// `okstrict::converting()` is up only once the opens begin, too late for the choice of zipmods.
+pub fn converting_card() -> bool { CONVERTING_CARD.with(|c| c.get()) }
+/// This open leaves the ids without a GUID as the card stores them, as programs before 2026-12-23 do with an OK card.
+pub fn ids_left_unresolved() -> bool { IDS_UNRESOLVED.with(|c| c.get()) }
+#[cfg(test)]
+pub(crate) fn while_converting(f: impl FnOnce()) { let _up = FlagUp::new(&CONVERTING_CARD); f() }
+/// Sets one of the flags above until dropped.
+struct FlagUp(&'static std::thread::LocalKey<std::cell::Cell<bool>>, bool);
+impl FlagUp { fn new(flag: &'static std::thread::LocalKey<std::cell::Cell<bool>>) -> Self { FlagUp(flag, flag.with(|c| c.replace(true))) } }
+impl Drop for FlagUp { fn drop(&mut self) { self.0.with(|c| c.set(self.1)); } }
+
 struct NarrowOpenGuard(bool);
 impl Drop for NarrowOpenGuard {
     fn drop(&mut self) { NARROW_OPEN.with(|n| n.set(self.0)); }
@@ -1853,6 +1869,19 @@ pub fn pack_parallel<R: Send>(work: impl FnOnce() -> R + Send) -> R {
 #[cfg(test)]
 mod pack_scope_threads {
     use super::*;
+    /// Work ahead of an open charges nothing it could not answer, the step that draws does -- and the count still moves in
+    /// between, or a memo keeps the empty answer and that step never asks.
+    #[test]
+    fn work_ahead_of_an_open_charges_no_gap_and_the_step_that_draws_does() {
+        let strict = std::sync::Arc::new(crate::okstrict::Strict::default());
+        let _in = super::enter_pack_scope(Some(std::sync::Arc::new(PackScope { strict: Some(strict.clone()), ..scope() })));
+        let before = crate::okstrict::gaps_on_thread();
+        crate::okstrict::ahead(|| crate::okstrict::gap(|| "looked ahead".into()));
+        assert!(strict.gaps().is_empty(), "{:?}", strict.gaps());
+        assert_eq!(crate::okstrict::gaps_on_thread(), before + 1);
+        crate::okstrict::gap(|| "drawn".into());
+        assert_eq!(strict.gaps(), vec!["drawn".to_owned()]);
+    }
     fn scope() -> PackScope {
         PackScope { overlay: crate::gamefs::replay_overlay_of(Default::default()), store: None, identity: String::new(), mods_identity: String::new(),
             fallback_used: AtomicBool::new(false), pool: std::sync::OnceLock::new(), tree: None, tree_identity: String::new(), strict: None }
@@ -3355,7 +3384,7 @@ mod matching_id_tests {
         vanilla.by_id.insert((106, 7), row(106, 7, "chara/co_bot_00.unity3d"));       // a plain vanilla row
         let card = |rows: &[(i32, i32)], guid: &str| crate::card::CardInfo {
             resolves: rows.iter().map(|(cat, slot)| crate::card::ResolveInfo { mod_id: guid.to_owned(),
-                slot: *slot, local_slot: *slot, property: String::new(), category_no: *cat, name: "x".into(), migrated_from: None, slot_before_migration: None }).collect(),
+                slot: *slot, local_slot: *slot, property: String::new(), category_no: *cat, name: "x".into(), migrated_from: None, slot_before_migration: None, by_number: false }).collect(),
             ..Default::default() };
 
         // 1. the id is there and the row is not a plain vanilla one -> "Missing mod detected but matching ID found"
@@ -3892,6 +3921,7 @@ pub fn card_zipmods(game: &Path, card: &Path) -> Vec<PathBuf> {
 
 /// Bytes of an original card's own zipmods (card directory archives and the game zipmods it names).
 pub fn card_zipmod_bytes(game: &Path, card: &Path) -> u64 {
+    let _converting = FlagUp::new(&CONVERTING_CARD);	// the zipmods its ids without a GUID come from are its own as well
     let mut total = 0;
     if let Some(dir) = card.parent() {
         for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -3970,6 +4000,23 @@ pub fn conversion_output_path(out: &Path, passed: bool) -> std::path::PathBuf {
     out.with_file_name(name)
 }
 
+/// **A card just made, opened from itself alone before it is called made** (2026-12-23): `strict-check` in a process of its own, where
+/// nothing the conversion kept in memory can answer. KK_103523 was reported as converted and lacked two answers its open asks for.
+/// A child that opens through her parents' cards is not one card, and is checked where she is made. `OK_CONVERT_UNCHECKED=1`: not done.
+pub fn check_made_card(lib: &Path, out: &Path, bytes: &[u8]) -> Result<(), String> {
+    if std::env::var_os("OK_CONVERT_UNCHECKED").is_some() || crate::breed::is_dependent(bytes) { return Ok(()); }
+    let mut name = std::ffi::OsString::from(format!(".okcheck-{}-", std::process::id()));
+    name.push(out.file_name().unwrap_or_default());
+    let temp = TempCard(out.with_file_name(name));
+    std::fs::write(&temp.0, bytes).map_err(|e| format!("{}: {e}", temp.0.display()))?;
+    let run = std::process::Command::new(ok_extract_exe(lib)?).arg("X:/NoGame").arg("--oklib").arg("strict-check").arg(lib).arg(&temp.0)
+        .stderr(std::process::Stdio::null()).output().map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&run.stdout);
+    if text.lines().any(|l| l.starts_with("OKSTRICT ok")) { return Ok(()); }
+    let why: String = text.lines().find(|l| l.starts_with("OKSTRICT")).unwrap_or("strict-check said nothing").chars().take(1500).collect();
+    Err(format!("the card made does not open from itself: {why}"))
+}
+
 /// An original card as an OK card: the library plus the card's zipmods, everything the library lacks
 /// recorded into the card's pack. (digest, parts, OK card bytes, pack bytes).
 /// Bytes of the zipmods the last `make_ok_card` took in although the card does not name them.
@@ -3985,6 +4032,7 @@ fn make_ok_card_for_outfit(lib: &Path, game: &Path, card: &Path, outfit: i32) ->
     if is_library_card(card) { return Err(format!("{} is already an OK card", card.display())); }
     let outfits = crate::tree_answers::outfit_count(&original) as i32;
     if outfit < 0 || outfit >= outfits { return Err(format!("{}: outfit {outfit} of {outfits}", card.display())); }
+    let _converting = FlagUp::new(&CONVERTING_CARD);
     LAST_ABSENT_ZIPMODS.lock().unwrap().clear();
     LAST_UNNAMED_ZIPMOD_BYTES.store(0, Ordering::Relaxed);
     // The slots this card's opens ask for and get nothing for, reported with the card (outfit_gaps.rs): one card's
@@ -4029,10 +4077,33 @@ fn make_ok_card_for_outfit(lib: &Path, game: &Path, card: &Path, outfit: i32) ->
             store: store.pack.read().unwrap().clone(), identity: view.clone(), mods_identity: view,
             fallback_used: AtomicBool::new(false), pool: std::sync::OnceLock::new(), tree: None, tree_identity: String::new(), strict: Some(strict.clone()) };
         let mount = mount_scope(scope);
+        // OK_GUID_DOUBLES=1: every GUID two or more archives declare, for which this conversion would take another archive than
+        // the installation has it (`modsindex::guid_doubles`), whether this card names it or not.
+        if std::env::var_os("OK_GUID_DOUBLES").is_some() {
+            for (guid, right, taken, now) in crate::modsindex::guid_doubles(&lib.join("mods")) {
+                eprintln!("OKDOUBLE\t{guid}\t{}\t{}\t{}", right.display(), taken.map_or("-".into(), |p| p.display().to_string()), now.map_or("-".into(), |p| p.display().to_string()));
+            }
+        }
         let mut first = None;
         let mut failed = Vec::new();
         let read_only = std::env::var("OK_CONVERT_READ_ONLY").as_deref() == Ok("1");
         lap("setup");
+        // A card with ids no GUID stands beside, which a mod answers (mods.rs `apply_compatibility_resolve`): programs before
+        // 2026-12-23 do not read that answer and ask for the bare id instead. Opened their way too, before the real opens, so the
+        // card has what they ask and opens there as it always did, without those parts. `OK_COMPAT_NO_OLDER=1`: not done.
+        if std::env::var_os("OK_COMPAT_NO_OLDER").is_none() && crate::card::parse_card_all_outfits(card).unwrap_or_default().iter()
+            .any(|info| !crate::mods::compatibility_resolves(lib, info).is_empty()) {
+            let _older = FlagUp::new(&IDS_UNRESOLVED);
+            for o in 0..outfits {
+                if let Err(e) = crate::session::open(lib, Some(card), o) { failed.push(format!("outfit {o} (older programs): {e}")); }
+                for states in CLOTHES_STATE_VARIANTS {
+                    let _states = crate::unity::request_clothes_states(states);
+                    let _variant = crate::StateVariantScope::begin();
+                    if let Err(e) = crate::session::open(lib, Some(card), o).map(|_| ()) { if e != crate::STATE_VARIANT_READ { failed.push(format!("outfit {o} (older programs) clothes {states:?}: {e}")); } }
+                }
+            }
+            lap("older programs");
+        }
         for o in 0..outfits {
             let t = std::time::Instant::now();
             // (only outfit 0's session is the card's digest; the others are opened for what they read)
@@ -4692,8 +4763,10 @@ pub fn with_tree_answers(lib: &Path, card: &[u8]) -> Result<Vec<u8>, String> {
     let dir = lib.join("work");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let temp = TempCard(dir.join(format!("answers_{}_{}.png", std::process::id(), N.fetch_add(1, Ordering::Relaxed))));
-    let plain = crate::cardbake::strip_answers(card);
-    std::fs::write(&temp.0, &*plain).map_err(|e| format!("{}: {e}", temp.0.display()))?;
+    // Which mod answers an id without a GUID stays: the library's tree need not know what the conversion's did.
+    let plain = crate::cardbake::strip_answers(card).to_vec();
+    let plain = match crate::tree_answers::only(card, crate::mods::COMPAT_ANSWER) { Some(kept) => crate::tree_answers::with_answers(&plain, &kept)?, None => plain };
+    std::fs::write(&temp.0, &plain).map_err(|e| format!("{}: {e}", temp.0.display()))?;
     let coordinates = crate::card::parse_card_bytes_mode(card, 0, false).map(|c| c.coordinate_count).unwrap_or(1).max(1);
     let nocache = std::env::var_os("OK_NOCACHE");
     std::env::set_var("OK_NOCACHE", "1");
@@ -5356,8 +5429,13 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             // The write waits for the size rule: before 2026-12-12 it ran first, so a refused
             // conversion left a file at `out` that opens as an original card (the reading is in
             // `conversion_output_path`).
-            let written = conversion_output_path(&out, !size_rule.is_too_big());
+            let opens = check_made_card(&lib, &out, &bytes);
+            let written = conversion_output_path(&out, !size_rule.is_too_big() && opens.is_ok());
             std::fs::write(&written, &bytes).map_err(|e| e.to_string())?;
+            if let Err(why) = opens {
+                println!("OKCARD refused: the bytes went to {} -- that file is NOT a card, and nothing was written to {}", written.display(), out.display());
+                return Err(why);
+            }
             if size_rule.is_too_big() {
                 println!("OKCARD refused: the bytes went to {} -- that file is NOT a card, and nothing was \
                     written to {}", written.display(), out.display());
@@ -5483,8 +5561,16 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                         let size = check_ok_card_size_with_sources(original_len, bytes.len() as u64, pack_len,
                             card_zipmod_bytes(game, &card) + LAST_UNNAMED_ZIPMOD_BYTES.load(Ordering::Relaxed),
                             absent_names.len());
-                        let written = conversion_output_path(&out, !size.is_too_big());
+                        let opens = check_made_card(&lib, &out, &bytes);
+                        let written = conversion_output_path(&out, !size.is_too_big() && opens.is_ok());
                         std::fs::write(&written, &bytes).map_err(|e| e.to_string())?;
+                        if let Err(why) = opens {
+                            failed += 1;
+                            println!("OKCARDS error\t{}\t{} (bytes went to {}, which is NOT a card)\t{:.1}s",
+                                card.display(), why.replace(['\t', '\n'], " "), written.display(), t0.elapsed().as_secs_f64());
+                            let _ = std::io::Write::flush(&mut std::io::stdout());
+                            continue;
+                        }
                         if size.is_too_big() {
                             failed += 1;
                             println!("OKCARDS error\t{}\t{} (bytes went to {}, which is NOT a card)\t{:.1}s",

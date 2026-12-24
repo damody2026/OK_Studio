@@ -27,6 +27,10 @@ pub struct ResolveInfo {
     /// `yamadamod.nohairB:500` = なし = nothing at all (2026-12-17). The original rewrites the structure's value
     /// instead; keeping the old slot here lets `names_card_id` answer for both.
     pub slot_before_migration: Option<i32>,
+    /// Found by the item's number alone (`mods::compatibility_resolves`): the card names no mod, and this is the one that lists the
+    /// number. An accessory found so hangs where its list says, not where the card hung the item it was made with
+    /// (`accessory_extract::BY_NUMBER`). One a mod's migration moved is the same item and is not marked.
+    pub by_number: bool,
 }
 
 impl CardInfo {
@@ -175,12 +179,15 @@ impl CardInfo {
         // (the design is: record the (category, id) -> resolved row as an `okLt` answer at conversion, so the
         // replay asks the same question the conversion asked and gets the same part). `OK_COMPAT_HAIR=1` is how
         // that work is measured; `OK_COMPAT_ALL=1` resolves every group, which is how accessories are being
-        // investigated (2026-12-18).
+        // investigated (2026-12-18). **Recorded so since 2026-12-23** (`mods::COMPAT_ANSWER`), and conversions resolve them now.
         const FACE: [i32; 10] = [100, 400, 404, 405, 406, 407, 408, 412, 413, 414];
         const HAIR: std::ops::RangeInclusive<i32> = 101..=104; // back, front, side, extension (`ChaFileHair`)
         let all = crate::profile::var("OK_COMPAT_ALL").as_deref() == Ok("1");
         let hair = all || crate::profile::var("OK_COMPAT_HAIR").as_deref() == Ok("1")
-            || crate::oklib::opening_original_card();
+            || crate::oklib::opening_original_card()
+            // Since 2026-12-23 a conversion too: what it finds is recorded in the card (`okLt` "compat") and the card's own open
+            // takes it from there, so it opens as the character it was converted from. That was the condition above.
+            || (crate::oklib::converting_card() && crate::profile::var("OK_COMPAT_CONVERT").as_deref() != Ok("0"));
         // **Accessories join hair, under the same gate** (the coordinator's decision, 2026-12-22): the original runs
         // `CompatibilityResolve` for `PartsInfo` too (`UniversalAutoResolver.cs:1148-1163`), and the KK1 cards
         // `KK_103523`/`KK_103551` lost their fox ears and navy accessory hair because we did not. What went wrong on
@@ -840,7 +847,7 @@ fn parse_resolve_blob(bytes: &[u8], out: &mut Vec<ResolveInfo>) {
         property: map_get(&val, "Property").map(as_str).unwrap_or_default(),
         category_no: map_get(&val, "CategoryNo").map(as_i32).unwrap_or(0),
         name: map_get(&val, "Name").map(as_str).unwrap_or_default(),
-        migrated_from: None, slot_before_migration: None,
+        migrated_from: None, slot_before_migration: None, by_number: false
     });
 }
 
@@ -1338,7 +1345,8 @@ fn parse_material_editor_colors(plugin: &Value, out: &mut MeColorMap) {
         if mat.is_empty() || prop.is_empty() {
             continue;
         }
-        let Some(val) = map_get(item, "Value") else {
+        // (`Color`: what our own editor wrote until 2026-12-24, `appearance::textures::colour_keys`)
+        let Some(val) = map_get(item, "Color").filter(|v| !v.is_nil()).or_else(|| map_get(item, "Value")) else {
             continue;
         };
         let ot = map_get(item, "ObjectType").and_then(|x| x.as_i64()).unwrap_or(0) as i32;

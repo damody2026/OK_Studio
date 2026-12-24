@@ -540,7 +540,7 @@ fn prefetch_entries_with(game_root: &Path, items: Vec<(Option<PathBuf>, ListEntr
                     hand_over(&slot, result);
                     if let Some(p) = &pictures {
                         if extra && check_preempted().is_ok() {
-                            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prefetch_garment_textures(&game_root, &entry)));
+                            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::okstrict::ahead(|| prefetch_garment_textures(&game_root, &entry))));
                         }
                         hand_over(p, None);
                     }

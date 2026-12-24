@@ -230,8 +230,20 @@ pub(crate) fn apply_strip_all_migrations(game:&Path,card:&mut crate::card::CardI
 /// The resolve this writes is the same shape the card would have carried, so every later lookup -- meshes through
 /// `lookup_entry`, textures through `catalog_texture_rows` -- finds the archive without knowing where it came from.
 pub(crate) fn apply_compatibility_resolve(game:&Path,card:&mut crate::card::CardInfo) {
+    // Opened as an older program opens it: another character for the memos that go by the card (`source_digest`).
+    if crate::oklib::ids_left_unresolved() {card.source_digest^=0x0b5e_1d5a_5bef_07e5;return;}
     // An OK card's open answers from its own pack; asking the tree there is itself a gap. While CONVERTING a card
-    // the tree is the game's, and the answer is recorded with everything else.
+    // the tree is the game's, and the answer is recorded with everything else (`okLt` "compat", 2026-12-23), by category and
+    // id alone: that is all the answer depends on, and an outfit keeps it when it is moved or worn by another card. A card
+    // without such a record opens as it always did.
+    if let Some(tree)=crate::oklib::pack_scope().and_then(|s|s.tree.clone()).filter(|t|t.keys().any(|(kind,_)|kind==COMPAT_ANSWER)) {
+        for r in recorded_compatibility(card,&tree) {
+            crate::tree_answers::record(COMPAT_ANSWER,&compat_key(r.category_no,r.slot_before_migration.unwrap_or(r.slot)),&(&r.mod_id,r.slot,r.slot_before_migration));
+            eprintln!("ok-extract: CompatibilityResolve cat={} id={} -> {} property={} (the card's record)",r.category_no,r.slot,r.mod_id,r.property);
+            card.resolves.push(r);
+        }
+        return;
+    }
     if crate::okstrict::active().is_some() && !crate::okstrict::converting() {return;}
     // **`game` here can be the library**, not the installation: `extract_session_from_info` is given the library as
     // its root when a card is opened against one, and the mods tree is reached from it the way every other point
@@ -241,8 +253,26 @@ pub(crate) fn apply_compatibility_resolve(game:&Path,card:&mut crate::card::Card
     for (resolve,archive) in compatibility_resolves(game,card) {
         eprintln!("ok-extract: native CompatibilityResolve cat={} id={} -> {} property={} archive={}",
             resolve.category_no,resolve.slot,resolve.mod_id,resolve.property,archive.display());
+        crate::tree_answers::record(COMPAT_ANSWER,&compat_key(resolve.category_no,resolve.slot_before_migration.unwrap_or(resolve.slot)),
+            &(&resolve.mod_id,resolve.slot,resolve.slot_before_migration));
         card.resolves.push(resolve);
     }
+}
+
+/// The `okLt` question "which mod answers this id that has no GUID": (GUID, its id, the card's id when a migration moved it).
+pub(crate) const COMPAT_ANSWER:&str="compat";
+fn compat_key(category:i32,id:i32)->Vec<u8> {format!("{category} {id}").into_bytes()}
+/// What the card's record says of its ids without a GUID, as `compatibility_resolves` said it when the card was made.
+fn recorded_compatibility(card:&crate::card::CardInfo,tree:&crate::tree_answers::Table)->Vec<crate::card::ResolveInfo> {
+    let mut out=Vec::new();
+    for (_,category,id,property) in card.id_slots_all() {
+        let Some((mod_id,slot,before))=tree.get(&(COMPAT_ANSWER.to_owned(),compat_key(category,id)))
+            .and_then(|v|bincode::deserialize::<(String,i32,Option<i32>)>(v).ok()) else {continue};
+        if slot_has_own_record(card,category,id,&property) {continue;}
+        out.push(crate::card::ResolveInfo{mod_id,slot,local_slot:slot,property,category_no:category,name:String::new(),
+            migrated_from:None,slot_before_migration:before,by_number:before.is_none()});
+    }
+    out
 }
 
 /// **The one place that decides what a `CompatibilityResolve` will use.** The resolve step pushes these and the
@@ -274,13 +304,33 @@ pub(crate) fn slot_has_own_record(card:&crate::card::CardInfo,category:i32,id:i3
 
 #[cfg(test)]
 mod compat_record_tests {
+    /// **An OK card's ids without a GUID are what its own record says**, whatever outfit they are in; one with a GUID of its own
+    /// is left alone, and an id with no record stays bare. Reverse: drop the `slot_has_own_record` line, or key by property.
+    #[test]
+    fn an_ok_cards_record_answers_its_bare_ids() {
+        let answer=|guid:&str,slot:i32,before:Option<i32>|bincode::serialize(&(guid,slot,before)).unwrap();
+        let mut tree=crate::tree_answers::Table::new();
+        tree.insert((super::COMPAT_ANSWER.into(),super::compat_key(101,500)),answer("yamadamod.nohairB",500,None));
+        tree.insert((super::COMPAT_ANSWER.into(),super::compat_key(122,498)),answer("com.DeathWeasel.AccessoryHairBack",1,Some(498)));
+        let mut card=crate::card::CardInfo::default();
+        card.hair_ids=[500,7,0,0];card.outfit_index=3;
+        card.accessory=vec![Default::default();2];
+        for a in card.accessory.iter_mut() {a.type_id=122;a.id=498;}
+        card.resolves=vec![crate::card::ResolveInfo{mod_id:"some.mod".into(),slot:498,local_slot:498,property:"outfit3.accessory0.ChaFileAccessory.PartsInfo.id".into(),
+            category_no:122,name:String::new(),migrated_from:None,slot_before_migration:None, by_number: false}];
+        let got:Vec<_>=super::recorded_compatibility(&card,&tree).into_iter().map(|r|(r.property,r.mod_id,r.slot,r.slot_before_migration,r.by_number)).collect();
+        assert_eq!(got,[("ChaFileHair.HairBack".to_string(),"yamadamod.nohairB".to_string(),500,None,true),
+            ("outfit3.accessory1.ChaFileAccessory.PartsInfo.id".to_string(),"com.DeathWeasel.AccessoryHairBack".to_string(),1,Some(498),false)]);
+        assert!(super::recorded_compatibility(&card,&Default::default()).is_empty(),"a card without a record opens as it did");
+    }
+
     /// **An accessory slot is bare unless ITS OWN property carries a GUID** (the original's `ResolveStructure`).
     /// Reverse: test the accessory with category and id instead of property -- the first case comes back "has a
     /// record" because another slot holds one of the same category and id.
     #[test]
     fn an_accessorys_record_is_the_one_for_its_own_property() {
         let r=|property:&str,guid:&str|crate::card::ResolveInfo{mod_id:guid.into(),slot:610,local_slot:610,
-            property:property.into(),category_no:123,name:String::new(),migrated_from:None,slot_before_migration:None};
+            property:property.into(),category_no:123,name:String::new(),migrated_from:None,slot_before_migration:None, by_number: false};
         let p0="outfit0.accessory0.ChaFileAccessory.PartsInfo.id";
         let p1="outfit0.accessory1.ChaFileAccessory.PartsInfo.id";
         let mut card=crate::card::CardInfo::default();
@@ -341,7 +391,7 @@ pub(crate) fn compatibility_resolves(game:&Path,card:&crate::card::CardInfo)
             note_compatibility_archive(&archive);
             out.push((crate::card::ResolveInfo{
                 mod_id:guid,slot:id,local_slot:id,property,category_no:category,name:String::new(),
-                migrated_from:None,slot_before_migration:None},archive));
+                migrated_from:None,slot_before_migration:None,by_number:true},archive));
             continue;
         }
         // **No mod declares the id: the original's migration step** (`UniversalAutoResolver.cs:1252-1266`): the first
@@ -354,7 +404,7 @@ pub(crate) fn compatibility_resolves(game:&Path,card:&crate::card::CardInfo)
         note_compatibility_archive(&archive);
         out.push((crate::card::ResolveInfo{
             mod_id:guid,slot:id_new,local_slot:id_new,property,category_no:category,name:String::new(),
-            migrated_from:None,slot_before_migration:Some(id)},archive));
+            migrated_from:None,slot_before_migration:Some(id), by_number: false},archive));
     }
     out
 }
@@ -417,6 +467,23 @@ pub(crate) fn migrate_one_resolve(r:&mut crate::card::ResolveInfo,chosen:Option<
             true
         }
         None=>false,
+    }
+}
+
+/// **A migration whose new GUID this open cannot place is not made**, when the GUID the card wrote is placed. Sideloader migrates only
+/// to a GUID whose manifest is loaded (UniversalAutoResolver.cs 1322/1332); an OK card made before a migration was known holds the part
+/// under the GUID it wrote and has no answer for the new one. Clothes went back on their own since 2026-12-22 (C048/C049,
+/// `unmigrated_placement`); hair did not: 拾光, klara, lan and others, whose back hair is `enimaroah.TwilekHead:990` (none at all),
+/// got the game's default back hair instead, a brown cap above their own (2026-12-23). Done once here, for every kind of part and for
+/// the list of what is missing. `OK_KEEP_UNPLACED_MIGRATIONS=1`: as before.
+pub(crate) fn unmake_unplaced_migrations(card:&mut crate::card::CardInfo,index:&std::collections::HashMap<String,PathBuf>) {
+    if crate::profile::var("OK_KEEP_UNPLACED_MIGRATIONS").as_deref()==Ok("1") {return;}
+    for r in card.resolves.iter_mut() {
+        let Some(old)=r.migrated_from.as_deref().filter(|g|!g.trim().is_empty()) else {continue;};
+        if crate::guid_path(index,&r.mod_id).is_some()||crate::guid_path(index,old).is_none() {continue;}
+        eprintln!("ok-extract: migration undone, {} is not in this open: {}:{} property={}",r.mod_id,old,r.slot_before_migration.unwrap_or(r.slot),r.property);
+        r.mod_id=r.migrated_from.take().unwrap_or_default();
+        if let Some(slot)=r.slot_before_migration.take() {r.slot=slot;}
     }
 }
 
@@ -730,6 +797,27 @@ mod migration_tests {
         assert!(super::choose_migration(&bra,71,107,have).is_some(),"on its own category it still applies");
     }
 
+    /// **A migration to a GUID this open cannot place is taken back**, for hair as for clothes, when what the card wrote is placed;
+    /// left alone when the new one is placed, or neither is. Reverse: return at once from `unmake_unplaced_migrations`.
+    #[test]fn a_migration_to_a_mod_not_in_this_open_is_taken_back() {
+        use std::{collections::HashMap,path::PathBuf};
+        let dir=std::env::temp_dir().join(format!("ok-unmake-{}",std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let archive=|n:&str|{let p=dir.join(n);std::fs::write(&p,b"x").unwrap();p};
+        let hair=crate::card::ResolveInfo{mod_id:"yamadamod.nohairB".into(),name:String::new(),property:"ChaFileHair.HairBack".into(),
+            slot:500,local_slot:100022281,category_no:101,migrated_from:Some("enimaroah.TwilekHead".into()),slot_before_migration:Some(990), by_number: false};
+        let after=|names:&[&str]|{
+            let index:HashMap<String,PathBuf>=names.iter().map(|n|(n.to_string(),archive(n))).collect();
+            let mut card=crate::card::CardInfo{resolves:vec![hair.clone()],..Default::default()};
+            super::unmake_unplaced_migrations(&mut card,&index);
+            let r=card.resolves.remove(0);(r.mod_id,r.slot,r.migrated_from.is_some())
+        };
+        assert_eq!(after(&["enimaroah.TwilekHead"]),("enimaroah.TwilekHead".to_string(),990,false));
+        assert_eq!(after(&["enimaroah.TwilekHead","yamadamod.nohairB"]),("yamadamod.nohairB".to_string(),500,true));
+        assert_eq!(after(&[]),("yamadamod.nohairB".to_string(),500,true));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// A migration moves the slot as well as the GUID, and the card's own blocks keep the id they were saved with --
     /// so the resolve must still answer to that id, and the catalogue must be asked with the **new** slot. Getting
     /// either half wrong makes the slot read as "absent from the catalogue", and an absent hair slot is not a bald
@@ -741,7 +829,7 @@ mod migration_tests {
         let mut resolves=vec![ResolveInfo{
             mod_id:"enimaroah.TwilekHead".into(),name:"Twilek Head".into(),
             property:"ChaFileHair.HairBack".into(),slot:990,local_slot:100029432,category_no:101,
-            migrated_from:None,slot_before_migration:None}];
+            migrated_from:None,slot_before_migration:None, by_number: false}];
         let card_stores=990;                                  // ChaFileHair.parts[0].id, as saved
         assert!(resolves[0].names_card_id(card_stores),"before any migration, by its own slot");
         let rows=vec![crate::mods::MigrationEntry{kind:"Migrate".into(),guid_old:"enimaroah.TwilekHead".into(),

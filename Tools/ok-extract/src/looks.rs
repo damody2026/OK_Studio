@@ -451,7 +451,84 @@ mod tests {
         if reverse { assert!(wrong > 0, "the comparison cannot tell"); } else { assert_eq!(wrong, 0); }
     }
 
-    /// **A setting of the Material Editor page (body, face) is her opened with it.**    /// **A setting of the Material Editor page (body, face) is her opened with it.** Every kind of setting on every material of
+    /// Which cards draw with the two variants of KKUTS that are not ported (Tools/generate_runtime_kkuts.lua takes one of each pass):
+    /// moving emission (`_EMISSIVE_ANIMATION`) and the outline along positions (`_OUTLINE_POS`). The card's own rows; with
+    /// `OK_OPEN=1` every card is opened too and what its materials came with is asked (`OK_LIVE_CARDS`, `OK_TEST_GAME_ROOT`).
+    #[test]
+    #[ignore = "reads local character cards (OK_LIVE_CARDS)"]
+    fn cards_drawn_with_the_other_kkuts_variants() {
+        use rayon::prelude::*;
+        let list = std::fs::read_to_string(std::env::var("OK_LIVE_CARDS").unwrap()).unwrap();
+        let cards: Vec<&str> = list.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        let theirs = |k: &str| { let k = k.trim_start_matches('_').to_ascii_uppercase(); k == "EMISSIVE_ANIMATION" || k == "OUTLINE_POS" };
+        let read: Vec<_> = cards.par_iter().map(|c| std::fs::read(c).map_err(|e| e.to_string()).and_then(|b| crate::appearance::live_test_keyword_rows(&b))).collect();
+        let (mut unread, mut any, mut found) = (0, 0, 0);
+        // That a row would be seen: one is written into the first card that takes it.
+        let edit = |material: &str| serde_json::json!({"kind": "keyword", "object": 4, "coordinate": 0, "slot": 0, "material": material, "property": "EMISSIVE_ANIMATION", "value": true, "original": false});
+        let seen = cards.iter().filter_map(|c| std::fs::read(c).ok()).find_map(|b| crate::appearance::live_test_material(&crate::oklib::strip_ok_chunks(&b).unwrap_or(b), &edit("cf_m_body")).ok()).expect("no card takes a keyword");
+        assert!(crate::appearance::live_test_keyword_rows(&seen).unwrap().iter().any(|r| theirs(&r.4)), "a keyword written into a card is not read back");
+        for (card, rows) in cards.iter().zip(&read) {
+            match rows {
+                Err(_) => unread += 1,
+                Ok(rows) => {
+                    any += usize::from(!rows.is_empty());
+                    let own: Vec<_> = rows.iter().filter(|r| theirs(&r.4)).collect();
+                    if !own.is_empty() { found += 1; println!("KKUTS row {card}: {own:?}"); }
+                }
+            }
+        }
+        println!("KKUTS cards={} unread={unread} with any keyword={any} with one of these={found}", cards.len());
+        if std::env::var_os("OK_OPEN").is_none() { return; }
+        let (mut kkuts, mut drawn) = (0, 0);
+        for card in cards {
+            println!("KKUTS open {card}");
+            let her = open(std::path::Path::new(card), false);
+            let of: Vec<_> = her.parts.iter().filter_map(|p| p.source_material.as_ref().map(|m| (p, m))).filter(|(_, m)| crate::is_kkuts_shader(&m.shader)).collect();
+            kkuts += usize::from(!of.is_empty());
+            let on: Vec<_> = of.iter().filter(|(_, m)| m.keywords.iter().any(|k| theirs(k)))
+                .map(|(p, m)| format!("{} {} {} {:?} emission {:?} picture {}", p.role, p.name, m.shader, m.keywords.iter().filter(|k| theirs(k)).collect::<Vec<_>>(),
+                    m.colors.get("_Emissive_Color"), p.shader_textures.keys().any(|k| k.eq_ignore_ascii_case("_Emissive_Tex")))).collect();
+            if !on.is_empty() { drawn += 1; println!("KKUTS drawn {card}: {on:?}"); }
+        }
+        println!("KKUTS opened: with a KKUTS material={kkuts} with one of these={drawn}");
+    }
+
+    /// Which cards turn a part of her face or body off, or leave only its shadow (Material Editor renderer rows). Every card of
+    /// `OK_LIVE_CARDS` is read; those with such a row are opened (looks only) and their marked parts are listed beside the rows, so
+    /// a part put away without a row, and a row that puts nothing away, both show. The original compares names letter by letter.
+    #[test]
+    #[ignore = "opens local character cards (OK_LIVE_CARDS, OK_TEST_GAME_ROOT)"]
+    fn parts_the_cards_put_away() {
+        use rayon::prelude::*;
+        let list = std::fs::read_to_string(std::env::var("OK_LIVE_CARDS").unwrap()).unwrap();
+        let cards: Vec<&str> = list.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        let read: Vec<_> = cards.par_iter().map(|c| (*c, std::fs::read(c).map_err(|e| e.to_string()).and_then(|b| crate::appearance::live_test_renderer_rows(&b)))).collect();
+        let (mut with, mut wrong, mut unread) = (0, 0, 0);
+        for (card, rows) in read {
+            let rows = match rows { Ok(r) => r, Err(e) => { unread += 1; println!("PUTAWAY unread {card}: {e}"); continue } };
+            for r in rows.iter().filter(|r| r.0 != 0) { println!("PUTAWAY coordinate {card}: {r:?}"); }
+            let mut said = std::collections::BTreeMap::new();
+            for (_, name, property, value) in &rows { if matches!(property, 0 | 1) { said.insert((name.clone(), *property), value.clone()); } }
+            let away: std::collections::BTreeSet<&str> = said.iter().filter(|((_, p), v)| (*p == 0 && *v != "1") || (*p == 1 && *v == "3")).map(|((n, _), _)| n.as_str()).collect();
+            if away.is_empty() { continue; }
+            with += 1;
+            let now = open(std::path::Path::new(card), true);
+            let of_part = |p: &SessionPart| p.source_renderer_names.join("+");
+            let marked = |p: &SessionPart| p.source_material.as_ref().is_some_and(|m| m.float(crate::material_editor::TURNED_OFF) == Some(0.) || m.float("_OKRendererShadowMode") == Some(3.));
+            let (gone, stay): (Vec<_>, Vec<_>) = now.parts.iter().filter(|p| of_her(p)).partition(|p| marked(p));
+            let expected = |p: &SessionPart| !p.source_renderer_names.is_empty() && p.source_renderer_names.iter().all(|n| away.contains(n.as_str()));
+            let mistaken: Vec<_> = gone.iter().filter(|p| !expected(p)).map(|p| of_part(p)).collect();
+            let missed: Vec<_> = stay.iter().filter(|p| expected(p)).map(|p| of_part(p)).collect();
+            let unmatched: Vec<_> = away.iter().filter(|n| !now.parts.iter().any(|p| p.source_renderer_names.iter().any(|r| r == *n))).collect();
+            wrong += usize::from(!mistaken.is_empty() || !missed.is_empty());
+            println!("PUTAWAY {card}\n    rows {said:?}\n    put away {:?}\n    stay {:?}\n    MISTAKEN {mistaken:?} MISSED {missed:?} on nothing of hers {unmatched:?}",
+                gone.iter().map(|p| format!("{} {} [{}]", p.role, p.name, of_part(p))).collect::<Vec<_>>(), stay.iter().map(|p| p.name.as_str()).collect::<Vec<_>>());
+        }
+        println!("PUTAWAY cards={} with={with} unread={unread} wrong={wrong}", cards.len());
+        assert_eq!(wrong, 0);
+    }
+
+    /// **A setting of the Material Editor page (body, face) is her opened with it.** Every kind of setting on every material of
     /// her own, and the skin programs that blend otherwise. What goes the way of another head (`head_fits`) is counted apart: its
     /// parts are compared by the test below. A body cut under its top is drawn masked whatever its program: with `OK_NO_BODY_COVER=1`
     /// it can blend otherwise. `OK_LOOKS_ONLY=cf_m_body`: one material. `OK_LIVE_CARDS`, `OK_TEST_GAME_ROOT`. Reverse: `OK_LOOKS_REVERSE=1`.

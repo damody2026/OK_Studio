@@ -10,6 +10,7 @@
 local ok = require "ok"
 local proc, path, json = require "ok.proc", require "ok.path", ok.json
 local fs = require "okfs"
+require("ok.reader").mouse_in_game()
 local card = path.abs(ok.args.value(arg, "--card", "Content/CharacterCards/CrowdAPNG/C050.png"))
 local sets, lane = ok.args.value(arg, "--sets", "kk,kks,classic"), ok.args.value(arg, "--lane", "kindclicks")
 local keep, head, reverse = false, false, false

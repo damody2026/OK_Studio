@@ -270,7 +270,13 @@ bool UOKCharacterController::ShowMaterialEdit(const TSharedPtr<FJsonObject>& Edi
 		return PreviewActor->SetLiveRenderer(Property,FMath::RoundToInt(Mode),Value)>=0;
 	}
 	if(!Edit->TryGetStringField(TEXT("material"),Material))return false;
-	if(Kind==TEXT("texture"))return (bReset||Edit->HasField(TEXT("clear")))&&PreviewActor->ResetLiveMaterial(Material,Property)>=0;	// (a new picture is read behind her)
+	if(Kind==TEXT("texture"))
+	{
+		if(FString File;!bReset&&Edit->TryGetStringField(TEXT("png"),File))return PreviewActor->SetLivePicture(Material,Property,File);	// (what it cannot show is read behind her)
+		if(!bReset&&!Edit->HasField(TEXT("clear")))return false;
+		PreviewActor->ForgetLivePicture(Material,Property);
+		return PreviewActor->ResetLiveMaterial(Material,Property)>=0;
+	}
 	if(bReset&&(Kind==TEXT("float")||Kind==TEXT("color"))&&PreviewActor->ResetLiveMaterial(Material,Property)>=0)return true;
 	const auto Value=!Edit->HasField(TEXT("reset"))?Edit->TryGetField(TEXT("value")):MaterialBaseLoad==LoadGeneration?MaterialBase.FindRef(Material+TEXT("/")+Property):nullptr;
 	if(!Value)return false;	// (a reset to what only an open knows)
@@ -393,6 +399,9 @@ void UOKCharacterController::TickPlainLooks()
 // Tests (Tools/tests/reader_looks_smoke.lua --only resets): the page's own way without looking for its controls.
 //   ok.MaterialEdit list                                              her rows, the card's own ones marked
 //   ok.MaterialEdit <kind>|<material>|<property>|<mode>|<value>       value: a number, r,g,b,a, a PNG, or reset
+//   ... |<object>|<slot>                                              what she wears: clothes 1, accessories 2, hair 3
+//   ok.MaterialEdit worn                                              the colours of what she wears
+//   ok.MaterialEdit look|<property>                                   the value every material that is drawn has of it
 static FAutoConsoleCommand MaterialEditCmd(TEXT("ok.MaterialEdit"),TEXT("list, or <kind>|<material>|<property>|<renderer mode>|<value or reset>: one setting of the Material Editor page of her face and body (tests)"),
 	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
 {
@@ -403,23 +412,31 @@ static FAutoConsoleCommand MaterialEditCmd(TEXT("ok.MaterialEdit"),TEXT("list, o
 	const TArray<TSharedPtr<FJsonValue>>* Materials=nullptr;
 	if(!G->EditorMaterialCatalog||!G->EditorMaterialCatalog->TryGetArrayField(TEXT("materials"),Materials)){UE_LOG(LogTemp,Display,TEXT("OK material edit: being read"));return;}
 	TArray<FString> Want;FString::Join(Args,TEXT(" ")).ParseIntoArray(Want,TEXT("|"),false);
+	if(Want.Num()==2&&Want[0]==TEXT("look")){UE_LOG(LogTemp,Display,TEXT("OK material look: %d of %s"),G->PreviewActor->LogMaterialLook(Want[1]),*Want[1]);return;}
+	const bool bWorn=Args[0]==TEXT("worn");const int32 Of=Want.Num()==7?FCString::Atoi(*Want[5]):4,Slot=Want.Num()==7?FCString::Atoi(*Want[6]):INDEX_NONE;
 	int32 Rows=0;
 	for(const auto& Value:*Materials)
 	{
 		const auto Material=Value->AsObject();
-		if(!Material||Material->GetIntegerField(TEXT("object"))!=4||Material->GetBoolField(TEXT("shared")))continue;
+		if(!Material||Material->GetBoolField(TEXT("shared")))continue;
+		if(bWorn?Material->GetIntegerField(TEXT("object"))==4:(Material->GetIntegerField(TEXT("object"))!=Of||(Slot!=INDEX_NONE&&Material->GetIntegerField(TEXT("slot"))!=Slot)))continue;
 		const FString Name=Material->GetStringField(TEXT("name"));
 		for(const auto& Item:Material->GetArrayField(TEXT("fields")))
 		{
 			const auto Field=Item->AsObject();const FString Kind=Field->GetStringField(TEXT("kind")),Property=Field->GetStringField(TEXT("property"));
 			int32 Mode=0;Field->TryGetNumberField(TEXT("renderer_property"),Mode);bool bSaved=false;Field->TryGetBoolField(TEXT("saved"),bSaved);
+			if(bWorn)
+			{
+				if(Kind==TEXT("color")){++Rows;UE_LOG(LogTemp,Display,TEXT("OK material worn: %d|%d|%s|%s"),Material->GetIntegerField(TEXT("object")),Material->GetIntegerField(TEXT("slot")),*Name,*Property);}
+				continue;
+			}
 			if(Args[0]==TEXT("list"))
 			{
 				if(Kind==TEXT("float")||Kind==TEXT("color"))G->NoteMaterialBase(Name,Field);
 				if(bSaved||Kind.StartsWith(TEXT("renderer"))){++Rows;UE_LOG(LogTemp,Display,TEXT("OK material row: %s|%s|%s|%d saved=%d"),*Kind,*Name,*Property,Mode,bSaved);}
 				continue;
 			}
-			if(Want.Num()!=5||Kind!=Want[0]||Name!=Want[1]||Property!=Want[2]||Mode!=FCString::Atoi(*Want[3]))continue;
+			if((Want.Num()!=5&&Want.Num()!=7)||Kind!=Want[0]||Name!=Want[1]||Property!=Want[2]||Mode!=FCString::Atoi(*Want[3]))continue;
 			auto Edit=MakeShared<FJsonObject>(*Field);Edit->SetStringField(TEXT("material"),Name);
 			for(const TCHAR* Key:{TEXT("object"),TEXT("coordinate"),TEXT("slot")})Edit->SetNumberField(Key,Material->GetNumberField(Key));
 			if(Want[4]==TEXT("reset")){Edit->SetBoolField(TEXT("reset"),true);if(Kind==TEXT("texture"))Edit->SetBoolField(TEXT("clear"),true);}
@@ -432,7 +449,7 @@ static FAutoConsoleCommand MaterialEditCmd(TEXT("ok.MaterialEdit"),TEXT("list, o
 			return;
 		}
 	}
-	UE_LOG(LogTemp,Display,TEXT("OK material edit: %s"),Args[0]==TEXT("list")?*FString::Printf(TEXT("%d rows"),Rows):TEXT("no such row"));
+	UE_LOG(LogTemp,Display,TEXT("OK material edit: %s"),bWorn||Args[0]==TEXT("list")?*FString::Printf(TEXT("%d rows"),Rows):TEXT("no such row"));
 }));
 
 FString UOKCharacterController::LooksState() const

@@ -6,7 +6,10 @@ const PLUGIN:&str="com.deathweasel.bepinex.materialeditor";
 pub(super) fn read_rows(data: &Value, list: &str) -> Result<Vec<Value>, String> {
     let Some(raw) = mget(data, list).filter(|v| !v.is_nil()) else { return Ok(Vec::new()); };
     match decode(raw.as_slice().ok_or("已有材质覆写格式错误")?)? {
-        Value::Array(rows) => Ok(rows),
+        Value::Array(mut rows) => {
+            if list == "MaterialColorPropertyList" { rows.iter_mut().for_each(super::textures::colour_keys); }
+            Ok(rows)
+        }
         _ => Err("已有材质覆写不是数组".into()),
     }
 }
@@ -219,7 +222,7 @@ pub(super) fn catalog(root:&Path,card:&Path,outfit:usize,blocks:&BTreeMap<String
             let saved=colors.iter().find(|v|from_material(v)&&mget(v,"Property").and_then(Value::as_str)==Some(property));
             let read=|key|saved.and_then(|v|mget(v,key)).and_then(Value::as_array).filter(|a|a.len()==4)
                 .and_then(|a|a.iter().map(Value::as_f64).collect::<Option<Vec<_>>>()).map_or(json!(original),|v|json!(v));
-            fields.push(json!({"kind":"color","property":property,"original":read("ColorOriginal"),"value":read("Color"),"saved":saved.is_some()}));
+            fields.push(json!({"kind":"color","property":property,"original":read("ValueOriginal"),"value":read("Value"),"saved":saved.is_some()}));
         }
         for (property,_) in &material.tex_slots{
             let property=property.trim_start_matches('_');
@@ -460,6 +463,30 @@ pub(super) fn plain(original:&[u8],mut blocks:BTreeMap<String,Vec<u8>>)->Result<
     write_blocks(original,blocks).map(Some)
 }
 
+/// The keywords the card turns on: (object, coordinate, slot, material, keyword, the program the card gives that material or "").
+#[cfg(test)]
+pub(super) fn keyword_rows(blocks:BTreeMap<String,Vec<u8>>)->Result<Vec<(i64,i64,i64,String,String,String)>,String>{
+    let Some(mut kkex)=blocks.get("KKEx").map(|b|decode(b)).transpose()? else{return Ok(Vec::new());};
+    let Ok(data)=section_data(&mut kkex) else{return Ok(Vec::new());};
+    let shaders=read_rows(data,"MaterialShaderList")?;
+    Ok(read_rows(data,"MaterialKeywordPropertyList")?.iter().filter(|r|mget(r,"Value").and_then(Value::as_bool)==Some(true)).map(|r|{
+        let (o,c,s,material,keyword)=material_ops::identity(r,true);
+        let program=shaders.iter().find(|v|{let i=material_ops::identity(v,false);(i.0,i.1,i.2)==(o,c,s)&&same_name(&i.3,&material)})
+            .and_then(|v|mget(v,"ShaderName")).and_then(Value::as_str).unwrap_or("").to_owned();
+        (o,c,s,material,keyword,program)
+    }).collect())
+}
+
+/// What the card says of the renderers of her face and body (object 4), as written: (coordinate, renderer, property, value).
+#[cfg(test)]
+pub(super) fn renderer_rows(blocks:BTreeMap<String,Vec<u8>>)->Result<Vec<(i64,String,i64,String)>,String>{
+    let Some(mut kkex)=blocks.get("KKEx").map(|b|decode(b)).transpose()? else{return Ok(Vec::new());};
+    let Ok(data)=section_data(&mut kkex) else{return Ok(Vec::new());};
+    let text=|row:&Value,key|mget(row,key).map(|v|v.as_str().map_or_else(||v.to_string(),str::to_owned)).unwrap_or_default();
+    Ok(read_rows(data,"RendererPropertyList")?.iter().filter(|r|material_ops::identity(r,false).0==4)
+        .map(|r|(material_ops::identity(r,false).1,text(r,"RendererName"),mget(r,"Property").and_then(Value::as_i64).unwrap_or(-1),text(r,"Value"))).collect())
+}
+
 pub(super) fn apply(original:&[u8],mut blocks:BTreeMap<String,Vec<u8>>,outfit:usize,edit:&J)->Result<Vec<u8>,String>{
     let property=text(edit,"property")?;
     let kind=text(edit,"kind")?;
@@ -501,7 +528,7 @@ pub(super) fn apply(original:&[u8],mut blocks:BTreeMap<String,Vec<u8>>,outfit:us
         "shader"=>("MaterialShaderList","ShaderName","ShaderNameOriginal"),
         "queue"=>("MaterialShaderList","RenderQueue","RenderQueueOriginal"),
         "float"=>("MaterialFloatPropertyList","Value","ValueOriginal"),
-        "color"=>("MaterialColorPropertyList","Color","ColorOriginal"),
+        "color"=>("MaterialColorPropertyList","Value","ValueOriginal"),
         "keyword"=>("MaterialKeywordPropertyList","Value","ValueOriginal"),
         "renderer"|"renderer_state"=>("RendererPropertyList","Value","ValueOriginal"),
         _=>return Err("不支持的材质属性类型".into()),
@@ -671,6 +698,37 @@ mod tests{
         let mut data=decode(&blocks_from_card(&out).unwrap()["KKEx"]).unwrap();
         assert!(packed(section_data(&mut data).unwrap(),"MaterialShaderList").is_empty());
         assert_eq!(mget(&data,"KSOX"),Some(&other));
+    }
+
+    #[test]
+    fn a_colour_row_is_kept_under_the_originals_keys() {
+        let map=|pairs:&[(&str,f32)]|Value::Map(pairs.iter().map(|(k,v)|((*k).into(),Value::Array(vec![Value::F32(*v);4]))).collect());
+        let fixed=|mut row:Value|{crate::appearance::textures::colour_keys(&mut row);row};
+        // What this editor wrote on its own, and beside a row the original had written: the picked colour wins.
+        assert_eq!(fixed(map(&[("Color",0.2),("ColorOriginal",0.1)])),map(&[("Value",0.2),("ValueOriginal",0.1)]));
+        assert_eq!(fixed(map(&[("Value",0.3),("ValueOriginal",0.1),("Color",0.2)])),map(&[("Value",0.2),("ValueOriginal",0.1)]));
+        let own=map(&[("Value",0.3),("ValueOriginal",0.1)]);
+        assert_eq!(fixed(own.clone()),own);
+    }
+
+    #[test]
+    #[ignore = "requires local CrowdAPNG card"]
+    fn a_colour_put_on_the_page_is_what_the_next_open_reads(){
+        let card=fs::read(crate::test_support::project_path!("Content/CharacterCards/CrowdAPNG/C050.png")).unwrap();
+        let edit=json!({"object":4,"coordinate":0,"slot":0,"material":"cf_m_body","property":"LiquidTiling","kind":"color",
+            "original":[0.0,0.0,3.5,3.5],"value":[0.9,0.3,0.4,1.0]});
+        let key=(4,0,0,crate::card::me_mat_key("cf_m_body"),"liquidtiling".to_owned());
+        let read=|card:&[u8]|crate::card::parse_card_bytes(card,0).unwrap().me_color.get(&key).copied();
+        let before=read(&card);
+        let edited=apply(&card,blocks_from_card(&card).unwrap(),0,&edit).unwrap();
+        assert_eq!(read(&edited),Some([0.9,0.3,0.4,1.0]));
+        // Under the original's keys in the card itself (the open reads our old ones too, and would not tell).
+        let mut kkex=decode(&blocks_from_card(&edited).unwrap()["KKEx"]).unwrap();
+        let raw=decode(mget(section_data(&mut kkex).unwrap(),"MaterialColorPropertyList").and_then(Value::as_slice).unwrap()).unwrap();
+        let row=raw.as_array().unwrap().iter().find(|r|{let (object,_,_,name,p)=material_ops::identity(r,true);object==4&&name=="cf_m_body"&&p=="LiquidTiling"}).unwrap();
+        assert!(mget(row,"Value").is_some()&&mget(row,"ValueOriginal").is_some()&&mget(row,"Color").is_none(),"{row}");
+        let mut reset=edit.clone();reset["reset"]=true.into();
+        assert_eq!(read(&apply(&edited,blocks_from_card(&edited).unwrap(),0,&reset).unwrap()),before);
     }
 
     #[test]
