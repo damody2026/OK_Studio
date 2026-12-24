@@ -1,4 +1,5 @@
 // The switch, the runtime kept out, the view, and what the scenes ask (OKVR.h).
+#include "OKVR.h"
 #include "OKVRState.h"
 #include "OKVRPanel.h"
 #include "OKVRNumberPad.h"
