@@ -92,6 +92,15 @@ if cx and shown[1] then
   cx, cy = pixel("ok.VR where combo"); at(cx, cy); trigger(1); trigger(0); fs.sleep(.7)
   local less = texts(); at(800, 880); trigger(1); trigger(0); fs.sleep(.7)
   check(texts() < less and (lists()[1] or {}).current == want, "a press beside it closes it and chooses nothing", less .. " -> " .. texts() .. " words")
+  cx, cy = pixel("ok.VR where combo"); at(cx, cy); trigger(1); trigger(0); fs.sleep(1)
+  rx, ry = pixel("ok.VR where " .. list.current); if rx then at(rx, ry); trigger(1); trigger(0); fs.sleep(1) end
+  check((lists()[1] or {}).current == list.current, "and a row the second time", want .. " -> " .. tostring((lists()[1] or {}).current))
+  -- The page itself pressed there and back: each is made anew.
+  local fx, fy = pixel("ok.VR where 霧"); local first = #lists()
+  if fx then at(fx, fy); trigger(1); trigger(0); fs.sleep(1) end; local away = #lists()
+  if sx then at(sx, sy); trigger(1); trigger(0); fs.sleep(1) end; local home = #lists()
+  if fx then at(fx, fy); trigger(1); trigger(0); fs.sleep(1) end
+  check(fx and away ~= first and home == first and #lists() == away, "the page's tabs, three times", first .. " " .. away .. " " .. home .. " " .. #lists() .. " lists")
 end
 if not keep then call("studio_stop", { discard = true }); fs.sleep(1); put_back() end
 io.write(("%d checks, %d failed\n"):format(checks, failed))

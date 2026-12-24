@@ -27,7 +27,11 @@ void Send(TCHAR C)
 }
 }
 bool OKVR::IsKeyboard(const AOKVRPanel* Panel){return Panel&&GKeys.Board.Get()==Panel;}
-void OKVR::CloseKeyboard(){if(GKeys.Board.IsValid())GKeys.Board->Leave();GKeys.Board.Reset();GKeys.Of.Reset();}
+void OKVR::CloseKeyboard()
+{
+	if(GKeys.Board.IsValid())if(auto* Hands=GKeys.Board->GetWorld()->GetSubsystem<UOKVRWorld>())Hands->ForgetTyped();
+	if(GKeys.Board.IsValid())GKeys.Board->Leave();GKeys.Board.Reset();GKeys.Of.Reset();
+}
 AOKVRPanel* OKVR::OpenKeyboard(UWorld* World,EHand For,AOKVRPanel* Of)
 {
 	GKeys.For=For;GKeys.Of=Of;

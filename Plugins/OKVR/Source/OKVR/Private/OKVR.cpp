@@ -11,6 +11,7 @@
 #include "Engine/World.h"
 #include "Features/IModularFeatures.h"
 #include "ShaderCompiler.h"
+#include "DynamicRHI.h"
 #include "Windows/WindowsHWrapper.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
@@ -39,6 +40,7 @@ namespace OKVR
 namespace
 {
 bool GWanted=false,GFake=false;
+TAutoConsoleVariable<float> CVarTargetMs(TEXT("ok.VR.TargetMs"),1000.f/120.f,TEXT("A frame is to take no longer than this, ms (120 Hz). ok.VR state says how the last ones did."));
 float Heading(const FRotator& R){return R.Yaw;}
 float Heading(const FQuat& Q)
 {
@@ -188,6 +190,21 @@ FString Say(UWorld* World)
 		J->SetObjectField(I?TEXT("right"):TEXT("left"),H);
 	}
 	{const FSettings Set=Settings();auto O=MakeShared<FJsonObject>();O->SetNumberField(TEXT("canvas"),Set.Canvas);O->SetBoolField(TEXT("light"),Set.bLight);O->SetBoolField(TEXT("seated"),Set.bSeated);O->SetNumberField(TEXT("eye_height"),Set.EyeHeight);O->SetBoolField(TEXT("left_handed"),Set.bLeftHanded);J->SetObjectField(TEXT("settings"),O);}
+	if(const auto* Timed=World?World->GetSubsystem<UOKVRWorld>():nullptr;Timed&&Timed->Frames.Num()>30)
+	{
+		// The last 300 frames. Meant only with nothing else on the machine, and without a cap: max_fps 0, vsync 0. In a headset
+		// the runtime paces the frames, so the middle one is the display's own and late_share is what tells.
+		TArray<float> F=Timed->Frames;F.Sort();const float Target=CVarTargetMs.GetValueOnGameThread(),Middle=F[F.Num()/2];
+		int32 Late=0;for(const float Ms:F)Late+=Ms>Target*1.1f;
+		const auto Var=[](const TCHAR* Name){const auto* V=IConsoleManager::Get().FindConsoleVariable(Name);return V?V->GetFloat():0.f;};
+		auto O=MakeShared<FJsonObject>();
+		O->SetNumberField(TEXT("median_ms"),Middle);O->SetNumberField(TEXT("p95_ms"),F[F.Num()*95/100]);O->SetNumberField(TEXT("target_ms"),Target);
+		O->SetNumberField(TEXT("late_share"),float(Late)/F.Num());O->SetBoolField(TEXT("within"),Middle<=Target);
+		O->SetNumberField(TEXT("gpu_ms"),FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()));
+		O->SetNumberField(TEXT("max_fps"),Var(TEXT("t.MaxFPS")));O->SetNumberField(TEXT("vsync"),Var(TEXT("r.VSync")));O->SetNumberField(TEXT("screen_percentage"),Var(TEXT("r.ScreenPercentage")));
+		if(Fake()&&GEngine&&GEngine->GameViewport&&GEngine->GameViewport->Viewport){const FIntPoint P=GEngine->GameViewport->Viewport->GetSizeXY();O->SetNumberField(TEXT("eye_width"),P.X/2);O->SetNumberField(TEXT("eye_height"),P.Y);}
+		J->SetObjectField(TEXT("frame"),O);
+	}
 	J->SetNumberField(TEXT("panels"),Of?Of->Panels.Num():0);
 	J->SetNumberField(TEXT("light_yaw"),S.LightYaw);J->SetNumberField(TEXT("faded"),Faded());J->SetNumberField(TEXT("vignette"),S.Vignette);
 	FString Out;FJsonSerializer::Serialize(J,TJsonWriterFactory<>::Create(&Out));return Out;

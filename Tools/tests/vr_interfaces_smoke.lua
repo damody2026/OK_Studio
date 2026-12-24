@@ -66,6 +66,15 @@ for set in ok.args.value(arg, "--sets", "classic,swiss,kk,kks"):gmatch("[^,]+") 
   local tab = find(function(p) return p.name:find("^分類›") and p.name:find("身", 1, true) end)
   if tab then press(tab.x, tab.y); fs.sleep(1) end
   check(tab and category() ~= was, set .. ": a tab", tostring(was) .. " -> " .. tostring(category()))
+  -- Again and again: each page is made anew, and what is pressed after that must still answer (2026-12-24: only the first did).
+  local back = find(function(p) return p.name:find("^分類›臉") end)
+  local pressed = {}
+  for n = 1, 4 do
+    local to = n % 2 == 1 and back or find(function(p) return p.name:find("^分類›") and p.name:find("衣", 1, true) end)
+    if to then press(to.x, to.y); fs.sleep(1) end
+    pressed[#pressed + 1] = tostring(category())
+  end
+  check(back and pressed[1] == was and pressed[2] ~= was and pressed[3] == was and pressed[4] ~= was, set .. ": the tabs, four more times", table.concat(pressed, " "))
   exec("ok.ReaderScreen category 臉"); fs.sleep(1.5)
   -- The left page's own sliders: the first that is under a title of the page.
   local s = find(function(p) return p.slider and p.x < 800 and p.w > 40 end) or find(function(p) return p.slider and p.w > 40 end)
@@ -73,6 +82,10 @@ for set in ok.args.value(arg, "--sets", "classic,swiss,kk,kks"):gmatch("[^,]+") 
     local to = s.slider < .5 and .8 or .2
     drag(s.x, s.y, math.floor(s.x + (to - .5) * s.w * .8), s.y); fs.sleep(.5)
     local now = named(s.name); check(now and now.slider and math.abs(now.slider - s.slider) > .15, set .. ": a slider", s.name .. " " .. s.slider .. " -> " .. tostring(now and now.slider))
+    if now and now.slider then
+      drag(s.x, s.y, math.floor(s.x + (.5 - to) * s.w * .8), s.y); fs.sleep(.5)
+      local again = named(s.name); check(again and again.slider and math.abs(again.slider - now.slider) > .15, set .. ": and the slider again", now.slider .. " -> " .. tostring(again and again.slider))
+    end
   else check(false, set .. ": a slider", "none shown") end
   -- The wheel over a page that is longer than its window.
   for _, c in ipairs { "臉", "身子", "衣服", "頭髮", "配件" } do
@@ -97,6 +110,9 @@ for set in ok.args.value(arg, "--sets", "classic,swiss,kk,kks"):gmatch("[^,]+") 
     if now then
       press(now.x, now.y); press(800, 450); local after = named(list.name)
       check(after and not after.open and after.on == now.on, set .. ": a press beside it closes it and chooses nothing", after and after.on)
+      press(now.x, now.y); _, rows = places(); local other = want == 0 and 1 or 0
+      if rows[other] then press(rows[other].x, rows[other].y); fs.sleep(1) end
+      after = named(list.name); check(after and after.on == other, set .. ": and another row the second time", tostring(now.on) .. " -> " .. tostring(after and after.on))
     end
   else io.write("      " .. set .. ": no list on this page\n") end
   -- A text box: the board of letters comes, types, and goes.
@@ -112,6 +128,8 @@ for set in ok.args.value(arg, "--sets", "classic,swiss,kk,kks"):gmatch("[^,]+") 
       local typed = named(box.name); check(typed and typed.text and typed.text:find("73", 1, true), set .. ": and they type into it", box.text .. " -> " .. tostring(typed and typed.text))
       key("<"); typed = named(box.name); check(typed and typed.text and not typed.text:find("73", 1, true) and typed.text:find("7", 1, true), set .. ": and take back", typed and typed.text)
       key("OK"); fs.sleep(.6); check(vr().panels == boards, set .. ": and go when done", vr().panels)
+      press(box.x, box.y); fs.sleep(.6); check(vr().panels == boards + 1, set .. ": and come a second time", vr().panels)
+      key("X"); fs.sleep(.6); check(vr().panels == boards, set .. ": and are put away", vr().panels)
     end
   else io.write("      " .. set .. ": no text box shown\n") end
   -- A colour.
@@ -134,6 +152,7 @@ for set in ok.args.value(arg, "--sets", "classic,swiss,kk,kks"):gmatch("[^,]+") 
       local was = hex(); drag(x - w // 4, y - h // 4, x + w // 4, y + h // 4); local one = hex()
       if one == was then drag(x + w // 4, y + h // 4, x - w // 4, y - h // 4); one = hex() end
       check(was and one and one ~= was, set .. ": the colour square", tostring(was) .. " -> " .. tostring(one))
+      drag(x, y, x - w // 3, y + h // 3); local two = hex(); check(two and two ~= one, set .. ": and the colour square again", tostring(one) .. " -> " .. tostring(two))
     else
       local bar = find(function(p) return p.slider and not before[p.name] end)
       if bar then local to = bar.slider < .5 and .8 or .2; drag(math.floor(bar.x + (bar.slider - .5) * bar.w * .8), bar.y, math.floor(bar.x + (to - .5) * bar.w * .8), bar.y) end

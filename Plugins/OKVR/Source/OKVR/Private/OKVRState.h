@@ -47,7 +47,11 @@ public:
 	virtual bool IsTickableWhenPaused() const override{return true;}
 	virtual TStatId GetStatId() const override{RETURN_QUICK_DECLARE_CYCLE_STAT(UOKVRWorld,STATGROUP_Tickables);}
 	void ReadHeadset(APlayerController* Player);
+	// The letters were put away by hand: the box may still be in use, and they come back only when it is pressed again.
+	void ForgetTyped(){Typed.Reset();bKeys=false;}
 	UWidgetInteractionComponent* MouseOf(OKVR::EHand Hand) const{return Mice.IsValidIndex(int32(Hand))?Mice[int32(Hand)].Get():nullptr;}
+	// The last frames, ms, for ok.VR state.
+	TArray<float> Frames;int32 FrameNext=0;double FrameAt=0.;
 	bool HandsSeen() const;	// drawn in the last half second, not only asked for
 	UPROPERTY() TArray<TObjectPtr<AOKVRPanel>> Panels;
 	struct FAt{TWeakObjectPtr<AOKVRPanel> Panel;FVector2D Pixel=FVector2D::ZeroVector;float Distance=0.f;};

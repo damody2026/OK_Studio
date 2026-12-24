@@ -218,6 +218,9 @@ void UOKVRWorld::Tick(float DeltaTime)
 	Super::Tick(DeltaTime);
 	OKVR::FState& S=OKVR::State();
 	if(!OKVR::Active())return;
+	const double Clock=FPlatformTime::Seconds();
+	if(FrameAt>0.){const float Ms=float((Clock-FrameAt)*1000.);if(Frames.Num()<300)Frames.Add(Ms);else{Frames[FrameNext]=Ms;FrameNext=(FrameNext+1)%300;}}
+	FrameAt=Clock;
 	if(!Hands)MakeHands();
 	if(S.FadeNow!=S.FadeTo)S.FadeNow=FMath::FInterpConstantTo(S.FadeNow,S.FadeTo,FMath::Min(DeltaTime,.1f),S.FadeSpeed);
 	Panels.RemoveAll([](const TObjectPtr<AOKVRPanel>& P){return !IsValid(P);});
