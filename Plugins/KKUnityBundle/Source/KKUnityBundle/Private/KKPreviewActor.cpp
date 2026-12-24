@@ -1341,6 +1341,13 @@ static UMaterial* MakeVertexColorMaterial(const FString& Blend, bool bTwoSided, 
 		Input.InputName = Pair.Key;
 		Input.Input.Expression = Pair.Value;
 	}
+	if (OKVR::Wanted())	// the light of the other graphs in VR: OKViewerLightComponent (KKMaterialExposure.h)
+	{
+		// In Unity space, as that function writes it; back to Unreal: towards the light (x, y, z) is Unity (-x, z, y).
+		FString Light[3];
+		for (int32 C = 0; C < 3; ++C) Light[C] = OKViewerLightComponent(Mat, Shade, C, TEXT("0"));
+		Shade->Code.ReplaceInline(TEXT("-normalize(ResolvedView.ViewForward)"), *FString::Printf(TEXT("normalize(float3(-(%s), %s, %s))"), *Light[0], *Light[2], *Light[1]));
+	}
 	Mat->GetExpressionCollection().AddExpression(Shade);
 	Ed->EmissiveColor.Expression = Shade;
 	if (bMasked || bTranslucent)

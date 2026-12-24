@@ -171,7 +171,7 @@ UMaterial* OKMakeForgeItemMaterial(const FOKNativeItemDraw& Draw)
             if(!ExposedInput.IsEmpty()) Expr=OKExposedComponent(ExposedInput,C,U.Type);
             if(Name==TEXT("_Time")) Expr=C==0?TEXT("FrameTime*0.05"):C==1?TEXT("FrameTime"):C==2?TEXT("FrameTime*2.0"):TEXT("FrameTime*3.0");
             if(Name==TEXT("_WorldSpaceCameraPos")) Expr=C==0?TEXT("-CameraPosition.x*0.01"):C==1?TEXT("CameraPosition.z*0.01"):TEXT("CameraPosition.y*0.01");
-            if(Name==TEXT("_WorldSpaceLightPos0")) Expr=C==0?TEXT("ResolvedView.ViewForward.x"):C==1?TEXT("-ResolvedView.ViewForward.z"):C==2?TEXT("-ResolvedView.ViewForward.y"):TEXT("0.0");
+            if(Name==TEXT("_WorldSpaceLightPos0")) Expr=OKViewerLightComponent(Mat,PS,C,TEXT("0.0"));
             Code+=FString::Printf(TEXT("cb%d[%d].%c=%s;\n"),U.CB,(U.Offset/4+C)/4,TEXT("xyzw")[(U.Offset/4+C)%4],*Expr);
         }
     };

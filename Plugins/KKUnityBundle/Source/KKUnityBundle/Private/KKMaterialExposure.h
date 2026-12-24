@@ -17,6 +17,11 @@ FString OKExposedUniformInput(UMaterial* Mat, UMaterialExpressionCustom* PS, con
 	const FString& Name, int32 Dim, const FLinearColor& Default);
 // HLSL for component C of an exposed input, as the native cb word of uniform type Type (0 float, 1 int, 2 bool).
 FString OKExposedComponent(const FString& Input, int32 Component, int32 Type);
+// Component C of _WorldSpaceLightPos0 for the maker's light, which hangs on the camera (Unity space, towards the light;
+// Zero: how the graph writes its fourth). Flat, the way the view looks, the same text as ever. With -OKVR the graph also
+// takes OKKeyLightOverride / OKKeyLightDir (AKKPreviewActor::UpdateCameraKeyLight sets them), or the shading would swing
+// with every turn of the head and differ between the eyes of a headset whose screens are turned outwards.
+FString OKViewerLightComponent(UMaterial* Mat, UMaterialExpressionCustom* PS, int32 Component, const TCHAR* Zero);
 // A texture object for property Name: a parameter of that name when exposed, a plain object otherwise.
 UMaterialExpressionTextureBase* OKNewTextureObject(UMaterial* Mat, const TSet<FString>* Exposed, const FString& Name);
 // 1x1 white linear texture (Unity "white"), the default of an exposed pattern mask.

@@ -1,5 +1,6 @@
 #include "KKMaterialExposure.h"
 #include "KKRustExtract.h"
+#include "OKVR.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
@@ -49,6 +50,33 @@ FString OKExposedComponent(const FString& Input, int32 Component, int32 Type)
 	if (Type == 1) return FString::Printf(TEXT("asfloat(uint(int(%s)))"), *V);
 	if (Type == 2) return FString::Printf(TEXT("asfloat((%s)!=0.0?1u:0u)"), *V);
 	return V;
+}
+
+FString OKViewerLightComponent(UMaterial* Mat, UMaterialExpressionCustom* PS, int32 C, const TCHAR* Zero)
+{
+	static const TCHAR* const View[] = { TEXT("ResolvedView.ViewForward.x"), TEXT("-ResolvedView.ViewForward.z"), TEXT("-ResolvedView.ViewForward.y") };
+	if (C > 2) return Zero;
+#if WITH_EDITOR
+	if (OKVR::Wanted() && Mat && PS)
+	{
+		if (!PS->Inputs.ContainsByPredicate([](const FCustomInput& I) { return I.InputName == TEXT("OKKeyDir"); }))
+		{
+			auto* Override = NewObject<UMaterialExpressionScalarParameter>(Mat);
+			Override->ParameterName = TEXT("OKKeyLightOverride");
+			auto* Dir = NewObject<UMaterialExpressionVectorParameter>(Mat);
+			Dir->ParameterName = TEXT("OKKeyLightDir"); Dir->DefaultValue = FLinearColor(0.f, 1.f, 0.f, 0.f);
+			for (const TPair<const TCHAR*, UMaterialExpression*>& P : { TPair<const TCHAR*, UMaterialExpression*>(TEXT("OKKeyOn"), Override), TPair<const TCHAR*, UMaterialExpression*>(TEXT("OKKeyDir"), Dir) })
+			{
+				P.Value->Material = Mat; Mat->GetExpressionCollection().AddExpression(P.Value);
+				FCustomInput& I = PS->Inputs.AddDefaulted_GetRef(); I.InputName = P.Key; I.Input.Expression = P.Value;
+			}
+		}
+		// Unreal (x, y, z) towards the light is Unity (-x, z, y).
+		static const TCHAR* const Key[] = { TEXT("-OKKeyDir.x"), TEXT("OKKeyDir.z"), TEXT("OKKeyDir.y") };
+		return FString::Printf(TEXT("(OKKeyOn>0.5?%s:%s)"), Key[C], View[C]);
+	}
+#endif
+	return View[C];
 }
 
 UMaterialExpressionTextureBase* OKNewTextureObject(UMaterial* Mat, const TSet<FString>* Exposed, const FString& Name)
