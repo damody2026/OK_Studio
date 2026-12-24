@@ -205,7 +205,7 @@ static bool SqueezeSet(FOKCharacterMCPState& S,AKKPreviewActor* A,FString& Error
  if(S.SqueezeActor.Get()!=A){S.SqueezeActor=A;S.SqueezePlaces.Reset();S.SqueezeRegion=INDEX_NONE;}
  TArray<FOkSqueezeCollider> List;FOkSqueezeParams Params;int32 Region=INDEX_NONE;
  const FMCPObject* P=nullptr;const FMCPRows* Rows=nullptr;bool Clear=false;S.Request->TryGetBoolField(TEXT("clear"),Clear);
- if(S.Request->TryGetObjectField(TEXT("params"),P)&&!(SqueezeNumber(*P,TEXT("volume_keep"),Params.VolumeKeep,Error)&&SqueezeNumber(*P,TEXT("softness"),Params.Softness,Error)&&SqueezeNumber(*P,TEXT("friction"),Params.Friction,Error)))return false;
+ if(S.Request->TryGetObjectField(TEXT("params"),P)&&!(SqueezeNumber(*P,TEXT("volume_keep"),Params.VolumeKeep,Error)&&SqueezeNumber(*P,TEXT("softness"),Params.Softness,Error)&&SqueezeNumber(*P,TEXT("friction"),Params.Friction,Error)&&SqueezeNumber(*P,TEXT("softness_scale"),Params.SoftnessScale,Error)&&SqueezeNumber(*P,TEXT("press_tau_s"),Params.PressTau,Error)&&SqueezeNumber(*P,TEXT("release_tau_s"),Params.ReleaseTau,Error)&&SqueezeNumber(*P,TEXT("creep"),Params.Creep,Error)&&SqueezeNumber(*P,TEXT("cloth"),Params.Cloth,Error)))return false;
  if(Clear){}
  else if(S.Request->TryGetObjectField(TEXT("place"),P))
  {
@@ -252,6 +252,16 @@ static FMCPObject SqueezeStats(FOKCharacterMCPState& S,AKKPreviewActor* A,float 
  N(TEXT("dent_volume_m3"),T.DentVolume);N(TEXT("bulge_volume_m3"),T.BulgeVolume);By(TEXT("region_volume_m3"),T.RegionVolume);By(TEXT("region_rest_m3"),T.RegionRest);
  N(TEXT("prepare_ms"),T.PrepareMs);N(TEXT("solve_ms"),T.SolveMs);R->SetBoolField(TEXT("set_shown"),T.bSetShown);N(TEXT("uploads"),T.Uploads);N(TEXT("upload_ms"),T.UploadMs);
  N(TEXT("softness"),S.SqueezeActor.Get()==A&&S.SqueezeSoftness>=0?S.SqueezeSoftness:CardSoftness);
+ // What the last solve used: the one above times params.softness_scale, held to 0..1.5 (0 while nothing was solved).
+ N(TEXT("softness_used"),T.Softness);
+ // What is drawn, behind max_move_m by the lag of her skin, and how much of a long press has built up (0..1).
+ N(TEXT("filtered_move_m"),T.FilteredMove);N(TEXT("creep_charge"),T.CreepCharge);
+ // Friction (params.friction): how far the held skin goes along with a sliding collider, and how much of it slides off.
+ N(TEXT("tangent_mean_m"),T.TangentMean);N(TEXT("tangent_max_m"),T.TangentMax);N(TEXT("slipping_verts"),T.SlippingVerts);
+ // Her clothes over her pressed skin (params.cloth below 0: left where they are): the garments that lie on it and those that
+ // cannot follow, their vertices moved now, the garments whose moves are drawn, and her skin standing out past its cloth.
+ N(TEXT("cloth_parts"),T.ClothParts);N(TEXT("cloth_moved_verts"),T.ClothMovedVerts);N(TEXT("cloth_unfollowed_parts"),T.ClothUnfollowed);N(TEXT("cloth_shown"),T.ClothShown);
+ N(TEXT("cloth_poke_verts"),T.ClothPoke);N(TEXT("cloth_poke_rest"),T.ClothPokeRest);N(TEXT("cloth_ms"),T.ClothMs);
  if(const auto* At=S.SqueezeActor.Get()==A?S.SqueezePlaces.Find(S.SqueezeRegion):nullptr)
  {
   auto O=MakeShared<FJsonObject>();O->SetStringField(TEXT("region"),SqueezeRegions[S.SqueezeRegion]);
@@ -974,6 +984,13 @@ void UOKCharacterController::TickCharacterMCP()
  if(S.Action==TEXT("measure")||S.Action==TEXT("geometry")){if(!Settled(this,S))return;FString Error;auto Geometry=OKCharacterMCPGeometry(PreviewActor,Error);if(!Geometry){Finish(S,nullptr,Error);return;}auto R=State(this,S);Geometry->SetStringField(TEXT("session"),S.Session);Geometry->SetNumberField(TEXT("revision"),S.Revision);for(auto E:Geometry->Values)if(E.Key!=TEXT("meshes"))R->SetField(FString(*E.Key),E.Value);if(S.Action==TEXT("geometry")){const FString Directory=S.Root/TEXT("geometry");IFileManager::Get().MakeDirectory(*Directory,true);const FString Path=Directory/(S.RequestId+TEXT(".json"));if(!FFileHelper::SaveStringToFile(Encode(Geometry.ToSharedRef()),*(Path+TEXT(".tmp")),FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)||!IFileManager::Get().Move(*Path,*(Path+TEXT(".tmp")),true)){Finish(S,nullptr,TEXT("Cannot save geometry"));return;}R->SetStringField(TEXT("geometry"),Path);}Finish(S,R);return;}
  if(S.Action==TEXT("save")){if(!PendingProperties.IsEmpty()){Finish(S,nullptr,TEXT("Apply staged properties before saving"));return;}FString Name;S.Request->TryGetStringField(TEXT("name"),Name);if(Name.IsEmpty()||Name.Len()>80){Finish(S,nullptr,TEXT("Invalid card name"));return;}for(TCHAR C:Name)if(!FChar::IsAlnum(C)&&C!=TEXT('_')&&C!=TEXT('-')&&C!=TEXT(' ')){Finish(S,nullptr,TEXT("Use letters, numbers, spaces, dash or underscore for card name"));return;}
   const FString Path=S.Root/TEXT("cards")/(Name+TEXT("_")+FGuid::NewGuid().ToString(EGuidFormats::Digits)+TEXT(".png"));FString Error;const FString Pack=UKKCardWorkspace::PortableSourcePath(Entries[SelectedIndex].Path);if(Pack.EndsWith(TEXT(".okpreview"))&&IFileManager::Get().Copy(*FPaths::ChangeExtension(Path,TEXT("okpreview")),*Pack,false)!=COPY_OK){Finish(S,nullptr,TEXT("Failed copying portable resources"));return;}if(NicknameBox)Selected.Nickname=NicknameBox->GetText().ToString();if(!UKKCardWriter::SaveWithEdits(Selected,Path,Error)){Finish(S,nullptr,Error);return;}OKReaderMods::Saved(this,Path);auto R=State(this,S);R->SetStringField(TEXT("saved_card"),Path);Finish(S,R);return;}
+ // squeeze_step: her skin's lag on by a clock of the caller's own, `steps` solves of `dt_s` each (ok.Squeeze.Manual 1, or the
+ // tick's solves run between them). Answers as squeeze_stats.
+ if(S.Action==TEXT("squeeze_step")){double Dt=0,Steps=1;
+  if(!S.Request->TryGetNumberField(TEXT("dt_s"),Dt)||!FMath::IsFinite(Dt)||Dt<0||Dt>0.1){Finish(S,nullptr,TEXT("dt_s must be 0 to 0.1"),TEXT("bad_request"));return;}
+  S.Request->TryGetNumberField(TEXT("steps"),Steps);if(!FMath::IsFinite(Steps)||Steps<1||Steps>6000){Finish(S,nullptr,TEXT("steps must be 1 to 6000"),TEXT("bad_request"));return;}
+  if(!PreviewActor->StepSqueeze(float(Dt),int32(Steps))){Finish(S,nullptr,TEXT("ok.Squeeze is 0"),TEXT("bad_request"));return;}
+  S.SqueezeAfter=PreviewActor->SqueezeTicks;S.Phase=7;return;}
  if(S.Action==TEXT("squeeze_set")||S.Action==TEXT("squeeze_stats")){FString Error;
   if(S.Action==TEXT("squeeze_set")&&!SqueezeSet(S,PreviewActor,Error)){Finish(S,nullptr,Error,TEXT("bad_request"));return;}
   S.SqueezeAfter=PreviewActor->SqueezeTicks;S.Phase=7;return;}

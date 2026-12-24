@@ -88,7 +88,9 @@ struct FOkSqueezeCollider
 	FVector3f Half=FVector3f::ZeroVector;
 	float Radius=0.f;
 };
-struct FOkSqueezeParams { float VolumeKeep=.9f,Softness=-1.f,Friction=0.f; };
+// PressTau / ReleaseTau / Creep: 0 the solver's own (0.03 s, 0.03 + 0.02 x softness, 0.15); PressTau below 0 no lag at all.
+// Friction below 0: the actor's own (ok.Squeeze.Friction). Cloth below 0: her clothes do not go along with her skin.
+struct FOkSqueezeParams { float VolumeKeep=.9f,Softness=-1.f,Friction=-1.f,SoftnessScale=1.f,PressTau=0.f,ReleaseTau=0.f,Creep=0.f,Cloth=0.f; };
 // OkSqueezeStats, and what drawing the moves cost here.
 struct FOkSqueezeStats
 {
@@ -97,9 +99,14 @@ struct FOkSqueezeStats
 	uint32 RegionVerts[8]={},RegionMoved[8]={};
 	float MaxDepth=0.f,MaxMove=0.f,ResidualDepth=0.f,Cap=0.f,DentVolume=0.f,BulgeVolume=0.f;
 	float RegionVolume[8]={},RegionRest[8]={};
-	float PrepareMs=0.f,SolveMs=0.f;
+	float PrepareMs=0.f,SolveMs=0.f,Softness=0.f,FilteredMove=0.f,CreepCharge=0.f,TangentMean=0.f,TangentMax=0.f;
+	uint32 SlippingVerts=0;
 	float UploadMs=0.f;
 	int32 Uploads=0;
+	// Her clothes over her pressed skin (OkSqueezeStats cloth_*), and the garments whose moves are drawn here.
+	uint32 ClothParts=0,ClothMovedVerts=0,ClothUnfollowed=0,ClothPoke=0,ClothPokeRest=0;
+	float ClothMs=0.f;
+	int32 ClothShown=0;
 	bool bSetShown=false,bNoBody=false;
 };
 
@@ -459,6 +466,10 @@ public:
 	int32 SqueezeSolve(float DeltaSeconds,int32& OutPart,TArray<uint32>& OutIndices,TArray<FVector3f>& OutDeltas,TArray<FVector3f>& OutNormalDeltas,uint32& OutRevision);
 	bool SqueezeStats(struct FOkSqueezeStats& Out) const;
 	bool SqueezeProbe(int32 Region,FVector& OutApex,FVector& OutAxis,float& OutRadius,float& OutDepth) const;
+	// Her clothes' share of the last SqueezeSolve: garment part, vertex, move in the garment mesh's own space. Their count.
+	int32 SqueezeCloth(TArray<int32>& OutParts,TArray<uint32>& OutIndices,TArray<FVector3f>& OutDeltas) const;
+	// Her garments with their own rig that follow her pressed skin now (moved in the session's garment solve).
+	void SqueezeClothOwn(TArray<int32>& OutParts) const;
 	// Her clothes' share of the jiggle now (ok_thigh_jiggle_cloth): the garments with their own rig to draw from their CPU
 	// vertices, and per vertex of her garments on her body skeleton (part, vertex, move in the mesh's own space).
 	bool ThighJiggleCloth(TArray<int32>& OutCpuParts,TArray<int32>& OutParts,TArray<uint32>& OutIndices,TArray<FVector3f>& OutDeltas) const;

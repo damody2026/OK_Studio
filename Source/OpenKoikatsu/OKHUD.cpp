@@ -2,6 +2,7 @@
 #include "OKGalleryWidget.h"
 #include "KKPreviewActor.h"
 #include "OKReaderScreen.h"
+#include "OKVR.h"
 #include "OKReaderGlyphWarm.h"
 #include "Blueprint/UserWidget.h"
 #include "Camera/PlayerCameraManager.h"
@@ -48,6 +49,8 @@ void AOKHUD::DrawHUD()
 	APlayerController* PC = GetOwningPlayerController();
 	// A screenshot without the UI is the character alone: the character MCP's images are measured.
 	if (FScreenshotRequest::IsScreenshotRequested() && !FScreenshotRequest::ShouldShowUI()) return;
+	// In VR it stands beside her in the room (OKReaderVR::Beside): here it would lie flat over both eyes.
+	if (OKVR::Active()) return;
 	if (!Canvas || !Gallery || !PC || !PC->PlayerCameraManager || !Gallery->bModelLayout || Gallery->bOkStudioOpen || Gallery->InteractionWidget || Gallery->InteractionScene) return;
 	// The ruler is drawn over the DreamGUI screen, so it would run across the colour window (KK / KKS): none while it is open.
 	if (Gallery->ReaderScreen && Gallery->ReaderScreen->IsColourWindowOpen()) return;

@@ -470,7 +470,7 @@ bool FOkSession::SqueezeSet(const TArray<FOkSqueezeCollider>& Colliders,const FO
 		for(int32 I=0;I<3;++I){O.center[I]=C.Center[I];O.half[I]=C.Half[I];}
 		O.rot[0]=C.Rotation.X;O.rot[1]=C.Rotation.Y;O.rot[2]=C.Rotation.Z;O.rot[3]=C.Rotation.W;
 	}
-	OkSqueezeParams P={};P.volume_keep=Params.VolumeKeep;P.softness=Params.Softness;P.friction=Params.Friction;
+	OkSqueezeParams P={};P.volume_keep=Params.VolumeKeep;P.softness=Params.Softness;P.friction=Params.Friction;P.softness_scale=Params.SoftnessScale;P.press_tau_s=Params.PressTau;P.release_tau_s=Params.ReleaseTau;P.creep=Params.Creep;P.cloth=Params.Cloth;
 	return ok_squeeze_set(Handle,List.GetData(),uint32(List.Num()),&P)>=0;
 }
 int32 FOkSession::SqueezeSolve(float DeltaSeconds,int32& OutPart,TArray<uint32>& OutIndices,TArray<FVector3f>& OutDeltas,TArray<FVector3f>& OutNormalDeltas,uint32& OutRevision)
@@ -491,7 +491,25 @@ bool FOkSession::SqueezeStats(FOkSqueezeStats& Out) const
 	Out.BodyPart=S.body_part;Out.BodyVerts=S.body_verts;Out.Colliders=S.colliders;Out.Solves=S.solves;Out.Revision=S.revision;Out.ContactVerts=S.contact_verts;Out.MovedVerts=S.moved_verts;
 	Out.MaxDepth=S.max_depth_m;Out.MaxMove=S.max_move_m;Out.ResidualDepth=S.residual_depth_m;Out.Cap=S.cap_m;Out.DentVolume=S.dent_volume_m3;Out.BulgeVolume=S.bulge_volume_m3;
 	for(int32 I=0;I<8;++I){Out.RegionVerts[I]=S.region_verts[I];Out.RegionMoved[I]=S.region_moved[I];Out.RegionVolume[I]=S.region_volume_m3[I];Out.RegionRest[I]=S.region_rest_m3[I];}
-	Out.PrepareMs=S.prepare_ms;Out.SolveMs=S.solve_ms;return true;
+	Out.PrepareMs=S.prepare_ms;Out.SolveMs=S.solve_ms;Out.Softness=S.softness;Out.FilteredMove=S.filtered_move_m;Out.CreepCharge=S.creep_charge;Out.TangentMean=S.tangent_mean_m;Out.TangentMax=S.tangent_max_m;Out.SlippingVerts=S.slipping_verts;
+	Out.ClothParts=S.cloth_parts;Out.ClothMovedVerts=S.cloth_moved_verts;Out.ClothUnfollowed=S.cloth_unfollowed_parts;Out.ClothPoke=S.cloth_poke_verts;Out.ClothPokeRest=S.cloth_poke_rest;Out.ClothMs=S.cloth_ms;return true;
+}
+int32 FOkSession::SqueezeCloth(TArray<int32>& OutParts,TArray<uint32>& OutIndices,TArray<FVector3f>& OutDeltas) const
+{
+	OutParts.Reset();OutIndices.Reset();OutDeltas.Reset();if(!Handle)return -1;
+	static constexpr int32 Most=131072;static thread_local TArray<uint32> Parts,Idx;static thread_local TArray<float> D;
+	if(Idx.Num()!=Most){Parts.SetNumUninitialized(Most);Idx.SetNumUninitialized(Most);D.SetNumUninitialized(Most*3);}
+	const int32 N=FMath::Min(ok_squeeze_cloth(Handle,Parts.GetData(),Idx.GetData(),D.GetData(),uint32(Most)),Most);
+	if(N<=0)return N;
+	OutParts.Reserve(N);OutIndices.Append(Idx.GetData(),N);OutDeltas.Reserve(N);
+	for(int32 I=0;I<N;++I){OutParts.Add(int32(Parts[I]));OutDeltas.Add(FVector3f(D[I*3],D[I*3+1],D[I*3+2]));}
+	return N;
+}
+void FOkSession::SqueezeClothOwn(TArray<int32>& OutParts) const
+{
+	OutParts.Reset();if(!Handle)return;
+	uint32 Parts[256];const int32 N=FMath::Min(ok_squeeze_cloth_own(Handle,Parts,256u),256);
+	for(int32 I=0;I<N;++I)OutParts.Add(int32(Parts[I]));
 }
 bool FOkSession::SqueezeProbe(int32 Region,FVector& OutApex,FVector& OutAxis,float& OutRadius,float& OutDepth) const
 {

@@ -3345,6 +3345,7 @@ void UOKReaderScreen::FollowController()
 	const bool bOtherMode=!G||G->GetVisibility()==ESlateVisibility::Collapsed;
 	const bool bShow=!bOtherMode||CVarReaderScreenUnderOtherModes.GetValueOnGameThread()!=0;
 	OKReaderVR::Tick(GetOwningPlayer(),bShow);
+	OKReaderVR::Beside(Controller.Get(),bShow);
 	if(GetShown()==bShow)return;
 	SetShown(bShow);
 	if(OKReaderUi::Active().Style.bMakerLayout)

@@ -1008,12 +1008,24 @@ public:
 	void UpdateThighJiggleCloth();
 	// Her soft tissue pressed by rigid colliders, each frame after her pose (Docs/SOFT_BODY_SQUEEZE_PLAN.md).
 	void UpdateSqueeze(float DeltaSeconds);
+	// One solve DeltaSeconds on, drawn unless told not to. StepSqueeze: that many solves of DeltaSeconds each, the last one
+	// drawn (a test's own clock, under ok.Squeeze.Manual 1 where the tick solves nothing); the solves it ran.
+	void SolveSqueeze(float DeltaSeconds,bool bDraw=true);
+	int32 StepSqueeze(float DeltaSeconds,int32 Steps);
 	// Her colliders from now on (none: an empty list), solved at the next UpdateSqueeze under ok.Squeeze 1 and drawn
 	// (ok.Squeeze.Show). SqueezeTicks counts the UpdateSqueeze calls: a caller waits for one more to read what it did.
 	void SetSqueezeColliders(const TArray<struct FOkSqueezeCollider>& Colliders,const struct FOkSqueezeParams& Params);
 	bool GetSqueezeStats(struct FOkSqueezeStats& Out) const;
 	uint64 SqueezeTicks=0;
 	TArray<struct FOkSqueezeCollider> SqueezeColliders;
+	// As they were given, and the ok.Squeeze.Softness they were last sent with (it multiplies their SoftnessScale).
+	FOkSqueezeParams SqueezeParams;
+	float SqueezeSoftnessSent=1.f,SqueezeFrictionSent=0.f;
+	// Her garments whose moves under the press are drawn (UpdateSqueezeCloth).
+	TSet<int32> SqueezeClothShown;
+	// Her garments with their own rig over her pressed skin: drawn from the session's garment solve (as JiggleCpuParts).
+	TSet<int32> SqueezeCpuParts;
+	void UpdateSqueezeCloth();
 	int32 SqueezePart=INDEX_NONE,SqueezeUploads=0;
 	float SqueezeUploadMs=0.f;
 	uint32 SqueezeRevision=0;

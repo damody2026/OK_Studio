@@ -1725,6 +1725,7 @@ fn cloth_gpu_moves(key:usize,index:usize,part:&SessionPart,body:Option<&Skeleton
     // With the field's serial, so "the two are a frame apart" is a reading and not a guess.
     if let Some(mut both)=crate::cloth_gpu::lift_take(){both.serial=crate::cloth_gpu::field_serial(key);crate::cloth_gpu::put_verify_lift(key,index,both);}
     crate::thigh_jiggle::follow_own(key,index,part,&mut moved,&normals);
+    crate::squeeze::follow_own(key,index,part,&mut moved);
     keep(crate::cloth_gpu::diff(&positions,&moved));
 }
 impl Drop for OkSession {
@@ -2971,7 +2972,7 @@ impl OkSession {
             if let Some((mut positions, mut normals,tangents)) = rendered {
                 skinned.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
                 if let Some(cover)=cover {let _trace=crate::native_profile::Scope::new(75);let t_cover=std::time::Instant::now();cover.cover(index,part,&mut positions);cover_us=t_cover.elapsed().as_micros() as u64;}
-                {let _trace=crate::native_profile::Scope::new(76);crate::thigh_jiggle::follow_own(jiggle_key,index,part,&mut positions,&normals);}
+                {let _trace=crate::native_profile::Scope::new(76);crate::thigh_jiggle::follow_own(jiggle_key,index,part,&mut positions,&normals);crate::squeeze::follow_own(jiggle_key,index,part,&mut positions);}
                 {let _trace=crate::native_profile::Scope::new(77);crate::cloth_px::apply(jiggle_key,index,part,source,&mut positions,&mut normals,dt);}
                 part.positions = positions;
                 part.normals = normals;
@@ -3098,7 +3099,7 @@ impl OkSession {
                 if let Some((mut positions,mut normals,tangents))=rendered {
                     skinned.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
                     if let Some(cover)=cover {cover.cover(index,part,&mut positions);}
-                    crate::thigh_jiggle::follow_own(jiggle_key,index,part,&mut positions,&normals);
+                    crate::thigh_jiggle::follow_own(jiggle_key,index,part,&mut positions,&normals);crate::squeeze::follow_own(jiggle_key,index,part,&mut positions);
                     crate::cloth_px::apply(jiggle_key,index,part,source,&mut positions,&mut normals,dt);
                     part.positions=positions;part.normals=normals;part.rest_tangents=tangents;
                     if let Some(observer)=observer{observer.emit(index,part);}
@@ -3117,7 +3118,7 @@ impl OkSession {
         crate::okanim::prof::add_us(21,palette_only as u64);
     }
 
-    fn render_solved_accessories(&mut self) {self.render_solved_accessories_observed(None);}
+    pub(crate) fn render_solved_accessories(&mut self) {self.render_solved_accessories_observed(None);}
 
     fn render_solved_accessories_observed(&mut self,observer:Option<crate::ffi::PrivateSkinObserver>) {
         self.render_solved_accessories_filtered(observer,&[]);
@@ -3150,7 +3151,7 @@ impl OkSession {
             let source=if runtime.coordinated{clothes}else{body};
             if let Some((mut positions,mut normals,tangents))=runtime.render_solved(source,head,policy.with_cloth_rigid(cloth_rigid),assigned) {
                 if let Some(cover)=&cover {cover.cover(index,part,&mut positions);}
-                crate::thigh_jiggle::follow_own(jiggle_key,index,part,&mut positions,&normals);
+                crate::thigh_jiggle::follow_own(jiggle_key,index,part,&mut positions,&normals);crate::squeeze::follow_own(jiggle_key,index,part,&mut positions);
                 crate::cloth_px::apply(jiggle_key,index,part,source,&mut positions,&mut normals,0.);
                 part.positions=positions;part.normals=normals;part.rest_tangents=tangents;
                 if let Some(observer)=observer{observer.emit(index,part);}

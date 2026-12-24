@@ -591,6 +591,7 @@ pub(crate) use face_shapes::*;
 
 mod rig;
 mod squeeze;
+mod squeeze_cloth;
 pub mod thigh_jiggle;
 pub mod cloth_gpu;
 pub mod cloth_px;

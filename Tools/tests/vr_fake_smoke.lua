@@ -117,6 +117,30 @@ local x, y = exec("ok.ReaderScreen where 衣服"):match("at (%-?%d+) (%-?%d+) of
 s = vr(); check((s.panels or 0) >= 1, "the reader's screen is on a board", s.panels)
 if x then exec(("ok.VR point right %s %s"):format(x, y)); fs.sleep(.5); press(); fs.sleep(1.5) end
 check(x and page() ~= before, "a tab pressed by hand changes the page", tostring(before) .. " -> " .. tostring(page()))
+-- And again: a page added to the screen made a new, empty root of it, and only the first press after that worked.
+local other = page()
+local bx, by = exec("ok.ReaderScreen where 臉"):match("at (%-?%d+) (%-?%d+) of [^\n]*分類›臉")
+if bx then exec(("ok.VR point right %s %s"):format(bx, by)); fs.sleep(.5); press(); fs.sleep(1.5) end
+check(bx and page() ~= other, "and a second one changes it again", tostring(other) .. " -> " .. tostring(page()))
+-- Which interface: chosen on the board by hand, there and back (the old one is not offered: it has no screen for a board).
+local function on_board(words, nth)
+  local n = 0; for px, py in exec("ok.VR where " .. words):gmatch("at (%-?%d+) (%-?%d+) of") do n = n + 1; if n == nth then return px, py end end
+end
+local function click(words, nth)
+  local px, py = on_board(words, nth); if not px then return false end
+  exec(("ok.VR point right %s %s"):format(px, py)); fs.sleep(.5); press(); fs.sleep(.5); return true
+end
+local function active() return exec("ok.ReaderUI state"):match("ui=(%S+)") end
+local first = active()
+check(on_board("KK 介面", 1) and not on_board("KKS 介面", 1), "the choice of interface is on the board, its list closed")
+check(click("KK 介面", 1) and on_board("KKS 介面", 1), "pressed, the list opens")
+check(not on_board("舊版 UMG", 1), "the old interface is not in it")
+click("KKS 介面", 1); fs.sleep(6)
+check(active() ~= first, "one pressed in it changes the interface", tostring(first) .. " -> " .. tostring(active()))
+check(on_board("KKS 介面", 1) and not on_board("KK 介面", 1), "and the board says so, its list closed again")
+click("KKS 介面", 1); click("KK 介面", 1); fs.sleep(6)
+check(active() == first, "and back", active())
+if active() ~= first then exec("ok.ReaderUI use kk") end
 -- The stereo shaders are a set of their own, made the first time: a picture before that has no board and a grey face.
 for _ = 1, 100 do if (vr().shaders_left or 0) == 0 then break end; fs.sleep(5) end
 fs.sleep(3)

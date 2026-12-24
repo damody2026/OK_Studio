@@ -126,8 +126,8 @@
 
 | 项目 | 说明 |
 |---|---|
-| 卡通光固定方向（E 做） | 接口 `LightForward` 已有，街区的显示光可以先用；读卡器已在 `UpdateCameraKeyLight` 接上：执行时的共享材质本来就由参数喂光方向，上面八处多半只是编辑器里现生的备用材质 |
-| 读卡器、Studio 的面板 | 读卡器假立体跑过，两眼的画面与用手点分页换页都看过：整张介面画到贴图、放在一块板上，手点到的像素经 `OKSlateInput` 送回原介面（`OKReaderVR.cpp`）；身高尺与右上角的介面选单还贴在画面上，没进板子。Studio 直接把面板装进 `AOKVRPanel`，假立体跑过：按钮、透过板子点物件、拖移动轴都通（`Tools\tests\vr_studio_smoke.lua`），下拉清单也通；读卡器四套介面（classic、swiss、kk、kks）的分页、滑杆、清单、文字框与 KK／KKS 的色盘都用手走过（`Tools\tests\vr_interfaces_smoke.lua`）。classic 与 swiss 走到的页面没有出现颜色栏，没测到 |
+| 卡通光固定方向（E 做） | 接口 `LightForward` 已有，街区的显示光可以先用；读卡器已在 `UpdateCameraKeyLight` 接上：执行时的共享材质本来就由参数喂光方向。上面八处里现生的六支材质与顶点色材质，带 `-OKVR` 启动时才多接 `OKKeyLightOverride`／`OKKeyLightDir`（`KKMaterialExposure.cpp` 的 `OKViewerLightComponent`），由 `ApplyOwnKeyLight` 喂；没带时着色器文字一字不变。`KKPreviewActor.cpp:2009` 本来就有这个参数；`:4342` 是水面，不是角色，还没改。假立体近看（约 1.2 米）转头 40 度：改前腿上冒出一片阴影，改后与没转头时一样，左右眼一致。平面图 5 张卡、两条材质路径改前改后最多差 1 级（与重拍一次的起伏相同） |
+| 读卡器、Studio 的面板 | 读卡器假立体跑过，两眼的画面与用手点分页换页都看过：整张介面画到贴图、放在一块板上，手点到的像素经 `OKSlateInput` 送回原介面（`OKReaderVR.cpp`）；身高尺在 VR 里是立在她旁边的一把真尺（0～300 cm，位置看人站在哪里，不看头转向哪里；`OKReaderVR::Beside`），右上角的介面选单是板子上一按就展开的按钮列（下拉清单会另开窗口，板子上没有地方；不列旧版 UMG，它没有可以上板子的画面，换过去就回不来）。Studio 直接把面板装进 `AOKVRPanel`，假立体跑过：按钮、透过板子点物件、拖移动轴都通（`Tools\tests\vr_studio_smoke.lua`），下拉清单也通；读卡器四套介面（classic、swiss、kk、kks）的分页、滑杆、清单、文字框与 KK／KKS 的色盘都用手走过（`Tools\tests\vr_interfaces_smoke.lua`）。classic 与 swiss 走到的页面没有出现颜色栏，没测到 |
 | 补画 pass 的右眼 | 已照引擎的做法改成主眼一次画两眼（`OKSourceMaterialMesh.cpp`），街区还没实跑 |
 | 立体的代价 | 读卡器已量（第七节）；街区、低配机器与真头显还没量 |
 | 头部延迟补偿 | 目前用 game thread 读到的姿势，没有在送画面前再修正一次；要有头显才验得了，先不写 |
