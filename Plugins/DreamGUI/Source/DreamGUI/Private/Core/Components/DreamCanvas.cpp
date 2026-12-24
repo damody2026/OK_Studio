@@ -4736,6 +4736,10 @@ void UDreamCanvas::SetRenderMode(EDreamRenderMode Value)
 {
 	if (RenderMode != Value)
 	{
+		// Out of the renderer of the mode it leaves: it counted as added there, so the new mode's renderer was never given
+		// it, and a canvas switched to a render target while it was running drew nothing.
+		RemoveFromViewExtension(true);
+		RenderTargetViewExtension.Reset();
 		RenderMode = Value;
 		UDreamUIManagerWorldSubsystem::InvalidateRootCanvasOrder();
 		MarkCanvasUpdate(true);

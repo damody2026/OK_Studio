@@ -34,10 +34,20 @@ void AOKVRPanel::PlaceInFront(float DistanceCm,float BelowEyesCm)
 	SetActorLocationAndRotation(At,(Head.GetLocation()-At).Rotation());	// its face is along X
 	InRoom=FTransform(GetActorQuat(),At)*OKVR::State().Room().Inverse();
 }
+void AOKVRPanel::PlaceAt(const FVector& Where,const FRotator& Facing)
+{
+	bHeld=bPlaced=bInRoom=false;
+	SetActorLocationAndRotation(Where,Facing);
+}
+void AOKVRPanel::PlaceAt(const FVector& Where)
+{
+	const FVector To=OKVR::Head().GetLocation()-Where;
+	PlaceAt(Where,FRotator(0,FMath::RadiansToDegrees(FMath::Atan2(To.Y,To.X)),0));
+}
 void AOKVRPanel::HoldIn(OKVR::EHand Hand,const FTransform& Offset){bHeld=true;HeldBy=Hand;HeldAt=Offset;}
 bool AOKVRPanel::Hit(const FVector& From,const FVector& Along,FVector2D& Pixel,float& Out) const
 {
-	if(IsHidden())return false;
+	if(!bShown)return false;
 	const FTransform T=Widget->GetComponentTransform();
 	const FVector Face=T.GetUnitAxis(EAxis::X);
 	const double Toward=Along|Face;
