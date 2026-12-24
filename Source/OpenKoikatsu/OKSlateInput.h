@@ -41,6 +41,8 @@ namespace OKSlateInput
 	bool MouseDrag(const FVector2D& From,const FVector2D& To,const FKey& Button,int32 Steps=12);
 	bool MouseWheel(const FVector2D& ViewportPixel,float Notches);
 
+	// Whether a DreamGUI text field is being edited.
+	bool IsEditing();
 	// Where the keyboard focus is: Slate's focused widget (its type and readable name) and the path above it, and every
 	// DreamGUI text field that is being edited (owner, text). For the control channels' ui_focus.
 	TSharedRef<FJsonObject> DescribeFocus();

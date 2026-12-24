@@ -3,6 +3,7 @@
 #include "OKVRState.h"
 #include "OKVRPanel.h"
 #include "OKVRNumberPad.h"
+#include "OKVRSettings.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Dom/JsonObject.h"
 #include "Engine/Engine.h"
@@ -80,7 +81,8 @@ FTransform FState::Room() const
 {
 	const FQuat Turn(FVector::UpVector,FMath::DegreesToRadians((bFollow?CameraYaw:Yaw)-MiddleYaw));
 	const FVector To=bFollow?Camera:Floor;
-	const FVector From=bFollow?Middle:FVector(Middle.X,Middle.Y,0);	// standing: their height is their own
+	// Standing: their height is their own. Sitting: from where their eyes were when they last recentred to a standing person's.
+	const OKVR::FSettings Set=OKVR::Settings();const FVector From=bFollow?Middle:FVector(Middle.X,Middle.Y,Set.bSeated?Middle.Z-Set.EyeHeight:0.);
 	return FTransform(Turn,To-Turn.RotateVector(From));
 }
 
@@ -185,6 +187,7 @@ FString Say(UWorld* World)
 		if(Of&&Of->At[I].Panel.IsValid())H->SetArrayField(TEXT("points_at_pixel"),List({Of->At[I].Pixel.X,Of->At[I].Pixel.Y}));
 		J->SetObjectField(I?TEXT("right"):TEXT("left"),H);
 	}
+	{const FSettings Set=Settings();auto O=MakeShared<FJsonObject>();O->SetNumberField(TEXT("canvas"),Set.Canvas);O->SetBoolField(TEXT("light"),Set.bLight);O->SetBoolField(TEXT("seated"),Set.bSeated);O->SetNumberField(TEXT("eye_height"),Set.EyeHeight);O->SetBoolField(TEXT("left_handed"),Set.bLeftHanded);J->SetObjectField(TEXT("settings"),O);}
 	J->SetNumberField(TEXT("panels"),Of?Of->Panels.Num():0);
 	J->SetNumberField(TEXT("light_yaw"),S.LightYaw);J->SetNumberField(TEXT("faded"),Faded());J->SetNumberField(TEXT("vignette"),S.Vignette);
 	FString Out;FJsonSerializer::Serialize(J,TJsonWriterFactory<>::Create(&Out));return Out;
@@ -256,6 +259,12 @@ void Command(const TArray<FString>& Args,UWorld* World,FOutputDevice& Out)
 			DrawRay(W,Args.Num()>4?ArcTo(At.GetLocation(),FVector(Number(2),Number(3),Number(4))):ArcThrown(At.GetLocation(),At.GetUnitAxis(EAxis::X),Floor),FLinearColor(.1f,.6f,1.f),true);H.bRayStays=true;
 		}
 	}
+	else if(What==TEXT("board"))	// where the oldest board is, and how wide
+	{
+		auto* Of=World?World->GetSubsystem<UOKVRWorld>():nullptr;if(!Of||Of->Panels.IsEmpty()){Out.Log(TEXT("none"));return;}
+		const AOKVRPanel* P=Of->Panels[0];const FVector L=P->GetActorLocation();Out.Logf(TEXT("at %.2f %.2f %.2f wide %.2f"),L.X,L.Y,L.Z,P->GetActorScale3D().X*P->PixelSize().X);return;
+	}
+	else if(What==TEXT("settings")){Out.Logf(TEXT("settings board: %d"),OpenSettings(World)!=nullptr);return;}
 	else if(What==TEXT("place")) // the newest board, somewhere in the world
 	{
 		auto* Of=World?World->GetSubsystem<UOKVRWorld>():nullptr;if(!Of||Of->Panels.IsEmpty()||Args.Num()<4){Out.Log(TEXT("place X Y Z [yaw]: the newest board"));return;}
@@ -296,7 +305,7 @@ void Command(const TArray<FString>& Args,UWorld* World,FOutputDevice& Out)
 		}
 		Out.Logf(TEXT("pad: %s"),*Said);return;
 	}
-	else if(What!=TEXT("state")){Out.Log(TEXT("ok.VR state | head | hand | aim | point | button | stick | stand | follow | turn | recenter | fade | vignette | panel [0] | place | arc | seen | where | words | pad"));return;}
+	else if(What!=TEXT("state")){Out.Log(TEXT("ok.VR state | head | hand | aim | point | button | stick | stand | follow | turn | recenter | fade | vignette | panel [0] | place | arc | seen | where | words | pad | board | settings"));return;}
 	Out.Log(Say(World));
 }
 FAutoConsoleCommandWithWorldArgsAndOutputDevice GCommand(TEXT("ok.VR"),TEXT("The VR modes' shared base: state (JSON), and with -OKVR=fake the poses and buttons of a headset that is not there."),

@@ -301,6 +301,7 @@ bool MouseWheel(const FVector2D& Pixel,float Notches)
 	return true;
 }
 
+bool IsEditing(){for(TObjectIterator<UUITextInput> It;It;++It)if(It->IsInputActive())return true;return false;}
 TSharedRef<FJsonObject> DescribeFocus()
 {
 	TSharedRef<FJsonObject> O=MakeShared<FJsonObject>();

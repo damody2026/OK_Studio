@@ -1,6 +1,7 @@
 // The headset and the hands of one world: poses and buttons read, the beams, and each hand the mouse of the board it points at.
 #include "OKVRState.h"
 #include "OKVRPanel.h"
+#include "OKVRSettings.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/WidgetComponent.h"
 #include "Components/WidgetInteractionComponent.h"
@@ -15,6 +16,7 @@
 #include "IXRTrackingSystem.h"
 #include "InputAction.h"
 #include "InputMappingContext.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
 namespace
@@ -55,6 +57,7 @@ void UOKVRWorld::StartFrame(UWorld* World,ELevelTick,float DeltaTime)
 	// Said once each way: the first thing to look for in the log when a headset stays dark.
 	static int32 Said=-1;const int32 Now=OKVR::Active();
 	if(Said!=Now){Said=Now;UE_LOG(LogTemp,Display,TEXT("OK VR: both eyes %s"),Now?TEXT("are drawn"):TEXT("are not drawn"));}
+	OKVR::ApplySettings();
 	if(!Now)return;
 	for(auto& H:OKVR::State().Hands)
 	{
@@ -134,6 +137,64 @@ void UOKVRWorld::MakeHands()
 	}
 }
 
+// A list that has dropped down is put away by a press beside it: Slate does that for the mouse's own window, not for a board.
+static void Aside(const UWidgetInteractionComponent& Mouse)
+{
+	if(!FSlateApplication::IsInitialized()||!FSlateApplication::Get().AnyMenusVisible())return;
+	const FWidgetPath Path=Mouse.GetHoveredWidgetPath().ToWidgetPath();
+	for(int32 I=0;I<Path.Widgets.Num();++I){const FString Type=Path.Widgets[I].Widget->GetTypeAsString();if(Type.StartsWith(TEXT("SMenu"))||Type.StartsWith(TEXT("SCombo"))||Type.StartsWith(TEXT("SListView")))return;}
+	FSlateApplication::Get().DismissAllMenus();
+}
+void UOKVRWorld::Carry(float DeltaTime)
+{
+	FTransform Hand[2];bool bHand[2];
+	for(int32 S=0;S<2;++S)
+	{
+		const auto W=OKVR::EHand(S);bHand[S]=OKVR::Hand(W,Hand[S]);
+		if(OKVR::Pressed(W,OKVR::EButton::Grip)&&At[S].Panel.IsValid()&&At[S].Panel->CanCarry())
+		{
+			Grab[S].Panel=At[S].Panel;Grab[S].Offset=At[S].Panel->GetActorTransform().GetRelativeTransform(FTransform(Hand[S].GetRotation(),Hand[S].GetLocation()));
+			GrabApart=0.f;
+		}
+		if(!bHand[S]||!OKVR::Down(W,OKVR::EButton::Grip)){if(Grab[S].Panel.IsValid())GrabApart=0.f;Grab[S].Panel.Reset();}
+	}
+	AOKVRPanel* Both=Grab[0].Panel.IsValid()&&Grab[0].Panel==Grab[1].Panel?Grab[0].Panel.Get():nullptr;
+	if(Both)
+	{
+		const float Apart=FMath::Max(5.f,float(FVector::Distance(Hand[0].GetLocation(),Hand[1].GetLocation())));
+		if(GrabApart<=0.f){GrabApart=Apart;GrabScale=float(Both->GetActorScale3D().X);}
+		FTransform Now=Both->GetActorTransform();const float Wide=Both->PixelSize().X;
+		Now.SetScale3D(FVector(FMath::Clamp(GrabScale*Apart/GrabApart*Wide,20.f,400.f)/Wide));Both->CarryTo(Now);
+		for(int32 S=0;S<2;++S)Grab[S].Offset=Both->GetActorTransform().GetRelativeTransform(FTransform(Hand[S].GetRotation(),Hand[S].GetLocation()));	// one let go: the other carries on from here
+		return;
+	}
+	for(int32 S=0;S<2;++S)if(AOKVRPanel* Panel=Grab[S].Panel.Get())
+	{
+		// The stick pushes it away and pulls it near, along the hand.
+		FVector Off=Grab[S].Offset.GetLocation();Off.X=FMath::Clamp(Off.X*(1.+OKVR::Stick(OKVR::EHand(S)).Y*DeltaTime*1.5),20.,600.);Grab[S].Offset.SetLocation(Off);
+		Panel->CarryTo(Grab[S].Offset*FTransform(Hand[S].GetRotation(),Hand[S].GetLocation()));
+	}
+}
+
+// Letters for a text box a hand has pressed, gone with it.
+void UOKVRWorld::Keys(float DeltaTime)
+{
+	if((KeysNext-=DeltaTime)>0.f)return;
+	KeysNext=.2f;
+	AOKVRPanel* Of=Typed.Get();bool bWants=false;
+	if(Of&&Of->Shown())
+	{
+		if(Of->WantsKeys)bWants=Of->WantsKeys();
+		else if(FSlateApplication::IsInitialized())
+		{
+			const TSharedPtr<SWidget> Focused=FSlateApplication::Get().GetUserFocusedWidget(Mice[TypedBy]->VirtualUserIndex);
+			bWants=Focused&&Focused->GetType().ToString().Contains(TEXT("EditableText"));
+		}
+	}
+	if(bWants)OKVR::OpenKeyboard(GetWorld(),OKVR::EHand(TypedBy),Of);else if(bKeys)OKVR::CloseKeyboard();
+	bKeys=bWants;
+}
+
 // The cylinder is 100 cm along its Z and 100 cm across: a piece of the line, or laid flat the ring where it lands.
 void UOKVRWorld::DrawLine(int32 Side,TConstArrayView<FVector> Points,const FLinearColor& Color,bool bMark)
 {
@@ -163,7 +224,11 @@ void UOKVRWorld::Tick(float DeltaTime)
 	// What a scene's sweep of the world hid or put to sleep is brought back (AOKVRPanel::Show).
 	const auto Keep=[](AActor* Actor,bool bShow){if(Actor->IsHidden()==bShow)Actor->SetActorHiddenInGame(!bShow);};
 	Keep(Hands,true);
+	// The menu button held, wherever: the settings. A short press stays the scene's.
+	const float Was=MenuHeld;MenuHeld=OKVR::Down(OKVR::EHand::Left,OKVR::EButton::Menu)?MenuHeld+DeltaTime:0.f;
+	if(Was<.7f&&MenuHeld>=.7f)OKVR::OpenSettings(GetWorld());
 	for(AOKVRPanel* Panel:Panels){Keep(Panel,Panel->Shown());if(!Panel->IsActorTickEnabled())Panel->SetActorTickEnabled(true);if(!Panel->Board()->IsVisible())Panel->Board()->SetVisibility(true);}
+	Carry(DeltaTime);Keys(DeltaTime);
 	for(int32 Side=0;Side<2;++Side)
 	{
 		const auto Which=OKVR::EHand(Side);
@@ -180,9 +245,9 @@ void UOKVRWorld::Tick(float DeltaTime)
 		FHitResult Hit;Hit.TraceStart=From;Hit.TraceEnd=From+Along*Now.Distance;
 		if(auto* Panel=Now.Panel.Get()){Hit.bBlockingHit=true;Hit.Component=Panel->Board();Hit.HitObjectHandle=FActorInstanceHandle(Panel);Hit.Location=Hit.ImpactPoint=Hit.TraceEnd;Hit.Distance=Now.Distance;}
 		Mouse->SetCustomHitResult(Hit);
-		if(OKVR::Pressed(Which,OKVR::EButton::Trigger)&&Now.Panel.IsValid())Mouse->PressPointerKey(EKeys::LeftMouseButton);
+		if(OKVR::Pressed(Which,OKVR::EButton::Trigger)&&Now.Panel.IsValid()){Aside(*Mouse);Mouse->PressPointerKey(EKeys::LeftMouseButton);if(!OKVR::IsKeyboard(Now.Panel.Get())){Typed=Now.Panel;TypedBy=Side;KeysNext=.15f;}}
 		if(OKVR::Released(Which,OKVR::EButton::Trigger))Mouse->ReleasePointerKey(EKeys::LeftMouseButton);
-		if(Now.Panel.IsValid()&&FMath::Abs(OKVR::Stick(Which).Y)>.3f)Mouse->ScrollWheel(OKVR::Stick(Which).Y*DeltaTime*8.f);
+		if(Now.Panel.IsValid()&&!Grab[Side].Panel.IsValid()&&FMath::Abs(OKVR::Stick(Which).Y)>.3f)Mouse->ScrollWheel(OKVR::Stick(Which).Y*DeltaTime*8.f);
 		OKVR::FHandNow& H=S.Hands[Side];
 		const bool bOwn=H.Ray.Num()<2;
 		if(bOwn&&bHand)H.Ray={From,Hit.TraceEnd};
