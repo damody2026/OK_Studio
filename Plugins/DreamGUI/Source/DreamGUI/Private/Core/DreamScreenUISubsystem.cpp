@@ -1,4 +1,4 @@
-﻿// Copyright 2026-Present TypeDreamMoon. All Rights Reserved.
+// Copyright 2026-Present TypeDreamMoon. All Rights Reserved.
 
 #include "Core/DreamScreenUISubsystem.h"
 #include "Core/DreamUserWidget.h"
@@ -188,7 +188,10 @@ UDreamWidget* UDreamScreenUISubsystem::GetOrCreateScreenRootForIndex(int32 InPla
 	{
 		if (UDreamCanvas* ExistingCanvas = RootSlot->GetComponent<UDreamCanvas>())
 		{
-			if (ExistingCanvas->IsRootCanvas() && ExistingCanvas->GetActualRenderMode() == EDreamRenderMode::ScreenSpaceOverlay)
+			// Drawn into a texture it is still this player's screen (a headset shows it on a board, OKReaderVR): turned away, every
+			// page added after that made a new empty root, and the clicks went to that one.
+			const EDreamRenderMode Mode = ExistingCanvas->GetActualRenderMode();
+			if (ExistingCanvas->IsRootCanvas() && (Mode == EDreamRenderMode::ScreenSpaceOverlay || Mode == EDreamRenderMode::RenderTarget))
 			{
 				EnsureInteractionObjects(ExistingCanvas, InPlayerIndex);
 				return RootSlot;
