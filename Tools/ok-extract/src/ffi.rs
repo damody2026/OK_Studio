@@ -436,7 +436,7 @@ pub unsafe extern "C" fn ok_squeeze_solve(s:*mut OkSession,dt:f32,out_part:*mut 
     let Some(s)=sess_ref(s) else{return -1;};
     if out_part.is_null()||out_idx.is_null()||out_d.is_null()||out_revision.is_null()||!dt.is_finite() {return -1;}
     *out_part=-1;*out_revision=0;
-    crate::squeeze::solve(s,|part,moves,revision|{
+    crate::squeeze::solve(s,dt,|part,moves,revision|{
         *out_part=part as i32;*out_revision=revision;
         let n=moves.len().min(max as usize);
         for (k,(j,d)) in moves[..n].iter().enumerate(){*out_idx.add(k)=*j;for a in 0..6{*out_d.add(k*6+a)=d[a];}}

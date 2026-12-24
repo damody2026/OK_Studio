@@ -12335,6 +12335,7 @@ static TAutoConsoleVariable<int32> CVarOkSqueezeFake(TEXT("ok.Squeeze.Fake"),0,T
 static TAutoConsoleVariable<int32> CVarOkSqueeze(TEXT("ok.Squeeze"),0,TEXT("1: her soft tissue is pressed by the colliders set on her (squeeze_set), 0: not"));
 static TAutoConsoleVariable<int32> CVarOkSqueezeShow(TEXT("ok.Squeeze.Show"),1,TEXT("1: draw the squeeze's colliders, 0: hide them"));
 static TAutoConsoleVariable<float> CVarOkSqueezeSoftness(TEXT("ok.Squeeze.Softness"),1.f,TEXT("Times her softness under a press (her card's bust softness, or the one squeeze_set gave): 1 as it is, below softer reaches less far, above further. The solver holds the product to 0..1.5"));
+static TAutoConsoleVariable<int32> CVarOkSqueezeManual(TEXT("ok.Squeeze.Manual"),0,TEXT("1: the tick solves no squeeze, only squeeze_step does (a test's own clock: the lag of her skin is then the same on a busy machine). 0: every frame"));
 static int32 GOkSqueezeFakeShown=0;
 void AKKPreviewActor::SetSqueezeColliders(const TArray<FOkSqueezeCollider>& Colliders,const FOkSqueezeParams& Params)
 {
@@ -12370,12 +12371,24 @@ void AKKPreviewActor::UpdateSqueeze(float DeltaSeconds)
     if(CVarOkSqueeze.GetValueOnGameThread()==0||!Session.IsOpen()){ClearSqueeze();bSqueezeAsk=true;return;} // solved again once it is on
     // ok.Squeeze.Softness turned while she is pressed: the same colliders again, with it.
     if(!SqueezeColliders.IsEmpty()&&FMath::Max(CVarOkSqueezeSoftness.GetValueOnGameThread(),0.f)!=SqueezeSoftnessSent)SetSqueezeColliders(TArray<FOkSqueezeCollider>(SqueezeColliders),FOkSqueezeParams(SqueezeParams));
+    if(CVarOkSqueezeManual.GetValueOnGameThread()==0)SolveSqueeze(DeltaSeconds);
+}
+int32 AKKPreviewActor::StepSqueeze(float DeltaSeconds,int32 Steps)
+{
+    if(CVarOkSqueeze.GetValueOnGameThread()==0||!Session.IsOpen())return 0;
+    Steps=FMath::Clamp(Steps,1,6000);
+    for(int32 I=0;I<Steps;++I){bSqueezeAsk=true;SolveSqueeze(DeltaSeconds,I==Steps-1);}
+    return Steps;
+}
+void AKKPreviewActor::SolveSqueeze(float DeltaSeconds,bool bDraw)
+{
     // A change is solved once even with no collider left: that takes the moves away and says so in the numbers.
     if(SqueezeColliders.IsEmpty()&&!bSqueezeAsk&&SqueezePart==INDEX_NONE)return;
     bSqueezeAsk=false;
     int32 Part=INDEX_NONE;uint32 Revision=0;TArray<uint32> Indices;TArray<FVector3f> Moves,Turns;
     const int32 Num=Session.SqueezeSolve(FMath::Max(0.f,DeltaSeconds),Part,Indices,Moves,Turns,Revision);
     bSqueezeNoBody=Num==-2;
+    if(!bDraw)return;
     if(Num<=0||Part==INDEX_NONE){ClearSqueeze();SqueezeRevision=Revision;return;}
     // The same moves are drawn already. Her body's renderers may have been made again since: then they are not.
     if(Revision==SqueezeRevision&&Part==SqueezePart&&SqueezeSetShown())return;

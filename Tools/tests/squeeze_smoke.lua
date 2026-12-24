@@ -80,11 +80,15 @@ io.write("log " .. log .. (game_pid and ("  pid " .. game_pid) or "") .. "\n")
 
 local function stats() return call("reader_call", { action = "squeeze_stats", timeout_s = 20 }) end
 local function place(depth, slide, params)
+  -- No lag unless a cell asks for it: the press is drawn at once, as these cells' numbers expect (section 12.3).
   params = params or {}; params.volume_keep = KEEP
+  if params.press_tau_s == nil then params.press_tau_s = -1 end
   return call("reader_call", { action = "squeeze_set", timeout_s = 20, params = params,
     place = { region = "bust_L", depth_m = depth, slide_m = { slide or 0, 0 }, half = HALF, radius = RADIUS } })
 end
-local function clear() return call("reader_call", { action = "squeeze_set", timeout_s = 20, clear = true }) end
+local function clear(params) return call("reader_call", { action = "squeeze_set", timeout_s = 20, clear = true, params = params or { press_tau_s = -1 } }) end
+-- Her skin's lag on by this test's own clock: `n` solves of `dt` seconds each (under ok.Squeeze.Manual 1).
+local function step(dt, n) return call("reader_call", { action = "squeeze_step", dt_s = dt, steps = n, timeout_s = 60 }) end
 
 -- A picture of her alone, the plate hidden; the file's path.
 local images
@@ -240,6 +244,42 @@ local function one(card)
     check(top and held and held.softness_used == 1.5 and held.moved_verts == top.moved_verts and held.bulge_volume_m3 == top.bulge_volume_m3, name .. " scale: 100 is held at 1.5", held and ("%.3f"):format(held.softness_used))
   end
 
+  -- Her skin's lag (section 12.3), on a clock of this test's own: quickly in, slower out, a long press stays a while.
+  do
+    local d, lag = 0.02, { press_tau_s = 0 }
+    clear(); frames(6)
+    exec("ok.Squeeze.Manual 1"); frames(3)
+    -- What is handed out is in the mesh's own space: off the press's depth by her bones' scale. The lag is measured
+    -- against what the same press hands out with no lag.
+    place(d, 0); local whole = step(0.01, 1); local full = whole and whole.filtered_move_m or 0
+    check(full > 0.5 * d and full < 1.5 * d, name .. " lag: with none, the press is handed out whole at once", ("%.4f m"):format(full))
+    clear(); step(0.01, 1)
+    place(d, 0, lag)
+    local a, b, c = step(0.01, 3), step(0.01, 7), step(0.01, 20)
+    check(a and a.filtered_move_m / full >= 0.55 and a.filtered_move_m / full <= 0.72, name .. " lag: 0.03 s into a press, about two thirds of it", a and ("%.3f"):format(a.filtered_move_m / full))
+    check(b and b.filtered_move_m / full >= 0.93 and c and c.filtered_move_m / full >= 0.99, name .. " lag: nearly all of it by 0.1 s, all by 0.3 s", b and c and ("%.3f, %.3f"):format(b.filtered_move_m / full, c.filtered_move_m / full))
+    check(c and c.max_move_m >= 0.9 * d - 0.001 and c.set_shown == true, name .. " lag: the press itself is as it was, and drawn", c and ("%.4f m"):format(c.max_move_m))
+    clear(lag)
+    local short = step(0.01, 20)
+    check(short and short.filtered_move_m <= 0.05 * full, name .. " lag: 0.2 s after a short press under a twentieth is left", short and ("%.4f of it"):format(short.filtered_move_m / full))
+    step(0.01, 600)
+    place(d, 0, lag); local long = step(0.01, 500)
+    check(long and long.creep_charge >= 0.75 and long.creep_charge <= 0.85, name .. " lag: 5 s of pressing builds up", long and ("%.3f"):format(long.creep_charge))
+    clear(lag)
+    local left = step(0.01, 50)
+    check(left and left.filtered_move_m >= 0.03 * full and left.filtered_move_m <= 0.20 * full, name .. " lag: 0.5 s after a long press its dent is still there", left and ("%.3f of it"):format(left.filtered_move_m / full))
+    local gone = step(0.01, 600)
+    check(gone and gone.filtered_move_m == 0 and gone.moved_verts == 0 and gone.set_shown == false, name .. " lag: and 6 s later it is gone", gone and still_text(gone))
+    -- The other way round: no creep, and the same long press leaves nothing 0.5 s on.
+    local none = { press_tau_s = 0, creep = -1 }
+    step(0.01, 600)
+    place(d, 0, none); step(0.01, 500); clear(none)
+    local bare = step(0.01, 50)
+    check(bare and bare.filtered_move_m < 0.03 * full, name .. " lag: with no creep the long press leaves nothing (what stayed above was the creep)", bare and ("%.4f of it"):format(bare.filtered_move_m / full))
+    step(0.01, 600)
+    exec("ok.Squeeze.Manual 0"); frames(3)
+  end
+
   -- Let go.
   clear(); frames(10)
   s = stats()
@@ -262,7 +302,7 @@ local function one(card)
 end
 
 local good, err = pcall(function() for _, c in ipairs(cards) do one(c) end end)
-exec("ok.Squeeze 0")
+exec("ok.Squeeze 0"); exec("ok.Squeeze.Manual 0")
 if not keep then raw("reader_stop", { lane = lane }) end
 if not good then io.write("stopped: " .. tostring(err) .. "\n"); os.exit(1) end
 io.write(("\n%d checks, %d failed\n"):format(checks, failed))

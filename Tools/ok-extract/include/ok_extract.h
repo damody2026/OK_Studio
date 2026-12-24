@@ -956,7 +956,10 @@ typedef struct OkSqueezeParams {
     float softness;
     float friction;
     float softness_scale; /* times her softness, the card's or the one given: 0.25..3; 0 means 1 */
-    float reserved[4];   /* zero (phase 2: press_tau_s, release_tau_s, creep, cloth) */
+    float press_tau_s;    /* seconds her skin takes to give way (time constant): 0 means 0.03; below 0 no lag, the press is drawn at once */
+    float release_tau_s;  /* seconds to come back: 0 means 0.03 + 0.02 x her softness */
+    float creep;          /* how much of a long press stays a while after it lets go, 0..0.5: 0 means 0.15, below 0 none */
+    float cloth;          /* zero (phase 2: her clothes follow) */
 } OkSqueezeParams;       /* 32 bytes */
 
 /* What the last ok_squeeze_solve did. Lengths in metres, volumes in cubic metres, times in milliseconds. */
@@ -982,11 +985,13 @@ typedef struct OkSqueezeStats {
     float    prepare_ms;             /* cutting the regions, once per body */
     float    solve_ms;               /* the last solve */
     float    softness;               /* the softness it used: the card's or the one given, times softness_scale; 0..1.5 */
+    float    filtered_move_m;        /* the largest move handed out: what is drawn, behind max_move_m by the lag. moved_verts counts these */
+    float    creep_charge;           /* how much of a long press has built up, 0..1 */
 } OkSqueezeStats;
 
 /* Her colliders from now on: replaces the whole list (copied; n 0 none), params NULL the defaults. Returns n, -1 bad input. */
 int32_t ok_squeeze_set(OkSession* s,const OkSqueezeCollider* colliders,uint32_t n,const OkSqueezeParams* params);
-/* Her skin's moves for the pose the session holds now, dt seconds on (phase 1 has no state: dt unused). Her body's
+/* Her skin's moves for the pose the session holds now, dt seconds on (what is handed out lags behind the press: OkSqueezeParams.press_tau_s). Her body's
    session part index in out_part; up to max (vertex index, then 6 floats: the move in the mesh's own space, Unity metres,
    and the turn of its normal there), as ok_belly_wrap_deltas. Returns the count: 0 nothing moves (clear the set);
    -2 no female body; -1 bad input. out_revision as OkSqueezeStats.revision: the same value as last time means the
