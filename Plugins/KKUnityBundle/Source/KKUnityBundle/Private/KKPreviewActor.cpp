@@ -1,4 +1,5 @@
 #include "KKPreviewActor.h"
+#include "OKVR.h"
 #include "KKColliderOverlay.h"
 #include "HAL/PlatformStackWalk.h"
 #include "KKPreviewLoadProfile.h"
@@ -13262,8 +13263,8 @@ void AKKPreviewActor::UpdateCameraKeyLight()
 	}
 	else
 	{
-		const FVector Forward = StudioCam->GetActorForwardVector();
-		const FVector Up = StudioCam->GetActorUpVector();
+		const FVector Forward = OKVR::LightForward(StudioCam->GetActorForwardVector());	// in VR it does not swing with her viewer's head
+		const FVector Up = OKVR::Active() ? FVector::UpVector : StudioCam->GetActorUpVector();
 		// Zero yaw and pitch make the light travel in the camera's forward direction.
 		const FVector Horizontal = (-Forward).RotateAngleAxis(KeyLightYaw, Up);
 		const float Pitch = FMath::DegreesToRadians(FMath::Clamp(KeyLightPitch, -89.f, 89.f));
@@ -13276,7 +13277,7 @@ void AKKPreviewActor::UpdateCameraKeyLight()
 	// Unreal (x, y, z) is Unity (-x, z, y). Shared parents sample this uniform; own-graph
 	// materials sample OKKeyLightDir while OKKeyLightOverride is set.
 	SetSharedVectorParameter(TEXT("_WorldSpaceLightPos0"), FLinearColor(-Towards.X, Towards.Z, Towards.Y, 0.f));
-	ApplyOwnKeyLight(this, Towards, bProduct);
+	ApplyOwnKeyLight(this, Towards, bProduct || OKVR::Active());
 	if (ADirectionalLight* Key = StudioKeyLight.Get())
 	{
 		Key->SetActorRotation((-Towards).Rotation());

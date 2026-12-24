@@ -11,6 +11,10 @@
 	"IsBetaVersion": true,
 	"Plugins": [
 		{
+			"Name": "OKVR",
+			"Enabled": true
+		},
+		{
 			"Name": "KKImportedAssets",
 			"Enabled": true
 		},

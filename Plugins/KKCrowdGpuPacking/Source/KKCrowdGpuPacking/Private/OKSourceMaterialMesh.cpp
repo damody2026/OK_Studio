@@ -111,7 +111,10 @@ void OKSourceMaterialCommandCacheStats(const FOKSourceMaterialCommandCache& C,ui
 uint32 OKAddCachedSourceMaterialScenePass(FRDGBuilder& G,const FSceneView& View,FRDGTexture* Color,FRDGTexture* Depth,TConstArrayView<FOKSourceMaterialSceneDraw> Draws,const FOKSourceRasterBinding& Binding,TSharedRef<FOKSourceMaterialCommandCache,ESPMode::ThreadSafe> Cache){
  check(IsInRenderingThread());if(!Color||!Depth||!View.bIsViewInfo||Draws.IsEmpty())return 0;
  if(!Cache->HasBinding||!(Cache->Binding.Blend==Binding.Blend)||!(Cache->Binding.DepthStencil==Binding.DepthStencil)||Cache->Binding.StencilRef!=Binding.StencilRef){Cache->Entries.Reset();Cache->Binding=Binding;Cache->HasBinding=true;}
- auto* Pass=G.AllocObject<FSimpleMeshDrawCommandPass>(View,nullptr);
+ // Both eyes in one go (-OKVR), as the engine's own passes: the first eye's pass draws the other as well.
+ const auto& Info=static_cast<const FViewInfo&>(View);const bool bBothEyes=Info.IsInstancedStereo();
+ if(bBothEyes&&!IStereoRendering::IsAPrimaryView(View))return 0;
+ auto* Pass=G.AllocObject<FSimpleMeshDrawCommandPass>(View,nullptr,bBothEyes);
  auto* Context=Pass->GetDynamicPassMeshDrawListContext();uint32 Submitted=0;TSet<const FMeshBatch*> Live;
  for(const auto& D:Draws){if(!D.Mesh||!D.Proxy||!D.Proxy->GetPrimitiveSceneInfo())continue;const auto& Mesh=*D.Mesh;
   if(!Mesh.MaterialRenderProxy||!Mesh.VertexFactory||Mesh.Elements.IsEmpty())continue;
@@ -138,7 +141,7 @@ uint32 OKAddCachedSourceMaterialScenePass(FRDGBuilder& G,const FSceneView& View,
  // BuildRenderingCommands clears the draw-parameter struct before filling it.
  // A standalone context has no manager to restore the scene uniform itself.
  P->InstanceCullingDrawParams.Scene=GetSceneUniformBufferRef(G,View);
- const FIntRect Rect=static_cast<const FViewInfo&>(View).ViewRect;
- G.AddPass(RDG_EVENT_NAME("Crowd.CachedSourceDepth"),P,ERDGPassFlags::Raster,[Pass,P,Rect,Cache](FRHICommandList& Cmd){Cmd.SetViewport(Rect.Min.X,Rect.Min.Y,0,Rect.Max.X,Rect.Max.Y,1);Pass->SubmitDraw(Cmd,P->InstanceCullingDrawParams);});
+ const FIntRect Rect=Info.ViewRect,Other=bBothEyes?static_cast<const FViewInfo&>(*Info.GetInstancedView()).ViewRect:Rect;
+ G.AddPass(RDG_EVENT_NAME("Crowd.CachedSourceDepth"),P,ERDGPassFlags::Raster,[Pass,P,Rect,Other,bBothEyes,Cache](FRHICommandList& Cmd){if(bBothEyes)Cmd.SetStereoViewport(Rect.Min.X,Other.Min.X,Rect.Min.Y,Other.Min.Y,0,Rect.Max.X,Other.Max.X,Rect.Max.Y,Other.Max.Y,1);else Cmd.SetViewport(Rect.Min.X,Rect.Min.Y,0,Rect.Max.X,Rect.Max.Y,1);Pass->SubmitDraw(Cmd,P->InstanceCullingDrawParams);});
  return Submitted;
 }

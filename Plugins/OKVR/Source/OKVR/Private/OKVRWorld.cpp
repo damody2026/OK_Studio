@@ -1,0 +1,159 @@
+// The headset and the hands of one world: poses and buttons read, the beams, and each hand the mouse of the board it points at.
+#include "OKVRState.h"
+#include "OKVRPanel.h"
+#include "Components/StaticMeshComponent.h"
+#include "Components/WidgetComponent.h"
+#include "Components/WidgetInteractionComponent.h"
+#include "Engine/Engine.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "EnhancedInputSubsystems.h"
+#include "EnhancedPlayerInput.h"
+#include "Features/IModularFeatures.h"
+#include "GameFramework/PlayerController.h"
+#include "IMotionController.h"
+#include "IXRTrackingSystem.h"
+#include "InputAction.h"
+#include "InputMappingContext.h"
+
+namespace
+{
+// One action per hand and use; the OpenXR input plugin gives them their values (OpenXRInput.cpp, BuildEnhancedActions).
+enum EAct{Act_Trigger,Act_Grip,Act_A,Act_B,Act_Stick,Act_Menu,Act_X,Act_Y,Act_Num};
+struct FMap{const TCHAR* Name;bool bAxis;const TCHAR* Touch[2];const TCHAR* Index[2];};
+const FMap Maps[Act_Num]={
+	{TEXT("Trigger"),true,{TEXT("OculusTouch_Left_Trigger_Axis"),TEXT("OculusTouch_Right_Trigger_Axis")},{TEXT("ValveIndex_Left_Trigger_Axis"),TEXT("ValveIndex_Right_Trigger_Axis")}},
+	{TEXT("Grip"),true,{TEXT("OculusTouch_Left_Grip_Axis"),TEXT("OculusTouch_Right_Grip_Axis")},{TEXT("ValveIndex_Left_Grip_Axis"),TEXT("ValveIndex_Right_Grip_Axis")}},
+	{TEXT("A"),false,{TEXT("OculusTouch_Left_X_Click"),TEXT("OculusTouch_Right_A_Click")},{TEXT("ValveIndex_Left_A_Click"),TEXT("ValveIndex_Right_A_Click")}},
+	{TEXT("B"),false,{TEXT("OculusTouch_Left_Y_Click"),TEXT("OculusTouch_Right_B_Click")},{TEXT("ValveIndex_Left_B_Click"),TEXT("ValveIndex_Right_B_Click")}},
+	{TEXT("Stick"),false,{TEXT("OculusTouch_Left_Thumbstick_Click"),TEXT("OculusTouch_Right_Thumbstick_Click")},{TEXT("ValveIndex_Left_Thumbstick_Click"),TEXT("ValveIndex_Right_Thumbstick_Click")}},
+	{TEXT("Menu"),false,{TEXT("OculusTouch_Left_Menu_Click"),nullptr},{TEXT("ValveIndex_Left_System_Click"),nullptr}},
+	{TEXT("StickX"),true,{TEXT("OculusTouch_Left_Thumbstick_X"),TEXT("OculusTouch_Right_Thumbstick_X")},{TEXT("ValveIndex_Left_Thumbstick_X"),TEXT("ValveIndex_Right_Thumbstick_X")}},
+	{TEXT("StickY"),true,{TEXT("OculusTouch_Left_Thumbstick_Y"),TEXT("OculusTouch_Right_Thumbstick_Y")},{TEXT("ValveIndex_Left_Thumbstick_Y"),TEXT("ValveIndex_Right_Thumbstick_Y")}},
+};
+const TCHAR* SideNames[]={TEXT("Left"),TEXT("Right")};
+}
+
+bool UOKVRWorld::ShouldCreateSubsystem(UObject* Outer) const
+{
+	const UWorld* World=Cast<UWorld>(Outer);
+	return OKVR::Wanted()&&World&&World->IsGameWorld()&&Super::ShouldCreateSubsystem(Outer);
+}
+
+void UOKVRWorld::Initialize(FSubsystemCollectionBase& Collection)
+{
+	Super::Initialize(Collection);
+	Started=FWorldDelegates::OnWorldTickStart.AddUObject(this,&UOKVRWorld::StartFrame);
+}
+void UOKVRWorld::Deinitialize(){FWorldDelegates::OnWorldTickStart.Remove(Started);Super::Deinitialize();}
+
+// Before anything of the world ticks: every scene sees the same poses, and a press in one frame, once.
+void UOKVRWorld::StartFrame(UWorld* World,ELevelTick,float DeltaTime)
+{
+	if(World!=GetWorld()||!OKVR::Active())return;
+	for(auto& H:OKVR::State().Hands)
+	{
+		FMemory::Memcpy(H.Before,H.Down,sizeof(H.Before));
+		if(OKVR::Fake())FMemory::Memcpy(H.Down,H.Said,sizeof(H.Down));
+	}
+	if(!OKVR::Fake())ReadHeadset(World->GetFirstPlayerController());
+	// The light starts to follow at 50 degrees off and stops when it has caught up: never with the small turns of a head.
+	auto& S=OKVR::State();const float Yaw=OKVR::Head().Rotator().Yaw,Off=FMath::FindDeltaAngleDegrees(S.LightYaw,Yaw);
+	if(!S.bLight){S.LightYaw=Yaw;S.bLight=true;return;}
+	if(FMath::Abs(Off)>50.f)S.bLightTurns=true;else if(FMath::Abs(Off)<2.f)S.bLightTurns=false;
+	if(S.bLightTurns)S.LightYaw=FRotator::NormalizeAxis(S.LightYaw+Off*FMath::Min(1.f,DeltaTime*1.5f));
+}
+
+void UOKVRWorld::ReadHeadset(APlayerController* Player)
+{
+	OKVR::FState& S=OKVR::State();
+	auto* System=GEngine->XRSystem.Get();
+	if(!System||!Player)return;
+	FQuat Q;FVector L;
+	if(System->GetCurrentPose(IXRTrackingSystem::HMDDeviceId,Q,L))S.Head=FTransform(Q,L);
+	auto Motions=IModularFeatures::Get().GetModularFeatureImplementations<IMotionController>(IMotionController::GetModularFeatureName());
+	if(!Context)
+	{
+		System->SetTrackingOrigin(EHMDTrackingOrigin::Stage);	// the floor at 0
+		Context=NewObject<UInputMappingContext>(this,TEXT("OKVRHands"));
+		for(int32 Side=0;Side<2;++Side)for(const FMap& Map:Maps)
+		{
+			auto* Action=NewObject<UInputAction>(this,*FString::Printf(TEXT("OKVR%s%s"),SideNames[Side],Map.Name));
+			Action->ValueType=Map.bAxis?EInputActionValueType::Axis1D:EInputActionValueType::Boolean;
+			Action->ActionDescription=FText::FromString(FString::Printf(TEXT("%s %s"),SideNames[Side],Map.Name));
+			Actions.Add(Action);
+			for(const TCHAR* Key:{Map.Touch[Side],Map.Index[Side]})if(Key)Context->MapKey(Action,FKey(Key));
+		}
+		for(auto* M:Motions)bAttached|=M->AttachInputMappingContexts({Context});
+		if(!bAttached)UE_LOG(LogTemp,Warning,TEXT("OK VR: the hands' buttons could not be given to OpenXR"));
+	}
+	auto* Input=ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(Player->GetLocalPlayer());
+	if(Input&&!Input->HasMappingContext(Context))Input->AddMappingContext(Context,0);
+	const auto* Values=Input?Input->GetPlayerInput():nullptr;
+	for(int32 Side=0;Side<2;++Side)
+	{
+		OKVR::FHandNow& H=S.Hands[Side];H.bTracked=false;
+		for(auto* M:Motions)for(const TCHAR* Kind:{TEXT("Aim"),TEXT("")})
+		{
+			FRotator R;FVector P;
+			if(H.bTracked||!M->GetControllerOrientationAndPosition(0,*FString::Printf(TEXT("%s%s"),SideNames[Side],Kind),R,P,100.f))continue;
+			H.Room=FTransform(R,P);H.bTracked=true;
+		}
+		const auto Value=[&](EAct A){return Values?Values->GetActionValue(Actions[Side*Act_Num+A]).Get<FInputActionValue::Axis1D>():0.f;};
+		H.Squeeze[0]=Value(Act_Trigger);H.Squeeze[1]=Value(Act_Grip);
+		// Let go lower than taken: a finger resting at the edge would click on and off.
+		for(int32 B=0;B<2;++B)H.Down[B]=H.Squeeze[B]>(H.Down[B]?.4f:.6f);
+		for(int32 B=Act_A;B<=Act_Menu;++B)H.Down[B]=Values&&Values->GetActionValue(Actions[Side*Act_Num+B]).Get<bool>();
+		H.Stick=FVector2D(Value(Act_X),Value(Act_Y));
+	}
+}
+
+void UOKVRWorld::MakeHands()
+{
+	FActorSpawnParameters P;P.ObjectFlags|=RF_Transient;
+	Hands=GetWorld()->SpawnActor<AActor>(P);
+	auto* Root=NewObject<USceneComponent>(Hands);Hands->SetRootComponent(Root);Root->RegisterComponent();
+	auto* Shape=LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	for(int32 Side=0;Side<2;++Side)
+	{
+		auto* Mouse=NewObject<UWidgetInteractionComponent>(Hands);
+		Mouse->VirtualUserIndex=8+Side;Mouse->PointerIndex=Side;Mouse->InteractionSource=EWidgetInteractionSource::Custom;Mouse->bShowDebug=false;
+		Mouse->SetupAttachment(Root);Mouse->RegisterComponent();Mice.Add(Mouse);
+		auto* Beam=NewObject<UStaticMeshComponent>(Hands);Beam->SetStaticMesh(Shape);
+		Beam->SetCollisionEnabled(ECollisionEnabled::NoCollision);Beam->SetCastShadow(false);
+		Beam->SetupAttachment(Root);Beam->RegisterComponent();Beams.Add(Beam);
+	}
+}
+
+void UOKVRWorld::Tick(float DeltaTime)
+{
+	Super::Tick(DeltaTime);
+	OKVR::FState& S=OKVR::State();
+	if(!OKVR::Active())return;
+	if(!Hands)MakeHands();
+	if(S.FadeNow!=S.FadeTo)S.FadeNow=FMath::FInterpConstantTo(S.FadeNow,S.FadeTo,FMath::Min(DeltaTime,.1f),S.FadeSpeed);
+	Panels.RemoveAll([](const TObjectPtr<AOKVRPanel>& P){return !IsValid(P);});
+	for(int32 Side=0;Side<2;++Side)
+	{
+		const auto Which=OKVR::EHand(Side);
+		FTransform Hand;const bool bHand=OKVR::Hand(Which,Hand);
+		FAt Now;Now.Distance=300.f;
+		const FVector From=Hand.GetLocation(),Along=Hand.GetUnitAxis(EAxis::X);
+		if(bHand)for(AOKVRPanel* Panel:Panels)
+		{
+			FVector2D Pixel;float Far;
+			if(Panel->Hit(From,Along,Pixel,Far)&&Far<Now.Distance){Now.Panel=Panel;Now.Pixel=Pixel;Now.Distance=Far;}
+		}
+		At[Side]=Now;
+		auto* Mouse=Mice[Side].Get();
+		FHitResult Hit;Hit.TraceStart=From;Hit.TraceEnd=From+Along*Now.Distance;
+		if(auto* Panel=Now.Panel.Get()){Hit.bBlockingHit=true;Hit.Component=Panel->Board();Hit.HitObjectHandle=FActorInstanceHandle(Panel);Hit.Location=Hit.ImpactPoint=Hit.TraceEnd;Hit.Distance=Now.Distance;}
+		Mouse->SetCustomHitResult(Hit);
+		if(OKVR::Pressed(Which,OKVR::EButton::Trigger)&&Now.Panel.IsValid())Mouse->PressPointerKey(EKeys::LeftMouseButton);
+		if(OKVR::Released(Which,OKVR::EButton::Trigger))Mouse->ReleasePointerKey(EKeys::LeftMouseButton);
+		if(Now.Panel.IsValid()&&FMath::Abs(OKVR::Stick(Which).Y)>.3f)Mouse->ScrollWheel(OKVR::Stick(Which).Y*DeltaTime*8.f);
+		// The cylinder is 100 cm along its Z.
+		auto* Beam=Beams[Side].Get();Beam->SetVisibility(bHand);
+		if(bHand)Beam->SetWorldTransform(FTransform(FRotationMatrix::MakeFromZ(Along).ToQuat(),From+Along*Now.Distance*.5f,FVector(.003f,.003f,Now.Distance*.01f)));
+	}
+}
