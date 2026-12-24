@@ -80,6 +80,15 @@ pub struct OkSqueezeStats {
     pub tangent_max_m: f32,
     /// Held vertices dragged as far as the friction holds them, the collider sliding on over them.
     pub slipping_verts: u32,
+    /// Her garments on her body skeleton that lie over her pressed skin, and their vertices moved with it now.
+    pub cloth_parts: u32,
+    pub cloth_moved_verts: u32,
+    /// Her garments that cannot follow yet: those with a rig of their own.
+    pub cloth_unfollowed_parts: u32,
+    /// Skin vertices standing out past the cloth lying on them, now and (`cloth_poke_rest`) with nothing pressed.
+    pub cloth_poke_verts: u32,
+    pub cloth_poke_rest: u32,
+    pub cloth_ms: f32,
 }
 
 use crate::pose::{mat_inv_pub, mat_mul_pub, Mat4};
@@ -135,7 +144,14 @@ struct Region {
 struct Body { part: usize, place: (usize, usize), verts: usize, regions: Vec<Region>, prepare_ms: f32 }
 
 #[derive(Default)]
-struct State { colliders: Vec<OkSqueezeCollider>, params: OkSqueezeParams, body: Option<Body>, moves: Vec<(u32, [f32; 6])>, stats: OkSqueezeStats, lag: Lag, drags: Drags }
+struct State { colliders: Vec<OkSqueezeCollider>, params: OkSqueezeParams, body: Option<Body>, moves: Vec<(u32, [f32; 6])>, stats: OkSqueezeStats, lag: Lag, drags: Drags, cloth: Cloth }
+
+/// A garment lying over her pressed skin: what its vertices go by (made once), and where they stood then.
+struct Worn { part: usize, ties: Vec<crate::squeeze_cloth::Tie>, at: Vec<V3> }
+/// Her garments as last looked at (part, its vertices' place and count: another garment, another look), those over her
+/// pressed skin, where her skin stood then, and their moves now.
+#[derive(Default)]
+struct Cloth { seen: Vec<(usize, usize, usize)>, worn: Vec<Worn>, skin: Vec<(u32, V3)>, out: V3, unfollowed: u32, rest_poke: u32, moves: Vec<(usize, Vec<(u32, V3)>)> }
 
 /// Where the skin held on a collider first met it: by region, then by (node, the collider's id), in the collider's own space.
 /// The collider sliding on takes the node with it, as far as the friction holds.
@@ -598,6 +614,7 @@ fn regions<'a>(state: &'a mut State, session: &OkSession) -> Option<&'a Body> {
         crate::ffi::ffi_log(0, &format!("squeeze: her body part={part} verts={} regions={:?} in {prepare_ms:.1} ms", p.rest_positions.len(), regions.iter().map(|r| (r.id, r.count)).collect::<Vec<_>>()));
         state.body = Some(Body { part, place, verts: p.rest_positions.len(), regions, prepare_ms });
         state.drags.clear();
+        state.cloth = Cloth::default();
     }
     state.body.as_ref()
 }
@@ -634,12 +651,84 @@ pub fn solve<R>(session: &OkSession, dt: f32, f: impl FnOnce(usize, &[(u32, [f32
         stats.filtered_move_m = moves.iter().map(|(_, d)| (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()).fold(0., f32::max);
         stats.creep_charge = state.lag.charge;
         if moves != state.moves { stats.revision += 1; }
+        if state.params.cloth >= 0. { clothes(session, part, &skins, state.body.as_ref()?, &moves, &mut state.cloth, &mut stats); } else { state.cloth.moves.clear(); }
         stats.solve_ms = begin.elapsed().as_secs_f32() * 1000.;
         state.moves = moves; state.stats = stats;
         Some(f(part, &state.moves, stats.revision))
     })
 }
 pub fn stats(session: &OkSession) -> OkSqueezeStats { with(session as *const _ as usize, |s| s.stats) }
+/// Her clothes' moves of the last solve: by garment (session part), vertex and move in the garment mesh's own space.
+pub fn cloth(session: &OkSession) -> Vec<(usize, Vec<(u32, V3)>)> { with(session as *const _ as usize, |s| s.cloth.moves.clone()) }
+
+/// Her clothes over her pressed skin take its moves (squeeze_cloth). The garments on her body skeleton only; one with a
+/// rig of its own is counted and left.
+fn clothes(session: &OkSession, body: usize, skins: &[Mat4], cut: &Body, moves: &[(u32, [f32; 6])], cloth: &mut Cloth, stats: &mut OkSqueezeStats) {
+    use crate::squeeze_cloth as sc;
+    let begin = std::time::Instant::now();
+    let wears = |p: &SessionPart| p.render_visible && p.role.starts_with("clothes") && p.role != "clothes_shoes";
+    let seen: Vec<(usize, usize, usize)> = session.parts.iter().enumerate().filter(|(i, p)| *i != body && wears(p)).map(|(i, p)| (i, p.rest_positions.as_ptr() as usize, p.rest_positions.len())).collect();
+    // Looked at when she is first pressed, and again when what she wears has changed.
+    if moves.is_empty() && seen != cloth.seen { *cloth = Cloth::default(); }
+    if !moves.is_empty() && (seen != cloth.seen || cloth.skin.is_empty()) {
+        *cloth = Cloth { seen: seen.clone(), ..Default::default() };
+        let bp = &session.parts[body];
+        let mesh = Mesh::of(bp);
+        for r in &cut.regions {
+            let Some(p) = pose(&mesh, r, skins) else { continue; };
+            cloth.out = add(cloth.out, p.axis);
+            for k in 0..p.at.len() { if r.mask[k] > 0. { cloth.skin.push((r.verts[k][0], p.at[k])); } }
+        }
+        cloth.out = unit(cloth.out);
+        cloth.skin.sort_unstable_by_key(|s| s.0);
+        for &(i, _, _) in &seen {
+            let g = &session.parts[i];
+            if g.skel_kind != 1 || g.runtime_accessory.is_some() { cloth.unfollowed += 1; continue; }
+            let Some(gs) = skins_of(session, g) else { continue; };
+            let at: Vec<V3> = (0..g.rest_positions.len()).map(|j| match (g.bone_idx.get(j), g.weights.get(j)) {
+                (Some(b), Some(w)) => point(&sc::blended(&gs, b, w), g.rest_positions[j]),
+                _ => [f32::NAN; 3],
+            }).collect();
+            let ties = sc::tie(&cloth.skin, &at);
+            if !ties.is_empty() { cloth.worn.push(Worn { part: i, ties, at }); }
+        }
+        let skin = &cloth.skin;
+        let rest = |j: u32| skin.binary_search_by_key(&j, |s| s.0).ok().map(|at| skin[at].1);
+        cloth.rest_poke = cloth.worn.iter().map(|w| sc::poking(&w.ties, &w.at, &rest, cloth.out)).sum();
+    }
+    cloth.moves.clear();
+    stats.cloth_parts = cloth.worn.len() as u32;
+    stats.cloth_unfollowed_parts = cloth.unfollowed;
+    stats.cloth_poke_rest = cloth.rest_poke;
+    stats.cloth_poke_verts = cloth.rest_poke;
+    if moves.is_empty() || cloth.worn.is_empty() { stats.cloth_ms = begin.elapsed().as_secs_f32() * 1000.; return; }
+    // Her skin's moves in her skeleton's space, by body vertex.
+    let bp = &session.parts[body];
+    let world: Vec<(u32, V3)> = moves.iter().filter_map(|(j, d)| {
+        let (b, w) = (bp.bone_idx.get(*j as usize)?, bp.weights.get(*j as usize)?);
+        let (x, y, z) = (d[0], d[1], d[2]);
+        Some((*j, vector(&sc::blended(skins, b, w), [x, y, z])))
+    }).collect();
+    let skin = &cloth.skin;
+    let now = |j: u32| skin.binary_search_by_key(&j, |s| s.0).ok().map(|at| add(skin[at].1, world.binary_search_by_key(&j, |m| m.0).ok().map_or([0.; 3], |k| world[k].1)));
+    let mut poke = 0;
+    for w in &cloth.worn {
+        let g = &session.parts[w.part];
+        let Some(gs) = skins_of(session, g) else { continue; };
+        let along = sc::follow(&w.ties, &world, |_, d| d);
+        let mut worn = w.at.clone();
+        for (v, d) in &along { if let Some(p) = worn.get_mut(*v as usize) { *p = add(*p, *d); } }
+        poke += sc::poking(&w.ties, &worn, &now, cloth.out);
+        let own: Vec<(u32, V3)> = along.iter().filter_map(|(v, d)| {
+            let (b, wt) = (g.bone_idx.get(*v as usize)?, g.weights.get(*v as usize)?);
+            Some((*v, vector(&mat_inv_pub(&sc::blended(&gs, b, wt)), *d)))
+        }).collect();
+        stats.cloth_moved_verts += own.len() as u32;
+        if !own.is_empty() { cloth.moves.push((w.part, own)); }
+    }
+    stats.cloth_poke_verts = poke;
+    stats.cloth_ms = begin.elapsed().as_secs_f32() * 1000.;
+}
 
 /// Her region's apex, outward axis, radius and depth as she stands now. None: she has no such region.
 pub fn probe(session: &OkSession, region: usize) -> Option<[f32; 9]> {
@@ -659,7 +748,7 @@ mod tests {
     fn the_structs_are_as_the_header_says() {
         assert_eq!(std::mem::size_of::<OkSqueezeCollider>(), 52);
         assert_eq!(std::mem::size_of::<OkSqueezeParams>(), 32);
-        assert_eq!(std::mem::size_of::<OkSqueezeStats>(), 4 * (8 + 16 + 6 + 16 + 8));
+        assert_eq!(std::mem::size_of::<OkSqueezeStats>(), 4 * (8 + 16 + 6 + 16 + 14));
     }
     #[test]
     fn her_softness_is_the_cards_times_the_scale() {

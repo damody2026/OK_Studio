@@ -83,6 +83,9 @@ local function place(depth, slide, params)
   -- No lag unless a cell asks for it: the press is drawn at once, as these cells' numbers expect (section 12.3).
   params = params or {}; params.volume_keep = KEEP
   if params.press_tau_s == nil then params.press_tau_s = -1 end
+  -- Nor friction (the reader's own is ok.Squeeze.Friction 0.5 where none is given): these cells' numbers are without.
+  -- (friction = false: none given, for the cell that asks for the reader's own.)
+  if params.friction == nil then params.friction = 0 elseif params.friction == false then params.friction = nil end
   return call("reader_call", { action = "squeeze_set", timeout_s = 20, params = params,
     place = { region = "bust_L", depth_m = depth, slide_m = { slide or 0, 0 }, half = HALF, radius = RADIUS } })
 end
@@ -298,8 +301,39 @@ local function one(card)
     local off = run(0.5, -0.02)
     check(off and off.contact_verts == 0 and off.tangent_mean_m == 0, name .. " friction: a plate 2 cm away drags nothing")
     -- The other way round: none, and the same slide drags nothing at all.
+    -- None given: the reader's own, ok.Squeeze.Friction (0.5); turned to 0 while she is pressed, her skin is let go.
+    local own = run(false)
+    check(own and half and math.abs(own.tangent_mean_m - half.tangent_mean_m) < 0.0005, name .. " friction: none given is ok.Squeeze.Friction, 0.5", own and ("%.4f m"):format(own.tangent_mean_m))
+    exec("ok.Squeeze.Friction 0"); frames(10)
+    local live = stats()
+    exec("ok.Squeeze.Friction 0.5")
+    check(live and live.contact_verts > 0 and live.tangent_mean_m == 0, name .. " friction: ok.Squeeze.Friction 0 lets her skin go while she is pressed", live and ("%.6f m"):format(live.tangent_mean_m))
     local none = run(0)
     check(none and none.contact_verts > 0 and none.tangent_mean_m == 0 and none.tangent_max_m == 0 and none.slipping_verts == 0, name .. " friction 0: the same slide drags nothing", none and ("%.6f m"):format(none.tangent_mean_m))
+  end
+
+  -- Her clothes (section 12.5): the garments on her body skeleton over her pressed skin go in and out with it.
+  do
+    clear(); frames(6)
+    place(0.03, 0); frames(10)
+    local on = stats()
+    if on then note(("clothes: %d over her bust on her body skeleton, %d with a rig of their own; %d vertices moved in %.2f ms; skin past its cloth %d (unpressed %d)"):format(on.cloth_parts, on.cloth_unfollowed_parts, on.cloth_moved_verts, on.cloth_ms, on.cloth_poke_verts, on.cloth_poke_rest)) end
+    if on and on.cloth_parts > 0 then
+      check(on.cloth_moved_verts > 0 and on.cloth_shown >= 1 and on.cloth_shown <= on.cloth_parts, name .. " clothes: they go along with her pressed skin, and are drawn", ("%d vertices, %d of %d garments"):format(on.cloth_moved_verts, on.cloth_shown, on.cloth_parts))
+      check(on.cloth_poke_verts <= on.cloth_poke_rest, name .. " clothes: no more of her skin stands out past its cloth than unpressed", ("%d, unpressed %d"):format(on.cloth_poke_verts, on.cloth_poke_rest))
+      check(on.cloth_ms <= 1.0, name .. " clothes: within 1 ms", ("%.2f ms"):format(on.cloth_ms))
+      check(math.abs(on.max_depth_m - 0.03) <= 0.001 and on.residual_depth_m <= 0.0005, name .. " clothes: the press on her skin is as it was")
+      -- The other way round: told not to, the same press moves none of them.
+      place(0.03, 0, { cloth = -1 }); frames(10)
+      local left = stats()
+      check(left and left.contact_verts > 0 and left.cloth_moved_verts == 0 and left.cloth_shown == 0, name .. " clothes: with cloth -1 the same press leaves them where they are", left and ("%d vertices, %d garments drawn"):format(left.cloth_moved_verts, left.cloth_shown))
+      place(0.03, 0); frames(10)
+      clear(); frames(10)
+      local gone = stats()
+      check(gone and gone.cloth_moved_verts == 0 and gone.cloth_shown == 0, name .. " clothes: let go, none is moved or drawn any more")
+    else
+      note(name .. " clothes: no garment on her body skeleton lies over her bust in this outfit: nothing to follow, not judged")
+    end
   end
 
   -- Let go.

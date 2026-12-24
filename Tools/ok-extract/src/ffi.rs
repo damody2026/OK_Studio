@@ -444,6 +444,16 @@ pub unsafe extern "C" fn ok_squeeze_solve(s:*mut OkSession,dt:f32,out_part:*mut 
     }).unwrap_or(-2)
 }
 #[no_mangle]
+pub unsafe extern "C" fn ok_squeeze_cloth(s:*mut OkSession,out_part:*mut u32,out_idx:*mut u32,out_d:*mut f32,max:u32)->i32 {
+    // Her clothes' share of the last ok_squeeze_solve (squeeze::cloth): (session part, vertex, move in the garment
+    // mesh's own space, 3 floats). Writes up to max; returns how many there are, -1 bad input.
+    let Some(s)=sess_ref(s) else{return -1;};
+    if out_part.is_null()||out_idx.is_null()||out_d.is_null() {return -1;}
+    let mut k=0usize;
+    for (p,m) in crate::squeeze::cloth(s) {for (j,d) in m {if k<max as usize{*out_part.add(k)=p as u32;*out_idx.add(k)=j;for a in 0..3{*out_d.add(k*3+a)=d[a];}}k+=1;}}
+    k as i32
+}
+#[no_mangle]
 pub unsafe extern "C" fn ok_squeeze_stats(s:*mut OkSession,out:*mut crate::squeeze::OkSqueezeStats)->i32 {
     let size=std::mem::size_of::<crate::squeeze::OkSqueezeStats>() as u32;
     let Some(s)=sess_ref(s) else{return -1;};

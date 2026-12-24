@@ -205,7 +205,7 @@ static bool SqueezeSet(FOKCharacterMCPState& S,AKKPreviewActor* A,FString& Error
  if(S.SqueezeActor.Get()!=A){S.SqueezeActor=A;S.SqueezePlaces.Reset();S.SqueezeRegion=INDEX_NONE;}
  TArray<FOkSqueezeCollider> List;FOkSqueezeParams Params;int32 Region=INDEX_NONE;
  const FMCPObject* P=nullptr;const FMCPRows* Rows=nullptr;bool Clear=false;S.Request->TryGetBoolField(TEXT("clear"),Clear);
- if(S.Request->TryGetObjectField(TEXT("params"),P)&&!(SqueezeNumber(*P,TEXT("volume_keep"),Params.VolumeKeep,Error)&&SqueezeNumber(*P,TEXT("softness"),Params.Softness,Error)&&SqueezeNumber(*P,TEXT("friction"),Params.Friction,Error)&&SqueezeNumber(*P,TEXT("softness_scale"),Params.SoftnessScale,Error)&&SqueezeNumber(*P,TEXT("press_tau_s"),Params.PressTau,Error)&&SqueezeNumber(*P,TEXT("release_tau_s"),Params.ReleaseTau,Error)&&SqueezeNumber(*P,TEXT("creep"),Params.Creep,Error)))return false;
+ if(S.Request->TryGetObjectField(TEXT("params"),P)&&!(SqueezeNumber(*P,TEXT("volume_keep"),Params.VolumeKeep,Error)&&SqueezeNumber(*P,TEXT("softness"),Params.Softness,Error)&&SqueezeNumber(*P,TEXT("friction"),Params.Friction,Error)&&SqueezeNumber(*P,TEXT("softness_scale"),Params.SoftnessScale,Error)&&SqueezeNumber(*P,TEXT("press_tau_s"),Params.PressTau,Error)&&SqueezeNumber(*P,TEXT("release_tau_s"),Params.ReleaseTau,Error)&&SqueezeNumber(*P,TEXT("creep"),Params.Creep,Error)&&SqueezeNumber(*P,TEXT("cloth"),Params.Cloth,Error)))return false;
  if(Clear){}
  else if(S.Request->TryGetObjectField(TEXT("place"),P))
  {
@@ -258,6 +258,10 @@ static FMCPObject SqueezeStats(FOKCharacterMCPState& S,AKKPreviewActor* A,float 
  N(TEXT("filtered_move_m"),T.FilteredMove);N(TEXT("creep_charge"),T.CreepCharge);
  // Friction (params.friction): how far the held skin goes along with a sliding collider, and how much of it slides off.
  N(TEXT("tangent_mean_m"),T.TangentMean);N(TEXT("tangent_max_m"),T.TangentMax);N(TEXT("slipping_verts"),T.SlippingVerts);
+ // Her clothes over her pressed skin (params.cloth below 0: left where they are): the garments that lie on it and those that
+ // cannot follow, their vertices moved now, the garments whose moves are drawn, and her skin standing out past its cloth.
+ N(TEXT("cloth_parts"),T.ClothParts);N(TEXT("cloth_moved_verts"),T.ClothMovedVerts);N(TEXT("cloth_unfollowed_parts"),T.ClothUnfollowed);N(TEXT("cloth_shown"),T.ClothShown);
+ N(TEXT("cloth_poke_verts"),T.ClothPoke);N(TEXT("cloth_poke_rest"),T.ClothPokeRest);N(TEXT("cloth_ms"),T.ClothMs);
  if(const auto* At=S.SqueezeActor.Get()==A?S.SqueezePlaces.Find(S.SqueezeRegion):nullptr)
  {
   auto O=MakeShared<FJsonObject>();O->SetStringField(TEXT("region"),SqueezeRegions[S.SqueezeRegion]);

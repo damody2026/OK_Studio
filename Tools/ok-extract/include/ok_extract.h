@@ -960,7 +960,7 @@ typedef struct OkSqueezeParams {
     float press_tau_s;    /* seconds her skin takes to give way (time constant): 0 means 0.03; below 0 no lag, the press is drawn at once */
     float release_tau_s;  /* seconds to come back: 0 means 0.03 + 0.02 x her softness */
     float creep;          /* how much of a long press stays a while after it lets go, 0..0.5: 0 means 0.15, below 0 none */
-    float cloth;          /* zero (phase 2: her clothes follow) */
+    float cloth;          /* her clothes over her pressed skin go along with it: 0 and above yes, below 0 no */
 } OkSqueezeParams;       /* 32 bytes */
 
 /* What the last ok_squeeze_solve did. Lengths in metres, volumes in cubic metres, times in milliseconds. */
@@ -991,6 +991,12 @@ typedef struct OkSqueezeStats {
     float    tangent_mean_m;         /* how far the held skin is dragged along with a sliding collider: the mean over contact_verts */
     float    tangent_max_m;          /* and the most */
     uint32_t slipping_verts;         /* held vertices dragged as far as the friction holds, the collider sliding on over them */
+    uint32_t cloth_parts;            /* her garments on her body skeleton lying over her pressed skin (looked at when she is first pressed) */
+    uint32_t cloth_moved_verts;      /* their vertices moved with her skin now (ok_squeeze_cloth hands them out) */
+    uint32_t cloth_unfollowed_parts; /* her garments that cannot follow yet: those with a rig of their own */
+    uint32_t cloth_poke_verts;       /* skin vertices standing out past the cloth lying on them, now */
+    uint32_t cloth_poke_rest;        /* the same with nothing pressed: cloth_poke_verts may not be above it */
+    float    cloth_ms;               /* the clothes' share of solve_ms */
 } OkSqueezeStats;
 
 /* Her colliders from now on: replaces the whole list (copied; n 0 none), params NULL the defaults. Returns n, -1 bad input. */
@@ -1001,6 +1007,10 @@ int32_t ok_squeeze_set(OkSession* s,const OkSqueezeCollider* colliders,uint32_t 
    -2 no female body; -1 bad input. out_revision as OkSqueezeStats.revision: the same value as last time means the
    same moves, nothing to draw again. By the thread that owns the session, the session idle (as ok_thigh_jiggle). */
 int32_t ok_squeeze_solve(OkSession* s,float dt,int32_t* out_part,uint32_t* out_idx,float* out_d,uint32_t max,uint32_t* out_revision);
+/* Her clothes' share of the last ok_squeeze_solve: up to max (session part index, vertex index, move in the garment
+   mesh's own space, 3 floats), for her garments on her body skeleton lying within 4 cm of her pressed skin. Each takes the
+   moves of the skin under it, in or out. Returns the count (0: clear the garments' sets), -1 bad input. */
+int32_t ok_squeeze_cloth(OkSession* s,uint32_t* out_part,uint32_t* out_idx,float* out_d,uint32_t max);
 /* The last solve's numbers. Returns 1, -1 bad input (struct_size too small). */
 int32_t ok_squeeze_stats(OkSession* s,OkSqueezeStats* out);
 /* Where a region is in the pose the session holds now, no colliders needed: out9 = its apex (the vertex furthest out
