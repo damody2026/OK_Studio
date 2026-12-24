@@ -8,6 +8,7 @@ struct FOKStreetVRRun{
  // someone a metre off the middle of the room is a metre off it in the street too. Last: where he stood when it was laid.
  FVector Floor=FVector::ZeroVector,Last=FVector::ZeroVector,Spot=FVector::ZeroVector,AimedAt=FVector(FLT_MAX);float Yaw=0,Edge=0;
  TArray<FVector> Arc;TWeakObjectPtr<AOKVRPanel> Panel;TWeakPtr<SWidget> Overlay,Talk;TArray<TWeakObjectPtr<UPrimitiveComponent>> Unseen;
+ float Reach=150.f;double RoomAt=0; // how far off the board hangs, and when that was looked at last
  bool Began=false,Told=false;
 };
 static FOKStreetVRRun& OKStreetVRRun(){static FOKStreetVRRun Run;return Run;}
@@ -27,11 +28,22 @@ void AOKStreetSocialScene::EndVR(){
 void AOKStreetSocialScene::VRPanels(){
  auto& S=*State;auto& V=OKStreetVRRun();const TSharedPtr<SWidget> Talk=Galgame?Galgame->ViewHost:nullptr;
  if(!S.Overlay.IsValid()||!GEngine||!GEngine->GameViewport)return;
- if(V.Panel.IsValid()&&V.Overlay.Pin()==S.Overlay&&V.Talk.Pin()==Talk)return; // the shell is made anew on a language change
+ const float Wide=190.f*V.Settings.PanelScale;
+ if(V.Panel.IsValid()&&V.Overlay.Pin()==S.Overlay&&V.Talk.Pin()==Talk){ // (else: the shell is made anew on a language change)
+  // A wall or a counter in front of the board hid it: nearer then, and as much smaller, so that it looks the same.
+  const double Now=FPlatformTime::Seconds();if(Now<V.RoomAt+.5)return;V.RoomAt=Now;
+  const FVector Eye=OKVR::Head().GetLocation(),Ahead=(V.Panel->GetActorLocation()-Eye).GetSafeNormal(),Side=FVector::CrossProduct(FVector::UpVector,Ahead).GetSafeNormal();
+  FCollisionQueryParams Q(SCENE_QUERY_STAT(StreetVRBoard),false,this);Q.AddIgnoredActor(V.Panel.Get());float Room=150.f;
+  for(const float Along:{-.45f,0.f,.45f}){const FVector To=Eye+Ahead*150.f+Side*(Along*Wide);FHitResult Hit;
+   if(GetWorld()->LineTraceSingleByChannel(Hit,Eye,To,ECC_Visibility,Q))Room=FMath::Min(Room,float((Hit.ImpactPoint-Eye)|Ahead)-8.f);}
+  Room=FMath::Clamp(Room,45.f,150.f);
+  if(Room<V.Reach-3.f||Room>V.Reach+15.f){V.Reach=Room;V.Panel->SetActorScale3D(FVector(Wide/1920.f*Room/150.f));V.Panel->PlaceInFront(Room,12.f*Room/150.f);}
+  return;
+ }
  if(V.Panel.IsValid())V.Panel->Destroy();
  GEngine->GameViewport->RemoveViewportWidgetContent(S.Overlay.ToSharedRef());if(Talk)GEngine->GameViewport->RemoveViewportWidgetContent(Talk.ToSharedRef());
  TSharedRef<SOverlay> All=SNew(SOverlay);if(Talk)All->AddSlot()[Talk.ToSharedRef()];All->AddSlot()[S.Overlay.ToSharedRef()];
- V.Panel=AOKVRPanel::Open(GetWorld(),All,FIntPoint(1920,1080),190.f*V.Settings.PanelScale);V.Overlay=S.Overlay;V.Talk=Talk;
+ V.Panel=AOKVRPanel::Open(GetWorld(),All,FIntPoint(1920,1080),Wide);V.Reach=150.f;V.Overlay=S.Overlay;V.Talk=Talk;
  if(V.Panel.IsValid()){V.Panel->PlaceInFront(150.f,12.f);V.Panel->FollowBeyond(50.f);}
  UE_LOG(LogTemp,Display,TEXT("Street VR: panels on a board (%d, talk %d)"),V.Panel.IsValid(),Talk.IsValid());
 }
