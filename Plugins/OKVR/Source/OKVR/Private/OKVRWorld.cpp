@@ -1,7 +1,7 @@
 // The headset and the hands of one world: poses and buttons read, the beams, and each hand the mouse of the board it points at.
 #include "OKVRState.h"
 #include "OKVRPanel.h"
-#include "Components/StaticMeshComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/WidgetComponent.h"
 #include "Components/WidgetInteractionComponent.h"
 #include "Engine/Engine.h"
@@ -15,6 +15,7 @@
 #include "IXRTrackingSystem.h"
 #include "InputAction.h"
 #include "InputMappingContext.h"
+#include "Materials/MaterialInstanceDynamic.h"
 
 namespace
 {
@@ -108,6 +109,8 @@ void UOKVRWorld::ReadHeadset(APlayerController* Player)
 	}
 }
 
+bool UOKVRWorld::HandsSeen() const{for(const auto& Beam:Beams)if(Beam->IsVisible()&&Beam->WasRecentlyRendered(.5f))return true;return false;}
+
 void UOKVRWorld::MakeHands()
 {
 	FActorSpawnParameters P;P.ObjectFlags|=RF_Transient;
@@ -119,10 +122,30 @@ void UOKVRWorld::MakeHands()
 		auto* Mouse=NewObject<UWidgetInteractionComponent>(Hands);
 		Mouse->VirtualUserIndex=8+Side;Mouse->PointerIndex=Side;Mouse->InteractionSource=EWidgetInteractionSource::Custom;Mouse->bShowDebug=false;
 		Mouse->SetupAttachment(Root);Mouse->RegisterComponent();Mice.Add(Mouse);
-		auto* Beam=NewObject<UStaticMeshComponent>(Hands);Beam->SetStaticMesh(Shape);
+		auto* Beam=NewObject<UInstancedStaticMeshComponent>(Hands);Beam->SetStaticMesh(Shape);
+		auto* Color=UMaterialInstanceDynamic::Create(LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")),this);
+		Beam->SetMaterial(0,Color);BeamColors.Add(Color);
 		Beam->SetCollisionEnabled(ECollisionEnabled::NoCollision);Beam->SetCastShadow(false);
 		Beam->SetupAttachment(Root);Beam->RegisterComponent();Beams.Add(Beam);
 	}
+}
+
+// The cylinder is 100 cm along its Z and 100 cm across: a piece of the line, or laid flat the ring where it lands.
+void UOKVRWorld::DrawLine(int32 Side,TConstArrayView<FVector> Points,const FLinearColor& Color,bool bMark)
+{
+	auto* Beam=Beams[Side].Get();TArray<FTransform> Pieces;
+	for(int32 I=1;I<Points.Num();++I)
+	{
+		const FVector Way=Points[I]-Points[I-1];const double Long=Way.Size();
+		if(Long>.01)Pieces.Emplace(FRotationMatrix::MakeFromZ(Way).ToQuat(),(Points[I]+Points[I-1])*.5,FVector(.006,.006,Long*.01));
+	}
+	if(bMark&&Points.Num())Pieces.Emplace(FQuat::Identity,Points.Last()+FVector(0,0,1),FVector(.45,.45,.005));
+	OKVR::State().Hands[Side].RayShown=Pieces.Num();
+	Beam->SetVisibility(Pieces.Num()>0);
+	if(Pieces.IsEmpty())return;
+	if(Beam->GetInstanceCount()==Pieces.Num())Beam->BatchUpdateInstancesTransforms(0,Pieces,true,true,true);
+	else{Beam->ClearInstances();Beam->AddInstances(Pieces,false,true);}
+	BeamColors[Side]->SetVectorParameterValue(TEXT("Color"),Color);
 }
 
 void UOKVRWorld::Tick(float DeltaTime)
@@ -133,6 +156,10 @@ void UOKVRWorld::Tick(float DeltaTime)
 	if(!Hands)MakeHands();
 	if(S.FadeNow!=S.FadeTo)S.FadeNow=FMath::FInterpConstantTo(S.FadeNow,S.FadeTo,FMath::Min(DeltaTime,.1f),S.FadeSpeed);
 	Panels.RemoveAll([](const TObjectPtr<AOKVRPanel>& P){return !IsValid(P);});
+	// What a scene's sweep of the world hid or put to sleep is brought back (AOKVRPanel::Show).
+	const auto Keep=[](AActor* Actor,bool bShow){if(Actor->IsHidden()==bShow)Actor->SetActorHiddenInGame(!bShow);};
+	Keep(Hands,true);
+	for(AOKVRPanel* Panel:Panels){Keep(Panel,Panel->Shown());if(!Panel->IsActorTickEnabled())Panel->SetActorTickEnabled(true);if(!Panel->Board()->IsVisible())Panel->Board()->SetVisibility(true);}
 	for(int32 Side=0;Side<2;++Side)
 	{
 		const auto Which=OKVR::EHand(Side);
@@ -152,8 +179,10 @@ void UOKVRWorld::Tick(float DeltaTime)
 		if(OKVR::Pressed(Which,OKVR::EButton::Trigger)&&Now.Panel.IsValid())Mouse->PressPointerKey(EKeys::LeftMouseButton);
 		if(OKVR::Released(Which,OKVR::EButton::Trigger))Mouse->ReleasePointerKey(EKeys::LeftMouseButton);
 		if(Now.Panel.IsValid()&&FMath::Abs(OKVR::Stick(Which).Y)>.3f)Mouse->ScrollWheel(OKVR::Stick(Which).Y*DeltaTime*8.f);
-		// The cylinder is 100 cm along its Z.
-		auto* Beam=Beams[Side].Get();Beam->SetVisibility(bHand);
-		if(bHand)Beam->SetWorldTransform(FTransform(FRotationMatrix::MakeFromZ(Along).ToQuat(),From+Along*Now.Distance*.5f,FVector(.003f,.003f,Now.Distance*.01f)));
+		OKVR::FHandNow& H=S.Hands[Side];
+		const bool bOwn=H.Ray.Num()<2;
+		if(bOwn&&bHand)H.Ray={From,Hit.TraceEnd};
+		DrawLine(Side,bHand?TConstArrayView<FVector>(H.Ray):TConstArrayView<FVector>(),bOwn?FLinearColor::White:H.RayColor,!bOwn&&H.bRayMark);
+		if(bOwn||!H.bRayStays)H.Ray.Reset();
 	}
 }

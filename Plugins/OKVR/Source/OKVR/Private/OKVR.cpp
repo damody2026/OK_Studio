@@ -1,6 +1,7 @@
 // The switch, the runtime kept out, the view, and what the scenes ask (OKVR.h).
 #include "OKVRState.h"
 #include "OKVRPanel.h"
+#include "OKVRNumberPad.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Dom/JsonObject.h"
 #include "Engine/Engine.h"
@@ -111,6 +112,27 @@ FVector LightForward(const FVector& CameraForward)
 	const FState& S=State();
 	return Active()&&S.bLight?FRotator(-10.f,S.LightYaw,0.f).Vector():CameraForward;
 }
+void DrawRay(EHand W,TConstArrayView<FVector> Points,const FLinearColor& Color,bool bMarkEnd)
+{
+	if(!Active())return;
+	FHandNow& H=State().Hands[int32(W)];H.Ray=TArray<FVector>(Points);H.RayColor=Color;H.bRayMark=bMarkEnd;H.bRayStays=false;
+}
+TArray<FVector> ArcTo(const FVector& From,const FVector& Land)
+{
+	const FVector Way=Land-From;TArray<FVector> Out;const double Rise=FMath::Clamp(Way.Size2D()*.2,10.,80.);
+	for(int32 I=0;I<=20;++I){const double T=I/20.;Out.Add(From+Way*T+FVector(0,0,Rise*4.*T*(1.-T)));}
+	return Out;
+}
+TArray<FVector> ArcThrown(const FVector& From,const FVector& Along,float FloorZ,float Speed)
+{
+	// z: from + v t - g t^2 / 2 = floor
+	const FVector V=Along.GetSafeNormal()*Speed;const double G=980.,Under=V.Z*V.Z+2.*G*(From.Z-FloorZ);
+	TArray<FVector> Out;if(Under<0.)return Out;
+	const double End=(V.Z+FMath::Sqrt(Under))/G;
+	if(End<=0.||V.Size2D()*End>2000.)return Out;
+	for(int32 I=0;I<=20;++I){const double T=End*I/20.;Out.Add(From+V*T-FVector(0,0,.5*G*T*T));}
+	return Out;
+}
 void Fade(float To,float Seconds,const FLinearColor& Color)
 {
 	FState& S=State();S.FadeTo=FMath::Clamp(To,0.f,1.f);S.FadeColor=Color;
@@ -156,6 +178,7 @@ FString Say(UWorld* World)
 		if(N.bTracked)H->SetObjectField(TEXT("pose"),Pose(N.Room*S.Room()));
 		TArray<TSharedPtr<FJsonValue>> D;for(int32 B=0;B<int32(EButton::Num);++B)if(N.Down[B])D.Add(MakeShared<FJsonValueString>(ButtonNames[B]));
 		H->SetArrayField(TEXT("down"),D);H->SetArrayField(TEXT("stick"),List({N.Stick.X,N.Stick.Y}));
+		H->SetNumberField(TEXT("ray_pieces"),Of&&Of->HandsSeen()?N.RayShown:0);
 		if(Of&&Of->At[I].Panel.IsValid())H->SetArrayField(TEXT("points_at_pixel"),List({Of->At[I].Pixel.X,Of->At[I].Pixel.Y}));
 		J->SetObjectField(I?TEXT("right"):TEXT("left"),H);
 	}
@@ -219,7 +242,36 @@ void Command(const TArray<FString>& Args,UWorld* World,FOutputDevice& Out)
 		else if(Active()&&World)OpenTrial(World);
 		Out.Logf(TEXT("trial panel: open=%d pressed=%d slider=%.2f"),GTrial.Panel.IsValid(),GTrial.Pressed,GTrial.Slider);return;
 	}
-	else if(What!=TEXT("state")){Out.Log(TEXT("ok.VR state | head | hand | aim | point | button | stick | stand | follow | turn | recenter | fade | vignette | panel [0]"));return;}
+	else if(What==TEXT("arc"))
+	{
+		if(!Fake()||Args.Num()<2){Out.Log(TEXT("arc left|right X Y Z (a landing place), arc left|right (thrown to the floor under the person), arc left|right off"));return;}
+		const EHand W=EHand(SideOf(1));FHandNow& H=S.Hands[int32(W)];FTransform At;
+		if(Args.IsValidIndex(2)&&Args[2].ToLower()==TEXT("off"))H.Ray.Reset();
+		else if(OKVR::Hand(W,At))
+		{
+			const double Floor=S.Room().GetLocation().Z;
+			DrawRay(W,Args.Num()>4?ArcTo(At.GetLocation(),FVector(Number(2),Number(3),Number(4))):ArcThrown(At.GetLocation(),At.GetUnitAxis(EAxis::X),Floor),FLinearColor(.1f,.6f,1.f),true);H.bRayStays=true;
+		}
+	}
+	else if(What==TEXT("place")) // the newest board, somewhere in the world
+	{
+		auto* Of=World?World->GetSubsystem<UOKVRWorld>():nullptr;if(!Of||Of->Panels.IsEmpty()||Args.Num()<4){Out.Log(TEXT("place X Y Z [yaw]: the newest board"));return;}
+		AOKVRPanel* Panel=Of->Panels.Last();const FVector Where(Number(1),Number(2),Number(3));
+		if(Args.Num()>4)Panel->PlaceAt(Where,FRotator(0,Number(4),0));else Panel->PlaceAt(Where);
+		Out.Logf(TEXT("placed at %s turned %s"),*Panel->GetActorLocation().ToString(),*Panel->GetActorRotation().ToString());return;
+	}
+	else if(What==TEXT("pad"))
+	{
+		static FString Said=TEXT("nothing");
+		if(!Args.IsValidIndex(1)||Args[1]!=TEXT("said"))
+		{
+			FNumberPad P;P.Title=FText::FromString(TEXT("VR"));P.Value=Number(1);P.Min=Number(2,0.);P.Max=Number(3,100000.);P.Decimals=int32(Number(4));
+			P.OnDone=[](double V){Said=FString::Printf(TEXT("done %g"),V);};P.OnCancel=[]{Said=TEXT("cancelled");};
+			Said=OpenNumberPad(World,MoveTemp(P))?TEXT("open"):TEXT("no VR");
+		}
+		Out.Logf(TEXT("pad: %s"),*Said);return;
+	}
+	else if(What!=TEXT("state")){Out.Log(TEXT("ok.VR state | head | hand | aim | point | button | stick | stand | follow | turn | recenter | fade | vignette | panel [0] | place | arc | pad"));return;}
 	Out.Log(Say(World));
 }
 FAutoConsoleCommandWithWorldArgsAndOutputDevice GCommand(TEXT("ok.VR"),TEXT("The VR modes' shared base: state (JSON), and with -OKVR=fake the poses and buttons of a headset that is not there."),

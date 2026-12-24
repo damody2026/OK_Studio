@@ -81,7 +81,34 @@ check(trial() == 2, "pointed at the ceiling it presses nothing", trial())
 exec("ok.VR hand right 0 20 130 0 0 0"); exec("ok.VR point right 100 370"); fs.sleep(.3)
 exec("ok.VR button right trigger 1"); fs.sleep(.2); exec("ok.VR point right 450 370"); fs.sleep(.4); exec("ok.VR button right trigger 0"); fs.sleep(.3)
 local _, slid = trial(); check((slid or 0) > .5, "the slider is dragged", slid)
+
+-- A board put at a place in the world stays there, whatever the person does; the line bends to a landing place.
+local put = exec("ok.VR place 30 40 120 45")
+check(put:find("X=30.000 Y=40.000 Z=120.000", 1, true) and put:find("Y=45", 1, true), "a board is put at a place in the world", put)
+vr("turn 40"); fs.sleep(.3)
+local still = exec("getall WidgetComponent RelativeLocation")
+check(still:find("X=30.000000,Y=40.000000,Z=120.000000", 1, true), "and stays there when the person turns", still)
+vr("turn -40")
+exec("ok.VR hand right 0 20 130 -20 0 0"); fs.sleep(.3)
+check(vr().right.ray_pieces == 1, "a hand has a straight line")
+exec("ok.VR arc right"); fs.sleep(.3)
+check(vr().right.ray_pieces == 21, "thrown, it is bent and has a mark where it lands", vr().right.ray_pieces)
+exec("ok.VR arc right off"); fs.sleep(.3)
+check(vr().right.ray_pieces == 1, "and straight again after")
 exec("ok.VR panel 0"); fs.sleep(.5)
+
+-- The pad of digits: 480x600, keys at quarters of its width.
+local function key(px, py) exec(("ok.VR point right %d %d"):format(px, py)); fs.sleep(.2); press() end
+local function pad() return exec("ok.VR pad said") end
+exec("ok.VR hand right 0 20 130 0 0 0"); exec("ok.VR pad 5 0 200 0"); fs.sleep(1)
+key(75, 415); key(185, 540)	-- 1, 0
+if has["--pictures"] then io.write("pad " .. (call("ui_screenshot", {}):match("[^%s\"]+%.png") or "none") .. "\n") end
+key(405, 540)
+check(pad():find("done 10", 1, true), "digits pressed on the pad are given back", pad())
+exec("ok.VR pad 5 0 200 0"); fs.sleep(1)
+key(75, 200); key(75, 200); key(75, 200); key(405, 540)	-- 777: over the most
+check(pad():find("open", 1, true), "a number over the most cannot be confirmed", pad())
+key(405, 310); check(pad():find("cancelled", 1, true), "and the pad can be left", pad())
 
 -- The reader's own screen on its board: a tab clicked by hand changes the page.
 local function page() return exec("ok.ReaderScreen pagefit"):match("category=(%S*)") end

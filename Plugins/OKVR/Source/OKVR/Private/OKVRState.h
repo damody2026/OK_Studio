@@ -3,7 +3,7 @@
 #include "Subsystems/WorldSubsystem.h"
 #include "OKVRState.generated.h"
 
-class AOKVRPanel;class UWidgetInteractionComponent;class UStaticMeshComponent;class UInputAction;class UInputMappingContext;
+class AOKVRPanel;class UWidgetInteractionComponent;class UInstancedStaticMeshComponent;class UMaterialInstanceDynamic;class UInputAction;class UInputMappingContext;
 
 namespace OKVR
 {
@@ -14,6 +14,8 @@ namespace OKVR
 		float Squeeze[2]={0.f,0.f};				// trigger, grip
 		bool Down[int32(EButton::Num)]={},Before[int32(EButton::Num)]={},Said[int32(EButton::Num)]={};	// Said: by ok.VR, taken with the next frame
 		FVector2D Stick=FVector2D::ZeroVector;
+		TArray<FVector> Ray;FLinearColor RayColor=FLinearColor::White;bool bRayMark=false,bRayStays=false;	// DrawRay; stays: ok.VR arc
+		int32 RayShown=0;	// pieces drawn last
 	};
 	struct FState
 	{
@@ -43,6 +45,7 @@ public:
 	virtual bool IsTickableWhenPaused() const override{return true;}
 	virtual TStatId GetStatId() const override{RETURN_QUICK_DECLARE_CYCLE_STAT(UOKVRWorld,STATGROUP_Tickables);}
 	void ReadHeadset(APlayerController* Player);
+	bool HandsSeen() const;	// drawn in the last half second, not only asked for
 	UPROPERTY() TArray<TObjectPtr<AOKVRPanel>> Panels;
 	struct FAt{TWeakObjectPtr<AOKVRPanel> Panel;FVector2D Pixel=FVector2D::ZeroVector;float Distance=0.f;};
 	FAt At[2];
@@ -50,9 +53,11 @@ private:
 	void StartFrame(UWorld* World,ELevelTick,float DeltaTime);
 	FDelegateHandle Started;
 	void MakeHands();
+	void DrawLine(int32 Side,TConstArrayView<FVector> Points,const FLinearColor& Color,bool bMark);
 	UPROPERTY() TObjectPtr<AActor> Hands;
 	UPROPERTY() TArray<TObjectPtr<UWidgetInteractionComponent>> Mice;
-	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Beams;
+	UPROPERTY() TArray<TObjectPtr<UInstancedStaticMeshComponent>> Beams;	// a line is pieces of one mesh
+	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> BeamColors;
 	UPROPERTY() TObjectPtr<UInputMappingContext> Context;
 	UPROPERTY() TArray<TObjectPtr<UInputAction>> Actions;	// Left then Right, by EAct
 	bool bAttached=false;
