@@ -69,7 +69,7 @@ UMaterial* OKMakeNativeSkinMaterial(const FKKRuntimeMaterialPart& Part,
             if(U.Name==TEXT("_WorldSpaceCameraPos"))Value=C==0?TEXT("-CameraPosition.x*.01"):C==1?TEXT("CameraPosition.z*.01"):TEXT("CameraPosition.y*.01");
             // Character maker parents the body light to the camera. Unity to-light
             // is the opposite of view forward, in the same axis swap as position.
-            if(U.Name==TEXT("_WorldSpaceLightPos0"))Value=C==0?TEXT("ResolvedView.ViewForward.x"):C==1?TEXT("-ResolvedView.ViewForward.z"):C==2?TEXT("-ResolvedView.ViewForward.y"):TEXT("0");
+            if(U.Name==TEXT("_WorldSpaceLightPos0"))Value=OKViewerLightComponent(Mat,PS,C,TEXT("0"));
             Code+=FString::Printf(TEXT("cb%d[%d].%c=%s;\n"),U.CB,(U.Offset/4+C)/4,TEXT("xyzw")[(U.Offset/4+C)%4],*Value);
         }
     }
