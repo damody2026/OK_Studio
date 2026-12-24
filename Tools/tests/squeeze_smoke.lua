@@ -1,0 +1,233 @@
+-- Does a plate pressed on her bust dent it and bulge it around, and does nothing move when nothing touches her?
+-- Docs/SOFT_BODY_SQUEEZE_PLAN.md 11.4 (the cells and their thresholds are that section's; change them there first).
+--
+--   Tools\lua\lua.exe Tools\tests\squeeze_smoke.lua [--card <png>]... [--lane squeeze] [--yaw 55] [--keep]
+--
+-- Starts its own reader (stopped at the end, by its lane) and drives it through ok-game-mcp only: no real mouse, no
+-- focus. Without --card it runs the three cards of section 10A. The cards are adults, confirmed by who they are and
+-- how they look before any number was read (section 10A): a card given with --card has to pass the same first.
+--
+-- The press is judged by squeeze_stats alone: what the solver found, and that its moves were handed to the renderer
+-- (set_shown, uploads). SHE IS ALWAYS DRESSED IN THE PICTURES: no picture of this feature is taken with her clothes
+-- hidden, not even one only a program compares (it stays on the disk). Her clothes do not follow the press yet
+-- (phase 2), so a pressed picture is not asked to differ; the pictures only say that nothing moved when nothing
+-- should (image_diff's worst tile: the mean |luma diff| of the 24 px tile that changed most), and the pressed one's
+-- difference is written down without a threshold.
+local ok = require "ok"
+local proc, path, json = require "ok.proc", require "ok.path", ok.json
+local fs = require "okfs"
+
+local DEFAULT = { "Content/CharacterCards/CrowdAPNG/C087.png", "Content/CharacterCards/CrowdAPNG/C091.png", "Content/CharacterCards/CrowdAPNG/C035.png" }
+local cards, lane, yaw, keep = {}, "squeeze", 55, false
+do
+  local i = 1
+  while i <= #arg do
+    local a = arg[i]
+    if a == "--card" then cards[#cards + 1] = arg[i + 1]; i = i + 1
+    elseif a == "--lane" then lane = arg[i + 1]; i = i + 1
+    elseif a == "--yaw" then yaw = tonumber(arg[i + 1]); i = i + 1
+    elseif a == "--keep" then keep = true
+    else io.write("unknown argument " .. a .. "\n"); os.exit(2) end
+    i = i + 1
+  end
+end
+if #cards == 0 then cards = DEFAULT end
+for i, c in ipairs(cards) do
+  cards[i] = path.abs(c)
+  if not path.is_file(cards[i]) then io.write("no such card: " .. cards[i] .. "\n"); os.exit(2) end
+end
+
+local HALF, RADIUS, KEEP = { 0.06, 0.06, 0.005 }, 0.003, 0.9
+local MCP = path.abs("Tools/ok-game-mcp/target/release/ok-game-mcp.exe"):gsub("/", "\\")
+local game_pid
+local function raw(tool, payload)
+  local r = proc.run({ MCP, "call", tool, json.encode(payload) }, { capture = true, env = game_pid and { OK_GAME_PID = game_pid } or nil })
+  return (r.stdout or "") .. (r.stderr or "")
+end
+-- The answer's JSON (its "result" when it has one), or nil and the text.
+local function call(tool, payload)
+  local text = raw(tool, payload)
+  local from = text:find("{", 1, true)
+  local good, v = pcall(json.decode, from and text:sub(from) or "")
+  if not good or type(v) ~= "table" then return nil, text end
+  if v.ok == false then return nil, text end
+  return v.result or v, text
+end
+local function exec(command) return raw("ui_exec", { command = command }) end
+
+local failed, checks = 0, 0
+local function check(good, what, detail)
+  checks = checks + 1
+  if not good then failed = failed + 1 end
+  io.write(("%s  %s%s\n"):format(good and "ok  " or "FAIL", what, detail and ("  (" .. detail .. ")") or "")); io.flush()
+  return good
+end
+local function note(text) io.write("      " .. text .. "\n"); io.flush() end
+local function frames(n) fs.sleep(n / 60 + 0.25) end
+
+local started = raw("reader_launch", { lane = lane, no_build = true, card = cards[1], card_directory = path.parent(cards[1]), width = 1600, height = 900 })
+local log = started:match('"log"%s*:%s*"([^"]+)"')
+if not log then io.write("the reader did not start:\n" .. started .. "\n"); os.exit(1) end
+log = log:gsub("\\\\", "/")
+if not path.is_file(log) then log = path.abs(log) end
+log = require("ok.reader").own(log, raw)
+game_pid = started:match('"pid"%s*:%s*(%d+)')
+io.write("log " .. log .. (game_pid and ("  pid " .. game_pid) or "") .. "\n")
+
+local function stats() return call("reader_call", { action = "squeeze_stats", timeout_s = 20 }) end
+local function place(depth, slide)
+  return call("reader_call", { action = "squeeze_set", timeout_s = 20, params = { volume_keep = KEEP },
+    place = { region = "bust_L", depth_m = depth, slide_m = { slide or 0, 0 }, half = HALF, radius = RADIUS } })
+end
+local function clear() return call("reader_call", { action = "squeeze_set", timeout_s = 20, clear = true }) end
+
+-- A picture of her alone, the plate hidden; the file's path.
+local images
+local function shot()
+  exec("ok.Squeeze.Show 0"); frames(3)
+  local r, text = call("reader_call", { action = "screenshot", target = "preview", timeout_s = 30 })
+  exec("ok.Squeeze.Show 1")
+  if not r or not r.image then error("no screenshot: " .. tostring(text):sub(1, 200)) end
+  if not images then
+    for _, root in ipairs { "Saved/CharacterMCP/lanes/" .. lane, "Saved/CharacterMCP" } do
+      if path.is_file(path.abs(root .. "/images/" .. r.image)) then images = path.abs(root .. "/images") end
+    end
+    if not images then
+      local dir = log:match("%-CharacterMCPDir=\"?([^\"%s]+)") or (function() local f = io.open(log, "rb"); local h = f:read(262144) or ""; f:close(); return h:match("%-CharacterMCPDir=\"?([^\"%s]+)") end)()
+      if dir and path.is_file(dir:gsub("\\", "/") .. "/images/" .. r.image) then images = dir:gsub("\\", "/") .. "/images" end
+    end
+    if not images then error("the screenshot " .. r.image .. " is in none of the mailbox folders this test knows") end
+  end
+  return images .. "/" .. r.image
+end
+local function diff(a, b)
+  local r, text = call("image_diff", { a = a, b = b })
+  if not r or not r.tile then error("image_diff: " .. tostring(text):sub(1, 200)) end
+  return r.tile, r.mean
+end
+
+local function still(s) return s.contact_verts == 0 and s.moved_verts == 0 and s.max_move_m == 0 and s.set_shown == false end
+local function still_text(s) return ("contact %d, moved %d, max move %.6f m, set shown %s"):format(s.contact_verts, s.moved_verts, s.max_move_m, tostring(s.set_shown)) end
+
+-- The conditions of a press of d (section 11.4, P2), as a list of { good, what, detail }.
+local function pressed(s, d)
+  local want = math.min(d, s.cap_m)
+  local rest, now = s.region_rest_m3.bust_L, s.region_volume_m3.bust_L
+  local ratio = s.dent_volume_m3 > 0 and s.bulge_volume_m3 / s.dent_volume_m3 or 0
+  local change = rest > 0 and math.abs(now / rest - 1) or 1
+  local list = {
+    { s.contact_verts > 0, "vertices touched", ("%d"):format(s.contact_verts) },
+    { math.abs(s.max_depth_m - d) <= 0.001, "the depth seen is the depth asked", ("%.4f m of %.4f"):format(s.max_depth_m, d) },
+    { s.max_move_m >= 0.9 * want - 0.001 and s.max_move_m <= want + 0.001, "the largest move is the press", ("%.4f m, wanted %.4f"):format(s.max_move_m, want) },
+    { ratio >= 0.8 and ratio <= 1.0, "what bulges is 0.8 to 1.0 of what is dented", ("%.3f"):format(ratio) },
+    { change <= 0.05, "the bust keeps its volume within 5%", ("%.2f%%"):format(change * 100) },
+    { s.region_moved.bust_R == 0, "the other bust does not move", ("%d"):format(s.region_moved.bust_R) },
+    { s.solve_ms <= 4.0, "solved within 4 ms", ("%.2f ms"):format(s.solve_ms) },
+  }
+  if d <= s.cap_m then list[#list + 1] = { s.residual_depth_m <= 0.0005, "nothing left inside the plate", ("%.4f m"):format(s.residual_depth_m) } end
+  return list
+end
+
+local function one(card)
+  local name = path.name and path.name(card) or card:match("[^/\\]+$")
+  io.write("\n== " .. card .. "\n")
+  local loaded = ""
+  for _ = 1, 240 do
+    loaded = raw("reader_call", { action = "load", path = card })
+    if loaded:find('"card"', 1, true) or not (loaded:find("busy", 1, true) or loaded:find("stale", 1, true)) then break end
+    fs.sleep(0.5)
+  end
+  if not check(loaded:find('"card"', 1, true) ~= nil, name .. ": the card opens", loaded:sub(1, 160)) then return end
+  for _ = 1, 240 do  -- the open has settled
+    local s = call("reader_call", { action = "state" })
+    if s and s.busy == false then break end
+    fs.sleep(0.5)
+  end
+  exec("t.MaxFPS 60"); exec("ok.Squeeze 0"); exec("ok.Squeeze.Show 1"); clear()
+  local _, cam_text = call("reader_call", { action = "camera", yaw = yaw, pitch = 0 })
+  note("camera: " .. tostring(cam_text):sub(1, 120):gsub("%s+", " "))
+  fs.sleep(3)
+
+  -- Base: off, nothing set.
+  local s, text = stats()
+  if not check(s ~= nil, name .. " base: squeeze_stats answers", not s and tostring(text):sub(1, 200) or nil) then return end
+  check(s.enabled == false, name .. " base: ok.Squeeze 0 reads as off")
+  local base = shot(); frames(20)
+  -- She breathes and blinks: the floor is the most two of three untouched pictures differ.
+  local N, Nmean = diff(base, shot())
+  frames(40)
+  N = math.max(N, (diff(base, shot())), 0.1)
+  note(("noise floor N: worst tile %.1f (whole image mean %.2f)"):format(N, Nmean))
+
+  -- P0: on, nothing set.
+  exec("ok.Squeeze 1"); frames(30)
+  s = stats()
+  check(s and s.enabled == true, name .. " P0: ok.Squeeze 1 reads as on")
+  check(s and still(s), name .. " P0: nothing moves with no collider", s and still_text(s))
+  local d0 = diff(base, shot())
+  check(d0 <= 2 * N, name .. " P0: the picture is the base", ("%.1f, 2N = %.1f"):format(d0, 2 * N))
+  note(("body_verts %d  region_verts.bust_L %d  prepare_ms %.2f"):format(s.body_verts, s.region_verts.bust_L, s.prepare_ms))
+
+  -- P1: the plate 2 cm off her, slid across.
+  local hover = true
+  for step = 0, 8 do
+    local r = place(-0.02, -0.08 + 0.02 * step); frames(3)
+    r = stats() or r
+    if not (r and still(r)) then hover = false; note(("slide %.2f: %s"):format(-0.08 + 0.02 * step, r and still_text(r) or "no answer")) end
+  end
+  check(hover, name .. " P1: a plate 2 cm away moves nothing, in 9 places")
+  local d1 = diff(base, shot())
+  check(d1 <= 2 * N, name .. " P1: the picture is the base", ("%.1f, 2N = %.1f"):format(d1, 2 * N))
+
+  -- P2: three depths.
+  local seen, last_shot, uploads = {}, nil, s.uploads or 0
+  for _, d in ipairs { 0.01, 0.02, 0.03 } do
+    place(d); frames(10)
+    s = stats()
+    local tag = ("%s P2 d=%.2f"):format(name, d)
+    if not s then check(false, tag .. ": squeeze_stats answers")
+    elseif d > s.cap_m + 0.008 then note(("%s: 超出范围 (cap_m %.4f)"):format(tag, s.cap_m))
+    else
+      for _, c in ipairs(pressed(s, d)) do check(c[1], tag .. ": " .. c[2], c[3]) end
+      note(("%s: solve_ms %.2f  upload_ms %.2f  moved %d  cap_m %.4f  dent %.3e m3  bulge %.3e m3"):format(tag, s.solve_ms, s.upload_ms or -1, s.moved_verts, s.cap_m, s.dent_volume_m3, s.bulge_volume_m3))
+      check(s.set_shown == true and (s.uploads or 0) > uploads, tag .. ": the moves were handed to the renderer", ("set shown %s, uploads %s after %s"):format(tostring(s.set_shown), tostring(s.uploads), tostring(uploads)))
+      uploads = s.uploads or uploads
+      seen[#seen + 1] = { d = d, move = s.max_move_m, dent = s.dent_volume_m3 }
+      last_shot = shot()
+    end
+  end
+  check(#seen >= 2, name .. " P2: at least two depths are in range", ("%d"):format(#seen))
+  local rising = #seen >= 2
+  for i = 2, #seen do if seen[i].move < seen[i - 1].move or seen[i].dent < seen[i - 1].dent then rising = false end end
+  if #seen >= 2 then
+    check(rising and seen[#seen].move > seen[1].move and seen[#seen].dent > seen[1].dent, name .. " P2: deeper presses move and dent more")
+    note(("P2: the deepest press, dressed, differs from the base by %.1f (N = %.1f; no threshold while her clothes do not follow)"):format(diff(base, last_shot), N))
+  end
+
+  -- Let go.
+  clear(); frames(10)
+  s = stats()
+  check(s and still(s), name .. " let go: nothing is moved any more", s and still_text(s))
+  local d3 = diff(base, shot())
+  check(d3 <= 2 * N, name .. " let go: the picture is the base again", ("%.1f, 2N = %.1f"):format(d3, 2 * N))
+
+  -- The other way round: off, the same press. P2's conditions must fail, or this test cannot tell on from off.
+  exec("ok.Squeeze 0"); frames(5)
+  place(0.02); frames(10)
+  s = stats()
+  if check(s ~= nil, name .. " off: squeeze_stats answers") then
+    local broken = 0
+    for _, c in ipairs(pressed(s, 0.02)) do if not c[1] then broken = broken + 1 end end
+    check(broken > 0 and s.contact_verts == 0 and s.set_shown == false, name .. " off: the press's conditions fail with ok.Squeeze 0", ("%d fail, contact %d, set shown %s"):format(broken, s.contact_verts, tostring(s.set_shown)))
+    local d4 = diff(base, shot())
+    check(d4 <= 2 * N, name .. " off: the picture is the base", ("%.1f, 2N = %.1f"):format(d4, 2 * N))
+  end
+  clear()
+end
+
+local good, err = pcall(function() for _, c in ipairs(cards) do one(c) end end)
+exec("ok.Squeeze 0")
+if not keep then raw("reader_stop", { lane = lane }) end
+if not good then io.write("stopped: " .. tostring(err) .. "\n"); os.exit(1) end
+io.write(("\n%d checks, %d failed\n"):format(checks, failed))
+os.exit(failed == 0 and 0 or 1)
