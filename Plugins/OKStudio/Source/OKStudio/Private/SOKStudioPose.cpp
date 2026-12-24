@@ -15,7 +15,7 @@ namespace
 	bool ToScreen(const UOKStudioGame* Game, const FVector& World, FVector2D& Out)
 	{
 		APlayerController* PC = ViewController(Game);
-		return PC && UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(PC, World, Out, true);
+		return OKStudioGameInternal::ProjectToView(PC, World, Out);
 	}
 
 	/** The mirrored partner of a bone or effector name ("_L" <-> "_R"); itself when it has none. */

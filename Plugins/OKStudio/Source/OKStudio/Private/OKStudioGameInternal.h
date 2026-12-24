@@ -3,6 +3,8 @@
 #include "CoreMinimal.h"
 
 class AKKPreviewActor;
+class APlayerController;
+class AOKVRPanel;
 
 /** Helpers of OKStudioGame.cpp shared with its self tests (OKStudioGameTests.cpp). */
 namespace OKStudioGameInternal
@@ -15,6 +17,10 @@ namespace OKStudioGameInternal
 	inline bool IkEffectorTurns(int32 Effector) { return Effector >= 5 && Effector <= 8; }
 	/** The hand or foot bone's rotation now, in the character's Unity space, as a Studio IK target's Euler. */
 	bool IkEffectorEuler(const AKKPreviewActor* Actor, int32 Effector, FVector& OutEuler);
+	/** Where the panel's view shows a place in the world, in its own units: over the game's view, or in VR what is seen
+	 *  through the board the panel is on. */
+	bool ProjectToView(APlayerController* PC, const FVector& World, FVector2D& Out);
+	extern TWeakObjectPtr<AOKVRPanel> GViewBoard;
 	bool LoadAudioFile(const FString& Path, TSharedPtr<const struct FKKSpeechPcm, ESPMode::ThreadSafe>& Out, FString& Error);
 	float ComputeFocusSelectionDistance(const FBox& Bounds, const FRotator& ViewRotation, float HorizontalFovDegrees, float AspectRatio);
 }

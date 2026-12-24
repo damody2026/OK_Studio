@@ -103,7 +103,7 @@ int32 UOKStudioGame::PickObject(const FVector2D& Position) const
 	APlayerController* PC = SceneActor && SceneActor->GetWorld() ? SceneActor->GetWorld()->GetFirstPlayerController() : nullptr;
 	if (!PC || !PC->PlayerCameraManager || !Document) return -1;
 	const FVector Eye = PC->PlayerCameraManager->GetCameraLocation();
-	auto Project = [PC](const FVector& W, FVector2D& S) { return UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(PC, W, S, true); };
+	auto Project = [PC](const FVector& W, FVector2D& S) { return OKStudioGameInternal::ProjectToView(PC, W, S); };
 	int32 Best = -1;
 	double BestDepth = TNumericLimits<double>::Max();
 	for (const FOKSceneObject& O : Document->Objects)
@@ -354,7 +354,7 @@ bool UOKStudioGame::ChairAt(const FVector2D& Position, FOKChair& Out) const
 		{
 			const FVector Corner((C & 1) ? Box.Max.X : Box.Min.X, (C & 2) ? Box.Max.Y : Box.Min.Y, (C & 4) ? Box.Max.Z : Box.Min.Z);
 			FVector2D S;
-			if (UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(PC, Corner, S, true)) Screen += S;
+			if (OKStudioGameInternal::ProjectToView(PC, Corner, S)) Screen += S;
 		}
 		if (Screen.bIsValid && Screen.IsInside(Position)) Under.Emplace(FVector::Distance(Eye, Box.GetCenter()), I);
 	}
@@ -397,7 +397,7 @@ bool UOKStudioGame::ChairAt(const FVector2D& Position, FOKChair& Out) const
 		double Along = 0.;
 		FVector2D A, B;
 		const FVector2D EndA = Middle - Side * Wide, EndB = Middle + Side * Wide;
-		if (Wide > 37.5 && UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(PC, FVector(EndA.X, EndA.Y, SeatZ), A, true) && UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(PC, FVector(EndB.X, EndB.Y, SeatZ), B, true) && (B - A).SizeSquared() > 100.)
+		if (Wide > 37.5 && OKStudioGameInternal::ProjectToView(PC, FVector(EndA.X, EndA.Y, SeatZ), A) && OKStudioGameInternal::ProjectToView(PC, FVector(EndB.X, EndB.Y, SeatZ), B) && (B - A).SizeSquared() > 100.)
 			Along = FMath::Clamp((FVector2D::DotProduct(Position - A, B - A) / (B - A).SizeSquared() * 2. - 1.) * Wide, -(Wide - 24.), Wide - 24.);
 		// Across it: the hips a little in front of where the seat starts, behind a thick sofa back as behind a thin one.
 		double First = -Deep, Last = Deep;

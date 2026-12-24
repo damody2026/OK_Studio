@@ -2,6 +2,7 @@
 
 // OK Studio in-game Slate UI: the scene view and the studio panel. Shared by OKStudioGame.cpp and its self tests.
 #include "OKStudioGame.h"
+#include "OKVRPanel.h"
 #include "OKStudioMod.h"
 #include "OKStudioStyle.h"
 #include "OKStudioSettings.h"
@@ -2159,7 +2160,7 @@ public:
 	{
 		const FGeometry& G = GetTickSpaceGeometry();
 		const float Pixel = G.Scale > 0.f ? G.Scale : 1.f;
-		return OKStudioStyle::CanvasScale(FVector2D(G.GetLocalSize()) * Pixel) / Pixel * FMath::Clamp(FOKStudioSettings::Get().UiScale, 0.5f, 2.f);
+		return OKStudioStyle::CanvasScale(FVector2D(G.GetLocalSize()) * Pixel) / Pixel * FMath::Clamp(FOKStudioSettings::Get().UiScale, 0.5f, 2.f) * (OKVR::Active() ? 1.35f : 1.f);	// a headset shows fewer pixels to a degree
 	}
 	/** A context menu's content at the size the panel's widgets have on screen. Menus open in their own window, whose
 	 *  scale differs from the panel's, so the scaler divides by the scale it finds itself under. */
