@@ -42,6 +42,14 @@ namespace OKVR
 	// has turned well away from it. The characters' materials take the same one.
 	OKVR_API FVector LightForward(const FVector& CameraForward);
 
+	// The one way a hand's line is drawn, straight or bent. By itself a hand shows a straight one to the board it points at. A
+	// scene that calls this has its own shown instead, for that frame: call it every frame while it is wanted.
+	OKVR_API void DrawRay(EHand Which, TConstArrayView<FVector> Points, const FLinearColor& Color = FLinearColor::White, bool bMarkEnd = false);
+	// Points for it. To a place already known (a step to there), and as something thrown from the hand falls, down to the
+	// height of a floor (its last point is where it lands; empty: it never comes down within 20 m).
+	OKVR_API TArray<FVector> ArcTo(const FVector& From, const FVector& Land);
+	OKVR_API TArray<FVector> ArcThrown(const FVector& From, const FVector& Along, float FloorZ, float Speed = 600.f);
+
 	// Over both eyes: a colour laid over everything (0 none, 1 only it) within Seconds, and dark edges while something other
 	// than the head moves the person.
 	OKVR_API void Fade(float To, float Seconds, const FLinearColor& Color = FLinearColor::Black);

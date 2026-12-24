@@ -77,7 +77,7 @@ void OKReaderVR::Tick(APlayerController* Player,bool bShown)
 	}
 	if(GFlat.Board.IsValid())
 	{
-		GFlat.Board->SetActorHiddenInGame(!bShown);
+		GFlat.Board->Show(bShown);
 		// The menu button brings the board back in front.
 		if(bShown&&(OKVR::Pressed(OKVR::EHand::Left,OKVR::EButton::Menu)))GFlat.Board->PlaceInFront(110.f,0.f);
 	}

@@ -70,6 +70,10 @@
 | 卡通光的方向 | `LightForward(相机朝向)`；平面时原样还回来，VR 时两眼同一个、慢慢跟 |
 | 淡出淡入、边缘变暗 | `Fade(到多少, 几秒)`、`Vignette(0..1)` |
 | 世界里的面板 | `AOKVRPanel::Open(世界, 任何 SWidget, 像素大小, 宽几 cm)`，再 `PlaceInFront`、`FollowBeyond(度)` 或 `HoldIn(手, 偏移)` |
+| 面板放在世界里的某处 | `PlaceAt(位置, 朝向)`；不给朝向就面对人现在的头。放下后不跟着人走 |
+| 面板显示或隐藏 | `Show(开关)`。**不要用 `SetActorHiddenInGame`**：读卡器、Studio、1 对 1 进场时会把世界里所有物件藏起来，基础每帧会照 `Show` 的值还原 |
+| 数字键盘 | `OKVR::OpenNumberPad(世界, {标题, 现值, 最小, 最大, 小数位, 确定后, 取消后})`（`OKVRNumberPad.h`）。一次一块；超出范围时「OK」按不下去；回呼里用到的东西请用弱引用 |
+| 瞄准线、瞬移弧线 | `DrawRay(手, 一串点, 颜色, 落点要不要画圈)`，要显示的期间每帧叫一次；没叫的那帧就是平常的直线。点用 `ArcTo(起点, 落点)` 或 `ArcThrown(起点, 方向, 地板高度)` 算 |
 
 - **比例**：1 cm 对 1 cm，和角色一致；`StandAt` 之后，人的身高就是真实身高。
 - **面板的点击**：每只手是 Slate 的一个虚拟使用者（`UWidgetInteractionComponent`），扳机是左键，摇杆上下是滚轮。系统鼠标与键盘焦点都不动。没有用 `OKSlateInput::PointAt`，因为它点的是游戏窗口的像素，世界里的面板不在窗口上。
@@ -89,6 +93,9 @@
 | `ok.VR point right 像素X 像素Y` | 手指向最新那块面板的像素 |
 | `ok.VR button right trigger 1`、`ok.VR stick left 0 1` | 按键与摇杆 |
 | `ok.VR stand / follow / turn / recenter / fade / vignette` | 同接口 |
+| `ok.VR place X Y Z [偏航]` | 把最新那块面板放到世界里 |
+| `ok.VR arc right [X Y Z]`、`ok.VR arc right off` | 画弧线：到指定落点，或抛到脚下的地板高度 |
+| `ok.VR pad 现值 最小 最大 小数位`、`ok.VR pad said` | 开数字键盘、读回结果 |
 | `ok.VR panel`、`ok.VR panel 0` | 开、关一块试验面板，印出按了几次、滑杆在哪 |
 
 自动测试：`Tools\lua\lua.exe Tools\tests\vr_fake_smoke.lua`（先验证没带 `-OKVR` 时什么都没变，再验证头、手、面板、读卡器介面）。
@@ -119,7 +126,7 @@
 | 项目 | 说明 |
 |---|---|
 | 卡通光固定方向 | 接口 `LightForward` 已有，街区的显示光可以先用；读卡器已在 `UpdateCameraKeyLight` 接上：执行时的共享材质本来就由参数喂光方向，上面八处多半只是编辑器里现生的备用材质 |
-| 读卡器、Studio 的面板 | 读卡器假立体跑过，用手点分页会换页：整张介面画到贴图、放在一块板上，手点到的像素经 `OKSlateInput` 送回原介面（`OKReaderVR.cpp`）；身高尺与右上角的介面选单还贴在画面上，没进板子。Studio 直接把面板装进 `AOKVRPanel`，编过、还没跑，场景里的点选与拖动轴还没接 |
+| 读卡器、Studio 的面板 | 读卡器假立体跑过，两眼的画面与用手点分页换页都看过：整张介面画到贴图、放在一块板上，手点到的像素经 `OKSlateInput` 送回原介面（`OKReaderVR.cpp`）；身高尺与右上角的介面选单还贴在画面上，没进板子。Studio 直接把面板装进 `AOKVRPanel`，编过、还没跑，场景里的点选与拖动轴还没接 |
 | 补画 pass 的右眼 | 已照引擎的做法改成主眼一次画两眼（`OKSourceMaterialMesh.cpp`），街区还没实跑 |
 | 立体的代价 | 见下 |
 | 头部延迟补偿 | 目前用 game thread 读到的姿势，没有在送画面前再修正一次；要有头显才验得了，先不写 |

@@ -23,11 +23,20 @@ public:
 	// instead, a shop's board.
 	void PlaceInFront(float DistanceCm = 130.f, float BelowEyesCm = 15.f);
 	void StayInWorld() { bInRoom = false; }
+	// At a place in the world and nowhere else, wherever the person goes. Facing: the way its front looks; without it, towards
+	// the person's head as they stand now, upright.
+	void PlaceAt(const FVector& Where, const FRotator& Facing);
+	void PlaceAt(const FVector& Where);
 	// Put there again whenever they have turned more than this away from it; 0: never.
 	void FollowBeyond(float Degrees) { FollowDegrees = Degrees; }
 	// On a hand, like something held; Offset from the hand, X forward.
 	void HoldIn(OKVR::EHand Hand, const FTransform& Offset);
 	void LetGo() { bHeld = false; }
+
+	// Shown or not. The scenes sweep the world when they start and hide every actor of it, so an actor's own hidden flag does
+	// not last on a board: this is what counts.
+	void Show(bool bOn) { bShown = bOn; }
+	bool Shown() const { return bShown; }
 
 	// Where the ray meets the board: the widget's pixels, and how far.
 	bool Hit(const FVector& From, const FVector& Along, FVector2D& Pixel, float& Distance) const;
@@ -35,11 +44,12 @@ public:
 	UWidgetComponent* Board() const { return Widget; }
 
 	virtual void Tick(float DeltaSeconds) override;
+	UFUNCTION() void PadGone(AActor* Gone);	// OKVRNumberPad.cpp
 private:
 	UPROPERTY() TObjectPtr<UWidgetComponent> Widget;
 	FIntPoint Pixels = FIntPoint(100, 100);
 	float FollowDegrees = 0.f, Distance = 130.f, Below = 15.f;
-	bool bHeld = false, bPlaced = false, bInRoom = true;
+	bool bShown = true, bHeld = false, bPlaced = false, bInRoom = true;
 	FTransform InRoom;
 	OKVR::EHand HeldBy = OKVR::EHand::Left;
 	FTransform HeldAt;
