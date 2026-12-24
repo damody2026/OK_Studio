@@ -1,0 +1,66 @@
+#include "OKVRPanel.h"
+#include "OKVRState.h"
+#include "Components/WidgetComponent.h"
+#include "Engine/World.h"
+
+AOKVRPanel::AOKVRPanel()
+{
+	PrimaryActorTick.bCanEverTick=true;PrimaryActorTick.TickGroup=TG_PostUpdateWork;
+	Widget=CreateDefaultSubobject<UWidgetComponent>(TEXT("Board"));SetRootComponent(Widget);
+	Widget->SetCollisionEnabled(ECollisionEnabled::NoCollision);Widget->SetCastShadow(false);
+	Widget->SetBlendMode(EWidgetBlendMode::Transparent);Widget->SetTwoSided(false);
+	Widget->SetWindowFocusable(false);
+}
+AOKVRPanel* AOKVRPanel::Open(UWorld* World,const TSharedRef<SWidget>& Of,const FIntPoint& Size,float WidthCm)
+{
+	auto* Hands=World?World->GetSubsystem<UOKVRWorld>():nullptr;
+	if(!Hands)return nullptr;	// no VR here
+	FActorSpawnParameters P;P.ObjectFlags|=RF_Transient;
+	auto* Panel=World->SpawnActor<AOKVRPanel>(P);
+	if(!Panel)return nullptr;
+	Panel->Pixels=Size.ComponentMax(FIntPoint(1,1));
+	Panel->Widget->SetDrawSize(FVector2D(Panel->Pixels));Panel->Widget->SetSlateWidget(Of);
+	Panel->SetActorScale3D(FVector(WidthCm/Panel->Pixels.X));
+	Hands->Panels.Add(Panel);
+	Panel->PlaceInFront();
+	return Panel;
+}
+void AOKVRPanel::PlaceInFront(float DistanceCm,float BelowEyesCm)
+{
+	bHeld=false;bPlaced=bInRoom=true;Distance=DistanceCm;Below=BelowEyesCm;
+	const FTransform Head=OKVR::Head();
+	const FRotator Ahead(0,Head.Rotator().Yaw,0);
+	const FVector At=Head.GetLocation()+Ahead.Vector()*Distance-FVector(0,0,Below);
+	SetActorLocationAndRotation(At,(Head.GetLocation()-At).Rotation());	// its face is along X
+	InRoom=FTransform(GetActorQuat(),At)*OKVR::State().Room().Inverse();
+}
+void AOKVRPanel::HoldIn(OKVR::EHand Hand,const FTransform& Offset){bHeld=true;HeldBy=Hand;HeldAt=Offset;}
+bool AOKVRPanel::Hit(const FVector& From,const FVector& Along,FVector2D& Pixel,float& Out) const
+{
+	if(IsHidden())return false;
+	const FTransform T=Widget->GetComponentTransform();
+	const FVector Face=T.GetUnitAxis(EAxis::X);
+	const double Toward=Along|Face;
+	if(Toward>-1e-3)return false;	// along it, or from behind
+	const double D=((T.GetLocation()-From)|Face)/Toward;
+	if(D<=0.)return false;
+	const FVector L=T.InverseTransformPosition(From+Along*D);
+	Pixel=FVector2D(Pixels.X*.5-L.Y,Pixels.Y*.5-L.Z);Out=D;
+	return Pixel.X>=0&&Pixel.Y>=0&&Pixel.X<Pixels.X&&Pixel.Y<Pixels.Y;
+}
+void AOKVRPanel::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	if(bHeld)
+	{
+		FTransform Hand;
+		if(OKVR::Hand(HeldBy,Hand)){const FTransform At=HeldAt*Hand;SetActorLocationAndRotation(At.GetLocation(),At.GetRotation());}
+	}
+	else if(bPlaced)
+	{
+		if(bInRoom){const FTransform Now=InRoom*OKVR::State().Room();SetActorLocationAndRotation(Now.GetLocation(),Now.GetRotation());}
+		if(FollowDegrees<=0.f)return;
+		const FTransform Head=OKVR::Head();const FVector To=GetActorLocation()-Head.GetLocation();
+		if(FMath::Abs(FMath::FindDeltaAngleDegrees(Head.Rotator().Yaw,To.Rotation().Yaw))>FollowDegrees||FMath::Abs(To.Size2D()-Distance)>Distance)PlaceInFront(Distance,Below);
+	}
+}

@@ -1,4 +1,5 @@
 #include "OKStudioGame.h"
+#include "OKVRPanel.h"
 #include "SOKStudioPanel.h"
 #include "OKStudioMod.h"
 #include "OKStudioGameInternal.h"
@@ -208,7 +209,9 @@ UOKStudioGame* UOKStudioGame::Start(UWorld* World, const FString& InFile, FStrin
 		// U281: a scene opened at start (SceneEditor.cmd <scene>) gets the open report too, as one opened from the panel.
 		if (!InFile.IsEmpty()) Game->Panel->ReportAfterLoad();
 		Game->PanelHost = Game->Panel;
-		GEngine->GameViewport->AddViewportWidgetContent(Game->PanelHost.ToSharedRef(), 10);
+		// In VR nothing laid over the viewport is seen: the whole panel is on a board in front of the person instead.
+		if (AOKVRPanel* Board = OKVR::Active() ? AOKVRPanel::Open(World, Game->PanelHost.ToSharedRef(), GEngine->GameViewport->Viewport->GetSizeXY(), 160.f) : nullptr) { Board->PlaceInFront(120.f, 0.f); Game->VrBoard = Board; }
+		else GEngine->GameViewport->AddViewportWidgetContent(Game->PanelHost.ToSharedRef(), 10);
 		// Studio mode shows only the studio's UI: along the path from the viewport down to the panel, every other branch
 		// (another mode's widgets and layers) is collapsed until Stop.
 		TFunction<bool(const TSharedRef<SWidget>&)> HideOthers = [&](const TSharedRef<SWidget>& Node) -> bool
@@ -419,7 +422,8 @@ void UOKStudioGame::Stop()
 		APlayerController* PC = SceneActor->GetWorld()->GetFirstPlayerController();
 		if (PC && PreviousViewTarget.IsValid() && PC->GetViewTarget() == Viewer) PC->SetViewTarget(PreviousViewTarget.Get());
 	}
-	if (PanelHost && GEngine && GEngine->GameViewport) GEngine->GameViewport->RemoveViewportWidgetContent(PanelHost.ToSharedRef());
+	if (VrBoard.IsValid()) VrBoard->Destroy();
+	else if (PanelHost && GEngine && GEngine->GameViewport) GEngine->GameViewport->RemoveViewportWidgetContent(PanelHost.ToSharedRef());
 	if (LoadOverlay && GEngine && GEngine->GameViewport) GEngine->GameViewport->RemoveViewportWidgetContent(LoadOverlay.ToSharedRef());
 	LoadOverlay.Reset();
 	for (const TPair<TWeakPtr<SWidget>, EVisibility>& W : HiddenViewportWidgets) if (const TSharedPtr<SWidget> Widget = W.Key.Pin()) Widget->SetVisibility(W.Value);

@@ -420,6 +420,7 @@ public:
 private:
 	TSharedPtr<SOKStudioPanel> Panel;
 	TSharedPtr<SWidget> PanelHost;
+	TWeakObjectPtr<class AOKVRPanel> VrBoard;	// what PanelHost is on in VR (-OKVR)
 	/** The loading box over the viewport while a scene builds (SOKStudioLoadOverlay), above the panel. */
 	TSharedPtr<SWidget> LoadOverlay;
 	bool bSyncPending = false;
