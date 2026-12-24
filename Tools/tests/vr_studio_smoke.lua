@@ -75,8 +75,24 @@ local texts = function() return tonumber(exec("ok.VR words"):match("words=(%d+)"
 local less = texts()
 if bx then at(bx, by); trigger(1); trigger(0); fs.sleep(2) end
 check(texts() > less + 3, "pressed, its window opens on the board", less .. " -> " .. texts() .. " words")
-local cx, cy = pixel("ok.VR where combo"); less = texts()
-if cx then at(cx, cy); trigger(1); trigger(0); fs.sleep(1); check(texts() > less, "a list drops down on the board", less .. " -> " .. texts() .. " words"); picture("list") else io.write("no list shown here\n") end
+-- The scene's page has lists of its own: opened, a row chosen by its words, and left without choosing.
+call("studio_cmd", { id = "window.close", arg = "maps" }); call("studio_cmd", { id = "page.scene" }); fs.sleep(1.5)
+local sx, sy = pixel("ok.VR where 環境／天空")
+if sx then at(sx, sy); trigger(1); trigger(0); fs.sleep(1) end
+local function lists() local t = call("studio_combo"); local good, v = pcall(json.decode, t:sub(t:find("{", 1, true) or 1)); return good and v.combos or {} end
+local shown = lists(); local cx, cy = pixel("ok.VR where combo")
+check(cx and shown[1], "the scene's page has a list", shown[1] and shown[1].current)
+if cx and shown[1] then
+  local list = shown[1]; local want
+  for _, o in ipairs(list.options) do if o ~= list.current and not exec("ok.VR where " .. o):find("at ", 1, true) then want = o; break end end
+  at(cx, cy); trigger(1); trigger(0); fs.sleep(1); picture("list")
+  local rx, ry = pixel("ok.VR where " .. want); check(rx, "it drops down on the board", want)
+  if rx then at(rx, ry); trigger(1); trigger(0); fs.sleep(1) end
+  check((lists()[1] or {}).current == want, "a row of it is chosen by hand", list.current .. " -> " .. tostring((lists()[1] or {}).current))
+  cx, cy = pixel("ok.VR where combo"); at(cx, cy); trigger(1); trigger(0); fs.sleep(.7)
+  local less = texts(); at(800, 880); trigger(1); trigger(0); fs.sleep(.7)
+  check(texts() < less and (lists()[1] or {}).current == want, "a press beside it closes it and chooses nothing", less .. " -> " .. texts() .. " words")
+end
 if not keep then call("studio_stop", { discard = true }); fs.sleep(1); put_back() end
 io.write(("%d checks, %d failed\n"):format(checks, failed))
 os.exit(failed == 0 and 0 or 1)

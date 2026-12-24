@@ -188,7 +188,10 @@ UDreamWidget* UDreamScreenUISubsystem::GetOrCreateScreenRootForIndex(int32 InPla
 	{
 		if (UDreamCanvas* ExistingCanvas = RootSlot->GetComponent<UDreamCanvas>())
 		{
-			if (ExistingCanvas->IsRootCanvas() && ExistingCanvas->GetActualRenderMode() == EDreamRenderMode::ScreenSpaceOverlay)
+			// Drawn into a texture (the reader's screen on a board, in VR) it is still this player's screen. Taken for none,
+			// the first tooltip made a second, empty root, and the pages and the pointer were left on the one given up.
+			if (ExistingCanvas->IsRootCanvas() && (ExistingCanvas->GetActualRenderMode() == EDreamRenderMode::ScreenSpaceOverlay
+				|| ExistingCanvas->GetActualRenderMode() == EDreamRenderMode::RenderTarget))
 			{
 				EnsureInteractionObjects(ExistingCanvas, InPlayerIndex);
 				return RootSlot;
